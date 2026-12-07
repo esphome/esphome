@@ -178,6 +178,12 @@ def test_a_string_that_is_not_utf8_is_rejected() -> None:
         buffer.string_field(8, 0)
 
 
+def test_a_label_that_is_not_utf8_is_still_read() -> None:
+    """A tensor name is only descriptive, so it must not make the model unreadable."""
+    buffer = model_reader._FlatBuffer(_ONE_FIELD_TABLE, Path("model.tflite"))
+    assert chr(0xFFFD) in buffer.string_field(8, 0, errors="replace")
+
+
 def test_a_field_past_the_vtable_is_absent() -> None:
     buffer = model_reader._FlatBuffer(_ONE_FIELD_TABLE, Path("model.tflite"))
     assert buffer.string_field(8, 1) is None
@@ -227,8 +233,8 @@ class _Untyped:
     def field(self, table: int, field_id: int) -> None:
         return None
 
-    def string_field(self, table: int, field_id: int) -> str:
-        assert field_id == model_reader._TENSOR_NAME
+    def string_field(self, table: int, field_id: int, errors: str) -> str:
+        assert (field_id, errors) == (model_reader._TENSOR_NAME, "replace")
         return "input_ids"
 
     def i32_vector(self, table: int, field_id: int) -> list[int]:

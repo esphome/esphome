@@ -208,8 +208,13 @@ class _FlatBuffer:
             return []
         return list(struct.unpack_from(f"<{count}i", self._data, elements))
 
-    def string_field(self, table: int, field_id: int) -> str | None:
-        """A string field, or None when the field is absent."""
+    def string_field(
+        self, table: int, field_id: int, errors: str = "strict"
+    ) -> str | None:
+        """A string field, or None when the field is absent.
+
+        ``errors="replace"`` is for a label that nothing is looked up by.
+        """
         position = self.field(table, field_id)
         if position is None:
             return None
@@ -218,7 +223,7 @@ class _FlatBuffer:
         self._require(start + 4, length)
         end = start + 4 + length
         try:
-            return self._data[start + 4 : end].decode("utf-8")
+            return self._data[start + 4 : end].decode("utf-8", errors)
         except UnicodeDecodeError as err:
             # A replacement character would silently turn into a name no resolver has.
             raise ModelReadError(
@@ -339,7 +344,7 @@ def _tensor_spec(buffer: _FlatBuffer, table: int) -> TensorSpec:
         type=type_name,
         scale=scale,
         zero_point=zero_point,
-        name=buffer.string_field(table, _TENSOR_NAME) or "",
+        name=buffer.string_field(table, _TENSOR_NAME, errors="replace") or "",
     )
 
 
