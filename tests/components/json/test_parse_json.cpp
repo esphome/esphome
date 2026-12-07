@@ -40,11 +40,11 @@ TEST(ParseJson, CallableKindsAllParse) {
   const auto *bytes = reinterpret_cast<const uint8_t *>(data.data());
   EXPECT_TRUE(parse_json(data, read_ok));
   EXPECT_TRUE(parse_json(bytes, data.size(), &read_ok));
-  EXPECT_TRUE(parse_json(bytes, data.size(), [](JsonObject root) { return root["ok"].as<bool>(); }));
+  EXPECT_TRUE(parse_json(bytes, data.size(), [](JsonObject root) { return read_ok(root); }));
   int calls = 0;
-  auto counting = [&calls](JsonObject root) mutable {
+  auto counting = [&calls](JsonObject root) {
     calls++;
-    return root["ok"].as<bool>();
+    return read_ok(root);
   };
   EXPECT_TRUE(parse_json(data, counting));
   EXPECT_EQ(calls, 1);

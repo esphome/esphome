@@ -208,8 +208,8 @@ struct JsonParseRef {
 /// A lambda or other callable object returning bool that can be called as passed. Anything else goes
 /// through the json_parse_t overloads.
 template<typename F>
-concept JsonParseCallable = std::is_class_v<std::remove_cvref_t<F>> &&
-                            std::is_invocable_r_v<bool, std::remove_reference_t<F> &, JsonObject>;
+concept JsonParseCallable =
+    std::is_class_v<std::remove_cvref_t<F>> && std::is_invocable_r_v<bool, std::remove_reference_t<F> &, JsonObject>;
 
 /// Wrap `f` without copying it; `f` must outlive the returned reference.
 template<typename F> JsonParseRef json_parse_ref(F &f) {
@@ -228,10 +228,10 @@ inline bool parse_json(const uint8_t *data, size_t len, const json_parse_t &f) {
 }
 /// Parse a JSON string and run the provided json parse function if it's valid.
 template<JsonParseCallable F> bool parse_json(const std::string &data, F &&f) {
-  return parse_json(reinterpret_cast<const uint8_t *>(data.c_str()), data.size(), json_parse_ref(f));
+  return parse_json(reinterpret_cast<const uint8_t *>(data.c_str()), data.size(), f);
 }
 inline bool parse_json(const std::string &data, const json_parse_t &f) {
-  return parse_json(reinterpret_cast<const uint8_t *>(data.c_str()), data.size(), json_parse_ref(f));
+  return parse_json(reinterpret_cast<const uint8_t *>(data.c_str()), data.size(), f);
 }
 
 /// Parse a JSON string and return the root JsonDocument (or an unbound object on error)
