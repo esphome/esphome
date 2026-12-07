@@ -1,7 +1,9 @@
 #include <gtest/gtest.h>
 
+#include <atomic>
 #include <cstdint>
 #include <mutex>
+#include <thread>
 
 #include "esphome/components/storage/block_device.h"
 
@@ -179,5 +181,38 @@ TEST(BlockDevice, CallWhileDriverHoldsTheLockIsBusy) {
   EXPECT_EQ(dev.sync(), NONE);
   EXPECT_EQ(dev.calls, 1);
 }
+
+#ifdef USE_STORAGE_LOCK
+TEST(BlockDevice, CallWaitsWhileAnotherThreadHoldsTheLock) {
+  FakeDevice dev(1, 1, 0);
+  std::atomic<bool> done{false};
+  StorageError result = StorageError::STORAGE_ERROR_IO;
+  std::thread other;
+  {
+    const std::scoped_lock lock{dev.mutex()};
+    other = std::thread([&] {
+      EXPECT_FALSE(dev.held_by_caller());
+      result = dev.sync();
+      done = true;
+    });
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    EXPECT_FALSE(done);
+    EXPECT_EQ(dev.calls, 0);
+  }
+  other.join();
+  EXPECT_EQ(result, NONE);
+  EXPECT_EQ(dev.calls, 1);
+}
+
+TEST(BlockDevice, LockTakenAgainOnTheSameThreadIsHeld) {
+  FakeDevice dev(1, 1, 0);
+  const std::scoped_lock outer{dev.mutex()};
+  {
+    const std::scoped_lock inner{dev.mutex()};
+    EXPECT_TRUE(dev.held_by_caller());
+  }
+  EXPECT_TRUE(dev.held_by_caller());
+}
+#endif
 
 }  // namespace esphome::storage::testing

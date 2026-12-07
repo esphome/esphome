@@ -93,8 +93,8 @@ class LD2420Component final : public Component, public uart::UARTDevice {
   SUB_NUMBER(max_gate_distance)
   SUB_NUMBER(gate_move_sensitivity_factor)
   SUB_NUMBER(gate_still_sensitivity_factor)
-  void set_gate_still_threshold_numbers(int gate, number::Number *n) { this->gate_still_threshold_numbers_[gate] = n; };
-  void set_gate_move_threshold_numbers(int gate, number::Number *n) { this->gate_move_threshold_numbers_[gate] = n; };
+  void set_gate_still_threshold_number(int gate, number::Number *n) { this->gate_still_threshold_numbers_[gate] = n; };
+  void set_gate_move_threshold_number(int gate, number::Number *n) { this->gate_move_threshold_numbers_[gate] = n; };
   bool is_gate_select() { return gate_select_number_ != nullptr; };
   uint8_t get_gate_select_value() { return static_cast<uint8_t>(this->gate_select_number_->state); };
   float get_min_gate_distance_value() { return min_gate_distance_number_->state; };
