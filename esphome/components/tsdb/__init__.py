@@ -263,6 +263,9 @@ def _validate_config(config: ConfigType) -> ConfigType:
     partition = config[CONF_PARTITION_SIZE]
     min_free = config[CONF_MIN_FREE_BYTES]
     max_file = config[CONF_MAX_FILE_SIZE]
+    # Capacity is derived from this budget at boot; too small a one holds no record.
+    if max_file < LITTLEFS_BLOCK_BYTES:
+        raise cv.Invalid("max_file_size must be at least 4KB")
     if min_free >= partition:
         raise cv.Invalid("min_free_bytes must stay below partition_size")
     # Folding the header rewrites the whole file, and LittleFS is copy-on-write, so the

@@ -217,6 +217,12 @@ def test_validate_config_rejects_duplicate_column_names() -> None:
         _validate_config(config)
 
 
+def test_validate_config_rejects_a_file_budget_without_a_record() -> None:
+    assert _validate_config(_config(**{CONF_MAX_FILE_SIZE: 4096}))
+    with pytest.raises(cv.Invalid, match="at least 4KB"):
+        _validate_config(_config(**{CONF_MAX_FILE_SIZE: 4095}))
+
+
 def test_validate_config_rejects_zero_scale_factor() -> None:
     config = _config(columns=[_column(scale_factor=0.0)])
     with pytest.raises(cv.Invalid, match="scale_factor must not be 0"):
