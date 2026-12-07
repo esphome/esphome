@@ -19,10 +19,8 @@
 namespace esphome::tflite_audio {
 
 /// @brief One streaming wake word model, on top of the tflite_micro_runtime component.
-///
 /// The AudioEngine feeds it feature slices. The runtime owns the model, its tensor arena and the interpreter;
 /// this class provides the resource variables a streaming model keeps its state in, and decides on a detection.
-///
 /// The main loop asks for listening and reports the outcome. Loading, inference and unloading happen on the
 /// engine's task, which is the only one to touch the model while it listens.
 class TFLiteAudio final : public tflite_micro_runtime::TFLiteMicroHelper {
@@ -50,8 +48,6 @@ class TFLiteAudio final : public tflite_micro_runtime::TFLiteMicroHelper {
   void set_stop_after_detection(bool stop) { this->stop_after_detection_ = stop; }
   void set_preference_key(uint32_t key);
   Trigger<StringRef> *get_wake_word_detected_trigger() { return &this->wake_word_detected_trigger_; }
-
-  // For the engine.
 
   /// True while the model waits for the task to load it.
   bool is_starting() const { return this->state_ == State::STATE_STARTING; }

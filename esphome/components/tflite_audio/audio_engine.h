@@ -31,7 +31,6 @@ static constexpr size_t FEATURE_COUNT = 40;
 class TFLiteAudio;
 
 /// @brief One audio capture and feature extraction for every model on the same microphone.
-///
 /// A task of its own turns the audio into spectrogram features once and hands each slice to the models that are
 /// listening. It runs only while a model wants to listen, and loads and unloads the models as they come and go.
 class AudioEngine final : public Component

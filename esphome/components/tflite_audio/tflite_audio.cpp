@@ -16,12 +16,8 @@ namespace esphome::tflite_audio {
 
 ESPHOME_LOG_TAG(TAG, "tflite_audio");
 
-namespace {
-
-constexpr size_t VARIABLE_ARENA_SIZE = 1024;
-constexpr int MAX_RESOURCE_VARIABLES = 20;
-
-}  // namespace
+static constexpr size_t VARIABLE_ARENA_SIZE = 1024;
+static constexpr int MAX_RESOURCE_VARIABLES = 20;
 
 void TFLiteAudio::setup() {
   TFLiteMicroHelper::setup();  // checks the model data; the load is left to the task
@@ -152,13 +148,14 @@ bool TFLiteAudio::load_streaming_model_() {
   // The runtime takes a stateful model's arena size as it is, so larger sizes are tried before giving up.
   const size_t size = this->base_arena_size_;
   bool loaded = false;
+  this->unload_streaming_model_();  // retries an unload that was refused
   for (const size_t arena_size : {size, size + size / 2, size * 2}) {
     if (!this->create_variables_()) {  // no tensor arena would help
       ESP_LOGE(TAG, "'%s': could not set up the resource variables", this->wake_word_);
       break;
     }
     if (arena_size != size) {
-      ESP_LOGW(TAG, "'%s': trying a tensor arena of %zu bytes", this->wake_word_, arena_size);
+      ESP_LOGW(TAG, "'%s': load failed, trying a tensor arena of %zu bytes", this->wake_word_, arena_size);
     }
     this->set_tensor_arena_size(arena_size);
     loaded = this->load_model();
