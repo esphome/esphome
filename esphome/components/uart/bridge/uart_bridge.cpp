@@ -214,6 +214,7 @@ void UARTBridgePipe::collect_(uint32_t now_us) {
       have -= n;
     }
     this->len_ = 0;
+    this->batch_split_ = false;
     if (dropped != 0) {
       this->drop_(dropped, LOG_STR("Destination not connected"));
     }
@@ -241,7 +242,9 @@ void UARTBridgePipe::collect_(uint32_t now_us) {
       this->last_rx_us_ = this->rx_early_ ? prev_pass_us : now_us;
       this->len_ += static_cast<uint16_t>(n);
       // The driver hands over a full batch once more than the threshold is in; up to the threshold came by timeout.
-      this->batched_ = this->batch_bytes_ != 0 && n > this->batch_bytes_;
+      // What the block had no room for is read on a later pass and is still part of its batch.
+      this->batched_ = this->batch_bytes_ != 0 && (have > this->batch_bytes_ || this->batch_split_);
+      this->batch_split_ = this->batched_ && n < have;
     }
     if (!frame_ended()) {
       return;

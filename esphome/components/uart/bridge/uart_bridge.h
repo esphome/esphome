@@ -104,6 +104,8 @@ class UARTBridgePipe final : public UARTSink {
   bool to_wire_{false};
   // The last read was a full driver batch; more may still be in the FIFO.
   bool batched_{false};
+  // The last read stopped at the end of the block with more of its batch still in the driver.
+  bool batch_split_{false};
   // last_rx_us_ is the pass before the read, up to an eighth of the gap before the newest byte came in.
   bool rx_early_{false};
   bool stalled_{false};

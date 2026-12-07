@@ -919,6 +919,25 @@ TEST(UARTBridge, FramesAtTheModbusGapStayApartWhenTheDriverHandsOverBursts) {
   }
 }
 
+TEST(UARTBridge, StreamOfDriverBatchesFillsEveryBlock) {
+  // A stream of 115-byte batches: the third is read as 26 bytes that fill the block and 89 on the next pass. The 89
+  // are still part of a batch, so they wait for the next one instead of ending a frame, which would put a frame gap on
+  // the destination.
+  const auto stream = frame(9 * 115);
+  for (uint32_t offset = 0; offset < PASS_US; offset += 10) {
+    SCOPED_TRACE(offset);
+    Link<> link(115200, 115200, FROM_WIRE | TO_WIRE);
+    auto &[a, b, pipe] = link;
+    b.room = UARTBridgePipe::BLOCK_SIZE;
+    a.set_rx_full_threshold(114);
+    a.set_rx_timeout(2);
+    pipe.setup();
+    play(pipe, a, b, {stream}, in_bursts(line_times({stream}, 1000 + offset, T35_115200_US), 114));
+    EXPECT_EQ(sizes(b.writes), (std::vector<size_t>{256, 256, 256, 256, 11}));
+    EXPECT_EQ(b.joined(), stream);
+  }
+}
+
 // A line whose UART cannot report its room, as on the RP2040: a write returns once its last byte is in the 32-byte TX
 // FIFO, so while the FIFO is full it blocks and moves the clock on. With tx_fifo 0, as ESP8266 software serial, a write
 // returns once its last byte is on the line. Received bytes wait in 256 bytes of buffer and the 32-byte RX FIFO; more
