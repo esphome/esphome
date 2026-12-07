@@ -1,5 +1,7 @@
 #include "spi.h"
 
+#include <cstring>
+
 #ifdef USE_ESP32
 #include <esp_err.h>
 #include <esp_private/spi_common_internal.h>  // spi_bus_get_attr()
@@ -82,6 +84,21 @@ class SPIDelegateHw : public SPIDelegate {
       return;
     }
     spi_transaction_t desc = {};
+    if (length != 0 && length <= sizeof(desc.tx_data)) {
+      // Short transfers use the descriptor's own data fields. A buffer on the stack is often not aligned for DMA,
+      // and ESP-IDF would allocate an aligned copy of it for every transfer.
+      desc.length = length * 8;
+      desc.rxlength = this->write_only_ ? 0 : length * 8;
+      if (txbuf != nullptr) {
+        desc.flags = SPI_TRANS_USE_TXDATA;
+        memcpy(desc.tx_data, txbuf, length);
+      }
+      if (rxbuf != nullptr)
+        desc.flags |= SPI_TRANS_USE_RXDATA;
+      if (this->transmit_(&desc) && rxbuf != nullptr)
+        memcpy(rxbuf, desc.rx_data, length);
+      return;
+    }
 #ifdef USE_SPI_PSRAM_DMA
     const uint32_t psram_flags = rxbuf == nullptr ? get_psram_dma_flags(this->psram_dma_, txbuf) : 0;
 #endif
@@ -94,15 +111,8 @@ class SPIDelegateHw : public SPIDelegate {
       desc.rxlength = this->write_only_ ? 0 : partial * 8;
       desc.tx_buffer = txbuf;
       desc.rx_buffer = rxbuf;
-      // polling is used as it has about 10% less overhead than queuing an interrupt transfer
-      esp_err_t err = spi_device_polling_start(this->handle_, &desc, portMAX_DELAY);
-      if (err == ESP_OK) {
-        err = spi_device_polling_end(this->handle_, portMAX_DELAY);
-      }
-      if (err != ESP_OK) {
-        ESP_LOGE(TAG, "Transmit failed - err %X", err);
+      if (!this->transmit_(&desc))
         break;
-      }
 #ifdef USE_SPI_PSRAM_DMA
       if ((desc.flags & SPI_TRANS_DMA_TX_FAIL) != 0) {
         ESP_LOGE(TAG, "PSRAM DMA TX underflow");
@@ -201,7 +211,7 @@ class SPIDelegateHw : public SPIDelegate {
   void transfer(uint8_t *ptr, size_t length) override { this->transfer(ptr, ptr, length); }
 
   uint8_t transfer(uint8_t data) override {
-    uint8_t rxbuf;
+    uint8_t rxbuf = 0;
     this->transfer(&data, &rxbuf, 1);
     return rxbuf;
   }
@@ -229,6 +239,19 @@ class SPIDelegateHw : public SPIDelegate {
   void read_array(uint8_t *ptr, size_t length) override { this->transfer(nullptr, ptr, length); }
 
  protected:
+  // polling is used as it has about 10% less overhead than queuing an interrupt transfer
+  bool transmit_(spi_transaction_t *desc) {
+    esp_err_t err = spi_device_polling_start(this->handle_, desc, portMAX_DELAY);
+    if (err == ESP_OK) {
+      err = spi_device_polling_end(this->handle_, portMAX_DELAY);
+    }
+    if (err != ESP_OK) {
+      ESP_LOGE(TAG, "Transmit failed - err %X", err);
+      return false;
+    }
+    return true;
+  }
+
   bool add_device_() {
     spi_device_interface_config_t config = {};
     config.mode = static_cast<uint8_t>(this->mode_);
