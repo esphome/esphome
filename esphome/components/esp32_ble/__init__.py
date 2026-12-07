@@ -19,6 +19,7 @@ from esphome.components.esp32 import (
     ROM_SSCANF_VARIANTS,
     add_idf_sdkconfig_option,
     add_src_cmake,
+    ble_feature_sets,
     const,
     get_esp32_variant,
     idf_private_headers_cmake,
@@ -39,7 +40,7 @@ from esphome.const import (
     CONF_NAME,
     CONF_NAME_ADD_MAC_SUFFIX,
 )
-from esphome.core import CORE, TimePeriod
+from esphome.core import CORE, core_data_accessor
 import esphome.final_validate as fv
 from esphome.types import ConfigType
 
@@ -137,9 +138,9 @@ class BTLoggers(Enum):
 ESP32_BLE_REQUIRED_LOGGERS_KEY = "esp32_ble_required_loggers"
 
 
-def _get_required_loggers() -> set[BTLoggers]:
-    """Get the set of required Bluetooth loggers from CORE.data."""
-    return CORE.data.setdefault(ESP32_BLE_REQUIRED_LOGGERS_KEY, set())
+_get_required_loggers = core_data_accessor(
+    ESP32_BLE_REQUIRED_LOGGERS_KEY, set[BTLoggers]
+)
 
 
 # Handler slot counters sizing the StaticCallbackManager storage in ble.h;
@@ -274,6 +275,7 @@ CONF_ADVERTISING_CYCLE_TIME = "advertising_cycle_time"
 CONF_DISABLE_BT_LOGS = "disable_bt_logs"
 CONF_CONNECTION_TIMEOUT = "connection_timeout"
 CONF_MAX_NOTIFICATIONS = "max_notifications"
+CONF_MAX_DISCOVERED_CHARACTERISTICS = "max_discovered_characteristics"
 
 # BLE connection limits
 # ESP-IDF CONFIG_BT_ACL_CONNECTIONS has range 1-9, default 4
@@ -376,13 +378,15 @@ CONFIG_SCHEMA = cv.Schema(
             CONF_ADVERTISING_CYCLE_TIME, default="10s"
         ): cv.positive_time_period_milliseconds,
         cv.Optional(CONF_DISABLE_BT_LOGS, default=True): cv.boolean,
-        cv.Optional(CONF_CONNECTION_TIMEOUT, default="20s"): cv.All(
-            cv.positive_time_period_seconds,
-            cv.Range(min=TimePeriod(seconds=10), max=TimePeriod(seconds=180)),
+        cv.Optional(CONF_CONNECTION_TIMEOUT, default="20s"): cv.time_period_range(
+            cv.positive_time_period_seconds, min="10s", max="180s"
         ),
         cv.Optional(CONF_MAX_NOTIFICATIONS, default=12): cv.All(
             cv.positive_int,
             cv.Range(min=1, max=64),
+        ),
+        cv.Optional(CONF_MAX_DISCOVERED_CHARACTERISTICS, default=50): cv.int_range(
+            min=1, max=500
         ),
         cv.Optional(CONF_MAX_CONNECTIONS, default=DEFAULT_MAX_CONNECTIONS): cv.All(
             cv.positive_int, cv.Range(min=1, max=IDF_MAX_CONNECTIONS)
@@ -486,9 +490,65 @@ def validate_name_with_mac_suffix(config: ConfigType) -> None:
         ) from err
 
 
+# Components that call Bluedroid's BLE 4.2 scan, advertising or connect API, which ESP-IDF
+# compiles out when CONFIG_BT_BLE_42_FEATURES_SUPPORTED is off.
+BLE_42_API_USERS = (
+    "ble_client",
+    "bluetooth_proxy",
+    "esp32_ble_beacon",
+    "esp32_ble_server",
+    "esp32_ble_tracker",
+)
+
+
+def validate_ble_feature_sets(config: ConfigType) -> None:
+    """Reject BLE feature sets that break the connections or the build.
+
+    With 4.2 and 5.0 both on, Bluedroid switches every later connect to the BLE 5.0 command
+    after the first PHY update, which the controller refuses until a reboot. With 4.2 off,
+    the scan, advertising and connect calls ESPHome makes are not built and linking fails.
+    """
+    ble_42, ble_50 = ble_feature_sets(
+        local_controller=ESP32_HOSTED_DOMAIN not in fv.full_config.get()
+    )
+    connection_users = CORE.data.get(DOMAIN, {}).get(KEY_USED_CONNECTION_SLOTS)
+    if not ble_42:
+        users = [name for name in BLE_42_API_USERS if name in CORE.loaded_integrations]
+        if config[CONF_ADVERTISING]:
+            users.append("esp32_ble advertising")
+        if users:
+            raise cv.Invalid(
+                f"{', '.join(sorted(users))} {'needs' if len(users) == 1 else 'need'} BLE 4.2 "
+                f"features: {'it uses' if len(users) == 1 else 'they use'} the BLE scan, "
+                "advertising and connect functions that ESP-IDF leaves out when "
+                "CONFIG_BT_BLE_42_FEATURES_SUPPORTED is off, so the firmware would not link. "
+                "Remove CONFIG_BT_BLE_42_FEATURES_SUPPORTED: n from sdkconfig_options."
+                + (
+                    " Also remove CONFIG_BT_BLE_50_FEATURES_SUPPORTED, which breaks BLE "
+                    "connections when 4.2 is on."
+                    if ble_50 and connection_users
+                    else ""
+                )
+            )
+        return
+    if not connection_users or not ble_50:
+        return
+    users = connection_users
+    raise cv.Invalid(
+        "CONFIG_BT_BLE_50_FEATURES_SUPPORTED cannot be enabled together with BLE 4.2 "
+        f"features when BLE connections are made (by {', '.join(sorted(set(users)))}). With "
+        "both enabled, ESP-IDF's Bluedroid stack sends every new connection as a BLE "
+        "5.0 request after the first PHY update, the controller refuses it, and "
+        "connections fail with status 133 until a reboot. Remove "
+        "CONFIG_BT_BLE_50_FEATURES_SUPPORTED from sdkconfig_options; BLE 5.0 features "
+        "are off by default."
+    )
+
+
 def final_validation(config: ConfigType) -> None:
     validate_variant(config)
     validate_name_with_mac_suffix(config)
+    validate_ble_feature_sets(config)
 
     # ESP32-C2 has very limited RAM (~272KB). Without releasing BLE IRAM,
     # esp_bt_controller_init fails with ESP_ERR_NO_MEM.
@@ -612,6 +672,12 @@ async def to_code(config: ConfigType) -> None:
         cg.add_define("USE_ESP32_BLE_GATTC_HANDLE_ORDER")
         _wrap_bluedroid_symbols("gatt_client_handle_server_rsp")
 
+    # Bluedroid ends the link whose handle a failed LE connection reports, which can be a live link
+    # (see bluedroid_conn_fail_handle.cpp); every ESP-IDF release so far. It needs no Bluedroid headers.
+    if _has_gatt_client(CORE.config):
+        cg.add_define("USE_ESP32_BLE_BLUEDROID_CONN_FAIL_HANDLE")
+        _wrap_bluedroid_symbols("btm_ble_conn_complete")
+
     # When PSRAM and BT are used together, Bluedroid should prefer SPIRAM for
     # heap allocations and use dynamic (heap-based) environment memory tables
     # instead of large static DRAM arrays. This frees ~40 kB of internal RAM.
@@ -660,6 +726,12 @@ async def to_code(config: ConfigType) -> None:
         add_idf_sdkconfig_option(
             "CONFIG_BT_GATTC_NOTIF_REG_MAX", config[CONF_MAX_NOTIFICATIONS]
         )
+
+    # Bluedroid drops characteristics past this many services plus characteristics
+    # of one service (IDF default 40); the list is only allocated during discovery.
+    add_idf_sdkconfig_option(
+        "CONFIG_BT_GATTC_MAX_CACHE_CHAR", config[CONF_MAX_DISCOVERED_CHARACTERISTICS]
+    )
 
     cg.add_define("USE_ESP32_BLE")
 
@@ -711,5 +783,6 @@ FILTER_SOURCE_FILES = filter_source_files_from_defines(
         "bluedroid_bond_keys.c": "USE_ESP32_BLE_BLUEDROID_BOND_KEYS",
         "bluedroid_gattc_queue.c": "USE_ESP32_BLE_BLUEDROID_GATTC_QUEUE",
         "bluedroid_gattc_order.cpp": "USE_ESP32_BLE_GATTC_HANDLE_ORDER",
+        "bluedroid_conn_fail_handle.cpp": "USE_ESP32_BLE_BLUEDROID_CONN_FAIL_HANDLE",
     }
 )

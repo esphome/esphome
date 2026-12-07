@@ -45,13 +45,11 @@ async def to_code(config: ConfigType) -> None:
     # The options are in the order of the vane mode enums; the hub publishes the state
     await selects(
         CONF_VERTICAL_VANE_DIRECTION,
-        hub.set_vertical_vane_direction_select,
         options=[direction.capitalize() for direction in VERTICAL_VANE_DIRECTIONS],
         apply="control_vertical_vane_direction(index)",
     )
     await selects(
         CONF_HORIZONTAL_VANE_DIRECTION,
-        hub.set_horizontal_vane_direction_select,
         options=[direction.capitalize() for direction in HORIZONTAL_VANE_DIRECTIONS],
         apply="control_horizontal_vane_direction(index)",
     )

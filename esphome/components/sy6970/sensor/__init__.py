@@ -1,6 +1,10 @@
 import esphome.codegen as cg
 from esphome.components import sensor
-from esphome.components.const import CONF_CHARGE_CURRENT, CONF_PRECHARGE_CURRENT
+from esphome.components.const import (
+    CONF_CHARGE_CURRENT,
+    CONF_PRECHARGE_CURRENT,
+    CONF_VBUS_VOLTAGE,
+)
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_BATTERY_VOLTAGE,
@@ -10,11 +14,10 @@ from esphome.const import (
 )
 from esphome.types import ConfigType
 
-from .. import CONF_SY6970_ID, REGISTERS, SY6970Component, publish_children, sy6970_ns
+from .. import CONF_SY6970_ID, DATA_PUBLISHER, REGISTERS, SY6970Component, sy6970_ns
 
 DEPENDENCIES = ["sy6970"]
 
-CONF_VBUS_VOLTAGE = "vbus_voltage"
 CONF_SYSTEM_VOLTAGE = "system_voltage"
 
 
@@ -99,4 +102,4 @@ CONFIG_SCHEMA = cv.Schema(
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_SY6970_ID])
 
-    await publish_children(hub, sensor.sub_sensors(config), STATES)
+    await DATA_PUBLISHER.publish_children(hub, sensor.sub_sensors(config), STATES)
