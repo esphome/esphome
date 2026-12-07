@@ -245,7 +245,7 @@ void FUSB302B::run_task_() {
       wait_ms = VBUS_COMPARISON_INTERVAL_MS;
 #endif
     uint32_t bits = 0;
-    xTaskNotifyWait(0, UINT32_MAX, &bits, pdMS_TO_TICKS(wait_ms));
+    xTaskNotifyWait(0, UINT32_MAX, &bits, std::max<TickType_t>(1, pdMS_TO_TICKS(wait_ms)));
 
     if (bits & NOTIFY_STOP) {
       while (true)
