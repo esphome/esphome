@@ -28,6 +28,8 @@ class FakePhy : public PowerDelivery {
   bool send_ok{true};
   int send_attempts{0};
   int state_changes{0};
+  // Whether a sequence was still running at the last state change
+  bool ams_at_last_change{false};
   int soft_resets{0};
   int source_caps{0};
   int transition_timeouts{0};
@@ -63,7 +65,10 @@ class FakePhy : public PowerDelivery {
     this->sent.push_back(msg);
     return true;
   }
-  void on_state_changed() override { this->state_changes++; }
+  void on_state_changed() override {
+    this->state_changes++;
+    this->ams_at_last_change = this->check_ams_();
+  }
   void on_soft_reset_received() override { this->soft_resets++; }
   void on_source_caps_received() override {
     // The hook runs before the request is sent
@@ -160,10 +165,11 @@ TEST(FUSB302BPd, PsRdyReportsNewContractAfterSequenceEnds) {
   pd.set_request_voltage(20);
   pd.receive_source_caps(0);
   pd.receive(PD_CNTRL_ACCEPT, 1);
+  EXPECT_TRUE(pd.ams_at_last_change);
   pd.state_changes = 0;
   pd.receive(PD_CNTRL_PS_RDY, 2);
   EXPECT_EQ(pd.state_changes, 1);
-  EXPECT_FALSE(pd.check_ams_());
+  EXPECT_FALSE(pd.ams_at_last_change);
 }
 
 TEST(FUSB302BPd, AcceptForSameContractSkipsTransition) {
