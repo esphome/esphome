@@ -6,6 +6,7 @@ frame preprocessing is the image pipeline from tflite_image; this kind adds the
 detection keys and the decoder.
 """
 
+import logging
 from pathlib import Path
 
 import esphome.codegen as cg
@@ -22,6 +23,7 @@ from esphome.types import ConfigType
 
 CODEOWNERS = ["@nliaudat"]
 DOMAIN = "tflite_detection"
+_LOGGER = logging.getLogger(__name__)
 
 # The library components are loaded for the model; only this one appears in the YAML.
 AUTO_LOAD = ["tflite_image", "tflite_micro_runtime"]
@@ -90,6 +92,18 @@ def _validate_yolo_output(name: str, model_io: ModelIo, output_format: str) -> N
         raise cv.Invalid(
             f"Model '{name}' declares the output {output.type} {shape}; "
             f"{output_format} needs {layout}"
+        )
+    # Both layouts are [1, a, b], but a real export has far more candidates than values.
+    if shape[values_axis] > shape[3 - values_axis]:
+        other = "yolov8" if output_format == "yolov5" else "yolov5"
+        _LOGGER.warning(
+            "Model '%s' has the output %s, which gives fewer candidates than values "
+            "per candidate as %s. Check whether %s should be %s",
+            name,
+            shape,
+            output_format,
+            CONF_OUTPUT_FORMAT,
+            other,
         )
 
 

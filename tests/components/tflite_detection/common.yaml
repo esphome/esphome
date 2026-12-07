@@ -10,3 +10,7 @@ tflite_detection:
     score_threshold: 0.5
     max_detections: 10
     iou_threshold: 0.5
+  # A YOLO output, so the candidate pool of the generated code is compiled too.
+  - id: test_yolo_detection
+    model: "../../components/tflite_detection/model_yolov8.tflite"
+    output_format: yolov8

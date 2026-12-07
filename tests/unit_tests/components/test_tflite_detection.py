@@ -41,6 +41,21 @@ def test_other_yolo_outputs_are_rejected(
         validate(output_format, shape)
 
 
+@pytest.mark.parametrize(
+    ("output_format", "shape", "other"),
+    (("yolov5", (1, 84, 8400), "yolov8"), ("yolov8", (1, 6300, 85), "yolov5")),
+)
+def test_a_layout_that_looks_swapped_is_warned_about(
+    output_format: str,
+    shape: tuple[int, ...],
+    other: str,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    validate(output_format, shape)
+
+    assert f"should be {other}" in caplog.text
+
+
 def test_a_yolo_model_has_one_output() -> None:
     with pytest.raises(cv.Invalid, match="4 output tensors"):
         validate("yolov5", *[(1, 10, 6)] * 4)

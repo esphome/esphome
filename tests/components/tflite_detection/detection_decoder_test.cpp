@@ -219,6 +219,32 @@ TEST(YoloTensorTest, AnUnusableTensorIsRejected) {
 }
 
 // The pool keeps the best candidates in descending order and drops the worst when full.
+TEST(YoloPoolTest, DuplicatesOfOneObjectDoNotPushOutAnother) {
+  Detection pool[3];
+  size_t count = 0;
+  Detection near;
+  near.x_max = 0.4f;
+  near.y_max = 0.4f;
+  // More overlapping candidates than the pool holds, rising so each replaces the one before.
+  for (float score : {0.80f, 0.85f, 0.90f, 0.95f, 0.70f}) {
+    near.score = score;
+    count = keep_distinct(pool, count, 3, 0.5f, near);
+  }
+  Detection far = near;
+  far.x_min = far.y_min = 0.6f;
+  far.x_max = far.y_max = 0.9f;
+  far.score = 0.6f;
+  count = keep_distinct(pool, count, 3, 0.5f, far);
+  ASSERT_EQ(count, 2u);
+  EXPECT_FLOAT_EQ(pool[0].score, 0.95f);
+  EXPECT_FLOAT_EQ(pool[1].score, 0.6f);
+
+  Detection other_class = near;
+  other_class.class_id = 1;
+  other_class.score = 0.5f;
+  EXPECT_EQ(keep_distinct(pool, count, 3, 0.5f, other_class), 3u);
+}
+
 TEST(YoloPoolTest, KeepsTheBestCandidates) {
   Detection pool[3];
   size_t count = 0;

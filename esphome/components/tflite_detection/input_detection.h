@@ -92,6 +92,25 @@ inline size_t keep_best(Detection *pool, size_t count, size_t capacity, const De
 /// Whether a kept box of the same class overlaps `candidate` by more than `iou_threshold`.
 bool suppresses(const Detection &kept, const Detection &candidate, float iou_threshold);
 
+/// @brief keep_best() for raw candidates: of two that overlap, only the better one enters the pool.
+///
+/// One object yields many overlapping candidates. Without this they can fill the pool and push out
+/// a lower-scoring object before suppression sees it.
+/// @return the new number of candidates in the pool, at most @p capacity.
+inline size_t keep_distinct(Detection *pool, size_t count, size_t capacity, float iou_threshold,
+                            const Detection &candidate) {
+  for (size_t i = 0; i < count && pool[i].score >= candidate.score; i++) {
+    if (suppresses(pool[i], candidate, iou_threshold))
+      return count;
+  }
+  size_t kept = 0;
+  for (size_t i = 0; i < count; i++) {
+    if (pool[i].score >= candidate.score || !suppresses(candidate, pool[i], iou_threshold))
+      pool[kept++] = pool[i];
+  }
+  return keep_best(pool, kept, capacity, candidate);
+}
+
 /// @brief Greedy non-maximum suppression in descending score order, then the cap.
 ///
 /// `get(index, detection)` fills candidate `index` and returns false to skip it. Each
@@ -140,8 +159,8 @@ size_t select_detections(Detection *selected, size_t max_detections, float iou_t
 /// @brief Decodes the single output of a YOLO model, in either layout, into @p selected.
 ///
 /// yolov5 stores one candidate per row, yolov8 one per column. Every candidate is scored once, and
-/// the best @p pool_capacity of them are kept in @p pool; suppression then runs over that pool only,
-/// so its cost does not grow with the thousands of candidates a YOLO output holds.
+/// the best @p pool_capacity that do not overlap a better one are kept in @p pool; suppression then
+/// runs over that pool only, so its cost does not grow with the thousands of candidates a YOLO output holds.
 ///
 /// @param pool   Scratch storage for @p pool_capacity candidates, a few times `max_detections`.
 /// @param value  `value(index)` returns the dequantized tensor element at @p index.
@@ -157,7 +176,7 @@ size_t decode_yolo(Detection *selected, size_t max_detections, Detection *pool, 
     auto field_value = [&](size_t field) { return value(v5 ? index * fields + field : field * candidates + index); };
     Detection detection;
     if (yolo_candidate(field_value, classes, v5, score_threshold, detection))
-      pooled = keep_best(pool, pooled, pool_capacity, detection);
+      pooled = keep_distinct(pool, pooled, pool_capacity, iou_threshold, detection);
   }
   return select_detections(selected, max_detections, iou_threshold, pooled, [pool](size_t index, Detection &detection) {
     detection = pool[index];
