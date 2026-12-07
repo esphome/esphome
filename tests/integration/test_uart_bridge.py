@@ -68,13 +68,12 @@ class _BridgeLog:
         assert self.large.result() == (500, "12341234")
 
 
-@pytest.mark.asyncio
-async def test_uart_bridge_virtual(
+async def _check_modbus_through_bridge(
     yaml_config: str,
     run_compiled: RunCompiledFunction,
     api_client_connected: APIClientConnectedFactory,
+    end_kind: tuple[str, int],
 ) -> None:
-    """Virtual ends: every frame crosses the bridge in one write."""
     log = _BridgeLog()
     async with (
         run_compiled(yaml_config, line_callback=log.on_line),
@@ -82,12 +81,24 @@ async def test_uart_bridge_virtual(
     ):
         await log.wait_for_traffic()
 
-    assert log.end_kinds == {"A": ("virtual", 0), "B": ("virtual", 0)}
-    # Read requests (8 bytes) and the 100-register write request (209 bytes) reach end_b whole.
+    assert log.end_kinds == {"A": end_kind, "B": end_kind}
+    # Each frame leaves whole: read requests (8 bytes) and the 100-register write request (209 bytes)
+    # reach end_b, the 125-register reply (255 bytes) reaches end_a.
     assert 8 in log.tx["end_b"]
     assert 209 in log.tx["end_b"]
-    # The 125-register reply (255 bytes) reaches end_a whole.
     assert 255 in log.tx["end_a"]
+
+
+@pytest.mark.asyncio
+async def test_uart_bridge_virtual(
+    yaml_config: str,
+    run_compiled: RunCompiledFunction,
+    api_client_connected: APIClientConnectedFactory,
+) -> None:
+    """Virtual ends: every frame crosses the bridge in one write."""
+    await _check_modbus_through_bridge(
+        yaml_config, run_compiled, api_client_connected, ("virtual", 0)
+    )
 
 
 @pytest.mark.asyncio
@@ -97,18 +108,9 @@ async def test_uart_bridge_polled(
     api_client_connected: APIClientConnectedFactory,
 ) -> None:
     """Polled ends: frames are collected until the line is quiet and arrive intact."""
-    log = _BridgeLog()
-    async with (
-        run_compiled(yaml_config, line_callback=log.on_line),
-        api_client_connected(),
-    ):
-        await log.wait_for_traffic()
-
-    assert log.end_kinds == {"A": ("polled", 1750), "B": ("polled", 1750)}
-    # Each frame leaves whole: read requests, the 209-byte write request, the 255-byte reply.
-    assert 8 in log.tx["end_b"]
-    assert 209 in log.tx["end_b"]
-    assert 255 in log.tx["end_a"]
+    await _check_modbus_through_bridge(
+        yaml_config, run_compiled, api_client_connected, ("polled", 1750)
+    )
 
 
 @pytest.mark.asyncio
