@@ -172,6 +172,8 @@ class SX127x final : public Component,
     uint8_t modulation{0};
     bool packet_mode{false};
     bool rx_start{false};
+    // LoRa at 500 kHz, which needs the errata settings in write_high_bw_optimize_()
+    bool lora_500khz{false};
 #ifdef USE_SX127X_LONG_PACKET
     uint16_t idle_timeout_ms{0};
     payload_length_func_t payload_length_func{nullptr};

@@ -68,4 +68,29 @@ TEST(SX127xHighBandwidth, RetuneToAnotherBandUpdatesTheSettings) {
   EXPECT_TRUE(hw.receiving());
 }
 
+// A bandwidth set without call() is not on the chip yet, so retune() follows the bandwidth the chip is using
+TEST(SX127xHighBandwidth, RetuneIgnoresAStagedBandwidth) {
+  RadioHardware hw;
+  hw.apply_settings(true, true, 0);
+  hw.radio.set_bandwidth(SX127X_BW_500_0);
+  hw.radio.call();
+  hw.radio.set_bandwidth(SX127X_BW_125_0);
+  hw.radio.retune(915000000);
+  EXPECT_EQ(hw.regs[REG_HIGH_BW_OPTIMIZE_1], 0x02);
+  EXPECT_EQ(hw.regs[REG_HIGH_BW_OPTIMIZE_2], 0x64);
+}
+
+TEST(SX127xHighBandwidth, RetuneIgnoresAStaged500kHz) {
+  RadioHardware hw;
+  hw.apply_settings(true, true, 0);
+  hw.radio.set_bandwidth(SX127X_BW_125_0);
+  hw.radio.call();
+  const uint8_t reg1 = hw.regs[REG_HIGH_BW_OPTIMIZE_1];
+  const uint8_t reg2 = hw.regs[REG_HIGH_BW_OPTIMIZE_2];
+  hw.radio.set_bandwidth(SX127X_BW_500_0);
+  hw.radio.retune(915000000);
+  EXPECT_EQ(hw.regs[REG_HIGH_BW_OPTIMIZE_1], reg1);
+  EXPECT_EQ(hw.regs[REG_HIGH_BW_OPTIMIZE_2], reg2);
+}
+
 }  // namespace esphome::sx127x::testing
