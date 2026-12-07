@@ -8,6 +8,7 @@
 #include "esphome/components/switch/switch.h"
 
 #include <array>
+#include <cstdint>
 #include <span>
 #include <vector>
 
