@@ -245,6 +245,33 @@ TEST(YoloPoolTest, DuplicatesOfOneObjectDoNotPushOutAnother) {
   EXPECT_EQ(keep_distinct(pool, count, 3, 0.5f, other_class), 3u);
 }
 
+TEST(YoloPoolTest, ASuppressedBoxDoesNotEvictAnotherWhileThereIsRoom) {
+  // b overlaps a and c, which do not overlap each other.
+  Detection a;
+  a.x_max = a.y_max = 0.4f;
+  a.score = 0.80f;
+  Detection b = a;
+  b.x_min = 0.1f;
+  b.x_max = 0.5f;
+  b.score = 0.90f;
+  Detection c = a;
+  c.x_min = 0.2f;
+  c.x_max = 0.6f;
+  c.score = 0.95f;
+  Detection pool[4];
+  size_t count = 0;
+  for (const Detection &candidate : {a, b, c})
+    count = keep_distinct(pool, count, 4, 0.5f, candidate);
+  Detection selected[4];
+  const size_t kept = select_detections(selected, 4, 0.5f, count, [&pool](size_t index, Detection &detection) {
+    detection = pool[index];
+    return true;
+  });
+  ASSERT_EQ(kept, 2u);
+  EXPECT_FLOAT_EQ(selected[0].score, 0.95f);
+  EXPECT_FLOAT_EQ(selected[1].score, 0.80f);
+}
+
 TEST(YoloPoolTest, KeepsTheBestCandidates) {
   Detection pool[3];
   size_t count = 0;
