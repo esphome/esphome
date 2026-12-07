@@ -73,11 +73,6 @@ CONFIG_SCHEMA = (
     .extend(i2c.i2c_device_schema(0x44))
 )
 
-TYPES = {
-    CONF_TEMPERATURE: "set_temp_sensor",
-    CONF_HUMIDITY: "set_humidity_sensor",
-}
-
 
 async def to_code(config: ConfigType) -> None:
     var = await i2c.new_i2c_component(config)
@@ -87,10 +82,6 @@ async def to_code(config: ConfigType) -> None:
     cg.add(var.set_heater_time_value(config[CONF_HEATER_TIME]))
     cg.add(var.set_heater_duty_value(config[CONF_HEATER_MAX_DUTY]))
 
-    for key, funcName in TYPES.items():
-        if key in config:
-            sens = await sensor.new_sensor(config[key])
-            cg.add(getattr(var, funcName)(sens))
+    await sensor.sub_sensors(config, hub=var).each(CONF_TEMPERATURE, CONF_HUMIDITY)
 
-    text_sensors = text_sensor.sub_text_sensors(config)
-    await text_sensors(CONF_SERIAL_NUMBER, var.set_serial_number_text_sensor)
+    await text_sensor.sub_text_sensors(config, hub=var)(CONF_SERIAL_NUMBER)
