@@ -4,6 +4,7 @@ esphome:
       - output.pipsolar.set_level:
           id: inverter0_battery_recharge_voltage_out
           value: 48.0
+      - component.update: inverter0
 
 pipsolar:
   id: inverter0
