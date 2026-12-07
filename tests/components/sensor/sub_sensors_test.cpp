@@ -76,6 +76,24 @@ TEST_F(SubSensorsDumpTest, LogsEachSetSensorWithItsLabelInOrder) {
   EXPECT_EQ(this->log_.find("Current"), std::string::npos) << this->log_;
 }
 
+TEST_F(SubSensorsDumpTest, OutputMatchesSeparateLogSensorCalls) {
+  RunHub hub;
+  NamedSensor a("Mains Voltage");
+  NamedSensor c("Mains Power");
+  c.set_accuracy_decimals(1);
+  hub.set_voltage_sensor(&a);
+  hub.set_power_sensor(&c);
+  hub.dump();
+  const std::string from_run = this->log_;
+  this->log_.clear();
+  Sensor *const unset = nullptr;
+  LOG_SENSOR("  ", "Voltage", &a);
+  LOG_SENSOR("  ", "Current", unset);
+  LOG_SENSOR("  ", "Power", &c);
+  ASSERT_FALSE(from_run.empty());
+  EXPECT_EQ(from_run, this->log_);
+}
+
 TEST_F(SubSensorsDumpTest, EmptyRunLogsNothing) {
   RunHub hub;
   hub.dump();
