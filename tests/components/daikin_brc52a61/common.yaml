@@ -1,0 +1,4 @@
+climate:
+  - platform: daikin_brc52a61
+    name: Daikin BRC52A61 Climate
+    receiver_id: rcvr
