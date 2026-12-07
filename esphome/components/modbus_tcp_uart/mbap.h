@@ -57,6 +57,27 @@ inline Take take_mbap(const uint8_t *buf, size_t len, Mbap *out, size_t *used) {
   return Take::TAKE_FRAME;
 }
 
+/// Bytes missing from the MBAP frame started after the whole frames in buf: up to its header while the length is not
+/// in yet, then up to its end. 0 when buf ends where a frame ends, or the started frame has an unusable length.
+inline size_t mbap_missing(const uint8_t *buf, size_t len) {
+  size_t pos = 0;
+  while (pos < len) {
+    const size_t left = len - pos;
+    if (left < MBAP_HEADER_SIZE) {
+      return MBAP_HEADER_SIZE - left;
+    }
+    const uint16_t length = encode_uint16(buf[pos + 4], buf[pos + 5]);
+    if (length < 2 || length > MBAP_MAX_LENGTH) {
+      return 0;
+    }
+    if (left < 6u + length) {
+      return 6u + length - left;
+    }
+    pos += 6u + length;
+  }
+  return 0;
+}
+
 /// Writes the MBAP header for a PDU of 1 to MBAP_MAX_LENGTH - 1 bytes.
 inline void write_mbap_header(uint8_t *dst, uint16_t txn, uint8_t unit, size_t pdu_len) {
   put_be16(dst, txn);

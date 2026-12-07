@@ -146,6 +146,42 @@ INSTANTIATE_TEST_SUITE_P(TurnChanges, ModbusTcpUartLateReply,
                          ::testing::Values(TurnChange::TURN_CHANGE_RECONNECT,
                                            TurnChange::TURN_CHANGE_OTHER_CONNECTION));
 
+// How the server's hold on the turn ends.
+enum class HoldEnd : uint8_t { HOLD_END_REPLY, HOLD_END_REPLY_TIMEOUT };
+
+class ModbusTcpUartHold : public ::testing::TestWithParam<HoldEnd> {};
+
+TEST_P(ModbusTcpUartHold, ARequestHoldsTheTurnUntilItsReplyOrItsTimeout) {
+  Pipe pipe;
+  ServerLink link(&pipe);
+  pipe.feed_mbap(7, 1, PDU, sizeof(PDU));
+  link.loop();
+  EXPECT_TRUE(pipe.held());
+  uint8_t taken[16];
+  ASSERT_TRUE(link.read_array(taken, link.available()));
+  link.loop();
+  EXPECT_TRUE(pipe.held());
+  if (GetParam() == HoldEnd::HOLD_END_REPLY) {
+    link.answer({0x01, 0x03, 0x02, 0x12, 0x34});
+  } else {
+    link.expire();
+    link.loop();
+  }
+  EXPECT_FALSE(pipe.held());
+}
+
+INSTANTIATE_TEST_SUITE_P(HoldEnds, ModbusTcpUartHold,
+                         ::testing::Values(HoldEnd::HOLD_END_REPLY, HoldEnd::HOLD_END_REPLY_TIMEOUT));
+
+TEST(ModbusTcpUartServer, BroadcastTakesNoHold) {
+  Pipe pipe;
+  ServerLink link(&pipe);
+  pipe.feed_mbap(5, 0, PDU, sizeof(PDU));
+  link.loop();
+  EXPECT_EQ(link.available(), sizeof(PDU) + 3);
+  EXPECT_FALSE(pipe.held());
+}
+
 TEST(ModbusTcpUartServer, ARequestTheReaderHasStartedIsReadWholeAfterTheConnectionCloses) {
   // No hub: the reader takes 3 bytes of request 7 (01 03 00 00 00 01 84 0A), then the client closes.
   Pipe pipe;

@@ -44,6 +44,7 @@ class ModbusTcpUart : public uart::VirtualUARTComponent<RTU_MAX_SIZE>, public Co
   void send_rtu_as_mbap_();
   void consume_tx_(size_t len);
   void clear_tx_();
+  void release_turn_();
   bool serves_unit_(uint8_t unit) const;
   bool inject_rtu_(uint8_t unit, const uint8_t *pdu, size_t pdu_len);
   // Expected drops (stale or stray frames) and faults (failed sends, a full buffer, a bad length) have their own rate

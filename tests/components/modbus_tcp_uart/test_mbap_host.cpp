@@ -72,6 +72,27 @@ TEST(MbapTest, BadProtocolReportsTheAnnouncedSize) {
   EXPECT_EQ(used, 8u);
 }
 
+TEST(MbapTest, MissingBytesOfTheStartedFrame) {
+  // Two frames of 12 bytes (length 6), then 0x0100 as the length of a frame that cannot be.
+  uint8_t buf[31] = {0, 1, 0, 0, 0, 6, 1, 3, 0, 0, 0, 1, 0, 2, 0, 0, 0, 6, 1, 3, 0, 0, 0, 1, 0, 3, 0, 0, 1, 0, 1};
+  struct Row {
+    size_t len;
+    size_t missing;
+  };
+  const Row rows[] = {
+      {0, 0},   // nothing started
+      {3, 4},   // up to the header first, which holds the length
+      {7, 5},   // then up to the end of the frame
+      {12, 0},  // one whole frame
+      {20, 4},  // the second frame started after the first
+      {24, 0},  // two whole frames
+      {31, 0},  // a length outside the spec: nothing to wait for
+  };
+  for (const Row &row : rows) {
+    EXPECT_EQ(mbap_missing(buf, row.len), row.missing) << "length " << row.len;
+  }
+}
+
 TEST(MbapTest, FrameLengthByFunctionCode) {
   // Unit, function code and CRC are 4 bytes of each frame; the function code gives the rest.
   struct Row {

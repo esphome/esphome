@@ -80,6 +80,21 @@ void ModbusTcpUart::loop() {
   if (this->is_connected()) {
     this->read_parent_();
   }
+  // Server: a turn that waits for no reply, or for an overdue one, goes to the next client. Released again each pass,
+  // so the rest names what a request started in the unread bytes still lacks as they come in.
+  if (this->server_ &&
+      (!this->txn_pending_ || App.get_loop_component_start_time() - this->request_ms_ >= this->reply_timeout_ms_)) {
+    this->release_turn_();
+  }
+}
+
+// Releases the turn the open request came on; a later turn is another request's.
+void ModbusTcpUart::release_turn_() {
+  if (this->turn_ != this->parent_->turn()) {
+    return;
+  }
+  const std::span<const uint8_t> unread = this->parent_->unread();
+  this->parent_->release_turn(static_cast<uint16_t>(mbap_missing(unread.data(), unread.size())));
 }
 
 void ModbusTcpUart::write_array(const uint8_t *data, size_t len) {
@@ -228,6 +243,9 @@ void ModbusTcpUart::read_parent_() {
           if (!this->inject_rtu_(frame.unit, frame.pdu, frame.pdu_len)) {
             this->txn_pending_ = false;
             this->note_fault_(LOG_STR("RX buffer full, dropped the request"));
+          } else if (this->txn_pending_) {
+            // The reply goes to this connection, so the turn stays with it.
+            this->parent_->hold_turn();
           }
           break;
         }
@@ -315,6 +333,7 @@ void ModbusTcpUart::send_rtu_as_mbap_() {
   this->parent_->write_array(this->tx_ + 1, pdu_len);
   if (this->server_) {
     this->txn_pending_ = false;
+    this->release_turn_();
   } else {
     this->txn_ = txn;
     this->unit_ = this->tx_[0];

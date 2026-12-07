@@ -43,6 +43,7 @@ class Pipe : public tcp_uart::TcpUart {
   }
   // Another connection gets the turn while this one stays open.
   void pass_turn() { this->turn_++; }
+  bool held() const { return this->held_; }
   void feed_mbap(uint16_t txn, uint8_t unit, const uint8_t *pdu, size_t pdu_len) {
     uint8_t frame[32];
     ASSERT_LE(MBAP_HEADER_SIZE + pdu_len, sizeof(frame));
