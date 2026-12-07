@@ -131,10 +131,6 @@ void TFLiteAudio::fail_(Error error) {
 }
 
 bool TFLiteAudio::create_variables_() {
-  if (this->variable_arena_ != nullptr) {
-    ESP_LOGE(TAG, "'%s': the previous session is still loaded", this->wake_word_);
-    return false;
-  }
   this->variable_arena_ = RAMAllocator<uint8_t>().make_unique_array_for_overwrite(VARIABLE_ARENA_SIZE);
   if (this->variable_arena_ == nullptr)
     return false;
@@ -152,13 +148,17 @@ bool TFLiteAudio::load_streaming_model_() {
   const size_t size = this->base_arena_size_;
   bool loaded = false;
   this->unload_streaming_model_();  // retries an unload that was refused
+  if (this->variable_arena_ != nullptr) {
+    ESP_LOGE(TAG, "'%s': the previous session is still loaded", this->wake_word_);
+    return false;
+  }
   for (const size_t arena_size : {size, size + size / 2, size * 2}) {
     if (!this->create_variables_()) {  // no tensor arena would help
       ESP_LOGE(TAG, "'%s': could not set up the resource variables", this->wake_word_);
       break;
     }
     if (arena_size != size) {
-      ESP_LOGW(TAG, "'%s': load failed, trying a tensor arena of %zu bytes", this->wake_word_, arena_size);
+      ESP_LOGW(TAG, "'%s': load failed, retrying with a tensor arena of %zu bytes", this->wake_word_, arena_size);
     }
     this->set_tensor_arena_size(arena_size);
     loaded = this->load_model();
