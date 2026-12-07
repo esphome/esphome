@@ -245,6 +245,10 @@ void UARTBridgePipe::on_block(const uint8_t *data, size_t len) {
     this->to_->write_array(data, len);
     return;
   }
+  if (len > BLOCK_SIZE) {
+    this->drop_(len, LOG_STR("Block over 256 bytes"));
+    return;
+  }
   if (this->len_ != this->block_len_ || this->len_ + len > BLOCK_SIZE) {
     this->drop_(len, LOG_STR("Destination busy"));
     return;

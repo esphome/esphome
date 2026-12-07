@@ -21,7 +21,7 @@ template<size_t RX_BUFFER_SIZE> class VirtualUARTComponent : public UARTComponen
   VirtualUARTComponent() { this->rx_buffer_size_ = RX_BUFFER_SIZE; }
 
   /// Hands one whole block to the attached sink, else adds it to the RX ring. False, and nothing kept, when it does
-  /// not fit or the sink is still inside on_block().
+  /// not fit or the sink is still inside on_block(); a sink logs the blocks it drops itself.
   bool inject_rx(const uint8_t *data, size_t len) {
 #ifdef USE_UART_RX_SINK
     if (this->rx_sink_ != nullptr)
