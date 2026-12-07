@@ -3,6 +3,7 @@
 #include <array>
 #include <functional>
 #include <string>
+#include <type_traits>
 #include <utility>
 
 #include "esphome/core/base_automation.h"
