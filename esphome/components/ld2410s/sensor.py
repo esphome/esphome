@@ -40,6 +40,6 @@ CONFIG_SCHEMA = {
 
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_LD2410S_ID])
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_DISTANCE, hub.set_distance_sensor)
-    await sensors(CONF_CALIBRATION_PROGRESS, hub.set_calibration_progress_sensor)
+    await sensor.sub_sensors(config, hub=hub).each(
+        CONF_DISTANCE, CONF_CALIBRATION_PROGRESS
+    )

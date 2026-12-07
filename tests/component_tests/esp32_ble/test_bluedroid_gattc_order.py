@@ -10,22 +10,11 @@ import pytest
 from esphome.components.esp32_ble import _has_strict_handle_order
 import esphome.config_validation as cv
 from esphome.core import CORE
+from tests.component_tests.esp32_ble import GATT_CLIENTS
 
 _WRAP_FLAGS = {
     "-Wl,--wrap=gatt_client_handle_server_rsp",
     "-Wl,--undefined=__wrap_gatt_client_handle_server_rsp",
-}
-_CLIENTS = {
-    "ble_client": (
-        "esp32_ble_tracker: {}\n\n"
-        "ble_client:\n  - mac_address: AA:BB:CC:DD:EE:FF\n    id: client\n"
-    ),
-    # The proxy connects through bluetooth_connection, without esp32_ble_client
-    "bluetooth_proxy": (
-        "wifi:\n  ssid: test\n  password: password1\n\napi: {}\n\n"
-        "bluetooth_proxy:\n  active: true\n"
-    ),
-    "none": "",
 }
 
 
@@ -88,7 +77,7 @@ def test_wrap_only_with_a_gatt_client_on_strict_idf(
     config = tmp_path / "test.yaml"
     config.write_text(
         "esphome:\n  name: test\n\nesp32:\n  variant: esp32\n"
-        f"  framework: {framework}\n\nesp32_ble: {{}}\n\n" + _CLIENTS[client]
+        f"  framework: {framework}\n\nesp32_ble: {{}}\n\n" + GATT_CLIENTS[client]
     )
     generate_main(config)
     assert CORE.build_flags & _WRAP_FLAGS == (_WRAP_FLAGS if expected else set())
