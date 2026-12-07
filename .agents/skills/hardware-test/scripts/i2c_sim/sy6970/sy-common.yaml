@@ -1,0 +1,78 @@
+# Fake SY6970/BQ25896 bus on the S3 (USB_SERIAL_JTAG, no Wi-Fi). The real i2c: is only there for codegen.
+esphome:
+  name: ${name}
+  includes:
+    - syfake.hpp
+  on_boot:
+    priority: 700
+    then:
+      - lambda: |-
+          id(hub_sy)->set_i2c_bus(&syfake::bus);
+          id(hub_bq)->set_i2c_bus(&syfake::bus);
+          id(hub_r1)->set_i2c_bus(&syfake::bus);
+          id(hub_unk)->set_i2c_bus(&syfake::bus);
+          syfake::do_update = []() {
+            id(hub_sy)->update();
+            id(hub_bq)->update();
+          };
+          syfake::do_report = [](const char *label) {
+            ESP_LOGI("syfake", "STATE %s sy: sys=%.3f vbus=%.3f bat=%.3f chg=%.0f pre=%.0f vbus_conn=%d charging=%d done=%d bus='%s' chs='%s' ntc='%s' | bq: sys=%.3f vbus=%.3f bat=%.3f",
+                     label, id(sy_sys).state, id(sy_vbus).state, id(sy_bat).state, id(sy_chg).state, id(sy_pre).state,
+                     id(sy_conn).state, id(sy_charging).state, id(sy_done).state, id(sy_bus).state.c_str(),
+                     id(sy_chs).state.c_str(), id(sy_ntc).state.c_str(), id(bq_sys).state, id(bq_vbus).state,
+                     id(bq_bat).state);
+          };
+esp32:
+  board: esp32-s3-devkitc-1
+  framework:
+    type: esp-idf
+logger:
+  level: DEBUG
+  hardware_uart: USB_SERIAL_JTAG
+i2c:
+  sda: GPIO8
+  scl: GPIO9
+  scan: false
+interval:
+  - interval: 100ms
+    then:
+      - lambda: syfake::tick(millis());
+sy6970:
+  - id: hub_sy
+    address: 0x6A
+    update_interval: never
+  - id: hub_bq
+    address: 0x6B
+    update_interval: never
+    i2c_watchdog_timeout: DISABLED
+  - id: hub_r1
+    address: 0x6C
+    update_interval: never
+  - id: hub_unk
+    address: 0x6D
+    update_interval: never
+sensor:
+  - platform: sy6970
+    sy6970_id: hub_sy
+    vbus_voltage: {name: SY VBUS, id: sy_vbus}
+    battery_voltage: {name: SY Bat, id: sy_bat}
+    system_voltage: {name: SY Sys, id: sy_sys}
+    charge_current: {name: SY Chg, id: sy_chg}
+    precharge_current: {name: SY Pre, id: sy_pre}
+  - platform: sy6970
+    sy6970_id: hub_bq
+    vbus_voltage: {name: BQ VBUS, id: bq_vbus}
+    battery_voltage: {name: BQ Bat, id: bq_bat}
+    system_voltage: {name: BQ Sys, id: bq_sys}
+binary_sensor:
+  - platform: sy6970
+    sy6970_id: hub_sy
+    vbus_connected: {name: SY Conn, id: sy_conn}
+    charging: {name: SY Charging, id: sy_charging}
+    charge_done: {name: SY Done, id: sy_done}
+text_sensor:
+  - platform: sy6970
+    sy6970_id: hub_sy
+    bus_status: {name: SY Bus, id: sy_bus}
+    charge_status: {name: SY ChS, id: sy_chs}
+    ntc_status: {name: SY NTC, id: sy_ntc}

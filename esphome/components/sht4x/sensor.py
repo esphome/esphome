@@ -1,22 +1,24 @@
 import esphome.codegen as cg
-from esphome.components import i2c, sensirion_common, sensor
+from esphome.components import i2c, sensirion_common, sensor, text_sensor
+from esphome.components.const import CONF_SERIAL_NUMBER
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_HUMIDITY,
     CONF_TEMPERATURE,
-    DEVICE_CLASS_HUMIDITY,
-    DEVICE_CLASS_TEMPERATURE,
+    ENTITY_CATEGORY_DIAGNOSTIC,
     ICON_THERMOMETER,
-    ICON_WATER_PERCENT,
-    STATE_CLASS_MEASUREMENT,
-    UNIT_CELSIUS,
-    UNIT_PERCENT,
 )
 from esphome.types import ConfigType
 
 CODEOWNERS = ["@sjtrny"]
 DEPENDENCIES = ["i2c"]
-AUTO_LOAD = ["sensirion_common"]
+
+
+def AUTO_LOAD(config: ConfigType | None) -> list[str]:
+    if not config or CONF_SERIAL_NUMBER in config:
+        return ["sensirion_common", "text_sensor"]
+    return ["sensirion_common"]
+
 
 sht4x_ns = cg.esphome_ns.namespace("sht4x")
 
@@ -49,18 +51,13 @@ CONFIG_SCHEMA = (
         {
             cv.GenerateID(): cv.declare_id(SHT4XComponent),
             cv.Optional(CONF_TEMPERATURE): sensor.sensor_schema(
-                unit_of_measurement=UNIT_CELSIUS,
-                icon=ICON_THERMOMETER,
-                accuracy_decimals=2,
-                device_class=DEVICE_CLASS_TEMPERATURE,
-                state_class=STATE_CLASS_MEASUREMENT,
+                kind=sensor.TEMPERATURE, icon=ICON_THERMOMETER, accuracy_decimals=2
             ),
             cv.Optional(CONF_HUMIDITY): sensor.sensor_schema(
-                unit_of_measurement=UNIT_PERCENT,
-                icon=ICON_WATER_PERCENT,
-                accuracy_decimals=2,
-                device_class=DEVICE_CLASS_HUMIDITY,
-                state_class=STATE_CLASS_MEASUREMENT,
+                kind=sensor.HUMIDITY, accuracy_decimals=2
+            ),
+            cv.Optional(CONF_SERIAL_NUMBER): text_sensor.text_sensor_schema(
+                entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
             ),
             cv.Optional(CONF_PRECISION, default="High"): cv.enum(PRECISION_OPTIONS),
             cv.Optional(CONF_HEATER_POWER, default="High"): cv.enum(
@@ -76,11 +73,6 @@ CONFIG_SCHEMA = (
     .extend(i2c.i2c_device_schema(0x44))
 )
 
-TYPES = {
-    CONF_TEMPERATURE: "set_temp_sensor",
-    CONF_HUMIDITY: "set_humidity_sensor",
-}
-
 
 async def to_code(config: ConfigType) -> None:
     var = await i2c.new_i2c_component(config)
@@ -90,7 +82,8 @@ async def to_code(config: ConfigType) -> None:
     cg.add(var.set_heater_time_value(config[CONF_HEATER_TIME]))
     cg.add(var.set_heater_duty_value(config[CONF_HEATER_MAX_DUTY]))
 
-    for key, funcName in TYPES.items():
-        if key in config:
-            sens = await sensor.new_sensor(config[key])
-            cg.add(getattr(var, funcName)(sens))
+    sensors = sensor.sub_sensors(config, hub=var)
+    await sensors(CONF_TEMPERATURE, var.set_temp_sensor)
+    await sensors(CONF_HUMIDITY)
+
+    await text_sensor.sub_text_sensors(config, hub=var)(CONF_SERIAL_NUMBER)

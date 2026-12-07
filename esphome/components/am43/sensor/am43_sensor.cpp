@@ -10,31 +10,27 @@ ESPHOME_LOG_TAG(TAG, "am43");
 
 void Am43::dump_config() {
   ESP_LOGCONFIG(TAG, "AM43");
-  LOG_SENSOR(" ", "Battery", this->battery_);
-  LOG_SENSOR(" ", "Illuminance", this->illuminance_);
+  LOG_SENSOR(" ", "Battery", this->battery_sensor_);
+  LOG_SENSOR(" ", "Illuminance", this->illuminance_sensor_);
 }
 
 void Am43::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t gattc_if, esp_ble_gattc_cb_param_t *param) {
   switch (event) {
     case ESP_GATTC_DISCONNECT_EVT: {
       this->node_state = espbt::ClientState::IDLE;
-      if (this->battery_ != nullptr)
-        this->battery_->publish_state(NAN);
-      if (this->illuminance_ != nullptr)
-        this->illuminance_->publish_state(NAN);
+      PUBLISH_STATE(this->battery_sensor_, NAN);
+      PUBLISH_STATE(this->illuminance_sensor_, NAN);
       break;
     }
     case ESP_GATTC_SEARCH_CMPL_EVT: {
-      auto *chr = this->parent_->get_characteristic(AM43_SERVICE_UUID, AM43_CHARACTERISTIC_UUID);
-      if (chr == nullptr) {
+      this->char_handle_ = this->parent_->find_char_handle(AM43_SERVICE_UUID, AM43_CHARACTERISTIC_UUID);
+      if (this->char_handle_ == 0) {
         if (this->parent_->get_characteristic(AM43_TUYA_SERVICE_UUID, AM43_TUYA_CHARACTERISTIC_UUID) != nullptr) {
           ESP_LOGE(TAG, "[%s] Detected a Tuya AM43 which is not supported, sorry.", this->parent_->address_str());
         } else {
-          ESP_LOGE(TAG, "[%s] No control service found at device, not an AM43..?", this->parent_->address_str());
+          ESP_LOGW(TAG, "[%s] Not an AM43?", this->parent_->address_str());
         }
-        break;
       }
-      this->char_handle_ = chr->handle;
       break;
     }
     case ESP_GATTC_REG_FOR_NOTIFY_EVT: {
@@ -48,17 +44,16 @@ void Am43::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t gattc_i
       Am43Decoder decoder;
       decoder.decode(param->notify.value, param->notify.value_len);
 
-      if (this->battery_ != nullptr && decoder.has_battery_level() && millis() - this->last_battery_update_ > 10000) {
-        this->battery_->publish_state(decoder.battery_level_);
-        this->last_battery_update_ = millis();
+      if (this->battery_sensor_ != nullptr && decoder.has_battery_level() && this->battery_update_.allow(millis())) {
+        this->battery_sensor_->publish_state(decoder.battery_level_);
       }
 
-      if (this->illuminance_ != nullptr && decoder.has_light_level()) {
-        this->illuminance_->publish_state(decoder.light_level_);
+      if (this->illuminance_sensor_ != nullptr && decoder.has_light_level()) {
+        this->illuminance_sensor_->publish_state(decoder.light_level_);
       }
 
       if (this->current_sensor_ > 0) {
-        if (this->illuminance_ != nullptr)
+        if (this->illuminance_sensor_ != nullptr)
           this->write_packet_(Am43Encoder::get_light_level_request());
         this->current_sensor_ = 0;
       }
@@ -75,20 +70,14 @@ void Am43::update() {
     return;
   }
   if (this->current_sensor_ == 0) {
-    if (this->battery_ != nullptr)
+    if (this->battery_sensor_ != nullptr)
       this->write_packet_(Am43Encoder::get_battery_level_request());
     this->current_sensor_++;
   }
 }
 
 void Am43::write_packet_(const Am43Packet &packet) {
-  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-const-cast) the IDF API takes a mutable buffer it only reads
-  auto status = esp_ble_gattc_write_char(this->parent_->get_gattc_if(), this->parent_->get_conn_id(),
-                                         this->char_handle_, packet.length, const_cast<uint8_t *>(packet.data),
-                                         ESP_GATT_WRITE_TYPE_NO_RSP, ESP_GATT_AUTH_REQ_NONE);
-  if (status) {
-    ESP_LOGW(TAG, "[%s] esp_ble_gattc_write_char failed, status=%d", this->parent_->address_str(), status);
-  }
+  this->parent_->write_char(this->char_handle_, packet.data, packet.length);
 }
 
 }  // namespace esphome::am43

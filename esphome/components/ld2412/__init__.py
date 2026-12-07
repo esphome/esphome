@@ -14,11 +14,10 @@ LD2412_ns = cg.esphome_ns.namespace("ld2412")
 LD2412Component = LD2412_ns.class_("LD2412Component", cg.Component, uart.UARTDevice)
 
 CONF_LD2412_ID = "ld2412_id"
+GATE_KEYS = cv.numbered_keys("gate_{}", 14, start=0)
 
 CONF_MAX_MOVE_DISTANCE = "max_move_distance"
 CONF_MAX_STILL_DISTANCE = "max_still_distance"
-CONF_MOVE_THRESHOLDS = [f"g{x}_move_threshold" for x in range(9)]
-CONF_STILL_THRESHOLDS = [f"g{x}_still_threshold" for x in range(9)]
 
 CONFIG_SCHEMA = (
     cv.Schema(

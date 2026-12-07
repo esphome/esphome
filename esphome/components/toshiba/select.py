@@ -3,7 +3,6 @@ from esphome.components import select
 import esphome.config_validation as cv
 from esphome.types import ConfigType
 
-from . import FILTER_SOURCE_FILES  # noqa: F401  pylint: disable=unused-import
 from .climate import ToshibaRas25j2kvsgNdClimate
 
 DEPENDENCIES = ["climate.toshiba"]
@@ -24,7 +23,6 @@ async def to_code(config: ConfigType) -> None:
     selects = select.sub_selects(config, parent=var)
     await selects(
         CONF_POWER_SELECTION,
-        var.set_power_selection_select,
         options=["100%", "75%", "50%", "Silent 1", "Silent 2"],
         apply="set_power_selection(index)",
     )

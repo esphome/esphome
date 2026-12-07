@@ -103,7 +103,7 @@ def range_segment_list(input: Any) -> list:
             raise cv.Invalid("Minimum distance is 0m")
         if m <= largest_distance:
             raise cv.Invalid(
-                "Distances must be delared from small to large "
+                "Distances must be declared from small to large "
                 "and they cannot contain each other"
             )
         largest_distance = m
@@ -120,15 +120,13 @@ MMWAVE_SETTINGS_SCHEMA = cv.Schema(
         cv.Optional(CONF_DETECTION_SEGMENTS): range_segment_list,
         cv.Optional(CONF_OUTPUT_LATENCY): {
             cv.Required(CONF_DELAY_AFTER_DETECT): cv.templatable(
-                cv.All(
-                    cv.positive_time_period_milliseconds,
-                    cv.Range(max=cv.TimePeriod(seconds=1638.375)),
+                cv.time_period_range(
+                    cv.positive_time_period_milliseconds, max="1638.375s"
                 )
             ),
             cv.Required(CONF_DELAY_AFTER_DISAPPEAR): cv.templatable(
-                cv.All(
-                    cv.positive_time_period_milliseconds,
-                    cv.Range(max=cv.TimePeriod(seconds=1638.375)),
+                cv.time_period_range(
+                    cv.positive_time_period_milliseconds, max="1638.375s"
                 )
             ),
         },

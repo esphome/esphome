@@ -30,7 +30,7 @@ RGB_ORDERS = [
 BASE_SCHEMA = light.ADDRESSABLE_LIGHT_SCHEMA.extend(
     {
         cv.GenerateID(CONF_OUTPUT_ID): cv.declare_id(FastLEDLightOutput),
-        cv.Required(CONF_NUM_LEDS): cv.positive_not_null_int,
+        cv.Required(CONF_NUM_LEDS): cv.int_range(min=1, max=65535),
         cv.Optional(CONF_RGB_ORDER): cv.one_of(*RGB_ORDERS, upper=True),
         cv.Optional(CONF_MAX_REFRESH_RATE): cv.positive_time_period_microseconds,
     }
@@ -42,6 +42,8 @@ async def new_fastled_light(config: ConfigType) -> MockObj:
     await cg.register_component(var, config)
 
     cg.add_optional(var.set_max_refresh_rate, config.get(CONF_MAX_REFRESH_RATE))
+    buffer = light.static_led_buffer(config[CONF_OUTPUT_ID], config[CONF_NUM_LEDS], 3)
+    cg.add(var.set_buffer(buffer, config[CONF_NUM_LEDS]))
 
     if CORE.is_esp32:
         from esphome.components.esp32 import add_idf_component
