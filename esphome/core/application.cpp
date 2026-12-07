@@ -62,6 +62,9 @@ void Application::setup() {
   insertion_sort_by_priority<decltype(this->components_.begin()), &Component::get_actual_setup_priority>(
       this->components_.begin(), this->components_.end());
 
+  // Due at once, so the first loop scans every poller armed below whatever the clock reads (host starts anywhere)
+  this->next_poll_due_ = millis();
+
   // Initialize looping_components_ early so enable_pending_loops_() works during setup
   this->calculate_looping_components_();
 
