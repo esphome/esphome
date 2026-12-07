@@ -81,19 +81,14 @@ void I2SAudioComponent::release_tx_channel() {
     this->tx_in_use_ = false;
     // A failed DMA resync can leave TX disabled. Restore the clocks before the microphone keeps listening.
     if (!this->continuous_tx_running_.load(std::memory_order_acquire)) {
-      const esp_err_t err = i2s_channel_enable(this->tx_handle_);
+      const esp_err_t err = this->restore_idle_tx_();
       if (err != ESP_OK) {
         ESP_LOGE(TAG, "Failed to restore idle TX: %s", esp_err_to_name(err));
         this->status_set_warning();
         this->idle_tx_restore_warning_ = true;
-      } else {
-        this->set_continuous_tx_running(true);
-        if (this->idle_tx_restore_warning_) {
-          this->status_clear_warning();
-          this->idle_tx_restore_warning_ = false;
-        }
       }
     }
+    this->clear_idle_tx_warning_if_running();
     this->update_rx_channel_();
     return;
   }
@@ -103,18 +98,65 @@ void I2SAudioComponent::release_tx_channel() {
   this->update_rx_channel_();
 }
 
+esp_err_t I2SAudioComponent::pause_continuous_tx() {
+  if (!this->continuous_tx_running_.load(std::memory_order_acquire))
+    return ESP_OK;
+
+  this->audio_in_->full_duplex_rx_clock_changed(false);
+  const esp_err_t err = i2s_channel_disable(this->tx_handle_);
+  if (err == ESP_OK) {
+    this->continuous_tx_running_.store(false, std::memory_order_release);
+  } else {
+    this->audio_in_->full_duplex_rx_clock_changed(true);
+  }
+  return err;
+}
+
+esp_err_t I2SAudioComponent::resume_continuous_tx() {
+  const esp_err_t err = i2s_channel_enable(this->tx_handle_);
+  if (err == ESP_OK) {
+    this->audio_in_->full_duplex_rx_clock_changed(true);
+    this->continuous_tx_running_.store(true, std::memory_order_release);
+  }
+  return err;
+}
+
+esp_err_t I2SAudioComponent::discard_continuous_tx_audio() {
+  const esp_err_t err = this->pause_continuous_tx();
+  return err == ESP_OK ? this->restore_idle_tx_() : err;
+}
+
+esp_err_t I2SAudioComponent::restore_idle_tx_() {
+  // The driver retains DMA contents when disabling TX. Finish preloading zeros before restarting it.
+  // This also completes any partial silence preload left by a failed speaker start or resync.
+  static constexpr uint8_t SILENCE[256]{};
+  size_t loaded;
+  do {
+    const esp_err_t err = i2s_channel_preload_data(this->tx_handle_, SILENCE, sizeof(SILENCE), &loaded);
+    if (err != ESP_OK)
+      return err;
+  } while (loaded == sizeof(SILENCE));
+  return this->resume_continuous_tx();
+}
+
+void I2SAudioComponent::clear_idle_tx_warning_if_running() {
+  if (this->idle_tx_restore_warning_ && this->continuous_tx_running_.load(std::memory_order_acquire)) {
+    this->status_clear_warning();
+    this->idle_tx_restore_warning_ = false;
+  }
+}
+
 bool I2SAudioComponent::start_idle_tx_() {
   // Keep one ISR callback registered while TX runs, forwarding completion events only
   // while a speaker owns the channel.
   const i2s_event_callbacks_t callbacks{.on_sent = on_bus_tx_sent};
   esp_err_t err = i2s_channel_register_event_callback(this->tx_handle_, &callbacks, this);
   if (err == ESP_OK)
-    err = i2s_channel_enable(this->tx_handle_);
+    err = this->resume_continuous_tx();
   if (err != ESP_OK) {
     ESP_LOGE(TAG, "Failed to start idle TX: %s", esp_err_to_name(err));
     return false;
   }
-  this->set_continuous_tx_running(true);
   return true;
 }
 

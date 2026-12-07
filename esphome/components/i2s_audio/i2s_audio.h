@@ -53,6 +53,8 @@ class I2SAudioIn : public I2SAudioBase {
   /// @brief Called by the parent on the main loop just before it enables the full duplex RX channel, which clears
   /// its receive queue. The channel is still disabled, so event callbacks can be registered on it.
   virtual void full_duplex_rx_enabling(i2s_chan_handle_t rx_handle, uint32_t dma_desc_num) = 0;
+  /// @brief Invalidates capture times while TX is paused and across the resulting gap in the RX clock.
+  virtual void full_duplex_rx_clock_changed(bool running) = 0;
 #endif
 };
 
@@ -85,9 +87,12 @@ class I2SAudioComponent final : public Component {
   void set_audio_in(I2SAudioIn *audio_in) { this->audio_in_ = audio_in; }
   void set_audio_out(I2SAudioOut *audio_out) { this->audio_out_ = audio_out; }
   void set_keep_tx_active(bool keep_tx_active) { this->keep_tx_active_ = keep_tx_active; }
-  void set_continuous_tx_running(bool running) {
-    this->continuous_tx_running_.store(running, std::memory_order_release);
-  }
+  esp_err_t pause_continuous_tx();
+  esp_err_t resume_continuous_tx();
+  /// @brief Discards queued TX audio and restarts the bus with silence. Speaker task only.
+  esp_err_t discard_continuous_tx_audio();
+  /// @brief Clears a previous idle TX restore warning after the clocks are back. Main loop only.
+  void clear_idle_tx_warning_if_running();
 
   /// @brief True when a microphone and a speaker share this bus at the same time.
   bool is_full_duplex() const { return this->audio_in_ != nullptr && this->audio_out_ != nullptr; }
@@ -145,6 +150,7 @@ class I2SAudioComponent final : public Component {
   bool update_rx_channel_();
   /// @brief Run the TX clock with zeroed DMA buffers while no speaker owns the channel.
   bool start_idle_tx_();
+  esp_err_t restore_idle_tx_();
   static bool on_bus_tx_sent(i2s_chan_handle_t handle, i2s_event_data_t *event, void *context);
 
   I2SAudioIn *audio_in_{nullptr};

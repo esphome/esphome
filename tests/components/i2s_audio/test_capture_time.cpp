@@ -64,4 +64,19 @@ TEST(I2SCaptureTime, CountBackIsBoundedByTheQueue) {
       NEWEST_US - (1 + DESC_NUM) * BUFFER_US);
 }
 
+TEST(I2SCaptureTime, UnknownWhilePausedAndAcrossTheClockGap) {
+  // The newest buffer finished 2 ms after TX resumed. This read includes pre-pause samples.
+  const int64_t resume_us = NEWEST_US - 2000;
+  EXPECT_EQ(dma_capture_time_us(2 * BUFFER_BYTES, 0, 0, NEWEST_US, BUFFER_BYTES, BUFFER_BYTES, DESC_NUM, BUFFER_BYTES,
+                                STREAM_INFO, INT64_MAX),
+            0);
+  EXPECT_EQ(dma_capture_time_us(2 * BUFFER_BYTES, 0, 0, NEWEST_US, BUFFER_BYTES, BUFFER_BYTES, DESC_NUM, BUFFER_BYTES,
+                                STREAM_INFO, resume_us),
+            0);
+  // One descriptor later its first frame and its EOF are both after the gap.
+  EXPECT_EQ(dma_capture_time_us(3 * BUFFER_BYTES, 0, 0, NEWEST_US + BUFFER_US, 2 * BUFFER_BYTES, BUFFER_BYTES, DESC_NUM,
+                                BUFFER_BYTES, STREAM_INFO, resume_us),
+            NEWEST_US);
+}
+
 }  // namespace esphome::i2s_audio::testing

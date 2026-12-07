@@ -179,7 +179,7 @@ void I2SAudioSpeaker::run_speaker_task() {
   if (successful_setup && continuous_tx) {
     // Idle TX has already freed descriptors. Reset to a cold start so each preloaded DMA buffer has
     // exactly one matching write record before forwarding completion events.
-    this->drain_lockstep_(0);
+    successful_setup = this->drain_lockstep_(0);
   }
 #endif
 
@@ -198,14 +198,16 @@ void I2SAudioSpeaker::run_speaker_task() {
       i2s_channel_register_event_callback(this->tx_handle_, &callbacks, this);
     }
 
-    if (i2s_channel_enable(this->tx_handle_) != ESP_OK) {
+#ifdef USE_I2S_AUDIO_FULL_DUPLEX
+    const esp_err_t enable_result =
+        continuous_tx ? this->parent_->resume_continuous_tx() : i2s_channel_enable(this->tx_handle_);
+#else
+    const esp_err_t enable_result = i2s_channel_enable(this->tx_handle_);
+#endif
+    if (enable_result != ESP_OK) {
       ESP_LOGV(TAG, "Failed to enable I2S channel");
       successful_setup = false;
     }
-#ifdef USE_I2S_AUDIO_FULL_DUPLEX
-    if (successful_setup && continuous_tx)
-      this->parent_->set_continuous_tx_running(true);
-#endif
   }
 
   if (!successful_setup) {
@@ -240,6 +242,15 @@ void I2SAudioSpeaker::run_speaker_task() {
 
       if (event_group_bits & SpeakerEventGroupBits::COMMAND_STOP) {
         xEventGroupClearBits(this->event_group_, SpeakerEventGroupBits::COMMAND_STOP);
+#ifdef USE_I2S_AUDIO_FULL_DUPLEX
+        if (continuous_tx) {
+          this->parent_->set_tx_sent_callback(nullptr, nullptr);
+          const esp_err_t err = this->parent_->discard_continuous_tx_audio();
+          if (err != ESP_OK) {
+            ESP_LOGE(TAG, "Failed to discard queued TX audio: %s", esp_err_to_name(err));
+          }
+        }
+#endif
         ESP_LOGV(TAG, "Exiting: COMMAND_STOP received");
         break;
       }
