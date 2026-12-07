@@ -507,7 +507,7 @@ void LTRAlsPs501Component::apply_lux_calculation_(AlsReadings &data) {
 }
 
 void LTRAlsPs501Component::publish_data_part_1_(AlsReadings &data) {
-  PUBLISH_STATE(this->proximity_counts_sensor_, this->ps_readings_);
+  PUBLISH_STATE(this->ps_counts_sensor_, this->ps_readings_);
   PUBLISH_STATE(this->ambient_light_sensor_, data.lux);
   PUBLISH_STATE(this->infrared_counts_sensor_, data.ch1);
   PUBLISH_STATE(this->full_spectrum_counts_sensor_, data.ch0);
