@@ -101,7 +101,7 @@ number:
     id: fs_num
     name: Frame size
     min_value: 0
-    max_value: 17
+    max_value: 19
     step: 1
     optimistic: true
     set_action:

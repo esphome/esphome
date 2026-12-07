@@ -31,8 +31,6 @@ CONFIG_SCHEMA = {
 
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_LD2410S_ID])
-    binary_sensors = binary_sensor.sub_binary_sensors(config)
-    await binary_sensors(CONF_HAS_TARGET, hub.set_target_binary_sensor)
-    await binary_sensors(
-        CONF_CALIBRATION_RUNNING, hub.set_calibration_running_binary_sensor
+    await binary_sensor.sub_binary_sensors(config, hub=hub).each(
+        CONF_HAS_TARGET, CONF_CALIBRATION_RUNNING
     )

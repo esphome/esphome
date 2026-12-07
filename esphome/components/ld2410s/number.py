@@ -184,7 +184,6 @@ async def to_code(config: ConfigType) -> None:
     )
     await numbers(
         CONF_SCAN_TIME,
-        hub.set_scan_time_number,
         apply="control_scan_time(entity, value)",
         min_value=10,  # the vendor's range; shorter scans see too little and much longer ones never end
         max_value=600,

@@ -78,14 +78,14 @@ CONFIG_SCHEMA = {
 
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_LD2410S_ID])
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_DISTANCE, hub.set_distance_sensor)
-    await sensors(CONF_CALIBRATION_PROGRESS, hub.set_calibration_progress_sensor)
-    if CONF_DETECTION_STATE in config or CONF_TARGET_GATE in config:
+    sensors = sensor.sub_sensors(config, hub=hub)
+    await sensors.each(CONF_DISTANCE, CONF_CALIBRATION_PROGRESS)
+    gates = [f"gate_{gate}" for gate in range(GATE_COUNT)]
+    if (
+        CONF_DETECTION_STATE in config
+        or CONF_TARGET_GATE in config
+        or any(CONF_ENERGY in config.get(gate, {}) for gate in gates)
+    ):
         cg.add_define(STANDARD_OUTPUT_DEFINE)
-    await sensors(CONF_DETECTION_STATE, hub.set_detection_state_sensor)
-    await sensors(CONF_TARGET_GATE, hub.set_target_gate_sensor)
-    for gate in range(GATE_COUNT):
-        if (conf := config.get(f"gate_{gate}", {}).get(CONF_ENERGY)) is not None:
-            cg.add_define(STANDARD_OUTPUT_DEFINE)
-            cg.add(hub.set_energy_sensor(gate, await sensor.new_sensor(conf)))
+    await sensors.each(CONF_DETECTION_STATE, CONF_TARGET_GATE)
+    await sensors.indexed(gates, CONF_ENERGY)
