@@ -1,0 +1,51 @@
+# A RAM disk stands in for flash storage.
+# sntp needs the network stack; the database itself does not.
+wifi:
+  ssid: MySSID
+  password: password1
+
+storage:
+  - platform: ram_disk
+    id: tsdb_disk
+    size: 64KB
+    block_size: 4096
+
+filesystem:
+  - platform: littlefs
+    id: tsdb_fs
+    storage_id: tsdb_disk
+    vfs_path: /tsdb
+    format_if_mount_failed: true
+
+tsdb:
+  id: tsdb_test
+  filesystem_id: tsdb_fs
+  max_file_size: 16KB
+  time_id: tsdb_time
+  file: history.tsdb
+  on_missing: sentinel
+  columns:
+    - sensor: tsdb_temperature
+      name: temperature
+      scale_factor: 10.0
+    - sensor: tsdb_humidity
+      name: humidity
+      scale_factor: 10.0
+      offset: 0.0
+
+sensor:
+  - platform: template
+    id: tsdb_temperature
+    name: TSDB temperature
+    lambda: return 21.4f;
+    update_interval: 60s
+  - platform: template
+    id: tsdb_humidity
+    name: TSDB humidity
+    lambda: return 48.0f;
+    update_interval: 60s
+
+time:
+  - platform: sntp
+    id: tsdb_time
+    timezone: UTC

@@ -1,0 +1,33 @@
+# Clock-free build: no `time:` platform, so `USE_TIME` is not defined and tsdb
+# must compile without the time component's sources (require_time: false).
+storage:
+  - platform: ram_disk
+    id: tsdb_disk
+    size: 64KB
+    block_size: 4096
+
+filesystem:
+  - platform: littlefs
+    id: tsdb_fs
+    storage_id: tsdb_disk
+    vfs_path: /tsdb
+    format_if_mount_failed: true
+
+tsdb:
+  id: tsdb_test
+  filesystem_id: tsdb_fs
+  max_file_size: 16KB
+  require_time: false
+  file: history.tsdb
+  on_missing: sentinel
+  columns:
+    - sensor: tsdb_temperature
+      name: temperature
+      scale_factor: 10.0
+
+sensor:
+  - platform: template
+    id: tsdb_temperature
+    name: TSDB temperature
+    lambda: return 21.4f;
+    update_interval: 60s
