@@ -212,10 +212,13 @@ void ModbusTcpUart::read_parent_() {
       }
       case Take::TAKE_FRAME: {
         if (this->server_) {
-          // One request at a time, until the last one is answered or overdue.
+          // One request at a time, until the last one is answered or overdue. A request the reader has started
+          // stays until its tail is read, so the next one never joins its first bytes.
           uint32_t now = App.get_loop_component_start_time();
-          bool busy = this->available() != 0 || this->txn_pending_;
-          if (busy && now - this->request_ms_ < this->reply_timeout_ms_) {
+          const size_t unread_rx = this->available();
+          const bool started = unread_rx != 0 && unread_rx < this->rx_last_len_;
+          bool busy = unread_rx != 0 || this->txn_pending_;
+          if (busy && (started || now - this->request_ms_ < this->reply_timeout_ms_)) {
             used = 0;
             break;
           }

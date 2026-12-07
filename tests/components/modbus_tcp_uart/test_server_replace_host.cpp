@@ -77,6 +77,31 @@ TEST(ModbusTcpUartServer, UnreadRequestIsReplacedWhenOverdue) {
   EXPECT_EQ(taken[3], 0x01);
 }
 
+TEST(ModbusTcpUartServer, ARequestTheReaderHasStartedIsReadWholeBeforeItIsReplaced) {
+  // The reader takes 3 bytes of request 7 (01 03 00 00 00 01 84 0A), then request 7 is overdue.
+  Pipe pipe;
+  ServerLink link(&pipe);
+  link.push(7, 1, PDU, sizeof(PDU));
+  uint8_t taken[16];
+  ASSERT_TRUE(link.read_array(taken, 3));
+  link.expire();
+  link.push(1, 1, PDU_REG1, sizeof(PDU_REG1));
+
+  // The reader gets the other 5 bytes of request 7, not request 1 behind its first 3 bytes.
+  ASSERT_EQ(link.available(), 5u);
+  ASSERT_TRUE(link.read_array(taken + 3, 5));
+  const uint8_t request_7[] = {0x01, 0x03, 0x00, 0x00, 0x00, 0x01, 0x84, 0x0A};
+  EXPECT_EQ(std::memcmp(taken, request_7, sizeof(request_7)), 0);
+
+  // Then request 1 replaces it and comes whole.
+  link.deliver();
+  EXPECT_EQ(link.txn(), 1);
+  ASSERT_EQ(link.available(), 8u);
+  ASSERT_TRUE(link.read_array(taken, 8));
+  const uint8_t request_1[] = {0x01, 0x03, 0x00, 0x01, 0x00, 0x01, 0xD5, 0xCA};
+  EXPECT_EQ(std::memcmp(taken, request_1, sizeof(request_1)), 0);
+}
+
 TEST(ModbusTcpUartServer, PipelinedRequestsAreAnsweredInOrder) {
   Pipe pipe;
   ServerLink link(&pipe);
