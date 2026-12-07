@@ -48,6 +48,7 @@ static constexpr uint8_t FRAME_MAGIC = 0x16;
 static constexpr uint8_t TIMER_ARMED = 0x80;
 static constexpr uint8_t FLAG_SWING = 0x01;
 static constexpr uint8_t FLAGS_DEFAULT = 0x04;
+static constexpr uint8_t FLAG_POWER_TOGGLE = 0x08;
 // Two preamble items, the header, 8 bits per byte, and the footer mark, space and mark.
 static constexpr uint32_t TRANSMIT_ITEMS = 2 * 2 + 2 + FRAME_SIZE * 8 * 2 + 3;
 
@@ -58,6 +59,12 @@ static uint8_t checksum(const uint8_t *frame) {
     sum += high_nibble(frame[i]) + low_nibble(frame[i]);
   }
   return low_nibble(sum);
+}
+
+// Whether the timer byte is armed for the frame's own clock time, so the unit acts on it at once.
+static bool timer_fires_now(const uint8_t *frame, uint8_t timer) {
+  const uint16_t timer_min = bcd_to_uint8(timer & 0x3F) * 60 + ((timer & 0x40) ? 30 : 0);
+  return (timer & TIMER_ARMED) != 0 && timer_min == bcd_to_uint8(frame[3]) * 60 + bcd_to_uint8(frame[2]);
 }
 
 void DaikinBrc52a61Climate::transmit_state() {
@@ -93,7 +100,17 @@ bool DaikinBrc52a61Climate::on_receive(remote_base::RemoteReceiveData data) {
     return false;
   }
 
-  this->mode = from_ir_code(MODES, low_nibble(frame[1]), climate::CLIMATE_MODE_OFF);
+  // Power is set by a timer that fires at once, as this component sends it, or flipped by the remote's power button.
+  bool on = this->mode != climate::CLIMATE_MODE_OFF;
+  if (timer_fires_now(frame, frame[4])) {
+    on = true;
+  } else if (timer_fires_now(frame, frame[5])) {
+    on = false;
+  } else if (frame[7] & FLAG_POWER_TOGGLE) {
+    on = !on;
+  }
+  this->mode =
+      on ? from_ir_code(MODES, low_nibble(frame[1]), climate::CLIMATE_MODE_HEAT_COOL) : climate::CLIMATE_MODE_OFF;
   this->fan_mode = from_ir_code(FANS, high_nibble(frame[1]), climate::CLIMATE_FAN_AUTO);
   this->target_temperature = bcd_to_uint8(frame[6]);
   this->swing_mode = (frame[7] & FLAG_SWING) ? climate::CLIMATE_SWING_VERTICAL : climate::CLIMATE_SWING_OFF;
