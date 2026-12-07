@@ -87,7 +87,7 @@ class UARTBridgePipe final : public UARTSink {
   uint32_t progress_us_{0};
   // When the last paced write returned; what the line sent since then fits again.
   uint32_t last_write_end_us_{0};
-  // When the armed wake timer runs the pending send.
+  // When the armed wake timer runs the pending send; 0 while none is armed.
   uint32_t wake_at_us_{0};
   RateLimiter<DROP_LOG_INTERVAL_MS> drop_log_;
   // Bytes dropped while drop_log_ held the warning back.
@@ -112,7 +112,6 @@ class UARTBridgePipe final : public UARTSink {
   // The block going out starts a frame; the last polled block was cut at BLOCK_SIZE and no frame gap has followed.
   bool new_frame_{true};
   bool cut_{false};
-  bool wake_armed_{false};
 };
 
 /// Copies bytes both ways between two UARTs, a block at a time.

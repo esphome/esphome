@@ -155,22 +155,22 @@ bool UARTBridgePipe::receive_(uint32_t now_us) {
 // Runs a pass when a send that waits may go on; 0 cancels. The fast loop does not run for these waits.
 void UARTBridgePipe::wake_after_(uint32_t now_us, uint32_t wait_us) {
   if (wait_us == 0) {
-    if (this->wake_armed_) {
+    if (this->wake_at_us_ != 0) {
       App.scheduler.cancel_timeout(this);
-      this->wake_armed_ = false;
+      this->wake_at_us_ = 0;
     }
     return;
   }
-  const uint32_t at_us = now_us + wait_us;
-  if (this->wake_armed_ && at_us == this->wake_at_us_) {
+  // 0 means no timer, so a deadline that lands on it is kept 1 us later; the delay below is unchanged.
+  const uint32_t at_us = std::max<uint32_t>(1, now_us + wait_us);
+  if (at_us == this->wake_at_us_) {
     return;
   }
-  this->wake_armed_ = true;
   this->wake_at_us_ = at_us;
   // Rounded up to whole milliseconds. The scheduler counts whole milliseconds, so it can still run up to one early;
   // send_() checks the wait again and the next pass arms the rest.
   App.scheduler.set_timeout(this, (wait_us + 999) / 1000, [this]() {
-    this->wake_armed_ = false;
+    this->wake_at_us_ = 0;
     this->poll();
   });
 }

@@ -378,6 +378,24 @@ TEST(UARTBridge, WaitForTheLineArmsATimerInsteadOfTheFastLoop) {
   EXPECT_EQ(FastLoopRequests::count(), before);
 }
 
+TEST(UARTBridge, TimerWithItsDeadlineOnZeroIsCancelledToo) {
+  // 0 is the value for no timer; a deadline that lands on it still counts as one.
+  Link<VirtualEnd, WireUart> link(0, 9600, TO_WIRE);
+  auto &[a, b, pipe] = link;
+  b.room = 0;
+  const auto first = frame(200);
+  const auto second = frame(8, 0x80);
+  a.inject_rx(first.data(), first.size());
+  a.inject_rx(second.data(), second.size());
+  b.room = SIZE_MAX;
+  const uint32_t hold = 208334 + GAP_9600_US;
+  const uint32_t start = 0u - hold;
+  EXPECT_TRUE(pipe.poll(start));
+  EXPECT_FALSE(pipe.poll(start + hold));
+  ASSERT_EQ(b.writes.size(), 2u);
+  EXPECT_FALSE(take_wake(pipe));
+}
+
 TEST(UARTBridge, FastLoopRunsOnlyWhileAFrameComesIn) {
   const uint8_t before = FastLoopRequests::count();
   Link<> link(9600, 9600, FROM_WIRE | TO_WIRE);
