@@ -16,6 +16,7 @@
 #include "esphome/core/helpers.h"
 
 #include <cstdint>
+#include <span>
 
 namespace esphome::tcp_uart {
 
@@ -82,6 +83,12 @@ class TcpUart : public uart::UARTComponent, public Component {
   bool peek_byte(uint8_t *data) override;
   bool read_array(uint8_t *data, size_t len) override;
   size_t available() override { return static_cast<size_t>(this->rx_end_ - this->rx_start_); }
+  /// The unread bytes in place, for parsing without a copy. Valid until consume() or the next loop().
+  std::span<const uint8_t> unread() const {
+    return {this->rx_ + this->rx_start_, static_cast<size_t>(this->rx_end_ - this->rx_start_)};
+  }
+  /// Marks the first len unread bytes as read; len is at most unread().size().
+  void consume(size_t len) { this->rx_start_ += static_cast<uint16_t>(len); }
   // Same room write_array() grants, so consumers can apply backpressure.
   size_t available_for_write() override {
     Link *link = this->tx_link_();
