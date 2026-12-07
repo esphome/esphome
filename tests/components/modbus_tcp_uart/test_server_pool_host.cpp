@@ -1,21 +1,22 @@
 #include <gtest/gtest.h>
 
-#include <arpa/inet.h>
 #include <chrono>
 #include <csignal>
 #include <cstdint>
 #include <memory>
-#include <netinet/in.h>
-#include <poll.h>
-#include <sys/socket.h>
 #include <thread>
-#include <unistd.h>
 #include <vector>
 
 #include "common.h"
 #include "esphome/core/wake.h"
 
 #if defined(USE_HOST) && defined(USE_TCP_UART_MAX_CONNECTIONS)
+
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <poll.h>
+#include <sys/socket.h>
+#include <unistd.h>
 
 namespace esphome::modbus_tcp_uart::testing {
 namespace {
