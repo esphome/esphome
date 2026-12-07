@@ -1,5 +1,6 @@
 from collections.abc import Coroutine
 from dataclasses import dataclass, field
+from enum import Enum
 import itertools
 from logging import getLogger
 import math
@@ -841,6 +842,15 @@ def is_unclocked(uart_id: ID) -> bool:
     return any(str(uart) == str(uart_id) for uart in _get_data().unclocked)
 
 
+class Framing(Enum):
+    """Data bits, parity and stop bits of a UART, for final_validate_device_schema(framing=...)."""
+
+    F_8N1 = (8, "NONE", 1)
+    F_8E1 = (8, "EVEN", 1)
+    F_8N2 = (8, "NONE", 2)
+    F_7E1 = (7, "EVEN", 1)
+
+
 def final_validate_device_schema(
     name: str,
     *,
@@ -848,10 +858,18 @@ def final_validate_device_schema(
     baud_rate: int | None = None,
     require_tx: bool = False,
     require_rx: bool = False,
+    framing: Framing | None = None,
     data_bits: int | None = None,
     parity: str | None = None,
     stop_bits: int | None = None,
 ):
+    if framing is not None:
+        if (data_bits, parity, stop_bits) != (None, None, None):
+            raise ValueError(
+                "framing cannot be combined with data_bits, parity or stop_bits"
+            )
+        data_bits, parity, stop_bits = framing.value
+
     def validate_baud_rate(value):
         if value != baud_rate:
             raise cv.Invalid(

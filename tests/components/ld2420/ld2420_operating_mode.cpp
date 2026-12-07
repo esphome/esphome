@@ -64,4 +64,15 @@ TEST_F(LD2420OperatingModeTest, OlderFirmwareOnlySupportsSimpleMode) {
   this->expect_mode_(OP_SIMPLE_MODE, 2, false);
 }
 
+TEST(LD2420RestoredOperatingMode, OnlyNormalAndSimpleAreRestored) {
+  EXPECT_EQ(restored_operating_mode(OP_NORMAL_MODE), OP_NORMAL_MODE);
+  EXPECT_EQ(restored_operating_mode(OP_SIMPLE_MODE), OP_SIMPLE_MODE);
+  // Calibrate does not survive a restart
+  EXPECT_EQ(restored_operating_mode(OP_CALIBRATE_MODE), OP_NORMAL_MODE);
+  // Nothing saved (the load leaves the default) or a value from no known mode
+  EXPECT_EQ(restored_operating_mode(0), OP_NORMAL_MODE);
+  EXPECT_EQ(restored_operating_mode(4), OP_NORMAL_MODE);
+  EXPECT_EQ(restored_operating_mode(0xFF), OP_NORMAL_MODE);
+}
+
 }  // namespace esphome::ld2420::testing
