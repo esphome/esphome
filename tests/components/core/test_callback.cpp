@@ -327,4 +327,17 @@ TEST(LazyCallbackManager, ArgumentTypeMayBeIncompleteAtDeclaration) {
   EXPECT_EQ(seen, 7);
 }
 
+struct Ready {
+  bool ready;
+  bool is_ready() const { return this->ready; }
+};
+
+TEST(CallbackReturn, MemberFunctionPointer) {
+  auto cb = Callback<bool(const Ready *)>::create(&Ready::is_ready);
+  Ready yes{true};
+  Ready no{false};
+  EXPECT_TRUE(cb.call(&yes));
+  EXPECT_FALSE(cb.call(&no));
+}
+
 }  // namespace esphome::core::testing

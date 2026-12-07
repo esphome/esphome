@@ -2188,7 +2188,7 @@ template<typename R, typename... Ts> struct Callback<R(Ts...)> {
           void *ptr;
           DecayF fn;
         } stored{c};
-        return static_cast<R>(stored.fn(args...));
+        return static_cast<R>(std::invoke(stored.fn, args...));
       };
       return cb;
     } else {
@@ -2196,7 +2196,7 @@ template<typename R, typename... Ts> struct Callback<R(Ts...)> {
       // Intentionally never freed: callbacks in ESPHome are registered during setup()
       // and live for device lifetime. Same lifetime as the previous std::function approach.
       auto *stored = new DecayF(std::forward<F>(callable));
-      return {[](void *c, Ts... args) -> R { return static_cast<R>((*static_cast<DecayF *>(c))(args...)); },
+      return {[](void *c, Ts... args) -> R { return static_cast<R>(std::invoke(*static_cast<DecayF *>(c), args...)); },
               static_cast<void *>(stored)};
     }
   }
@@ -2214,7 +2214,7 @@ template<typename R, typename... Ts> struct Callback<R(Ts...)> {
     auto *box = new Boxed{{[](Box *b) { delete static_cast<Boxed *>(b); }},  // NOLINT(cppcoreguidelines-owning-memory)
                           std::forward<F>(callable)};
     return {[](void *c, Ts... args) -> R {
-              return static_cast<R>(static_cast<Boxed *>(static_cast<Box *>(c))->fn(args...));
+              return static_cast<R>(std::invoke(static_cast<Boxed *>(static_cast<Box *>(c))->fn, args...));
             },
             static_cast<Box *>(box)};
   }
