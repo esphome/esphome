@@ -204,6 +204,14 @@ void TuyaUART::start_init_retry_() {
   this->set_interval(INIT_RETRY_INTERVAL_ID, INIT_HEARTBEAT_INTERVAL, [this] { this->retry_init_(); });
 }
 
+// The warning status stays while a heartbeat is unanswered or the initialization waits for the first report
+void TuyaUART::clear_warning_() {
+  const bool init_waits =
+      this->init_state_ == TuyaInitState::INIT_DATAPOINT && this->datapoint_query_misses_ >= MAX_DATAPOINT_QUERY_MISSES;
+  if (!this->heartbeat_missed_ && !init_waits)
+    this->status_clear_warning();
+}
+
 void TuyaUART::log_init_failure_() {
   if (this->init_failure_logged_ && this->init_failure_state_ == this->init_state_)
     return;
@@ -226,6 +234,7 @@ void TuyaUART::finish_init_() {
   this->init_state_ = TuyaInitState::INIT_DONE;
   this->init_failed_ = false;
   this->init_failure_logged_ = false;
+  this->clear_warning_();
   // the retry of the init steps, started by setup() without a heartbeat
   if (!this->heartbeat_)
     this->cancel_interval(INIT_RETRY_INTERVAL_ID);
@@ -380,17 +389,23 @@ void TuyaUART::handle_command_(uint8_t command, uint8_t version, const uint8_t *
         ESP_LOGV(TAG, "MCU Heartbeat (0x%02X)", buffer[0]);
       }
       this->protocol_version_ = version;
-      if (this->heartbeat_missed_) {
+      // not a late reply and not a heartbeat that no sent one waits for
+      if (answered && this->heartbeat_missed_) {
         this->heartbeat_missed_ = false;
-        this->status_clear_warning();
+        this->clear_warning_();
       }
       if (len != 0 && buffer[0] == 0) {
         ESP_LOGI(TAG, "MCU restarted");
         this->init_state_ = TuyaInitState::INIT_HEARTBEAT;
         this->init_failure_logged_ = false;
         this->datapoint_query_misses_ = 0;
-        // the datapoint query of the new initialization brings every value
-        this->queried_datapoint_pending_ = false;
+        this->clear_warning_();
+        // the datapoint query of the new initialization may not bring the value of a dropped write: its entities
+        // go back to the last value from the MCU
+        if (this->queried_datapoint_pending_) {
+          this->queried_datapoint_pending_ = false;
+          this->defer([this, id = this->queried_datapoint_id_]() { this->republish_datapoint_(id); });
+        }
         if (!this->heartbeat_) {
           // the end of the first initialization stopped it
           this->start_init_retry_();
@@ -805,6 +820,9 @@ void TuyaUART::process_command_queue_() {
                                     ++this->datapoint_query_misses_ >= MAX_DATAPOINT_QUERY_MISSES;
         this->init_failed_ = this->heartbeat_ && !query_given_up;
         this->log_init_failure_();
+        // until the first report or an MCU restart
+        if (query_given_up)
+          this->status_set_warning(LOG_STR("MCU does not answer the datapoint query"));
       } else if (dropped == TuyaCommandType::DATAPOINT_DELIVER) {
         // The MCU may have taken it without a report: a datapoint query brings the entities to its real state. Not
         // with datapoint_query: false or before the initialization ends; to an MCU that left three queries unanswered

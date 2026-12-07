@@ -120,8 +120,12 @@ class TuyaUART final : public Tuya, public uart::UARTDevice {
   void retry_init_();
   void start_init_retry_();
   void log_init_failure_();
+<<<<<<< HEAD
   void start_datapoint_step_();
   void finish_init_();
+=======
+  void clear_warning_();
+>>>>>>> tuya-mcu-recovery
   void start_network_status_();
   void send_wifi_status_();
   void resend_wifi_status_();

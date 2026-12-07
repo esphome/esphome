@@ -291,6 +291,19 @@ TEST_F(TuyaWatchdogTest, FirstMissIsLoggedUntilTheNextReply) {
   EXPECT_FALSE(this->sut_.status_has_warning());
 }
 
+// A heartbeat that no sent one waits for is not the reply: the warning stays
+TEST_F(TuyaWatchdogTest, UnsolicitedHeartbeatDoesNotEndTheWarning) {
+  this->initialized_();
+  this->heartbeat_without_reply_();
+
+  this->mcu_(HEARTBEAT, {0x01});
+  EXPECT_TRUE(this->heartbeat_missed_());
+  EXPECT_TRUE(this->sut_.status_has_warning());
+
+  this->heartbeat_with_reply_();
+  EXPECT_FALSE(this->sut_.status_has_warning());
+}
+
 TEST_F(TuyaWatchdogTest, FirstReplyTimeoutIsNotAMiss) {
   this->initialized_();
   this->send_heartbeat_();
@@ -609,6 +622,26 @@ TEST_F(TuyaWatchdogTest, UnansweredFollowUpQueryRepublishesTheLastReport) {
   App.scheduler.call(millis());
   EXPECT_TRUE(published.empty());
   this->expire_reply_();
+  App.scheduler.call(millis());
+
+  EXPECT_EQ(published, std::vector<bool>{false});
+}
+
+// An MCU restart ends the wait for the query that followed a dropped write: the last report is published again
+TEST_F(TuyaWatchdogTest, McuRestartRepublishesTheLastReportOfADroppedWrite) {
+  this->initialized_();
+  this->mcu_(DATAPOINT_REPORT, {0x01, 0x01, 0x00, 0x01, 0x00});
+  std::vector<bool> published;
+  this->sut_.register_listener(1, [&published](const TuyaDatapoint &dp) { published.push_back(dp.value_bool); });
+  published.clear();
+
+  this->write_bool_(1, true);
+  this->expire_reply_();
+  this->allow_send_();
+  this->loop_();
+  App.scheduler.call(millis());
+  EXPECT_TRUE(published.empty());
+  this->mcu_(HEARTBEAT, {0x00});
   App.scheduler.call(millis());
 
   EXPECT_EQ(published, std::vector<bool>{false});
@@ -1017,10 +1050,13 @@ TEST_F(TuyaWatchdogTest, UnansweredDatapointQueryDoesNotRestartTheInitialization
     EXPECT_EQ(occurrences(this->uart_.tx, frame(PRODUCT_QUERY, {}, MODULE_VERSION)), 0U);
     EXPECT_EQ(occurrences(this->uart_.tx, frame(DATAPOINT_QUERY, {}, MODULE_VERSION)), round < 2 ? 1U : 0U);
     EXPECT_EQ(this->sut_.get_init_state(), TuyaInitState::INIT_DATAPOINT);
+    // the warning status from the third miss until the first report
+    EXPECT_EQ(this->sut_.status_has_warning(), round == 2);
   }
 
   this->mcu_(DATAPOINT_REPORT, {0x01, 0x01, 0x00, 0x01, 0x01});
   EXPECT_EQ(this->sut_.get_init_state(), TuyaInitState::INIT_DONE);
+  EXPECT_FALSE(this->sut_.status_has_warning());
 }
 
 // datapoint_query: false: the reply to the WiFi status ends the initialization, the query is not written
@@ -1109,9 +1145,11 @@ TEST_F(TuyaWatchdogTest, WithoutHeartbeatAnUnansweredDatapointQueryStopsAfterThr
     this->retry_init_();
     EXPECT_EQ(occurrences(this->uart_.tx, frame(DATAPOINT_QUERY, {}, MODULE_VERSION)), round < 2 ? 1U : 0U);
   }
+  EXPECT_TRUE(this->sut_.status_has_warning());
 
   this->mcu_(DATAPOINT_REPORT, {0x01, 0x01, 0x00, 0x01, 0x01});
   EXPECT_EQ(this->sut_.get_init_state(), TuyaInitState::INIT_DONE);
+  EXPECT_FALSE(this->sut_.status_has_warning());
 }
 
 // heartbeat: false: an MCU restart after the initialization starts the init retry again
