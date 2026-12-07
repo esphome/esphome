@@ -60,11 +60,12 @@ FINAL_VALIDATE_SCHEMA = _final_validate
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_TMC2209_ID])
     var = await cg.new_component(config, hub)
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_ACTUAL_CURRENT, var.set_actual_current_sensor)
-    await sensors(CONF_STALLGUARD_RESULT, var.set_stallguard_result_sensor)
-    await sensors(CONF_MOTOR_LOAD, var.set_motor_load_sensor)
-    await sensors(CONF_PWM_SCALE_SUM, var.set_pwm_scale_sum_sensor)
-    await sensors(CONF_PWM_SCALE_AUTO, var.set_pwm_scale_auto_sensor)
-    await sensors(CONF_PWM_OFS_AUTO, var.set_pwm_ofs_auto_sensor)
-    await sensors(CONF_PWM_GRAD_AUTO, var.set_pwm_grad_auto_sensor)
+    await sensor.sub_sensors(config, hub=var).each(
+        CONF_ACTUAL_CURRENT,
+        CONF_STALLGUARD_RESULT,
+        CONF_MOTOR_LOAD,
+        CONF_PWM_SCALE_SUM,
+        CONF_PWM_SCALE_AUTO,
+        CONF_PWM_OFS_AUTO,
+        CONF_PWM_GRAD_AUTO,
+    )

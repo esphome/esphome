@@ -131,8 +131,8 @@ CONFIG_SCHEMA_BASE = cv.Schema(
 
 async def to_code_base(config: ConfigType) -> MockObj:
     var = await cg.new_component(config)
-    sensors = sensor.sub_sensors(config)
-    if await sensors(CONF_TEMPERATURE, var.set_temperature_sensor):
+    sensors = sensor.sub_sensors(config, hub=var)
+    if await sensors(CONF_TEMPERATURE):
         temperature_config = config[CONF_TEMPERATURE]
         cg.add(
             var.set_temperature_oversampling_config(
@@ -143,7 +143,7 @@ async def to_code_base(config: ConfigType) -> MockObj:
             var.set_temperature_iir_filter_config(temperature_config[CONF_IIR_FILTER])
         )
 
-    if await sensors(CONF_PRESSURE, var.set_pressure_sensor):
+    if await sensors(CONF_PRESSURE):
         pressure_config = config[CONF_PRESSURE]
         cg.add(var.set_pressure_oversampling_config(pressure_config[CONF_OVERSAMPLING]))
         cg.add(var.set_pressure_iir_filter_config(pressure_config[CONF_IIR_FILTER]))

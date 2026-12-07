@@ -111,9 +111,8 @@ CONFIG_SCHEMA = cv.All(
             cv.Required(CONF_HOST): socket.ipv4_host,
             cv.Optional(CONF_PORT, default=5900): cv.port,
             cv.Optional(CONF_PASSWORD): cv.sensitive(validate_password),
-            cv.Optional(CONF_RECONNECT_INTERVAL, default="5s"): cv.All(
-                cv.positive_time_period_milliseconds,
-                cv.Range(min=cv.TimePeriod(seconds=1)),
+            cv.Optional(CONF_RECONNECT_INTERVAL, default="5s"): cv.time_period_range(
+                cv.positive_time_period_milliseconds, min="1s"
             ),
             cv.Optional(
                 CONF_UPDATE_DELAY, default="200ms"

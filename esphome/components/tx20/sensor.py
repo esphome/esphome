@@ -45,8 +45,8 @@ CONFIG_SCHEMA = cv.Schema(
 async def to_code(config: ConfigType) -> None:
     var = await cg.new_component(config)
 
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_WIND_SPEED, var.set_wind_speed_sensor)
-    await sensors(CONF_WIND_DIRECTION_DEGREES, var.set_wind_direction_degrees_sensor)
+    await sensor.sub_sensors(config, hub=var).each(
+        CONF_WIND_SPEED, CONF_WIND_DIRECTION_DEGREES
+    )
 
     await cg.add_pin(var.set_pin, config[CONF_PIN])

@@ -52,9 +52,8 @@ CONFIG_SCHEMA = cv.All(
             cv.GenerateID(): cv.declare_id(SX127xSensor),
             cv.GenerateID(CONF_SX127X_ID): cv.use_id(SX127x),
             # Sampled from loop(), so not more often than the main loop runs
-            cv.Optional(CONF_SAMPLE_INTERVAL, default="100ms"): cv.All(
-                cv.positive_time_period_milliseconds,
-                cv.Range(min=cv.TimePeriod(milliseconds=20)),
+            cv.Optional(CONF_SAMPLE_INTERVAL, default="100ms"): cv.time_period_range(
+                cv.positive_time_period_milliseconds, min="20ms"
             ),
             cv.Required(CONF_NOISE_FLOOR): sensor.sensor_schema(
                 unit_of_measurement=UNIT_DECIBEL_MILLIWATT,
