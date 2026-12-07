@@ -75,7 +75,12 @@ class SdSpi : public storage::BlockDevice,
   void uncache_(uint32_t sector, uint32_t count);
   storage::StorageError flush_run_(uint32_t max_sectors);
   uint32_t read_block_count_();
-  uint8_t xfer_() { return this->transfer_byte(0xFF); }
+  uint8_t xfer_() {
+    // Aligned, so ESP-IDF does not allocate a DMA copy of the receive byte
+    alignas(4) uint8_t data = 0xFF;
+    this->transfer_array(&data, 1);
+    return data;
+  }
   void receive_(uint8_t *buf, uint32_t len);
   void send_(const uint8_t *buf, uint32_t len);
   void set_warning_(bool warning);
@@ -94,7 +99,6 @@ class SdSpi : public storage::BlockDevice,
   CardType type_{CardType::CARD_TYPE_UNKNOWN};
   // Why cached data was lost since the last sync(), which reports it
   storage::StorageError write_error_{storage::StorageError::STORAGE_ERROR_NONE};
-  bool fast_{false};
   bool init_warned_{false};      // This card already failed to start, so retries log at verbose level
   bool warning_pending_{false};  // warning_ was set off the main loop, for loop() to apply
   bool warning_{false};          // The last state asked for

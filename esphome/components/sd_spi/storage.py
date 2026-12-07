@@ -30,10 +30,18 @@ def max_data_rate(value: float) -> float:
     return value
 
 
+def check_spi_mode(config: ConfigType) -> ConfigType:
+    """SD cards sample data on the rising clock edge, which SPI modes 0 and 3 have."""
+    mode = config.get(spi.CONF_SPI_MODE)
+    if mode is not None and str(mode) not in ("MODE0", "MODE3", "0", "3"):
+        raise cv.Invalid("SD cards need SPI mode 0 or 3", [spi.CONF_SPI_MODE])
+    return config
+
+
 sd_spi_ns = cg.esphome_ns.namespace("sd_spi")
 SdSpi = sd_spi_ns.class_("SdSpi", storage.BlockDevice, cg.Component, spi.SPIDevice)
 
-CONFIG_SCHEMA = (
+CONFIG_SCHEMA = cv.All(
     storage.block_device_schema(SdSpi)
     .extend(
         {
@@ -57,7 +65,8 @@ CONFIG_SCHEMA = (
                 nrf52="8MHz",
             ): cv.All(spi.SPI_DATA_RATE_SCHEMA, max_data_rate),
         }
-    )
+    ),
+    check_spi_mode,
 )
 
 FINAL_VALIDATE_SCHEMA = spi.final_validate_device_schema(

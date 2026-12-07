@@ -545,4 +545,76 @@ TEST(SdSpi, CardAnsweringIdleIsStartedAgain) {
 }
 #endif
 
+TEST(SdSpi, SmallestCacheWaitsForMoreWrites) {
+  FakeCard card({});
+  TestSdSpi sd(&card);
+  sd.set_write_cache(2);
+  sd.start();
+  std::vector<uint8_t> out(SECTOR);
+  fill(out, 8);
+  const uint32_t commands = card.commands;
+  ASSERT_EQ(sd.program(5, 0, out.data(), SECTOR), StorageError::STORAGE_ERROR_NONE);
+  sd.tick();
+  EXPECT_EQ(card.commands, commands);
+  sd.tick(PAST_FLUSH_DELAY_MS);
+  EXPECT_EQ(card_sector(card, 5), out);
+}
+
+TEST(SdSpi, OldCachedDataIsWrittenInBoundedRuns) {
+  static constexpr uint16_t BIG_CACHE = 64;
+  FakeCard card({});
+  TestSdSpi sd(&card);
+  sd.set_write_cache(BIG_CACHE);
+  sd.start();
+  std::vector<uint8_t> out(SECTOR);
+  fill(out, 9);
+  for (uint32_t i = 0; i != BIG_CACHE / 2; i++)
+    ASSERT_EQ(sd.program(i, 0, out.data(), SECTOR), StorageError::STORAGE_ERROR_NONE);
+  sd.age_cache(1000);
+  sd.tick();
+  EXPECT_EQ(card_sector(card, 15), out);
+  EXPECT_NE(card_sector(card, 16), out);
+  sd.tick();
+  EXPECT_EQ(card_sector(card, 31), out);
+}
+
+TEST(SdSpi, WriteLaterThanTheLoopTimeIsNotOld) {
+  FakeCard card({});
+  TestSdSpi sd(&card);
+  sd.set_write_cache(CACHE_SECTORS);
+  sd.start();
+  std::vector<uint8_t> out(SECTOR);
+  fill(out, 10);
+  const uint32_t commands = card.commands;
+  ASSERT_EQ(sd.program(5, 0, out.data(), SECTOR), StorageError::STORAGE_ERROR_NONE);
+  // The loop pass started before the write
+  sd.tick(static_cast<uint32_t>(-10));
+  EXPECT_EQ(card.commands, commands);
+}
+
+#ifdef USE_HOST
+TEST(SdSpi, SyncClearsWarningOnceStatusIsGood) {
+  FakeCard card({});
+  TestSdSpi sd(&card);
+  sd.start();
+  main_loop_thread() = pthread_self();
+  card.status = 0x08;  // card controller error
+  EXPECT_EQ(sd.sync(), StorageError::STORAGE_ERROR_IO);
+  EXPECT_TRUE(sd.status_has_warning());
+  card.status = 0;
+  EXPECT_EQ(sd.sync(), StorageError::STORAGE_ERROR_NONE);
+  EXPECT_FALSE(sd.status_has_warning());
+  main_loop_thread() = pthread_t{};
+}
+#endif
+
+TEST(SdSpi, UnchangedRateKeepsTheSpiDevice) {
+  FakeCard card({});
+  TestSdSpi sd(&card);
+  sd.set_data_rate(100000);
+  sd.start();
+  ASSERT_EQ(sd.get_card_state(), CardState::CARD_STATE_READY);
+  EXPECT_EQ(sd.rates.size(), 1u);
+}
+
 }  // namespace esphome::sd_spi::testing

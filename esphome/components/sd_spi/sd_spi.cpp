@@ -211,14 +211,15 @@ void SdSpi::loop() {
     this->disable_loop();
     return;
   }
+  // Signed, as a write from another task can be later than the time this loop pass started
   const uint32_t now = App.get_loop_component_start_time();
-  if (now - this->dirty_since_ >= MAX_DIRTY_MS) {
+  if (static_cast<int32_t>(now - this->dirty_since_) >= static_cast<int32_t>(MAX_DIRTY_MS)) {
     // Waits for a busy card, so a card that stays busy times out and is dropped
-    while (this->cache_used_ != 0 && this->state_ == CardState::CARD_STATE_READY)
-      this->flush_run_(this->cache_capacity_);
+    this->flush_run_(MAX_LOOP_RUN);
     return;
   }
-  if (now - this->last_write_ < FLUSH_DELAY_MS && this->cache_used_ < this->cache_capacity_ / 2)
+  if (static_cast<int32_t>(now - this->last_write_) < static_cast<int32_t>(FLUSH_DELAY_MS) &&
+      this->cache_used_ <= this->cache_capacity_ / 2)
     return;
   if (this->card_ready_())
     this->flush_run_(MAX_LOOP_RUN);
@@ -300,13 +301,14 @@ void SdSpi::drop_card_() {
   }
 }
 
+// Changing the rate makes a new SPI device, so this is skipped when the rate stays the same
 void SdSpi::set_fast_(bool fast) {
-  if (this->fast_ == fast)
+  const uint32_t rate = fast ? this->fast_rate_ : clamp_at_most(this->fast_rate_, SLOW_RATE);
+  if (rate == this->data_rate_)
     return;
   this->spi_teardown();
-  this->data_rate_ = fast ? this->fast_rate_ : clamp_at_most(this->fast_rate_, SLOW_RATE);
+  this->data_rate_ = rate;
   this->spi_setup();
-  this->fast_ = fast;
 }
 
 void SdSpi::select_() { this->enable(); }
@@ -394,7 +396,8 @@ bool SdSpi::read_data_(uint8_t *buf, uint32_t len) {
 
 // The card is busy programming the block afterwards; whatever comes next waits for that
 bool SdSpi::write_data_(uint8_t token, const uint8_t *buf) {
-  this->transfer_byte(token);
+  this->xfer_();  // The card needs at least one byte between its response and the data token
+  this->write_byte(token);
   this->send_(buf, SECTOR_SIZE);
   this->xfer_();  // CRC, not checked in SPI mode
   this->xfer_();
@@ -567,7 +570,7 @@ template<typename F> StorageError SdSpi::write_sectors_once_(uint32_t sector, ui
       ok = (i == 0 || this->wait_ready_(BUSY_TIMEOUT_MS)) && this->write_data_(TOKEN_START_MULTI_WRITE, block_at(i));
     if (r1 == R1_READY) {
       ok = this->wait_ready_(BUSY_TIMEOUT_MS) && ok;
-      this->transfer_byte(TOKEN_STOP_MULTI_WRITE);
+      this->write_byte(TOKEN_STOP_MULTI_WRITE);
       this->xfer_();
     }
   }
@@ -660,7 +663,10 @@ StorageError SdSpi::device_sync() {
   this->deselect_();
   if (r1 & R1_IDLE)
     return this->fail_(StorageError::STORAGE_ERROR_TIMEOUT);
-  return r1 == R1_READY && r2 == 0 ? StorageError::STORAGE_ERROR_NONE : this->fail_(StorageError::STORAGE_ERROR_IO);
+  if (r1 != R1_READY || r2 != 0)
+    return this->fail_(StorageError::STORAGE_ERROR_IO);
+  this->set_warning_(false);
+  return StorageError::STORAGE_ERROR_NONE;
 }
 
 }  // namespace esphome::sd_spi
