@@ -56,6 +56,15 @@ TEST(ModbusServerFrameLength, MiscFixedAndUnknown) {
   EXPECT_EQ(server_frame_length(unknown, sizeof(unknown)), MIN_FRAME_SIZE);
 }
 
+// The FIFO reply's 2-byte byte count gives its length, capped at the FIFO count and 31 values.
+TEST(ModbusServerFrameLength, FifoReplyFollowsItsByteCount) {
+  const uint8_t two_values[] = {0x01, static_cast<uint8_t>(FC::READ_FIFO_QUEUE), 0x00, 0x06};
+  EXPECT_EQ(server_frame_length(two_values, 3), 6);  // byte count not complete yet
+  EXPECT_EQ(server_frame_length(two_values, sizeof(two_values)), 1 + 3 + 6 + 2);
+  const uint8_t too_long[] = {0x01, static_cast<uint8_t>(FC::READ_FIFO_QUEUE), 0x01, 0x00};
+  EXPECT_EQ(server_frame_length(too_long, sizeof(too_long)), 1 + 3 + 64 + 2);
+}
+
 // --- client_frame_length ---------------------------------------------------
 
 TEST(ModbusClientFrameLength, TooShortReturnsMinimum) {

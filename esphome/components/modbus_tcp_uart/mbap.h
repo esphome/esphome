@@ -82,7 +82,7 @@ inline size_t write_rtu(uint8_t *dst, uint8_t unit, const uint8_t *pdu, size_t p
 
 /// Length of the RTU frame at the start of buf as its function code gives it, or 0 for a code without a known length.
 /// replies: buf holds what a server sends. buf holds at least 2 bytes. A link without a modbus hub needs this copy of
-/// the modbus component's server_frame_length() and client_frame_length(); only the Read FIFO Queue reply differs.
+/// the modbus component's server_frame_length() and client_frame_length().
 inline size_t rtu_frame_length(const uint8_t *buf, size_t len, bool replies) {
   static constexpr uint8_t MAX_READ_BYTES = 250;         // 2000 coils or 125 registers
   static constexpr uint8_t MAX_WRITE_BYTES = 246;        // 1968 coils or 123 registers
