@@ -142,7 +142,8 @@ bool StreamingModel::load_model_() {
     }
 
     if (!is_probability_quantization(output->type == kTfLiteInt8, output->params.scale, output->params.zero_point)) {
-      ESP_LOGW(TAG, "The output is not quantized as a probability (scale %f, zero point %d), so detection is unreliable",
+      ESP_LOGW(TAG,
+               "The output is not quantized as a probability (scale %f, zero point %d), so detection is unreliable",
                output->params.scale, static_cast<int>(output->params.zero_point));
     }
 
