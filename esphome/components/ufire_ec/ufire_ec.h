@@ -24,10 +24,10 @@ static const uint8_t COMMAND_MEASURE_TEMP = 40;
 static const uint8_t COMMAND_MEASURE_EC = 80;
 
 class UFireECComponent final : public PollingComponent, public i2c::I2CDevice {
-  SUB_SENSOR(temperature)
-  SUB_SENSOR(ec)
+  SUB_SENSORS((temperature, "Temperature Sensor"),  //
+              (ec, "EC Sensor"),                    //
+              (external_temperature, "Temperature Sensor external"))
   // Input sensor for temperature compensation
-  SUB_SENSOR(external_temperature)
 
  public:
   void setup() override;

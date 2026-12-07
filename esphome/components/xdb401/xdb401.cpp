@@ -33,8 +33,7 @@ void XDB401Component::dump_config() {
   LOG_I2C_DEVICE(this);
   LOG_UPDATE_INTERVAL(this);
   ESP_LOGCONFIG(TAG, "  Pressure Range: %u bar", this->pressure_range_bar_);
-  LOG_SENSOR("  ", "Pressure", this->pressure_sensor_);
-  LOG_SENSOR("  ", "Temperature", this->temperature_sensor_);
+  this->dump_sub_sensors_(TAG);
 }
 
 void XDB401Component::handle_comm_failure_(const char *message) {

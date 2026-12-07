@@ -56,8 +56,6 @@ void GroveGasMultichannelV2Component::dump_config() {
   LOG_I2C_DEVICE(this)
   LOG_UPDATE_INTERVAL(this);
   this->dump_sub_sensors_(TAG);
-  LOG_SENSOR("  ", "Carbon Monoxide", this->carbon_monoxide_sensor_);
-  LOG_SENSOR("  ", "TVOC", this->tvoc_sensor_);
 }
 
 }  // namespace esphome::grove_gas_mc_v2

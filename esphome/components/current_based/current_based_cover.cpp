@@ -137,13 +137,12 @@ void CurrentBasedCover::direction_idle_(float new_position) {
 
 void CurrentBasedCover::dump_config() {
   LOG_COVER("", "Endstop Cover", this);
-  LOG_SENSOR("  ", "Open Sensor", this->open_sensor_);
+  this->dump_sub_sensors_(TAG);
   ESP_LOGCONFIG(TAG, "  Open moving current threshold: %.11fA", this->open_moving_current_threshold_);
   if (this->open_obstacle_current_threshold_ != FLT_MAX) {
     ESP_LOGCONFIG(TAG, "  Open obstacle current threshold: %.11fA", this->open_obstacle_current_threshold_);
   }
   ESP_LOGCONFIG(TAG, "  Open Duration: %.1fs", this->open_duration_ / 1e3f);
-  LOG_SENSOR("  ", "Close Sensor", this->close_sensor_);
   ESP_LOGCONFIG(TAG, "  Close moving current threshold: %.11fA", this->close_moving_current_threshold_);
   if (this->close_obstacle_current_threshold_ != FLT_MAX) {
     ESP_LOGCONFIG(TAG, "  Close obstacle current threshold: %.11fA", this->close_obstacle_current_threshold_);

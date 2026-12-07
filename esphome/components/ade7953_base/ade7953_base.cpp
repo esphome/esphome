@@ -56,11 +56,6 @@ void ADE7953::setup() {
 void ADE7953::dump_config() {
   LOG_PIN("  IRQ Pin: ", irq_pin_);
   LOG_UPDATE_INTERVAL(this);
-  LOG_SENSOR("  ", "Voltage Sensor", this->voltage_sensor_);
-  LOG_SENSOR("  ", "Current A Sensor", this->current_a_sensor_);
-  LOG_SENSOR("  ", "Current B Sensor", this->current_b_sensor_);
-  LOG_SENSOR("  ", "Power Factor A Sensor", this->power_factor_a_sensor_);
-  LOG_SENSOR("  ", "Power Factor B Sensor", this->power_factor_b_sensor_);
   this->dump_sub_sensors_(TAG);
   ESP_LOGCONFIG(TAG,
                 "  USE_ACC_ENERGY_REGS: %d\n"

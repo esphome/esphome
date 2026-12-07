@@ -70,10 +70,6 @@ void BMI160Component::dump_config() {
   LOG_I2C_DEVICE(this);
   LOG_UPDATE_INTERVAL(this);
   this->dump_sub_sensors_(TAG);
-  LOG_SENSOR("  ", "Gyro X", this->gyroscope_x_sensor_);
-  LOG_SENSOR("  ", "Gyro Y", this->gyroscope_y_sensor_);
-  LOG_SENSOR("  ", "Gyro Z", this->gyroscope_z_sensor_);
-  LOG_SENSOR("  ", "Temperature", this->temperature_sensor_);
 }
 
 void BMI160Component::update() {

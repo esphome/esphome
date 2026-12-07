@@ -13,11 +13,11 @@ class BMI160Component final : public PollingComponent, public i2c::I2CDevice {
 
   SUB_SENSORS((acceleration_x, "Acceleration X"),  //
               (acceleration_y, "Acceleration Y"),  //
-              (acceleration_z, "Acceleration Z"))
-  SUB_SENSOR(temperature)
-  SUB_SENSOR(gyroscope_x)
-  SUB_SENSOR(gyroscope_y)
-  SUB_SENSOR(gyroscope_z)
+              (acceleration_z, "Acceleration Z"),  //
+              (temperature, "Temperature"),        //
+              (gyroscope_x, "Gyro X"),             //
+              (gyroscope_y, "Gyro Y"),             //
+              (gyroscope_z, "Gyro Z"))
 
  public:
   void setup() override;

@@ -8,11 +8,11 @@
 namespace esphome::mics_4514 {
 
 class MICS4514Component final : public PollingComponent, public i2c::I2CDevice {
-  SUB_SENSOR(carbon_monoxide)
-  SUB_SENSOR(nitrogen_dioxide)
-  SUB_SENSORS((methane, "Methane"),    //
-              (ethanol, "Ethanol"),    //
-              (hydrogen, "Hydrogen"),  //
+  SUB_SENSORS((carbon_monoxide, "Carbon Monoxide"),    //
+              (nitrogen_dioxide, "Nitrogen Dioxide"),  //
+              (methane, "Methane"),                    //
+              (ethanol, "Ethanol"),                    //
+              (hydrogen, "Hydrogen"),                  //
               (ammonia, "Ammonia"))
 
  public:

@@ -16,13 +16,13 @@ class EMC2101Sensor final : public PollingComponent {
   void update() override;
 
   /** Used by ESPHome framework. */
-  SUB_SENSOR(internal_temperature)
+  SUB_SENSORS((internal_temperature, "Internal temperature"),  //
+              (external_temperature, "External temperature"),  //
+              (speed, "Speed"),                                //
+              (duty_cycle, "Duty cycle"))
   /** Used by ESPHome framework. */
-  SUB_SENSOR(external_temperature)
   /** Used by ESPHome framework. */
-  SUB_SENSOR(speed)
   /** Used by ESPHome framework. */
-  SUB_SENSOR(duty_cycle)
 
  protected:
   Emc2101Component *parent_;

@@ -28,8 +28,8 @@ class XDB401Component final : public PollingComponent, public i2c::I2CDevice {
   bool measurement_in_progress_{false};
   uint8_t pressure_range_bar_{10};
 
-  SUB_SENSOR(temperature)
-  SUB_SENSOR(pressure)
+  SUB_SENSORS((temperature, "Temperature"),  //
+              (pressure, "Pressure"))
 };
 
 }  // namespace esphome::xdb401

@@ -119,10 +119,6 @@ void ATM90E26Component::dump_config() {
   LOG_PIN("  CS Pin: ", this->cs_);
   LOG_UPDATE_INTERVAL(this);
   this->dump_sub_sensors_(TAG);
-  LOG_SENSOR("  ", "PF A", this->power_factor_sensor_);
-  LOG_SENSOR("  ", "Active Forward Energy A", this->forward_active_energy_sensor_);
-  LOG_SENSOR("  ", "Active Reverse Energy A", this->reverse_active_energy_sensor_);
-  LOG_SENSOR("  ", "Frequency", this->frequency_sensor_);
 }
 
 uint16_t ATM90E26Component::read16_(uint8_t a_register) {

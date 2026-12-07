@@ -20,17 +20,17 @@ class AGS10Component final : public PollingComponent, public i2c::I2CDevice {
   /**
    * Sets TVOC sensor.
    */
-  SUB_SENSOR(tvoc)
+  SUB_SENSORS((tvoc, "TVOC Sensor"),                 //
+              (version, "Firmware Version Sensor"),  //
+              (resistance, "Resistance Sensor"))
 
   /**
    * Sets version info sensor.
    */
-  SUB_SENSOR(version)
 
   /**
    * Sets resistance info sensor.
    */
-  SUB_SENSOR(resistance)
 
   void setup() override;
 

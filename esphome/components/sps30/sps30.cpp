@@ -79,10 +79,6 @@ void SPS30Component::dump_config() {
   if (this->idle_interval_.has_value()) {
     ESP_LOGCONFIG(TAG, "  Idle interval: %" PRIu32 "s", this->idle_interval_.value() / 1000);
   }
-  LOG_SENSOR("  ", "PM1.0 Weight Concentration", this->pm_1_0_sensor_);
-  LOG_SENSOR("  ", "PM2.5 Weight Concentration", this->pm_2_5_sensor_);
-  LOG_SENSOR("  ", "PM4 Weight Concentration", this->pm_4_0_sensor_);
-  LOG_SENSOR("  ", "PM10 Weight Concentration", this->pm_10_0_sensor_);
   this->dump_sub_sensors_(TAG);
 }
 

@@ -31,8 +31,6 @@ void MICS4514Component::dump_config() {
   ESP_LOGCONFIG(TAG, "MICS 4514:");
   LOG_I2C_DEVICE(this);
   LOG_UPDATE_INTERVAL(this);
-  LOG_SENSOR("  ", "Nitrogen Dioxide", this->nitrogen_dioxide_sensor_);
-  LOG_SENSOR("  ", "Carbon Monoxide", this->carbon_monoxide_sensor_);
   this->dump_sub_sensors_(TAG);
 }
 void MICS4514Component::update() {

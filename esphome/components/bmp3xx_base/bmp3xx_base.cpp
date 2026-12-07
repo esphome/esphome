@@ -108,14 +108,13 @@ void BMP3XXComponent::dump_config() {
     ESP_LOGCONFIG(TAG, "  Data Rate Period: %" PRIu32 " ms", UINT32_C(5) << this->odr_.bit.odr_sel);
   }
   LOG_UPDATE_INTERVAL(this);
+  this->dump_sub_sensors_(TAG);
   if (this->temperature_sensor_) {
-    LOG_SENSOR("  ", "Temperature", this->temperature_sensor_);
-    ESP_LOGCONFIG(TAG, "    Oversampling: %s",
+    ESP_LOGCONFIG(TAG, "  Temperature Oversampling: %s",
                   LOG_STR_ARG(OversamplingStrings::get_log_str(this->temperature_oversampling_)));
   }
   if (this->pressure_sensor_) {
-    LOG_SENSOR("  ", "Pressure", this->pressure_sensor_);
-    ESP_LOGCONFIG(TAG, "    Oversampling: %s",
+    ESP_LOGCONFIG(TAG, "  Pressure Oversampling: %s",
                   LOG_STR_ARG(OversamplingStrings::get_log_str(this->pressure_oversampling_)));
   }
 }
