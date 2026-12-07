@@ -223,9 +223,8 @@ void FUSB302B::run_task_() {
         vTaskSuspend(nullptr);
     }
     if (bits & NOTIFY_REQUEST) {
-      // When unattached, the new voltage is simply used at the next attach
-      // Restart recovery already waits for capabilities, which use the latest requested voltage. If none arrive, the
-      // negotiation fails and reports the request as failed.
+      // When unattached, the new voltage is used at the next attach. Restart recovery already waits for capabilities,
+      // which use the latest voltage, and fails the request if none arrive.
       this->request_pending_ =
           this->attached_ &&
           (!this->waiting_for_source_caps_ ||
