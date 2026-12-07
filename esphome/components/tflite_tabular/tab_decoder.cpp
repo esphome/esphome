@@ -11,6 +11,10 @@ namespace esphome::tflite_tabular {
 ESPHOME_LOG_TAG(TAG, "tflite_tabular");
 
 bool TabularDecoder::decode(TfLiteTensor *const *outputs, size_t count) {
+  // A failed decode leaves no earlier result to be read.
+  this->value_ = 0.0f;
+  this->confidence_ = 0.0f;
+  this->class_id_ = -1;
   if (count != 1) {
     ESP_LOGE(TAG, "A tabular model needs 1 output, this one has %zu", count);
     return false;

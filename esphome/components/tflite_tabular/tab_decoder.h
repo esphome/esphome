@@ -24,7 +24,7 @@ class TabularDecoder final : public tflite_output_processor::OutputDecoder {
   bool regression_{false};
   float value_{0.0f};
   float confidence_{0.0f};
-  int class_id_{0};
+  int class_id_{-1};  // -1 without a classification result
 };
 
 }  // namespace esphome::tflite_tabular
