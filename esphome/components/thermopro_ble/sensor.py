@@ -51,9 +51,10 @@ CONFIG_SCHEMA = cv.All(
 async def to_code(config: ConfigType) -> None:
     var = await ble_device_base.new_ble_device(config, config[CONF_MAC_ADDRESS].as_hex)
 
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_TEMPERATURE, var.set_temperature_sensor)
-    await sensors(CONF_EXTERNAL_TEMPERATURE, var.set_external_temperature_sensor)
-    await sensors(CONF_HUMIDITY, var.set_humidity_sensor)
-    await sensors(CONF_BATTERY_LEVEL, var.set_battery_level_sensor)
-    await sensors(CONF_SIGNAL_STRENGTH, var.set_signal_strength_sensor)
+    await sensor.sub_sensors(config, hub=var).each(
+        CONF_TEMPERATURE,
+        CONF_EXTERNAL_TEMPERATURE,
+        CONF_HUMIDITY,
+        CONF_BATTERY_LEVEL,
+        CONF_SIGNAL_STRENGTH,
+    )

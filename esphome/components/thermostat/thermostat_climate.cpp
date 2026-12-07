@@ -1175,23 +1175,19 @@ void ThermostatClimate::dump_preset_config_(const char *preset_name, const Therm
   }
 }
 
-ThermostatPresetEntry ThermostatClimate::preset_entry_(uint8_t index) const {
-  ThermostatPresetEntry entry;
-  progmem_memcpy(&entry, &this->preset_config_[index], sizeof(entry));
-  return entry;
+progmem_ref_t<ThermostatPresetEntry> ThermostatClimate::preset_entry_(uint8_t index) const {
+  return progmem_load(&this->preset_config_[index]);
 }
 
-ThermostatCustomPresetEntry ThermostatClimate::custom_preset_entry_(uint8_t index) const {
-  ThermostatCustomPresetEntry entry;
-  progmem_memcpy(&entry, &this->custom_preset_config_[index], sizeof(entry));
-  return entry;
+progmem_ref_t<ThermostatCustomPresetEntry> ThermostatClimate::custom_preset_entry_(uint8_t index) const {
+  return progmem_load(&this->custom_preset_config_[index]);
 }
 
 void ThermostatClimate::change_preset_(climate::ClimatePreset preset) {
   // Linear search through preset configurations
   optional<ThermostatClimateTargetTempConfig> config;
   for (uint8_t i = 0; i < this->preset_count_; i++) {
-    auto entry = this->preset_entry_(i);
+    const auto &entry = this->preset_entry_(i);
     if (entry.preset == preset) {
       config = entry.config;
       break;
@@ -1220,7 +1216,7 @@ void ThermostatClimate::change_custom_preset_(const char *custom_preset, size_t 
   // Linear search through custom preset configurations
   optional<ThermostatClimateTargetTempConfig> config;
   for (uint8_t i = 0; i < this->custom_preset_count_; i++) {
-    auto entry = this->custom_preset_entry_(i);
+    const auto &entry = this->custom_preset_entry_(i);
     // Compare first len chars, then verify entry.name ends there (same length)
     if (strncmp(entry.name, custom_preset, len) == 0 && entry.name[len] == '\0') {
       config = entry.config;
@@ -1298,7 +1294,7 @@ ThermostatClimate::ThermostatClimate() = default;
 void ThermostatClimate::set_default_preset(const char *custom_preset) {
   // Find the preset in custom_preset_config_ and store pointer from there
   for (uint8_t i = 0; i < this->custom_preset_count_; i++) {
-    auto entry = this->custom_preset_entry_(i);
+    const auto &entry = this->custom_preset_entry_(i);
     if (strcmp(entry.name, custom_preset) == 0) {
       this->default_custom_preset_ = entry.name;
       return;
@@ -1552,7 +1548,7 @@ void ThermostatClimate::dump_config() {
   if (this->preset_count_ > 0) {
     ESP_LOGCONFIG(TAG, "  Supported PRESETS:");
     for (uint8_t i = 0; i < this->preset_count_; i++) {
-      auto entry = this->preset_entry_(i);
+      const auto &entry = this->preset_entry_(i);
       const auto *preset_name = LOG_STR_ARG(climate::climate_preset_to_string(entry.preset));
       ESP_LOGCONFIG(TAG, "    %s:%s", preset_name,
                     entry.preset == this->default_preset_ ? LOG_STR_LITERAL(" (default)") : "");
@@ -1563,7 +1559,7 @@ void ThermostatClimate::dump_config() {
   if (this->custom_preset_count_ > 0) {
     ESP_LOGCONFIG(TAG, "  Supported CUSTOM PRESETS:");
     for (uint8_t i = 0; i < this->custom_preset_count_; i++) {
-      auto entry = this->custom_preset_entry_(i);
+      const auto &entry = this->custom_preset_entry_(i);
       const auto *preset_name = entry.name;
       ESP_LOGCONFIG(TAG, "    %s:%s", preset_name,
                     (this->default_custom_preset_ != nullptr && strcmp(entry.name, this->default_custom_preset_) == 0)

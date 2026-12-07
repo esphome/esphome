@@ -13,6 +13,10 @@
 
 namespace esphome::sx126x {
 
+// Same range as the frequency config option
+static constexpr uint32_t MIN_FREQUENCY = 137000000;
+static constexpr uint32_t MAX_FREQUENCY = 1020000000;
+
 class SX126xListener {
  public:
   // Called from loop(). The packet is borrowed until this returns; copy what you keep.
@@ -81,6 +85,9 @@ class SX126x final : public Component {
   void set_tcxo_voltage(uint8_t tcxo_voltage) { this->requested_profile_.tcxo_voltage = tcxo_voltage; }
   void set_tcxo_delay(uint32_t tcxo_delay) { this->requested_profile_.tcxo_delay = tcxo_delay; }
   void run_image_cal();
+  // Moves the radio to another frequency without a reset, then receives or sleeps as configured. Ignored unless idle;
+  // an unconfigured or cold-sleeping radio gets it at its next configuration. Run run_image_cal() after a band change.
+  void retune(uint32_t frequency);
   // Mode changes and configuration are allowed during RX callbacks when the radio
   // is available; they never modify the borrowed packet buffer.
   void configure();
@@ -106,10 +113,12 @@ class SX126x final : public Component {
   void register_listener(SX126xListener *listener) { this->listeners_.push_back(listener); }
   // True while a packet is being received, or has been received and not yet read; sending would lose it.
   bool is_receiving() { return this->radio_.is_receiving(); }
+  // The power on the channel, in dBm, while the radio listens with no packet arriving, which is the noise floor;
+  // NAN while it sends, sleeps or receives a packet
+  float get_rssi_instant();
   Trigger<ByteView, float, float> *get_packet_trigger() { return &this->packet_trigger_; }
 
  private:
-  static void IRAM_ATTR gpio_intr(SX126x *arg) { arg->enable_loop_soon_any_context(); }
   void change_mode_(ModeCommand command, uint8_t arg = 0);
   // The only place that runs user code for a radio operation: loop scheduling, then status,
   // then the completion or packet listeners. SX126xRadio has already committed its state.

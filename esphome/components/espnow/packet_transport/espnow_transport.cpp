@@ -15,6 +15,8 @@ bool ESPNowTransport::should_send() { return this->parent_ != nullptr && !this->
 
 void ESPNowTransport::setup() {
   PacketTransport::setup();
+  if (this->is_failed())
+    return;
 
   if (this->parent_ == nullptr) {
     ESP_LOGE(TAG, "ESPNow component not set");

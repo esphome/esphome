@@ -17,11 +17,14 @@ documentation at https://developers.esphome.io explains the component lifecycle
 and the reasoning behind these rules. This skill lists the concrete things worth
 flagging in a review; read the matching skill for the detail behind any item.
 
-Only raise findings that the diff actually introduces or changes. Do not ask for
-drive-by cleanup of pre-existing code the PR did not touch.
+Findings that block are the ones the diff introduces or changes. A real bug you notice in pre-existing code
+the PR does not change, or inside a library, is still worth reporting, marked as pre-existing and not
+blocking. Do not ask for drive-by cleanup of pre-existing code the PR did not touch.
 
 For error paths that fail without telling the user (early returns, swallowed
 errors, ignored results), the `silent-failure-review` skill has its own checklist.
+
+For `mipi_spi`, `mipi_rgb` or `mipi_dsi` driver PRs, also load the `mipi-display-review` skill.
 
 ## Scope: shared code does not ride a component PR
 
@@ -41,7 +44,9 @@ helper and moves its callers at once).
 
 Not shared code: the component's own platform files (`esphome/components/<c>/sensor.py`,
 `text_sensor/__init__.py`, ...), its new `USE_*` lines in `esphome/core/defines.h`,
-and its `CODEOWNERS` entry.
+and its `CODEOWNERS` entry. Another ordinary component the change needs (for example
+`esp32_ble_server` under `improv_ble`) is not shared code either, nor is a codegen helper that only this
+PR uses.
 
 ## YAML language freeze
 
@@ -126,9 +131,9 @@ helper; `AGENTS.md` section 4 and the `component-codegen` skill have the detail.
 | `if (this->x_sensor_ != nullptr) this->x_sensor_->publish_state(v);` | `PUBLISH_STATE(this->x_sensor_, v);` (`esphome/core/entity_base.h`) |
 | set warning / `return` / clear warning around a bus result | `if (!this->status_comm_result(ok)) return;` |
 | set warning / `return` around an earlier step of a multi-step poll | `if (!this->status_comm_check(ok)) return;` |
-| warning set, but no `status_comm_result` or `status_clear_warning` on the success path | the last step uses `status_comm_result(ok)`, or the warning never clears |
+| warning set, but no `status_comm_result` or `status_clear_warning` on the success path | the last step uses `status_comm_result(ok)`, or the warning never clears; check early returns too ("device off", a failure that only publishes `NAN`) |
 | hand-written `set_x_sensor()` plus `x_sensor_` member | `SUB_SENSOR(x)`, `SUB_BINARY_SENSOR`, `SUB_TEXT_SENSOR`, `SUB_SWITCH`, ... |
-| `if CONF_X in config: s = await sensor.new_sensor(config[CONF_X])` plus setter | `sensors = sensor.sub_sensors(config)` then `await sensors(CONF_X, hub.set_x_sensor)` |
+| `if CONF_X in config: s = await sensor.new_sensor(config[CONF_X])` plus setter | `sensors = sensor.sub_sensors(config, hub=hub)` then `await sensors(CONF_X)` (calls `hub.set_x_sensor`) |
 | hand-written `{"a": MyEnum.MY_ENUM_A, ...}` dict | `MyEnum.options("a", "b", prefix="MY_ENUM_")` |
 | loops on `available()` / `read_byte()` | UART `read_available(on_byte)`, `discard_available()`, `LineReader<N>`, `FrameReader<N, HEADER...>`, `LengthFrameReader<N, FrameFormat<...>...>` |
 | hand-rolled CRC, checksum or bit loop | `crc8`, `crc16`, `xor_bytes`, `sum16_bytes`, `encode_uint16`, ... (`esphome/core/helpers.h`) |
@@ -167,10 +172,10 @@ detail.
 - **State that copies other state:** a `write_pending_` bool beside a timer (use the return value of
   `cancel_timeout(ID)`), a `has_x_` bool beside `x_` (use `NAN` or a sentinel), an enum that can be worked
   out from stored fields.
-- **Dead guards:** null checks on members codegen always sets, `is_failed()` checks in `loop()`, range
-  checks the schema already enforces, `default:` in a `switch` over every value of an `enum class` the
-  component sets itself (not one cast from bus data), calls that set a member to its default
-  (`set_cs_pin(nullptr)`).
+- **Dead guards:** null checks on members codegen always sets, `is_failed()` checks in `loop()`, range checks the
+  schema already enforces or on values only codegen or the component's own callers pass, `default:` in a `switch`
+  over every value of an `enum class` the component sets itself (not one cast from bus data), calls that set a
+  member to its default (`set_cs_pin(nullptr)`).
 - **Member layout:** field order that leaves padding, `int`/`uint32_t` for values that fit a `uint8_t`,
   an `enum class` without `: uint8_t`, several `bool` members that could share a byte. Each costs RAM per
   instance.
@@ -190,11 +195,88 @@ detail.
   of `const LogString *`.
 - **Leaf classes** that are not `final`.
 - **Unused helpers, includes and imports** left behind; lint does not catch most of them.
+- **Methods or arguments the PR adds that nothing calls**: ask to drop them unless they are public API (see
+  "Public API" below), such as a lambda method its docs PR documents.
 - **Comments that restate the code** or tell its history: a block comment that walks through the next
   ten lines, a docstring that repeats the signature, a derivation that a one-line note plus a datasheet
   section would cover.
 - **Tests:** near-identical test functions that differ only in inputs (ask for `pytest.mark.parametrize`
   or a table-driven gtest), tests that repeat another test, test YAML that sets options to their defaults.
+
+## Findings that keep coming back
+
+Automated and maintainer reviews raise these on PR after PR. Check each one; the fix is usually small.
+
+**State shared with another task**
+
+- Use `esphome::Mutex`, not `std::mutex`, for state shared with another task. A flag shared with another task is a
+  `std::atomic<uint8_t>`, not a `std::atomic<bool>`: GCC on Xtensa leaves `atomic<bool>::load()` as an out-of-line
+  call.
+
+**Lifecycle: before setup, after a failed setup**
+
+- Documented methods and actions can be called before `setup()`, from an `on_boot` automation or another
+  component. Check they cope, and that `setup()` does not drop a request queued before it (for example by
+  disabling the loop unconditionally).
+- Core stops calling a failed component, but actions, lambdas and other components still call its public
+  methods. Check those paths, and that a setup that fails partway registers no callbacks and leaves no rail
+  powered.
+
+**Data from devices and the network**
+
+- Check a field's length before reading it, check a count in a header against the bytes received, and reject
+  malformed input (a fraction where an integer is expected, a truncated sentence) instead of publishing it.
+- A templatable value from a user lambda skips the schema's range check: mask or check it at run time where a
+  bad value would corrupt other bits or misprogram the hardware.
+- Flag busy-waits, polled TX loops and flush loops that hold the main loop for tens of milliseconds at
+  realistic settings.
+
+**Build combinations and CI**
+
+- Code under one define must not use symbols declared only under another; check each `USE_*` combination
+  the PR's defines allow, and that a lambda-callable API does not exist only when a YAML action is used.
+- A new ESP-IDF call or struct field needs an `ESP_IDF_VERSION` guard or `require_idf_version` matching the
+  supported floor; check version comparisons across major versions (`>= 5.5.5` is also true for 6.0).
+- Flag what CI clang-tidy rejects: unused locals, parameter names that differ between declaration and
+  definition, int-to-pointer casts without `NOLINT(performance-no-int-to-ptr)`, `std::move` of a `const &`.
+- "Is X configured" checks `CORE.config` keys; `CORE.loaded_integrations` also lists platform parents.
+- Validation must reject values the C++ treats as unset (`0xFFFF`), sizes that make the feature useless, and
+  options accepted while their parent option is off and then ignored.
+
+**Dependencies**
+
+- A new chip component that duplicates the register map or protocol of an existing one should extend that
+  component instead.
+- Pin external libraries to a release or full commit SHA, never a branch. A library both the PlatformIO and the
+  ESP-IDF builds use is updated in `platformio.ini` and `esphome/idf_component.yml` together.
+
+## Do not raise
+
+Maintainers consistently decline these requests; do not ask for them. Each line names the request, not code to
+leave alone.
+
+- Asking to handle configurations or timing nobody runs: inverted or virtual UARTs on a bus line, hundreds of
+  entries where a device has a handful, a race that needs a task to stall between two statements.
+- Asking to roll back state after a failed flash or NVS write; a failed write means a full or broken partition, and
+  keeping the save queued for the next `sync()` is the contract.
+- Asking for tests that only repeat a data table, for production code restructured only so the host can test it,
+  for host tests of what the host cannot run (NVS, stack size), or for codegen tests of one-line helpers.
+- Asking for robustness that costs RAM per instance for a rare case (RAM is weighed at about eight times flash), or
+  for helpers that remove duplication but add significant flash or stack.
+- Complexity concerns about a handful of items where the alternative allocates on the heap.
+- Asking for locks or revalidation around main-loop state (see C++ conventions), or raising permission or
+  redaction concerns: ESPHome is a single-user system and configured values are logged like any other.
+- Asking a trigger to copy a `StringRef` or `ByteView` argument in case a user lambda keeps it; the argument is
+  valid only during the call. Component code that stores one past the call is still a bug.
+- Asking to fill an `EventPool` (or a similar pool) at setup as a general rule: some components grow it on first use
+  on purpose (espnow), so a device that never uses the feature spends no RAM. Check which the component chose.
+- Asking to replace a `set_interval` poll with a `set_timeout` that re-arms itself: the re-armed timeout rebuilds
+  its callback and holds an extra scheduler item each time, to save almost no CPU.
+- Asking to handle a hypothetical log listener, one the code under review does not register, that reacts to a
+  component's own log or debug lines by calling back into it: a raw logger callback, an API log subscriber, or a
+  `logger` `on_message` automation (including a `logger.log` action in it) that schedules or cancels timers, changes
+  the entity whose update is being logged, or logs again. `on_message` skips the scheduler's own tag, debug output
+  such as `debug_scheduler` is a diagnostic aid, and real configurations do not use one.
 
 ## Python conventions
 
@@ -228,6 +310,16 @@ detail.
   group builds. List-style packages or top-level merge keys block grouping.
 - Config-only checks use the `validate.*.yaml` prefix; compiled checks use
   `test.*.yaml`.
+- Ask whether each new test would fail with the change reverted: a recorder that cannot tell one bulk write
+  from several, an assertion that matches both outcomes, a `sleep` instead of a synchronised wait, a flag set
+  directly instead of through `to_code`, a reply indexed before its size is checked.
+- Check that the test YAML or C++ test manifest actually builds the new path: TLS compiled out, a `USE_*`
+  define never set, a header included but never instantiated, a `common.yaml` that enables every option so
+  the default combination is never built.
+- No `!extend` or `!remove` in a `test.*.yaml`; add a standalone entity with its own id instead
+  (`component-tests` skill).
+- No `#ifdef USE_HOST` test hooks in production headers, and an `__init__.py` in every new
+  `tests/component_tests/<c>/`.
 - A change to device behaviour (a driver, a bus, a platform, a fix for a fault
   seen on a device) needs a hardware test report on a head that includes the
   last change to device code. Either form is fine:
@@ -241,7 +333,8 @@ detail.
   tools tests by hand. "Compiles and runs on my board" does not show the
   changed path ran; for a fix whose trigger is rare, ask how it can be forced
   (a simulated device, an injected error, an AT command, a pulled wire, or the
-  skill's recipes). If the author has no board, note that the change is
+  skill's recipes); such a simulated run catches a lot but adds to the board
+  test rather than replacing it. If the author has no board, note that the change is
   untested on hardware instead of blocking. Validation, codegen-only and
   documentation changes need no board.
 
@@ -254,17 +347,55 @@ is hard to fix once released. Flag:
   state, e.g. `set_power(bool on)`.
 - A name that differs from a sibling component's name for the same operation.
 
-Before a release, rename outright; after, follow the breaking-change policy
-below.
+Before a release, rename outright; after, follow the public API rules below.
 
-## Breaking changes and public API
+## Public API: what it is and what it is not
 
-- Base classes under `esphome/core/` and documented config options are public
-  API. Undocumented `public` members of a component are internal.
-- A breaking change needs justification, a migration path in the PR description,
-  and a deprecation window where feasible (`ESPDEPRECATED` in C++,
-  `cv.rename_key(..., removed_in=...)` in Python). Changing a codegen-injected
-  lambda signature is not a breaking change.
+Judge every "is this a breaking change" or "can this be removed" question against this list. The full policy is
+https://developers.esphome.io/contributing/code/#public-api-and-breaking-changes, and the `breaking-changes` skill
+has the deprecation patterns.
+
+"Documented" means documented on esphome.io or developers.esphome.io. A comment or docstring in the code does not
+count.
+
+Public API:
+
+- What a component documents: its config options, actions and documented lambda methods.
+- Every `public` member of `esphome/core/` and the base classes (`Component`, `Sensor`, ...).
+- The platform components count as core: `esp32`, `esp8266`, `rp2`, `libretiny` (with `bk72xx`, `rtl87xx`,
+  `ln882x`), `nrf52`, `zephyr` and `host`. Their `public` C++ members and the Python helpers other components call
+  (`esp32.add_idf_sdkconfig_option()`, `esp32.execute_from_psram()`) are public API, documented or not.
+- Documented members of a component with a global accessor, such as `global_wifi_component->is_connected()`.
+- Python in `esphome/core/` that existing core components use.
+
+A new helper in core or a platform component that other components call is new public API, so it goes in its own
+PR. Before it is added, find every existing site doing the same thing and shape the helper for all of them; a
+follow-up PR on top converts those sites. A helper a component uses only inside itself is not covered.
+
+Not public API, so it can change or go without a deprecation:
+
+- Undocumented `public` members of a component, even though a lambda could call them, including the other members
+  of a global-accessor component such as `global_wifi_component`. Changing one that lambda users may depend on is
+  an undocumented API change: the PR ticks "Undocumented C++ API change", with no deprecation. Changing a
+  documented member is a breaking change.
+- A `public` member that only code generation calls (a configuration setter `to_code` emits), not meant to be called
+  at run time. Changing it needs neither box.
+- Other Python, unless it is documented for external components.
+- The signature of a lambda that code generation injects.
+
+Changing public API needs a reason, a migration path in the PR description and, where feasible, a deprecation
+window (`ESPDEPRECATED` in C++, `cv.rename_key(..., removed_in=...)` in Python). Do not ask for a deprecation of
+something that is not public API.
+
+Check the PR template boxes against this:
+
+- "Developer breaking change" is for a change to public API above, including marking a class `final`, not for
+  build changes that leave every documented call working.
+- "Undocumented C++ API change" is for a change to an undocumented `public` member, not for protected or private
+  members or pure additions.
+- Neither box is needed for code that has not been in a release yet, or for a member only code generation calls.
+- A change to a documented member also updates its esphome.io or developers.esphome.io page in the same release, so
+  published examples keep compiling.
 
 ## Process and PR hygiene
 
@@ -274,4 +405,8 @@ below.
   inline comments short and only where the code is not self-explanatory; do not
   restate what the code says.
 - Verify the PR fills out `.github/PULL_REQUEST_TEMPLATE.md` and adds
-  `CODEOWNERS` entries for a new component.
+  `CODEOWNERS` entries for a new component; a contributor making a substantial
+  addition to an existing component can add themselves too.
+- Compare the description and docs PR with the code: a promised warning that is
+  `ESP_LOGV`, an option documented as requiring another that the schema does not
+  enforce, a title left stale after a rework.

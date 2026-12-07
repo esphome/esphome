@@ -24,11 +24,8 @@ CONFIG_SCHEMA = {
 
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_UFM01_ID])
-    sensors = text_sensor.sub_text_sensors(config)
-    if await sensors(CONF_METER_ID, hub.set_meter_id_text_sensor) is not None:
+    sensors = text_sensor.sub_text_sensors(config, hub=hub)
+    if await sensors(CONF_METER_ID) is not None:
         cg.add_define("USE_UFM01_METER_ID")
-    if (
-        await sensors(CONF_SOFTWARE_VERSION, hub.set_software_version_text_sensor)
-        is not None
-    ):
+    if await sensors(CONF_SOFTWARE_VERSION) is not None:
         cg.add_define("USE_UFM01_SOFTWARE_VERSION")

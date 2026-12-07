@@ -8,6 +8,7 @@
 
 #include <gtest/gtest.h>
 #include <cstdlib>
+#include <cstring>
 #include <ctime>
 #include <limits>
 #include <string>
@@ -559,6 +560,30 @@ TEST(ESPTimeStrptime, ExtraCharactersFails) {
 TEST(ESPTimeStrptime, WrongSeparatorFails) {
   ESPTime t{};
   EXPECT_FALSE(ESPTime::strptime("2026/03/15", 10, t));
+}
+
+// Malformed time parts, after a date and on their own
+TEST(ESPTimeStrptime, MalformedTimePartsFail) {
+  static constexpr const char *INPUTS[] = {
+      "14:30:45x",
+      "14:30x",
+      "14:30:",
+      "14:30:4",
+      "14:3",
+      "14-30",
+      "1430:",
+      "2026-03-15x",
+      "2026-03-15 14:30:",
+      "2026-03-15 14:30:4",
+      "2026-03-15 14-30",
+      "2026-03-15T14:30",
+      "2026-03-15 14:30x",
+      "2026-03-15 1:30",
+  };
+  for (const char *input : INPUTS) {
+    ESPTime t{};
+    EXPECT_FALSE(ESPTime::strptime(input, strlen(input), t)) << input;
+  }
 }
 
 TEST(ESPTimeStrptime, LeadingZeroTime) {
