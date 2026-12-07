@@ -1,14 +1,22 @@
 """Tests for the canopen component."""
 
 from collections.abc import Callable
+import logging
 from pathlib import Path
 
 import pytest
 
-from esphome.components.canopen import CONFIG_SCHEMA, SDO_WRITE_SCHEMA
+from esphome.components.canopen import (
+    CONFIG_SCHEMA,
+    SDO_WRITE_SCHEMA,
+    _pdo_build_flag,
+    enable_sdo_block,
+)
 from esphome.config import read_config
 import esphome.config_validation as cv
 from esphome.core import CORE, EsphomeError
+
+from ..helpers import get_define_value
 
 
 def _config(**kwargs):
@@ -19,37 +27,81 @@ def test_codegen(
     generate_main: Callable[[str | Path], str],
     component_config_path: Callable[[str], Path],
 ) -> None:
-    """Node options become setters, triggers become callbacks."""
+    """Heartbeat clients become monitor_node() calls, triggers become callbacks."""
     main_cpp = generate_main(component_config_path("canopen.yaml"))
 
     assert "canopen::CANopenComponent(can_bus, 16)" in main_cpp
     assert "canopen_node->set_heartbeat_interval(2000);" in main_cpp
+    assert "canopen_node->monitor_node(1, 3000);" in main_cpp
+    assert "canopen_node->monitor_node(2, 500);" in main_cpp
+    # sized by the hub's heartbeat clients
+    assert get_define_value("ESPHOME_CANOPEN_HEARTBEAT_CLIENTS") == "2"
     assert "canopen_node->set_start_operational(false);" in main_cpp
     for callback in (
         "add_on_nmt_state_callback",
+        "add_on_node_event_callback",
         "add_on_heartbeat_callback",
         "add_on_emcy_callback",
     ):
         assert f"canopen_node->{callback}(" in main_cpp
     defines = {define.name for define in CORE.defines}
     assert {"USE_CANOPEN_HEARTBEAT", "USE_CANOPEN_EMCY"} <= defines
+    # no component declares OD handlers: the code linking them isn't compiled
+    assert "USE_CANOPEN_OD_HANDLERS" not in defines
     assert "canopen_node->set_response_timeout(500);" in main_cpp
     # identity: unset fields are 0; device name / software version keep their C++ defaults
     assert "canopen_node->set_identity(0x12345678, 0x2A, 0x00, 0x00);" in main_cpp
     assert 'canopen_node->set_hardware_version("rev B");' in main_cpp
+    # 0x1009 is counted only with a hardware_version
+    assert "static canopen::OdTable<7, 1, 3, 12, 0> " in main_cpp
     assert "set_device_name(" not in main_cpp
     assert "set_software_version(" not in main_cpp
     # sdo_write: a negative value is passed as is, write_sdo() masks it to `size` bytes; no on_success: nullptr
     assert (
         "::canopen_node->write_sdo(1, 0x1017, 0x00, -1, 2, canopen::sdo_write_reply"
-        "<nullptr, esphome__lambdaaction_id_4__fn>, nullptr);"
+        "<nullptr, esphome__lambdaaction_id_5__fn>, nullptr);"
     ) in main_cpp
+    # SDO block transfer: the CANopenNode configuration and the define for dump_config()
+    assert "-DCO_CONFIG_SDO_SRV=0x06" in CORE.build_flags
+    # the buffer is CANopenNode's default for the block size
+    assert not any(
+        f.startswith("-DCO_CONFIG_SDO_SRV_BUFFER_SIZE") for f in CORE.build_flags
+    )
+    assert "-DCO_CONFIG_SDO_SRV_BLKSIZE=16" in CORE.build_flags
+    assert "-DCO_CONFIG_CRC16=0x03" in CORE.build_flags  # enabled, ours
+    defines = {d.name: str(d.value) for d in CORE.defines}
+    assert defines["CANOPEN_SDO_BLOCK_SIZE"] == "16"
+    # canopen.nmt: no action class, a static function calling the hub
+    assert (
+        "canopen_node->send_nmt(1, canopen::NMTCommand::NMT_COMMAND_PRE_OPERATIONAL);"
+        in main_cpp
+    )
+
+
+# the hub's own entries for own_od.yaml (a hardware version, a monitored node, the SDO client, 1 RPDO + 1 TPDO with
+# storage); the same numbers as OWN_* in tests/components/canopen/od_test.cpp, whose table they must fill exactly
+OWN_VARS, OWN_ARRAYS, OWN_RECORDS, OWN_RECORD_SUBS = 7, 5, 5, 21
+
+
+def test_own_od_matches_gtest(
+    generate_main: Callable[[str | Path], str],
+    component_config_path: Callable[[str], Path],
+) -> None:
+    """Codegen sizes the hub's own entries as the HubOwnEntriesFillTheTable gtest found them."""
+    main_cpp = generate_main(component_config_path("own_od.yaml"))
+    # plus the profile's request_od(): a record of 2 subs and a handler
+    assert (
+        f"static canopen::OdTable<{OWN_VARS}, {OWN_ARRAYS}, {OWN_RECORDS + 1}, {OWN_RECORD_SUBS + 2}, 1> "
+        in main_cpp
+    )
 
 
 def test_defaults() -> None:
     config = CONFIG_SCHEMA(_config())
     assert config["heartbeat_interval"].total_milliseconds == 5000
+    assert config["heartbeat_clients"] == []
     assert config["nmt_startup"] == "operational"
+    assert "sdo_block_size" not in config  # segmented only
     assert config["identity"] == {
         "vendor_id": 0,
         "product_code": 0,
@@ -62,6 +114,22 @@ def test_defaults() -> None:
 def test_node_id_range(node_id: int) -> None:
     with pytest.raises(cv.Invalid):
         CONFIG_SCHEMA(_config(node_id=node_id))
+
+
+def test_heartbeat_client_own_node_id() -> None:
+    with pytest.raises(cv.Invalid, match="node_id 0x10 is this node.s own id"):
+        CONFIG_SCHEMA(_config(heartbeat_clients=[{"node_id": 0x10, "timeout": "1s"}]))
+
+
+@pytest.mark.parametrize(("timeout", "valid"), [("65535ms", True), ("65536ms", False)])
+def test_heartbeat_client_timeout_fits_uint16(timeout: str, valid: bool) -> None:
+    """0x1016 stores the consumer timeout as uint16 milliseconds."""
+    config = _config(heartbeat_clients=[{"node_id": 0x01, "timeout": timeout}])
+    if valid:
+        CONFIG_SCHEMA(config)
+    else:
+        with pytest.raises(cv.Invalid, match="at most"):
+            CONFIG_SCHEMA(config)
 
 
 @pytest.mark.parametrize(("timeout", "valid"), [("65535ms", True), ("65536ms", False)])
@@ -111,6 +179,134 @@ def test_sdo_write_value_fits_size(value: int, size: int, valid: bool) -> None:
             SDO_WRITE_SCHEMA(config)
 
 
+def test_register_node(
+    generate_main: Callable[[str | Path], str],
+    component_config_path: Callable[[str], Path],
+) -> None:
+    """A profile gets the SDO client / NMT master it asks for and is monitored with its heartbeat_timeout."""
+    main_cpp = generate_main(component_config_path("profile.yaml"))
+
+    assert "fake_canopen_profile::FakeProfile(canopen_node, 33)" in main_cpp
+    assert "fake_canopen_profile::FakeProfile(canopen_node, 34)" in main_cpp
+    # merged with heartbeat_clients in monitor_node(); no heartbeat_timeout: not monitored
+    assert "canopen_node->monitor_node(33, 3000);" in main_cpp
+    assert "canopen_node->monitor_node(33, 1500);" in main_cpp
+    assert "monitor_node(34" not in main_cpp
+    # register_node() reserves a slot in the hub's consumer storage, like heartbeat_clients
+    assert get_define_value("ESPHOME_CANOPEN_HEARTBEAT_CLIENTS") == "2"
+    assert {
+        "USE_CANOPEN_SDO_CLIENT",
+        "USE_CANOPEN_NMT_MASTER",
+        "USE_CANOPEN_PDO",
+        "USE_CANOPEN_EMCY",  # on_node_emcy()
+        "USE_CANOPEN_OD_HANDLERS",  # request_od(handlers=1)
+    } <= _defines()
+    # segmented only (block transfer is optional in servers, CANopenNode's client doesn't fall back)
+    assert "-DCO_CONFIG_SDO_CLI=0x0B" in CORE.build_flags
+    assert "-DCO_CONFIG_FIFO=0x01" in CORE.build_flags
+    assert "-DCO_CONFIG_NMT=0x03" in CORE.build_flags
+    assert "-DCO_CONFIG_PDO=0x402F" in CORE.build_flags
+    # COB-IDs as configured (no predefined IDs that add the node id)
+    assert "-DCO_RPDO_DEFAULT_CANID_COUNT=0" in CORE.build_flags
+    assert "-DCO_TPDO_DEFAULT_CANID_COUNT=0" in CORE.build_flags
+    # request_pdos(): one table per hub of the most PDOs any profile asked for, RPDOs first
+    assert (
+        "static canopen::PdoParams canopen__canopen_node_buffer__pstorage[4];"
+        in main_cpp
+    )
+    assert (
+        "canopen_node->set_pdo_table(canopen__canopen_node_buffer__pstorage, 1, 3);"
+        in main_cpp
+    )
+    # the OD table: the hub's own entries (node, device information, 0x1016, 0x1280, 4 PDO records and mapping
+    # arrays), plus the profiles' request_od() (a record of 2 subs and a handler each)
+    od_table = "static canopen::OdTable<6, 5, 9, 35, 2> canopen__canopen_node_buffer_2__pstorage[1];"
+    assert od_table in main_cpp
+    # both set right after the hub is constructed: components may add entries and configure PDOs from codegen
+    tables = main_cpp.index(
+        "canopen_node->get_od().set_table(canopen__canopen_node_buffer_2__pstorage);"
+    )
+    assert (
+        main_cpp.index("new(canopen_node) canopen::CANopenComponent(")
+        < main_cpp.index("canopen_node->set_pdo_table(")
+        < tables
+        < main_cpp.index("new(drive) fake_canopen_profile::FakeProfile(")
+    )
+
+
+@pytest.mark.parametrize(
+    ("rpdos", "tpdos", "flag"),
+    [
+        (False, False, "0x4020"),
+        (True, False, "0x4025"),
+        (False, True, "0x402A"),
+        (True, True, "0x402F"),
+    ],
+)
+def test_pdo_build_flag(rpdos: bool, tpdos: bool, flag: str) -> None:
+    """CANopenNode's RPDO / TPDO code (enable and timers) is compiled only for the directions some hub uses."""
+    assert _pdo_build_flag(rpdos, tpdos) == f"-DCO_CONFIG_PDO={flag}"
+
+
+@pytest.mark.parametrize(
+    ("yaml", "storage"), [("profile.yaml", False), ("profile_pdo_storage.yaml", True)]
+)
+def test_pdo_storage_only_when_asked(
+    generate_main: Callable[[str | Path], str],
+    component_config_path: Callable[[str], Path],
+    yaml: str,
+    storage: bool,
+) -> None:
+    """0x1010 / 0x1011 (CANopenNode's CO_storage) are built only for request_pdos(storage=True)."""
+    main_cpp = generate_main(component_config_path(yaml))
+    assert "USE_CANOPEN_PDO" in _defines()
+    assert ("USE_CANOPEN_PDO_STORAGE" in _defines()) == storage
+    assert ("-DCO_CONFIG_STORAGE=0x01" in CORE.build_flags) == storage
+    # each hub's stored parameters are its own
+    assert ("canopen_node->set_pdo_storage_key(" in main_cpp) == storage
+
+
+@pytest.mark.parametrize(
+    ("yaml", "monitor"),
+    [("canopen.yaml", True), ("profile.yaml", True), ("node.yaml", False)],
+)
+def test_node_monitor_only_when_used(
+    generate_main: Callable[[str | Path], str],
+    component_config_path: Callable[[str], Path],
+    yaml: str,
+    monitor: bool,
+) -> None:
+    """The heartbeat consumer is built only for heartbeat_clients or register_node(heartbeat_timeout=...)."""
+    generate_main(component_config_path(yaml))
+    assert ("USE_CANOPEN_NODE_MONITOR" in _defines()) == monitor
+    assert ("-DCO_CONFIG_HB_CONS=0" in CORE.build_flags) != monitor
+
+
+@pytest.mark.parametrize(
+    ("yaml", "warned"),
+    [
+        ("node_event_unmonitored.yaml", True),
+        ("node_event_other_hub_monitors.yaml", True),
+        ("canopen.yaml", False),
+        # a profile's register_node(heartbeat_timeout=...) monitors its node too
+        ("node_event_profile_monitors.yaml", False),
+        ("node_event_profile_unmonitored.yaml", True),
+    ],
+)
+def test_node_event_without_monitored_nodes(
+    generate_main: Callable[[str | Path], str],
+    component_config_path: Callable[[str], Path],
+    caplog: pytest.LogCaptureFixture,
+    yaml: str,
+    warned: bool,
+) -> None:
+    """on_node_event on a hub that monitors no node is warned about, even when another hub monitors one; nodes
+    monitored through register_node() count."""
+    with caplog.at_level(logging.WARNING):
+        generate_main(component_config_path(yaml))
+    assert ("on_node_event never fires" in caplog.text) == warned
+
+
 def test_local_nodes(
     generate_main: Callable[[str | Path], str],
     component_config_path: Callable[[str], Path],
@@ -129,6 +325,17 @@ def test_local_nodes(
         "node_c->set_next_local(node_a);",
     ]
     assert "node_d->set_next_local(" not in main_cpp
+    assert "USE_CANOPEN_LOCAL_NODES" in _defines()
+
+
+def test_single_node_has_no_local_queue(
+    generate_main: Callable[[str | Path], str],
+    component_config_path: Callable[[str], Path],
+) -> None:
+    """One node per canbus: the queue between local nodes isn't compiled."""
+    main_cpp = generate_main(component_config_path("canopen.yaml"))
+    assert "set_next_local(" not in main_cpp
+    assert "USE_CANOPEN_LOCAL_NODES" not in _defines()
 
 
 def test_local_nodes_same_id(
@@ -138,7 +345,7 @@ def test_local_nodes_same_id(
     """Two nodes on one canbus can't share a node id."""
     CORE.config_path = component_config_path("local_same_id.yaml")
     assert read_config({}) is None
-    assert "node_id 16 is also used by canopen" in capsys.readouterr().out
+    assert "node_id 0x10 is also used by canopen" in capsys.readouterr().out
 
 
 def test_client_only_hubs_same_bus(
@@ -155,6 +362,33 @@ def test_client_only_hub_per_bus(component_config_path: Callable[[str], Path]) -
     """Nodes and one hub without node_id per canbus are fine."""
     CORE.config_path = component_config_path("client_only_per_bus.yaml")
     assert read_config({}) is not None
+
+
+def test_enable_sdo_block_prefers_configured_size() -> None:
+    """A component's default block size doesn't override a node's sdo_block_size, whatever the order."""
+    CORE.config = {"canopen": [{"node_id": 1}, {"node_id": 2, "sdo_block_size": 32}]}
+    enable_sdo_block(16)
+    assert "-DCO_CONFIG_SDO_SRV_BLKSIZE=32" in CORE.build_flags
+    assert "-DCO_CONFIG_SDO_SRV_BLKSIZE=16" not in CORE.build_flags
+
+
+def test_enable_sdo_block_bool_size() -> None:
+    """A YAML `true` passes cv.int_range as a bool: the flags get the number."""
+    CORE.config = {"canopen": [{"node_id": 1, "sdo_block_size": True}]}
+    enable_sdo_block(16)
+    assert "-DCO_CONFIG_SDO_SRV_BLKSIZE=1" in CORE.build_flags
+    assert {d.name: str(d.value) for d in CORE.defines}["CANOPEN_SDO_BLOCK_SIZE"] == "1"
+
+
+def test_sdo_block_only_when_requested(
+    generate_main: Callable[[str | Path], str],
+    component_config_path: Callable[[str], Path],
+) -> None:
+    """Without sdo_block_size (or a component's enable_sdo_block()) the server is segmented only."""
+    generate_main(component_config_path("node.yaml"))
+    assert not any(flag.startswith("-DCO_CONFIG_SDO_SRV") for flag in CORE.build_flags)
+    assert not any(flag.startswith("-DCO_CONFIG_CRC16") for flag in CORE.build_flags)
+    assert "CANOPEN_SDO_BLOCK_SIZE" not in _defines()
 
 
 def _defines() -> set[str]:
@@ -176,6 +410,9 @@ def test_client_only_codegen(
         "set_start_operational(",
     ):
         assert setter not in main_cpp
+    # its OD is 0x1280 alone, and it has no PDOs
+    assert "static canopen::OdTable<0, 0, 1, 4, 0> " in main_cpp
+    assert "set_pdo_table(" not in main_cpp
     assert "USE_CANOPEN_SDO_CLIENT" in _defines()
     # no own node id: no local transfers
     assert "-DCO_CONFIG_SDO_CLI=0x03" in CORE.build_flags
@@ -197,9 +434,12 @@ def test_client_only_codegen(
     "option",
     [
         {"heartbeat_interval": "1s"},
+        {"heartbeat_clients": [{"node_id": 1, "timeout": "1s"}]},
         {"nmt_startup": "pre_operational"},
         {"identity": {"vendor_id": 1}},
         {"device_name": "x"},
+        {"sdo_block_size": 16},
+        {"nmt_master": True},
     ],
 )
 def test_client_only_rejects_node_options(option: dict) -> None:
@@ -232,9 +472,13 @@ def test_client_only_defaults() -> None:
             "sdo_client_false_client_only.yaml",
             "sdo_client applies to every canopen hub of the firmware",
         ),
+        # a profile can't drive the hub's own node id
+        ("profile_own_id.yaml", "node_id 0x10 is the own id of canopen canopen_node"),
+        # a CANopenNode build flag: one value for the firmware
+        ("block_size_differs.yaml", "sdo_block_size applies to every canopen node"),
     ],
 )
-def test_client_only_invalid(
+def test_invalid_config(
     component_config_path: Callable[[str], Path],
     capsys: pytest.CaptureFixture[str],
     yaml: str,
@@ -248,9 +492,18 @@ def test_client_only_invalid(
 @pytest.mark.parametrize(
     ("yaml", "message"),
     [
+        ("client_only_nmt.yaml", "canopen.nmt needs a CANopen node"),
         (
             "sdo_client_false_used.yaml",
             "has sdo_client: false, but the SDO client is used",
+        ),
+        (
+            "profile_timeout_too_long.yaml",
+            "heartbeat_timeout of node 0x2A is 70000 ms, it must be 1 to 65535 ms",
+        ),
+        (
+            "profile_timeout_zero.yaml",
+            "heartbeat_timeout of node 0x21 is 0 ms, it must be 1 to 65535 ms",
         ),
     ],
 )
@@ -271,6 +524,22 @@ def test_sdo_client_auto(
     """A node compiles the client only if something uses it."""
     generate_main(component_config_path("node.yaml"))
     assert "USE_CANOPEN_SDO_CLIENT" not in _defines()
+
+
+@pytest.mark.parametrize(
+    ("yaml", "master"),
+    [("nmt_master_true.yaml", True), ("node.yaml", False)],
+)
+def test_nmt_master_only_when_used(
+    generate_main: Callable[[str | Path], str],
+    component_config_path: Callable[[str], Path],
+    yaml: str,
+    master: bool,
+) -> None:
+    """nmt_master: true compiles the NMT master without a canopen.nmt action (send_nmt() from lambdas)."""
+    generate_main(component_config_path(yaml))
+    assert ("USE_CANOPEN_NMT_MASTER" in _defines()) == master
+    assert ("-DCO_CONFIG_NMT=0x03" in CORE.build_flags) == master
 
 
 def test_sdo_client_true(

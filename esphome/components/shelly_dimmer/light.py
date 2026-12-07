@@ -247,10 +247,6 @@ async def to_code(config: ConfigType) -> None:
     cg.add(var.set_min_brightness(config[CONF_MIN_BRIGHTNESS]))
     cg.add(var.set_max_brightness(config[CONF_MAX_BRIGHTNESS]))
 
-    for key in [CONF_POWER, CONF_VOLTAGE, CONF_CURRENT]:
-        if key not in config:
-            continue
-
-        conf = config[key]
-        sens = await sensor.new_sensor(conf)
-        cg.add(getattr(var, f"set_{key}_sensor")(sens))
+    await sensor.sub_sensors(config, hub=var).each(
+        CONF_POWER, CONF_VOLTAGE, CONF_CURRENT
+    )
