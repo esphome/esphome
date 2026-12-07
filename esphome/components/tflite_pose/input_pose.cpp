@@ -9,6 +9,7 @@ namespace esphome::tflite_pose {
 ESPHOME_LOG_TAG(TAG, "tflite_pose");
 
 bool PoseDecoder::decode(TfLiteTensor *const *outputs, size_t count) {
+  this->count_ = 0;  // a failed decode leaves no earlier keypoints to be read
   if (count != 1) {
     ESP_LOGE(TAG, "A pose model needs 1 output, this one has %zu", count);
     return false;
@@ -24,7 +25,6 @@ bool PoseDecoder::decode(TfLiteTensor *const *outputs, size_t count) {
     ESP_LOGE(TAG, "The keypoint tensor has no keypoints");
     return false;
   }
-  this->count_ = 0;
   if (keypoints > this->capacity_) {
     ESP_LOGE(TAG, "The tensor has %zu keypoints, the buffer holds %zu", keypoints, this->capacity_);
     return false;
