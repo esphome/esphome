@@ -1,0 +1,13 @@
+import esphome.codegen as cg
+from esphome.types import ConfigType
+from tests.testing_helpers import ComponentManifestOverride
+
+
+def override_manifest(manifest: ComponentManifestOverride) -> None:
+    async def to_code_testing(config: ConfigType) -> None:
+        # The gamma LUT API is behind this define; the tuya light tests set their own tables
+        cg.add_define("USE_LIGHT_GAMMA_LUT")
+        # the host tests cover the watchdog, which the config of a device compiles in
+        cg.add_define("USE_TUYA_MCU_WATCHDOG")
+
+    manifest.to_code = to_code_testing

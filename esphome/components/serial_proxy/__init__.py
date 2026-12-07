@@ -12,8 +12,6 @@ Home Assistant to connect to the serial port and send/receive data to/from
 an arbitrary serial device.
 """
 
-from dataclasses import dataclass
-
 from esphome import pins
 import esphome.codegen as cg
 from esphome.components import uart
@@ -21,8 +19,7 @@ from esphome.components.const import CONF_DTR_PIN, CONF_RTS_PIN
 from esphome.components.usb_uart import is_usb_uart_channel
 import esphome.config_validation as cv
 from esphome.const import CONF_NAME, CONF_UART_ID
-from esphome.core import CORE, core_data_accessor, coroutine_with_priority
-from esphome.coroutine import CoroPriority
+from esphome.core import CORE, app_lists
 import esphome.final_validate as fv
 from esphome.types import ConfigType
 
@@ -44,14 +41,6 @@ SERIAL_PROXY_PORT_TYPES = SerialProxyPortType.options(
 CONF_PORT_TYPE = "port_type"
 
 DOMAIN = "serial_proxy"
-
-
-@dataclass
-class SerialProxyData:
-    count: int = 0
-
-
-_get_data = core_data_accessor(DOMAIN, SerialProxyData)
 
 
 CONFIG_SCHEMA = (
@@ -81,17 +70,10 @@ def _final_validate(config: ConfigType) -> ConfigType:
 FINAL_VALIDATE_SCHEMA = _final_validate
 
 
-@coroutine_with_priority(CoroPriority.FINAL)
-async def _add_serial_proxy_count_define() -> None:
-    """Emit the SERIAL_PROXY_COUNT define once with the final instance count."""
-    count = _get_data().count
-    if count > 0:
-        cg.add_define("SERIAL_PROXY_COUNT", count)
-
-
 async def to_code(config: ConfigType) -> None:
     var = await uart.new_uart_component(config)
-    cg.add(cg.App.register_serial_proxy(var))
+    # The API addresses a proxy by its index in the constant App list
+    cg.add(var.set_instance_index(app_lists.add_to_list("SERIAL_PROXY", var)))
     cg.add(var.set_name(config[CONF_NAME]))
     cg.add(var.set_port_type(config[CONF_PORT_TYPE]))
     # port_type names the electrical interface (a USB RS485 adapter is RS485), so every
@@ -103,13 +85,6 @@ async def to_code(config: ConfigType) -> None:
         await cg.add_variable(var.set_host_uart, config[CONF_UART_ID])
         cg.add_define("USE_SERIAL_PROXY_HOST_UART")
     cg.add_define("USE_SERIAL_PROXY")
-
-    # Track instance count for the FINAL priority define
-    data = _get_data()
-    if data.count == 0:
-        # Schedule the count define job only once (on the first instance)
-        CORE.add_job(_add_serial_proxy_count_define)
-    data.count += 1
 
     await cg.add_pin(var.set_rts_pin, config.get(CONF_RTS_PIN))
     await cg.add_pin(var.set_dtr_pin, config.get(CONF_DTR_PIN))

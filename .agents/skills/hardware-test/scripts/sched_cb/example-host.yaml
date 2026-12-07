@@ -1,0 +1,15 @@
+# Add -fsanitize=undefined (and -fno-sanitize-recover=undefined -g) under build_flags for a UBSan run; operator new
+# counting turns itself off under ASan.
+substitutions:
+  name: schtest-host
+esphome:
+  name: ${name}
+host:
+packages:
+  common: !include common.yaml
+wifi: !remove
+ota: !remove
+web_server: !remove
+api:
+schtest:
+  id: sch
