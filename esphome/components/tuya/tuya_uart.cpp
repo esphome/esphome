@@ -308,9 +308,12 @@ void TuyaUART::handle_command_(uint8_t command, uint8_t version, const uint8_t *
   TuyaCommandType command_type = (TuyaCommandType) command;
 
 #ifdef USE_TUYA_WEATHER
-  if (this->weather_tx_active_ && command_type == TuyaCommandType::WEATHER_DATA && !this->finish_weather_tx_()) {
-    ESP_LOGW(TAG, "Weather ack before the end of the frame by the baud estimate, dropped");
-    return;
+  if (this->weather_tx_active_ && command_type == TuyaCommandType::WEATHER_DATA) {
+    if (this->weather_tx_offset_ <= this->weather_buffer_.size()) {
+      ESP_LOGW(TAG, "Weather ack before the end of the frame, dropped");
+      return;
+    }
+    this->weather_tx_active_ = false;  // all of it is with the UART: the ack ends the wait by the baud estimate
   }
 #endif
   // a datapoint command is answered by either kind of report
@@ -789,8 +792,7 @@ void TuyaUART::send_frame_(TuyaCommandType cmd, const uint8_t *payload, size_t l
   this->write_array({0x55, 0xAA, version, (uint8_t) cmd, len_hi, len_lo});
 #ifdef USE_TUYA_WEATHER
   if (cmd == TuyaCommandType::WEATHER_DATA) {
-    // written in loop passes from a buffer of its own, at the earliest all on the wire at weather_tx_end_.
-    // A copy: the frame stays in the queue until its ack or the end of its reply wait
+    // written in loop passes from a copy: the frame stays in the queue until its ack or the end of its reply wait
     this->weather_tx_end_ = millis();
     this->weather_written_(6);
     this->weather_buffer_.assign(payload, payload + len);
@@ -840,17 +842,11 @@ void TuyaUART::continue_weather_tx_() {
     ESP_LOGW(TAG, "Weather data: the UART takes no bytes, frame given up, the next commands may come late");
     this->weather_tx_offset_ = payload.size() + 1;
   }
-  this->finish_weather_tx_();
+  if (this->weather_tx_offset_ > payload.size() && static_cast<int32_t>(millis() - this->weather_tx_end_) >= 0) {
+    this->weather_tx_active_ = false;
+    this->last_command_timestamp_ = millis();
+  }
   this->handling_frame_ = false;
-}
-
-bool TuyaUART::finish_weather_tx_() {
-  if (this->weather_tx_offset_ <= this->weather_buffer_.size() ||
-      static_cast<int32_t>(millis() - this->weather_tx_end_) < 0)
-    return false;
-  this->weather_tx_active_ = false;
-  this->last_command_timestamp_ = millis();
-  return true;
 }
 #endif
 

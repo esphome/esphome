@@ -274,7 +274,6 @@ class TuyaUART final : public Tuya, public uart::UARTDevice {
   void keep_weather_buffer_(std::vector<uint8_t> &buffer);
   void continue_weather_tx_();
   void weather_written_(size_t bytes);  // moves weather_tx_end_ by the bytes just written
-  bool finish_weather_tx_();
   std::span<const TuyaWeatherValue> pending_weather_values_() const {
     return {this->pending_weather_.data(), this->pending_weather_count_};
   }

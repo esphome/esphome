@@ -553,6 +553,39 @@ TEST_F(TuyaWeatherTest, ReplyWaitStartsWhenTheFrameHasLeftTheUart) {
   this->expect_nothing_sent_();
 }
 
+// The whole frame is with the UART, by the baud estimate it is still on the wire: the ack counts
+TEST_F(TuyaWeatherTest, AckBeforeTheEndByTheBaudEstimateCounts) {
+  this->uart_.set_baud_rate(9600);
+  this->sut_.add_on_weather_request_callback([this](const std::vector<std::string> &) {
+    this->sut_.send_weather(
+        {string_value("w.conditionNum", std::string(99, 'a')), string_value("w.condition", std::string(99, 'b')),
+         string_value("w.tips", std::string(99, 'c')), string_value("w.windDir", std::string(99, 'd')),
+         string_value("w.sunrise", std::string(99, 'e')), string_value("w.sunset", std::string(99, 'f'))});
+  });
+  EXPECT_EQ(this->request_(), 0x00);
+  EXPECT_GT(this->weather_frame_().size(), 600u);
+  EXPECT_EQ(this->request_(), 0x00);
+  this->expect_nothing_sent_();
+}
+
+// A value that does not fit into the frame of an answer any more is refused when it is given
+TEST_F(TuyaWeatherTest, ValueOverTheFrameSizeIsRefusedInARequest) {
+  bool first = false, second = true;
+  this->sut_.add_on_weather_request_callback([this, &first, &second](const std::vector<std::string> &) {
+    first = this->sut_.send_weather(
+        {string_value("w.conditionNum", std::string(99, 'a')), string_value("w.condition", std::string(99, 'b')),
+         string_value("w.tips", std::string(99, 'c')), string_value("w.windDir", std::string(99, 'd')),
+         string_value("w.sunrise", std::string(99, 'e')), string_value("w.sunset", std::string(99, 'f')),
+         string_value("w.pm25", std::string(99, 'g')), string_value("w.aqi", std::string(99, 'h')),
+         string_value("w.realFeel", std::string(99, 'i'))});
+    second = this->sut_.send_weather({string_value("w.humidity", std::string(99, 'j'))});
+  });
+  this->request_();
+  EXPECT_LE(this->weather_frame_().size(), 1024u);
+  EXPECT_TRUE(first);
+  EXPECT_FALSE(second);
+}
+
 // The UART takes the payload after a pause: its time on the wire starts at that write, not at the header
 TEST_F(TuyaWeatherTest, PauseWhileAFrameIsWrittenMovesItsEndOnTheWire) {
   this->uart_.set_baud_rate(9600);

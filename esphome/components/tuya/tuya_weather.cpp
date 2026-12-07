@@ -42,6 +42,10 @@ static bool weather_has_day_zero(std::span<const TuyaWeatherValue> values, Strin
                      [key](const TuyaWeatherValue &v) { return weather_is_day_zero_of(StringRef(v.key), key); });
 }
 
+static size_t weather_entry_size(const TuyaWeatherValue &v) {
+  return 5 + v.key.size() + (v.is_string ? v.value_string.size() : 4);  // upper bound, ".0" of a key of today
+}
+
 void TuyaUART::reset_weather_() {
   this->weather_enabled_ = false;
   this->weather_keys_.clear();
@@ -425,17 +429,21 @@ bool TuyaUART::collect_weather_(std::vector<uint8_t> &payload) {
 bool TuyaUART::send_weather(const std::vector<TuyaWeatherValue> &values) {
   if (this->collecting_weather_) {
     bool fits = true;
+    size_t size = 1;  // upper bound of the frame build_weather_payload_ fills
+    for (const auto &p : this->pending_weather_values_())
+      size += weather_entry_size(p);
     for (const auto &v : values) {
       if (!this->weather_key_requested_(StringRef(v.key))) {
         ESP_LOGW(TAG, "Weather key %s not requested by the MCU, skipped", v.key.c_str());
       } else if (weather_has_key(this->pending_weather_values_(), StringRef(v.key))) {
         ESP_LOGW(TAG, "Weather %s given twice, the first value is sent", v.key.c_str());
         fits = false;
-      } else if (v.value_string.size() > WEATHER_MAX_STRING) {
-        ESP_LOGW(TAG, "Weather %s: value too long, not sent", v.key.c_str());
+      } else if (v.value_string.size() > WEATHER_MAX_STRING || size + weather_entry_size(v) > WEATHER_MAX_PAYLOAD) {
+        ESP_LOGW(TAG, "Weather %s: value too long or frame full, not sent", v.key.c_str());
         fits = false;  // not kept: a later value or a configured source of the key is sent
         this->weather_incomplete_ = true;
       } else {
+        size += weather_entry_size(v);
         this->add_pending_weather_(StringRef(v.key), v.is_string, v.value_int, StringRef(v.value_string));
       }
     }
