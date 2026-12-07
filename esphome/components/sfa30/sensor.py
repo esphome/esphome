@@ -46,17 +46,10 @@ CONFIG_SCHEMA = (
     .extend(i2c.i2c_device_schema(0x5D))
 )
 
-SENSOR_MAP = {
-    CONF_FORMALDEHYDE: "set_formaldehyde_sensor",
-    CONF_HUMIDITY: "set_humidity_sensor",
-    CONF_TEMPERATURE: "set_temperature_sensor",
-}
-
 
 async def to_code(config: ConfigType) -> None:
     var = await i2c.new_i2c_component(config)
 
-    for key, funcName in SENSOR_MAP.items():
-        if sensor_config := config.get(key):
-            sens = await sensor.new_sensor(sensor_config)
-            cg.add(getattr(var, funcName)(sens))
+    await sensor.sub_sensors(config, hub=var).each(
+        CONF_FORMALDEHYDE, CONF_HUMIDITY, CONF_TEMPERATURE
+    )

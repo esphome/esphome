@@ -49,6 +49,8 @@ PHASE_SENSORS = {
     ),
 }
 
+PHASES = (CONF_PHASE_A, CONF_PHASE_B, CONF_PHASE_C)
+
 PHASE_SCHEMA = cv.Schema(
     {cv.Optional(sensor): schema for sensor, schema in PHASE_SENSORS.items()}
 )
@@ -57,9 +59,7 @@ CONFIG_SCHEMA = (
     cv.Schema(
         {
             cv.GenerateID(): cv.declare_id(SDMMeter),
-            cv.Optional(CONF_PHASE_A): PHASE_SCHEMA,
-            cv.Optional(CONF_PHASE_B): PHASE_SCHEMA,
-            cv.Optional(CONF_PHASE_C): PHASE_SCHEMA,
+            **cv.indexed_keys(PHASES, PHASE_SCHEMA),
             cv.Optional(CONF_FREQUENCY): sensor.sensor_schema(
                 kind=sensor.FREQUENCY, icon=ICON_CURRENT_AC, accuracy_decimals=3
             ),
@@ -95,20 +95,14 @@ FINAL_VALIDATE_SCHEMA = _final_validate
 async def to_code(config: ConfigType) -> None:
     var = await modbus.new_modbus_client_component(config)
 
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_TOTAL_POWER, var.set_total_power_sensor)
-    await sensors(CONF_FREQUENCY, var.set_frequency_sensor)
-    await sensors(CONF_IMPORT_ACTIVE_ENERGY, var.set_import_active_energy_sensor)
-    await sensors(CONF_EXPORT_ACTIVE_ENERGY, var.set_export_active_energy_sensor)
-    await sensors(CONF_IMPORT_REACTIVE_ENERGY, var.set_import_reactive_energy_sensor)
-    await sensors(CONF_EXPORT_REACTIVE_ENERGY, var.set_export_reactive_energy_sensor)
+    sensors = sensor.sub_sensors(config, hub=var)
+    await sensors.each(
+        CONF_TOTAL_POWER,
+        CONF_FREQUENCY,
+        CONF_IMPORT_ACTIVE_ENERGY,
+        CONF_EXPORT_ACTIVE_ENERGY,
+        CONF_IMPORT_REACTIVE_ENERGY,
+        CONF_EXPORT_REACTIVE_ENERGY,
+    )
 
-    for i, phase in enumerate([CONF_PHASE_A, CONF_PHASE_B, CONF_PHASE_C]):
-        if phase not in config:
-            continue
-
-        phase_config = config[phase]
-        for sensor_type in PHASE_SENSORS:
-            if sensor_type in phase_config:
-                sens = await sensor.new_sensor(phase_config[sensor_type])
-                cg.add(getattr(var, f"set_{sensor_type}_sensor")(i, sens))
+    await sensors.indexed(PHASES, *PHASE_SENSORS)

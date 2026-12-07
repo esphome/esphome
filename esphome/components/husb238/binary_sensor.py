@@ -33,6 +33,6 @@ CONFIG_SCHEMA = cv.Schema(
 
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_HUSB238_ID])
-    sensors = binary_sensor.sub_binary_sensors(config)
-    await sensors(CONF_ATTACHED, hub.set_attached_binary_sensor)
-    await sensors(CONF_CC_DIRECTION, hub.set_cc_direction_binary_sensor)
+    await binary_sensor.sub_binary_sensors(config, hub=hub).each(
+        CONF_ATTACHED, CONF_CC_DIRECTION
+    )

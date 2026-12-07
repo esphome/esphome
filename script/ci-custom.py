@@ -1140,6 +1140,7 @@ def lint_esphome_h(fname, line, col, content):
     include=["*.h"],
     exclude=[
         "esphome/core/entity_types.h",
+        "esphome/components/api/api_entity_types.h",
         # Shared C wire header; uses a classic #ifndef guard for portability
         # across the co-processor firmware repo it stays byte-identical with.
         "esphome/components/esp32_hosted/esp_now_hosted_rpc.h",
