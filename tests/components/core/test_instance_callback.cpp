@@ -13,6 +13,7 @@ using StringPredicate = InstanceCallback<bool(const std::string &)>;
 static_assert(sizeof(IntSlot) == 2 * sizeof(void *));
 static_assert(sizeof(StringPredicate) == 2 * sizeof(void *));
 static_assert(std::is_trivially_copyable_v<IntSlot>);
+static_assert(std::is_trivially_default_constructible_v<IntSlot>);
 static_assert(std::is_aggregate_v<IntSlot>);
 
 struct Subscriber {
@@ -21,7 +22,7 @@ struct Subscriber {
   std::string accept;
 };
 
-TEST(InstanceCallback, DefaultConstructedSlotIsNotSet) {
+TEST(InstanceCallback, EmptyInitialisedSlotIsNotSet) {
   const IntSlot slot{};
   EXPECT_FALSE(slot.is_set());
   EXPECT_EQ(slot.instance, nullptr);
