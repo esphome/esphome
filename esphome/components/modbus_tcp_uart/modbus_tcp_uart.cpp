@@ -88,11 +88,8 @@ void ModbusTcpUart::loop() {
   }
 }
 
-// Releases the turn the open request came on; a later turn is another request's.
+// Releases the current turn, also one whose first request is not in yet. Its unread requests still reach the reader.
 void ModbusTcpUart::release_turn_() {
-  if (this->turn_ != this->parent_->turn()) {
-    return;
-  }
   const std::span<const uint8_t> unread = this->parent_->unread();
   this->parent_->release_turn(static_cast<uint16_t>(mbap_missing(unread.data(), unread.size())));
 }

@@ -172,6 +172,22 @@ TEST_F(ModbusTcpUartSharedPort, ARequestBehindABroadcastOutlastsASlowLoop) {
   EXPECT_EQ(reply_txn(this->a_), 2);
 }
 
+TEST_F(ModbusTcpUartSharedPort, AFirstRequestThatStopsHalfwayPassesTheTurnOn) {
+  uint8_t frame[16];
+  write_mbap(frame, 1, 1, PDU, sizeof(PDU));
+  ASSERT_EQ(::write(this->a_, frame, 3), 3);
+  this->passes(3);
+  ask(this->b_, 2);
+  std::this_thread::sleep_for(std::chrono::milliseconds(20));
+
+  // A sends nothing more. After the turn timeout B gets the turn.
+  this->at(1150);
+  this->passes(3);
+  ASSERT_TRUE(this->hub_takes());
+  this->hub_answers();
+  EXPECT_EQ(reply_txn(this->b_), 2);
+}
+
 TEST_F(ModbusTcpUartSharedPort, ARequestCutOffByTheTurnTimeoutClosesItsConnection) {
   ask(this->a_, 1);
   this->passes(3);
