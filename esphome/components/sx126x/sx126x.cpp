@@ -12,21 +12,30 @@ static constexpr uint32_t MAX_TRANSMIT_TIMEOUT_MS = 262143;  // 24-bit SetTx tim
 static constexpr uint32_t RECONFIGURE_INTERVAL_ID = 0;
 static constexpr uint32_t RECONFIGURE_INTERVAL_MS = 1000;
 
+void SX126xListener::on_packet(std::span<const uint8_t> packet, float rssi, float snr) {
+  // Only reached by a listener that does not override the span form
+  static bool warned = false;
+  if (!warned) {
+    warned = true;
+    ESP_LOGW(TAG, "A listener does not override on_packet(std::span<const uint8_t>, float, float); the deprecated "
+                  "vector form is used, removed in 2027.6.0");
+  }
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+  this->on_packet(std::vector<uint8_t>(packet.begin(), packet.end()), rssi, snr);
+#pragma GCC diagnostic pop
+}
+
 // Indexed by SX126xError.
 PROGMEM_STRING_TABLE(SX126xErrorStrings, "none", "timeout", "invalid payload", "radio not ready", "bus timeout",
                      "radio busy", "cancelled");
 
 void SX126x::setup() {
-  // Sized once so later packet reads never reallocate; read_packet() sets the length.
-  this->packet_.resize(SX126X_MAX_PACKET_SIZE);
   // setup pins
   GPIOPin *dio1 = this->radio_.get_dio1_pin();
   this->radio_.bus().get_busy_pin()->setup();
   this->radio_.get_rst_pin()->setup();
-  dio1->setup();
-  if (dio1->is_internal()) {
-    static_cast<InternalGPIOPin *>(dio1)->attach_interrupt(&SX126x::gpio_intr, this, gpio::INTERRUPT_RISING_EDGE);
-  }
+  setup_wake_interrupt(dio1, this, gpio::INTERRUPT_RISING_EDGE);
 
   // start spi
   this->radio_.bus().setup();
@@ -62,10 +71,11 @@ void SX126x::apply_(const RadioEffects &effects) {
     effects.listener->on_transmit_complete(effects.result);
   }
   if (effects.received) {
+    const ByteView packet(this->packet_.data(), effects.packet_length);
     for (auto *listener : this->listeners_) {
-      listener->on_packet(this->packet_, effects.rssi, effects.snr);
+      listener->on_packet(packet, effects.rssi, effects.snr);
     }
-    this->packet_trigger_.trigger(this->packet_, effects.rssi, effects.snr);
+    this->packet_trigger_.trigger(packet, effects.rssi, effects.snr);
     this->rx_dispatching_ = false;
   }
 }
@@ -105,6 +115,24 @@ void SX126x::set_mode_sleep(bool cold) {
   this->change_mode_(cold ? ModeCommand::MODE_COMMAND_COLD_SLEEP : ModeCommand::MODE_COMMAND_SLEEP);
 }
 void SX126x::run_image_cal() { this->change_mode_(ModeCommand::MODE_COMMAND_IMAGE_CAL); }
+
+void SX126x::retune(uint32_t frequency) {
+  if (frequency < MIN_FREQUENCY || frequency > MAX_FREQUENCY) {
+    ESP_LOGW(TAG, "Frequency %" PRIu32 " Hz out of range, ignored", frequency);
+    return;
+  }
+  const bool configured = this->radio_.state() != RadioState::RADIO_STATE_NEEDS_CONFIGURATION;
+  if (configured && !this->radio_.can_change_mode()) {
+    ESP_LOGW(TAG, "Radio unavailable, frequency change ignored");
+    return;
+  }
+  // Kept for the next configuration, which is all an unconfigured or cold-sleeping radio gets
+  this->requested_profile_.frequency = frequency;
+  if (!configured) {
+    return;
+  }
+  this->apply_(this->radio_.retune(frequency));
+}
 
 void SX126x::change_mode_(ModeCommand command, uint8_t arg) {
   const bool sleep = command == ModeCommand::MODE_COMMAND_SLEEP || command == ModeCommand::MODE_COMMAND_COLD_SLEEP;
@@ -180,6 +208,8 @@ void SX126x::loop() {
   }
   this->apply_(this->radio_.poll(App.get_loop_component_start_time(), this->packet_));
 }
+
+float SX126x::get_rssi_instant() { return this->radio_.read_rssi_instant(App.get_loop_component_start_time()); }
 
 void SX126x::dump_config() {
   ESP_LOGCONFIG(TAG, "SX126x:\n  Ready for operation: %s",

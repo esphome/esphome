@@ -89,7 +89,8 @@ void SHT4XComponent::update() {
 
     // Evaluate and publish measurements
     // Temperature is in the first result word, relative humidity in the second
-    PUBLISH_STATE(this->temp_sensor_, TEMPERATURE_OFFSET + TEMPERATURE_SPAN * static_cast<float>(buffer[0]) / RAW_MAX);
+    PUBLISH_STATE(this->temperature_sensor_,
+                  TEMPERATURE_OFFSET + TEMPERATURE_SPAN * static_cast<float>(buffer[0]) / RAW_MAX);
     PUBLISH_STATE(this->humidity_sensor_, HUMIDITY_OFFSET + HUMIDITY_SPAN * static_cast<float>(buffer[1]) / RAW_MAX);
 
     // Fire heater after measurement to maximize cooldown time before the next reading.

@@ -48,6 +48,4 @@ async def to_code(config: ConfigType) -> None:
 
     cg.add(var.set_pressure_range_bar(config[CONF_PRESSURE_RANGE_BAR]))
 
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_TEMPERATURE, var.set_temperature_sensor)
-    await sensors(CONF_PRESSURE, var.set_pressure_sensor)
+    await sensor.sub_sensors(config, hub=var).each(CONF_TEMPERATURE, CONF_PRESSURE)

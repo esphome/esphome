@@ -5,15 +5,24 @@
 
 namespace esphome::vbus {
 
-class DeltaSolBSPlusBSensor final : public VBusListener {
+// Every DeltaSol model reports its four sensor errors as the low four bits of one status byte
+class DeltaSolBSensor : public VBusListener {
+ public:
+  SUB_BINARY_SENSOR(sensor1_error)
+  SUB_BINARY_SENSOR(sensor2_error)
+  SUB_BINARY_SENSOR(sensor3_error)
+  SUB_BINARY_SENSOR(sensor4_error)
+
+ protected:
+  void dump_sensor_errors_();
+  void publish_sensor_errors_(uint8_t flags);
+};
+
+class DeltaSolBSPlusBSensor final : public DeltaSolBSensor {
  public:
   void dump_child_config() override;
   SUB_BINARY_SENSOR(relay1)
   SUB_BINARY_SENSOR(relay2)
-  SUB_BINARY_SENSOR(s1_error)
-  SUB_BINARY_SENSOR(s2_error)
-  SUB_BINARY_SENSOR(s3_error)
-  SUB_BINARY_SENSOR(s4_error)
   SUB_BINARY_SENSOR(collector_max)
   SUB_BINARY_SENSOR(collector_min)
   SUB_BINARY_SENSOR(collector_frost)
@@ -25,74 +34,50 @@ class DeltaSolBSPlusBSensor final : public VBusListener {
   void handle_message(std::vector<uint8_t> &message) override;
 };
 
-class DeltaSolBS2009BSensor final : public VBusListener {
+class DeltaSolBS2009BSensor final : public DeltaSolBSensor {
  public:
   void dump_child_config() override;
-  SUB_BINARY_SENSOR(s1_error)
-  SUB_BINARY_SENSOR(s2_error)
-  SUB_BINARY_SENSOR(s3_error)
-  SUB_BINARY_SENSOR(s4_error)
   SUB_BINARY_SENSOR(frost_protection_active)
 
  protected:
   void handle_message(std::vector<uint8_t> &message) override;
 };
 
-class DeltaSolCBSensor final : public VBusListener {
+class DeltaSolCBSensor final : public DeltaSolBSensor {
  public:
   void dump_child_config() override;
-  SUB_BINARY_SENSOR(s1_error)
-  SUB_BINARY_SENSOR(s2_error)
-  SUB_BINARY_SENSOR(s3_error)
-  SUB_BINARY_SENSOR(s4_error)
 
  protected:
   void handle_message(std::vector<uint8_t> &message) override;
 };
 
-class DeltaSolCS2BSensor final : public VBusListener {
+class DeltaSolCS2BSensor final : public DeltaSolBSensor {
  public:
   void dump_child_config() override;
-  SUB_BINARY_SENSOR(s1_error)
-  SUB_BINARY_SENSOR(s2_error)
-  SUB_BINARY_SENSOR(s3_error)
-  SUB_BINARY_SENSOR(s4_error)
 
  protected:
   void handle_message(std::vector<uint8_t> &message) override;
 };
 
-class DeltaSolCS4BSensor final : public VBusListener {
+class DeltaSolCS4BSensor final : public DeltaSolBSensor {
  public:
   void dump_child_config() override;
-  SUB_BINARY_SENSOR(s1_error)
-  SUB_BINARY_SENSOR(s2_error)
-  SUB_BINARY_SENSOR(s3_error)
-  SUB_BINARY_SENSOR(s4_error)
 
  protected:
   void handle_message(std::vector<uint8_t> &message) override;
 };
 
-class DeltaSolCSPlusBSensor final : public VBusListener {
+class DeltaSolCSPlusBSensor final : public DeltaSolBSensor {
  public:
   void dump_child_config() override;
-  SUB_BINARY_SENSOR(s1_error)
-  SUB_BINARY_SENSOR(s2_error)
-  SUB_BINARY_SENSOR(s3_error)
-  SUB_BINARY_SENSOR(s4_error)
 
  protected:
   void handle_message(std::vector<uint8_t> &message) override;
 };
 
-class DeltaSolBS2BSensor final : public VBusListener {
+class DeltaSolBS2BSensor final : public DeltaSolBSensor {
  public:
   void dump_child_config() override;
-  SUB_BINARY_SENSOR(s1_error)
-  SUB_BINARY_SENSOR(s2_error)
-  SUB_BINARY_SENSOR(s3_error)
-  SUB_BINARY_SENSOR(s4_error)
 
  protected:
   void handle_message(std::vector<uint8_t> &message) override;
