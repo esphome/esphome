@@ -58,8 +58,7 @@ async def to_code(config: ConfigType) -> None:
     if CONF_LAMBDA in config:
         lambda_ = await cg.process_lambda(config[CONF_LAMBDA], [], return_type=cg.bool_)
         cg.add(var.set_lambda(lambda_))
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_LAST_TIME, var.set_last_duty_time_sensor)
+    await sensor.sub_sensors(config, hub=var)(CONF_LAST_TIME)
 
 
 # AUTOMATIONS
