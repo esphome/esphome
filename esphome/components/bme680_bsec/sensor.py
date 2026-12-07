@@ -22,7 +22,6 @@ from esphome.const import (
     UNIT_HECTOPASCAL,
     UNIT_PARTS_PER_MILLION,
 )
-from esphome.cpp_generator import MockObj
 from esphome.types import ConfigType
 
 from . import CONF_BME680_BSEC_ID, SAMPLE_RATE_OPTIONS, BME680BSECComponent
@@ -89,17 +88,10 @@ CONFIG_SCHEMA = cv.Schema(
 )
 
 
-async def setup_conf(config: ConfigType, key: str, hub: MockObj) -> None:
-    if sensor_config := config.get(key):
-        sens = await sensor.new_sensor(sensor_config)
-        cg.add(getattr(hub, f"set_{key}_sensor")(sens))
-        if CONF_SAMPLE_RATE in sensor_config:
-            cg.add(
-                getattr(hub, f"set_{key}_sample_rate")(sensor_config[CONF_SAMPLE_RATE])
-            )
-
-
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_BME680_BSEC_ID])
+    sensors = sensor.sub_sensors(config, hub=hub)
     for key in TYPES:
-        await setup_conf(config, key, hub)
+        await sensors(key)
+        if (sample_rate := config.get(key, {}).get(CONF_SAMPLE_RATE)) is not None:
+            cg.add(getattr(hub, f"set_{key}_sample_rate")(sample_rate))
