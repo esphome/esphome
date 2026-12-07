@@ -45,6 +45,8 @@ class SdSpi : public storage::BlockDevice,
   CardType get_card_type() const { return this->type_; }
 
  protected:
+  static constexpr uint32_t CHECK_INTERVAL_ID = 0;
+
   storage::StorageError device_read(uint32_t block, uint32_t offset, void *buf, uint32_t len) override;
   storage::StorageError device_program(uint32_t block, uint32_t offset, const void *buf, uint32_t len) override;
   storage::StorageError device_sync() override;

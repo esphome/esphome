@@ -24,8 +24,12 @@ class TestSdSpi : public SdSpi {
     this->set_cs_pin(&card->cs);
     this->set_data_rate(FAST_RATE);
   }
-  // A test can end while the loop still runs continuously
-  ~TestSdSpi() { this->high_freq_.stop(); }
+  // A test can end while the loop still runs continuously, and the card check must not outlive the object
+  ~TestSdSpi() {
+    this->high_freq_.stop();
+    this->cancel_interval(CHECK_INTERVAL_ID);
+    App.scheduler.call(millis());
+  }
 
   void spi_setup() override {
     this->delegate_ = this->card_;
@@ -263,7 +267,10 @@ TEST(SdSpi, SyncReportsCachedWriteLostInLoop) {
   sd.tick(PAST_FLUSH_DELAY_MS);
   EXPECT_EQ(card.failing_writes, 0U);
   EXPECT_TRUE(sd.has_media());
+  // The status command still waits for the card to finish programming
+  const uint32_t commands = card.commands;
   EXPECT_EQ(sd.sync(), StorageError::STORAGE_ERROR_IO);
+  EXPECT_EQ(card.commands, commands + 1);
   EXPECT_EQ(sd.sync(), StorageError::STORAGE_ERROR_NONE);
 }
 

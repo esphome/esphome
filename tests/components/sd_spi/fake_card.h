@@ -82,6 +82,7 @@ class FakeCard : public spi::SPIDelegate {
   bool idle_{false};
   bool app_next_{false};
   bool write_started_{false};
+  bool write_aborted_{false};
 };
 
 }  // namespace esphome::sd_spi::testing

@@ -19,7 +19,7 @@ uint8_t FakeCard::transfer(uint8_t in) {
   if (this->stuck_busy)
     return 0x00;
 
-  if (this->mode_ == Mode::WRITE_SINGLE || this->mode_ == Mode::WRITE_MULTI) {
+  if ((this->mode_ == Mode::WRITE_SINGLE || this->mode_ == Mode::WRITE_MULTI) && !this->write_aborted_) {
     uint8_t out = 0xFF;
     if (!this->out_.empty()) {
       out = this->out_.front();
@@ -37,7 +37,10 @@ uint8_t FakeCard::transfer(uint8_t in) {
       const uint32_t arg = (uint32_t(this->frame_[1]) << 24) | (uint32_t(this->frame_[2]) << 16) |
                            (uint32_t(this->frame_[3]) << 8) | this->frame_[4];
       this->out_.clear();
-      this->command_(this->frame_[0] & 0x3F, arg);
+      const uint8_t cmd = this->frame_[0] & 0x3F;
+      // After a rejected block of a multiple block write, only CMD12 is answered
+      if (!this->write_aborted_ || cmd == 12)
+        this->command_(cmd, arg);
     }
     return 0xFF;
   }
@@ -87,6 +90,7 @@ void FakeCard::command_(uint8_t cmd, uint32_t arg) {
   }
   if (cmd == 12) {
     this->mode_ = Mode::COMMAND;
+    this->write_aborted_ = false;
     this->out_.push_back(0xFF);  // stuff byte
     // A real card reads ahead, and reports a parameter error when that passes the last sector
     this->out_.push_back(this->sector_pos_ >= this->block_count() ? 0x40 : 0x00);
@@ -203,8 +207,11 @@ void FakeCard::receive_write_(uint8_t in) {
     this->failing_writes--;
     this->write_started_ = false;
     this->out_.push_back(0xEB);  // data rejected: CRC error
-    if (this->mode_ == Mode::WRITE_SINGLE)
+    if (this->mode_ == Mode::WRITE_SINGLE) {
       this->mode_ = Mode::COMMAND;
+    } else {
+      this->write_aborted_ = true;
+    }
     return;
   }
   std::copy(this->write_buf_.begin(), this->write_buf_.begin() + SECTOR,
