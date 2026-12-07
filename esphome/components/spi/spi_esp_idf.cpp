@@ -5,6 +5,7 @@
 #ifdef USE_ESP32
 #include <esp_err.h>
 #include <esp_private/spi_common_internal.h>  // spi_bus_get_attr()
+#include <soc/soc_caps.h>
 #endif
 #ifdef USE_SPI_PSRAM_DMA
 #include <esp_memory_utils.h>
@@ -15,6 +16,7 @@ namespace esphome::spi {
 #ifdef USE_ESP32
 ESPHOME_LOG_TAG(TAG, "spi");
 static const size_t MAX_TRANSFER_SIZE = 4092;  // dictated by ESP-IDF API.
+static constexpr size_t SHORT_TRANSFER_SIZE = sizeof(spi_transaction_t::tx_data);
 
 #ifdef USE_SPI_PSRAM_DMA
 static uint32_t get_psram_dma_flags(bool enabled, const void *tx_buffer) {
@@ -83,22 +85,19 @@ class SPIDelegateHw : public SPIDelegate {
       ESP_LOGE(TAG, "Attempted read from write-only channel");
       return;
     }
-    spi_transaction_t desc = {};
-    if (length != 0 && length <= sizeof(desc.tx_data)) {
-      // Short transfers use the descriptor's own data fields. A buffer on the stack is often not aligned for DMA,
-      // and ESP-IDF would allocate an aligned copy of it for every transfer.
-      desc.length = length * 8;
-      desc.rxlength = this->write_only_ ? 0 : length * 8;
-      if (txbuf != nullptr) {
-        desc.flags = SPI_TRANS_USE_TXDATA;
-        memcpy(desc.tx_data, txbuf, length);
-      }
-      if (rxbuf != nullptr)
-        desc.flags |= SPI_TRANS_USE_RXDATA;
-      if (this->transmit_(&desc) && rxbuf != nullptr)
-        memcpy(rxbuf, desc.rx_data, length);
+    if (length != 0 && length <= SHORT_TRANSFER_SIZE) {
+      this->transfer_short_(txbuf, rxbuf, length);
       return;
     }
+    size_t tail = 0;
+#ifndef SOC_GDMA_SUPPORTED
+    // Without GDMA, DMA writes an aligned receive buffer in 4-byte units, past its end unless the length is a
+    // multiple of 4 (ESP-IDF copies an unaligned buffer). The last bytes go through the short path instead.
+    if (rxbuf != nullptr && (reinterpret_cast<uintptr_t>(rxbuf) & 3) == 0)
+      tail = length & 3;
+    length -= tail;
+#endif
+    spi_transaction_t desc = {};
 #ifdef USE_SPI_PSRAM_DMA
     const uint32_t psram_flags = rxbuf == nullptr ? get_psram_dma_flags(this->psram_dma_, txbuf) : 0;
 #endif
@@ -112,11 +111,11 @@ class SPIDelegateHw : public SPIDelegate {
       desc.tx_buffer = txbuf;
       desc.rx_buffer = rxbuf;
       if (!this->transmit_(&desc))
-        break;
+        return;
 #ifdef USE_SPI_PSRAM_DMA
       if ((desc.flags & SPI_TRANS_DMA_TX_FAIL) != 0) {
         ESP_LOGE(TAG, "PSRAM DMA TX underflow");
-        break;
+        return;
       }
 #endif
       length -= partial;
@@ -125,6 +124,8 @@ class SPIDelegateHw : public SPIDelegate {
       if (rxbuf != nullptr)
         rxbuf += partial;
     }
+    if (tail != 0)
+      this->transfer_short_(txbuf, rxbuf, tail);
   }
 
   void write(uint16_t data, size_t num_bits) override {
@@ -239,6 +240,22 @@ class SPIDelegateHw : public SPIDelegate {
   void read_array(uint8_t *ptr, size_t length) override { this->transfer(nullptr, ptr, length); }
 
  protected:
+  // A buffer on the stack is often not aligned for DMA, and ESP-IDF would allocate an aligned copy of it for every
+  // transfer; the descriptor's own data fields need no copy
+  void transfer_short_(const uint8_t *txbuf, uint8_t *rxbuf, size_t length) {
+    spi_transaction_t desc = {};
+    desc.length = length * 8;
+    desc.rxlength = this->write_only_ ? 0 : length * 8;
+    if (txbuf != nullptr) {
+      desc.flags = SPI_TRANS_USE_TXDATA;
+      memcpy(desc.tx_data, txbuf, length);
+    }
+    if (rxbuf != nullptr)
+      desc.flags |= SPI_TRANS_USE_RXDATA;
+    if (this->transmit_(&desc) && rxbuf != nullptr)
+      memcpy(rxbuf, desc.rx_data, length);
+  }
+
   // polling is used as it has about 10% less overhead than queuing an interrupt transfer
   bool transmit_(spi_transaction_t *desc) {
     esp_err_t err = spi_device_polling_start(this->handle_, desc, portMAX_DELAY);
