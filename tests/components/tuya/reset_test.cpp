@@ -382,6 +382,8 @@ TEST_F(TuyaResetTest, HeartbeatReplyToTheSecondSendDoesNotConfirmTheReset) {
 
 // A late reply ends the warning of the missed heartbeat only: the one of the reset stays until a reply in time
 TEST_F(TuyaResetTest, LateReplyKeepsTheWarningUntilAReplyInTime) {
+  // no product query follows the late reply
+  this->initialized_();
   this->start_reset_();
   this->finish_reset_();
   this->expire_reply_();
