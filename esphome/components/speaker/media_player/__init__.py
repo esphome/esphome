@@ -5,10 +5,12 @@ import esphome.codegen as cg
 from esphome.components import (
     audio,
     audio_file,
+    esp32,
     media_player,
     network,
     ota,
     psram,
+    socket,
     speaker,
 )
 from esphome.components.const import (
@@ -32,6 +34,7 @@ from esphome.const import (
     CONF_TASK_STACK_IN_PSRAM,
     CONF_VOLUME,
 )
+from esphome.types import ConfigType
 
 AUTO_LOAD = ["audio"]
 DEPENDENCIES = ["network"]
@@ -76,6 +79,12 @@ _PURPOSE_MAP = {
 _validate_pipeline = media_player.validate_preferred_format(
     "speaker media_player", CONF_SPEAKER
 )
+
+
+def _consume_reader_sockets(config: ConfigType) -> ConfigType:
+    # The announcement and media readers can hold independent connections.
+    readers = 2 if CONF_MEDIA_PIPELINE in config else 1
+    return socket.consume_sockets(readers, "speaker_media_player")(config)
 
 
 def _validate_repeated_speaker(config):
@@ -152,6 +161,7 @@ CONFIG_SCHEMA = cv.All(
     ),
     cv.only_on_esp32,
     _validate_repeated_speaker,
+    _consume_reader_sockets,
     _request_high_performance_networking,
 )
 
@@ -176,6 +186,8 @@ async def to_code(config):
     await cg.register_component(var, config)
 
     ota.request_ota_state_listeners()
+    # Home Assistant can serve media over TLS 1.3 only
+    esp32.require_mbedtls_tls13()
 
     cg.add(var.set_buffer_size(config[CONF_BUFFER_SIZE]))
 

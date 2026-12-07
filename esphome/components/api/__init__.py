@@ -34,6 +34,7 @@ from esphome.const import (
     CONF_ENCRYPTION,
     CONF_EVENT,
     CONF_ID,
+    CONF_KEEPALIVE,
     CONF_KEY,
     CONF_MAX_CONNECTIONS,
     CONF_ON_CLIENT_CONNECTED,
@@ -156,6 +157,7 @@ DEFAULT_PORT = 6053
 DEFAULT_REBOOT_TIMEOUT = "15min"
 DEFAULT_BATCH_DELAY = "100ms"
 DEFAULT_LISTEN_BACKLOG = 4
+DEFAULT_KEEPALIVE = "60s"
 
 
 def _register_provisioning_source(config: ConfigType) -> ConfigType:
@@ -458,10 +460,16 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_ENCRYPTION): encryption_schema,
             cv.Optional(wizard.CONF_WIZARD): wizard.WIZARD_SCHEMA,
             cv.Optional(CONF_OUTGOING_CONNECTION): _outgoing_connection_schema,
-            cv.Optional(CONF_BATCH_DELAY, default=DEFAULT_BATCH_DELAY): cv.All(
-                cv.positive_time_period_milliseconds,
-                cv.Range(max=cv.TimePeriod(milliseconds=65535)),
+            # Sent to the client in HelloResponse; raised for sleepy devices
+            # Sent in whole seconds
+            cv.Optional(
+                CONF_KEEPALIVE, default=DEFAULT_KEEPALIVE
+            ): cv.time_period_range(
+                cv.positive_time_period_seconds, min="60s", max="1h"
             ),
+            cv.Optional(
+                CONF_BATCH_DELAY, default=DEFAULT_BATCH_DELAY
+            ): cv.uint16_milliseconds(),
             cv.Optional(CONF_CUSTOM_SERVICES, default=False): cv.boolean,
             cv.Optional(CONF_HOMEASSISTANT_SERVICES, default=False): cv.boolean,
             cv.Optional(CONF_HOMEASSISTANT_STATES, default=False): cv.boolean,
@@ -626,6 +634,10 @@ async def to_code(config: ConfigType) -> None:
         cg.add(var.set_listen_backlog(listen_backlog))
     cg.add_define("MAX_API_CONNECTIONS", config[CONF_MAX_CONNECTIONS])
     cg.add_define("API_MAX_SEND_QUEUE", config[CONF_MAX_SEND_QUEUE])
+    keepalive = config[CONF_KEEPALIVE]
+    cg.add_define("API_KEEPALIVE_TIMEOUT_MS", keepalive.total_milliseconds)
+    if keepalive != cv.time_period(DEFAULT_KEEPALIVE):
+        cg.add_define("USE_API_KEEPALIVE_INTERVAL")
 
     actions = config.get(CONF_ACTIONS, [])
     has_user_actions = bool(actions) or config[CONF_CUSTOM_SERVICES]
