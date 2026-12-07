@@ -33,23 +33,16 @@ void TimeEntity::publish_state() {
 #endif
 }
 
-void TimeCall::validate_() {
-  if (this->hour_.has_value() && this->hour_ > 23) {
-    ESP_LOGE(TAG, "Hour must be between 0 and 23");
-    this->hour_.reset();
-  }
-  if (this->minute_.has_value() && this->minute_ > 59) {
-    ESP_LOGE(TAG, "Minute must be between 0 and 59");
-    this->minute_.reset();
-  }
-  if (this->second_.has_value() && this->second_ > 59) {
-    ESP_LOGE(TAG, "Second must be between 0 and 59");
-    this->second_.reset();
-  }
+bool TimeCall::validate_() {
+  // Nothing set, for example a string that did not parse
+  if (!this->hour_.has_value() && !this->minute_.has_value() && !this->second_.has_value())
+    return false;
+  return validate_time(this->hour_, this->minute_, this->second_);
 }
 
 void TimeCall::perform() {
-  this->validate_();
+  if (!this->validate_())
+    return;
   ESP_LOGV(TAG, "'%s' - Setting", LOG_STR_ARG(this->parent_->get_log_name()));
   if (this->hour_.has_value()) {
     ESP_LOGV(TAG, " Hour: %d", *this->hour_);
