@@ -30,6 +30,7 @@ class HLW8032Component final : public Component, public uart::UARTDevice {
 
   float current_resistor_{0.001f};
   float voltage_divider_{1.720f};
+  uint32_t last_current_reg_{0};
   FrameReader<FRAME_SIZE, CHECK_REG> reader_;
   uint8_t prev_byte_{0};
   uint8_t state_reg_{0};

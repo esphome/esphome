@@ -1,0 +1,61 @@
+esphome:
+  name: uart-mock-hlw8032-pf-gate-test
+
+host:
+api:
+  batch_delay: 0ms # Disable batching to receive all state updates
+logger:
+  level: VERBOSE
+
+external_components:
+  - source:
+      type: local
+      path: EXTERNAL_COMPONENT_PATH
+
+# Dummy uart entry to satisfy hlw8032's DEPENDENCIES = ["uart"]
+# The actual UART bus used is the uart_mock component below
+uart:
+  baud_rate: 115200
+  port: /dev/null
+
+uart_mock:
+  id: mock_uart
+  baud_rate: 4800
+  data_bits: 8
+  parity: EVEN
+  auto_start: false
+  injections:
+    # The current register is 1000 on frames 1 and 2 and 2000 on frame 3, so the power factor is
+    # published only on frames 1 and 3 (a fresh current), not on frame 2.
+    # Frame 1: 230 V, 1 A, 236.9 W -> PF 1.03 clamped to 1.0; current register 1000 (refreshed)
+    - delay: 100ms
+      inject_rx: [0x55, 0x5A, 0x03, 0x82, 0x70, 0x00, 0x03, 0xE8, 0x00, 0x03, 0xE8, 0x00, 0x03, 0xE8, 0x00, 0x09, 0x41, 0x00, 0x00, 0x0A, 0x70, 0x00, 0x00, 0x7A]
+    # Frame 2: 230 V, 1 A, 183.2 W; current register 1000 (unchanged) -> power factor not published
+    - delay: 100ms
+      inject_rx: [0x55, 0x5A, 0x03, 0x82, 0x70, 0x00, 0x03, 0xE8, 0x00, 0x03, 0xE8, 0x00, 0x03, 0xE8, 0x00, 0x0E, 0x50, 0x00, 0x00, 0x14, 0x70, 0x00, 0x00, 0x98]
+    # Frame 3: 230 V, 0.5 A, 92 W -> PF 0.8; current register 2000 (refreshed)
+    - delay: 100ms
+      inject_rx: [0x55, 0x5A, 0x03, 0x82, 0x70, 0x00, 0x03, 0xE8, 0x00, 0x03, 0xE8, 0x00, 0x07, 0xD0, 0x00, 0x03, 0x98, 0x00, 0x00, 0x0A, 0x70, 0x00, 0x00, 0xB7]
+
+sensor:
+  - platform: hlw8032
+    uart_id: mock_uart
+    current_resistor: 0.001
+    voltage_divider: 1.0
+    voltage:
+      name: "Voltage"
+    current:
+      name: "Current"
+    power:
+      name: "Power"
+    apparent_power:
+      name: "Apparent Power"
+    power_factor:
+      name: "Power Factor"
+
+button:
+  - platform: template
+    name: "Start Scenario"
+    id: start_scenario_btn
+    on_press:
+      - lambda: "id(mock_uart).start_scenario();"

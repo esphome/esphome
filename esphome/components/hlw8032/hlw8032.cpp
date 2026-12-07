@@ -151,23 +151,30 @@ void HLW8032Component::parse_data_(uint8_t state_reg, const uint8_t *frame) {
   }
   PUBLISH_STATE(this->current_sensor_, current);
 
-  float pf = NAN;
   const float apparent_power = voltage * current;
-  if (have_voltage && have_current && have_power) {
-    if (apparent_power > 0) {
-      pf = power / apparent_power;
-      if (pf > 1) {
-        // Noise near the resolution limit pushes PF past 1 on most resistive-load frames
-        ESP_LOGV(TAG, "Power factor %.4f above 1, clamped", pf);
+  PUBLISH_STATE(this->apparent_power_sensor_, apparent_power);
+
+  // Power refreshes every PF pulse but current only every ~2 s, so publish the power factor only when the
+  // current register changes (a fresh current), to avoid pairing a fresh power with a stale current
+  float pf = NAN;
+  const bool current_refreshed = current_reg != this->last_current_reg_;
+  this->last_current_reg_ = current_reg;
+  if (current_refreshed) {
+    if (have_voltage && have_current && have_power) {
+      if (apparent_power > 0) {
+        pf = power / apparent_power;
+        if (pf > 1) {
+          // Noise near the resolution limit pushes PF past 1 on most resistive-load frames
+          ESP_LOGV(TAG, "Power factor %.4f above 1, clamped", pf);
+          pf = 1.0f;
+        }
+      } else if (power == 0) {
+        // No load, report ideal power factor
         pf = 1.0f;
       }
-    } else if (power == 0) {
-      // No load, report ideal power factor
-      pf = 1.0f;
     }
+    PUBLISH_STATE(this->power_factor_sensor_, pf);
   }
-  PUBLISH_STATE(this->apparent_power_sensor_, apparent_power);
-  PUBLISH_STATE(this->power_factor_sensor_, pf);
 }
 
 void HLW8032Component::dump_config() {
