@@ -4,7 +4,7 @@ from typing import Any
 from esphome import automation, pins
 import esphome.codegen as cg
 from esphome.components import i2c
-from esphome.components.const import CONF_PIXEL_FORMAT, CONF_WINDOW
+from esphome.components.const import CONF_JPEG_QUALITY, CONF_PIXEL_FORMAT, CONF_WINDOW
 from esphome.components.esp32 import add_idf_component, add_idf_sdkconfig_option
 from esphome.components.psram import DOMAIN as psram_domain
 from esphome.config_helpers import filter_source_files_from_defines
@@ -29,7 +29,7 @@ from esphome.const import (
     CONF_VSYNC_PIN,
     CONF_WIDTH,
 )
-from esphome.core import CORE, ID, TimePeriod
+from esphome.core import CORE, ID
 from esphome.core.entity_helpers import setup_entity
 from esphome.cpp_generator import MockObj
 import esphome.final_validate as fv
@@ -42,7 +42,7 @@ DEPENDENCIES = ["esp32"]
 DOMAIN = "esp32_camera"
 
 esp32_camera_ns = cg.esphome_ns.namespace("esp32_camera")
-ESP32Camera = esp32_camera_ns.class_("ESP32Camera", cg.PollingComponent, cg.EntityBase)
+ESP32Camera = esp32_camera_ns.class_("ESP32Camera", cg.Component, cg.EntityBase)
 ESP32CameraImageData = esp32_camera_ns.struct("CameraImageData")
 # Triggers
 ESP32CameraImageTrigger = esp32_camera_ns.class_(
@@ -94,6 +94,10 @@ FRAME_SIZES = {
     "PFHD": ESP32CameraFrameSize.ESP32_CAMERA_SIZE_1080X1920,
     "2560X1920": ESP32CameraFrameSize.ESP32_CAMERA_SIZE_2560X1920,
     "QSXGA": ESP32CameraFrameSize.ESP32_CAMERA_SIZE_2560X1920,
+    "1280X720": ESP32CameraFrameSize.ESP32_CAMERA_SIZE_1280X720,
+    "HD": ESP32CameraFrameSize.ESP32_CAMERA_SIZE_1280X720,
+    "2592X1944": ESP32CameraFrameSize.ESP32_CAMERA_SIZE_2592X1944,
+    "5MP": ESP32CameraFrameSize.ESP32_CAMERA_SIZE_2592X1944,
 }
 ESP32CameraPixelFormat = esp32_camera_ns.enum("ESP32CameraPixelFormat")
 PIXEL_FORMATS = ESP32CameraPixelFormat.options(
@@ -146,7 +150,6 @@ CONF_EXTERNAL_CLOCK = "external_clock"
 CONF_I2C_PINS = "i2c_pins"
 CONF_POWER_DOWN_PIN = "power_down_pin"
 # image
-CONF_JPEG_QUALITY = "jpeg_quality"
 CONF_VERTICAL_FLIP = "vertical_flip"
 CONF_HORIZONTAL_MIRROR = "horizontal_mirror"
 CONF_SATURATION = "saturation"
@@ -297,9 +300,8 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(
                 CONF_FRAME_BUFFER_LOCATION, default="PSRAM"
             ): validate_fb_location_,
-            cv.Optional(CONF_CAPTURE_DELAY, default="0s"): cv.All(
-                cv.positive_time_period_milliseconds,
-                cv.Range(max=TimePeriod(seconds=3)),
+            cv.Optional(CONF_CAPTURE_DELAY, default="0s"): cv.time_period_range(
+                cv.positive_time_period_milliseconds, max="3s"
             ),
             cv.Optional(CONF_ON_CAPTURE_START): automation.validate_automation({}),
             cv.Optional(CONF_ON_CAPTURE_END): automation.validate_automation({}),

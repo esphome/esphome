@@ -11,10 +11,10 @@
 #include "esphome/components/switch/switch.h"
 #endif
 
+#include "esphome/components/watchdog/watchdog.h"
 #ifndef CONFIG_BT_CONTROLLER_DISABLED
 #include <esp_bt.h>
 #else
-#include "esphome/components/watchdog/watchdog.h"
 #include <cinttypes>
 extern "C" {
 #include <esp_hosted.h>
@@ -25,7 +25,6 @@ extern "C" {
 #include <esp_bt_device.h>
 #include <esp_bt_main.h>
 #include <esp_gap_ble_api.h>
-#include <esp_idf_version.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/FreeRTOSConfig.h>
 #include <freertos/task.h>
@@ -122,6 +121,10 @@ static void patch_terminate_until_acked() {
 // (5s of 5s RPCs), controller enable (5s) and the bluedroid host bring-up
 // over the hosted HCI transport.
 static constexpr uint32_t HOSTED_BT_WDT_TIMEOUT_MS = 60000;
+#else
+// With a link still open, esp_bluedroid_disable() blocks for 5 s while Bluedroid waits for it to close, then up
+// to 1.5 s more after it forces the link down; the default task watchdog is 5 s.
+static constexpr uint32_t DISMANTLE_WDT_TIMEOUT_MS = 10000;
 #endif
 
 // GAP event groups for deduplication across gap_event_handler and dispatch_gap_event_
@@ -289,7 +292,7 @@ void ESP32BLE::advertising_init_() {
 
 const char *ESP32BLE::device_name(char *buffer) const {
   if (this->name_ != nullptr) {
-    if (!App.is_name_add_mac_suffix_enabled())
+    if (!Application::is_name_add_mac_suffix_enabled())
       return this->name_;
     // Last 6 characters of the 12 character MAC address string
     constexpr size_t mac_address_suffix_len = 6;
@@ -301,7 +304,7 @@ const char *ESP32BLE::device_name(char *buffer) const {
   }
   const auto &app_name = App.get_name();
   truncate_name_to(buffer, DEVICE_NAME_BUFFER_SIZE, app_name.c_str(), app_name.length(),
-                   App.is_name_add_mac_suffix_enabled() ? MAC_ADDRESS_SUFFIX_WITH_SEPARATOR_LEN : 0);
+                   Application::is_name_add_mac_suffix_enabled() ? MAC_ADDRESS_SUFFIX_WITH_SEPARATOR_LEN : 0);
   return buffer;
 }
 
@@ -466,6 +469,8 @@ bool ESP32BLE::ble_dismantle_() {
 #ifdef CONFIG_BT_CONTROLLER_DISABLED
   // Same 5 second RPCs as the bring-up path; see HOSTED_BT_WDT_TIMEOUT_MS
   watchdog::WatchdogManager wdt(HOSTED_BT_WDT_TIMEOUT_MS);
+#else
+  watchdog::WatchdogManager wdt(DISMANTLE_WDT_TIMEOUT_MS);
 #endif
   esp_err_t err = esp_bluedroid_disable();
   if (err != ESP_OK) {
@@ -780,9 +785,7 @@ void ESP32BLE::gap_event_handler(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_pa
     case ESP_GAP_BLE_CHANNEL_SELECT_ALGORITHM_EVT:  // BLE 5.0 channel selection algorithm
     case ESP_GAP_BLE_LOCAL_IR_EVT:                  // Local identity root key generated at security init
     case ESP_GAP_BLE_LOCAL_ER_EVT:                  // Local encryption root key generated at security init
-#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 3, 0)
     case ESP_GAP_BLE_SET_RPA_TIMEOUT_COMPLETE_EVT:  // Private address timeout set by Bluedroid on every enable
-#endif
       return;
 
     default:
