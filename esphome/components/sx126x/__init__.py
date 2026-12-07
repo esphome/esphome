@@ -21,7 +21,6 @@ from esphome.components.const import (
 )
 import esphome.config_validation as cv
 from esphome.const import CONF_BUSY_PIN, CONF_DATA, CONF_FREQUENCY
-from esphome.core import TimePeriod
 from esphome.types import ConfigType
 
 DOMAIN = "sx126x"
@@ -222,9 +221,8 @@ CONFIG_SCHEMA = (
                 cv.ensure_list(cv.hex_uint8_t), cv.Length(max=8)
             ),
             cv.Optional(CONF_TCXO_VOLTAGE, default="NONE"): cv.enum(TCXO_VOLTAGE),
-            cv.Optional(CONF_TCXO_DELAY, default="5ms"): cv.All(
-                cv.positive_time_period_microseconds,
-                cv.Range(max=TimePeriod(microseconds=262144000)),
+            cv.Optional(CONF_TCXO_DELAY, default="5ms"): cv.time_period_range(
+                cv.positive_time_period_microseconds, max="262144000us"
             ),
             cv.Optional(CONF_WHITENING_ENABLE, default=False): cv.boolean,
             cv.Optional(CONF_WHITENING_INITIAL, default=0x0100): cv.All(

@@ -463,13 +463,10 @@ CALLBACK_AUTOMATIONS = (
 
 
 # 0x1016 (consumer timeout) and response_timeout hold uint16 ms
-UINT16_MS = cv.All(
-    cv.positive_time_period_milliseconds,
-    cv.Range(min=cv.TimePeriod(milliseconds=1), max=cv.TimePeriod(milliseconds=65535)),
-)
+UINT16_MS = cv.uint16_milliseconds(min="1ms")
 
 # 0x1017, sent from loop() (every 16 ms by default): a shorter producer time couldn't be kept
-HEARTBEAT_INTERVAL = cv.All(UINT16_MS, cv.Range(min=cv.TimePeriod(milliseconds=100)))
+HEARTBEAT_INTERVAL = cv.uint16_milliseconds(min="100ms")
 
 # 0x1018; vendor ids are assigned by CiA
 IDENTITY_SCHEMA = cv.Schema(

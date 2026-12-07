@@ -24,7 +24,6 @@ async def to_code(config: ConfigType) -> None:
     switches = switch.sub_switches(config, parent=hub)
     await switches(
         CONF_PG_GPO,
-        hub.set_pg_gpo_switch,
         apply="write_pg_gpo_level(state)",
         publish="on_success",
     )

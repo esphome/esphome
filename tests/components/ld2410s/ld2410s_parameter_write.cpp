@@ -396,7 +396,7 @@ class LD2410SPresenceTest : public LD2410SWriteTest {
  protected:
   // Runs init with presence on, changes a setting and returns once its write session has started
   void start_write_session_() {
-    this->radar_.set_target_binary_sensor(&this->presence_);
+    this->radar_.set_has_target_binary_sensor(&this->presence_);
     this->now_ = this->run_init_(START_FAR_FROM_WRAP);
     this->frame_(2);
     ASSERT_TRUE(this->presence_.state);
