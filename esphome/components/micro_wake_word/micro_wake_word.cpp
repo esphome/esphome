@@ -406,6 +406,7 @@ void MicroWakeWord::suspend_task_() {
   if (this->inference_task_.is_created()) {
     // A task suspended inside Invoke() would keep the shared lock and block every other model. Holding the lock here
     // means the inference task does not. If this task already holds it, the inference task cannot.
+    // The wait lasts at most for the Invoke() that is running, the slowest of any model in the firmware.
     tflite_invoke_lock::InvokeLock lock;
     vTaskSuspend(this->inference_task_.get_handle());
   }
