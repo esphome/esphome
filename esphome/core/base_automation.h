@@ -13,6 +13,7 @@
 #include <list>
 #include <tuple>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace esphome {
