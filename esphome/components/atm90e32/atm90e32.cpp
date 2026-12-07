@@ -50,7 +50,7 @@ void ATM90E32Component::publish_measurement_(sensor::Sensor *sensor, float value
 }
 
 void ATM90E32Component::loop() {
-  if (this->calibration_busy_ || this->poll_in_progress_)
+  if (this->calibration_busy_ || this->poll_in_progress_ || this->spi_read_in_progress_)
     return;
   if (this->get_publish_interval_flag_()) {
     this->poll_in_progress_ = true;
@@ -141,7 +141,7 @@ void ATM90E32Component::loop() {
 }
 
 void ATM90E32Component::update() {
-  if (this->calibration_busy_ || this->poll_in_progress_)
+  if (this->calibration_busy_ || this->poll_in_progress_ || this->spi_read_in_progress_)
     return;
   this->poll_in_progress_ = true;
   const ResetFlagOnExit poll{this->poll_in_progress_};
@@ -461,9 +461,15 @@ uint16_t ATM90E32Component::read16_(uint16_t a_register) {
 }
 
 int32_t ATM90E32Component::read16_checked_(uint16_t a_register, bool read_clear) {
+  // SPI backend logs can call back into this meter before LastSPIData is captured.
+  if (this->spi_read_in_progress_)
+    return -1;
+  this->spi_read_in_progress_ = true;
+  ResetFlagOnExit reservation{this->spi_read_in_progress_};
   // MeterEn reads 1 while polling. Verify the echo before reading a register that clears on read.
   if (read_clear &&
       (this->read16_(ATM90E32_REGISTER_METEREN) != 1 || this->read16_(ATM90E32_REGISTER_LASTSPIDATA) != 1)) {
+    reservation.release();
     this->poll_ok_ = false;
     this->status_set_warning();
     ESP_LOGW(TAG, "Could not verify LastSPIData before reading energy register 0x%04X", a_register);
@@ -472,6 +478,7 @@ int32_t ATM90E32Component::read16_checked_(uint16_t a_register, bool read_clear)
   // Capture LastSPIData before emitting the ATM90E32 read diagnostic.
   const uint16_t value = this->read16_(a_register);
   const uint16_t last = this->read16_(ATM90E32_REGISTER_LASTSPIDATA);
+  reservation.release();
   if (last != value) {
     // A missed address leaves the previous transaction in LastSPIData, even when repeated reads agree.
     this->poll_ok_ = false;
@@ -695,6 +702,8 @@ void ATM90E32Component::press_calibration_button(EntityBase *entity, void (ATM90
 }
 
 bool ATM90E32Component::begin_calibration_action_() {
+  if (this->spi_read_in_progress_)
+    return false;
   if (this->is_failed()) {
     ESP_LOGW(TAG, "[CALIBRATION][%s] Component failed; calibration action unavailable", this->get_calibration_id_());
     return false;

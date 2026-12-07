@@ -314,6 +314,7 @@ class ATM90E32Component final : public PollingComponent,
   int current_phases_{3};
   bool publish_interval_flag_{false};
   bool poll_in_progress_{false};
+  bool spi_read_in_progress_{false};
   bool poll_ok_{false};
   bool peak_current_signed_{false};
   bool enable_offset_calibration_{false};

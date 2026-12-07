@@ -35,6 +35,8 @@ namespace esphome::atm90e32 {
 
 namespace fs = std::filesystem;
 
+ESPHOME_LOG_TAG(SPI_TEST_TAG, "spi");
+
 template<typename F> static std::string capture_calibration_logs(F action) {
   const auto previous_baud_rate = logger::global_logger->get_baud_rate();
   ::testing::internal::CaptureStdout();
@@ -49,6 +51,14 @@ class CalibrationRegisterDelegate final : public spi::SPIDelegate {
   explicit CalibrationRegisterDelegate(const ATM90E32Component &component) : component_(component) {
     this->registers_[ATM90E32_REGISTER_METEREN] = 1;
   }
+
+  void begin_transaction() override {
+    if (this->log_spi_transactions)
+      ESPHOME_LOG_(ESPHOME_LOG_LEVEL, SPI_TEST_TAG, "Starting SPI transaction");
+    spi::SPIDelegate::begin_transaction();
+  }
+
+  bool log_spi_transactions{false};
 
   uint8_t transfer(uint8_t) override { return 0; }
 
@@ -589,6 +599,40 @@ TEST(ATM90E32Measurements, LeavesEnergyPendingWhenLastSpiDataCannotBePrimed) {
   EXPECT_EQ(access.delegate.read_count(ATM90E32_REGISTER_LASTSPIDATA), 1);
   access.delegate.unstable_last_spi(false);
   EXPECT_FLOAT_EQ(access.energy(false), 100 * (10.0f / 3200.0f));
+}
+
+TEST(ATM90E32Measurements, SpiBackendLogCallbackCannotInterruptEnergyValidation) {
+  for (const bool reverse : {false, true}) {
+    Access access;
+    text_sensor::TextSensor status;
+    access.component.set_frequency_status_text_sensor(&status);
+    logger::Logger callback_logger(0);
+    auto *previous_logger = logger::global_logger;
+    callback_logger.pre_setup();
+    callback_logger.set_log_level(ESPHOME_LOG_LEVEL);
+    struct Context {
+      Access &access;
+      unsigned spi_logs{0};
+    } context{access};
+    callback_logger.add_log_callback(&context, [](void *instance, uint8_t, const char *tag, const char *, size_t) {
+      auto &context = *static_cast<Context *>(instance);
+      // The fourth transaction reads the echo, after the energy register has cleared.
+      if (StringRef(tag) == "spi" && ++context.spi_logs == 4)
+        context.access.component.check_freq_status();
+    });
+    access.delegate.log_spi_transactions = true;
+    const uint16_t address = reverse ? ATM90E32_REGISTER_ANENERGY : ATM90E32_REGISTER_APENERGY;
+    access.delegate.set_register(address, 100);
+    EXPECT_FLOAT_EQ(access.energy(reverse), 0.3125f);
+    EXPECT_EQ(context.spi_logs, 4U);
+    EXPECT_EQ(access.delegate.read_count(ATM90E32_REGISTER_EMMSTATE1), 0U);
+    EXPECT_FALSE(access.component.status_has_warning());
+    access.delegate.log_spi_transactions = false;
+    EXPECT_FLOAT_EQ(access.energy(reverse), 0.3125f);
+    access.component.check_freq_status();
+    EXPECT_EQ(status.state, "Normal");
+    logger::global_logger = previous_logger;
+  }
 }
 
 TEST(ATM90E32Measurements, CapturesEnergyBeforeLoggingCallbacksReadOtherRegisters) {
