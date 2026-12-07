@@ -252,11 +252,6 @@ void ESP32BLE::advertising_set_service_data_and_name(std::span<const uint8_t> da
   this->advertising_refresh();
 }
 
-void ESP32BLE::advertising_register_raw_advertisement_callback(std::function<void(bool)> &&callback) {
-  this->advertising_init_();
-  this->advertising_->register_raw_advertisement_callback(std::move(callback));
-}
-
 void ESP32BLE::advertising_add_service_uuid(ESPBTUUID uuid) {
   this->advertising_init_();
   this->advertising_->add_service_uuid(uuid);

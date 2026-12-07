@@ -8,7 +8,6 @@
 #include "ble_advertising.h"
 #endif
 
-#include <functional>
 #include <span>
 
 #include "esphome/core/automation.h"
@@ -145,7 +144,10 @@ class ESP32BLE final : public Component {
   /// Keep `uuid` and the service data alone in the advertising packet; applies on the next refresh.
   void advertising_set_priority_uuid(ESPBTUUID uuid);
   void advertising_clear_priority_uuid();
-  void advertising_register_raw_advertisement_callback(std::function<void(bool)> &&callback);
+  template<typename F> void advertising_register_raw_advertisement_callback(F &&callback) {
+    this->advertising_init_();
+    this->advertising_->register_raw_advertisement_callback(std::forward<F>(callback));
+  }
 #endif
 
 #ifdef ESPHOME_ESP32_BLE_GAP_EVENT_HANDLER_COUNT
