@@ -35,7 +35,7 @@ async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_LD2412_ID])
     buttons = button.sub_buttons(config, parent=hub)
     await buttons(CONF_FACTORY_RESET, apply="factory_reset()")
-    await buttons(CONF_QUERY_PARAMS, hub.set_query_button, apply="read_all_info()")
+    await buttons(CONF_QUERY_PARAMS, apply="read_all_info()")
     await buttons(CONF_RESTART, apply="restart_and_read_all_info()")
     await buttons(
         CONF_START_DYNAMIC_BACKGROUND_CORRECTION,

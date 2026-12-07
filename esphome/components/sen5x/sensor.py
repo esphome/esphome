@@ -188,11 +188,16 @@ async def to_code(config: ConfigType) -> None:
     if config[CONF_STORE_BASELINE] and CONF_VOC_INDEX in config:
         cg.add_define("USE_SEN5X_PREFERENCES")
 
-    sensors = sensor.sub_sensors(config, hub=var)
-    await sensors.each(CONF_PM_1_0, CONF_PM_2_5, CONF_PM_4_0, CONF_PM_10_0)
-    await sensors(CONF_VOC_INDEX, var.set_voc_sensor)
-    await sensors(CONF_NOX_INDEX, var.set_nox_sensor)
-    await sensors.each(CONF_TEMPERATURE, CONF_HUMIDITY)
+    await sensor.sub_sensors(config, hub=var).each(
+        CONF_PM_1_0,
+        CONF_PM_2_5,
+        CONF_PM_4_0,
+        CONF_PM_10_0,
+        CONF_VOC_INDEX,
+        CONF_NOX_INDEX,
+        CONF_TEMPERATURE,
+        CONF_HUMIDITY,
+    )
 
     if cfg := config.get(CONF_VOC_INDEX, {}).get(CONF_ALGORITHM_TUNING):
         cg.add(
