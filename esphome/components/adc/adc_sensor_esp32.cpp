@@ -17,8 +17,6 @@ PROGMEM_STRING_TABLE(AttenuationStrings, "0 dB", "2.5 dB", "6 dB", "12 dB", "Unk
 // Indexed by adc_unit_t
 PROGMEM_STRING_TABLE(AdcUnitStrings, "ADC1", "ADC2", "Unknown ADC Unit");
 
-const LogString *adc_unit_to_str(adc_unit_t unit) { return AdcUnitStrings::get_log_str(unit); }
-
 void ADCSensor::setup() {
   // Check if another sensor already initialized this ADC unit
   if (ADCSensor::shared_adc_handles[this->adc_unit_] == nullptr) {
@@ -32,7 +30,7 @@ void ADCSensor::setup() {
         // USE_ESP32_VARIANT_ESP32C6 || USE_ESP32_VARIANT_ESP32C61 || USE_ESP32_VARIANT_ESP32H2
     esp_err_t err = adc_oneshot_new_unit(&init_config, &ADCSensor::shared_adc_handles[this->adc_unit_]);
     if (err != ESP_OK) {
-      ESP_LOGE(TAG, "Error initializing %s: %d", LOG_STR_ARG(adc_unit_to_str(this->adc_unit_)), err);
+      ESP_LOGE(TAG, "Error initializing %s: %d", LOG_STR_ARG(AdcUnitStrings::get_log_str(this->adc_unit_)), err);
       this->mark_failed();
       return;
     }
@@ -120,7 +118,7 @@ void ADCSensor::dump_config() {
                 "    Config:       %s\n"
                 "    Calibration:  %s\n"
                 "    Overall Init: %s",
-                this->channel_, LOG_STR_ARG(adc_unit_to_str(this->adc_unit_)),
+                this->channel_, LOG_STR_ARG(AdcUnitStrings::get_log_str(this->adc_unit_)),
                 this->autorange_ ? "Auto" : LOG_STR_ARG(AttenuationStrings::get_log_str(this->attenuation_)),
                 this->sample_count_, LOG_STR_ARG(SamplingModeStrings::get_log_str(this->sampling_mode_)),
                 this->setup_flags_.handle_init_complete ? "OK" : "FAILED",
