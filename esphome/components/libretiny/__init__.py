@@ -39,6 +39,7 @@ from .const import (
     CONF_LOGLEVEL,
     CONF_SDK_SILENT,
     CONF_UART_PORT,
+    CUSTOM_VERSIONS,
     FAMILIES,
     FAMILY_BK7231N,
     FAMILY_BK7231T,
@@ -63,8 +64,19 @@ from .gpio import lookup_board_pins
 _LOGGER = logging.getLogger(__name__)
 # Fault handlers the crash handler wraps (BK7238, BK7231N)
 BK_TRAP_HANDLERS = ("bk_trap_udef", "bk_trap_pabt", "bk_trap_dabt")
-# Timing functions RTL8710B builds replace (rtl8710b_micros.c)
-RTL8710B_TIME_WRAPS = ("millis", "micros", "delay", "delayMicroseconds")
+# Timing functions <family>_micros.c replaces
+TIME_WRAPS = {
+    FAMILY_RTL8710B: ("millis", "micros", "delay", "delayMicroseconds"),
+    FAMILY_RTL8720C: ("micros", "delayMicroseconds"),
+    FAMILY_LN882H: ("micros", "delayMicroseconds", "vApplicationTickHook"),
+}
+
+
+def time_wrap_source(family: str) -> str:
+    """The file that replaces a family's timing functions."""
+    return f"{family.lower()}_micros.c"
+
+
 # Families with a crash handler; the Cortex-M ones install it at run time (no wraps).
 CRASH_HANDLER_FAMILIES = (
     FAMILY_BK7231N,
@@ -163,13 +175,12 @@ def _update_core_data(config):
 
 
 def FILTER_SOURCE_FILES() -> list[str]:
-    """Leave the RTL8710B timing wrappers out of every other family's build."""
-    if (data := CORE.data.get(KEY_LIBRETINY)) is None or data.get(KEY_FAMILY) in (
-        None,
-        FAMILY_RTL8710B,
-    ):
+    """Leave each family's timing wrappers out of every other family's build."""
+    if (data := CORE.data.get(KEY_LIBRETINY)) is None or (
+        family := data.get(KEY_FAMILY)
+    ) is None:
         return []
-    return ["rtl8710b_micros.c"]
+    return [time_wrap_source(other) for other in TIME_WRAPS if other != family]
 
 
 def get_libretiny_component(core_obj=None):
@@ -613,17 +624,21 @@ async def component_to_code(config):
     # required by AsyncTCP 3.4.3+ (https://github.com/esphome/esphome/issues/10220)
     # RTL8720C (ambz2) requires FreeRTOS 10.x so this only applies to RTL8710B
     if config[CONF_FAMILY] == FAMILY_RTL8710B:
-        cg.add_platformio_option("custom_versions.freertos", "8.2.3")
-        # millis(), micros() and delays on the system timer and CPU cycles (see rtl8710b_micros.c)
-        for func in RTL8710B_TIME_WRAPS:
-            cg.add_build_flag(f"-Wl,--wrap={func}")
+        cg.add_platformio_option(
+            "custom_versions.freertos", CUSTOM_VERSIONS["freertos"]
+        )
+    # Timing functions replaced by <family>_micros.c
+    for func in TIME_WRAPS.get(config[CONF_FAMILY], ()):
+        cg.add_build_flag(f"-Wl,--wrap={func}")
 
     # LibreTiny bundles BDK 3.0.33 for these two but already builds BK7238 with 3.0.78,
     # where STA+AP works (esphome#19430), the web server OTA does not trip the watchdog
     # (esphome#19429) and the no WiFi reboot loop is gone (esphome#18268). A
     # platformio_options custom_versions.beken-bdk entry in the config still wins.
     if config[CONF_FAMILY] in (FAMILY_BK7231N, FAMILY_BK7231T):
-        cg.add_platformio_option("custom_versions.beken-bdk", "3.0.78")
+        cg.add_platformio_option(
+            "custom_versions.beken-bdk", CUSTOM_VERSIONS["beken-bdk"]
+        )
 
     # force using arduino framework
     cg.add_platformio_option("framework", "arduino")

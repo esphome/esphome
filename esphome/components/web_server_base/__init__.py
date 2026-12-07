@@ -5,7 +5,7 @@ import esphome.codegen as cg
 from esphome.config_helpers import filter_source_files_from_platform
 import esphome.config_validation as cv
 from esphome.const import CONF_ID, PlatformFramework
-from esphome.core import CORE, coroutine_with_priority
+from esphome.core import CORE, core_data_accessor, coroutine_with_priority
 from esphome.coroutine import CoroPriority
 from esphome.helpers import copy_file_if_changed
 from esphome.types import ConfigType
@@ -38,8 +38,7 @@ class WebServerBaseData:
     httpd_clients: int = 0
 
 
-def _get_data() -> WebServerBaseData:
-    return CORE.data.setdefault(DOMAIN, WebServerBaseData())
+_get_data = core_data_accessor(DOMAIN, WebServerBaseData)
 
 
 def add_httpd_clients(count: int, consumer: str) -> None:

@@ -110,7 +110,7 @@ class DFRobotSEN0609Component final : public Component, public uart::UARTDevice 
 #endif
 #ifdef USE_BUTTON
   SUB_BUTTON(factory_reset)
-  SUB_BUTTON(query)
+  SUB_BUTTON(query_params)
   SUB_BUTTON(restart)
 #endif
 

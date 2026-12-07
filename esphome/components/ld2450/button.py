@@ -10,8 +10,7 @@ from esphome.const import (
 import esphome.final_validate as fv
 from esphome.types import ConfigType
 
-from . import CONF_LD2450_ID, LD2450Component
-from .text_sensor import CONF_XY, MAX_TARGETS
+from . import CONF_LD2450_ID, LD2450Component, uses_target_xy
 
 CONF_XY_UNFILTERED = "xy_unfiltered"
 
@@ -38,9 +37,7 @@ def _final_validate(config: ConfigType) -> None:
         return
     hub_id = config[CONF_LD2450_ID].id
     for conf in fv.platform_entries(domain="text_sensor", platform="ld2450"):
-        if conf[CONF_LD2450_ID].id == hub_id and any(
-            CONF_XY in conf.get(f"target_{n + 1}", {}) for n in range(MAX_TARGETS)
-        ):
+        if conf[CONF_LD2450_ID].id == hub_id and uses_target_xy(conf):
             return
     raise cv.Invalid(
         "xy_unfiltered needs an ld2450 text sensor with xy", path=[CONF_XY_UNFILTERED]
@@ -53,14 +50,8 @@ FINAL_VALIDATE_SCHEMA = _final_validate
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_LD2450_ID])
     buttons = button.sub_buttons(config, parent=hub)
-    await buttons(
-        CONF_FACTORY_RESET, hub.set_factory_reset_button, apply="factory_reset()"
-    )
-    await buttons(
-        CONF_RESTART, hub.set_restart_button, apply="restart_and_read_all_info()"
-    )
+    await buttons(CONF_FACTORY_RESET, apply="factory_reset()")
+    await buttons(CONF_RESTART, apply="restart_and_read_all_info()")
     if CONF_XY_UNFILTERED in config:
         cg.add_define("USE_LD2450_XY_UNFILTERED")
-    await buttons(
-        CONF_XY_UNFILTERED, hub.set_xy_unfiltered_button, apply="start_xy_unfiltered()"
-    )
+    await buttons(CONF_XY_UNFILTERED, apply="start_xy_unfiltered()")
