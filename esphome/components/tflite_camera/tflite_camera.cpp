@@ -37,7 +37,8 @@ void TFLiteCamera::on_camera_image(const std::shared_ptr<camera::CameraImage> &i
   if (image == nullptr || this->busy_.load(std::memory_order_acquire))
     return;
   const uint32_t now = App.get_loop_component_start_time();
-  if (this->min_interval_ms_ > 0 && now - this->last_run_ms_ < this->min_interval_ms_)
+  // The first frame runs at once; the interval is between runs.
+  if (this->last_run_ms_ != 0 && now - this->last_run_ms_ < this->min_interval_ms_)
     return;
   this->last_run_ms_ = now;
   {
