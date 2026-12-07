@@ -2172,6 +2172,8 @@ template<typename R, typename... Ts> struct Callback<R(Ts...)> {
            std::is_invocable_v<const DecayF &, Ts...>;
   }
 
+  // The thunks take Ts by value like the declared signature, so a target taking T & gets its own copy.
+  // NOLINTBEGIN(performance-unnecessary-value-param)
   /// Create from any callable. Small trivially-copyable callables (like [this] lambdas)
   /// are stored inline in the ctx pointer without heap allocation.
   template<typename F> static Callback create(F &&callable) {
@@ -2220,6 +2222,8 @@ template<typename R, typename... Ts> struct Callback<R(Ts...)> {
             },
             static_cast<Box *>(box)};
   }
+
+  // NOLINTEND(performance-unnecessary-value-param)
 
   /// Free the callable of a Callback made by create_boxed(); the Callback must not be called afterwards.
   void free_boxed() const {
