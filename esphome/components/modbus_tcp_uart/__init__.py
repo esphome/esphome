@@ -6,6 +6,7 @@ from esphome.components.const import (
     CONF_ROLE,
     CONF_STOP_BITS,
 )
+from esphome.components.tcp_uart import CONF_TCP_UART_ID
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_ADDRESS,
@@ -23,7 +24,6 @@ DEPENDENCIES = ["tcp_uart"]
 DOMAIN = "modbus_tcp_uart"
 MULTI_CONF = True
 
-CONF_TCP_UART_ID = "tcp_uart_id"
 DEFAULT_REPLY_TIMEOUT_MS = 1000
 
 modbus_tcp_uart_ns = cg.esphome_ns.namespace("modbus_tcp_uart")
@@ -44,7 +44,7 @@ CONFIG_SCHEMA = cv.All(
             cv.GenerateID(): cv.declare_id(ModbusTcpUart),
             cv.Required(CONF_TCP_UART_ID): cv.use_id(tcp_uart.TcpUart),
             cv.Optional(CONF_ROLE, default="client"): cv.one_of(
-                "client", "server", lower=True
+                *modbus.MODBUS_ROLES, lower=True
             ),
             cv.Optional(CONF_DEBUG): uart.maybe_empty_debug,
         }
@@ -79,16 +79,21 @@ def _claim_link(config: ConfigType) -> None:
             )
 
 
+def _link_hubs(full: ConfigType, link_id: str) -> list[ConfigType]:
+    """The modbus hubs that use this link."""
+    return [
+        hub
+        for hub in full.get(modbus.DOMAIN) or []
+        if str(hub[CONF_UART_ID]) == link_id
+    ]
+
+
 def _final_validate(config: ConfigType) -> None:
     _claim_link(config)
     # The hub's write is a request in one role and a reply in the other.
-    full = fv.full_config.get()
-    link_id = str(config[CONF_ID])
-    want = config.get(CONF_ROLE, "client")
-    for hub in full.get("modbus") or []:
-        if str(hub.get(CONF_UART_ID, "")) != link_id:
-            continue
-        if hub.get(CONF_ROLE, "client") == want:
+    want = config[CONF_ROLE]
+    for hub in _link_hubs(fv.full_config.get(), str(config[CONF_ID])):
+        if hub[CONF_ROLE] == want:
             continue
         raise cv.Invalid(
             f"The modbus hub on this link must use role: {want}. A client link "
@@ -103,11 +108,7 @@ FINAL_VALIDATE_SCHEMA = _final_validate
 
 def _served_units(full: ConfigType, link_id: str) -> list[int]:
     """Addresses of the server devices on the hubs that use this link."""
-    hubs = {
-        str(hub[CONF_ID])
-        for hub in full.get("modbus") or []
-        if str(hub.get(CONF_UART_ID, "")) == link_id
-    }
+    hubs = {str(hub[CONF_ID]) for hub in _link_hubs(full, link_id)}
     return sorted(
         {
             item[CONF_ADDRESS]
@@ -122,13 +123,17 @@ def _served_units(full: ConfigType, link_id: str) -> list[int]:
 
 def _reply_timeout_ms(full: ConfigType) -> int:
     """Server: room for one transaction ahead of a forwarded request on a client hub, then its own."""
+    # A client hub on a client link only talks Modbus TCP, never on a bridge path.
+    tcp_links = {
+        str(link[CONF_ID])
+        for link in full.get(DOMAIN) or []
+        if link[CONF_ROLE] == "client"
+    }
     waits = [
         hub[modbus.CONF_TURNAROUND_TIME].total_milliseconds
         + hub[modbus.CONF_SEND_WAIT_TIME].total_milliseconds
-        for hub in full.get("modbus") or []
-        if hub.get(CONF_ROLE, "client") == "client"
-        and modbus.CONF_SEND_WAIT_TIME in hub
-        and modbus.CONF_TURNAROUND_TIME in hub
+        for hub in full.get(modbus.DOMAIN) or []
+        if hub[CONF_ROLE] == "client" and str(hub[CONF_UART_ID]) not in tcp_links
     ]
     # One second for the frames and the reply path, as without a client hub.
     return DEFAULT_REPLY_TIMEOUT_MS + 2 * max(waits, default=0)
@@ -136,19 +141,16 @@ def _reply_timeout_ms(full: ConfigType) -> int:
 
 async def to_code(config: ConfigType) -> None:
     parent = await cg.get_variable(config[CONF_TCP_UART_ID])
-    var = cg.new_Pvariable(config[CONF_ID], parent)
-    await cg.register_component(var, config)
+    server = config[CONF_ROLE] == "server"
+    var = await cg.new_component(config, parent, server)
     if debug := config.get(CONF_DEBUG):
         cg.add_global(uart.uart_ns.using)
         await uart.debug_to_code(debug, var)
-    if config[CONF_ROLE] == "server":
-        cg.add(var.set_server(True))
-        if (timeout := _reply_timeout_ms(CORE.config)) != DEFAULT_REPLY_TIMEOUT_MS:
-            cg.add(var.set_reply_timeout(timeout))
+    if server:
+        cg.add(var.set_reply_timeout(_reply_timeout_ms(CORE.config)))
         if units := _served_units(CORE.config, str(config[CONF_ID])):
-            arr = cg.progmem_array(
-                cg.unique_global_id(f"{config[CONF_ID]}_units", cg.uint8),
-                cg.ArrayInitializer(*units),
+            arr = cg.shared_progmem_array(
+                "modbus_tcp_uart_units", cg.uint8, cg.ArrayInitializer(*units)
             )
             cg.add(var.set_units(arr, len(units)))
     # The reader takes these in setup(); every cg.add() runs before that.

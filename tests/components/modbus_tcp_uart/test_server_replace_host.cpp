@@ -3,95 +3,13 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
-#include <initializer_list>
 
-#include "esphome/components/modbus_tcp_uart/mbap.h"
-#include "esphome/components/modbus_tcp_uart/modbus_tcp_uart.h"
-#include "esphome/components/tcp_uart/tcp_uart.h"
+#include "common.h"
 
 #ifdef USE_HOST
 
 namespace esphome::modbus_tcp_uart::testing {
 namespace {
-
-class Pipe : public tcp_uart::TcpUart {
- public:
-  bool is_connected() override { return this->up_; }
-  size_t available() override { return this->rx_n_; }
-  size_t available_for_write() override { return this->room_; }
-  bool read_array(uint8_t *data, size_t len) override {
-    if (this->fail_reads_ || len > this->rx_n_) {
-      return false;
-    }
-    std::memcpy(data, this->rx_, len);
-    this->rx_n_ -= len;
-    std::memmove(this->rx_, this->rx_ + len, this->rx_n_);
-    return true;
-  }
-  void write_array(const uint8_t *data, size_t len) override {
-    ASSERT_LE(this->n_ + len, sizeof(this->buf_));
-    std::memcpy(this->buf_ + this->n_, data, len);
-    this->n_ += len;
-  }
-  uart::UARTFlushResult flush() override { return uart::UARTFlushResult::UART_FLUSH_RESULT_SUCCESS; }
-  void feed(const uint8_t *data, size_t len) {
-    ASSERT_LE(this->rx_n_ + len, sizeof(this->rx_));
-    std::memcpy(this->rx_ + this->rx_n_, data, len);
-    this->rx_n_ += len;
-  }
-  void feed_mbap(uint16_t txn, uint8_t unit, const uint8_t *pdu, size_t pdu_len) {
-    uint8_t frame[32];
-    size_t n = write_mbap(frame, sizeof(frame), txn, unit, pdu, pdu_len);
-    ASSERT_GT(n, 0u);
-    this->feed(frame, n);
-  }
-
-  bool up_{true};
-  size_t room_{1024};
-  bool fail_reads_{false};
-  size_t n_{0};
-  uint8_t buf_[300]{};
-  size_t rx_n_{0};
-  uint8_t rx_[64]{};
-};
-
-class ServerLink : public ModbusTcpUart {
- public:
-  explicit ServerLink(Pipe *pipe) : ModbusTcpUart(pipe) { this->set_server(true); }
-
-  void push(uint16_t txn, uint8_t unit, const uint8_t *pdu, size_t pdu_len) {
-    uint8_t frame[32];
-    size_t n = write_mbap(frame, sizeof(frame), txn, unit, pdu, pdu_len);
-    ASSERT_GT(n, 0u);
-    std::memcpy(this->tcp_buf_ + this->tcp_len_, frame, n);
-    this->tcp_len_ += static_cast<uint16_t>(n);
-    this->deliver_mbap_();
-  }
-
-  void hold_reply(uint8_t n) { this->tx_len_ = n; }
-  void expire() { this->request_ms_ -= this->reply_timeout_ms_; }
-  // Moves the start of the quiet period back, as if the stream had been quiet that long.
-  void quiet_for(uint32_t ms) { this->resync_from_ms_ -= ms; }
-
-  // Writes an RTU frame with its CRC, the way the hub answers.
-  void answer(std::initializer_list<uint8_t> body) {
-    uint8_t frame[16];
-    std::copy(body.begin(), body.end(), frame);
-    uint16_t crc = crc16(frame, body.size());
-    frame[body.size()] = crc & 0xFF;
-    frame[body.size() + 1] = crc >> 8;
-    this->write_array(frame, body.size() + 2);
-  }
-
-  uint16_t held_part() const { return this->tx_len_; }
-
-  uint16_t txn() const { return this->txn_; }
-  bool pending() const { return this->txn_pending_; }
-  uint16_t held() const { return this->tx_len_; }
-  void deliver() { this->deliver_mbap_(); }
-  bool drop_logged() const { return this->drop_log_ms_ != 0; }
-  void clear_drop_log() { this->drop_log_ms_ = 0; }
-};
 
 const uint8_t PDU[] = {0x03, 0x00, 0x00, 0x00, 0x01};
 const uint8_t PDU_REG1[] = {0x03, 0x00, 0x01, 0x00, 0x01};
@@ -363,9 +281,7 @@ TEST(ModbusTcpUartServer, LongReplyFromAWriterThatKeepsToTheRoom) {
   for (size_t i = 3; i < 253; i++) {
     reply[i] = static_cast<uint8_t>(i);
   }
-  const uint16_t crc = crc16(reply, 253);
-  reply[253] = crc & 0xFF;
-  reply[254] = crc >> 8;
+  put_le16(reply + 253, crc16(reply, 253));
   for (size_t sent = 0; sent < sizeof(reply);) {
     const size_t n = std::min<size_t>({sizeof(reply) - sent, 128, link.available_for_write()});
     ASSERT_GT(n, 0u);
@@ -375,7 +291,7 @@ TEST(ModbusTcpUartServer, LongReplyFromAWriterThatKeepsToTheRoom) {
   ASSERT_EQ(pipe.n_, 7u + 252u);
   EXPECT_EQ(pipe.buf_[1], 9);
   EXPECT_EQ(std::memcmp(pipe.buf_ + 7, reply + 1, 252), 0);
-  EXPECT_EQ(link.held_part(), 0u);
+  EXPECT_EQ(link.held(), 0u);
 }
 
 TEST(ModbusTcpUartServer, ReplyUsesTheRequestTransaction) {

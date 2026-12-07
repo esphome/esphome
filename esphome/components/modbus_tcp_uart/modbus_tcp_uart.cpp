@@ -1,6 +1,5 @@
 #include "modbus_tcp_uart.h"
 
-#include "mbap.h"
 #include "esphome/components/tcp_uart/tcp_uart.h"
 #include "esphome/core/application.h"
 #include "esphome/core/hal.h"
@@ -13,22 +12,11 @@ namespace esphome::modbus_tcp_uart {
 
 ESPHOME_LOG_TAG(TAG, "modbus_tcp_uart");
 
-static constexpr uint32_t DROP_LOG_INTERVAL_MS = 5000;
 // A peer sends a whole frame and then waits. After this much quiet the next byte starts a frame.
 static constexpr uint32_t RESYNC_QUIET_MS = 100;
 
-bool ModbusTcpUart::drop_log_due_() {
-  uint32_t now = App.get_loop_component_start_time();
-  if (this->drop_log_ms_ != 0 && now - this->drop_log_ms_ < DROP_LOG_INTERVAL_MS) {
-    return false;
-  }
-  // A zero stamp would look like "never logged" on the next pass.
-  this->drop_log_ms_ = now == 0 ? 1 : now;
-  return true;
-}
-
 void ModbusTcpUart::note_drop_(const LogString *message) {
-  if (this->drop_log_due_()) {
+  if (this->drop_log_.allow(App.get_loop_component_start_time())) {
     ESP_LOGW(TAG, "%s", LOG_STR_ARG(message));
   }
 }
@@ -80,7 +68,7 @@ void ModbusTcpUart::loop() {
     const bool started = left != 0 && left < this->rx_last_len_;
     if (this->link_was_up_ &&
         (this->txn_pending_ || this->tx_len_ != 0 || (left != 0 && !started) || this->tcp_len_ != 0)) {
-      ESP_LOGW(TAG, "%s", LOG_STR_ARG(LOG_STR("Link down, dropped the Modbus frame in flight")));
+      ESP_LOGW(TAG, "Link down, dropped the Modbus frame in flight");
     }
     this->link_was_up_ = false;
     this->resync_ = false;
@@ -121,9 +109,9 @@ void ModbusTcpUart::write_array(const uint8_t *data, size_t len) {
     bool continues = false;
     if (fits) {
       std::memcpy(this->tx_ + this->tx_len_, data, len);
-      continues = take_rtu(this->tx_, this->tx_len_ + len, this->server_, &frame_len) == RtuTake::FRAME;
+      continues = take_rtu(this->tx_, this->tx_len_ + len, this->server_, &frame_len) == Take::TAKE_FRAME;
     }
-    if (!fits || (!continues && take_rtu(data, len, this->server_, &frame_len) == RtuTake::FRAME)) {
+    if (!fits || (!continues && take_rtu(data, len, this->server_, &frame_len) == Take::TAKE_FRAME)) {
       this->note_drop_(LOG_STR("Part of a Modbus frame dropped"));
       this->tx_len_ = 0;
     }
@@ -139,22 +127,21 @@ void ModbusTcpUart::write_array(const uint8_t *data, size_t len) {
 }
 
 void ModbusTcpUart::send_tx_(size_t held) {
-  static_assert(RTU_FRAME_SIZE >= RTU_MAX_SIZE, "tx_ holds the largest frame take_rtu returns");
   while (this->tx_len_ != 0) {
     if (this->tx_frame_len_ == 0) {
       size_t frame_len = 0;
-      const RtuTake take = take_rtu(this->tx_, this->tx_len_, this->server_, &frame_len);
-      if (take == RtuTake::NEED_MORE) {
+      const Take take = take_rtu(this->tx_, this->tx_len_, this->server_, &frame_len);
+      if (take == Take::TAKE_NEED_MORE) {
         return;
       }
-      if (take == RtuTake::BAD) {
-        // Not a frame with the earlier part: try the write alone.
-        this->note_drop_(held != 0 ? LOG_STR("Part of a Modbus frame dropped")
-                                   : LOG_STR("Not a Modbus frame, dropped"));
+      if (take == Take::TAKE_BAD) {
         if (held == 0) {
+          this->note_drop_(LOG_STR("Not a Modbus frame, dropped"));
           this->tx_len_ = 0;
           return;
         }
+        // Not a frame with the earlier part: try the write alone.
+        this->note_drop_(LOG_STR("Part of a Modbus frame dropped"));
         this->consume_tx_(held);
         held = 0;
         continue;
@@ -194,8 +181,12 @@ void ModbusTcpUart::read_parent_() {
     this->deliver_mbap_();
   }
   if (this->resync_) {
-    if (this->parent_->available() != 0) {
-      this->discard_parent_();
+    // tcp_len_ is 0 while resyncing, so tcp_buf_ takes the discarded bytes.
+    const size_t have = this->parent_->available();
+    if (have != 0) {
+      if (!this->parent_->read_array(this->tcp_buf_, std::min(have, sizeof(this->tcp_buf_)))) {
+        this->note_drop_(LOG_STR("Read failed"));
+      }
       this->resync_from_ms_ = App.get_loop_component_start_time();
       return;
     }
@@ -223,7 +214,6 @@ void ModbusTcpUart::read_parent_() {
 }
 
 void ModbusTcpUart::deliver_mbap_() {
-  static_assert(RTU_FRAME_SIZE >= MBAP_MAX_LENGTH + 2, "the PDU of any MBAP frame fits one RTU frame");
   // frame.pdu points into tcp_buf_. Copy it out before the tail slides.
   uint16_t pos = 0;
   while (pos < this->tcp_len_) {
@@ -231,13 +221,12 @@ void ModbusTcpUart::deliver_mbap_() {
     size_t used = 0;
     size_t left = static_cast<size_t>(this->tcp_len_ - pos);
     switch (take_mbap(this->tcp_buf_ + pos, left, &frame, &used)) {
-      case MbapTake::NEED_MORE:
+      case Take::TAKE_NEED_MORE:
         used = 0;
         break;
-      case MbapTake::BAD: {
+      case Take::TAKE_BAD: {
         // [TCP 4.4.2.2] discards only the bad frame. A usable length says where it ends.
-        size_t size = mbap_announced_size(this->tcp_buf_ + pos, left);
-        if (size == 0) {
+        if (used == 0) {
           // No frame boundary; a header found mid-frame would reach the hub with a valid CRC.
           this->note_drop_(LOG_STR("Invalid MBAP length, dropped until the stream is quiet"));
           this->tcp_len_ = 0;
@@ -245,13 +234,13 @@ void ModbusTcpUart::deliver_mbap_() {
           this->resync_from_ms_ = App.get_loop_component_start_time();
           return;
         }
-        used = size <= left ? size : 0;
+        used = used <= left ? used : 0;
         if (used != 0) {
           this->note_drop_(LOG_STR("Invalid MBAP protocol id, frame skipped"));
         }
         break;
       }
-      case MbapTake::FRAME: {
+      case Take::TAKE_FRAME: {
         if (this->server_) {
           // One request at a time, until the last one is answered or overdue.
           uint32_t now = App.get_loop_component_start_time();
@@ -263,20 +252,16 @@ void ModbusTcpUart::deliver_mbap_() {
           if (busy) {
             this->note_drop_(LOG_STR("Unanswered request replaced"));
             this->rx_.clear();
-            if (this->tx_len_ != 0) {
-              this->clear_tx_();
-            }
+            this->clear_tx_();
             this->txn_pending_ = false;
           }
           // The hub would wait for another device's reply to it, and none is on this link.
           if (frame.unit != 0 && this->units_ != nullptr && !this->serves_unit_(frame.unit)) {
-            if (this->drop_log_due_()) {
+            if (this->drop_log_.allow(now)) {
               ESP_LOGW(TAG, "No server for unit %u, request dropped", frame.unit);
             }
             break;
           }
-          uint8_t rtu[RTU_FRAME_SIZE];
-          size_t rtu_len = write_rtu(rtu, frame.unit, frame.pdu, frame.pdu_len);
           this->request_ms_ = now;
           this->orphan_ = false;
           // Address 0 is a broadcast. Nothing answers it.
@@ -286,28 +271,22 @@ void ModbusTcpUart::deliver_mbap_() {
             this->function_ = frame.pdu[0];
             this->txn_pending_ = true;
           }
-          if (!this->inject_rx(rtu, rtu_len)) {
+          if (!this->inject_rtu_(frame.unit, frame.pdu, frame.pdu_len)) {
             this->txn_pending_ = false;
             this->note_drop_(LOG_STR("RX buffer full, dropped the request"));
-          } else {
-            this->rx_last_len_ = static_cast<uint16_t>(rtu_len);
           }
           break;
         }
         if (!this->txn_pending_ || frame.txn != this->txn_) {
-          if (this->drop_log_due_()) {
+          if (this->drop_log_.allow(App.get_loop_component_start_time())) {
             ESP_LOGW(TAG, "Dropped transaction %u, expected %u", frame.txn, this->txn_);
           }
           break;
         }
         // [TCP 4.4.1.3] The client discards the response's unit. The hub expects the address it asked.
-        uint8_t rtu[RTU_FRAME_SIZE];
-        size_t rtu_len = write_rtu(rtu, this->unit_, frame.pdu, frame.pdu_len);
         this->txn_pending_ = false;
-        if (!this->inject_rx(rtu, rtu_len)) {
+        if (!this->inject_rtu_(this->unit_, frame.pdu, frame.pdu_len)) {
           this->note_drop_(LOG_STR("RX buffer full, dropped the response"));
-        } else {
-          this->rx_last_len_ = static_cast<uint16_t>(rtu_len);
         }
         break;
       }
@@ -324,6 +303,21 @@ void ModbusTcpUart::deliver_mbap_() {
   if (this->tcp_len_ != 0) {
     std::memmove(this->tcp_buf_, this->tcp_buf_ + pos, this->tcp_len_);
   }
+}
+
+// Puts unit, PDU and CRC into rx_ as one RTU frame, or nothing when it does not fit.
+bool ModbusTcpUart::inject_rtu_(uint8_t unit, const uint8_t *pdu, size_t pdu_len) {
+  const size_t rtu_len = pdu_len + 3;
+  if (rtu_len > this->rx_.free_space()) {
+    return false;
+  }
+  uint8_t crc[2];
+  put_le16(crc, crc16(pdu, static_cast<uint16_t>(pdu_len), crc16(&unit, 1)));
+  this->rx_.push(unit);
+  this->rx_.push(pdu, pdu_len);
+  this->rx_.push(crc, sizeof(crc));
+  this->rx_last_len_ = static_cast<uint16_t>(rtu_len);
+  return true;
 }
 
 // Sends the whole frame at the front of tx_, or keeps it there while the transport has no room.
@@ -354,20 +348,21 @@ void ModbusTcpUart::send_rtu_as_mbap_() {
   } else {
     txn = this->txn_ == 0xFFFF ? 1 : static_cast<uint16_t>(this->txn_ + 1);
   }
-  uint8_t frame[TCP_FRAME_SIZE];
-  size_t n = write_mbap(frame, sizeof(frame), txn, this->tx_[0], this->tx_ + 1, this->tx_frame_len_ - 3);
-  // The frame comes from take_rtu(): 4 to RTU_MAX_SIZE bytes, so write_mbap() never returns 0 here.
-  static_assert(RTU_MAX_SIZE - 3 <= MBAP_MAX_LENGTH - 1 && MBAP_HEADER_SIZE + RTU_MAX_SIZE - 3 <= TCP_FRAME_SIZE,
-                "the PDU of any RTU frame fits one MBAP frame");
+  // The frame comes from take_rtu(): 4 to RTU_MAX_SIZE bytes, so its PDU fits one MBAP frame.
+  const size_t pdu_len = this->tx_frame_len_ - 3;
   // Never put a partial MBAP frame on the wire; hold and retry.
-  size_t free = this->parent_->available_for_write();
-  if (free < n) {
+  if (this->parent_->available_for_write() < MBAP_HEADER_SIZE + pdu_len) {
     if (!this->tx_hold_logged_) {
       this->tx_hold_logged_ = true;
-      ESP_LOGD(TAG, "%s", LOG_STR_ARG(LOG_STR("TX buffer full, holding the Modbus frame")));
+      ESP_LOGD(TAG, "TX buffer full, holding the Modbus frame");
     }
     return;
   }
+  uint8_t header[MBAP_HEADER_SIZE];
+  write_mbap_header(header, txn, this->tx_[0], pdu_len);
+  // Both parts are queued; the flush below sends them together.
+  this->parent_->write_array(header, sizeof(header));
+  this->parent_->write_array(this->tx_ + 1, pdu_len);
   if (this->server_) {
     this->txn_pending_ = false;
   } else {
@@ -376,7 +371,6 @@ void ModbusTcpUart::send_rtu_as_mbap_() {
     this->txn_pending_ = true;
   }
   this->consume_tx_(this->tx_frame_len_);
-  this->parent_->write_array(frame, n);
   // Send now, not on the next pass.
   uart::UARTFlushResult sent = this->parent_->flush();
   // TIMEOUT: still queued on a link that is up.
@@ -385,19 +379,6 @@ void ModbusTcpUart::send_rtu_as_mbap_() {
     if (!this->server_) {
       this->txn_pending_ = false;
     }
-  }
-}
-
-void ModbusTcpUart::discard_parent_() {
-  uint8_t junk[32];
-  size_t left = this->parent_->available();
-  while (left != 0) {
-    size_t n = std::min(left, sizeof(junk));
-    if (!this->parent_->read_array(junk, n)) {
-      this->note_drop_(LOG_STR("Read failed"));
-      return;
-    }
-    left -= n;
   }
 }
 

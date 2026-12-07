@@ -12,6 +12,11 @@ namespace esphome::modbus_tcp_uart {
 static constexpr size_t MBAP_HEADER_SIZE = 7;
 static constexpr size_t MBAP_MAX_LENGTH = 254;
 
+// Unit, PDU of at most 253 bytes, and CRC: the MBAP length field covers unit and PDU.
+static constexpr size_t RTU_MAX_SIZE = MBAP_MAX_LENGTH + 2;
+// An exception reply sets this bit in its function code.
+static constexpr uint8_t EXCEPTION_FLAG = 0x80;
+
 struct Mbap {
   const uint8_t *pdu;
   size_t pdu_len;
@@ -19,90 +24,61 @@ struct Mbap {
   uint8_t unit;
 };
 
-enum class MbapTake : uint8_t {
-  NEED_MORE,
-  BAD,
-  FRAME,
+enum class Take : uint8_t {
+  TAKE_NEED_MORE,
+  TAKE_BAD,
+  TAKE_FRAME,
 };
 
-inline MbapTake take_mbap(const uint8_t *buf, size_t len, Mbap *out, size_t *used) {
+/// Finds the MBAP frame at the start of buf. *used is the frame size for FRAME. For BAD it is the size the header
+/// announces, which may exceed len, or 0 when the length field is not usable.
+inline Take take_mbap(const uint8_t *buf, size_t len, Mbap *out, size_t *used) {
   *used = 0;
   if (len < MBAP_HEADER_SIZE) {
-    return MbapTake::NEED_MORE;
+    return Take::TAKE_NEED_MORE;
   }
   uint16_t proto = encode_uint16(buf[2], buf[3]);
   uint16_t length = encode_uint16(buf[4], buf[5]);
-  if (proto != 0 || length < 2 || length > MBAP_MAX_LENGTH) {
-    *used = 1;
-    return MbapTake::BAD;
+  if (length < 2 || length > MBAP_MAX_LENGTH) {
+    return Take::TAKE_BAD;
+  }
+  if (proto != 0) {
+    *used = 6u + length;
+    return Take::TAKE_BAD;
   }
   if (len < 6u + length) {
-    return MbapTake::NEED_MORE;
+    return Take::TAKE_NEED_MORE;
   }
   out->txn = encode_uint16(buf[0], buf[1]);
   out->unit = buf[6];
   out->pdu = buf + MBAP_HEADER_SIZE;
   out->pdu_len = length - 1;
   *used = 6u + length;
-  return MbapTake::FRAME;
+  return Take::TAKE_FRAME;
 }
 
-/// Size of the frame a header announces, or 0 when its length field is not usable.
-inline size_t mbap_announced_size(const uint8_t *buf, size_t len) {
-  if (len < MBAP_HEADER_SIZE) {
-    return 0;
-  }
-  uint16_t length = encode_uint16(buf[4], buf[5]);
-  if (length < 2 || length > MBAP_MAX_LENGTH) {
-    return 0;
-  }
-  return 6u + length;
-}
-
-inline size_t write_mbap(uint8_t *dst, size_t cap, uint16_t txn, uint8_t unit, const uint8_t *pdu, size_t pdu_len) {
-  if (pdu_len == 0 || pdu_len > MBAP_MAX_LENGTH - 1) {
-    return 0;
-  }
-  size_t n = MBAP_HEADER_SIZE + pdu_len;
-  if (cap < n) {
-    return 0;
-  }
-  uint16_t length = static_cast<uint16_t>(pdu_len + 1);
-  dst[0] = txn >> 8;
-  dst[1] = txn & 0xFF;
-  dst[2] = 0;
-  dst[3] = 0;
-  dst[4] = length >> 8;
-  dst[5] = length & 0xFF;
+/// Writes the MBAP header for a PDU of 1 to MBAP_MAX_LENGTH - 1 bytes.
+inline void write_mbap_header(uint8_t *dst, uint16_t txn, uint8_t unit, size_t pdu_len) {
+  put_be16(dst, txn);
+  put_be16(dst + 2, 0);
+  put_be16(dst + 4, static_cast<uint16_t>(pdu_len + 1));
   dst[6] = unit;
+}
+
+/// Writes header and PDU. dst holds at least MBAP_HEADER_SIZE + pdu_len bytes. Returns the frame length.
+inline size_t write_mbap(uint8_t *dst, uint16_t txn, uint8_t unit, const uint8_t *pdu, size_t pdu_len) {
+  write_mbap_header(dst, txn, unit, pdu_len);
   std::memcpy(dst + MBAP_HEADER_SIZE, pdu, pdu_len);
-  return n;
+  return MBAP_HEADER_SIZE + pdu_len;
 }
 
 /// Writes unit, PDU and CRC as an RTU frame. dst holds at least pdu_len + 3 bytes. Returns the frame length.
 inline size_t write_rtu(uint8_t *dst, uint8_t unit, const uint8_t *pdu, size_t pdu_len) {
   dst[0] = unit;
   std::memcpy(dst + 1, pdu, pdu_len);
-  uint16_t crc = crc16(dst, static_cast<uint16_t>(pdu_len + 1));
-  dst[pdu_len + 1] = crc & 0xFF;
-  dst[pdu_len + 2] = crc >> 8;
+  put_le16(dst + pdu_len + 1, crc16(dst, static_cast<uint16_t>(pdu_len + 1)));
   return pdu_len + 3;
 }
-
-// Unit, PDU of at most 253 bytes, and CRC.
-static constexpr size_t RTU_MAX_SIZE = 256;
-// An exception reply sets this bit in its function code.
-static constexpr uint8_t EXCEPTION_FLAG = 0x80;
-
-inline bool rtu_crc_ok(const uint8_t *frame, size_t len) {
-  return len >= 4 && len <= RTU_MAX_SIZE && crc16(frame, static_cast<uint16_t>(len)) == 0;
-}
-
-enum class RtuTake : uint8_t {
-  NEED_MORE,
-  BAD,
-  FRAME,
-};
 
 /// Length of the RTU frame at the start of buf as its function code gives it, or 0 for a code without a known length.
 /// replies: buf holds what a server sends. buf holds at least 2 bytes. A link without a modbus hub needs this copy of
@@ -148,21 +124,21 @@ inline size_t rtu_frame_length(const uint8_t *buf, size_t len, bool replies) {
 /// Finds the RTU frame at the start of buf: by the length its function code gives, else at the last length up to len
 /// (at most RTU_MAX_SIZE) whose CRC checks. A 0x00 right behind a frame keeps the CRC at 0, so it is taken into it.
 /// replies: buf holds what a server sends; else what a client sends. *frame_len is set for FRAME.
-inline RtuTake take_rtu(const uint8_t *buf, size_t len, bool replies, size_t *frame_len) {
+inline Take take_rtu(const uint8_t *buf, size_t len, bool replies, size_t *frame_len) {
   *frame_len = 0;
   if (len < 2) {
-    return RtuTake::NEED_MORE;
+    return Take::TAKE_NEED_MORE;
   }
   const size_t want = rtu_frame_length(buf, len, replies);
   if (want != 0) {
     if (len < want) {
-      return RtuTake::NEED_MORE;
+      return Take::TAKE_NEED_MORE;
     }
-    if (!rtu_crc_ok(buf, want)) {
-      return RtuTake::BAD;
+    if (crc16(buf, static_cast<uint16_t>(want)) != 0) {
+      return Take::TAKE_BAD;
     }
     *frame_len = want;
-    return RtuTake::FRAME;
+    return Take::TAKE_FRAME;
   }
   uint16_t crc = 0xFFFF;
   size_t last_match = 0;
@@ -174,9 +150,9 @@ inline RtuTake take_rtu(const uint8_t *buf, size_t len, bool replies, size_t *fr
   }
   if (last_match != 0) {
     *frame_len = last_match;
-    return RtuTake::FRAME;
+    return Take::TAKE_FRAME;
   }
-  return len >= RTU_MAX_SIZE ? RtuTake::BAD : RtuTake::NEED_MORE;
+  return len >= RTU_MAX_SIZE ? Take::TAKE_BAD : Take::TAKE_NEED_MORE;
 }
 
 }  // namespace esphome::modbus_tcp_uart

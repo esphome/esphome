@@ -1,7 +1,9 @@
 #pragma once
 
+#include "mbap.h"
 #include "esphome/components/uart/uart_virtual.h"
 #include "esphome/core/component.h"
+#include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 
 #include <cstdint>
@@ -12,16 +14,14 @@ class TcpUart;
 
 namespace esphome::modbus_tcp_uart {
 
-// One RTU frame.
-static constexpr uint16_t RTU_FRAME_SIZE = 256;
+static constexpr uint32_t DROP_LOG_INTERVAL_MS = 5000;
 
 /// RTU toward the reader, Modbus TCP on a tcp_uart. Client: a response must match the request's transaction id.
 /// Server: one request at a time; the reply gets its transaction id.
-class ModbusTcpUart : public uart::VirtualUARTComponent<RTU_FRAME_SIZE>, public Component {
+class ModbusTcpUart : public uart::VirtualUARTComponent<RTU_MAX_SIZE>, public Component {
  public:
-  explicit ModbusTcpUart(tcp_uart::TcpUart *parent) : parent_(parent) {}
+  ModbusTcpUart(tcp_uart::TcpUart *parent, bool server) : parent_(parent), server_(server) {}
 
-  void set_server(bool server) { this->server_ = server; }
   void set_reply_timeout(uint32_t ms) { this->reply_timeout_ms_ = ms; }
   // Server: the units that the server devices on the hub answer. The array is in PROGMEM.
   void set_units(const uint8_t *units, uint8_t count) {
@@ -46,19 +46,18 @@ class ModbusTcpUart : public uart::VirtualUARTComponent<RTU_FRAME_SIZE>, public 
   void consume_tx_(size_t len);
   void clear_tx_();
   bool serves_unit_(uint8_t unit) const;
-  void discard_parent_();
-  bool drop_log_due_();
+  bool inject_rtu_(uint8_t unit, const uint8_t *pdu, size_t pdu_len);
   void note_drop_(const LogString *message);
 
-  static constexpr size_t TCP_FRAME_SIZE = 260;
+  static constexpr size_t TCP_FRAME_SIZE = MBAP_HEADER_SIZE + MBAP_MAX_LENGTH - 1;
 
   tcp_uart::TcpUart *parent_;
   const uint8_t *units_{nullptr};
   // One rate limit for all drop warnings.
-  uint32_t drop_log_ms_{0};
+  RateLimiter<DROP_LOG_INTERVAL_MS> drop_log_;
   uint32_t resync_from_ms_{0};
   // Server: how long the next request waits for the reply.
-  uint32_t reply_timeout_ms_{1000};
+  uint32_t reply_timeout_ms_{0};
   // Server: when the last request was handed to the hub.
   uint32_t request_ms_{0};
   uint16_t txn_{0};
@@ -72,17 +71,17 @@ class ModbusTcpUart : public uart::VirtualUARTComponent<RTU_FRAME_SIZE>, public 
   // The open request's unit and function.
   uint8_t unit_{0};
   uint8_t function_{0};
+  bool server_ : 1;
   // Client: a request was sent. Server: a request was delivered.
-  bool txn_pending_{false};
+  bool txn_pending_ : 1 {false};
   // Server: the open request came on a connection that has closed.
-  bool orphan_{false};
-  bool server_{false};
-  bool tx_hold_logged_{false};
-  bool link_was_up_{false};
+  bool orphan_ : 1 {false};
+  bool tx_hold_logged_ : 1 {false};
+  bool link_was_up_ : 1 {false};
   // After a header without a usable length: wait until the peer has been quiet.
-  bool resync_{false};
+  bool resync_ : 1 {false};
   uint8_t tcp_buf_[TCP_FRAME_SIZE]{};
-  uint8_t tx_[RTU_FRAME_SIZE]{};
+  uint8_t tx_[RTU_MAX_SIZE]{};
 };
 
 }  // namespace esphome::modbus_tcp_uart
