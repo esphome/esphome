@@ -34,14 +34,11 @@ FINAL_VALIDATE_SCHEMA = uart.final_validate_device_schema(
     baud_rate=9600,
     require_rx=True,
     require_tx=True,
-    data_bits=8,
-    parity="NONE",
-    stop_bits=1,
+    framing=uart.Framing.F_8N1,
 )
 
 
 async def to_code(config: ConfigType) -> None:
-    var = await water_heater.new_water_heater(config)
-    await cg.register_component(var, config)
+    var = await uart.new_uart_component(config)
+    await water_heater.register_water_heater(var, config)
     cg.add(var.set_communication_timeout(config[CONF_COMMUNICATION_TIMEOUT]))
-    await uart.register_uart_device(var, config)

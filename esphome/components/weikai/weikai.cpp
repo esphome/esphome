@@ -4,6 +4,9 @@
 /// @details The classes declared in this file can be used by the Weikai family
 
 #include "weikai.h"
+
+#include <algorithm>
+
 #include "esphome/core/helpers.h"
 #include "esphome/core/progmem.h"
 
@@ -20,36 +23,14 @@ uint32_t elapsed_ms(uint32_t &last_time) {
   return e;
 };
 
-/// @brief Converts the parity enum value to a C string
-/// @param parity enum
-/// @return the string
-const char *p2s(uart::UARTParityOptions parity) {
-  using namespace uart;
-  switch (parity) {
-    case UART_CONFIG_PARITY_NONE:
-      return "NONE";
-    case UART_CONFIG_PARITY_EVEN:
-      return "EVEN";
-    case UART_CONFIG_PARITY_ODD:
-      return "ODD";
-    default:
-      return "UNKNOWN";
-  }
-}
+// Indexed by uart::UARTParityOptions; MARK and SPACE print UNKNOWN
+PROGMEM_STRING_TABLE(ParityStrings, "NONE", "EVEN", "ODD", "UNKNOWN");
 
 /// @brief Display a buffer in hexadecimal format (32 hex values / line) for debug
 void print_buffer(const char *tag, const uint8_t *data, size_t length, int level) {
-  char hex_buffer[100];
-  hex_buffer[(3 * 32) + 1] = 0;
-  for (size_t i = 0; i < length; i++) {
-    snprintf(&hex_buffer[3 * (i % 32)], sizeof(hex_buffer), "%02X ", data[i]);
-    if (i % 32 == 31) {
-      esp_log_printf_(level, tag, __LINE__, ESPHOME_LOG_FORMAT("   %s"), hex_buffer);
-    }
-  }
-  if (length % 32) {
-    // null terminate if incomplete line
-    hex_buffer[3 * (length % 32) + 2] = 0;
+  char hex_buffer[format_hex_pretty_size(32)];
+  for (size_t i = 0; i < length; i += 32) {
+    format_hex_pretty_to(hex_buffer, data + i, std::min<size_t>(32, length - i), ' ');
     esp_log_printf_(level, tag, __LINE__, ESPHOME_LOG_FORMAT("   %s"), hex_buffer);
   }
 }
@@ -266,7 +247,8 @@ void WeikaiChannel::dump_channel() {
                 "    Data bits: %u\n"
                 "    Stop bits: %u\n"
                 "    Parity: %s",
-                this->get_channel_name(), this->baud_rate_, this->data_bits_, this->stop_bits_, p2s(this->parity_));
+                this->get_channel_name(), this->baud_rate_, this->data_bits_, this->stop_bits_,
+                LOG_STR_ARG(ParityStrings::get_log_str(this->parity_)));
 }
 
 void WeikaiChannel::reset_fifo_() {
@@ -294,7 +276,7 @@ void WeikaiChannel::set_line_param_() {
   this->reg(WKREG_LCR) = lcr;  // write LCR
   char bin_buf[9];
   ESP_LOGV(TAG, "    line config: %d data_bits, %d stop_bits, parity %s register [%s]", this->data_bits_,
-           this->stop_bits_, p2s(this->parity_), format_bin_to(bin_buf, lcr));
+           this->stop_bits_, LOG_STR_ARG(ParityStrings::get_log_str(this->parity_)), format_bin_to(bin_buf, lcr));
 }
 
 void WeikaiChannel::set_baudrate_() {

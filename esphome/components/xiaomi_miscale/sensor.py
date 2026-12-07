@@ -11,7 +11,6 @@ from esphome.const import (
     ICON_SCALE_BATHROOM,
     STATE_CLASS_MEASUREMENT,
     UNIT_KILOGRAM,
-    UNIT_OHM,
 )
 from esphome.types import ConfigType
 
@@ -37,10 +36,7 @@ CONFIG_SCHEMA = cv.All(
                 state_class=STATE_CLASS_MEASUREMENT,
             ),
             cv.Optional(CONF_IMPEDANCE): sensor.sensor_schema(
-                unit_of_measurement=UNIT_OHM,
-                icon=ICON_OMEGA,
-                accuracy_decimals=0,
-                state_class=STATE_CLASS_MEASUREMENT,
+                kind=sensor.RESISTANCE, icon=ICON_OMEGA
             ),
         }
     ).extend(ble_device_base.BLE_DEVICE_SCHEMA),
@@ -53,6 +49,4 @@ async def to_code(config: ConfigType) -> None:
     cg.add(var.set_address(config[CONF_MAC_ADDRESS].as_hex))
     cg.add(var.set_clear_impedance(config[CONF_CLEAR_IMPEDANCE]))
 
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_WEIGHT, var.set_weight_sensor)
-    await sensors(CONF_IMPEDANCE, var.set_impedance_sensor)
+    await sensor.sub_sensors(config, hub=var).each(CONF_WEIGHT, CONF_IMPEDANCE)

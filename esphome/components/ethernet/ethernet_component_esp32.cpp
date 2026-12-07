@@ -130,6 +130,12 @@ void EthernetComponent::log_error_and_mark_failed_(esp_err_t err, const char *me
   }
 
 void EthernetComponent::loop() {
+  // A queued restart waits for STOP, which wakes the loop; until then a late DISCONNECTED or GOT_IP must not
+  // drive the state machine
+  if (this->pending_enable_ && this->driver_stopped_.load(std::memory_order_relaxed) == 0) {
+    this->disable_loop();
+    return;
+  }
   const uint32_t now = App.get_loop_component_start_time();
 
 #ifdef USE_ETHERNET_IP_STATE_LISTENERS
@@ -140,9 +146,17 @@ void EthernetComponent::loop() {
   }
 #endif
 
+  const bool link_up = this->link_up_.load(std::memory_order_relaxed);
+  if (link_up && !this->link_was_up_) {
+    // Give DHCP a full window after the link comes up before the timeout below restarts it
+    this->connect_begin_ = now;
+  }
+  this->link_was_up_ = link_up;
+
   switch (this->state_) {
     case EthernetComponentState::STOPPED:
-      if (this->started_) {
+      // A failed driver start can post START before its cleanup posts STOP.
+      if (!this->disabled_ && this->started_) {
         ESP_LOGI(TAG, "Starting connection");
         this->state_ = EthernetComponentState::CONNECTING;
         this->start_connect_();
@@ -164,8 +178,15 @@ void EthernetComponent::loop() {
 #endif
         this->notify_connect_state_listeners_(true);
       } else if (now - this->connect_begin_ > 15000) {
-        ESP_LOGW(TAG, "Connecting failed; reconnecting");
-        this->start_connect_();
+        if (link_up) {
+          ESP_LOGW(TAG, "Connecting failed; reconnecting");
+          this->start_connect_();
+        } else {
+          // Restarting DHCP without a link only empties lwIP's DNS servers (espressif/esp-idf#19082);
+          // the DHCP client already running resumes when the link comes up.
+          ESP_LOGD(TAG, "Connecting failed: no link");
+          this->connect_begin_ = now;
+        }
       }
       break;
     case EthernetComponentState::CONNECTED:
@@ -191,6 +212,60 @@ void EthernetComponent::loop() {
       }
       break;
   }
+
+  // After the state machine, so an on_disconnect action can cancel or replace the pending enable
+  if (this->pending_enable_) {
+    this->pending_enable_(this);
+  }
+}
+
+void EthernetComponent::enable() {
+  if (!this->disabled_)
+    return;
+  if (!this->is_driver_stopped() || this->state_ != EthernetComponentState::STOPPED) {
+    this->pending_enable_ = [](EthernetComponent *component) { component->enable(); };
+    this->enable_loop();
+    return;
+  }
+  this->pending_enable_ = nullptr;
+
+  ESP_LOGD(TAG, "Enabling");
+#ifdef USE_ETHERNET_LINK_DETECT_TRIGGER
+  this->stop_link_detect_();
+#endif
+  this->ethernet_lazy_init_();
+  if (!this->ethernet_initialized_) {
+    ESP_LOGE(TAG, "Cannot enable - init failed");
+    return;
+  }
+  this->connected_ = false;
+  this->started_ = false;
+  this->driver_stopped_.store(0, std::memory_order_relaxed);
+  const esp_err_t err = esp_eth_start(this->eth_handle_);
+  if (err != ESP_OK) {
+    ESP_LOGE(TAG, "esp_eth_start failed: %s", esp_err_to_name(err));
+    // A failed start may leave the driver's state changed. Only STOP delivery permits another start.
+    if (!this->stop_driver_()) {
+      ESP_LOGE(TAG, "Start cleanup failed; Ethernet restart requires reboot");
+    }
+    return;
+  }
+  this->disabled_ = false;
+  // The ETH_EVENT_START handler will set started_=true; the loop state machine
+  // will then drive the STOPPED -> CONNECTING -> CONNECTED transitions.
+  this->enable_loop();
+}
+
+void EthernetComponent::disable() {
+  this->pending_enable_ = nullptr;
+  if (this->disabled_)
+    return;
+
+  ESP_LOGD(TAG, "Disabling");
+  if (!this->stop_driver_())
+    return;
+  this->disabled_ = true;
+  // ETH_EVENT_STOP will clear started_; loop() will transition to STOPPED.
 }
 
 void EthernetComponent::setup() {
@@ -205,13 +280,68 @@ void EthernetComponent::setup() {
       // lazy_init bailed early via ESPHL_ERROR_CHECK or mark_failed; nothing more to do.
       return;
     }
+    this->driver_stopped_.store(0, std::memory_order_relaxed);
     esp_err_t err = esp_eth_start(this->eth_handle_);
     ESPHL_ERROR_CHECK(err, "ETH start error");
   } else {
     ESP_LOGCONFIG(TAG, "Skipping init (enable_on_boot: false)");
     this->disabled_ = true;
+#ifdef USE_ETHERNET_LINK_DETECT_TRIGGER
+    this->start_link_detect_();
+#endif
   }
 }
+
+#ifdef USE_ETHERNET_LINK_DETECT_TRIGGER
+static constexpr uint32_t LINK_DETECT_INTERVAL_ID = 0;
+static constexpr uint32_t LINK_DETECT_INTERVAL_MS = 2000;
+
+void EthernetComponent::start_link_detect_() {
+  if (this->reset_pin_ >= 0) {
+    // The driver normally releases reset during its init; without it the PHY would stay held.
+    gpio_config_t io_conf = {};
+    io_conf.mode = GPIO_MODE_OUTPUT;
+    io_conf.pin_bit_mask = 1ULL << this->reset_pin_;
+    gpio_config(&io_conf);
+    gpio_set_level(static_cast<gpio_num_t>(this->reset_pin_), 1);
+  }
+  bool started = false;
+#if defined(USE_ETHERNET_W5500)
+  started = w5500_link_probe_start(this->spi_parent_->get_interface(), this->cs_pin_, this->clock_speed_);
+#endif
+  if (!started) {
+    ESP_LOGW(TAG, "Link detection unavailable: could not add SPI device");
+    return;
+  }
+  this->link_detected_ = false;
+  this->set_interval(LINK_DETECT_INTERVAL_ID, LINK_DETECT_INTERVAL_MS, [this]() {
+    bool link_up = false;
+    bool read_ok = false;
+#if defined(USE_ETHERNET_W5500)
+    read_ok = w5500_link_probe_read(link_up);
+#endif
+    if (!read_ok && !this->link_detect_read_failed_) {
+      ESP_LOGW(TAG, "Link detection read failed");
+    }
+    this->link_detect_read_failed_ = !read_ok;
+    if (!read_ok)
+      return;
+    const bool rising = link_up && !this->link_detected_;
+    this->link_detected_ = link_up;
+    if (rising) {
+      ESP_LOGD(TAG, "Link detected while disabled");
+      this->link_detect_trigger_.trigger();
+    }
+  });
+}
+
+void EthernetComponent::stop_link_detect_() {
+  this->cancel_interval(LINK_DETECT_INTERVAL_ID);
+#if defined(USE_ETHERNET_W5500)
+  w5500_link_probe_stop();
+#endif
+}
+#endif  // USE_ETHERNET_LINK_DETECT_TRIGGER
 
 void EthernetComponent::ethernet_lazy_init_() {
   if (this->ethernet_initialized_)
@@ -293,18 +423,14 @@ void EthernetComponent::ethernet_lazy_init_() {
 
 #if defined(USE_ETHERNET_W5500)
   w5500_config.int_gpio_num = this->interrupt_pin_;
-#ifdef USE_ETHERNET_SPI_POLLING_SUPPORT
   w5500_config.poll_period_ms = this->polling_interval_;
-#endif
   // Install the custom SPI driver that offloads the bulk RX/TX frame transfers off the busy-wait
   // path. w5500_config (and the devcfg it references) outlives esp_eth_mac_new_w5500() below, which
   // runs the driver's init().
   install_w5500_async_spi(w5500_config);
 #elif defined(USE_ETHERNET_DM9051)
   dm9051_config.int_gpio_num = this->interrupt_pin_;
-#ifdef USE_ETHERNET_SPI_POLLING_SUPPORT
   dm9051_config.poll_period_ms = this->polling_interval_;
-#endif
 #elif defined(USE_ETHERNET_ENC28J60)
   // ENC28J60 does not support poll_period_ms. CS must stay asserted for the chip's CS hold
   // time (t10, 210 ns) after the last clock or MAC/MII register reads fail ("wrong chip ID")
@@ -312,14 +438,10 @@ void EthernetComponent::ethernet_lazy_init_() {
   enc28j60_config.int_gpio_num = this->interrupt_pin_;
 #elif defined(USE_ETHERNET_CH390)
   ch390_config.int_gpio_num = this->interrupt_pin_;
-#ifdef USE_ETHERNET_SPI_POLLING_SUPPORT
   ch390_config.poll_period_ms = this->polling_interval_;
-#endif
 #elif defined(USE_ETHERNET_KSZ8851SNL)
   ksz8851snl_config.int_gpio_num = this->interrupt_pin_;
-#ifdef USE_ETHERNET_SPI_POLLING_SUPPORT
   ksz8851snl_config.poll_period_ms = this->polling_interval_;
-#endif
 #endif
 
   phy_config.phy_addr = this->phy_addr_spi_;
@@ -333,13 +455,8 @@ void EthernetComponent::ethernet_lazy_init_() {
   phy_config.reset_gpio_num = this->power_pin_;
 
   eth_esp32_emac_config_t esp32_emac_config = eth_esp32_emac_default_config();
-#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 3, 0)
   esp32_emac_config.smi_gpio.mdc_num = this->mdc_pin_;
   esp32_emac_config.smi_gpio.mdio_num = this->mdio_pin_;
-#else
-  esp32_emac_config.smi_mdc_gpio_num = this->mdc_pin_;
-  esp32_emac_config.smi_mdio_gpio_num = this->mdio_pin_;
-#endif
   // The RGMII types (GENERIC, YT8531) use the RGMII interface and default GPIO map from
   // eth_esp32_emac_default_config(); writing the RMII clock config would clobber that
   // union, so skip the RMII clock override for them.
@@ -556,38 +673,12 @@ void EthernetComponent::ethernet_lazy_init_() {
   this->ethernet_initialized_ = true;
 }
 
-void EthernetComponent::enable() {
-  if (!this->disabled_)
-    return;
-
-  ESP_LOGD(TAG, "Enabling");
-  this->ethernet_lazy_init_();
-  if (!this->ethernet_initialized_) {
-    ESP_LOGE(TAG, "Cannot enable - init failed");
-    return;
-  }
-  esp_err_t err = esp_eth_start(this->eth_handle_);
-  if (err != ESP_OK) {
-    ESP_LOGE(TAG, "esp_eth_start failed: %s", esp_err_to_name(err));
-    return;
-  }
-  this->disabled_ = false;
-  // The ETH_EVENT_START handler will set started_=true; the loop state machine
-  // will then drive the STOPPED -> CONNECTING -> CONNECTED transitions.
-  this->enable_loop();
-}
-
-void EthernetComponent::disable() {
-  if (this->disabled_)
-    return;
-
-  ESP_LOGD(TAG, "Disabling");
-  esp_err_t err = esp_eth_stop(this->eth_handle_);
-  if (err != ESP_OK) {
-    ESP_LOGW(TAG, "esp_eth_stop failed: %s — disabling anyway", esp_err_to_name(err));
-  }
-  this->disabled_ = true;
-  // ETH_EVENT_STOP will clear started_; loop() will transition to STOPPED.
+bool EthernetComponent::stop_driver_() {
+  const esp_err_t err = esp_eth_stop(this->eth_handle_);
+  if (err == ESP_OK)
+    return true;
+  ESP_LOGW(TAG, "esp_eth_stop failed: %s", esp_err_to_name(err));
+  return false;
 }
 
 void EthernetComponent::dump_config() {
@@ -699,12 +790,9 @@ void EthernetComponent::dump_config() {
     }
     ESP_LOGCONFIG(TAG, "  Interface: %s", spi_interface);
   }
-#ifdef USE_ETHERNET_SPI_POLLING_SUPPORT
   if (this->polling_interval_ != 0) {
     ESP_LOGCONFIG(TAG, "  Polling Interval: %" PRIu32 " ms", this->polling_interval_);
-  } else
-#endif
-  {
+  } else {
     ESP_LOGCONFIG(TAG, "  IRQ Pin: %d", this->interrupt_pin_);
   }
   ESP_LOGCONFIG(TAG,
@@ -773,10 +861,13 @@ void EthernetComponent::eth_event_handler(void *arg, esp_event_base_t event_base
       event_name = "ETH stopped";
       global_eth_component->started_ = false;
       global_eth_component->connected_ = false;
+      global_eth_component->link_up_.store(false, std::memory_order_relaxed);
+      global_eth_component->driver_stopped_.store(1, std::memory_order_release);
       global_eth_component->enable_loop_soon_any_context();  // Enable loop when connection state changes
       break;
     case ETHERNET_EVENT_CONNECTED:
       event_name = "ETH connected";
+      global_eth_component->link_up_.store(true, std::memory_order_relaxed);
       // For static IP configurations, GOT_IP event may not fire, so notify IP listeners here
 #if defined(USE_ETHERNET_IP_STATE_LISTENERS) && defined(USE_ETHERNET_MANUAL_IP)
       global_eth_component->ip_state_pending_.store(1, std::memory_order_release);
@@ -793,6 +884,7 @@ void EthernetComponent::eth_event_handler(void *arg, esp_event_base_t event_base
     case ETHERNET_EVENT_DISCONNECTED:
       event_name = "ETH disconnected";
       global_eth_component->connected_ = false;
+      global_eth_component->link_up_.store(false, std::memory_order_relaxed);
       global_eth_component->enable_loop_soon_any_context();  // Enable loop when connection state changes
       break;
     default:
@@ -1109,6 +1201,11 @@ eth_speed_t EthernetComponent::get_link_speed() {
 }
 
 bool EthernetComponent::powerdown() {
+  // If driver install failed, phy_ still points at its freed driver, and pwrctl() would crash
+  if (!this->ethernet_initialized_) {
+    ESP_LOGD(TAG, "Not initialized, not powering down PHY");
+    return false;
+  }
   ESP_LOGI(TAG, "Powering down ethernet PHY");
   if (this->phy_ == nullptr) {
     ESP_LOGE(TAG, "Ethernet PHY not assigned");

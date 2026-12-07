@@ -13,7 +13,7 @@ from esphome.const import (
     CONF_PAYLOAD,
     CONF_TYPE,
 )
-from esphome.core import CORE, ID, HexInt, Lambda
+from esphome.core import ID, HexInt, Lambda, core_data_accessor
 from esphome.schema_extractors import SCHEMA_EXTRACT, schema_extractor
 from esphome.types import ConfigType
 
@@ -31,8 +31,7 @@ class RS485FrameData:
     send_frames: list[tuple[ID, int]] = field(default_factory=list)
 
 
-def _data() -> RS485FrameData:
-    return CORE.data.setdefault(DOMAIN, RS485FrameData())
+_data = core_data_accessor(DOMAIN, RS485FrameData)
 
 
 rs485_frame_ns = cg.esphome_ns.namespace("rs485_frame")
@@ -192,9 +191,9 @@ CRC_SCHEMA = cv.Schema(
 
 # Upper bound for every bus timing.
 MAX_BUS_TIME_MS = 10000
-_BUS_TIME = cv.All(
+_BUS_TIME = cv.time_period_range(
     cv.positive_time_period_milliseconds,
-    cv.Range(max=cv.TimePeriod(milliseconds=MAX_BUS_TIME_MS)),
+    max=cv.TimePeriod(milliseconds=MAX_BUS_TIME_MS),
 )
 
 _GATE_DELAY = {cv.Optional(CONF_DELAY, default="0ms"): _BUS_TIME}

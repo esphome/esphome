@@ -1,0 +1,287 @@
+# ESP32-C3 NVS preferences write-amplification config: restored globals of every size, light, switch, number and
+# select, bump/sync/burst/fill buttons, nvsdbg.hpp page and entry accounting. Drive it with drive.py, sum with pcan.py.
+substitutions:
+  name: nvsprefs
+  board: esp32-c3-devkitm-1
+  variant: esp32c3
+  log_uart: USB_SERIAL_JTAG
+
+esphome:
+  name: ${name}
+  includes:
+    - nvsdbg.hpp
+  on_boot:
+    - priority: -100
+      then:
+        - lambda: |-
+            nvsdbg_dump("boot", true);
+            id(check_values).execute();
+
+esp32:
+  board: ${board}
+  variant: ${variant}
+  framework:
+    type: esp-idf
+
+logger:
+  level: VERY_VERBOSE
+  hardware_uart: ${log_uart}
+  logs:
+    component: INFO
+    scheduler: INFO
+    api: DEBUG
+    api.service: DEBUG
+    api.connection: DEBUG
+    wifi: DEBUG
+    esp32.preferences: VERY_VERBOSE
+    preferences: VERY_VERBOSE
+    sensor: INFO
+    light: INFO
+    switch: INFO
+    number: INFO
+    select: INFO
+    button: INFO
+    mdns: INFO
+    network: INFO
+    socket: INFO
+    lwip: INFO
+    esp-idf: INFO
+    app: INFO
+    globals: VERY_VERBOSE
+
+preferences:
+  flash_write_interval: 1h
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  fast_connect: true
+  power_save_mode: none
+
+api:
+  reboot_timeout: 0s
+  encryption:
+    key: !secret api_key
+
+globals:
+  - id: g8
+    type: uint8_t
+    restore_value: true
+    initial_value: "0"
+  - id: g16
+    type: uint16_t
+    restore_value: true
+    initial_value: "0"
+  - id: g32
+    type: uint32_t
+    restore_value: true
+    initial_value: "0"
+  - id: g64
+    type: uint64_t
+    restore_value: true
+    initial_value: "0"
+  - id: gdbl
+    type: double
+    restore_value: true
+    initial_value: "0"
+  - id: g9
+    type: std::array<uint8_t, 9>
+    restore_value: true
+  - id: ga32
+    type: std::array<uint32_t, 8>
+    restore_value: true
+  - id: ga100
+    type: std::array<uint32_t, 25>
+    restore_value: true
+
+output:
+  - platform: template
+    id: lt_out
+    type: float
+    write_action:
+      - lambda: ""
+
+light:
+  - platform: monochromatic
+    id: lt
+    name: Test Light
+    output: lt_out
+    default_transition_length: 0s
+    restore_mode: RESTORE_DEFAULT_ON
+
+switch:
+  - platform: template
+    id: sw
+    name: Test Switch
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
+
+number:
+  - platform: template
+    id: num
+    name: Test Number
+    optimistic: true
+    restore_value: true
+    min_value: 0
+    max_value: 1000
+    step: 1
+    initial_value: 0
+
+select:
+  - platform: template
+    id: sel
+    name: Test Select
+    optimistic: true
+    restore_value: true
+    options: ["opt0", "opt1", "opt2"]
+    initial_option: opt0
+
+script:
+  - id: bump_small
+    then:
+      - lambda: |-
+          uint32_t g = id(g32) + 1;
+          id(g8) = g; id(g16) = g; id(g32) = g;
+          id(g64) = ((uint64_t) g << 32) | g;
+          id(gdbl) = g + 0.25;
+          id(sw).publish_state(g & 1);
+          auto nc = id(num).make_call(); nc.set_value(g % 1000); nc.perform();
+          auto sc = id(sel).make_call(); sc.set_index(g % 3); sc.perform();
+  - id: bump_big
+    then:
+      - lambda: |-
+          uint32_t g = id(g32);
+          std::array<uint8_t, 9> s; memcpy(s.data(), &g, 4); uint32_t ng = ~g; memcpy(s.data() + 4, &ng, 4); s[8] = 0x5A; id(g9) = s;
+          std::array<uint32_t, 8> a; a.fill(g); id(ga32) = a;
+          std::array<uint32_t, 25> c; c.fill(g); id(ga100) = c;
+          auto lc = id(lt).turn_on(); lc.set_brightness(((g % 10) + 1) / 10.0f); lc.set_transition_length(0); lc.perform();
+  # Restored globals queue a change only in their 1 s update(), so run it before every sync.
+  - id: flush_globals
+    then:
+      - lambda: 'g8->update(); g16->update(); g32->update(); g64->update(); gdbl->update(); g9->update(); ga32->update(); ga100->update();'
+  - id: do_sync
+    then:
+      - script.execute: flush_globals
+      - lambda: |-
+          bool ok = global_preferences->sync();
+          ESP_LOGI("nvsdbg", "sync gen=%" PRIu32 " ok=%d", id(g32), ok);
+  - id: burst
+    mode: single
+    parameters:
+      n: int
+      big: bool
+      delay_ms: int
+    then:
+      - logger.set_level:
+          level: DEBUG
+          tag: preferences
+      - repeat:
+          count: !lambda return n;
+          then:
+            - script.execute: bump_small
+            - if:
+                condition:
+                  lambda: return big;
+                then:
+                  - script.execute: bump_big
+            - delay: !lambda return delay_ms;
+            - script.execute: flush_globals
+            - lambda: 'global_preferences->sync();'
+      - lambda: 'ESP_LOGI("nvsdbg", "burst done gen=%" PRIu32, id(g32)); nvsdbg_dump("burst", false);'
+      - logger.set_level:
+          level: VERY_VERBOSE
+          tag: preferences
+  - id: run_ab
+    mode: single
+    then:
+      - script.execute: bump_small
+      - script.execute: bump_big
+      - delay: 1100ms
+      - script.execute: do_sync
+      - lambda: 'nvsdbg_dump("ab-start", true);'
+      - script.execute: check_values
+      - script.execute: {id: burst, n: 200, big: false, delay_ms: 1050}
+      - script.wait: burst
+      - script.execute: {id: burst, n: 200, big: true, delay_ms: 1050}
+      - script.wait: burst
+      - script.execute: check_values
+      - lambda: 'ESP_LOGI("nvsdbg", "AB DONE");'
+  - id: check_values
+    then:
+      - lambda: |-
+          uint32_t g = id(g32);
+          uint32_t s9a, s9b; memcpy(&s9a, id(g9).data(), 4); memcpy(&s9b, id(g9).data() + 4, 4);
+          bool s9ok = (s9a == ~s9b && id(g9)[8] == 0x5A) || (s9a == 0 && s9b == 0 && id(g9)[8] == 0);
+          bool a32ok = true; for (auto v : id(ga32)) a32ok &= v == id(ga32)[0];
+          bool a100ok = true; for (auto v : id(ga100)) a100ok &= v == id(ga100)[0];
+          bool u64ok = (uint32_t) (id(g64) >> 32) == (uint32_t) id(g64);
+          float br = id(lt).remote_values.get_brightness();
+          int ltg = (int) lroundf(br * 10.0f) - 1;
+          ESP_LOGI("nvsdbg",
+                   "VALS g32=%" PRIu32 " g8=%u g16=%u g64=%" PRIu32 "/%" PRIu32 " dbl=%.2f s9=%" PRIu32 "(%s) a32=%" PRIu32 "(%s) a100=%" PRIu32 "(%s) sw=%d num=%.0f sel=%s lt_on=%d lt_br=%.1f",
+                   g, id(g8), id(g16), (uint32_t) (id(g64) >> 32), (uint32_t) id(g64), id(gdbl), s9a, s9ok ? "ok" : "BAD",
+                   id(ga32)[0], a32ok ? "ok" : "BAD", id(ga100)[0], a100ok ? "ok" : "BAD", id(sw).state, id(num).state,
+                   id(sel).current_option().c_str(), id(lt).remote_values.is_on(), br);
+          bool small_ok = id(g8) == (uint8_t) g && id(g16) == (uint16_t) g && u64ok && (uint32_t) id(g64) == g &&
+                          id(gdbl) == g + (g ? 0.25 : 0.0) && id(sw).state == (bool) (g & 1) &&
+                          id(num).state == (float) (g % 1000) && id(sel).active_index().value_or(99) == g % 3;
+          // bump_big sets brightness ((gen % 10) + 1) / 10; before the first one the light keeps its default
+          bool lt_ok = id(lt).remote_values.is_on() && (id(ga32)[0] == 0 || ltg == (int) (id(ga32)[0] % 10));
+          bool big_ok = s9ok && a32ok && a100ok && id(ga32)[0] == id(ga100)[0] && s9a == id(ga32)[0] && lt_ok;
+          ESP_LOGI("nvsdbg", "CHECK small=%s big=%s bigGen=%" PRIu32 " gen=%" PRIu32, small_ok ? "OK" : "MISMATCH",
+                   big_ok ? "OK" : "MISMATCH", id(ga32)[0], g);
+
+button:
+  - platform: template
+    name: Bump Small
+    on_press:
+      - script.execute: bump_small
+  - platform: template
+    name: Bump All
+    on_press:
+      - script.execute: bump_small
+      - script.execute: bump_big
+  - platform: template
+    name: Sync
+    on_press:
+      - script.execute: do_sync
+  - platform: template
+    name: Dump
+    on_press:
+      - lambda: 'nvsdbg_dump("dump", true);'
+      - script.execute: check_values
+  - platform: template
+    name: Burst Small 200
+    on_press:
+      - script.execute: {id: burst, n: 200, big: false, delay_ms: 1050}
+  - platform: template
+    name: Burst All 200
+    on_press:
+      - script.execute: {id: burst, n: 200, big: true, delay_ms: 1050}
+  - platform: template
+    name: Burst Small Long
+    on_press:
+      - script.execute: {id: burst, n: 100000, big: false, delay_ms: 1050}
+  - platform: template
+    name: Set Meta 3
+    on_press:
+      - lambda: 'nvsdbg_set_meta(3);'
+  - platform: template
+    name: Fill
+    on_press:
+      - lambda: 'nvsdbg_fill();'
+  - platform: template
+    name: Erase NVS
+    on_press:
+      - lambda: 'global_preferences->reset();'
+      - lambda: 'App.safe_reboot();'
+  - platform: template
+    name: Run AB
+    on_press:
+      - script.execute: run_ab
+  - platform: template
+    name: Burst Fast
+    on_press:
+      - script.execute: {id: burst, n: 100000, big: true, delay_ms: 20}
+  - platform: restart
+    name: Restart

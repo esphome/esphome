@@ -12,7 +12,6 @@
 #include "esphome/core/log.h"
 #include <array>
 #include <atomic>
-#include <functional>
 
 namespace esphome::usb_uart {
 
@@ -35,15 +34,18 @@ struct CdcEps {
   const usb_ep_desc_t *notify_ep;
   const usb_ep_desc_t *in_ep;
   const usb_ep_desc_t *out_ep;
-  // 0xFF marks a channel that was never matched to a CDC function on the device
-  uint8_t bulk_interface_number{0xFF};
+  // NO_INTERFACE marks a channel that was never matched to a CDC function on the device
+  uint8_t bulk_interface_number{usb_host::NO_INTERFACE};
   // Also the wIndex target for CDC class requests (SET_LINE_CODING etc.), so it
   // must remain valid even when the interface itself is not claimed.
-  uint8_t interrupt_interface_number{0xFF};
+  uint8_t interrupt_interface_number{usb_host::NO_INTERFACE};
   bool interrupt_interface_claimed{false};
   // bInterfaceClass of each interface above, which decides how a host binds the port
   uint8_t bulk_interface_class{0};
   uint8_t interrupt_interface_class{0};
+  // Position among the device's ports, for chips that address ports this way on one interface (CH34x);
+  // drivers whose ports are separate interfaces use the interface number
+  uint8_t device_port{0};
 };
 
 enum CH34xChipType : uint8_t {
@@ -167,19 +169,38 @@ class USBUartChannelBase : public uart::UARTComponent, public Parented<USBUartCo
   /// Called from USBUartComponent::loop() in the main loop context.
   /// Allows consumers (e.g. ZigbeeProxy) to process bytes in the same loop iteration
   /// they arrive, eliminating one full main-loop-wakeup cycle of latency.
-  void set_rx_callback(std::function<void()> cb) { this->rx_callback_ = std::move(cb); }
+  template<typename F> void set_rx_callback(F &&callback) {
+    static_assert(
+        Callback<void()>::fits_inline<F>(),
+        "pass a non-mutable lambda capturing at most one pointer, such as [this]; keep other state in members");
+    this->rx_callback_ = Callback<void()>::create(std::forward<F>(callback));
+  }
+
+  /// Register a callback for the end of each run that sends this channel's line settings:
+  /// a load_settings() call, or the setup of a newly connected device. The argument is false
+  /// when the settings did not reach the device. A load_settings() call made while a run is
+  /// already busy is reported once, by the run that follows it. Called from the main loop.
+  template<typename F> void add_on_settings_applied_callback(F &&callback) {
+    this->settings_applied_callback_.add(std::forward<F>(callback));
+  }
+
+  /// Whether the device has the current line settings. Set when a run sends them, and cleared
+  /// by load_settings(), a failed run, or a disconnect.
+  bool settings_applied() const { return this->settings_applied_; }
 
   /// USB interface number a host driver binds to for this channel: the communication
   /// interface of a CDC ACM function, otherwise the data interface.
   uint8_t get_interface_number() const {
-    return this->cdc_dev_.interrupt_interface_number != 0xFF ? this->cdc_dev_.interrupt_interface_number
-                                                             : this->cdc_dev_.bulk_interface_number;
+    return this->cdc_dev_.interrupt_interface_number != usb_host::NO_INTERFACE
+               ? this->cdc_dev_.interrupt_interface_number
+               : this->cdc_dev_.bulk_interface_number;
   }
 
   /// bInterfaceClass of the interface `get_interface_number()` names
   uint8_t get_interface_class() const {
-    return this->cdc_dev_.interrupt_interface_number != 0xFF ? this->cdc_dev_.interrupt_interface_class
-                                                             : this->cdc_dev_.bulk_interface_class;
+    return this->cdc_dev_.interrupt_interface_number != usb_host::NO_INTERFACE
+               ? this->cdc_dev_.interrupt_interface_class
+               : this->cdc_dev_.bulk_interface_class;
   }
 
   /// Index of this port among the ports on its interface. Every driver here exposes one
@@ -210,7 +231,8 @@ class USBUartChannelBase : public uart::UARTComponent, public Parented<USBUartCo
   // buffer that holds N-1 elements. This guarantees allocate() returns nullptr
   // before push() can fail, preventing a pool slot leak.
   EventPool<UsbOutputChunk, USB_OUTPUT_CHUNK_COUNT - 1> output_pool_;
-  std::function<void()> rx_callback_{};
+  Callback<void()> rx_callback_{};
+  LazyCallbackManager<void(bool)> settings_applied_callback_;
   CdcEps cdc_dev_{};
   StringRef debug_prefix_{};
   // 4-byte fields
@@ -228,6 +250,7 @@ class USBUartChannelBase : public uart::UARTComponent, public Parented<USBUartCo
   // Line settings or DTR/RTS changed while the config machine was busy; sent once it is idle
   bool reload_pending_{false};
   bool modem_pending_{false};
+  bool settings_applied_{false};
 };
 
 // Concrete channel type for CDC-style USB serial devices (2 bulk endpoints per
@@ -243,9 +266,9 @@ class USBUartComponent : public usb_host::USBClient {
   void setup() override;
   void loop() override;
   void dump_config() override;
-  std::vector<USBUartChannelBase *> get_channels() { return this->channels_; }
+  const auto &get_channels() const { return this->channels_; }
 
-  void add_channel(USBUartChannelBase *channel) { this->channels_.push_back(channel); }
+  SLOT_LIST(USBUartChannelBase, channels_, add_channel, USB_UART_CHANNEL_COUNT)
 
   virtual void start_input(USBUartChannelBase *channel);
   void start_output(USBUartChannelBase *channel);
@@ -286,8 +309,9 @@ class USBUartComponent : public usb_host::USBClient {
 
   // Per-subclass per-channel settings sequence. For the given zero-based step, issue the
   // next control transfer via config_transfer_() and return true, or return false when the
-  // channel has no more steps. reload=true ⇒ apply only baud/parity/stop/data (skip
-  // enable/reset/DTR-RTS). ok/response carry the previous step's result and IN data.
+  // channel has no more steps; set cfg_ok_ to false first to reject the settings. reload=true ⇒
+  // apply only baud/parity/stop/data (skip enable/reset/DTR-RTS). ok/response carry the
+  // previous step's result and IN data.
   virtual bool config_step(USBUartChannelBase *channel, uint8_t step, bool reload, bool ok,
                            const uint8_t *response) = 0;
   // Optional one-time device-level setup run before the per-channel phase on init only
@@ -305,8 +329,6 @@ class USBUartComponent : public usb_host::USBClient {
   // Called at the end of on_connected(); continues in on_interface_string().
   void read_interface_descriptions_();
   void on_interface_string(uint8_t interface_number, const usb_str_desc_t *desc) override;
-
-  std::vector<USBUartChannelBase *> channels_{};
 
   // Config state machine
   USBUartChannelBase *cfg_single_{nullptr};  // non-null: single-channel run (RELOAD or MODEM)
