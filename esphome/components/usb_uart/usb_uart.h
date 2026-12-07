@@ -170,6 +170,8 @@ class USBUartChannelBase : public uart::UARTComponent, public Parented<USBUartCo
   /// Allows consumers (e.g. ZigbeeProxy) to process bytes in the same loop iteration
   /// they arrive, eliminating one full main-loop-wakeup cycle of latency.
   template<typename F> void set_rx_callback(F &&callback) {
+    static_assert(Callback<void()>::fits_inline<F>(),
+                  "capture at most one pointer, such as [this], and keep other state in members");
     this->rx_callback_ = Callback<void()>::create(std::forward<F>(callback));
   }
 
