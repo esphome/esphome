@@ -79,8 +79,7 @@ void DPS310Component::dump_config() {
                 this->prod_rev_id_ & 0x0F, (this->prod_rev_id_ >> 4) & 0x0F);
   LOG_I2C_DEVICE(this);
   LOG_UPDATE_INTERVAL(this);
-  LOG_SENSOR("  ", "Temperature", this->temperature_sensor_);
-  LOG_SENSOR("  ", "Pressure", this->pressure_sensor_);
+  this->dump_sub_sensors_(TAG);
 }
 
 void DPS310Component::update() {

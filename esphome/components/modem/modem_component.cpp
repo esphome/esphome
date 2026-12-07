@@ -520,8 +520,7 @@ void ModemComponent::dump_config() {
   ESP_LOGCONFIG(TAG, "  Update interval: %" PRIu32 " ms", this->update_interval_);
 #endif
 #ifdef USE_MODEM_SIGNAL
-  LOG_SENSOR("  ", "RSSI", this->rssi_sensor_);
-  LOG_SENSOR("  ", "BER", this->ber_sensor_);
+  this->dump_sub_sensors_(TAG);
 #endif
 #ifdef USE_MODEM_NETWORK_TYPE
   LOG_TEXT_SENSOR("  ", "Network type", this->network_type_text_sensor_);

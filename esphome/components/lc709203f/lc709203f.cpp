@@ -154,8 +154,7 @@ void Lc709203f::dump_config() {
                 this->pack_voltage_ == 0x0000 ? LOG_STR_LITERAL("8") : LOG_STR_LITERAL("7"));
   LOG_I2C_DEVICE(this);
   LOG_UPDATE_INTERVAL(this);
-  LOG_SENSOR("  ", "Voltage", this->battery_voltage_sensor_);
-  LOG_SENSOR("  ", "Battery Remaining", this->battery_level_sensor_);
+  this->dump_sub_sensors_(TAG);
 
   if (this->temperature_sensor_ != nullptr) {
     LOG_SENSOR("  ", "Temperature", this->temperature_sensor_);

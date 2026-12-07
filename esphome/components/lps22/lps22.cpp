@@ -33,8 +33,7 @@ void LPS22Component::setup() {
 
 void LPS22Component::dump_config() {
   ESP_LOGCONFIG(TAG, "LPS22:");
-  LOG_SENSOR("  ", "Temperature", this->temperature_sensor_);
-  LOG_SENSOR("  ", "Pressure", this->pressure_sensor_);
+  this->dump_sub_sensors_(TAG);
   LOG_I2C_DEVICE(this);
   LOG_UPDATE_INTERVAL(this);
 }

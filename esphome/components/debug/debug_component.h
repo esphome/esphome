@@ -33,8 +33,8 @@ class DebugComponent final : public PollingComponent {
   SUB_TEXT_SENSOR(reset_reason)
 #endif  // USE_TEXT_SENSOR
 #ifdef USE_SENSOR
-  SUB_SENSOR(free)
-  SUB_SENSOR(block)
+  SUB_SENSORS((free, "Free space on heap"),  //
+              (block, "Largest free heap block"))
 #if defined(USE_ESP8266) || defined(USE_ESP32)
   SUB_SENSOR(fragmentation)
 #endif

@@ -192,8 +192,7 @@ void INA2XX::dump_config() {
 
   ESP_LOGCONFIG(TAG, "  Device is %s", LOG_STR_ARG(ModelStrings::get_log_str(this->ina_model_, INA_UNKNOWN)));
 
-  LOG_SENSOR("  ", "Shunt Voltage", this->shunt_voltage_sensor_);
-  LOG_SENSOR("  ", "Bus Voltage", this->bus_voltage_sensor_);
+  this->dump_sub_sensors_(TAG);
   LOG_SENSOR("  ", "Die Temperature", this->temperature_sensor_);
   LOG_SENSOR("  ", "Current", this->current_sensor_);
   LOG_SENSOR("  ", "Power", this->power_sensor_);

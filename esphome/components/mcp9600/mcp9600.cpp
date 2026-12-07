@@ -64,8 +64,7 @@ void MCP9600Component::dump_config() {
                 this->device_id_);
   LOG_I2C_DEVICE(this);
   LOG_UPDATE_INTERVAL(this);
-  LOG_SENSOR("  ", "Hot Junction Temperature", this->hot_junction_sensor_);
-  LOG_SENSOR("  ", "Cold Junction Temperature", this->cold_junction_sensor_);
+  this->dump_sub_sensors_(TAG);
 }
 
 void MCP9600Component::update() {

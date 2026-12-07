@@ -51,8 +51,8 @@ class BME680BSECComponent final : public Component, public i2c::I2CDevice {
   SUB_SENSOR(temperature)
   SUB_SENSOR(pressure)
   SUB_SENSOR(humidity)
-  SUB_SENSOR(gas_resistance)
-  SUB_SENSOR(iaq)
+  SUB_SENSORS((gas_resistance, "Gas Resistance"),  //
+              (iaq, "IAQ"))
   SUB_TEXT_SENSOR(iaq_accuracy)
   SUB_SENSOR(iaq_accuracy)
   SUB_SENSOR(co2_equivalent)

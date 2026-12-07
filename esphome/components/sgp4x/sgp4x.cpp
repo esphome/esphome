@@ -266,8 +266,7 @@ void SGP4xComponent::dump_config() {
   } else {
     ESP_LOGCONFIG(TAG, "    No source configured");
   }
-  LOG_SENSOR("  ", "VOC", this->voc_sensor_);
-  LOG_SENSOR("  ", "NOx", this->nox_sensor_);
+  this->dump_sub_sensors_(TAG);
 }
 
 }  // namespace esphome::sgp4x

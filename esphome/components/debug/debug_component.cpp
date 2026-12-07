@@ -19,8 +19,7 @@ void DebugComponent::dump_config() {
   LOG_TEXT_SENSOR("  ", "Device info", this->device_text_sensor_);
 #endif  // USE_TEXT_SENSOR
 #ifdef USE_SENSOR
-  LOG_SENSOR("  ", "Free space on heap", this->free_sensor_);
-  LOG_SENSOR("  ", "Largest free heap block", this->block_sensor_);
+  this->dump_sub_sensors_(TAG);
   LOG_SENSOR("  ", "CPU frequency", this->cpu_frequency_sensor_);
 #ifdef USE_ESP8266
   LOG_SENSOR("  ", "Heap fragmentation", this->fragmentation_sensor_);

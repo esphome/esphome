@@ -258,8 +258,7 @@ void VL6180XComponent::dump_config() {
   LOG_I2C_DEVICE(this);
   LOG_PIN("  Enable Pin: ", this->enable_pin_);
   LOG_UPDATE_INTERVAL(this);
-  LOG_SENSOR("  ", "Distance", this->distance_sensor_);
-  LOG_SENSOR("  ", "Illuminance", this->illuminance_sensor_);
+  this->dump_sub_sensors_(TAG);
 }
 
 }  // namespace esphome::vl6180x

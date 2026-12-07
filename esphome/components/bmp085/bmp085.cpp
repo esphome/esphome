@@ -45,8 +45,7 @@ void BMP085Component::dump_config() {
   LOG_I2C_DEVICE(this);
   LOG_UPDATE_INTERVAL(this);
 
-  LOG_SENSOR("  ", "Temperature", this->temperature_sensor_);
-  LOG_SENSOR("  ", "Pressure", this->pressure_sensor_);
+  this->dump_sub_sensors_(TAG);
 }
 
 void BMP085Component::read_temperature_() {

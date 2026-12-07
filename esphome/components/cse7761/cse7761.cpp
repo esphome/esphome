@@ -82,8 +82,7 @@ void CSE7761Component::dump_config() {
   LOG_SENSOR("  ", "Current 2", this->current_2_sensor_);
   LOG_SENSOR("  ", "Power 1", this->active_power_1_sensor_);
   LOG_SENSOR("  ", "Power 2", this->active_power_2_sensor_);
-  LOG_SENSOR("  ", "Frequency", this->frequency_sensor_);
-  LOG_SENSOR("  ", "Power Factor 1", this->power_factor_1_sensor_);
+  this->dump_sub_sensors_(TAG);
   LOG_SENSOR("  ", "Energy 1", this->energy_sensors_[0]);
   LOG_SENSOR("  ", "Energy 2", this->energy_sensors_[1]);
 }

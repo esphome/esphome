@@ -97,8 +97,7 @@ void APDS9930Component::dump_config() {
                 progmem_read_byte(&AMBIENT_GAINS[this->ambient_gain_]));
   LOG_I2C_DEVICE(this);
   LOG_UPDATE_INTERVAL(this);
-  LOG_SENSOR("  ", "Illuminance", this->illuminance_sensor_);
-  LOG_SENSOR("  ", "Proximity", this->proximity_sensor_);
+  this->dump_sub_sensors_(TAG);
 }
 
 void APDS9930Component::update() {

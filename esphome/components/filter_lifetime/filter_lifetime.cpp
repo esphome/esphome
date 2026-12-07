@@ -102,8 +102,7 @@ void FilterLifetime::dump_config() {
     ESP_LOGCONFIG(TAG, "  Speed: %s",
                   this->current_speed_lambda_ != nullptr ? LOG_STR_LITERAL("lambda") : LOG_STR_LITERAL("100%"));
   }
-  LOG_SENSOR("  ", "Runtime hours", this->runtime_hours_sensor_);
-  LOG_SENSOR("  ", "Remaining days", this->remaining_days_sensor_);
+  this->dump_sub_sensors_(TAG);
   LOG_UPDATE_INTERVAL(this);
 }
 
