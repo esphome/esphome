@@ -82,8 +82,6 @@ async def to_code(config: ConfigType) -> None:
     cg.add(var.set_heater_time_value(config[CONF_HEATER_TIME]))
     cg.add(var.set_heater_duty_value(config[CONF_HEATER_MAX_DUTY]))
 
-    sensors = sensor.sub_sensors(config, hub=var)
-    await sensors(CONF_TEMPERATURE, var.set_temp_sensor)
-    await sensors(CONF_HUMIDITY)
+    await sensor.sub_sensors(config, hub=var).each(CONF_TEMPERATURE, CONF_HUMIDITY)
 
     await text_sensor.sub_text_sensors(config, hub=var)(CONF_SERIAL_NUMBER)
