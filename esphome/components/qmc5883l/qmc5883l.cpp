@@ -24,22 +24,15 @@ static const uint8_t QMC5883L_REGISTER_CONTROL_1 = 0x09;
 static const uint8_t QMC5883L_REGISTER_CONTROL_2 = 0x0A;
 static const uint8_t QMC5883L_REGISTER_PERIOD = 0x0B;
 
-void IRAM_ATTR QMC5883LComponent::gpio_intr(QMC5883LComponent *arg) { arg->enable_loop_soon_any_context(); }
-
 void QMC5883LComponent::setup() {
   // Soft Reset
   if (!this->setup_check(this->write_byte(QMC5883L_REGISTER_CONTROL_2, 1 << 7)))
     return;
   delay(10);
 
-  if (this->drdy_pin_) {
-    this->drdy_pin_->setup();
-    if (this->drdy_pin_->is_internal()) {
-      static_cast<InternalGPIOPin *>(this->drdy_pin_)
-          ->attach_interrupt(&QMC5883LComponent::gpio_intr, this, gpio::INTERRUPT_RISING_EDGE);
-      this->drdy_use_isr_ = true;
-      this->stop_poller();
-    }
+  if (setup_wake_interrupt(this->drdy_pin_, this, gpio::INTERRUPT_RISING_EDGE)) {
+    this->drdy_use_isr_ = true;
+    this->stop_poller();
   }
 
   uint8_t control_1 = 0;
