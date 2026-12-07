@@ -158,3 +158,22 @@ def test_a_cased_token_is_reported_when_lowercasing(
     )
 
     assert (warned in caplog.text) if warned else not caplog.text
+
+
+@pytest.mark.parametrize(
+    ("token", "never"),
+    (
+        (b"don't", True),
+        (b"##.x", True),
+        (b"a\x7f", True),
+        (b"a b", True),
+        (b"!", False),
+        (b"##.", False),
+        (b"##ing", False),
+        (b"[unused0]", False),
+    ),
+)
+def test_a_token_the_tokenizer_would_split_never_matches(
+    token: bytes, never: bool
+) -> None:
+    assert tflite_text._never_matches(token, False) is never

@@ -7,6 +7,7 @@ UTF-8 text and tokenizes it; without one the consumer passes the token ids.
 
 import logging
 from pathlib import Path
+import string
 
 import esphome.codegen as cg
 from esphome.components.tflite_micro_runtime import (
@@ -91,7 +92,13 @@ def _never_matches(token: bytes, lowercase: bool) -> bool:
     """Whether no word of a text can be this token: it is split or lower-cased first."""
     if token.startswith(b"[") and token.endswith(b"]"):
         return False  # special tokens are not looked up in the text
-    return any(byte <= 0x20 for byte in token) or (lowercase and token != token.lower())
+    if any(byte <= 0x20 or byte == 0x7F for byte in token):
+        return True
+    # Each ASCII punctuation character is a word of its own.
+    word = token.removeprefix(b"##")
+    if len(word) > 1 and any(chr(byte) in string.punctuation for byte in word):
+        return True
+    return lowercase and token != token.lower()
 
 
 def _validate_vocabulary(config: ConfigType) -> ConfigType:
