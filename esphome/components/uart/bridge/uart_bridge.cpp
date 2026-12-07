@@ -246,9 +246,9 @@ void UARTBridgePipe::collect_(uint32_t now_us) {
       this->rx_early_ = this->len_ != 0 && since_pass_us < this->gap_us_ / EARLY_RX_GAP_PARTS;
       this->last_rx_us_ = this->rx_early_ ? prev_pass_us : now_us;
       this->len_ += static_cast<uint16_t>(n);
-      // The driver hands over a full batch once more than the threshold is in; up to the threshold came by timeout.
+      // The driver hands over a full batch of exactly the threshold, so a frame of that size waits the batch time too.
       // What the block had no room for is read on a later pass and is still part of its batch.
-      this->batched_ = this->batch_bytes_ != 0 && (have > this->batch_bytes_ || this->batch_split_);
+      this->batched_ = this->batch_bytes_ != 0 && (have >= this->batch_bytes_ || this->batch_split_);
       this->batch_split_ = this->batched_ && n < have;
     }
     if (!frame_ended()) {

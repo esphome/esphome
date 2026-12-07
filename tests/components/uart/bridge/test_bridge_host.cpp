@@ -229,31 +229,9 @@ TEST(UARTBridge, FullBlockLeavesWithoutWaiting) {
 }
 
 TEST(UARTBridge, FullDriverBatchWaitsForTheRestOfTheFrame) {
-  // ESP32 at 9600 with rx_full_threshold 8 and rx_timeout 2: the driver hands over 9 bytes once more than 8 are in.
-  // The last 8 bytes of a 17-byte reply show up after 8 characters plus the rx timeout (about 2.4 characters on the
-  // ESP32) and some interrupt latency: 10937 us later.
-  Link<WireUart, VirtualEnd> link(9600, 0, FROM_WIRE);
-  auto &[a, b, pipe] = link;
-  a.set_rx_full_threshold(8);
-  a.set_rx_timeout(2);
-  pipe.setup();
-  a.receive(9);
-  uint32_t t = 0;
-  for (; t < 10937; t += 100) {
-    pipe.poll(t);
-  }
-  EXPECT_TRUE(b.writes.empty());
-  a.receive(8, 9);
-  while (pipe.poll(t)) {
-    t += 100;
-  }
-  ASSERT_EQ(b.writes.size(), 1u);
-  EXPECT_EQ(b.writes[0], frame(17));
-}
-
-TEST(UARTBridge, BatchOfExactlyTheThresholdIsAFrameEnd) {
-  // Same driver: an 8-byte request is handed over by the rx timeout, as more than 8 never came in. The next request
-  // starts 3.5 characters after it on the line and shows up whole 11983 us after the first; it is a block of its own.
+  // ESP32 at 9600 with rx_full_threshold 8 and rx_timeout 2: the driver hands over 8 bytes once 8 are in. The last 8
+  // bytes of a 16-byte reply show up after 8 characters plus the rx timeout (about 2.4 characters on the ESP32) and
+  // some interrupt latency: 10937 us later.
   Link<WireUart, VirtualEnd> link(9600, 0, FROM_WIRE);
   auto &[a, b, pipe] = link;
   a.set_rx_full_threshold(8);
@@ -261,16 +239,16 @@ TEST(UARTBridge, BatchOfExactlyTheThresholdIsAFrameEnd) {
   pipe.setup();
   a.receive(8);
   uint32_t t = 0;
-  for (; t < 11983; t += 100) {
+  for (; t < 10937; t += 100) {
     pipe.poll(t);
   }
-  a.receive(8, 0x80);
+  EXPECT_TRUE(b.writes.empty());
+  a.receive(8, 8);
   while (pipe.poll(t)) {
     t += 100;
   }
-  ASSERT_EQ(b.writes.size(), 2u);
-  EXPECT_EQ(b.writes[0], frame(8));
-  EXPECT_EQ(b.writes[1], frame(8, 0x80));
+  ASSERT_EQ(b.writes.size(), 1u);
+  EXPECT_EQ(b.writes[0], frame(16));
 }
 
 TEST(UARTBridge, DestinationWithoutBaudRateGetsTheWholeBlock) {
@@ -799,13 +777,13 @@ static std::vector<uint32_t> line_times(const std::vector<std::vector<uint8_t>> 
   return at;
 }
 
-// As the ESP32 driver hands the bytes over: all that are in once more than `threshold` are, or 2 quiet characters
-// after the last one.
+// As the ESP32 driver hands the bytes over: `threshold` at a time once that many are in, or 2 quiet characters after
+// the last one.
 static std::vector<uint32_t> in_bursts(const std::vector<uint32_t> &at, size_t threshold) {
   std::vector<uint32_t> shown(at.size());
   size_t first = 0;
   for (size_t i = 0; i < at.size(); i++) {
-    const bool full = i + 1 - first > threshold;
+    const bool full = i + 1 - first >= threshold;
     const bool quiet = i + 1 == at.size() || at[i + 1] - at[i] > 2 * CHAR_115200_US;
     if (full || quiet) {
       for (size_t k = first; k <= i; k++) {
@@ -900,8 +878,8 @@ TEST(UARTBridge, FramesAtTheModbusGapStayApartWhenBytesComeOneByOne) {
 }
 
 TEST(UARTBridge, FramesAtTheModbusGapStayApartWhenTheDriverHandsOverBursts) {
-  // The ESP32 driver at 115200 hands over its FIFO once more than 114 bytes are in (10 ms) or 2 quiet characters
-  // after the last byte, so the next frame shows up only when it is complete or 115 bytes long.
+  // The ESP32 driver at 115200 hands over 114 bytes once that many are in (10 ms) or the rest 2 quiet characters
+  // after the last byte, so the next frame shows up only when it is complete or 114 bytes long.
   for (size_t len : {8u, 255u}) {
     const auto first = frame(len);
     const auto second = frame(len, 0x80);
@@ -920,10 +898,10 @@ TEST(UARTBridge, FramesAtTheModbusGapStayApartWhenTheDriverHandsOverBursts) {
 }
 
 TEST(UARTBridge, StreamOfDriverBatchesFillsEveryBlock) {
-  // A stream of 115-byte batches: the third is read as 26 bytes that fill the block and 89 on the next pass. The 89
+  // A stream of 114-byte batches: the third is read as 28 bytes that fill the block and 86 on the next pass. The 86
   // are still part of a batch, so they wait for the next one instead of ending a frame, which would put a frame gap on
   // the destination.
-  const auto stream = frame(9 * 115);
+  const auto stream = frame(9 * 114);
   for (uint32_t offset = 0; offset < PASS_US; offset += 10) {
     SCOPED_TRACE(offset);
     Link<> link(115200, 115200, FROM_WIRE | TO_WIRE);
@@ -933,7 +911,7 @@ TEST(UARTBridge, StreamOfDriverBatchesFillsEveryBlock) {
     a.set_rx_timeout(2);
     pipe.setup();
     play(pipe, a, b, {stream}, in_bursts(line_times({stream}, 1000 + offset, T35_115200_US), 114));
-    EXPECT_EQ(sizes(b.writes), (std::vector<size_t>{256, 256, 256, 256, 11}));
+    EXPECT_EQ(sizes(b.writes), (std::vector<size_t>{256, 256, 256, 256, 2}));
     EXPECT_EQ(b.joined(), stream);
   }
 }
