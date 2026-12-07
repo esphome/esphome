@@ -50,8 +50,13 @@ CONFIG_SCHEMA = {
 
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_MR24HPC1_ID])
-    text_sensors = text_sensor.sub_text_sensors(config, hub=hub)
-    await text_sensors(CONF_HEART_BEAT, hub.set_heartbeat_state_text_sensor)
-    await text_sensors.each(CONF_PRODUCT_MODEL, CONF_PRODUCT_ID, CONF_HARDWARE_MODEL)
-    await text_sensors(CONF_HARDWARE_VERSION, hub.set_firmware_version_text_sensor)
-    await text_sensors.each(CONF_KEEP_AWAY, CONF_MOTION_STATUS, CONF_CUSTOM_MODE_END)
+    await text_sensor.sub_text_sensors(config, hub=hub).each(
+        CONF_HEART_BEAT,
+        CONF_PRODUCT_MODEL,
+        CONF_PRODUCT_ID,
+        CONF_HARDWARE_MODEL,
+        CONF_HARDWARE_VERSION,
+        CONF_KEEP_AWAY,
+        CONF_MOTION_STATUS,
+        CONF_CUSTOM_MODE_END,
+    )

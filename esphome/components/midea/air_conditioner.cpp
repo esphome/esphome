@@ -68,7 +68,7 @@ void AirConditioner::on_status_change() {
   if (need_publish)
     this->publish_state();
   set_sensor(this->outdoor_temperature_sensor_, this->base_.getOutdoorTemp());
-  set_sensor(this->power_sensor_, this->base_.getPowerUsage());
+  set_sensor(this->power_usage_sensor_, this->base_.getPowerUsage());
   set_sensor(this->humidity_setpoint_sensor_, this->base_.getIndoorHum());
 }
 

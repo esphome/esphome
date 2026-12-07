@@ -23,11 +23,11 @@ PROGMEM_STRING_TABLE(KeepAwayStrings, "None", "Close", "Away");
 void MR24HPC1Component::dump_config() {
   ESP_LOGCONFIG(TAG, "MR24HPC1:");
 #ifdef USE_TEXT_SENSOR
-  LOG_TEXT_SENSOR(" ", "Heartbeat Text Sensor", this->heartbeat_state_text_sensor_);
+  LOG_TEXT_SENSOR(" ", "Heartbeat Text Sensor", this->heart_beat_text_sensor_);
   LOG_TEXT_SENSOR(" ", "Product Model Text Sensor", this->product_model_text_sensor_);
   LOG_TEXT_SENSOR(" ", "Product ID Text Sensor", this->product_id_text_sensor_);
   LOG_TEXT_SENSOR(" ", "Hardware Model Text Sensor", this->hardware_model_text_sensor_);
-  LOG_TEXT_SENSOR(" ", "Firmware Version Text Sensor", this->firmware_version_text_sensor_);
+  LOG_TEXT_SENSOR(" ", "Firmware Version Text Sensor", this->hardware_version_text_sensor_);
   LOG_TEXT_SENSOR(" ", "Keep Away Text Sensor", this->keep_away_text_sensor_);
   LOG_TEXT_SENSOR(" ", "Motion Status Text Sensor", this->motion_status_text_sensor_);
   LOG_TEXT_SENSOR(" ", "Custom Mode End Text Sensor", this->custom_mode_end_text_sensor_);
@@ -294,10 +294,10 @@ void MR24HPC1Component::r24_frame_parse_product_information_(const uint8_t *data
       ESP_LOGD(TAG, "Reply: get hardwareModel error!");
     }
   } else if (data[FRAME_COMMAND_WORD_INDEX] == COMMAND_FIRMWARE_VERSION) {
-    if ((this->firmware_version_text_sensor_ != nullptr) && (product_len < PRODUCT_BUF_MAX_SIZE)) {
+    if ((this->hardware_version_text_sensor_ != nullptr) && (product_len < PRODUCT_BUF_MAX_SIZE)) {
       memset(this->c_firmware_version_, 0, PRODUCT_BUF_MAX_SIZE);
       memcpy(this->c_firmware_version_, &data[FRAME_DATA_INDEX], product_len);
-      this->firmware_version_text_sensor_->publish_state(this->c_firmware_version_);
+      this->hardware_version_text_sensor_->publish_state(this->c_firmware_version_);
     } else {
       ESP_LOGD(TAG, "Reply: get firmwareVersion error!");
     }
@@ -406,7 +406,7 @@ void MR24HPC1Component::r24_parse_data_frame_(const uint8_t *data, uint8_t len) 
         break;
       }
 #ifdef USE_TEXT_SENSOR
-      PUBLISH_STATE(this->heartbeat_state_text_sensor_,
+      PUBLISH_STATE(this->heart_beat_text_sensor_,
                     data[FRAME_COMMAND_WORD_INDEX] == 0x01 ? "Equipment Normal" : "Equipment Abnormal");
 #endif
     } break;
