@@ -102,7 +102,6 @@ async def to_code(config: ConfigType) -> None:
     numbers = number.sub_numbers(config, parent=hub)
     await numbers(
         CONF_PRESENCE_TIMEOUT,
-        hub.set_gate_timeout_number,
         min_value=0,
         max_value=255,
         step=5,
@@ -123,7 +122,6 @@ async def to_code(config: ConfigType) -> None:
     )
     await numbers(
         CONF_GATE_MOVE_SENSITIVITY,
-        hub.set_gate_move_sensitivity_factor_number,
         min_value=0.05,
         max_value=1,
         step=0.025,
@@ -132,7 +130,6 @@ async def to_code(config: ConfigType) -> None:
     )
     await numbers(
         CONF_GATE_STILL_SENSITIVITY,
-        hub.set_gate_still_sensitivity_factor_number,
         min_value=0.05,
         max_value=1,
         step=0.025,

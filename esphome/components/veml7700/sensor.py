@@ -135,11 +135,15 @@ CONFIG_SCHEMA = cv.All(
 async def to_code(config: ConfigType) -> None:
     var = await i2c.new_i2c_component(config)
 
-    sensors = sensor.sub_sensors(config, hub=var)
-    await sensors.each(CONF_AMBIENT_LIGHT, CONF_AMBIENT_LIGHT_COUNTS)
-    await sensors(CONF_FULL_SPECTRUM, var.set_white_sensor)
-    await sensors(CONF_FULL_SPECTRUM_COUNTS, var.set_white_counts_sensor)
-    await sensors.each(CONF_INFRARED, CONF_ACTUAL_GAIN, CONF_ACTUAL_INTEGRATION_TIME)
+    await sensor.sub_sensors(config, hub=var).each(
+        CONF_AMBIENT_LIGHT,
+        CONF_AMBIENT_LIGHT_COUNTS,
+        CONF_FULL_SPECTRUM,
+        CONF_FULL_SPECTRUM_COUNTS,
+        CONF_INFRARED,
+        CONF_ACTUAL_GAIN,
+        CONF_ACTUAL_INTEGRATION_TIME,
+    )
 
     cg.add(var.set_enable_automatic_mode(config[CONF_AUTO_MODE]))
     cg.add(var.set_enable_lux_compensation(config[CONF_LUX_COMPENSATION]))

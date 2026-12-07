@@ -75,10 +75,10 @@ class LD2420Component final : public Component, public uart::UARTDevice {
   void dump_config() override;
   void loop() override;
 #ifdef USE_BINARY_SENSOR
-  SUB_BINARY_SENSOR(presence)
+  SUB_BINARY_SENSOR(has_target)
 #endif
 #ifdef USE_SENSOR
-  SUB_SENSOR_WITH_DEDUP(distance, uint16_t)
+  SUB_SENSOR_WITH_DEDUP(moving_distance, uint16_t)
 #endif
 #ifdef USE_TEXT_SENSOR
   SUB_TEXT_SENSOR(fw_version)
@@ -87,12 +87,12 @@ class LD2420Component final : public Component, public uart::UARTDevice {
   SUB_SELECT(operating_mode)
 #endif
 #ifdef USE_NUMBER
-  SUB_NUMBER(gate_timeout)
+  SUB_NUMBER(presence_timeout)
   SUB_NUMBER(gate_select)
   SUB_NUMBER(min_gate_distance)
   SUB_NUMBER(max_gate_distance)
-  SUB_NUMBER(gate_move_sensitivity_factor)
-  SUB_NUMBER(gate_still_sensitivity_factor)
+  SUB_NUMBER(gate_move_sensitivity)
+  SUB_NUMBER(gate_still_sensitivity)
   void set_gate_still_threshold_number(int gate, number::Number *n) { this->gate_still_threshold_numbers_[gate] = n; };
   void set_gate_move_threshold_number(int gate, number::Number *n) { this->gate_move_threshold_numbers_[gate] = n; };
   bool is_gate_select() { return gate_select_number_ != nullptr; };
