@@ -34,7 +34,9 @@ inline constexpr float MAX_RS_OVER_RL = 200.0f;
 /// Share of VCC at or below which the output is disconnected: the voltage of RS =
 /// MAX_RS_OVER_RL * RL, 25 mV at 5 V. A typical 10k-load module sits at 30 - 460 mV in clean air
 /// (R0 100 kOhm - 1.5 MOhm), so a higher floor would discard real clean-air readings; the
-/// vendor model does not know RL, so it uses the datasheet floor.
+/// vendor model does not know RL, so it uses the datasheet floor. Detecting a fault this close
+/// to 0 V is best effort: an ADC zero offset, scaled by voltage_multiplier, can keep an open or
+/// grounded AO line above the floor, where it reads as very clean air.
 inline constexpr float DEAD_INPUT_FRACTION = 1.0f / (MAX_RS_OVER_RL + 1.0f);
 
 // ------------------------------------------------------------------ vendor model
