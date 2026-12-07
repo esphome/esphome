@@ -40,19 +40,16 @@ class ModbusTcpUart : public uart::VirtualUARTComponent<RTU_MAX_SIZE>, public Co
 
  protected:
   void read_parent_();
-  void deliver_mbap_();
   void send_tx_(size_t held);
   void send_rtu_as_mbap_();
   void consume_tx_(size_t len);
   void clear_tx_();
   bool serves_unit_(uint8_t unit) const;
   bool inject_rtu_(uint8_t unit, const uint8_t *pdu, size_t pdu_len);
-  // Expected drops (stale or stray frames) and faults (failed reads and sends, a full buffer) have their own rate
+  // Expected drops (stale or stray frames) and faults (failed sends, a full buffer, a bad length) have their own rate
   // limit, so frequent expected drops never hide a fault.
   void note_drop_(const LogString *message);
   void note_fault_(const LogString *message);
-
-  static constexpr size_t TCP_FRAME_SIZE = MBAP_HEADER_SIZE + MBAP_MAX_LENGTH - 1;
 
   tcp_uart::TcpUart *parent_;
   const uint8_t *units_{nullptr};
@@ -63,7 +60,6 @@ class ModbusTcpUart : public uart::VirtualUARTComponent<RTU_MAX_SIZE>, public Co
   // Server: when the last request was handed to the hub.
   uint32_t request_ms_{0};
   uint16_t txn_{0};
-  uint16_t tcp_len_{0};
   // tx_[0, tx_len_): written, not sent; a whole frame of tx_frame_len_ bytes at the front waits for room.
   uint16_t tx_len_{0};
   uint16_t tx_frame_len_{0};
@@ -80,7 +76,6 @@ class ModbusTcpUart : public uart::VirtualUARTComponent<RTU_MAX_SIZE>, public Co
   bool orphan_ : 1 {false};
   bool tx_hold_logged_ : 1 {false};
   bool link_was_up_ : 1 {false};
-  uint8_t tcp_buf_[TCP_FRAME_SIZE]{};
   uint8_t tx_[RTU_MAX_SIZE]{};
 };
 

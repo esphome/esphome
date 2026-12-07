@@ -440,7 +440,7 @@ bool TcpUart::read_array(uint8_t *data, size_t len) {
     return false;
   }
   std::memcpy(data, this->rx_ + this->rx_start_, len);
-  this->rx_start_ += static_cast<uint16_t>(len);
+  this->consume(len);
   return true;
 }
 

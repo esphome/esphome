@@ -20,27 +20,18 @@ namespace esphome::modbus_tcp_uart::testing {
 class Pipe : public tcp_uart::TcpUart {
  public:
   bool is_connected() override { return this->up_; }
-  size_t available() override { return this->rx_n_; }
   size_t available_for_write() override { return this->room_; }
-  bool read_array(uint8_t *data, size_t len) override {
-    if (this->fail_reads_ || len > this->rx_n_) {
-      return false;
-    }
-    std::memcpy(data, this->rx_, len);
-    this->rx_n_ -= len;
-    std::memmove(this->rx_, this->rx_ + len, this->rx_n_);
-    return true;
-  }
   void write_array(const uint8_t *data, size_t len) override {
     ASSERT_LE(this->n_ + len, sizeof(this->buf_));
     std::memcpy(this->buf_ + this->n_, data, len);
     this->n_ += len;
   }
   uart::UARTFlushResult flush() override { return this->flushed_; }
+  // Bytes from the peer, as if loop() had read them from the socket.
   void feed(const uint8_t *data, size_t len) {
-    ASSERT_LE(this->rx_n_ + len, sizeof(this->rx_));
-    std::memcpy(this->rx_ + this->rx_n_, data, len);
-    this->rx_n_ += len;
+    ASSERT_LE(this->rx_end_ + len, RX_BUFFER_SIZE);
+    std::memcpy(this->rx_ + this->rx_end_, data, len);
+    this->rx_end_ += static_cast<uint16_t>(len);
   }
   void feed_mbap(uint16_t txn, uint8_t unit, const uint8_t *pdu, size_t pdu_len) {
     uint8_t frame[32];
@@ -49,30 +40,29 @@ class Pipe : public tcp_uart::TcpUart {
   }
 
   bool up_{true};
-  bool fail_reads_{false};
   size_t room_{1024};
   size_t n_{0};
   uart::UARTFlushResult flushed_{uart::UARTFlushResult::UART_FLUSH_RESULT_SUCCESS};
   uint8_t buf_[300]{};
-  size_t rx_n_{0};
-  uint8_t rx_[64]{};
 };
 
 // Test access to the link's state.
 class TestLink : public ModbusTcpUart {
  public:
-  TestLink(Pipe *pipe, bool server) : ModbusTcpUart(pipe, server) {}
+  TestLink(Pipe *pipe, bool server) : ModbusTcpUart(pipe, server), pipe_(pipe) {}
 
   // Hands one MBAP frame to the link, as if it had been read from the transport.
   void push(uint16_t txn, uint8_t unit, const uint8_t *pdu, size_t pdu_len) {
-    ASSERT_LE(this->tcp_len_ + MBAP_HEADER_SIZE + pdu_len, sizeof(this->tcp_buf_));
-    this->tcp_len_ += static_cast<uint16_t>(write_mbap(this->tcp_buf_ + this->tcp_len_, txn, unit, pdu, pdu_len));
-    this->deliver_mbap_();
+    this->pipe_->feed_mbap(txn, unit, pdu, pdu_len);
+    this->read_parent_();
   }
 
   uint16_t txn() const { return this->txn_; }
   bool pending() const { return this->txn_pending_; }
   uint16_t held() const { return this->tx_len_; }
+
+ protected:
+  Pipe *pipe_;
 };
 
 class ClientLink : public TestLink {
@@ -112,7 +102,7 @@ class ServerLink : public TestLink {
     this->write_array(frame, body.size() + 2);
   }
 
-  void deliver() { this->deliver_mbap_(); }
+  void deliver() { this->read_parent_(); }
   bool drop_logged() const { return !this->drop_log_.ready(App.get_loop_component_start_time()); }
   void clear_drop_log() { this->drop_log_.reset(); }
   bool fault_logged() const { return !this->fault_log_.ready(App.get_loop_component_start_time()); }

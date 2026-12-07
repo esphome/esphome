@@ -58,6 +58,8 @@ TEST(ModbusTcpUartServer, UnreadRequestIsKept) {
   link.push(8, 1, PDU, sizeof(PDU));
   EXPECT_EQ(link.txn(), 7);
   EXPECT_EQ(link.available(), waiting);
+  // Request 8 waits in tcp_uart, not in a copy.
+  EXPECT_EQ(pipe.available(), MBAP_HEADER_SIZE + sizeof(PDU));
 }
 
 TEST(ModbusTcpUartServer, UnreadRequestIsReplacedWhenOverdue) {
@@ -347,8 +349,9 @@ TEST(ModbusTcpUartServer, ExpectedDropDoesNotHideAFault) {
   link.push(4, 5, PDU, sizeof(PDU));
   ASSERT_TRUE(link.drop_logged());
   ASSERT_FALSE(link.fault_logged());
-  pipe.feed_mbap(7, 1, PDU, sizeof(PDU));
-  pipe.fail_reads_ = true;
+  // Length 0x0100 is over 254.
+  const uint8_t bad[] = {0x00, 0x01, 0x00, 0x00, 0x01, 0x00, 0x01, 0x03};
+  pipe.feed(bad, sizeof(bad));
   link.loop();
   EXPECT_TRUE(link.fault_logged());
 }
@@ -375,7 +378,7 @@ TEST(ModbusTcpUartServer, BadLengthDropsTheConnection) {
   link.loop();
   // The bytes read with the bad header go with the closed connection.
   EXPECT_EQ(link.available(), 0u);
-  pipe.rx_n_ = 0;
+  EXPECT_EQ(pipe.available(), 0u);
   pipe.up_ = false;
   link.loop();
   pipe.up_ = true;

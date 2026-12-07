@@ -309,6 +309,29 @@ TEST_F(TcpUartTwoClients, ExactRestLeavesNoEmptyTurn) {
   EXPECT_EQ(this->read_all(), "x");
 }
 
+TEST_F(TcpUartTwoClients, UnconsumedBytesKeepTheTurn) {
+  const auto unread = [this]() {
+    const auto view = this->uart_.unread();
+    return std::string(reinterpret_cast<const char *>(view.data()), view.size());
+  };
+  send(this->a_, "ping");
+  this->wait_for_bytes(4);
+  const uint16_t turn_of_a = this->uart_.turn();
+  ASSERT_EQ(unread(), "ping");
+  this->uart_.consume(2);
+  // B asks while "ng" waits for the consumer, long past the turn timeout. A keeps the turn.
+  send(this->b_, "hi");
+  this->at(5000);
+  this->deliver();
+  EXPECT_EQ(unread(), "ng");
+  EXPECT_EQ(this->uart_.turn(), turn_of_a);
+
+  this->uart_.consume(2);
+  this->wait_for_bytes(2);
+  EXPECT_EQ(unread(), "hi");
+  EXPECT_NE(this->uart_.turn(), turn_of_a);
+}
+
 TEST_F(TcpUartTwoClients, ClosingDuringItsTurnDropsItsBytes) {
   send(this->a_, "abc");
   this->wait_for_bytes(3);

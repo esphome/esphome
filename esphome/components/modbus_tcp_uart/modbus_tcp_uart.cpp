@@ -5,8 +5,8 @@
 #include "esphome/core/hal.h"
 #include "esphome/core/log.h"
 
-#include <algorithm>
 #include <cstring>
+#include <span>
 
 namespace esphome::modbus_tcp_uart {
 
@@ -70,11 +70,10 @@ void ModbusTcpUart::loop() {
     const size_t left = this->available();
     const bool started = left != 0 && left < this->rx_last_len_;
     if (this->link_was_up_ &&
-        (this->txn_pending_ || this->tx_len_ != 0 || (left != 0 && !started) || this->tcp_len_ != 0)) {
+        (this->txn_pending_ || this->tx_len_ != 0 || (left != 0 && !started) || this->parent_->available() != 0)) {
       ESP_LOGW(TAG, "Link down, dropped the Modbus frame in flight");
     }
     this->link_was_up_ = false;
-    this->tcp_len_ = 0;
     // A request the reader has begun to read but not answered stays open, so its late reply cannot reach the next
     // connection.
     this->orphan_ = this->server_ && this->txn_pending_ && (left == 0 || started) && this->tx_len_ == 0;
@@ -179,35 +178,14 @@ uart::UARTFlushResult ModbusTcpUart::flush() {
 }
 
 void ModbusTcpUart::read_parent_() {
-  if (this->tcp_len_ != 0) {
-    this->deliver_mbap_();
-  }
-  size_t room = sizeof(this->tcp_buf_) - this->tcp_len_;
-  // A full buffer holds a whole frame that waits for the reader.
-  if (room == 0) {
-    return;
-  }
-  size_t have = this->parent_->available();
-  if (have == 0) {
-    return;
-  }
-  size_t n = std::min(room, have);
-  if (!this->parent_->read_array(this->tcp_buf_ + this->tcp_len_, n)) {
-    this->note_fault_(LOG_STR("Read failed"));
-    return;
-  }
-  this->tcp_len_ += static_cast<uint16_t>(n);
-  this->deliver_mbap_();
-}
-
-void ModbusTcpUart::deliver_mbap_() {
-  // frame.pdu points into tcp_buf_. Copy it out before the tail slides.
-  uint16_t pos = 0;
-  while (pos < this->tcp_len_) {
+  // Frames are parsed in tcp_uart's buffer; frame.pdu stays valid until consume().
+  const std::span<const uint8_t> unread = this->parent_->unread();
+  size_t pos = 0;
+  while (pos < unread.size()) {
     Mbap frame;
     size_t used = 0;
-    size_t left = static_cast<size_t>(this->tcp_len_ - pos);
-    switch (take_mbap(this->tcp_buf_ + pos, left, &frame, &used)) {
+    const size_t left = unread.size() - pos;
+    switch (take_mbap(unread.data() + pos, left, &frame, &used)) {
       case Take::TAKE_NEED_MORE:
         used = 0;
         break;
@@ -216,7 +194,7 @@ void ModbusTcpUart::deliver_mbap_() {
         if (used == 0) {
           // No frame boundary left in the stream, so the connection is closed; the client opens a new one.
           this->note_fault_(LOG_STR("Invalid MBAP length, closing the connection"));
-          this->tcp_len_ = 0;
+          this->parent_->consume(unread.size());
           this->parent_->close_turn();
           return;
         }
@@ -280,15 +258,10 @@ void ModbusTcpUart::deliver_mbap_() {
     if (used == 0) {
       break;
     }
-    pos = static_cast<uint16_t>(pos + used);
+    pos += used;
   }
-  if (pos == 0) {
-    return;
-  }
-  this->tcp_len_ = static_cast<uint16_t>(this->tcp_len_ - pos);
-  if (this->tcp_len_ != 0) {
-    std::memmove(this->tcp_buf_, this->tcp_buf_ + pos, this->tcp_len_);
-  }
+  // A frame the reader cannot take yet stays in tcp_uart.
+  this->parent_->consume(pos);
 }
 
 // Puts unit, PDU and CRC into rx_ as one RTU frame, or nothing when it does not fit.
