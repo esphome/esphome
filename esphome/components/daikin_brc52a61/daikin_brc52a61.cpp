@@ -1,268 +1,104 @@
 #include "daikin_brc52a61.h"
 #include "esphome/components/remote_base/remote_base.h"
+#include "esphome/core/hal.h"
+#include "esphome/core/helpers.h"
 
 namespace esphome::daikin_brc52a61 {
 
-ESPHOME_LOG_TAG(TAG, "daikin_brc52a61.climate");
+using climate_ir::from_ir_code;
+using climate_ir::IRCode;
+using climate_ir::to_ir_code;
 
-uint8_t uint2bcd(uint8_t dec) { return ((dec / 10) << 4) + (dec % 10); }
+static constexpr uint8_t MODE_AUTO = 0x00;
+static constexpr uint8_t MODE_DRY = 0x01;
+static constexpr uint8_t MODE_COOL = 0x02;
+static constexpr uint8_t MODE_FAN = 0x04;
+static constexpr uint8_t MODE_HEAT = 0x08;
 
-uint8_t bcd2uint(uint8_t bcd) { return ((bcd >> 4) * 10) + (bcd & 0xF); }
+static constexpr uint8_t FAN_AUTO = 0x01;
+static constexpr uint8_t FAN_HIGH = 0x02;
+static constexpr uint8_t FAN_MEDIUM = 0x04;
+static constexpr uint8_t FAN_LOW = 0x08;
+static constexpr uint8_t FAN_QUIET = 0x09;
 
-struct IRData {
-  union {
-    uint8_t bytes[8];
-
-    struct {
-      uint8_t magic : 8;
-
-      uint8_t mode : 4;
-      uint8_t fan_speed : 4;
-
-      uint8_t mins : 8;
-      uint8_t hours : 8;
-
-      uint8_t on_hours : 6;
-      uint8_t on_30mins : 1;
-      uint8_t on_timer : 1;
-
-      uint8_t off_hours : 6;
-      uint8_t off_30mins : 1;
-      uint8_t off_timer : 1;
-
-      uint8_t temperature : 8;
-
-      uint8_t swing : 1;
-      uint8_t sleep : 1;
-      uint8_t unused : 2;
-      uint8_t sum : 4;
-    };
-  };
-
-  void set_power(bool on) {
-    // remote only supports toggle power on/off
-    // since we cannot reliably know the current state, we cannot reliably
-    // turn it on or off
-
-    // workaround by abusing timer on/off to set it to a known state
-
-    this->on_timer = 0;
-    this->off_timer = 0;
-
-    this->hours = uint2bcd(00);
-    this->mins = uint2bcd(00);
-
-    if (on) {
-      this->on_hours = 0;
-      this->on_30mins = 0;
-      this->on_timer = 1;
-    } else {
-      this->off_hours = 0;
-      this->off_30mins = 0;
-      this->off_timer = 1;
-    }
-  }
-
-  void set_checksum() {
-    this->sum = 0;
-
-    uint8_t sum = 0;
-    for (auto &byte : this->bytes) {
-      sum += byte & 0xF;
-      sum += byte >> 4;
-    }
-    sum &= 0xF;
-
-    this->sum = sum;
-  }
+static constexpr IRCode MODES[] PROGMEM = {
+    {climate::CLIMATE_MODE_HEAT_COOL, MODE_AUTO}, {climate::CLIMATE_MODE_COOL, MODE_COOL},
+    {climate::CLIMATE_MODE_HEAT, MODE_HEAT},      {climate::CLIMATE_MODE_FAN_ONLY, MODE_FAN},
+    {climate::CLIMATE_MODE_DRY, MODE_DRY},
+};
+static constexpr IRCode FANS[] PROGMEM = {
+    {climate::CLIMATE_FAN_AUTO, FAN_AUTO}, {climate::CLIMATE_FAN_QUIET, FAN_QUIET},
+    {climate::CLIMATE_FAN_LOW, FAN_LOW},   {climate::CLIMATE_FAN_MEDIUM, FAN_MEDIUM},
+    {climate::CLIMATE_FAN_HIGH, FAN_HIGH},
 };
 
+static constexpr uint32_t IR_FREQUENCY = 38000;
+static constexpr uint32_t PRE_MARK = 9800;
+static constexpr uint32_t PRE_SPACE = 9800;
+static constexpr uint32_t HEADER_MARK = 4600;
+static constexpr uint32_t HEADER_SPACE = 2500;
+static constexpr uint32_t BIT_MARK = 400;
+static constexpr remote_base::BitTimings BIT_TIMINGS{.bit_mark = BIT_MARK, .one_space = 920, .zero_space = 340};
+static constexpr uint32_t FOOTER_MARK = 4600;
+static constexpr uint32_t FOOTER_SPACE = 20000;
+
+// Frame: magic, fan << 4 | mode, minutes, hours (BCD), on timer, off timer, temperature (BCD), checksum << 4 | flags.
+static constexpr uint8_t FRAME_SIZE = 8;
+static constexpr uint8_t FRAME_MAGIC = 0x16;
+static constexpr uint8_t TIMER_ARMED = 0x80;
+static constexpr uint8_t FLAG_SWING = 0x01;
+static constexpr uint8_t FLAGS_DEFAULT = 0x04;
+// Two preamble items, the header, 8 bits per byte, and the footer mark, space and mark.
+static constexpr uint32_t TRANSMIT_ITEMS = 2 * 2 + 2 + FRAME_SIZE * 8 * 2 + 3;
+
+// Sum of every nibble except the checksum in the high nibble of the last byte.
+static uint8_t checksum(const uint8_t *frame) {
+  uint8_t sum = low_nibble(frame[FRAME_SIZE - 1]);
+  for (uint8_t i = 0; i < FRAME_SIZE - 1; i++) {
+    sum += high_nibble(frame[i]) + low_nibble(frame[i]);
+  }
+  return low_nibble(sum);
+}
+
 void DaikinBrc52a61Climate::transmit_state() {
-  IRData irdata{{{0x16, 0, 0, 0, 0, 0, 0, 0x04}}};
-  irdata.mode = this->operation_mode_();
-  irdata.fan_speed = this->fan_speed_();
-  irdata.temperature = this->temperature_();
-  irdata.swing = this->swing_();
-  irdata.set_power(this->mode != climate::CLIMATE_MODE_OFF);
-  irdata.set_checksum();
+  uint8_t frame[FRAME_SIZE] = {};
+  frame[0] = FRAME_MAGIC;
+  frame[1] = (to_ir_code(FANS, this->fan_mode.value_or(climate::CLIMATE_FAN_AUTO), FAN_AUTO) << 4) |
+             to_ir_code(MODES, this->mode, MODE_AUTO);
+  // An on or off timer at the clock's 00:00 sets the power state; the power button only toggles it.
+  frame[this->mode != climate::CLIMATE_MODE_OFF ? 4 : 5] = TIMER_ARMED;
+  frame[6] = uint8_to_bcd(
+      static_cast<uint8_t>(roundf(clamp<float>(this->target_temperature, DAIKIN_TEMP_MIN, DAIKIN_TEMP_MAX))));
+  frame[7] = FLAGS_DEFAULT | (this->swing_mode == climate::CLIMATE_SWING_VERTICAL ? FLAG_SWING : 0);
+  frame[7] |= checksum(frame) << 4;
 
   auto transmit = this->transmitter_->transmit();
   auto *data = transmit.get_data();
-  data->set_carrier_frequency(DAIKIN_IR_FREQUENCY);
-
-  data->mark(DAIKIN_PRE_MARK);
-  data->space(DAIKIN_PRE_SPACE);
-  data->mark(DAIKIN_PRE_MARK);
-  data->space(DAIKIN_PRE_SPACE);
-
-  data->mark(DAIKIN_HEADER_MARK);
-  data->space(DAIKIN_HEADER_SPACE);
-  for (auto byte : irdata.bytes) {
-    for (int8_t i = 0; i < 8; i++) {  // iterate through bit mask
-      data->mark(DAIKIN_BIT_MARK);
-      data->space(byte & 1 ? DAIKIN_ONE_SPACE : DAIKIN_ZERO_SPACE);
-      byte >>= 1;
-    }
-  }
-  data->mark(DAIKIN_BIT_MARK);
-  data->space(DAIKIN_FOOTER_SPACE);
-  data->mark(DAIKIN_FOOTER_MARK);
-
+  data->set_carrier_frequency(IR_FREQUENCY);
+  data->reserve(TRANSMIT_ITEMS);
+  data->item(PRE_MARK, PRE_SPACE);
+  data->item(PRE_MARK, PRE_SPACE);
+  data->item(HEADER_MARK, HEADER_SPACE);
+  data->item_bytes<BIT_TIMINGS>(frame, FRAME_SIZE);
+  data->item(BIT_MARK, FOOTER_SPACE);
+  data->mark(FOOTER_MARK);
   transmit.perform();
 }
 
-uint8_t DaikinBrc52a61Climate::operation_mode_() {
-  uint8_t operating_mode = DAIKIN_MODE_AUTO;
-  switch (this->mode) {
-    case climate::CLIMATE_MODE_HEAT_COOL:
-      operating_mode = DAIKIN_MODE_AUTO;
-      break;
-    case climate::CLIMATE_MODE_COOL:
-      operating_mode = DAIKIN_MODE_COOL;
-      break;
-    case climate::CLIMATE_MODE_HEAT:
-      operating_mode = DAIKIN_MODE_HEAT;
-      break;
-    case climate::CLIMATE_MODE_FAN_ONLY:
-      operating_mode = DAIKIN_MODE_FAN;
-      break;
-    case climate::CLIMATE_MODE_DRY:
-      operating_mode = DAIKIN_MODE_DRY;
-      break;
-    case climate::CLIMATE_MODE_OFF:
-    default:
-      operating_mode = DAIKIN_MODE_AUTO;
-      break;
-  }
-  return operating_mode;
-}
-
-uint8_t DaikinBrc52a61Climate::fan_speed_() {
-  uint8_t fan_speed = DAIKIN_FAN_AUTO;
-  switch (this->fan_mode.value()) {
-    case climate::CLIMATE_FAN_QUIET:
-      fan_speed = DAIKIN_FAN_QUIET;
-      break;
-    case climate::CLIMATE_FAN_LOW:
-      fan_speed = DAIKIN_FAN_LOW;
-      break;
-    case climate::CLIMATE_FAN_MEDIUM:
-      fan_speed = DAIKIN_FAN_MED;
-      break;
-    case climate::CLIMATE_FAN_HIGH:
-      fan_speed = DAIKIN_FAN_HIGH;
-      break;
-    case climate::CLIMATE_FAN_AUTO:
-    default:
-      fan_speed = DAIKIN_FAN_AUTO;
-  }
-  return fan_speed;
-}
-
-uint8_t DaikinBrc52a61Climate::temperature_() {
-  uint8_t temperature = (uint8_t) roundf(clamp<float>(this->target_temperature, DAIKIN_TEMP_MIN, DAIKIN_TEMP_MAX));
-  return uint2bcd(temperature);
-}
-
-uint8_t DaikinBrc52a61Climate::swing_() {
-  uint8_t swing_mode = 1;
-  switch (this->swing_mode) {
-    case climate::CLIMATE_SWING_VERTICAL:
-      swing_mode = 1;
-      break;
-    case climate::CLIMATE_SWING_OFF:
-    default:
-      swing_mode = 0;
-      break;
-  }
-  return swing_mode;
-}
-
-bool DaikinBrc52a61Climate::parse_state_frame_(IRData &irdata) {
-  const uint8_t sum = irdata.sum;
-  irdata.set_checksum();
-  if (sum != irdata.sum)
+bool DaikinBrc52a61Climate::on_receive(remote_base::RemoteReceiveData data) {
+  uint8_t frame[FRAME_SIZE];
+  if (!data.expect_item(PRE_MARK, PRE_SPACE) || !data.expect_item(PRE_MARK, PRE_SPACE) ||
+      !data.expect_item(HEADER_MARK, HEADER_SPACE) || !data.expect_bytes<BIT_TIMINGS>(frame, FRAME_SIZE) ||
+      frame[0] != FRAME_MAGIC || high_nibble(frame[7]) != checksum(frame)) {
     return false;
-
-  switch (irdata.mode) {
-    case DAIKIN_MODE_AUTO:
-      this->mode = climate::CLIMATE_MODE_HEAT_COOL;
-      break;
-    case DAIKIN_MODE_COOL:
-      this->mode = climate::CLIMATE_MODE_COOL;
-      break;
-    case DAIKIN_MODE_HEAT:
-      this->mode = climate::CLIMATE_MODE_HEAT;
-      break;
-    case DAIKIN_MODE_FAN:
-      this->mode = climate::CLIMATE_MODE_FAN_ONLY;
-      break;
-    case DAIKIN_MODE_DRY:
-      this->mode = climate::CLIMATE_MODE_DRY;
-      break;
-    default:
-      this->mode = climate::CLIMATE_MODE_OFF;
-      break;
   }
 
-  this->target_temperature = bcd2uint(irdata.temperature);
-
-  switch (irdata.fan_speed) {
-    case DAIKIN_FAN_QUIET:
-      this->fan_mode = climate::CLIMATE_FAN_QUIET;
-      break;
-    case DAIKIN_FAN_LOW:
-      this->fan_mode = climate::CLIMATE_FAN_LOW;
-      break;
-    case DAIKIN_FAN_MED:
-      this->fan_mode = climate::CLIMATE_FAN_MEDIUM;
-      break;
-    case DAIKIN_FAN_HIGH:
-      this->fan_mode = climate::CLIMATE_FAN_HIGH;
-      break;
-    case DAIKIN_FAN_AUTO:
-    default:
-      this->fan_mode = climate::CLIMATE_FAN_AUTO;
-      break;
-  }
-
-  if (irdata.swing) {
-    this->swing_mode = climate::CLIMATE_SWING_VERTICAL;
-  } else {
-    this->swing_mode = climate::CLIMATE_SWING_OFF;
-  }
-
+  this->mode = from_ir_code(MODES, low_nibble(frame[1]), climate::CLIMATE_MODE_OFF);
+  this->fan_mode = from_ir_code(FANS, high_nibble(frame[1]), climate::CLIMATE_FAN_AUTO);
+  this->target_temperature = bcd_to_uint8(frame[6]);
+  this->swing_mode = (frame[7] & FLAG_SWING) ? climate::CLIMATE_SWING_VERTICAL : climate::CLIMATE_SWING_OFF;
   this->publish_state();
   return true;
-}
-
-bool DaikinBrc52a61Climate::on_receive(remote_base::RemoteReceiveData data) {
-  if (!(data.expect_item(DAIKIN_PRE_MARK, DAIKIN_PRE_SPACE) && data.expect_item(DAIKIN_PRE_MARK, DAIKIN_PRE_SPACE))) {
-    return false;
-  }
-
-  if (!(data.expect_item(DAIKIN_HEADER_MARK, DAIKIN_HEADER_SPACE))) {
-    return false;
-  }
-
-  IRData irdata{{{0}}};
-  for (auto &byte : irdata.bytes) {
-    for (int8_t bit = 0; bit < 8; bit++) {
-      if (data.expect_item(DAIKIN_BIT_MARK, DAIKIN_ONE_SPACE)) {
-        byte |= 1 << bit;
-      } else if (data.expect_item(DAIKIN_BIT_MARK, DAIKIN_ZERO_SPACE)) {
-        byte &= ~(1 << bit);
-      } else {
-        return false;
-      }
-    }
-  }
-
-  // frame header
-  if (irdata.bytes[0] != 0x16)
-    return false;
-
-  return this->parse_state_frame_(irdata);
 }
 
 }  // namespace esphome::daikin_brc52a61
