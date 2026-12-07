@@ -1,6 +1,7 @@
 #include "spi_peripheral.h"
 #include "esphome/core/log.h"
 
+#include <algorithm>
 #include <cstring>
 
 namespace esphome::spi_peripheral {
@@ -144,8 +145,11 @@ void SPIPeripheralComponent::pump_task_(void *param) {
       continue;
     }
 
-    if (self->device_ != nullptr && trans->trans_len > 0) {
-      self->device_->on_bytes_received(static_cast<const uint8_t *>(trans->rx_buffer), trans->trans_len / 8);
+    // trans_len counts every clock edge seen while CS was active, so it can exceed the buffer
+    // when the controller clocks extra bits; only transaction_size_ bytes were ever stored.
+    const size_t len = std::min<size_t>(trans->trans_len / 8, self->transaction_size_);
+    if (self->device_ != nullptr && len > 0) {
+      self->device_->on_bytes_received(static_cast<const uint8_t *>(trans->rx_buffer), len);
     }
 
     self->requeue_(trans);
