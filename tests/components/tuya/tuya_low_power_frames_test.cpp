@@ -127,6 +127,17 @@ class TuyaLowPowerFrames : public ::testing::Test {
     this->step_(110);
   }
 
+  // A version-3 MCU in sync after its full status at 300
+  void synchronize_v3_() {
+    this->handshake_(3);
+    this->uart_.sent();
+    this->receive_(200, {0x03, 0x02, {}});
+    this->receive_(300, {0x03, 0x07, {0x01, 0x01, 0x00, 0x01, 0x00, 0x02, 0x02, 0x00, 0x04, 0x00, 0x00, 0x00, 0x05}});
+    this->step_(800);
+    this->uart_.sent();
+    ASSERT_EQ(this->ready_count_, 1);
+  }
+
   MockUART uart_;
   TuyaUART tuya_;
   int ready_count_{0};
@@ -160,15 +171,9 @@ class TuyaLowPowerWakeFrames : public TuyaLowPowerFrames {
     this->step_(now);
   }
 
-  // A version-3 MCU in sync after its full status at 300; the MCU then falls asleep
-  void synchronize_v3_() {
-    this->handshake_(3);
-    this->uart_.sent();
-    this->receive_(200, {0x03, 0x02, {}});
-    this->receive_(300, {0x03, 0x07, {0x01, 0x01, 0x00, 0x01, 0x00, 0x02, 0x02, 0x00, 0x04, 0x00, 0x00, 0x00, 0x05}});
-    this->step_(800);
-    this->uart_.sent();
-    ASSERT_EQ(this->ready_count_, 1);
+  // In sync; the MCU then falls asleep
+  void synchronize_asleep_v3_() {
+    this->synchronize_v3_();
     std::this_thread::sleep_for(std::chrono::milliseconds(250));
   }
 
@@ -395,7 +400,7 @@ TEST_F(TuyaLowPowerWakeFrames, WakePulseRunsTheLoopWithoutItsInterval) {
   // The pulse of setup() is over
   EXPECT_FALSE(HighFrequencyLoopRequester::is_high_frequency());
   EXPECT_FALSE(this->pin_.level);
-  this->synchronize_v3_();
+  this->synchronize_asleep_v3_();
   this->tuya_.set_integer_datapoint_value(2, 7);
   this->step_(1400);
   EXPECT_TRUE(this->pin_.level);
@@ -406,7 +411,7 @@ TEST_F(TuyaLowPowerWakeFrames, WakePulseRunsTheLoopWithoutItsInterval) {
 }
 
 TEST_F(TuyaLowPowerWakeFrames, WriteGoesOutBetweenTheReportsThatAnswerTheWakePulse) {
-  this->synchronize_v3_();
+  this->synchronize_asleep_v3_();
   // The MCU sleeps; the write needs a wake pulse
   this->tuya_.set_boolean_datapoint_value(1, true);
   this->step_(1400);
@@ -420,6 +425,85 @@ TEST_F(TuyaLowPowerWakeFrames, WriteGoesOutBetweenTheReportsThatAnswerTheWakePul
   ASSERT_EQ(sent.size(), 1u);
   EXPECT_EQ(sent[0].command, 0x06);
   EXPECT_EQ(sent[0].payload, (std::vector<uint8_t>{0x01, 0x01, 0x00, 0x01, 0x01}));
+}
+
+TEST_F(TuyaLowPowerFrames, WriteBackToTheOldValueWhileTheFirstIsSentGoesOut) {
+  this->synchronize_v3_();
+  this->tuya_.set_boolean_datapoint_value(1, true);
+  this->step_(1400);
+  auto sent = this->uart_.sent();
+  ASSERT_EQ(sent.size(), 1u);
+  EXPECT_EQ(sent[0].payload, (std::vector<uint8_t>{0x01, 0x01, 0x00, 0x01, 0x01}));
+  // The stored value is still off, but the write that switches on has not been reported yet
+  this->tuya_.set_boolean_datapoint_value(1, false);
+  this->step_(1500);
+  EXPECT_TRUE(this->uart_.sent().empty());
+  this->receive_(1600, {0x03, 0x07, {0x01, 0x01, 0x00, 0x01, 0x01}});
+  this->step_(1610);
+  sent = this->uart_.sent();
+  ASSERT_EQ(sent.size(), 1u);
+  EXPECT_EQ(sent[0].payload, (std::vector<uint8_t>{0x01, 0x01, 0x00, 0x01, 0x00}));
+}
+
+TEST_F(TuyaLowPowerFrames, QueuedWritesKeepForcedOnesAndTheirOrder) {
+  this->synchronize_v3_();
+  // Datapoint 2 is on the wire; the writes to datapoint 1 wait behind it
+  this->tuya_.set_integer_datapoint_value(2, 7);
+  this->tuya_.set_boolean_datapoint_value(1, true);
+  this->tuya_.set_boolean_datapoint_value(1, false);  // replaces the queued write
+  this->tuya_.force_set_boolean_datapoint_value(1, true);
+  this->tuya_.set_boolean_datapoint_value(1, false);  // stays behind the forced write
+  this->step_(1400);
+  auto sent = this->uart_.sent();
+  ASSERT_EQ(sent.size(), 1u);
+  EXPECT_EQ(sent[0].payload[0], 0x02);
+  std::vector<uint8_t> values;
+  uint32_t now = 1500;
+  for (uint8_t reported : {0x07, 0x00, 0x01, 0x00}) {
+    if (reported == 0x07) {
+      this->receive_(now, {0x03, 0x07, {0x02, 0x02, 0x00, 0x04, 0x00, 0x00, 0x00, 0x07}});
+    } else {
+      this->receive_(now, {0x03, 0x07, {0x01, 0x01, 0x00, 0x01, reported}});
+    }
+    this->step_(now + 10);
+    now += 100;
+    for (const auto &f : this->uart_.sent())
+      values.push_back(f.payload.back());
+  }
+  EXPECT_EQ(values, (std::vector<uint8_t>{0x00, 0x01, 0x00}));
+}
+
+TEST_F(TuyaLowPowerFrames, FullQueueRepublishesTheDatapoint) {
+  this->synchronize_v3_();
+  int published = 0;
+  this->tuya_.register_listener(1, [&published](const TuyaDatapoint &) { published++; });
+  published = 0;  // Registering publishes the known value
+  // The first one is sent; forced writes are not merged, so 32 wait and fill the queue
+  for (uint32_t value = 0; value < 33; value++)
+    this->tuya_.force_set_integer_datapoint_value(2, value);
+  // A write that does not fit is not sent: its entities get the MCU's value back
+  this->tuya_.set_boolean_datapoint_value(1, true);
+  App.scheduler.call(millis());
+  EXPECT_EQ(published, 1);
+}
+
+TEST_F(TuyaLowPowerWakeFrames, ReportsAnsweringAWakePulseKeepTheStatusPolls) {
+  this->synchronize_asleep_v3_();
+  // Long after the last poll, a write wakes the MCU; it reports before the pulse is over
+  this->step_(10000);
+  this->tuya_.set_boolean_datapoint_value(1, true);
+  this->receive_(10010, {0x03, 0x07, {0x01, 0x01, 0x00, 0x01, 0x00}});
+  this->finish_pulse_(10020);
+  ASSERT_EQ(this->uart_.sent().size(), 1u);
+  this->receive_(10100, {0x03, 0x07, {0x01, 0x01, 0x00, 0x01, 0x01}});
+  this->step_(10110);
+  this->uart_.sent();
+  // These were answers, not reports the MCU sends on its own: the status poll still runs
+  this->step_(10020 + 60000);
+  this->finish_pulse_(10020 + 60010);
+  const auto sent = this->uart_.sent();
+  ASSERT_EQ(sent.size(), 1u);
+  EXPECT_EQ(sent[0].command, 0x08);
 }
 
 }  // namespace esphome::tuya::testing

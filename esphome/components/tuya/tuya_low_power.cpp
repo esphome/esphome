@@ -30,8 +30,6 @@ static constexpr uint32_t LP_MCU_WAKE_REPORTS_MS = 1000;
 static constexpr uint32_t LP_PRODUCT_RETRY_MS = 500;
 static constexpr uint8_t LP_PRODUCT_RETRIES = 5;
 static constexpr uint32_t LP_PRODUCT_SLOW_RETRY_MS = 30000;
-// Pending writes; a newer write to the same datapoint replaces the queued one.
-static constexpr size_t LP_MAX_QUEUED_COMMANDS = 8;
 // Sleep requests of the MCU. The module does not sleep, so both are always answered with "busy".
 static constexpr uint8_t LP_V0_SLEEP_CMD = 0x38;
 static constexpr uint8_t LP_V3_SLEEP_CMD = 0x91;
@@ -41,8 +39,6 @@ static constexpr uint8_t LP_V3_BUSY_NETWORK = 0x02;
 // The network status reuses the Wi-Fi status scheduler id of tuya_uart.cpp: a hub runs one protocol only.
 static constexpr uint32_t LP_NETWORK_STATUS_INTERVAL_ID = 1;
 
-// A queued write: CMD09, sent as CMD06 to a version-3 MCU (the version is known only from the product info).
-static constexpr auto LP_WRITE_CMD = static_cast<TuyaCommandType>(0x09);
 static bool is_low_power_write(const TuyaCommand &command) { return command.cmd == LP_WRITE_CMD; }
 // The network state (CMD02), queued so it does not cross a write
 static constexpr auto LP_NETWORK_CMD = static_cast<TuyaCommandType>(0x02);
@@ -186,25 +182,6 @@ void TuyaUART::send_low_power_raw_command_(const TuyaCommand &command) {
   this->send_low_power_direct_(cmd, command.payload.data(), command.payload.size());
 }
 
-void TuyaUART::send_low_power_datapoint_(uint8_t datapoint_id, TuyaDatapointType datapoint_type, const uint8_t *data,
-                                         size_t len) {
-  std::vector<uint8_t> buffer{datapoint_id, static_cast<uint8_t>(datapoint_type), static_cast<uint8_t>(len >> 8),
-                              static_cast<uint8_t>(len)};
-  buffer.insert(buffer.end(), data, data + len);
-  // Writes wait in the queue until the MCU's state is known; a newer value replaces a queued one.
-  for (auto &queued : this->command_queue_) {
-    if (is_low_power_write(queued) && queued.payload[0] == datapoint_id) {
-      queued.payload = std::move(buffer);
-      return;
-    }
-  }
-  if (this->command_queue_.size() >= LP_MAX_QUEUED_COMMANDS) {
-    ESP_LOGW(LP_TAG, "Too many pending MCU commands; dropping the DP%u write", static_cast<unsigned>(datapoint_id));
-    return;
-  }
-  this->command_queue_.push_back(TuyaCommand{.cmd = LP_WRITE_CMD, .payload = std::move(buffer)});
-}
-
 void TuyaUART::begin_mcu_wake_pulse_() {
   if (this->mcu_wake_pin_ == nullptr || this->lp_mcu_wake_pulse_active_)
     return;
@@ -212,6 +189,8 @@ void TuyaUART::begin_mcu_wake_pulse_() {
   // millis(), not the loop time: the pulse may start late in a loop pass and must last its full length.
   this->lp_mcu_wake_pulse_until_ = millis() + this->lp_product_.mcu_wake_pulse_ms;
   this->lp_mcu_wake_pulse_active_ = true;
+  // The CMD07 that answers the pulse is not a report the MCU sent on its own
+  this->lp_v3_last_poll_ms_ = App.get_loop_component_start_time();
   this->lp_high_freq_.start();
 }
 
@@ -339,8 +318,11 @@ void TuyaUART::process_low_power_queue_() {
   }
   TuyaCommand command = std::move(*next);
   this->command_queue_.erase(next);
-  if (this->lp_v3_ && is_low_power_write(command))
-    command.cmd = static_cast<TuyaCommandType>(0x06);
+  if (is_low_power_write(command)) {
+    this->lp_write_datapoint_ = command.payload[0];
+    if (this->lp_v3_)
+      command.cmd = static_cast<TuyaCommandType>(0x06);
+  }
   // A partial frame kept by an idle flush must not merge into the reply
   this->reader_.drop_kept();
   this->send_low_power_raw_command_(command);

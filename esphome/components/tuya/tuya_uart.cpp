@@ -950,12 +950,7 @@ void TuyaUART::send_datapoint_command(uint8_t datapoint_id, TuyaDatapointType da
 
 void TuyaUART::send_datapoint_write(uint8_t datapoint_id, TuyaDatapointType datapoint_type, const uint8_t *data,
                                     size_t len, bool forced) {
-#ifdef USE_TUYA_LOW_POWER
-  if (this->low_power_) {
-    this->send_low_power_datapoint_(datapoint_id, datapoint_type, data, len);
-    return;
-  }
-#endif
+  const TuyaCommandType write = this->datapoint_write_cmd_();
   std::vector<uint8_t> buffer;
   buffer.reserve(4 + len);
   buffer.push_back(datapoint_id);
@@ -968,11 +963,11 @@ void TuyaUART::send_datapoint_write(uint8_t datapoint_id, TuyaDatapointType data
   // writes that wait stay at one per datapoint, and a full queue does not drop it. Raw and string values and forced
   // writes can be commands (a cover gets STOP, then OPEN): each of them is sent, in its order
   if (!forced && datapoint_type != TuyaDatapointType::RAW && datapoint_type != TuyaDatapointType::STRING) {
-    const size_t first = this->head_on_wire_() ? 1 : 0;
+    // low_power takes a command off the queue when it sends it
+    const size_t first = write == TuyaCommandType::DATAPOINT_DELIVER && this->head_on_wire_() ? 1 : 0;
     for (size_t i = this->command_queue_.size(); i-- > first;) {
       TuyaCommand &waiting = this->command_queue_[i];
-      if (waiting.cmd != TuyaCommandType::DATAPOINT_DELIVER || waiting.payload.size() < 2 ||
-          waiting.payload[0] != datapoint_id)
+      if (waiting.cmd != write || waiting.payload.size() < 2 || waiting.payload[0] != datapoint_id)
         continue;
       // the last write of the datapoint only: ahead of a forced, raw or string one the order would change
       const auto waiting_type = static_cast<TuyaDatapointType>(waiting.payload[1]);
@@ -989,14 +984,21 @@ void TuyaUART::send_datapoint_write(uint8_t datapoint_id, TuyaDatapointType data
     this->defer([this, datapoint_id]() { this->republish_datapoint_(datapoint_id); });
     return;
   }
-  this->send_command_(
-      TuyaCommand{.cmd = TuyaCommandType::DATAPOINT_DELIVER, .payload = std::move(buffer), .forced = forced});
+  this->send_command_(TuyaCommand{.cmd = write, .payload = std::move(buffer), .forced = forced});
 }
 
 bool TuyaUART::datapoint_write_waits(uint8_t datapoint_id) const {
-  return std::any_of(this->command_queue_.begin(), this->command_queue_.end(), [datapoint_id](const TuyaCommand &c) {
-    return c.cmd == TuyaCommandType::DATAPOINT_DELIVER && !c.payload.empty() && c.payload[0] == datapoint_id;
-  });
+#ifdef USE_TUYA_LOW_POWER
+  // A sent write has left the queue; it waits until the MCU reported after it
+  if (this->low_power_ && this->lp_write_datapoint_ == datapoint_id &&
+      (this->lp_wire_.active() || this->lp_session_.busy()))
+    return true;
+#endif
+  const TuyaCommandType write = this->datapoint_write_cmd_();
+  return std::any_of(this->command_queue_.begin(), this->command_queue_.end(),
+                     [datapoint_id, write](const TuyaCommand &c) {
+                       return c.cmd == write && !c.payload.empty() && c.payload[0] == datapoint_id;
+                     });
 }
 
 void TuyaUART::republish_datapoint_(uint8_t datapoint_id) {
