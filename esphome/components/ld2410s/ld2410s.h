@@ -198,9 +198,9 @@ class LD2410SComponent final : public Component, public uart::UARTDevice {
   bool awaiting_ack_{false};
   bool init_done_{false};
   bool error_text_logged_{false};
+  bool firmware_supported_{false};  // the module reported firmware 1.1.1 in the current init
 #ifdef USE_LD2410S_PARAMETERS
-  bool firmware_supported_{false};  // the module reported firmware 1.1.1
-  bool parameters_known_{false};    // the module answered the parameter read at least once
+  bool parameters_known_{false};  // the module answered the parameter read at least once
   bool parameters_dirty_{false};
   bool target_{false};         // presence in the module's last frame
   bool presence_held_{false};  // presence stays published through a write session until the module confirms it
