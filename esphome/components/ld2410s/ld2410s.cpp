@@ -514,8 +514,8 @@ void LD2410SComponent::set_standard_output(bool standard) {
     this->target_gate_sensor_.publish_state_unknown();
   }
 #endif
-  // Before the module is set up, the init sends the mode
-  if (this->init_done_)
+  // Before the module is set up, the init sends the mode; other firmware gets no mode at all
+  if (this->init_done_ && this->firmware_supported_)
     this->output_mode_pending_ = true;
 }
 #endif
@@ -792,9 +792,9 @@ bool LD2410SComponent::handle_data_frame_(const uint8_t *payload, uint16_t len, 
 #else
   const bool scanning = false;
 #endif
-  // A switch to standard output not sent yet is no restart
+  // A switch to standard output not sent yet is no restart; other firmware never got the mode
   if (!standard && this->standard_output_ && !this->output_mode_pending_ && this->init_done_ &&
-      this->sequence_ == nullptr && !scanning &&
+      this->firmware_supported_ && this->sequence_ == nullptr && !scanning &&
       App.get_loop_component_start_time() - this->output_mode_sent_at_ > OUTPUT_MODE_LOST_MS) {
     ESP_LOGD(TAG, "Module back in minimal output, setting it up again");
     this->init_done_ = false;

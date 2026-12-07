@@ -900,6 +900,18 @@ TEST_F(LD2410SWriteTest, StandardOutputSwitchesMode) {
   EXPECT_EQ(this->uart_.frames[this->sent_ + 1][10], 1);
 }
 
+// Other firmware gets no output mode: neither from the switch nor again when it keeps sending minimal frames
+TEST_F(LD2410SWriteTest, OtherFirmwareGetsNoOutputMode) {
+  this->uart_.firmware[1] = 0;
+  this->radar_.set_standard_output(true);
+  uint32_t now = this->run_init_(START_FAR_FROM_WRAP);
+  ASSERT_EQ(this->uart_.commands, (std::vector<uint16_t>{0x00FF, 0x0000, 0x00FE}));
+  this->sent_ = this->uart_.commands.size();
+  this->radar_.set_standard_output(false);
+  this->radar_.set_standard_output(true);
+  EXPECT_TRUE(this->write_from_(now + STEP_MS, 20).empty());
+}
+
 #ifdef USE_SENSOR
 // Every new frame shows its energy in whole dB on the threshold scale; a repeated frame and 0 dB are no reading, and
 // three new frames in a row with a raw 0 show the gate as unknown
