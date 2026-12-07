@@ -109,7 +109,7 @@ void SourceSpeaker::loop() {
   // Process commands with priority: STOP > FINISH > START
   // This ensures stop commands take precedence over conflicting start commands
   if (event_bits & SOURCE_SPEAKER_COMMAND_STOP) {
-    if (this->state_ == speaker::STATE_RUNNING) {
+    if (this->is_running()) {
       // Clear both STOP and START bits - stop takes precedence
       xEventGroupClearBits(this->event_group_, SOURCE_SPEAKER_COMMAND_STOP | SOURCE_SPEAKER_COMMAND_START);
       this->enter_stopping_state_();
@@ -119,7 +119,7 @@ void SourceSpeaker::loop() {
     }
     // Leave bits set if transitioning states (STARTING/STOPPING) - will be processed once state allows
   } else if (event_bits & SOURCE_SPEAKER_COMMAND_FINISH) {
-    if (this->state_ == speaker::STATE_RUNNING) {
+    if (this->is_running()) {
       xEventGroupClearBits(this->event_group_, SOURCE_SPEAKER_COMMAND_FINISH);
       this->stop_gracefully_ = true;
     } else if (this->state_ == speaker::STATE_STOPPED) {
@@ -131,7 +131,7 @@ void SourceSpeaker::loop() {
     if (this->state_ == speaker::STATE_STOPPED) {
       xEventGroupClearBits(this->event_group_, SOURCE_SPEAKER_COMMAND_START);
       this->state_ = speaker::STATE_STARTING;
-    } else if (this->state_ == speaker::STATE_RUNNING) {
+    } else if (this->is_running()) {
       // Already running, just clear the command bit
       xEventGroupClearBits(this->event_group_, SOURCE_SPEAKER_COMMAND_START);
     }
@@ -144,7 +144,6 @@ void SourceSpeaker::loop() {
       if (err == ESP_OK) {
         this->pending_playback_frames_.store(0, std::memory_order_release);  // reset pending playback frames
         this->playback_delay_frames_.store(0, std::memory_order_release);    // reset playback delay
-        this->has_contributed_.store(false, std::memory_order_release);      // reset contribution tracking
         this->state_ = speaker::STATE_RUNNING;
         this->stop_gracefully_ = false;
         this->last_seen_data_ms_ = millis();
@@ -172,15 +171,18 @@ void SourceSpeaker::loop() {
       }
       break;
     }
+    case speaker::STATE_IDLE:  // Intentional fallthrough
     case speaker::STATE_RUNNING:
-      if (!this->audio_source_->has_buffered_data() &&
-          (this->pending_playback_frames_.load(std::memory_order_acquire) == 0)) {
-        // No audio data in buffer waiting to get mixed and no frames are pending playback
-        if ((this->timeout_ms_.has_value() && ((millis() - this->last_seen_data_ms_) > this->timeout_ms_.value())) ||
-            this->stop_gracefully_) {
-          // Timeout exceeded or graceful stop requested
-          this->enter_stopping_state_();
-        }
+      if (this->has_unplayed_audio()) {
+        this->state_ = speaker::STATE_RUNNING;
+      } else if ((this->timeout_ms_.has_value() &&
+                  // Not the loop time: play() sets last_seen_data_ms_ from another task
+                  ((millis() - this->last_seen_data_ms_) > this->timeout_ms_.value())) ||
+                 this->stop_gracefully_) {
+        // Timeout exceeded or graceful stop requested
+        this->enter_stopping_state_();
+      } else {
+        this->state_ = speaker::STATE_IDLE;
       }
       break;
     case speaker::STATE_STOPPING: {
@@ -277,8 +279,19 @@ void SourceSpeaker::stop() { this->send_command_(SOURCE_SPEAKER_COMMAND_STOP); }
 
 void SourceSpeaker::finish() { this->send_command_(SOURCE_SPEAKER_COMMAND_FINISH); }
 
+void SourceSpeaker::drain() {
+  if (this->timeout_ms_.has_value()) {
+    this->finish();
+  }
+}
+
 bool SourceSpeaker::has_buffered_data() const {
   return ((this->audio_source_ != nullptr) && this->audio_source_->has_buffered_data());
+}
+
+bool SourceSpeaker::has_unplayed_audio() const {
+  // The mixer task adds pending frames before consuming them
+  return this->has_buffered_data() || (this->pending_playback_frames_.load(std::memory_order_acquire) > 0);
 }
 
 void SourceSpeaker::set_mute_state(bool mute_state) {
@@ -540,11 +553,10 @@ void MixerSpeaker::audio_mixer_task(void *params) {
               static_cast<uint8_t>(active_stream_info.get_bits_per_sample() / 8), active_stream_info.get_channels(),
               output_bps, output_channels, frames_to_mix);
 
-          // Set playback delay for newly contributing source
-          if (!speakers_with_data[0]->has_contributed_.load(std::memory_order_acquire)) {
+          // Nothing of its own queued, so the pipeline holds only other sources' frames
+          if (speakers_with_data[0]->pending_playback_frames_.load(std::memory_order_acquire) == 0) {
             speakers_with_data[0]->playback_delay_frames_.store(
                 this_mixer->frames_in_pipeline_.load(std::memory_order_acquire), std::memory_order_release);
-            speakers_with_data[0]->has_contributed_.store(true, std::memory_order_release);
           }
 
           // Update source speaker pending frames
@@ -604,10 +616,9 @@ void MixerSpeaker::audio_mixer_task(void *params) {
 
         // Update source audio source consumption and add new audio durations to the source speaker pending playbacks
         for (size_t i = 0; i < audio_sources_with_data.size(); ++i) {
-          // Set playback delay for newly contributing sources
-          if (!speakers_with_data[i]->has_contributed_.load(std::memory_order_acquire)) {
+          // Nothing of its own queued, so the pipeline holds only other sources' frames
+          if (speakers_with_data[i]->pending_playback_frames_.load(std::memory_order_acquire) == 0) {
             speakers_with_data[i]->playback_delay_frames_.store(current_pipeline_frames, std::memory_order_release);
-            speakers_with_data[i]->has_contributed_.store(true, std::memory_order_release);
           }
 
           speakers_with_data[i]->pending_playback_frames_.fetch_add(frames_to_mix, std::memory_order_release);

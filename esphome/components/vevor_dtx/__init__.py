@@ -2,7 +2,6 @@ import esphome.codegen as cg
 from esphome.components import remote_base
 import esphome.config_validation as cv
 from esphome.const import CONF_ID
-from esphome.core import TimePeriod
 from esphome.types import ConfigType
 
 AUTO_LOAD = ["remote_base"]
@@ -24,12 +23,8 @@ CONFIG_SCHEMA = (
     cv.Schema(
         {
             cv.GenerateID(): cv.declare_id(VevorDtxComponent),
-            cv.Optional(CONF_BIT_TIME, default="88us"): cv.All(
-                cv.positive_time_period_microseconds,
-                cv.Range(
-                    min=TimePeriod(microseconds=50),
-                    max=TimePeriod(microseconds=150),
-                ),
+            cv.Optional(CONF_BIT_TIME, default="88us"): cv.time_period_range(
+                cv.positive_time_period_microseconds, min="50us", max="150us"
             ),
             cv.Optional(CONF_STATION_ID): cv.hex_uint16_t,
         }
