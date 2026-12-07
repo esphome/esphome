@@ -15,6 +15,18 @@
 
 namespace esphome::ota {
 
+#ifdef OTA_PARTITION_TABLE_CALLBACK_COUNT
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
+extern StaticCallbackManager<OTA_PARTITION_TABLE_CALLBACK_COUNT, void()> partition_table_callbacks;
+
+/// Run a callback just before an OTA update replaces the partition table, on the task that runs the update.
+/// ESP-IDF then frees every esp_partition_t, so a component that keeps one stops using it. Each callback needs one
+/// ota.request_partition_table_callback() in code generation.
+template<typename F> void add_partition_table_callback(F &&callback) {
+  partition_table_callbacks.add(std::forward<F>(callback));
+}
+#endif
+
 enum OTAResponseTypes {
   OTA_RESPONSE_OK = 0x00,
   OTA_RESPONSE_REQUEST_AUTH = 0x01,
