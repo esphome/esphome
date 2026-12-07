@@ -422,8 +422,10 @@ void OnlineImage::finish_download_() {
     this->last_modified_.clear();
   }
 
-  this->download_finished_callback_.call(false);
+  // Close the connection first, like every other path: an update() started from on_download_finished must not be
+  // cancelled by it, nor leave this connection open
   this->end_connection_();
+  this->download_finished_callback_.call(false);
 }
 
 void OnlineImage::end_connection_() {

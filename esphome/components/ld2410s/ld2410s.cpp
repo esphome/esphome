@@ -14,7 +14,7 @@ using ld24xx::CMD_FRAME_HEADER;
 static constexpr uint8_t SHORT_DATA_FRAME_FOOTER = 0x62;
 using ld24xx::HEADER_FOOTER_SIZE;
 // After the header and the two byte length
-static constexpr uint8_t LONG_PAYLOAD_POS = ld24xx::PayloadLength::KNOWN_AT;
+static constexpr uint8_t LONG_PAYLOAD_POS = ld24xx::PayloadLength::PAYLOAD_AT;
 
 static constexpr uint16_t CMD_CONFIRMATION = 0x0100;  // set in the command word of an acknowledgement
 static constexpr uint16_t CONFIG_MODE_START_CMD = 0x00FF;
@@ -75,7 +75,7 @@ static constexpr uint8_t DATA_TYPE_STANDARD = 0x01;
 void LD2410SComponent::dump_config() {
   ESP_LOGCONFIG(TAG, "LD2410S:");
 #ifdef USE_BINARY_SENSOR
-  LOG_BINARY_SENSOR("  ", "Has Target", this->target_binary_sensor_);
+  LOG_BINARY_SENSOR("  ", "Has Target", this->has_target_binary_sensor_);
 #endif
 #ifdef USE_SENSOR
   LOG_SENSOR_WITH_DEDUP("  ", "Distance", this->distance_sensor_);
@@ -405,7 +405,7 @@ bool LD2410SComponent::handle_version_(const uint8_t *values, uint16_t len) {
 
 void LD2410SComponent::publish_target_(bool target, uint16_t distance) {
 #ifdef USE_BINARY_SENSOR
-  PUBLISH_STATE(this->target_binary_sensor_, target);
+  PUBLISH_STATE(this->has_target_binary_sensor_, target);
 #endif
 #ifdef USE_SENSOR
   // The module keeps reporting the last distance after the target left
