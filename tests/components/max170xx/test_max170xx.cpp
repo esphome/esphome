@@ -72,9 +72,6 @@ template<typename G> struct Fixture {
   G gauge;
 
   Fixture() {
-    static char name[] = "test_max170xx";
-    static char friendly_name[] = "";
-    App.pre_setup(name, sizeof(name) - 1, friendly_name, 0);
     this->gauge.set_i2c_bus(&this->bus);
     this->gauge.set_i2c_address(ADDRESS);
   }
