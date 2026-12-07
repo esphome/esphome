@@ -27,14 +27,24 @@ bool CtcDecoder::decode(TfLiteTensor *const *outputs, size_t count) {
     ESP_LOGE(TAG, "Unsupported output tensor type: %d", tensor->type);
     return false;
   }
+  if (const char *error = ctc_data_error(tensor->data.raw, tensor->type != kTfLiteFloat32, tensor->params.scale)) {
+    ESP_LOGE(TAG, "The output tensor %s", error);
+    return false;
+  }
   const size_t steps = tensor->dims->data[1];
   const size_t classes = this->classes_;
-  this->id_count_ = ctc_greedy_decode(this->ids_, steps, classes, this->blank_, [tensor](size_t index) {
-    // The type was checked above, so the read cannot fail.
+  bool read = true;
+  const size_t id_count = ctc_greedy_decode(this->ids_, steps, classes, this->blank_, [tensor, &read](size_t index) {
     float value = 0.0f;
-    tflite_output_processor::read_tensor_value(tensor, index, &value);
+    if (!tflite_output_processor::read_tensor_value(tensor, index, &value))
+      read = false;
     return value;
   });
+  if (!read) {
+    ESP_LOGE(TAG, "The output tensor is smaller than its shape");
+    return false;
+  }
+  this->id_count_ = id_count;
   return true;
 }
 

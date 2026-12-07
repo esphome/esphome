@@ -2,9 +2,9 @@
 
 #include "esphome/core/defines.h"
 
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
-
 #include <cstring>
 
 #ifdef USE_TFLITE_MICRO_HELPER
@@ -49,22 +49,37 @@ inline size_t ctc_label_index(size_t class_id, size_t blank) { return class_id >
 ///
 /// Stops before the first label that does not fit whole.
 ///
-/// @return the length written, without the NUL; 0 when @p size is 0.
+/// @return the length of the whole text without the NUL, as snprintf(): @p size or more means it was cut short.
 inline size_t ctc_join_labels(char *out, size_t size, const uint16_t *ids, size_t count, const char *const *labels,
                               size_t blank) {
-  if (size == 0)
-    return 0;
   size_t length = 0;
+  size_t written = 0;
   for (size_t i = 0; i < count; i++) {
     const char *label = labels[ctc_label_index(ids[i], blank)];
     const size_t label_length = strlen(label);
-    if (label_length >= size - length)
-      break;
-    memcpy(out + length, label, label_length);
+    // Once a label is left out, written stays behind length and nothing more is copied.
+    if (written == length && length + label_length < size) {
+      memcpy(out + written, label, label_length);
+      written += label_length;
+    }
     length += label_length;
   }
-  out[length] = '\0';
+  if (size != 0)
+    out[written] = '\0';
   return length;
+}
+
+/// @brief Checks that an output tensor holds values the scores can be read from.
+///
+/// A quantized tensor without a usable scale would read as the same score for every class.
+///
+/// @return nullptr when it does, else what is wrong with it.
+inline const char *ctc_data_error(const void *data, bool quantized, float scale) {
+  if (data == nullptr)
+    return "has no data";
+  if (quantized && !(std::isfinite(scale) && scale > 0.0f))
+    return "is quantized without a usable scale";
+  return nullptr;
 }
 
 /// @brief Checks the shape of an output tensor against what the buffers were sized for.
@@ -98,7 +113,7 @@ class CtcDecoder final : public tflite_output_processor::OutputDecoder {
   const uint16_t *ids() const { return this->ids_; }
   size_t id_count() const { return this->id_count_; }
   /// Write the labels of the decoded ids into @p out; empty without labels.
-  /// @return the length written, as ctc_join_labels().
+  /// @return the length of the whole text, as ctc_join_labels(): @p size or more means it was cut short.
   size_t text(char *out, size_t size) const;
 
  protected:

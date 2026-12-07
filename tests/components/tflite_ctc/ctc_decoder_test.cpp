@@ -48,11 +48,30 @@ TEST(CtcDecoderTest, LabelsAreJoinedWhileTheyFitWhole) {
   char out[8];
   EXPECT_EQ(ctc_join_labels(out, sizeof(out), ids, 3, labels, 2), 5u);
   EXPECT_STREQ(out, "abcab");
-  EXPECT_EQ(ctc_join_labels(out, 5, ids, 3, labels, 2), 3u);
+  // Cut short: the length of the whole text tells the caller.
+  EXPECT_EQ(ctc_join_labels(out, 5, ids, 3, labels, 2), 5u);
   EXPECT_STREQ(out, "abc");
-  EXPECT_EQ(ctc_join_labels(out, 1, ids, 3, labels, 2), 0u);
+  EXPECT_EQ(ctc_join_labels(out, 1, ids, 3, labels, 2), 5u);
   EXPECT_STREQ(out, "");
-  EXPECT_EQ(ctc_join_labels(out, 0, ids, 3, labels, 2), 0u);
+  EXPECT_EQ(ctc_join_labels(out, 0, ids, 3, labels, 2), 5u);
+}
+
+TEST(CtcDecoderTest, ALaterShorterLabelDoesNotFollowOneThatWasLeftOut) {
+  const char *const labels[] = {"abc", "d"};
+  const uint16_t ids[] = {1, 0, 1};
+  char out[3];
+  EXPECT_EQ(ctc_join_labels(out, sizeof(out), ids, 3, labels, 2), 5u);
+  EXPECT_STREQ(out, "d");
+}
+
+TEST(CtcDecoderTest, ScoresNeedDataAndAUsableScale) {
+  const uint8_t data[1] = {0};
+  EXPECT_EQ(ctc_data_error(data, false, 0.0f), nullptr);
+  EXPECT_EQ(ctc_data_error(data, true, 0.5f), nullptr);
+  EXPECT_NE(ctc_data_error(nullptr, false, 0.0f), nullptr);
+  EXPECT_NE(ctc_data_error(data, true, 0.0f), nullptr);
+  EXPECT_NE(ctc_data_error(data, true, -1.0f), nullptr);
+  EXPECT_NE(ctc_data_error(data, true, NAN), nullptr);
 }
 
 TEST(CtcDecoderTest, OnlyTheShapeTheBuffersWereSizedForIsDecoded) {
