@@ -243,6 +243,20 @@ TEST(MAX170xxTest, QuickStartCheckOnSilentBusWritesNothing) {
   EXPECT_TRUE(f.gauge.status_has_warning());
 }
 
+TEST(MAX170xxTest, QuickStartWriteFailureSetsWarning) {
+  Fixture<Gauge48> f;
+  f.bus.registers[REG_VCELL] = vcell_raw(4100);
+  f.bus.registers[REG_SOC] = 0x00B3;
+  f.bus.fail_writes = true;
+  f.gauge.quick_start_if_wrong_();
+  EXPECT_TRUE(f.bus.writes.empty());
+  EXPECT_TRUE(f.gauge.status_has_warning());
+
+  f.bus.fail_writes = false;
+  f.gauge.quick_start_if_wrong_();
+  EXPECT_EQ(f.bus.writes, (std::vector<Write>{QUICK_START_WRITE}));
+}
+
 TEST(MAX170xxTest, AfterWakeClearsAlertThenQuickStartsWhenLevelIsWrong) {
   Fixture<Gauge48> f;
   f.bus.registers[REG_CONFIG] = 0x973C;
