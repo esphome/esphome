@@ -115,6 +115,43 @@ struct VbusVoltageSearch {
   uint8_t high_{NUM_CODES};
 };
 
+/// VBUS can take seconds to fall after a detach. After start(), each result above 0 V asks for another measurement
+/// INTERVAL_MS later, at most MAX_REPEATS times.
+struct VbusFallCheck {
+  static constexpr uint32_t INTERVAL_MS = 1000;
+  static constexpr uint8_t MAX_REPEATS = 5;
+
+  void start() {
+    this->repeats_left_ = MAX_REPEATS;
+    this->waiting_ = false;
+  }
+  void stop() {
+    this->repeats_left_ = 0;
+    this->waiting_ = false;
+  }
+  void on_result(uint16_t result_mv, uint32_t now) {
+    if (result_mv == 0 || this->repeats_left_ == 0) {
+      this->stop();
+      return;
+    }
+    this->repeats_left_--;
+    this->waiting_ = true;
+    this->result_ms_ = now;
+  }
+  /// Returns true once when the next measurement is due.
+  bool due(uint32_t now) {
+    if (!this->waiting_ || now - this->result_ms_ < INTERVAL_MS)
+      return false;
+    this->waiting_ = false;
+    return true;
+  }
+
+ protected:
+  uint32_t result_ms_{0};
+  uint8_t repeats_left_{0};
+  bool waiting_{false};
+};
+
 struct PdMsg {
   uint8_t type{0};
   PdSpecRevision spec_rev{PD_SPEC_REV_2};

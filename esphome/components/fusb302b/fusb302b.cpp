@@ -103,8 +103,14 @@ void FUSB302B::on_state_changed() {
 #ifdef USE_FUSB302B_VBUS_VOLTAGE
   this->vbus_voltage_search_ = {};
   // VBUS may have changed, so measure again as soon as can_measure_vbus_() allows it
-  if (this->vbus_voltage_sensor_ != nullptr)
+  if (this->vbus_voltage_sensor_ != nullptr) {
     this->vbus_voltage_pending_ = true;
+    if (this->state_ == PdState::PD_STATE_DISCONNECTED) {
+      this->vbus_fall_check_.start();
+    } else {
+      this->vbus_fall_check_.stop();
+    }
+  }
 #endif
   const PdState state = this->state_;
   if (state == this->queued_state_) {
@@ -273,6 +279,9 @@ void FUSB302B::run_task_() {
     if (!this->attached_) {
       this->try_attach_();
 #ifdef USE_FUSB302B_VBUS_VOLTAGE
+      // Checked on the unattached poll, so it adds no wake-ups
+      if (this->vbus_fall_check_.due(millis()))
+        this->vbus_voltage_pending_ = true;
       if (this->vbus_voltage_pending_)
         this->measure_vbus_();
 #endif
@@ -308,7 +317,9 @@ void FUSB302B::measure_vbus_() {
     return;
   // Publish on the next pass, after servicing any interrupt raised during the last comparison.
   if (this->vbus_voltage_search_.done()) {
-    this->vbus_voltage_mv_ = this->vbus_voltage_search_.result_mv();
+    const uint16_t result_mv = this->vbus_voltage_search_.result_mv();
+    this->vbus_voltage_mv_ = result_mv;
+    this->vbus_fall_check_.on_result(result_mv, millis());
     this->vbus_voltage_pending_ = false;
     this->vbus_voltage_search_ = {};
     this->enable_loop_soon_any_context();

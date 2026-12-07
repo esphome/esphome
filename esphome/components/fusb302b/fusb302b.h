@@ -113,6 +113,7 @@ class FUSB302B : public PowerDelivery, public Component, public i2c::I2CDevice {
   std::atomic<uint16_t> vbus_voltage_mv_{VBUS_VOLTAGE_NONE};
   // PHY task only
   VbusVoltageSearch vbus_voltage_search_;
+  VbusFallCheck vbus_fall_check_;
 #endif
 
   void publish_contract_(PackedContract contract);

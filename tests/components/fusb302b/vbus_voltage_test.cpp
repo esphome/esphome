@@ -85,4 +85,59 @@ TEST(FUSB302BVbusVoltage, ResetInTheMiddleOfASearch) {
   EXPECT_EQ(search.result_mv(), 4830);
 }
 
+// Feeds a result above 0 V and returns the time the next measurement became due, or 0 if none did within 10 s
+static uint32_t next_due(VbusFallCheck &check, uint32_t now, uint16_t result_mv) {
+  check.on_result(result_mv, now);
+  for (uint32_t elapsed = 0; elapsed <= 10000; elapsed++) {
+    if (check.due(now + elapsed))
+      return now + elapsed;
+  }
+  return 0;
+}
+
+TEST(FUSB302BVbusFallCheck, RepeatsEverySecondUpToTheLimit) {
+  VbusFallCheck check;
+  check.start();
+  uint32_t now = 1000;
+  for (uint8_t i = 0; i < VbusFallCheck::MAX_REPEATS; i++) {
+    SCOPED_TRACE(i);
+    const uint32_t due = next_due(check, now, 3780);
+    ASSERT_EQ(due, now + 1000);
+    // Due once only
+    EXPECT_FALSE(check.due(due));
+    EXPECT_FALSE(check.due(due + 5000));
+    now = due;
+  }
+  EXPECT_EQ(next_due(check, now, 3780), 0u);
+}
+
+TEST(FUSB302BVbusFallCheck, StopsAtZeroVolts) {
+  VbusFallCheck check;
+  check.start();
+  ASSERT_EQ(next_due(check, 0, 3780), 1000u);
+  EXPECT_EQ(next_due(check, 1000, 0), 0u);
+  // A later result above 0 V, for example from the update interval, does not start it again
+  EXPECT_EQ(next_due(check, 2000, 5250), 0u);
+}
+
+TEST(FUSB302BVbusFallCheck, StopEndsAPendingRepeat) {
+  VbusFallCheck check;
+  check.start();
+  check.on_result(3780, 0);
+  check.stop();
+  EXPECT_FALSE(check.due(5000));
+  EXPECT_EQ(next_due(check, 5000, 3780), 0u);
+}
+
+TEST(FUSB302BVbusFallCheck, NothingWithoutStart) {
+  VbusFallCheck check;
+  EXPECT_EQ(next_due(check, 0, 5250), 0u);
+}
+
+TEST(FUSB302BVbusFallCheck, MillisWrap) {
+  VbusFallCheck check;
+  check.start();
+  EXPECT_EQ(next_due(check, UINT32_MAX - 499, 3780), 500u);
+}
+
 }  // namespace esphome::fusb302b::testing
