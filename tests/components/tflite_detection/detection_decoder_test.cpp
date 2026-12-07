@@ -222,19 +222,20 @@ TEST(YoloTensorTest, AnUnusableTensorIsRejected) {
 TEST(YoloPoolTest, DuplicatesOfOneObjectDoNotPushOutAnother) {
   Detection pool[3];
   size_t count = 0;
+  bool distinct = false;
   Detection near;
   near.x_max = 0.4f;
   near.y_max = 0.4f;
   // More overlapping candidates than the pool holds, rising so each replaces the one before.
   for (float score : {0.80f, 0.85f, 0.90f, 0.95f, 0.70f}) {
     near.score = score;
-    count = keep_distinct(pool, count, 3, 0.5f, near);
+    count = keep_distinct(pool, count, 3, 0.5f, near, distinct);
   }
   Detection far = near;
   far.x_min = far.y_min = 0.6f;
   far.x_max = far.y_max = 0.9f;
   far.score = 0.6f;
-  count = keep_distinct(pool, count, 3, 0.5f, far);
+  count = keep_distinct(pool, count, 3, 0.5f, far, distinct);
   ASSERT_EQ(count, 2u);
   EXPECT_FLOAT_EQ(pool[0].score, 0.95f);
   EXPECT_FLOAT_EQ(pool[1].score, 0.6f);
@@ -242,7 +243,7 @@ TEST(YoloPoolTest, DuplicatesOfOneObjectDoNotPushOutAnother) {
   Detection other_class = near;
   other_class.class_id = 1;
   other_class.score = 0.5f;
-  EXPECT_EQ(keep_distinct(pool, count, 3, 0.5f, other_class), 3u);
+  EXPECT_EQ(keep_distinct(pool, count, 3, 0.5f, other_class, distinct), 3u);
 }
 
 TEST(YoloPoolTest, ASuppressedBoxDoesNotEvictAnotherWhileThereIsRoom) {
@@ -260,8 +261,9 @@ TEST(YoloPoolTest, ASuppressedBoxDoesNotEvictAnotherWhileThereIsRoom) {
   c.score = 0.95f;
   Detection pool[4];
   size_t count = 0;
+  bool distinct = false;
   for (const Detection &candidate : {a, b, c})
-    count = keep_distinct(pool, count, 4, 0.5f, candidate);
+    count = keep_distinct(pool, count, 4, 0.5f, candidate, distinct);
   Detection selected[4];
   const size_t kept = select_detections(selected, 4, 0.5f, count, [&pool](size_t index, Detection &detection) {
     detection = pool[index];
@@ -270,6 +272,28 @@ TEST(YoloPoolTest, ASuppressedBoxDoesNotEvictAnotherWhileThereIsRoom) {
   ASSERT_EQ(kept, 2u);
   EXPECT_FLOAT_EQ(selected[0].score, 0.95f);
   EXPECT_FLOAT_EQ(selected[1].score, 0.80f);
+}
+
+TEST(YoloPoolTest, AFullPoolWithoutOverlapsIsNotCheckedAgainUntilABoxEnters) {
+  Detection pool[2];
+  size_t count = 0;
+  bool distinct = false;
+  auto add = [&](int class_id, float score) {
+    Detection candidate;
+    candidate.x_max = candidate.y_max = 0.4f;
+    candidate.class_id = class_id;  // boxes of different classes never suppress each other
+    candidate.score = score;
+    count = keep_distinct(pool, count, 2, 0.5f, candidate, distinct);
+  };
+  add(0, 0.9f);
+  add(1, 0.8f);
+  EXPECT_FALSE(distinct);
+  add(2, 0.5f);  // no room and nothing to drop
+  EXPECT_TRUE(distinct);
+  add(3, 0.95f);
+  EXPECT_FALSE(distinct);
+  ASSERT_EQ(count, 2u);
+  EXPECT_FLOAT_EQ(pool[1].score, 0.9f);
 }
 
 TEST(YoloPoolTest, KeepsTheBestCandidates) {
