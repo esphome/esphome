@@ -98,8 +98,8 @@ void SunGTIL2::dump_config() {
   this->dump_sub_sensors_(TAG);
 #endif
 #ifdef USE_TEXT_SENSOR
-  LOG_TEXT_SENSOR("", "State", this->state_text_sensor_);
-  LOG_TEXT_SENSOR("", "Serial Number", this->serial_number_text_sensor_);
+  LOG_TEXT_SENSOR("  ", "State", this->state_text_sensor_);
+  LOG_TEXT_SENSOR("  ", "Serial Number", this->serial_number_text_sensor_);
 #endif
 }
 

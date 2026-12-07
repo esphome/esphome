@@ -23,42 +23,42 @@ PROGMEM_STRING_TABLE(KeepAwayStrings, "None", "Close", "Away");
 void MR24HPC1Component::dump_config() {
   ESP_LOGCONFIG(TAG, "MR24HPC1:");
 #ifdef USE_TEXT_SENSOR
-  LOG_TEXT_SENSOR(" ", "Heartbeat Text Sensor", this->heart_beat_text_sensor_);
-  LOG_TEXT_SENSOR(" ", "Product Model Text Sensor", this->product_model_text_sensor_);
-  LOG_TEXT_SENSOR(" ", "Product ID Text Sensor", this->product_id_text_sensor_);
-  LOG_TEXT_SENSOR(" ", "Hardware Model Text Sensor", this->hardware_model_text_sensor_);
-  LOG_TEXT_SENSOR(" ", "Firmware Version Text Sensor", this->firmware_version_text_sensor_);
-  LOG_TEXT_SENSOR(" ", "Keep Away Text Sensor", this->keep_away_text_sensor_);
-  LOG_TEXT_SENSOR(" ", "Motion Status Text Sensor", this->motion_status_text_sensor_);
-  LOG_TEXT_SENSOR(" ", "Custom Mode End Text Sensor", this->custom_mode_end_text_sensor_);
+  LOG_TEXT_SENSOR("  ", "Heartbeat Text Sensor", this->heart_beat_text_sensor_);
+  LOG_TEXT_SENSOR("  ", "Product Model Text Sensor", this->product_model_text_sensor_);
+  LOG_TEXT_SENSOR("  ", "Product ID Text Sensor", this->product_id_text_sensor_);
+  LOG_TEXT_SENSOR("  ", "Hardware Model Text Sensor", this->hardware_model_text_sensor_);
+  LOG_TEXT_SENSOR("  ", "Firmware Version Text Sensor", this->firmware_version_text_sensor_);
+  LOG_TEXT_SENSOR("  ", "Keep Away Text Sensor", this->keep_away_text_sensor_);
+  LOG_TEXT_SENSOR("  ", "Motion Status Text Sensor", this->motion_status_text_sensor_);
+  LOG_TEXT_SENSOR("  ", "Custom Mode End Text Sensor", this->custom_mode_end_text_sensor_);
 #endif
 #ifdef USE_BINARY_SENSOR
-  LOG_BINARY_SENSOR(" ", "Has Target Binary Sensor", this->has_target_binary_sensor_);
+  LOG_BINARY_SENSOR("  ", "Has Target Binary Sensor", this->has_target_binary_sensor_);
 #endif
 #ifdef USE_SENSOR
   this->dump_sub_sensors_(TAG);
 #endif
 #ifdef USE_SWITCH
-  LOG_SWITCH(" ", "Underly Open Function Switch", this->underlying_open_function_switch_);
+  LOG_SWITCH("  ", "Underly Open Function Switch", this->underlying_open_function_switch_);
 #endif
 #ifdef USE_BUTTON
-  LOG_BUTTON(" ", "Restart Button", this->restart_button_);
-  LOG_BUTTON(" ", "Custom Set End Button", this->custom_set_end_button_);
+  LOG_BUTTON("  ", "Restart Button", this->restart_button_);
+  LOG_BUTTON("  ", "Custom Set End Button", this->custom_set_end_button_);
 #endif
 #ifdef USE_SELECT
-  LOG_SELECT(" ", "Scene Mode Select", this->scene_mode_select_);
-  LOG_SELECT(" ", "Unman Time Select", this->unman_time_select_);
-  LOG_SELECT(" ", "Existence Boundary Select", this->existence_boundary_select_);
-  LOG_SELECT(" ", "Motion Boundary Select", this->motion_boundary_select_);
+  LOG_SELECT("  ", "Scene Mode Select", this->scene_mode_select_);
+  LOG_SELECT("  ", "Unman Time Select", this->unman_time_select_);
+  LOG_SELECT("  ", "Existence Boundary Select", this->existence_boundary_select_);
+  LOG_SELECT("  ", "Motion Boundary Select", this->motion_boundary_select_);
 #endif
 #ifdef USE_NUMBER
-  LOG_NUMBER(" ", "Sensitivity Number", this->sensitivity_number_);
-  LOG_NUMBER(" ", "Custom Mode Number", this->custom_mode_number_);
-  LOG_NUMBER(" ", "Existence Threshold Number", this->existence_threshold_number_);
-  LOG_NUMBER(" ", "Motion Threshold Number", this->motion_threshold_number_);
-  LOG_NUMBER(" ", "Motion Trigger Time Number", this->motion_trigger_number_);
-  LOG_NUMBER(" ", "Motion To Rest Time Number", this->motion_to_rest_number_);
-  LOG_NUMBER(" ", "Custom Unman Time Number", this->custom_unman_time_number_);
+  LOG_NUMBER("  ", "Sensitivity Number", this->sensitivity_number_);
+  LOG_NUMBER("  ", "Custom Mode Number", this->custom_mode_number_);
+  LOG_NUMBER("  ", "Existence Threshold Number", this->existence_threshold_number_);
+  LOG_NUMBER("  ", "Motion Threshold Number", this->motion_threshold_number_);
+  LOG_NUMBER("  ", "Motion Trigger Time Number", this->motion_trigger_number_);
+  LOG_NUMBER("  ", "Motion To Rest Time Number", this->motion_to_rest_number_);
+  LOG_NUMBER("  ", "Custom Unman Time Number", this->custom_unman_time_number_);
 #endif
 }
 
