@@ -87,7 +87,6 @@ class TuyaUART final : public Tuya, public uart::UARTDevice {
   void dump_config() override;
   void set_status_pin(InternalGPIOPin *status_pin) { this->status_pin_ = status_pin; }
 #ifdef USE_TUYA_LOW_POWER
-  /// This instance talks the low_power protocol; the define only compiles it in.
   void set_low_power() { this->low_power_ = true; }
   void set_mcu_wake_pin(GPIOPin *pin) { this->mcu_wake_pin_ = pin; }
   /// Called once after boot, when the MCU's state is known and it takes writes.

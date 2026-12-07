@@ -108,7 +108,6 @@ static bool network_is_connected() {
 void TuyaUART::setup() {
 #ifdef USE_TUYA_LOW_POWER
   if (this->low_power_) {
-    // Validation rejects force_time_sync, status_pin and the heartbeat options for this protocol.
     this->setup_low_power_();
     return;
   }

@@ -93,24 +93,16 @@ def _validate_time_options(config: ConfigType) -> ConfigType:
             f"{CONF_FORCE_TIME_SYNC} requires {CONF_TIME_ID}",
             path=[CONF_FORCE_TIME_SYNC],
         )
-    if config[CONF_PROTOCOL] == PROTOCOL_LOW_POWER and config[CONF_FORCE_TIME_SYNC]:
-        raise cv.Invalid(
-            "force_time_sync is unsupported for low_power; CMD06 is MCU initiated",
-            path=[CONF_FORCE_TIME_SYNC],
-        )
-    if config[CONF_PROTOCOL] == PROTOCOL_LOW_POWER and CONF_STATUS_PIN in config:
-        raise cv.Invalid(
-            "status_pin is unsupported for low_power; wake is configured separately",
-            path=[CONF_STATUS_PIN],
-        )
     if config[CONF_PROTOCOL] == PROTOCOL_LOW_POWER:
-        # The MCU starts each exchange, so the module sends no heartbeat and acknowledges reports itself
-        for key, unsupported in (
-            (CONF_HEARTBEAT, not config[CONF_HEARTBEAT]),
-            (CONF_DATAPOINT_ACK, config[CONF_DATAPOINT_ACK]),
-            (CONF_MCU_WATCHDOG, CONF_MCU_WATCHDOG in config),
+        # The MCU starts each exchange: the module asks for nothing and acknowledges reports itself
+        for key, default in (
+            (CONF_FORCE_TIME_SYNC, False),
+            (CONF_STATUS_PIN, None),
+            (CONF_HEARTBEAT, True),
+            (CONF_DATAPOINT_ACK, False),
+            (CONF_MCU_WATCHDOG, None),
         ):
-            if unsupported:
+            if config.get(key, default) != default:
                 raise cv.Invalid(f"{key} is unsupported for low_power", path=[key])
     for key in (CONF_MCU_WAKE_PIN, CONF_ON_MCU_READY):
         if key in config and config[CONF_PROTOCOL] != PROTOCOL_LOW_POWER:
