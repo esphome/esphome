@@ -80,7 +80,7 @@ TEST(UsbHostTransferCallback, EmptyCallbacksStayUnset) {
   EXPECT_EQ(from_pointer.fn_, nullptr);
 }
 
-static int named_calls = 0;
+static int named_calls = 0;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static void named_callback(const TransferStatus &status) { named_calls += static_cast<int>(status.data_len); }
 
 TEST(UsbHostTransferCallback, FunctionByNameIsStoredInline) {
