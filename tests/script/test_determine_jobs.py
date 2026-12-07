@@ -1015,6 +1015,44 @@ def test_should_run_import_time_with_branch() -> None:
 
 
 @pytest.mark.parametrize(
+    ("changed_files", "expected_result"),
+    [
+        # The platforms that pin the board package versions trigger
+        (["esphome/components/esp32/__init__.py"], True),
+        (["esphome/components/esp32/boards.py"], True),
+        (["esphome/components/rp2/__init__.py"], True),
+        (["esphome/components/rp2/generate_boards.py"], True),
+        # The generators trigger
+        (["script/generate-esp32-boards.py"], True),
+        (["script/generate-rp2-boards.py"], True),
+        # Mixed: any triggering file is enough
+        (["README.md", "esphome/components/rp2/boards.py"], True),
+        # Other components, similarly named ones and unrelated files don't trigger
+        (["esphome/components/esp32_ble/__init__.py"], False),
+        (["esphome/components/rp2040_pwm/output.py"], False),
+        (["tests/components/rp2/test.rp2040-ard.yaml"], False),
+        (["esphome/core/config.py"], False),
+        ([".agents/skills/hardware-test/SKILL.md"], False),
+        ([], False),
+    ],
+)
+def test_should_run_board_lists(
+    changed_files: list[str], expected_result: bool
+) -> None:
+    """Test should_run_board_lists function."""
+    with patch.object(determine_jobs, "changed_files", return_value=changed_files):
+        assert determine_jobs.should_run_board_lists() == expected_result
+
+
+def test_should_run_board_lists_with_branch() -> None:
+    """Test should_run_board_lists with branch argument."""
+    with patch.object(determine_jobs, "changed_files") as mock_changed:
+        mock_changed.return_value = []
+        determine_jobs.should_run_board_lists("release")
+        mock_changed.assert_called_once_with("release")
+
+
+@pytest.mark.parametrize(
     ("path", "expected_result"),
     [
         # Exact-file matches in the CI-irrelevant set.
@@ -3396,6 +3434,80 @@ def test_main_force_all_off_uses_detection(
     assert output["component_test_count"] == 0
     mock_determine_integration_tests.assert_called_once()
     mock_should_run_clang_tidy.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    ("event_name", "force_all", "detected", "expected"),
+    [
+        # Pull requests follow the changed files
+        ("pull_request", False, False, False),
+        ("pull_request", False, True, True),
+        # Pushes, the merge queue and ci-run-all always check the board lists
+        ("push", False, False, True),
+        ("merge_group", False, False, True),
+        ("pull_request", True, False, True),
+    ],
+)
+def test_main_board_lists_output(
+    mock_determine_integration_tests: Mock,
+    mock_should_run_clang_tidy: Mock,
+    mock_should_run_clang_format: Mock,
+    mock_should_run_python_linters: Mock,
+    mock_should_run_import_time: Mock,
+    mock_should_run_device_builder: Mock,
+    mock_esp32_platformio_components_to_test: Mock,
+    mock_determine_cpp_unit_tests: Mock,
+    mock_changed_files: Mock,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    event_name: str,
+    force_all: bool,
+    detected: bool,
+    expected: bool,
+) -> None:
+    """main() emits board_lists from detection on pull requests, true otherwise."""
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    monkeypatch.setenv("GITHUB_EVENT_NAME", event_name)
+
+    mock_determine_integration_tests.return_value = (False, [])
+    mock_should_run_clang_tidy.return_value = False
+    mock_should_run_clang_format.return_value = False
+    mock_should_run_python_linters.return_value = False
+    mock_should_run_import_time.return_value = False
+    mock_should_run_device_builder.return_value = False
+    mock_esp32_platformio_components_to_test.return_value = []
+    mock_determine_cpp_unit_tests.return_value = (False, [])
+    mock_changed_files.return_value = []
+
+    argv = ["determine-jobs.py"] + (["--force-all"] if force_all else [])
+    with (
+        patch("sys.argv", argv),
+        patch.object(
+            determine_jobs, "should_run_board_lists", return_value=detected
+        ) as mock_board_lists,
+        patch.object(determine_jobs, "get_changed_components", return_value=[]),
+        patch.object(
+            determine_jobs, "filter_component_and_test_files", return_value=False
+        ),
+        patch.object(
+            determine_jobs, "get_components_with_dependencies", return_value=[]
+        ),
+        patch.object(
+            determine_jobs,
+            "detect_memory_impact_config",
+            return_value={"should_run": "false"},
+        ),
+        patch.object(
+            determine_jobs, "create_intelligent_batches", return_value=([], {})
+        ),
+        patch.object(determine_jobs, "should_run_benchmarks", return_value=False),
+    ):
+        determine_jobs.main()
+
+    output = json.loads(capsys.readouterr().out)
+    assert output["board_lists"] is expected
+    # Detection is only consulted for pull requests without --force-all
+    assert mock_board_lists.called is (event_name == "pull_request" and not force_all)
 
 
 # Every platform the memory impact analysis can select must produce an ELF that

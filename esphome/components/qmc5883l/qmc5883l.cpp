@@ -24,22 +24,15 @@ static const uint8_t QMC5883L_REGISTER_CONTROL_1 = 0x09;
 static const uint8_t QMC5883L_REGISTER_CONTROL_2 = 0x0A;
 static const uint8_t QMC5883L_REGISTER_PERIOD = 0x0B;
 
-void IRAM_ATTR QMC5883LComponent::gpio_intr(QMC5883LComponent *arg) { arg->enable_loop_soon_any_context(); }
-
 void QMC5883LComponent::setup() {
   // Soft Reset
   if (!this->setup_check(this->write_byte(QMC5883L_REGISTER_CONTROL_2, 1 << 7)))
     return;
   delay(10);
 
-  if (this->drdy_pin_) {
-    this->drdy_pin_->setup();
-    if (this->drdy_pin_->is_internal()) {
-      static_cast<InternalGPIOPin *>(this->drdy_pin_)
-          ->attach_interrupt(&QMC5883LComponent::gpio_intr, this, gpio::INTERRUPT_RISING_EDGE);
-      this->drdy_use_isr_ = true;
-      this->stop_poller();
-    }
+  if (setup_wake_interrupt(this->drdy_pin_, this, gpio::INTERRUPT_RISING_EDGE)) {
+    this->drdy_use_isr_ = true;
+    this->stop_poller();
   }
 
   uint8_t control_1 = 0;
@@ -71,9 +64,9 @@ void QMC5883LComponent::dump_config() {
   LOG_I2C_DEVICE(this);
   LOG_UPDATE_INTERVAL(this);
 
-  LOG_SENSOR("  ", "X Axis", this->x_sensor_);
-  LOG_SENSOR("  ", "Y Axis", this->y_sensor_);
-  LOG_SENSOR("  ", "Z Axis", this->z_sensor_);
+  LOG_SENSOR("  ", "X Axis", this->field_strength_x_sensor_);
+  LOG_SENSOR("  ", "Y Axis", this->field_strength_y_sensor_);
+  LOG_SENSOR("  ", "Z Axis", this->field_strength_z_sensor_);
   LOG_SENSOR("  ", "Heading", this->heading_sensor_);
   LOG_SENSOR("  ", "Temperature", this->temperature_sensor_);
   LOG_PIN("  DRDY Pin: ", this->drdy_pin_);
@@ -118,10 +111,10 @@ void QMC5883LComponent::read_sensor_() {
   // Skipping the Y axis if X and Z are needed actually requires an additional byte of comms.
   // Starting partway through the axes does save you traffic.
   uint8_t start, dest;
-  if (this->heading_sensor_ != nullptr || this->x_sensor_ != nullptr) {
+  if (this->heading_sensor_ != nullptr || this->field_strength_x_sensor_ != nullptr) {
     start = QMC5883L_REGISTER_DATA_X_LSB;
     dest = 0;
-  } else if (this->y_sensor_ != nullptr) {
+  } else if (this->field_strength_y_sensor_ != nullptr) {
     start = QMC5883L_REGISTER_DATA_Y_LSB;
     dest = 1;
   } else {
@@ -163,9 +156,9 @@ void QMC5883LComponent::read_sensor_() {
   ESP_LOGV(TAG, "Got x=%0.02fµT y=%0.02fµT z=%0.02fµT heading=%0.01f° temperature=%0.01f°C status=%u", x, y, z, heading,
            temp, status);
 
-  PUBLISH_STATE(this->x_sensor_, x);
-  PUBLISH_STATE(this->y_sensor_, y);
-  PUBLISH_STATE(this->z_sensor_, z);
+  PUBLISH_STATE(this->field_strength_x_sensor_, x);
+  PUBLISH_STATE(this->field_strength_y_sensor_, y);
+  PUBLISH_STATE(this->field_strength_z_sensor_, z);
   PUBLISH_STATE(this->heading_sensor_, heading);
   PUBLISH_STATE(this->temperature_sensor_, temp);
 }

@@ -1,0 +1,10 @@
+# BW15 (RTL8720CF)
+substitutions:
+  maxp: "65535"
+rtl87xx:
+  board: bw15
+logger:
+  level: INFO
+  baud_rate: 115200
+packages:
+  common: !include common.yaml

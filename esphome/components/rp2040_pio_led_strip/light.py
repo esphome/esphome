@@ -179,7 +179,7 @@ CONFIG_SCHEMA = cv.All(
         {
             cv.GenerateID(CONF_OUTPUT_ID): cv.declare_id(RP2040PIOLEDStripLightOutput),
             cv.Required(CONF_PIN): pins.internal_gpio_output_pin_number,
-            cv.Required(CONF_NUM_LEDS): cv.positive_not_null_int,
+            cv.Required(CONF_NUM_LEDS): cv.int_range(min=1, max=65535),
             cv.Optional(CONF_CHANNEL_COLORS): light.validate_channel_colors,
             # Deprecated in favour of CONF_CHANNEL_COLORS, remove in 2027.3.0
             cv.Optional(CONF_RGB_ORDER): cv.one_of(*light.RGB_ORDERS, upper=True),
@@ -212,25 +212,20 @@ CONFIG_SCHEMA = cv.All(
 
 
 async def to_code(config: ConfigType) -> None:
-    var = cg.new_Pvariable(config[CONF_OUTPUT_ID])
+    var = cg.new_Pvariable(
+        config[CONF_OUTPUT_ID],
+        light.static_led_buffer(
+            config[CONF_OUTPUT_ID],
+            config[CONF_NUM_LEDS],
+            len(config[CONF_CHANNEL_COLORS]),
+        ),
+        config[CONF_NUM_LEDS],
+        light.channel_colors_struct(config[CONF_CHANNEL_COLORS]),
+    )
     await light.register_light(var, config)
     await cg.register_component(var, config)
 
-    cg.add(var.set_num_leds(config[CONF_NUM_LEDS]))
     cg.add(var.set_pin(config[CONF_PIN]))
-
-    cg.add(
-        var.set_channel_colors(light.channel_colors_struct(config[CONF_CHANNEL_COLORS]))
-    )
-    cg.add(
-        var.set_buffer(
-            light.static_led_buffer(
-                config[CONF_OUTPUT_ID],
-                config[CONF_NUM_LEDS],
-                len(config[CONF_CHANNEL_COLORS]),
-            )
-        )
-    )
 
     cg.add(var.set_pio(config[CONF_PIO]))
 
