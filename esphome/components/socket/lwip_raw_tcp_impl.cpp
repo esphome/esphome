@@ -70,9 +70,15 @@ static void queue_rx(pbuf *&head, pbuf *pb) {
     q->next = nullptr;
     if (tail != nullptr && pbuf_get_allocsrc(tail) == PBUF_TYPE_ALLOC_SRC_MASK_STD_MEMP_PBUF_POOL && tail->ref == 1) {
       // A pool pbuf's buffer follows its struct (SIZEOF_STRUCT_PBUF and PBUF_POOL_BUFSIZE_ALIGNED in pbuf.c)
-      auto *buf_end = reinterpret_cast<uint8_t *>(tail) + LWIP_MEM_ALIGN_SIZE(sizeof(pbuf)) +
-                      LWIP_MEM_ALIGN_SIZE(PBUF_POOL_BUFSIZE);
+      auto *buf = reinterpret_cast<uint8_t *>(tail) + LWIP_MEM_ALIGN_SIZE(sizeof(pbuf));
+      auto *buf_end = buf + LWIP_MEM_ALIGN_SIZE(PBUF_POOL_BUFSIZE);
       auto *data_end = static_cast<uint8_t *>(tail->payload) + tail->len;
+      if (q->len > buf_end - data_end && q->len <= buf_end - buf - tail->len) {
+        // The payload can sit near the end: lwIP trims overlapping segments and reads move it forward
+        memmove(buf, tail->payload, tail->len);
+        tail->payload = buf;
+        data_end = buf + tail->len;
+      }
       if (q->len <= buf_end - data_end) {
         memcpy(data_end, q->payload, q->len);
         tail->len += q->len;
