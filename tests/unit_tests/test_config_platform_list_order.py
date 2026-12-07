@@ -48,7 +48,7 @@ def _record_final_validate(
 
 
 @pytest.mark.parametrize(
-    ("domain", "entries", "watched"),
+    ("domain", "entries", "watched", "expected_order"),
     [
         pytest.param(
             "ota",
@@ -57,6 +57,7 @@ def _record_final_validate(
                 {CONF_PLATFORM: "web_server"},
             ],
             "web_server",
+            ["esphome", "web_server"],
             id="esphome_ota_first_nothing_merged",
         ),
         pytest.param(
@@ -67,6 +68,7 @@ def _record_final_validate(
                 {CONF_PLATFORM: "web_server"},
             ],
             "web_server",
+            ["esphome", "web_server"],
             id="esphome_ota_same_port",
         ),
         pytest.param(
@@ -78,6 +80,7 @@ def _record_final_validate(
                 {CONF_PLATFORM: "esphome"},
             ],
             "esphome",
+            ["web_server", "esphome"],
             id="web_server_ota",
         ),
         pytest.param(
@@ -89,6 +92,7 @@ def _record_final_validate(
                 {CONF_PLATFORM: "homeassistant"},
             ],
             "homeassistant",
+            ["sntp", "homeassistant"],
             id="sntp_time",
         ),
     ],
@@ -99,14 +103,16 @@ def test_merge_keeps_other_entries_own_config(
     domain: str,
     entries: list[ConfigType],
     watched: str,
+    expected_order: list[str],
 ) -> None:
-    """After duplicates before another platform are merged, that platform still
-    gets its own entry, however many entries the merge removed or moved."""
+    """Duplicates before another platform merge in place; that platform still gets
+    its own entry, however many entries the merge removed."""
     seen = _record_final_validate(monkeypatch, domain, watched)
 
     result = config.validate_config({**BASE_CONFIG, domain: entries}, {})
 
     assert not result.errors, result.errors
+    assert [conf[CONF_PLATFORM] for conf in result[domain]] == expected_order
     assert [conf.get(CONF_PLATFORM) for conf in seen] == [watched]
 
 
@@ -153,3 +159,41 @@ def test_entry_without_id_removed_raises() -> None:
         step.run(result)
 
     assert seen == []
+
+
+@pytest.mark.parametrize(
+    ("entries", "error"),
+    [
+        pytest.param(
+            [{CONF_PLATFORM: "esphome", CONF_ID: "my_ota"}, {CONF_PLATFORM: "esphome"}],
+            None,
+            id="manual_then_auto",
+        ),
+        pytest.param(
+            [{CONF_PLATFORM: "esphome"}, {CONF_PLATFORM: "esphome", CONF_ID: "my_ota"}],
+            None,
+            id="auto_then_manual",
+        ),
+        pytest.param(
+            [
+                {CONF_PLATFORM: "esphome", CONF_ID: "my_ota"},
+                {CONF_PLATFORM: "esphome"},
+                {CONF_PLATFORM: "esphome", CONF_ID: "other_ota"},
+            ],
+            "id is inconsistent",
+            id="manual_auto_manual",
+        ),
+    ],
+)
+def test_merge_keeps_manual_id(
+    setup_core: Any, entries: list[ConfigType], error: str | None
+) -> None:
+    """A merge keeps the manual ID, so references to it still resolve and a
+    second manual ID further down is still refused."""
+    result = config.validate_config({**BASE_CONFIG, "ota": entries}, {})
+
+    if error is not None:
+        assert error in str(result.errors)
+        return
+    assert not result.errors, result.errors
+    assert [conf[CONF_ID].id for conf in result["ota"]] == ["my_ota"]
