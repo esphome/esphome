@@ -3,6 +3,7 @@
 #include "microphone.h"
 
 #include "esphome/components/audio/audio.h"
+#include "esphome/core/helpers.h"
 
 #include <bitset>
 #include <cstddef>
