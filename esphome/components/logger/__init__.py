@@ -16,6 +16,7 @@ from esphome.const import (
     CONF_HARDWARE_UART,
     CONF_ID,
     CONF_LEVEL,
+    CONF_LOGGER,
     CONF_LOGS,
     CONF_ON_MESSAGE,
     CONF_TAG,
@@ -31,12 +32,15 @@ from esphome.const import (
 )
 from esphome.core import CORE, ID, CoroPriority, Lambda, coroutine_with_priority
 from esphome.cpp_generator import MockObj, TemplateArgsType
+import esphome.final_validate as fv
 from esphome.types import ConfigType
 
 _LOGGER = logging.getLogger(__name__)
 
 CODEOWNERS = ["@esphome/core"]
 DOMAIN = "logger"
+_CONSOLE_RX_BUFFER_SIZE = "console_rx_buffer_size"
+_CONSOLE_RX_EMITTED = "console_rx_emitted"
 logger_ns = cg.esphome_ns.namespace("logger")
 LOG_LEVELS = {
     "NONE": cg.global_ns.ESPHOME_LOG_LEVEL_NONE,
@@ -458,6 +462,28 @@ CONFIG_SCHEMA = cv.All(
     validate_wait_for_cdc,
     warn_ram_log_strings,
 )
+
+
+def configured_hardware_uart() -> str | None:
+    """Return the logger's hardware_uart, even with serial logging off, for final validation.
+
+    On ESP32 a USB console is set up from it whatever the baud rate. None without a logger or on a
+    platform with no hardware_uart, such as host.
+    """
+    if (config := fv.full_config.get().get(CONF_LOGGER)) is None:
+        return None
+    return config.get(CONF_HARDWARE_UART)
+
+
+def serial_hardware_uart() -> str | None:
+    """Return the hardware UART the logger writes to, for final validation.
+
+    None without a logger, with serial logging off, or on a platform with no hardware_uart, such as host.
+    """
+    config = fv.full_config.get().get(CONF_LOGGER)
+    if config is None or config[CONF_BAUD_RATE] == 0:
+        return None
+    return config.get(CONF_HARDWARE_UART)
 
 
 def _final_validate(config: ConfigType) -> None:
@@ -908,13 +934,34 @@ def request_logger_level_listeners() -> None:
 _request_log_listener_slot = cg.slot_counter("ESPHOME_LOG_MAX_LISTENERS")
 
 
-def request_console() -> None:
+@coroutine_with_priority(CoroPriority.FINAL)
+async def _emit_console_rx_buffer_size() -> None:
+    data = CORE.data[DOMAIN]
+    data[_CONSOLE_RX_EMITTED] = True
+    cg.add_define(
+        "ESPHOME_LOGGER_CONSOLE_RX_BUFFER_SIZE", data[_CONSOLE_RX_BUFFER_SIZE]
+    )
+
+
+def request_console(rx_buffer_size: int) -> None:
     """Compile in Logger::console_read() and console_write(); call from to_code.
 
-    On ESP32 a USB_CDC logger only has a console where ESP-IDF sets CONFIG_ESP_CONSOLE_USB_CDC (targets with
-    USB OTG); elsewhere, such as the C3, C6 or H2, both do nothing. Host and Zephyr have no console API.
+    rx_buffer_size: bytes the caller lets arrive before it reads; the largest request wins. ESP32 raises it to the
+    driver minimum, and LibreTiny and RP2 USB CDC keep their framework buffers. On ESP32 a USB_CDC logger only has a console
+    where ESP-IDF sets CONFIG_ESP_CONSOLE_USB_CDC (targets with USB OTG); elsewhere, such as the C3, C6 or H2, both
+    do nothing. Host and Zephyr have no console API.
     """
-    cg.add_define("USE_LOGGER_CONSOLE")
+    data = CORE.data.setdefault(DOMAIN, {})
+    if data.get(_CONSOLE_RX_EMITTED):
+        raise ValueError(
+            "request_console() after the buffer size was emitted; call it from to_code"
+        )
+    if _CONSOLE_RX_BUFFER_SIZE not in data:
+        cg.add_define("USE_LOGGER_CONSOLE")
+        CORE.add_job(_emit_console_rx_buffer_size)
+    data[_CONSOLE_RX_BUFFER_SIZE] = max(
+        data.get(_CONSOLE_RX_BUFFER_SIZE, 0), rx_buffer_size
+    )
 
 
 def request_log_listener() -> None:

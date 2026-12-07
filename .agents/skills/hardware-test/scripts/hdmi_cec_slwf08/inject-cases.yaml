@@ -1,0 +1,57 @@
+# injected received frames, send latency, oversize payload
+esphome:
+  includes: [inject.hpp]
+logger:
+  on_message:
+    - level: DEBUG
+      then:
+        - lambda: |-
+            if (cec_test::t_call != 0 && strstr(message, "Sending:") != nullptr) {
+              cec_test::lat_us = micros() - cec_test::t_call;
+              cec_test::t_call = 0;
+            }
+button:
+  - {platform: template, name: "I1 osd", on_press: [lambda: "cec_test::inject(id(cec), 0x0, ${cec_addr}, {0x46});"]}
+  - {platform: template, name: "I2 phys", on_press: [lambda: "cec_test::inject(id(cec), 0x0, ${cec_addr}, {0x83});"]}
+  - {platform: template, name: "I3 ver", on_press: [lambda: "cec_test::inject(id(cec), 0x0, ${cec_addr}, {0x9F});"]}
+  - {platform: template, name: "I4 claimed", on_press: [lambda: "cec_test::inject(id(cec), 0x0, ${cec_addr}, {0x8F});"]}
+  - {platform: template, name: "I5 unknown", on_press: [lambda: "cec_test::inject(id(cec), 0x0, ${cec_addr}, {0xA0, 0x00, 0x00, 0x01});"]}
+  - {platform: template, name: "I6 abort", on_press: [lambda: "cec_test::inject(id(cec), 0x0, ${cec_addr}, {0xFF});"]}
+  - {platform: template, name: "I7 bcast osd", on_press: [lambda: "cec_test::inject(id(cec), 0x0, 0xF, {0x46});"]}
+  - {platform: template, name: "I8 from F", on_press: [lambda: "cec_test::inject(id(cec), 0xF, ${cec_addr}, {0x46});"]}
+  - platform: template
+    id: b10
+    name: "C10 16B lambda"
+    on_press:
+      - hdmi_cec.send:
+          destination: 0x0
+          data: !lambda 'return std::vector<uint8_t>{1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16};'
+      - hdmi_cec.send_as:
+          source: 0x8
+          destination: 0x0
+          data: !lambda 'return std::vector<uint8_t>{1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16};'
+      - lambda: 'ESP_LOGI("cectest", "C10 done");'
+globals:
+  - {id: lat_on, type: int, initial_value: "0"}
+switch:
+  - platform: template
+    name: "Lat"
+    optimistic: true
+    on_turn_on: [lambda: "id(lat_on) = 1; cec_test::lat_n = cec_test::lat_sum = cec_test::lat_max = 0;"]
+    on_turn_off: [lambda: "id(lat_on) = 0;"]
+interval:
+  - interval: 3s
+    then:
+      - lambda: |-
+          if (!id(lat_on)) return;
+          if (cec_test::lat_us != 0) {
+            cec_test::lat_n++; cec_test::lat_sum += cec_test::lat_us;
+            if (cec_test::lat_us > cec_test::lat_max) cec_test::lat_max = cec_test::lat_us;
+            ESP_LOGI("cectest", "latency %u us (n=%u avg=%u max=%u)", cec_test::lat_us, cec_test::lat_n,
+                     cec_test::lat_sum / cec_test::lat_n, cec_test::lat_max);
+            cec_test::lat_us = 0;
+          }
+          // the component loop is asleep by now: the last frame went out 3 s ago
+          static uint8_t k = 0;
+          cec_test::t_call = micros();
+          if (k++ & 1) id(b9).press(); else id(b6).press();

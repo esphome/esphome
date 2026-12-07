@@ -9,8 +9,6 @@ ESPHOME_LOG_TAG(TAG, "tca8418");
 //  Minimum gap between event queue reads; the ten entry queue holds anything arriving sooner.
 static constexpr uint32_t POLL_INTERVAL_MS = 50;
 
-void IRAM_ATTR TCA8418Component::interrupt_handler(TCA8418Component *arg) { arg->enable_loop_soon_any_context(); }
-
 void TCA8418Component::setup() {
   //  The configuration register reads back, so use it to check the device is there.
   uint8_t config;
@@ -26,12 +24,8 @@ void TCA8418Component::setup() {
                          LOG_STR("Failed to write the configuration register")))
     return;
 
-  if (this->interrupt_pin_ != nullptr) {
-    this->interrupt_pin_->setup();
-    //  The interrupt output is active low, so a falling edge means an event was
-    //  queued. The handler only wakes the loop; the queue is read from there.
-    this->interrupt_pin_->attach_interrupt(&TCA8418Component::interrupt_handler, this, gpio::INTERRUPT_FALLING_EDGE);
-  }
+  //  The interrupt output is active low, so a falling edge means an event was queued.
+  setup_wake_interrupt(this->interrupt_pin_, this, gpio::INTERRUPT_FALLING_EDGE);
 
   //  Discard anything the device queued before it was configured, and clear
   //  every interrupt flag: leaving one set holds the interrupt output asserted.
