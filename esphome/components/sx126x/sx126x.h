@@ -5,19 +5,28 @@
 #include "esphome/core/automation.h"
 #include "esphome/core/component.h"
 #include "esphome/core/hal.h"
+#include "esphome/core/helpers.h"
 #include "sx126x_reg.h"
+#include <array>
+#include <span>
 #include <vector>
 
 namespace esphome::sx126x {
 
-static constexpr size_t SX126X_MAX_PACKET_SIZE = 255;
+// Same range as the frequency config option
+static constexpr uint32_t MIN_FREQUENCY = 137000000;
+static constexpr uint32_t MAX_FREQUENCY = 1020000000;
 
 class SX126xListener {
  public:
   // Called from loop(). The packet is borrowed until this returns; copy what you keep.
   // Listeners may send, change mode or configure. A send returns BUSY if another packet
   // is already waiting, which is then delivered by the next loop().
-  virtual void on_packet(const std::vector<uint8_t> &packet, float rssi, float snr) = 0;
+  virtual void on_packet(std::span<const uint8_t> packet, float rssi, float snr);
+  // Listeners written for the vector signature keep compiling; the span form above forwards to it.
+  // When the vector form is removed, make the span form pure virtual again.
+  ESPDEPRECATED("Override on_packet(std::span<const uint8_t>, float, float) instead. Removed in 2027.6.0", "2026.12.0")
+  virtual void on_packet(const std::vector<uint8_t> & /*packet*/, float /*rssi*/, float /*snr*/) {}
 };
 
 class SX126x final : public Component {
@@ -76,6 +85,9 @@ class SX126x final : public Component {
   void set_tcxo_voltage(uint8_t tcxo_voltage) { this->requested_profile_.tcxo_voltage = tcxo_voltage; }
   void set_tcxo_delay(uint32_t tcxo_delay) { this->requested_profile_.tcxo_delay = tcxo_delay; }
   void run_image_cal();
+  // Moves the radio to another frequency without a reset, then receives or sleeps as configured. Ignored unless idle;
+  // an unconfigured or cold-sleeping radio gets it at its next configuration. Run run_image_cal() after a band change.
+  void retune(uint32_t frequency);
   // Mode changes and configuration are allowed during RX callbacks when the radio
   // is available; they never modify the borrowed packet buffer.
   void configure();
@@ -101,10 +113,12 @@ class SX126x final : public Component {
   void register_listener(SX126xListener *listener) { this->listeners_.push_back(listener); }
   // True while a packet is being received, or has been received and not yet read; sending would lose it.
   bool is_receiving() { return this->radio_.is_receiving(); }
-  Trigger<std::vector<uint8_t>, float, float> *get_packet_trigger() { return &this->packet_trigger_; }
+  // The power on the channel, in dBm, while the radio listens with no packet arriving, which is the noise floor;
+  // NAN while it sends, sleeps or receives a packet
+  float get_rssi_instant();
+  Trigger<ByteView, float, float> *get_packet_trigger() { return &this->packet_trigger_; }
 
  private:
-  static void IRAM_ATTR gpio_intr(SX126x *arg) { arg->enable_loop_soon_any_context(); }
   void change_mode_(ModeCommand command, uint8_t arg = 0);
   // The only place that runs user code for a radio operation: loop scheduling, then status,
   // then the completion or packet listeners. SX126xRadio has already committed its state.
@@ -114,9 +128,9 @@ class SX126x final : public Component {
   SX126xRadio radio_;
   RadioProfile requested_profile_;
   char version_[16]{};
-  Trigger<std::vector<uint8_t>, float, float> packet_trigger_;
+  Trigger<ByteView, float, float> packet_trigger_;
   std::vector<SX126xListener *> listeners_;
-  std::vector<uint8_t> packet_;
+  std::array<uint8_t, SX126X_MAX_PACKET_SIZE> packet_;
   bool rx_dispatching_{false};
   bool cold_sleep_{false};
   bool reconfigure_pending_{false};
