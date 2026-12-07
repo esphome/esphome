@@ -17,6 +17,7 @@ from esphome.const import (
     CONF_PORT,
     CONF_TIMEOUT,
 )
+from esphome.core import ID
 from esphome.types import ConfigType
 
 CODEOWNERS = ["@Bascht74"]
@@ -99,6 +100,14 @@ CONFIG_SCHEMA = cv.All(
 )
 
 FINAL_VALIDATE_SCHEMA = socket.final_validate_idle_timeout
+
+
+def max_connections(full_config: ConfigType, uart_id: ID) -> int:
+    """Return how many clients the tcp_uart uart_id serves at once; 1 for a client or any other UART."""
+    for conf in full_config.get(DOMAIN, []):
+        if str(conf[CONF_ID]) == str(uart_id):
+            return conf.get(CONF_MAX_CONNECTIONS, 1)
+    return 1
 
 
 async def to_code(config: ConfigType) -> None:

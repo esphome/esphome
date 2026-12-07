@@ -1,8 +1,9 @@
 import esphome.codegen as cg
-from esphome.components import uart
+from esphome.components import tcp_uart, uart
 from esphome.components.bridge import DOMAIN as BRIDGE_DOMAIN
 import esphome.config_validation as cv
 from esphome.const import CONF_ID, CONF_UART_ID
+import esphome.final_validate as fv
 from esphome.types import ConfigType
 
 from .. import _settings_source, uart_ns
@@ -27,8 +28,16 @@ CONFIG_SCHEMA = cv.Schema(
 def _final_validate(config: ConfigType) -> None:
     if str(config[CONF_UART_ID]) == str(config[CONF_PEER_ID]):
         raise cv.Invalid("The two ends are the same UART.", [CONF_PEER_ID])
+    full_config = fv.full_config.get()
     for key in (CONF_UART_ID, CONF_PEER_ID):
         uart.claim_exclusive(config, BRIDGE_DOMAIN, key)
+        # The bridge does not read the protocol, so a reply could go to another client than the one that asked.
+        if tcp_uart.max_connections(full_config, config[key]) > 1:
+            raise cv.Invalid(
+                "A bridge cannot tell which tcp_uart client a reply is for; set max_connections to 1, or use "
+                "modbus_tcp_uart for Modbus.",
+                [key],
+            )
 
 
 FINAL_VALIDATE_SCHEMA = _final_validate

@@ -50,6 +50,41 @@ def test_rejects_a_uart_in_two_bridges_under_either_key(
         _final_validate(_bridge_config("uart_2", "uart_0"))
 
 
+@pytest.mark.parametrize(
+    ("tcp_uart_conf", "rejected"),
+    [
+        ({"role": "client"}, False),
+        ({"role": "server"}, False),
+        ({"role": "server", "max_connections": 1}, False),
+        ({"role": "server", "max_connections": 2}, True),
+    ],
+    ids=["client", "server", "one_connection", "two_connections"],
+)
+@pytest.mark.parametrize("key", [CONF_UART_ID, CONF_PEER_ID])
+def test_rejects_a_tcp_uart_with_several_connections(
+    set_core_config: SetCoreConfigCallable,
+    tcp_uart_conf: ConfigType,
+    rejected: bool,
+    key: str,
+) -> None:
+    full = uart_full_config(
+        _THREE_UARTS[:1], tcp_uart=[{CONF_ID: ID("tcp_line"), **tcp_uart_conf}]
+    )
+    full.declare_ids.append((ID("tcp_line"), ["tcp_uart", 0, CONF_ID]))
+    _set_config(set_core_config, full)
+    ids = {
+        key: "tcp_line",
+        CONF_PEER_ID if key == CONF_UART_ID else CONF_UART_ID: "uart_0",
+    }
+    config = _bridge_config(ids[CONF_UART_ID], ids[CONF_PEER_ID])
+    if not rejected:
+        _final_validate(config)
+        return
+    with pytest.raises(cv.Invalid, match="use modbus_tcp_uart for Modbus") as err:
+        _final_validate(config)
+    assert err.value.path == [key]
+
+
 _CDC_ACM_YAML = """
 esphome:
   name: test
