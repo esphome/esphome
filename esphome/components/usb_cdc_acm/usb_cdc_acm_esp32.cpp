@@ -3,6 +3,7 @@
 #include "usb_cdc_acm.h"
 #include "esphome/core/application.h"
 #include "esphome/core/hal.h"
+#include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 
 #include <cstring>
@@ -164,9 +165,7 @@ void USBCDCACMInstance::usb_tx_task_fn(void *arg) {
 void USBCDCACMInstance::usb_tx_task() {
   uint8_t *data = this->usb_tx_staging_.data();
   size_t tx_data_size = 0;
-  // Back-dated so a stall within the first LOG_THROTTLE_MS of uptime still logs
-  // immediately (unsigned arithmetic keeps this wrap-safe).
-  uint32_t stall_log_ms = millis() - LOG_THROTTLE_MS;
+  RateLimiter<LOG_THROTTLE_MS> stall_log;
 
   while (true) {
     // Not holding any data while blocked waiting for more.
@@ -233,9 +232,7 @@ void USBCDCACMInstance::usb_tx_task() {
       // long as the board sits plugged into an idle PC. DTR means an application has
       // the port open and is expected to eventually read.
       if (flush_ret == ESP_ERR_TIMEOUT && tud_cdc_n_connected(this->itf_)) {
-        const uint32_t now = millis();
-        if ((now - stall_log_ms) >= LOG_THROTTLE_MS) {
-          stall_log_ms = now;
+        if (stall_log.allow(millis())) {
           ESP_LOGW(TAG, "USB TX itf=%d: host not reading; %zu bytes pending", this->itf_, pending);
         }
         continue;
