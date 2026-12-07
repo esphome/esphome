@@ -21,13 +21,10 @@ CONFIG_SCHEMA = sensor.sensor_schema(
 FINAL_VALIDATE_SCHEMA = uart.final_validate_device_schema(
     "hrxl_maxsonar_wr",
     baud_rate=9600,
-    data_bits=8,
-    parity="NONE",
-    stop_bits=1,
+    framing=uart.Framing.F_8N1,
 )
 
 
 async def to_code(config: ConfigType) -> None:
-    var = await sensor.new_sensor(config)
-    await cg.register_component(var, config)
-    await uart.register_uart_device(var, config)
+    var = await uart.new_uart_component(config)
+    await sensor.register_sensor(var, config)

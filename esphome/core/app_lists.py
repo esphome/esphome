@@ -2,14 +2,21 @@
 
 from dataclasses import dataclass, field
 
-from esphome.core import CORE, CoroPriority, EsphomeError, coroutine_with_priority
+from esphome.core import (
+    CORE,
+    CoroPriority,
+    EsphomeError,
+    core_data_accessor,
+    coroutine_with_priority,
+)
 from esphome.core.entity_types import DATETIME_SUBTYPES, ENTITY_PLATFORMS
 from esphome.cpp_generator import (
     MockObj,
-    RawStatement,
+    RawExpression,
     add_define,
-    add_global,
-    static_pointer_address,
+    defined_values,
+    extern_progmem_table,
+    require_static_address,
 )
 
 DOMAIN = "app_lists"
@@ -29,16 +36,29 @@ def use_define(platform: str) -> str:
     return f"USE_{_upper(platform)}"
 
 
+_DEVICES_AND_AREAS = "devices and areas come from the YAML devices: and areas: lists"
+# Lists that are not entity types: (list name, USE_* that test harnesses define directly and that
+# then still needs an empty table, count define, reason the count is fixed). USE_DEVICES and USE_AREAS
+# are only ever added together with their entries, and USE_AREAS promises at least one area.
+_FIXED_LISTS: tuple[tuple[str, str | None, str, str], ...] = (
+    ("DEVICE", None, "ESPHOME_DEVICE_COUNT", _DEVICES_AND_AREAS),
+    ("AREA", None, "ESPHOME_AREA_COUNT", _DEVICES_AND_AREAS),
+    (
+        "SERIAL_PROXY",
+        "USE_SERIAL_PROXY",
+        "SERIAL_PROXY_COUNT",
+        "serial proxies come from the YAML serial_proxy: list",
+    ),
+)
+
+
 @dataclass
 class AppListsState:
     lists: dict[str, list[str]] = field(default_factory=dict)
     emitted: bool = False
 
 
-def _get_state() -> AppListsState:
-    if DOMAIN not in CORE.data:
-        CORE.data[DOMAIN] = AppListsState()
-    return CORE.data[DOMAIN]
+_get_state = core_data_accessor(DOMAIN, AppListsState)
 
 
 def _check_not_emitted(what: str) -> AppListsState:
@@ -49,58 +69,28 @@ def _check_not_emitted(what: str) -> AppListsState:
     return state
 
 
-def add_to_list(upper: str, var: MockObj) -> None:
+def add_to_list(upper: str, var: MockObj) -> int:
+    """Add ``var`` to the ``upper`` list and return its index there."""
     state = _check_not_emitted(f"{var} was added to the {upper} list")
-    if (address := static_pointer_address(var)) is None:
-        raise EsphomeError(
-            f"{var} must be created with cg.new_Pvariable to be added to the {upper} list; "
-            "entities cannot be added at run time"
-        )
-    state.lists.setdefault(upper, []).append(address)
+    address = require_static_address(
+        var,
+        f"to be added to the {upper} list; entities cannot be added at run time",
+    )
+    items = state.lists.setdefault(upper, [])
+    items.append(address)
+    return len(items) - 1
 
 
 def add_entity(platform: str, var: MockObj) -> None:
     add_to_list(ENTITY_LISTS[platform], var)
 
 
-def _defined_values() -> dict[str, set[str]]:
-    # Lazy: esphome.platformio imports codegen
-    from esphome.platformio.library import lex_build_flags
-
-    values: dict[str, set[str]] = {}
-    for define in CORE.defines:
-        values.setdefault(define.name, set()).add(str(define.value))
-    for flag in lex_build_flags(sorted(CORE.build_flags), "build_flags"):
-        if flag.startswith("-D"):
-            name, _, value = flag[2:].partition("=")
-            values.setdefault(name, set()).add(value)
-    return values
-
-
-def _add_count_define(
-    defined: dict[str, set[str]],
-    name: str,
-    value: int,
-    reason: str = "entities cannot be added at run time",
-) -> None:
-    if others := sorted(defined.get(name, set()) - {str(value)}):
-        raise EsphomeError(
-            f"{name} is defined as {', '.join(others)} elsewhere, but codegen sizes it as "
-            f"{value}. Remove that define; {reason}."
-        )
-    add_define(name, value)
-
-
-def _emit_list(upper: str, objs: list[str], count_define: str) -> None:
-    name = f"esphome::app_lists::APP_{upper}_LIST"
-    # An empty list still needs a definition; it is never read
-    items = ", ".join(objs) or "nullptr"
-    add_global(RawStatement(f"decltype({name}) {name} PROGMEM = {{{items}}};"))
-    # Also catches a count defined after the check above
-    add_global(
-        RawStatement(
-            f'static_assert({count_define} == {len(objs)}, "{count_define} must match the {upper} list");'
-        )
+def _emit_list(upper: str, objs: list[str], count_define: str, reason: str) -> None:
+    extern_progmem_table(
+        f"esphome::app_lists::APP_{upper}_LIST",
+        [RawExpression(obj) for obj in objs],
+        count_define=count_define,
+        reason=reason,
     )
 
 
@@ -108,7 +98,7 @@ def _emit_list(upper: str, objs: list[str], count_define: str) -> None:
 async def _emit_entity_lists() -> None:
     state = _get_state()
     state.emitted = True
-    defined = _defined_values()
+    defined = defined_values()
     for platform, upper in ENTITY_LISTS.items():
         objs = state.lists.get(upper, [])
         # Decides USE_* and the list together; a USE_* defined directly counts as enabled
@@ -120,19 +110,19 @@ async def _emit_entity_lists() -> None:
         add_define(use_define(platform))
         if platform in ("infrared", "radio_frequency"):
             add_define("USE_IR_RF")
-        count_define = f"ESPHOME_ENTITY_{platform.upper()}_COUNT"
-        _add_count_define(defined, count_define, len(objs))
-        _emit_list(upper, objs, count_define)
-    for upper in ("DEVICE", "AREA"):
-        if (objs := state.lists.get(upper)) is not None:
-            count_define = f"ESPHOME_{upper}_COUNT"
-            _add_count_define(
-                defined,
-                count_define,
-                len(objs),
-                "devices and areas come from the YAML devices: and areas: lists",
-            )
-            _emit_list(upper, objs, count_define)
+        _emit_list(
+            upper,
+            objs,
+            f"ESPHOME_ENTITY_{platform.upper()}_COUNT",
+            "entities cannot be added at run time",
+        )
+    for upper, direct_define, count_define, reason in _FIXED_LISTS:
+        objs = state.lists.get(upper)
+        # A USE_* defined directly (test harnesses) still needs the table it references
+        if objs is None and direct_define in defined:
+            objs = []
+        if objs is not None:
+            _emit_list(upper, objs, count_define, reason)
 
 
 def schedule_emit() -> None:
