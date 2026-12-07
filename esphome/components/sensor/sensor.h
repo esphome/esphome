@@ -62,7 +62,7 @@ void log_sub_sensors(const char *tag, const char *const *labels, Sensor *const *
   }; \
   void dump_sub_sensors_(const char *tag) const { \
     ESPHOME_SUB_SENSORS_LABEL_TABLE_(__VA_ARGS__) \
-    sensor::log_sub_sensors(tag, ESPHOME_SUB_SENSORS_LABELS_(__VA_ARGS__), this->sub_sensors_, \
+    sensor::log_sub_sensors(tag, LABELS, this->sub_sensors_, \
                             sizeof(this->sub_sensors_) / sizeof(this->sub_sensors_[0])); \
   } \
 \
@@ -72,15 +72,15 @@ void log_sub_sensors(const char *tag, const char *const *labels, Sensor *const *
 #define ESPHOME_SUB_SENSORS_MEMBER_(name, label) sensor::Sensor *name##_sensor_;
 #define ESPHOME_SUB_SENSORS_SETTER_(name, label) ESPHOME_SUB_SENSOR_SETTER_(name)
 #ifdef USE_ESP8266
+// A PROGMEM array, not PSTR(): PSTR() lands in a mergeable string section, where the linker splits the blob at each
+// NUL and merges the pieces with other strings, so the labels after the first would no longer follow each other.
 #define ESPHOME_SUB_SENSORS_PACKED_(name, label) label "\0"
-#define ESPHOME_SUB_SENSORS_LABEL_TABLE_(...)
-#define ESPHOME_SUB_SENSORS_LABELS_(...) \
-  LOG_STR_LITERAL(ESPHOME_SUB_SENSORS_EACH_(ESPHOME_SUB_SENSORS_PACKED_, __VA_ARGS__))
+#define ESPHOME_SUB_SENSORS_LABEL_TABLE_(...) \
+  static const char LABELS[] PROGMEM = ESPHOME_SUB_SENSORS_EACH_(ESPHOME_SUB_SENSORS_PACKED_, __VA_ARGS__);
 #else
 #define ESPHOME_SUB_SENSORS_LABEL_(name, label) label,
 #define ESPHOME_SUB_SENSORS_LABEL_TABLE_(...) \
   static constexpr const char *const LABELS[] = {ESPHOME_SUB_SENSORS_EACH_(ESPHOME_SUB_SENSORS_LABEL_, __VA_ARGS__)};
-#define ESPHOME_SUB_SENSORS_LABELS_(...) LABELS
 #endif
 
 // Count the entries and apply m to each; bounded to 48 entries.
