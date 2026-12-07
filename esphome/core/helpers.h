@@ -2223,6 +2223,22 @@ template<typename... Ts> struct Callback<void(Ts...)> {
   }
 };
 
+/// Single subscriber slot: an instance pointer plus a plain function pointer, two words, trivially copyable.
+/// Built by aggregate init:
+///   InstanceCallback<void(int)> cb{this, [](void *self, int x) { static_cast<MyComponent *>(self)->on_x(x); }};
+/// A slot initialised with {} is unset; callers check is_set() before invoke(). The members have no default
+/// initialisers so that arrays of slots (StaticVector) are not zeroed at construction, so a class member slot
+/// must be declared with {} (`InstanceCallback<void(int)> cb_{};`) or is_set() reads an indeterminate pointer.
+template<typename X> struct InstanceCallback;
+
+template<typename R, typename... Ts> struct InstanceCallback<R(Ts...)> {
+  void *instance;
+  R (*fn)(void *instance, Ts...);
+
+  bool is_set() const { return this->fn != nullptr; }
+  R invoke(Ts... args) const { return this->fn(this->instance, std::forward<Ts>(args)...); }
+};
+
 /// Grow a CallbackManager's backing array to exactly size+1. Defined in helpers.cpp.
 void *callback_manager_grow(void *data, uint16_t size, uint16_t &capacity, size_t elem_size);
 

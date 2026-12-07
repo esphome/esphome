@@ -27,9 +27,9 @@ enum QMC5883LOversampling {
 };
 
 class QMC5883LComponent final : public PollingComponent, public i2c::I2CDevice {
-  SUB_SENSOR(x)
-  SUB_SENSOR(y)
-  SUB_SENSOR(z)
+  SUB_SENSOR(field_strength_x)
+  SUB_SENSOR(field_strength_y)
+  SUB_SENSOR(field_strength_z)
   SUB_SENSOR(heading)
   SUB_SENSOR(temperature)
 

@@ -154,7 +154,7 @@ TEST_P(ATM90E32StatusPolling, ReadsOnlyTheRegistersNeededByConfiguredSensors) {
   if (phase_enabled)
     this->component_.set_phase_status_text_sensor(0, &phase_status);
   if (frequency_enabled)
-    this->component_.set_freq_status_text_sensor(&frequency_status);
+    this->component_.set_frequency_status_text_sensor(&frequency_status);
 
   this->delegate_.registers[ATM90E32_REGISTER_METEREN] = 1;
   this->delegate_.registers[ATM90E32_REGISTER_URMS] = 12000;
@@ -176,7 +176,7 @@ INSTANTIATE_TEST_SUITE_P(StatusSensors, ATM90E32StatusPolling,
 TEST_F(ATM90E32ThresholdRegisters, PublishesOnlyStatusWithValidRegisters) {
   text_sensor::TextSensor phase_status, frequency_status;
   this->component_.set_phase_status_text_sensor(0, &phase_status);
-  this->component_.set_freq_status_text_sensor(&frequency_status);
+  this->component_.set_frequency_status_text_sensor(&frequency_status);
   this->delegate_.registers[ATM90E32_REGISTER_METEREN] = 1;
   this->delegate_.registers[ATM90E32_REGISTER_URMS] = 12000;
   this->component_.update();
@@ -209,7 +209,7 @@ class ATM90E32FreqStatus : public ATM90E32ThresholdRegisters, public ::testing::
 
 TEST_P(ATM90E32FreqStatus, PublishesTheFrequencyStatus) {
   text_sensor::TextSensor frequency_status;
-  this->component_.set_freq_status_text_sensor(&frequency_status);
+  this->component_.set_frequency_status_text_sensor(&frequency_status);
   this->delegate_.registers[ATM90E32_REGISTER_METEREN] = 1;
   this->delegate_.registers[ATM90E32_REGISTER_EMMSTATE1] = GetParam().emmstate1;
   this->component_.update();

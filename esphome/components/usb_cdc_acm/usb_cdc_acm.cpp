@@ -67,8 +67,8 @@ void USBCDCACMInstance::process_events_() {
         bool rts = event->data.line_state.rts;
 
         // Invoke user callback in main loop context
-        if (this->line_state_callback_ != nullptr) {
-          this->line_state_callback_(dtr, rts);
+        if (this->line_state_callback_.fn_ != nullptr) {
+          this->line_state_callback_.call(dtr, rts);
         }
         break;
       }
@@ -105,8 +105,8 @@ void USBCDCACMInstance::process_events_() {
         }
 
         // Invoke user callback in main loop context
-        if (this->line_coding_callback_ != nullptr) {
-          this->line_coding_callback_(bit_rate, stop_bits, parity, data_bits);
+        if (this->line_coding_callback_.fn_ != nullptr) {
+          this->line_coding_callback_.call(bit_rate, stop_bits, parity, data_bits);
         }
         break;
       }

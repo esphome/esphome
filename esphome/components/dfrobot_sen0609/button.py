@@ -22,5 +22,5 @@ async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_DFROBOT_SEN0609_ID])
     buttons = button.sub_buttons(config, parent=hub)
     await buttons(CONF_FACTORY_RESET, apply="factory_reset()")
-    await buttons(CONF_QUERY_PARAMS, hub.set_query_button, apply="query_params()")
+    await buttons(CONF_QUERY_PARAMS, apply="query_params()")
     await buttons(CONF_RESTART, apply="restart()")
