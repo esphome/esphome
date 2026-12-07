@@ -215,8 +215,7 @@ bool SelecMeter::publish_fields_(std::span<const uint16_t> registers, std::span<
     return false;
   }
   for (const auto &entry : fields) {
-    FloatField field;
-    progmem_memcpy(&field, &entry, sizeof(field));
+    const auto &field = progmem_load(&entry);
     sensor::Sensor *sens = this->*field.sensor;
     if (sens != nullptr)
       publish_float(sens, registers, field.reg, field.kilo, this->word_swap_);
@@ -301,8 +300,7 @@ bool SelecMeter::decode_em4m_(std::span<const uint16_t> registers) {
   if (!this->publish_fields_(registers, EM4M_FIELDS, EM4M_REGISTER_COUNT))
     return false;
   for (const auto &entry : PHASE_FIELDS) {
-    PhaseField field;
-    progmem_memcpy(&field, &entry, sizeof(field));
+    const auto &field = progmem_load(&entry);
     for (uint8_t phase = 0; phase < 3; phase++) {
       sensor::Sensor *sens = this->phases_[phase].*field.sensor;
       if (sens != nullptr)
