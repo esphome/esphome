@@ -39,9 +39,13 @@ def _final_validate(config: ConfigType) -> None:
     # Another reader of either UART would split the bytes with this one.
     full_config = fv.full_config.get()
     uart_id = str(config[CONF_UART_ID])
-    if uart_id in {str(conf[CONF_ID]) for conf in full_config.get(TCP_UART_DOMAIN, [])}:
+    # usb_cdc_acm and ble_nus derive from UARTComponent directly but mark their id unclocked.
+    if uart.is_unclocked(config[CONF_UART_ID]) or uart_id in {
+        str(conf[CONF_ID]) for conf in full_config.get(TCP_UART_DOMAIN, [])
+    }:
         raise cv.Invalid(
-            "uart_id must be the hardware UART, not a tcp_uart.", [CONF_UART_ID]
+            "uart_id must be a hardware UART, not a tcp_uart or another virtual UART.",
+            [CONF_UART_ID],
         )
     for key in (CONF_TCP_UART_ID, CONF_UART_ID):
         uart.claim_exclusive(config, DOMAIN, key)

@@ -103,8 +103,8 @@ bool Rfc2217Server::reload_serial() {
     return static_cast<uart::IDFUARTComponent *>(this->parent_)->apply_settings_live() == ESP_OK;
   }
 #endif
-  // Any other UART stays as configured: ESP8266's reload does not wait for the bytes in flight, and a UART that is not
-  // the hardware one, such as usb_cdc_acm, may ignore load_settings().
+  // Any other UART stays as configured: ESP8266's reload does not wait for the bytes in flight, and other UARTs, such
+  // as uart_mux, may ignore load_settings().
   return false;
 }
 
