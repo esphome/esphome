@@ -34,8 +34,7 @@ def _final_validate(config: ConfigType) -> None:
         # The bridge does not read the protocol, so a reply could go to another client than the one that asked.
         if tcp_uart.max_connections(full_config, config[key]) > 1:
             raise cv.Invalid(
-                "A bridge cannot tell which tcp_uart client a reply is for; set max_connections to 1, or use "
-                "modbus_tcp_uart for Modbus.",
+                "A bridge cannot tell which tcp_uart client a reply is for; set max_connections to 1.",
                 [key],
             )
 

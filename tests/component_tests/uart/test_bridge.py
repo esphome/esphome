@@ -80,7 +80,7 @@ def test_rejects_a_tcp_uart_with_several_connections(
     if not rejected:
         _final_validate(config)
         return
-    with pytest.raises(cv.Invalid, match="use modbus_tcp_uart for Modbus") as err:
+    with pytest.raises(cv.Invalid, match="set max_connections to 1") as err:
         _final_validate(config)
     assert err.value.path == [key]
 
