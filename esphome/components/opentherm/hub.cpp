@@ -135,7 +135,7 @@ void OpenthermHub::process_response(OpenthermData &data) {
 
   // UNKNOWN_DATAID and DATA_INVALID replies carry no reading
   if (data.type == MessageType::UNKNOWN_DATAID || data.type == MessageType::DATA_INVALID) {
-    ESP_LOGD(TAG, "Not publishing response");
+    ESP_LOGD(TAG, "Response has no data, not publishing");
     return;
   }
 
