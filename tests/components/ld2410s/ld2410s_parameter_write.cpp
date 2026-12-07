@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <tuple>
 #include <vector>
@@ -416,19 +417,21 @@ TEST_F(LD2410SWriteTest, RefusedChangeShowsTheStoredValue) {
 }
 #endif
 
-// Firmware other than exactly 1.1.1, older or newer, only passes on the reports: no parameter read, no write
+// Firmware other than exactly 1.1.1, older or newer, only passes on the reports: after the version read nothing is
+// sent but the end of configuration mode, not even the output mode, and no setting is written
 TEST_F(LD2410SWriteTest, OtherFirmwareOnlyPassesReports) {
-  for (uint8_t minor : {0, 2}) {
+  for (auto firmware : {std::array<uint8_t, 3>{1, 0, 1}, std::array<uint8_t, 3>{1, 2, 1},
+                        std::array<uint8_t, 3>{2, 1, 1}, std::array<uint8_t, 3>{1, 1, 2}}) {
     LD2410SComponent radar;
     FakeUART uart;
     radar.set_uart_parent(&uart);
-    uart.firmware[1] = minor;
+    std::copy(firmware.begin(), firmware.end(), uart.firmware);
     uint32_t now = START_FAR_FROM_WRAP;
     for (int pass = 0; pass < 20; pass++, now += STEP_MS) {
       LoopBlockingGuard guard{nullptr, nullptr, now};
       radar.loop();
     }
-    EXPECT_EQ(uart.commands, (std::vector<uint16_t>{0x00FF, 0x0000, 0x007A, 0x00FE}));
+    EXPECT_EQ(uart.commands, (std::vector<uint16_t>{0x00FF, 0x0000, 0x00FE}));
     EXPECT_FALSE(radar.status_has_warning());
     EXPECT_FALSE(radar.set_parameter(Parameter::PARAMETER_NO_DELAY, 30));
   }
@@ -951,6 +954,18 @@ TEST_F(LD2410SWriteTest, OutputModeIsSent) {
     now += 6 * STEP_MS;
     EXPECT_EQ(this->uart_.frames[this->sent_ + 1][10], static_cast<uint8_t>(mode));
   }
+}
+
+// Other firmware gets no output mode: neither from the select nor again when it keeps sending minimal frames
+TEST_F(LD2410SWriteTest, OtherFirmwareGetsNoOutputMode) {
+  this->uart_.firmware[1] = 0;
+  this->radar_.set_output_mode(OutputMode::OUTPUT_MODE_STANDARD);
+  uint32_t now = this->run_init_(START_FAR_FROM_WRAP);
+  ASSERT_EQ(this->uart_.commands, (std::vector<uint16_t>{0x00FF, 0x0000, 0x00FE}));
+  this->sent_ = this->uart_.commands.size();
+  this->radar_.set_output_mode(OutputMode::OUTPUT_MODE_MINIMAL);
+  this->radar_.set_output_mode(OutputMode::OUTPUT_MODE_ENGINEERING);
+  EXPECT_TRUE(this->write_from_(now + STEP_MS, 20).empty());
 }
 
 #ifdef USE_SENSOR
