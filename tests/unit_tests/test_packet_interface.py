@@ -7,6 +7,7 @@ import pytest
 
 from esphome import config_validation as cv
 from esphome.components import packet_interface
+from esphome.components.const import CONF_KEEP_ALIVE
 from esphome.components.packet_interface import CONF_MAX_PACKET_SIZE
 from esphome.components.packet_interface.layers import (
     COMPRESSION,
@@ -20,7 +21,6 @@ from esphome.components.packet_interface.layers import (
     LayerKind,
     xxtea_encryption,
 )
-from esphome.components.packet_interface.layers.basic_session import CONF_KEEP_ALIVE
 from esphome.components.packet_interface.layers.hdlc_reliability import (
     CONF_MAX_QUEUE_LENGTH,
 )
