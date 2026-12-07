@@ -32,6 +32,7 @@ from .. import (
     CONF_STEREO,
     CONF_USE_APLL,
     I2SAudioOut,
+    add_speaker_dma_defines,
     bus_is_shared,
     i2s_audio_component_schema,
     i2s_audio_ns,
@@ -281,6 +282,8 @@ async def to_code(config: ConfigType) -> None:
         elif config[CONF_I2S_COMM_FMT] in ["stand_pcm_short", "pcm_short", "pcm"]:
             fmt = I2SCommFmt.PCM
         cg.add(var.set_i2s_comm_fmt(fmt))
+
+    add_speaker_dma_defines()
 
     if config[CONF_TIMEOUT] != CONF_NEVER:
         cg.add(var.set_timeout(config[CONF_TIMEOUT]))

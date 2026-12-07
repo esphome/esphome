@@ -529,7 +529,7 @@ void TuyaUART::handle_low_power_command_(uint8_t command, uint8_t version, const
         ESP_LOGI(LP_TAG, "MCU reports changes on its own; status polling stopped");
       }
       // The full status after CMD08 comes as several frames (firmware 1.0.9: three): the session ends it when quiet
-      this->handle_datapoints_(data, len);
+      this->handle_datapoints_(data, len, false);
       return;
     }
 
@@ -544,7 +544,7 @@ void TuyaUART::handle_low_power_command_(uint8_t command, uint8_t version, const
       for (size_t offset = 0; offset < len; offset += 4 + encode_uint16(data[offset + 2], data[offset + 3]))
         this->send_low_power_direct_(0x05, {0x00, data[offset]});
       this->lp_session_.observe_report(App.get_loop_component_start_time());
-      this->handle_datapoints_(data, len);
+      this->handle_datapoints_(data, len, false);
       return;
     }
 

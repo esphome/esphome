@@ -72,9 +72,7 @@ template<typename Call, size_t N>
 static bool run_action(const UrlMatch &match, Call &call, const ActionEntry<Call> (&table)[N]) {
   for (const auto &entry : table) {
     if (match.method_equals(reinterpret_cast<ProgmemStr>(entry.name))) {
-      Call &(Call::*action)();
-      progmem_memcpy(&action, &entry.action, sizeof(action));
-      (call.*action)();
+      (call.*progmem_load(&entry.action))();
       return true;
     }
   }

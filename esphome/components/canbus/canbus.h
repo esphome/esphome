@@ -286,11 +286,11 @@ class Canbus : public Component {
 
   // interval in which to check for new can bus events (bus-off, passive, active)
   static constexpr uint32_t EVENT_CHECK_INTERVAL_MS = 100;
-  uint32_t last_event_check_time_{0};
+  RateLimiter<EVENT_CHECK_INTERVAL_MS> event_check_;
 
   // time to wait after logging an event before logging the next event(s)
   static constexpr uint32_t EVENT_LOG_THROTTLE_MS = 1000;
-  uint32_t last_event_log_time_{0};
+  RateLimiter<EVENT_LOG_THROTTLE_MS> event_log_;
 
   // time span without bus-off events before the bus is declared recovered
   static constexpr uint32_t EVENT_LOG_BUS_OFF_HOLDOFF_MS = 1000;
@@ -298,7 +298,7 @@ class Canbus : public Component {
 
 #ifdef ESPHOME_LOG_HAS_VERBOSE
   static constexpr uint32_t STATE_LOG_INTERVAL_MS = 1000;
-  uint32_t last_state_log_time_{0};
+  RateLimiter<STATE_LOG_INTERVAL_MS> state_log_;
 #endif
 
   void log_events_(CanEventFlags events, uint32_t now);

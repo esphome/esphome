@@ -93,6 +93,7 @@ class TuyaLowPowerFrames : public ::testing::Test {
  protected:
   void SetUp() override {
     this->tuya_.set_uart_parent(&this->uart_);
+    this->tuya_.set_low_power();
     this->tuya_.add_on_mcu_ready_callback([this]() { this->ready_count_++; });
     this->step_(0);
     this->tuya_.setup();

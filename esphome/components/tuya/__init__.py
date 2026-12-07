@@ -3,7 +3,13 @@ from esphome.automation import parent_ref
 import esphome.codegen as cg
 from esphome.components import time, uart
 import esphome.config_validation as cv
-from esphome.const import CONF_PROTOCOL, CONF_SENSOR_DATAPOINT, CONF_TIME_ID
+from esphome.const import (
+    CONF_ACTION,
+    CONF_HEARTBEAT,
+    CONF_PROTOCOL,
+    CONF_SENSOR_DATAPOINT,
+    CONF_TIME_ID,
+)
 from esphome.core import CORE, AutoLoad, CoroPriority, coroutine_with_priority
 from esphome.cpp_generator import MockObj
 from esphome.schema_extractors import SCHEMA_EXTRACT, schema_extractor
@@ -28,6 +34,11 @@ CONF_DATAPOINT_TYPE = "datapoint_type"
 CONF_STATUS_PIN = "status_pin"
 CONF_FORCE_TIME_SYNC = "force_time_sync"
 CONF_MCU_WAKE_PIN = "mcu_wake_pin"
+CONF_MCU_WATCHDOG = "mcu_watchdog"
+CONF_MISSED_HEARTBEATS = "missed_heartbeats"
+CONF_DATAPOINT_ACK = "datapoint_ack"
+
+ACTION_REBOOT = "reboot"
 
 tuya_ns = cg.esphome_ns.namespace("tuya")
 TuyaDatapointType = tuya_ns.enum("TuyaDatapointType", is_class=True)
@@ -92,10 +103,44 @@ def _validate_time_options(config: ConfigType) -> ConfigType:
             "status_pin is unsupported for low_power; wake is configured separately",
             path=[CONF_STATUS_PIN],
         )
+    if config[CONF_PROTOCOL] == PROTOCOL_LOW_POWER:
+        # The MCU starts each exchange, so the module sends no heartbeat and acknowledges reports itself
+        for key, unsupported in (
+            (CONF_HEARTBEAT, not config[CONF_HEARTBEAT]),
+            (CONF_DATAPOINT_ACK, config[CONF_DATAPOINT_ACK]),
+            (CONF_MCU_WATCHDOG, CONF_MCU_WATCHDOG in config),
+        ):
+            if unsupported:
+                raise cv.Invalid(f"{key} is unsupported for low_power", path=[key])
     for key in (CONF_MCU_WAKE_PIN, CONF_ON_MCU_READY):
         if key in config and config[CONF_PROTOCOL] != PROTOCOL_LOW_POWER:
             raise cv.Invalid(f"{key} requires protocol: low_power", path=[key])
     return config
+
+
+def _validate_heartbeat(config: ConfigType) -> ConfigType:
+    if not config[CONF_HEARTBEAT] and CONF_MCU_WATCHDOG in config:
+        raise cv.Invalid(
+            f"{CONF_MCU_WATCHDOG} requires {CONF_HEARTBEAT}",
+            path=[CONF_MCU_WATCHDOG],
+        )
+    return config
+
+
+# each action accepts only the options it uses
+MCU_WATCHDOG_SCHEMA = cv.typed_schema(
+    {
+        ACTION_REBOOT: cv.Schema(
+            {
+                cv.Optional(CONF_MISSED_HEARTBEATS, default=6): cv.int_range(
+                    min=1, max=20
+                ),
+            }
+        ),
+    },
+    key=CONF_ACTION,
+    lower=True,
+)
 
 
 TUYA_SCHEMA = cv.Schema(
@@ -124,9 +169,13 @@ UART_SCHEMA = cv.All(
             cv.Optional(CONF_TIME_ID): cv.use_id(time.RealTimeClock),
             cv.Optional(CONF_FORCE_TIME_SYNC, default=False): cv.boolean,
             cv.Optional(CONF_STATUS_PIN): pins.gpio_output_pin_schema,
+            cv.Optional(CONF_HEARTBEAT, default=True): cv.boolean,
+            cv.Optional(CONF_DATAPOINT_ACK, default=False): cv.boolean,
+            cv.Optional(CONF_MCU_WATCHDOG): MCU_WATCHDOG_SCHEMA,
         }
     ).extend(uart.UART_DEVICE_SCHEMA),
     _validate_time_options,
+    _validate_heartbeat,
 )
 
 
@@ -155,7 +204,7 @@ async def setup_tuya(var: MockObj, config: ConfigType) -> None:
         callback = await automation.build_trigger_callback(
             [(type_, "x")], conf, params=[(TuyaDatapoint, "x")], forward=forward
         )
-        cg.add(var.register_listener(conf[CONF_SENSOR_DATAPOINT], callback))
+        cg.add(var.register_update_trigger(conf[CONF_SENSOR_DATAPOINT], callback))
 
 
 async def to_code(config: ConfigType | AutoLoad) -> None:
@@ -166,12 +215,20 @@ async def to_code(config: ConfigType | AutoLoad) -> None:
     if config[CONF_PROTOCOL] == PROTOCOL_LOW_POWER:
         # Standard Tuya builds must not carry the low-power driver code or state.
         cg.add_define("USE_TUYA_LOW_POWER")
+        cg.add(var.set_low_power())
         await cg.add_pin(var.set_mcu_wake_pin, config.get(CONF_MCU_WAKE_PIN))
     if (time_id := config.get(CONF_TIME_ID)) is not None:
         await cg.add_variable(var.set_time_id, time_id)
         if config[CONF_FORCE_TIME_SYNC]:
             cg.add(var.set_force_time_sync(True))
     await cg.add_pin(var.set_status_pin, config.get(CONF_STATUS_PIN))
+    if not config[CONF_HEARTBEAT]:
+        cg.add(var.set_heartbeat(False))
+    if config[CONF_DATAPOINT_ACK]:
+        cg.add(var.set_datapoint_ack(True))
+    if watchdog := config.get(CONF_MCU_WATCHDOG):
+        cg.add_define("USE_TUYA_MCU_WATCHDOG")
+        cg.add(var.set_mcu_watchdog(watchdog[CONF_MISSED_HEARTBEATS]))
     await setup_tuya(var, config)
     for conf in config.get(CONF_ON_MCU_READY, []):
         await automation.build_callback_automation(
