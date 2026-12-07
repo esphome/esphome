@@ -197,13 +197,14 @@ async def setup_ina2xx(var: MockObj, config: ConfigType) -> None:
     cg.add(var.set_adc_time_shunt_voltage(adc_time[CONF_SHUNT_VOLTAGE]))
     cg.add(var.set_adc_time_die_temperature(adc_time[CONF_TEMPERATURE]))
 
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_SHUNT_VOLTAGE, var.set_shunt_voltage_sensor)
-    await sensors(CONF_BUS_VOLTAGE, var.set_bus_voltage_sensor)
-    await sensors(CONF_TEMPERATURE, var.set_die_temperature_sensor)
-    await sensors(CONF_CURRENT, var.set_current_sensor)
-    await sensors(CONF_POWER, var.set_power_sensor)
-    await sensors(CONF_ENERGY, var.set_energy_wh_sensor)
-    await sensors(CONF_ENERGY_JOULES, var.set_energy_j_sensor)
-    await sensors(CONF_CHARGE, var.set_charge_ah_sensor)
-    await sensors(CONF_CHARGE_COULOMBS, var.set_charge_c_sensor)
+    await sensor.sub_sensors(config, hub=var).each(
+        CONF_SHUNT_VOLTAGE,
+        CONF_BUS_VOLTAGE,
+        CONF_TEMPERATURE,
+        CONF_CURRENT,
+        CONF_POWER,
+        CONF_ENERGY,
+        CONF_ENERGY_JOULES,
+        CONF_CHARGE,
+        CONF_CHARGE_COULOMBS,
+    )

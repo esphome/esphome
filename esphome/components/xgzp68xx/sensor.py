@@ -150,10 +150,10 @@ async def to_code(config: ConfigType) -> None:
         )
     var = await i2c.new_i2c_component(config, *args)
 
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_TEMPERATURE, var.set_temperature_sensor)
+    sensors = sensor.sub_sensors(config, hub=var)
+    await sensors(CONF_TEMPERATURE)
 
-    if await sensors(CONF_PRESSURE, var.set_pressure_sensor):
+    if await sensors(CONF_PRESSURE):
         cg.add_optional(
             var.set_pressure_oversampling, config[CONF_PRESSURE].get(CONF_OVERSAMPLING)
         )

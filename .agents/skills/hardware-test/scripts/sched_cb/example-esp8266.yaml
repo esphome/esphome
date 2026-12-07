@@ -1,0 +1,12 @@
+substitutions:
+  name: schtest-esp8266
+esphome:
+  name: ${name}
+esp8266:
+  board: d1_mini
+packages:
+  common: !include common.yaml
+schtest:
+  id: sch
+  rx: 70
+  bench: false
