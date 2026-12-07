@@ -397,7 +397,7 @@ class LD2410SPresenceTest : public LD2410SWriteTest {
  protected:
   // Runs init with presence on, changes a setting and returns once its write session has started
   void start_write_session_() {
-    this->radar_.set_target_binary_sensor(&this->presence_);
+    this->radar_.set_has_target_binary_sensor(&this->presence_);
     this->now_ = this->run_init_(START_FAR_FROM_WRAP);
     this->frame_(2);
     ASSERT_TRUE(this->presence_.state);
@@ -590,7 +590,7 @@ TEST_F(LD2410SWriteTest, FactoryResetNeedsFirmware111) {
 #ifdef USE_LD2410S_FACTORY_RESET
 // A reset interrupted by a wake-up starts again after the pause; presence stays held meanwhile
 TEST_F(LD2410SPresenceTest, KeptThroughAnInterruptedFactoryReset) {
-  this->radar_.set_target_binary_sensor(&this->presence_);
+  this->radar_.set_has_target_binary_sensor(&this->presence_);
   this->now_ = this->run_init_(START_FAR_FROM_WRAP);
   this->frame_(2);
   ASSERT_TRUE(this->presence_.state);
@@ -972,7 +972,7 @@ TEST_F(LD2410SWriteTest, LockedStateIsTaken) {
   sensor::Sensor state;
   binary_sensor::BinarySensor presence;
   this->radar_.set_detection_state_sensor(&state);
-  this->radar_.set_target_binary_sensor(&presence);
+  this->radar_.set_has_target_binary_sensor(&presence);
   uint32_t at = this->run_init_(START_FAR_FROM_WRAP);
   this->uart_.queue({0x6E, 0x12, 0x64, 0x00, 0x62});
   this->loop_at_(at += STEP_MS);

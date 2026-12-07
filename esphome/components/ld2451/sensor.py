@@ -58,6 +58,8 @@ _TARGET_SCHEMA = cv.Schema(
     }
 )
 
+TARGET_KEYS = cv.numbered_keys("target_{}", MAX_TARGETS)
+
 CONFIG_SCHEMA = cv.Schema(
     {
         cv.GenerateID(CONF_LD2451_ID): cv.use_id(LD2451Component),
@@ -65,28 +67,20 @@ CONFIG_SCHEMA = cv.Schema(
             accuracy_decimals=0,
             icon=ICON_CAR_MULTIPLE,
         ),
-        **{
-            cv.Optional(f"target_{n}"): _TARGET_SCHEMA
-            for n in range(1, MAX_TARGETS + 1)
-        },
+        **cv.indexed_keys(TARGET_KEYS, _TARGET_SCHEMA),
     }
 )
 
 
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_LD2451_ID])
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_TARGET_COUNT, hub.set_target_count_sensor)
-
-    setters = (
-        (CONF_ANGLE, hub.set_target_angle_sensor),
-        (CONF_DISTANCE, hub.set_target_distance_sensor),
-        (CONF_SPEED, hub.set_target_speed_sensor),
-        (CONF_SNR, hub.set_target_snr_sensor),
+    sensors = sensor.sub_sensors(config, hub=hub)
+    await sensors(CONF_TARGET_COUNT)
+    await sensors.indexed(
+        TARGET_KEYS,
+        CONF_ANGLE,
+        CONF_DISTANCE,
+        CONF_SPEED,
+        CONF_SNR,
+        prefix="target",
     )
-    for n in range(MAX_TARGETS):
-        if (target_conf := config.get(f"target_{n + 1}")) is None:
-            continue
-        for key, setter in setters:
-            if (sens_conf := target_conf.get(key)) is not None:
-                cg.add(setter(n, await sensor.new_sensor(sens_conf)))

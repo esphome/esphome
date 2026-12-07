@@ -30,7 +30,6 @@ async def to_code(config: ConfigType) -> None:
     switches = switch.sub_switches(config, parent=hub)
     await switches(
         CONF_STANDARD_OUTPUT,
-        hub.set_standard_output_switch,
         apply="set_standard_output(state)",
         publish="before",
     )
