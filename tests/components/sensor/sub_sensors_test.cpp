@@ -50,7 +50,7 @@ class SubSensorsDumpTest : public ::testing::Test {
   }
 
   // Offsets of each needle in the captured log, or npos when it is missing
-  std::vector<size_t> find_all(std::initializer_list<const char *> needles) const {
+  std::vector<size_t> find_all_(std::initializer_list<const char *> needles) const {
     std::vector<size_t> found;
     for (const char *needle : needles)
       found.push_back(this->log_.find(needle));
@@ -69,7 +69,7 @@ TEST_F(SubSensorsDumpTest, LogsEachSetSensorWithItsLabelInOrder) {
   hub.set_voltage_sensor(&a);
   hub.set_power_sensor(&c);
   hub.dump();
-  auto at = this->find_all({"  Voltage 'Mains Voltage'", "  Power 'Mains Power'"});
+  auto at = this->find_all_({"  Voltage 'Mains Voltage'", "  Power 'Mains Power'"});
   ASSERT_NE(at[0], std::string::npos) << this->log_;
   ASSERT_NE(at[1], std::string::npos) << this->log_;
   EXPECT_LT(at[0], at[1]);
