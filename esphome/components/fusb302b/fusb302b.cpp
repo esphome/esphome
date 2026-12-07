@@ -167,12 +167,18 @@ void FUSB302B::publish_contract_(PackedContract contract) {
 }
 
 void FUSB302B::dump_config() {
-  ESP_LOGCONFIG(TAG,
-                "FUSB302B:\n"
-                "  Request Voltage: %u V",
-                this->get_request_voltage());
-  if (this->interrupt_pin_ == nullptr)
-    ESP_LOGCONFIG(TAG, "  Interrupt Pin: none, polling every %" PRIu32 " ms while attached", ATTACHED_POLL_INTERVAL_MS);
+  if (this->interrupt_pin_ == nullptr) {
+    ESP_LOGCONFIG(TAG,
+                  "FUSB302B:\n"
+                  "  Request Voltage: %u V\n"
+                  "  Interrupt Pin: none, polling every %" PRIu32 " ms while attached",
+                  this->get_request_voltage(), ATTACHED_POLL_INTERVAL_MS);
+  } else {
+    ESP_LOGCONFIG(TAG,
+                  "FUSB302B:\n"
+                  "  Request Voltage: %u V",
+                  this->get_request_voltage());
+  }
   LOG_I2C_DEVICE(this);
   LOG_PIN("  Interrupt Pin: ", this->interrupt_pin_);
 #ifdef USE_SENSOR
