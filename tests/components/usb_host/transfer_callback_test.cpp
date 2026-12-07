@@ -80,4 +80,14 @@ TEST(UsbHostTransferCallback, EmptyCallbacksStayUnset) {
   EXPECT_EQ(from_pointer.fn_, nullptr);
 }
 
+static int named_calls = 0;
+static void named_callback(const TransferStatus &status) { named_calls += static_cast<int>(status.data_len); }
+
+TEST(UsbHostTransferCallback, FunctionByNameIsStoredInline) {
+  auto cb = make_transfer_callback(named_callback);
+  EXPECT_FALSE(is_boxed(cb));
+  cb.call(TransferStatus{.data_len = 3});
+  EXPECT_EQ(named_calls, 3);
+}
+
 }  // namespace esphome::usb_host::testing

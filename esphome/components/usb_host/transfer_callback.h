@@ -49,7 +49,9 @@ void boxed_transfer_callback() {}
 template<typename F> TransferCallback make_transfer_callback(F &&callback) {
   using DecayF = std::decay_t<F>;
   // An empty std::function or null pointer was skipped before; keep it unset so the caller skips it
-  if constexpr (std::is_pointer_v<DecayF> || std::is_same_v<DecayF, std::function<void(const TransferStatus &)>>) {
+  // A function passed by name decays to a pointer here but can never be null, so it is not checked
+  if constexpr (std::is_pointer_v<std::remove_reference_t<F>> ||
+                std::is_same_v<DecayF, std::function<void(const TransferStatus &)>>) {
     if (!callback)
       return {};
   }
