@@ -133,12 +133,9 @@ void OpenthermHub::process_response(OpenthermData &data) {
            this->opentherm_->message_id_to_str((MessageId) data.id));
   this->opentherm_->debug_data(data);
 
-  // A boiler answers a Data-ID it does not support with UNKNOWN_DATAID, and a value it cannot
-  // provide right now with DATA_INVALID. The data bytes of those replies are not a reading
-  // (usually 0x0000), so publishing them would report e.g. 0 °C for an unsupported sensor.
+  // UNKNOWN_DATAID and DATA_INVALID replies carry no reading
   if (data.type == MessageType::UNKNOWN_DATAID || data.type == MessageType::DATA_INVALID) {
-    ESP_LOGD(TAG, "Not publishing response with id %d: %s", data.id,
-             this->opentherm_->message_type_to_str((MessageType) data.type));
+    ESP_LOGD(TAG, "Not publishing response");
     return;
   }
 
