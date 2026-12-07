@@ -144,8 +144,8 @@ void USBCDCACMInstance::loop() {
       ESP_LOGV(TAG, "Line state device %s: DTR=%d, RTS=%d", this->uart_dev_->name, dtr, rts);
       this->dtr_ = dtr;
       this->rts_ = rts;
-      if (this->line_state_callback_ != nullptr) {
-        this->line_state_callback_(dtr, rts);
+      if (this->line_state_callback_.fn_ != nullptr) {
+        this->line_state_callback_.call(dtr, rts);
       }
     }
   }
