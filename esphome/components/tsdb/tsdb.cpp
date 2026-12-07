@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <cstring>
 #include <ctime>
+#include <sys/stat.h>
 
 #include "esphome/components/filesystem/vfs.h"
 #include "esphome/core/application.h"
@@ -87,11 +88,17 @@ bool TsdbComponent::check_filesystem_() {
              LOG_STR_ARG(filesystem::fs_error_to_string(err)));
     return false;
   }
-  // A sync rewrites the whole file copy-on-write, so the filesystem holds it twice.
-  const uint64_t needed = 2 * static_cast<uint64_t>(this->max_file_size_) + FILESYSTEM_RESERVED_BYTES;
-  if (total < needed) {
-    ESP_LOGE(TAG, "%s: the filesystem holds %" PRIu32 " KB, max_file_size needs %" PRIu32 " KB", this->file_.c_str(),
-             static_cast<uint32_t>(total / 1024), static_cast<uint32_t>(needed / 1024));
+  char path[PATH_BUFFER_SIZE];
+  this->format_path_(path, sizeof(path));
+  struct stat info = {};
+  const uint64_t stored = ::stat(path, &info) == 0 ? static_cast<uint64_t>(info.st_size) : 0;
+  // A sync rewrites the whole file copy-on-write, so there must be room for it twice. Other files
+  // take their share; what the history already occupies counts towards its own.
+  const uint64_t needed = 2 * std::max<uint64_t>(this->max_file_size_, stored) + FILESYSTEM_RESERVED_BYTES;
+  if (free_bytes + stored < needed) {
+    ESP_LOGE(TAG, "%s: %" PRIu32 " KB available on the filesystem, max_file_size needs %" PRIu32 " KB",
+             this->file_.c_str(), static_cast<uint32_t>((free_bytes + stored) / 1024),
+             static_cast<uint32_t>(needed / 1024));
     return false;
   }
   return true;

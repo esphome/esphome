@@ -79,6 +79,12 @@ def test_validate_file_name_rejects_paths(value: str) -> None:
         _validate_file_name(value)
 
 
+def test_validate_file_name_limits_utf8_bytes() -> None:
+    assert _validate_file_name("é" * 32)
+    with pytest.raises(cv.Invalid, match="longer than 64 bytes"):
+        _validate_file_name("é" * 33)
+
+
 def test_validate_file_name_accepts_plain() -> None:
     assert _validate_file_name("history.tsdb") == "history.tsdb"
 

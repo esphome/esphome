@@ -45,6 +45,7 @@ IDF_COMPONENTS = {ESP_TSDB_COMPONENT: ESP_TSDB_VERSION}
 
 TSDB_MAX_BASE_PARAMS = 16
 TSDB_MAX_NAME_LENGTH = 31
+FILE_NAME_MAX_BYTES = 64
 MIN_FILE_SIZE = 4096
 # The database, plus the files the engine and the component open beside it.
 OPEN_FILES = 3
@@ -104,6 +105,9 @@ def _validate_size(value: object, *, allow_zero: bool = False) -> int:
 def _validate_file_name(value: str) -> str:
     if "/" in value or "\\" in value:
         raise cv.Invalid(f"file must be a plain file name, got '{value}'")
+    # tsdb.cpp builds the path in a fixed buffer, so the limit is bytes, not characters.
+    if len(value.encode()) > FILE_NAME_MAX_BYTES:
+        raise cv.Invalid(f"file is longer than {FILE_NAME_MAX_BYTES} bytes: '{value}'")
     return value
 
 
@@ -150,7 +154,7 @@ CONFIG_SCHEMA = cv.All(
         {
             cv.GenerateID(): cv.declare_id(TsdbComponent),
             cv.Optional(CONF_FILE, default="history.tsdb"): cv.All(
-                cv.string_strict, cv.Length(min=1, max=64), _validate_file_name
+                cv.string_strict, cv.Length(min=1), _validate_file_name
             ),
             cv.Optional(CONF_MAX_FILE_SIZE, default="224KB"): _validate_size,
             cv.Optional(CONF_INDEX_STRIDE, default=380): cv.int_range(
