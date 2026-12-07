@@ -3819,6 +3819,9 @@ async def to_code(config):
 
     if use_platformio:
         cg.add_platformio_option("board_build.partitions", "partitions.csv")
+        pio_options = CORE.config[CONF_ESPHOME].get(CONF_PLATFORMIO_OPTIONS, {})
+        if "board_build.partitions" in pio_options:
+            CORE.data[KEY_ESP32][KEY_PARTITION_TABLE_FILE] = True
     if CONF_PARTITIONS in config:
         if isinstance(config[CONF_PARTITIONS], list):
             for partition in config[CONF_PARTITIONS]:
@@ -3829,6 +3832,7 @@ async def to_code(config):
                     partition[CONF_SIZE],
                 )
         else:
+            CORE.data[KEY_ESP32][KEY_PARTITION_TABLE_FILE] = True
             add_extra_build_file(
                 "partitions.csv", CORE.relative_config_path(config[CONF_PARTITIONS])
             )
@@ -4097,6 +4101,7 @@ async def to_code(config):
 
 
 KEY_CUSTOM_PARTITIONS = "custom_partitions"
+KEY_PARTITION_TABLE_FILE = "partition_table_file"
 
 
 @dataclass
@@ -4231,9 +4236,7 @@ def _get_app_partition_size(flash_size_mb: str) -> int:
     return app_size
 
 
-def get_partition_csv(flash_size_mb: str) -> str:
-    app_size = _get_app_partition_size(flash_size_mb)
-
+def _partition_entries(app_size: int) -> list[PartitionEntry]:
     partitions: list[PartitionEntry] = [
         PartitionEntry(name="otadata", type="data", subtype="ota", size=OTADATA_SIZE),
         PartitionEntry(name="phy_init", type="data", subtype="phy", size=PHY_INIT_SIZE),
@@ -4259,7 +4262,21 @@ def get_partition_csv(flash_size_mb: str) -> str:
             PartitionEntry(name="nvs", type="data", subtype="nvs", size=IDF_NVS_SIZE)
         )
     partitions.extend(CORE.data[KEY_ESP32].get(KEY_CUSTOM_PARTITIONS, {}).values())
+    return partitions
 
+
+def partition_table_labels() -> set[str] | None:
+    """The labels in the partition table ESPHome generates, or None when the config gives its own CSV file.
+
+    add_partition() adds to the table from to_code, so the set is complete only at CoroPriority.FINAL.
+    """
+    if CORE.data[KEY_ESP32].get(KEY_PARTITION_TABLE_FILE):
+        return None
+    return {p.name for p in _partition_entries(0)}
+
+
+def get_partition_csv(flash_size_mb: str) -> str:
+    partitions = _partition_entries(_get_app_partition_size(flash_size_mb))
     csv = "".join(
         f"{p.name}, {p.type}, {p.subtype}, , 0x{p.size:X},\n" for p in partitions
     )
