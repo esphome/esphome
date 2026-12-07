@@ -3,7 +3,6 @@ import esphome.codegen as cg
 from esphome.components import filesystem
 import esphome.config_validation as cv
 from esphome.const import CONF_ID, CONF_PATH
-from esphome.core import CORE, ID
 from esphome.types import ConfigType
 
 CODEOWNERS = ["@esphome/core"]
@@ -17,20 +16,12 @@ file_ns = cg.esphome_ns.namespace("file")
 FileRef = file_ns.class_("FileRef")
 
 
-def get_filesystem_id(file_id: ID) -> ID:
-    """Return the id of the filesystem that a `file:` entry is on."""
-    for conf in CORE.config[DOMAIN]:
-        if conf[CONF_ID] == file_id:
-            return conf[filesystem.CONF_FILESYSTEM_ID]
-    raise ValueError(f"No file entry with id {file_id}")
-
-
 def _validate_path_length(config: ConfigType) -> ConfigType:
-    if (path := config.get(CONF_PATH)) is not None and len(path) > config[
+    if (path := config.get(CONF_PATH)) is not None and len(path.encode()) > config[
         CONF_MAX_PATH_LENGTH
     ]:
         raise cv.Invalid(
-            f"The path is longer than {CONF_MAX_PATH_LENGTH} ({config[CONF_MAX_PATH_LENGTH]})",
+            f"The path is longer than {CONF_MAX_PATH_LENGTH} ({config[CONF_MAX_PATH_LENGTH]} bytes)",
             path=[CONF_PATH],
         )
     return config
