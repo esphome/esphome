@@ -333,7 +333,8 @@ struct Ready {
 };
 
 TEST(CallbackReturn, MemberFunctionPointer) {
-  auto cb = Callback<bool(const Ready *)>::create(&Ready::is_ready);
+  // Two words on most ABIs, so create() puts it on the heap; held for the whole run.
+  static auto cb = Callback<bool(const Ready *)>::create(&Ready::is_ready);
   Ready yes{true};
   Ready no{false};
   EXPECT_TRUE(cb.call(&yes));
