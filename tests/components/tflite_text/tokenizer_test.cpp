@@ -1,6 +1,8 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <cstring>
+#include <limits>
 #include <numeric>
 #include <string>
 #include <vector>
@@ -85,6 +87,43 @@ TEST(WordPieceTokenizerTest, TheRestIsPadded) {
 TEST(WordPieceTokenizerTest, EmptyTextAndNoRoom) {
   EXPECT_EQ(encode(""), (std::vector<int32_t>{CLS, SEP}));
   EXPECT_TRUE(encode("hello", 1).empty());
+}
+
+TEST(WordPieceTokenizerTest, ReportsTextThatDidNotFit) {
+  int32_t out[4];
+  bool truncated = true;
+  const auto &tokenizer = VOCABULARY.tokenizer();
+  tokenizer.encode("hello world  \n", 14, out, 4, &truncated);
+  EXPECT_FALSE(truncated);  // only separators are left over
+  tokenizer.encode("hello world hello", 17, out, 4, &truncated);
+  EXPECT_TRUE(truncated);
+  tokenizer.encode("hello worlds", 12, out, 4, &truncated);
+  EXPECT_TRUE(truncated);  // a piece of the last word is missing
+}
+
+TEST(TextInputTest, TheMaskCoversTheTokensAndNotThePadding) {
+  int32_t mask[5]{7, 7, 7, 7, 7};
+  fill_attention_mask(mask, 5, 3);
+  EXPECT_EQ(std::vector<int32_t>(mask, mask + 5), (std::vector<int32_t>{1, 1, 1, 0, 0}));
+  fill_attention_mask(mask, 5, 9);
+  EXPECT_EQ(std::vector<int32_t>(mask, mask + 5), (std::vector<int32_t>{1, 1, 1, 1, 1}));
+}
+
+TEST(TextInputTest, NegativeIdsAreFoundInAnUnalignedPayload) {
+  const int32_t ids[]{101, -1};
+  uint8_t bytes[sizeof(ids) + 1];
+  memcpy(bytes + 1, ids, sizeof(ids));
+  EXPECT_FALSE(has_negative_id(bytes + 1, 1));
+  EXPECT_TRUE(has_negative_id(bytes + 1, 2));
+}
+
+TEST(TextDecoderTest, OnlyAFiniteOrderedSpanIsAccepted) {
+  EXPECT_TRUE(is_valid_span(0.0f, 0.0f));
+  EXPECT_TRUE(is_valid_span(2.0f, 7.0f));
+  EXPECT_FALSE(is_valid_span(-1.0f, 7.0f));
+  EXPECT_FALSE(is_valid_span(7.0f, 2.0f));
+  EXPECT_FALSE(is_valid_span(0.0f, 1e9f));
+  EXPECT_FALSE(is_valid_span(std::numeric_limits<float>::quiet_NaN(), 1.0f));
 }
 
 }  // namespace esphome::tflite_text::testing

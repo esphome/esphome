@@ -3,6 +3,7 @@
 #ifdef USE_TFLITE_MICRO_HELPER
 
 #include "esphome/core/log.h"
+#include "tokenizer.h"
 
 namespace esphome::tflite_text {
 
@@ -19,8 +20,10 @@ bool TextDecoder::decode(TfLiteTensor *const *outputs, size_t count) {
     return false;
   }
   const int classes = tensor->dims->data[1];
-  if (classes <= 0)
+  if (classes <= 0) {
+    ESP_LOGE(TAG, "The output tensor has %d classes", classes);
     return false;
+  }
   if (this->position_output_) {
     if (classes != 2) {
       ESP_LOGE(TAG, "A position output needs 2 entries, this one has %d", classes);
@@ -29,8 +32,14 @@ bool TextDecoder::decode(TfLiteTensor *const *outputs, size_t count) {
     float start;
     float end;
     if (!tflite_output_processor::read_tensor_value(tensor, 0, &start) ||
-        !tflite_output_processor::read_tensor_value(tensor, 1, &end))
+        !tflite_output_processor::read_tensor_value(tensor, 1, &end)) {
+      ESP_LOGE(TAG, "The positions of a type %d output cannot be read", tensor->type);
       return false;
+    }
+    if (!is_valid_span(start, end)) {
+      ESP_LOGE(TAG, "The model reported no usable span: start %.1f, end %.1f", start, end);
+      return false;
+    }
     this->position_ = true;
     this->start_ = static_cast<int>(start);
     this->end_ = static_cast<int>(end);
@@ -40,8 +49,10 @@ bool TextDecoder::decode(TfLiteTensor *const *outputs, size_t count) {
   // The tensor holds logits, so the winning entry is not a probability: softmax it.
   const tflite_output_processor::ProcessedOutput result = tflite_output_processor::process_output(
       tensor, tflite_output_processor::OutputProcessing::OUTPUT_PROCESSING_SOFTMAX, 1.0f, false);
-  if (!result.valid)
+  if (!result.valid) {
+    ESP_LOGE(TAG, "The %d logits of a type %d output could not be classified", classes, tensor->type);
     return false;
+  }
   this->class_id_ = static_cast<int>(result.value);
   this->confidence_ = result.confidence;
   return true;

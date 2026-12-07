@@ -151,6 +151,11 @@ def validate_model_io(model_path: Path, position_output: bool = False) -> None:
                 f"Model '{name}' input {index} is {spec.type} {list(spec.shape)}; "
                 f"a text model needs [1, length] int32 tensors"
             )
+        if spec.shape[1] != model_io.inputs[0].shape[1]:
+            raise cv.Invalid(
+                f"Model '{name}' input {index} is {list(spec.shape)}; the masks "
+                f"need the length of the token input"
+            )
     if len(model_io.outputs) != 1:
         raise cv.Invalid(
             f"Model '{name}' declares {len(model_io.outputs)} output tensors; a "

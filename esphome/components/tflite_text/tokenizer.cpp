@@ -1,8 +1,5 @@
 #include "tokenizer.h"
 
-#include <algorithm>
-#include <cstring>
-
 namespace esphome::tflite_text {
 
 namespace {
@@ -40,20 +37,22 @@ int32_t WordPieceTokenizer::find(const char *token, size_t length) const {
   return -1;
 }
 
-void WordPieceTokenizer::append_word_(const char *word, size_t length, int32_t *out, size_t &count,
+bool WordPieceTokenizer::append_word_(const char *word, size_t length, int32_t *out, size_t &count,
                                       size_t limit) const {
   const size_t first = count;
   auto unknown = [&]() {
     count = first;
-    if (count < limit)
-      out[count++] = this->unknown_id_;
+    if (count >= limit)
+      return false;
+    out[count++] = this->unknown_id_;
+    return true;
   };
   if (length > MAX_WORD_BYTES) {
-    unknown();
-    return;
+    return unknown();
   }
   char piece[MAX_WORD_BYTES + 2];
   size_t start = 0;
+  bool fits = true;
   while (start < length) {
     const size_t prefix = start == 0 ? 0 : 2;
     memcpy(piece, "##", prefix);
@@ -71,23 +70,29 @@ void WordPieceTokenizer::append_word_(const char *word, size_t length, int32_t *
       if (id >= 0)
         break;
     }
-    if (id < 0) {
-      unknown();
-      return;
-    }
+    if (id < 0)
+      return unknown();
+    // A word that no longer fits is still matched to the end: an unknown one replaces its pieces.
     if (count < limit)
       out[count++] = id;
+    else
+      fits = false;
     start = end;
   }
+  return fits;
 }
 
-size_t WordPieceTokenizer::encode(const char *input, size_t length, int32_t *out, size_t capacity) const {
+size_t WordPieceTokenizer::encode(const char *input, size_t length, int32_t *out, size_t capacity,
+                                  bool *truncated) const {
+  if (truncated != nullptr)
+    *truncated = false;
   if (capacity < 2)
     return 0;
   size_t count = 0;
   const size_t limit = capacity - 1;  // the end token always fits
   out[count++] = this->start_id_;
   size_t i = 0;
+  bool fits = true;
   while (i < length && count < limit) {
     const uint8_t c = static_cast<uint8_t>(input[i]);
     if (is_separator(c)) {
@@ -100,9 +105,14 @@ size_t WordPieceTokenizer::encode(const char *input, size_t length, int32_t *out
              !is_punctuation(static_cast<uint8_t>(input[end])))
         end++;
     }
-    this->append_word_(input + i, end - i, out, count, limit);
+    fits = this->append_word_(input + i, end - i, out, count, limit) && fits;
     i = end;
   }
+  // Separators left over carry nothing.
+  while (i < length && is_separator(static_cast<uint8_t>(input[i])))
+    i++;
+  if (truncated != nullptr)
+    *truncated = !fits || i < length;
   out[count++] = this->end_id_;
   std::fill(out + count, out + capacity, this->pad_id_);
   return count;

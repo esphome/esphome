@@ -21,7 +21,9 @@ namespace esphome::tflite_text {
 class TextInputPipeline final : public tflite_micro_runtime::InputPipeline {
  public:
   void set_tokenizer(const WordPieceTokenizer *tokenizer) { this->tokenizer_ = tokenizer; }
-  bool fill(TfLiteTensor *input, const uint8_t *src, size_t size) override { return false; }
+  bool fill(TfLiteTensor *input, const uint8_t *src, size_t size) override {
+    return this->fill_all(&input, 1, src, size);
+  }
   bool fill_all(TfLiteTensor *const *inputs, size_t count, const uint8_t *src, size_t size) override;
   const char *name() const override { return "text"; }
 

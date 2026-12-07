@@ -1,9 +1,36 @@
 #pragma once
 
+#include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 
 namespace esphome::tflite_text {
+
+/// One for each of the first @p used tokens and zero for the padding, so the model does not attend to it.
+inline void fill_attention_mask(int32_t *mask, size_t length, size_t used) {
+  const size_t attended = std::min(used, length);
+  std::fill_n(mask, attended, 1);
+  std::fill_n(mask + attended, length - attended, 0);
+}
+
+/// Whether one of the @p count int32 token ids at @p src, which need not be aligned, is negative.
+inline bool has_negative_id(const uint8_t *src, size_t count) {
+  for (size_t i = 0; i < count; i++) {
+    int32_t id;
+    memcpy(&id, src + i * sizeof(int32_t), sizeof(int32_t));
+    if (id < 0)
+      return true;
+  }
+  return false;
+}
+
+/// Whether a model's start and end outputs are a span: finite, in order and not negative. The upper
+/// bound keeps the conversion to int defined.
+inline bool is_valid_span(float start, float end) {
+  return std::isfinite(start) && std::isfinite(end) && start >= 0.0f && end >= start && end < 65536.0f;
+}
 
 /// @brief BERT-style WordPiece tokenizer over a vocabulary stored in flash.
 ///
@@ -36,15 +63,17 @@ class WordPieceTokenizer {
   /// Write the start token, the pieces of @p input and the end token, truncating the
   /// pieces to fit, then pad the rest of @p out.
   ///
+  /// @param truncated  When not null, set to whether some of @p input did not fit.
   /// @return the number of tokens before the padding; 0 when @p capacity is below 2.
-  size_t encode(const char *input, size_t length, int32_t *out, size_t capacity) const;
+  size_t encode(const char *input, size_t length, int32_t *out, size_t capacity, bool *truncated = nullptr) const;
 
   /// The id of the token of @p length bytes, none of them NUL, or -1 when the vocabulary does not have it.
   int32_t find(const char *token, size_t length) const;
 
  protected:
   /// Append the pieces of one word at @p count, writing no further than @p limit.
-  void append_word_(const char *word, size_t length, int32_t *out, size_t &count, size_t limit) const;
+  /// @return false when a piece did not fit.
+  bool append_word_(const char *word, size_t length, int32_t *out, size_t &count, size_t limit) const;
 
   const uint8_t *text_;
   const uint32_t *offsets_;
