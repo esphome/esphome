@@ -9,7 +9,7 @@ from esphome.const import (
     PLATFORM_ESP32,
     PLATFORM_ESP8266,
 )
-from esphome.core import CORE, TimePeriod
+from esphome.core import CORE
 from esphome.types import ConfigType
 
 from . import Nextion, nextion_ref
@@ -66,9 +66,8 @@ CONFIG_SCHEMA = cv.All(
             cv.GenerateID(): cv.declare_id(Nextion),
             cv.Optional(CONF_AUTO_WAKE_ON_TOUCH, default=True): cv.boolean,
             cv.Optional(CONF_BRIGHTNESS): cv.percentage,
-            cv.Optional(CONF_COMMAND_SPACING): cv.All(
-                cv.positive_time_period_milliseconds,
-                cv.Range(max=TimePeriod(milliseconds=255)),
+            cv.Optional(CONF_COMMAND_SPACING): cv.time_period_range(
+                cv.positive_time_period_milliseconds, max="255ms"
             ),
             # Removed in 2026.11.0 - kept to provide helpful error message
             # Remove before 2027.5.0
@@ -77,12 +76,7 @@ CONFIG_SCHEMA = cv.All(
                 "Device info is now always logged, so remove this option from your configuration."
             ),
             cv.Optional(CONF_EXIT_REPARSE_ON_START, default=False): cv.boolean,
-            cv.Optional(CONF_MAX_QUEUE_AGE, default="8000ms"): cv.All(
-                cv.positive_time_period_milliseconds,
-                cv.Range(
-                    min=TimePeriod(milliseconds=0), max=TimePeriod(milliseconds=65535)
-                ),
-            ),
+            cv.Optional(CONF_MAX_QUEUE_AGE, default="8000ms"): cv.uint16_milliseconds(),
             cv.Optional(CONF_MAX_COMMANDS_PER_LOOP): cv.uint16_t,
             cv.Optional(CONF_MAX_QUEUE_SIZE): cv.positive_int,
             cv.Optional(CONF_ON_BUFFER_OVERFLOW): automation.validate_automation({}),
@@ -98,21 +92,15 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_ON_TOUCH): automation.validate_automation({}),
             cv.Optional(CONF_ON_WAKE): automation.validate_automation({}),
             cv.Optional(CONF_SKIP_CONNECTION_HANDSHAKE, default=False): cv.boolean,
-            cv.Optional(CONF_STARTUP_OVERRIDE_MS, default="8000ms"): cv.All(
-                cv.positive_time_period_milliseconds,
-                cv.Range(
-                    min=TimePeriod(milliseconds=0), max=TimePeriod(milliseconds=65535)
-                ),
-            ),
+            cv.Optional(
+                CONF_STARTUP_OVERRIDE_MS, default="8000ms"
+            ): cv.uint16_milliseconds(),
             cv.Optional(CONF_START_UP_PAGE): cv.uint8_t,
             cv.Optional(CONF_TFT_UPLOAD_HTTP_BUFFER_SIZE_TX): cv.int_range(
                 min=512, max=8192
             ),
             cv.Optional(CONF_TFT_UPLOAD_HTTP_RETRIES): cv.int_range(min=1, max=255),
-            cv.Optional(CONF_TFT_UPLOAD_HTTP_TIMEOUT): cv.All(
-                cv.positive_time_period_milliseconds,
-                cv.Range(max=TimePeriod(milliseconds=65535)),
-            ),
+            cv.Optional(CONF_TFT_UPLOAD_HTTP_TIMEOUT): cv.uint16_milliseconds(),
             cv.Optional(
                 CONF_TFT_UPLOAD_WATCHDOG_TIMEOUT
             ): cv.positive_time_period_milliseconds,
@@ -244,38 +232,31 @@ async def to_code(config):
 
     await display.add_writer(var, config, nextion_ref)
 
-    if CONF_TFT_URL in config:
+    if (tft_url := config.get(CONF_TFT_URL)) is not None:
         cg.add_define("USE_NEXTION_TFT_UPLOAD")
-        cg.add(var.set_tft_url(config[CONF_TFT_URL]))
+        cg.add(var.set_tft_url(tft_url))
 
         # TFT upload HTTP timeout (default: 4.5s)
-        if CONF_TFT_UPLOAD_HTTP_TIMEOUT in config:
-            cg.add(
-                var.set_tft_upload_http_timeout(
-                    config[CONF_TFT_UPLOAD_HTTP_TIMEOUT].total_milliseconds
-                )
-            )
+        if (http_timeout := config.get(CONF_TFT_UPLOAD_HTTP_TIMEOUT)) is not None:
+            cg.add(var.set_tft_upload_http_timeout(http_timeout.total_milliseconds))
 
         # TFT upload HTTP TX buffer size (ESP32 only; unset = ESP-IDF default)
-        if CONF_TFT_UPLOAD_HTTP_BUFFER_SIZE_TX in config:
-            cg.add(
-                var.set_tft_upload_http_buffer_size_tx(
-                    config[CONF_TFT_UPLOAD_HTTP_BUFFER_SIZE_TX]
-                )
-            )
+        cg.add_optional(
+            var.set_tft_upload_http_buffer_size_tx,
+            config.get(CONF_TFT_UPLOAD_HTTP_BUFFER_SIZE_TX),
+        )
 
         # TFT upload HTTP retries (default: 5)
-        if CONF_TFT_UPLOAD_HTTP_RETRIES in config:
-            cg.add(
-                var.set_tft_upload_http_retries(config[CONF_TFT_UPLOAD_HTTP_RETRIES])
-            )
+        cg.add_optional(
+            var.set_tft_upload_http_retries, config.get(CONF_TFT_UPLOAD_HTTP_RETRIES)
+        )
 
         # TFT upload watchdog timeout (default: 0 = no adjustment)
-        if CONF_TFT_UPLOAD_WATCHDOG_TIMEOUT in config:
+        if (
+            watchdog_timeout := config.get(CONF_TFT_UPLOAD_WATCHDOG_TIMEOUT)
+        ) is not None:
             cg.add(
-                var.set_tft_upload_watchdog_timeout(
-                    config[CONF_TFT_UPLOAD_WATCHDOG_TIMEOUT].total_milliseconds
-                )
+                var.set_tft_upload_watchdog_timeout(watchdog_timeout.total_milliseconds)
             )
 
         if CORE.is_esp32:
@@ -288,9 +269,9 @@ async def to_code(config):
 
     cg.add_optional(var.set_wake_up_page, config.get(CONF_WAKE_UP_PAGE))
 
-    if CONF_START_UP_PAGE in config:
+    if (start_up_page := config.get(CONF_START_UP_PAGE)) is not None:
         cg.add_define("USE_NEXTION_CONF_START_UP_PAGE")
-        cg.add(var.set_start_up_page(config[CONF_START_UP_PAGE]))
+        cg.add(var.set_start_up_page(start_up_page))
 
     cg.add(var.set_auto_wake_on_touch(config[CONF_AUTO_WAKE_ON_TOUCH]))
 

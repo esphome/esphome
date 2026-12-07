@@ -26,6 +26,7 @@ from esphome.const import (
     CONF_MAX_LENGTH,
     CONF_MODEL,
     CONF_NAME,
+    CONF_NUMBER,
     CONF_POLLING_INTERVAL,
     CONF_TYPE,
     CONF_UNIT_OF_MEASUREMENT,
@@ -53,12 +54,15 @@ from .const import (
     CONF_ROUTER,
     CONF_SLEEPY,
     CONF_USE_DEVICE_TYPE,
+    CONF_ZIGBEE_ID,
+    CONF_ZIGBEE_NUMBER,
     KEY_ZIGBEE,
     KEY_ZIGBEE_AREA_STR,
     KEY_ZIGBEE_VERSION_STR,
     POWER_SOURCE,
     ZigbeeAttribute,
     ZigbeeComponent,
+    ZigbeeNumber,
 )
 from .const_esp32 import (
     ACCESS,
@@ -73,6 +77,7 @@ from .const_esp32 import (
     CONNECT,
     DEVICE_ID,
     DEVICE_TYPE,
+    DEVICE_TYPES_WITH_HELPER_CASES,
     KEY_ZIGBEE_ATTRIBUTES,
     KEY_ZIGBEE_EP,
     ROLE,
@@ -351,8 +356,14 @@ def validate_number_esp32(config: ConfigType) -> ConfigType:
             CONF_TYPE: "ENUM16",
         },
     )
+    ep_ref: dict[str, Any] = {}
+    config[KEY_ZIGBEE_EP] = ep_ref
     setup_attributes(config, ep[CONF_CLUSTERS])
-    add_ep(ep, config.get(CONF_ENDPOINT), config.get(CONF_USE_DEVICE_TYPE))
+    add_ep(
+        ep, config.get(CONF_ENDPOINT), config.get(CONF_USE_DEVICE_TYPE), ep_ref=ep_ref
+    )
+    config[CONF_ZIGBEE_NUMBER] = cv.declare_id(ZigbeeNumber)(None)
+    config[CONF_ZIGBEE_ID] = cv.use_id(ZigbeeComponent)(None)
     return config
 
 
@@ -390,6 +401,16 @@ def validate_switch_esp32(config: ConfigType) -> ConfigType:
     return config
 
 
+def validate_light_esp32(config: ConfigType) -> ConfigType:
+    # Implemented in #22283
+    for key in (CONF_USE_DEVICE_TYPE, CONF_REPORT, CONF_ENDPOINT):
+        if key in config:
+            raise cv.Invalid(
+                f"Zigbee option '{key}' is not supported on lights yet", path=[key]
+            )
+    return config
+
+
 def zigbee_require_vfs_select(config: ConfigType) -> ConfigType:
     """Register VFS select requirement during config validation."""
     # Zigbee uses esp_vfs_eventfd which requires VFS select support
@@ -408,6 +429,18 @@ async def _zigbee_add_sdkconfigs(config: ConfigType) -> None:
         add_idf_sdkconfig_option("CONFIG_ZB_ZED", True)
     if CONF_WIFI in CORE.config:
         add_idf_sdkconfig_option("CONFIG_ESP_SYSTEM_EVENT_TASK_STACK_SIZE", 4096)
+
+
+def add_zigbee_defines(ep_dict: dict[int, dict]) -> None:
+    for ep in ep_dict.values():
+        if (device_type := ep.get(DEVICE_TYPE)) in DEVICE_TYPES_WITH_HELPER_CASES:
+            cg.add_define(f"USE_ZB_DEVICE_{device_type}")
+        for cluster in ep.get(CONF_CLUSTERS, []):
+            if (cluster_id := cluster[CONF_ID]) in CLUSTER_ID and cluster_id not in (
+                "BASIC",
+                "IDENTIFY",
+            ):
+                cg.add_define(f"USE_ZB_CLUSTER_{cluster_id}")
 
 
 async def attributes_to_code(
@@ -470,6 +503,7 @@ async def esp32_to_code(config: ConfigType) -> "MockObj":
     # create endpoints
     zb_data = CORE.data.get(KEY_ZIGBEE, {})
     ep_dict: dict[int, dict] = zb_data.get(KEY_ZIGBEE_EP, {})
+    add_zigbee_defines(ep_dict)
 
     # setup zigbee components
     var = cg.new_Pvariable(config[CONF_ID])
@@ -516,6 +550,26 @@ async def add_component(entity: cg.MockObj, config: ConfigType) -> None:
             cg.add(zb_attr.connect(template_arg, entity, lambda_))
         else:
             cg.add(zb_attr.connect(template_arg, entity))
+
+
+async def add_number(entity: cg.MockObj, config: ConfigType) -> None:
+    zb = await cg.get_variable(config[CONF_ZIGBEE_ID])
+    var = cg.new_Pvariable(
+        config[CONF_ZIGBEE_NUMBER],
+        zb,
+        config[KEY_ZIGBEE_EP][CONF_NUMBER],
+        entity,
+    )
+    await cg.register_component(var, {})
+    if (report := config.get(CONF_REPORT, "default")) not in (
+        "default",
+        "coordinator",
+    ):
+        cg.add(var.set_report(report))
+
+
+async def add_light(entity: cg.MockObj, config: ConfigType) -> None:
+    """Placeholder: lights are not exposed over Zigbee yet."""
 
 
 ZIGBEE_ACTION_SCHEMA_ESP32 = automation.maybe_simple_id(

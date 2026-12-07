@@ -1,7 +1,8 @@
-pylint==4.1.4
-ruff==0.17.5  # .pre-commit-config.yaml rev synced by script/sync_dependency_versions.py
+pylint==4.1.5
+ty==0.0.99
+ruff==0.17.6  # .pre-commit-config.yaml rev synced by script/sync_dependency_versions.py
 pyupgrade==3.22.0  # .pre-commit-config.yaml rev synced by script/sync_dependency_versions.py
-prek==0.5.11  # .github/workflows/ci.yml reads this pin
+prek==0.6.0  # .github/workflows/ci.yml reads this pin
 yamlrocks==0.7.1  # used by script/sync_dependency_versions.py
 
 # Unit tests
@@ -12,7 +13,7 @@ pytest-timeout==2.4.0
 pytest-asyncio==1.5.0
 pytest-xdist==3.8.0
 asyncmock==0.4.2
-hypothesis==6.92.1
+hypothesis==6.170.27
 
 # CodSpeed benchmarks under tests/benchmarks/python/
 # (skipped via pytest.importorskip when missing -- only required for the

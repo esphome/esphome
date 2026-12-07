@@ -2,6 +2,7 @@
 
 import esphome.codegen as cg
 from esphome.components import binary_sensor
+from esphome.components.const import CONF_KEEP_ALIVE
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_BINARY_SENSOR,
@@ -21,8 +22,6 @@ from . import (
     packet_interface_ns,
     remaining_packet_size,
 )
-
-CONF_KEEP_ALIVE = "keep_alive"
 
 # The packet type byte; a keep-alive is the type and a 4-byte boot id
 HEADER_SIZE = 1
@@ -47,13 +46,11 @@ BASIC_SESSION_SCHEMA = cv.All(
     cv.Schema(
         {
             cv.GenerateID(): cv.declare_id(BasicSession),
-            cv.Optional(CONF_KEEP_ALIVE, default="10s"): cv.All(
-                cv.positive_time_period_milliseconds,
-                cv.Range(min=cv.TimePeriod(seconds=1), max=cv.TimePeriod(hours=1)),
+            cv.Optional(CONF_KEEP_ALIVE, default="10s"): cv.time_period_range(
+                cv.positive_time_period_milliseconds, min="1s", max="1h"
             ),
-            cv.Optional(CONF_TIMEOUT): cv.All(
-                cv.positive_time_period_milliseconds,
-                cv.Range(max=cv.TimePeriod(hours=3)),
+            cv.Optional(CONF_TIMEOUT): cv.time_period_range(
+                cv.positive_time_period_milliseconds, max="3h"
             ),
             cv.Optional(CONF_BINARY_SENSOR): binary_sensor.binary_sensor_schema(
                 device_class=DEVICE_CLASS_CONNECTIVITY,

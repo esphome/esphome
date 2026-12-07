@@ -1,5 +1,6 @@
 #include "sx126x_radio.h"
 #include "esphome/core/log.h"
+#include <cmath>
 #include <utility>
 
 namespace esphome::sx126x {
@@ -36,9 +37,7 @@ const LogString *SX126xRadio::apply_configuration_(const RadioProfile &requested
   }
   this->rst_pin_->digital_write(true);
   delayMicroseconds(RESET_DELAY_HIGH_US);
-  this->rst_pin_->digital_write(false);
-  delayMicroseconds(RESET_DELAY_LOW_US);
-  this->rst_pin_->digital_write(true);
+  pulse_pin(this->rst_pin_, false, RESET_DELAY_LOW_US);
   delayMicroseconds(RESET_DELAY_HIGH_US);
   this->bus().begin();
   AppliedProfile applied;
@@ -51,6 +50,40 @@ const LogString *SX126xRadio::apply_configuration_(const RadioProfile &requested
     default:
       return LOG_STR("Wait busy timeout");
   }
+}
+
+RadioEffects SX126xRadio::retune(uint32_t frequency) {
+  ESPHOME_DEBUG_ASSERT(this->can_change_mode());
+  this->busy_ = true;
+  this->bus().begin();
+  this->commands_.standby(STDBY_XOSC);
+  // A packet begun on the old frequency is abandoned, and its header or sync word flag would keep is_receiving() true.
+  // A packet already received stays flagged for loop().
+  this->commands_.clear_irqs(IRQ_HEADER_VALID | IRQ_SYNCWORD_VALID);
+  this->commands_.set_frequency(frequency);
+  // A radio that sleeps keeps a received packet in standby, held, so that reading it puts the radio back to sleep
+  const bool hold = !this->applied_.rx_start && this->packet_waiting_();
+  if (this->applied_.rx_start) {
+    this->commands_.receive();
+  } else if (!hold) {
+    // A CRC error or timeout left flagged would keep DIO1 high, and reading it would wake the radio
+    this->commands_.clear_irqs();
+    this->pending_irq_ = 0;
+    this->commands_.sleep();
+  }
+  const bool ok = this->bus().ok();
+  if (ok) {
+    this->applied_.frequency = frequency;
+  }
+  this->commit_(!ok    ? RadioState::RADIO_STATE_NEEDS_CONFIGURATION
+                : hold ? RadioState::RADIO_STATE_HOLDING_RX
+                       : RadioState::RADIO_STATE_IDLE);
+  return comm_report(ok);
+}
+
+bool SX126xRadio::packet_waiting_() {
+  const uint16_t irq = this->commands_.read_irq() | this->pending_irq_;
+  return (irq & IRQ_RX_DONE) && !(irq & IRQ_CRC_ERROR);
 }
 
 RadioEffects SX126xRadio::change_mode(ModeCommand command, uint8_t arg) {
@@ -104,8 +137,7 @@ RadioEffects SX126xRadio::start_transmit(SX126xTransmitListener *listener, const
   // RX cannot advance in standby. Keep a packet that completed before standby intact for
   // poll(), before clearing IRQs or overwriting the shared FIFO. A failed read returns 0.
   // A packet that failed its CRC is not delivered, so it does not hold up the send.
-  const uint16_t irq = this->commands_.read_irq() | this->pending_irq_;
-  if ((irq & IRQ_RX_DONE) && !(irq & IRQ_CRC_ERROR)) {
+  if (this->packet_waiting_()) {
     this->commit_(RadioState::RADIO_STATE_HOLDING_RX);
     effects.result = SX126xError::SX126X_ERROR_BUSY;
     return effects;
@@ -215,7 +247,35 @@ bool SX126xRadio::is_receiving() {
   return !this->bus().ok() || (status & (IRQ_HEADER_VALID | IRQ_SYNCWORD_VALID)) != 0;
 }
 
-RadioEffects SX126xRadio::poll(uint32_t now, std::vector<uint8_t> &packet) {
+float SX126xRadio::read_rssi_instant(uint32_t now) {
+  // Reading a radio that sleeps would wake it. DIO1 signals a received packet that loop() has not read yet.
+  if (this->busy_ || this->state_ != RadioState::RADIO_STATE_IDLE || !this->commands_.receiving() ||
+      this->pending_irq_ != 0 || this->dio1_pin_->digital_read()) {
+    return NAN;
+  }
+  this->busy_ = true;
+  this->bus().begin();
+  const uint16_t status = this->commands_.read_irq();
+  float rssi = NAN;
+  if ((status & IRQ_PREAMBLE_DETECTED) == 0) {
+    this->preamble_seen_ = false;
+  } else if (!this->preamble_seen_) {
+    this->preamble_seen_ = true;
+    this->preamble_seen_ms_ = now;
+  } else if ((status & (IRQ_HEADER_VALID | IRQ_SYNCWORD_VALID)) == 0 &&
+             now - this->preamble_seen_ms_ >= this->applied_.preamble_hold_ms) {
+    // The flag stays set when no packet follows: a lone preamble, or noise taken as one
+    this->commands_.clear_irqs(IRQ_PREAMBLE_DETECTED);
+    this->preamble_seen_ = false;
+  }
+  if ((status & (IRQ_PREAMBLE_DETECTED | IRQ_HEADER_VALID | IRQ_SYNCWORD_VALID)) == 0) {
+    rssi = this->commands_.read_rssi_instant();
+  }
+  this->busy_ = false;
+  return this->bus().ok() ? rssi : NAN;
+}
+
+RadioEffects SX126xRadio::poll(uint32_t now, std::span<uint8_t, SX126X_MAX_PACKET_SIZE> packet) {
   if (this->busy_) {
     return {};
   }
@@ -238,7 +298,7 @@ RadioEffects SX126xRadio::poll(uint32_t now, std::vector<uint8_t> &packet) {
   return this->receive_(holding, now, packet);
 }
 
-RadioEffects SX126xRadio::receive_(bool holding, uint32_t now, std::vector<uint8_t> &packet) {
+RadioEffects SX126xRadio::receive_(bool holding, uint32_t now, std::span<uint8_t, SX126X_MAX_PACKET_SIZE> packet) {
   this->busy_ = true;
   this->bus().begin();
   // A packet whose read failed has had its flags cleared, so they are kept until it is read.
@@ -250,8 +310,9 @@ RadioEffects SX126xRadio::receive_(bool holding, uint32_t now, std::vector<uint8
     this->commands_.clear_irqs(status);
   }
   float rssi = 0, snr = 0;
+  uint8_t length = 0;
   if (received) {
-    this->commands_.read_packet(this->applied_.modulation, packet, rssi, snr);
+    this->commands_.read_packet(this->applied_.modulation, packet, length, rssi, snr);
   }
   const bool read = this->bus().ok();
   this->pending_irq_ = read ? 0 : status;
@@ -267,6 +328,7 @@ RadioEffects SX126xRadio::receive_(bool holding, uint32_t now, std::vector<uint8
   effects.received = read && received;
   effects.rssi = rssi;
   effects.snr = snr;
+  effects.packet_length = length;
   return effects;
 }
 
