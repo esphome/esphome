@@ -13,6 +13,9 @@
 namespace esphome::sx127x {
 
 static constexpr size_t SX127X_MAX_PACKET_SIZE = 255;  // the payload length register is 8 bits
+// Same range as the frequency config option
+static constexpr uint32_t MIN_FREQUENCY = 137000000;
+static constexpr uint32_t MAX_FREQUENCY = 1020000000;
 #ifdef USE_SX127X_LONG_PACKET
 // Each radio's own receive buffer, sized by code generation to the largest any configured radio needs
 static constexpr size_t SX127X_PACKET_BUFFER_SIZE = SX127X_LONG_PACKET_BUFFER_SIZE;
@@ -132,6 +135,9 @@ class SX127x final : public Component,
   void set_spreading_factor(uint8_t spreading_factor) { this->spreading_factor_ = spreading_factor; }
   void set_sync_value(const std::vector<uint8_t> &sync_value) { this->sync_value_ = sync_value; }
   void run_image_cal();
+  // Moves the radio to another frequency without a reset, then receives or sleeps as configured. Ignored unless idle;
+  // an unconfigured radio gets it at its next configuration. Run run_image_cal() after a band change.
+  void retune(uint32_t frequency);
   // Ignored while a send is on air; discards a held packet
   void configure();
   SX127xError transmit_packet(const uint8_t *data, size_t len);
@@ -151,6 +157,9 @@ class SX127x final : public Component,
   void register_listener(SX127xListener *listener) { this->listeners_.push_back(listener); }
   // True while a packet is being received, or has been received and not yet read; sending would lose it.
   bool is_receiving();
+  // The power on the channel, in dBm, while the radio listens with no packet arriving, which is the noise floor;
+  // NAN while it sends, sleeps or receives a packet
+  float get_rssi_instant();
   Trigger<ByteView, float, float> *get_packet_trigger() { return &this->packet_trigger_; }
 
  protected:
@@ -158,6 +167,8 @@ class SX127x final : public Component,
   struct AppliedSettings {
     uint32_t frequency{0};
     uint32_t payload_length{0};
+    // FSK: how long a detected preamble is taken as the start of a packet, while no sync word has followed
+    uint32_t preamble_hold_ms{0};
     uint8_t modulation{0};
     bool packet_mode{false};
     bool rx_start{false};
@@ -171,7 +182,6 @@ class SX127x final : public Component,
     uint32_t started_ms{0};
     uint32_t timeout_ms{0};
   };
-  static void IRAM_ATTR gpio_intr(SX127x *arg) { arg->enable_loop_soon_any_context(); }
   // Each returns the failure reason, or nullptr
   const LogString *configure_radio_();
   const LogString *image_cal_();
@@ -182,9 +192,16 @@ class SX127x final : public Component,
   bool enter_rx_();
   bool enter_tx_();
   bool can_change_mode_();
+  // False while a send is on air, a packet is held or a long packet is arriving
+  bool can_retune_();
   void change_mode_(uint8_t mode);
   // Puts the radio back in RX or sleep after a send or a held packet
   bool restore_();
+  // restore_() from standby
+  bool resume_();
+  // True if a received packet was left in the FIFO for loop()
+  bool hold_received_();
+  void write_frequency_(uint32_t frequency);
   // Retries configure() every second
   void fail_(const LogString *reason);
   bool packet_waiting_();
@@ -210,7 +227,6 @@ class SX127x final : public Component,
   void discard_too_long_(uint32_t length);
   void finish_long_packet_();
 #endif
-  void setup_irq_pin_(GPIOPin *pin, gpio::InterruptType type);
   Trigger<ByteView, float, float> packet_trigger_;
   std::vector<SX127xListener *> listeners_;
   alignas(4) std::array<uint8_t, SX127X_PACKET_BUFFER_SIZE> packet_;
@@ -229,6 +245,7 @@ class SX127x final : public Component,
   uint32_t deviation_;
   uint32_t frequency_;
   uint32_t payload_length_{0};
+  uint32_t preamble_seen_ms_{0};  // when get_rssi_instant() first saw the current PreambleDetect flag
 #ifdef USE_SX127X_LONG_PACKET
   uint32_t packet_last_byte_ms_{0};
   uint16_t packet_received_length_{0};
@@ -255,6 +272,7 @@ class SX127x final : public Component,
   bool packet_mode_{false};
   bool rx_start_{false};
   bool reconfigure_pending_{false};
+  bool preamble_seen_{false};
   RadioState state_{RadioState::RADIO_STATE_NEEDS_CONFIGURATION};
 };
 

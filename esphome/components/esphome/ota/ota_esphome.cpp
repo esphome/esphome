@@ -294,7 +294,9 @@ void ESPHomeOTAComponent::handle_handshake_() {
       }
 
       // Validate magic bytes
-      if (memcmp(this->handshake_buf_, MAGIC_BYTES, sizeof(MAGIC_BYTES)) != 0) {
+      uint8_t magic[sizeof(MAGIC_BYTES)];
+      progmem_memcpy(magic, MAGIC_BYTES, sizeof(MAGIC_BYTES));
+      if (memcmp(this->handshake_buf_, magic, sizeof(magic)) != 0) {
 #if ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_WARN
         char hex_buf[format_hex_pretty_size(HANDSHAKE_BUF_SIZE)];
         ESP_LOGW(TAG, "Magic bytes mismatch! %s",
@@ -379,7 +381,7 @@ void ESPHomeOTAComponent::handle_handshake_() {
           // Value initialized: a corrupt stream that back references the
           // window before it is filled then copies zeros, never stale memory.
           // Default placement, PSRAM first where present: the session lives for one
-          // upload and keeps 4.9 KB of internal heap free while it runs
+          // upload and keeps 6.0 KB of internal heap free while it runs
           this->inflate_ = RAMAllocator<InflateSession>().make_unique();
           if (this->inflate_ != nullptr) {
             this->handshake_buf_[1] |= SERVER_FEATURE_SUPPORTS_DEFLATE;

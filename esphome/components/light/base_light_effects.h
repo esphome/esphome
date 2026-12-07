@@ -157,7 +157,7 @@ class AutomationLightEffect : public LightEffect {
   Trigger<> trig_;
 };
 
-/// One strobe step. Codegen keeps the steps in a flash table, so it is read with progmem_memcpy.
+/// One strobe step. Codegen keeps the steps in a flash table, so it is read with progmem_load() or progmem_memcpy().
 struct StrobeLightEffectColor {
   float state;
   float brightness;
@@ -193,8 +193,7 @@ class StrobeLightEffect : public LightEffect {
 
     // Switch to next color
     this->at_color_ = (this->at_color_ + 1) % this->colors_.size();
-    StrobeLightEffectColor step;
-    progmem_memcpy(&step, &this->colors_[this->at_color_], sizeof(step));
+    const StrobeLightEffectColor step = progmem_load(&this->colors_[this->at_color_]);
     LightColorValues color(step.color_mode, step.state, step.brightness, step.color_brightness, step.red, step.green,
                            step.blue, step.white, step.color_temperature, step.cold_white, step.warm_white);
 
@@ -247,6 +246,10 @@ class FlickerLightEffect : public LightEffect {
     const float alpha = this->alpha_;
     const float beta = 1.0f - alpha;
     out.set_state(true);
+    // Copy these without noise: at their defaults the call would apply full color brightness and a color
+    // temperature of 0 mireds, which is clamped to the coldest the light supports (with a warning on every step)
+    out.set_color_brightness(remote.get_color_brightness());
+    out.set_color_temperature(remote.get_color_temperature());
     out.set_brightness(remote.get_brightness() * beta + current.get_brightness() * alpha +
                        (random_cubic_float() * this->intensity_));
     out.set_red(remote.get_red() * beta + current.get_red() * alpha + (random_cubic_float() * this->intensity_));
