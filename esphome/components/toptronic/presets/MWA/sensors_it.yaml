@@ -508,7 +508,7 @@ sensor:
       - multiply: 0.1
     unit_of_measurement: "\xB0C"
     icon: mdi:temperature-kelvin
-    device_class: temperature
+    device_class: temperature_delta
     state_class: measurement
   - platform: toptronic
     name: N. di serie (2)
@@ -608,7 +608,7 @@ sensor:
       - multiply: 0.1
     unit_of_measurement: "\xB0C"
     icon: mdi:temperature-kelvin
-    device_class: temperature
+    device_class: temperature_delta
     state_class: measurement
   - platform: toptronic
     name: N. di serie (3)
@@ -708,7 +708,7 @@ sensor:
       - multiply: 0.1
     unit_of_measurement: "\xB0C"
     icon: mdi:temperature-kelvin
-    device_class: temperature
+    device_class: temperature_delta
     state_class: measurement
   - platform: toptronic
     name: N. di serie (4)
@@ -808,7 +808,7 @@ sensor:
       - multiply: 0.1
     unit_of_measurement: "\xB0C"
     icon: mdi:temperature-kelvin
-    device_class: temperature
+    device_class: temperature_delta
     state_class: measurement
   - platform: toptronic
     name: N. di serie (5)
@@ -908,7 +908,7 @@ sensor:
       - multiply: 0.1
     unit_of_measurement: "\xB0C"
     icon: mdi:temperature-kelvin
-    device_class: temperature
+    device_class: temperature_delta
     state_class: measurement
   - platform: toptronic
     name: N. di serie (6)
@@ -1008,7 +1008,7 @@ sensor:
       - multiply: 0.1
     unit_of_measurement: "\xB0C"
     icon: mdi:temperature-kelvin
-    device_class: temperature
+    device_class: temperature_delta
     state_class: measurement
   - platform: toptronic
     name: N. di serie (7)
@@ -1108,7 +1108,7 @@ sensor:
       - multiply: 0.1
     unit_of_measurement: "\xB0C"
     icon: mdi:temperature-kelvin
-    device_class: temperature
+    device_class: temperature_delta
     state_class: measurement
   - platform: toptronic
     name: N. di serie (8)
@@ -1208,7 +1208,7 @@ sensor:
       - multiply: 0.1
     unit_of_measurement: "\xB0C"
     icon: mdi:temperature-kelvin
-    device_class: temperature
+    device_class: temperature_delta
     state_class: measurement
   - platform: toptronic
     name: N. di serie (9)
@@ -1308,7 +1308,7 @@ sensor:
       - multiply: 0.1
     unit_of_measurement: "\xB0C"
     icon: mdi:temperature-kelvin
-    device_class: temperature
+    device_class: temperature_delta
     state_class: measurement
   - platform: toptronic
     name: N. di serie (10)
@@ -1408,7 +1408,7 @@ sensor:
       - multiply: 0.1
     unit_of_measurement: "\xB0C"
     icon: mdi:temperature-kelvin
-    device_class: temperature
+    device_class: temperature_delta
     state_class: measurement
   - platform: toptronic
     name: N. di serie (11)
@@ -1508,7 +1508,7 @@ sensor:
       - multiply: 0.1
     unit_of_measurement: "\xB0C"
     icon: mdi:temperature-kelvin
-    device_class: temperature
+    device_class: temperature_delta
     state_class: measurement
   - platform: toptronic
     name: N. di serie (12)
@@ -1608,7 +1608,7 @@ sensor:
       - multiply: 0.1
     unit_of_measurement: "\xB0C"
     icon: mdi:temperature-kelvin
-    device_class: temperature
+    device_class: temperature_delta
     state_class: measurement
   - platform: toptronic
     name: N. di serie (13)
@@ -1708,7 +1708,7 @@ sensor:
       - multiply: 0.1
     unit_of_measurement: "\xB0C"
     icon: mdi:temperature-kelvin
-    device_class: temperature
+    device_class: temperature_delta
     state_class: measurement
   - platform: toptronic
     name: N. di serie (14)
@@ -1808,7 +1808,7 @@ sensor:
       - multiply: 0.1
     unit_of_measurement: "\xB0C"
     icon: mdi:temperature-kelvin
-    device_class: temperature
+    device_class: temperature_delta
     state_class: measurement
   - platform: toptronic
     name: N. di serie (15)
@@ -1908,7 +1908,7 @@ sensor:
       - multiply: 0.1
     unit_of_measurement: "\xB0C"
     icon: mdi:temperature-kelvin
-    device_class: temperature
+    device_class: temperature_delta
     state_class: measurement
   - platform: toptronic
     name: N. di serie (16)
@@ -2008,7 +2008,7 @@ sensor:
       - multiply: 0.1
     unit_of_measurement: "\xB0C"
     icon: mdi:temperature-kelvin
-    device_class: temperature
+    device_class: temperature_delta
     state_class: measurement
   - platform: toptronic
     name: N. di serie (17)

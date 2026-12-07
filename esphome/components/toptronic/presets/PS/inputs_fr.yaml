@@ -12,7 +12,7 @@ number:
     decimal: 1
     unit_of_measurement: "\xB0C"
     icon: mdi:temperature-kelvin
-    device_class: temperature
+    device_class: temperature_delta
   - platform: toptronic
     name: Val cons acc refroid (offset) Smart-Grid
     device_type: PS
@@ -26,4 +26,4 @@ number:
     decimal: 1
     unit_of_measurement: "\xB0C"
     icon: mdi:temperature-kelvin
-    device_class: temperature
+    device_class: temperature_delta

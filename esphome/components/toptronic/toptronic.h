@@ -4,6 +4,7 @@
 #include "esphome/components/sensor/sensor.h"
 #include "esphome/core/component.h"
 #include "esphome/core/helpers.h"
+#include "esphome/core/progmem.h"
 #ifdef USE_TEXT_SENSOR
 #include "esphome/components/text_sensor/text_sensor.h"
 #endif
@@ -64,7 +65,7 @@ static constexpr size_t MAX_OPTIONS = 8;
 #endif
 struct Option {
   uint8_t value;
-  const char *text;  // codegen string literal, valid for the life of the program
+  ProgmemStr text;  // codegen literal, in flash on ESP8266
 };
 
 // Addressing shared by every entity. A read entity adds PollingComponent on top; a write entity is a
@@ -163,10 +164,10 @@ class TopTronicTextSensor final : public text_sensor::TextSensor, public TopTron
  public:
   /// Returns the text for a value, or nullptr when the value does not fit the uint8_t option list or
   /// is not in it. The caller then keeps the last state instead of publishing an invalid one.
-  const char *parse_value(const uint8_t *data, size_t len) const;
+  ProgmemStr parse_value(const uint8_t *data, size_t len) const;
   SensorType type() const override { return SensorType::SENSOR_TYPE_TEXT; }
   const LogString *get_log_name() const override { return this->text_sensor::TextSensor::get_log_name(); }
-  void add_option(uint8_t value, const char *text) { this->options_.push_back({value, text}); }
+  void add_option(uint8_t value, ProgmemStr text) { this->options_.push_back({value, text}); }
 
  protected:
   StaticVector<Option, MAX_OPTIONS> options_;

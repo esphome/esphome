@@ -265,7 +265,7 @@ sensor:
       - multiply: 0.1
     unit_of_measurement: "\xB0C"
     icon: mdi:temperature-kelvin
-    device_class: temperature
+    device_class: temperature_delta
     state_class: measurement
     internal: true
   - platform: toptronic
@@ -280,7 +280,7 @@ sensor:
       - multiply: 0.1
     unit_of_measurement: "\xB0C"
     icon: mdi:temperature-kelvin
-    device_class: temperature
+    device_class: temperature_delta
     state_class: measurement
     internal: true
   - platform: toptronic
@@ -295,7 +295,7 @@ sensor:
       - multiply: 0.1
     unit_of_measurement: "\xB0C"
     icon: mdi:temperature-kelvin
-    device_class: temperature
+    device_class: temperature_delta
     state_class: measurement
     internal: true
   - platform: toptronic
@@ -310,7 +310,7 @@ sensor:
       - multiply: 0.1
     unit_of_measurement: "\xB0C"
     icon: mdi:temperature-kelvin
-    device_class: temperature
+    device_class: temperature_delta
     state_class: measurement
     internal: true
   - platform: toptronic
@@ -325,7 +325,7 @@ sensor:
       - multiply: 0.1
     unit_of_measurement: "\xB0C"
     icon: mdi:temperature-kelvin
-    device_class: temperature
+    device_class: temperature_delta
     state_class: measurement
     internal: true
   - platform: toptronic
@@ -340,7 +340,7 @@ sensor:
       - multiply: 0.1
     unit_of_measurement: "\xB0C"
     icon: mdi:temperature-kelvin
-    device_class: temperature
+    device_class: temperature_delta
     state_class: measurement
     internal: true
 text_sensor:

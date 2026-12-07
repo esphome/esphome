@@ -791,7 +791,7 @@ sensor:
       - multiply: 0.1
     unit_of_measurement: "\xB0C"
     icon: mdi:temperature-kelvin
-    device_class: temperature
+    device_class: temperature_delta
     state_class: measurement
   - platform: toptronic
     name: "Message d\u2019erreur - octet d\u2019\xE9tat bus M (2)"
@@ -917,7 +917,7 @@ sensor:
       - multiply: 0.1
     unit_of_measurement: "\xB0C"
     icon: mdi:temperature-kelvin
-    device_class: temperature
+    device_class: temperature_delta
     state_class: measurement
   - platform: toptronic
     name: "Message d\u2019erreur - octet d\u2019\xE9tat bus M (3)"
@@ -1043,7 +1043,7 @@ sensor:
       - multiply: 0.1
     unit_of_measurement: "\xB0C"
     icon: mdi:temperature-kelvin
-    device_class: temperature
+    device_class: temperature_delta
     state_class: measurement
   - platform: toptronic
     name: "Message d\u2019erreur - octet d\u2019\xE9tat bus M (4)"
@@ -1169,7 +1169,7 @@ sensor:
       - multiply: 0.1
     unit_of_measurement: "\xB0C"
     icon: mdi:temperature-kelvin
-    device_class: temperature
+    device_class: temperature_delta
     state_class: measurement
   - platform: toptronic
     name: "Message d\u2019erreur - octet d\u2019\xE9tat bus M (5)"
@@ -1295,7 +1295,7 @@ sensor:
       - multiply: 0.1
     unit_of_measurement: "\xB0C"
     icon: mdi:temperature-kelvin
-    device_class: temperature
+    device_class: temperature_delta
     state_class: measurement
   - platform: toptronic
     name: "Message d\u2019erreur - octet d\u2019\xE9tat bus M (6)"
@@ -1421,7 +1421,7 @@ sensor:
       - multiply: 0.1
     unit_of_measurement: "\xB0C"
     icon: mdi:temperature-kelvin
-    device_class: temperature
+    device_class: temperature_delta
     state_class: measurement
   - platform: toptronic
     name: "Message d\u2019erreur - octet d\u2019\xE9tat bus M (7)"
@@ -1547,7 +1547,7 @@ sensor:
       - multiply: 0.1
     unit_of_measurement: "\xB0C"
     icon: mdi:temperature-kelvin
-    device_class: temperature
+    device_class: temperature_delta
     state_class: measurement
   - platform: toptronic
     name: "Message d\u2019erreur - octet d\u2019\xE9tat bus M (8)"
@@ -1673,7 +1673,7 @@ sensor:
       - multiply: 0.1
     unit_of_measurement: "\xB0C"
     icon: mdi:temperature-kelvin
-    device_class: temperature
+    device_class: temperature_delta
     state_class: measurement
   - platform: toptronic
     name: "Message d\u2019erreur - octet d\u2019\xE9tat bus M (9)"
@@ -1799,7 +1799,7 @@ sensor:
       - multiply: 0.1
     unit_of_measurement: "\xB0C"
     icon: mdi:temperature-kelvin
-    device_class: temperature
+    device_class: temperature_delta
     state_class: measurement
   - platform: toptronic
     name: "Message d\u2019erreur - octet d\u2019\xE9tat bus M (10)"
@@ -1925,7 +1925,7 @@ sensor:
       - multiply: 0.1
     unit_of_measurement: "\xB0C"
     icon: mdi:temperature-kelvin
-    device_class: temperature
+    device_class: temperature_delta
     state_class: measurement
   - platform: toptronic
     name: "Message d\u2019erreur - octet d\u2019\xE9tat bus M (11)"
@@ -2051,7 +2051,7 @@ sensor:
       - multiply: 0.1
     unit_of_measurement: "\xB0C"
     icon: mdi:temperature-kelvin
-    device_class: temperature
+    device_class: temperature_delta
     state_class: measurement
   - platform: toptronic
     name: "Message d\u2019erreur - octet d\u2019\xE9tat bus M (12)"
@@ -2177,7 +2177,7 @@ sensor:
       - multiply: 0.1
     unit_of_measurement: "\xB0C"
     icon: mdi:temperature-kelvin
-    device_class: temperature
+    device_class: temperature_delta
     state_class: measurement
   - platform: toptronic
     name: "Message d\u2019erreur - octet d\u2019\xE9tat bus M (13)"
@@ -2303,7 +2303,7 @@ sensor:
       - multiply: 0.1
     unit_of_measurement: "\xB0C"
     icon: mdi:temperature-kelvin
-    device_class: temperature
+    device_class: temperature_delta
     state_class: measurement
   - platform: toptronic
     name: "Message d\u2019erreur - octet d\u2019\xE9tat bus M (14)"
@@ -2429,7 +2429,7 @@ sensor:
       - multiply: 0.1
     unit_of_measurement: "\xB0C"
     icon: mdi:temperature-kelvin
-    device_class: temperature
+    device_class: temperature_delta
     state_class: measurement
   - platform: toptronic
     name: "Message d\u2019erreur - octet d\u2019\xE9tat bus M (15)"
@@ -2555,7 +2555,7 @@ sensor:
       - multiply: 0.1
     unit_of_measurement: "\xB0C"
     icon: mdi:temperature-kelvin
-    device_class: temperature
+    device_class: temperature_delta
     state_class: measurement
   - platform: toptronic
     name: "Message d\u2019erreur - octet d\u2019\xE9tat bus M (16)"
@@ -2681,7 +2681,7 @@ sensor:
       - multiply: 0.1
     unit_of_measurement: "\xB0C"
     icon: mdi:temperature-kelvin
-    device_class: temperature
+    device_class: temperature_delta
     state_class: measurement
   - platform: toptronic
     name: "Message d\u2019erreur - octet d\u2019\xE9tat bus M (17)"

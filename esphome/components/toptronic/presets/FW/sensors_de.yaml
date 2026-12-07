@@ -791,7 +791,7 @@ sensor:
       - multiply: 0.1
     unit_of_measurement: "\xB0C"
     icon: mdi:temperature-kelvin
-    device_class: temperature
+    device_class: temperature_delta
     state_class: measurement
   - platform: toptronic
     name: Fehlermeldung - Mbus Status Byte (2)
@@ -917,7 +917,7 @@ sensor:
       - multiply: 0.1
     unit_of_measurement: "\xB0C"
     icon: mdi:temperature-kelvin
-    device_class: temperature
+    device_class: temperature_delta
     state_class: measurement
   - platform: toptronic
     name: Fehlermeldung - Mbus Status Byte (3)
@@ -1043,7 +1043,7 @@ sensor:
       - multiply: 0.1
     unit_of_measurement: "\xB0C"
     icon: mdi:temperature-kelvin
-    device_class: temperature
+    device_class: temperature_delta
     state_class: measurement
   - platform: toptronic
     name: Fehlermeldung - Mbus Status Byte (4)
@@ -1169,7 +1169,7 @@ sensor:
       - multiply: 0.1
     unit_of_measurement: "\xB0C"
     icon: mdi:temperature-kelvin
-    device_class: temperature
+    device_class: temperature_delta
     state_class: measurement
   - platform: toptronic
     name: Fehlermeldung - Mbus Status Byte (5)
@@ -1295,7 +1295,7 @@ sensor:
       - multiply: 0.1
     unit_of_measurement: "\xB0C"
     icon: mdi:temperature-kelvin
-    device_class: temperature
+    device_class: temperature_delta
     state_class: measurement
   - platform: toptronic
     name: Fehlermeldung - Mbus Status Byte (6)
@@ -1421,7 +1421,7 @@ sensor:
       - multiply: 0.1
     unit_of_measurement: "\xB0C"
     icon: mdi:temperature-kelvin
-    device_class: temperature
+    device_class: temperature_delta
     state_class: measurement
   - platform: toptronic
     name: Fehlermeldung - Mbus Status Byte (7)
@@ -1547,7 +1547,7 @@ sensor:
       - multiply: 0.1
     unit_of_measurement: "\xB0C"
     icon: mdi:temperature-kelvin
-    device_class: temperature
+    device_class: temperature_delta
     state_class: measurement
   - platform: toptronic
     name: Fehlermeldung - Mbus Status Byte (8)
@@ -1673,7 +1673,7 @@ sensor:
       - multiply: 0.1
     unit_of_measurement: "\xB0C"
     icon: mdi:temperature-kelvin
-    device_class: temperature
+    device_class: temperature_delta
     state_class: measurement
   - platform: toptronic
     name: Fehlermeldung - Mbus Status Byte (9)
@@ -1799,7 +1799,7 @@ sensor:
       - multiply: 0.1
     unit_of_measurement: "\xB0C"
     icon: mdi:temperature-kelvin
-    device_class: temperature
+    device_class: temperature_delta
     state_class: measurement
   - platform: toptronic
     name: Fehlermeldung - Mbus Status Byte (10)
@@ -1925,7 +1925,7 @@ sensor:
       - multiply: 0.1
     unit_of_measurement: "\xB0C"
     icon: mdi:temperature-kelvin
-    device_class: temperature
+    device_class: temperature_delta
     state_class: measurement
   - platform: toptronic
     name: Fehlermeldung - Mbus Status Byte (11)
@@ -2051,7 +2051,7 @@ sensor:
       - multiply: 0.1
     unit_of_measurement: "\xB0C"
     icon: mdi:temperature-kelvin
-    device_class: temperature
+    device_class: temperature_delta
     state_class: measurement
   - platform: toptronic
     name: Fehlermeldung - Mbus Status Byte (12)
@@ -2177,7 +2177,7 @@ sensor:
       - multiply: 0.1
     unit_of_measurement: "\xB0C"
     icon: mdi:temperature-kelvin
-    device_class: temperature
+    device_class: temperature_delta
     state_class: measurement
   - platform: toptronic
     name: Fehlermeldung - Mbus Status Byte (13)
@@ -2303,7 +2303,7 @@ sensor:
       - multiply: 0.1
     unit_of_measurement: "\xB0C"
     icon: mdi:temperature-kelvin
-    device_class: temperature
+    device_class: temperature_delta
     state_class: measurement
   - platform: toptronic
     name: Fehlermeldung - Mbus Status Byte (14)
@@ -2429,7 +2429,7 @@ sensor:
       - multiply: 0.1
     unit_of_measurement: "\xB0C"
     icon: mdi:temperature-kelvin
-    device_class: temperature
+    device_class: temperature_delta
     state_class: measurement
   - platform: toptronic
     name: Fehlermeldung - Mbus Status Byte (15)
@@ -2555,7 +2555,7 @@ sensor:
       - multiply: 0.1
     unit_of_measurement: "\xB0C"
     icon: mdi:temperature-kelvin
-    device_class: temperature
+    device_class: temperature_delta
     state_class: measurement
   - platform: toptronic
     name: Fehlermeldung - Mbus Status Byte (16)
@@ -2681,7 +2681,7 @@ sensor:
       - multiply: 0.1
     unit_of_measurement: "\xB0C"
     icon: mdi:temperature-kelvin
-    device_class: temperature
+    device_class: temperature_delta
     state_class: measurement
   - platform: toptronic
     name: Fehlermeldung - Mbus Status Byte (17)

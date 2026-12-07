@@ -53,6 +53,6 @@ async def to_code(config: ConfigType) -> None:
 
     for value, text in zip(config[CONF_VALUES], config[CONF_OPTIONS], strict=True):
         _request_option(str(sens))
-        cg.add(sens.add_option(value, text))
+        cg.add(sens.add_option(value, cg.FlashStringLiteral(text)))
 
     cg.add(register_sensor(tt, sens))

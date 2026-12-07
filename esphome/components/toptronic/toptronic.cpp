@@ -226,7 +226,7 @@ void TopTronicNumber::control(float value) {
 }
 #endif
 #ifdef USE_TEXT_SENSOR
-const char *TopTronicTextSensor::parse_value(const uint8_t *data, size_t len) const {
+ProgmemStr TopTronicTextSensor::parse_value(const uint8_t *data, size_t len) const {
   if (len == 0)
     return nullptr;
   // The option list is keyed by uint8_t, so a wider value would be truncated into an unrelated
@@ -812,7 +812,7 @@ void TopTronic::interpret_message_(const uint8_t *data, size_t len) {
 #ifdef USE_TEXT_SENSOR
   if (sensor_base->type() == SensorType::SENSOR_TYPE_TEXT) {
     auto *sensor = static_cast<TopTronicTextSensor *>(sensor_base);
-    if (const char *text = sensor->parse_value(data + value_off, value_len); text != nullptr)
+    if (ProgmemStr text = sensor->parse_value(data + value_off, value_len); text != nullptr)
       sensor->publish_state(text);
   }
 #endif

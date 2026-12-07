@@ -124,7 +124,7 @@ number:
     decimal: 1
     unit_of_measurement: "\xB0C"
     icon: mdi:temperature-kelvin
-    device_class: temperature
+    device_class: temperature_delta
   - platform: toptronic
     name: SmartGrid Offset Raum-Sollw. Heizen (1)
     device_type: WEZ
@@ -138,7 +138,7 @@ number:
     decimal: 1
     unit_of_measurement: "\xB0C"
     icon: mdi:temperature-kelvin
-    device_class: temperature
+    device_class: temperature_delta
   - platform: toptronic
     name: SmartGrid Offset Raum-Sollw. Heizen (2)
     device_type: WEZ
@@ -152,7 +152,7 @@ number:
     decimal: 1
     unit_of_measurement: "\xB0C"
     icon: mdi:temperature-kelvin
-    device_class: temperature
+    device_class: temperature_delta
   - platform: toptronic
     name: SmartGrid Offset Raum-Sollw. Heizen (3)
     device_type: WEZ
@@ -166,7 +166,7 @@ number:
     decimal: 1
     unit_of_measurement: "\xB0C"
     icon: mdi:temperature-kelvin
-    device_class: temperature
+    device_class: temperature_delta
   - platform: toptronic
     name: "SmartGrid Offset Raum-Sollw. K\xFChlen (1)"
     device_type: WEZ
@@ -180,7 +180,7 @@ number:
     decimal: 1
     unit_of_measurement: "\xB0C"
     icon: mdi:temperature-kelvin
-    device_class: temperature
+    device_class: temperature_delta
   - platform: toptronic
     name: "SmartGrid Offset Raum-Sollw. K\xFChlen (2)"
     device_type: WEZ
@@ -194,7 +194,7 @@ number:
     decimal: 1
     unit_of_measurement: "\xB0C"
     icon: mdi:temperature-kelvin
-    device_class: temperature
+    device_class: temperature_delta
 select:
   - platform: toptronic
     name: Betriebswahl Heizung (1)

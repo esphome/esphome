@@ -203,3 +203,22 @@ def test_numbers_scale_like_their_sensor() -> None:
                 f"{number.get('decimal', 0)} expects multiply {expected}, sensor has {actual}"
             )
     assert not problems, "number and sensor disagree:\n" + "\n".join(problems)
+
+
+def test_temperature_differences_use_temperature_delta() -> None:
+    """Home Assistant would convert an offset in °C like an absolute temperature."""
+    differences = {
+        (device_type, *_key(platform, entry))
+        for device_type, _, language, path in ALL_FILES
+        if language == "en"
+        for platform, entry in _entries(path)
+        if entry.get("unit_of_measurement") == "°C"
+        and any(word in entry["name"].lower() for word in ("offset", "differential"))
+    }
+    assert differences
+    for device_type, _, _, path in ALL_FILES:
+        for platform, entry in _entries(path):
+            if (device_type, *_key(platform, entry)) in differences:
+                assert entry["device_class"] == "temperature_delta", (
+                    f"{path.name}: {entry['name']!r} is a temperature difference"
+                )
