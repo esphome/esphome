@@ -3,7 +3,7 @@ from esphome.components import tcp_uart, uart
 from esphome.components.const import CONF_ROLE
 from esphome.components.tcp_uart import DOMAIN as TCP_UART_DOMAIN
 import esphome.config_validation as cv
-from esphome.const import CONF_ID, CONF_UART_ID
+from esphome.const import CONF_ID, CONF_MAX_CONNECTIONS, CONF_UART_ID
 from esphome.cpp_generator import MockObjClass
 import esphome.final_validate as fv
 from esphome.types import ConfigType
@@ -46,6 +46,15 @@ def _final_validate(config: ConfigType) -> None:
         raise cv.Invalid(
             "uart_id must be a hardware UART, not a tcp_uart or another virtual UART.",
             [CONF_UART_ID],
+        )
+    # One RFC 2217 session has one decoder and one line state; several connections would share them.
+    link = full_config.get_config_for_path(
+        full_config.get_path_for_id(config[CONF_TCP_UART_ID])[:-1]
+    )
+    if link.get(CONF_MAX_CONNECTIONS, 1) > 1:
+        raise cv.Invalid(
+            f"tcp_uart_id must have {CONF_MAX_CONNECTIONS} 1, an RFC 2217 session needs a single connection.",
+            [CONF_TCP_UART_ID],
         )
     for key in (CONF_TCP_UART_ID, CONF_UART_ID):
         uart.claim_exclusive(config, DOMAIN, key)

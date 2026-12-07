@@ -9,6 +9,7 @@ from esphome.const import (
     CONF_DEBUG,
     CONF_DUMMY_RECEIVER,
     CONF_ID,
+    CONF_MAX_CONNECTIONS,
     CONF_UART_ID,
     PlatformFramework,
 )
@@ -127,6 +128,15 @@ def test_testing_mode_allows_a_shared_bus(
         _full_config(modbus=[{CONF_ID: ID("hub"), CONF_UART_ID: ID("uart_0")}]),
     )
     _final_validate(_entry())
+
+
+def test_rejects_a_pooled_tcp_uart(set_core_config: SetCoreConfigCallable) -> None:
+    full = _full_config()
+    full["tcp_uart"][1][CONF_MAX_CONNECTIONS] = 2
+    _set(set_core_config, full)
+    _final_validate(_entry("uart_0", "link"))
+    with pytest.raises(cv.Invalid, match="max_connections 1"):
+        _final_validate(_entry("uart_1", "link2"))
 
 
 def test_rejects_dummy_receiver(set_core_config: SetCoreConfigCallable) -> None:
