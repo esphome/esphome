@@ -113,12 +113,29 @@ struct ZoneOfNumbers {
 };
 #endif
 
+#ifdef USE_SENSOR
+struct TargetSensors {
+  sensor::SensorWithDedup<int16_t> x;
+  sensor::SensorWithDedup<int16_t> y;
+  sensor::SensorWithDedup<int16_t> speed;
+  sensor::SensorWithDedup<float> angle;
+  sensor::SensorWithDedup<uint16_t> distance;
+  sensor::SensorWithDedup<uint16_t> resolution;
+};
+
+struct ZoneSensors {
+  sensor::SensorWithDedup<uint8_t> target_count;
+  sensor::SensorWithDedup<uint8_t> still_target_count;
+  sensor::SensorWithDedup<uint8_t> moving_target_count;
+};
+#endif
+
 class LD2450Component : public Component, public uart::UARTDevice {
 #ifdef USE_BINARY_SENSOR
   SUB_BINARY_SENSOR(connected)
-  SUB_BINARY_SENSOR(moving_target)
-  SUB_BINARY_SENSOR(still_target)
-  SUB_BINARY_SENSOR(target)
+  SUB_BINARY_SENSOR(has_moving_target)
+  SUB_BINARY_SENSOR(has_still_target)
+  SUB_BINARY_SENSOR(has_target)
 #endif
 #ifdef USE_SENSOR
   SUB_SENSOR_WITH_DEDUP(moving_target_count, uint8_t)
@@ -126,7 +143,7 @@ class LD2450Component : public Component, public uart::UARTDevice {
   SUB_SENSOR_WITH_DEDUP(target_count, uint8_t)
 #endif
 #ifdef USE_TEXT_SENSOR
-  SUB_TEXT_SENSOR(mac)
+  SUB_TEXT_SENSOR(mac_address)
   SUB_TEXT_SENSOR(version)
 #endif
 #ifdef USE_NUMBER
@@ -171,7 +188,7 @@ class LD2450Component : public Component, public uart::UARTDevice {
   void publish_zone_type();
   void factory_reset();
 #ifdef USE_TEXT_SENSOR
-  void set_direction_text_sensor(uint8_t target, text_sensor::TextSensor *s);
+  void set_target_direction_text_sensor(uint8_t target, text_sensor::TextSensor *s);
 #endif
 #ifdef USE_LD2450_TARGET_XY
   void set_target_xy_text_sensor(uint8_t target, text_sensor::TextSensor *s);
@@ -181,15 +198,15 @@ class LD2450Component : public Component, public uart::UARTDevice {
   void set_zone_numbers(uint8_t zone, number::Number *x1, number::Number *y1, number::Number *x2, number::Number *y2);
 #endif
 #ifdef USE_SENSOR
-  void set_move_x_sensor(uint8_t target, sensor::Sensor *s);
-  void set_move_y_sensor(uint8_t target, sensor::Sensor *s);
-  void set_move_speed_sensor(uint8_t target, sensor::Sensor *s);
-  void set_move_angle_sensor(uint8_t target, sensor::Sensor *s);
-  void set_move_distance_sensor(uint8_t target, sensor::Sensor *s);
-  void set_move_resolution_sensor(uint8_t target, sensor::Sensor *s);
-  void set_zone_target_count_sensor(uint8_t zone, sensor::Sensor *s);
-  void set_zone_still_target_count_sensor(uint8_t zone, sensor::Sensor *s);
-  void set_zone_moving_target_count_sensor(uint8_t zone, sensor::Sensor *s);
+  SUB_SENSOR_INDEXED_WITH_DEDUP(target_x, target_sensors_, x)
+  SUB_SENSOR_INDEXED_WITH_DEDUP(target_y, target_sensors_, y)
+  SUB_SENSOR_INDEXED_WITH_DEDUP(target_speed, target_sensors_, speed)
+  SUB_SENSOR_INDEXED_WITH_DEDUP(target_angle, target_sensors_, angle)
+  SUB_SENSOR_INDEXED_WITH_DEDUP(target_distance, target_sensors_, distance)
+  SUB_SENSOR_INDEXED_WITH_DEDUP(target_resolution, target_sensors_, resolution)
+  SUB_SENSOR_INDEXED_WITH_DEDUP(zone_target_count, zone_sensors_, target_count)
+  SUB_SENSOR_INDEXED_WITH_DEDUP(zone_still_target_count, zone_sensors_, still_target_count)
+  SUB_SENSOR_INDEXED_WITH_DEDUP(zone_moving_target_count, zone_sensors_, moving_target_count)
 #endif
 #ifdef LD2450_POLYGON_ZONE_COUNT
   void register_polygon_zone(PolygonZone *zone) { this->polygon_zones_.push_back(zone); }
@@ -267,15 +284,8 @@ class LD2450Component : public Component, public uart::UARTDevice {
   ZoneOfNumbers zone_numbers_[MAX_ZONES];
 #endif
 #ifdef USE_SENSOR
-  std::array<sensor::SensorWithDedup<int16_t>, MAX_TARGETS> move_x_sensors_{};
-  std::array<sensor::SensorWithDedup<int16_t>, MAX_TARGETS> move_y_sensors_{};
-  std::array<sensor::SensorWithDedup<int16_t>, MAX_TARGETS> move_speed_sensors_{};
-  std::array<sensor::SensorWithDedup<float>, MAX_TARGETS> move_angle_sensors_{};
-  std::array<sensor::SensorWithDedup<uint16_t>, MAX_TARGETS> move_distance_sensors_{};
-  std::array<sensor::SensorWithDedup<uint16_t>, MAX_TARGETS> move_resolution_sensors_{};
-  std::array<sensor::SensorWithDedup<uint8_t>, MAX_ZONES> zone_target_count_sensors_{};
-  std::array<sensor::SensorWithDedup<uint8_t>, MAX_ZONES> zone_still_target_count_sensors_{};
-  std::array<sensor::SensorWithDedup<uint8_t>, MAX_ZONES> zone_moving_target_count_sensors_{};
+  std::array<TargetSensors, MAX_TARGETS> target_sensors_{};
+  std::array<ZoneSensors, MAX_ZONES> zone_sensors_{};
 #endif
 #ifdef USE_TEXT_SENSOR
   std::array<text_sensor::TextSensor *, MAX_TARGETS> direction_text_sensors_{};

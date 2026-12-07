@@ -43,8 +43,9 @@ uart_mock:
               case 0x16:  // voltage
                 raw = 0x2A1B3C;
                 break;
-              default:
-                return;
+              default:  // per-channel current, power and energy: distinct per register
+                raw = address * 1000u;
+                break;
             }
             const uint8_t l = raw & 0xFF, m = (raw >> 8) & 0xFF, h = (raw >> 16) & 0xFF;
             std::vector<uint8_t> reply{l, m, h, static_cast<uint8_t>((address + l + m + h) ^ 0xFF)};
@@ -62,3 +63,27 @@ sensor:
       name: Temperature
     voltage:
       name: Voltage
+    channel_1:
+      current: Ch1 Current
+      power: Ch1 Power
+      energy: Ch1 Energy
+    channel_2:
+      current: Ch2 Current
+      power: Ch2 Power
+      energy: Ch2 Energy
+    channel_3:
+      current: Ch3 Current
+      power: Ch3 Power
+      energy: Ch3 Energy
+    channel_4:
+      current: Ch4 Current
+      power: Ch4 Power
+      energy: Ch4 Energy
+    channel_5:
+      current: Ch5 Current
+      power: Ch5 Power
+      energy: Ch5 Energy
+    channel_6:
+      current: Ch6 Current
+      power: Ch6 Power
+      energy: Ch6 Energy
