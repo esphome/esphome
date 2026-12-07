@@ -61,8 +61,10 @@ struct SampleTensor {
   size_t samples() const {
     return this->type == SampleType::SAMPLE_TYPE_FLOAT32 ? this->bytes / sizeof(float) : this->bytes;
   }
-  /// False for a quantized tensor without a scale, which would read and write nothing but silence.
-  bool has_scale() const { return this->type == SampleType::SAMPLE_TYPE_FLOAT32 || this->scale != 0.0f; }
+  /// False for a quantized tensor whose scale is not a positive number, which would turn audio into silence or noise.
+  bool has_scale() const {
+    return this->type == SampleType::SAMPLE_TYPE_FLOAT32 || (std::isfinite(this->scale) && this->scale > 0.0f);
+  }
 };
 
 /// Write one frame of 16-bit samples into @p tensor.

@@ -41,7 +41,7 @@ bool WaveformInputPipeline::fill(TfLiteTensor *input, const uint8_t *src, size_t
     return false;
   }
   if (!tensor.has_scale()) {
-    ESP_LOGE(TAG, "The quantized input tensor has no scale");
+    ESP_LOGE(TAG, "The quantized input tensor has no usable scale");
     return false;
   }
   if (!accepts_frame(tensor, size)) {
@@ -68,7 +68,7 @@ bool WaveformDecoder::decode(TfLiteTensor *const *outputs, size_t count) {
     return false;
   }
   if (!tensor.has_scale()) {
-    ESP_LOGE(TAG, "The quantized output tensor has no scale");
+    ESP_LOGE(TAG, "The quantized output tensor has no usable scale");
     return false;
   }
   if (!fits_buffer(tensor, this->capacity_)) {

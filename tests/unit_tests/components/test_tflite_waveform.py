@@ -19,9 +19,20 @@ def validate(inputs: list[TensorSpec], outputs: list[TensorSpec]) -> None:
 @pytest.mark.parametrize("shape", ((1, 256), (1, 256, 1)))
 @pytest.mark.parametrize("tensor_type", ("float32", "int8", "uint8"))
 def test_a_waveform_model_is_accepted(shape: tuple[int, ...], tensor_type: str) -> None:
-    spec = TensorSpec(shape, tensor_type)
+    spec = TensorSpec(shape, tensor_type, scale=1 / 128)
 
     validate([spec], [spec])
+
+
+@pytest.mark.parametrize("scale", (0.0, -0.5, 1.0, float("inf"), float("nan")))
+@pytest.mark.parametrize("role", ("input", "output"))
+def test_a_quantized_tensor_needs_a_usable_scale(scale: float, role: str) -> None:
+    good = TensorSpec((1, 256), "float32")
+    bad = TensorSpec((1, 256), "int8", scale=scale)
+    inputs, outputs = ([bad], [good]) if role == "input" else ([good], [bad])
+
+    with pytest.raises(cv.Invalid, match=f"quantized {role} without a usable scale"):
+        validate(inputs, outputs)
 
 
 @pytest.mark.parametrize(

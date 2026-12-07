@@ -108,4 +108,14 @@ TEST(WaveformTest, AnOutputMustFitTheBuffer) {
   EXPECT_FALSE(fits_buffer({SampleType::SAMPLE_TYPE_FLOAT32, data, 0, 0.0f, 0}, 4));
 }
 
+TEST(WaveformTest, AQuantizedTensorNeedsAFinitePositiveScale) {
+  int8_t data[2] = {};
+  EXPECT_TRUE(accepts_frame(tensor_of(SampleType::SAMPLE_TYPE_INT8, data, 0.5f, 0), 4));
+  for (const float scale : {0.0f, -0.5f, NAN, INFINITY}) {
+    const SampleTensor tensor = tensor_of(SampleType::SAMPLE_TYPE_INT8, data, scale, 0);
+    EXPECT_FALSE(accepts_frame(tensor, 4)) << scale;
+    EXPECT_FALSE(fits_buffer(tensor, 2)) << scale;
+  }
+}
+
 }  // namespace esphome::tflite_waveform::testing

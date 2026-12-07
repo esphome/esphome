@@ -58,6 +58,15 @@ def _is_waveform(spec: TensorSpec) -> bool:
     )
 
 
+def _has_usable_scale(spec: TensorSpec) -> bool:
+    """Whether one step of a quantized tensor is a fraction of full scale, which is 1.0.
+
+    The reader assumes a scale of 1 for a tensor without quantization parameters, which
+    the device would read as a scale of 0.
+    """
+    return spec.type == "float32" or 0.0 < spec.scale < 1.0
+
+
 def validate_model_io(model_path: Path) -> int:
     """Reject a model that does not turn one frame into another; return its output size."""
     try:
@@ -76,6 +85,11 @@ def validate_model_io(model_path: Path) -> int:
                 f"Model '{name}' declares the {role} {tensors[0].type} "
                 f"{list(tensors[0].shape)}; a waveform model needs [1, samples] or "
                 f"[1, samples, 1] of type {', '.join(SAMPLE_TYPES)}"
+            )
+        if not _has_usable_scale(tensors[0]):
+            raise cv.Invalid(
+                f"Model '{name}' declares a quantized {role} without a usable scale; "
+                f"a waveform needs a scale above 0 and below 1"
             )
     return model_io.outputs[0].shape[1]
 
