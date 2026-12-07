@@ -2,7 +2,6 @@ import esphome.codegen as cg
 from esphome.components import uart
 import esphome.config_validation as cv
 from esphome.const import CONF_TAG
-from esphome.cpp_generator import MockObj
 from esphome.types import ConfigType
 
 CODEOWNERS = ["@FredM67"]
@@ -18,7 +17,7 @@ CONF_MK2PVROUTER_ID = "mk2pvrouter_id"
 # which needs room for a trailing null terminator.
 MAX_TAG_LEN = 7
 
-MK2PVROUTER_LISTENER_SCHEMA = cv.Schema(
+MK2PVROUTER_CHILD_SCHEMA = cv.Schema(
     {
         cv.GenerateID(CONF_MK2PVROUTER_ID): cv.use_id(Mk2PVRouter),
         cv.Required(CONF_TAG): cv.All(
@@ -43,9 +42,7 @@ def final_validate(config: ConfigType) -> None:
     schema = uart.final_validate_device_schema(
         "mk2pvrouter",
         baud_rate=9600,
-        parity="EVEN",
-        data_bits=7,
-        stop_bits=1,
+        framing=uart.Framing.F_7E1,
         require_rx=True,
         require_tx=False,
     )
@@ -55,13 +52,22 @@ def final_validate(config: ConfigType) -> None:
 FINAL_VALIDATE_SCHEMA = final_validate
 
 
-_request_listener_slot = cg.slot_counter("MK2PVROUTER_LISTENER_COUNT")
-
-
-async def register_mk2pvrouter_listener(mk2pvrouter: MockObj, var: MockObj) -> None:
-    """Register a listener with its hub and count it for the compile-time buffer size."""
-    _request_listener_slot()
-    cg.add(mk2pvrouter.register_mk2pvrouter_listener(var))
+# Children publish each received tag/value pair that matches their tag
+VALUE_PUBLISHER = cg.HubFunction(
+    "value",
+    cg.void,
+    [(cg.const_char_ptr, "tag"), (cg.const_char_ptr, "val")],
+    define="USE_MK2PVROUTER_VALUE_PUBLISHER",
+)
+TAG = VALUE_PUBLISHER.param("tag")
+VAL = VALUE_PUBLISHER.param("val")
+# Children's dump_config lines under the hub's tag; add with a VALUE_PUBLISHER item, whose define it uses
+DUMP_PUBLISHER = cg.HubFunction(
+    "dump",
+    cg.void,
+    [(cg.const_char_ptr, "log_tag")],
+)
+DUMP_TAG = DUMP_PUBLISHER.param("log_tag")
 
 
 async def to_code(config: ConfigType) -> None:

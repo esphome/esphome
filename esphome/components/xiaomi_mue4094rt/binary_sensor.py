@@ -1,4 +1,3 @@
-from esphome import core
 import esphome.codegen as cg
 from esphome.components import binary_sensor, ble_device_base, xiaomi_ble
 import esphome.config_validation as cv
@@ -23,10 +22,7 @@ CONFIG_SCHEMA = cv.All(
     .extend(
         {
             cv.Required(CONF_MAC_ADDRESS): cv.mac_address,
-            cv.Optional(CONF_TIMEOUT, default="5s"): cv.All(
-                cv.positive_time_period_milliseconds,
-                cv.Range(max=core.TimePeriod(milliseconds=65535)),
-            ),
+            cv.Optional(CONF_TIMEOUT, default="5s"): cv.uint16_milliseconds(),
         }
     )
     .extend(cv.COMPONENT_SCHEMA)
@@ -35,9 +31,8 @@ CONFIG_SCHEMA = cv.All(
 
 
 async def to_code(config: ConfigType) -> None:
-    var = await binary_sensor.new_binary_sensor(config)
-    await cg.register_component(var, config)
-    await ble_device_base.register_ble_device(var, config)
+    var = await ble_device_base.new_ble_device_component(config)
+    await binary_sensor.register_binary_sensor(var, config)
 
     xiaomi_ble.setup_xiaomi_device(var, config)
     cg.add(var.set_time(config[CONF_TIMEOUT]))

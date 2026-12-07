@@ -124,6 +124,7 @@ CONF_PHY_REGISTERS = "phy_registers"
 CONF_INTERFACE = "interface"
 
 CONF_CLOCK_SPEED = "clock_speed"
+CONF_ON_LINK_DETECTED = "on_link_detected"
 
 EthernetType = ethernet_ns.enum("EthernetType")
 ETHERNET_TYPES = EthernetType.options(
@@ -253,26 +254,6 @@ MANUAL_IP_SCHEMA = cv.Schema(
 EthernetComponent = ethernet_ns.class_("EthernetComponent", cg.Component)
 
 
-def _is_framework_spi_polling_mode_supported() -> bool:
-    """Check if ESP-IDF framework supports SPI polling mode (ESP32 only).
-
-    SPI Ethernet without IRQ feature is added in
-    esp-idf >= (5.3+, 5.2.1+, 5.1.4)
-    """
-    if not CORE.is_esp32:
-        return False
-    from esphome.components.esp32 import idf_version
-
-    ver = idf_version()
-    if ver >= cv.Version(5, 3, 0):
-        return True
-    if cv.Version(5, 3, 0) > ver >= cv.Version(5, 2, 1):
-        return True
-    if cv.Version(5, 2, 0) > ver >= cv.Version(5, 1, 4):  # noqa: SIM103
-        return True
-    return False
-
-
 # Options that come from the referenced spi bus when spi_id is set
 _SPI_BUS_PROVIDED_OPTIONS = (
     CONF_CLK_PIN,
@@ -323,7 +304,30 @@ def _validate_spi_interface(config: ConfigType) -> ConfigType:
     return config
 
 
+def _validate_link_detect(config: ConfigType) -> None:
+    """on_link_detected probes a W5500 on a shared spi bus while the driver is not installed."""
+    if CONF_ON_LINK_DETECTED not in config:
+        return
+    if not CORE.is_esp32 or config[CONF_TYPE] != "W5500":
+        raise cv.Invalid(
+            f"'{CONF_ON_LINK_DETECTED}' is only supported for W5500 on ESP32.",
+            path=[CONF_ON_LINK_DETECTED],
+        )
+    if CONF_SPI_ID not in config:
+        raise cv.Invalid(
+            f"'{CONF_ON_LINK_DETECTED}' requires '{CONF_SPI_ID}'.",
+            path=[CONF_ON_LINK_DETECTED],
+        )
+    if config[CONF_ENABLE_ON_BOOT]:
+        raise cv.Invalid(
+            f"'{CONF_ON_LINK_DETECTED}' requires '{CONF_ENABLE_ON_BOOT}: false'; "
+            "the link is only probed until Ethernet is first enabled.",
+            path=[CONF_ON_LINK_DETECTED],
+        )
+
+
 def _validate(config: ConfigType) -> ConfigType:
+    _validate_link_detect(config)
     if CONF_USE_ADDRESS not in config:
         if CONF_MANUAL_IP in config:
             use_address = str(config[CONF_MANUAL_IP][CONF_STATIC_IP])
@@ -344,7 +348,7 @@ def _validate(config: ConfigType) -> ConfigType:
                     raise cv.Invalid(
                         f"'{CONF_INTERRUPT_PIN}' is a required option for ENC28J60."
                     )
-            elif _is_framework_spi_polling_mode_supported():
+            else:
                 if CONF_POLLING_INTERVAL in config and CONF_INTERRUPT_PIN in config:
                     raise cv.Invalid(
                         f"Cannot specify more than one of {CONF_INTERRUPT_PIN}, {CONF_POLLING_INTERVAL}"
@@ -355,19 +359,6 @@ def _validate(config: ConfigType) -> ConfigType:
                 ):
                     config[CONF_POLLING_INTERVAL] = (
                         SPI_ETHERNET_DEFAULT_POLLING_INTERVAL
-                    )
-            else:
-                if CONF_POLLING_INTERVAL in config:
-                    raise cv.Invalid(
-                        "In this version of the framework "
-                        f"({CORE.target_framework} {CORE.framework_version}), "
-                        f"'{CONF_POLLING_INTERVAL}' is not supported."
-                    )
-                if CONF_INTERRUPT_PIN not in config:
-                    raise cv.Invalid(
-                        "In this version of the framework "
-                        f"({CORE.target_framework} {CORE.framework_version}), "
-                        f"'{CONF_INTERRUPT_PIN}' is a required option for [ethernet]."
                     )
         elif config[CONF_TYPE] in ("GENERIC", "YT8531"):
             from esphome.components.esp32 import (
@@ -419,6 +410,7 @@ BASE_SCHEMA = cv.Schema(
         cv.Optional(CONF_ENABLE_ON_BOOT, default=True): cv.boolean,
         cv.Optional(CONF_ON_CONNECT): automation.validate_automation(single=True),
         cv.Optional(CONF_ON_DISCONNECT): automation.validate_automation(single=True),
+        cv.Optional(CONF_ON_LINK_DETECTED): automation.validate_automation(single=True),
     }
 ).extend(cv.COMPONENT_SCHEMA)
 
@@ -513,8 +505,9 @@ def _spi_schema(default_clock: str = "26.67MHz", max_clock: int = int(80e6)) -> 
                     # Set default value (SPI_ETHERNET_DEFAULT_POLLING_INTERVAL) at _validate()
                     cv.Optional(CONF_POLLING_INTERVAL): cv.All(
                         cv.only_on_esp32,
-                        cv.positive_time_period_milliseconds,
-                        cv.Range(min=TimePeriodMilliseconds(milliseconds=1)),
+                        cv.time_period_range(
+                            cv.positive_time_period_milliseconds, min="1ms"
+                        ),
                     ),
                 }
             ),
@@ -718,6 +711,12 @@ async def to_code(config: ConfigType) -> None:
             var.get_disconnect_trigger(), [], on_disconnect_config
         )
 
+    if on_link_detected_config := config.get(CONF_ON_LINK_DETECTED):
+        cg.add_define("USE_ETHERNET_LINK_DETECT_TRIGGER")
+        await automation.build_automation(
+            var.get_link_detect_trigger(), [], on_link_detected_config
+        )
+
     CORE.add_job(final_step)
 
 
@@ -754,8 +753,6 @@ async def _to_code_esp32(var: cg.MockObj, config: ConfigType) -> None:
             cg.add(var.set_interrupt_pin(config[CONF_INTERRUPT_PIN]))
         else:
             cg.add(var.set_polling_interval(config[CONF_POLLING_INTERVAL]))
-        if _is_framework_spi_polling_mode_supported():
-            cg.add_define("USE_ETHERNET_SPI_POLLING_SUPPORT")
         cg.add_optional(var.set_reset_pin, config.get(CONF_RESET_PIN))
         cg.add(var.set_clock_speed(config[CONF_CLOCK_SPEED]))
 
@@ -924,15 +921,15 @@ def _filter_source_files() -> list[str]:
     eth_data = CORE.data.get(DOMAIN, {})
     eth_type = eth_data.get(ETHERNET_TYPE_KEY)
     # Only compile the custom JL1101 driver when JL1101 is configured
-    # and pioarduino doesn't have it builtin (IDF 5.4.2 to 5.x)
+    # and pioarduino doesn't have it builtin (it does before IDF 6.0)
     if eth_type != "JL1101":
         excluded.append("esp_eth_phy_jl1101.c")
     elif CORE.is_esp32 and not CORE.using_toolchain_esp_idf:
         from esphome.components.esp32 import idf_version
 
-        # pioarduino has JL1101 builtin on IDF 5.4.2-5.x; exclude custom driver
+        # pioarduino has JL1101 builtin before IDF 6.0; exclude the custom driver
         # to avoid shadowing. Native IDF builds always need the custom driver.
-        if cv.Version(5, 4, 2) <= idf_version() < cv.Version(6, 0, 0):
+        if idf_version() < cv.Version(6, 0, 0):
             excluded.append("esp_eth_phy_jl1101.c")
     # The platform and define filters can both name the same file
     return list(dict.fromkeys(excluded))
