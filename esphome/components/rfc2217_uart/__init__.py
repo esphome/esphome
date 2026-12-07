@@ -8,7 +8,13 @@ from esphome.components.const import (
 )
 from esphome.config_helpers import filter_source_files_from_defines
 import esphome.config_validation as cv
-from esphome.const import CONF_BAUD_RATE, CONF_DEBUG, CONF_ID, CONF_UART_ID
+from esphome.const import (
+    CONF_BAUD_RATE,
+    CONF_DEBUG,
+    CONF_ID,
+    CONF_MAX_CONNECTIONS,
+    CONF_UART_ID,
+)
 from esphome.cpp_generator import MockObjClass
 import esphome.final_validate as fv
 from esphome.types import ConfigType
@@ -65,6 +71,15 @@ def _final_validate(config: ConfigType) -> None:
     full_config = fv.full_config.get()
     owned_keys = [CONF_TCP_UART_ID]
     server = config[CONF_ROLE] == "server"
+    # One RFC 2217 session has one decoder and one line state; several connections would share them.
+    link = full_config.get_config_for_path(
+        full_config.get_path_for_id(config[CONF_TCP_UART_ID])[:-1]
+    )
+    if link.get(CONF_MAX_CONNECTIONS, 1) > 1:
+        raise cv.Invalid(
+            f"tcp_uart_id must have {CONF_MAX_CONNECTIONS} 1, an RFC 2217 session needs a single connection.",
+            [CONF_TCP_UART_ID],
+        )
     if server:
         # A server on a UART without a wire would answer line changes that never happen.
         declared = full_config.get_config_for_path(
