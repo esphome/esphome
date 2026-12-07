@@ -113,7 +113,7 @@ def _add_adc_sensor(
 async def to_code(config: ConfigType) -> None:
     hub_id = config[CONF_NPM1300_ID]
     hub = await cg.get_variable(hub_id)
-    sensors = sensor.sub_sensors(config)
+    sensors = sensor.sub_sensors(config, hub=hub)
     for key, (state, name) in STATES.items():
         if (var := await sensors(key, None)) is not None:
             _add_adc_sensor(hub, var, state, name)
@@ -123,4 +123,4 @@ async def to_code(config: ConfigType) -> None:
             _adc(2, 5, 2), 1.0 / thermistor_beta(hub_config)
         )
         _add_adc_sensor(hub, var, state, "Battery Temperature")
-    await sensors(CONF_VBUS_CURRENT_LIMIT, hub.set_vbus_current_limit_sensor)
+    await sensors(CONF_VBUS_CURRENT_LIMIT)
