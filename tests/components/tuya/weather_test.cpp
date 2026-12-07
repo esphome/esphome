@@ -501,7 +501,10 @@ TEST_F(TuyaWeatherTest, FrameOutsideARequestDoesNotAnswerARequest) {
   this->enable_({});
   EXPECT_TRUE(this->sut_.send_weather({int_value("w.humidity", 50)}));
   this->sent_(WEATHER_DATA);
-  EXPECT_EQ(this->request_(), 0x01);
+  // the result goes out when the wait for the frame's ack has ended
+  this->mcu_(EXTENDED_SERVICES, {REQUEST_WEATHER});
+  this->pump_(PAST_RECEIVE_TIMEOUT_MS);
+  EXPECT_EQ(this->sent_(EXTENDED_SERVICES), (Bytes{REQUEST_WEATHER, 0x01}));
 }
 
 // A UART that takes two bytes per loop pass: the frame is written in parts over many loop passes, and a command
