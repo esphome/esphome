@@ -78,6 +78,11 @@ TEST(UsbHostTransferCallback, EmptyCallbacksStayUnset) {
   void (*null_fn)(const TransferStatus &) = nullptr;
   auto from_pointer = make_transfer_callback(null_fn);
   EXPECT_EQ(from_pointer.fn_, nullptr);
+  // Any std::function signature that accepted a TransferStatus converted to an empty transfer_cb_t before
+  std::function<void(TransferStatus)> other_signature;
+  auto from_other = make_transfer_callback(other_signature);
+  EXPECT_EQ(from_other.fn_, nullptr);
+  free_if_boxed(from_other);
 }
 
 static int named_calls = 0;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
