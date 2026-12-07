@@ -10,5 +10,5 @@ analog_gauge_reader:
       crop_w: 32
       crop_h: 120
       calibration:
-        - raw: .nan
-          mapped: .inf
+        - raw: 90
+          mapped: 2.5

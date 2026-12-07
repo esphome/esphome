@@ -28,6 +28,8 @@ DIR = Path("tests/component_tests/analog_gauge_reader")
         ("test_duplicate_sensors.yaml", "only one sensor entry"),
         ("test_two_sensor_entries.yaml", "one analog_gauge_reader sensor entry"),
         ("test_empty_calibration.yaml", "at least 1"),
+        ("test_nan_calibration.yaml", "value must be at least"),
+        ("test_infinite_value.yaml", "value must be at most"),
     ],
 )
 def test_invalid_config_is_rejected(
@@ -44,10 +46,10 @@ def test_rotation_swaps_the_frame(generate_main: Callable[[str | Path], str]) ->
     generate_main(DIR / "test_rotation_crop.yaml")
 
 
-def test_largest_crop_and_non_finite_calibration(
+def test_largest_crop_is_reserved(
     generate_main: Callable[[str | Path], str],
 ) -> None:
-    """The reservation is one real crop and non-finite points are C++ literals."""
+    """The reservation is one real crop, not the widest by the tallest."""
     main_cpp = generate_main(DIR / "test_buffers_and_calibration.yaml")
     assert "set_max_crop(160, 32)" in main_cpp
-    assert "{ NAN, INFINITY }" in main_cpp
+    assert "{ 90.0f, 2.5f }" in main_cpp

@@ -87,6 +87,7 @@ PROCESS_CHANNELS: dict[str, cg.MockObj] = ProcessChannel.options(
     prefix="PROCESS_CHANNEL_",
 )
 
+_FINITE = cv.float_range(min=-3.4e38, max=3.4e38)  # Rejects NaN and infinity
 DIAL_SCHEMA = cv.Schema(
     {
         cv.Required(CONF_ID): cv.string,  # String ID for logs and sensor entries
@@ -108,8 +109,8 @@ DIAL_SCHEMA = cv.Schema(
         cv.Optional(CONF_MAX_ANGLE, default=360): cv.float_range(min=0.0, max=360.0),
         cv.Optional(CONF_ANGLE_OFFSET, default=0): cv.float_range(min=0.0, max=360.0),
         cv.Optional(CONF_CLOCKWISE, default=True): cv.boolean,
-        cv.Optional(CONF_MIN_VALUE, default=0): cv.float_,
-        cv.Optional(CONF_MAX_VALUE, default=10): cv.float_,
+        cv.Optional(CONF_MIN_VALUE, default=0): _FINITE,
+        cv.Optional(CONF_MAX_VALUE, default=10): _FINITE,
         cv.Optional(CONF_MIN_SCAN_RADIUS, default=0.3): cv.float_range(
             min=0.0, max=1.0
         ),
@@ -129,8 +130,8 @@ DIAL_SCHEMA = cv.Schema(
             cv.ensure_list(
                 cv.Schema(
                     {
-                        cv.Required(CONF_RAW): cv.float_,
-                        cv.Required(CONF_MAPPED): cv.float_,
+                        cv.Required(CONF_RAW): _FINITE,
+                        cv.Required(CONF_MAPPED): _FINITE,
                     }
                 )
             ),
