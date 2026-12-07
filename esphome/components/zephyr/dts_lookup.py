@@ -416,9 +416,10 @@ def get_watchdog_node_label(board: str) -> tuple[str | None, bool]:
     alias names, even if disabled, or else a node whose binding is in Zephyr's
     bindings/watchdog/ folder, enabled ones first. already_working is True when the
     aliased node is enabled. A disabled aliased node without a label can't be
-    enabled, so the guess replaces it with a warning. The label is None when the
-    board has no watchdog node to use, which a caller that turns the watchdog on
-    must report. Read once per board."""
+    enabled, so the guess replaces it with a warning. With already_working True the
+    label may be None, as nothing needs it; with it False, None means the board has
+    no watchdog node to use, which a caller that turns the watchdog on must report.
+    Read once per board."""
     return _cached_for_board(board, "watchdog", lambda: _find_watchdog(board))
 
 
