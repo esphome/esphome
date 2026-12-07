@@ -24,19 +24,6 @@ static constexpr uint32_t FAST_WAIT_US = 20000;
 static constexpr uint32_t CLOSE_PASS_GAP_PARTS = 4;
 static constexpr uint32_t EARLY_RX_GAP_PARTS = 8;
 
-static uint32_t bits_per_char(UARTComponent *uart) {
-  // 0 means never set: 8N1.
-  const uint32_t data_bits = uart->get_data_bits() != 0 ? uart->get_data_bits() : 8;
-  const uint32_t stop_bits = uart->get_stop_bits() != 0 ? uart->get_stop_bits() : 1;
-  return 1 + data_bits + (uart->get_parity() == UART_CONFIG_PARITY_NONE ? 0 : 1) + stop_bits;
-}
-
-// Wire time of one character in us, rounded up; 0 when the UART has no baud rate.
-static uint32_t char_time_us(UARTComponent *uart) {
-  const uint32_t baud = uart->get_baud_rate();
-  return baud == 0 ? 0 : (bits_per_char(uart) * US_PER_SEC + baud - 1) / baud;
-}
-
 static uint32_t gap_after(uint32_t char_us) {
   return std::max(MIN_FRAME_GAP_US, (char_us * FRAME_GAP_HALF_CHARS + 1) / 2);
 }
@@ -45,7 +32,7 @@ static uint32_t remaining(uint32_t elapsed, uint32_t total) { return elapsed < t
 
 void UARTBridgePipe::setup() {
   if (!this->from_pushes_) {
-    const uint32_t char_us = char_time_us(this->from_);
+    const uint32_t char_us = this->from_->chars_to_us(1);
     if (!this->from_wire_ || char_us == 0) {
       this->gap_us_ = CHUNKED_FRAME_GAP_US;
     } else {
@@ -59,10 +46,10 @@ void UARTBridgePipe::setup() {
       }
     }
   }
-  const uint32_t to_char_us = char_time_us(this->to_);
+  const uint32_t to_char_us = this->to_->chars_to_us(1);
   if (this->to_wire_ && to_char_us != 0) {
     this->to_baud_ = this->to_->get_baud_rate();
-    this->to_bits_ = static_cast<uint8_t>(bits_per_char(this->to_));
+    this->to_bits_ = this->to_->get_bits_per_char();
     this->to_gap_us_ = gap_after(to_char_us);
   }
 }

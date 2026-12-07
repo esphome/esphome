@@ -174,8 +174,7 @@ UARTFlushResult ZephyrUARTComponent::flush() {
   this->tx_pending_ = false;
   // uart_poll_out() returns once the last byte has started: wait for its start, data, parity and stop bits,
   // plus one bit
-  const uint32_t bits =
-      1 + this->data_bits_ + (this->parity_ == UART_CONFIG_PARITY_NONE ? 0 : 1) + this->stop_bits_ + 1;
+  const uint32_t bits = this->get_bits_per_char() + 1;
   const uint32_t frame_us = (bits * 1000000 + this->baud_rate_ - 1) / this->baud_rate_;
   const uint32_t elapsed = micros() - this->last_tx_start_us_;
   if (elapsed < frame_us)

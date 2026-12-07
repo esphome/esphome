@@ -206,6 +206,20 @@ class UARTComponent {
   // @return Baud rate in bits per second.
   uint32_t get_baud_rate() const { return baud_rate_; }
 
+  /// Start, data, parity and stop bits of one character; 8N1 when the framing was never set.
+  uint8_t get_bits_per_char() const {
+    return 1 + (this->data_bits_ != 0 ? this->data_bits_ : 8) + (this->parity_ == UART_CONFIG_PARITY_NONE ? 0 : 1) +
+           (this->stop_bits_ != 0 ? this->stop_bits_ : 1);
+  }
+
+  /// Wire time of `chars` characters in microseconds, rounded up; 0 when no baud rate is set.
+  uint32_t chars_to_us(uint32_t chars) const {
+    if (this->baud_rate_ == 0)
+      return 0;
+    return static_cast<uint32_t>(
+        (static_cast<uint64_t>(chars) * this->get_bits_per_char() * 1000000 + this->baud_rate_ - 1) / this->baud_rate_);
+  }
+
   // Set the line handshaking (RTS/CTS or XON/XOFF) used in UART communication. Unrelated to
   // flow_control_pin, the RS485 driver enable; backends without handshaking ignore it.
   // @param flow_control Flow control option.

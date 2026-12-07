@@ -12,7 +12,6 @@ namespace {
 // Exposes the timing values setup() derives from the UART framing.
 class FramingProbeHub : public ModbusClientHub {
  public:
-  uint32_t bits_per_char() const { return this->bits_per_char_; }
   uint32_t frame_delay_us() const { return this->frame_delay_us_; }
 };
 
@@ -35,7 +34,7 @@ TEST(ModbusFraming, EightNoneOneDerivesTenBits) {
   hub.set_uart_parent(&uart);
   hub.setup();
 
-  EXPECT_EQ(hub.bits_per_char(), 10u);
+  EXPECT_EQ(uart.get_bits_per_char(), 10u);
   EXPECT_EQ(hub.frame_delay_us(), 3646u);
 }
 
@@ -47,7 +46,7 @@ TEST(ModbusFraming, EightEvenOneDerivesElevenBits) {
   hub.set_uart_parent(&uart);
   hub.setup();
 
-  EXPECT_EQ(hub.bits_per_char(), 11u);
+  EXPECT_EQ(uart.get_bits_per_char(), 11u);
   EXPECT_EQ(hub.frame_delay_us(), 4011u);
 }
 

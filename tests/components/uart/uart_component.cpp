@@ -26,6 +26,34 @@ TEST(UARTComponentTest, SetGetParity) {
   EXPECT_EQ(mock.get_parity(), UARTParityOptions::UART_CONFIG_PARITY_EVEN);
 }
 
+struct CharTimeCase {
+  uint32_t baud;
+  uint8_t data_bits, stop_bits;
+  UARTParityOptions parity;
+  uint8_t bits;
+  uint32_t one_char_us, seven_chars_us;
+};
+
+// 0 data or stop bits means the framing was never set: 8N1. No baud rate gives no time.
+static constexpr CharTimeCase CHAR_TIME_CASES[] = {
+    {9600, 8, 1, UART_CONFIG_PARITY_NONE, 10, 1042, 7292}, {9600, 8, 1, UART_CONFIG_PARITY_EVEN, 11, 1146, 8021},
+    {115200, 7, 2, UART_CONFIG_PARITY_ODD, 11, 96, 669},   {9600, 0, 0, UART_CONFIG_PARITY_NONE, 10, 1042, 7292},
+    {0, 8, 1, UART_CONFIG_PARITY_NONE, 10, 0, 0},
+};
+
+TEST(UARTComponentTest, CharacterTimeFollowsTheFraming) {
+  for (const auto &c : CHAR_TIME_CASES) {
+    MockUARTComponent mock;
+    mock.set_baud_rate(c.baud);
+    mock.set_data_bits(c.data_bits);
+    mock.set_stop_bits(c.stop_bits);
+    mock.set_parity(c.parity);
+    EXPECT_EQ(mock.get_bits_per_char(), c.bits) << c.baud;
+    EXPECT_EQ(mock.chars_to_us(1), c.one_char_us) << c.baud;
+    EXPECT_EQ(mock.chars_to_us(7), c.seven_chars_us) << c.baud;
+  }
+}
+
 TEST(UARTComponentTest, SetGetRxBufferSize) {
   MockUARTComponent mock;
   mock.set_rx_buffer_size(128);
