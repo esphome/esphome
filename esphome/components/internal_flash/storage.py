@@ -40,13 +40,10 @@ def _validate_label(value: str) -> str:
     return value
 
 
-def _validate_partition_name(config: ConfigType) -> ConfigType:
-    if CONF_SIZE in config and config[CONF_PARTITION] in esp32.RESERVED_PARTITION_NAMES:
-        raise cv.Invalid(
-            f"Partition '{config[CONF_PARTITION]}' already exists; remove '{CONF_SIZE}' to use it",
-            path=[CONF_PARTITION],
-        )
-    return config
+def _validate_partition_name(value: str) -> str:
+    if value in esp32.RESERVED_PARTITION_NAMES:
+        raise cv.Invalid(f"Partition '{value}' is used by the system")
+    return value
 
 
 CONFIG_SCHEMA = cv.All(
@@ -57,6 +54,7 @@ CONFIG_SCHEMA = cv.All(
                 cv.Length(min=1),
                 cv.ByteLength(max=16),
                 _validate_label,
+                _validate_partition_name,
             ),
             cv.Optional(CONF_SIZE): cv.All(
                 storage.storage_size_range(min_size=2 * FLASH_SECTOR_SIZE),
@@ -64,7 +62,6 @@ CONFIG_SCHEMA = cv.All(
             ),
         }
     ),
-    _validate_partition_name,
     cv.only_on_esp32,
 )
 

@@ -44,14 +44,31 @@ void InternalFlash::setup() {
     this->mark_failed(LOG_STR("Data partition not found"));
     return;
   }
+  switch (this->partition_->subtype) {
+    case ESP_PARTITION_SUBTYPE_DATA_OTA:
+    case ESP_PARTITION_SUBTYPE_DATA_PHY:
+    case ESP_PARTITION_SUBTYPE_DATA_NVS:
+    case ESP_PARTITION_SUBTYPE_DATA_COREDUMP:
+    case ESP_PARTITION_SUBTYPE_DATA_NVS_KEYS:
+    case ESP_PARTITION_SUBTYPE_DATA_EFUSE_EM:
+      this->mark_failed(LOG_STR("Partition is used by the system"));
+      return;
+    default:
+      break;
+  }
   // Erased encrypted flash does not read back as 0xFF, and a write is not limited to clearing bits
   if (this->partition_->encrypted) {
     this->mark_failed(LOG_STR("Encrypted partitions are not supported"));
     return;
   }
+  const uint32_t block_count = this->partition_->size / this->partition_->erase_size;
+  if (block_count < 2) {
+    this->mark_failed(LOG_STR("Partition is smaller than two sectors"));
+    return;
+  }
   auto &geometry = this->geometry_;
   geometry.block_size = this->partition_->erase_size;
-  geometry.block_count = this->partition_->size / this->partition_->erase_size;
+  geometry.block_count = block_count;
   geometry.flags = storage::BLOCK_FLAG_NEEDS_ERASE;
   if (this->partition_->readonly)
     geometry.flags |= storage::BLOCK_FLAG_READ_ONLY;
