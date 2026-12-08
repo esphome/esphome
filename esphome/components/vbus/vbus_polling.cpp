@@ -160,7 +160,8 @@ void VBusPolling::loop() {
   if (this->transactions_->is_busy())
     return;
   const bool write = !this->writes_.empty();
-  const uint32_t budget = this->transactions_->get_response_timeout() * (write ? 3 : 1);
+  const uint32_t reply_timeout = this->transactions_->get_response_timeout();
+  const uint32_t budget = write ? 2 * reply_timeout + this->transactions_->verify_send_timeout() : reply_timeout;
   if ((!write && this->reads_ >= this->batch_size_) || !this->transmitter_->has_time(this->grant_id_, budget)) {
     this->release_();
     return;

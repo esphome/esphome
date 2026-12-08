@@ -88,7 +88,6 @@ void VBusTransactions::finish_(TransactionStatus status, uint32_t value) {
   if (release && this->grant_id_ != 0)
     this->transmitter_->release_bus(this->grant_id_);
   this->phase_ = Phase::PHASE_IDLE;
-  this->disable_loop();
   // Copy the result before a callback can start the next transaction.
   const uint32_t grant_id = this->grant_id_;
   const uint16_t command = this->command_;
@@ -121,8 +120,10 @@ void VBusTransactions::on_datagram_(uint16_t command, uint16_t source, uint16_t 
 }
 
 void VBusTransactions::loop() {
-  if (!this->is_busy())
+  if (!this->is_busy()) {
+    this->disable_loop();
     return;
+  }
 #ifdef USE_VBUS_TRANSACTION_ACTION
   if (this->phase_ == Phase::PHASE_WAIT_GRANT) {
     if (!this->transmitter_->waiting_for_grant())
@@ -135,7 +136,9 @@ void VBusTransactions::loop() {
     return;
   }
   const uint32_t now = App.get_loop_component_start_time();
-  if (now - this->phase_at_ >= this->response_timeout_ms_) {
+  const uint32_t timeout =
+      this->phase_ == Phase::PHASE_VERIFY_SEND ? this->verify_send_timeout() : this->response_timeout_ms_;
+  if (now - this->phase_at_ >= timeout) {
     this->finish_(TransactionStatus::TRANSACTION_STATUS_TIMEOUT);
     return;
   }
