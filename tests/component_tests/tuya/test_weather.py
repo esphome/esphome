@@ -64,7 +64,7 @@ def test_weather_tuya_key_is_not_a_label() -> None:
 
 
 def test_weather_needs_a_source() -> None:
-    with pytest.raises(cv.Invalid, match="needs at least one value"):
+    with pytest.raises(cv.Invalid, match="needs at least one entity id"):
         CONFIG_SCHEMA({CONF_WEATHER: {CONF_UPDATE_INTERVAL: "30min"}})
 
 

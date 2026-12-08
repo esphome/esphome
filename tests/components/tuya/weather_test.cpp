@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <string>
@@ -201,7 +202,8 @@ class TuyaWeatherTest : public ::testing::Test {
   void before_init_done_() { this->sut_.init_state_ = TuyaInitState::INIT_DATAPOINT; }
   bool update_empty_() const { return this->sut_.weather_update_empty_; }
   uint8_t unrequested_() const { return this->sut_.weather_unrequested_; }
-  bool empty_warned_() const { return this->sut_.weather_empty_warned_; }
+  bool empty_warned_() const { return this->sut_.weather_empty_warned_ != 0; }
+  uint32_t empty_sources_() const { return this->sut_.weather_empty_warned_; }
   uint32_t tx_end_() const { return this->sut_.weather_tx_end_; }
 
   // The frame that waits for its ack gets none and is dropped
@@ -931,6 +933,26 @@ TEST_F(TuyaWeatherTest, SourceWithoutAStateIsLeftOut) {
   this->advance_(PAST_DEBOUNCE_MS);
   EXPECT_EQ(this->request_(), 0x00);
   EXPECT_FALSE(this->empty_warned_());
+}
+
+// Each source has its own warned state: one that loses its value later is not hidden by another
+TEST_F(TuyaWeatherTest, EmptySourcesAreTrackedOneByOne) {
+  sensor::Sensor temp, humidity, pressure;
+  this->sut_.init_weather_sources(3, 0);
+  this->sut_.add_weather_source("w.temp", &temp);
+  this->sut_.add_weather_source("w.humidity", &humidity);
+  this->sut_.add_weather_source("w.pressure", &pressure);
+  temp.publish_state(21.0f);
+  pressure.publish_state(1013.0f);
+  EXPECT_EQ(this->request_(), 0x00);
+  const uint32_t first = this->empty_sources_();
+  EXPECT_NE(first, 0u);
+  humidity.publish_state(50.0f);
+  pressure.publish_state(NAN);
+  this->advance_(PAST_DEBOUNCE_MS);
+  EXPECT_EQ(this->request_(), 0x00);
+  EXPECT_NE(this->empty_sources_(), 0u);
+  EXPECT_EQ(this->empty_sources_() & first, 0u);
 }
 
 TEST_F(TuyaWeatherTest, NoSourceWithAStateGetsFailureResult) {

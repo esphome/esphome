@@ -286,8 +286,9 @@ class TuyaUART final : public Tuya, public uart::UARTDevice {
   bool collecting_weather_ = false;       // inside collect_weather_: send_weather() collects into pending_weather_
   bool weather_incomplete_ = false;       // last answer left out a value (no state, out of range, too long)
   bool weather_overflow_ = false;         // last answer had more than WEATHER_MAX_VALUES values
-  bool weather_source_empty_ = false;     // a source of this answer has no value
-  bool weather_empty_warned_ = false;     // so had the answer before, its sources were named in a warning
+  uint32_t weather_source_bit_ = 1;       // bit of the source collected now, 0 past the 31st
+  uint32_t weather_empty_now_ = 0;        // sources of this answer without a value
+  uint32_t weather_empty_warned_ = 0;     // the same of the answer before, named in a warning
   std::vector<std::string> weather_keys_;
   uint8_t weather_forecast_days_ = 0;    // w.date.N in the enable list: values w.<key>.<day> for day < N
   uint8_t weather_configured_days_ = 0;  // the same from the forecast days of the configured sources

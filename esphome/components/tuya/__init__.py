@@ -78,7 +78,6 @@ DATAPOINT_TYPES = {
 TuyaSendWeatherAction = tuya_ns.class_("TuyaSendWeatherAction", automation.Action)
 
 # fmt: off
-# YAML label: Tuya key, for the values sent as integers and as strings
 WEATHER_INT_LABELS = {
     "temperature": "w.temp", "temperature_high": "w.thigh", "temperature_low": "w.tlow",
     "feels_like": "w.realFeel", "humidity": "w.humidity", "pressure": "w.pressure",
@@ -103,8 +102,6 @@ def weather_takes_sensor(label: str) -> bool:
 
 
 def weather_schema(value: Callable[[str], object], options: dict) -> cv.Schema:
-    """The weather labels with ``value(label)`` as validator; the forecast days 1 to 6 are a list."""
-
     def labels(prefix: str) -> dict:
         return {
             cv.Optional(label): value(label)
@@ -118,7 +115,6 @@ def weather_schema(value: Callable[[str], object], options: dict) -> cv.Schema:
 
 
 def weather_values(config: ConfigType) -> list[tuple[str, str, object]]:
-    """(label, Tuya key, value) of each label set; a forecast day is the key suffix .<day>."""
     forecast = config.get(CONF_FORECAST, [])
     if len({day[CONF_DAY] for day in forecast}) != len(forecast):
         raise cv.Invalid("a forecast day is given twice", [CONF_FORECAST])
@@ -165,9 +161,7 @@ def _runs_script(node: object) -> bool:
 
 def validate_weather_sources(config: ConfigType) -> ConfigType:
     if not weather_values(config) and CONF_ON_WEATHER_REQUEST not in config:
-        raise cv.Invalid(
-            "weather needs at least one value with an entity id, or on_weather_request"
-        )
+        raise cv.Invalid("weather needs at least one entity id or on_weather_request")
     if _runs_script(config.get(CONF_ON_WEATHER_REQUEST)):
         raise cv.Invalid(
             "script.execute is not allowed here: the values must be sent before the automation returns",

@@ -250,6 +250,8 @@ void TuyaUART::update_weather_() {
   const bool empty = !this->request_weather_();
   if (empty && !this->weather_update_empty_) {
     ESP_LOGW(TAG, "Weather update: no value to send");
+  } else if (empty) {
+    ESP_LOGD(TAG, "Weather update: still no value to send");
   }
   this->weather_update_empty_ = empty;
 }
@@ -277,6 +279,7 @@ bool TuyaUART::weather_key_requested_(StringRef key) const {
 }
 
 bool TuyaUART::weather_source_skipped_(const char *key) {
+  this->weather_source_bit_ <<= 1;
   if (!this->weather_key_requested_(StringRef(key))) {
     this->weather_unrequested_++;
     return true;
@@ -355,19 +358,21 @@ void TuyaUART::handle_weather_lost_() {
 }
 
 void TuyaUART::note_weather_source_empty_(const char *key, const LogString *name) {
-  if (this->weather_empty_warned_) {
+  if ((this->weather_empty_warned_ & this->weather_source_bit_) != 0) {
     ESP_LOGD(TAG, "Weather %s: '%s' has no value, not sent", key, LOG_STR_ARG(name));
   } else {
     ESP_LOGW(TAG, "Weather %s: '%s' has no value, not sent", key, LOG_STR_ARG(name));
   }
-  this->weather_incomplete_ = this->weather_source_empty_ = true;
+  this->weather_incomplete_ = true;
+  this->weather_empty_now_ |= this->weather_source_bit_;
 }
 
 bool TuyaUART::collect_weather_(std::vector<uint8_t> &payload) {
-  this->weather_incomplete_ = this->weather_overflow_ = this->weather_source_empty_ = false;
+  this->weather_incomplete_ = this->weather_overflow_ = false;
   if (this->init_state_ != TuyaInitState::INIT_DONE)  // the callers skip quietly before the initialization
     return false;
   this->pending_weather_count_ = this->weather_unrequested_ = 0;
+  this->weather_source_bit_ = 1;
   this->weather_rejected_.clear();
   this->collecting_weather_ = true;
   this->weather_request_callback_.call(this->weather_keys_);
@@ -413,7 +418,7 @@ bool TuyaUART::collect_weather_(std::vector<uint8_t> &payload) {
     this->add_pending_weather_(StringRef(src.first), true, 0, StringRef(src.second->state));
   }
 #endif
-  this->weather_empty_warned_ = this->weather_source_empty_;
+  this->weather_empty_warned_ = std::exchange(this->weather_empty_now_, 0);
   for (const auto &key : this->weather_rejected_)
     this->weather_incomplete_ |= !weather_has_key(this->pending_weather_values_(), StringRef(key));
   if (this->pending_weather_count_ == 0)
