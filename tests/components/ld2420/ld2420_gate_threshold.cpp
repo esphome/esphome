@@ -92,6 +92,12 @@ TEST_F(LD2420GateThresholdTest, GateDistanceStoredOrRepublished) {
   this->ld2420_.set_max_gate_distance(3);
   EXPECT_EQ(this->ld2420_.new_config.max_gate, 6u);
   EXPECT_EQ(max_gate.state, 6);
+  // A one-gate window (min equal to max) is allowed from either side
+  this->ld2420_.set_max_gate_distance(4);
+  EXPECT_EQ(this->ld2420_.new_config.max_gate, 4u);
+  this->ld2420_.set_min_gate_distance(1);
+  this->ld2420_.set_min_gate_distance(4);
+  EXPECT_EQ(this->ld2420_.new_config.min_gate, 4u);
 }
 
 TEST_F(LD2420GateThresholdTest, SelectGateShowsItsThresholds) {
