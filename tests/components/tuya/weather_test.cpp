@@ -945,12 +945,14 @@ TEST_F(TuyaWeatherTest, EmptySourcesAreTrackedOneByOne) {
   temp.publish_state(21.0f);
   pressure.publish_state(1013.0f);
   EXPECT_EQ(this->request_(), 0x00);
+  this->weather_frame_();
   const uint32_t first = this->empty_sources_();
   EXPECT_NE(first, 0u);
   humidity.publish_state(50.0f);
   pressure.publish_state(NAN);
   this->advance_(PAST_DEBOUNCE_MS);
   EXPECT_EQ(this->request_(), 0x00);
+  this->weather_frame_();
   EXPECT_NE(this->empty_sources_(), 0u);
   EXPECT_EQ(this->empty_sources_() & first, 0u);
 }
