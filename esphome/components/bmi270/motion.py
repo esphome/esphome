@@ -484,11 +484,15 @@ async def to_code(config: ConfigType) -> None:
             "any",
         ),
     ):
-        if (legacy and config_version == "non_legacy") or (
-            not legacy and config_version == "legacy"
-        ):
-            continue
         if config[key] != default:
+            if (legacy and config_version == "non_legacy") or (
+                not legacy and config_version == "legacy"
+            ):
+                # requires another config version
+                raise cv.Invalid(
+                    f"{key} requires 'use_legacy_config' to be set to '{not legacy}'",
+                    path=[key],
+                )
             cg.add(setter(config[key]))
     # The aux interface code only compiles when some instance has a BMM150; the
     # instance still records its own device, as another one may have none
