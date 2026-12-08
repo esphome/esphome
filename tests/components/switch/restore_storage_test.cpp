@@ -25,7 +25,6 @@ class SwitchRestoreStorageTest : public ::testing::Test {
     fs::remove_all(this->temp_dir_);
     fs::create_directories(this->temp_dir_);
     setenv("ESPHOME_PREFDIR", this->temp_dir_.c_str(), 1);
-    App.pre_setup("test_switch_storage", strlen("test_switch_storage"), "", 0);
     host::setup_preferences();
     // Host preferences also keep an in-memory store, which would leak between tests and GTEST_REPEAT iterations.
     host::host_preferences->reset();

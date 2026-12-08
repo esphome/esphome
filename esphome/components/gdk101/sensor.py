@@ -59,8 +59,9 @@ CONFIG_SCHEMA = cv.Schema(
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_GDK101_ID])
 
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_RADIATION_DOSE_PER_1M, hub.set_rad_1m_sensor)
-    await sensors(CONF_RADIATION_DOSE_PER_10M, hub.set_rad_10m_sensor)
-    await sensors(CONF_STATUS, hub.set_status_sensor)
-    await sensors(CONF_MEASUREMENT_DURATION, hub.set_measurement_duration_sensor)
+    await sensor.sub_sensors(config, hub=hub).each(
+        CONF_RADIATION_DOSE_PER_1M,
+        CONF_RADIATION_DOSE_PER_10M,
+        CONF_STATUS,
+        CONF_MEASUREMENT_DURATION,
+    )
