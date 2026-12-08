@@ -84,25 +84,20 @@ CONFIG_SCHEMA = (
     .extend(i2c.i2c_device_schema(0x12))
 )
 
-TYPES = {
-    CONF_PM_1_0: "set_pm_1_0_sensor",
-    CONF_PM_2_5: "set_pm_2_5_sensor",
-    CONF_PM_10_0: "set_pm_10_0_sensor",
-    CONF_PMC_0_3: "set_pmc_0_3_sensor",
-    CONF_PMC_0_5: "set_pmc_0_5_sensor",
-    CONF_PMC_1_0: "set_pmc_1_0_sensor",
-    CONF_PMC_2_5: "set_pmc_2_5_sensor",
-    CONF_PMC_5_0: "set_pmc_5_0_sensor",
-    CONF_PMC_10_0: "set_pmc_10_0_sensor",
-}
-
 
 async def to_code(config: ConfigType) -> None:
     var = await i2c.new_i2c_component(config)
 
     cg.add(var.set_standard_units(config[CONF_STANDARD_UNITS]))
 
-    for key, funcName in TYPES.items():
-        if key in config:
-            sens = await sensor.new_sensor(config[key])
-            cg.add(getattr(var, funcName)(sens))
+    await sensor.sub_sensors(config, hub=var).each(
+        CONF_PM_1_0,
+        CONF_PM_2_5,
+        CONF_PM_10_0,
+        CONF_PMC_0_3,
+        CONF_PMC_0_5,
+        CONF_PMC_1_0,
+        CONF_PMC_2_5,
+        CONF_PMC_5_0,
+        CONF_PMC_10_0,
+    )

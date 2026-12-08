@@ -42,6 +42,6 @@ async def to_code(config: ConfigType) -> None:
     # Only the identity sensors need the exchange with the motor compiled in.
     if CONF_SERIAL_NUMBER in config or CONF_VERSION in config:
         cg.add_define("USE_HOERMANN_HCP_IDENTITY")
-    text_sensors = text_sensor.sub_text_sensors(config)
-    await text_sensors(CONF_SERIAL_NUMBER, hub.set_serial_number_text_sensor)
-    await text_sensors(CONF_VERSION, hub.set_version_text_sensor)
+    await text_sensor.sub_text_sensors(config, hub=hub).each(
+        CONF_SERIAL_NUMBER, CONF_VERSION
+    )

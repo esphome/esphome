@@ -1,0 +1,163 @@
+# Simulated blind motor for current_based tests. Two interlocked relays, a physical position that moves at
+# a per-direction full-travel time (template numbers, ms), and two current sensors that read 0.5 A while the
+# relay is on and the end is not reached, 0 A at the end or when off. sim_mode: 0 normal, 1 never any current,
+# 2 NaN current while the relay is on, 3 +inf current while the relay is on.
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  power_save_mode: none
+
+api:
+  reboot_timeout: 0s
+
+ota:
+  - platform: esphome
+
+preferences:
+  flash_write_interval: 5s
+
+logger:
+  level: DEBUG
+  logs:
+    sensor: WARN
+    number: WARN
+    switch: WARN
+
+globals:
+  - id: sim_p0
+    type: float
+    initial_value: "0.5"
+  - id: sim_dir
+    type: int
+    initial_value: "0"
+  - id: sim_t0
+    type: uint32_t
+    initial_value: "0"
+  - id: sim_mode
+    type: int
+    initial_value: "0"
+
+number:
+  - platform: template
+    id: sim_open_ms
+    name: Sim open ms
+    optimistic: true
+    min_value: 1000
+    max_value: 120000
+    step: 100
+    initial_value: 15000
+  - platform: template
+    id: sim_close_ms
+    name: Sim close ms
+    optimistic: true
+    min_value: 1000
+    max_value: 120000
+    step: 100
+    initial_value: 14000
+  - platform: template
+    id: sim_mode_n
+    name: Sim mode
+    optimistic: true
+    min_value: 0
+    max_value: 3
+    step: 1
+    initial_value: 0
+    on_value:
+      - lambda: id(sim_mode) = (int) x;
+  - platform: template
+    id: sim_pos_set
+    name: Sim set position
+    optimistic: true
+    min_value: 0
+    max_value: 100
+    step: 1
+    initial_value: 50
+    on_value:
+      - lambda: |-
+          if (id(sim_dir) == 0) id(sim_p0) = x / 100.0f;
+
+script:
+  - id: sim_settle
+    then:
+      - lambda: |-
+          if (id(sim_dir) != 0) {
+            float travel = id(sim_dir) > 0 ? id(sim_open_ms).state : id(sim_close_ms).state;
+            float p = id(sim_p0) + (float) id(sim_dir) * (float) (millis() - id(sim_t0)) / travel;
+            id(sim_p0) = p < 0.0f ? 0.0f : (p > 1.0f ? 1.0f : p);
+          }
+          id(sim_t0) = millis();
+
+switch:
+  - platform: template
+    id: open_relay
+    name: Open relay
+    optimistic: true
+    turn_on_action:
+      - switch.turn_off: close_relay
+      - script.execute: sim_settle
+      - lambda: |-
+          id(sim_dir) = 1;
+          ESP_LOGI("sim", "open relay ON at pos %.3f", id(sim_p0));
+      - component.update: open_current
+      - component.update: close_current
+    turn_off_action:
+      - script.execute: sim_settle
+      - lambda: |-
+          if (id(sim_dir) == 1) { id(sim_dir) = 0; ESP_LOGI("sim", "open relay OFF at pos %.3f", id(sim_p0)); }
+      - component.update: open_current
+      - component.update: close_current
+  - platform: template
+    id: close_relay
+    name: Close relay
+    optimistic: true
+    turn_on_action:
+      - switch.turn_off: open_relay
+      - script.execute: sim_settle
+      - lambda: |-
+          id(sim_dir) = -1;
+          ESP_LOGI("sim", "close relay ON at pos %.3f", id(sim_p0));
+      - component.update: open_current
+      - component.update: close_current
+    turn_off_action:
+      - script.execute: sim_settle
+      - lambda: |-
+          if (id(sim_dir) == -1) { id(sim_dir) = 0; ESP_LOGI("sim", "close relay OFF at pos %.3f", id(sim_p0)); }
+      - component.update: open_current
+      - component.update: close_current
+
+sensor:
+  - platform: template
+    id: open_current
+    name: Open current
+    update_interval: 100ms
+    lambda: |-
+      if (id(sim_dir) != 1) return 0.0f;
+      if (id(sim_mode) == 2) return NAN;
+      if (id(sim_mode) == 1) return 0.0f;
+      float p = id(sim_p0) + (millis() - id(sim_t0)) / id(sim_open_ms).state;
+      if (p >= 1.0f) return 0.0f;
+      return id(sim_mode) == 3 ? INFINITY : 0.5f;
+  - platform: template
+    id: close_current
+    name: Close current
+    update_interval: 100ms
+    lambda: |-
+      if (id(sim_dir) != -1) return 0.0f;
+      if (id(sim_mode) == 2) return NAN;
+      if (id(sim_mode) == 1) return 0.0f;
+      float p = id(sim_p0) - (millis() - id(sim_t0)) / id(sim_close_ms).state;
+      if (p <= 0.0f) return 0.0f;
+      return id(sim_mode) == 3 ? INFINITY : 0.5f;
+  - platform: template
+    name: Sim position
+    update_interval: 500ms
+    accuracy_decimals: 3
+    lambda: |-
+      if (id(sim_dir) == 0) return id(sim_p0);
+      float travel = id(sim_dir) > 0 ? id(sim_open_ms).state : id(sim_close_ms).state;
+      float p = id(sim_p0) + (float) id(sim_dir) * (float) (millis() - id(sim_t0)) / travel;
+      return p < 0.0f ? 0.0f : (p > 1.0f ? 1.0f : p);
+
+button:
+  - platform: restart
+    name: Restart
