@@ -220,7 +220,12 @@ class AsyncWebServer {
   ~AsyncWebServer() { this->end(); }
 
   // NOLINTNEXTLINE(readability-identifier-naming)
-  void onNotFound(std::function<void(AsyncWebServerRequest *request)> &&fn) { on_not_found_ = std::move(fn); }
+  template<typename F> void onNotFound(F &&fn) {
+    static_assert(
+        Callback<void(AsyncWebServerRequest *)>::fits_inline<F>(),
+        "pass a non-mutable lambda capturing at most one pointer, such as [this]; keep other state in members");
+    this->on_not_found_ = Callback<void(AsyncWebServerRequest *)>::create(std::forward<F>(fn));
+  }
 
   void begin();
   void end();
@@ -262,7 +267,7 @@ class AsyncWebServer {
   esp_err_t handle_multipart_upload_(httpd_req_t *r, const char *content_type);
 #endif
   std::vector<AsyncWebHandler *> handlers_;
-  std::function<void(AsyncWebServerRequest *request)> on_not_found_{};
+  Callback<void(AsyncWebServerRequest *)> on_not_found_{};
 };
 
 class AsyncWebHandler {
