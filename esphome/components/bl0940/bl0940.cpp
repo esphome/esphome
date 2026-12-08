@@ -125,10 +125,12 @@ void BL0940::apply_calibration(number::Number *number, float value) {
   for (size_t i = 0; i < slots.size(); i++) {
     if (slots[i].number != number)
       continue;
-    number->publish_state(value);
+    // Applied before publishing, so a number.set from on_value wins
     this->calibration_prefs_[i].save(&value);
     *slots[i].cal = this->calculate_calibration_value_(value);
-    this->recalibrate_();
+    number->publish_state(value);
+    if (this->is_ready())  // otherwise setup() recalibrates with the final values
+      this->recalibrate_();
     return;
   }
 }

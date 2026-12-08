@@ -1,8 +1,11 @@
 #pragma once
 
+#include <array>
+
 #include "esphome/core/component.h"
 #include "esphome/core/datatypes.h"
 #include "esphome/core/defines.h"
+#include "esphome/core/preferences.h"
 #ifdef USE_BUTTON
 #include "esphome/components/button/button.h"
 #endif
