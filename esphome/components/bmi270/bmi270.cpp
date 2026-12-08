@@ -108,7 +108,11 @@ void BMI270Component::setup() {
   const uint8_t gyr_conf = this->gyro_odr_ | (BMI270_CONF_BWP_NORMAL << BMI270_CONF_BWP_SHIFT) |
                            BMI270_GYR_CONF_NOISE_PERF | BMI270_GYR_CONF_FILTER_PERF;
   const uint8_t pwr_ctrl_data =
+#ifdef USE_MOTION_TEMPERATURE_PUBLISHER
       BMI270_PWR_CTRL_IMU & ~(this->temperature_publisher_ != nullptr ? 0x00 : BMI270_PWR_CTRL_TEMP_EN);
+#else
+      BMI270_PWR_CTRL_IMU & ~BMI270_PWR_CTRL_TEMP_EN;
+#endif
   if (!this->setup_check(this->write_byte(BMI270_REG_ACC_CONF, acc_conf) &&
                          this->write_byte(BMI270_REG_ACC_RANGE, this->accel_range_) &&
                          this->write_byte(BMI270_REG_GYR_CONF, gyr_conf) &&
