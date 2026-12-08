@@ -1,4 +1,6 @@
 #include <gtest/gtest.h>
+#include <algorithm>
+#include <cstring>
 #include <vector>
 #include "esphome/components/ld2420/ld2420.h"
 #include "esphome/components/uart/uart_component.h"
