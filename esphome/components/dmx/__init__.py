@@ -110,7 +110,7 @@ async def to_code(config):
     cg.add(var.set_mode(MODE_TO_ENUM[config[CONF_MODE]]))
     cg.add(var.set_tx_interval(config[CONF_TX_INTERVAL].total_milliseconds))
     if CONF_TIMEOUT in config:
-        cg.add(var.set_timeout(config[CONF_TIMEOUT].total_milliseconds))
+        cg.add(var.set_rx_timeout(config[CONF_TIMEOUT].total_milliseconds))
 
     add_idf_component(
         name="esp_dmx",

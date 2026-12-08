@@ -126,7 +126,7 @@ class DMXComponent : public Component {
   void set_slot_level(uint16_t channel, float level);
   void set_slots(uint16_t first_channel, const uint8_t *values, size_t count);
 
-  void set_timeout(uint32_t timeout) { this->timeout_ms_ = timeout; }
+  void set_rx_timeout(uint32_t timeout) { this->timeout_ms_ = timeout; }
 
 #ifdef USE_SENSOR
   SLOT_LIST_REQUIRES(DMX_STATIC_SENSOR_COUNT)

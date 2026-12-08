@@ -282,7 +282,7 @@ def validate_uart_num(value):
         VARIANT_ESP32H4: 2,
         VARIANT_ESP32H21: 2,
         VARIANT_ESP32S31: 4,
-        VARIANT_ESP32P4: 4,
+        VARIANT_ESP32P4: 5,
     }
 
     uart_count = uart_counts.get(variant)
