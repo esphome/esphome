@@ -16,7 +16,10 @@
 #define PROGMEM
 #endif
 
-namespace esphome::esp32 {}
+namespace esphome::esp32 {
+/// Log the chip and the build options that would save IRAM or flash on it; part of the boot dump_config.
+void log_boot_hints();
+}  // namespace esphome::esp32
 
 namespace esphome {
 
@@ -49,7 +52,11 @@ __attribute__((always_inline)) inline uint64_t millis_64() {
 
 // NOLINTNEXTLINE(readability-identifier-naming)
 __attribute__((always_inline)) inline void delayMicroseconds(uint32_t us) { delay_microseconds_safe(us); }
-__attribute__((always_inline)) inline void arch_feed_wdt() { esp_task_wdt_reset(); }
+__attribute__((always_inline)) inline void arch_feed_wdt() {
+#ifdef USE_ESP32_TASK_WDT
+  esp_task_wdt_reset();
+#endif
+}
 __attribute__((always_inline)) inline uint32_t arch_get_cpu_cycle_count() { return esp_cpu_get_cycle_count(); }
 
 void arch_init();

@@ -58,10 +58,11 @@ CONFIG_SCHEMA = cv.Schema(
 
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_MIDEA_ID])
-    sensors = binary_sensor.sub_binary_sensors(config)
-    await sensors(CONF_DEFROST, hub.set_defrost_binary_sensor)
-    await sensors(CONF_WATER_PUMP, hub.set_water_pump_binary_sensor)
-    await sensors(CONF_FILTER_ALERT, hub.set_filter_alert_binary_sensor)
-    await sensors(CONF_DISPLAY, hub.set_display_binary_sensor)
-    await sensors(CONF_FOLLOW_ME, hub.set_follow_me_binary_sensor)
-    await sensors(CONF_SELF_CLEANING, hub.set_self_cleaning_binary_sensor)
+    await binary_sensor.sub_binary_sensors(config, hub=hub).each(
+        CONF_DEFROST,
+        CONF_WATER_PUMP,
+        CONF_FILTER_ALERT,
+        CONF_DISPLAY,
+        CONF_FOLLOW_ME,
+        CONF_SELF_CLEANING,
+    )

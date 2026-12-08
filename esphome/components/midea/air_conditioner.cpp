@@ -3,6 +3,7 @@
 #include "esphome/core/hal.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
+#include "esphome/core/progmem.h"
 #include "air_conditioner.h"
 #include "ac_adapter.h"
 #include <cmath>
@@ -71,7 +72,7 @@ void AirConditioner::on_status_change() {
   if (need_publish)
     this->publish_state();
   set_sensor(this->outdoor_temperature_sensor_, this->base_.getOutdoorTemp());
-  set_sensor(this->power_sensor_, this->base_.getPowerUsage());
+  set_sensor(this->power_usage_sensor_, this->base_.getPowerUsage());
   set_sensor(this->humidity_setpoint_sensor_, this->base_.getIndoorHum());
   this->publish_appliance_state_();
 }
@@ -234,6 +235,7 @@ static void publish_known(Sensor *sensor, float value) {
 // The entity state is the output of the filters or the inversion, so it is not compared with the raw value here:
 // publish_state() skips repeated raw values itself
 #ifdef USE_BINARY_SENSOR
+// Forward the raw reading: state holds the filtered output, and the filter chain drops repeats itself
 static void publish_binary(binary_sensor::BinarySensor *sensor, bool value) {
   if (sensor != nullptr)
     sensor->publish_state(value);
@@ -457,16 +459,8 @@ ClimateTraits AirConditioner::traits() {
 }
 
 #ifdef USE_REMOTE_TRANSMITTER
-static const LogString *display_control_str(DisplayControl control) {
-  switch (control) {
-    case DisplayControl::DISPLAY_CONTROL_UART:
-      return LOG_STR("UART");
-    case DisplayControl::DISPLAY_CONTROL_IR:
-      return LOG_STR("IR");
-    default:
-      return LOG_STR("AUTO");
-  }
-}
+// Indexed by DisplayControl
+PROGMEM_STRING_TABLE(DisplayControlStrings, "UART", "AUTO", "IR");
 #endif
 
 void AirConditioner::dump_config() {
@@ -477,10 +471,11 @@ void AirConditioner::dump_config() {
                 "  [x] Request attempts: %d",
                 this->base_.getPeriod(), this->base_.getTimeout(), this->base_.getNumAttempts());
 #ifdef USE_REMOTE_TRANSMITTER
-  ESP_LOGCONFIG(Constants::TAG,
-                "  [x] Using RemoteTransmitter\n"
-                "  [x] Display control: %s",
-                LOG_STR_ARG(display_control_str(this->display_control_)));
+  ESP_LOGCONFIG(
+      Constants::TAG,
+      "  [x] Using RemoteTransmitter\n"
+      "  [x] Display control: %s",
+      LOG_STR_ARG(DisplayControlStrings::get_log_str(this->display_control_, DisplayControl::DISPLAY_CONTROL_AUTO)));
 #endif
   if (this->base_.getAutoconfStatus() == dudanov::midea::AUTOCONF_OK) {
     this->base_.getCapabilities().dump();
@@ -749,8 +744,8 @@ template<typename T> static void update(T &property, T value, bool &changed) {
 
 bool Appliance::read_status_fields_(const FrameData &data) {
   const uint8_t *d = data.data();
-  const uint8_t size = data.size();
-  if (size < 18)
+  // The data ends with the message counter and CRC, so the last field read (d[16]) needs 19 bytes
+  if (data.size() < 19)
     return false;
   bool changed = false;
   update(this->state_.status_valid, true, changed);

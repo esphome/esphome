@@ -245,7 +245,7 @@ class Appliance : public dudanov::midea::ac::AirConditioner {
 class AirConditioner final : public ApplianceBase<Appliance>, public climate::Climate {
   SUB_SENSOR(outdoor_temperature)
   SUB_SENSOR(humidity_setpoint)
-  SUB_SENSOR(power)
+  SUB_SENSOR(power_usage)
   // Sensor platform
   SUB_SENSOR(error_code)
   SUB_SENSOR(compressor_frequency)

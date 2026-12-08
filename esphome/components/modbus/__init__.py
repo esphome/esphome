@@ -53,10 +53,7 @@ CONF_TURNAROUND_TIME = "turnaround_time"
 MODBUS_ROLES = ["client", "server"]
 
 # The client hub takes these times as 16-bit milliseconds; a Modbus timeout is far shorter anyway.
-_HUB_TIME_PERIOD = cv.All(
-    cv.positive_time_period_milliseconds,
-    cv.Range(max=cv.TimePeriod(milliseconds=65535)),
-)
+_HUB_TIME_PERIOD = cv.uint16_milliseconds()
 
 
 # The write (mutating) function codes, matching modbus::helpers::is_function_code_write(). 0x17
