@@ -425,22 +425,28 @@ TEST(SdSpi, ReadFailsAfterThreeAttempts) {
 }
 
 #ifdef USE_HOST
+// Sets the main loop thread for a scope and puts back the one the test main set
+struct LoopThreadOverride {
+  explicit LoopThreadOverride(pthread_t thread) { main_loop_thread() = thread; }
+  ~LoopThreadOverride() { main_loop_thread() = this->saved; }
+  pthread_t saved = main_loop_thread();
+};
+
 TEST(SdSpi, WarningFromAnotherTaskIsSetByLoop) {
   FakeCard card({});
   TestSdSpi sd(&card);
   sd.start();
   std::vector<uint8_t> in(SECTOR);
   ASSERT_EQ(sd.read(4, 0, in.data(), SECTOR), StorageError::STORAGE_ERROR_NONE);
-  // The test main sets the main loop thread; clear it so these reads run as if on another task.
-  // Nothing returns early before it is restored.
-  const pthread_t loop_thread = main_loop_thread();
-  main_loop_thread() = pthread_t{};
-  EXPECT_FALSE(sd.warning_pending());
-  card.failing_reads = 3;
-  EXPECT_EQ(sd.read(4, 0, in.data(), SECTOR), StorageError::STORAGE_ERROR_IO);
-  EXPECT_TRUE(sd.warning_pending());
-  EXPECT_FALSE(sd.status_has_warning());
-  main_loop_thread() = loop_thread;
+  {
+    // No main loop thread, so these reads run as if on another task
+    LoopThreadOverride other_task{pthread_t{}};
+    EXPECT_FALSE(sd.warning_pending());
+    card.failing_reads = 3;
+    EXPECT_EQ(sd.read(4, 0, in.data(), SECTOR), StorageError::STORAGE_ERROR_IO);
+    EXPECT_TRUE(sd.warning_pending());
+    EXPECT_FALSE(sd.status_has_warning());
+  }
   sd.tick();
   EXPECT_TRUE(sd.status_has_warning());
 }
