@@ -44,7 +44,7 @@ class ESPectreComponent final : public Component, public ::espectre::IRuntimeLis
   SUB_NUMBER(motion_off_hits)
 #endif
 #ifdef USE_SELECT
-  SUB_SELECT(traffic_mode)
+  SUB_SELECT(traffic_generator_mode)
   SUB_SELECT(detection_algorithm)
   SUB_SELECT(csi_sample_spacing)
 #endif
@@ -114,7 +114,7 @@ class ESPectreComponent final : public Component, public ::espectre::IRuntimeLis
   void request_sensing(bool enabled) { this->pending_sensing_ = enabled; }
 #endif
 #ifdef USE_ESPECTRE_TARGET_MAC_TEXT
-  void set_target_mac_text(text::Text *text) { this->target_mac_text_ = text; }
+  void set_traffic_generator_target_mac_text(text::Text *text) { this->traffic_generator_target_mac_text_ = text; }
   /// Request a wifi_raw destination: auto or a unicast MAC address.
   void request_traffic_generator_target_mac(const std::string &target);
 #endif
@@ -172,7 +172,7 @@ class ESPectreComponent final : public Component, public ::espectre::IRuntimeLis
 #endif
 #ifdef USE_ESPECTRE_TARGET_MAC_TEXT
   void restore_target_mac_();
-  text::Text *target_mac_text_{nullptr};
+  text::Text *traffic_generator_target_mac_text_{nullptr};
   ESPPreferenceObject target_mac_pref_;
   TargetMac pending_target_mac_{};
   bool target_mac_pending_{false};

@@ -1842,6 +1842,24 @@ def test_only_with_framework_suggestion_without_docs_path() -> None:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize(
+    ("start", "expected"),
+    [(1, ("zone_1", "zone_2", "zone_3")), (0, ("zone_0", "zone_1", "zone_2"))],
+)
+def test_numbered_keys(start: int, expected: tuple[str, ...]) -> None:
+    assert cv.numbered_keys("zone_{}", 3, start=start) == expected
+
+
+def test_indexed_keys() -> None:
+    """Every numbered key is optional and validated by the shared schema."""
+    schema = cv.Schema(cv.indexed_keys(cv.numbered_keys("g{}", 2, start=0), cv.int_))
+    assert schema({"g1": "5"}) == {"g1": 5}
+    with pytest.raises(Invalid, match="extra keys not allowed"):
+        schema({"g2": 1})
+    with pytest.raises(Invalid, match="Expected integer"):
+        schema({"g0": "x"})
+
+
 def test_has_at_least_one_key_not_dict() -> None:
     with pytest.raises(Invalid, match="expected dictionary"):
         cv.has_at_least_one_key("a", "b")([])
@@ -2072,6 +2090,120 @@ def test_time_period_in_nanoseconds_ok() -> None:
     assert cv.time_period_in_nanoseconds_(
         TimePeriod(nanoseconds=5)
     ) == TimePeriodNanoseconds(nanoseconds=5)
+
+
+@pytest.mark.parametrize(
+    ("validator", "value", "expected_type"),
+    [
+        (cv.positive_time_period_milliseconds, "1s", cv.TimePeriodMilliseconds),
+        (cv.positive_time_period_microseconds, "1s", TimePeriodMicroseconds),
+        (cv.positive_time_period_seconds, "1s", TimePeriodSeconds),
+        (cv.positive_time_period_minutes, "1min", TimePeriodMinutes),
+    ],
+)
+def test_time_period_range_keeps_validator_type(
+    validator: Callable, value: str, expected_type: type
+) -> None:
+    result = cv.time_period_range(validator, min="1ms", max="1h")(value)
+    assert type(result) is expected_type
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "value", "message"),
+    [
+        ({"min": "10ms"}, "5ms", "value must be at least 10ms"),
+        ({"max": "512ms"}, "513ms", "value must be at most 512ms"),
+        ({"max": TimePeriod(hours=1)}, "61min", "value must be at most 1h"),
+    ],
+)
+def test_time_period_range_rejects(
+    kwargs: dict[str, object], value: str, message: str
+) -> None:
+    with pytest.raises(Invalid, match=message):
+        cv.time_period_range(cv.positive_time_period_milliseconds, **kwargs)(value)
+
+
+@pytest.mark.parametrize("value", ["1ms", "512ms", "0.25s"])
+def test_time_period_range_accepts_bounds(value: str) -> None:
+    validator = cv.time_period_range(
+        cv.positive_time_period_milliseconds, min="1ms", max="512ms"
+    )
+    assert validator(value) == cv.positive_time_period_milliseconds(value)
+
+
+def test_time_period_range_runs_validator_first() -> None:
+    validator = cv.time_period_range(cv.positive_time_period_milliseconds, max="1s")
+    with pytest.raises(Invalid, match="Maximum precision is milliseconds"):
+        validator("5us")
+
+
+def test_time_period_range_bad_bound_string() -> None:
+    with pytest.raises(Invalid):
+        cv.time_period_range(cv.positive_time_period_milliseconds, max="512")
+
+
+@pytest.mark.parametrize(
+    ("helper", "value", "expected"),
+    [
+        (cv.uint16_milliseconds, "0ms", cv.TimePeriodMilliseconds(milliseconds=0)),
+        (
+            cv.uint16_milliseconds,
+            "65535ms",
+            cv.TimePeriodMilliseconds(milliseconds=65535),
+        ),
+        (cv.uint16_milliseconds, "1min", cv.TimePeriodMilliseconds(milliseconds=60000)),
+        (cv.uint16_seconds, "65535s", TimePeriodSeconds(seconds=65535)),
+        (cv.uint16_seconds, "5min", TimePeriodSeconds(seconds=300)),
+        (cv.uint32_microseconds, "0us", TimePeriodMicroseconds(microseconds=0)),
+        (
+            cv.uint32_microseconds,
+            "4294967295us",
+            TimePeriodMicroseconds(microseconds=4294967295),
+        ),
+        (cv.uint32_microseconds, "10ms", TimePeriodMicroseconds(microseconds=10000)),
+    ],
+)
+def test_uint_time_period_accepts(
+    helper: Callable, value: str, expected: TimePeriod
+) -> None:
+    result = helper()(value)
+    assert result == expected
+    assert type(result) is type(expected)
+
+
+@pytest.mark.parametrize(
+    ("validator", "value", "message"),
+    [
+        (cv.uint16_milliseconds(), "65536ms", "value must be at most 65535ms"),
+        (cv.uint16_milliseconds(), "66s", "value must be at most 65535ms"),
+        (cv.uint16_milliseconds(min="1ms"), "0ms", "value must be at least 1ms"),
+        (
+            cv.uint16_milliseconds(min=TimePeriod(milliseconds=100)),
+            "99ms",
+            "value must be at least 100ms",
+        ),
+        (cv.uint16_milliseconds(), "5us", "Maximum precision is milliseconds"),
+        (cv.uint16_milliseconds(), "-1ms", "value must be at least 0s"),
+        (cv.uint16_seconds(), "65536s", "value must be at most 65535s"),
+        (cv.uint16_seconds(min="1s"), "0s", "value must be at least 1s"),
+        (cv.uint16_seconds(), "500ms", "Maximum precision is seconds"),
+        (
+            cv.uint32_microseconds(),
+            "4294967296us",
+            "value must be at most 4294967295us",
+        ),
+        (
+            cv.uint32_microseconds(min="20000us"),
+            "19999us",
+            "value must be at least 20000us",
+        ),
+    ],
+)
+def test_uint_time_period_rejects(
+    validator: Callable, value: str, message: str
+) -> None:
+    with pytest.raises(Invalid, match=message):
+        validator(value)
 
 
 @pytest.mark.parametrize(
@@ -3189,6 +3321,15 @@ def test_validate_registry_entry_none_value() -> None:
     registry = _make_registry("foo")
     result = cv.validate_registry_entry("action", registry)({"foo": None})
     assert "foo" in result
+
+
+def test_validate_registry_entry_does_not_mutate_input() -> None:
+    # the `{}` substituted for a null value must not land in the caller's
+    # (YAML-parsed) mapping: copy first, mutate after
+    registry = _make_registry("foo")
+    original = {"foo": None}
+    cv.validate_registry_entry("action", registry)(original)
+    assert original == {"foo": None}
 
 
 def test_validate_registry_entry_no_type_id() -> None:

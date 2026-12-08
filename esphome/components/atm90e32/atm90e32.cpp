@@ -97,7 +97,7 @@ void ATM90E32Component::loop() {
 
       PUBLISH_STATE(this->phase_[phase].peak_current_sensor_, this->get_local_phase_peak_current_(phase));
     }
-    PUBLISH_STATE(this->freq_sensor_, this->get_frequency_());
+    PUBLISH_STATE(this->frequency_sensor_, this->get_frequency_());
 
     PUBLISH_STATE(this->chip_temperature_sensor_, this->get_chip_temperature_());
   }
@@ -410,7 +410,7 @@ void ATM90E32Component::dump_config() {
   LOG_SENSOR("  ", "Harmonic Power C", this->phase_[PHASEC].harmonic_active_power_sensor_);
   LOG_SENSOR("  ", "Phase Angle C", this->phase_[PHASEC].phase_angle_sensor_);
   LOG_SENSOR("  ", "Peak Current C", this->phase_[PHASEC].peak_current_sensor_);
-  LOG_SENSOR("  ", "Frequency", this->freq_sensor_);
+  LOG_SENSOR("  ", "Frequency", this->frequency_sensor_);
   LOG_SENSOR("  ", "Chip Temp", this->chip_temperature_sensor_);
   if (this->restored_offset_calibration_ || this->restored_power_offset_calibration_ ||
       this->restored_gain_calibration_ || !this->enable_offset_calibration_ || !this->enable_gain_calibration_) {
@@ -1299,14 +1299,14 @@ void ATM90E32Component::check_status_(bool check_phase, bool check_frequency) {
   const bool has_phase_status =
       check_phase &&
       std::ranges::any_of(this->phase_status_text_sensor_, [](const auto *sensor) { return sensor != nullptr; });
-  if (!has_phase_status && (!check_frequency || this->freq_status_text_sensor_ == nullptr))
+  if (!has_phase_status && (!check_frequency || this->frequency_status_text_sensor_ == nullptr))
     return;
 
   const uint16_t state0 = has_phase_status ? this->read16_(ATM90E32_REGISTER_EMMSTATE0) : 0;
   const uint16_t state1 = this->read16_(ATM90E32_REGISTER_EMMSTATE1);
   if (has_phase_status)
     this->publish_phase_status_(state0, state1);
-  if (check_frequency && this->freq_status_text_sensor_ != nullptr)
+  if (check_frequency && this->frequency_status_text_sensor_ != nullptr)
     this->publish_freq_status_(state1);
 }
 
@@ -1364,7 +1364,7 @@ void ATM90E32Component::publish_freq_status_(uint16_t state1) {
   } else {
     ESP_LOGW(TAG, "Frequency status: %s", LOG_STR_ARG(FreqStatusStrings::get_log_str(idx)));
   }
-  this->freq_status_text_sensor_->publish_state(FreqStatusStrings::get_progmem_str(idx));
+  this->frequency_status_text_sensor_->publish_state(FreqStatusStrings::get_progmem_str(idx));
 }
 
 #endif

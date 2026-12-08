@@ -8,6 +8,7 @@
 #include <span>
 
 #include "esphome/components/packet_interface/packet_interface.h"
+#include "esphome/core/helpers.h"
 
 namespace esphome::espnow {
 
@@ -51,15 +52,13 @@ class ESPNowPacketInterface : public packet_interface::PacketInterface,
   void delivery_failed_();
   void oversized_(uint16_t size);
 
+  static constexpr uint32_t WARNING_INTERVAL_MS = 60000;
   ESPNowComponent *parent_;
   const std::span<uint8_t> tx_buffer_;
-  uint32_t last_send_warning_ms_{0};
-  uint32_t last_delivery_warning_ms_{0};
-  uint32_t last_size_warning_ms_{0};
+  RateLimiter<WARNING_INTERVAL_MS> send_warning_;
+  RateLimiter<WARNING_INTERVAL_MS> delivery_warning_;
+  RateLimiter<WARNING_INTERVAL_MS> size_warning_;
   peer_address_t peer_address_;
-  bool send_warned_{false};
-  bool delivery_warned_{false};
-  bool size_warned_{false};
 };
 
 }  // namespace esphome::espnow

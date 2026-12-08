@@ -86,9 +86,7 @@ def final_validate(config: ConfigType) -> None:
         baud_rate=115200,
         require_tx=False,
         require_rx=True,
-        data_bits=8,
-        parity="NONE",
-        stop_bits=1,
+        framing=uart.Framing.F_8N1,
     )
     schema(config)
 
