@@ -3,7 +3,10 @@
 
 #include <atomic>
 #include <chrono>
+#include <cstdio>
+#include <fstream>
 #include <functional>
+#include <string>
 #include <thread>
 #include "esphome/core/component.h"
 #include "esphome/core/hal.h"
@@ -72,6 +75,7 @@ class ResultLifecycleTest : public ::testing::Test {
     ASSERT_TRUE(this->helper.set_model(MODEL_DATA, sizeof(MODEL_DATA), 0));
     ASSERT_TRUE(this->helper.load_model());
   }
+  void TearDown() override { arch_init(); }  // a test may have moved the main loop to another thread
   void subscribe() {
     this->helper.add_on_result_callback([this]() {
       ++this->notified;
@@ -386,8 +390,10 @@ TEST_F(ResultLifecycleTest, EveryFailedLoadFreesTheModelFile) {
 }
 
 TEST_F(ResultLifecycleTest, ADeferredSetupChecksAModelFileAndFreesIt) {
+  const std::string path = ::testing::TempDir() + "tflite_present.tflite";
+  std::ofstream(path) << "model";
   TFLiteMicroHelper stored;
-  ASSERT_TRUE(stored.set_model_file("/sd/model.tflite", 8, 1));
+  ASSERT_TRUE(stored.set_model_file(path.c_str(), 8, 1));
   EXPECT_LT(stored.get_setup_priority(), TFLiteMicroHelper().get_setup_priority());  // after the mounts
   stored.set_defer_load(true);
   stored.setup();
@@ -396,12 +402,46 @@ TEST_F(ResultLifecycleTest, ADeferredSetupChecksAModelFileAndFreesIt) {
   EXPECT_EQ(engine.file_copies, 0u);
 
   TFLiteMicroHelper missing;
-  ASSERT_TRUE(missing.set_model_file("/sd/missing.tflite", 8, 1));
+  ASSERT_TRUE(missing.set_model_file(path.c_str(), 8, 1));
   missing.set_defer_load(true);
   engine.file_read_succeeds = false;
   missing.setup();
   EXPECT_TRUE(missing.is_failed());
   EXPECT_EQ(engine.file_copies, 0u);
+}
+
+TEST_F(ResultLifecycleTest, TheBootWaitsForAModelFileThatIsNotThereYet) {
+  const std::string path = ::testing::TempDir() + "tflite_late.tflite";
+  std::remove(path.c_str());
+  TFLiteMicroHelper stored;
+  ASSERT_TRUE(stored.set_model_file(path.c_str(), 8, 1));
+  stored.setup();
+  EXPECT_FALSE(stored.can_proceed());
+  EXPECT_FALSE(stored.is_failed());
+  std::ofstream(path) << "model";
+  EXPECT_TRUE(stored.can_proceed());
+  EXPECT_TRUE(stored.is_model_loaded());
+  std::remove(path.c_str());
+}
+
+TEST_F(ResultLifecycleTest, SetupLeavesAnAlreadyLoadedModelAlone) {
+  for (bool deferred : {false, true}) {
+    TFLiteMicroHelper packed;
+    ASSERT_TRUE(packed.set_compressed_model(MODEL_DATA, sizeof(MODEL_DATA), 8, 1));
+    ASSERT_TRUE(packed.load_model());
+    packed.set_defer_load(deferred);
+    packed.setup();
+    EXPECT_FALSE(packed.is_failed());
+    EXPECT_TRUE(packed.is_model_loaded());
+    EXPECT_EQ(engine.inflated_copies, 1u);
+  }
+}
+
+TEST_F(ResultLifecycleTest, AnInvocationDropsTheStoredResult) {
+  ASSERT_TRUE(this->run());
+  ASSERT_TRUE(this->helper.get_last_result().valid);
+  ASSERT_EQ(this->helper.invoke(), kTfLiteOk);
+  EXPECT_FALSE(this->helper.get_last_result().valid);
 }
 
 TEST_F(ResultLifecycleTest, ASourceReplacesTheModelFile) {

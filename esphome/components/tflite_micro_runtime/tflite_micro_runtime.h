@@ -117,6 +117,8 @@ class TFLiteMicroHelper : public Component {
   float get_setup_priority() const override {
     return this->model_path_ != nullptr ? setup_priority::DATA - 1.0f : Component::get_setup_priority();
   }
+  /// An SD card starts in its loop(), so the boot waits here, a few seconds at most, until the file opens.
+  bool can_proceed() override;
 #endif
   void loop() override;
   void dump_config() override;
@@ -290,6 +292,8 @@ class TFLiteMicroHelper : public Component {
 #endif
 #ifdef USE_TFLITE_MODEL_FILESYSTEM
   const char *model_path_{nullptr};  // nullptr for a model built into the firmware
+  uint32_t file_wait_start_{0};
+  bool awaiting_file_{false};
   tflite_model_loader::FileModel file_model_;
 #endif
   tflite_model_loader::ModelHandler model_handler_;
@@ -336,6 +340,7 @@ class TFLiteMicroHelper : public Component {
   /// Why the model data does not match the configured checksum, or nullptr.
   /// Inflates a compressed model first.
   const LogString *check_model_integrity_();
+  void setup_model_();
   /// Free the RAM copy of a compressed or filesystem model; call once the interpreter is gone.
   void release_model_copy_();
   /// Forget a compressed or filesystem model, when another one replaces it.

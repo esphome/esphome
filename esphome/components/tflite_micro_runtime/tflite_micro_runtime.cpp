@@ -6,6 +6,7 @@
 #include "esphome/core/log.h"
 #include <algorithm>
 #include <cinttypes>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <esp_heap_caps.h>
@@ -87,16 +88,54 @@ void TFLiteMicroHelper::LockGuard::unlock() {
 
 TFLiteMicroHelper::LockGuard::~LockGuard() { this->unlock(); }
 
+#ifdef USE_TFLITE_MODEL_FILESYSTEM
+// An SD card needs up to 2 s to start, and a failed start is tried again a second later.
+static constexpr uint32_t MODEL_FILE_TIMEOUT_MS = 5000;
+
+static bool can_open(const char *path) {
+  FILE *file = fopen(path, "rb");
+  if (file == nullptr)
+    return false;
+  fclose(file);
+  return true;
+}
+
+bool TFLiteMicroHelper::can_proceed() {
+  if (!this->awaiting_file_)
+    return true;
+  if (!can_open(this->model_path_) && millis() - this->file_wait_start_ < MODEL_FILE_TIMEOUT_MS)
+    return false;
+  this->awaiting_file_ = false;
+  this->setup_model_();  // reports a file that never appeared
+  return true;
+}
+#endif
+
 void TFLiteMicroHelper::setup() {
+#ifdef USE_TFLITE_MODEL_FILESYSTEM
+  if (this->model_path_ != nullptr && !this->is_model_loaded() && !can_open(this->model_path_)) {
+    this->awaiting_file_ = true;
+    this->file_wait_start_ = millis();
+    return;  // can_proceed() finishes the setup
+  }
+#endif
+  this->setup_model_();
+}
+
+// A consumer or an automation may have loaded the model already; its copy is then in use and left alone.
+void TFLiteMicroHelper::setup_model_() {
   if (this->defer_load_) {
     // A streaming consumer owns the model and its resource variables.
     const LogString *reason = nullptr;
     {
       LockGuard guard(this);
-      reason = guard.locked() ? this->check_model_integrity_() : LOG_STR("Runtime re-entered during setup");
-      // The consumer's load_model() makes the copy again.
-      if (guard.locked())
+      if (!guard.locked()) {
+        reason = LOG_STR("Runtime re-entered during setup");
+      } else if (!this->is_model_loaded()) {
+        reason = this->check_model_integrity_();
+        // The consumer's load_model() makes the copy again.
         this->release_model_copy_();
+      }
     }
     if (reason != nullptr) {
       this->setup_failed_.store(1, std::memory_order_release);
@@ -107,7 +146,7 @@ void TFLiteMicroHelper::setup() {
     return;
   }
   // Usable without a consumer: load here so the model is verified and reported at boot.
-  if (!this->load_model()) {
+  if (!this->is_model_loaded() && !this->load_model()) {
     this->setup_failed_.store(1, std::memory_order_release);
     this->mark_failed(LOG_STR("Model load failed"));
   }
@@ -430,6 +469,8 @@ TfLiteStatus TFLiteMicroHelper::invoke_locked_() {
     ESP_LOGE(TAG, "Cannot invoke a model while this task is invoking another one");
     return kTfLiteError;
   }
+  // The invocation overwrites the output, so the stored result no longer describes it.
+  this->last_result_ = ProcessedOutput{0.0f, 0.0f, false};
   return this->model_handler_.invoke();
 }
 
@@ -484,8 +525,6 @@ bool TFLiteMicroHelper::run_locked_(const uint8_t *src_data, size_t src_size) {
     ESP_LOGE(TAG, "Model invocation failed");
     return false;
   }
-  // A result run_inference() cached belongs to an earlier invocation.
-  this->last_result_ = ProcessedOutput{0.0f, 0.0f, false};
   if (this->output_decoder_ != nullptr)
     return this->decode_outputs_locked_();
   // A raw model has no decoder, so store the processed result for get_last_result().
@@ -557,8 +596,6 @@ optional<ProcessedOutput> TFLiteMicroHelper::run_inference(const uint8_t *src_da
       this->result_reserved_ = false;
       return nullopt;  // the reason is already logged
     }
-    // The tensors now hold this run, so a failure below must not leave an earlier result valid.
-    this->last_result_ = ProcessedOutput{0.0f, 0.0f, false};
     TfLiteTensor *output = this->model_handler_.output_tensor();
     if (output == nullptr) {
       ESP_LOGE(TAG, "Model has no output tensor after a successful invocation");
@@ -760,6 +797,7 @@ void TFLiteMicroHelper::debug_test_parameters(const std::vector<std::vector<uint
     ESP_LOGE(TAG, "Cannot sweep the parameters while this task is invoking a model");
     return;
   }
+  this->last_result_ = ProcessedOutput{0.0f, 0.0f, false};
   this->model_handler_.debug_test_parameters(zone_data);
 }
 #endif
