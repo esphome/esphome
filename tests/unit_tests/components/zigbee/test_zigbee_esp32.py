@@ -182,6 +182,30 @@ def test_endpoint_schema_adds_report_bit_to_access() -> None:
     assert validated[CONF_CLUSTERS][0][CONF_ATTRIBUTES][0][CONF_ACCESS] == 7
 
 
+def test_endpoint_schema_rejects_report_without_access() -> None:
+    endpoint = {
+        "number": 1,
+        CONF_CLUSTERS: [
+            {
+                CONF_CLUSTER_ID: "ON_OFF",
+                CONF_ATTRIBUTES: [
+                    {
+                        CONF_ATTRIBUTE_ID: 1,
+                        CONF_TYPE: "UINT8",
+                        CONF_REPORT: "enable",
+                    }
+                ],
+            }
+        ],
+    }
+
+    with (
+        patch.object(CORE, "data", {}),
+        pytest.raises(cv.Invalid, match="can only be used together with access"),
+    ):
+        ESP32_ENDPOINT_SCHEMA(endpoint)
+
+
 def test_endpoint_schema_accepts_numeric_device_type() -> None:
     endpoint = {"number": 1, CONF_DEVICE_TYPE: 0xFFF0}
 
