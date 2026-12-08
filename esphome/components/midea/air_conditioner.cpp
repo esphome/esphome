@@ -116,8 +116,7 @@ static MideaProperty select_property(MideaSelect setting) {
       return MideaProperty::MIDEA_PROPERTY_BREEZE_CONTROL;
     case MideaSelect::MIDEA_SELECT_BREEZE_AWAY_DIRECTION:
       return MideaProperty::MIDEA_PROPERTY_BREEZE_AWAY_DIRECTION;
-    case MideaSelect::MIDEA_SELECT_AUX_HEAT_MODE:
-      break;  // a status field, not a property
+    case MideaSelect::MIDEA_SELECT_AUX_HEAT_MODE:  // a status field, not a property
     case MideaSelect::MIDEA_SELECT_COUNT:
       break;
   }
@@ -139,8 +138,7 @@ static ValueTable select_values(MideaSelect setting, uint8_t rate_select_levels)
       return table(BREEZE_MODE_VALUES);
     case MideaSelect::MIDEA_SELECT_BREEZE_AWAY_DIRECTION:
       return table(BREEZE_AWAY_DIRECTION_VALUES);
-    case MideaSelect::MIDEA_SELECT_AUX_HEAT_MODE:
-      break;  // options are the MideaAuxHeatMode values
+    case MideaSelect::MIDEA_SELECT_AUX_HEAT_MODE:  // options are the MideaAuxHeatMode values
     case MideaSelect::MIDEA_SELECT_COUNT:
       break;
   }
