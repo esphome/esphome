@@ -17,6 +17,7 @@ from esphome.components.tflite_micro_runtime import (
     final_validate,
 )
 from esphome.components.tflite_model_io.model_reader import TensorSpec, read_model_io
+from esphome.components.tflite_model_source import resolve_model_source
 from esphome.components.tflite_output_processor import CONF_DECODER_ID
 import esphome.config_validation as cv
 from esphome.const import CONF_ID
@@ -30,7 +31,6 @@ _LOGGER = logging.getLogger(__name__)
 # The runtime is loaded for the model; only this component appears in the YAML.
 AUTO_LOAD = ["tflite_micro_runtime"]
 MULTI_CONF = True
-FINAL_VALIDATE_SCHEMA = final_validate
 
 CONF_POSITION_OUTPUT = "position_output"
 CONF_TOKENIZER = "tokenizer"
@@ -243,6 +243,19 @@ def validate_model_io(
             f"classes"
         )
     return model_io.inputs[0].shape[1]
+
+
+def _final_validate(config: ConfigType) -> None:
+    """Check the model while validating, so a bad one is a config error."""
+    final_validate(config)
+    validate_model_io(
+        resolve_model_source(config)[0],
+        config[CONF_POSITION_OUTPUT],
+        CONF_TOKENIZER in config,
+    )
+
+
+FINAL_VALIDATE_SCHEMA = _final_validate
 
 
 async def configure(var: cg.MockObj, config: ConfigType, model_path: Path) -> None:
