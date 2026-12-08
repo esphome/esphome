@@ -900,6 +900,21 @@ TEST_F(LD2410SWriteTest, StandardOutputSwitchesMode) {
   EXPECT_EQ(this->uart_.frames[this->sent_ + 1][10], 1);
 }
 
+// A change after the init sent its mode, while the init still runs, gets a session of its own afterwards
+TEST_F(LD2410SWriteTest, OutputModeChangedDuringInitIsSent) {
+  uint32_t now = START_FAR_FROM_WRAP;
+  for (int pass = 0; pass < 20 && (this->uart_.commands.empty() || this->uart_.commands.back() != 0x007A);
+       pass++, now += STEP_MS)
+    this->loop_at_(now);
+  ASSERT_EQ(this->uart_.commands.back(), 0x007A);
+  this->radar_.set_standard_output(true);
+  now = this->run_init_(now);
+  ASSERT_EQ(this->uart_.commands, INIT_COMMANDS);
+  this->sent_ = this->uart_.commands.size();
+  ASSERT_EQ(this->write_from_(now + STEP_MS, 6), (std::vector<uint16_t>{0x00FF, 0x007A, 0x00FE}));
+  EXPECT_EQ(this->uart_.frames[this->sent_ + 1][10], 1);
+}
+
 // Other firmware gets no output mode: neither from the switch nor again when it keeps sending minimal frames
 TEST_F(LD2410SWriteTest, OtherFirmwareGetsNoOutputMode) {
   this->uart_.firmware[1] = 0;
@@ -946,6 +961,25 @@ TEST_F(LD2410SWriteTest, StandardFramesPublishEnergyPerFrame) {
   frame(5, 1000);           // 20 dB
   EXPECT_FLOAT_EQ(gate3.state, 20.0f);
   this->radar_.set_standard_output(false);
+  EXPECT_TRUE(std::isnan(gate3.state));
+}
+
+// Outside state 2 every frame is a measurement: identical frames with a gate at 0 still show it as unknown
+TEST_F(LD2410SWriteTest, RepeatedZeroEnergyOutsideStateTwoBecomesUnknown) {
+  sensor::Sensor gate3;
+  this->radar_.set_energy_sensor(3, &gate3);
+  uint32_t at = this->run_init_(START_FAR_FROM_WRAP);
+  this->radar_.set_standard_output(true);
+  auto frame = [&](uint32_t energy, uint8_t state) {
+    this->uart_.queue(standard_frame(energy, energy, state, 0));
+    this->loop_at_(at += STEP_MS);
+  };
+  frame(10000, 2);  // 40 dB
+  EXPECT_FLOAT_EQ(gate3.state, 40.0f);
+  frame(0, 0);
+  frame(0, 0);
+  EXPECT_FLOAT_EQ(gate3.state, 40.0f);
+  frame(0, 0);  // the third identical frame in a row
   EXPECT_TRUE(std::isnan(gate3.state));
 }
 

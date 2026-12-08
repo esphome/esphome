@@ -190,6 +190,11 @@ PROGMEM_STRING_TABLE(ErrorTextNames, "Error State", "PY32 SPI error", "Error");
 
 void LD2410SComponent::setup() {
   this->status_set_warning();  // cleared once the module acknowledged the init sequence
+#if defined(USE_SWITCH) && defined(USE_LD2410S_STANDARD_OUTPUT)
+  // The switch has no setup() of its own; restored here, before any path starts the init that sends its mode
+  if (this->standard_output_switch_ != nullptr)
+    this->standard_output_switch_->restore(false);
+#endif
 #if defined(USE_NUMBER) && defined(USE_LD2410S_CALIBRATION_START)
   if (this->scan_time_number_ != nullptr) {
     this->scan_time_pref_ = this->scan_time_number_->make_entity_preference<uint16_t>();
@@ -292,14 +297,8 @@ void LD2410SComponent::loop() {
   if (this->sequence_ == nullptr && idle) {
     if (!this->init_done_) {
       // Only the first init gets here; a frame shows the module is already up
-      if (this->last_frame_at_ != 0 || now >= BOOT_WAIT_MS) {
-#if defined(USE_SWITCH) && defined(USE_LD2410S_STANDARD_OUTPUT)
-        // The switch has no setup() of its own; its restored state picks the mode the init sends
-        if (this->standard_output_switch_ != nullptr)
-          this->standard_output_switch_->restore(false);
-#endif
+      if (this->last_frame_at_ != 0 || now >= BOOT_WAIT_MS)
         this->start_sequence_(INIT_SEQUENCE, INIT_SEQUENCE_LENGTH, now);
-      }
 #ifdef USE_LD2410S_FACTORY_RESET
     } else if (this->factory_reset_pending_) {
       this->start_factory_reset_(now);
@@ -310,8 +309,7 @@ void LD2410SComponent::loop() {
       this->start_session_(WRITE_SEQUENCE, WRITE_SEQUENCE_LENGTH, now);
 #endif
 #ifdef USE_LD2410S_STANDARD_OUTPUT
-    } else if (this->output_mode_pending_) {
-      this->output_mode_pending_ = false;
+    } else if (this->output_mode_pending_ && this->firmware_supported_) {  // other firmware gets no mode at all
       this->start_session_(OUTPUT_MODE_SEQUENCE, OUTPUT_MODE_SEQUENCE_LENGTH, now);
 #endif
 #ifdef USE_LD2410S_CALIBRATION_START
@@ -514,9 +512,8 @@ void LD2410SComponent::set_standard_output(bool standard) {
     this->target_gate_sensor_.publish_state_unknown();
   }
 #endif
-  // Before the module is set up, the init sends the mode; other firmware gets no mode at all
-  if (this->init_done_ && this->firmware_supported_)
-    this->output_mode_pending_ = true;
+  // Cleared when a mode command is built, so a change after the init sent its mode gets a session of its own
+  this->output_mode_pending_ = true;
 }
 #endif
 
@@ -556,14 +553,16 @@ void LD2410SComponent::start_factory_reset_(uint32_t now) {
 }
 #endif
 
-#ifdef USE_LD2410S_PARAMETERS
+#if defined(USE_LD2410S_PARAMETERS) || defined(USE_LD2410S_STANDARD_OUTPUT)
 void LD2410SComponent::start_session_(const uint16_t *sequence, uint8_t length, uint32_t now) {
+#ifdef USE_LD2410S_PARAMETERS
   // A second session while the first one's hold runs restarts the detection again, so the hold starts over
   if (this->presence_held_ || this->target_) {
     this->presence_held_ = true;
     // now may lie in the future (after the pause); the hold runs from this loop's time
     this->presence_held_at_ = App.get_loop_component_start_time();
   }
+#endif
   // Keep the pause after the last acknowledgement; a start time further ahead than that is long past,
   // and after 2^31 ms the run_sequence_() check would read it as the future
   const bool in_gap = this->next_send_at_ - now <= COMMAND_GAP_MS;
@@ -659,6 +658,7 @@ void LD2410SComponent::send_command_(uint16_t command) {
       memset(&frame[pos], 0, OUTPUT_MODE_SIZE);
 #ifdef USE_LD2410S_STANDARD_OUTPUT
       frame[pos + OUTPUT_MODE_STANDARD_POS] = this->standard_output_ ? 1 : 0;
+      this->output_mode_pending_ = false;  // this frame carries the latest choice
 #endif
       pos += OUTPUT_MODE_SIZE;
       break;
@@ -805,7 +805,7 @@ bool LD2410SComponent::handle_data_frame_(const uint8_t *payload, uint16_t len, 
                                       : -1);
 #ifdef USE_SENSOR
   if (standard && len >= STANDARD_PAYLOAD_SIZE)
-    this->handle_energy_(&payload[ENERGY_POS]);
+    this->handle_energy_(&payload[ENERGY_POS], state);
 #endif
 #endif
   const bool target = state > 1;
@@ -1061,12 +1061,13 @@ static uint8_t energy_to_db(uint32_t raw) {
   return static_cast<uint8_t>(std::max(0L, lroundf(20.0f * log10f(raw / 100.0f + 0.001f))));
 }
 
-void LD2410SComponent::handle_energy_(const uint8_t *values) {
+void LD2410SComponent::handle_energy_(const uint8_t *values, uint8_t state) {
   // Standard frames already on the way when minimal output was chosen are not shown
   if (!this->standard_output_)
     return;
-  // In state 2 the module sends the last frame again between measurements; a repeat is no new reading
-  if (memcmp(values, this->energy_last_frame_, sizeof(this->energy_last_frame_)) == 0)
+  // In state 2 the module sends the last frame again between measurements; a repeat is no new reading. In the other
+  // states every frame is a measurement, so a gate that stays at 0 still reaches unknown
+  if (state == 2 && memcmp(values, this->energy_last_frame_, sizeof(this->energy_last_frame_)) == 0)
     return;
   memcpy(this->energy_last_frame_, values, sizeof(this->energy_last_frame_));
   for (uint8_t gate = 0; gate < GATE_COUNT; gate++) {
