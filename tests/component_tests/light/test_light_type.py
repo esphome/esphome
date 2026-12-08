@@ -14,7 +14,12 @@ from esphome.core import CORE, ID
 
 @pytest.mark.parametrize(
     ("config_file", "brightness"),
-    [("binary_only.yaml", False), ("binary_and_monochromatic.yaml", True)],
+    [
+        ("binary_only.yaml", False),
+        ("binary_and_monochromatic.yaml", True),
+        # A light without a type keeps everything compiled in
+        ("binary_and_untyped.yaml", True),
+    ],
 )
 def test_brightness_define(
     generate_main: Callable[[str | Path], str],
