@@ -93,41 +93,32 @@ void HLW8032Component::parse_data_(uint8_t state_reg, const uint8_t *frame) {
   bool have_current = data_update_register & HAVE_CURRENT_BIT;
   bool have_voltage = data_update_register & HAVE_VOLTAGE_BIT;
 
-  bool power_cycle_exceeds_range = false;
-  bool parameter_regs_usable = true;
-
-  if ((state_reg & STATE_REG_CORRECTION_MASK) == STATE_REG_CORRECTION_MASK) {
-    if (state_overflow) {
-      if (state_reg & VOLTAGE_OVERFLOW_BIT) {
-        have_voltage = false;
-      }
-      if (state_reg & CURRENT_OVERFLOW_BIT) {
-        have_current = false;
-      }
-      if (state_reg & POWER_OVERFLOW_BIT) {
-        have_power = false;
-      }
-      if (state_reg & PARAM_REG_USABLE_BIT) {
-        parameter_regs_usable = false;
-      }
-
-      if (this->overflow_state_reg_ != state_reg) {
-        ESP_LOGW(TAG,
-                 "State REG overflow (0x%02X):\n"
-                 "  Voltage REG overflows: %s\n"
-                 "  Current REG overflows: %s\n"
-                 "  Power REG overflows: %s\n"
-                 "  Voltage/Current/Power Parameter REGs not usable: %s\n",
-                 state_reg, YESNO(!have_voltage), YESNO(!have_current), YESNO(!have_power),
-                 YESNO(!parameter_regs_usable));
-        this->overflow_state_reg_ = state_reg;
-      }
-
-      if (!parameter_regs_usable) {
-        return;
-      }
+  if (state_overflow) {
+    if (state_reg & VOLTAGE_OVERFLOW_BIT) {
+      have_voltage = false;
     }
-    power_cycle_exceeds_range = state_reg & POWER_OVERFLOW_BIT;
+    if (state_reg & CURRENT_OVERFLOW_BIT) {
+      have_current = false;
+    }
+    if (state_reg & POWER_OVERFLOW_BIT) {
+      have_power = false;
+    }
+
+    if (this->overflow_state_reg_ != state_reg) {
+      ESP_LOGW(TAG,
+               "State REG overflow (0x%02X):\n"
+               "  Voltage REG overflows: %s\n"
+               "  Current REG overflows: %s\n"
+               "  Power REG overflows: %s\n"
+               "  Voltage/Current/Power Parameter REGs not usable: %s\n",
+               state_reg, YESNO(state_reg & VOLTAGE_OVERFLOW_BIT), YESNO(state_reg & CURRENT_OVERFLOW_BIT),
+               YESNO(state_reg & POWER_OVERFLOW_BIT), YESNO(state_reg & PARAM_REG_USABLE_BIT));
+      this->overflow_state_reg_ = state_reg;
+    }
+
+    if (state_reg & PARAM_REG_USABLE_BIT) {
+      return;
+    }
   }
 
   ESP_LOGVV(TAG,
@@ -148,7 +139,7 @@ void HLW8032Component::parse_data_(uint8_t state_reg, const uint8_t *frame) {
   PUBLISH_STATE(this->voltage_sensor_, voltage);
 
   float power = 0.0f;
-  if (have_power && power_reg && !power_cycle_exceeds_range) {
+  if (have_power && power_reg) {
     power = (float(power_parameter) / float(power_reg)) * this->voltage_divider_ * current_multiplier;
   }
   PUBLISH_STATE(this->power_sensor_, power);
