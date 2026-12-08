@@ -134,12 +134,9 @@ class LD2410SComponent final : public Component, public uart::UARTDevice {
 #endif
 #endif
 #ifdef USE_LD2410S_CALIBRATION_START
-  void set_calibration_factors(uint8_t trigger_factor, uint8_t hold_factor) {
-    this->trigger_factor_ = trigger_factor;
-    this->hold_factor_ = hold_factor;
-  }
-  /// Starts the module's automatic threshold generation; the area must be empty while it runs.
-  void start_calibration();
+  /// Starts the module's automatic threshold generation with the pressed button's factors (dB); the area must be
+  /// empty while it runs.
+  void start_calibration(uint8_t trigger_factor, uint8_t hold_factor);
 #ifdef USE_NUMBER
   /// Stores the scan time on this device; the module gets it with the next calibration.
   void control_scan_time(number::Number *number, float value);
