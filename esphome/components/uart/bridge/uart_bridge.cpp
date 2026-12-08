@@ -65,7 +65,7 @@ void UARTBridgePipe::send_(uint32_t now_us) {
     return;
   }
   if (!this->to_->is_connected()) {
-    this->drop_(this->len_, LOG_STR("Destination not connected"));
+    this->drop_(this->len_ - this->sent_, LOG_STR("Destination not connected"));
     this->clear_();
     return;
   }
@@ -137,7 +137,7 @@ bool UARTBridgePipe::receive_(uint32_t now_us) {
     this->collect_(now_us);
   }
   if (this->stalled_ && now_us - this->progress_us_ >= STALL_DROP_US) {
-    this->drop_(this->len_, LOG_STR("Destination stalled"));
+    this->drop_(this->len_ - this->sent_, LOG_STR("Destination stalled"));
     this->clear_();
   }
   const bool busy = this->len_ != 0;

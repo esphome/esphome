@@ -598,6 +598,29 @@ TEST(UARTBridge, DestinationNotConnectedDropsAndReleasesTheLoop) {
   EXPECT_EQ(b.joined(), frame(4, 0x40));
 }
 
+TEST(UARTBridge, DropAfterAPartialWriteCountsOnlyTheUnsentBytes) {
+  for (bool connected : {false, true}) {
+    SCOPED_TRACE(connected);
+    Link<> link(9600, 9600, FROM_WIRE);
+    auto &[a, b, pipe] = link;
+    b.room = 100;
+    a.receive(200);
+    pipe.poll(0);
+    pipe.poll(GAP_9600_US);
+    ASSERT_EQ(b.joined().size(), 100u);
+    // The rest is dropped: at once for a destination that went away, after a second for one that stays full.
+    b.connected = connected;
+    b.room = 0;
+    const std::string logs = capture_logs([&] {
+      for (uint32_t t = GAP_9600_US + 1000; t < GAP_9600_US + 2000000; t += 1000) {
+        pipe.poll(t);
+      }
+    });
+    const char *why = connected ? "Destination stalled" : "Destination not connected";
+    EXPECT_NE(logs.find(std::string(why) + ", dropped 100 bytes"), std::string::npos) << logs;
+  }
+}
+
 TEST(UARTBridge, PushForADestinationThatIsNotConnectedIsDropped) {
   const uint8_t before = FastLoopRequests::count();
   Link<VirtualEnd, WireUart> link(0, 9600, 0);
