@@ -54,7 +54,9 @@ CONFIG_SCHEMA = cv.Schema(
         cv.Optional(CONF_ENERGY): sensor.sensor_schema(
             kind=sensor.ENERGY_WH, accuracy_decimals=1
         ),
-        cv.Optional(CONF_CURRENT_RESISTOR, default=0.001): cv.resistance,
+        cv.Optional(CONF_CURRENT_RESISTOR, default=0.001): cv.All(
+            cv.resistance, cv.Range(min=0, min_included=False)
+        ),
         cv.Optional(CONF_VOLTAGE_DIVIDER, default=2351): cv.positive_float,
         cv.Optional(CONF_MODEL, default="HLW8012"): cv.one_of(*MODELS, upper=True),
         cv.Optional(CONF_CHANGE_MODE_EVERY, default=8): cv.Any(

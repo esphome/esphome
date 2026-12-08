@@ -13,8 +13,10 @@ void HLW8012Component::setup() {
 void HLW8012Component::dump_config() {
   ESP_LOGCONFIG(TAG,
                 "HLW8012:\n"
-                "  Change measurement mode every %" PRIu32,
-                this->change_mode_every_);
+                "  Change measurement mode every %" PRIu32 "\n"
+                "  Multipliers: power %.6g, current %.6g, voltage %.6g",
+                this->change_mode_every_, this->power_multiplier_, this->current_multiplier_,
+                this->voltage_multiplier_);
   LOG_PIN("  SEL Pin: ", this->sel_pin_);
   LOG_PIN("  CF Pin: ", this->cf_pin_);
   LOG_PIN("  CF1 Pin: ", this->cf1_pin_);

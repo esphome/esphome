@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+import importlib
 from pathlib import Path
 import re
 
 import pytest
+
+import esphome.config_validation as cv
 
 CLOCK = 3579000
 # id: (model, current resistor, voltage divider), as in test_hlw8012.yaml
@@ -43,3 +46,13 @@ def test_hlw8012_multipliers(generate_main: Callable[[str | Path], str]) -> None
         assert match, id_
         args = [float(arg.strip().rstrip("f")) for arg in match.group(1).split(",")]
         assert args == pytest.approx(_reference(*case), rel=1e-6), id_
+
+
+@pytest.mark.parametrize("platform", ["hlw8012", "hlw8032"])
+def test_zero_current_resistor_is_rejected(platform: str) -> None:
+    """The multipliers divide by the resistor, so zero is a configuration error, not a crash."""
+    schema = importlib.import_module(
+        f"esphome.components.{platform}.sensor"
+    ).CONFIG_SCHEMA
+    with pytest.raises(cv.Invalid, match="current_resistor"):
+        schema({"current_resistor": "0 ohm"})

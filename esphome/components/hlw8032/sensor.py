@@ -36,7 +36,9 @@ CONFIG_SCHEMA = (
             cv.Optional(CONF_POWER_FACTOR): sensor.sensor_schema(
                 kind=sensor.POWER_FACTOR, accuracy_decimals=2
             ),
-            cv.Optional(CONF_CURRENT_RESISTOR, default=0.001): cv.resistance,
+            cv.Optional(CONF_CURRENT_RESISTOR, default=0.001): cv.All(
+                cv.resistance, cv.Range(min=0, min_included=False)
+            ),
             cv.Optional(CONF_VOLTAGE_DIVIDER, default=1.720): cv.positive_float,
         }
     )
