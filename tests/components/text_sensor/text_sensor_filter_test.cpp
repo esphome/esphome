@@ -187,14 +187,13 @@ template<typename T> static std::vector<std::string> run_sequence(std::initializ
     LoopBlockingGuard guard{nullptr, nullptr, now};
     sensor.publish_state(value);
   };
-  const auto loop_at = [&timeout](uint32_t now) { timeout.run(now); };
   publish_at(1000, "a");
   publish_at(1200, "b");  // held by the throttle, sent once updates pause
-  loop_at(2200);
+  timeout.run(2200);
   publish_at(2300, "c");
   publish_at(2400, "NA");  // a priority value passes at once
   publish_at(2500, "d");
-  loop_at(3500);
+  timeout.run(3500);
   return seen;
 }
 
@@ -226,9 +225,9 @@ class PolledTextSensor : public TextSensor, public PollingComponent {
 };
 
 // The producer's poll due at the timeout's own deadline runs first, so the timeout re-arms instead of firing
-TEST(TextFilterOrder, ProducerRunsBeforeACoincidentTimeout) {
+template<typename F, typename... Args> void expect_fresh_value_on_coincident_deadline(Args... args) {
   PolledTextSensor sensor(1000);
-  Driven<TimeoutFilterConfigured> timeout(1000, "Offline");
+  Driven<F> timeout(1000, args...);
   sensor.add_filter(&timeout);
   std::vector<std::string> seen;
   sensor.add_on_state_callback([&seen](const std::string &state) { seen.push_back(state); });
@@ -245,6 +244,12 @@ TEST(TextFilterOrder, ProducerRunsBeforeACoincidentTimeout) {
   timeout.run_all(list, std::end(list), 2000);
   EXPECT_EQ(seen, (std::vector<std::string>{"a", "fresh"}));
   EXPECT_TRUE(timeout.armed());
+}
+
+TEST(TextFilterOrder, ProducerRunsBeforeACoincidentTimeout) {
+  expect_fresh_value_on_coincident_deadline<TimeoutFilterLast>();
+  expect_fresh_value_on_coincident_deadline<TimeoutFilterConfigured>("Offline");
+  expect_fresh_value_on_coincident_deadline<TimeoutThrottleFilter>(PRIORITIZED);
 }
 
 }  // namespace esphome::text_sensor::testing
