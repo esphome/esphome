@@ -2200,7 +2200,7 @@ def test_mac_address_non_hex() -> None:
         "-B:BB:CC:DD:EE:FF",
     ),
 )
-def test_mac_address_rejects_sign_padded_parts(value) -> None:
+def test_mac_address_rejects_sign_padded_parts(value: str) -> None:
     with pytest.raises(Invalid, match="hexadecimal values"):
         cv.mac_address(value)
 
