@@ -33,7 +33,9 @@ void VevorDtxComponent::dump_config() {
   if (this->station_id_ != 0) {
     ESP_LOGCONFIG(TAG, "  Station ID: 0x%04X", this->station_id_);
   }
+#ifdef USE_SENSOR
   LOG_SUB_SENSORS(this);
+#endif
 #ifdef USE_TEXT_SENSOR
   LOG_TEXT_SENSOR("  ", "Sensor ID", this->sensor_id_text_sensor_);
 #endif

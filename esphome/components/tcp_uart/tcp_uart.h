@@ -24,7 +24,9 @@ class TcpUart : public uart::UARTComponent, public Component {
 #ifdef USE_BINARY_SENSOR
   SUB_BINARY_SENSOR(connected)
 #endif
+#ifdef USE_SENSOR
   SUB_SENSORS((disconnects, "Disconnects"))
+#endif
 
  public:
   TcpUart() { this->rx_buffer_size_ = RX_BUFFER_SIZE; }

@@ -78,7 +78,9 @@ bool GDK101Component::try_reset_() {
 void GDK101Component::dump_config() {
   ESP_LOGCONFIG(TAG, "GDK101:");
   LOG_I2C_DEVICE(this);
+#ifdef USE_SENSOR
   LOG_SUB_SENSORS(this);
+#endif  // USE_SENSOR
 
 #ifdef USE_BINARY_SENSOR
   LOG_BINARY_SENSOR("  ", "Vibration Status", this->vibration_binary_sensor_);

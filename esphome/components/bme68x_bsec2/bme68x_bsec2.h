@@ -66,10 +66,12 @@ class BME68xBSEC2Component : public Component {
 
   void set_state_save_interval(uint32_t interval) { this->state_save_interval_ms_ = interval; }
 
+#ifdef USE_SENSOR
   SUB_SENSORS((temperature, "Temperature"), (pressure, "Pressure"), (humidity, "Humidity"),
               (gas_resistance, "Gas resistance"), (iaq, "IAQ"), (iaq_static, "IAQ static"),
               (iaq_accuracy, "Numeric IAQ accuracy"), (co2_equivalent, "CO2 equivalent"),
               (breath_voc_equivalent, "Breath VOC equivalent"))
+#endif
 #ifdef USE_TEXT_SENSOR
   SUB_TEXT_SENSOR(iaq_accuracy)
 #endif

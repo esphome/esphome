@@ -113,7 +113,9 @@ void APDS9960::dump_config() {
 
   LOG_UPDATE_INTERVAL(this);
 
+#ifdef USE_SENSOR
   LOG_SUB_SENSORS(this);
+#endif
 }
 
 #define APDS9960_WARNING_CHECK(func, warning) \

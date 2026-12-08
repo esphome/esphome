@@ -463,7 +463,9 @@ void NPM1300Component::dump_config() {
   } else if (config.thermistor != NPM1300_UNSET) {
     ESP_LOGCONFIG(TAG, "  Thermistor B constant: %u", config.thermistor_beta);
   }
+#ifdef USE_SENSOR
   LOG_SUB_SENSORS(this);
+#endif
 #ifdef USE_SWITCH
   LOG_SWITCH("  ", "Charger", this->charger_switch_);
   LOG_SWITCH("  ", "BUCK1", this->buck1_switch_);

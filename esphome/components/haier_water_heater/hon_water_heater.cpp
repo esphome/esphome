@@ -298,7 +298,9 @@ void HonWaterHeater::dump_config() {
                 "  Polling interval: %u ms\n"
                 "  Communication timeout: %u ms",
                 static_cast<unsigned>(POLL_INTERVAL_MS), static_cast<unsigned>(this->communication_timeout_));
+#ifdef USE_SENSOR
   LOG_SUB_SENSORS(this);
+#endif
 #ifdef USE_BINARY_SENSOR
   LOG_BINARY_SENSOR("  ", "Communication", this->communication_binary_sensor_);
   LOG_BINARY_SENSOR("  ", "Power", this->power_binary_sensor_);

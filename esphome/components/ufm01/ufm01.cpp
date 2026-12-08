@@ -290,7 +290,9 @@ void UFM01Component::setup() {
 
 void UFM01Component::dump_config() {
   ESP_LOGCONFIG(TAG, "UFM-01:");
+#ifdef USE_SENSOR
   LOG_SUB_SENSORS(this);
+#endif
 #ifdef USE_BINARY_SENSOR
   LOG_BINARY_SENSOR("  ", "UFC Chip Error", this->ufc_chip_error_binary_sensor_);
   LOG_BINARY_SENSOR("  ", "Flow Direction Wrong", this->flow_direction_wrong_binary_sensor_);

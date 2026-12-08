@@ -123,7 +123,9 @@ class ESPectreComponent final : public Component, public ::espectre::IRuntimeLis
   SUB_BINARY_SENSOR(motion)
   SUB_BINARY_SENSOR(calibrating)
 #endif
+#ifdef USE_SENSOR
   SUB_SENSORS((movement, "Movement score"))
+#endif
   /// Latest one-second runtime diagnostics sample, or nullptr before the runtime starts.
   const ::espectre::RuntimeDiagnosticsSample *diagnostics_sample() const { return this->runtime_.diagnostics_sample(); }
 

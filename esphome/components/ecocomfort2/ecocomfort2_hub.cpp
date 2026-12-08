@@ -58,7 +58,9 @@ void Ecocomfort2Hub::dump_config() {
 #ifdef USE_TIME
   ESP_LOGCONFIG(TAG, "  Clock sync: %s", YESNO(this->time_ != nullptr));
 #endif
+#ifdef USE_SENSOR
   LOG_SUB_SENSORS(this);
+#endif
 #ifdef USE_BINARY_SENSOR
   LOG_BINARY_SENSOR("  ", "Connected", this->connected_binary_sensor_);
   LOG_BINARY_SENSOR("  ", "Boost", this->boost_binary_sensor_);

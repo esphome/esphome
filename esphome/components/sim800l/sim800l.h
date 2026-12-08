@@ -53,7 +53,9 @@ class Sim800LComponent final : public uart::UARTDevice, public PollingComponent 
 #ifdef USE_BINARY_SENSOR
   SUB_BINARY_SENSOR(registered)
 #endif
+#ifdef USE_SENSOR
   SUB_SENSORS((rssi, "Rssi"))
+#endif
 
  public:
   /// Retrieve the latest sensor values. This operation takes approximately 16ms.

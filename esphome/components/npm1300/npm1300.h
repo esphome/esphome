@@ -81,7 +81,9 @@ void publish_charger_status(text_sensor::TextSensor *sensor, uint8_t &last, cons
 #endif
 
 class NPM1300Component : public PollingComponent, public i2c::I2CDevice {
+#ifdef USE_SENSOR
   SUB_SENSORS((vbus_current_limit, "VBUS Current Limit"))
+#endif
 #ifdef USE_SWITCH
   SUB_SWITCH(charger)
   SUB_SWITCH(buck1)
