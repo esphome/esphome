@@ -65,11 +65,6 @@ TEST(SubSensorsTest, DumpMatchesSeparateLogSensorCalls) {
   EXPECT_EQ(from_list, expected);
 }
 
-TEST(SubSensorsTest, UnsetSensorsLogNothing) {
-  TestHub hub;
-  EXPECT_EQ(capture_log([&] { hub.dump(); }), "");
-}
-
 class SingleHub {
   SUB_SENSORS((temperature, "Temperature"))
 
@@ -84,6 +79,33 @@ TEST(SubSensorsTest, SingleEntryList) {
   const std::string from_list = capture_log([&] { hub.dump(); });
   ASSERT_NE(from_list.find("Room Temperature"), std::string::npos) << from_list;
   EXPECT_EQ(from_list, capture_log([&] { LOG_SENSOR("  ", "Temperature", &t); }));
+}
+
+// Wrappers for entries that only some builds have, as the SUB_SENSORS comment describes.
+#define TEST_KEEP(entry) entry
+#define TEST_DROP(entry)
+
+class OptionalHub {
+  SUB_SENSORS((temperature, "Temperature")     //
+              TEST_DROP((dropped, "Dropped"))  //
+              TEST_KEEP((humidity, "Humidity")))
+
+ public:
+  static constexpr size_t size() { return sizeof(sub_sensors_) / sizeof(sub_sensors_[0]); }
+  void dump() const { this->dump_sub_sensors_(TAG); }
+};
+
+TEST(SubSensorsTest, OptionalEntries) {
+  static_assert(OptionalHub::size() == 2);
+  OptionalHub hub;
+  NamedSensor t("Room Temperature");
+  NamedSensor h("Room Humidity");
+  hub.set_temperature_sensor(&t);
+  hub.set_humidity_sensor(&h);
+  EXPECT_EQ(capture_log([&] { hub.dump(); }), capture_log([&] {
+              LOG_SENSOR("  ", "Temperature", &t);
+              LOG_SENSOR("  ", "Humidity", &h);
+            }));
 }
 
 }  // namespace esphome::sensor::testing

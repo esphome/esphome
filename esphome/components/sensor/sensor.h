@@ -51,7 +51,17 @@ void log_sub_sensors(const char *tag, const char *const *labels, Sensor *const *
  *   this->dump_sub_sensors_(TAG);
  *
  * The named members share storage with the array sub_sensors_ that the dump walks (a GNU anonymous struct in a
- * union, as GCC and Clang allow). One list per class, of any length.
+ * union, as GCC and Clang allow). One list per class, of any length. An entry that only some builds have goes
+ * through a wrapper that keeps or drops it:
+ *
+ *   #ifdef USE_MY_HUB_EXTRA
+ *   #define MY_HUB_EXTRA(entry) entry
+ *   #else
+ *   #define MY_HUB_EXTRA(entry)
+ *   #endif
+ *   ...
+ *     SUB_SENSORS((voltage, "Voltage")  //
+ *                 MY_HUB_EXTRA((extra, "Extra")))
  */
 #define SUB_SENSORS(LIST) \
 \
@@ -72,38 +82,26 @@ void log_sub_sensors(const char *tag, const char *const *labels, Sensor *const *
   ESPHOME_SUB_SENSORS_EACH_(ESPHOME_SUB_SENSORS_SETTER, LIST)
 
 // Apply m to each (name, label) of LIST: m_A and m_B handle one entry each and name the other for the next, so the
-// list can be any length; the one left after the last entry is pasted with _END, which expands to nothing.
-#define ESPHOME_SUB_SENSORS_EACH_(m, LIST) ESPHOME_SUB_SENSORS_END_(_END, m##_A LIST)
-#define ESPHOME_SUB_SENSORS_END_(end, ...) ESPHOME_SUB_SENSORS_PASTE_(end, __VA_ARGS__)
-#define ESPHOME_SUB_SENSORS_PASTE_(end, ...) __VA_ARGS__##end
-#define ESPHOME_SUB_SENSORS_MEMBER_A(name, label) \
-  sensor::Sensor *name##_sensor_; \
-  ESPHOME_SUB_SENSORS_MEMBER_B
-#define ESPHOME_SUB_SENSORS_MEMBER_B(name, label) \
-  sensor::Sensor *name##_sensor_; \
-  ESPHOME_SUB_SENSORS_MEMBER_A
-#define ESPHOME_SUB_SENSORS_MEMBER_A_END
-#define ESPHOME_SUB_SENSORS_MEMBER_B_END
-#define ESPHOME_SUB_SENSORS_COUNT_A(name, label) +1 ESPHOME_SUB_SENSORS_COUNT_B
-#define ESPHOME_SUB_SENSORS_COUNT_B(name, label) +1 ESPHOME_SUB_SENSORS_COUNT_A
-#define ESPHOME_SUB_SENSORS_COUNT_A_END
-#define ESPHOME_SUB_SENSORS_COUNT_B_END
+// list can be any length; the empty () after the last entry has no label, and __VA_OPT__ ends the walk there.
+#define ESPHOME_SUB_SENSORS_EACH_(m, LIST) m##_A LIST()
+#define ESPHOME_SUB_SENSORS_MEMBER_A(name, ...) __VA_OPT__(sensor::Sensor *name##_sensor_; ESPHOME_SUB_SENSORS_MEMBER_B)
+#define ESPHOME_SUB_SENSORS_MEMBER_B(name, ...) __VA_OPT__(sensor::Sensor *name##_sensor_; ESPHOME_SUB_SENSORS_MEMBER_A)
+#define ESPHOME_SUB_SENSORS_COUNT_A(name, ...) __VA_OPT__(+1 ESPHOME_SUB_SENSORS_COUNT_B)
+#define ESPHOME_SUB_SENSORS_COUNT_B(name, ...) __VA_OPT__(+1 ESPHOME_SUB_SENSORS_COUNT_A)
+#define ESPHOME_SUB_SENSORS_SETTER_A(name, ...) \
+  __VA_OPT__(ESPHOME_SUB_SENSOR_SETTER_(name) ESPHOME_SUB_SENSORS_SETTER_B)
+#define ESPHOME_SUB_SENSORS_SETTER_B(name, ...) \
+  __VA_OPT__(ESPHOME_SUB_SENSOR_SETTER_(name) ESPHOME_SUB_SENSORS_SETTER_A)
 #ifdef USE_ESP8266
 // A PROGMEM array, not PSTR(): the linker splits a PSTR() at each NUL and merges the pieces with other strings.
 #define ESPHOME_SUB_SENSORS_LABELS_(...) static const char LABELS[] PROGMEM = __VA_ARGS__;
-#define ESPHOME_SUB_SENSORS_LABEL_A(name, label) label "\0" ESPHOME_SUB_SENSORS_LABEL_B
-#define ESPHOME_SUB_SENSORS_LABEL_B(name, label) label "\0" ESPHOME_SUB_SENSORS_LABEL_A
+#define ESPHOME_SUB_SENSORS_LABEL_A(name, ...) __VA_OPT__(__VA_ARGS__ "\0" ESPHOME_SUB_SENSORS_LABEL_B)
+#define ESPHOME_SUB_SENSORS_LABEL_B(name, ...) __VA_OPT__(__VA_ARGS__ "\0" ESPHOME_SUB_SENSORS_LABEL_A)
 #else
 #define ESPHOME_SUB_SENSORS_LABELS_(...) static constexpr const char *const LABELS[] = {__VA_ARGS__};
-#define ESPHOME_SUB_SENSORS_LABEL_A(name, label) label, ESPHOME_SUB_SENSORS_LABEL_B
-#define ESPHOME_SUB_SENSORS_LABEL_B(name, label) label, ESPHOME_SUB_SENSORS_LABEL_A
+#define ESPHOME_SUB_SENSORS_LABEL_A(name, ...) __VA_OPT__(__VA_ARGS__, ESPHOME_SUB_SENSORS_LABEL_B)
+#define ESPHOME_SUB_SENSORS_LABEL_B(name, ...) __VA_OPT__(__VA_ARGS__, ESPHOME_SUB_SENSORS_LABEL_A)
 #endif
-#define ESPHOME_SUB_SENSORS_LABEL_A_END
-#define ESPHOME_SUB_SENSORS_LABEL_B_END
-#define ESPHOME_SUB_SENSORS_SETTER_A(name, label) ESPHOME_SUB_SENSOR_SETTER_(name) ESPHOME_SUB_SENSORS_SETTER_B
-#define ESPHOME_SUB_SENSORS_SETTER_B(name, label) ESPHOME_SUB_SENSOR_SETTER_(name) ESPHOME_SUB_SENSORS_SETTER_A
-#define ESPHOME_SUB_SENSORS_SETTER_A_END
-#define ESPHOME_SUB_SENSORS_SETTER_B_END
 
 /// Declare set_<name>_sensor(idx, sensor), storing into this->array[idx].field; the class declares the array.
 #define SUB_SENSOR_INDEXED(name, array, field) \
