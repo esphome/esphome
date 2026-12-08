@@ -19,8 +19,9 @@ namespace esphome::tflite_camera {
 
 /// Decodes frames from a camera and runs the image model on them, on a task of its own.
 ///
-/// The main loop only hands the newest frame to the task; a frame that arrives while the
-/// task still works on the previous one is dropped, so the loop never waits for an inference.
+/// The main loop asks the camera for a frame whenever the task is free and the interval has
+/// passed, and hands the frame to the task; a frame that arrives while the task still works on
+/// the previous one is dropped, so the loop never waits for an inference.
 class TFLiteCamera final : public Component, public camera::CameraListener {
  public:
   explicit TFLiteCamera(tflite_micro_runtime::TFLiteMicroHelper *runtime) : runtime_(runtime) {}
@@ -31,11 +32,14 @@ class TFLiteCamera final : public Component, public camera::CameraListener {
   void set_min_interval(uint32_t ms) { this->min_interval_ms_ = ms; }
 
   void setup() override;
+  void loop() override;
   void dump_config() override;
   void on_camera_image(const std::shared_ptr<camera::CameraImage> &image) override;
 
  protected:
   static void inference_task(void *param);
+  /// Whether the task is free, the model loaded and the interval passed.
+  bool wants_frame_() const;
   /// On the task: decode the frame handed over, then run the model on it.
   void process_frame_();
 

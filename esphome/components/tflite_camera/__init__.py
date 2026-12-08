@@ -18,12 +18,9 @@ from esphome.components.tflite_image import (
     CONF_FRAME_WIDTH,
     IMAGE_SCHEMA,
     configure as configure_image,
+    final_validate_classifier,
 )
-from esphome.components.tflite_micro_runtime import (
-    PER_MODEL_SCHEMA,
-    declare_model,
-    final_validate,
-)
+from esphome.components.tflite_micro_runtime import PER_MODEL_SCHEMA, declare_model
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_HEIGHT,
@@ -116,7 +113,7 @@ def _frame_size(resolution: str) -> tuple[int, int]:
 
 def _final_validate(config: ConfigType) -> None:
     """Validate the model and that the selected camera delivers JPEG frames."""
-    final_validate(config)
+    final_validate_classifier(config)
     camera_config = fv.get_declaring_config(config[CONF_CAMERA_ID])
     if (
         camera_config[esp32_camera.CONF_PIXEL_FORMAT] != "JPEG"

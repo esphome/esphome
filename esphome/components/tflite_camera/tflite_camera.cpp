@@ -27,6 +27,19 @@ void TFLiteCamera::setup() {
   this->camera_->add_listener(this);
 }
 
+bool TFLiteCamera::wants_frame_() const {
+  if (this->busy_.load(std::memory_order_acquire) || !this->runtime_->is_model_loaded())
+    return false;
+  // The first frame runs at once; the interval is between runs.
+  return this->last_run_ms_ == 0 || App.get_loop_component_start_time() - this->last_run_ms_ >= this->min_interval_ms_;
+}
+
+// The camera captures only on request. An idle request is the camera's own, so API clients get these frames too.
+void TFLiteCamera::loop() {
+  if (this->wants_frame_())
+    this->camera_->request_image(camera::IDLE);
+}
+
 void TFLiteCamera::dump_config() {
   ESP_LOGCONFIG(TAG, "TFLite Camera:\n  Minimum interval: %" PRIu32 " ms", this->min_interval_ms_);
   if (this->decoder_ != nullptr)
@@ -34,13 +47,9 @@ void TFLiteCamera::dump_config() {
 }
 
 void TFLiteCamera::on_camera_image(const std::shared_ptr<camera::CameraImage> &image) {
-  if (image == nullptr || this->busy_.load(std::memory_order_acquire))
+  if (image == nullptr || !this->wants_frame_())
     return;
-  const uint32_t now = App.get_loop_component_start_time();
-  // The first frame runs at once; the interval is between runs.
-  if (this->last_run_ms_ != 0 && now - this->last_run_ms_ < this->min_interval_ms_)
-    return;
-  this->last_run_ms_ = now;
+  this->last_run_ms_ = App.get_loop_component_start_time();
   {
     LockGuard guard(this->frame_mutex_);
     this->frame_ = image;
