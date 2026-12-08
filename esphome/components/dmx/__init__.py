@@ -109,8 +109,8 @@ async def to_code(config):
     cg.add(var.set_uart_num(config[CONF_UART_NUM]))
     cg.add(var.set_mode(MODE_TO_ENUM[config[CONF_MODE]]))
     cg.add(var.set_tx_interval(config[CONF_TX_INTERVAL].total_milliseconds))
-    if CONF_TIMEOUT in config:
-        cg.add(var.set_rx_timeout(config[CONF_TIMEOUT].total_milliseconds))
+    if timeout := config.get(CONF_TIMEOUT):
+        cg.add(var.set_rx_timeout(timeout.total_milliseconds))
 
     add_idf_component(
         name="esp_dmx",
