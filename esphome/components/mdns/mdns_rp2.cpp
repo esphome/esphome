@@ -39,11 +39,7 @@ static void register_rp2(MDNSComponent *, StaticVector<MDNSService, MDNS_SERVICE
 }
 
 #ifdef USE_MDNS_EVENT_DRIVEN_POLLING
-void MDNSComponent::start_polling_window_() {
-  // uint32_t-ID set_interval/set_timeout already does atomic cancel-and-add.
-  this->set_interval(MDNS_POLL_ID, MDNS_UPDATE_INTERVAL_MS, []() { MDNS.update(); });
-  this->set_timeout(MDNS_POLL_STOP_ID, MDNS_POLL_WINDOW_MS, [this]() { this->cancel_interval(MDNS_POLL_ID); });
-}
+void MDNSComponent::poll_() { MDNS.update(); }
 #endif
 
 #ifdef USE_MDNS_DYNAMIC_NETWORK_TXT

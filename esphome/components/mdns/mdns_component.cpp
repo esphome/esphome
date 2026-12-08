@@ -94,6 +94,26 @@ void MDNSComponent::on_active_interface(network::NetworkInterface interface) {
 #endif
 #endif
 
+#ifdef USE_MDNS_EVENT_DRIVEN_POLLING
+void MDNSComponent::start_polling_window_() {
+  // 0 means no window, so an end that lands on it is kept 1 ms later
+  this->poll_window_end_ = std::max<uint32_t>(1, millis() + MDNS_POLL_WINDOW_MS);
+  this->enable_loop();
+}
+
+void MDNSComponent::loop() {
+  const uint32_t now = App.get_loop_component_start_time();
+  if (this->poll_window_end_ == 0 || static_cast<int32_t>(now - this->poll_window_end_) >= 0) {
+    this->poll_window_end_ = 0;
+    this->disable_loop();
+    return;
+  }
+  if (this->poll_limiter_.allow(now)) {
+    this->poll_();
+  }
+}
+#endif
+
 void MDNSComponent::setup_buffers_and_register_(PlatformRegisterFn platform_register) {
 #ifdef USE_MDNS_STORE_SERVICES
   auto &services = this->services_;

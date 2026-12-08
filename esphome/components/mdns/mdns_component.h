@@ -6,7 +6,7 @@
 #include "esphome/core/component.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/progmem.h"
-// On ESP8266 and RP2040 the scheduler-backed MDNS.update() polling window is armed by
+// On ESP8266 and RP2040 the MDNS.update() polling window in loop() is armed by
 // IP state listener events on whichever network interface is configured.
 #if (defined(USE_ESP8266) || defined(USE_RP2)) && \
     ((defined(USE_WIFI) && defined(USE_WIFI_IP_STATE_LISTENERS)) || \
@@ -96,7 +96,7 @@ class MDNSComponent final : public Component
   // LEAmDNS has meaningful work only during the probe+announce phase (3×250ms probes +
   // 8×1000ms announces, ~9s). Afterwards every internal timer is resetToNeverExpires()
   // and update() becomes pure overhead. We arm a bounded polling window from IP state
-  // listener events so update() runs only during that phase.
+  // listener events so update() runs only during that phase; loop() is disabled outside it.
   static constexpr uint32_t MDNS_UPDATE_INTERVAL_MS = 50;
   // Must exceed LEAmDNS's longest restart-to-announce-complete path:
   //   MDNS_PROBE_DELAY (250ms) × MDNS_PROBE_COUNT (3) = 750ms probing
@@ -109,8 +109,7 @@ class MDNSComponent final : public Component
   // update) this constant needs to grow. Constants defined in LEAmDNS_Priv.h
   // (ESP8266 core 3.1.2 / arduino-pico 5.5.1).
   static constexpr uint32_t MDNS_POLL_WINDOW_MS = 15000;
-  static constexpr uint32_t MDNS_POLL_ID = 0;
-  static constexpr uint32_t MDNS_POLL_STOP_ID = 1;
+  void loop() override;
 #endif
   float get_setup_priority() const override { return setup_priority::AFTER_CONNECTION; }
 
@@ -156,9 +155,13 @@ class MDNSComponent final : public Component
 
  protected:
 #ifdef USE_MDNS_EVENT_DRIVEN_POLLING
-  /// Arm a fresh MDNS_POLL_WINDOW_MS polling window. Idempotent — re-arming replaces
-  /// the previous window via the scheduler's atomic cancel-and-add on matching IDs.
+  /// Arm a fresh MDNS_POLL_WINDOW_MS polling window. Idempotent: re-arming moves the end of the window.
   void start_polling_window_();
+  /// Platform-specific: one MDNS.update() pass.
+  void poll_();
+  /// millis() at which the polling window ends; 0 when none is open.
+  uint32_t poll_window_end_{0};
+  RateLimiter<MDNS_UPDATE_INTERVAL_MS> poll_limiter_;
 #endif
   /// Helper to set up services and MAC buffers, then call platform-specific registration
   using PlatformRegisterFn = void (*)(MDNSComponent *, StaticVector<MDNSService, MDNS_SERVICE_COUNT> &);
