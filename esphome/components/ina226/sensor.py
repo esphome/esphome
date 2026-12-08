@@ -1,5 +1,6 @@
 from collections.abc import Callable
 import math
+import struct
 from typing import Any
 
 from esphome import automation
@@ -100,6 +101,22 @@ ALERT_SCHEMA = cv.typed_schema(
 )
 
 
+def _f32(value: float) -> float:
+    """Round to float32, as the C++ math did at each step."""
+    return struct.unpack("f", struct.pack("f", value))[0]
+
+
+def _current_lsb(config: ConfigType) -> int:
+    """Current LSB in uA, rounded through float32 like the device computed it."""
+    return math.ceil(_f32(_f32(_f32(config[CONF_MAX_CURRENT]) * 1e6) / 32768))
+
+
+def _calibration(config: ConfigType) -> int:
+    """CALIBRATION register value, rounded through float32 like the device computed it."""
+    product = _f32(_current_lsb(config) * _f32(config[CONF_SHUNT_RESISTANCE]))
+    return int(_f32(_f32(0.00512) / _f32(product / _f32(1e6)))) & 0xFFFF
+
+
 def _alert_limit_register(config: ConfigType) -> int:
     """The ALERT_LIMIT value as a signed count; range checked by the caller."""
     alert = config[CONF_ALERT]
@@ -112,7 +129,7 @@ def _alert_limit_register(config: ConfigType) -> int:
         lsb = BUS_LSB_V
     else:
         # The power register counts 25 current LSBs
-        lsb = math.ceil(config[CONF_MAX_CURRENT] * 1e6 / 32768) * 25 / 1e6
+        lsb = _current_lsb(config) * 25 / 1e6
     return round(alert[CONF_LIMIT] / lsb)
 
 
@@ -160,7 +177,7 @@ CONFIG_SCHEMA = cv.All(
                 kind=sensor.POWER, accuracy_decimals=2
             ),
             cv.Optional(CONF_SHUNT_RESISTANCE, default=0.1): cv.All(
-                cv.resistance, cv.Range(min=0.0)
+                cv.resistance, cv.Range(min=0.0, min_included=False)
             ),
             cv.Optional(CONF_MAX_CURRENT, default=3.2): cv.All(
                 cv.current, cv.Range(min=0.0, min_included=False)
@@ -181,10 +198,9 @@ CONFIG_SCHEMA = cv.All(
 
 
 async def to_code(config: ConfigType) -> None:
-    var = await i2c.new_i2c_component(config)
-
-    cg.add(var.set_shunt_resistance_ohm(config[CONF_SHUNT_RESISTANCE]))
-    cg.add(var.set_max_current_a(config[CONF_MAX_CURRENT]))
+    var = await i2c.new_i2c_component(
+        config, _current_lsb(config), _calibration(config)
+    )
 
     adc_time = config[CONF_ADC_TIME]
     cg.add(var.set_adc_time_voltage(adc_time[CONF_VOLTAGE]))
