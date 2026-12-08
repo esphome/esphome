@@ -235,7 +235,7 @@ class Appliance : public dudanov::midea::ac::AirConditioner {
   uint16_t polled_properties_{0};
   uint16_t failed_properties_{0};  // properties whose failed poll result was already logged
   uint8_t polled_groups_{0};
-  uint8_t short_groups_{0};  // groups whose short reply was already logged
+  uint8_t short_groups_{0};              // groups whose short reply was already logged
   bool short_properties_logged_{false};  // a properties reply with fewer bytes than its entries need was logged
   bool bad_energy_logged_{false};        // energy bytes that are not BCD were logged
   // Index of the next group or properties query; these alternate with the status query
