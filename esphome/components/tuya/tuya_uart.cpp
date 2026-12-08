@@ -358,9 +358,8 @@ void TuyaUART::handle_command_(uint8_t command, uint8_t version, const uint8_t *
     answered = false;
 #ifdef USE_TUYA_MCU_WATCHDOG_RESET
   // after a reset a reply without its status byte is no answer: the heartbeat counts as missed and the resets
-  // add up to the reboot
-  if (answered && command_type == TuyaCommandType::HEARTBEAT && len == 0 &&
-      (this->tx_break_unconfirmed_ || this->tx_break_failures_ != 0)) {
+  // add up to the reboot. A skipped reset did not restart the MCU, there such a reply answers
+  if (answered && command_type == TuyaCommandType::HEARTBEAT && len == 0 && this->tx_break_unconfirmed_) {
     answered = false;
     if (!this->empty_heartbeat_logged_) {
       ESP_LOGW(TAG, "Heartbeat reply without a status byte, reset not confirmed");

@@ -119,12 +119,8 @@ MCU_WATCHDOG_SCHEMA = cv.typed_schema(
         ACTION_REBOOT: _MISSED_HEARTBEATS_SCHEMA,
         ACTION_RESET: _MISSED_HEARTBEATS_SCHEMA.extend(
             {
-                cv.Optional(CONF_RESET_TIME, default="500ms"): cv.All(
-                    cv.positive_time_period_milliseconds,
-                    cv.Range(
-                        min=cv.TimePeriod(milliseconds=50),
-                        max=cv.TimePeriod(seconds=5),
-                    ),
+                cv.Optional(CONF_RESET_TIME, default="500ms"): cv.time_period_range(
+                    cv.positive_time_period_milliseconds, min="50ms", max="5s"
                 ),
             }
         ),
