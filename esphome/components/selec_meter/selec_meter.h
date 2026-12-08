@@ -15,11 +15,11 @@
 
 namespace esphome::selec_meter {
 
-// A SUB_SENSORS entry that only EM4M builds have.
+// SUB_SENSORS entries that only EM4M builds have.
 #ifdef USE_SELEC_METER_EM4M
-#define SELEC_METER_EM4M(entry) entry
+#define SELEC_METER_EM4M(...) __VA_ARGS__
 #else
-#define SELEC_METER_EM4M(entry)
+#define SELEC_METER_EM4M(...)
 #endif
 
 // Per-phase sensor in the Phase struct, setter indexed by phase (0 = L1/A, 1 = L2/B, 2 = L3/C)
@@ -57,15 +57,14 @@ class SelecMeter final : public PollingComponent, public modbus::ModbusClientDev
               (maximum_demand_active_power, "Maximum Demand Active Power"),
               (maximum_demand_reactive_power, "Maximum Demand Reactive Power"),
               (maximum_demand_apparent_power, "Maximum Demand Apparent Power"),
-              SELEC_METER_EM4M((voltage_l12, "Voltage L1-L2")), SELEC_METER_EM4M((voltage_l23, "Voltage L2-L3")),
-              SELEC_METER_EM4M((voltage_l31, "Voltage L3-L1")),
-              SELEC_METER_EM4M((average_voltage_ll, "Average Voltage LL")),
-              SELEC_METER_EM4M((net_active_energy_mains, "Net Active Energy (Mains)")),
-              SELEC_METER_EM4M((net_reactive_energy_mains, "Net Reactive Energy (Mains)")),
-              SELEC_METER_EM4M((net_apparent_energy_mains, "Net Apparent Energy (Mains)")),
-              SELEC_METER_EM4M((net_active_energy_dg, "Net Active Energy (DG)")),
-              SELEC_METER_EM4M((net_reactive_energy_dg, "Net Reactive Energy (DG)")),
-              SELEC_METER_EM4M((net_apparent_energy_dg, "Net Apparent Energy (DG)")))
+              SELEC_METER_EM4M((voltage_l12, "Voltage L1-L2"), (voltage_l23, "Voltage L2-L3"),
+                               (voltage_l31, "Voltage L3-L1"), (average_voltage_ll, "Average Voltage LL"),
+                               (net_active_energy_mains, "Net Active Energy (Mains)"),
+                               (net_reactive_energy_mains, "Net Reactive Energy (Mains)"),
+                               (net_apparent_energy_mains, "Net Apparent Energy (Mains)"),
+                               (net_active_energy_dg, "Net Active Energy (DG)"),
+                               (net_reactive_energy_dg, "Net Reactive Energy (DG)"),
+                               (net_apparent_energy_dg, "Net Apparent Energy (DG)")))
 
  public:
 #ifdef USE_SELEC_METER_EM4M
