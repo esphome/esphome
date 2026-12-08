@@ -1,0 +1,24 @@
+esphome:
+  name: gree-test
+
+esp32:
+  board: esp32dev
+
+sensor:
+  - platform: template
+    id: room_temperature
+    lambda: return 21.0;
+
+remote_transmitter:
+  id: xmitr
+  pin: GPIO4
+  carrier_duty_percent: 50%
+
+climate:
+  - platform: gree
+    name: GREE YAA1FB8
+    id: yaa1fb8_climate
+    model: yaa1fb8
+    sensor: room_temperature
+    ifeel: true
+    transmitter_id: xmitr
