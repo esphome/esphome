@@ -100,13 +100,21 @@ class HaierTundra final : public climate_ir::ClimateIR {
 #endif
 
   void set_health_mode(bool health, bool transmit = true);
-  void set_quiet_mode(bool quiet, bool transmit = true);
-  void set_turbo_mode(bool turbo, bool transmit = true);
+  /// False, and nothing changes, when turning it on outside Cool or Heat mode
+  bool set_quiet_mode(bool quiet, bool transmit = true);
+  bool set_turbo_mode(bool turbo, bool transmit = true);
 
   void toggle_light();
   void start_self_clean();
 
  protected:
+#ifdef USE_SWITCH
+  void setup() override;
+#endif
+  // Quiet and Turbo only work in Cool and Heat mode
+  bool quiet_turbo_allowed_() const {
+    return this->mode == climate::CLIMATE_MODE_COOL || this->mode == climate::CLIMATE_MODE_HEAT;
+  }
   // Transmit via IR the state of this climate controller.
   void transmit_state() override;
 

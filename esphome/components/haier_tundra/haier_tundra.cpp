@@ -22,6 +22,32 @@ static constexpr IRCode FANS[] PROGMEM = {
     {climate::CLIMATE_FAN_HIGH, HAIER_FAN_HIGH},
 };
 
+#ifdef USE_SWITCH
+// The restored level of an optional switch, which an inverted switch flips
+static optional<bool> restored_level(switch_::Switch *sw) {
+  if (sw == nullptr)
+    return {};
+  auto initial = sw->get_initial_state_with_restore_mode();
+  if (!initial.has_value())
+    return {};
+  return *initial != sw->is_inverted();
+}
+
+void HaierTundra::setup() {
+  climate_ir::ClimateIR::setup();
+  // Without transmitting; the next frame carries them
+  if (auto level = restored_level(this->health_mode_switch_))
+    this->set_health_mode(*level, false);
+  if (auto level = restored_level(this->quiet_mode_switch_))
+    this->set_quiet_mode(*level, false);
+  if (auto level = restored_level(this->turbo_mode_switch_))
+    this->set_turbo_mode(*level, false);
+  PUBLISH_STATE(this->health_mode_switch_, this->health_mode_);
+  PUBLISH_STATE(this->quiet_mode_switch_, this->quiet_mode_);
+  PUBLISH_STATE(this->turbo_mode_switch_, this->turbo_mode_);
+}
+#endif
+
 void HaierTundra::transmit_state() {
   // Button value does not seem to matter too much except
   // when toggling light, as it has no bit flag of its own
@@ -31,7 +57,7 @@ void HaierTundra::transmit_state() {
 
 void HaierTundra::transmit_(uint8_t button) {
   // Force Quiet and Turbo off if we're not in Cool or Heat mode
-  if (this->mode != climate::CLIMATE_MODE_COOL && this->mode != climate::CLIMATE_MODE_HEAT) {
+  if (!this->quiet_turbo_allowed_()) {
 #ifdef USE_SWITCH
     PUBLISH_STATE(this->quiet_mode_switch_, false);
     PUBLISH_STATE(this->turbo_mode_switch_, false);
@@ -158,7 +184,9 @@ void HaierTundra::set_health_mode(bool health, bool transmit) {
   }
 }
 
-void HaierTundra::set_quiet_mode(bool quiet, bool transmit) {
+bool HaierTundra::set_quiet_mode(bool quiet, bool transmit) {
+  if (quiet && !this->quiet_turbo_allowed_())
+    return false;
   // Quiet & Turbo cannot be enabled at the same time
   if (quiet) {
 #ifdef USE_SWITCH
@@ -170,9 +198,12 @@ void HaierTundra::set_quiet_mode(bool quiet, bool transmit) {
   this->quiet_mode_ = quiet;
   if (transmit)
     this->transmit_(HAIER_BUTTON_TURBO_QUIET);
+  return true;
 }
 
-void HaierTundra::set_turbo_mode(bool turbo, bool transmit) {
+bool HaierTundra::set_turbo_mode(bool turbo, bool transmit) {
+  if (turbo && !this->quiet_turbo_allowed_())
+    return false;
   // Quiet & Turbo cannot be enabled at the same time
   if (turbo) {
 #ifdef USE_SWITCH
@@ -184,6 +215,7 @@ void HaierTundra::set_turbo_mode(bool turbo, bool transmit) {
   this->turbo_mode_ = turbo;
   if (transmit)
     this->transmit_(HAIER_BUTTON_TURBO_QUIET);
+  return true;
 }
 
 void HaierTundra::toggle_light() {

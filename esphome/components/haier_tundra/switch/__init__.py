@@ -1,17 +1,11 @@
-import esphome.codegen as cg
 from esphome.components import switch
 import esphome.config_validation as cv
 from esphome.const import DEVICE_CLASS_SWITCH, ENTITY_CATEGORY_CONFIG
 from esphome.types import ConfigType
 
-from ..climate import HaierTundra, haier_tundra_ns
+from ..climate import HaierTundra
 
 CODEOWNERS = ["@fauxpark"]
-
-HaierTundraSwitch = haier_tundra_ns.class_(
-    "HaierTundraSwitch", switch.Switch, cg.Component
-)
-SwitchKind = haier_tundra_ns.enum("SwitchKind", is_class=True)
 
 ICON_LEAF = "mdi:leaf"
 ICON_ARROW_DOWN_RIGHT = "mdi:arrow-down-right"
@@ -25,7 +19,7 @@ CONF_TURBO_MODE = "turbo_mode"
 
 def _switch_schema(icon: str) -> cv.Schema:
     return switch.switch_schema(
-        HaierTundraSwitch,
+        switch.ApplySwitch,
         icon=icon,
         default_restore_mode="RESTORE_DEFAULT_OFF",
         device_class=DEVICE_CLASS_SWITCH,
@@ -44,17 +38,8 @@ CONFIG_SCHEMA = cv.Schema(
 
 
 async def to_code(config: ConfigType) -> None:
-    hub = await cg.get_variable(config[CONF_HAIER_TUNDRA_ID])
-    switches = switch.sub_switches(config)
-    if sw := await switches(
-        CONF_HEALTH_MODE, hub.set_health_mode_switch, hub, SwitchKind.SWITCH_KIND_HEALTH
-    ):
-        await cg.register_component(sw, config[CONF_HEALTH_MODE])
-    if sw := await switches(
-        CONF_QUIET_MODE, hub.set_quiet_mode_switch, hub, SwitchKind.SWITCH_KIND_QUIET
-    ):
-        await cg.register_component(sw, config[CONF_QUIET_MODE])
-    if sw := await switches(
-        CONF_TURBO_MODE, hub.set_turbo_mode_switch, hub, SwitchKind.SWITCH_KIND_TURBO
-    ):
-        await cg.register_component(sw, config[CONF_TURBO_MODE])
+    switches = switch.sub_switches(config, parent=config[CONF_HAIER_TUNDRA_ID])
+    await switches(CONF_HEALTH_MODE, apply="set_health_mode(state)", publish="after")
+    # Quiet and Turbo are refused outside Cool and Heat
+    await switches(CONF_QUIET_MODE, apply="set_quiet_mode(state)", publish="on_success")
+    await switches(CONF_TURBO_MODE, apply="set_turbo_mode(state)", publish="on_success")
