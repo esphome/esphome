@@ -74,6 +74,10 @@ class BL0940 final : public PollingComponent, public uart::UARTDevice {
   void loop() override;
   void update() override;
   void setup() override;
+#ifdef USE_BL0940_NUMBER
+  // The calibration numbers were HARDWARE components; keep their preferences and on_boot order
+  float get_setup_priority() const override { return setup_priority::HARDWARE; }
+#endif
   void dump_config() override;
 
  protected:
