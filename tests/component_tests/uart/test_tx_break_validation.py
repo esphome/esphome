@@ -186,7 +186,7 @@ def test_warns_for_a_logger_on_a_board_without_pin_data(
     monkeypatch.setattr("esphome.components.libretiny.get_hardware_uarts", list)
     assert tx_break_errors(BK72XX_CONFIG + "logger:\n", tmp_path) == []
     assert "of uart_bus on board" in caplog.text
-    assert "cannot be told" in caplog.text
+    assert "cannot be determined" in caplog.text
 
 
 def _with_framework(yaml: str, framework: str) -> str:
@@ -216,7 +216,7 @@ def test_warns_for_a_default_port_option_that_is_an_expression(
     framework = "    options:\n      LT_UART_DEFAULT_PORT: SOME_PORT\n"
     yaml = _with_framework(BK72XX_CONFIG, framework) + "logger:\n"
     assert tx_break_errors(yaml, tmp_path) == []
-    assert "cannot be told" in caplog.text
+    assert "cannot be determined" in caplog.text
 
 
 def test_rejects_the_default_port_behind_a_port_the_board_lacks(
