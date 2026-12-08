@@ -441,8 +441,16 @@ def _validate_cluster(config):
 
 def _validate_custom_attribute(config):
     validate_attributes(config)
-    if (CONF_ACCESS in config) and (config.get(CONF_REPORT) in ["enable", "force"]):
-        config[CONF_ACCESS] = ATTR_ACCESS[config[CONF_ACCESS]] | ATTR_ACCESS["REPORT"]
+    if config.get(CONF_REPORT) in ["enable", "force"]:
+        if CONF_ACCESS in config:
+            config[CONF_ACCESS] = (
+                ATTR_ACCESS[config[CONF_ACCESS]] | ATTR_ACCESS["REPORT"]
+            )
+        else:
+            raise cv.Invalid(
+                f"{CONF_REPORT} can only be used together with {CONF_ACCESS}",
+                path=[CONF_REPORT],
+            )
 
     # Set CONF_MAX_LENGTH to string length
     if config[CONF_TYPE] == "STRING":
