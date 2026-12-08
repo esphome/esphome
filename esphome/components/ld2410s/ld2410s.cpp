@@ -592,8 +592,13 @@ void LD2410SComponent::factory_reset() {
   ESP_LOGI(TAG, "Writing the factory settings");
   progmem_memcpy(this->parameters_, FACTORY_COMMON_PARAMETERS, sizeof(this->parameters_));
 #ifdef USE_LD2410S_THRESHOLDS
-  // The reset writes every gate; the read at its end publishes what the module stored
+  // The reset writes every gate; a change after the press is compared with the factory value, not the old one
   memset(this->thresholds_changed_, 0, sizeof(this->thresholds_changed_));
+  static_assert(sizeof(FACTORY_THRESHOLDS) == sizeof(this->thresholds_), "one factory value per threshold");
+  progmem_memcpy(this->thresholds_, FACTORY_THRESHOLDS, sizeof(this->thresholds_));
+  this->thresholds_known_ = (1U << THRESHOLD_COUNT) - 1;
+  for (uint8_t table = 0; table < THRESHOLD_COUNT; table++)
+    this->publish_thresholds_(table);
 #endif
   this->parameters_known_ = true;
   this->parameters_dirty_ = false;  // the reset writes these values; a change made after the press is written next
@@ -1272,6 +1277,7 @@ bool LD2410SComponent::handle_thresholds_(uint8_t table, const uint8_t *values, 
       ESP_LOGW(TAG, "Threshold of gate %u out of range: %" PRIu32 ", changes stay disabled", gate,
                encode_uint32(v[3], v[2], v[1], v[0]));
       this->thresholds_known_ &= ~(1U << table);
+      this->thresholds_changed_[table] = 0;  // a change still waiting would be written to a table not known
       // A value a number showed before is not confirmed
       for (auto *number : this->threshold_numbers_[table]) {
         PUBLISH_STATE(number, NAN);
