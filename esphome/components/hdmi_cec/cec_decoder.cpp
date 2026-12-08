@@ -1,11 +1,11 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
-#include <map>
 #include <array>
 #include <algorithm>
 #include <initializer_list>
 
+#include "esphome/core/hal.h"
 #include "esphome/core/defines.h"
 #include "esphome/core/log.h"
 
@@ -15,16 +15,9 @@
 
 namespace esphome::hdmi_cec {
 
-// Compile-time stringlengte voor gewone C-strings
-static constexpr size_t cstr_len(const char *s) {
-  size_t len = 0;
-  while (s[len] != '\0') {
-    ++len;
-  }
-  return len;
-}
+// Compile-time helpers to determine the size of the longest string in the table
+static constexpr size_t cstr_len(const char *s) { return *s ? (1 + cstr_len(s + 1)) : 0; }
 
-// Compile-time helper to determine the size of the longest string in the table
 static constexpr size_t max_str_len(std::initializer_list<const char *> list) {
   size_t max_len = 0;
   for (auto s : list) {
@@ -33,16 +26,11 @@ static constexpr size_t max_str_len(std::initializer_list<const char *> list) {
   return max_len + 1;
 }
 
-// Declaration type of the many string tables is platform dependant
-#ifdef USE_ESP8266
+// Declaration type of the many string tables for concise initialization.
+// Mapped into flash memory dependent on platform
 #define STR_TABLE(name, ...) \
   static const char name[std::initializer_list<const char *>(__VA_ARGS__).size()][max_str_len(__VA_ARGS__)] PROGMEM = \
       __VA_ARGS__
-#else
-#define STR_TABLE(name, ...) \
-  static constexpr char name[std::initializer_list<const char *>(__VA_ARGS__).size()][max_str_len(__VA_ARGS__)] = \
-      __VA_ARGS__
-#endif
 
 STR_TABLE(UI_COMMANDS, {/* 0x00 = */ "Select",
                         "Up",
@@ -171,14 +159,13 @@ STR_TABLE(AUDIO_FORMATS, {"reserved", "LPCM", "AC3", "MPEG-1", "MP3", "MPEG-2", 
 STR_TABLE(AUDIO_SAMPLERATES, {"32", "44.1", "48", "88", "96", "176", "192", "Reserved"});
 
 /// Lookup method for different tables which are sorted by 'key' in increasing order
-/// The 'memcpy_P' is to handle storage of such table in flash (progmem).
 template<typename T, typename KeyT, size_t N> bool find(const T (&table)[N], const KeyT key, T &out_item) {
   unsigned int low = 0;
   unsigned int high = N;
 
   while (low < high) {
     unsigned int mid = low + (high - low) / 2;
-    memcpy_P(&out_item, &table[mid], sizeof(T));
+    progmem_memcpy(&out_item, &table[mid], sizeof(T));
 
     if (out_item.key() < key) {
       low = mid + 1;
@@ -380,7 +367,7 @@ template<> bool Decoder::do_operand_<Decoder::CEC_VERSION>() {
   return append_operand_(NAMES);
 }
 
-const Decoder::OpcodeDef Decoder::OPCODE_TABLE[71] = {
+const Decoder::OpcodeDef Decoder::OPCODE_TABLE[71] PROGMEM = {
     // Must be given sorted on increasing opcode:
     // opcode,   name,       function pointer with specification of its operands
     {OPCODE_FEATURE_ABORT, "Feature Abort", &Decoder::do_operand_<two(FEATURE_OPCODE, ABORT_REASON)>},
@@ -459,7 +446,7 @@ const Decoder::OpcodeDef Decoder::OPCODE_TABLE[71] = {
     {OPCODE_CDC_MESSAGE, "CDC Message", &Decoder::do_operand_<NONE>},
     {OPCODE_ABORT, "Abort", &Decoder::do_operand_<NONE>}};
 
-const Decoder::VendorDef Decoder::VENDOR_TABLE[28] = {
+const Decoder::VendorDef Decoder::VENDOR_TABLE[28] PROGMEM = {
     // Must be given sorted on increasing id:
     {0x000039, "Toshiba"}, {0x0000F0, "Samsung"},     {0x0005CD, "Denon"},         {0x000678, "Maranz"},
     {0x000982, "Loewe"},   {0x0009B0, "Onkyo"},       {0x000CB8, "Medion"},        {0x000CE7, "Toshiba"},
