@@ -20,9 +20,9 @@ class HLW8012Component final : public PollingComponent {
  public:
   /// Power (W), current (A) and voltage (V) per Hz of the CF/CF1 outputs, worked out in codegen.
   HLW8012Component(float power_multiplier, float current_multiplier, float voltage_multiplier)
-      : voltage_multiplier_(voltage_multiplier),
+      : power_multiplier_(power_multiplier),
         current_multiplier_(current_multiplier),
-        power_multiplier_(power_multiplier) {}
+        voltage_multiplier_(voltage_multiplier) {}
 
   void setup() override;
   void dump_config() override;
@@ -54,9 +54,9 @@ class HLW8012Component final : public PollingComponent {
   InternalGPIOPin *cf1_pin_;
   Storage cf1_store_;
 
-  float voltage_multiplier_;
-  float current_multiplier_;
   float power_multiplier_;
+  float current_multiplier_;
+  float voltage_multiplier_;
 };
 
 }  // namespace esphome::hlw8012

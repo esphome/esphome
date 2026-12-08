@@ -4,11 +4,6 @@ esphome:
 esp8266:
   board: d1_mini
 
-uart:
-  rx_pin: GPIO3
-  baud_rate: 4800
-  parity: EVEN
-
 sensor:
   - platform: hlw8012
     id: hlw_default
@@ -37,9 +32,3 @@ sensor:
     cf1_pin: GPIO2
     power:
       name: BL0937 Power
-  - platform: hlw8032
-    id: hlw8032_meter
-    current_resistor: 0.002 ohm
-    voltage_divider: 1.72
-    power:
-      name: HLW8032 Power

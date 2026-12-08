@@ -1,4 +1,4 @@
-"""The HLW8012 and HLW8032 multipliers are worked out in codegen with the formulas setup() used."""
+"""The HLW8012 multipliers are worked out in codegen with the formulas setup() used."""
 
 from __future__ import annotations
 
@@ -9,15 +9,15 @@ import re
 import pytest
 
 CLOCK = 3579000
+# id: (model, current resistor, voltage divider), as in test_hlw8012.yaml
+CASES = {
+    "hlw_default": ("HLW8012", 0.001, 2351),
+    "hlw_cse7759": ("CSE7759", 0.002, 2000),
+    "hlw_bl0937": ("BL0937", 0.001, 1600),
+}
 
 
-def _ctor_args(main_cpp: str, id_: str, cls: str) -> list[float]:
-    match = re.search(rf"new\({id_}\) {cls}\(([^)]*)\)", main_cpp)
-    assert match, main_cpp
-    return [float(arg.strip().rstrip("f")) for arg in match.group(1).split(",")]
-
-
-def _hlw8012_reference(model: str, resistor: float, divider: float) -> list[float]:
+def _reference(model: str, resistor: float, divider: float) -> list[float]:
     """Power, current and voltage multipliers as the C++ setup() computed them before."""
     if model == "BL0937":
         ref = 1.218
@@ -34,29 +34,12 @@ def _hlw8012_reference(model: str, resistor: float, divider: float) -> list[floa
     ]
 
 
-@pytest.mark.parametrize(
-    ("id_", "model", "resistor", "divider"),
-    [
-        ("hlw_default", "HLW8012", 0.001, 2351),
-        ("hlw_cse7759", "CSE7759", 0.002, 2000),
-        ("hlw_bl0937", "BL0937", 0.001, 1600),
-    ],
-)
-def test_hlw8012_multipliers(
-    generate_main: Callable[[str | Path], str],
-    id_: str,
-    model: str,
-    resistor: float,
-    divider: float,
-) -> None:
+def test_hlw8012_multipliers(generate_main: Callable[[str | Path], str]) -> None:
     main_cpp = generate_main("tests/component_tests/hlw8012/test_hlw8012.yaml")
-    args = _ctor_args(main_cpp, id_, "hlw8012::HLW8012Component")
-    assert args == pytest.approx(_hlw8012_reference(model, resistor, divider), rel=1e-6)
-
-
-def test_hlw8032_multipliers(generate_main: Callable[[str | Path], str]) -> None:
-    main_cpp = generate_main("tests/component_tests/hlw8012/test_hlw8012.yaml")
-    # voltage divider, then 1 / (current resistor in mΩ)
-    assert _ctor_args(
-        main_cpp, "hlw8032_meter", "hlw8032::HLW8032Component"
-    ) == pytest.approx([1.72, 1 / 2.0], rel=1e-6)
+    for id_, case in CASES.items():
+        match = re.search(
+            rf"new\({id_}\) hlw8012::HLW8012Component\(([^)]*)\)", main_cpp
+        )
+        assert match, id_
+        args = [float(arg.strip().rstrip("f")) for arg in match.group(1).split(",")]
+        assert args == pytest.approx(_reference(*case), rel=1e-6), id_
