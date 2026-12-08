@@ -17,13 +17,22 @@ TEST_P(SX126xTxModulation, SetsTheRegisterBeforeEachSend) {
   hw.radio.set_bitrate(4800);
   hw.radio.call();
   ASSERT_FALSE(hw.radio.is_failed());
+  // The value the chip holds as the send starts
+  int at_tx = -1;
+  hw.on_command = [&hw, &at_tx](uint8_t opcode) {
+    if (opcode == RADIO_SET_TX) {
+      at_tx = hw.tx_modulation;
+    }
+  };
   // Each send writes it, so a value the chip lost, here the opposite one, is corrected
   for (const uint8_t before : {uint8_t{0x0E}, uint8_t{0x0A}}) {
     hw.tx_modulation = before;
+    at_tx = -1;
     ASSERT_EQ(hw.radio.transmit_packet(hw.packet), SX126xError::SX126X_ERROR_NONE);
-    EXPECT_EQ(hw.tx_modulation & TX_MODULATION_BIT, expect_set ? TX_MODULATION_BIT : 0);
+    ASSERT_GE(at_tx, 0);
+    EXPECT_EQ(at_tx & TX_MODULATION_BIT, expect_set ? TX_MODULATION_BIT : 0);
     // The other bits are left as they were
-    EXPECT_EQ(hw.tx_modulation & ~TX_MODULATION_BIT, before & ~TX_MODULATION_BIT);
+    EXPECT_EQ(at_tx & ~TX_MODULATION_BIT, before & ~TX_MODULATION_BIT);
   }
 }
 

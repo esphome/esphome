@@ -44,8 +44,15 @@ TEST_P(SX127xHighBandwidth, LoraAppliesTheErrataSettings) {
   hw.radio.set_frequency(param.frequency);
   hw.radio.call();
   ASSERT_FALSE(hw.radio.is_failed());
-  EXPECT_EQ(hw.regs[REG_HIGH_BW_OPTIMIZE_1], param.optimize_1);
-  EXPECT_EQ(hw.regs[REG_HIGH_BW_OPTIMIZE_2], param.optimize_2);
+  // The chip default is kept unless a value is expected
+  EXPECT_EQ(hw.writes[REG_HIGH_BW_OPTIMIZE_1], param.optimize_1 ? 1u : 0u);
+  EXPECT_EQ(hw.writes[REG_HIGH_BW_OPTIMIZE_2], param.optimize_2 ? 1u : 0u);
+  if (param.optimize_1) {
+    EXPECT_EQ(hw.regs[REG_HIGH_BW_OPTIMIZE_1], param.optimize_1);
+  }
+  if (param.optimize_2) {
+    EXPECT_EQ(hw.regs[REG_HIGH_BW_OPTIMIZE_2], param.optimize_2);
+  }
 }
 
 INSTANTIATE_TEST_SUITE_P(BandsAndBandwidths, SX127xHighBandwidth,
@@ -85,12 +92,10 @@ TEST(SX127xHighBandwidth, RetuneIgnoresAStaged500kHz) {
   hw.apply_settings(true, true, 0);
   hw.radio.set_bandwidth(SX127X_BW_125_0);
   hw.radio.call();
-  const uint8_t reg1 = hw.regs[REG_HIGH_BW_OPTIMIZE_1];
-  const uint8_t reg2 = hw.regs[REG_HIGH_BW_OPTIMIZE_2];
   hw.radio.set_bandwidth(SX127X_BW_500_0);
   hw.radio.retune(915000000);
-  EXPECT_EQ(hw.regs[REG_HIGH_BW_OPTIMIZE_1], reg1);
-  EXPECT_EQ(hw.regs[REG_HIGH_BW_OPTIMIZE_2], reg2);
+  EXPECT_EQ(hw.writes[REG_HIGH_BW_OPTIMIZE_1], 0u);
+  EXPECT_EQ(hw.writes[REG_HIGH_BW_OPTIMIZE_2], 0u);
 }
 
 }  // namespace esphome::sx127x::testing
