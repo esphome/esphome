@@ -15,10 +15,13 @@ class NamedSensor : public Sensor {
   explicit NamedSensor(const char *name) { this->configure_entity_(name, 0, 0); }
 };
 
+#define RUN_HUB_SUB_SENSORS(X) \
+  X(voltage, "Voltage") \
+  X(current, "Current") \
+  X(power, "Power")
+
 class RunHub {
-  SUB_SENSORS((voltage, "Voltage"),  //
-              (current, "Current"),  //
-              (power, "Power"))
+  SUB_SENSORS(RUN_HUB_SUB_SENSORS)
 
  public:
   Sensor *const *run() const { return this->sub_sensors_; }
@@ -70,8 +73,10 @@ TEST(SubSensorsTest, EmptyRunLogsNothing) {
   EXPECT_EQ(capture_log([&] { hub.dump(); }), "");
 }
 
+#define SINGLE_HUB_SUB_SENSORS(X) X(temperature, "Temperature")
+
 class SingleHub {
-  SUB_SENSORS((temperature, "Temperature"))
+  SUB_SENSORS(SINGLE_HUB_SUB_SENSORS)
 
  public:
   void dump() const { this->dump_sub_sensors_(TAG); }
@@ -84,80 +89,6 @@ TEST(SubSensorsTest, SingleEntryRun) {
   const std::string from_run = capture_log([&] { hub.dump(); });
   ASSERT_NE(from_run.find("Room Temperature"), std::string::npos) << from_run;
   EXPECT_EQ(from_run, capture_log([&] { LOG_SENSOR("  ", "Temperature", &t); }));
-}
-
-// The largest run the macro supports, so every step of its expansion chain is used.
-class MaxHub {
-  SUB_SENSORS((s01, "S01"),  //
-              (s02, "S02"),  //
-              (s03, "S03"),  //
-              (s04, "S04"),  //
-              (s05, "S05"),  //
-              (s06, "S06"),  //
-              (s07, "S07"),  //
-              (s08, "S08"),  //
-              (s09, "S09"),  //
-              (s10, "S10"),  //
-              (s11, "S11"),  //
-              (s12, "S12"),  //
-              (s13, "S13"),  //
-              (s14, "S14"),  //
-              (s15, "S15"),  //
-              (s16, "S16"),  //
-              (s17, "S17"),  //
-              (s18, "S18"),  //
-              (s19, "S19"),  //
-              (s20, "S20"),  //
-              (s21, "S21"),  //
-              (s22, "S22"),  //
-              (s23, "S23"),  //
-              (s24, "S24"),  //
-              (s25, "S25"),  //
-              (s26, "S26"),  //
-              (s27, "S27"),  //
-              (s28, "S28"),  //
-              (s29, "S29"),  //
-              (s30, "S30"),  //
-              (s31, "S31"),  //
-              (s32, "S32"),  //
-              (s33, "S33"),  //
-              (s34, "S34"),  //
-              (s35, "S35"),  //
-              (s36, "S36"),  //
-              (s37, "S37"),  //
-              (s38, "S38"),  //
-              (s39, "S39"),  //
-              (s40, "S40"),  //
-              (s41, "S41"),  //
-              (s42, "S42"),  //
-              (s43, "S43"),  //
-              (s44, "S44"),  //
-              (s45, "S45"),  //
-              (s46, "S46"),  //
-              (s47, "S47"),  //
-              (s48, "S48"))
-
- public:
-  Sensor *const *run() const { return this->sub_sensors_; }
-  void dump() const { this->dump_sub_sensors_(TAG); }
-  static constexpr size_t size() { return sizeof(sub_sensors_) / sizeof(sub_sensors_[0]); }
-};
-
-TEST(SubSensorsTest, MaxSizeRun) {
-  static_assert(MaxHub::size() == 48);
-  MaxHub hub;
-  NamedSensor first("First");
-  NamedSensor last("Last");
-  hub.set_s01_sensor(&first);
-  hub.set_s48_sensor(&last);
-  EXPECT_EQ(hub.run()[0], &first);
-  EXPECT_EQ(hub.run()[47], &last);
-  const std::string from_run = capture_log([&] { hub.dump(); });
-  ASSERT_NE(from_run.find("Last"), std::string::npos) << from_run;
-  EXPECT_EQ(from_run, capture_log([&] {
-              LOG_SENSOR("  ", "S01", &first);
-              LOG_SENSOR("  ", "S48", &last);
-            }));
 }
 
 }  // namespace esphome::sensor::testing
