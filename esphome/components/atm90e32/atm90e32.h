@@ -44,6 +44,10 @@ enum class OffsetCalibrationType : uint8_t {
   OFFSET_CALIBRATION_TYPE_POWER,
 };
 
+#define ATM90E32_SUB_SENSORS(SENSOR) \
+  SENSOR(frequency, "Frequency") \
+  SENSOR(chip_temperature, "Chip Temp")
+
 class ATM90E32Component final : public PollingComponent,
                                 public spi::SPIDevice<spi::BIT_ORDER_MSB_FIRST, spi::CLOCK_POLARITY_HIGH,
                                                       spi::CLOCK_PHASE_TRAILING, spi::DATA_RATE_1MHZ> {
@@ -229,10 +233,6 @@ class ATM90E32Component final : public PollingComponent,
   void log_calibration_status_();
   const char *get_calibration_id_();
   void get_cs_summary_(std::span<char, GPIO_SUMMARY_MAX_LEN> buffer);
-
-#define ATM90E32_SUB_SENSORS(X) \
-  X(frequency, "Frequency") \
-  X(chip_temperature, "Chip Temp")
 
   struct ATM90E32Phase {
     uint16_t voltage_gain_{0};

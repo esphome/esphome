@@ -5,16 +5,16 @@
 
 namespace esphome::pylontech {
 
-#define PYLONTECH_SUB_SENSORS(X) \
-  X(voltage, "Voltage") \
-  X(current, "Current") \
-  X(temperature, "Temperature") \
-  X(temperature_low, "Temperature low") \
-  X(temperature_high, "Temperature high") \
-  X(voltage_low, "Voltage low") \
-  X(voltage_high, "Voltage high") \
-  X(coulomb, "Coulomb") \
-  X(mos_temperature, "MOS Temperature")
+#define PYLONTECH_SUB_SENSORS(SENSOR) \
+  SENSOR(voltage, "Voltage") \
+  SENSOR(current, "Current") \
+  SENSOR(temperature, "Temperature") \
+  SENSOR(temperature_low, "Temperature low") \
+  SENSOR(temperature_high, "Temperature high") \
+  SENSOR(voltage_low, "Voltage low") \
+  SENSOR(voltage_high, "Voltage high") \
+  SENSOR(coulomb, "Coulomb") \
+  SENSOR(mos_temperature, "MOS Temperature")
 
 class PylontechSensor final : public PylontechListener {
  public:

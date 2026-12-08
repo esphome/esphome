@@ -34,11 +34,11 @@ enum HMC5883LRange {
   HMC5883L_RANGE_810_UT = 0b111,
 };
 
-#define HMC5883L_SUB_SENSORS(X) \
-  X(field_strength_x, "X Axis") \
-  X(field_strength_y, "Y Axis") \
-  X(field_strength_z, "Z Axis") \
-  X(heading, "Heading")
+#define HMC5883L_SUB_SENSORS(SENSOR) \
+  SENSOR(field_strength_x, "X Axis") \
+  SENSOR(field_strength_y, "Y Axis") \
+  SENSOR(field_strength_z, "Z Axis") \
+  SENSOR(heading, "Heading")
 
 class HMC5883LComponent final : public PollingComponent, public i2c::I2CDevice {
   SUB_SENSORS(HMC5883L_SUB_SENSORS)

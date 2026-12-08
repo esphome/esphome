@@ -15,11 +15,11 @@
 
 namespace esphome::tfluna {
 
-#define TFLUNA_SUB_SENSORS(X) \
-  X(distance, "Distance:") \
-  X(temperature, "Temperature:") \
-  X(signal_strength, "Signal Strength:") \
-  X(timestamp, "Timestamp:")
+#define TFLUNA_SUB_SENSORS(SENSOR) \
+  SENSOR(distance, "Distance:") \
+  SENSOR(temperature, "Temperature:") \
+  SENSOR(signal_strength, "Signal Strength:") \
+  SENSOR(timestamp, "Timestamp:")
 
 class TFLuna : public i2c::I2CDevice, public PollingComponent {
 #ifdef USE_SENSOR

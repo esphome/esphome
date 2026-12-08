@@ -56,10 +56,10 @@ class ZaSensorStore {
   void set_data_(ZaMessage *message);
 };
 
-#define ZYAURA_SUB_SENSORS(X) \
-  X(co2, "CO2") \
-  X(temperature, "Temperature") \
-  X(humidity, "Humidity")
+#define ZYAURA_SUB_SENSORS(SENSOR) \
+  SENSOR(co2, "CO2") \
+  SENSOR(temperature, "Temperature") \
+  SENSOR(humidity, "Humidity")
 
 /// Component for reading temperature/co2/humidity measurements from ZyAura sensors.
 class ZyAuraSensor final : public PollingComponent {

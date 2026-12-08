@@ -21,12 +21,12 @@ enum Field : uint8_t {
 /// Returns false, with values unspecified, unless the line holds exactly FIELD_COUNT finite numbers.
 bool parse_measurements(const char *line, float *values);
 
-#define SMT100_SUB_SENSORS(X) \
-  X(counts, "Counts") \
-  X(permittivity, "Permittivity") \
-  X(temperature, "Temperature") \
-  X(moisture, "Moisture") \
-  X(voltage, "Voltage")
+#define SMT100_SUB_SENSORS(SENSOR) \
+  SENSOR(counts, "Counts") \
+  SENSOR(permittivity, "Permittivity") \
+  SENSOR(temperature, "Temperature") \
+  SENSOR(moisture, "Moisture") \
+  SENSOR(voltage, "Voltage")
 
 class SMT100Component final : public PollingComponent, public uart::UARTDevice {
   // The longest answer, "65535,100.00,100.00,-20.000,15.00", is 33 characters

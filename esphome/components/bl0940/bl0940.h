@@ -33,14 +33,14 @@ struct DataPacket {
   uint8_t checksum;        // Packet checksum
 } __attribute__((packed));
 
-#define BL0940_SUB_SENSORS(X) \
-  X(voltage, "Voltage") \
-  X(current, "Current") \
-  X(power, "Power") \
-  X(energy, "Energy") \
-  /* Temperature sensor setters */ \
-  X(internal_temperature, "Internal temperature") \
-  X(external_temperature, "External temperature")
+#define BL0940_SUB_SENSORS(SENSOR) \
+  SENSOR(voltage, "Voltage") \
+  SENSOR(current, "Current") \
+  SENSOR(power, "Power") /* Power sensor (can be negative for bidirectional) */ \
+  SENSOR(energy, "Energy") \
+  /* Temperature sensors */ \
+  SENSOR(internal_temperature, "Internal temperature") \
+  SENSOR(external_temperature, "External temperature")
 
 class BL0940 final : public PollingComponent, public uart::UARTDevice {
  public:

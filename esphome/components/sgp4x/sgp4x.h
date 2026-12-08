@@ -55,9 +55,9 @@ const float MAXIMUM_STORAGE_DIFF_STATE1 = 5.0f;
 
 class SGP4xComponent;
 
-#define SGP4X_SUB_SENSORS(X) \
-  X(voc, "VOC") \
-  X(nox, "NOx")
+#define SGP4X_SUB_SENSORS(SENSOR) \
+  SENSOR(voc, "VOC") \
+  SENSOR(nox, "NOx")
 
 /// This class implements support for the Sensirion sgp4x i2c GAS (VOC) sensors.
 class SGP4xComponent final : public PollingComponent,

@@ -50,6 +50,11 @@ float compensated_humidity(float humidity_float, float temperature_float);
 /// I2C device for the humidity sensor's own address on the chip. See MS8607Component instead
 class MS8607HumidityDevice final : public i2c::I2CDevice {};
 
+#define MS8607_SUB_SENSORS(SENSOR) \
+  SENSOR(temperature, "Temperature") \
+  SENSOR(pressure, "Pressure") \
+  SENSOR(humidity, "Humidity")
+
 /**
  Temperature, pressure, and humidity sensor.
 
@@ -64,11 +69,6 @@ class MS8607HumidityDevice final : public i2c::I2CDevice {};
  - https://github.com/TEConnectivity/MS8607_Generic_C_Driver
  - https://github.com/adafruit/Adafruit_MS8607
  - https://github.com/sparkfun/SparkFun_PHT_MS8607_Arduino_Library
-#define MS8607_SUB_SENSORS(X) \
-  X(temperature, "Temperature") \
-  X(pressure, "Pressure") \
-  X(humidity, "Humidity")
-
  */
 class MS8607Component final : public PollingComponent, public i2c::I2CDevice {
   SUB_SENSORS(MS8607_SUB_SENSORS)

@@ -84,14 +84,14 @@ enum LineFrequency : uint8_t {
   LINE_FREQUENCY_60HZ = 60,
 };
 
-#define BL0942_SUB_SENSORS(X) \
-  X(voltage, "Voltage") \
-  X(current, "Current") \
+#define BL0942_SUB_SENSORS(SENSOR) \
+  SENSOR(voltage, "Voltage") \
+  SENSOR(current, "Current") \
   /* NB This may be negative as the circuits is seemingly able to measure */ \
   /* power in both directions */ \
-  X(power, "Power") \
-  X(energy, "Energy") \
-  X(frequency, "Frequency")
+  SENSOR(power, "Power") \
+  SENSOR(energy, "Energy") \
+  SENSOR(frequency, "Frequency")
 
 class BL0942 final : public PollingComponent, public uart::UARTDevice {
  public:

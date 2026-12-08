@@ -5,12 +5,12 @@
 
 namespace esphome::xiaomi_hhccjcy01 {
 
-#define XIAOMI_HHCCJCY01_SUB_SENSORS(X) \
-  X(temperature, "Temperature") \
-  X(moisture, "Moisture") \
-  X(conductivity, "Conductivity") \
-  X(illuminance, "Illuminance") \
-  X(battery_level, "Battery Level")
+#define XIAOMI_HHCCJCY01_SUB_SENSORS(SENSOR) \
+  SENSOR(temperature, "Temperature") \
+  SENSOR(moisture, "Moisture") \
+  SENSOR(conductivity, "Conductivity") \
+  SENSOR(illuminance, "Illuminance") \
+  SENSOR(battery_level, "Battery Level")
 
 class XiaomiHHCCJCY01 final : public xiaomi_ble::XiaomiDevice {
   SUB_SENSORS(XIAOMI_HHCCJCY01_SUB_SENSORS)

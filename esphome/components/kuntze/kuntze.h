@@ -8,14 +8,14 @@
 
 namespace esphome::kuntze {
 
-#define KUNTZE_SUB_SENSORS(X) \
-  X(ph, "pH") \
-  X(temperature, "temperature") \
-  X(dis1, "DIS1") \
-  X(dis2, "DIS2") \
-  X(redox, "REDOX") \
-  X(ec, "EC") \
-  X(oci, "OCI")
+#define KUNTZE_SUB_SENSORS(SENSOR) \
+  SENSOR(ph, "pH") \
+  SENSOR(temperature, "temperature") \
+  SENSOR(dis1, "DIS1") \
+  SENSOR(dis2, "DIS2") \
+  SENSOR(redox, "REDOX") \
+  SENSOR(ec, "EC") \
+  SENSOR(oci, "OCI")
 
 class Kuntze final : public PollingComponent, public modbus::ModbusClientDevice {
   SUB_SENSORS(KUNTZE_SUB_SENSORS)

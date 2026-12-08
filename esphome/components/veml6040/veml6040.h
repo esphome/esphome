@@ -17,13 +17,13 @@ enum VEML6040IntegrationTime : uint8_t {
   VEML6040_INTEGRATION_TIME_1280MS = 0b101,
 };
 
-#define VEML6040_SUB_SENSORS(X) \
-  X(red_channel, "Red channel") \
-  X(green_channel, "Green channel") \
-  X(blue_channel, "Blue channel") \
-  X(white_channel, "White channel") \
-  X(illuminance, "Illuminance") \
-  X(color_temperature, "Color temperature")
+#define VEML6040_SUB_SENSORS(SENSOR) \
+  SENSOR(red_channel, "Red channel") \
+  SENSOR(green_channel, "Green channel") \
+  SENSOR(blue_channel, "Blue channel") \
+  SENSOR(white_channel, "White channel") \
+  SENSOR(illuminance, "Illuminance") \
+  SENSOR(color_temperature, "Color temperature")
 
 class VEML6040Component final : public PollingComponent, public i2c::I2CDevice {
  public:

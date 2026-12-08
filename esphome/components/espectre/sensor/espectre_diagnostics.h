@@ -10,15 +10,15 @@
 
 namespace esphome::espectre {
 
-#define ESPECTRE_DIAGNOSTICS_SUB_SENSORS(X) \
-  X(generator_rate, "Generator rate") \
-  X(traffic_tx_rate, "Traffic TX rate") \
-  X(traffic_rx_rate, "Traffic RX rate") \
-  X(csi_callback_rate, "CSI callback rate") \
-  X(csi_accepted_rate, "CSI accepted rate") \
-  X(csi_missing_slot_rate, "CSI missing slot rate") \
-  X(csi_excess_rate, "CSI excess rate") \
-  X(csi_occupancy, "CSI occupancy")
+#define ESPECTRE_DIAGNOSTICS_SUB_SENSORS(SENSOR) \
+  SENSOR(generator_rate, "Generator rate") \
+  SENSOR(traffic_tx_rate, "Traffic TX rate") \
+  SENSOR(traffic_rx_rate, "Traffic RX rate") \
+  SENSOR(csi_callback_rate, "CSI callback rate") \
+  SENSOR(csi_accepted_rate, "CSI accepted rate") \
+  SENSOR(csi_missing_slot_rate, "CSI missing slot rate") \
+  SENSOR(csi_excess_rate, "CSI excess rate") \
+  SENSOR(csi_occupancy, "CSI occupancy")
 
 /// Publishes all diagnostic sensors together from the same runtime sample.
 class DiagnosticsUpdater final : public PollingComponent {

@@ -6,9 +6,9 @@
 
 namespace esphome::iaqcore {
 
-#define IAQCORE_SUB_SENSORS(X) \
-  X(co2, "CO2") \
-  X(tvoc, "TVOC")
+#define IAQCORE_SUB_SENSORS(SENSOR) \
+  SENSOR(co2, "CO2") \
+  SENSOR(tvoc, "TVOC")
 
 class IAQCore final : public PollingComponent, public i2c::I2CDevice {
   SUB_SENSORS(IAQCORE_SUB_SENSORS)

@@ -35,11 +35,11 @@ static const uint16_t HEART_RATE_TYPE_BUFFER = 0x0A15;
 static const uint16_t DISTANCE_TYPE_BUFFER = 0x0A16;
 static const uint16_t PRINT_CLOUD_BUFFER = 0x0A04;
 
-#define SEEED_MR60BHA2_SUB_SENSORS(X) \
-  X(breath_rate, "Breath Rate Sensor") \
-  X(heart_rate, "Heart Rate Sensor") \
-  X(distance, "Distance Sensor") \
-  X(num_targets, "Target Number Sensor")
+#define SEEED_MR60BHA2_SUB_SENSORS(SENSOR) \
+  SENSOR(breath_rate, "Breath Rate Sensor") \
+  SENSOR(heart_rate, "Heart Rate Sensor") \
+  SENSOR(distance, "Distance Sensor") \
+  SENSOR(num_targets, "Target Number Sensor")
 
 class MR60BHA2Component final : public Component,
                                 public uart::UARTDevice {  // The class name must be the name defined by text_sensor.py

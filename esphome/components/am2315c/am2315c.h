@@ -27,9 +27,9 @@
 
 namespace esphome::am2315c {
 
-#define AM2315C_SUB_SENSORS(X) \
-  X(temperature, "Temperature") \
-  X(humidity, "Humidity")
+#define AM2315C_SUB_SENSORS(SENSOR) \
+  SENSOR(temperature, "Temperature") \
+  SENSOR(humidity, "Humidity")
 
 class AM2315C final : public PollingComponent, public i2c::I2CDevice {
   SUB_SENSORS(AM2315C_SUB_SENSORS)

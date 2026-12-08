@@ -8,9 +8,9 @@
 
 namespace esphome::current_based {
 
-#define CURRENT_BASED_SUB_SENSORS(X) \
-  X(open, "Open Sensor") \
-  X(close, "Close Sensor")
+#define CURRENT_BASED_SUB_SENSORS(SENSOR) \
+  SENSOR(open, "Open Sensor") \
+  SENSOR(close, "Close Sensor")
 
 class CurrentBasedCover final : public cover::Cover, public Component {
   SUB_SENSORS(CURRENT_BASED_SUB_SENSORS)

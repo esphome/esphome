@@ -8,22 +8,22 @@
 
 namespace esphome::havells_solar {
 
-#define HAVELLS_SOLAR_SUB_SENSORS(X) \
-  X(frequency, "Frequency") \
-  X(active_power, "Active Power") \
-  X(reactive_power, "Reactive Power") \
-  X(energy_production_day, "Today Generation") \
-  X(total_energy_production, "Total Generation") \
-  X(total_generation_time, "Total Generation Time") \
-  X(today_generation_time, "Today Generation Time") \
-  X(inverter_module_temp, "Inverter Module Temp") \
-  X(inverter_inner_temp, "Inverter Inner Temp") \
-  X(inverter_bus_voltage, "Inverter Bus Voltage") \
-  X(insulation_of_pv_n_to_ground, "Insulation Of PV- To Ground") \
-  X(gfci_value, "GFCI Value") \
-  X(dci_of_r, "DCI Of R") \
-  X(dci_of_s, "DCI Of S") \
-  X(dci_of_t, "DCI Of T")
+#define HAVELLS_SOLAR_SUB_SENSORS(SENSOR) \
+  SENSOR(frequency, "Frequency") \
+  SENSOR(active_power, "Active Power") \
+  SENSOR(reactive_power, "Reactive Power") \
+  SENSOR(energy_production_day, "Today Generation") \
+  SENSOR(total_energy_production, "Total Generation") \
+  SENSOR(total_generation_time, "Total Generation Time") \
+  SENSOR(today_generation_time, "Today Generation Time") \
+  SENSOR(inverter_module_temp, "Inverter Module Temp") \
+  SENSOR(inverter_inner_temp, "Inverter Inner Temp") \
+  SENSOR(inverter_bus_voltage, "Inverter Bus Voltage") \
+  SENSOR(insulation_of_pv_n_to_ground, "Insulation Of PV- To Ground") \
+  SENSOR(gfci_value, "GFCI Value") \
+  SENSOR(dci_of_r, "DCI Of R") \
+  SENSOR(dci_of_s, "DCI Of S") \
+  SENSOR(dci_of_t, "DCI Of T")
 
 class HavellsSolar final : public PollingComponent, public modbus::ModbusClientDevice {
  public:

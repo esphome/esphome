@@ -5,19 +5,19 @@
 
 namespace esphome::aranet {
 
-#define ARANET_SUB_SENSORS(X) \
-  X(co2, "Carbon Dioxide") \
-  X(temperature, "Temperature") \
-  X(humidity, "Humidity") \
-  X(pressure, "Pressure") \
-  X(battery_level, "Battery Level") \
-  X(measurement_interval, "Measurement Interval") \
-  X(measurement_age, "Measurement Age") \
-  X(signal_strength, "Signal Strength") \
-  X(radon, "Radon Concentration") \
-  X(radiation_rate, "Radiation Dose Rate") \
-  X(radiation_total, "Radiation Total Dose") \
-  X(radiation_duration, "Radiation Dose Duration")
+#define ARANET_SUB_SENSORS(SENSOR) \
+  SENSOR(co2, "Carbon Dioxide") \
+  SENSOR(temperature, "Temperature") \
+  SENSOR(humidity, "Humidity") \
+  SENSOR(pressure, "Pressure") \
+  SENSOR(battery_level, "Battery Level") \
+  SENSOR(measurement_interval, "Measurement Interval") \
+  SENSOR(measurement_age, "Measurement Age") \
+  SENSOR(signal_strength, "Signal Strength") \
+  SENSOR(radon, "Radon Concentration") \
+  SENSOR(radiation_rate, "Radiation Dose Rate") \
+  SENSOR(radiation_total, "Radiation Total Dose") \
+  SENSOR(radiation_duration, "Radiation Dose Duration")
 
 class Aranet final : public ble_device_base::ESPBTDeviceListener {
  public:

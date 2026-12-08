@@ -7,9 +7,9 @@
 
 namespace esphome::htu31d {
 
-#define HTU31D_SUB_SENSORS(X) \
-  X(temperature, "Temperature") \
-  X(humidity, "Humidity")
+#define HTU31D_SUB_SENSORS(SENSOR) \
+  SENSOR(temperature, "Temperature") \
+  SENSOR(humidity, "Humidity")
 
 class HTU31DComponent final : public PollingComponent, public i2c::I2CDevice {
   SUB_SENSORS(HTU31D_SUB_SENSORS)

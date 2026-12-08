@@ -6,9 +6,9 @@
 
 namespace esphome::hte501 {
 
-#define HTE501_SUB_SENSORS(X) \
-  X(temperature, "Temperature") \
-  X(humidity, "Humidity")
+#define HTE501_SUB_SENSORS(SENSOR) \
+  SENSOR(temperature, "Temperature") \
+  SENSOR(humidity, "Humidity")
 
 /// This class implements support for the hte501 of temperature i2c sensors.
 class HTE501Component final : public PollingComponent, public i2c::I2CDevice {

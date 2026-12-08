@@ -6,14 +6,14 @@
 
 namespace esphome::tmc2209 {
 
-#define TMC2209_SUB_SENSORS(X) \
-  X(actual_current, "Actual Current") \
-  X(stallguard_result, "StallGuard Result") \
-  X(motor_load, "Motor Load") \
-  X(pwm_scale_sum, "PWM Scale Sum") \
-  X(pwm_scale_auto, "PWM Scale Auto") \
-  X(pwm_ofs_auto, "PWM Offset Auto") \
-  X(pwm_grad_auto, "PWM Gradient Auto")
+#define TMC2209_SUB_SENSORS(SENSOR) \
+  SENSOR(actual_current, "Actual Current") \
+  SENSOR(stallguard_result, "StallGuard Result") \
+  SENSOR(motor_load, "Motor Load") \
+  SENSOR(pwm_scale_sum, "PWM Scale Sum") \
+  SENSOR(pwm_scale_auto, "PWM Scale Auto") \
+  SENSOR(pwm_ofs_auto, "PWM Offset Auto") \
+  SENSOR(pwm_grad_auto, "PWM Gradient Auto")
 
 class TMC2209Sensor : public PollingComponent {
  public:

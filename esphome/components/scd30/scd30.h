@@ -6,10 +6,10 @@
 
 namespace esphome::scd30 {
 
-#define SCD30_SUB_SENSORS(X) \
-  X(co2, "CO2") \
-  X(humidity, "Humidity") \
-  X(temperature, "Temperature")
+#define SCD30_SUB_SENSORS(SENSOR) \
+  SENSOR(co2, "CO2") \
+  SENSOR(humidity, "Humidity") \
+  SENSOR(temperature, "Temperature")
 
 /// This class implements support for the Sensirion scd30 i2c GAS (VOC and CO2eq) sensors.
 class SCD30Component final : public Component, public sensirion_common::SensirionI2CDevice {

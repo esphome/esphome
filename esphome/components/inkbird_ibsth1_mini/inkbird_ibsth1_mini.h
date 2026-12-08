@@ -5,11 +5,11 @@
 
 namespace esphome::inkbird_ibsth1_mini {
 
-#define INKBIRD_IBSTH1_MINI_SUB_SENSORS(X) \
-  X(temperature, "Temperature") \
-  X(external_temperature, "External Temperature") \
-  X(humidity, "Humidity") \
-  X(battery_level, "Battery Level")
+#define INKBIRD_IBSTH1_MINI_SUB_SENSORS(SENSOR) \
+  SENSOR(temperature, "Temperature") \
+  SENSOR(external_temperature, "External Temperature") \
+  SENSOR(humidity, "Humidity") \
+  SENSOR(battery_level, "Battery Level")
 
 class InkbirdIbstH1Mini final : public ble_device_base::ESPBTDeviceListener {
   SUB_SENSORS(INKBIRD_IBSTH1_MINI_SUB_SENSORS)

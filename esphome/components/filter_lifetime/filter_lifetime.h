@@ -9,9 +9,9 @@
 
 namespace esphome::filter_lifetime {
 
-#define FILTER_LIFETIME_SUB_SENSORS(X) \
-  X(runtime_hours, "Runtime hours") \
-  X(remaining_days, "Remaining days")
+#define FILTER_LIFETIME_SUB_SENSORS(SENSOR) \
+  SENSOR(runtime_hours, "Runtime hours") \
+  SENSOR(remaining_days, "Remaining days")
 
 class FilterLifetime : public sensor::Sensor, public PollingComponent {
   SUB_SENSORS(FILTER_LIFETIME_SUB_SENSORS)

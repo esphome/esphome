@@ -22,11 +22,11 @@ static const uint8_t GDK101_REG_READ_MEASURING_TIME = 0xB1;  // Measuring time
 static const uint8_t GDK101_REG_READ_10MIN_AVG = 0xB2;       // Average radiation dose per 10 min
 static const uint8_t GDK101_REG_READ_1MIN_AVG = 0xB3;        // Average radiation dose per 1 min
 
-#define GDK101_SUB_SENSORS(X) \
-  X(radiation_dose_per_1m, "Average Radaition Dose per 1 minute") \
-  X(radiation_dose_per_10m, "Average Radaition Dose per 10 minutes") \
-  X(status, "Status") \
-  X(measurement_duration, "Measurement Duration")
+#define GDK101_SUB_SENSORS(SENSOR) \
+  SENSOR(radiation_dose_per_1m, "Average Radaition Dose per 1 minute") \
+  SENSOR(radiation_dose_per_10m, "Average Radaition Dose per 10 minutes") \
+  SENSOR(status, "Status") \
+  SENSOR(measurement_duration, "Measurement Duration")
 
 class GDK101Component final : public PollingComponent, public i2c::I2CDevice {
 #ifdef USE_SENSOR

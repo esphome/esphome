@@ -6,9 +6,9 @@
 
 namespace esphome::xdb401 {
 
-#define XDB401_SUB_SENSORS(X) \
-  X(temperature, "Temperature") \
-  X(pressure, "Pressure")
+#define XDB401_SUB_SENSORS(SENSOR) \
+  SENSOR(temperature, "Temperature") \
+  SENSOR(pressure, "Pressure")
 
 class XDB401Component final : public PollingComponent, public i2c::I2CDevice {
  public:

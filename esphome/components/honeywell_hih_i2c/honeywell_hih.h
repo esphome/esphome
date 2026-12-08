@@ -7,9 +7,9 @@
 
 namespace esphome::honeywell_hih_i2c {
 
-#define HONEYWELL_HIH_I2C_SUB_SENSORS(X) \
-  X(temperature, "Temperature") \
-  X(humidity, "Humidity")
+#define HONEYWELL_HIH_I2C_SUB_SENSORS(SENSOR) \
+  SENSOR(temperature, "Temperature") \
+  SENSOR(humidity, "Humidity")
 
 class HoneywellHIComponent final : public PollingComponent, public i2c::I2CDevice {
  public:

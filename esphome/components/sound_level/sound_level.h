@@ -11,9 +11,9 @@
 
 namespace esphome::sound_level {
 
-#define SOUND_LEVEL_SUB_SENSORS(X) \
-  X(peak, "Peak:") \
-  X(rms, "RMS:")
+#define SOUND_LEVEL_SUB_SENSORS(SENSOR) \
+  SENSOR(peak, "Peak:") \
+  SENSOR(rms, "RMS:")
 
 class SoundLevelComponent final : public Component {
   SUB_SENSORS(SOUND_LEVEL_SUB_SENSORS)

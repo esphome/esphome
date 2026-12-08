@@ -22,11 +22,11 @@ enum MLX90393Setting {
   MLX90393_LAST,
 };
 
-#define MLX90393_SUB_SENSORS(X) \
-  X(x_axis, "X Axis") \
-  X(y_axis, "Y Axis") \
-  X(z_axis, "Z Axis") \
-  X(temperature, "Temperature")
+#define MLX90393_SUB_SENSORS(SENSOR) \
+  SENSOR(x_axis, "X Axis") \
+  SENSOR(y_axis, "Y Axis") \
+  SENSOR(z_axis, "Z Axis") \
+  SENSOR(temperature, "Temperature")
 
 class MLX90393Cls final : public PollingComponent, public i2c::I2CDevice, public MLX90393Hal {
   SUB_SENSORS(MLX90393_SUB_SENSORS)

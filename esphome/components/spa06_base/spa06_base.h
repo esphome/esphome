@@ -91,9 +91,9 @@ inline uint32_t oversampling_to_scale_factor(const Oversampling oversampling) {
   return OVERSAMPLING_K_LUT[static_cast<uint8_t>(oversampling)];
 };
 
-#define SPA06_BASE_SUB_SENSORS(X) \
-  X(temperature, "Temperature") \
-  X(pressure, "Pressure")
+#define SPA06_BASE_SUB_SENSORS(SENSOR) \
+  SENSOR(temperature, "Temperature") \
+  SENSOR(pressure, "Pressure")
 
 class SPA06Component : public PollingComponent {
  public:

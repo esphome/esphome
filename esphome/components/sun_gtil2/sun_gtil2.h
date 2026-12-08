@@ -16,13 +16,13 @@
 
 namespace esphome::sun_gtil2 {
 
-#define SUN_GTIL2_SUB_SENSORS(X) \
-  X(ac_voltage, "AC Voltage") \
-  X(dc_voltage, "DC Voltage") \
-  X(ac_power, "AC Power") \
-  X(dc_power, "DC Power") \
-  X(limiter_power, "Limiter Power") \
-  X(temperature, "Temperature")
+#define SUN_GTIL2_SUB_SENSORS(SENSOR) \
+  SENSOR(ac_voltage, "AC Voltage") \
+  SENSOR(dc_voltage, "DC Voltage") \
+  SENSOR(ac_power, "AC Power") \
+  SENSOR(dc_power, "DC Power") \
+  SENSOR(limiter_power, "Limiter Power") \
+  SENSOR(temperature, "Temperature")
 
 class SunGTIL2 final : public Component, public uart::UARTDevice {
 #ifdef USE_SENSOR

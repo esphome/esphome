@@ -19,6 +19,12 @@ enum LtrType : uint8_t {
   LTR_TYPE_ALS_AND_PS = 3,
 };
 
+#define LTR501_SUB_SENSORS(SENSOR) \
+  SENSOR(ambient_light, "ALS calculated lux") \
+  SENSOR(full_spectrum_counts, "CH0 Visible+IR counts") \
+  SENSOR(infrared_counts, "CH1 Infrared counts") \
+  SENSOR(actual_gain, "Actual gain")
+
 class LTRAlsPs501Component final : public PollingComponent, public i2c::I2CDevice {
  public:
   //
@@ -75,12 +81,6 @@ class LTRAlsPs501Component final : public PollingComponent, public i2c::I2CDevic
   uint8_t tries_{0};
 
   LtrType ltr_type_{LtrType::LTR_TYPE_ALS_ONLY};
-
-#define LTR501_SUB_SENSORS(X) \
-  X(ambient_light, "ALS calculated lux") \
-  X(full_spectrum_counts, "CH0 Visible+IR counts") \
-  X(infrared_counts, "CH1 Infrared counts") \
-  X(actual_gain, "Actual gain")
 
   //
   // Current measurements data

@@ -9,7 +9,7 @@
 
 namespace esphome::xiaomi_mccgq02hl {
 
-#define XIAOMI_MCCGQ02HL_SUB_SENSORS(X) X(battery_level, "Battery Level")
+#define XIAOMI_MCCGQ02HL_SUB_SENSORS(SENSOR) SENSOR(battery_level, "Battery Level")
 
 // Xiaomi Mijia Door/Window Sensor 2 (MCCGQ02HL), MiBeacon product id 0x098b.
 //

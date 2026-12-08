@@ -108,10 +108,10 @@ enum Event : uint8_t {
   EVENT_COUNT,
 };
 
-#define LIS2DW12_SUB_SENSORS(X) \
-  X(acceleration_x, "Acceleration X") \
-  X(acceleration_y, "Acceleration Y") \
-  X(acceleration_z, "Acceleration Z")
+#define LIS2DW12_SUB_SENSORS(SENSOR) \
+  SENSOR(acceleration_x, "Acceleration X") \
+  SENSOR(acceleration_y, "Acceleration Y") \
+  SENSOR(acceleration_z, "Acceleration Z")
 
 class LIS2DW12Component : public PollingComponent {
  public:

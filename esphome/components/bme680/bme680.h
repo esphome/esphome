@@ -65,11 +65,11 @@ struct BME680CalibrationData {
   int8_t ambient_temperature;
 };
 
-#define BME680_SUB_SENSORS(X) \
-  X(temperature, "Temperature") \
-  X(pressure, "Pressure") \
-  X(humidity, "Humidity") \
-  X(gas_resistance, "Gas Resistance")
+#define BME680_SUB_SENSORS(SENSOR) \
+  SENSOR(temperature, "Temperature") \
+  SENSOR(pressure, "Pressure") \
+  SENSOR(humidity, "Humidity") \
+  SENSOR(gas_resistance, "Gas Resistance")
 
 class BME680Component final : public PollingComponent, public i2c::I2CDevice {
   SUB_SENSORS(BME680_SUB_SENSORS)

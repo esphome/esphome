@@ -6,9 +6,9 @@
 
 namespace esphome::lps22 {
 
-#define LPS22_SUB_SENSORS(X) \
-  X(temperature, "Temperature") \
-  X(pressure, "Pressure")
+#define LPS22_SUB_SENSORS(SENSOR) \
+  SENSOR(temperature, "Temperature") \
+  SENSOR(pressure, "Pressure")
 
 class LPS22Component final : public sensor::Sensor, public PollingComponent, public i2c::I2CDevice {
   SUB_SENSORS(LPS22_SUB_SENSORS)

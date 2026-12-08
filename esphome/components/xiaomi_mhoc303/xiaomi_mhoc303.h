@@ -5,10 +5,10 @@
 
 namespace esphome::xiaomi_mhoc303 {
 
-#define XIAOMI_MHOC303_SUB_SENSORS(X) \
-  X(temperature, "Temperature") \
-  X(humidity, "Humidity") \
-  X(battery_level, "Battery Level")
+#define XIAOMI_MHOC303_SUB_SENSORS(SENSOR) \
+  SENSOR(temperature, "Temperature") \
+  SENSOR(humidity, "Humidity") \
+  SENSOR(battery_level, "Battery Level")
 
 class XiaomiMHOC303 final : public xiaomi_ble::XiaomiDevice {
   SUB_SENSORS(XIAOMI_MHOC303_SUB_SENSORS)

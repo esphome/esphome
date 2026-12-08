@@ -6,9 +6,9 @@
 
 namespace esphome::bedjet {
 
-#define BEDJET_SUB_SENSORS(X) \
-  X(outlet_temperature, "Outlet Temperature") \
-  X(ambient_temperature, "Ambient Temperature")
+#define BEDJET_SUB_SENSORS(SENSOR) \
+  SENSOR(outlet_temperature, "Outlet Temperature") \
+  SENSOR(ambient_temperature, "Ambient Temperature")
 
 class BedjetSensor final : public BedJetClient {
   SUB_SENSORS(BEDJET_SUB_SENSORS)

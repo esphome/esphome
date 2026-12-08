@@ -26,12 +26,12 @@ enum QMC5883LOversampling {
   QMC5883L_SAMPLING_64 = 0b11,
 };
 
-#define QMC5883L_SUB_SENSORS(X) \
-  X(field_strength_x, "X Axis") \
-  X(field_strength_y, "Y Axis") \
-  X(field_strength_z, "Z Axis") \
-  X(heading, "Heading") \
-  X(temperature, "Temperature")
+#define QMC5883L_SUB_SENSORS(SENSOR) \
+  SENSOR(field_strength_x, "X Axis") \
+  SENSOR(field_strength_y, "Y Axis") \
+  SENSOR(field_strength_z, "Z Axis") \
+  SENSOR(heading, "Heading") \
+  SENSOR(temperature, "Temperature")
 
 class QMC5883LComponent final : public PollingComponent, public i2c::I2CDevice {
   SUB_SENSORS(QMC5883L_SUB_SENSORS)

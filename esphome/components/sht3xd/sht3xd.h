@@ -6,9 +6,9 @@
 
 namespace esphome::sht3xd {
 
-#define SHT3XD_SUB_SENSORS(X) \
-  X(temperature, "Temperature") \
-  X(humidity, "Humidity")
+#define SHT3XD_SUB_SENSORS(SENSOR) \
+  SENSOR(temperature, "Temperature") \
+  SENSOR(humidity, "Humidity")
 
 /// This class implements support for the SHT3x-DIS family of temperature+humidity i2c sensors.
 class SHT3XDComponent final : public PollingComponent, public sensirion_common::SensirionI2CDevice {

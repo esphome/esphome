@@ -20,9 +20,9 @@ enum XGZP68XXOversampling : uint8_t {
   XGZP68XX_OVERSAMPLING_UNKNOWN = (uint8_t) -1,
 };
 
-#define XGZP68XX_SUB_SENSORS(X) \
-  X(temperature, "Temperature: ") \
-  X(pressure, "Pressure: ")
+#define XGZP68XX_SUB_SENSORS(SENSOR) \
+  SENSOR(temperature, "Temperature: ") \
+  SENSOR(pressure, "Pressure: ")
 
 class XGZP68XXComponent final : public PollingComponent, public sensor::Sensor, public i2c::I2CDevice {
  public:

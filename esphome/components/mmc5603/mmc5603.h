@@ -12,11 +12,11 @@ enum MMC5603Datarate {
   MMC5603_DATARATE_255_0_HZ,
 };
 
-#define MMC5603_SUB_SENSORS(X) \
-  X(field_strength_x, "X Axis") \
-  X(field_strength_y, "Y Axis") \
-  X(field_strength_z, "Z Axis") \
-  X(heading, "Heading")
+#define MMC5603_SUB_SENSORS(SENSOR) \
+  SENSOR(field_strength_x, "X Axis") \
+  SENSOR(field_strength_y, "Y Axis") \
+  SENSOR(field_strength_z, "Z Axis") \
+  SENSOR(heading, "Heading")
 
 class MMC5603Component final : public PollingComponent, public i2c::I2CDevice {
   SUB_SENSORS(MMC5603_SUB_SENSORS)

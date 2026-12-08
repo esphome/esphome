@@ -19,7 +19,7 @@
 
 namespace esphome::tcp_uart {
 
-#define TCP_UART_SUB_SENSORS(X) X(disconnects, "Disconnects")
+#define TCP_UART_SUB_SENSORS(SENSOR) SENSOR(disconnects, "Disconnects")
 
 /// TCP client or server presented as a UART. Bytes are copied unchanged.
 class TcpUart : public uart::UARTComponent, public Component {

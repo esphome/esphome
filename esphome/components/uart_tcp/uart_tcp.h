@@ -19,7 +19,7 @@
 
 namespace esphome::uart_tcp {
 
-#define UART_TCP_SUB_SENSORS(X) X(disconnects, "Disconnects")
+#define UART_TCP_SUB_SENSORS(SENSOR) SENSOR(disconnects, "Disconnects")
 
 /// Copies raw bytes between one hardware UART and one TCP socket.
 class UartTcp final : public Component, public uart::UARTDevice {

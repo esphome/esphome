@@ -23,9 +23,9 @@
 
 namespace esphome::fusb302b {
 
-#define FUSB302B_SUB_SENSORS(X) \
-  X(voltage, "Voltage") \
-  X(current, "Current")
+#define FUSB302B_SUB_SENSORS(SENSOR) \
+  SENSOR(voltage, "Voltage") \
+  SENSOR(current, "Current")
 
 /// FUSB302B USB Type-C / Power Delivery sink controller.
 ///

@@ -6,10 +6,10 @@
 
 namespace esphome::ina3221 {
 
-#define INA3221_SUB_SENSORS(X) \
-  X(sum_shunt_voltage, "Sum Shunt Voltage") \
-  X(sum_current, "Sum Current") \
-  X(sum_power, "Sum Power")
+#define INA3221_SUB_SENSORS(SENSOR) \
+  SENSOR(sum_shunt_voltage, "Sum Shunt Voltage") \
+  SENSOR(sum_current, "Sum Current") \
+  SENSOR(sum_power, "Sum Power")
 
 class INA3221Component final : public PollingComponent, public i2c::I2CDevice {
 #ifdef USE_INA3221_SUMMATION

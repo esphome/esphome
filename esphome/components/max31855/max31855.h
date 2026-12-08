@@ -8,7 +8,7 @@
 
 namespace esphome::max31855 {
 
-#define MAX31855_SUB_SENSORS(X) X(reference_temperature, "Reference")
+#define MAX31855_SUB_SENSORS(SENSOR) SENSOR(reference_temperature, "Reference")
 
 class MAX31855Sensor final : public sensor::Sensor,
                              public PollingComponent,

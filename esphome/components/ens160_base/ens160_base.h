@@ -5,10 +5,10 @@
 
 namespace esphome::ens160_base {
 
-#define ENS160_BASE_SUB_SENSORS(X) \
-  X(eco2, "CO2 Sensor:") \
-  X(tvoc, "TVOC Sensor:") \
-  X(aqi, "AQI Sensor:")
+#define ENS160_BASE_SUB_SENSORS(SENSOR) \
+  SENSOR(eco2, "CO2 Sensor:") \
+  SENSOR(tvoc, "TVOC Sensor:") \
+  SENSOR(aqi, "AQI Sensor:")
 
 class ENS160Component : public PollingComponent, public sensor::Sensor {
   SUB_SENSORS(ENS160_BASE_SUB_SENSORS)

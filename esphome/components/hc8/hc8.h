@@ -8,7 +8,7 @@
 
 namespace esphome::hc8 {
 
-#define HC8_SUB_SENSORS(X) X(co2, "CO2")
+#define HC8_SUB_SENSORS(SENSOR) SENSOR(co2, "CO2")
 
 class HC8Component final : public PollingComponent, public uart::UARTDevice {
   SUB_SENSORS(HC8_SUB_SENSORS)

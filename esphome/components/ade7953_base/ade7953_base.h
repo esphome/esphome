@@ -39,18 +39,18 @@ static constexpr uint16_t BVARGAIN_32 =
 static constexpr uint16_t BVAGAIN_32 =
     0x390;  // BVAGAIN, (R/W)  Default: 0x400000, Unsigned,Apparent power gain (Current Channel B)(32 bit)
 
-#define ADE7953_BASE_SUB_SENSORS(X) \
-  X(voltage, "Voltage Sensor") \
-  X(power_factor_a, "Power Factor A Sensor") \
-  X(power_factor_b, "Power Factor B Sensor") \
-  X(current_a, "Current A Sensor") \
-  X(current_b, "Current B Sensor") \
-  X(apparent_power_a, "Apparent Power A Sensor") \
-  X(apparent_power_b, "Apparent Power B Sensor") \
-  X(active_power_a, "Active Power A Sensor") \
-  X(active_power_b, "Active Power B Sensor") \
-  X(reactive_power_a, "Rective Power A Sensor") \
-  X(reactive_power_b, "Reactive Power B Sensor")
+#define ADE7953_BASE_SUB_SENSORS(SENSOR) \
+  SENSOR(voltage, "Voltage Sensor") \
+  SENSOR(power_factor_a, "Power Factor A Sensor") \
+  SENSOR(power_factor_b, "Power Factor B Sensor") \
+  SENSOR(current_a, "Current A Sensor") \
+  SENSOR(current_b, "Current B Sensor") \
+  SENSOR(apparent_power_a, "Apparent Power A Sensor") \
+  SENSOR(apparent_power_b, "Apparent Power B Sensor") \
+  SENSOR(active_power_a, "Active Power A Sensor") \
+  SENSOR(active_power_b, "Active Power B Sensor") \
+  SENSOR(reactive_power_a, "Rective Power A Sensor") \
+  SENSOR(reactive_power_b, "Reactive Power B Sensor")
 
 class ADE7953 : public PollingComponent, public sensor::Sensor {
  public:

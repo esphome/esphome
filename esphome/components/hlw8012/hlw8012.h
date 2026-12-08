@@ -17,11 +17,11 @@ enum HLW8012SensorModels {
   HLW8012_SENSOR_MODEL_BL0937
 };
 
-#define HLW8012_SUB_SENSORS(X) \
-  X(voltage, "Voltage") \
-  X(current, "Current") \
-  X(power, "Power") \
-  X(energy, "Energy")
+#define HLW8012_SUB_SENSORS(SENSOR) \
+  SENSOR(voltage, "Voltage") \
+  SENSOR(current, "Current") \
+  SENSOR(power, "Power") \
+  SENSOR(energy, "Energy")
 
 class HLW8012Component final : public PollingComponent {
   SUB_SENSORS(HLW8012_SUB_SENSORS)

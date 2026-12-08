@@ -79,18 +79,18 @@ union DataPacket {  // NOLINT(altera-struct-pack-align)
   };
 } __attribute__((packed));
 
-#define BL0939_SUB_SENSORS(X) \
-  X(voltage, "Voltage") \
-  X(current_1, "Current 1") \
-  X(current_2, "Current 2") \
+#define BL0939_SUB_SENSORS(SENSOR) \
+  SENSOR(voltage, "Voltage") \
+  SENSOR(current_1, "Current 1") \
+  SENSOR(current_2, "Current 2") \
   /* NB This may be negative as the circuits is seemingly able to measure */ \
   /* power in both directions */ \
-  X(active_power_1, "Power 1") \
-  X(active_power_2, "Power 2") \
-  X(energy_1, "Energy 1") \
-  X(energy_2, "Energy 2") \
-  X(energy_total, "Energy sum") \
-  X(internal_temperature, "Internal Temperature")
+  SENSOR(active_power_1, "Power 1") \
+  SENSOR(active_power_2, "Power 2") \
+  SENSOR(energy_1, "Energy 1") \
+  SENSOR(energy_2, "Energy 2") \
+  SENSOR(energy_total, "Energy sum") \
+  SENSOR(internal_temperature, "Internal Temperature")
 
 class BL0939 final : public PollingComponent, public uart::UARTDevice {
  public:

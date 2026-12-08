@@ -43,16 +43,16 @@ enum Voltage {
   VOLTAGE_3_3V,
 };
 
-#define BME68X_BSEC2_SUB_SENSORS(X) \
-  X(temperature, "Temperature") \
-  X(pressure, "Pressure") \
-  X(humidity, "Humidity") \
-  X(gas_resistance, "Gas resistance") \
-  X(iaq, "IAQ") \
-  X(iaq_static, "IAQ static") \
-  X(iaq_accuracy, "Numeric IAQ accuracy") \
-  X(co2_equivalent, "CO2 equivalent") \
-  X(breath_voc_equivalent, "Breath VOC equivalent")
+#define BME68X_BSEC2_SUB_SENSORS(SENSOR) \
+  SENSOR(temperature, "Temperature") \
+  SENSOR(pressure, "Pressure") \
+  SENSOR(humidity, "Humidity") \
+  SENSOR(gas_resistance, "Gas resistance") \
+  SENSOR(iaq, "IAQ") \
+  SENSOR(iaq_static, "IAQ static") \
+  SENSOR(iaq_accuracy, "Numeric IAQ accuracy") \
+  SENSOR(co2_equivalent, "CO2 equivalent") \
+  SENSOR(breath_voc_equivalent, "Breath VOC equivalent")
 
 class BME68xBSEC2Component : public Component {
  public:

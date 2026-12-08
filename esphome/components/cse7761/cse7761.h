@@ -26,14 +26,14 @@ enum class CSE7761CurrentInput : uint8_t {
   CSE7761_CURRENT_INPUT_CURRENT_TRANSFORMER,
 };
 
-#define CSE7761_SUB_SENSORS(X) \
-  X(voltage, "Voltage") \
-  X(frequency, "Frequency") \
-  X(power_factor_1, "Power Factor 1") \
-  X(active_power_1, "Power 1") \
-  X(current_1, "Current 1") \
-  X(active_power_2, "Power 2") \
-  X(current_2, "Current 2")
+#define CSE7761_SUB_SENSORS(SENSOR) \
+  SENSOR(voltage, "Voltage") \
+  SENSOR(frequency, "Frequency") \
+  SENSOR(power_factor_1, "Power Factor 1") \
+  SENSOR(active_power_1, "Power 1") \
+  SENSOR(current_1, "Current 1") \
+  SENSOR(active_power_2, "Power 2") \
+  SENSOR(current_2, "Current 2")
 
 /// This class implements support for the CSE7761 UART power sensor.
 class CSE7761Component final : public PollingComponent, public uart::UARTDevice {

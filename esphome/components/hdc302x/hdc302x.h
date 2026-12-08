@@ -13,15 +13,15 @@ enum HDC302XPowerMode : uint8_t {
   ULTRA_LOW_POWER = 0xff,
 };
 
+#define HDC302X_SUB_SENSORS(SENSOR) \
+  SENSOR(temperature, "Temperature") \
+  SENSOR(humidity, "Humidity")
+
 /**
  HDC302x Temperature and humidity sensor.
 
  Datasheet:
  https://www.ti.com/lit/ds/symlink/hdc3020.pdf
-#define HDC302X_SUB_SENSORS(X) \
-  X(temperature, "Temperature") \
-  X(humidity, "Humidity")
-
  */
 class HDC302XComponent final : public PollingComponent, public i2c::I2CDevice {
   SUB_SENSORS(HDC302X_SUB_SENSORS)

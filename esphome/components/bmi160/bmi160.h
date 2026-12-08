@@ -6,14 +6,14 @@
 
 namespace esphome::bmi160 {
 
-#define BMI160_SUB_SENSORS(X) \
-  X(acceleration_x, "Acceleration X") \
-  X(acceleration_y, "Acceleration Y") \
-  X(acceleration_z, "Acceleration Z") \
-  X(temperature, "Temperature") \
-  X(gyroscope_x, "Gyro X") \
-  X(gyroscope_y, "Gyro Y") \
-  X(gyroscope_z, "Gyro Z")
+#define BMI160_SUB_SENSORS(SENSOR) \
+  SENSOR(acceleration_x, "Acceleration X") \
+  SENSOR(acceleration_y, "Acceleration Y") \
+  SENSOR(acceleration_z, "Acceleration Z") \
+  SENSOR(temperature, "Temperature") \
+  SENSOR(gyroscope_x, "Gyro X") \
+  SENSOR(gyroscope_y, "Gyro Y") \
+  SENSOR(gyroscope_z, "Gyro Z")
 
 class BMI160Component final : public PollingComponent, public i2c::I2CDevice {
  protected:

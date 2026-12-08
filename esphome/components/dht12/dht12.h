@@ -6,9 +6,9 @@
 
 namespace esphome::dht12 {
 
-#define DHT12_SUB_SENSORS(X) \
-  X(temperature, "Temperature") \
-  X(humidity, "Humidity")
+#define DHT12_SUB_SENSORS(SENSOR) \
+  SENSOR(temperature, "Temperature") \
+  SENSOR(humidity, "Humidity")
 
 class DHT12Component final : public PollingComponent, public i2c::I2CDevice {
   SUB_SENSORS(DHT12_SUB_SENSORS)

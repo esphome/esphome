@@ -14,7 +14,7 @@ enum CM1106ABCLogic : uint8_t {
   CM1106_ABC_DISABLED,
 };
 
-#define CM1106_SUB_SENSORS(X) X(co2, "CO2")
+#define CM1106_SUB_SENSORS(SENSOR) SENSOR(co2, "CO2")
 
 class CM1106Component final : public PollingComponent, public uart::UARTDevice {
   SUB_SENSORS(CM1106_SUB_SENSORS)

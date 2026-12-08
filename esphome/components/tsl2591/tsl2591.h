@@ -57,12 +57,12 @@ enum TSL2591SensorChannel {
   TSL2591_SENSOR_CHANNEL_FULL_SPECTRUM,
 };
 
-#define TSL2591_SUB_SENSORS(X) \
-  X(full_spectrum, "Full spectrum") \
-  X(actual_gain, "Actual gain") \
-  X(infrared, "Infrared") \
-  X(visible, "Visible") \
-  X(calculated_lux, "Calculated lux")
+#define TSL2591_SUB_SENSORS(SENSOR) \
+  SENSOR(full_spectrum, "Full spectrum") \
+  SENSOR(actual_gain, "Actual gain") \
+  SENSOR(infrared, "Infrared") \
+  SENSOR(visible, "Visible") \
+  SENSOR(calculated_lux, "Calculated lux")
 
 /// This class includes support for the TSL2591 i2c ambient light
 /// sensor.  The device has two distinct sensors. One is for visible

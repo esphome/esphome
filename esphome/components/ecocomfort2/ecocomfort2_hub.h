@@ -80,11 +80,11 @@ struct SettingsChar {
 };
 #endif
 
-#define ECOCOMFORT2_SUB_SENSORS(X) \
-  X(temperature, "Temperature") \
-  X(humidity, "Humidity") \
-  X(voc, "VOC") \
-  X(direction, "Direction")
+#define ECOCOMFORT2_SUB_SENSORS(SENSOR) \
+  SENSOR(temperature, "Temperature") \
+  SENSOR(humidity, "Humidity") \
+  SENSOR(voc, "VOC") \
+  SENSOR(direction, "Direction")
 
 /** Hub component for Ecocomfort 2.0 VMC via BLE. */
 class Ecocomfort2Hub : public esphome::ble_client::BLEClientNode, public PollingComponent {

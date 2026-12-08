@@ -21,10 +21,10 @@ static constexpr size_t WAKEUP_CAUSE_BUFFER_SIZE = 128;
 
 // buf_append_printf is now provided by esphome/core/helpers.h
 
-#define DEBUG_SUB_SENSORS(X) \
-  X(free, "Free space on heap") \
-  X(block, "Largest free heap block") \
-  X(cpu_frequency, "CPU frequency")
+#define DEBUG_SUB_SENSORS(SENSOR) \
+  SENSOR(free, "Free space on heap") \
+  SENSOR(block, "Largest free heap block") \
+  SENSOR(cpu_frequency, "CPU frequency")
 
 class DebugComponent final : public PollingComponent {
  public:

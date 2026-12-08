@@ -105,13 +105,13 @@ extern const ChipInfo AS7343_CHIP;
 extern const ChipInfo TCS3448_CHIP;
 #endif
 
-#define AS734X_SUB_SENSORS(X) \
-  X(saturation_level, "Saturation level") \
-  X(illuminance, "Illuminance") \
-  X(irradiance_photopic, "Irradiance photopic") \
-  X(irradiance_par, "Irradiance PAR") \
-  X(ppfd, "PPFD") \
-  X(color_temperature, "Color temperature")
+#define AS734X_SUB_SENSORS(SENSOR) \
+  SENSOR(saturation_level, "Saturation level") \
+  SENSOR(illuminance, "Illuminance") \
+  SENSOR(irradiance_photopic, "Irradiance photopic") \
+  SENSOR(irradiance_par, "Irradiance PAR") \
+  SENSOR(ppfd, "PPFD") \
+  SENSOR(color_temperature, "Color temperature")
 
 class AS734XComponent : public PollingComponent, public i2c::I2CDevice {
 #ifdef USE_AS734X_RGB

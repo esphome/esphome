@@ -67,9 +67,9 @@ using qmp6988_data_t = struct Qmp6988Data {
   qmp6988_ik_data_t ik;
 };
 
-#define QMP6988_SUB_SENSORS(X) \
-  X(temperature, "Temperature") \
-  X(pressure, "Pressure")
+#define QMP6988_SUB_SENSORS(SENSOR) \
+  SENSOR(temperature, "Temperature") \
+  SENSOR(pressure, "Pressure")
 
 class QMP6988Component final : public PollingComponent, public i2c::I2CDevice {
   SUB_SENSORS(QMP6988_SUB_SENSORS)

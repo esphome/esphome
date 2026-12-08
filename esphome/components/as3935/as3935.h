@@ -60,9 +60,9 @@ enum AS3935Values {
   NOISE_INT = 0x01
 };
 
-#define AS3935_SUB_SENSORS(X) \
-  X(distance, "Distance") \
-  X(lightning_energy, "Lightning energy")
+#define AS3935_SUB_SENSORS(SENSOR) \
+  SENSOR(distance, "Distance") \
+  SENSOR(lightning_energy, "Lightning energy")
 
 class AS3935Component : public Component {
 #ifdef USE_SENSOR

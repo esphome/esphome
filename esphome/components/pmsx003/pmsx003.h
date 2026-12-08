@@ -42,26 +42,26 @@ enum class State : uint8_t {
   WAITING,
 };
 
-#define PMSX003_SUB_SENSORS(X) \
-  X(pm_1_0_std, "PM1.0STD") \
-  X(pm_2_5_std, "PM2.5STD") \
-  X(pm_10_0_std, "PM10.0STD") \
+#define PMSX003_SUB_SENSORS(SENSOR) \
+  SENSOR(pm_1_0_std, "PM1.0STD") \
+  SENSOR(pm_2_5_std, "PM2.5STD") \
+  SENSOR(pm_10_0_std, "PM10.0STD") \
   /* "Under Atmospheric Pressure" */ \
-  X(pm_1_0, "PM1.0") \
-  X(pm_2_5, "PM2.5") \
-  X(pm_10_0, "PM10.0") \
+  SENSOR(pm_1_0, "PM1.0") \
+  SENSOR(pm_2_5, "PM2.5") \
+  SENSOR(pm_10_0, "PM10.0") \
   /* Particle counts by size */ \
-  X(pm_0_3um, "PM0.3um") \
-  X(pm_0_5um, "PM0.5um") \
-  X(pm_1_0um, "PM1.0um") \
-  X(pm_2_5um, "PM2.5um") \
-  X(pm_5_0um, "PM5.0um") \
-  X(pm_10_0um, "PM10.0um") \
+  SENSOR(pm_0_3um, "PM0.3um") \
+  SENSOR(pm_0_5um, "PM0.5um") \
+  SENSOR(pm_1_0um, "PM1.0um") \
+  SENSOR(pm_2_5um, "PM2.5um") \
+  SENSOR(pm_5_0um, "PM5.0um") \
+  SENSOR(pm_10_0um, "PM10.0um") \
   /* Formaldehyde */ \
-  X(formaldehyde, "Formaldehyde") \
+  SENSOR(formaldehyde, "Formaldehyde") \
   /* Temperature and Humidity */ \
-  X(temperature, "Temperature") \
-  X(humidity, "Humidity")
+  SENSOR(temperature, "Temperature") \
+  SENSOR(humidity, "Humidity")
 
 class PMSX003Component final : public uart::UARTDevice, public Component {
  public:

@@ -34,11 +34,11 @@ class MiCS5524GasSensor : public sensor::Sensor {
   float max_ppm_;
 };
 
-#define MICS_5524_SUB_SENSORS(X) \
-  X(voltage, "Voltage") \
-  X(ratio, "Ratio") \
+#define MICS_5524_SUB_SENSORS(SENSOR) \
+  SENSOR(voltage, "Voltage") \
+  SENSOR(ratio, "Ratio") \
   /* RS only exists in the datasheet model. */ \
-  X(rs, "RS")
+  SENSOR(rs, "RS")
 
 /// The MiCS-5524 breakout: one analog output, converted for every configured gas against the
 /// clean-air reference, x_air (vendor) or R0 (datasheet), from the configuration, flash or a

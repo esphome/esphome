@@ -6,9 +6,9 @@
 
 namespace esphome::xiaomi_wx08zm {
 
-#define XIAOMI_WX08ZM_SUB_SENSORS(X) \
-  X(tablet, "Tablet Resource") \
-  X(battery_level, "Battery Level")
+#define XIAOMI_WX08ZM_SUB_SENSORS(SENSOR) \
+  SENSOR(tablet, "Tablet Resource") \
+  SENSOR(battery_level, "Battery Level")
 
 class XiaomiWX08ZM final : public binary_sensor::BinarySensorInitiallyOff, public xiaomi_ble::XiaomiDevice {
   SUB_SENSORS(XIAOMI_WX08ZM_SUB_SENSORS)

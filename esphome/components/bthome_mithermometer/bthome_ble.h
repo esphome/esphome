@@ -16,12 +16,12 @@ namespace testing {
 class ReplayClockAccess;
 }  // namespace testing
 
-#define BTHOME_MITHERMOMETER_SUB_SENSORS(X) \
-  X(temperature, "Temperature") \
-  X(humidity, "Humidity") \
-  X(battery_level, "Battery Level") \
-  X(battery_voltage, "Battery Voltage") \
-  X(signal_strength, "Signal Strength")
+#define BTHOME_MITHERMOMETER_SUB_SENSORS(SENSOR) \
+  SENSOR(temperature, "Temperature") \
+  SENSOR(humidity, "Humidity") \
+  SENSOR(battery_level, "Battery Level") \
+  SENSOR(battery_voltage, "Battery Voltage") \
+  SENSOR(signal_strength, "Signal Strength")
 
 class BTHomeMiThermometer final : public ble_device_base::ESPBTDeviceListener {
   SUB_SENSORS(BTHOME_MITHERMOMETER_SUB_SENSORS)

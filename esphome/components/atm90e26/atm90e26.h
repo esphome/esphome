@@ -6,15 +6,15 @@
 
 namespace esphome::atm90e26 {
 
-#define ATM90E26_SUB_SENSORS(X) \
-  X(voltage, "Voltage A") \
-  X(current, "Current A") \
-  X(power, "Power A") \
-  X(reactive_power, "Reactive Power A") \
-  X(forward_active_energy, "Active Forward Energy A") \
-  X(reverse_active_energy, "Active Reverse Energy A") \
-  X(power_factor, "PF A") \
-  X(frequency, "Frequency")
+#define ATM90E26_SUB_SENSORS(SENSOR) \
+  SENSOR(voltage, "Voltage A") \
+  SENSOR(current, "Current A") \
+  SENSOR(power, "Power A") \
+  SENSOR(reactive_power, "Reactive Power A") \
+  SENSOR(forward_active_energy, "Active Forward Energy A") \
+  SENSOR(reverse_active_energy, "Active Reverse Energy A") \
+  SENSOR(power_factor, "PF A") \
+  SENSOR(frequency, "Frequency")
 
 class ATM90E26Component final : public PollingComponent,
                                 public spi::SPIDevice<spi::BIT_ORDER_MSB_FIRST, spi::CLOCK_POLARITY_HIGH,

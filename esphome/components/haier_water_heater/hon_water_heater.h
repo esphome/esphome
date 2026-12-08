@@ -16,12 +16,12 @@
 
 namespace esphome::haier_water_heater {
 
-#define HAIER_WATER_HEATER_SUB_SENSORS(X) \
-  X(primary_temperature, "Primary temperature") \
-  X(secondary_temperature, "Secondary temperature") \
-  X(target_temperature, "Target temperature") \
-  X(estimated_heating_time, "Estimated heating time") \
-  X(available_water, "Available water")
+#define HAIER_WATER_HEATER_SUB_SENSORS(SENSOR) \
+  SENSOR(primary_temperature, "Primary temperature") \
+  SENSOR(secondary_temperature, "Secondary temperature") \
+  SENSOR(target_temperature, "Target temperature") \
+  SENSOR(estimated_heating_time, "Estimated heating time") \
+  SENSOR(available_water, "Available water")
 
 class HonWaterHeater : public Component, public water_heater::WaterHeater, public uart::UARTDevice {
  public:

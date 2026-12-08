@@ -8,10 +8,10 @@ namespace esphome::sfa40 {
 
 // SFA40 Datasheet: https://sensirion.com/media/documents/5B06EDD9/69F84BD8/Sensirion_Datasheet_SFA40.pdf
 
-#define SFA40_SUB_SENSORS(X) \
-  X(formaldehyde, "Formaldehyde") \
-  X(temperature, "Temperature") \
-  X(humidity, "Humidity")
+#define SFA40_SUB_SENSORS(SENSOR) \
+  SENSOR(formaldehyde, "Formaldehyde") \
+  SENSOR(temperature, "Temperature") \
+  SENSOR(humidity, "Humidity")
 
 class SFA40Component final : public PollingComponent, public sensirion_common::SensirionI2CDevice {
   SUB_SENSORS(SFA40_SUB_SENSORS)

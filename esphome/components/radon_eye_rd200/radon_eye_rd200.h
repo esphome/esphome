@@ -13,9 +13,9 @@
 
 namespace esphome::radon_eye_rd200 {
 
-#define RADON_EYE_RD200_SUB_SENSORS(X) \
-  X(radon, "Radon") \
-  X(radon_long_term, "Radon Long Term")
+#define RADON_EYE_RD200_SUB_SENSORS(SENSOR) \
+  SENSOR(radon, "Radon") \
+  SENSOR(radon_long_term, "Radon Long Term")
 
 class RadonEyeRD200 final : public PollingComponent, public ble_client::BLEClientNode {
   SUB_SENSORS(RADON_EYE_RD200_SUB_SENSORS)

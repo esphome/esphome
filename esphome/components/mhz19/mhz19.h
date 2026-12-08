@@ -19,9 +19,9 @@ enum MHZ19DetectionRange : uint8_t {
   MHZ19_DETECTION_RANGE_0_10000PPM,
 };
 
-#define MHZ19_SUB_SENSORS(X) \
-  X(temperature, "Temperature") \
-  X(co2, "CO2")
+#define MHZ19_SUB_SENSORS(SENSOR) \
+  SENSOR(temperature, "Temperature") \
+  SENSOR(co2, "CO2")
 
 class MHZ19Component final : public PollingComponent, public uart::UARTDevice {
   SUB_SENSORS(MHZ19_SUB_SENSORS)

@@ -6,9 +6,9 @@
 
 namespace esphome::mlx90614 {
 
-#define MLX90614_SUB_SENSORS(X) \
-  X(ambient, "Ambient") \
-  X(object, "Object")
+#define MLX90614_SUB_SENSORS(SENSOR) \
+  SENSOR(ambient, "Ambient") \
+  SENSOR(object, "Object")
 
 class MLX90614Component final : public PollingComponent, public i2c::I2CDevice {
  public:

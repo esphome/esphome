@@ -37,7 +37,7 @@ namespace esphome::espectre {
 using TargetMac = std::array<uint8_t, 6>;  // All zero represents "auto".
 #endif
 
-#define ESPECTRE_SUB_SENSORS(X) X(movement, "Movement score")
+#define ESPECTRE_SUB_SENSORS(SENSOR) SENSOR(movement, "Movement score")
 
 class ESPectreComponent final : public Component, public ::espectre::IRuntimeListener {
 #ifdef USE_NUMBER

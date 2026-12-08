@@ -5,18 +5,18 @@
 
 namespace esphome::vbus {
 
-#define VBUS_DELTA_SOL_BS_PLUS_SUB_SENSORS(X) \
-  X(temperature1, "Temperature 1") \
-  X(temperature2, "Temperature 2") \
-  X(temperature3, "Temperature 3") \
-  X(temperature4, "Temperature 4") \
-  X(pump_speed1, "Pump Speed 1") \
-  X(pump_speed2, "Pump Speed 2") \
-  X(operating_hours1, "Operating Hours 1") \
-  X(operating_hours2, "Operating Hours 2") \
-  X(heat_quantity, "Heat Quantity") \
-  X(time, "System Time") \
-  X(version, "FW Version")
+#define VBUS_DELTA_SOL_BS_PLUS_SUB_SENSORS(SENSOR) \
+  SENSOR(temperature1, "Temperature 1") \
+  SENSOR(temperature2, "Temperature 2") \
+  SENSOR(temperature3, "Temperature 3") \
+  SENSOR(temperature4, "Temperature 4") \
+  SENSOR(pump_speed1, "Pump Speed 1") \
+  SENSOR(pump_speed2, "Pump Speed 2") \
+  SENSOR(operating_hours1, "Operating Hours 1") \
+  SENSOR(operating_hours2, "Operating Hours 2") \
+  SENSOR(heat_quantity, "Heat Quantity") \
+  SENSOR(time, "System Time") \
+  SENSOR(version, "FW Version")
 
 class DeltaSolBSPlusSensor : public VBusListener {
  public:
@@ -27,18 +27,18 @@ class DeltaSolBSPlusSensor : public VBusListener {
   void handle_message(std::vector<uint8_t> &message) override;
 };
 
-#define VBUS_DELTA_SOL_BS2009_SUB_SENSORS(X) \
-  X(temperature1, "Temperature 1") \
-  X(temperature2, "Temperature 2") \
-  X(temperature3, "Temperature 3") \
-  X(temperature4, "Temperature 4") \
-  X(pump_speed1, "Pump Speed 1") \
-  X(pump_speed2, "Pump Speed 2") \
-  X(operating_hours1, "Operating Hours 1") \
-  X(operating_hours2, "Operating Hours 2") \
-  X(heat_quantity, "Heat Quantity") \
-  X(time, "System Time") \
-  X(version, "FW Version")
+#define VBUS_DELTA_SOL_BS2009_SUB_SENSORS(SENSOR) \
+  SENSOR(temperature1, "Temperature 1") \
+  SENSOR(temperature2, "Temperature 2") \
+  SENSOR(temperature3, "Temperature 3") \
+  SENSOR(temperature4, "Temperature 4") \
+  SENSOR(pump_speed1, "Pump Speed 1") \
+  SENSOR(pump_speed2, "Pump Speed 2") \
+  SENSOR(operating_hours1, "Operating Hours 1") \
+  SENSOR(operating_hours2, "Operating Hours 2") \
+  SENSOR(heat_quantity, "Heat Quantity") \
+  SENSOR(time, "System Time") \
+  SENSOR(version, "FW Version")
 
 class DeltaSolBS2009Sensor : public VBusListener {
  public:
@@ -49,17 +49,17 @@ class DeltaSolBS2009Sensor : public VBusListener {
   void handle_message(std::vector<uint8_t> &message) override;
 };
 
-#define VBUS_DELTA_SOL_C_SUB_SENSORS(X) \
-  X(temperature1, "Temperature 1") \
-  X(temperature2, "Temperature 2") \
-  X(temperature3, "Temperature 3") \
-  X(temperature4, "Temperature 4") \
-  X(pump_speed1, "Pump Speed 1") \
-  X(pump_speed2, "Pump Speed 2") \
-  X(operating_hours1, "Operating Hours 1") \
-  X(operating_hours2, "Operating Hours 2") \
-  X(heat_quantity, "Heat Quantity") \
-  X(time, "System Time")
+#define VBUS_DELTA_SOL_C_SUB_SENSORS(SENSOR) \
+  SENSOR(temperature1, "Temperature 1") \
+  SENSOR(temperature2, "Temperature 2") \
+  SENSOR(temperature3, "Temperature 3") \
+  SENSOR(temperature4, "Temperature 4") \
+  SENSOR(pump_speed1, "Pump Speed 1") \
+  SENSOR(pump_speed2, "Pump Speed 2") \
+  SENSOR(operating_hours1, "Operating Hours 1") \
+  SENSOR(operating_hours2, "Operating Hours 2") \
+  SENSOR(heat_quantity, "Heat Quantity") \
+  SENSOR(time, "System Time")
 
 class DeltaSolCSensor : public VBusListener {
  public:
@@ -70,15 +70,15 @@ class DeltaSolCSensor : public VBusListener {
   void handle_message(std::vector<uint8_t> &message) override;
 };
 
-#define VBUS_DELTA_SOL_CS2_SUB_SENSORS(X) \
-  X(temperature1, "Temperature 1") \
-  X(temperature2, "Temperature 2") \
-  X(temperature3, "Temperature 3") \
-  X(temperature4, "Temperature 4") \
-  X(pump_speed, "Pump Speed") \
-  X(operating_hours, "Operating Hours") \
-  X(heat_quantity, "Heat Quantity") \
-  X(version, "FW Version")
+#define VBUS_DELTA_SOL_CS2_SUB_SENSORS(SENSOR) \
+  SENSOR(temperature1, "Temperature 1") \
+  SENSOR(temperature2, "Temperature 2") \
+  SENSOR(temperature3, "Temperature 3") \
+  SENSOR(temperature4, "Temperature 4") \
+  SENSOR(pump_speed, "Pump Speed") \
+  SENSOR(operating_hours, "Operating Hours") \
+  SENSOR(heat_quantity, "Heat Quantity") \
+  SENSOR(version, "FW Version")
 
 class DeltaSolCS2Sensor : public VBusListener {
  public:
@@ -89,20 +89,20 @@ class DeltaSolCS2Sensor : public VBusListener {
   void handle_message(std::vector<uint8_t> &message) override;
 };
 
-#define VBUS_DELTA_SOL_CS4_SUB_SENSORS(X) \
-  X(temperature1, "Temperature 1") \
-  X(temperature2, "Temperature 2") \
-  X(temperature3, "Temperature 3") \
-  X(temperature4, "Temperature 4") \
-  X(temperature5, "Temperature 5") \
-  X(pump_speed1, "Pump Speed 1") \
-  X(pump_speed2, "Pump Speed 2") \
-  X(operating_hours1, "Operating Hours 1") \
-  X(operating_hours2, "Operating Hours 2") \
-  X(heat_quantity, "Heat Quantity") \
-  X(time, "System Time") \
-  X(version, "FW Version") \
-  X(flow_rate, "Flow Rate")
+#define VBUS_DELTA_SOL_CS4_SUB_SENSORS(SENSOR) \
+  SENSOR(temperature1, "Temperature 1") \
+  SENSOR(temperature2, "Temperature 2") \
+  SENSOR(temperature3, "Temperature 3") \
+  SENSOR(temperature4, "Temperature 4") \
+  SENSOR(temperature5, "Temperature 5") \
+  SENSOR(pump_speed1, "Pump Speed 1") \
+  SENSOR(pump_speed2, "Pump Speed 2") \
+  SENSOR(operating_hours1, "Operating Hours 1") \
+  SENSOR(operating_hours2, "Operating Hours 2") \
+  SENSOR(heat_quantity, "Heat Quantity") \
+  SENSOR(time, "System Time") \
+  SENSOR(version, "FW Version") \
+  SENSOR(flow_rate, "Flow Rate")
 
 class DeltaSolCS4Sensor : public VBusListener {
  public:
@@ -113,20 +113,20 @@ class DeltaSolCS4Sensor : public VBusListener {
   void handle_message(std::vector<uint8_t> &message) override;
 };
 
-#define VBUS_DELTA_SOL_CS_PLUS_SUB_SENSORS(X) \
-  X(temperature1, "Temperature 1") \
-  X(temperature2, "Temperature 2") \
-  X(temperature3, "Temperature 3") \
-  X(temperature4, "Temperature 4") \
-  X(temperature5, "Temperature 5") \
-  X(pump_speed1, "Pump Speed 1") \
-  X(pump_speed2, "Pump Speed 2") \
-  X(operating_hours1, "Operating Hours 1") \
-  X(operating_hours2, "Operating Hours 2") \
-  X(heat_quantity, "Heat Quantity") \
-  X(time, "System Time") \
-  X(version, "FW Version") \
-  X(flow_rate, "Flow Rate")
+#define VBUS_DELTA_SOL_CS_PLUS_SUB_SENSORS(SENSOR) \
+  SENSOR(temperature1, "Temperature 1") \
+  SENSOR(temperature2, "Temperature 2") \
+  SENSOR(temperature3, "Temperature 3") \
+  SENSOR(temperature4, "Temperature 4") \
+  SENSOR(temperature5, "Temperature 5") \
+  SENSOR(pump_speed1, "Pump Speed 1") \
+  SENSOR(pump_speed2, "Pump Speed 2") \
+  SENSOR(operating_hours1, "Operating Hours 1") \
+  SENSOR(operating_hours2, "Operating Hours 2") \
+  SENSOR(heat_quantity, "Heat Quantity") \
+  SENSOR(time, "System Time") \
+  SENSOR(version, "FW Version") \
+  SENSOR(flow_rate, "Flow Rate")
 
 class DeltaSolCSPlusSensor : public VBusListener {
  public:
@@ -137,17 +137,17 @@ class DeltaSolCSPlusSensor : public VBusListener {
   void handle_message(std::vector<uint8_t> &message) override;
 };
 
-#define VBUS_DELTA_SOL_BS2_SUB_SENSORS(X) \
-  X(temperature1, "Temperature 1") \
-  X(temperature2, "Temperature 2") \
-  X(temperature3, "Temperature 3") \
-  X(temperature4, "Temperature 4") \
-  X(pump_speed1, "Pump Speed 1") \
-  X(pump_speed2, "Pump Speed 2") \
-  X(operating_hours1, "Operating Hours 1") \
-  X(operating_hours2, "Operating Hours 2") \
-  X(heat_quantity, "Heat Quantity") \
-  X(version, "FW Version")
+#define VBUS_DELTA_SOL_BS2_SUB_SENSORS(SENSOR) \
+  SENSOR(temperature1, "Temperature 1") \
+  SENSOR(temperature2, "Temperature 2") \
+  SENSOR(temperature3, "Temperature 3") \
+  SENSOR(temperature4, "Temperature 4") \
+  SENSOR(pump_speed1, "Pump Speed 1") \
+  SENSOR(pump_speed2, "Pump Speed 2") \
+  SENSOR(operating_hours1, "Operating Hours 1") \
+  SENSOR(operating_hours2, "Operating Hours 2") \
+  SENSOR(heat_quantity, "Heat Quantity") \
+  SENSOR(version, "FW Version")
 
 class DeltaSolBS2Sensor : public VBusListener {
  public:

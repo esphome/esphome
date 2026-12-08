@@ -48,9 +48,9 @@ enum BMP280IIRFilter {
   BMP280_IIR_FILTER_16X = 0b100,
 };
 
-#define BMP280_BASE_SUB_SENSORS(X) \
-  X(temperature, "Temperature") \
-  X(pressure, "Pressure")
+#define BMP280_BASE_SUB_SENSORS(SENSOR) \
+  SENSOR(temperature, "Temperature") \
+  SENSOR(pressure, "Pressure")
 
 /// This class implements support for the BMP280 Temperature+Pressure sensor.
 class BMP280Component : public PollingComponent {

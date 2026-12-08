@@ -35,15 +35,15 @@ enum SampleRate {
 
 #define BME680_BSEC_SAMPLE_RATE_LOG(r) (r == SAMPLE_RATE_DEFAULT ? "Default" : (r == SAMPLE_RATE_ULP ? "ULP" : "LP"))
 
-#define BME680_BSEC_SUB_SENSORS(X) \
-  X(temperature, "Temperature") \
-  X(pressure, "Pressure") \
-  X(humidity, "Humidity") \
-  X(gas_resistance, "Gas Resistance") \
-  X(iaq, "IAQ") \
-  X(iaq_accuracy, "Numeric IAQ Accuracy") \
-  X(co2_equivalent, "CO2 Equivalent") \
-  X(breath_voc_equivalent, "Breath VOC Equivalent")
+#define BME680_BSEC_SUB_SENSORS(SENSOR) \
+  SENSOR(temperature, "Temperature") \
+  SENSOR(pressure, "Pressure") \
+  SENSOR(humidity, "Humidity") \
+  SENSOR(gas_resistance, "Gas Resistance") \
+  SENSOR(iaq, "IAQ") \
+  SENSOR(iaq_accuracy, "Numeric IAQ Accuracy") \
+  SENSOR(co2_equivalent, "CO2 Equivalent") \
+  SENSOR(breath_voc_equivalent, "Breath VOC Equivalent")
 
 class BME680BSECComponent final : public Component, public i2c::I2CDevice {
  public:

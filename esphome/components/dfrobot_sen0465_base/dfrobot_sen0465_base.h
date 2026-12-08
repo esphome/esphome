@@ -27,9 +27,9 @@ enum class SetupStep : uint8_t {
   SETUP_STEP_DONE,
 };
 
-#define DFROBOT_SEN0465_BASE_SUB_SENSORS(X) \
-  X(concentration, "Concentration") \
-  X(temperature, "Temperature")
+#define DFROBOT_SEN0465_BASE_SUB_SENSORS(SENSOR) \
+  SENSOR(concentration, "Concentration") \
+  SENSOR(temperature, "Temperature")
 
 /// DFRobot "Factory Calibrated Electrochemical Gas Sensor" series (SEN0465 to SEN0476).
 /// The bus variants only send request frames and deliver the answers.

@@ -7,7 +7,7 @@
 
 namespace esphome::mt6701 {
 
-#define MT6701_SUB_SENSORS(X) X(raw_count, "Raw Count")
+#define MT6701_SUB_SENSORS(SENSOR) SENSOR(raw_count, "Raw Count")
 
 /// The shaft angle in degrees, with the raw count as an optional sub-sensor
 class MT6701Sensor final : public PollingComponent, public Parented<MT6701Component>, public sensor::Sensor {

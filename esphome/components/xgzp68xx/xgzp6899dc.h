@@ -8,9 +8,9 @@
 
 namespace esphome::xgzp68xx {
 
-#define XGZP6899DC_SUB_SENSORS(X) \
-  X(temperature, "Temperature: ") \
-  X(pressure, "Pressure: ")
+#define XGZP6899DC_SUB_SENSORS(SENSOR) \
+  SENSOR(temperature, "Temperature: ") \
+  SENSOR(pressure, "Pressure: ")
 
 /// XGZP6899DC: the XGZP6899D revision at I2C address 0x58 (datasheet V3.2), with a new register map.
 class XGZP6899DCComponent final : public PollingComponent, public i2c::I2CDevice {

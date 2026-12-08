@@ -81,7 +81,7 @@ class DeferredOneParameterComponent : public CombinationOneParameterComponent {
   virtual void handle_new_value(float value) = 0;
 };
 
-#define COMBINATION_SUB_SENSORS(X) X(std_dev, "Standard Deviation Sensor:")
+#define COMBINATION_SUB_SENSORS(SENSOR) SENSOR(std_dev, "Standard Deviation Sensor:")
 
 class KalmanCombinationComponent final : public CombinationOneParameterComponent {
   // Optional sensor for publishing the current error

@@ -110,16 +110,16 @@ union DiagnosticRegister {
 
 enum INAModel : uint8_t { INA_UNKNOWN = 0, INA_228, INA_229, INA_238, INA_239, INA_237 };
 
-#define INA2XX_BASE_SUB_SENSORS(X) \
-  X(shunt_voltage, "Shunt Voltage") \
-  X(bus_voltage, "Bus Voltage") \
-  X(temperature, "Die Temperature") \
-  X(current, "Current") \
-  X(power, "Power") \
-  X(energy_joules, "Energy J") \
-  X(energy, "Energy Wh") \
-  X(charge_coulombs, "Charge C") \
-  X(charge, "Charge Ah")
+#define INA2XX_BASE_SUB_SENSORS(SENSOR) \
+  SENSOR(shunt_voltage, "Shunt Voltage") \
+  SENSOR(bus_voltage, "Bus Voltage") \
+  SENSOR(temperature, "Die Temperature") \
+  SENSOR(current, "Current") \
+  SENSOR(power, "Power") \
+  SENSOR(energy_joules, "Energy J") \
+  SENSOR(energy, "Energy Wh") \
+  SENSOR(charge_coulombs, "Charge C") \
+  SENSOR(charge, "Charge Ah")
 
 class INA2XX : public PollingComponent {
  public:

@@ -211,10 +211,10 @@ union RegTapDuration {
   uint8_t raw{0x04};
 };
 
-#define MSA3XX_SUB_SENSORS(X) \
-  X(acceleration_x, "Acceleration X") \
-  X(acceleration_y, "Acceleration Y") \
-  X(acceleration_z, "Acceleration Z")
+#define MSA3XX_SUB_SENSORS(SENSOR) \
+  SENSOR(acceleration_x, "Acceleration X") \
+  SENSOR(acceleration_y, "Acceleration Y") \
+  SENSOR(acceleration_z, "Acceleration Z")
 
 class MSA3xxComponent final : public PollingComponent, public i2c::I2CDevice {
  public:

@@ -6,16 +6,16 @@
 
 namespace esphome::sps30 {
 
-#define SPS30_SUB_SENSORS(X) \
-  X(pm_1_0, "PM1.0 Weight Concentration") \
-  X(pm_2_5, "PM2.5 Weight Concentration") \
-  X(pm_4_0, "PM4 Weight Concentration") \
-  X(pm_10_0, "PM10 Weight Concentration") \
-  X(pmc_1_0, "PM1.0 Number Concentration") \
-  X(pmc_2_5, "PM2.5 Number Concentration") \
-  X(pmc_4_0, "PM4 Number Concentration") \
-  X(pmc_10_0, "PM10 Number Concentration") \
-  X(pm_size, "PM typical size")
+#define SPS30_SUB_SENSORS(SENSOR) \
+  SENSOR(pm_1_0, "PM1.0 Weight Concentration") \
+  SENSOR(pm_2_5, "PM2.5 Weight Concentration") \
+  SENSOR(pm_4_0, "PM4 Weight Concentration") \
+  SENSOR(pm_10_0, "PM10 Weight Concentration") \
+  SENSOR(pmc_1_0, "PM1.0 Number Concentration") \
+  SENSOR(pmc_2_5, "PM2.5 Number Concentration") \
+  SENSOR(pmc_4_0, "PM4 Number Concentration") \
+  SENSOR(pmc_10_0, "PM10 Number Concentration") \
+  SENSOR(pm_size, "PM typical size")
 
 /// This class implements support for the Sensirion SPS30 i2c/UART Particulate Matter
 /// PM1.0, PM2.5, PM4, PM10 Air Quality sensors.

@@ -7,12 +7,12 @@
 
 namespace esphome::xiaomi_body_scale {
 
-#define XIAOMI_BODY_SCALE_SUB_SENSORS(X) \
-  X(weight, "Weight") \
-  X(impedance_low, "Impedance Low (50 kHz)") \
-  X(impedance_high, "Impedance High (250 kHz)") \
-  X(heart_rate, "Heart Rate") \
-  X(profile_id, "Profile ID")
+#define XIAOMI_BODY_SCALE_SUB_SENSORS(SENSOR) \
+  SENSOR(weight, "Weight") \
+  SENSOR(impedance_low, "Impedance Low (50 kHz)") \
+  SENSOR(impedance_high, "Impedance High (250 kHz)") \
+  SENSOR(heart_rate, "Heart Rate") \
+  SENSOR(profile_id, "Profile ID")
 
 class XiaomiBodyScale final : public Component, public ble_device_base::ESPBTDeviceListener {
   SUB_SENSORS(XIAOMI_BODY_SCALE_SUB_SENSORS)

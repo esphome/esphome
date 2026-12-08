@@ -8,9 +8,9 @@ namespace esphome::cw2017 {
 
 static constexpr uint8_t PROFILE_SIZE = 80;
 
-#define CW2017_SUB_SENSORS(X) \
-  X(battery_level, "Battery Level") \
-  X(battery_voltage, "Battery Voltage")
+#define CW2017_SUB_SENSORS(SENSOR) \
+  SENSOR(battery_level, "Battery Level") \
+  SENSOR(battery_voltage, "Battery Voltage")
 
 class CW2017 : public PollingComponent, public i2c::I2CDevice {
  public:

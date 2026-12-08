@@ -24,13 +24,13 @@ enum SensorType {
 // measurement may be inaccurate.
 enum SensorReadQuality { QUALITY_HIGH = 0x3, QUALITY_MED = 0x2, QUALITY_LOW = 0x1, QUALITY_ZERO = 0x0 };
 
-#define MOPEKA_PRO_CHECK_SUB_SENSORS(X) \
-  X(level, "Level") \
-  X(temperature, "Temperature") \
-  X(battery_level, "Battery Level") \
-  X(distance, "Reading Distance") \
-  X(signal_quality, "Read Quality") \
-  X(ignored_reads, "Ignored Reads")
+#define MOPEKA_PRO_CHECK_SUB_SENSORS(SENSOR) \
+  SENSOR(level, "Level") \
+  SENSOR(temperature, "Temperature") \
+  SENSOR(battery_level, "Battery Level") \
+  SENSOR(distance, "Reading Distance") \
+  SENSOR(signal_quality, "Read Quality") \
+  SENSOR(ignored_reads, "Ignored Reads")
 
 class MopekaProCheck final : public ble_device_base::ESPBTDeviceListener {
   SUB_SENSORS(MOPEKA_PRO_CHECK_SUB_SENSORS)

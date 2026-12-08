@@ -53,13 +53,13 @@ PROGMEM_STRING_TABLE(BQ25820StatusStrings, "Not Charging", "Trickle", "Precharge
                      "Top-Off", "Done", "Normal", "Warm", "Cool", "Cold", "Hot");
 #endif
 
-#define BQ25820_SUB_SENSORS(X) \
-  X(vbat, "Battery Voltage") \
-  X(vsys, "System Voltage") \
-  X(vac, "Input Voltage") \
-  X(ibat, "Battery Current") \
-  X(iac, "Input Current") \
-  X(temp_in_c, "Temperature")
+#define BQ25820_SUB_SENSORS(SENSOR) \
+  SENSOR(vbat, "Battery Voltage") \
+  SENSOR(vsys, "System Voltage") \
+  SENSOR(vac, "Input Voltage") \
+  SENSOR(ibat, "Battery Current") \
+  SENSOR(iac, "Input Current") \
+  SENSOR(temp_in_c, "Temperature")
 
 class BQ25820Component final : public PollingComponent, public i2c::I2CDevice {
  public:
