@@ -48,6 +48,8 @@ namespace esphome::opentherm {
 #define OPENTHERM_SET_BINARY_SENSOR(entity) \
   void set_##entity(binary_sensor::BinarySensor *binary_sensor) { this->entity = binary_sensor; }
 
+#define OPENTHERM_RESTORE_SWITCH(entity) this->entity->restore(false);
+
 #define OPENTHERM_SET_SWITCH(entity) \
   void set_##entity(OpenthermSwitch *sw) { this->entity = sw; }
 
