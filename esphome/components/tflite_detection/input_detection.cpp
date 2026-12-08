@@ -1,6 +1,7 @@
 #include "input_detection.h"
 
 #include <algorithm>
+#include <cstdint>
 
 #ifdef USE_TFLITE_MICRO_HELPER
 #include "esphome/core/log.h"
@@ -81,9 +82,14 @@ bool DetectionDecoder::decode(TfLiteTensor *const *outputs, size_t count) {
       readable = false;
       return false;
     }
-    detection.class_id = static_cast<int>(class_id);
     // Written this way round so a NaN score is skipped.
-    return detection.score >= this->score_threshold_;
+    if (!(detection.score >= this->score_threshold_))
+      return false;
+    // Casting a NaN or out-of-range id is undefined, and such a box is no detection.
+    if (!(class_id >= 0.0f && class_id <= static_cast<float>(INT16_MAX)))
+      return false;
+    detection.class_id = static_cast<int>(class_id);
+    return true;
   };
   const size_t selected =
       select_detections(this->detections_, this->max_detections_, this->iou_threshold_, available, get);

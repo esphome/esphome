@@ -10,12 +10,12 @@ import logging
 from pathlib import Path
 
 import esphome.codegen as cg
-from esphome.components.tflite_image import FRAME_SCHEMA, build_pipeline
-from esphome.components.tflite_micro_runtime import (
-    PER_MODEL_SCHEMA,
-    declare_model,
-    final_validate,
+from esphome.components.tflite_image import (
+    FRAME_SCHEMA,
+    build_pipeline,
+    final_validate_image,
 )
+from esphome.components.tflite_micro_runtime import PER_MODEL_SCHEMA, declare_model
 from esphome.components.tflite_model_io.model_reader import ModelIo, read_model_io
 from esphome.components.tflite_output_processor import CONF_DECODER_ID
 import esphome.config_validation as cv
@@ -28,7 +28,6 @@ _LOGGER = logging.getLogger(__name__)
 # The library components are loaded for the model; only this one appears in the YAML.
 AUTO_LOAD = ["tflite_image", "tflite_micro_runtime"]
 MULTI_CONF = True
-FINAL_VALIDATE_SCHEMA = final_validate
 
 CONF_SCORE_THRESHOLD = "score_threshold"
 CONF_MAX_DETECTIONS = "max_detections"
@@ -109,7 +108,10 @@ def _validate_yolo_output(name: str, model_io: ModelIo, output_format: str) -> N
 
 def validate_model_io(model_path: Path, output_format: str = "ssd") -> None:
     """Reject a model whose outputs the detection decoder cannot read."""
-    model_io = read_model_io(model_path)
+    try:
+        model_io = read_model_io(model_path)
+    except ValueError as err:
+        raise cv.Invalid(str(err)) from err
     name = Path(str(model_path)).name
     if output_format != "ssd":
         _validate_yolo_output(name, model_io, output_format)
@@ -125,6 +127,14 @@ def validate_model_io(model_path: Path, output_format: str = "ssd") -> None:
             f"Model '{name}' declares the boxes tensor {list(boxes)}; the decoder "
             f"needs [1, N, 4]"
         )
+
+
+def _final_validate(config: ConfigType) -> None:
+    """Check the model while validating, so a bad one is a config error."""
+    validate_model_io(final_validate_image(config), config[CONF_OUTPUT_FORMAT])
+
+
+FINAL_VALIDATE_SCHEMA = _final_validate
 
 
 async def configure(var: cg.MockObj, config: ConfigType, model_path: Path) -> None:
