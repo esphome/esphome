@@ -11,6 +11,11 @@ enum SensorType {
   PM2105,
 };
 
+#define PM2005_SUB_SENSORS(X) \
+  X(pm_1_0, "PM1.0") \
+  X(pm_2_5, "PM2.5") \
+  X(pm_10_0, "PM10 ")
+
 class PM2005Component final : public PollingComponent, public i2c::I2CDevice {
  public:
   void set_sensor_type(SensorType sensor_type) { this->sensor_type_ = sensor_type; }
@@ -24,9 +29,7 @@ class PM2005Component final : public PollingComponent, public i2c::I2CDevice {
   uint8_t data_buffer_[12];
   SensorType sensor_type_{PM2005};
 
-  SUB_SENSORS((pm_1_0, "PM1.0"),  //
-              (pm_2_5, "PM2.5"),  //
-              (pm_10_0, "PM10 "))
+  SUB_SENSORS(PM2005_SUB_SENSORS)
  protected:
   uint8_t situation_value_index_{3};
   uint8_t pm_1_0_value_index_{4};

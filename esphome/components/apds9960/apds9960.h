@@ -12,13 +12,16 @@
 
 namespace esphome::apds9960 {
 
+#define APDS9960_SUB_SENSORS(X) \
+  X(red, "Red channel") \
+  X(green, "Green channel") \
+  X(blue, "Blue channel") \
+  X(clear, "Clear channel") \
+  X(proximity, "Proximity")
+
 class APDS9960 final : public PollingComponent, public i2c::I2CDevice {
 #ifdef USE_SENSOR
-  SUB_SENSORS((red, "Red channel"),      //
-              (green, "Green channel"),  //
-              (blue, "Blue channel"),    //
-              (clear, "Clear channel"),  //
-              (proximity, "Proximity"))
+  SUB_SENSORS(APDS9960_SUB_SENSORS)
 #endif
 
 #ifdef USE_BINARY_SENSOR

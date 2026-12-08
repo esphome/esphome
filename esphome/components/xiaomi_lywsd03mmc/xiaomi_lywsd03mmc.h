@@ -5,10 +5,13 @@
 
 namespace esphome::xiaomi_lywsd03mmc {
 
+#define XIAOMI_LYWSD03MMC_SUB_SENSORS(X) \
+  X(temperature, "Temperature") \
+  X(humidity, "Humidity") \
+  X(battery_level, "Battery Level")
+
 class XiaomiLYWSD03MMC final : public xiaomi_ble::XiaomiEncryptedDevice {
-  SUB_SENSORS((temperature, "Temperature"),  //
-              (humidity, "Humidity"),        //
-              (battery_level, "Battery Level"))
+  SUB_SENSORS(XIAOMI_LYWSD03MMC_SUB_SENSORS)
 
  public:
   void dump_child_config() override;

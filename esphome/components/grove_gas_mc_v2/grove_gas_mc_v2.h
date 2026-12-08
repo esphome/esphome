@@ -7,11 +7,14 @@
 
 namespace esphome::grove_gas_mc_v2 {
 
+#define GROVE_GAS_MC_V2_SUB_SENSORS(X) \
+  X(tvoc, "TVOC") \
+  X(carbon_monoxide, "Carbon Monoxide") \
+  X(nitrogen_dioxide, "Nitrogen Dioxide") \
+  X(ethanol, "Ethanol")
+
 class GroveGasMultichannelV2Component final : public PollingComponent, public i2c::I2CDevice {
-  SUB_SENSORS((tvoc, "TVOC"),                          //
-              (carbon_monoxide, "Carbon Monoxide"),    //
-              (nitrogen_dioxide, "Nitrogen Dioxide"),  //
-              (ethanol, "Ethanol"))
+  SUB_SENSORS(GROVE_GAS_MC_V2_SUB_SENSORS)
 
  public:
   /// Setup the sensor and test for a connection.

@@ -11,10 +11,13 @@ enum class MeasurementMode : uint8_t {
   SINGLE_SHOT,
 };
 
+#define STCC4_SUB_SENSORS(X) \
+  X(co2, "CO2") \
+  X(temperature, "Temperature") \
+  X(humidity, "Humidity")
+
 class STCC4Component final : public PollingComponent, public sensirion_common::SensirionI2CDevice {
-  SUB_SENSORS((co2, "CO2"),                  //
-              (temperature, "Temperature"),  //
-              (humidity, "Humidity"))
+  SUB_SENSORS(STCC4_SUB_SENSORS)
   // Input sensors for compensation
   SUB_SENSOR(temperature_source)
   SUB_SENSOR(humidity_source)

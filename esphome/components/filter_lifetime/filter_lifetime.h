@@ -9,9 +9,12 @@
 
 namespace esphome::filter_lifetime {
 
+#define FILTER_LIFETIME_SUB_SENSORS(X) \
+  X(runtime_hours, "Runtime hours") \
+  X(remaining_days, "Remaining days")
+
 class FilterLifetime : public sensor::Sensor, public PollingComponent {
-  SUB_SENSORS((runtime_hours, "Runtime hours"),  //
-              (remaining_days, "Remaining days"))
+  SUB_SENSORS(FILTER_LIFETIME_SUB_SENSORS)
   // Input sensors for the running state and speed
 #ifdef USE_BINARY_SENSOR
   SUB_BINARY_SENSOR(is_on)

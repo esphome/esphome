@@ -95,6 +95,15 @@ union PSMRegister {
   } __attribute__((packed));
 };
 
+#define VEML7700_SUB_SENSORS(X) \
+  X(ambient_light, "ALS channel lux") \
+  X(ambient_light_counts, "ALS channel counts") \
+  X(full_spectrum, "WHITE channel lux") \
+  X(full_spectrum_counts, "WHITE channel counts") \
+  X(infrared, "FAKE_IR channel lux") \
+  X(actual_gain, "Actual gain") \
+  X(actual_integration_time, "Actual integration time")
+
 class VEML7700Component final : public PollingComponent, public i2c::I2CDevice {
  public:
   //
@@ -114,13 +123,7 @@ class VEML7700Component final : public PollingComponent, public i2c::I2CDevice {
   void set_enable_lux_compensation(bool enable) { this->lux_compensation_enabled_ = enable; }
   void set_glass_attenuation_factor(float factor) { this->glass_attenuation_factor_ = factor; }
 
-  SUB_SENSORS((ambient_light, "ALS channel lux"),                    // Human eye range 500-600 nm, lx
-              (ambient_light_counts, "ALS channel counts"),          // Raw counts
-              (full_spectrum, "WHITE channel lux"),                  // Wide range 450-950 nm, lx
-              (full_spectrum_counts, "WHITE channel counts"),        // Raw counts
-              (infrared, "FAKE_IR channel lux"),                     // Artificial. = WHITE lx - ALS lx.
-              (actual_gain, "Actual gain"),                          // Actual gain multiplier for the measurement
-              (actual_integration_time, "Actual integration time"))  // Actual integration time for the measurement
+  SUB_SENSORS(VEML7700_SUB_SENSORS)  // Actual integration time for the measurement
 
  protected:
   //

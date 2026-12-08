@@ -55,11 +55,14 @@ enum BME280IIRFilter {
   BME280_IIR_FILTER_16X = 0b100,
 };
 
+#define BME280_BASE_SUB_SENSORS(X) \
+  X(temperature, "Temperature") \
+  X(pressure, "Pressure") \
+  X(humidity, "Humidity")
+
 /// This class implements support for the BME280 Temperature+Pressure+Humidity sensor.
 class BME280Component : public PollingComponent {
-  SUB_SENSORS((temperature, "Temperature"),  //
-              (pressure, "Pressure"),        //
-              (humidity, "Humidity"))
+  SUB_SENSORS(BME280_BASE_SUB_SENSORS)
 
  public:
   /// Set the oversampling value for the temperature sensor. Default is 16x.

@@ -8,14 +8,17 @@
 
 namespace esphome::pzemac {
 
+#define PZEMAC_SUB_SENSORS(X) \
+  X(voltage, "Voltage") \
+  X(current, "Current") \
+  X(power, "Power") \
+  X(energy, "Energy") \
+  X(frequency, "Frequency") \
+  X(power_factor, "Power Factor")
+
 class PZEMAC final : public PollingComponent, public modbus::ModbusClientDevice {
  public:
-  SUB_SENSORS((voltage, "Voltage"),      //
-              (current, "Current"),      //
-              (power, "Power"),          //
-              (energy, "Energy"),        //
-              (frequency, "Frequency"),  //
-              (power_factor, "Power Factor"))
+  SUB_SENSORS(PZEMAC_SUB_SENSORS)
 
   void update() override;
 

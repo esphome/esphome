@@ -105,6 +105,14 @@ extern const ChipInfo AS7343_CHIP;
 extern const ChipInfo TCS3448_CHIP;
 #endif
 
+#define AS734X_SUB_SENSORS(X) \
+  X(saturation_level, "Saturation level") \
+  X(illuminance, "Illuminance") \
+  X(irradiance_photopic, "Irradiance photopic") \
+  X(irradiance_par, "Irradiance PAR") \
+  X(ppfd, "PPFD") \
+  X(color_temperature, "Color temperature")
+
 class AS734XComponent : public PollingComponent, public i2c::I2CDevice {
 #ifdef USE_AS734X_RGB
   SUB_TEXT_SENSOR(rgb_hex)
@@ -138,12 +146,7 @@ class AS734XComponent : public PollingComponent, public i2c::I2CDevice {
   void set_counts_sensor(sensor::Sensor *sensor, uint8_t band) { this->sensors_[band] = sensor; }
   void set_basic_counts_sensor(sensor::Sensor *sensor, uint8_t band) { this->basic_counts_sensors_[band] = sensor; }
 
-  SUB_SENSORS((saturation_level, "Saturation level"),        //
-              (illuminance, "Illuminance"),                  //
-              (irradiance_photopic, "Irradiance photopic"),  //
-              (irradiance_par, "Irradiance PAR"),            //
-              (ppfd, "PPFD"),                                //
-              (color_temperature, "Color temperature"))
+  SUB_SENSORS(AS734X_SUB_SENSORS)
 
  protected:
   bool select_bank_(uint8_t reg);

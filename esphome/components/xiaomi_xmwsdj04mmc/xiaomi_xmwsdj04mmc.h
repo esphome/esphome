@@ -5,10 +5,13 @@
 
 namespace esphome::xiaomi_xmwsdj04mmc {
 
+#define XIAOMI_XMWSDJ04MMC_SUB_SENSORS(X) \
+  X(temperature, "Temperature") \
+  X(humidity, "Humidity") \
+  X(battery_level, "Battery Level")
+
 class XiaomiXMWSDJ04MMC final : public xiaomi_ble::XiaomiEncryptedDevice {
-  SUB_SENSORS((temperature, "Temperature"),  //
-              (humidity, "Humidity"),        //
-              (battery_level, "Battery Level"))
+  SUB_SENSORS(XIAOMI_XMWSDJ04MMC_SUB_SENSORS)
 
  public:
   void dump_child_config() override;

@@ -8,9 +8,12 @@
 
 namespace esphome::vl6180x {
 
+#define VL6180X_SUB_SENSORS(X) \
+  X(distance, "Distance") \
+  X(illuminance, "Illuminance")
+
 class VL6180XComponent final : public PollingComponent, public i2c::I2CDevice {
-  SUB_SENSORS((distance, "Distance"),  //
-              (illuminance, "Illuminance"))
+  SUB_SENSORS(VL6180X_SUB_SENSORS)
 
  public:
   void setup() override;

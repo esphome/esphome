@@ -5,12 +5,15 @@
 
 namespace esphome::xiaomi_hhccjcy10 {
 
+#define XIAOMI_HHCCJCY10_SUB_SENSORS(X) \
+  X(temperature, "Temperature") \
+  X(moisture, "Moisture") \
+  X(conductivity, "Conductivity") \
+  X(illuminance, "Illuminance") \
+  X(battery_level, "Battery Level")
+
 class XiaomiHHCCJCY10 final : public ble_device_base::ESPBTDeviceListener {
-  SUB_SENSORS((temperature, "Temperature"),    //
-              (moisture, "Moisture"),          //
-              (conductivity, "Conductivity"),  //
-              (illuminance, "Illuminance"),    //
-              (battery_level, "Battery Level"))
+  SUB_SENSORS(XIAOMI_HHCCJCY10_SUB_SENSORS)
 
  public:
   void set_address(uint64_t address) { this->address_ = address; }

@@ -13,9 +13,12 @@ struct ParseResult {
   optional<float> impedance;
 };
 
+#define XIAOMI_MISCALE_SUB_SENSORS(X) \
+  X(weight, "Weight") \
+  X(impedance, "Impedance")
+
 class XiaomiMiscale final : public ble_device_base::ESPBTDeviceListener {
-  SUB_SENSORS((weight, "Weight"),  //
-              (impedance, "Impedance"))
+  SUB_SENSORS(XIAOMI_MISCALE_SUB_SENSORS)
 
  public:
   void set_address(uint64_t address) { address_ = address; };

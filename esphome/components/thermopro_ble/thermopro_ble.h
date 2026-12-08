@@ -5,12 +5,15 @@
 
 namespace esphome::thermopro_ble {
 
+#define THERMOPRO_BLE_SUB_SENSORS(X) \
+  X(signal_strength, "Signal Strength") \
+  X(temperature, "Temperature") \
+  X(external_temperature, "External Temperature") \
+  X(humidity, "Humidity") \
+  X(battery_level, "Battery Level")
+
 class ThermoProBLE final : public ble_device_base::ESPBTDeviceListener {
-  SUB_SENSORS((signal_strength, "Signal Strength"),            //
-              (temperature, "Temperature"),                    //
-              (external_temperature, "External Temperature"),  //
-              (humidity, "Humidity"),                          //
-              (battery_level, "Battery Level"))
+  SUB_SENSORS(THERMOPRO_BLE_SUB_SENSORS)
 
  public:
   explicit ThermoProBLE(uint64_t address) : address_(address) {}

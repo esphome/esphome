@@ -51,12 +51,15 @@ enum CS5460APGAGain {
   CS5460A_PGA_GAIN_50X = 0b1,
 };
 
+#define CS5460A_SUB_SENSORS(X) \
+  X(current, "Current") \
+  X(voltage, "Voltage") \
+  X(power, "Power")
+
 class CS5460AComponent final : public Component,
                                public spi::SPIDevice<spi::BIT_ORDER_MSB_FIRST, spi::CLOCK_POLARITY_LOW,
                                                      spi::CLOCK_PHASE_LEADING, spi::DATA_RATE_1MHZ> {
-  SUB_SENSORS((current, "Current"),  //
-              (voltage, "Voltage"),  //
-              (power, "Power"))
+  SUB_SENSORS(CS5460A_SUB_SENSORS)
 
  public:
   void set_samples(uint32_t samples) { samples_ = samples; }

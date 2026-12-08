@@ -9,15 +9,18 @@
 
 namespace esphome::bq27220 {
 
+#define BQ27220_SUB_SENSORS(X) \
+  X(voltage, "Voltage") \
+  X(current, "Current") \
+  X(battery_level, "Battery Level") \
+  X(temperature, "Temperature") \
+  X(remaining_capacity, "Remaining Capacity") \
+  X(full_charge_capacity, "Full Charge Capacity") \
+  X(time_to_empty, "Time To Empty") \
+  X(state_of_health, "State Of Health")
+
 class BQ27220Component final : public PollingComponent, public i2c::I2CDevice {
-  SUB_SENSORS((voltage, "Voltage"),                            //
-              (current, "Current"),                            //
-              (battery_level, "Battery Level"),                //
-              (temperature, "Temperature"),                    //
-              (remaining_capacity, "Remaining Capacity"),      //
-              (full_charge_capacity, "Full Charge Capacity"),  //
-              (time_to_empty, "Time To Empty"),                //
-              (state_of_health, "State Of Health"))
+  SUB_SENSORS(BQ27220_SUB_SENSORS)
 
  public:
   void setup() override;

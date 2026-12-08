@@ -5,12 +5,15 @@
 
 namespace esphome::b_parasite {
 
+#define B_PARASITE_SUB_SENSORS(X) \
+  X(battery_voltage, "Battery Voltage") \
+  X(temperature, "Temperature") \
+  X(humidity, "Humidity") \
+  X(moisture, "Soil Moisture") \
+  X(illuminance, "Illuminance")
+
 class BParasite final : public ble_device_base::ESPBTDeviceListener {
-  SUB_SENSORS((battery_voltage, "Battery Voltage"),  //
-              (temperature, "Temperature"),          //
-              (humidity, "Humidity"),                //
-              (moisture, "Soil Moisture"),           //
-              (illuminance, "Illuminance"))
+  SUB_SENSORS(B_PARASITE_SUB_SENSORS)
 
  public:
   void set_address(uint64_t address) { address_ = address; };

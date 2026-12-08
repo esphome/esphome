@@ -28,10 +28,13 @@ static const uint8_t COMMAND_CALIBRATE_LOW = 10;
 static const uint8_t COMMAND_MEASURE_TEMP = 40;
 static const uint8_t COMMAND_MEASURE_MV = 80;
 
+#define UFIRE_ISE_SUB_SENSORS(X) \
+  X(temperature, "Temperature Sensor") \
+  X(ph, "PH Sensor") \
+  X(external_temperature, "Temperature Sensor external")
+
 class UFireISEComponent final : public PollingComponent, public i2c::I2CDevice {
-  SUB_SENSORS((temperature, "Temperature Sensor"),                    //
-              (ph, "PH Sensor"),                                      //
-              (external_temperature, "Temperature Sensor external"))  // input for temperature compensation
+  SUB_SENSORS(UFIRE_ISE_SUB_SENSORS)  // input for temperature compensation
 
  public:
   void setup() override;

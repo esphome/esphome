@@ -12,6 +12,8 @@
 
 namespace esphome::xiaomi_rtcgq02lm {
 
+#define XIAOMI_RTCGQ02LM_SUB_SENSORS(X) X(battery_level, "Battery Level")
+
 class XiaomiRTCGQ02LM final : public Component, public xiaomi_ble::XiaomiEncryptedDevice {
 #ifdef USE_BINARY_SENSOR
   SUB_BINARY_SENSOR(motion)
@@ -19,7 +21,7 @@ class XiaomiRTCGQ02LM final : public Component, public xiaomi_ble::XiaomiEncrypt
   SUB_BINARY_SENSOR(button)
 #endif
 #ifdef USE_SENSOR
-  SUB_SENSORS((battery_level, "Battery Level"))
+  SUB_SENSORS(XIAOMI_RTCGQ02LM_SUB_SENSORS)
 #endif
 
  public:

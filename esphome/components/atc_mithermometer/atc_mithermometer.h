@@ -15,11 +15,14 @@ struct ParseResult {
   int raw_offset;
 };
 
+#define ATC_MITHERMOMETER_SUB_SENSORS(X) \
+  X(temperature, "Temperature") \
+  X(humidity, "Humidity") \
+  X(battery_level, "Battery Level") \
+  X(battery_voltage, "Battery Voltage")
+
 class ATCMiThermometer final : public ble_device_base::ESPBTDeviceListener {
-  SUB_SENSORS((temperature, "Temperature"),      //
-              (humidity, "Humidity"),            //
-              (battery_level, "Battery Level"),  //
-              (battery_voltage, "Battery Voltage"))
+  SUB_SENSORS(ATC_MITHERMOMETER_SUB_SENSORS)
   SUB_SENSOR(signal_strength)
 
  public:

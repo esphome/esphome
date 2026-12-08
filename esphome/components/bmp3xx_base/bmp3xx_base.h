@@ -89,10 +89,13 @@ enum OutputDataRate : uint8_t {
   ODR_0_001_HZ = 0x11
 };
 
+#define BMP3XX_BASE_SUB_SENSORS(X) \
+  X(temperature, "Temperature") \
+  X(pressure, "Pressure")
+
 /// This class implements support for the BMP3XX Temperature+Pressure sensor.
 class BMP3XXComponent : public PollingComponent {
-  SUB_SENSORS((temperature, "Temperature"),  //
-              (pressure, "Pressure"))
+  SUB_SENSORS(BMP3XX_BASE_SUB_SENSORS)
 
  public:
   void setup() override;

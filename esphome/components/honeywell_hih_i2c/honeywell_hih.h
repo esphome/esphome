@@ -7,6 +7,10 @@
 
 namespace esphome::honeywell_hih_i2c {
 
+#define HONEYWELL_HIH_I2C_SUB_SENSORS(X) \
+  X(temperature, "Temperature") \
+  X(humidity, "Humidity")
+
 class HoneywellHIComponent final : public PollingComponent, public i2c::I2CDevice {
  public:
   void dump_config() override;
@@ -15,8 +19,7 @@ class HoneywellHIComponent final : public PollingComponent, public i2c::I2CDevic
 
  protected:
   bool measurement_running_{false};
-  SUB_SENSORS((temperature, "Temperature"),  //
-              (humidity, "Humidity"))
+  SUB_SENSORS(HONEYWELL_HIH_I2C_SUB_SENSORS)
  private:
   void read_sensor_data_();
   void start_measurement_();

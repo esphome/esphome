@@ -5,10 +5,13 @@
 
 namespace esphome::xiaomi_lywsd02 {
 
+#define XIAOMI_LYWSD02_SUB_SENSORS(X) \
+  X(temperature, "Temperature") \
+  X(humidity, "Humidity") \
+  X(battery_level, "Battery Level")
+
 class XiaomiLYWSD02 final : public xiaomi_ble::XiaomiDevice {
-  SUB_SENSORS((temperature, "Temperature"),  //
-              (humidity, "Humidity"),        //
-              (battery_level, "Battery Level"))
+  SUB_SENSORS(XIAOMI_LYWSD02_SUB_SENSORS)
 
  public:
   void dump_child_config() override;

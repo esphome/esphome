@@ -37,6 +37,8 @@ namespace esphome::espectre {
 using TargetMac = std::array<uint8_t, 6>;  // All zero represents "auto".
 #endif
 
+#define ESPECTRE_SUB_SENSORS(X) X(movement, "Movement score")
+
 class ESPectreComponent final : public Component, public ::espectre::IRuntimeListener {
 #ifdef USE_NUMBER
   SUB_NUMBER(threshold)
@@ -124,7 +126,7 @@ class ESPectreComponent final : public Component, public ::espectre::IRuntimeLis
   SUB_BINARY_SENSOR(calibrating)
 #endif
 #ifdef USE_SENSOR
-  SUB_SENSORS((movement, "Movement score"))
+  SUB_SENSORS(ESPECTRE_SUB_SENSORS)
 #endif
   /// Latest one-second runtime diagnostics sample, or nullptr before the runtime starts.
   const ::espectre::RuntimeDiagnosticsSample *diagnostics_sample() const { return this->runtime_.diagnostics_sample(); }

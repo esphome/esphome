@@ -19,10 +19,13 @@ enum LC709203FBatteryVoltage {
   LC709203F_BATTERY_VOLTAGE_3_7 = 0x0001,
 };
 
+#define LC709203F_SUB_SENSORS(X) \
+  X(battery_voltage, "Voltage") \
+  X(battery_level, "Battery Remaining") \
+  X(temperature, "Temperature")
+
 class Lc709203f final : public sensor::Sensor, public PollingComponent, public i2c::I2CDevice {
-  SUB_SENSORS((battery_voltage, "Voltage"),          //
-              (battery_level, "Battery Remaining"),  //
-              (temperature, "Temperature"))
+  SUB_SENSORS(LC709203F_SUB_SENSORS)
 
  public:
   void setup() override;

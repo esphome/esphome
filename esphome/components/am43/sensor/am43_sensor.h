@@ -15,9 +15,12 @@ namespace esphome::am43 {
 
 namespace espbt = esphome::esp32_ble_tracker;
 
+#define AM43_SUB_SENSORS(X) \
+  X(battery_level, "Battery") \
+  X(illuminance, "Illuminance")
+
 class Am43 final : public esphome::ble_client::BLEClientNode, public PollingComponent {
-  SUB_SENSORS((battery_level, "Battery"),  //
-              (illuminance, "Illuminance"))
+  SUB_SENSORS(AM43_SUB_SENSORS)
 
  public:
   void update() override;

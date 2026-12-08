@@ -8,9 +8,12 @@
 
 namespace esphome::sds011 {
 
+#define SDS011_SUB_SENSORS(X) \
+  X(pm_2_5, "PM2.5") \
+  X(pm_10_0, "PM10.0")
+
 class SDS011Component final : public Component, public uart::UARTDevice {
-  SUB_SENSORS((pm_2_5, "PM2.5"),  //
-              (pm_10_0, "PM10.0"))
+  SUB_SENSORS(SDS011_SUB_SENSORS)
 
  public:
   SDS011Component() = default;

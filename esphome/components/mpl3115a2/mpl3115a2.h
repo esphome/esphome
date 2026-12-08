@@ -80,10 +80,13 @@ enum {
   MPL3115A2_CTRL_REG1_OS128 = 0x38,
 };
 
+#define MPL3115A2_SUB_SENSORS(X) \
+  X(temperature, "Temperature") \
+  X(altitude, "Altitude") \
+  X(pressure, "Pressure")
+
 class MPL3115A2Component final : public PollingComponent, public i2c::I2CDevice {
-  SUB_SENSORS((temperature, "Temperature"),  //
-              (altitude, "Altitude"),        //
-              (pressure, "Pressure"))
+  SUB_SENSORS(MPL3115A2_SUB_SENSORS)
 
  public:
   void setup() override;

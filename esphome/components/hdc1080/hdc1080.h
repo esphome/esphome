@@ -6,9 +6,12 @@
 
 namespace esphome::hdc1080 {
 
+#define HDC1080_SUB_SENSORS(X) \
+  X(temperature, "Temperature") \
+  X(humidity, "Humidity")
+
 class HDC1080Component final : public PollingComponent, public i2c::I2CDevice {
-  SUB_SENSORS((temperature, "Temperature"),  //
-              (humidity, "Humidity"))
+  SUB_SENSORS(HDC1080_SUB_SENSORS)
 
  public:
   void setup() override;

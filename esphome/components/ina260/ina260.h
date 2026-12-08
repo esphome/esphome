@@ -6,10 +6,13 @@
 
 namespace esphome::ina260 {
 
+#define INA260_SUB_SENSORS(X) \
+  X(bus_voltage, "Bus Voltage") \
+  X(current, "Current") \
+  X(power, "Power")
+
 class INA260Component final : public PollingComponent, public i2c::I2CDevice {
-  SUB_SENSORS((bus_voltage, "Bus Voltage"),  //
-              (current, "Current"),          //
-              (power, "Power"))
+  SUB_SENSORS(INA260_SUB_SENSORS)
 
  public:
   void setup() override;

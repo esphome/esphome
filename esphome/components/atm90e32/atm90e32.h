@@ -230,6 +230,10 @@ class ATM90E32Component final : public PollingComponent,
   const char *get_calibration_id_();
   void get_cs_summary_(std::span<char, GPIO_SUMMARY_MAX_LEN> buffer);
 
+#define ATM90E32_SUB_SENSORS(X) \
+  X(frequency, "Frequency") \
+  X(chip_temperature, "Chip Temp")
+
   struct ATM90E32Phase {
     uint16_t voltage_gain_{0};
     uint16_t ct_gain_{0};
@@ -316,8 +320,7 @@ class ATM90E32Component final : public PollingComponent,
   bool gain_calibration_mismatch_[3]{false, false, false};
 
   // Last, so no member below them becomes public
-  SUB_SENSORS((frequency, "Frequency"),  //
-              (chip_temperature, "Chip Temp"))
+  SUB_SENSORS(ATM90E32_SUB_SENSORS)
 #ifdef USE_TEXT_SENSOR
   SUB_TEXT_SENSOR(frequency_status)
 #endif

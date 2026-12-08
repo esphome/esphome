@@ -6,10 +6,13 @@
 
 namespace esphome::sfa30 {
 
+#define SFA30_SUB_SENSORS(X) \
+  X(formaldehyde, "Formaldehyde") \
+  X(humidity, "Humidity") \
+  X(temperature, "Temperature")
+
 class SFA30Component final : public PollingComponent, public sensirion_common::SensirionI2CDevice {
-  SUB_SENSORS((formaldehyde, "Formaldehyde"),  //
-              (humidity, "Humidity"),          //
-              (temperature, "Temperature"))
+  SUB_SENSORS(SFA30_SUB_SENSORS)
 
  public:
   void setup() override;

@@ -64,11 +64,14 @@ class MS8607HumidityDevice final : public i2c::I2CDevice {};
  - https://github.com/TEConnectivity/MS8607_Generic_C_Driver
  - https://github.com/adafruit/Adafruit_MS8607
  - https://github.com/sparkfun/SparkFun_PHT_MS8607_Arduino_Library
+#define MS8607_SUB_SENSORS(X) \
+  X(temperature, "Temperature") \
+  X(pressure, "Pressure") \
+  X(humidity, "Humidity")
+
  */
 class MS8607Component final : public PollingComponent, public i2c::I2CDevice {
-  SUB_SENSORS((temperature, "Temperature"),  //
-              (pressure, "Pressure"),        //
-              (humidity, "Humidity"))
+  SUB_SENSORS(MS8607_SUB_SENSORS)
 
  public:
   ~MS8607Component() = default;

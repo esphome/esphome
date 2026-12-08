@@ -56,14 +56,17 @@ class ZaSensorStore {
   void set_data_(ZaMessage *message);
 };
 
+#define ZYAURA_SUB_SENSORS(X) \
+  X(co2, "CO2") \
+  X(temperature, "Temperature") \
+  X(humidity, "Humidity")
+
 /// Component for reading temperature/co2/humidity measurements from ZyAura sensors.
 class ZyAuraSensor final : public PollingComponent {
  public:
   void set_pin_clock(InternalGPIOPin *pin) { pin_clock_ = pin; }
   void set_pin_data(InternalGPIOPin *pin) { pin_data_ = pin; }
-  SUB_SENSORS((co2, "CO2"),                  //
-              (temperature, "Temperature"),  //
-              (humidity, "Humidity"))
+  SUB_SENSORS(ZYAURA_SUB_SENSORS)
 
   void setup() override { this->store_.setup(this->pin_clock_, this->pin_data_); }
   void dump_config() override;

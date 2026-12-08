@@ -21,13 +21,16 @@ enum class AdcGain : uint8_t {
   ADC_GAIN_16X = 2,
 };
 
+#define BH1745_SUB_SENSORS(X) \
+  X(red_channel, "Red Counts") \
+  X(green_channel, "Green Counts") \
+  X(blue_channel, "Blue Counts") \
+  X(clear_channel, "Clear Counts") \
+  X(illuminance, "Illuminance") \
+  X(color_temperature, "Color Temperature")
+
 class BH1745Component : public PollingComponent, public i2c::I2CDevice {
-  SUB_SENSORS((red_channel, "Red Counts"),      //
-              (green_channel, "Green Counts"),  //
-              (blue_channel, "Blue Counts"),    //
-              (clear_channel, "Clear Counts"),  //
-              (illuminance, "Illuminance"),     //
-              (color_temperature, "Color Temperature"))
+  SUB_SENSORS(BH1745_SUB_SENSORS)
 
  public:
   void setup() override;

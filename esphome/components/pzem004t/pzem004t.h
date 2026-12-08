@@ -6,10 +6,13 @@
 
 namespace esphome::pzem004t {
 
+#define PZEM004T_SUB_SENSORS(X) \
+  X(voltage, "Voltage") \
+  X(current, "Current") \
+  X(power, "Power")
+
 class PZEM004T final : public PollingComponent, public uart::UARTDevice {
-  SUB_SENSORS((voltage, "Voltage"),  //
-              (current, "Current"),  //
-              (power, "Power"))
+  SUB_SENSORS(PZEM004T_SUB_SENSORS)
   SUB_SENSOR(energy)
 
  public:

@@ -15,11 +15,14 @@ enum AGS10SetZeroPointActionMode {
   CUSTOM_VALUE,
 };
 
+#define AGS10_SUB_SENSORS(X) \
+  X(tvoc, "TVOC Sensor") \
+  X(version, "Firmware Version Sensor") \
+  X(resistance, "Resistance Sensor")
+
 class AGS10Component final : public PollingComponent, public i2c::I2CDevice {
  public:
-  SUB_SENSORS((tvoc, "TVOC Sensor"),                 //
-              (version, "Firmware Version Sensor"),  //
-              (resistance, "Resistance Sensor"))
+  SUB_SENSORS(AGS10_SUB_SENSORS)
 
   void setup() override;
 

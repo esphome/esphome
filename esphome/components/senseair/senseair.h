@@ -17,8 +17,10 @@ enum SenseAirStatus : uint8_t {
   RESERVED = 1 << 7
 };
 
+#define SENSEAIR_SUB_SENSORS(X) X(co2, "CO2")
+
 class SenseAirComponent final : public PollingComponent, public uart::UARTDevice {
-  SUB_SENSORS((co2, "CO2"))
+  SUB_SENSORS(SENSEAIR_SUB_SENSORS)
 
  public:
   void update() override;

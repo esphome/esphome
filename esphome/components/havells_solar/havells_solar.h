@@ -8,6 +8,23 @@
 
 namespace esphome::havells_solar {
 
+#define HAVELLS_SOLAR_SUB_SENSORS(X) \
+  X(frequency, "Frequency") \
+  X(active_power, "Active Power") \
+  X(reactive_power, "Reactive Power") \
+  X(energy_production_day, "Today Generation") \
+  X(total_energy_production, "Total Generation") \
+  X(total_generation_time, "Total Generation Time") \
+  X(today_generation_time, "Today Generation Time") \
+  X(inverter_module_temp, "Inverter Module Temp") \
+  X(inverter_inner_temp, "Inverter Inner Temp") \
+  X(inverter_bus_voltage, "Inverter Bus Voltage") \
+  X(insulation_of_pv_n_to_ground, "Insulation Of PV- To Ground") \
+  X(gfci_value, "GFCI Value") \
+  X(dci_of_r, "DCI Of R") \
+  X(dci_of_s, "DCI Of S") \
+  X(dci_of_t, "DCI Of T")
+
 class HavellsSolar final : public PollingComponent, public modbus::ModbusClientDevice {
  public:
   void set_voltage_sensor(uint8_t phase, sensor::Sensor *voltage_sensor) {
@@ -39,21 +56,7 @@ class HavellsSolar final : public PollingComponent, public modbus::ModbusClientD
     this->pvs_[pv].setup = true;
     this->pvs_[pv].insulation_of_p_to_ground_sensor_ = insulation_of_p_to_ground_sensor;
   }
-  SUB_SENSORS((frequency, "Frequency"),                                       //
-              (active_power, "Active Power"),                                 //
-              (reactive_power, "Reactive Power"),                             //
-              (energy_production_day, "Today Generation"),                    //
-              (total_energy_production, "Total Generation"),                  //
-              (total_generation_time, "Total Generation Time"),               //
-              (today_generation_time, "Today Generation Time"),               //
-              (inverter_module_temp, "Inverter Module Temp"),                 //
-              (inverter_inner_temp, "Inverter Inner Temp"),                   //
-              (inverter_bus_voltage, "Inverter Bus Voltage"),                 //
-              (insulation_of_pv_n_to_ground, "Insulation Of PV- To Ground"),  //
-              (gfci_value, "GFCI Value"),                                     //
-              (dci_of_r, "DCI Of R"),                                         //
-              (dci_of_s, "DCI Of S"),                                         //
-              (dci_of_t, "DCI Of T"))
+  SUB_SENSORS(HAVELLS_SOLAR_SUB_SENSORS)
 
   void update() override;
 

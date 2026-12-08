@@ -8,6 +8,14 @@
 
 namespace esphome::sdm_meter {
 
+#define SDM_METER_SUB_SENSORS(X) \
+  X(total_power, "Total Power") \
+  X(frequency, "Frequency") \
+  X(import_active_energy, "Import Active Energy") \
+  X(export_active_energy, "Export Active Energy") \
+  X(import_reactive_energy, "Import Reactive Energy") \
+  X(export_reactive_energy, "Export Reactive Energy")
+
 class SDMMeter final : public PollingComponent, public modbus::ModbusClientDevice {
  public:
   void set_voltage_sensor(uint8_t phase, sensor::Sensor *voltage_sensor) {
@@ -38,12 +46,7 @@ class SDMMeter final : public PollingComponent, public modbus::ModbusClientDevic
     this->phases_[phase].setup = true;
     this->phases_[phase].phase_angle_sensor_ = phase_angle_sensor;
   }
-  SUB_SENSORS((total_power, "Total Power"),                        //
-              (frequency, "Frequency"),                            //
-              (import_active_energy, "Import Active Energy"),      //
-              (export_active_energy, "Export Active Energy"),      //
-              (import_reactive_energy, "Import Reactive Energy"),  //
-              (export_reactive_energy, "Export Reactive Energy"))
+  SUB_SENSORS(SDM_METER_SUB_SENSORS)
 
   void update() override;
 

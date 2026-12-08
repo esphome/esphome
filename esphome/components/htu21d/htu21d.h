@@ -8,9 +8,12 @@ namespace esphome::htu21d {
 
 enum HTU21DSensorModels { HTU21D_SENSOR_MODEL_HTU21D = 0, HTU21D_SENSOR_MODEL_SI7021, HTU21D_SENSOR_MODEL_SHT21 };
 
+#define HTU21D_SUB_SENSORS(X) \
+  X(temperature, "Temperature") \
+  X(humidity, "Humidity")
+
 class HTU21DComponent final : public PollingComponent, public i2c::I2CDevice {
-  SUB_SENSORS((temperature, "Temperature"),  //
-              (humidity, "Humidity"))
+  SUB_SENSORS(HTU21D_SUB_SENSORS)
   SUB_SENSOR(heater)
 
  public:

@@ -6,14 +6,17 @@
 
 namespace esphome::mpu6050 {
 
+#define MPU6050_SUB_SENSORS(X) \
+  X(accel_x, "Acceleration X") \
+  X(accel_y, "Acceleration Y") \
+  X(accel_z, "Acceleration Z") \
+  X(temperature, "Temperature") \
+  X(gyro_x, "Gyro X") \
+  X(gyro_y, "Gyro Y") \
+  X(gyro_z, "Gyro Z")
+
 class MPU6050Component final : public PollingComponent, public i2c::I2CDevice {
-  SUB_SENSORS((accel_x, "Acceleration X"),   //
-              (accel_y, "Acceleration Y"),   //
-              (accel_z, "Acceleration Z"),   //
-              (temperature, "Temperature"),  //
-              (gyro_x, "Gyro X"),            //
-              (gyro_y, "Gyro Y"),            //
-              (gyro_z, "Gyro Z"))
+  SUB_SENSORS(MPU6050_SUB_SENSORS)
 
  public:
   void setup() override;

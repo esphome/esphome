@@ -79,19 +79,22 @@ union DataPacket {  // NOLINT(altera-struct-pack-align)
   };
 } __attribute__((packed));
 
+#define BL0939_SUB_SENSORS(X) \
+  X(voltage, "Voltage") \
+  X(current_1, "Current 1") \
+  X(current_2, "Current 2") \
+  /* NB This may be negative as the circuits is seemingly able to measure */ \
+  /* power in both directions */ \
+  X(active_power_1, "Power 1") \
+  X(active_power_2, "Power 2") \
+  X(energy_1, "Energy 1") \
+  X(energy_2, "Energy 2") \
+  X(energy_total, "Energy sum") \
+  X(internal_temperature, "Internal Temperature")
+
 class BL0939 final : public PollingComponent, public uart::UARTDevice {
  public:
-  SUB_SENSORS((voltage, "Voltage"),      //
-              (current_1, "Current 1"),  //
-              (current_2, "Current 2"),  //
-              // NB This may be negative as the circuits is seemingly able to measure
-              // power in both directions
-              (active_power_1, "Power 1"),   //
-              (active_power_2, "Power 2"),   //
-              (energy_1, "Energy 1"),        //
-              (energy_2, "Energy 2"),        //
-              (energy_total, "Energy sum"),  //
-              (internal_temperature, "Internal Temperature"))
+  SUB_SENSORS(BL0939_SUB_SENSORS)
   // Inline so a constant mode from codegen folds down to plain stores.
   void set_mode(BL0939Mode mode) {
     this->mode_ = mode;

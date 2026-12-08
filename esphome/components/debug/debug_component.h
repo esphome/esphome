@@ -21,6 +21,11 @@ static constexpr size_t WAKEUP_CAUSE_BUFFER_SIZE = 128;
 
 // buf_append_printf is now provided by esphome/core/helpers.h
 
+#define DEBUG_SUB_SENSORS(X) \
+  X(free, "Free space on heap") \
+  X(block, "Largest free heap block") \
+  X(cpu_frequency, "CPU frequency")
+
 class DebugComponent final : public PollingComponent {
  public:
   void loop() override;
@@ -33,9 +38,7 @@ class DebugComponent final : public PollingComponent {
   SUB_TEXT_SENSOR(reset_reason)
 #endif  // USE_TEXT_SENSOR
 #ifdef USE_SENSOR
-  SUB_SENSORS((free, "Free space on heap"),        //
-              (block, "Largest free heap block"),  //
-              (cpu_frequency, "CPU frequency"))
+  SUB_SENSORS(DEBUG_SUB_SENSORS)
 #if defined(USE_ESP8266) || defined(USE_ESP32)
   SUB_SENSOR(fragmentation)
 #endif

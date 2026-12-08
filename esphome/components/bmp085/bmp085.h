@@ -6,9 +6,12 @@
 
 namespace esphome::bmp085 {
 
+#define BMP085_SUB_SENSORS(X) \
+  X(temperature, "Temperature") \
+  X(pressure, "Pressure")
+
 class BMP085Component final : public PollingComponent, public i2c::I2CDevice {
-  SUB_SENSORS((temperature, "Temperature"),  //
-              (pressure, "Pressure"))
+  SUB_SENSORS(BMP085_SUB_SENSORS)
 
  public:
   /// Schedule temperature+pressure readings.

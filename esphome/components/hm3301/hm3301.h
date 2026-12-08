@@ -8,10 +8,13 @@ namespace esphome::hm3301 {
 
 static const uint8_t SELECT_COMM_CMD = 0x88;
 
+#define HM3301_SUB_SENSORS(X) \
+  X(pm_1_0, "PM1.0") \
+  X(pm_2_5, "PM2.5") \
+  X(pm_10_0, "PM10.0")
+
 class HM3301Component final : public PollingComponent, public i2c::I2CDevice {
-  SUB_SENSORS((pm_1_0, "PM1.0"),  //
-              (pm_2_5, "PM2.5"),  //
-              (pm_10_0, "PM10.0"))
+  SUB_SENSORS(HM3301_SUB_SENSORS)
 
  public:
   HM3301Component() = default;

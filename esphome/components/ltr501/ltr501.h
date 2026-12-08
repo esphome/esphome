@@ -76,6 +76,12 @@ class LTRAlsPs501Component final : public PollingComponent, public i2c::I2CDevic
 
   LtrType ltr_type_{LtrType::LTR_TYPE_ALS_ONLY};
 
+#define LTR501_SUB_SENSORS(X) \
+  X(ambient_light, "ALS calculated lux") \
+  X(full_spectrum_counts, "CH0 Visible+IR counts") \
+  X(infrared_counts, "CH1 Infrared counts") \
+  X(actual_gain, "Actual gain")
+
   //
   // Current measurements data
   //
@@ -132,10 +138,7 @@ class LTRAlsPs501Component final : public PollingComponent, public i2c::I2CDevic
   uint32_t last_ps_high_trigger_time_{0};
   uint32_t last_ps_low_trigger_time_{0};
 
-  SUB_SENSORS((ambient_light, "ALS calculated lux"),            //
-              (full_spectrum_counts, "CH0 Visible+IR counts"),  //
-              (infrared_counts, "CH1 Infrared counts"),         //
-              (actual_gain, "Actual gain"))
+  SUB_SENSORS(LTR501_SUB_SENSORS)
   SUB_SENSOR(actual_integration_time)  // actual integration time
   SUB_SENSOR(ps_counts)                // proximity sensor
 

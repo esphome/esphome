@@ -53,6 +53,14 @@ PROGMEM_STRING_TABLE(BQ25820StatusStrings, "Not Charging", "Trickle", "Precharge
                      "Top-Off", "Done", "Normal", "Warm", "Cool", "Cold", "Hot");
 #endif
 
+#define BQ25820_SUB_SENSORS(X) \
+  X(vbat, "Battery Voltage") \
+  X(vsys, "System Voltage") \
+  X(vac, "Input Voltage") \
+  X(ibat, "Battery Current") \
+  X(iac, "Input Current") \
+  X(temp_in_c, "Temperature")
+
 class BQ25820Component final : public PollingComponent, public i2c::I2CDevice {
  public:
   /// `config` points into PROGMEM
@@ -64,12 +72,7 @@ class BQ25820Component final : public PollingComponent, public i2c::I2CDevice {
   void update() override;
 
 #ifdef USE_BQ25820_SENSOR
-  SUB_SENSORS((vbat, "Battery Voltage"),  //
-              (vsys, "System Voltage"),   //
-              (vac, "Input Voltage"),     //
-              (ibat, "Battery Current"),  //
-              (iac, "Input Current"),     //
-              (temp_in_c, "Temperature"))
+  SUB_SENSORS(BQ25820_SUB_SENSORS)
   // TS thermistor B-parameter fit: 1/T = a + b * ln(R_ntc / R_pullup), from code generation
   void set_ntc_calibration(float a, float b) {
     this->ntc_a_ = a;

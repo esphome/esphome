@@ -91,6 +91,10 @@ inline uint32_t oversampling_to_scale_factor(const Oversampling oversampling) {
   return OVERSAMPLING_K_LUT[static_cast<uint8_t>(oversampling)];
 };
 
+#define SPA06_BASE_SUB_SENSORS(X) \
+  X(temperature, "Temperature") \
+  X(pressure, "Pressure")
+
 class SPA06Component : public PollingComponent {
  public:
   //// Standard ESPHome component class functions
@@ -100,8 +104,7 @@ class SPA06Component : public PollingComponent {
 
   //// ESPHome-side settings
   void set_conversion_time(uint16_t conversion_time) { this->conversion_time_ = conversion_time; }
-  SUB_SENSORS((temperature, "Temperature"),  //
-              (pressure, "Pressure"))
+  SUB_SENSORS(SPA06_BASE_SUB_SENSORS)
   void set_temperature_oversampling_config(Oversampling temperature_oversampling) {
     this->temperature_oversampling_ = temperature_oversampling;
     this->kt_ = oversampling_to_scale_factor(temperature_oversampling);

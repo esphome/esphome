@@ -16,6 +16,13 @@
 
 namespace esphome::haier_water_heater {
 
+#define HAIER_WATER_HEATER_SUB_SENSORS(X) \
+  X(primary_temperature, "Primary temperature") \
+  X(secondary_temperature, "Secondary temperature") \
+  X(target_temperature, "Target temperature") \
+  X(estimated_heating_time, "Estimated heating time") \
+  X(available_water, "Available water")
+
 class HonWaterHeater : public Component, public water_heater::WaterHeater, public uart::UARTDevice {
  public:
   void setup() override;
@@ -25,11 +32,7 @@ class HonWaterHeater : public Component, public water_heater::WaterHeater, publi
 
   void set_communication_timeout(uint32_t value) { this->communication_timeout_ = value; }
 #ifdef USE_SENSOR
-  SUB_SENSORS((primary_temperature, "Primary temperature"),        //
-              (secondary_temperature, "Secondary temperature"),    //
-              (target_temperature, "Target temperature"),          //
-              (estimated_heating_time, "Estimated heating time"),  //
-              (available_water, "Available water"))
+  SUB_SENSORS(HAIER_WATER_HEATER_SUB_SENSORS)
 #endif
 #ifdef USE_BINARY_SENSOR
   SUB_BINARY_SENSOR(communication)

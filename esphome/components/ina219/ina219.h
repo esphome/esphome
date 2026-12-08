@@ -8,11 +8,14 @@
 
 namespace esphome::ina219 {
 
+#define INA219_SUB_SENSORS(X) \
+  X(bus_voltage, "Bus Voltage") \
+  X(shunt_voltage, "Shunt Voltage") \
+  X(current, "Current") \
+  X(power, "Power")
+
 class INA219Component final : public PollingComponent, public i2c::I2CDevice {
-  SUB_SENSORS((bus_voltage, "Bus Voltage"),      //
-              (shunt_voltage, "Shunt Voltage"),  //
-              (current, "Current"),              //
-              (power, "Power"))
+  SUB_SENSORS(INA219_SUB_SENSORS)
 
  public:
   void setup() override;

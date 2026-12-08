@@ -62,17 +62,20 @@ struct TemperatureAcceleration {
 inline constexpr uint16_t ALTITUDE_UNSET = 0xFFFF;
 inline constexpr uint16_t PRESSURE_UNSET = 0;
 
+#define SEN6X_SUB_SENSORS(X) \
+  X(pm_1_0, "PM  1.0") \
+  X(pm_2_5, "PM  2.5") \
+  X(pm_4_0, "PM  4.0") \
+  X(pm_10_0, "PM 10.0") \
+  X(temperature, "Temperature") \
+  X(humidity, "Humidity") \
+  X(voc_index, "VOC") \
+  X(nox_index, "NOx") \
+  X(co2, "CO2") \
+  X(formaldehyde, "HCHO")
+
 class SEN6XComponent final : public PollingComponent, public sensirion_common::SensirionI2CDevice {
-  SUB_SENSORS((pm_1_0, "PM  1.0"),           //
-              (pm_2_5, "PM  2.5"),           //
-              (pm_4_0, "PM  4.0"),           //
-              (pm_10_0, "PM 10.0"),          //
-              (temperature, "Temperature"),  //
-              (humidity, "Humidity"),        //
-              (voc_index, "VOC"),            //
-              (nox_index, "NOx"),            //
-              (co2, "CO2"),                  //
-              (formaldehyde, "HCHO"))
+  SUB_SENSORS(SEN6X_SUB_SENSORS)
 #ifdef USE_SEN6X_NUMBER_CONCENTRATION
   SUB_SENSOR(pmc_0_5)
   SUB_SENSOR(pmc_1_0)

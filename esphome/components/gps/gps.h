@@ -26,14 +26,17 @@ class GPSListener {
   GPS *parent_;
 };
 
+#define GPS_SUB_SENSORS(X) \
+  X(latitude, "Latitude") \
+  X(longitude, "Longitude") \
+  X(speed, "Speed") \
+  X(course, "Course") \
+  X(altitude, "Altitude") \
+  X(satellites, "Satellites") \
+  X(hdop, "HDOP")
+
 class GPS final : public PollingComponent, public uart::UARTDevice {
-  SUB_SENSORS((latitude, "Latitude"),      //
-              (longitude, "Longitude"),    //
-              (speed, "Speed"),            //
-              (course, "Course"),          //
-              (altitude, "Altitude"),      //
-              (satellites, "Satellites"),  //
-              (hdop, "HDOP"))
+  SUB_SENSORS(GPS_SUB_SENSORS)
 
  public:
   SLOT_LIST_REQUIRES(GPS_LISTENER_COUNT)
