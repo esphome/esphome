@@ -34,6 +34,17 @@ def test_find_elf_path_native_esp_idf(tmp_path: Path) -> None:
     assert find_elf_path(build_path) == elf
 
 
+def test_find_elf_path_native_esp_idf_custom_build_path(tmp_path: Path) -> None:
+    """A custom build_path is not the device name; project_description.json names the ELF."""
+    build_path = _make_build_dir(tmp_path, "custom-build")
+    elf = _touch(build_path / "build" / "mydevice.elf")
+    (build_path / "build" / "project_description.json").write_text(
+        '{"project_name": "mydevice", "app_elf": "mydevice.elf"}', encoding="utf-8"
+    )
+
+    assert find_elf_path(build_path) == elf
+
+
 def test_find_elf_path_platformio(tmp_path: Path) -> None:
     """The PlatformIO toolchain writes the ELF under .pioenvs/<name>/."""
     build_path = _make_build_dir(tmp_path)

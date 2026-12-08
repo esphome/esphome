@@ -3556,6 +3556,12 @@ async def to_code(config):
     if conf[CONF_TYPE] == FRAMEWORK_ESP_IDF:
         cg.add_build_flag("-DUSE_ESP_IDF")
         cg.add_build_flag("-DUSE_ESP32_FRAMEWORK_ESP_IDF")
+        # For the crash handler's addr2line hint: PlatformIO writes firmware.elf,
+        # ESP-IDF names the ELF after the project
+        cg.add_define(
+            "ESPHOME_ELF_NAME",
+            "firmware.elf" if use_platformio else f"{CORE.name}.elf",
+        )
         if use_platformio:
             cg.add_platformio_option("framework", "espidf")
 
