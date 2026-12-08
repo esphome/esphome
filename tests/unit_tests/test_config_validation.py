@@ -2740,7 +2740,9 @@ def test_one_of_rejects_boolean_matching_float_option(value: object) -> None:
 
 @pytest.mark.parametrize("value", (True, False))
 def test_one_of_rejects_boolean_matching_string_option(value: object) -> None:
-    with pytest.raises(Invalid, match="Unknown value"):
+    # string validators keep cv.string's quoting diagnostic, which is more
+    # helpful for a user who typed an unquoted on/off
+    with pytest.raises(Invalid, match="wrap the value in quotes"):
         cv.one_of("on", "off", string=True)(value)
 
 

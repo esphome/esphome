@@ -2063,16 +2063,17 @@ def one_of(*values, **kwargs):
         if value == SCHEMA_EXTRACT:
             return values
 
+        if string_:
+            value = string(value)
+            value = value.translate(separators)
         # bool is an int subclass (True == 1): a YAML boolean must not match a
         # numeric option. This has to run before the int_/float_ coercions,
-        # which would turn the boolean into a matching 1/1.0 first.
+        # which would turn the boolean into a matching 1/1.0 first. String
+        # validators keep cv.string's more helpful quoting diagnostic above.
         if isinstance(value, bool) and not any(
             isinstance(option, bool) for option in values
         ):
             raise Invalid(f"Unknown value '{value}', valid options are {options}.")
-        if string_:
-            value = string(value)
-            value = value.translate(separators)
         if to_int:
             value = int_(value)
         if to_float:
