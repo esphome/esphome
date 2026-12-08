@@ -80,6 +80,13 @@ void log_update_interval(const char *tag, PollingComponent *component);
 
 #define LOG_UPDATE_INTERVAL(this) log_update_interval(TAG, this)
 
+#ifndef USE_SENSOR
+// Without the sensor component, SUB_SENSORS() lists and their logging compile to nothing (see sensor.h); the list
+// still ends in public: as the real one does.
+#define SUB_SENSORS(...) public:
+#define LOG_SUB_SENSORS(obj)
+#endif
+
 // Component state uses bits 0-2 (8 states, 5 used)
 inline constexpr uint8_t COMPONENT_STATE_MASK = 0x07;
 inline constexpr uint8_t COMPONENT_STATE_CONSTRUCTION = 0x00;
