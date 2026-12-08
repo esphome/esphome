@@ -136,10 +136,12 @@ def get_cv_by_type(attr_type: str) -> Any | None:
         return cv.string
     test = re.match(r"^(DATA|UINT|MAP|ENUM)(\d{1,2})$", attr_type)
     if test:
-        return cv.positive_int
+        max_int = 2 ** int(test.group(2)) - 1
+        return cv.int_range(0, max_int)
     test = re.match(r"^INT(\d{1,2})$", attr_type)
     if test:
-        return cv.int_
+        max_int = 2 ** (int(test.group(1)) - 1)
+        return cv.int_range(-max_int, max_int - 1)
     raise cv.Invalid(f"Zigbee: type {attr_type} not supported or implemented")
 
 
