@@ -966,7 +966,7 @@ void TuyaUART::note_missed_heartbeat_() {
 #ifdef USE_TUYA_MCU_WATCHDOG_RESET
   if (this->watchdog_reset_time_ != 0) {
     if (this->tx_break_unconfirmed_) {
-      // resets that do not bring the MCU back end in a reboot, under the rule of action: reboot
+      // resets that do not bring the MCU back end in a reboot, like the reboot action not before the working mode reply
       if (this->tx_break_failures_ < MAX_UNANSWERED_RESETS)
         this->tx_break_failures_++;
       if (this->tx_break_failures_ == MAX_UNANSWERED_RESETS && this->working_mode_received_) {
@@ -1014,6 +1014,8 @@ void TuyaUART::start_tx_break_() {
   }
   if (!this->parent_->set_tx_break(true)) {
     if (!this->working_mode_received_) {
+      // no reboot comes of this count, the working mode reply clears it: while it is not 0 the warning stays
+      // until a heartbeat is answered in time
       if (this->tx_break_failures_ < MAX_UNANSWERED_RESETS)
         this->tx_break_failures_++;
       ESP_LOGE(TAG, "UART bus cannot hold TX low");
