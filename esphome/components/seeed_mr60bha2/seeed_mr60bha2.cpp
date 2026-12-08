@@ -20,9 +20,7 @@ void MR60BHA2Component::dump_config() {
 #ifdef USE_BINARY_SENSOR
   LOG_BINARY_SENSOR(" ", "People Exist Binary Sensor", this->has_target_binary_sensor_);
 #endif
-#ifdef USE_SENSOR
   LOG_SUB_SENSORS(this);
-#endif
 }
 
 /**

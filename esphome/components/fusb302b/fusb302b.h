@@ -28,9 +28,7 @@ namespace esphome::fusb302b {
 /// A dedicated task owns all I2C traffic to the chip so that PD replies meet the protocol timing
 /// even while the main loop is busy. The main loop only publishes state changes.
 class FUSB302B : public PowerDelivery, public Component, public i2c::I2CDevice {
-#ifdef USE_SENSOR
   SUB_SENSORS((voltage, "Voltage"), (current, "Current"))
-#endif
 #ifdef USE_TEXT_SENSOR
   SUB_TEXT_SENSOR(contract)
 #endif

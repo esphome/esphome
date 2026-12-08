@@ -170,9 +170,7 @@ void MSA3xxComponent::dump_config() {
   LOG_BINARY_SENSOR("  ", "Active", this->active_binary_sensor_);
 #endif
 
-#ifdef USE_SENSOR
   LOG_SUB_SENSORS(this);
-#endif
 
 #ifdef USE_TEXT_SENSOR
   LOG_TEXT_SENSOR("  ", "Orientation XY", this->orientation_xy_text_sensor_);

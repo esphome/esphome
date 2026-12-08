@@ -484,9 +484,7 @@ void ESPectreComponent::dump_config() {
   LOG_BINARY_SENSOR("  ", "Motion", this->motion_binary_sensor_);
   LOG_BINARY_SENSOR("  ", "Calibrating", this->calibrating_binary_sensor_);
 #endif
-#ifdef USE_SENSOR
   LOG_SUB_SENSORS(this);
-#endif
 #ifdef USE_NUMBER
   LOG_NUMBER("  ", "Threshold", this->threshold_number_);
   LOG_NUMBER("  ", "Motion on hits", this->motion_on_hits_number_);

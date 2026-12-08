@@ -136,10 +136,8 @@ class LIS2DW12Component : public PollingComponent {
   void set_active_binary_sensor(binary_sensor::BinarySensor *s) { this->event_binary_sensors_[EVENT_ACTIVE] = s; }
 #endif
 
-#ifdef USE_SENSOR
   SUB_SENSORS((acceleration_x, "Acceleration X"), (acceleration_y, "Acceleration Y"),
               (acceleration_z, "Acceleration Z"))
-#endif
 
 #ifdef USE_TEXT_SENSOR
   SUB_TEXT_SENSOR(orientation)

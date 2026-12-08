@@ -40,10 +40,8 @@ class MR60BHA2Component final : public Component,
 #ifdef USE_BINARY_SENSOR
   SUB_BINARY_SENSOR(has_target);
 #endif
-#ifdef USE_SENSOR
   SUB_SENSORS((breath_rate, "Breath Rate Sensor"), (heart_rate, "Heart Rate Sensor"), (distance, "Distance Sensor"),
               (num_targets, "Target Number Sensor"))
-#endif
 
  public:
   float get_setup_priority() const override { return esphome::setup_priority::LATE; }

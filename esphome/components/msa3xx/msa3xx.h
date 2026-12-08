@@ -232,10 +232,8 @@ class MSA3xxComponent final : public PollingComponent, public i2c::I2CDevice {
   SUB_BINARY_SENSOR(active)
 #endif
 
-#ifdef USE_SENSOR
   SUB_SENSORS((acceleration_x, "Acceleration X"), (acceleration_y, "Acceleration Y"),
               (acceleration_z, "Acceleration Z"))
-#endif
 
 #ifdef USE_TEXT_SENSOR
   SUB_TEXT_SENSOR(orientation_xy)

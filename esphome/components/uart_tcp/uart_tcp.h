@@ -24,9 +24,7 @@ class UartTcp final : public Component, public uart::UARTDevice {
 #ifdef USE_BINARY_SENSOR
   SUB_BINARY_SENSOR(connected)
 #endif
-#ifdef USE_SENSOR
   SUB_SENSORS((disconnects, "Disconnects"))
-#endif
 
  public:
   void set_host(const char *host) { this->link_.set_host(host); }

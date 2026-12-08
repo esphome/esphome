@@ -16,9 +16,7 @@ void XiaomiRTCGQ02LM::dump_config() {
   LOG_BINARY_SENSOR("  ", "Light", this->light_binary_sensor_);
   LOG_BINARY_SENSOR("  ", "Button", this->button_binary_sensor_);
 #endif
-#ifdef USE_SENSOR
   LOG_SUB_SENSORS(this);
-#endif
 }
 
 void XiaomiRTCGQ02LM::publish_result(const xiaomi_ble::XiaomiParseResult &res) {

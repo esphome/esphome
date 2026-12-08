@@ -18,11 +18,9 @@
 namespace esphome::vevor_dtx {
 
 class VevorDtxComponent : public Component, public remote_base::RemoteReceiverListener {
-#ifdef USE_SENSOR
   SUB_SENSORS((temperature, "Temperature"), (humidity, "Humidity"), (wind_speed, "Wind speed"),
               (wind_gust, "Wind gust"), (wind_direction_degrees, "Wind direction"), (rain, "Rain"),
               (uv_index, "UV index"), (illuminance, "Illuminance"), (tx_counter, "TX counter"))
-#endif
 #ifdef USE_TEXT_SENSOR
   SUB_TEXT_SENSOR(sensor_id)
 #endif
