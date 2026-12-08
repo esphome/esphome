@@ -188,10 +188,10 @@ class _FlatBuffer:
 
     def _vector(self, table: int, field_id: int, element_size: int) -> tuple[int, int]:
         """Position of the first element and the element count, or (0, 0)."""
-        field = self.field(table, field_id)
-        if field is None:
+        position = self.field(table, field_id)
+        if position is None:
             return 0, 0
-        start = self.indirect(field)
+        start = self.indirect(position)
         count = self.u32(start)
         elements = start + 4
         self._require(elements, count * element_size)
