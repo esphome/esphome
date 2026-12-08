@@ -254,8 +254,10 @@ void ResolDeltaSolCSPlus::on_result_(uint32_t, uint16_t command, uint16_t index,
 }
 
 void ResolDeltaSolCSPlus::loop() {
-  if (this->stopped_ || this->phase_ == Phase::PHASE_IDLE)
+  if (this->stopped_ || this->phase_ == Phase::PHASE_IDLE) {
+    this->disable_loop();
     return;
+  }
   this->request_count_ = this->transmitter_->get_read_count() - this->reads_at_start_;
   const uint32_t releases = this->transmitter_->get_release_count() - this->releases_at_start_;
   if (releases != this->release_count_)
@@ -302,7 +304,6 @@ void ResolDeltaSolCSPlus::abort_() {
   this->phase_ = Phase::PHASE_IDLE;
   this->polling_->clear_pending_reads();
   this->elapsed_ms_ = App.get_loop_component_start_time() - this->attempt_at_;
-  this->disable_loop();
 }
 
 void ResolDeltaSolCSPlus::on_shutdown() {
