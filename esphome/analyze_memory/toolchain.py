@@ -37,8 +37,7 @@ def find_elf_path(build_path: Path) -> Path | None:
     """
     name = build_path.name
     for candidate in (
-        # Native ESP-IDF: the build writes build/<name>.elf, which ESPHome copies
-        # to build/firmware.elf (see espidf.toolchain.create_elf_copy)
+        # Native ESP-IDF
         build_path / "build" / "firmware.elf",
         # PlatformIO
         build_path / "firmware.elf",

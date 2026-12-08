@@ -1038,8 +1038,7 @@ def test_run_compile_passes_compile_process_limit(
 
 def test_run_compile_passes_size_summary_paths(setup_core: Path) -> None:
     """print_summary receives the size json, partitions.csv, and the built
-    ELF from get_built_elf_path, which must stay in lockstep with the
-    project() name in the generated CMakeLists."""
+    ELF, which the generated CMakeLists names firmware.elf."""
     _setup_build(setup_core)
     with _up_to_date_compile() as (_, mock_summary):
         assert toolchain.run_compile({CONF_ESPHOME: {}}, verbose=False) == 0
@@ -1047,24 +1046,28 @@ def test_run_compile_passes_size_summary_paths(setup_core: Path) -> None:
     mock_summary.assert_called_once_with(
         CORE.relative_build_path("build", "esp_idf_size.json"),
         CORE.relative_build_path("partitions.csv"),
-        CORE.relative_build_path("build", f"{CORE.name}.elf"),
+        CORE.relative_build_path("build", "firmware.elf"),
     )
 
 
-def test_create_elf_copy(setup_core: Path) -> None:
-    """The built <name>.elf is copied to the firmware.elf dashboard name."""
+def test_check_elf(setup_core: Path) -> None:
+    """The build writes firmware.elf; a <name>.elf left by an older tree goes."""
     _setup_build(setup_core)
-    src = toolchain.get_built_elf_path()
-    src.parent.mkdir(parents=True, exist_ok=True)
-    src.write_bytes(b"elf")
-    assert toolchain.create_elf_copy() is True
-    assert toolchain.get_elf_path().read_bytes() == b"elf"
+    elf = toolchain.get_elf_path()
+    elf.parent.mkdir(parents=True, exist_ok=True)
+    elf.write_bytes(b"elf")
+    stale = elf.parent / "test.elf"
+    stale.write_bytes(b"old")
+    assert toolchain.get_built_elf_path() == elf
+    assert toolchain.check_elf() is True
+    assert elf.read_bytes() == b"elf"
+    assert not stale.exists()
 
 
-def test_create_elf_copy_missing_source(setup_core: Path) -> None:
-    """A missing built ELF is a warning and False, not a crash."""
+def test_check_elf_missing(setup_core: Path) -> None:
+    """A missing ELF is a warning and False, not a crash."""
     _setup_build(setup_core)
-    assert toolchain.create_elf_copy() is False
+    assert toolchain.check_elf() is False
 
 
 def test_run_compile_writes_the_pch_checksum_before_the_build(

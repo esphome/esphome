@@ -424,6 +424,10 @@ include($ENV{{IDF_PATH}}/tools/cmake/project.cmake)
 
 project({CORE.name})
 
+# Link straight to the firmware.elf the dashboard and tools expect; the .bin
+# and .map keep the project name
+set_target_properties(${{CMAKE_PROJECT_NAME}}.elf PROPERTIES OUTPUT_NAME firmware.elf)
+
 {ldgen_override_check}
 
 {_lwip_empty_sources_filter()}

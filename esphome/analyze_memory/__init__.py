@@ -1084,7 +1084,7 @@ class MemoryAnalyzer:
         """The linker map next to the ELF, or None without a usable one."""
         map_path = self.elf_path.with_suffix(".map")
         if not map_path.exists():
-            # ESP-IDF names the map after the project; firmware.elf is a copy of its ELF
+            # ESP-IDF names the map after the project, the ELF is firmware.elf
             map_path = next(
                 (
                     candidate
