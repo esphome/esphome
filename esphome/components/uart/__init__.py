@@ -1189,8 +1189,8 @@ def validate_tx_break(bus: ConfigType, path: list[str], what: str) -> None:
         # the break is refused on the port the logger writes to
         if (shared := libretiny_logger_shares_port(bus)) is None:
             _LOGGER.warning(
-                "%s needs a UART that the logger does not write to, and the port of the logger "
-                "or of %s on board %s cannot be told. On the port of the logger TX cannot be held low "
+                "%s needs a UART that the logger does not write to and the port of the logger "
+                "or of %s on board %s cannot be determined. TX cannot be held low on the port of the logger "
                 "and the request is refused at run time.",
                 what,
                 bus[CONF_ID],
