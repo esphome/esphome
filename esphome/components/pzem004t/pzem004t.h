@@ -7,8 +7,7 @@
 namespace esphome::pzem004t {
 
 class PZEM004T final : public PollingComponent, public uart::UARTDevice {
-  SUB_SENSORS((voltage, "Voltage"), (current, "Current"), (power, "Power"))
-  SUB_SENSOR(energy)
+  SUB_SENSORS((voltage, "Voltage"), (current, "Current"), (power, "Power"), (energy, "Energy"))
 
  public:
   void setup() override;

@@ -66,9 +66,8 @@ class ADE7953 : public PollingComponent, public sensor::Sensor {
               (power_factor_b, "Power Factor B Sensor"), (current_a, "Current A Sensor"),
               (current_b, "Current B Sensor"), (apparent_power_a, "Apparent Power A Sensor"),
               (apparent_power_b, "Apparent Power B Sensor"), (active_power_a, "Active Power A Sensor"),
-              (active_power_b, "Active Power B Sensor"), (reactive_power_a, "Rective Power A Sensor"),
-              (reactive_power_b, "Reactive Power B Sensor"))
-  SUB_SENSOR(frequency)
+              (active_power_b, "Active Power B Sensor"), (reactive_power_a, "Reactive Power A Sensor"),
+              (reactive_power_b, "Reactive Power B Sensor"), (frequency, "Frequency Sensor"))
 
   void setup() override;
 
