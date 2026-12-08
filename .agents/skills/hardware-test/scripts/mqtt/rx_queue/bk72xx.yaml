@@ -1,0 +1,11 @@
+# BK7238 module; the log is on UART1 here, change hardware_uart for other modules.
+substitutions:
+  maxp: "65535"
+bk72xx:
+  board: xh-wb3s
+logger:
+  level: INFO
+  hardware_uart: UART1
+  baud_rate: 115200
+packages:
+  common: !include common.yaml

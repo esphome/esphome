@@ -195,7 +195,7 @@ static bool find_timing_budget(DistanceMode mode, uint16_t budget_ms, TimingBudg
     count = std::size(MEDIUM_TIMING_BUDGETS);
   }
   for (size_t i = 0; i < count; i++) {
-    progmem_memcpy(out, &table[i], sizeof(TimingBudgetConfig));
+    *out = progmem_load(&table[i]);
     if (out->budget_ms == budget_ms)
       return true;
   }
@@ -283,8 +283,7 @@ bool VL53L1XSensor::configure_() {
     ESP_LOGE(TAG, "Unsupported timing budget %u ms", this->budget_ms_);
     return false;
   }
-  DistanceModeConfig mode;
-  progmem_memcpy(&mode, &DISTANCE_MODE_CONFIGS[this->distance_mode_], sizeof(mode));
+  const auto &mode = progmem_load(&DISTANCE_MODE_CONFIGS[this->distance_mode_]);
 
   uint8_t config[sizeof(DEFAULT_CONFIG)];
   progmem_memcpy(config, DEFAULT_CONFIG, sizeof(config));

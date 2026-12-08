@@ -3,7 +3,7 @@ import importlib
 import pkgutil
 from typing import Any
 
-from esphome import automation, core, pins
+from esphome import automation, pins
 import esphome.codegen as cg
 from esphome.components import display, spi
 from esphome.components.display import CONF_SHOW_TEST_CARD, validate_rotation
@@ -123,9 +123,9 @@ def model_schema(config):
         {
             cv.Optional(CONF_ROTATION, default=0): validate_rotation,
             cv.Required(CONF_MODEL): cv.one_of(model.name, upper=True),
-            cv.Optional(CONF_UPDATE_INTERVAL, default=cv.UNDEFINED): cv.All(
-                update_interval, cv.Range(min=minimum_update_interval)
-            ),
+            cv.Optional(
+                CONF_UPDATE_INTERVAL, default=cv.UNDEFINED
+            ): cv.time_period_range(update_interval, min=minimum_update_interval),
             cv.Optional(CONF_TRANSFORM): cv.Schema(
                 {
                     cv.Required(CONF_MIRROR_X): cv.boolean,
@@ -146,9 +146,8 @@ def model_schema(config):
             model.option(CONF_INIT_SEQUENCE, cv.UNDEFINED): cv.ensure_list(
                 map_sequence
             ),
-            model.option(CONF_RESET_DURATION, cv.UNDEFINED): cv.All(
-                cv.positive_time_period_milliseconds,
-                cv.Range(max=core.TimePeriod(milliseconds=500)),
+            model.option(CONF_RESET_DURATION, cv.UNDEFINED): cv.time_period_range(
+                cv.positive_time_period_milliseconds, max="500ms"
             ),
             **model.get_config_options(),
         }
