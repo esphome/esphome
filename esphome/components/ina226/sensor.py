@@ -114,7 +114,22 @@ def _current_lsb(config: ConfigType) -> int:
 def _calibration(config: ConfigType) -> int:
     """CALIBRATION register value, rounded through float32 like the device computed it."""
     product = _f32(_current_lsb(config) * _f32(config[CONF_SHUNT_RESISTANCE]))
-    return int(_f32(_f32(0.00512) / _f32(product / 1e6))) & 0xFFFF
+    return int(_f32(_f32(0.00512) / _f32(product / 1e6)))
+
+
+def _validate_calibration(config: ConfigType) -> ConfigType:
+    # Bit 15 of the register is unused, so larger values would wrap into wrong readings
+    try:
+        calibration = _calibration(config)
+    except (OverflowError, ZeroDivisionError):
+        calibration = 0
+    if not 1 <= calibration <= 0x7FFF:
+        raise cv.Invalid(
+            "'shunt_resistance' and 'max_current' give a calibration value outside 1 to 32767; "
+            "check the shunt value or lower 'max_current'",
+            path=[CONF_SHUNT_RESISTANCE],
+        )
+    return config
 
 
 def _alert_limit_register(config: ConfigType) -> int:
@@ -193,6 +208,7 @@ CONFIG_SCHEMA = cv.All(
     )
     .extend(cv.polling_component_schema("60s"))
     .extend(i2c.i2c_device_schema(0x40)),
+    _validate_calibration,
     _validate_alert,
 )
 

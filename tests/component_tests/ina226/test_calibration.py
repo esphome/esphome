@@ -8,7 +8,7 @@ import re
 
 import pytest
 
-from esphome.components.ina226.sensor import CONFIG_SCHEMA
+from esphome.components.ina226.sensor import CONFIG_SCHEMA, _validate_calibration
 import esphome.config_validation as cv
 
 # id: (current LSB uA, CALIBRATION) that the old C++ float32 setup() wrote
@@ -33,3 +33,23 @@ def test_zero_shunt_resistance_is_rejected() -> None:
     with pytest.raises(cv.MultipleInvalid) as exc:
         CONFIG_SCHEMA({"shunt_resistance": "0 ohm"})
     assert ["shunt_resistance"] in [error.path for error in exc.value.errors]
+
+
+@pytest.mark.parametrize(
+    ("shunt", "max_current"),
+    [
+        (0.0001, 3.2),  # 522449 would wrap to a wrong register value
+        (1e-50, 3.2),  # shunt underflows float32
+        (0.1, 1e40),  # max current overflows float32
+        (100.0, 3.2),  # rounds down to 0
+    ],
+)
+def test_calibration_out_of_range_is_rejected(shunt: float, max_current: float) -> None:
+    with pytest.raises(cv.Invalid) as exc:
+        _validate_calibration({"shunt_resistance": shunt, "max_current": max_current})
+    assert exc.value.path == ["shunt_resistance"]
+
+
+def test_calibration_in_range_is_accepted() -> None:
+    config = {"shunt_resistance": 0.1, "max_current": 3.2}
+    assert _validate_calibration(config) is config
