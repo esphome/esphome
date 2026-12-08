@@ -10,6 +10,8 @@ binary_sensor:
   - platform: template
     id: door
     name: Door
+    endpoint: 7
   - platform: template
     id: window
     name: Window
+    endpoint: 3
