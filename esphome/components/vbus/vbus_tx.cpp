@@ -143,8 +143,9 @@ void VBusTransmitter::stop_(const char *reason) {
     return;
   this->state_ = State::STATE_IDLE;
 #ifdef USE_VBUS_SEND_ACTION
-  if (this->pending_send_ != PendingSend::NONE && !this->stopped_)
+  if (this->pending_send_ != PendingSend::NONE && !this->stopped_) {
     ESP_LOGW(TAG, "Datagram not sent: %s", reason);
+  }
   this->pending_send_ = PendingSend::NONE;
   this->response_ = nullptr;
   if (this->error_ != nullptr) {
