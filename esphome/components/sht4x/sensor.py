@@ -72,18 +72,23 @@ CONFIG_SCHEMA = (
 )
 
 
+def _f32(value: float) -> float:
+    """Round to the nearest C float."""
+    return struct.unpack("<f", struct.pack("<f", value))[0]
+
+
 def _heater(config: ConfigType) -> tuple[int, int]:
     """Heater interval in ms (0 when the duty is 0, so the heater stays off) and heater command.
 
     The interval is the pulse length over the duty, divided in float and truncated as the C++ code did.
     """
-    duty = struct.unpack("<f", struct.pack("<f", config[CONF_HEATER_MAX_DUTY]))[0]
+    duty = _f32(config[CONF_HEATER_MAX_DUTY])
     if duty <= 0:
         return 0, 0
-    time_ms = HEATER_TIME_OPTIONS[config[CONF_HEATER_TIME]]
-    interval = struct.unpack("<f", struct.pack("<f", time_ms / duty))[0]
+    time = config[CONF_HEATER_TIME]
     long_cmd, short_cmd = HEATER_POWER_OPTIONS[config[CONF_HEATER_POWER]]
-    return int(interval), long_cmd if config[CONF_HEATER_TIME] == "Long" else short_cmd
+    command = long_cmd if time == "Long" else short_cmd
+    return int(_f32(HEATER_TIME_OPTIONS[time] / duty)), command
 
 
 async def to_code(config: ConfigType) -> None:
