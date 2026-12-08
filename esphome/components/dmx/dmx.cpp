@@ -144,7 +144,7 @@ void DMXComponent::publish_inputs_(size_t received_size) {
   // Dynamic RX channels.
   for (auto &ds : this->dynamic_sensors_) {
     auto no_channel = [&ds]() {
-      if (!std::isnan(ds.sensor->state)) {
+      if (!std::isnan(ds.sensor->get_raw_state())) {
         ds.sensor->publish_state(NAN);
       }
     };
