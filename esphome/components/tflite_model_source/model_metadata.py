@@ -22,5 +22,5 @@ def datasize_to_bytes(value: object) -> int:
             if text.endswith(suffix):
                 return int(float(text[: -len(suffix)].strip()) * factor)
         return int(float(text))
-    except ValueError as e:
+    except (ValueError, OverflowError) as e:
         raise cv.Invalid(f"Invalid data size: {value}") from e

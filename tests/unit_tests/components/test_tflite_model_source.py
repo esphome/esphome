@@ -64,6 +64,12 @@ def test_datasize_to_bytes(value, expected):
     assert datasize_to_bytes(value) == expected
 
 
+@pytest.mark.parametrize("value", ["inf", "infKB", "1e400"])
+def test_datasize_to_bytes_rejects_an_infinite_size(value):
+    with pytest.raises(cv.Invalid, match="Invalid data size"):
+        datasize_to_bytes(value)
+
+
 def test_datasize_to_bytes_rejects_garbage():
     with pytest.raises(cv.Invalid):
         datasize_to_bytes("many")
