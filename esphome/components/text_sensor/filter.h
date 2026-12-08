@@ -156,7 +156,7 @@ class ThrottleWithPriorityFilter : public ThrottleFilter {
   const char *const *prioritized_;
 };
 
-/// Passes every value on and, once none has come for `time_period`, sends one value again. A one-shot poll deadline
+/// Passes every value on and, once none has come for the timeout, sends one value again. A one-shot poll deadline
 /// re-armed on each value, as on the sensor's TimeoutFilterBase: update_interval_ is the timeout.
 class TimeoutFilterBase : public Filter, public PollingComponent {
  public:
