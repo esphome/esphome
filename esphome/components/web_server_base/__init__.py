@@ -5,7 +5,7 @@ import esphome.codegen as cg
 from esphome.config_helpers import filter_source_files_from_platform
 import esphome.config_validation as cv
 from esphome.const import CONF_ID, PlatformFramework
-from esphome.core import CORE, coroutine_with_priority
+from esphome.core import CORE, core_data_accessor, coroutine_with_priority
 from esphome.coroutine import CoroPriority
 from esphome.helpers import copy_file_if_changed
 from esphome.types import ConfigType
@@ -38,8 +38,7 @@ class WebServerBaseData:
     httpd_clients: int = 0
 
 
-def _get_data() -> WebServerBaseData:
-    return CORE.data.setdefault(DOMAIN, WebServerBaseData())
+_get_data = core_data_accessor(DOMAIN, WebServerBaseData)
 
 
 def add_httpd_clients(count: int, consumer: str) -> None:
@@ -105,9 +104,9 @@ async def to_code(config: ConfigType) -> None:
     var = cg.new_Pvariable(config[CONF_ID])
     cg.add(cg.RawExpression(f"{web_server_base_ns}::global_web_server_base = {var}"))
 
+    # Default headers added in init(): web_server_idf's StaticVector, or the library's DefaultHeaders
+    cg.add_define("WEB_SERVER_DEFAULT_HEADERS_COUNT", 1)
     if CORE.is_esp32:
-        # Count for StaticVector in web_server_idf - matches headers added in init()
-        cg.add_define("WEB_SERVER_DEFAULT_HEADERS_COUNT", 1)
         return
 
     # ESP32 uses IDF web server (early return above), so this is for other Arduino platforms
