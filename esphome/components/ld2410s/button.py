@@ -43,9 +43,9 @@ async def to_code(config: ConfigType) -> None:
     if (calibration := config.get(CONF_AUTO_CALIBRATION)) is not None:
         cg.add_define("USE_LD2410S_CALIBRATION_START")
         cg.add_define("USE_LD2410S_PARAMETERS")
-        cg.add(
-            hub.set_calibration_factors(
-                calibration[CONF_TRIGGER_FACTOR], calibration[CONF_HOLD_FACTOR]
-            )
+        # Passed with the press, so two buttons on one hub keep their own factors
+        await buttons(
+            CONF_AUTO_CALIBRATION,
+            None,
+            apply=f"start_calibration({calibration[CONF_TRIGGER_FACTOR]}, {calibration[CONF_HOLD_FACTOR]})",
         )
-    await buttons(CONF_AUTO_CALIBRATION, None, apply="start_calibration()")
