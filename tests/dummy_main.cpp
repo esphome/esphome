@@ -11,10 +11,13 @@
 
 using namespace esphome;
 
+namespace esphome {
+constinit const StringRef APP_NAME("livingroom", 10);
+constinit const StringRef APP_FRIENDLY_NAME("LivingRoom", 10);
+}  // namespace esphome
+
 void setup() {
-  static char name[] = "livingroom";
-  static char friendly_name[] = "LivingRoom";
-  App.pre_setup(name, sizeof(name) - 1, friendly_name, sizeof(friendly_name) - 1);
+  App.pre_setup();
   static logger::Logger log(115200);
   log.pre_setup();
 
