@@ -38,7 +38,7 @@ void log_sub_sensors(const char *tag, SubSensorLabels labels, Sensor *const *sen
 
 /**
  * Declare sub-sensors as SUB_SENSOR(name) would, plus dump_sub_sensors_(TAG), which logs each one as
- * LOG_SENSOR("  ", label, ...) does. One list per class, of up to 256 entries; the members share storage with the
+ * LOG_SENSOR("  ", label, ...) does. One list per class, of up to 128 entries; the members share storage with the
  * array sub_sensors_.
  *
  *   SUB_SENSORS((voltage, "Voltage"), (current, "Current"))
@@ -94,14 +94,14 @@ void log_sub_sensors(const char *tag, SubSensorLabels labels, Sensor *const *sen
   __VA_OPT__(ESPHOME_SUB_SENSORS_SETTER_(__VA_ARGS__) ESPHOME_SUB_SENSORS_SETTER_A)
 
 // Turn the comma list into that sequence, dropping empty entries (optional ones this build leaves out). Each step
-// names the next through AGAIN_ (), which only expands on the next rescan; EXPAND_ rescans 256 times. This pass
+// names the next through AGAIN_ (), which only expands on the next rescan; EXPAND_ rescans 128 times. This pass
 // only copies the entries, so its rescans stay cheap.
 #define ESPHOME_SUB_SENSORS_SEQ_(...) __VA_OPT__(ESPHOME_SUB_SENSORS_EXPAND_(ESPHOME_SUB_SENSORS_STEP_(__VA_ARGS__)))
 #define ESPHOME_SUB_SENSORS_STEP_(entry, ...) \
   entry __VA_OPT__(ESPHOME_SUB_SENSORS_AGAIN_ ESPHOME_SUB_SENSORS_PARENS_(__VA_ARGS__))
 #define ESPHOME_SUB_SENSORS_AGAIN_() ESPHOME_SUB_SENSORS_STEP_
 #define ESPHOME_SUB_SENSORS_PARENS_ ()
-#define ESPHOME_SUB_SENSORS_EXPAND_(...) ESPHOME_SSX3_(ESPHOME_SSX3_(ESPHOME_SSX3_(ESPHOME_SSX3_(__VA_ARGS__))))
+#define ESPHOME_SUB_SENSORS_EXPAND_(...) ESPHOME_SSX3_(ESPHOME_SSX3_(__VA_ARGS__))
 #define ESPHOME_SSX3_(...) ESPHOME_SSX2_(ESPHOME_SSX2_(ESPHOME_SSX2_(ESPHOME_SSX2_(__VA_ARGS__))))
 #define ESPHOME_SSX2_(...) ESPHOME_SSX1_(ESPHOME_SSX1_(ESPHOME_SSX1_(ESPHOME_SSX1_(__VA_ARGS__))))
 #define ESPHOME_SSX1_(...) ESPHOME_SSX0_(ESPHOME_SSX0_(ESPHOME_SSX0_(ESPHOME_SSX0_(__VA_ARGS__))))
