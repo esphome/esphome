@@ -3226,12 +3226,20 @@ async def test_inline_while_checks_condition_and_stops() -> None:
 
 @pytest.fixture
 def apply_condition_registry(apply_actions: None) -> Generator[None]:
-    """Register the apply condition ``my.ready`` beside the built-in conditions."""
+    """Register the apply conditions ``my.ready`` and ``my.level`` beside the built-in ones."""
     conditions = Registry()
     conditions.update(CONDITION_REGISTRY)
     with patch("esphome.automation.CONDITION_REGISTRY", conditions):
         register_apply_condition(
             "my.ready", {cv.Required(CONF_ID): cv.use_id(cg.Component)}, "is_ready()"
+        )
+        register_apply_condition(
+            "my.level",
+            {
+                cv.Required(CONF_ID): cv.use_id(cg.Component),
+                cv.Required("level"): cv.templatable(cv.int_),
+            },
+            ApplyCall("level() == {}", (("level", cg.int_),)),
         )
         yield
 
@@ -3281,6 +3289,16 @@ def _while_action(condition: ConfigType) -> ConfigType:
             id="not_apply",
         ),
         pytest.param(_inline_condition, True, id="lambda"),
+        pytest.param(
+            lambda: {
+                "my.level": {CONF_ID: COMPONENT_ID, "level": Lambda("return 3;")},
+                CONF_TYPE_ID: ID(
+                    "lvl", is_declaration=True, type=ApplyCondition, is_manual=False
+                ),
+            },
+            True,
+            id="apply_with_lambda_value",
+        ),
         pytest.param(
             lambda: _condition_group(
                 AndCondition, _ready_condition("rdy"), _inline_condition()

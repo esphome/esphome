@@ -1049,7 +1049,7 @@ def register_apply_condition(
     A ``cg.std_string`` constant stays in flash on ESP8266 and supports only ``==`` or ``!=``
     against a ``std::string`` or ``StringRef`` member; other string types are plain literals.
     ``defaults`` fills absent keys at code generation only, so the validated config is unchanged.
-    The check must not run user code: it is a plain expression on the parent.
+    The check itself must not run user code; only a lambda value can.
     Generates one static predicate and an ``ApplyCondition`` templated on it.
     """
     call = check if isinstance(check, ApplyCall) else ApplyCall(check)
@@ -1076,7 +1076,8 @@ def register_apply_condition(
             template_arg,
             args,
             [f"return {parent}->{check};"],
-            can_stop=False,
+            # A lambda value is user code, which can stop the automation
+            can_stop=any(isinstance(value, Lambda) for value in values),
         )
 
     register_condition(name, ApplyCondition, schema)(builder)
