@@ -62,7 +62,6 @@ void BL0940::update() {
 void BL0940::setup() {
 #ifdef USE_BL0940_NUMBER
   const auto slots = this->calibration_slots_();
-  bool any = false;
   for (size_t i = 0; i < slots.size(); i++) {
     if (slots[i].number == nullptr)
       continue;
@@ -72,17 +71,9 @@ void BL0940::setup() {
       value = 0.0f;
     slots[i].number->publish_state(value);
     *slots[i].cal = this->calculate_calibration_value_(value);
-    any = true;
   }
-  if (any)
-    this->recalibrate_();
 #endif
-
-  // calculate calibrated reference values
-  this->voltage_reference_cal_ = this->voltage_reference_ / this->voltage_cal_;
-  this->current_reference_cal_ = this->current_reference_ / this->current_cal_;
-  this->power_reference_cal_ = this->power_reference_ / this->power_cal_;
-  this->energy_reference_cal_ = this->energy_reference_ / this->energy_cal_;
+  this->recalibrate_();
 
   for (auto *i : BL0940_INIT) {
     this->write_byte(this->write_command_), this->write_array(i, 5);
