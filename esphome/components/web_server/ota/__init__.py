@@ -8,9 +8,9 @@ from esphome.components.ota import (
     OTAComponent,
     ota_to_code,
 )
-from esphome.config_helpers import merge_config
+from esphome.config_helpers import merge_platform_entries
 import esphome.config_validation as cv
-from esphome.const import CONF_ID, CONF_PLATFORM
+from esphome.const import CONF_ID
 from esphome.core import CORE, coroutine_with_priority
 from esphome.coroutine import CoroPriority
 import esphome.final_validate as fv
@@ -34,23 +34,8 @@ def _web_server_ota_final_validate(config: ConfigType) -> None:
     causing undefined behavior. Merge them into a single instance.
     """
     full_conf = fv.full_config.get()
-    ota_confs = full_conf.get(OTA_DOMAIN, [])
 
-    web_server_ota_configs: list[ConfigType] = []
-    other_ota_configs: list[ConfigType] = []
-
-    for ota_conf in ota_confs:
-        if ota_conf.get(CONF_PLATFORM) == DOMAIN:
-            web_server_ota_configs.append(ota_conf)
-        else:
-            other_ota_configs.append(ota_conf)
-
-    if len(web_server_ota_configs) <= 1:
-        return
-
-    # Merge all web_server OTA configs into the first one
-    merged = web_server_ota_configs[0]
-    for ota_conf in web_server_ota_configs[1:]:
+    def check_ids(merged: ConfigType, ota_conf: ConfigType) -> None:
         # Validate that IDs are consistent if manually specified
         if (
             merged[CONF_ID].is_manual
@@ -60,16 +45,19 @@ def _web_server_ota_final_validate(config: ConfigType) -> None:
             raise cv.Invalid(
                 f"Found multiple web_server OTA configurations but {CONF_ID} is inconsistent"
             )
-        merged = merge_config(merged, ota_conf)
+
+    result = merge_platform_entries(
+        full_conf.get(OTA_DOMAIN, []), DOMAIN, check=check_ids
+    )
+    if (count := result.counts.get(None, 0)) <= 1:
+        return
 
     _LOGGER.warning(
         "Found and merged %d web_server OTA configurations into one instance",
-        len(web_server_ota_configs),
+        count,
     )
 
-    # Replace OTA configs with merged web_server + other OTA platforms
-    other_ota_configs.append(merged)
-    full_conf[OTA_DOMAIN] = other_ota_configs
+    full_conf[OTA_DOMAIN] = result.entries
     fv.full_config.set(full_conf)
 
 
@@ -92,5 +80,9 @@ async def to_code(config: ConfigType) -> None:
     await ota_to_code(var, config)
     await cg.register_component(var, config)
     cg.add_define("USE_WEBSERVER_OTA")
+    # web_server and prometheus create the server in an earlier setup(); without them
+    # the handler waits until captive_portal starts it
+    if not {"web_server", "prometheus"} & CORE.config.keys():
+        cg.add_define("USE_WEBSERVER_BASE_PENDING_HANDLER")
     if CORE.is_esp32:
         add_idf_component(name="zorxx/multipart-parser", ref="1.0.1")

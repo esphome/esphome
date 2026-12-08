@@ -3,7 +3,6 @@
 #include "api_server.h"
 #ifdef USE_API
 #ifdef USE_API_HOMEASSISTANT_SERVICES
-#include <functional>
 #include <string>
 #include <type_traits>
 #include <utility>
@@ -77,8 +76,6 @@ class ActionResponse {
 #endif
 };
 
-// Callback type for action responses
-template<typename... Ts> using ActionResponseCallback = std::function<void(const ActionResponse &, Ts...)>;
 #endif
 
 /// Called with the request just before it is sent, and the context passed with it.
@@ -86,9 +83,9 @@ using HomeAssistantPrepareFn = void (*)(HomeassistantActionRequest &, void *);
 
 /// Builds the request from `fields` and the trigger args, calls `prepare` (when set), then sends it.
 /// `fields` is a codegen table: the action or event name (no key), then the data, data_template
-/// and variables entries.
+/// and variables entries. Returns false when the request was dropped.
 template<typename... Ts>
-void send_homeassistant_fields_with(HomeAssistantPrepareFn prepare, void *context, APIServer *server, bool is_event,
+bool send_homeassistant_fields_with(HomeAssistantPrepareFn prepare, void *context, APIServer *server, bool is_event,
                                     const HomeAssistantField<Ts...> *fields, uint8_t data_count,
                                     uint8_t data_template_count, uint8_t variables_count,
                                     const std::type_identity_t<Ts> &...x) {
@@ -125,7 +122,7 @@ void send_homeassistant_fields_with(HomeAssistantPrepareFn prepare, void *contex
   fill(resp.variables, variables_count);
   if (prepare != nullptr)
     prepare(resp, context);
-  server->send_homeassistant_action(resp);
+  return server->send_homeassistant_action(resp);
 }
 
 /// Sends an action or event that does not wait for a response; generated actions call it.
@@ -167,10 +164,8 @@ template<typename... Ts> class HomeAssistantServiceCallAction final : public Act
     // IMPORTANT: Declare at outer scope so it lives until send_homeassistant_action returns.
     std::string response_template_value;
 #endif
+    const uint32_t call_id = this->parent_->next_action_response_call_id();
     auto prepare = [&](HomeassistantActionRequest &resp) {
-      // Generate a unique call ID for this service call
-      static uint32_t call_id_counter = 1;
-      uint32_t call_id = call_id_counter++;
       resp.call_id = call_id;
 #ifdef USE_API_HOMEASSISTANT_ACTION_RESPONSES_JSON
       if (this->wants_response_) {
@@ -182,32 +177,33 @@ template<typename... Ts> class HomeAssistantServiceCallAction final : public Act
         }
       }
 #endif
-
-      auto captured_args = std::make_tuple(x...);
-      this->parent_->register_action_response_callback(call_id, [this, captured_args](const ActionResponse &response) {
-        std::apply(
-            [this, &response](auto &&...args) {
-              if (response.is_success()) {
-#ifdef USE_API_HOMEASSISTANT_ACTION_RESPONSES_JSON
-                if (this->wants_response_) {
-                  this->success_trigger_with_response_.trigger(response.get_json(), args...);
-                } else
-#endif
-                {
-                  this->success_trigger_.trigger(args...);
-                }
-              } else {
-                this->error_trigger_.trigger(response.get_error_message(), args...);
-              }
-            },
-            captured_args);
-      });
     };
     // One body per Ts, shared with the sends that do not wait for a response
-    send_homeassistant_fields_with(
+    const bool sent = send_homeassistant_fields_with(
         [](HomeassistantActionRequest &resp, void *context) { (*static_cast<decltype(prepare) *>(context))(resp); },
         &prepare, this->parent_, false, this->fields_, this->data_count_, this->data_template_count_,
         this->variables_count_, x...);
+
+    auto captured_args = std::make_tuple(x...);
+    this->parent_->register_action_response_callback(
+        call_id, sent, [this, captured_args](const ActionResponse &response) {
+          std::apply(
+              [this, &response](auto &&...args) {
+                if (response.is_success()) {
+#ifdef USE_API_HOMEASSISTANT_ACTION_RESPONSES_JSON
+                  if (this->wants_response_) {
+                    this->success_trigger_with_response_.trigger(response.get_json(), args...);
+                  } else
+#endif
+                  {
+                    this->success_trigger_.trigger(args...);
+                  }
+                } else {
+                  this->error_trigger_.trigger(response.get_error_message(), args...);
+                }
+              },
+              captured_args);
+        });
   }
 
  protected:

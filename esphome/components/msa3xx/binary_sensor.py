@@ -34,8 +34,4 @@ CONFIG_SCHEMA = MSA_SENSOR_SCHEMA.extend(
 
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_MSA3XX_ID])
-
-    for sensor in EVENT_SENSORS:
-        if sensor in config:
-            sens = await binary_sensor.new_binary_sensor(config[sensor])
-            cg.add(getattr(hub, f"set_{sensor}_binary_sensor")(sens))
+    await binary_sensor.sub_binary_sensors(config, hub=hub).each(*EVENT_SENSORS)

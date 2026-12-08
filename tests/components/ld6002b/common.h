@@ -176,7 +176,7 @@ class LD6002BTest : public ::testing::Test {
       this->sut_.set_target_x_sensor(i, &this->target_x_[i]);
       this->sut_.set_target_y_sensor(i, &this->target_y_[i]);
       this->sut_.set_target_z_sensor(i, &this->target_z_[i]);
-      this->sut_.set_target_dop_idx_sensor(i, &this->target_dop_[i]);
+      this->sut_.set_target_doppler_index_sensor(i, &this->target_dop_[i]);
       this->sut_.set_target_cluster_id_sensor(i, &this->target_cluster_[i]);
       this->sut_.set_target_presence_binary_sensor(i, &this->target_presence_[i]);
     }
@@ -195,7 +195,7 @@ class LD6002BTest : public ::testing::Test {
     this->sut_.set_area_sensor(ld600x::AREA_KIND_DETECTION, 1, ld600x::AREA_AXIS_Y_MAX, &this->detection_1_[3]);
     this->sut_.set_area_sensor(ld600x::AREA_KIND_DETECTION, 1, ld600x::AREA_AXIS_Z_MIN, &this->detection_1_[4]);
     this->sut_.set_area_sensor(ld600x::AREA_KIND_DETECTION, 1, ld600x::AREA_AXIS_Z_MAX, &this->detection_1_[5]);
-    this->sut_.set_presence_binary_sensor(&this->presence_);
+    this->sut_.set_target_binary_sensor(&this->presence_);
     this->sut_.set_work_mode_text_sensor(&this->work_mode_);
     this->sut_.set_ota_version_text_sensor(&this->ota_version_);
 
@@ -210,14 +210,14 @@ class LD6002BTest : public ::testing::Test {
     this->sut_.set_z_max_number(&this->z_max_);
     this->low_power_sleep_.traits.set_min_value(0);
     this->low_power_sleep_.traits.set_max_value(60000);
-    this->sut_.set_low_power_sleep_number(&this->low_power_sleep_);
+    this->sut_.set_low_power_sleep_time_number(&this->low_power_sleep_);
 
     this->sensitivity_.traits.set_options({"low", "medium", "high"});
     this->sut_.set_sensitivity_select(&this->sensitivity_);
     this->trigger_speed_.traits.set_options({"slow", "medium", "fast"});
     this->sut_.set_trigger_speed_select(&this->trigger_speed_);
     this->installation_.traits.set_options({"top", "side"});
-    this->sut_.set_installation_select(&this->installation_);
+    this->sut_.set_installation_mode_select(&this->installation_);
     this->sut_.set_low_power_switch(&this->low_power_);
 
     this->sensor_log_(this->target_count_, this->target_count_published_);

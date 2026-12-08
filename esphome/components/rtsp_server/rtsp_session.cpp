@@ -282,6 +282,7 @@ void RTSPSession::open(std::unique_ptr<socket::Socket> socket, uint32_t now) {
   this->filler_len_ = 0;
   this->cseq_ = 0;
   this->last_frame_ms_ = 0;
+  this->skipping_ = false;
   this->last_activity_ms_ = now;
   this->ssrc_ = random_uint32();
   this->sequence_number_ = static_cast<uint16_t>(random_uint32());
@@ -326,10 +327,7 @@ void RTSPSession::loop(uint32_t now, uint16_t port) {
 void RTSPSession::service_(uint32_t now, uint16_t port) {
   if (this->frame_ != nullptr && now - this->frame_progress_ms_ > FRAME_STALL_MS) {
     ESP_LOGV(TAG, "Session %s stalled, dropping frame", this->session_id_);
-    this->drop_frame_();
-#ifdef USE_RTSP_SERVER_AUDIO
-    this->stalled_ = true;
-#endif
+    this->drop_frame();
   }
   if (!this->flush_(now))
     return;
@@ -569,7 +567,7 @@ void RTSPSession::stop_playing_() {
   this->frame_.reset();
 }
 
-void RTSPSession::on_new_frame(const std::shared_ptr<camera::CameraImage> &image, const JpegInfo &jpeg, uint32_t now,
+bool RTSPSession::on_new_frame(const std::shared_ptr<camera::CameraImage> &image, const JpegInfo &jpeg, uint32_t now,
                                uint64_t time_ms) {
   // Pending output other than audio means a frame is in flight or a stalled one is still being padded out.
   // Audio includes the padding of an audio packet whose slot was reused: a client at the lag limit has one
@@ -577,15 +575,21 @@ void RTSPSession::on_new_frame(const std::shared_ptr<camera::CameraImage> &image
   const bool pending = this->iov_pos_ < this->iov_count_ || this->filler_len_ > 0;
   if (!this->is_playing_video() || this->frame_ != nullptr ||
       (pending && this->output_ != Output::OUTPUT_AUDIO && this->output_ != Output::OUTPUT_REPORT))
-    return;
+    return false;
 #ifdef USE_RTSP_SERVER_AUDIO
   // A client that has taken nothing since its last frame stalled gets no frame to hold behind its audio.
   if (pending && this->stalled_)
-    return;
+    return false;
 #endif
+  if (this->skipping_) {
+    if (static_cast<int32_t>(now - this->skip_until_ms_) < 0)
+      return false;
+    this->skipping_ = false;
+  }
   this->frame_ = image;
   this->jpeg_ = jpeg;
   this->frame_sent_ = 0;
+  this->frame_finished_ = false;
   this->frame_progress_ms_ = now;
 
   // Timed by when the frame arrived, the time its sender report gives, so the two move together; `now` is the
@@ -597,14 +601,17 @@ void RTSPSession::on_new_frame(const std::shared_ptr<camera::CameraImage> &image
 #ifdef USE_RTSP_SERVER_AUDIO
   this->frame_time_ms_ = time_ms;
 #endif
+  return true;
 }
 
 bool RTSPSession::queue_next_packet_(uint32_t now) {
 #ifdef USE_RTSP_SERVER_AUDIO
   // A frame whose last packet is written is released first, so it is not held behind audio or a report;
   // this runs only once the previous packet is written.
-  if (this->frame_ != nullptr && this->frame_sent_ >= this->jpeg_.scan_len)
+  if (this->frame_ != nullptr && this->frame_sent_ >= this->jpeg_.scan_len) {
     this->frame_.reset();
+    this->frame_finished_ = true;
+  }
   if (this->queue_sender_reports_(now))
     return true;
   // Audio and video packets alternate while both are waiting: audio is not delayed behind a whole frame, and a
@@ -626,6 +633,7 @@ bool RTSPSession::queue_video_packet_() {
     return false;
   if (this->frame_sent_ >= this->jpeg_.scan_len) {
     this->frame_.reset();  // its last packet is written
+    this->frame_finished_ = true;
     return false;
   }
 
@@ -743,8 +751,12 @@ void RTSPSession::on_audio_slot_reuse(uint32_t index) {
 }
 #endif
 
-void RTSPSession::drop_frame_() {
+void RTSPSession::drop_frame() {
   this->frame_.reset();
+#ifdef USE_RTSP_SERVER_AUDIO
+  // Stall and laggard drops alike: until something is written again, no frame is taken behind pending audio.
+  this->stalled_ = true;
+#endif
   if (this->output_ == Output::OUTPUT_FRAME)
     this->detach_payload_();
 }

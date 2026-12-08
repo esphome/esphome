@@ -104,67 +104,27 @@ class APIServer final : public Component
 #endif
 
   void handle_disconnect(APIConnection *conn);
-#ifdef USE_BINARY_SENSOR
-  void on_binary_sensor_update(binary_sensor::BinarySensor *obj) { this->on_state_<BinarySensorStateResponse>(obj); }
-#endif
-#ifdef USE_COVER
-  void on_cover_update(cover::Cover *obj) { this->on_state_<CoverStateResponse>(obj); }
-#endif
-#ifdef USE_FAN
-  void on_fan_update(fan::Fan *obj) { this->on_state_<FanStateResponse>(obj); }
-#endif
-#ifdef USE_LIGHT
-  void on_light_update(light::LightState *obj) { this->on_state_<LightStateResponse>(obj); }
-#endif
-#ifdef USE_SENSOR
-  void on_sensor_update(sensor::Sensor *obj) { this->on_state_<SensorStateResponse>(obj); }
-#endif
-#ifdef USE_SWITCH
-  void on_switch_update(switch_::Switch *obj) { this->on_state_<SwitchStateResponse>(obj); }
-#endif
-#ifdef USE_TEXT_SENSOR
-  void on_text_sensor_update(text_sensor::TextSensor *obj) { this->on_state_<TextSensorStateResponse>(obj); }
-#endif
-#ifdef USE_CLIMATE
-  void on_climate_update(climate::Climate *obj) { this->on_state_<ClimateStateResponse>(obj); }
-#endif
-#ifdef USE_NUMBER
-  void on_number_update(number::Number *obj) { this->on_state_<NumberStateResponse>(obj); }
-#endif
-#ifdef USE_DATETIME_DATE
-  void on_date_update(datetime::DateEntity *obj) { this->on_state_<DateStateResponse>(obj); }
-#endif
-#ifdef USE_DATETIME_TIME
-  void on_time_update(datetime::TimeEntity *obj) { this->on_state_<TimeStateResponse>(obj); }
-#endif
-#ifdef USE_DATETIME_DATETIME
-  void on_datetime_update(datetime::DateTimeEntity *obj) { this->on_state_<DateTimeStateResponse>(obj); }
-#endif
-#ifdef USE_TEXT
-  void on_text_update(text::Text *obj) { this->on_state_<TextStateResponse>(obj); }
-#endif
-#ifdef USE_SELECT
-  void on_select_update(select::Select *obj) { this->on_state_<SelectStateResponse>(obj); }
-#endif
-#ifdef USE_LOCK
-  void on_lock_update(lock::Lock *obj) { this->on_state_<LockStateResponse>(obj); }
-#endif
-#ifdef USE_VALVE
-  void on_valve_update(valve::Valve *obj) { this->on_state_<ValveStateResponse>(obj); }
-#endif
-#ifdef USE_MEDIA_PLAYER
-  void on_media_player_update(media_player::MediaPlayer *obj) { this->on_state_<MediaPlayerStateResponse>(obj); }
-#endif
-#ifdef USE_WATER_HEATER
-  void on_water_heater_update(water_heater::WaterHeater *obj) { this->on_state_<WaterHeaterStateResponse>(obj); }
-#endif
+// State callbacks (generated from api_entity_types.h)
+// NOLINTBEGIN(bugprone-macro-parentheses)
+#define API_ENTITY_TYPE_(type, name, info)
+#define API_STATE_ENTITY_TYPE_(type, name, info, state, callback) \
+  void on_##callback(type *obj) { this->on_state_<state>(obj); }
+#include "api_entity_types.h"
+#undef API_ENTITY_TYPE_
+#undef API_STATE_ENTITY_TYPE_
+  // NOLINTEND(bugprone-macro-parentheses)
 #ifdef USE_API_HOMEASSISTANT_SERVICES
-  void send_homeassistant_action(const HomeassistantActionRequest &call);
+  /// Returns false when no subscribed client took the request, so it was dropped.
+  bool send_homeassistant_action(const HomeassistantActionRequest &call);
 
 #ifdef USE_API_HOMEASSISTANT_ACTION_RESPONSES
   // Action response handling
   using ActionResponseCallback = std::function<void(const class ActionResponse &)>;
-  void register_action_response_callback(uint32_t call_id, ActionResponseCallback callback);
+  /// Call ids shared by every action that waits for a response, starting at 1.
+  uint32_t next_action_response_call_id() { return ++this->action_response_call_id_; }
+  /// Keeps the callback until the response comes, or fails it with "Not sent" on the next loop pass when `sent` is
+  /// false.
+  void register_action_response_callback(uint32_t call_id, bool sent, ActionResponseCallback callback);
 #ifdef USE_API_HOMEASSISTANT_ACTION_RESPONSES_JSON
   void handle_action_response(uint32_t call_id, bool success, StringRef error_message, const uint8_t *response_data,
                               size_t response_data_len);
@@ -211,16 +171,8 @@ class APIServer final : public Component
   void request_time();
 #endif
 
-#ifdef USE_ALARM_CONTROL_PANEL
-  void on_alarm_control_panel_update(alarm_control_panel::AlarmControlPanel *obj) {
-    this->on_state_<AlarmControlPanelStateResponse>(obj);
-  }
-#endif
 #ifdef USE_EVENT
   void on_event(event::Event *obj);
-#endif
-#ifdef USE_UPDATE
-  void on_update(update::UpdateEntity *obj) { this->on_state_<UpdateStateResponse>(obj); }
 #endif
 #ifdef USE_ZWAVE_PROXY
   void on_zwave_proxy_request(const ZWaveProxyRequest &msg);
@@ -477,9 +429,14 @@ class APIServer final : public Component
 #ifdef USE_API_HOMEASSISTANT_ACTION_RESPONSES
   struct PendingActionResponse {
     uint32_t call_id;
+    bool sent;  // false: failed with "Not sent" by loop()
     ActionResponseCallback callback;
   };
+  void fail_action_response_(uint32_t call_id, StringRef error_message);
+  /// Fails the pending calls whose `sent` matches, in the order they were made.
+  void fail_pending_action_responses_(bool sent, StringRef error_message);
   std::vector<PendingActionResponse> action_response_callbacks_;
+  uint32_t action_response_call_id_{0};
 #endif
 
   // Group smaller types together
@@ -487,6 +444,9 @@ class APIServer final : public Component
   uint16_t batch_delay_{100};  // Keep in sync with DEFAULT_BATCH_DELAY in __init__.py
   uint8_t listen_backlog_{4};  // Keep in sync with DEFAULT_LISTEN_BACKLOG in __init__.py
   bool shutting_down_ = false;
+#ifdef USE_API_HOMEASSISTANT_ACTION_RESPONSES
+  bool action_response_unsent_{false};  // a pending call waits for its "Not sent"
+#endif
   uint8_t api_connection_count_{0};
 #ifdef USE_API_OUTGOING_CONNECTION
   // Connected clients whose hello declared them a dial-back target

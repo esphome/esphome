@@ -30,6 +30,9 @@ class TestPin : public GPIOPin {
   std::function<void(bool)> on_write;
 };
 
+// 433.92 MHz, the RadioHardware frequency, as FRF: 433920000 * 2^19 / 32 MHz
+static constexpr uint32_t DEFAULT_FRF = 0x6C7AE1;
+
 // An SX127x register file behind the real software SPI bus. The first byte of each
 // transaction is the address, with bit 7 set for a write; FIFO reads and writes stream, and
 // further bytes of any other write go to the next register.
@@ -113,6 +116,9 @@ class RadioHardware {
     this->radio.set_payload_length(payload_length);
   }
 
+  uint32_t frf() const {
+    return (this->regs[REG_FRF_MSB] << 16) | (this->regs[REG_FRF_MID] << 8) | this->regs[REG_FRF_LSB];
+  }
   bool lora() const { return (this->regs[REG_OP_MODE] & MOD_LORA) != 0; }
   uint8_t mode() const { return this->regs[REG_OP_MODE] & MODE_MASK; }
   bool receiving() const { return this->mode() == MODE_RX; }
@@ -252,6 +258,11 @@ class RadioHardware {
     }
     if (addr == REG_FIFO_ADDR_PTR) {
       this->rx_pos_ = 0;
+    }
+    // Its flags clear when 1 is written to them
+    if (addr == REG_IRQ_FLAGS_1) {
+      this->regs[addr] &= ~value;
+      return;
     }
     // Writing FifoOverrun clears the flag and the FIFO
     if (addr == REG_IRQ_FLAGS2 && (value & FIFO_OVERRUN) != 0 && !this->lora()) {

@@ -387,7 +387,8 @@ esp_err_t AsyncWebServer::request_post_handler(httpd_req_t *r) {
   if (!request_has_header(r, "Content-Length")) {
     ESP_LOGW(TAG, "Content length is required for post: %s", r->uri);
     httpd_resp_send_err(r, HTTPD_411_LENGTH_REQUIRED, nullptr);
-    return ESP_OK;
+    // Close the session; an unread chunked body would otherwise be parsed as the next request
+    return ESP_FAIL;
   }
 
   if (content_type.has_value()) {
@@ -450,11 +451,13 @@ esp_err_t AsyncWebServer::request_handler_(AsyncWebServerRequest *request) const
       return ESP_OK;
     }
   }
-  if (this->on_not_found_) {
-    this->on_not_found_(request);
-    return ESP_OK;
+  if (this->on_not_found_.fn_ != nullptr) {
+    this->on_not_found_.call(request);
+  } else {
+    // An error return makes httpd close the socket without a reply
+    request->send(404);
   }
-  return ESP_ERR_NOT_FOUND;
+  return ESP_OK;
 }
 
 esp_err_t AsyncWebServer::handle_raw_body_(httpd_req_t *r, const char *content_type) {
