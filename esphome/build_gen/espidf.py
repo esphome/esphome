@@ -422,11 +422,10 @@ include($ENV{{IDF_PATH}}/tools/cmake/project.cmake)
 
 {builtin_components_property}
 
-project({CORE.name})
-
-# Link straight to the firmware.elf the dashboard and tools expect; the .bin
-# and .map keep the project name
-set_target_properties(${{CMAKE_PROJECT_NAME}}.elf PROPERTIES OUTPUT_NAME firmware.elf)
+# The project name is what ESP-IDF names the ELF, the .bin and the .map after,
+# and what esp_idf_size and idf.py read back from project_description.json;
+# firmware.* is the PlatformIO layout the dashboard and tools expect
+project(firmware)
 
 {ldgen_override_check}
 

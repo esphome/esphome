@@ -1082,11 +1082,6 @@ class MemoryAnalyzer:
     def _map_text(self) -> str | None:
         """The linker map next to the ELF, or None without a usable one."""
         map_path = self.elf_path.with_suffix(".map")
-        if not map_path.exists():
-            # ESP-IDF names the map after the project and the ELF firmware.elf
-            maps = list(self.elf_path.parent.glob("*.map"))
-            if len(maps) == 1:
-                map_path = maps[0]
         if not map_path.exists() or map_path.stat().st_size < 10000:
             return None
         # ld writes the map during the link; one much older than the ELF is from an

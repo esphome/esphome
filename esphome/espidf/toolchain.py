@@ -944,13 +944,13 @@ def run_compile(config, verbose: bool) -> int:
 
 
 def get_firmware_path() -> Path:
-    """Get the path to the compiled firmware binary.
+    """Get the path to the compiled firmware binary, ``<build>/firmware.bin``.
 
-    This is the file the build writes directly (named after the project),
-    not the copy used for OTA/factory downloads below.
+    This is the file the build writes directly, not the OTA/factory copies
+    below.
     """
     build_dir = CORE.relative_build_path("build")
-    return build_dir / f"{CORE.name}.bin"
+    return build_dir / "firmware.bin"
 
 
 def get_factory_firmware_path() -> Path:
@@ -977,12 +977,7 @@ def get_ota_firmware_path() -> Path:
 
 
 def get_built_elf_path() -> Path:
-    """Path to the ELF the build writes, ``<build>/firmware.elf``.
-
-    The generated CMakeLists names the link output ``firmware.elf`` (the
-    PlatformIO convention the dashboard and tools expect) while the
-    ``.bin`` and ``.map`` keep the project name.
-    """
+    """Path to the ELF the build writes, ``<build>/firmware.elf``."""
     return get_elf_path()
 
 
