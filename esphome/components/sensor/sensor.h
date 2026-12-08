@@ -54,20 +54,18 @@ void log_sub_sensors(const char *tag, SubSensorLabels labels, Sensor *const *sen
  protected: \
   union { \
     struct { \
-      ESPHOME_SUB_SENSORS_EACH_(MEMBER, LIST) \
+      ESPHOME_SUB_SENSORS_MEMBER_A LIST() \
     }; \
-    sensor::Sensor *sub_sensors_[0 ESPHOME_SUB_SENSORS_EACH_(COUNT, LIST)]{}; \
+    sensor::Sensor *sub_sensors_[0 ESPHOME_SUB_SENSORS_COUNT_A LIST()]{}; \
   }; \
   void dump_sub_sensors_(const char *tag) const { \
-    ESPHOME_SUB_SENSORS_LABELS_(ESPHOME_SUB_SENSORS_EACH_(LABEL, LIST)) \
+    ESPHOME_SUB_SENSORS_LABELS_(ESPHOME_SUB_SENSORS_LABEL_A LIST()) \
     sensor::log_sub_sensors(tag, LABELS, this->sub_sensors_, std::size(this->sub_sensors_)); \
   } \
 \
  public: \
-  ESPHOME_SUB_SENSORS_EACH_(SETTER, LIST)
+  ESPHOME_SUB_SENSORS_SETTER_A LIST()
 
-#define ESPHOME_SUB_SENSORS_MEMBER_(name, label) sensor::Sensor *name##_sensor_;
-#define ESPHOME_SUB_SENSORS_COUNT_(name, label) +1  // NOLINT(bugprone-macro-parentheses)
 #define ESPHOME_SUB_SENSORS_SETTER_(name, ...) \
   void set_##name##_sensor(sensor::Sensor *s) { this->name##_sensor_ = s; }
 #ifdef USE_ESP8266
@@ -79,15 +77,12 @@ void log_sub_sensors(const char *tag, SubSensorLabels labels, Sensor *const *sen
 #define ESPHOME_SUB_SENSORS_LABEL_(name, label) label,
 #endif
 
-// Apply ESPHOME_SUB_SENSORS_<what>_ to each entry of the sequence LIST, (a, "A")(b, "B"): the _A and _B macros
-// handle one entry each and name the other for the next, and the empty () after the last entry ends the walk.
-#define ESPHOME_SUB_SENSORS_EACH_(what, LIST) ESPHOME_SUB_SENSORS_##what##_A LIST()
-#define ESPHOME_SUB_SENSORS_MEMBER_A(...) \
-  __VA_OPT__(ESPHOME_SUB_SENSORS_MEMBER_(__VA_ARGS__) ESPHOME_SUB_SENSORS_MEMBER_B)
-#define ESPHOME_SUB_SENSORS_MEMBER_B(...) \
-  __VA_OPT__(ESPHOME_SUB_SENSORS_MEMBER_(__VA_ARGS__) ESPHOME_SUB_SENSORS_MEMBER_A)
-#define ESPHOME_SUB_SENSORS_COUNT_A(...) __VA_OPT__(ESPHOME_SUB_SENSORS_COUNT_(__VA_ARGS__) ESPHOME_SUB_SENSORS_COUNT_B)
-#define ESPHOME_SUB_SENSORS_COUNT_B(...) __VA_OPT__(ESPHOME_SUB_SENSORS_COUNT_(__VA_ARGS__) ESPHOME_SUB_SENSORS_COUNT_A)
+// Walk the sequence LIST, (a, "A")(b, "B"): each _A and _B macro handles one entry and names the other for the
+// next, and the empty () after the last entry ends the walk.
+#define ESPHOME_SUB_SENSORS_MEMBER_A(name, ...) __VA_OPT__(sensor::Sensor *name##_sensor_; ESPHOME_SUB_SENSORS_MEMBER_B)
+#define ESPHOME_SUB_SENSORS_MEMBER_B(name, ...) __VA_OPT__(sensor::Sensor *name##_sensor_; ESPHOME_SUB_SENSORS_MEMBER_A)
+#define ESPHOME_SUB_SENSORS_COUNT_A(...) __VA_OPT__(+1 ESPHOME_SUB_SENSORS_COUNT_B)
+#define ESPHOME_SUB_SENSORS_COUNT_B(...) __VA_OPT__(+1 ESPHOME_SUB_SENSORS_COUNT_A)
 #define ESPHOME_SUB_SENSORS_LABEL_A(...) __VA_OPT__(ESPHOME_SUB_SENSORS_LABEL_(__VA_ARGS__) ESPHOME_SUB_SENSORS_LABEL_B)
 #define ESPHOME_SUB_SENSORS_LABEL_B(...) __VA_OPT__(ESPHOME_SUB_SENSORS_LABEL_(__VA_ARGS__) ESPHOME_SUB_SENSORS_LABEL_A)
 #define ESPHOME_SUB_SENSORS_SETTER_A(...) \
@@ -95,16 +90,15 @@ void log_sub_sensors(const char *tag, SubSensorLabels labels, Sensor *const *sen
 #define ESPHOME_SUB_SENSORS_SETTER_B(...) \
   __VA_OPT__(ESPHOME_SUB_SENSORS_SETTER_(__VA_ARGS__) ESPHOME_SUB_SENSORS_SETTER_A)
 
-// Turn the comma list into that sequence, dropping empty entries (optional ones this build leaves out). Each step
-// names the next through AGAIN_ (), which only expands on the next rescan; EXPAND_ rescans 128 times. This pass
-// only copies the entries, so its rescans stay cheap.
-#define ESPHOME_SUB_SENSORS_SEQ_(...) __VA_OPT__(ESPHOME_SUB_SENSORS_EXPAND_(ESPHOME_SUB_SENSORS_STEP_(__VA_ARGS__)))
-#define ESPHOME_SUB_SENSORS_STEP_(entry, ...) \
-  entry __VA_OPT__(ESPHOME_SUB_SENSORS_AGAIN_ ESPHOME_SUB_SENSORS_PARENS_(__VA_ARGS__))
+// Turn the comma list into that sequence, two entries per step, dropping empty entries (optional ones this build
+// leaves out); the empty last argument pairs up an odd entry. AGAIN_ () only expands on the next rescan; the
+// 4 * 4 * 4 nest of SSX macros gives enough rescans for 170 entries.
+#define ESPHOME_SUB_SENSORS_SEQ_(...) \
+  __VA_OPT__(ESPHOME_SSX2_(ESPHOME_SSX2_(ESPHOME_SSX2_(ESPHOME_SSX2_(ESPHOME_SUB_SENSORS_STEP_(__VA_ARGS__, ))))))
+#define ESPHOME_SUB_SENSORS_STEP_(a, b, ...) \
+  a b __VA_OPT__(ESPHOME_SUB_SENSORS_AGAIN_ ESPHOME_SUB_SENSORS_PARENS_(__VA_ARGS__))
 #define ESPHOME_SUB_SENSORS_AGAIN_() ESPHOME_SUB_SENSORS_STEP_
 #define ESPHOME_SUB_SENSORS_PARENS_ ()
-#define ESPHOME_SUB_SENSORS_EXPAND_(...) ESPHOME_SSX3_(ESPHOME_SSX3_(__VA_ARGS__))
-#define ESPHOME_SSX3_(...) ESPHOME_SSX2_(ESPHOME_SSX2_(ESPHOME_SSX2_(ESPHOME_SSX2_(__VA_ARGS__))))
 #define ESPHOME_SSX2_(...) ESPHOME_SSX1_(ESPHOME_SSX1_(ESPHOME_SSX1_(ESPHOME_SSX1_(__VA_ARGS__))))
 #define ESPHOME_SSX1_(...) ESPHOME_SSX0_(ESPHOME_SSX0_(ESPHOME_SSX0_(ESPHOME_SSX0_(__VA_ARGS__))))
 #define ESPHOME_SSX0_(...) __VA_ARGS__
