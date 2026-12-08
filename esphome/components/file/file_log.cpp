@@ -111,6 +111,8 @@ void FileLog::sync() {
 void FileLog::on_log(uint8_t level, const char *tag, const char *message, size_t len) {
   if (level > this->level_)
     return;
+  if (this->log_ && this->path_changes_ != this->file_->get_path_changes())
+    this->log_.close();
   if (!this->log_ && !this->open_())
     return;
   if (this->max_size_ != 0 && this->size_ >= this->max_size_) {
@@ -141,6 +143,7 @@ bool FileLog::open_() {
     this->log_ = this->file_->open(FLAGS);
   if (!this->log_)
     return false;
+  this->path_changes_ = this->file_->get_path_changes();
   const int32_t size = this->log_.size();
   this->size_ = size < 0 ? 0 : static_cast<uint32_t>(size);
   return true;

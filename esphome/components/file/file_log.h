@@ -71,6 +71,7 @@ class FileLog final : public Component {
   uint32_t max_size_;
   uint32_t size_{0};
   uint8_t level_;
+  uint8_t path_changes_{0};
   bool unsynced_{false};
 };
 

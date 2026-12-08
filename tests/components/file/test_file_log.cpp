@@ -92,6 +92,20 @@ TEST_F(FileLogTest, CreatesTheDirectoryForTheLog) {
   EXPECT_NE(this->fs_.contents["/logs/day/esphome.log"].find("line\n"), std::string::npos);
 }
 
+TEST_F(FileLogTest, FollowsAPathChange) {
+  FileLog log(&this->ref_, ESPHOME_LOG_LEVEL_DEBUG, 0);
+  this->log_line_(log, "before");
+  ASSERT_TRUE(this->ref_.set_path("/new.txt"));
+  this->log_line_(log, "after set_path");
+  EXPECT_EQ(this->fs_.contents["/log.txt"].find("after"), std::string::npos);
+  EXPECT_NE(this->fs_.contents["/new.txt"].find("after set_path\n"), std::string::npos);
+  ASSERT_EQ(this->ref_.rename("/moved.txt", true), filesystem::FsError::FS_ERROR_NONE);
+  this->log_line_(log, "after rename");
+  const std::string &text = this->fs_.contents["/moved.txt"];
+  EXPECT_NE(text.find("after set_path\n"), std::string::npos);
+  EXPECT_NE(text.find("after rename\n"), std::string::npos);
+}
+
 TEST_F(FileLogTest, SyncsOnlyAfterAWrite) {
   FileLog log(&this->ref_, ESPHOME_LOG_LEVEL_DEBUG, 0);
   log.sync();

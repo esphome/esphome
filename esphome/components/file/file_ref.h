@@ -27,6 +27,8 @@ class FileRef {
   bool set_path(const char *path);
   bool set_path(const std::string &path) { return this->set_path(path.c_str()); }
   const char *get_path() const { return this->path_.get(); }
+  /// Counts path changes, so a user that keeps the file open can see that the path moved.
+  uint8_t get_path_changes() const { return this->path_changes_; }
   filesystem::Filesystem *get_filesystem() const { return this->fs_; }
 
   /// Fetch size, modification time and type in one call.
@@ -68,6 +70,7 @@ class FileRef {
   filesystem::Filesystem *fs_;
   std::unique_ptr<char[]> path_;
   size_t max_path_length_;
+  uint8_t path_changes_{0};
 };
 
 }  // namespace esphome::file

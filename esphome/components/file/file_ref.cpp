@@ -44,6 +44,7 @@ bool FileRef::set_path(const char *path) {
   const size_t len = strlen(path);
   // The new path may be part of the current one, from get_path()
   memmove(this->path_.get(), path, len + 1);
+  this->path_changes_++;
   return true;
 }
 

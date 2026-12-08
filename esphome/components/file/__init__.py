@@ -14,8 +14,9 @@ from esphome.const import (
     CONF_TIME_ID,
     CONF_TO,
 )
-from esphome.core import ID, Lambda
+from esphome.core import CORE, ID, EsphomeError, Lambda
 from esphome.cpp_generator import MockObj
+import esphome.final_validate as fv
 from esphome.schema_extractors import SCHEMA_EXTRACT, schema_extractor
 from esphome.types import ConfigType, TemplateArgsType
 
@@ -101,35 +102,79 @@ automation.register_apply_condition(
     "file.is_directory", FILE_ID_SCHEMA, "is_directory()"
 )
 
-automation.register_apply_action(
+
+def _check_new_path(name: str, config: ConfigType, key: str) -> None:
+    """Refuse a literal new path that is longer than the file's max_path_length."""
+    path = config[key]
+    if isinstance(path, Lambda):
+        return
+    limit = fv.get_declaring_config(config[CONF_ID], CORE.config)[CONF_MAX_PATH_LENGTH]
+    if len(path.encode()) > limit:
+        raise EsphomeError(
+            f"{name}: the path '{path}' is longer than {CONF_MAX_PATH_LENGTH} of '{config[CONF_ID]}' ({limit} bytes)"
+        )
+
+
+SET_PATH_SCHEMA = cv.maybe_simple_value(
+    {
+        cv.GenerateID(): cv.use_id(FileRef),
+        cv.Required(CONF_PATH): cv.templatable(filesystem.validate_path),
+    },
+    key=CONF_PATH,
+)
+_set_path_builder = automation.apply_action_builder(
     "file.set_path",
-    cv.maybe_simple_value(
-        {
-            cv.GenerateID(): cv.use_id(FileRef),
-            cv.Required(CONF_PATH): cv.templatable(filesystem.validate_path),
-        },
-        key=CONF_PATH,
-    ),
+    SET_PATH_SCHEMA,
     automation.ApplyField(CONF_PATH, "set_path", cg.std_string),
 )
+
+
+@automation.register_action(
+    "file.set_path", automation.ApplyAction, SET_PATH_SCHEMA, synchronous=True
+)
+async def file_set_path_to_code(
+    config: ConfigType,
+    action_id: ID,
+    template_arg: cg.TemplateArguments,
+    args: TemplateArgsType,
+) -> MockObj:
+    _check_new_path("file.set_path", config, CONF_PATH)
+    return await _set_path_builder(config, action_id, template_arg, args)
+
 
 automation.register_apply_action(
     "file.remove", FILE_ID_SCHEMA, automation.ApplyCall("remove()")
 )
 
-automation.register_apply_action(
+RENAME_SCHEMA = cv.Schema(
+    {
+        cv.GenerateID(): cv.use_id(FileRef),
+        cv.Required(CONF_TO): cv.templatable(filesystem.validate_path),
+        cv.Optional(CONF_UPDATE_PATH, default=True): cv.boolean,
+    }
+)
+_rename_builder = automation.apply_action_builder(
     "file.rename",
-    cv.Schema(
-        {
-            cv.GenerateID(): cv.use_id(FileRef),
-            cv.Required(CONF_TO): cv.templatable(filesystem.validate_path),
-            cv.Optional(CONF_UPDATE_PATH, default=True): cv.boolean,
-        }
-    ),
+    RENAME_SCHEMA,
     automation.ApplyCall(
         "rename({}, {})", ((CONF_TO, cg.std_string), (CONF_UPDATE_PATH, cg.bool_))
     ),
 )
+
+
+@automation.register_action(
+    "file.rename", automation.ApplyAction, RENAME_SCHEMA, synchronous=True
+)
+async def file_rename_to_code(
+    config: ConfigType,
+    action_id: ID,
+    template_arg: cg.TemplateArguments,
+    args: TemplateArgsType,
+) -> MockObj:
+    if config[CONF_UPDATE_PATH]:
+        _check_new_path("file.rename", config, CONF_TO)
+    return await _rename_builder(config, action_id, template_arg, args)
+
 
 automation.register_apply_action(
     "file.copy",
