@@ -34,7 +34,7 @@ cover:
       - logger.log: "TRIG closing"
     on_idle:
       - logger.log: "TRIG idle"
-  # Follows the door from its setup(), so after the door's own triggers
+  # A follower entry in the door's listener block, run after the door's own triggers
   - platform: copy
     name: "Door copy"
     source_id: door
