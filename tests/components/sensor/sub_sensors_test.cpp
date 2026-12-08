@@ -16,16 +16,17 @@ class NamedSensor : public Sensor {
 };
 
 // Wrappers for entries that only some builds have, as the SUB_SENSORS comment describes.
-#define TEST_KEEP(entry) entry
-#define TEST_DROP(entry)
+#define TEST_KEEP(...) __VA_ARGS__
+#define TEST_DROP(...)
 
 class TestHub {
-  SUB_SENSORS((voltage, "Voltage"), TEST_DROP((dropped, "Dropped")), (current, "Current"), TEST_KEEP((power, "Power")))
+  SUB_SENSORS((voltage, "Voltage"), TEST_DROP((dropped, "Dropped"), (gone, "Gone")), (current, "Current"),
+              TEST_KEEP((power, "Power")))
 
  public:
   void dump() const { this->dump_sub_sensors_(TAG); }
 };
-static_assert(sizeof(TestHub) == 3 * sizeof(Sensor *));  // the dropped entry takes no slot
+static_assert(sizeof(TestHub) == 3 * sizeof(Sensor *));  // dropped entries take no slot
 
 // Returns what dump() logged, without the host logger's [HH:MM:SS] prefixes so two captures compare equal.
 // The test logger only prints while it has a baud rate.
