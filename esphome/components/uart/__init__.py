@@ -555,23 +555,22 @@ def libretiny_uses_software_serial(config: ConfigType) -> bool:
     )
 
 
-def _libretiny_logger_port(logger: ConfigType) -> int | None:
-    """Hardware UART a logger with a baud rate writes to; None when the board data does not tell."""
+def _libretiny_logger_port(selection: str) -> int | None:
+    """Hardware UART a logger with this hardware_uart writes to; None when the board data does not tell."""
     from esphome.components.libretiny import get_default_uart_port, get_hardware_uarts
 
     ports = {uart.port for uart in get_hardware_uarts()}
-    selection = logger.get("hardware_uart", "DEFAULT")
     # a port the board does not have falls back to the default port
     if selection.startswith("UART") and (port := int(selection[-1])) in ports:
         return port
-    framework = fv.full_config.get()[CORE.target_platform].get("framework", {})
-    return get_default_uart_port(framework)
+    return get_default_uart_port()
 
 
 def esp8266_logger_shares_port(config: ConfigType) -> bool:
     """Whether the logger writes to the hardware UART that ESP8266UartComponent::setup() picks for this bus."""
-    logger = fv.full_config.get().get("logger")
-    if not logger or logger[CONF_BAUD_RATE] == 0:
+    from esphome.components.logger import serial_hardware_uart
+
+    if (selection := serial_hardware_uart()) is None:
         return False
     tx_num, rx_num = (
         config[pin][CONF_NUMBER] if pin in config else None
@@ -582,23 +581,23 @@ def esp8266_logger_shares_port(config: ConfigType) -> bool:
         "UART0": ESP8266_SERIAL_PINS[:1],
         "UART0_SWAP": ESP8266_SERIAL_PINS[1:],
         "UART1": ESP8266_SERIAL1_PINS,
-    }.get(logger.get("hardware_uart"), ())
+    }.get(selection, ())
     return esp8266_hardware_uart_pins(tx_num, rx_num, pairs)
 
 
 def libretiny_logger_shares_port(config: ConfigType) -> bool | None:
     """Whether the logger writes to the hardware UART of this bus; None when it cannot be told."""
     from esphome.components.libretiny import get_hardware_uarts
+    from esphome.components.logger import serial_hardware_uart
 
-    logger = fv.full_config.get().get("logger")
-    if not logger or logger[CONF_BAUD_RATE] == 0:
+    if (selection := serial_hardware_uart()) is None:
         return False
     # without pin data the port of the bus is matched at boot
     if not get_hardware_uarts():
         return None
     if (uart := _libretiny_hardware_uart(config)) is None:
         return False
-    if (port := _libretiny_logger_port(logger)) is None:
+    if (port := _libretiny_logger_port(selection)) is None:
         return None
     return uart.port == port
 

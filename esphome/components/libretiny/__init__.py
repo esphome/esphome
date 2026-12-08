@@ -27,6 +27,7 @@ from esphome.const import (
 )
 from esphome.core import CORE, EsphomeCore
 from esphome.core.config import BOARD_MAX_LENGTH
+import esphome.final_validate as fv
 from esphome.helpers import copy_file_if_changed, write_file
 from esphome.platformio.toolchain import copy_ccache_script
 from esphome.storage_json import StorageJSON
@@ -265,8 +266,12 @@ def default_uart_port_option(framework: dict):
     )
 
 
-def get_default_uart_port(framework: dict) -> int | None:
-    """Hardware UART of a logger without a port of its own; None when the board data does not tell."""
+def get_default_uart_port() -> int | None:
+    """Hardware UART of a logger without a port of its own, for final validation.
+
+    None when the board data does not tell.
+    """
+    framework = fv.full_config.get()[CORE.target_platform].get(CONF_FRAMEWORK, {})
     if (default := default_uart_port_option(framework)) is not None:
         # decimal, hex or octal; an option can be an expression of the SDK
         try:
