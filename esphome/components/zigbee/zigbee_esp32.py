@@ -458,7 +458,13 @@ def _validate_custom_attribute(config):
 
     # Set CONF_MAX_LENGTH to string length
     if config[CONF_TYPE] == "STRING":
-        config[CONF_MAX_LENGTH] = len(config[CONF_VALUE])
+        length = len(config[CONF_VALUE].encode("utf-8"))
+        if length > 254:
+            raise cv.Invalid(
+                "String attributes must not exceed 254 UTF-8 bytes",
+                path=[CONF_VALUE],
+            )
+        config[CONF_MAX_LENGTH] = length
 
     return config
 
@@ -550,6 +556,7 @@ async def attributes_to_code(
         if attr.get(CONF_ID) is None:
             cg.add(
                 var.add_attr(
+                    cg.TemplateArguments(get_c_type(attr[CONF_TYPE])),
                     ep_num,
                     CLUSTER_ID.get(cl[CONF_CLUSTER_ID], cl[CONF_CLUSTER_ID]),
                     CLUSTER_ROLE[cl[CONF_ROLE]],
