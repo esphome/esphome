@@ -165,7 +165,7 @@ class AS734XComponent : public PollingComponent, public i2c::I2CDevice {
   std::array<float, NUM_BANDS> channel_correction_;
   std::array<float, NUM_BANDS> basic_counts_{};
   std::array<uint16_t, NUM_BANDS> raw_counts_{};
-  const ChipInfo *chip_;  // in flash, read field by field with progmem_memcpy
+  const ChipInfo *chip_;  // in flash, read field by field with progmem_load
   uint32_t start_ms_{0};
   uint32_t integration_ms_{0};
   uint32_t timeout_ms_{0};
