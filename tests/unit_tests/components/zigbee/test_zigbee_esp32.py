@@ -23,7 +23,7 @@ from esphome.components.zigbee.zigbee_esp32 import (
     add_zigbee_defines,
 )
 import esphome.config_validation as cv
-from esphome.const import CONF_TYPE
+from esphome.const import CONF_TYPE, CONF_VALUE
 from esphome.core import CORE
 
 
@@ -137,6 +137,77 @@ def test_endpoint_schema_rejects_duplicate_attribute_ids() -> None:
         patch.object(CORE, "data", {}),
         pytest.raises(cv.Invalid, match="Attributes 1 defined more than once"),
     ):
+        ESP32_ENDPOINT_SCHEMA(endpoint)
+
+
+@pytest.mark.parametrize(
+    ("attr_type", "value"),
+    [("UINT8", 256), ("INT8", -129)],
+)
+def test_endpoint_schema_rejects_out_of_range_attribute_values(
+    attr_type: str, value: int
+) -> None:
+    endpoint = {
+        "number": 1,
+        CONF_CLUSTERS: [
+            {
+                CONF_CLUSTER_ID: "ON_OFF",
+                CONF_ATTRIBUTES: [
+                    {
+                        CONF_ATTRIBUTE_ID: 1,
+                        CONF_TYPE: attr_type,
+                        CONF_VALUE: value,
+                    }
+                ],
+            }
+        ],
+    }
+
+    with patch.object(CORE, "data", {}), pytest.raises(cv.Invalid):
+        ESP32_ENDPOINT_SCHEMA(endpoint)
+
+
+def test_endpoint_schema_accepts_minimum_int8_attribute_value() -> None:
+    endpoint = {
+        "number": 1,
+        CONF_CLUSTERS: [
+            {
+                CONF_CLUSTER_ID: "ON_OFF",
+                CONF_ATTRIBUTES: [
+                    {
+                        CONF_ATTRIBUTE_ID: 1,
+                        CONF_TYPE: "INT8",
+                        CONF_VALUE: -128,
+                    }
+                ],
+            }
+        ],
+    }
+
+    with patch.object(CORE, "data", {}):
+        validated = ESP32_ENDPOINT_SCHEMA(endpoint)
+
+    assert validated[CONF_CLUSTERS][0][CONF_ATTRIBUTES][0][CONF_VALUE] == -128
+
+
+def test_endpoint_schema_rejects_string_over_utf8_byte_limit() -> None:
+    endpoint = {
+        "number": 1,
+        CONF_CLUSTERS: [
+            {
+                CONF_CLUSTER_ID: "ON_OFF",
+                CONF_ATTRIBUTES: [
+                    {
+                        CONF_ATTRIBUTE_ID: 1,
+                        CONF_TYPE: "STRING",
+                        CONF_VALUE: "é" * 128,
+                    }
+                ],
+            }
+        ],
+    }
+
+    with patch.object(CORE, "data", {}), pytest.raises(cv.Invalid):
         ESP32_ENDPOINT_SCHEMA(endpoint)
 
 
