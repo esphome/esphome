@@ -121,12 +121,6 @@ void BMI270Component::setup() {
     return;
   delay(5);
 
-  // Configure advanced power save and FIFO self-wakeup
-  uint8_t pwr_conf_data = (this->power_save_enabled_ ? BMI270_PWR_CONF_ADV_POWER_SAVE : 0x00) |
-                          (this->fifo_self_wakeup_ ? BMI270_PWR_CONF_FIFO_SELF_WAKEUP : 0x00);
-  if (!this->setup_check(this->write_byte(BMI270_REG_PWR_CONF, pwr_conf_data)))
-    return;
-
 #ifdef USE_BMI270_BMM150
   // A missing magnetometer only disables magnetometer reporting
   if (this->aux_device_ == BMI270_AUX_DEVICE_BMM150) {
@@ -311,6 +305,12 @@ void BMI270Component::setup() {
                               (this->pin2_output_enabled_ ? BMI270_INT_IO_CTRL_OUTPUT_EN : 0x0) |
                               (this->pin2_input_enabled_ ? BMI270_INT_IO_CTRL_INPUT_EN : 0x0);
   if (!this->setup_check(this->write_byte(BMI270_REG_INT2_IO_CTRL, int2_io_ctrl_data)))
+    return;
+
+  // Configure advanced power save and FIFO self-wakeup
+  uint8_t pwr_conf_data = (this->power_save_enabled_ ? BMI270_PWR_CONF_ADV_POWER_SAVE : 0x00) |
+                          (this->fifo_self_wakeup_ ? BMI270_PWR_CONF_FIFO_SELF_WAKEUP : 0x00);
+  if (!this->setup_check(this->write_byte(BMI270_REG_PWR_CONF, pwr_conf_data)))
     return;
 }
 
