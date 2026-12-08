@@ -40,9 +40,7 @@ struct mopeka_std_package {  // NOLINT(readability-identifier-naming,altera-stru
 } __attribute__((packed));
 
 class MopekaStdCheck final : public ble_device_base::ESPBTDeviceListener {
-  SUB_SENSORS((level, "Level")                  //
-              (temperature, "Temperature")      //
-              (battery_level, "Battery Level")  //
+  SUB_SENSORS((level, "Level"), (temperature, "Temperature"), (battery_level, "Battery Level"),
               (distance, "Reading Distance"))
 
  public:

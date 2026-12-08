@@ -137,8 +137,7 @@ class LIS2DW12Component : public PollingComponent {
 #endif
 
 #ifdef USE_SENSOR
-  SUB_SENSORS((acceleration_x, "Acceleration X")  //
-              (acceleration_y, "Acceleration Y")  //
+  SUB_SENSORS((acceleration_x, "Acceleration X"), (acceleration_y, "Acceleration Y"),
               (acceleration_z, "Acceleration Z"))
 #endif
 

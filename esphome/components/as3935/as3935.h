@@ -62,8 +62,7 @@ enum AS3935Values {
 
 class AS3935Component : public Component {
 #ifdef USE_SENSOR
-  SUB_SENSORS((distance, "Distance")  //
-              (lightning_energy, "Lightning energy"))
+  SUB_SENSORS((distance, "Distance"), (lightning_energy, "Lightning energy"))
 #endif
 
 #ifdef USE_BINARY_SENSOR

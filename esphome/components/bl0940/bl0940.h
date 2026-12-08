@@ -36,11 +36,9 @@ struct DataPacket {
 class BL0940 final : public PollingComponent, public uart::UARTDevice {
  public:
   // Sensor setters
-  SUB_SENSORS((voltage, "Voltage")                            //
-              (current, "Current")                            //
-              (power, "Power")                                // Power sensor (can be negative for bidirectional)
-              (energy, "Energy")                              //
-              (internal_temperature, "Internal temperature")  //
+  SUB_SENSORS((voltage, "Voltage"), (current, "Current"),
+              (power, "Power"),  // Power sensor (can be negative for bidirectional),
+              (energy, "Energy"), (internal_temperature, "Internal temperature"),
               (external_temperature, "External temperature"))
 
   // Configuration setters

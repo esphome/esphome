@@ -7,8 +7,7 @@
 namespace esphome::am2320 {
 
 class AM2320Component final : public PollingComponent, public i2c::I2CDevice {
-  SUB_SENSORS((temperature, "Temperature")  //
-              (humidity, "Humidity"))
+  SUB_SENSORS((temperature, "Temperature"), (humidity, "Humidity"))
 
  public:
   void setup() override;

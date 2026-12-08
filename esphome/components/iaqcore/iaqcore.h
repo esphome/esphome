@@ -7,8 +7,7 @@
 namespace esphome::iaqcore {
 
 class IAQCore final : public PollingComponent, public i2c::I2CDevice {
-  SUB_SENSORS((co2, "CO2")  //
-              (tvoc, "TVOC"))
+  SUB_SENSORS((co2, "CO2"), (tvoc, "TVOC"))
 
  public:
   void setup() override;

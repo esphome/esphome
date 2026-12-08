@@ -233,8 +233,7 @@ class MSA3xxComponent final : public PollingComponent, public i2c::I2CDevice {
 #endif
 
 #ifdef USE_SENSOR
-  SUB_SENSORS((acceleration_x, "Acceleration X")  //
-              (acceleration_y, "Acceleration Y")  //
+  SUB_SENSORS((acceleration_x, "Acceleration X"), (acceleration_y, "Acceleration Y"),
               (acceleration_z, "Acceleration Z"))
 #endif
 

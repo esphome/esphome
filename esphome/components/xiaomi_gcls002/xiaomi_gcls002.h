@@ -6,9 +6,7 @@
 namespace esphome::xiaomi_gcls002 {
 
 class XiaomiGCLS002 final : public xiaomi_ble::XiaomiDevice {
-  SUB_SENSORS((temperature, "Temperature")    //
-              (moisture, "Moisture")          //
-              (conductivity, "Conductivity")  //
+  SUB_SENSORS((temperature, "Temperature"), (moisture, "Moisture"), (conductivity, "Conductivity"),
               (illuminance, "Illuminance"))
 
  public:

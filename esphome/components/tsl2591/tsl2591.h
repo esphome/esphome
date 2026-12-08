@@ -228,11 +228,8 @@ class TSL2591Component final : public PollingComponent, public i2c::I2CDevice {
 
   // ========== INTERNAL METHODS ==========
   // (In most use cases you won't need these. They're for ESPHome integration use.)
-  SUB_SENSORS((full_spectrum, "Full spectrum")  //
-              (actual_gain, "Actual gain")      //
-              (infrared, "Infrared")            //
-              (visible, "Visible")              //
-              (calculated_lux, "Calculated lux"))
+  SUB_SENSORS((full_spectrum, "Full spectrum"), (actual_gain, "Actual gain"), (infrared, "Infrared"),
+              (visible, "Visible"), (calculated_lux, "Calculated lux"))
   /** Used by ESPHome framework. Does NOT actually set the value on the device. */
   void set_integration_time(TSL2591IntegrationTime integration_time) { this->integration_time_ = integration_time; }
   /** Used by ESPHome framework. Does NOT actually set the value on the device. */

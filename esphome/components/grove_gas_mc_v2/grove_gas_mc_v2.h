@@ -8,9 +8,7 @@
 namespace esphome::grove_gas_mc_v2 {
 
 class GroveGasMultichannelV2Component final : public PollingComponent, public i2c::I2CDevice {
-  SUB_SENSORS((tvoc, "TVOC")                          //
-              (carbon_monoxide, "Carbon Monoxide")    //
-              (nitrogen_dioxide, "Nitrogen Dioxide")  //
+  SUB_SENSORS((tvoc, "TVOC"), (carbon_monoxide, "Carbon Monoxide"), (nitrogen_dioxide, "Nitrogen Dioxide"),
               (ethanol, "Ethanol"))
 
  public:

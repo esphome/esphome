@@ -68,9 +68,7 @@ enum class ReadResult : uint8_t {
 
 class UFM01Component : public uart::UARTDevice, public Component {
 #ifdef USE_SENSOR
-  SUB_SENSORS((accumulated_flow, "Accumulated Flow")  //
-              (flow, "Flow")                          //
-              (temperature, "Temperature"))
+  SUB_SENSORS((accumulated_flow, "Accumulated Flow"), (flow, "Flow"), (temperature, "Temperature"))
 #endif
 
 #ifdef USE_BINARY_SENSOR

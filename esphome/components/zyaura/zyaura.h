@@ -61,9 +61,7 @@ class ZyAuraSensor final : public PollingComponent {
  public:
   void set_pin_clock(InternalGPIOPin *pin) { pin_clock_ = pin; }
   void set_pin_data(InternalGPIOPin *pin) { pin_data_ = pin; }
-  SUB_SENSORS((co2, "CO2")                  //
-              (temperature, "Temperature")  //
-              (humidity, "Humidity"))
+  SUB_SENSORS((co2, "CO2"), (temperature, "Temperature"), (humidity, "Humidity"))
 
   void setup() override { this->store_.setup(this->pin_clock_, this->pin_data_); }
   void dump_config() override;

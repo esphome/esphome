@@ -92,14 +92,9 @@ class SEN5XComponent final : public PollingComponent, public sensirion_common::S
   bool initialized_{false};
   bool store_baseline_{false};
 
-  SUB_SENSORS((pm_1_0, "PM  1.0")   //
-              (pm_2_5, "PM  2.5")   //
-              (pm_4_0, "PM  4.0")   //
-              (pm_10_0, "PM 10.0")  //
+  SUB_SENSORS((pm_1_0, "PM  1.0"), (pm_2_5, "PM  2.5"), (pm_4_0, "PM  4.0"), (pm_10_0, "PM 10.0"),
               // SEN54 and SEN55 only
-              (temperature, "Temperature")  //
-              (humidity, "Humidity")        //
-              (voc_index, "VOC")            //
+              (temperature, "Temperature"), (humidity, "Humidity"), (voc_index, "VOC"),
               // SEN55 only
               (nox_index, "NOx"))
 

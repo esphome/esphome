@@ -10,14 +10,9 @@ class PylontechSensor final : public PylontechListener {
   explicit PylontechSensor(uint8_t bat_num) : PylontechListener(bat_num) {}
   void dump_config() override;
 
-  SUB_SENSORS((voltage, "Voltage")                    //
-              (current, "Current")                    //
-              (temperature, "Temperature")            //
-              (temperature_low, "Temperature low")    //
-              (temperature_high, "Temperature high")  //
-              (voltage_low, "Voltage low")            //
-              (voltage_high, "Voltage high")          //
-              (coulomb, "Coulomb")                    //
+  SUB_SENSORS((voltage, "Voltage"), (current, "Current"), (temperature, "Temperature"),
+              (temperature_low, "Temperature low"), (temperature_high, "Temperature high"),
+              (voltage_low, "Voltage low"), (voltage_high, "Voltage high"), (coulomb, "Coulomb"),
               (mos_temperature, "MOS Temperature"))
 
   void on_line_read(LineContents *line) override;

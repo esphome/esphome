@@ -28,8 +28,7 @@
 namespace esphome::am2315c {
 
 class AM2315C final : public PollingComponent, public i2c::I2CDevice {
-  SUB_SENSORS((temperature, "Temperature")  //
-              (humidity, "Humidity"))
+  SUB_SENSORS((temperature, "Temperature"), (humidity, "Humidity"))
 
  public:
   void dump_config() override;

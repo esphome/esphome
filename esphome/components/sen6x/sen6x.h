@@ -70,21 +70,10 @@ inline constexpr uint16_t PRESSURE_UNSET = 0;
 #endif
 
 class SEN6XComponent final : public PollingComponent, public sensirion_common::SensirionI2CDevice {
-  SUB_SENSORS((pm_1_0, "PM  1.0")               //
-              (pm_2_5, "PM  2.5")               //
-              (pm_4_0, "PM  4.0")               //
-              (pm_10_0, "PM 10.0")              //
-              (temperature, "Temperature")      //
-              (humidity, "Humidity")            //
-              (voc_index, "VOC")                //
-              (nox_index, "NOx")                //
-              (co2, "CO2")                      //
-              (formaldehyde, "HCHO")            //
-              SEN6X_PMC((pmc_0_5, "PMC  0.5"))  //
-              SEN6X_PMC((pmc_1_0, "PMC  1.0"))  //
-              SEN6X_PMC((pmc_2_5, "PMC  2.5"))  //
-              SEN6X_PMC((pmc_4_0, "PMC  4.0"))  //
-              SEN6X_PMC((pmc_10_0, "PMC 10.0")))
+  SUB_SENSORS((pm_1_0, "PM  1.0"), (pm_2_5, "PM  2.5"), (pm_4_0, "PM  4.0"), (pm_10_0, "PM 10.0"),
+              (temperature, "Temperature"), (humidity, "Humidity"), (voc_index, "VOC"), (nox_index, "NOx"),
+              (co2, "CO2"), (formaldehyde, "HCHO"), SEN6X_PMC((pmc_0_5, "PMC  0.5")), SEN6X_PMC((pmc_1_0, "PMC  1.0")),
+              SEN6X_PMC((pmc_2_5, "PMC  2.5")), SEN6X_PMC((pmc_4_0, "PMC  4.0")), SEN6X_PMC((pmc_10_0, "PMC 10.0")))
   // Input sensors for compensation
   SUB_SENSOR(ambient_pressure_source)
 

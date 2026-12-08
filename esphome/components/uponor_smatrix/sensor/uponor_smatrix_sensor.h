@@ -6,9 +6,7 @@
 namespace esphome::uponor_smatrix {
 
 class UponorSmatrixSensor final : public sensor::Sensor, public UponorSmatrixDevice {
-  SUB_SENSORS((temperature, "Temperature")                    //
-              (external_temperature, "External Temperature")  //
-              (humidity, "Humidity")                          //
+  SUB_SENSORS((temperature, "Temperature"), (external_temperature, "External Temperature"), (humidity, "Humidity"),
               (target_temperature, "Target Temperature"))
 
  public:

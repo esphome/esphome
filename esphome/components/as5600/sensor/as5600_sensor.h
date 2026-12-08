@@ -10,9 +10,7 @@
 namespace esphome::as5600 {
 
 class AS5600Sensor final : public PollingComponent, public Parented<AS5600Component>, public sensor::Sensor {
-  SUB_SENSORS((raw_position, "Raw Position Sensor")  //
-              (gain, "Gain Sensor")                  //
-              (magnitude, "Magnitude Sensor")        //
+  SUB_SENSORS((raw_position, "Raw Position Sensor"), (gain, "Gain Sensor"), (magnitude, "Magnitude Sensor"),
               (status, "Status Sensor"))
 
  public:

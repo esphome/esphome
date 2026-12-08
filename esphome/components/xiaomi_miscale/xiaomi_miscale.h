@@ -14,8 +14,7 @@ struct ParseResult {
 };
 
 class XiaomiMiscale final : public ble_device_base::ESPBTDeviceListener {
-  SUB_SENSORS((weight, "Weight")  //
-              (impedance, "Impedance"))
+  SUB_SENSORS((weight, "Weight"), (impedance, "Impedance"))
 
  public:
   void set_address(uint64_t address) { address_ = address; };

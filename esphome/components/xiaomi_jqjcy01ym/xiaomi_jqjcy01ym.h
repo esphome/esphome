@@ -6,9 +6,7 @@
 namespace esphome::xiaomi_jqjcy01ym {
 
 class XiaomiJQJCY01YM final : public xiaomi_ble::XiaomiDevice {
-  SUB_SENSORS((temperature, "Temperature")    //
-              (humidity, "Humidity")          //
-              (formaldehyde, "Formaldehyde")  //
+  SUB_SENSORS((temperature, "Temperature"), (humidity, "Humidity"), (formaldehyde, "Formaldehyde"),
               (battery_level, "Battery Level"))
 
  public:

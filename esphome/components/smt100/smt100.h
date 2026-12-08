@@ -31,10 +31,7 @@ class SMT100Component final : public PollingComponent, public uart::UARTDevice {
   void loop() override;
   void update() override;
 
-  SUB_SENSORS((counts, "Counts")              //
-              (permittivity, "Permittivity")  //
-              (temperature, "Temperature")    //
-              (moisture, "Moisture")          //
+  SUB_SENSORS((counts, "Counts"), (permittivity, "Permittivity"), (temperature, "Temperature"), (moisture, "Moisture"),
               (voltage, "Voltage"))
 
  protected:

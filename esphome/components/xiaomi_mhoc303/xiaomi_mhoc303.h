@@ -6,9 +6,7 @@
 namespace esphome::xiaomi_mhoc303 {
 
 class XiaomiMHOC303 final : public xiaomi_ble::XiaomiDevice {
-  SUB_SENSORS((temperature, "Temperature")  //
-              (humidity, "Humidity")        //
-              (battery_level, "Battery Level"))
+  SUB_SENSORS((temperature, "Temperature"), (humidity, "Humidity"), (battery_level, "Battery Level"))
 
  public:
   void dump_child_config() override;

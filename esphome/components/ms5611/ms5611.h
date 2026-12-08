@@ -7,8 +7,7 @@
 namespace esphome::ms5611 {
 
 class MS5611Component final : public PollingComponent, public i2c::I2CDevice {
-  SUB_SENSORS((temperature, "Temperature")  //
-              (pressure, "Pressure"))
+  SUB_SENSORS((temperature, "Temperature"), (pressure, "Pressure"))
 
  public:
   void setup() override;

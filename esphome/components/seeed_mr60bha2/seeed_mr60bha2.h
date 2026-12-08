@@ -41,9 +41,7 @@ class MR60BHA2Component final : public Component,
   SUB_BINARY_SENSOR(has_target);
 #endif
 #ifdef USE_SENSOR
-  SUB_SENSORS((breath_rate, "Breath Rate Sensor")  //
-              (heart_rate, "Heart Rate Sensor")    //
-              (distance, "Distance Sensor")        //
+  SUB_SENSORS((breath_rate, "Breath Rate Sensor"), (heart_rate, "Heart Rate Sensor"), (distance, "Distance Sensor"),
               (num_targets, "Target Number Sensor"))
 #endif
 

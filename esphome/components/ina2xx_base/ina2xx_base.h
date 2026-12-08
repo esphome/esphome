@@ -127,15 +127,9 @@ class INA2XX : public PollingComponent {
   void set_shunt_tempco(uint16_t coeff) { this->shunt_tempco_ppm_c_ = coeff; }
   void set_reset_on_boot(bool reset) { this->reset_on_boot_ = reset; }
 
-  SUB_SENSORS((shunt_voltage, "Shunt Voltage")  //
-              (bus_voltage, "Bus Voltage")      //
-              (temperature, "Die Temperature")  //
-              (current, "Current")              //
-              (power, "Power")                  //
-              (energy_joules, "Energy J")       //
-              (energy, "Energy Wh")             //
-              (charge_coulombs, "Charge C")     //
-              (charge, "Charge Ah"))
+  SUB_SENSORS((shunt_voltage, "Shunt Voltage"), (bus_voltage, "Bus Voltage"), (temperature, "Die Temperature"),
+              (current, "Current"), (power, "Power"), (energy_joules, "Energy J"), (energy, "Energy Wh"),
+              (charge_coulombs, "Charge C"), (charge, "Charge Ah"))
 
   void set_model(INAModel model) { this->ina_model_ = model; }
 

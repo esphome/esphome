@@ -48,32 +48,23 @@ class SelecMeter final : public PollingComponent, public modbus::ModbusClientDev
   SUB_BINARY_SENSOR(dg_sensing)
 #endif
 
-  SUB_SENSORS((total_active_energy, "Total Active Energy")                                  //
-              (import_active_energy, "Import Active Energy")                                //
-              (export_active_energy, "Export Active Energy")                                //
-              (total_reactive_energy, "Total Reactive Energy")                              //
-              (import_reactive_energy, "Import Reactive Energy")                            //
-              (export_reactive_energy, "Export Reactive Energy")                            //
-              (apparent_energy, "Apparent Energy")                                          //
-              (active_power, "Active Power")                                                //
-              (reactive_power, "Reactive Power")                                            //
-              (apparent_power, "Apparent Power")                                            //
-              (voltage, "Voltage")                                                          //
-              (current, "Current")                                                          //
-              (power_factor, "Power Factor")                                                //
-              (frequency, "Frequency")                                                      //
-              (maximum_demand_active_power, "Maximum Demand Active Power")                  //
-              (maximum_demand_reactive_power, "Maximum Demand Reactive Power")              //
-              (maximum_demand_apparent_power, "Maximum Demand Apparent Power")              //
-              SELEC_METER_EM4M((voltage_l12, "Voltage L1-L2"))                              //
-              SELEC_METER_EM4M((voltage_l23, "Voltage L2-L3"))                              //
-              SELEC_METER_EM4M((voltage_l31, "Voltage L3-L1"))                              //
-              SELEC_METER_EM4M((average_voltage_ll, "Average Voltage LL"))                  //
-              SELEC_METER_EM4M((net_active_energy_mains, "Net Active Energy (Mains)"))      //
-              SELEC_METER_EM4M((net_reactive_energy_mains, "Net Reactive Energy (Mains)"))  //
-              SELEC_METER_EM4M((net_apparent_energy_mains, "Net Apparent Energy (Mains)"))  //
-              SELEC_METER_EM4M((net_active_energy_dg, "Net Active Energy (DG)"))            //
-              SELEC_METER_EM4M((net_reactive_energy_dg, "Net Reactive Energy (DG)"))        //
+  SUB_SENSORS((total_active_energy, "Total Active Energy"), (import_active_energy, "Import Active Energy"),
+              (export_active_energy, "Export Active Energy"), (total_reactive_energy, "Total Reactive Energy"),
+              (import_reactive_energy, "Import Reactive Energy"), (export_reactive_energy, "Export Reactive Energy"),
+              (apparent_energy, "Apparent Energy"), (active_power, "Active Power"), (reactive_power, "Reactive Power"),
+              (apparent_power, "Apparent Power"), (voltage, "Voltage"), (current, "Current"),
+              (power_factor, "Power Factor"), (frequency, "Frequency"),
+              (maximum_demand_active_power, "Maximum Demand Active Power"),
+              (maximum_demand_reactive_power, "Maximum Demand Reactive Power"),
+              (maximum_demand_apparent_power, "Maximum Demand Apparent Power"),
+              SELEC_METER_EM4M((voltage_l12, "Voltage L1-L2")), SELEC_METER_EM4M((voltage_l23, "Voltage L2-L3")),
+              SELEC_METER_EM4M((voltage_l31, "Voltage L3-L1")),
+              SELEC_METER_EM4M((average_voltage_ll, "Average Voltage LL")),
+              SELEC_METER_EM4M((net_active_energy_mains, "Net Active Energy (Mains)")),
+              SELEC_METER_EM4M((net_reactive_energy_mains, "Net Reactive Energy (Mains)")),
+              SELEC_METER_EM4M((net_apparent_energy_mains, "Net Apparent Energy (Mains)")),
+              SELEC_METER_EM4M((net_active_energy_dg, "Net Active Energy (DG)")),
+              SELEC_METER_EM4M((net_reactive_energy_dg, "Net Reactive Energy (DG)")),
               SELEC_METER_EM4M((net_apparent_energy_dg, "Net Apparent Energy (DG)")))
 
  public:

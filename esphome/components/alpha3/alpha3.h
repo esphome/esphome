@@ -32,11 +32,7 @@ static const int16_t GENI_RESPONSE_MOTOR_POWER_OFFSET = 16;  // not sure
 static const int16_t GENI_RESPONSE_MOTOR_SPEED_OFFSET = 20;
 
 class Alpha3 final : public esphome::ble_client::BLEClientNode, public PollingComponent {
-  SUB_SENSORS((flow, "Flow")        //
-              (head, "Head")        //
-              (power, "Power")      //
-              (current, "Current")  //
-              (speed, "Speed")      //
+  SUB_SENSORS((flow, "Flow"), (head, "Head"), (power, "Power"), (current, "Current"), (speed, "Speed"),
               (voltage, "Voltage"))
 
  public:

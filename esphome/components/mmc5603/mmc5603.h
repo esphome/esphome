@@ -13,9 +13,7 @@ enum MMC5603Datarate {
 };
 
 class MMC5603Component final : public PollingComponent, public i2c::I2CDevice {
-  SUB_SENSORS((field_strength_x, "X Axis")  //
-              (field_strength_y, "Y Axis")  //
-              (field_strength_z, "Z Axis")  //
+  SUB_SENSORS((field_strength_x, "X Axis"), (field_strength_y, "Y Axis"), (field_strength_z, "Z Axis"),
               (heading, "Heading"))
 
  public:

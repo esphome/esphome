@@ -6,11 +6,8 @@
 namespace esphome::xiaomi_hhccjcy01 {
 
 class XiaomiHHCCJCY01 final : public xiaomi_ble::XiaomiDevice {
-  SUB_SENSORS((temperature, "Temperature")    //
-              (moisture, "Moisture")          //
-              (conductivity, "Conductivity")  //
-              (illuminance, "Illuminance")    //
-              (battery_level, "Battery Level"))
+  SUB_SENSORS((temperature, "Temperature"), (moisture, "Moisture"), (conductivity, "Conductivity"),
+              (illuminance, "Illuminance"), (battery_level, "Battery Level"))
 
  public:
   void dump_child_config() override;

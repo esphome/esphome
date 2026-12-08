@@ -50,8 +50,7 @@ enum BMP280IIRFilter {
 
 /// This class implements support for the BMP280 Temperature+Pressure sensor.
 class BMP280Component : public PollingComponent {
-  SUB_SENSORS((temperature, "Temperature")  //
-              (pressure, "Pressure"))
+  SUB_SENSORS((temperature, "Temperature"), (pressure, "Pressure"))
 
  public:
   /// Set the oversampling value for the temperature sensor. Default is 16x.

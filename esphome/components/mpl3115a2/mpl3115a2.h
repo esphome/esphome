@@ -81,9 +81,7 @@ enum {
 };
 
 class MPL3115A2Component final : public PollingComponent, public i2c::I2CDevice {
-  SUB_SENSORS((temperature, "Temperature")  //
-              (altitude, "Altitude")        //
-              (pressure, "Pressure"))
+  SUB_SENSORS((temperature, "Temperature"), (altitude, "Altitude"), (pressure, "Pressure"))
 
  public:
   void setup() override;

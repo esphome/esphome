@@ -20,8 +20,7 @@ enum MHZ19DetectionRange : uint8_t {
 };
 
 class MHZ19Component final : public PollingComponent, public uart::UARTDevice {
-  SUB_SENSORS((temperature, "Temperature")  //
-              (co2, "CO2"))
+  SUB_SENSORS((temperature, "Temperature"), (co2, "CO2"))
 
  public:
   void setup() override;

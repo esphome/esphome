@@ -16,9 +16,7 @@ struct ParseResult {
 };
 
 class PVVXMiThermometer final : public ble_device_base::ESPBTDeviceListener {
-  SUB_SENSORS((temperature, "Temperature")      //
-              (humidity, "Humidity")            //
-              (battery_level, "Battery Level")  //
+  SUB_SENSORS((temperature, "Temperature"), (humidity, "Humidity"), (battery_level, "Battery Level"),
               (battery_voltage, "Battery Voltage"))
   SUB_SENSOR(signal_strength)
 
