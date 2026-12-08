@@ -8,12 +8,12 @@ detection keys and the decoder.
 from pathlib import Path
 
 import esphome.codegen as cg
-from esphome.components.tflite_image import FRAME_SCHEMA, build_pipeline
-from esphome.components.tflite_micro_runtime import (
-    PER_MODEL_SCHEMA,
-    declare_model,
-    final_validate,
+from esphome.components.tflite_image import (
+    FRAME_SCHEMA,
+    build_pipeline,
+    final_validate_image,
 )
+from esphome.components.tflite_micro_runtime import PER_MODEL_SCHEMA, declare_model
 from esphome.components.tflite_model_io.model_reader import read_model_io
 from esphome.components.tflite_output_processor import CONF_DECODER_ID
 import esphome.config_validation as cv
@@ -25,7 +25,6 @@ DOMAIN = "tflite_detection"
 # The library components are loaded for the model; only this one appears in the YAML.
 AUTO_LOAD = ["tflite_image", "tflite_micro_runtime"]
 MULTI_CONF = True
-FINAL_VALIDATE_SCHEMA = final_validate
 
 CONF_SCORE_THRESHOLD = "score_threshold"
 CONF_MAX_DETECTIONS = "max_detections"
@@ -53,7 +52,10 @@ CONFIG_SCHEMA = cv.All(
 
 def validate_model_io(model_path: Path) -> None:
     """Reject a model whose outputs the detection decoder cannot read."""
-    model_io = read_model_io(model_path)
+    try:
+        model_io = read_model_io(model_path)
+    except ValueError as err:
+        raise cv.Invalid(str(err)) from err
     name = Path(str(model_path)).name
     if len(model_io.outputs) != 4:
         raise cv.Invalid(
@@ -66,6 +68,14 @@ def validate_model_io(model_path: Path) -> None:
             f"Model '{name}' declares the boxes tensor {list(boxes)}; the decoder "
             f"needs [1, N, 4]"
         )
+
+
+def _final_validate(config: ConfigType) -> None:
+    """Check the model while validating, so a bad one is a config error."""
+    validate_model_io(final_validate_image(config))
+
+
+FINAL_VALIDATE_SCHEMA = _final_validate
 
 
 async def configure(var: cg.MockObj, config: ConfigType, model_path: Path) -> None:
