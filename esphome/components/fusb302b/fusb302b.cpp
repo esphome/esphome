@@ -472,12 +472,12 @@ void FUSB302B::detach_() {
   this->waiting_for_source_caps_ = false;
   this->request_pending_ = false;
   // Stop sending GoodCRC. If the chip acknowledged capabilities before the next attach, the source would wait for a
-  // request that never comes and reset the connection. If this write fails, the reset in init_chip_() turns it off.
-  if (!this->write_byte(FUSB_SWITCHES1, FUSB_SWITCHES1_SPECREV_REV2)) {
+  // request that never comes and reset the connection. If a write fails, the software reset in init_chip_() does the
+  // same once the chip answers again.
+  if (!this->write_byte(FUSB_SWITCHES1, FUSB_SWITCHES1_SPECREV_REV2) || !this->reset_pd_()) {
     this->enter_error_();
     return;
   }
-  this->reset_pd_();
   this->clear_contract_();
   this->set_state_(PdState::PD_STATE_DISCONNECTED);
 }
