@@ -66,7 +66,6 @@ WORD_MAX = 0xFFFFFFFF
 # The DSP runs at 96 kHz whatever the input rate (TI process flows SLOA263A, SLAA786A)
 DESIGN_SAMPLE_RATE = 96000.0
 BOOST_LIMIT_DB = 0.1
-BOOST_CHECK_MIN_HZ = 5.0  # the boost check covers 5 Hz to Nyquist
 
 
 @dataclass(frozen=True)
@@ -171,7 +170,7 @@ def _phi_terms(x0: float, x1: float, x2: float) -> tuple[float, float, float]:
 
 
 def peak_gain(values: list[float]) -> tuple[float, float]:
-    """Peak gain in dB of a stable biquad (TI signs) from 5 Hz to Nyquist at 96 kHz, and its frequency"""
+    """Peak gain in dB of a stable biquad (TI signs) from 0 Hz to Nyquist at 96 kHz, and its frequency"""
     b0, b1, b2, a1, a2 = values
     n = _phi_terms(b0, b1, b2)
     d = _phi_terms(1.0, -a1, -a2)  # TI signs: the denominator is 1 - a1 z^-1 - a2 z^-2
@@ -186,8 +185,7 @@ def peak_gain(values: list[float]) -> tuple[float, float]:
         roots = [q / p2] + ([p0 / q] if q != 0 else [])
     elif p2 == 0 and p1 != 0:
         roots = [-p0 / p1]
-    phi_low = math.sin(math.pi * BOOST_CHECK_MIN_HZ / DESIGN_SAMPLE_RATE) ** 2
-    candidates = [phi_low, 1.0] + [phi for phi in roots if phi_low <= phi <= 1.0]
+    candidates = [0.0, 1.0] + [phi for phi in roots if 0.0 <= phi <= 1.0]
 
     def gain_squared(phi: float) -> float:
         numerator = n[0] + n[1] * phi + n[2] * phi * phi

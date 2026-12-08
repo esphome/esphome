@@ -161,12 +161,21 @@ def test_peak_gain_finds_a_narrow_peak(frequency: float, q: float) -> None:
     assert peak_hz == pytest.approx(frequency, rel=0.001)
 
 
-def test_narrow_boost_without_channel_is_an_error() -> None:
-    """+1 dB at about 9995 Hz, narrower than any fixed sweep step (pole radius 0.99986)."""
-    words = [0x08000930, 0xF34E0BF0, 0x07FF603F, 0x0CB1F410, 0xF8009691]
-    message = _error(_config({"words": words}))
+@pytest.mark.parametrize(
+    ("entry", "boost"),
+    [
+        # +1 dB at about 9995 Hz, narrower than any fixed sweep step (pole radius 0.99986)
+        (
+            {"words": [0x08000930, 0xF34E0BF0, 0x07FF603F, 0x0CB1F410, 0xF8009691]},
+            "+1.0 dB at 9995 Hz",
+        ),
+        ({"coefficients": [0.00002, 0.0, 0.0, 0.99999, 0.0]}, "+6.0 dB at 0 Hz"),  # DC
+    ],
+)
+def test_boost_anywhere_without_channel_is_an_error(entry: dict, boost: str) -> None:
+    message = _error(_config(entry))
     assert message.startswith(
-        "Raw biquad 1 has no channel: channel required on a filter that boosts (up to +1.0 dB at 9995 Hz)"
+        f"Raw biquad 1 has no channel: channel required on a filter that boosts (up to {boost})"
     )
 
 
