@@ -2365,6 +2365,13 @@ def test_validate_bytes_uppercase_kb() -> None:
     assert cv.validate_bytes("64KB") == 64000
 
 
+def test_float_with_unit_does_not_inherit_the_uppercase_k() -> None:
+    # the KB spelling lives in validate_bytes only; the shared metric table
+    # must keep rejecting the non-SI uppercase K (e.g. 10KHz, 5KV)
+    with pytest.raises(Invalid, match="Invalid frequency suffix K"):
+        cv.frequency("10KHz")
+
+
 def test_validate_bytes_no_match() -> None:
     with pytest.raises(Invalid, match="Expected number of bytes"):
         cv.validate_bytes("abc")

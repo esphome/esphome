@@ -1542,9 +1542,6 @@ METRIC_SUFFIXES = {
     "G": 1e9,  # Giga
     "M": 1e6,  # Mega
     "k": 1e3,  # Kilo
-    # not an SI spelling, but KB is the common way to write kilobytes and
-    # rejecting it while accepting MB/GB/TB is a confusing inconsistency
-    "K": 1e3,  # Kilo
     "h": 1e2,  # Hecto
     "da": 1e1,  # Deca
     "": 1e0,  # No prefix
@@ -1697,9 +1694,15 @@ def validate_bytes(value):
         raise Invalid(f"Expected number of bytes with unit, got {value}")
 
     mantissa = int(match.group(1))
-    if match.group(2) not in METRIC_SUFFIXES:
+    # KB is the common way to write kilobytes and rejecting it while accepting
+    # MB/GB/TB is a confusing inconsistency; the uppercase K stays a bytes-only
+    # spelling so the shared metric table (and float_with_unit) keeps rejecting it
+    suffix = match.group(2)
+    if suffix == "K":
+        suffix = "k"
+    if suffix not in METRIC_SUFFIXES:
         raise Invalid(f"Invalid metric suffix {match.group(2)}")
-    multiplier = METRIC_SUFFIXES[match.group(2)]
+    multiplier = METRIC_SUFFIXES[suffix]
     if multiplier < 1:
         raise Invalid(
             f"Only suffixes with positive exponents are supported. Got {match.group(2)}"
