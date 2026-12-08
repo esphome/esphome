@@ -1,4 +1,3 @@
-from esphome import core
 import esphome.codegen as cg
 from esphome.components import binary_sensor, i2c
 import esphome.config_validation as cv
@@ -29,9 +28,8 @@ CONFIG_SCHEMA = cv.All(
     )
     .extend(
         {
-            cv.Optional(CONF_DEBOUNCE): cv.All(
-                cv.time_period,
-                cv.Range(max=core.TimePeriod(milliseconds=65535)),
+            cv.Optional(CONF_DEBOUNCE): cv.time_period_range(
+                cv.time_period, max="65535ms"
             ),
             cv.Optional(CONF_DEBOUNCE_MODE, default="HYBRID"): cv.enum(
                 DEBOUNCE_MODE_OPTIONS, upper=True
@@ -47,10 +45,9 @@ CONFIG_SCHEMA = cv.All(
 async def to_code(config: ConfigType) -> None:
     # Without a debounce time the device is set to 1 ms; NATIVE is the only mode that takes one
     debounce = config.get(CONF_DEBOUNCE)
-    var = await binary_sensor.new_binary_sensor(
+    var = await i2c.new_i2c_component(
         config,
         config[CONF_DEBOUNCE_MODE],
         1 if debounce is None else debounce.total_milliseconds,
     )
-    await cg.register_component(var, config)
-    await i2c.register_i2c_device(var, config)
+    await binary_sensor.register_binary_sensor(var, config)

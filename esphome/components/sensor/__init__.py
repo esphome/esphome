@@ -1,5 +1,6 @@
 import logging
 import math
+import struct
 from typing import Any
 
 from esphome import automation
@@ -168,7 +169,7 @@ from esphome.core.entity_helpers import (
     setup_entity,
     setup_unit_of_measurement,
 )
-from esphome.cpp_generator import MockObj, MockObjClass
+from esphome.cpp_generator import MockObj, MockObjClass, SafeExpType, call_lambda
 from esphome.schema_extractors import SCHEMA_EXTRACT, schema_extractor
 from esphome.types import ConfigType
 from esphome.util import Registry
@@ -309,10 +310,8 @@ def sensor_entity_category(value):
 Sensor = sensor_ns.class_("Sensor", cg.EntityBase)
 SensorPtr = Sensor.operator("ptr")
 
-# Triggers
-ValueRangeTrigger = sensor_ns.class_(
-    "ValueRangeTrigger", automation.Trigger.template(cg.float_), cg.Component
-)
+# Automations
+ValueRangeBase = sensor_ns.class_("ValueRangeBase", automation.FiringComponent)
 
 # Filters
 Filter = sensor_ns.class_("Filter")
@@ -335,8 +334,6 @@ ApplyFilter = sensor_ns.class_("ApplyFilter", Filter)
 APPLY_FILTER = automation.ApplyFilterDomain(
     FILTER_REGISTRY, ApplyFilter, cg.optional.template(cg.float_), ((cg.float_, "x"),)
 )
-OffsetFilter = sensor_ns.class_("OffsetFilter", Filter)
-MultiplyFilter = sensor_ns.class_("MultiplyFilter", Filter)
 ValueListFilter = sensor_ns.class_("ValueListFilter", Filter)
 FilterOutValueFilter = sensor_ns.class_("FilterOutValueFilter", ValueListFilter)
 ThrottleFilter = sensor_ns.class_("ThrottleFilter", Filter)
@@ -355,11 +352,8 @@ HeartbeatFilter = sensor_ns.class_("HeartbeatFilter", Filter)
 DeltaFilter = sensor_ns.class_("DeltaFilter", Filter)
 OrFilter = sensor_ns.class_("OrFilter", Filter)
 CalibrateLinearFilter = sensor_ns.class_("CalibrateLinearFilter", Filter)
-ToNTCResistanceFilter = sensor_ns.class_("ToNTCResistanceFilter", Filter)
-ToNTCTemperatureFilter = sensor_ns.class_("ToNTCTemperatureFilter", Filter)
 RHCorrectionFilter = sensor_ns.class_("RHCorrectionFilter", Filter)
 CalibratePolynomialFilter = sensor_ns.class_("CalibratePolynomialFilter", Filter)
-ClampFilter = sensor_ns.class_("ClampFilter", Filter)
 RoundFilter = sensor_ns.class_("RoundFilter", Filter)
 RoundMultipleFilter = sensor_ns.class_("RoundMultipleFilter", Filter)
 RoundSignificantDigitsFilter = sensor_ns.class_("RoundSignificantDigitsFilter", Filter)
@@ -412,7 +406,7 @@ _SENSOR_SCHEMA = (
             cv.Optional(CONF_ON_RAW_VALUE): automation.validate_automation({}),
             cv.Optional(CONF_ON_VALUE_RANGE): automation.validate_automation(
                 {
-                    cv.GenerateID(CONF_TRIGGER_ID): cv.declare_id(ValueRangeTrigger),
+                    cv.GenerateID(CONF_TRIGGER_ID): cv.declare_id(ValueRangeBase),
                     cv.Optional(CONF_ABOVE): cv.templatable(cv.float_),
                     cv.Optional(CONF_BELOW): cv.templatable(cv.float_),
                 },
@@ -587,16 +581,16 @@ def sensor_schema(
     return _SENSOR_SCHEMA.extend(schema)
 
 
-@FILTER_REGISTRY.register("offset", OffsetFilter, cv.templatable(cv.float_))
-async def offset_filter_to_code(config, filter_id):
-    template_ = await cg.templatable(config, [], cg.float_)
-    return cg.new_Pvariable(filter_id, template_)
-
-
-@FILTER_REGISTRY.register("multiply", MultiplyFilter, cv.templatable(cv.float_))
-async def multiply_filter_to_code(config, filter_id):
-    template_ = await cg.templatable(config, [], cg.float_)
-    return cg.new_Pvariable(filter_id, template_)
+APPLY_FILTER.register(
+    "offset",
+    cv.templatable(cv.float_),
+    automation.ApplyCall("return x + {};", ((automation.WHOLE_CONFIG, cg.float_),)),
+)
+APPLY_FILTER.register(
+    "multiply",
+    cv.templatable(cv.float_),
+    automation.ApplyCall("return x * {};", ((automation.WHOLE_CONFIG, cg.float_),)),
+)
 
 
 TemplatableFloat = cg.esphome_ns.class_("TemplatableFn").template(cg.float_)
@@ -792,10 +786,7 @@ async def exponential_moving_average_filter_to_code(config, filter_id):
 @FILTER_REGISTRY.register(
     "throttle_average",
     ThrottleAverageFilter,
-    cv.All(
-        cv.positive_time_period_milliseconds,
-        cv.Range(max=cv.TimePeriod(hours=24)),
-    ),
+    cv.time_period_range(cv.positive_time_period_milliseconds, max="24h"),
 )
 async def throttle_average_filter_to_code(config, filter_id):
     return cg.new_Pvariable(filter_id, config)
@@ -835,29 +826,48 @@ DELTA_SCHEMA = cv.Any(
 )
 
 
-def _get_delta(value):
+# Any plain name could be a user id that a baseline lambda reads, which this parameter would hide
+DELTA_VALUE = "esphome_delta_value_"
+
+
+def _delta_bound(value: float | str) -> tuple[float, bool]:
+    """Return a delta bound and whether it is a fraction of the baseline."""
     if isinstance(value, str):
-        assert value.endswith("%")
-        return 0.0, float(value[:-1]) / 100.0
-    return value, 0.0
+        return float(value[:-1]) / 100.0, True
+    return value, False
 
 
 @FILTER_REGISTRY.register("delta", DeltaFilter, DELTA_SCHEMA)
-async def delta_filter_to_code(config, filter_id):
-    # The config could be just the min_value, or it could be a dict.
-    max = MockObj("std::numeric_limits<float>::infinity()"), 0
-    if isinstance(config, dict):
-        min = _get_delta(config[CONF_MIN_VALUE])
-        if CONF_MAX_VALUE in config:
-            max = _get_delta(config[CONF_MAX_VALUE])
-    else:
-        min = _get_delta(config)
-    var = cg.new_Pvariable(filter_id, *min, *max)
-    if isinstance(config, dict) and (baseline := config.get(CONF_BASELINE)) is not None:
-        # A plain number is wrapped in a lambda that returns it
-        baseline = await cg.templatable(baseline, [(float, "x")], float)
-        cg.add(var.set_baseline(baseline))
-    return var
+async def delta_filter_to_code(config: Any, filter_id: ID) -> MockObj:
+    if not isinstance(config, dict):
+        config = {CONF_MIN_VALUE: config}
+    ref: SafeExpType = MockObj("x")
+    lambda_ = None
+    if (baseline := config.get(CONF_BASELINE)) is not None:
+        if isinstance(baseline, Lambda):
+            lambda_ = await cg.process_lambda(
+                baseline, [(float, "x")], return_type=float
+            )
+            ref = call_lambda(lambda_)
+        else:
+            ref = baseline
+    bounds = [_delta_bound(config[CONF_MIN_VALUE])]
+    if (max_value := config.get(CONF_MAX_VALUE)) is not None:
+        bounds.append(_delta_bound(max_value))
+    pcts = [pct for _, pct in bounds]
+    while pcts and not pcts[-1]:
+        pcts.pop()
+    passes = sensor_ns.delta_passes.template(*pcts) if pcts else sensor_ns.delta_passes
+    call = passes(MockObj(DELTA_VALUE), ref, *(v for v, _ in bounds))
+    # A baseline lambda may keep static state, so its function is never shared.
+    fn = automation.apply_static_function(
+        filter_id,
+        bool,
+        [(float, "x"), (float, DELTA_VALUE)],
+        [f"return {call};"],
+        share=lambda_ is None,
+    )
+    return cg.new_Pvariable(filter_id, fn)
 
 
 @FILTER_REGISTRY.register("or", OrFilter, validate_filters)
@@ -1001,6 +1011,18 @@ def validate_calibrate_linear(config):
 LINEAR_SEGMENT = cg.std_ns.class_("array").template(cg.float_, 3)
 
 
+_LINEAR = automation.ApplyCall(
+    "return x * {} + {};", (("k", cg.float_), ("b", cg.float_))
+)
+_LINEAR_SCHEMA = cv.Schema({cv.Required("k"): cv.float_, cv.Required("b"): cv.float_})
+
+
+async def _linear_filter(filter_id: ID, k: float, b: float) -> MockObj:
+    return await APPLY_FILTER.build(
+        "calibrate_linear", {"k": k, "b": b}, filter_id, _LINEAR, schema=_LINEAR_SCHEMA
+    )
+
+
 @FILTER_REGISTRY.register(
     "calibrate_linear",
     CalibrateLinearFilter,
@@ -1021,12 +1043,12 @@ async def calibrate_linear_filter_to_code(config, filter_id):
     x = [conf[CONF_FROM] for conf in config[CONF_DATAPOINTS]]
     y = [conf[CONF_TO] for conf in config[CONF_DATAPOINTS]]
 
-    linear_functions = []
     if config[CONF_METHOD] == "least_squares":
-        k, b = fit_linear(x, y)
-        linear_functions = [[k, b, float("NaN")]]
-    elif config[CONF_METHOD] == "exact":
-        linear_functions = map_linear(x, y)
+        return await _linear_filter(filter_id, *fit_linear(x, y))
+    linear_functions = map_linear(x, y)
+    if len(linear_functions) == 1:
+        # One segment needs no table
+        return await _linear_filter(filter_id, *linear_functions[0][:2])
     # The last segment always has a NaN boundary, so the filter needs no count.
     table = cg.shared_progmem_array(
         "sensor_calibrate_linear", LINEAR_SEGMENT, linear_functions
@@ -1098,14 +1120,31 @@ CLAMP_SCHEMA = cv.All(
 )
 
 
-@FILTER_REGISTRY.register("clamp", ClampFilter, CLAMP_SCHEMA)
-async def clamp_filter_to_code(config, filter_id):
-    return cg.new_Pvariable(
-        filter_id,
-        config[CONF_MIN_VALUE],
-        config[CONF_MAX_VALUE],
-        config[CONF_IGNORE_OUT_OF_RANGE],
-    )
+def _clamp_bound(config: ConfigType, value: float) -> str:
+    """The bound as written, NAN for no bound.
+
+    A literal beyond float range was infinite in the old ClampFilter, so no bound; one that
+    rounds to FLT_MAX stays a bound. The compiler rounds the literal, as it always did.
+    """
+    try:
+        bound = struct.unpack("f", struct.pack("f", value))[0]
+    except OverflowError:
+        return "NAN"
+    return str(cg.safe_exp(value)) if math.isfinite(bound) else "NAN"
+
+
+APPLY_FILTER.register(
+    "clamp",
+    CLAMP_SCHEMA,
+    automation.ApplyCall(
+        "return sensor::clamp_filter_value(x, {}, {}, {});",
+        (
+            (CONF_MIN_VALUE, cg.float_, _clamp_bound),
+            (CONF_MAX_VALUE, cg.float_, _clamp_bound),
+            (CONF_IGNORE_OUT_OF_RANGE, cg.bool_),
+        ),
+    ),
+)
 
 
 @FILTER_REGISTRY.register(
@@ -1200,11 +1239,7 @@ _CALLBACK_AUTOMATIONS = (
 async def _build_sensor_automations(var, config):
     await automation.build_callback_automations(var, config, _CALLBACK_AUTOMATIONS)
     for conf in config.get(CONF_ON_VALUE_RANGE, []):
-        trigger = await automation.new_value_range_trigger(
-            conf[CONF_TRIGGER_ID], var, conf
-        )
-        await cg.register_component(trigger, conf)
-        await automation.build_automation(trigger, [(float, "x")], conf)
+        await automation.build_value_range_automation(conf, ValueRangeBase, var)
 
 
 @setup_entity("sensor")
@@ -1252,10 +1287,13 @@ async def new_sensor(config, *args):
 
 
 def sub_sensors(
-    config: ConfigType, *, parent: MockObj | ID | None = None
+    config: ConfigType,
+    *,
+    parent: MockObj | ID | None = None,
+    hub: MockObj | ID | None = None,
 ) -> SubEntities:
     """Return a SubEntities bound to new_sensor."""
-    return SubEntities(new_sensor, config, parent)
+    return SubEntities(new_sensor, config, parent, hub=hub, domain="sensor")
 
 
 # Makes a plain sensor follow another sensor: follow_sensor(entity, source)
@@ -1398,46 +1436,26 @@ def ntc_process_calibration(value):
     }
 
 
-@FILTER_REGISTRY.register(
+_NTC_SCHEMA = cv.Schema({cv.Required(CONF_CALIBRATION): ntc_process_calibration})
+_NTC_COEFFICIENTS = tuple(
+    ((CONF_CALIBRATION, key), cg.double) for key in (CONF_A, CONF_B, CONF_C)
+)
+APPLY_FILTER.register(
     "to_ntc_resistance",
-    ToNTCResistanceFilter,
-    cv.All(
-        cv.Schema(
-            {
-                cv.Required(CONF_CALIBRATION): ntc_process_calibration,
-            }
-        ),
+    _NTC_SCHEMA,
+    automation.ApplyCall(
+        "return sensor::steinhart_hart_resistance(x, {}, {}, {});",
+        _NTC_COEFFICIENTS,
     ),
 )
-async def calibrate_ntc_resistance_filter_to_code(config, filter_id):
-    calib = config[CONF_CALIBRATION]
-    return cg.new_Pvariable(
-        filter_id,
-        calib[CONF_A],
-        calib[CONF_B],
-        calib[CONF_C],
-    )
-
-
-@FILTER_REGISTRY.register(
+APPLY_FILTER.register(
     "to_ntc_temperature",
-    ToNTCTemperatureFilter,
-    cv.All(
-        cv.Schema(
-            {
-                cv.Required(CONF_CALIBRATION): ntc_process_calibration,
-            }
-        ),
+    _NTC_SCHEMA,
+    automation.ApplyCall(
+        "return sensor::steinhart_hart_temperature(x, {}, {}, {});",
+        _NTC_COEFFICIENTS,
     ),
 )
-async def calibrate_ntc_temperature_filter_to_code(config, filter_id):
-    calib = config[CONF_CALIBRATION]
-    return cg.new_Pvariable(
-        filter_id,
-        calib[CONF_A],
-        calib[CONF_B],
-        calib[CONF_C],
-    )
 
 
 @FILTER_REGISTRY.register(

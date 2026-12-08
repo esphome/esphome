@@ -7,6 +7,7 @@ from esphome.const import (
     CONF_LAMBDA,
     CONF_RESTORE,
     CONF_SENSOR,
+    CONF_VALUE,
     ENTITY_CATEGORY_DIAGNOSTIC,
     STATE_CLASS_TOTAL,
     STATE_CLASS_TOTAL_INCREASING,
@@ -57,8 +58,7 @@ async def to_code(config: ConfigType) -> None:
     if CONF_LAMBDA in config:
         lambda_ = await cg.process_lambda(config[CONF_LAMBDA], [], return_type=cg.bool_)
         cg.add(var.set_lambda(lambda_))
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_LAST_TIME, var.set_last_duty_time_sensor)
+    await sensor.sub_sensors(config, hub=var)(CONF_LAST_TIME)
 
 
 # AUTOMATIONS
@@ -78,6 +78,25 @@ for _name, _call in (
     automation.register_apply_action(
         _name, DUTY_TIME_ID_SCHEMA, automation.ApplyCall(_call)
     )
+
+automation.register_apply_action(
+    "sensor.duty_time.set_value",
+    cv.Schema(
+        {
+            cv.Required(CONF_ID): cv.use_id(DutyTimeSensor),
+            # Plain seconds or a time period, both limited to the 32-bit counter
+            cv.Required(CONF_VALUE): cv.templatable(
+                cv.Any(
+                    cv.uint32_t,
+                    cv.time_period_range(
+                        cv.positive_time_period_seconds, max="4294967295s"
+                    ),
+                )
+            ),
+        }
+    ),
+    automation.ApplyField(CONF_VALUE, "set_value", cg.uint32),
+)
 
 automation.register_apply_condition(
     "sensor.duty_time.is_running", DUTY_TIME_ID_SCHEMA, "is_running()"

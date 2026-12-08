@@ -17,9 +17,10 @@ from esphome.components.esp32 import (
     only_on_variant,
     require_idf_version,
     set_idf_sdkconfig_default,
+    user_sdkconfig_bool,
 )
 import esphome.config_validation as cv
-from esphome.const import CONF_DEVICES, CONF_FRAMEWORK, CONF_ID
+from esphome.const import CONF_DEVICES, CONF_ID
 from esphome.core import CORE
 from esphome.cpp_generator import MockObj
 from esphome.cpp_types import Component
@@ -42,6 +43,7 @@ CONF_PRODUCT = "product"
 CONF_INTERFACE_DESCRIPTION = "interface_description"
 CONF_ENABLE_HUBS = "enable_hubs"
 CONF_MAX_TRANSFER_REQUESTS = "max_transfer_requests"
+CONF_FULL_SPEED_ONLY = "full_speed_only"
 
 
 # VID/PID set to 0 or `None` strings are wildcards
@@ -195,9 +197,7 @@ def _fifo_lines(size: int) -> int:
 
 
 def _bias_option() -> str | None:
-    framework = fv.full_config.get().get("esp32", {}).get(CONF_FRAMEWORK, {})
-    options = framework.get("sdkconfig_options", {})
-    return next((o for o in FIFO_BIAS_OPTIONS if options.get(o) in ("y", True)), None)
+    return next((o for o in FIFO_BIAS_OPTIONS if user_sdkconfig_bool(o)), None)
 
 
 def fifo_split() -> tuple[int, int, int] | None:
@@ -274,6 +274,16 @@ CONFIG_SCHEMA = cv.All(
                 64, 128, 256, 512, 1024, int=True
             ),
             cv.Optional(CONF_DEVICES): cv.ensure_list(usb_device_schema()),
+            # The high-speed port as a full/low-speed host: full and low speed devices behind a
+            # USB 2.0 hub need split transactions, which the ESP-IDF host stack does not do
+            cv.Optional(CONF_FULL_SPEED_ONLY): cv.All(
+                only_on_variant(
+                    supported=VARIANT_ESP32P4, msg_prefix=CONF_FULL_SPEED_ONLY
+                ),
+                # The P4 HAL has usb_dwc_ll_hcfg_set_fsls_supp_only() from 5.3.3
+                require_idf_version(cv.Version(5, 3, 3), CONF_FULL_SPEED_ONLY),
+                cv.boolean,
+            ),
         }
     ),
     only_on_variant(
@@ -311,10 +321,15 @@ async def register_usb_client(config: ConfigType) -> MockObj:
 async def to_code(config: ConfigType) -> None:
     # IDF 6.0 moved USB host to an external component
     if idf_version() >= cv.Version(6, 0, 0):
-        add_idf_component(name="espressif/usb", ref="1.4.1")
+        add_idf_component(name="espressif/usb", ref="1.6.1")
     set_idf_sdkconfig_default("CONFIG_USB_HOST_CONTROL_TRANSFER_MAX_SIZE", 1024)
     if config.get(CONF_ENABLE_HUBS):
         add_idf_sdkconfig_option("CONFIG_USB_HOST_HUBS_SUPPORTED", True)
+    if config.get(CONF_FULL_SPEED_ONLY):
+        cg.add_define("USE_USB_HOST_FULL_SPEED_ONLY")
+        # The wrappers are in libsrc.a, which the linker scans before the IDF libraries
+        cg.add_build_flag("-Wl,--wrap=hcd_port_command")
+        cg.add_build_flag("-Wl,--undefined=__wrap_hcd_port_command")
 
     cg.add_define("USB_HOST_MAX_REQUESTS", config[CONF_MAX_TRANSFER_REQUESTS])
     cg.add_define("USB_HOST_MAX_PACKET_SIZE", config[CONF_MAX_PACKET_SIZE])

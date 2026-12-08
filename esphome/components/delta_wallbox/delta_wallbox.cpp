@@ -174,12 +174,7 @@ void DeltaWallbox::write_frame_(const uint8_t *frame, size_t len) {
   ESP_LOGD(TAG, "Sending %u-byte frame in state %s (conn_id=%u, tx_handle=0x%04X).", (unsigned int) len,
            LOG_STR_ARG(DeltaStateStrings::get_log_str(this->state_)), this->parent_->get_conn_id(),
            this->tx_char_handle_);
-  auto status =
-      esp_ble_gattc_write_char(this->parent_->get_gattc_if(), this->parent_->get_conn_id(), this->tx_char_handle_, len,
-                               const_cast<uint8_t *>(frame), ESP_GATT_WRITE_TYPE_NO_RSP, ESP_GATT_AUTH_REQ_NONE);
-  if (status != ESP_GATT_OK) {
-    ESP_LOGW(TAG, "esp_ble_gattc_write_char failed, status=%d", status);
-  }
+  this->parent_->write_char(this->tx_char_handle_, frame, len);
 }
 
 // Copies body into a stack buffer, appends the CRC and writes the frame.
@@ -462,8 +457,8 @@ void DeltaWallbox::handle_frame_(const uint8_t *frame, size_t len) {
         } else if (byte_count == REGISTER_BYTE_COUNT) {
           // Error status register (0x01B5)
           uint16_t reg_val = encode_uint16(frame[3], frame[4]);
-          char hex_str[16];
-          snprintf(hex_str, sizeof(hex_str), "%04X", reg_val);
+          char hex_str[5];
+          format_hex_pretty_to(hex_str, reg_val);
           PUBLISH_STATE(this->error_code_text_sensor_, hex_str);
         }
       } else if (frame[1] == FC_WRITE_SINGLE_REGISTER) {
@@ -568,19 +563,12 @@ void DeltaWallbox::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t
     }
     case ESP_GATTC_SEARCH_CMPL_EVT: {
       ESP_LOGI(TAG, "GATT service discovery completed: status=%d", param->search_cmpl.status);
-      auto *tx_char = this->parent_->get_characteristic(SERVICE_UUID, TX_UUID);
-      auto *rx_char = this->parent_->get_characteristic(SERVICE_UUID, RX_UUID);
-      if (tx_char == nullptr || rx_char == nullptr) {
+      this->tx_char_handle_ = this->parent_->find_char_handle(SERVICE_UUID, TX_UUID);
+      this->rx_char_handle_ =
+          this->tx_char_handle_ == 0 ? 0 : this->parent_->find_char_handle(SERVICE_UUID, RX_UUID, true);
+      if (this->rx_char_handle_ == 0) {
         ESP_LOGE(TAG, "Could not discover matching NUS TX/RX service on this BLE device.");
         this->reset_state_();
-        break;
-      }
-      this->tx_char_handle_ = tx_char->handle;
-      this->rx_char_handle_ = rx_char->handle;
-
-      esp_err_t err = this->parent_->register_for_notify(this->rx_char_handle_);
-      if (err != ESP_OK) {
-        ESP_LOGW(TAG, "register_for_notify failed, status=%d", err);
       }
       break;
     }
