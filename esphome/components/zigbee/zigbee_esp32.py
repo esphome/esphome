@@ -42,7 +42,7 @@ from esphome.const import (
     DEVICE_CLASS_OUTLET,
     DEVICE_CLASS_VOLTAGE,
 )
-from esphome.core import CORE
+from esphome.core import CORE, EsphomeError, Lambda
 from esphome.coroutine import CoroPriority, coroutine_with_priority
 from esphome.cpp_generator import MockObj
 import esphome.final_validate as fv
@@ -473,6 +473,7 @@ def _validate_custom_attribute(config):
 
 _ESP32_ATTRIBUTE_SCHEMA = cv.Schema(
     {
+        cv.Optional(CONF_ID): cv.declare_id(ZigbeeAttribute),
         cv.Required(CONF_ATTRIBUTE_ID): cv.uint16_t,
         cv.Required(CONF_TYPE): cv.enum(ATTR_TYPE, upper=True),
         cv.Optional(CONF_ACCESS): cv.enum(ATTR_ACCESS, upper=True),
@@ -687,6 +688,17 @@ async def add_light(entity: cg.MockObj, config: ConfigType) -> None:
     """Placeholder: lights are not exposed over Zigbee yet."""
 
 
+def find_attr(id):
+    zb_data = CORE.data.get(KEY_ZIGBEE, {})
+    ep_dict: dict[int, dict] = zb_data.get(KEY_ZIGBEE_EP, {})
+    for ep in ep_dict.values():
+        for cl in ep.get(CONF_CLUSTERS, []):
+            for attr in cl.get(CONF_ATTRIBUTES, []):
+                if attr.get(CONF_ID) == id:
+                    return attr
+    raise EsphomeError(f"Zigbee: Cannot find attribute {id}.")
+
+
 ZIGBEE_ACTION_SCHEMA_ESP32 = automation.maybe_simple_id(
     cv.All(
         cv.Schema(
@@ -703,3 +715,40 @@ automation.register_apply_action(
     ZIGBEE_ACTION_SCHEMA_ESP32,
     automation.ApplyCall("report()"),
 )
+
+ZIGBEE_ATTRIBUTE_ACTION_SCHEMA = cv.Schema(
+    {
+        cv.Required(CONF_ID): cv.use_id(ZigbeeAttribute),
+    }
+)
+
+ZIGBEE_SET_ATTR_SCHEMA = cv.All(
+    automation.maybe_simple_id(
+        ZIGBEE_ATTRIBUTE_ACTION_SCHEMA.extend(
+            cv.Schema(
+                {
+                    cv.Required(CONF_VALUE): cv.templatable(cv.valid),
+                }
+            ),
+        )
+    ),
+)
+
+
+@automation.register_action(
+    "zigbee.setAttr", automation.ApplyAction, ZIGBEE_SET_ATTR_SCHEMA, synchronous=True
+)
+async def zigbee_set_attr_to_code(config, action_id, template_arg, args):
+    attr_type = find_attr(config[CONF_ID])[CONF_TYPE]
+    template_arg = cg.TemplateArguments(
+        get_c_type(attr_type),
+        template_arg.args if template_arg.args.args else None,
+    )
+    parent = automation.parent_ref(await cg.get_variable(config[CONF_ID]))
+    value = config[CONF_VALUE]
+    if isinstance(value, Lambda):
+        value = await automation.call_user_lambda(value, args, get_c_type(attr_type))
+    else:
+        value = get_cv_by_type(attr_type)(value)
+    text = str(cg.statement(parent.set_attr(value)))
+    return automation.apply_statements_action(action_id, template_arg, args, [text])
