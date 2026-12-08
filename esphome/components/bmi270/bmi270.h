@@ -144,12 +144,12 @@ static constexpr uint16_t BMI270_NOMO_2_EN = 0x1 << 15;
 // Significant motion values
 static constexpr uint16_t BMI270_SIGMO_2_EN = 0x1;
 // Interrupts
-static constexpr uint8_t BMI270_INT_IO_CTRL_ACTIVE_LOW = 0x0 << 0;
-static constexpr uint8_t BMI270_INT_IO_CTRL_ACTIVE_HIGH = 0x1 << 0;
-static constexpr uint8_t BMI270_INT_IO_CTRL_PUSH_PULL = 0x0 << 1;
-static constexpr uint8_t BMI270_INT_IO_CTRL_OPEN_DRAIN = 0x1 << 1;
-static constexpr uint8_t BMI270_INT_IO_CTRL_OUTPUT_EN = 0x1 << 2;
-static constexpr uint8_t BMI270_INT_IO_CTRL_INPUT_EN = 0x1 << 3;
+static constexpr uint8_t BMI270_INT_IO_CTRL_ACTIVE_LOW = 0x0 << 1;
+static constexpr uint8_t BMI270_INT_IO_CTRL_ACTIVE_HIGH = 0x1 << 1;
+static constexpr uint8_t BMI270_INT_IO_CTRL_PUSH_PULL = 0x0 << 2;
+static constexpr uint8_t BMI270_INT_IO_CTRL_OPEN_DRAIN = 0x1 << 2;
+static constexpr uint8_t BMI270_INT_IO_CTRL_OUTPUT_EN = 0x1 << 3;
+static constexpr uint8_t BMI270_INT_IO_CTRL_INPUT_EN = 0x1 << 4;
 
 // AUX_X_LSB..AUX_R_MSB (8 bytes) sit directly before the accel data, so one burst can read both.
 static constexpr uint8_t BMI270_AUX_DATA_LEN = 8;
