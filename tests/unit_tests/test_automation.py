@@ -3253,75 +3253,79 @@ def _condition_group(type_: MockObj, *items: ConfigType) -> ConfigType:
     }
 
 
-_NO_USER_CODE_CONDITIONS = {
-    "apply": lambda: _ready_condition("rdy"),
-    "and_of_apply": lambda: _condition_group(
-        AndCondition, _ready_condition("rdy1"), _ready_condition("rdy2")
-    ),
-    "not_apply": lambda: _condition_group(NotCondition, _ready_condition("rdy")),
-}
-_USER_CODE_CONDITIONS = {
-    "lambda": _inline_condition,
-    "and_with_lambda": lambda: _condition_group(
-        AndCondition, _ready_condition("rdy"), _inline_condition()
-    ),
-    "not_lambda": lambda: _condition_group(NotCondition, _inline_condition()),
-}
-_CONDITION_CASES = [
-    *(pytest.param(f, False, id=k) for k, f in _NO_USER_CODE_CONDITIONS.items()),
-    *(pytest.param(f, True, id=k) for k, f in _USER_CODE_CONDITIONS.items()),
-]
+def _while_action(condition: ConfigType) -> ConfigType:
+    return {
+        "while": {CONF_CONDITION: condition, CONF_THEN: [_action("my.a", "act_a")]},
+        CONF_TYPE_ID: ID(
+            "act_w", is_declaration=True, type=WhileAction, is_manual=False
+        ),
+    }
 
 
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("apply_condition_registry")
-@pytest.mark.parametrize(("condition", "can_stop"), _CONDITION_CASES)
-async def test_inline_if_stop_check_only_after_user_code(
-    condition: Callable[[], ConfigType], can_stop: bool
+@pytest.mark.parametrize(
+    ("condition", "can_stop"),
+    [
+        pytest.param(lambda: _ready_condition("rdy"), False, id="apply"),
+        pytest.param(
+            lambda: _condition_group(
+                AndCondition, _ready_condition("rdy1"), _ready_condition("rdy2")
+            ),
+            False,
+            id="and_of_apply",
+        ),
+        pytest.param(
+            lambda: _condition_group(NotCondition, _ready_condition("rdy")),
+            False,
+            id="not_apply",
+        ),
+        pytest.param(_inline_condition, True, id="lambda"),
+        pytest.param(
+            lambda: _condition_group(
+                AndCondition, _ready_condition("rdy"), _inline_condition()
+            ),
+            True,
+            id="and_with_lambda",
+        ),
+        pytest.param(
+            lambda: _condition_group(NotCondition, _inline_condition()),
+            True,
+            id="not_lambda",
+        ),
+    ],
+)
+@pytest.mark.parametrize(
+    ("build", "check_end"),
+    [
+        # The stop check between the two outer actions stays
+        pytest.param(
+            lambda c: [
+                _action("my.c", "act_c"),
+                _if_action(_action("my.a", "act_a"), condition=c),
+            ],
+            "if (esphome__condition) {",
+            id="if",
+        ),
+        # The stop check at the end of each pass stays
+        pytest.param(
+            lambda c: [_while_action(c)], "if (!esphome__condition)", id="while"
+        ),
+    ],
+)
+async def test_inline_stop_check_only_after_user_code(
+    condition: Callable[[], ConfigType],
+    can_stop: bool,
+    build: Callable[[ConfigType], list[ConfigType]],
+    check_end: str,
 ) -> None:
     """Only a condition that can run user code can stop the automation while it is checked."""
-    config = [
-        _action("my.c", "act_c"),
-        _if_action(_action("my.a", "act_a"), condition=condition()),
-    ]
-
-    await build_action_list(config, TEMPLATE_ARG, [])
+    await build_action_list(build(condition()), TEMPLATE_ARG, [])
 
     assert "Condition" not in CORE.cpp_main_section
     text = CORE.cpp_global_section
     after = text[text.index("const bool esphome__condition = ") :]
-    checked = after.split("if (esphome__condition) {")[0]
-    assert ("if (!esphome__running)" in checked) is can_stop
-    # The stop check between the two outer actions stays
-    assert text.count("if (!esphome__running)") == 1 + can_stop
-
-
-@pytest.mark.asyncio
-@pytest.mark.usefixtures("apply_condition_registry")
-@pytest.mark.parametrize(("condition", "can_stop"), _CONDITION_CASES)
-async def test_inline_while_stop_check_only_after_user_code(
-    condition: Callable[[], ConfigType], can_stop: bool
-) -> None:
-    config = [
-        {
-            "while": {
-                CONF_CONDITION: condition(),
-                CONF_THEN: [_action("my.a", "act_a")],
-            },
-            CONF_TYPE_ID: ID(
-                "act_w", is_declaration=True, type=WhileAction, is_manual=False
-            ),
-        }
-    ]
-
-    await build_action_list(config, TEMPLATE_ARG, [])
-
-    assert "Condition" not in CORE.cpp_main_section
-    text = CORE.cpp_global_section
-    after = text[text.index("const bool esphome__condition = ") :]
-    checked = after.split("if (!esphome__condition)")[0]
-    assert ("if (!esphome__running)" in checked) is can_stop
-    # The stop check at the end of each pass stays
+    assert ("if (!esphome__running)" in after.split(check_end)[0]) is can_stop
     assert text.count("if (!esphome__running)") == 1 + can_stop
 
 

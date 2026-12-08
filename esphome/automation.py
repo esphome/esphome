@@ -699,10 +699,7 @@ def _apply_function(
     can_stop: bool = True,
 ) -> MockObj:
     """Emit the generated function and declare ``id_`` as the ``ApplyAction`` or
-    ``ApplyCondition`` templated on it, so ``play()`` calls it directly.
-
-    ``can_stop`` is False for a condition that runs no user code.
-    """
+    ``ApplyCondition`` templated on it, so ``play()`` calls it directly."""
     action = _inline_action(id_, return_type, template_arg, args, statements, can_stop)
     return _COLLECTED_ACTION if _collect_action(action) else action.emit()
 
