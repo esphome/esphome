@@ -15,13 +15,10 @@ class NamedSensor : public Sensor {
   explicit NamedSensor(const char *name) { this->configure_entity_(name, 0, 0); }
 };
 
-#define TEST_HUB_SUB_SENSORS(SENSOR) \
-  SENSOR(voltage, "Voltage") \
-  SENSOR(current, "Current") \
-  SENSOR(power, "Power")
-
 class TestHub {
-  SUB_SENSORS(TEST_HUB_SUB_SENSORS)
+  SUB_SENSORS((voltage, "Voltage")  //
+              (current, "Current")  //
+              (power, "Power"))
 
  public:
   Sensor *const *sub_sensors() const { return this->sub_sensors_; }
@@ -73,10 +70,8 @@ TEST(SubSensorsTest, UnsetSensorsLogNothing) {
   EXPECT_EQ(capture_log([&] { hub.dump(); }), "");
 }
 
-#define SINGLE_HUB_SUB_SENSORS(SENSOR) SENSOR(temperature, "Temperature")
-
 class SingleHub {
-  SUB_SENSORS(SINGLE_HUB_SUB_SENSORS)
+  SUB_SENSORS((temperature, "Temperature"))
 
  public:
   void dump() const { this->dump_sub_sensors_(TAG); }
@@ -89,29 +84,6 @@ TEST(SubSensorsTest, SingleEntryList) {
   const std::string from_list = capture_log([&] { hub.dump(); });
   ASSERT_NE(from_list.find("Room Temperature"), std::string::npos) << from_list;
   EXPECT_EQ(from_list, capture_log([&] { LOG_SENSOR("  ", "Temperature", &t); }));
-}
-
-// An optional part of the list that this build leaves out, as the SUB_SENSORS comment describes.
-#define OPTIONAL_HUB_EXTRA_SUB_SENSORS(SENSOR)
-#define OPTIONAL_HUB_SUB_SENSORS(SENSOR) \
-  SENSOR(temperature, "Temperature") \
-  OPTIONAL_HUB_EXTRA_SUB_SENSORS(SENSOR) \
-  SENSOR(humidity, "Humidity")
-
-class OptionalHub {
-  SUB_SENSORS(OPTIONAL_HUB_SUB_SENSORS)
-
- public:
-  static constexpr size_t size() { return sizeof(sub_sensors_) / sizeof(sub_sensors_[0]); }
-  void dump() const { this->dump_sub_sensors_(TAG); }
-};
-
-TEST(SubSensorsTest, EmptyOptionalPartAddsNothing) {
-  static_assert(OptionalHub::size() == 2);
-  OptionalHub hub;
-  NamedSensor h("Room Humidity");
-  hub.set_humidity_sensor(&h);
-  EXPECT_EQ(capture_log([&] { hub.dump(); }), capture_log([&] { LOG_SENSOR("  ", "Humidity", &h); }));
 }
 
 }  // namespace esphome::sensor::testing

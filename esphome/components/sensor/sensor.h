@@ -29,71 +29,69 @@ void log_sensor(const char *tag, const char *prefix, const char *type, Sensor *o
 #define ESPHOME_SUB_SENSOR_SETTER_(name) \
   void set_##name##_sensor(sensor::Sensor *sensor) { this->name##_sensor_ = sensor; }
 
-/// Log the count sensors of a SUB_SENSORS() list; used by its dump method. count must be at least 1.
-#ifdef USE_ESP8266
-/// labels is one flash string with a NUL after each label.
+/// Log the count sensors of a SUB_SENSORS() list; labels is one flash string with a NUL after each label.
+/// Used by the list's dump method; count must be at least 1.
 void log_sub_sensors(const char *tag, const char *labels, Sensor *const *sensors, size_t count);
-#else
-/// One label pointer per sensor, so each label can share storage with an identical string.
-void log_sub_sensors(const char *tag, const char *const *labels, Sensor *const *sensors, size_t count);
-#endif
 
 /**
- * Declare the sub-sensors in an X macro list, each as SUB_SENSOR(name) would, plus dump_sub_sensors_(TAG), which
- * logs them all with LOG_SENSOR("  ", label, ...) output in one call:
- *
- *   #define MY_HUB_SUB_SENSORS(SENSOR) \
- *     SENSOR(voltage, "Voltage") \
- *     SENSOR(current, "Current") \
- *     SENSOR(power, "Power")
+ * Declare a list of sub-sensors, each as SUB_SENSOR(name) would, plus dump_sub_sensors_(TAG), which logs them all
+ * with LOG_SENSOR("  ", label, ...) output in one call. Entries follow each other with no comma; the // at the end
+ * of each line keeps clang-format from joining them:
  *
  *   class MyHub : public Component {
- *     SUB_SENSORS(MY_HUB_SUB_SENSORS)
+ *     SUB_SENSORS((voltage, "Voltage")  //
+ *                 (current, "Current")  //
+ *                 (power, "Power"))
  *     ...
  *   this->dump_sub_sensors_(TAG);
  *
  * The named members share storage with the array sub_sensors_ that the dump walks (a GNU anonymous struct in a
- * union, as GCC and Clang allow). One list per class. Write comments inside the list as block comments, since a //
- * comment would swallow the next line. Entries that only some builds have can come from a second list that is empty
- * otherwise:
- *
- *   #ifdef USE_MY_HUB_EXTRA
- *   #define MY_HUB_EXTRA_SUB_SENSORS(SENSOR) SENSOR(extra, "Extra")
- *   #else
- *   #define MY_HUB_EXTRA_SUB_SENSORS(SENSOR)
- *   #endif
+ * union, as GCC and Clang allow). One list per class, of any length. The labels are a PROGMEM array, not PSTR(): the
+ * linker splits a PSTR() at each NUL and merges the pieces with other strings.
  */
 #define SUB_SENSORS(LIST) \
 \
  protected: \
   union { \
     struct { \
-      LIST(ESPHOME_SUB_SENSORS_MEMBER_) \
+      ESPHOME_SUB_SENSORS_EACH_(ESPHOME_SUB_SENSORS_MEMBER, LIST) \
     }; \
-    sensor::Sensor *sub_sensors_[0 LIST(ESPHOME_SUB_SENSORS_COUNT_)]{}; \
+    sensor::Sensor *sub_sensors_[0 ESPHOME_SUB_SENSORS_EACH_(ESPHOME_SUB_SENSORS_COUNT, LIST)]{}; \
   }; \
   void dump_sub_sensors_(const char *tag) const { \
-    ESPHOME_SUB_SENSORS_LABEL_TABLE_(LIST) \
+    static const char LABELS[] PROGMEM = ESPHOME_SUB_SENSORS_EACH_(ESPHOME_SUB_SENSORS_LABEL, LIST); \
     sensor::log_sub_sensors(tag, LABELS, this->sub_sensors_, \
                             sizeof(this->sub_sensors_) / sizeof(this->sub_sensors_[0])); \
   } \
 \
  public: \
-  LIST(ESPHOME_SUB_SENSORS_SETTER_)
+  ESPHOME_SUB_SENSORS_EACH_(ESPHOME_SUB_SENSORS_SETTER, LIST)
 
-#define ESPHOME_SUB_SENSORS_MEMBER_(name, label) sensor::Sensor *name##_sensor_;
-#define ESPHOME_SUB_SENSORS_COUNT_(name, label) +1
-#define ESPHOME_SUB_SENSORS_SETTER_(name, label) ESPHOME_SUB_SENSOR_SETTER_(name)
-#ifdef USE_ESP8266
-// A PROGMEM array, not PSTR(): PSTR() lands in a mergeable string section, where the linker splits the blob at each
-// NUL and merges the pieces with other strings, so the labels after the first would no longer follow each other.
-#define ESPHOME_SUB_SENSORS_PACKED_(name, label) label "\0"
-#define ESPHOME_SUB_SENSORS_LABEL_TABLE_(LIST) static const char LABELS[] PROGMEM = LIST(ESPHOME_SUB_SENSORS_PACKED_);
-#else
-#define ESPHOME_SUB_SENSORS_LABEL_(name, label) label,
-#define ESPHOME_SUB_SENSORS_LABEL_TABLE_(LIST) \
-  static constexpr const char *const LABELS[] = {LIST(ESPHOME_SUB_SENSORS_LABEL_)};
-#endif
+// Apply m to each (name, label) of LIST: m_A and m_B handle one entry each and name the other for the next, so the
+// list can be any length; the one left after the last entry is pasted with _END, which expands to nothing.
+#define ESPHOME_SUB_SENSORS_EACH_(m, LIST) ESPHOME_SUB_SENSORS_CAT_(m##_A LIST, _END)
+#define ESPHOME_SUB_SENSORS_CAT_(a, b) ESPHOME_SUB_SENSORS_CAT2_(a, b)
+#define ESPHOME_SUB_SENSORS_CAT2_(a, b) a##b
+#define ESPHOME_SUB_SENSORS_MEMBER_A(name, label) \
+  sensor::Sensor *name##_sensor_; \
+  ESPHOME_SUB_SENSORS_MEMBER_B
+#define ESPHOME_SUB_SENSORS_MEMBER_B(name, label) \
+  sensor::Sensor *name##_sensor_; \
+  ESPHOME_SUB_SENSORS_MEMBER_A
+#define ESPHOME_SUB_SENSORS_MEMBER_A_END
+#define ESPHOME_SUB_SENSORS_MEMBER_B_END
+#define ESPHOME_SUB_SENSORS_COUNT_A(name, label) +1 ESPHOME_SUB_SENSORS_COUNT_B
+#define ESPHOME_SUB_SENSORS_COUNT_B(name, label) +1 ESPHOME_SUB_SENSORS_COUNT_A
+#define ESPHOME_SUB_SENSORS_COUNT_A_END
+#define ESPHOME_SUB_SENSORS_COUNT_B_END
+#define ESPHOME_SUB_SENSORS_LABEL_A(name, label) label "\0" ESPHOME_SUB_SENSORS_LABEL_B
+#define ESPHOME_SUB_SENSORS_LABEL_B(name, label) label "\0" ESPHOME_SUB_SENSORS_LABEL_A
+#define ESPHOME_SUB_SENSORS_LABEL_A_END
+#define ESPHOME_SUB_SENSORS_LABEL_B_END
+#define ESPHOME_SUB_SENSORS_SETTER_A(name, label) ESPHOME_SUB_SENSOR_SETTER_(name) ESPHOME_SUB_SENSORS_SETTER_B
+#define ESPHOME_SUB_SENSORS_SETTER_B(name, label) ESPHOME_SUB_SENSOR_SETTER_(name) ESPHOME_SUB_SENSORS_SETTER_A
+#define ESPHOME_SUB_SENSORS_SETTER_A_END
+#define ESPHOME_SUB_SENSORS_SETTER_B_END
 
 /// Declare set_<name>_sensor(idx, sensor), storing into this->array[idx].field; the class declares the array.
 #define SUB_SENSOR_INDEXED(name, array, field) \
