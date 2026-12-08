@@ -367,7 +367,6 @@ void ResolDeltaSolCSPlus::abort_() {
   this->phase_ = Phase::PHASE_IDLE;
   this->polling_->clear_pending_reads();
   this->elapsed_ms_ = App.get_loop_component_start_time() - this->attempt_at_;
-  this->disable_loop();
 }
 
 void ResolDeltaSolCSPlus::on_shutdown() {

@@ -229,6 +229,58 @@ TEST_F(VBusTransmitTest, DoesNotTransmitOrClaimUnrequestedGrants) {
   EXPECT_TRUE(this->uart_.writes.empty());
 }
 
+TEST_F(VBusTransmitTest, RequestBeforeFirstObservationNeedsNoUartAccess) {
+  VBus receiver;
+  VBusTransmitter transmitter(&receiver);
+  EXPECT_TRUE(transmitter.request_bus());
+}
+
+TEST_F(VBusTransmitTest, BufferedGrantKeepsFullContentionAndLeavesTimeForRelease) {
+  this->tx_.set_lease_duration(300);
+  ASSERT_TRUE(this->tx_.request_datagram(0x0100, 1, 0, false));
+  this->now_ += 45;
+  this->feed_(wire_datagram());
+  for (int i = 0; i < 2; i++) {
+    this->now_ += 45;
+    this->cycle_();
+  }
+  EXPECT_TRUE(this->uart_.writes.empty());
+  this->now_ += 45;
+  this->cycle_();
+  ASSERT_EQ(this->uart_.writes.size(), 1u);
+  this->now_ += 45;
+  this->cycle_();
+  ASSERT_EQ(this->uart_.writes.size(), 2u);
+  EXPECT_EQ(this->uart_.writes.back(), wire_datagram(0x0600, 0x0020, 0x2211));
+}
+
+TEST_F(VBusTransmitTest, BufferedGrantExpiresFromThePreviousRxCheck) {
+  this->tx_.set_lease_duration(300);
+  ASSERT_TRUE(this->tx_.request_datagram(0x0300, 1, 0, true));
+  this->now_ += 45;
+  this->feed_(wire_datagram());
+  for (int i = 0; i < 5; i++) {
+    this->now_ += 45;
+    this->cycle_();
+  }
+  ASSERT_EQ(this->uart_.writes.size(), 1u);
+  this->now_ += 15;  // 285 ms since the last empty RX check; a release no longer fits.
+  this->feed_(wire_datagram(0x0100, 0x2211, 0x0020, 1, 123));
+  EXPECT_EQ(this->uart_.writes.size(), 1u);
+}
+
+TEST_F(VBusTransmitTest, ShortBufferedGrantCannotLeaveAnUnreleasedSend) {
+  this->tx_.set_lease_duration(200);
+  ASSERT_TRUE(this->tx_.request_datagram(0x0100, 1, 0, false));
+  this->now_ += 45;
+  this->feed_(wire_datagram());
+  for (int i = 0; i < 5; i++) {
+    this->now_ += 45;
+    this->cycle_();
+  }
+  EXPECT_TRUE(this->uart_.writes.empty());
+}
+
 TEST_F(VBusTransmitTest, WaitsForContentionAndExplicitlyReleasesOnce) {
   ASSERT_TRUE(this->tx_.request_bus());
   EXPECT_FALSE(this->tx_.request_bus());
@@ -562,7 +614,7 @@ TEST_F(VBusTransmitTest, AGrantFollowedByQueuedTrafficCannotBeClaimed) {
 
 TEST_F(VBusTransmitTest, LastOrdinaryFrameLeavesEnoughWireTimeForRelease) {
   this->acquire_();
-  this->advance_(359);
+  this->advance_(309);
   ASSERT_TRUE(this->tx_.send_datagram(this->grant_id_, 0x0100, 2, 0, false));
   this->advance_(1);
   EXPECT_FALSE(this->tx_.send_datagram(this->grant_id_, 0x0200, 2, 1));
@@ -580,9 +632,22 @@ TEST_F(VBusTransmitTest, IdleTransmitterWakesForARequestAndParksAfterRelease) {
   EXPECT_TRUE(this->tx_.is_in_loop_state());
   this->tx_.release_bus(this->grant_id_);
   this->cycle_();
+  this->cycle_();  // Park from the transmitter loop after releasing.
   EXPECT_FALSE(this->tx_.is_in_loop_state());
   this->acquire_();
   EXPECT_TRUE(this->tx_.is_in_loop_state());
+}
+
+TEST_F(VBusTransmitTest, RevocationFromRxParksOnTransmittersOwnTurn) {
+  this->tx_.call();
+  this->acquire_();
+  this->uart_.inject(wire_datagram(0x0500, 0x3311));
+  LoopBlockingGuard guard{nullptr, nullptr, this->now_};
+  this->bus_.loop();
+  EXPECT_FALSE(this->tx_.has_bus());
+  EXPECT_TRUE(this->tx_.is_in_loop_state());
+  this->tx_.loop();
+  EXPECT_FALSE(this->tx_.is_in_loop_state());
 }
 
 TEST_F(VBusTransmitTest, PassiveHubRetainsChunkedReads) {
@@ -620,9 +685,9 @@ TEST_F(VBusTransmitTest, StandardRequestsCannotDisableReplyWaitingAtRuntime) {
 
 TEST_F(VBusTransmitTest, AReplyTooNearTheDeadlineCannotStartALateRelease) {
   this->acquire_();
-  this->advance_(359);
+  this->advance_(309);
   ASSERT_TRUE(this->tx_.send_datagram(this->grant_id_, 0x0300, 2, 0));
-  this->advance_(35);
+  this->advance_(85);
   this->feed_(wire_datagram(0x0100, 0x2211, 0x0020, 2, 1));
   this->advance_(100);
   ASSERT_EQ(this->uart_.writes.size(), 1u);
@@ -880,7 +945,9 @@ TEST_F(VBusTransactionTest, VerificationCapacityTimeoutNeverRepeatsTheWrite) {
   this->uart_.room = 15;
   this->step_(25);
   this->reply_(123);
-  this->step_(100);
+  this->step_(49);
+  EXPECT_TRUE(this->results_.empty());
+  this->step_(1);
   ASSERT_EQ(this->results_.size(), 1u);
   EXPECT_EQ(this->results_[0].status, TransactionStatus::TRANSACTION_STATUS_TIMEOUT);
   this->uart_.room = 16;
@@ -948,7 +1015,7 @@ TEST_F(VBusTransactionTest, ZeroAndMaximumRawValuesRemainSuccessfulValues) {
 
 TEST_F(VBusTransactionTest, AReadCanFinishInTheReservedReleaseWindow) {
   this->acquire_();
-  this->step_(340);
+  this->step_(290);
   ASSERT_TRUE(this->transactions_.read_value(this->grant_id_, 2));
   this->step_(25);
   EXPECT_FALSE(this->tx_.has_bus());
@@ -959,7 +1026,7 @@ TEST_F(VBusTransactionTest, AReadCanFinishInTheReservedReleaseWindow) {
 
 TEST_F(VBusTransactionTest, ALateWriteAckCannotStartVerificationOutsideTheSendWindow) {
   this->acquire_();
-  this->step_(340);
+  this->step_(290);
   ASSERT_TRUE(this->transactions_.write_value(this->grant_id_, 2, 123));
   this->step_(25);
   this->reply_(123);
