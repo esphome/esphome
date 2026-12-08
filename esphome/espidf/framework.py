@@ -913,7 +913,7 @@ def _preinstall_idf_tool_archives(
 
 # Versions with no release yet, built from a git ref instead of a tarball
 _IDF_GIT_SOURCES: dict[str, str] = {
-    "6.3.0": "github://espressif/esp-idf@master",
+    "6.2.0": "github://espressif/esp-idf@v6.2-beta1",
 }
 
 

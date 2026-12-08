@@ -1323,9 +1323,9 @@ ARDUINO_IDF_VERSION_LOOKUP = {
 # The default/recommended esp-idf framework version
 #  - https://github.com/espressif/esp-idf/releases
 ESP_IDF_FRAMEWORK_VERSION_LOOKUP = {
-    "recommended": cv.Version(6, 3, 0),
-    "latest": cv.Version(6, 3, 0),
-    "dev": cv.Version(6, 3, 0),
+    "recommended": cv.Version(6, 2, 0),
+    "latest": cv.Version(6, 2, 0),
+    "dev": cv.Version(6, 2, 0),
 }
 # PlatformIO has no platform for the version above
 PIO_ESP_IDF_FRAMEWORK_VERSION = cv.Version(6, 1, 1)
