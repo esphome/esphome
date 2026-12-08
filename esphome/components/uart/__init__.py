@@ -867,6 +867,8 @@ class UARTData:
     settings_sources: list[tuple[ID, ID]] = field(default_factory=list)
     # UARTs whose received bytes do not keep the timing of a serial line.
     unclocked: list[ID] = field(default_factory=list)
+    # UARTs that serve several clients at once, e.g. a tcp_uart server with max_connections above 1.
+    multi_client: list[ID] = field(default_factory=list)
 
 
 _get_data = core_data_accessor(DOMAIN, UARTData)
@@ -905,6 +907,16 @@ def is_unclocked(uart_id: ID) -> bool:
     """Return True if uart_id was passed to mark_unclocked()."""
     # By name: a generated id is named only after the schemas ran.
     return any(str(uart) == str(uart_id) for uart in _get_data().unclocked)
+
+
+def mark_multi_client(uart_id: ID) -> None:
+    """Record that uart_id serves several clients at once, so a reply cannot be tied to the client that asked."""
+    _get_data().multi_client.append(uart_id)
+
+
+def is_multi_client(uart_id: ID) -> bool:
+    """Return True if uart_id was passed to mark_multi_client()."""
+    return any(str(uart) == str(uart_id) for uart in _get_data().multi_client)
 
 
 class Framing(Enum):
