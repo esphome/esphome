@@ -138,11 +138,10 @@ size_t tensor_element_count(const TfLiteTensor *tensor) {
     return 0;
   size_t count = 1;
   for (int i = 0; i < tensor->dims->size; i++) {
-    if (tensor->dims->data[i] <= 0)
+    // Checked before multiplying, since size_t is 32 bits on the target.
+    if (tensor->dims->data[i] <= 0 || count > INT_MAX / static_cast<size_t>(tensor->dims->data[i]))
       return 0;
     count *= static_cast<size_t>(tensor->dims->data[i]);
-    if (count > INT_MAX)
-      return 0;
   }
   return count;
 }
