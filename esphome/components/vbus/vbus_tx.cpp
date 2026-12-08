@@ -7,6 +7,7 @@
 #include "esphome/core/log.h"
 #include <array>
 #include <cinttypes>
+#include <utility>
 
 namespace esphome::vbus {
 
@@ -27,18 +28,28 @@ static bool valid_request(uint16_t command, bool expect_reply) {
 }
 
 #ifdef USE_VBUS_SEND_ACTION
-bool VBusTransmitter::request_datagram(uint16_t command, uint16_t value_id, uint32_t value, bool expect_reply) {
-  if (!valid_request(command, expect_reply)) {
-    ESP_LOGW(TAG, "Invalid datagram command or reply mode");
+bool VBusTransmitter::request_datagram(uint16_t command, uint16_t value_id, uint32_t value, bool expect_reply,
+                                       std::optional<uint16_t> destination, DatagramResponse response,
+                                       DatagramError error) {
+  if (!valid_request(command, expect_reply) ||
+      (destination && (*destination == 0 || (*destination & 0x8080) || *destination == this->source_))) {
+    ESP_LOGW(TAG, "Invalid datagram destination, command or reply mode");
+    if (error != nullptr)
+      error("invalid_request");
     return false;
   }
   if (!this->request_bus()) {
     ESP_LOGW(TAG, "Datagram rejected: transmitter busy or stopped");
+    if (error != nullptr)
+      error(this->stopped_ ? "stopped" : "busy");
     return false;
   }
   this->frame_command_ = command;
   this->frame_value_id_ = value_id;
   this->frame_value_ = value;
+  this->frame_destination_ = destination.value_or(0);
+  this->response_ = response;
+  this->error_ = error;
   this->pending_send_ = expect_reply ? PendingSend::EXPECT_REPLY : PendingSend::ONE_WAY;
   return true;
 }
@@ -51,8 +62,8 @@ void VBusTransmitter::setup() {
 }
 
 void VBusTransmitter::dump_config() {
-  ESP_LOGCONFIG(TAG, "VBus TX:\n  Source: 0x%04x\n  Controller: 0x%04x\n  Lease: %" PRIu32 " ms", this->source_,
-                this->destination_, this->lease_duration_ms_);
+  ESP_LOGCONFIG(TAG, "VBus TX:\n  Source: 0x%04x\n  Grant source filter: 0x%04x\n  Lease: %" PRIu32 " ms",
+                this->source_, this->grant_filter_, this->lease_duration_ms_);
 }
 
 bool VBusTransmitter::request_bus() {
@@ -95,15 +106,16 @@ bool VBusTransmitter::send_datagram(uint32_t grant_id, uint16_t command, uint16_
     ESP_LOGW(TAG, "Datagram not sent: invalid command/grant/reply mode, no lease or busy bus");
     return false;
   }
-  this->send_(command, value_id, value, expect_reply);
+  this->send_(this->grant_source_, command, value_id, value, expect_reply);
   return true;
 }
 
-void VBusTransmitter::send_(uint16_t command, uint16_t value_id, uint32_t value, bool expect_reply) {
+void VBusTransmitter::send_(uint16_t destination, uint16_t command, uint16_t value_id, uint32_t value,
+                            bool expect_reply) {
   std::array<uint8_t, 16> bytes{};
   bytes[0] = 0xaa;
   bytes[5] = 0x20;
-  put_le16(bytes.data() + 1, this->destination_);
+  put_le16(bytes.data() + 1, destination);
   put_le16(bytes.data() + 3, this->source_);
   put_le16(bytes.data() + 6, command);
   put_le16(bytes.data() + 8, value_id);
@@ -116,6 +128,7 @@ void VBusTransmitter::send_(uint16_t command, uint16_t value_id, uint32_t value,
   for (size_t i = 1; i < 15; ++i)
     sum = (sum - bytes[i]) & 0x7f;
   bytes[15] = sum;
+  this->frame_destination_ = destination;
   this->sent_at_ = App.get_loop_component_start_time();
   this->frame_command_ = command;
   this->frame_value_id_ = value_id;
@@ -125,14 +138,21 @@ void VBusTransmitter::send_(uint16_t command, uint16_t value_id, uint32_t value,
   this->receiver_->write_array(bytes);
 }
 
-void VBusTransmitter::stop_(bool warn_unsent) {
-#ifdef USE_VBUS_SEND_ACTION
-  if (warn_unsent && this->pending_send_ != PendingSend::NONE) {
-    ESP_LOGW(TAG, "Datagram not sent: bus access lost before transmission");
-  }
-  this->pending_send_ = PendingSend::NONE;
-#endif
+void VBusTransmitter::stop_(const char *reason) {
+  if (this->state_ == State::STATE_REPORT_ERROR)
+    return;
   this->state_ = State::STATE_IDLE;
+#ifdef USE_VBUS_SEND_ACTION
+  if (this->pending_send_ != PendingSend::NONE && !this->stopped_)
+    ESP_LOGW(TAG, "Datagram not sent: %s", reason);
+  this->pending_send_ = PendingSend::NONE;
+  this->response_ = nullptr;
+  if (this->error_ != nullptr) {
+    // RX can revoke the grant inside the parser. Run user code on the TX loop turn.
+    this->error_reason_ = reason;
+    this->state_ = State::STATE_REPORT_ERROR;
+  }
+#endif
   this->release_pending_ = false;
   this->awaiting_reply_ = false;
 }
@@ -147,7 +167,12 @@ void VBusTransmitter::release_bus(uint32_t grant_id) {
 
 void VBusTransmitter::on_shutdown() {
   this->stopped_ = true;
-  this->stop_(false);
+  this->stop_("stopped");
+#ifdef USE_VBUS_SEND_ACTION
+  this->state_ = State::STATE_IDLE;
+  if (this->error_ != nullptr)
+    std::exchange(this->error_, nullptr)("stopped");
+#endif
 }
 
 void VBusTransmitter::observe_rx(size_t available) {
@@ -190,7 +215,7 @@ void VBusTransmitter::observe_byte(uint8_t byte) {
 void VBusTransmitter::on_header(uint8_t protocol, uint16_t source, uint16_t destination) {
   if (this->state_ == State::STATE_WAIT_GRANT && source == this->source_) {
     // A new request may precede the echo of the previous release. Verify that whole frame.
-    if (this->release_echo_expected_ && protocol == 0x20 && destination == this->destination_ &&
+    if (this->release_echo_expected_ && protocol == 0x20 && destination == this->grant_source_ &&
         this->receiver_->command_ == 0x0600) {
       this->state_ = State::STATE_CHECK_RELEASE_ECHO;
     } else {
@@ -200,8 +225,8 @@ void VBusTransmitter::on_header(uint8_t protocol, uint16_t source, uint16_t dest
   this->release_echo_expected_ = false;
   if (this->state_ != State::STATE_OWNED)
     return;
-  const bool reply = source == this->destination_ && destination == this->source_;
-  const bool echo = source == this->source_ && destination == this->destination_;
+  const bool reply = source == this->frame_destination_ && destination == this->source_;
+  const bool echo = source == this->source_ && destination == this->frame_destination_;
   if (protocol != 0x20 || (!reply && !echo))
     this->stop_();
 }
@@ -218,11 +243,13 @@ void VBusTransmitter::on_datagram(uint16_t command, uint16_t source, uint16_t de
     }
     return;
   }
-  if (this->state_ == State::STATE_WAIT_GRANT && command == 0x0500 && source == this->destination_ &&
+  if (this->state_ == State::STATE_WAIT_GRANT && command == 0x0500 && source != 0 && source != this->source_ &&
+      (this->grant_filter_ == 0 || source == this->grant_filter_) &&
       (destination == 0 || destination == this->source_) && value_id == 0 && value == 0 && this->packet_fresh_ &&
       now - this->packet_at_ <= MAX_RX_AGE_MS && now - this->requested_at_ < GRANT_WAIT_MS &&
       !this->receiver_->available()) {
     // Start contention at decode time so buffered RX never shortens it.
+    this->grant_source_ = source;
     this->contention_at_ = now;
     this->sent_ = false;
     this->state_ = State::STATE_CONTEND;
@@ -231,14 +258,28 @@ void VBusTransmitter::on_datagram(uint16_t command, uint16_t source, uint16_t de
                                            value_id != this->frame_value_id_ || value != this->frame_value_)) ||
               command == 0x0500 || command == 0x0600)) {
     this->stop_();
-  } else if (this->state_ == State::STATE_OWNED && source == this->destination_ && destination == this->source_ &&
+  } else if (this->state_ == State::STATE_OWNED && this->awaiting_reply_ && source == this->frame_destination_ &&
+             destination == this->source_ && now - this->granted_at_ < this->lease_duration_ms_ - FRAME_TIME_MS &&
              this->sent_ && now - this->sent_at_ >= FRAME_TIME_MS &&
              (!requires_reply(this->frame_command_) || (command == 0x0100 && value_id == this->frame_value_id_))) {
     this->awaiting_reply_ = false;
+#ifdef USE_VBUS_SEND_ACTION
+    this->error_ = nullptr;
+    if (this->response_ != nullptr)
+      std::exchange(this->response_, nullptr)(command, source, value_id, value);
+#endif
   }
 }
 
 void VBusTransmitter::loop() {
+#ifdef USE_VBUS_SEND_ACTION
+  if (this->state_ == State::STATE_REPORT_ERROR) {
+    this->state_ = State::STATE_IDLE;
+    auto error = std::exchange(this->error_, nullptr);
+    error(this->error_reason_);
+    return;
+  }
+#endif
   // RX callbacks can stop us while another component is being iterated.
   if (this->state_ == State::STATE_IDLE) {
     this->disable_loop();
@@ -254,12 +295,14 @@ void VBusTransmitter::loop() {
   if ((this->state_ == State::STATE_WAIT_GRANT || this->state_ == State::STATE_CHECK_RELEASE_ECHO) &&
       now - this->requested_at_ >= GRANT_WAIT_MS) {
     ESP_LOGW(TAG, "Bus grant timed out");
-    this->stop_(false);
+    this->stop_("grant_timeout");
   }
   if (this->state_ != State::STATE_CONTEND && this->state_ != State::STATE_OWNED)
     return;
   if (now - this->granted_at_ >= this->lease_duration_ms_ - FRAME_TIME_MS || now - this->observed_at_ > MAX_RX_AGE_MS) {
-    this->stop_();
+    this->stop_(this->awaiting_reply_ && now - this->granted_at_ >= this->lease_duration_ms_ - FRAME_TIME_MS
+                    ? "reply_timeout"
+                    : "bus_lost");
     return;
   }
   if (this->state_ == State::STATE_CONTEND) {
@@ -275,8 +318,12 @@ void VBusTransmitter::loop() {
       ++this->grant_id_;
 #ifdef USE_VBUS_SEND_ACTION
     if (this->pending_send_ != PendingSend::NONE) {
-      this->send_(this->frame_command_, this->frame_value_id_, this->frame_value_,
-                  this->pending_send_ == PendingSend::EXPECT_REPLY);
+      this->send_(this->frame_destination_ ? this->frame_destination_ : this->grant_source_, this->frame_command_,
+                  this->frame_value_id_, this->frame_value_, this->pending_send_ == PendingSend::EXPECT_REPLY);
+      if (this->pending_send_ == PendingSend::ONE_WAY) {
+        this->response_ = nullptr;
+        this->error_ = nullptr;
+      }
       this->pending_send_ = PendingSend::NONE;
       this->release_pending_ = true;
       return;
@@ -287,7 +334,7 @@ void VBusTransmitter::loop() {
   if (this->state_ == State::STATE_OWNED &&
       (this->release_pending_ || now - this->granted_at_ >= this->lease_duration_ms_ - RELEASE_MARGIN_MS) &&
       this->can_send_()) {
-    this->send_(0x0600, 0, 0);
+    this->send_(this->grant_source_, 0x0600, 0, 0);
     this->stop_();
     this->release_echo_expected_ = true;
   }

@@ -6,7 +6,15 @@ from esphome.components import uart
 from esphome.components.const import CONF_DESTINATION
 from esphome.config_helpers import filter_source_files_from_defines
 import esphome.config_validation as cv
-from esphome.const import CONF_COMMAND, CONF_ID, CONF_SOURCE, CONF_UART_ID, CONF_VALUE
+from esphome.const import (
+    CONF_COMMAND,
+    CONF_ID,
+    CONF_ON_ERROR,
+    CONF_ON_RESPONSE,
+    CONF_SOURCE,
+    CONF_UART_ID,
+    CONF_VALUE,
+)
 from esphome.core import CORE, ID
 from esphome.core.config import get_loop_interval
 import esphome.final_validate as fv
@@ -23,6 +31,7 @@ VBus = vbus_ns.class_("VBus", uart.UARTDevice, cg.Component)
 VBusTransmitter = vbus_ns.class_("VBusTransmitter", cg.Component)
 
 CONF_VBUS_ID = "vbus_id"
+CONF_GRANT_SOURCE = "grant_source"
 CONF_ON_DATAGRAM = "on_datagram"
 CONF_TRANSMIT = "transmit"
 CONF_LEASE_DURATION = "lease_duration"
@@ -53,8 +62,8 @@ def validate_address(value: object) -> int:
 
 
 def validate_transmit(config: ConfigType) -> ConfigType:
-    if config[CONF_SOURCE] == config[CONF_DESTINATION]:
-        raise cv.Invalid("VBus source and controller destination must differ")
+    if config[CONF_SOURCE] == config.get(CONF_GRANT_SOURCE):
+        raise cv.Invalid("VBus source and grant source must differ")
     return config
 
 
@@ -72,7 +81,7 @@ TRANSMIT_SCHEMA = cv.All(
         {
             cv.GenerateID(): cv.declare_id(VBusTransmitter),
             cv.Optional(CONF_SOURCE, default=0x0020): validate_address,
-            cv.Required(CONF_DESTINATION): validate_address,
+            cv.Optional(CONF_GRANT_SOURCE): validate_address,
             cv.Optional(CONF_LEASE_DURATION, default="500ms"): cv.All(
                 cv.positive_time_period_milliseconds,
                 cv.Range(
@@ -168,13 +177,14 @@ async def to_code(config: ConfigType) -> None:
                 conf,
             )
 
-    if transmit := config.get(CONF_TRANSMIT):
+    if (transmit := config.get(CONF_TRANSMIT)) is not None:
         cg.add_define("USE_VBUS_TX")
         tx = cg.new_Pvariable(transmit[CONF_ID], var)
         await cg.register_component(tx, transmit)
         cg.add(var.set_transmitter(tx))
         cg.add(tx.set_source(transmit[CONF_SOURCE]))
-        cg.add(tx.set_destination(transmit[CONF_DESTINATION]))
+        if CONF_GRANT_SOURCE in transmit:
+            cg.add(tx.set_grant_source(transmit[CONF_GRANT_SOURCE]))
         cg.add(tx.set_lease_duration(transmit[CONF_LEASE_DURATION]))
         if config[CONF_ID] in _get_data().tx_actions:
             cg.add_define("USE_VBUS_SEND_ACTION")
@@ -206,6 +216,9 @@ def validate_send(config: ConfigType) -> ConfigType:
 SEND_SCHEMA = cv.All(
     TX_ID_SCHEMA.extend(
         {
+            cv.Optional(CONF_DESTINATION): cv.templatable(validate_address),
+            cv.Optional(CONF_ON_RESPONSE): automation.validate_automation(single=True),
+            cv.Optional(CONF_ON_ERROR): automation.validate_automation(single=True),
             cv.Required(CONF_COMMAND): cv.templatable(validate_command),
             cv.Optional(CONF_VALUE_ID, default=0): cv.templatable(cv.uint16_t),
             cv.Optional(CONF_VALUE, default=0): cv.templatable(cv.uint32_t),
@@ -216,16 +229,41 @@ SEND_SCHEMA = cv.All(
     validate_tx_action,
 )
 
-automation.register_apply_action(
+_build_send_action = automation.apply_action_builder(
     "vbus.send_datagram",
     SEND_SCHEMA,
     automation.ApplyCall(
-        "request_datagram({}, {}, {}, {})",
+        "request_datagram({}, {}, {}, {}, {}, {}, {})",
         (
             (CONF_COMMAND, cg.uint16),
             (CONF_VALUE_ID, cg.uint16),
             (CONF_VALUE, cg.uint32),
             (CONF_EXPECT_REPLY, cg.bool_),
+            (CONF_DESTINATION, cg.uint16),
+            (CONF_ON_RESPONSE, cg.void),
+            (CONF_ON_ERROR, cg.void),
         ),
     ),
 )
+
+
+@automation.register_action(
+    "vbus.send_datagram", automation.ApplyAction, SEND_SCHEMA, synchronous=True
+)
+async def send_datagram_to_code(config, action_id, template_arg, args):
+    response_args = [
+        (cg.uint16, "command"),
+        (cg.uint16, "source"),
+        (cg.uint16, "value_id"),
+        (cg.uint32, "value"),
+    ]
+    error_args = [(cg.const_char_ptr, "reason")]
+    fields = dict(config)
+    fields.setdefault(CONF_DESTINATION, cg.RawExpression("std::nullopt"))
+    for key, params in ((CONF_ON_RESPONSE, response_args), (CONF_ON_ERROR, error_args)):
+        fields[key] = (
+            await automation.build_trigger_callback(params, config[key], params)
+            if key in config
+            else cg.nullptr
+        )
+    return await _build_send_action(fields, action_id, template_arg, args)

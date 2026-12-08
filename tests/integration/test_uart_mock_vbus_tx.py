@@ -33,7 +33,7 @@ async def test_uart_mock_vbus_tx(
         if "[vbus.rx_test:" in line and "P1=1" in line:
             readings.append(line)
             received.set()
-        if "Datagram rejected: transmitter busy" in line:
+        if "[vbus.reject_test:" in line and "busy" in line:
             rejected.append(line)
         if "[vbus.reply_test:" in line:
             replies.append(line)
@@ -49,6 +49,6 @@ async def test_uart_mock_vbus_tx(
         await asyncio.wait_for(received.wait(), timeout=5.0)
         assert len(rejected) == 1
         assert len(replies) == 1
-        assert "value=123" in replies[0]
+        assert "source=2211 id=2 value=123" in replies[0]
         assert len(readings) == 1
         assert events == ["invalid grant", "valid grant", "tx", "tx"]

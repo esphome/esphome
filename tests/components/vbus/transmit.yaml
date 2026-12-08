@@ -1,7 +1,7 @@
 vbus:
   id: vbus_transmit
   transmit:
-    destination: 0x2211
+    grant_source: 0x2211
 
 button:
   - platform: template

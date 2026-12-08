@@ -82,7 +82,7 @@ class VBusTransmitTest : public ::testing::Test {
   void SetUp() override {
     this->bus_.set_uart_parent(&this->uart_);
     this->bus_.set_transmitter(&this->tx_);
-    this->tx_.set_destination(0x2211);
+    this->tx_.set_grant_source(0x2211);
     this->tx_.add_on_bus_grant_callback([this](uint32_t grant_id) {
       ++this->grants_;
       this->grant_id_ = grant_id;
@@ -129,7 +129,7 @@ TEST_F(VBusTransmitTest, SingleRequestKeepsItsPayloadUntilItsOwnGrant) {
   VBusTransmitter other_tx(&other_bus);
   other_bus.set_uart_parent(&other_uart);
   other_bus.set_transmitter(&other_tx);
-  other_tx.set_destination(0x2211);
+  other_tx.set_grant_source(0x2211);
   auto cycle_both = [this, &other_bus, &other_tx] {
     this->cycle_();
     LoopBlockingGuard guard{nullptr, nullptr, this->now_};
@@ -168,6 +168,61 @@ TEST_F(VBusTransmitTest, SingleRequestKeepsItsPayloadUntilItsOwnGrant) {
   EXPECT_EQ(this->uart_.writes.size(), 2u);
   EXPECT_TRUE(this->bus_.can_request_bus());
   EXPECT_TRUE(other_bus.can_request_bus());
+}
+
+TEST_F(VBusTransmitTest, ExplicitPeerRepliesButGrantReturnsToItsOwner) {
+  static unsigned responses;
+  responses = 0;
+  auto reply = +[](const uint16_t &command, const uint16_t &source, const uint16_t &id, const uint32_t &value) {
+    ++responses;
+    EXPECT_EQ(command, 0x0100);
+    EXPECT_EQ(source, 0x3311);
+    EXPECT_EQ(id, 2);
+    EXPECT_EQ(value, 123u);
+  };
+  this->tx_.set_grant_source(0);
+  ASSERT_TRUE(this->bus_.request_datagram(0x0300, 2, 0, true, 0x3311, reply));
+  this->feed_(wire_datagram());
+  this->advance_(100);
+  auto request = wire_datagram(0x0300, 0x0020, 0x3311, 2);
+  ASSERT_EQ(this->uart_.writes.size(), 1u);
+  EXPECT_EQ(this->uart_.writes.front(), request);
+  this->feed_(request);
+  this->advance_(25);
+  this->feed_(wire_datagram(0x0100, 0x3311, 0x0020, 3, 123));
+  EXPECT_EQ(responses, 0u);
+  this->feed_(wire_datagram(0x0100, 0x3311, 0x0020, 2, 123));
+  EXPECT_EQ(responses, 1u);
+  auto release = wire_datagram(0x0600, 0x0020, 0x2211);
+  ASSERT_EQ(this->uart_.writes, (std::vector{request, release}));
+  ASSERT_TRUE(this->bus_.request_datagram(0x0300, 7, 0));
+  this->feed_(release);
+  this->advance_(25);
+  this->feed_(wire_datagram(0x0500, 0x4411));
+  this->advance_(100);
+  ASSERT_EQ(this->uart_.writes.size(), 3u);
+  EXPECT_EQ(this->uart_.writes.back(), wire_datagram(0x0300, 0x0020, 0x4411, 7));
+}
+
+TEST_F(VBusTransmitTest, RequestErrorsReachOnlyTheirOwnHandlerOnce) {
+  static std::vector<std::string> errors;
+  errors.clear();
+  auto first = +[](const char *const &why) { errors.emplace_back(std::string("first:") + why); };
+  auto second = +[](const char *const &why) { errors.emplace_back(std::string("second:") + why); };
+  ASSERT_TRUE(this->bus_.request_datagram(0x0300, 1, 0, true, {}, nullptr, first));
+  EXPECT_FALSE(this->bus_.request_datagram(0x0300, 2, 0, true, {}, nullptr, second));
+  this->advance_(10010);
+  EXPECT_FALSE(this->bus_.request_datagram(0x0300, 2, 0, true, 0, nullptr, second));
+  ASSERT_TRUE(this->bus_.request_datagram(0x0300, 2, 0, true, {}, nullptr, second));
+  this->feed_(wire_datagram());
+  this->advance_(505);
+  this->feed_(wire_datagram(0x0100, 0x2211, 0x0020, 2, 123));
+  ASSERT_TRUE(this->bus_.request_datagram(0x0300, 1, 0, true, {}, nullptr, first));
+  this->tx_.on_shutdown();
+  this->cycle_();
+  this->tx_.on_shutdown();
+  EXPECT_EQ(errors, (std::vector<std::string>{"second:busy", "first:grant_timeout", "second:invalid_request",
+                                              "second:reply_timeout", "first:stopped"}));
 }
 
 TEST_F(VBusTransmitTest, ExpiredRequestCannotTransmitOnALaterGrant) {
