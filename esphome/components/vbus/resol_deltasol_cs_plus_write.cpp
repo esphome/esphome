@@ -129,7 +129,6 @@ void ResolDeltaSolCSPlus::finish_write_(SettingWriteStatus status) {
   this->phase_ = Phase::PHASE_IDLE;
   this->write_status_ = status;
   this->write_armed_ = false;
-  this->disable_loop();
   if (status == SettingWriteStatus::SETTING_WRITE_STATUS_SUCCESS ||
       status == SettingWriteStatus::SETTING_WRITE_STATUS_UNCHANGED) {
 #ifdef USE_VBUS_CS_PLUS_ADAPTIVE

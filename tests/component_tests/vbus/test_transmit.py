@@ -158,9 +158,9 @@ def test_action_validation_state_is_cleared_between_configurations(
 @pytest.mark.parametrize(
     ("uart_id", "transmit", "threshold", "loop_ms", "error"),
     [
-        ("wire", True, None, 50, None),
+        ("wire", True, None, 25, None),
         ("wire", True, 120, 16, "rx_full_threshold"),
-        ("wire", True, 1, 51, "loop_interval"),
+        ("wire", True, 1, 26, "loop_interval"),
         ("bridge", True, None, 16, "serial line timing"),
         ("bridge", False, 120, 100, None),  # Passive reception has no grant deadline.
     ],
@@ -191,3 +191,39 @@ def test_transmit_timing(
     else:
         assert not result.errors
         assert result["uart"][0]["rx_full_threshold"] == (1 if transmit else threshold)
+
+
+@pytest.mark.parametrize(
+    ("other", "logger_baud", "error"),
+    [
+        ("vbus", 0, "own UART"),
+        ("other_sensor", 0, "exclusive"),
+        (None, 115200, "logger"),
+        (None, 0, None),
+    ],
+)
+def test_transmit_uart_ownership(
+    other: str | None, logger_baud: int, error: str | None, tmp_path: Path
+) -> None:
+    path = tmp_path / "ownership.yaml"
+    extra = ""
+    if other == "vbus":
+        extra = "  - id: listener\n    uart_id: wire\n"
+    elif other == "other_sensor":
+        extra = (
+            "sensor:\n  - platform: a01nyub\n    uart_id: wire\n    name: Distance\n"
+        )
+    path.write_text(
+        "esphome:\n  name: vbus-ownership\nesp8266:\n  board: d1_mini\n"
+        f"logger:\n  baud_rate: {logger_baud}\n"
+        "uart:\n  id: wire\n  baud_rate: 9600\n  tx_pin: GPIO1\n  rx_pin: GPIO3\n"
+        "vbus:\n  - id: bus\n    uart_id: wire\n    transmit: {destination: 0x2211}\n"
+        + extra,
+        encoding="utf-8",
+    )
+    CORE.config_path = path
+    errors = config.validate_config(yaml_util.load_yaml(path), {}).errors
+    if error is None:
+        assert not errors
+    else:
+        assert any(error in str(err) for err in errors), errors
