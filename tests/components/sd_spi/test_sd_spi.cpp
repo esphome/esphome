@@ -430,10 +430,11 @@ TEST(SdSpi, WarningFromAnotherTaskIsSetByLoop) {
   TestSdSpi sd(&card);
   sd.start();
   std::vector<uint8_t> in(SECTOR);
-  // The test main sets the main loop thread; clear it so these reads run as if on another task
+  ASSERT_EQ(sd.read(4, 0, in.data(), SECTOR), StorageError::STORAGE_ERROR_NONE);
+  // The test main sets the main loop thread; clear it so these reads run as if on another task.
+  // Nothing returns early before it is restored.
   const pthread_t loop_thread = main_loop_thread();
   main_loop_thread() = pthread_t{};
-  ASSERT_EQ(sd.read(4, 0, in.data(), SECTOR), StorageError::STORAGE_ERROR_NONE);
   EXPECT_FALSE(sd.warning_pending());
   card.failing_reads = 3;
   EXPECT_EQ(sd.read(4, 0, in.data(), SECTOR), StorageError::STORAGE_ERROR_IO);
