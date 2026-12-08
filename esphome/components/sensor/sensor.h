@@ -40,13 +40,13 @@ void log_sub_sensors(const char *tag, SubSensorLabels labels, Sensor *const *sen
 
 /**
  * Declare sub-sensors as SUB_SENSOR(name) would, plus dump_sub_sensors_(TAG), which logs each one as
- * LOG_SENSOR("  ", label, ...) does. One list per class, of up to 256 entries; the members share storage with the
+ * LOG_SENSOR("  ", label, ...) does. One list per class, of up to 64 entries; the members share storage with the
  * array sub_sensors_.
  *
  *   SUB_SENSORS((voltage, "Voltage"), (current, "Current"))
  *
- * An entry that only some builds have goes through a component macro that expands to its argument or to nothing:
- * MY_HUB_EXTRA((extra, "Extra")), with #define MY_HUB_EXTRA(entry) entry under #ifdef USE_MY_HUB_EXTRA.
+ * An entry that only some builds have goes through a component macro that expands to its arguments or to nothing:
+ * MY_HUB_EXTRA((extra, "Extra"), (more, "More")), with #define MY_HUB_EXTRA(...) __VA_ARGS__ under #ifdef.
  */
 #define SUB_SENSORS(...) \
 \
@@ -66,7 +66,7 @@ void log_sub_sensors(const char *tag, SubSensorLabels labels, Sensor *const *sen
   ESPHOME_SUB_SENSORS_EACH_(ESPHOME_SUB_SENSORS_SETTER_, __VA_ARGS__)
 
 #define ESPHOME_SUB_SENSORS_MEMBER_(name, label) sensor::Sensor *name##_sensor_;
-#define ESPHOME_SUB_SENSORS_COUNT_(name, label) +1
+#define ESPHOME_SUB_SENSORS_COUNT_(name, label) +1  // NOLINT(bugprone-macro-parentheses)
 #define ESPHOME_SUB_SENSORS_SETTER_(name, label) ESPHOME_SUB_SENSOR_SET_(name)
 #ifdef USE_ESP8266
 // A PROGMEM array, not PSTR(): the linker splits a PSTR() at each NUL and merges the pieces with other strings.
@@ -78,7 +78,7 @@ void log_sub_sensors(const char *tag, SubSensorLabels labels, Sensor *const *sen
 #endif
 
 // Apply m to each (name, label) entry, skipping empty ones (an optional entry this build leaves out). Each step
-// names the next through AGAIN_ (), which only expands on the next rescan; EXPAND_ rescans 256 times.
+// names the next through AGAIN_ (), which only expands on the next rescan; EXPAND_ rescans 64 times.
 #define ESPHOME_SUB_SENSORS_EACH_(m, ...) \
   __VA_OPT__(ESPHOME_SUB_SENSORS_EXPAND_(ESPHOME_SUB_SENSORS_STEP_(m, __VA_ARGS__)))
 #define ESPHOME_SUB_SENSORS_STEP_(m, entry, ...) \
@@ -87,8 +87,7 @@ void log_sub_sensors(const char *tag, SubSensorLabels labels, Sensor *const *sen
 #define ESPHOME_SUB_SENSORS_APPLY_(m, ...) __VA_OPT__(m __VA_ARGS__)
 #define ESPHOME_SUB_SENSORS_AGAIN_() ESPHOME_SUB_SENSORS_STEP_
 #define ESPHOME_SUB_SENSORS_PARENS_ ()
-#define ESPHOME_SUB_SENSORS_EXPAND_(...) ESPHOME_SSX3_(ESPHOME_SSX3_(ESPHOME_SSX3_(ESPHOME_SSX3_(__VA_ARGS__))))
-#define ESPHOME_SSX3_(...) ESPHOME_SSX2_(ESPHOME_SSX2_(ESPHOME_SSX2_(ESPHOME_SSX2_(__VA_ARGS__))))
+#define ESPHOME_SUB_SENSORS_EXPAND_(...) ESPHOME_SSX2_(ESPHOME_SSX2_(ESPHOME_SSX2_(ESPHOME_SSX2_(__VA_ARGS__))))
 #define ESPHOME_SSX2_(...) ESPHOME_SSX1_(ESPHOME_SSX1_(ESPHOME_SSX1_(ESPHOME_SSX1_(__VA_ARGS__))))
 #define ESPHOME_SSX1_(...) ESPHOME_SSX0_(ESPHOME_SSX0_(ESPHOME_SSX0_(ESPHOME_SSX0_(__VA_ARGS__))))
 #define ESPHOME_SSX0_(...) __VA_ARGS__
