@@ -29,20 +29,27 @@ static optional<bool> initial_write_state(switch_::Switch *sw) {
 
 void HaierTundra::restore_switches(uint8_t switch_mask) {
   // Stored without the Cool/Heat check or a transmit; the next frame carries them, or clears Quiet and
-  // Turbo outside Cool and Heat. Turbo wins over Quiet, as the setters do.
+  // Turbo outside Cool and Heat. The last one restored ON wins and the other is published off, as the
+  // setters do.
+  uint8_t publish_mask = switch_mask;
   if (auto level = initial_write_state(switch_mask & 1 ? this->health_mode_switch_ : nullptr))
     this->health_mode_ = *level;
-  if (auto level = initial_write_state(switch_mask & 2 ? this->quiet_mode_switch_ : nullptr))
+  if (auto level = initial_write_state(switch_mask & 2 ? this->quiet_mode_switch_ : nullptr)) {
     this->quiet_mode_ = *level;
+    if (*level) {
+      this->turbo_mode_ = false;
+      publish_mask |= 4;
+    }
+  }
   if (auto level = initial_write_state(switch_mask & 4 ? this->turbo_mode_switch_ : nullptr)) {
     this->turbo_mode_ = *level;
     if (*level) {
       this->quiet_mode_ = false;
-      switch_mask |= 2;  // Quiet is published off too, as set_turbo_mode() does
+      publish_mask |= 2;
     }
   }
   // Only this block's switches, so a later block's switches are not published before they are restored
-  this->publish_switches_(switch_mask);
+  this->publish_switches_(publish_mask);
 }
 
 void HaierTundra::publish_switches_(uint8_t switch_mask) {
