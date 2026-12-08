@@ -17,8 +17,10 @@ esphome:
           recipient: !lambda return std::string("+15550000001");
       - sim800l.send_ussd:
           ussd: !lambda return std::string("*100#");
+      - component.update: sim800l_modem
 
 sim800l:
+  id: sim800l_modem
   on_sms_received:
     - lambda: |-
         std::string str;

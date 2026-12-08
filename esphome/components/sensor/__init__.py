@@ -786,10 +786,7 @@ async def exponential_moving_average_filter_to_code(config, filter_id):
 @FILTER_REGISTRY.register(
     "throttle_average",
     ThrottleAverageFilter,
-    cv.All(
-        cv.positive_time_period_milliseconds,
-        cv.Range(max=cv.TimePeriod(hours=24)),
-    ),
+    cv.time_period_range(cv.positive_time_period_milliseconds, max="24h"),
 )
 async def throttle_average_filter_to_code(config, filter_id):
     return cg.new_Pvariable(filter_id, config)
@@ -1290,10 +1287,13 @@ async def new_sensor(config, *args):
 
 
 def sub_sensors(
-    config: ConfigType, *, parent: MockObj | ID | None = None
+    config: ConfigType,
+    *,
+    parent: MockObj | ID | None = None,
+    hub: MockObj | ID | None = None,
 ) -> SubEntities:
     """Return a SubEntities bound to new_sensor."""
-    return SubEntities(new_sensor, config, parent)
+    return SubEntities(new_sensor, config, parent, hub=hub, domain="sensor")
 
 
 # Makes a plain sensor follow another sensor: follow_sensor(entity, source)
