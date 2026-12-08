@@ -2,13 +2,28 @@
 
 #ifdef USE_TFLITE_MICRO_HELPER
 
+#include <cstdint>
+
 #include "esphome/core/log.h"
 
 namespace esphome::tflite_text {
 
 ESPHOME_LOG_TAG(TAG, "tflite_text");
 
+// A token position is an index into the sequence; a NaN or out-of-range float cannot be cast.
+static bool to_position(float value, int *position) {
+  if (!(value >= 0.0f && value <= static_cast<float>(INT16_MAX)))
+    return false;
+  *position = static_cast<int>(value);
+  return true;
+}
+
 bool TextDecoder::decode(TfLiteTensor *const *outputs, size_t count) {
+  // A failed decode leaves no earlier result to be read.
+  this->position_ = false;
+  this->start_ = this->end_ = 0;
+  this->class_id_ = -1;
+  this->confidence_ = 0.0f;
   if (count != 1) {
     ESP_LOGE(TAG, "A text model needs 1 output, this one has %zu", count);
     return false;
@@ -19,8 +34,10 @@ bool TextDecoder::decode(TfLiteTensor *const *outputs, size_t count) {
     return false;
   }
   const int classes = tensor->dims->data[1];
-  if (classes <= 0)
+  if (classes <= 0) {
+    ESP_LOGE(TAG, "The output tensor has %d classes", classes);
     return false;
+  }
   if (this->position_output_) {
     if (classes != 2) {
       ESP_LOGE(TAG, "A position output needs 2 entries, this one has %d", classes);
@@ -29,14 +46,15 @@ bool TextDecoder::decode(TfLiteTensor *const *outputs, size_t count) {
     float start;
     float end;
     if (!tflite_output_processor::read_tensor_value(tensor, 0, &start) ||
-        !tflite_output_processor::read_tensor_value(tensor, 1, &end))
+        !tflite_output_processor::read_tensor_value(tensor, 1, &end) || !to_position(start, &this->start_) ||
+        !to_position(end, &this->end_)) {
+      ESP_LOGE(TAG, "The position output holds no usable token positions");
+      this->start_ = this->end_ = 0;
       return false;
+    }
     this->position_ = true;
-    this->start_ = static_cast<int>(start);
-    this->end_ = static_cast<int>(end);
     return true;
   }
-  this->position_ = false;
   // The tensor holds logits, so the winning entry is not a probability: softmax it.
   const tflite_output_processor::ProcessedOutput result = tflite_output_processor::process_output(
       tensor, tflite_output_processor::OutputProcessing::OUTPUT_PROCESSING_SOFTMAX, 1.0f, false);

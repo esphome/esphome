@@ -31,7 +31,7 @@ class TextDecoder final : public tflite_output_processor::OutputDecoder {
   bool position_{false};
   int start_{0};
   int end_{0};
-  int class_id_{0};
+  int class_id_{-1};
   float confidence_{0.0f};
 };
 
