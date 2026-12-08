@@ -2,7 +2,8 @@
 
 The optimized ESP-NN kernels keep their scratch buffers in globals, so two
 interpreters must not invoke at the same time. Components that invoke one load
-this component and hold ``InvokeLock`` around the call.
+this component and hold ``InvokeLock`` around the call. A component that invokes
+without it, such as micro_wake_word until it takes the lock, is not serialized.
 """
 
 import esphome.config_validation as cv
