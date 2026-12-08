@@ -87,6 +87,9 @@ class MDNSComponent final : public Component
 {
  public:
   void setup() override;
+#ifdef USE_MDNS_EVENT_DRIVEN_POLLING
+  void loop() override;
+#endif
   void dump_config() override;
 
   /// Size of buffer required for config hash hex string (8 hex chars + null terminator)
@@ -108,7 +111,6 @@ class MDNSComponent final : public Component
   // update) this constant needs to grow. Constants defined in LEAmDNS_Priv.h
   // (ESP8266 core 3.1.2 / arduino-pico 5.5.1).
   static constexpr uint32_t MDNS_POLL_WINDOW_MS = 15000;
-  void loop() override;
 #endif
   float get_setup_priority() const override { return setup_priority::AFTER_CONNECTION; }
 
@@ -154,7 +156,7 @@ class MDNSComponent final : public Component
 
  protected:
 #ifdef USE_MDNS_EVENT_DRIVEN_POLLING
-  /// Arm a fresh MDNS_POLL_WINDOW_MS polling window. Idempotent: re-arming moves the end of the window.
+  /// Arm a fresh MDNS_POLL_WINDOW_MS polling window; re-arming moves the end of the window.
   void start_polling_window_();
   /// Platform-specific: one MDNS.update() pass.
   void poll_();
