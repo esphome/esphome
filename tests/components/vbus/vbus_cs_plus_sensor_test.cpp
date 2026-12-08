@@ -70,10 +70,10 @@ TEST_P(VBusCSPlusTruncatedTest, TruncatedPayloadDoesNotPublishAnyPartialOrOutOfB
 TEST_F(VBusCSPlusSensorTest, ShortPayloadPreservesProbeFaultStates) {
   DeltaSolCSPlusBSensor faults;
   std::array<binary_sensor::BinarySensor, 4> probes;
-  faults.set_s1_error_binary_sensor(&probes[0]);
-  faults.set_s2_error_binary_sensor(&probes[1]);
-  faults.set_s3_error_binary_sensor(&probes[2]);
-  faults.set_s4_error_binary_sensor(&probes[3]);
+  faults.set_sensor1_error_binary_sensor(&probes[0]);
+  faults.set_sensor2_error_binary_sensor(&probes[1]);
+  faults.set_sensor3_error_binary_sensor(&probes[2]);
+  faults.set_sensor4_error_binary_sensor(&probes[3]);
   constexpr uint8_t fault_mask = 0x0d;
   this->reference_[20] = fault_mask;
   faults.on_message(0x0100, 0x2211, 0x0010, this->reference_);

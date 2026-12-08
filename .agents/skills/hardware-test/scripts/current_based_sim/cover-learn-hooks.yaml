@@ -1,0 +1,11 @@
+# cover-learn.yaml with hooks that log the learned durations
+packages:
+  learn: !include cover-learn.yaml
+cover:
+  - id: !extend blind
+    on_opened:
+      - lambda: |-
+          ESP_LOGI("hook", "on_opened: open duration %.2fs", id(blind).get_open_duration() / 1000.0f);
+    on_closed:
+      - lambda: |-
+          ESP_LOGI("hook", "on_closed: close duration %.2fs", id(blind).get_close_duration() / 1000.0f);

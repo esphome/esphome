@@ -294,7 +294,9 @@ void ESPHomeOTAComponent::handle_handshake_() {
       }
 
       // Validate magic bytes
-      if (memcmp(this->handshake_buf_, MAGIC_BYTES, sizeof(MAGIC_BYTES)) != 0) {
+      uint8_t magic[sizeof(MAGIC_BYTES)];
+      progmem_memcpy(magic, MAGIC_BYTES, sizeof(MAGIC_BYTES));
+      if (memcmp(this->handshake_buf_, magic, sizeof(magic)) != 0) {
 #if ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_WARN
         char hex_buf[format_hex_pretty_size(HANDSHAKE_BUF_SIZE)];
         ESP_LOGW(TAG, "Magic bytes mismatch! %s",

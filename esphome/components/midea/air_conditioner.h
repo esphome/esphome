@@ -31,7 +31,7 @@ enum class DisplayControl : uint8_t {
 class AirConditioner final : public ApplianceBase<dudanov::midea::ac::AirConditioner>, public climate::Climate {
   SUB_SENSOR(outdoor_temperature)
   SUB_SENSOR(humidity_setpoint)
-  SUB_SENSOR(power)
+  SUB_SENSOR(power_usage)
 
  public:
   void dump_config() override;

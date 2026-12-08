@@ -1,0 +1,15 @@
+# Symbol check: one pulse_counter with the basic backend only
+esphome:
+  name: ${name}
+substitutions:
+  name: pc-symcheck-basic
+esp32:
+  board: pico32
+  framework:
+    type: esp-idf
+logger:
+sensor:
+  - platform: pulse_counter
+    pin: GPIO18
+    use_pcnt: false
+    name: pc

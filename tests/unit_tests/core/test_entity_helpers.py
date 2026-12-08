@@ -15,6 +15,7 @@ import pytest
 from esphome import cpp_generator, final_validate as fv
 import esphome.codegen as cg
 from esphome.components import (
+    binary_sensor,
     button,
     number,
     output,
@@ -1444,6 +1445,197 @@ async def test_sub_entities_without_parent(
 
     assert await sub("child", hub.set_child) is not None
     assert setup_test_environment == ["hub->set_child(child)"]
+
+
+async def _new_child(conf: dict[str, Any]) -> MockObj:
+    return MockObj(conf[CONF_ID])
+
+
+@pytest.mark.asyncio
+async def test_sub_entities_hub_setter(setup_test_environment: list[str]) -> None:
+    """An omitted setter is the bound hub's set_<key>_<domain>; None still means no setter."""
+    hub = MockObj("hub", "->")
+    config = {"temp": {CONF_ID: "t"}, "hum": {CONF_ID: "h"}}
+    sub = entity_helpers.SubEntities(_new_child, config, hub=hub, domain="sensor")
+
+    assert str(await sub("temp")) == "t"
+    assert await sub("absent") is None
+    await sub("hum", None)
+    assert setup_test_environment == ["hub->set_temp_sensor(t)"]
+
+
+@pytest.mark.parametrize(
+    ("hub", "expected"),
+    [
+        (None, "parent->set_x_switch(x_id)"),
+        (MockObj("hub", "->"), "hub->set_x_switch(x_id)"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_sub_entities_hub_setter_parent_fallback(
+    monkeypatch: pytest.MonkeyPatch,
+    setup_test_environment: list[str],
+    hub: MockObj | None,
+    expected: str,
+) -> None:
+    """Without hub= the setter is derived on the parent; a bound hub takes precedence."""
+
+    async def fake_register_parented(var: MockObj, parent: MockObj) -> None:
+        """Parent registration is covered by test_sub_entities_creates_and_sets."""
+
+    monkeypatch.setattr(entity_helpers.cg, "register_parented", fake_register_parented)
+    sub = entity_helpers.SubEntities(
+        _new_child,
+        {"x": {CONF_ID: "x_id"}},
+        parent=MockObj("parent", "->"),
+        hub=hub,
+        domain="switch",
+    )
+
+    await sub("x")
+    assert setup_test_environment == [expected]
+
+
+@pytest.mark.asyncio
+async def test_sub_entities_each(setup_test_environment: list[str]) -> None:
+    """each() creates every configured key in order and skips absent ones."""
+    hub = MockObj("hub", "->")
+    config = {"b": {CONF_ID: "b_id"}, "a": {CONF_ID: "a_id"}}
+    sub = entity_helpers.SubEntities(_new_child, config, hub=hub, domain="switch")
+
+    created = await sub.each("a", "missing", "b")
+    assert [str(var) if var else None for var in created] == ["a_id", None, "b_id"]
+    assert setup_test_environment == [
+        "hub->set_a_switch(a_id)",
+        "hub->set_b_switch(b_id)",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_sub_entities_hub_setter_from_id(
+    monkeypatch: pytest.MonkeyPatch, setup_test_environment: list[str]
+) -> None:
+    """A hub bound by ID is looked up before its setter is derived."""
+    hub_id = ID("my_hub")
+
+    async def fake_get_variable(id_: ID) -> MockObj:
+        assert id_ is hub_id
+        return MockObj("my_hub", "->")
+
+    monkeypatch.setattr(entity_helpers, "get_variable", fake_get_variable)
+    sub = entity_helpers.SubEntities(
+        _new_child, {"x": {CONF_ID: "x_id"}}, hub=hub_id, domain="number"
+    )
+
+    await sub("x")
+    assert setup_test_environment == ["my_hub->set_x_number(x_id)"]
+
+
+@pytest.mark.parametrize(
+    ("hub", "domain", "match"),
+    [
+        (None, "sensor", "x: pass a setter, or bind hub="),
+        (MockObj("hub", "->"), None, "x: this helper has no domain"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_sub_entities_hub_setter_unbound(
+    hub: MockObj | None, domain: str | None, match: str
+) -> None:
+    """Deriving a setter without a hub or a domain is a codegen error."""
+    sub = entity_helpers.SubEntities(
+        _new_child, {"x": {CONF_ID: "x_id"}}, hub=hub, domain=domain
+    )
+
+    with pytest.raises(ValueError, match=match):
+        await sub("x")
+
+
+@pytest.mark.asyncio
+async def test_sub_entities_indexed(setup_test_environment: list[str]) -> None:
+    """indexed() passes each group's position, with the prefix in the setter name."""
+    created: list[tuple[str, dict[str, Any]]] = []
+
+    async def new_entity(conf: dict[str, Any], **kwargs: Any) -> MockObj:
+        created.append((conf[CONF_ID], kwargs))
+        return MockObj(conf[CONF_ID])
+
+    hub = MockObj("hub", "->")
+    config = {
+        "target_1": {"x": {CONF_ID: "x1"}, "y": {CONF_ID: "y1"}},
+        "target_3": {"y": {CONF_ID: "y3"}},
+    }
+    sub = entity_helpers.SubEntities(new_entity, config, hub=hub, domain="sensor")
+
+    await sub.indexed(("target_1", "target_2", "target_3"), "x", "y", prefix="target")
+    await sub.indexed(("target_1",), "x", step=2)
+    assert setup_test_environment == [
+        "hub->set_target_x_sensor(0, x1)",
+        "hub->set_target_y_sensor(0, y1)",
+        "hub->set_target_y_sensor(2, y3)",
+        "hub->set_x_sensor(0, x1)",
+    ]
+    assert created == [("x1", {}), ("y1", {}), ("y3", {}), ("x1", {"step": 2})]
+
+
+@pytest.mark.parametrize(
+    ("config_order", "expected"),
+    [
+        (False, ["hub->set_pv_x_sensor(0, x1)", "hub->set_pv_y_sensor(0, y1)"]),
+        (True, ["hub->set_pv_y_sensor(0, y1)", "hub->set_pv_x_sensor(0, x1)"]),
+    ],
+)
+@pytest.mark.asyncio
+async def test_sub_entities_indexed_config_order(
+    setup_test_environment: list[str], config_order: bool, expected: list[str]
+) -> None:
+    """config_order follows the user's key order, so a filter can use a sibling above it."""
+    hub = MockObj("hub", "->")
+    config = {"pv1": {"y": {CONF_ID: "y1"}, "other": 1, "x": {CONF_ID: "x1"}}}
+    sub = entity_helpers.SubEntities(_new_child, config, hub=hub, domain="sensor")
+
+    await sub.indexed(("pv1",), "x", "y", prefix="pv", config_order=config_order)
+    assert setup_test_environment == expected
+
+
+@pytest.mark.asyncio
+async def test_sub_entities_indexed_group_entity(
+    setup_test_environment: list[str],
+) -> None:
+    """Without keys each group is the entity itself."""
+    hub = MockObj("hub", "->")
+    config = {"zone_2": {CONF_ID: "z2"}}
+    sub = entity_helpers.SubEntities(
+        _new_child, config, hub=hub, domain="binary_sensor"
+    )
+
+    await sub.indexed(("zone_1", "zone_2"), prefix="zone")
+    assert setup_test_environment == ["hub->set_zone_binary_sensor(1, z2)"]
+    with pytest.raises(ValueError, match="without keys needs prefix="):
+        await sub.indexed(("zone_1", "zone_2"))
+
+
+@pytest.mark.parametrize(
+    ("sub_fn", "domain"),
+    [
+        (sensor.sub_sensors, "sensor"),
+        (binary_sensor.sub_binary_sensors, "binary_sensor"),
+        (text_sensor.sub_text_sensors, "text_sensor"),
+        (button.sub_buttons, "button"),
+        (switch.sub_switches, "switch"),
+        (number.sub_numbers, "number"),
+        (select.sub_selects, "select"),
+        (text.sub_texts, "text"),
+    ],
+)
+def test_domain_sub_entities_hub(
+    sub_fn: Callable[..., entity_helpers.SubEntities], domain: str
+) -> None:
+    """Each domain's sub helper binds hub= and names its setter suffix."""
+    hub = MockObj("hub", "->")
+    sub = sub_fn({}, hub=hub)
+    assert sub.hub is hub
+    assert sub.domain == domain
 
 
 @pytest.mark.parametrize(
