@@ -15,7 +15,6 @@ from esphome.const import (
     CONF_UPDATE_INTERVAL,
     ICON_SCREEN_ROTATION,
 )
-from esphome.cpp_generator import MockObj
 from esphome.types import ConfigType
 
 DEPENDENCIES = ["i2c"]
@@ -27,35 +26,40 @@ HMC5883LComponent = hmc5883l_ns.class_(
     "HMC5883LComponent", cg.PollingComponent, i2c.I2CDevice
 )
 
-HMC5883LOversampling = hmc5883l_ns.enum("HMC5883LOversampling")
-HMC5883LOversamplings = {
-    1: HMC5883LOversampling.HMC5883L_OVERSAMPLING_1,
-    2: HMC5883LOversampling.HMC5883L_OVERSAMPLING_2,
-    4: HMC5883LOversampling.HMC5883L_OVERSAMPLING_4,
-    8: HMC5883LOversampling.HMC5883L_OVERSAMPLING_8,
-}
+# Register bits for each option
+HMC5883LOversamplings = {1: 0b00, 2: 0b01, 4: 0b10, 8: 0b11}
 
-HMC5883LDatarate = hmc5883l_ns.enum("HMC5883LDatarate")
 HMC5883LDatarates = {
-    0.75: HMC5883LDatarate.HMC5883L_DATARATE_0_75_HZ,
-    1.5: HMC5883LDatarate.HMC5883L_DATARATE_1_5_HZ,
-    3.0: HMC5883LDatarate.HMC5883L_DATARATE_3_0_HZ,
-    7.5: HMC5883LDatarate.HMC5883L_DATARATE_7_5_HZ,
-    15: HMC5883LDatarate.HMC5883L_DATARATE_15_0_HZ,
-    30: HMC5883LDatarate.HMC5883L_DATARATE_30_0_HZ,
-    75: HMC5883LDatarate.HMC5883L_DATARATE_75_0_HZ,
+    0.75: 0b000,
+    1.5: 0b001,
+    3.0: 0b010,
+    7.5: 0b011,
+    15: 0b100,
+    30: 0b101,
+    75: 0b110,
 }
 
-HMC5883LRange = hmc5883l_ns.enum("HMC5883LRange")
 HMC5883L_RANGES = {
-    88: HMC5883LRange.HMC5883L_RANGE_88_UT,
-    130: HMC5883LRange.HMC5883L_RANGE_130_UT,
-    190: HMC5883LRange.HMC5883L_RANGE_190_UT,
-    250: HMC5883LRange.HMC5883L_RANGE_250_UT,
-    400: HMC5883LRange.HMC5883L_RANGE_400_UT,
-    470: HMC5883LRange.HMC5883L_RANGE_470_UT,
-    560: HMC5883LRange.HMC5883L_RANGE_560_UT,
-    810: HMC5883LRange.HMC5883L_RANGE_810_UT,
+    88: 0b000,
+    130: 0b001,
+    190: 0b010,
+    250: 0b011,
+    400: 0b100,
+    470: 0b101,
+    560: 0b110,
+    810: 0b111,
+}
+
+# Datasheet gain for each range in mG per LSB
+HMC5883L_MG_PER_LSB = {
+    88: 0.73,
+    130: 0.92,
+    190: 1.22,
+    250: 1.52,
+    400: 2.27,
+    470: 2.56,
+    560: 3.03,
+    810: 4.35,
 }
 
 
@@ -108,7 +112,7 @@ CONFIG_SCHEMA = (
 )
 
 
-def auto_data_rate(config: ConfigType) -> MockObj:
+def auto_data_rate(config: ConfigType) -> int:
     interval_msec = config[CONF_UPDATE_INTERVAL].total_milliseconds
     interval_hz = 1000.0 / interval_msec
     for datarate in sorted(HMC5883LDatarates.keys()):
@@ -117,12 +121,16 @@ def auto_data_rate(config: ConfigType) -> MockObj:
     return HMC5883LDatarates[75]
 
 
-async def to_code(config: ConfigType) -> None:
-    var = await i2c.new_i2c_component(config)
+def _registers(config: ConfigType) -> tuple[float, int, int]:
+    """µT per LSB, then the CONFIG_A byte (normal measurement mode) and the CONFIG_B byte."""
+    config_a = config[CONF_OVERSAMPLING].enum_value << 5 | auto_data_rate(config) << 2
+    config_b = config[CONF_RANGE].enum_value << 5
+    # 0.1 µT per mG
+    return HMC5883L_MG_PER_LSB[config[CONF_RANGE]] * 0.1, config_a, config_b
 
-    cg.add(var.set_oversampling(config[CONF_OVERSAMPLING]))
-    cg.add(var.set_datarate(auto_data_rate(config)))
-    cg.add(var.set_range(config[CONF_RANGE]))
+
+async def to_code(config: ConfigType) -> None:
+    var = await i2c.new_i2c_component(config, *_registers(config))
     await sensor.sub_sensors(config, hub=var).each(
         CONF_FIELD_STRENGTH_X,
         CONF_FIELD_STRENGTH_Y,
