@@ -51,9 +51,12 @@ async def to_code(config: ConfigType) -> None:
     # Quiet and Turbo are refused outside Cool and Heat
     await switches(CONF_QUIET_MODE, apply="set_quiet_mode(state)", publish="on_success")
     await switches(CONF_TURBO_MODE, apply="set_turbo_mode(state)", publish="on_success")
-    if any(
-        key in config for key in (CONF_HEALTH_MODE, CONF_QUIET_MODE, CONF_TURBO_MODE)
-    ):
+    switch_mask = sum(
+        1 << bit
+        for bit, key in enumerate((CONF_HEALTH_MODE, CONF_QUIET_MODE, CONF_TURBO_MODE))
+        if key in config
+    )
+    if switch_mask:
         hub = await cg.get_variable(config[CONF_HAIER_TUNDRA_ID])
-        restore = cg.new_Pvariable(config[CONF_RESTORE_ID], hub)
+        restore = cg.new_Pvariable(config[CONF_RESTORE_ID], hub, switch_mask)
         await cg.register_component(restore, {})

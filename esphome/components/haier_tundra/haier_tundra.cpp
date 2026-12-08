@@ -27,14 +27,14 @@ static optional<bool> initial_write_state(switch_::Switch *sw) {
   return sw != nullptr ? sw->get_initial_write_state() : optional<bool>{};
 }
 
-void HaierTundra::restore_switches() {
+void HaierTundra::restore_switches(uint8_t switch_mask) {
   // Stored without the Cool/Heat check or a transmit; the next frame carries them, or clears Quiet and
   // Turbo outside Cool and Heat. Turbo wins over Quiet, as the setters do.
-  if (auto level = initial_write_state(this->health_mode_switch_))
+  if (auto level = initial_write_state(switch_mask & 1 ? this->health_mode_switch_ : nullptr))
     this->health_mode_ = *level;
-  if (auto level = initial_write_state(this->quiet_mode_switch_))
+  if (auto level = initial_write_state(switch_mask & 2 ? this->quiet_mode_switch_ : nullptr))
     this->quiet_mode_ = *level;
-  if (auto level = initial_write_state(this->turbo_mode_switch_)) {
+  if (auto level = initial_write_state(switch_mask & 4 ? this->turbo_mode_switch_ : nullptr)) {
     this->turbo_mode_ = *level;
     if (*level)
       this->quiet_mode_ = false;

@@ -107,7 +107,8 @@ class HaierTundra final : public climate_ir::ClimateIR {
   void toggle_light();
   void start_self_clean();
 #ifdef USE_HAIER_TUNDRA_SWITCH
-  void restore_switches();
+  /// Restores the switches in switch_mask: bit 0 Health, 1 Quiet, 2 Turbo
+  void restore_switches(uint8_t switch_mask);
 #endif
 
  protected:
@@ -147,11 +148,12 @@ class HaierTundra final : public climate_ir::ClimateIR {
 // preference slots keep their order
 class HaierTundraSwitchRestore final : public Component {
  public:
-  explicit HaierTundraSwitchRestore(HaierTundra *hub) : hub_(hub) {}
-  void setup() override { this->hub_->restore_switches(); }
+  HaierTundraSwitchRestore(HaierTundra *hub, uint8_t switch_mask) : hub_(hub), switch_mask_(switch_mask) {}
+  void setup() override { this->hub_->restore_switches(this->switch_mask_); }
 
  protected:
   HaierTundra *hub_;
+  uint8_t switch_mask_;
 };
 #endif
 
