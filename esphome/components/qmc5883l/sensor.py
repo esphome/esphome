@@ -1,6 +1,6 @@
 from collections.abc import Callable
 import logging
-from typing import Any
+from typing import Any, NamedTuple
 
 from esphome import pins
 import esphome.codegen as cg
@@ -33,11 +33,19 @@ QMC5883LComponent = qmc5883l_ns.class_(
     "QMC5883LComponent", cg.PollingComponent, i2c.I2CDevice
 )
 
-# Register bits for each option
-QMC5883LDatarates = {10: 0b00, 50: 0b01, 100: 0b10, 200: 0b11}
-QMC5883LOversamplings = {512: 0b00, 256: 0b01, 128: 0b10, 64: 0b11}
-# Register bits and datasheet gain in mG per LSB for each range
-QMC5883L_RANGES = {200: (0b00, 0.0833), 800: (0b01, 0.333)}
+
+class Range(NamedTuple):
+    ut: int
+    mg_per_lsb: float  # datasheet gain
+
+
+# Options in register order, so an option's field value is its position
+QMC5883L_DATA_RATES_HZ = (10, 50, 100, 200)  # CONTROL_1 ODR field
+QMC5883L_OVERSAMPLINGS = (512, 256, 128, 64)  # CONTROL_1 OSR field
+QMC5883L_RANGES = (  # CONTROL_1 RNG field
+    Range(ut=200, mg_per_lsb=0.0833),
+    Range(ut=800, mg_per_lsb=0.333),
+)
 
 
 def validate_config(config: ConfigType) -> ConfigType:
@@ -86,10 +94,11 @@ CONFIG_SCHEMA = cv.All(
             cv.GenerateID(): cv.declare_id(QMC5883LComponent),
             cv.Optional(CONF_ADDRESS): cv.i2c_address,
             cv.Optional(CONF_RANGE, default="200µT"): validate_enum(
-                QMC5883L_RANGES, units=["uT", "µT"]
+                {r.ut: bits for bits, r in enumerate(QMC5883L_RANGES)},
+                units=["uT", "µT"],
             ),
             cv.Optional(CONF_OVERSAMPLING, default="512x"): validate_enum(
-                QMC5883LOversamplings, units="x"
+                {x: bits for bits, x in enumerate(QMC5883L_OVERSAMPLINGS)}, units="x"
             ),
             cv.Optional(CONF_FIELD_STRENGTH_X): field_strength_schema,
             cv.Optional(CONF_FIELD_STRENGTH_Y): field_strength_schema,
@@ -98,7 +107,8 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_TEMPERATURE): temperature_schema,
             cv.Optional(CONF_DRDY_PIN): pins.gpio_input_pin_schema,
             cv.Optional(CONF_DATA_RATE, default="200hz"): validate_enum(
-                QMC5883LDatarates, units=["hz", "Hz"]
+                {hz: bits for bits, hz in enumerate(QMC5883L_DATA_RATES_HZ)},
+                units=["hz", "Hz"],
             ),
         }
     )
@@ -110,7 +120,7 @@ CONFIG_SCHEMA = cv.All(
 
 def _registers(config: ConfigType) -> tuple[float, int]:
     """µT per LSB, then the CONTROL_1 byte in continuous mode."""
-    range_bits, mg_per_lsb = config[CONF_RANGE].enum_value
+    range_bits = config[CONF_RANGE].enum_value
     control_1 = (
         config[CONF_OVERSAMPLING].enum_value << 6
         | range_bits << 4
@@ -118,7 +128,7 @@ def _registers(config: ConfigType) -> tuple[float, int]:
         | 0b01
     )
     # 0.1 µT per mG
-    return mg_per_lsb * 0.1, control_1
+    return QMC5883L_RANGES[range_bits].mg_per_lsb * 0.1, control_1
 
 
 async def to_code(config: ConfigType) -> None:

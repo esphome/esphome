@@ -1,5 +1,5 @@
 from collections.abc import Callable
-from typing import Any
+from typing import Any, NamedTuple
 
 import esphome.codegen as cg
 from esphome.components import i2c, sensor
@@ -26,30 +26,25 @@ HMC5883LComponent = hmc5883l_ns.class_(
     "HMC5883LComponent", cg.PollingComponent, i2c.I2CDevice
 )
 
-# Register bits for each option
-HMC5883LOversamplings = {1: 0b00, 2: 0b01, 4: 0b10, 8: 0b11}
 
-HMC5883LDatarates = {
-    0.75: 0b000,
-    1.5: 0b001,
-    3.0: 0b010,
-    7.5: 0b011,
-    15: 0b100,
-    30: 0b101,
-    75: 0b110,
-}
+class Range(NamedTuple):
+    ut: int
+    mg_per_lsb: float  # datasheet gain
 
-# Register bits and datasheet gain in mG per LSB for each range
-HMC5883L_RANGES = {
-    88: (0b000, 0.73),
-    130: (0b001, 0.92),
-    190: (0b010, 1.22),
-    250: (0b011, 1.52),
-    400: (0b100, 2.27),
-    470: (0b101, 2.56),
-    560: (0b110, 3.03),
-    810: (0b111, 4.35),
-}
+
+# Options in register order, so an option's field value is its position
+HMC5883L_OVERSAMPLINGS = (1, 2, 4, 8)  # CONFIG_A MA field
+HMC5883L_DATA_RATES_HZ = (0.75, 1.5, 3.0, 7.5, 15, 30, 75)  # CONFIG_A DO field
+HMC5883L_RANGES = (  # CONFIG_B GN field
+    Range(ut=88, mg_per_lsb=0.73),
+    Range(ut=130, mg_per_lsb=0.92),
+    Range(ut=190, mg_per_lsb=1.22),
+    Range(ut=250, mg_per_lsb=1.52),
+    Range(ut=400, mg_per_lsb=2.27),
+    Range(ut=470, mg_per_lsb=2.56),
+    Range(ut=560, mg_per_lsb=3.03),
+    Range(ut=810, mg_per_lsb=4.35),
+)
 
 
 def validate_enum(
@@ -85,10 +80,11 @@ CONFIG_SCHEMA = (
             cv.GenerateID(): cv.declare_id(HMC5883LComponent),
             cv.Optional(CONF_ADDRESS): cv.i2c_address,
             cv.Optional(CONF_OVERSAMPLING, default="1x"): validate_enum(
-                HMC5883LOversamplings, units="x"
+                {x: bits for bits, x in enumerate(HMC5883L_OVERSAMPLINGS)}, units="x"
             ),
             cv.Optional(CONF_RANGE, default="130µT"): validate_enum(
-                HMC5883L_RANGES, units=["uT", "µT"]
+                {r.ut: bits for bits, r in enumerate(HMC5883L_RANGES)},
+                units=["uT", "µT"],
             ),
             cv.Optional(CONF_FIELD_STRENGTH_X): field_strength_schema,
             cv.Optional(CONF_FIELD_STRENGTH_Y): field_strength_schema,
@@ -104,18 +100,18 @@ CONFIG_SCHEMA = (
 def auto_data_rate(config: ConfigType) -> int:
     interval_msec = config[CONF_UPDATE_INTERVAL].total_milliseconds
     interval_hz = 1000.0 / interval_msec
-    for datarate in sorted(HMC5883LDatarates.keys()):
-        if float(datarate) >= interval_hz:
-            return HMC5883LDatarates[datarate]
-    return HMC5883LDatarates[75]
+    for bits, hz in enumerate(HMC5883L_DATA_RATES_HZ):
+        if hz >= interval_hz:
+            return bits
+    return len(HMC5883L_DATA_RATES_HZ) - 1
 
 
 def _registers(config: ConfigType) -> tuple[float, int, int]:
     """µT per LSB, then the CONFIG_A byte (normal measurement mode) and the CONFIG_B byte."""
-    range_bits, mg_per_lsb = config[CONF_RANGE].enum_value
+    range_bits = config[CONF_RANGE].enum_value
     config_a = config[CONF_OVERSAMPLING].enum_value << 5 | auto_data_rate(config) << 2
     # 0.1 µT per mG
-    return mg_per_lsb * 0.1, config_a, range_bits << 5
+    return HMC5883L_RANGES[range_bits].mg_per_lsb * 0.1, config_a, range_bits << 5
 
 
 async def to_code(config: ConfigType) -> None:
