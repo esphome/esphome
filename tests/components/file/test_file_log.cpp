@@ -84,6 +84,14 @@ TEST_F(FileLogTest, OpensTheFileAgainAfterAFailure) {
   EXPECT_NE(text.find("kept\n"), std::string::npos);
 }
 
+TEST_F(FileLogTest, CreatesTheDirectoryForTheLog) {
+  FileRef ref(&this->fs_, 32, "/logs/day/esphome.log");
+  FileLog log(&ref, ESPHOME_LOG_LEVEL_DEBUG, 0);
+  this->log_line_(log, "line");
+  EXPECT_TRUE(this->fs_.entries["/logs/day"].is_dir);
+  EXPECT_NE(this->fs_.contents["/logs/day/esphome.log"].find("line\n"), std::string::npos);
+}
+
 TEST_F(FileLogTest, SyncsOnlyAfterAWrite) {
   FileLog log(&this->ref_, ESPHOME_LOG_LEVEL_DEBUG, 0);
   log.sync();

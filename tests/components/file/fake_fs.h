@@ -1,6 +1,8 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
+#include <cstring>
 #include <map>
 #include <string>
 
@@ -52,14 +54,24 @@ class FakeFs : public filesystem::Filesystem {
     this->last_open = path;
     if (this->fail_open)
       return FsError::FS_ERROR_NO_MEDIA;
+    const bool known = this->entries.count(path) != 0 || this->contents.count(path) != 0;
+    if (!known && ((flags & filesystem::OPEN_CREATE) == 0 || !this->parent_exists_(path)))
+      return FsError::FS_ERROR_NOT_FOUND;
     this->open_paths_[slot] = path;
+    this->read_pos_[slot] = 0;
     if ((flags & filesystem::OPEN_TRUNCATE) != 0)
       this->contents[path].clear();
     else if ((flags & filesystem::OPEN_CREATE) != 0)
       this->contents[path];
     return FsError::FS_ERROR_NONE;
   }
-  int32_t fs_read(uint8_t, void *, uint32_t) override { return 0; }
+  int32_t fs_read(uint8_t slot, void *buf, uint32_t len) override {
+    const std::string &data = this->contents[this->open_paths_[slot]];
+    const size_t count = std::min<size_t>(len, data.size() - std::min(data.size(), this->read_pos_[slot]));
+    memcpy(buf, data.data() + this->read_pos_[slot], count);
+    this->read_pos_[slot] += count;
+    return static_cast<int32_t>(count);
+  }
   // Writes always go to the end, which is where FileRef and FileLog write
   int32_t fs_write(uint8_t slot, const void *buf, uint32_t len) override {
     if (this->fail_write)
@@ -98,18 +110,39 @@ class FakeFs : public filesystem::Filesystem {
   FsError fs_stat(const char *path, FileInfo &info) override {
     this->last_stat = path;
     auto it = this->entries.find(path);
-    if (it == this->entries.end())
+    if (it != this->entries.end()) {
+      info = it->second;
+      return FsError::FS_ERROR_NONE;
+    }
+    auto file = this->contents.find(path);
+    if (file == this->contents.end())
       return FsError::FS_ERROR_NOT_FOUND;
-    info = it->second;
+    info = {.size = static_cast<uint32_t>(file->second.size()), .mtime = 0, .is_dir = false};
     return FsError::FS_ERROR_NONE;
   }
-  FsError fs_mkdir(const char *) override { return FsError::FS_ERROR_NONE; }
+  FsError fs_mkdir(const char *path) override {
+    if (this->entries.count(path) != 0 || this->contents.count(path) != 0)
+      return FsError::FS_ERROR_EXISTS;
+    if (!this->parent_exists_(path))
+      return FsError::FS_ERROR_NOT_FOUND;
+    this->entries[path] = {.size = 0, .mtime = 0, .is_dir = true};
+    return FsError::FS_ERROR_NONE;
+  }
   FsError fs_space(uint64_t &total, uint64_t &free) override {
     total = free = 0;
     return FsError::FS_ERROR_NONE;
   }
 
+  bool parent_exists_(const std::string &path) const {
+    const size_t slash = path.rfind('/');
+    if (slash == 0 || slash == std::string::npos)
+      return true;
+    auto it = this->entries.find(path.substr(0, slash));
+    return it != this->entries.end() && it->second.is_dir;
+  }
+
   std::array<std::string, 4> open_paths_;
+  std::array<size_t, 4> read_pos_{};
 };
 
 }  // namespace esphome::file::testing

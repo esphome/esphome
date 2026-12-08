@@ -146,4 +146,57 @@ TEST_F(FileRefTest, SetPathAcceptsPartOfTheCurrentPath) {
   EXPECT_STREQ(ref.get_path(), "/log.txt");
 }
 
+TEST_F(FileRefTest, RenameMovesTheFileAndCanFollowIt) {
+  this->fs_.contents["/a.txt"] = "abc";
+  FileRef ref(&this->fs_, 32, "/a.txt");
+  EXPECT_EQ(ref.rename("/b.txt", false), FsError::FS_ERROR_NONE);
+  EXPECT_STREQ(ref.get_path(), "/a.txt");
+  EXPECT_EQ(this->fs_.contents["/b.txt"], "abc");
+  FileRef moved(&this->fs_, 32, "/b.txt");
+  EXPECT_EQ(moved.rename(std::string("/c.txt"), true), FsError::FS_ERROR_NONE);
+  EXPECT_STREQ(moved.get_path(), "/c.txt");
+  EXPECT_EQ(this->fs_.contents["/c.txt"], "abc");
+}
+
+TEST_F(FileRefTest, RenameThatWouldNotFitThePathIsRefused) {
+  this->fs_.contents["/a.txt"] = "abc";
+  FileRef ref(&this->fs_, 8, "/a.txt");
+  EXPECT_EQ(ref.rename("/much-too-long.txt", true), FsError::FS_ERROR_INVALID);
+  EXPECT_EQ(this->fs_.contents.count("/much-too-long.txt"), 0u);
+  EXPECT_STREQ(ref.get_path(), "/a.txt");
+}
+
+TEST_F(FileRefTest, CopyMakesAnEqualFile) {
+  std::string data;
+  for (size_t i = 0; i < 3 * FileRef::COPY_BUFFER_SIZE + 7; i++)
+    data.push_back(static_cast<char>(i));
+  this->fs_.contents["/src.bin"] = data;
+  this->fs_.contents["/dst.bin"] = "old contents";
+  FileRef ref(&this->fs_, 32, "/src.bin");
+  EXPECT_EQ(ref.copy_to("/dst.bin"), FsError::FS_ERROR_NONE);
+  EXPECT_EQ(this->fs_.contents["/dst.bin"], data);
+  EXPECT_EQ(ref.copy_to("/src.bin"), FsError::FS_ERROR_INVALID);
+  EXPECT_EQ(this->fs_.contents["/src.bin"], data);
+  FileRef missing(&this->fs_, 32, "/missing");
+  EXPECT_EQ(missing.copy_to("/dst.bin"), FsError::FS_ERROR_NOT_FOUND);
+  EXPECT_EQ(this->fs_.contents["/dst.bin"], data);
+}
+
+TEST_F(FileRefTest, MakeDirectoriesCreatesEachLevel) {
+  FileRef ref(&this->fs_, 32, "/a/b/c.txt");
+  EXPECT_EQ(ref.make_directories(true), FsError::FS_ERROR_NONE);
+  EXPECT_TRUE(this->fs_.entries["/a"].is_dir);
+  EXPECT_TRUE(this->fs_.entries["/a/b"].is_dir);
+  EXPECT_EQ(this->fs_.entries.count("/a/b/c.txt"), 0u);
+  // Existing directories are not an error
+  EXPECT_EQ(ref.make_directories(false), FsError::FS_ERROR_NONE);
+  EXPECT_TRUE(this->fs_.entries["/a/b/c.txt"].is_dir);
+}
+
+TEST_F(FileRefTest, MakeDirectoriesStopsAtAFileInTheWay) {
+  this->fs_.contents["/a"] = "a file";
+  FileRef ref(&this->fs_, 32, "/a/b");
+  EXPECT_EQ(ref.make_directories(false), FsError::FS_ERROR_NOT_FOUND);
+}
+
 }  // namespace esphome::file::testing

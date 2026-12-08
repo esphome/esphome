@@ -12,6 +12,7 @@ from esphome.const import (
     CONF_PATH,
     CONF_TEXT,
     CONF_TIME_ID,
+    CONF_TO,
 )
 from esphome.core import ID, Lambda
 from esphome.cpp_generator import MockObj
@@ -25,8 +26,11 @@ MULTI_CONF = True
 MULTI_CONF_NO_DEFAULT = True
 
 CONF_APPEND = "append"
+CONF_FILE_ID = "file_id"
 CONF_MAX_PATH_LENGTH = "max_path_length"
 CONF_MAX_SIZE = "max_size"
+CONF_PARENT_ONLY = "parent_only"
+CONF_UPDATE_PATH = "update_path"
 
 file_ns = cg.esphome_ns.namespace("file")
 FileRef = file_ns.class_("FileRef")
@@ -111,6 +115,42 @@ automation.register_apply_action(
 
 automation.register_apply_action(
     "file.remove", FILE_ID_SCHEMA, automation.ApplyCall("remove()")
+)
+
+automation.register_apply_action(
+    "file.rename",
+    cv.Schema(
+        {
+            cv.GenerateID(): cv.use_id(FileRef),
+            cv.Required(CONF_TO): cv.templatable(filesystem.validate_path),
+            cv.Optional(CONF_UPDATE_PATH, default=True): cv.boolean,
+        }
+    ),
+    automation.ApplyCall(
+        "rename({}, {})", ((CONF_TO, cg.std_string), (CONF_UPDATE_PATH, cg.bool_))
+    ),
+)
+
+automation.register_apply_action(
+    "file.copy",
+    cv.Schema(
+        {
+            cv.GenerateID(): cv.use_id(FileRef),
+            cv.Required(CONF_TO): cv.templatable(filesystem.validate_path),
+        }
+    ),
+    automation.ApplyCall("copy_to({})", ((CONF_TO, cg.std_string),)),
+)
+
+automation.register_apply_action(
+    "file.mkdir",
+    automation.maybe_simple_id(
+        {
+            cv.GenerateID(): cv.use_id(FileRef),
+            cv.Optional(CONF_PARENT_ONLY, default=False): cv.boolean,
+        }
+    ),
+    automation.ApplyCall("make_directories({})", ((CONF_PARENT_ONLY, cg.bool_),)),
 )
 
 _FORMAT_SCHEMA = cv.All(

@@ -70,3 +70,31 @@ interval:
           append: false
           data: []
       - file.remove: file_unset
+      - file.mkdir:
+          id: file_unset
+          parent_only: true
+      - file.mkdir: file_unset
+      - file.copy:
+          id: file_config
+          to: /copy.txt
+      - file.copy:
+          id: file_config
+          to: !lambda 'return std::string("/copy2.txt");'
+      - file.rename:
+          id: file_config
+          to: /renamed.txt
+      - file.rename:
+          id: file_config
+          to: !lambda 'return "/config.txt";'
+          update_path: false
+
+sensor:
+  - platform: file
+    file_id: file_config
+    name: Config file size
+    update_interval: 30s
+
+binary_sensor:
+  - platform: file
+    file_id: file_config
+    name: Config file exists

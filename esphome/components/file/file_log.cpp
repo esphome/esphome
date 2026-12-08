@@ -134,7 +134,11 @@ void FileLog::on_log(uint8_t level, const char *tag, const char *message, size_t
 }
 
 bool FileLog::open_() {
-  this->log_ = this->file_->open(filesystem::OPEN_WRITE | filesystem::OPEN_CREATE | filesystem::OPEN_APPEND);
+  static constexpr uint8_t FLAGS = filesystem::OPEN_WRITE | filesystem::OPEN_CREATE | filesystem::OPEN_APPEND;
+  this->log_ = this->file_->open(FLAGS);
+  if (!this->log_ && this->file_->get_filesystem()->last_error() == filesystem::FsError::FS_ERROR_NOT_FOUND &&
+      this->file_->make_directories(true) == filesystem::FsError::FS_ERROR_NONE)
+    this->log_ = this->file_->open(FLAGS);
   if (!this->log_)
     return false;
   const int32_t size = this->log_.size();

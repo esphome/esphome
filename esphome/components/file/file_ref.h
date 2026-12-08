@@ -47,11 +47,23 @@ class FileRef {
   /// Write printf-formatted text, at most FORMAT_BUFFER_SIZE - 1 bytes; longer text is cut and a warning logged.
   filesystem::FsError write_printf(bool append, const char *format, ...) const __attribute__((format(printf, 3, 4)));
 
+  /// Rename or move the file on its filesystem; with update_path, the path then names the new place.
+  filesystem::FsError rename(const char *to, bool update_path);
+  filesystem::FsError rename(const std::string &to, bool update_path) { return this->rename(to.c_str(), update_path); }
+  /// Copy the file to another path on its filesystem, replacing a file there.
+  filesystem::FsError copy_to(const char *to) const;
+  filesystem::FsError copy_to(const std::string &to) const { return this->copy_to(to.c_str()); }
+  /// Create the directory the path names, and any missing directories above it; with parent_only, only those above.
+  filesystem::FsError make_directories(bool parent_only) const;
+
   static constexpr size_t FORMAT_BUFFER_SIZE = 256;
+  static constexpr size_t COPY_BUFFER_SIZE = 512;
 
  protected:
   // An unset path is empty, which a driver may take as the root directory; the filesystem refuses nullptr
   const char *target_() const { return this->path_[0] == 0 ? nullptr : this->path_.get(); }
+  bool valid_path_(const char *path) const;
+  filesystem::FsError report_(const LogString *what, filesystem::FsError error) const;
 
   filesystem::Filesystem *fs_;
   std::unique_ptr<char[]> path_;
