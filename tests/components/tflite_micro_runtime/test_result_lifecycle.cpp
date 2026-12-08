@@ -424,6 +424,18 @@ TEST_F(ResultLifecycleTest, TheBootWaitsForAModelFileThatIsNotThereYet) {
   std::remove(path.c_str());
 }
 
+TEST_F(ResultLifecycleTest, AReplacedSourceEndsTheWaitForTheModelFile) {
+  const std::string path = ::testing::TempDir() + "tflite_never.tflite";
+  std::remove(path.c_str());
+  TFLiteMicroHelper stored;
+  ASSERT_TRUE(stored.set_model_file(path.c_str(), 8, 1));
+  stored.setup();
+  EXPECT_FALSE(stored.can_proceed());
+  ASSERT_TRUE(stored.set_model(MODEL_DATA, sizeof(MODEL_DATA), 0));
+  EXPECT_TRUE(stored.can_proceed());
+  EXPECT_TRUE(stored.is_model_loaded());
+}
+
 TEST_F(ResultLifecycleTest, SetupLeavesAnAlreadyLoadedModelAlone) {
   for (bool deferred : {false, true}) {
     TFLiteMicroHelper packed;
@@ -470,6 +482,26 @@ TEST_F(ResultLifecycleTest, AnUnloadWaitsForAnInferenceSession) {
   worker.join();
   EXPECT_TRUE(unloaded);
   EXPECT_FALSE(this->helper.is_model_loaded());
+}
+
+TEST_F(ResultLifecycleTest, TheMainTaskDoesNotWaitForAFileModelThatIsNotLoaded) {
+  TFLiteMicroHelper stored;
+  ASSERT_TRUE(stored.set_model_file("/sd/model.tflite", 8, 1));
+  std::atomic<bool> held{false};
+  std::atomic<bool> release{false};
+  // Stands for a task that holds the lock while it reads the model file.
+  std::thread worker([&]() {
+    InferenceSession session(&stored);
+    held = true;
+    while (!release)
+      std::this_thread::yield();
+  });
+  while (!held)
+    std::this_thread::yield();
+  EXPECT_FALSE(stored.load_model());  // returns instead of waiting
+  release = true;
+  worker.join();
+  EXPECT_TRUE(stored.load_model());
 }
 
 }  // namespace esphome::tflite_micro_runtime::testing

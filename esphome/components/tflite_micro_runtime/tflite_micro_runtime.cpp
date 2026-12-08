@@ -65,6 +65,13 @@ TFLiteMicroHelper::LockGuard::LockGuard(const TFLiteMicroHelper *helper, bool wa
     }
     return;
   }
+#ifdef USE_TFLITE_MODEL_FILESYSTEM
+  // A log callback on the main task can run while that task holds a filesystem's mutex, and the owner of this
+  // lock may be reading the model file from it. That happens only while the model is not loaded, when there is
+  // nothing to use, so the main task does not wait then.
+  if (this->helper_->model_path_ != nullptr && !this->helper_->is_model_loaded() && this->helper_->on_main_task_())
+    wait = false;
+#endif
   // A task inside invoke() holds the invoke lock, and the owner of this lock may
   // be waiting for that one: a log callback reaching another model must not block
   // here.
@@ -103,8 +110,15 @@ static bool can_open(const char *path) {
 bool TFLiteMicroHelper::can_proceed() {
   if (!this->awaiting_file_)
     return true;
-  if (!can_open(this->model_path_) && millis() - this->file_wait_start_ < MODEL_FILE_TIMEOUT_MS)
-    return false;
+  // Another task may replace the source or load the model while the boot waits.
+  if (!this->is_model_loaded()) {
+    LockGuard guard(this, false);
+    if (!guard.locked())
+      return false;
+    if (this->model_path_ != nullptr && !can_open(this->model_path_) &&
+        millis() - this->file_wait_start_ < MODEL_FILE_TIMEOUT_MS)
+      return false;
+  }
   this->awaiting_file_ = false;
   this->setup_model_();  // reports a file that never appeared
   return true;
@@ -113,13 +127,12 @@ bool TFLiteMicroHelper::can_proceed() {
 
 void TFLiteMicroHelper::setup() {
 #ifdef USE_TFLITE_MODEL_FILESYSTEM
-  if (this->model_path_ != nullptr && !this->is_model_loaded() && !can_open(this->model_path_)) {
-    this->awaiting_file_ = true;
-    this->file_wait_start_ = millis();
-    return;  // can_proceed() finishes the setup
-  }
-#endif
+  this->awaiting_file_ = true;
+  this->file_wait_start_ = millis();
+  this->can_proceed();  // finishes the setup now, unless a model file is not there yet
+#else
   this->setup_model_();
+#endif
 }
 
 // A consumer or an automation may have loaded the model already; its copy is then in use and left alone.
