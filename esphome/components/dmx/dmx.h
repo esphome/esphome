@@ -8,9 +8,10 @@
 #include "esphome/core/component.h"
 #include "esphome/core/hal.h"
 #include "esphome/core/helpers.h"
+
 #ifdef USE_ESP32
+
 #include "esphome/components/uart/uart_component_esp_idf.h"
-#endif
 
 #ifdef USE_SENSOR
 #include "esphome/components/sensor/sensor.h"
@@ -20,54 +21,8 @@
 #include "esphome/components/number/number.h"
 #endif
 
-#if __has_include(<esp_dmx.h>)
 #include <esp_dmx.h>
 #include "driver/uart.h"
-
-#else
-#ifndef CLANG_TIDY
-#error "DMX requires esp_dmx.h; check the esp_dmx component dependency"
-#endif
-
-using dmx_port_t = int;
-
-struct DmxConfigT {
-  uint16_t root_device_parameter_count{32};
-  uint16_t product_category{0};
-};
-using dmx_config_t = DmxConfigT;
-
-struct DmxPacketT {
-  int err;
-  int sc;
-  size_t size;
-  bool is_rdm;
-};
-using dmx_packet_t = DmxPacketT;
-
-struct DmxPersonalityT {
-  int id;
-  const char *name;
-};
-using dmx_personality_t = DmxPersonalityT;
-
-static constexpr size_t DMX_PACKET_SIZE = 513;
-static constexpr int DMX_OK = 0;
-static constexpr int DMX_ERR_NOT_ENOUGH_SLOTS = 4;
-static constexpr uint16_t RDM_PRODUCT_CATEGORY_DATA = 0x0800;
-static constexpr dmx_config_t DMX_CONFIG_DEFAULT{};
-
-inline bool dmx_driver_install(dmx_port_t, const dmx_config_t *, const dmx_personality_t *, int) { return true; }
-inline bool dmx_driver_delete(dmx_port_t) { return true; }
-inline bool dmx_set_pin(dmx_port_t, int, int, int) { return true; }
-inline size_t dmx_read(dmx_port_t, void *, size_t) { return 0; }
-inline size_t dmx_receive_num(dmx_port_t, dmx_packet_t *, size_t, int) { return 0; }
-inline size_t dmx_write(dmx_port_t, const void *, size_t) { return 0; }
-inline size_t dmx_send_num(dmx_port_t, size_t) { return 0; }
-inline bool dmx_wait_sent(dmx_port_t, int) { return true; }
-inline bool uart_is_driver_installed(dmx_port_t) { return false; }
-
-#endif
 
 #ifndef DMX_STATIC_SENSOR_COUNT
 static constexpr size_t DMX_STATIC_SENSOR_COUNT = 0;
@@ -110,9 +65,7 @@ class DMXComponent : public Component {
   void set_rts_pin(int pin) { this->rts_pin_ = pin; }
   void set_uart_num(uint8_t uart_num) {
     this->uart_num_ = uart_num;
-#ifdef USE_ESP32
     uart::reserve_uart_num(uart_num);
-#endif
   }
   void set_mode(DMXMode mode) { this->mode_ = mode; }
   void set_tx_interval(uint32_t ms) { this->tx_interval_ms_ = ms; }
@@ -188,3 +141,5 @@ class DMXComponent : public Component {
 };
 
 }  // namespace esphome::dmx
+
+#endif  // USE_ESP32
