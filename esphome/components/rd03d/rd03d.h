@@ -37,11 +37,9 @@ struct TargetSensor {
 };
 #endif
 
-#define RD03D_SUB_SENSORS(SENSOR) SENSOR(target_count, "Target Count")
-
 class RD03DComponent final : public Component, public uart::UARTDevice {
 #ifdef USE_SENSOR
-  SUB_SENSORS(RD03D_SUB_SENSORS)
+  SUB_SENSORS((target_count, "Target Count"))
 #endif
 #ifdef USE_BINARY_SENSOR
   SUB_BINARY_SENSOR(target)

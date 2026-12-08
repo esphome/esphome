@@ -12,13 +12,10 @@ enum SHTCXType : uint8_t {
   SHTCX_TYPE_UNKNOWN,
 };
 
-#define SHTCX_SUB_SENSORS(SENSOR) \
-  SENSOR(temperature, "Temperature") \
-  SENSOR(humidity, "Humidity")
-
 /// This class implements support for the SHT3x-DIS family of temperature+humidity i2c sensors.
 class SHTCXComponent final : public PollingComponent, public sensirion_common::SensirionI2CDevice {
-  SUB_SENSORS(SHTCX_SUB_SENSORS)
+  SUB_SENSORS((temperature, "Temperature")  //
+              (humidity, "Humidity"))
 
  public:
   void setup() override;

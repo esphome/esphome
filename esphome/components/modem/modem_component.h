@@ -86,10 +86,6 @@ enum class PinSave : uint8_t {
 using DceFactory = std::unique_ptr<esp_modem::DCE> (*)(const esp_modem::dce_config *, std::shared_ptr<esp_modem::DTE>,
                                                        esp_netif_t *);
 
-#define MODEM_SUB_SENSORS(SENSOR) \
-  SENSOR(rssi, "RSSI") \
-  SENSOR(ber, "BER")
-
 class ModemComponent : public Component {
 #ifdef USE_MODEM_URC
   SUB_TEXT_SENSOR(urc)
@@ -144,7 +140,8 @@ class ModemComponent : public Component {
   void set_update_interval(uint32_t update_interval) { this->update_interval_ = update_interval; }
 #endif
 #ifdef USE_MODEM_SIGNAL
-  SUB_SENSORS(MODEM_SUB_SENSORS)
+  SUB_SENSORS((rssi, "RSSI")  //
+              (ber, "BER"))
 #endif
 #ifdef USE_MODEM_NETWORK_TYPE
   SUB_TEXT_SENSOR(network_type)

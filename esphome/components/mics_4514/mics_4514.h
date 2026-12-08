@@ -7,16 +7,13 @@
 
 namespace esphome::mics_4514 {
 
-#define MICS_4514_SUB_SENSORS(SENSOR) \
-  SENSOR(carbon_monoxide, "Carbon Monoxide") \
-  SENSOR(nitrogen_dioxide, "Nitrogen Dioxide") \
-  SENSOR(methane, "Methane") \
-  SENSOR(ethanol, "Ethanol") \
-  SENSOR(hydrogen, "Hydrogen") \
-  SENSOR(ammonia, "Ammonia")
-
 class MICS4514Component final : public PollingComponent, public i2c::I2CDevice {
-  SUB_SENSORS(MICS_4514_SUB_SENSORS)
+  SUB_SENSORS((carbon_monoxide, "Carbon Monoxide")    //
+              (nitrogen_dioxide, "Nitrogen Dioxide")  //
+              (methane, "Methane")                    //
+              (ethanol, "Ethanol")                    //
+              (hydrogen, "Hydrogen")                  //
+              (ammonia, "Ammonia"))
 
  public:
   void setup() override;

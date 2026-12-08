@@ -17,14 +17,6 @@ enum VEML6040IntegrationTime : uint8_t {
   VEML6040_INTEGRATION_TIME_1280MS = 0b101,
 };
 
-#define VEML6040_SUB_SENSORS(SENSOR) \
-  SENSOR(red_channel, "Red channel") \
-  SENSOR(green_channel, "Green channel") \
-  SENSOR(blue_channel, "Blue channel") \
-  SENSOR(white_channel, "White channel") \
-  SENSOR(illuminance, "Illuminance") \
-  SENSOR(color_temperature, "Color temperature")
-
 class VEML6040Component final : public PollingComponent, public i2c::I2CDevice {
  public:
   VEML6040Component(VEML6040IntegrationTime integration_time, float glass_attenuation_factor,
@@ -37,7 +29,12 @@ class VEML6040Component final : public PollingComponent, public i2c::I2CDevice {
   void dump_config() override;
   void update() override;
 
-  SUB_SENSORS(VEML6040_SUB_SENSORS)
+  SUB_SENSORS((red_channel, "Red channel")      //
+              (green_channel, "Green channel")  //
+              (blue_channel, "Blue channel")    //
+              (white_channel, "White channel")  //
+              (illuminance, "Illuminance")      //
+              (color_temperature, "Color temperature"))
 
  protected:
   uint32_t integration_time_ms_() const { return 40u << this->integration_time_; }

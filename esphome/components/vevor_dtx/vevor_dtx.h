@@ -17,20 +17,17 @@
 
 namespace esphome::vevor_dtx {
 
-#define VEVOR_DTX_SUB_SENSORS(SENSOR) \
-  SENSOR(temperature, "Temperature") \
-  SENSOR(humidity, "Humidity") \
-  SENSOR(wind_speed, "Wind speed") \
-  SENSOR(wind_gust, "Wind gust") \
-  SENSOR(wind_direction_degrees, "Wind direction") \
-  SENSOR(rain, "Rain") \
-  SENSOR(uv_index, "UV index") \
-  SENSOR(illuminance, "Illuminance") \
-  SENSOR(tx_counter, "TX counter")
-
 class VevorDtxComponent : public Component, public remote_base::RemoteReceiverListener {
 #ifdef USE_SENSOR
-  SUB_SENSORS(VEVOR_DTX_SUB_SENSORS)
+  SUB_SENSORS((temperature, "Temperature")                //
+              (humidity, "Humidity")                      //
+              (wind_speed, "Wind speed")                  //
+              (wind_gust, "Wind gust")                    //
+              (wind_direction_degrees, "Wind direction")  //
+              (rain, "Rain")                              //
+              (uv_index, "UV index")                      //
+              (illuminance, "Illuminance")                //
+              (tx_counter, "TX counter"))
 #endif
 #ifdef USE_TEXT_SENSOR
   SUB_TEXT_SENSOR(sensor_id)

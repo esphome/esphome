@@ -8,15 +8,12 @@
 
 namespace esphome::pzemdc {
 
-#define PZEMDC_SUB_SENSORS(SENSOR) \
-  SENSOR(voltage, "Voltage") \
-  SENSOR(current, "Current") \
-  SENSOR(power, "Power") \
-  SENSOR(energy, "Energy")
-
 class PZEMDC final : public PollingComponent, public modbus::ModbusClientDevice {
  public:
-  SUB_SENSORS(PZEMDC_SUB_SENSORS)
+  SUB_SENSORS((voltage, "Voltage")  //
+              (current, "Current")  //
+              (power, "Power")      //
+              (energy, "Energy"))
 
   void update() override;
 

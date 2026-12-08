@@ -6,15 +6,6 @@
 
 namespace esphome::tmc2209 {
 
-#define TMC2209_SUB_SENSORS(SENSOR) \
-  SENSOR(actual_current, "Actual Current") \
-  SENSOR(stallguard_result, "StallGuard Result") \
-  SENSOR(motor_load, "Motor Load") \
-  SENSOR(pwm_scale_sum, "PWM Scale Sum") \
-  SENSOR(pwm_scale_auto, "PWM Scale Auto") \
-  SENSOR(pwm_ofs_auto, "PWM Offset Auto") \
-  SENSOR(pwm_grad_auto, "PWM Gradient Auto")
-
 class TMC2209Sensor : public PollingComponent {
  public:
   explicit TMC2209Sensor(TMC2209Stepper *parent) : parent_(parent) {}
@@ -22,7 +13,13 @@ class TMC2209Sensor : public PollingComponent {
   void update() override;
   void dump_config() override;
 
-  SUB_SENSORS(TMC2209_SUB_SENSORS)
+  SUB_SENSORS((actual_current, "Actual Current")        //
+              (stallguard_result, "StallGuard Result")  //
+              (motor_load, "Motor Load")                //
+              (pwm_scale_sum, "PWM Scale Sum")          //
+              (pwm_scale_auto, "PWM Scale Auto")        //
+              (pwm_ofs_auto, "PWM Offset Auto")         //
+              (pwm_grad_auto, "PWM Gradient Auto"))
 
  protected:
   TMC2209Stepper *parent_;

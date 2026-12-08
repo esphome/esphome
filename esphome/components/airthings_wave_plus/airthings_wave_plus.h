@@ -20,14 +20,11 @@ static const char *const CHARACTERISTIC_UUID_WAVE_RADON_GEN2 = "b42e4dcc-ade7-11
 static const char *const ACCESS_CONTROL_POINT_CHARACTERISTIC_UUID_WAVE_RADON_GEN2 =
     "b42e50d8-ade7-11e4-89d3-123b93f75cba";
 
-#define AIRTHINGS_WAVE_PLUS_SUB_SENSORS(SENSOR) \
-  SENSOR(radon, "Radon") \
-  SENSOR(radon_long_term, "Radon Long Term") \
-  SENSOR(co2, "CO2") \
-  SENSOR(illuminance, "Illuminance")
-
 class AirthingsWavePlus final : public airthings_wave_base::AirthingsWaveBase {
-  SUB_SENSORS(AIRTHINGS_WAVE_PLUS_SUB_SENSORS)
+  SUB_SENSORS((radon, "Radon")                      //
+              (radon_long_term, "Radon Long Term")  //
+              (co2, "CO2")                          //
+              (illuminance, "Illuminance"))
 
  public:
   void setup() override;

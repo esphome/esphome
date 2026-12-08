@@ -385,6 +385,13 @@ void SEN6XComponent::dump_config() {
     }
   }
   this->dump_sub_sensors_(TAG);
+#ifdef USE_SEN6X_NUMBER_CONCENTRATION
+  LOG_SENSOR("  ", "PMC  0.5", this->pmc_0_5_sensor_);
+  LOG_SENSOR("  ", "PMC  1.0", this->pmc_1_0_sensor_);
+  LOG_SENSOR("  ", "PMC  2.5", this->pmc_2_5_sensor_);
+  LOG_SENSOR("  ", "PMC  4.0", this->pmc_4_0_sensor_);
+  LOG_SENSOR("  ", "PMC 10.0", this->pmc_10_0_sensor_);
+#endif
 #ifdef SEN6X_STATUS_SENSOR_COUNT
   for (const auto &entry : this->status_sensors_) {
     LOG_BINARY_SENSOR("  ", "Device status", entry.sensor);

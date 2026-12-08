@@ -8,12 +8,9 @@
 
 namespace esphome::ccs811 {
 
-#define CCS811_SUB_SENSORS(SENSOR) \
-  SENSOR(eco2, "CO2 Sensor") \
-  SENSOR(tvoc, "TVOC Sensor")
-
 class CCS811Component final : public PollingComponent, public i2c::I2CDevice {
-  SUB_SENSORS(CCS811_SUB_SENSORS)
+  SUB_SENSORS((eco2, "CO2 Sensor")  //
+              (tvoc, "TVOC Sensor"))
   SUB_TEXT_SENSOR(version)
   // Input sensors for humidity and temperature compensation
   SUB_SENSOR(humidity)

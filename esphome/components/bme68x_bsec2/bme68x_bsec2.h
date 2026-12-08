@@ -43,17 +43,6 @@ enum Voltage {
   VOLTAGE_3_3V,
 };
 
-#define BME68X_BSEC2_SUB_SENSORS(SENSOR) \
-  SENSOR(temperature, "Temperature") \
-  SENSOR(pressure, "Pressure") \
-  SENSOR(humidity, "Humidity") \
-  SENSOR(gas_resistance, "Gas resistance") \
-  SENSOR(iaq, "IAQ") \
-  SENSOR(iaq_static, "IAQ static") \
-  SENSOR(iaq_accuracy, "Numeric IAQ accuracy") \
-  SENSOR(co2_equivalent, "CO2 equivalent") \
-  SENSOR(breath_voc_equivalent, "Breath VOC equivalent")
-
 class BME68xBSEC2Component : public Component {
  public:
   void setup() override;
@@ -78,7 +67,15 @@ class BME68xBSEC2Component : public Component {
   void set_state_save_interval(uint32_t interval) { this->state_save_interval_ms_ = interval; }
 
 #ifdef USE_SENSOR
-  SUB_SENSORS(BME68X_BSEC2_SUB_SENSORS)
+  SUB_SENSORS((temperature, "Temperature")            //
+              (pressure, "Pressure")                  //
+              (humidity, "Humidity")                  //
+              (gas_resistance, "Gas resistance")      //
+              (iaq, "IAQ")                            //
+              (iaq_static, "IAQ static")              //
+              (iaq_accuracy, "Numeric IAQ accuracy")  //
+              (co2_equivalent, "CO2 equivalent")      //
+              (breath_voc_equivalent, "Breath VOC equivalent"))
 #endif
 #ifdef USE_TEXT_SENSOR
   SUB_TEXT_SENSOR(iaq_accuracy)

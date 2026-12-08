@@ -33,19 +33,16 @@ struct DataPacket {
   uint8_t checksum;        // Packet checksum
 } __attribute__((packed));
 
-#define BL0940_SUB_SENSORS(SENSOR) \
-  SENSOR(voltage, "Voltage") \
-  SENSOR(current, "Current") \
-  SENSOR(power, "Power") /* Power sensor (can be negative for bidirectional) */ \
-  SENSOR(energy, "Energy") \
-  /* Temperature sensors */ \
-  SENSOR(internal_temperature, "Internal temperature") \
-  SENSOR(external_temperature, "External temperature")
-
 class BL0940 final : public PollingComponent, public uart::UARTDevice {
  public:
   // Sensor setters
-  SUB_SENSORS(BL0940_SUB_SENSORS)
+  SUB_SENSORS((voltage, "Voltage")  //
+              (current, "Current")  //
+              (power, "Power")      // Power sensor (can be negative for bidirectional)
+              (energy, "Energy")    //
+              // Temperature sensors
+              (internal_temperature, "Internal temperature")  //
+              (external_temperature, "External temperature"))
 
   // Configuration setters
   void set_legacy_mode(bool enable) { this->legacy_mode_enabled_ = enable; }

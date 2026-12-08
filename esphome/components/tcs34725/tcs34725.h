@@ -36,16 +36,13 @@ enum TCS34725Gain {
   TCS34725_GAIN_60X = 0x03,
 };
 
-#define TCS34725_SUB_SENSORS(SENSOR) \
-  SENSOR(clear_channel, "Clear Channel") \
-  SENSOR(red_channel, "Red Channel") \
-  SENSOR(green_channel, "Green Channel") \
-  SENSOR(blue_channel, "Blue Channel") \
-  SENSOR(illuminance, "Illuminance") \
-  SENSOR(color_temperature, "Color Temperature")
-
 class TCS34725Component final : public PollingComponent, public i2c::I2CDevice {
-  SUB_SENSORS(TCS34725_SUB_SENSORS)
+  SUB_SENSORS((clear_channel, "Clear Channel")  //
+              (red_channel, "Red Channel")      //
+              (green_channel, "Green Channel")  //
+              (blue_channel, "Blue Channel")    //
+              (illuminance, "Illuminance")      //
+              (color_temperature, "Color Temperature"))
 
  public:
   void set_integration_time(TCS34725IntegrationTime integration_time);

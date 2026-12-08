@@ -16,22 +16,19 @@ namespace espbt = esphome::esp32_ble_tracker;
 // Largest Modbus response: 3 header + 2 * 32 data + 2 CRC bytes
 static constexpr size_t MAX_FRAME = 69;
 
-#define RENOGY_INVERTER_BLE_SUB_SENSORS(SENSOR) \
-  SENSOR(ac_input_voltage, "AC input voltage") \
-  SENSOR(ac_output_voltage, "AC output voltage") \
-  SENSOR(ac_output_current, "AC output current") \
-  SENSOR(ac_output_frequency, "AC output frequency") \
-  SENSOR(input_frequency, "Input frequency") \
-  SENSOR(battery_voltage, "Battery voltage") \
-  SENSOR(temperature, "Temperature") \
-  SENSOR(load_current, "Load current") \
-  SENSOR(load_active_power, "Load active power") \
-  SENSOR(load_apparent_power, "Load apparent power")
-
 // Renogy inverter BLE GATT (RIV1230PU). Notify char 0xFFF1 (svc 0xFFF0), write char 0xFFD1
 // (svc 0xFFD0), init char 0xFFD4 (svc 0xFFD0). Modbus device id 0x20, function 0x03.
 class RenogyInverterBle : public ble_client::BLEClientNode, public PollingComponent {
-  SUB_SENSORS(RENOGY_INVERTER_BLE_SUB_SENSORS)
+  SUB_SENSORS((ac_input_voltage, "AC input voltage")        //
+              (ac_output_voltage, "AC output voltage")      //
+              (ac_output_current, "AC output current")      //
+              (ac_output_frequency, "AC output frequency")  //
+              (input_frequency, "Input frequency")          //
+              (battery_voltage, "Battery voltage")          //
+              (temperature, "Temperature")                  //
+              (load_current, "Load current")                //
+              (load_active_power, "Load active power")      //
+              (load_apparent_power, "Load apparent power"))
 
  public:
   void dump_config() override;

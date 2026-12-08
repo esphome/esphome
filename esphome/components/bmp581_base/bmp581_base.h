@@ -58,12 +58,9 @@ enum IIRFilter {
   IIR_FILTER_128 = 0x7
 };
 
-#define BMP581_BASE_SUB_SENSORS(SENSOR) \
-  SENSOR(temperature, "Temperature") \
-  SENSOR(pressure, "Pressure")
-
 class BMP581Component : public PollingComponent {
-  SUB_SENSORS(BMP581_BASE_SUB_SENSORS)
+  SUB_SENSORS((temperature, "Temperature")  //
+              (pressure, "Pressure"))
 
  public:
   void dump_config() override;

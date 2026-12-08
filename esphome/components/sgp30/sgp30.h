@@ -34,15 +34,12 @@ inline float compensation_absolute_humidity(float temperature, float humidity) {
                     (273.15f + temperature));
 }
 
-#define SGP30_SUB_SENSORS(SENSOR) \
-  SENSOR(eco2, "eCO2 sensor") \
-  SENSOR(tvoc, "TVOC sensor") \
-  SENSOR(eco2_baseline, "eCO2 baseline sensor") \
-  SENSOR(tvoc_baseline, "TVOC baseline sensor")
-
 /// This class implements support for the Sensirion SGP30 i2c GAS (VOC and CO2eq) sensors.
 class SGP30Component final : public PollingComponent, public sensirion_common::SensirionI2CDevice {
-  SUB_SENSORS(SGP30_SUB_SENSORS)
+  SUB_SENSORS((eco2, "eCO2 sensor")                    //
+              (tvoc, "TVOC sensor")                    //
+              (eco2_baseline, "eCO2 baseline sensor")  //
+              (tvoc_baseline, "TVOC baseline sensor"))
   // Input sensors for humidity and temperature compensation
   SUB_SENSOR(humidity)
   SUB_SENSOR(temperature)

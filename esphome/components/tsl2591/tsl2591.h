@@ -57,13 +57,6 @@ enum TSL2591SensorChannel {
   TSL2591_SENSOR_CHANNEL_FULL_SPECTRUM,
 };
 
-#define TSL2591_SUB_SENSORS(SENSOR) \
-  SENSOR(full_spectrum, "Full spectrum") \
-  SENSOR(actual_gain, "Actual gain") \
-  SENSOR(infrared, "Infrared") \
-  SENSOR(visible, "Visible") \
-  SENSOR(calculated_lux, "Calculated lux")
-
 /// This class includes support for the TSL2591 i2c ambient light
 /// sensor.  The device has two distinct sensors. One is for visible
 /// light plus infrared light, and the other is for infrared
@@ -235,7 +228,11 @@ class TSL2591Component final : public PollingComponent, public i2c::I2CDevice {
 
   // ========== INTERNAL METHODS ==========
   // (In most use cases you won't need these. They're for ESPHome integration use.)
-  SUB_SENSORS(TSL2591_SUB_SENSORS)
+  SUB_SENSORS((full_spectrum, "Full spectrum")  //
+              (actual_gain, "Actual gain")      //
+              (infrared, "Infrared")            //
+              (visible, "Visible")              //
+              (calculated_lux, "Calculated lux"))
   /** Used by ESPHome framework. Does NOT actually set the value on the device. */
   void set_integration_time(TSL2591IntegrationTime integration_time) { this->integration_time_ = integration_time; }
   /** Used by ESPHome framework. Does NOT actually set the value on the device. */

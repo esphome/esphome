@@ -80,11 +80,9 @@ float ntc_temperature(uint16_t code, float inv_beta);
 void publish_charger_status(text_sensor::TextSensor *sensor, uint8_t &last, const NPM1300Status &status);
 #endif
 
-#define NPM1300_SUB_SENSORS(SENSOR) SENSOR(vbus_current_limit, "VBUS Current Limit")
-
 class NPM1300Component : public PollingComponent, public i2c::I2CDevice {
 #ifdef USE_SENSOR
-  SUB_SENSORS(NPM1300_SUB_SENSORS)
+  SUB_SENSORS((vbus_current_limit, "VBUS Current Limit"))
 #endif
 #ifdef USE_SWITCH
   SUB_SWITCH(charger)

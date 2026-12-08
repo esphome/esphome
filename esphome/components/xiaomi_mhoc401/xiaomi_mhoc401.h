@@ -5,13 +5,10 @@
 
 namespace esphome::xiaomi_mhoc401 {
 
-#define XIAOMI_MHOC401_SUB_SENSORS(SENSOR) \
-  SENSOR(temperature, "Temperature") \
-  SENSOR(humidity, "Humidity") \
-  SENSOR(battery_level, "Battery Level")
-
 class XiaomiMHOC401 final : public xiaomi_ble::XiaomiEncryptedDevice {
-  SUB_SENSORS(XIAOMI_MHOC401_SUB_SENSORS)
+  SUB_SENSORS((temperature, "Temperature")  //
+              (humidity, "Humidity")        //
+              (battery_level, "Battery Level"))
 
  public:
   void dump_child_config() override;

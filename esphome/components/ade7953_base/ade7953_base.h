@@ -39,19 +39,6 @@ static constexpr uint16_t BVARGAIN_32 =
 static constexpr uint16_t BVAGAIN_32 =
     0x390;  // BVAGAIN, (R/W)  Default: 0x400000, Unsigned,Apparent power gain (Current Channel B)(32 bit)
 
-#define ADE7953_BASE_SUB_SENSORS(SENSOR) \
-  SENSOR(voltage, "Voltage Sensor") \
-  SENSOR(power_factor_a, "Power Factor A Sensor") \
-  SENSOR(power_factor_b, "Power Factor B Sensor") \
-  SENSOR(current_a, "Current A Sensor") \
-  SENSOR(current_b, "Current B Sensor") \
-  SENSOR(apparent_power_a, "Apparent Power A Sensor") \
-  SENSOR(apparent_power_b, "Apparent Power B Sensor") \
-  SENSOR(active_power_a, "Active Power A Sensor") \
-  SENSOR(active_power_b, "Active Power B Sensor") \
-  SENSOR(reactive_power_a, "Rective Power A Sensor") \
-  SENSOR(reactive_power_b, "Reactive Power B Sensor")
-
 class ADE7953 : public PollingComponent, public sensor::Sensor {
  public:
   void set_irq_pin(InternalGPIOPin *irq_pin) { irq_pin_ = irq_pin; }
@@ -75,7 +62,17 @@ class ADE7953 : public PollingComponent, public sensor::Sensor {
 
   void set_use_acc_energy_regs(bool use_acc_energy_regs) { use_acc_energy_regs_ = use_acc_energy_regs; }
 
-  SUB_SENSORS(ADE7953_BASE_SUB_SENSORS)
+  SUB_SENSORS((voltage, "Voltage Sensor")                    //
+              (power_factor_a, "Power Factor A Sensor")      //
+              (power_factor_b, "Power Factor B Sensor")      //
+              (current_a, "Current A Sensor")                //
+              (current_b, "Current B Sensor")                //
+              (apparent_power_a, "Apparent Power A Sensor")  //
+              (apparent_power_b, "Apparent Power B Sensor")  //
+              (active_power_a, "Active Power A Sensor")      //
+              (active_power_b, "Active Power B Sensor")      //
+              (reactive_power_a, "Rective Power A Sensor")   //
+              (reactive_power_b, "Reactive Power B Sensor"))
   SUB_SENSOR(frequency)
 
   void setup() override;

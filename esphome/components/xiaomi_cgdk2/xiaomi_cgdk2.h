@@ -5,13 +5,10 @@
 
 namespace esphome::xiaomi_cgdk2 {
 
-#define XIAOMI_CGDK2_SUB_SENSORS(SENSOR) \
-  SENSOR(temperature, "Temperature") \
-  SENSOR(humidity, "Humidity") \
-  SENSOR(battery_level, "Battery Level")
-
 class XiaomiCGDK2 final : public xiaomi_ble::XiaomiEncryptedDevice {
-  SUB_SENSORS(XIAOMI_CGDK2_SUB_SENSORS)
+  SUB_SENSORS((temperature, "Temperature")  //
+              (humidity, "Humidity")        //
+              (battery_level, "Battery Level"))
 
  public:
   void dump_child_config() override;

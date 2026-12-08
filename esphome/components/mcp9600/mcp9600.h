@@ -17,12 +17,9 @@ enum MCP9600ThermocoupleType : uint8_t {
   MCP9600_THERMOCOUPLE_TYPE_R = 0b111,
 };
 
-#define MCP9600_SUB_SENSORS(SENSOR) \
-  SENSOR(hot_junction, "Hot Junction Temperature") \
-  SENSOR(cold_junction, "Cold Junction Temperature")
-
 class MCP9600Component final : public PollingComponent, public i2c::I2CDevice {
-  SUB_SENSORS(MCP9600_SUB_SENSORS)
+  SUB_SENSORS((hot_junction, "Hot Junction Temperature")  //
+              (cold_junction, "Cold Junction Temperature"))
 
  public:
   void setup() override;

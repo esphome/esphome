@@ -5,13 +5,10 @@
 
 namespace esphome::ens160_base {
 
-#define ENS160_BASE_SUB_SENSORS(SENSOR) \
-  SENSOR(eco2, "CO2 Sensor:") \
-  SENSOR(tvoc, "TVOC Sensor:") \
-  SENSOR(aqi, "AQI Sensor:")
-
 class ENS160Component : public PollingComponent, public sensor::Sensor {
-  SUB_SENSORS(ENS160_BASE_SUB_SENSORS)
+  SUB_SENSORS((eco2, "CO2 Sensor:")   //
+              (tvoc, "TVOC Sensor:")  //
+              (aqi, "AQI Sensor:"))
   // Input sensors for humidity and temperature compensation
   SUB_SENSOR(humidity)
   SUB_SENSOR(temperature)

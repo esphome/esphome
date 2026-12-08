@@ -35,16 +35,6 @@ enum SampleRate {
 
 #define BME680_BSEC_SAMPLE_RATE_LOG(r) (r == SAMPLE_RATE_DEFAULT ? "Default" : (r == SAMPLE_RATE_ULP ? "ULP" : "LP"))
 
-#define BME680_BSEC_SUB_SENSORS(SENSOR) \
-  SENSOR(temperature, "Temperature") \
-  SENSOR(pressure, "Pressure") \
-  SENSOR(humidity, "Humidity") \
-  SENSOR(gas_resistance, "Gas Resistance") \
-  SENSOR(iaq, "IAQ") \
-  SENSOR(iaq_accuracy, "Numeric IAQ Accuracy") \
-  SENSOR(co2_equivalent, "CO2 Equivalent") \
-  SENSOR(breath_voc_equivalent, "Breath VOC Equivalent")
-
 class BME680BSECComponent final : public Component, public i2c::I2CDevice {
  public:
   void set_device_id(const char *devid) { this->device_id_ = devid; }
@@ -58,7 +48,14 @@ class BME680BSECComponent final : public Component, public i2c::I2CDevice {
   void set_pressure_sample_rate(SampleRate sample_rate) { this->pressure_sample_rate_ = sample_rate; }
   void set_humidity_sample_rate(SampleRate sample_rate) { this->humidity_sample_rate_ = sample_rate; }
 
-  SUB_SENSORS(BME680_BSEC_SUB_SENSORS)
+  SUB_SENSORS((temperature, "Temperature")            //
+              (pressure, "Pressure")                  //
+              (humidity, "Humidity")                  //
+              (gas_resistance, "Gas Resistance")      //
+              (iaq, "IAQ")                            //
+              (iaq_accuracy, "Numeric IAQ Accuracy")  //
+              (co2_equivalent, "CO2 Equivalent")      //
+              (breath_voc_equivalent, "Breath VOC Equivalent"))
   SUB_TEXT_SENSOR(iaq_accuracy)
 
   static std::vector<BME680BSECComponent *> instances;

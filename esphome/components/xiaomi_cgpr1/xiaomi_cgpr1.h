@@ -6,13 +6,10 @@
 
 namespace esphome::xiaomi_cgpr1 {
 
-#define XIAOMI_CGPR1_SUB_SENSORS(SENSOR) \
-  SENSOR(battery_level, "Battery Level") \
-  SENSOR(illuminance, "Illuminance") \
-  SENSOR(idle_time, "Idle Time")
-
 class XiaomiCGPR1 final : public binary_sensor::BinarySensorInitiallyOff, public xiaomi_ble::XiaomiEncryptedDevice {
-  SUB_SENSORS(XIAOMI_CGPR1_SUB_SENSORS)
+  SUB_SENSORS((battery_level, "Battery Level")  //
+              (illuminance, "Illuminance")      //
+              (idle_time, "Idle Time"))
 
  public:
   void dump_child_config() override;

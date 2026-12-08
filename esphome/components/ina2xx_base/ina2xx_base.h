@@ -110,17 +110,6 @@ union DiagnosticRegister {
 
 enum INAModel : uint8_t { INA_UNKNOWN = 0, INA_228, INA_229, INA_238, INA_239, INA_237 };
 
-#define INA2XX_BASE_SUB_SENSORS(SENSOR) \
-  SENSOR(shunt_voltage, "Shunt Voltage") \
-  SENSOR(bus_voltage, "Bus Voltage") \
-  SENSOR(temperature, "Die Temperature") \
-  SENSOR(current, "Current") \
-  SENSOR(power, "Power") \
-  SENSOR(energy_joules, "Energy J") \
-  SENSOR(energy, "Energy Wh") \
-  SENSOR(charge_coulombs, "Charge C") \
-  SENSOR(charge, "Charge Ah")
-
 class INA2XX : public PollingComponent {
  public:
   void setup() override;
@@ -138,7 +127,15 @@ class INA2XX : public PollingComponent {
   void set_shunt_tempco(uint16_t coeff) { this->shunt_tempco_ppm_c_ = coeff; }
   void set_reset_on_boot(bool reset) { this->reset_on_boot_ = reset; }
 
-  SUB_SENSORS(INA2XX_BASE_SUB_SENSORS)
+  SUB_SENSORS((shunt_voltage, "Shunt Voltage")  //
+              (bus_voltage, "Bus Voltage")      //
+              (temperature, "Die Temperature")  //
+              (current, "Current")              //
+              (power, "Power")                  //
+              (energy_joules, "Energy J")       //
+              (energy, "Energy Wh")             //
+              (charge_coulombs, "Charge C")     //
+              (charge, "Charge Ah"))
 
   void set_model(INAModel model) { this->ina_model_ = model; }
 

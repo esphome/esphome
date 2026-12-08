@@ -11,15 +11,12 @@ namespace esphome::hlw8032 {
 static constexpr uint8_t CHECK_REG = 0x5A;
 static constexpr uint8_t FRAME_SIZE = 23;
 
-#define HLW8032_SUB_SENSORS(SENSOR) \
-  SENSOR(voltage, "Voltage") \
-  SENSOR(current, "Current") \
-  SENSOR(power, "Power") \
-  SENSOR(apparent_power, "Apparent Power") \
-  SENSOR(power_factor, "Power Factor")
-
 class HLW8032Component final : public Component, public uart::UARTDevice {
-  SUB_SENSORS(HLW8032_SUB_SENSORS)
+  SUB_SENSORS((voltage, "Voltage")                //
+              (current, "Current")                //
+              (power, "Power")                    //
+              (apparent_power, "Apparent Power")  //
+              (power_factor, "Power Factor"))
 
  public:
   void loop() override;

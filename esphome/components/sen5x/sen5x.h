@@ -35,18 +35,6 @@ struct TemperatureCompensation {
 // Prevents wear of the flash because of too many write operations
 static const uint32_t SHORTEST_BASELINE_STORE_INTERVAL = 2 * 60 * 60 * 1000;
 
-#define SEN5X_SUB_SENSORS(SENSOR) \
-  SENSOR(pm_1_0, "PM  1.0") \
-  SENSOR(pm_2_5, "PM  2.5") \
-  SENSOR(pm_4_0, "PM  4.0") \
-  SENSOR(pm_10_0, "PM 10.0") \
-  /* SEN54 and SEN55 only */ \
-  SENSOR(temperature, "Temperature") \
-  SENSOR(humidity, "Humidity") \
-  SENSOR(voc_index, "VOC") \
-  /* SEN55 only */ \
-  SENSOR(nox_index, "NOx")
-
 class SEN5XComponent final : public PollingComponent, public sensirion_common::SensirionI2CDevice {
  public:
   void setup() override;
@@ -104,7 +92,16 @@ class SEN5XComponent final : public PollingComponent, public sensirion_common::S
   bool initialized_{false};
   bool store_baseline_{false};
 
-  SUB_SENSORS(SEN5X_SUB_SENSORS)
+  SUB_SENSORS((pm_1_0, "PM  1.0")   //
+              (pm_2_5, "PM  2.5")   //
+              (pm_4_0, "PM  4.0")   //
+              (pm_10_0, "PM 10.0")  //
+              // SEN54 and SEN55 only
+              (temperature, "Temperature")  //
+              (humidity, "Humidity")        //
+              (voc_index, "VOC")            //
+              // SEN55 only
+              (nox_index, "NOx"))
 
  protected:
   optional<RhtAccelerationMode> acceleration_mode_;

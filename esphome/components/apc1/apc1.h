@@ -29,33 +29,30 @@ static constexpr uint16_t APC1_MEASUREMENT_MODE_ACTIVE = 0x0001;
 static constexpr uint16_t APC1_OPERATING_MODE_IDLE = 0x0000;
 static constexpr uint16_t APC1_OPERATING_MODE_STANDARD = 0x0001;
 
-#define APC1_SUB_SENSORS(SENSOR) \
-  SENSOR(pm_1_0, "PM1.0") \
-  SENSOR(pm_2_5, "PM2.5") \
-  SENSOR(pm_10_0, "PM10.0") \
-  SENSOR(pm_1_0_std, "PM1.0 Standard") \
-  SENSOR(pm_2_5_std, "PM2.5 Standard") \
-  SENSOR(pm_10_0_std, "PM10.0 Standard") \
-  SENSOR(pm_0_3um, "PM >0.3um") \
-  SENSOR(pm_0_5um, "PM >0.5um") \
-  SENSOR(pm_1_0um, "PM >1.0um") \
-  SENSOR(pm_2_5um, "PM >2.5um") \
-  SENSOR(pm_5_0um, "PM >5.0um") \
-  SENSOR(pm_10_0um, "PM >10.0um") \
-  SENSOR(tvoc, "TVOC") \
-  SENSOR(eco2, "eCO2") \
-  SENSOR(aqi, "AQI") \
-  SENSOR(temperature, "Temperature") \
-  SENSOR(humidity, "Humidity") \
-  SENSOR(raw_temperature, "Raw Temperature") \
-  SENSOR(raw_humidity, "Raw Humidity") \
-  SENSOR(rs0, "RS0") \
-  SENSOR(rs2, "RS2") \
-  SENSOR(rs3, "RS3") \
-  SENSOR(error_code, "Error Code")
-
 class APC1Component final : public uart::UARTDevice, public Component {
-  SUB_SENSORS(APC1_SUB_SENSORS)
+  SUB_SENSORS((pm_1_0, "PM1.0")                     //
+              (pm_2_5, "PM2.5")                     //
+              (pm_10_0, "PM10.0")                   //
+              (pm_1_0_std, "PM1.0 Standard")        //
+              (pm_2_5_std, "PM2.5 Standard")        //
+              (pm_10_0_std, "PM10.0 Standard")      //
+              (pm_0_3um, "PM >0.3um")               //
+              (pm_0_5um, "PM >0.5um")               //
+              (pm_1_0um, "PM >1.0um")               //
+              (pm_2_5um, "PM >2.5um")               //
+              (pm_5_0um, "PM >5.0um")               //
+              (pm_10_0um, "PM >10.0um")             //
+              (tvoc, "TVOC")                        //
+              (eco2, "eCO2")                        //
+              (aqi, "AQI")                          //
+              (temperature, "Temperature")          //
+              (humidity, "Humidity")                //
+              (raw_temperature, "Raw Temperature")  //
+              (raw_humidity, "Raw Humidity")        //
+              (rs0, "RS0")                          //
+              (rs2, "RS2")                          //
+              (rs3, "RS3")                          //
+              (error_code, "Error Code"))
 
  public:
   void setup() override;

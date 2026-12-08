@@ -6,14 +6,11 @@
 
 namespace esphome::ee895 {
 
-#define EE895_SUB_SENSORS(SENSOR) \
-  SENSOR(co2, "CO2") \
-  SENSOR(temperature, "Temperature") \
-  SENSOR(pressure, "Pressure")
-
 /// This class implements support for the ee895 of temperature i2c sensors.
 class EE895Component final : public PollingComponent, public i2c::I2CDevice {
-  SUB_SENSORS(EE895_SUB_SENSORS)
+  SUB_SENSORS((co2, "CO2")                  //
+              (temperature, "Temperature")  //
+              (pressure, "Pressure"))
 
  public:
   void setup() override;

@@ -70,15 +70,6 @@ enum OutputSwitch {
   OUTPUT_SWITCH_OFF,
 };
 
-#define SEEED_MR24HPC1_SUB_SENSORS(SENSOR) \
-  SENSOR(custom_presence_of_detection, "Custom Presence Of Detection Sensor") \
-  SENSOR(movement_signs, "Movement Signs Sensor") \
-  SENSOR(custom_motion_distance, "Custom Motion Distance Sensor") \
-  SENSOR(custom_spatial_static_value, "Custom Spatial Static Sensor") \
-  SENSOR(custom_spatial_motion_value, "Custom Spatial Motion Sensor") \
-  SENSOR(custom_motion_speed, "Custom Motion Speed Sensor") \
-  SENSOR(custom_mode_num, "Custom Mode Num Sensor")
-
 class MR24HPC1Component final : public Component,
                                 public uart::UARTDevice {  // The class name must be the name defined by text_sensor.py
 #ifdef USE_TEXT_SENSOR
@@ -95,7 +86,13 @@ class MR24HPC1Component final : public Component,
   SUB_BINARY_SENSOR(has_target)
 #endif
 #ifdef USE_SENSOR
-  SUB_SENSORS(SEEED_MR24HPC1_SUB_SENSORS)
+  SUB_SENSORS((custom_presence_of_detection, "Custom Presence Of Detection Sensor")  //
+              (movement_signs, "Movement Signs Sensor")                              //
+              (custom_motion_distance, "Custom Motion Distance Sensor")              //
+              (custom_spatial_static_value, "Custom Spatial Static Sensor")          //
+              (custom_spatial_motion_value, "Custom Spatial Motion Sensor")          //
+              (custom_motion_speed, "Custom Motion Speed Sensor")                    //
+              (custom_mode_num, "Custom Mode Num Sensor"))
 #endif
 #ifdef USE_SWITCH
   SUB_SWITCH(underlying_open_function)

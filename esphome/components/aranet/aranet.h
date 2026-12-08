@@ -5,20 +5,6 @@
 
 namespace esphome::aranet {
 
-#define ARANET_SUB_SENSORS(SENSOR) \
-  SENSOR(co2, "Carbon Dioxide") \
-  SENSOR(temperature, "Temperature") \
-  SENSOR(humidity, "Humidity") \
-  SENSOR(pressure, "Pressure") \
-  SENSOR(battery_level, "Battery Level") \
-  SENSOR(measurement_interval, "Measurement Interval") \
-  SENSOR(measurement_age, "Measurement Age") \
-  SENSOR(signal_strength, "Signal Strength") \
-  SENSOR(radon, "Radon Concentration") \
-  SENSOR(radiation_rate, "Radiation Dose Rate") \
-  SENSOR(radiation_total, "Radiation Total Dose") \
-  SENSOR(radiation_duration, "Radiation Dose Duration")
-
 class Aranet final : public ble_device_base::ESPBTDeviceListener {
  public:
   explicit Aranet(uint64_t address) : address_(address) {}
@@ -35,7 +21,18 @@ class Aranet final : public ble_device_base::ESPBTDeviceListener {
   uint16_t last_measurement_counter_{0x100};  // Out of range of the 8-bit counter until the first measurement
   uint8_t warned_{0};
 
-  SUB_SENSORS(ARANET_SUB_SENSORS)
+  SUB_SENSORS((co2, "Carbon Dioxide")                         //
+              (temperature, "Temperature")                    //
+              (humidity, "Humidity")                          //
+              (pressure, "Pressure")                          //
+              (battery_level, "Battery Level")                //
+              (measurement_interval, "Measurement Interval")  //
+              (measurement_age, "Measurement Age")            //
+              (signal_strength, "Signal Strength")            //
+              (radon, "Radon Concentration")                  //
+              (radiation_rate, "Radiation Dose Rate")         //
+              (radiation_total, "Radiation Total Dose")       //
+              (radiation_duration, "Radiation Dose Duration"))
 
  protected:
   uint64_t address_;

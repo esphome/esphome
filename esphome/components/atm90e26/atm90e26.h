@@ -6,20 +6,17 @@
 
 namespace esphome::atm90e26 {
 
-#define ATM90E26_SUB_SENSORS(SENSOR) \
-  SENSOR(voltage, "Voltage A") \
-  SENSOR(current, "Current A") \
-  SENSOR(power, "Power A") \
-  SENSOR(reactive_power, "Reactive Power A") \
-  SENSOR(forward_active_energy, "Active Forward Energy A") \
-  SENSOR(reverse_active_energy, "Active Reverse Energy A") \
-  SENSOR(power_factor, "PF A") \
-  SENSOR(frequency, "Frequency")
-
 class ATM90E26Component final : public PollingComponent,
                                 public spi::SPIDevice<spi::BIT_ORDER_MSB_FIRST, spi::CLOCK_POLARITY_HIGH,
                                                       spi::CLOCK_PHASE_TRAILING, spi::DATA_RATE_200KHZ> {
-  SUB_SENSORS(ATM90E26_SUB_SENSORS)
+  SUB_SENSORS((voltage, "Voltage A")                              //
+              (current, "Current A")                              //
+              (power, "Power A")                                  //
+              (reactive_power, "Reactive Power A")                //
+              (forward_active_energy, "Active Forward Energy A")  //
+              (reverse_active_energy, "Active Reverse Energy A")  //
+              (power_factor, "PF A")                              //
+              (frequency, "Frequency"))
 
  public:
   void setup() override;

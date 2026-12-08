@@ -6,13 +6,10 @@
 
 namespace esphome::mmc5983 {
 
-#define MMC5983_SUB_SENSORS(SENSOR) \
-  SENSOR(field_strength_x, "X") \
-  SENSOR(field_strength_y, "Y") \
-  SENSOR(field_strength_z, "Z")
-
 class MMC5983Component final : public PollingComponent, public i2c::I2CDevice {
-  SUB_SENSORS(MMC5983_SUB_SENSORS)
+  SUB_SENSORS((field_strength_x, "X")  //
+              (field_strength_y, "Y")  //
+              (field_strength_z, "Z"))
 
  public:
   void update() override;

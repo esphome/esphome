@@ -29,13 +29,10 @@ inline int16_t decode_dht22_temperature(uint16_t raw) {
   return static_cast<int16_t>(raw);
 }
 
-#define DHT_SUB_SENSORS(SENSOR) \
-  SENSOR(temperature, "Temperature") \
-  SENSOR(humidity, "Humidity")
-
 /// Component for reading temperature/humidity measurements from DHT11/DHT22 sensors.
 class DHT final : public PollingComponent {
-  SUB_SENSORS(DHT_SUB_SENSORS)
+  SUB_SENSORS((temperature, "Temperature")  //
+              (humidity, "Humidity"))
 
  public:
   /** Manually select the DHT model.

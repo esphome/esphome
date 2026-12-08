@@ -22,13 +22,10 @@ struct Tx20ComponentStore {
   static void gpio_intr(Tx20ComponentStore *arg);
 };
 
-#define TX20_SUB_SENSORS(SENSOR) \
-  SENSOR(wind_speed, "Wind speed:") \
-  SENSOR(wind_direction_degrees, "Wind direction degrees:")
-
 /// This class implements support for the Tx20 Wind sensor.
 class Tx20Component final : public Component {
-  SUB_SENSORS(TX20_SUB_SENSORS)
+  SUB_SENSORS((wind_speed, "Wind speed:")  //
+              (wind_direction_degrees, "Wind direction degrees:"))
 
  public:
   /// Get the textual representation of the wind direction ('N', 'SSE', ..).

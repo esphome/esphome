@@ -34,12 +34,6 @@ class MiCS5524GasSensor : public sensor::Sensor {
   float max_ppm_;
 };
 
-#define MICS_5524_SUB_SENSORS(SENSOR) \
-  SENSOR(voltage, "Voltage") \
-  SENSOR(ratio, "Ratio") \
-  /* RS only exists in the datasheet model. */ \
-  SENSOR(rs, "RS")
-
 /// The MiCS-5524 breakout: one analog output, converted for every configured gas against the
 /// clean-air reference, x_air (vendor) or R0 (datasheet), from the configuration, flash or a
 /// calibration at boot.
@@ -74,7 +68,10 @@ class MiCS5524Component : public PollingComponent {
   void set_reference(float reference) { this->reference_ = reference; }
   /// Deferred until the warm-up window ends.
   void request_calibration();
-  SUB_SENSORS(MICS_5524_SUB_SENSORS)
+  SUB_SENSORS((voltage, "Voltage")  //
+              (ratio, "Ratio")      //
+              // RS only exists in the datasheet model.
+              (rs, "RS"))
 
  protected:
   /// Averaged, scaled output voltage (V); the conversions run back to back.

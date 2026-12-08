@@ -6,12 +6,9 @@
 
 namespace esphome::hdc2080 {
 
-#define HDC2080_SUB_SENSORS(SENSOR) \
-  SENSOR(temperature, "Temperature") \
-  SENSOR(humidity, "Humidity")
-
 class HDC2080Component final : public PollingComponent, public i2c::I2CDevice {
-  SUB_SENSORS(HDC2080_SUB_SENSORS)
+  SUB_SENSORS((temperature, "Temperature")  //
+              (humidity, "Humidity"))
 
  public:
   /// Setup the sensor and check for connection.

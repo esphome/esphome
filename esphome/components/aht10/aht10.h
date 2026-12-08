@@ -10,12 +10,9 @@ namespace esphome::aht10 {
 
 enum AHT10Variant { AHT10, AHT20 };
 
-#define AHT10_SUB_SENSORS(SENSOR) \
-  SENSOR(temperature, "Temperature") \
-  SENSOR(humidity, "Humidity")
-
 class AHT10Component final : public PollingComponent, public i2c::I2CDevice {
-  SUB_SENSORS(AHT10_SUB_SENSORS)
+  SUB_SENSORS((temperature, "Temperature")  //
+              (humidity, "Humidity"))
 
  public:
   void setup() override;

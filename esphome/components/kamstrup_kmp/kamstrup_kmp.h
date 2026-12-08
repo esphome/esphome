@@ -64,18 +64,15 @@ static const uint16_t CMD_TEMP_DIFF = 0x0059;
 static const uint16_t CMD_FLOW = 0x004A;
 static const uint16_t CMD_VOLUME = 0x0044;
 
-#define KAMSTRUP_KMP_SUB_SENSORS(SENSOR) \
-  SENSOR(heat_energy, "Heat Energy") \
-  SENSOR(power, "Power") \
-  SENSOR(temp1, "Temperature 1") \
-  SENSOR(temp2, "Temperature 2") \
-  SENSOR(temp_diff, "Temperature Difference") \
-  SENSOR(flow, "Flow") \
-  SENSOR(volume, "Volume")
-
 class KamstrupKMPComponent final : public PollingComponent, public uart::UARTDevice {
  public:
-  SUB_SENSORS(KAMSTRUP_KMP_SUB_SENSORS)
+  SUB_SENSORS((heat_energy, "Heat Energy")           //
+              (power, "Power")                       //
+              (temp1, "Temperature 1")               //
+              (temp2, "Temperature 2")               //
+              (temp_diff, "Temperature Difference")  //
+              (flow, "Flow")                         //
+              (volume, "Volume"))
   void dump_config() override;
   void update() override;
   void loop() override;

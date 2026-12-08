@@ -42,27 +42,6 @@ enum class State : uint8_t {
   WAITING,
 };
 
-#define PMSX003_SUB_SENSORS(SENSOR) \
-  SENSOR(pm_1_0_std, "PM1.0STD") \
-  SENSOR(pm_2_5_std, "PM2.5STD") \
-  SENSOR(pm_10_0_std, "PM10.0STD") \
-  /* "Under Atmospheric Pressure" */ \
-  SENSOR(pm_1_0, "PM1.0") \
-  SENSOR(pm_2_5, "PM2.5") \
-  SENSOR(pm_10_0, "PM10.0") \
-  /* Particle counts by size */ \
-  SENSOR(pm_0_3um, "PM0.3um") \
-  SENSOR(pm_0_5um, "PM0.5um") \
-  SENSOR(pm_1_0um, "PM1.0um") \
-  SENSOR(pm_2_5um, "PM2.5um") \
-  SENSOR(pm_5_0um, "PM5.0um") \
-  SENSOR(pm_10_0um, "PM10.0um") \
-  /* Formaldehyde */ \
-  SENSOR(formaldehyde, "Formaldehyde") \
-  /* Temperature and Humidity */ \
-  SENSOR(temperature, "Temperature") \
-  SENSOR(humidity, "Humidity")
-
 class PMSX003Component final : public uart::UARTDevice, public Component {
  public:
   PMSX003Component() = default;
@@ -75,7 +54,25 @@ class PMSX003Component final : public uart::UARTDevice, public Component {
   void set_type(Type type) { this->type_ = type; }
 
   // "Standard Particle"
-  SUB_SENSORS(PMSX003_SUB_SENSORS)
+  SUB_SENSORS((pm_1_0_std, "PM1.0STD")    //
+              (pm_2_5_std, "PM2.5STD")    //
+              (pm_10_0_std, "PM10.0STD")  //
+              // "Under Atmospheric Pressure"
+              (pm_1_0, "PM1.0")    //
+              (pm_2_5, "PM2.5")    //
+              (pm_10_0, "PM10.0")  //
+              // Particle counts by size
+              (pm_0_3um, "PM0.3um")    //
+              (pm_0_5um, "PM0.5um")    //
+              (pm_1_0um, "PM1.0um")    //
+              (pm_2_5um, "PM2.5um")    //
+              (pm_5_0um, "PM5.0um")    //
+              (pm_10_0um, "PM10.0um")  //
+              // Formaldehyde
+              (formaldehyde, "Formaldehyde")  //
+              // Temperature and Humidity
+              (temperature, "Temperature")  //
+              (humidity, "Humidity"))
 
  protected:
   bool check_frame_(const uint8_t *frame, size_t total_size);

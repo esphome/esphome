@@ -23,17 +23,14 @@
 
 namespace esphome::fusb302b {
 
-#define FUSB302B_SUB_SENSORS(SENSOR) \
-  SENSOR(voltage, "Voltage") \
-  SENSOR(current, "Current")
-
 /// FUSB302B USB Type-C / Power Delivery sink controller.
 ///
 /// A dedicated task owns all I2C traffic to the chip so that PD replies meet the protocol timing
 /// even while the main loop is busy. The main loop only publishes state changes.
 class FUSB302B : public PowerDelivery, public Component, public i2c::I2CDevice {
 #ifdef USE_SENSOR
-  SUB_SENSORS(FUSB302B_SUB_SENSORS)
+  SUB_SENSORS((voltage, "Voltage")  //
+              (current, "Current"))
 #endif
 #ifdef USE_TEXT_SENSOR
   SUB_TEXT_SENSOR(contract)

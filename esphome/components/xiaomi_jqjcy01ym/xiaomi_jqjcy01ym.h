@@ -5,14 +5,11 @@
 
 namespace esphome::xiaomi_jqjcy01ym {
 
-#define XIAOMI_JQJCY01YM_SUB_SENSORS(SENSOR) \
-  SENSOR(temperature, "Temperature") \
-  SENSOR(humidity, "Humidity") \
-  SENSOR(formaldehyde, "Formaldehyde") \
-  SENSOR(battery_level, "Battery Level")
-
 class XiaomiJQJCY01YM final : public xiaomi_ble::XiaomiDevice {
-  SUB_SENSORS(XIAOMI_JQJCY01YM_SUB_SENSORS)
+  SUB_SENSORS((temperature, "Temperature")    //
+              (humidity, "Humidity")          //
+              (formaldehyde, "Formaldehyde")  //
+              (battery_level, "Battery Level"))
 
  public:
   void dump_child_config() override;

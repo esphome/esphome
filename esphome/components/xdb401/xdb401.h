@@ -6,10 +6,6 @@
 
 namespace esphome::xdb401 {
 
-#define XDB401_SUB_SENSORS(SENSOR) \
-  SENSOR(temperature, "Temperature") \
-  SENSOR(pressure, "Pressure")
-
 class XDB401Component final : public PollingComponent, public i2c::I2CDevice {
  public:
   void set_pressure_range_bar(uint8_t pressure_range_bar) { this->pressure_range_bar_ = pressure_range_bar; }
@@ -32,7 +28,8 @@ class XDB401Component final : public PollingComponent, public i2c::I2CDevice {
   bool measurement_in_progress_{false};
   uint8_t pressure_range_bar_{10};
 
-  SUB_SENSORS(XDB401_SUB_SENSORS)
+  SUB_SENSORS((temperature, "Temperature")  //
+              (pressure, "Pressure"))
 };
 
 }  // namespace esphome::xdb401

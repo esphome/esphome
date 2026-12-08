@@ -5,23 +5,20 @@
 
 namespace esphome::pylontech {
 
-#define PYLONTECH_SUB_SENSORS(SENSOR) \
-  SENSOR(voltage, "Voltage") \
-  SENSOR(current, "Current") \
-  SENSOR(temperature, "Temperature") \
-  SENSOR(temperature_low, "Temperature low") \
-  SENSOR(temperature_high, "Temperature high") \
-  SENSOR(voltage_low, "Voltage low") \
-  SENSOR(voltage_high, "Voltage high") \
-  SENSOR(coulomb, "Coulomb") \
-  SENSOR(mos_temperature, "MOS Temperature")
-
 class PylontechSensor final : public PylontechListener {
  public:
   explicit PylontechSensor(uint8_t bat_num) : PylontechListener(bat_num) {}
   void dump_config() override;
 
-  SUB_SENSORS(PYLONTECH_SUB_SENSORS)
+  SUB_SENSORS((voltage, "Voltage")                    //
+              (current, "Current")                    //
+              (temperature, "Temperature")            //
+              (temperature_low, "Temperature low")    //
+              (temperature_high, "Temperature high")  //
+              (voltage_low, "Voltage low")            //
+              (voltage_high, "Voltage high")          //
+              (coulomb, "Coulomb")                    //
+              (mos_temperature, "MOS Temperature"))
 
   void on_line_read(LineContents *line) override;
 

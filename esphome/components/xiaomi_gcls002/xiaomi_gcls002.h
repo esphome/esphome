@@ -5,14 +5,11 @@
 
 namespace esphome::xiaomi_gcls002 {
 
-#define XIAOMI_GCLS002_SUB_SENSORS(SENSOR) \
-  SENSOR(temperature, "Temperature") \
-  SENSOR(moisture, "Moisture") \
-  SENSOR(conductivity, "Conductivity") \
-  SENSOR(illuminance, "Illuminance")
-
 class XiaomiGCLS002 final : public xiaomi_ble::XiaomiDevice {
-  SUB_SENSORS(XIAOMI_GCLS002_SUB_SENSORS)
+  SUB_SENSORS((temperature, "Temperature")    //
+              (moisture, "Moisture")          //
+              (conductivity, "Conductivity")  //
+              (illuminance, "Illuminance"))
 
  public:
   void dump_child_config() override;

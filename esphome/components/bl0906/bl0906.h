@@ -50,15 +50,12 @@ class BL0906;
 
 using ActionCallbackFuncPtr = void (BL0906::*)();
 
-#define BL0906_SUB_SENSORS(SENSOR) \
-  SENSOR(voltage, "Voltage") \
-  SENSOR(total_power, "Total Power") \
-  SENSOR(total_energy, "Total Energy") \
-  SENSOR(frequency, "Frequency") \
-  SENSOR(temperature, "Temperature")
-
 class BL0906 final : public PollingComponent, public uart::UARTDevice {
-  SUB_SENSORS(BL0906_SUB_SENSORS)
+  SUB_SENSORS((voltage, "Voltage")            //
+              (total_power, "Total Power")    //
+              (total_energy, "Total Energy")  //
+              (frequency, "Frequency")        //
+              (temperature, "Temperature"))
   SUB_SENSOR_INDEXED(channel_current, channels_, current)
   SUB_SENSOR_INDEXED(channel_power, channels_, power)
   SUB_SENSOR_INDEXED(channel_energy, channels_, energy)

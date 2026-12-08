@@ -49,14 +49,12 @@ enum State {
   STATE_DDET_SENT
 };
 
-#define SIM800L_SUB_SENSORS(SENSOR) SENSOR(rssi, "Rssi")
-
 class Sim800LComponent final : public uart::UARTDevice, public PollingComponent {
 #ifdef USE_BINARY_SENSOR
   SUB_BINARY_SENSOR(registered)
 #endif
 #ifdef USE_SENSOR
-  SUB_SENSORS(SIM800L_SUB_SENSORS)
+  SUB_SENSORS((rssi, "Rssi"))
 #endif
 
  public:

@@ -6,13 +6,10 @@
 
 namespace esphome::xiaomi_mjyd02yla {
 
-#define XIAOMI_MJYD02YLA_SUB_SENSORS(SENSOR) \
-  SENSOR(idle_time, "Idle Time") \
-  SENSOR(battery_level, "Battery Level") \
-  SENSOR(illuminance, "Illuminance")
-
 class XiaomiMJYD02YLA final : public binary_sensor::BinarySensorInitiallyOff, public xiaomi_ble::XiaomiEncryptedDevice {
-  SUB_SENSORS(XIAOMI_MJYD02YLA_SUB_SENSORS)
+  SUB_SENSORS((idle_time, "Idle Time")          //
+              (battery_level, "Battery Level")  //
+              (illuminance, "Illuminance"))
   SUB_BINARY_SENSOR(light)
 
  public:

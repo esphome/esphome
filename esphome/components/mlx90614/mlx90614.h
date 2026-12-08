@@ -6,17 +6,14 @@
 
 namespace esphome::mlx90614 {
 
-#define MLX90614_SUB_SENSORS(SENSOR) \
-  SENSOR(ambient, "Ambient") \
-  SENSOR(object, "Object")
-
 class MLX90614Component final : public PollingComponent, public i2c::I2CDevice {
  public:
   void setup() override;
   void dump_config() override;
   void update() override;
 
-  SUB_SENSORS(MLX90614_SUB_SENSORS)
+  SUB_SENSORS((ambient, "Ambient")  //
+              (object, "Object"))
 
   void set_emissivity(float emissivity) { emissivity_ = emissivity; }
 

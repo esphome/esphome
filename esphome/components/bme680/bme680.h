@@ -65,14 +65,11 @@ struct BME680CalibrationData {
   int8_t ambient_temperature;
 };
 
-#define BME680_SUB_SENSORS(SENSOR) \
-  SENSOR(temperature, "Temperature") \
-  SENSOR(pressure, "Pressure") \
-  SENSOR(humidity, "Humidity") \
-  SENSOR(gas_resistance, "Gas Resistance")
-
 class BME680Component final : public PollingComponent, public i2c::I2CDevice {
-  SUB_SENSORS(BME680_SUB_SENSORS)
+  SUB_SENSORS((temperature, "Temperature")  //
+              (pressure, "Pressure")        //
+              (humidity, "Humidity")        //
+              (gas_resistance, "Gas Resistance"))
 
  public:
   /// Set the temperature oversampling value. Defaults to 16X.

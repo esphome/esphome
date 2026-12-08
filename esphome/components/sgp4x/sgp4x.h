@@ -55,10 +55,6 @@ const float MAXIMUM_STORAGE_DIFF_STATE1 = 5.0f;
 
 class SGP4xComponent;
 
-#define SGP4X_SUB_SENSORS(SENSOR) \
-  SENSOR(voc, "VOC") \
-  SENSOR(nox, "NOx")
-
 /// This class implements support for the Sensirion sgp4x i2c GAS (VOC) sensors.
 class SGP4xComponent final : public PollingComponent,
                              public sensor::Sensor,
@@ -74,7 +70,8 @@ class SGP4xComponent final : public PollingComponent,
   void take_sample();
   void dump_config() override;
   void set_store_baseline(bool store_baseline) { store_baseline_ = store_baseline; }
-  SUB_SENSORS(SGP4X_SUB_SENSORS)
+  SUB_SENSORS((voc, "VOC")  //
+              (nox, "NOx"))
   void set_voc_algorithm_tuning(uint16_t index_offset, uint16_t learning_time_offset_hours,
                                 uint16_t learning_time_gain_hours, uint16_t gating_max_duration_minutes,
                                 uint16_t std_initial, uint16_t gain_factor) {
