@@ -152,7 +152,7 @@ async def to_code(config: ConfigType) -> None:
         CONF_NO_DELAY,
         partial(hub.set_number, Parameter.PARAMETER_NO_DELAY),
         apply="control_number(entity, value)",
-        min_value=10,  # the vendor's minimum
+        min_value=1,  # the vendor gives 10 s, but firmware 1.1.1 keeps lower values too
         max_value=120,
         step=1,
     )
