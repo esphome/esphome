@@ -728,7 +728,7 @@ void DMXComponent::loop() {
 #if defined(USE_SENSOR) && defined(USE_NUMBER)
 void DMXComponent::publish_dynamic_sensor_(DynamicChannelSensor &ds, size_t received_size) {
   auto no_channel = [&ds]() {
-    if (!std::isnan(ds.sensor->state)) {
+    if (!std::isnan(ds.sensor->get_raw_state())) {
       ds.sensor->publish_state(NAN);
     }
   };
@@ -807,7 +807,7 @@ void DMXComponent::publish_inputs_(const std::bitset<513> &updated_channels) {
   // Dynamic RX channels.
   for (auto &ds : this->dynamic_sensors_) {
     auto no_channel = [&ds]() {
-      if (!std::isnan(ds.sensor->state)) {
+      if (!std::isnan(ds.sensor->get_raw_state())) {
         ds.sensor->publish_state(NAN);
       }
     };
