@@ -56,3 +56,10 @@ def test_calibration_out_of_range_is_rejected(
 def test_calibration_in_range_is_accepted() -> None:
     config = {"shunt_resistance": 0.1, "max_current": 3.2}
     assert _validate_calibration(config) is config
+
+
+def test_current_lsb_beyond_uint32_is_rejected() -> None:
+    # A tiny shunt keeps the calibration in range, so only the LSB check catches it
+    with pytest.raises(cv.Invalid) as exc:
+        _validate_calibration({"shunt_resistance": 1e-9, "max_current": 2e8})
+    assert exc.value.path == ["max_current"]

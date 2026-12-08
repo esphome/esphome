@@ -120,6 +120,12 @@ def _calibration(config: ConfigType) -> int:
 def _validate_calibration(config: ConfigType) -> ConfigType:
     # Bit 15 of the register is unused, so larger values would wrap into wrong readings
     try:
+        # The current LSB is passed as a uint32_t
+        if _current_lsb(config) > 0xFFFFFFFF:
+            raise cv.Invalid(
+                "'max_current' is too large; its current LSB must fit in 32 bits",
+                path=[CONF_MAX_CURRENT],
+            )
         calibration = _calibration(config)
     except (OverflowError, ZeroDivisionError):
         # Past float32 range; the same formula in double still tells which way it is off
