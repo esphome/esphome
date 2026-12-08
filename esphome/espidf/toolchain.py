@@ -1123,12 +1123,8 @@ def create_ota_bin() -> bool:
 
 
 def check_elf() -> bool:
-    """Check the build wrote ``firmware.elf``; drop the ``<name>.elf`` a
-    build tree from before the link was renamed still holds."""
+    """Check the build wrote ``firmware.elf``."""
     elf = get_elf_path()
-    stale = CORE.relative_build_path("build", f"{CORE.name}.elf")
-    if stale != elf:
-        stale.unlink(missing_ok=True)
     if not elf.is_file():
         _LOGGER.warning("ELF not found: %s", elf)
         return False
