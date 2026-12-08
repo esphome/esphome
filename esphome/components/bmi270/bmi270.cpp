@@ -535,7 +535,7 @@ void BMI270Component::set_pins_interrupts(std::array<BMI270Interrupts, 11> pin1_
           bit = 4;
           break;
         case BMI270_INTERRUPT_ORIENTATION:
-          bit = 8;
+          bit = 7;
           break;
 #endif
 #ifdef USE_BMI270_NON_LEGACY_CONFIG
