@@ -69,7 +69,7 @@ void log_sub_sensors(const char *tag, SubSensorLabels labels, Sensor *const *sen
   void set_##name##_sensor(sensor::Sensor *s) { this->name##_sensor_ = s; }
 #ifdef USE_ESP8266
 // A PROGMEM array, not PSTR(): the linker splits a PSTR() at each NUL and merges the pieces with other strings.
-#define ESPHOME_SUB_SENSORS_LABELS_(...) static const char LABELS[] PROGMEM = __VA_ARGS__;
+#define ESPHOME_SUB_SENSORS_LABELS_(...) static constexpr char LABELS[] PROGMEM = __VA_ARGS__;
 #define ESPHOME_SUB_SENSORS_LABEL_(name, label) label "\0"
 #else
 #define ESPHOME_SUB_SENSORS_LABELS_(...) static constexpr const char *const LABELS[] = {__VA_ARGS__};
