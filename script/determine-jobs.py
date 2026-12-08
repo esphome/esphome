@@ -6,6 +6,7 @@ what files have changed. It outputs JSON with the following structure:
 
 {
   "core_ci": true/false,
+  "board_lists": true/false,
   "integration_tests": true/false,
   "integration_test_buckets": [{"name": "1/3", "tests": ["tests/integration/test_foo.py", ...]}, ...],
   "clang_tidy": true/false,
@@ -31,7 +32,7 @@ The CI workflow uses this information to:
 - Skip or run integration tests
 - Skip or run clang-tidy (and whether to do a full scan)
 - Skip or run clang-format
-- Skip or run pylint
+- Skip or run pylint and ty
 - Skip or run downstream esphome/device-builder tests against the PR's Python code
 - Determine which components to test individually
 - Decide how to split component tests (if there are many)
@@ -421,9 +422,9 @@ PYTHON_LINTERS_TRIGGER_FILES = frozenset(
 
 
 def should_run_python_linters(branch: str | None = None) -> bool:
-    """Determine if the pylint job should run based on changed files.
+    """Determine if the pylint and ty jobs should run based on changed files.
 
-    The CI workflow skips pylint unless a Python file or a file in
+    The CI workflow skips pylint and ty unless a Python file or a file in
     PYTHON_LINTERS_TRIGGER_FILES has changed. ruff and pyupgrade run in
     lint-format, which this flag does not gate.
 
@@ -431,7 +432,7 @@ def should_run_python_linters(branch: str | None = None) -> bool:
         branch: Branch to compare against. If None, uses default.
 
     Returns:
-        True if pylint should run, False otherwise.
+        True if pylint and ty should run, False otherwise.
     """
     return any(
         file.endswith(PYTHON_FILE_EXTENSIONS) or file in PYTHON_LINTERS_TRIGGER_FILES
@@ -473,6 +474,33 @@ def should_run_import_time(branch: str | None = None) -> bool:
         if file in IMPORT_TIME_TRIGGER_FILES:
             return True
     return False
+
+
+# Inputs of the generated ESP32 and RP2 board lists
+BOARD_LIST_TRIGGER_FILES = frozenset(
+    {
+        "script/generate-esp32-boards.py",
+        "script/generate-rp2-boards.py",
+    }
+)
+BOARD_LIST_TRIGGER_PREFIXES = (
+    "esphome/components/esp32/",
+    "esphome/components/rp2/",
+)
+
+
+def should_run_board_lists(branch: str | None = None) -> bool:
+    """Determine if the generated ESP32 and RP2 board lists should be checked.
+
+    Args:
+        branch: Branch to compare against. If None, uses default.
+
+    Returns:
+        True if the board list checks should run, False otherwise.
+    """
+    return _path_or_file_trigger(
+        changed_files(branch), BOARD_LIST_TRIGGER_FILES, BOARD_LIST_TRIGGER_PREFIXES
+    )
 
 
 # Files outside esphome/**/*.py whose changes can affect the downstream
@@ -1592,14 +1620,12 @@ def main() -> None:
     # Determine what should run
     # core_ci gates the unconditional jobs in ci.yml (ci-custom, pytest,
     # lint-format). Non-pull_request events (push to dev/beta/release
-    # and merge_group) always run them so behavior like venv-cache saves on
-    # push to dev is preserved.
+    # and merge_group) always run them and the board list checks so behavior
+    # like venv-cache saves on push to dev is preserved.
     event_name = os.environ.get("GITHUB_EVENT_NAME", "")
-    run_core_ci = (
-        True
-        if args.force_all or event_name != "pull_request"
-        else should_run_core_ci(args.branch)
-    )
+    run_all_ci = args.force_all or event_name != "pull_request"
+    run_core_ci = run_all_ci or should_run_core_ci(args.branch)
+    run_board_lists = run_all_ci or should_run_board_lists(args.branch)
     if args.force_all:
         integration_run_all, integration_test_files = True, []
         run_clang_tidy = True
@@ -1830,6 +1856,7 @@ def main() -> None:
 
     output: dict[str, Any] = {
         "core_ci": run_core_ci,
+        "board_lists": run_board_lists,
         "integration_tests": run_integration,
         "integration_run_all": integration_run_all,
         "integration_test_buckets": integration_test_buckets,

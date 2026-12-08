@@ -3,6 +3,8 @@
 from collections.abc import Callable
 from pathlib import Path
 
+import pytest
+
 from esphome.core import CORE
 
 
@@ -14,12 +16,16 @@ def test_yaw1f_model_emits_its_define(
     assert "USE_GREE_YAW1F" in {define.name for define in CORE.defines}
 
 
+@pytest.mark.parametrize(
+    "define", ["USE_GREE_YAW1F", "USE_GREE_YAA1FB8", "USE_GREE_IFEEL"]
+)
 def test_other_models_leave_the_define_out(
     generate_main: Callable[[Path], str],
     component_config_path: Callable[[str], Path],
+    define: str,
 ) -> None:
     generate_main(component_config_path("yan.yaml"))
-    assert "USE_GREE_YAW1F" not in {define.name for define in CORE.defines}
+    assert define not in {emitted.name for emitted in CORE.defines}
 
 
 def test_receiver_and_switch_defines_follow_the_config(
