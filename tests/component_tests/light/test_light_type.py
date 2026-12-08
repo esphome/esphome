@@ -8,8 +8,8 @@ from pathlib import Path
 import pytest
 
 from esphome.components import light
-from esphome.const import CONF_ID, CONF_PLATFORM
-from esphome.core import CORE, ID
+from esphome.const import CONF_NAME
+from esphome.core import CORE
 
 
 @pytest.mark.parametrize(
@@ -33,14 +33,33 @@ def test_brightness_define(
     assert any(d.name == "USE_LIGHT_BRIGHTNESS" for d in CORE.defines) is brightness
 
 
-def test_light_without_type_warns(caplog: pytest.LogCaptureFixture) -> None:
-    """A platform built on the bare LIGHT_SCHEMA gets the deprecation warning."""
-    light._final_validate([{CONF_PLATFORM: "custom", CONF_ID: ID("lamp")}])
+@pytest.mark.parametrize(
+    ("name", "light_type"),
+    [
+        ("LIGHT_SCHEMA", "<type>"),
+        ("BINARY_LIGHT_SCHEMA", "BINARY"),
+        ("BRIGHTNESS_ONLY_LIGHT_SCHEMA", "BRIGHTNESS_ONLY"),
+        ("RGB_LIGHT_SCHEMA", "RGB"),
+        ("ADDRESSABLE_LIGHT_SCHEMA", "ADDRESSABLE"),
+    ],
+)
+def test_schema_constants_warn(
+    caplog: pytest.LogCaptureFixture, name: str, light_type: str
+) -> None:
+    """Every schema constant points at light_schema() with its own type."""
+    getattr(light, name)({CONF_NAME: "lamp"})
 
+    assert f"Using `light.{name}` is deprecated" in caplog.text
     assert (
-        "The 'custom' light platform does not say what kind of light it is"
+        f"light.light_schema(<class>, type_=light.LightType.{light_type})"
         in caplog.text
     )
+
+
+def test_light_schema_does_not_warn(caplog: pytest.LogCaptureFixture) -> None:
+    light.light_schema(light.LightOutput, light.LightType.BINARY)({CONF_NAME: "lamp"})
+
+    assert "deprecated" not in caplog.text
 
 
 def test_light_type_is_not_in_the_config() -> None:

@@ -28,7 +28,7 @@ from esphome.const import (
     CONF_ON_TURN_OFF,
     CONF_ON_TURN_ON,
     CONF_OUTPUT_ID,
-    CONF_PLATFORM,
+    CONF_PLATFORM as CONF_PLATFORM,
     CONF_POWER_SUPPLY,
     CONF_RESTORE_MODE,
     CONF_RESTORE_STATE,
@@ -353,14 +353,6 @@ def _final_validate(config: ConfigType) -> None:
     platform entries across the file, not a single light's own config.
     """
     for light_config in config:
-        if _light_type(light_config) is None:
-            _LOGGER.warning(
-                "The '%s' light platform does not say what kind of light it is; build its schema with "
-                "light.light_schema(<class>, type_=light.LightType.<type>), see "
-                "https://developers.esphome.io/architecture/components/light/#configuration-schema. "
-                "This will be an error in 2027.7.0",
-                light_config.get(CONF_PLATFORM),
-            )
         initial_state = light_config.get(CONF_INITIAL_STATE) or {}
         cold_boot_state = initial_state.get(CONF_STATE, False)
         restore_mode = light_config.get(CONF_RESTORE_MODE)
@@ -451,7 +443,7 @@ INITIAL_STATE_SCHEMA = LIGHT_STATE_SCHEMA.extend(
     }
 )
 
-LIGHT_SCHEMA = (
+_LIGHT_SCHEMA = (
     cv.ENTITY_BASE_SCHEMA.extend(entity_helpers.WEBSERVER_SORTING_SCHEMA)
     .extend(cv.MQTT_COMMAND_COMPONENT_SCHEMA)
     .extend(cv.COMPONENT_SCHEMA)
@@ -477,8 +469,8 @@ LIGHT_SCHEMA = (
     )
 )
 
-LIGHT_SCHEMA.add_extra(entity_duplicate_validator("light"))
-LIGHT_SCHEMA.add_extra(lazy_load_validator("zigbee", "validate_light"))
+_LIGHT_SCHEMA.add_extra(entity_duplicate_validator("light"))
+_LIGHT_SCHEMA.add_extra(lazy_load_validator("zigbee", "validate_light"))
 
 
 def _validate_initial_state_effect(config: ConfigType) -> ConfigType:
@@ -494,7 +486,7 @@ def _validate_initial_state_effect(config: ConfigType) -> ConfigType:
     return config
 
 
-LIGHT_SCHEMA.add_extra(_validate_initial_state_effect)
+_LIGHT_SCHEMA.add_extra(_validate_initial_state_effect)
 
 
 def _initial_effect_index(config: ConfigType) -> int:
@@ -529,19 +521,19 @@ def _set_light_type(type_: LightType) -> Callable[[ConfigType], ConfigType]:
 
 
 def _light_type(config: ConfigType) -> LightType | None:
-    """The type a typed light schema recorded; None for one built on the bare LIGHT_SCHEMA."""
+    """The type a typed light schema recorded; None for one built on the bare `light.LIGHT_SCHEMA`."""
     light_id = config[CONF_ID]
     entry = _get_data().light_types.get(id(light_id))
     return entry[1] if entry is not None and entry[0] is light_id else None
 
 
-BINARY_LIGHT_SCHEMA = LIGHT_SCHEMA.extend(
+_BINARY_LIGHT_SCHEMA = _LIGHT_SCHEMA.extend(
     {
         cv.Optional(CONF_EFFECTS): validate_effects(BINARY_EFFECTS),
     }
 )
 
-BRIGHTNESS_ONLY_LIGHT_SCHEMA = LIGHT_SCHEMA.extend(
+_BRIGHTNESS_ONLY_LIGHT_SCHEMA = _LIGHT_SCHEMA.extend(
     {
         cv.Optional(CONF_GAMMA_CORRECT, default=2.8): cv.positive_float,
         cv.Optional(
@@ -558,13 +550,13 @@ BRIGHTNESS_ONLY_LIGHT_SCHEMA = LIGHT_SCHEMA.extend(
     }
 )
 
-RGB_LIGHT_SCHEMA = BRIGHTNESS_ONLY_LIGHT_SCHEMA.extend(
+_RGB_LIGHT_SCHEMA = _BRIGHTNESS_ONLY_LIGHT_SCHEMA.extend(
     {
         cv.Optional(CONF_EFFECTS): validate_effects(RGB_EFFECTS),
     }
 )
 
-ADDRESSABLE_LIGHT_SCHEMA = RGB_LIGHT_SCHEMA.extend(
+_ADDRESSABLE_LIGHT_SCHEMA = _RGB_LIGHT_SCHEMA.extend(
     {
         cv.GenerateID(): cv.declare_id(AddressableLightState),
         # The addressable transformer writes the LED buffer directly, so there is no
@@ -597,10 +589,10 @@ def _apply_default_restore_mode(
 
 
 _BASE_SCHEMAS: dict[LightType, cv.Schema] = {
-    LightType.BINARY: BINARY_LIGHT_SCHEMA,
-    LightType.BRIGHTNESS_ONLY: BRIGHTNESS_ONLY_LIGHT_SCHEMA,
-    LightType.RGB: RGB_LIGHT_SCHEMA,
-    LightType.ADDRESSABLE: ADDRESSABLE_LIGHT_SCHEMA,
+    LightType.BINARY: _BINARY_LIGHT_SCHEMA,
+    LightType.BRIGHTNESS_ONLY: _BRIGHTNESS_ONLY_LIGHT_SCHEMA,
+    LightType.RGB: _RGB_LIGHT_SCHEMA,
+    LightType.ADDRESSABLE: _ADDRESSABLE_LIGHT_SCHEMA,
 }
 for _type, _schema in _BASE_SCHEMAS.items():
     _schema.add_extra(_set_light_type(_type))
@@ -629,6 +621,46 @@ def light_schema(
     if default_restore_mode is not cv.UNDEFINED:
         result.add_extra(_apply_default_restore_mode(default_restore_mode))
     return result
+
+
+def _deprecated_schema_constant(
+    schema: cv.Schema, name: str, type_: LightType | None
+) -> cv.Schema:
+    """A copy of `schema` that warns when a platform builds on it instead of light_schema()."""
+    light_type = type_.name if type_ is not None else "<type>"
+
+    def validator(config: ConfigType) -> ConfigType:
+        _LOGGER.warning(
+            "Using `light.%s` is deprecated and will be removed in ESPHome 2027.7.0. "
+            "Please use `light.light_schema(<class>, type_=light.LightType.%s)` instead, see "
+            "https://developers.esphome.io/architecture/components/light/#configuration-schema. "
+            "If you are seeing this, report an issue to the external_component author and ask them to update it.",
+            name,
+            light_type,
+        )
+        return config
+
+    result = schema.extend({})
+    result.add_extra(validator)
+    return result
+
+
+# Deprecated in 2027.1.0, to be removed in 2027.7.0
+LIGHT_SCHEMA = _deprecated_schema_constant(_LIGHT_SCHEMA, "LIGHT_SCHEMA", None)
+BINARY_LIGHT_SCHEMA = _deprecated_schema_constant(
+    _BINARY_LIGHT_SCHEMA, "BINARY_LIGHT_SCHEMA", LightType.BINARY
+)
+BRIGHTNESS_ONLY_LIGHT_SCHEMA = _deprecated_schema_constant(
+    _BRIGHTNESS_ONLY_LIGHT_SCHEMA,
+    "BRIGHTNESS_ONLY_LIGHT_SCHEMA",
+    LightType.BRIGHTNESS_ONLY,
+)
+RGB_LIGHT_SCHEMA = _deprecated_schema_constant(
+    _RGB_LIGHT_SCHEMA, "RGB_LIGHT_SCHEMA", LightType.RGB
+)
+ADDRESSABLE_LIGHT_SCHEMA = _deprecated_schema_constant(
+    _ADDRESSABLE_LIGHT_SCHEMA, "ADDRESSABLE_LIGHT_SCHEMA", LightType.ADDRESSABLE
+)
 
 
 def validate_color_temperature_channels(value):

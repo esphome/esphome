@@ -6,10 +6,10 @@ import pytest
 
 import esphome.codegen as cg
 from esphome.components.light import (
-    BINARY_LIGHT_SCHEMA,
+    _BINARY_LIGHT_SCHEMA,
+    _LIGHT_SCHEMA,
     CONF_RESTORE_MODE,
     CONF_RESTORE_STATE,
-    LIGHT_SCHEMA,
     LightType,
     _final_validate,
     light_schema,
@@ -70,7 +70,7 @@ def test_all_eight_legacy_modes_present() -> None:
 
 def test_restore_mode_and_restore_state_are_exclusive() -> None:
     with pytest.raises(cv.Invalid, match="restore"):
-        LIGHT_SCHEMA(
+        _LIGHT_SCHEMA(
             {
                 "name": "test",
                 CONF_RESTORE_MODE: "ALWAYS_ON",
@@ -80,7 +80,7 @@ def test_restore_mode_and_restore_state_are_exclusive() -> None:
 
 
 def test_neither_restore_key_required_or_defaulted() -> None:
-    config = LIGHT_SCHEMA({"name": "test"})
+    config = _LIGHT_SCHEMA({"name": "test"})
     assert CONF_RESTORE_MODE not in config
     assert CONF_RESTORE_STATE not in config
 
@@ -156,7 +156,7 @@ def test_restore_state_none_is_still_exclusive_with_restore_mode() -> None:
     # cv.Exclusive checks which keys are present, regardless of their resolved
     # value, so restore_state: none must still conflict with restore_mode:.
     with pytest.raises(cv.Invalid, match="restore"):
-        LIGHT_SCHEMA(
+        _LIGHT_SCHEMA(
             {
                 "name": "test",
                 CONF_RESTORE_MODE: "ALWAYS_ON",
@@ -376,7 +376,7 @@ def test_final_validate_warns_when_restore_mode_overrides_initial_state(
     # of configured lights, not once per light -- pass a one-element list, matching
     # the real call shape, not the single light's own config dict.
     config = [
-        BINARY_LIGHT_SCHEMA(
+        _BINARY_LIGHT_SCHEMA(
             {
                 "name": "test",
                 CONF_RESTORE_MODE: "ALWAYS_OFF",
@@ -394,7 +394,7 @@ def test_final_validate_does_not_warn_without_conflict(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     config = [
-        BINARY_LIGHT_SCHEMA(
+        _BINARY_LIGHT_SCHEMA(
             {
                 "name": "test",
                 CONF_RESTORE_MODE: "ALWAYS_OFF",
