@@ -1,6 +1,7 @@
 """Tests for the model_io flatbuffer reads and arena estimate rules."""
 
 from pathlib import Path
+import struct
 
 import pytest
 
@@ -250,3 +251,13 @@ def test_a_quantized_type_without_quantization_is_reported(
     assert (spec.type, spec.scale, spec.zero_point) == ("int8", 1.0, 0)
     assert spec.name == "input_ids"
     assert "no quantization parameters" in caplog.text
+
+
+def test_a_long_vector_is_read_with_eight_bytes_per_element() -> None:
+    """The schema declares zero_point as [long]."""
+    vtable = struct.pack("<HHH2x", 6, 8, 4)
+    table = struct.pack("<iI", len(vtable), 4)
+    vector = struct.pack("<Iqq", 2, -5, 1 << 40)
+    buffer = model_reader._FlatBuffer(vtable + table + vector, Path("model.tflite"))
+
+    assert buffer.i64_vector(len(vtable), 0) == [-5, 1 << 40]

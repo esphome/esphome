@@ -208,6 +208,13 @@ class _FlatBuffer:
             return []
         return list(struct.unpack_from(f"<{count}i", self._data, elements))
 
+    def i64_vector(self, table: int, field_id: int) -> list[int]:
+        """Elements of a long vector field, empty when absent."""
+        elements, count = self._vector(table, field_id, 8)
+        if not count:
+            return []
+        return list(struct.unpack_from(f"<{count}q", self._data, elements))
+
     def string_field(
         self, table: int, field_id: int, errors: str = "strict"
     ) -> str | None:
@@ -324,7 +331,7 @@ def _tensor_spec(buffer: _FlatBuffer, table: int) -> TensorSpec:
     if (position := buffer.field(table, _TENSOR_QUANTIZATION)) is not None:
         quantization = buffer.indirect(position)
         scales = buffer.f32_vector(quantization, _QUANT_SCALE)
-        zero_points = buffer.i32_vector(quantization, _QUANT_ZERO_POINT)
+        zero_points = buffer.i64_vector(quantization, _QUANT_ZERO_POINT)
         if len(scales) > 1 or len(zero_points) > 1 or len(scales) != len(zero_points):
             raise ModelReadError(
                 f"{buffer.path}: per-channel quantization is not supported "
