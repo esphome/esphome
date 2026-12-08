@@ -1,6 +1,6 @@
 from typing import Any
 
-from esphome.components.const import CONF_DEVICE_TYPE, CONF_ROLE
+from esphome.components.const import CONF_DEVICE_TYPE, CONF_ROLE, CONF_SCALE
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_ID,
@@ -35,7 +35,6 @@ from .const import (
     CONF_CLUSTER_ID,
     CONF_CLUSTERS,
     CONF_MAX_EP_NUMBER,
-    CONF_SCALE,
     CONF_USE_DEVICE_TYPE,
     KEY_ZIGBEE,
 )

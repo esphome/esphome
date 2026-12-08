@@ -5,7 +5,12 @@ from typing import Any
 
 from esphome import automation
 import esphome.codegen as cg
-from esphome.components.const import CONF_DEVICE_TYPE, CONF_MANUFACTURER, CONF_ROLE
+from esphome.components.const import (
+    CONF_DEVICE_TYPE,
+    CONF_MANUFACTURER,
+    CONF_ROLE,
+    CONF_SCALE,
+)
 from esphome.components.esp32 import (
     CONF_PARTITIONS,
     DOMAIN as ESP32_DOMAIN,
@@ -58,7 +63,6 @@ from .const import (
     CONF_POWER_SOURCE,
     CONF_REPORT,
     CONF_ROUTER,
-    CONF_SCALE,
     CONF_SLEEPY,
     CONF_USE_DEVICE_TYPE,
     CONF_ZIGBEE_ID,
