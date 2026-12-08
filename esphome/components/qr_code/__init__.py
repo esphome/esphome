@@ -1,6 +1,6 @@
 import esphome.codegen as cg
 
-# CONF_CALE is re-exported for existing consumers of this package's namespace.
+# CONF_SCALE is re-exported for existing consumers of this package's namespace.
 from esphome.components.const import CONF_SCALE  # noqa: F401
 import esphome.config_validation as cv
 from esphome.const import CONF_ID, CONF_VALUE
