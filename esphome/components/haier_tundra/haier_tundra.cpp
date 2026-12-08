@@ -27,8 +27,7 @@ static optional<bool> initial_write_state(switch_::Switch *sw) {
   return sw != nullptr ? sw->get_initial_write_state() : optional<bool>{};
 }
 
-void HaierTundra::setup() {
-  climate_ir::ClimateIR::setup();
+void HaierTundra::restore_switches() {
   // Stored without the Cool/Heat check or a transmit; the next frame carries them, or clears Quiet and
   // Turbo outside Cool and Heat. Turbo wins over Quiet, as the setters do.
   if (auto level = initial_write_state(this->health_mode_switch_))

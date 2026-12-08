@@ -106,10 +106,12 @@ class HaierTundra final : public climate_ir::ClimateIR {
 
   void toggle_light();
   void start_self_clean();
+#ifdef USE_HAIER_TUNDRA_SWITCH
+  void restore_switches();
+#endif
 
  protected:
 #ifdef USE_HAIER_TUNDRA_SWITCH
-  void setup() override;
   void publish_switches_();
 #endif
   bool quiet_turbo_allowed_() const {
@@ -139,5 +141,18 @@ class HaierTundra final : public climate_ir::ClimateIR {
   bool quiet_mode_{false};
   bool turbo_mode_{false};
 };
+
+#ifdef USE_HAIER_TUNDRA_SWITCH
+// Restores the switches at the priority and position they had as one Component each, so ESP8266 and RP2040
+// preference slots keep their order
+class HaierTundraSwitchRestore final : public Component {
+ public:
+  explicit HaierTundraSwitchRestore(HaierTundra *hub) : hub_(hub) {}
+  void setup() override { this->hub_->restore_switches(); }
+
+ protected:
+  HaierTundra *hub_;
+};
+#endif
 
 }  // namespace esphome::haier_tundra
