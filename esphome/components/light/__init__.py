@@ -356,7 +356,9 @@ def _final_validate(config: ConfigType) -> None:
         if _light_type(light_config) is None:
             _LOGGER.warning(
                 "The '%s' light platform does not say what kind of light it is; build its schema with "
-                "light.light_schema(<class>, light.LightType.<type>). This will be an error in 2027.7.0",
+                "light.light_schema(<class>, type_=light.LightType.<type>), see "
+                "https://developers.esphome.io/architecture/components/light/#configuration-schema. "
+                "This will be an error in 2027.7.0",
                 light_config.get(CONF_PLATFORM),
             )
         initial_state = light_config.get(CONF_INITIAL_STATE) or {}
