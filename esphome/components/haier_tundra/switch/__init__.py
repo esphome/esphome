@@ -1,3 +1,4 @@
+import esphome.codegen as cg
 from esphome.components import switch
 import esphome.config_validation as cv
 from esphome.const import DEVICE_CLASS_SWITCH, ENTITY_CATEGORY_CONFIG
@@ -38,6 +39,7 @@ CONFIG_SCHEMA = cv.Schema(
 
 
 async def to_code(config: ConfigType) -> None:
+    cg.add_define("USE_HAIER_TUNDRA_SWITCH")
     switches = switch.sub_switches(config, parent=config[CONF_HAIER_TUNDRA_ID])
     await switches(CONF_HEALTH_MODE, apply="set_health_mode(state)", publish="after")
     # Quiet and Turbo are refused outside Cool and Heat

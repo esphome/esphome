@@ -3,7 +3,7 @@
 #include "esphome/components/climate_ir/climate_ir.h"
 #include "esphome/components/remote_base/haier_protocol.h"
 
-#ifdef USE_SWITCH
+#ifdef USE_HAIER_TUNDRA_SWITCH
 #include "esphome/components/switch/switch.h"
 #endif
 
@@ -93,7 +93,7 @@ class HaierTundra final : public climate_ir::ClimateIR {
                                climate::CLIMATE_SWING_HORIZONTAL, climate::CLIMATE_SWING_BOTH}),
         unit_(unit) {}
 
-#ifdef USE_SWITCH
+#ifdef USE_HAIER_TUNDRA_SWITCH
   SUB_SWITCH(health_mode);
   SUB_SWITCH(quiet_mode);
   SUB_SWITCH(turbo_mode);
@@ -108,10 +108,10 @@ class HaierTundra final : public climate_ir::ClimateIR {
   void start_self_clean();
 
  protected:
-#ifdef USE_SWITCH
+#ifdef USE_HAIER_TUNDRA_SWITCH
   void setup() override;
+  void publish_switches_();
 #endif
-  // Quiet and Turbo only work in Cool and Heat mode
   bool quiet_turbo_allowed_() const {
     return this->mode == climate::CLIMATE_MODE_COOL || this->mode == climate::CLIMATE_MODE_HEAT;
   }

@@ -22,26 +22,24 @@ static constexpr IRCode FANS[] PROGMEM = {
     {climate::CLIMATE_FAN_HIGH, HAIER_FAN_HIGH},
 };
 
-#ifdef USE_SWITCH
-// The restored level of an optional switch, which an inverted switch flips
-static optional<bool> restored_level(switch_::Switch *sw) {
-  if (sw == nullptr)
-    return {};
-  auto initial = sw->get_initial_state_with_restore_mode();
-  if (!initial.has_value())
-    return {};
-  return *initial != sw->is_inverted();
+#ifdef USE_HAIER_TUNDRA_SWITCH
+static optional<bool> initial_write_state(switch_::Switch *sw) {
+  return sw != nullptr ? sw->get_initial_write_state() : optional<bool>{};
 }
 
 void HaierTundra::setup() {
   climate_ir::ClimateIR::setup();
   // Without transmitting; the next frame carries them
-  if (auto level = restored_level(this->health_mode_switch_))
+  if (auto level = initial_write_state(this->health_mode_switch_))
     this->set_health_mode(*level, false);
-  if (auto level = restored_level(this->quiet_mode_switch_))
+  if (auto level = initial_write_state(this->quiet_mode_switch_))
     this->set_quiet_mode(*level, false);
-  if (auto level = restored_level(this->turbo_mode_switch_))
+  if (auto level = initial_write_state(this->turbo_mode_switch_))
     this->set_turbo_mode(*level, false);
+  this->publish_switches_();
+}
+
+void HaierTundra::publish_switches_() {
   PUBLISH_STATE(this->health_mode_switch_, this->health_mode_);
   PUBLISH_STATE(this->quiet_mode_switch_, this->quiet_mode_);
   PUBLISH_STATE(this->turbo_mode_switch_, this->turbo_mode_);
@@ -58,7 +56,7 @@ void HaierTundra::transmit_state() {
 void HaierTundra::transmit_(uint8_t button) {
   // Force Quiet and Turbo off if we're not in Cool or Heat mode
   if (!this->quiet_turbo_allowed_()) {
-#ifdef USE_SWITCH
+#ifdef USE_HAIER_TUNDRA_SWITCH
     PUBLISH_STATE(this->quiet_mode_switch_, false);
     PUBLISH_STATE(this->turbo_mode_switch_, false);
 #endif
@@ -149,10 +147,8 @@ bool HaierTundra::on_haier_(const remote_base::HaierData &haier) {
   this->quiet_mode_ = haier.data[6] & 0x80;
   this->turbo_mode_ = haier.data[6] & 0x40;
 
-#ifdef USE_SWITCH
-  PUBLISH_STATE(this->health_mode_switch_, this->health_mode_);
-  PUBLISH_STATE(this->quiet_mode_switch_, this->quiet_mode_);
-  PUBLISH_STATE(this->turbo_mode_switch_, this->turbo_mode_);
+#ifdef USE_HAIER_TUNDRA_SWITCH
+  this->publish_switches_();
 #endif
 
   this->publish_state();
@@ -189,7 +185,7 @@ bool HaierTundra::set_quiet_mode(bool quiet, bool transmit) {
     return false;
   // Quiet & Turbo cannot be enabled at the same time
   if (quiet) {
-#ifdef USE_SWITCH
+#ifdef USE_HAIER_TUNDRA_SWITCH
     PUBLISH_STATE(this->turbo_mode_switch_, false);
 #endif
     this->turbo_mode_ = false;
@@ -206,7 +202,7 @@ bool HaierTundra::set_turbo_mode(bool turbo, bool transmit) {
     return false;
   // Quiet & Turbo cannot be enabled at the same time
   if (turbo) {
-#ifdef USE_SWITCH
+#ifdef USE_HAIER_TUNDRA_SWITCH
     PUBLISH_STATE(this->quiet_mode_switch_, false);
 #endif
     this->quiet_mode_ = false;
