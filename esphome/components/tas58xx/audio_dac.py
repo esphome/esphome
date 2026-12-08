@@ -1,3 +1,4 @@
+import cmath
 from collections.abc import Callable
 from dataclasses import dataclass
 import logging
@@ -169,32 +170,47 @@ def _phi_terms(x0: float, x1: float, x2: float) -> tuple[float, float, float]:
     return ((x0 + x1 + x2) ** 2, -4 * (x0 * x1 + x1 * x2 + 4 * x0 * x2), 16 * x0 * x2)
 
 
-def peak_gain(values: list[float]) -> tuple[float, float]:
-    """Peak gain in dB of a stable biquad (TI signs) from 0 Hz to Nyquist at 96 kHz, and its frequency"""
-    b0, b1, b2, a1, a2 = values
-    n = _phi_terms(b0, b1, b2)
-    d = _phi_terms(1.0, -a1, -a2)  # TI signs: the denominator is 1 - a1 z^-1 - a2 z^-2
-    # |H|^2 = N(phi) / D(phi) peaks at a band end or where N'D - ND' = 0: a quadratic, as the phi^3 terms cancel
+def _stationary_points(
+    n: tuple[float, float, float], d: tuple[float, float, float]
+) -> list[float]:
+    """Values of phi where (N / D)' = 0: N'D - ND' is a quadratic, as the phi^3 terms cancel"""
     p2 = n[2] * d[1] - n[1] * d[2]
     p1 = 2 * (n[2] * d[0] - n[0] * d[2])
     p0 = n[1] * d[0] - n[0] * d[1]
-    roots = []
     if p2 != 0 and p1 * p1 >= 4 * p2 * p0:
         # Roots as q / p2 and p0 / q: no cancellation
         q = -(p1 + math.copysign(math.sqrt(p1 * p1 - 4 * p2 * p0), p1)) / 2
-        roots = [q / p2] + ([p0 / q] if q != 0 else [])
-    elif p2 == 0 and p1 != 0:
-        roots = [-p0 / p1]
-    candidates = [0.0, 1.0] + [phi for phi in roots if 0.0 <= phi <= 1.0]
+        return [q / p2] + ([p0 / q] if q != 0 else [])
+    if p2 == 0 and p1 != 0:
+        return [-p0 / p1]
+    return []
 
-    def gain_squared(phi: float) -> float:
-        numerator = n[0] + n[1] * phi + n[2] * phi * phi
-        return numerator / (d[0] + d[1] * phi + d[2] * phi * phi)
 
-    phi = max(candidates, key=gain_squared)
-    gain = gain_squared(phi)
+def peak_gain(values: list[float]) -> tuple[float, float]:
+    """Peak gain in dB of a stable biquad (TI signs) from 0 Hz to Nyquist at 96 kHz, and its frequency"""
+    b0, b1, b2, a1, a2 = values
+    # |H|^2 = N(phi) / D(phi), phi = sin^2(w / 2), peaks at a band end or a stationary point. The upper half is
+    # searched as the lower half of H(-z), so phi stays near 0 where the terms do not cancel
+    angles = [0.0, math.pi / 2, math.pi]
+    for sign in (1, -1):
+        n = _phi_terms(b0, sign * b1, b2)
+        # TI signs: the denominator is 1 - a1 z^-1 - a2 z^-2
+        d = _phi_terms(1.0, -sign * a1, -a2)
+        for phi in _stationary_points(n, d):
+            if 0.0 <= phi <= 0.5:
+                w = 2 * math.asin(math.sqrt(phi))
+                angles.append(w if sign == 1 else math.pi - w)
+
+    def gain_squared(w: float) -> float:
+        # On the unit circle, not from N / D, which loses precision near Nyquist
+        z1 = cmath.exp(-1j * w)
+        numerator = abs(b0 + b1 * z1 + b2 * z1 * z1) ** 2
+        return numerator / abs(1 - a1 * z1 - a2 * z1 * z1) ** 2
+
+    w = max(angles, key=gain_squared)
+    gain = gain_squared(w)
     peak_db = 10 * math.log10(gain) if gain > 0 else -math.inf
-    return peak_db, math.asin(math.sqrt(phi)) * DESIGN_SAMPLE_RATE / math.pi
+    return peak_db, w * DESIGN_SAMPLE_RATE / (2 * math.pi)
 
 
 def _validate_raw_biquad(entry: ConfigType, number: int, path: list[str | int]) -> None:

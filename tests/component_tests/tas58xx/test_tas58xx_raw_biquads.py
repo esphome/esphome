@@ -153,7 +153,8 @@ def _peaking(frequency: float, q: float, gain_db: float) -> list[float]:
 
 @pytest.mark.parametrize(
     ("frequency", "q"),
-    [(1000, 20), (10000, 1000), (20, 50)],  # narrow peaks, including one near DC
+    # Narrow peaks, including some near DC and near Nyquist
+    [(1000, 20), (10000, 1000), (20, 50), (47900, 20), (47500, 1000)],
 )
 def test_peak_gain_finds_a_narrow_peak(frequency: float, q: float) -> None:
     peak_db, peak_hz = audio_dac.peak_gain(_peaking(frequency, q, 1.0))
@@ -170,6 +171,13 @@ def test_peak_gain_finds_a_narrow_peak(frequency: float, q: float) -> None:
             "+1.0 dB at 9995 Hz",
         ),
         ({"coefficients": [0.00002, 0.0, 0.0, 0.99999, 0.0]}, "+6.0 dB at 0 Hz"),  # DC
+        # Near Nyquist, where the terms of N / D cancel
+        (
+            {"words": [0x0800C507, 0x0FF34C1B, 0x07F29D77, 0xF00CB3E5, 0xF80C9D81]},
+            "+1.0 dB at 47900 Hz",
+        ),
+        # At Nyquist
+        ({"coefficients": [1.0, -0.2, 0.0, 0.0, 0.0]}, "+1.6 dB at 48000 Hz"),
     ],
 )
 def test_boost_anywhere_without_channel_is_an_error(entry: dict, boost: str) -> None:
