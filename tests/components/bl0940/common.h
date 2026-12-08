@@ -15,8 +15,8 @@ class BL0940RecalibrateTest : public ::testing::Test {
     this->bl0940_.set_energy_reference(6120.0f);
   }
   void calibrate_(float voltage, float current) {
-    this->bl0940_.voltage_cal_ = (100 + voltage) / 100;
-    this->bl0940_.current_cal_ = (100 + current) / 100;
+    this->bl0940_.voltage_cal_ = this->bl0940_.calculate_calibration_value_(voltage);
+    this->bl0940_.current_cal_ = this->bl0940_.calculate_calibration_value_(current);
     this->bl0940_.recalibrate_();
   }
   // Voltage, current, power and energy references after calibration
