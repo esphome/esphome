@@ -29,7 +29,7 @@ void log_sensor(const char *tag, const char *prefix, const char *type, Sensor *o
 #define ESPHOME_SUB_SENSOR_SETTER_(name) \
   void set_##name##_sensor(sensor::Sensor *sensor) { this->name##_sensor_ = sensor; }
 
-/// Log the count sensors of a SUB_SENSORS() run; used by its dump method. count must be at least 1.
+/// Log the count sensors of a SUB_SENSORS() list; used by its dump method. count must be at least 1.
 #ifdef USE_ESP8266
 /// labels is one flash string with a NUL after each label.
 void log_sub_sensors(const char *tag, const char *labels, Sensor *const *sensors, size_t count);
@@ -42,10 +42,10 @@ void log_sub_sensors(const char *tag, const char *const *labels, Sensor *const *
  * Declare the sub-sensors in an X macro list, each as SUB_SENSOR(name) would, plus dump_sub_sensors_(TAG), which
  * logs them all with LOG_SENSOR("  ", label, ...) output in one call:
  *
- *   #define MY_HUB_SUB_SENSORS(X) \
- *     X(voltage, "Voltage") \
- *     X(current, "Current") \
- *     X(power, "Power")
+ *   #define MY_HUB_SUB_SENSORS(SENSOR) \
+ *     SENSOR(voltage, "Voltage") \
+ *     SENSOR(current, "Current") \
+ *     SENSOR(power, "Power")
  *
  *   class MyHub : public Component {
  *     SUB_SENSORS(MY_HUB_SUB_SENSORS)
@@ -53,7 +53,15 @@ void log_sub_sensors(const char *tag, const char *const *labels, Sensor *const *
  *   this->dump_sub_sensors_(TAG);
  *
  * The named members share storage with the array sub_sensors_ that the dump walks (a GNU anonymous struct in a
- * union, as GCC and Clang allow). One list per class.
+ * union, as GCC and Clang allow). One list per class. Write comments inside the list as block comments, since a //
+ * comment would swallow the next line. Entries that only some builds have can come from a second list that is empty
+ * otherwise:
+ *
+ *   #ifdef USE_MY_HUB_EXTRA
+ *   #define MY_HUB_EXTRA_SUB_SENSORS(SENSOR) SENSOR(extra, "Extra")
+ *   #else
+ *   #define MY_HUB_EXTRA_SUB_SENSORS(SENSOR)
+ *   #endif
  */
 #define SUB_SENSORS(LIST) \
 \
