@@ -20,6 +20,9 @@ CONNECT = re.compile(r"(\w+)->connect<\w+>\((\w+)\);")
 NEW_ATTRIBUTE = re.compile(
     r"new\((\w+)\) zigbee::ZigbeeAttribute\(\w+, \d+, ::EZB_ZCL_CLUSTER_ID_(\w+),"
 )
+ATTRIBUTE_ENDPOINT = re.compile(r"new\((\w+)\) zigbee::ZigbeeAttribute\(\w+, (\d+),")
+# Endpoints set in esp32_binary_sensors.yaml, in reverse of declaration order
+BINARY_SENSOR_ENDPOINTS = {"door": 7, "window": 3}
 
 
 @pytest.mark.parametrize(
@@ -64,14 +67,18 @@ def test_esp32_listener_sets_its_own_attribute(
         # Switches connect their attribute; sensors are matched by cluster below
         if member == "state_callback_":
             assert ATTRIBUTE.findall(record) == [f"zigbee__{connected[entity]}"]
-    # Binary sensors have one attribute each, never another's
+    # Each binary sensor writes the attribute on its own configured endpoint
     if member == "state_callbacks_":
-        attributes = [
-            ATTRIBUTE.findall(listener_record(blocks, entity, member))
+        endpoint = {
+            f"zigbee__{var}": int(ep) for var, ep in ATTRIBUTE_ENDPOINT.findall(cpp)
+        }
+        assert {
+            entity: [
+                endpoint[attr]
+                for attr in ATTRIBUTE.findall(listener_record(blocks, entity, member))
+            ]
             for entity in entities
-        ]
-        assert all(len(found) == 1 for found in attributes)
-        assert len({found[0] for found in attributes}) == len(entities)
+        } == {entity: [ep] for entity, ep in BINARY_SENSOR_ENDPOINTS.items()}
 
 
 def test_esp32_sensor_attributes_by_cluster(
