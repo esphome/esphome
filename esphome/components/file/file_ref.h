@@ -42,6 +42,13 @@ class FileRef {
   filesystem::File open(uint8_t flags) const { return this->fs_->open(this->target_(), flags); }
   filesystem::FsError remove() const { return this->fs_->remove(this->target_()); }
 
+  /// Write to the file, creating it; add to the end, or replace what it holds. A failure is logged.
+  filesystem::FsError write(const void *data, size_t len, bool append) const;
+  /// Write printf-formatted text, at most FORMAT_BUFFER_SIZE - 1 bytes; longer text is cut and a warning logged.
+  filesystem::FsError write_printf(bool append, const char *format, ...) const __attribute__((format(printf, 3, 4)));
+
+  static constexpr size_t FORMAT_BUFFER_SIZE = 256;
+
  protected:
   // An unset path is empty, which a driver may take as the root directory; the filesystem refuses nullptr
   const char *target_() const { return this->path_[0] == 0 ? nullptr : this->path_.get(); }

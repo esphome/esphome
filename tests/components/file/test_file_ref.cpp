@@ -1,87 +1,16 @@
 #include <gtest/gtest.h>
 
-#include <map>
 #include <string>
 
 #include "esphome/components/file/file_ref.h"
-#include "esphome/components/storage/block_device.h"
+#include "fake_fs.h"
 
 namespace esphome::file::testing {
-
-using filesystem::FileInfo;
-using filesystem::FsError;
-using filesystem::Whence;
-
-class FakeDisk : public storage::BlockDevice {
- public:
-  FakeDisk() {
-    this->geometry_.block_size = 512;
-    this->geometry_.block_count = 16;
-  }
-
- protected:
-  storage::StorageError device_read(uint32_t, uint32_t, void *, uint32_t) override {
-    return storage::StorageError::STORAGE_ERROR_NONE;
-  }
-  storage::StorageError device_program(uint32_t, uint32_t, const void *, uint32_t) override {
-    return storage::StorageError::STORAGE_ERROR_NONE;
-  }
-};
-
-// Holds only directory entries; enough for the queries FileRef makes.
-class FakeFs : public filesystem::Filesystem {
- public:
-  using Filesystem::Filesystem;
-
-  std::map<std::string, FileInfo> entries;
-  std::string last_stat;
-  std::string last_open;
-  std::string last_remove;
-
- protected:
-  FsError fs_init(uint8_t, uint8_t) override { return FsError::FS_ERROR_NONE; }
-  FsError fs_mount() override { return FsError::FS_ERROR_NONE; }
-  void fs_unmount() override {}
-  FsError fs_format() override { return FsError::FS_ERROR_NONE; }
-  FsError fs_open(uint8_t, const char *path, uint8_t) override {
-    this->last_open = path;
-    return FsError::FS_ERROR_NONE;
-  }
-  int32_t fs_read(uint8_t, void *, uint32_t) override { return 0; }
-  int32_t fs_write(uint8_t, const void *, uint32_t len) override { return static_cast<int32_t>(len); }
-  int32_t fs_seek(uint8_t, int32_t, Whence) override { return 0; }
-  int32_t fs_tell(uint8_t) override { return 0; }
-  int32_t fs_size(uint8_t) override { return 0; }
-  FsError fs_sync(uint8_t) override { return FsError::FS_ERROR_NONE; }
-  FsError fs_truncate(uint8_t) override { return FsError::FS_ERROR_NONE; }
-  FsError fs_close(uint8_t) override { return FsError::FS_ERROR_NONE; }
-  FsError fs_open_dir(uint8_t, const char *) override { return FsError::FS_ERROR_INVALID; }
-  FsError fs_read_dir(uint8_t, FileInfo &, char *, size_t) override { return FsError::FS_ERROR_NOT_FOUND; }
-  FsError fs_close_dir(uint8_t) override { return FsError::FS_ERROR_NONE; }
-  FsError fs_remove(const char *path) override {
-    this->last_remove = path;
-    return this->entries.erase(path) ? FsError::FS_ERROR_NONE : FsError::FS_ERROR_NOT_FOUND;
-  }
-  FsError fs_rename(const char *, const char *) override { return FsError::FS_ERROR_INVALID; }
-  FsError fs_stat(const char *path, FileInfo &info) override {
-    this->last_stat = path;
-    auto it = this->entries.find(path);
-    if (it == this->entries.end())
-      return FsError::FS_ERROR_NOT_FOUND;
-    info = it->second;
-    return FsError::FS_ERROR_NONE;
-  }
-  FsError fs_mkdir(const char *) override { return FsError::FS_ERROR_NONE; }
-  FsError fs_space(uint64_t &total, uint64_t &free) override {
-    total = free = 0;
-    return FsError::FS_ERROR_NONE;
-  }
-};
 
 class FileRefTest : public ::testing::Test {
  protected:
   void SetUp() override {
-    this->fs_.set_pool_sizes(2, 0);
+    this->fs_.set_pool_sizes(4, 0);
     this->fs_.call();
     this->fs_.entries["/data.bin"] = {.size = 1234, .mtime = 1760000000, .is_dir = false};
     this->fs_.entries["/logs"] = {.size = 0, .mtime = 1750000000, .is_dir = true};
@@ -176,6 +105,45 @@ TEST_F(FileRefTest, OpenAndRemoveUseThePath) {
   f.close();
   EXPECT_EQ(ref.remove(), FsError::FS_ERROR_NONE);
   EXPECT_FALSE(ref.exists());
+}
+
+TEST_F(FileRefTest, WriteAppendsByDefaultAndReplacesWhenAsked) {
+  FileRef ref(&this->fs_, 32, "/out.txt");
+  EXPECT_EQ(ref.write("abc", 3, true), FsError::FS_ERROR_NONE);
+  EXPECT_EQ(ref.write("def", 3, true), FsError::FS_ERROR_NONE);
+  EXPECT_EQ(this->fs_.contents["/out.txt"], "abcdef");
+  EXPECT_EQ(ref.write("xy", 2, false), FsError::FS_ERROR_NONE);
+  EXPECT_EQ(this->fs_.contents["/out.txt"], "xy");
+  // Nothing to write still creates or empties the file
+  EXPECT_EQ(ref.write(nullptr, 0, false), FsError::FS_ERROR_NONE);
+  EXPECT_EQ(this->fs_.contents["/out.txt"], "");
+}
+
+TEST_F(FileRefTest, WriteReportsFailures) {
+  FileRef ref(&this->fs_, 32, "/out.txt");
+  this->fs_.fail_open = true;
+  EXPECT_EQ(ref.write("abc", 3, true), FsError::FS_ERROR_NO_MEDIA);
+  this->fs_.fail_open = false;
+  this->fs_.fail_write = true;
+  EXPECT_EQ(ref.write("abc", 3, true), FsError::FS_ERROR_IO);
+  FileRef unset(&this->fs_, 32, nullptr);
+  this->fs_.fail_write = false;
+  EXPECT_EQ(unset.write("abc", 3, true), FsError::FS_ERROR_INVALID);
+}
+
+TEST_F(FileRefTest, WritePrintfFormatsAndCutsLongText) {
+  FileRef ref(&this->fs_, 32, "/out.txt");
+  EXPECT_EQ(ref.write_printf(true, "%d,%.1f\n", 7, 21.5), FsError::FS_ERROR_NONE);
+  EXPECT_EQ(this->fs_.contents["/out.txt"], "7,21.5\n");
+  const std::string long_text(FileRef::FORMAT_BUFFER_SIZE + 10, 'x');
+  EXPECT_EQ(ref.write_printf(false, "%s", long_text.c_str()), FsError::FS_ERROR_NONE);
+  EXPECT_EQ(this->fs_.contents["/out.txt"].size(), FileRef::FORMAT_BUFFER_SIZE - 1);
+}
+
+TEST_F(FileRefTest, SetPathAcceptsPartOfTheCurrentPath) {
+  FileRef ref(&this->fs_, 32, "/base/log.txt");
+  EXPECT_TRUE(ref.set_path(ref.get_path() + 5));
+  EXPECT_STREQ(ref.get_path(), "/log.txt");
 }
 
 }  // namespace esphome::file::testing

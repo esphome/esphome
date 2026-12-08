@@ -1,0 +1,23 @@
+packages:
+  file: !include filesystem.yaml
+
+wifi:
+  ssid: MySSID
+  password: password1
+
+time:
+  - platform: sntp
+    id: sntp_time
+
+file:
+  - id: file_log
+    filesystem_id: file_fat
+    path: /esphome.log
+    logger:
+      level: INFO
+      time_id: sntp_time
+      max_size: 16KB
+  - id: file_log_uptime
+    filesystem_id: file_fat
+    path: /uptime.log
+    logger:

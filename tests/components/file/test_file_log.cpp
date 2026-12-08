@@ -1,0 +1,97 @@
+#include <gtest/gtest.h>
+
+#include <cstring>
+#include <regex>
+#include <string>
+
+#include "esphome/components/file/file_log.h"
+#include "esphome/core/log.h"
+#include "fake_fs.h"
+
+namespace esphome::file::testing {
+
+static constexpr char COLORED_LINE[] = "\033[0;36m[D][tag:012]: hello\033[0m";
+
+class FileLogTest : public ::testing::Test {
+ protected:
+  void SetUp() override {
+    this->fs_.set_pool_sizes(4, 0);
+    this->fs_.call();
+  }
+
+  void log_line_(FileLog &log, const char *message, uint8_t level = ESPHOME_LOG_LEVEL_DEBUG) {
+    log.on_log(level, "tag", message, strlen(message));
+  }
+
+  FakeDisk disk_;
+  FakeFs fs_{&disk_};
+  FileRef ref_{&fs_, 32, "/log.txt"};
+};
+
+TEST_F(FileLogTest, WritesLinesWithUptimeAndNoColor) {
+  FileLog log(&this->ref_, ESPHOME_LOG_LEVEL_DEBUG, 0);
+  this->log_line_(log, COLORED_LINE);
+  this->log_line_(log, COLORED_LINE);
+  const std::string &text = this->fs_.contents["/log.txt"];
+  EXPECT_TRUE(std::regex_match(text, std::regex(R"((\d+\.\d{3} \[D\]\[tag:012\]: hello\n){2})"))) << text;
+}
+
+TEST_F(FileLogTest, SkipsLinesAboveTheLevel) {
+  FileLog log(&this->ref_, ESPHOME_LOG_LEVEL_INFO, 0);
+  this->log_line_(log, "debug", ESPHOME_LOG_LEVEL_DEBUG);
+  this->log_line_(log, "info", ESPHOME_LOG_LEVEL_INFO);
+  EXPECT_EQ(this->fs_.contents["/log.txt"].find("debug"), std::string::npos);
+  EXPECT_NE(this->fs_.contents["/log.txt"].find("info"), std::string::npos);
+}
+
+TEST_F(FileLogTest, RedactsSecrets) {
+  FileLog log(&this->ref_, ESPHOME_LOG_LEVEL_DEBUG, 0);
+  this->log_line_(log, "key=" LOG_SECRET("hunter2") " done");
+  const std::string &text = this->fs_.contents["/log.txt"];
+  EXPECT_EQ(text.find("hunter2"), std::string::npos);
+  EXPECT_NE(text.find("key=[redacted] done\n"), std::string::npos) << text;
+}
+
+TEST_F(FileLogTest, LongLinesAreWrittenWhole) {
+  FileLog log(&this->ref_, ESPHOME_LOG_LEVEL_DEBUG, 0);
+  const std::string body(3 * LogLineWriter::BUFFER_SIZE + 5, 'x');
+  this->log_line_(log, body.c_str());
+  const std::string &text = this->fs_.contents["/log.txt"];
+  EXPECT_NE(text.find(body + "\n"), std::string::npos);
+}
+
+TEST_F(FileLogTest, KeepsThePreviousLogAtMaxSize) {
+  this->fs_.contents["/log.txt"] = std::string(100, 'o');
+  FileLog log(&this->ref_, ESPHOME_LOG_LEVEL_DEBUG, 100);
+  this->log_line_(log, "first");
+  EXPECT_EQ(this->fs_.contents["/log.txt.1"], std::string(100, 'o'));
+  EXPECT_NE(this->fs_.contents["/log.txt"].find("first\n"), std::string::npos);
+  this->log_line_(log, "second");
+  EXPECT_NE(this->fs_.contents["/log.txt"].find("second\n"), std::string::npos);
+}
+
+TEST_F(FileLogTest, OpensTheFileAgainAfterAFailure) {
+  FileLog log(&this->ref_, ESPHOME_LOG_LEVEL_DEBUG, 0);
+  this->fs_.fail_write = true;
+  this->log_line_(log, "lost");
+  this->fs_.fail_write = false;
+  this->fs_.fail_open = true;
+  this->log_line_(log, "lost too");
+  this->fs_.fail_open = false;
+  this->log_line_(log, "kept");
+  const std::string &text = this->fs_.contents["/log.txt"];
+  EXPECT_EQ(text.find("lost"), std::string::npos);
+  EXPECT_NE(text.find("kept\n"), std::string::npos);
+}
+
+TEST_F(FileLogTest, SyncsOnlyAfterAWrite) {
+  FileLog log(&this->ref_, ESPHOME_LOG_LEVEL_DEBUG, 0);
+  log.sync();
+  EXPECT_EQ(this->fs_.syncs, 0);
+  this->log_line_(log, "line");
+  log.sync();
+  log.sync();
+  EXPECT_EQ(this->fs_.syncs, 1);
+}
+
+}  // namespace esphome::file::testing

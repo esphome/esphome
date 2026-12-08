@@ -47,3 +47,26 @@ interval:
           auto f = id(file_unset).open(filesystem::OPEN_WRITE | filesystem::OPEN_CREATE);
           if (f)
             f.write("x", 1);
+      - file.write:
+          id: file_config
+          text: "plain text\n"
+      - file.write:
+          id: file_config
+          append: false
+          text: !lambda 'return std::to_string(millis()) + "\n";'
+      - file.write:
+          id: file_config
+          text:
+            format: "%u,%.1f\n"
+            args: ["(unsigned) millis()", "id(file_config).get_size() / 2.0f"]
+      - file.write:
+          id: file_unset
+          data: [0x01, 0x02, 0xFF]
+      - file.write:
+          id: file_unset
+          data: !lambda 'return std::vector<uint8_t>{0x10, 0x20};'
+      - file.write:
+          id: file_unset
+          append: false
+          data: []
+      - file.remove: file_unset

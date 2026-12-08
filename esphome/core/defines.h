@@ -147,6 +147,7 @@
 #define USE_EZSP_PROXY_TAP
 #define USE_FAN
 #define USE_FILE
+#define USE_FILE_LOG
 #define USE_FILESYSTEM
 #define USE_FONT
 #define USE_FEEDBACK_COVER_OVERSHOOT
