@@ -33,6 +33,10 @@ struct DataPacket {
   uint8_t checksum;        // Packet checksum
 } __attribute__((packed));
 
+namespace testing {
+class BL0940RecalibrateTest;
+}  // namespace testing
+
 class BL0940 final : public PollingComponent, public uart::UARTDevice {
  public:
   // Sensor setters
@@ -125,6 +129,8 @@ class BL0940 final : public PollingComponent, public uart::UARTDevice {
 
   // Recalculates all reference values after calibration changes
   void recalibrate_();
+
+  friend class testing::BL0940RecalibrateTest;
 };
 
 }  // namespace esphome::bl0940

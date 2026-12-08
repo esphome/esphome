@@ -166,15 +166,15 @@ void BL0940::recalibrate_() {
   this->voltage_reference_cal_ = this->voltage_reference_ / this->voltage_cal_;
   this->current_reference_cal_ = this->current_reference_ / this->current_cal_;
 
-  if (this->voltage_cal_ != 1 || this->current_cal_ != 1) {
-    this->power_reference_ = this->calculate_power_reference_();
-  }
-  this->power_reference_cal_ = this->power_reference_ / this->power_cal_;
+  // The configured power and energy references stay as they are, so they apply again once the calibrations
+  // are back at 0 %
+  const bool voltage_or_current = this->voltage_cal_ != 1 || this->current_cal_ != 1;
+  const float power_reference = voltage_or_current ? this->calculate_power_reference_() : this->power_reference_;
+  this->power_reference_cal_ = power_reference / this->power_cal_;
 
-  if (this->voltage_cal_ != 1 || this->current_cal_ != 1 || this->power_cal_ != 1) {
-    this->energy_reference_ = this->calculate_energy_reference_();
-  }
-  this->energy_reference_cal_ = this->energy_reference_ / this->energy_cal_;
+  const float energy_reference =
+      voltage_or_current || this->power_cal_ != 1 ? this->calculate_energy_reference_() : this->energy_reference_;
+  this->energy_reference_cal_ = energy_reference / this->energy_cal_;
 
   ESP_LOGD(TAG,
            "Recalibrated reference values:\n"
