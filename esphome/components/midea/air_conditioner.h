@@ -65,6 +65,7 @@ enum class MideaSelect : uint8_t {
   MIDEA_SELECT_RATE_SELECT,
   MIDEA_SELECT_BREEZE_MODE,
   MIDEA_SELECT_BREEZE_AWAY_DIRECTION,
+  MIDEA_SELECT_COUNT,
 };
 
 // Offsets below follow the payload layout documented by mill1000/midea-msmart (msmart/device/AC/command.py):
@@ -226,7 +227,7 @@ class Appliance : public dudanov::midea::ac::AirConditioner {
   dudanov::midea::ac::Control deferred_control_{};  // climate controls held while a control request is out
   uint8_t pending_property_values_[static_cast<uint8_t>(MideaProperty::MIDEA_PROPERTY_COUNT)]{};
   uint16_t pending_properties_{0};  // properties to write with the next 0xB0 set properties request
-  bool status_dirty_{false};        // pending_status_ changed since the last 0x40 request was built
+  uint8_t dirty_status_fields_{0};  // pending_status_ fields set since the last 0x40 request was built
   bool control_in_flight_{false};   // a 0x40 or 0xB0 request of these controls is queued or awaiting its reply
   bool has_deferred_control_{false};
   uint8_t property_values_[static_cast<uint8_t>(MideaProperty::MIDEA_PROPERTY_COUNT)]{};
@@ -235,6 +236,8 @@ class Appliance : public dudanov::midea::ac::AirConditioner {
   uint16_t failed_properties_{0};  // properties whose failed poll result was already logged
   uint8_t polled_groups_{0};
   uint8_t short_groups_{0};  // groups whose short reply was already logged
+  bool short_properties_logged_{false};  // a properties reply with fewer bytes than its entries need was logged
+  bool bad_energy_logged_{false};        // energy bytes that are not BCD were logged
   // Index of the next group or properties query; these alternate with the status query
   uint8_t next_query_{0};
   bool status_turn_{true};
@@ -343,7 +346,10 @@ class AirConditioner final : public ApplianceBase<Appliance>, public climate::Cl
   bool frost_protection_set_{false};
   uint8_t rate_select_levels_{5};
   // Last reported value without a select option, per MideaSelect, so it is logged once
-  uint8_t unmapped_values_[8]{0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
+  uint8_t unmapped_values_[static_cast<uint8_t>(MideaSelect::MIDEA_SELECT_COUNT)]{0xFF, 0xFF, 0xFF, 0xFF,
+                                                                                  0xFF, 0xFF, 0xFF, 0xFF};
+  static_assert(static_cast<uint8_t>(MideaSelect::MIDEA_SELECT_COUNT) == 8,
+                "Give each new select setting a 0xFF entry in unmapped_values_");
   DisplayControl display_control_{DisplayControl::DISPLAY_CONTROL_AUTO};
 };
 

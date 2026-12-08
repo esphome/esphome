@@ -118,6 +118,8 @@ static MideaProperty select_property(MideaSelect setting) {
       return MideaProperty::MIDEA_PROPERTY_BREEZE_AWAY_DIRECTION;
     case MideaSelect::MIDEA_SELECT_AUX_HEAT_MODE:
       break;  // a status field, not a property
+    case MideaSelect::MIDEA_SELECT_COUNT:
+      break;
   }
   return MideaProperty::MIDEA_PROPERTY_COUNT;
 }
@@ -139,6 +141,8 @@ static ValueTable select_values(MideaSelect setting, uint8_t rate_select_levels)
       return table(BREEZE_AWAY_DIRECTION_VALUES);
     case MideaSelect::MIDEA_SELECT_AUX_HEAT_MODE:
       break;  // options are the MideaAuxHeatMode values
+    case MideaSelect::MIDEA_SELECT_COUNT:
+      break;
   }
   return {nullptr, 0};
 }
@@ -399,8 +403,12 @@ void AirConditioner::control_select(MideaSelect setting, size_t index) {
     return;
   }
   const ValueTable values = select_values(setting, this->rate_select_levels_);
-  if (index < values.size)
-    this->base_.set_property(select_property(setting), values.value(index));
+  if (index >= values.size) {
+    ESP_LOGW(Constants::TAG, "Select option %u is out of range for setting %u, control ignored",
+             static_cast<unsigned>(index), static_cast<uint8_t>(setting));
+    return;
+  }
+  this->base_.set_property(select_property(setting), values.value(index));
 }
 
 void AirConditioner::control(const ClimateCall &call) {
@@ -744,8 +752,9 @@ template<typename T> static void update(T &property, T value, bool &changed) {
 
 bool Appliance::read_status_fields_(const FrameData &data) {
   const uint8_t *d = data.data();
-  // The data ends with the message counter and CRC, so the last field read (d[16]) needs 19 bytes
-  if (data.size() < 19)
+  const uint8_t size = data.size();
+  // The data ends with the message counter and CRC, so a field at d[i] needs i + 3 bytes
+  if (size < 19)
     return false;
   bool changed = false;
   update(this->state_.status_valid, true, changed);
@@ -769,6 +778,7 @@ bool Appliance::read_status_fields_(const FrameData &data) {
 }
 
 static uint8_t bcd(uint8_t value) { return 10 * (value >> 4) + (value & 0x0F); }
+static bool is_bcd(uint8_t value) { return (value >> 4) <= 9 && (value & 0x0F) <= 9; }
 // Louver angles are 0-180 degrees; a larger value (0xF0 seen on a unit without an angle setting) is not an angle
 static float angle(uint8_t value) { return value <= 180 ? static_cast<float>(value) : NAN; }
 // Shortest reply that holds every field read from it, per group
@@ -820,6 +830,17 @@ ResponseStatus Appliance::read_group_(MideaGroup group, const FrameData &data) {
         power = static_cast<float>((static_cast<uint32_t>(d[16]) << 16) | (static_cast<uint32_t>(d[17]) << 8) | d[18]) *
                 0.1f;
       } else {
+        // A nibble above 9 means the unit reports binary; decoding it as BCD would feed wrong energy totals
+        static constexpr uint8_t ENERGY_BYTES[] = {4, 5, 6, 7, 12, 13, 14, 15, 16, 17, 18};
+        for (uint8_t i : ENERGY_BYTES) {
+          if (!is_bcd(d[i])) {
+            if (!this->bad_energy_logged_) {
+              this->bad_energy_logged_ = true;
+              ESP_LOGW(Constants::TAG, "Energy data is not BCD; set energy_format: BINARY");
+            }
+            return ResponseStatus::RESPONSE_OK;
+          }
+        }
         auto energy = [d](uint8_t i) {
           return 10000.0f * bcd(d[i]) + 100.0f * bcd(d[i + 1]) + bcd(d[i + 2]) + 0.01f * bcd(d[i + 3]);
         };
@@ -893,7 +914,9 @@ ResponseStatus Appliance::read_properties_(const FrameData &data) {
         this->failed_properties_ |= 1U << idx;
       ESP_LOGW(Constants::TAG, "Property 0x%04X failed, result 0x%02X", id, result);
     }
-    if (idx < 0 || len == 0)
+    // A failed poll result carries no real value, so the entity stays unknown; an acknowledgement still holds
+    // the current value
+    if (idx < 0 || len == 0 || ((result & 0x10) && !is_ack))
       continue;
     uint8_t decoded;
     switch (static_cast<MideaProperty>(idx)) {
@@ -929,6 +952,10 @@ ResponseStatus Appliance::read_properties_(const FrameData &data) {
       changed = true;
     }
   }
+  if (count && !this->short_properties_logged_) {
+    this->short_properties_logged_ = true;
+    ESP_LOGW(Constants::TAG, "Properties reply ends before its last %u entries; they stay unchanged", count);
+  }
   if (changed)
     this->sendUpdate();
   return ResponseStatus::RESPONSE_OK;
@@ -959,7 +986,11 @@ void Appliance::request_control(const dudanov::midea::ac::Control &control) {
 }
 
 void Appliance::request_power(bool state) {
-  if (state == this->getPowerState())
+  // Compare with the power state the held control will set, if it sets one; the last report does not show it yet
+  const bool current = this->has_deferred_control_ && this->deferred_control_.mode.hasValue()
+                           ? this->deferred_control_.mode.value() != dudanov::midea::ac::Mode::MODE_OFF
+                           : this->getPowerState();
+  if (state == current)
     return;
   dudanov::midea::ac::Control control;
   control.mode = state ? this->m_status.getRawMode() : dudanov::midea::ac::Mode::MODE_OFF;
@@ -984,7 +1015,7 @@ bool Appliance::queue_next_control_() {
     this->send_climate_control_(control);
     return true;
   }
-  if (this->status_dirty_) {
+  if (this->dirty_status_fields_) {
     this->queue_status_control_();
     return true;
   }
@@ -1005,11 +1036,11 @@ bool Appliance::status_ready_() const {
 
 void Appliance::set_pending_status_(uint8_t field) {
   this->pending_status_.fields |= field;
-  this->status_dirty_ = true;
+  this->dirty_status_fields_ |= field;
 }
 
 void Appliance::queue_status_control_() {
-  this->status_dirty_ = false;
+  this->dirty_status_fields_ = 0;
   StatusRequest status(this->m_status);
   status.set_climate(this->m_preset, this->m_targetTemp);
   apply_pending(this->pending_status_, status);
@@ -1030,13 +1061,17 @@ void Appliance::queue_status_control_() {
 
 void Appliance::on_status_control_done_() {
   this->control_in_flight_ = false;
-  // The reply has been read into m_status; keep only the controls set after the request was built
-  if (!this->status_dirty_)
-    this->pending_status_.fields = 0;
+  // The reply has been read into m_status; keep only the controls set after the request was built, so a value
+  // the appliance refused is not sent again with the next request
+  this->pending_status_.fields = this->dirty_status_fields_;
 }
 
 void Appliance::set_fan_speed(uint8_t speed) {
-  if (speed < 1 || speed > 100 || !this->status_ready_())
+  if (speed < 1 || speed > 100) {
+    ESP_LOGW(Constants::TAG, "Fan speed %u is outside 1-100, control ignored", speed);
+    return;
+  }
+  if (!this->status_ready_())
     return;
   this->pending_status_.fan_speed = speed;
   this->set_pending_status_(PendingStatus::FAN_SPEED);
