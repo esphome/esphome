@@ -9,6 +9,7 @@ CODEOWNERS = ["@esphome/core"]
 # No DEPENDENCIES: `image: platform: file` loads this component too, and does not need a filesystem
 DOMAIN = "file"
 MULTI_CONF = True
+MULTI_CONF_NO_DEFAULT = True
 
 CONF_MAX_PATH_LENGTH = "max_path_length"
 

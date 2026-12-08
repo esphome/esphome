@@ -25,7 +25,8 @@ bool FileRef::set_path(const char *path) {
              path == nullptr ? LOG_STR_LITERAL("") : path, static_cast<unsigned>(this->max_path_length_));
     return false;
   }
-  memcpy(this->path_.get(), path, len + 1);
+  // The new path may be part of the current one, from get_path()
+  memmove(this->path_.get(), path, len + 1);
   return true;
 }
 
