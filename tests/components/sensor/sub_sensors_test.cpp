@@ -73,4 +73,28 @@ TEST(SubSensorsTest, SingleEntryList) {
   EXPECT_EQ(from_list, capture_log([&] { LOG_SENSOR("  ", "Temperature", &t); }));
 }
 
+// 128 entries, the documented maximum: p0 .. p7 for each of the 16 prefixes.
+#define TEST_E8(p) \
+  (p##0, #p "0"), (p##1, #p "1"), (p##2, #p "2"), (p##3, #p "3"), (p##4, #p "4"), (p##5, #p "5"), (p##6, #p "6"), \
+      (p##7, #p "7")
+#define TEST_E64(p) \
+  TEST_E8(p##a), TEST_E8(p##b), TEST_E8(p##c), TEST_E8(p##d), TEST_E8(p##e), TEST_E8(p##f), TEST_E8(p##g), TEST_E8(p##h)
+
+class MaxHub {
+  SUB_SENSORS(TEST_E64(x), TEST_E64(y))
+
+ public:
+  void dump() const { this->dump_sub_sensors_(TAG); }
+};
+static_assert(sizeof(MaxHub) == 128 * sizeof(Sensor *));
+
+TEST(SubSensorsTest, MaxEntryList) {
+  MaxHub hub;
+  NamedSensor last("Last Sensor");
+  hub.set_yh7_sensor(&last);
+  const std::string from_list = capture_log([&] { hub.dump(); });
+  ASSERT_NE(from_list.find("Last Sensor"), std::string::npos) << from_list;
+  EXPECT_NE(from_list.find(capture_log([&] { LOG_SENSOR("  ", "yh7", &last); })), std::string::npos);
+}
+
 }  // namespace esphome::sensor::testing
