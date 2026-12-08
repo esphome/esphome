@@ -1,9 +1,13 @@
 #include "esphome/core/defines.h"
 #ifdef USE_MDNS
 #include "esphome/core/application.h"
+#include "esphome/core/hal.h"
 #include "esphome/core/log.h"
 #include "esphome/core/version.h"
 #include "mdns_component.h"
+
+#include <algorithm>
+#include <cstdint>
 
 #ifdef USE_ESP8266
 #include <pgmspace.h>
