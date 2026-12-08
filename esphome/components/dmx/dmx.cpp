@@ -291,7 +291,7 @@ void DMXComponent::mark_rx_frame_received_() {
   this->rx_frame_pending_.store(true, std::memory_order_release);
 }
 
-void DMXComponent::rx_task_(void *arg) {
+void DMXComponent::rx_task(void *arg) {
   auto *component = static_cast<DMXComponent *>(arg);
   bool receive_error_logged = false;
   bool packet_error_logged = false;
@@ -598,7 +598,7 @@ void DMXComponent::setup() {
 #endif
 
     // The RX task owns the UART receive path whether or not RDM is enabled.
-    if (xTaskCreate(rx_task_, "dmx_rx", 4096, this, tskIDLE_PRIORITY + 2, &this->rx_task_handle_) != pdPASS) {
+    if (xTaskCreate(rx_task, "dmx_rx", 4096, this, tskIDLE_PRIORITY + 2, &this->rx_task_handle_) != pdPASS) {
       ESP_LOGE(TAG, "Failed to create DMX RX task");
       vSemaphoreDelete(this->rx_cache_mutex_);
       this->rx_cache_mutex_ = nullptr;

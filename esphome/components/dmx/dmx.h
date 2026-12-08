@@ -183,7 +183,7 @@ class DMXComponent : public Component {
 
 #ifdef ESPHOME_DMX_HAS_RX_TASK
   void mark_rx_frame_received_();
-  static void rx_task_(void *arg);
+  static void rx_task(void *arg);
 #endif
 
   void publish_timeout_();
