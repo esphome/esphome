@@ -10,7 +10,6 @@ from esphome.const import (
     CONF_RESTORE_MODE,
     CONF_RESTORE_STATE,
 )
-from esphome.core import TimePeriod
 from esphome.types import ConfigType
 
 from .. import (
@@ -32,6 +31,15 @@ HomeassistantLight = homeassistant_ns.class_(
     "HomeassistantLight", light.LightOutput, cg.Component
 )
 
+_RENDERED_KEYS = (
+    CONF_GAMMA_CORRECT,
+    CONF_EFFECTS,
+    CONF_FLASH_TRANSITION_LENGTH,
+    light.CONF_TRANSITION_STATE_PUBLISH_INTERVAL,
+    CONF_RESTORE_MODE,
+    CONF_RESTORE_STATE,
+    CONF_INITIAL_STATE,
+)
 _RENDERED_BY_HOME_ASSISTANT = cv.invalid(
     "Home Assistant renders this light and keeps its state; this option has no effect here"
 )
@@ -46,22 +54,10 @@ CONFIG_SCHEMA = cv.All(
                 CONF_DEFAULT_TRANSITION_LENGTH, default="0s"
             ): cv.positive_time_period_milliseconds,
             # Stored in a byte of seconds; a light polled by Home Assistant can take a minute
-            cv.Optional(CONF_REPORT_TIMEOUT, default="10s"): cv.All(
-                cv.positive_time_period_seconds,
-                cv.Range(min=TimePeriod(seconds=1), max=TimePeriod(seconds=255)),
+            cv.Optional(CONF_REPORT_TIMEOUT, default="10s"): cv.time_period_range(
+                cv.positive_time_period_seconds, min="1s", max="255s"
             ),
-            **{
-                cv.Optional(key): _RENDERED_BY_HOME_ASSISTANT
-                for key in (
-                    CONF_GAMMA_CORRECT,
-                    CONF_EFFECTS,
-                    CONF_FLASH_TRANSITION_LENGTH,
-                    light.CONF_TRANSITION_STATE_PUBLISH_INTERVAL,
-                    CONF_RESTORE_MODE,
-                    CONF_RESTORE_STATE,
-                    CONF_INITIAL_STATE,
-                )
-            },
+            **cv.indexed_keys(_RENDERED_KEYS, _RENDERED_BY_HOME_ASSISTANT),
         }
     )
     .extend(cv.COMPONENT_SCHEMA),

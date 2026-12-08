@@ -49,9 +49,8 @@ HDLC_SCHEMA = cv.All(
         {
             cv.GenerateID(): cv.declare_id(HdlcReliability),
             # Retransmitting more often than the main loop runs would exhaust the retries at once
-            cv.Optional(CONF_TIMEOUT): cv.All(
-                cv.positive_time_period_milliseconds,
-                cv.Range(min=cv.TimePeriod(milliseconds=50)),
+            cv.Optional(CONF_TIMEOUT): cv.time_period_range(
+                cv.positive_time_period_milliseconds, min="50ms"
             ),
             cv.Optional(
                 CONF_ACK_DELAY, default="0ms"

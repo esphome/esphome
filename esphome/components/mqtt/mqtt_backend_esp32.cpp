@@ -148,15 +148,11 @@ void MQTTBackendESP32::loop() {
   // Instead, we accumulate the count and log a summary periodically.
   // IMPORTANT: Don't move this to the scheduler - if drops are due to memory
   // pressure, the scheduler's heap allocations would make things worse.
-  uint32_t now = App.get_loop_component_start_time();
-  // Handle rollover: (now - last_time) works correctly with unsigned arithmetic
-  // even when now < last_time due to rollover
-  if ((now - this->last_dropped_log_time_) >= DROP_LOG_INTERVAL_MS) {
+  if (this->drop_log_.allow(App.get_loop_component_start_time())) {
     uint16_t dropped = this->mqtt_queue_.get_and_reset_dropped_count();
     if (dropped > 0) {
       ESP_LOGW(TAG, "Dropped %u messages (%" PRIu32 "s)", dropped, DROP_LOG_INTERVAL_MS / 1000);
     }
-    this->last_dropped_log_time_ = now;
   }
 #endif
 }
@@ -180,7 +176,7 @@ void MQTTBackendESP32::mqtt_event_handler_(const Event &event) {
       this->subscribes_sent_ = 0;
 #if defined(USE_MQTT_IDF_ENQUEUE)
       this->subscribes_lost_at_connect_ = this->subscribes_lost_.load(std::memory_order_relaxed);
-      this->last_dropped_log_time_ = 0;
+      this->drop_log_.reset();
       xTaskNotifyGive(this->task_handle_);
 #endif
       this->on_connect_.call(event.session_present);
@@ -238,7 +234,7 @@ void MQTTBackendESP32::mqtt_event_handler_(const Event &event) {
 void MQTTBackendESP32::handle_disconnected_() {
   this->is_connected_ = false;
 #if defined(USE_MQTT_IDF_ENQUEUE)
-  this->last_dropped_log_time_ = 0;
+  this->drop_log_.reset();
   xTaskNotifyGive(this->task_handle_);
 #endif
   this->on_disconnect_.call(MQTTClientDisconnectReason::TCP_DISCONNECTED);

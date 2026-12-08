@@ -99,9 +99,8 @@ static_assert(PendingReply{}.empty());
 
 #ifdef USE_BLUETOOTH_PROXY_ADVERTISEMENT_FILTER
 /// Predicate slot letting an external component drop advertisements before they
-/// are queued for the API. Same shape as
-/// ble_device_base::RawAdvertisementCallback. Runs on the advertisement hot
-/// path, so it must be cheap and must not block.
+/// are queued for the API. Runs on the advertisement hot path, so it must be
+/// cheap and must not block.
 ///
 /// Usage:
 ///   proxy->set_advertisement_filter({this, [](void *self, const ble_device_base::RawAdvertisement &adv) {
@@ -111,13 +110,8 @@ static_assert(PendingReply{}.empty());
 /// Returning false drops the advertisement. Not called at all while the API is
 /// disconnected, which matters to a stateful filter. Compiled in only when an
 /// external component calls bluetooth_proxy.enable_advertisement_filter().
-struct AdvertisementFilter {
-  void *instance{nullptr};
-  bool (*fn)(void *instance, const ble_device_base::RawAdvertisement &adv){nullptr};
-  /// A default-constructed slot is "no filter"; the proxy guards on this.
-  bool is_set() const { return this->fn != nullptr; }
-  bool should_forward(const ble_device_base::RawAdvertisement &adv) const { return this->fn(this->instance, adv); }
-};
+/// A slot initialised with {} is "no filter"; the proxy guards on is_set().
+using AdvertisementFilter = InstanceCallback<bool(const ble_device_base::RawAdvertisement &)>;
 #endif  // USE_BLUETOOTH_PROXY_ADVERTISEMENT_FILTER
 
 class BluetoothProxy final : public Component {

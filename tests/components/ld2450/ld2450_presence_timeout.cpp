@@ -37,7 +37,6 @@ class LD2450PresenceTimeoutTest : public ::testing::Test {
     fs::remove_all(this->temp_dir_);
     fs::create_directories(this->temp_dir_);
     setenv("ESPHOME_PREFDIR", this->temp_dir_.c_str(), 1);
-    App.pre_setup("test_ld2450_timeout", strlen("test_ld2450_timeout"), "", 0);
     // A fresh store per test: the shared one keeps the file path of whichever test set it up first, whose directory
     // may already be gone, and its in-memory values
     host::host_preferences = &this->prefs_;
