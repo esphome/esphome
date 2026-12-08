@@ -906,6 +906,30 @@ void LD2420Component::set_gate_threshold_value(number::Number *n, float value) {
   }
 }
 
+void LD2420Component::set_min_gate_distance(float min_gate) {
+  if ((uint16_t) min_gate > this->new_config.max_gate) {
+    min_gate = this->get_min_gate_distance_value();
+  } else {
+    this->new_config.min_gate = (uint16_t) min_gate;
+  }
+  this->min_gate_distance_number_->publish_state(min_gate);
+}
+
+void LD2420Component::set_max_gate_distance(float max_gate) {
+  if ((uint16_t) max_gate < this->new_config.min_gate) {
+    max_gate = this->get_max_gate_distance_value();
+  } else {
+    this->new_config.max_gate = (uint16_t) max_gate;
+  }
+  this->max_gate_distance_number_->publish_state(max_gate);
+}
+
+void LD2420Component::select_gate(float gate_select) {
+  const uint8_t gate = (uint8_t) gate_select;
+  this->publish_gate_move_threshold(gate);
+  this->publish_gate_still_threshold(gate);
+}
+
 void LD2420Component::refresh_gate_config_numbers() {
   this->presence_timeout_number_->publish_state(this->new_config.timeout);
   this->min_gate_distance_number_->publish_state(this->new_config.min_gate);

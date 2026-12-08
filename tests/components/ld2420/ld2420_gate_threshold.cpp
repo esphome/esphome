@@ -68,4 +68,39 @@ TEST_F(LD2420GateThresholdTest, UnregisteredNumberChangesNothing) {
   this->expect_untouched_except_(this->ld2420_.new_config.still_thresh, 2000, -1);
 }
 
+TEST_F(LD2420GateThresholdTest, GateDistanceStoredOrRepublished) {
+  TestNumber min_gate;
+  TestNumber max_gate;
+  this->ld2420_.set_min_gate_distance_number(&min_gate);
+  this->ld2420_.set_max_gate_distance_number(&max_gate);
+  this->ld2420_.new_config.min_gate = 2;
+  this->ld2420_.new_config.max_gate = 8;
+  min_gate.publish_state(2);
+  max_gate.publish_state(8);
+
+  this->ld2420_.set_min_gate_distance(4);
+  EXPECT_EQ(this->ld2420_.new_config.min_gate, 4u);
+  EXPECT_EQ(min_gate.state, 4);
+  // Past the max: nothing stored, the current value is published again
+  this->ld2420_.set_min_gate_distance(9);
+  EXPECT_EQ(this->ld2420_.new_config.min_gate, 4u);
+  EXPECT_EQ(min_gate.state, 4);
+
+  this->ld2420_.set_max_gate_distance(6);
+  EXPECT_EQ(this->ld2420_.new_config.max_gate, 6u);
+  EXPECT_EQ(max_gate.state, 6);
+  this->ld2420_.set_max_gate_distance(3);
+  EXPECT_EQ(this->ld2420_.new_config.max_gate, 6u);
+  EXPECT_EQ(max_gate.state, 6);
+}
+
+TEST_F(LD2420GateThresholdTest, SelectGateShowsItsThresholds) {
+  this->ld2420_.set_gate_move_threshold_number(0, &this->move_);
+  this->ld2420_.set_gate_still_threshold_number(0, &this->still_);
+
+  this->ld2420_.select_gate(7);
+  EXPECT_EQ(this->move_.state, 1007);
+  EXPECT_EQ(this->still_.state, 2007);
+}
+
 }  // namespace esphome::ld2420::testing
