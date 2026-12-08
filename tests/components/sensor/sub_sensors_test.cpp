@@ -20,10 +20,7 @@ class NamedSensor : public Sensor {
 #define TEST_DROP(entry)
 
 class TestHub {
-  SUB_SENSORS((voltage, "Voltage")             //
-              TEST_DROP((dropped, "Dropped"))  //
-              (current, "Current")             //
-              TEST_KEEP((power, "Power")))
+  SUB_SENSORS((voltage, "Voltage"), TEST_DROP((dropped, "Dropped")), (current, "Current"), TEST_KEEP((power, "Power")))
 
  public:
   void dump() const { this->dump_sub_sensors_(TAG); }
