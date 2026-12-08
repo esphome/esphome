@@ -27,7 +27,7 @@ from esphome.const import (
     PLATFORM_BK72XX,
     PlatformFramework,
 )
-from esphome.core import CORE, TimePeriod
+from esphome.core import CORE
 import esphome.final_validate as fv
 from esphome.schema_extractors import SCHEMA_EXTRACT, schema_extractor
 from esphome.types import ConfigType
@@ -66,14 +66,7 @@ TOLERANCE_SCHEMA = cv.typed_schema(
         TYPE_PERCENTAGE: cv.Schema(
             {cv.Required(CONF_VALUE): cv.All(cv.percentage_int, cv.uint32_t)}
         ),
-        TYPE_TIME: cv.Schema(
-            {
-                cv.Required(CONF_VALUE): cv.All(
-                    cv.positive_time_period_microseconds,
-                    cv.Range(max=TimePeriod(microseconds=4294967295)),
-                )
-            }
-        ),
+        TYPE_TIME: cv.Schema({cv.Required(CONF_VALUE): cv.uint32_microseconds()}),
     },
     lower=True,
     enum=TOLERANCE_MODE,
@@ -195,29 +188,20 @@ _RECEIVER_SCHEMA = remote_base.validate_triggers(
                 rp2="4000b",
             ): cv.All(cv.validate_bytes, cv.int_range(min=64, max=65535)),
             # timer_sampling_defaults fills the timer default
-            cv.Optional(CONF_FILTER, default=DEFAULT_FILTER): cv.All(
-                cv.positive_time_period_microseconds,
-                cv.Range(max=TimePeriod(microseconds=4294967295)),
-            ),
+            cv.Optional(CONF_FILTER, default=DEFAULT_FILTER): cv.uint32_microseconds(),
             cv.Optional(CONF_SAMPLING): cv.All(
                 cv.only_on(PLATFORM_BK72XX),
                 cv.one_of(SAMPLING_EDGE, SAMPLING_TIMER, lower=True),
             ),
             # A tick counter that wraps every 2ms measures the time between samples
-            cv.Optional(CONF_SAMPLE_PERIOD): cv.All(
-                cv.positive_time_period_microseconds,
-                cv.Range(
-                    min=TimePeriod(microseconds=50), max=TimePeriod(microseconds=1000)
-                ),
+            cv.Optional(CONF_SAMPLE_PERIOD): cv.time_period_range(
+                cv.positive_time_period_microseconds, min="50us", max="1000us"
             ),
             cv.Optional(CONF_CLOCK_RESOLUTION): cv.All(
                 cv.only_on_esp32,
                 esp32_rmt.validate_clock_resolution(),
             ),
-            cv.Optional(CONF_IDLE, default="10ms"): cv.All(
-                cv.positive_time_period_microseconds,
-                cv.Range(max=TimePeriod(microseconds=4294967295)),
-            ),
+            cv.Optional(CONF_IDLE, default="10ms"): cv.uint32_microseconds(),
             cv.SplitDefault(
                 CONF_RMT_SYMBOLS,
                 esp32=192,
