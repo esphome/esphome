@@ -2063,6 +2063,13 @@ def one_of(*values, **kwargs):
         if value == SCHEMA_EXTRACT:
             return values
 
+        # bool is an int subclass (True == 1): a YAML boolean must not match a
+        # numeric option. This has to run before the int_/float_ coercions,
+        # which would turn the boolean into a matching 1/1.0 first.
+        if isinstance(value, bool) and not any(
+            isinstance(option, bool) for option in values
+        ):
+            raise Invalid(f"Unknown value '{value}', valid options are {options}.")
         if string_:
             value = string(value)
             value = value.translate(separators)
@@ -2074,12 +2081,6 @@ def one_of(*values, **kwargs):
             value = Lower(value)
         if upper:
             value = Upper(value)
-        if isinstance(value, bool) and not any(
-            isinstance(option, bool) for option in values
-        ):
-            # bool is an int subclass (True == 1): a YAML boolean must not
-            # match an integer option, it would flow into the config unconverted
-            raise Invalid(f"Unknown value '{value}', valid options are {options}.")
         if value not in values:
             import difflib
 

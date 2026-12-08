@@ -2722,11 +2722,26 @@ def test_one_of_string_underscore_default_unchanged() -> None:
         cv.one_of("a-b", string=True)("a_b")
 
 
-def test_one_of_rejects_boolean_matching_int_option() -> None:
+@pytest.mark.parametrize("value", (True, False))
+def test_one_of_rejects_boolean_matching_int_option(value: object) -> None:
     # bool is an int subclass (True == 1): the raw boolean used to pass the
     # membership check and flow into the config unconverted
     with pytest.raises(Invalid, match="Unknown value"):
-        cv.one_of(1, 2, 4, 8)(True)
+        cv.one_of(1, 2, 4, 8)(value)
+
+
+@pytest.mark.parametrize("value", (True, False))
+def test_one_of_rejects_boolean_matching_float_option(value: object) -> None:
+    # float_ would coerce True to 1.0 before the membership check, so the
+    # boolean guard has to run before the coercions
+    with pytest.raises(Invalid, match="Unknown value"):
+        cv.one_of(0.0, 1.0, 2.0, float=True)(value)
+
+
+@pytest.mark.parametrize("value", (True, False))
+def test_one_of_rejects_boolean_matching_string_option(value: object) -> None:
+    with pytest.raises(Invalid, match="Unknown value"):
+        cv.one_of("on", "off", string=True)(value)
 
 
 def test_one_of_accepts_boolean_options() -> None:
