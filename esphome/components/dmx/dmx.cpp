@@ -620,22 +620,9 @@ void DMXComponent::setup() {
     ESP_LOGI(TAG, "DMX transmitter enabled");
   }
 
-#ifdef USE_NUMBER
-  // Publish the initial state of all TX Number entities.
-  // This ensures that Home Assistant receives a known value
-  // immediately after the DMX component has been initialized.
-  for (auto &entry : this->tx_numbers_) {
-    if (entry.number == nullptr) {
-      continue;
-    }
-
-    if (entry.channel < 1 || entry.channel > 512) {
-      ESP_LOGW(TAG, "Ignoring TX Number registered for invalid channel %u", static_cast<unsigned>(entry.channel));
-      continue;
-    }
-
-    entry.number->publish_state(static_cast<float>(this->get_tx_channel(entry.channel)));
-  }
+#ifdef USE_DMX_TX_NUMBER_PUBLISHER
+  if (this->tx_number_publisher_ != nullptr)
+    this->tx_number_publisher_(this->tx_data_);
 #endif
 }
 
@@ -724,67 +711,6 @@ void DMXComponent::loop() {
     }
   }
 }
-
-#if defined(USE_SENSOR) && defined(USE_NUMBER)
-void DMXComponent::publish_dynamic_sensor_(DynamicChannelSensor &ds, size_t received_size) {
-  auto no_channel = [&ds]() {
-    if (!std::isnan(ds.sensor->get_raw_state())) {
-      ds.sensor->publish_state(NAN);
-    }
-  };
-
-  if (ds.channel_number == nullptr || !ds.channel_number->has_state()) {
-    ds.last_channel = 0;
-    no_channel();
-    return;
-  }
-
-  const float channel_value = ds.channel_number->state;
-
-  if (!std::isfinite(channel_value) || channel_value < 1.0f || channel_value > 512.0f) {
-    ds.last_channel = 0;
-    no_channel();
-    return;
-  }
-
-  const uint16_t channel = static_cast<uint16_t>(channel_value);
-
-  if (static_cast<float>(channel) != channel_value) {
-    ds.last_channel = 0;
-    no_channel();
-    return;
-  }
-
-  const bool channel_changed = channel != ds.last_channel;
-  ds.last_channel = channel;
-
-  // Do not publish cached data after a DMX timeout.
-  if (this->rx_timeout_triggered_) {
-    if (!ds.sensor->has_state() || ds.sensor->get_raw_state() != -1.0f) {
-      ds.sensor->publish_state(-1);
-    }
-    return;
-  }
-
-  // A newly selected channel can use its cached value, even if
-  // it is not present in the current short DMX frame.
-  if (channel_changed && !this->received_channels_.test(channel)) {
-    no_channel();
-    return;
-  }
-
-  // If this is the same channel and it is missing from the current
-  // short frame, keep the previously published value.
-  if (!channel_changed && channel >= received_size) {
-    return;
-  }
-
-  const float value = static_cast<float>(this->rx_data_[channel]);
-  if (!ds.sensor->has_state() || ds.sensor->get_raw_state() != value) {
-    ds.sensor->publish_state(value);
-  }
-}
-#endif  // USE_SENSOR && USE_NUMBER
 
 #ifdef USE_SENSOR
 void DMXComponent::publish_inputs_(const std::bitset<513> &updated_channels) {

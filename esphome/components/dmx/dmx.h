@@ -47,10 +47,6 @@ static constexpr size_t DMX_STATIC_SENSOR_COUNT = 0;
 static constexpr size_t DMX_DYNAMIC_SENSOR_COUNT = 0;
 #endif
 
-#ifndef DMX_TX_NUMBER_COUNT
-static constexpr size_t DMX_TX_NUMBER_COUNT = 0;
-#endif
-
 namespace esphome::dmx {
 
 enum class DMXMode : uint8_t {
@@ -169,9 +165,8 @@ class DMXComponent : public Component {
   }
 #endif
 
-#ifdef USE_NUMBER
-  SLOT_LIST_REQUIRES(DMX_TX_NUMBER_COUNT)
-  void register_tx_number(uint16_t channel, number::Number *number) { this->tx_numbers_.push_back({channel, number}); }
+#ifdef USE_DMX_TX_NUMBER_PUBLISHER
+  HUB_PUBLISHER(tx_number, const uint8_t *)
 #endif
 
  protected:

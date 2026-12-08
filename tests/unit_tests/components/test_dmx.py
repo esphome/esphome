@@ -1,10 +1,13 @@
 """Configuration validation tests for DMX."""
 
 from pathlib import Path
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
 from esphome import config
+import esphome.codegen as cg
+from esphome.components.dmx import number as dmx_number
 from esphome.core import CORE
 
 
@@ -79,4 +82,29 @@ def test_duplicate_channels_across_platforms(tmp_path: Path) -> None:
     )
     assert any(
         "DMX channel 31 is used more than once" in str(err) for err in result.errors
+    )
+
+
+@pytest.mark.asyncio
+async def test_tx_number_initial_states_use_their_channels() -> None:
+    numbers = AsyncMock()
+    numbers.create.side_effect = [cg.MockObj("first"), cg.MockObj("last")]
+    hub = cg.MockObj("hub", "->")
+    config = {
+        "dmx_id": "hub",
+        "channels": [{"channel": 1}, {"channel": 512}],
+    }
+
+    with (
+        patch.object(dmx_number.cg, "get_variable", AsyncMock(return_value=hub)),
+        patch.object(dmx_number, "SubEntities", return_value=numbers),
+    ):
+        await dmx_number.to_code(config)
+    CORE.flush_tasks()
+
+    assert "::first->publish_state(esphome__arg_values[1]);" in CORE.cpp_global_section
+    assert "::last->publish_state(esphome__arg_values[512]);" in CORE.cpp_global_section
+    assert (
+        "hub->set_tx_number_publisher(esphome__hub__tx_number_fn);"
+        in CORE.cpp_main_section
     )

@@ -55,11 +55,13 @@ register_dynamic_channel_sensor = cg.slot_list(
     DOMAIN,
 )
 
-register_tx_number = cg.slot_list(
-    "DMX_TX_NUMBER_COUNT",
-    "register_tx_number",
-    DOMAIN,
+TX_NUMBER_PUBLISHER = cg.HubFunction(
+    "tx_number",
+    cg.void,
+    [(cg.uint8.operator("const").operator("ptr"), "values")],
+    define="USE_DMX_TX_NUMBER_PUBLISHER",
 )
+TX_VALUES = TX_NUMBER_PUBLISHER.param("values")
 
 # Platform domain -> function returning (channel, config_path) claims.
 _CHANNEL_CLAIM_EXTRACTORS = {}

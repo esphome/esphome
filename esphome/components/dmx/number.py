@@ -1,5 +1,6 @@
 from dataclasses import replace
 
+from esphome.automation import parent_ref
 import esphome.codegen as cg
 from esphome.components import number
 import esphome.config_validation as cv
@@ -12,9 +13,10 @@ from . import (
     CONF_MODE,
     MODE_RX,
     MODE_TX,
+    TX_NUMBER_PUBLISHER,
+    TX_VALUES,
     DMXComponent,
     register_channel_claims,
-    register_tx_number,
     validate_unique_channels,
 )
 
@@ -96,4 +98,6 @@ async def to_code(config):
             step=1,
         )
 
-        cg.add(register_tx_number(parent, channel, number_var))
+        TX_NUMBER_PUBLISHER.add(
+            parent, parent_ref(number_var).publish_state(TX_VALUES[channel])
+        )
