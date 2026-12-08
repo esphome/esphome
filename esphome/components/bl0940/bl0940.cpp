@@ -79,7 +79,14 @@ void BL0940::restore_calibrations(uint8_t slot_mask) {
 #endif
 
 void BL0940::setup() {
+#ifdef USE_BL0940_NUMBER
   this->recalibrate_();
+#else
+  this->voltage_reference_cal_ = this->voltage_reference_;
+  this->current_reference_cal_ = this->current_reference_;
+  this->power_reference_cal_ = this->power_reference_;
+  this->energy_reference_cal_ = this->energy_reference_;
+#endif
 
   for (auto *i : BL0940_INIT) {
     this->write_byte(this->write_command_), this->write_array(i, 5);
