@@ -425,15 +425,13 @@ def _validate_endpoint(config: ConfigType) -> ConfigType:
 
 
 def _validate_cluster(config):
-    for attr in config.get(CONF_ATTRIBUTES, []):
-        if (
-            isinstance(config.get(CONF_CLUSTER_ID), int)
-            and config.get(CONF_CLUSTER_ID) >= 0xFC00
-            and not {CONF_TYPE, CONF_ACCESS} <= attr.keys()
-        ):
-            raise cv.Invalid(
-                f"Parameters {CONF_TYPE} and {CONF_ACCESS} are need for all attributes in custom cluster."
-            )
+    cluster_id = config[CONF_CLUSTER_ID]
+    if isinstance(cluster_id, int) and cluster_id >= 0xFC00:
+        for attr in config.get(CONF_ATTRIBUTES, []):
+            if CONF_ACCESS not in attr:
+                raise cv.Invalid(
+                    f"Attribute {attr[CONF_ATTRIBUTE_ID]} in custom cluster requires '{CONF_ACCESS}'."
+                )
     attr_ids = [attr[CONF_ATTRIBUTE_ID] for attr in config.get(CONF_ATTRIBUTES, [])]
     duplicates = [str(attr) for attr in set(attr_ids) if attr_ids.count(attr) > 1]
     if duplicates:
@@ -459,9 +457,7 @@ _ESP32_ATTRIBUTE_SCHEMA = cv.Schema(
         cv.Required(CONF_TYPE): cv.enum(ATTR_TYPE, upper=True),
         cv.Optional(CONF_ACCESS): cv.enum(ATTR_ACCESS, upper=True),
         cv.Optional(CONF_VALUE): cv.valid,
-        cv.Optional(CONF_REPORT): cv.Any(
-            cv.enum(REPORT, lower=True),
-        ),
+        cv.Optional(CONF_REPORT): cv.enum(REPORT, lower=True),
     }
 )
 
@@ -617,7 +613,11 @@ async def esp32_to_code(config: ConfigType) -> "MockObj":
         )
     )
     for ep_num, ep in ep_dict.items():
-        cg.add(var.create_default_cluster(ep_num, DEVICE_ID[ep[CONF_DEVICE_TYPE]]))
+        cg.add(
+            var.create_default_cluster(
+                ep_num, DEVICE_ID.get(ep[CONF_DEVICE_TYPE], ep[CONF_DEVICE_TYPE])
+            )
+        )
         for cl in ep.get(CONF_CLUSTERS, []):
             cg.add(
                 var.add_cluster(
