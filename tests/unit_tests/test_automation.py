@@ -10,6 +10,7 @@ import pytest
 from esphome.automation import (
     _COLLECTED_ACTION,
     ACTION_REGISTRY,
+    CONDITION_REGISTRY,
     CONF_CHOICE_ID,
     CONF_CHOOSE,
     IN_RANGE_CHECK,
@@ -3221,6 +3222,107 @@ async def test_inline_while_checks_condition_and_stops() -> None:
     assert "while (true) {" in text
     assert "if (!esphome__condition)\n" in text
     assert text.count("if (!esphome__running)") == 2
+
+
+@pytest.fixture
+def apply_condition_registry(apply_actions: None) -> Generator[None]:
+    """Register the apply condition ``my.ready`` beside the built-in conditions."""
+    conditions = Registry()
+    conditions.update(CONDITION_REGISTRY)
+    with patch("esphome.automation.CONDITION_REGISTRY", conditions):
+        register_apply_condition(
+            "my.ready", {cv.Required(CONF_ID): cv.use_id(cg.Component)}, "is_ready()"
+        )
+        yield
+
+
+def _ready_condition(id_: str) -> ConfigType:
+    return {
+        "my.ready": {CONF_ID: COMPONENT_ID},
+        CONF_TYPE_ID: ID(
+            id_, is_declaration=True, type=ApplyCondition, is_manual=False
+        ),
+    }
+
+
+def _condition_group(type_: MockObj, *items: ConfigType) -> ConfigType:
+    key = "not" if type_ is NotCondition else "and"
+    return {
+        key: items[0] if type_ is NotCondition else list(items),
+        CONF_TYPE_ID: ID("grp", is_declaration=True, type=type_, is_manual=False),
+    }
+
+
+_NO_USER_CODE_CONDITIONS = {
+    "apply": lambda: _ready_condition("rdy"),
+    "and_of_apply": lambda: _condition_group(
+        AndCondition, _ready_condition("rdy1"), _ready_condition("rdy2")
+    ),
+    "not_apply": lambda: _condition_group(NotCondition, _ready_condition("rdy")),
+}
+_USER_CODE_CONDITIONS = {
+    "lambda": _inline_condition,
+    "and_with_lambda": lambda: _condition_group(
+        AndCondition, _ready_condition("rdy"), _inline_condition()
+    ),
+    "not_lambda": lambda: _condition_group(NotCondition, _inline_condition()),
+}
+_CONDITION_CASES = [
+    *(pytest.param(f, False, id=k) for k, f in _NO_USER_CODE_CONDITIONS.items()),
+    *(pytest.param(f, True, id=k) for k, f in _USER_CODE_CONDITIONS.items()),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("apply_condition_registry")
+@pytest.mark.parametrize(("condition", "can_stop"), _CONDITION_CASES)
+async def test_inline_if_stop_check_only_after_user_code(
+    condition: Callable[[], ConfigType], can_stop: bool
+) -> None:
+    """Only a condition that can run user code can stop the automation while it is checked."""
+    config = [
+        _action("my.c", "act_c"),
+        _if_action(_action("my.a", "act_a"), condition=condition()),
+    ]
+
+    await build_action_list(config, TEMPLATE_ARG, [])
+
+    assert "Condition" not in CORE.cpp_main_section
+    text = CORE.cpp_global_section
+    after = text[text.index("const bool esphome__condition = ") :]
+    checked = after.split("if (esphome__condition) {")[0]
+    assert ("if (!esphome__running)" in checked) is can_stop
+    # The stop check between the two outer actions stays
+    assert text.count("if (!esphome__running)") == 1 + can_stop
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("apply_condition_registry")
+@pytest.mark.parametrize(("condition", "can_stop"), _CONDITION_CASES)
+async def test_inline_while_stop_check_only_after_user_code(
+    condition: Callable[[], ConfigType], can_stop: bool
+) -> None:
+    config = [
+        {
+            "while": {
+                CONF_CONDITION: condition(),
+                CONF_THEN: [_action("my.a", "act_a")],
+            },
+            CONF_TYPE_ID: ID(
+                "act_w", is_declaration=True, type=WhileAction, is_manual=False
+            ),
+        }
+    ]
+
+    await build_action_list(config, TEMPLATE_ARG, [])
+
+    assert "Condition" not in CORE.cpp_main_section
+    text = CORE.cpp_global_section
+    after = text[text.index("const bool esphome__condition = ") :]
+    checked = after.split("if (!esphome__condition)")[0]
+    assert ("if (!esphome__running)" in checked) is can_stop
+    # The stop check at the end of each pass stays
+    assert text.count("if (!esphome__running)") == 1 + can_stop
 
 
 @pytest.mark.asyncio
