@@ -514,8 +514,11 @@ class WebServer final : public Component, public AsyncWebHandler {
     }
   }
 
+  void __attribute__((noinline, cold)) send_ping_(uint32_t now);
+
   web_server_base::WebServerBase *base_;
   AsyncEventSource events_;
+  RateLimiter<10000> ping_;
 #ifdef USE_WEBSERVER_CAPTIVE
   void handle_not_found_(AsyncWebServerRequest *request);
   web_server_base::CaptiveDNS dns_;
