@@ -507,8 +507,11 @@ async def to_code(config: ConfigType) -> None:
     interrupts_pin2: set[EnumValue] = set()
     for feat, pins in config[CONF_INTERRUPTS].items():
         if feat not in interrupts:
-            # feat requires another config version, skip it
-            continue
+            # feat requires another config version
+            raise cv.Invalid(
+                f"{feat} requires 'use_legacy_config' to be set to '{not legacy}'",
+                path=[CONF_INTERRUPTS],
+            )
         interrupts_pin1.discard(feat)
         interrupts_pin2.discard(feat)
         for pin in pins:
