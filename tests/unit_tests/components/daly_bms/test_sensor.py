@@ -3,7 +3,7 @@
 from typing import Any
 
 from esphome.components.daly_bms import sensor as daly_bms
-from esphome.const import CONF_ID, CONF_NAME
+from esphome.const import CONF_NAME
 from esphome.core import CORE
 
 
@@ -12,7 +12,7 @@ def _validate(config: Any) -> Any:
     CORE.data = {}
     CORE._target_platform = "esp32"  # noqa: SLF001
     CORE.loaded_integrations = set()
-    return daly_bms.CONFIG_SCHEMA({CONF_ID: "hub", **config})
+    return daly_bms.CONFIG_SCHEMA({daly_bms.CONF_BMS_DALY_ID: "hub", **config})
 
 
 def test_remaining_capacity_is_not_typed_as_voltage() -> None:
