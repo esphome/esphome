@@ -65,7 +65,7 @@ static bool get_number_address_range(const number::Number *number_entity, RdmAdd
 // This handler is called for SET_COMMAND.
 // GET uses the library's simple response handler.
 static size_t dmx_dynamic_channel_set_handler(dmx_port_t dmx_num, const rdm_parameter_definition_t *definition,
-                                              const rdm_header_t *header) {
+                                              const rdm_header_t *header, const dmx_rx_lease_t *lease) {
   if (header == nullptr || definition == nullptr) {
     return 0;
   }
@@ -81,7 +81,7 @@ static size_t dmx_dynamic_channel_set_handler(dmx_port_t dmx_num, const rdm_para
   }
 
   uint16_t address = 0;
-  const size_t read_size = rdm_read_pd(dmx_num, "w", &address, header->pdl);
+  const size_t read_size = rdm_read_pd(dmx_num, lease, "w", &address, header->pdl);
 
   if (read_size != sizeof(address)) {
     return rdm_write_nack_reason(dmx_num, header, RDM_NR_FORMAT_ERROR);
@@ -282,8 +282,6 @@ void DMXComponent::register_rdm_channels_() {
 #endif  // ESPHOME_DMX_HAS_RDM
 
 #ifdef ESPHOME_DMX_HAS_RX_TASK
-static constexpr uint32_t RX_SHORT_FRAME_RELEARN_FRAMES = 16;
-
 void DMXComponent::mark_rx_frame_received_() {
 #if CONFIG_FREERTOS_HZ == 1000
   this->rx_last_frame_ms_.store(static_cast<uint32_t>(xTaskGetTickCount()), std::memory_order_release);
@@ -296,37 +294,16 @@ void DMXComponent::mark_rx_frame_received_() {
 void DMXComponent::rx_task_(void *arg) {
   auto *component = static_cast<DMXComponent *>(arg);
   bool receive_error_logged = false;
-  bool short_frames = false;
-  uint32_t short_frame_count = 0;
+  bool packet_error_logged = false;
 
   while (true) {
-    dmx_packet_t packet{};
-
-    const bool full_frame_probe = !short_frames || short_frame_count >= RX_SHORT_FRAME_RELEARN_FRAMES - 1;
-    const size_t received_size = full_frame_probe
-                                     ? dmx_receive_num(component->dmx_port_, &packet, DMX_PACKET_SIZE, portMAX_DELAY)
-                                     : dmx_receive(component->dmx_port_, &packet, portMAX_DELAY);
-
-    if (received_size == 0) {
-      if (packet.err == DMX_ERR_NOT_ENOUGH_SLOTS) {
-        if (short_frames && !full_frame_probe) {
-          short_frame_count++;
-        } else {
-          short_frame_count = 0;
-        }
-        short_frames = true;
-        // The dependency resets its receive head before returning this detection frame.
-        // Its payload is lost, but the received DMX traffic must still reset the timeout.
-        component->mark_rx_frame_received_();
-        App.wake_loop_threadsafe();
-        continue;
-      }
-
+    dmx_rx_lease_t lease{};
+    if (!dmx_receive_pool_next(component->dmx_port_, &lease, portMAX_DELAY)) {
       if (!receive_error_logged) {
-        ESP_LOGW(TAG, "DMX receive timed out or failed");
+        ESP_LOGW(TAG, "Failed to receive a DMX frame from the RX pool");
         receive_error_logged = true;
       }
-      vTaskDelay(pdMS_TO_TICKS(100));
+      vTaskDelay(1);
       continue;
     }
 
@@ -335,69 +312,54 @@ void DMXComponent::rx_task_(void *arg) {
       receive_error_logged = false;
     }
 
-    if (packet.is_rdm) {
+    if (lease.kind == DMX_RX_FRAME_KIND_RDM) {
 #ifdef ESPHOME_DMX_HAS_RDM
-      // Protect RDM parameter updates from concurrent access by the main loop.
-      if (component->rdm_enabled_ && xSemaphoreTake(component->rdm_mutex_, portMAX_DELAY) == pdTRUE) {
-        rdm_send_response(component->dmx_port_);
-        component->rdm_update_pending_.store(true, std::memory_order_release);
-        xSemaphoreGive(component->rdm_mutex_);
-        App.wake_loop_threadsafe();
+      if (component->rdm_enabled_) {
+        if (xSemaphoreTake(component->rdm_mutex_, portMAX_DELAY) == pdTRUE) {
+          rdm_send_response_with_lease(component->dmx_port_, &lease);
+          component->rdm_update_pending_.store(true, std::memory_order_release);
+          xSemaphoreGive(component->rdm_mutex_);
+          App.wake_loop_threadsafe();
+        } else {
+          ESP_LOGE(TAG, "Failed to lock RDM mutex");
+        }
       }
 #endif
-      continue;
-    }
-
-    if (packet.err != DMX_OK && packet.err != DMX_ERR_NOT_ENOUGH_SLOTS) {
-      ESP_LOGW(TAG, "DMX error: %d", packet.err);
-      continue;
-    }
-
-    if (packet.sc != 0x00) {
-      continue;
-    }
-
-    const size_t packet_size = packet.size;
-    if (packet_size == 0 || packet_size > DMX_PACKET_SIZE) {
-      ESP_LOGW(TAG, "Ignoring invalid DMX packet size (%u bytes)", static_cast<unsigned>(packet_size));
-      continue;
-    }
-
-    RxPacket rx_packet{};
-    rx_packet.size = packet_size;
-
-    const size_t bytes_read = dmx_read(component->dmx_port_, rx_packet.data, packet_size);
-    if (bytes_read != packet_size) {
-      ESP_LOGW(TAG, "Incomplete DMX read: expected %u bytes, received %u", static_cast<unsigned>(packet_size),
-               static_cast<unsigned>(bytes_read));
-      continue;
-    }
-
-    if (packet_size == DMX_PACKET_SIZE) {
-      short_frames = false;
-      short_frame_count = 0;
-    } else {
-      short_frames = true;
-      short_frame_count = full_frame_probe ? 0 : short_frame_count + 1;
-    }
-
-    // A valid DMX frame counts as received traffic, even if it contains
-    // only the start code and no channel slots.
-    component->mark_rx_frame_received_();
-
-    if (xSemaphoreTake(component->rx_cache_mutex_, portMAX_DELAY) == pdTRUE) {
-      for (size_t channel = 1; channel < rx_packet.size; channel++) {
-        component->rx_cache_data_[channel] = rx_packet.data[channel];
-        component->rx_pending_channels_.set(channel);
+    } else if (lease.metadata.error != DMX_OK) {
+      if (!packet_error_logged) {
+        ESP_LOGW(TAG, "DMX error: %d", static_cast<int>(lease.metadata.error));
+        packet_error_logged = true;
       }
-
-      xSemaphoreGive(component->rx_cache_mutex_);
     } else {
-      ESP_LOGE(TAG, "Failed to lock RX cache mutex");
+      packet_error_logged = false;
+      if (lease.kind == DMX_RX_FRAME_KIND_DMX && lease.metadata.start_code == 0x00) {
+        const size_t packet_size = lease.metadata.size;
+        if (packet_size == 0 || packet_size > DMX_PACKET_SIZE) {
+          ESP_LOGW(TAG, "Ignoring invalid DMX packet size (%u bytes)", static_cast<unsigned>(packet_size));
+        } else {
+          component->mark_rx_frame_received_();
+          if (xSemaphoreTake(component->rx_cache_mutex_, portMAX_DELAY) == pdTRUE) {
+            for (size_t channel = 1; channel < packet_size; channel++) {
+              component->rx_cache_data_[channel] = lease.data[channel];
+              component->rx_pending_channels_.set(channel);
+            }
+            xSemaphoreGive(component->rx_cache_mutex_);
+          } else {
+            ESP_LOGE(TAG, "Failed to lock RX cache mutex");
+          }
+          App.wake_loop_threadsafe();
+        }
+      }
     }
 
-    // Wake the loop for both frames with slots and frames without slots.
-    App.wake_loop_threadsafe();
+    bool release_error_logged = false;
+    while (!dmx_pool_release_lease(component->dmx_port_, &lease)) {
+      if (!release_error_logged) {
+        ESP_LOGE(TAG, "Failed to release DMX RX lease");
+        release_error_logged = true;
+      }
+      vTaskDelay(1);
+    }
   }
 }
 #endif  // ESPHOME_DMX_HAS_RX_TASK
@@ -428,7 +390,13 @@ void DMXComponent::sync_rdm_to_numbers_() {
 
     uint16_t address = 0;
 
-    if (dmx_parameter_copy(this->dmx_port_, RDM_SUB_DEVICE_ROOT, pid, &address, sizeof(address)) != sizeof(address)) {
+    if (xSemaphoreTake(this->rdm_mutex_, 0) != pdTRUE) {
+      this->rdm_update_pending_.store(true, std::memory_order_release);
+      return;
+    }
+    const size_t copied = dmx_parameter_copy(this->dmx_port_, RDM_SUB_DEVICE_ROOT, pid, &address, sizeof(address));
+    xSemaphoreGive(this->rdm_mutex_);
+    if (copied != sizeof(address)) {
       continue;
     }
 
@@ -438,22 +406,15 @@ void DMXComponent::sync_rdm_to_numbers_() {
     }
 
     // Remember the requested address until the Number entity confirms it.
-    channel.pending_rdm_address = address;
-    channel.pending_number_address = 0;
-    channel.pending_number_address_valid = false;
-    if (channel.number_entity->has_state()) {
-      const float number_state = channel.number_entity->state;
-      if (std::isfinite(number_state) && number_state >= range.min && number_state <= range.max &&
-          std::floor(number_state) == number_state) {
-        channel.pending_number_address = static_cast<uint16_t>(number_state);
-        channel.pending_number_address_valid = true;
-      }
+    if (!channel.rdm_confirmation_pending) {
+      channel.previous_rdm_address = channel.dmx_address;
     }
+    channel.pending_rdm_address = address;
     channel.rdm_confirmation_pending = true;
     channel.rdm_confirmation_started = now;
 
-    channel.number_entity->make_call().set_value(address).perform();
     channel.dmx_address = address;
+    channel.number_entity->make_call().set_value(address).perform();
   }
 #endif
 }
@@ -481,68 +442,72 @@ void DMXComponent::sync_numbers_to_rdm_() {
     const rdm_pid_t pid = static_cast<rdm_pid_t>(RDM_CHANNEL_PID_BASE + i);
 
     const float state = channel.number_entity->state;
-    const bool number_state_valid =
-        std::isfinite(state) && state >= range.min && state <= range.max && std::floor(state) == state;
+    const bool number_state_valid = channel.number_entity->has_state() && std::isfinite(state) && state >= range.min &&
+                                    state <= range.max && std::floor(state) == state;
     uint16_t address = number_state_valid ? static_cast<uint16_t>(state) : 0;
 
+    if (xSemaphoreTake(this->rdm_mutex_, 0) != pdTRUE) {
+      return;
+    }
+    uint16_t rdm_address = 0;
+    if (dmx_parameter_copy(this->dmx_port_, RDM_SUB_DEVICE_ROOT, pid, &rdm_address, sizeof(rdm_address)) !=
+        sizeof(rdm_address)) {
+      xSemaphoreGive(this->rdm_mutex_);
+      continue;
+    }
+    if (rdm_address != channel.dmx_address) {
+      xSemaphoreGive(this->rdm_mutex_);
+      this->rdm_update_pending_.store(true, std::memory_order_release);
+      continue;
+    }
+
+    bool confirmation_timed_out = false;
     // An RDM SET is pending until the Number reports the requested address.
     // Do not overwrite the pending RDM address with an old or intermediate Number state.
     if (channel.rdm_confirmation_pending) {
       if (number_state_valid && address == channel.pending_rdm_address) {
         // The Number confirmed the RDM address.
         channel.rdm_confirmation_pending = false;
-        channel.pending_number_address = 0;
-        channel.pending_number_address_valid = false;
       } else if (now - channel.rdm_confirmation_started >= 2000) {
-        // Keep the accepted RDM address when the Number still has its previous value.
-        const bool number_unchanged =
-            number_state_valid && channel.pending_number_address_valid && address == channel.pending_number_address;
-        if (!number_state_valid || number_unchanged) {
-          address = channel.pending_rdm_address;
-          channel.number_entity->publish_state(address);
-          channel.dmx_address = address;
-          channel.number_state_initialized = true;
-          channel.last_number_address = address;
-          channel.rdm_confirmation_pending = false;
-          channel.pending_number_address = 0;
-          channel.pending_number_address_valid = false;
-          continue;
+        confirmation_timed_out = true;
+        if (!number_state_valid) {
+          address = channel.previous_rdm_address;
         }
-
-        // A different Number value arrived while the RDM update was pending.
-        channel.rdm_confirmation_pending = false;
-        channel.pending_number_address = 0;
-        channel.pending_number_address_valid = false;
       } else {
+        xSemaphoreGive(this->rdm_mutex_);
         continue;
       }
     }
 
-    if (!number_state_valid) {
+    if (!number_state_valid && address == 0) {
+      xSemaphoreGive(this->rdm_mutex_);
       continue;
     }
 
     const bool number_state_changed = !channel.number_state_initialized || channel.last_number_address != address;
-    if (!channel.rdm_confirmation_pending && !number_state_changed) {
+    if (!confirmation_timed_out && !number_state_changed && rdm_address == address) {
       // No Number state change and no pending confirmation to process.
-      continue;
-    }
-
-    uint16_t rdm_address = 0;
-    if (dmx_parameter_copy(this->dmx_port_, RDM_SUB_DEVICE_ROOT, pid, &rdm_address, sizeof(rdm_address)) !=
-        sizeof(rdm_address)) {
+      xSemaphoreGive(this->rdm_mutex_);
       continue;
     }
 
     // Only commit Number state after the RDM value matches or its write succeeds.
     if (rdm_address != address &&
         dmx_parameter_set(this->dmx_port_, RDM_SUB_DEVICE_ROOT, pid, &address, sizeof(address)) != sizeof(address)) {
+      xSemaphoreGive(this->rdm_mutex_);
       continue;
     }
 
     channel.dmx_address = address;
-    channel.number_state_initialized = true;
-    channel.last_number_address = address;
+    if (confirmation_timed_out) {
+      ESP_LOGW(TAG, "RDM: Number did not confirm channel %u within 2 seconds", channel.pending_rdm_address);
+      channel.rdm_confirmation_pending = false;
+    }
+    if (number_state_valid) {
+      channel.number_state_initialized = true;
+      channel.last_number_address = address;
+    }
+    xSemaphoreGive(this->rdm_mutex_);
   }
 #endif  // USE_SENSOR && USE_NUMBER
 }
@@ -715,20 +680,18 @@ void DMXComponent::loop() {
 
 #ifdef ESPHOME_DMX_HAS_RDM
     if (this->rdm_enabled_) {
-      // Protect RDM synchronization from concurrent access by the RX task.
       if (xSemaphoreTake(this->rdm_mutex_, 0) == pdTRUE) {
         this->register_rdm_channels_();
-
-        // Apply RDM address changes received from the controller.
-        if (this->rdm_update_pending_.exchange(false, std::memory_order_acq_rel)) {
-          this->sync_rdm_to_numbers_();
-        }
-
-        // Apply changes made through ESPHome Number entities.
-        this->sync_numbers_to_rdm_();
-
         xSemaphoreGive(this->rdm_mutex_);
       }
+
+      // Apply RDM address changes received from the controller.
+      if (this->rdm_update_pending_.exchange(false, std::memory_order_acq_rel)) {
+        this->sync_rdm_to_numbers_();
+      }
+
+      // Apply changes made through ESPHome Number entities.
+      this->sync_numbers_to_rdm_();
     }
 #endif
 #endif

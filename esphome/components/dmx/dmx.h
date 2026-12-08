@@ -87,8 +87,7 @@ struct RdmChannel {
   number::Number *number_entity{nullptr};
   uint16_t last_number_address{0};
   uint16_t pending_rdm_address{0};
-  uint16_t pending_number_address{0};
-  bool pending_number_address_valid{false};
+  uint16_t previous_rdm_address{0};
   bool number_state_initialized{false};
   bool rdm_confirmation_pending{false};
   uint32_t rdm_confirmation_started{0};
@@ -188,11 +187,6 @@ class DMXComponent : public Component {
 #endif
 
 #ifdef ESPHOME_DMX_HAS_RX_TASK
-  struct RxPacket {
-    size_t size;
-    uint8_t data[DMX_PACKET_SIZE];
-  };
-
   void mark_rx_frame_received_();
   static void rx_task_(void *arg);
 #endif

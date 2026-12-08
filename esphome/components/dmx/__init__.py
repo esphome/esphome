@@ -112,7 +112,7 @@ CONFIG_SCHEMA = cv.Schema(
         cv.Required(CONF_TX_PIN): pins.internal_gpio_pin_number,
         cv.Required(CONF_RX_PIN): pins.internal_gpio_input_pin_number,
         cv.Optional(CONF_RTS_PIN): pins.internal_gpio_pin_number,
-        cv.Optional(CONF_UART_NUM, default=1): cv.int_range(min=0),
+        cv.Optional(CONF_UART_NUM, default=1): cv.int_range(min=0, max=2),
         cv.Optional(CONF_MODE, default=MODE_RX): cv.one_of(
             MODE_RX, MODE_TX, lower=True
         ),
@@ -120,7 +120,7 @@ CONFIG_SCHEMA = cv.Schema(
             CONF_TX_INTERVAL, default="25ms"
         ): cv.positive_time_period_milliseconds,
         cv.Optional(CONF_TIMEOUT): cv.positive_time_period_milliseconds,
-        cv.Optional(CONF_RDM, default=True): cv.boolean,
+        cv.Optional(CONF_RDM): cv.boolean,
     }
 ).extend(cv.COMPONENT_SCHEMA)
 
@@ -132,6 +132,9 @@ def _final_validate(config) -> None:
     uart.validate_uart_num(uart_num)
 
     mode = config[CONF_MODE]
+    if mode == MODE_TX and config.get(CONF_RDM, False):
+        raise cv.Invalid("RDM is only supported in RX mode", [CONF_RDM])
+
     if mode == MODE_TX and CONF_RTS_PIN not in config:
         _LOGGER.warning(
             "dmx: transmitter mode without rts_pin — direction is controlled by "
@@ -171,10 +174,10 @@ async def to_code(config):
     cg.add(var.set_tx_interval(config[CONF_TX_INTERVAL].total_milliseconds))
     if timeout := config.get(CONF_TIMEOUT):
         cg.add(var.set_rx_timeout(timeout.total_milliseconds))
-    cg.add(var.set_rdm_enabled(config[CONF_RDM]))
+    cg.add(var.set_rdm_enabled(config.get(CONF_RDM, config[CONF_MODE] == MODE_RX)))
 
     add_idf_component(
         name="esp_dmx",
         repo="https://github.com/KoenBreeman/esp_dmx.git",
-        ref="25b2528c",
+        ref="e8d28a76",
     )
