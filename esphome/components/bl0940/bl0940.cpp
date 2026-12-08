@@ -67,8 +67,7 @@ void BL0940::setup() {
       continue;
     this->calibration_prefs_[i] = slots[i].number->make_entity_preference<float>();
     float value = 0.0f;
-    if (!this->calibration_prefs_[i].load(&value))
-      value = 0.0f;
+    this->calibration_prefs_[i].load(&value);
     slots[i].number->publish_state(value);
     *slots[i].cal = this->calculate_calibration_value_(value);
   }
@@ -98,17 +97,9 @@ float BL0940::calculate_calibration_value_(float state) { return (100 + state) /
 void BL0940::reset_calibration() {
   ESP_LOGI(TAG, "Resetting calibration defaults...");
 #ifdef USE_BL0940_NUMBER
-  if (this->current_calibration_number_ != nullptr && this->current_cal_ != 1) {
-    this->current_calibration_number_->make_call().set_value(0).perform();
-  }
-  if (this->voltage_calibration_number_ != nullptr && this->voltage_cal_ != 1) {
-    this->voltage_calibration_number_->make_call().set_value(0).perform();
-  }
-  if (this->power_calibration_number_ != nullptr && this->power_cal_ != 1) {
-    this->power_calibration_number_->make_call().set_value(0).perform();
-  }
-  if (this->energy_calibration_number_ != nullptr && this->energy_cal_ != 1) {
-    this->energy_calibration_number_->make_call().set_value(0).perform();
+  for (const auto &slot : this->calibration_slots_()) {
+    if (slot.number != nullptr && *slot.cal != 1)
+      slot.number->make_call().set_value(0).perform();
   }
 #endif
   ESP_LOGD(TAG, "external calibration values restored to initial state");
@@ -123,7 +114,6 @@ void BL0940::apply_calibration(number::Number *number, float value) {
     number->publish_state(value);
     this->calibration_prefs_[i].save(&value);
     *slots[i].cal = this->calculate_calibration_value_(value);
-    ESP_LOGV(TAG, "update calibration %u: %f", static_cast<unsigned>(i), *slots[i].cal);
     this->recalibrate_();
     return;
   }
