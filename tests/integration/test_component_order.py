@@ -47,5 +47,11 @@ async def test_component_order(
 
     assert steps["setup"] == SETUP_ORDER
     assert steps["dump_config"] == SETUP_ORDER
-    for hook in ("on_safe_shutdown", "on_shutdown", "on_powerdown"):
+    for hook in (
+        "on_safe_shutdown",
+        "on_shutdown",
+        "teardown_pending",
+        "teardown_done",
+        "on_powerdown",
+    ):
         assert steps[hook] == SHUTDOWN_ORDER, hook

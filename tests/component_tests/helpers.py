@@ -14,7 +14,10 @@ INTERNAL_BIT = 1 << 24
 
 
 def registered_components(main_cpp: str) -> list[str]:
-    """Ids of the registered components, in registration (APP_COMPONENT_LIST) order."""
+    """Storage ids of the registered components, in registration (APP_COMPONENT_LIST) order.
+
+    A registered alias appears under the id of the storage it points to.
+    """
     table = re.search(r"APP_COMPONENT_LIST PROGMEM = \{(.*)\};", main_cpp).group(1)
     ids = re.findall(r"\b[a-z0-9_]+?__(\w+?)__pstorage\b", table)
     # Fails loudly if the table format changes, so "not registered" checks cannot pass vacuously
