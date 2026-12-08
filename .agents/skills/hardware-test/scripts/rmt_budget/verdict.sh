@@ -22,6 +22,8 @@ one() {
   if [ $rc -eq 0 ]; then
     if table=$(grep "APP_COMPONENT_LIST PROGMEM" "$m" 2>/dev/null); then
       reg=$(printf '%s\n' "$table" | perl -ne 'print "$1 " while /__((?:so|tx|rx)\w*?)__pstorage\b/g')
+      # logger is always registered, so a table with no __pstorage entry at all means the format changed
+      printf '%s\n' "$table" | grep -q "__pstorage" || reg="ERROR: no __pstorage entries in APP_COMPONENT_LIST"
     else
       reg="ERROR: no APP_COMPONENT_LIST in $m"
     fi
