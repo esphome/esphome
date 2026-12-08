@@ -69,6 +69,7 @@ class VBusTransmitter final : public Component {
   State state_{State::STATE_IDLE};
   uint32_t requested_at_{0};
   uint32_t granted_at_{0};
+  uint32_t contention_at_{0};
   uint32_t observed_at_{0};
   uint32_t packet_at_{0};
   uint32_t sent_at_{0};
