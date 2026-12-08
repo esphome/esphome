@@ -20,9 +20,6 @@ class Sensor;
 void log_sensor(const char *tag, const char *prefix, const char *type, Sensor *obj);
 
 #define LOG_SENSOR(prefix, type, obj) log_sensor(TAG, prefix, LOG_STR_LITERAL(type), obj)
-// Replace the empty fallbacks component.h defines when a header includes this one without USE_SENSOR.
-#undef SUB_SENSORS
-#undef LOG_SUB_SENSORS
 /// Log every sensor of obj's SUB_SENSORS() list.
 #define LOG_SUB_SENSORS(obj) (obj)->dump_sub_sensors_(TAG)
 
