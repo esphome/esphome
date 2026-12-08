@@ -112,7 +112,11 @@ void VBusPolling::on_result_(uint32_t grant_id, uint16_t command, uint16_t value
 }
 
 void VBusPolling::loop() {
-  if (this->stopped_ || this->suspended_ || this->in_flight_)
+  if (this->suspended_) {
+    this->disable_loop();
+    return;
+  }
+  if (this->stopped_ || this->in_flight_)
     return;
   const uint32_t now = App.get_loop_component_start_time();
   // Expire one unsent write per pass, before callbacks can enqueue more work.
@@ -160,7 +164,8 @@ void VBusPolling::loop() {
   if (this->transactions_->is_busy())
     return;
   const bool write = !this->writes_.empty();
-  const uint32_t budget = this->transactions_->get_response_timeout() * (write ? 3 : 1);
+  const uint32_t reply_timeout = this->transactions_->get_response_timeout();
+  const uint32_t budget = write ? 2 * reply_timeout + this->transactions_->verify_send_timeout() : reply_timeout;
   if ((!write && this->reads_ >= this->batch_size_) || !this->transmitter_->has_time(this->grant_id_, budget)) {
     this->release_();
     return;
@@ -208,7 +213,6 @@ void VBusPolling::suspend() {
   this->writes_.clear();
   for (auto &entry : this->values_)
     entry.pending = false;
-  this->disable_loop();
   this->transmitter_->cancel_bus();
   this->transactions_->cancel();
   if (active && !this->stopped_) {
