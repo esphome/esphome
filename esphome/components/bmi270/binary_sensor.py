@@ -3,8 +3,11 @@ from esphome.components import binary_sensor
 import esphome.config_validation as cv
 from esphome.const import CONF_TYPE, DEVICE_CLASS_MOTION, ICON_VIBRATE
 from esphome.cpp_generator import MockObj
+import esphome.final_validate as fv
+from esphome.types import ConfigType
 
 from . import CONF_BMI270_ID, BMI270Component
+from .motion import CONF_USE_LEGACY_CONFIG
 
 AUTO_LOAD = ["bmi270"]
 
@@ -63,6 +66,22 @@ CONFIG_SCHEMA = cv.typed_schema(
         **{x: _multiple_tap_schema() for x in (CONF_DOUBLE_TAP, CONF_TRIPLE_TAP)},
     }
 )
+
+
+def _final_validate(config: ConfigType) -> None:
+    bmi270_config = fv.get_declaring_config(config[CONF_BMI270_ID])
+    if bmi270_config.get(CONF_USE_LEGACY_CONFIG) is True and config[CONF_TYPE] in (
+        CONF_SINGLE_TAP,
+        CONF_DOUBLE_TAP,
+        CONF_TRIPLE_TAP,
+    ):
+        raise cv.Invalid(
+            "This binary sensor requires the parent bmi270's 'use_legacy_config' to be set to 'false'",
+            path=[CONF_TYPE],
+        )
+
+
+FINAL_VALIDATE_SCHEMA = _final_validate
 
 
 async def to_code(config):
