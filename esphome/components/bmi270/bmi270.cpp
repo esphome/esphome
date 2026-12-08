@@ -1,4 +1,5 @@
 #include "bmi270.h"
+#include <cstdint>
 #include "bmi270_config.h"
 #include "bmi270_legacy_config.h"
 #include "esphome/core/application.h"
@@ -78,6 +79,8 @@ bool BMI270Component::load_config_file_() {
   return true;
 }
 
+bool BMI270Component::set_features_page(uint8_t page) { return this->write_byte(BMI270_REG_FEAT_PAGE, page); }
+
 void BMI270Component::setup() {
   MotionComponent::setup();
   if (!this->check_chip_id(this, BMI270_REG_CHIP_ID, BMI270_CHIP_ID_VALUE))
@@ -95,17 +98,19 @@ void BMI270Component::setup() {
       this->accel_odr_ | (BMI270_CONF_BWP_NORMAL << BMI270_CONF_BWP_SHIFT) | BMI270_ACC_CONF_PERF_MODE;
   const uint8_t gyr_conf = this->gyro_odr_ | (BMI270_CONF_BWP_NORMAL << BMI270_CONF_BWP_SHIFT) |
                            BMI270_GYR_CONF_NOISE_PERF | BMI270_GYR_CONF_FILTER_PERF;
+  const uint8_t pwr_ctrl_data =
+#ifdef USE_MOTION_TEMPERATURE_PUBLISHER
+      BMI270_PWR_CTRL_IMU & ~(this->temperature_publisher_ != nullptr ? 0x00 : BMI270_PWR_CTRL_TEMP_EN);
+#else
+      BMI270_PWR_CTRL_IMU & ~BMI270_PWR_CTRL_TEMP_EN;
+#endif
   if (!this->setup_check(this->write_byte(BMI270_REG_ACC_CONF, acc_conf) &&
                          this->write_byte(BMI270_REG_ACC_RANGE, this->accel_range_) &&
                          this->write_byte(BMI270_REG_GYR_CONF, gyr_conf) &&
                          this->write_byte(BMI270_REG_GYR_RANGE, this->gyro_range_) &&
-                         this->write_byte(BMI270_REG_PWR_CTRL, BMI270_PWR_CTRL_IMU)))
+                         this->write_byte(BMI270_REG_PWR_CTRL, pwr_ctrl_data)))
     return;
   delay(5);
-
-  // Advanced power save stays off; FIFO self-wakeup on
-  if (!this->setup_check(this->write_byte(BMI270_REG_PWR_CONF, BMI270_PWR_CONF_FIFO_SELF_WAKEUP)))
-    return;
 
 #ifdef USE_BMI270_BMM150
   // A missing magnetometer only disables magnetometer reporting
@@ -117,6 +122,131 @@ void BMI270Component::setup() {
     }
   }
 #endif
+
+  // Configure advanced features.
+  // The accelerometer needs to be enabled before this,
+  // if not, the advanced features won't enable properly.
+  if (!this->any_motion_callback_.empty()) {
+    uint8_t BMI270_PAGE_ANYMO;
+    uint8_t BMI270_REG_ANYMO_1;
+    uint8_t BMI270_REG_ANYMO_2;
+    if (this->use_legacy_config_) {
+#ifdef USE_BMI270_LEGACY_CONFIG
+      BMI270_PAGE_ANYMO = BMI270_LEGACY_PAGE_ANYMO;
+      BMI270_REG_ANYMO_1 = BMI270_LEGACY_REG_ANYMO_1;
+      BMI270_REG_ANYMO_2 = BMI270_LEGACY_REG_ANYMO_2;
+#endif
+    } else {
+#ifdef USE_BMI270_NON_LEGACY_CONFIG
+      BMI270_PAGE_ANYMO = BMI270_NON_LEGACY_PAGE_ANYMO;
+      BMI270_REG_ANYMO_1 = BMI270_NON_LEGACY_REG_ANYMO_1;
+      BMI270_REG_ANYMO_2 = BMI270_NON_LEGACY_REG_ANYMO_2;
+#endif
+    }
+
+    if (!this->setup_check(set_features_page(BMI270_PAGE_ANYMO)))
+      return;
+
+    // Set duration, enable all 3 axes
+    uint16_t anymo_1_data = this->any_motion_duration_ | BMI270_ANYMO_1_ALL_AXES;
+    if (!this->setup_check(this->write_bytes(BMI270_REG_ANYMO_1, reinterpret_cast<const uint8_t *>(&anymo_1_data), 2)))
+      return;
+
+    // Set threshold, assign output to bit 6 of INT_STATUS_0, and enable any motion (ANYMO)
+    uint16_t anymo_2_data = this->any_motion_threshold_ | (0x7 << 11) | BMI270_ANYMO_2_EN;
+    if (!this->setup_check(this->write_bytes(BMI270_REG_ANYMO_2, reinterpret_cast<const uint8_t *>(&anymo_2_data), 2)))
+      return;
+  }
+
+  if (!this->no_motion_callback_.empty()) {
+    uint8_t BMI270_PAGE_NOMO;
+    uint8_t BMI270_REG_NOMO_1;
+    uint8_t BMI270_REG_NOMO_2;
+    if (this->use_legacy_config_) {
+#ifdef USE_BMI270_LEGACY_CONFIG
+      BMI270_PAGE_NOMO = BMI270_LEGACY_PAGE_NOMO;
+      BMI270_REG_NOMO_1 = BMI270_LEGACY_REG_NOMO_1;
+      BMI270_REG_NOMO_2 = BMI270_LEGACY_REG_NOMO_2;
+#endif
+    } else {
+#ifdef USE_BMI270_NON_LEGACY_CONFIG
+      BMI270_PAGE_NOMO = BMI270_NON_LEGACY_PAGE_NOMO;
+      BMI270_REG_NOMO_1 = BMI270_NON_LEGACY_REG_NOMO_1;
+      BMI270_REG_NOMO_2 = BMI270_NON_LEGACY_REG_NOMO_2;
+#endif
+    }
+
+    if (!this->setup_check(set_features_page(BMI270_PAGE_NOMO)))
+      return;
+
+    // Set duration, enable all 3 axes
+    uint16_t nomo_1_data = this->no_motion_duration_ | BMI270_NOMO_1_ALL_AXES;
+    if (!this->setup_check(this->write_bytes(BMI270_REG_NOMO_1, reinterpret_cast<const uint8_t *>(&nomo_1_data), 2)))
+      return;
+    // Set threshold, and assign output to bit 5 of INT_STATUS_0, and enable no motion (NOMO)
+    uint16_t nomo_2_data = this->no_motion_threshold_ | (0x6 << 11) | BMI270_NOMO_2_EN;
+    if (!this->setup_check(this->write_bytes(BMI270_REG_NOMO_2, reinterpret_cast<const uint8_t *>(&nomo_2_data), 2)))
+      return;
+  }
+  if (!this->significant_motion_callback_.empty()) {
+    uint8_t BMI270_PAGE_SIGMO;
+    uint8_t BMI270_REG_SIGMO_1;
+    uint8_t BMI270_REG_SIGMO_2;
+    if (this->use_legacy_config_) {
+#ifdef USE_BMI270_LEGACY_CONFIG
+      BMI270_PAGE_SIGMO = BMI270_LEGACY_PAGE_SIGMO;
+      BMI270_REG_SIGMO_1 = BMI270_LEGACY_REG_SIGMO_1;
+      BMI270_REG_SIGMO_2 = BMI270_LEGACY_REG_SIGMO_2;
+#endif
+    } else {
+#ifdef USE_BMI270_NON_LEGACY_CONFIG
+      BMI270_PAGE_SIGMO = BMI270_NON_LEGACY_PAGE_SIGMO;
+      BMI270_REG_SIGMO_1 = BMI270_NON_LEGACY_REG_SIGMO_1;
+      BMI270_REG_SIGMO_2 = BMI270_NON_LEGACY_REG_SIGMO_2;
+#endif
+    }
+
+    if (!this->setup_check(set_features_page(BMI270_PAGE_SIGMO)))
+      return;
+
+    // Set duration
+    uint16_t sigmo_1_data = this->significant_motion_duration_;
+    if (!this->setup_check(this->write_bytes(BMI270_REG_SIGMO_1, reinterpret_cast<const uint8_t *>(&sigmo_1_data), 2)))
+      return;
+    // Enable significant motion (SIGMO), and assign output to bit 0 of INT_STATUS_0
+    uint16_t sigmo_2_data = BMI270_SIGMO_2_EN | (0x1 << 1);
+    if (!this->setup_check(this->write_bytes(BMI270_REG_SIGMO_2, reinterpret_cast<const uint8_t *>(&sigmo_2_data), 2)))
+      return;
+  }
+
+  // Enable interrupts
+  // Map advanced features interrupts to BMI270_REG_INT_STATUS_0/1 and INT1/2 pins
+  if (!this->setup_check(this->write_byte(BMI270_REG_INT1_MAP_FEAT, pins_interrupts_[0])))
+    return;
+  if (!this->setup_check(this->write_byte(BMI270_REG_INT2_MAP_FEAT, pins_interrupts_[1])))
+    return;
+  // Map data ready interrupts and others to BMI270_REG_INT_STATUS_0/1 and INT1/2 pins
+  if (!this->setup_check(this->write_byte(BMI270_REG_INT_MAP_DATA, 0x00)))
+    return;
+
+  // Configure INT pins
+  uint8_t int1_io_ctrl_data = static_cast<uint8_t>(this->pin1_level_) | static_cast<uint8_t>(this->pin1_output_mode_) |
+                              (this->pin1_output_enabled_ ? BMI270_INT_IO_CTRL_OUTPUT_EN : 0x0) |
+                              (this->pin1_input_enabled_ ? BMI270_INT_IO_CTRL_INPUT_EN : 0x0);
+  if (!this->setup_check(this->write_byte(BMI270_REG_INT1_IO_CTRL, int1_io_ctrl_data)))
+    return;
+
+  uint8_t int2_io_ctrl_data = static_cast<uint8_t>(this->pin2_level_) | static_cast<uint8_t>(this->pin2_output_mode_) |
+                              (this->pin2_output_enabled_ ? BMI270_INT_IO_CTRL_OUTPUT_EN : 0x0) |
+                              (this->pin2_input_enabled_ ? BMI270_INT_IO_CTRL_INPUT_EN : 0x0);
+  if (!this->setup_check(this->write_byte(BMI270_REG_INT2_IO_CTRL, int2_io_ctrl_data)))
+    return;
+
+  // Configure advanced power save and FIFO self-wakeup
+  uint8_t pwr_conf_data = (this->power_save_enabled_ ? BMI270_PWR_CONF_ADV_POWER_SAVE : 0x00) |
+                          (this->fifo_self_wakeup_ ? BMI270_PWR_CONF_FIFO_SELF_WAKEUP : 0x00);
+  if (!this->setup_check(this->write_byte(BMI270_REG_PWR_CONF, pwr_conf_data)))
+    return;
 }
 
 #ifdef USE_BMI270_BMM150
@@ -182,10 +312,12 @@ const LogString *BMI270Component::setup_magnetometer_() {
   if (!this->write_aux_register_(BMM150_REG_OP_MODE, BMM150_CMD_NORMAL_MODE_ODR_30HZ))
     return LOG_STR("normal mode");
 
+  uint8_t pwr_ctrl_data;
   if (!(this->write_byte(BMI270_REG_AUX_IF_CONF, BMI270_AUX_IF_CONF_FCU_WRITE_EN | BMI270_AUX_IF_CONF_MAN_RD_BURST_8 |
                                                      BMI270_AUX_IF_CONF_RD_BURST_8) &&
         this->write_byte(BMI270_REG_AUX_RD_ADDR, BMM150_REG_DATA_X_LSB) &&
-        this->write_byte(BMI270_REG_PWR_CTRL, BMI270_PWR_CTRL_IMU | BMI270_PWR_CTRL_AUX_EN)))
+        this->read_byte(BMI270_REG_PWR_CTRL, &pwr_ctrl_data) &&
+        this->write_byte(BMI270_REG_PWR_CTRL, pwr_ctrl_data | BMI270_PWR_CTRL_AUX_EN)))
     return LOG_STR("auto-burst mode");
   return nullptr;
 }
@@ -211,12 +343,122 @@ void BMI270Component::dump_config() {
   MotionComponent::dump_config();
 }
 
+void BMI270Component::set_any_motion_duration(uint32_t d) {
+  // Register is 13 bits, max value should be 8191 * 20
+  const uint32_t max_value = 8191 * 20;
+  if (d % 20 != 0 || d > max_value) {
+    ESP_LOGE(TAG, "any_motion_duration must be divisible by 20, and be between 0ms and %lums, received %lums",
+             max_value, d);
+    return;
+  }
+  this->any_motion_duration_ = static_cast<uint16_t>(d / 20);
+}
+void BMI270Component::set_any_motion_threshold(uint16_t t) {
+  if (t > 1000) {
+    ESP_LOGE(TAG, "any_motion_threshold must be between 0 and 1000 milligravity, received %u milligravity", t);
+    return;
+  }
+  // Register is 11 bits (0-2047), represents 0-1000 milligravity, transpose and round to the nearest unit
+  this->any_motion_threshold_ = static_cast<uint16_t>((static_cast<uint32_t>(t) * 2047 + 500) / 1000);
+}
+void BMI270Component::set_no_motion_duration(uint32_t d) {
+  // Register is 13 bits, max value should be 8191 * 20
+  const uint32_t max_value = 8191 * 20;
+  if (d % 20 != 0 || d > max_value) {
+    ESP_LOGE(TAG, "no_motion_duration must be divisible by 20, and be between 0ms and %lums, received %lums", max_value,
+             d);
+    return;
+  }
+  this->no_motion_duration_ = static_cast<uint16_t>(d / 20);
+}
+void BMI270Component::set_no_motion_threshold(uint16_t t) {
+  if (t > 1000) {
+    ESP_LOGE(TAG, "no_motion_threshold must be between 0 and 1000 milligravity, received %u milligravity", t);
+    return;
+  }
+  // Register is 11 bits (0-2047), represents 0-1000 milligravity, transpose and round to the nearest unit
+  this->no_motion_threshold_ = static_cast<uint16_t>((static_cast<uint32_t>(t) * 2047 + 500) / 1000);
+}
+void BMI270Component::set_significant_motion_duration(uint32_t d) {
+  // Register is 13 bits, max value should be 8191 * 20
+  const uint32_t max_value = 8191 * 20;
+  if (d % 20 != 0 || d > max_value) {
+    ESP_LOGE(TAG, "significant_motion_duration must be divisible by 20, and be between 0ms and %lums, received %lums",
+             max_value, d);
+    return;
+  }
+  this->significant_motion_duration_ = static_cast<uint16_t>(d / 20);
+}
+void BMI270Component::set_pins_interrupts(std::array<BMI270Interrupts, 11> pin1_ints,
+                                          std::array<BMI270Interrupts, 11> pin2_ints) {
+  std::array<BMI270Interrupts, 11> pins_ints[2] = {pin1_ints, pin2_ints};
+  this->pins_interrupts_[0] = 0x00;  // Reset
+  this->pins_interrupts_[1] = 0x00;  // Reset
+
+  for (int i = 0; i < 2; i++) {
+    for (int j = 0; j < pins_ints[i].size(); j++) {
+      BMI270Interrupts interrupt = pins_ints[i][j];
+      uint8_t bit;
+      switch (interrupt) {
+        // These apply to both legacy and non-legacy configs
+        case BMI270_INTERRUPT_SIGNIFICANT_MOTION:
+          bit = 0;
+          break;
+        case BMI270_INTERRUPT_STEP_COUNTER:
+          bit = 1;
+          break;
+        case BMI270_INTERRUPT_NO_MOTION:
+          bit = 5;
+          break;
+        case BMI270_INTERRUPT_ANY_MOTION:
+          bit = 6;
+          break;
+#ifdef USE_BMI270_LEGACY_CONFIG
+        case BMI270_INTERRUPT_HIGH_LOW_G:
+          bit = 2;
+          break;
+        case BMI270_INTERRUPT_TAP:
+          bit = 3;
+          break;
+        case BMI270_INTERRUPT_FLAT:
+          bit = 4;
+          break;
+        case BMI270_INTERRUPT_ORIENTATION:
+          bit = 7;
+          break;
+#endif
+#ifdef USE_BMI270_NON_LEGACY_CONFIG
+        case BMI270_INTERRUPT_STEP_ACTIVITY:
+          bit = 2;
+          break;
+        case BMI270_INTERRUPT_WRIST_WEAR:
+          bit = 3;
+          break;
+        case BMI270_INTERRUPT_WRIST_GESTURE:
+          bit = 4;
+          break;
+#endif
+        case BMI270_INTERRUPT_NONE:
+          continue;
+        default:
+          ESP_LOGE(TAG, "Invalid pins_ints[%d][%d]: %u", i, j, interrupt);
+          continue;
+      }
+      this->pins_interrupts_[i] |= 1 << bit;
+    }
+  }
+}
+
 bool BMI270Component::update_data(motion::MotionData &data) {
   if (this->is_failed())
     return false;
 
-  //  Accelerometer: registers 0x0C–0x11 (6 bytes: x_lsb, x_msb, y_lsb, y_msb, z_lsb, z_msb)
-  // When the magnetometer is active, the 8 aux data bytes (0x04–0x0B) sit directly before
+  // Accel, gyro, sensortime, event, int_status, step_counter_out,
+  // orient_act/wr_gest_act, internal_status, then temperature: 0x0C to 0x23
+  static constexpr uint8_t REG_READ_LEN = BMI270_REG_TEMP_MSB - BMI270_REG_DATA_8 + 1;
+
+  //  Accelerometer: registers 0x0C-0x11 (6 bytes: x_lsb, x_msb, y_lsb, y_msb, z_lsb, z_msb)
+  // When the magnetometer is active, the 8 aux data bytes (0x04-0x0B) sit directly before
   // the accel data, so one burst read from AUX_X_LSB fetches both.
 #ifdef USE_BMI270_BMM150
   const bool read_mag = this->magnetometer_ready_ && this->magnetometer_publisher_ != nullptr;
@@ -249,7 +491,7 @@ bool BMI270Component::update_data(motion::MotionData &data) {
   data.acceleration[motion::Y_AXIS] = encode_value_le<int16_t>(&raw_data[2]) * scale;
   data.acceleration[motion::Z_AXIS] = encode_value_le<int16_t>(&raw_data[4]) * scale;
 
-  // Gyroscope: registers 0x12–0x17 (6 bytes)
+  // Gyroscope: registers 0x12-0x17 (6 bytes)
   // Scale: full-scale range / 2^15
   alignas(4) static constexpr float GYRO_SCALE[] PROGMEM = {
       2000.0f / 32768.0f, 1000.0f / 32768.0f, 500.0f / 32768.0f, 250.0f / 32768.0f, 125.0f / 32768.0f,
@@ -263,7 +505,7 @@ bool BMI270Component::update_data(motion::MotionData &data) {
 
 #ifdef USE_MOTION_TEMPERATURE_PUBLISHER
   if (this->temperature_publisher_ != nullptr) {
-    //  Temperature: registers 0x22–0x23
+    //  Temperature: registers 0x22-0x23
     // Formula from datasheet: T[°C] = raw / 512 + 23
     static constexpr uint8_t TEMP_OFFS = BMI270_REG_TEMP_0 - BMI270_REG_DATA_8;
     int16_t raw_t = encode_value_le<int16_t>(&raw_data[TEMP_OFFS]);
@@ -278,6 +520,52 @@ bool BMI270Component::update_data(motion::MotionData &data) {
     this->magnetometer_publisher_(mag_data);
   }
 #endif
+
+  // Advanced features
+  static constexpr uint8_t INT_STATUS_0_OFFS = BMI270_REG_INT_STATUS_0 - BMI270_REG_DATA_8;
+  uint8_t int_status_0 = raw_data[INT_STATUS_0_OFFS];  // Interrupt status 0
+
+  if (!this->significant_motion_callback_.empty())
+    this->significant_motion_callback_.call(bool(int_status_0 & (1 << 0)));
+  // Not implemented yet (binary sensor examples):
+  // if (!this->step_counter_callback_.empty()) {
+  //   this->step_counter_callback_.call(bool(int_status_0 & (1 << 1)));
+  // }
+#ifdef USE_BMI270_LEGACY_CONFIG
+  // if (!this->high_low_g_callback_.empty()) {
+  //   this->high_low_g_callback_.call(bool(int_status_0 & (1 << 2)));
+  // }
+  // static constexpr uint8_t ORIENT_ACT_OFFS = BMI270_REG_ORIENT_ACT - BMI270_REG_DATA_8;
+  // uint8_t orient_act = raw_data[ORIENT_ACT_OFFS];  // Orientation activity
+  // bool tap = int_status_0 & (1 << 3);
+  // if (!this->single_tap_callback_.empty())
+  //   this->single_tap_callback_.call(bool(tap && orient_act & (1 << 5)));
+  // if (!this->double_tap_callback_.empty())
+  //   this->double_tap_callback_.call(bool(tap && orient_act & (1 << 6)));
+  // if (!this->triple_tap_callback_.empty())
+  //   this->triple_tap_callback_.call(bool(tap && orient_act & (1 << 7)));
+  // if (!this->flat_callback_.empty()) {
+  //   this->flat_callback_.call(bool(int_status_0 & (1 << 4)));
+  // }
+  // if (!this->orientation_callback_.empty()) {
+  //   this->orientation_callback_.call(bool(int_status_0 & (1 << 7)));
+  // }
+#endif
+#ifdef USE_BMI270_NON_LEGACY_CONFIG
+  // if (!this->activity_callback_.empty()) {
+  //   this->activity_callback_.call(bool(int_status_0 & (1 << 2)));
+  // }
+  // if (!this->wrist_wear_wakeup_callback_.empty()) {
+  //   this->wrist_wear_wakeup_callback_.call(bool(int_status_0 & (1 << 3)));
+  // }
+  // if (!this->wrist_gesture_callback_.empty()) {
+  //   this->wrist_gesture_callback_.call(bool(int_status_0 & (1 << 4)));
+  // }
+#endif
+  if (!this->no_motion_callback_.empty())
+    this->no_motion_callback_.call(bool(int_status_0 & (1 << 5)));
+  if (!this->any_motion_callback_.empty())
+    this->any_motion_callback_.call(bool(int_status_0 & (1 << 6)));
   return true;
 }
 
