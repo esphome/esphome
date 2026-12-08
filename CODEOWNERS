@@ -343,6 +343,7 @@ esphome/components/infrared/* @kbx81
 esphome/components/inkbird_ibsth1_mini/* @fkirill
 esphome/components/inkplate/* @jesserockz @JosipKuci
 esphome/components/integration/* @OttoWinter
+esphome/components/internal_flash/* @clydebarrow
 esphome/components/internal_temperature/* @Mat931
 esphome/components/interval/* @esphome/core
 esphome/components/ir_rf_base/* @bdraco @kbx81
@@ -378,6 +379,7 @@ esphome/components/lis2dw12/* @latonita
 esphome/components/lis2dw12_i2c/* @latonita
 esphome/components/lis2dw12_spi/* @latonita
 esphome/components/lis3dh/* @zebble
+esphome/components/littlefs/* @clydebarrow
 esphome/components/lm75b/* @beormund
 esphome/components/ln882h_ble/* @Bl00d-B0b
 esphome/components/ln882h_ble_tracker/* @Bl00d-B0b
@@ -575,6 +577,7 @@ esphome/components/safe_mode/* @jsuanet @kbx81 @paulmonigatti
 esphome/components/samsung/* @jorofi
 esphome/components/scd4x/* @martgras @sjtrny
 esphome/components/script/* @esphome/core
+esphome/components/sd_spi/* @clydebarrow
 esphome/components/sdl/* @bdm310 @clydebarrow
 esphome/components/sdm_meter/* @jesserockz @polyfaces
 esphome/components/sdp3x/* @Azimath
