@@ -593,7 +593,6 @@ async def esp32_to_code(config: ConfigType) -> "MockObj":
     zb_data = CORE.data.get(KEY_ZIGBEE, {})
     ep_dict: dict[int, dict] = zb_data.get(KEY_ZIGBEE_EP, {})
     add_zigbee_defines(ep_dict)
-    print(ep_dict)
 
     # setup zigbee components
     var = cg.new_Pvariable(config[CONF_ID])

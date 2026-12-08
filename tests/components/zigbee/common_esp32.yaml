@@ -102,3 +102,11 @@ zigbee:
             type: uint8
       - id: 8
         role: client
+      - id: 0xFC12
+        role: server
+        attributes:
+          - attribute_id: 1
+            type: uint8
+            value: 3
+            access: READ_WRITE
+            report: enable

@@ -396,6 +396,9 @@ ezb_zcl_cluster_desc_t esphome_zb_default_cluster_dscr_create(uint16_t cluster_i
         // standard clusters are not supported by ezb_zcl_custom_create_cluster_desc
         ESP_LOGE(TAG, "Cluster 0x%04X has no helper; either not supported or missing USE_ZB_CLUSTER_* define?",
                  cluster_id);
+      } else if (cluster_id < 0xFC00) {
+        // reserved cluster id range not supported by ezb_zcl_custom_create_cluster_desc
+        ESP_LOGE(TAG, "Cluster ID 0x%04X is in the reserved range 0x8000 to 0xFBFF", cluster_id);
       }
       ezb_zcl_custom_cluster_config_t config = {0};
       config.cluster_id = cluster_id;
