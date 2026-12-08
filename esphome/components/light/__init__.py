@@ -28,7 +28,6 @@ from esphome.const import (
     CONF_ON_TURN_OFF,
     CONF_ON_TURN_ON,
     CONF_OUTPUT_ID,
-    CONF_PLATFORM as CONF_PLATFORM,
     CONF_POWER_SUPPLY,
     CONF_RESTORE_MODE,
     CONF_RESTORE_STATE,
@@ -624,9 +623,10 @@ def light_schema(
 
 
 def _deprecated_schema_constant(
-    schema: cv.Schema, name: str, type_: LightType | None
+    schema: cv.Schema, type_: LightType | None
 ) -> cv.Schema:
     """A copy of `schema` that warns when a platform builds on it instead of light_schema()."""
+    name = f"{type_.name}_LIGHT_SCHEMA" if type_ is not None else "LIGHT_SCHEMA"
     light_type = type_.name if type_ is not None else "<type>"
 
     def validator(config: ConfigType) -> ConfigType:
@@ -646,20 +646,16 @@ def _deprecated_schema_constant(
 
 
 # Deprecated in 2027.1.0, to be removed in 2027.7.0
-LIGHT_SCHEMA = _deprecated_schema_constant(_LIGHT_SCHEMA, "LIGHT_SCHEMA", None)
+LIGHT_SCHEMA = _deprecated_schema_constant(_LIGHT_SCHEMA, None)
 BINARY_LIGHT_SCHEMA = _deprecated_schema_constant(
-    _BINARY_LIGHT_SCHEMA, "BINARY_LIGHT_SCHEMA", LightType.BINARY
+    _BINARY_LIGHT_SCHEMA, LightType.BINARY
 )
 BRIGHTNESS_ONLY_LIGHT_SCHEMA = _deprecated_schema_constant(
-    _BRIGHTNESS_ONLY_LIGHT_SCHEMA,
-    "BRIGHTNESS_ONLY_LIGHT_SCHEMA",
-    LightType.BRIGHTNESS_ONLY,
+    _BRIGHTNESS_ONLY_LIGHT_SCHEMA, LightType.BRIGHTNESS_ONLY
 )
-RGB_LIGHT_SCHEMA = _deprecated_schema_constant(
-    _RGB_LIGHT_SCHEMA, "RGB_LIGHT_SCHEMA", LightType.RGB
-)
+RGB_LIGHT_SCHEMA = _deprecated_schema_constant(_RGB_LIGHT_SCHEMA, LightType.RGB)
 ADDRESSABLE_LIGHT_SCHEMA = _deprecated_schema_constant(
-    _ADDRESSABLE_LIGHT_SCHEMA, "ADDRESSABLE_LIGHT_SCHEMA", LightType.ADDRESSABLE
+    _ADDRESSABLE_LIGHT_SCHEMA, LightType.ADDRESSABLE
 )
 
 
