@@ -14,6 +14,7 @@ from esphome.components.tflite_micro_runtime import (
     final_validate,
 )
 from esphome.components.tflite_model_io.model_reader import read_model_io
+from esphome.components.tflite_model_source import resolve_model_source
 from esphome.components.tflite_output_processor import CONF_DECODER_ID
 import esphome.config_validation as cv
 from esphome.types import ConfigType
@@ -24,7 +25,6 @@ DOMAIN = "tflite_tabular"
 # The runtime is loaded for the model; only this component appears in the YAML.
 AUTO_LOAD = ["tflite_micro_runtime"]
 MULTI_CONF = True
-FINAL_VALIDATE_SCHEMA = final_validate
 
 tflite_tabular_ns = cg.esphome_ns.namespace("tflite_tabular")
 TabularInputPipeline = tflite_tabular_ns.class_("TabularInputPipeline")
@@ -79,6 +79,24 @@ def validate_model_io(model_path: Path) -> None:
             f"Model '{name}' declares the output {list(output.shape)}; the "
             f"decoder needs [1, classes]"
         )
+    # A single value is read as is; scores go through the classification processor.
+    readable = ("float32", "uint8", "int8") + (
+        ("int32",) if output.shape[1] == 1 else ()
+    )
+    if output.type not in readable:
+        raise cv.Invalid(
+            f"Model '{name}' declares the output type '{output.type}', which the "
+            f"decoder cannot read"
+        )
+
+
+def _final_validate(config: ConfigType) -> None:
+    """Check the model while validating, so a bad one is a config error."""
+    final_validate(config)
+    validate_model_io(resolve_model_source(config)[0])
+
+
+FINAL_VALIDATE_SCHEMA = _final_validate
 
 
 async def configure(var: cg.MockObj, config: ConfigType, model_path: Path) -> None:
