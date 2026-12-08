@@ -154,6 +154,8 @@ class LightData:
     gamma_tables: dict = field(default_factory=dict)  # gamma_value -> fwd_arr
     effect_refs: list[EffectRef] = field(default_factory=list)
     effect_cycle_refs: list[EffectCycleRef] = field(default_factory=list)
+    # id() of a light's ID -> (that ID, its type); the ID is kept so its id() is not reused
+    light_types: dict[int, tuple[ID, "LightType"]] = field(default_factory=dict)
 
 
 _get_data = core_data_accessor(DOMAIN, LightData)
@@ -351,7 +353,7 @@ def _final_validate(config: ConfigType) -> None:
     platform entries across the file, not a single light's own config.
     """
     for light_config in config:
-        if _KEY_LIGHT_TYPE not in light_config:
+        if _light_type(light_config) is None:
             _LOGGER.warning(
                 "The '%s' light platform does not say what kind of light it is; build its schema with "
                 "light.light_schema(<class>, light.LightType.<type>). This will be an error in 2027.7.0",
@@ -514,17 +516,21 @@ class LightType(enum.IntEnum):
     ADDRESSABLE = 3
 
 
-# Set by the typed light schemas; a light without it gets the full LightCall code and a warning
-_KEY_LIGHT_TYPE = "_light_type"
-
-
 def _set_light_type(type_: LightType) -> Callable[[ConfigType], ConfigType]:
     def validator(config: ConfigType) -> ConfigType:
-        # A plain int, so the config can still be dumped as YAML
-        config[_KEY_LIGHT_TYPE] = int(type_)
+        # Kept beside the config, not in it, so the output of `esphome config` still validates
+        light_id = config[CONF_ID]
+        _get_data().light_types[id(light_id)] = (light_id, type_)
         return config
 
     return validator
+
+
+def _light_type(config: ConfigType) -> LightType | None:
+    """The type a typed light schema recorded; None for one built on the bare LIGHT_SCHEMA."""
+    light_id = config[CONF_ID]
+    entry = _get_data().light_types.get(id(light_id))
+    return entry[1] if entry is not None and entry[0] is light_id else None
 
 
 BINARY_LIGHT_SCHEMA = LIGHT_SCHEMA.extend(
@@ -826,7 +832,7 @@ def _light_component_config(config: ConfigType) -> ConfigType:
 
 
 async def register_light(output_var, config):
-    if config.get(_KEY_LIGHT_TYPE) != LightType.BINARY:
+    if _light_type(config) != LightType.BINARY:
         # Compiles in color modes and transitions; a build with only on/off lights leaves them out
         cg.add_define("USE_LIGHT_BRIGHTNESS")
     light_var = cg.new_Pvariable(config[CONF_ID], output_var)

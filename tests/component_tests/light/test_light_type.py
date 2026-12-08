@@ -41,3 +41,11 @@ def test_light_without_type_warns(caplog: pytest.LogCaptureFixture) -> None:
         "The 'custom' light platform does not say what kind of light it is"
         in caplog.text
     )
+
+
+def test_light_type_is_not_in_the_config() -> None:
+    """The type stays out of the config, so the output of `esphome config` validates again."""
+    config = light.BINARY_LIGHT_SCHEMA({"name": "lamp"})
+
+    assert not [key for key in config if key.startswith("_")]
+    assert light._light_type(config) == light.LightType.BINARY
