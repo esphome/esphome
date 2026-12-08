@@ -36,11 +36,11 @@ from .const_esp32 import (
     CONF_ATTRIBUTE_ID,
     CONF_ATTRIBUTES,
     CONF_CLUSTERS,
+    CONF_SCALE,
     CONNECT,
     KEY_ZIGBEE_EP,
     KEY_ZIGBEE_EP_NO_NUM,
     KEY_ZIGBEE_FIRST_EP_CL,
-    SCALE,
 )
 
 _KEY_EP_REFS = "ep_refs"
@@ -54,10 +54,10 @@ def _normalize_cluster_ids(clusters: list[dict[str, Any]]) -> None:
             continue
         if (cluster_name := CLUSTER_ID_BY_VALUE.get(cluster_id)) is not None:
             cluster[CONF_ID] = cluster_name
-        elif not 0x8000 <= cluster_id <= 0xFFFF:
+        elif not 0xFC00 <= cluster_id <= 0xFFFF:
             raise cv.Invalid(
                 f"Unsupported Zigbee cluster ID {cluster_id:#06x}; "
-                "custom cluster IDs must be in the range 0x8000-0xFFFF."
+                "custom cluster IDs must be in the range 0xFC00-0xFFFF."
             )
 
 
@@ -183,7 +183,7 @@ def _pressure_ep(device_type: bool = False) -> dict[str, Any]:
                         CONF_ATTRIBUTE_ID: 0x0,
                         CONF_TYPE: "INT16",
                         CONNECT: True,
-                        SCALE: {
+                        CONF_SCALE: {
                             UNIT_HECTOPASCAL: 1,
                             UNIT_PASCAL: 0.01,
                         },
@@ -211,7 +211,7 @@ SENSOR_EP_CONFIGS: dict[str, dict[str, Any]] = {
                     {
                         CONF_ATTRIBUTE_ID: 0x0,
                         CONF_TYPE: "INT16",
-                        SCALE: 100,
+                        CONF_SCALE: 100,
                         CONNECT: True,
                     },
                 ],
@@ -228,7 +228,7 @@ SENSOR_EP_CONFIGS: dict[str, dict[str, Any]] = {
                     {
                         CONF_ATTRIBUTE_ID: 0x0,
                         CONF_TYPE: "UINT16",
-                        SCALE: 100,
+                        CONF_SCALE: 100,
                         CONNECT: True,
                     },
                 ],
@@ -249,7 +249,7 @@ SENSOR_EP_CONFIGS: dict[str, dict[str, Any]] = {
                         CONF_ATTRIBUTE_ID: 0x0,
                         CONF_TYPE: "UINT16",
                         CONNECT: True,
-                        SCALE: {
+                        CONF_SCALE: {
                             UNIT_LITRE_PER_HOUR: 0.01,
                             UNIT_CUBIC_METER_PER_HOUR: 10,
                         },
@@ -315,7 +315,7 @@ SENSOR_EP_CONFIGS: dict[str, dict[str, Any]] = {
                         CONF_ATTRIBUTE_ID: 0x0000,
                         CONF_TYPE: "SINGLE",
                         CONNECT: True,
-                        SCALE: 0.000001,
+                        CONF_SCALE: 0.000001,
                     },
                     {CONF_ATTRIBUTE_ID: 0x0001, CONF_TYPE: "SINGLE", CONF_VALUE: 0.0},
                     {CONF_ATTRIBUTE_ID: 0x0002, CONF_TYPE: "SINGLE", CONF_VALUE: 0.1},

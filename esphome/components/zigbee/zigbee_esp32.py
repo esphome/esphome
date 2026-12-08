@@ -77,12 +77,12 @@ from .const_esp32 import (
     CONF_ATTRIBUTE_ID,
     CONF_ATTRIBUTES,
     CONF_CLUSTERS,
+    CONF_SCALE,
     CONNECT,
     DEVICE_ID,
     DEVICE_TYPES_WITH_HELPER_CASES,
     KEY_ZIGBEE_ATTRIBUTES,
     KEY_ZIGBEE_EP,
-    SCALE,
 )
 from .zigbee_ep_esp32 import (
     ANALOG_INPUT_EP,
@@ -247,8 +247,8 @@ def validate_sensor_esp32(config: ConfigType) -> ConfigType:
                 f"Device class '{dev_class}' requires one of units {', '.join(ep[ALLOWED_UNITS])}."
             )
         for attr in ep[CONF_CLUSTERS][0][CONF_ATTRIBUTES]:
-            if isinstance(attr.get(SCALE), dict):
-                attr[SCALE] = attr[SCALE][unit]
+            if isinstance(attr.get(CONF_SCALE), dict):
+                attr[CONF_SCALE] = attr[CONF_SCALE][unit]
             if isinstance(attr.get(CONF_LAMBDA), dict):
                 attr[CONF_LAMBDA] = attr[CONF_LAMBDA][unit]
     elif config[CONF_CLUSTER] == "power_config":
@@ -270,7 +270,7 @@ def validate_sensor_esp32(config: ConfigType) -> ConfigType:
                     CONF_ATTRIBUTE_ID: 0x0021,
                     CONF_TYPE: "UINT8",
                     CONNECT: True,
-                    SCALE: 2,  # in 0.5%
+                    CONF_SCALE: 2,  # in 0.5%
                 }
             ]
         elif dev_class == DEVICE_CLASS_VOLTAGE:
@@ -279,7 +279,7 @@ def validate_sensor_esp32(config: ConfigType) -> ConfigType:
                     CONF_ATTRIBUTE_ID: 0x0020,
                     CONF_TYPE: "UINT8",
                     CONNECT: True,
-                    SCALE: 0.01 if unit == "mV" else 10,  # in 100mV
+                    CONF_SCALE: 0.01 if unit == "mV" else 10,  # in 100mV
                     CONF_ACCESS: ATTR_ACCESS["READ"] | ATTR_ACCESS["REPORT"],  # 5
                 }
             ]
@@ -443,21 +443,15 @@ def _validate_custom_attribute(config):
     if (CONF_ACCESS in config) and (config.get(CONF_REPORT) in ["enable", "force"]):
         config[CONF_ACCESS] = ATTR_ACCESS[config[CONF_ACCESS]] | ATTR_ACCESS["REPORT"]
 
-    # Check that size of default value matches CONF_MAX_LENGTH
-    if config[CONF_TYPE] == "STRING" and (
-        config.get(CONF_MAX_LENGTH, 0) > 0
-        and len(config[CONF_VALUE]) > config.get[CONF_MAX_LENGTH]
-    ):
-        raise cv.Invalid(
-            "The default value is larger than the maximum length of the string attribute."
-        )
+    # Set CONF_MAX_LENGTH to string length
+    if config[CONF_TYPE] == "STRING":
+        config[CONF_MAX_LENGTH] = len(config[CONF_VALUE])
 
     return config
 
 
 _ESP32_ATTRIBUTE_SCHEMA = cv.Schema(
     {
-        cv.Optional(CONF_ID): cv.declare_id(ZigbeeAttribute),
         cv.Required(CONF_ATTRIBUTE_ID): cv.uint16_t,
         cv.Required(CONF_TYPE): cv.enum(ATTR_TYPE, upper=True),
         cv.Optional(CONF_ACCESS): cv.enum(ATTR_ACCESS, upper=True),
@@ -465,7 +459,6 @@ _ESP32_ATTRIBUTE_SCHEMA = cv.Schema(
         cv.Optional(CONF_REPORT): cv.Any(
             cv.enum(REPORT, lower=True),
         ),
-        cv.Optional(CONF_MAX_LENGTH): cv.int_range(0, 254),
     }
 )
 
@@ -563,7 +556,7 @@ async def attributes_to_code(
             CLUSTER_ROLE[cl[CONF_ROLE]],
             attr[CONF_ATTRIBUTE_ID],
             ATTR_TYPE[attr[CONF_TYPE]],
-            attr.get(SCALE, 1),
+            attr.get(CONF_SCALE, 1),
             attr.get(CONF_MAX_LENGTH, 0),
         )
         await cg.register_component(attr_var, attr)
@@ -600,6 +593,7 @@ async def esp32_to_code(config: ConfigType) -> "MockObj":
     zb_data = CORE.data.get(KEY_ZIGBEE, {})
     ep_dict: dict[int, dict] = zb_data.get(KEY_ZIGBEE_EP, {})
     add_zigbee_defines(ep_dict)
+    print(ep_dict)
 
     # setup zigbee components
     var = cg.new_Pvariable(config[CONF_ID])
