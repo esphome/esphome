@@ -93,13 +93,14 @@ void BL0940::setup() {
       this->energy_calibration_callback_(this->energy_calibration_number_->state);
     }
   }
+  // The callbacks above may already have run it; the power and energy references depend on all four
+  this->recalibrate_();
+#else
+  this->voltage_reference_cal_ = this->voltage_reference_;
+  this->current_reference_cal_ = this->current_reference_;
+  this->power_reference_cal_ = this->power_reference_;
+  this->energy_reference_cal_ = this->energy_reference_;
 #endif
-
-  // calculate calibrated reference values
-  this->voltage_reference_cal_ = this->voltage_reference_ / this->voltage_cal_;
-  this->current_reference_cal_ = this->current_reference_ / this->current_cal_;
-  this->power_reference_cal_ = this->power_reference_ / this->power_cal_;
-  this->energy_reference_cal_ = this->energy_reference_ / this->energy_cal_;
 
   for (auto *i : BL0940_INIT) {
     this->write_byte(this->write_command_), this->write_array(i, 5);
