@@ -159,28 +159,24 @@ CONFIG_SCHEMA = cv.Schema(
 
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_MIDEA_ID])
-    if CONF_ENERGY_FORMAT in config:
-        cg.add(hub.set_energy_format(config[CONF_ENERGY_FORMAT]))
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_ERROR_CODE, hub.set_error_code_sensor)
-    await sensors(CONF_COMPRESSOR_FREQUENCY, hub.set_compressor_frequency_sensor)
-    await sensors(
-        CONF_COMPRESSOR_TARGET_FREQUENCY, hub.set_compressor_target_frequency_sensor
+    cg.add_optional(hub.set_energy_format, config.get(CONF_ENERGY_FORMAT))
+    await sensor.sub_sensors(config, hub=hub).each(
+        CONF_ERROR_CODE,
+        CONF_COMPRESSOR_FREQUENCY,
+        CONF_COMPRESSOR_TARGET_FREQUENCY,
+        CONF_COMPRESSOR_CURRENT,
+        CONF_COMPRESSOR_VOLTAGE,
+        CONF_INDOOR_COIL_TEMPERATURE,
+        CONF_OUTDOOR_COIL_TEMPERATURE,
+        CONF_DISCHARGE_TEMPERATURE,
+        CONF_INDOOR_FAN_SPEED,
+        CONF_INDOOR_FAN_TARGET_SPEED,
+        CONF_TOTAL_ENERGY,
+        CONF_CURRENT_ENERGY,
+        CONF_REAL_TIME_POWER,
+        CONF_INDOOR_HUMIDITY,
+        CONF_OUTDOOR_FAN_SPEED,
+        CONF_OUTDOOR_UNIT_POWER,
+        CONF_HORIZONTAL_LOUVER_ANGLE,
+        CONF_VERTICAL_LOUVER_ANGLE,
     )
-    await sensors(CONF_COMPRESSOR_CURRENT, hub.set_compressor_current_sensor)
-    await sensors(CONF_COMPRESSOR_VOLTAGE, hub.set_compressor_voltage_sensor)
-    await sensors(CONF_INDOOR_COIL_TEMPERATURE, hub.set_indoor_coil_temperature_sensor)
-    await sensors(
-        CONF_OUTDOOR_COIL_TEMPERATURE, hub.set_outdoor_coil_temperature_sensor
-    )
-    await sensors(CONF_DISCHARGE_TEMPERATURE, hub.set_discharge_temperature_sensor)
-    await sensors(CONF_INDOOR_FAN_SPEED, hub.set_indoor_fan_speed_sensor)
-    await sensors(CONF_INDOOR_FAN_TARGET_SPEED, hub.set_indoor_fan_target_speed_sensor)
-    await sensors(CONF_TOTAL_ENERGY, hub.set_total_energy_sensor)
-    await sensors(CONF_CURRENT_ENERGY, hub.set_current_energy_sensor)
-    await sensors(CONF_REAL_TIME_POWER, hub.set_real_time_power_sensor)
-    await sensors(CONF_INDOOR_HUMIDITY, hub.set_indoor_humidity_sensor)
-    await sensors(CONF_OUTDOOR_FAN_SPEED, hub.set_outdoor_fan_speed_sensor)
-    await sensors(CONF_OUTDOOR_UNIT_POWER, hub.set_outdoor_unit_power_sensor)
-    await sensors(CONF_HORIZONTAL_LOUVER_ANGLE, hub.set_horizontal_louver_angle_sensor)
-    await sensors(CONF_VERTICAL_LOUVER_ANGLE, hub.set_vertical_louver_angle_sensor)
