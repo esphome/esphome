@@ -1203,8 +1203,8 @@ def validate_tx_break(bus: ConfigType, path: list[str], what: str) -> None:
         shared = False
     if shared:
         raise cv.Invalid(
-            f"{what} requires a UART that the logger does not write to: "
-            f"set the logger {CONF_BAUD_RATE} to 0 or move it to another hardware_uart",
+            f"{what} requires a UART that the logger does not write to.  "
+            f"Set the logger {CONF_BAUD_RATE} to 0 or move it to another hardware_uart",
             path=path,
         )
 
