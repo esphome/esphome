@@ -209,12 +209,8 @@ void SGP30Component::dump_config() {
   }
   LOG_UPDATE_INTERVAL(this);
   this->dump_sub_sensors_(TAG);
-  ESP_LOGCONFIG(TAG, "Store baseline: %s", YESNO(this->store_baseline_));
-  if (this->humidity_sensor_ != nullptr && this->temperature_sensor_ != nullptr) {
-    ESP_LOGCONFIG(TAG, "  Compensation:");
-    LOG_SENSOR("    ", "Temperature source:", this->temperature_sensor_);
-    LOG_SENSOR("    ", "Humidity source:", this->humidity_sensor_);
-  } else {
+  ESP_LOGCONFIG(TAG, "  Store baseline: %s", YESNO(this->store_baseline_));
+  if (this->humidity_sensor_ == nullptr || this->temperature_sensor_ == nullptr) {
     ESP_LOGCONFIG(TAG, "  Compensation: No source configured");
   }
 }
