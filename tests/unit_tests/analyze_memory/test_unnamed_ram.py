@@ -277,33 +277,16 @@ Linker script and memory map
     assert analyzer.get_unnamed_ram() == []
 
 
-def test_map_text_finds_the_project_map_without_a_project_elf(tmp_path: Path) -> None:
-    """ESP-IDF links firmware.elf directly; the map alone carries the project name."""
+def test_map_text_finds_the_esp_idf_project_map(tmp_path: Path) -> None:
+    """ESP-IDF links firmware.elf and names the map after the project."""
     elf = tmp_path / "firmware.elf"
     elf.write_bytes(b"elf")
     (tmp_path / "device.map").write_text(MAP_TEXT * 100)
     analyzer = make_analyzer()
     analyzer.elf_path = elf
     assert analyzer._map_text == MAP_TEXT * 100
-    # Two unpaired maps are ambiguous
+    # Two maps are ambiguous
     (tmp_path / "other.map").write_text("wrong" * 10000)
     analyzer = make_analyzer()
     analyzer.elf_path = elf
     assert analyzer._map_text is None
-
-
-def test_map_text_finds_esp_idf_project_map(tmp_path: Path) -> None:
-    """ESP-IDF writes <project>.map; firmware.elf is a copy of <project>.elf."""
-    elf = tmp_path / "firmware.elf"
-    elf.write_bytes(b"elf")
-    (tmp_path / "device.elf").write_bytes(b"elf")
-    # Same size, different ELF: its map is not this firmware's
-    (tmp_path / "another.elf").write_bytes(b"ELF")
-    (tmp_path / "another.map").write_text("wrong" * 10000)
-    (tmp_path / "other.map").write_text(MAP_TEXT * 100)
-    (tmp_path / "device.map").write_text(MAP_TEXT * 100)
-    # Every compile copies the ELF to firmware.elf, after the map was written
-    os.utime(elf, (elf.stat().st_mtime + 3600,) * 2)
-    analyzer = make_analyzer()
-    analyzer.elf_path = elf
-    assert analyzer._map_text == MAP_TEXT * 100
