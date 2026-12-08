@@ -116,8 +116,9 @@ static void publish_known(Sensor *sensor, float value) {
 }
 
 #ifdef USE_BINARY_SENSOR
+// Forward the raw reading: state holds the filtered output, and the filter chain drops repeats itself
 static void publish_binary(binary_sensor::BinarySensor *sensor, bool value) {
-  if (sensor != nullptr && (!sensor->has_state() || sensor->state != value))
+  if (sensor != nullptr)
     sensor->publish_state(value);
 }
 #endif
@@ -383,8 +384,8 @@ template<typename T> static void update(T &property, T value, bool &changed) {
 
 bool Appliance::read_status_fields_(const FrameData &data) {
   const uint8_t *d = data.data();
-  const uint8_t size = data.size();
-  if (size < 18)
+  // The data ends with the message counter and CRC, so the last field read (d[16]) needs 19 bytes
+  if (data.size() < 19)
     return false;
   bool changed = false;
   update(this->state_.status_valid, true, changed);
