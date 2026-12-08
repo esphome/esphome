@@ -50,53 +50,35 @@ def test_rejects_a_uart_in_two_bridges_under_either_key(
         _final_validate(_bridge_config("uart_2", "uart_0"))
 
 
-@pytest.mark.parametrize(
-    ("tcp_uart_conf", "rejected"),
-    [
-        ({"role": "client"}, False),
-        ({"role": "server"}, False),
-        ({"role": "server", "max_connections": 1}, False),
-        ({"role": "server", "max_connections": 2}, True),
-    ],
-    ids=["client", "server", "one_connection", "two_connections"],
-)
+@pytest.mark.parametrize("marked", [False, True], ids=["one_client", "several_clients"])
 @pytest.mark.parametrize("key", [CONF_UART_ID, CONF_PEER_ID])
-def test_rejects_a_tcp_uart_with_several_connections(
-    set_core_config: SetCoreConfigCallable,
-    tcp_uart_conf: ConfigType,
-    rejected: bool,
-    key: str,
+def test_rejects_a_uart_that_serves_several_clients(
+    set_core_config: SetCoreConfigCallable, marked: bool, key: str
 ) -> None:
-    full = uart_full_config(
-        _THREE_UARTS[:1], tcp_uart=[{CONF_ID: ID("tcp_line"), **tcp_uart_conf}]
-    )
-    full.declare_ids.append((ID("tcp_line"), ["tcp_uart", 0, CONF_ID]))
-    _set_config(set_core_config, full)
+    _set_config(set_core_config, uart_full_config(_THREE_UARTS[:2]))
+    if marked:
+        uart.mark_multi_client(ID("uart_1"))
     ids = {
-        key: "tcp_line",
+        key: "uart_1",
         CONF_PEER_ID if key == CONF_UART_ID else CONF_UART_ID: "uart_0",
     }
     config = _bridge_config(ids[CONF_UART_ID], ids[CONF_PEER_ID])
-    if not rejected:
+    if not marked:
         _final_validate(config)
         return
-    with pytest.raises(cv.Invalid, match="set max_connections to 1") as err:
+    with pytest.raises(cv.Invalid, match="serve one client") as err:
         _final_validate(config)
     assert err.value.path == [key]
 
 
-def test_rejects_a_uart_that_passes_on_a_tcp_uart_with_several_connections(
+def test_rejects_a_uart_that_passes_on_one_that_serves_several_clients(
     set_core_config: SetCoreConfigCallable,
 ) -> None:
-    full = uart_full_config(
-        _THREE_UARTS[:2],
-        tcp_uart=[{CONF_ID: ID("tcp_line"), "role": "server", "max_connections": 2}],
-    )
-    full.declare_ids.append((ID("tcp_line"), ["tcp_uart", 0, CONF_ID]))
-    _set_config(set_core_config, full)
+    _set_config(set_core_config, uart_full_config(_THREE_UARTS))
+    uart.mark_multi_client(ID("uart_2"))
     # As uart_split does for its outputs.
-    uart.inherit_settings(ID("uart_1"), ID("tcp_line"))
-    with pytest.raises(cv.Invalid, match="set max_connections to 1") as err:
+    uart.inherit_settings(ID("uart_1"), ID("uart_2"))
+    with pytest.raises(cv.Invalid, match="serve one client") as err:
         _final_validate(_bridge_config("uart_0", "uart_1"))
     assert err.value.path == [CONF_PEER_ID]
 
