@@ -8,20 +8,16 @@ namespace esphome::sensor {
 
 ESPHOME_LOG_TAG(TAG, "sensor");
 
-#ifdef USE_ESP8266
-void log_sub_sensors(const char *tag, const char *labels, Sensor *const *sensors, size_t count) {
+void log_sub_sensors(const char *tag, SubSensorLabels labels, Sensor *const *sensors, size_t count) {
   do {
+#ifdef USE_ESP8266
     log_sensor(tag, "  ", labels, *sensors++);
     labels = progmem_skip_strings(labels, 1);
-  } while (--count);
-}
 #else
-void log_sub_sensors(const char *tag, const char *const *labels, Sensor *const *sensors, size_t count) {
-  do {
     log_sensor(tag, "  ", *labels++, *sensors++);
+#endif
   } while (--count);
 }
-#endif
 
 // Function implementation of LOG_SENSOR macro to reduce code size
 void log_sensor(const char *tag, const char *prefix, const char *type, Sensor *obj) {

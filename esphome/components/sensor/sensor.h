@@ -10,6 +10,7 @@
 
 #include <cmath>
 #include <initializer_list>
+#include <iterator>
 #include <memory>
 
 namespace esphome::sensor {
@@ -25,43 +26,28 @@ void log_sensor(const char *tag, const char *prefix, const char *type, Sensor *o
   sensor::Sensor *name##_sensor_{nullptr}; \
 \
  public: \
-  ESPHOME_SUB_SENSOR_SETTER_(name)
-#define ESPHOME_SUB_SENSOR_SETTER_(name) \
+  ESPHOME_SUB_SENSOR_SET_(name)
+#define ESPHOME_SUB_SENSOR_SET_(name) \
   void set_##name##_sensor(sensor::Sensor *sensor) { this->name##_sensor_ = sensor; }
 
-/// Log the count sensors of a SUB_SENSORS() list; used by its dump method. count must be at least 1.
 #ifdef USE_ESP8266
-/// labels is one flash string with a NUL after each label.
-void log_sub_sensors(const char *tag, const char *labels, Sensor *const *sensors, size_t count);
+using SubSensorLabels = const char *;  // one flash string with a NUL after each label
 #else
-/// One label pointer per sensor, so each label can share storage with an identical string.
-void log_sub_sensors(const char *tag, const char *const *labels, Sensor *const *sensors, size_t count);
+using SubSensorLabels = const char *const *;  // one pointer per label, so identical strings can share storage
 #endif
+/// Log the count sensors of a SUB_SENSORS() list; used by its dump method. count must be at least 1.
+void log_sub_sensors(const char *tag, SubSensorLabels labels, Sensor *const *sensors, size_t count);
 
 /**
- * Declare a list of sub-sensors, each as SUB_SENSOR(name) would, plus dump_sub_sensors_(TAG), which logs them all
- * with LOG_SENSOR("  ", label, ...) output in one call. Entries follow each other with no comma; the // at the end
- * of each line keeps clang-format from joining them:
+ * Declare sub-sensors as SUB_SENSOR(name) would, plus dump_sub_sensors_(TAG), which logs each one as
+ * LOG_SENSOR("  ", label, ...) does. Entries have no comma between them, and a trailing // keeps clang-format
+ * from joining the lines. One list per class; the members share storage with the array sub_sensors_.
  *
- *   class MyHub : public Component {
- *     SUB_SENSORS((voltage, "Voltage")  //
- *                 (current, "Current")  //
- *                 (power, "Power"))
- *     ...
- *   this->dump_sub_sensors_(TAG);
+ *   SUB_SENSORS((voltage, "Voltage")  //
+ *               (current, "Current"))
  *
- * The named members share storage with the array sub_sensors_ that the dump walks (a GNU anonymous struct in a
- * union, as GCC and Clang allow). One list per class, of any length. An entry that only some builds have goes
- * through a wrapper that keeps or drops it:
- *
- *   #ifdef USE_MY_HUB_EXTRA
- *   #define MY_HUB_EXTRA(entry) entry
- *   #else
- *   #define MY_HUB_EXTRA(entry)
- *   #endif
- *   ...
- *     SUB_SENSORS((voltage, "Voltage")  //
- *                 MY_HUB_EXTRA((extra, "Extra")))
+ * An entry that only some builds have goes through a component macro that expands to its argument or to nothing:
+ * MY_HUB_EXTRA((extra, "Extra")), with #define MY_HUB_EXTRA(entry) entry under #ifdef USE_MY_HUB_EXTRA.
  */
 #define SUB_SENSORS(LIST) \
 \
@@ -74,8 +60,7 @@ void log_sub_sensors(const char *tag, const char *const *labels, Sensor *const *
   }; \
   void dump_sub_sensors_(const char *tag) const { \
     ESPHOME_SUB_SENSORS_LABELS_(ESPHOME_SUB_SENSORS_EACH_(ESPHOME_SUB_SENSORS_LABEL, LIST)) \
-    sensor::log_sub_sensors(tag, LABELS, this->sub_sensors_, \
-                            sizeof(this->sub_sensors_) / sizeof(this->sub_sensors_[0])); \
+    sensor::log_sub_sensors(tag, LABELS, this->sub_sensors_, std::size(this->sub_sensors_)); \
   } \
 \
  public: \
@@ -88,10 +73,8 @@ void log_sub_sensors(const char *tag, const char *const *labels, Sensor *const *
 #define ESPHOME_SUB_SENSORS_MEMBER_B(name, ...) __VA_OPT__(sensor::Sensor *name##_sensor_; ESPHOME_SUB_SENSORS_MEMBER_A)
 #define ESPHOME_SUB_SENSORS_COUNT_A(name, ...) __VA_OPT__(+1 ESPHOME_SUB_SENSORS_COUNT_B)
 #define ESPHOME_SUB_SENSORS_COUNT_B(name, ...) __VA_OPT__(+1 ESPHOME_SUB_SENSORS_COUNT_A)
-#define ESPHOME_SUB_SENSORS_SETTER_A(name, ...) \
-  __VA_OPT__(ESPHOME_SUB_SENSOR_SETTER_(name) ESPHOME_SUB_SENSORS_SETTER_B)
-#define ESPHOME_SUB_SENSORS_SETTER_B(name, ...) \
-  __VA_OPT__(ESPHOME_SUB_SENSOR_SETTER_(name) ESPHOME_SUB_SENSORS_SETTER_A)
+#define ESPHOME_SUB_SENSORS_SETTER_A(name, ...) __VA_OPT__(ESPHOME_SUB_SENSOR_SET_(name) ESPHOME_SUB_SENSORS_SETTER_B)
+#define ESPHOME_SUB_SENSORS_SETTER_B(name, ...) __VA_OPT__(ESPHOME_SUB_SENSOR_SET_(name) ESPHOME_SUB_SENSORS_SETTER_A)
 #ifdef USE_ESP8266
 // A PROGMEM array, not PSTR(): the linker splits a PSTR() at each NUL and merges the pieces with other strings.
 #define ESPHOME_SUB_SENSORS_LABELS_(...) static const char LABELS[] PROGMEM = __VA_ARGS__;
