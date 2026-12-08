@@ -36,16 +36,22 @@ void HaierTundra::restore_switches(uint8_t switch_mask) {
     this->quiet_mode_ = *level;
   if (auto level = initial_write_state(switch_mask & 4 ? this->turbo_mode_switch_ : nullptr)) {
     this->turbo_mode_ = *level;
-    if (*level)
+    if (*level) {
       this->quiet_mode_ = false;
+      switch_mask |= 2;  // Quiet is published off too, as set_turbo_mode() does
+    }
   }
-  this->publish_switches_();
+  // Only this block's switches, so a later block's switches are not published before they are restored
+  this->publish_switches_(switch_mask);
 }
 
-void HaierTundra::publish_switches_() {
-  PUBLISH_STATE(this->health_mode_switch_, this->health_mode_);
-  PUBLISH_STATE(this->quiet_mode_switch_, this->quiet_mode_);
-  PUBLISH_STATE(this->turbo_mode_switch_, this->turbo_mode_);
+void HaierTundra::publish_switches_(uint8_t switch_mask) {
+  if (switch_mask & 1)
+    PUBLISH_STATE(this->health_mode_switch_, this->health_mode_);
+  if (switch_mask & 2)
+    PUBLISH_STATE(this->quiet_mode_switch_, this->quiet_mode_);
+  if (switch_mask & 4)
+    PUBLISH_STATE(this->turbo_mode_switch_, this->turbo_mode_);
 }
 #endif
 

@@ -113,7 +113,7 @@ class HaierTundra final : public climate_ir::ClimateIR {
 
  protected:
 #ifdef USE_HAIER_TUNDRA_SWITCH
-  void publish_switches_();
+  void publish_switches_(uint8_t switch_mask = 0b111);
 #endif
   bool quiet_turbo_allowed_() const {
     return this->mode == climate::CLIMATE_MODE_COOL || this->mode == climate::CLIMATE_MODE_HEAT;
