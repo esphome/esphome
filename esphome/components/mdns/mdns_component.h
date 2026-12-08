@@ -96,8 +96,7 @@ class MDNSComponent final : public Component
   // LEAmDNS has meaningful work only during the probe+announce phase (3×250ms probes +
   // 8×1000ms announces, ~9s). Afterwards every internal timer is resetToNeverExpires()
   // and update() becomes pure overhead. We arm a bounded polling window from IP state
-  // listener events so update() runs only during that phase; loop() is disabled outside it.
-  static constexpr uint32_t MDNS_UPDATE_INTERVAL_MS = 50;
+  // listener events so loop() runs update() only during that phase and is disabled outside it.
   // Must exceed LEAmDNS's longest restart-to-announce-complete path:
   //   MDNS_PROBE_DELAY (250ms) × MDNS_PROBE_COUNT (3) = 750ms probing
   // + MDNS_ANNOUNCE_DELAY (1000ms) × MDNS_ANNOUNCE_COUNT (8) = 8000ms announcing
@@ -159,9 +158,8 @@ class MDNSComponent final : public Component
   void start_polling_window_();
   /// Platform-specific: one MDNS.update() pass.
   void poll_();
-  /// millis() at which the polling window ends; 0 when none is open.
+  /// millis() at which the polling window ends.
   uint32_t poll_window_end_{0};
-  RateLimiter<MDNS_UPDATE_INTERVAL_MS> poll_limiter_;
 #endif
   /// Helper to set up services and MAC buffers, then call platform-specific registration
   using PlatformRegisterFn = void (*)(MDNSComponent *, StaticVector<MDNSService, MDNS_SERVICE_COUNT> &);
