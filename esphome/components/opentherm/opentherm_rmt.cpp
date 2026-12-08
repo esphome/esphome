@@ -17,9 +17,8 @@ bool IRAM_ATTR OpenThermRMT::rx_done_isr(rmt_channel_handle_t channel, const rmt
   arg->symbol_count_ = edata->num_symbols;
   arg->rx_armed_ = false;
   arg->rx_done_ = true;
-  BaseType_t task_woken = pdFALSE;
-  wake_loop_isrsafe(&task_woken);
-  return task_woken != pdFALSE;
+  // There's no time pressure to decode so RX will be decoded next loop, no need to wake loop
+  return false;
 }
 
 bool IRAM_ATTR OpenThermRMT::tx_done_isr(rmt_channel_handle_t channel, const rmt_tx_done_event_data_t *edata,
