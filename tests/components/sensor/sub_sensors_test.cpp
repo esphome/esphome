@@ -90,10 +90,13 @@ static_assert(sizeof(MaxHub) == 128 * sizeof(Sensor *));
 
 TEST(SubSensorsTest, MaxEntryList) {
   MaxHub hub;
+  NamedSensor first("First Sensor");
   NamedSensor last("Last Sensor");
+  hub.set_xa0_sensor(&first);
   hub.set_yh7_sensor(&last);
   const std::string from_list = capture_log([&] { hub.dump(); });
   ASSERT_NE(from_list.find("Last Sensor"), std::string::npos) << from_list;
+  EXPECT_EQ(from_list.find(capture_log([&] { LOG_SENSOR("  ", "xa0", &first); })), 0u);
   EXPECT_NE(from_list.find(capture_log([&] { LOG_SENSOR("  ", "yh7", &last); })), std::string::npos);
 }
 
