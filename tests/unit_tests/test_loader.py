@@ -801,6 +801,19 @@ def test_component_meta_finder_returns_none_when_not_found(
     assert finder.find_spec("esphome.components.absentcomp", None) is None
 
 
+@pytest.mark.parametrize("contents", [[], ["__pycache__"]])
+def test_component_meta_finder_skips_directory_without_init(
+    tmp_path: Path, contents: list[str]
+) -> None:
+    """A directory without ``__init__.py`` must not shadow a core component."""
+    stale = tmp_path / "json"
+    stale.mkdir()
+    for name in contents:
+        (stale / name).mkdir()
+    finder = ComponentMetaFinder(tmp_path)
+    assert finder.find_spec("esphome.components.json", None) is None
+
+
 def test_component_meta_finder_ignores_other_names(meta_finder_root: Path) -> None:
     """Non-component names and platform submodules are not handled."""
     finder = ComponentMetaFinder(meta_finder_root)
