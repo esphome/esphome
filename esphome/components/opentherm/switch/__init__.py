@@ -1,5 +1,6 @@
 from typing import Any
 
+import esphome.codegen as cg
 from esphome.components import switch
 import esphome.config_validation as cv
 
@@ -9,6 +10,10 @@ DEPENDENCIES = [const.OPENTHERM]
 COMPONENT_TYPE = const.SWITCH
 
 OpenthermSwitch = generate.opentherm_ns.class_("OpenthermSwitch", switch.Switch)
+OpenthermSwitchRestore = generate.opentherm_ns.class_(
+    "OpenthermSwitchRestore", cg.Component
+)
+CONF_RESTORE_ID = "restore_id"
 
 
 def get_entity_validation_schema(entity: schema.SwitchSchema) -> cv.Schema:
@@ -19,7 +24,7 @@ def get_entity_validation_schema(entity: schema.SwitchSchema) -> cv.Schema:
 
 CONFIG_SCHEMA = validate.create_component_schema(
     schema.SWITCHES, get_entity_validation_schema
-)
+).extend({cv.GenerateID(CONF_RESTORE_ID): cv.declare_id(OpenthermSwitchRestore)})
 
 
 async def to_code(config: dict[str, Any]) -> None:
@@ -31,3 +36,7 @@ async def to_code(config: dict[str, Any]) -> None:
         config,
     )
     generate.define_readers(COMPONENT_TYPE, keys)
+    if keys:
+        hub = await cg.get_variable(config[const.CONF_OPENTHERM_ID])
+        restore = cg.new_Pvariable(config[CONF_RESTORE_ID], hub)
+        await cg.register_component(restore, config)
