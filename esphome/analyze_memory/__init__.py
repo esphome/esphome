@@ -1104,13 +1104,9 @@ class MemoryAnalyzer:
                 map_path = unpaired[0]
         if not map_path.exists() or map_path.stat().st_size < 10000:
             return None
-        # ld writes the map during the link; one much older than its ELF is from an
-        # earlier build. An older tree's <project>.elf is the linked one, firmware.elf
-        # a later copy of it
-        linked_elf = map_path.with_suffix(".elf")
-        if not linked_elf.is_file():
-            linked_elf = self.elf_path
-        if map_path.stat().st_mtime < linked_elf.stat().st_mtime - 60:
+        # ld writes the map during the link; one much older than the ELF is from an
+        # earlier build
+        if map_path.stat().st_mtime < self.elf_path.stat().st_mtime - 60:
             _LOGGER.warning("Ignoring %s: it is older than the ELF", map_path.name)
             return None
         _LOGGER.info("Parsing linker map file: %s", map_path.name)
