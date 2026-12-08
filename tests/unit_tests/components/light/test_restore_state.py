@@ -6,6 +6,7 @@ import pytest
 
 import esphome.codegen as cg
 from esphome.components.light import (
+    BINARY_LIGHT_SCHEMA,
     CONF_RESTORE_MODE,
     CONF_RESTORE_STATE,
     LIGHT_SCHEMA,
@@ -375,7 +376,7 @@ def test_final_validate_warns_when_restore_mode_overrides_initial_state(
     # of configured lights, not once per light -- pass a one-element list, matching
     # the real call shape, not the single light's own config dict.
     config = [
-        LIGHT_SCHEMA(
+        BINARY_LIGHT_SCHEMA(
             {
                 "name": "test",
                 CONF_RESTORE_MODE: "ALWAYS_OFF",
@@ -393,7 +394,7 @@ def test_final_validate_does_not_warn_without_conflict(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     config = [
-        LIGHT_SCHEMA(
+        BINARY_LIGHT_SCHEMA(
             {
                 "name": "test",
                 CONF_RESTORE_MODE: "ALWAYS_OFF",

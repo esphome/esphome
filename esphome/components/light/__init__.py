@@ -28,6 +28,7 @@ from esphome.const import (
     CONF_ON_TURN_OFF,
     CONF_ON_TURN_ON,
     CONF_OUTPUT_ID,
+    CONF_PLATFORM,
     CONF_POWER_SUPPLY,
     CONF_RESTORE_MODE,
     CONF_RESTORE_STATE,
@@ -350,6 +351,12 @@ def _final_validate(config: ConfigType) -> None:
     platform entries across the file, not a single light's own config.
     """
     for light_config in config:
+        if _KEY_LIGHT_TYPE not in light_config:
+            _LOGGER.warning(
+                "The '%s' light platform does not say what kind of light it is; build its schema with "
+                "light.light_schema(<class>, light.LightType.<type>). This will be an error in 2027.7.0",
+                light_config.get(CONF_PLATFORM),
+            )
         initial_state = light_config.get(CONF_INITIAL_STATE) or {}
         cold_boot_state = initial_state.get(CONF_STATE, False)
         restore_mode = light_config.get(CONF_RESTORE_MODE)
@@ -498,6 +505,28 @@ def _initial_effect_index(config: ConfigType) -> int:
     )
 
 
+class LightType(enum.IntEnum):
+    """Light type enum."""
+
+    BINARY = 0
+    BRIGHTNESS_ONLY = 1
+    RGB = 2
+    ADDRESSABLE = 3
+
+
+# Set by the typed light schemas; a light without it gets the full LightCall code and a warning
+_KEY_LIGHT_TYPE = "_light_type"
+
+
+def _set_light_type(type_: LightType) -> Callable[[ConfigType], ConfigType]:
+    def validator(config: ConfigType) -> ConfigType:
+        # A plain int, so the config can still be dumped as YAML
+        config[_KEY_LIGHT_TYPE] = int(type_)
+        return config
+
+    return validator
+
+
 BINARY_LIGHT_SCHEMA = LIGHT_SCHEMA.extend(
     {
         cv.Optional(CONF_EFFECTS): validate_effects(BINARY_EFFECTS),
@@ -545,15 +574,6 @@ ADDRESSABLE_LIGHT_SCHEMA = RGB_LIGHT_SCHEMA.extend(
 )
 
 
-class LightType(enum.IntEnum):
-    """Light type enum."""
-
-    BINARY = 0
-    BRIGHTNESS_ONLY = 1
-    RGB = 2
-    ADDRESSABLE = 3
-
-
 def _apply_default_restore_mode(
     default_restore_mode: str,
 ) -> Callable[[ConfigType], ConfigType]:
@@ -574,6 +594,8 @@ _BASE_SCHEMAS: dict[LightType, cv.Schema] = {
     LightType.RGB: RGB_LIGHT_SCHEMA,
     LightType.ADDRESSABLE: ADDRESSABLE_LIGHT_SCHEMA,
 }
+for _type, _schema in _BASE_SCHEMAS.items():
+    _schema.add_extra(_set_light_type(_type))
 
 
 def light_schema(
@@ -804,6 +826,9 @@ def _light_component_config(config: ConfigType) -> ConfigType:
 
 
 async def register_light(output_var, config):
+    if config.get(_KEY_LIGHT_TYPE) != LightType.BINARY:
+        # Compiles in color modes and transitions; a build with only on/off lights leaves them out
+        cg.add_define("USE_LIGHT_BRIGHTNESS")
     light_var = cg.new_Pvariable(config[CONF_ID], output_var)
     queue_entity_register("light", config)
     CORE.register_platform_component("light", light_var)
