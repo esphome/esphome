@@ -1064,6 +1064,17 @@ def test_check_elf(setup_core: Path) -> None:
     assert not stale.exists()
 
 
+def test_check_elf_keeps_the_elf_of_a_device_named_firmware(setup_core: Path) -> None:
+    """<name>.elf is firmware.elf itself for that device name."""
+    _setup_build(setup_core)
+    CORE.name = "firmware"
+    elf = toolchain.get_elf_path()
+    elf.parent.mkdir(parents=True, exist_ok=True)
+    elf.write_bytes(b"elf")
+    assert toolchain.check_elf() is True
+    assert elf.exists()
+
+
 def test_check_elf_missing(setup_core: Path) -> None:
     """A missing ELF is a warning and False, not a crash."""
     _setup_build(setup_core)

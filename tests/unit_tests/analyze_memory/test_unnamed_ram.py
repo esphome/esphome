@@ -277,6 +277,21 @@ Linker script and memory map
     assert analyzer.get_unnamed_ram() == []
 
 
+def test_map_text_finds_the_project_map_without_a_project_elf(tmp_path: Path) -> None:
+    """ESP-IDF links firmware.elf directly; the map alone carries the project name."""
+    elf = tmp_path / "firmware.elf"
+    elf.write_bytes(b"elf")
+    (tmp_path / "device.map").write_text(MAP_TEXT * 100)
+    analyzer = make_analyzer()
+    analyzer.elf_path = elf
+    assert analyzer._map_text == MAP_TEXT * 100
+    # Two unpaired maps are ambiguous
+    (tmp_path / "other.map").write_text("wrong" * 10000)
+    analyzer = make_analyzer()
+    analyzer.elf_path = elf
+    assert analyzer._map_text is None
+
+
 def test_map_text_finds_esp_idf_project_map(tmp_path: Path) -> None:
     """ESP-IDF writes <project>.map; firmware.elf is a copy of <project>.elf."""
     elf = tmp_path / "firmware.elf"

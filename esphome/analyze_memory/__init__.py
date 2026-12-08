@@ -1084,21 +1084,32 @@ class MemoryAnalyzer:
         """The linker map next to the ELF, or None without a usable one."""
         map_path = self.elf_path.with_suffix(".map")
         if not map_path.exists():
-            # ESP-IDF names the map after the project, the ELF is firmware.elf
-            map_path = next(
-                (
-                    candidate
-                    for candidate in sorted(self.elf_path.parent.glob("*.map"))
-                    if (elf := candidate.with_suffix(".elf")).is_file()
-                    and filecmp.cmp(elf, self.elf_path, shallow=False)
-                ),
-                map_path,
-            )
+            # ESP-IDF names the map after the project while the ELF is
+            # firmware.elf; a tree from before that also has <project>.elf,
+            # a copy of firmware.elf
+            maps = sorted(self.elf_path.parent.glob("*.map"))
+            if matched := [
+                candidate
+                for candidate in maps
+                if (elf := candidate.with_suffix(".elf")).is_file()
+                and filecmp.cmp(elf, self.elf_path, shallow=False)
+            ]:
+                map_path = matched[0]
+            elif (
+                len(
+                    unpaired := [c for c in maps if not c.with_suffix(".elf").is_file()]
+                )
+                == 1
+            ):
+                map_path = unpaired[0]
         if not map_path.exists() or map_path.stat().st_size < 10000:
             return None
         # ld writes the map during the link; one much older than its ELF is from an
-        # earlier build. Compare with the linked ELF, since every compile copies it.
+        # earlier build. An older tree's <project>.elf is the linked one, firmware.elf
+        # a later copy of it
         linked_elf = map_path.with_suffix(".elf")
+        if not linked_elf.is_file():
+            linked_elf = self.elf_path
         if map_path.stat().st_mtime < linked_elf.stat().st_mtime - 60:
             _LOGGER.warning("Ignoring %s: it is older than the ELF", map_path.name)
             return None
