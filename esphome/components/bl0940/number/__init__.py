@@ -23,8 +23,6 @@ CONF_ENERGY_CALIBRATION = "energy_calibration"
 
 BL0940Number = bl0940_ns.class_("BL0940Number")
 
-CalibrationNumber = bl0940_ns.class_("CalibrationNumber", number.Number, cg.Component)
-
 
 def validate_min_max(config: ConfigType) -> ConfigType:
     if config[CONF_MAX_VALUE] <= config[CONF_MIN_VALUE]:
@@ -34,11 +32,10 @@ def validate_min_max(config: ConfigType) -> ConfigType:
 
 CALIBRATION_SCHEMA = cv.All(
     number.number_schema(
-        CalibrationNumber,
+        number.ApplyNumber,
         entity_category=ENTITY_CATEGORY_CONFIG,
         unit_of_measurement=UNIT_PERCENT,
-    )
-    .extend(
+    ).extend(
         {
             cv.Optional(CONF_MODE, default="BOX"): cv.enum(number.NUMBER_MODES),
             cv.Optional(CONF_MAX_VALUE, default=10): cv.All(
@@ -50,8 +47,7 @@ CALIBRATION_SCHEMA = cv.All(
             cv.Optional(CONF_STEP, default=0.1): cv.positive_float,
             cv.Optional(CONF_RESTORE_VALUE): cv.boolean,
         }
-    )
-    .extend(cv.COMPONENT_SCHEMA),
+    ),
     validate_min_max,
 )
 
@@ -69,25 +65,20 @@ CONFIG_SCHEMA = cv.Schema(
 
 
 async def to_code(config: ConfigType) -> None:
-    # Get the BL0940 component instance
-    bl0940 = await cg.get_variable(config[CONF_BL0940_ID])
-
-    # Process all calibration types
-    for cal_type, setter_method in [
-        (CONF_CURRENT_CALIBRATION, "set_current_calibration_number"),
-        (CONF_VOLTAGE_CALIBRATION, "set_voltage_calibration_number"),
-        (CONF_POWER_CALIBRATION, "set_power_calibration_number"),
-        (CONF_ENERGY_CALIBRATION, "set_energy_calibration_number"),
-    ]:
-        if conf := config.get(cal_type):
-            var = await number.new_number(
-                conf,
-                min_value=conf.get(CONF_MIN_VALUE),
-                max_value=conf.get(CONF_MAX_VALUE),
-                step=conf.get(CONF_STEP),
+    cg.add_define("USE_BL0940_NUMBER")
+    # The hub restores and stores the values; restore_value is accepted but always on, as before
+    numbers = number.sub_numbers(config, parent=config[CONF_BL0940_ID])
+    for key in (
+        CONF_CURRENT_CALIBRATION,
+        CONF_VOLTAGE_CALIBRATION,
+        CONF_POWER_CALIBRATION,
+        CONF_ENERGY_CALIBRATION,
+    ):
+        if (conf := config.get(key)) is not None:
+            await numbers(
+                key,
+                apply="apply_calibration(entity, value)",
+                min_value=conf[CONF_MIN_VALUE],
+                max_value=conf[CONF_MAX_VALUE],
+                step=conf[CONF_STEP],
             )
-            await cg.register_component(var, conf)
-
-            if restore_value := conf.get(CONF_RESTORE_VALUE):
-                cg.add(var.set_restore_value(restore_value))
-            cg.add(getattr(bl0940, setter_method)(var))

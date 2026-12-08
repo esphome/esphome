@@ -1,6 +1,7 @@
 #include "bl0940.h"
 #include "esphome/core/log.h"
 #include <cinttypes>
+#include <iterator>
 
 namespace esphome::bl0940 {
 
@@ -60,39 +61,24 @@ void BL0940::update() {
 }
 
 void BL0940::setup() {
-#ifdef USE_NUMBER
-  // add calibration callbacks
-  if (this->voltage_calibration_number_ != nullptr) {
-    this->voltage_calibration_number_->add_on_state_callback(
-        [this](float state) { this->voltage_calibration_callback_(state); });
-    if (this->voltage_calibration_number_->has_state()) {
-      this->voltage_calibration_callback_(this->voltage_calibration_number_->state);
-    }
+#ifdef USE_BL0940_NUMBER
+  number::Number *const numbers[] = {this->current_calibration_number_, this->voltage_calibration_number_,
+                                     this->power_calibration_number_, this->energy_calibration_number_};
+  float *const cals[] = {&this->current_cal_, &this->voltage_cal_, &this->power_cal_, &this->energy_cal_};
+  bool any = false;
+  for (size_t i = 0; i < std::size(numbers); i++) {
+    if (numbers[i] == nullptr)
+      continue;
+    this->calibration_prefs_[i] = numbers[i]->make_entity_preference<float>();
+    float value = 0.0f;
+    if (!this->calibration_prefs_[i].load(&value))
+      value = 0.0f;
+    numbers[i]->publish_state(value);
+    *cals[i] = this->calculate_calibration_value_(value);
+    any = true;
   }
-
-  if (this->current_calibration_number_ != nullptr) {
-    this->current_calibration_number_->add_on_state_callback(
-        [this](float state) { this->current_calibration_callback_(state); });
-    if (this->current_calibration_number_->has_state()) {
-      this->current_calibration_callback_(this->current_calibration_number_->state);
-    }
-  }
-
-  if (this->power_calibration_number_ != nullptr) {
-    this->power_calibration_number_->add_on_state_callback(
-        [this](float state) { this->power_calibration_callback_(state); });
-    if (this->power_calibration_number_->has_state()) {
-      this->power_calibration_callback_(this->power_calibration_number_->state);
-    }
-  }
-
-  if (this->energy_calibration_number_ != nullptr) {
-    this->energy_calibration_number_->add_on_state_callback(
-        [this](float state) { this->energy_calibration_callback_(state); });
-    if (this->energy_calibration_number_->has_state()) {
-      this->energy_calibration_callback_(this->energy_calibration_number_->state);
-    }
-  }
+  if (any)
+    this->recalibrate_();
 #endif
 
   // calculate calibrated reference values
@@ -123,7 +109,7 @@ float BL0940::calculate_calibration_value_(float state) { return (100 + state) /
 
 void BL0940::reset_calibration() {
   ESP_LOGI(TAG, "Resetting calibration defaults...");
-#ifdef USE_NUMBER
+#ifdef USE_BL0940_NUMBER
   if (this->current_calibration_number_ != nullptr && this->current_cal_ != 1) {
     this->current_calibration_number_->make_call().set_value(0).perform();
   }
@@ -140,26 +126,23 @@ void BL0940::reset_calibration() {
   ESP_LOGD(TAG, "external calibration values restored to initial state");
 }
 
-void BL0940::current_calibration_callback_(float state) {
-  this->current_cal_ = this->calculate_calibration_value_(state);
-  ESP_LOGV(TAG, "update current calibration state: %f", this->current_cal_);
-  this->recalibrate_();
+#ifdef USE_BL0940_NUMBER
+void BL0940::apply_calibration(number::Number *number, float value) {
+  number::Number *const numbers[] = {this->current_calibration_number_, this->voltage_calibration_number_,
+                                     this->power_calibration_number_, this->energy_calibration_number_};
+  float *const cals[] = {&this->current_cal_, &this->voltage_cal_, &this->power_cal_, &this->energy_cal_};
+  for (size_t i = 0; i < std::size(numbers); i++) {
+    if (numbers[i] != number)
+      continue;
+    number->publish_state(value);
+    this->calibration_prefs_[i].save(&value);
+    *cals[i] = this->calculate_calibration_value_(value);
+    ESP_LOGV(TAG, "update calibration %u: %f", static_cast<unsigned>(i), *cals[i]);
+    this->recalibrate_();
+    return;
+  }
 }
-void BL0940::voltage_calibration_callback_(float state) {
-  this->voltage_cal_ = this->calculate_calibration_value_(state);
-  ESP_LOGV(TAG, "update voltage calibration state: %f", this->voltage_cal_);
-  this->recalibrate_();
-}
-void BL0940::power_calibration_callback_(float state) {
-  this->power_cal_ = this->calculate_calibration_value_(state);
-  ESP_LOGV(TAG, "update power calibration state: %f", this->power_cal_);
-  this->recalibrate_();
-}
-void BL0940::energy_calibration_callback_(float state) {
-  this->energy_cal_ = this->calculate_calibration_value_(state);
-  ESP_LOGV(TAG, "update energy calibration state: %f", this->energy_cal_);
-  this->recalibrate_();
-}
+#endif
 
 void BL0940::recalibrate_() {
   ESP_LOGV(TAG, "Recalibrating reference values");
@@ -245,7 +228,7 @@ void BL0940::dump_config() {  // NOLINT(readability-function-cognitive-complexit
                 "  Voltage reference: %f\n",
                 TRUEFALSE(this->legacy_mode_enabled_), this->read_command_, this->write_command_,
                 this->current_reference_, this->energy_reference_, this->power_reference_, this->voltage_reference_);
-#ifdef USE_NUMBER
+#ifdef USE_BL0940_NUMBER
   ESP_LOGCONFIG(TAG,
                 "BL0940:\n"
                 "  Current calibration: %f\n"

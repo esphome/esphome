@@ -6,7 +6,7 @@
 #ifdef USE_BUTTON
 #include "esphome/components/button/button.h"
 #endif
-#ifdef USE_NUMBER
+#ifdef USE_BL0940_NUMBER
 #include "esphome/components/number/number.h"
 #endif
 #include "esphome/components/sensor/sensor.h"
@@ -56,12 +56,15 @@ class BL0940 final : public PollingComponent, public uart::UARTDevice {
   void set_power_reference(float power_ref) { this->power_reference_ = power_ref; }
   void set_voltage_reference(float voltage_ref) { this->voltage_reference_ = voltage_ref; }
 
-#ifdef USE_NUMBER
+#ifdef USE_BL0940_NUMBER
   // Calibration number setters (for Home Assistant number entities)
   SUB_NUMBER(current_calibration)
   SUB_NUMBER(voltage_calibration)
   SUB_NUMBER(power_calibration)
   SUB_NUMBER(energy_calibration)
+
+  /// Control of the calibration numbers: publishes, stores and applies the value
+  void apply_calibration(number::Number *number, float value);
 #endif
 
   // Resets all calibration values to defaults
@@ -116,12 +119,10 @@ class BL0940 final : public PollingComponent, public uart::UARTDevice {
   float calculate_power_reference_();
   float calculate_calibration_value_(float state);
 
-  // Calibration update callbacks (used with number entities)
-  void current_calibration_callback_(float state);
-  void voltage_calibration_callback_(float state);
-  void power_calibration_callback_(float state);
-  void energy_calibration_callback_(float state);
-  void reset_calibration_callback_();
+#ifdef USE_BL0940_NUMBER
+  // Current, voltage, power and energy, in that order
+  ESPPreferenceObject calibration_prefs_[4];
+#endif
 
   // Recalculates all reference values after calibration changes
   void recalibrate_();
