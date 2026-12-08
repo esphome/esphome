@@ -425,12 +425,25 @@ TEST(SdSpi, ReadFailsAfterThreeAttempts) {
 }
 
 #ifdef USE_HOST
+// Sets main_loop_thread() for one test and restores the value the test main set
+class MainLoopThread {
+ public:
+  explicit MainLoopThread(pthread_t thread) : saved_(main_loop_thread()) { main_loop_thread() = thread; }
+  ~MainLoopThread() { main_loop_thread() = this->saved_; }
+  MainLoopThread(const MainLoopThread &) = delete;
+  MainLoopThread &operator=(const MainLoopThread &) = delete;
+
+ protected:
+  pthread_t saved_;
+};
+
 TEST(SdSpi, WarningFromAnotherTaskIsSetByLoop) {
+  // With no main loop thread, these reads run as if on another task
+  MainLoopThread other_task{pthread_t{}};
   FakeCard card({});
   TestSdSpi sd(&card);
   sd.start();
   std::vector<uint8_t> in(SECTOR);
-  // main_loop_thread() is unset here, so these reads run as if on another task
   ASSERT_EQ(sd.read(4, 0, in.data(), SECTOR), StorageError::STORAGE_ERROR_NONE);
   EXPECT_FALSE(sd.warning_pending());
   card.failing_reads = 3;
@@ -440,7 +453,6 @@ TEST(SdSpi, WarningFromAnotherTaskIsSetByLoop) {
   main_loop_thread() = pthread_self();
   sd.tick();
   EXPECT_TRUE(sd.status_has_warning());
-  main_loop_thread() = pthread_t{};
 }
 #endif
 
@@ -536,7 +548,7 @@ TEST(SdSpi, SyncReportsCardRemovedAfterWrite) {
 
 #ifdef USE_HOST
 TEST(SdSpi, CardAnsweringIdleIsStartedAgain) {
-  main_loop_thread() = pthread_self();
+  MainLoopThread main_loop{pthread_self()};
   FakeCard card({});
   TestSdSpi sd(&card);
   sd.start();
@@ -550,7 +562,6 @@ TEST(SdSpi, CardAnsweringIdleIsStartedAgain) {
   ASSERT_EQ(sd.get_card_state(), CardState::CARD_STATE_READY);
   EXPECT_FALSE(sd.status_has_warning());
   EXPECT_EQ(sd.read(0, 0, buf, SECTOR), StorageError::STORAGE_ERROR_NONE);
-  main_loop_thread() = pthread_t{};
 }
 #endif
 
@@ -606,14 +617,13 @@ TEST(SdSpi, SyncClearsWarningOnceStatusIsGood) {
   FakeCard card({});
   TestSdSpi sd(&card);
   sd.start();
-  main_loop_thread() = pthread_self();
+  MainLoopThread main_loop{pthread_self()};
   card.status = 0x08;  // card controller error
   EXPECT_EQ(sd.sync(), StorageError::STORAGE_ERROR_IO);
   EXPECT_TRUE(sd.status_has_warning());
   card.status = 0;
   EXPECT_EQ(sd.sync(), StorageError::STORAGE_ERROR_NONE);
   EXPECT_FALSE(sd.status_has_warning());
-  main_loop_thread() = pthread_t{};
 }
 #endif
 
