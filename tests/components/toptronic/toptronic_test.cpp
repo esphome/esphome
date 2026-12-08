@@ -683,6 +683,20 @@ TEST_F(TopTronicTest, ResponsePublishesTheMatchingTextOption) {
   EXPECT_EQ(sensor.state, "On");
 }
 
+TEST_F(TopTronicTest, TextSensorWithoutOptionsPublishesTheExactInteger) {
+  TopTronicTextSensor sensor;
+  sensor.set_function_group(0);
+  sensor.set_function_number(1);
+  sensor.set_datapoint(20);
+  this->hub_.add_sensor(&sensor);
+  // 1796676761 would become 1796676736 as a float
+  this->hub_.interpret({0x42, 0, 1, 0, 20, 0x6B, 0x17, 0x1C, 0x99});
+  EXPECT_EQ(sensor.state, "1796676761");
+  // A short response is not a U32 and keeps the last state
+  this->hub_.interpret({0x42, 0, 1, 0, 20, 0x01});
+  EXPECT_EQ(sensor.state, "1796676761");
+}
+
 TEST_F(TopTronicTest, UnknownTextValueKeepsTheLastState) {
   TopTronicTextSensor sensor;
   sensor.set_function_group(0x01);

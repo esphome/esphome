@@ -796,6 +796,11 @@ void TopTronic::interpret_message_(const uint8_t *data, size_t len) {
   size_t required_value_len = 1;
   if (sensor_base->type() == SensorType::SENSOR_TYPE_SENSOR)
     required_value_len = static_cast<TopTronicSensor *>(sensor_base)->value_width();
+#ifdef USE_TEXT_SENSOR
+  if (sensor_base->type() == SensorType::SENSOR_TYPE_TEXT &&
+      !static_cast<TopTronicTextSensor *>(sensor_base)->has_options())
+    required_value_len = sizeof(uint32_t);
+#endif
   if (value_len < required_value_len) {
     ESP_LOGW(TAG, "Response for %s truncated (%zu of %zu value bytes), ignoring",
              LOG_STR_ARG(sensor_base->get_log_name()), value_len, required_value_len);
@@ -812,8 +817,13 @@ void TopTronic::interpret_message_(const uint8_t *data, size_t len) {
 #ifdef USE_TEXT_SENSOR
   if (sensor_base->type() == SensorType::SENSOR_TYPE_TEXT) {
     auto *sensor = static_cast<TopTronicTextSensor *>(sensor_base);
-    if (ProgmemStr text = sensor->parse_value(data + value_off, value_len); text != nullptr)
+    if (!sensor->has_options()) {
+      char buf[UINT32_MAX_STR_SIZE];
+      uint32_to_str(buf, bytes_to_number<uint32_t>(data + value_off, required_value_len));
+      sensor->publish_state(buf);
+    } else if (ProgmemStr text = sensor->parse_value(data + value_off, value_len); text != nullptr) {
       sensor->publish_state(text);
+    }
   }
 #endif
 }

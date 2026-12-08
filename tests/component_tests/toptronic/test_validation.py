@@ -346,6 +346,16 @@ def test_number_bounds_must_be_exact_as_a_float(bounds) -> None:
         )
 
 
+def test_text_sensor_without_options_is_accepted() -> None:
+    tt_text_sensor.CONFIG_SCHEMA({"name": "Serial", **COORDS})
+
+
+@pytest.mark.parametrize("lone", [{CONF_OPTIONS: ["Off"]}, {CONF_VALUES: [0]}])
+def test_text_sensor_needs_options_and_values_together(lone) -> None:
+    with pytest.raises(cv.Invalid, match="either none or all"):
+        tt_text_sensor.CONFIG_SCHEMA({"name": "Mode", **COORDS, **lone})
+
+
 def test_duplicate_option_values_are_rejected() -> None:
     with pytest.raises(cv.Invalid, match="'values' must be unique"):
         tt_select.CONFIG_SCHEMA(

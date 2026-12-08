@@ -173,6 +173,9 @@ def _shared_used_ids() -> set[str]:
 
 def _validate_options_values_lengths(config: ConfigType) -> ConfigType:
     """Reject select/text_sensor configs whose 'options' and 'values' do not pair up one to one."""
+    # A text sensor may have neither
+    if CONF_OPTIONS not in config:
+        return config
     if len(config[CONF_OPTIONS]) != len(config[CONF_VALUES]):
         raise cv.Invalid(
             f"'options' length ({len(config[CONF_OPTIONS])}) must match "

@@ -28,16 +28,18 @@ CONFIG_SCHEMA = cv.All(
     cv.Schema(
         {
             cv.GenerateID(CONF_TOPTRONIC_ID): cv.use_id(TopTronicComponent),
-            cv.Required(CONF_OPTIONS): cv.All(
+            cv.Optional(CONF_OPTIONS): cv.All(
                 cv.ensure_list(cv.string_strict), cv.Length(min=1)
             ),
-            cv.Required(CONF_VALUES): cv.All(
+            cv.Optional(CONF_VALUES): cv.All(
                 cv.ensure_list(cv.uint8_t), cv.Length(min=1)
             ),
         }
     )
     .extend(text_sensor.text_sensor_schema(TopTronicTextSensor))
     .extend(config_schema_polling("30s")),
+    # Without both, the sensor publishes a U32 datapoint as exact decimal text
+    cv.has_none_or_all_keys(CONF_OPTIONS, CONF_VALUES),
     _validate_options_values_lengths,
 )
 
@@ -51,7 +53,9 @@ async def to_code(config: ConfigType) -> None:
     cg.add(sens.set_function_number(config[CONF_FUNCTION_NUMBER]))
     cg.add(sens.set_datapoint(config[CONF_DATAPOINT]))
 
-    for value, text in zip(config[CONF_VALUES], config[CONF_OPTIONS], strict=True):
+    for value, text in zip(
+        config.get(CONF_VALUES, []), config.get(CONF_OPTIONS, []), strict=True
+    ):
         _request_option(str(sens))
         cg.add(sens.add_option(value, cg.FlashStringLiteral(text)))
 

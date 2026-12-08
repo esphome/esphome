@@ -168,6 +168,9 @@ class TopTronicTextSensor final : public text_sensor::TextSensor, public TopTron
   SensorType type() const override { return SensorType::SENSOR_TYPE_TEXT; }
   const LogString *get_log_name() const override { return this->text_sensor::TextSensor::get_log_name(); }
   void add_option(uint8_t value, ProgmemStr text) { this->options_.push_back({value, text}); }
+  /// Without options the sensor publishes a U32 datapoint as exact decimal text, which a float
+  /// sensor cannot do for a timestamp or a serial number
+  bool has_options() const { return !this->options_.empty(); }
 
  protected:
   StaticVector<Option, MAX_OPTIONS> options_;

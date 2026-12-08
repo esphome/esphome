@@ -35,13 +35,6 @@ sensor:
     datapoint: 45
     type: S16
   - platform: toptronic
-    name: unixtime
-    device_type: GW
-    function_group: 0
-    function_number: 1
-    datapoint: 20
-    type: U32
-  - platform: toptronic
     name: PV active power
     device_type: GW
     function_group: 6
@@ -55,3 +48,10 @@ sensor:
     icon: mdi:lightning-bolt
     device_class: power
     state_class: measurement
+text_sensor:
+  - platform: toptronic
+    name: unixtime
+    device_type: GW
+    function_group: 0
+    function_number: 1
+    datapoint: 20
