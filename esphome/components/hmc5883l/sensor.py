@@ -39,27 +39,16 @@ HMC5883LDatarates = {
     75: 0b110,
 }
 
+# Register bits and datasheet gain in mG per LSB for each range
 HMC5883L_RANGES = {
-    88: 0b000,
-    130: 0b001,
-    190: 0b010,
-    250: 0b011,
-    400: 0b100,
-    470: 0b101,
-    560: 0b110,
-    810: 0b111,
-}
-
-# Datasheet gain for each range in mG per LSB
-HMC5883L_MG_PER_LSB = {
-    88: 0.73,
-    130: 0.92,
-    190: 1.22,
-    250: 1.52,
-    400: 2.27,
-    470: 2.56,
-    560: 3.03,
-    810: 4.35,
+    88: (0b000, 0.73),
+    130: (0b001, 0.92),
+    190: (0b010, 1.22),
+    250: (0b011, 1.52),
+    400: (0b100, 2.27),
+    470: (0b101, 2.56),
+    560: (0b110, 3.03),
+    810: (0b111, 4.35),
 }
 
 
@@ -123,10 +112,10 @@ def auto_data_rate(config: ConfigType) -> int:
 
 def _registers(config: ConfigType) -> tuple[float, int, int]:
     """µT per LSB, then the CONFIG_A byte (normal measurement mode) and the CONFIG_B byte."""
+    range_bits, mg_per_lsb = config[CONF_RANGE].enum_value
     config_a = config[CONF_OVERSAMPLING].enum_value << 5 | auto_data_rate(config) << 2
-    config_b = config[CONF_RANGE].enum_value << 5
     # 0.1 µT per mG
-    return HMC5883L_MG_PER_LSB[config[CONF_RANGE]] * 0.1, config_a, config_b
+    return mg_per_lsb * 0.1, config_a, range_bits << 5
 
 
 async def to_code(config: ConfigType) -> None:
