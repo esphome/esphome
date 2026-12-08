@@ -30,12 +30,10 @@ CONFIG_SCHEMA = cv.All(
     cv.Schema(
         {
             cv.GenerateID(): cv.declare_id(SoundLevelComponent),
-            cv.Optional(CONF_MEASUREMENT_DURATION, default="1000ms"): cv.All(
-                cv.positive_time_period_milliseconds,
-                cv.Range(
-                    min=cv.TimePeriod(milliseconds=50),
-                    max=cv.TimePeriod(seconds=60),
-                ),
+            cv.Optional(
+                CONF_MEASUREMENT_DURATION, default="1000ms"
+            ): cv.time_period_range(
+                cv.positive_time_period_milliseconds, min="50ms", max="60s"
             ),
             cv.Optional(
                 CONF_MICROPHONE, default={}
@@ -83,9 +81,7 @@ async def to_code(config: ConfigType) -> None:
 
     cg.add(var.set_measurement_duration(config[CONF_MEASUREMENT_DURATION]))
 
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_PEAK, var.set_peak_sensor)
-    await sensors(CONF_RMS, var.set_rms_sensor)
+    await sensor.sub_sensors(config, hub=var).each(CONF_PEAK, CONF_RMS)
 
 
 SOUND_LEVEL_ACTION_SCHEMA = automation.maybe_simple_id(

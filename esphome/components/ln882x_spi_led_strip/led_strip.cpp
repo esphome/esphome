@@ -88,11 +88,9 @@ LN882xSPILEDStripLightOutput::LN882xSPILEDStripLightOutput(uint8_t *buffer, uint
                                                            light::ChannelColors channel_colors, uint8_t prescaler,
                                                            uint8_t bit0_high_bits, uint8_t bit1_high_bits,
                                                            uint16_t reset_bytes)
-    : internal_accessor_(nullptr, nullptr, channel_colors, &this->correction_),
-      color_data_bytes_(num_leds * channel_colors.bytes_per_led()),
+    : BufferedAddressableLight(channel_colors, num_leds),
       // The tail of the DMA buffer stays zero: it is the reset gap.
-      dma_data_bytes_(dma_data_bytes(color_data_bytes_, reset_bytes)),
-      num_leds_(num_leds),
+      dma_data_bytes_(dma_data_bytes(num_leds * channel_colors.bytes_per_led(), reset_bytes)),
       pin_(pin),
       prescaler_(prescaler),
       bit0_high_bits_(bit0_high_bits),
@@ -152,7 +150,7 @@ void LN882xSPILEDStripLightOutput::write_state(light::LightState *state) {
   const uint8_t bit1 = spi_pattern(this->bit1_high_bits_);
   const uint8_t *color_data = this->internal_accessor_.color_data;
   uint8_t *dma_data = this->dma_data_;
-  for (size_t i = 0; i < this->color_data_bytes_; i++) {
+  for (size_t i = 0, n = this->get_buffer_size_(); i < n; i++) {
     const uint8_t color_byte = *(color_data++);
     for (uint8_t mask = 0x80; mask != 0; mask >>= 1) {
       *(dma_data++) = (color_byte & mask) ? bit1 : bit0;
