@@ -246,6 +246,7 @@ class TFLiteMicroHelper : public Component {
   bool result_blocks_inference_locked_() const;
   /// Run on the main loop: deliver the pending result, then clear the slot.
   void dispatch_result_();
+  bool on_main_task_() const { return xTaskGetCurrentTaskHandle() == this->main_task_; }
   bool run_(const uint8_t *src_data, size_t src_size, int frame_width, int frame_height);
   /// Queue the result for delivery and deliver it right away on the main task.
   void finish_run_(bool succeeded);
@@ -303,6 +304,9 @@ class TFLiteMicroHelper : public Component {
   std::atomic<uint32_t> dispatched_epoch_{0};
   /// Task holding mutex_, so a log emitted under the lock cannot deadlock the device.
   mutable std::atomic<TaskHandle_t> lock_owner_{nullptr};
+  /// Components are constructed on the main task. is_main_loop_thread() is only right after
+  /// setup() on some platforms, which would hold back a result of an on_boot run.
+  const TaskHandle_t main_task_{xTaskGetCurrentTaskHandle()};
   /// The result run_inference() produced, kept until its callback runs. Invalid
   /// until an inference fills it.
   ProcessedOutput last_result_{0.0f, 0.0f, false};

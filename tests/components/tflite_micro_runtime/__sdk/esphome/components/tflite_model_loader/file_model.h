@@ -1,5 +1,10 @@
 #pragma once
 
+// Only the runtime test takes the double: a combined build has the real header on the same path.
+#ifndef TFLITE_RUNTIME_TEST_DOUBLES
+#include_next "esphome/components/tflite_model_loader/file_model.h"
+#else
+
 #include <cstddef>
 #include <cstdint>
 #include "esphome/components/tflite_model_loader/engine.h"
@@ -31,3 +36,5 @@ class FileModel {
 };
 
 }  // namespace esphome::tflite_model_loader
+
+#endif  // TFLITE_RUNTIME_TEST_DOUBLES

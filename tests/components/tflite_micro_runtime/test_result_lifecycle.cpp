@@ -16,6 +16,11 @@
 #include "tflite_runtime_platform.h"
 
 // Compile the production runtime; only the inference engine and the ESP platform headers use __sdk.
+#define TFLITE_RUNTIME_TEST_DOUBLES
+// A combined build links the real classes too, so the doubles get namespaces of their own.
+#define tflite_memory_handler tflite_memory_handler_double
+#define tflite_model_loader tflite_model_loader_double
+#define tflite_output_processor tflite_output_processor_double
 #define USE_ESP32
 #ifndef USE_TFLITE_MICRO_HELPER
 #define USE_TFLITE_MICRO_HELPER
@@ -95,6 +100,30 @@ TEST_F(ResultLifecycleTest, AMainTaskRunDeliversExactlyOnce) {
   EXPECT_EQ(this->notified, 1u);
   this->helper.loop();
   EXPECT_EQ(this->notified, 1u);
+}
+
+TEST_F(ResultLifecycleTest, ARunDuringBootDeliversAtOnce) {
+  std::thread([]() { arch_init(); }).join();  // the platform does not know the main task yet
+  this->subscribe();
+  ASSERT_TRUE(this->run());
+  EXPECT_EQ(this->notified, 1u);
+  EXPECT_TRUE(this->run());
+  EXPECT_EQ(this->notified, 2u);
+}
+
+TEST_F(ResultLifecycleTest, AResultThatCannotBeProcessedFailsTheRun) {
+  this->subscribe();
+  ASSERT_TRUE(this->run());
+  engine.processing_succeeds = false;
+  EXPECT_FALSE(this->run());
+  EXPECT_FALSE(this->helper.get_last_result().valid);
+  EXPECT_EQ(this->notified, 1u);
+  engine.processing_succeeds = true;
+  ASSERT_TRUE(this->run());
+  engine.processing_succeeds = false;
+  EXPECT_FALSE(this->helper.run_inference(this->input, sizeof(this->input)).has_value());
+  EXPECT_FALSE(this->helper.get_last_result().valid);
+  EXPECT_EQ(this->notified, 2u);
 }
 
 TEST_F(ResultLifecycleTest, AWorkerResultWaitsForTheMainLoopAndKeepsItsTensors) {

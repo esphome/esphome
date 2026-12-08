@@ -1,5 +1,10 @@
 #pragma once
 
+// Only the runtime test takes the double: a combined build has the real header on the same path.
+#ifndef TFLITE_RUNTIME_TEST_DOUBLES
+#include_next "esphome/components/tflite_output_processor/output_processor.h"
+#else
+
 #include <cstddef>
 #include <cstdint>
 #include "tensorflow/lite/c/common.h"
@@ -26,3 +31,5 @@ class OutputDecoder {
 };
 
 }  // namespace esphome::tflite_output_processor
+
+#endif  // TFLITE_RUNTIME_TEST_DOUBLES

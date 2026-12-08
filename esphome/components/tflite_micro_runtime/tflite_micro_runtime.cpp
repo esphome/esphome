@@ -361,7 +361,7 @@ void TFLiteMicroHelper::dispatch_result_() {
 void TFLiteMicroHelper::finish_run_(bool succeeded) {
   if (!succeeded || this->result_callback_.empty())
     return;
-  if (is_main_loop_thread()) {
+  if (this->on_main_task_()) {
     this->dispatch_result_();
   } else {
     // The result waits for the main loop, which may be on a long interval.
@@ -493,19 +493,21 @@ bool TFLiteMicroHelper::run_locked_(const uint8_t *src_data, size_t src_size) {
   // classification mapping; the stored result is then marked invalid.
   TfLiteTensor *output = this->model_handler_.output_tensor();
   if (output == nullptr) {
-    ESP_LOGW(TAG, "No output tensor; get_last_result() is invalid for this run");
-  } else if (has_classification_mapping(output)) {
-    this->last_result_ = this->model_handler_.process_output(output);
-  } else {
+    ESP_LOGE(TAG, "Model has no output tensor after a successful invocation");
+    return false;
+  }
+  if (!has_classification_mapping(output)) {
     // The processor would log an error on every run for a type it cannot classify.
     ESP_LOGV(TAG, "The output type has no classification mapping; get_last_result() is invalid");
+    return true;
   }
-  return true;
+  this->last_result_ = this->model_handler_.process_output(output);
+  return this->last_result_.valid;  // the output processor logged the reason
 }
 
 bool TFLiteMicroHelper::run_(const uint8_t *src_data, size_t src_size, int frame_width, int frame_height) {
   // Deliver a pending result first, so its callbacks read it before this run decodes.
-  if (is_main_loop_thread())
+  if (this->on_main_task_())
     this->dispatch_result_();
   bool succeeded = false;
   {
@@ -542,7 +544,7 @@ bool TFLiteMicroHelper::run(const uint8_t *src_data, size_t src_size, int frame_
 
 optional<ProcessedOutput> TFLiteMicroHelper::run_inference(const uint8_t *src_data, size_t src_size) {
   // Deliver a pending result first, so its callbacks read it before this run decodes.
-  if (is_main_loop_thread())
+  if (this->on_main_task_())
     this->dispatch_result_();
   optional<ProcessedOutput> processed;
   {
@@ -555,6 +557,8 @@ optional<ProcessedOutput> TFLiteMicroHelper::run_inference(const uint8_t *src_da
       this->result_reserved_ = false;
       return nullopt;  // the reason is already logged
     }
+    // The tensors now hold this run, so a failure below must not leave an earlier result valid.
+    this->last_result_ = ProcessedOutput{0.0f, 0.0f, false};
     TfLiteTensor *output = this->model_handler_.output_tensor();
     if (output == nullptr) {
       ESP_LOGE(TAG, "Model has no output tensor after a successful invocation");

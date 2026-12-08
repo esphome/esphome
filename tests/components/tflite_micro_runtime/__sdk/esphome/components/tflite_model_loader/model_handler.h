@@ -1,5 +1,10 @@
 #pragma once
 
+// Only the runtime test takes the double: a combined build has the real header on the same path.
+#ifndef TFLITE_RUNTIME_TEST_DOUBLES
+#include_next "esphome/components/tflite_model_loader/model_handler.h"
+#else
+
 #include <cstddef>
 #include <cstdint>
 #include <vector>
@@ -57,7 +62,7 @@ class ModelHandler {
   const TfLiteTensor *input_tensor() const { return &this->input_; }
   TfLiteTensor *output_tensor() { return &this->output_; }
   tflite_output_processor::ProcessedOutput process_output(const TfLiteTensor *) const {
-    return {this->output_value_, 1.0f, true};
+    return {this->output_value_, 1.0f, tflite_runtime_testing::engine.processing_succeeds};
   }
   ModelConfig get_config() const { return this->config_; }
   int get_input_width() const { return 4; }
@@ -74,3 +79,5 @@ class ModelHandler {
 };
 
 }  // namespace esphome::tflite_model_loader
+
+#endif  // TFLITE_RUNTIME_TEST_DOUBLES

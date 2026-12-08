@@ -12,6 +12,7 @@ struct Engine {
   bool allocation_succeeds{true};
   bool inflate_succeeds{true};
   bool crc_succeeds{true};
+  bool processing_succeeds{true};
   bool file_read_succeeds{true};
   unsigned file_copies{0};      // model files still held in RAM
   unsigned inflated_copies{0};  // inflated models still held

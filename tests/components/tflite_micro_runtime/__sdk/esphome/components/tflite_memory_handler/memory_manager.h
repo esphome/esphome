@@ -1,5 +1,10 @@
 #pragma once
 
+// Only the runtime test takes the double: a combined build has the real header on the same path.
+#ifndef TFLITE_RUNTIME_TEST_DOUBLES
+#include_next "esphome/components/tflite_memory_handler/memory_manager.h"
+#else
+
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -25,3 +30,5 @@ class MemoryManager {
 };
 
 }  // namespace esphome::tflite_memory_handler
+
+#endif  // TFLITE_RUNTIME_TEST_DOUBLES
