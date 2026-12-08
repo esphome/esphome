@@ -245,11 +245,7 @@ void ENS160Component::dump_config() {
 
   LOG_UPDATE_INTERVAL(this);
   this->dump_sub_sensors_(TAG);
-
-  if (this->temperature_sensor_ != nullptr && this->humidity_sensor_ != nullptr) {
-    LOG_SENSOR("  ", "  Temperature Compensation:", this->temperature_sensor_);
-    LOG_SENSOR("  ", "  Humidity Compensation:", this->humidity_sensor_);
-  } else {
+  if (this->temperature_sensor_ == nullptr) {
     ESP_LOGCONFIG(TAG, "  Compensation: Not configured");
   }
 }

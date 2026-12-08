@@ -110,7 +110,6 @@ void MLX90393Cls::dump_config() {
   if (this->is_failed())
     return;
   LOG_UPDATE_INTERVAL(this);
-
   this->dump_sub_sensors_(TAG);
 }
 

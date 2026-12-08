@@ -105,7 +105,6 @@ void ZyAuraSensor::dump_config() {
   LOG_PIN("  Pin Clock: ", this->pin_clock_);
   LOG_PIN("  Pin Data: ", this->pin_data_);
   LOG_UPDATE_INTERVAL(this);
-
   this->dump_sub_sensors_(TAG);
 }
 

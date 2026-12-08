@@ -267,7 +267,6 @@ void QMP6988Component::dump_config() {
   ESP_LOGCONFIG(TAG, "QMP6988:");
   LOG_I2C_DEVICE(this);
   LOG_UPDATE_INTERVAL(this);
-
   this->dump_sub_sensors_(TAG);
   ESP_LOGCONFIG(TAG,
                 "  Temperature Oversampling: %s\n"

@@ -96,9 +96,7 @@ void FilterLifetime::dump_config() {
     ESP_LOGCONFIG(TAG, "  Is-on: %s",
                   this->is_on_lambda_ != nullptr ? LOG_STR_LITERAL("lambda") : LOG_STR_LITERAL("always"));
   }
-  if (this->current_speed_sensor_ != nullptr) {
-    LOG_SENSOR("  ", "Speed sensor", this->current_speed_sensor_);
-  } else {
+  if (this->current_speed_sensor_ == nullptr) {
     ESP_LOGCONFIG(TAG, "  Speed: %s",
                   this->current_speed_lambda_ != nullptr ? LOG_STR_LITERAL("lambda") : LOG_STR_LITERAL("100%"));
   }

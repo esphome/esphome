@@ -38,7 +38,6 @@ void TCS34725Component::dump_config() {
   ESP_LOGCONFIG(TAG, "TCS34725:");
   LOG_I2C_DEVICE(this);
   LOG_UPDATE_INTERVAL(this);
-
   this->dump_sub_sensors_(TAG);
 }
 

@@ -42,7 +42,6 @@ void SHTCXComponent::dump_config() {
                 LOG_STR_ARG(TypeStrings::get_log_str(this->type_)), this->sensor_id_);
   LOG_I2C_DEVICE(this);
   LOG_UPDATE_INTERVAL(this);
-
   this->dump_sub_sensors_(TAG);
 }
 

@@ -62,16 +62,14 @@ class PMSX003Component final : public uart::UARTDevice, public Component {
               (pm_2_5, "PM2.5")    //
               (pm_10_0, "PM10.0")  //
               // Particle counts by size
-              (pm_0_3um, "PM0.3um")    //
-              (pm_0_5um, "PM0.5um")    //
-              (pm_1_0um, "PM1.0um")    //
-              (pm_2_5um, "PM2.5um")    //
-              (pm_5_0um, "PM5.0um")    //
-              (pm_10_0um, "PM10.0um")  //
-              // Formaldehyde
+              (pm_0_3um, "PM0.3um")           //
+              (pm_0_5um, "PM0.5um")           //
+              (pm_1_0um, "PM1.0um")           //
+              (pm_2_5um, "PM2.5um")           //
+              (pm_5_0um, "PM5.0um")           //
+              (pm_10_0um, "PM10.0um")         //
               (formaldehyde, "Formaldehyde")  //
-              // Temperature and Humidity
-              (temperature, "Temperature")  //
+              (temperature, "Temperature")    //
               (humidity, "Humidity"))
 
  protected:

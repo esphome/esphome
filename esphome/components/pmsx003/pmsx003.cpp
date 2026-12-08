@@ -20,7 +20,6 @@ void PMSX003Component::setup() {}
 void PMSX003Component::dump_config() {
   ESP_LOGCONFIG(TAG, "PMSX003:");
   this->dump_sub_sensors_(TAG);
-
   if (this->update_interval_ <= STABILISING_MS) {
     ESP_LOGCONFIG(TAG, "  Mode: active continuous (sensor default)");
   } else {
