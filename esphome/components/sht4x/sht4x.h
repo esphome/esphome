@@ -18,7 +18,7 @@ enum SHT4XHEATERPOWER { SHT4X_HEATERPOWER_HIGH, SHT4X_HEATERPOWER_MED, SHT4X_HEA
 enum SHT4XHEATERTIME : uint16_t { SHT4X_HEATERTIME_LONG = 1100, SHT4X_HEATERTIME_SHORT = 110 };
 
 class SHT4XComponent final : public PollingComponent, public sensirion_common::SensirionI2CDevice {
-  SUB_SENSOR(temp)
+  SUB_SENSOR(temperature)
   SUB_SENSOR(humidity)
 #ifdef USE_TEXT_SENSOR
   SUB_TEXT_SENSOR(serial_number)

@@ -29,8 +29,8 @@ class LD2420GateThresholdTest : public ::testing::Test {
 };
 
 TEST_F(LD2420GateThresholdTest, PerGateNumbersWriteTheirOwnGate) {
-  this->ld2420_.set_gate_move_threshold_numbers(3, &this->move_);
-  this->ld2420_.set_gate_still_threshold_numbers(3, &this->still_);
+  this->ld2420_.set_gate_move_threshold_number(3, &this->move_);
+  this->ld2420_.set_gate_still_threshold_number(3, &this->still_);
 
   this->ld2420_.set_gate_threshold_value(&this->move_, 500);
   EXPECT_EQ(this->ld2420_.new_config.move_thresh[3], 500u);
@@ -46,8 +46,8 @@ TEST_F(LD2420GateThresholdTest, PerGateNumbersWriteTheirOwnGate) {
 TEST_F(LD2420GateThresholdTest, GateSelectWritesTheSelectedGate) {
   TestNumber select;
   this->ld2420_.set_gate_select_number(&select);
-  this->ld2420_.set_gate_move_threshold_numbers(0, &this->move_);
-  this->ld2420_.set_gate_still_threshold_numbers(0, &this->still_);
+  this->ld2420_.set_gate_move_threshold_number(0, &this->move_);
+  this->ld2420_.set_gate_still_threshold_number(0, &this->still_);
   select.publish_state(5);
 
   this->ld2420_.set_gate_threshold_value(&this->move_, 300);
@@ -59,8 +59,8 @@ TEST_F(LD2420GateThresholdTest, GateSelectWritesTheSelectedGate) {
 }
 
 TEST_F(LD2420GateThresholdTest, UnregisteredNumberChangesNothing) {
-  this->ld2420_.set_gate_move_threshold_numbers(3, &this->move_);
-  this->ld2420_.set_gate_still_threshold_numbers(3, &this->still_);
+  this->ld2420_.set_gate_move_threshold_number(3, &this->move_);
+  this->ld2420_.set_gate_still_threshold_number(3, &this->still_);
   TestNumber other;
 
   this->ld2420_.set_gate_threshold_value(&other, 123);
