@@ -2197,7 +2197,7 @@ def test_uuid_valid() -> None:
 
 
 @pytest.mark.parametrize("value", (12345, 12.5, None))
-def test_uuid_rejects_non_string(value) -> None:
+def test_uuid_rejects_non_string(value: object) -> None:
     # a raw AttributeError escaped from uuid.UUID's hex.replace before
     with pytest.raises(Invalid):
         cv.uuid(value)
