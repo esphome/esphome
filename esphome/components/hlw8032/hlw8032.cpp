@@ -154,13 +154,17 @@ void HLW8032Component::parse_data_(uint8_t state_reg, const uint8_t *frame) {
   const float apparent_power = voltage * current;
   PUBLISH_STATE(this->apparent_power_sensor_, apparent_power);
 
-  // Power refreshes every PF pulse but current only every ~2 s, so publish the power factor only when the
-  // current register changes (a fresh current), to avoid pairing a fresh power with a stale current
+  // Power refreshes every PF pulse but current only every ~2 s, so publish the power factor only on a fresh
+  // current (a current-register change) or on recovery from an unavailable measurement, to avoid pairing a
+  // fresh power with a stale current. While the current is not measurable, publish NAN (1.0 with no load).
+  const bool current_available = have_current && current_reg && current_measurable;
   float pf = NAN;
-  const bool current_refreshed = current_reg != this->last_current_reg_;
-  this->last_current_reg_ = current_reg;
-  if (current_refreshed) {
-    if (have_voltage && have_current && have_power) {
+  if (current_available) {
+    const bool current_refreshed = current_reg != this->last_current_reg_;
+    this->last_current_reg_ = current_reg;
+    // Publish on a register refresh, or on recovery from an unavailable measurement, so a held NAN does not
+    // persist when the current becomes measurable again with an unchanged register value
+    if (current_refreshed || !this->last_current_available_) {
       if (apparent_power > 0) {
         pf = power / apparent_power;
         if (pf > 1) {
@@ -168,10 +172,15 @@ void HLW8032Component::parse_data_(uint8_t state_reg, const uint8_t *frame) {
           ESP_LOGV(TAG, "Power factor %.4f above 1, clamped", pf);
           pf = 1.0f;
         }
-      } else if (power == 0) {
-        // No load, report ideal power factor
-        pf = 1.0f;
       }
+      PUBLISH_STATE(this->power_factor_sensor_, pf);
+    }
+    this->last_current_available_ = true;
+  } else {
+    this->last_current_available_ = false;
+    if (power == 0) {
+      // No load, report ideal power factor
+      pf = 1.0f;
     }
     PUBLISH_STATE(this->power_factor_sensor_, pf);
   }

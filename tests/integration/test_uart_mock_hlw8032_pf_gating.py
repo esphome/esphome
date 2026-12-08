@@ -43,9 +43,14 @@ async def test_uart_mock_hlw8032_pf_gating(
         await subscribe_after_initial_states(
             client, entities, on_state=collector.on_state
         )
-        # power is published on every parsed frame
+        # power is published on every parsed frame; also require the expected power-factor count so the final
+        # frame's conditional power-factor publish has arrived before the connection closes
         done = collector.add_waiter(
-            lambda: len(collector.sensor_states["power"]) == frames
+            lambda: (
+                len(collector.sensor_states["power"]) == frames
+                and len(collector.sensor_states["power_factor"])
+                == len(EXPECTED["power_factor"])
+            )
         )
         client.button_command(
             require_entity(entities, "start_scenario", ButtonInfo).key
