@@ -122,11 +122,15 @@ def _validate_calibration(config: ConfigType) -> ConfigType:
     try:
         calibration = _calibration(config)
     except (OverflowError, ZeroDivisionError):
-        calibration = 0
+        # Past float32 range; the same formula in double still tells which way it is off
+        product = config[CONF_MAX_CURRENT] / 32768 * config[CONF_SHUNT_RESISTANCE]
+        calibration = 0.00512 / product if product else math.inf
     if not 1 <= calibration <= 0x7FFF:
+        # The calibration value falls as the shunt or max_current grows
+        fix = "raise" if calibration > 0x7FFF else "lower"
         raise cv.Invalid(
-            "'shunt_resistance' and 'max_current' give a calibration value outside 1 to 32767; "
-            "check the shunt value or lower 'max_current'",
+            f"'shunt_resistance' and 'max_current' give calibration value {calibration:g}, "
+            f"allowed 1 to 32767; check the shunt value or {fix} 'max_current'",
             path=[CONF_SHUNT_RESISTANCE],
         )
     return config

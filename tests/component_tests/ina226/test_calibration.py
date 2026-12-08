@@ -36,18 +36,21 @@ def test_zero_shunt_resistance_is_rejected() -> None:
 
 
 @pytest.mark.parametrize(
-    ("shunt", "max_current"),
+    ("shunt", "max_current", "fix"),
     [
-        (0.0001, 3.2),  # 522449 would wrap to a wrong register value
-        (1e-50, 3.2),  # shunt underflows float32
-        (0.1, 1e40),  # max current overflows float32
-        (100.0, 3.2),  # rounds down to 0
+        (0.0001, 3.2, "raise"),  # 522449 would wrap to a wrong register value
+        (1e-50, 3.2, "raise"),  # shunt underflows float32
+        (0.1, 1e40, "lower"),  # max current overflows float32
+        (100.0, 3.2, "lower"),  # rounds down to 0
     ],
 )
-def test_calibration_out_of_range_is_rejected(shunt: float, max_current: float) -> None:
+def test_calibration_out_of_range_is_rejected(
+    shunt: float, max_current: float, fix: str
+) -> None:
     with pytest.raises(cv.Invalid) as exc:
         _validate_calibration({"shunt_resistance": shunt, "max_current": max_current})
     assert exc.value.path == ["shunt_resistance"]
+    assert f"{fix} 'max_current'" in str(exc.value)
 
 
 def test_calibration_in_range_is_accepted() -> None:
