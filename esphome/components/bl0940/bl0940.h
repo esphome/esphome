@@ -120,7 +120,17 @@ class BL0940 final : public PollingComponent, public uart::UARTDevice {
   float calculate_calibration_value_(float state);
 
 #ifdef USE_BL0940_NUMBER
-  // Current, voltage, power and energy, in that order
+  struct CalibrationSlot {
+    number::Number *number;
+    float *cal;
+  };
+  // Current, voltage, power and energy, in the order of calibration_prefs_
+  std::array<CalibrationSlot, 4> calibration_slots_() {
+    return {{{this->current_calibration_number_, &this->current_cal_},
+             {this->voltage_calibration_number_, &this->voltage_cal_},
+             {this->power_calibration_number_, &this->power_cal_},
+             {this->energy_calibration_number_, &this->energy_cal_}}};
+  }
   ESPPreferenceObject calibration_prefs_[4];
 #endif
 

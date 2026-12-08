@@ -1,7 +1,6 @@
 #include "bl0940.h"
 #include "esphome/core/log.h"
 #include <cinttypes>
-#include <iterator>
 
 namespace esphome::bl0940 {
 
@@ -62,19 +61,17 @@ void BL0940::update() {
 
 void BL0940::setup() {
 #ifdef USE_BL0940_NUMBER
-  number::Number *const numbers[] = {this->current_calibration_number_, this->voltage_calibration_number_,
-                                     this->power_calibration_number_, this->energy_calibration_number_};
-  float *const cals[] = {&this->current_cal_, &this->voltage_cal_, &this->power_cal_, &this->energy_cal_};
+  const auto slots = this->calibration_slots_();
   bool any = false;
-  for (size_t i = 0; i < std::size(numbers); i++) {
-    if (numbers[i] == nullptr)
+  for (size_t i = 0; i < slots.size(); i++) {
+    if (slots[i].number == nullptr)
       continue;
-    this->calibration_prefs_[i] = numbers[i]->make_entity_preference<float>();
+    this->calibration_prefs_[i] = slots[i].number->make_entity_preference<float>();
     float value = 0.0f;
     if (!this->calibration_prefs_[i].load(&value))
       value = 0.0f;
-    numbers[i]->publish_state(value);
-    *cals[i] = this->calculate_calibration_value_(value);
+    slots[i].number->publish_state(value);
+    *slots[i].cal = this->calculate_calibration_value_(value);
     any = true;
   }
   if (any)
@@ -128,16 +125,14 @@ void BL0940::reset_calibration() {
 
 #ifdef USE_BL0940_NUMBER
 void BL0940::apply_calibration(number::Number *number, float value) {
-  number::Number *const numbers[] = {this->current_calibration_number_, this->voltage_calibration_number_,
-                                     this->power_calibration_number_, this->energy_calibration_number_};
-  float *const cals[] = {&this->current_cal_, &this->voltage_cal_, &this->power_cal_, &this->energy_cal_};
-  for (size_t i = 0; i < std::size(numbers); i++) {
-    if (numbers[i] != number)
+  const auto slots = this->calibration_slots_();
+  for (size_t i = 0; i < slots.size(); i++) {
+    if (slots[i].number != number)
       continue;
     number->publish_state(value);
     this->calibration_prefs_[i].save(&value);
-    *cals[i] = this->calculate_calibration_value_(value);
-    ESP_LOGV(TAG, "update calibration %u: %f", static_cast<unsigned>(i), *cals[i]);
+    *slots[i].cal = this->calculate_calibration_value_(value);
+    ESP_LOGV(TAG, "update calibration %u: %f", static_cast<unsigned>(i), *slots[i].cal);
     this->recalibrate_();
     return;
   }
