@@ -87,7 +87,6 @@ static constexpr uint32_t RECONCILE_RETRY_MS = 10;              // pump floor fo
 static constexpr uint32_t RECONCILE_REJECTED_RETRY_MS = 500;    // retry gate after a rejected release
 static constexpr uint32_t RECONCILE_PENDING_TIMEOUT_MS = 2000;  // bring-up budget before FAILED
 static constexpr uint32_t SCAN_LIVENESS_CHECK_MS = 1000;        // settled-scan re-check cadence
-static constexpr uint32_t TEARDOWN_STUCK_ERROR_MS = 30000;      // stuck-teardown ERROR (stop also goes FAILED)
 
 // The BDK notice callback is a plain C function pointer with no user argument,
 // so it reaches the (single) component instance through a file-static pointer.
@@ -365,19 +364,18 @@ void BK72xxBLE::release_activity_(BdkActivityState state) {
 bool BK72xxBLE::teardown_stuck_(uint32_t now) {
   if (this->teardown_since_ms_ == 0) {
     this->teardown_since_ms_ = now;
-    this->teardown_stuck_log_ms_ = now;  // first ERROR fires at the deadline
+    this->teardown_stuck_log_.mark(now);  // first ERROR fires at the deadline
     return false;
   }
   if (now - this->teardown_since_ms_ < TEARDOWN_STUCK_ERROR_MS)
     return false;
-  if (now - this->teardown_stuck_log_ms_ >= TEARDOWN_STUCK_ERROR_MS) {
+  if (this->teardown_stuck_log_.allow(now)) {
     if (this->last_release_err_ != 0) {
       ESP_LOGE(TAG, "Scan teardown cannot proceed; scanner is stuck (release err %d)", this->last_release_err_);
     } else {
       // No rejected release this episode: stuck waiting on the controller.
       ESP_LOGE(TAG, "Scan teardown cannot proceed; scanner is stuck (controller busy)");
     }
-    this->teardown_stuck_log_ms_ = now;
   }
   return true;
 }

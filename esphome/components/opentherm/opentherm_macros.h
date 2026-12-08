@@ -63,7 +63,7 @@ namespace esphome::opentherm {
 #define OPENTHERM_SET_SETTING(type, entity, def) \
   void set_##entity(type value) { this->entity = value; }
 
-// ===== hub.cpp macros =====
+// ===== opentherm.cpp macros =====
 
 // *_MESSAGE_HANDLERS are generated in defines.h and look like this:
 // OPENTHERM_NUMBER_MESSAGE_HANDLERS(MESSAGE, ENTITY, entity_sep, postscript, msg_sep) MESSAGE(COOLING_CONTROL)

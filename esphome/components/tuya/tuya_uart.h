@@ -6,6 +6,8 @@
 
 #include "tuya.h"
 #include "esphome/components/uart/uart.h"
+#include "esphome/core/frame_reader.h"
+#include "esphome/core/helpers.h"
 
 #ifdef USE_TIME
 #include "esphome/components/time/real_time_clock.h"
@@ -13,6 +15,14 @@
 #endif
 
 namespace esphome::tuya {
+
+// Longest frame accepted, as in Tasmota; keeps the reader's positions 8 bit
+static constexpr size_t MAX_FRAME_SIZE = 255;
+
+// 55 AA, version, command, payload length (2, BE), payload, checksum
+using TuyaLength = PayloadLengthU16BE<LengthField{.offset = 4, .trailer = 1}>;
+void warn_too_long(size_t len);
+using TuyaFrame = FrameFormat<FrameHeader<0x55, 0xAA>, TuyaLength, WarnIfLongerThan<MAX_FRAME_SIZE, warn_too_long>>;
 
 enum class TuyaCommandType : uint8_t {
   HEARTBEAT = 0x00,
@@ -53,7 +63,14 @@ enum class TuyaInitState : uint8_t {
 struct TuyaCommand {
   TuyaCommandType cmd;
   std::vector<uint8_t> payload;
+  bool forced{false};  // a datapoint write that no newer write replaces
 };
+
+#ifdef USE_TUYA_MCU_WATCHDOG
+namespace testing {
+class TuyaWatchdogTest;
+}  // namespace testing
+#endif
 
 /// Tuya MCU controller connected over UART (the standard Tuya serial protocol).
 class TuyaUART final : public Tuya, public uart::UARTDevice {
@@ -62,6 +79,11 @@ class TuyaUART final : public Tuya, public uart::UARTDevice {
   void loop() override;
   void dump_config() override;
   void set_status_pin(InternalGPIOPin *status_pin) { this->status_pin_ = status_pin; }
+  void set_heartbeat(bool heartbeat) { this->heartbeat_ = heartbeat; }
+  void set_datapoint_ack(bool datapoint_ack) { this->datapoint_ack_ = datapoint_ack; }
+#ifdef USE_TUYA_MCU_WATCHDOG
+  void set_mcu_watchdog(uint8_t missed_heartbeats) { this->watchdog_missed_heartbeats_ = missed_heartbeats; }
+#endif
   TuyaInitState get_init_state();
 #ifdef USE_TIME
   void set_time_id(time::RealTimeClock *time_id) { this->time_id_ = time_id; }
@@ -70,22 +92,49 @@ class TuyaUART final : public Tuya, public uart::UARTDevice {
 
  protected:
   void dump_mcu_config_();
-  void handle_char_(uint8_t c);
-  void handle_datapoints_(const uint8_t *buffer, size_t len);
-  bool validate_message_();
+  /// Returns false for a frame that fails the checksum
+  bool handle_frame_(const uint8_t *frame, size_t len);
+  void handle_datapoints_(const uint8_t *buffer, size_t len, bool ack);
 
   void handle_command_(uint8_t command, uint8_t version, const uint8_t *buffer, size_t len);
-  void send_raw_command_(TuyaCommand command);
+  void send_raw_command_(const TuyaCommand &command);
+  void send_frame_(TuyaCommandType cmd, const uint8_t *payload, size_t len);
+  /// Whether the first queued command is written and waits for its reply or its second send
+  bool head_on_wire_() const;
   void process_command_queue_();
   void send_command_(TuyaCommand command);
   void send_empty_command_(TuyaCommandType command);
   void send_datapoint_command(uint8_t datapoint_id, TuyaDatapointType datapoint_type, const uint8_t *data,
                               size_t len) override;
+  void send_datapoint_write(uint8_t datapoint_id, TuyaDatapointType datapoint_type, const uint8_t *data, size_t len,
+                            bool forced) override;
+  bool datapoint_write_waits(uint8_t datapoint_id) const override;
+  /// Sends the last value the MCU reported for this datapoint to its listeners again
+  void republish_datapoint_(uint8_t datapoint_id);
   void set_status_pin_();
+  void schedule_heartbeat_(uint32_t delay);
+  void set_heartbeat_interval_(uint32_t interval);
+  void send_heartbeat_();
+  void retry_init_();
+  void start_init_retry_();
+  void log_init_failure_();
+  void clear_warning_();
+  void start_network_status_();
   void send_wifi_status_();
+  void resend_wifi_status_();
   uint8_t get_wifi_status_code_();
   uint8_t get_wifi_rssi_();
 
+#ifdef USE_TUYA_MCU_WATCHDOG
+  // clang-tidy compiles the host tests without USE_HOST, so the friend is not under it
+  friend class testing::TuyaWatchdogTest;
+  void note_missed_heartbeat_();
+  uint8_t watchdog_missed_heartbeats_{0};
+  uint8_t heartbeat_misses_{0};        // unanswered heartbeats, less one per two answered in a row at the first send
+  uint8_t heartbeat_answers_{0};       // heartbeats in a row answered at the first send, 0 or 1
+  bool unarmed_misses_logged_{false};  // count reached before the working mode reply, logged once
+#endif
+  bool heartbeat_missed_{false};  // unanswered heartbeat logged, until the next reply
 #ifdef USE_TIME
   void register_local_time_sync_callback_();
   void check_force_time_sync_();
@@ -99,19 +148,37 @@ class TuyaUART final : public Tuya, public uart::UARTDevice {
 #endif
   TuyaInitState init_state_ = TuyaInitState::INIT_HEARTBEAT;
   bool init_failed_{false};
-  int init_retries_{0};
+  bool init_failure_logged_{false};
+  uint8_t datapoint_query_misses_{0};                                // unanswered datapoint queries since the MCU start
+  uint32_t datapoint_query_miss_time_{0};                            // time of the last unanswered datapoint query
+  TuyaInitState init_failure_state_{TuyaInitState::INIT_HEARTBEAT};  // step of the last logged failure
+  uint8_t wifi_status_retries_{0};                                   // WiFi status sends without a reply
+  uint8_t queried_datapoint_id_{0};                                  // datapoint of the dropped write a query follows
+  bool queried_datapoint_pending_{false};                            // no report of that datapoint since the write
+  bool queried_datapoint_answered_{false};                           // that query got a reply
+  uint32_t queried_datapoint_answer_time_{0};                        // time of that reply
   uint8_t protocol_version_ = -1;
   InternalGPIOPin *status_pin_{nullptr};
   int status_pin_reported_ = -1;
   int reset_pin_reported_ = -1;
   uint32_t last_command_timestamp_ = 0;
   uint32_t last_rx_char_timestamp_ = 0;
+  uint32_t last_heartbeat_timestamp_ = 0;
   std::unique_ptr<char[]> product_;
-  std::vector<uint8_t> rx_message_;
   std::vector<TuyaCommand> command_queue_;
+  // datapoint ids of the reports to acknowledge; keeps its memory, an acknowledgement allocates nothing
+  std::vector<uint8_t> pending_acks_;
+  bool ack_drop_logged_{false};
   optional<TuyaCommandType> expected_response_{};
   uint8_t wifi_status_ = -1;
   bool product_invalid_{false};
+  // Holds commands back while a received frame is handled
+  bool handling_frame_{false};
+  bool working_mode_received_{false};
+  bool resent_{false};
+  bool heartbeat_{true};
+  bool datapoint_ack_{false};
+  LengthFrameReader<MAX_FRAME_SIZE, TuyaFrame> reader_;
 };
 
 }  // namespace esphome::tuya
