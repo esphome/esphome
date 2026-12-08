@@ -62,6 +62,8 @@ bool ModelLoader::load_model_with_arena(const uint8_t *model_data, size_t model_
   // memory leaks on S2/S3 without PSRAM when switching from load_model() to
   // load_model_with_arena().
   if (tensor_arena != this->tensor_arena_allocation_.data.get()) {
+    // The interpreter's destructor reads the arena, so it goes first.
+    this->release_model_();
     this->tensor_arena_allocation_.reset();
   }
 
