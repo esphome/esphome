@@ -20,7 +20,7 @@ static constexpr size_t cstr_len(const char *s) { return *s ? (1 + cstr_len(s + 
 
 static constexpr size_t max_str_len(std::initializer_list<const char *> list) {
   size_t max_len = 0;
-  for (auto s : list) {
+  for (const auto *s : list) {
     max_len = std::max(max_len, cstr_len(s));
   }
   return max_len + 1;
