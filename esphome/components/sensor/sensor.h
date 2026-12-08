@@ -50,6 +50,7 @@ void log_sub_sensors(const char *tag, SubSensorLabels labels, Sensor *const *sen
  */
 #define SUB_SENSORS(...) ESPHOME_SUB_SENSORS_(ESPHOME_SUB_SENSORS_SEQ_(__VA_ARGS__))
 #define ESPHOME_SUB_SENSORS_(LIST) \
+  static_assert(0 ESPHOME_SUB_SENSORS_COUNT_A LIST() > 0, "SUB_SENSORS() needs at least one entry in this build"); \
 \
  protected: \
   union { \
