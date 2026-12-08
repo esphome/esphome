@@ -54,5 +54,7 @@ def test_zero_current_resistor_is_rejected(platform: str) -> None:
     schema = importlib.import_module(
         f"esphome.components.{platform}.sensor"
     ).CONFIG_SCHEMA
-    with pytest.raises(cv.Invalid, match="current_resistor"):
+    with pytest.raises(cv.MultipleInvalid) as exc:
         schema({"current_resistor": "0 ohm"})
+    # Other errors (the missing pins) are expected; only the resistor's own error matters
+    assert ["current_resistor"] in [error.path for error in exc.value.errors]
