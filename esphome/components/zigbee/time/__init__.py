@@ -7,7 +7,7 @@ from esphome.core import CORE
 from esphome.types import ConfigType
 
 from .. import consume_endpoint
-from ..const import CONF_ZIGBEE_ID, ZigbeeComponent, zigbee_ns
+from ..const import CONF_CLUSTER_ID, CONF_ZIGBEE_ID, ZigbeeComponent, zigbee_ns
 from ..endpoints_zephyr import endpoint_ids
 from ..zigbee_ep_esp32 import add_clusters_to_first_ep, get_first_ep_num
 from ..zigbee_zephyr import (
@@ -32,11 +32,11 @@ def _validate_zigbee_time(config: ConfigType) -> ConfigType:
     if CORE.is_esp32:
         cl = [
             {
-                CONF_ID: "TIME",
+                CONF_CLUSTER_ID: "TIME",
                 CONF_ROLE: "CLIENT",
             },
             {
-                CONF_ID: "TIME",
+                CONF_CLUSTER_ID: "TIME",
                 CONF_ROLE: "SERVER",
             },
         ]

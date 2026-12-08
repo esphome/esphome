@@ -51,6 +51,7 @@ from .const import (
     CONF_ATTRIBUTE_ID,
     CONF_ATTRIBUTES,
     CONF_CLUSTER,
+    CONF_CLUSTER_ID,
     CONF_CLUSTERS,
     CONF_ENDPOINT,
     CONF_MAX_EP_NUMBER,
@@ -263,7 +264,7 @@ def validate_sensor_esp32(config: ConfigType) -> ConfigType:
                 f"unit_of_measurement to be one of {', '.join(allowed_units)}.",
                 path=[CONF_UNIT_OF_MEASUREMENT],
             )
-        cl = {CONF_ID: "POWER_CONFIG", CONF_ROLE: "SERVER"}
+        cl = {CONF_CLUSTER_ID: "POWER_CONFIG", CONF_ROLE: "SERVER"}
         if dev_class == DEVICE_CLASS_BATTERY:
             cl[CONF_ATTRIBUTES] = [
                 {
@@ -414,7 +415,9 @@ def validate_light_esp32(config: ConfigType) -> ConfigType:
 
 def _validate_endpoint(config: ConfigType) -> ConfigType:
     add_ep(config, config.get(CONF_NUMBER), CONF_DEVICE_TYPE in config)
-    clusters = [(cl[CONF_ID], cl[CONF_ROLE]) for cl in config.get(CONF_CLUSTERS, [])]
+    clusters = [
+        (cl[CONF_CLUSTER_ID], cl[CONF_ROLE]) for cl in config.get(CONF_CLUSTERS, [])
+    ]
     duplicates = [f"{cl[0]}({cl[1]})" for cl in set(clusters) if clusters.count(cl) > 1]
     if duplicates:
         raise cv.Invalid(f"Clusters {', '.join(duplicates)} defined more than once")
@@ -424,8 +427,8 @@ def _validate_endpoint(config: ConfigType) -> ConfigType:
 def _validate_cluster(config):
     for attr in config.get(CONF_ATTRIBUTES, []):
         if (
-            isinstance(config.get(CONF_ID), int)
-            and config.get(CONF_ID) >= 0xFC00
+            isinstance(config.get(CONF_CLUSTER_ID), int)
+            and config.get(CONF_CLUSTER_ID) >= 0xFC00
             and not {CONF_TYPE, CONF_ACCESS} <= attr.keys()
         ):
             raise cv.Invalid(
@@ -465,7 +468,7 @@ _ESP32_ATTRIBUTE_SCHEMA = cv.Schema(
 
 _ESP32_CLUSTER_SCHEMA = cv.Schema(
     {
-        cv.Required(CONF_ID): cv.Any(
+        cv.Required(CONF_CLUSTER_ID): cv.Any(
             cv.enum(CLUSTER_ID, upper=True),
             cv.enum(CLUSTER_ID_BY_VALUE),
             cv.int_range(0xFC00, 0xFFFF),
@@ -523,7 +526,9 @@ def add_zigbee_defines(ep_dict: dict[int, dict]) -> None:
         if (device_type := ep.get(CONF_DEVICE_TYPE)) in DEVICE_TYPES_WITH_HELPER_CASES:
             cg.add_define(f"USE_ZB_DEVICE_{device_type}")
         for cluster in ep.get(CONF_CLUSTERS, []):
-            if (cluster_id := cluster[CONF_ID]) in CLUSTER_ID and cluster_id not in (
+            if (
+                cluster_id := cluster[CONF_CLUSTER_ID]
+            ) in CLUSTER_ID and cluster_id not in (
                 "BASIC",
                 "IDENTIFY",
             ):
@@ -538,7 +543,7 @@ async def attributes_to_code(
             cg.add(
                 var.add_attr(
                     ep_num,
-                    CLUSTER_ID.get(cl[CONF_ID], cl[CONF_ID]),
+                    CLUSTER_ID.get(cl[CONF_CLUSTER_ID], cl[CONF_CLUSTER_ID]),
                     CLUSTER_ROLE[cl[CONF_ROLE]],
                     attr[CONF_ATTRIBUTE_ID],
                     attr.get(CONF_MAX_LENGTH, 0),
@@ -552,7 +557,7 @@ async def attributes_to_code(
             attr[CONF_ID],
             var,
             ep_num,
-            CLUSTER_ID.get(cl[CONF_ID], cl[CONF_ID]),
+            CLUSTER_ID.get(cl[CONF_CLUSTER_ID], cl[CONF_CLUSTER_ID]),
             CLUSTER_ROLE[cl[CONF_ROLE]],
             attr[CONF_ATTRIBUTE_ID],
             ATTR_TYPE[attr[CONF_TYPE]],
@@ -617,7 +622,7 @@ async def esp32_to_code(config: ConfigType) -> "MockObj":
             cg.add(
                 var.add_cluster(
                     ep_num,
-                    CLUSTER_ID.get(cl[CONF_ID], cl[CONF_ID]),
+                    CLUSTER_ID.get(cl[CONF_CLUSTER_ID], cl[CONF_CLUSTER_ID]),
                     CLUSTER_ROLE[cl[CONF_ROLE]],
                 )
             )

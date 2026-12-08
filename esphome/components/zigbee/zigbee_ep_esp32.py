@@ -32,6 +32,7 @@ from esphome.core import CORE, Lambda
 from .const import (
     CONF_ATTRIBUTE_ID,
     CONF_ATTRIBUTES,
+    CONF_CLUSTER_ID,
     CONF_CLUSTERS,
     CONF_MAX_EP_NUMBER,
     CONF_SCALE,
@@ -53,11 +54,11 @@ _MERGE_ATTRIBUTES = "_merge_attributes"
 
 def _normalize_cluster_ids(clusters: list[dict[str, Any]]) -> None:
     for cluster in clusters:
-        cluster_id = cluster[CONF_ID]
+        cluster_id = cluster[CONF_CLUSTER_ID]
         if not isinstance(cluster_id, int) or isinstance(cluster_id, bool):
             continue
         if (cluster_name := CLUSTER_ID_BY_VALUE.get(cluster_id)) is not None:
-            cluster[CONF_ID] = cluster_name
+            cluster[CONF_CLUSTER_ID] = cluster_name
         elif not 0xFC00 <= cluster_id <= 0xFFFF:
             raise cv.Invalid(
                 f"Unsupported Zigbee cluster ID {cluster_id:#06x}; "
@@ -69,7 +70,7 @@ def _normalize_cluster_ids(clusters: list[dict[str, Any]]) -> None:
 ANALOG_INPUT_EP = {
     CONF_CLUSTERS: [
         {
-            CONF_ID: "ANALOG_INPUT",
+            CONF_CLUSTER_ID: "ANALOG_INPUT",
             CONF_ROLE: "SERVER",
             CONF_ATTRIBUTES: [
                 {
@@ -97,7 +98,7 @@ ANALOG_INPUT_EP = {
 ANALOG_OUTPUT_EP = {
     CONF_CLUSTERS: [
         {
-            CONF_ID: "ANALOG_OUTPUT",
+            CONF_CLUSTER_ID: "ANALOG_OUTPUT",
             CONF_ROLE: "SERVER",
             CONF_ATTRIBUTES: [
                 {
@@ -121,7 +122,7 @@ BINARY_INPUT_EP = {
     CONF_DEVICE_TYPE: "SIMPLE_SENSOR",
     CONF_CLUSTERS: [
         {
-            CONF_ID: "BINARY_INPUT",
+            CONF_CLUSTER_ID: "BINARY_INPUT",
             CONF_ROLE: "SERVER",
             CONF_ATTRIBUTES: [
                 {
@@ -149,7 +150,7 @@ BINARY_INPUT_EP = {
 BINARY_OUTPUT_EP = {
     CONF_CLUSTERS: [
         {
-            CONF_ID: "BINARY_OUTPUT",
+            CONF_CLUSTER_ID: "BINARY_OUTPUT",
             CONF_ROLE: "SERVER",
             CONF_ATTRIBUTES: [
                 {
@@ -180,7 +181,7 @@ def _pressure_ep(device_type: bool = False) -> dict[str, Any]:
         ALLOWED_UNITS: [UNIT_HECTOPASCAL, UNIT_PASCAL],
         CONF_CLUSTERS: [
             {
-                CONF_ID: "PRESSURE_MEASUREMENT",
+                CONF_CLUSTER_ID: "PRESSURE_MEASUREMENT",
                 CONF_ROLE: "SERVER",
                 CONF_ATTRIBUTES: [
                     {
@@ -209,7 +210,7 @@ SENSOR_EP_CONFIGS: dict[str, dict[str, Any]] = {
         CONF_DEVICE_TYPE: "TEMPERATURE_SENSOR",
         CONF_CLUSTERS: [
             {
-                CONF_ID: "TEMPERATURE_MEASUREMENT",
+                CONF_CLUSTER_ID: "TEMPERATURE_MEASUREMENT",
                 CONF_ROLE: "SERVER",
                 CONF_ATTRIBUTES: [
                     {
@@ -226,7 +227,7 @@ SENSOR_EP_CONFIGS: dict[str, dict[str, Any]] = {
         ALLOWED_UNITS: [UNIT_PERCENT],
         CONF_CLUSTERS: [
             {
-                CONF_ID: "REL_HUMIDITY_MEASUREMENT",
+                CONF_CLUSTER_ID: "REL_HUMIDITY_MEASUREMENT",
                 CONF_ROLE: "SERVER",
                 CONF_ATTRIBUTES: [
                     {
@@ -246,7 +247,7 @@ SENSOR_EP_CONFIGS: dict[str, dict[str, Any]] = {
         CONF_DEVICE_TYPE: "FLOW_SENSOR",
         CONF_CLUSTERS: [
             {
-                CONF_ID: "FLOW_MEASUREMENT",
+                CONF_CLUSTER_ID: "FLOW_MEASUREMENT",
                 CONF_ROLE: "SERVER",
                 CONF_ATTRIBUTES: [
                     {
@@ -267,7 +268,7 @@ SENSOR_EP_CONFIGS: dict[str, dict[str, Any]] = {
         CONF_DEVICE_TYPE: "LIGHT_SENSOR",
         CONF_CLUSTERS: [
             {
-                CONF_ID: "ILLUMINANCE_MEASUREMENT",
+                CONF_CLUSTER_ID: "ILLUMINANCE_MEASUREMENT",
                 CONF_ROLE: "SERVER",
                 CONF_ATTRIBUTES: [
                     {
@@ -291,7 +292,7 @@ SENSOR_EP_CONFIGS: dict[str, dict[str, Any]] = {
         ALLOWED_UNITS: [UNIT_MICROGRAMS_PER_CUBIC_METER],
         CONF_CLUSTERS: [
             {
-                CONF_ID: "PM2_5_MEASUREMENT",
+                CONF_CLUSTER_ID: "PM2_5_MEASUREMENT",
                 CONF_ROLE: "SERVER",
                 CONF_ATTRIBUTES: [
                     {
@@ -312,7 +313,7 @@ SENSOR_EP_CONFIGS: dict[str, dict[str, Any]] = {
         ALLOWED_UNITS: [UNIT_PARTS_PER_MILLION],
         CONF_CLUSTERS: [
             {
-                CONF_ID: "CARBON_DIOXIDE_MEASUREMENT",
+                CONF_CLUSTER_ID: "CARBON_DIOXIDE_MEASUREMENT",
                 CONF_ROLE: "SERVER",
                 CONF_ATTRIBUTES: [
                     {
@@ -334,7 +335,7 @@ BINARY_SENSOR_EP_CONFIGS: dict[str, dict[str, Any]] = {
         CONF_DEVICE_TYPE: "OCCUPANCY_SENSOR",
         CONF_CLUSTERS: [
             {
-                CONF_ID: "OCCUPANCY_SENSING",
+                CONF_CLUSTER_ID: "OCCUPANCY_SENSING",
                 CONF_ROLE: "SERVER",
                 CONF_ATTRIBUTES: [
                     {
@@ -363,7 +364,7 @@ SWITCH_EP_CONFIGS: dict[str, dict[str, Any]] = {
         CONF_DEVICE_TYPE: "ON_OFF_OUTPUT",
         CONF_CLUSTERS: [
             {
-                CONF_ID: "ON_OFF",
+                CONF_CLUSTER_ID: "ON_OFF",
                 CONF_ROLE: "SERVER",
                 CONF_ATTRIBUTES: [
                     {
@@ -393,10 +394,12 @@ def _compare_clusters(
     existing_cl_list: list[dict[str, Any]],
     cl_list: list[dict[str, Any]],
 ) -> list[tuple[str | int, str]]:
-    existing_clusters = [(cl[CONF_ID], cl[CONF_ROLE]) for cl in existing_cl_list]
+    existing_clusters = [
+        (cl[CONF_CLUSTER_ID], cl[CONF_ROLE]) for cl in existing_cl_list
+    ]
     return [
         cluster
-        for cluster in [(cl[CONF_ID], cl[CONF_ROLE]) for cl in cl_list]
+        for cluster in [(cl[CONF_CLUSTER_ID], cl[CONF_ROLE]) for cl in cl_list]
         if cluster in existing_clusters
     ]
 
@@ -411,12 +414,12 @@ def _merge_cluster_attributes(
         existing_cluster = next(
             cluster
             for cluster in existing_cl_list
-            if (cluster[CONF_ID], cluster[CONF_ROLE]) == (cluster_id, role)
+            if (cluster[CONF_CLUSTER_ID], cluster[CONF_ROLE]) == (cluster_id, role)
         )
         incoming_cluster = next(
             cluster
             for cluster in cl_list
-            if (cluster[CONF_ID], cluster[CONF_ROLE]) == (cluster_id, role)
+            if (cluster[CONF_CLUSTER_ID], cluster[CONF_ROLE]) == (cluster_id, role)
         )
         existing_attributes = existing_cluster.setdefault(CONF_ATTRIBUTES, [])
         for incoming_attribute in incoming_cluster.get(CONF_ATTRIBUTES, []):
@@ -485,7 +488,7 @@ def _merge_endpoints(
     existing_ep.setdefault(CONF_CLUSTERS, []).extend(
         cluster
         for cluster in incoming_clusters
-        if (cluster[CONF_ID], cluster[CONF_ROLE]) not in clusters
+        if (cluster[CONF_CLUSTER_ID], cluster[CONF_ROLE]) not in clusters
     )
     ep_list: list[dict] = existing_ep.setdefault(_KEY_EP_REFS, [])
     ep_list.extend(ep.pop(_KEY_EP_REFS, []))
@@ -572,7 +575,7 @@ def create_ep(router: bool) -> None:
         first_ep = ep_dict[get_first_ep_num()]
         first_ep.setdefault(CONF_CLUSTERS, [])
         mergeable_clusters = {
-            (cluster[CONF_ID], cluster[CONF_ROLE])
+            (cluster[CONF_CLUSTER_ID], cluster[CONF_ROLE])
             for cluster in cl_list
             if cluster.pop(_MERGE_ATTRIBUTES, False)
         }
@@ -596,13 +599,14 @@ def create_ep(router: bool) -> None:
                     f"{attribute_id} in cluster {cluster_id} with role {role}."
                 )
         existing_cluster_keys = {
-            (cluster[CONF_ID], cluster[CONF_ROLE])
+            (cluster[CONF_CLUSTER_ID], cluster[CONF_ROLE])
             for cluster in first_ep[CONF_CLUSTERS]
         }
         first_ep[CONF_CLUSTERS].extend(
             cluster
             for cluster in cl_list
-            if (cluster[CONF_ID], cluster[CONF_ROLE]) not in existing_cluster_keys
+            if (cluster[CONF_CLUSTER_ID], cluster[CONF_ROLE])
+            not in existing_cluster_keys
         )
         del zb_data[KEY_ZIGBEE_FIRST_EP_CL]
 
@@ -686,7 +690,7 @@ def add_ep(
             existing_ep.setdefault(CONF_CLUSTERS, []).extend(
                 cluster
                 for cluster in incoming_clusters
-                if (cluster[CONF_ID], cluster[CONF_ROLE]) not in clusters
+                if (cluster[CONF_CLUSTER_ID], cluster[CONF_ROLE]) not in clusters
             )
         else:
             if use_type or ep.get(CONF_DEVICE_TYPE):
@@ -725,12 +729,12 @@ def add_clusters_to_first_ep(
     cl_list.extend(
         cluster
         for cluster in cl
-        if (cluster[CONF_ID], cluster[CONF_ROLE]) not in clusters
+        if (cluster[CONF_CLUSTER_ID], cluster[CONF_ROLE]) not in clusters
     )
     if merge_attributes:
         mergeable_cluster_keys = {
-            (cluster[CONF_ID], cluster[CONF_ROLE]) for cluster in cl
+            (cluster[CONF_CLUSTER_ID], cluster[CONF_ROLE]) for cluster in cl
         }
         for cluster in cl_list:
-            if (cluster[CONF_ID], cluster[CONF_ROLE]) in mergeable_cluster_keys:
+            if (cluster[CONF_CLUSTER_ID], cluster[CONF_ROLE]) in mergeable_cluster_keys:
                 cluster[_MERGE_ATTRIBUTES] = True

@@ -73,8 +73,9 @@ AnalogAttrs = zigbee_ns.struct("AnalogAttrs")
 AnalogAttrsOutput = zigbee_ns.struct("AnalogAttrsOutput")
 
 CONF_ACCESS = "access"
-CONF_ATTRIBUTES = "attributes"
 CONF_ATTRIBUTE_ID = "attribute_id"
+CONF_ATTRIBUTES = "attributes"
+CONF_CLUSTER_ID = "cluster_id"
 CONF_CLUSTERS = "clusters"
 CONF_ENDPOINTS = "endpoints"
 CONF_ON_JOIN = "on_join"
