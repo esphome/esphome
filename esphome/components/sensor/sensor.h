@@ -20,6 +20,8 @@ class Sensor;
 void log_sensor(const char *tag, const char *prefix, const char *type, Sensor *obj);
 
 #define LOG_SENSOR(prefix, type, obj) log_sensor(TAG, prefix, LOG_STR_LITERAL(type), obj)
+/// Log every sensor of obj's SUB_SENSORS() list.
+#define LOG_SUB_SENSORS(obj) (obj)->dump_sub_sensors_(TAG)
 
 #define SUB_SENSOR(name) \
  protected: \
@@ -37,7 +39,7 @@ using SubSensorLabels = const char *const *;  // one pointer per label, so ident
 void log_sub_sensors(const char *tag, SubSensorLabels labels, Sensor *const *sensors, size_t count);
 
 /**
- * Declare sub-sensors as SUB_SENSOR(name) would, plus dump_sub_sensors_(TAG), which logs each one as
+ * Declare sub-sensors as SUB_SENSOR(name) would; LOG_SUB_SENSORS(this) in dump_config() then logs each one as
  * LOG_SENSOR("  ", label, ...) does. One list per class, of up to 128 entries; the members share storage with the
  * array sub_sensors_.
  *

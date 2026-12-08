@@ -24,7 +24,7 @@ class TestHub {
               TEST_KEEP((power, "Power")))
 
  public:
-  void dump() const { this->dump_sub_sensors_(TAG); }
+  void dump() const { LOG_SUB_SENSORS(this); }
 };
 static_assert(sizeof(TestHub) == 3 * sizeof(Sensor *));  // dropped entries take no slot
 
@@ -61,7 +61,7 @@ class SingleHub {
   SUB_SENSORS((temperature, "Temperature"))
 
  public:
-  void dump() const { this->dump_sub_sensors_(TAG); }
+  void dump() const { LOG_SUB_SENSORS(this); }
 };
 
 TEST(SubSensorsTest, SingleEntryList) {
@@ -84,7 +84,7 @@ class MaxHub {
   SUB_SENSORS(TEST_E64(x), TEST_E64(y))
 
  public:
-  void dump() const { this->dump_sub_sensors_(TAG); }
+  void dump() const { LOG_SUB_SENSORS(this); }
 };
 static_assert(sizeof(MaxHub) == 128 * sizeof(Sensor *));
 
