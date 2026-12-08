@@ -117,9 +117,10 @@ class TFLiteMicroHelper : public Component {
   float get_setup_priority() const override {
     return this->model_path_ != nullptr ? setup_priority::DATA - 1.0f : Component::get_setup_priority();
   }
-  /// An SD card starts in its loop(), so the boot waits here, a few seconds at most, until the file opens.
-  bool can_proceed() override;
 #endif
+  /// The boot waits here, a few seconds at most, while another task holds the model or until its file opens:
+  /// an SD card starts in its loop().
+  bool can_proceed() override;
   void loop() override;
   void dump_config() override;
 
@@ -275,6 +276,8 @@ class TFLiteMicroHelper : public Component {
   ArenaHeap arena_heap_{ArenaHeap::ARENA_HEAP_UNKNOWN};  // cached for reports after an unload
   bool debug_{false};
   bool defer_load_{false};
+  bool setup_pending_{false};
+  uint32_t setup_start_{0};
   // One atomic value, so there is no check-then-act across flags.
   enum class LoadState : uint8_t {
     LOAD_STATE_UNLOADED,
@@ -292,8 +295,6 @@ class TFLiteMicroHelper : public Component {
 #endif
 #ifdef USE_TFLITE_MODEL_FILESYSTEM
   const char *model_path_{nullptr};  // nullptr for a model built into the firmware
-  uint32_t file_wait_start_{0};
-  bool awaiting_file_{false};
   tflite_model_loader::FileModel file_model_;
 #endif
   tflite_model_loader::ModelHandler model_handler_;
@@ -340,7 +341,7 @@ class TFLiteMicroHelper : public Component {
   /// Why the model data does not match the configured checksum, or nullptr.
   /// Inflates a compressed model first.
   const LogString *check_model_integrity_();
-  void setup_model_();
+  bool load_model_locked_();
   /// Free the RAM copy of a compressed or filesystem model; call once the interpreter is gone.
   void release_model_copy_();
   /// Forget a compressed or filesystem model, when another one replaces it.

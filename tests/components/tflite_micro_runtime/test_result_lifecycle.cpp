@@ -504,5 +504,31 @@ TEST_F(ResultLifecycleTest, TheMainTaskDoesNotWaitForAFileModelThatIsNotLoaded) 
   EXPECT_TRUE(stored.load_model());
 }
 
+TEST_F(ResultLifecycleTest, SetupIsTriedAgainWhileAnotherTaskHoldsTheModel) {
+  for (bool deferred : {false, true}) {
+    TFLiteMicroHelper busy;
+    ASSERT_TRUE(busy.set_model(MODEL_DATA, sizeof(MODEL_DATA), 0));
+    busy.set_defer_load(deferred);
+    std::atomic<bool> held{false};
+    std::atomic<bool> release{false};
+    std::thread worker([&]() {
+      InferenceSession session(&busy);
+      held = true;
+      while (!release)
+        std::this_thread::yield();
+    });
+    while (!held)
+      std::this_thread::yield();
+    busy.setup();
+    EXPECT_FALSE(busy.can_proceed());
+    EXPECT_FALSE(busy.is_failed());
+    release = true;
+    worker.join();
+    EXPECT_TRUE(busy.can_proceed());
+    EXPECT_FALSE(busy.is_failed());
+    EXPECT_EQ(busy.is_model_loaded(), !deferred);
+  }
+}
+
 }  // namespace esphome::tflite_micro_runtime::testing
 #endif

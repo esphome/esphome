@@ -67,9 +67,9 @@ TFLiteMicroHelper::LockGuard::LockGuard(const TFLiteMicroHelper *helper, bool wa
   }
 #ifdef USE_TFLITE_MODEL_FILESYSTEM
   // A log callback on the main task can run while that task holds a filesystem's mutex, and the owner of this
-  // lock may be reading the model file from it. That happens only while the model is not loaded, when there is
-  // nothing to use, so the main task does not wait then.
-  if (this->helper_->model_path_ != nullptr && !this->helper_->is_model_loaded() && this->helper_->on_main_task_())
+  // lock may be reading a model file from it. That happens only while a model is not loaded, when there is
+  // nothing to use, so the main task does not wait then. The source is not read here: the lock guards it.
+  if (!this->helper_->is_model_loaded() && this->helper_->on_main_task_())
     wait = false;
 #endif
   // A task inside invoke() holds the invoke lock, and the owner of this lock may
@@ -95,10 +95,10 @@ void TFLiteMicroHelper::LockGuard::unlock() {
 
 TFLiteMicroHelper::LockGuard::~LockGuard() { this->unlock(); }
 
-#ifdef USE_TFLITE_MODEL_FILESYSTEM
 // An SD card needs up to 2 s to start, and a failed start is tried again a second later.
-static constexpr uint32_t MODEL_FILE_TIMEOUT_MS = 5000;
+static constexpr uint32_t SETUP_TIMEOUT_MS = 5000;
 
+#ifdef USE_TFLITE_MODEL_FILESYSTEM
 static bool can_open(const char *path) {
   FILE *file = fopen(path, "rb");
   if (file == nullptr)
@@ -106,63 +106,51 @@ static bool can_open(const char *path) {
   fclose(file);
   return true;
 }
-
-bool TFLiteMicroHelper::can_proceed() {
-  if (!this->awaiting_file_)
-    return true;
-  // Another task may replace the source or load the model while the boot waits.
-  if (!this->is_model_loaded()) {
-    LockGuard guard(this, false);
-    if (!guard.locked())
-      return false;
-    if (this->model_path_ != nullptr && !can_open(this->model_path_) &&
-        millis() - this->file_wait_start_ < MODEL_FILE_TIMEOUT_MS)
-      return false;
-  }
-  this->awaiting_file_ = false;
-  this->setup_model_();  // reports a file that never appeared
-  return true;
-}
 #endif
 
 void TFLiteMicroHelper::setup() {
-#ifdef USE_TFLITE_MODEL_FILESYSTEM
-  this->awaiting_file_ = true;
-  this->file_wait_start_ = millis();
-  this->can_proceed();  // finishes the setup now, unless a model file is not there yet
-#else
-  this->setup_model_();
-#endif
+  this->setup_start_ = millis();
+  this->setup_pending_ = true;
+  this->can_proceed();  // finishes the setup now, unless the model is busy or its file is not there yet
 }
 
-// A consumer or an automation may have loaded the model already; its copy is then in use and left alone.
-void TFLiteMicroHelper::setup_model_() {
-  if (this->defer_load_) {
-    // A streaming consumer owns the model and its resource variables.
-    const LogString *reason = nullptr;
-    {
-      LockGuard guard(this);
+bool TFLiteMicroHelper::can_proceed() {
+  if (!this->setup_pending_)
+    return true;
+  const bool expired = millis() - this->setup_start_ >= SETUP_TIMEOUT_MS;
+  const LogString *reason = nullptr;
+  {
+    // Held from the loaded check to the load, so another task cannot load in between.
+    LockGuard guard(this, false);
+    // A consumer or an automation may have loaded the model already; its copy is then in use and left alone.
+    if (!this->is_model_loaded()) {
       if (!guard.locked()) {
-        reason = LOG_STR("Runtime re-entered during setup");
-      } else if (!this->is_model_loaded()) {
-        reason = this->check_model_integrity_();
-        // The consumer's load_model() makes the copy again.
-        this->release_model_copy_();
+        if (!expired)
+          return false;
+        reason = LOG_STR("The model stayed busy during setup");
+      } else {
+#ifdef USE_TFLITE_MODEL_FILESYSTEM
+        if (this->model_path_ != nullptr && !expired && !can_open(this->model_path_))
+          return false;
+#endif
+        if (this->defer_load_) {
+          // A streaming consumer owns the model and its resource variables.
+          reason = this->check_model_integrity_();
+          // The consumer's load_model() makes the copy again.
+          this->release_model_copy_();
+        } else if (!this->load_model_locked_()) {
+          // Usable without a consumer: loaded here so the model is verified and reported at boot.
+          reason = LOG_STR("Model load failed");
+        }
       }
     }
-    if (reason != nullptr) {
-      this->setup_failed_.store(1, std::memory_order_release);
-      this->mark_failed(reason);
-      return;
-    }
-    ESP_LOGD(TAG, "Model load left to the streaming consumer");
-    return;
   }
-  // Usable without a consumer: load here so the model is verified and reported at boot.
-  if (!this->is_model_loaded() && !this->load_model()) {
+  this->setup_pending_ = false;
+  if (reason != nullptr) {
     this->setup_failed_.store(1, std::memory_order_release);
-    this->mark_failed(LOG_STR("Model load failed"));
+    this->mark_failed(reason);
   }
+  return true;
 }
 
 void TFLiteMicroHelper::loop() {
@@ -670,8 +658,10 @@ const LogString *TFLiteMicroHelper::check_model_integrity_() {
 
 bool TFLiteMicroHelper::load_model() {
   LockGuard guard(this);
-  if (!guard.locked())
-    return false;
+  return guard.locked() && this->load_model_locked_();
+}
+
+bool TFLiteMicroHelper::load_model_locked_() {
   const LoadState state = this->state_.load(std::memory_order_relaxed);
   if (state == LoadState::LOAD_STATE_READY) {
     ESP_LOGE(TAG, "load_model called while a model is loaded -- call unload_model() first");
