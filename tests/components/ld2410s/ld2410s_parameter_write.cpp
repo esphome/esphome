@@ -1208,6 +1208,15 @@ TEST_F(LD2410SWriteTest, StateLockWritesOnlyItsParameter) {
   EXPECT_FALSE(presence.state);
 }
 
+// A state outside 0 to 3, which a lambda in the action can return, is refused and writes nothing
+TEST_F(LD2410SWriteTest, StateLockOutsideTheStatesIsRefused) {
+  const uint32_t now = this->run_init_(START_FAR_FROM_WRAP);
+  this->sent_ = this->uart_.commands.size();
+  for (uint8_t state : {4, 240})
+    this->radar_.lock_state(state);
+  EXPECT_TRUE(this->write_from_(now + STEP_MS, 6).empty());
+}
+
 // A lock right after a settings write ends the presence hold that write started
 TEST_F(LD2410SWriteTest, StateLockEndsAPresenceHold) {
   binary_sensor::BinarySensor presence;

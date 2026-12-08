@@ -673,7 +673,11 @@ void LD2410SComponent::control_output_mode(select::Select *select, size_t index)
 
 #ifdef USE_LD2410S_STATE_LOCK
 void LD2410SComponent::lock_state(uint8_t state) {
-  // The action's schema keeps the state within 0 to 3
+  // The schema checks a constant; a lambda can return any value, which would write a lock the module does not know
+  if (state > 3) {
+    ESP_LOGW(TAG, "State %u cannot be locked, the module has states 0 to 3", state);
+    return;
+  }
   if (this->write_state_lock_(LOCKED_STATE_FIRST + state)) {
     ESP_LOGW(TAG,
              "Locking the detection in state %u: presence follows the lock, not the room, until it is unlocked or "
