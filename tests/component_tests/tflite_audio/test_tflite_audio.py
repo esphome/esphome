@@ -87,6 +87,12 @@ def test_manifest_of_another_kind_supplies_nothing() -> None:
     assert not tflite_audio.manifest_values({"model": "digit.tflite"})
 
 
+def test_wake_word_manifest_without_its_micro_section_is_rejected() -> None:
+    manifest = {"type": "micro", "version": 2, "mirco": {}}
+    with pytest.raises(cv.Invalid, match="Invalid model manifest.*micro"):
+        tflite_audio.manifest_values(manifest)
+
+
 @pytest.mark.parametrize(
     "micro",
     [

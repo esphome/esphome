@@ -90,10 +90,11 @@ AudioEngine = tflite_audio_ns.class_("AudioEngine", cg.Component)
 
 def manifest_values(manifest: dict) -> ConfigType:
     """The options a model manifest supplies; none for a manifest of another kind."""
-    if "micro" not in manifest:
+    if "micro" not in manifest and manifest.get("type") != "micro":
         return {}
     try:
-        micro = MANIFEST_MICRO_SCHEMA(manifest["micro"])
+        with cv.prepend_path("micro"):
+            micro = MANIFEST_MICRO_SCHEMA(manifest.get("micro"))
         values = dict(V1_MANIFEST_VALUES) if manifest.get(CONF_VERSION) == 1 else {}
         if CONF_WAKE_WORD in manifest:
             values[CONF_WAKE_WORD] = cv.string_strict(manifest[CONF_WAKE_WORD])
