@@ -5,14 +5,25 @@ from unittest.mock import patch
 import pytest
 
 from esphome.components.const import CONF_DEVICE_TYPE, CONF_ROLE as CLUSTER_ROLE
-from esphome.components.zigbee.const import CONF_CLUSTER_ID, CONF_CLUSTERS
+from esphome.components.zigbee.const import (
+    CONF_ACCESS,
+    CONF_ATTRIBUTE_ID,
+    CONF_ATTRIBUTES,
+    CONF_CLUSTER_ID,
+    CONF_CLUSTERS,
+    CONF_REPORT,
+)
 from esphome.components.zigbee.zigbee_ep_esp32 import (
     add_clusters_to_first_ep,
     add_ep,
     create_ep,
 )
-from esphome.components.zigbee.zigbee_esp32 import add_zigbee_defines
+from esphome.components.zigbee.zigbee_esp32 import (
+    ESP32_ENDPOINT_SCHEMA,
+    add_zigbee_defines,
+)
 import esphome.config_validation as cv
+from esphome.const import CONF_TYPE
 from esphome.core import CORE
 
 
@@ -88,3 +99,93 @@ def test_unsupported_standard_numeric_cluster_id_is_rejected() -> None:
             1,
             None,
         )
+
+
+def test_endpoint_schema_rejects_duplicate_normalized_clusters() -> None:
+    endpoint = {
+        "number": 1,
+        CONF_CLUSTERS: [
+            {CONF_CLUSTER_ID: "ON_OFF", CLUSTER_ROLE: "SERVER"},
+            {CONF_CLUSTER_ID: 6, CLUSTER_ROLE: "SERVER"},
+        ],
+    }
+
+    with (
+        patch.object(CORE, "data", {}),
+        pytest.raises(
+            cv.Invalid, match="Clusters ON_OFF\\(SERVER\\) defined more than once"
+        ),
+    ):
+        ESP32_ENDPOINT_SCHEMA(endpoint)
+
+
+def test_endpoint_schema_rejects_duplicate_attribute_ids() -> None:
+    endpoint = {
+        "number": 1,
+        CONF_CLUSTERS: [
+            {
+                CONF_CLUSTER_ID: "ON_OFF",
+                CONF_ATTRIBUTES: [
+                    {CONF_ATTRIBUTE_ID: 1, CONF_TYPE: "UINT8"},
+                    {CONF_ATTRIBUTE_ID: 1, CONF_TYPE: "UINT8"},
+                ],
+            }
+        ],
+    }
+
+    with (
+        patch.object(CORE, "data", {}),
+        pytest.raises(cv.Invalid, match="Attributes 1 defined more than once"),
+    ):
+        ESP32_ENDPOINT_SCHEMA(endpoint)
+
+
+def test_endpoint_schema_requires_access_for_custom_cluster_attributes() -> None:
+    endpoint = {
+        "number": 1,
+        CONF_CLUSTERS: [
+            {
+                CONF_CLUSTER_ID: 0xFC00,
+                CONF_ATTRIBUTES: [{CONF_ATTRIBUTE_ID: 1, CONF_TYPE: "UINT8"}],
+            }
+        ],
+    }
+
+    with (
+        patch.object(CORE, "data", {}),
+        pytest.raises(cv.Invalid, match="requires 'access'"),
+    ):
+        ESP32_ENDPOINT_SCHEMA(endpoint)
+
+
+def test_endpoint_schema_adds_report_bit_to_access() -> None:
+    endpoint = {
+        "number": 1,
+        CONF_CLUSTERS: [
+            {
+                CONF_CLUSTER_ID: "ON_OFF",
+                CONF_ATTRIBUTES: [
+                    {
+                        CONF_ATTRIBUTE_ID: 1,
+                        CONF_TYPE: "UINT8",
+                        CONF_ACCESS: "READ_WRITE",
+                        CONF_REPORT: "enable",
+                    }
+                ],
+            }
+        ],
+    }
+
+    with patch.object(CORE, "data", {}):
+        validated = ESP32_ENDPOINT_SCHEMA(endpoint)
+
+    assert validated[CONF_CLUSTERS][0][CONF_ATTRIBUTES][0][CONF_ACCESS] == 7
+
+
+def test_endpoint_schema_accepts_numeric_device_type() -> None:
+    endpoint = {"number": 1, CONF_DEVICE_TYPE: 0xFFF0}
+
+    with patch.object(CORE, "data", {}):
+        validated = ESP32_ENDPOINT_SCHEMA(endpoint)
+
+    assert validated[CONF_DEVICE_TYPE] == 0xFFF0
