@@ -33,9 +33,7 @@ def validate_interval_uart(config: ConfigType) -> None:
         baud_rate=9600,
         require_rx=True,
         require_tx=interval.total_milliseconds != SCHEDULER_DONT_RUN,
-        data_bits=8,
-        parity="NONE",
-        stop_bits=1,
+        framing=uart.Framing.F_8N1,
     )(config)
 
 
@@ -45,5 +43,4 @@ FINAL_VALIDATE_SCHEMA = validate_interval_uart
 async def to_code(config: ConfigType) -> None:
     var = await uart.new_uart_component(config)
 
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_PM_2_5, var.set_pm_2_5_sensor)
+    await sensor.sub_sensors(config, hub=var)(CONF_PM_2_5)
