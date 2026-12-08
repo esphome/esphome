@@ -160,8 +160,6 @@ class MDNSComponent final : public Component
   void start_polling_window_();
   /// Platform-specific: one MDNS.update() pass.
   void poll_();
-  /// millis() at which the polling window ends.
-  uint32_t poll_window_end_{0};
 #endif
   /// Helper to set up services and MAC buffers, then call platform-specific registration
   using PlatformRegisterFn = void (*)(MDNSComponent *, StaticVector<MDNSService, MDNS_SERVICE_COUNT> &);
@@ -202,6 +200,11 @@ class MDNSComponent final : public Component
 #if defined(USE_RP2) && defined(USE_MDNS_EVENT_DRIVEN_POLLING)
   // RP2040 defers MDNS.begin() until the first IP-up event; this tracks that.
   bool initialized_{false};
+#endif
+#ifdef USE_MDNS_EVENT_DRIVEN_POLLING
+  // Low 16 bits of the millis() at which the polling window ends, 0 when none is open. Last, so it takes the tail
+  // padding; 16 bits cover the 15 s window, as they compare correctly up to 32 s apart.
+  uint16_t poll_window_end_{0};
 #endif
   void compile_records_(StaticVector<MDNSService, MDNS_SERVICE_COUNT> &services, const char *mac_address_buf,
                         const char *config_hash_buf);
