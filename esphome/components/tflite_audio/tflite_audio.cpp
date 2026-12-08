@@ -35,8 +35,8 @@ void TFLiteAudio::set_preference_key(uint32_t key) {
 }
 
 void TFLiteAudio::set_enabled_(bool enabled) {
-  if (this->enabled_.exchange(enabled) != enabled)
-    this->preference_.save(&enabled);
+  if (this->enabled_.exchange(enabled) != enabled && !this->preference_.save(&enabled))
+    ESP_LOGW(TAG, "'%s': could not save the enabled state", this->wake_word_);
 }
 
 void TFLiteAudio::dump_config() {
