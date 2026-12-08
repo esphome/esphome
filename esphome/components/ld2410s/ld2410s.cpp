@@ -227,7 +227,6 @@ void LD2410SComponent::dump_config() {
   LOG_SELECT("  ", "Response Speed", this->response_speed_select_);
 #endif
 #ifdef USE_LD2410S_CALIBRATION_START
-  ESP_LOGCONFIG(TAG, "  Calibration factors: trigger %u dB, hold %u dB", this->trigger_factor_, this->hold_factor_);
 #ifdef USE_NUMBER
   LOG_NUMBER("  ", "Scan Time", this->scan_time_number_);
 #endif
@@ -322,7 +321,13 @@ void LD2410SComponent::loop() {
   }
   this->run_sequence_(now);
 #ifdef USE_LD2410S_PARAMETERS
-  if (this->presence_held_ && now - this->presence_held_at_ > PRESENCE_HOLD_MS) {
+#ifdef USE_LD2410S_CALIBRATION
+  // The scan sends no presence reports, so a frame queued before it is no reason to end the hold
+  const bool hold_runs = !this->scanning_();
+#else
+  const bool hold_runs = true;
+#endif
+  if (this->presence_held_ && hold_runs && now - this->presence_held_at_ > PRESENCE_HOLD_MS) {
     this->presence_held_ = false;
     // The frames held back said nobody is there; publish it now, the module may not report again for a while
     if (!this->target_)
@@ -425,7 +430,7 @@ void LD2410SComponent::control_response_speed(select::Select *select, size_t ind
 #endif
 
 #ifdef USE_LD2410S_CALIBRATION_START
-void LD2410SComponent::start_calibration() {
+void LD2410SComponent::start_calibration(uint8_t trigger_factor, uint8_t hold_factor) {
   if (!this->init_done_ || !this->firmware_supported_) {
     ESP_LOGW(TAG, "Calibration needs the module set up with firmware 1.1.1");
     return;
@@ -435,6 +440,9 @@ void LD2410SComponent::start_calibration() {
     return;
   }
   ESP_LOGI(TAG, "Starting calibration, keep the area empty for %u s", this->scan_time_);
+  // Each button carries its own factors, so they are taken with the press
+  this->trigger_factor_ = trigger_factor;
+  this->hold_factor_ = hold_factor;
   this->calibration_pending_ = true;
 }
 
@@ -490,6 +498,11 @@ void LD2410SComponent::finish_calibration_(uint32_t now) {
   this->calibrating_ = false;
 #ifdef USE_BINARY_SENSOR
   PUBLISH_STATE(this->calibration_running_binary_sensor_, false);
+#endif
+#ifdef USE_LD2410S_PARAMETERS
+  // A hold kept through the scan runs again from its end, until the first report after the module's restart
+  if (this->presence_held_)
+    this->presence_held_at_ = now;
 #endif
   // The module restarted with new thresholds and in minimal output; its first session ends after the first
   // acknowledgement, which the wake-up handling covers

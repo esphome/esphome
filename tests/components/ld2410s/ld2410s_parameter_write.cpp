@@ -663,10 +663,10 @@ static const std::vector<uint16_t> CALIBRATION_COMMANDS = {0x00FF, 0x0009, 0x00F
 class LD2410SCalibrationTest : public LD2410SWriteTest {
  protected:
   // Runs init and a calibration session; returns once the end of configuration mode, which starts the scan, is taken
-  void start_scan_() {
+  void start_scan_(uint8_t trigger_factor = 2, uint8_t hold_factor = 1) {
     this->now_ = this->run_init_(START_FAR_FROM_WRAP);
     this->sent_ = this->uart_.commands.size();
-    this->radar_.start_calibration();
+    this->radar_.start_calibration(trigger_factor, hold_factor);
     for (int pass = 0; pass < 10 && this->sent_since_().size() < CALIBRATION_COMMANDS.size(); pass++)
       this->write_from_(this->now_ += STEP_MS, 1);
     this->loop_at_(this->now_ += STEP_MS);  // takes the acknowledgement that starts the scan
@@ -692,8 +692,7 @@ class LD2410SCalibrationTest : public LD2410SWriteTest {
 // The calibration command carries the two factors and the scan time; nothing is sent during the scan and for 5 s
 // after the 100 % report, and then the whole init runs, because the module restarted
 TEST_F(LD2410SCalibrationTest, WaitsForTheScanThenRunsTheInit) {
-  this->radar_.set_calibration_factors(3, 0);
-  this->start_scan_();
+  this->start_scan_(3, 0);
   const auto &frame = this->uart_.frames[this->sent_ - 2];
   EXPECT_EQ(std::vector<uint8_t>(frame.begin() + 8, frame.begin() + 14), (std::vector<uint8_t>{3, 0, 0, 0, 120, 0}));
   for (uint8_t percent = 0; percent <= 100; percent += 20)
@@ -709,7 +708,7 @@ TEST_F(LD2410SCalibrationTest, WaitsForTheScanThenRunsTheInit) {
 TEST_F(LD2410SCalibrationTest, ChangesDuringTheScanAreRefused) {
   this->start_scan_();
   this->progress_(30);
-  this->radar_.start_calibration();
+  this->radar_.start_calibration(2, 1);
   EXPECT_FALSE(this->radar_.set_parameter(Parameter::PARAMETER_NO_DELAY, 30));
   this->progress_(60);
   EXPECT_TRUE(this->sent_since_().empty());
@@ -758,7 +757,7 @@ TEST_F(LD2410SCalibrationTest, FullReportAtBootHoldsTheInit) {
 TEST_F(LD2410SCalibrationTest, LostScanStartAcknowledgementIsNotResent) {
   this->now_ = this->run_init_(START_FAR_FROM_WRAP);
   this->sent_ = this->uart_.commands.size();
-  this->radar_.start_calibration();
+  this->radar_.start_calibration(2, 1);
   for (int pass = 0; pass < 10 && this->uart_.commands.back() != 0x0009; pass++)
     this->write_from_(this->now_ += STEP_MS, 1);
   ASSERT_EQ(this->uart_.commands.back(), 0x0009);
@@ -803,7 +802,7 @@ TEST_F(LD2410SCalibrationTest, PendingWriteGoesBeforeTheScan) {
   this->now_ = this->run_init_(START_FAR_FROM_WRAP);
   this->sent_ = this->uart_.commands.size();
   ASSERT_TRUE(this->radar_.set_parameter(Parameter::PARAMETER_NO_DELAY, 30));
-  this->radar_.start_calibration();
+  this->radar_.start_calibration(2, 1);
   std::vector<uint16_t> expected = WRITE_COMMANDS;
   expected.insert(expected.end(), CALIBRATION_COMMANDS.begin(), CALIBRATION_COMMANDS.end());
   EXPECT_EQ(this->write_from_(this->now_ + STEP_MS, 18), expected);
@@ -813,7 +812,7 @@ TEST_F(LD2410SCalibrationTest, PendingWriteGoesBeforeTheScan) {
 TEST_F(LD2410SCalibrationTest, ChangesRefusedDuringTheSession) {
   this->now_ = this->run_init_(START_FAR_FROM_WRAP);
   this->sent_ = this->uart_.commands.size();
-  this->radar_.start_calibration();
+  this->radar_.start_calibration(2, 1);
   this->write_from_(this->now_ += STEP_MS, 1);
   ASSERT_EQ(this->sent_since_(), CONFIG_MODE_ON);
   EXPECT_FALSE(this->radar_.set_parameter(Parameter::PARAMETER_NO_DELAY, 30));
@@ -860,6 +859,29 @@ TEST_F(LD2410SCalibrationTest, EarlyPresenceReportDoesNotEndTheScan) {
   this->progress_(10);
   this->quiet_until_(this->now_ + 6000);
   EXPECT_TRUE(this->sent_since_().empty());
+}
+
+// Presence held at the start of the scan stays through it, also after a no-target frame sent before the scan, and
+// for up to 10 s after its end
+TEST_F(LD2410SCalibrationTest, PresenceIsKeptThroughTheScan) {
+  binary_sensor::BinarySensor presence;
+  this->radar_.set_has_target_binary_sensor(&presence);
+  this->now_ = this->run_init_(START_FAR_FROM_WRAP);
+  this->uart_.queue({0x6E, 0x02, 0x64, 0x00, 0x62});
+  this->loop_at_(this->now_ += STEP_MS);
+  ASSERT_TRUE(presence.state);
+  this->sent_ = this->uart_.commands.size();
+  this->radar_.start_calibration(2, 1);
+  for (int pass = 0; pass < 10 && this->sent_since_().size() < CALIBRATION_COMMANDS.size(); pass++)
+    this->write_from_(this->now_ += STEP_MS, 1);
+  this->uart_.queue({0x6E, 0x00, 0x00, 0x00, 0x62});  // sent before the module took the end of configuration mode
+  this->loop_at_(this->now_ += STEP_MS);
+  for (uint8_t percent = 0; percent < 100; percent += 2)  // about 13 s of progress reports
+    this->progress_(percent);
+  EXPECT_TRUE(presence.state);
+  this->progress_(100);
+  this->quiet_until_(this->now_ + 9000);  // the settle time and part of the hold after it
+  EXPECT_TRUE(presence.state);
 }
 
 // Progress reports that stop without 100 % end the scan after 10 s
