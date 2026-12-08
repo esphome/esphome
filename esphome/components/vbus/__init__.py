@@ -353,9 +353,7 @@ def final_validate(config: ConfigType) -> None:
     uart.final_validate_device_schema(
         "vbus",
         baud_rate=9600,
-        data_bits=8,
-        parity="NONE",
-        stop_bits=1,
+        framing=uart.Framing.F_8N1,
         require_rx=transmit is not None,
         require_tx=transmit is not None,
     )(config)
