@@ -151,9 +151,7 @@ def _legacy_final_validate(config: ConfigType) -> None:
         DOMAIN,
         require_rx=True,
         require_tx=True,
-        data_bits=8,
-        parity="EVEN",
-        stop_bits=1,
+        framing=uart.Framing.F_8E1,
     )(config)
 
 

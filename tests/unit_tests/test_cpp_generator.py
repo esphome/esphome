@@ -1407,3 +1407,90 @@ class TestEnumOptions:
         mode = cg.MockObj("esphome::foo", "::").enum("Mode")
         with pytest.raises(ValueError, match="distinct enumerators"):
             mode.options(*names)
+
+
+def test_progmem_lookup_table_empty() -> None:
+    assert cg.progmem_lookup_table("TBL", "lookup", {}) == ""
+
+
+def test_progmem_lookup_table_inline_strings() -> None:
+    assert cg.progmem_lookup_table("TBL", "lookup", {"b": 2, "a": 1}) == (
+        'static const char *const TBL[] PROGMEM = {"a", "b"};\n'
+        "const char *lookup(uint8_t index) {\n"
+        '  if (index == 0 || index > 2) return "";\n'
+        "  return progmem_read_ptr(&TBL[index - 1]);\n"
+        "}\n"
+    )
+
+
+def test_progmem_lookup_table_progmem_strings() -> None:
+    assert cg.progmem_lookup_table("TBL", "lookup", {"a": 1}, progmem_strings=True) == (
+        'static const char TBL_STR_0[] PROGMEM = "a";\n'
+        'static const char TBL_EMPTY[] PROGMEM = "";\n'
+        "static const char *const TBL[] PROGMEM = {TBL_STR_0};\n"
+        "const char *lookup(uint8_t index) {\n"
+        "  if (index == 0 || index > 1) return TBL_EMPTY;\n"
+        "  return progmem_read_ptr(&TBL[index - 1]);\n"
+        "}\n"
+    )
+
+
+def test_progmem_lookup_table_log_string() -> None:
+    assert cg.progmem_lookup_table(
+        "TBL",
+        "lookup",
+        {"wifi": 1},
+        return_type="const LogString *",
+        fallback='LOG_STR("<unknown>")',
+        progmem_strings=True,
+    ) == (
+        'static const char TBL_STR_0[] PROGMEM = "wifi";\n'
+        "static const char *const TBL[] PROGMEM = {TBL_STR_0};\n"
+        "const LogString *lookup(uint8_t index) {\n"
+        '  if (index == 0 || index > 1) return LOG_STR("<unknown>");\n'
+        "  return reinterpret_cast<const LogString *>(\n"
+        "    progmem_read_ptr(&TBL[index - 1]));\n"
+        "}\n"
+    )
+
+
+def test_progmem_lookup_table_full_table_skips_upper_bound() -> None:
+    code = cg.progmem_lookup_table(
+        "TBL", "lookup", {f"s{i}": i + 1 for i in range(255)}
+    )
+    assert "  if (index == 0) return" in code
+    assert "index > " not in code
+
+
+def test_register_indexed_string() -> None:
+    table: dict[str, int] = {}
+    assert cg.register_indexed_string("", table, 2, "icon") == 0
+    assert cg.register_indexed_string("a", table, 2, "icon") == 1
+    assert cg.register_indexed_string("b", table, 2, "icon") == 2
+    assert cg.register_indexed_string("a", table, 2, "icon") == 1
+    assert table == {"a": 1, "b": 2}
+
+
+def test_register_indexed_string_overflow_raises() -> None:
+    table = {"a": 1}
+    with pytest.raises(ValueError, match="Too many unique icon values"):
+        cg.register_indexed_string("b", table, 1, "icon")
+    assert table == {"a": 1}
+
+
+def test_register_indexed_string_overflow_handler() -> None:
+    table = {"a": 1}
+    seen: list[str] = []
+
+    def overflow(value: str) -> int:
+        seen.append(value)
+        return 0
+
+    assert cg.register_indexed_string("b", table, 1, "icon", overflow=overflow) == 0
+    assert seen == ["b"]
+    assert table == {"a": 1}
+
+
+def test_register_indexed_string_too_long() -> None:
+    with pytest.raises(ValueError, match="Device class string too long"):
+        cg.register_indexed_string("abc", {}, 5, "device_class", max_len=2)

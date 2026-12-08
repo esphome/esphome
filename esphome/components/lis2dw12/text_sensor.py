@@ -23,5 +23,4 @@ CONFIG_SCHEMA = LIS2DW12_SENSOR_SCHEMA.extend(
 
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_LIS2DW12_ID])
-    text_sensors = text_sensor.sub_text_sensors(config)
-    await text_sensors(CONF_ORIENTATION, hub.set_orientation_text_sensor)
+    await text_sensor.sub_text_sensors(config, hub=hub)(CONF_ORIENTATION)
