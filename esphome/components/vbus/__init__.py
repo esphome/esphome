@@ -139,14 +139,22 @@ def final_validate(config: ConfigType) -> None:
             raise cv.Invalid(
                 "VBus transmit requires a UART that preserves serial line timing"
             )
-        if get_loop_interval().total_milliseconds > 50:
+        if get_loop_interval().total_milliseconds > 25:
             raise cv.Invalid(
-                "VBus transmit requires esphome.loop_interval of at most 50ms"
+                "VBus transmit requires esphome.loop_interval of at most 25ms"
             )
+        uart.claim_exclusive(config, DOMAIN)
+        if any(
+            hub[CONF_UART_ID] == uart_id and hub[CONF_ID] != config[CONF_ID]
+            for hub in fv.full_config.get()[DOMAIN]
+        ):
+            raise cv.Invalid("VBus transmit requires its own UART")
         rx_config = fv.get_declaring_config(uart_id)
-        if rx_config.get(uart.CONF_DEBUG, {}).get(uart.CONF_DUMMY_RECEIVER):
+        if (CORE.is_esp8266 and uart.esp8266_logger_shares_port(rx_config)) or (
+            CORE.is_libretiny and uart.libretiny_logger_shares_port(rx_config)
+        ):
             raise cv.Invalid(
-                "Disable dummy_receiver on the VBus UART when using transmit"
+                "Move the serial logger to another port or set its baud_rate to 0"
             )
         # A busy RX line must become visible on the first byte, even without an idle gap.
         if (

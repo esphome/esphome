@@ -14,9 +14,10 @@ ESPHOME_LOG_TAG(TAG, "vbus.tx");
 static constexpr uint32_t MAX_RX_AGE_MS = 50;
 static constexpr uint32_t CONTENTION_MS = 100;
 static constexpr uint32_t GRANT_WAIT_MS = 10000;
-// A 16-byte datagram takes 16.7 ms at 9600 baud; reserve two frames for release.
+// A 16-byte datagram takes 16.7 ms at 9600 baud.
 static constexpr uint32_t FRAME_TIME_MS = 20;
-static constexpr uint32_t RELEASE_MARGIN_MS = 2 * FRAME_TIME_MS;
+// After sending, allow one frame on the wire, one late loop, and the release frame.
+static constexpr uint32_t RELEASE_MARGIN_MS = 2 * FRAME_TIME_MS + MAX_RX_AGE_MS;
 
 static bool requires_reply(uint16_t command) { return command == 0x0200 || command == 0x0300 || command == 0x0400; }
 
@@ -58,7 +59,7 @@ bool VBusTransmitter::request_bus() {
   if (!this->can_request_bus())
     return false;
   this->requested_at_ = App.get_loop_component_start_time();
-  if (this->receiver_->available() != 0 || this->receiver_->state_ != 0) {
+  if (!this->observed_ || this->receiver_->available() != 0 || this->receiver_->state_ != 0) {
     this->rx_fresh_ = false;
     this->packet_fresh_ = false;
   }
@@ -139,7 +140,6 @@ void VBusTransmitter::stop_(bool warn_unsent) {
   this->pending_send_ = PendingSend::NONE;
 #endif
   this->state_ = State::STATE_IDLE;
-  this->disable_loop();
   this->release_pending_ = false;
   this->awaiting_reply_ = false;
 }
@@ -170,6 +170,10 @@ void VBusTransmitter::observe_rx(size_t available) {
     // A backlog stays untrusted until a subsequent pass sees an empty RX queue.
     this->rx_fresh_ = true;
   }
+  // The final grant byte can already be in the buffer. Its earliest arrival is
+  // bounded by the previous RX check, not by the time the parser decodes it.
+  if (this->state_ == State::STATE_WAIT_GRANT)
+    this->granted_at_ = this->observed_at_;
   this->observed_ = connected;
   this->observed_at_ = now;
   this->rx_unread_ = available;
@@ -225,7 +229,8 @@ void VBusTransmitter::on_datagram(uint16_t command, uint16_t source, uint16_t de
       (destination == 0 || destination == this->source_) && value_id == 0 && value == 0 && this->packet_fresh_ &&
       now - this->packet_at_ <= MAX_RX_AGE_MS && now - this->requested_at_ < GRANT_WAIT_MS &&
       !this->receiver_->available()) {
-    this->granted_at_ = now;
+    // Start contention at decode time so buffered RX never shortens it.
+    this->contention_at_ = now;
     this->sent_ = false;
     this->state_ = State::STATE_CONTEND;
   } else if (this->state_ == State::STATE_OWNED &&
@@ -241,6 +246,11 @@ void VBusTransmitter::on_datagram(uint16_t command, uint16_t source, uint16_t de
 }
 
 void VBusTransmitter::loop() {
+  // RX callbacks can stop us while another component is being iterated.
+  if (this->state_ == State::STATE_IDLE) {
+    this->disable_loop();
+    return;
+  }
   const uint32_t now = App.get_loop_component_start_time();
   if (this->rx_unread_ != 0) {
     this->rx_fresh_ = false;
@@ -260,9 +270,10 @@ void VBusTransmitter::loop() {
     return;
   }
   if (this->state_ == State::STATE_CONTEND) {
-    if (now - this->granted_at_ < CONTENTION_MS)
+    if (now - this->contention_at_ < CONTENTION_MS)
       return;
-    if (now - this->granted_at_ > CONTENTION_MS + MAX_RX_AGE_MS || !this->can_send_()) {
+    if (now - this->contention_at_ > CONTENTION_MS + MAX_RX_AGE_MS ||
+        now - this->granted_at_ >= this->lease_duration_ms_ - RELEASE_MARGIN_MS || !this->can_send_()) {
       this->stop_();
       return;
     }
