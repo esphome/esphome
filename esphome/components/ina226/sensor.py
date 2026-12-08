@@ -108,13 +108,13 @@ def _f32(value: float) -> float:
 
 def _current_lsb(config: ConfigType) -> int:
     """Current LSB in uA, rounded through float32 like the device computed it."""
-    return math.ceil(_f32(_f32(_f32(config[CONF_MAX_CURRENT]) * 1e6) / 32768))
+    return math.ceil(_f32(_f32(config[CONF_MAX_CURRENT]) * 1e6) / 32768)
 
 
 def _calibration(config: ConfigType) -> int:
     """CALIBRATION register value, rounded through float32 like the device computed it."""
     product = _f32(_current_lsb(config) * _f32(config[CONF_SHUNT_RESISTANCE]))
-    return int(_f32(_f32(0.00512) / _f32(product / _f32(1e6)))) & 0xFFFF
+    return int(_f32(_f32(0.00512) / _f32(product / 1e6))) & 0xFFFF
 
 
 def _alert_limit_register(config: ConfigType) -> int:
