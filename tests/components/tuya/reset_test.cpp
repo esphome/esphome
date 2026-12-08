@@ -529,6 +529,30 @@ TEST_F(TuyaResetDeathTest, SkippedResetIsClearedByAReplyWithoutAStatusByte) {
   });
 }
 
+// The MCU was restarted before the skipped reset: only a reply with its status byte answers
+TEST_F(TuyaResetDeathTest, SkippedResetAfterAResetLeavesAReplyWithoutAStatusByteAMiss) {
+  this->initialized_();
+
+  this->expect_no_reboot_([this] {
+    this->start_reset_();
+    this->finish_reset_();
+    this->uart_.flush_result = uart::UARTFlushResult::UART_FLUSH_RESULT_FAILED;
+    this->miss_heartbeats_(MISSED_HEARTBEATS);
+    this->uart_.flush_result = uart::UARTFlushResult::UART_FLUSH_RESULT_SUCCESS;
+    this->expire_reply_();
+    this->expire_reply_();
+    const size_t queued = this->queued_();
+
+    this->send_heartbeat_();
+    this->mcu_(HEARTBEAT, {});
+    EXPECT_EQ(this->queued_(), queued + 1);
+    EXPECT_TRUE(this->sut_.status_has_warning());
+
+    this->mcu_(HEARTBEAT, {0x01});
+    EXPECT_EQ(this->queued_(), queued);
+  });
+}
+
 TEST_F(TuyaResetDeathTest, ResetsWithoutAnAnswerGoOnBeforeTheWorkingModeReply) {
   ASSERT_FALSE(this->working_mode_received_());
 

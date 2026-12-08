@@ -277,6 +277,9 @@ void TuyaUART::dump_mcu_config_() {
                     "  MCU Watchdog: reset after %u unanswered heartbeats\n"
                     "  Reset Time: %" PRIu32 " ms, MCU Resets: %" PRIu32,
                     this->watchdog_missed_heartbeats_, this->watchdog_reset_time_, this->mcu_resets_);
+      if (!this->working_mode_received_) {
+        ESP_LOGCONFIG(TAG, "  The reboot after failed resets is not armed before the working mode reply of the MCU");
+      }
     } else
 #endif
     {
@@ -358,8 +361,8 @@ void TuyaUART::handle_command_(uint8_t command, uint8_t version, const uint8_t *
     answered = false;
 #ifdef USE_TUYA_MCU_WATCHDOG_RESET
   // after a reset a reply without its status byte is no answer: the heartbeat counts as missed and the resets
-  // add up to the reboot. A skipped reset did not restart the MCU, there such a reply answers
-  if (answered && command_type == TuyaCommandType::HEARTBEAT && len == 0 && this->tx_break_unconfirmed_) {
+  // add up to the reboot. A skipped reset did not restart the MCU: with no reset before it such a reply answers
+  if (answered && command_type == TuyaCommandType::HEARTBEAT && len == 0 && this->tx_break_held_) {
     answered = false;
     if (!this->empty_heartbeat_logged_) {
       ESP_LOGW(TAG, "Heartbeat reply without a status byte, reset not confirmed");
@@ -402,7 +405,7 @@ void TuyaUART::handle_command_(uint8_t command, uint8_t version, const uint8_t *
       if (this->tx_break_unconfirmed_) {
         ESP_LOGI(TAG, "MCU answers heartbeats again after the reset");
       }
-      this->tx_break_unconfirmed_ = false;
+      this->tx_break_unconfirmed_ = this->tx_break_held_ = false;
       this->tx_break_failures_ = 0;
       this->empty_heartbeat_logged_ = false;
       this->clear_warning_();
@@ -1030,7 +1033,7 @@ void TuyaUART::start_tx_break_() {
   // not the time of this loop pass: the flush above took a part of it and the break would end early
   this->tx_break_start_ = millis();
   this->tx_break_active_ = true;
-  this->tx_break_unconfirmed_ = true;
+  this->tx_break_unconfirmed_ = this->tx_break_held_ = true;
   this->mcu_resets_++;
   this->status_set_warning(LOG_STR("MCU does not answer heartbeats"));
 }
