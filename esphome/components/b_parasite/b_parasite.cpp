@@ -8,7 +8,7 @@ ESPHOME_LOG_TAG(TAG, "b_parasite");
 
 void BParasite::dump_child_config() {
   ESP_LOGCONFIG(TAG, "b_parasite");
-  this->dump_sub_sensors_(TAG);
+  LOG_SUB_SENSORS(this);
 }
 
 bool BParasite::parse_device(const ble_device_base::ESPBTDevice &device) {

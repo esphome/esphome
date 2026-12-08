@@ -238,7 +238,7 @@ void SEN5XComponent::dump_config() {
                   TRUEFALSE(this->store_baseline_), hex_buf);
   }
   LOG_UPDATE_INTERVAL(this);
-  this->dump_sub_sensors_(TAG);
+  LOG_SUB_SENSORS(this);
 }
 
 void SEN5XComponent::update() {

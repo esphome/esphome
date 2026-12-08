@@ -70,7 +70,7 @@ void SDS011Component::dump_config() {
                 "  Update Interval: %u min\n"
                 "  RX-only mode: %s",
                 this->update_interval_min_, ONOFF(this->rx_mode_only_));
-  this->dump_sub_sensors_(TAG);
+  LOG_SUB_SENSORS(this);
 }
 
 void SDS011Component::loop() {

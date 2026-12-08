@@ -112,7 +112,7 @@ void BQ25820Component::dump_config() {
   LOG_I2C_DEVICE(this);
   LOG_UPDATE_INTERVAL(this);
 #ifdef USE_BQ25820_SENSOR
-  this->dump_sub_sensors_(TAG);
+  LOG_SUB_SENSORS(this);
 #endif
 #ifdef USE_BQ25820_STATUS_PUBLISHER
   if (this->dump_publisher_ != nullptr)

@@ -22,7 +22,7 @@ void SoundLevelComponent::dump_config() {
                 "Sound Level Component:\n"
                 "  Measurement Duration: %" PRIu32 " ms",
                 measurement_duration_ms_);
-  this->dump_sub_sensors_(TAG);
+  LOG_SUB_SENSORS(this);
 }
 
 void SoundLevelComponent::setup() {

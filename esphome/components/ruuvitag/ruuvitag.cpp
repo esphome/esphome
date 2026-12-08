@@ -7,7 +7,7 @@ ESPHOME_LOG_TAG(TAG, "ruuvitag");
 
 void RuuviTag::dump_child_config() {
   ESP_LOGCONFIG(TAG, "RuuviTag");
-  this->dump_sub_sensors_(TAG);
+  LOG_SUB_SENSORS(this);
 }
 
 }  // namespace esphome::ruuvitag

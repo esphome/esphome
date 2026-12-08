@@ -114,7 +114,7 @@ void APDS9960::dump_config() {
   LOG_UPDATE_INTERVAL(this);
 
 #ifdef USE_SENSOR
-  this->dump_sub_sensors_(TAG);
+  LOG_SUB_SENSORS(this);
 #endif
 }
 

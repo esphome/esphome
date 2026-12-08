@@ -108,7 +108,7 @@ void BME68xBSEC2Component::dump_config() {
                 BME68X_BSEC2_SAMPLE_RATE_LOG(this->temperature_sample_rate_),
                 BME68X_BSEC2_SAMPLE_RATE_LOG(this->pressure_sample_rate_),
                 BME68X_BSEC2_SAMPLE_RATE_LOG(this->humidity_sample_rate_));
-  this->dump_sub_sensors_(TAG);
+  LOG_SUB_SENSORS(this);
 #endif
 #ifdef USE_TEXT_SENSOR
   LOG_TEXT_SENSOR("  ", "IAQ accuracy", this->iaq_accuracy_text_sensor_);

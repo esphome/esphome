@@ -231,7 +231,7 @@ void BL0906::dump_config() {
     LOG_SENSOR("  ", "Energy", channel.energy);
   }
 
-  this->dump_sub_sensors_(TAG);
+  LOG_SUB_SENSORS(this);
 }
 
 }  // namespace esphome::bl0906

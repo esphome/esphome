@@ -15,7 +15,7 @@ void HYT271Component::dump_config() {
   ESP_LOGCONFIG(TAG, "HYT271:");
   LOG_I2C_DEVICE(this);
   LOG_UPDATE_INTERVAL(this);
-  this->dump_sub_sensors_(TAG);
+  LOG_SUB_SENSORS(this);
 }
 void HYT271Component::update() {
   uint8_t raw_data[4] = {0, 0, 0, 0};

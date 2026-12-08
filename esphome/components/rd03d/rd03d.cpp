@@ -63,7 +63,7 @@ void RD03DComponent::dump_config() {
     ESP_LOGCONFIG(TAG, "  Throttle: %" PRIu32 "ms", this->throttle_);
   }
 #ifdef USE_SENSOR
-  this->dump_sub_sensors_(TAG);
+  LOG_SUB_SENSORS(this);
 #endif
 #ifdef USE_BINARY_SENSOR
   LOG_BINARY_SENSOR("  ", "Target", this->target_binary_sensor_);

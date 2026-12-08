@@ -171,7 +171,7 @@ void MSA3xxComponent::dump_config() {
 #endif
 
 #ifdef USE_SENSOR
-  this->dump_sub_sensors_(TAG);
+  LOG_SUB_SENSORS(this);
 #endif
 
 #ifdef USE_TEXT_SENSOR

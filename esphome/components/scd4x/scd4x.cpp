@@ -126,7 +126,7 @@ void SCD4XComponent::dump_config() {
     }
   }
   LOG_UPDATE_INTERVAL(this);
-  this->dump_sub_sensors_(TAG);
+  LOG_SUB_SENSORS(this);
 }
 
 void SCD4XComponent::update() {

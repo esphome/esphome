@@ -34,7 +34,7 @@ static constexpr uint32_t LOAD_READ_ID = 1;
 void RenogyInverterBle::dump_config() {
   ESP_LOGCONFIG(TAG, "Renogy Inverter BLE:");
   LOG_UPDATE_INTERVAL(this);
-  this->dump_sub_sensors_(TAG);
+  LOG_SUB_SENSORS(this);
 }
 
 void RenogyInverterBle::abort_cycle_() {

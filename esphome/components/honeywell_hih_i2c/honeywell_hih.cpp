@@ -79,7 +79,7 @@ void HoneywellHIComponent::loop() {
 void HoneywellHIComponent::dump_config() {
   ESP_LOGD(TAG, "Honeywell HIH:");
   LOG_I2C_DEVICE(this);
-  this->dump_sub_sensors_(TAG);
+  LOG_SUB_SENSORS(this);
   LOG_UPDATE_INTERVAL(this);
 }
 

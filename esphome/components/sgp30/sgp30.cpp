@@ -208,7 +208,7 @@ void SGP30Component::dump_config() {
     ESP_LOGCONFIG(TAG, "  Warm up time: %" PRIu32 "s", this->required_warm_up_time_);
   }
   LOG_UPDATE_INTERVAL(this);
-  this->dump_sub_sensors_(TAG);
+  LOG_SUB_SENSORS(this);
   ESP_LOGCONFIG(TAG, "  Store baseline: %s", YESNO(this->store_baseline_));
   if (this->humidity_sensor_ == nullptr || this->temperature_sensor_ == nullptr) {
     ESP_LOGCONFIG(TAG, "  Compensation: No source configured");

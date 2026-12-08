@@ -7,7 +7,7 @@ ESPHOME_LOG_TAG(TAG, "xiaomi_hhccjcy01");
 
 void XiaomiHHCCJCY01::dump_child_config() {
   ESP_LOGCONFIG(TAG, "Xiaomi HHCCJCY01");
-  this->dump_sub_sensors_(TAG);
+  LOG_SUB_SENSORS(this);
 }
 
 void XiaomiHHCCJCY01::publish_result(const xiaomi_ble::XiaomiParseResult &res) {

@@ -69,7 +69,7 @@ void PZEMAC::dump_config() {
                 "PZEMAC:\n"
                 "  Address: 0x%02X",
                 this->address_);
-  this->dump_sub_sensors_(TAG);
+  LOG_SUB_SENSORS(this);
 }
 
 void PZEMAC::reset_energy() {

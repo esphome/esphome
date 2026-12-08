@@ -36,7 +36,7 @@ void MR24HPC1Component::dump_config() {
   LOG_BINARY_SENSOR("  ", "Has Target Binary Sensor", this->has_target_binary_sensor_);
 #endif
 #ifdef USE_SENSOR
-  this->dump_sub_sensors_(TAG);
+  LOG_SUB_SENSORS(this);
 #endif
 #ifdef USE_SWITCH
   LOG_SWITCH("  ", "Underly Open Function Switch", this->underlying_open_function_switch_);

@@ -38,7 +38,7 @@ void XiaomiBodyScale::dump_config() {
                 "Xiaomi Body Scale\n"
                 "  MAC Address: %s",
                 format_mac_addr_upper(mac, mac_buf));
-  this->dump_sub_sensors_(TAG);
+  LOG_SUB_SENSORS(this);
   LOG_BINARY_SENSOR("  ", "Stabilized", this->stabilized_binary_sensor_);
 }
 

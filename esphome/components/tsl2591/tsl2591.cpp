@@ -113,7 +113,7 @@ void TSL2591Component::dump_config() {
                 "  Glass attenuation factor: %f",
                 gain, gain_word.c_str(), timing_ms, ONOFF(this->power_save_mode_enabled_), this->device_factor_,
                 this->glass_attenuation_factor_);
-  this->dump_sub_sensors_(TAG);
+  LOG_SUB_SENSORS(this);
   LOG_UPDATE_INTERVAL(this);
 }
 

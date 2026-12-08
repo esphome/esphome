@@ -103,7 +103,7 @@ void VEML7700Component::dump_config() {
                 "  Glass attenuation factor: %f",
                 YESNO(this->lux_compensation_enabled_), this->glass_attenuation_factor_);
   LOG_UPDATE_INTERVAL(this);
-  this->dump_sub_sensors_(TAG);
+  LOG_SUB_SENSORS(this);
 }
 
 void VEML7700Component::update() {

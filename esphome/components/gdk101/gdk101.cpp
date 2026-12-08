@@ -79,7 +79,7 @@ void GDK101Component::dump_config() {
   ESP_LOGCONFIG(TAG, "GDK101:");
   LOG_I2C_DEVICE(this);
 #ifdef USE_SENSOR
-  this->dump_sub_sensors_(TAG);
+  LOG_SUB_SENSORS(this);
 #endif  // USE_SENSOR
 
 #ifdef USE_BINARY_SENSOR

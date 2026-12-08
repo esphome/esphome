@@ -86,7 +86,7 @@ void XGZP6899DCComponent::read_data_() {
 
 void XGZP6899DCComponent::dump_config() {
   ESP_LOGCONFIG(TAG, "XGZP6899DC:");
-  this->dump_sub_sensors_(TAG);
+  LOG_SUB_SENSORS(this);
   if (this->pressure_sensor_ != nullptr) {
     ESP_LOGCONFIG(TAG, "    Span: %.0f Pa", this->pressure_scale_ * PRESSURE_FULL_SCALE);
     if (this->pressure_oversampling_ == UINT8_MAX) {

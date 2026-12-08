@@ -151,7 +151,7 @@ void BTHomeMiThermometer::dump_child_config() {
     ESP_LOGCONFIG(TAG, "  Replay Protection: %s", YESNO(this->replay_protection_));
 #endif
   }
-  this->dump_sub_sensors_(TAG);
+  LOG_SUB_SENSORS(this);
 }
 
 bool BTHomeMiThermometer::parse_device(const ble_device_base::ESPBTDevice &device) {

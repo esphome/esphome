@@ -63,7 +63,7 @@ void HMC5883LComponent::dump_config() {
   LOG_I2C_DEVICE(this);
   LOG_UPDATE_INTERVAL(this);
 
-  this->dump_sub_sensors_(TAG);
+  LOG_SUB_SENSORS(this);
 }
 void HMC5883LComponent::update() {
   uint16_t raw_x = 0, raw_y = 0, raw_z = 0;

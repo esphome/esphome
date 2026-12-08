@@ -10,7 +10,7 @@ ESPHOME_LOG_TAG(TAG, "xiaomi_mhoc401");
 void XiaomiMHOC401::dump_child_config() {
   ESP_LOGCONFIG(TAG, "Xiaomi MHOC401");
   this->dump_bindkey_(TAG);
-  this->dump_sub_sensors_(TAG);
+  LOG_SUB_SENSORS(this);
 }
 
 void XiaomiMHOC401::publish_result(const xiaomi_ble::XiaomiParseResult &res) {

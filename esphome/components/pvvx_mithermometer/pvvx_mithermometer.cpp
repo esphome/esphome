@@ -8,7 +8,7 @@ ESPHOME_LOG_TAG(TAG, "pvvx_mithermometer");
 
 void PVVXMiThermometer::dump_child_config() {
   ESP_LOGCONFIG(TAG, "PVVX MiThermometer");
-  this->dump_sub_sensors_(TAG);
+  LOG_SUB_SENSORS(this);
 }
 
 bool PVVXMiThermometer::parse_device(const ble_device_base::ESPBTDevice &device) {

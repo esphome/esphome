@@ -83,7 +83,7 @@ void TMC2209Sensor::update() {
 void TMC2209Sensor::dump_config() {
   ESP_LOGCONFIG(TAG, "TMC2209 Sensor:");
   LOG_UPDATE_INTERVAL(this);
-  this->dump_sub_sensors_(TAG);
+  LOG_SUB_SENSORS(this);
 }
 
 }  // namespace esphome::tmc2209

@@ -48,7 +48,7 @@ void TEM3200Component::dump_config() {
   ESP_LOGCONFIG(TAG, "TEM3200:");
   LOG_I2C_DEVICE(this);
   LOG_UPDATE_INTERVAL(this);
-  this->dump_sub_sensors_(TAG);
+  LOG_SUB_SENSORS(this);
 }
 
 i2c::ErrorCode TEM3200Component::read_(uint8_t &status, uint16_t &raw_temperature, uint16_t &raw_pressure) {

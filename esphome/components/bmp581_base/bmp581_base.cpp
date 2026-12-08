@@ -35,7 +35,7 @@ void BMP581Component::dump_config() {
 
   ESP_LOGCONFIG(TAG, "  Measurement conversion time: %ums", this->conversion_time_);
 
-  this->dump_sub_sensors_(TAG);
+  LOG_SUB_SENSORS(this);
   ESP_LOGCONFIG(TAG,
                 "  Temperature IIR Filter: %s\n"
                 "  Temperature Oversampling: %s\n"

@@ -13,7 +13,7 @@ void XiaomiCGG1::dump_child_config() {
   // The bindkey is optional on the CGG1; without one it stays all zero
   if (std::any_of(std::begin(this->bindkey_), std::end(this->bindkey_), [](uint8_t b) { return b != 0; }))
     this->dump_bindkey_(TAG);
-  this->dump_sub_sensors_(TAG);
+  LOG_SUB_SENSORS(this);
 }
 
 void XiaomiCGG1::publish_result(const xiaomi_ble::XiaomiParseResult &res) {

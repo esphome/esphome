@@ -192,7 +192,7 @@ void INA2XX::dump_config() {
 
   ESP_LOGCONFIG(TAG, "  Device is %s", LOG_STR_ARG(ModelStrings::get_log_str(this->ina_model_, INA_UNKNOWN)));
 
-  this->dump_sub_sensors_(TAG);
+  LOG_SUB_SENSORS(this);
 }
 
 bool INA2XX::reset_energy_counters() {

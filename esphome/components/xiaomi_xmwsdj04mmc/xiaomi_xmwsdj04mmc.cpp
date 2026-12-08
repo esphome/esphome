@@ -10,7 +10,7 @@ ESPHOME_LOG_TAG(TAG, "xiaomi_xmwsdj04mmc");
 void XiaomiXMWSDJ04MMC::dump_child_config() {
   ESP_LOGCONFIG(TAG, "Xiaomi XMWSDJ04MMC");
   this->dump_bindkey_(TAG);
-  this->dump_sub_sensors_(TAG);
+  LOG_SUB_SENSORS(this);
 }
 
 void XiaomiXMWSDJ04MMC::publish_result(const xiaomi_ble::XiaomiParseResult &res) {

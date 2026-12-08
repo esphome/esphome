@@ -36,7 +36,7 @@ void DHT12Component::setup() {
 void DHT12Component::dump_config() {
   ESP_LOGD(TAG, "DHT12:");
   LOG_I2C_DEVICE(this);
-  this->dump_sub_sensors_(TAG);
+  LOG_SUB_SENSORS(this);
 }
 
 bool DHT12Component::read_data_(uint8_t *data) {

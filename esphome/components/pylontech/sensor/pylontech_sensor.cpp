@@ -11,7 +11,7 @@ void PylontechSensor::dump_config() {
                 "Pylontech Sensor:\n"
                 " Battery %u",
                 this->bat_num_);
-  this->dump_sub_sensors_(TAG);
+  LOG_SUB_SENSORS(this);
 #ifdef PYLONTECH_SENSOR_CELL_COUNT
   for (const CellSensors &c : this->cells_) {
     ESP_LOGCONFIG(TAG, "  Cell %u", c.cell);

@@ -24,7 +24,7 @@ void SPA06Component::dump_config() {
   ESP_LOGCONFIG(TAG, "SPA06:");
   LOG_UPDATE_INTERVAL(this);
   ESP_LOGCONFIG(TAG, "  Measurement conversion time: %ums", this->conversion_time_);
-  this->dump_sub_sensors_(TAG);
+  LOG_SUB_SENSORS(this);
   ESP_LOGCONFIG(TAG,
                 "  Temperature Oversampling: %s\n"
                 "  Temperature Rate: %s\n"

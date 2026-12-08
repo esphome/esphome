@@ -8,7 +8,7 @@ ESPHOME_LOG_TAG(TAG, "xiaomi_cgdk2");
 void XiaomiCGDK2::dump_child_config() {
   ESP_LOGCONFIG(TAG, "Xiaomi CGDK2");
   this->dump_bindkey_(TAG);
-  this->dump_sub_sensors_(TAG);
+  LOG_SUB_SENSORS(this);
 }
 
 void XiaomiCGDK2::publish_result(const xiaomi_ble::XiaomiParseResult &res) {

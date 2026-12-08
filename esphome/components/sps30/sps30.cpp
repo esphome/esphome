@@ -79,7 +79,7 @@ void SPS30Component::dump_config() {
   if (this->idle_interval_.has_value()) {
     ESP_LOGCONFIG(TAG, "  Idle interval: %" PRIu32 "s", this->idle_interval_.value() / 1000);
   }
-  this->dump_sub_sensors_(TAG);
+  LOG_SUB_SENSORS(this);
 }
 
 void SPS30Component::update() {

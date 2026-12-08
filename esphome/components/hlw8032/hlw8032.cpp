@@ -176,6 +176,6 @@ void HLW8032Component::dump_config() {
                 "  Current resistor: %.1f mΩ\n"
                 "  Voltage Divider: %.3f",
                 this->current_resistor_ * 1000.0f, this->voltage_divider_);
-  this->dump_sub_sensors_(TAG);
+  LOG_SUB_SENSORS(this);
 }
 }  // namespace esphome::hlw8032

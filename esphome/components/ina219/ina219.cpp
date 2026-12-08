@@ -136,7 +136,7 @@ void INA219Component::dump_config() {
     return;
   LOG_UPDATE_INTERVAL(this);
 
-  this->dump_sub_sensors_(TAG);
+  LOG_SUB_SENSORS(this);
 }
 
 void INA219Component::update() {

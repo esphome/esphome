@@ -149,7 +149,7 @@ void BME680Component::dump_config() {
   ESP_LOGCONFIG(TAG, "  IIR Filter: %s", LOG_STR_ARG(IIRFilterStrings::get_log_str(this->iir_filter_)));
   LOG_UPDATE_INTERVAL(this);
 
-  this->dump_sub_sensors_(TAG);
+  LOG_SUB_SENSORS(this);
   ESP_LOGCONFIG(TAG,
                 "  Temperature Oversampling: %s\n"
                 "  Pressure Oversampling: %s\n"

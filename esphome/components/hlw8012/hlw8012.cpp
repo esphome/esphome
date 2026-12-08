@@ -41,7 +41,7 @@ void HLW8012Component::dump_config() {
   LOG_PIN("  CF Pin: ", this->cf_pin_);
   LOG_PIN("  CF1 Pin: ", this->cf1_pin_);
   LOG_UPDATE_INTERVAL(this);
-  this->dump_sub_sensors_(TAG);
+  LOG_SUB_SENSORS(this);
 }
 void HLW8012Component::update() {
   // HLW8012 has 50% duty cycle

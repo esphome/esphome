@@ -7,7 +7,7 @@ std::string BedjetSensor::describe() { return "BedJet Sensor"; }
 
 void BedjetSensor::dump_child_config() {
   ESP_LOGCONFIG(TAG, "BedJet Sensor:");
-  this->dump_sub_sensors_(TAG);
+  LOG_SUB_SENSORS(this);
 }
 
 void BedjetSensor::on_bedjet_state(bool is_ready) {}

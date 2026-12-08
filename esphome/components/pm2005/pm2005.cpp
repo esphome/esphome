@@ -98,7 +98,7 @@ void PM2005Component::dump_config() {
                 this->sensor_type_ == PM2105);
 
   LOG_I2C_DEVICE(this);
-  this->dump_sub_sensors_(TAG);
+  LOG_SUB_SENSORS(this);
 }
 
 }  // namespace esphome::pm2005

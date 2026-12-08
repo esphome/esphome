@@ -91,7 +91,7 @@ void INA3221Component::dump_config() {
   LOG_SENSOR("  ", "Current #3", this->channels_[2].current_sensor_);
   LOG_SENSOR("  ", "Power #3", this->channels_[2].power_sensor_);
 #ifdef USE_INA3221_SUMMATION
-  this->dump_sub_sensors_(TAG);
+  LOG_SUB_SENSORS(this);
 #endif
 }
 

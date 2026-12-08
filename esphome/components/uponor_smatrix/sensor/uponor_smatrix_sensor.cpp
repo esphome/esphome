@@ -12,7 +12,7 @@ void UponorSmatrixSensor::dump_child_config() {
                 "Uponor Smatrix Sensor\n"
                 "  Device address: 0x%08" PRIX32,
                 this->address_);
-  this->dump_sub_sensors_(TAG);
+  LOG_SUB_SENSORS(this);
 }
 
 void UponorSmatrixSensor::on_device_data(const UponorSmatrixData *data, size_t data_len) {

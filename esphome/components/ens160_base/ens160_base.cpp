@@ -244,7 +244,7 @@ void ENS160Component::dump_config() {
            this->firmware_ver_build_);
 
   LOG_UPDATE_INTERVAL(this);
-  this->dump_sub_sensors_(TAG);
+  LOG_SUB_SENSORS(this);
   if (this->temperature_sensor_ == nullptr) {
     ESP_LOGCONFIG(TAG, "  Compensation: Not configured");
   }

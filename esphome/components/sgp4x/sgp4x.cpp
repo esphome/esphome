@@ -258,7 +258,7 @@ void SGP4xComponent::dump_config() {
                   GasIndexAlgorithm_INITIAL_BLACKOUT);
   }
   LOG_UPDATE_INTERVAL(this);
-  this->dump_sub_sensors_(TAG);
+  LOG_SUB_SENSORS(this);
   if (this->humidity_sensor_ == nullptr && this->temperature_sensor_ == nullptr) {
     ESP_LOGCONFIG(TAG, "  Compensation: No source configured");
   }

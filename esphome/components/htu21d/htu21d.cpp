@@ -28,7 +28,7 @@ void HTU21DComponent::dump_config() {
   ESP_LOGCONFIG(TAG, "HTU21D:");
   LOG_I2C_DEVICE(this);
   LOG_UPDATE_INTERVAL(this);
-  this->dump_sub_sensors_(TAG);
+  LOG_SUB_SENSORS(this);
 }
 void HTU21DComponent::update() {
   if (!this->status_comm_check(this->write(&HTU21D_REGISTER_TEMPERATURE, 1) == i2c::ERROR_OK))

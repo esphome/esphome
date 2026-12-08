@@ -65,7 +65,7 @@ void PZEMDC::dump_config() {
                 "PZEMDC:\n"
                 "  Address: 0x%02X",
                 this->address_);
-  this->dump_sub_sensors_(TAG);
+  LOG_SUB_SENSORS(this);
 }
 
 void PZEMDC::reset_energy() {

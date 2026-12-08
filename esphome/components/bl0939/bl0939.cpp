@@ -131,7 +131,7 @@ void BL0939::dump_config() {  // NOLINT(readability-function-cognitive-complexit
                 this->mode_ == BL0939Mode::BL0939_MODE_CURRENT_TRANSFORMER ? LOG_STR_LITERAL("current_transformer")
                                                                            : LOG_STR_LITERAL("direct"),
                 this->anti_creep_threshold_);
-  this->dump_sub_sensors_(TAG);
+  LOG_SUB_SENSORS(this);
 }
 
 uint32_t BL0939::to_uint32_t(ube24_t input) { return encode_uint24(input.h, input.m, input.l); }

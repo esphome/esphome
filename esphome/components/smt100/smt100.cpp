@@ -118,7 +118,7 @@ void SMT100Component::finish_request_(const char *answer) {
 
 void SMT100Component::dump_config() {
   ESP_LOGCONFIG(TAG, "SMT100:");
-  this->dump_sub_sensors_(TAG);
+  LOG_SUB_SENSORS(this);
   LOG_UPDATE_INTERVAL(this);
 }
 

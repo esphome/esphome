@@ -110,7 +110,7 @@ void PZEM004T::write_state_(PZEM004T::PZEM004TReadState state) {
 }
 void PZEM004T::dump_config() {
   ESP_LOGCONFIG(TAG, "PZEM004T:");
-  this->dump_sub_sensors_(TAG);
+  LOG_SUB_SENSORS(this);
 }
 
 }  // namespace esphome::pzem004t

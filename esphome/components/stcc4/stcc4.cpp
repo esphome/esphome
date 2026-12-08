@@ -148,7 +148,7 @@ void STCC4Component::dump_config() {
                   pressure_in_pa_2_to_hpa(this->ambient_pressure_in_pa_2_));
   }
   LOG_UPDATE_INTERVAL(this);
-  this->dump_sub_sensors_(TAG);
+  LOG_SUB_SENSORS(this);
 }
 
 void STCC4Component::update() {

@@ -20,7 +20,7 @@ void KamstrupKMPComponent::dump_config() {
   ESP_LOGCONFIG(TAG, "kamstrup_kmp:");
   LOG_UPDATE_INTERVAL(this);
 
-  this->dump_sub_sensors_(TAG);
+  LOG_SUB_SENSORS(this);
 
   for (const auto &custom : this->custom_sensors_) {
     LOG_SENSOR("  ", "Custom Sensor", custom.sensor);

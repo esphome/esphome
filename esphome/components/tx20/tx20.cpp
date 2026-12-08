@@ -23,7 +23,7 @@ void Tx20Component::setup() {
 }
 void Tx20Component::dump_config() {
   ESP_LOGCONFIG(TAG, "Tx20:");
-  this->dump_sub_sensors_(TAG);
+  LOG_SUB_SENSORS(this);
   LOG_PIN("  Pin: ", this->pin_);
 }
 void Tx20Component::loop() {

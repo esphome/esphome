@@ -26,7 +26,7 @@ enum class AranetDeviceType : uint8_t {
 
 void Aranet::dump_child_config() {
   ESP_LOGCONFIG(TAG, "Aranet");
-  this->dump_sub_sensors_(TAG);
+  LOG_SUB_SENSORS(this);
 }
 
 bool Aranet::parse_device(const ble_device_base::ESPBTDevice &device) {

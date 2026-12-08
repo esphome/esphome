@@ -234,7 +234,7 @@ bool CSE7766Component::parse_data_(uint8_t header1, const uint8_t *d) {
 
 void CSE7766Component::dump_config() {
   ESP_LOGCONFIG(TAG, "CSE7766:");
-  this->dump_sub_sensors_(TAG);
+  LOG_SUB_SENSORS(this);
 }
 
 }  // namespace esphome::cse7766

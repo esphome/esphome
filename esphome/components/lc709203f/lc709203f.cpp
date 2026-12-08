@@ -154,7 +154,7 @@ void Lc709203f::dump_config() {
                 this->pack_voltage_ == 0x0000 ? LOG_STR_LITERAL("8") : LOG_STR_LITERAL("7"));
   LOG_I2C_DEVICE(this);
   LOG_UPDATE_INTERVAL(this);
-  this->dump_sub_sensors_(TAG);
+  LOG_SUB_SENSORS(this);
   if (this->temperature_sensor_ != nullptr) {
     ESP_LOGCONFIG(TAG, "  Temperature B_Constant: %d", this->b_constant_);
   } else {

@@ -81,7 +81,7 @@ void DFRobotSEN0465Component::dump_config() {
     ESP_LOGCONFIG(TAG, "  Setup incomplete: yes");
   }
   LOG_UPDATE_INTERVAL(this);
-  this->dump_sub_sensors_(TAG);
+  LOG_SUB_SENSORS(this);
 }
 
 bool DFRobotSEN0465Component::send_command_(uint8_t command, uint8_t arg0, uint8_t arg1, uint8_t arg2, uint8_t arg3) {

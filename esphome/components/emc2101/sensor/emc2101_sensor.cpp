@@ -8,7 +8,7 @@ ESPHOME_LOG_TAG(TAG, "EMC2101.sensor");
 
 void EMC2101Sensor::dump_config() {
   ESP_LOGCONFIG(TAG, "Emc2101 sensor:");
-  this->dump_sub_sensors_(TAG);
+  LOG_SUB_SENSORS(this);
 }
 
 void EMC2101Sensor::update() {

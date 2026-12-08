@@ -7,7 +7,7 @@ ESPHOME_LOG_TAG(TAG, "xiaomi_lywsdcgq");
 
 void XiaomiLYWSDCGQ::dump_child_config() {
   ESP_LOGCONFIG(TAG, "Xiaomi LYWSDCGQ");
-  this->dump_sub_sensors_(TAG);
+  LOG_SUB_SENSORS(this);
 }
 
 void XiaomiLYWSDCGQ::publish_result(const xiaomi_ble::XiaomiParseResult &res) {

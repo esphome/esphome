@@ -169,7 +169,7 @@ void BL0942::dump_config() {  // NOLINT(readability-function-cognitive-complexit
                 "  Voltage reference: %f",
                 TRUEFALSE(this->reset_), this->address_, this->line_freq_, this->current_reference_,
                 this->energy_reference_, this->power_reference_, this->voltage_reference_);
-  this->dump_sub_sensors_(TAG);
+  LOG_SUB_SENSORS(this);
 }
 
 }  // namespace esphome::bl0942

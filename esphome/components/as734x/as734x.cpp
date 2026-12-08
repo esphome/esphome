@@ -333,7 +333,7 @@ void AS734XComponent::dump_config() {
     snprintf(label, sizeof(label), "Basic counts %s", name);
     sensor::log_sensor(TAG, "  ", label, this->basic_counts_sensors_[band]);
   }
-  this->dump_sub_sensors_(TAG);
+  LOG_SUB_SENSORS(this);
 #ifdef USE_AS734X_RGB
   LOG_TEXT_SENSOR("  ", "RGB hex", this->rgb_hex_text_sensor_);
 #endif

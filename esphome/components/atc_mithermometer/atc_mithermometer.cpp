@@ -8,7 +8,7 @@ ESPHOME_LOG_TAG(TAG, "atc_mithermometer");
 
 void ATCMiThermometer::dump_child_config() {
   ESP_LOGCONFIG(TAG, "ATC MiThermometer");
-  this->dump_sub_sensors_(TAG);
+  LOG_SUB_SENSORS(this);
 }
 
 bool ATCMiThermometer::parse_device(const ble_device_base::ESPBTDevice &device) {

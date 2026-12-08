@@ -171,7 +171,7 @@ void RadonEyeRD200::update() {
   }
 }
 
-void RadonEyeRD200::dump_config() { this->dump_sub_sensors_(TAG); }
+void RadonEyeRD200::dump_config() { LOG_SUB_SENSORS(this); }
 
 RadonEyeRD200::RadonEyeRD200() : PollingComponent(10000) {}
 

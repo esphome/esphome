@@ -10,7 +10,7 @@ static const double MOPEKA_LPG_COEF[] = {0.573045, -0.002822, -0.00000535};  // 
 
 void MopekaProCheck::dump_child_config() {
   ESP_LOGCONFIG(TAG, "Mopeka Pro Check");
-  this->dump_sub_sensors_(TAG);
+  LOG_SUB_SENSORS(this);
 }
 
 /**

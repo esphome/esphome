@@ -254,7 +254,7 @@ void BL0940::dump_config() {  // NOLINT(readability-function-cognitive-complexit
                 "  Voltage calibration: %f\n",
                 this->current_cal_, this->energy_cal_, this->power_cal_, this->voltage_cal_);
 #endif
-  this->dump_sub_sensors_(TAG);
+  LOG_SUB_SENSORS(this);
 }
 
 }  // namespace esphome::bl0940

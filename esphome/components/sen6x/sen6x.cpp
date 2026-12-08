@@ -384,7 +384,7 @@ void SEN6XComponent::dump_config() {
                     LOG_STR_ARG(this->ambient_pressure_source_sensor_->get_log_name()));
     }
   }
-  this->dump_sub_sensors_(TAG);
+  LOG_SUB_SENSORS(this);
 #ifdef SEN6X_STATUS_SENSOR_COUNT
   for (const auto &entry : this->status_sensors_) {
     LOG_BINARY_SENSOR("  ", "Device status", entry.sensor);

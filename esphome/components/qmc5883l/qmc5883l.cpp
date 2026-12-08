@@ -63,7 +63,7 @@ void QMC5883LComponent::dump_config() {
   ESP_LOGCONFIG(TAG, "QMC5883L:");
   LOG_I2C_DEVICE(this);
   LOG_UPDATE_INTERVAL(this);
-  this->dump_sub_sensors_(TAG);
+  LOG_SUB_SENSORS(this);
   LOG_PIN("  DRDY Pin: ", this->drdy_pin_);
   if (this->drdy_pin_ != nullptr) {
     ESP_LOGCONFIG(TAG, "  DRDY mode: %s",

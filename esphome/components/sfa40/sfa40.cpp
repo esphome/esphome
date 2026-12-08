@@ -82,7 +82,7 @@ void SFA40Component::dump_config() {
       break;
   }
   ESP_LOGCONFIG(TAG, "  Wait for ready: %s", YESNO(this->wait_for_ready_));
-  this->dump_sub_sensors_(TAG);
+  LOG_SUB_SENSORS(this);
 }
 
 void SFA40Component::update() {

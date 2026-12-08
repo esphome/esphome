@@ -100,7 +100,7 @@ void INA226Component::dump_config() {
                 INA226_ADC_TIMES[this->adc_time_voltage_ & 0b111], INA226_ADC_TIMES[this->adc_time_current_ & 0b111],
                 INA226_ADC_AVG_SAMPLES[this->adc_avg_samples_ & 0b111]);
 
-  this->dump_sub_sensors_(TAG);
+  LOG_SUB_SENSORS(this);
 
 #ifdef USE_INA226_ALERT
   ESP_LOGCONFIG(TAG, "  Alert: mask 0x%04X, limit 0x%04X", this->alert_mask_, this->alert_limit_);

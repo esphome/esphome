@@ -48,7 +48,7 @@ void SHT3XDComponent::dump_config() {
                 this->serial_number_, TRUEFALSE(this->heater_enabled_));
   LOG_I2C_DEVICE(this);
   LOG_UPDATE_INTERVAL(this);
-  this->dump_sub_sensors_(TAG);
+  LOG_SUB_SENSORS(this);
 }
 
 void SHT3XDComponent::update() {

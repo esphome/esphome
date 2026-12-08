@@ -28,7 +28,7 @@ void TFLuna::dump_config() {
   ESP_LOGCONFIG(TAG, "  Firmware: %s", this->version_);
 
 #ifdef USE_SENSOR
-  this->dump_sub_sensors_(TAG);
+  LOG_SUB_SENSORS(this);
 #endif
 #ifdef USE_TEXT_SENSOR
   LOG_TEXT_SENSOR("  ", "Version:", this->version_text_sensor_);

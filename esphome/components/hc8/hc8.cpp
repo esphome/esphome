@@ -87,7 +87,7 @@ void HC8Component::dump_config() {
                 "HC8:\n"
                 "  Warmup time: %" PRIu32 " s",
                 this->warmup_seconds_);
-  this->dump_sub_sensors_(TAG);
+  LOG_SUB_SENSORS(this);
 }
 
 }  // namespace esphome::hc8

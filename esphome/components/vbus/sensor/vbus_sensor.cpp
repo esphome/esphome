@@ -16,7 +16,7 @@ static inline int16_t get_i16(std::vector<uint8_t> &message, int start) {
 
 void DeltaSolBSPlusSensor::dump_child_config() {
   ESP_LOGCONFIG(TAG, "Deltasol BS Plus:");
-  this->dump_sub_sensors_(TAG);
+  LOG_SUB_SENSORS(this);
 }
 
 void DeltaSolBSPlusSensor::handle_message(std::vector<uint8_t> &message) {
@@ -36,7 +36,7 @@ void DeltaSolBSPlusSensor::handle_message(std::vector<uint8_t> &message) {
 
 void DeltaSolBS2009Sensor::dump_child_config() {
   ESP_LOGCONFIG(TAG, "Deltasol BS 2009:");
-  this->dump_sub_sensors_(TAG);
+  LOG_SUB_SENSORS(this);
 }
 
 void DeltaSolBS2009Sensor::handle_message(std::vector<uint8_t> &message) {
@@ -55,7 +55,7 @@ void DeltaSolBS2009Sensor::handle_message(std::vector<uint8_t> &message) {
 
 void DeltaSolCSensor::dump_child_config() {
   ESP_LOGCONFIG(TAG, "Deltasol C:");
-  this->dump_sub_sensors_(TAG);
+  LOG_SUB_SENSORS(this);
 }
 
 void DeltaSolCSensor::handle_message(std::vector<uint8_t> &message) {
@@ -74,7 +74,7 @@ void DeltaSolCSensor::handle_message(std::vector<uint8_t> &message) {
 
 void DeltaSolCS2Sensor::dump_child_config() {
   ESP_LOGCONFIG(TAG, "Deltasol CS2:");
-  this->dump_sub_sensors_(TAG);
+  LOG_SUB_SENSORS(this);
 }
 
 void DeltaSolCS2Sensor::handle_message(std::vector<uint8_t> &message) {
@@ -91,7 +91,7 @@ void DeltaSolCS2Sensor::handle_message(std::vector<uint8_t> &message) {
 
 void DeltaSolCS4Sensor::dump_child_config() {
   ESP_LOGCONFIG(TAG, "Deltasol CS4:");
-  this->dump_sub_sensors_(TAG);
+  LOG_SUB_SENSORS(this);
 }
 
 void DeltaSolCS4Sensor::handle_message(std::vector<uint8_t> &message) {
@@ -113,7 +113,7 @@ void DeltaSolCS4Sensor::handle_message(std::vector<uint8_t> &message) {
 
 void DeltaSolCSPlusSensor::dump_child_config() {
   ESP_LOGCONFIG(TAG, "Deltasol CS Plus:");
-  this->dump_sub_sensors_(TAG);
+  LOG_SUB_SENSORS(this);
 }
 
 void DeltaSolCSPlusSensor::handle_message(std::vector<uint8_t> &message) {
@@ -135,7 +135,7 @@ void DeltaSolCSPlusSensor::handle_message(std::vector<uint8_t> &message) {
 
 void DeltaSolBS2Sensor::dump_child_config() {
   ESP_LOGCONFIG(TAG, "DeltaSol BS/2 (DrainBack):");
-  this->dump_sub_sensors_(TAG);
+  LOG_SUB_SENSORS(this);
 }
 
 void DeltaSolBS2Sensor::handle_message(std::vector<uint8_t> &message) {

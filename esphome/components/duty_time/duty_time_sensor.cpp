@@ -101,7 +101,7 @@ void DutyTimeSensor::dump_config() {
                 "  Restore: %s",
                 this->get_update_interval(), ONOFF(this->restore_));
   LOG_SENSOR("  ", "Duty Time Sensor:", this);
-  this->dump_sub_sensors_(TAG);
+  LOG_SUB_SENSORS(this);
 }
 
 }  // namespace esphome::duty_time_sensor

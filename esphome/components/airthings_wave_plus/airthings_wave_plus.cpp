@@ -51,7 +51,7 @@ bool AirthingsWavePlus::is_valid_co2_value_(uint16_t co2) { return co2 <= 16383;
 void AirthingsWavePlus::dump_config() {
   this->AirthingsWaveBase::dump_sub_sensors_(TAG);
   LOG_SENSOR("  ", "Battery Voltage", this->battery_voltage_);
-  this->dump_sub_sensors_(TAG);
+  LOG_SUB_SENSORS(this);
 }
 
 void AirthingsWavePlus::setup() {

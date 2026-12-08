@@ -77,7 +77,7 @@ void CSE7761Component::dump_config() {
   ESP_LOGCONFIG(TAG, "  Current input: %s",
                 LOG_STR_ARG(this->is_current_transformer_() ? LOG_STR("current transformer") : LOG_STR("shunt")));
   LOG_UPDATE_INTERVAL(this);
-  this->dump_sub_sensors_(TAG);
+  LOG_SUB_SENSORS(this);
   LOG_SENSOR("  ", "Energy 1", this->energy_sensors_[0]);
   LOG_SENSOR("  ", "Energy 2", this->energy_sensors_[1]);
 }

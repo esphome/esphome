@@ -339,7 +339,7 @@ void SelecMeter::dump_config() {
                 this->model_ == Model::MODEL_EM4M ? LOG_STR_LITERAL("EM4M") : LOG_STR_LITERAL("EM2M"),
                 this->word_swap_ ? LOG_STR_LITERAL("little_endian (LSRF)") : LOG_STR_LITERAL("big_endian (MSRF)"),
                 this->address_);
-  this->dump_sub_sensors_(TAG);
+  LOG_SUB_SENSORS(this);
 #ifdef USE_SELEC_METER_EM4M
   if (this->model_ == Model::MODEL_EM4M) {
     for (uint8_t phase = 0; phase < 3; phase++) {

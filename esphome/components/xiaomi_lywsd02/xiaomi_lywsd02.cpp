@@ -7,7 +7,7 @@ ESPHOME_LOG_TAG(TAG, "xiaomi_lywsd02");
 
 void XiaomiLYWSD02::dump_child_config() {
   ESP_LOGCONFIG(TAG, "Xiaomi LYWSD02");
-  this->dump_sub_sensors_(TAG);
+  LOG_SUB_SENSORS(this);
 }
 
 void XiaomiLYWSD02::publish_result(const xiaomi_ble::XiaomiParseResult &res) {

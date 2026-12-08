@@ -56,7 +56,7 @@ void ADE7953::setup() {
 void ADE7953::dump_config() {
   LOG_PIN("  IRQ Pin: ", irq_pin_);
   LOG_UPDATE_INTERVAL(this);
-  this->dump_sub_sensors_(TAG);
+  LOG_SUB_SENSORS(this);
   ESP_LOGCONFIG(TAG,
                 "  USE_ACC_ENERGY_REGS: %d\n"
                 "  PGA_V_8: 0x%X\n"

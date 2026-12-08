@@ -13,7 +13,7 @@ void PM1006Component::setup() {
 
 void PM1006Component::dump_config() {
   ESP_LOGCONFIG(TAG, "PM1006:");
-  this->dump_sub_sensors_(TAG);
+  LOG_SUB_SENSORS(this);
   LOG_UPDATE_INTERVAL(this);
 }
 

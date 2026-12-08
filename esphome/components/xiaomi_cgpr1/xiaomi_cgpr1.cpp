@@ -9,7 +9,7 @@ void XiaomiCGPR1::dump_child_config() {
   ESP_LOGCONFIG(TAG, "Xiaomi CGPR1");
   this->dump_bindkey_(TAG);
   LOG_BINARY_SENSOR("  ", "Motion", this);
-  this->dump_sub_sensors_(TAG);
+  LOG_SUB_SENSORS(this);
 }
 
 void XiaomiCGPR1::publish_result(const xiaomi_ble::XiaomiParseResult &res) {

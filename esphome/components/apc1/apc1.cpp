@@ -50,7 +50,7 @@ void APC1Component::dump_config() {
   ESP_LOGCONFIG(TAG, "APC1:");
   LOG_PIN("  Set Pin: ", this->set_pin_);
   LOG_PIN("  Reset Pin: ", this->reset_pin_);
-  this->dump_sub_sensors_(TAG);
+  LOG_SUB_SENSORS(this);
 }
 
 void APC1Component::loop() {

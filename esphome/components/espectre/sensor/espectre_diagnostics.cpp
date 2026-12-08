@@ -30,7 +30,7 @@ void DiagnosticsUpdater::update() {
 void DiagnosticsUpdater::dump_config() {
   ESP_LOGCONFIG(TAG, "ESPectre diagnostics:");
   LOG_UPDATE_INTERVAL(this);
-  this->dump_sub_sensors_(TAG);
+  LOG_SUB_SENSORS(this);
 }
 
 }  // namespace esphome::espectre

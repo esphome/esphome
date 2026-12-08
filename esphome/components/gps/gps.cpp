@@ -21,7 +21,7 @@ uint32_t GPS::get_age(GPSField field) const {
 
 void GPS::dump_config() {
   ESP_LOGCONFIG(TAG, "GPS:");
-  this->dump_sub_sensors_(TAG);
+  LOG_SUB_SENSORS(this);
 }
 
 void GPS::update() {

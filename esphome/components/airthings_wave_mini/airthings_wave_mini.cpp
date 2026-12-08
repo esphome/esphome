@@ -25,7 +25,7 @@ void AirthingsWaveMini::read_sensors(uint8_t *raw_value, uint16_t value_len) {
 }
 
 void AirthingsWaveMini::dump_config() {
-  this->dump_sub_sensors_(TAG);
+  LOG_SUB_SENSORS(this);
   LOG_SENSOR("  ", "Battery Voltage", this->battery_voltage_);
 }
 

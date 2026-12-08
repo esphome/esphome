@@ -95,7 +95,7 @@ void SunGTIL2::handle_char_(uint8_t c) {
 
 void SunGTIL2::dump_config() {
 #ifdef USE_SENSOR
-  this->dump_sub_sensors_(TAG);
+  LOG_SUB_SENSORS(this);
 #endif
 #ifdef USE_TEXT_SENSOR
   LOG_TEXT_SENSOR("  ", "State", this->state_text_sensor_);
