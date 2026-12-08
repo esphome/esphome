@@ -56,7 +56,6 @@ class CanopenStorage : public ::testing::Test {
     fs::remove_all(this->temp_dir_);
     fs::create_directories(this->temp_dir_);
     setenv("ESPHOME_PREFDIR", this->temp_dir_.c_str(), 1);
-    App.pre_setup("test_canopen_storage", strlen("test_canopen_storage"), "", 0);
     setup_test_preferences();
   }
   void TearDown() override {

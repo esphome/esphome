@@ -99,36 +99,31 @@ template<typename T, size_t N> class AppList {
   T *const *list_;
 };
 
+// Defined in the generated main.cpp. Their pointer and length are build-time constants,
+// so they are constant-initialized and live in flash instead of the Application object.
+extern const StringRef APP_NAME;
+extern const StringRef APP_FRIENDLY_NAME;
+
 class Application {
  public:
-#ifdef ESPHOME_NAME_ADD_MAC_SUFFIX
-  // Runs after Logger::pre_setup() (emitted at EARLY_INIT priority), so the app name is not set yet there.
-  /// Pre-setup with MAC suffix: overwrites placeholder in mutable static buffers with actual MAC.
-  void pre_setup(char *name, size_t name_len, char *friendly_name, size_t friendly_name_len) {
+  // Runs after Logger::pre_setup() (emitted at EARLY_INIT priority), so the MAC suffix is not in the name yet there.
+  void pre_setup() {
     arch_init();
-    // MAC address suffix length (last 6 characters of 12-char MAC address string)
-    constexpr size_t mac_address_suffix_len = 6;
+#ifdef ESPHOME_NAME_ADD_MAC_SUFFIX
+    // The names point at mutable char buffers; overwrite their placeholder suffix with the MAC
+    constexpr size_t mac_address_suffix_len = 6;  // last 6 chars of the 12-char MAC string
     char mac_addr[MAC_ADDRESS_BUFFER_SIZE];
     get_mac_address_into_buffer(mac_addr);
-    // Overwrite the placeholder suffix in the mutable static buffers with actual MAC
-    // name is always non-empty (validated by validate_hostname in Python config)
-    memcpy(name + name_len - mac_address_suffix_len, mac_addr + mac_address_suffix_len, mac_address_suffix_len);
-    if (friendly_name_len > 0) {
-      memcpy(friendly_name + friendly_name_len - mac_address_suffix_len, mac_addr + mac_address_suffix_len,
+    const char *suffix = mac_addr + mac_address_suffix_len;
+    memcpy(const_cast<char *>(APP_NAME.c_str()) + APP_NAME.size() - mac_address_suffix_len, suffix,
+           mac_address_suffix_len);
+    // An empty friendly name has no suffix to patch
+    if (!APP_FRIENDLY_NAME.empty()) {
+      memcpy(const_cast<char *>(APP_FRIENDLY_NAME.c_str()) + APP_FRIENDLY_NAME.size() - mac_address_suffix_len, suffix,
              mac_address_suffix_len);
     }
-    this->name_ = StringRef(name, name_len);
-    this->friendly_name_ = StringRef(friendly_name, friendly_name_len);
-  }
-#else
-  // Runs after Logger::pre_setup() (emitted at EARLY_INIT priority), so the app name is not set yet there.
-  /// Pre-setup without MAC suffix: StringRef points directly at const string literals in flash.
-  void pre_setup(const char *name, size_t name_len, const char *friendly_name, size_t friendly_name_len) {
-    arch_init();
-    this->name_ = StringRef(name, name_len);
-    this->friendly_name_ = StringRef(friendly_name, friendly_name_len);
-  }
 #endif
+  }
 
 #ifdef USE_DEVICES
   template<typename D = Device> void register_device(D * /*device*/) {
@@ -169,11 +164,11 @@ class Application {
   /// Make a loop iteration. Call this in your loop() function.
   inline void ESPHOME_ALWAYS_INLINE loop();
 
-  /// Get the name of this Application set by pre_setup().
-  const StringRef &get_name() const { return this->name_; }
+  /// Get the name of this Application.
+  const StringRef &get_name() const { return APP_NAME; }
 
-  /// Get the friendly name of this Application set by pre_setup().
-  const StringRef &get_friendly_name() const { return this->friendly_name_; }
+  /// Get the friendly name of this Application.
+  const StringRef &get_friendly_name() const { return APP_FRIENDLY_NAME; }
 
   /// Get the area of this Application set by pre_setup().
   const char *get_area() const {
@@ -534,10 +529,6 @@ class Application {
   //   and active_end_ is incremented
   // - This eliminates branch mispredictions from flag checking in the hot loop
   StaticFixedVector<Component *> looping_components_{};
-
-  // StringRef members (8 bytes each: pointer + size)
-  StringRef name_;
-  StringRef friendly_name_;
 
   // 4-byte members
   uint32_t last_loop_{0};
