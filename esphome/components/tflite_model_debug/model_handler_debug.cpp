@@ -386,6 +386,8 @@ void ModelHandler::test_configuration(const ImageModelConfig &config,
     // The tensor overload of process_output() dequantizes uint8/int8 outputs, so
     // a fully quantized model is scored like a float one.
     const ProcessedOutput out = this->process_output(output);
+    if (!out.valid)
+      continue;  // the output processor logged why; not a 0.000-confidence result
     res.zone_confidences.push_back(out.confidence);
     res.zone_values.push_back(out.value);
     total_conf += out.confidence;
