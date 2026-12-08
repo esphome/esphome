@@ -65,8 +65,6 @@ class SelecMeter final : public PollingComponent, public modbus::ModbusClientDev
                                (net_active_energy_dg, "Net Active Energy (DG)"),
                                (net_reactive_energy_dg, "Net Reactive Energy (DG)"),
                                (net_apparent_energy_dg, "Net Apparent Energy (DG)")))
-
- public:
 #ifdef USE_SELEC_METER_EM4M
   // EM4M per-phase sensors, indexed by phase (see Phase below)
   SELEC_METER_PHASE_SENSOR(voltage)
