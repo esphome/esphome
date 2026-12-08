@@ -20,16 +20,12 @@ enum CM1106StatusFormat : uint8_t {
   CM1106_STATUS_FORMAT_BITFIELD,
 };
 
-// Status bits as defined by the bitfield format; the code format is mapped onto them.
+// Decoded status flags. Bits 0 and 1 match the bitfield format; any other set bit is an abnormal
+// status that is reported but does not drop the reading.
 enum CM1106StatusFlag : uint8_t {
   CM1106_STATUS_PREHEATING = 1 << 0,
   CM1106_STATUS_SENSOR_ERROR = 1 << 1,
-  CM1106_STATUS_OVER_RANGE = 1 << 2,
-  CM1106_STATUS_UNDER_RANGE = 1 << 3,
-  CM1106_STATUS_NON_CALIBRATED = 1 << 4,
-  CM1106_STATUS_LIGHT_AGING = 1 << 5,
-  CM1106_STATUS_DRIFT = 1 << 6,
-  CM1106_STATUS_UNKNOWN = 1 << 7,
+  CM1106_STATUS_ABNORMAL = 1 << 7,
 };
 
 class CM1106Component final : public PollingComponent, public uart::UARTDevice {

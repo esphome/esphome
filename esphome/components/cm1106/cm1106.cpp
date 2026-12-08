@@ -88,12 +88,8 @@ uint8_t CM1106Component::decode_status_(uint8_t status) const {
           return 0;
         case 2:
           return CM1106_STATUS_SENSOR_ERROR;
-        case 3:
-          return CM1106_STATUS_OVER_RANGE;
-        case 5:
-          return CM1106_STATUS_NON_CALIBRATED;
         default:
-          return CM1106_STATUS_UNKNOWN;
+          return CM1106_STATUS_ABNORMAL;
       }
     case CM1106_STATUS_FORMAT_BITFIELD:
       return status;

@@ -1,0 +1,5 @@
+sensor:
+  - platform: cm1106
+    status_format: code
+    co2:
+      name: CM1106 CO2 Value

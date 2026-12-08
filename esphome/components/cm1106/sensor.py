@@ -46,9 +46,7 @@ CONFIG_SCHEMA = (
             cv.Optional(CONF_AUTOMATIC_BASELINE_CALIBRATION): cv.Any(
                 cv.boolean, _ABC_SETTINGS_SCHEMA
             ),
-            cv.Optional(CONF_STATUS_FORMAT, default="none"): cv.enum(
-                STATUS_FORMATS, lower=True
-            ),
+            cv.Optional(CONF_STATUS_FORMAT): cv.enum(STATUS_FORMATS, lower=True),
         },
     )
     .extend(cv.polling_component_schema("60s"))
@@ -66,7 +64,7 @@ async def to_code(config: ConfigType) -> None:
     """Code generation entry point."""
     var = await uart.new_uart_component(config)
     await sensor.sub_sensors(config, hub=var)(CONF_CO2)
-    cg.add(var.set_status_format(config[CONF_STATUS_FORMAT]))
+    cg.add_optional(var.set_status_format, config.get(CONF_STATUS_FORMAT))
 
     if (abc := config.get(CONF_AUTOMATIC_BASELINE_CALIBRATION)) is not None:
         enabled = abc if isinstance(abc, bool) else True
