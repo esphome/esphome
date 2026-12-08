@@ -41,8 +41,8 @@ CODEOWNERS = ["@nliaudat"]
 
 DOMAIN = "tflite_micro_runtime"
 
-# The pipeline and decoder paths hold the tensors in fixed arrays; keep this in
-# sync with MAX_INPUTS/MAX_OUTPUTS in tflite_micro_runtime.cpp.
+# The result layer's pipeline and decoder paths hold the tensors in fixed arrays of
+# this size (MAX_INPUTS/MAX_OUTPUTS); models with more are rejected here already.
 MAX_MODEL_TENSORS = 8
 
 # Library-only sub-components, auto-loaded so users only configure this component.
