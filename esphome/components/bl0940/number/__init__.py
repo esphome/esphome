@@ -69,12 +69,14 @@ async def to_code(config: ConfigType) -> None:
     cg.add_define("USE_BL0940_NUMBER")
     # The hub stores the values and a restore Component loads them; restore_value is accepted but always on, as before
     numbers = number.sub_numbers(config, parent=config[CONF_BL0940_ID])
-    restore = False
-    for key in (
-        CONF_CURRENT_CALIBRATION,
-        CONF_VOLTAGE_CALIBRATION,
-        CONF_POWER_CALIBRATION,
-        CONF_ENERGY_CALIBRATION,
+    slot_mask = 0
+    for slot, key in enumerate(
+        (
+            CONF_CURRENT_CALIBRATION,
+            CONF_VOLTAGE_CALIBRATION,
+            CONF_POWER_CALIBRATION,
+            CONF_ENERGY_CALIBRATION,
+        )
     ):
         if (conf := config.get(key)) is not None:
             await numbers(
@@ -84,7 +86,8 @@ async def to_code(config: ConfigType) -> None:
                 max_value=conf[CONF_MAX_VALUE],
                 step=conf[CONF_STEP],
             )
-            restore = True
-    if restore:
+            slot_mask |= 1 << slot
+    if slot_mask:
         hub = await cg.get_variable(config[CONF_BL0940_ID])
-        await cg.register_component(cg.new_Pvariable(config[CONF_ID], hub), {})
+        restore = cg.new_Pvariable(config[CONF_ID], hub, slot_mask)
+        await cg.register_component(restore, {})

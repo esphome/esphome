@@ -60,17 +60,21 @@ void BL0940::update() {
 }
 
 #ifdef USE_BL0940_NUMBER
-void BL0940::restore_calibrations() {
+void BL0940::restore_calibrations(uint8_t slot_mask) {
   const auto slots = this->calibration_slots_();
   for (size_t i = 0; i < slots.size(); i++) {
-    if (slots[i].number == nullptr)
+    if ((slot_mask & (1 << i)) == 0)
       continue;
     this->calibration_prefs_[i] = slots[i].number->make_entity_preference<float>();
     float value = 0.0f;
     this->calibration_prefs_[i].load(&value);
-    slots[i].number->publish_state(value);
+    // Before publishing, so an on_value automation that sets the number again wins
     *slots[i].cal = this->calculate_calibration_value_(value);
+    slots[i].number->publish_state(value);
   }
+  // Only when the hub set up first (a higher setup_priority); otherwise its setup() recalibrates
+  if (this->is_ready())
+    this->recalibrate_();
 }
 #endif
 

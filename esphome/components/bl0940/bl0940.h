@@ -65,8 +65,8 @@ class BL0940 final : public PollingComponent, public uart::UARTDevice {
 
   /// Control of the calibration numbers: publishes, stores and applies the value
   void apply_calibration(number::Number *number, float value);
-  /// Loads and publishes the stored calibrations
-  void restore_calibrations();
+  /// Loads and publishes the stored calibrations of the slots in slot_mask (bit 0 is current, in slot order)
+  void restore_calibrations(uint8_t slot_mask);
 #endif
 
   // Resets all calibration values to defaults
@@ -145,12 +145,13 @@ class BL0940 final : public PollingComponent, public uart::UARTDevice {
 // RP2040 preference slots and an on_boot number.set keep their order
 class BL0940CalibrationRestore final : public Component {
  public:
-  explicit BL0940CalibrationRestore(BL0940 *hub) : hub_(hub) {}
-  void setup() override { this->hub_->restore_calibrations(); }
+  BL0940CalibrationRestore(BL0940 *hub, uint8_t slot_mask) : hub_(hub), slot_mask_(slot_mask) {}
+  void setup() override { this->hub_->restore_calibrations(this->slot_mask_); }
   float get_setup_priority() const override { return setup_priority::HARDWARE; }
 
  protected:
   BL0940 *hub_;
+  uint8_t slot_mask_;
 };
 #endif
 
