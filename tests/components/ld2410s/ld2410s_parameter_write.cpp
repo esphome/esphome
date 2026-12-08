@@ -86,6 +86,8 @@ class FakeUART : public uart::UARTComponent {
       static constexpr uint8_t BASES[] = {50, 45, 40, 30};
       for (uint8_t gate = 0; gate < 16; gate++)
         payload.insert(payload.end(), {static_cast<uint8_t>(BASES[(command - 0x0073) / 2] + gate), 0, 0, 0});
+      if (this->threshold_out_of_range)
+        payload[5] = 1;  // gate 0 no longer fits a byte
     }
     if (command == 0x0011 && payload[0] == 0x11) {  // 16-bit length, then the serial number bytes
       payload.insert(payload.end(), {static_cast<uint8_t>(this->serial.size()), 0});
@@ -119,10 +121,11 @@ class FakeUART : public uart::UARTComponent {
 
   std::vector<uint16_t> commands;
   std::vector<std::vector<uint8_t>> frames;
-  uint16_t wake_on{0xFFFF};  // a command answered once with the wake-up acknowledgement
-  bool wake_always{false};   // ... or every time
-  bool silent{false};        // a module that locked up answers nothing
-  bool out_of_range{false};  // the parameter read answers a value that does not fit a byte
+  uint16_t wake_on{0xFFFF};            // a command answered once with the wake-up acknowledgement
+  bool wake_always{false};             // ... or every time
+  bool silent{false};                  // a module that locked up answers nothing
+  bool out_of_range{false};            // the parameter read answers a value that does not fit a byte
+  bool threshold_out_of_range{false};  // ... and so do the threshold reads
   uint8_t firmware[3]{1, 1, 1};
   std::vector<uint8_t> serial{'I', 'C', 'L', '_', 'L', 'P', 0, 0};  // an empty serial number page
   uint16_t reject{0xFFFF};                                          // a command acknowledged with an error status
@@ -956,6 +959,21 @@ TEST_F(LD2410SWriteTest, OutputModeIsSent) {
   }
 }
 
+// A change after the init sent its mode, while the init still runs, gets a session of its own afterwards
+TEST_F(LD2410SWriteTest, OutputModeChangedDuringInitIsSent) {
+  uint32_t now = START_FAR_FROM_WRAP;
+  for (int pass = 0; pass < 20 && (this->uart_.commands.empty() || this->uart_.commands.back() != 0x007A);
+       pass++, now += STEP_MS)
+    this->loop_at_(now);
+  ASSERT_EQ(this->uart_.commands.back(), 0x007A);
+  this->radar_.set_output_mode(OutputMode::OUTPUT_MODE_ENGINEERING);
+  now = this->run_init_(now);
+  ASSERT_EQ(this->uart_.commands, INIT_COMMANDS);
+  this->sent_ = this->uart_.commands.size();
+  ASSERT_EQ(this->write_from_(now + STEP_MS, 6), (std::vector<uint16_t>{0x00FF, 0x007A, 0x00FE}));
+  EXPECT_EQ(this->uart_.frames[this->sent_ + 1][10], 2);
+}
+
 // Other firmware gets no output mode: neither from the select nor again when it keeps sending minimal frames
 TEST_F(LD2410SWriteTest, OtherFirmwareGetsNoOutputMode) {
   this->uart_.firmware[1] = 0;
@@ -1002,6 +1020,25 @@ TEST_F(LD2410SWriteTest, StandardFramesPublishEnergyPerFrame) {
   frame(5, 1000);           // 20 dB
   EXPECT_FLOAT_EQ(gate3.state, 20.0f);
   this->radar_.set_output_mode(OutputMode::OUTPUT_MODE_MINIMAL);
+  EXPECT_TRUE(std::isnan(gate3.state));
+}
+
+// Outside state 2 every frame is a measurement: identical frames with a gate at 0 still show it as unknown
+TEST_F(LD2410SWriteTest, RepeatedZeroEnergyOutsideStateTwoBecomesUnknown) {
+  sensor::Sensor gate3;
+  this->radar_.set_energy_sensor(3, &gate3);
+  uint32_t at = this->run_init_(START_FAR_FROM_WRAP);
+  this->radar_.set_output_mode(OutputMode::OUTPUT_MODE_STANDARD);
+  auto frame = [&](uint32_t energy, uint8_t state) {
+    this->uart_.queue(standard_frame(energy, energy, state, 0));
+    this->loop_at_(at += STEP_MS);
+  };
+  frame(10000, 2);  // 40 dB
+  EXPECT_FLOAT_EQ(gate3.state, 40.0f);
+  frame(0, 0);
+  frame(0, 0);
+  EXPECT_FLOAT_EQ(gate3.state, 40.0f);
+  frame(0, 0);  // the third identical frame in a row
   EXPECT_TRUE(std::isnan(gate3.state));
 }
 
@@ -1256,6 +1293,43 @@ TEST_F(LD2410SWriteTest, ThresholdChangedDuringItsWriteIsWrittenAgain) {
       last_written = frame[gate_key_pos(0) + 2];
   }
   EXPECT_EQ(last_written, 61);
+}
+
+// After a factory reset press a change is compared with the factory value: one equal to the old value is written
+TEST_F(LD2410SWriteTest, ThresholdChangeAfterAFactoryResetPressIsKept) {
+  TestNumber gate3_trigger;
+  this->radar_.set_threshold_number(Threshold::THRESHOLD_TRIGGER, 3, &gate3_trigger);
+  const uint32_t now = this->run_init_(START_FAR_FROM_WRAP);
+  ASSERT_EQ(gate3_trigger.state, 53);
+  this->sent_ = this->uart_.commands.size();
+  this->radar_.factory_reset();
+  EXPECT_EQ(gate3_trigger.state, 34);  // the factory value
+  this->radar_.control_threshold(&gate3_trigger, 53);
+  this->write_from_(now + STEP_MS, 60);
+  uint8_t last_written = 0;
+  for (const auto &frame : this->uart_.frames) {
+    if (frame[6] == 0x72 && frame.size() == 12u + 6)  // a write of this gate only, after the reset's full table
+      last_written = frame[gate_key_pos(0) + 2];
+  }
+  EXPECT_EQ(last_written, 53);
+}
+
+// A read-back with a value out of range disables the table, and a change still waiting for it is not written
+TEST_F(LD2410SWriteTest, OutOfRangeThresholdReadDropsAWaitingChange) {
+  TestNumber gate3_hold;
+  this->radar_.set_threshold_number(Threshold::THRESHOLD_HOLD, 3, &gate3_hold);
+  uint32_t now = this->run_init_(START_FAR_FROM_WRAP);
+  this->sent_ = this->uart_.commands.size();
+  this->radar_.control_threshold(&gate3_hold, 60);
+  now += WRITE_DELAY_MS;
+  for (int pass = 0; pass < 10 && this->uart_.commands.back() != 0x0076; pass++)
+    this->write_from_(now += STEP_MS, 1);
+  ASSERT_EQ(this->uart_.commands.back(), 0x0076);
+  this->uart_.threshold_out_of_range = true;
+  this->radar_.control_threshold(&gate3_hold, 61);
+  const auto sent = this->write_from_(now + STEP_MS, 40);
+  EXPECT_EQ(std::count(sent.begin(), sent.end(), 0x0076), 1);
+  EXPECT_TRUE(std::isnan(gate3_hold.state));
 }
 
 // A threshold equal to the module's writes nothing

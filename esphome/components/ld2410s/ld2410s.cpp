@@ -425,9 +425,8 @@ void LD2410SComponent::loop() {
   if (this->sequence_ == nullptr && idle) {
     if (!this->init_done_) {
       // Only the first init gets here; a frame shows the module is already up
-      if (this->last_frame_at_ != 0 || now >= BOOT_WAIT_MS) {
+      if (this->last_frame_at_ != 0 || now >= BOOT_WAIT_MS)
         this->start_sequence_(INIT_SEQUENCE, INIT_SEQUENCE_LENGTH, now);
-      }
 #ifdef USE_LD2410S_FACTORY_RESET
     } else if (this->factory_reset_pending_) {
       this->start_factory_reset_(now);
@@ -442,8 +441,7 @@ void LD2410SComponent::loop() {
       this->start_session_(THRESHOLDS_WRITE_SEQUENCE, THRESHOLDS_WRITE_SEQUENCE_LENGTH, now);
 #endif
 #ifdef USE_LD2410S_STANDARD_OUTPUT
-    } else if (this->output_mode_pending_) {
-      this->output_mode_pending_ = false;
+    } else if (this->output_mode_pending_ && this->firmware_supported_) {  // other firmware gets no mode at all
       this->start_session_(OUTPUT_MODE_SEQUENCE, OUTPUT_MODE_SEQUENCE_LENGTH, now);
 #endif
 #ifdef USE_LD2410S_STATE_LOCK
@@ -659,9 +657,8 @@ void LD2410SComponent::set_output_mode(OutputMode mode) {
   }
 #endif
   this->output_mode_ = mode;
-  // Before the module is set up, the init sends the mode; other firmware gets no mode at all
-  if (this->init_done_ && this->firmware_supported_)
-    this->output_mode_pending_ = true;
+  // Cleared when a mode command is built, so a change after the init sent its mode gets a session of its own
+  this->output_mode_pending_ = true;
 }
 
 #ifdef USE_SELECT
@@ -717,8 +714,13 @@ void LD2410SComponent::factory_reset() {
   ESP_LOGI(TAG, "Writing the factory settings");
   progmem_memcpy(this->parameters_, FACTORY_COMMON_PARAMETERS, sizeof(this->parameters_));
 #ifdef USE_LD2410S_THRESHOLDS
-  // The reset writes every gate; the read at its end publishes what the module stored
+  // The reset writes every gate; a change after the press is compared with the factory value, not the old one
   memset(this->thresholds_changed_, 0, sizeof(this->thresholds_changed_));
+  static_assert(sizeof(FACTORY_THRESHOLDS) == sizeof(this->thresholds_), "one factory value per threshold");
+  progmem_memcpy(this->thresholds_, FACTORY_THRESHOLDS, sizeof(this->thresholds_));
+  this->thresholds_known_ = (1U << THRESHOLD_COUNT) - 1;
+  for (uint8_t table = 0; table < THRESHOLD_COUNT; table++)
+    this->publish_thresholds_(table);
 #endif
   this->parameters_known_ = true;
   this->parameters_dirty_ = false;  // the reset writes these values; a change made after the press is written next
@@ -742,8 +744,9 @@ void LD2410SComponent::start_factory_reset_(uint32_t now) {
 }
 #endif
 
-#ifdef USE_LD2410S_PARAMETERS
+#if defined(USE_LD2410S_PARAMETERS) || defined(USE_LD2410S_STANDARD_OUTPUT)
 void LD2410SComponent::start_session_(const uint16_t *sequence, uint8_t length, uint32_t now) {
+#ifdef USE_LD2410S_PARAMETERS
 #ifdef USE_LD2410S_STATE_LOCK
   // A lock or unlock changes the state on purpose, so presence follows it at once
   const bool hold = sequence != STATE_LOCK_SEQUENCE;
@@ -758,6 +761,7 @@ void LD2410SComponent::start_session_(const uint16_t *sequence, uint8_t length, 
     // now may lie in the future (after the pause); the hold runs from this loop's time
     this->presence_held_at_ = App.get_loop_component_start_time();
   }
+#endif
   // Keep the pause after the last acknowledgement; a start time further ahead than that is long past,
   // and after 2^31 ms the run_sequence_() check would read it as the future
   const bool in_gap = this->next_send_at_ - now <= COMMAND_GAP_MS;
@@ -871,6 +875,7 @@ void LD2410SComponent::send_command_(uint16_t command) {
       memset(&frame[pos], 0, OUTPUT_MODE_SIZE);
 #ifdef USE_LD2410S_STANDARD_OUTPUT
       frame[pos + OUTPUT_MODE_POS] = static_cast<uint8_t>(this->output_mode_);
+      this->output_mode_pending_ = false;  // this frame carries the latest choice
 #endif
       pos += OUTPUT_MODE_SIZE;
       break;
@@ -1061,10 +1066,10 @@ bool LD2410SComponent::handle_data_frame_(const uint8_t *payload, uint16_t len, 
                                           : -1);
 #ifdef USE_SENSOR
   if (engineering) {
-    this->handle_energy_(&payload[ENGINEERING_ENERGY_POS]);
+    this->handle_energy_(&payload[ENGINEERING_ENERGY_POS], state);
     this->handle_engineering_(payload);
   } else if (standard && len >= STANDARD_PAYLOAD_SIZE) {
-    this->handle_energy_(&payload[ENERGY_POS]);
+    this->handle_energy_(&payload[ENERGY_POS], state);
   }
 #endif
 #endif
@@ -1361,12 +1366,13 @@ void LD2410SComponent::handle_engineering_(const uint8_t *payload) {
     this->absence_check_progress_sensor_.publish_state_if_not_dup(std::min<uint32_t>(counter * 100 / length, 100));
 }
 
-void LD2410SComponent::handle_energy_(const uint8_t *values) {
+void LD2410SComponent::handle_energy_(const uint8_t *values, uint8_t state) {
   // Standard frames already on the way when minimal output was chosen are not shown
   if (this->output_mode_ == OutputMode::OUTPUT_MODE_MINIMAL)
     return;
-  // In state 2 the module sends the last frame again between measurements; a repeat is no new reading
-  if (memcmp(values, this->energy_last_frame_, sizeof(this->energy_last_frame_)) == 0)
+  // In state 2 the module sends the last frame again between measurements; a repeat is no new reading. In the other
+  // states every frame is a measurement, so a gate that stays at 0 still reaches unknown
+  if (state == 2 && memcmp(values, this->energy_last_frame_, sizeof(this->energy_last_frame_)) == 0)
     return;
   memcpy(this->energy_last_frame_, values, sizeof(this->energy_last_frame_));
   for (uint8_t gate = 0; gate < GATE_COUNT; gate++) {
@@ -1450,6 +1456,7 @@ bool LD2410SComponent::handle_thresholds_(uint8_t table, const uint8_t *values, 
       ESP_LOGW(TAG, "Threshold of gate %u out of range: %" PRIu32 ", changes stay disabled", gate,
                encode_uint32(v[3], v[2], v[1], v[0]));
       this->thresholds_known_ &= ~(1U << table);
+      this->thresholds_changed_[table] = 0;  // a change still waiting would be written to a table not known
       // A value a number showed before is not confirmed
       for (auto *number : this->threshold_numbers_[table]) {
         PUBLISH_STATE(number, NAN);

@@ -208,7 +208,7 @@ class LD2410SComponent final : public Component, public uart::UARTDevice {
   /// Publishes the detection state and, from standard frames (target_gate_distance >= 0), the gate of the target.
   void publish_detection_(uint8_t state, int32_t target_gate_distance);
 #ifdef USE_SENSOR
-  void handle_energy_(const uint8_t *values);
+  void handle_energy_(const uint8_t *values, uint8_t state);
   /// The timers of an engineering frame's payload.
   void handle_engineering_(const uint8_t *payload);
 #endif
@@ -230,7 +230,7 @@ class LD2410SComponent final : public Component, public uart::UARTDevice {
     }
   }
   void start_sequence_(const uint16_t *sequence, uint8_t length, uint32_t now);
-#ifdef USE_LD2410S_PARAMETERS
+#if defined(USE_LD2410S_PARAMETERS) || defined(USE_LD2410S_STANDARD_OUTPUT)
   /// Starts a configuration session after the pause, keeping presence through the detection restart it causes.
   void start_session_(const uint16_t *sequence, uint8_t length, uint32_t now);
 #endif
