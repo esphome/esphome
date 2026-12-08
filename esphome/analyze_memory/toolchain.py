@@ -37,8 +37,8 @@ def find_elf_path(build_path: Path) -> Path | None:
     """
     name = build_path.name
     for candidate in (
-        # Native ESP-IDF
-        build_path / "build" / "firmware.elf",
+        # Native ESP-IDF names it after the project
+        build_path / "build" / f"{name}.elf",
         # PlatformIO
         build_path / "firmware.elf",
         build_path / ".pioenvs" / name / "firmware.elf",

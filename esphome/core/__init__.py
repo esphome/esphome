@@ -903,7 +903,7 @@ class EsphomeCore:
     def firmware_bin(self) -> Path:
         # Check if using ESP-IDF toolchain
         if self.using_toolchain_esp_idf:
-            return self.relative_build_path("build", "firmware.bin")
+            return self.relative_build_path("build", f"{self.name}.bin")
         if self.is_libretiny:
             return self.relative_pioenvs_path(self.name, "firmware.uf2")
         if self.is_host:

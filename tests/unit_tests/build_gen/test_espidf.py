@@ -184,9 +184,7 @@ def test_get_project_cmakelists_emits_ldgen_override(
         "function(__ldgen_get_lib_deps_of_target"
     )
     # The never-filtered check must run after project() has walked the deps
-    assert content.index("project(firmware)") < content.index(
-        "esphome_ldgen_armed GLOBAL"
-    )
+    assert content.index("project(test)") < content.index("esphome_ldgen_armed GLOBAL")
 
 
 def test_get_project_cmakelists_ldgen_strict_fails_closed(
@@ -354,7 +352,7 @@ def test_get_project_cmakelists_emits_exclude_components(tmp_path: Path) -> None
 
     assert 'set(EXCLUDE_COMPONENTS "esp_lcd;unity")' in content
     # Must be set before project() so project.cmake sees it.
-    assert content.index("set(EXCLUDE_COMPONENTS") < content.index("project(firmware)")
+    assert content.index("set(EXCLUDE_COMPONENTS") < content.index("project(test)")
     assert (
         "idf_build_set_property(ESPHOME_PROJECT_BUILTIN_COMPONENTS freertos APPEND)"
         in content
@@ -602,7 +600,7 @@ def test_get_project_cmakelists_replaces_cpp_standard(tmp_path: Path) -> None:
     # default) and before project() (which consumes the options).
     include_pos = content.index("tools/cmake/project.cmake")
     replace_pos = content.index("CXX_COMPILE_OPTIONS")
-    project_pos = content.index("project(firmware)")
+    project_pos = content.index("project(test)")
     assert include_pos < replace_pos < project_pos
 
 
@@ -638,7 +636,7 @@ def test_get_project_cmakelists_cxx_build_flags(tmp_path: Path) -> None:
     assert flag_line in content
     include_pos = content.index("tools/cmake/project.cmake")
     flag_pos = content.index(flag_line)
-    project_pos = content.index("project(firmware)")
+    project_pos = content.index("project(test)")
     assert include_pos < flag_pos < project_pos
 
 

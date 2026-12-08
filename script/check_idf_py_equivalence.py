@@ -83,7 +83,7 @@ def _digest(path: Path) -> str | None:
 
 def watched(name: str, skip_bootloader: bool) -> list[str]:
     """The files idf.py must leave untouched for this tree's mode."""
-    files = [*WATCHED, "build/firmware.elf", "build/firmware.bin"]
+    files = [*WATCHED, f"build/{name}.elf", f"build/{name}.bin"]
     if not skip_bootloader:
         files.append(BOOTLOADER_BIN)
     return files

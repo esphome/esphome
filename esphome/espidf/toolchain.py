@@ -939,18 +939,18 @@ def run_compile(config, verbose: bool) -> int:
     if rc == 0:
         size_json = CORE.relative_build_path("build", "esp_idf_size.json")
         partitions = CORE.relative_build_path("partitions.csv")
-        print_summary(size_json, partitions, get_built_elf_path())
+        print_summary(size_json, partitions, get_elf_path())
     return rc
 
 
 def get_firmware_path() -> Path:
-    """Get the path to the compiled firmware binary, ``<build>/firmware.bin``.
+    """Get the path to the compiled firmware binary.
 
-    This is the file the build writes directly, not the OTA/factory copies
-    below.
+    This is the file the build writes directly (named after the project),
+    not the copy used for OTA/factory downloads below.
     """
     build_dir = CORE.relative_build_path("build")
-    return build_dir / "firmware.bin"
+    return build_dir / f"{CORE.name}.bin"
 
 
 def get_factory_firmware_path() -> Path:
@@ -976,15 +976,10 @@ def get_ota_firmware_path() -> Path:
     return build_dir / "firmware.ota.bin"
 
 
-def get_built_elf_path() -> Path:
-    """Path to the ELF the build writes, ``<build>/firmware.elf``."""
-    return get_elf_path()
-
-
 def get_elf_path() -> Path:
-    """Get the path to the firmware ELF file, ``<build>/firmware.elf``."""
+    """Get the path to the firmware ELF file, ``<build>/<name>.elf``."""
     build_dir = CORE.relative_build_path("build")
-    return build_dir / "firmware.elf"
+    return build_dir / f"{CORE.name}.elf"
 
 
 def get_cmake_cache_value(var_name: str) -> str | None:
@@ -1118,7 +1113,7 @@ def create_ota_bin() -> bool:
 
 
 def check_elf() -> bool:
-    """Check the build wrote ``firmware.elf``."""
+    """Check the build wrote the ELF."""
     elf = get_elf_path()
     if not elf.is_file():
         _LOGGER.warning("ELF not found: %s", elf)

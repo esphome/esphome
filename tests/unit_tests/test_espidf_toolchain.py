@@ -222,7 +222,7 @@ def test_get_idedata_prog_path_points_at_firmware_elf(setup_core: Path) -> None:
 
     # Use Path semantics so the contract holds on Windows too (backslashes).
     prog_path = Path(result["prog_path"])
-    assert prog_path.name == "firmware.elf"
+    assert prog_path.name == "test.elf"
     assert prog_path.parent.name == "build"
 
 
@@ -1037,8 +1037,8 @@ def test_run_compile_passes_compile_process_limit(
 
 
 def test_run_compile_passes_size_summary_paths(setup_core: Path) -> None:
-    """print_summary receives the size json, partitions.csv, and the built
-    ELF, which the generated CMakeLists names firmware.elf."""
+    """print_summary receives the size json, partitions.csv, and the ELF,
+    which ESP-IDF names after the project() in the generated CMakeLists."""
     _setup_build(setup_core)
     with _up_to_date_compile() as (_, mock_summary):
         assert toolchain.run_compile({CONF_ESPHOME: {}}, verbose=False) == 0
@@ -1046,17 +1046,17 @@ def test_run_compile_passes_size_summary_paths(setup_core: Path) -> None:
     mock_summary.assert_called_once_with(
         CORE.relative_build_path("build", "esp_idf_size.json"),
         CORE.relative_build_path("partitions.csv"),
-        CORE.relative_build_path("build", "firmware.elf"),
+        CORE.relative_build_path("build", f"{CORE.name}.elf"),
     )
 
 
 def test_check_elf(setup_core: Path) -> None:
-    """The build writes firmware.elf."""
+    """The build writes <name>.elf."""
     _setup_build(setup_core)
     elf = toolchain.get_elf_path()
+    assert elf.name == "test.elf"
     elf.parent.mkdir(parents=True, exist_ok=True)
     elf.write_bytes(b"elf")
-    assert toolchain.get_built_elf_path() == elf
     assert toolchain.check_elf() is True
 
 
