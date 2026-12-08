@@ -834,7 +834,7 @@ void TuyaUART::continue_weather_tx_() {
   } else if (at < payload.size() &&
              static_cast<int32_t>(millis() - this->weather_tx_end_) > static_cast<int32_t>(RESPONSE_TIMEOUT)) {
     ESP_LOGW(TAG, "Weather data: the UART takes no bytes, frame given up, the next commands may come late");
-    this->weather_tx_offset_ = payload.size() + 1;
+    this->weather_tx_offset_ = payload.size() + 1;  // the MCU SDK parser drops the cut frame on its checksum
   }
   if (this->weather_tx_offset_ > payload.size() && static_cast<int32_t>(millis() - this->weather_tx_end_) >= 0) {
     this->weather_tx_active_ = false;
@@ -868,7 +868,7 @@ void TuyaUART::process_command_queue_() {
       this->resent_ = false;
     } else if (!this->resent_ && this->command_queue_.front().cmd != TuyaCommandType::DATAPOINT_DELIVER &&
 #ifdef USE_TUYA_WEATHER
-               this->command_queue_.front().cmd != TuyaCommandType::WEATHER_DATA &&
+               this->command_queue_.front().cmd != TuyaCommandType::WEATHER_DATA &&  // sent again by its service
 #endif
                (this->command_queue_.front().cmd != TuyaCommandType::DATAPOINT_QUERY ||
                 this->init_state_ != TuyaInitState::INIT_DONE)) {
@@ -882,7 +882,7 @@ void TuyaUART::process_command_queue_() {
       const uint8_t dropped_datapoint_id = has_datapoint_id ? this->command_queue_.front().payload[0] : 0;
 #ifdef USE_TUYA_WEATHER
       if (dropped == TuyaCommandType::WEATHER_DATA) {
-        this->handling_frame_ = true;
+        this->handling_frame_ = true;  // a command queued by the callback waits until the frame has left the queue
         this->handle_weather_lost_();
         this->handling_frame_ = false;
       }

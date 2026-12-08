@@ -268,7 +268,7 @@ class TuyaUART final : public Tuya, public uart::UARTDevice {
   bool build_weather_payload_(std::span<const TuyaWeatherValue> values, std::vector<uint8_t> &payload, bool &dropped);
   void queue_weather_frame_(std::vector<uint8_t> &&payload, TuyaWeatherFrame kind);
   bool weather_answer_queued_() const;
-  const std::string *requested_weather_key_(StringRef key) const;
+  const std::string *requested_weather_key_(StringRef key) const;  // as the MCU spelled it, nullptr if not asked
   bool weather_key_requested_(StringRef key) const;
   bool weather_source_skipped_(const char *key);
   void note_weather_source_empty_(const char *key, const LogString *name);
