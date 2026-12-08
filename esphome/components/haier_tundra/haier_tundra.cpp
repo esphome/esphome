@@ -29,13 +29,17 @@ static optional<bool> initial_write_state(switch_::Switch *sw) {
 
 void HaierTundra::setup() {
   climate_ir::ClimateIR::setup();
-  // Without transmitting; the next frame carries them
+  // Stored without the Cool/Heat check or a transmit; the next frame carries them, or clears Quiet and
+  // Turbo outside Cool and Heat. Turbo wins over Quiet, as the setters do.
   if (auto level = initial_write_state(this->health_mode_switch_))
-    this->set_health_mode(*level, false);
+    this->health_mode_ = *level;
   if (auto level = initial_write_state(this->quiet_mode_switch_))
-    this->set_quiet_mode(*level, false);
-  if (auto level = initial_write_state(this->turbo_mode_switch_))
-    this->set_turbo_mode(*level, false);
+    this->quiet_mode_ = *level;
+  if (auto level = initial_write_state(this->turbo_mode_switch_)) {
+    this->turbo_mode_ = *level;
+    if (*level)
+      this->quiet_mode_ = false;
+  }
   this->publish_switches_();
 }
 
