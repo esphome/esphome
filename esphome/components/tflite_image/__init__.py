@@ -15,6 +15,7 @@ from esphome.components.tflite_micro_runtime import (
     final_validate,
 )
 from esphome.components.tflite_model_io.model_reader import read_model_io
+from esphome.components.tflite_model_source import resolve_model_source
 from esphome.components.tflite_output_processor import (
     CONF_DECODER_ID,
     CONF_OUTPUT_PROCESSING,
@@ -33,8 +34,8 @@ AUTO_LOAD = ["tflite_micro_runtime"]
 MULTI_CONF = True
 # Detection, segmentation and pose auto-load this component without an entry of their own.
 MULTI_CONF_NO_DEFAULT = True
-FINAL_VALIDATE_SCHEMA = final_validate
 
+CLASSIFIER_TYPES = ("float32", "uint8", "int8")
 CONF_INPUT_TYPE = "input_type"
 CONF_INPUT_CHANNELS = "input_channels"
 CONF_INPUT_WIDTH = "input_width"
@@ -111,6 +112,11 @@ def resolve_image_config(entry: ConfigType, model_path: Path) -> ConfigType:
         )
     tensor = model_io.inputs[0]
     shape = tensor.shape
+    if shape[3] not in (1, 3) or shape[1] <= 0 or shape[2] <= 0:
+        raise cv.Invalid(
+            f"Model '{Path(str(model_path)).name}' declares the input {list(shape)}; "
+            f"the image pipeline fills one or three channels"
+        )
     if tensor.type not in INPUT_TYPES:
         raise cv.Invalid(
             f"Model '{Path(str(model_path)).name}' declares the input type "
@@ -148,12 +154,34 @@ def resolve_image_config(entry: ConfigType, model_path: Path) -> ConfigType:
             "frame_width and frame_height must be set together; the pipeline scales "
             "the whole frame"
         )
-    if values[CONF_INPUT_ORDER] == "GRAY" and values[CONF_INPUT_CHANNELS] != 1:
+    if (values[CONF_INPUT_ORDER] == "GRAY") != (values[CONF_INPUT_CHANNELS] == 1):
         raise cv.Invalid(
-            "input_order: GRAY needs input_channels: 1; a three-channel model has a "
-            "colour order to apply"
+            "input_order: GRAY goes with input_channels: 1, and RGB or BGR with 3; "
+            "a three-channel model has a colour order to apply"
         )
     return values
+
+
+def final_validate_image(config: ConfigType) -> Path:
+    """Check the entry and the model's image input while validating; return the model path."""
+    final_validate(config)
+    model_path, _ = resolve_model_source(config)
+    resolve_image_config(config, model_path)
+    return model_path
+
+
+def final_validate_classifier(config: ConfigType) -> None:
+    """Check an image classifier entry while validating; tflite_camera reuses it."""
+    model_path = final_validate_image(config)
+    # The classification decoder reads float32, uint8 and int8 scores.
+    if (kind := read_model_io(model_path).outputs[0].type) not in CLASSIFIER_TYPES:
+        raise cv.Invalid(
+            f"Model '{Path(str(model_path)).name}' declares the output type '{kind}'; "
+            f"a classifier needs float32, uint8 or int8 scores"
+        )
+
+
+FINAL_VALIDATE_SCHEMA = final_validate_classifier
 
 
 def build_pipeline(config: ConfigType, model_path: Path) -> cg.MockObj:
