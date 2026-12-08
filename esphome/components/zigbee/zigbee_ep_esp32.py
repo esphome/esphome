@@ -29,14 +29,18 @@ from esphome.const import (
 )
 from esphome.core import CORE, Lambda
 
-from .const import CONF_MAX_EP_NUMBER, CONF_USE_DEVICE_TYPE, KEY_ZIGBEE
-from .const_esp32 import (
-    ALLOWED_UNITS,
-    CLUSTER_ID_BY_VALUE,
+from .const import (
     CONF_ATTRIBUTE_ID,
     CONF_ATTRIBUTES,
     CONF_CLUSTERS,
+    CONF_MAX_EP_NUMBER,
     CONF_SCALE,
+    CONF_USE_DEVICE_TYPE,
+    KEY_ZIGBEE,
+)
+from .const_esp32 import (
+    ALLOWED_UNITS,
+    CLUSTER_ID_BY_VALUE,
     CONNECT,
     KEY_ZIGBEE_EP,
     KEY_ZIGBEE_EP_NO_NUM,

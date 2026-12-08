@@ -73,12 +73,16 @@ AnalogAttrs = zigbee_ns.struct("AnalogAttrs")
 AnalogAttrsOutput = zigbee_ns.struct("AnalogAttrsOutput")
 
 CONF_ACCESS = "access"
+CONF_ATTRIBUTES = "attributes"
+CONF_ATTRIBUTE_ID = "attribute_id"
+CONF_CLUSTERS = "clusters"
 CONF_ENDPOINTS = "endpoints"
 CONF_ON_JOIN = "on_join"
 CONF_POWER_SOURCE = "power_source"
 CONF_ROUTER = "router"
-CONF_WIPE_ON_BOOT = "wipe_on_boot"
+CONF_SCALE = "scale"
 CONF_SLEEPY = "sleepy"
+CONF_WIPE_ON_BOOT = "wipe_on_boot"
 CONF_ZIGBEE_BINARY_SENSOR = "zigbee_binary_sensor"
 CONF_ZIGBEE_ID = "zigbee_id"
 CONF_ZIGBEE_NUMBER = "zigbee_number"

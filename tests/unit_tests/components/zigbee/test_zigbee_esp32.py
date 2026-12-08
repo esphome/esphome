@@ -4,11 +4,8 @@ from unittest.mock import patch
 
 import pytest
 
-from esphome.components.zigbee.const_esp32 import (
-    CONF_CLUSTERS,
-    CONF_DEVICE_TYPE,
-    ROLE as CLUSTER_ROLE,
-)
+from esphome.components.const import CONF_DEVICE_TYPE, CONF_ROLE as CLUSTER_ROLE
+from esphome.components.zigbee.const import CONF_CLUSTERS
 from esphome.components.zigbee.zigbee_ep_esp32 import (
     add_clusters_to_first_ep,
     add_ep,
@@ -62,12 +59,12 @@ def test_numeric_standard_cluster_id_normalizes_before_endpoint_merge() -> None:
 
 
 def test_custom_numeric_cluster_id_is_preserved() -> None:
-    custom_cluster = {CONF_ID: 0x8000, CLUSTER_ROLE: "SERVER"}
+    custom_cluster = {CONF_ID: 0xFC00, CLUSTER_ROLE: "SERVER"}
 
     with patch.object(CORE, "data", {}):
         add_ep({CONF_CLUSTERS: [custom_cluster]}, 1, None)
 
-    assert custom_cluster[CONF_ID] == 0x8000
+    assert custom_cluster[CONF_ID] == 0xFC00
 
 
 def test_add_clusters_to_first_ep_normalizes_before_duplicate_check() -> None:

@@ -1,12 +1,8 @@
 import esphome.codegen as cg
 
 ALLOWED_UNITS = "allowed_units"
-CONF_CLUSTERS = "clusters"
-CONF_ATTRIBUTES = "attributes"
-CONF_ATTRIBUTE_ID = "attribute_id"
 KEY_ZIGBEE_ATTRIBUTES = "zigbee_attributes"
 CONNECT = "connect"
-CONF_SCALE = "scale"
 KEY_ZIGBEE_EP = "zigbee_ep"
 KEY_ZIGBEE_EP_NO_NUM = "zigbee_ep_no_num"
 KEY_ZIGBEE_FIRST_EP_CL = "zigbee_first_ep_cl"
