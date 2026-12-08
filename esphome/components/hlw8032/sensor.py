@@ -50,10 +50,13 @@ FINAL_VALIDATE_SCHEMA = uart.final_validate_device_schema(
 
 
 async def to_code(config: ConfigType) -> None:
-    var = await uart.new_uart_component(config)
+    # Current per unit of the current register ratio: 1 / the resistor in mΩ
+    var = await uart.new_uart_component(
+        config,
+        config[CONF_VOLTAGE_DIVIDER],
+        1 / (config[CONF_CURRENT_RESISTOR] * 1000),
+    )
 
     await sensor.sub_sensors(config, hub=var).each(
         CONF_VOLTAGE, CONF_CURRENT, CONF_POWER, CONF_APPARENT_POWER, CONF_POWER_FACTOR
     )
-    cg.add(var.set_current_resistor(config[CONF_CURRENT_RESISTOR]))
-    cg.add(var.set_voltage_divider(config[CONF_VOLTAGE_DIVIDER]))

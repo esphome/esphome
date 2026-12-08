@@ -129,8 +129,6 @@ void HLW8032Component::parse_data_(uint8_t state_reg, const uint8_t *frame) {
             voltage_parameter, voltage_reg, current_parameter, current_reg, power_parameter, power_reg,
             data_update_register);
 
-  const float current_multiplier = 1 / (this->current_resistor_ * 1000);
-
   float voltage = 0.0f;
   if (have_voltage && voltage_reg) {
     voltage = float(voltage_parameter) * this->voltage_divider_ / float(voltage_reg);
@@ -139,7 +137,7 @@ void HLW8032Component::parse_data_(uint8_t state_reg, const uint8_t *frame) {
 
   float power = 0.0f;
   if (have_power && power_reg && !power_cycle_exceeds_range) {
-    power = (float(power_parameter) / float(power_reg)) * this->voltage_divider_ * current_multiplier;
+    power = (float(power_parameter) / float(power_reg)) * this->voltage_divider_ * this->current_multiplier_;
   }
   PUBLISH_STATE(this->power_sensor_, power);
 
@@ -147,7 +145,7 @@ void HLW8032Component::parse_data_(uint8_t state_reg, const uint8_t *frame) {
   const bool current_measurable = have_power && voltage > 1.0f && power > MIN_CURRENT_A * voltage;
   float current = 0.0f;
   if (have_current && current_reg && current_measurable) {
-    current = float(current_parameter) * current_multiplier / float(current_reg);
+    current = float(current_parameter) * this->current_multiplier_ / float(current_reg);
   }
   PUBLISH_STATE(this->current_sensor_, current);
 
@@ -175,7 +173,7 @@ void HLW8032Component::dump_config() {
                 "Configuration:\n"
                 "  Current resistor: %.1f mΩ\n"
                 "  Voltage Divider: %.3f",
-                this->current_resistor_ * 1000.0f, this->voltage_divider_);
+                1.0f / this->current_multiplier_, this->voltage_divider_);
   LOG_SENSOR("  ", "Voltage", this->voltage_sensor_);
   LOG_SENSOR("  ", "Current", this->current_sensor_);
   LOG_SENSOR("  ", "Power", this->power_sensor_);
