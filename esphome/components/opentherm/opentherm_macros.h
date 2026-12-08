@@ -48,8 +48,6 @@ namespace esphome::opentherm {
 #define OPENTHERM_SET_BINARY_SENSOR(entity) \
   void set_##entity(binary_sensor::BinarySensor *binary_sensor) { this->entity = binary_sensor; }
 
-#define OPENTHERM_RESTORE_SWITCH(entity) this->entity->restore(false);
-
 #define OPENTHERM_SET_SWITCH(entity) \
   void set_##entity(OpenthermSwitch *sw) { this->entity = sw; }
 
@@ -66,6 +64,8 @@ namespace esphome::opentherm {
   void set_##entity(type value) { this->entity = value; }
 
 // ===== hub.cpp macros =====
+
+#define OPENTHERM_RESTORE_SWITCH(entity) this->entity->restore(false);
 
 // *_MESSAGE_HANDLERS are generated in defines.h and look like this:
 // OPENTHERM_NUMBER_MESSAGE_HANDLERS(MESSAGE, ENTITY, entity_sep, postscript, msg_sep) MESSAGE(COOLING_CONTROL)
