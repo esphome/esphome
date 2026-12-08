@@ -27,6 +27,14 @@ CM1106Component = cm1106_ns.class_(
     "CM1106Component", cg.PollingComponent, uart.UARTDevice
 )
 
+CONF_STATUS_FORMAT = "status_format"
+CM1106StatusFormat = cm1106_ns.enum("CM1106StatusFormat")
+STATUS_FORMATS = {
+    "none": CM1106StatusFormat.CM1106_STATUS_FORMAT_NONE,
+    "code": CM1106StatusFormat.CM1106_STATUS_FORMAT_CODE,
+    "bitfield": CM1106StatusFormat.CM1106_STATUS_FORMAT_BITFIELD,
+}
+
 
 CONFIG_SCHEMA = (
     cv.Schema(
@@ -37,6 +45,9 @@ CONFIG_SCHEMA = (
             ),
             cv.Optional(CONF_AUTOMATIC_BASELINE_CALIBRATION): cv.Any(
                 cv.boolean, _ABC_SETTINGS_SCHEMA
+            ),
+            cv.Optional(CONF_STATUS_FORMAT, default="none"): cv.enum(
+                STATUS_FORMATS, lower=True
             ),
         },
     )
@@ -55,6 +66,7 @@ async def to_code(config: ConfigType) -> None:
     """Code generation entry point."""
     var = await uart.new_uart_component(config)
     await sensor.sub_sensors(config, hub=var)(CONF_CO2)
+    cg.add(var.set_status_format(config[CONF_STATUS_FORMAT]))
 
     if (abc := config.get(CONF_AUTOMATIC_BASELINE_CALIBRATION)) is not None:
         enabled = abc if isinstance(abc, bool) else True
