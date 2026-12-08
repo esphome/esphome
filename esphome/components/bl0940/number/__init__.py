@@ -2,6 +2,7 @@ import esphome.codegen as cg
 from esphome.components import number
 import esphome.config_validation as cv
 from esphome.const import (
+    CONF_ID,
     CONF_MAX_VALUE,
     CONF_MIN_VALUE,
     CONF_MODE,
@@ -21,7 +22,7 @@ CONF_VOLTAGE_CALIBRATION = "voltage_calibration"
 CONF_POWER_CALIBRATION = "power_calibration"
 CONF_ENERGY_CALIBRATION = "energy_calibration"
 
-BL0940Number = bl0940_ns.class_("BL0940Number")
+BL0940CalibrationRestore = bl0940_ns.class_("BL0940CalibrationRestore", cg.Component)
 
 
 def validate_min_max(config: ConfigType) -> ConfigType:
@@ -54,7 +55,7 @@ CALIBRATION_SCHEMA = cv.All(
 # Configuration schema for BL0940 numbers
 CONFIG_SCHEMA = cv.Schema(
     {
-        cv.GenerateID(): cv.declare_id(BL0940Number),
+        cv.GenerateID(): cv.declare_id(BL0940CalibrationRestore),
         cv.GenerateID(CONF_BL0940_ID): cv.use_id(BL0940),
         cv.Optional(CONF_CURRENT_CALIBRATION): CALIBRATION_SCHEMA,
         cv.Optional(CONF_VOLTAGE_CALIBRATION): CALIBRATION_SCHEMA,
@@ -66,8 +67,9 @@ CONFIG_SCHEMA = cv.Schema(
 
 async def to_code(config: ConfigType) -> None:
     cg.add_define("USE_BL0940_NUMBER")
-    # The hub restores and stores the values; restore_value is accepted but always on, as before
+    # The hub stores the values and a restore Component loads them; restore_value is accepted but always on, as before
     numbers = number.sub_numbers(config, parent=config[CONF_BL0940_ID])
+    restore = False
     for key in (
         CONF_CURRENT_CALIBRATION,
         CONF_VOLTAGE_CALIBRATION,
@@ -82,3 +84,7 @@ async def to_code(config: ConfigType) -> None:
                 max_value=conf[CONF_MAX_VALUE],
                 step=conf[CONF_STEP],
             )
+            restore = True
+    if restore:
+        hub = await cg.get_variable(config[CONF_BL0940_ID])
+        await cg.register_component(cg.new_Pvariable(config[CONF_ID], hub), {})

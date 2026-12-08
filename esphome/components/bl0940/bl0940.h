@@ -65,6 +65,8 @@ class BL0940 final : public PollingComponent, public uart::UARTDevice {
 
   /// Control of the calibration numbers: publishes, stores and applies the value
   void apply_calibration(number::Number *number, float value);
+  /// Loads and publishes the stored calibrations
+  void restore_calibrations();
 #endif
 
   // Resets all calibration values to defaults
@@ -74,10 +76,6 @@ class BL0940 final : public PollingComponent, public uart::UARTDevice {
   void loop() override;
   void update() override;
   void setup() override;
-#ifdef USE_BL0940_NUMBER
-  // The calibration numbers were HARDWARE components; keep their preferences and on_boot order
-  float get_setup_priority() const override { return setup_priority::HARDWARE; }
-#endif
   void dump_config() override;
 
  protected:
@@ -141,5 +139,19 @@ class BL0940 final : public PollingComponent, public uart::UARTDevice {
   // Recalculates all reference values after calibration changes
   void recalibrate_();
 };
+
+#ifdef USE_BL0940_NUMBER
+// Restores the calibrations at the priority and position the calibration number Components had, so ESP8266 and
+// RP2040 preference slots and an on_boot number.set keep their order
+class BL0940CalibrationRestore final : public Component {
+ public:
+  explicit BL0940CalibrationRestore(BL0940 *hub) : hub_(hub) {}
+  void setup() override { this->hub_->restore_calibrations(); }
+  float get_setup_priority() const override { return setup_priority::HARDWARE; }
+
+ protected:
+  BL0940 *hub_;
+};
+#endif
 
 }  // namespace esphome::bl0940

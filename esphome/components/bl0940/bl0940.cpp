@@ -59,8 +59,8 @@ void BL0940::update() {
   this->write_byte(BL0940_FULL_PACKET);
 }
 
-void BL0940::setup() {
 #ifdef USE_BL0940_NUMBER
+void BL0940::restore_calibrations() {
   const auto slots = this->calibration_slots_();
   for (size_t i = 0; i < slots.size(); i++) {
     if (slots[i].number == nullptr)
@@ -71,7 +71,10 @@ void BL0940::setup() {
     slots[i].number->publish_state(value);
     *slots[i].cal = this->calculate_calibration_value_(value);
   }
+}
 #endif
+
+void BL0940::setup() {
   this->recalibrate_();
 
   for (auto *i : BL0940_INIT) {
