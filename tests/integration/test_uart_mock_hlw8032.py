@@ -15,15 +15,15 @@ from .wait_utils import wait_or_fail
 
 # One value per parsed fixture frame: clamp after a false check byte, PF 0.8 after a bad checksum, no load, <50 mA,
 # cycle range, no power update, 0x5A in the payload, <50 mA after a frame that lost its state register. The power
-# factor is published on a fresh current (frames 1, 7) or on recovery from an unavailable measurement, held while
-# the current register is unchanged (frame 2), and is NAN (or 1.0 with no load) while the current is not
-# measurable (frames 3-6, 8).
+# factor is published on a fresh current (frame 1) or on recovery from an unavailable measurement (frame 7), held
+# while the current register is unchanged (frame 2), and while the current is not measurable is 1.0 with no load
+# (frames 3, 5) or NAN (frames 4, 6, 8).
 EXPECTED = {
     "voltage": [230.0] * 8,
     "current": [1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.858, 0.0],
     "power": [236.9, 184.0, 0.0, 5.0, 0.0, 0.0, 184.0, 5.0],
     "apparent_power": [230.0, 230.0, 0.0, 0.0, 0.0, 0.0, 197.34, 0.0],
-    "power_factor": [1.0, 1.0, float("nan"), 1.0, 1.0, 0.9324, float("nan")],
+    "power_factor": [1.0, 1.0, float("nan"), 1.0, float("nan"), 0.9324, float("nan")],
 }
 
 
@@ -46,10 +46,14 @@ async def test_uart_mock_hlw8032(
         await subscribe_after_initial_states(
             client, entities, on_state=collector.on_state
         )
-        # apparent_power is published last in parse_data_, so waiting on it guarantees the frame's current and
-        # apparent-power updates (and the conditional power-factor publish) have arrived
+        # apparent_power is published before the conditional power-factor update, so wait for both all
+        # apparent-power frames and the expected power-factor count before closing the connection
         done = collector.add_waiter(
-            lambda: len(collector.sensor_states["apparent_power"]) == frames
+            lambda: (
+                len(collector.sensor_states["apparent_power"]) == frames
+                and len(collector.sensor_states["power_factor"])
+                == len(EXPECTED["power_factor"])
+            )
         )
         client.button_command(
             require_entity(entities, "start_scenario", ButtonInfo).key

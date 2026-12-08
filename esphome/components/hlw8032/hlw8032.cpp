@@ -178,7 +178,7 @@ void HLW8032Component::parse_data_(uint8_t state_reg, const uint8_t *frame) {
     this->last_current_available_ = true;
   } else {
     this->last_current_available_ = false;
-    if (power == 0) {
+    if (have_power && power == 0) {
       // No load, report ideal power factor
       pf = 1.0f;
     }
