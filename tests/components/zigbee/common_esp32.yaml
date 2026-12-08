@@ -88,7 +88,7 @@ zigbee:
       - cluster_id: on_off
         role: server
         attributes:
-          - attribute_id: 1
+          - attribute_id: 0
             type: bool
           - attribute_id: 2  # custom attribute
             type: uint8
@@ -98,7 +98,7 @@ zigbee:
       - cluster_id: 8
         role: server
         attributes:
-          - attribute_id: 1
+          - attribute_id: 0
             type: uint8
       - cluster_id: 8
         role: client
