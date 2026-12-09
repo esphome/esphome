@@ -597,8 +597,9 @@ bool RX8111Component::program_alarm_(uint8_t second, uint8_t minute, uint8_t hou
     this->alarm_flag_seen_ = (flags & RX8111_FLAG_AF) != 0;
   if (!this->write_byte(RX8111_REG_SEC_ALARM, fields[0]) || !this->write_bytes(RX8111_REG_MIN_ALARM, &fields[1], 3) ||
       !this->write_byte(RX8111_REG_EXTENSION, extension)) {
-    if (aie_set)
+    if (aie_set) {
       ESP_LOGW(TAG, "Alarm write failed with AIE set; alarm may be armed with partially programmed fields");
+    }
     return false;
   }
   if (!aie_set && !this->set_alarm_interrupt_(true))
