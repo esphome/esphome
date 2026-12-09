@@ -175,9 +175,10 @@ def _validate_timing(value: str) -> float:
 
 
 CONFIG_SCHEMA = cv.All(
-    light.ADDRESSABLE_LIGHT_SCHEMA.extend(
+    light.light_schema(
+        RP2040PIOLEDStripLightOutput, light.LightType.ADDRESSABLE
+    ).extend(
         {
-            cv.GenerateID(CONF_OUTPUT_ID): cv.declare_id(RP2040PIOLEDStripLightOutput),
             cv.Required(CONF_PIN): pins.internal_gpio_output_pin_number,
             cv.Required(CONF_NUM_LEDS): cv.int_range(min=1, max=65535),
             cv.Optional(CONF_CHANNEL_COLORS): light.validate_channel_colors,

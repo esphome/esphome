@@ -1,10 +1,13 @@
-"""HLW8032 frame parsing, power factor clamp and 50 mA current gate (mock UART)."""
+"""HLW8032 frame parsing, power factor clamp, 50 mA current gate and State REG overflow (mock UART)."""
 
 from __future__ import annotations
+
+import math
 
 from aioesphomeapi import ButtonInfo
 import pytest
 
+from .log_utils import LineWaiter
 from .state_utils import (
     SensorStateCollector,
     require_entity,
@@ -14,16 +17,16 @@ from .types import APIClientConnectedFactory, RunCompiledFunction
 from .wait_utils import wait_or_fail
 
 # One value per parsed fixture frame: clamp after a false check byte, PF 0.8 after a bad checksum, no load, <50 mA,
-# cycle range, no power update, 0x5A in the payload, <50 mA after a frame that lost its state register. The power
-# factor is published on a fresh current (frame 1) or on recovery from an unavailable measurement (frame 7), held
-# while the current register is unchanged (frame 2), and while the current is not measurable is 1.0 with no load
-# (frames 3, 5) or NAN (frames 4, 6, 8).
+# voltage overflow, power overflow twice, voltage overflow again, no power update, 0x5A in the payload, <50 mA after a
+# frame that lost its state register. The power factor is published on a fresh current (frame 1) or on recovery from
+# an unavailable measurement (frame 10), held while the current register is unchanged (frame 2), and while the current
+# is not measurable is 1.0 with no load (frame 3) or NAN (frames 4-9, 11).
 EXPECTED = {
-    "voltage": [230.0] * 8,
-    "current": [1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.858, 0.0],
-    "power": [236.9, 184.0, 0.0, 5.0, 0.0, 0.0, 184.0, 5.0],
-    "apparent_power": [230.0, 230.0, 0.0, 0.0, 0.0, 0.0, 197.34, 0.0],
-    "power_factor": [1.0, 1.0, float("nan"), 1.0, float("nan"), 0.9324, float("nan")],
+    "voltage": [230.0] * 4 + [0.0, 230.0, 230.0, 0.0] + [230.0] * 3,
+    "current": [1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.858, 0.0],
+    "power": [236.9, 184.0, 0.0, 5.0, 236.9, 0.0, 0.0, 236.9, 0.0, 184.0, 5.0],
+    "apparent_power": [230.0, 230.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 197.34, 0.0],
+    "power_factor": [1.0, 1.0] + [math.nan] * 6 + [184.0 / 197.34, math.nan],
 }
 
 
@@ -33,12 +36,13 @@ async def test_uart_mock_hlw8032(
     run_compiled: RunCompiledFunction,
     api_client_connected: APIClientConnectedFactory,
 ) -> None:
-    """Test that the HLW8032 clamps a power factor above 1 and gates current below 50 mA."""
+    """Test the HLW8032 PF clamp, 50 mA gate, and that each overflow state is logged once per change."""
     collector = SensorStateCollector(list(EXPECTED))
+    waiter = LineWaiter()
     frames = len(EXPECTED["power"])
 
     async with (
-        run_compiled(yaml_config),
+        run_compiled(yaml_config, line_callback=waiter.callback),
         api_client_connected() as client,
     ):
         entities, _ = await client.list_entities_services()
@@ -69,3 +73,6 @@ async def test_uart_mock_hlw8032(
         assert collector.sensor_states[name] == pytest.approx(
             expected, rel=1e-3, nan_ok=True
         ), name
+    assert waiter.count("State REG overflow (0xF8)") == 2
+    assert waiter.count("State REG overflow (0xF2)") == 1
+    assert waiter.count("State REG overflow cleared") == 1
