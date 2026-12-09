@@ -12,6 +12,7 @@ class MitsubishiCN105InstallerNumberTests : public ::testing::Test {
   InstallerNumber setting_{&hub_, 125};
   InstallerNumber absent_{&hub_, 163};
   InstallerNumber zero_{&hub_, 105};
+  InstallerNumber recovery_{&hub_, 125, true};
   uint32_t now_{0};
   unsigned setting_publications_{0};
   unsigned absent_publications_{0};
@@ -30,7 +31,7 @@ class MitsubishiCN105InstallerNumberTests : public ::testing::Test {
       active->absent_.publish_installer_setting();
       active->zero_.publish_installer_setting();
     });
-    for (auto *entity : {&this->setting_, &this->absent_, &this->zero_}) {
+    for (auto *entity : {&this->setting_, &this->absent_, &this->zero_, &this->recovery_}) {
       entity->traits.set_min_value(1);
       entity->traits.set_max_value(3);
       entity->traits.set_step(1);
@@ -98,6 +99,17 @@ class MitsubishiCN105InstallerNumberTests : public ::testing::Test {
     EXPECT_TRUE(this->zero_.has_state());
     EXPECT_EQ(this->zero_.state, 0);
     this->finish_();
+  }
+
+  void fail_write_() {
+    this->setting_.make_call().set_value(1).perform();
+    this->start_installer_read_();
+    this->pages_();
+    this->expect_request_(0x21, 0x41);
+    this->tick_(2000);  // Missing acknowledgement: read back without repeating the write.
+    this->expect_request_(0x20);
+    this->pages_();  // Equipment still reports value 2.
+    ASSERT_EQ(this->hub_.installer_result(), Result::INSTALLER_RESULT_FAILED);
   }
 };
 
@@ -214,14 +226,7 @@ TEST_F(MitsubishiCN105InstallerNumberTests, ConcurrentInstallerRequestIsRefusedW
 
 TEST_F(MitsubishiCN105InstallerNumberTests, FailedVerificationPublishesUnknownAndDoesNotRetryWrite) {
   this->discover_();
-  this->setting_.make_call().set_value(1).perform();
-  this->start_installer_read_();
-  this->pages_();
-  this->expect_request_(0x21, 0x41);
-  this->tick_(2000);  // Lost acknowledgement: read back, never resend the write.
-  this->expect_request_(0x20);
-  this->pages_();  // Equipment still reports value 2.
-  EXPECT_EQ(this->hub_.installer_result(), Result::INSTALLER_RESULT_FAILED);
+  this->fail_write_();
   EXPECT_THAT(this->setting_.state, ::testing::IsNan());
   EXPECT_EQ(this->setting_publications_, 2);
   EXPECT_TRUE(this->hub_.status_has_warning());
@@ -241,14 +246,7 @@ TEST_F(MitsubishiCN105InstallerNumberTests, FailedVerificationPublishesUnknownAn
 
 TEST_F(MitsubishiCN105InstallerNumberTests, ExplicitQueryRecoversFailedWriteWithoutWritingInstallerSettings) {
   this->discover_();
-  this->setting_.make_call().set_value(1).perform();
-  this->start_installer_read_();
-  this->pages_();
-  this->expect_request_(0x21, 0x41);
-  this->tick_(2000);
-  this->expect_request_(0x20);
-  this->pages_();  // The equipment did not apply the write.
-  ASSERT_EQ(this->hub_.installer_result(), Result::INSTALLER_RESULT_FAILED);
+  this->fail_write_();
   EXPECT_THAT(this->setting_.state, ::testing::IsNan());
   EXPECT_TRUE(this->hub_.status_has_warning());
 
@@ -290,6 +288,65 @@ TEST_F(MitsubishiCN105InstallerNumberTests, QueryBeforeInitializationDoesNotQueu
   this->query_.press();
   EXPECT_EQ(this->hub_.installer_result(), Result::INSTALLER_RESULT_IDLE);
   EXPECT_TRUE(this->uart_.tx.empty());
+}
+
+TEST_F(MitsubishiCN105InstallerNumberTests, OptInWriteRecoveryUsesFreshPagesAndVerifiesNewRequest) {
+  this->discover_();
+  this->fail_write_();
+
+  this->recovery_.make_call().set_value(3).perform();
+  EXPECT_EQ(this->hub_.installer_result(), Result::INSTALLER_RESULT_FAILED);  // Restoration still pending.
+  this->finish_();
+  this->setting_.make_call().set_value(3).perform();
+  EXPECT_EQ(this->hub_.installer_result(), Result::INSTALLER_RESULT_FAILED);  // Default behavior is unchanged.
+  this->recovery_.make_call().set_value(3).perform();
+  ASSERT_EQ(this->hub_.installer_result(), Result::INSTALLER_RESULT_PENDING);
+  this->start_installer_read_();
+  auto fresh = INSTALLER_PAGES;
+  fresh[0][2] ^= 1;
+  this->pages_(fresh);
+  this->expect_request_(0x21, 0x41);
+  push_write_settings_response(this->uart_);
+  this->tick_();
+  this->tick_();
+  this->expect_request_(0x20);
+  fresh[1][11] = 0x67;
+  this->pages_(fresh);
+  EXPECT_EQ(this->hub_.installer_result(), Result::INSTALLER_RESULT_VERIFIED);
+  EXPECT_EQ(this->setting_.state, 3);
+  EXPECT_FALSE(this->hub_.status_has_warning());
+}
+
+TEST_F(MitsubishiCN105InstallerNumberTests, OptInRecoveryCannotWriteAFunctionMissingFromFreshPages) {
+  this->discover_();
+  this->fail_write_();
+  this->finish_();
+  this->recovery_.make_call().set_value(3).perform();
+  ASSERT_EQ(this->hub_.installer_result(), Result::INSTALLER_RESULT_PENDING);
+  this->start_installer_read_();
+  auto fresh = INSTALLER_PAGES;
+  fresh[1][11] = 0;  // Previously discovered function is now absent.
+  this->pages_(fresh);
+  EXPECT_EQ(this->hub_.installer_result(), Result::INSTALLER_RESULT_FAILED);
+  EXPECT_TRUE(this->uart_.tx.empty());
+  this->finish_();
+}
+
+TEST_F(MitsubishiCN105InstallerNumberTests, NonzeroWriteResponseStartsReadbackWithoutWaitingOrRetrying) {
+  this->discover_();
+  this->setting_.make_call().set_value(1).perform();
+  this->start_installer_read_();
+  this->pages_();
+  this->expect_request_(0x21, 0x41);
+  push_frame(this->uart_, std::array<uint8_t, 21>{0xFC, 0x61, 1, 0x30, 0x10, 0x01});
+  this->tick_();
+  this->tick_();  // Do not wait for the 2-second missing-ACK timeout.
+  this->expect_request_(0x20);
+  this->pages_();
+  EXPECT_EQ(this->hub_.installer_result(), Result::INSTALLER_RESULT_FAILED);
+  EXPECT_THAT(this->setting_.state, ::testing::IsNan());
+  EXPECT_TRUE(this->hub_.status_has_warning());
+  this->finish_();
 }
 
 TEST_F(MitsubishiCN105InstallerNumberTests, SuccessfulDiscoveryDoesNotRepeatOnClimateChangesOrPolling) {

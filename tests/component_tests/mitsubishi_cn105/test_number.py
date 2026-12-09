@@ -20,6 +20,7 @@ def test_all_installer_codes(component_fixture_path: Callable[[str], Path]) -> N
     assert [entry["code"] for entry in entries] == list(range(101, 164))
     assert entries[24]["name"] == "Installer Function 125"
     assert all(entry["mode"] == "BOX" for entry in entries)
+    assert config["number"][0]["recover_on_write"] is False
 
 
 def test_duplicate_installer_codes(
@@ -74,4 +75,21 @@ def test_all_installer_codegen(
     )
     assert source.count("->publish_installer_setting();") == 63
     assert "->set_installer_publisher(" in source
-    assert "InstallerNumber(ac, 125)" in source
+    assert "InstallerNumber(ac, 125, false)" in source
+
+
+def test_recover_on_write_codegen(
+    component_fixture_path: Callable[[str], Path],
+    generate_main: Callable[[str | Path], str],
+    tmp_path: Path,
+) -> None:
+    fixture = component_fixture_path("installer_all.yaml").read_text()
+    config = tmp_path / "installer_recovery.yaml"
+    config.write_text(
+        fixture.replace(
+            "installer_settings: all",
+            "installer_settings: all\n    recover_on_write: true",
+        )
+    )
+    source = generate_main(config)
+    assert "InstallerNumber(ac, 125, true)" in source
