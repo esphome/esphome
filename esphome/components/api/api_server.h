@@ -333,6 +333,10 @@ class APIServer final : public Component
   APIConnection *add_client_(std::unique_ptr<socket::Socket> sock);
   bool at_client_limit_() const { return this->api_connection_count_ >= MAX_API_CONNECTIONS; }
   friend class testing::UpdateSummaryNeededTest;
+#if defined(USE_UPDATE) && !defined(USE_UPDATE_SUMMARY)
+  // Action call timeouts use their call id, which is never 0
+  static constexpr uint32_t UPDATE_RECHECK_ID = 0;
+#endif
 #ifdef USE_API_OUTGOING_CONNECTION
   // Returns the new connection, or nullptr (socket dropped) when at the limit
   APIConnection *add_outgoing_client_(std::unique_ptr<socket::Socket> sock);

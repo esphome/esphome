@@ -34,11 +34,6 @@ APIServer *global_api_server = nullptr;  // NOLINT(cppcoreguidelines-avoid-non-c
 static constexpr uint32_t NOISE_PSK_PREF_HASH = 88491486UL;
 #endif
 
-#if defined(USE_UPDATE) && !defined(USE_UPDATE_SUMMARY)
-// Action call timeouts use their call id, which is never 0
-static constexpr uint32_t UPDATE_RECHECK_ID = 0;
-#endif
-
 #if defined(USE_API_NOISE) && defined(USE_OTA_ENCRYPTION_PROVISIONED)
 bool load_saved_noise_psk(noise::psk_t &out) {
   SavedNoisePsk saved;

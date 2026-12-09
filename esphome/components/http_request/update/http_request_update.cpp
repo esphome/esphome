@@ -199,9 +199,10 @@ void HttpRequestUpdate::update_task(void *params) {
             info->firmware_url = ota[ESPHOME_F("path")].as<std::string>();
             info->md5 = ota[ESPHOME_F("md5")].as<std::string>();
 
-            if (ota[ESPHOME_F("summary")].is<const char *>()) {
+            auto summary = ota[ESPHOME_F("summary")];
+            if (summary.is<const char *>() && summary.as<const char *>()[0] != '\0') {  // "" counts as none
               if (result->keep_summary) {
-                info->summary = ota[ESPHOME_F("summary")].as<std::string>();
+                info->summary = summary.as<const char *>();
               } else {
                 result->summary_dropped = true;
               }
