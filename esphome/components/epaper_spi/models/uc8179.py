@@ -2,7 +2,9 @@
 
 Supported models:
 - waveshare-7.5in-v2: 7.5" mono display, 800x480 pixels (EPD_7in5_V2)
-- waveshare-7.5in-v2-gray4: the same panel in four-level grayscale
+- waveshare-7.5in-v2-gray4: the same panel in four-level grayscale, using the
+  panel's built-in grayscale waveform. Not every panel has it, including at
+  least one bought in 2024; those show only black and white.
 - goodisplay-gdew075t7-7.5: Good Display GDEW075T7, the same 7.5" 800x480
   panel, also sold by Seeed as 075BN-T7-D2
 - seeed-reterminal-e1001: Seeed reTerminal E1001, which uses the same

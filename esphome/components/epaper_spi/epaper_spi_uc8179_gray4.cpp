@@ -1,26 +1,12 @@
 #include "epaper_spi_uc8179_gray4.h"
 
 #include "colorconv.h"
+#include "gray4.h"
 #include "esphome/core/log.h"
 
 namespace esphome::epaper_spi {
 
 ESPHOME_LOG_TAG(TAG, "epaper_spi.uc8179_gray4");
-
-// Combine two source bytes (4 pixels each, 2 bits per pixel, most significant pixel first) into
-// one plane byte covering the same 8 pixels (1 bit per pixel), choosing high or low bit
-static uint8_t plane_byte(uint8_t first, uint8_t second, bool high_bit) {
-  uint8_t out = 0;
-  for (const uint8_t src : {first, second}) {
-    for (uint8_t shift = 6;; shift -= 2) {
-      const uint8_t level = (src >> shift) & 0x03;
-      out = (uint8_t) ((out << 1) | (high_bit ? (level >> 1) : (level & 1)));
-      if (shift == 0)
-        break;
-    }
-  }
-  return out;
-}
 
 void EPaperUC8179Gray4::fill(Color color) {
   if (this->get_clipping().is_set()) {
@@ -28,19 +14,14 @@ void EPaperUC8179Gray4::fill(Color color) {
     EPaperBase::fill(color);
     return;
   }
-  const uint8_t level = color_to_gray4(color);
-  this->buffer_.fill((uint8_t) (level | (level << 2) | (level << 4) | (level << 6)));
+  this->buffer_.fill(gray4_fill_byte(color));
   this->mark_all_drawn_();
 }
 
 void HOT EPaperUC8179Gray4::draw_pixel_at(int x, int y, Color color) {
   if (!this->rotate_coordinates_(x, y))
     return;
-  const uint8_t level = color_to_gray4(color);
-  const size_t byte_position = (size_t) y * this->row_width_ + x / 4;
-  const uint8_t shift = (uint8_t) (6 - 2 * (x % 4));  // most significant pixel first
-  const uint8_t original = this->buffer_[byte_position];
-  this->buffer_[byte_position] = (uint8_t) ((original & ~(0x03 << shift)) | (level << shift));
+  gray4_draw_pixel(this->buffer_, this->row_width_, x, y, color);
 }
 
 // current_data_index_ counts rows across both planes: the low bit of every pixel's level goes to
@@ -72,7 +53,7 @@ bool HOT EPaperUC8179Gray4::transfer_data() {
       const size_t src_row = y * this->row_width_;
       for (size_t i = 0; i != plane_row_length; i++) {
         bytes_to_send[i] =
-            (uint8_t) ~plane_byte(this->buffer_[src_row + 2 * i], this->buffer_[src_row + 2 * i + 1], high_bit);
+            (uint8_t) ~gray4_plane_byte(this->buffer_[src_row + 2 * i], this->buffer_[src_row + 2 * i + 1], high_bit);
       }
       this->write_array(bytes_to_send, plane_row_length);
       ++this->current_data_index_;

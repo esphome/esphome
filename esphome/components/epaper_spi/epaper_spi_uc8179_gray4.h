@@ -10,7 +10,9 @@ namespace esphome::epaper_spi {
  * The framebuffer packs 2 bits per pixel (4 per byte, most significant pixel first, 0 = black,
  * 3 = white). Each pixel's level is split across the controller's two 1-bit RAM planes, and the
  * panel's own OTP grayscale waveform is selected by forcing the temperature register, following
- * the Waveshare EPD_7IN5_V2_Init_4Gray example. Panels made before late 2023 may lack this waveform.
+ * the Waveshare EPD_7IN5_V2_Init_4Gray example. Not every panel has this waveform: older panels may
+ * lack it, and so does at least one Waveshare 7.5" V2 bought in 2024. On such a panel dark gray shows as
+ * black and light gray as white.
  *
  * The grayscale waveform has no partial form, so every update is a full refresh.
  */
