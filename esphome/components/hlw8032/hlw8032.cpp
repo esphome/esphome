@@ -145,8 +145,9 @@ void HLW8032Component::parse_data_(uint8_t state_reg, const uint8_t *frame) {
 
   // Below 50 mA the current register reads noise; gated on power like cse7766, so a low-PF load reads 0 A
   const bool current_measurable = have_power && voltage > 1.0f && power > MIN_CURRENT_A * voltage;
+  const bool current_available = have_current && current_reg && current_measurable;
   float current = 0.0f;
-  if (have_current && current_reg && current_measurable) {
+  if (current_available) {
     current = float(current_parameter) * this->current_multiplier_ / float(current_reg);
   }
   PUBLISH_STATE(this->current_sensor_, current);
@@ -154,36 +155,26 @@ void HLW8032Component::parse_data_(uint8_t state_reg, const uint8_t *frame) {
   const float apparent_power = voltage * current;
   PUBLISH_STATE(this->apparent_power_sensor_, apparent_power);
 
-  // Power refreshes every PF pulse but current only every ~2 s, so publish the power factor only on a fresh
-  // current (a current-register change) or on recovery from an unavailable measurement, to avoid pairing a
-  // fresh power with a stale current. While the current is not measurable, publish NAN (1.0 with no load).
-  const bool current_available = have_current && current_reg && current_measurable;
+  if (!current_available) {
+    this->last_current_reg_ = NO_CURRENT_REG;
+    // No load reads as an ideal power factor
+    PUBLISH_STATE(this->power_factor_sensor_, have_power && power == 0 ? 1.0f : NAN);
+    return;
+  }
+  // Power refreshes on every pulse but current only every ~2 s: pair them only when the current register changes
+  if (current_reg == this->last_current_reg_)
+    return;
+  this->last_current_reg_ = current_reg;
   float pf = NAN;
-  if (current_available) {
-    const bool current_refreshed = current_reg != this->last_current_reg_;
-    this->last_current_reg_ = current_reg;
-    // Publish on a register refresh, or on recovery from an unavailable measurement, so a held NAN does not
-    // persist when the current becomes measurable again with an unchanged register value
-    if (current_refreshed || !this->last_current_available_) {
-      if (apparent_power > 0) {
-        pf = power / apparent_power;
-        if (pf > 1) {
-          // Noise near the resolution limit pushes PF past 1 on most resistive-load frames
-          ESP_LOGV(TAG, "Power factor %.4f above 1, clamped", pf);
-          pf = 1.0f;
-        }
-      }
-      PUBLISH_STATE(this->power_factor_sensor_, pf);
-    }
-    this->last_current_available_ = true;
-  } else {
-    this->last_current_available_ = false;
-    if (have_power && power == 0) {
-      // No load, report ideal power factor
+  if (apparent_power > 0) {
+    pf = power / apparent_power;
+    if (pf > 1) {
+      // Noise near the resolution limit pushes PF past 1 on most resistive-load frames
+      ESP_LOGV(TAG, "Power factor %.4f above 1, clamped", pf);
       pf = 1.0f;
     }
-    PUBLISH_STATE(this->power_factor_sensor_, pf);
   }
+  PUBLISH_STATE(this->power_factor_sensor_, pf);
 }
 
 void HLW8032Component::dump_config() {
