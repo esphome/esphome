@@ -202,8 +202,8 @@ class MDNSComponent final : public Component
   bool initialized_{false};
 #endif
 #ifdef USE_MDNS_EVENT_DRIVEN_POLLING
-  // Low 16 bits of the millis() at which the polling window ends, 0 when none is open. Last, so it takes the tail
-  // padding; 16 bits cover the 15 s window, as they compare correctly up to 32 s apart.
+  // Low 16 bits of the millis() at which the polling window ends; read only while loop() is enabled. Last, so it takes
+  // the tail padding; 16 bits cover the 15 s window, as they compare correctly up to 32 s apart.
   uint16_t poll_window_end_{0};
 #endif
   void compile_records_(StaticVector<MDNSService, MDNS_SERVICE_COUNT> &services, const char *mac_address_buf,

@@ -107,6 +107,10 @@ void MDNSComponent::poll_() {
 #endif
 
 void MDNSComponent::setup() {
+#ifdef USE_MDNS_EVENT_DRIVEN_POLLING
+  // loop() runs only while a polling window is open
+  this->disable_loop();
+#endif
   this->setup_buffers_and_register_(register_esp8266);
 #ifdef USE_MDNS_WIFI_LISTENER
   // LEAmDNS's own LwipIntf::statusChangeCB drives _restart() on netif changes; we just

@@ -6,7 +6,6 @@
 #include "esphome/core/version.h"
 #include "mdns_component.h"
 
-#include <algorithm>
 #include <cstdint>
 
 #ifdef USE_ESP8266
@@ -101,15 +100,13 @@ void MDNSComponent::on_active_interface(network::NetworkInterface interface) {
 #ifdef USE_MDNS_EVENT_DRIVEN_POLLING
 void MDNSComponent::start_polling_window_() {
   static_assert(MDNS_POLL_WINDOW_MS < INT16_MAX, "poll_window_end_ holds 16 bits of millis()");
-  // 0 means no window, so an end that lands on it is kept 1 ms later
-  this->poll_window_end_ = std::max<uint16_t>(1, static_cast<uint16_t>(millis() + MDNS_POLL_WINDOW_MS));
+  this->poll_window_end_ = static_cast<uint16_t>(millis() + MDNS_POLL_WINDOW_MS);
   this->enable_loop();
 }
 
 void MDNSComponent::loop() {
   const auto now = static_cast<uint16_t>(App.get_loop_component_start_time());
-  if (this->poll_window_end_ == 0 || static_cast<int16_t>(now - this->poll_window_end_) >= 0) {
-    this->poll_window_end_ = 0;
+  if (static_cast<int16_t>(now - this->poll_window_end_) >= 0) {
     this->disable_loop();
     return;
   }

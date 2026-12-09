@@ -58,6 +58,10 @@ bool MDNSComponent::publish_network_txt_(const char *network) {
 #endif
 
 void MDNSComponent::setup() {
+#ifdef USE_MDNS_EVENT_DRIVEN_POLLING
+  // loop() runs only while a polling window is open
+  this->disable_loop();
+#endif
 #ifdef USE_MDNS_DYNAMIC_NETWORK_TXT
   // No-op until the first IP-up event registers the services
   this->set_interval(NETWORK_TXT_CHECK_INTERVAL_MS,
