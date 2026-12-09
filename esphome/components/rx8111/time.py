@@ -13,6 +13,8 @@ from esphome.const import (
     CONF_ON_EVENT,
     CONF_SECOND,
 )
+from esphome.core import ID
+from esphome.cpp_generator import MockObj, TemplateArgsType
 import esphome.final_validate as fv
 from esphome.types import ConfigType
 
@@ -225,7 +227,12 @@ _set_alarm_builder = automation.apply_action_builder(
 @automation.register_action(
     "rx8111.set_alarm", automation.ApplyAction, _SET_ALARM_SCHEMA, synchronous=True
 )
-async def set_alarm_to_code(config, action_id, template_arg, args):
+async def set_alarm_to_code(
+    config: ConfigType,
+    action_id: ID,
+    template_arg: cg.TemplateArguments,
+    args: TemplateArgsType,
+) -> MockObj:
     if CONF_PRESERVE_AIE not in config:
         config = {**config, CONF_PRESERVE_AIE: cg.RawExpression("std::nullopt")}
     return await _set_alarm_builder(config, action_id, template_arg, args)
