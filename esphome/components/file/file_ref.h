@@ -32,7 +32,6 @@ class FileRef {
   /// Called before a path change, write, rename, copy or remove, so a holder of an open handle can close it first.
   void set_on_change(InstanceCallback<void()> callback) { this->on_change_ = callback; }
 
-  /// Fetch size, modification time and type in one call.
   filesystem::FsError stat(filesystem::FileInfo &info) const;
   bool exists() const;
   bool is_file() const;
@@ -45,7 +44,7 @@ class FileRef {
   filesystem::File open(uint8_t flags) const { return this->fs_->open(this->target_(), flags); }
   filesystem::FsError remove() const {
     this->release_();
-    return this->fs_->remove(this->target_());
+    return this->report_(LOG_STR("Remove of"), this->fs_->remove(this->target_()));
   }
 
   /// Write to the file, creating it; add to the end, or replace what it holds. A failure is logged.

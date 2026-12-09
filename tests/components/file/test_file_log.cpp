@@ -130,4 +130,16 @@ TEST_F(FileLogTest, SyncsOnlyAfterAWrite) {
   EXPECT_EQ(this->fs_.syncs, 1);
 }
 
+TEST_F(FileLogTest, FailedSyncSetsAWarningAndIsRetried) {
+  FileLog log(&this->ref_, ESPHOME_LOG_LEVEL_DEBUG, 0);
+  this->log_line_(log, "line");
+  this->fs_.fail_sync = true;
+  log.sync();
+  EXPECT_TRUE(log.status_has_warning());
+  this->fs_.fail_sync = false;
+  log.sync();
+  EXPECT_FALSE(log.status_has_warning());
+  EXPECT_EQ(this->fs_.syncs, 2);
+}
+
 }  // namespace esphome::file::testing

@@ -141,7 +141,6 @@ FsError FileRef::make_directories(bool parent_only) const {
   const char *path = this->target_();
   if (path == nullptr)
     return this->report_(LOG_STR("Creating directories for"), FsError::FS_ERROR_INVALID);
-  // The longest path is 255 bytes
   char buf[256];
   const size_t len = strlen(path);
   memcpy(buf, path, len + 1);
@@ -153,7 +152,11 @@ FsError FileRef::make_directories(bool parent_only) const {
       break;
     const char end = buf[i];
     buf[i] = 0;
-    const FsError error = this->fs_->mkdir(buf);
+    FsError error = this->fs_->mkdir(buf);
+    // A file of that name gives FS_ERROR_EXISTS too
+    FileInfo info;
+    if (error == FsError::FS_ERROR_EXISTS && (this->fs_->stat(buf, info) != FsError::FS_ERROR_NONE || !info.is_dir))
+      return this->report_(LOG_STR("Creating directories for"), FsError::FS_ERROR_NOT_DIR);
     buf[i] = end;
     if (error != FsError::FS_ERROR_NONE && error != FsError::FS_ERROR_EXISTS)
       return this->report_(LOG_STR("Creating directories for"), error);

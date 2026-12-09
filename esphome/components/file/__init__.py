@@ -43,19 +43,20 @@ FileLog = file_ns.class_("FileLog", cg.Component)
 FsError = cg.esphome_ns.namespace("filesystem").enum("FsError", is_class=True)
 
 
-def _validate_path_length(config: ConfigType) -> ConfigType:
+def _validate_paths(config: ConfigType) -> ConfigType:
     limit = config[CONF_MAX_PATH_LENGTH]
     if len(config.get(CONF_PATH, "").encode()) > limit:
         msg = f"The path is longer than {CONF_MAX_PATH_LENGTH} ({limit} bytes)"
         raise cv.Invalid(msg, path=[CONF_PATH])
-    return config
-
-
-def _validate_log_path(config: ConfigType) -> ConfigType:
-    if CONF_LOGGER in config and CONF_PATH not in config:
-        raise cv.Invalid(
-            f"A file with '{CONF_LOGGER}' needs a '{CONF_PATH}'", path=[CONF_LOGGER]
-        )
+    if CONF_LOGGER not in config:
+        return config
+    if CONF_PATH not in config:
+        msg = f"A file with '{CONF_LOGGER}' needs a '{CONF_PATH}'"
+        raise cv.Invalid(msg, path=[CONF_LOGGER])
+    # Room for the .1 of the previous log, within the 255-byte limit
+    if limit > 253:
+        msg = f"A file with '{CONF_LOGGER}' needs {CONF_MAX_PATH_LENGTH} of at most 253"
+        raise cv.Invalid(msg, path=[CONF_MAX_PATH_LENGTH])
     return config
 
 
@@ -64,8 +65,9 @@ _LOG_SCHEMA = cv.Schema(
         cv.GenerateID(): cv.declare_id(FileLog),
         cv.Optional(CONF_LEVEL, default="DEBUG"): logger.is_log_level,
         cv.Optional(CONF_TIME_ID): cv.use_id(time_.RealTimeClock),
-        # The previous log is kept as <path>.1, so the logs can take twice this size
-        cv.Optional(CONF_MAX_SIZE): storage.storage_size_range(min_size=1024),
+        cv.Optional(CONF_MAX_SIZE): storage.storage_size_range(
+            min_size=1024, max_size=0x7FFFFFFF
+        ),
     }
 ).extend(cv.COMPONENT_SCHEMA)
 
@@ -91,8 +93,7 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_LOGGER): _validate_log,
         }
     ),
-    _validate_path_length,
-    _validate_log_path,
+    _validate_paths,
 )
 
 FILE_ID_SCHEMA = automation.maybe_simple_id({cv.GenerateID(): cv.use_id(FileRef)})

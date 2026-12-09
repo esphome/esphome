@@ -44,6 +44,7 @@ class FakeFs : public filesystem::Filesystem {
   std::string last_remove;
   bool fail_open{false};
   bool fail_write{false};
+  bool fail_sync{false};
   int syncs{0};
 
  protected:
@@ -91,7 +92,7 @@ class FakeFs : public filesystem::Filesystem {
   }
   FsError fs_sync(uint8_t) override {
     this->syncs++;
-    return FsError::FS_ERROR_NONE;
+    return this->fail_sync ? FsError::FS_ERROR_IO : FsError::FS_ERROR_NONE;
   }
   FsError fs_truncate(uint8_t) override { return FsError::FS_ERROR_NONE; }
   FsError fs_close(uint8_t slot) override {

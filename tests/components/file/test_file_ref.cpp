@@ -195,8 +195,10 @@ TEST_F(FileRefTest, MakeDirectoriesCreatesEachLevel) {
 
 TEST_F(FileRefTest, MakeDirectoriesStopsAtAFileInTheWay) {
   this->fs_.contents["/a"] = "a file";
-  FileRef ref(&this->fs_, 32, "/a/b");
-  EXPECT_EQ(ref.make_directories(false), FsError::FS_ERROR_NOT_FOUND);
+  EXPECT_EQ(FileRef(&this->fs_, 32, "/a/b").make_directories(false), FsError::FS_ERROR_NOT_DIR);
+  EXPECT_EQ(FileRef(&this->fs_, 32, "/a/b").make_directories(true), FsError::FS_ERROR_NOT_DIR);
+  EXPECT_EQ(FileRef(&this->fs_, 32, "/a").make_directories(false), FsError::FS_ERROR_NOT_DIR);
+  EXPECT_FALSE(this->fs_.entries["/a"].is_dir);
 }
 
 }  // namespace esphome::file::testing

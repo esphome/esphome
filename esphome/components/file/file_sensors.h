@@ -30,7 +30,6 @@ class FileSizeSensor final : public sensor::Sensor, public PollingComponent {
 #endif
 
 #ifdef USE_BINARY_SENSOR
-/// On while a file or directory exists at the path.
 class FileExistsBinarySensor final : public binary_sensor::BinarySensor, public PollingComponent {
  public:
   explicit FileExistsBinarySensor(FileRef *file) : file_(file) {}

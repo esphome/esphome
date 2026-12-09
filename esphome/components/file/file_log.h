@@ -45,7 +45,6 @@ class LogLineWriter {
 class FileLog final : public Component {
  public:
   FileLog(FileRef *file, uint8_t level, uint32_t max_size) : file_(file), max_size_(max_size), level_(level) {
-    // Opened again at the next line
     file->set_on_change({this, [](void *self) { static_cast<FileLog *>(self)->log_.close(); }});
   }
 #ifdef USE_TIME
@@ -56,9 +55,7 @@ class FileLog final : public Component {
   void dump_config() override;
   void on_shutdown() override;
 
-  /// Write one line. The logger calls it on the main loop.
   void on_log(uint8_t level, const char *tag, const char *message, size_t len);
-  /// Make sure the lines written so far are stored on the media.
   void sync();
 
  protected:

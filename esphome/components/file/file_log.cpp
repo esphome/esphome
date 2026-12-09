@@ -20,7 +20,6 @@ static constexpr char SECRET_END[] = ESPHOME_LOG_SECRET_END;
 static constexpr size_t SECRET_BEGIN_LEN = sizeof(SECRET_BEGIN) - 1;
 static constexpr size_t SECRET_END_LEN = sizeof(SECRET_END) - 1;
 static constexpr char REDACTED[] = "[redacted]";
-// The suffix of the previous log file, kept when the log reaches max_size
 static constexpr char OLD_SUFFIX[] = ".1";
 
 static bool at_marker(const char *text, size_t remaining, const char *marker, size_t marker_len) {
@@ -103,8 +102,11 @@ void FileLog::dump_config() {
 void FileLog::on_shutdown() { this->log_.close(); }
 
 void FileLog::sync() {
-  if (this->unsynced_ && this->log_ && this->log_.sync() == filesystem::FsError::FS_ERROR_NONE)
-    this->unsynced_ = false;
+  if (!this->unsynced_ || !this->log_)
+    return;
+  // Set before the warning, whose log line is written to this file
+  this->unsynced_ = this->log_.sync() != filesystem::FsError::FS_ERROR_NONE;
+  this->status_comm_result(!this->unsynced_, LOG_STR("Sync of the log file failed"));
 }
 
 // Logs from this component are dropped by the logger while a line is written, so failures here are silent
