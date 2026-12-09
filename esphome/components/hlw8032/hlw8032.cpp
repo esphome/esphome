@@ -145,28 +145,36 @@ void HLW8032Component::parse_data_(uint8_t state_reg, const uint8_t *frame) {
 
   // Below 50 mA the current register reads noise; gated on power like cse7766, so a low-PF load reads 0 A
   const bool current_measurable = have_power && voltage > 1.0f && power > MIN_CURRENT_A * voltage;
+  const bool current_available = have_current && current_reg && current_measurable;
   float current = 0.0f;
-  if (have_current && current_reg && current_measurable) {
+  if (current_available) {
     current = float(current_parameter) * this->current_multiplier_ / float(current_reg);
   }
   PUBLISH_STATE(this->current_sensor_, current);
 
-  float pf = NAN;
   const float apparent_power = voltage * current;
-  if (have_voltage && have_current && have_power) {
-    if (apparent_power > 0) {
-      pf = power / apparent_power;
-      if (pf > 1) {
-        // Noise near the resolution limit pushes PF past 1 on most resistive-load frames
-        ESP_LOGV(TAG, "Power factor %.4f above 1, clamped", pf);
-        pf = 1.0f;
-      }
-    } else if (power == 0) {
-      // No load, report ideal power factor
+  PUBLISH_STATE(this->apparent_power_sensor_, apparent_power);
+
+  if (!current_available) {
+    // Kept through the gap: when the load returns, the register still holds the old reading until it refreshes
+    this->last_current_reg_ = current_reg;
+    // No load reads as an ideal power factor
+    PUBLISH_STATE(this->power_factor_sensor_, have_power && power == 0 ? 1.0f : NAN);
+    return;
+  }
+  // Power refreshes on every pulse but current only every ~2 s: pair them only when the current register changes
+  if (current_reg == this->last_current_reg_)
+    return;
+  this->last_current_reg_ = current_reg;
+  float pf = NAN;
+  if (apparent_power > 0) {
+    pf = power / apparent_power;
+    if (pf > 1) {
+      // Noise near the resolution limit pushes PF past 1 on most resistive-load frames
+      ESP_LOGV(TAG, "Power factor %.4f above 1, clamped", pf);
       pf = 1.0f;
     }
   }
-  PUBLISH_STATE(this->apparent_power_sensor_, apparent_power);
   PUBLISH_STATE(this->power_factor_sensor_, pf);
 }
 

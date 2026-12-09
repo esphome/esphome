@@ -16,15 +16,35 @@ from .state_utils import (
 from .types import APIClientConnectedFactory, RunCompiledFunction
 from .wait_utils import wait_or_fail
 
-# One value per fixture frame: clamp after a false check byte, PF 0.8 after a bad checksum, no load, <50 mA, voltage
-# overflow, power overflow twice, voltage overflow again, no power update, 0x5A in the payload, <50 mA after a frame
-# that lost its state register
+# One value per parsed fixture frame: first current register, clamp after a false check byte with a changed current
+# register, held PF with an unchanged one, no load, <50 mA, voltage overflow, power overflow twice, voltage overflow
+# again, no power update, load back with the current register unchanged since before the gap, 0x5A in the payload with
+# a refreshed current register, <50 mA after a frame that lost its state register. The power factor is skipped on
+# frames 3 and 11, and is 1.0 with no load (frame 4) or NAN while the current is not measurable.
 EXPECTED = {
-    "voltage": [230.0] * 4 + [0.0, 230.0, 230.0, 0.0] + [230.0] * 3,
-    "current": [1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.858, 0.0],
-    "power": [236.9, 184.0, 0.0, 5.0, 236.9, 0.0, 0.0, 236.9, 0.0, 184.0, 5.0],
-    "apparent_power": [230.0, 230.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 197.34, 0.0],
-    "power_factor": [1.0, 0.8, 1.0] + [math.nan] * 6 + [184.0 / 197.34, math.nan],
+    "voltage": [230.0] * 5 + [0.0, 230.0, 230.0, 0.0] + [230.0] * 4,
+    "current": [0.5, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 858 / 1001, 0.0],
+    "power": [
+        92.0,
+        236.9,
+        184.0,
+        0.0,
+        5.0,
+        236.9,
+        0.0,
+        0.0,
+        236.9,
+        0.0,
+        184.0,
+        184.0,
+        5.0,
+    ],
+    "apparent_power": [115.0, 230.0, 230.0]
+    + [0.0] * 7
+    + [230.0, 230 * 858 / 1001, 0.0],
+    "power_factor": [0.8, 1.0, 1.0]
+    + [math.nan] * 6
+    + [184 / (230 * 858 / 1001), math.nan],
 }
 
 
@@ -37,7 +57,6 @@ async def test_uart_mock_hlw8032(
     """Test the HLW8032 PF clamp, 50 mA gate, and that each overflow state is logged once per change."""
     collector = SensorStateCollector(list(EXPECTED))
     waiter = LineWaiter()
-    frames = len(EXPECTED["power_factor"])
 
     async with (
         run_compiled(yaml_config, line_callback=waiter.callback),
@@ -48,9 +67,12 @@ async def test_uart_mock_hlw8032(
         await subscribe_after_initial_states(
             client, entities, on_state=collector.on_state
         )
-        # power_factor is published last in each frame
+        # power_factor is published last in a frame, and the last frame always publishes it
         done = collector.add_waiter(
-            lambda: len(collector.sensor_states["power_factor"]) == frames
+            lambda: (
+                len(collector.sensor_states["power_factor"])
+                == len(EXPECTED["power_factor"])
+            )
         )
         client.button_command(
             require_entity(entities, "start_scenario", ButtonInfo).key
