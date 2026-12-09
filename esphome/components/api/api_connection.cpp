@@ -1824,7 +1824,7 @@ uint16_t APIConnection::try_send_radio_frequency_info(EntityBase *entity, APICon
 }
 #endif
 
-// Flash string and its length, for progmem proto fields; #undef after the device info response
+// A flash string on ESP8266, a mergeable literal elsewhere; #undef after the device info reply
 #define PROGMEM_STRING_REF(s) ProgmemStringRef(ESPHOME_PSTR(s), sizeof(s) - 1)
 
 #ifdef USE_UPDATE
@@ -1843,8 +1843,8 @@ uint16_t APIConnection::try_send_update_state(EntityBase *entity, APIConnection 
     resp.title = StringRef(update->update_info.title);
     resp.release_summary = StringRef(update->update_info.summary);
     resp.release_url = StringRef(update->update_info.release_url);
-    if (update->state == update::UPDATE_STATE_AVAILABLE && update->update_info.summary.empty() &&
-        conn->client_reads_update_manifest()) {
+    // Clients before 1.21 skip these fields
+    if (update->state == update::UPDATE_STATE_AVAILABLE && update->update_info.summary.empty()) {
       const char *manifest_url = update->get_manifest_url();
       if (manifest_url != nullptr) {
         resp.manifest_url = StringRef(manifest_url);
@@ -1915,7 +1915,6 @@ void APIConnection::complete_authentication_() {
 #endif
 }
 
-// A flash string on ESP8266, a mergeable literal elsewhere; #undef after the device info reply
 // One flash copy for the hello and device info replies
 static ProgmemStringRef esphome_version_ref() { return PROGMEM_STRING_REF(ESPHOME_VERSION); }
 

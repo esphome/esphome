@@ -18,15 +18,16 @@ const LogString *update_state_to_string(UpdateState state) {
   return UpdateStateStrings::get_log_str(state, UpdateState::UPDATE_STATE_UNKNOWN);
 }
 
+#ifndef USE_UPDATE_SUMMARY
 bool UpdateEntity::summary_needed() {
-#ifdef USE_UPDATE_SUMMARY
-  return true;
-#elif defined(USE_API)
-  return api::global_api_server != nullptr && !api::global_api_server->all_clients_read_update_manifest();
+#ifdef USE_API
+  // Remove in 2027.7.0: from then on only MQTT and automations keep the notes, whatever the API clients
+  return !api::global_api_server->all_clients_read_update_manifest();
 #else
   return false;
 #endif
 }
+#endif
 
 void UpdateEntity::publish_state() {
   ESP_LOGV(TAG,

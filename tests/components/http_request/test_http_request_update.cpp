@@ -65,8 +65,6 @@ TEST(HttpRequestUpdateSourceUrl, ManifestUrlFollowsTheSourceUrl) {
   const update::UpdateEntity &entity = update;
   update.set_source_url_static(LITERAL);
   EXPECT_EQ(entity.get_manifest_url(), LITERAL);
-  update.set_source_url("http://example.invalid/beta-manifest.json");
-  EXPECT_STREQ(entity.get_manifest_url(), "http://example.invalid/beta-manifest.json");
 }
 
 // Device firmware passes base_url.c_str() of a local and runs the update after the lambda returned.

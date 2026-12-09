@@ -39,7 +39,11 @@ class UpdateEntity : public EntityBase {
   virtual const char *get_manifest_url() const { return nullptr; }
   /// Whether a check must keep the release notes: MQTT, an automation or an API client older than 1.21 reads them.
   /// Main loop only.
+#ifdef USE_UPDATE_SUMMARY
+  static bool summary_needed() { return true; }
+#else
   static bool summary_needed();
+#endif
 
   const UpdateInfo &update_info = update_info_;
   const UpdateState &state = state_;
