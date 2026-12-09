@@ -77,6 +77,10 @@ static bool at_destination(const HoermannHcpCommand &command, DoorState state) {
 static constexpr uint8_t STATUS_COMMAND = 0x03;
 // A second stop this soon after one went out is ignored, so a double press cannot restart the door.
 static constexpr uint32_t STOP_LOCK_MS = 500;
+// The command byte of a payload transfer, in the low byte of the first command register. The controller sends one to
+// teach a value and that frame is NAKed, and the identity exchange later carries its values the same way, so this
+// belongs to both paths and stays outside the identity guard.
+static constexpr uint8_t TRANSFER_COMMAND = 0x04;
 
 #ifdef USE_HOERMANN_HCP_IDENTITY
 // A status answer with this code in the low byte of its second register asks the bus controller for a value,
@@ -87,9 +91,8 @@ static constexpr uint8_t REQUEST_FIRMWARE = 0x06;
 // Each request goes out in one answer, up to this many times, this far apart.
 static constexpr uint8_t IDENTITY_MAX_ATTEMPTS = 3;
 static constexpr uint32_t IDENTITY_RETRY_MS = 30000;
-// The value comes back as a payload transfer: this command in the low byte of the first command register, a sub
-// code in the high byte of the second, the payload from the third on.
-static constexpr uint8_t TRANSFER_COMMAND = 0x04;
+// The value comes back as a payload transfer: the sub code sits in the high byte of the second command register and
+// the payload starts at the third.
 static constexpr uint8_t TRANSFER_SUB_SERIAL = 0x0C;
 static constexpr uint8_t TRANSFER_SUB_FIRMWARE = 0x0D;
 static constexpr uint8_t TRANSFER_ACK = 0xFD;
