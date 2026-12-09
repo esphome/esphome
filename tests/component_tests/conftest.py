@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Generator
+from collections.abc import Callable, Collection, Generator
 from pathlib import Path
 import sys
 from typing import Any
@@ -30,6 +30,19 @@ from esphome.config import Config, read_config  # noqa: E402
 from esphome.core import CORE  # noqa: E402
 
 from .types import SetCoreConfigCallable  # noqa: E402
+
+
+@pytest.fixture(scope="package", autouse=True)
+def idf_tools_in_tmp(tmp_path_factory: pytest.TempPathFactory) -> Generator[Path]:
+    """Point the machine-wide ESP-IDF tools path at a temporary directory, so
+    codegen that installs files there (the esp32 PSA header) stays out of the
+    real cache. Package scope covers module-scoped codegen fixtures and ends
+    with the component tests, before any other test package runs."""
+    idf_tools = tmp_path_factory.mktemp("idf")
+    with mock.patch(
+        "esphome.espidf.framework.get_idf_tools_path", return_value=idf_tools
+    ):
+        yield idf_tools
 
 
 @pytest.fixture(autouse=True)
@@ -134,8 +147,9 @@ def choose_variant_with_pins() -> Generator[Callable[[list], None]]:
     from esphome.const import CONF_INPUT, CONF_OUTPUT
     from esphome.pins import PIN_SCHEMA_REGISTRY, gpio_pin_schema
 
-    def chooser(pins: list) -> None:
-        for variant in VARIANTS:
+    def chooser(pins: list, variants: Collection[str] | None = None) -> None:
+        # A model can name the variants it is on; only those are tried, in the usual order
+        for variant in (v for v in VARIANTS if not variants or v in variants):
             try:
                 CORE.data[KEY_ESP32][KEY_VARIANT] = variant
                 for pin in pins:

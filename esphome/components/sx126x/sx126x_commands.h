@@ -1,9 +1,10 @@
 #pragma once
 #include "radio_profile.h"
 #include "sx126x_spi_device.h"
-#include <vector>
+#include <span>
 
 namespace esphome::sx126x {
+static constexpr size_t SX126X_MAX_PACKET_SIZE = 255;
 enum class ConfigurationResult {
   CONFIGURATION_RESULT_OK,
   CONFIGURATION_RESULT_BUSY_TIMEOUT,
@@ -25,6 +26,7 @@ class SX126xCommands {
   // Sets the payload length in the applied packet parameters and writes them.
   void set_packet_length(AppliedProfile &applied, uint8_t length);
   void calibrate_image(uint32_t frequency);
+  void set_frequency(uint32_t frequency);
   void standby(SX126xStandbyMode mode);
   void receive();
   void transmit(uint32_t timeout_ms = 0);
@@ -34,8 +36,16 @@ class SX126xCommands {
   uint16_t read_irq();
   void write_fifo(const uint8_t *data, size_t size);
   // Leaves the packet unchanged if a read fails.
-  void read_packet(uint8_t modulation, std::vector<uint8_t> &packet, float &rssi, float &snr);
+  void read_packet(uint8_t modulation, std::span<uint8_t, SX126X_MAX_PACKET_SIZE> packet, uint8_t &length, float &rssi,
+                   float &snr);
+  // The power on the channel at this moment, in dBm, while receiving
+  float read_rssi_instant();
+  // True if the last mode command put the chip in receive mode
+  bool receiving() const { return this->receiving_; }
   static uint32_t bandwidth_hz(SX126xBw bw);
+  // The time from the start of a preamble until the header (LoRa) or sync word (FSK) is valid, with one symbol or byte
+  // to spare. With an implicit LoRa header no header is flagged, so it covers the whole packet.
+  static uint32_t preamble_hold_ms(const RadioProfile &profile);
   static uint16_t ramp_us(uint8_t ramp);
 
  private:
@@ -46,5 +56,6 @@ class SX126xCommands {
   void write_register_(uint16_t reg, const uint8_t *data, uint8_t size);
   static void encode_packet_params(const RadioProfile &profile, AppliedProfile &applied);
   SX126xSpiDevice spi_device_;
+  bool receiving_{false};
 };
 }  // namespace esphome::sx126x

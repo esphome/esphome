@@ -2,6 +2,7 @@
 
 #ifdef USE_USB_AUDIO
 
+#include <esp_heap_caps.h>
 #include <algorithm>
 #include <cinttypes>
 #include <cmath>
@@ -626,6 +627,8 @@ void USBAudioComponent::run_op_(const Op &op) {
           .buffer_threshold = threshold,
           .callback = &USBAudioComponent::device_event_stub,
           .callback_arg = this,
+          // Large buffers do not fit in internal RAM next to WiFi and a display
+          .buffer_heap_caps = heap_caps_get_total_size(MALLOC_CAP_SPIRAM) > 0 ? MALLOC_CAP_SPIRAM : 0U,
       };
       uac_host_device_handle_t handle{nullptr};
       esp_err_t err = uac_host_device_open(&dev_cfg, &handle);

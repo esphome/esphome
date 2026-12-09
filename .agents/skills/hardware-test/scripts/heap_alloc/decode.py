@@ -2,7 +2,7 @@
 
 Prints each entry with its caller frames as function and file:line, and markers (size 0xFFFFFFFF, ALLOC_MARKER) as phase
 separators.
-ADDR2LINE defaults to an Xtensa one found in ESPHome's ESP-IDF tools cache, ~/.platformio or ~/.espressif.
+ADDR2LINE defaults to an Xtensa one found in ESPHome's ESP-IDF or ESP8266 tools cache, ~/.platformio or ~/.espressif.
 Exits 2 when the dump is incomplete (missing header or entries, or the buffer filled during the run).
 """
 
@@ -22,6 +22,12 @@ XTENSA = 94  # ELF e_machine; the recorder walks frames only on Xtensa
 def tool_roots() -> list[Path]:
     roots = [Path.home() / ".platformio", Path.home() / ".espressif"]
     try:
+        from esphome.arduino8266.framework import get_arduino8266_tools_path
+    except ImportError:
+        pass
+    else:
+        roots.insert(0, get_arduino8266_tools_path())
+    try:
         from esphome.espidf.framework import get_idf_tools_path
     except ImportError:
         return roots
@@ -32,12 +38,12 @@ def is_xtensa(elf: str) -> bool:
     return int.from_bytes(Path(elf).read_bytes()[18:20], "little") == XTENSA
 
 
-def find_addr2line() -> str:
+def find_addr2line(name: str = "xtensa-esp*-elf-addr2line") -> str:
     for root in tool_roots():
-        for path in root.glob("**/bin/xtensa-esp*-elf-addr2line"):
+        for path in root.glob(f"**/bin/{name}"):
             if path.is_file():
                 return str(path)
-    sys.exit("no addr2line found; pass it as the third argument")
+    sys.exit(f"no {name} found; pass its path")
 
 
 def short(path: str) -> str:

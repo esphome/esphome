@@ -68,9 +68,6 @@ from esphome.const import (
     ENTITY_CATEGORY_CONFIG,
     ENTITY_CATEGORY_DIAGNOSTIC,
     ENTITY_CATEGORY_NONE,
-    KEY_CORE,
-    KEY_FRAMEWORK_VERSION,
-    KEY_TARGET_FRAMEWORK,
     PLATFORM_ESP32,
     PLATFORM_ESP8266,
     PLATFORM_NRF52,
@@ -301,6 +298,8 @@ RESERVED_IDS = [
     "xor",
     "xor_eq",
     "App",
+    "app_lists",
+    "AppList",
     "pinMode",
     "delay",
     "delayMicroseconds",
@@ -998,6 +997,21 @@ def only_on_rp2040(obj):
 only_with_arduino = only_with_framework(Framework.ARDUINO)
 
 
+def numbered_keys(template: str, count: int, *, start: int = 1) -> tuple[str, ...]:
+    """``count`` config keys numbered from ``start``: ``numbered_keys("zone_{}", 2)`` is zone_1, zone_2."""
+    return tuple(template.format(n) for n in range(start, start + count))
+
+
+def indexed_keys(
+    keys: typing.Iterable[str], schema: typing.Any
+) -> dict[Optional, typing.Any]:
+    """Optional ``keys`` sharing ``schema``, to unpack into a ``Schema`` dict.
+
+    Pass the same key tuple (often from ``numbered_keys``) that code generation iterates.
+    """
+    return {Optional(key): schema for key in keys}
+
+
 # Adapted from:
 # https://github.com/alecthomas/voluptuous/issues/115#issuecomment-144464666
 def has_at_least_one_key(*keys):
@@ -1351,6 +1365,39 @@ positive_not_null_time_period = All(
 )
 
 
+def time_period_range(
+    validator: Callable[[typing.Any], TimePeriod],
+    min: str | TimePeriod | None = None,
+    max: str | TimePeriod | None = None,
+) -> All:
+    """Run a time period validator, then bound the result.
+
+    Bounds are a TimePeriod or a string with a unit such as "512ms" or "1h".
+    """
+
+    def to_period(bound: str | TimePeriod | None) -> TimePeriod | None:
+        return time_period_str_unit(bound) if isinstance(bound, str) else bound
+
+    return All(validator, Range(min=to_period(min), max=to_period(max)))
+
+
+def uint16_milliseconds(min: str | TimePeriod | None = None) -> All:
+    """A positive time period in milliseconds that fits a uint16_t (at most 65535 ms)."""
+    return time_period_range(positive_time_period_milliseconds, min=min, max="65535ms")
+
+
+def uint16_seconds(min: str | TimePeriod | None = None) -> All:
+    """A positive time period in seconds that fits a uint16_t (at most 65535 s)."""
+    return time_period_range(positive_time_period_seconds, min=min, max="65535s")
+
+
+def uint32_microseconds(min: str | TimePeriod | None = None) -> All:
+    """A positive time period in microseconds that fits a uint32_t."""
+    return time_period_range(
+        positive_time_period_microseconds, min=min, max="4294967295us"
+    )
+
+
 def time_of_day(value):
     return date_time(date=False, time=True)(value)
 
@@ -1462,12 +1509,12 @@ def mac_address(value):
     if any(len(part) != 2 for part in parts):
         raise Invalid("MAC Address must be format XX:XX:XX:XX:XX:XX")
     for part in parts:
-        try:
-            parts_int.append(int(part, 16))
-        except ValueError:
-            raise Invalid(
-                "MAC Address parts must be hexadecimal values from 00 to FF"
-            ) from None
+        # int() also accepts surrounding whitespace and a +/- sign, which would
+        # silently normalize the address (" A" -> 0x0A) or wrap a part negative
+        # ("-B" -> -11, breaking the generated C++ literal)
+        if not re.fullmatch(r"[0-9A-Fa-f]{2}", part):
+            raise Invalid("MAC Address parts must be hexadecimal values from 00 to FF")
+        parts_int.append(int(part, 16))
 
     return core.MACAddress(*parts_int)
 
@@ -2067,6 +2114,14 @@ def one_of(*values, **kwargs):
         if string_:
             value = string(value)
             value = value.translate(separators)
+        # bool is an int subclass (True == 1): a YAML boolean must not match a
+        # numeric option. This has to run before the int_/float_ coercions,
+        # which would turn the boolean into a matching 1/1.0 first. String
+        # validators keep cv.string's more helpful quoting diagnostic above.
+        if isinstance(value, bool) and not any(
+            isinstance(option, bool) for option in values
+        ):
+            raise Invalid(f"Unknown value '{value}', valid options are {options}.")
         if to_int:
             value = int_(value)
         if to_float:
@@ -2110,6 +2165,38 @@ def enum(mapping, **kwargs):
         value = add_class_to_obj(value, core.EnumValue)
         value.enum_value = mapping[value]
         return value
+
+    return validator
+
+
+_TIME_PERIOD_TO_INT: dict[str, Callable[[typing.Any], int]] = {
+    "ms": lambda value: positive_time_period_milliseconds(value).total_milliseconds,
+    "us": lambda value: positive_time_period_microseconds(value).total_microseconds,
+}
+
+
+def time_period_enum(
+    mapping: dict[int, typing.Any], unit: typing.Literal["ms", "us"] = "ms"
+) -> Callable[[typing.Any], core.EnumValue]:
+    """Validate a time period that must be one of the keys of ``mapping``.
+
+    The keys are whole numbers of ``unit``. Returns the same value as
+    ``enum(mapping, int=True)`` given that number.
+    """
+    to_int = _TIME_PERIOD_TO_INT[unit]
+    enum_validator = enum(mapping, int=True)
+
+    @schema_extractor("enum")
+    def validator(value: typing.Any) -> core.EnumValue | dict[str, None]:
+        if value is SCHEMA_EXTRACT:
+            return {f"{key}{unit}": None for key in mapping}
+        number = to_int(value)
+        if number not in mapping:
+            options = ", ".join(f"{key}{unit}" for key in mapping)
+            raise Invalid(
+                f"Unknown value '{number}{unit}', valid options are {options}"
+            )
+        return enum_validator(number)
 
     return validator
 
@@ -2532,12 +2619,12 @@ def validate_registry_entry(name, registry):
                 f"Did you forget to indent the block inside the {key}?"
             )
 
-        if value[key] is None:
-            value[key] = {}
-
         registry_entry = registry[key]
 
+        # copy before mutating: the caller may hold the YAML-parsed mapping
         value = value.copy()
+        if value[key] is None:
+            value[key] = {}
 
         with prepend_path([key]):
             value[key] = registry_entry.schema(value[key])
@@ -2883,7 +2970,10 @@ def _check_supported_toolchain(
 def toolchain_enum(supported: tuple[Toolchain, ...]) -> Callable[[str], Toolchain]:
     """Schema validator for a platform's ``toolchain`` config key."""
 
-    def validator(value: str) -> Toolchain:
+    @schema_extractor("one_of")
+    def validator(value: str) -> Toolchain | tuple[Toolchain, ...]:
+        if value is SCHEMA_EXTRACT:
+            return supported
         return Toolchain(one_of(*supported, lower=True)(value))
 
     return validator
@@ -2937,8 +3027,7 @@ def require_framework_version(
     """
 
     def validator(value):
-        core_data = CORE.data[KEY_CORE]
-        framework = core_data[KEY_TARGET_FRAMEWORK]
+        framework = CORE.target_framework
 
         keys_to_try: list[str] = []
         if CORE.is_host and framework == "host":
@@ -2984,14 +3073,14 @@ def require_framework_version(
         required = kwargs[key]
 
         if max_version:
-            if core_data[KEY_FRAMEWORK_VERSION] > required:
+            if CORE.framework_version > required:
                 msg = f"This feature requires framework version {required} or lower"
                 if extra_message:
                     msg += f". {extra_message}"
                 raise Invalid(msg)
             return value
 
-        if core_data[KEY_FRAMEWORK_VERSION] < required:
+        if CORE.framework_version < required:
             msg = f"This feature requires at least framework version {required}"
             if extra_message:
                 msg += f". {extra_message}"
@@ -3042,7 +3131,7 @@ GIT_SCHEMA = Schema(
         Required(CONF_URL): url,
         Optional(CONF_REF): git_ref,
         Optional(CONF_USERNAME): string,
-        Optional(CONF_PASSWORD): string,
+        Optional(CONF_PASSWORD): sensitive(string),
         Optional(CONF_PATH): string,
     }
 )
