@@ -83,8 +83,12 @@ std::shared_ptr<HttpContainer> HttpRequestArduino::perform(const char *url, cons
   }
   bool status = container->client_.begin(url);
 #elif defined(USE_LIBRETINY)
-  // without a CA certificate, LibreTiny's HTTPClient opens https URLs with an unverified TLS client
-  bool status = container->client_.begin(url);
+  // LibreTiny's TLS client fails every handshake on RTL8720C, and a plain client keeps it out of the build
+  if (secure) {
+    ESP_LOGE(TAG, "HTTPS is not supported on LibreTiny");
+    return nullptr;
+  }
+  bool status = container->client_.begin(container->tcp_client_, url);
 #endif
 
   App.feed_wdt();

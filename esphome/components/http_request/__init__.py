@@ -77,9 +77,6 @@ def validate_ssl_verification(config: ConfigType) -> ConfigType:
     if CORE.is_rp2 and config[CONF_VERIFY_SSL]:
         error_message = "ESPHome does not support certificate verification on RP2040"
 
-    if CORE.is_libretiny and config[CONF_VERIFY_SSL]:
-        error_message = "ESPHome does not support certificate verification on LibreTiny"
-
     if (
         CORE.is_esp8266
         and not config[CONF_ESP8266_DISABLE_SSL_SUPPORT]
