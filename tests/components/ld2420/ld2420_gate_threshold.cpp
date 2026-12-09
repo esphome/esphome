@@ -77,6 +77,10 @@ TEST_F(LD2420GateThresholdTest, GateDistanceStoredOrRepublished) {
   this->ld2420_.new_config.max_gate = 8;
   min_gate.publish_state(2);
   max_gate.publish_state(8);
+  int min_published = 0;
+  int max_published = 0;
+  min_gate.add_on_state_callback([&min_published](float) { min_published++; });
+  max_gate.add_on_state_callback([&max_published](float) { max_published++; });
 
   this->ld2420_.set_min_gate_distance(4);
   EXPECT_EQ(this->ld2420_.new_config.min_gate, 4u);
@@ -85,6 +89,7 @@ TEST_F(LD2420GateThresholdTest, GateDistanceStoredOrRepublished) {
   this->ld2420_.set_min_gate_distance(9);
   EXPECT_EQ(this->ld2420_.new_config.min_gate, 4u);
   EXPECT_EQ(min_gate.state, 4);
+  EXPECT_EQ(min_published, 2);
 
   this->ld2420_.set_max_gate_distance(6);
   EXPECT_EQ(this->ld2420_.new_config.max_gate, 6u);
@@ -92,6 +97,7 @@ TEST_F(LD2420GateThresholdTest, GateDistanceStoredOrRepublished) {
   this->ld2420_.set_max_gate_distance(3);
   EXPECT_EQ(this->ld2420_.new_config.max_gate, 6u);
   EXPECT_EQ(max_gate.state, 6);
+  EXPECT_EQ(max_published, 2);
   // A one-gate window (min equal to max) is allowed from either side
   this->ld2420_.set_max_gate_distance(4);
   EXPECT_EQ(this->ld2420_.new_config.max_gate, 4u);
