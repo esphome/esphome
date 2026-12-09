@@ -79,19 +79,21 @@ async def to_code(config: ConfigType) -> None:
         channel_config = config.get(key)
         if channel_config is None:
             continue
-        if CONF_CURRENT in channel_config:
-            sens = await sensor.new_sensor(channel_config[CONF_CURRENT])
-            cg.add(var.set_current_sensor(channel, sens))
-        if CONF_ADC in channel_config:
-            sens = await sensor.new_sensor(channel_config[CONF_ADC])
-            cg.add(var.set_adc_sensor(channel, sens))
+        for child_key in channel_config:
+            child_config = channel_config[child_key]
+            if child_key == CONF_CURRENT:
+                sens = await sensor.new_sensor(child_config)
+                cg.add(var.set_current_sensor(channel, sens))
+            elif child_key == CONF_ADC:
+                sens = await sensor.new_sensor(child_config)
+                cg.add(var.set_adc_sensor(channel, sens))
 
 
 CALIBRATE_SCHEMA = cv.Schema(
     {
         cv.Required(CONF_ID): cv.use_id(M5StackAIN420MAComponent),
         cv.Optional(CONF_CHANNEL, default=0): cv.int_range(min=0, max=3),
-        cv.Required(CONF_REFERENCE_CURRENT): cv.templatable(cv.positive_float),
+        cv.Required(CONF_REFERENCE_CURRENT): cv.templatable(cv.float_range(min=0.01, max=655.35)),
     }
 )
 

@@ -42,6 +42,12 @@ void M5StackAIN420MAComponent::update() {
   if (!this->firmware_version_logged_)
     this->log_firmware_version_();
 
+  if (this->calibration_pending_) {
+    if (millis() - this->calibration_time_ < M5STACK_AIN4_20MA_CALIBRATION_SETTLE_MS)
+      return;
+    this->calibration_pending_ = false;
+  }
+
   bool read_any = false;
   bool read_failed = false;
 
@@ -124,10 +130,13 @@ void M5StackAIN420MAComponent::calibrate(uint8_t channel, float reference_curren
   }
 
   this->out_of_range_warned_[channel] = false;
+  this->calibration_time_ = millis();
+  this->calibration_pending_ = true;
   ESP_LOGI(TAG,
-           "Channel %u: reference current %.2f mA written (0x%04X). The unit recalculates its V/A factor on the "
-           "next ADC cycle and keeps it in flash.",
-           static_cast<unsigned>(channel), reference_current_ma, value);
+           "Channel %u: reference current %.2f mA written (0x%04X). The unit recalculates its V/A factor and "
+           "keeps it in flash; measurement reads resume after %u ms.",
+           static_cast<unsigned>(channel), reference_current_ma, value,
+           static_cast<unsigned>(M5STACK_AIN4_20MA_CALIBRATION_SETTLE_MS));
 }
 
 void M5StackAIN420MAComponent::dump_config() {

@@ -43,8 +43,10 @@ class M5StackAIN420MAComponent final : public PollingComponent, public i2c::I2CD
 
   std::array<sensor::Sensor *, M5STACK_AIN4_20MA_CHANNEL_COUNT> current_sensors_{};
   std::array<sensor::Sensor *, M5STACK_AIN4_20MA_CHANNEL_COUNT> adc_sensors_{};
+  uint32_t calibration_time_{0};
   bool firmware_version_logged_{false};
   bool read_error_warned_{false};
+  bool calibration_pending_{false};
   std::array<bool, M5STACK_AIN4_20MA_CHANNEL_COUNT> out_of_range_warned_{};
 };
 
