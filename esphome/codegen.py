@@ -62,6 +62,7 @@ from esphome.cpp_generator import (  # noqa: F401
 )
 from esphome.cpp_helpers import (  # noqa: F401
     HubFunction,
+    RegisterField,
     add_optional,
     add_pin,
     add_variable,
@@ -72,6 +73,7 @@ from esphome.cpp_helpers import (  # noqa: F401
     get_slot_count,
     gpio_pin_expression,
     new_bus_component,
+    new_component,
     past_safe_mode,
     register_component,
     register_parented,
