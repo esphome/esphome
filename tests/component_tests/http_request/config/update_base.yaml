@@ -15,5 +15,6 @@ ota:
 
 update:
   - platform: http_request
+    id: firmware_update
     name: Firmware
     source: https://example.invalid/manifest.json

@@ -82,6 +82,7 @@ void HttpRequestUpdate::begin_check_(TaskResult *result) {
   result->update = this;
   result->source_url = this->source_url_;
   result->owns_source_url = this->source_url_owned_;
+  result->keep_summary = summary_needed();
   this->source_url_owned_ = false;
 }
 
@@ -168,7 +169,7 @@ void HttpRequestUpdate::update_task(void *params) {
 
     bool valid = false;
     {  // Scope to ensure JsonDocument is destroyed before deallocating buffer
-      valid = json::parse_json(data, read_index, [info](JsonObject root) -> bool {
+      valid = json::parse_json(data, read_index, [info, keep_summary = result->keep_summary](JsonObject root) -> bool {
         if (!root[ESPHOME_F("name")].is<const char *>() || !root[ESPHOME_F("version")].is<const char *>() ||
             !root[ESPHOME_F("builds")].is<JsonArray>()) {
           ESP_LOGE(TAG, "Manifest does not contain required fields");
@@ -196,11 +197,8 @@ void HttpRequestUpdate::update_task(void *params) {
             info->firmware_url = ota[ESPHOME_F("path")].as<std::string>();
             info->md5 = ota[ESPHOME_F("md5")].as<std::string>();
 
-#ifdef USE_HTTP_REQUEST_UPDATE_SUMMARY
-            // API clients read the summary from the manifest themselves; only MQTT and automations need a copy
-            if (ota[ESPHOME_F("summary")].is<const char *>())
+            if (keep_summary && ota[ESPHOME_F("summary")].is<const char *>())
               info->summary = ota[ESPHOME_F("summary")].as<std::string>();
-#endif
             if (ota[ESPHOME_F("release_url")].is<const char *>())
               info->release_url = ota[ESPHOME_F("release_url")].as<std::string>();
 

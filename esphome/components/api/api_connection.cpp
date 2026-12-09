@@ -1824,6 +1824,9 @@ uint16_t APIConnection::try_send_radio_frequency_info(EntityBase *entity, APICon
 }
 #endif
 
+// Flash string and its length, for progmem proto fields; #undef after the device info response
+#define PROGMEM_STRING_REF(s) ProgmemStringRef(ESPHOME_PSTR(s), sizeof(s) - 1)
+
 #ifdef USE_UPDATE
 uint16_t APIConnection::try_send_update_state(EntityBase *entity, APIConnection *conn, uint32_t remaining_size) {
   auto *update = static_cast<update::UpdateEntity *>(entity);
@@ -1840,10 +1843,13 @@ uint16_t APIConnection::try_send_update_state(EntityBase *entity, APIConnection 
     resp.title = StringRef(update->update_info.title);
     resp.release_summary = StringRef(update->update_info.summary);
     resp.release_url = StringRef(update->update_info.release_url);
-    const char *manifest_url = update->get_manifest_url();
-    if (manifest_url != nullptr && update->update_info.summary.empty()) {
-      resp.manifest_url = StringRef(manifest_url);
-      resp.chip_family = ProgmemStringRef(ESPHOME_PSTR(ESPHOME_VARIANT), sizeof(ESPHOME_VARIANT) - 1);
+    if (update->state == update::UPDATE_STATE_AVAILABLE && update->update_info.summary.empty() &&
+        conn->client_reads_update_manifest()) {
+      const char *manifest_url = update->get_manifest_url();
+      if (manifest_url != nullptr) {
+        resp.manifest_url = StringRef(manifest_url);
+        resp.chip_family = PROGMEM_STRING_REF(ESPHOME_VARIANT);
+      }
     }
   }
   return fill_and_encode_entity_state(update, resp, conn, remaining_size);
@@ -1910,7 +1916,6 @@ void APIConnection::complete_authentication_() {
 }
 
 // A flash string on ESP8266, a mergeable literal elsewhere; #undef after the device info reply
-#define PROGMEM_STRING_REF(s) ProgmemStringRef(ESPHOME_PSTR(s), sizeof(s) - 1)
 // One flash copy for the hello and device info replies
 static ProgmemStringRef esphome_version_ref() { return PROGMEM_STRING_REF(ESPHOME_VERSION); }
 
@@ -1927,7 +1932,7 @@ bool APIConnection::send_hello_response_(const HelloRequest &msg) {
 
   HelloResponse resp;
   resp.api_version_major = 1;
-  resp.api_version_minor = 20;
+  resp.api_version_minor = 21;
   // Send only the version string - the client only logs this for debugging and doesn't use it otherwise
   resp.server_info = esphome_version_ref();
   resp.name = StringRef(App.get_name());

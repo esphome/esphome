@@ -26,6 +26,7 @@ struct TaskResult {
   update::UpdateInfo info;
   const LogString *error_str{nullptr};  // set on failure, nullptr on success
   bool owns_source_url{false};          // the check holds the buffer until it ends, see begin_check_()
+  bool keep_summary{false};             // decided on the main loop, see UpdateEntity::summary_needed()
 };
 
 class HttpRequestUpdate final : public update::UpdateEntity, public PollingComponent, public ota::OTAStateListener {
@@ -48,7 +49,7 @@ class HttpRequestUpdate final : public update::UpdateEntity, public PollingCompo
   void set_source_url(const std::string &source_url) { this->set_source_url(source_url.data(), source_url.size()); }
   void set_source_url(const char *source_url, size_t len);
   const char *get_source_url() const { return this->source_url_; }
-  const char *get_manifest_url() const override { return this->source_url_; }
+  const char *get_manifest_url() const override { return this->get_source_url(); }
 
   void set_request_parent(HttpRequestComponent *request_parent) { this->request_parent_ = request_parent; }
   void set_ota_parent(OtaHttpRequestComponent *ota_parent) { this->ota_parent_ = ota_parent; }

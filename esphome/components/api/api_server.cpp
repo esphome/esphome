@@ -911,5 +911,15 @@ void APIServer::send_action_response_json_(uint32_t action_call_id, bool success
 #endif  // USE_API_USER_DEFINED_ACTION_RESPONSES_JSON
 #endif  // USE_API_USER_DEFINED_ACTION_RESPONSES
 
+#ifdef USE_UPDATE
+bool APIServer::all_clients_read_update_manifest() const {
+  for (const auto &client : this->active_clients()) {
+    if (!client->client_reads_update_manifest())
+      return false;
+  }
+  return true;
+}
+#endif
+
 }  // namespace esphome::api
 #endif

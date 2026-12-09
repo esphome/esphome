@@ -37,6 +37,9 @@ class UpdateEntity : public EntityBase {
   virtual void check() = 0;
   /// Manifest a client can read the release notes from when update_info.summary is empty, or nullptr
   virtual const char *get_manifest_url() const { return nullptr; }
+  /// Whether a check must keep the release notes: MQTT, an automation or an API client older than 1.21 reads them.
+  /// Main loop only.
+  static bool summary_needed();
 
   const UpdateInfo &update_info = update_info_;
   const UpdateState &state = state_;

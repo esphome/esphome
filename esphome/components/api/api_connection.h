@@ -333,6 +333,9 @@ class APIConnection final : public APIServerConnectionBase {
            (this->client_api_version_major_ == major && this->client_api_version_minor_ >= minor);
   }
 
+  /// 1.21 clients read the release notes from the update manifest themselves
+  bool client_reads_update_manifest() const { return this->client_supports_api_version(1, 21); }
+
   void on_fatal_error();
   void on_no_setup_connection();
 

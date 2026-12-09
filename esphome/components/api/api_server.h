@@ -208,6 +208,10 @@ class APIServer final : public Component
   ESPHOME_ALWAYS_INLINE ActiveClientsView active_clients() const {
     return {this->clients_.data(), this->clients_.data() + this->api_connection_count_};
   }
+#ifdef USE_UPDATE
+  /// True when every connected client reads update release notes from the manifest
+  bool all_clients_read_update_manifest() const;
+#endif
 
 #ifdef USE_API_HOMEASSISTANT_STATES
   struct HomeAssistantStateSubscription {

@@ -1,4 +1,4 @@
-"""The update entity keeps the release summary only for MQTT and on_update_available."""
+"""Update entities keep the release notes at build time only for MQTT and on_update_available."""
 
 from collections.abc import Callable
 from pathlib import Path
@@ -24,4 +24,4 @@ def test_summary_define(
 ) -> None:
     generate_main(component_config_path(config))
     names = {define.name for define in CORE.defines}
-    assert ("USE_HTTP_REQUEST_UPDATE_SUMMARY" in names) is kept
+    assert ("USE_UPDATE_SUMMARY" in names) is kept
