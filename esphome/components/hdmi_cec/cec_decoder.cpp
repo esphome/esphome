@@ -156,7 +156,7 @@ STR_TABLE(UI_COMMANDS, {/* 0x00 = */ "Select",
 STR_TABLE(AUDIO_FORMATS, {"reserved", "LPCM", "AC3", "MPEG-1", "MP3", "MPEG-2", "AAC", "DTS", "ATRAC", "DSD", "DD+",
                           "DTS-HD", "MAT/Dolby TrueHD", "DST Audio", "WMA Pro", "Extension?"});
 
-STR_TABLE(AUDIO_SAMPLERATES, {"32", "44.1", "48", "88", "96", "176", "192", "Reserved"});
+STR_TABLE(AUDIO_SAMPLERATES, {"32", "44.1", "48", "88.2", "96", "176.4", "192", "Reserved"});
 
 /// Lookup method for different tables which are sorted by 'key' in increasing order
 template<typename T, typename KeyT, size_t N> bool find(const T (&table)[N], const KeyT key, T &out_item) {
@@ -230,7 +230,11 @@ template<> bool Decoder::do_operand_<Decoder::DEVICE_TYPE>() {
 
 template<> bool Decoder::do_operand_<Decoder::DISPLAY_CONTROL>() {
   STR_TABLE(NAMES, {"Default time", "Until cleared", "Clear previous", "Reserved"});
-  return append_operand_(NAMES);
+  if (offset_ >= frame_.size())
+    return this->append_operand_("?");
+  char name[sizeof(NAMES[0])];
+  progmem_memcpy(name, NAMES[this->frame_.at(this->offset_) >> 6], sizeof(name));
+  return append_operand_(name);
 }
 
 template<> bool Decoder::do_operand_<Decoder::FEATURE_OPCODE>() {
@@ -288,7 +292,7 @@ template<> bool Decoder::do_operand_<Decoder::SHORT_AUDIO_DESCRIPTOR>() {
     const uint8_t descriptor = frame_.at(offset_);
     uint8_t format = (descriptor >> 3) & 0x0F;
     pos = buf_append_str_p(&line[0], line.size(), 0, AUDIO_FORMATS[format]);
-    pos = buf_append_printf(&line[0], line.size(), pos, ",num_channels=%d", (descriptor & 0x07));
+    pos = buf_append_printf(&line[0], line.size(), pos, ",num_channels=%d", (descriptor & 0x07) + 1);
     uint8_t rates = frame_.at(offset_ + 1);
     for (int bit = 0; rates; bit++, rates >>= 1) {
       if (rates & 0x1) {
@@ -424,10 +428,10 @@ const Decoder::OpcodeDef Decoder::OPCODE_TABLE[71] PROGMEM = {
     {OPCODE_SELECT_ANALOGUE_SERVICE, "Select Analogue Service",
      &Decoder::do_operand_<three(ANALOG_BROADCAST_TYPE, ANALOG_FREQUENCY, BROADCAST_SYSTEM)>},
     {OPCODE_SELECT_DIGITAL_SERVICE, "Select Digital Service", &Decoder::do_operand_<DIGITAL_SERVICE_IDENTIFICATION>},
-    {OPCODE_SET_AUDIO_RATE, "Set Audio Rate", &Decoder::do_operand_<AUDIO_RATE>},
-    {OPCODE_INACTIVE_SOURCE, "Inactive Source", &Decoder::do_operand_<PHYSICAL_ADDRESS>},
     {OPCODE_SET_DIGITAL_TIMER, "Set Digital Timer", &Decoder::do_operand_<two(START_DATE_TIME, DURATION)>},
     {OPCODE_CLEAR_DIGITAL_TIMER, "Clear Digital Timer", &Decoder::do_operand_<two(START_DATE_TIME, DURATION)>},
+    {OPCODE_SET_AUDIO_RATE, "Set Audio Rate", &Decoder::do_operand_<AUDIO_RATE>},
+    {OPCODE_INACTIVE_SOURCE, "Inactive Source", &Decoder::do_operand_<PHYSICAL_ADDRESS>},
     {OPCODE_CEC_VERSION, "CEC Version", &Decoder::do_operand_<CEC_VERSION>},
     {OPCODE_GET_CEC_VERSION, "Get CEC Version", &Decoder::do_operand_<NONE>},
     {OPCODE_VENDOR_COMMAND_WITH_ID, "Vendor Command With ID",
@@ -459,10 +463,11 @@ const Decoder::VendorDef Decoder::VENDOR_TABLE[28] PROGMEM = {
 void Decoder::address_decode_() {
   STR_TABLE(NAMES, {"TV", "RecordingDev1", "RecordingDev2", "Tuner1", "PlaybackDev1", "AudioSystem", "Tuner2", "Tuner3",
                     "PlaybackDev2", "RecordingDev3", "Tuner4", "PlaybackDev3", "Reserved", "Reserved", "SpecificUse",
-                    "Unregistered"});
-  const char *dst = (frame_.is_broadcast()) ? "All" : NAMES[frame_.destination_addr()];
-  const char *src = NAMES[frame_.initiator_addr()];
-  APPEND_LINE("%s to %s: ", src, dst);
+                    "Unregistered", "All"});  // Final "All" appended to denote "broadcast"
+  unsigned int dst_index = frame_.is_broadcast() ? 16 : frame_.destination_addr();
+  this->length_ = buf_append_str_p(this->line_, this->size_, this->length_, NAMES[this->frame_.initiator_addr()]);
+  this->length_ = buf_append_str(this->line_, this->size_, this->length_, " to ");
+  this->length_ = buf_append_str_p(this->line_, this->size_, this->length_, NAMES[dst_index]);
 }
 
 /**
@@ -479,12 +484,11 @@ bool Decoder::append_operand_(const char *word, uint8_t offset_incr /* default 1
  * Entry function 'decode' to call for full decode of a CEC frame
  */
 int Decoder::decode() {
-  // prepare text buffer state variables for an empty line
-  length_ = 0;            // currently accumulated length of text of operands
-  line_[length_] = '\0';  // initialise output text to empty string
-
-  if (!line_ || !size_)
+  if (!this->line_ || !this->size_)
     return 0;
+
+  this->length_ = 0;
+  this->line_[this->length_] = '\0';
 
   // print src and dest fields into 'line_'
   address_decode_();

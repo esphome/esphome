@@ -152,6 +152,9 @@ class Decoder {
    * @return true if a further operand shall be decoded, false to terminate operand decoding
    */
   template<size_t N_STRINGS, size_t MAX_LEN> bool append_operand_(const char (&strings)[N_STRINGS][MAX_LEN]) {
+    if (offset_ >= frame_.size()) {
+      return this->append_operand_("?");
+    }
     uint32_t operand_value = frame_.at(offset_);
     if (operand_value >= N_STRINGS) {
       return append_operand_("?");
