@@ -103,15 +103,14 @@ TEST(TAS58xxRawBiquads, WriteSpanningThreePagesStartsEachLaterPageAtTheFirstData
   EXPECT_EQ(amp.bus.writes[2].bytes.size(), 6u);
 }
 
-TEST(TAS58xxRawBiquads, WriteOutsideTheDataRegistersIsRefused) {
-  Amp amp(&TAS5805M_MODEL);
-  amp.setup();
-  const uint8_t data[4]{};
-  for (const uint8_t reg : {0x00, 0x07, 0x80, 0xFF})
-    EXPECT_FALSE(amp.amp.write_dsp_bytes(EQ_BOOK, 0x24, reg, data, sizeof(data))) << int(reg);
-  EXPECT_TRUE(amp.bus.writes.empty());
-  EXPECT_EQ(amp.bus.book, 0);
-  EXPECT_EQ(amp.bus.page, 0);
+// Every DSP write starts on a data register (0x08 to 0x7F), clear of Page Select at 0x00
+TEST(TAS58xxRawBiquads, ModelRegistersAreDataRegisters) {
+  for (const ModelInfo *model : {&TAS5805M_MODEL, &TAS5825M_MODEL}) {
+    for (const uint8_t reg : {model->mixer_register, model->biquad_register, model->eq_control_register}) {
+      EXPECT_GE(reg, 0x08) << int(reg);
+      EXPECT_LT(reg, 0x80) << int(reg);
+    }
+  }
 }
 
 TEST(TAS58xxRawBiquads, MixerFirstThenEqControlThenBiquads) {

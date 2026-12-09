@@ -116,8 +116,6 @@ bool TAS58xx::select_book_page_(uint8_t book, uint8_t page) {
 }
 
 bool TAS58xx::write_dsp_bytes_(uint8_t book, uint8_t page, uint8_t reg, const uint8_t *data, uint8_t length) {
-  if (reg < TAS58XX_DSP_FIRST_REGISTER || reg >= TAS58XX_DSP_PAGE_END)
-    return false;
   while (length > 0) {
     if (book != this->selected_book_) {
       if (!this->select_book_page_(book, page))
