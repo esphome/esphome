@@ -2,16 +2,12 @@
 
 import pytest
 
-from esphome.components.vbus import MODELS as VBUS_MODELS, Field
+from esphome.components.vbus import MODELS as VBUS_MODELS, payload_size
 from esphome.components.vbus.binary_sensor import MODELS as BINARY_SENSOR_MODELS
 from esphome.components.vbus.sensor import MODELS as SENSOR_MODELS
 
 
-def payload_size(fields: dict[str, Field]) -> int:
-    return max(field.offset + field.size for field in fields.values())
-
-
-# The payload size each model's telegram has, from the Resol VBus specification.
+# The smallest payload that holds every field of each model.
 @pytest.mark.parametrize(
     ("model", "sensor_size", "binary_sensor_size"),
     [

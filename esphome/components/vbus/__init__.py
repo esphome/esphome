@@ -149,6 +149,11 @@ async def new_listener(config: ConfigType, *args: cg.Expression) -> cg.MockObj:
     return var
 
 
+def payload_size(fields: dict[str, Field]) -> int:
+    """The payload size needed to read every field of a model."""
+    return max(field.offset + field.size for field in fields.values())
+
+
 async def new_model_listener(
     config: ConfigType,
     fields: dict[str, Field],
@@ -160,7 +165,7 @@ async def new_model_listener(
     var = await new_listener(
         config,
         cg.RawExpression(f'LOG_STR("{model.name}")'),
-        max(field.offset + field.size for field in fields.values()),
+        payload_size(fields),
         len(configured),
     )
     for key in configured:
