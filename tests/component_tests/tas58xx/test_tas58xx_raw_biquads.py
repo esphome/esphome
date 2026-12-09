@@ -311,3 +311,32 @@ def test_raw_biquads_rejected_without_esp32(
         audio_dac.CONFIG_SCHEMA(
             {"model": "tas5805m", "raw_biquads": [{"coefficients": CUT}]}
         )
+
+
+def test_update_interval_never_is_an_error_with_raw_biquads(
+    set_core_config: SetCoreConfigCallable,
+) -> None:
+    """The status poll retries a failed EQ write and restarts it after the amplifier is turned on."""
+    set_core_config(PlatformFramework.ESP32_IDF)
+    with pytest.raises(
+        cv.Invalid, match="update_interval cannot be never with raw_biquads"
+    ) as error:
+        audio_dac.CONFIG_SCHEMA(
+            {
+                "model": "tas5805m",
+                "update_interval": "never",
+                "raw_biquads": [{"coefficients": CUT}],
+            }
+        )
+    assert error.value.path == ["update_interval"]
+
+
+@pytest.mark.parametrize("entries", [{}, {"raw_biquads": []}])
+def test_update_interval_never_without_raw_biquad_entries(
+    set_core_config: SetCoreConfigCallable, entries: dict
+) -> None:
+    """No entries, no EQ write for the poll to retry."""
+    set_core_config(PlatformFramework.ESP32_IDF)
+    audio_dac.CONFIG_SCHEMA(
+        {"model": "tas5805m", "update_interval": "never", **entries}
+    )

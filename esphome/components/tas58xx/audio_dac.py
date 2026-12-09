@@ -16,7 +16,14 @@ from esphome.components.const import (
     CONF_VOLUME_MIN_DB,
 )
 import esphome.config_validation as cv
-from esphome.const import CONF_CHANNEL, CONF_ENABLE_PIN, CONF_ID, CONF_MODEL
+from esphome.const import (
+    CONF_CHANNEL,
+    CONF_ENABLE_PIN,
+    CONF_ID,
+    CONF_MODEL,
+    CONF_UPDATE_INTERVAL,
+    SCHEDULER_DONT_RUN,
+)
 from esphome.cpp_generator import MockObj
 from esphome.types import ConfigType
 
@@ -362,6 +369,19 @@ def _validate_config(config: ConfigType) -> ConfigType:
     return config
 
 
+def _check_update_interval(config: ConfigType) -> ConfigType:
+    # The status poll retries a failed EQ write and restarts it after the amplifier is turned on
+    if (
+        config.get(CONF_RAW_BIQUADS)
+        and config[CONF_UPDATE_INTERVAL].total_milliseconds == SCHEDULER_DONT_RUN
+    ):
+        raise cv.Invalid(
+            f"{CONF_UPDATE_INTERVAL} cannot be never with {CONF_RAW_BIQUADS}: the poll retries the EQ write",
+            path=[CONF_UPDATE_INTERVAL],
+        )
+    return config
+
+
 CONFIG_SCHEMA = cv.All(
     cv.typed_schema(
         {name: _model_schema(model) for name, model in MODELS.items()},
@@ -369,6 +389,7 @@ CONFIG_SCHEMA = cv.All(
         lower=True,
     ),
     _validate_config,
+    _check_update_interval,
 )
 
 
