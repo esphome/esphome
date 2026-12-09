@@ -224,6 +224,10 @@ void TcpUart::loop_pool_(bool waiting) {
         (this->rx_pending_ || this->slot_(this->holder_).ready())) {
       this->read_holder_(now);
     }
+    if (this->available() == RX_BUFFER_SIZE) {
+      // No room to read more, so the turn waits on the consumer, not on its peer.
+      this->last_traffic_ms_ = now;
+    }
     // Unread bytes keep the turn until it is released, and a released turn until they are consumed. Only the rest of a
     // request started in them that never came ends a released turn with the timeout.
     const bool quiet = now - this->last_traffic_ms_ >= this->turn_timeout_ms_;

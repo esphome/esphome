@@ -377,6 +377,25 @@ TEST_F(TcpUartTwoClients, ReleasedTurnWhoseRestNeverComesClosesAlsoWhenAllBytesW
   EXPECT_EQ(received(this->a_), "<closed>");
 }
 
+TEST_F(TcpUartTwoClients, ReleasedTurnWaitsForRoomForTheRestPastTheTimeout) {
+  // A fills the receive buffer. Its last request lacks one byte, which waits in A's socket for room.
+  const std::string full(1024, 'x');
+  send(this->a_, full.c_str());
+  this->wait_for_bytes(full.size());
+  const uint16_t turn_of_a = this->uart_.turn();
+  this->uart_.release_turn(1);
+  send(this->a_, ".");
+  // The consumer takes longer than the turn timeout to read the buffer. The turn and the connection stay.
+  this->at(1200);
+  this->deliver();
+  ASSERT_EQ(this->uart_.available(), full.size());
+  EXPECT_EQ(this->uart_.turn(), turn_of_a);
+
+  this->uart_.consume(full.size());
+  this->deliver();
+  EXPECT_EQ(this->read_all(), ".");
+}
+
 TEST_F(TcpUartTwoClients, ReleasedTurnKeepsItsWholeUnreadRequestsPastTheTimeout) {
   // Requests are two bytes. A consumer that parses in place answers "1." and leaves "2." unread.
   send(this->a_, "1.2.");
