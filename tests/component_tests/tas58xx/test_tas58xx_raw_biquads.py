@@ -194,10 +194,19 @@ def test_peak_gain_finds_a_narrow_peak(frequency: float, q: float) -> None:
             "+1.0 dB at 9995 Hz",
         ),
         ({"coefficients": [0.00002, 0.0, 0.0, 0.99999, 0.0]}, "+6.0 dB at 0 Hz"),  # DC
-        # Near Nyquist, where the terms of N / D cancel
+        # Near Nyquist
         (
             {"words": [0x0800C507, 0x0FF34C1B, 0x07F29D77, 0xF00CB3E5, 0xF80C9D81]},
             "+1.0 dB at 47900 Hz",
+        ),
+        # Narrow peaks, about 0.2 Hz and 1e-4 Hz wide, missed when the terms were floats
+        (
+            {"words": [0x08000017, 0xFEC2C49C, 0x07FFF816, 0x013D3B64, 0xF80007D3]},
+            "+0.2 dB at 22815 Hz",
+        ),
+        (
+            {"words": [0x07FC8A7A, 0x06F43A50, 0x07FC8A77, 0xF908C704, 0xF8000001]},
+            "+61.9 dB at 30882 Hz",
         ),
         # At Nyquist
         ({"coefficients": [1.0, -0.2, 0.0, 0.0, 0.0]}, "+1.6 dB at 48000 Hz"),

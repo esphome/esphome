@@ -1,6 +1,7 @@
 import cmath
 from collections.abc import Callable
 from dataclasses import dataclass
+from fractions import Fraction
 import logging
 import math
 
@@ -167,13 +168,15 @@ def raw_biquad_words(entry: ConfigType) -> list[int]:
     return [pack_coefficient(value) for value in entry[CONF_COEFFICIENTS]]
 
 
-def _phi_terms(x0: float, x1: float, x2: float) -> tuple[float, float, float]:
+def _phi_terms(
+    x0: Fraction, x1: Fraction, x2: Fraction
+) -> tuple[Fraction, Fraction, Fraction]:
     """|x0 + x1 z^-1 + x2 z^-2|^2 on the unit circle as k0 + k1 phi + k2 phi^2, phi = sin^2(w / 2)"""
     return ((x0 + x1 + x2) ** 2, -4 * (x0 * x1 + x1 * x2 + 4 * x0 * x2), 16 * x0 * x2)
 
 
 def _stationary_points(
-    n: tuple[float, float, float], d: tuple[float, float, float]
+    n: tuple[Fraction, Fraction, Fraction], d: tuple[Fraction, Fraction, Fraction]
 ) -> list[float]:
     """Values of phi where (N / D)' = 0: N'D - ND' is a quadratic, as the phi^3 terms cancel"""
     p2 = n[2] * d[1] - n[1] * d[2]
@@ -184,24 +187,25 @@ def _stationary_points(
         q = -(p1 + math.copysign(math.sqrt(p1 * p1 - 4 * p2 * p0), p1)) / 2
         return [q / p2] + ([p0 / q] if q != 0 else [])
     if p2 == 0 and p1 != 0:
-        return [-p0 / p1]
+        return [float(-p0 / p1)]
     return []
 
 
 def peak_gain(values: list[float]) -> tuple[float, float]:
     """Peak gain in dB of a stable biquad (TI signs) from 0 Hz to Nyquist at 96 kHz, and its frequency"""
     b0, b1, b2, a1, a2 = values
-    # |H|^2 = N(phi) / D(phi), phi = sin^2(w / 2), peaks at a band end or a stationary point. The upper half is
-    # searched as the lower half of H(-z), so phi stays near 0 where the terms do not cancel
-    angles = [0.0, math.pi / 2, math.pi]
-    for sign in (1, -1):
-        n = _phi_terms(b0, sign * b1, b2)
-        # TI signs: the denominator is 1 - a1 z^-1 - a2 z^-2
-        d = _phi_terms(1.0, -sign * a1, -a2)
-        for phi in _stationary_points(n, d):
-            if 0.0 <= phi <= 0.5:
-                w = 2 * math.asin(math.sqrt(phi))
-                angles.append(w if sign == 1 else math.pi - w)
+    # |H|^2 = N(phi) / D(phi), phi = sin^2(w / 2), peaks at a band end or a stationary point. Exact terms: in
+    # floats they cancel near a narrow peak and move the stationary point off it
+    e0, e1, e2, f1, f2 = (Fraction(value) for value in values)
+    # TI signs: the denominator is 1 - a1 z^-1 - a2 z^-2
+    n = _phi_terms(e0, e1, e2)
+    d = _phi_terms(Fraction(1), -f1, -f2)
+    angles = [0.0, math.pi]
+    angles.extend(
+        2 * math.asin(math.sqrt(phi))
+        for phi in _stationary_points(n, d)
+        if 0 <= phi <= 1
+    )
 
     def gain_squared(w: float) -> float:
         # On the unit circle, not from N / D, which loses precision near Nyquist
