@@ -45,6 +45,8 @@ canopen/block_transfer/*.log
 canopen/block_transfer/*.txt
 canopen/block_transfer/*.yaml
 canopen/od_handlers/*.txt
+canopen/slow_write/*.log
+canopen/slow_write/*.txt
 cc1101_long/*.log
 change_triggers/*.err
 change_triggers/*.json
@@ -56,6 +58,8 @@ climate_ir_loop/*-frames.json
 climate_ir_loop/fujitsu/*-ser.txt
 climate_ir_loop/fujitsu/*.jsonl
 climate_ir_loop/fujitsu/*.log
+climate_ir_loop/gree/*-ser.txt
+climate_ir_loop/gree/*.jsonl
 climate_ir_loop/tables/*-ser.txt
 climate_ir_loop/tables/*.log
 climate_ir_loop/tables/cir-common.yaml
@@ -63,6 +67,8 @@ climate_ir_loop/whirlpool/w??base.yaml
 climate_ir_loop/whirlpool/w??pr.yaml
 cover_triggers/*.txt
 cover_triggers/*.yaml
+crc16/*-api.txt
+crc16/*-mb.jsonl
 cse7766/*.sum
 cse7766/obs-*.txt
 cse7766/ping-*.txt
@@ -106,6 +112,7 @@ flac_stream_changes/*.txt
 flac_stream_changes/media/
 gatt_uuid/*.json
 gatt_uuid/*.txt
+genibus_sim/*.txt
 haier_hon/*.log
 haier_hon/*.txt
 haier_hon/*.yaml
@@ -150,6 +157,8 @@ lvgl_snapshot/*.txt
 lzss_link/*.err
 lzss_link/*.log
 lzss_link/lz*.yaml
+mcp2515_order/*.log
+mcp2515_order/*.txt
 mipi_csi/*.err
 mipi_csi/*.log
 mipi_csi/*.txt
@@ -161,6 +170,8 @@ modem/*.txt
 mqtt/dns_boot/*.err
 mqtt/dns_boot/*.log
 mqtt/dns_boot/*.txt
+mqtt/rx_queue/*.log
+mqtt/rx_queue/*.txt
 mww_reload/*.wav
 npm1300/*-cap.err
 npm1300/*-cap.txt
@@ -185,6 +196,8 @@ out-*.*
 out-*/
 output_button/outbtn*.yaml
 pio/
+publish_bench/*-b*.txt
+publish_bench/*.log
 pulse_counter/*-cap.txt
 pulse_counter/*-events.txt
 pulse_counter/*.log
@@ -211,6 +224,9 @@ rp2_web_ble/*.txt
 scd30/*.log
 scd30/run-*.txt
 sched_cb/*.txt
+sched_cb/burst/*.log
+sched_cb/burst/*.txt
+sched_cb/burst/mosquitto.pid
 secrets.yaml
 sendspin_source/*-boot.txt
 sendspin_source/*-dev.txt

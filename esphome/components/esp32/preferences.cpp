@@ -401,7 +401,7 @@ static void migration_restore(const MigrationCopy &copy) {
 // Replaces nvs_flash_init() when the migration is built in. The partition is erased before the encrypted init: that
 // init would discard the current plaintext entries, but older values already marked erased stay readable in flash. If
 // the encryption key cannot be read or created, the init fails and every entry is reported as lost.
-static void migration_flash_init() {
+static esp_err_t migration_flash_init() {
   MigrationCopy copy;
   const bool migrating = migration_read_plaintext(copy);
   if (migrating)
@@ -413,6 +413,7 @@ static void migration_flash_init() {
     if (init_err != ESP_OK)
       s_migration.err = init_err;
   }
+  return init_err;
 }
 
 static void migration_log_result() {
@@ -491,16 +492,17 @@ void ESP32Preferences::open() {
   // Runs from app_main() before the logger is initialized; any logging here
   // must be deferred. See s_open_err and make_preference() below.
   // Components that need NVS check nvs_handle instead of initializing it again.
+  this->nvs_handle = 0;
 #ifdef USE_ESP32_NVS_PLAINTEXT_MIGRATION
-  migration_flash_init();
+  esp_err_t err = migration_flash_init();
 #else
-  nvs_flash_init();
+  esp_err_t err = nvs_flash_init();
 #endif
+  if (err == ESP_OK)
+    err = nvs_open(ESPHOME_NAMESPACE, NVS_READWRITE, &this->nvs_handle);
 
   Metadata metadata{};
   bool adopt_latest_format = false;
-  this->nvs_handle = 0;
-  esp_err_t err = nvs_open(ESPHOME_NAMESPACE, NVS_READWRITE, &this->nvs_handle);
   if (err == ESP_OK) {
     err = nvs_get_u64(this->nvs_handle, METADATA_KEY, &metadata.raw);
     if (err == ESP_OK) {
@@ -526,6 +528,9 @@ void ESP32Preferences::open() {
     }
   } else {
     s_open_err = err;
+    // Erasing fixes only a full partition or one in a newer format; otherwise run this boot without preferences
+    if (err != ESP_ERR_NVS_NO_FREE_PAGES && err != ESP_ERR_NVS_NEW_VERSION_FOUND && err != ESP_ERR_NVS_NOT_ENOUGH_SPACE)
+      return;
   }
   if (err != ESP_OK) {
     // For unrecoverable errors, erase the entire NVS partition including other namespaces.

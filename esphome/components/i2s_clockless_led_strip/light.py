@@ -36,14 +36,15 @@ CONFIG_SCHEMA = cv.All(
         supported=list(I2S_TDM_PORTS.keys()),
         msg_prefix="I2S Clockless LED Strip",
     ),
-    light.ADDRESSABLE_LIGHT_SCHEMA.extend(
+    light.light_schema(I2SClocklessLedStrip, light.LightType.ADDRESSABLE)
+    .extend(
         {
-            cv.GenerateID(CONF_OUTPUT_ID): cv.declare_id(I2SClocklessLedStrip),
             cv.Required(CONF_PIN): pins.internal_gpio_output_pin_number,
             cv.Required(CONF_NUM_LEDS): cv.positive_not_null_int,
             cv.Required(CONF_CHANNEL_COLORS): light.validate_channel_colors,
         }
-    ).extend(cv.COMPONENT_SCHEMA),
+    )
+    .extend(cv.COMPONENT_SCHEMA),
 )
 
 
