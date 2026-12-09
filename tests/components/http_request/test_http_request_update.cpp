@@ -1,8 +1,12 @@
 #include <gtest/gtest.h>
 
+#include <memory>
 #include <string>
 
 #include "esphome/components/http_request/update/http_request_update.h"
+#ifdef USE_API
+#include "esphome/components/api/api_server.h"
+#endif
 
 #if defined(__SANITIZE_ADDRESS__)
 #define HAS_ASAN
@@ -41,6 +45,15 @@ void expect_live(const char *buffer, const char *content) {
 // Friend of HttpRequestUpdate, so a check can be begun and ended without an HTTP fetch.
 class HttpRequestUpdateTest : public ::testing::Test {
  protected:
+#ifdef USE_API
+  // begin_check_ asks the API server whether a client still needs the summary; this one has no clients
+  void SetUp() override { this->server_ = std::make_unique<api::APIServer>(); }
+  void TearDown() override {
+    this->server_.reset();
+    api::global_api_server = nullptr;
+  }
+  std::unique_ptr<api::APIServer> server_;
+#endif
   static void begin_check(HttpRequestUpdate &update, TaskResult &result) { update.begin_check_(&result); }
   static void end_check(HttpRequestUpdate &update, TaskResult &result) { update.end_check_(&result); }
 };
@@ -97,6 +110,19 @@ TEST(HttpRequestUpdateSourceUrl, ConfigLiteralAfterRuntimeUrlDropsTheCopy) {
 
 // The URL a check started with stays readable until the check ends, however often it is replaced in
 // the meantime; the replacements it never saw are freed at once and the original exactly once.
+TEST_F(HttpRequestUpdateTest, SummaryKeptOnlyWhenSomethingReadsIt) {
+  HttpRequestUpdate update;
+  update.set_source_url_static(LITERAL);
+  TaskResult result;
+  begin_check(update, result);
+#ifdef USE_UPDATE_SUMMARY
+  EXPECT_TRUE(result.keep_summary);  // MQTT or on_update_available reads it
+#else
+  EXPECT_FALSE(result.keep_summary);  // no API client older than 1.21 is connected
+#endif
+  end_check(update, result);
+}
+
 TEST_F(HttpRequestUpdateTest, UrlReplacedDuringACheckOutlivesIt) {
   HttpRequestUpdate update;
   update.set_source_url("http://example.invalid/first-manifest.json");

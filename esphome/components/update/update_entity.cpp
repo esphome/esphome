@@ -3,7 +3,7 @@
 #include "esphome/core/controller_registry.h"
 #include "esphome/core/log.h"
 #include "esphome/core/progmem.h"
-#ifdef USE_API
+#if defined(USE_API) && defined(USE_UPDATE)
 #include "esphome/components/api/api_server.h"
 #endif
 
@@ -20,7 +20,7 @@ const LogString *update_state_to_string(UpdateState state) {
 
 #ifndef USE_UPDATE_SUMMARY
 bool UpdateEntity::summary_needed() {
-#ifdef USE_API
+#if defined(USE_API) && defined(USE_UPDATE)  // the update component can be loaded with no update entity
   return api::global_api_server->update_summary_needed();
 #else
   return false;
