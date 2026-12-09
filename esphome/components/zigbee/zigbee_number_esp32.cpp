@@ -31,12 +31,12 @@ void ZigbeeNumber::setup() {
 
   // setup static attributes
   this->zb_->add_attr(this->endpoint_id_, this->cluster_id_, this->role_,
-                      EZB_ZCL_ATTR_ANALOG_OUTPUT_MIN_PRESENT_VALUE_ID, 0, EZB_ZCL_ATTR_TYPE_SINGLE, 0,
+                      EZB_ZCL_ATTR_ANALOG_OUTPUT_MIN_PRESENT_VALUE_ID, EZB_ZCL_ATTR_TYPE_SINGLE, 0,
                       this->number_->traits.get_min_value());
   this->zb_->add_attr(this->endpoint_id_, this->cluster_id_, this->role_,
-                      EZB_ZCL_ATTR_ANALOG_OUTPUT_MAX_PRESENT_VALUE_ID, 0, EZB_ZCL_ATTR_TYPE_SINGLE, 0,
+                      EZB_ZCL_ATTR_ANALOG_OUTPUT_MAX_PRESENT_VALUE_ID, EZB_ZCL_ATTR_TYPE_SINGLE, 0,
                       this->number_->traits.get_max_value());
-  this->zb_->add_attr(this->endpoint_id_, this->cluster_id_, this->role_, EZB_ZCL_ATTR_ANALOG_OUTPUT_RESOLUTION_ID, 0,
+  this->zb_->add_attr(this->endpoint_id_, this->cluster_id_, this->role_, EZB_ZCL_ATTR_ANALOG_OUTPUT_RESOLUTION_ID,
                       EZB_ZCL_ATTR_TYPE_SINGLE, 0, this->number_->traits.get_step());
 
   // connect callbacks
