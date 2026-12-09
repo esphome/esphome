@@ -154,10 +154,8 @@ CONFIG_SCHEMA = cv.All(
             ),
             cv.Optional(CONF_POLLING_INTERVAL): cv.All(
                 cv.requires_component(ESP32_DOMAIN),
-                cv.positive_time_period_milliseconds,
-                cv.Range(
-                    min=cv.TimePeriodMilliseconds(milliseconds=200),
-                    max=cv.TimePeriodMinutes(minutes=60),  # 1 hour
+                cv.time_period_range(
+                    cv.positive_time_period_milliseconds, min="200ms", max="60min"
                 ),
             ),
         }
