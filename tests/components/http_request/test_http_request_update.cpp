@@ -108,8 +108,7 @@ TEST(HttpRequestUpdateSourceUrl, ConfigLiteralAfterRuntimeUrlDropsTheCopy) {
   expect_freed(copy);
 }
 
-// The URL a check started with stays readable until the check ends, however often it is replaced in
-// the meantime; the replacements it never saw are freed at once and the original exactly once.
+// A check keeps the release notes only when something on the device reads them
 TEST_F(HttpRequestUpdateTest, SummaryKeptOnlyWhenSomethingReadsIt) {
   HttpRequestUpdate update;
   update.set_source_url_static(LITERAL);
@@ -123,6 +122,8 @@ TEST_F(HttpRequestUpdateTest, SummaryKeptOnlyWhenSomethingReadsIt) {
   end_check(update, result);
 }
 
+// The URL a check started with stays readable until the check ends, however often it is replaced in
+// the meantime; the replacements it never saw are freed at once and the original exactly once.
 TEST_F(HttpRequestUpdateTest, UrlReplacedDuringACheckOutlivesIt) {
   HttpRequestUpdate update;
   update.set_source_url("http://example.invalid/first-manifest.json");

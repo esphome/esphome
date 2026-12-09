@@ -41,10 +41,14 @@ class UpdateSummaryNeededTest : public ::testing::Test {
 
 TEST_F(UpdateSummaryNeededTest, NoClients) { EXPECT_FALSE(summary_needed({})); }
 
-// One client each: the test build allows a single API connection
-TEST_F(UpdateSummaryNeededTest, ClientThatReadsTheManifest) { EXPECT_FALSE(summary_needed({21})); }
+TEST_F(UpdateSummaryNeededTest, ClientsThatReadTheManifest) { EXPECT_FALSE(summary_needed({21, 22})); }
 
 TEST_F(UpdateSummaryNeededTest, OlderClientKeepsTheNotes) { EXPECT_TRUE(summary_needed({20})); }
+
+// Any older client keeps the notes, wherever it sits in the client list
+TEST_F(UpdateSummaryNeededTest, OlderClientLastKeepsTheNotes) { EXPECT_TRUE(summary_needed({21, 20})); }
+
+TEST_F(UpdateSummaryNeededTest, OlderClientFirstKeepsTheNotes) { EXPECT_TRUE(summary_needed({20, 21})); }
 
 }  // namespace esphome::api::testing
 #endif  // USE_HOST && USE_UPDATE
