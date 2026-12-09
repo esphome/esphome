@@ -156,7 +156,8 @@ void HLW8032Component::parse_data_(uint8_t state_reg, const uint8_t *frame) {
   PUBLISH_STATE(this->apparent_power_sensor_, apparent_power);
 
   if (!current_available) {
-    this->last_current_reg_ = NO_CURRENT_REG;
+    // Kept through the gap: when the load returns, the register still holds the old reading until it refreshes
+    this->last_current_reg_ = current_reg;
     // No load reads as an ideal power factor
     PUBLISH_STATE(this->power_factor_sensor_, have_power && power == 0 ? 1.0f : NAN);
     return;
