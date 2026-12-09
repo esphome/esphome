@@ -5,12 +5,7 @@ from collections.abc import Callable
 import pytest
 
 from esphome.components import zigbee
-from esphome.components.light import (
-    LightOutput,
-    LightType,
-    light_schema,
-    setup_light_core_,
-)
+from esphome.components.light import LightOutput, LightType, light_schema
 from esphome.const import CONF_INTERNAL, PlatformFramework
 from esphome.core import CORE
 from esphome.types import ConfigType
