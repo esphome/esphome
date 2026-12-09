@@ -62,6 +62,7 @@ static_assert(MAX_MESSAGES_PER_BATCH >= MAX_INITIAL_BATCH_SIZE,
 
 namespace testing {
 class EmptyMessageBatchTest;
+class UpdateSummaryNeededTest;
 }  // namespace testing
 
 #ifdef USE_BENCHMARK
@@ -78,6 +79,7 @@ class APIConnection final : public APIServerConnectionBase {
   friend class ListEntitiesIterator;
   friend class InitialStateIterator;
   friend class testing::EmptyMessageBatchTest;
+  friend class testing::UpdateSummaryNeededTest;
 #ifdef USE_BENCHMARK
   friend void bench_enable_immediate_send(APIConnection *conn);
   friend void bench_clear_batch(APIConnection *conn);
