@@ -7,6 +7,7 @@
 #include <atomic>
 #include <string>
 #include <cstring>
+#include <utility>
 #include <mqtt_client.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
@@ -176,6 +177,11 @@ class MQTTBackendESP32 final : public MQTTBackend {
   void set_on_publish(std::function<on_publish_user_callback_t> &&callback) final {
     this->on_publish_.add(std::move(callback));
   }
+  // Lambdas pick these over the std::function overrides, so they are stored without a heap box
+  template<typename F> void set_on_connect(F &&callback) { this->on_connect_.add(std::forward<F>(callback)); }
+  template<typename F> void set_on_disconnect(F &&callback) { this->on_disconnect_.add(std::forward<F>(callback)); }
+  template<typename F> void set_on_subscribe(F &&callback) { this->on_subscribe_.add(std::forward<F>(callback)); }
+  template<typename F> void set_on_message(F &&callback) { this->on_message_.add(std::forward<F>(callback)); }
   bool connected() const final { return this->is_connected_; }
 
   void connect() final {
