@@ -18,6 +18,7 @@ from . import (
 
 DEPENDENCIES = [DOMAIN]
 CONF_INSTALLER_SETTINGS = "installer_settings"
+CONF_RECOVER_ON_WRITE = "recover_on_write"
 MIN_FUNCTION = 101
 MAX_FUNCTION = 163
 MIN_SETTING = 1
@@ -62,7 +63,8 @@ CONFIG_SCHEMA = MITSUBISHI_CN105_DEVICE_SCHEMA.extend(
             cv.ensure_list(_SETTING_SCHEMA),
             cv.Length(min=1),
             _unique_codes,
-        )
+        ),
+        cv.Optional(CONF_RECOVER_ON_WRITE, default=False): cv.boolean,
     }
 )
 
@@ -82,6 +84,7 @@ async def to_code(config: ConfigType) -> None:
             entry,
             hub,
             entry[CONF_CODE],
+            config[CONF_RECOVER_ON_WRITE],
             min_value=MIN_SETTING,
             max_value=MAX_SETTING,
             step=1,

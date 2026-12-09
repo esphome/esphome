@@ -9,7 +9,8 @@ namespace esphome::mitsubishi_cn105 {
 
 class InstallerNumber final : public number::Number {
  public:
-  InstallerNumber(MitsubishiCN105Component *parent, uint8_t code) : parent_(parent), code_(code) {}
+  InstallerNumber(MitsubishiCN105Component *parent, uint8_t code, bool recover_on_write = false)
+      : parent_(parent), code_(code), recover_on_write_(recover_on_write) {}
   void publish_installer_setting();
   void dump_config(const char *tag);
 
@@ -17,6 +18,7 @@ class InstallerNumber final : public number::Number {
   void control(float value) override;
   MitsubishiCN105Component *parent_;
   uint8_t code_;
+  bool recover_on_write_;
 };
 
 }  // namespace esphome::mitsubishi_cn105
