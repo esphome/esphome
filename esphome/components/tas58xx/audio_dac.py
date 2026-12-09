@@ -63,6 +63,8 @@ NO_BQ = 0xFF
 # 5.27 fixed point as the TI tuning software packs it
 COEFFICIENT_LIMIT = 16.0
 COEFFICIENT_UNIT = (2**31 - 1) / COEFFICIENT_LIMIT
+# The DSP reads a word as word / 2^27
+WORD_ONE = 1 << 27
 WORD_MAX = 0xFFFFFFFF
 # The DSP runs at 96 kHz whatever the input rate (TI process flows SLOA263A, SLAA786A)
 DESIGN_SAMPLE_RATE = 96000.0
@@ -155,7 +157,7 @@ def pack_coefficient(value: float) -> int:
 
 
 def decode_word(word: int) -> float:
-    return (word - (1 << 32) if word & 0x80000000 else word) / COEFFICIENT_UNIT
+    return (word - (1 << 32) if word & 0x80000000 else word) / WORD_ONE
 
 
 def raw_biquad_words(entry: ConfigType) -> list[int]:

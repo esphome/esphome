@@ -53,6 +53,21 @@ def test_pack_coefficient(value: float, word: int) -> None:
     assert audio_dac.pack_coefficient(value) == word
 
 
+@pytest.mark.parametrize(
+    ("word", "value"),
+    [
+        (0x08000000, 1.0),
+        (0x7FFFFFFF, 16.0 - 2**-27),  # largest value
+        (0x80000000, -16.0),  # smallest value
+        (0xFFFFFFFF, -(2**-27)),
+        (0x00000000, 0.0),
+    ],
+)
+def test_decode_word(word: int, value: float) -> None:
+    """The DSP reads a word as word / 2^27, two's complement; the decode is exact."""
+    assert audio_dac.decode_word(word) == value
+
+
 def test_words_are_used_as_given() -> None:
     words = [0x07FB2FA0, 0xF00E1A3C, 0x07F6BBBD, 0x0FF1E5C4, 0xF80E14A4]
     entry = audio_dac.RAW_BIQUAD_SCHEMA({"words": words, "channel": "left"})
@@ -117,8 +132,16 @@ def test_no_raw_biquad_code_without_entries(
     assert "USE_TAS58XX_RAW_BIQUADS" not in {define.name for define in CORE.defines}
 
 
-def test_cut_without_channel_is_both() -> None:
-    config = _config({"coefficients": CUT})
+@pytest.mark.parametrize(
+    "entry",
+    [
+        {"coefficients": CUT},
+        # Exactly flat as the DSP reads words (word / 2^27)
+        {"words": [0x08000000, 0xF0000002, 0x07FFFFFF, 0x0FFFFFFE, 0xF8000001]},
+    ],
+)
+def test_no_boost_without_channel_is_both(entry: dict) -> None:
+    config = _config(entry)
     audio_dac.validate_raw_biquads(config)
     assert config[audio_dac.CONF_RAW_BIQUADS][0]["channel"] == "both"
 
