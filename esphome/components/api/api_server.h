@@ -211,6 +211,10 @@ class APIServer final : public Component
 #ifdef USE_UPDATE
   /// True while a connected client older than 1.21 needs the update release notes from the device
   bool update_summary_needed() const;
+#ifndef USE_UPDATE_SUMMARY
+  /// Checks again each update entity whose last check dropped its release notes, for a client older than 1.21
+  void recheck_dropped_update_summaries();
+#endif
 #endif
 
 #ifdef USE_API_HOMEASSISTANT_STATES

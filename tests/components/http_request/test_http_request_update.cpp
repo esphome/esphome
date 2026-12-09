@@ -56,6 +56,16 @@ class HttpRequestUpdateTest : public ::testing::Test {
 #endif
   static void begin_check(HttpRequestUpdate &update, TaskResult &result) { update.begin_check_(&result); }
   static void end_check(HttpRequestUpdate &update, TaskResult &result) { update.end_check_(&result); }
+  // Applies a finished check offering latest_version with the given release notes
+  static void apply_check(HttpRequestUpdate &update, const char *latest_version, const std::string &summary,
+                          bool summary_dropped = false) {
+    auto *result = new TaskResult();
+    result->info.current_version = "1.0.0";
+    result->info.latest_version = latest_version;
+    result->info.summary = summary;
+    result->summary_dropped = summary_dropped;
+    update.apply_check_(result);
+  }
 };
 
 TEST(HttpRequestUpdateSourceUrl, ConfigLiteralIsKeptByPointer) {
@@ -171,6 +181,34 @@ TEST_F(HttpRequestUpdateTest, ConfigLiteralDuringACheckIsNeverFreed) {
   end_check(update, result);
   EXPECT_STREQ(LITERAL, "http://example.invalid/manifest.json");
   EXPECT_STREQ(update.get_source_url(), "http://example.invalid/runtime-manifest.json");
+}
+
+// A check that drops the notes frees the buffer an earlier check kept them in
+TEST_F(HttpRequestUpdateTest, DroppedNotesFreeTheEarlierBuffer) {
+  HttpRequestUpdate update;
+  update.set_source_url_static(LITERAL);
+  apply_check(update, "1.1.0", std::string(679, 'n'));
+  const char *kept = update.update_info.summary.data();
+  apply_check(update, "1.1.0", "", true);
+  EXPECT_TRUE(update.update_info.summary.empty());
+  EXPECT_LT(update.update_info.summary.capacity(), 679u);
+  expect_freed(kept);
+}
+
+// A client older than 1.21 brings the notes back with a new check only when one dropped them, not when the
+// manifest has none
+TEST_F(HttpRequestUpdateTest, SummaryDroppedOnlyWhenACheckDroppedNotes) {
+  HttpRequestUpdate update;
+  update.set_source_url_static(LITERAL);
+  const update::UpdateEntity &entity = update;
+  apply_check(update, "1.1.0", "notes");
+  EXPECT_FALSE(entity.summary_dropped());
+  apply_check(update, "1.1.0", "", true);
+  EXPECT_TRUE(entity.summary_dropped());
+  apply_check(update, "1.1.0", "");  // the manifest has no notes
+  EXPECT_FALSE(entity.summary_dropped());
+  apply_check(update, "1.0.0", "", true);  // up to date
+  EXPECT_FALSE(entity.summary_dropped());
 }
 
 }  // namespace esphome::http_request::testing

@@ -1908,6 +1908,10 @@ void APIConnection::complete_authentication_() {
     this->send_time_request();
   }
 #endif
+#if defined(USE_UPDATE) && !defined(USE_UPDATE_SUMMARY)
+  if (!this->client_supports_api_version(1, 21))  // reads the release notes from the device, not the manifest
+    this->parent_->recheck_dropped_update_summaries();
+#endif
 #ifdef USE_ZWAVE_PROXY
   if (zwave_proxy::global_zwave_proxy != nullptr) {
     zwave_proxy::global_zwave_proxy->api_connection_authenticated(this);

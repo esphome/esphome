@@ -34,6 +34,11 @@ APIServer *global_api_server = nullptr;  // NOLINT(cppcoreguidelines-avoid-non-c
 static constexpr uint32_t NOISE_PSK_PREF_HASH = 88491486UL;
 #endif
 
+#if defined(USE_UPDATE) && !defined(USE_UPDATE_SUMMARY)
+// Action call timeouts use their call id, which is never 0
+static constexpr uint32_t UPDATE_RECHECK_ID = 0;
+#endif
+
 #if defined(USE_API_NOISE) && defined(USE_OTA_ENCRYPTION_PROVISIONED)
 bool load_saved_noise_psk(noise::psk_t &out) {
   SavedNoisePsk saved;
@@ -913,6 +918,18 @@ void APIServer::send_action_response_json_(uint32_t action_call_id, bool success
 
 #ifdef USE_UPDATE
 // Remove in 2027.7.0, when only MQTT and automations keep the notes
+#ifndef USE_UPDATE_SUMMARY
+void APIServer::recheck_dropped_update_summaries() {
+  // Deferred: a check blocks the loop for its download on platforms without a task for it
+  this->defer(UPDATE_RECHECK_ID, []() {
+    for (auto *update : App.get_updates()) {
+      if (update->summary_dropped())
+        update->check();
+    }
+  });
+}
+#endif
+
 bool APIServer::update_summary_needed() const {
   for (const auto &client : this->active_clients()) {
     if (!client->client_supports_api_version(1, 21))  // 1.21 clients read the notes from the manifest
