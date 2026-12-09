@@ -93,7 +93,9 @@ CALIBRATE_SCHEMA = cv.Schema(
     {
         cv.Required(CONF_ID): cv.use_id(M5StackAIN420MAComponent),
         cv.Optional(CONF_CHANNEL, default=0): cv.int_range(min=0, max=3),
-        cv.Required(CONF_REFERENCE_CURRENT): cv.templatable(cv.float_range(min=0.01, max=655.35)),
+        cv.Required(CONF_REFERENCE_CURRENT): cv.templatable(
+            cv.float_range(min=0.01, max=655.35)
+        ),
     }
 )
 
