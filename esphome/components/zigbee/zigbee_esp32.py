@@ -468,7 +468,20 @@ def _validate_custom_attribute(config):
                 f"{CONF_REPORT} can only be used together with {CONF_ACCESS} or {CONF_ID}",
                 path=[CONF_REPORT],
             )
-
+    if (length := config.get(CONF_MAX_LENGTH)) and config[CONF_TYPE] != "STRING":
+        raise cv.Invalid(
+            f"{CONF_MAX_LENGTH} can only be used together with type 'string'",
+            path=[CONF_MAX_LENGTH],
+        )
+    if (
+        length
+        and (value := config.get(CONF_VALUE))
+        and (len(value.encode("utf-8")) > length)
+    ):
+        raise cv.Invalid(
+            f"'{value}' does not fit in string length '{length}' defined by {CONF_MAX_LENGTH}",
+            path=[CONF_MAX_LENGTH],
+        )
     return config
 
 
@@ -480,6 +493,7 @@ _ESP32_ATTRIBUTE_SCHEMA = cv.Schema(
         cv.Optional(CONF_ACCESS): cv.enum(ATTR_ACCESS, upper=True),
         cv.Optional(CONF_VALUE): cv.valid,
         cv.Optional(CONF_REPORT): cv.enum(REPORT, lower=True),
+        cv.Optional(CONF_MAX_LENGTH): cv.int_range(1, 254),
     }
 )
 
