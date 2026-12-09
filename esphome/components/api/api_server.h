@@ -209,8 +209,8 @@ class APIServer final : public Component
     return {this->clients_.data(), this->clients_.data() + this->api_connection_count_};
   }
 #ifdef USE_UPDATE
-  /// True when every connected client reads update release notes from the manifest
-  bool all_clients_read_update_manifest() const;
+  /// True while a connected client older than 1.21 needs the update release notes from the device
+  bool update_summary_needed() const;
 #endif
 
 #ifdef USE_API_HOMEASSISTANT_STATES

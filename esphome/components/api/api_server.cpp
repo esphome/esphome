@@ -912,12 +912,13 @@ void APIServer::send_action_response_json_(uint32_t action_call_id, bool success
 #endif  // USE_API_USER_DEFINED_ACTION_RESPONSES
 
 #ifdef USE_UPDATE
-bool APIServer::all_clients_read_update_manifest() const {
+// Remove in 2027.7.0, when only MQTT and automations keep the notes
+bool APIServer::update_summary_needed() const {
   for (const auto &client : this->active_clients()) {
-    if (!client->client_reads_update_manifest())
-      return false;
+    if (!client->client_supports_api_version(1, 21))  // 1.21 clients read the notes from the manifest
+      return true;
   }
-  return true;
+  return false;
 }
 #endif
 
