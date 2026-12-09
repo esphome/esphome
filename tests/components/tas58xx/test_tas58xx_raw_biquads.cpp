@@ -3,6 +3,7 @@
 #include <vector>
 
 #include "common.h"
+#include "esphome/components/switch/switch.h"
 
 namespace esphome::tas58xx::testing {
 
@@ -676,6 +677,28 @@ TEST(TAS58xxRawBiquads, StatusReadFailureBeforeAudioClearsOnTheNextRead) {
   amp.amp.update();  // the mute is forced but no EQ write failed
   EXPECT_FALSE(amp.amp.status_has_warning());
   amp.loop_until_idle();
+}
+
+// The activate switch is only published in these tests, never written
+static void activate_not_written(switch_::Switch * /*entity*/, bool /*state*/) {}
+
+// An on_turn_on automation of the activate switch runs inside setup(); the EQ write it starts keeps its loop
+TEST(TAS58xxRawBiquads, MixerChangeWhenTheActivateSwitchTurnsOnAtBootWritesTheEq) {
+  Amp amp(&TAS5805M_MODEL);
+  amp.amp.add_raw_biquad(0, 0, WORDS_A);
+  switch_::ApplySwitch<activate_not_written> activate;
+  amp.amp.set_activate_switch(&activate);
+  activate.add_on_state_callback([&amp](bool state) {
+    if (state)
+      amp.amp.apply_mixer_mode(MIXER_MODE_MONO);
+  });
+  amp.setup();
+  // Without update() or an audio start
+  amp.loop_until_idle();
+  EXPECT_EQ(biquad_at(amp.bus, 0x24, 0x18), BYTES_A);
+  EXPECT_EQ(biquad_at(amp.bus, 0x26, 0x54), BYTES_A);
+  EXPECT_FALSE(amp.amp.eq_force_mute());
+  EXPECT_FALSE(amp.bus.chip_muted());
 }
 
 }  // namespace esphome::tas58xx::testing
