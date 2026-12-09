@@ -169,7 +169,9 @@ void HttpRequestUpdate::update_task(void *params) {
 
     bool valid = false;
     {  // Scope to ensure JsonDocument is destroyed before deallocating buffer
-      valid = json::parse_json(data, read_index, [info, keep_summary = result->keep_summary](JsonObject root) -> bool {
+      // One pointer, so std::function keeps the lambda inline instead of on the heap
+      valid = json::parse_json(data, read_index, [result](JsonObject root) -> bool {
+        auto *info = &result->info;
         if (!root[ESPHOME_F("name")].is<const char *>() || !root[ESPHOME_F("version")].is<const char *>() ||
             !root[ESPHOME_F("builds")].is<JsonArray>()) {
           ESP_LOGE(TAG, "Manifest does not contain required fields");
@@ -197,7 +199,7 @@ void HttpRequestUpdate::update_task(void *params) {
             info->firmware_url = ota[ESPHOME_F("path")].as<std::string>();
             info->md5 = ota[ESPHOME_F("md5")].as<std::string>();
 
-            if (keep_summary && ota[ESPHOME_F("summary")].is<const char *>())
+            if (result->keep_summary && ota[ESPHOME_F("summary")].is<const char *>())
               info->summary = ota[ESPHOME_F("summary")].as<std::string>();
             if (ota[ESPHOME_F("release_url")].is<const char *>())
               info->release_url = ota[ESPHOME_F("release_url")].as<std::string>();
