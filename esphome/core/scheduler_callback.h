@@ -27,16 +27,18 @@ class SchedulerCallback {
                                       alignof(F) <= alignof(uintptr_t) && std::is_trivially_copyable_v<F>;
 
   template<typename F>
-    requires std::invocable<std::decay_t<F> &>
+    requires std::invocable<std::decay_t<F> &> || std::invocable<std::decay_t<F> &, uintptr_t>
   SchedulerCallback(F &&f) {
     using D = std::decay_t<F>;
     if constexpr (FITS_INLINE<D>) {
-      this->invoke_ = [](SchedulerCallback *self) { (*std::launder(reinterpret_cast<D *>(self->bytes_)))(); };
+      this->invoke_ = [](SchedulerCallback *self, uintptr_t key) {
+        call_(*std::launder(reinterpret_cast<D *>(self->bytes_)), key);
+      };
       ::new (this->bytes_) D(std::forward<F>(f));
     } else {
       this->invoke_ = &SchedulerCallback::invoke_boxed;
       this->boxed_.obj = ::new D(std::forward<F>(f));
-      this->boxed_.run = [](void *obj) { (*static_cast<D *>(obj))(); };
+      this->boxed_.run = [](void *obj, uintptr_t key) { call_(*static_cast<D *>(obj), key); };
       if constexpr (std::is_trivially_destructible_v<D> && alignof(D) <= __STDCPP_DEFAULT_NEW_ALIGNMENT__) {
         this->boxed_.release = static_cast<void (*)(void *)>(&::operator delete);  // one for all such types
       } else {
@@ -59,7 +61,15 @@ class SchedulerCallback {
 
   SchedulerCallback() : invoke_(nullptr) {}  // a SchedulerItem's slot, filled by take_()
 
-  void run_() { this->invoke_(this); }
+  /// key is the item's key, so a callable taking a uintptr_t (DelayAction) need not capture what the key holds
+  void run_(uintptr_t key) { this->invoke_(this, key); }
+  template<typename D> static void call_(D &f, uintptr_t key) {
+    if constexpr (std::invocable<D &, uintptr_t>) {
+      f(key);
+    } else {
+      f();
+    }
+  }
   /// Frees a boxed callable
   void release_() {
     const bool boxed = this->invoke_ == &SchedulerCallback::invoke_boxed;
@@ -85,14 +95,14 @@ class SchedulerCallback {
 #ifdef ESPHOME_DEBUG_SCHEDULER
   [[noreturn]] static void report_dropped();  // defined in scheduler.cpp
 #endif
-  static void invoke_boxed(SchedulerCallback *self) { self->boxed_.run(self->boxed_.obj); }
+  static void invoke_boxed(SchedulerCallback *self, uintptr_t key) { self->boxed_.run(self->boxed_.obj, key); }
 
-  void (*invoke_)(SchedulerCallback *self);
+  void (*invoke_)(SchedulerCallback *self, uintptr_t key);
   union {
     alignas(uintptr_t) unsigned char bytes_[INLINE_WORDS * sizeof(uintptr_t)];  // an inline callable
     struct {
       void *obj;
-      void (*run)(void *obj);
+      void (*run)(void *obj, uintptr_t key);
       void (*release)(void *obj);
     } boxed_;
   };

@@ -51,6 +51,30 @@ TEST(SchedulerCallbackStorage, InlineAndBoxedCallbacksSeeTheirCaptures) {
   EXPECT_EQ(run_words<SchedulerCallback::INLINE_WORDS>(), 321u);
 }
 
+// A callable taking a uintptr_t gets its timer's key, inline or boxed; a self-keyed timer's key is the pointer
+TEST(SchedulerCallbackStorage, KeyedCallbackReceivesItsKey) {
+  Scheduler scheduler;
+  int inline_self = 0;
+  int boxed_self = 0;
+  uintptr_t inline_key = 0;
+  uintptr_t boxed_key = 0;
+  std::string text;
+  auto inline_f = [out = &inline_key](uintptr_t key) { *out = key; };
+  auto boxed_f = [s = std::string("boxed"), out = &boxed_key, t = &text](uintptr_t key) {
+    *out = key;
+    *t = s;
+  };
+  static_assert(SchedulerCallback::FITS_INLINE<decltype(inline_f)>);
+  static_assert(!SchedulerCallback::FITS_INLINE<decltype(boxed_f)>);
+  scheduler.set_timeout(&inline_self, 1, std::move(inline_f));
+  scheduler.set_timeout(&boxed_self, 1, std::move(boxed_f));
+  run_due(scheduler);
+  EXPECT_EQ(inline_key, reinterpret_cast<uintptr_t>(&inline_self));
+  EXPECT_EQ(boxed_key, reinterpret_cast<uintptr_t>(&boxed_self));
+  EXPECT_EQ(text, "boxed");
+  scheduler.trim_freelist();
+}
+
 // An inline interval keeps its own copy of the captures, so a mutable lambda's state carries over between runs
 TEST(SchedulerCallbackStorage, InlineIntervalKeepsMutableState) {
   Scheduler scheduler;
