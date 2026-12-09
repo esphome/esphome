@@ -35,6 +35,8 @@ class UpdateEntity : public EntityBase {
   void perform() { this->perform(false); }
   virtual void perform(bool force) = 0;
   virtual void check() = 0;
+  /// Manifest a client can read the release notes from when update_info.summary is empty, or nullptr
+  virtual const char *get_manifest_url() const { return nullptr; }
 
   const UpdateInfo &update_info = update_info_;
   const UpdateState &state = state_;

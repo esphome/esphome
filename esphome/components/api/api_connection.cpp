@@ -1840,6 +1840,11 @@ uint16_t APIConnection::try_send_update_state(EntityBase *entity, APIConnection 
     resp.title = StringRef(update->update_info.title);
     resp.release_summary = StringRef(update->update_info.summary);
     resp.release_url = StringRef(update->update_info.release_url);
+    const char *manifest_url = update->get_manifest_url();
+    if (manifest_url != nullptr && update->update_info.summary.empty()) {
+      resp.manifest_url = StringRef(manifest_url);
+      resp.chip_family = ProgmemStringRef(ESPHOME_PSTR(ESPHOME_VARIANT), sizeof(ESPHOME_VARIANT) - 1);
+    }
   }
   return fill_and_encode_entity_state(update, resp, conn, remaining_size);
 }

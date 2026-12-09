@@ -196,8 +196,11 @@ void HttpRequestUpdate::update_task(void *params) {
             info->firmware_url = ota[ESPHOME_F("path")].as<std::string>();
             info->md5 = ota[ESPHOME_F("md5")].as<std::string>();
 
+#ifdef USE_HTTP_REQUEST_UPDATE_SUMMARY
+            // API clients read the summary from the manifest themselves; only MQTT and automations need a copy
             if (ota[ESPHOME_F("summary")].is<const char *>())
               info->summary = ota[ESPHOME_F("summary")].as<std::string>();
+#endif
             if (ota[ESPHOME_F("release_url")].is<const char *>())
               info->release_url = ota[ESPHOME_F("release_url")].as<std::string>();
 

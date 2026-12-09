@@ -2,6 +2,7 @@ import esphome.codegen as cg
 from esphome.components import ota, update
 import esphome.config_validation as cv
 from esphome.const import CONF_SOURCE
+from esphome.core import CORE
 from esphome.types import ConfigType
 
 from .. import CONF_HTTP_REQUEST_ID, HttpRequestComponent, http_request_ns
@@ -38,5 +39,9 @@ async def to_code(config: ConfigType) -> None:
     cg.add(var.set_source_url_static(config[CONF_SOURCE]))
 
     ota.request_ota_component_state_listeners()
+
+    # API clients download the release notes from the manifest; MQTT and automations read the device's copy
+    if "mqtt" in CORE.loaded_integrations or update.CONF_ON_UPDATE_AVAILABLE in config:
+        cg.add_define("USE_HTTP_REQUEST_UPDATE_SUMMARY")
 
     await cg.register_component(var, config)

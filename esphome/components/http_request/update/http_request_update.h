@@ -48,6 +48,7 @@ class HttpRequestUpdate final : public update::UpdateEntity, public PollingCompo
   void set_source_url(const std::string &source_url) { this->set_source_url(source_url.data(), source_url.size()); }
   void set_source_url(const char *source_url, size_t len);
   const char *get_source_url() const { return this->source_url_; }
+  const char *get_manifest_url() const override { return this->source_url_; }
 
   void set_request_parent(HttpRequestComponent *request_parent) { this->request_parent_ = request_parent; }
   void set_ota_parent(OtaHttpRequestComponent *ota_parent) { this->ota_parent_ = ota_parent; }
