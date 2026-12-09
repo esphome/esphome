@@ -19,6 +19,13 @@ binary_sensor:
     on_press:
       then:
         - zigbee.report
+        - zigbee.setAttr:
+            id: zb_str_attr
+            value: |-
+               return x ? "on" : "off";
+        - zigbee.setAttr:
+            id: zb_int_attr
+            value: 5
 
 sensor:
   - platform: template
@@ -110,3 +117,10 @@ zigbee:
             value: 3
             access: READ_WRITE
             report: enable
+            id: zb_int_attr
+          - attribute_id: 2
+            type: string
+            value: test
+            access: READ_WRITE
+            report: enable
+            id: zb_str_attr
