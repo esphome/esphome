@@ -19,9 +19,9 @@ RGBWWLightOutput = rgbww_ns.class_("RGBWWLightOutput", light.LightOutput)
 
 
 CONFIG_SCHEMA = cv.All(
-    light.RGB_LIGHT_SCHEMA.extend(
+    light.light_schema(RGBWWLightOutput, light.LightType.RGB)
+    .extend(
         {
-            cv.GenerateID(CONF_OUTPUT_ID): cv.declare_id(RGBWWLightOutput),
             cv.Required(CONF_RED): cv.use_id(output.FloatOutput),
             cv.Required(CONF_GREEN): cv.use_id(output.FloatOutput),
             cv.Required(CONF_BLUE): cv.use_id(output.FloatOutput),
@@ -31,7 +31,8 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_WARM_WHITE_COLOR_TEMPERATURE): cv.color_temperature,
             cv.Optional(CONF_COLOR_INTERLOCK, default=False): cv.boolean,
         }
-    ).extend(light.CONSTANT_BRIGHTNESS_SCHEMA),
+    )
+    .extend(light.CONSTANT_BRIGHTNESS_SCHEMA),
     cv.has_none_or_all_keys(
         [CONF_COLD_WHITE_COLOR_TEMPERATURE, CONF_WARM_WHITE_COLOR_TEMPERATURE]
     ),

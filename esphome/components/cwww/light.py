@@ -14,15 +14,16 @@ cwww_ns = cg.esphome_ns.namespace("cwww")
 CWWWLightOutput = cwww_ns.class_("CWWWLightOutput", light.LightOutput)
 
 CONFIG_SCHEMA = cv.All(
-    light.RGB_LIGHT_SCHEMA.extend(
+    light.light_schema(CWWWLightOutput, light.LightType.RGB)
+    .extend(
         {
-            cv.GenerateID(CONF_OUTPUT_ID): cv.declare_id(CWWWLightOutput),
             cv.Required(CONF_COLD_WHITE): cv.use_id(output.FloatOutput),
             cv.Required(CONF_WARM_WHITE): cv.use_id(output.FloatOutput),
             cv.Optional(CONF_COLD_WHITE_COLOR_TEMPERATURE): cv.color_temperature,
             cv.Optional(CONF_WARM_WHITE_COLOR_TEMPERATURE): cv.color_temperature,
         }
-    ).extend(light.CONSTANT_BRIGHTNESS_SCHEMA),
+    )
+    .extend(light.CONSTANT_BRIGHTNESS_SCHEMA),
     cv.has_none_or_all_keys(
         [CONF_COLD_WHITE_COLOR_TEMPERATURE, CONF_WARM_WHITE_COLOR_TEMPERATURE]
     ),

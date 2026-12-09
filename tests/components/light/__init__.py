@@ -20,6 +20,8 @@ def override_manifest(manifest: ComponentManifestOverride) -> None:
         cg.add_define("USE_LIGHT_COLOR_TEMPERATURE_PRIORITY")
         # Relative brightness of white channels of unequal light output
         cg.add_define("USE_LIGHT_WHITE_RELATIVE_BRIGHTNESS")
+        # Color modes and transitions, compiled in unless every light is on/off only
+        cg.add_define("USE_LIGHT_BRIGHTNESS")
 
     manifest.to_code = to_code_testing
     manifest.dependencies = manifest.dependencies + ["json"]
