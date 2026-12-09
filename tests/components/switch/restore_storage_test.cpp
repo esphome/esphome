@@ -14,8 +14,8 @@ namespace fs = std::filesystem;
 class TestSwitch : public Switch {
  public:
   void write_state(bool state) override {}
-  /// The preference key is derived from object_id_hash_; two instances with the same value share stored state.
-  void set_test_id(uint32_t hash) { this->object_id_hash_ = hash; }
+  /// The preference key is derived from entity_key_; two instances with the same value share stored state.
+  void set_test_id(uint32_t hash) { this->entity_key_ = hash; }
 };
 
 class SwitchRestoreStorageTest : public ::testing::Test {
@@ -25,7 +25,6 @@ class SwitchRestoreStorageTest : public ::testing::Test {
     fs::remove_all(this->temp_dir_);
     fs::create_directories(this->temp_dir_);
     setenv("ESPHOME_PREFDIR", this->temp_dir_.c_str(), 1);
-    App.pre_setup("test_switch_storage", strlen("test_switch_storage"), "", 0);
     host::setup_preferences();
     // Host preferences also keep an in-memory store, which would leak between tests and GTEST_REPEAT iterations.
     host::host_preferences->reset();
