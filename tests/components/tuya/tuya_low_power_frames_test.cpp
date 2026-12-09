@@ -514,6 +514,25 @@ TEST_F(TuyaLowPowerFrames, VersionZeroWriteBackAfterAnUnreportedWriteGoesOut) {
   EXPECT_EQ(sent[0].payload, (std::vector<uint8_t>{0x01, 0x01, 0x00, 0x01, 0x00}));
 }
 
+TEST_F(TuyaLowPowerFrames, VersionZeroWriteTheMcuNeverReportsStopsWaiting) {
+  this->handshake_(0);
+  this->uart_.sent();
+  this->receive_(200, {0x00, 0x02, {}});
+  this->receive_(300, {0x00, 0x05, {0x01, 0x01, 0x00, 0x01, 0x00}});
+  this->step_(800);
+  this->uart_.sent();
+  this->tuya_.set_boolean_datapoint_value(1, true);
+  this->step_(1400);
+  ASSERT_EQ(this->uart_.sent().size(), 1u);
+  this->receive_(1450, {0x00, 0x09, {}});
+  // The MCU rejected the write without a report: off stays the MCU's value, and setting it again sends nothing
+  this->step_(1400 + 12000);
+  this->uart_.sent();
+  this->tuya_.set_boolean_datapoint_value(1, false);
+  this->step_(1400 + 12010);
+  EXPECT_TRUE(this->uart_.sent().empty());
+}
+
 TEST_F(TuyaLowPowerFrames, VersionThreeWriteBackDuringTheFallbackStatusQueryGoesOut) {
   this->synchronize_v3_();
   this->tuya_.set_boolean_datapoint_value(1, true);

@@ -220,6 +220,7 @@ class TuyaUART final : public Tuya, public uart::UARTDevice {
   uint32_t lp_mcu_wake_pulse_until_{0};
   uint32_t lp_mcu_woken_ms_{0};  // End of the last wake pulse
   uint32_t lp_mcu_heard_ms_{0};  // Last valid frame from the MCU
+  uint32_t lp_write_sent_ms_{0};
   enum class ProductProbe : uint8_t { PRODUCT_PROBE_NONE, PRODUCT_PROBE_QUEUED, PRODUCT_PROBE_DIRECT };
   // A product query waiting for the wake pulse to end.
   ProductProbe lp_probe_pending_{ProductProbe::PRODUCT_PROBE_NONE};

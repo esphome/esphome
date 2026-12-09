@@ -319,11 +319,10 @@ void TuyaUART::process_low_power_queue_() {
   this->command_queue_.erase(next);
   if (is_low_power_write(command)) {
     this->lp_write_datapoint_ = command.payload[0];
+    this->lp_write_sent_ms_ = now;
     if (this->lp_v3_)
       command.cmd = static_cast<TuyaCommandType>(0x06);
   }
-  // A partial frame kept by an idle flush must not merge into the reply
-  this->reader_.drop_kept();
   this->send_low_power_raw_command_(command);
 }
 
