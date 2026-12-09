@@ -605,7 +605,7 @@ def _builtin_component_cache_path() -> Path | None:
     if not _esphome_manages_idf():
         return None
     target = variant_to_idf_target(CORE.data[KEY_ESP32][KEY_VARIANT])
-    return _get_idf_path() / ".esphome_component_lists" / f"{target}.json"
+    return _get_idf_path() / ".esphome_component_lists_v2" / f"{target}.json"
 
 
 def load_cached_builtin_components() -> list[str] | None:
