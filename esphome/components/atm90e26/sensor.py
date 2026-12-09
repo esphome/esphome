@@ -85,8 +85,7 @@ CONFIG_SCHEMA = (
 async def to_code(config: ConfigType) -> None:
     var = await spi.new_spi_component(config)
 
-    sensors = sensor.sub_sensors(config, hub=var)
-    await sensors.each(
+    await sensor.sub_sensors(config, hub=var).each(
         CONF_VOLTAGE,
         CONF_CURRENT,
         CONF_POWER,
@@ -94,8 +93,8 @@ async def to_code(config: ConfigType) -> None:
         CONF_POWER_FACTOR,
         CONF_FORWARD_ACTIVE_ENERGY,
         CONF_REVERSE_ACTIVE_ENERGY,
+        CONF_FREQUENCY,
     )
-    await sensors(CONF_FREQUENCY, var.set_freq_sensor)
     cg.add(var.set_line_freq(config[CONF_LINE_FREQUENCY]))
     cg.add(var.set_meter_constant(config[CONF_METER_CONSTANT]))
     cg.add(var.set_pl_const(config[CONF_PL_CONST]))

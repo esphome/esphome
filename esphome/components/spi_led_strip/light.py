@@ -26,13 +26,14 @@ def _validate_global_brightness(config: ConfigType) -> ConfigType:
 
 
 CONFIG_SCHEMA = cv.All(
-    light.ADDRESSABLE_LIGHT_SCHEMA.extend(
+    light.light_schema(SpiLedStrip, light.LightType.ADDRESSABLE)
+    .extend(
         {
-            cv.GenerateID(CONF_OUTPUT_ID): cv.declare_id(SpiLedStrip),
             cv.Optional(CONF_NUM_LEDS, default=1): cv.positive_not_null_int,
             cv.Optional(CONF_USE_GLOBAL_BRIGHTNESS, default=False): cv.boolean,
         }
-    ).extend(spi.spi_device_schema(False, "1MHz")),
+    )
+    .extend(spi.spi_device_schema(False, "1MHz")),
     _validate_global_brightness,
 )
 
