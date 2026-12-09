@@ -65,11 +65,18 @@ void ThermostatClimate::setup() {
   this->publish_state();
 }
 
+// A timer started after the loop time was read (by another timer's callback in the same pass) has started > now;
+// it has run for 0 ms, not the wrapped difference
+static uint32_t timer_elapsed(const ThermostatClimateTimer &timer, uint32_t now) {
+  const uint32_t elapsed = now - timer.started;
+  return static_cast<int32_t>(elapsed) < 0 ? 0 : elapsed;
+}
+
 void ThermostatClimate::loop() {
   uint32_t now = App.get_loop_component_start_time();
   for (uint8_t i = 0; i < THERMOSTAT_TIMER_COUNT; i++) {
     auto &timer = this->timer_[i];
-    if (timer.active && (now - timer.started >= timer.time)) {
+    if (timer.active && timer_elapsed(timer, now) >= timer.time) {
       timer.active = false;
       this->call_timer_callback_(static_cast<ThermostatClimateTimerIndex>(i));
     }
@@ -1310,7 +1317,7 @@ void ThermostatClimate::set_timer_duration_in_sec_(ThermostatClimateTimerIndex t
   if (this->timer_[timer_index].active) {
     // Timer is running, calculate elapsed time and adjust if needed
     uint32_t current_time = App.get_loop_component_start_time();
-    uint32_t elapsed = current_time - this->timer_[timer_index].started;
+    uint32_t elapsed = timer_elapsed(this->timer_[timer_index], current_time);
 
     if (elapsed >= new_duration_ms) {
       // Timer should complete immediately (including when new_duration_ms is 0)

@@ -326,8 +326,7 @@ async def to_code(config: ConfigType) -> None:
         CONF_HARMONIC_POWER,
         CONF_PEAK_CURRENT,
     )
-    await sensors(CONF_FREQUENCY, var.set_freq_sensor)
-    await sensors(CONF_CHIP_TEMPERATURE)
+    await sensors.each(CONF_FREQUENCY, CONF_CHIP_TEMPERATURE)
     cg.add(var.set_line_freq(config[CONF_LINE_FREQUENCY]))
     cg.add(var.set_current_phases(config[CONF_CURRENT_PHASES]))
     cg.add(var.set_pga_gain(config[CONF_GAIN_PGA]))
