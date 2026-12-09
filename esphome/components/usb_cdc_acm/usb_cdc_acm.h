@@ -4,13 +4,13 @@
 
 #include "esphome/core/component.h"
 #include "esphome/core/event_pool.h"
+#include "esphome/core/helpers.h"
 #include "esphome/core/lock_free_queue.h"
 #include "esphome/components/uart/uart_component.h"
 
 #include <array>
 #include <atomic>
 #include <cstring>
-#include <functional>
 #ifdef USE_ZEPHYR
 #include <zephyr/device.h>
 #include <zephyr/sys/ring_buffer.h>
@@ -58,8 +58,8 @@ inline esp_err_t ringbuf_read_bytes(RingbufHandle_t ring_buf, uint8_t *out_buf, 
 #endif
 
 // Callback types for line coding and line state changes
-using LineCodingCallback = std::function<void(uint32_t bit_rate, uint8_t stop_bits, uint8_t parity, uint8_t data_bits)>;
-using LineStateCallback = std::function<void(bool dtr, bool rts)>;
+using LineCodingCallback = Callback<void(uint32_t bit_rate, uint8_t stop_bits, uint8_t parity, uint8_t data_bits)>;
+using LineStateCallback = Callback<void(bool dtr, bool rts)>;
 
 // Event types
 enum CDCEventType : uint8_t {
@@ -117,8 +117,12 @@ class USBCDCACMInstance final : public uart::UARTComponent, public Parented<USBC
 #endif
 
   // Callback registration for line coding and line state changes
-  void set_line_coding_callback(LineCodingCallback callback) { this->line_coding_callback_ = std::move(callback); }
-  void set_line_state_callback(LineStateCallback callback) { this->line_state_callback_ = std::move(callback); }
+  template<typename F> void set_line_coding_callback(F &&callback) {
+    this->line_coding_callback_ = LineCodingCallback::create(std::forward<F>(callback));
+  }
+  template<typename F> void set_line_state_callback(F &&callback) {
+    this->line_state_callback_ = LineStateCallback::create(std::forward<F>(callback));
+  }
 
   // Called from USB core task context queues event for processing in main loop
   void queue_line_coding_event(uint32_t bit_rate, uint8_t stop_bits, uint8_t parity, uint8_t data_bits);
@@ -198,14 +202,13 @@ class USBCDCACMInstance final : public uart::UARTComponent, public Parented<USBC
   // them; atomic<uint8_t> inlines correctly on all platforms.
   std::atomic<uint8_t> usb_tx_busy_{0};
 #endif
-  // Running total of bytes dropped by write_array() (never reset), and the timestamp
-  // of the last "buffer full" log line (throttled so a sustained host stall doesn't
-  // flood the log).
+  // Running total of bytes dropped by write_array() (never reset), and the throttle on its
+  // "buffer full" log line so a sustained host stall doesn't flood the log.
   size_t tx_dropped_bytes_{0};
-  uint32_t tx_dropped_log_ms_{0};
+  RateLimiter<LOG_THROTTLE_MS> tx_drop_log_;
   // User-registered callbacks (called from main loop)
-  LineCodingCallback line_coding_callback_{nullptr};
-  LineStateCallback line_state_callback_{nullptr};
+  LineCodingCallback line_coding_callback_{};
+  LineStateCallback line_state_callback_{};
   // RX buffer for peek functionality
   uint8_t peek_buffer_{0};
   bool has_peek_{false};
