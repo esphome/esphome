@@ -1,3 +1,4 @@
+#include "esphome/core/defines.h"
 #if defined(USE_HOST) && defined(USE_UPDATE)
 #include <gtest/gtest.h>
 
@@ -13,12 +14,16 @@
 
 namespace esphome::api::testing {
 
-// Connects one client per given API minor version (major 1) and asks whether the device must keep the notes
+// Connects a client per given API minor version (major 1) and asks whether the device must keep the notes
 class UpdateSummaryNeededTest : public ::testing::Test {
  protected:
   void TearDown() override { global_api_server = nullptr; }
 
   static bool summary_needed(std::initializer_list<uint16_t> minors) {
+    if (minors.size() > MAX_API_CONNECTIONS) {
+      ADD_FAILURE() << "more clients than MAX_API_CONNECTIONS";
+      return false;
+    }
     APIServer server;
     for (uint16_t minor : minors) {
       int fds[2];
@@ -36,9 +41,10 @@ class UpdateSummaryNeededTest : public ::testing::Test {
 
 TEST_F(UpdateSummaryNeededTest, NoClients) { EXPECT_FALSE(summary_needed({})); }
 
-TEST_F(UpdateSummaryNeededTest, OnlyClientsThatReadTheManifest) { EXPECT_FALSE(summary_needed({21, 22})); }
+// One client each: the test build allows a single API connection
+TEST_F(UpdateSummaryNeededTest, ClientThatReadsTheManifest) { EXPECT_FALSE(summary_needed({21})); }
 
-TEST_F(UpdateSummaryNeededTest, AnOlderClientKeepsTheNotes) { EXPECT_TRUE(summary_needed({21, 20})); }
+TEST_F(UpdateSummaryNeededTest, OlderClientKeepsTheNotes) { EXPECT_TRUE(summary_needed({20})); }
 
 }  // namespace esphome::api::testing
 #endif  // USE_HOST && USE_UPDATE
