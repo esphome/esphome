@@ -281,6 +281,8 @@ class _InlineAction:
     statements: list[str]
     # None for control flow, which always needs the stop checks of a merged run
     emit: Callable[[], MockObj] | None
+    # False for a condition that runs no user code, so it cannot stop the automation
+    can_stop: bool = True
 
 
 @dataclass(frozen=True)
@@ -289,6 +291,7 @@ class _InlineCondition:
 
     expression: str
     emit: Callable[[], MockObj]
+    can_stop: bool = True
 
 
 @dataclass
@@ -394,14 +397,32 @@ def _plan_statements(plan: list[MockObj | list[_InlineAction]] | None) -> list[s
     return _run_statements(plan[0]) if plan else []
 
 
-def _if_statements(
-    condition: str, then: list[str], otherwise: list[str] | None
+def _condition_statements(
+    condition: MockObj | _InlineCondition, args: TemplateArgsType
 ) -> list[str]:
-    # The condition itself can stop the automation
+    """Evaluate ``condition`` into ``esphome__condition``, then stop if it stopped the automation."""
+    statements = [
+        f"const bool esphome__condition = {_condition_expression(condition, args)};"
+    ]
+    if _condition_can_stop(condition):
+        statements.append(_STOP_CHECK)
+    return statements
+
+
+def _condition_can_stop(condition: MockObj | _InlineCondition) -> bool:
+    # An object may be a lambda or anything else that runs user code
+    return not isinstance(condition, _InlineCondition) or condition.can_stop
+
+
+def _if_statements(
+    condition: MockObj | _InlineCondition,
+    args: TemplateArgsType,
+    then: list[str],
+    otherwise: list[str] | None,
+) -> list[str]:
     statements = [
         "{",
-        f"const bool esphome__condition = {condition};",
-        _STOP_CHECK,
+        *_condition_statements(condition, args),
         "if (esphome__condition) {",
         *then,
     ]
@@ -678,10 +699,11 @@ def _apply_function(
     template_arg: cg.TemplateArguments,
     args: TemplateArgsType,
     statements: list[str],
+    can_stop: bool = True,
 ) -> MockObj:
     """Emit the generated function and declare ``id_`` as the ``ApplyAction`` or
     ``ApplyCondition`` templated on it, so ``play()`` calls it directly."""
-    action = _inline_action(id_, return_type, template_arg, args, statements)
+    action = _inline_action(id_, return_type, template_arg, args, statements, can_stop)
     return _COLLECTED_ACTION if _collect_action(action) else action.emit()
 
 
@@ -691,12 +713,13 @@ def _inline_action(
     template_arg: cg.TemplateArguments,
     args: TemplateArgsType,
     statements: list[str],
+    can_stop: bool = True,
 ) -> _InlineAction:
     def emit() -> MockObj:
         fn = apply_static_function(id_, return_type, _apply_params(args), statements)
         return cg.new_Pvariable(id_, cg.TemplateArguments(fn, *template_arg))
 
-    return _InlineAction(id_, statements, emit)
+    return _InlineAction(id_, statements, emit, can_stop)
 
 
 def apply_statements_action(
@@ -1029,6 +1052,7 @@ def register_apply_condition(
     A ``cg.std_string`` constant stays in flash on ESP8266 and supports only ``==`` or ``!=``
     against a ``std::string`` or ``StringRef`` member; other string types are plain literals.
     ``defaults`` fills absent keys at code generation only, so the validated config is unchanged.
+    The check itself must not run user code; only a lambda value can.
     Generates one static predicate and an ``ApplyCondition`` templated on it.
     """
     call = check if isinstance(check, ApplyCall) else ApplyCall(check)
@@ -1055,6 +1079,8 @@ def register_apply_condition(
             template_arg,
             args,
             [f"return {parent}->{check};"],
+            # A lambda value is user code, which can stop the automation
+            can_stop=any(isinstance(value, Lambda) for value in values),
         )
 
     register_condition(name, ApplyCondition, schema)(builder)
@@ -1340,7 +1366,10 @@ async def condition_group_to_code(
 
         operator = " || " if condition_id.type is OrCondition else " && "
         check = operator.join(_condition_expression(item, args) for item in items)
-        _collect_action(_InlineAction(condition_id, [f"return {check};"], emit))
+        can_stop = any(_condition_can_stop(item) for item in items)
+        _collect_action(
+            _InlineAction(condition_id, [f"return {check};"], emit, can_stop)
+        )
         return _COLLECTED_ACTION
     conditions = await build_condition_list(config, template_arg, args)
     return _new_condition_group(condition_id, template_arg, conditions)
@@ -1373,6 +1402,7 @@ async def not_condition_to_code(
                 lambda: cg.new_Pvariable(
                     condition_id, template_arg, _condition_object(item)
                 ),
+                _condition_can_stop(item),
             )
         )
         return _COLLECTED_ACTION
@@ -1518,7 +1548,8 @@ async def if_action_to_code(
         return _collect_control_flow(
             action_id,
             _if_statements(
-                _condition_expression(condition, args),
+                condition,
+                args,
                 _plan_statements(then_actions),
                 _plan_statements(else_actions) if has_else else None,
             ),
@@ -1630,7 +1661,8 @@ async def choose_action_to_code(
         statements = None if else_actions is None else _plan_statements(else_actions)
         for condition, then_actions in reversed(built):
             statements = _if_statements(
-                _condition_expression(condition, args),
+                condition,
+                args,
                 _plan_statements(then_actions),
                 statements,
             )
@@ -1677,8 +1709,7 @@ async def while_action_to_code(
             action_id,
             [
                 "while (true) {",
-                f"const bool esphome__condition = {_condition_expression(condition, args)};",
-                _STOP_CHECK,
+                *_condition_statements(condition, args),
                 "if (!esphome__condition)\n  break;",
                 *_plan_statements(actions),
                 _STOP_CHECK,
@@ -1942,7 +1973,7 @@ async def _build_condition_or_inline(
             f"'return <expression>;' statement, not {collected.statements}"
         )
     expression = collected.statements[0].removeprefix("return ").removesuffix(";")
-    return _InlineCondition(expression, collected.emit)
+    return _InlineCondition(expression, collected.emit, collected.can_stop)
 
 
 def _emit_inline_run(

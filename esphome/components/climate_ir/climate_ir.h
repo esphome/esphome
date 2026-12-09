@@ -26,7 +26,9 @@ ESPHOME_ALWAYS_INLINE optional<IRCode> find_ir_code(const IRCode (&table)[N], ui
   const int index = find_ir_code_index(table, N, key, match_code);
   if (index < 0)
     return {};
-  return IRCode{progmem_read_byte(&table[index].value), progmem_read_byte(&table[index].code)};
+  // Built field by field: copying the whole entry into the optional goes through the stack on ESP32.
+  const auto &entry = progmem_load(&table[index]);
+  return IRCode{entry.value, entry.code};
 }
 
 /// The code for value (or, with match_code, the value for code), or fallback when the table has no such entry.

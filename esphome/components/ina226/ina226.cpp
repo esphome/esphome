@@ -2,7 +2,6 @@
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 #include "esphome/core/hal.h"
-#include <cinttypes>
 
 namespace esphome::ina226 {
 
@@ -66,16 +65,7 @@ void INA226Component::setup() {
   if (!this->setup_check(this->write_byte_16(INA226_REGISTER_CONFIG, config.raw)))
     return;
 
-  // lsb is multiplied by 1000000 to store it as an integer value
-  uint32_t lsb = static_cast<uint32_t>(ceilf(this->max_current_a_ * 1000000.0f / 32768));
-
-  this->calibration_lsb_ = lsb;
-
-  auto calibration = uint32_t(0.00512f / (lsb * this->shunt_resistance_ohm_ / 1000000.0f));
-
-  ESP_LOGV(TAG, "    Using LSB=%" PRIu32 " calibration=%" PRIu32, lsb, calibration);
-
-  if (!this->setup_check(this->write_byte_16(INA226_REGISTER_CALIBRATION, calibration)))
+  if (!this->setup_check(this->write_byte_16(INA226_REGISTER_CALIBRATION, this->calibration_)))
     return;
 
 #ifdef USE_INA226_ALERT
