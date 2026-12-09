@@ -41,9 +41,8 @@ FsError FileRef::report_(const LogString *what, FsError error) const {
 bool FileRef::set_path(const char *path) {
   if (!this->valid_path_(path))
     return false;
-  const size_t len = strlen(path);
   // The new path may be part of the current one, from get_path()
-  memmove(this->path_.get(), path, len + 1);
+  memmove(this->path_.get(), path, strlen(path) + 1);
   this->path_changes_++;
   return true;
 }

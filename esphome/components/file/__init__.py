@@ -1,3 +1,5 @@
+from typing import Any
+
 from esphome import automation
 import esphome.codegen as cg
 from esphome.components import filesystem, logger, storage, time as time_
@@ -42,13 +44,10 @@ FsError = cg.esphome_ns.namespace("filesystem").enum("FsError", is_class=True)
 
 
 def _validate_path_length(config: ConfigType) -> ConfigType:
-    if (path := config.get(CONF_PATH)) is not None and len(path.encode()) > config[
-        CONF_MAX_PATH_LENGTH
-    ]:
-        raise cv.Invalid(
-            f"The path is longer than {CONF_MAX_PATH_LENGTH} ({config[CONF_MAX_PATH_LENGTH]} bytes)",
-            path=[CONF_PATH],
-        )
+    limit = config[CONF_MAX_PATH_LENGTH]
+    if len(config.get(CONF_PATH, "").encode()) > limit:
+        msg = f"The path is longer than {CONF_MAX_PATH_LENGTH} ({limit} bytes)"
+        raise cv.Invalid(msg, path=[CONF_PATH])
     return config
 
 
@@ -117,65 +116,53 @@ def _check_new_path(name: str, config: ConfigType, key: str) -> None:
         )
 
 
-SET_PATH_SCHEMA = cv.maybe_simple_value(
-    {
-        cv.GenerateID(): cv.use_id(FileRef),
-        cv.Required(CONF_PATH): cv.templatable(filesystem.validate_path),
-    },
-    key=CONF_PATH,
-)
-_set_path_builder = automation.apply_action_builder(
+def _register_new_path_action(
+    name: str, schema: cv.Schema, key: str, field: automation.ApplyCall
+) -> None:
+    """Register an action that changes the path, checking a literal new path at build time."""
+    builder = automation.apply_action_builder(name, schema, field)
+
+    @automation.register_action(name, automation.ApplyAction, schema, synchronous=True)
+    async def new_path_to_code(
+        config: ConfigType, *args: Any, **kwargs: Any
+    ) -> MockObj:
+        if config.get(CONF_UPDATE_PATH, True):
+            _check_new_path(name, config, key)
+        return await builder(config, *args, **kwargs)
+
+
+_register_new_path_action(
     "file.set_path",
-    SET_PATH_SCHEMA,
-    automation.ApplyField(CONF_PATH, "set_path", cg.std_string),
+    cv.maybe_simple_value(
+        {
+            cv.GenerateID(): cv.use_id(FileRef),
+            cv.Required(CONF_PATH): cv.templatable(filesystem.validate_path),
+        },
+        key=CONF_PATH,
+    ),
+    CONF_PATH,
+    automation.ApplyCall("set_path({})", ((CONF_PATH, cg.std_string),)),
 )
-
-
-@automation.register_action(
-    "file.set_path", automation.ApplyAction, SET_PATH_SCHEMA, synchronous=True
-)
-async def file_set_path_to_code(
-    config: ConfigType,
-    action_id: ID,
-    template_arg: cg.TemplateArguments,
-    args: TemplateArgsType,
-) -> MockObj:
-    _check_new_path("file.set_path", config, CONF_PATH)
-    return await _set_path_builder(config, action_id, template_arg, args)
 
 
 automation.register_apply_action(
     "file.remove", FILE_ID_SCHEMA, automation.ApplyCall("remove()")
 )
 
-RENAME_SCHEMA = cv.Schema(
-    {
-        cv.GenerateID(): cv.use_id(FileRef),
-        cv.Required(CONF_TO): cv.templatable(filesystem.validate_path),
-        cv.Optional(CONF_UPDATE_PATH, default=True): cv.boolean,
-    }
-)
-_rename_builder = automation.apply_action_builder(
+_register_new_path_action(
     "file.rename",
-    RENAME_SCHEMA,
+    cv.Schema(
+        {
+            cv.GenerateID(): cv.use_id(FileRef),
+            cv.Required(CONF_TO): cv.templatable(filesystem.validate_path),
+            cv.Optional(CONF_UPDATE_PATH, default=True): cv.boolean,
+        }
+    ),
+    CONF_TO,
     automation.ApplyCall(
         "rename({}, {})", ((CONF_TO, cg.std_string), (CONF_UPDATE_PATH, cg.bool_))
     ),
 )
-
-
-@automation.register_action(
-    "file.rename", automation.ApplyAction, RENAME_SCHEMA, synchronous=True
-)
-async def file_rename_to_code(
-    config: ConfigType,
-    action_id: ID,
-    template_arg: cg.TemplateArguments,
-    args: TemplateArgsType,
-) -> MockObj:
-    if config[CONF_UPDATE_PATH]:
-        _check_new_path("file.rename", config, CONF_TO)
-    return await _rename_builder(config, action_id, template_arg, args)
 
 
 automation.register_apply_action(
@@ -291,10 +278,9 @@ async def file_write_to_code(
             now = await automation.call_user_lambda(source, args, cg.ESPTime)
         else:
             now = f"{automation.parent_ref(await cg.get_variable(source))}->now()"
-        # Not const: strftime_to() is not a const method
-        bind = f"ESPTime esphome__time = {now};"
         statements = [
-            bind,
+            # Not const: strftime_to() is not a const method
+            f"ESPTime esphome__time = {now};",
             "char esphome__text[ESPTime::STRFTIME_BUFFER_SIZE];",
             f"const size_t esphome__len = esphome__time.strftime_to(esphome__text, {cg.safe_exp(text[CONF_TIME_FORMAT])});",
             f"{parent}->write(esphome__text, esphome__len, {append});",
