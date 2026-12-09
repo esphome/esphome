@@ -296,6 +296,9 @@ void HttpRequestUpdate::apply_check_(TaskResult *result) {
   if (trigger_update_available) {
     this->get_update_available_trigger()->trigger(this->update_info_);
   }
+  // A client that reads the notes from the device connected while this check ran; its own recheck was refused
+  if (this->summary_dropped() && summary_needed())
+    this->update();
 }
 
 void HttpRequestUpdate::perform(bool force) {
