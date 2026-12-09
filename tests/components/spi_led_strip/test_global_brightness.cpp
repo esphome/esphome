@@ -179,6 +179,50 @@ TEST(GlobalBrightnessAccessor, ReadBackIsStable) {
   }
 }
 
+// Below the lowest step every lit channel shows the same level, so a copy must keep all of them lit
+TEST(GlobalBrightnessAccessor, CopyKeepsTheLitChannelsBelowTheLowestStep) {
+  StripFixture strip(2.8);
+  strip.correction.set_max_brightness(Color(204, 153, 255));
+  strip.correction.set_local_brightness(1);
+  strip.accessor.set(0, Color(192, 255, 0));
+  ASSERT_EQ(strip.frame(0), (Frame{0xE1, 0, 1, 1}));
+  strip.accessor.set(0, strip.accessor.get(0));
+  EXPECT_EQ(strip.frame(0), (Frame{0xE1, 0, 1, 1}));
+}
+
+// Every mix of red and green that can fall below the lowest step: all of them at the lowest brightnesses, and the
+// low values at higher brightnesses
+TEST(GlobalBrightnessAccessor, DarkPixelsReadBackStable) {
+  int failures = 0;
+  for (const Color max_brightness : {Color(255, 255, 255), Color(204, 153, 255)}) {
+    StripFixture strip(2.8);
+    strip.correction.set_max_brightness(max_brightness);
+    for (const int brightness : {1, 2, 3, 4, 5, 6, 7, 8, 16, 32, 64, 128, 255}) {
+      strip.correction.set_local_brightness(brightness);
+      const int limit = brightness <= 8 ? 256 : 64;
+      for (int red = 0; red < limit; red++) {
+        for (int green = 0; green < limit; green++) {
+          for (const int blue : {0, 100, 255}) {
+            strip.accessor.set(0, Color(red, green, blue));
+            const Frame written = strip.frame(0);
+            strip.accessor.set(0, strip.accessor.get(0));
+            bool ok = strip.frame(0) == written;
+            for (uint8_t channel = COLOR_CHANNEL_R; ok && channel <= COLOR_CHANNEL_B; channel++) {
+              strip.accessor.set_channel(0, channel, strip.accessor.get_channel(0, channel));
+              ok = strip.frame(0) == written;
+            }
+            if (!ok && failures++ < 10) {
+              ADD_FAILURE() << "max=" << int(max_brightness.r) << "," << int(max_brightness.g)
+                            << " brightness=" << brightness << " color=" << red << "," << green << "," << blue;
+            }
+          }
+        }
+      }
+    }
+  }
+  EXPECT_EQ(failures, 0);
+}
+
 // Below the lowest step the strongest channel stays lit and a weaker one does not, as the 8-bit path does it
 TEST(GlobalBrightnessAccessor, KeepsTheStrongestChannelBelowTheLowestStep) {
   StripFixture strip(2.8);

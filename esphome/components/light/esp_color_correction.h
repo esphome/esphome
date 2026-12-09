@@ -32,6 +32,7 @@ inline uint8_t gamma_table_reverse_search(const uint16_t *table, uint16_t target
 class ESPColorCorrection {
  public:
   void set_max_brightness(const Color &max_brightness) { this->max_brightness_ = max_brightness; }
+  const Color &get_max_brightness() const { return this->max_brightness_; }
   void set_local_brightness(uint8_t local_brightness) { this->local_brightness_ = local_brightness; }
 #ifdef USE_LIGHT_POWER_ESTIMATION
   // The current limit's factor, applied after gamma
