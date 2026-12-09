@@ -75,9 +75,22 @@ void HLW8032Component::parse_data_(uint8_t state_reg, const uint8_t *frame) {
 
   const bool state_overflow =
       (state_reg & STATE_REG_CORRECTION_MASK) == STATE_REG_CORRECTION_MASK && (state_reg & STATE_REG_OVERFLOW_MASK);
-  if (!state_overflow && this->overflow_state_reg_ != 0) {
-    ESP_LOGD(TAG, "State REG overflow cleared (0x%02X)", state_reg);
-    this->overflow_state_reg_ = 0;
+  // Log each change of the overflow state once; 0 means no overflow
+  const uint8_t overflow_state_reg = state_overflow ? state_reg : 0;
+  if (overflow_state_reg != this->overflow_state_reg_) {
+    if (state_overflow) {
+      ESP_LOGW(TAG,
+               "State REG overflow (0x%02X):\n"
+               "  Voltage REG overflows: %s\n"
+               "  Current REG overflows: %s\n"
+               "  Power REG overflows: %s\n"
+               "  Voltage/Current/Power Parameter REGs not usable: %s\n",
+               state_reg, YESNO(state_reg & VOLTAGE_OVERFLOW_BIT), YESNO(state_reg & CURRENT_OVERFLOW_BIT),
+               YESNO(state_reg & POWER_OVERFLOW_BIT), YESNO(state_reg & PARAM_REG_USABLE_BIT));
+    } else {
+      ESP_LOGD(TAG, "State REG overflow cleared (0x%02X)", state_reg);
+    }
+    this->overflow_state_reg_ = overflow_state_reg;
   }
 
   // Parse data frame
@@ -102,18 +115,6 @@ void HLW8032Component::parse_data_(uint8_t state_reg, const uint8_t *frame) {
     }
     if (state_reg & POWER_OVERFLOW_BIT) {
       have_power = false;
-    }
-
-    if (this->overflow_state_reg_ != state_reg) {
-      ESP_LOGW(TAG,
-               "State REG overflow (0x%02X):\n"
-               "  Voltage REG overflows: %s\n"
-               "  Current REG overflows: %s\n"
-               "  Power REG overflows: %s\n"
-               "  Voltage/Current/Power Parameter REGs not usable: %s\n",
-               state_reg, YESNO(state_reg & VOLTAGE_OVERFLOW_BIT), YESNO(state_reg & CURRENT_OVERFLOW_BIT),
-               YESNO(state_reg & POWER_OVERFLOW_BIT), YESNO(state_reg & PARAM_REG_USABLE_BIT));
-      this->overflow_state_reg_ = state_reg;
     }
 
     if (state_reg & PARAM_REG_USABLE_BIT) {
