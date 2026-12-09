@@ -2190,26 +2190,27 @@ def final_validate(config) -> None:
             )
         variant = config[CONF_VARIANT]
         if variant in NVS_ENCRYPTION_HMAC_VARIANTS:
-            if nvs_enc[CONF_MIGRATE_PLAINTEXT] and CORE.using_arduino:
-                # initArduino() starts the encrypted NVS before preferences can copy the plaintext
-                errs.append(
-                    cv.Invalid(
-                        f"'{CONF_MIGRATE_PLAINTEXT}' is not supported with the Arduino framework, "
-                        "which starts NVS before the data can be moved. Use 'type: esp-idf'.",
-                        path=[
-                            CONF_FRAMEWORK,
-                            CONF_ADVANCED,
-                            CONF_NVS_ENCRYPTION,
-                            CONF_MIGRATE_PLAINTEXT,
-                        ],
-                    )
-                )
             if nvs_enc[CONF_MIGRATE_PLAINTEXT]:
+                if CORE.using_arduino:
+                    # initArduino() starts the encrypted NVS before preferences can copy the plaintext
+                    errs.append(
+                        cv.Invalid(
+                            f"'{CONF_MIGRATE_PLAINTEXT}' is not supported with the Arduino framework, "
+                            "which starts NVS before the data can be moved. Use 'type: esp-idf'.",
+                            path=[
+                                CONF_FRAMEWORK,
+                                CONF_ADVANCED,
+                                CONF_NVS_ENCRYPTION,
+                                CONF_MIGRATE_PLAINTEXT,
+                            ],
+                        )
+                    )
                 data_note = (
                     "Data saved before encryption was enabled is moved into the "
                     "encrypted storage on the first boot when possible. Migration "
                     "can fail and erase saved data, so back it up first. Disabling "
-                    "encryption later wipes the saved preferences once."
+                    "encryption later wipes the saved preferences once, and so "
+                    "does enabling it again."
                 )
             else:
                 data_note = (
@@ -4026,8 +4027,8 @@ async def to_code(config):
     # (no flash encryption required). The HMAC key is generated and burned into
     # the eFuse block on first boot if it is empty. With the scheme selected,
     # nvs_sec_provider registers it at startup and the default nvs_flash_init()
-    # (used in esp32/preferences.cpp) transparently performs the secure init, so
-    # no C++ changes are needed.
+    # (used in esp32/preferences.cpp) transparently performs the secure init.
+    # Only migrate_plaintext needs C++ code, to move the plaintext data first.
     if (nvs_enc := advanced.get(CONF_NVS_ENCRYPTION)) is not None:
         add_idf_sdkconfig_option("CONFIG_NVS_ENCRYPTION", True)
         add_idf_sdkconfig_option("CONFIG_NVS_SEC_KEY_PROTECT_USING_HMAC", True)
