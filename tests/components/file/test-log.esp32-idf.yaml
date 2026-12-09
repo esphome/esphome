@@ -21,3 +21,22 @@ file:
     filesystem_id: file_fat
     path: /uptime.log
     logger:
+
+esphome:
+  on_boot:
+    then:
+      - file.write:
+          id: file_log_uptime
+          text:
+            time_format: "%Y-%m-%d %H:%M:%S booted\n"
+      - file.write:
+          id: file_log_uptime
+          text:
+            time_format: "%H:%M\n"
+            time: sntp_time
+      - file.write:
+          id: file_log_uptime
+          append: false
+          text:
+            time_format: "%d/%m/%Y\n"
+            time: !lambda 'return ESPTime::from_epoch_local(86400);'

@@ -11,6 +11,7 @@ from esphome.const import (
     CONF_LOGGER,
     CONF_PATH,
     CONF_TEXT,
+    CONF_TIME,
     CONF_TIME_ID,
     CONF_TO,
 )
@@ -31,6 +32,7 @@ CONF_FILE_ID = "file_id"
 CONF_MAX_PATH_LENGTH = "max_path_length"
 CONF_MAX_SIZE = "max_size"
 CONF_PARENT_ONLY = "parent_only"
+CONF_TIME_FORMAT = "time_format"
 CONF_UPDATE_PATH = "update_path"
 
 file_ns = cg.esphome_ns.namespace("file")
@@ -198,21 +200,45 @@ automation.register_apply_action(
     automation.ApplyCall("make_directories({})", ((CONF_PARENT_ONLY, cg.bool_),)),
 )
 
-_FORMAT_SCHEMA = cv.All(
-    cv.Schema(
-        {
-            cv.Required(CONF_FORMAT): cv.string,
-            cv.Optional(CONF_ARGS, default=list): cv.ensure_list(cv.lambda_),
-        }
-    ),
-    logger.validate_printf,
-)
+
+def _validate_text_format(config: ConfigType) -> ConfigType:
+    if CONF_FORMAT in config:
+        if CONF_TIME in config:
+            raise cv.Invalid(
+                f"'{CONF_TIME}' goes with '{CONF_TIME_FORMAT}'", path=[CONF_TIME]
+            )
+        return logger.validate_printf({CONF_ARGS: [], **config})
+    if config.get(CONF_ARGS):
+        raise cv.Invalid(f"'{CONF_ARGS}' goes with '{CONF_FORMAT}'", path=[CONF_ARGS])
+    config.pop(CONF_ARGS, None)
+    if CONF_TIME not in config:
+        config[CONF_TIME] = cv.use_id(time_.RealTimeClock)(None)
+    return config
+
 
 FILE_WRITE_SCHEMA = cv.All(
     cv.Schema(
         {
             cv.GenerateID(): cv.use_id(FileRef),
-            cv.Optional(CONF_TEXT): cv.Any(_FORMAT_SCHEMA, cv.templatable(cv.string)),
+            # printf-style text, as in logger.log, or the time as strftime formats it, as in lvgl.
+            # Inline, not a module-level schema, so the language schema dump keeps it.
+            cv.Optional(CONF_TEXT): cv.Any(
+                cv.All(
+                    cv.Schema(
+                        {
+                            cv.Optional(CONF_FORMAT): cv.string,
+                            cv.Optional(CONF_ARGS): cv.ensure_list(cv.lambda_),
+                            cv.Optional(CONF_TIME_FORMAT): cv.string,
+                            cv.Optional(CONF_TIME): cv.templatable(
+                                cv.use_id(time_.RealTimeClock)
+                            ),
+                        }
+                    ),
+                    cv.has_exactly_one_key(CONF_FORMAT, CONF_TIME_FORMAT),
+                    _validate_text_format,
+                ),
+                cv.templatable(cv.string),
+            ),
             cv.Optional(CONF_DATA): cv.templatable(cv.ensure_list(cv.hex_uint8_t)),
             cv.Optional(CONF_APPEND, default=True): cv.boolean,
         }
@@ -258,6 +284,20 @@ async def file_write_to_code(
         statements = [
             bind,
             f"{parent}->write(esphome__text.data(), esphome__text.size(), {append});",
+        ]
+    elif isinstance(text, dict) and CONF_TIME_FORMAT in text:
+        source = text[CONF_TIME]
+        if isinstance(source, Lambda):
+            now = await automation.call_user_lambda(source, args, cg.ESPTime)
+        else:
+            now = f"{automation.parent_ref(await cg.get_variable(source))}->now()"
+        # Not const: strftime_to() is not a const method
+        bind = f"ESPTime esphome__time = {now};"
+        statements = [
+            bind,
+            "char esphome__text[ESPTime::STRFTIME_BUFFER_SIZE];",
+            f"const size_t esphome__len = esphome__time.strftime_to(esphome__text, {cg.safe_exp(text[CONF_TIME_FORMAT])});",
+            f"{parent}->write(esphome__text, esphome__len, {append});",
         ]
     elif isinstance(text, dict):
         # The args are C++ expressions, so they go through the lambda processing that resolves id()
