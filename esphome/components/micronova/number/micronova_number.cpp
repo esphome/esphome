@@ -22,7 +22,10 @@ void MicroNovaNumber::process_value_from_stove(int value_from_stove) {
   }
 
   if (value_from_stove < this->value_offset_) {
-    ESP_LOGW(TAG, "Raw value 0x%02X is below value offset %u, ignoring", value_from_stove, this->value_offset_);
+    // Most likely a wrong power_level_offset: publish NAN so the misconfiguration is visible
+    ESP_LOGW(TAG, "Raw value 0x%02X is below value offset %u, check the configured offset", value_from_stove,
+             this->value_offset_);
+    this->publish_state(NAN);
     return;
   }
 
@@ -41,9 +44,12 @@ void MicroNovaNumber::control(float value) {
     new_number = static_cast<uint8_t>(value);
   }
   new_number += this->value_offset_;
-  this->micronova_->queue_write_command(this->memory_location_, this->memory_address_, new_number);
   if (this->has_mirror_write_) {
-    this->micronova_->queue_write_command(this->mirror_location_, this->mirror_address_, new_number);
+    // Queue both writes as one unit so the setting and its mirror cannot get out of sync
+    this->micronova_->queue_write_command_pair(this->memory_location_, this->memory_address_, this->mirror_location_,
+                                               this->mirror_address_, new_number);
+  } else {
+    this->micronova_->queue_write_command(this->memory_location_, this->memory_address_, new_number);
   }
 }
 
