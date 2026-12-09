@@ -76,6 +76,14 @@ TEST_F(TcpUartDisconnect, CloseTurnDropsTheSession) {
   EXPECT_FLOAT_EQ(this->disconnects_.state, 1);
 }
 
+TEST_F(TcpUartDisconnect, CloseTurnWaitsTheReconnectIntervalLikeADrop) {
+  // The session has been open far longer than the reconnect interval.
+  set_loop_clock(60000);
+  this->uart_.loop();
+  this->uart_.close_turn();
+  EXPECT_TRUE(this->uart_.link().in_backoff());
+}
+
 TEST_F(TcpUartDisconnect, CountsACloseByThePeer) {
   this->loops(1);
   this->close_peer();

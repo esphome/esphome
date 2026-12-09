@@ -122,6 +122,8 @@ void TcpUart::close_turn() {
   }
 #endif
   this->link_.close();
+  // A dropped link waits the reconnect interval before the next attempt; so does this close.
+  this->link_.note_attempt();
 }
 
 void TcpUart::sync_link_() {
