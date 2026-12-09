@@ -127,6 +127,8 @@ class TestTAS58xx final : public TAS58xx {
   bool write_dsp_bytes(uint8_t book, uint8_t page, uint8_t reg, const uint8_t *data, uint8_t length) {
     return this->write_dsp_bytes_(book, page, reg, data, length);
   }
+  bool init() { return this->init_(); }
+  uint8_t mute_ramp_ms() { return this->mute_ramp_ms_(); }
 };
 
 // An amplifier on a DspBus, set up and with its clocks running
@@ -143,21 +145,23 @@ struct Amp {
   }
   // One main loop pass: loop() runs unless the component disabled it
   void loop() {
-    LoopBlockingGuard guard(nullptr, nullptr, millis());
+    LoopBlockingGuard guard(nullptr, nullptr, millis() + this->clock_ahead_ms);
     this->amp.call();
   }
-  // Loop passes until the loop disables itself; returns the number of passes
+  // Loop passes, 1 ms apart, until the loop disables itself; returns the number of passes
   int loop_until_idle(int limit = 100) {
     int passes = 0;
     while (!this->amp.is_idle() && passes < limit) {
       this->loop();
       passes++;
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
     EXPECT_LT(passes, limit) << "the loop never went idle";
     return passes;
   }
 
   DspBus bus;
+  uint32_t clock_ahead_ms{0};  // Loop clock this far ahead of millis(), to pass a wait without sleeping
   std::array<RawBiquad, 2 * TAS58XX_BIQUADS_PER_CHANNEL> biquad_storage{};
   TestTAS58xx amp;
 };

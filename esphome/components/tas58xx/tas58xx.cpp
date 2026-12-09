@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include "esphome/core/application.h"
 #include "esphome/core/hal.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
@@ -38,6 +39,8 @@ static constexpr uint8_t TAS58XX_AGAIN_MINUS_15_5DB = 0x1F;
 static constexpr uint8_t TAS58XX_GPIO_CTRL = 0x60;        // ADR_PIN_CTRL on TAS5805M: output enable, bit n for pin n
 static constexpr uint8_t TAS58XX_GPIO0_SEL = 0x61;        // ADR_PIN_CONFIG on TAS5805M: pin n is selected at 0x61 + n
 static constexpr uint8_t TAS58XX_GPIO_SEL_FAULTZ = 0x0B;  // pin function: FAULTZ output
+static constexpr uint8_t TAS58XX_FS_MON = 0x37;           // bits 3-0: detected input rate code
+static constexpr uint8_t TAS58XX_FS_MON_CODE_MASK = 0x0F;
 static constexpr uint8_t TAS58XX_POWER_STATE = 0x68;
 static constexpr uint8_t TAS58XX_CHAN_FAULT = 0x70;  // GLOBAL_FAULT1, GLOBAL_FAULT2 and OT_WARNING follow
 static constexpr uint8_t TAS58XX_FAULT_REGISTER_COUNT = 4;
@@ -61,6 +64,14 @@ static constexpr uint8_t TAS58XX_DSP_PAGE_BYTES = TAS58XX_DSP_PAGE_END - TAS58XX
 /* EQ biquads: book 0xAA, b0 b1 b2 a1 a2 as 5.27 fixed point big endian words */
 static constexpr uint8_t TAS58XX_EQ_BOOK = 0xAA;
 static constexpr uint8_t TAS58XX_BIQUAD_BYTES = 20;
+#ifdef USE_TAS58XX_EQ_MODE
+// What the TI tuning software writes for All Pass
+static constexpr std::array<uint32_t, 5> FLAT_BIQUAD{0x08000000, 0, 0, 0, 0};
+// Mute ramp from full volume: 254 steps of one input sample (DIG_VOL_CTRL2 at reset) plus 2 ms; no status when done
+static constexpr uint8_t MUTE_RAMP_48K_MS = 10;    // FS_MON code 0x9: 48 and 44.1 kHz
+static constexpr uint8_t MUTE_RAMP_96K_MS = 5;     // codes 0xB and 0xD: 88.2 to 192 kHz
+static constexpr uint8_t MUTE_RAMP_WORST_MS = 34;  // 8 kHz, other codes, FS error or failed read
+#endif
 #endif
 
 static constexpr uint32_t PDN_LOW_MS = 1;
@@ -79,6 +90,18 @@ static const LogString *power_state_name(uint8_t state) {
 
 // DSP coefficients can only be written while I2S clock runs, i.e. in Play (datasheet 7.5.3.1)
 static bool dsp_writable(uint8_t power_state) { return power_state == TAS58XX_CTRL_STATE_PLAY; }
+
+#ifdef USE_TAS58XX_RAW_BIQUADS
+// Channels a raw biquad applies to (left, right or both)
+static uint8_t channels_biquad_applies_to(const RawBiquad &biquad) {
+  uint8_t channels = 0;
+  for (const uint8_t channel : {TAS58XX_CHANNEL_LEFT, TAS58XX_CHANNEL_RIGHT}) {
+    if (biquad.bq[channel] != NO_BQ)
+      channels |= 1 << channel;
+  }
+  return channels;
+}
+#endif
 
 static const LogString *mixer_mode_name(MixerMode mixer_mode) {
   if (mixer_mode == MIXER_MODE_STEREO_INVERSE)
@@ -99,6 +122,9 @@ void TAS58xx::setup() {
   this->publish_active_(true);  // init_() leaves the device in play
 #ifdef USE_TAS58XX_RAW_BIQUADS
   this->disable_loop();  // write_dsp_() enables it when the EQ has work
+#endif
+#ifdef USE_TAS58XX_EQ_MODE
+  PUBLISH_STATE(this->eq_mode_switch_, this->eq_on_);
 #endif
 #ifdef USE_SELECT
   // After init, so an on_value handler acts on a ready amplifier and init does not undo it
@@ -344,20 +370,15 @@ void TAS58xx::write_dsp_() {
 }
 
 #ifdef USE_TAS58XX_RAW_BIQUADS
-void TAS58xx::add_raw_biquad(uint8_t left_bq, uint8_t right_bq, const std::array<uint32_t, 5> &words) {
-  this->raw_biquads_.push_back(RawBiquad{words, {left_bq, right_bq}, 0});
+void TAS58xx::add_raw_biquad(uint8_t left_bq, uint8_t right_bq, const std::array<uint32_t, 5> &words, bool always_on) {
+  this->raw_biquads_.push_back(RawBiquad{words, {left_bq, right_bq}, 0, always_on});
 }
 
 void TAS58xx::mark_eq_pending_() {
   this->eq_control_written_ = this->raw_biquads_.empty();
   this->eq_force_mute_ = !this->raw_biquads_.empty();
-  for (auto &biquad : this->raw_biquads_) {
-    biquad.channels_to_write = 0;
-    for (const uint8_t channel : {TAS58XX_CHANNEL_LEFT, TAS58XX_CHANNEL_RIGHT}) {
-      if (biquad.bq[channel] != NO_BQ)
-        biquad.channels_to_write |= 1 << channel;
-    }
-  }
+  for (auto &biquad : this->raw_biquads_)
+    biquad.channels_to_write = channels_biquad_applies_to(biquad);
 }
 
 void TAS58xx::restart_eq_write_() {
@@ -376,6 +397,23 @@ bool TAS58xx::eq_pending_() const {
       return true;
   }
   return false;
+}
+
+const uint8_t *TAS58xx::eq_control_bytes_() const {
+#ifdef USE_TAS58XX_EQ_MODE
+  if (!this->eq_on_ && this->raw_biquads_always_on_ == 0)
+    return this->model_->eq_control_bypass;
+#endif
+  return this->model_->eq_control_on;
+}
+
+const std::array<uint32_t, 5> &TAS58xx::raw_biquad_words_(const RawBiquad &biquad) const {
+#ifdef USE_TAS58XX_EQ_MODE
+  // When no entry has always on, use EQ Bypass instead
+  if (!this->eq_on_ && !biquad.always_on && this->raw_biquads_always_on_ != 0)
+    return FLAT_BIQUAD;
+#endif
+  return biquad.words;
 }
 
 void TAS58xx::biquad_location_(uint8_t channel, uint8_t bq, uint8_t &page, uint8_t &reg) const {
@@ -401,7 +439,7 @@ bool TAS58xx::write_next_eq_item_() {
   if (!this->eq_control_written_) {
     // No biquad is written before the EQ control
     if (!this->write_dsp_bytes_(model.eq_control_book, model.eq_control_page, model.eq_control_register,
-                                model.eq_control_on, model.eq_control_length))
+                                this->eq_control_bytes_(), model.eq_control_length))
       return false;
     this->eq_control_written_ = true;
     return true;
@@ -412,7 +450,7 @@ bool TAS58xx::write_next_eq_item_() {
       if (!(biquad.channels_to_write & pending))
         continue;
       const uint8_t bq = biquad.bq[channel];
-      if (!this->write_biquad_(channel, bq, biquad.words))
+      if (!this->write_biquad_(channel, bq, this->raw_biquad_words_(biquad)))
         return false;
       biquad.channels_to_write &= ~pending;
       return true;
@@ -434,9 +472,62 @@ bool TAS58xx::release_eq_force_mute_() {
 
 void TAS58xx::stop_eq_loop_() {
   this->eq_write_running_ = false;
+#ifdef USE_TAS58XX_EQ_MODE
+  // The loop restarts at audio start (output starts muted), at an update() retry, or
+  // from set_eq_mode(), which starts a new ramp wait
+  this->eq_ramp_wait_ = false;
+#endif
   this->high_freq_.stop();
   this->disable_loop();
 }
+
+#ifdef USE_TAS58XX_EQ_MODE
+bool TAS58xx::set_eq_mode(bool on) {
+  if (this->is_failed())
+    return false;
+  if (on == this->eq_on_)
+    return true;
+  // The forced mute holds the DSP until loop() writes the change; the mute bit is written even when already set
+  const bool forced = this->eq_force_mute_;
+  this->eq_force_mute_ = true;
+  if (!this->write_ctrl_state_(this->ctrl_state_, this->is_muted_)) {
+    this->eq_force_mute_ = forced;
+    ESP_LOGW(TAG, "[0x%02X] EQ mode not changed: mute write failed", this->address_);
+    return false;
+  }
+  this->eq_ramp_end_ms_ = millis() + this->mute_ramp_ms_();
+  this->eq_ramp_wait_ = true;
+  this->eq_on_ = on;
+  if (this->raw_biquads_always_on_ == 0) {
+    this->eq_control_written_ = false;
+  } else {
+    for (auto &biquad : this->raw_biquads_) {
+      if (!biquad.always_on)
+        biquad.channels_to_write = channels_biquad_applies_to(biquad);
+    }
+  }
+  ESP_LOGD(TAG, "[0x%02X] EQ %s requested", this->address_, on ? LOG_STR_LITERAL("on") : LOG_STR_LITERAL("off"));
+  this->high_freq_.start();
+  this->enable_loop();
+  return true;
+}
+
+uint8_t TAS58xx::mute_ramp_ms_() {
+  uint8_t fs_mon;
+  if (this->read_byte(TAS58XX_FS_MON, &fs_mon)) {
+    switch (fs_mon & TAS58XX_FS_MON_CODE_MASK) {
+      case 0x9:
+        return MUTE_RAMP_48K_MS;
+      case 0xB:
+      case 0xD:
+        return MUTE_RAMP_96K_MS;
+      default:
+        break;
+    }
+  }
+  return MUTE_RAMP_WORST_MS;
+}
+#endif
 
 void TAS58xx::eq_write_failed_(const LogString *message) {
   this->eq_failed_ = true;
@@ -453,6 +544,15 @@ void TAS58xx::loop() {
     this->stop_eq_loop_();
     return;
   }
+#ifdef USE_TAS58XX_EQ_MODE
+  // EQ writes start once the DSP mute ramp has ended, so nothing changes while the sound fades
+  // Signed: the cached loop time can be earlier than the millis() taken in set_eq_mode()
+  if (this->eq_ramp_wait_) {
+    if (static_cast<int32_t>(App.get_loop_component_start_time() - this->eq_ramp_end_ms_) < 0)
+      return;
+    this->eq_ramp_wait_ = false;
+  }
+#endif
   // The DSP must be in Play; read state once per set of EQ write loop calls
   // Book and page remain selected for the next loop call
   uint8_t power_state;
@@ -491,7 +591,12 @@ void TAS58xx::loop() {
       this->stop_eq_loop_();
       return;
     }
-    ESP_LOGD(TAG, "[0x%02X] EQ written: %u left, %u right biquads", this->address_, this->raw_biquads_left_,
+#ifdef USE_TAS58XX_EQ_MODE
+    const char *eq_state = this->eq_on_ ? LOG_STR_LITERAL("on ") : LOG_STR_LITERAL("off ");
+#else
+    const char *eq_state = LOG_STR_LITERAL("");
+#endif
+    ESP_LOGD(TAG, "[0x%02X] EQ %swritten: %u left, %u right biquads", this->address_, eq_state, this->raw_biquads_left_,
              this->raw_biquads_right_);
   }
   if (!this->release_eq_force_mute_()) {
@@ -558,6 +663,11 @@ void TAS58xx::dump_config() {
 #ifdef USE_TAS58XX_RAW_BIQUADS
   if (!this->raw_biquads_.empty()) {
     ESP_LOGCONFIG(TAG, "  Raw Biquads: %u left, %u right", this->raw_biquads_left_, this->raw_biquads_right_);
+#ifdef USE_TAS58XX_EQ_MODE
+    if (this->eq_mode_switch_ != nullptr) {
+      ESP_LOGCONFIG(TAG, "    Always On: %u", this->raw_biquads_always_on_);
+    }
+#endif
   }
 #endif
 #ifdef USE_BINARY_SENSOR
@@ -568,6 +678,9 @@ void TAS58xx::dump_config() {
 #endif
 #ifdef USE_SWITCH
   LOG_SWITCH("  ", "Activate", this->activate_switch_);
+#endif
+#ifdef USE_TAS58XX_EQ_MODE
+  LOG_SWITCH("  ", "EQ Mode", this->eq_mode_switch_);
 #endif
 #ifdef USE_SELECT
   LOG_SELECT("  ", "Mixer Mode", this->mixer_mode_select_);

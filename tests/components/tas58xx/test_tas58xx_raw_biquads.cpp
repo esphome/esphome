@@ -320,7 +320,7 @@ TEST(TAS58xxRawBiquads, UpdateKeepsTheWarningWhileTheEqIsHeld) {
 TEST(TAS58xxRawBiquads, DumpConfigWithRawBiquads) {
   Amp amp(&TAS5805M_MODEL);
   amp.amp.add_raw_biquad(0, 0, WORDS_A);
-  amp.amp.set_raw_biquad_counts(1, 1);
+  amp.amp.set_raw_biquad_counts(1, 1, 2);
   amp.setup();
   amp.amp.dump_config();  // logs the biquad counts
   EXPECT_TRUE(amp.amp.eq_force_mute());

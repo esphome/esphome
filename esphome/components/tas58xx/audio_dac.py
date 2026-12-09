@@ -16,18 +16,25 @@ from esphome.components.const import (
 )
 import esphome.config_validation as cv
 from esphome.const import CONF_CHANNEL, CONF_ENABLE_PIN, CONF_ID, CONF_MODEL
+from esphome.core import ID
 from esphome.cpp_generator import MockObj
+import esphome.final_validate as fv
 from esphome.types import ConfigType
+
+from . import DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
 
 DEPENDENCIES = ["i2c"]
 
+CONF_ALWAYS_ON = "always_on"
 CONF_ANALOG_GAIN = "analog_gain"
 CONF_COEFFICIENTS = "coefficients"
 CONF_DAC_MODE = "dac_mode"
+CONF_EQ_MODE = "eq_mode"
 CONF_FAULT_OUTPUT = "fault_output"
 CONF_IGNORE_ENABLE_PIN_WARNING = "ignore_enable_pin_warning"
+CONF_IGNORE_EQ_PROTECTION_CHECKS = "ignore_eq_protection_checks"
 CONF_MIXER_MODE = "mixer_mode"
 CONF_RAW_BIQUADS = "raw_biquads"
 CONF_TAS58XX_ID = "tas58xx_id"
@@ -67,6 +74,11 @@ WORD_MAX = 0xFFFFFFFF
 # The DSP runs at 96 kHz whatever the input rate (TI process flows SLOA263A, SLAA786A)
 DESIGN_SAMPLE_RATE = 96000.0
 BOOST_LIMIT_DB = 0.1
+# dB limit for pass filter that blocks 0 Hz or the top of the band
+PASS_FILTER_LIMIT_DB = -60.0
+PASS_FILTER_FLOOR_DB = -120.0  # shown as "below" this, as an exact zero is -inf dB
+# dB limit for a cut at 0 Hz or the top of the band that turning EQ off would remove, as a shelf makes
+END_CUT_LIMIT_DB = -6.0
 
 
 @dataclass(frozen=True)
@@ -141,6 +153,8 @@ RAW_BIQUAD_SCHEMA = cv.All(
             cv.Optional(CONF_CHANNEL): cv.one_of(
                 CHANNEL_LEFT, CHANNEL_RIGHT, CHANNEL_BOTH, lower=True
             ),
+            cv.Optional(CONF_ALWAYS_ON, default=True): cv.boolean,
+            cv.Optional(CONF_IGNORE_EQ_PROTECTION_CHECKS, default=False): cv.boolean,
         }
     ),
     cv.has_exactly_one_key(CONF_COEFFICIENTS, CONF_WORDS),
@@ -213,6 +227,84 @@ def peak_gain(values: list[float]) -> tuple[float, float]:
     return peak_db, w * DESIGN_SAMPLE_RATE / (2 * math.pi)
 
 
+def _end_gains_db(values: list[float]) -> list[tuple[float, str]]:
+    """Gain in dB at 0 Hz and at 48 kHz, as (gain in dB, frequency)"""
+    b0, b1, b2, a1, a2 = values
+    gains = []
+    # z = 1 at 0 Hz, z = -1 at 48 kHz (half the 96 kHz design rate)
+    for frequency, numerator, denominator in (
+        ("0 Hz", b0 + b1 + b2, 1 - a1 - a2),
+        ("48 kHz", b0 - b1 + b2, 1 + a1 - a2),
+    ):
+        gain = abs(numerator / denominator)
+        gains.append((20 * math.log10(gain) if gain > 0 else -math.inf, frequency))
+    return gains
+
+
+def pass_filter_gain(values: list[float]) -> tuple[float, str] | None:
+    """Check for a high/low pass filter: if the biquad blocks 0 Hz or 48 kHz with gain below -60 dB,
+    return (gain in dB, frequency); else None."""
+    for gain_db, frequency in _end_gains_db(values):
+        if gain_db < PASS_FILTER_LIMIT_DB:
+            return gain_db, frequency
+    return None
+
+
+def end_cut_gain(values: list[float]) -> tuple[float, str] | None:
+    """Check for a shelf that cuts 0 Hz or 48 kHz by more than 6 dB, short of a pass filter:
+    return (gain in dB, frequency); else None."""
+    for gain_db, frequency in _end_gains_db(values):
+        if PASS_FILTER_LIMIT_DB <= gain_db < END_CUT_LIMIT_DB:
+            return gain_db, frequency
+    return None
+
+
+def _check_protection(
+    entry: ConfigType, values: list[float], prefix: str, path: list[str | int]
+) -> None:
+    """Error on always_on: false on a high/low pass filter, unless ignore_eq_protection_checks: true.
+    Warn when that override is used, and when it is set on an entry that needs no override.
+    Warn on always_on: false on a shelf that cuts 0 Hz or 48 kHz by more than 6 dB."""
+    ignore = entry[CONF_IGNORE_EQ_PROTECTION_CHECKS]
+    blocked = None if entry[CONF_ALWAYS_ON] else pass_filter_gain(values)
+    if blocked is None:
+        if ignore:
+            _LOGGER.warning(
+                "%s%s has no effect here; it should be removed",
+                prefix,
+                CONF_IGNORE_EQ_PROTECTION_CHECKS,
+            )
+        if not entry[CONF_ALWAYS_ON] and (cut := end_cut_gain(values)) is not None:
+            gain_db, frequency = cut
+            _LOGGER.warning(
+                "%salways_on: false on a filter that cuts %s by %.0f dB: turning EQ off raises the level there "
+                "by %.0f dB",
+                prefix,
+                frequency,
+                -gain_db,
+                -gain_db,
+            )
+        return
+    if not ignore:
+        gain_db, frequency = blocked
+        gain = (
+            f"{gain_db:.0f} dB"
+            if gain_db > PASS_FILTER_FLOOR_DB
+            else f"below {PASS_FILTER_FLOOR_DB:.0f} dB"
+        )
+        raise cv.Invalid(
+            f"{prefix}always_on: false on a pass filter (gain {gain} at {frequency}): turning EQ off would remove "
+            "the filter and could damage driver. Remove always_on: false, or if it is definitely required, set "
+            "ignore_eq_protection_checks: true",
+            path + [CONF_ALWAYS_ON],
+        )
+    _LOGGER.warning(
+        "%salways_on: false on a pass filter is allowed by ignore_eq_protection_checks: true; turning EQ off "
+        "removes the filter and potentially exposes driver to damage",
+        prefix,
+    )
+
+
 def _validate_raw_biquad(entry: ConfigType, number: int, path: list[str | int]) -> None:
     # Checked on the words the DSP runs; sets channel to both when the filter does not boost
     values = [decode_word(word) for word in raw_biquad_words(entry)]
@@ -239,6 +331,12 @@ def _validate_raw_biquad(entry: ConfigType, number: int, path: list[str | int]) 
                 path,
             )
         entry[CONF_CHANNEL] = CHANNEL_BOTH
+    _check_protection(
+        entry,
+        values,
+        f"{CONF_RAW_BIQUADS}: entry {number} ({entry[CONF_CHANNEL]}): ",
+        path,
+    )
 
 
 def raw_biquad_bqs(biquads: list[ConfigType], pbtl: bool) -> list[tuple[int, int]]:
@@ -356,6 +454,36 @@ def _validate_config(config: ConfigType) -> ConfigType:
     return config
 
 
+def _has_eq_mode_switch(dac_id: ID) -> bool:
+    """Whether the DAC has an eq_mode switch (final validation)"""
+    return any(
+        CONF_EQ_MODE in entry
+        for entry in fv.platform_entries(
+            domain="switch", platform=DOMAIN, match={CONF_TAS58XX_ID: dac_id}
+        )
+    )
+
+
+def _final_validate(config: ConfigType) -> ConfigType:
+    if not (biquads := config.get(CONF_RAW_BIQUADS)):
+        return config
+    if not _has_eq_mode_switch(config[CONF_ID]):
+        for index, entry in enumerate(biquads):
+            if not entry[CONF_ALWAYS_ON]:
+                _LOGGER.warning(
+                    "%s: %s: entry %d (%s): always_on: false has no effect without an %s switch",
+                    config[CONF_ID],
+                    CONF_RAW_BIQUADS,
+                    index + 1,
+                    entry[CONF_CHANNEL],
+                    CONF_EQ_MODE,
+                )
+    return config
+
+
+FINAL_VALIDATE_SCHEMA = _final_validate
+
+
 CONFIG_SCHEMA = cv.All(
     cv.typed_schema(
         {name: _model_schema(model) for name, model in MODELS.items()},
@@ -402,6 +530,17 @@ async def to_code(config: ConfigType) -> None:
         words = cg.ArrayInitializer(
             *(cg.RawExpression(f"0x{word:08X}") for word in raw_biquad_words(entry))
         )
-        cg.add(var.add_raw_biquad(left_bq, right_bq, words))
-    # DSP biquads used per channel, for the logs
-    cg.add(var.set_raw_biquad_counts(*raw_biquad_counts(bqs)))
+        # add_raw_biquad() defaults always_on to true, so false is the only value passed
+        always_on = () if entry[CONF_ALWAYS_ON] else (False,)
+        cg.add(var.add_raw_biquad(left_bq, right_bq, words, *always_on))
+    # DSP biquads used per channel, and how many are always on
+    always_on_count = sum(
+        raw_biquad_counts(
+            [
+                bq
+                for bq, entry in zip(bqs, biquads, strict=True)
+                if entry[CONF_ALWAYS_ON]
+            ]
+        )
+    )
+    cg.add(var.set_raw_biquad_counts(*raw_biquad_counts(bqs), always_on_count))
