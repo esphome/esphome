@@ -1,5 +1,5 @@
 pylint==4.1.5
-ty==0.0.99
+ty==1.2.0
 ruff==0.17.6  # .pre-commit-config.yaml rev synced by script/sync_dependency_versions.py
 pyupgrade==3.22.0  # .pre-commit-config.yaml rev synced by script/sync_dependency_versions.py
 prek==0.6.0  # .github/workflows/ci.yml reads this pin
