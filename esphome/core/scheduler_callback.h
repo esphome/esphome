@@ -32,13 +32,13 @@ class SchedulerCallback {
     using D = std::decay_t<F>;
     if constexpr (FITS_INLINE<D>) {
       this->invoke_ = [](SchedulerCallback *self, uintptr_t key) {
-        call_(*std::launder(reinterpret_cast<D *>(self->bytes_)), key);
+        call(*std::launder(reinterpret_cast<D *>(self->bytes_)), key);
       };
       ::new (this->bytes_) D(std::forward<F>(f));
     } else {
       this->invoke_ = &SchedulerCallback::invoke_boxed;
       this->boxed_.obj = ::new D(std::forward<F>(f));
-      this->boxed_.run = [](void *obj, uintptr_t key) { call_(*static_cast<D *>(obj), key); };
+      this->boxed_.run = [](void *obj, uintptr_t key) { call(*static_cast<D *>(obj), key); };
       if constexpr (std::is_trivially_destructible_v<D> && alignof(D) <= __STDCPP_DEFAULT_NEW_ALIGNMENT__) {
         this->boxed_.release = static_cast<void (*)(void *)>(&::operator delete);  // one for all such types
       } else {
@@ -61,9 +61,9 @@ class SchedulerCallback {
 
   SchedulerCallback() : invoke_(nullptr) {}  // a SchedulerItem's slot, filled by take_()
 
-  /// key is the item's key, so a callable taking a uintptr_t (DelayAction) need not capture what the key holds
+  /// key: the item's key, passed to callables that take a uintptr_t (a pointer only for self-keyed timers)
   void run_(uintptr_t key) { this->invoke_(this, key); }
-  template<typename D> static void call_(D &f, uintptr_t key) {
+  template<typename D> static void call(D &f, uintptr_t key) {
     if constexpr (std::invocable<D &, uintptr_t>) {
       f(key);
     } else {

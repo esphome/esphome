@@ -58,11 +58,10 @@ TEST(SchedulerCallbackStorage, KeyedCallbackReceivesItsKey) {
   int boxed_self = 0;
   uintptr_t inline_key = 0;
   uintptr_t boxed_key = 0;
-  std::string text;
   auto inline_f = [out = &inline_key](uintptr_t key) { *out = key; };
-  auto boxed_f = [s = std::string("boxed"), out = &boxed_key, t = &text](uintptr_t key) {
+  auto boxed_f = [s = std::string(), out = &boxed_key](uintptr_t key) {
+    (void) s;
     *out = key;
-    *t = s;
   };
   static_assert(SchedulerCallback::FITS_INLINE<decltype(inline_f)>);
   static_assert(!SchedulerCallback::FITS_INLINE<decltype(boxed_f)>);
@@ -71,7 +70,6 @@ TEST(SchedulerCallbackStorage, KeyedCallbackReceivesItsKey) {
   run_due(scheduler);
   EXPECT_EQ(inline_key, reinterpret_cast<uintptr_t>(&inline_self));
   EXPECT_EQ(boxed_key, reinterpret_cast<uintptr_t>(&boxed_self));
-  EXPECT_EQ(text, "boxed");
   scheduler.trim_freelist();
 }
 

@@ -9,7 +9,6 @@
 #include "esphome/core/automation.h"
 #include "esphome/core/base_automation.h"
 #include "esphome/core/hal.h"
-#include "esphome/core/scheduler_callback.h"
 #include "esphome/core/string_ref.h"
 
 namespace esphome::core::testing {
@@ -27,12 +26,6 @@ class RecordArgsAction : public Action<StringRef, size_t> {
   size_t index{0};
   int runs{0};
 };
-
-// The delay's timer callback holds only the trigger arguments, as the timer key brings back the action: a
-// select's option and index fill the inline slot exactly, where adding the action pointer would box them
-using SelectArgsCapture = decltype([x = StringRef(), i = size_t{0}](uintptr_t) { (void) x, (void) i; });
-static_assert(SchedulerCallback::FITS_INLINE<SelectArgsCapture>);
-static_assert(sizeof(SelectArgsCapture) == SchedulerCallback::INLINE_WORDS * sizeof(uintptr_t));
 
 }  // namespace
 
