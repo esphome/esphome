@@ -27,8 +27,10 @@ class UpdateSummaryNeededTest : public ::testing::Test {
     APIServer server;
     for (uint16_t minor : minors) {
       int fds[2];
-      if (::socketpair(AF_UNIX, SOCK_STREAM, 0, fds) != 0)
+      if (::socketpair(AF_UNIX, SOCK_STREAM, 0, fds) != 0) {
         ADD_FAILURE() << "socketpair failed";
+        return false;
+      }
       ::close(fds[1]);
       auto conn = std::make_unique<APIConnection>(std::make_unique<socket::Socket>(fds[0]), &server);
       conn->client_api_version_major_ = 1;
