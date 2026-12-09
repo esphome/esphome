@@ -51,18 +51,20 @@ TEST(SchedulerCallbackStorage, InlineAndBoxedCallbacksSeeTheirCaptures) {
   EXPECT_EQ(run_words<SchedulerCallback::INLINE_WORDS>(), 321u);
 }
 
-// A callable taking a uintptr_t gets its timer's key, inline or boxed; a self-keyed timer's key is the pointer
+// A callable taking a Key gets its timer's key, inline or boxed; a self-keyed timer's key is the pointer. A callable
+// taking an integer is not handed the key, as nothing converts to Key.
 TEST(SchedulerCallbackStorage, KeyedCallbackReceivesItsKey) {
   Scheduler scheduler;
   int inline_self = 0;
   int boxed_self = 0;
   uintptr_t inline_key = 0;
   uintptr_t boxed_key = 0;
-  auto inline_f = [out = &inline_key](uintptr_t key) { *out = key; };
-  auto boxed_f = [s = std::string(), out = &boxed_key](uintptr_t key) {
+  auto inline_f = [out = &inline_key](SchedulerCallback::Key key) { *out = key.value; };
+  auto boxed_f = [s = std::string(), out = &boxed_key](SchedulerCallback::Key key) {
     (void) s;
-    *out = key;
+    *out = key.value;
   };
+  static_assert(!std::is_constructible_v<SchedulerCallback, decltype([](uint32_t) {})>);
   static_assert(SchedulerCallback::FITS_INLINE<decltype(inline_f)>);
   static_assert(!SchedulerCallback::FITS_INLINE<decltype(boxed_f)>);
   scheduler.set_timeout(&inline_self, 1, std::move(inline_f));
@@ -70,6 +72,18 @@ TEST(SchedulerCallbackStorage, KeyedCallbackReceivesItsKey) {
   run_due(scheduler);
   EXPECT_EQ(inline_key, reinterpret_cast<uintptr_t>(&inline_self));
   EXPECT_EQ(boxed_key, reinterpret_cast<uintptr_t>(&boxed_self));
+  scheduler.trim_freelist();
+}
+
+// A callable that can be called with no arguments is, even if it could also take the key
+TEST(SchedulerCallbackStorage, NullaryCallIsPreferred) {
+  Scheduler scheduler;
+  int self = 0;
+  uintptr_t seen = 1;
+  scheduler.set_timeout(&self, 1, [out = &seen](uintptr_t value = 0) { *out = value; });
+  scheduler.set_timeout(&seen, 1, [out = &seen](auto... key) { *out += sizeof...(key) * 100; });
+  run_due(scheduler);
+  EXPECT_EQ(seen, 0u);
   scheduler.trim_freelist();
 }
 

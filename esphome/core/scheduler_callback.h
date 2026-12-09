@@ -22,12 +22,18 @@ class SchedulerCallback {
  public:
   static constexpr size_t INLINE_WORDS = 3;
 
+  /// A timer's key, given to a callable that takes one; a struct so no integer parameter picks it up by accident.
+  /// A pointer only for self-keyed timers.
+  struct Key {
+    uintptr_t value;
+  };
+
   template<typename F>
   static constexpr bool FITS_INLINE = sizeof(F) <= INLINE_WORDS * sizeof(uintptr_t) &&
                                       alignof(F) <= alignof(uintptr_t) && std::is_trivially_copyable_v<F>;
 
   template<typename F>
-    requires std::invocable<std::decay_t<F> &> || std::invocable<std::decay_t<F> &, uintptr_t>
+    requires std::invocable<std::decay_t<F> &> || std::invocable<std::decay_t<F> &, Key>
   SchedulerCallback(F &&f) {
     using D = std::decay_t<F>;
     if constexpr (FITS_INLINE<D>) {
@@ -61,13 +67,13 @@ class SchedulerCallback {
 
   SchedulerCallback() : invoke_(nullptr) {}  // a SchedulerItem's slot, filled by take_()
 
-  /// key: the item's key, passed to callables that take a uintptr_t (a pointer only for self-keyed timers)
+  /// key: the item's key, passed only to callables that cannot be called without a Key
   void run_(uintptr_t key) { this->invoke_(this, key); }
   template<typename D> static void call(D &f, uintptr_t key) {
-    if constexpr (std::invocable<D &, uintptr_t>) {
-      f(key);
-    } else {
+    if constexpr (std::invocable<D &>) {
       f();
+    } else {
+      f(Key{key});
     }
   }
   /// Frees a boxed callable
