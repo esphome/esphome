@@ -41,9 +41,9 @@ FsError FileRef::report_(const LogString *what, FsError error) const {
 bool FileRef::set_path(const char *path) {
   if (!this->valid_path_(path))
     return false;
+  this->release_();
   // The new path may be part of the current one, from get_path()
   memmove(this->path_.get(), path, strlen(path) + 1);
-  this->path_changes_++;
   return true;
 }
 
@@ -70,6 +70,7 @@ uint32_t FileRef::get_size() const {
 }
 
 FsError FileRef::write(const void *data, size_t len, bool append) const {
+  this->release_();
   filesystem::File file = this->open(filesystem::OPEN_WRITE | filesystem::OPEN_CREATE |
                                      (append ? filesystem::OPEN_APPEND : filesystem::OPEN_TRUNCATE));
   FsError error = FsError::FS_ERROR_NONE;
@@ -95,6 +96,7 @@ FsError FileRef::write(const void *data, size_t len, bool append) const {
 FsError FileRef::rename(const char *to, bool update_path) {
   if (update_path ? !this->valid_path_(to) : to == nullptr)
     return FsError::FS_ERROR_INVALID;
+  this->release_();
   const FsError error = this->report_(LOG_STR("Rename of"), this->fs_->rename(this->target_(), to));
   if (error == FsError::FS_ERROR_NONE && update_path)
     this->set_path(to);
@@ -105,6 +107,7 @@ FsError FileRef::copy_to(const char *to) const {
   const char *from = this->target_();
   if (from != nullptr && to != nullptr && strcmp(from, to) == 0)
     return this->report_(LOG_STR("Copy of"), FsError::FS_ERROR_INVALID);
+  this->release_();
   filesystem::File src = this->open(filesystem::OPEN_READ);
   if (!src)
     return this->report_(LOG_STR("Copy of"), this->fs_->last_error());

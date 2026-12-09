@@ -44,7 +44,10 @@ class LogLineWriter {
 /// Writes every log line at or below a level to a file, each with a timestamp.
 class FileLog final : public Component {
  public:
-  FileLog(FileRef *file, uint8_t level, uint32_t max_size) : file_(file), max_size_(max_size), level_(level) {}
+  FileLog(FileRef *file, uint8_t level, uint32_t max_size) : file_(file), max_size_(max_size), level_(level) {
+    // Opened again at the next line
+    file->set_on_change({this, [](void *self) { static_cast<FileLog *>(self)->log_.close(); }});
+  }
 #ifdef USE_TIME
   void set_time(time::RealTimeClock *time) { this->time_ = time; }
 #endif
@@ -71,7 +74,6 @@ class FileLog final : public Component {
   uint32_t max_size_;
   uint32_t size_{0};
   uint8_t level_;
-  uint8_t path_changes_{0};
   bool unsynced_{false};
 };
 

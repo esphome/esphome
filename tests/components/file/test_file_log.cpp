@@ -106,6 +106,20 @@ TEST_F(FileLogTest, FollowsAPathChange) {
   EXPECT_NE(text.find("after rename\n"), std::string::npos);
 }
 
+TEST_F(FileLogTest, ClosesTheLogForChangesToTheFile) {
+  FileLog log(&this->ref_, ESPHOME_LOG_LEVEL_DEBUG, 0);
+  this->log_line_(log, "first");
+  EXPECT_EQ(this->ref_.copy_to("/backup.txt"), filesystem::FsError::FS_ERROR_NONE);
+  EXPECT_NE(this->fs_.contents["/backup.txt"].find("first\n"), std::string::npos);
+  EXPECT_EQ(this->ref_.write("marker\n", 7, true), filesystem::FsError::FS_ERROR_NONE);
+  this->log_line_(log, "second");
+  EXPECT_NE(this->fs_.contents["/log.txt"].find("marker\n"), std::string::npos);
+  EXPECT_NE(this->fs_.contents["/log.txt"].find("second\n"), std::string::npos);
+  EXPECT_EQ(this->ref_.remove(), filesystem::FsError::FS_ERROR_NONE);
+  this->log_line_(log, "third");
+  EXPECT_EQ(this->fs_.contents["/log.txt"].find("second"), std::string::npos);
+}
+
 TEST_F(FileLogTest, SyncsOnlyAfterAWrite) {
   FileLog log(&this->ref_, ESPHOME_LOG_LEVEL_DEBUG, 0);
   log.sync();

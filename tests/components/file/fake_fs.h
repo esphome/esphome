@@ -31,7 +31,8 @@ class FakeDisk : public storage::BlockDevice {
   }
 };
 
-// Directory entries for the queries FileRef makes, and file contents for writes
+// Directory entries for the queries FileRef makes, and file contents for writes.
+// Open files are locked as FatFs locks them: no rename or remove, and one writer or several readers.
 class FakeFs : public filesystem::Filesystem {
  public:
   using Filesystem::Filesystem;
@@ -57,7 +58,10 @@ class FakeFs : public filesystem::Filesystem {
     const bool known = this->entries.count(path) != 0 || this->contents.count(path) != 0;
     if (!known && ((flags & filesystem::OPEN_CREATE) == 0 || !this->parent_exists_(path)))
       return FsError::FS_ERROR_NOT_FOUND;
+    if (this->locked_(path, (flags & filesystem::OPEN_WRITE) != 0))
+      return FsError::FS_ERROR_DENIED;
     this->open_paths_[slot] = path;
+    this->writing_[slot] = (flags & filesystem::OPEN_WRITE) != 0;
     this->read_pos_[slot] = 0;
     if ((flags & filesystem::OPEN_TRUNCATE) != 0)
       this->contents[path].clear();
@@ -90,16 +94,23 @@ class FakeFs : public filesystem::Filesystem {
     return FsError::FS_ERROR_NONE;
   }
   FsError fs_truncate(uint8_t) override { return FsError::FS_ERROR_NONE; }
-  FsError fs_close(uint8_t) override { return FsError::FS_ERROR_NONE; }
+  FsError fs_close(uint8_t slot) override {
+    this->open_paths_[slot].clear();
+    return FsError::FS_ERROR_NONE;
+  }
   FsError fs_open_dir(uint8_t, const char *) override { return FsError::FS_ERROR_INVALID; }
   FsError fs_read_dir(uint8_t, FileInfo &, char *, size_t) override { return FsError::FS_ERROR_NOT_FOUND; }
   FsError fs_close_dir(uint8_t) override { return FsError::FS_ERROR_NONE; }
   FsError fs_remove(const char *path) override {
     this->last_remove = path;
+    if (this->locked_(path, true))
+      return FsError::FS_ERROR_DENIED;
     const bool found = (this->entries.erase(path) + this->contents.erase(path)) != 0;
     return found ? FsError::FS_ERROR_NONE : FsError::FS_ERROR_NOT_FOUND;
   }
   FsError fs_rename(const char *from, const char *to) override {
+    if (this->locked_(from, true) || this->locked_(to, true))
+      return FsError::FS_ERROR_DENIED;
     auto it = this->contents.find(from);
     if (it == this->contents.end())
       return FsError::FS_ERROR_NOT_FOUND;
@@ -141,7 +152,17 @@ class FakeFs : public filesystem::Filesystem {
     return it != this->entries.end() && it->second.is_dir;
   }
 
+  // Open for writing, or with write set, open at all
+  bool locked_(const std::string &path, bool write) const {
+    for (size_t i = 0; i < this->open_paths_.size(); i++) {
+      if (this->open_paths_[i] == path && (write || this->writing_[i]))
+        return true;
+    }
+    return false;
+  }
+
   std::array<std::string, 4> open_paths_;
+  std::array<bool, 4> writing_{};
   std::array<size_t, 4> read_pos_{};
 };
 
