@@ -108,8 +108,7 @@ void M5StackAIN420MAComponent::calibrate(uint8_t channel, float reference_curren
     return;
   }
   if (reference_current_ma > 655.35f) {
-    ESP_LOGW(TAG, "Ignoring calibration reference %.2f mA: the register is limited to 655.35 mA",
-             reference_current_ma);
+    ESP_LOGW(TAG, "Ignoring calibration reference %.2f mA: the register is limited to 655.35 mA", reference_current_ma);
     return;
   }
 
