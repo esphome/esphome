@@ -18,7 +18,7 @@ struct TuyaLowPowerProductInfo {
   std::array<char, FIELD_SIZE> version{};
   // mwkpt: length of the wake pulse to the MCU. The original module firmware uses 50 ms when the MCU
   // does not report it and limits a reported value to 5..200 ms.
-  uint32_t mcu_wake_pulse_ms{50};
+  uint8_t mcu_wake_pulse_ms{50};
 
   /// Index of the value after `"key":` in s[0..len), or len if the key is missing or malformed.
   static size_t find_key(const char *s, size_t len, const char *key) {
@@ -85,7 +85,7 @@ struct TuyaLowPowerProductInfo {
     }
     int pulse_ms = 0;
     if (get_integer(s, len, "mwkpt", pulse_ms))
-      mcu_wake_pulse_ms = pulse_ms < 5 ? 5 : (pulse_ms > 200 ? 200 : static_cast<uint32_t>(pulse_ms));
+      mcu_wake_pulse_ms = pulse_ms < 5 ? 5 : (pulse_ms > 200 ? 200 : static_cast<uint8_t>(pulse_ms));
     return true;
   }
 };

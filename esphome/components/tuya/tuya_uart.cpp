@@ -56,8 +56,7 @@ static TuyaCommandType init_step_query(TuyaInitState state) {
   }
 }
 
-// Size of the entry at the start of a report, 0 for one that handle_datapoints_ stops at
-static size_t report_entry_size(const uint8_t *buffer, size_t len) {
+size_t report_entry_size(const uint8_t *buffer, size_t len) {
   if (len < 4)
     return 0;
   const size_t data_size = encode_uint16(buffer[2], buffer[3]);
@@ -638,6 +637,10 @@ void TuyaUART::handle_command_(uint8_t command, uint8_t version, const uint8_t *
 void TuyaUART::handle_datapoints_(const uint8_t *buffer, size_t len, bool ack) {
   if (this->queried_datapoint_pending_ && report_has_datapoint(buffer, len, this->queried_datapoint_id_))
     this->queried_datapoint_pending_ = false;
+#ifdef USE_TUYA_LOW_POWER
+  if (this->lp_write_datapoint_ != 0 && report_has_datapoint(buffer, len, this->lp_write_datapoint_))
+    this->lp_write_datapoint_ = 0;
+#endif
   if (ack) {
     // own pass: a datapoint that cannot be parsed ends the parsing below, the ones after it are acknowledged too
     const uint8_t *entry = buffer;
@@ -989,10 +992,8 @@ void TuyaUART::send_datapoint_write(uint8_t datapoint_id, TuyaDatapointType data
 
 bool TuyaUART::datapoint_write_waits(uint8_t datapoint_id) const {
 #ifdef USE_TUYA_LOW_POWER
-  // A sent write has left the queue; it waits until the MCU reported after it. A status query is not a write.
-  if (this->low_power_ && this->lp_write_datapoint_ == datapoint_id &&
-      ((this->lp_wire_.active() && (this->lp_wire_.command() == 0x06 || this->lp_wire_.command() == 0x09)) ||
-       this->lp_session_.write_pending()))
+  // A sent write has left the queue; it waits until the MCU reports its datapoint.
+  if (this->low_power_ && this->lp_write_datapoint_ == datapoint_id)
     return true;
 #endif
   const TuyaCommandType write = this->datapoint_write_cmd_();

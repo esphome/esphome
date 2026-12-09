@@ -297,9 +297,11 @@ TEST_F(TuyaLowPowerFrames, VersionThreeWriteWithoutReportNeedsNoResync) {
   auto sent = this->uart_.sent();
   ASSERT_EQ(sent.size(), 1u);
   EXPECT_EQ(sent[0].command, 0x08);
-  // The answer shows the new value; then the waiting write goes out
+  // The answer shows the new value; the waiting write goes out once the status series has been quiet
   this->receive_(3000, {0x03, 0x07, {0x01, 0x01, 0x00, 0x01, 0x01, 0x02, 0x02, 0x00, 0x04, 0x00, 0x00, 0x00, 0x05}});
   this->step_(3010);
+  EXPECT_TRUE(this->uart_.sent().empty());
+  this->step_(3510);
   sent = this->uart_.sent();
   ASSERT_EQ(sent.size(), 1u);
   EXPECT_EQ(sent[0].command, 0x06);
@@ -489,6 +491,47 @@ TEST_F(TuyaLowPowerFrames, VersionZeroWriteBackToTheOldValueWhileTheFirstIsSentG
     }
   }
   EXPECT_EQ(writes, (std::vector<uint8_t>{0x01, 0x01, 0x00, 0x01, 0x00}));
+}
+
+TEST_F(TuyaLowPowerFrames, VersionZeroWriteBackAfterAnUnreportedWriteGoesOut) {
+  this->handshake_(0);
+  this->uart_.sent();
+  this->receive_(200, {0x00, 0x02, {}});
+  this->receive_(300, {0x00, 0x05, {0x01, 0x01, 0x00, 0x01, 0x00}});
+  this->step_(800);
+  this->uart_.sent();
+  this->tuya_.set_boolean_datapoint_value(1, true);
+  this->step_(1400);
+  ASSERT_EQ(this->uart_.sent().size(), 1u);
+  // Acknowledged and quiet, but never reported: the stored value is still off
+  this->receive_(1450, {0x00, 0x09, {}});
+  this->step_(1960);
+  this->uart_.sent();
+  this->tuya_.set_boolean_datapoint_value(1, false);
+  this->step_(1970);
+  auto sent = this->uart_.sent();
+  ASSERT_EQ(sent.size(), 1u);
+  EXPECT_EQ(sent[0].payload, (std::vector<uint8_t>{0x01, 0x01, 0x00, 0x01, 0x00}));
+}
+
+TEST_F(TuyaLowPowerFrames, VersionThreeWriteBackDuringTheFallbackStatusQueryGoesOut) {
+  this->synchronize_v3_();
+  this->tuya_.set_boolean_datapoint_value(1, true);
+  this->step_(1400);
+  ASSERT_EQ(this->uart_.sent().size(), 1u);
+  this->step_(1400 + 1500);
+  auto sent = this->uart_.sent();
+  ASSERT_EQ(sent.size(), 1u);
+  EXPECT_EQ(sent[0].command, 0x08);
+  // The status query is on the wire; the write that switches on has not been reported yet
+  this->tuya_.set_boolean_datapoint_value(1, false);
+  this->receive_(3000, {0x03, 0x07, {0x01, 0x01, 0x00, 0x01, 0x01}});
+  this->step_(3010);
+  this->step_(3510);
+  sent = this->uart_.sent();
+  ASSERT_EQ(sent.size(), 1u);
+  EXPECT_EQ(sent[0].command, 0x06);
+  EXPECT_EQ(sent[0].payload, (std::vector<uint8_t>{0x01, 0x01, 0x00, 0x01, 0x00}));
 }
 
 TEST_F(TuyaLowPowerFrames, StatusPollAfterAWriteDoesNotRepeatIt) {
