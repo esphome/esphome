@@ -77,3 +77,12 @@ switch:
       name: "YAA1FB8 Health"
     xfan:
       name: "YAA1FB8 X-Fan"
+
+select:
+  - platform: gree
+    gree_id: my_gree_ac
+    name: "GREE Vertical Swing"
+
+  - platform: gree
+    gree_id: my_gree_yb1fa_ac
+    name: "GREE YB1FA Vertical Swing"
