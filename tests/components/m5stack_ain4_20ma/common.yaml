@@ -1,0 +1,19 @@
+sensor:
+  - platform: m5stack_ain4_20ma
+    id: ain
+    i2c_id: i2c_bus
+    address: 0x55
+    update_interval: 1s
+    channel_0:
+      current:
+        name: "AIN4 Loop Current"
+      adc:
+        name: "AIN4 Loop ADC Raw"
+
+interval:
+  - interval: 60s
+    then:
+      - m5stack_ain4_20ma.calibrate:
+          id: ain
+          channel: 0
+          reference_current: 12.0
