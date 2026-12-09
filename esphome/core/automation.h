@@ -850,10 +850,11 @@ inline bool left(bool &last, bool now) {
 }
 
 /// Codegen use only: whether `now` differs from `last`; NaN counts as equal to NaN. Stores `now` in `last`.
-/// `now` may be any type that converts to the copy's type without narrowing.
+/// `now` may be any type that converts to the copy's type without narrowing. A `last` that does not own its value
+/// (StringRef) points into `now`'s source, which must outlive it.
 template<typename T, typename U>
-  requires(!std::is_same_v<T, const char *>) && requires(U u) { T{u}; }
-bool changed(T &last, U now) {
+  requires(!std::is_same_v<T, const char *>) && requires(const U &u) { T{u}; }
+bool changed(T &last, const U &now) {
   const T value{now};
   bool result = value != last;
   if constexpr (std::is_floating_point_v<T>)

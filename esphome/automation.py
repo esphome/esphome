@@ -2613,7 +2613,11 @@ async def build_grouped_callback_automations(
     callback_method: str,
     entries: tuple[GroupedAutomation, ...],
 ) -> None:
-    """Register each callback list's automations as one callback, in entry then config order."""
+    """Register each callback list's automations as one callback, in entry then config order.
+
+    callback_method names the parent's add_*_callback method, and an entry's callback_method another one; each must
+    take a void() callback, as the generated function takes no arguments.
+    """
     ref = parent_ref(parent)
     groups: dict[str, _CallbackGroup] = {}
     for entry in entries:
