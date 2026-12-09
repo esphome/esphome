@@ -1843,13 +1843,11 @@ uint16_t APIConnection::try_send_update_state(EntityBase *entity, APIConnection 
     resp.title = StringRef(update->update_info.title);
     resp.release_summary = StringRef(update->update_info.summary);
     resp.release_url = StringRef(update->update_info.release_url);
-    // Clients before 1.21 skip these fields
-    if (update->state == update::UPDATE_STATE_AVAILABLE && update->update_info.summary.empty()) {
-      const char *manifest_url = update->get_manifest_url();
-      if (manifest_url != nullptr) {
-        resp.manifest_url = StringRef(manifest_url);
-        resp.chip_family = PROGMEM_STRING_REF(ESPHOME_VARIANT);
-      }
+    // Only for notes the device dropped, so a client never fetches notes another build lists; clients before 1.21
+    // skip these fields
+    if (update->summary_dropped()) {
+      resp.manifest_url = StringRef(update->get_manifest_url());
+      resp.chip_family = PROGMEM_STRING_REF(ESPHOME_VARIANT);
     }
   }
   return fill_and_encode_entity_state(update, resp, conn, remaining_size);

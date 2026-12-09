@@ -19,6 +19,20 @@ class UpdateSummaryNeededTest : public ::testing::Test {
  protected:
   void TearDown() override { global_api_server = nullptr; }
 
+  // A client of the given API minor version (major 1) on a socket pair, or nullptr if the pair fails
+  static std::unique_ptr<APIConnection> make_client(APIServer &server, uint16_t minor) {
+    int fds[2];
+    if (::socketpair(AF_UNIX, SOCK_STREAM, 0, fds) != 0) {
+      ADD_FAILURE() << "socketpair failed";
+      return nullptr;
+    }
+    ::close(fds[1]);
+    auto conn = std::make_unique<APIConnection>(std::make_unique<socket::Socket>(fds[0]), &server);
+    conn->client_api_version_major_ = 1;
+    conn->client_api_version_minor_ = minor;
+    return conn;
+  }
+
   static bool summary_needed(std::initializer_list<uint16_t> minors) {
     if (minors.size() > MAX_API_CONNECTIONS) {
       ADD_FAILURE() << "more clients than MAX_API_CONNECTIONS";
@@ -26,15 +40,9 @@ class UpdateSummaryNeededTest : public ::testing::Test {
     }
     APIServer server;
     for (uint16_t minor : minors) {
-      int fds[2];
-      if (::socketpair(AF_UNIX, SOCK_STREAM, 0, fds) != 0) {
-        ADD_FAILURE() << "socketpair failed";
+      auto conn = make_client(server, minor);
+      if (conn == nullptr)
         return false;
-      }
-      ::close(fds[1]);
-      auto conn = std::make_unique<APIConnection>(std::make_unique<socket::Socket>(fds[0]), &server);
-      conn->client_api_version_major_ = 1;
-      conn->client_api_version_minor_ = minor;
       server.clients_[server.api_connection_count_++] = std::move(conn);
     }
     return server.update_summary_needed();
@@ -44,16 +52,10 @@ class UpdateSummaryNeededTest : public ::testing::Test {
   // Authenticates one client of the given API minor version; true if it queued the check of dropped notes
   static bool authentication_queues_recheck(uint16_t minor) {
     APIServer server;
-    int fds[2];
-    if (::socketpair(AF_UNIX, SOCK_STREAM, 0, fds) != 0) {
-      ADD_FAILURE() << "socketpair failed";
+    auto conn = make_client(server, minor);
+    if (conn == nullptr)
       return false;
-    }
-    ::close(fds[1]);
-    APIConnection conn(std::make_unique<socket::Socket>(fds[0]), &server);
-    conn.client_api_version_major_ = 1;
-    conn.client_api_version_minor_ = minor;
-    conn.complete_authentication_();
+    conn->complete_authentication_();
     return server.cancel_defer(APIServer::UPDATE_RECHECK_ID);
   }
 #endif
