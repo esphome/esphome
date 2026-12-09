@@ -362,6 +362,24 @@ TEST(LightMove, MoveFromAnAddressableTurnOnStartsWhereItGot) {
   EXPECT_GT(state.current_values.get_brightness(), 0.0f);
 }
 
+// While an effect drives the strip, the transition fades current_values; that stays where it is shown once the effect
+// stops, as a turn-off does before it starts its fade
+TEST(LightMove, ShownValuesOfAnAddressableTransitionUnderAnEffectThatStopped) {
+  NullStrip strip;
+  LightState state(&strip);
+  strip.setup_state(&state);
+  turn_on_at(state, 0.2f);
+  strip.set_effect_active(true);
+
+  state.make_call().set_brightness(1.0f).set_transition_length(1000).perform();
+  wait_a_little(state);
+  wait_a_little(state);
+  const float shown = state.current_values.get_brightness();
+  ASSERT_GT(shown, 0.2f);
+  strip.set_effect_active(false);
+  EXPECT_FLOAT_EQ(state.get_shown_values().get_brightness(), shown);
+}
+
 // Before the strip has drawn a frame of its turn-on, the light is still off, not on at 0%
 TEST(LightMove, ShownValuesOfAnAddressableTurnOnBeforeTheFirstFrameAreOff) {
   NullStrip strip;

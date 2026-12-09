@@ -109,14 +109,10 @@ class LightState : public EntityBase, public Component {
   bool set_external_state(const LightColorValues &values);
 
 #ifdef USE_LIGHT_MOVE
-  /// The values the light shows now: current_values, or for an addressable light's own transition, which writes the
-  /// LEDs itself and leaves current_values at its start, where that transition has got to.
+  /// The values shown now; differs from current_values during an addressable light's own transition.
   LightColorValues get_shown_values();
-  /// Perform `call` as a move from `start`: current_values is set to `start`, so callers pass where the light should
-  /// begin, usually get_shown_values(). `call` must make a transition, not a flash. Its transition runs at constant
-  /// speed, current_values follows it on every output, and a move of brightness that ends at 0% turns the light off,
-  /// as Matter's MoveWithOnOff does. `brightness` says which attribute the move changes: brightness or color
-  /// temperature; stop_move() freezes only that one. light.move builds the call.
+  /// Perform `call` (a transition) as a linear move from `start`, usually get_shown_values(). `brightness` says which
+  /// attribute it moves, brightness or color temperature; stop_move() freezes only that one.
   void perform_move(LightCall &call, const LightColorValues &start, bool brightness);
   /// The color temperature `values` show. A light on cold/warm white channels without native color temperature can have
   /// its channels set directly, and then they carry the color temperature, not values.get_color_temperature(): it is
@@ -130,10 +126,7 @@ class LightState : public EntityBase, public Component {
   float get_channel_scale() const {
     return std::max(this->remote_values.get_cold_white(), this->remote_values.get_warm_white());
   }
-  /// Freeze a running move where the light is now, like the Matter Level Control Stop command. That is the last
-  /// value applied, also when the move's time is up and the next loop() has not applied its end yet. Only the
-  /// attribute the move changes is frozen. Other transitions, flashes and effects run on, and nothing happens when no
-  /// move is running.
+  /// Freeze a running move's attribute where it is; does nothing when no move runs.
   void stop_move();
   /// Whether a move of brightness (true) or of color temperature (false) is running.
   bool is_moving(bool brightness) const { return this->moving_ && this->move_is_brightness_ == brightness; }
@@ -410,7 +403,7 @@ class LightState : public EntityBase, public Component {
   void stop_effect_();
   /// Internal method to start a transition to the target color with the given length.
 #ifdef USE_LIGHT_MOVE
-  /// `move` is the LightCall::MoveKind of the call: a move runs a linear transition.
+  /// `move` is a LightCall::MoveKind.
   void start_transition_(const LightColorValues &target, uint32_t length, bool set_remote_values, uint8_t move);
 #else
   void start_transition_(const LightColorValues &target, uint32_t length, bool set_remote_values);
@@ -521,7 +514,6 @@ class LightState : public EntityBase, public Component {
   bool is_transformer_active_ : 1 {false};
   bool called_ : 1 {false};  // see called_since_clear()
 #ifdef USE_LIGHT_MOVE
-  /// Whether the running transformer is a move; cleared whenever it is replaced or ends.
   bool moving_ : 1 {false};
   /// What the running move changes: brightness, or else color temperature. Meaningful while moving_.
   bool move_is_brightness_ : 1 {false};

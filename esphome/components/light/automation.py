@@ -442,7 +442,7 @@ async def light_dim_relative_to_code(
 _MOVE_DIRECTIONS = {"UP": True, "DOWN": False}
 _MOVE_BRIGHTNESS_LIMITS_SCHEMA = cv.Schema(
     {
-        # Not dim_relative's 0%: a move up from off turns the light on at the minimum, and that should not be dark
+        # Not dim_relative's 0%: a move up from off turns the light on at the minimum
         cv.Optional(CONF_MIN_BRIGHTNESS, default="1%"): cv.percentage,
         cv.Optional(CONF_MAX_BRIGHTNESS, default="100%"): cv.percentage,
     }
@@ -475,12 +475,11 @@ LIGHT_MOVE_ACTION_SCHEMA = cv.Schema(
         cv.Optional(CONF_ATTRIBUTE, default="BRIGHTNESS"): cv.one_of(
             "BRIGHTNESS", "COLOR_TEMPERATURE", upper=True, space="_"
         ),
-        # UP is brightness up, or color temperature warmer (more mireds). A lambda returns a bool: true is UP.
+        # A lambda returns true for UP: brightness up, or color temperature warmer (more mireds)
         cv.Required(CONF_DIRECTION): cv.templatable(
             cv.enum(_MOVE_DIRECTIONS, upper=True)
         ),
-        # The time to cross the whole range; a move over part of it takes that share. A lambda returns milliseconds,
-        # and 0 or less changes at once.
+        # The time to cross the whole range, so a speed; a lambda returns ms, 0 or less changes at once
         cv.Optional(CONF_DURATION, default="5s"): cv.templatable(
             cv.All(
                 cv.positive_not_null_time_period,
@@ -488,6 +487,7 @@ LIGHT_MOVE_ACTION_SCHEMA = cv.Schema(
                 cv.positive_time_period_milliseconds,
             )
         ),
+        # Not defaulted here: only a brightness move takes it, _validate_move() fills it in
         cv.Optional(CONF_BRIGHTNESS_LIMITS): _MOVE_BRIGHTNESS_LIMITS_SCHEMA,
     }
 )
@@ -547,8 +547,7 @@ async def light_stop_to_code(
     template_arg: cg.TemplateArguments,
     args: TemplateArgsType,
 ) -> MockObj:
-    # Freezes a running light.move, like the Matter Level Control Stop command; other transitions, flashes and effects
-    # run on. stop_move() is compiled in with USE_LIGHT_MOVE.
+    # stop_move() is compiled in with USE_LIGHT_MOVE
     cg.add_define("USE_LIGHT_MOVE")
     return await _light_stop_builder(config, action_id, template_arg, args)
 
