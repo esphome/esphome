@@ -366,6 +366,7 @@ static bool migration_read_plaintext(MigrationCopy &copy) {
   }
   nvs_flash_deinit_partition(NVS_DEFAULT_PART_NAME);
   if (err != ESP_OK || count < MIGRATION_MIN_ENTRIES) {
+    copy.buffer.reset();     // freed before the NVS init that follows
     s_migration.err = err;   // ESP_OK when there was too little to move, which is not worth a log line
     s_migration.failed = 0;  // nothing is discarded, so entries skipped by the copy are not lost
     return false;
