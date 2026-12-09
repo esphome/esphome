@@ -407,10 +407,12 @@ static void migration_restore(const uint8_t *buffer, size_t size) {
 // init would discard the current plaintext entries, but older values already marked erased stay readable in flash. If
 // the encryption key cannot be read or created, the init fails and every entry is reported as lost.
 static esp_err_t migration_flash_init() {
+#ifdef CONFIG_NVS_SEC_HMAC_EFUSE_KEY_ID  // only missing from the tooling builds, which lack the HMAC scheme
   // The first encrypted init burns the key, after the erase: once it is there, the plaintext is gone
   const auto key_block = static_cast<esp_efuse_block_t>(EFUSE_BLK_KEY0 + CONFIG_NVS_SEC_HMAC_EFUSE_KEY_ID);
   if (esp_efuse_get_key_purpose(key_block) == ESP_EFUSE_KEY_PURPOSE_HMAC_UP)
     return nvs_flash_init();
+#endif
   RAMUniquePtr<uint8_t[]> buffer;
   const size_t size = migration_read_plaintext(buffer);
   if (size != 0)
