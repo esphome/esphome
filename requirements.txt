@@ -1,4 +1,4 @@
-cryptography==50.0.2
+cryptography==51.0.1
 voluptuous==0.16.0
 PyYAML==6.0.4
 paho-mqtt==2.2.0
