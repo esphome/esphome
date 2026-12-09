@@ -174,6 +174,7 @@ bool MitsubishiCN105::update() {
       if (this->installer_read_code_ == FUNCTION_SETTINGS_PART1) {
         this->installer_page1_valid_ = received;
         if (!this->installer_verify_ && this->pending_updates_.any()) {
+          ESP_LOGW(TAG, "Installer operation cancelled: climate command pending");
           this->finish_installer_operation_(received);
           return false;
         }
@@ -558,7 +559,10 @@ void MitsubishiCN105::update_status_() {
 bool MitsubishiCN105::process_rx_packet_(uint8_t type, const uint8_t *payload, size_t len) {
 #ifdef USE_MITSUBISHI_CN105_INSTALLER_NUMBER
   if (this->state_ == State::STATE_WRITING_INSTALLER_SETTINGS) {
-    if (type == PACKET_TYPE_WRITE_SETTINGS_RESPONSE && len == REQUEST_PAYLOAD_LEN && payload[0] == 0) {
+    if (type == PACKET_TYPE_WRITE_SETTINGS_RESPONSE && len == REQUEST_PAYLOAD_LEN) {
+      if (payload[0] != 0) {
+        ESP_LOGW(TAG, "Installer write response status 0x%02X; reading back without retrying write", payload[0]);
+      }
       this->installer_read_received_ = true;
     }
     return false;

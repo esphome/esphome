@@ -11,7 +11,7 @@ ESPHOME_LOG_TAG(TAG, "mitsubishi_cn105.number");
 
 void InstallerNumber::dump_config(const char *tag) {
   number::log_number(tag, "", LOG_STR_LITERAL("Installer Function"), this);
-  ESP_LOGCONFIG(tag, "  Function code: %u", this->code_);
+  ESP_LOGCONFIG(tag, "  Function code: %u\n  Recover on write: %s", this->code_, YESNO(this->recover_on_write_));
 }
 
 void InstallerNumber::publish_installer_setting() {
@@ -24,16 +24,20 @@ void InstallerNumber::publish_installer_setting() {
 
 void InstallerNumber::control(float value) {
   const auto current = this->parent_->installer_setting(this->code_);
+  const bool recover = this->recover_on_write_ &&
+                       this->parent_->installer_result() == MitsubishiCN105::InstallerResult::INSTALLER_RESULT_FAILED;
   if (!std::isfinite(value) || value < MIN_INSTALLER_SETTING || value > MAX_INSTALLER_SETTING ||
-      std::floor(value) != value || !current.has_value()) {
+      std::floor(value) != value || (!current.has_value() && !recover)) {
     ESP_LOGW(TAG, "Function %u: invalid or unavailable setting", this->code_);
     return;
   }
-  if (*current == value)
+  if (current.has_value() && *current == value)
     return;
   if (!this->parent_->request_installer_setting(this->code_, static_cast<uint8_t>(value))) {
-    ESP_LOGW(TAG, "Function %u: request refused; installer operation already pending or status not initialized",
+    ESP_LOGW(TAG, "Function %u: request refused; operation or climate restoration pending, or status not initialized",
              this->code_);
+  } else if (recover) {
+    ESP_LOGW(TAG, "Function %u: recovering on user write; installer access can stop the indoor unit", this->code_);
   }
   // The hub publishes only after a confirmed transaction, never optimistically.
 }
