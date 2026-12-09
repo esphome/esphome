@@ -368,7 +368,6 @@ void DMXComponent::rx_task(void *arg) {
 
 void DMXComponent::sync_rdm_to_numbers_() {
 #if defined(USE_SENSOR) && defined(USE_NUMBER)
-  const uint32_t now = App.get_loop_component_start_time();
   const size_t count = this->rdm_channels_.size() > RDM_MAX_CHANNELS ? RDM_MAX_CHANNELS : this->rdm_channels_.size();
 
   for (size_t i = 0; i < count; i++) {
@@ -411,7 +410,7 @@ void DMXComponent::sync_rdm_to_numbers_() {
     }
     channel.pending_rdm_address = address;
     channel.rdm_confirmation_pending = true;
-    channel.rdm_confirmation_started = now;
+    channel.rdm_confirmation_started = App.get_loop_component_start_time();
 
     channel.dmx_address = address;
     channel.number_entity->make_call().set_value(address).perform();
@@ -421,7 +420,6 @@ void DMXComponent::sync_rdm_to_numbers_() {
 
 void DMXComponent::sync_numbers_to_rdm_() {
 #if defined(USE_SENSOR) && defined(USE_NUMBER)
-  const uint32_t now = App.get_loop_component_start_time();
   const size_t count = this->rdm_channels_.size() > RDM_MAX_CHANNELS ? RDM_MAX_CHANNELS : this->rdm_channels_.size();
 
   for (size_t i = 0; i < count; i++) {
@@ -468,7 +466,7 @@ void DMXComponent::sync_numbers_to_rdm_() {
       if (number_state_valid && address == channel.pending_rdm_address) {
         // The Number confirmed the RDM address.
         channel.rdm_confirmation_pending = false;
-      } else if (now - channel.rdm_confirmation_started >= 2000) {
+      } else if (App.get_loop_component_start_time() - channel.rdm_confirmation_started >= 2000) {
         confirmation_timed_out = true;
         if (!number_state_valid) {
           address = channel.previous_rdm_address;
