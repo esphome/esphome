@@ -2346,6 +2346,19 @@ TEST_F(RX8111Test, RelativeAlarmUsesUTCAndRejectsInvalidDurations) {
   EXPECT_TRUE(matches(before) || matches(after));
 }
 
+TEST_F(RX8111Test, RelativeAlarmInheritsPreserveAIE) {
+  this->rtc_.set_alarm_enabled(true);
+  this->rtc_.set_preserve_aie(true);
+  this->rtc_.write_time();
+  this->bus_.regs[CONTROL] |= 0x08;  // AIE
+  this->bus_.regs[FLAG] |= 0x08;     // AF
+  const auto control_writes = this->bus_.control_writes;
+  ASSERT_TRUE(this->rtc_.schedule_alarm_in(60));
+  EXPECT_EQ(this->bus_.control_writes, control_writes);
+  EXPECT_EQ(this->bus_.regs[CONTROL] & 0x08, 0x08);
+  EXPECT_EQ(this->bus_.regs[FLAG] & 0x08, 0x08);
+}
+
 TEST_F(RX8111Test, RelativeAlarmReadsRTCWithoutSynchronizingSystemClock) {
   this->rtc_.set_alarm_enabled(true);
   this->bus_.regs[SEC] = 0x30;
