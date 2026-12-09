@@ -273,7 +273,7 @@ void RX8111Component::configure_boot_alarm_() {
         this->alarm_hour_ != ALARM_FIELD_UNSET || this->alarm_weekday_ != ALARM_FIELD_UNSET ||
         this->alarm_day_ != ALARM_FIELD_UNSET) {
       success = this->program_alarm_(this->alarm_second_, this->alarm_minute_, this->alarm_hour_, this->alarm_weekday_,
-                                     this->alarm_day_, true);
+                                     this->alarm_day_, this->preserve_aie_, true);
       if (success) {
         // Only the first successful boot program can introduce a boot wake-up edge.
         if (!this->boot_alarm_event_seen_)
@@ -560,7 +560,7 @@ bool RX8111Component::set_alarm_interrupt_(bool enabled) {
 }
 
 bool RX8111Component::program_alarm_(uint8_t second, uint8_t minute, uint8_t hour, uint8_t weekday, uint8_t day,
-                                     bool boot) {
+                                     bool preserve_aie, bool boot) {
   uint8_t extension;
   if (!this->read_byte(RX8111_REG_EXTENSION, &extension))
     return false;
@@ -578,10 +578,17 @@ bool RX8111Component::program_alarm_(uint8_t second, uint8_t minute, uint8_t hou
       : day != ALARM_FIELD_UNSET   ? uint8_to_bcd(day)
                                    : RX8111_ALARM_DISABLED,
   };
-  // Disable the interrupt during partial programming; keep AF (past events) latched.
-  if (!this->set_alarm_interrupt_(false))
+  bool aie_set = false;
+  if (preserve_aie) {
+    uint8_t control;
+    if (!this->read_byte(RX8111_REG_CONTROL, &control))
+      return false;
+    aie_set = (control & RX8111_CONTROL_AIE) != 0;
+  } else if (!this->set_alarm_interrupt_(false)) {
     return false;
-  this->alarm_armed_ = false;
+  }
+  // Keep AF latched. In preserve mode the interrupt may still be armed if a later write fails.
+  this->alarm_armed_ = aie_set;
   this->alarm_reprogrammed_ = true;
   uint8_t flags;
   if (!this->read_byte(RX8111_REG_FLAG, &flags))
@@ -591,13 +598,14 @@ bool RX8111Component::program_alarm_(uint8_t second, uint8_t minute, uint8_t hou
   if (!this->write_byte(RX8111_REG_SEC_ALARM, fields[0]) || !this->write_bytes(RX8111_REG_MIN_ALARM, &fields[1], 3) ||
       !this->write_byte(RX8111_REG_EXTENSION, extension))
     return false;
-  if (!this->set_alarm_interrupt_(this->alarm_enabled_))
+  if (!aie_set && !this->set_alarm_interrupt_(true))
     return false;
   this->alarm_armed_ = true;
   return true;
 }
 
-bool RX8111Component::set_alarm(uint16_t second, uint16_t minute, uint16_t hour, uint16_t weekday, uint16_t day) {
+bool RX8111Component::set_alarm(uint16_t second, uint16_t minute, uint16_t hour, uint16_t weekday, uint16_t day,
+                                std::optional<bool> preserve_aie) {
   if (!this->alarm_enabled_) {
     ESP_LOGE(TAG, "Alarm interrupt disabled; set alarm_enabled: true");
     return false;
@@ -611,7 +619,8 @@ bool RX8111Component::set_alarm(uint16_t second, uint16_t minute, uint16_t hour,
     return false;
   }
   this->cancel_boot_retry_(true);
-  if (!this->program_alarm_(second, minute, hour, weekday, day)) {
+  const bool preserve = preserve_aie.value_or(bool{this->preserve_aie_});
+  if (!this->program_alarm_(second, minute, hour, weekday, day, preserve)) {
     this->set_warning_(WARN_ALARM, LOG_STR(ESP_LOG_MSG_COMM_FAIL));
     return false;
   }

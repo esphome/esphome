@@ -2229,6 +2229,38 @@ TEST_F(RX8111Test, AlarmI2CFailureLeavesInterruptDisabled) {
   EXPECT_TRUE(this->rtc_.status_has_warning());
 }
 
+TEST_F(RX8111Test, RuntimeAlarmPreserveAIEOverrideAndInheritance) {
+  this->rtc_.set_alarm_enabled(true);
+  this->bus_.regs[CONTROL] = 0x5C;
+  this->bus_.regs[FLAG] = 0x08;
+  ASSERT_TRUE(this->rtc_.set_alarm(5, 0, 0, 0xFF, 0xFF, true));
+  EXPECT_EQ(this->bus_.control_writes, 0U);
+  EXPECT_EQ(this->bus_.regs[SEC_ALARM], 5);
+  EXPECT_EQ(this->bus_.regs[CONTROL], 0x5C);
+  EXPECT_EQ(this->bus_.regs[FLAG], 0x08);
+
+  this->rtc_.set_preserve_aie(true);
+  ASSERT_TRUE(this->rtc_.set_alarm(6, 0, 0, 0xFF, 0xFF));
+  EXPECT_EQ(this->bus_.control_writes, 0U);
+  ASSERT_TRUE(this->rtc_.set_alarm(7, 0, 0, 0xFF, 0xFF, false));
+  EXPECT_EQ(this->bus_.control_writes, 2U);
+  EXPECT_EQ(this->bus_.regs[CONTROL], 0x5C);
+  EXPECT_EQ(this->bus_.regs[FLAG], 0x08);
+}
+
+TEST_F(RX8111Test, FailedAlarmProgrammingPreservesAIE) {
+  this->rtc_.set_alarm_enabled(true);
+  this->rtc_.set_preserve_aie(true);
+  this->bus_.fail_write = MIN_ALARM;
+  EXPECT_FALSE(this->rtc_.set_alarm(5, 0, 0, 0xFF, 0xFF));
+  EXPECT_EQ(this->bus_.regs[CONTROL], 0);
+  this->bus_.regs[CONTROL] = 0x08;
+  EXPECT_FALSE(this->rtc_.set_alarm(6, 0, 0, 0xFF, 0xFF));
+  EXPECT_EQ(this->bus_.regs[CONTROL], 0x08);
+  EXPECT_EQ(this->bus_.control_writes, 0U);
+  EXPECT_TRUE(this->rtc_.status_has_warning());
+}
+
 TEST_F(RX8111Test, FailedAlarmReprogramOrUnsetKeepsArmedAlarmObservable) {
   this->rtc_.set_alarm_enabled(true);
   ASSERT_TRUE(this->rtc_.set_alarm(0, 0, 0, 0xFF, 0xFF));
@@ -2674,6 +2706,34 @@ TEST_F(RX8111Test, BootAlarmIsPreservedAndLatchedEventIsDelivered) {
   this->bus_.regs[FLAG] |= 0x08;
   this->rtc_.update();
   EXPECT_EQ(calls, 2);
+}
+
+TEST_F(RX8111Test, BootAlarmProgrammingPreservesEnabledAIEAndReportsLatchedFlag) {
+  this->rtc_.set_alarm_enabled(true);
+  this->rtc_.set_preserve_aie(true);
+  this->rtc_.set_alarm_second(5);
+  this->bus_.regs[CONTROL] = 0x08;
+  this->bus_.regs[FLAG] = 0x08;
+  unsigned calls = 0;
+  this->rtc_.add_on_alarm_callback([&calls]() { calls++; });
+  this->rtc_.setup();
+  this->rtc_.update();
+  EXPECT_EQ(this->bus_.regs[SEC_ALARM], 5);
+  EXPECT_EQ(this->bus_.regs[CONTROL], 0x08);
+  EXPECT_EQ(this->bus_.control_writes, 0U);
+  EXPECT_EQ(this->bus_.regs[FLAG], 0x08);
+  EXPECT_EQ(calls, 1U);
+}
+
+TEST_F(RX8111Test, BootAlarmPreserveAIEArmsOnlyAfterProgramming) {
+  this->rtc_.set_alarm_enabled(true);
+  this->rtc_.set_preserve_aie(true);
+  this->rtc_.set_alarm_second(5);
+  this->rtc_.setup();
+  EXPECT_EQ(this->bus_.regs[SEC_ALARM], 5);
+  EXPECT_EQ(this->bus_.regs[CONTROL], 0x08);
+  EXPECT_EQ(this->bus_.control_writes, 1U);
+  EXPECT_EQ(this->bus_.writes, (std::vector<uint8_t>{SEC_ALARM, MIN_ALARM, EXTENSION, CONTROL}));
 }
 
 TEST_F(RX8111Test, BootAlarmRetriesPartialWriteAndPreservesLatchedFlag) {

@@ -1,5 +1,7 @@
 #pragma once
 
+#include <optional>
+
 #include "esphome/core/helpers.h"
 #include "esphome/components/i2c/i2c.h"
 #include "esphome/components/time/real_time_clock.h"
@@ -50,6 +52,7 @@ class RX8111Component final : public time::RealTimeClock, public i2c::I2CDevice 
   void read_time();
   void write_time();
   void set_alarm_enabled(bool enabled) { this->alarm_enabled_ = enabled; }
+  void set_preserve_aie(bool preserve) { this->preserve_aie_ = preserve; }
   void set_alarm_explicitly_configured(bool configured) { this->alarm_explicitly_configured_ = configured; }
   void set_alarm_second(uint8_t value) { this->alarm_second_ = value; }
   void set_alarm_minute(uint8_t value) { this->alarm_minute_ = value; }
@@ -100,7 +103,8 @@ class RX8111Component final : public time::RealTimeClock, public i2c::I2CDevice 
   template<typename F> void add_on_alarm_callback(F &&callback) {
     this->alarm_callbacks_.add(std::forward<F>(callback));
   }
-  bool set_alarm(uint16_t second, uint16_t minute, uint16_t hour, uint16_t weekday, uint16_t day);
+  bool set_alarm(uint16_t second, uint16_t minute, uint16_t hour, uint16_t weekday, uint16_t day,
+                 std::optional<bool> preserve_aie = std::nullopt);
   bool schedule_alarm_in(uint32_t seconds);
   bool unset_alarm();
   bool clear_alarm_flag();
@@ -192,7 +196,8 @@ class RX8111Component final : public time::RealTimeClock, public i2c::I2CDevice 
   }
   binary_sensor::BinarySensor *status_sensors_[STATUS_SENSOR_COUNT]{};
 #endif
-  bool program_alarm_(uint8_t second, uint8_t minute, uint8_t hour, uint8_t weekday, uint8_t day, bool boot = false);
+  bool program_alarm_(uint8_t second, uint8_t minute, uint8_t hour, uint8_t weekday, uint8_t day, bool preserve_aie,
+                      bool boot = false);
   bool set_alarm_interrupt_(bool enabled);
   bool disable_timer_(uint8_t &extension, uint8_t &control);
   bool configure_timer_(bool clear_stale_flag = false);
@@ -238,6 +243,7 @@ class RX8111Component final : public time::RealTimeClock, public i2c::I2CDevice 
   bool event_polling_started_ : 1 {false};
   bool boot_alarm_event_seen_ : 1 {false};
   bool alarm_enabled_ : 1 {false};
+  bool preserve_aie_ : 1 {false};
   bool alarm_explicitly_configured_ : 1 {false};
   bool alarm_flag_seen_ : 1 {false};
   bool alarm_armed_ : 1 {false};
