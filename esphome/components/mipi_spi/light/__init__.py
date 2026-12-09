@@ -27,9 +27,8 @@ def _validate_brightness_range(config: ConfigType) -> ConfigType:
 
 
 CONFIG_SCHEMA = cv.All(
-    light.BRIGHTNESS_ONLY_LIGHT_SCHEMA.extend(
+    light.light_schema(MipiSpiLight, light.LightType.BRIGHTNESS_ONLY).extend(
         {
-            cv.GenerateID(CONF_OUTPUT_ID): cv.declare_id(MipiSpiLight),
             cv.GenerateID(CONF_DISPLAY_ID): cv.use_id(MipiSpi),
             cv.Optional(CONF_GAMMA_CORRECT, default=1.0): cv.positive_float,
             cv.Optional(CONF_MIN_BRIGHTNESS, default=0): cv.uint8_t,

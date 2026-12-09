@@ -26,7 +26,6 @@ async def to_code(config: ConfigType) -> None:
     switches = switch.sub_switches(config, parent=hub)
     await switches(
         CONF_DISPLAY,
-        hub.set_display_switch,
         apply="set_display_on(state)",
         publish="after",
     )
