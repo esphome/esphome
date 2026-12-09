@@ -271,12 +271,10 @@ void LD2420Component::factory_reset_action() {
     this->mark_failed();
     return;
   }
-  this->set_min_max_distances_timeout(FACTORY_MAX_GATE, FACTORY_MIN_GATE, FACTORY_TIMEOUT);
-#ifdef USE_NUMBER
-  this->presence_timeout_number_->state = FACTORY_TIMEOUT;
-  this->min_gate_distance_number_->state = FACTORY_MIN_GATE;
-  this->max_gate_distance_number_->state = FACTORY_MAX_GATE;
-#endif
+  this->new_config.min_gate = FACTORY_MIN_GATE;
+  this->new_config.max_gate = FACTORY_MAX_GATE;
+  this->new_config.timeout = FACTORY_TIMEOUT;
+  this->set_min_max_distances_timeout(this->new_config.max_gate, this->new_config.min_gate, this->new_config.timeout);
   for (uint8_t gate = 0; gate < TOTAL_GATES; gate++) {
     this->new_config.move_thresh[gate] = FACTORY_MOVE_THRESH[gate];
     this->new_config.still_thresh[gate] = FACTORY_STILL_THRESH[gate];
@@ -288,7 +286,6 @@ void LD2420Component::factory_reset_action() {
   this->set_config_mode(false);
 #ifdef USE_NUMBER
   this->init_gate_config_numbers();
-  this->refresh_gate_config_numbers();
 #endif
 }
 
@@ -904,12 +901,6 @@ void LD2420Component::set_gate_threshold_value(number::Number *n, float value) {
     (move ? this->new_config.move_thresh : this->new_config.still_thresh)[target] = value;
     return;
   }
-}
-
-void LD2420Component::refresh_gate_config_numbers() {
-  this->presence_timeout_number_->publish_state(this->new_config.timeout);
-  this->min_gate_distance_number_->publish_state(this->new_config.min_gate);
-  this->max_gate_distance_number_->publish_state(this->new_config.max_gate);
 }
 
 #endif
