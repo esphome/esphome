@@ -14,11 +14,8 @@ from esphome.const import (
 )
 from esphome.types import ConfigType
 
-from .. import CONF_LD2420_ID, LD2420Component, ld2420_ns
+from .. import CONF_LD2420_ID, LD2420Component
 
-LD2420MinDistanceNumber = ld2420_ns.class_("LD2420MinDistanceNumber", number.Number)
-LD2420MaxDistanceNumber = ld2420_ns.class_("LD2420MaxDistanceNumber", number.Number)
-LD2420GateSelectNumber = ld2420_ns.class_("LD2420GateSelectNumber", number.Number)
 CONF_MIN_GATE_DISTANCE = "min_gate_distance"
 CONF_MAX_GATE_DISTANCE = "max_gate_distance"
 CONF_GATE_MOVE_SENSITIVITY = "gate_move_sensitivity"
@@ -39,17 +36,17 @@ CONFIG_SCHEMA = cv.Schema(
             icon=ICON_TIMELAPSE,
         ),
         cv.Inclusive(CONF_MIN_GATE_DISTANCE, TIMEOUT_GROUP): number.number_schema(
-            LD2420MinDistanceNumber,
+            number.ApplyNumber,
             entity_category=ENTITY_CATEGORY_CONFIG,
             icon=ICON_MOTION_SENSOR,
         ),
         cv.Inclusive(CONF_MAX_GATE_DISTANCE, TIMEOUT_GROUP): number.number_schema(
-            LD2420MaxDistanceNumber,
+            number.ApplyNumber,
             entity_category=ENTITY_CATEGORY_CONFIG,
             icon=ICON_MOTION_SENSOR,
         ),
         cv.Inclusive(CONF_GATE_SELECT, GATE_GROUP): number.number_schema(
-            LD2420GateSelectNumber,
+            number.ApplyNumber,
             entity_category=ENTITY_CATEGORY_CONFIG,
             icon=ICON_MOTION_SENSOR,
         ),
@@ -113,12 +110,14 @@ async def to_code(config: ConfigType) -> None:
         min_value=0,
         max_value=15,
         step=1,
+        apply="set_min_gate_distance(value)",
     )
     await numbers(
         CONF_MAX_GATE_DISTANCE,
         min_value=1,
         max_value=15,
         step=1,
+        apply="set_max_gate_distance(value)",
     )
     await numbers(
         CONF_GATE_MOVE_SENSITIVITY,
@@ -149,6 +148,8 @@ async def to_code(config: ConfigType) -> None:
             min_value=0,
             max_value=15,
             step=1,
+            apply="select_gate(value)",
+            publish="before",
         )
         # With gate_select one pair of numbers sits at index 0 and edits the selected gate
         await numbers(
