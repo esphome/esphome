@@ -19,3 +19,8 @@ speaker:
     num_channels: 2
     buffer_size: 6400
     write_timeout: 20ms
+
+binary_sensor:
+  - platform: template
+    name: USB Speaker Available
+    lambda: return id(usb_audio_id).is_speaker_available();
