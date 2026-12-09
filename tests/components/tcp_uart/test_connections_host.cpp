@@ -365,6 +365,18 @@ TEST_F(TcpUartTwoClients, ReleasedTurnWhoseRestNeverComesEndsAfterTheTimeout) {
   EXPECT_EQ(received(this->a_), "<closed>");
 }
 
+TEST_F(TcpUartTwoClients, ReleasedTurnWhoseRestNeverComesClosesAlsoWhenAllBytesWereRead) {
+  // The consumer read "1." and "2" and lacks one byte, which A never sends.
+  this->split_second_request();
+  const uint16_t turn_of_a = this->uart_.turn();
+  this->at(1100);
+  this->wait_for_bytes(2);
+  EXPECT_NE(this->uart_.turn(), turn_of_a);
+  EXPECT_EQ(this->read_all(), "hi");
+  // A late "." would start A's next request, so A's connection is closed.
+  EXPECT_EQ(received(this->a_), "<closed>");
+}
+
 TEST_F(TcpUartTwoClients, ReleasedTurnKeepsItsWholeUnreadRequestsPastTheTimeout) {
   // Requests are two bytes. A consumer that parses in place answers "1." and leaves "2." unread.
   send(this->a_, "1.2.");

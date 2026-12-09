@@ -408,7 +408,7 @@ void TcpUart::end_turn_(uint32_t now) {
     this->rx_pending_ = false;
   }
   // A request the released turn left incomplete never reaches another connection.
-  const bool incomplete = this->available() != 0;
+  const bool incomplete = this->rest_ != 0;
   const uint8_t slot = this->holder_;
   this->rx_start_ = this->rx_end_ = 0;
   this->last_holder_ = slot;
