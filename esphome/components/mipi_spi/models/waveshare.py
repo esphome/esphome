@@ -394,8 +394,8 @@ WAVESHARE_2_INCH_INIT = (
 
 ST7789V.extend(
     "WAVESHARE-ESP32-S3-LCD-2",
-    width=320,
-    height=240,
+    width=240,
+    height=320,
     cs_pin={"number": 45, "ignore_strapping_warning": True},
     dc_pin=42,
     enable_pin=1,
@@ -403,17 +403,15 @@ ST7789V.extend(
     data_rate="20MHz",
     color_order=MODE_RGB,
     invert_colors=True,
-    swap_xy=True,
-    mirror_x=True,
-    mirror_y=False,
+    reset_delay=150,
     requires={"psram"},
     initsequence=WAVESHARE_2_INCH_INIT,
 )
 
 ST7789V.extend(
     "WAVESHARE-ESP32-S3-TOUCH-LCD-2",
-    width=320,
-    height=240,
+    width=240,
+    height=320,
     cs_pin={"number": 45, "ignore_strapping_warning": True},
     dc_pin=42,
     enable_pin=1,
@@ -421,9 +419,7 @@ ST7789V.extend(
     data_rate="20MHz",
     color_order=MODE_RGB,
     invert_colors=True,
-    swap_xy=True,
-    mirror_x=True,
-    mirror_y=False,
+    reset_delay=150,
     requires={"psram"},
     initsequence=WAVESHARE_2_INCH_INIT,
 )
