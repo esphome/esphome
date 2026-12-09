@@ -539,6 +539,41 @@ TEST_F(TuyaLowPowerFrames, QueuedWritesKeepForcedOnesAndTheirOrder) {
   EXPECT_EQ(values, (std::vector<uint8_t>{0x00, 0x01, 0x00}));
 }
 
+TEST_F(TuyaLowPowerFrames, VersionZeroQueuedWritesKeepForcedOnesAndTheirOrder) {
+  this->handshake_(0);
+  this->uart_.sent();
+  this->receive_(200, {0x00, 0x02, {}});
+  this->receive_(300, {0x00, 0x05, {0x01, 0x01, 0x00, 0x01, 0x00, 0x02, 0x02, 0x00, 0x04, 0x00, 0x00, 0x00, 0x05}});
+  this->step_(800);
+  this->uart_.sent();
+  ASSERT_EQ(this->ready_count_, 1);
+  // Datapoint 2 is on the wire; the writes to datapoint 1 wait behind it
+  this->tuya_.set_integer_datapoint_value(2, 7);
+  this->tuya_.force_set_boolean_datapoint_value(1, true);
+  this->tuya_.set_boolean_datapoint_value(1, false);  // stays behind the forced write
+  // Each write is acknowledged, then reported; it ends once the reports have been quiet for 500 ms
+  std::vector<std::vector<uint8_t>> writes;
+  uint32_t now = 1000;
+  for (const std::vector<uint8_t> &report :
+       {std::vector<uint8_t>{0x02, 0x02, 0x00, 0x04, 0x00, 0x00, 0x00, 0x07},
+        std::vector<uint8_t>{0x01, 0x01, 0x00, 0x01, 0x01}, std::vector<uint8_t>{0x01, 0x01, 0x00, 0x01, 0x00}}) {
+    this->step_(now);
+    for (const auto &f : this->uart_.sent()) {
+      if (f.command == 0x09)
+        writes.push_back(f.payload);
+    }
+    this->receive_(now + 50, {0x00, 0x09, {}});
+    this->receive_(now + 100, {0x00, 0x05, report});
+    now += 700;
+  }
+  this->step_(now);
+  this->uart_.sent();
+  ASSERT_EQ(writes.size(), 3u);
+  EXPECT_EQ(writes[0][0], 0x02);
+  EXPECT_EQ(writes[1], (std::vector<uint8_t>{0x01, 0x01, 0x00, 0x01, 0x01}));
+  EXPECT_EQ(writes[2], (std::vector<uint8_t>{0x01, 0x01, 0x00, 0x01, 0x00}));
+}
+
 TEST_F(TuyaLowPowerFrames, FullQueueRepublishesTheDatapoint) {
   this->synchronize_v3_();
   int published = 0;
