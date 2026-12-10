@@ -306,8 +306,6 @@ CONFIG_SCHEMA = cv.All(
                 cv.boolean,
             ),
             # ESP32-P4: host on the full-speed controller, through the pins of the USB JTAG unit (GPIO24/25),
-            # for boards whose only USB connector is wired there. USB flashing and logging stop while this runs,
-            # so set the logger's baud_rate to 0, and flash over the air.
             cv.Optional(CONF_JTAG_PORT, default=False): _validate_jtag_port,
         }
     ),
