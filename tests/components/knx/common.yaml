@@ -1,0 +1,90 @@
+knx:
+  id: knx_hub
+  individual_address: 1.1.250
+  ip: {}
+  listen_group_address:
+    - 0/0/3
+  expose:
+    - switch_id: local_relay
+      address: 4/0/1
+      state_address: 4/0/2
+      interval: 10min
+    - switch_id: local_relay
+      state_address: 4/0/3
+    - sensor_id: local_value
+      address: 4/1/1
+      dpt: "9.001"
+      delta: 0.5
+      interval: 5min
+    - binary_sensor_id: local_contact
+      address: 4/2/1
+  on_telegram:
+    - group_address: 0/0/1
+      then:
+        - logger.log: "telegram on 0/0/1"
+    - then:
+        - lambda: |-
+            ESP_LOGD("test", "from %u to %u service %u, %u bytes", source, group_address,
+                     static_cast<unsigned>(service), static_cast<unsigned>(data.size()));
+
+sensor:
+  - platform: knx
+    name: Outside temperature
+    group_address: 1/2/3
+    dpt: "9.001"
+    read_on_boot: true
+  - platform: knx
+    name: Brightness
+    group_address: 1/2/4
+    dpt: 5.001
+
+  - platform: template
+    id: local_value
+    name: Local value
+    lambda: return 21.5;
+
+binary_sensor:
+  - platform: template
+    id: local_contact
+    name: Local contact
+  - platform: knx
+    name: Window contact
+    group_address: 2/0/4
+
+switch:
+  - platform: knx
+    name: Hall light
+    address: 1/1/1
+    state_address: 1/1/2
+  - platform: template
+    id: local_relay
+    name: Local relay
+    optimistic: true
+
+button:
+  - platform: template
+    name: Send setpoint
+    on_press:
+      - knx.write:
+          group_address: 3/1/0
+          dpt: "9.001"
+          value: 21.5
+      - knx.write:
+          group_address: 3/1/1
+          dpt: 9
+          value: !lambda "return 20.0f;"
+      - knx.write:
+          group_address: 3/1/2
+          data: [0x01]
+          small_payload: true
+      - knx.write:
+          group_address: 3/1/3
+          data: !lambda "return {0x0C, 0x33};"
+      - knx.respond:
+          group_address: 3/1/4
+          dpt: 1
+          value: 1
+      - knx.read:
+          group_address: 3/1/5
+      - lambda: |-
+          id(knx_hub).group_write(knx::ga(3, 1, 6), knx::Dpt::DPT_9, 21.5f);
