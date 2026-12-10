@@ -44,6 +44,50 @@ TEST(LR2021Setup, OscillatorErrorAloneFails) {
   EXPECT_EQ(hw.calibrations.size(), 1u);
 }
 
+TEST(LR2021Setup, StartupCalibrationErrorFails) {
+  RadioHardware hw;
+  hw.startup_errors = 1 << 5;  // PLL
+  hw.configure();
+  EXPECT_TRUE(hw.radio.is_failed());
+  EXPECT_FALSE(hw.sent(CMD_SET_RX));
+}
+
+TEST(LR2021Setup, RejectedCommandFails) {
+  RadioHardware hw;
+  hw.on_command = [&hw](uint16_t opcode) {
+    if (opcode == CMD_SET_LORA_SYNCWORD) {
+      hw.irq |= IRQ_CMD_ERROR;
+    }
+  };
+  hw.configure();
+  EXPECT_TRUE(hw.radio.is_failed());
+}
+
+TEST(LR2021Setup, TcxoDelayCountsClockCycles) {
+  RadioHardware hw;
+  hw.radio.set_tcxo_delay(5000);
+  hw.configure();
+  const Command *tcxo = hw.last(CMD_SET_TCXO_MODE);
+  ASSERT_NE(tcxo, nullptr);
+  // 5 ms of the 32 MHz clock
+  EXPECT_EQ(tcxo->params, (std::vector<uint8_t>{TCXO_CTRL_1_6V, 0x00, 0x02, 0x71, 0x00}));
+}
+
+TEST(LR2021Setup, LoRaSyncValueLongerThanTwoBytesFails) {
+  RadioHardware hw;
+  hw.radio.set_sync_value({0x12, 0x34, 0x56});
+  hw.configure();
+  EXPECT_TRUE(hw.radio.is_failed());
+  EXPECT_EQ(hw.resets, 0u);
+}
+
+TEST(LR2021Setup, FskBandwidthWithLoRaFails) {
+  RadioHardware hw;
+  hw.radio.set_bandwidth(LR2021_BW_238100);
+  hw.configure();
+  EXPECT_TRUE(hw.radio.is_failed());
+}
+
 TEST(LR2021Setup, SaturationIsCalibratedAgain) {
   RadioHardware hw;
   hw.calibration_errors = ERROR_SRC_SATURATION_CALIB;
@@ -176,6 +220,22 @@ TEST(LR2021Transmit, SendsAndListensAgain) {
   EXPECT_FALSE(hw.radio.is_transmitting());
 }
 
+TEST(LR2021Transmit, WaitsForTheTcxoAfterSleep) {
+  RadioHardware hw;
+  hw.radio.set_tcxo_delay(40000);
+  hw.configure(true, false);
+  // The chip holds BUSY while the TCXO starts
+  uint32_t busy_until = 0;
+  hw.busy.on_read = [&busy_until]() { return millis() < busy_until; };
+  hw.on_command = [&hw, &busy_until](uint16_t opcode) {
+    if (opcode == CMD_SET_STANDBY && hw.commands.back().params[0] == STDBY_XOSC) {
+      busy_until = millis() + 40;
+    }
+  };
+  EXPECT_EQ(hw.radio.transmit_packet({0x01}), LR2021Error::LR2021_ERROR_NONE);
+  EXPECT_EQ(hw.sends, 1u);
+}
+
 TEST(LR2021Transmit, KeepsAReceivedPacket) {
   RadioHardware hw;
   PacketListener listener;
@@ -255,6 +315,28 @@ TEST(LR2021Mode, ListeningAgainKeepsAReceivedPacket) {
   hw.radio.loop();
   ASSERT_EQ(listener.packets.size(), 1u);
   EXPECT_EQ(listener.packets[0], (std::vector<uint8_t>{0x11, 0x22}));
+}
+
+TEST(LR2021Mode, ListeningAgainDropsACutOffPacketBehindAReceivedOne) {
+  RadioHardware hw;
+  PacketListener listener;
+  hw.radio.register_listener(&listener);
+  hw.configure();
+  hw.receive({0x11, 0x22});
+  hw.rx_fifo.push_back(0x99);  // The start of a packet cut off by standby
+  hw.radio.set_mode_standby(STDBY_XOSC);
+  hw.radio.set_mode_rx();
+  // The next packet arrives while the received one is read
+  hw.on_command = [&hw](uint16_t opcode) {
+    if (opcode == CMD_GET_RX_PKT_LENGTH) {
+      hw.rx_fifo.insert(hw.rx_fifo.end(), {0xAA, 0xBB});
+      hw.irq |= IRQ_SYNC_HEADER_VALID;
+    }
+  };
+  hw.radio.loop();
+  ASSERT_EQ(listener.packets.size(), 1u);
+  EXPECT_EQ(listener.packets[0], (std::vector<uint8_t>{0x11, 0x22}));
+  EXPECT_EQ(hw.rx_fifo, (std::deque<uint8_t>{0xAA, 0xBB}));
 }
 
 TEST(LR2021Mode, ReceivingFollowsAnRxAction) {
