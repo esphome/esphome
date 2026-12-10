@@ -6,6 +6,7 @@ from esphome.components import spi
 from esphome.components.const import (
     CONF_BANDWIDTH,
     CONF_BITRATE,
+    CONF_CODING_RATE,
     CONF_CRC_ENABLE,
     CONF_DEVIATION,
     CONF_MODULATION,
@@ -13,10 +14,12 @@ from esphome.components.const import (
     CONF_PA_POWER,
     CONF_PA_RAMP,
     CONF_PAYLOAD_LENGTH,
+    CONF_PREAMBLE_DETECT,
     CONF_PREAMBLE_SIZE,
     CONF_RST_PIN,
     CONF_RX_START,
     CONF_SHAPING,
+    CONF_SPREADING_FACTOR,
     CONF_SYNC_VALUE,
 )
 import esphome.config_validation as cv
@@ -31,17 +34,14 @@ DEPENDENCIES = ["spi"]
 
 CONF_LR2021_ID = "lr2021_id"
 
-CONF_CODING_RATE = "coding_rate"
 CONF_COLD = "cold"
 CONF_CRC_INVERTED = "crc_inverted"
 CONF_CRC_SIZE = "crc_size"
 CONF_CRC_POLYNOMIAL = "crc_polynomial"
 CONF_CRC_INITIAL = "crc_initial"
 CONF_IRQ_DIO = "irq_dio"
-CONF_PREAMBLE_DETECT = "preamble_detect"
 CONF_REGULATOR = "regulator"
 CONF_RX_BOOST = "rx_boost"
-CONF_SPREADING_FACTOR = "spreading_factor"
 CONF_TCXO_VOLTAGE = "tcxo_voltage"
 CONF_TCXO_DELAY = "tcxo_delay"
 CONF_WHITENING_ENABLE = "whitening_enable"
