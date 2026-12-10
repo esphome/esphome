@@ -78,7 +78,7 @@ class GenibusBus : public Component {
   /// are refused. Calls after the first one until the next connection_established_() end requests only.
   void connection_lost_();
 
-  void handle_frame_();
+  bool handle_frame_(std::span<const uint8_t> frame);
   void transmit_next_();
   void finish_(GenibusError error, std::span<const uint8_t> apdus = {});
   /// Call when a write of the open request failed after write_frame() had accepted it.
@@ -93,7 +93,7 @@ class GenibusBus : public Component {
   static constexpr uint32_t QUIET_MS = 250;
 
   [[no_unique_address]] SlotList<GenibusPending, GENIBUS_DEVICE_COUNT> pending_;
-  FrameAssembler rx_;
+  GeniFrameReader rx_;
   GenibusDevice *active_{nullptr};      // the device whose request is on the wire
   GenibusDevice *delivering_{nullptr};  // the device whose answer is being handled
   uint32_t sent_at_{0};

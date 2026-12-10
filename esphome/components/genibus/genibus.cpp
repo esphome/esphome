@@ -107,38 +107,36 @@ void GenibusBus::transmit_next_() {
 }
 
 void GenibusBus::receive_bytes(std::span<const uint8_t> data) {
-  for (uint8_t byte : data) {
-    if (this->rx_.feed(byte)) {
-      this->handle_frame_();
-      this->rx_.reset();
-    }
-  }
+  for (uint8_t byte : data)
+    this->rx_.feed(byte, [this](const uint8_t *frame, size_t size) { return this->handle_frame_({frame, size}); });
 }
 
-void GenibusBus::handle_frame_() {
-  const auto frame = this->rx_.frame();
+bool GenibusBus::handle_frame_(std::span<const uint8_t> frame) {
   ESP_LOGV_HEX(TAG, frame.data(), frame.size(), MAX_LOG_BYTES, "RX %s");
   if (this->active_ == nullptr) {
     ESP_LOGV(TAG, "Frame dropped: %s", this->quiet_ ? LOG_STR_LITERAL("late reply") : LOG_STR_LITERAL("no request"));
-    return;
+    return true;
   }
-  // Fine for BLE with one pump; a shared RS-485 bus would need the address check first
-  if (!this->rx_.crc_ok()) {
+  // Fine for BLE with one pump; a shared RS-485 bus would need the address check first. The reader then looks for a
+  // frame inside the rejected one.
+  if (!frame_crc_ok(frame)) {
     this->finish_(GenibusError::GENIBUS_ERROR_CRC);
-    return;
+    return false;
   }
   // Another node's traffic on a shared bus, or our own echo
   if (frame[0] != START_REPLY || frame[2] != this->master_address_ || frame[3] != this->active_address_)
-    return;
-  ApduReader reader(this->rx_.apdus());
+    return true;
+  const auto apdus = frame_apdus(frame);
+  ApduReader reader(apdus);
   Apdu apdu;
   while (reader.next(apdu)) {
   }
-  if (!reader.at_end()) {
+  if (reader.at_end()) {
+    this->finish_(GenibusError::GENIBUS_ERROR_NONE, apdus);
+  } else {
     this->finish_(GenibusError::GENIBUS_ERROR_MALFORMED);
-    return;
   }
-  this->finish_(GenibusError::GENIBUS_ERROR_NONE, this->rx_.apdus());
+  return true;
 }
 
 void GenibusBus::finish_(GenibusError error, std::span<const uint8_t> apdus) {

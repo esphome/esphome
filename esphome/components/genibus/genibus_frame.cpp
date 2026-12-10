@@ -69,26 +69,9 @@ bool is_object_missing(const Apdu &apdu) {
   return apdu.ack == 0 && apdu.data.size() == 1 && apdu.data[0] == DATA_OBJECT_STATUS_MISSING;
 }
 
-bool FrameAssembler::feed(uint8_t byte) {
-  // A complete frame that was not reset is dropped, so the buffer never overflows
-  if (this->size_ >= 2 && this->size_ == this->buffer_[1] + FRAME_OVERHEAD)
-    this->size_ = 0;
-  if (this->size_ == 0 && byte != START_REPLY && byte != START_REQUEST && byte != START_MESSAGE)
-    return false;
-  // A length below DA and SA cannot start a frame
-  if (this->size_ == 1 && byte < 2) {
-    this->size_ = 0;
-    return false;
-  }
-  this->buffer_[this->size_++] = byte;
-  return this->size_ >= 2 && this->size_ == this->buffer_[1] + FRAME_OVERHEAD;
-}
-
-bool FrameAssembler::crc_ok() const {
-  if (this->size_ < MIN_FRAME_SIZE)
-    return false;
-  return frame_crc(&this->buffer_[1], this->size_ - 3) ==
-         encode_uint16(this->buffer_[this->size_ - 2], this->buffer_[this->size_ - 1]);
+bool frame_crc_ok(std::span<const uint8_t> frame) {
+  const size_t size = frame.size();
+  return size >= MIN_FRAME_SIZE && frame_crc(&frame[1], size - 3) == encode_uint16(frame[size - 2], frame[size - 1]);
 }
 
 }  // namespace esphome::genibus
