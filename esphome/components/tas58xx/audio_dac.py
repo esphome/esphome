@@ -1,6 +1,7 @@
 import cmath
 from collections.abc import Callable
 from dataclasses import dataclass
+from fractions import Fraction
 import logging
 import math
 
@@ -15,7 +16,14 @@ from esphome.components.const import (
     CONF_VOLUME_MIN_DB,
 )
 import esphome.config_validation as cv
-from esphome.const import CONF_CHANNEL, CONF_ENABLE_PIN, CONF_ID, CONF_MODEL
+from esphome.const import (
+    CONF_CHANNEL,
+    CONF_ENABLE_PIN,
+    CONF_ID,
+    CONF_MODEL,
+    CONF_UPDATE_INTERVAL,
+    SCHEDULER_DONT_RUN,
+)
 from esphome.core import ID
 from esphome.cpp_generator import MockObj
 import esphome.final_validate as fv
@@ -70,6 +78,8 @@ NO_BQ = 0xFF
 # 5.27 fixed point as the TI tuning software packs it
 COEFFICIENT_LIMIT = 16.0
 COEFFICIENT_UNIT = (2**31 - 1) / COEFFICIENT_LIMIT
+# The DSP reads a word as word / 2^27
+WORD_ONE = 1 << 27
 WORD_MAX = 0xFFFFFFFF
 # The DSP runs at 96 kHz whatever the input rate (TI process flows SLOA263A, SLAA786A)
 DESIGN_SAMPLE_RATE = 96000.0
@@ -169,7 +179,7 @@ def pack_coefficient(value: float) -> int:
 
 
 def decode_word(word: int) -> float:
-    return (word - (1 << 32) if word & 0x80000000 else word) / COEFFICIENT_UNIT
+    return (word - (1 << 32) if word & 0x80000000 else word) / WORD_ONE
 
 
 def raw_biquad_words(entry: ConfigType) -> list[int]:
@@ -179,13 +189,15 @@ def raw_biquad_words(entry: ConfigType) -> list[int]:
     return [pack_coefficient(value) for value in entry[CONF_COEFFICIENTS]]
 
 
-def _phi_terms(x0: float, x1: float, x2: float) -> tuple[float, float, float]:
+def _phi_terms(
+    x0: Fraction, x1: Fraction, x2: Fraction
+) -> tuple[Fraction, Fraction, Fraction]:
     """|x0 + x1 z^-1 + x2 z^-2|^2 on the unit circle as k0 + k1 phi + k2 phi^2, phi = sin^2(w / 2)"""
     return ((x0 + x1 + x2) ** 2, -4 * (x0 * x1 + x1 * x2 + 4 * x0 * x2), 16 * x0 * x2)
 
 
 def _stationary_points(
-    n: tuple[float, float, float], d: tuple[float, float, float]
+    n: tuple[Fraction, Fraction, Fraction], d: tuple[Fraction, Fraction, Fraction]
 ) -> list[float]:
     """Values of phi where (N / D)' = 0: N'D - ND' is a quadratic, as the phi^3 terms cancel"""
     p2 = n[2] * d[1] - n[1] * d[2]
@@ -196,24 +208,25 @@ def _stationary_points(
         q = -(p1 + math.copysign(math.sqrt(p1 * p1 - 4 * p2 * p0), p1)) / 2
         return [q / p2] + ([p0 / q] if q != 0 else [])
     if p2 == 0 and p1 != 0:
-        return [-p0 / p1]
+        return [float(-p0 / p1)]
     return []
 
 
 def peak_gain(values: list[float]) -> tuple[float, float]:
     """Peak gain in dB of a stable biquad (TI signs) from 0 Hz to Nyquist at 96 kHz, and its frequency"""
     b0, b1, b2, a1, a2 = values
-    # |H|^2 = N(phi) / D(phi), phi = sin^2(w / 2), peaks at a band end or a stationary point. The upper half is
-    # searched as the lower half of H(-z), so phi stays near 0 where the terms do not cancel
-    angles = [0.0, math.pi / 2, math.pi]
-    for sign in (1, -1):
-        n = _phi_terms(b0, sign * b1, b2)
-        # TI signs: the denominator is 1 - a1 z^-1 - a2 z^-2
-        d = _phi_terms(1.0, -sign * a1, -a2)
-        for phi in _stationary_points(n, d):
-            if 0.0 <= phi <= 0.5:
-                w = 2 * math.asin(math.sqrt(phi))
-                angles.append(w if sign == 1 else math.pi - w)
+    # |H|^2 = N(phi) / D(phi), phi = sin^2(w / 2), peaks at a band end or a stationary point. Exact terms: in
+    # floats they cancel near a narrow peak and move the stationary point off it
+    e0, e1, e2, f1, f2 = (Fraction(value) for value in values)
+    # TI signs: the denominator is 1 - a1 z^-1 - a2 z^-2
+    n = _phi_terms(e0, e1, e2)
+    d = _phi_terms(Fraction(1), -f1, -f2)
+    angles = [0.0, math.pi]
+    angles.extend(
+        2 * math.asin(math.sqrt(phi))
+        for phi in _stationary_points(n, d)
+        if 0 <= phi <= 1
+    )
 
     def gain_squared(w: float) -> float:
         # On the unit circle, not from N / D, which loses precision near Nyquist
@@ -454,6 +467,19 @@ def _validate_config(config: ConfigType) -> ConfigType:
     return config
 
 
+def _check_update_interval(config: ConfigType) -> ConfigType:
+    # The status poll retries a failed EQ write and restarts it after the amplifier is turned on
+    if (
+        config.get(CONF_RAW_BIQUADS)
+        and config[CONF_UPDATE_INTERVAL].total_milliseconds == SCHEDULER_DONT_RUN
+    ):
+        raise cv.Invalid(
+            f"{CONF_UPDATE_INTERVAL} cannot be never with {CONF_RAW_BIQUADS}: the poll retries the EQ write",
+            path=[CONF_UPDATE_INTERVAL],
+        )
+    return config
+
+
 def _has_eq_mode_switch(dac_id: ID) -> bool:
     """Whether the DAC has an eq_mode switch (final validation)"""
     return any(
@@ -491,6 +517,7 @@ CONFIG_SCHEMA = cv.All(
         lower=True,
     ),
     _validate_config,
+    _check_update_interval,
 )
 
 

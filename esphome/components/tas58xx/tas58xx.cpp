@@ -119,10 +119,10 @@ void TAS58xx::setup() {
   pulse_reset(this->enable_pin_, {.low_ms = PDN_LOW_MS, .high_after_ms = PDN_TO_I2C_MS});
   if (!this->setup_check(this->init_()))
     return;
-  this->publish_active_(true);  // init_() leaves the device in play
 #ifdef USE_TAS58XX_RAW_BIQUADS
   this->disable_loop();  // write_dsp_() enables it when the EQ has work
 #endif
+  this->publish_active_(true);  // init_() leaves the device in play
 #ifdef USE_TAS58XX_EQ_MODE
   PUBLISH_STATE(this->eq_mode_switch_, this->eq_on_);
 #endif

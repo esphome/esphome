@@ -53,6 +53,21 @@ def test_pack_coefficient(value: float, word: int) -> None:
     assert audio_dac.pack_coefficient(value) == word
 
 
+@pytest.mark.parametrize(
+    ("word", "value"),
+    [
+        (0x08000000, 1.0),
+        (0x7FFFFFFF, 16.0 - 2**-27),  # largest value
+        (0x80000000, -16.0),  # smallest value
+        (0xFFFFFFFF, -(2**-27)),
+        (0x00000000, 0.0),
+    ],
+)
+def test_decode_word(word: int, value: float) -> None:
+    """The DSP reads a word as word / 2^27, two's complement; the decode is exact."""
+    assert audio_dac.decode_word(word) == value
+
+
 def test_words_are_used_as_given() -> None:
     words = [0x07FB2FA0, 0xF00E1A3C, 0x07F6BBBD, 0x0FF1E5C4, 0xF80E14A4]
     entry = audio_dac.RAW_BIQUAD_SCHEMA({"words": words, "channel": "left"})
@@ -117,8 +132,16 @@ def test_no_raw_biquad_code_without_entries(
     assert "USE_TAS58XX_RAW_BIQUADS" not in {define.name for define in CORE.defines}
 
 
-def test_cut_without_channel_is_both() -> None:
-    config = _config({"coefficients": CUT})
+@pytest.mark.parametrize(
+    "entry",
+    [
+        {"coefficients": CUT},
+        # Exactly flat as the DSP reads words (word / 2^27)
+        {"words": [0x08000000, 0xF0000002, 0x07FFFFFF, 0x0FFFFFFE, 0xF8000001]},
+    ],
+)
+def test_no_boost_without_channel_is_both(entry: dict) -> None:
+    config = _config(entry)
     audio_dac.validate_raw_biquads(config)
     assert config[audio_dac.CONF_RAW_BIQUADS][0]["channel"] == "both"
 
@@ -171,10 +194,19 @@ def test_peak_gain_finds_a_narrow_peak(frequency: float, q: float) -> None:
             "+1.0 dB at 9995 Hz",
         ),
         ({"coefficients": [0.00002, 0.0, 0.0, 0.99999, 0.0]}, "+6.0 dB at 0 Hz"),  # DC
-        # Near Nyquist, where the terms of N / D cancel
+        # Near Nyquist
         (
             {"words": [0x0800C507, 0x0FF34C1B, 0x07F29D77, 0xF00CB3E5, 0xF80C9D81]},
             "+1.0 dB at 47900 Hz",
+        ),
+        # Narrow peaks, about 0.2 Hz and 1e-4 Hz wide, missed when the terms were floats
+        (
+            {"words": [0x08000017, 0xFEC2C49C, 0x07FFF816, 0x013D3B64, 0xF80007D3]},
+            "+0.2 dB at 22815 Hz",
+        ),
+        (
+            {"words": [0x07FC8A7A, 0x06F43A50, 0x07FC8A77, 0xF908C704, 0xF8000001]},
+            "+61.9 dB at 30882 Hz",
         ),
         # At Nyquist
         ({"coefficients": [1.0, -0.2, 0.0, 0.0, 0.0]}, "+1.6 dB at 48000 Hz"),
@@ -279,3 +311,32 @@ def test_raw_biquads_rejected_without_esp32(
         audio_dac.CONFIG_SCHEMA(
             {"model": "tas5805m", "raw_biquads": [{"coefficients": CUT}]}
         )
+
+
+def test_update_interval_never_is_an_error_with_raw_biquads(
+    set_core_config: SetCoreConfigCallable,
+) -> None:
+    """The status poll retries a failed EQ write and restarts it after the amplifier is turned on."""
+    set_core_config(PlatformFramework.ESP32_IDF)
+    with pytest.raises(
+        cv.Invalid, match="update_interval cannot be never with raw_biquads"
+    ) as error:
+        audio_dac.CONFIG_SCHEMA(
+            {
+                "model": "tas5805m",
+                "update_interval": "never",
+                "raw_biquads": [{"coefficients": CUT}],
+            }
+        )
+    assert error.value.path == ["update_interval"]
+
+
+@pytest.mark.parametrize("entries", [{}, {"raw_biquads": []}])
+def test_update_interval_never_without_raw_biquad_entries(
+    set_core_config: SetCoreConfigCallable, entries: dict
+) -> None:
+    """No entries, no EQ write for the poll to retry."""
+    set_core_config(PlatformFramework.ESP32_IDF)
+    audio_dac.CONFIG_SCHEMA(
+        {"model": "tas5805m", "update_interval": "never", **entries}
+    )
