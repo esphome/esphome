@@ -1,0 +1,6 @@
+# As pr.yaml with a 30 ms receiver idle, so the three YAA1FB8 messages are captured one by one (plan short).
+substitutions: {name: gree-short, idle: 30ms}
+packages:
+  common: !include common.yaml
+  others: !include others.yaml
+  yaa: !include yaa.yaml

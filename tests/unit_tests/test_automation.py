@@ -10,6 +10,7 @@ import pytest
 from esphome.automation import (
     _COLLECTED_ACTION,
     ACTION_REGISTRY,
+    CONDITION_REGISTRY,
     CONF_CHOICE_ID,
     CONF_CHOOSE,
     IN_RANGE_CHECK,
@@ -53,10 +54,12 @@ from esphome.automation import (
     build_automation_lists,
     build_callback_automation,
     build_callback_automations,
+    build_component_automation,
     build_condition,
     build_parent_callback_automation,
     build_trigger_automations,
     build_trigger_callback,
+    build_value_range_automation,
     call_user_lambda,
     choose_action_to_code,
     has_non_synchronous_actions,
@@ -65,7 +68,6 @@ from esphome.automation import (
     maybe_simple_id,
     new_automation,
     new_lambda_pvariable,
-    new_value_range_trigger,
     owning_args,
     parent_ref,
     progmem_bytes,
@@ -100,6 +102,7 @@ from esphome.const import (
     CONF_THEN,
     CONF_TIME,
     CONF_TIMEOUT,
+    CONF_TRIGGER_ID,
     CONF_TYPE_ID,
     CONF_UPDATE_INTERVAL,
 )
@@ -3221,6 +3224,129 @@ async def test_inline_while_checks_condition_and_stops() -> None:
     assert text.count("if (!esphome__running)") == 2
 
 
+@pytest.fixture
+def apply_condition_registry(apply_actions: None) -> Generator[None]:
+    """Register the apply conditions ``my.ready`` and ``my.level`` beside the built-in ones."""
+    conditions = Registry()
+    conditions.update(CONDITION_REGISTRY)
+    with patch("esphome.automation.CONDITION_REGISTRY", conditions):
+        register_apply_condition(
+            "my.ready", {cv.Required(CONF_ID): cv.use_id(cg.Component)}, "is_ready()"
+        )
+        register_apply_condition(
+            "my.level",
+            {
+                cv.Required(CONF_ID): cv.use_id(cg.Component),
+                cv.Required("level"): cv.templatable(cv.int_),
+            },
+            ApplyCall("level() == {}", (("level", cg.int_),)),
+        )
+        yield
+
+
+def _ready_condition(id_: str) -> ConfigType:
+    return {
+        "my.ready": {CONF_ID: COMPONENT_ID},
+        CONF_TYPE_ID: ID(
+            id_, is_declaration=True, type=ApplyCondition, is_manual=False
+        ),
+    }
+
+
+def _condition_group(type_: MockObj, *items: ConfigType) -> ConfigType:
+    key = "not" if type_ is NotCondition else "and"
+    return {
+        key: items[0] if type_ is NotCondition else list(items),
+        CONF_TYPE_ID: ID("grp", is_declaration=True, type=type_, is_manual=False),
+    }
+
+
+def _while_action(condition: ConfigType) -> ConfigType:
+    return {
+        "while": {CONF_CONDITION: condition, CONF_THEN: [_action("my.a", "act_a")]},
+        CONF_TYPE_ID: ID(
+            "act_w", is_declaration=True, type=WhileAction, is_manual=False
+        ),
+    }
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("apply_condition_registry")
+@pytest.mark.parametrize(
+    ("condition", "can_stop"),
+    [
+        pytest.param(lambda: _ready_condition("rdy"), False, id="apply"),
+        pytest.param(
+            lambda: _condition_group(
+                AndCondition, _ready_condition("rdy1"), _ready_condition("rdy2")
+            ),
+            False,
+            id="and_of_apply",
+        ),
+        pytest.param(
+            lambda: _condition_group(NotCondition, _ready_condition("rdy")),
+            False,
+            id="not_apply",
+        ),
+        pytest.param(_inline_condition, True, id="lambda"),
+        pytest.param(
+            lambda: {
+                "my.level": {CONF_ID: COMPONENT_ID, "level": Lambda("return 3;")},
+                CONF_TYPE_ID: ID(
+                    "lvl", is_declaration=True, type=ApplyCondition, is_manual=False
+                ),
+            },
+            True,
+            id="apply_with_lambda_value",
+        ),
+        pytest.param(
+            lambda: _condition_group(
+                AndCondition, _ready_condition("rdy"), _inline_condition()
+            ),
+            True,
+            id="and_with_lambda",
+        ),
+        pytest.param(
+            lambda: _condition_group(NotCondition, _inline_condition()),
+            True,
+            id="not_lambda",
+        ),
+    ],
+)
+@pytest.mark.parametrize(
+    ("build", "check_end"),
+    [
+        # The stop check between the two outer actions stays
+        pytest.param(
+            lambda c: [
+                _action("my.c", "act_c"),
+                _if_action(_action("my.a", "act_a"), condition=c),
+            ],
+            "if (esphome__condition) {",
+            id="if",
+        ),
+        # The stop check at the end of each pass stays
+        pytest.param(
+            lambda c: [_while_action(c)], "if (!esphome__condition)", id="while"
+        ),
+    ],
+)
+async def test_inline_stop_check_only_after_user_code(
+    condition: Callable[[], ConfigType],
+    can_stop: bool,
+    build: Callable[[ConfigType], list[ConfigType]],
+    check_end: str,
+) -> None:
+    """Only a condition that can run user code can stop the automation while it is checked."""
+    await build_action_list(build(condition()), TEMPLATE_ARG, [])
+
+    assert "Condition" not in CORE.cpp_main_section
+    text = CORE.cpp_global_section
+    after = text[text.index("const bool esphome__condition = ") :]
+    assert ("if (!esphome__running)" in after.split(check_end)[0]) is can_stop
+    assert text.count("if (!esphome__running)") == 1 + can_stop
+
+
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("apply_actions")
 async def test_inline_while_with_empty_body_keeps_its_object() -> None:
@@ -3507,6 +3633,118 @@ async def test_trigger_callback_all_inline_is_direct() -> None:
     assert str(callback) == "esphome__auto__fn"
     assert "esphome__act_a__fn(index + 1);" in CORE.cpp_global_section
     assert "Automation" not in CORE.cpp_main_section
+
+
+FLOAT_CALLBACK = cg.esphome_ns.class_("FloatCallback", cg.Component)
+
+
+def _component_conf(*then: ConfigType, is_manual: bool = False) -> ConfigType:
+    CORE.component_ids.add("trig")
+    return {
+        **_automation_conf(*then),
+        CONF_TRIGGER_ID: ID(
+            "trig", is_declaration=True, type=FLOAT_CALLBACK, is_manual=is_manual
+        ),
+    }
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("apply_actions")
+@pytest.mark.parametrize("is_manual", [False, True])
+async def test_component_automation_args_inline(is_manual: bool) -> None:
+    """The component's function takes the arguments and passes them to the actions.
+
+    A hand-set id only names the component.
+    """
+    conf = _component_conf(
+        _action("my.a", "act_a"),
+        _lambda_action("act_l", "use(x);"),
+        is_manual=is_manual,
+    )
+
+    var = await build_component_automation(
+        conf, FLOAT_CALLBACK, args=[(cg.float_, "x")]
+    )
+
+    assert str(var) == "trig"
+    main = CORE.cpp_main_section
+    assert "new(trig) FloatCallback<esphome__auto__fn>();" in main
+    assert "Automation" not in main
+    text = CORE.cpp_global_section
+    assert "static void esphome__auto__fn(const std::remove_cvref_t<float> & x)" in text
+    assert "::comp->do_a();" in text
+    # The lambda gets the trigger argument
+    assert "[](float x) -> void {\n    use(x);\n  }(x);" in text
+    assert "esphome__act_a__fn" not in text
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("apply_actions")
+async def test_component_automation_ctor_args() -> None:
+    """Constructor arguments follow the template arguments."""
+    conf = _component_conf(_action("my.a", "act_a"))
+
+    await build_component_automation(
+        conf,
+        FLOAT_CALLBACK,
+        template_args=[7],
+        ctor_args=[cg.RawExpression("parent"), 3],
+    )
+
+    assert (
+        "new(trig) FloatCallback<esphome__auto__fn, 7>(parent, 3);"
+        in CORE.cpp_main_section
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("apply_actions")
+async def test_component_automation_args_delay_triggers_automation() -> None:
+    """With a delay the function passes its arguments to the Automation."""
+    conf = _component_conf(_action("my.a", "act_a"), _delay("act_d"))
+
+    await build_component_automation(conf, FLOAT_CALLBACK, args=[(cg.float_, "x")])
+
+    assert "new(auto) Automation<float>();" in CORE.cpp_main_section
+    assert "::auto->trigger(x);" in CORE.cpp_global_section
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("apply_actions")
+@pytest.mark.parametrize(
+    ("bounds", "expected"),
+    [
+        ({"above": 10.0}, "return ValueRange{10.0f, NAN};"),
+        ({"below": 90.0}, "return ValueRange{NAN, 90.0f};"),
+        ({"above": 10.0, "below": 90.0}, "return ValueRange{10.0f, 90.0f};"),
+        (
+            {"below": Lambda("return x * 2.0f;")},
+            "return ValueRange{NAN, [](float x) -> float {\n    return x * 2.0f;\n  }(x)};",
+        ),
+    ],
+)
+async def test_build_value_range_automation(bounds: ConfigType, expected: str) -> None:
+    """FireCallback over the base takes the parent and the bounds function, named after the trigger id.
+
+    Unset bounds are NaN and a lambda bound naming x gets its own copy; the actions run from a
+    function named after the automation id, so the two names do not clash.
+    """
+    conf = {**_component_conf(_action("my.a", "act_a")), **bounds}
+
+    var = await build_value_range_automation(
+        conf, cg.esphome_ns.class_("RangeBase"), cg.RawExpression("parent")
+    )
+
+    assert str(var) == "trig"
+    assert (
+        "new(trig) FireCallback<esphome__auto__fn, RangeBase>(parent, esphome__trig__fn);"
+        in CORE.cpp_main_section
+    )
+    text = CORE.cpp_global_section
+    # A const x is a backstop: each bound naming x already gets its own copy
+    assert "static ValueRange esphome__trig__fn(const float x)" in text
+    assert expected in text
+    assert "static void esphome__auto__fn(const std::remove_cvref_t<float> & x)" in text
 
 
 @pytest.mark.asyncio
@@ -3842,44 +4080,6 @@ async def test_apply_parent_names_the_id_from_global_scope() -> None:
     cg.new_Pvariable(ID("comp", is_declaration=True, type=cg.Component))
 
     assert await apply_parent({"out": ID("comp", type=cg.Component)}, "out") == "::comp"
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("config", "expected"),
-    [
-        ({"above": 10.0}, "return ValueRange{10.0f, NAN};"),
-        ({"below": 90.0}, "return ValueRange{NAN, 90.0f};"),
-        ({"above": 10.0, "below": 90.0}, "return ValueRange{10.0f, 90.0f};"),
-        (
-            {"below": Lambda("return x * 2.0f;")},
-            "return ValueRange{NAN, [](float x) -> float {\n    return x * 2.0f;\n  }(x)};",
-        ),
-    ],
-)
-async def test_new_value_range_trigger(
-    mock_cg: MockCodegen, config: dict, expected: str
-) -> None:
-    """Unset bounds are NaN, a lambda bound naming x gets its own copy, and the trigger comes first."""
-    trigger_id = ID("range_trigger", is_declaration=True)
-    assert await new_value_range_trigger(trigger_id, PARENT_OBJ, config) is NEW_OBJ
-    new_id, parent, function = mock_cg.new_pvariable.call_args.args
-    assert (new_id, parent, str(function)) == (
-        trigger_id,
-        PARENT_OBJ,
-        "esphome__range_trigger__fn",
-    )
-    # Declared before the bounds are rendered, so a bound lambda can use the trigger's own id
-    assert [c[0] for c in mock_cg.calls.mock_calls] == [
-        "new_pvariable",
-        "add_global",
-        "add_global_after_includes",
-    ]
-    # A const x is a backstop: each bound naming x already gets its own copy
-    assert str(mock_cg.add_global.call_args.args[0]) == (
-        "static ValueRange esphome__range_trigger__fn(const float x);"
-    )
-    assert expected in _apply_definition(mock_cg)
 
 
 @pytest.mark.asyncio

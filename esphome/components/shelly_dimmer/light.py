@@ -173,9 +173,9 @@ def validate_version(value: str) -> str:
 
 
 CONFIG_SCHEMA = (
-    light.BRIGHTNESS_ONLY_LIGHT_SCHEMA.extend(
+    light.light_schema(ShellyDimmer, light.LightType.BRIGHTNESS_ONLY)
+    .extend(
         {
-            cv.GenerateID(CONF_OUTPUT_ID): cv.declare_id(ShellyDimmer),
             cv.Optional(CONF_FIRMWARE, default="51.6"): cv.maybe_simple_value(
                 {
                     cv.Optional(CONF_URL): cv.url,
@@ -211,7 +211,12 @@ CONFIG_SCHEMA = (
 )
 
 FINAL_VALIDATE_SCHEMA = uart.final_validate_device_schema(
-    "shelly_dimmer", baud_rate=115200, require_rx=True, require_tx=True
+    "shelly_dimmer",
+    baud_rate=115200,
+    require_rx=True,
+    require_tx=True,
+    data_bits=8,
+    stop_bits=1,
 )
 
 
@@ -242,10 +247,6 @@ async def to_code(config: ConfigType) -> None:
     cg.add(var.set_min_brightness(config[CONF_MIN_BRIGHTNESS]))
     cg.add(var.set_max_brightness(config[CONF_MAX_BRIGHTNESS]))
 
-    for key in [CONF_POWER, CONF_VOLTAGE, CONF_CURRENT]:
-        if key not in config:
-            continue
-
-        conf = config[key]
-        sens = await sensor.new_sensor(conf)
-        cg.add(getattr(var, f"set_{key}_sensor")(sens))
+    await sensor.sub_sensors(config, hub=var).each(
+        CONF_POWER, CONF_VOLTAGE, CONF_CURRENT
+    )

@@ -122,10 +122,10 @@ endif()"""
 def get_available_components() -> list[str] | None:
     """List the built-in ESP-IDF components from ``project_description.json``.
 
-    Only components below its ``idf_path/components`` count, which leaves out
-    ``src``, IDF-managed components, converted PIO libs and project local
-    ones such as the Arduino ``component_stubs``. Returns ``None`` if the
-    build dir or ``project_description.json`` isn't ready yet.
+    A component is built in when ``idf_path/components`` has a folder of its
+    name, so a built-in that the config overrides with a local path still
+    counts (the list is cached per target). Returns ``None`` if the build dir
+    or ``project_description.json`` isn't ready yet.
     """
     if CORE.build_path is None:
         return None
@@ -139,9 +139,8 @@ def get_available_components() -> list[str] | None:
         root = (Path(data["idf_path"]) / "components").resolve()
         result = [
             name
-            for name, info in data.get("build_component_info", {}).items()
-            if (comp_dir := info.get("dir"))
-            and Path(comp_dir).resolve().is_relative_to(root)
+            for name in data.get("build_component_info", {})
+            if (root / name).is_dir()
         ]
     except (json.JSONDecodeError, KeyError, OSError) as err:
         _LOGGER.debug("Could not read %s: %s", project_desc, err)

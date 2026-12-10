@@ -265,6 +265,9 @@ validate_condition_list = cv.validate_registry("condition", CONDITION_REGISTRY)
 ApplyAction = cg.esphome_ns.class_("ApplyAction", Action)
 ApplyRunAction = cg.esphome_ns.class_("ApplyRunAction", Action)
 ApplyCondition = cg.esphome_ns.class_("ApplyCondition", Condition)
+# A component whose logic calls fire(); FireCallback<fn, Base> implements it, so pass the base in template_args
+FiringComponent = cg.esphome_ns.class_("FiringComponent", cg.Component)
+FireCallback = cg.esphome_ns.class_("FireCallback", FiringComponent)
 
 
 @dataclass(frozen=True)
@@ -275,6 +278,8 @@ class _InlineAction:
     statements: list[str]
     # None for control flow, which always needs the stop checks of a merged run
     emit: Callable[[], MockObj] | None
+    # False for a condition that runs no user code, so it cannot stop the automation
+    can_stop: bool = True
 
 
 @dataclass(frozen=True)
@@ -283,6 +288,7 @@ class _InlineCondition:
 
     expression: str
     emit: Callable[[], MockObj]
+    can_stop: bool = True
 
 
 @dataclass
@@ -388,14 +394,32 @@ def _plan_statements(plan: list[MockObj | list[_InlineAction]] | None) -> list[s
     return _run_statements(plan[0]) if plan else []
 
 
-def _if_statements(
-    condition: str, then: list[str], otherwise: list[str] | None
+def _condition_statements(
+    condition: MockObj | _InlineCondition, args: TemplateArgsType
 ) -> list[str]:
-    # The condition itself can stop the automation
+    """Evaluate ``condition`` into ``esphome__condition``, then stop if it stopped the automation."""
+    statements = [
+        f"const bool esphome__condition = {_condition_expression(condition, args)};"
+    ]
+    if _condition_can_stop(condition):
+        statements.append(_STOP_CHECK)
+    return statements
+
+
+def _condition_can_stop(condition: MockObj | _InlineCondition) -> bool:
+    # An object may be a lambda or anything else that runs user code
+    return not isinstance(condition, _InlineCondition) or condition.can_stop
+
+
+def _if_statements(
+    condition: MockObj | _InlineCondition,
+    args: TemplateArgsType,
+    then: list[str],
+    otherwise: list[str] | None,
+) -> list[str]:
     statements = [
         "{",
-        f"const bool esphome__condition = {condition};",
-        _STOP_CHECK,
+        *_condition_statements(condition, args),
         "if (esphome__condition) {",
         *then,
     ]
@@ -552,7 +576,7 @@ IN_RANGE_CHECK = ApplyCall(
 IN_RANGE_DEFAULTS = {CONF_ABOVE: math.nan, CONF_BELOW: math.nan}
 
 ValueRange = cg.esphome_ns.struct("ValueRange")
-# The bounds of an on_value_range trigger, rendered by ``new_value_range_trigger``.
+# The bounds of an on_value_range trigger, rendered by ``build_value_range_automation``.
 _VALUE_RANGE_BOUNDS = ApplyCall(
     "ValueRange{{{}, {}}}", ((CONF_ABOVE, cg.float_), (CONF_BELOW, cg.float_))
 )
@@ -672,10 +696,11 @@ def _apply_function(
     template_arg: cg.TemplateArguments,
     args: TemplateArgsType,
     statements: list[str],
+    can_stop: bool = True,
 ) -> MockObj:
     """Emit the generated function and declare ``id_`` as the ``ApplyAction`` or
     ``ApplyCondition`` templated on it, so ``play()`` calls it directly."""
-    action = _inline_action(id_, return_type, template_arg, args, statements)
+    action = _inline_action(id_, return_type, template_arg, args, statements, can_stop)
     return _COLLECTED_ACTION if _collect_action(action) else action.emit()
 
 
@@ -685,12 +710,13 @@ def _inline_action(
     template_arg: cg.TemplateArguments,
     args: TemplateArgsType,
     statements: list[str],
+    can_stop: bool = True,
 ) -> _InlineAction:
     def emit() -> MockObj:
         fn = apply_static_function(id_, return_type, _apply_params(args), statements)
         return cg.new_Pvariable(id_, cg.TemplateArguments(fn, *template_arg))
 
-    return _InlineAction(id_, statements, emit)
+    return _InlineAction(id_, statements, emit, can_stop)
 
 
 def apply_statements_action(
@@ -970,17 +996,22 @@ def _apply_call_active(members: list[tuple[Any, Any, Any]], values: list[Any]) -
     return not members or any(value is not None for value in values)
 
 
-async def new_value_range_trigger(
-    trigger_id: ID, parent: MockObj, config: ConfigType
+async def build_value_range_automation(
+    config: ConfigType, base: MockObjClass, parent: MockObj
 ) -> MockObj:
-    """Create ``trigger_id`` with ``parent`` and a generated ``ValueRange (*)(float x)``: the bounds at ``x``.
+    """Build ``FireCallback<fn, base>`` for ``parent`` with a generated ``ValueRange (*)(float x)``: the bounds at ``x``.
 
-    The trigger is declared before its bounds are rendered, so a bound may use the trigger's own id.
+    The component exists before its bounds are rendered, so a bound may use the component's own id.
     A bound that names ``x`` gets its own copy, so it cannot change the value the other bound sees;
     the const ``x`` is a backstop if bounds are ever inlined again.
     """
-    trigger = cg.new_Pvariable(
-        trigger_id, parent, cg.RawExpression(_apply_function_name(trigger_id))
+    bounds_name = _apply_function_name(config[CONF_TRIGGER_ID])
+    var = await build_component_automation(
+        config,
+        FireCallback,
+        template_args=[base],
+        args=[(cg.float_, "x")],
+        ctor_args=[parent, cg.RawExpression(bounds_name)],
     )
     config = {**IN_RANGE_DEFAULTS, **config}
     members = _VALUE_RANGE_BOUNDS.members
@@ -993,14 +1024,14 @@ async def new_value_range_trigger(
         None,
         [(cg.float_, "x")],
     )
-    # The trigger above already names this function, so it must keep this exact name
+    # The component above already names this function, so it must keep this exact name
     cg.static_function(
-        _apply_function_name(trigger_id),
+        bounds_name,
         ValueRange,
         [(cg.RawExpression("const float"), "x")],
         [f"return {bounds};"],
     )
-    return trigger
+    return var
 
 
 def register_apply_condition(
@@ -1018,6 +1049,7 @@ def register_apply_condition(
     A ``cg.std_string`` constant stays in flash on ESP8266 and supports only ``==`` or ``!=``
     against a ``std::string`` or ``StringRef`` member; other string types are plain literals.
     ``defaults`` fills absent keys at code generation only, so the validated config is unchanged.
+    The check itself must not run user code; only a lambda value can.
     Generates one static predicate and an ``ApplyCondition`` templated on it.
     """
     call = check if isinstance(check, ApplyCall) else ApplyCall(check)
@@ -1044,6 +1076,8 @@ def register_apply_condition(
             template_arg,
             args,
             [f"return {parent}->{check};"],
+            # A lambda value is user code, which can stop the automation
+            can_stop=any(isinstance(value, Lambda) for value in values),
         )
 
     register_condition(name, ApplyCondition, schema)(builder)
@@ -1329,7 +1363,10 @@ async def condition_group_to_code(
 
         operator = " || " if condition_id.type is OrCondition else " && "
         check = operator.join(_condition_expression(item, args) for item in items)
-        _collect_action(_InlineAction(condition_id, [f"return {check};"], emit))
+        can_stop = any(_condition_can_stop(item) for item in items)
+        _collect_action(
+            _InlineAction(condition_id, [f"return {check};"], emit, can_stop)
+        )
         return _COLLECTED_ACTION
     conditions = await build_condition_list(config, template_arg, args)
     return _new_condition_group(condition_id, template_arg, conditions)
@@ -1362,6 +1399,7 @@ async def not_condition_to_code(
                 lambda: cg.new_Pvariable(
                     condition_id, template_arg, _condition_object(item)
                 ),
+                _condition_can_stop(item),
             )
         )
         return _COLLECTED_ACTION
@@ -1507,7 +1545,8 @@ async def if_action_to_code(
         return _collect_control_flow(
             action_id,
             _if_statements(
-                _condition_expression(condition, args),
+                condition,
+                args,
                 _plan_statements(then_actions),
                 _plan_statements(else_actions) if has_else else None,
             ),
@@ -1619,7 +1658,8 @@ async def choose_action_to_code(
         statements = None if else_actions is None else _plan_statements(else_actions)
         for condition, then_actions in reversed(built):
             statements = _if_statements(
-                _condition_expression(condition, args),
+                condition,
+                args,
                 _plan_statements(then_actions),
                 statements,
             )
@@ -1666,8 +1706,7 @@ async def while_action_to_code(
             action_id,
             [
                 "while (true) {",
-                f"const bool esphome__condition = {_condition_expression(condition, args)};",
-                _STOP_CHECK,
+                *_condition_statements(condition, args),
                 "if (!esphome__condition)\n  break;",
                 *_plan_statements(actions),
                 _STOP_CHECK,
@@ -1931,7 +1970,7 @@ async def _build_condition_or_inline(
             f"'return <expression>;' statement, not {collected.statements}"
         )
     expression = collected.statements[0].removeprefix("return ").removesuffix(";")
-    return _InlineCondition(expression, collected.emit)
+    return _InlineCondition(expression, collected.emit, collected.can_stop)
 
 
 def _emit_inline_run(
@@ -2147,8 +2186,8 @@ def _automation_from_plan(
 def _is_direct(plan: list[MockObj | list[_InlineAction]], config: ConfigType) -> bool:
     """Whether a callback automation is all inline actions, so it needs no objects.
 
-    Without a Trigger or a manual id nothing can reach such an automation to stop it, so
-    no stop checks are needed either. Only for callers that create no Trigger.
+    Without a Trigger or an automation id set by hand nothing can reach such an automation
+    to stop it, so no stop checks are needed either. Only for callers that create no Trigger.
     """
     return (
         not config[CONF_AUTOMATION_ID].is_manual
@@ -2214,32 +2253,28 @@ async def build_automation(
 
 
 async def build_component_automation(
-    config: ConfigType, component_class: MockObjClass, priority: float | None = None
+    config: ConfigType,
+    component_class: MockObjClass,
+    priority: float | None = None,
+    *,
+    id_key: str = CONF_TRIGGER_ID,
+    template_args: Sequence[SafeExpType] = (),
+    args: Sequence[tuple[SafeExpType, str]] = (),
+    ctor_args: Sequence[SafeExpType] = (),
 ) -> MockObj:
-    """Create and register the Component that runs a no-argument automation.
-
-    That is ``component_class<function[, priority bits]>``, whose function runs the actions
-    directly when they are all inline, else triggers their Automation. A ``trigger_id`` set
-    by hand keeps its Trigger, built with ``priority`` if given.
+    """Create and register ``component_class<function[, priority bits], *template_args>(*ctor_args)``,
+    whose function takes ``args`` and runs the automation's actions; ``config[id_key]`` names it.
     """
-    trigger_id: ID = config[CONF_TRIGGER_ID]
-    if trigger_id.is_manual:
-        var = cg.new_Pvariable(trigger_id, *([] if priority is None else [priority]))
-        await cg.register_component(var, config)
-        await build_automation(var, [], config)
-        return var
-    # Declared and registered before the actions are built, which can wait for other ids
-    fn_id = cg.unique_global_id(_apply_function_name(trigger_id), None)
-    name = fn_id.id
-    define = cg.declare_static_function(name, cg.void, [])
-    CORE.register_variable(fn_id, cg.RawExpression(name))
-    id_ = trigger_id.copy()
+    name, build = declare_automation_function(list(args), config)
+    id_ = config[id_key].copy()
     id_.type = component_class
     bits = [] if priority is None else [_float_bits(priority)]
-    var = cg.new_Pvariable(id_, cg.TemplateArguments(cg.RawExpression(name), *bits))
+    var = cg.new_Pvariable(
+        id_, cg.TemplateArguments(name, *bits, *template_args), *ctor_args
+    )
+    # Registered before the actions are built, which can wait for other ids
     await cg.register_component(var, config)
-    plan = await _build_automation_plan([], config)
-    define([str(cg.statement(CallExpression(_call_target(plan, [], config))))])
+    await build()
     return var
 
 
@@ -2264,8 +2299,10 @@ def declare_automation_function(
     Await it once the object naming the function exists; ``after`` runs after the last action unless stopped.
     """
     automation_id = config[CONF_AUTOMATION_ID]
-    name = _apply_function_name(automation_id)
+    fn_id = cg.unique_global_id(_apply_function_name(automation_id), None)
+    name = fn_id.id
     define = cg.declare_static_function(name, cg.void, _apply_params(args))
+    CORE.register_variable(fn_id, cg.RawExpression(name))
 
     async def build() -> None:
         plan = await _build_automation_plan(args, config)
