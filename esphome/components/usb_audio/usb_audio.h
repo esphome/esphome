@@ -59,6 +59,7 @@ class USBAudioStream {
 struct USBAudioEvent {
   enum class Type : uint8_t {
     CONNECTED,
+    QUEUE_OPEN,  // The worker queue was full.
     // The driver reports disconnects through the device callback, not the driver callback.
     DISCONNECTED,
     OPENED,
@@ -239,6 +240,7 @@ class USBAudioComponent : public Component {
   std::atomic<bool> driver_busy_{false};
   std::atomic<uint8_t> driver_users_{0};
   bool uac_installed_{false};
+  bool speaker_open_retry_allowed_{false};
 };
 
 }  // namespace esphome::usb_audio
