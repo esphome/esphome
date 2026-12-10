@@ -147,8 +147,7 @@ template<typename... Ts> class QueueingScript : public Script<Ts...>, public Com
       // Ring buffer: write to (queue_front_ + num_queued_) % queue_capacity
       const size_t queue_capacity = static_cast<size_t>(this->max_runs_ - 1);
       size_t write_pos = (this->queue_front_ + this->num_queued_) % queue_capacity;
-      // Use std::make_unique to replace the unique_ptr
-      this->var_queue_[write_pos] = std::make_unique<std::tuple<Ts...>>(x...);
+      this->var_queue_[write_pos] = std::tuple<Ts...>(std::move(x)...);
       this->num_queued_++;
       // Enable loop now that there is something to dequeue - don't call loop()
       // synchronously! Let the event loop call it to avoid reentrancy issues
@@ -166,11 +165,12 @@ template<typename... Ts> class QueueingScript : public Script<Ts...>, public Com
     // Queued runs are unfinished work too, even between two runs when nothing is running
     const bool stopping = this->is_action_running() || this->num_queued_ != 0;
 #endif
-    // Clear all queued items to free memory immediately
-    // Resetting the array automatically destroys all unique_ptrs and their contents
-    this->var_queue_.reset();
-    this->num_queued_ = 0;
-    this->queue_front_ = 0;
+    // Drop the queued arguments (frees string and vector contents); the slots are kept for the next run
+    const size_t queue_capacity = static_cast<size_t>(this->max_runs_ - 1);
+    for (; this->num_queued_ > 0; this->num_queued_--) {
+      this->var_queue_[this->queue_front_] = {};
+      this->queue_front_ = (this->queue_front_ + 1) % queue_capacity;
+    }
 #ifdef USE_SCRIPT_ON_STOP
     if (stopping)
       this->stop_running_();
@@ -181,12 +181,12 @@ template<typename... Ts> class QueueingScript : public Script<Ts...>, public Com
 
   void loop() override {
     if (this->num_queued_ != 0 && !this->is_action_running()) {
-      // Dequeue: decrement count, move tuple out (frees slot), advance read position
+      // Dequeue: decrement count, move the arguments out (a run may queue into this slot), advance read position
       this->num_queued_--;
       const size_t queue_capacity = static_cast<size_t>(this->max_runs_ - 1);
-      auto tuple_ptr = std::move(this->var_queue_[this->queue_front_]);
+      auto args = std::move(this->var_queue_[this->queue_front_]);
       this->queue_front_ = (this->queue_front_ + 1) % queue_capacity;
-      this->trigger_tuple_(*tuple_ptr, std::make_index_sequence<sizeof...(Ts)>{});
+      this->trigger_tuple_(args, std::make_index_sequence<sizeof...(Ts)>{});
     }
     if (this->num_queued_ == 0 && !this->is_idle()) {
       // Queue is now empty - disable loop until the next execute() queues an
@@ -206,9 +206,8 @@ template<typename... Ts> class QueueingScript : public Script<Ts...>, public Com
   // if script is never executed during this boot cycle
   inline void lazy_init_queue_() {
     if (!this->var_queue_) {
-      // Allocate array of max_runs_ - 1 slots for queued items (running item is separate)
-      // unique_ptr array is zero-initialized, so all slots start as nullptr
-      this->var_queue_ = std::make_unique<std::unique_ptr<std::tuple<Ts...>>[]>(this->max_runs_ - 1);
+      // max_runs_ - 1 slots for queued items (the running item is separate), allocated once
+      this->var_queue_ = std::make_unique<std::tuple<Ts...>[]>(this->max_runs_ - 1);
     }
   }
 
@@ -216,10 +215,10 @@ template<typename... Ts> class QueueingScript : public Script<Ts...>, public Com
     this->run_actions_(std::get<S>(tuple)...);
   }
 
-  int num_queued_ = 0;      // Number of queued instances (not including currently running)
-  int max_runs_ = 0;        // Maximum total instances (running + queued)
-  size_t queue_front_ = 0;  // Ring buffer read position (next item to execute)
-  std::unique_ptr<std::unique_ptr<std::tuple<Ts...>>[]> var_queue_;  // Ring buffer of queued parameters
+  int num_queued_ = 0;                              // Number of queued instances (not including currently running)
+  int max_runs_ = 0;                                // Maximum total instances (running + queued)
+  size_t queue_front_ = 0;                          // Ring buffer read position (next item to execute)
+  std::unique_ptr<std::tuple<Ts...>[]> var_queue_;  // Ring buffer of queued parameters
 };
 
 /** A script type that executes new instances in parallel.
