@@ -401,9 +401,10 @@ def test_icon__valid(value):
     assert actual == value
 
 
-def test_icon__invalid():
+@pytest.mark.parametrize("value", ["foo", "mdi:home\n"])
+def test_icon__invalid(value: str) -> None:
     with pytest.raises(Invalid, match="Icons must match the format "):
-        cv.icon("foo")
+        cv.icon(value)
 
 
 def test_icon__max_length():
@@ -2533,13 +2534,26 @@ def test_validate_bytes_negative_exponent() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_hostname_valid() -> None:
-    assert cv.hostname("my-host01") == "my-host01"
+@pytest.mark.parametrize("value", ["my-host01", "My-Device-01"])
+def test_hostname_valid(value: str) -> None:
+    assert cv.hostname(value) == value
 
 
-def test_hostname_invalid() -> None:
+@pytest.mark.parametrize(
+    "value",
+    [
+        "invalid_host!",
+        "",
+        "a" * 64,
+        "my_device",
+        "my.device",
+        "my device",
+        "my-device\n",
+    ],
+)
+def test_hostname_invalid(value: str) -> None:
     with pytest.raises(Invalid, match="Invalid hostname"):
-        cv.hostname("invalid_host!")
+        cv.hostname(value)
 
 
 def test_domain_valid_name() -> None:
