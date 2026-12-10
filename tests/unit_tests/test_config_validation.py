@@ -2041,10 +2041,13 @@ def test_time_period_str_colon_too_many_parts() -> None:
         cv.time_period_str_colon("1:2:3:4")
 
 
-@pytest.mark.parametrize("value", ("25:99", "0:99", "1:30:99"))
-def test_time_period_str_colon_out_of_range_minute_second(value) -> None:
+@pytest.mark.parametrize(
+    "value", ("25:99", "0:99", "1:30:99", "0:-5", "1:-30", "1:-30:00", "1:30:-1")
+)
+def test_time_period_str_colon_out_of_range_minute_second(value: str) -> None:
     # a minute/second value of 99 silently carried into the next unit
-    # ("0:99" was 1h39), while the sibling date_time range-checks every field
+    # ("0:99" was 1h39) and a negative one was borrowed from it ("1:-30" was
+    # 30min), while the sibling date_time range-checks every field
     with pytest.raises(Invalid, match="between 0 and 59"):
         cv.time_period_str_colon(value)
 
