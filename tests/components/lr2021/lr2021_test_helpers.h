@@ -240,9 +240,6 @@ class RadioHardware {
       case CMD_CLEAR_ERRORS:
         this->errors = 0;
         break;
-      case CMD_GET_RX_FIFO_LEVEL:
-        this->respond_({uint8_t(this->rx_fifo.size() >> 8), uint8_t(this->rx_fifo.size())});
-        break;
       case CMD_GET_RX_PKT_LENGTH:
         this->respond_({uint8_t(this->rx_length >> 8), uint8_t(this->rx_length)});
         break;
@@ -287,6 +284,11 @@ class RadioHardware {
         break;
       case CMD_SET_RF_FREQUENCY:
         this->frequency = be32(p, 0);
+        break;
+      case CMD_SET_RX_PATH:
+        if (this->receiving) {
+          this->irq |= IRQ_CMD_ERROR;
+        }
         break;
       case CMD_SET_RX:
         this->receiving = true;

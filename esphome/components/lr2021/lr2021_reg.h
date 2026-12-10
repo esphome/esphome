@@ -15,7 +15,6 @@ enum LR2021Command : uint16_t {
   CMD_GET_VERSION = 0x0101,
   CMD_GET_ERRORS = 0x0110,
   CMD_CLEAR_ERRORS = 0x0111,
-  CMD_GET_RX_FIFO_LEVEL = 0x011C,
   CMD_SET_DIO_FUNCTION = 0x0112,
   CMD_SET_DIO_IRQ_CONFIG = 0x0115,
   CMD_CLEAR_IRQ = 0x0116,
@@ -70,14 +69,6 @@ enum LR2021Irq : uint32_t {
   IRQ_CRC_ERROR = 1UL << 22,
   IRQ_LEN_ERROR = 1UL << 23,
   IRQ_ALL = 0xFFFFFFFFUL,
-};
-
-// The command status in bits 3:1 of the first status byte
-enum LR2021CommandStatus : uint8_t {
-  CMD_STATUS_FAIL = 0,
-  CMD_STATUS_PERR = 1,
-  CMD_STATUS_OK = 2,
-  CMD_STATUS_DAT = 3,
 };
 
 // Device errors from GetErrors

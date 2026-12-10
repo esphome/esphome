@@ -63,6 +63,17 @@ TEST(LR2021Setup, RejectedCommandFails) {
   EXPECT_TRUE(hw.radio.is_failed());
 }
 
+TEST(LR2021Setup, RejectedRxFails) {
+  RadioHardware hw;
+  hw.on_command = [&hw](uint16_t opcode) {
+    if (opcode == CMD_SET_RX) {
+      hw.irq |= IRQ_CMD_ERROR;
+    }
+  };
+  hw.configure();
+  EXPECT_TRUE(hw.radio.is_failed());
+}
+
 TEST(LR2021Setup, TcxoDelayCountsClockCycles) {
   RadioHardware hw;
   hw.radio.set_tcxo_delay(5000);
@@ -140,6 +151,23 @@ TEST(LR2021Receive, DeliversAPacket) {
   EXPECT_TRUE(hw.receiving);
 }
 
+TEST(LR2021Receive, RejectedRxAfterAPacketNeedsConfiguration) {
+  RadioHardware hw;
+  PacketListener listener;
+  hw.radio.register_listener(&listener);
+  hw.configure();
+  hw.on_command = [&hw](uint16_t opcode) {
+    if (opcode == CMD_SET_RX) {
+      hw.irq |= IRQ_CMD_ERROR;
+    }
+  };
+  hw.receive({0x11, 0x22, 0x33});
+  hw.radio.loop();
+  EXPECT_EQ(listener.packets.size(), 1u);
+  EXPECT_TRUE(hw.radio.status_has_warning());
+  EXPECT_EQ(hw.radio.transmit_packet({0x01}), LR2021Error::LR2021_ERROR_NOT_READY);
+}
+
 TEST(LR2021Receive, DropsBytesLeftBehindAPacket) {
   RadioHardware hw;
   PacketListener listener;
@@ -179,6 +207,17 @@ TEST(LR2021Receive, ListensAgainAfterAFailedPacket) {
   hw.radio.loop();
   EXPECT_TRUE(hw.rx_fifo.empty());
   EXPECT_TRUE(hw.receiving);
+}
+
+TEST(LR2021Receive, ListensAgainAfterAHeaderError) {
+  RadioHardware hw;
+  hw.configure();
+  // The radio stays in RX after a LoRa header error
+  hw.irq |= IRQ_PREAMBLE_DETECTED | IRQ_LORA_HEADER_ERROR;
+  hw.radio.loop();
+  EXPECT_FALSE(hw.radio.status_has_warning());
+  EXPECT_TRUE(hw.receiving);
+  EXPECT_EQ(hw.irq, 0u);
 }
 
 TEST(LR2021Receive, DeliversAPacketOnceWhenTheCleanupFails) {
@@ -294,6 +333,20 @@ TEST(LR2021Transmit, RejectedSendNeedsConfiguration) {
   EXPECT_FALSE(hw.radio.is_transmitting());
 }
 
+TEST(LR2021Transmit, RejectedRxAfterASendNeedsConfiguration) {
+  RadioHardware hw;
+  hw.configure();
+  hw.on_command = [&hw](uint16_t opcode) {
+    if (opcode == CMD_SET_RX) {
+      hw.irq |= IRQ_CMD_ERROR;
+    }
+  };
+  EXPECT_EQ(hw.radio.transmit_packet({0x01}), LR2021Error::LR2021_ERROR_NONE);
+  EXPECT_EQ(hw.sends, 1u);
+  EXPECT_TRUE(hw.radio.status_has_warning());
+  EXPECT_EQ(hw.radio.transmit_packet({0x01}), LR2021Error::LR2021_ERROR_NOT_READY);
+}
+
 TEST(LR2021Retune, MovesWithoutConfiguring) {
   RadioHardware hw;
   hw.configure();
@@ -313,6 +366,19 @@ TEST(LR2021Retune, RejectedFrequencyNeedsConfiguration) {
   hw.configure();
   hw.on_command = [&hw](uint16_t opcode) {
     if (opcode == CMD_SET_RF_FREQUENCY) {
+      hw.irq |= IRQ_CMD_ERROR;
+    }
+  };
+  hw.radio.retune(917400000);
+  EXPECT_TRUE(hw.radio.status_has_warning());
+  EXPECT_EQ(hw.radio.transmit_packet({0x01}), LR2021Error::LR2021_ERROR_NOT_READY);
+}
+
+TEST(LR2021Retune, RejectedRxNeedsConfiguration) {
+  RadioHardware hw;
+  hw.configure();
+  hw.on_command = [&hw](uint16_t opcode) {
+    if (opcode == CMD_SET_RX) {
       hw.irq |= IRQ_CMD_ERROR;
     }
   };
