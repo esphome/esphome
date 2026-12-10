@@ -78,7 +78,7 @@ TEST_F(QueuedScriptIntTest, QueuedRunsGetTheirArgumentsInOrder) {
   this->script_.execute(1);
   this->script_.execute(2);
   this->script_.execute(3);
-  this->finish_run_();        // 2 runs, 3 waits in the second slot
+  this->finish_run_();       // 2 runs, 3 waits in the second slot
   this->script_.execute(4);  // written to the first slot: the ring wraps
   this->finish_run_();
   this->finish_run_();
