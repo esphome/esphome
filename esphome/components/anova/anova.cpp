@@ -22,14 +22,7 @@ void Anova::loop() {
   this->disable_loop();
 }
 
-void Anova::write_request_(AnovaPacket *pkt) {
-  auto status =
-      esp_ble_gattc_write_char(this->parent_->get_gattc_if(), this->parent_->get_conn_id(), this->char_handle_,
-                               pkt->length, pkt->data, ESP_GATT_WRITE_TYPE_NO_RSP, ESP_GATT_AUTH_REQ_NONE);
-  if (status) {
-    ESP_LOGW(TAG, "[%s] esp_ble_gattc_write_char failed, status=%d", this->parent_->address_str(), status);
-  }
-}
+void Anova::write_request_(AnovaPacket *pkt) { this->parent_->write_char(this->char_handle_, pkt->data, pkt->length); }
 
 void Anova::control(const ClimateCall &call) {
   auto mode_val = call.get_mode();
@@ -65,20 +58,10 @@ void Anova::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t gattc_
       break;
     }
     case ESP_GATTC_SEARCH_CMPL_EVT: {
-      auto *chr = this->parent_->get_characteristic(ANOVA_SERVICE_UUID, ANOVA_CHARACTERISTIC_UUID);
-      if (chr == nullptr) {
-        ESP_LOGW(TAG, "[%s] No control service found at device, not an Anova..?", LOG_STR_ARG(this->get_log_name()));
-        ESP_LOGW(TAG, "[%s] Note, this component does not currently support Anova Nano.",
+      this->char_handle_ = this->parent_->find_char_handle(ANOVA_SERVICE_UUID, ANOVA_CHARACTERISTIC_UUID, true);
+      if (this->char_handle_ == 0) {
+        ESP_LOGW(TAG, "[%s] Not an Anova? This component does not support the Anova Nano.",
                  LOG_STR_ARG(this->get_log_name()));
-        break;
-      }
-      this->char_handle_ = chr->handle;
-
-      auto status = esp_ble_gattc_register_for_notify(this->parent_->get_gattc_if(), this->parent_->get_remote_bda(),
-                                                      chr->handle);
-      if (status) {
-        ESP_LOGW(TAG, "[%s] esp_ble_gattc_register_for_notify failed, status=%d", LOG_STR_ARG(this->get_log_name()),
-                 status);
       }
       break;
     }

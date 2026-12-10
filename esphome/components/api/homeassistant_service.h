@@ -3,7 +3,6 @@
 #include "api_server.h"
 #ifdef USE_API
 #ifdef USE_API_HOMEASSISTANT_SERVICES
-#include <functional>
 #include <string>
 #include <type_traits>
 #include <utility>
@@ -77,8 +76,6 @@ class ActionResponse {
 #endif
 };
 
-// Callback type for action responses
-template<typename... Ts> using ActionResponseCallback = std::function<void(const ActionResponse &, Ts...)>;
 #endif
 
 /// Called with the request just before it is sent, and the context passed with it.

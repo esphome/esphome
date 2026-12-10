@@ -48,6 +48,50 @@ static inline void yield_to_sys() {}
 #define LWIP_LOG(msg, ...)
 #endif
 
+// Append pb to an unread chain. Without MEMP_MEM_MALLOC (RP2) every pbuf holds a fixed pool slot, so each one that
+// fits is copied into the tail's free space, keeping slot use bounded by the window.
+static void queue_rx(pbuf *&head, pbuf *pb) {
+#if MEMP_MEM_MALLOC
+  if (head == nullptr) {
+    head = pb;
+  } else {
+    pbuf_cat(head, pb);
+  }
+#else
+  pbuf *tail = nullptr;
+  for (pbuf *p = head; p != nullptr; p = p->next) {
+    p->tot_len += pb->tot_len;
+    tail = p;
+  }
+  // pb is a chain when lwIP releases out-of-order segments; each pbuf's tot_len already counts the ones after it
+  while (pb != nullptr) {
+    pbuf *q = pb;
+    pb = pb->next;
+    q->next = nullptr;
+    if (tail != nullptr && pbuf_get_allocsrc(tail) == PBUF_TYPE_ALLOC_SRC_MASK_STD_MEMP_PBUF_POOL && tail->ref == 1) {
+      // A pool pbuf's buffer follows its struct (SIZEOF_STRUCT_PBUF and PBUF_POOL_BUFSIZE_ALIGNED in pbuf.c)
+      auto *buf = reinterpret_cast<uint8_t *>(tail) + LWIP_MEM_ALIGN_SIZE(sizeof(pbuf));
+      auto *buf_end = buf + LWIP_MEM_ALIGN_SIZE(PBUF_POOL_BUFSIZE);
+      auto *data_end = static_cast<uint8_t *>(tail->payload) + tail->len;
+      if (q->len > buf_end - data_end && q->len <= buf_end - buf - tail->len) {
+        // The payload can sit near the end: lwIP moves it forward when it trims an overlapping segment
+        memmove(buf, tail->payload, tail->len);
+        tail->payload = buf;
+        data_end = buf + tail->len;
+      }
+      if (q->len <= buf_end - data_end) {
+        memcpy(data_end, q->payload, q->len);
+        tail->len += q->len;
+        pbuf_free(q);
+        continue;
+      }
+    }
+    (tail == nullptr ? head : tail->next) = q;
+    tail = q;
+  }
+#endif
+}
+
 // Clear arg, recv, and err callbacks, then abort a connected PCB.
 // Only valid for full tcp_pcb (not tcp_pcb_listen).
 // Must be called before destroying the object that tcp_arg points to —
@@ -445,13 +489,7 @@ err_t LWIPRawImpl::recv_fn(struct pbuf *pb, err_t err) {
     this->rx_closed_ = true;
     return ERR_OK;
   }
-  if (this->rx_buf_ == nullptr) {
-    // no need to copy because lwIP gave control of it to us
-    this->rx_buf_ = pb;
-    this->rx_buf_offset_ = 0;
-  } else {
-    pbuf_cat(this->rx_buf_, pb);
-  }
+  queue_rx(this->rx_buf_, pb);
   // Wake the main loop immediately so it can process the received data.
   esphome::wake_loop_any_context();
   return ERR_OK;
@@ -745,12 +783,8 @@ err_t LWIPRawListenImpl::s_queued_recv_fn(void *arg, struct tcp_pcb *pcb, struct
     entry->rx_closed = true;
     return ERR_OK;
   }
-  // Buffer the data — tcp_recved() is deferred to read() after accept() creates the socket.
-  if (entry->rx_buf == nullptr) {
-    entry->rx_buf = pb;
-  } else {
-    pbuf_cat(entry->rx_buf, pb);
-  }
+  // Buffered until accept(); tcp_recved() is deferred to read() once the socket exists
+  queue_rx(entry->rx_buf, pb);
   return ERR_OK;
 }
 
