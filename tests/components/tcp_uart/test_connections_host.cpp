@@ -396,6 +396,23 @@ TEST_F(TcpUartTwoClients, ReleasedTurnWaitsForRoomForTheRestPastTheTimeout) {
   EXPECT_EQ(this->read_all(), ".");
 }
 
+TEST_F(TcpUartTwoClients, UnreleasedTurnEndsWhenAFullBufferIsReadPastTheTimeout) {
+  // A turn without release_turn() ends once its bytes are read and its peer was quiet for turn_timeout.
+  const std::string full(1024, 'x');
+  send(this->a_, full.c_str());
+  this->wait_for_bytes(full.size());
+  const uint16_t turn_of_a = this->uart_.turn();
+  send(this->b_, "hi");
+  this->at(1200);
+  this->deliver();
+  ASSERT_EQ(this->uart_.available(), full.size());
+  EXPECT_EQ(this->uart_.turn(), turn_of_a);
+  this->uart_.consume(full.size());
+  this->wait_for_bytes(2);
+  EXPECT_NE(this->uart_.turn(), turn_of_a);
+  EXPECT_EQ(this->read_all(), "hi");
+}
+
 TEST_F(TcpUartTwoClients, ReleasedTurnKeepsItsWholeUnreadRequestsPastTheTimeout) {
   // Requests are two bytes. A consumer that parses in place answers "1." and leaves "2." unread.
   send(this->a_, "1.2.");
