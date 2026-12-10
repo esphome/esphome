@@ -50,7 +50,6 @@ class LR2021Commands {
   bool receiving() const { return this->receiving_; }
   void clear_irqs(uint32_t mask = IRQ_ALL);
   void clear_rx_fifo();
-  uint16_t rx_fifo_level();
   // Returns 0 if the read was skipped or failed.
   uint32_t read_irq();
   void write_fifo(const uint8_t *data, size_t size);

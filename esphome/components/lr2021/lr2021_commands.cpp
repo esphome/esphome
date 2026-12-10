@@ -302,11 +302,14 @@ ConfigurationResult LR2021Commands::configure(const RadioProfile &profile, Appli
     this->spi_device_.command(CMD_SET_GFSK_SYNCWORD, sync);
   }
 
-  // A rejected command leaves its setting unapplied
-  const bool rejected = (this->read_irq() & IRQ_CMD_ERROR) != 0;
+  // A rejected command leaves its setting unapplied. The flag stays set, so one read covers every command, but reading
+  // a sleeping radio would wake it.
+  bool rejected;
   if (profile.rx_start) {
     this->receive(applied);
+    rejected = (this->read_irq() & IRQ_CMD_ERROR) != 0;
   } else {
+    rejected = (this->read_irq() & IRQ_CMD_ERROR) != 0;
     this->sleep();
   }
   if (!this->spi_device_.ok()) {
@@ -425,12 +428,6 @@ void LR2021Commands::standby(uint8_t mode) {
 void LR2021Commands::clear_irqs(uint32_t mask) { this->write_u32_(CMD_CLEAR_IRQ, mask); }
 
 void LR2021Commands::clear_rx_fifo() { this->spi_device_.command(CMD_CLEAR_RX_FIFO); }
-
-uint16_t LR2021Commands::rx_fifo_level() {
-  uint8_t reply[2]{};
-  this->spi_device_.read(CMD_GET_RX_FIFO_LEVEL, {}, reply);
-  return encode_uint16(reply[0], reply[1]);
-}
 
 uint32_t LR2021Commands::read_irq() {
   uint8_t status[6]{};

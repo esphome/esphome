@@ -72,7 +72,7 @@ const LogString *LR2021Radio::apply_configuration_(const RadioProfile &requested
   if (!requested.sync_valid || (requested.modulation == PACKET_TYPE_LORA && requested.sync_size > 2)) {
     return LOG_STR("Invalid sync value");
   }
-  if ((requested.modulation == PACKET_TYPE_LORA) != (requested.bandwidth <= LR2021_BW_1000000)) {
+  if ((requested.modulation == PACKET_TYPE_LORA) != (requested.bandwidth < LR2021_BW_FIRST_FSK)) {
     return LOG_STR("Bandwidth does not suit the modulation");
   }
   if (this->state_ == RadioState::RADIO_STATE_NEEDS_CONFIGURATION || !this->applied_.same_startup(requested)) {
@@ -135,12 +135,13 @@ RadioEffects LR2021Radio::retune(uint32_t frequency) {
   this->commands_.set_frequency(frequency);
   // Receiving sets the frequency again, from the applied profile
   this->applied_.frequency = frequency;
-  // Read before RX or sleep: reading a sleeping radio would wake it
-  const bool rejected = this->rejected_();
+  // Read before sleep: reading a sleeping radio would wake it
+  bool rejected = !this->applied_.rx_start && this->rejected_();
   // A radio that sleeps keeps a received packet in standby, held, so that reading it puts the radio back to sleep
   const bool hold = !this->applied_.rx_start && this->packet_waiting_();
   if (this->applied_.rx_start) {
     this->listen_();
+    rejected = this->rejected_();
   } else if (!hold) {
     // An error left flagged would keep the interrupt pin high, and reading it would wake the radio
     this->commands_.clear_irqs();
@@ -302,8 +303,9 @@ RadioEffects LR2021Radio::finish_transmit_(LR2021Error result) {
   this->busy_ = true;
   const bool restored = this->restore_();
   this->commit_(restored ? RadioState::RADIO_STATE_IDLE : RadioState::RADIO_STATE_NEEDS_CONFIGURATION);
-  RadioEffects effects = comm_report(restored);
-  effects.result = restored ? result : LR2021Error::LR2021_ERROR_BUSY_TIMEOUT;
+  RadioEffects effects = comm_report(restored, this->failure_(true));
+  // The send itself ended; only a bus failure makes its outcome unknown
+  effects.result = this->bus().ok() ? result : LR2021Error::LR2021_ERROR_BUSY_TIMEOUT;
   effects.listener = std::exchange(this->tx_.listener, nullptr);
   effects.finished = true;
   return effects;
@@ -318,7 +320,8 @@ bool LR2021Radio::restore_() {
     this->commands_.set_packet_length(this->applied_, this->max_packet_size());
   }
   this->resume_();
-  return this->bus().ok();
+  // The IRQs were cleared above, so a rejection is from these commands
+  return this->bus().ok() && !(this->applied_.rx_start && this->rejected_());
 }
 
 bool LR2021Radio::is_receiving() {
@@ -402,22 +405,25 @@ RadioEffects LR2021Radio::receive_(bool holding, uint32_t now, std::span<uint8_t
   const bool read = received ? read_ok : this->bus().ok();
   this->pending_irq_ = read ? 0 : status;
   // RX stopped after the packet. A held packet is followed by restoration instead.
+  bool rejected = false;
   if (read && !holding && this->commands_.receiving()) {
     this->listen_();
+    rejected = this->rejected_();
   }
-  const bool cleaned = this->bus().ok();
+  const bool cleaned = this->bus().ok() && !rejected;
   // Do not spend a BUSY timeout on every loop while a read keeps failing.
   this->rx_retry_pending_ = !read;
   this->rx_retry_started_ms_ = now;
   RadioState next = this->state_;
   if (read && !cleaned) {
-    // The FIFO may still hold bytes ahead of the next packet
+    // The FIFO may still hold bytes ahead of the next packet, or the radio refused RX
     next = RadioState::RADIO_STATE_NEEDS_CONFIGURATION;
   } else if (read && holding) {
     next = this->restore_() ? RadioState::RADIO_STATE_IDLE : RadioState::RADIO_STATE_NEEDS_CONFIGURATION;
   }
   this->commit_(next);
-  RadioEffects effects = comm_report(cleaned && next != RadioState::RADIO_STATE_NEEDS_CONFIGURATION);
+  RadioEffects effects =
+      comm_report(cleaned && next != RadioState::RADIO_STATE_NEEDS_CONFIGURATION, this->failure_(true));
   effects.received = read && received;
   effects.rssi = rssi;
   effects.snr = snr;
