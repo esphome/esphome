@@ -10,24 +10,21 @@
 
 namespace esphome::lr2021 {
 
-struct BandwidthEntry {
-  uint32_t hz;
-  uint8_t code;
+// LoRa bandwidths, then FSK receiver bandwidths, in LR2021Bw order
+static const uint32_t BANDWIDTH_HZ[LR2021_BW_COUNT] PROGMEM = {
+    7812,   10417,  15625,  20833,  31250,   41667,  62500,  83333,   101562,  125000,  203125,
+    250000, 406250, 500000, 812500, 1000000, 4800,   5800,   7400,    9700,    12000,   14900,
+    19200,  23100,  29800,  38500,  46300,   59500,  76900,  92600,   119000,  153800,  185200,
+    238100, 307700, 370400, 476200, 555600,  666700, 769200, 1111000, 2222000, 2666000, 3076000,
+};
+static const uint8_t BANDWIDTH_CODES[LR2021_BW_COUNT] PROGMEM = {
+    0x00, 0x08, 0x01, 0x09, 0x02, 0x0A, 0x03, 0x0B, 0x0C, 0x04, 0x0D, 0x05, 0x0E, 0x06, 0x0F,
+    0x07, 39,   215,  87,   38,   30,   86,   37,   213,  85,   36,   212,  84,   35,   211,
+    83,   34,   210,  82,   33,   209,  81,   216,  152,  24,   200,  192,  128,  0,
 };
 
-// LoRa bandwidth codes, then FSK receiver bandwidth codes, in LR2021Bw order
-static constexpr BandwidthEntry BANDWIDTHS[LR2021_BW_COUNT] = {
-    {7812, 0x00},   {10417, 0x08},   {15625, 0x01},  {20833, 0x09},  {31250, 0x02},  {41667, 0x0A},  {62500, 0x03},
-    {83333, 0x0B},  {101562, 0x0C},  {125000, 0x04}, {203125, 0x0D}, {250000, 0x05}, {406250, 0x0E}, {500000, 0x06},
-    {812500, 0x0F}, {1000000, 0x07}, {4800, 39},     {5800, 215},    {7400, 87},     {9700, 38},     {12000, 30},
-    {14900, 86},    {19200, 37},     {23100, 213},   {29800, 85},    {38500, 36},    {46300, 212},   {59500, 84},
-    {76900, 35},    {92600, 211},    {119000, 83},   {153800, 34},   {185200, 210},  {238100, 82},   {307700, 33},
-    {370400, 209},  {476200, 81},    {555600, 216},  {666700, 152},  {769200, 24},   {1111000, 200}, {2222000, 192},
-    {2666000, 128}, {3076000, 0},
-};
-
-static constexpr uint16_t RAMP_US[] = {2,   4,   8,   16,  32,  48,  64,  80,  96, 112,
-                                       128, 144, 160, 176, 192, 208, 240, 272, 304};
+static const uint16_t RAMP_US[] PROGMEM = {2,   4,   8,   16,  32,  48,  64,  80,  96, 112,
+                                           128, 144, 160, 176, 192, 208, 240, 272, 304};
 
 // Sub-GHz PA settings for -9 to 22 dBm, from RadioLib's LR2021 driver
 struct PaEntry {
@@ -37,7 +34,7 @@ struct PaEntry {
 };
 static constexpr int8_t PA_MIN_POWER = -9;
 static constexpr int8_t PA_MAX_POWER = 22;
-static constexpr PaEntry PA_TABLE[PA_MAX_POWER - PA_MIN_POWER + 1] = {
+static const PaEntry PA_TABLE[PA_MAX_POWER - PA_MIN_POWER + 1] PROGMEM = {
     {1, 1, 8},  {2, 2, 1},  {2, 2, 3},  {2, 2, 5},  {1, 2, 13}, {2, 1, 13}, {2, 2, 11}, {2, 2, 13},
     {3, 1, 12}, {1, 1, 18}, {1, 1, 20}, {1, 1, 23}, {1, 1, 27}, {1, 1, 33}, {1, 2, 26}, {1, 2, 31},
     {1, 3, 27}, {1, 1, 37}, {1, 2, 40}, {2, 1, 38}, {2, 2, 39}, {2, 4, 40}, {2, 7, 41}, {3, 2, 39},
@@ -60,7 +57,9 @@ static constexpr uint32_t STANDBY_XOSC_TIMEOUT_MS = 20;
 // Errors of the calibrations run at startup: PLL lock, RC oscillators, PLL, AAF, ADC and PA offset
 static constexpr uint16_t STARTUP_CALIBRATION_ERRORS = 0x0C7C;
 
-uint32_t LR2021Commands::bandwidth_hz(LR2021Bw bw) { return BANDWIDTHS[bw].hz; }
+uint32_t LR2021Commands::bandwidth_hz(LR2021Bw bw) { return progmem_load(&BANDWIDTH_HZ[bw]); }
+
+static uint8_t bandwidth_code(LR2021Bw bw) { return progmem_read_byte(&BANDWIDTH_CODES[bw]); }
 
 uint32_t LR2021Commands::max_airtime_ms(const RadioProfile &profile) {
   const uint32_t length = profile.max_packet_size();
@@ -73,7 +72,7 @@ uint32_t LR2021Commands::max_airtime_ms(const RadioProfile &profile) {
     return bits * 1000 / profile.bitrate + 1;
   }
   const uint32_t sf = profile.spreading_factor;
-  const uint32_t symbol_us = (uint64_t(1000000) << sf) / BANDWIDTHS[profile.bandwidth].hz;
+  const uint32_t symbol_us = (uint64_t(1000000) << sf) / bandwidth_hz(profile.bandwidth);
   const uint32_t low_data_rate = symbol_us >= LOW_DATA_RATE_SYMBOL_US ? 2 : 0;
   const uint32_t coding_rate = clamp<uint32_t>(profile.coding_rate, LORA_CR_4_5, LORA_CR_4_8);
   // The explicit header form of the LoRa time on air formula, with SF5 and SF6's longer sync as the upper bound
@@ -84,7 +83,9 @@ uint32_t LR2021Commands::max_airtime_ms(const RadioProfile &profile) {
   const uint64_t quarters = 4ULL * profile.preamble_size + 25 + 4ULL * payload_symbols;
   return quarters * symbol_us / 4000 + 1;
 }
-uint16_t LR2021Commands::ramp_us(uint8_t ramp) { return ramp < std::size(RAMP_US) ? RAMP_US[ramp] : 0; }
+uint16_t LR2021Commands::ramp_us(uint8_t ramp) {
+  return ramp < std::size(RAMP_US) ? progmem_read_uint16(&RAMP_US[ramp]) : 0;
+}
 
 void LR2021Commands::write_u32_(uint16_t opcode, uint32_t value) {
   uint8_t buf[4];
@@ -248,16 +249,16 @@ ConfigurationResult LR2021Commands::configure(const RadioProfile &profile, Appli
 
   // Power amplifier: the sub-GHz one, in full single-ended mode
   const int8_t power = clamp(profile.pa_power, PA_MIN_POWER, PA_MAX_POWER);
-  const PaEntry &pa = PA_TABLE[power - PA_MIN_POWER];
+  const PaEntry pa = progmem_load(&PA_TABLE[power - PA_MIN_POWER]);
   const uint8_t pa_config[3] = {0x00, uint8_t((pa.duty_cycle << 4) | pa.slices), PA_HF_UNUSED};
   this->spi_device_.command(CMD_SET_PA_CONFIG, pa_config);
   const uint8_t tx_params[2] = {uint8_t(pa.value), profile.pa_ramp};
   this->spi_device_.command(CMD_SET_TX_PARAMS, tx_params);
 
   if (profile.modulation == PACKET_TYPE_LORA) {
-    const uint32_t symbol_us = (uint64_t(1000000) << profile.spreading_factor) / BANDWIDTHS[profile.bandwidth].hz;
+    const uint32_t symbol_us = (uint64_t(1000000) << profile.spreading_factor) / bandwidth_hz(profile.bandwidth);
     const uint8_t modulation[2] = {
-        uint8_t((profile.spreading_factor << 4) | BANDWIDTHS[profile.bandwidth].code),
+        uint8_t((profile.spreading_factor << 4) | bandwidth_code(profile.bandwidth)),
         uint8_t((profile.coding_rate << 4) | (symbol_us >= LOW_DATA_RATE_SYMBOL_US ? 1 : 0))};
     this->spi_device_.command(CMD_SET_LORA_MODULATION_PARAMS, modulation);
     this->apply_dcdc_workaround_(profile.frequency);
@@ -277,7 +278,7 @@ ConfigurationResult LR2021Commands::configure(const RadioProfile &profile, Appli
     uint8_t modulation[9];
     put_be32(modulation, profile.bitrate);
     modulation[4] = profile.shaping;
-    modulation[5] = BANDWIDTHS[profile.bandwidth].code;
+    modulation[5] = bandwidth_code(profile.bandwidth);
     put_be24(modulation + 6, profile.deviation);
     this->spi_device_.command(CMD_SET_GFSK_MODULATION_PARAMS, modulation);
     this->apply_dcdc_workaround_(profile.frequency);
@@ -408,7 +409,9 @@ void LR2021Commands::sleep(bool cold) {
   uint8_t buf[5]{};
   buf[0] = cold ? 0x00 : SLEEP_RETAIN_CONFIG;
   this->spi_device_.command(CMD_SET_SLEEP, buf);
-  this->spi_device_.set_asleep();
+  if (this->spi_device_.ok()) {
+    this->spi_device_.set_asleep();
+  }
 }
 
 void LR2021Commands::standby(uint8_t mode) {

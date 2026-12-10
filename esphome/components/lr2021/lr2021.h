@@ -112,13 +112,16 @@ class LR2021 final : public Component {
   // Normal completion runs in loop(); cancellation completes synchronously in its caller.
   bool cancel_transmit_async(LR2021TransmitListener *listener);
   bool is_transmitting() const { return this->radio_.is_transmitting(); }
-  void register_listener(LR2021Listener *listener) { this->listeners_.push_back(listener); }
+  // Listeners must request a slot from their to_code: lr2021.request_listener_slot(radio)
+  SLOT_LIST(LR2021Listener, listeners_, register_listener, LR2021_LISTENER_COUNT)
   // True while a packet is being received, or has been received and not yet read; sending would lose it.
   bool is_receiving() { return this->radio_.is_receiving(); }
   // The power on the channel, in dBm, while the radio listens with no packet arriving, which is the noise floor;
   // NAN while it sends, sleeps or receives a packet
   float get_rssi_instant() { return this->radio_.read_rssi_instant(); }
-  Trigger<ByteView, float, float> *get_packet_trigger() { return &this->packet_trigger_; }
+  template<typename F> void add_on_packet_callback(F &&callback) {
+    this->packet_callback_.add(std::forward<F>(callback));
+  }
 
  private:
   void change_mode_(ModeCommand command, uint8_t arg = 0);
@@ -136,8 +139,7 @@ class LR2021 final : public Component {
   LR2021Radio radio_;
   RadioProfile requested_profile_;
   char version_[16]{};
-  Trigger<ByteView, float, float> packet_trigger_;
-  std::vector<LR2021Listener *> listeners_;
+  LazyCallbackManager<void(ByteView, float, float)> packet_callback_;
   std::array<uint8_t, LR2021_MAX_PACKET_SIZE> packet_;
   bool rx_dispatching_{false};
   bool cold_sleep_{false};

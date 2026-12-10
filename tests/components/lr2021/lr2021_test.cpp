@@ -281,6 +281,19 @@ TEST(LR2021Transmit, RejectsAWrongLength) {
   EXPECT_EQ(hw.sends, 0u);
 }
 
+TEST(LR2021Transmit, RejectedSendNeedsConfiguration) {
+  RadioHardware hw;
+  hw.configure();
+  hw.on_command = [&hw](uint16_t opcode) {
+    if (opcode == CMD_SET_TX) {
+      hw.irq |= IRQ_CMD_ERROR;
+    }
+  };
+  EXPECT_EQ(hw.radio.transmit_packet({0x01}), LR2021Error::LR2021_ERROR_NOT_READY);
+  EXPECT_TRUE(hw.radio.status_has_warning());
+  EXPECT_FALSE(hw.radio.is_transmitting());
+}
+
 TEST(LR2021Retune, MovesWithoutConfiguring) {
   RadioHardware hw;
   hw.configure();
@@ -293,6 +306,19 @@ TEST(LR2021Retune, MovesWithoutConfiguring) {
   EXPECT_EQ(hw.calibrations.size(), 1u);
   EXPECT_EQ(hw.resets, 1u);
   EXPECT_FALSE(hw.sent(CMD_SET_PACKET_TYPE));
+}
+
+TEST(LR2021Retune, RejectedFrequencyNeedsConfiguration) {
+  RadioHardware hw;
+  hw.configure();
+  hw.on_command = [&hw](uint16_t opcode) {
+    if (opcode == CMD_SET_RF_FREQUENCY) {
+      hw.irq |= IRQ_CMD_ERROR;
+    }
+  };
+  hw.radio.retune(917400000);
+  EXPECT_TRUE(hw.radio.status_has_warning());
+  EXPECT_EQ(hw.radio.transmit_packet({0x01}), LR2021Error::LR2021_ERROR_NOT_READY);
 }
 
 TEST(LR2021Retune, CalibratesAfterALongMove) {
@@ -362,6 +388,27 @@ TEST(LR2021Mode, ReceivingFollowsAnRxAction) {
   hw.radio.set_mode_rx();
   hw.irq = IRQ_SYNC_HEADER_VALID;
   EXPECT_TRUE(hw.radio.is_receiving());
+}
+
+TEST(LR2021Mode, RejectedRxNeedsConfiguration) {
+  RadioHardware hw;
+  hw.configure(true, false);
+  hw.on_command = [&hw](uint16_t opcode) {
+    if (opcode == CMD_SET_RX) {
+      hw.irq |= IRQ_CMD_ERROR;
+    }
+  };
+  hw.radio.set_mode_rx();
+  EXPECT_TRUE(hw.radio.status_has_warning());
+  EXPECT_EQ(hw.radio.transmit_packet({0x01}), LR2021Error::LR2021_ERROR_NOT_READY);
+}
+
+TEST(LR2021Mode, EarlierRejectionDoesNotFailAModeChange) {
+  RadioHardware hw;
+  hw.configure();
+  hw.irq |= IRQ_CMD_ERROR;
+  hw.radio.set_mode_standby(STDBY_RC);
+  EXPECT_FALSE(hw.radio.status_has_warning());
 }
 
 TEST(LR2021Mode, IrqPinHighInSleepDoesNotWakeTheRadio) {

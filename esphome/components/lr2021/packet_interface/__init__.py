@@ -1,3 +1,4 @@
+import esphome.codegen as cg
 from esphome.components import packet_interface
 from esphome.components.packet_interface.radio_link import (
     new_radio_link,
@@ -16,6 +17,7 @@ from .. import (
     LR2021,
     LR2021Listener,
     lr2021_ns,
+    request_listener_slot,
 )
 
 CODEOWNERS = ["@clydebarrow"]
@@ -46,4 +48,5 @@ FINAL_VALIDATE_SCHEMA = radio_link_final_validate(
 
 
 async def to_code(config: ConfigType) -> None:
+    request_listener_slot(await cg.get_variable(config[CONF_LR2021_ID]))
     await new_radio_link(config, CONF_LR2021_ID)

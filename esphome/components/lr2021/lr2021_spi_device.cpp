@@ -9,9 +9,9 @@ bool LR2021SpiDevice::wait_busy_(uint32_t timeout_ms) {
   if (this->asleep_) {
     // A NOP wakes the radio; BUSY stays high until it is ready
     this->asleep_ = false;
+    const uint8_t nop[2]{};
     Selection selected(this->device_);
-    this->device_.transfer_byte(0);
-    this->device_.transfer_byte(0);
+    this->device_.write_array(nop, sizeof(nop));
   }
   const uint32_t start = millis();
   while (this->busy_pin_->digital_read()) {
@@ -36,12 +36,8 @@ void LR2021SpiDevice::command(uint16_t opcode, std::span<const uint8_t> params) 
     this->ok_ = false;
     return;
   }
-  Selection selected(this->device_);
-  this->device_.transfer_byte(opcode >> 8);
-  this->device_.transfer_byte(opcode & 0xFF);
-  for (auto byte : params) {
-    this->device_.transfer_byte(byte);
-  }
+  const uint8_t header[]{uint8_t(opcode >> 8), uint8_t(opcode & 0xFF)};
+  this->device_.write_registers(header, params.data(), params.size());
 }
 
 void LR2021SpiDevice::read(uint16_t opcode, std::span<const uint8_t> params, std::span<uint8_t> reply,
@@ -51,15 +47,13 @@ void LR2021SpiDevice::read(uint16_t opcode, std::span<const uint8_t> params, std
     this->ok_ = false;
     return;
   }
+  uint8_t stat[2];
   Selection selected(this->device_);
-  const uint8_t stat1 = this->device_.transfer_byte(0);
-  const uint8_t stat2 = this->device_.transfer_byte(0);
+  this->device_.read_array(stat, sizeof(stat));
+  this->device_.read_array(reply.data(), reply.size());
   if (status != nullptr) {
-    status[0] = stat1;
-    status[1] = stat2;
-  }
-  for (auto &byte : reply) {
-    byte = this->device_.transfer_byte(0);
+    status[0] = stat[0];
+    status[1] = stat[1];
   }
 }
 
@@ -73,9 +67,7 @@ void LR2021SpiDevice::read_status(std::span<uint8_t, 6> status) {
   }
   // Zero bytes are a NOP command, which clocks out the status
   Selection selected(this->device_);
-  for (auto &byte : status) {
-    byte = this->device_.transfer_byte(0);
-  }
+  this->device_.read_array(status.data(), status.size());
 }
 
 void LR2021SpiDevice::read_fifo(std::span<uint8_t> data) {
@@ -86,12 +78,8 @@ void LR2021SpiDevice::read_fifo(std::span<uint8_t> data) {
     this->ok_ = false;
     return;
   }
-  Selection selected(this->device_);
-  this->device_.transfer_byte(CMD_READ_RX_FIFO >> 8);
-  this->device_.transfer_byte(CMD_READ_RX_FIFO & 0xFF);
-  for (auto &byte : data) {
-    byte = this->device_.transfer_byte(0);
-  }
+  const uint8_t header[]{CMD_READ_RX_FIFO >> 8, CMD_READ_RX_FIFO & 0xFF};
+  this->device_.read_registers(header, data.data(), data.size());
 }
 
 }  // namespace esphome::lr2021

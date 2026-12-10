@@ -25,6 +25,7 @@ from esphome.components.const import (
 import esphome.config_validation as cv
 from esphome.const import CONF_BUSY_PIN, CONF_DATA, CONF_FREQUENCY, CONF_IRQ_PIN
 from esphome.core import TimePeriod
+from esphome.cpp_generator import MockObj
 from esphome.types import ConfigType
 
 DOMAIN = "lr2021"
@@ -50,6 +51,16 @@ CONF_WHITENING_INITIAL = "whitening_initial"
 lr2021_ns = cg.esphome_ns.namespace("lr2021")
 LR2021 = lr2021_ns.class_("LR2021", cg.Component)
 LR2021Listener = lr2021_ns.class_("LR2021Listener")
+
+# A listener registers itself in C++, so this reserves its slot and leaves the call out
+_listener_slot = cg.slot_list("LR2021_LISTENER_COUNT", "register_listener", DOMAIN)
+
+
+def request_listener_slot(radio: MockObj) -> None:
+    """Reserve a listener slot on the radio, for a component that calls register_listener()."""
+    _listener_slot(radio)
+
+
 LR2021Bw = lr2021_ns.enum("LR2021Bw")
 LR2021PacketType = lr2021_ns.enum("LR2021PacketType")
 LR2021TcxoVoltage = lr2021_ns.enum("LR2021TcxoVoltage")
@@ -268,8 +279,9 @@ FINAL_VALIDATE_SCHEMA = spi.final_validate_device_schema(
 async def to_code(config: ConfigType) -> None:
     var = await spi.new_spi_component(config)
     if CONF_ON_PACKET in config:
-        await automation.build_automation(
-            var.get_packet_trigger(),
+        await automation.build_callback_automation(
+            var,
+            "add_on_packet_callback",
             [
                 (cg.ByteView, "x"),
                 (cg.float_, "rssi"),
