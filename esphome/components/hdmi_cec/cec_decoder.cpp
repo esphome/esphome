@@ -415,7 +415,7 @@ int Decoder::decode() {
   // print opcode field
   if (frame_.size() <= 1) {
     // Missing frame operation field?
-    APPEND_LINE("Ping");
+    APPEND_LINE(" Ping");
     return length_;
   }
 
@@ -423,7 +423,7 @@ int Decoder::decode() {
   Decoder::OpcodeDef opcode_def;
   bool found = find(OPCODE_TABLE, frame_.opcode(), opcode_def);
   const char *opname = found ? &opcode_def.name_[0] : "?";
-  APPEND_LINE("<%s>", opname);
+  APPEND_LINE(" <%s>", opname);
 
   // convert operand fields to text:
   if (found) {
