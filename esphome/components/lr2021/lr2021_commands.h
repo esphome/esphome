@@ -48,6 +48,10 @@ class LR2021Commands {
   void clear_irqs(uint32_t mask = IRQ_ALL);
   void clear_rx_fifo();
   uint16_t rx_fifo_level();
+  // The length of the received packet, as the chip reports it
+  uint16_t rx_packet_length();
+  // Reads and drops the oldest count bytes of the receive FIFO
+  void discard_rx_fifo(uint16_t count);
   // Returns 0 if the read was skipped or failed.
   uint32_t read_irq();
   void write_fifo(const uint8_t *data, size_t size);
@@ -60,7 +64,7 @@ class LR2021Commands {
   static uint16_t ramp_us(uint8_t ramp);
   // The front end calibration holds for this far either side of the frequency it was run for
   static constexpr uint32_t CALIBRATION_SPAN = 20000000;
-  // The error flags read after the last front end calibration
+  // The error flags read after the last calibration
   uint16_t calibration_errors() const { return this->calibration_errors_; }
 
  private:
@@ -76,6 +80,8 @@ class LR2021Commands {
   void reset_dcdc_workaround_(uint32_t frequency);
   static void encode_packet_params(const RadioProfile &profile, AppliedProfile &applied);
   LR2021SpiDevice spi_device_;
+  // How long the chip holds BUSY while the TCXO starts, from the start() profile
+  uint32_t tcxo_wait_ms_{0};
   uint16_t calibration_errors_{0};
   bool receiving_{false};
 };

@@ -132,7 +132,9 @@ class LR2021Radio {
     this->state_ = state;
     this->busy_ = false;
   }
-  static RadioEffects comm_report(bool ok);
+  static RadioEffects comm_report(bool ok, const LogString *failure = LOG_STR("Wait busy timeout"));
+  // Why a calibration that returned false failed
+  const LogString *calibration_failure_();
   const LogString *apply_configuration_(const RadioProfile &requested, std::span<char, 16> version);
   // Receives or sleeps as the applied profile says
   void resume_();
@@ -149,6 +151,8 @@ class LR2021Radio {
   uint32_t calibrated_frequency_{0};
   uint32_t rx_retry_started_ms_{0};
   uint32_t pending_irq_{0};  // flags of a received packet whose read failed after they were cleared
+  // Bytes of a cut-off packet behind a received one in the FIFO, dropped once it is read
+  uint16_t stale_rx_bytes_{0};
   GPIOPin *irq_pin_{nullptr};
   GPIOPin *rst_pin_{nullptr};
   RadioState state_{RadioState::RADIO_STATE_NEEDS_CONFIGURATION};

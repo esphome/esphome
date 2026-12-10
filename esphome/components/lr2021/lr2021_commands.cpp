@@ -2,6 +2,7 @@
 #include "esphome/core/hal.h"
 #include "esphome/core/helpers.h"
 
+#include <algorithm>
 #include <cinttypes>
 #include <cmath>
 #include <cstdio>
@@ -52,6 +53,12 @@ static constexpr uint8_t FRONT_END_ATTEMPTS = 3;
 // Image, poly-phase filter and self-reception cancellation calibration errors
 static constexpr uint16_t FRONT_END_ERRORS = 0xF080;
 static constexpr uint32_t CLOCK_HZ = 32768;
+// The TCXO start delay counts cycles of the 32 MHz clock
+static constexpr uint32_t TCXO_DELAY_CLOCK_HZ = 32000000;
+// Waking the TCXO holds BUSY for its delay, plus this
+static constexpr uint32_t STANDBY_XOSC_TIMEOUT_MS = 20;
+// Errors of the calibrations run at startup: PLL lock, RC oscillators, PLL, AAF, ADC and PA offset
+static constexpr uint16_t STARTUP_CALIBRATION_ERRORS = 0x0C7C;
 
 uint32_t LR2021Commands::bandwidth_hz(LR2021Bw bw) { return BANDWIDTHS[bw].hz; }
 uint16_t LR2021Commands::ramp_us(uint8_t ramp) { return ramp < std::size(RAMP_US) ? RAMP_US[ramp] : 0; }
@@ -106,14 +113,17 @@ ConfigurationResult LR2021Commands::start(const RadioProfile &profile, std::span
   snprintf(version.data(), version.size(), "LR2021 %u.%u", reply[0], reply[1]);
 
   this->standby(STDBY_RC);
+  this->clear_irqs();
+  this->tcxo_wait_ms_ = 0;
   if (profile.tcxo_voltage != TCXO_CTRL_NONE) {
+    this->tcxo_wait_ms_ = (profile.tcxo_delay + 999) / 1000;
     // A failed oscillator start before the TCXO was powered stays flagged until cleared
     if (this->read_errors_() & ERROR_HF_XOSC_START) {
       this->spi_device_.command(CMD_CLEAR_ERRORS);
     }
     uint8_t buf[5];
     buf[0] = profile.tcxo_voltage;
-    put_be32(buf + 1, clamp_at_least<uint32_t>(uint64_t(profile.tcxo_delay) * CLOCK_HZ / 1000000, 1u));
+    put_be32(buf + 1, clamp_at_least<uint32_t>(uint64_t(profile.tcxo_delay) * (TCXO_DELAY_CLOCK_HZ / 1000000), 1u));
     this->spi_device_.command(CMD_SET_TCXO_MODE, buf);
   }
   // Only accepted in STBY_RC
@@ -122,16 +132,29 @@ ConfigurationResult LR2021Commands::start(const RadioProfile &profile, std::span
   // Keeping the TCXO running between packets saves its start time on each send and receive
   const uint8_t fallback = profile.tcxo_voltage != TCXO_CTRL_NONE ? FALLBACK_STDBY_XOSC : FALLBACK_STDBY_RC;
   this->spi_device_.command(CMD_SET_RX_TX_FALLBACK_MODE, {&fallback, 1});
-  this->clear_irqs();
   // DIO5 can only have a pull-up in sleep
   const uint8_t dio[2] = {profile.irq_dio,
                           uint8_t(DIO_FUNCTION_IRQ | (profile.irq_dio == 5 ? DIO_SLEEP_PULL_UP : DIO_SLEEP_PULL_DOWN))};
   this->spi_device_.command(CMD_SET_DIO_FUNCTION, dio);
+  this->spi_device_.command(CMD_CLEAR_ERRORS);
   const uint8_t blocks = CALIBRATE_ALL;
   this->spi_device_.command(CMD_CALIBRATE, {&blocks, 1});
-  this->spi_device_.wait_ready(CALIBRATION_TIMEOUT_MS);
-  return this->spi_device_.ok() ? ConfigurationResult::CONFIGURATION_RESULT_OK
-                                : ConfigurationResult::CONFIGURATION_RESULT_BUSY_TIMEOUT;
+  // The startup calibration starts the TCXO twice
+  this->spi_device_.wait_ready(CALIBRATION_TIMEOUT_MS + 2 * this->tcxo_wait_ms_);
+  const uint16_t errors = this->read_errors_();
+  this->calibration_errors_ = errors;
+  const uint32_t irq = this->read_irq();
+  if (!this->spi_device_.ok()) {
+    return ConfigurationResult::CONFIGURATION_RESULT_BUSY_TIMEOUT;
+  }
+  if (errors & ERROR_HF_XOSC_START) {
+    return ConfigurationResult::CONFIGURATION_RESULT_TCXO_FAILED;
+  }
+  if (errors & STARTUP_CALIBRATION_ERRORS) {
+    return ConfigurationResult::CONFIGURATION_RESULT_CALIBRATION_FAILED;
+  }
+  return (irq & IRQ_CMD_ERROR) ? ConfigurationResult::CONFIGURATION_RESULT_COMMAND_FAILED
+                               : ConfigurationResult::CONFIGURATION_RESULT_OK;
 }
 
 bool LR2021Commands::calibrate_front_end(uint32_t frequency) {
@@ -141,7 +164,7 @@ bool LR2021Commands::calibrate_front_end(uint32_t frequency) {
   for (uint8_t attempt = 0; attempt != FRONT_END_ATTEMPTS; attempt++) {
     this->spi_device_.command(CMD_CLEAR_ERRORS);
     this->spi_device_.command(CMD_CALIB_FRONT_END, buf);
-    this->spi_device_.wait_ready(CALIBRATION_TIMEOUT_MS);
+    this->spi_device_.wait_ready(CALIBRATION_TIMEOUT_MS + this->tcxo_wait_ms_);
     const uint16_t errors = this->read_errors_();
     this->calibration_errors_ = errors;
     if (!this->spi_device_.ok()) {
@@ -254,13 +277,18 @@ ConfigurationResult LR2021Commands::configure(const RadioProfile &profile, Appli
     this->spi_device_.command(CMD_SET_GFSK_SYNCWORD, sync);
   }
 
+  // A rejected command leaves its setting unapplied
+  const bool rejected = (this->read_irq() & IRQ_CMD_ERROR) != 0;
   if (profile.rx_start) {
     this->receive(applied);
   } else {
     this->sleep();
   }
-  return this->spi_device_.ok() ? ConfigurationResult::CONFIGURATION_RESULT_OK
-                                : ConfigurationResult::CONFIGURATION_RESULT_BUSY_TIMEOUT;
+  if (!this->spi_device_.ok()) {
+    return ConfigurationResult::CONFIGURATION_RESULT_BUSY_TIMEOUT;
+  }
+  return rejected ? ConfigurationResult::CONFIGURATION_RESULT_COMMAND_FAILED
+                  : ConfigurationResult::CONFIGURATION_RESULT_OK;
 }
 
 void LR2021Commands::encode_packet_params(const RadioProfile &profile, AppliedProfile &applied) {
@@ -360,6 +388,9 @@ void LR2021Commands::sleep(bool cold) {
 void LR2021Commands::standby(uint8_t mode) {
   this->receiving_ = false;
   this->spi_device_.command(CMD_SET_STANDBY, {&mode, 1});
+  if (mode == STDBY_XOSC) {
+    this->spi_device_.wait_ready(STANDBY_XOSC_TIMEOUT_MS + this->tcxo_wait_ms_);
+  }
 }
 
 void LR2021Commands::clear_irqs(uint32_t mask) { this->write_u32_(CMD_CLEAR_IRQ, mask); }
@@ -405,6 +436,21 @@ void LR2021Commands::read_packet(uint8_t modulation, std::span<uint8_t, LR2021_M
   }
   length = clamp_at_most<uint16_t>(encode_uint16(reply[0], reply[1]), LR2021_MAX_PACKET_SIZE);
   this->spi_device_.read_fifo(packet.first(length));
+}
+
+uint16_t LR2021Commands::rx_packet_length() {
+  uint8_t reply[2]{};
+  this->spi_device_.read(CMD_GET_RX_PKT_LENGTH, {}, reply);
+  return encode_uint16(reply[0], reply[1]);
+}
+
+void LR2021Commands::discard_rx_fifo(uint16_t count) {
+  uint8_t scratch[32];
+  while (count != 0 && this->spi_device_.ok()) {
+    const uint16_t chunk = std::min<uint16_t>(count, sizeof(scratch));
+    this->spi_device_.read_fifo({scratch, chunk});
+    count -= chunk;
+  }
 }
 
 float LR2021Commands::read_rssi_instant() {

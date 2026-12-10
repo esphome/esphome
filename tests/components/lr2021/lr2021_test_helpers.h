@@ -159,6 +159,8 @@ class RadioHardware {
   uint16_t errors{0};
   // Errors that each front end calibration raises
   uint16_t calibration_errors{0};
+  // Errors that the startup calibration raises
+  uint16_t startup_errors{0};
   unsigned resets{0};
   unsigned sends{0};
   bool receiving{false};
@@ -270,6 +272,9 @@ class RadioHardware {
         break;
       case CMD_WRITE_TX_FIFO:
         this->tx_fifo.insert(this->tx_fifo.end(), p.begin(), p.end());
+        break;
+      case CMD_CALIBRATE:
+        this->errors |= this->startup_errors;
         break;
       case CMD_CALIB_FRONT_END:
         this->calibrations.push_back(((p[0] << 8) | p[1]) * 4000000u);

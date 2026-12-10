@@ -15,11 +15,38 @@ static constexpr uint32_t RECEIVE_RETRY_INTERVAL_MS = 200;
 // Flags of a packet that ended without a valid payload; its bytes stay in the FIFO
 static constexpr uint32_t IRQ_RX_FAILED = IRQ_CRC_ERROR | IRQ_LEN_ERROR;
 
-RadioEffects LR2021Radio::comm_report(bool ok) {
+static const LogString *configuration_warning(ConfigurationResult result) {
+  switch (result) {
+    case ConfigurationResult::CONFIGURATION_RESULT_OK:
+      return nullptr;
+    case ConfigurationResult::CONFIGURATION_RESULT_BUSY_TIMEOUT:
+      return LOG_STR("Wait busy timeout");
+    case ConfigurationResult::CONFIGURATION_RESULT_UNSUPPORTED:
+      return LOG_STR("No LR2021 found");
+    case ConfigurationResult::CONFIGURATION_RESULT_CALIBRATION_FAILED:
+      return LOG_STR("Calibration failed");
+    case ConfigurationResult::CONFIGURATION_RESULT_TCXO_FAILED:
+      return LOG_STR("TCXO did not start; try a longer tcxo_delay");
+    case ConfigurationResult::CONFIGURATION_RESULT_COMMAND_FAILED:
+      return LOG_STR("The radio rejected a command");
+  }
+  return nullptr;
+}
+
+RadioEffects LR2021Radio::comm_report(bool ok, const LogString *failure) {
   RadioEffects effects;
   effects.report = true;
-  effects.warning = ok ? nullptr : LOG_STR("Wait busy timeout");
+  effects.warning = ok ? nullptr : failure;
   return effects;
+}
+
+const LogString *LR2021Radio::calibration_failure_() {
+  if (!this->bus().ok()) {
+    return LOG_STR("Wait busy timeout");
+  }
+  return configuration_warning((this->commands_.calibration_errors() & ERROR_HF_XOSC_START)
+                                   ? ConfigurationResult::CONFIGURATION_RESULT_TCXO_FAILED
+                                   : ConfigurationResult::CONFIGURATION_RESULT_CALIBRATION_FAILED);
 }
 
 RadioEffects LR2021Radio::configure(const RadioProfile &requested, std::span<char, 16> version) {
@@ -36,38 +63,34 @@ RadioEffects LR2021Radio::configure(const RadioProfile &requested, std::span<cha
 }
 
 const LogString *LR2021Radio::apply_configuration_(const RadioProfile &requested, std::span<char, 16> version) {
-  if (!requested.sync_valid) {
+  // The LoRa sync word is one byte, or two in the SX126x register form
+  if (!requested.sync_valid || (requested.modulation == PACKET_TYPE_LORA && requested.sync_size > 2)) {
     return LOG_STR("Invalid sync value");
   }
+  if ((requested.modulation == PACKET_TYPE_LORA) != (requested.bandwidth <= LR2021_BW_1000000)) {
+    return LOG_STR("Bandwidth does not suit the modulation");
+  }
+  this->stale_rx_bytes_ = 0;
   if (this->state_ == RadioState::RADIO_STATE_NEEDS_CONFIGURATION || !this->applied_.same_startup(requested)) {
     pulse_pin(this->rst_pin_, false, RESET_PULSE_US);
     delay(RESET_BOOT_MS);
     this->bus().begin();
     this->bus().wait_ready(RESET_TIMEOUT_MS);
     this->calibrated_frequency_ = 0;
-    switch (this->commands_.start(requested, version)) {
-      case ConfigurationResult::CONFIGURATION_RESULT_OK:
-        break;
-      case ConfigurationResult::CONFIGURATION_RESULT_UNSUPPORTED:
-        return LOG_STR("No LR2021 found");
-      default:
-        return LOG_STR("Wait busy timeout");
+    const LogString *warning = configuration_warning(this->commands_.start(requested, version));
+    if (warning != nullptr) {
+      return warning;
     }
   } else {
     this->bus().begin();
   }
   AppliedProfile applied;
-  switch (this->commands_.configure(requested, applied, this->calibrated_frequency_)) {
-    case ConfigurationResult::CONFIGURATION_RESULT_OK:
-      this->applied_ = applied;
-      return nullptr;
-    case ConfigurationResult::CONFIGURATION_RESULT_CALIBRATION_FAILED:
-      return LOG_STR("Front end calibration failed");
-    case ConfigurationResult::CONFIGURATION_RESULT_TCXO_FAILED:
-      return LOG_STR("TCXO did not start; try a longer tcxo_delay");
-    default:
-      return LOG_STR("Wait busy timeout");
+  const LogString *warning =
+      configuration_warning(this->commands_.configure(requested, applied, this->calibrated_frequency_));
+  if (warning == nullptr) {
+    this->applied_ = applied;
   }
+  return warning;
 }
 
 void LR2021Radio::resume_() {
@@ -82,8 +105,13 @@ void LR2021Radio::listen_() {
   // A packet cut off by standby leaves its bytes in the FIFO, ahead of the next one, and its sync word or header flag
   // would keep is_receiving() true. A packet already received stays flagged for loop().
   this->commands_.clear_irqs(IRQ_PREAMBLE_DETECTED | IRQ_SYNC_HEADER_VALID);
-  if (!this->packet_waiting_()) {
+  if (this->packet_waiting_()) {
+    const uint16_t level = this->commands_.rx_fifo_level();
+    const uint16_t length = this->commands_.rx_packet_length();
+    this->stale_rx_bytes_ = level > length ? level - length : 0;
+  } else {
     this->commands_.clear_rx_fifo();
+    this->stale_rx_bytes_ = 0;
   }
   this->commands_.receive(this->applied_);
 }
@@ -119,7 +147,7 @@ RadioEffects LR2021Radio::retune(uint32_t frequency) {
   this->commit_(!ok    ? RadioState::RADIO_STATE_NEEDS_CONFIGURATION
                 : hold ? RadioState::RADIO_STATE_HOLDING_RX
                        : RadioState::RADIO_STATE_IDLE);
-  return comm_report(ok);
+  return comm_report(ok, this->calibration_failure_());
 }
 
 bool LR2021Radio::packet_waiting_() {
@@ -158,7 +186,7 @@ RadioEffects LR2021Radio::change_mode(ModeCommand command, uint8_t arg) {
   // Cold sleep loses the configuration, and a failed command leaves the chip state unknown.
   this->commit_(ok && command != ModeCommand::MODE_COMMAND_COLD_SLEEP ? RadioState::RADIO_STATE_IDLE
                                                                       : RadioState::RADIO_STATE_NEEDS_CONFIGURATION);
-  return comm_report(ok);
+  return comm_report(ok, this->calibration_failure_());
 }
 
 RadioEffects LR2021Radio::start_transmit(LR2021TransmitListener *listener, const uint8_t *data, size_t len,
@@ -190,6 +218,7 @@ RadioEffects LR2021Radio::start_transmit(LR2021TransmitListener *listener, const
   }
   this->commands_.clear_irqs();
   this->commands_.clear_rx_fifo();
+  this->stale_rx_bytes_ = 0;
   this->pending_irq_ = 0;
   if (fixed_length == 0) {
     this->commands_.set_packet_length(this->applied_, len);
@@ -264,6 +293,7 @@ bool LR2021Radio::restore_() {
   this->commands_.standby(this->applied_.standby);
   this->commands_.clear_irqs();
   this->commands_.clear_rx_fifo();
+  this->stale_rx_bytes_ = 0;
   if (this->applied_.payload_length == 0) {
     this->commands_.set_packet_length(this->applied_, this->max_packet_size());
   }
@@ -345,6 +375,7 @@ RadioEffects LR2021Radio::receive_(bool holding, uint32_t now, std::span<uint8_t
     this->commands_.read_packet(this->applied_.modulation, packet, length, rssi, snr);
     // Reading takes the packet out of the FIFO, so a failure after it must not read it again
     read_ok = this->bus().ok();
+    this->commands_.discard_rx_fifo(std::exchange(this->stale_rx_bytes_, 0));
     // Bytes left behind the packet belong to none, unless another packet is arriving
     if (this->commands_.rx_fifo_level() != 0 && !(this->commands_.read_irq() & IRQ_SYNC_HEADER_VALID)) {
       this->commands_.clear_rx_fifo();
@@ -352,6 +383,7 @@ RadioEffects LR2021Radio::receive_(bool holding, uint32_t now, std::span<uint8_t
   } else if (status & IRQ_RX_FAILED) {
     // A packet that failed its checks leaves its bytes in the FIFO, ahead of the next one
     this->commands_.clear_rx_fifo();
+    this->stale_rx_bytes_ = 0;
   }
   const bool cleaned = this->bus().ok();
   const bool read = received ? read_ok : cleaned;
