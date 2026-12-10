@@ -58,6 +58,9 @@ cover:
       - switch.turn_off: template_switch2
     obstacle_rollback: 30%
     start_sensing_delay: 0.8s
+    position_calibration:
+      - 25% -> 12%
+      - 75% -> 63%
     malfunction_detection: true
     malfunction_action:
       then:

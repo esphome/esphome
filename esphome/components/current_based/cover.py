@@ -64,6 +64,7 @@ CONFIG_SCHEMA = (
             ): cv.positive_time_period_milliseconds,
         }
     )
+    .extend(cover.POSITION_CALIBRATION_SCHEMA)
     .extend(cv.COMPONENT_SCHEMA)
 )
 
@@ -124,3 +125,4 @@ async def to_code(config: ConfigType) -> None:
             var.get_malfunction_trigger(), [], malfunction_action
         )
     cg.add(var.set_start_sensing_delay(config[CONF_START_SENSING_DELAY]))
+    cover.add_position_calibration(var, config)

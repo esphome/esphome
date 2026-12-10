@@ -266,8 +266,8 @@ void CurrentBasedCover::recompute_position_() {
   }
 
   const auto now = millis();
-  this->position += dir * (now - this->last_recompute_time_) / action_dur;
-  this->position = clamp(this->position, 0.0F, 1.0F);
+  this->position =
+      this->position_calibration_.advance(this->position, dir * (now - this->last_recompute_time_) / action_dur);
 
   this->last_recompute_time_ = now;
 }
