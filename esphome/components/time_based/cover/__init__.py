@@ -33,6 +33,7 @@ CONFIG_SCHEMA = (
             cv.Optional(CONF_ASSUMED_STATE, default=True): cv.boolean,
         }
     )
+    .extend(cover.POSITION_CALIBRATION_SCHEMA)
     .extend(cv.COMPONENT_SCHEMA)
 )
 
@@ -58,3 +59,4 @@ async def to_code(config: ConfigType) -> None:
     cg.add(var.set_has_built_in_endstop(config[CONF_HAS_BUILT_IN_ENDSTOP]))
     cg.add(var.set_manual_control(config[CONF_MANUAL_CONTROL]))
     cg.add(var.set_assumed_state(config[CONF_ASSUMED_STATE]))
+    cover.add_position_calibration(var, config)
