@@ -115,11 +115,15 @@ class RadioHardware {
     this->radio.call();
   }
 
-  // A packet that the chip has received
+  // A packet sent to the chip, which keeps it only while in RX; single RX then stops
   void receive(const std::vector<uint8_t> &packet) {
+    if (!this->receiving) {
+      return;
+    }
     this->rx_fifo.insert(this->rx_fifo.end(), packet.begin(), packet.end());
     this->rx_length = packet.size();
     this->irq |= IRQ_RX_DONE;
+    this->receiving = !this->rx_single;
   }
 
   void clear_trace() { this->commands.clear(); }
@@ -164,6 +168,7 @@ class RadioHardware {
   unsigned resets{0};
   unsigned sends{0};
   bool receiving{false};
+  bool rx_single{false};
   bool present{true};
   bool auto_complete{true};
   // Called as each command ends, with its opcode
@@ -285,6 +290,7 @@ class RadioHardware {
         break;
       case CMD_SET_RX:
         this->receiving = true;
+        this->rx_single = (p[0] | p[1] | p[2]) == 0;
         break;
       case CMD_SET_TX:
         this->receiving = false;

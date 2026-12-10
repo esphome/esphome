@@ -260,6 +260,11 @@ CONFIG_SCHEMA = (
 )
 
 
+FINAL_VALIDATE_SCHEMA = spi.final_validate_device_schema(
+    DOMAIN, require_miso=True, require_mosi=True
+)
+
+
 async def to_code(config: ConfigType) -> None:
     var = await spi.new_spi_component(config)
     if CONF_ON_PACKET in config:

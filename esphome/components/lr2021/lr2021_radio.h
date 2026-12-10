@@ -97,6 +97,7 @@ class LR2021Radio {
   bool can_configure() const { return !this->busy_ && !this->is_transmitting(); }
   bool can_change_mode() const { return !this->busy_ && this->state_ == RadioState::RADIO_STATE_IDLE; }
   size_t max_packet_size() const { return this->applied_.max_packet_size(); }
+  uint32_t max_airtime_ms() const { return this->applied_.max_airtime_ms; }
   // True while a packet is being received, or has been received and not yet read, so a send would lose it.
   // Reads the chip only when the radio is idle and listening; any other state reports false, a failed read true.
   bool is_receiving();
@@ -151,8 +152,6 @@ class LR2021Radio {
   uint32_t calibrated_frequency_{0};
   uint32_t rx_retry_started_ms_{0};
   uint32_t pending_irq_{0};  // flags of a received packet whose read failed after they were cleared
-  // Bytes of a cut-off packet behind a received one in the FIFO, dropped once it is read
-  uint16_t stale_rx_bytes_{0};
   GPIOPin *irq_pin_{nullptr};
   GPIOPin *rst_pin_{nullptr};
   RadioState state_{RadioState::RADIO_STATE_NEEDS_CONFIGURATION};

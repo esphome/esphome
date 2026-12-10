@@ -46,6 +46,7 @@ class LR2021SpiDevice {
   void read_status(std::span<uint8_t, 6> status);
   // After a sleep command: BUSY stays high, and the next exchange wakes the radio first
   void set_asleep() { this->asleep_ = true; }
+  bool asleep() const { return this->asleep_; }
   // The receive FIFO is read in the command's own interval, with no status bytes
   void read_fifo(std::span<uint8_t> data);
 
