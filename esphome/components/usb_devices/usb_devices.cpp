@@ -1,0 +1,387 @@
+#include "usb_devices.h"
+
+#if defined(USE_ESP32_VARIANT_ESP32P4) || defined(USE_ESP32_VARIANT_ESP32S2) || defined(USE_ESP32_VARIANT_ESP32S3) || \
+    defined(USE_ESP32_VARIANT_ESP32S31) || defined(USE_ESP32_VARIANT_ESP32H4)
+
+#include "esphome/core/log.h"
+
+#include <algorithm>
+#include <cstdio>
+#include <cstring>
+
+namespace esphome::usb_devices {
+
+ESPHOME_LOG_TAG(TAG, "usb_devices");
+
+// Home Assistant does not accept states longer than 255 characters
+static constexpr size_t LINE_SIZE = 256;
+static constexpr size_t CLASSES_SIZE = 128;
+// Room for a connect and a disconnect of every tracked device between two loop() calls
+static constexpr int EVENT_QUEUE_SIZE = 2 * USB_DEVICES_MAX_DEVICES;
+static constexpr uint8_t USB_CLASS_HUB = 0x09;
+static constexpr uint8_t USB_DESC_TYPE_INTERFACE = 0x04;
+
+// Bits of USBDeviceEntry::class_bits, in the order the labels are shown
+enum ClassBit : uint8_t {
+  CLASS_BIT_KEYBOARD,
+  CLASS_BIT_MOUSE,
+  CLASS_BIT_HID,
+  CLASS_BIT_AUDIO,
+  CLASS_BIT_SERIAL,
+  CLASS_BIT_PRINTER,
+  CLASS_BIT_MASS_STORAGE,
+  CLASS_BIT_HUB,
+  CLASS_BIT_SMART_CARD,
+  CLASS_BIT_VIDEO,
+  CLASS_BIT_WIRELESS,
+  CLASS_BIT_VENDOR,
+  CLASS_BIT_COUNT,
+};
+
+static constexpr const char *CLASS_LABELS[CLASS_BIT_COUNT] = {
+    "Keyboard",     "Mouse", "HID",        "Audio", "Serial / CDC",         "Printer",
+    "Mass Storage", "Hub",   "Smart Card", "Video", "Bluetooth / Wireless", "Vendor-specific",
+};
+
+struct ClassCode {
+  uint8_t code;
+  uint8_t bit;
+};
+
+static constexpr ClassCode CLASS_CODES[] = {
+    {0x01, CLASS_BIT_AUDIO},    {0x02, CLASS_BIT_SERIAL},       {0x03, CLASS_BIT_HID},
+    {0x07, CLASS_BIT_PRINTER},  {0x08, CLASS_BIT_MASS_STORAGE}, {USB_CLASS_HUB, CLASS_BIT_HUB},
+    {0x0A, CLASS_BIT_SERIAL},   {0x0B, CLASS_BIT_SMART_CARD},   {0x0E, CLASS_BIT_VIDEO},
+    {0xE0, CLASS_BIT_WIRELESS}, {0xFF, CLASS_BIT_VENDOR},
+};
+
+bool USBDeviceEntry::is_hub() const { return (this->class_bits & (1u << CLASS_BIT_HUB)) != 0; }
+
+static void add_class(USBDeviceEntry &entry, uint8_t code, uint8_t subclass, uint8_t protocol) {
+  // A HID interface with the boot subclass is a keyboard (protocol 1) or a mouse (protocol 2)
+  if (code == 0x03 && subclass == 0x01 && (protocol == 1 || protocol == 2)) {
+    entry.class_bits |= 1u << (protocol == 1 ? CLASS_BIT_KEYBOARD : CLASS_BIT_MOUSE);
+    return;
+  }
+  for (const auto &c : CLASS_CODES) {
+    if (c.code == code) {
+      entry.class_bits |= 1u << c.bit;
+      return;
+    }
+  }
+  if (entry.other_class == 0)
+    entry.other_class = code;
+}
+
+// All interface descriptors, not only the device class: composite devices report class 0 or 0xEF on device
+// level and have their functions in the interfaces.
+static void read_classes(USBDeviceEntry &entry, const usb_device_desc_t *dev, const usb_config_desc_t *cfg) {
+  if (dev->bDeviceClass == USB_CLASS_HUB)
+    add_class(entry, USB_CLASS_HUB, 0, 0);
+  if (cfg != nullptr) {
+    const auto *p = reinterpret_cast<const uint8_t *>(cfg);
+    const size_t total = cfg->wTotalLength;
+    size_t pos = p[0];  // skip the configuration descriptor itself
+    while (pos + 2 <= total) {
+      const uint8_t len = p[pos];
+      if (len < 2 || pos + len > total)
+        break;
+      // Interface descriptor: class, subclass and protocol are bytes 5, 6 and 7
+      if (p[pos + 1] == USB_DESC_TYPE_INTERFACE && len >= 9)
+        add_class(entry, p[pos + 5], p[pos + 6], p[pos + 7]);
+      pos += len;
+    }
+  }
+  if (entry.class_bits == 0 && entry.other_class == 0 && dev->bDeviceClass != 0)
+    add_class(entry, dev->bDeviceClass, dev->bDeviceSubClass, dev->bDeviceProtocol);
+}
+
+// Appends a UTF-16 string descriptor as ASCII (other characters become '?'), without trailing spaces
+static size_t append_string(char *buf, size_t size, size_t pos, const usb_str_desc_t *desc) {
+  if (desc == nullptr || desc->bLength <= 2)
+    return pos;
+  const size_t chars = (desc->bLength - 2) / 2;
+  for (size_t i = 0; i < chars && pos + 1 < size; i++) {
+    const uint16_t c = desc->wData[i];
+    buf[pos++] = (c >= 32 && c < 127) ? static_cast<char>(c) : '?';
+  }
+  while (pos > 0 && buf[pos - 1] == ' ')
+    pos--;
+  buf[pos] = '\0';
+  return pos;
+}
+
+// The product string, with the manufacturer in front when the product does not contain it
+static void read_name(USBDeviceEntry &entry, const usb_device_info_t &info) {
+  char product[USB_DEVICES_NAME_SIZE] = "";
+  append_string(product, sizeof(product), 0, info.str_desc_product);
+  size_t pos = append_string(entry.name, sizeof(entry.name), 0, info.str_desc_manufacturer);
+  if (pos > 0 && strstr(product, entry.name) != nullptr)
+    pos = 0;
+  if (pos > 0 && product[0] != '\0' && pos + 1 < sizeof(entry.name))
+    entry.name[pos++] = ' ';
+  snprintf(entry.name + pos, sizeof(entry.name) - pos, "%s", product);
+  if (entry.name[0] == '\0')
+    snprintf(entry.name, sizeof(entry.name), "%s", entry.is_hub() ? "USB Hub" : "Unknown device");
+}
+
+static const char *speed_label(uint8_t speed) {
+  switch (speed) {
+    case USB_SPEED_HIGH:
+      return "High-Speed";
+    case USB_SPEED_FULL:
+      return "Full-Speed";
+    default:
+      return "Low-Speed";
+  }
+}
+
+// "TP-Link UB500 Adapter - Bluetooth / Wireless - Full-Speed - 2357:0604"
+static void format_entry(const USBDeviceEntry &entry, char *line, size_t size) {
+  char classes[CLASSES_SIZE];
+  size_t pos = 0;
+  classes[0] = '\0';
+  for (uint8_t bit = 0; bit < CLASS_BIT_COUNT; bit++) {
+    if ((entry.class_bits & (1u << bit)) == 0)
+      continue;
+    int n = snprintf(classes + pos, sizeof(classes) - pos, "%s%s", pos == 0 ? "" : " + ", CLASS_LABELS[bit]);
+    pos = std::min(pos + static_cast<size_t>(std::max(n, 0)), sizeof(classes) - 1);
+  }
+  if (entry.other_class != 0) {
+    snprintf(classes + pos, sizeof(classes) - pos, "%sClass 0x%02X", pos == 0 ? "" : " + ", entry.other_class);
+  } else if (pos == 0) {
+    snprintf(classes, sizeof(classes), "Unknown");
+  }
+  snprintf(line, size, "%s - %s - %s - %04X:%04X", entry.name, classes, speed_label(entry.speed), entry.vid, entry.pid);
+}
+
+void USBDevices::setup() {
+  usb_host_client_config_t config{};
+  config.is_synchronous = false;
+  config.max_num_event_msg = EVENT_QUEUE_SIZE;
+  config.async.client_event_callback = &USBDevices::client_event_cb_;
+  config.async.callback_arg = this;
+  // usb_host installs the USB Host library in its setup(), which runs earlier (setup priority BUS)
+  if (usb_host_client_register(&config, &this->client_) != ESP_OK) {
+    this->stop_poller();
+    this->mark_failed(LOG_STR("USB Host client registration failed"));
+    return;
+  }
+  // Devices that were connected before the client existed do not generate events
+  this->rescan_();
+  // Give every entity a state, also when the bus is empty
+  this->publish_();
+}
+
+void USBDevices::dump_config() {
+  ESP_LOGCONFIG(TAG, "USB Devices:");
+  LOG_UPDATE_INTERVAL(this);
+#ifdef USE_SENSOR
+  LOG_SENSOR("  ", "Count", this->count_sensor_);
+#endif
+#ifdef USE_TEXT_SENSOR
+  for (auto *sensor : this->device_text_sensors_) {
+    LOG_TEXT_SENSOR("  ", "Device", sensor);
+  }
+#endif
+}
+
+// Runs inside usb_host_client_handle_events(), so on the main loop; it only queues work
+void USBDevices::client_event_cb_(const usb_host_client_event_msg_t *msg, void *arg) {
+  auto *self = static_cast<USBDevices *>(arg);
+  switch (msg->event) {
+    case USB_HOST_CLIENT_EVENT_NEW_DEV:
+      if (self->pending_new_.size() < self->pending_new_.capacity()) {
+        self->pending_new_.push_back(msg->new_dev.address);
+      } else {
+        self->rescan_pending_ = true;
+      }
+      break;
+    case USB_HOST_CLIENT_EVENT_DEV_GONE:
+      if (self->pending_gone_.size() < self->pending_gone_.capacity()) {
+        self->pending_gone_.push_back(msg->dev_gone.dev_hdl);
+      } else {
+        self->rescan_pending_ = true;
+      }
+      break;
+    default:
+      break;
+  }
+}
+
+void USBDevices::loop() {
+  usb_host_client_handle_events(this->client_, 0);
+
+  // Gone first: a new device can get the address of a device that has just disappeared
+  for (auto handle : this->pending_gone_)
+    this->remove_device_(handle);
+  this->pending_gone_.clear();
+  for (auto address : this->pending_new_) {
+    if (!this->has_address_(address) && this->device_count_ == USB_DEVICES_MAX_DEVICES) {
+      this->rescan_pending_ = true;  // counts the device as skipped
+      continue;
+    }
+    this->add_device_(address);
+  }
+  this->pending_new_.clear();
+
+  if (this->rescan_pending_)
+    this->rescan_();
+  if (this->changed_)
+    this->publish_();
+}
+
+void USBDevices::update() { this->rescan_(); }
+
+void USBDevices::rescan_() {
+  this->rescan_pending_ = false;
+  uint8_t addresses[USB_DEVICES_MAX_DEVICES * 2];
+  int count = 0;
+  if (usb_host_device_addr_list_fill(sizeof(addresses), addresses, &count) != ESP_OK)
+    return;
+
+  // Forget the devices the library no longer reports
+  for (size_t i = this->device_count_; i-- > 0;) {
+    bool present = false;
+    for (int j = 0; j < count && !present; j++)
+      present = addresses[j] == this->devices_[i].address;
+    if (!present)
+      this->remove_device_(this->devices_[i].handle);
+  }
+
+  uint8_t skipped = 0;
+  for (int i = 0; i < count; i++) {
+    if (this->has_address_(addresses[i]))
+      continue;
+    if (this->device_count_ == USB_DEVICES_MAX_DEVICES) {
+      skipped++;
+      continue;
+    }
+    this->add_device_(addresses[i]);
+  }
+  if (skipped != this->skipped_count_) {
+    this->skipped_count_ = skipped;
+    this->changed_ = true;
+  }
+}
+
+bool USBDevices::has_address_(uint8_t address) const {
+  for (uint8_t i = 0; i < this->device_count_; i++) {
+    if (this->devices_[i].address == address)
+      return true;
+  }
+  return false;
+}
+
+void USBDevices::add_device_(uint8_t address) {
+  if (this->has_address_(address))
+    return;
+
+  usb_device_handle_t handle = nullptr;
+  esp_err_t err = usb_host_device_open(this->client_, address, &handle);
+  if (err != ESP_OK) {
+    // Gone again already; a new event or the next rescan picks it up if it is still there
+    ESP_LOGW(TAG, "Device at address %u skipped: open failed (%s)", address, esp_err_to_name(err));
+    return;
+  }
+
+  const usb_device_desc_t *dev = nullptr;
+  usb_device_info_t info;
+  err = usb_host_get_device_descriptor(handle, &dev);
+  if (err == ESP_OK)
+    err = usb_host_device_info(handle, &info);
+  if (err != ESP_OK) {
+    ESP_LOGW(TAG, "Device at address %u skipped: reading its descriptors failed (%s)", address, esp_err_to_name(err));
+    usb_host_device_close(this->client_, handle);
+    return;
+  }
+  const usb_config_desc_t *cfg = nullptr;
+  if (usb_host_get_active_config_descriptor(handle, &cfg) != ESP_OK)
+    cfg = nullptr;
+
+  USBDeviceEntry entry{};
+  entry.handle = handle;
+  entry.vid = dev->idVendor;
+  entry.pid = dev->idProduct;
+  entry.address = address;
+  entry.speed = static_cast<uint8_t>(info.speed);
+  read_classes(entry, dev, cfg);
+  read_name(entry, info);
+
+  ESP_LOGD(TAG, "Device at address %u connected: %04X:%04X", address, entry.vid, entry.pid);
+  this->insert_sorted_(entry);
+}
+
+void USBDevices::insert_sorted_(const USBDeviceEntry &entry) {
+  auto before = [&entry](const USBDeviceEntry &other) {
+    if (entry.is_hub() != other.is_hub())
+      return !entry.is_hub();
+    return entry.address < other.address;
+  };
+  uint8_t pos = this->device_count_;
+  while (pos > 0 && before(this->devices_[pos - 1])) {
+    this->devices_[pos] = this->devices_[pos - 1];
+    pos--;
+  }
+  this->devices_[pos] = entry;
+  this->device_count_++;
+  this->changed_ = true;
+}
+
+void USBDevices::remove_device_(usb_device_handle_t handle) {
+  for (uint8_t i = 0; i < this->device_count_; i++) {
+    if (this->devices_[i].handle != handle)
+      continue;
+    ESP_LOGD(TAG, "Device at address %u disconnected", this->devices_[i].address);
+    // The library frees a device that has gone only once every client has closed it
+    usb_host_device_close(this->client_, handle);
+    for (uint8_t j = i + 1; j < this->device_count_; j++)
+      this->devices_[j - 1] = this->devices_[j];
+    this->device_count_--;
+    this->changed_ = true;
+    // A device that did not fit before may fit now
+    if (this->skipped_count_ > 0)
+      this->rescan_pending_ = true;
+    return;
+  }
+}
+
+void USBDevices::publish_() {
+  this->changed_ = false;
+  char line[LINE_SIZE];
+
+  ESP_LOGI(TAG, "%u USB device(s)", this->device_count_ + this->skipped_count_);
+  for (uint8_t i = 0; i < this->device_count_; i++) {
+    format_entry(this->devices_[i], line, sizeof(line));
+    ESP_LOGI(TAG, "  %s", line);
+  }
+  if (this->skipped_count_ > 0) {
+    ESP_LOGW(TAG, "%u device(s) left out: at most %u devices are tracked", this->skipped_count_,
+             static_cast<unsigned>(USB_DEVICES_MAX_DEVICES));
+  }
+
+#ifdef USE_TEXT_SENSOR
+  for (size_t i = 0; i < this->device_text_sensors_.size(); i++) {
+    if (i < this->device_count_) {
+      format_entry(this->devices_[i], line, sizeof(line));
+    } else {
+      snprintf(line, sizeof(line), "-");
+    }
+    auto *sensor = this->device_text_sensors_[i];
+    if (!sensor->has_state() || sensor->get_raw_state() != line)
+      sensor->publish_state(line);
+  }
+  if (this->device_count_ + this->skipped_count_ > this->device_text_sensors_.size() &&
+      !this->device_text_sensors_.empty()) {
+    ESP_LOGW(TAG, "%u device(s) connected, but only %u device text sensors configured",
+             this->device_count_ + this->skipped_count_, static_cast<unsigned>(this->device_text_sensors_.size()));
+  }
+#endif
+#ifdef USE_SENSOR
+  PUBLISH_STATE(this->count_sensor_, static_cast<float>(this->device_count_ + this->skipped_count_));
+#endif
+}
+
+}  // namespace esphome::usb_devices
+
+#endif
