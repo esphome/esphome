@@ -18,13 +18,15 @@ static constexpr uint32_t RESTART_DELAY_MS = 5000;
 // No complete epoch for this long, or three measurement intervals if longer: the receiver lost its configuration
 static constexpr uint32_t EPOCH_TIMEOUT_MS = 5000;
 
-// Configuration steps, then one CFG-MSG step per message
+// Configuration steps, then one CFG-MSG step per message. Receivers with configuration keys go from MON-VER straight
+// to one CFG-VALSET and need no CFG-MSG.
 enum : uint8_t {
   STEP_MON_VER,
   STEP_PRT_POLL,
   STEP_PRT,
   STEP_RATE,
   STEP_NAV5,
+  STEP_VALSET,
   STEP_MESSAGES,
 };
 static constexpr uint8_t STEP_DONE = 0xFF;
@@ -61,6 +63,10 @@ void UBXGNSS::start_setup_() {
 }
 
 const uint8_t *UBXGNSS::messages_(uint8_t &count) const {
+  if (this->protocol_version_ >= UBX_PROTVER_VALSET) {
+    count = 0;
+    return nullptr;
+  }
   if (this->protocol_version_ >= UBX_PROTVER_NAV_PVT) {
     count = sizeof(PVT_MESSAGES);
     return PVT_MESSAGES;
@@ -70,12 +76,14 @@ const uint8_t *UBXGNSS::messages_(uint8_t &count) const {
 }
 
 void UBXGNSS::send_(uint8_t msg_class, uint8_t msg_id, const uint8_t *payload, uint16_t len) {
-  uint8_t frame[36 + UBX_FRAME_OVERHEAD];
+  uint8_t frame[UBX_MAX_SEND_PAYLOAD + UBX_FRAME_OVERHEAD];
   this->write_array(frame, build_frame(msg_class, msg_id, payload, len, frame));
 }
 
 void UBXGNSS::send_step_() {
-  uint8_t payload[36]{};
+  uint8_t payload[UBX_MAX_SEND_PAYLOAD]{};
+  if (this->protocol_version_ >= UBX_PROTVER_VALSET && this->step_ > STEP_MON_VER && this->step_ < STEP_VALSET)
+    this->step_ = STEP_VALSET;
   switch (this->step_) {
     case STEP_MON_VER:
       this->send_(UBX_CLASS_MON, UBX_MON_VER, nullptr, 0);
@@ -108,6 +116,38 @@ void UBXGNSS::send_step_() {
       payload[2] = this->dynamic_model_;
       this->send_(UBX_CLASS_CFG, UBX_CFG_NAV5, payload, 36);
       break;
+    case STEP_VALSET: {
+      if (this->protocol_version_ < UBX_PROTVER_VALSET) {
+        this->step_++;
+        this->send_step_();
+        return;
+      }
+      // UART1 keys only: the port modules wire out; a receiver read on another port keeps its own settings
+      payload[1] = 0x01;  // RAM layer, gone with a power cycle like the legacy settings
+      uint8_t *p = payload + 4;
+      // The key's size bits: 3 is two bytes, 1 (a bit) and 2 one byte
+      auto set = [&p](uint32_t key, uint16_t value) {
+        p = put_le32(p, key);
+        if (((key >> 28) & 0x7) == 3) {
+          p = put_le16(p, value);
+        } else {
+          *p++ = value;
+        }
+      };
+      set(0x10730001, 1);                           // CFG-UART1INPROT-UBX
+      set(0x10740001, 1);                           // CFG-UART1OUTPROT-UBX
+      set(0x10740002, 0);                           // CFG-UART1OUTPROT-NMEA
+      set(0x30210001, this->measurement_rate_ms_);  // CFG-RATE-MEAS
+      set(0x30210002, 1);                           // CFG-RATE-NAV: a solution per measurement
+      set(0x20210003, 1);                           // CFG-RATE-TIMEREF: GPS time
+      if (this->dynamic_model_ != UBX_DYNAMIC_MODEL_UNSET)
+        set(0x20110021, this->dynamic_model_);  // CFG-NAVSPG-DYNMODEL
+      set(0x20910039, 1);                       // CFG-MSGOUT-UBX_NAV_DOP_UART1
+      set(0x20910007, 1);                       // CFG-MSGOUT-UBX_NAV_PVT_UART1
+      set(0x2091005C, 1);                       // CFG-MSGOUT-UBX_NAV_TIMEUTC_UART1
+      this->send_(UBX_CLASS_CFG, UBX_CFG_VALSET, payload, p - payload);
+      break;
+    }
     default: {
       uint8_t count;
       const uint8_t *messages = this->messages_(count);
@@ -193,7 +233,7 @@ void UBXGNSS::handle_frame_() {
   if (cls == UBX_CLASS_ACK && len >= 2 && p[0] == UBX_CLASS_CFG && this->step_ != STEP_DONE &&
       this->step_ != STEP_MON_VER) {
     // The port poll completes on its answer, not on its ACK
-    static constexpr uint8_t STEP_IDS[] = {0, 0xFF, UBX_CFG_PRT, UBX_CFG_RATE, UBX_CFG_NAV5};
+    static constexpr uint8_t STEP_IDS[] = {0, 0xFF, UBX_CFG_PRT, UBX_CFG_RATE, UBX_CFG_NAV5, UBX_CFG_VALSET};
     const uint8_t expected = this->step_ < STEP_MESSAGES ? STEP_IDS[this->step_] : UBX_CFG_MSG;
     if (p[1] != expected)
       return;
@@ -266,12 +306,16 @@ void UBXGNSS::dump_config() {
                   "  Protocol: %u.%02u",
                   this->sw_version_, this->hw_version_, this->protocol_version_ / 100, this->protocol_version_ % 100);
   }
-  // 0 is I2C (DDC), 1 and 2 UART1 and UART2, 3 USB, 4 SPI
-  // The fallback has no input protocols set; a polled port always has one
-  ESP_LOGCONFIG(TAG, "  Receiver port: %u at %" PRIu32 " baud%s", this->port_[0],
-                encode_value_le<uint32_t>(this->port_ + 8),
-                encode_value_le<uint16_t>(this->port_ + 12) == 0 ? LOG_STR_LITERAL(" (assumed, no answer to the poll)")
-                                                                 : LOG_STR_LITERAL(""));
+  if (this->protocol_version_ >= UBX_PROTVER_VALSET) {
+    ESP_LOGCONFIG(TAG, "  Configuration: CFG-VALSET on UART1");
+  } else {
+    // 0 is I2C (DDC), 1 and 2 UART1 and UART2, 3 USB, 4 SPI
+    // The fallback has no input protocols set; a polled port always has one
+    ESP_LOGCONFIG(
+        TAG, "  Receiver port: %u at %" PRIu32 " baud%s", this->port_[0], encode_value_le<uint32_t>(this->port_ + 8),
+        encode_value_le<uint16_t>(this->port_ + 12) == 0 ? LOG_STR_LITERAL(" (assumed, no answer to the poll)")
+                                                         : LOG_STR_LITERAL(""));
+  }
   ESP_LOGCONFIG(TAG,
                 "  Messages: %s\n"
                 "  Measurement rate: %u ms",

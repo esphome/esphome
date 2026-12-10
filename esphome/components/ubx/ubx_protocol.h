@@ -15,6 +15,8 @@ static constexpr size_t UBX_FRAME_OVERHEAD = 8;
 static constexpr uint16_t UBX_MAX_PAYLOAD = 256;
 // A longer length is taken as a false sync; the longest messages (NAV-SAT, MON-VER) stay well under it
 static constexpr uint16_t UBX_MAX_FRAME_PAYLOAD = 2048;
+// The longest configuration message sent (CFG-VALSET with every key)
+static constexpr uint16_t UBX_MAX_SEND_PAYLOAD = 64;
 
 static constexpr uint8_t UBX_CLASS_NAV = 0x01;
 static constexpr uint8_t UBX_CLASS_ACK = 0x05;
@@ -33,10 +35,14 @@ static constexpr uint8_t UBX_CFG_PRT = 0x00;
 static constexpr uint8_t UBX_CFG_MSG = 0x01;
 static constexpr uint8_t UBX_CFG_RATE = 0x08;
 static constexpr uint8_t UBX_CFG_NAV5 = 0x24;
+static constexpr uint8_t UBX_CFG_VALSET = 0x8A;
 static constexpr uint8_t UBX_MON_VER = 0x04;
 
 /// NAV-PVT exists from protocol 14.00 (u-blox 7); older receivers report the same in separate messages.
 static constexpr uint16_t UBX_PROTVER_NAV_PVT = 1400;
+/// Configuration keys (CFG-VALSET) exist from protocol 27.00 (u-blox F9, M9, M10); later generations drop the legacy
+/// CFG messages.
+static constexpr uint16_t UBX_PROTVER_VALSET = 2700;
 
 /// Write a frame with `len` bytes of `payload` to `out`, which holds at least len + UBX_FRAME_OVERHEAD bytes.
 /// Returns the frame length.
