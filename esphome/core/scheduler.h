@@ -29,7 +29,7 @@ class Scheduler {
   // We use friend instead of a public API because skip_cancel is dangerous - it can cause delays
   // to accumulate and overload the scheduler if misused.
   template<typename... Ts> friend class DelayAction;
-  friend class SchedulerCallback;  // item_key() reads the SchedulerItem holding a callback
+  friend uintptr_t SchedulerCallback::item_key(const SchedulerCallback *self);  // reads the item holding a callback
 
  public:
   /** Set a timeout with a const char* name.
