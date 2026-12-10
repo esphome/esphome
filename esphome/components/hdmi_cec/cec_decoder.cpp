@@ -32,126 +32,6 @@ static constexpr size_t max_str_len(std::initializer_list<const char *> list) {
   static const char name[std::initializer_list<const char *>(__VA_ARGS__).size()][max_str_len(__VA_ARGS__)] PROGMEM = \
       __VA_ARGS__
 
-STR_TABLE(UI_COMMANDS, {/* 0x00 = */ "Select",
-                        "Up",
-                        "Down",
-                        "Left",
-                        "Right",
-                        "Right-Up",
-                        "Right-Down",
-                        "Left-Up",
-                        /* 0x08 = */ "Left-Down",
-                        "Root Menu",
-                        "Setup Menu",
-                        "Contents Menu",
-                        "Favorite Menu",
-                        "Exit",
-                        "Reserved",
-                        "Reserved",
-                        /* 0x10 = */ "Media Top Menu",
-                        "Media Context-sensitive Menu",
-                        "Reserved",
-                        "Reserved",
-                        "Reserved",
-                        "Reserved",
-                        "Reserved",
-                        "Reserved",
-                        /* 0x18 = */ "Reserved",
-                        "Reserved",
-                        "Reserved",
-                        "Reserved",
-                        "Reserved",
-                        "Number Entry Mode",
-                        "11",
-                        "12",
-                        /* 0x20 = */ "0",
-                        "1",
-                        "2",
-                        "3",
-                        "4",
-                        "5",
-                        "6",
-                        "7",
-                        /* 0x28 = */ "8",
-                        "9",
-                        "Dot",
-                        "Enter",
-                        "Clear",
-                        "Reserved",
-                        "Reserved",
-                        "Next Favorite",
-                        /* 0x30 = */ "Channel Up",
-                        "Channel Down",
-                        "Previous Channel",
-                        "Sound Select",
-                        "Input Select",
-                        "Display Information",
-                        "Help",
-                        "Page Up",
-                        /* 0x38 = */ "Page Down",
-                        "Reserved",
-                        "Reserved",
-                        "Reserved",
-                        "Reserved",
-                        "Reserved",
-                        "Reserved",
-                        "Reserved",
-                        /* 0x40 = */ "Power",
-                        "Volume Up",
-                        "Volume Down",
-                        "Mute",
-                        "Play",
-                        "Stop",
-                        "Pause",
-                        "Record",
-                        /* 0x48 = */ "Rewind",
-                        "Fast forward",
-                        "Eject",
-                        "Forward",
-                        "Backward",
-                        "Stop-Record",
-                        "Pause-Record",
-                        "Reserved",
-                        /* 0x50 = */ "Angle",
-                        "Sub picture",
-                        "Video on Demand",
-                        "Electronic Program Guide",
-                        "Timer Programming",
-                        "Initial Configuration",
-                        "Select Broadcast Type",
-                        "Select Sound Presentation",
-                        /* 0x58 = */ "Reserved",
-                        "Reserved",
-                        "Reserved",
-                        "Reserved",
-                        "Reserved",
-                        "Reserved",
-                        "Reserved",
-                        "Reserved",
-                        /* 0x60 = */ "Play Function",
-                        "Pause-Play Function",
-                        "Record Function",
-                        "Pause-Record Function",
-                        "Stop Function",
-                        "Mute Function",
-                        "Restore Volume Function",
-                        "Tune Function",
-                        /* 0x68 = */ "Select Media Function",
-                        "Select A/V Input Function",
-                        "Select Audio Input Function",
-                        "Power Toggle Function",
-                        "Power Off Function",
-                        "Power On Function",
-                        "Reserved",
-                        "Reserved",
-                        /* 0x70 = */ "Reserved",
-                        "F1 (Blue)",
-                        "F2 (Red)",
-                        "F3 (Green)",
-                        "F4 (Yellow)",
-                        "F5",
-                        "Data"});
-
 // See 'short audio descriptor' in https://en.wikipedia.org/wiki/Extended_Display_Identification_Data
 STR_TABLE(AUDIO_FORMATS, {"reserved", "LPCM", "AC3", "MPEG-1", "MP3", "MPEG-2", "AAC", "DTS", "ATRAC", "DSD", "DD+",
                           "DTS-HD", "MAT/Dolby TrueHD", "DST Audio", "WMA Pro", "Extension?"});
@@ -215,7 +95,7 @@ template<> bool Decoder::do_operand_<Decoder::AUDIO_STATUS>() {
   char line[20];
   if (offset_ < frame_.size()) {
     uint8_t field = frame_.at(offset_);
-    std::snprintf(line, sizeof(line), "Mute=%d,Vol=%02X", (field >> 7), (field & 0x7f));
+    std::snprintf(line, sizeof(line), "Mute=%d,Vol=%d%%", (field >> 7), (field & 0x7f));
     return append_operand_(line);
   } else {
     return append_operand_("?");
@@ -297,6 +177,7 @@ template<> bool Decoder::do_operand_<Decoder::SHORT_AUDIO_DESCRIPTOR>() {
     for (int bit = 0; rates; bit++, rates >>= 1) {
       if (rates & 0x1) {
         // show support of various audio sample rates
+        pos = buf_append_str(&line[0], line.size(), pos, ",");
         pos = buf_append_str_p(&line[0], line.size(), pos, AUDIO_SAMPLERATES[bit]);
         pos = buf_append_str_p(&line[0], line.size(), pos, "kHz");
       }
@@ -322,9 +203,47 @@ template<> bool Decoder::do_operand_<Decoder::SYSTEM_AUDIO_STATUS>() {
   return append_operand_(NAMES);
 }
 
+// A large table of names of UI Commands is split in 4 sections, so that:
+// a) each section does not exceed the size restriction of PROGMEM_STRING_TABLE
+// b) the remaining intervals in between these pieces are specified "reserved" in CEC
+PROGMEM_STRING_TABLE(UICommands_0x00to11, "Select", "Up", "Down", "Left", "Right", "Right-Up", "Right-Down", "Left-Up",
+                     /* 0x08 = */ "Left-Down", "Root Menu", "Setup Menu", "Contents Menu", "Favorite Menu", "Exit",
+                     "Reserved", "Reserved",
+                     /* 0x10 = */ "Media Top Menu", "Media Context-sensitive Menu");
+PROGMEM_STRING_TABLE(UICommands_0x17to38, "Number Entry Mode", "11", "12",
+                     /* 0x20 = */ "0", "1", "2", "3", "4", "5", "6", "7",
+                     /* 0x28 = */ "8", "9", "Dot", "Enter", "Clear", "Reserved", "Reserved", "Next Favorite",
+                     /* 0x30 = */ "Channel Up", "Channel Down", "Previous Channel", "Sound Select", "Input Select",
+                     "Display Information", "Help", "Page Up",
+                     /* 0x38 = */ "Page Down");
+PROGMEM_STRING_TABLE(UICommands_0x40to57, "Power", "Volume Up", "Volume Down", "Mute", "Play", "Stop", "Pause",
+                     "Record",
+                     /* 0x48 = */ "Rewind", "Fast forward", "Eject", "Forward", "Backward", "Stop-Record",
+                     "Pause-Record", "Reserved",
+                     /* 0x50 = */ "Angle", "Sub picture", "Video on Demand", "Electronic Program Guide",
+                     "Timer Programming", "Initial Configuration", "Select Broadcast Type",
+                     "Select Sound Presentation");
+PROGMEM_STRING_TABLE(UICommands_0x60to76, "Play Function", "Pause-Play Function", "Record Function",
+                     "Pause-Record Function", "Stop Function", "Mute Function", "Restore Volume Function",
+                     "Tune Function",
+                     /* 0x68 = */ "Select Media Function", "Select A/V Input Function", "Select Audio Input Function",
+                     "Power Toggle Function", "Power Off Function", "Power On Function", "Reserved", "Reserved",
+                     /* 0x70 = */ "Reserved", "F1 (Blue)", "F2 (Red)", "F3 (Green)", "F4 (Yellow)", "F5", "Data");
+
 template<> bool Decoder::do_operand_<Decoder::UI_COMMAND>() {
   uint8_t command = frame_.at(offset_);
-  bool ok = append_operand_(UI_COMMANDS);
+  ProgmemStr command_name =
+      (command <= 0x11)                      ? UICommands_0x00to11::get_progmem_str(command)
+      : (command >= 0x17 && command <= 0x38) ? UICommands_0x17to38::get_progmem_str(command - 0x17)
+      : (command >= 0x40 && command <= 0x57) ? UICommands_0x40to57::get_progmem_str(command - 0x40)
+      : (command >= 0x60 && command <= 0x76) ? UICommands_0x60to76::get_progmem_str(command - 0x60)
+                                             : UICommands_0x60to76::get_progmem_str(0x10);  // otherwise: "Reserved"
+  static constexpr size_t MAX_LENGTH = std::max({UICommands_0x00to11::MAX_LENGTH, UICommands_0x17to38::MAX_LENGTH,
+                                                 UICommands_0x40to57::MAX_LENGTH, UICommands_0x60to76::MAX_LENGTH});
+  char name[MAX_LENGTH + 1];
+  ESPHOME_strncpy_P(name, reinterpret_cast<const char *>(command_name), sizeof(name));
+  name[sizeof(name) - 1] = '\0';
+  bool ok = append_operand_(name);
   if (!ok) {
     return false;
   }
@@ -452,7 +371,7 @@ const Decoder::OpcodeDef Decoder::OPCODE_TABLE[71] PROGMEM = {
 
 const Decoder::VendorDef Decoder::VENDOR_TABLE[28] PROGMEM = {
     // Must be given sorted on increasing id:
-    {0x000039, "Toshiba"}, {0x0000F0, "Samsung"},     {0x0005CD, "Denon"},         {0x000678, "Maranz"},
+    {0x000039, "Toshiba"}, {0x0000F0, "Samsung"},     {0x0005CD, "Denon"},         {0x000678, "Marantz"},
     {0x000982, "Loewe"},   {0x0009B0, "Onkyo"},       {0x000CB8, "Medion"},        {0x000CE7, "Toshiba"},
     {0x0010FA, "Apple"},   {0x001582, "Pulse Eight"}, {0x001950, "Harman Kardon"}, {0x001A11, "Google"},
     {0x0020C7, "Akai"},    {0x002467, "AOC"},         {0x008045, "Panasonic"},     {0x00903E, "Philips"},
