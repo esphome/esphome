@@ -250,6 +250,21 @@ esp_err_t BLEClientBase::register_for_notify(uint16_t char_handle) {
   return err;
 }
 
+bool BLEClientBase::write_char(uint16_t handle, const uint8_t *data, uint16_t len, esp_gatt_write_type_t write_type) {
+  // Handle 0 is a failed lookup; the stack would accept it and fail later without a warning.
+  esp_err_t err = ESP_ERR_INVALID_ARG;
+  if (handle != 0) {
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-const-cast) the IDF API takes a mutable buffer it only reads
+    err = esp_ble_gattc_write_char(this->gattc_if_, this->conn_id_, handle, len, const_cast<uint8_t *>(data),
+                                   write_type, ESP_GATT_AUTH_REQ_NONE);
+  }
+  if (err == ESP_OK)
+    return true;
+  ESP_LOGW(TAG, "[%d] [%s] Write to handle 0x%04x failed, status=%d", this->connection_index_, this->address_str_,
+           handle, err);
+  return false;
+}
+
 void BLEClientBase::log_event_(const char *name) {
   ESP_LOGD(TAG, "[%d] [%s] %s", this->connection_index_, this->address_str_, name);
 }
@@ -363,17 +378,11 @@ bool BLEClientBase::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_
         break;
       }
 
-      const bool open_failed = param->open.status != ESP_GATT_OK && param->open.status != ESP_GATT_ALREADY_OPEN;
-      // Bluedroid reports a failed open as DISCONNECT_EVT then a failing OPEN_EVT, with no CONNECT_EVT,
-      // so DISCONNECTING with no id is expected for a failure. Anything else means a bad assumption
-      // about how the ESP BT stack works, so log it.
-      const bool expected_failure =
-          open_failed && this->state() == espbt::ClientState::DISCONNECTING && this->conn_id_ == UNSET_CONN_ID;
-      if (this->state() != espbt::ClientState::CONNECTING && !expected_failure) {
+      if (this->state() != espbt::ClientState::CONNECTING) {
         ESP_LOGE(TAG, "[%d] [%s] ESP_GATTC_OPEN_EVT in %s state (status=%d)", this->connection_index_,
                  this->address_str_, espbt::client_state_to_string(this->state()), param->open.status);
       }
-      if (open_failed) {
+      if (param->open.status != ESP_GATT_OK && param->open.status != ESP_GATT_ALREADY_OPEN) {
         this->log_gattc_warning_("Connection open", param->open.status);
         // Connection was never established so CLOSE_EVT may not follow
         this->set_idle_();
@@ -430,11 +439,10 @@ bool BLEClientBase::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_
         ESP_LOGD(TAG, "[%d] [%s] ESP_GATTC_DISCONNECT_EVT, reason 0x%02x", this->connection_index_, this->address_str_,
                  param->disconnect.reason);
       }
-      // For active disconnects (esp_ble_gattc_close), CLOSE_EVT arrives before
-      // DISCONNECT_EVT. If CLOSE_EVT already transitioned us to IDLE, don't go
-      // backwards to DISCONNECTING — the connection is already fully cleaned up.
-      if (this->state() == espbt::ClientState::IDLE) {
-        this->log_event_("DISCONNECT_EVT after CLOSE_EVT, already IDLE");
+      // IDLE: CLOSE_EVT (active close) already cleaned up. No conn_id: no CONNECT_EVT for this attempt yet,
+      // so the event is left over from the previous link or precedes a failed open that OPEN_EVT handles.
+      if (this->state() == espbt::ClientState::IDLE || this->conn_id_ == UNSET_CONN_ID) {
+        this->log_event_("DISCONNECT_EVT with no live link, ignoring");
         break;
       }
       // For passive disconnects (remote device disconnected or link lost),
@@ -607,11 +615,6 @@ bool BLEClientBase::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_
   return true;
 }
 
-// clients can't call defer() directly since it's protected.
-void BLEClientBase::run_later(std::function<void()> &&f) {  // NOLINT
-  this->defer(std::move(f));
-}
-
 void BLEClientBase::gap_event_handler(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_param_t *param) {
   switch (event) {
     // This event is sent by the server when it requests security
@@ -714,6 +717,21 @@ BLECharacteristic *BLEClientBase::get_characteristic(espbt::ESPBTUUID service, e
   if (svc == nullptr)
     return nullptr;
   return svc->get_characteristic(chr);
+}
+
+uint16_t BLEClientBase::find_char_handle(const espbt::ESPBTUUID &service, const espbt::ESPBTUUID &chr, bool notify) {
+  auto *characteristic = this->get_characteristic(service, chr);
+  if (characteristic == nullptr) {
+    // UUIDs left out: formatting them links ESPBTUUID::to_str into configs that never use it.
+    this->log_warning_("Characteristic not found");
+    return 0;
+  }
+  if (notify) {
+    esp_err_t err = this->register_for_notify(characteristic->handle);
+    if (err != ESP_OK)
+      this->log_gattc_warning_("esp_ble_gattc_register_for_notify", err);
+  }
+  return characteristic->handle;
 }
 
 BLECharacteristic *BLEClientBase::get_characteristic(uint16_t service, uint16_t chr) {

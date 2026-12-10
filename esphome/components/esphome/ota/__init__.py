@@ -13,7 +13,10 @@ from esphome.components.ota import (
     OTAComponent,
     ota_to_code,
 )
-from esphome.config_helpers import filter_source_files_from_defines, merge_config
+from esphome.config_helpers import (
+    filter_source_files_from_defines,
+    merge_platform_entries,
+)
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_API,
@@ -40,7 +43,7 @@ from esphome.const import (
 )
 from esphome.core import CORE, coroutine_with_priority
 from esphome.coroutine import CoroPriority
-from esphome.espota2 import CONF_ALLOW_PLAINTEXT_UPLOAD, CONF_OLD_KEY
+from esphome.espota2 import CONF_ALLOW_PLAINTEXT_UPLOAD, CONF_OLD_KEY, DEFAULT_OTA_PORTS
 import esphome.final_validate as fv
 from esphome.types import ConfigType
 
@@ -56,12 +59,18 @@ DEPENDENCIES = ["network"]
 
 
 def AUTO_LOAD(config: ConfigType) -> list[str]:
-    """Auto-load noise only when encryption is configured; the api key offer
-    inherits it from the api component."""
-    base = ["sha256", "socket"]
+    """Auto-load sha256 only for password auth and noise only when encryption is
+    configured; the api key offer inherits noise from the api component."""
     # A falsy config is a tooling probe for the maximal set
-    if not config or CONF_ENCRYPTION in config:
-        return base + ["noise"]
+    if not config:
+        return ["sha256", "socket", "noise"]
+    base = ["socket"]
+    # Keyed on the password alone, not password without encryption as USE_OTA_PASSWORD is:
+    # final validation can merge ota blocks, and a merged block must not lack sha256
+    if CONF_PASSWORD in config:
+        base.append("sha256")
+    if CONF_ENCRYPTION in config:
+        base.append("noise")
     return base
 
 
@@ -69,67 +78,58 @@ esphome = cg.esphome_ns.namespace("esphome")
 ESPHomeOTAComponent = esphome.class_("ESPHomeOTAComponent", OTAComponent)
 
 
+def _check_same_port_merge(merged: ConfigType, ota_conf: ConfigType) -> None:
+    if merged[CONF_VERSION] != ota_conf.get(CONF_VERSION):
+        raise cv.Invalid(
+            f"Found multiple configurations but {CONF_VERSION} is inconsistent"
+        )
+    if merged[CONF_ID].is_manual and ota_conf.get(CONF_ID).is_manual:
+        raise cv.Invalid(f"Found multiple configurations but {CONF_ID} is inconsistent")
+    if (
+        CONF_PASSWORD in merged
+        and CONF_PASSWORD in ota_conf
+        and merged[CONF_PASSWORD] != ota_conf[CONF_PASSWORD]
+    ):
+        raise cv.Invalid(
+            f"Found multiple configurations but {CONF_PASSWORD} is inconsistent"
+        )
+    # Encryption blocks conflict only when both pin a key; a bare
+    # `encryption:` (a package/device split) is compatible with a
+    # keyed one, and merge_config yields the keyed result
+    merged_enc = merged.get(CONF_ENCRYPTION, {})
+    other_enc = ota_conf.get(CONF_ENCRYPTION, {})
+    for option in (CONF_KEY, CONF_OLD_KEY):
+        merged_key = merged_enc.get(option)
+        other_key = other_enc.get(option)
+        if merged_key and other_key and merged_key != other_key:
+            raise cv.Invalid(
+                f"Found multiple configurations but {CONF_ENCRYPTION} "
+                f"{option} is inconsistent"
+            )
+
+
 def ota_esphome_final_validate(config: ConfigType) -> None:
     full_conf = fv.full_config.get()
     full_ota_conf = full_conf[OTA_DOMAIN]
-    new_ota_conf = []
-    merged_ota_esphome_configs_by_port = {}
-    ports_with_merged_configs = []
     for ota_conf in full_ota_conf:
-        if ota_conf.get(CONF_PLATFORM) == DOMAIN:
-            if (
-                conf_port := ota_conf.get(CONF_PORT)
-            ) not in merged_ota_esphome_configs_by_port:
-                merged_ota_esphome_configs_by_port[conf_port] = ota_conf
-            else:
-                if merged_ota_esphome_configs_by_port[conf_port][
-                    CONF_VERSION
-                ] != ota_conf.get(CONF_VERSION):
-                    raise cv.Invalid(
-                        f"Found multiple configurations but {CONF_VERSION} is inconsistent"
-                    )
-                if (
-                    merged_ota_esphome_configs_by_port[conf_port][CONF_ID].is_manual
-                    and ota_conf.get(CONF_ID).is_manual
-                ):
-                    raise cv.Invalid(
-                        f"Found multiple configurations but {CONF_ID} is inconsistent"
-                    )
-                if (
-                    CONF_PASSWORD in merged_ota_esphome_configs_by_port[conf_port]
-                    and CONF_PASSWORD in ota_conf
-                    and merged_ota_esphome_configs_by_port[conf_port][CONF_PASSWORD]
-                    != ota_conf[CONF_PASSWORD]
-                ):
-                    raise cv.Invalid(
-                        f"Found multiple configurations but {CONF_PASSWORD} is inconsistent"
-                    )
-                # Encryption blocks conflict only when both pin a key; a bare
-                # `encryption:` (a package/device split) is compatible with a
-                # keyed one, and merge_config yields the keyed result
-                merged_enc = merged_ota_esphome_configs_by_port[conf_port].get(
-                    CONF_ENCRYPTION, {}
-                )
-                other_enc = ota_conf.get(CONF_ENCRYPTION, {})
-                for option in (CONF_KEY, CONF_OLD_KEY):
-                    merged_key = merged_enc.get(option)
-                    other_key = other_enc.get(option)
-                    if merged_key and other_key and merged_key != other_key:
-                        raise cv.Invalid(
-                            f"Found multiple configurations but {CONF_ENCRYPTION} "
-                            f"{option} is inconsistent"
-                        )
-
-                ports_with_merged_configs.append(conf_port)
-                merged_ota_esphome_configs_by_port[conf_port] = merge_config(
-                    merged_ota_esphome_configs_by_port[conf_port], ota_conf
-                )
-            if ota_conf.get(CONF_ALLOW_PARTITION_ACCESS) and not CORE.is_esp32:
-                raise cv.Invalid(
-                    f"{CONF_ALLOW_PARTITION_ACCESS} is only supported on the esp32"
-                )
-        else:
-            new_ota_conf.append(ota_conf)
+        if (
+            ota_conf.get(CONF_PLATFORM) == DOMAIN
+            and ota_conf.get(CONF_ALLOW_PARTITION_ACCESS)
+            and not CORE.is_esp32
+        ):
+            raise cv.Invalid(
+                f"{CONF_ALLOW_PARTITION_ACCESS} is only supported on the esp32"
+            )
+    result = merge_platform_entries(
+        full_ota_conf,
+        DOMAIN,
+        key=lambda ota_conf: ota_conf.get(CONF_PORT),
+        check=_check_same_port_merge,
+    )
+    merged_ota_esphome_configs_by_port = result.merged
+    ports_with_merged_configs = [
+        port for port, count in result.counts.items() for _ in range(count - 1)
+    ]
 
     if len(merged_ota_esphome_configs_by_port) > 1:
         raise cv.Invalid(
@@ -138,8 +138,6 @@ def ota_esphome_final_validate(config: ConfigType) -> None:
             f"{sorted(merged_ota_esphome_configs_by_port.keys())}. Consolidate "
             f"onto a single port; configs sharing a port are merged automatically."
         )
-
-    new_ota_conf.extend(merged_ota_esphome_configs_by_port.values())
 
     api_conf = full_conf.get(CONF_API) or {}
     for ota_conf in merged_ota_esphome_configs_by_port.values():
@@ -199,7 +197,7 @@ def ota_esphome_final_validate(config: ConfigType) -> None:
             CONF_WEB_SERVER,
         )
 
-    full_conf[OTA_DOMAIN] = new_ota_conf
+    full_conf[OTA_DOMAIN] = result.entries
     fv.full_config.set(full_conf)
 
     if len(ports_with_merged_configs) > 0:
@@ -324,16 +322,7 @@ CONFIG_SCHEMA = cv.All(
         {
             cv.GenerateID(): cv.declare_id(ESPHomeOTAComponent),
             cv.Optional(CONF_VERSION, default=2): cv.one_of(1, 2, int=True),
-            cv.SplitDefault(
-                CONF_PORT,
-                esp8266=8266,
-                esp32=3232,
-                rp2=2040,
-                bk72xx=8892,
-                ln882x=8820,
-                rtl87xx=8892,
-                host=8082,
-            ): cv.port,
+            cv.SplitDefault(CONF_PORT, **DEFAULT_OTA_PORTS): cv.port,
             cv.Optional(CONF_ALLOW_PARTITION_ACCESS, default=False): cv.boolean,
             cv.Optional(CONF_PASSWORD): cv.sensitive(),
             cv.Optional(CONF_ENCRYPTION): _encryption_schema,

@@ -1,5 +1,6 @@
 #include "delta_wallbox.h"
 #include "esphome/core/log.h"
+#include "esphome/core/helpers.h"
 #include "esphome/core/progmem.h"
 #include <algorithm>
 #include <array>
@@ -63,9 +64,6 @@ PROGMEM_STRING_TABLE(DeltaStateStrings, "CHECK_PAIRING", "CONNECTED", "GET_CHARG
                      "GET_SERIAL_NUMBER", "HALTED", "IDLE", "SEND_LOGIN_CREDENTIALS", "TIME_SYNC");
 static_assert(DeltaStateStrings::LAST_INDEX == static_cast<uint8_t>(DeltaState::DELTA_STATE_TIME_SYNC),
               "DeltaStateStrings must list every DeltaState");
-static const LogString *delta_state_to_string(DeltaState state) {
-  return DeltaStateStrings::get_log_str(static_cast<uint8_t>(state), DeltaStateStrings::LAST_INDEX);
-}
 
 // The function code a handshake step waits for; 0 where any frame is handled
 static uint8_t expected_function_code(DeltaState state) {
@@ -92,9 +90,7 @@ static const esp32_ble_tracker::ESPBTUUID RX_UUID =
 
 // Appends the little-endian Modbus CRC-16 to the len bytes in frame and returns the new length.
 static size_t append_crc(uint8_t *frame, size_t len) {
-  const uint16_t crc = crc16(frame, static_cast<uint16_t>(len));
-  frame[len] = static_cast<uint8_t>(crc & 0xFF);
-  frame[len + 1] = static_cast<uint8_t>(crc >> 8);
+  put_le16(frame + len, crc16(frame, static_cast<uint16_t>(len)));
   return len + 2;
 }
 
@@ -102,15 +98,8 @@ static bool verify_crc(const uint8_t *data, size_t len) {
   if (len < EXCEPTION_RESPONSE_LEN)
     return false;
   const uint16_t calculated = crc16(data, static_cast<uint16_t>(len - 2));
-  const uint16_t received = data[len - 2] | (data[len - 1] << 8);
+  const uint16_t received = encode_uint16(data[len - 1], data[len - 2]);
   return calculated == received;
-}
-
-static uint64_t read_be(const uint8_t *p, size_t n) {
-  uint64_t value = 0;
-  for (size_t i = 0; i < n; i++)
-    value = (value << 8) | p[i];
-  return value;
 }
 
 // Login write body: 22-byte password and 6-byte user, both left-padded with zeros
@@ -179,17 +168,13 @@ void DeltaWallbox::update() {
 void DeltaWallbox::write_frame_(const uint8_t *frame, size_t len) {
   if (this->tx_char_handle_ == 0) {
     ESP_LOGW(TAG, "TX characteristic handle is not ready while in state %s. Dropping %u-byte frame.",
-             LOG_STR_ARG(delta_state_to_string(this->state_)), (unsigned int) len);
+             LOG_STR_ARG(DeltaStateStrings::get_log_str(this->state_)), (unsigned int) len);
     return;
   }
   ESP_LOGD(TAG, "Sending %u-byte frame in state %s (conn_id=%u, tx_handle=0x%04X).", (unsigned int) len,
-           LOG_STR_ARG(delta_state_to_string(this->state_)), this->parent_->get_conn_id(), this->tx_char_handle_);
-  auto status =
-      esp_ble_gattc_write_char(this->parent_->get_gattc_if(), this->parent_->get_conn_id(), this->tx_char_handle_, len,
-                               const_cast<uint8_t *>(frame), ESP_GATT_WRITE_TYPE_NO_RSP, ESP_GATT_AUTH_REQ_NONE);
-  if (status != ESP_GATT_OK) {
-    ESP_LOGW(TAG, "esp_ble_gattc_write_char failed, status=%d", status);
-  }
+           LOG_STR_ARG(DeltaStateStrings::get_log_str(this->state_)), this->parent_->get_conn_id(),
+           this->tx_char_handle_);
+  this->parent_->write_char(this->tx_char_handle_, frame, len);
 }
 
 // Copies body into a stack buffer, appends the CRC and writes the frame.
@@ -206,7 +191,7 @@ void DeltaWallbox::drop_rx_bytes_(size_t count) {
 }
 
 void DeltaWallbox::send_next_state_command_() {
-  ESP_LOGD(TAG, "Preparing command for state %s.", LOG_STR_ARG(delta_state_to_string(this->state_)));
+  ESP_LOGD(TAG, "Preparing command for state %s.", LOG_STR_ARG(DeltaStateStrings::get_log_str(this->state_)));
   switch (this->state_) {
     case DeltaState::DELTA_STATE_GET_MODEL:
       ESP_LOGI(TAG, "Requesting charger model name...");
@@ -277,23 +262,23 @@ void DeltaWallbox::send_next_state_command_() {
 
 void DeltaWallbox::retransmit_() {
   ESP_LOGW(TAG, "No answer in login state %s within %u ms. Sending the command again...",
-           LOG_STR_ARG(delta_state_to_string(this->state_)), (unsigned int) RETRANSMIT_TIMEOUT_MS);
+           LOG_STR_ARG(DeltaStateStrings::get_log_str(this->state_)), (unsigned int) RETRANSMIT_TIMEOUT_MS);
   this->send_next_state_command_();
 }
 
 void DeltaWallbox::advance_to_(DeltaState next) {
-  ESP_LOGD(TAG, "State transition: %s -> %s", LOG_STR_ARG(delta_state_to_string(this->state_)),
-           LOG_STR_ARG(delta_state_to_string(next)));
+  ESP_LOGD(TAG, "State transition: %s -> %s", LOG_STR_ARG(DeltaStateStrings::get_log_str(this->state_)),
+           LOG_STR_ARG(DeltaStateStrings::get_log_str(next)));
   this->state_ = next;
   this->send_next_state_command_();
 }
 
 void DeltaWallbox::handle_frame_(const uint8_t *frame, size_t len) {
   ESP_LOGD(TAG, "Received valid frame in state %s: func=0x%02X len=%u",
-           LOG_STR_ARG(delta_state_to_string(this->state_)), frame[1], (unsigned int) len);
+           LOG_STR_ARG(DeltaStateStrings::get_log_str(this->state_)), frame[1], (unsigned int) len);
   if (frame[1] & FC_EXCEPTION_FLAG) {
     ESP_LOGE(TAG, "Modbus exception received in state %s! Error code: 0x%02X",
-             LOG_STR_ARG(delta_state_to_string(this->state_)), frame[2]);
+             LOG_STR_ARG(DeltaStateStrings::get_log_str(this->state_)), frame[2]);
     if (this->state_ == DeltaState::DELTA_STATE_TIME_SYNC) {
       // The clock write is optional, so a charger that refuses it is used without it
       ESP_LOGW(TAG, "Charger refused the clock sync; continuing without it");
@@ -324,9 +309,7 @@ void DeltaWallbox::handle_frame_(const uint8_t *frame, size_t len) {
       }
       model[model_len] = '\0';
       ESP_LOGI(TAG, "Discovered Wallbox Model Name: %s", model);
-      if (this->model_name_text_sensor_ != nullptr) {
-        this->model_name_text_sensor_->publish_state(model);
-      }
+      PUBLISH_STATE(this->model_name_text_sensor_, model);
       this->advance_to_(DeltaState::DELTA_STATE_GET_BT_FW_VERSION);
       break;
     }
@@ -337,16 +320,14 @@ void DeltaWallbox::handle_frame_(const uint8_t *frame, size_t len) {
         char ver[16];
         snprintf(ver, sizeof(ver), "%d.%d", major, minor);
         ESP_LOGI(TAG, "Discovered Wallbox BT FW: %s", ver);
-        if (this->bt_fw_version_text_sensor_ != nullptr) {
-          this->bt_fw_version_text_sensor_->publish_state(ver);
-        }
+        PUBLISH_STATE(this->bt_fw_version_text_sensor_, ver);
       }
       this->advance_to_(DeltaState::DELTA_STATE_CHECK_PAIRING);
       break;
     }
     case DeltaState::DELTA_STATE_CHECK_PAIRING: {
       if (frame[2] >= REGISTER_BYTE_COUNT) {
-        uint16_t status = (frame[3] << 8) | frame[4];
+        uint16_t status = encode_uint16(frame[3], frame[4]);
         ESP_LOGI(TAG, "Pairing Status Register: 0x%04X", status);
         if (status == PAIRING_STATUS_READY) {
           this->pairing_in_progress_ = false;
@@ -425,9 +406,7 @@ void DeltaWallbox::handle_frame_(const uint8_t *frame, size_t len) {
         char ver[16];
         snprintf(ver, sizeof(ver), "%d.%d", frame[3], frame[4]);
         ESP_LOGI(TAG, "Discovered Charger Main FW: %s", ver);
-        if (this->fw_version_text_sensor_ != nullptr) {
-          this->fw_version_text_sensor_->publish_state(ver);
-        }
+        PUBLISH_STATE(this->fw_version_text_sensor_, ver);
       }
       this->advance_to_(DeltaState::DELTA_STATE_GET_SERIAL_NUMBER);
       break;
@@ -443,8 +422,7 @@ void DeltaWallbox::handle_frame_(const uint8_t *frame, size_t len) {
         }
         serial[serial_len] = '\0';
         ESP_LOGI(TAG, "Wallbox serial text: %s", serial);
-        if (this->serial_number_text_sensor_ != nullptr)
-          this->serial_number_text_sensor_->publish_state(serial);
+        PUBLISH_STATE(this->serial_number_text_sensor_, serial);
       }
       this->advance_to_(DeltaState::DELTA_STATE_CONNECTED);
       ESP_LOGI(TAG, "Authentication complete. Core parameters loaded.");
@@ -458,25 +436,11 @@ void DeltaWallbox::handle_frame_(const uint8_t *frame, size_t len) {
         uint8_t byte_count = frame[2];
         if (byte_count == CHARGING_INFO_BYTE_COUNT) {
           // Parsing 0x011B charging info (9 registers)
-          uint64_t power_raw = std::min<uint64_t>(read_be(&frame[3], 7), 999900);
-          uint64_t energy_raw = read_be(&frame[10], 4);
-          uint8_t hours = std::min<uint8_t>(frame[14], 99);
-          uint8_t minutes = std::min<uint8_t>(frame[15], 59);
-          uint8_t seconds = std::min<uint8_t>(frame[16], 59);
-          uint8_t state_byte = frame[17];
-
-          float power_kw = power_raw / 1000.0f;
-          float energy_kwh = energy_raw / 1000.0f;
-          float charging_minutes = hours * 60.0f + minutes + seconds / 60.0f;
-
-          if (this->power_sensor_ != nullptr)
-            this->power_sensor_->publish_state(power_kw);
-          if (this->energy_sensor_ != nullptr)
-            this->energy_sensor_->publish_state(energy_kwh);
-          if (this->charging_time_sensor_ != nullptr)
-            this->charging_time_sensor_->publish_state(charging_minutes);
-          if (this->charger_state_sensor_ != nullptr)
-            this->charger_state_sensor_->publish_state(state_byte);
+          const ChargingInfo info = decode_charging_info(frame);
+          PUBLISH_STATE(this->power_sensor_, info.power_kw);
+          PUBLISH_STATE(this->energy_sensor_, info.energy_kwh);
+          PUBLISH_STATE(this->charging_time_sensor_, info.charging_minutes);
+          PUBLISH_STATE(this->charger_state_sensor_, info.state);
 
           // Retrieve maximum current output setting next
           this->send_frame_(CMD_GET_MAX_CURRENT, sizeof(CMD_GET_MAX_CURRENT));
@@ -485,27 +449,23 @@ void DeltaWallbox::handle_frame_(const uint8_t *frame, size_t len) {
           // frame[4] is the configured max (set by DIP switch in device)
           // frame[5] the active limit
           this->max_current_limit_ = frame[4];
-          if (this->max_current_sensor_ != nullptr)
-            this->max_current_sensor_->publish_state(frame[5]);
-          if (this->max_current_number_ != nullptr)
-            this->max_current_number_->publish_state(frame[5]);
+          PUBLISH_STATE(this->max_current_sensor_, frame[5]);
+          PUBLISH_STATE(this->max_current_number_, frame[5]);
 
           // Poll the error code register every cycle
           this->send_frame_(CMD_GET_ERROR_CODE, sizeof(CMD_GET_ERROR_CODE));
         } else if (byte_count == REGISTER_BYTE_COUNT) {
           // Error status register (0x01B5)
-          uint16_t reg_val = (frame[3] << 8) | frame[4];
-          char hex_str[16];
-          snprintf(hex_str, sizeof(hex_str), "%04X", reg_val);
-          if (this->error_code_text_sensor_ != nullptr)
-            this->error_code_text_sensor_->publish_state(hex_str);
+          uint16_t reg_val = encode_uint16(frame[3], frame[4]);
+          char hex_str[5];
+          format_hex_pretty_to(hex_str, reg_val);
+          PUBLISH_STATE(this->error_code_text_sensor_, hex_str);
         }
       } else if (frame[1] == FC_WRITE_SINGLE_REGISTER) {
-        const uint16_t register_addr = (static_cast<uint16_t>(frame[2]) << 8) | frame[3];
+        const uint16_t register_addr = encode_uint16(frame[2], frame[3]);
         if (register_addr == REG_MAX_CURRENT) {
           ESP_LOGI(TAG, "Wallbox max current command acknowledged: %u A", frame[5]);
-          if (this->max_current_number_ != nullptr)
-            this->max_current_number_->publish_state(frame[5]);
+          PUBLISH_STATE(this->max_current_number_, frame[5]);
         } else {
           // Confirmation frame of Start/Stop write actions
           ESP_LOGI(TAG, "Wallbox charging command successfully acknowledged.");
@@ -518,7 +478,7 @@ void DeltaWallbox::handle_frame_(const uint8_t *frame, size_t len) {
 
 void DeltaWallbox::reset_state_() {
   ESP_LOGW(TAG, "Resetting component state from %s. pairing_attempts=%u, pairing_in_progress=%s, rx_buffer=%u bytes",
-           LOG_STR_ARG(delta_state_to_string(this->state_)), this->pairing_attempts_,
+           LOG_STR_ARG(DeltaStateStrings::get_log_str(this->state_)), this->pairing_attempts_,
            this->pairing_in_progress_ ? LOG_STR_LITERAL("YES") : LOG_STR_LITERAL("NO"), (unsigned int) this->rx_len_);
   this->cancel_timeout(RETRANSMIT_TIMEOUT_ID);
   this->rx_len_ = 0;
@@ -603,19 +563,12 @@ void DeltaWallbox::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t
     }
     case ESP_GATTC_SEARCH_CMPL_EVT: {
       ESP_LOGI(TAG, "GATT service discovery completed: status=%d", param->search_cmpl.status);
-      auto *tx_char = this->parent_->get_characteristic(SERVICE_UUID, TX_UUID);
-      auto *rx_char = this->parent_->get_characteristic(SERVICE_UUID, RX_UUID);
-      if (tx_char == nullptr || rx_char == nullptr) {
+      this->tx_char_handle_ = this->parent_->find_char_handle(SERVICE_UUID, TX_UUID);
+      this->rx_char_handle_ =
+          this->tx_char_handle_ == 0 ? 0 : this->parent_->find_char_handle(SERVICE_UUID, RX_UUID, true);
+      if (this->rx_char_handle_ == 0) {
         ESP_LOGE(TAG, "Could not discover matching NUS TX/RX service on this BLE device.");
         this->reset_state_();
-        break;
-      }
-      this->tx_char_handle_ = tx_char->handle;
-      this->rx_char_handle_ = rx_char->handle;
-
-      esp_err_t err = this->parent_->register_for_notify(this->rx_char_handle_);
-      if (err != ESP_OK) {
-        ESP_LOGW(TAG, "register_for_notify failed, status=%d", err);
       }
       break;
     }
@@ -674,7 +627,7 @@ void DeltaWallbox::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t
               progress = true;
             } else {
               ESP_LOGW(TAG, "CRC mismatch while parsing notification data in state %s. Dropping one byte from buffer.",
-                       LOG_STR_ARG(delta_state_to_string(this->state_)));
+                       LOG_STR_ARG(DeltaStateStrings::get_log_str(this->state_)));
               // Shift by one byte to realign with the next possible frame start
               this->drop_rx_bytes_(1);
               progress = true;
@@ -683,7 +636,7 @@ void DeltaWallbox::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t
         } else {
           ESP_LOGW(TAG,
                    "Unsupported function code 0x%02X while parsing notification data in state %s. Advancing buffer.",
-                   func_code, LOG_STR_ARG(delta_state_to_string(this->state_)));
+                   func_code, LOG_STR_ARG(DeltaStateStrings::get_log_str(this->state_)));
           this->drop_rx_bytes_(1);
           progress = true;
         }

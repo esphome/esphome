@@ -15,6 +15,7 @@ from pathlib import Path
 import sys
 from unittest.mock import Mock, patch
 
+from hypothesis import settings
 import pytest
 
 from esphome import yaml_util
@@ -26,6 +27,11 @@ here = Path(__file__).parent
 # Configure location of package root
 package_root = here.parent.parent
 sys.path.insert(0, package_root.as_posix())
+
+# No per-example deadline: a loaded CI runner trips it, and HealthCheck.too_slow then
+# allows 30 s of generation instead of 1 s (5 x the deadline, at least 1 s)
+settings.register_profile("esphome", deadline=None)
+settings.load_profile("esphome")
 
 
 @pytest.fixture(autouse=True)
@@ -211,6 +217,17 @@ def _default_pch_knobs(monkeypatch: pytest.MonkeyPatch) -> None:
     """The knob changes what the generators emit: no ambient value, and on,
     so the Windows runner asks no compiler."""
     monkeypatch.setenv("ESPHOME_PCH_ENABLE", "1")
+
+
+@pytest.fixture(autouse=True)
+def _no_ambient_ccache(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The ccache on this machine does not decide the pch, and no cached
+    ccache probe crosses tests."""
+    from esphome.build_helpers import ccache, pch
+
+    monkeypatch.setattr(pch, "ccache_breaks_pch", lambda: False)
+    ccache._ccache_probe.cache_clear()
+    ccache._ccache_too_old_for_pch.cache_clear()
 
 
 @pytest.fixture

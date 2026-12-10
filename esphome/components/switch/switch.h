@@ -114,6 +114,8 @@ class Switch : public EntityBase {
    * state.
    */
   optional<bool> get_initial_state_with_restore_mode();
+  /// get_initial_state_with_restore_mode() with inverted applied: the level write_state() takes.
+  optional<bool> get_initial_write_state();
 
   /// Drive the switch to the state its restore mode yields, through control(), so inversion and
   /// write_state() apply; a disabled restore mode drives \p when_disabled, or nothing without one.
@@ -145,8 +147,8 @@ class Switch : public EntityBase {
   // Pointer first (4 bytes)
   ESPPreferenceObject rtc_;
 
-  // LazyCallbackManager (4 bytes on 32-bit - nullptr when empty)
-  LazyCallbackManager<void(bool)> state_callback_{};
+  // 4 bytes on 32-bit (8 bytes with MQTT)
+  EntityCallbackManager<void(bool)> state_callback_{};
 
   // Small types grouped together
   Deduplicator<bool> publish_dedup_;  // 3 bytes (bool has_value_ + bool value_unknown_ + bool last_value_)

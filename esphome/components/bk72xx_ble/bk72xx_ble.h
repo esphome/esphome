@@ -85,12 +85,8 @@ class BK72xxBLE final : public Component {
   /// Controller BLE address, least-significant octet first (BLE convention).
   void get_mac_lsb_first(uint8_t out[MAC_ADDRESS_SIZE]) const;
 
-#ifdef BK72XX_BLE_SCAN_LISTENER_COUNT
   /// Register a consumer for scan reports (delivered on the main task via loop()).
-  /// Storage is codegen-sized: the consumer's codegen requests a slot via
-  /// request_scan_listener_slot(), which emits BK72XX_BLE_SCAN_LISTENER_COUNT.
-  void register_scan_listener(BLEScanListener *listener) { this->scan_listeners_.push_back(listener); }
-#endif
+  SLOT_LIST(BLEScanListener, scan_listeners_, register_scan_listener, BK72XX_BLE_SCAN_LISTENER_COUNT)
 
   /// Request a scan (interval/window in 0.625 ms BLE units); enables the
   /// stack first if needed. PENDING until the scan is observed running —
@@ -120,11 +116,6 @@ class BK72xxBLE final : public Component {
   void reset_teardown_episode_();
   void release_activity_(BdkActivityState state);
 
-#ifdef BK72XX_BLE_SCAN_LISTENER_COUNT
-  // Codegen-sized: no heap allocation, no std::vector template instantiation —
-  // the same StaticVector pattern as the tracker's ble_device_base listeners.
-  StaticVector<BLEScanListener *, BK72XX_BLE_SCAN_LISTENER_COUNT> scan_listeners_;
-#endif
   // Report ring: the BDK notice callback (BLE task) allocates a report from the
   // pool, fills it and pushes the pointer; loop() pops, dispatches and releases.
   // Lock-free SPSC, zero allocation at steady state — the esp32_ble pattern.
@@ -135,9 +126,11 @@ class BK72xxBLE final : public Component {
   esphome::EventPool<BLEScanReport, MAX_SCAN_REPORT_QUEUE_SIZE - 1> report_pool_;
   // Largest-to-smallest: padding only at the tail, absorbed by future byte fields.
   uint32_t last_advance_ms_{0};
-  uint32_t pending_since_ms_{0};          // bring-up budget anchor; refilled on request change
-  uint32_t teardown_since_ms_{0};         // unfinished teardown episode start; 0 = none
-  uint32_t teardown_stuck_log_ms_{0};     // last stuck-teardown ERROR; re-logged each TEARDOWN_STUCK_ERROR_MS
+  uint32_t pending_since_ms_{0};   // bring-up budget anchor; refilled on request change
+  uint32_t teardown_since_ms_{0};  // unfinished teardown episode start; 0 = none
+  // Stuck-teardown ERROR, re-logged each interval (stop also goes FAILED)
+  static constexpr uint32_t TEARDOWN_STUCK_ERROR_MS = 30000;
+  RateLimiter<TEARDOWN_STUCK_ERROR_MS> teardown_stuck_log_;
   int last_release_err_{0};               // SDK code of the episode's last failed release; 0 = none
   ScanParams requested_{};                // latched by scan_start()
   ScanParams applied_{};                  // last params we commanded; mismatch with requested_ restarts

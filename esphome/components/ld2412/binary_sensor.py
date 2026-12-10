@@ -51,11 +51,9 @@ CONFIG_SCHEMA = {
 
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_LD2412_ID])
-    binary_sensors = binary_sensor.sub_binary_sensors(config)
-    await binary_sensors(
+    await binary_sensor.sub_binary_sensors(config, hub=hub).each(
         CONF_DYNAMIC_BACKGROUND_CORRECTION_STATUS,
-        hub.set_dynamic_background_correction_status_binary_sensor,
+        CONF_HAS_TARGET,
+        CONF_HAS_MOVING_TARGET,
+        CONF_HAS_STILL_TARGET,
     )
-    await binary_sensors(CONF_HAS_TARGET, hub.set_target_binary_sensor)
-    await binary_sensors(CONF_HAS_MOVING_TARGET, hub.set_moving_target_binary_sensor)
-    await binary_sensors(CONF_HAS_STILL_TARGET, hub.set_still_target_binary_sensor)

@@ -5,7 +5,7 @@ ESPHome configuration for the IT8951 e-paper controller.
 from collections.abc import Callable
 from typing import Any
 
-from esphome import automation, core, pins
+from esphome import automation, pins
 import esphome.codegen as cg
 from esphome.components import display, spi
 from esphome.components.display import CONF_SHOW_TEST_CARD, validate_rotation
@@ -274,12 +274,9 @@ def _model_schema(config: ConfigType) -> cv.Schema:
             cv.Optional(CONF_UPDATE_MODE): update_mode,
             # One or more GPIOs driven high during setup to power on the panel
             # (e.g. board power-enable rails), before reset and init.
-            cv.Optional(
-                CONF_ENABLE_PIN, default=model.get_default(CONF_ENABLE_PIN, [])
-            ): cv.ensure_list(pins.gpio_output_pin_schema),
-            cv.Optional(CONF_RESET_DURATION): cv.All(
-                cv.positive_time_period_milliseconds,
-                cv.Range(max=core.TimePeriod(milliseconds=500)),
+            **display.enable_pin_schema(model, config),
+            cv.Optional(CONF_RESET_DURATION): cv.time_period_range(
+                cv.positive_time_period_milliseconds, max="500ms"
             ),
             dimensions_key: DIMENSION_SCHEMA,
         }

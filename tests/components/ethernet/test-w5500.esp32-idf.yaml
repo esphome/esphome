@@ -22,6 +22,8 @@ ethernet:
     - logger.log: "Ethernet connected!"
   on_disconnect:
     - logger.log: "Ethernet disconnected!"
+  on_link_detected:
+    - logger.log: "Ethernet cable detected!"
 
 esphome:
   on_boot:

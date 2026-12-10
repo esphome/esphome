@@ -5,7 +5,6 @@ from esphome.const import CONF_MODEL, DEVICE_CLASS_PROBLEM, ENTITY_CATEGORY_DIAG
 import esphome.final_validate as fv
 from esphome.types import ConfigType
 
-from . import FILTER_SOURCE_FILES  # noqa: F401  pylint: disable=unused-import
 from .audio_dac import CONF_TAS58XX_ID, DAC_TAS5825M, TAS58xx, tas58xx_ns
 
 CONF_HAVE_FAULT = "have_fault"
@@ -50,15 +49,13 @@ CONFIG_SCHEMA = cv.Schema(
     {
         cv.GenerateID(CONF_TAS58XX_ID): cv.use_id(TAS58xx),
         cv.Optional(CONF_HAVE_FAULT): _FAULT_SCHEMA,
-        **{cv.Optional(key): _FAULT_SCHEMA for key in FAULT_SENSORS},
+        **cv.indexed_keys(FAULT_SENSORS, _FAULT_SCHEMA),
     }
 )
 
 
 def _final_validate(config: ConfigType) -> ConfigType:
-    fconf = fv.full_config.get()
-    hub_path = fconf.get_path_for_id(config[CONF_TAS58XX_ID])
-    hub_conf = fconf.get_config_for_path(hub_path[:-1])
+    hub_conf = fv.get_declaring_config(config[CONF_TAS58XX_ID])
 
     if hub_conf[CONF_MODEL] == DAC_TAS5825M:
         return config
@@ -77,8 +74,7 @@ FINAL_VALIDATE_SCHEMA = _final_validate
 
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_TAS58XX_ID])
-    binary_sensors = binary_sensor.sub_binary_sensors(config)
-    await binary_sensors(CONF_HAVE_FAULT, hub.set_have_fault_binary_sensor)
+    await binary_sensor.sub_binary_sensors(config, hub=hub)(CONF_HAVE_FAULT)
     for key in FAULT_SENSORS:
         if sensor_config := config.get(key):
             sens = await binary_sensor.new_binary_sensor(sensor_config)

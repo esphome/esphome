@@ -422,15 +422,16 @@ void OnlineImage::finish_download_() {
     this->last_modified_.clear();
   }
 
-  this->download_finished_callback_.call(false);
+  // Close the connection first, like every other path: an update() started from on_download_finished must not be
+  // cancelled by it, nor leave this connection open
   this->end_connection_();
+  this->download_finished_callback_.call(false);
 }
 
 void OnlineImage::end_connection_() {
   // Abort any in-progress decode; the decoder object is kept warm for the next decode.
-  // Use RuntimeImage::release() directly to avoid recursion with OnlineImage::release().
   if (this->is_decoding()) {
-    RuntimeImage::release();
+    this->abort_decode();
   }
   if (this->downloader_) {
     this->downloader_->end();

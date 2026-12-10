@@ -1,12 +1,15 @@
 #pragma once
 
+#include <array>
+
 #include "esphome/core/component.h"
 #include "esphome/core/datatypes.h"
 #include "esphome/core/defines.h"
+#include "esphome/core/preferences.h"
 #ifdef USE_BUTTON
 #include "esphome/components/button/button.h"
 #endif
-#ifdef USE_NUMBER
+#ifdef USE_BL0940_NUMBER
 #include "esphome/components/number/number.h"
 #endif
 #include "esphome/components/sensor/sensor.h"
@@ -33,21 +36,21 @@ struct DataPacket {
   uint8_t checksum;        // Packet checksum
 } __attribute__((packed));
 
+namespace testing {
+class BL0940RecalibrateTest;
+}  // namespace testing
+
 class BL0940 final : public PollingComponent, public uart::UARTDevice {
  public:
   // Sensor setters
-  void set_voltage_sensor(sensor::Sensor *voltage_sensor) { voltage_sensor_ = voltage_sensor; }
-  void set_current_sensor(sensor::Sensor *current_sensor) { current_sensor_ = current_sensor; }
-  void set_power_sensor(sensor::Sensor *power_sensor) { power_sensor_ = power_sensor; }
-  void set_energy_sensor(sensor::Sensor *energy_sensor) { energy_sensor_ = energy_sensor; }
+  SUB_SENSOR(voltage)
+  SUB_SENSOR(current)
+  SUB_SENSOR(power)  // Power sensor (can be negative for bidirectional)
+  SUB_SENSOR(energy)
 
   // Temperature sensor setters
-  void set_internal_temperature_sensor(sensor::Sensor *internal_temperature_sensor) {
-    internal_temperature_sensor_ = internal_temperature_sensor;
-  }
-  void set_external_temperature_sensor(sensor::Sensor *external_temperature_sensor) {
-    external_temperature_sensor_ = external_temperature_sensor;
-  }
+  SUB_SENSOR(internal_temperature)
+  SUB_SENSOR(external_temperature)
 
   // Configuration setters
   void set_legacy_mode(bool enable) { this->legacy_mode_enabled_ = enable; }
@@ -60,12 +63,17 @@ class BL0940 final : public PollingComponent, public uart::UARTDevice {
   void set_power_reference(float power_ref) { this->power_reference_ = power_ref; }
   void set_voltage_reference(float voltage_ref) { this->voltage_reference_ = voltage_ref; }
 
-#ifdef USE_NUMBER
+#ifdef USE_BL0940_NUMBER
   // Calibration number setters (for Home Assistant number entities)
-  void set_current_calibration_number(number::Number *num) { this->current_calibration_number_ = num; }
-  void set_voltage_calibration_number(number::Number *num) { this->voltage_calibration_number_ = num; }
-  void set_power_calibration_number(number::Number *num) { this->power_calibration_number_ = num; }
-  void set_energy_calibration_number(number::Number *num) { this->energy_calibration_number_ = num; }
+  SUB_NUMBER(current_calibration)
+  SUB_NUMBER(voltage_calibration)
+  SUB_NUMBER(power_calibration)
+  SUB_NUMBER(energy_calibration)
+
+  /// Control of the calibration numbers: publishes, stores and applies the value
+  void apply_calibration(number::Number *number, float value);
+  /// Loads and publishes the stored calibrations of the slots in slot_mask (bit 0 is current, in slot order)
+  void restore_calibrations(uint8_t slot_mask);
 #endif
 
   // Resets all calibration values to defaults
@@ -78,22 +86,6 @@ class BL0940 final : public PollingComponent, public uart::UARTDevice {
   void dump_config() override;
 
  protected:
-  // --- Sensor pointers ---
-  sensor::Sensor *voltage_sensor_{nullptr};               // Voltage sensor
-  sensor::Sensor *current_sensor_{nullptr};               // Current sensor
-  sensor::Sensor *power_sensor_{nullptr};                 // Power sensor (can be negative for bidirectional)
-  sensor::Sensor *energy_sensor_{nullptr};                // Energy sensor
-  sensor::Sensor *internal_temperature_sensor_{nullptr};  // Internal temperature sensor
-  sensor::Sensor *external_temperature_sensor_{nullptr};  // External temperature sensor
-
-#ifdef USE_NUMBER
-  // --- Calibration number entities (for dynamic calibration via HA UI) ---
-  number::Number *voltage_calibration_number_{nullptr};
-  number::Number *current_calibration_number_{nullptr};
-  number::Number *power_calibration_number_{nullptr};
-  number::Number *energy_calibration_number_{nullptr};
-#endif
-
   // --- Internal state ---
   uint32_t prev_cf_cnt_ = 0;       // Previous energy pulse count (for energy calculation)
   float max_temperature_diff_{0};  // Max allowed temperature difference between two measurements (noise filter)
@@ -136,15 +128,40 @@ class BL0940 final : public PollingComponent, public uart::UARTDevice {
   float calculate_power_reference_();
   float calculate_calibration_value_(float state);
 
-  // Calibration update callbacks (used with number entities)
-  void current_calibration_callback_(float state);
-  void voltage_calibration_callback_(float state);
-  void power_calibration_callback_(float state);
-  void energy_calibration_callback_(float state);
-  void reset_calibration_callback_();
+#ifdef USE_BL0940_NUMBER
+  struct CalibrationSlot {
+    number::Number *number;
+    float *cal;
+  };
+  // Current, voltage, power and energy, in the order of calibration_prefs_
+  std::array<CalibrationSlot, 4> calibration_slots_() {
+    return {{{this->current_calibration_number_, &this->current_cal_},
+             {this->voltage_calibration_number_, &this->voltage_cal_},
+             {this->power_calibration_number_, &this->power_cal_},
+             {this->energy_calibration_number_, &this->energy_cal_}}};
+  }
+  ESPPreferenceObject calibration_prefs_[4];
+#endif
 
   // Recalculates all reference values after calibration changes
   void recalibrate_();
+
+  friend class testing::BL0940RecalibrateTest;
 };
+
+#ifdef USE_BL0940_NUMBER
+// Restores the calibrations at the priority and position the calibration number Components had, so ESP8266 and
+// RP2040 preference slots and an on_boot number.set keep their order
+class BL0940CalibrationRestore final : public Component {
+ public:
+  BL0940CalibrationRestore(BL0940 *hub, uint8_t slot_mask) : hub_(hub), slot_mask_(slot_mask) {}
+  void setup() override { this->hub_->restore_calibrations(this->slot_mask_); }
+  float get_setup_priority() const override { return setup_priority::HARDWARE; }
+
+ protected:
+  BL0940 *hub_;
+  uint8_t slot_mask_;
+};
+#endif
 
 }  // namespace esphome::bl0940

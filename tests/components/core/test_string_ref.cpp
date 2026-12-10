@@ -70,6 +70,7 @@ TEST(StringRefNullEmpty, BehavesAsEmptyString) {
   EXPECT_TRUE(null_empty.empty());
   EXPECT_EQ(null_empty.size(), 0u);
   EXPECT_EQ(null_empty.c_str(), nullptr);
+  EXPECT_EQ(null_empty.data(), nullptr);
   EXPECT_EQ(null_empty.byte(), nullptr);
   EXPECT_TRUE(null_empty == empty);
   EXPECT_FALSE(null_empty < empty);
@@ -85,6 +86,7 @@ TEST(StringRefNullEmpty, BehavesAsEmptyString) {
   EXPECT_EQ(null_empty.substr(0), std::string());
   EXPECT_EQ(null_empty.find('a'), std::string::npos);
   EXPECT_EQ(null_empty.find("a"), std::string::npos);
+  EXPECT_EQ(null_empty.find(std::string("a")), std::string::npos);
   char buf[4] = "xyz";
   EXPECT_EQ(null_empty.copy(buf, sizeof(buf)), 0u);
   EXPECT_EQ(null_empty.begin(), null_empty.end());
@@ -159,6 +161,63 @@ TEST(StringRefNullEmpty, NumericConversionsReturnZero) {
   EXPECT_EQ(pos, 0u);
   EXPECT_EQ(stoi(null_empty), 0);
   EXPECT_EQ(stof(null_empty), 0.0f);
+}
+
+TEST(StringRefFind, FindsStdStringAndStringRef) {
+  const StringRef ref("Home Assistant 2026.10.0", 24);
+  EXPECT_EQ(ref.find(std::string("Home Assistant")), 0u);
+  EXPECT_EQ(ref.find(std::string("Assistant")), 5u);
+  EXPECT_EQ(ref.find(std::string("Assistant"), 6), std::string::npos);
+  EXPECT_EQ(ref.find(std::string("aioesphomeapi")), std::string::npos);
+  EXPECT_EQ(ref.find(StringRef("2026", 4)), 15u);
+  // Matches std::string for an empty needle
+  EXPECT_EQ(ref.find(std::string()), 0u);
+  EXPECT_EQ(ref.find(std::string(), 24), 24u);
+  EXPECT_EQ(ref.find(std::string(), 25), std::string::npos);
+}
+
+TEST(StringRefFind, StaysWithinLength) {
+  // The view ends before "def", so a match past its length is not found
+  const char *text = "abcdef";
+  const StringRef ref(text, 3);
+  EXPECT_EQ(ref.find(std::string("cd")), std::string::npos);
+  EXPECT_EQ(ref.find(StringRef("bc", 2)), 1u);
+  // The needle does not need a null terminator either
+  EXPECT_EQ(ref.find(StringRef(text + 1, 1)), 1u);
+  // A literal needle is bounded the same way
+  EXPECT_EQ(ref.find("cd"), std::string::npos);
+  EXPECT_EQ(ref.find("c"), 2u);
+}
+
+TEST(StringRefFind, LiteralMatchesStdStringForEmptyNeedle) {
+  const StringRef ref("abc", 3);
+  EXPECT_EQ(ref.find("", 3), std::string("abc").find("", 3));
+  EXPECT_EQ(ref.find("", 4), std::string::npos);
+}
+
+TEST(StringRefAccessors, DataPointsAtTheViewedBytes) {
+  const char text[] = "hello world";
+  const StringRef ref(text + 6, 5);
+  EXPECT_EQ(ref.data(), text + 6);
+  EXPECT_EQ(ref.data(), ref.c_str());
+  EXPECT_EQ(std::string(ref.data(), ref.size()), "world");
+}
+
+TEST(StringRefAccessors, FrontAndBackStayWithinLength) {
+  // The view ends before the buffer does, so back() must not read past it
+  const StringRef ref("abcdef", 3);
+  EXPECT_EQ(ref.front(), 'a');
+  EXPECT_EQ(ref.back(), 'c');
+  const StringRef single("x", 1);
+  EXPECT_EQ(single.front(), 'x');
+  EXPECT_EQ(single.back(), 'x');
+}
+
+TEST(StringRefAccessors, UsableInConstantExpressions) {
+  static constexpr StringRef REF = StringRef::from_lit("abc");
+  static_assert(REF.data()[1] == 'b');
+  static_assert(REF.front() == 'a');
+  static_assert(REF.back() == 'c');
 }
 
 }  // namespace esphome::core::testing

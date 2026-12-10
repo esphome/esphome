@@ -5,7 +5,7 @@ import logging
 
 import esphome.automation as auto
 import esphome.codegen as cg
-from esphome.components import mqtt, power_supply, web_server
+from esphome.components import power_supply
 from esphome.components.const import CONF_CHANNEL_COLORS, CONF_IS_WRGB
 from esphome.config_helpers import filter_source_files_from_defines
 import esphome.config_validation as cv
@@ -32,10 +32,9 @@ from esphome.const import (
     CONF_RESTORE_MODE,
     CONF_RESTORE_STATE,
     CONF_RGB_ORDER,
+    CONF_SETUP_PRIORITY,
     CONF_STATE,
-    CONF_TRIGGER_ID,
     CONF_WARM_WHITE_COLOR_TEMPERATURE,
-    CONF_WEB_SERVER,
 )
 from esphome.core import (
     CORE,
@@ -43,15 +42,25 @@ from esphome.core import (
     CoroPriority,
     EsphomeError,
     HexInt,
+    core_data_accessor,
     coroutine_with_priority,
+    entity_helpers,
 )
 from esphome.core.entity_helpers import (
     RESTORE_STATE_NONE,
     entity_duplicate_validator,
+    lazy_load_setup,
+    lazy_load_validator,
+    mqtt_component_class,
     queue_entity_register,
     setup_entity,
 )
-from esphome.cpp_generator import MockObj, MockObjClass
+from esphome.cpp_generator import (
+    Expression,
+    MockObj,
+    MockObjClass,
+    VariableDeclarationExpression,
+)
 import esphome.final_validate as fv
 from esphome.types import ConfigType
 
@@ -77,6 +86,7 @@ from .restore_state import (
 from .types import (  # noqa: F401
     AddressableLight,
     AddressableLightState,
+    BufferColorAccessor,
     ChannelColors,
     ColorMode,
     GammaTable,
@@ -84,9 +94,7 @@ from .types import (  # noqa: F401
     LightOutput,
     LightState,
     LightStateRTCState,
-    LightStateTrigger,
-    LightTurnOffTrigger,
-    LightTurnOnTrigger,
+    PowerEstimation,
     light_ns,
 )
 
@@ -98,6 +106,7 @@ IS_PLATFORM_COMPONENT = True
 DOMAIN = "light"
 CONF_GAMMA_TABLE_ID = "gamma_table_id"
 CONF_RESUME_EFFECT = "resume_effect"
+CONF_WRITE_ON_SETUP = "write_on_setup"
 
 CONF_POWER_ESTIMATION = "power_estimation"
 CONF_MA_PER_LED_RED = "ma_per_led_red"
@@ -144,12 +153,11 @@ class LightData:
     gamma_tables: dict = field(default_factory=dict)  # gamma_value -> fwd_arr
     effect_refs: list[EffectRef] = field(default_factory=list)
     effect_cycle_refs: list[EffectCycleRef] = field(default_factory=list)
+    # id() of a light's ID -> (that ID, its type); the ID is kept so its id() is not reused
+    light_types: dict[int, tuple[ID, "LightType"]] = field(default_factory=dict)
 
 
-def _get_data() -> LightData:
-    if DOMAIN not in CORE.data:
-        CORE.data[DOMAIN] = LightData()
-    return CORE.data[DOMAIN]
+_get_data = core_data_accessor(DOMAIN, LightData)
 
 
 def generate_gamma_table(gamma_correct: float) -> list[HexInt]:
@@ -248,20 +256,29 @@ def validate_channel_colors(value: str) -> str:
     return value
 
 
-def channel_colors_struct(value: str) -> cg.StructInitializer:
+def channel_colors_struct(value: str) -> cg.MockObj:
     """Build the C++ `light::ChannelColors` for a validated channel order string."""
-    return cg.StructInitializer(
-        ChannelColors,
-        ("r", value.index("R")),
-        ("g", value.index("G")),
-        ("b", value.index("B")),
-        (
-            "w",
-            value.index("W")
-            if "W" in value
-            else cg.RawExpression(f"{ChannelColors}::NO_WHITE"),
-        ),
+    return ChannelColors(
+        *(value.index(channel) for channel in "RGBW" if channel in value)
     )
+
+
+def static_led_buffer(
+    output_id: ID,
+    num_leds: int,
+    bytes_per_led: int,
+    extra_bytes: int | Expression = 0,
+    *,
+    psram: bool = False,
+) -> MockObj:
+    """Static block for `BufferColorAccessor::set_buffer`: `buffer_bytes()`, then `extra_bytes`.
+
+    With `psram=True` a build with PSRAM allocates it instead, see `cg.static_buffer`.
+    """
+    size = BufferColorAccessor.static_("buffer_bytes")(num_leds, bytes_per_led)
+    if extra_bytes:
+        size = size + extra_bytes
+    return cg.static_buffer(output_id, cg.uint8, size, psram=psram)
 
 
 def _quote_and_join(keys: list[str]) -> str:
@@ -380,8 +397,7 @@ def _final_validate(config: ConfigType) -> None:
 
     for ref in refs:
         try:
-            light_path = fconf.get_path_for_id(ref.light_id)[:-1]
-            light_config = fconf.get_config_for_path(light_path)
+            light_config = fv.get_declaring_config(ref.light_id, fconf)
         except KeyError:
             # Light ID not found — ID validation will have already reported this
             continue
@@ -398,8 +414,7 @@ def _final_validate(config: ConfigType) -> None:
 
     for ref in cycle_refs:
         try:
-            light_path = fconf.get_path_for_id(ref.light_id)[:-1]
-            light_config = fconf.get_config_for_path(light_path)
+            light_config = fv.get_declaring_config(ref.light_id, fconf)
         except KeyError:
             continue
 
@@ -427,42 +442,34 @@ INITIAL_STATE_SCHEMA = LIGHT_STATE_SCHEMA.extend(
     }
 )
 
-LIGHT_SCHEMA = (
-    cv.ENTITY_BASE_SCHEMA.extend(web_server.WEBSERVER_SORTING_SCHEMA)
+_LIGHT_SCHEMA = (
+    cv.ENTITY_BASE_SCHEMA.extend(entity_helpers.WEBSERVER_SORTING_SCHEMA)
     .extend(cv.MQTT_COMMAND_COMPONENT_SCHEMA)
+    .extend(cv.COMPONENT_SCHEMA)
+    .extend(entity_helpers.ZIGBEE_LIGHT_SCHEMA)
     .extend(
         {
             cv.GenerateID(): cv.declare_id(LightState),
             cv.GenerateID(CONF_GAMMA_TABLE_ID): cv.declare_id(GammaTable),
             cv.OnlyWith(CONF_MQTT_ID, "mqtt"): cv.declare_id(
-                mqtt.MQTTJSONLightComponent
+                mqtt_component_class("MQTTJSONLightComponent")
             ),
             cv.Exclusive(CONF_RESTORE_MODE, "restore"): cv.one_of(
                 *LEGACY_RESTORE_MODES, upper=True, space="_"
             ),
             cv.Exclusive(CONF_RESTORE_STATE, "restore"): RESTORE_STATE_SCHEMA,
-            cv.Optional(CONF_ON_TURN_ON): auto.validate_automation(
-                {
-                    cv.GenerateID(CONF_TRIGGER_ID): cv.declare_id(LightTurnOnTrigger),
-                }
-            ),
-            cv.Optional(CONF_ON_TURN_OFF): auto.validate_automation(
-                {
-                    cv.GenerateID(CONF_TRIGGER_ID): cv.declare_id(LightTurnOffTrigger),
-                }
-            ),
-            cv.Optional(CONF_ON_STATE): auto.validate_automation(
-                {
-                    cv.GenerateID(CONF_TRIGGER_ID): cv.declare_id(LightStateTrigger),
-                }
-            ),
+            cv.Optional(CONF_ON_TURN_ON): auto.validate_automation(),
+            cv.Optional(CONF_ON_TURN_OFF): auto.validate_automation(),
+            cv.Optional(CONF_ON_STATE): auto.validate_automation(),
             cv.Optional(CONF_INITIAL_STATE): INITIAL_STATE_SCHEMA,
             cv.Optional(CONF_RESUME_EFFECT, default=False): cv.boolean,
+            cv.Optional(CONF_WRITE_ON_SETUP, default=False): cv.boolean,
         }
     )
 )
 
-LIGHT_SCHEMA.add_extra(entity_duplicate_validator("light"))
+_LIGHT_SCHEMA.add_extra(entity_duplicate_validator("light"))
+_LIGHT_SCHEMA.add_extra(lazy_load_validator("zigbee", "validate_light"))
 
 
 def _validate_initial_state_effect(config: ConfigType) -> ConfigType:
@@ -478,7 +485,7 @@ def _validate_initial_state_effect(config: ConfigType) -> ConfigType:
     return config
 
 
-LIGHT_SCHEMA.add_extra(_validate_initial_state_effect)
+_LIGHT_SCHEMA.add_extra(_validate_initial_state_effect)
 
 
 def _initial_effect_index(config: ConfigType) -> int:
@@ -493,13 +500,39 @@ def _initial_effect_index(config: ConfigType) -> int:
     )
 
 
-BINARY_LIGHT_SCHEMA = LIGHT_SCHEMA.extend(
+class LightType(enum.IntEnum):
+    """Light type enum."""
+
+    BINARY = 0
+    BRIGHTNESS_ONLY = 1
+    RGB = 2
+    ADDRESSABLE = 3
+
+
+def _set_light_type(type_: LightType) -> Callable[[ConfigType], ConfigType]:
+    def validator(config: ConfigType) -> ConfigType:
+        # Kept beside the config, not in it, so the output of `esphome config` still validates
+        light_id = config[CONF_ID]
+        _get_data().light_types[id(light_id)] = (light_id, type_)
+        return config
+
+    return validator
+
+
+def _light_type(config: ConfigType) -> LightType | None:
+    """The type a typed light schema recorded; None for one built on the bare `light.LIGHT_SCHEMA`."""
+    light_id = config[CONF_ID]
+    entry = _get_data().light_types.get(id(light_id))
+    return entry[1] if entry is not None and entry[0] is light_id else None
+
+
+_BINARY_LIGHT_SCHEMA = _LIGHT_SCHEMA.extend(
     {
         cv.Optional(CONF_EFFECTS): validate_effects(BINARY_EFFECTS),
     }
 )
 
-BRIGHTNESS_ONLY_LIGHT_SCHEMA = LIGHT_SCHEMA.extend(
+_BRIGHTNESS_ONLY_LIGHT_SCHEMA = _LIGHT_SCHEMA.extend(
     {
         cv.Optional(CONF_GAMMA_CORRECT, default=2.8): cv.positive_float,
         cv.Optional(
@@ -509,21 +542,20 @@ BRIGHTNESS_ONLY_LIGHT_SCHEMA = LIGHT_SCHEMA.extend(
             CONF_FLASH_TRANSITION_LENGTH, default=DEFAULT_FLASH_TRANSITION_LENGTH
         ): cv.positive_time_period_milliseconds,
         # Below 150ms a device cannot publish any faster and only spends CPU and traffic
-        cv.Optional(CONF_TRANSITION_STATE_PUBLISH_INTERVAL): cv.All(
-            cv.positive_time_period_milliseconds,
-            cv.Range(min=cv.TimePeriod(milliseconds=150)),
+        cv.Optional(CONF_TRANSITION_STATE_PUBLISH_INTERVAL): cv.time_period_range(
+            cv.positive_time_period_milliseconds, min="150ms"
         ),
         cv.Optional(CONF_EFFECTS): validate_effects(MONOCHROMATIC_EFFECTS),
     }
 )
 
-RGB_LIGHT_SCHEMA = BRIGHTNESS_ONLY_LIGHT_SCHEMA.extend(
+_RGB_LIGHT_SCHEMA = _BRIGHTNESS_ONLY_LIGHT_SCHEMA.extend(
     {
         cv.Optional(CONF_EFFECTS): validate_effects(RGB_EFFECTS),
     }
 )
 
-ADDRESSABLE_LIGHT_SCHEMA = RGB_LIGHT_SCHEMA.extend(
+_ADDRESSABLE_LIGHT_SCHEMA = _RGB_LIGHT_SCHEMA.extend(
     {
         cv.GenerateID(): cv.declare_id(AddressableLightState),
         # The addressable transformer writes the LED buffer directly, so there is no
@@ -541,15 +573,6 @@ ADDRESSABLE_LIGHT_SCHEMA = RGB_LIGHT_SCHEMA.extend(
 )
 
 
-class LightType(enum.IntEnum):
-    """Light type enum."""
-
-    BINARY = 0
-    BRIGHTNESS_ONLY = 1
-    RGB = 2
-    ADDRESSABLE = 3
-
-
 def _apply_default_restore_mode(
     default_restore_mode: str,
 ) -> Callable[[ConfigType], ConfigType]:
@@ -565,11 +588,13 @@ def _apply_default_restore_mode(
 
 
 _BASE_SCHEMAS: dict[LightType, cv.Schema] = {
-    LightType.BINARY: BINARY_LIGHT_SCHEMA,
-    LightType.BRIGHTNESS_ONLY: BRIGHTNESS_ONLY_LIGHT_SCHEMA,
-    LightType.RGB: RGB_LIGHT_SCHEMA,
-    LightType.ADDRESSABLE: ADDRESSABLE_LIGHT_SCHEMA,
+    LightType.BINARY: _BINARY_LIGHT_SCHEMA,
+    LightType.BRIGHTNESS_ONLY: _BRIGHTNESS_ONLY_LIGHT_SCHEMA,
+    LightType.RGB: _RGB_LIGHT_SCHEMA,
+    LightType.ADDRESSABLE: _ADDRESSABLE_LIGHT_SCHEMA,
 }
+for _type, _schema in _BASE_SCHEMAS.items():
+    _schema.add_extra(_set_light_type(_type))
 
 
 def light_schema(
@@ -597,6 +622,43 @@ def light_schema(
     return result
 
 
+def _deprecated_schema_constant(
+    schema: cv.Schema, type_: LightType | None
+) -> cv.Schema:
+    """A copy of `schema` that warns when a platform builds on it instead of light_schema()."""
+    name = f"{type_.name}_LIGHT_SCHEMA" if type_ is not None else "LIGHT_SCHEMA"
+    light_type = type_.name if type_ is not None else "<type>"
+
+    def validator(config: ConfigType) -> ConfigType:
+        _LOGGER.warning(
+            "Using `light.%s` is deprecated and will be removed in ESPHome 2027.7.0. "
+            "Please use `light.light_schema(<class>, type_=light.LightType.%s)` instead, see "
+            "https://developers.esphome.io/architecture/components/light/#configuration-schema. "
+            "If you are seeing this, report an issue to the external_component author and ask them to update it.",
+            name,
+            light_type,
+        )
+        return config
+
+    result = schema.extend({})
+    result.add_extra(validator)
+    return result
+
+
+# Deprecated in 2027.1.0, to be removed in 2027.7.0
+LIGHT_SCHEMA = _deprecated_schema_constant(_LIGHT_SCHEMA, None)
+BINARY_LIGHT_SCHEMA = _deprecated_schema_constant(
+    _BINARY_LIGHT_SCHEMA, LightType.BINARY
+)
+BRIGHTNESS_ONLY_LIGHT_SCHEMA = _deprecated_schema_constant(
+    _BRIGHTNESS_ONLY_LIGHT_SCHEMA, LightType.BRIGHTNESS_ONLY
+)
+RGB_LIGHT_SCHEMA = _deprecated_schema_constant(_RGB_LIGHT_SCHEMA, LightType.RGB)
+ADDRESSABLE_LIGHT_SCHEMA = _deprecated_schema_constant(
+    _ADDRESSABLE_LIGHT_SCHEMA, LightType.ADDRESSABLE
+)
+
+
 def validate_color_temperature_channels(value):
     if (
         CONF_COLD_WHITE_COLOR_TEMPERATURE in value
@@ -622,6 +684,73 @@ def _effects_table(effects: list[MockObj]) -> MockObj:
     )
 
 
+def _register_callbacks(
+    light_var: MockObj, light_id: ID, method: str, suffix: str, callbacks: list[MockObj]
+) -> None:
+    """Register the callbacks as one: alone, or called in order from a generated function."""
+    if not callbacks:
+        return
+    callback = callbacks[0]
+    if len(callbacks) > 1:
+        callback = auto.apply_static_function(
+            light_id,
+            cg.void,
+            [],
+            [cg.statement(MockObj(cb)()) for cb in callbacks],
+            suffix=suffix,
+        )
+    cg.add(getattr(light_var, method)(callback))
+
+
+async def _light_triggers_to_code(
+    light_var: MockObj, light_id: ID, config: ConfigType
+) -> None:
+    """Build on_turn_on, on_turn_off and on_state as callbacks on the light's two callback lists.
+
+    Built in that order, as the Trigger objects were, so a lambda can name an automation built
+    before it. Each on_turn_on keeps the state it last saw in a static of its own.
+    """
+    light = auto.parent_ref(light_var)
+    on_turn_on: list[MockObj] = []
+    for index, conf in enumerate(config.get(CONF_ON_TURN_ON, [])):
+        last_id = cg.unique_global_id(f"{light_var}_on_turn_on_{index}_last", cg.bool_)
+        last = MockObj(last_id)
+        CORE.register_variable(last_id, last)
+        cg.add_global(VariableDeclarationExpression(cg.bool_, "", last, static=True))
+        when = light_ns.update_turned_on(last, light.remote_values.is_on())
+        on_turn_on.append(
+            await auto.build_trigger_callback([], conf, [], when=str(when))
+        )
+    on_turn_off = [
+        await auto.build_trigger_callback(
+            [],
+            conf,
+            [],
+            when="!{parent}->current_values.is_on()",
+            parent=light_var,
+        )
+        for conf in config.get(CONF_ON_TURN_OFF, [])
+    ]
+    on_state = [
+        await auto.build_trigger_callback([], conf, [])
+        for conf in config.get(CONF_ON_STATE, [])
+    ]
+    _register_callbacks(
+        light_var,
+        light_id,
+        "add_remote_values_callback",
+        "remote_values",
+        on_turn_on + on_state,
+    )
+    _register_callbacks(
+        light_var,
+        light_id,
+        "add_target_state_reached_callback",
+        "target_state_reached",
+        on_turn_off,
+    )
+
+
 @setup_entity("light")
 async def setup_light_core_(light_var, config, output_var):
     # All 8 legacy restore_mode values, and the restore_state key, are just different
@@ -634,6 +763,9 @@ async def setup_light_core_(light_var, config, output_var):
     if config[CONF_RESUME_EFFECT]:
         cg.add_define("USE_LIGHT_RESUME_EFFECT")
         cg.add(light_var.set_resume_effect(True))
+    if config[CONF_WRITE_ON_SETUP]:
+        cg.add_define("USE_LIGHT_WRITE_ON_SETUP")
+        cg.add(light_var.set_write_on_setup(True))
 
     restore_mode = config.get(CONF_RESTORE_MODE)
     restore_state_config = config.get(CONF_RESTORE_STATE)
@@ -691,17 +823,10 @@ async def setup_light_core_(light_var, config, output_var):
         EFFECTS_REGISTRY, config.get(CONF_EFFECTS, [])
     )
     if effects:
+        cg.add_define("USE_LIGHT_EFFECTS")
         cg.add(light_var.add_effects(_effects_table(effects), len(effects)))
 
-    for conf in config.get(CONF_ON_TURN_ON, []):
-        trigger = cg.new_Pvariable(conf[CONF_TRIGGER_ID], light_var)
-        await auto.build_automation(trigger, [], conf)
-    for conf in config.get(CONF_ON_TURN_OFF, []):
-        trigger = cg.new_Pvariable(conf[CONF_TRIGGER_ID], light_var)
-        await auto.build_automation(trigger, [], conf)
-    for conf in config.get(CONF_ON_STATE, []):
-        trigger = cg.new_Pvariable(conf[CONF_TRIGGER_ID], light_var)
-        await auto.build_automation(trigger, [], conf)
+    await _light_triggers_to_code(light_var, config[CONF_ID], config)
 
     if (color_correct := config.get(CONF_COLOR_CORRECT)) is not None:
         cg.add(output_var.set_correction(*color_correct))
@@ -712,6 +837,7 @@ async def setup_light_core_(light_var, config, output_var):
         cg.add_define("USE_LIGHT_POWER_ESTIMATION")
         cg.add(
             output_var.set_power_estimation(
+                cg.static_buffer(config[CONF_OUTPUT_ID], PowerEstimation, 1),
                 power_estimation[CONF_MA_PER_LED_RED],
                 power_estimation[CONF_MA_PER_LED_GREEN],
                 power_estimation[CONF_MA_PER_LED_BLUE],
@@ -722,19 +848,27 @@ async def setup_light_core_(light_var, config, output_var):
         if (max_current_ma := power_estimation.get(CONF_MAX_CURRENT_MA)) is not None:
             cg.add(output_var.set_max_current_ma(max_current_ma))
 
-    if (mqtt_id := config.get(CONF_MQTT_ID)) is not None:
-        mqtt_ = cg.new_Pvariable(mqtt_id, light_var)
-        await mqtt.register_mqtt_component(mqtt_, config)
+    await entity_helpers.setup_entity_integrations(light_var, config)
+    await lazy_load_setup("zigbee", "setup_light", light_var, config)
 
-    if web_server_config := config.get(CONF_WEB_SERVER):
-        await web_server.add_entity_config(light_var, web_server_config)
+
+def _light_component_config(config: ConfigType) -> ConfigType:
+    """An addressable light's output takes setup_priority from the same config, and must be set up first."""
+    is_addressable = config[CONF_ID].type.inherits_from(AddressableLightState)
+    if (priority := config.get(CONF_SETUP_PRIORITY)) is None or not is_addressable:
+        return config
+    # The same gap as the defaults, HARDWARE and HARDWARE - 1
+    return {**config, CONF_SETUP_PRIORITY: priority - 1}
 
 
 async def register_light(output_var, config):
+    if _light_type(config) != LightType.BINARY:
+        # Compiles in color modes and transitions; a build with only on/off lights leaves them out
+        cg.add_define("USE_LIGHT_BRIGHTNESS")
     light_var = cg.new_Pvariable(config[CONF_ID], output_var)
     queue_entity_register("light", config)
     CORE.register_platform_component("light", light_var)
-    await cg.register_component(light_var, config)
+    await cg.register_component(light_var, _light_component_config(config))
     await setup_light_core_(light_var, config, output_var)
 
 

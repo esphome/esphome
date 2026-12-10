@@ -11,6 +11,7 @@ from esphome.components.uart import (
     mark_unclocked,
 )
 from esphome.components.usb_host import (
+    CONF_INTERFACE_DESCRIPTION,
     get_max_packet_size,
     register_usb_client,
     usb_device_schema,
@@ -47,13 +48,9 @@ def is_usb_uart_channel(uart_id: ID, full_config: ConfigType) -> bool:
     )
 
 
-UART_PARITY_OPTIONS = {
-    "NONE": UARTParityOptions.UART_CONFIG_PARITY_NONE,
-    "EVEN": UARTParityOptions.UART_CONFIG_PARITY_EVEN,
-    "ODD": UARTParityOptions.UART_CONFIG_PARITY_ODD,
-    "MARK": UARTParityOptions.UART_CONFIG_PARITY_MARK,
-    "SPACE": UARTParityOptions.UART_CONFIG_PARITY_SPACE,
-}
+UART_PARITY_OPTIONS = UARTParityOptions.options(
+    "NONE", "EVEN", "ODD", "MARK", "SPACE", prefix="UART_CONFIG_PARITY_"
+)
 
 UARTStopBitsOptions = usb_uart_ns.enum("UARTStopBitsOptions")
 UART_STOP_BITS_OPTIONS = UARTStopBitsOptions.options(
@@ -230,17 +227,31 @@ def channel_schema(type_: "Type") -> cv.Schema:
     return schema
 
 
+def _validate_filtered_channels(config: ConfigType) -> ConfigType:
+    # The filter binds a single interface, so only one port can be used
+    if CONF_INTERFACE_DESCRIPTION in config and len(config[CONF_CHANNELS]) > 1:
+        raise cv.Invalid(
+            f"Only one channel is supported when '{CONF_INTERFACE_DESCRIPTION}' is set",
+            path=[CONF_CHANNELS],
+        )
+    return config
+
+
 CONFIG_SCHEMA = cv.ensure_list(
     cv.typed_schema(
         {
-            it.name: usb_device_schema(it.cls, it.vid, it.pid).extend(
-                channel_schema(it)
+            it.name: cv.All(
+                usb_device_schema(it.cls, it.vid, it.pid).extend(channel_schema(it)),
+                _validate_filtered_channels,
             )
             for it in uart_types
         },
         upper=True,
     )
 )
+
+
+_add_channel = cg.slot_list("USB_UART_CHANNEL_COUNT", "add_channel", DOMAIN)
 
 
 async def to_code(config: list[ConfigType]) -> None:
@@ -275,6 +286,6 @@ async def to_code(config: list[ConfigType]) -> None:
             cg.add(chvar.set_debug(channel[CONF_DEBUG]))
             if channel[CONF_DEBUG_PREFIX]:
                 cg.add(chvar.set_debug_prefix(channel[CONF_DEBUG_PREFIX]))
-            cg.add(var.add_channel(chvar))
+            cg.add(_add_channel(var, chvar))
             if channel[CONF_DEBUG]:
                 cg.add_define("USE_UART_DEBUGGER")

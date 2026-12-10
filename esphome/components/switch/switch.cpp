@@ -60,6 +60,11 @@ optional<bool> Switch::get_initial_state_with_restore_mode() {
   }
   return initial_state;
 }
+optional<bool> Switch::get_initial_write_state() {
+  if (auto initial = this->get_initial_state_with_restore_mode())
+    return *initial != this->inverted_;
+  return {};
+}
 void Switch::restore() {
   if (auto initial = this->get_initial_state_with_restore_mode())
     this->control(*initial);
@@ -70,14 +75,16 @@ void Switch::restore(bool when_disabled) {
 void Switch::publish_state(bool state) {
   if (!this->publish_dedup_.next(state))
     return;
-  this->state = state != this->inverted_;
+  const bool new_state = state != this->inverted_;
+  this->state = new_state;
   this->set_has_state(true);
 
   if (restore_mode & RESTORE_MODE_PERSISTENT_MASK)
     this->rtc_.save(&this->state);
 
-  ESP_LOGV(TAG, "'%s' >> %s", LOG_STR_ARG(this->get_log_name()), ONOFF(this->state));
-  this->state_callback_.call(this->state);
+  ESP_LOGV(TAG, "'%s' >> %s", LOG_STR_ARG(this->get_log_name()), ONOFF(new_state));
+  // A copy, not the member: a listener that publishes again must not change what later listeners see.
+  this->state_callback_.call(new_state);
 #if defined(USE_SWITCH) && defined(USE_CONTROLLER_REGISTRY)
   ControllerRegistry::notify_switch_update(this);
 #endif
