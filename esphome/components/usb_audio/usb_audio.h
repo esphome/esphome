@@ -94,8 +94,8 @@ class USBAudioComponent : public Component {
   void register_microphone(USBAudioStream *microphone) { this->endpoint_(Endpoint::MICROPHONE).platform = microphone; }
 
   /// Main loop only. An open speaker is available even while idle.
-  /// A permanent start failure, or an open that still fails after one idle retry, makes it unavailable until it
-  /// reconnects.
+  /// If the initial open and the idle retry both fail, the speaker stays unavailable. A playback request or a
+  /// reconnect retries the open. A permanent stream-start failure keeps the speaker unavailable until it reconnects.
   bool is_speaker_available() const {
     const auto &speaker = this->endpoint_(Endpoint::SPEAKER);
     return speaker.handle.load() != nullptr && !speaker.start_rejected;
