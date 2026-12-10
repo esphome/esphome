@@ -32,7 +32,7 @@ template<typename... Ts> class QueuedScriptTest : public ::testing::Test {
   }
 
   // Ends the running instance and lets the script start the next queued one
-  void finish_run() {
+  void finish_run_() {
     this->hold_.release();
     this->script_.loop();
   }
@@ -52,11 +52,11 @@ TEST_F(QueuedScriptNoArgsTest, QueuedRunsEachRunOnceAndFullQueueRejects) {
   this->script_.execute();  // one running plus two queued: rejected
   EXPECT_EQ(this->hold_.runs.size(), 1u);
 
-  this->finish_run();
+  this->finish_run_();
   EXPECT_EQ(this->hold_.runs.size(), 2u);
-  this->finish_run();
+  this->finish_run_();
   EXPECT_EQ(this->hold_.runs.size(), 3u);
-  this->finish_run();
+  this->finish_run_();
   EXPECT_EQ(this->hold_.runs.size(), 3u);
   EXPECT_FALSE(this->script_.is_running());
 }
@@ -70,7 +70,7 @@ TEST_F(QueuedScriptNoArgsTest, StopDropsQueuedRunsAndQueueWorksAfterwards) {
 
   this->script_.execute();
   this->script_.execute();
-  this->finish_run();
+  this->finish_run_();
   EXPECT_EQ(this->hold_.runs.size(), 3u);
 }
 
@@ -78,10 +78,10 @@ TEST_F(QueuedScriptIntTest, QueuedRunsGetTheirArgumentsInOrder) {
   this->script_.execute(1);
   this->script_.execute(2);
   this->script_.execute(3);
-  this->finish_run();        // 2 runs, 3 waits in the second slot
+  this->finish_run_();        // 2 runs, 3 waits in the second slot
   this->script_.execute(4);  // written to the first slot: the ring wraps
-  this->finish_run();
-  this->finish_run();
+  this->finish_run_();
+  this->finish_run_();
 
   EXPECT_EQ(this->hold_.runs, (std::vector<std::tuple<int>>{{1}, {2}, {3}, {4}}));
 }
