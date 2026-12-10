@@ -24,7 +24,17 @@ void ZephyrPWMChannel::dump_config() {
                 this->channel_, this->period_ns_);
   LOG_FLOAT_OUTPUT(this);
 }
+void ZephyrPWMChannel::update_frequency(float frequency) {
+  if (frequency <= 0.0f) {
+    ESP_LOGE(TAG, "Invalid frequency %.1f Hz", frequency);
+    return;
+  }
+  this->period_ns_ = static_cast<uint32_t>(1e9f / frequency);
+  this->write_state(this->state_);
+}
+
 void HOT ZephyrPWMChannel::write_state(float state) {
+  this->state_ = state;
   uint32_t pulse_width_ns = state * this->period_ns_;
   pwm_flags_t flags = this->pin_inverted_ ? PWM_POLARITY_INVERTED : PWM_POLARITY_NORMAL;
   int err = pwm_set(this->device_, this->channel_, this->period_ns_, pulse_width_ns, flags);
