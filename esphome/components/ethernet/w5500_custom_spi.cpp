@@ -32,10 +32,10 @@ void *w5500_custom_spi_init(const void *spi_config) {
   auto *ctx = &w5500_context;
   // The W5500 SPI frame carries the 16-bit address in the command phase and the 8-bit control
   // byte in the address phase; mirror what the stock driver configures.
-  spi_device_interface_config_t devcfg = *ESPHOME_W5500_CONFIG_BASE(*config).spi_devcfg;
+  spi_device_interface_config_t devcfg = *w5500_config_base(*config).spi_devcfg;
   devcfg.command_bits = 16;
   devcfg.address_bits = 8;
-  if (spi_bus_add_device(ESPHOME_W5500_CONFIG_BASE(*config).spi_host_id, &devcfg, &ctx->handle) != ESP_OK) {
+  if (spi_bus_add_device(w5500_config_base(*config).spi_host_id, &devcfg, &ctx->handle) != ESP_OK) {
     ctx->handle = nullptr;
     return nullptr;
   }
@@ -107,7 +107,7 @@ void install_w5500_async_spi(eth_w5500_config_t &config) {
   // Point the custom driver's config at the W5500 config itself; init() reads spi_host_id and
   // spi_devcfg back out of it. The self-reference is valid because both the config and the
   // spi_devcfg it points at outlive the esp_eth_mac_new_w5500() call that runs init().
-  auto &driver = ESPHOME_W5500_CONFIG_BASE(config).custom_spi_driver;
+  auto &driver = w5500_config_base(config).custom_spi_driver;
   driver.config = &config;
   driver.init = w5500_custom_spi_init;
   driver.deinit = w5500_custom_spi_deinit;

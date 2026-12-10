@@ -182,6 +182,15 @@ class IDFRegistryComponent:
 
     name: str
     version: str
+    # Set when arduino-esp32 requires an older release than ESP-IDF builds use
+    arduino_version: str | None = None
+
+    @property
+    def ref(self) -> str:
+        """The version to use with the framework being built."""
+        if CORE.using_arduino and self.arduino_version is not None:
+            return self.arduino_version
+        return self.version
 
 
 # IDF 6.0 moved per-chip PHY/MAC drivers to the Espressif Component Registry.
@@ -192,7 +201,8 @@ _IDF6_ETHERNET_COMPONENTS: dict[str, IDFRegistryComponent] = {
     "IP101": IDFRegistryComponent("espressif/ip101", "1.1.0"),
     "KSZ8081": IDFRegistryComponent("espressif/ksz80xx", "1.1.0"),
     "KSZ8081RNA": IDFRegistryComponent("espressif/ksz80xx", "1.1.0"),
-    "W5500": IDFRegistryComponent("espressif/w5500", "2.0.1"),
+    # arduino-esp32 4.x requires espressif/w5500 ^1.0.1
+    "W5500": IDFRegistryComponent("espressif/w5500", "2.0.1", arduino_version="1.0.1"),
     "DM9051": IDFRegistryComponent("espressif/dm9051", "1.1.1"),
     "ENC28J60": IDFRegistryComponent("espressif/enc28j60", "1.1.0"),
     "LAN8670": IDFRegistryComponent("espressif/lan867x", "2.1.0"),
@@ -795,12 +805,12 @@ async def _to_code_esp32(var: cg.MockObj, config: ConfigType) -> None:
 
     if config[CONF_TYPE] in _ALWAYS_EXTERNAL_IDF_COMPONENTS:
         component = _IDF6_ETHERNET_COMPONENTS[config[CONF_TYPE]]
-        add_idf_component(name=component.name, ref=component.version)
+        add_idf_component(name=component.name, ref=component.ref)
     elif idf_version() >= cv.Version(6, 0, 0) and (
         # IDF 6.0 moved per-chip PHY/MAC drivers to the Espressif Component Registry
         component := _IDF6_ETHERNET_COMPONENTS.get(config[CONF_TYPE])
     ):
-        add_idf_component(name=component.name, ref=component.version)
+        add_idf_component(name=component.name, ref=component.ref)
 
 
 async def _to_code_rp2040(var: cg.MockObj, config: ConfigType) -> None:
