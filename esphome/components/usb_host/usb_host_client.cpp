@@ -9,6 +9,7 @@
 
 #include <cinttypes>
 #include <cstring>
+#include <algorithm>
 #include <atomic>
 #include <span>
 #include <string>
@@ -234,6 +235,20 @@ bool USBClient::get_device_info(UsbDeviceInfo &info) const {
   return true;
 }
 
+static void set_address_bit(std::array<uint32_t, 4> &bits, uint8_t addr) {
+  if (addr != 0 && addr <= USB_MAX_ADDRESSES)
+    bits[addr / 32] |= 1u << (addr % 32);
+}
+
+static void fill_attached_addresses(std::array<uint32_t, 4> &bits) {
+  uint8_t addresses[USB_MAX_ADDRESSES];
+  int count = 0;
+  if (usb_host_device_addr_list_fill(sizeof(addresses), addresses, &count) != ESP_OK)
+    return;
+  for (int i = 0; i < count; i++)
+    set_address_bit(bits, addresses[i]);
+}
+
 // CALLBACK CONTEXT: USB task (called from usb_host_client_handle_events in USB task)
 static void client_event_cb(const usb_host_client_event_msg_t *event_msg, void *ptr) {
   auto *client = static_cast<USBClient *>(ptr);
@@ -304,12 +319,7 @@ void USBClient::setup() {
 
   // Devices enumerated before this client was registered send it no event. Registering first means a device
   // enumerated in between is listed here, gets an event as well, or both; a duplicate is harmless.
-  uint8_t addresses[USB_MAX_ADDRESSES];
-  int count = 0;
-  if (usb_host_device_addr_list_fill(sizeof(addresses), addresses, &count) == ESP_OK) {
-    for (int i = 0; i < count; i++)
-      this->add_pending_address_(addresses[i]);
-  }
+  fill_attached_addresses(this->pending_addresses_);
 
   // Create and start USB task
   xTaskCreate(usb_task_fn, "usb_task",
@@ -574,15 +584,20 @@ void USBClient::on_opened(uint8_t addr) {
   this->open_next_pending_();
 }
 
-void USBClient::add_pending_address_(uint8_t addr) {
-  if (addr == 0 || addr > USB_MAX_ADDRESSES)
-    return;
-  this->pending_addresses_[addr / 32] |= 1u << (addr % 32);
-}
+void USBClient::add_pending_address_(uint8_t addr) { set_address_bit(this->pending_addresses_, addr); }
 
 bool USBClient::open_next_pending_() {
   if (this->state_ != USB_CLIENT_INIT)
     return false;
+  if (std::all_of(this->pending_addresses_.begin(), this->pending_addresses_.end(),
+                  [](uint32_t bits) { return bits == 0; }))
+    return false;
+  // Drop devices that are gone again (after a hub or the root port lost power, the client would try every
+  // remembered address and the host library logs an error for each)
+  std::array<uint32_t, 4> attached{};
+  fill_attached_addresses(attached);
+  for (size_t word = 0; word < attached.size(); word++)
+    this->pending_addresses_[word] &= attached[word];
   for (uint8_t word = 0; word < this->pending_addresses_.size(); word++) {
     const uint32_t bits = this->pending_addresses_[word];
     if (bits == 0)
