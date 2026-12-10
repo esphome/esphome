@@ -34,7 +34,12 @@ static constexpr uint32_t DALY_RESPONSE_GAP_MS = 50;
 // Without a response, the next request goes out after this time.
 static constexpr uint32_t DALY_RESPONSE_TIMEOUT_MS = 250;
 
-void DalyBmsComponent::dump_config() { ESP_LOGCONFIG(TAG, "Daly BMS:"); }
+void DalyBmsComponent::dump_config() {
+  ESP_LOGCONFIG(TAG, "Daly BMS:");
+#ifdef USE_SENSOR
+  LOG_SUB_SENSORS(this);
+#endif
+}
 
 void DalyBmsComponent::update() {
   // A cycle that is still running (update interval shorter than a cycle) finishes first, or the last requests

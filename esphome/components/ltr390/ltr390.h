@@ -40,10 +40,7 @@ enum LTR390RESOLUTION : uint8_t {
 };
 
 class LTR390Component final : public PollingComponent, public i2c::I2CDevice {
-  SUB_SENSOR(light)
-  SUB_SENSOR(ambient_light)
-  SUB_SENSOR(uv_index)
-  SUB_SENSOR(uv)
+  SUB_SENSORS((light, "Light"), (ambient_light, "Ambient Light"), (uv_index, "UV Index"), (uv, "UV"))
 
  public:
   void setup() override;

@@ -225,6 +225,9 @@ void BQ76972Component::dump_config() {
                 "  CRC Mode: %s\n"
                 "  Regulators disabled: %s",
                 this->crc_mode_ ? LOG_STR_LITERAL("Enabled") : LOG_STR_LITERAL("Disabled"), YESNO(this->reg_disable_));
+#ifdef USE_SENSOR
+  LOG_SUB_SENSORS(this);
+#endif
 }
 
 void BQ76972Component::program_i2c_address(uint8_t address) {

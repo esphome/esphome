@@ -159,6 +159,9 @@ void M5StackUnitBldc::dump_config() {
                 this->pole_pairs_);
   LOG_I2C_DEVICE(this);
   LOG_UPDATE_INTERVAL(this);
+#ifdef USE_SENSOR
+  LOG_SUB_SENSORS(this);
+#endif
 }
 
 // Outside a direction change the cache only follows a write the device accepted, so a refused command is not

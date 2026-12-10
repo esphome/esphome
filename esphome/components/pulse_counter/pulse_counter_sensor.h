@@ -68,7 +68,7 @@ struct HwPulseCounterStorage : public PulseCounterStorageBase {
 #endif
 
 class PulseCounterSensor final : public sensor::Sensor, public PollingComponent {
-  SUB_SENSOR(total)
+  SUB_SENSORS((total, "Total"))
 
  public:
   explicit PulseCounterSensor(bool hw_pcnt = false);

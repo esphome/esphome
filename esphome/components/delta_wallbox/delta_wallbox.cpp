@@ -155,6 +155,7 @@ void DeltaWallbox::dump_config() {
   ESP_LOGCONFIG(TAG, "  User: %s", this->user_.c_str());
   ESP_LOGCONFIG(TAG, "  BLE PIN configured: %s", this->has_pin_ ? LOG_STR_LITERAL("YES") : LOG_STR_LITERAL("NO"));
   LOG_UPDATE_INTERVAL(this);
+  LOG_SUB_SENSORS(this);
 }
 
 void DeltaWallbox::update() {

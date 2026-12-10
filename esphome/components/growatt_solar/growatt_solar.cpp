@@ -109,6 +109,7 @@ void GrowattSolar::dump_config() {
                 "GROWATT Solar:\n"
                 "  Address: 0x%02X",
                 this->address_);
+  LOG_SUB_SENSORS(this);
 }
 
 }  // namespace esphome::growatt_solar

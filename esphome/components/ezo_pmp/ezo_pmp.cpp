@@ -54,6 +54,9 @@ static void publish_dosing_mode(text_sensor::TextSensor *sensor, DosingMode mode
 void EzoPMP::dump_config() {
   LOG_I2C_DEVICE(this);
   LOG_UPDATE_INTERVAL(this);
+#ifdef USE_SENSOR
+  LOG_SUB_SENSORS(this);
+#endif
 }
 
 void EzoPMP::update() {

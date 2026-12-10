@@ -9,14 +9,14 @@ namespace esphome::kmeteriso {
 
 /// This class implements support for the KMeterISO thermocouple sensor.
 class KMeterISOComponent final : public PollingComponent, public i2c::I2CDevice {
-  SUB_SENSOR(temperature)
-  SUB_SENSOR(internal_temperature)
+  SUB_SENSORS((temperature, "Temperature"), (internal_temperature, "Internal Temperature"))
 
  public:
   // ========== INTERNAL METHODS ==========
   // (In most use cases you won't need these)
   void setup() override;
   void update() override;
+  void dump_config() override;
 
  protected:
   enum ErrorCode {

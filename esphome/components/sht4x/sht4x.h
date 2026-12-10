@@ -12,8 +12,7 @@
 namespace esphome::sht4x {
 
 class SHT4XComponent final : public PollingComponent, public sensirion_common::SensirionI2CDevice {
-  SUB_SENSOR(temperature)
-  SUB_SENSOR(humidity)
+  SUB_SENSORS((temperature, "Temperature"), (humidity, "Humidity"))
 #ifdef USE_TEXT_SENSOR
   SUB_TEXT_SENSOR(serial_number)
 #endif

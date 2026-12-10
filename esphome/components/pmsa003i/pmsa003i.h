@@ -40,15 +40,8 @@ class PMSA003IComponent final : public PollingComponent, public i2c::I2CDevice {
 
   bool standard_units_;
 
-  SUB_SENSOR(pm_1_0)
-  SUB_SENSOR(pm_2_5)
-  SUB_SENSOR(pm_10_0)
-  SUB_SENSOR(pmc_0_3)
-  SUB_SENSOR(pmc_0_5)
-  SUB_SENSOR(pmc_1_0)
-  SUB_SENSOR(pmc_2_5)
-  SUB_SENSOR(pmc_5_0)
-  SUB_SENSOR(pmc_10_0)
+  SUB_SENSORS((pm_1_0, "PM1.0"), (pm_2_5, "PM2.5"), (pm_10_0, "PM10.0"), (pmc_0_3, "PMC0.3"), (pmc_0_5, "PMC0.5"),
+              (pmc_1_0, "PMC1.0"), (pmc_2_5, "PMC2.5"), (pmc_5_0, "PMC5.0"), (pmc_10_0, "PMC10.0"))
 };
 
 }  // namespace esphome::pmsa003i
