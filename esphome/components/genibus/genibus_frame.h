@@ -5,6 +5,8 @@
 #include <cstdint>
 #include <span>
 
+#include "esphome/core/frame_reader.h"
+
 namespace esphome::genibus {
 
 // Start delimiters (SD)
@@ -70,24 +72,18 @@ bool parse_data_object(const Apdu &apdu, DataObject &object);
 /// as an ALPHA3 sends it. To a SET, that byte means the write failed.
 bool is_object_missing(const Apdu &apdu);
 
-/// Collects bytes that may arrive in any chunks into one frame.
-class FrameAssembler {
- public:
-  /// Add a byte; true when it completes a frame. Bytes before a start delimiter and an unreset frame are dropped.
-  bool feed(uint8_t byte);
-  void reset() { this->size_ = 0; }
-  std::span<const uint8_t> frame() const { return {this->buffer_.data(), this->size_}; }
-  bool crc_ok() const;
-  /// The APDUs of a complete frame; empty while fewer than MIN_FRAME_SIZE bytes are in.
-  std::span<const uint8_t> apdus() const {
-    if (this->size_ < MIN_FRAME_SIZE)
-      return {};
-    return this->frame().subspan(4, this->size_ - MIN_FRAME_SIZE);
-  }
+/// Whether the CRC at the end of a frame matches.
+bool frame_crc_ok(std::span<const uint8_t> frame);
+/// The APDUs of a frame of at least MIN_FRAME_SIZE bytes.
+inline std::span<const uint8_t> frame_apdus(std::span<const uint8_t> frame) {
+  return frame.subspan(4, frame.size() - MIN_FRAME_SIZE);
+}
 
- protected:
-  std::array<uint8_t, MAX_FRAME_SIZE> buffer_{};
-  uint16_t size_{0};
-};
+template<uint8_t SD>
+using GeniFrameFormat = FrameFormat<FrameHeader<SD>, PayloadLengthU8<LengthField{.offset = 1, .trailer = 2}>,
+                                    FrameMinLength<MIN_FRAME_SIZE>>;
+/// Collects frames from bytes that may arrive in any chunks.
+using GeniFrameReader = LengthFrameReader<MAX_FRAME_SIZE, GeniFrameFormat<START_REPLY>, GeniFrameFormat<START_REQUEST>,
+                                          GeniFrameFormat<START_MESSAGE>>;
 
 }  // namespace esphome::genibus

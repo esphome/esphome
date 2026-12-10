@@ -76,6 +76,7 @@ from .const import (
     KEY_COMPONENTS,
     KEY_ESP32,
     KEY_EXCLUDE_COMPONENTS,
+    KEY_EXECUTE_FROM_PSRAM,
     KEY_EXTRA_BUILD_FILES,
     KEY_FLASH_SIZE,
     KEY_FULL_CERT_BUNDLE,
@@ -88,6 +89,7 @@ from .const import (
     KEY_REPO,
     KEY_SDKCONFIG_OPTIONS,
     KEY_SRC_CMAKE,
+    KEY_TASK_WDT_TIMEOUT_MS,
     KEY_VARIANT,
     VARIANT_ESP32,
     VARIANT_ESP32C2,
@@ -126,6 +128,7 @@ CONF_EXECUTE_FROM_PSRAM = "execute_from_psram"
 CONF_NVS_CACHE_IN_PSRAM = "nvs_cache_in_psram"
 CONF_FLASH_CHIP = "flash_chip"
 CONF_KEY_ID = "key_id"
+CONF_MIGRATE_PLAINTEXT = "migrate_plaintext"
 CONF_MINIMUM_CHIP_REVISION = "minimum_chip_revision"
 CONF_NVS_ENCRYPTION = "nvs_encryption"
 CONF_RELEASE = "release"
@@ -196,9 +199,13 @@ SIGNED_OTA_V1_ECDSA_VARIANTS = {
     VARIANT_ESP32,
 }
 
-# Variants that support execution from PSRAM
+# Variants that support execution from PSRAM, based on SOC_SPIRAM_XIP_SUPPORTED in soc_caps.h
 PSRAM_XIP_VARIANTS = {
+    VARIANT_ESP32S2,
     VARIANT_ESP32S3,
+    VARIANT_ESP32C5,
+    VARIANT_ESP32C61,
+    VARIANT_ESP32H4,
     VARIANT_ESP32P4,
     VARIANT_ESP32S31,
 }
@@ -548,6 +555,13 @@ ARDUINO_ALLOWED_VARIANTS = [
     VARIANT_ESP32S3,
 ]
 
+# Variants that need a newer ESP-IDF than ESPHome's general minimum. ESP-IDF 5.5
+# and 6.0 have the ESP32-H4 only as an early preview, and no ESP32-S31 at all.
+VARIANT_MIN_IDF_VERSIONS = {
+    VARIANT_ESP32H4: cv.Version(6, 1, 0),
+    VARIANT_ESP32S31: cv.Version(6, 1, 0),
+}
+
 
 def get_cpu_frequencies(*frequencies: int) -> list[str]:
     return [f"{frequency}MHZ" for frequency in frequencies]
@@ -576,6 +590,10 @@ FULL_CPU_FREQUENCIES = set(itertools.chain.from_iterable(CPU_FREQUENCIES.values(
 
 
 _SDKCONFIG_CPU_FREQUENCY_OPTION = "CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ"
+_SDKCONFIG_TASK_WDT_TIMEOUT = "CONFIG_ESP_TASK_WDT_TIMEOUT_S"
+# ESP-IDF accepts 1 to 60 s; under 5 s the main loop feeds the watchdog too often
+_TASK_WDT_MIN_S = 5
+_TASK_WDT_MAX_S = 60
 _SDKCONFIG_CPU_FREQUENCY_PREFIX = f"{_SDKCONFIG_CPU_FREQUENCY_OPTION}_"
 # Older IDF versions named the CPU frequency options after the chip
 _LEGACY_SDKCONFIG_CPU_FREQUENCY_VARIANTS = frozenset(
@@ -721,6 +739,11 @@ def set_core_data(config):
     # The esp-idf toolchain doesn't use pioarduino's packaging revision; PIO does.
     if CORE.using_toolchain_esp_idf:
         idf_ver = _strip_pioarduino_revision(idf_ver)
+    if (min_idf_ver := VARIANT_MIN_IDF_VERSIONS.get(variant)) and idf_ver < min_idf_ver:
+        raise cv.Invalid(
+            f"{VARIANT_FRIENDLY[variant]} requires ESP-IDF {min_idf_ver} or newer, got {idf_ver}",
+            path=[CONF_FRAMEWORK, CONF_VERSION],
+        )
 
     CORE.data[KEY_ESP32][KEY_IDF_VERSION] = idf_ver
     CORE.data[KEY_ESP32][KEY_BOARD] = config[CONF_BOARD]
@@ -729,6 +752,12 @@ def set_core_data(config):
     CORE.data[KEY_ESP32][KEY_EXTRA_BUILD_FILES] = {}
     CORE.data[KEY_ESP32][KEY_SRC_CMAKE] = []
     CORE.data[KEY_ESP32][KEY_IDF_EXTRA_TARGETS] = set()
+    CORE.data[KEY_ESP32][KEY_TASK_WDT_TIMEOUT_MS] = _effective_task_wdt_timeout_ms(
+        config
+    )
+    CORE.data[KEY_ESP32][KEY_EXECUTE_FROM_PSRAM] = conf[CONF_ADVANCED][
+        CONF_EXECUTE_FROM_PSRAM
+    ]
 
     return config
 
@@ -883,17 +912,60 @@ async def _reconcile_unused_idf_features() -> None:
     # bthome_mithermometer).
 
 
-def task_wdt_timeout_ms() -> int:
-    """Return the configured task watchdog timeout; 0 when it is disabled.
+def _effective_task_wdt_timeout_ms(config: ConfigType) -> int:
+    """Return the task watchdog timeout the firmware gets, in ms; 0 when disabled.
 
+    A CONFIG_ESP_TASK_WDT_TIMEOUT_S in sdkconfig_options wins over watchdog_timeout, as to_code writes
+    the user's options last.
+    """
+    wdt_ms = config[CONF_WATCHDOG_TIMEOUT].total_milliseconds
+    raw = config[CONF_FRAMEWORK][CONF_SDKCONFIG_OPTIONS].get(
+        _SDKCONFIG_TASK_WDT_TIMEOUT
+    )
+    if wdt_ms and raw is not None:
+        try:
+            return int(raw) * 1000
+        except ValueError as err:
+            raise cv.Invalid(
+                f"'{_SDKCONFIG_TASK_WDT_TIMEOUT}' must be a whole number of seconds",
+                path=[
+                    CONF_FRAMEWORK,
+                    CONF_SDKCONFIG_OPTIONS,
+                    _SDKCONFIG_TASK_WDT_TIMEOUT,
+                ],
+            ) from err
+    return wdt_ms
+
+
+def effective_task_wdt_timeout_ms() -> int:
+    """Return the task watchdog timeout the firmware is built with, sdkconfig override included; 0 when disabled.
+
+    Recorded while the esp32 config is validated, so final validation and code generation can use it.
+    """
+    return CORE.data[KEY_ESP32][KEY_TASK_WDT_TIMEOUT_MS]
+
+
+def execute_from_psram() -> bool:
+    """Return whether execute_from_psram is set; a raw override that turns XIP off is rejected.
+
+    Recorded while the esp32 config is validated, so final validation and code generation can use it.
+    """
+    return CORE.data[KEY_ESP32][KEY_EXECUTE_FROM_PSRAM]
+
+
+def user_sdkconfig_bool(name: str) -> bool | None:
+    """Return a bool option from the user's sdkconfig_options: True for ``y``, False for ``n``, in any case.
+
+    None when it is unset or not ``y``/``n``, so callers keep the Kconfig default.
     For final validation only, as it reads the full config.
     """
-    return fv.full_config.get()[DOMAIN][CONF_WATCHDOG_TIMEOUT].total_milliseconds
+    options = fv.full_config.get()[DOMAIN][CONF_FRAMEWORK][CONF_SDKCONFIG_OPTIONS]
+    return {"y": True, "n": False}.get(options.get(name, "").lower())
 
 
 def validate_task_wdt_enabled(config: ConfigType, key: str) -> None:
     """Final-validate that ``key`` is not set while the task watchdog is disabled."""
-    if key in config and task_wdt_timeout_ms() == 0:
+    if key in config and effective_task_wdt_timeout_ms() == 0:
         raise cv.Invalid(
             f"Cannot be set when {DOMAIN}.{CONF_WATCHDOG_TIMEOUT} is 0s", path=[key]
         )
@@ -1142,9 +1214,9 @@ def get_excluded_builtin_components() -> list[str]:
 def _enable_arduino_library(name: str) -> None:
     """Enable an Arduino library that is disabled by default.
 
-    This is called automatically by CORE.add_library() when a component adds
-    an Arduino library via cg.add_library(). Components should not call this
-    directly - just use cg.add_library("LibName", None).
+    _enable_added_arduino_libraries() calls this for each library added with
+    cg.add_library(). Components should not call this directly - just use
+    cg.add_library("LibName", None).
 
     Args:
         name: The library name (e.g., "Wire", "SPI", "WiFi")
@@ -1188,6 +1260,36 @@ def add_src_cmake(block: str) -> None:
     ``idf_component_register`` so the block never runs in script mode.
     """
     CORE.data[KEY_ESP32][KEY_SRC_CMAKE].append(block)
+
+
+def idf_private_headers_supported() -> bool:
+    """Whether a source can be given an ESP-IDF component's private include dirs (native toolchain only)."""
+    return CORE.using_toolchain_esp_idf
+
+
+def idf_private_headers_cmake(idf_component: str, source: str, define: str) -> str:
+    """CMake for ``add_src_cmake`` that builds one source with an ESP-IDF component's include dirs.
+
+    ``source`` is ``<component>/<file>`` under esphome/components, and ``define`` is set for that
+    source only, so it can tell when the private headers are there. The source is built in its own
+    object library: include dirs set on a single source keep Windows backslashes, which GCC reads as
+    escapes in the response file of a long command line.
+    """
+    name = "esphome_" + re.sub(r"\W", "_", source)
+    # Literal dots in the CMake regex below (\\. in a quoted CMake string is the regex \.)
+    source_regex = source.replace(".", "\\\\.")
+    return f"""\
+idf_component_get_property(esphome_idf_lib {idf_component} COMPONENT_LIB)
+add_library({name} OBJECT "${{CMAKE_CURRENT_SOURCE_DIR}}/esphome/components/{source}")
+target_include_directories({name} PRIVATE
+    "$<TARGET_PROPERTY:${{COMPONENT_LIB}},INCLUDE_DIRECTORIES>"
+    "$<TARGET_PROPERTY:${{esphome_idf_lib}},INCLUDE_DIRECTORIES>")
+target_compile_options({name} PRIVATE "$<TARGET_PROPERTY:${{COMPONENT_LIB}},COMPILE_OPTIONS>")
+target_compile_definitions({name} PRIVATE "$<TARGET_PROPERTY:${{COMPONENT_LIB}},COMPILE_DEFINITIONS>" {define})
+get_target_property(esphome_srcs ${{COMPONENT_LIB}} SOURCES)
+list(FILTER esphome_srcs EXCLUDE REGEX "/esphome/components/{source_regex}$")
+set_property(TARGET ${{COMPONENT_LIB}} PROPERTY SOURCES ${{esphome_srcs}} $<TARGET_OBJECTS:{name}>)
+"""
 
 
 def add_extra_build_file(filename: str, path: Path) -> bool:
@@ -1269,12 +1371,6 @@ ARDUINO_PLATFORM_VERSION_LOOKUP = {
     cv.Version(3, 3, 2): cv.Version(55, 3, 31, "2"),
     cv.Version(3, 3, 1): cv.Version(55, 3, 31, "2"),
     cv.Version(3, 3, 0): cv.Version(55, 3, 30, "2"),
-    cv.Version(3, 2, 1): cv.Version(54, 3, 21, "2"),
-    cv.Version(3, 2, 0): cv.Version(54, 3, 20),
-    cv.Version(3, 1, 3): cv.Version(53, 3, 13),
-    cv.Version(3, 1, 2): cv.Version(53, 3, 12),
-    cv.Version(3, 1, 1): cv.Version(53, 3, 11),
-    cv.Version(3, 1, 0): cv.Version(53, 3, 10),
 }
 # Maps Arduino framework versions to a compatible ESP-IDF version
 # These versions correspond to pioarduino/esp-idf releases
@@ -1294,12 +1390,6 @@ ARDUINO_IDF_VERSION_LOOKUP = {
     cv.Version(3, 3, 2): cv.Version(5, 5, 1),
     cv.Version(3, 3, 1): cv.Version(5, 5, 1),
     cv.Version(3, 3, 0): cv.Version(5, 5, 0),
-    cv.Version(3, 2, 1): cv.Version(5, 4, 2),
-    cv.Version(3, 2, 0): cv.Version(5, 4, 2),
-    cv.Version(3, 1, 3): cv.Version(5, 3, 2),
-    cv.Version(3, 1, 2): cv.Version(5, 3, 2),
-    cv.Version(3, 1, 1): cv.Version(5, 3, 1),
-    cv.Version(3, 1, 0): cv.Version(5, 3, 0),
 }
 
 # The default/recommended esp-idf framework version
@@ -1322,12 +1412,6 @@ ESP_IDF_PLATFORM_VERSION_LOOKUP = {
     cv.Version(5, 5, 1): cv.Version(55, 3, 31, "2"),
     cv.Version(5, 5, 0): cv.Version(55, 3, 31, "2"),
     cv.Version(5, 4, 3): cv.Version(55, 3, 32),
-    cv.Version(5, 4, 2): cv.Version(54, 3, 21, "2"),
-    cv.Version(5, 4, 1): cv.Version(54, 3, 21, "2"),
-    cv.Version(5, 4, 0): cv.Version(54, 3, 21, "2"),
-    cv.Version(5, 3, 2): cv.Version(53, 3, 13),
-    cv.Version(5, 3, 1): cv.Version(53, 3, 13),
-    cv.Version(5, 3, 0): cv.Version(53, 3, 13),
 }
 
 # The platform-espressif32 version
@@ -1358,12 +1442,12 @@ def _resolve_framework_version(value: ConfigType) -> cv.Version:
     value[CONF_VERSION] = str(version)
 
     if value[CONF_TYPE] == FRAMEWORK_ARDUINO:
-        if version < cv.Version(3, 1, 0):
-            raise cv.Invalid("Only Arduino 3.1+ is supported.")
+        if version < cv.Version(3, 3, 0):
+            raise cv.Invalid("Only Arduino 3.3+ is supported.")
         recommended = ARDUINO_FRAMEWORK_VERSION_LOOKUP["recommended"]
     else:
-        if version < cv.Version(5, 3, 0):
-            raise cv.Invalid("Only ESP-IDF 5.3+ is supported.")
+        if version < cv.Version(5, 4, 3):
+            raise cv.Invalid("Only ESP-IDF 5.4.3+ is supported.")
         recommended = ESP_IDF_FRAMEWORK_VERSION_LOOKUP["recommended"]
 
     if version != recommended:
@@ -1801,7 +1885,10 @@ def _validate_signed_ota_keys(config: ConfigType) -> ConfigType:
 
 def final_validate(config) -> None:
     # Imported locally to avoid circular import issues
-    from esphome.components.psram import DOMAIN as PSRAM_DOMAIN
+    from esphome.components.psram import (
+        DOMAIN as PSRAM_DOMAIN,
+        is_enabled as psram_is_enabled,
+    )
 
     from .gpio import final_validate_pins
 
@@ -1831,6 +1918,17 @@ def final_validate(config) -> None:
                     f"Please specify {CONF_FLASH_SIZE} within esp32 configuration only"
                 )
             )
+    if config[CONF_WATCHDOG_TIMEOUT].total_milliseconds and not (
+        _TASK_WDT_MIN_S * 1000
+        <= effective_task_wdt_timeout_ms()
+        <= _TASK_WDT_MAX_S * 1000
+    ):
+        errs.append(
+            cv.Invalid(
+                f"'{_SDKCONFIG_TASK_WDT_TIMEOUT}' must be between {_TASK_WDT_MIN_S} and {_TASK_WDT_MAX_S} seconds",
+                path=[CONF_FRAMEWORK, CONF_SDKCONFIG_OPTIONS],
+            )
+        )
     if config[CONF_VARIANT] != VARIANT_ESP32 and advanced[CONF_IGNORE_EFUSE_MAC_CRC]:
         errs.append(
             cv.Invalid(
@@ -1899,10 +1997,29 @@ def final_validate(config) -> None:
                     path=[CONF_FRAMEWORK, CONF_ADVANCED, CONF_EXECUTE_FROM_PSRAM],
                 )
             )
+        # Without CONFIG_SPIRAM (no psram block, or a disabled one) XIP stays off
         if PSRAM_DOMAIN not in full_config:
             errs.append(
                 cv.Invalid(
-                    f"'{CONF_EXECUTE_FROM_PSRAM}' requires PSRAM to be configured",
+                    f"'{CONF_EXECUTE_FROM_PSRAM}' requires PSRAM to be configured; "
+                    "add a 'psram:' block or turn off execute_from_psram",
+                    path=[CONF_FRAMEWORK, CONF_ADVANCED, CONF_EXECUTE_FROM_PSRAM],
+                )
+            )
+        elif not psram_is_enabled():
+            errs.append(
+                cv.Invalid(
+                    f"'{CONF_EXECUTE_FROM_PSRAM}' requires PSRAM to be enabled; "
+                    "remove 'disabled: true' from 'psram' or turn off execute_from_psram",
+                    path=[CONF_FRAMEWORK, CONF_ADVANCED, CONF_EXECUTE_FROM_PSRAM],
+                )
+            )
+        # The raw option is applied after the generated one, so it would silently win
+        if conf_fw[CONF_SDKCONFIG_OPTIONS].get("CONFIG_SPIRAM_XIP_FROM_PSRAM") == "n":
+            errs.append(
+                cv.Invalid(
+                    f"'{CONF_EXECUTE_FROM_PSRAM}' cannot be used with the sdkconfig option "
+                    "'CONFIG_SPIRAM_XIP_FROM_PSRAM: n'; remove one of them",
                     path=[CONF_FRAMEWORK, CONF_ADVANCED, CONF_EXECUTE_FROM_PSRAM],
                 )
             )
@@ -2062,15 +2179,52 @@ def final_validate(config) -> None:
                 "You must sign them externally before flashing."
             )
     if (nvs_enc := advanced.get(CONF_NVS_ENCRYPTION)) is not None:
+        # sdkconfig_options are applied after nvs_encryption and would silently turn it off
+        if conf_fw[CONF_SDKCONFIG_OPTIONS].get("CONFIG_NVS_ENCRYPTION", "y") != "y":
+            errs.append(
+                cv.Invalid(
+                    f"'{CONF_NVS_ENCRYPTION}' cannot be used with "
+                    "'CONFIG_NVS_ENCRYPTION' turned off in 'sdkconfig_options'",
+                    path=[CONF_FRAMEWORK, CONF_SDKCONFIG_OPTIONS],
+                )
+            )
         variant = config[CONF_VARIANT]
         if variant in NVS_ENCRYPTION_HMAC_VARIANTS:
+            if nvs_enc[CONF_MIGRATE_PLAINTEXT]:
+                if CORE.using_arduino:
+                    # initArduino() starts the encrypted NVS before preferences can copy the plaintext
+                    errs.append(
+                        cv.Invalid(
+                            f"'{CONF_MIGRATE_PLAINTEXT}' is not supported with the Arduino framework, "
+                            "which starts NVS before the data can be moved. Use 'type: esp-idf'.",
+                            path=[
+                                CONF_FRAMEWORK,
+                                CONF_ADVANCED,
+                                CONF_NVS_ENCRYPTION,
+                                CONF_MIGRATE_PLAINTEXT,
+                            ],
+                        )
+                    )
+                data_note = (
+                    "Data saved before encryption was enabled is moved into the "
+                    "encrypted storage on the first boot when possible. Migration "
+                    "can fail and erase saved data, so back it up first. Disabling "
+                    "encryption later wipes the saved preferences once, and so "
+                    "does enabling it again."
+                )
+            else:
+                data_note = (
+                    "Enabling (or later disabling) encryption also wipes any "
+                    "previously saved preferences once, because the older data can "
+                    "no longer be read. Set 'migrate_plaintext: true' to keep the "
+                    "data when enabling encryption."
+                )
             _LOGGER.warning(
                 "NVS encryption will burn an HMAC key into eFuse key block %d on the "
                 "first boot of each device. This is PERMANENT and IRREVERSIBLE: "
-                "the block cannot be erased or reused afterwards. Enabling (or "
-                "later disabling) encryption also wipes any previously saved "
-                "preferences once, because the older data can no longer be read.",
+                "the block cannot be erased or reused afterwards. %s",
                 nvs_enc[CONF_KEY_ID],
+                data_note,
             )
         else:
             supported = ", ".join(
@@ -2424,6 +2578,9 @@ FRAMEWORK_SCHEMA = cv.Schema(
                         # written on first boot if empty -- an irreversible
                         # operation -- so it must be chosen explicitly.
                         cv.Required(CONF_KEY_ID): cv.int_range(min=0, max=5),
+                        # Move data saved before encryption was enabled into the
+                        # encrypted storage on the first boot, instead of wiping it.
+                        cv.Optional(CONF_MIGRATE_PLAINTEXT, default=False): cv.boolean,
                     }
                 ),
                 cv.Optional(
@@ -2586,9 +2743,10 @@ CONFIG_SCHEMA = cv.All(
                 cv.Any(
                     cv.Range(max=cv.TimePeriod(seconds=0)),
                     cv.Range(
-                        min=cv.TimePeriod(seconds=5), max=cv.TimePeriod(seconds=60)
+                        min=cv.TimePeriod(seconds=_TASK_WDT_MIN_S),
+                        max=cv.TimePeriod(seconds=_TASK_WDT_MAX_S),
                     ),
-                    msg="must be 0s (disabled) or between 5s and 60s",
+                    msg=f"must be 0s (disabled) or between {_TASK_WDT_MIN_S}s and {_TASK_WDT_MAX_S}s",
                 ),
             ),
         }
@@ -2604,6 +2762,20 @@ CONFIG_SCHEMA = cv.All(
 
 
 FINAL_VALIDATE_SCHEMA = cv.Schema(final_validate)
+
+
+def ble_feature_sets(local_controller: bool = True) -> tuple[bool, bool]:
+    """Whether BLE 4.2 and BLE 5.0 features are on, from the user's sdkconfig_options.
+
+    For final validation. BLE 4.2 is on and 5.0 off unless sdkconfig_options say otherwise. The
+    original ESP32's own controller has no BLE 5.0, so ESP-IDF ignores a request for it there;
+    with a hosted controller (``local_controller=False``) the option applies on every variant.
+    """
+    return (
+        user_sdkconfig_bool("CONFIG_BT_BLE_42_FEATURES_SUPPORTED") is not False,
+        user_sdkconfig_bool("CONFIG_BT_BLE_50_FEATURES_SUPPORTED") is True
+        and (not local_controller or get_esp32_variant() != VARIANT_ESP32),
+    )
 
 
 def get_user_lwip_max_sockets() -> int | None:
@@ -2714,11 +2886,24 @@ async def _write_arduino_libs_stub(stubs_dir: Path, idf_ver: cv.Version) -> None
 
 
 @coroutine_with_priority(CoroPriority.FINAL)
+async def _enable_added_arduino_libraries() -> None:
+    """Enable the disabled-by-default Arduino libraries that cg.add_library() added.
+
+    Queued first among the esp32 FINAL jobs, so it runs after every to_code and
+    before the jobs that read the enabled set (sdkconfig, excluded IDF
+    components, certificate bundle).
+    """
+    for name in CORE.platformio_libraries:
+        if name in ARDUINO_DISABLED_LIBRARIES:
+            _enable_arduino_library(name)
+
+
+@coroutine_with_priority(CoroPriority.FINAL)
 async def _write_arduino_libraries_sdkconfig() -> None:
     """Write Arduino selective compilation sdkconfig after all components have added libraries.
 
-    This must run at FINAL priority so that all components have had a chance to call
-    cg.add_library() which auto-enables Arduino libraries via _enable_arduino_library().
+    This must run at FINAL priority, after _enable_added_arduino_libraries() has
+    enabled the libraries components added with cg.add_library().
     """
     if KEY_ESP32 not in CORE.data:
         return
@@ -3302,6 +3487,9 @@ async def _finalize_arduino_aware_flags():
 async def to_code(config):
     framework_ver = CORE.framework_version
     conf = config[CONF_FRAMEWORK]
+    if conf[CONF_TYPE] == FRAMEWORK_ARDUINO:
+        # Queued before the other esp32 FINAL jobs, which read the enabled set
+        CORE.add_job(_enable_added_arduino_libraries)
 
     # Check if using ESP-IDF toolchain
     use_platformio = not CORE.using_toolchain_esp_idf
@@ -3600,7 +3788,7 @@ async def to_code(config):
         add_idf_sdkconfig_option("CONFIG_ESP_TASK_WDT_PANIC", True)
         add_idf_sdkconfig_option("CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU0", False)
         add_idf_sdkconfig_option("CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU1", False)
-        add_idf_sdkconfig_option("CONFIG_ESP_TASK_WDT_TIMEOUT_S", wdt)
+        add_idf_sdkconfig_option(_SDKCONFIG_TASK_WDT_TIMEOUT, wdt)
 
     # Disable dynamic log level control to save memory
     add_idf_sdkconfig_option("CONFIG_LOG_DYNAMIC_LEVEL_CONTROL", False)
@@ -3672,6 +3860,9 @@ async def to_code(config):
 
     if use_platformio:
         cg.add_platformio_option("board_build.partitions", "partitions.csv")
+        pio_options = CORE.config[CONF_ESPHOME].get(CONF_PLATFORMIO_OPTIONS, {})
+        if "board_build.partitions" in pio_options:
+            CORE.data[KEY_ESP32][KEY_PARTITION_TABLE_FILE] = True
     if CONF_PARTITIONS in config:
         if isinstance(config[CONF_PARTITIONS], list):
             for partition in config[CONF_PARTITIONS]:
@@ -3682,6 +3873,7 @@ async def to_code(config):
                     partition[CONF_SIZE],
                 )
         else:
+            CORE.data[KEY_ESP32][KEY_PARTITION_TABLE_FILE] = True
             add_extra_build_file(
                 "partitions.csv", CORE.relative_config_path(config[CONF_PARTITIONS])
             )
@@ -3835,14 +4027,16 @@ async def to_code(config):
     # (no flash encryption required). The HMAC key is generated and burned into
     # the eFuse block on first boot if it is empty. With the scheme selected,
     # nvs_sec_provider registers it at startup and the default nvs_flash_init()
-    # (used in esp32/preferences.cpp) transparently performs the secure init, so
-    # no C++ changes are needed.
+    # (used in esp32/preferences.cpp) transparently performs the secure init.
+    # Only migrate_plaintext needs C++ code, to move the plaintext data first.
     if (nvs_enc := advanced.get(CONF_NVS_ENCRYPTION)) is not None:
         add_idf_sdkconfig_option("CONFIG_NVS_ENCRYPTION", True)
         add_idf_sdkconfig_option("CONFIG_NVS_SEC_KEY_PROTECT_USING_HMAC", True)
         add_idf_sdkconfig_option(
             "CONFIG_NVS_SEC_HMAC_EFUSE_KEY_ID", nvs_enc[CONF_KEY_ID]
         )
+        if nvs_enc[CONF_MIGRATE_PLAINTEXT]:
+            cg.add_define("USE_ESP32_NVS_PLAINTEXT_MIGRATION")
 
     cg.add_define("ESPHOME_LOOP_TASK_STACK_SIZE", advanced[CONF_LOOP_TASK_STACK_SIZE])
 
@@ -3950,6 +4144,7 @@ async def to_code(config):
 
 
 KEY_CUSTOM_PARTITIONS = "custom_partitions"
+KEY_PARTITION_TABLE_FILE = "partition_table_file"
 
 
 @dataclass
@@ -4084,9 +4279,7 @@ def _get_app_partition_size(flash_size_mb: str) -> int:
     return app_size
 
 
-def get_partition_csv(flash_size_mb: str) -> str:
-    app_size = _get_app_partition_size(flash_size_mb)
-
+def _partition_entries(app_size: int) -> list[PartitionEntry]:
     partitions: list[PartitionEntry] = [
         PartitionEntry(name="otadata", type="data", subtype="ota", size=OTADATA_SIZE),
         PartitionEntry(name="phy_init", type="data", subtype="phy", size=PHY_INIT_SIZE),
@@ -4112,7 +4305,21 @@ def get_partition_csv(flash_size_mb: str) -> str:
             PartitionEntry(name="nvs", type="data", subtype="nvs", size=IDF_NVS_SIZE)
         )
     partitions.extend(CORE.data[KEY_ESP32].get(KEY_CUSTOM_PARTITIONS, {}).values())
+    return partitions
 
+
+def partition_table_labels() -> set[str] | None:
+    """The labels in the partition table ESPHome generates, or None when the config gives its own CSV file.
+
+    add_partition() adds to the table from to_code, so the set is complete only at CoroPriority.FINAL.
+    """
+    if CORE.data[KEY_ESP32].get(KEY_PARTITION_TABLE_FILE):
+        return None
+    return {p.name for p in _partition_entries(0)}
+
+
+def get_partition_csv(flash_size_mb: str) -> str:
+    partitions = _partition_entries(_get_app_partition_size(flash_size_mb))
     csv = "".join(
         f"{p.name}, {p.type}, {p.subtype}, , 0x{p.size:X},\n" for p in partitions
     )

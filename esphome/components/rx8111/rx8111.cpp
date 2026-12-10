@@ -252,8 +252,7 @@ void RX8111Component::boot_config_result_(BootFeature feature, bool success) {
       {RX8111_BOOT_ALARM_RETRY_ID, &RX8111Component::configure_boot_alarm_, WARN_ALARM},
       {RX8111_BOOT_TIMER_RETRY_ID, &RX8111Component::configure_boot_timer_, WARN_TIMER},
   };
-  BootConfig config;
-  progmem_memcpy(&config, &CONFIGS[feature], sizeof(config));
+  const auto &config = progmem_load(&CONFIGS[feature]);
   const auto attempts = ++this->boot_attempts_[feature];
   if (success) {
     this->clear_warning_(config.warning);
@@ -262,11 +261,8 @@ void RX8111Component::boot_config_result_(BootFeature feature, bool success) {
   this->set_warning_(config.warning, BootFailureNames::get_log_str(feature));
   if (attempts < RX8111_BOOT_MAX_ATTEMPTS) {
     // Capture the feature, not the 8-byte member pointer, so the callback fits std::function's inline buffer
-    this->set_timeout(config.retry_id, this->boot_retry_delay_ms_, [this, feature]() {
-      BootConfig retry;
-      progmem_memcpy(&retry, &CONFIGS[feature], sizeof(retry));
-      (this->*retry.configure)();
-    });
+    this->set_timeout(config.retry_id, this->boot_retry_delay_ms_,
+                      [this, feature]() { (this->*progmem_load(&CONFIGS[feature]).configure)(); });
   }
 }
 
@@ -565,9 +561,12 @@ bool RX8111Component::set_alarm_interrupt_(bool enabled) {
 
 bool RX8111Component::program_alarm_(uint8_t second, uint8_t minute, uint8_t hour, uint8_t weekday, uint8_t day,
                                      bool boot) {
-  uint8_t extension;
-  if (!this->read_byte(RX8111_REG_EXTENSION, &extension))
+  uint8_t regs[3];  // EXTENSION, FLAG and CONTROL are adjacent
+  if (!this->read_bytes(RX8111_REG_EXTENSION, regs, sizeof(regs)))
     return false;
+  uint8_t extension = regs[0];
+  const uint8_t flags = regs[1];
+  const uint8_t control = regs[2];
   if (weekday != ALARM_FIELD_UNSET) {
     extension &= ~RX8111_EXTENSION_WADA;
   } else if (day != ALARM_FIELD_UNSET) {
@@ -582,20 +581,20 @@ bool RX8111Component::program_alarm_(uint8_t second, uint8_t minute, uint8_t hou
       : day != ALARM_FIELD_UNSET   ? uint8_to_bcd(day)
                                    : RX8111_ALARM_DISABLED,
   };
-  // Disable the interrupt during partial programming; keep AF (past events) latched.
-  if (!this->set_alarm_interrupt_(false))
+  // /INT is asserted while AF and AIE are both set, and boards may use it to hold their power. With AF latched, keep
+  // AIE set so /INT stays asserted; a match during the writes changes nothing then. Otherwise disable the interrupt
+  // during partial programming. AF (past events) stays latched either way.
+  const bool keep_aie = (flags & RX8111_FLAG_AF) != 0 && (control & RX8111_CONTROL_AIE) != 0;
+  if (!keep_aie && !this->write_byte(RX8111_REG_CONTROL, control & ~RX8111_CONTROL_AIE))
     return false;
-  this->alarm_armed_ = false;
+  this->alarm_armed_ = keep_aie;
   this->alarm_reprogrammed_ = true;
-  uint8_t flags;
-  if (!this->read_byte(RX8111_REG_FLAG, &flags))
-    return false;
   if (!boot)
     this->alarm_flag_seen_ = (flags & RX8111_FLAG_AF) != 0;
   if (!this->write_byte(RX8111_REG_SEC_ALARM, fields[0]) || !this->write_bytes(RX8111_REG_MIN_ALARM, &fields[1], 3) ||
       !this->write_byte(RX8111_REG_EXTENSION, extension))
     return false;
-  if (!this->set_alarm_interrupt_(this->alarm_enabled_))
+  if (!keep_aie && !this->write_byte(RX8111_REG_CONTROL, control | RX8111_CONTROL_AIE))
     return false;
   this->alarm_armed_ = true;
   return true;

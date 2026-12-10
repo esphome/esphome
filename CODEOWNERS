@@ -207,6 +207,7 @@ esphome/components/ens160_i2c/* @latonita
 esphome/components/ens160_spi/* @latonita
 esphome/components/ens210/* @itn3rd77
 esphome/components/entity_transport/* @clydebarrow
+esphome/components/epaper_parallel/* @clydebarrow
 esphome/components/epaper_spi/* @esphome/core
 esphome/components/es7210/* @kahrendt
 esphome/components/es7243/* @Chorty
@@ -244,8 +245,10 @@ esphome/components/ezo_pmp/* @carlos-sarmiento
 esphome/components/ezsp_proxy_tap/* @kbx81 @puddly
 esphome/components/factory_reset/* @anatoly-savchenkov
 esphome/components/fastled_base/* @OttoWinter
+esphome/components/fatfs/* @clydebarrow
 esphome/components/feedback/* @ianchi
 esphome/components/file/* @esphome/core
+esphome/components/filesystem/* @clydebarrow
 esphome/components/filter_lifetime/* @tuct
 esphome/components/fingerprint_grow/* @alexborro @loongyh @OnFreund
 esphome/components/font/* @clydebarrow @esphome/core
@@ -275,6 +278,7 @@ esphome/components/growatt_solar/* @leeuwte
 esphome/components/grundfos_alpha/* @tomwellnitz
 esphome/components/gsl3670/* @clydebarrow
 esphome/components/gt911/* @clydebarrow @jesserockz
+esphome/components/gt9895/* @clydebarrow
 esphome/components/gy39/* @St0fF-NPL-ToM
 esphome/components/haier/* @paveldn
 esphome/components/haier_tundra/* @fauxpark
@@ -342,6 +346,7 @@ esphome/components/infrared/* @kbx81
 esphome/components/inkbird_ibsth1_mini/* @fkirill
 esphome/components/inkplate/* @jesserockz @JosipKuci
 esphome/components/integration/* @OttoWinter
+esphome/components/internal_flash/* @clydebarrow
 esphome/components/internal_temperature/* @Mat931
 esphome/components/interval/* @esphome/core
 esphome/components/ir_rf_base/* @bdraco @kbx81
@@ -359,7 +364,7 @@ esphome/components/lcd_menu/* @numo68
 esphome/components/ld2410/* @regevbr @sebcaps
 esphome/components/ld2410s/* @NovakIrs
 esphome/components/ld2412/* @Rihan9
-esphome/components/ld2420/* @descipher
+esphome/components/ld2420/* @descipher @GelidusResearch
 esphome/components/ld2450/* @hareeshmu
 esphome/components/ld2451/* @poolski
 esphome/components/ld2460/* @jesusvallejo
@@ -377,6 +382,7 @@ esphome/components/lis2dw12/* @latonita
 esphome/components/lis2dw12_i2c/* @latonita
 esphome/components/lis2dw12_spi/* @latonita
 esphome/components/lis3dh/* @zebble
+esphome/components/littlefs/* @clydebarrow
 esphome/components/lm75b/* @beormund
 esphome/components/ln882h_ble/* @Bl00d-B0b
 esphome/components/ln882h_ble_tracker/* @Bl00d-B0b
@@ -509,7 +515,7 @@ esphome/components/pd_pioneer_ir/* @martinsah
 esphome/components/pi4ioe5v6408/* @jesserockz
 esphome/components/pid/* @OttoWinter
 esphome/components/pioneer_wt/* @martinsah
-esphome/components/pipsolar/* @andreashergert1984
+esphome/components/pipsolar/* @andreashergert1984 @rene-dev
 esphome/components/pixoo/* @jesserockz
 esphome/components/pm1006/* @habbie
 esphome/components/pm2005/* @andrewjswan
@@ -574,6 +580,7 @@ esphome/components/safe_mode/* @jsuanet @kbx81 @paulmonigatti
 esphome/components/samsung/* @jorofi
 esphome/components/scd4x/* @martgras @sjtrny
 esphome/components/script/* @esphome/core
+esphome/components/sd_spi/* @clydebarrow
 esphome/components/sdl/* @bdm310 @clydebarrow
 esphome/components/sdm_meter/* @jesserockz @polyfaces
 esphome/components/sdp3x/* @Azimath
@@ -717,6 +724,7 @@ esphome/components/tof10120/* @wstrzalka
 esphome/components/tormatic/* @ti-mo
 esphome/components/toshiba/* @kbx81
 esphome/components/touchscreen/* @jesserockz @nielsnl68
+esphome/components/tps65185/* @clydebarrow
 esphome/components/tsl2591/* @wjcarpenter
 esphome/components/tt21100/* @kroimon
 esphome/components/tuya/* @dwmw2 @ssieb

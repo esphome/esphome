@@ -26,15 +26,19 @@ Bytes build(uint8_t destination, uint8_t source, const Bytes &apdus) {
   return {out.begin(), out.begin() + size};
 }
 
-// Feeds frame in pieces of chunk bytes; returns how many complete frames the assembler reported
-int feed(FrameAssembler &assembler, const Bytes &frame, size_t chunk) {
-  int complete = 0;
-  for (size_t at = 0; at < frame.size(); at += chunk) {
-    const size_t end = std::min(frame.size(), at + chunk);
-    for (size_t i = at; i < end; i++)
-      complete += assembler.feed(frame[i]) ? 1 : 0;
+// Feeds data in pieces of chunk bytes, as notifications bring it; returns the frames the reader completed
+std::vector<Bytes> feed(GeniFrameReader &reader, const Bytes &data, size_t chunk) {
+  std::vector<Bytes> frames;
+  for (size_t at = 0; at < data.size(); at += chunk) {
+    const size_t end = std::min(data.size(), at + chunk);
+    for (size_t i = at; i < end; i++) {
+      reader.feed(data[i], [&frames](const uint8_t *frame, size_t size) {
+        frames.emplace_back(frame, frame + size);
+        return true;
+      });
+    }
   }
-  return complete;
+  return frames;
 }
 
 // An ALPHA3 answers a GET of an object it does not have (86/999) with ACK 0 and the single data byte 4
@@ -81,52 +85,48 @@ TEST(GenibusFrame, RefusesRequestThatDoesNotFit) {
 
 TEST(GenibusFrame, AssemblesFromAnyChunks) {
   for (size_t chunk : {1u, 3u, 20u, 64u}) {
-    FrameAssembler assembler;
-    EXPECT_EQ(feed(assembler, REPLY_012F, chunk), 1) << "chunk " << chunk;
-    EXPECT_EQ(vec(assembler.frame()), REPLY_012F);
-    EXPECT_TRUE(assembler.crc_ok());
-    EXPECT_EQ(vec(assembler.apdus()), Bytes(REPLY_012F.begin() + 4, REPLY_012F.end() - 2));
+    GeniFrameReader reader;
+    const auto frames = feed(reader, REPLY_012F, chunk);
+    ASSERT_EQ(frames.size(), 1u) << "chunk " << chunk;
+    EXPECT_EQ(frames[0], REPLY_012F);
+    EXPECT_TRUE(frame_crc_ok(frames[0]));
+    EXPECT_EQ(vec(frame_apdus(frames[0])), Bytes(REPLY_012F.begin() + 4, REPLY_012F.end() - 2));
   }
 }
 
 TEST(GenibusFrame, DropsGarbageBeforeStart) {
-  FrameAssembler assembler;
+  GeniFrameReader reader;
   Bytes noisy = {0x00, 0xFF, 0x13, 0x24, 0x01};  // 0x24 followed by an impossible length starts nothing
   noisy.insert(noisy.end(), REPLY_012F.begin(), REPLY_012F.end());
-  EXPECT_EQ(feed(assembler, noisy, 5), 1);
-  EXPECT_EQ(vec(assembler.frame()), REPLY_012F);
+  EXPECT_EQ(feed(reader, noisy, 5), std::vector<Bytes>{REPLY_012F});
 }
 
-TEST(GenibusFrame, StartsOverWithoutReset) {
-  FrameAssembler assembler;
+TEST(GenibusFrame, ReadsFramesBackToBack) {
+  GeniFrameReader reader;
   Bytes two = REPLY_012F;
   two.insert(two.end(), REPLY_012F.begin(), REPLY_012F.end());
-  EXPECT_EQ(feed(assembler, two, 7), 2);
-  EXPECT_EQ(vec(assembler.frame()), REPLY_012F);
+  EXPECT_EQ(feed(reader, two, 7), (std::vector<Bytes>{REPLY_012F, REPLY_012F}));
   Bytes longest = {0x24, 0xFF};
   longest.resize(MAX_FRAME_SIZE, 0);
   Bytes many = longest;
   many.insert(many.end(), longest.begin(), longest.end());
-  EXPECT_EQ(feed(assembler, many, 64), 2);
+  EXPECT_EQ(feed(reader, many, 64).size(), 2u);
 }
 
 TEST(GenibusFrame, DetectsBadCrc) {
   Bytes bad = REPLY_012F;
   bad[10] ^= 0x01;
-  FrameAssembler assembler;
-  EXPECT_EQ(feed(assembler, bad, 20), 1);
-  EXPECT_FALSE(assembler.crc_ok());
-  assembler.reset();
-  EXPECT_FALSE(assembler.crc_ok());
-  EXPECT_TRUE(assembler.apdus().empty());
+  EXPECT_FALSE(frame_crc_ok(bad));
+  EXPECT_FALSE(frame_crc_ok({bad.data(), MIN_FRAME_SIZE - 1}));
 }
 
 TEST(GenibusFrame, LongestFrameFits) {
   Bytes frame = {0x24, 0xFF};
   frame.resize(MAX_FRAME_SIZE, 0);
-  FrameAssembler assembler;
-  EXPECT_EQ(feed(assembler, frame, 20), 1);
-  EXPECT_EQ(assembler.frame().size(), MAX_FRAME_SIZE);
+  GeniFrameReader reader;
+  const auto frames = feed(reader, frame, 20);
+  ASSERT_EQ(frames.size(), 1u);
+  EXPECT_EQ(frames[0].size(), MAX_FRAME_SIZE);
 }
 
 TEST(GenibusFrame, ReadsSeveralApdus) {
@@ -148,10 +148,8 @@ TEST(GenibusFrame, ReadsSeveralApdus) {
 TEST(GenibusFrame, RejectsApduLongerThanFrame) {
   // The CRC is fine, but the APDU announces 3 data bytes and has 2
   const Bytes apdu_too_long = {0x27, 0x06, 0xF8, 0xE7, 0x0A, 0x03, 0x81, 0x07, 0x06, 0x87};
-  FrameAssembler assembler;
-  ASSERT_EQ(feed(assembler, apdu_too_long, 20), 1);
-  EXPECT_TRUE(assembler.crc_ok());
-  ApduReader reader(assembler.apdus());
+  ASSERT_TRUE(frame_crc_ok(apdu_too_long));
+  ApduReader reader(frame_apdus(apdu_too_long));
   Apdu apdu{};
   EXPECT_FALSE(reader.next(apdu));
   EXPECT_FALSE(reader.at_end());
@@ -195,10 +193,8 @@ TEST(GenibusFrame, RejectsBadDataObject) {
 }
 
 TEST(GenibusFrame, DetectsMissingObject) {
-  FrameAssembler assembler;
-  ASSERT_EQ(feed(assembler, REPLY_OBJECT_MISSING, 20), 1);
-  ASSERT_TRUE(assembler.crc_ok());
-  ApduReader reader(assembler.apdus());
+  ASSERT_TRUE(frame_crc_ok(REPLY_OBJECT_MISSING));
+  ApduReader reader(frame_apdus(REPLY_OBJECT_MISSING));
   Apdu apdu{};
   ASSERT_TRUE(reader.next(apdu));
   EXPECT_TRUE(is_object_missing(apdu));
