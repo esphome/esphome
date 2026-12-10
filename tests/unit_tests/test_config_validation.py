@@ -1706,14 +1706,10 @@ def test_int_float_fractional() -> None:
         cv.int_(5.5)
 
 
-def test_int_nan() -> None:
+@pytest.mark.parametrize("value", (float("nan"), float("inf"), float("-inf")))
+def test_int_non_finite(value: float) -> None:
     with pytest.raises(Invalid, match="not a finite number"):
-        cv.int_(float("nan"))
-
-
-def test_int_inf() -> None:
-    with pytest.raises(Invalid, match="not a finite number"):
-        cv.int_(float("inf"))
+        cv.int_(value)
 
 
 def test_int_hex_string() -> None:
