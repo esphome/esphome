@@ -1236,6 +1236,12 @@ def time_period_str_colon(value):
     else:
         raise Invalid(TIME_PERIOD_ERROR.format(value))
 
+    # hours may exceed 23 (a duration), but a 99th minute or second would
+    # silently carry into the next unit ("0:99" was 1h39) and a negative one
+    # would be borrowed from it ("1:-30" was 30min)
+    if not (0 <= minute <= 59 and 0 <= second <= 59):
+        raise Invalid(f"Minutes and seconds must be between 0 and 59, got {value}")
+
     return TimePeriod(hours=hour, minutes=minute, seconds=second)
 
 
