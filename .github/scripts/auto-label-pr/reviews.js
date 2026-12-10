@@ -112,8 +112,8 @@ function generateReviewMessages(finalLabels, originalLabelCount, deprecatedInfo,
       `change, the test environment and the checklist are missing.\n\n` +
       `Please edit the description so it follows the ` +
       `[template](https://github.com/esphome/esphome/blob/dev/.github/PULL_REQUEST_TEMPLATE.md) ` +
-      `and fill in every section. There is no need to open a new pull request: this review is ` +
-      `dismissed automatically once the description uses the template.`;
+      `and fill in every section. There is no need to open a new pull request: this request is ` +
+      `removed automatically once the description uses the template.`;
 
     messages.push(message);
   }
