@@ -1,2 +1,12 @@
 packages:
+  spi: !include ../../test_build_components/common/spi/esp32-idf.yaml
   filesystem: !include common.yaml
+
+display:
+  - platform: ili9xxx
+    id: filesystem_lcd
+    spi_id: spi_bus
+    model: ili9342
+    cs_pin: 25
+    dc_pin: 26
+    invert_colors: true

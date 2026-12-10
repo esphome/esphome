@@ -12,4 +12,19 @@ display:
     reset_pin: 21
     invert_colors: true
 
+image:
+  - platform: filesystem
+    id: file_image
+    file_id: file_unset
+    format: BMP
+    type: RGB565
+
+interval:
+  - interval: 10s
+    then:
+      - file.set_path:
+          id: file_unset
+          path: /images/next.bmp
+      - component.update: file_image
+
 <<: !include common.yaml
