@@ -1509,12 +1509,12 @@ def mac_address(value):
     if any(len(part) != 2 for part in parts):
         raise Invalid("MAC Address must be format XX:XX:XX:XX:XX:XX")
     for part in parts:
-        try:
-            parts_int.append(int(part, 16))
-        except ValueError:
-            raise Invalid(
-                "MAC Address parts must be hexadecimal values from 00 to FF"
-            ) from None
+        # int() also accepts surrounding whitespace and a +/- sign, which would
+        # silently normalize the address (" A" -> 0x0A) or wrap a part negative
+        # ("-B" -> -11, breaking the generated C++ literal)
+        if not re.fullmatch(r"[0-9A-Fa-f]{2}", part):
+            raise Invalid("MAC Address parts must be hexadecimal values from 00 to FF")
+        parts_int.append(int(part, 16))
 
     return core.MACAddress(*parts_int)
 
@@ -1575,7 +1575,9 @@ bind_key = BindKeyValidator()
 
 
 def uuid(value):
-    return Coerce(uuid_.UUID)(value)
+    # uuid.UUID's first parameter is the hex string; an int/float would die
+    # inside it with a raw AttributeError instead of a config error
+    return Coerce(uuid_.UUID)(string_strict(value))
 
 
 METRIC_SUFFIXES = {
@@ -2114,6 +2116,14 @@ def one_of(*values, **kwargs):
         if string_:
             value = string(value)
             value = value.translate(separators)
+        # bool is an int subclass (True == 1): a YAML boolean must not match a
+        # numeric option. This has to run before the int_/float_ coercions,
+        # which would turn the boolean into a matching 1/1.0 first. String
+        # validators keep cv.string's more helpful quoting diagnostic above.
+        if isinstance(value, bool) and not any(
+            isinstance(option, bool) for option in values
+        ):
+            raise Invalid(f"Unknown value '{value}', valid options are {options}.")
         if to_int:
             value = int_(value)
         if to_float:
