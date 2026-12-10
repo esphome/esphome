@@ -38,9 +38,6 @@ class ICM20948Component final : public motion::MotionComponent, public i2c::I2CD
 
   void set_accel_range(ICM20948AccelRange range) { this->accel_range_ = range; }
   void set_gyro_range(ICM20948GyroRange range) { this->gyro_range_ = range; }
-#ifdef USE_ICM20948_TEMPERATURE
-  HUB_PUBLISHER(temperature, float)
-#endif
 #ifdef USE_ICM20948_MAGNETOMETER
   HUB_PUBLISHER(magnetometer, const MagneticField &)
 #endif

@@ -13,14 +13,7 @@ ICM20948Component = icm20948_ns.class_(
 )
 MagneticField = icm20948_ns.struct("MagneticField")
 
-# Each sensor adds its publish of a new reading; a hub without sensors does not read them
-TEMPERATURE_PUBLISHER = cg.HubFunction(
-    "temperature",
-    cg.void,
-    [(cg.float_, "temperature")],
-    define="USE_ICM20948_TEMPERATURE",
-)
-TEMPERATURE = TEMPERATURE_PUBLISHER.param("temperature")
+# Magnetic field sensors add their publish of a new reading; without them the magnetometer is not started
 MAGNETOMETER_PUBLISHER = cg.HubFunction(
     "magnetometer",
     cg.void,

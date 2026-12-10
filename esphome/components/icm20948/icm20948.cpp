@@ -166,7 +166,7 @@ bool ICM20948Component::update_data(motion::MotionData &data) {
     data.acceleration[axis] = encode_value<int16_t>(&raw[axis * 2]) * accel_scale;
     data.angular_rate[axis] = encode_value<int16_t>(&raw[6 + axis * 2]) * gyro_scale;
   }
-#ifdef USE_ICM20948_TEMPERATURE
+#ifdef USE_MOTION_TEMPERATURE_PUBLISHER
   if (this->temperature_publisher_ != nullptr)
     this->temperature_publisher_(encode_value<int16_t>(&raw[12]) / TEMPERATURE_SENSITIVITY + TEMPERATURE_OFFSET);
 #endif
