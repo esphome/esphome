@@ -175,7 +175,10 @@ def _validate_timing(value: str) -> float:
     if not math.isfinite(value) or value <= 0:
         # non-positive or non-finite timings produce invalid PIO delays
         raise cv.Invalid("Timing must be a positive number of microseconds")
-    nops = get_nops(value)
+    # The assembly is generated from PIO clock cycles, so the program size
+    # check has to count cycles, not the raw microsecond number ("20us" is
+    # 1150 cycles at 57.5MHz, far beyond what 32 PIO instructions can emit)
+    nops = get_nops(time_to_cycles(value))
     nops.pop(0)
     if len(nops) > 3:
         raise cv.Invalid("Timing is too long, please try again.")

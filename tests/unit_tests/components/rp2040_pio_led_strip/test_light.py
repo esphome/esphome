@@ -21,8 +21,20 @@ def test_non_positive_timing_rejected(value: str) -> None:
 
 
 @pytest.mark.parametrize(
-    ("value", "expected"), [("20us", 20.0), ("0.5us", 0.5), ("125us", 125.0)]
+    ("value", "expected"), [("0.35us", 0.35), ("0.8us", 0.8), ("2.22us", 2.22)]
 )
 def test_valid_timing(value: str, expected: float) -> None:
-    """Valid timings are returned as floats."""
+    """Valid timings (within the PIO program size once converted to cycles) are returned as floats."""
     assert _validate_timing(value) == expected
+
+
+@pytest.mark.parametrize("value", ["2.5us", "20us", "125us"])
+def test_overlong_timing_rejected(value: str) -> None:
+    """Timings that exceed the PIO program size in cycles are rejected.
+
+    At 57.5MHz, 2.5us is 144 cycles: beyond the initial set-pins delay plus
+    three nop[31] instructions (128 cycles), a pulse cannot be represented
+    by the generated program ("20us" is 1150 cycles, "125us" is 7188).
+    """
+    with pytest.raises(cv.Invalid, match="Timing is too long"):
+        _validate_timing(value)
