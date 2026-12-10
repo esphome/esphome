@@ -1,34 +1,10 @@
 #include "epaper_spi_ssd1677_gray4.h"
 
-#include "gray4.h"
 #include "esphome/core/log.h"
 
 namespace esphome::epaper_spi {
 
 ESPHOME_LOG_TAG(TAG, "epaper_spi.ssd1677_gray4");
-
-void EPaperSSD1677Gray4::fill(Color color) {
-  if (this->get_clipping().is_set()) {
-    // Falls back to the generic per-pixel implementation for the clipped rectangle.
-    EPaperBase::fill(color);
-    return;
-  }
-  this->buffer_.fill(gray4_fill_byte(color));
-  this->mark_all_drawn_();
-}
-
-void HOT EPaperSSD1677Gray4::draw_pixel_at(int x, int y, Color color) {
-  if (!this->rotate_coordinates_(x, y))
-    return;
-  gray4_draw_pixel(this->buffer_, this->row_width_, x, y, color);
-}
-
-// A partial update reduces each pixel to its high bit: levels 2 and 3 are light, 0 and 1 dark.
-void EPaperSSD1677Gray4::plane_row(size_t y, uint8_t *out) {
-  const size_t src_row = y * this->row_width_;
-  for (size_t i = 0; i != this->plane_row_length_(); i++)
-    out[i] = gray4_plane_byte(this->buffer_[src_row + 2 * i], this->buffer_[src_row + 2 * i + 1], true);
-}
 
 // the high bit of every pixel's level goes to the new (bw) plane
 // (0x24), the low bit to the old (red) plane (0x26)

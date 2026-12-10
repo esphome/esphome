@@ -1,28 +1,10 @@
 #include "epaper_spi_uc8179_gray4.h"
 
-#include "colorconv.h"
-#include "gray4.h"
 #include "esphome/core/log.h"
 
 namespace esphome::epaper_spi {
 
 ESPHOME_LOG_TAG(TAG, "epaper_spi.uc8179_gray4");
-
-void EPaperUC8179Gray4::fill(Color color) {
-  if (this->get_clipping().is_set()) {
-    // Falls back to the generic per-pixel implementation for the clipped rectangle.
-    EPaperBase::fill(color);
-    return;
-  }
-  this->buffer_.fill(gray4_fill_byte(color));
-  this->mark_all_drawn_();
-}
-
-void HOT EPaperUC8179Gray4::draw_pixel_at(int x, int y, Color color) {
-  if (!this->rotate_coordinates_(x, y))
-    return;
-  gray4_draw_pixel(this->buffer_, this->row_width_, x, y, color);
-}
 
 // current_data_index_ counts rows across both planes: the low bit of every pixel's level goes to
 // DTM1 (0x10) first, then the high bit to DTM2 (0x13). Both are sent inverted, 0 = white.
