@@ -27,7 +27,7 @@ namespace esphome {
 
 void arch_init() {
   libretiny::setup_preferences();
-  lt_wdt_enable(10000L);
+  lt_wdt_enable(libretiny::WDT_TIMEOUT_MS);
 #ifdef USE_LIBRETINY_CRASH_HANDLER_VECTOR_PATCH
   libretiny::crash_handler_install();
 #endif

@@ -69,7 +69,10 @@ extern "C" uint32_t lt_cpu_get_cycle_count(void);
 extern "C" uint32_t lt_cpu_get_freq(void);
 // NOLINTEND(readability-redundant-declaration)
 
-namespace esphome::libretiny {}
+namespace esphome::libretiny {
+/// Hardware watchdog timeout set by arch_init()
+static constexpr uint32_t WDT_TIMEOUT_MS = 10000;
+}  // namespace esphome::libretiny
 
 namespace esphome {
 

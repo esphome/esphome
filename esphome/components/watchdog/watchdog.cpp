@@ -13,6 +13,10 @@
 #include "hardware/watchdog.h"
 #include "pico/stdlib.h"
 #endif
+#ifdef USE_LIBRETINY
+#include "esphome/core/hal.h"
+#include <lt_api.h>
+#endif
 
 namespace esphome::watchdog {
 
@@ -56,6 +60,10 @@ void WatchdogManager::set_timeout_(uint32_t timeout_ms) {
 #ifdef USE_RP2
   watchdog_enable(timeout_ms, true);
 #endif
+
+#ifdef USE_LIBRETINY
+  lt_wdt_enable(timeout_ms);
+#endif
 }
 
 uint32_t WatchdogManager::get_timeout_() {
@@ -67,6 +75,10 @@ uint32_t WatchdogManager::get_timeout_() {
 
 #ifdef USE_RP2
   timeout_ms = watchdog_get_count() / 1000;
+#endif
+
+#ifdef USE_LIBRETINY
+  timeout_ms = libretiny::WDT_TIMEOUT_MS;  // LibreTiny cannot read the timeout back
 #endif
 
   ESP_LOGVV(TAG, "get_timeout: %" PRIu32 "ms", timeout_ms);
