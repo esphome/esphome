@@ -37,14 +37,12 @@ class SchedulerCallback {
   SchedulerCallback(F &&f) {
     using D = std::decay_t<F>;
     if constexpr (FITS_INLINE<D>) {
-      this->invoke_ = [](SchedulerCallback *self, uintptr_t key) {
-        call(*std::launder(reinterpret_cast<D *>(self->bytes_)), key);
-      };
+      this->invoke_ = [](SchedulerCallback *self) { call(*std::launder(reinterpret_cast<D *>(self->bytes_)), self); };
       ::new (this->bytes_) D(std::forward<F>(f));
     } else {
       this->invoke_ = &SchedulerCallback::invoke_boxed;
       this->boxed_.obj = ::new D(std::forward<F>(f));
-      this->boxed_.run = [](void *obj, uintptr_t key) { call(*static_cast<D *>(obj), key); };
+      this->boxed_.run = [](SchedulerCallback *self) { call(*static_cast<D *>(self->boxed_.obj), self); };
       if constexpr (std::is_trivially_destructible_v<D> && alignof(D) <= __STDCPP_DEFAULT_NEW_ALIGNMENT__) {
         this->boxed_.release = static_cast<void (*)(void *)>(&::operator delete);  // one for all such types
       } else {
@@ -67,15 +65,17 @@ class SchedulerCallback {
 
   SchedulerCallback() : invoke_(nullptr) {}  // a SchedulerItem's slot, filled by take_()
 
-  /// key: the item's key, passed only to callables that cannot be called without a Key
-  void run_(uintptr_t key) { this->invoke_(this, key); }
-  template<typename D> static void call(D &f, uintptr_t key) {
+  void run_() { this->invoke_(this); }
+  /// Only a callable that cannot be called without a Key reads it from the item
+  template<typename D> static void call(D &f, SchedulerCallback *self) {
     if constexpr (std::invocable<D &>) {
       f();
     } else {
-      f(Key{key});
+      f(Key{item_key(self)});
     }
   }
+  /// The key of the SchedulerItem holding self; defined in scheduler.h, which a keyed callable's file must include
+  static uintptr_t item_key(const SchedulerCallback *self);
   /// Frees a boxed callable
   void release_() {
     const bool boxed = this->invoke_ == &SchedulerCallback::invoke_boxed;
@@ -101,14 +101,14 @@ class SchedulerCallback {
 #ifdef ESPHOME_DEBUG_SCHEDULER
   [[noreturn]] static void report_dropped();  // defined in scheduler.cpp
 #endif
-  static void invoke_boxed(SchedulerCallback *self, uintptr_t key) { self->boxed_.run(self->boxed_.obj, key); }
+  static void invoke_boxed(SchedulerCallback *self) { self->boxed_.run(self); }
 
-  void (*invoke_)(SchedulerCallback *self, uintptr_t key);
+  void (*invoke_)(SchedulerCallback *self);
   union {
     alignas(uintptr_t) unsigned char bytes_[INLINE_WORDS * sizeof(uintptr_t)];  // an inline callable
     struct {
       void *obj;
-      void (*run)(void *obj, uintptr_t key);
+      void (*run)(SchedulerCallback *self);
       void (*release)(void *obj);
     } boxed_;
   };

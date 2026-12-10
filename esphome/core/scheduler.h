@@ -29,6 +29,7 @@ class Scheduler {
   // We use friend instead of a public API because skip_cancel is dangerous - it can cause delays
   // to accumulate and overload the scheduler if misused.
   template<typename... Ts> friend class DelayAction;
+  friend class SchedulerCallback;  // item_key() reads the SchedulerItem holding a callback
 
  public:
   /** Set a timeout with a const char* name.
@@ -590,5 +591,13 @@ class Scheduler {
   bool debug_verify_no_leak_() const;
 #endif
 };
+
+inline uintptr_t SchedulerCallback::item_key(const SchedulerCallback *self) {
+  using Item = Scheduler::SchedulerItem;
+  static_assert(std::is_standard_layout_v<Item>, "offsetof needs a standard-layout SchedulerItem");
+  // A callback is only run from inside its item, so the item starts this far before it
+  const auto *item = reinterpret_cast<const Item *>(reinterpret_cast<const char *>(self) - offsetof(Item, callback));
+  return item->name_key_;
+}
 
 }  // namespace esphome
