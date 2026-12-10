@@ -360,7 +360,6 @@ RadioEffects LR2021Radio::receive_(bool holding, uint32_t now, std::span<uint8_t
   const uint32_t status = this->commands_.read_irq() | this->pending_irq_;
   const bool received = (status & IRQ_RX_DONE) && !(status & IRQ_RX_FAILED);
   if (!holding) {
-    // Cleared before the read, so a packet that completes during the read raises the pin again.
     // A held packet keeps its IRQ until restoration.
     this->commands_.clear_irqs(status);
   }
