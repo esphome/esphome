@@ -148,11 +148,9 @@ void ZigbeeLight::make_call_() {
 void ZigbeeLight::apply_on_off_(bool on) {
   if (this->block_zigbee_) {
     this->set_attr_requested_ = true;
-    ESP_LOGD(TAG, "discard: %s", on ? "ON" : "OFF");
     return;
   }
   this->next_call_.set_state(on);
-  ESP_LOGD(TAG, "set state");
   if (!on) {
     // the zigbee sdk always sets brightness to the minimum while turning off (fade out).
     // Afterwards the attribute restores the previous level, but the application is not notified.
@@ -166,12 +164,10 @@ void ZigbeeLight::apply_on_off_(bool on) {
           ezb_zcl_get_attr_desc(this->endpoint_id_, EZB_ZCL_CLUSTER_ID_LEVEL, EZB_ZCL_CLUSTER_SERVER,
                                 EZB_ZCL_ATTR_LEVEL_CURRENT_LEVEL_ID, EZB_ZCL_STD_MANUF_CODE);
       if (current_level) {
-        ESP_LOGD(TAG, "got level");
         uint8_t lvl;
         ezb_zcl_attr_desc_get_value(current_level, &lvl);
         float brightness = level_to_brightness(lvl);
         this->next_call_.set_brightness(brightness);
-        ESP_LOGD(TAG, "set brightness: %f", brightness);
       }
     }
     esp_zigbee_lock_release();
@@ -186,7 +182,6 @@ void ZigbeeLight::apply_level_(uint8_t level) {
   }
   float brightness = level_to_brightness(level);
   this->next_call_.set_brightness(brightness);
-  ESP_LOGD(TAG, "set brightness: %f", brightness);
   this->schedule_call_();
 }
 
@@ -214,7 +209,6 @@ void ZigbeeLight::apply_color_() {
     if (xy_to_rgb(this->x_, this->y_, r, g, b)) {
       this->next_call_.set_rgb(r, g, b);
       this->next_call_.set_color_mode_if_supported(light::ColorMode::RGB);
-      ESP_LOGD(TAG, "set color: %f, %f, %f", r, g, b);
       this->schedule_call_();
     }
   }
@@ -228,7 +222,6 @@ void ZigbeeLight::apply_ct_(uint16_t ct) {
   this->next_call_.set_color_temperature(convert_color_temp(ct));
   this->next_call_.set_color_mode_if_supported(light::ColorMode::COLD_WARM_WHITE);
   this->next_call_.set_color_mode_if_supported(light::ColorMode::COLOR_TEMPERATURE);
-  ESP_LOGD(TAG, "set color temp: %f", convert_color_temp(ct));
   this->schedule_call_();
 }
 
@@ -328,12 +321,10 @@ void ZigbeeLight::set_attr_internal() {
     }
     ezb_zcl_set_attr_value(this->endpoint_id_, EZB_ZCL_CLUSTER_ID_ON_OFF, EZB_ZCL_CLUSTER_SERVER,
                            EZB_ZCL_ATTR_ON_OFF_ON_OFF_ID, EZB_ZCL_STD_MANUF_CODE, &on, false);
-    ESP_LOGI(TAG, "Set %s", values.is_on() ? "ON" : "OFF");
     if (this->level_forwarder_ && color_mode & light::ColorCapability::BRIGHTNESS) {
       uint8_t level = brightness_to_level(values.get_brightness());
       ezb_zcl_set_attr_value(this->endpoint_id_, EZB_ZCL_CLUSTER_ID_LEVEL, EZB_ZCL_CLUSTER_SERVER,
                              EZB_ZCL_ATTR_LEVEL_CURRENT_LEVEL_ID, EZB_ZCL_STD_MANUF_CODE, &level, false);
-      ESP_LOGI(TAG, "Set brightness %u", level);
     }
     if (this->x_forwarder_ && color_mode & light::ColorCapability::RGB) {
       rgb_to_xy(values.get_red(), values.get_green(), values.get_blue(), this->x_, this->y_);
@@ -344,7 +335,6 @@ void ZigbeeLight::set_attr_internal() {
       uint8_t mode = 0x01;
       ezb_zcl_set_attr_value(this->endpoint_id_, EZB_ZCL_CLUSTER_ID_COLOR_CONTROL, EZB_ZCL_CLUSTER_SERVER,
                              EZB_ZCL_ATTR_COLOR_CONTROL_COLOR_MODE_ID, EZB_ZCL_STD_MANUF_CODE, &mode, false);
-      ESP_LOGI(TAG, "Set color");
     }
     if (this->ct_forwarder_ && (color_mode & light::ColorCapability::COLOR_TEMPERATURE ||
                                 color_mode & light::ColorCapability::COLD_WARM_WHITE)) {
@@ -360,7 +350,6 @@ void ZigbeeLight::set_attr_internal() {
         ezb_zcl_set_attr_value(this->endpoint_id_, EZB_ZCL_CLUSTER_ID_COLOR_CONTROL, EZB_ZCL_CLUSTER_SERVER,
                                EZB_ZCL_ATTR_COLOR_CONTROL_COLOR_TEMPERATURE_MIREDS_ID, EZB_ZCL_STD_MANUF_CODE, &ct,
                                false);
-        ESP_LOGI(TAG, "Set color temp: %u", ct);
       }
       uint8_t mode = 0x02;
       ezb_zcl_set_attr_value(this->endpoint_id_, EZB_ZCL_CLUSTER_ID_COLOR_CONTROL, EZB_ZCL_CLUSTER_SERVER,
