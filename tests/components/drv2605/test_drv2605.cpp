@@ -17,7 +17,7 @@ class RegisterBus final : public i2c::I2CBus {
   i2c::ErrorCode write_readv(uint8_t address, const uint8_t *data, size_t size, uint8_t *out,
                              size_t out_size) override {
     EXPECT_EQ(address, ADDRESS);
-    if (this->absent)
+    if (this->absent || (this->fail_reads && out_size != 0))
       return i2c::ERROR_NOT_ACKNOWLEDGED;
     if (size != 0) {
       this->pointer_ = data[0];
@@ -37,6 +37,7 @@ class RegisterBus final : public i2c::I2CBus {
   std::array<uint8_t, 0x23> registers{};
   std::vector<std::pair<uint8_t, uint8_t>> writes;
   bool absent{false};
+  bool fail_reads{false};
 
  protected:
   size_t next_() { return this->pointer_++ % this->registers.size(); }
@@ -144,6 +145,16 @@ TEST_F(DRV2605Test, PlaysAnEffectThenStandsBy) {
   this->poll_();
   EXPECT_TRUE(this->haptic_.is_playing());
   this->bus_.finish();
+  this->poll_();
+  EXPECT_FALSE(this->haptic_.is_playing());
+  EXPECT_EQ(this->reg_(DRV2605_REG_MODE), DRV2605_MODE_STANDBY);
+}
+
+TEST_F(DRV2605Test, FailedPollStillStandsBy) {
+  this->haptic_.set_auto_calibrate(false);
+  this->haptic_.setup();
+  this->haptic_.play_effect(47);
+  this->bus_.fail_reads = true;
   this->poll_();
   EXPECT_FALSE(this->haptic_.is_playing());
   EXPECT_EQ(this->reg_(DRV2605_REG_MODE), DRV2605_MODE_STANDBY);

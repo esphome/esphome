@@ -110,7 +110,8 @@ void DRV2605Component::finish_calibration_() {
 // Ends calibration or playback in internal trigger mode, in standby
 void DRV2605Component::finish_(bool ok) {
   this->state_ = State::IDLE;
-  if (!ok || !this->write_byte(DRV2605_REG_MODE, DRV2605_MODE_INTERNAL_TRIGGER | DRV2605_MODE_STANDBY)) {
+  // Standby is written even after a failure, so the chip stops if it can
+  if (!this->write_byte(DRV2605_REG_MODE, DRV2605_MODE_INTERNAL_TRIGGER | DRV2605_MODE_STANDBY) || !ok) {
     ESP_LOGW(TAG, "Communication failed");
   }
   this->disable_loop();

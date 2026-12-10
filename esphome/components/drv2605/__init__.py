@@ -1,5 +1,4 @@
 import math
-from typing import Any
 
 from esphome import automation, pins
 import esphome.codegen as cg
@@ -82,7 +81,7 @@ CONFIG_SCHEMA = cv.All(
                 cv.voltage, cv.Range(min=0.1, max=5.5)
             ),
             cv.Optional(CONF_RESONANT_FREQUENCY): cv.All(
-                cv.frequency, cv.Range(min=45, max=370)
+                cv.frequency, cv.Range(min=125, max=300)
             ),
             cv.Optional(CONF_AUTO_CALIBRATE, default=True): cv.boolean,
         }
@@ -143,25 +142,36 @@ async def to_code(config: ConfigType) -> None:
         cg.add(var.set_auto_calibrate(False))
 
 
-def _sequence_entry(value: Any) -> int:
-    if isinstance(value, dict):
-        wait = cv.Schema(
-            {
-                cv.Required(CONF_WAIT): cv.All(
-                    cv.positive_time_period_milliseconds,
-                    cv.Range(max=cv.TimePeriod(milliseconds=MAX_WAIT_MS)),
-                )
-            }
-        )(value)[CONF_WAIT]
-        return SEQUENCE_WAIT | round(wait.total_milliseconds / 10)
-    return cv.int_range(min=1, max=MAX_EFFECT)(value)
+_SEQUENCE_ENTRY = cv.Any(
+    cv.int_range(min=1, max=MAX_EFFECT),
+    cv.Schema(
+        {
+            cv.Required(CONF_WAIT): cv.All(
+                cv.positive_time_period_milliseconds,
+                cv.Range(max=cv.TimePeriod(milliseconds=MAX_WAIT_MS)),
+            )
+        }
+    ),
+)
+
+
+def _encode_sequence(entries: list[int | ConfigType]) -> list[int]:
+    return [
+        entry
+        if isinstance(entry, int)
+        else SEQUENCE_WAIT | round(entry[CONF_WAIT].total_milliseconds / 10)
+        for entry in entries
+    ]
 
 
 validate_sequence = cv.All(
-    cv.ensure_list(_sequence_entry), cv.Length(min=1, max=SEQUENCE_LENGTH)
+    cv.ensure_list(_SEQUENCE_ENTRY),
+    cv.Length(min=1, max=SEQUENCE_LENGTH),
+    _encode_sequence,
 )
 
-_PLAY_SCHEMA = cv.All(
+play_action_schema = automation.maybe_conf(
+    CONF_EFFECT,
     cv.Schema(
         {
             cv.GenerateID(): cv.use_id(DRV2605Component),
@@ -173,16 +183,6 @@ _PLAY_SCHEMA = cv.All(
     ),
     cv.has_exactly_one_key(CONF_EFFECT, CONF_SEQUENCE),
 )
-
-
-def play_action_schema(value: Any) -> ConfigType:
-    """The full form, or just the effect; unlike cv.maybe_simple_value, a mapping is never wrapped."""
-    if not isinstance(value, dict):
-        value = {CONF_EFFECT: value}
-    return _PLAY_SCHEMA(value)
-
-
-play_action_schema.inner_schema = _PLAY_SCHEMA
 
 
 automation.register_apply_action(
