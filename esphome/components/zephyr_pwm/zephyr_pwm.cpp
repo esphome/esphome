@@ -8,6 +8,10 @@ namespace esphome::zephyr_pwm {
 
 ESPHOME_LOG_TAG(TAG, "zephyr_pwm");
 
+// The range of validate_frequency in output.py
+static constexpr float MIN_FREQUENCY = 3.815f;
+static constexpr float MAX_FREQUENCY = 1e7f;
+
 void ZephyrPWMChannel::setup() {
   if (!device_is_ready(this->device_)) {
     ESP_LOGE(TAG, "PWM is not ready.");
@@ -25,7 +29,8 @@ void ZephyrPWMChannel::dump_config() {
   LOG_FLOAT_OUTPUT(this);
 }
 void ZephyrPWMChannel::update_frequency(float frequency) {
-  if (frequency <= 0.0f) {
+  // Written so that NaN fails too
+  if (!(frequency >= MIN_FREQUENCY && frequency <= MAX_FREQUENCY)) {
     ESP_LOGE(TAG, "Invalid frequency %.1f Hz", frequency);
     return;
   }

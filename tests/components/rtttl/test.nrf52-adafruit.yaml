@@ -2,4 +2,5 @@ substitutions:
   output_platform: zephyr_pwm
   pin: P0.02
 
-<<: !include common.yaml
+packages:
+  rtttl: !include common.yaml
