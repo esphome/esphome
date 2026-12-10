@@ -15,48 +15,47 @@ def _entry(client_id: str) -> ConfigType:
     return {CONF_BLE_CLIENT_ID: ID(client_id)}
 
 
-def test_accepts_buses_on_distinct_clients(
+def _alpha3(client_id: str) -> ConfigType:
+    return {CONF_PLATFORM: "alpha3", CONF_BLE_CLIENT_ID: ID(client_id)}
+
+
+@pytest.mark.parametrize(
+    ("entries", "sensors"),
+    [
+        ([_entry("pump_a"), _entry("pump_b")], []),
+        ([_entry("pump_a")], [_alpha3("pump_b")]),
+    ],
+    ids=["buses_on_distinct_clients", "alpha3_on_another_client"],
+)
+def test_accepts(
     set_core_config: SetCoreConfigCallable,
+    entries: list[ConfigType],
+    sensors: list[ConfigType],
 ) -> None:
-    entries = [_entry("pump_a"), _entry("pump_b")]
     set_core_config(
-        PlatformFramework.ESP32_IDF, full_config={genibus_ble.DOMAIN: entries}
+        PlatformFramework.ESP32_IDF,
+        full_config={genibus_ble.DOMAIN: entries, "sensor": sensors},
     )
     for entry in entries:
         genibus_ble._final_validate(entry)
 
 
-def test_rejects_two_buses_on_one_client(
+@pytest.mark.parametrize(
+    ("entries", "sensors"),
+    [
+        ([_entry("pump"), _entry("pump")], []),
+        ([_entry("pump")], [_alpha3("pump")]),
+    ],
+    ids=["two_buses_on_one_client", "alpha3_on_the_same_client"],
+)
+def test_rejects(
     set_core_config: SetCoreConfigCallable,
+    entries: list[ConfigType],
+    sensors: list[ConfigType],
 ) -> None:
-    entries = [_entry("pump"), _entry("pump")]
     set_core_config(
-        PlatformFramework.ESP32_IDF, full_config={genibus_ble.DOMAIN: entries}
+        PlatformFramework.ESP32_IDF,
+        full_config={genibus_ble.DOMAIN: entries, "sensor": sensors},
     )
     with pytest.raises(cv.Invalid, match="used by more than one genibus_ble or alpha3"):
         genibus_ble._final_validate(entries[0])
-
-
-def test_rejects_alpha3_on_the_same_client(
-    set_core_config: SetCoreConfigCallable,
-) -> None:
-    entry = _entry("pump")
-    alpha3 = {CONF_PLATFORM: "alpha3", CONF_BLE_CLIENT_ID: ID("pump")}
-    set_core_config(
-        PlatformFramework.ESP32_IDF,
-        full_config={genibus_ble.DOMAIN: [entry], "sensor": [alpha3]},
-    )
-    with pytest.raises(cv.Invalid, match="more than one genibus_ble or alpha3"):
-        genibus_ble._final_validate(entry)
-
-
-def test_accepts_alpha3_on_another_client(
-    set_core_config: SetCoreConfigCallable,
-) -> None:
-    entry = _entry("pump_a")
-    alpha3 = {CONF_PLATFORM: "alpha3", CONF_BLE_CLIENT_ID: ID("pump_b")}
-    set_core_config(
-        PlatformFramework.ESP32_IDF,
-        full_config={genibus_ble.DOMAIN: [entry], "sensor": [alpha3]},
-    )
-    genibus_ble._final_validate(entry)
