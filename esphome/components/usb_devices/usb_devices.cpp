@@ -20,6 +20,10 @@ static constexpr size_t LINE_SIZE = 256;
 static constexpr size_t CLASSES_SIZE = 128;
 // Room for a connect and a disconnect of every tracked device between two loop() calls
 static constexpr int EVENT_QUEUE_SIZE = 2 * USB_DEVICES_MAX_DEVICES;
+// USB device addresses are 1 to 127
+static constexpr size_t USB_MAX_ADDRESSES = 127;
+static constexpr uint32_t RESCAN_TIMEOUT_ID = 0;
+static constexpr uint32_t RESCAN_DELAY_MS = 1000;
 // HID interface with the boot subclass: protocol 1 is a keyboard, 2 a mouse
 static constexpr uint8_t HID_SUBCLASS_BOOT = 0x01;
 static constexpr uint8_t HID_PROTOCOL_KEYBOARD = 0x01;
@@ -172,7 +176,7 @@ void USBDevices::setup() {
   usb_host_client_config_t config{};
   config.is_synchronous = false;
   config.max_num_event_msg = EVENT_QUEUE_SIZE;
-  config.async.client_event_callback = &USBDevices::client_event_cb_;
+  config.async.client_event_callback = &USBDevices::client_event_cb;
   config.async.callback_arg = this;
   // usb_host installs the USB Host library in its setup(), which runs earlier (setup priority BUS)
   if (usb_host_client_register(&config, &this->client_) != ESP_OK) {
@@ -200,18 +204,18 @@ void USBDevices::dump_config() {
 }
 
 // Runs inside usb_host_client_handle_events(), so on the main loop; it only queues work
-void USBDevices::client_event_cb_(const usb_host_client_event_msg_t *msg, void *arg) {
+void USBDevices::client_event_cb(const usb_host_client_event_msg_t *msg, void *arg) {
   auto *self = static_cast<USBDevices *>(arg);
   switch (msg->event) {
     case USB_HOST_CLIENT_EVENT_NEW_DEV:
-      if (self->pending_new_.size() < self->pending_new_.capacity()) {
+      if (self->pending_new_.size() < USB_DEVICES_MAX_DEVICES) {
         self->pending_new_.push_back(msg->new_dev.address);
       } else {
         self->rescan_pending_ = true;
       }
       break;
     case USB_HOST_CLIENT_EVENT_DEV_GONE:
-      if (self->pending_gone_.size() < self->pending_gone_.capacity()) {
+      if (self->pending_gone_.size() < USB_DEVICES_MAX_DEVICES) {
         self->pending_gone_.push_back(msg->dev_gone.dev_hdl);
       } else {
         self->rescan_pending_ = true;
@@ -224,71 +228,82 @@ void USBDevices::client_event_cb_(const usb_host_client_event_msg_t *msg, void *
 
 void USBDevices::loop() {
   usb_host_client_handle_events(this->client_, 0);
+  if (this->pending_gone_.empty() && this->pending_new_.empty() && !this->rescan_pending_)
+    return;
 
   // Gone first: a new device can get the address of a device that has just disappeared
-  for (auto handle : this->pending_gone_)
-    this->remove_device_(handle);
+  for (auto *handle : this->pending_gone_) {
+    const int index = this->find_handle_(handle);
+    if (index >= 0)
+      this->remove_at_(static_cast<uint8_t>(index));
+  }
   this->pending_gone_.clear();
   for (auto address : this->pending_new_) {
-    if (!this->has_address_(address) && this->device_count_ == USB_DEVICES_MAX_DEVICES) {
-      this->rescan_pending_ = true;  // counts the device as skipped
-      continue;
-    }
+    // The library never reports a hub, so a hub entry with this address belongs to a hub that has gone
+    const int index = this->find_address_(address);
+    if (index >= 0 && this->devices_[index].handle == nullptr)
+      this->remove_at_(static_cast<uint8_t>(index));
     this->add_device_(address);
   }
   this->pending_new_.clear();
 
-  if (this->rescan_pending_)
-    this->rescan_();
+  // Hubs come and go together with the devices behind them, without events of their own. The library may still
+  // list a hub when the devices behind it are reported gone, so look again a moment later.
+  this->rescan_();
+  if (this->changed_)
+    this->publish_();
+  this->set_timeout(RESCAN_TIMEOUT_ID, RESCAN_DELAY_MS, [this]() { this->update(); });
+}
+
+void USBDevices::update() {
+  this->rescan_();
   if (this->changed_)
     this->publish_();
 }
 
-void USBDevices::update() { this->rescan_(); }
-
 void USBDevices::rescan_() {
   this->rescan_pending_ = false;
-  uint8_t addresses[USB_DEVICES_MAX_DEVICES * 2];
+  uint8_t addresses[USB_MAX_ADDRESSES];
   int count = 0;
   if (usb_host_device_addr_list_fill(sizeof(addresses), addresses, &count) != ESP_OK)
     return;
 
   // Forget the devices the library no longer reports
-  for (size_t i = this->device_count_; i-- > 0;) {
+  for (uint8_t i = this->device_count_; i-- > 0;) {
     bool present = false;
     for (int j = 0; j < count && !present; j++)
       present = addresses[j] == this->devices_[i].address;
     if (!present)
-      this->remove_device_(this->devices_[i].handle);
+      this->remove_at_(i);
   }
-
-  uint8_t skipped = 0;
-  for (int i = 0; i < count; i++) {
-    if (this->has_address_(addresses[i]))
-      continue;
-    if (this->device_count_ == USB_DEVICES_MAX_DEVICES) {
-      skipped++;
-      continue;
-    }
+  for (int i = 0; i < count; i++)
     this->add_device_(addresses[i]);
-  }
-  if (skipped != this->skipped_count_) {
-    this->skipped_count_ = skipped;
-    this->changed_ = true;
-  }
 }
 
-bool USBDevices::has_address_(uint8_t address) const {
+int USBDevices::find_address_(uint8_t address) const {
   for (uint8_t i = 0; i < this->device_count_; i++) {
     if (this->devices_[i].address == address)
-      return true;
+      return i;
   }
-  return false;
+  return -1;
+}
+
+int USBDevices::find_handle_(usb_device_handle_t handle) const {
+  for (uint8_t i = 0; i < this->device_count_; i++) {
+    if (this->devices_[i].handle == handle)
+      return i;
+  }
+  return -1;
 }
 
 void USBDevices::add_device_(uint8_t address) {
-  if (this->has_address_(address))
+  if (this->find_address_(address) >= 0)
     return;
+  if (this->device_count_ == USB_DEVICES_MAX_DEVICES) {
+    ESP_LOGW(TAG, "Device at address %u skipped: at most %u devices are tracked", address,
+             static_cast<unsigned>(USB_DEVICES_MAX_DEVICES));
+    return;
+  }
 
   usb_device_handle_t handle = nullptr;
   esp_err_t err = usb_host_device_open(this->client_, address, &handle);
@@ -320,6 +335,10 @@ void USBDevices::add_device_(uint8_t address) {
   entry.speed = static_cast<uint8_t>(info.speed);
   read_classes(entry, dev, cfg);
   read_name(entry, info);
+  if (entry.is_hub()) {
+    usb_host_device_close(this->client_, handle);
+    entry.handle = nullptr;
+  }
 
   ESP_LOGD(TAG, "Device at address %u connected: %04X:%04X", address, entry.vid, entry.pid);
   this->insert_sorted_(entry);
@@ -341,36 +360,25 @@ void USBDevices::insert_sorted_(const USBDeviceEntry &entry) {
   this->changed_ = true;
 }
 
-void USBDevices::remove_device_(usb_device_handle_t handle) {
-  for (uint8_t i = 0; i < this->device_count_; i++) {
-    if (this->devices_[i].handle != handle)
-      continue;
-    ESP_LOGD(TAG, "Device at address %u disconnected", this->devices_[i].address);
-    // The library frees a device that has gone only once every client has closed it
-    usb_host_device_close(this->client_, handle);
-    for (uint8_t j = i + 1; j < this->device_count_; j++)
-      this->devices_[j - 1] = this->devices_[j];
-    this->device_count_--;
-    this->changed_ = true;
-    // A device that did not fit before may fit now
-    if (this->skipped_count_ > 0)
-      this->rescan_pending_ = true;
-    return;
-  }
+void USBDevices::remove_at_(uint8_t index) {
+  ESP_LOGD(TAG, "Device at address %u disconnected", this->devices_[index].address);
+  // The library frees a device that has gone only once every client has closed it
+  if (this->devices_[index].handle != nullptr)
+    usb_host_device_close(this->client_, this->devices_[index].handle);
+  for (uint8_t j = index + 1; j < this->device_count_; j++)
+    this->devices_[j - 1] = this->devices_[j];
+  this->device_count_--;
+  this->changed_ = true;
 }
 
 void USBDevices::publish_() {
   this->changed_ = false;
   char line[LINE_SIZE];
 
-  ESP_LOGI(TAG, "%u USB device(s)", this->device_count_ + this->skipped_count_);
+  ESP_LOGI(TAG, "%u USB device(s)", this->device_count_);
   for (uint8_t i = 0; i < this->device_count_; i++) {
     format_entry(this->devices_[i], line, sizeof(line));
     ESP_LOGI(TAG, "  %s", line);
-  }
-  if (this->skipped_count_ > 0) {
-    ESP_LOGW(TAG, "%u device(s) left out: at most %u devices are tracked", this->skipped_count_,
-             static_cast<unsigned>(USB_DEVICES_MAX_DEVICES));
   }
 
 #ifdef USE_TEXT_SENSOR
@@ -384,14 +392,13 @@ void USBDevices::publish_() {
     if (!sensor->has_state() || sensor->get_raw_state() != line)
       sensor->publish_state(line);
   }
-  if (this->device_count_ + this->skipped_count_ > this->device_text_sensors_.size() &&
-      !this->device_text_sensors_.empty()) {
-    ESP_LOGW(TAG, "%u device(s) connected, but only %u device text sensors configured",
-             this->device_count_ + this->skipped_count_, static_cast<unsigned>(this->device_text_sensors_.size()));
+  if (this->device_count_ > this->device_text_sensors_.size() && !this->device_text_sensors_.empty()) {
+    ESP_LOGW(TAG, "%u device(s) connected, but only %u device text sensors configured", this->device_count_,
+             static_cast<unsigned>(this->device_text_sensors_.size()));
   }
 #endif
 #ifdef USE_SENSOR
-  PUBLISH_STATE(this->count_sensor_, static_cast<float>(this->device_count_ + this->skipped_count_));
+  PUBLISH_STATE(this->count_sensor_, static_cast<float>(this->device_count_));
 #endif
 }
 
