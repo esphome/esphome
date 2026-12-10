@@ -5,6 +5,8 @@
 
 #include "esphome/core/log.h"
 
+#include "usb/usb_helpers.h"
+
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
@@ -18,8 +20,10 @@ static constexpr size_t LINE_SIZE = 256;
 static constexpr size_t CLASSES_SIZE = 128;
 // Room for a connect and a disconnect of every tracked device between two loop() calls
 static constexpr int EVENT_QUEUE_SIZE = 2 * USB_DEVICES_MAX_DEVICES;
-static constexpr uint8_t USB_CLASS_HUB = 0x09;
-static constexpr uint8_t USB_DESC_TYPE_INTERFACE = 0x04;
+// HID interface with the boot subclass: protocol 1 is a keyboard, 2 a mouse
+static constexpr uint8_t HID_SUBCLASS_BOOT = 0x01;
+static constexpr uint8_t HID_PROTOCOL_KEYBOARD = 0x01;
+static constexpr uint8_t HID_PROTOCOL_MOUSE = 0x02;
 
 // Bits of USBDeviceEntry::class_bits, in the order the labels are shown
 enum ClassBit : uint8_t {
@@ -49,18 +53,25 @@ struct ClassCode {
 };
 
 static constexpr ClassCode CLASS_CODES[] = {
-    {0x01, CLASS_BIT_AUDIO},    {0x02, CLASS_BIT_SERIAL},       {0x03, CLASS_BIT_HID},
-    {0x07, CLASS_BIT_PRINTER},  {0x08, CLASS_BIT_MASS_STORAGE}, {USB_CLASS_HUB, CLASS_BIT_HUB},
-    {0x0A, CLASS_BIT_SERIAL},   {0x0B, CLASS_BIT_SMART_CARD},   {0x0E, CLASS_BIT_VIDEO},
-    {0xE0, CLASS_BIT_WIRELESS}, {0xFF, CLASS_BIT_VENDOR},
+    {USB_CLASS_AUDIO, CLASS_BIT_AUDIO},
+    {USB_CLASS_COMM, CLASS_BIT_SERIAL},
+    {USB_CLASS_HID, CLASS_BIT_HID},
+    {USB_CLASS_PRINTER, CLASS_BIT_PRINTER},
+    {USB_CLASS_MASS_STORAGE, CLASS_BIT_MASS_STORAGE},
+    {USB_CLASS_HUB, CLASS_BIT_HUB},
+    {USB_CLASS_CDC_DATA, CLASS_BIT_SERIAL},
+    {USB_CLASS_CSCID, CLASS_BIT_SMART_CARD},
+    {USB_CLASS_VIDEO, CLASS_BIT_VIDEO},
+    {USB_CLASS_WIRELESS_CONTROLLER, CLASS_BIT_WIRELESS},
+    {USB_CLASS_VENDOR_SPEC, CLASS_BIT_VENDOR},
 };
 
 bool USBDeviceEntry::is_hub() const { return (this->class_bits & (1u << CLASS_BIT_HUB)) != 0; }
 
 static void add_class(USBDeviceEntry &entry, uint8_t code, uint8_t subclass, uint8_t protocol) {
-  // A HID interface with the boot subclass is a keyboard (protocol 1) or a mouse (protocol 2)
-  if (code == 0x03 && subclass == 0x01 && (protocol == 1 || protocol == 2)) {
-    entry.class_bits |= 1u << (protocol == 1 ? CLASS_BIT_KEYBOARD : CLASS_BIT_MOUSE);
+  if (code == USB_CLASS_HID && subclass == HID_SUBCLASS_BOOT &&
+      (protocol == HID_PROTOCOL_KEYBOARD || protocol == HID_PROTOCOL_MOUSE)) {
+    entry.class_bits |= 1u << (protocol == HID_PROTOCOL_KEYBOARD ? CLASS_BIT_KEYBOARD : CLASS_BIT_MOUSE);
     return;
   }
   for (const auto &c : CLASS_CODES) {
@@ -79,20 +90,15 @@ static void read_classes(USBDeviceEntry &entry, const usb_device_desc_t *dev, co
   if (dev->bDeviceClass == USB_CLASS_HUB)
     add_class(entry, USB_CLASS_HUB, 0, 0);
   if (cfg != nullptr) {
-    const auto *p = reinterpret_cast<const uint8_t *>(cfg);
-    const size_t total = cfg->wTotalLength;
-    size_t pos = p[0];  // skip the configuration descriptor itself
-    while (pos + 2 <= total) {
-      const uint8_t len = p[pos];
-      if (len < 2 || pos + len > total)
-        break;
-      // Interface descriptor: class, subclass and protocol are bytes 5, 6 and 7
-      if (p[pos + 1] == USB_DESC_TYPE_INTERFACE && len >= 9)
-        add_class(entry, p[pos + 5], p[pos + 6], p[pos + 7]);
-      pos += len;
+    int offset = 0;
+    const auto *desc = reinterpret_cast<const usb_standard_desc_t *>(cfg);
+    while ((desc = usb_parse_next_descriptor_of_type(desc, cfg->wTotalLength, USB_B_DESCRIPTOR_TYPE_INTERFACE,
+                                                     &offset)) != nullptr) {
+      const auto *intf = reinterpret_cast<const usb_intf_desc_t *>(desc);
+      add_class(entry, intf->bInterfaceClass, intf->bInterfaceSubClass, intf->bInterfaceProtocol);
     }
   }
-  if (entry.class_bits == 0 && entry.other_class == 0 && dev->bDeviceClass != 0)
+  if (entry.class_bits == 0 && entry.other_class == 0 && dev->bDeviceClass != USB_CLASS_PER_INTERFACE)
     add_class(entry, dev->bDeviceClass, dev->bDeviceSubClass, dev->bDeviceProtocol);
 }
 
