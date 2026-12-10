@@ -185,13 +185,6 @@ class IDFRegistryComponent:
     # Set when arduino-esp32 requires an older release than ESP-IDF builds use
     arduino_version: str | None = None
 
-    @property
-    def ref(self) -> str:
-        """The version to use with the framework being built."""
-        if CORE.using_arduino and self.arduino_version is not None:
-            return self.arduino_version
-        return self.version
-
 
 # IDF 6.0 moved per-chip PHY/MAC drivers to the Espressif Component Registry.
 _IDF6_ETHERNET_COMPONENTS: dict[str, IDFRegistryComponent] = {
@@ -739,9 +732,39 @@ def _add_mdio_setters(var: cg.MockObj, config: ConfigType) -> None:
         cg.add(var.set_mdio_pin(mdio_pin))
 
 
+@coroutine_with_priority(CoroPriority.FINAL - 1)
+async def _add_arduino_aware_component(component: IDFRegistryComponent) -> None:
+    """Pick the driver version once the `framework: components:` entries are registered.
+
+    An ESP-IDF build can add arduino-esp32 there, which CORE.using_arduino does not show.
+    """
+    from esphome.components.esp32 import ARDUINO_ESP32_COMPONENT_NAME, add_idf_component
+    from esphome.components.esp32.const import KEY_COMPONENTS, KEY_ESP32
+
+    components = CORE.data[KEY_ESP32][KEY_COMPONENTS]
+    # A version the configuration gives for the driver itself is kept
+    if component.name in components:
+        return
+    arduino_linked = ARDUINO_ESP32_COMPONENT_NAME in components
+    add_idf_component(
+        name=component.name,
+        ref=component.arduino_version if arduino_linked else component.version,
+    )
+
+
+def _add_registry_component(component: IDFRegistryComponent) -> None:
+    from esphome.components.esp32 import add_idf_component
+
+    if component.arduino_version is None:
+        add_idf_component(name=component.name, ref=component.version)
+    elif CORE.using_arduino:
+        add_idf_component(name=component.name, ref=component.arduino_version)
+    else:
+        CORE.add_job(_add_arduino_aware_component, component)
+
+
 async def _to_code_esp32(var: cg.MockObj, config: ConfigType) -> None:
     from esphome.components.esp32 import (
-        add_idf_component,
         add_idf_sdkconfig_option,
         idf_version,
         include_builtin_idf_component,
@@ -804,13 +827,12 @@ async def _to_code_esp32(var: cg.MockObj, config: ConfigType) -> None:
     include_builtin_idf_component("esp_eth")
 
     if config[CONF_TYPE] in _ALWAYS_EXTERNAL_IDF_COMPONENTS:
-        component = _IDF6_ETHERNET_COMPONENTS[config[CONF_TYPE]]
-        add_idf_component(name=component.name, ref=component.ref)
+        _add_registry_component(_IDF6_ETHERNET_COMPONENTS[config[CONF_TYPE]])
     elif idf_version() >= cv.Version(6, 0, 0) and (
         # IDF 6.0 moved per-chip PHY/MAC drivers to the Espressif Component Registry
         component := _IDF6_ETHERNET_COMPONENTS.get(config[CONF_TYPE])
     ):
-        add_idf_component(name=component.name, ref=component.ref)
+        _add_registry_component(component)
 
 
 async def _to_code_rp2040(var: cg.MockObj, config: ConfigType) -> None:
