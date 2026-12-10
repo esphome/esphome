@@ -7,6 +7,7 @@
 #include "esphome/components/binary_sensor/binary_sensor.h"
 #endif
 #include "esphome/components/cover/cover.h"
+#include "esphome/components/cover/position_calibration.h"
 
 namespace esphome::feedback {
 
@@ -45,6 +46,11 @@ class FeedbackCover final : public cover::Cover, public Component {
   void set_update_interval(uint32_t interval) { this->update_interval_ = interval; }
   void set_direction_change_waittime(uint32_t waittime) { this->direction_change_waittime_ = waittime; }
   void set_acceleration_wait_time(uint32_t waittime) { this->acceleration_wait_time_ = waittime; }
+#ifdef USE_COVER_POSITION_CALIBRATION
+  void set_position_calibration(const cover::PositionCalibration::Point *points) {
+    this->position_calibration_.set_points(points);
+  }
+#endif
 
   cover::CoverTraits get_traits() override;
 
@@ -134,6 +140,7 @@ class FeedbackCover final : public cover::Cover, public Component {
 #ifdef USE_FEEDBACK_COVER_OBSTACLE
   float obstacle_rollback_{0};
 #endif
+  [[no_unique_address]] cover::PositionCalibration position_calibration_;
   uint32_t update_interval_{1000};
 };
 
