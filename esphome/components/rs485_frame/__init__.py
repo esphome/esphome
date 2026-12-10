@@ -3,6 +3,7 @@ from dataclasses import dataclass, field
 from esphome import automation
 import esphome.codegen as cg
 from esphome.components import uart
+from esphome.components.const import CONF_ON_FRAME
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_DELAY,
@@ -12,7 +13,7 @@ from esphome.const import (
     CONF_PAYLOAD,
     CONF_TYPE,
 )
-from esphome.core import CORE, ID, HexInt, Lambda
+from esphome.core import ID, HexInt, Lambda, core_data_accessor
 from esphome.schema_extractors import SCHEMA_EXTRACT, schema_extractor
 from esphome.types import ConfigType
 
@@ -30,8 +31,7 @@ class RS485FrameData:
     send_frames: list[tuple[ID, int]] = field(default_factory=list)
 
 
-def _data() -> RS485FrameData:
-    return CORE.data.setdefault(DOMAIN, RS485FrameData())
+_data = core_data_accessor(DOMAIN, RS485FrameData)
 
 
 rs485_frame_ns = cg.esphome_ns.namespace("rs485_frame")
@@ -58,7 +58,6 @@ CONF_GATE = "gate"
 CONF_MAX_FRAME_LENGTH = "max_frame_length"
 CONF_MAX_QUEUE_SIZE = "max_queue_size"
 CONF_MIN_SILENCE = "min_silence"
-CONF_ON_FRAME = "on_frame"
 CONF_POSTAMBLE = "postamble"
 CONF_PREAMBLE = "preamble"
 CONF_QUEUE_POLICY = "queue_policy"
@@ -192,9 +191,9 @@ CRC_SCHEMA = cv.Schema(
 
 # Upper bound for every bus timing.
 MAX_BUS_TIME_MS = 10000
-_BUS_TIME = cv.All(
+_BUS_TIME = cv.time_period_range(
     cv.positive_time_period_milliseconds,
-    cv.Range(max=cv.TimePeriod(milliseconds=MAX_BUS_TIME_MS)),
+    max=cv.TimePeriod(milliseconds=MAX_BUS_TIME_MS),
 )
 
 _GATE_DELAY = {cv.Optional(CONF_DELAY, default="0ms"): _BUS_TIME}

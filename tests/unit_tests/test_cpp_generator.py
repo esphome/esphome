@@ -1,11 +1,17 @@
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 import io
 import math
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
-from esphome import config_validation as cv, cpp_generator as cg, cpp_types as ct
+from esphome import (
+    config as esphome_config,
+    config_validation as cv,
+    cpp_generator as cg,
+    cpp_types as ct,
+)
 from esphome.const import (
     KEY_CORE,
     KEY_TARGET_PLATFORM,
@@ -15,6 +21,7 @@ from esphome.const import (
 from esphome.core import CORE, ID, LINE_DIRECTIVE_RESET, DocumentLocation, EsphomeError
 from esphome.types import ConfigType
 from esphome.yaml_util import parse_yaml
+from tests.testing_helpers import get_define_value
 
 
 class TestExpressions:
@@ -162,6 +169,23 @@ class TestParameterListExpression:
 
 
 class TestLambdaExpression:
+    def test_body_lines(self) -> None:
+        """The body as function statements: the #line mark before it and the reset after."""
+        plain = cg.LambdaExpression(("return x;",), ((float, "x"),), "")
+        assert plain.body_lines == ["return x;"]
+
+        source = DocumentLocation("cfg.yaml", 4, 0)
+        marked = cg.LambdaExpression(("return x;",), ((float, "x"),), "", source=source)
+        assert marked.body_lines == [
+            source.as_line_directive,
+            "return x;",
+            LINE_DIRECTIVE_RESET,
+        ]
+        assert str(marked) == (
+            f"[](float x) {{\n  {source.as_line_directive}\n  return x;\n"
+            f"  {LINE_DIRECTIVE_RESET}\n}}"
+        )
+
     def test_str__no_return(self):
         target = cg.LambdaExpression(
             (
@@ -290,6 +314,16 @@ class TestCallLambda:
     def test_call_lambda__braced_return_is_called(self) -> None:
         """A braced return needs the lambda's return type, so it is not reduced."""
         lamb = cg.LambdaExpression(("return {};",), (), "", ct.int_)
+
+        result = cg.call_lambda(lamb)
+
+        assert isinstance(result, cg.CallExpression)
+        assert "static_cast" not in str(result)
+
+    @pytest.mark.parametrize("body", ["return;", "return ;"])
+    def test_call_lambda__bare_return_is_called(self, body: str) -> None:
+        """A bare return has no expression to reduce to, so the lambda is called."""
+        lamb = cg.LambdaExpression((body,), (), "", ct.void)
 
         result = cg.call_lambda(lamb)
 
@@ -460,12 +494,45 @@ class TestStatements:
                 cg.ProgmemAssignmentExpression(ct.uint16, "foo", "bar"),
                 'static constexpr uint16_t foo[] PROGMEM = "bar"',
             ),
+            (
+                cg.ProgmemAssignmentExpression(ct.uint16, "foo", "bar", align=16),
+                'alignas(16) static constexpr uint16_t foo[] PROGMEM = "bar"',
+            ),
+            (
+                cg.ProgmemAssignmentExpression(
+                    ct.uint16, "foo", "bar", constexpr=False, align=4
+                ),
+                'alignas(4) ESPHOME_FLASH_CONSTINIT static uint16_t const foo[] PROGMEM = "bar"',
+            ),
         ),
     )
     def test_str__simple(self, target: cg.Statement, expected: str):
         actual = str(target)
 
         assert actual == expected
+
+
+class TestProgmemArray:
+    def test_align_is_emitted(self) -> None:
+        """``align`` prefixes the declaration with ``alignas``."""
+        CORE.main_statements = []
+        cg.progmem_array(
+            ID("model_data", is_declaration=True, type=ct.uint8), [1, 2], align=16
+        )
+
+        assert (
+            str(CORE.main_statements[-1])
+            == "alignas(16) static constexpr uint8_t model_data[] PROGMEM = {1, 2};"
+        )
+
+    def test_no_align_by_default(self) -> None:
+        CORE.main_statements = []
+        cg.progmem_array(ID("table", is_declaration=True, type=ct.uint8), [1, 2])
+
+        assert (
+            str(CORE.main_statements[-1])
+            == "static constexpr uint8_t table[] PROGMEM = {1, 2};"
+        )
 
 
 # TODO: This method has side effects in CORE
@@ -912,6 +979,20 @@ class TestSharedProgmemArray:
                 constexpr=False,
             )
 
+    def test_constexpr_false_accepts_nullptr(self) -> None:
+        CORE.config = {}
+        static = cg.new_Pvariable(ID("static_obj", is_declaration=True, type=ct.uint8))
+        cg.shared_progmem_array(
+            "table",
+            ct.uint8.operator("ptr"),
+            cg.ArrayInitializer(static, ct.nullptr),
+            constexpr=False,
+        )
+        assert any(
+            str(st).endswith("PROGMEM = {static_obj, nullptr};")
+            for st in CORE.global_statements_after_includes
+        ), [str(st) for st in CORE.global_statements_after_includes]
+
     def test_constexpr_false_emits_a_const_array(self) -> None:
         CORE.config = {}
         cg.shared_progmem_array("table", ct.uint8, [1], constexpr=False)
@@ -932,14 +1013,32 @@ class TestSharedProgmemArray:
 
     def test_name_avoids_config_ids(self) -> None:
         CORE.config = {"sensor": [{"id": ID("table", is_declaration=True)}]}
-        array = cg.shared_progmem_array("table", ct.uint8, [1])
-        assert str(array) == "table_2"
+        with patch.object(
+            esphome_config, "iter_ids", wraps=esphome_config.iter_ids
+        ) as walk:
+            first = cg.shared_progmem_array("table", ct.uint8, [1])
+            second = cg.shared_progmem_array("table", ct.uint8, [2])
+        assert [str(first), str(second)] == ["table_2", "table_3"]
+        assert walk.call_count == 1
 
     def test_name_avoids_registered_variables(self) -> None:
         CORE.config = {}
         CORE.register_variable(ID("table", is_declaration=True), cg.MockObj("table"))
         array = cg.shared_progmem_array("table", ct.uint8, [1])
         assert str(array) == "table_2"
+
+    def test_name_avoids_reserved_ids(self) -> None:
+        CORE.config = {}
+        array = cg.shared_progmem_array("alarm", ct.uint8, [1])
+        assert str(array) == "alarm_2"
+
+    def test_name_avoids_integrations_loaded_after_the_first_name(self) -> None:
+        # Only the config ids are collected once; integrations are checked on every call
+        CORE.config = {}
+        cg.shared_progmem_array("table", ct.uint8, [1])
+        CORE.loaded_integrations.add("late_hub")
+        array = cg.shared_progmem_array("late_hub", ct.uint8, [2])
+        assert str(array) == "late_hub_2"
 
 
 class TestStaticBuffer:
@@ -1088,6 +1187,76 @@ def test_extern_progmem_array_is_an_externally_linked_global() -> None:
     ]
 
 
+class TestExternProgmemTable:
+    @pytest.mark.parametrize(
+        ("name", "items", "rhs"),
+        [
+            ("esphome::ns::LIST", [1, 2], "{1, 2}"),
+            # Never read, but an unsized array needs an element
+            ("LIST", [], "{nullptr}"),
+        ],
+    )
+    def test_unsized_table(self, name: str, items: list[int], rhs: str) -> None:
+        table = cg.extern_progmem_table(
+            name, items, count_define="NS_COUNT", reason="why"
+        )
+        assert str(table) == name
+        assert get_define_value("NS_COUNT") == str(len(items))
+        assert [str(st) for st in CORE.global_statements] == [
+            f"decltype({name}) {name} PROGMEM = {rhs};",
+            f'static_assert(NS_COUNT == {len(items)}, "NS_COUNT must match {name}");',
+        ]
+        assert not CORE.global_statements_after_includes
+
+    @pytest.mark.parametrize(
+        ("items", "rhs"), [([], "{{}}"), ([cg.ArrayInitializer(1, 2)], "{{{1, 2}}}")]
+    )
+    def test_std_array(self, items: list[cg.Expression], rhs: str) -> None:
+        cg.extern_progmem_table(
+            "TABLE", items, count_define="NS_COUNT", reason="why", std_array=True
+        )
+        assert not CORE.global_statements
+        assert [str(st) for st in CORE.global_statements_after_includes] == [
+            f"ESPHOME_FLASH_CONSTINIT decltype(TABLE) TABLE PROGMEM = {rhs};",
+            f'static_assert(NS_COUNT == {len(items)}, "NS_COUNT must match TABLE");',
+        ]
+
+    @pytest.mark.parametrize(
+        "override",
+        [
+            lambda: cg.add_define("NS_COUNT", 32),
+            lambda: CORE.build_flags.add("-DNS_COUNT=32"),
+            lambda: CORE.build_flags.add("-D NS_COUNT=32"),
+            lambda: cg.extern_progmem_table(
+                "OTHER", [0] * 32, count_define="NS_COUNT", reason="why"
+            ),
+        ],
+        ids=["add_define", "build_flag", "spaced_build_flag", "earlier_table"],
+    )
+    def test_count_defined_elsewhere_is_rejected(
+        self, override: Callable[[], object]
+    ) -> None:
+        override()
+        with pytest.raises(
+            EsphomeError, match="NS_COUNT is defined as 32 elsewhere.*; the reason."
+        ):
+            cg.extern_progmem_table(
+                "LIST", [1], count_define="NS_COUNT", reason="the reason"
+            )
+
+    def test_same_count_elsewhere_is_accepted(self) -> None:
+        CORE.build_flags.add("-DNS_COUNT=1")
+        cg.extern_progmem_table("LIST", [1], count_define="NS_COUNT", reason="why")
+        assert get_define_value("NS_COUNT") == "1"
+
+    def test_malformed_flag_warns_once(self, caplog: pytest.LogCaptureFixture) -> None:
+        cg._lex_define_flags.cache_clear()
+        CORE.build_flags.add("-D")
+        cg.extern_progmem_table("A", [], count_define="A_COUNT", reason="why")
+        cg.extern_progmem_table("B", [], count_define="B_COUNT", reason="why")
+        assert caplog.text.count("Ignoring trailing '-D'") == 1
+
+
 def test_static_function_declares_early_and_defines_after_includes() -> None:
     fn = cg.static_function("esphome__act__fn", ct.void, [(ct.int32, "x")], ["return;"])
     assert str(fn) == "esphome__act__fn"
@@ -1096,6 +1265,21 @@ def test_static_function_declares_early_and_defines_after_includes() -> None:
     ]
     assert [str(st) for st in CORE.global_statements_after_includes] == [
         "static void esphome__act__fn(int32_t x) {\n  return;\n}"
+    ]
+
+
+def test_declare_static_function_defines_the_body_later() -> None:
+    """The declaration is emitted at once; the body only when define() is called."""
+    define = cg.declare_static_function("esphome__act__fn", ct.void, [])
+    assert [str(st) for st in CORE.global_statements] == [
+        "static void esphome__act__fn();"
+    ]
+    assert CORE.global_statements_after_includes == []
+
+    fn = define(["first();", "second();"])
+    assert str(fn) == "esphome__act__fn"
+    assert [str(st) for st in CORE.global_statements_after_includes] == [
+        "static void esphome__act__fn() {\n  first();\n  second();\n}"
     ]
 
 
@@ -1112,6 +1296,76 @@ def test_static_function_accepts_statements() -> None:
 def test_const_ref_renders_const_reference() -> None:
     regs = cg.MockObj("hub", "::").class_("Regs")
     assert str(regs.const_ref()) == "const hub::Regs &"
+
+
+class TestSharedStaticFunction:
+    @pytest.fixture(autouse=True)
+    def _config(self) -> None:
+        CORE.config = {}
+
+    def test_identical_functions_share_one(self) -> None:
+        a = cg.shared_static_function(
+            "fn_a", ct.bool_, [(ct.float_, "x")], ["return x > 1;"]
+        )
+        b = cg.shared_static_function(
+            "fn_b", ct.bool_, [(ct.float_, "x")], ["return x > 1;"]
+        )
+        c = cg.shared_static_function(
+            "fn_c", ct.bool_, [(ct.float_, "x")], ["return x > 2;"]
+        )
+        assert a is b
+        assert str(a) == "fn_a"
+        assert str(c) == "fn_c"
+        assert [str(st) for st in CORE.global_statements] == [
+            "static bool fn_a(float x);",
+            "static bool fn_c(float x);",
+        ]
+        assert len(CORE.global_statements_after_includes) == 2
+
+    @pytest.mark.parametrize(
+        ("return_type", "params"),
+        (
+            (ct.bool_, [(ct.float_, "y")]),
+            (ct.bool_, [(ct.int32, "x")]),
+            (ct.bool_, [(ct.float_, "x"), (ct.float_, "y")]),
+            (ct.int32, [(ct.float_, "x")]),
+        ),
+    )
+    def test_different_signatures_are_separate(
+        self, return_type: cg.MockObjClass, params: list[tuple[cg.MockObjClass, str]]
+    ) -> None:
+        a = cg.shared_static_function(
+            "fn_a", ct.bool_, [(ct.float_, "x")], ["return 1;"]
+        )
+        b = cg.shared_static_function("fn_b", return_type, params, ["return 1;"])
+        assert str(a) == "fn_a"
+        assert str(b) == "fn_b"
+        assert len(CORE.global_statements_after_includes) == 2
+
+    def test_statement_body_shares_with_its_text(self) -> None:
+        a = cg.shared_static_function(
+            "fn_a", ct.int32, [], [cg.RawStatement("return 1;")]
+        )
+        b = cg.shared_static_function("fn_b", ct.int32, [], ["return 1;"])
+        assert a is b
+
+    def test_share_false_always_emits_a_new_function(self) -> None:
+        body = ["static int n = 0;", "return ++n;"]
+        a = cg.shared_static_function("fn_a", ct.int32, [], body)
+        b = cg.shared_static_function("fn_b", ct.int32, [], body, share=False)
+        c = cg.shared_static_function("fn_c", ct.int32, [], body, share=False)
+        d = cg.shared_static_function("fn_d", ct.int32, [], body)
+        assert [str(f) for f in (a, b, c, d)] == ["fn_a", "fn_b", "fn_c", "fn_a"]
+        assert len(CORE.global_statements_after_includes) == 3
+
+    def test_one_name_different_bodies_gets_unique_names(self) -> None:
+        a = cg.shared_static_function("fn", ct.int32, [], ["return 1;"])
+        b = cg.shared_static_function("fn", ct.int32, [], ["return 2;"])
+        assert [str(a), str(b)] == ["fn", "fn_2"]
+        assert [str(st) for st in CORE.global_statements] == [
+            "static int32_t fn();",
+            "static int32_t fn_2();",
+        ]
 
 
 def test_add_global_after_includes_rejects_non_statements() -> None:
@@ -1153,3 +1407,90 @@ class TestEnumOptions:
         mode = cg.MockObj("esphome::foo", "::").enum("Mode")
         with pytest.raises(ValueError, match="distinct enumerators"):
             mode.options(*names)
+
+
+def test_progmem_lookup_table_empty() -> None:
+    assert cg.progmem_lookup_table("TBL", "lookup", {}) == ""
+
+
+def test_progmem_lookup_table_inline_strings() -> None:
+    assert cg.progmem_lookup_table("TBL", "lookup", {"b": 2, "a": 1}) == (
+        'static const char *const TBL[] PROGMEM = {"a", "b"};\n'
+        "const char *lookup(uint8_t index) {\n"
+        '  if (index == 0 || index > 2) return "";\n'
+        "  return progmem_read_ptr(&TBL[index - 1]);\n"
+        "}\n"
+    )
+
+
+def test_progmem_lookup_table_progmem_strings() -> None:
+    assert cg.progmem_lookup_table("TBL", "lookup", {"a": 1}, progmem_strings=True) == (
+        'static const char TBL_STR_0[] PROGMEM = "a";\n'
+        'static const char TBL_EMPTY[] PROGMEM = "";\n'
+        "static const char *const TBL[] PROGMEM = {TBL_STR_0};\n"
+        "const char *lookup(uint8_t index) {\n"
+        "  if (index == 0 || index > 1) return TBL_EMPTY;\n"
+        "  return progmem_read_ptr(&TBL[index - 1]);\n"
+        "}\n"
+    )
+
+
+def test_progmem_lookup_table_log_string() -> None:
+    assert cg.progmem_lookup_table(
+        "TBL",
+        "lookup",
+        {"wifi": 1},
+        return_type="const LogString *",
+        fallback='LOG_STR("<unknown>")',
+        progmem_strings=True,
+    ) == (
+        'static const char TBL_STR_0[] PROGMEM = "wifi";\n'
+        "static const char *const TBL[] PROGMEM = {TBL_STR_0};\n"
+        "const LogString *lookup(uint8_t index) {\n"
+        '  if (index == 0 || index > 1) return LOG_STR("<unknown>");\n'
+        "  return reinterpret_cast<const LogString *>(\n"
+        "    progmem_read_ptr(&TBL[index - 1]));\n"
+        "}\n"
+    )
+
+
+def test_progmem_lookup_table_full_table_skips_upper_bound() -> None:
+    code = cg.progmem_lookup_table(
+        "TBL", "lookup", {f"s{i}": i + 1 for i in range(255)}
+    )
+    assert "  if (index == 0) return" in code
+    assert "index > " not in code
+
+
+def test_register_indexed_string() -> None:
+    table: dict[str, int] = {}
+    assert cg.register_indexed_string("", table, 2, "icon") == 0
+    assert cg.register_indexed_string("a", table, 2, "icon") == 1
+    assert cg.register_indexed_string("b", table, 2, "icon") == 2
+    assert cg.register_indexed_string("a", table, 2, "icon") == 1
+    assert table == {"a": 1, "b": 2}
+
+
+def test_register_indexed_string_overflow_raises() -> None:
+    table = {"a": 1}
+    with pytest.raises(ValueError, match="Too many unique icon values"):
+        cg.register_indexed_string("b", table, 1, "icon")
+    assert table == {"a": 1}
+
+
+def test_register_indexed_string_overflow_handler() -> None:
+    table = {"a": 1}
+    seen: list[str] = []
+
+    def overflow(value: str) -> int:
+        seen.append(value)
+        return 0
+
+    assert cg.register_indexed_string("b", table, 1, "icon", overflow=overflow) == 0
+    assert seen == ["b"]
+    assert table == {"a": 1}
+
+
+def test_register_indexed_string_too_long() -> None:
+    with pytest.raises(ValueError, match="Device class string too long"):
+        cg.register_indexed_string("abc", {}, 5, "device_class", max_len=2)

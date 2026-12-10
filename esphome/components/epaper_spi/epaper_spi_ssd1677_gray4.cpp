@@ -33,8 +33,10 @@ void EPaperSSD1677Gray4::plane_row(size_t y, uint8_t *out) {
 // the high bit of every pixel's level goes to the new (bw) plane
 // (0x24), the low bit to the old (red) plane (0x26)
 bool HOT EPaperSSD1677Gray4::transfer_data() {
-  if (this->is_partial_push_())
+  if (this->is_partial_refresh_())
     return EPaperSSD1677::transfer_data();
+  // Completing this transfer makes the previous frame whole, so refresh_screen() must not see a partial update
+  this->partial_ = false;
 
   auto start_time = millis();
   const bool first_pass = this->send_red_;
@@ -61,9 +63,10 @@ bool HOT EPaperSSD1677Gray4::transfer_data() {
   this->start_data_();
   while (this->current_data_index_ != this->y_high_) {
     const size_t src_row = this->current_data_index_ * this->row_width_ + this->x_low_ / 4;
-    for (size_t i = 0; i != plane_row_length; i++)
+    for (size_t i = 0; i != plane_row_length; i++) {
       bytes_to_send[i] =
           gray4_plane_byte(this->buffer_[src_row + 2 * i], this->buffer_[src_row + 2 * i + 1], first_pass);
+    }
     // What the next partial update compares against: the high bits, as a black-and-white frame.
     if (first_pass)
       this->record_sent_(this->current_data_index_ * plane_row_length, bytes_to_send, plane_row_length);
@@ -90,7 +93,7 @@ bool HOT EPaperSSD1677Gray4::transfer_data() {
 }
 
 void EPaperSSD1677Gray4::refresh_screen(bool partial) {
-  if (this->is_partial_push_()) {
+  if (this->is_partial_refresh_()) {
     ESP_LOGV(TAG, "Black-and-white partial refresh");
     // The border follows the LUT selected in 0x3C. The model's setting (sent with the init
     // sequence) picks the LUT that is white under the four-level waveform's inverted data; under
