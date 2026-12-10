@@ -2747,10 +2747,11 @@ TEST_F(RX8111Test, BootAlarmRetryDoesNotRedeliverWakeFlag) {
   this->rtc_.set_alarm_second(5);
   this->bus_.regs[CONTROL] = 0x08;
   this->bus_.regs[FLAG] = 0x08;
-  this->bus_.fail_write = CONTROL;
+  this->bus_.fail_write = MIN_ALARM;
   unsigned calls = 0;
   this->rtc_.add_on_alarm_callback([&calls]() { calls++; });
   this->rtc_.setup();
+  ASSERT_TRUE(this->rtc_.status_has_warning());
   this->bus_.fail_write = -1;
   this->advance_retry_();
   this->rtc_.update();
