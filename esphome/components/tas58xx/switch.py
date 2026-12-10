@@ -73,7 +73,8 @@ def _final_validate(config: ConfigType) -> ConfigType:
         )
     if all(entry[CONF_ALWAYS_ON] for entry in biquads):
         _LOGGER.warning(
-            "%s: %s has no effect: every EQ entry is always_on: true",
+            "%s: every EQ entry is always_on: true, so %s changes no filter; "
+            "turning it on or off will result in audio output muting briefly",
             dac[CONF_ID],
             CONF_EQ_MODE,
         )

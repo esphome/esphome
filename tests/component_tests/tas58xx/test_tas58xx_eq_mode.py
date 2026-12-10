@@ -202,14 +202,14 @@ def test_build_warnings(
 ) -> None:
     generate_main(EQ_MODE_YAML)
     assert (
-        "amp_all_on: eq_mode has no effect: every EQ entry is always_on: true"
-        in caplog.text
-    )
+        "amp_all_on: every EQ entry is always_on: true, so eq_mode changes no filter; "
+        "turning it on or off will result in audio output muting briefly"
+    ) in caplog.text
     assert (
         "amp_no_switch: raw_biquads: entry 1 (both): always_on: false has no effect without an "
         "eq_mode switch"
     ) in caplog.text
-    assert "amp_flat: eq_mode has no effect" not in caplog.text
+    assert "amp_flat: every EQ entry is always_on" not in caplog.text
     assert (
         "amp_flat: raw_biquads: entry 1 (both): always_on: false has no effect"
         not in caplog.text

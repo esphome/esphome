@@ -30,7 +30,7 @@ audio_dac:
     raw_biquads:
       - coefficients: [0.99980853, -1.99894535, 0.99915382, 1.99894535, -0.99896235]
         always_on: false
-  # Every entry always on: the switch has no effect
+  # Every entry always on: the switch changes no filter
   - platform: tas58xx
     model: tas5805m
     id: amp_all_on
