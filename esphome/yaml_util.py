@@ -70,12 +70,14 @@ _MERGE_WARNINGS_KEY = "yaml_dropped_merge_keys"
 
 
 def _record_dropped_merge_key(parent_file: Path, key: Any) -> None:
-    """Record a mapping key that a ``<<`` merge silently dropped.
+    """Record a mapping key silently dropped by an earlier ``<<`` merge.
 
-    Merge keys follow the YAML spec's shallow, first-wins semantics: a key that
-    already exists in the mapping (or came from an earlier merge) is discarded
-    rather than deep-merged the way ``packages:`` would combine it. We collect
-    these so a single warning can be emitted once the config is loaded.
+    Merge keys follow the YAML spec's shallow, first-wins semantics: when two
+    ``<<`` merges define the same key, the later one is discarded rather than
+    deep-merged the way ``packages:`` would combine it. Explicit keys written
+    in the mapping itself override merged keys intentionally and are not
+    recorded. We collect these so a single warning can be emitted once the
+    config is loaded.
     """
     esp_range = getattr(key, "esp_range", None)
     location = str(esp_range.start_mark) if esp_range is not None else str(parent_file)
@@ -847,7 +849,8 @@ class ESPHomeLoaderMixin:
         merge_pairs = []
         # A dict of seen keys so far, used to alert the user of duplicate keys and checking
         # which keys to merge.
-        # Value of dict items is the start mark of the previous declaration.
+        # Value of dict items is the start mark of the previous declaration, or None for
+        # keys inserted from a merge.
         seen_keys = {}
 
         for key_node, value_node in node.value:
@@ -939,9 +942,10 @@ class ESPHomeLoaderMixin:
                     #  turn according to its order in the sequence. Keys in mapping nodes earlier
                     #  in the sequence override keys specified in later mapping nodes."
                     #
-                    # This is a silent shallow drop (unlike `packages:`, which deep-merges).
-                    # Record it so a warning can be emitted after the config loads.
-                    _record_dropped_merge_key(self.name, key)
+                    # Only warn when an earlier merge (seen_keys[key] is None) drops this
+                    # key; explicit keys in the current mapping are intentional overrides.
+                    if seen_keys[key] is None:
+                        _record_dropped_merge_key(self.name, key)
                     continue
                 pairs.append((key, value))
                 # Add key node to seen keys, for sequence merge values.
