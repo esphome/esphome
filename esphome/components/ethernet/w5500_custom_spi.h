@@ -14,6 +14,13 @@
 #include <esp_eth.h>
 #endif
 
+// espressif/w5500 2.x (IDF 6.0+) nests the SPI and interrupt fields in a common `base` member.
+#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 0, 0)
+#define ESPHOME_W5500_CONFIG_BASE(config) ((config).base)
+#else
+#define ESPHOME_W5500_CONFIG_BASE(config) (config)
+#endif
+
 namespace esphome::ethernet {
 
 // Installs a custom W5500 SPI driver that offloads the bulk frame transfers off the busy-wait path.
