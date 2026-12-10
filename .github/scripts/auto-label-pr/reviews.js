@@ -3,6 +3,7 @@ const {
   CODEOWNERS_MARKER,
   TOO_BIG_MARKER,
   DEPRECATED_COMPONENT_MARKER,
+  PR_TEMPLATE_MARKER,
   ORG_FORK_MARKER
 } = require('./constants');
 
@@ -103,6 +104,20 @@ function generateReviewMessages(finalLabels, originalLabelCount, deprecatedInfo,
     messages.push(message);
   }
 
+  // PR template message
+  if (finalLabels.includes('needs-pr-template')) {
+    const message = `${PR_TEMPLATE_MARKER}\n### 📝 Pull Request Template\n\n` +
+      `Hey there @${prAuthor},\n` +
+      `The description of this pull request does not use the pull request template, so the type of ` +
+      `change, the test environment and the checklist are missing.\n\n` +
+      `Please edit the description so it follows the ` +
+      `[template](https://github.com/esphome/esphome/blob/dev/.github/PULL_REQUEST_TEMPLATE.md) ` +
+      `and fill in every section. There is no need to open a new pull request: this request is ` +
+      `removed automatically once the description uses the template.`;
+
+    messages.push(message);
+  }
+
   return messages;
 }
 
@@ -114,7 +129,7 @@ async function handleReviews(github, context, finalLabels, originalLabelCount, d
 
   const reviewMessages = generateReviewMessages(finalLabels, originalLabelCount, deprecatedInfo, prFiles, totalAdditions, totalDeletions, prAuthor, MAX_LABELS, TOO_BIG_THRESHOLD);
   const hasReviewableLabels = finalLabels.some(label =>
-    ['too-big', 'needs-codeowners', 'deprecated-component'].includes(label)
+    ['too-big', 'needs-codeowners', 'needs-pr-template', 'deprecated-component'].includes(label)
   );
 
   const { data: reviews } = await github.rest.pulls.listReviews({

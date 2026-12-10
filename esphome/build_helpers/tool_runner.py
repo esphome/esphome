@@ -27,6 +27,8 @@ UTF8_CODEPAGE = 65001
 # Same pattern idf.py uses to spot ninja status lines (``is_progression``).
 _PROGRESS = re.compile(r"^\[\d+/\d+\]|.*\(\d+ \%\)$")
 _READ_SIZE = 65536
+# Body of a cmake message() block: indented text, the call stack heading, blank lines.
+_BLOCK_BODY = re.compile(r"\s|Call Stack \(most recent call first\):|$")
 
 
 def _get_kernel32() -> Any | None:
@@ -96,20 +98,43 @@ class ToolOutput(RedirectText):
     """RedirectText that can collapse ninja status lines into one line.
 
     With ``progress`` each ``[n/m]`` line overwrites the previous one, the
-    way idf.py shows a build.
+    way idf.py shows a build. A line matching ``filter_blocks`` is dropped
+    with the indented body and call stack cmake prints under it.
     """
 
     def __init__(
-        self, out: TextIO, filter_lines: list[str] | None, progress: bool
+        self,
+        out: TextIO,
+        filter_lines: list[str] | None,
+        progress: bool,
+        *,
+        filter_blocks: list[str] | None = None,
     ) -> None:
         super().__init__(out, filter_lines=filter_lines)
         self._progress = progress
         self._on_progress_line = False
+        self._block_pattern = (
+            re.compile("|".join(f"(?:{p})" for p in filter_blocks))
+            if filter_blocks
+            else None
+        )
+        self._in_block = False
 
     def _splits_lines(self) -> bool:
-        return self._progress or super()._splits_lines()
+        return (
+            self._progress or self._block_pattern is not None or super()._splits_lines()
+        )
 
     def _emit_line(self, line: str) -> None:
+        if self._block_pattern is not None:
+            text = ANSI_ESCAPE.sub("", line).rstrip()
+            self._in_block = bool(
+                self._block_pattern.match(text)
+                or (self._in_block and _BLOCK_BODY.match(text))
+            )
+            if self._in_block:
+                self._drop_line(line)
+                return
         if self._progress and _PROGRESS.match(line):
             if self._is_filtered(line):
                 self._drop_line(line)
@@ -140,6 +165,7 @@ def run_build_tool(
     cwd: Path,
     env: dict[str, str],
     filter_lines: list[str] | None = None,
+    filter_blocks: list[str] | None = None,
     progress: bool = False,
     log_path: Path | None = None,
 ) -> int:
@@ -151,7 +177,7 @@ def run_build_tool(
     """
     _LOGGER.debug("Running: %s", " ".join(shlex_quote(arg) for arg in cmd))
     _LOGGER.debug("  in directory: %s", cwd)
-    output = ToolOutput(sys.stdout, filter_lines, progress)
+    output = ToolOutput(sys.stdout, filter_lines, progress, filter_blocks=filter_blocks)
     decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
     if log_path is not None:
         log_path.parent.mkdir(parents=True, exist_ok=True)

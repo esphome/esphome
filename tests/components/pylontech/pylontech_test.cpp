@@ -224,13 +224,29 @@ TEST_F(PylontechTest, NewerFirmwareSkipsIdColumns) {
   EXPECT_EQ(b1.mostempr, 16600);
 }
 
-TEST_F(PylontechTest, OverlongHeaderStillSetsTheColumnLayout) {
-  // Past the 199 character line limit: the line is dropped but its start still selects the layout
-  const std::string pad(40, ' ');
-  std::string new_header(NEW_HEADER);
-  new_header.insert(new_header.size() - 2, pad + "Extra.St");
-  ASSERT_GT(new_header.size(), 201u);
-  this->uart_.push_rx({new_header, NEW_BAT1});
+// Appends columns after the last one, so the line has the given length with its "\r\n"
+static std::string padded(const char *line, size_t length) {
+  std::string s(line);
+  s.insert(s.size() - 2, std::string(length - s.size() - 8, ' ') + "Extra.St");
+  return s;
+}
+
+TEST_F(PylontechTest, LinesOver200CharactersAreParsed) {
+  // Some firmware pads its columns, so MosTempr sits past the 200th character
+  std::string line(NEW_BAT1);
+  line.insert(line.find("16600"), 60, ' ');
+  ASSERT_GT(line.find("16600"), 200u);
+  this->uart_.push_rx({padded(NEW_HEADER, 240), line});
+  this->hub_.loop();
+  this->hub_.loop();
+  ASSERT_EQ(this->published_().size(), 1u);
+  EXPECT_EQ(this->published_()[0].thigh, 14500);
+  EXPECT_EQ(this->published_()[0].mostempr, 16600);
+}
+
+TEST_F(PylontechTest, OverlongLinesAreParsedFromTheirStart) {
+  // Past the 255 character line limit: the start of each line is still parsed
+  this->uart_.push_rx({padded(NEW_HEADER, 300), padded(NEW_BAT1, 300)});
   this->hub_.loop();
   this->hub_.loop();
   ASSERT_EQ(this->published_().size(), 1u);
@@ -238,15 +254,35 @@ TEST_F(PylontechTest, OverlongHeaderStillSetsTheColumnLayout) {
   EXPECT_EQ(this->published_()[0].mostempr, 16600);
 
   // An overlong older header switches back
-  std::string old_header(HEADER);
-  old_header.insert(old_header.size() - 2, pad + pad + "Extra.St");
-  ASSERT_GT(old_header.size(), 201u);
-  this->uart_.push_rx({old_header, BAT1});
+  this->uart_.push_rx({padded(HEADER, 300), padded(BAT1, 300), BAT2});
   this->hub_.loop();
   this->hub_.loop();
-  ASSERT_EQ(this->published_().size(), 2u);
+  this->hub_.loop();
+  ASSERT_EQ(this->published_().size(), 3u);
   EXPECT_EQ(this->published_()[1].thigh, 25000);
   EXPECT_EQ(this->published_()[1].mostempr, 22700);
+  // The dropped rest of the long line does not disturb the next one
+  EXPECT_EQ(this->published_()[2].volt, 46012);
+}
+
+TEST_F(PylontechTest, OverlongLineCutBeforeMosTemprIsRejected) {
+  std::string line(BAT1);
+  line.insert(line.find("22700"), 200, ' ');
+  this->uart_.push_rx({HEADER, line});
+  this->hub_.loop();
+  this->hub_.loop();
+  EXPECT_TRUE(this->published_().empty());
+}
+
+TEST_F(PylontechTest, OverlongLineCutInsideMosTemprIsRejected) {
+  // The 255 character limit leaves "227" of "22700"
+  std::string line(BAT1);
+  line.insert(line.find("22700"), 252 - line.find("22700"), ' ');
+  ASSERT_EQ(line.find("22700"), 252u);
+  this->uart_.push_rx({HEADER, line});
+  this->hub_.loop();
+  this->hub_.loop();
+  EXPECT_TRUE(this->published_().empty());
 }
 
 TEST_F(PylontechTest, BatteryWithoutListenerIsIgnored) {

@@ -53,10 +53,9 @@ CONF_MIN_DISTANCE = "min_distance"
 DEFAULT_ADDRESS = 0x29
 
 validate_distance_mode = cv.enum(DISTANCE_MODES, lower=True)
-validate_timing_budget = cv.All(
-    cv.positive_time_period_milliseconds,
-    # ST's driver caps the VL53L4CX at 200 ms
-    cv.Range(min=cv.TimePeriod(milliseconds=10), max=cv.TimePeriod(milliseconds=200)),
+# ST's driver caps the VL53L4CX at 200 ms
+validate_timing_budget = cv.time_period_range(
+    cv.positive_time_period_milliseconds, min="10ms", max="200ms"
 )
 DEFAULT_TIMING_BUDGET = cv.TimePeriod(milliseconds=33)
 RECOMMENDED_FREQUENCY = 400_000

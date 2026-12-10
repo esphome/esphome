@@ -144,6 +144,18 @@ template<> constexpr int64_t byteswap(int64_t n) { return __builtin_bswap64(n); 
 /// @name Container utilities
 ///@{
 
+/// Read-only view of bytes in a buffer owned elsewhere, valid only until that buffer is written again.
+/// Converts to std::vector, so lambdas written for a std::vector argument keep working.
+class ByteView : public std::span<const uint8_t> {
+ public:
+  using std::span<const uint8_t>::span;
+  operator std::vector<uint8_t>() const { return {this->begin(), this->end()}; }  // NOLINT(google-explicit-constructor)
+  // std::vector's own operator== is a template, so the conversion above is not tried for it
+  bool operator==(const std::vector<uint8_t> &rhs) const {
+    return std::equal(this->begin(), this->end(), rhs.begin(), rhs.end());
+  }
+};
+
 /// Lightweight read-only view over a const array stored in RODATA (will typically be in flash memory).
 /// Iterators are raw pointers like FixedVector. With Owning = true it can also hold a heap copy it
 /// owns (see the specialization below); the default view never frees and has no extra cost.
@@ -1679,6 +1691,17 @@ template<typename T, enable_if_t<(std::is_same<T, float>::value), int> = 0>
 optional<T> parse_number(const std::string &str) {
   return parse_number<T>(str.c_str());
 }
+/// Parse a number from a StringRef without building a std::string; input of 32 characters or more falls back to one.
+/// S is a template parameter so this compiles while StringRef is only forward-declared here.
+template<typename T, typename S>
+  requires std::same_as<S, StringRef> && (std::is_integral_v<T> || std::is_same_v<T, float>)
+optional<T> parse_number(const S &str) {
+  char buf[32];
+  if (str.size() >= sizeof(buf))
+    return parse_number<T>(str.str());
+  buf[str.copy(buf, sizeof(buf) - 1)] = '\0';
+  return parse_number<T>(buf);
+}
 
 /** Parse bytes from a hex-encoded string into a byte array.
  *
@@ -1872,6 +1895,12 @@ template<size_t N, size_t M> inline char *format_hex_to(char (&buffer)[N], const
   return format_hex_to(buffer, data.data(), data.size());
 }
 
+/// Format a ByteView as lowercase hex to buffer, without the copy its std::vector conversion makes.
+template<size_t N, typename T, enable_if_t<std::is_same<T, ByteView>::value, int> = 0>
+inline char *format_hex_to(char (&buffer)[N], const T &data) {
+  return format_hex_to(buffer, data.data(), data.size());
+}
+
 /// Calculate buffer size needed for format_hex_to: "XXXXXXXX...\0" = bytes * 2 + 1
 constexpr size_t format_hex_size(size_t byte_count) { return byte_count * 2 + 1; }
 
@@ -1930,6 +1959,12 @@ inline char *format_hex_pretty_to(char (&buffer)[N], const std::vector<uint8_t> 
 /// Format std::array<uint8_t, M> as uppercase hex with separator to buffer.
 template<size_t N, size_t M>
 inline char *format_hex_pretty_to(char (&buffer)[N], const std::array<uint8_t, M> &data, char separator = ':') {
+  return format_hex_pretty_to(buffer, data.data(), data.size(), separator);
+}
+
+/// Format a ByteView as uppercase hex with separator to buffer, without the copy its std::vector conversion makes.
+template<size_t N, typename T, enable_if_t<std::is_same<T, ByteView>::value, int> = 0>
+inline char *format_hex_pretty_to(char (&buffer)[N], const T &data, char separator = ':') {
   return format_hex_pretty_to(buffer, data.data(), data.size(), separator);
 }
 
@@ -2188,8 +2223,31 @@ template<typename... Ts> struct Callback<void(Ts...)> {
   }
 };
 
+/// Single subscriber slot: an instance pointer plus a plain function pointer, two words, trivially copyable.
+/// Built by aggregate init:
+///   InstanceCallback<void(int)> cb{this, [](void *self, int x) { static_cast<MyComponent *>(self)->on_x(x); }};
+/// A slot initialised with {} is unset; callers check is_set() before invoke(). The members have no default
+/// initialisers so that arrays of slots (StaticVector) are not zeroed at construction, so a class member slot
+/// must be declared with {} (`InstanceCallback<void(int)> cb_{};`) or is_set() reads an indeterminate pointer.
+template<typename X> struct InstanceCallback;
+
+template<typename R, typename... Ts> struct InstanceCallback<R(Ts...)> {
+  void *instance;
+  R (*fn)(void *instance, Ts...);
+
+  bool is_set() const { return this->fn != nullptr; }
+  R invoke(Ts... args) const { return this->fn(this->instance, std::forward<Ts>(args)...); }
+};
+
 /// Grow a CallbackManager's backing array to exactly size+1. Defined in helpers.cpp.
 void *callback_manager_grow(void *data, uint16_t size, uint16_t &capacity, size_t elem_size);
+
+/// Header of a LazyCallbackManager block; the callbacks follow it in the same allocation.
+struct alignas(void *) CallbackBlockHeader {
+  uint16_t size;
+};
+/// Append one entry to a LazyCallbackManager block (null for none), reallocating it. Defined in helpers.cpp.
+void callback_block_append(CallbackBlockHeader *&block, const void *entry, size_t elem_size);
 
 template<typename... X> class CallbackManager;
 
@@ -2246,7 +2304,6 @@ template<typename... Ts> class CallbackManager<void(Ts...)> {
   void operator()(const Ts &...args) { this->call(args...); }
 
  protected:
-  template<typename...> friend class LazyCallbackManager;
   /// Non-template core to avoid code duplication per lambda type.
   /// Inline fast path; cold growth path is in helpers.cpp via callback_manager_grow().
   void add_(CbType cb) {
@@ -2303,19 +2360,22 @@ template<typename... X> class LazyCallbackManager;
  *
  * Memory overhead comparison (32-bit systems):
  * - CallbackManager: 8 bytes (pointer + uint16 size + uint16 capacity)
- * - LazyCallbackManager: 4 bytes (nullptr pointer)
+ * - LazyCallbackManager: 4 bytes (nullptr pointer); the first add() allocates one block holding
+ *   the count and the callbacks, and each later add() grows it by one entry
  *
- * Uses plain pointer instead of unique_ptr to avoid template instantiation overhead.
  * The class is explicitly non-copyable/non-movable for Rule of Five compliance.
  *
  * @tparam Ts The arguments for the callbacks, wrapped in void().
  */
 template<typename... Ts> class LazyCallbackManager<void(Ts...)> {
+  using CbType = Callback<void(Ts...)>;
+  static_assert(std::is_trivially_copyable_v<CbType>, "Callback must be trivially copyable");
+  static_assert(alignof(CbType) <= alignof(CallbackBlockHeader), "callbacks must fit the block alignment");
+
  public:
   LazyCallbackManager() = default;
-  /// Destructor - clean up allocated CallbackManager if any.
   /// In practice this never runs (entities live for device lifetime) but included for correctness.
-  ~LazyCallbackManager() { delete this->callbacks_; }
+  ~LazyCallbackManager() { ::operator delete(this->block_); }
 
   // Non-copyable and non-movable (entities are never copied or moved)
   LazyCallbackManager(const LazyCallbackManager &) = delete;
@@ -2323,55 +2383,49 @@ template<typename... Ts> class LazyCallbackManager<void(Ts...)> {
   LazyCallbackManager(LazyCallbackManager &&) = delete;
   LazyCallbackManager &operator=(LazyCallbackManager &&) = delete;
 
-  /// Add any callable. Allocates the underlying CallbackManager on first use.
-  template<typename F> void add(F &&callback) { this->add_(Callback<void(Ts...)>::create(std::forward<F>(callback))); }
+  /// Add any callable. Allocates the block on first use.
+  template<typename F> void add(F &&callback) { this->add_(CbType::create(std::forward<F>(callback))); }
 
   /// Call all callbacks in this manager. No-op if no callbacks registered.
   /// The null check is always inline so an empty list costs no call.
-  inline void ESPHOME_ALWAYS_INLINE call(Ts... args) {
-    if (this->callbacks_ != nullptr)
-      call_all(this->callbacks_, args...);
+  inline void ESPHOME_ALWAYS_INLINE call(const Ts &...args) {
+    if (this->block_ != nullptr)
+      call_all(this->block_, args...);
   }
 
   /// Return the number of registered callbacks.
-  size_t size() const { return this->callbacks_ ? this->callbacks_->size() : 0; }
+  size_t size() const { return this->block_ ? this->block_->size : 0; }
 
   /// Check if any callbacks are registered.
-  bool empty() const { return this->callbacks_ == nullptr; }
+  bool empty() const { return this->block_ == nullptr; }
 
   /// Call all callbacks in this manager.
-  void operator()(Ts... args) { this->call(args...); }
+  void operator()(const Ts &...args) { this->call(args...); }
 
  protected:
   /// Non-template core to avoid code duplication per lambda type.
-  void add_(Callback<void(Ts...)> cb) {
-    if (!this->callbacks_) {
-      this->callbacks_ = new CallbackManager<void(Ts...)>();
-    }
-    this->callbacks_->add_(cb);
-  }
-  /// Allocated only by add_(), and nothing removes callbacks, so an allocated list is never empty.
-  CallbackManager<void(Ts...)> *callbacks_{nullptr};
+  void add_(CbType cb) { callback_block_append(this->block_, &cb, sizeof(CbType)); }
+  /// Allocated only by add_(), and nothing removes callbacks, so an allocated block is never empty.
+  CallbackBlockHeader *block_{nullptr};
 
  private:
+  static CbType *entries(CallbackBlockHeader *block) { return reinterpret_cast<CbType *>(block + 1); }
+
   template<typename T> struct FitsInRegisters : std::bool_constant<(sizeof(T) <= 2 * sizeof(void *))> {};
-  /// Small trivially copyable arguments by value: a reference makes every caller spill them to the stack.
-  /// Anything else borrows call()'s own copy so it is not copied once more, and references pass through.
+  /// Small trivially copyable arguments by value (a reference makes every caller spill them); others are borrowed.
   /// D defers the check to the first call, when Ts may be complete; the class itself accepts incomplete Ts.
   template<typename T, typename D> struct Arg {
     using type = std::conditional_t<
         std::conjunction_v<std::negation<std::is_reference<T>>, std::is_trivially_copyable<T>, FitsInRegisters<T>>, T,
-        T &>;
+        const T &>;
   };
 
   /// Left to GCC to inline: one call site inlines it, several share it out of line.
-  template<typename D = void>
-  static void call_all(CallbackManager<void(Ts...)> *cbs, typename Arg<Ts, D>::type... args) {
-    auto *it = cbs->data_;
-    auto *end = it + cbs->size_;
+  template<typename D = void> static void call_all(CallbackBlockHeader *block, typename Arg<Ts, D>::type... args) {
+    auto *it = entries(block);
+    auto *end = it + block->size;
     do {
-      // Each listener copies from a const source, as CallbackManager::call() does; references pass through.
-      it->call(static_cast<std::conditional_t<std::is_reference_v<Ts>, Ts, const Ts &>>(args)...);
+      it->call(args...);
     } while (++it != end);
   }
 };
@@ -2402,6 +2456,30 @@ template<typename T> class Deduplicator {
   bool has_value_{false};
   bool value_unknown_{false};
   T last_value_{};
+};
+
+/// Lets something happen at most once every \p INTERVAL_MS, such as a warning that could repeat on every loop.
+/// The first call passes, unless it lands in the last \p INTERVAL_MS before the 32-bit millis() wrap; it then waits
+/// at most one interval. \p now comes from the caller, usually App.get_loop_component_start_time().
+template<uint32_t INTERVAL_MS> class RateLimiter {
+  static_assert(INTERVAL_MS > 0, "RateLimiter interval must be non-zero");
+
+ public:
+  /// Returns true and starts a new interval if \p INTERVAL_MS has passed since the last one started.
+  bool allow(uint32_t now) {
+    if (!this->ready(now))
+      return false;
+    this->last_ = now;
+    return true;
+  }
+  /// For an action that can fail: check ready() first and call mark() only once it succeeded.
+  bool ready(uint32_t now) const { return now - this->last_ >= INTERVAL_MS; }
+  void mark(uint32_t now) { this->last_ = now; }
+  /// Lets the next call pass, with the same wrap caveat as the first call.
+  void reset() { this->last_ = 0u - INTERVAL_MS; }
+
+ protected:
+  uint32_t last_{0u - INTERVAL_MS};
 };
 
 /// Helper class to easily give an object a parent of type \p T.
