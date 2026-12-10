@@ -1,1 +1,2 @@
-<<: !include common-w5500.yaml
+packages:
+  ethernet: !include common-w5500.yaml
