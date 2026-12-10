@@ -419,7 +419,10 @@ def validate_light_esp32(config: ConfigType) -> ConfigType:
     if CONF_USE_DEVICE_TYPE not in config:
         config[CONF_USE_DEVICE_TYPE] = True
     elif not config[CONF_USE_DEVICE_TYPE]:
-        raise cv.Invalid("{CONF_USE_DEVICE_TYPE} cannot be set to `False` for lights.")
+        raise cv.Invalid(
+            f"'{CONF_USE_DEVICE_TYPE}' cannot be set to false for lights",
+            path=[CONF_USE_DEVICE_TYPE],
+        )
     ep = {
         DEVICE_TYPE: "CUSTOM_GATEWAY",
         CONF_CLUSTERS: [
