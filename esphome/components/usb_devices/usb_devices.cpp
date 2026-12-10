@@ -102,14 +102,21 @@ static void read_classes(USBDeviceEntry &entry, const usb_device_desc_t *dev, co
     add_class(entry, dev->bDeviceClass, dev->bDeviceSubClass, dev->bDeviceProtocol);
 }
 
-// Appends a UTF-16 string descriptor as ASCII (other characters become '?'), without trailing spaces
+// Appends a UTF-16 string descriptor as ASCII. Control characters (some devices pad with NULs) and the no-break
+// space become one space, without leading or trailing spaces; other characters become '?'.
 static size_t append_string(char *buf, size_t size, size_t pos, const usb_str_desc_t *desc) {
   if (desc == nullptr || desc->bLength <= 2)
     return pos;
+  const size_t start = pos;
   const size_t chars = (desc->bLength - 2) / 2;
   for (size_t i = 0; i < chars && pos + 1 < size; i++) {
     const uint16_t c = desc->wData[i];
-    buf[pos++] = (c >= 32 && c < 127) ? static_cast<char>(c) : '?';
+    if (c <= ' ' || c == 0x00A0) {
+      if (pos > start && buf[pos - 1] != ' ')
+        buf[pos++] = ' ';
+    } else {
+      buf[pos++] = c < 127 ? static_cast<char>(c) : '?';
+    }
   }
   while (pos > 0 && buf[pos - 1] == ' ')
     pos--;
