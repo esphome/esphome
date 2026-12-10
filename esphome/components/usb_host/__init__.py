@@ -325,6 +325,12 @@ async def to_code(config: ConfigType) -> None:
     set_idf_sdkconfig_default("CONFIG_USB_HOST_CONTROL_TRANSFER_MAX_SIZE", 1024)
     if config.get(CONF_ENABLE_HUBS):
         add_idf_sdkconfig_option("CONFIG_USB_HOST_HUBS_SUPPORTED", True)
+        # ESP-IDF resets a hub port once and talks to the device 30 ms later. A device that needs
+        # longer fails that first request and is never enumerated (seen with the second hub chip
+        # inside a 7-port Genesys Logic hub, 05E3:0610, which works with 100 ms).
+        set_idf_sdkconfig_default(
+            "CONFIG_USB_HOST_EXT_PORT_RESET_RECOVERY_DELAY_MS", 100
+        )
     if config.get(CONF_FULL_SPEED_ONLY):
         cg.add_define("USE_USB_HOST_FULL_SPEED_ONLY")
         # The wrappers are in libsrc.a, which the linker scans before the IDF libraries
