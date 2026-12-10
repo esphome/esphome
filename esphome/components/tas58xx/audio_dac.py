@@ -480,9 +480,9 @@ def _check_update_interval(config: ConfigType) -> ConfigType:
     return config
 
 
-def _has_eq_mode_switch(dac_id: ID) -> bool:
-    """Whether the DAC has an eq_mode switch (final validation)"""
-    return any(
+def eq_mode_switch_count(dac_id: ID) -> int:
+    """Number of eq_mode switches of the DAC (final validation)"""
+    return sum(
         CONF_EQ_MODE in entry
         for entry in fv.platform_entries(
             domain="switch", platform=DOMAIN, match={CONF_TAS58XX_ID: dac_id}
@@ -493,7 +493,7 @@ def _has_eq_mode_switch(dac_id: ID) -> bool:
 def _final_validate(config: ConfigType) -> ConfigType:
     if not (biquads := config.get(CONF_RAW_BIQUADS)):
         return config
-    if not _has_eq_mode_switch(config[CONF_ID]):
+    if not eq_mode_switch_count(config[CONF_ID]):
         for index, entry in enumerate(biquads):
             if not entry[CONF_ALWAYS_ON]:
                 _LOGGER.warning(

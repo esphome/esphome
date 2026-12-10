@@ -19,6 +19,7 @@ from .audio_dac import (
     CONF_RAW_BIQUADS,
     CONF_TAS58XX_ID,
     TAS58xx,
+    eq_mode_switch_count,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -57,7 +58,14 @@ CONFIG_SCHEMA = {
 def _final_validate(config: ConfigType) -> ConfigType:
     if CONF_EQ_MODE not in config:
         return config
-    dac = fv.get_declaring_config(config[CONF_TAS58XX_ID])
+    dac_id = config[CONF_TAS58XX_ID]
+    # The amplifier keeps one EQ switch, so a second one would not show the EQ state
+    if eq_mode_switch_count(dac_id) > 1:
+        raise cv.Invalid(
+            f"Only one tas58xx '{CONF_EQ_MODE}' switch is allowed per audio_dac ('{dac_id}')",
+            [CONF_EQ_MODE],
+        )
+    dac = fv.get_declaring_config(dac_id)
     if not (biquads := dac.get(CONF_RAW_BIQUADS)):
         raise cv.Invalid(
             f"'{CONF_EQ_MODE}' needs at least one EQ entry on the tas58xx ({CONF_RAW_BIQUADS})",

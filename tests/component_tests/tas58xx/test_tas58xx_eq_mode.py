@@ -238,6 +238,38 @@ def test_eq_mode_needs_an_eq_entry() -> None:
         _final_validate({audio_dac.CONF_TAS58XX_ID: ID("amp"), "eq_mode": {}})
 
 
+def test_second_eq_mode_switch_for_one_amplifier_rejected(
+    set_core_config: SetCoreConfigCallable,
+) -> None:
+    """The amplifier keeps one EQ switch, so a second one would not show the EQ state."""
+    entry = {"platform": "tas58xx", "tas58xx_id": "amp", "eq_mode": {}}
+    set_core_config(
+        PlatformFramework.ESP32_IDF, full_config={"switch": [entry, dict(entry)]}
+    )
+    with pytest.raises(
+        cv.Invalid,
+        match=r"Only one tas58xx 'eq_mode' switch is allowed per audio_dac \('amp'\)",
+    ) as error:
+        _final_validate(entry)
+    assert error.value.path == ["eq_mode"]
+
+
+def test_eq_mode_switch_count(set_core_config: SetCoreConfigCallable) -> None:
+    """Only the amplifier's eq_mode switches count, not its activate switch or another amplifier's."""
+    set_core_config(
+        PlatformFramework.ESP32_IDF,
+        full_config={
+            "switch": [
+                {"platform": "tas58xx", "tas58xx_id": "amp", "activate": {}},
+                {"platform": "tas58xx", "tas58xx_id": "amp", "eq_mode": {}},
+                {"platform": "tas58xx", "tas58xx_id": "amp_b", "eq_mode": {}},
+            ]
+        },
+    )
+    assert audio_dac.eq_mode_switch_count("amp") == 1
+    assert audio_dac.eq_mode_switch_count("amp_b") == 1
+
+
 @pytest.mark.parametrize(
     "option",
     [
