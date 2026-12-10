@@ -42,6 +42,8 @@ def test_position_calibration_valid(points: list[str] | str, expected: list) -> 
         (["50% -> 30%", "50.000001% -> 31%"], "Each time must be later", 1),
         (["50% 30%"], "written 'time -> position'", 0),
         (["50 -> 30%"], "percent sign", 0),
+        # NaN never reaches the ordering checks, where every comparison with it is false
+        (["50% -> nan%"], "at least 0", 0),
         ([], "length", None),
     ],
 )
