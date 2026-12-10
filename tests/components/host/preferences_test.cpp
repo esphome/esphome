@@ -34,15 +34,15 @@ class ScopedEnvVar {
   bool was_set_{false};
 };
 
+// The prefs file is named after the generated App name
+static std::string prefs_file_name() { return App.get_name().str() + ".prefs"; }
+
 class HostPreferencesTest : public ::testing::Test {
  protected:
   void SetUp() override {
     // Create a unique temp directory for this test
     this->temp_dir_ = fs::temp_directory_path() / "esphome_prefs_test";
     fs::create_directories(this->temp_dir_);
-
-    // Set up App name — string literal has static storage so StringRef is safe
-    App.pre_setup("test_prefs", 10, "", 0);
   }
 
   void TearDown() override {
@@ -92,7 +92,7 @@ TEST_F(HostPreferencesTest, PrefDirSet_SaveAndSync) {
   EXPECT_TRUE(prefs.sync());
 
   // Verify file was created in ESPHOME_PREFDIR
-  auto expected_file = prefdir / "test_prefs.prefs";
+  auto expected_file = prefdir / prefs_file_name();
   EXPECT_TRUE(fs::exists(expected_file));
 }
 
@@ -110,7 +110,7 @@ TEST_F(HostPreferencesTest, HomeSet_SaveAndSync) {
   EXPECT_TRUE(prefs.sync());
 
   // Verify file was created in HOME/.esphome/prefs
-  auto expected_file = home / ".esphome" / "prefs" / "test_prefs.prefs";
+  auto expected_file = home / ".esphome" / "prefs" / prefs_file_name();
   EXPECT_TRUE(fs::exists(expected_file));
 }
 
@@ -129,8 +129,8 @@ TEST_F(HostPreferencesTest, PrefDirTakesPrecedenceOverHome) {
   EXPECT_TRUE(prefs.sync());
 
   // File should be in ESPHOME_PREFDIR, not HOME
-  auto prefdir_file = prefdir / "test_prefs.prefs";
-  auto home_file = home / ".esphome" / "prefs" / "test_prefs.prefs";
+  auto prefdir_file = prefdir / prefs_file_name();
+  auto home_file = home / ".esphome" / "prefs" / prefs_file_name();
   EXPECT_TRUE(fs::exists(prefdir_file));
   EXPECT_FALSE(fs::exists(home_file));
 }

@@ -1,0 +1,58 @@
+esphome:
+  name: test
+
+esp8266:
+  board: d1_mini
+
+i2c:
+  sda: GPIO4
+  scl: GPIO5
+
+sensor:
+  - platform: sht4x
+    id: sht_default
+    address: 0x44
+  - platform: sht4x
+    id: sht_high_long
+    address: 0x45
+    precision: Med
+    heater_power: High
+    heater_time: Long
+    heater_max_duty: 0.02
+  - platform: sht4x
+    id: sht_high_short
+    address: 0x46
+    precision: Low
+    heater_power: High
+    heater_time: Short
+    heater_max_duty: 0.03
+  - platform: sht4x
+    id: sht_med_long
+    address: 0x47
+    heater_power: Med
+    heater_time: Long
+    heater_max_duty: 0.007
+  - platform: sht4x
+    id: sht_med_short
+    address: 0x48
+    heater_power: Med
+    heater_time: Short
+    heater_max_duty: 0.05
+  - platform: sht4x
+    id: sht_low_long
+    address: 0x49
+    heater_power: Low
+    heater_time: Long
+    heater_max_duty: 0.013
+  - platform: sht4x
+    id: sht_low_short
+    address: 0x4A
+    heater_power: Low
+    heater_time: Short
+    heater_max_duty: 0.001
+  - platform: sht4x
+    id: sht_duty_zero
+    address: 0x4B
+    heater_power: Low
+    heater_time: Short
+    heater_max_duty: 0
