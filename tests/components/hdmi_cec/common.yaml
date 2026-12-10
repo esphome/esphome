@@ -5,6 +5,7 @@ hdmi_cec:
   physical_address: 0x4000
   osd_name: ESPHome
   promiscuous_mode: true
+  decode_messages: ${use_decoder}
   on_message:
     - opcode: 0x8F  # Give Device Power Status
       then:

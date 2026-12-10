@@ -1,5 +1,6 @@
 substitutions:
   cec_pin: P6
+  use_decoder: true
 
 packages:
   hdmi_cec: !include common.yaml
