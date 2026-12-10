@@ -72,9 +72,7 @@ def _final_validate(config: ConfigType) -> None:
     owned_keys = [CONF_TCP_UART_ID]
     server = config[CONF_ROLE] == "server"
     # One RFC 2217 session has one decoder and one line state; several connections would share them.
-    link = full_config.get_config_for_path(
-        full_config.get_path_for_id(config[CONF_TCP_UART_ID])[:-1]
-    )
+    link = fv.get_declaring_config(config[CONF_TCP_UART_ID])
     if link.get(CONF_MAX_CONNECTIONS, 1) > 1:
         raise cv.Invalid(
             f"tcp_uart_id must have {CONF_MAX_CONNECTIONS} 1, an RFC 2217 session needs a single connection.",
