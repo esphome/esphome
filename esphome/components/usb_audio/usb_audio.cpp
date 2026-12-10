@@ -2,6 +2,7 @@
 
 #ifdef USE_USB_AUDIO
 
+#include <esp_heap_caps.h>
 #include <algorithm>
 #include <cinttypes>
 #include <cmath>
@@ -31,6 +32,8 @@ static constexpr uint32_t CONTROL_RETRY_MS = 100;
 // A failed close is retried up to this many times, this far apart, before the handle is given up.
 static constexpr uint8_t MAX_CLOSE_ATTEMPTS = 5;
 static constexpr uint32_t CLOSE_RETRY_MS = 500;
+static constexpr uint32_t SPEAKER_OPEN_RETRY_MS = 500;
+static constexpr uint32_t SPEAKER_OPEN_RETRY_TIMEOUT_ID = 0;
 
 static const LogString *endpoint_name(Endpoint endpoint) {
   return endpoint == Endpoint::SPEAKER ? LOG_STR("Speaker") : LOG_STR("Microphone");
@@ -159,7 +162,9 @@ void USBAudioComponent::resume(Endpoint endpoint) {
   const uac_host_device_handle_t handle = ep.handle;
   if (handle == nullptr) {
     if (ep.open_failed && !ep.open_pending) {
-      // The device is still plugged in but its last open failed; try again for this start.
+      if (endpoint == Endpoint::SPEAKER) {
+        this->cancel_timeout(SPEAKER_OPEN_RETRY_TIMEOUT_ID);
+      }
       ep.open_failed = false;
       this->open_stream_(endpoint, ep.failed_addr, ep.failed_iface);
       return;
@@ -268,7 +273,13 @@ esp_err_t USBAudioComponent::write_speaker(const uint8_t *data, size_t length, u
 
 void USBAudioComponent::process_event_(const USBAudioEvent &event, uint32_t now) {
   switch (event.type) {
-    case USBAudioEvent::Type::CONNECTED: {
+    case USBAudioEvent::Type::CONNECTED:
+      if (event.endpoint == Endpoint::SPEAKER) {
+        this->cancel_timeout(SPEAKER_OPEN_RETRY_TIMEOUT_ID);
+        this->speaker_open_retry_allowed_ = true;
+      }
+      [[fallthrough]];
+    case USBAudioEvent::Type::QUEUE_OPEN: {
       auto &ep = this->endpoint_(event.endpoint);
       if (ep.closing != nullptr) {
         // A device that came back waits until its old handle is closed; the queue keeps draining meanwhile, so the
@@ -326,7 +337,7 @@ void USBAudioComponent::open_stream_(Endpoint endpoint, uint8_t addr, uint8_t if
   if (!this->queue_op_(op)) {
     // The event is already off the queue, so post it again for a later loop() instead of losing the device.
     USBAudioEvent event;
-    event.type = USBAudioEvent::Type::CONNECTED;
+    event.type = USBAudioEvent::Type::QUEUE_OPEN;
     event.endpoint = endpoint;
     event.addr = addr;
     event.iface_num = iface_num;
@@ -359,7 +370,14 @@ void USBAudioComponent::on_opened_(const USBAudioEvent &event) {
       this->open_stream_(event.endpoint, ep.deferred_addr, ep.deferred_iface);
       return;
     }
-    // Keep where the device is, so the next start() retries the open without a replug.
+    if (event.endpoint == Endpoint::SPEAKER && this->speaker_open_retry_allowed_) {
+      this->speaker_open_retry_allowed_ = false;
+      // An output router can wait for availability before it requests playback.
+      this->set_timeout(SPEAKER_OPEN_RETRY_TIMEOUT_ID, SPEAKER_OPEN_RETRY_MS, [this] {
+        auto &speaker = this->endpoint_(Endpoint::SPEAKER);
+        this->open_stream_(Endpoint::SPEAKER, speaker.failed_addr, speaker.failed_iface);
+      });
+    }
     ep.open_failed = true;
     ep.failed_addr = event.addr;
     ep.failed_iface = event.iface_num;
@@ -626,6 +644,8 @@ void USBAudioComponent::run_op_(const Op &op) {
           .buffer_threshold = threshold,
           .callback = &USBAudioComponent::device_event_stub,
           .callback_arg = this,
+          // Large buffers do not fit in internal RAM next to WiFi and a display
+          .buffer_heap_caps = heap_caps_get_total_size(MALLOC_CAP_SPIRAM) > 0 ? MALLOC_CAP_SPIRAM : 0U,
       };
       uac_host_device_handle_t handle{nullptr};
       esp_err_t err = uac_host_device_open(&dev_cfg, &handle);

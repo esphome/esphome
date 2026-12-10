@@ -73,9 +73,8 @@ def _validate_num_leds(value: ConfigType) -> ConfigType:
 
 
 CONFIG_SCHEMA = cv.All(
-    light.ADDRESSABLE_LIGHT_SCHEMA.extend(
+    light.light_schema(BekenSPILEDStripLightOutput, light.LightType.ADDRESSABLE).extend(
         {
-            cv.GenerateID(CONF_OUTPUT_ID): cv.declare_id(BekenSPILEDStripLightOutput),
             cv.Required(CONF_PIN): cv.All(
                 pins.internal_gpio_output_pin_number, _validate_pin
             ),
