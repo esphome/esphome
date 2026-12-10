@@ -62,6 +62,20 @@ TEST(LR2021Rssi, APreambleFollowedByAHeaderIsNotCleared) {
   EXPECT_EQ(hw.irq, IRQ_PREAMBLE_DETECTED | IRQ_SYNC_HEADER_VALID);
 }
 
+TEST(LR2021Rssi, TheNextPacketsPreambleHoldsAfresh) {
+  RadioHardware hw;
+  hw.configure();
+  hw.irq = IRQ_PREAMBLE_DETECTED;
+  EXPECT_TRUE(std::isnan(rssi_at(hw, 1000)));
+  hw.irq |= IRQ_SYNC_HEADER_VALID;
+  hw.receive({0x11, 0x22});
+  hw.radio.loop();
+  hw.irq = IRQ_PREAMBLE_DETECTED;
+  EXPECT_TRUE(std::isnan(rssi_at(hw, 5000)));
+  EXPECT_TRUE(std::isnan(rssi_at(hw, 5001)));
+  EXPECT_EQ(hw.irq, IRQ_PREAMBLE_DETECTED);
+}
+
 struct HoldCase {
   uint8_t modulation;
   uint8_t spreading_factor;

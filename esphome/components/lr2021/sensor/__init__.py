@@ -11,9 +11,10 @@ from esphome.const import (
     STATE_CLASS_MEASUREMENT,
     UNIT_DECIBEL_MILLIWATT,
 )
+import esphome.final_validate as fv
 from esphome.types import ConfigType
 
-from .. import CONF_LR2021_ID, LR2021, lr2021_ns
+from .. import CONF_LR2021_ID, CONF_MODULATION, CONF_SYNC_VALUE, LR2021, lr2021_ns
 
 DEPENDENCIES = ["lr2021"]
 
@@ -66,6 +67,20 @@ CONFIG_SCHEMA = cv.All(
     ).extend(cv.polling_component_schema("10s")),
     _fits_buffer,
 )
+
+
+def _final_validate(config: ConfigType) -> ConfigType:
+    radio = fv.get_declaring_config(config[CONF_LR2021_ID])
+    if radio[CONF_MODULATION] != "LORA" and not radio[CONF_SYNC_VALUE]:
+        raise cv.Invalid(
+            f"Without LoRa modulation the radio needs a '{CONF_SYNC_VALUE}', so that the sensor can tell when a "
+            "packet is arriving and not count its power as noise",
+            path=[CONF_LR2021_ID],
+        )
+    return config
+
+
+FINAL_VALIDATE_SCHEMA = _final_validate
 
 
 async def to_code(config: ConfigType) -> None:

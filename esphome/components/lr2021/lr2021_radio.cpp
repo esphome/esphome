@@ -82,6 +82,7 @@ void LR2021Radio::listen_() {
   // A packet cut off by standby leaves its bytes in the FIFO, ahead of the next one, and its sync word or header flag
   // would keep is_receiving() true. A packet already received stays flagged for loop().
   this->commands_.clear_irqs(IRQ_PREAMBLE_DETECTED | IRQ_SYNC_HEADER_VALID);
+  this->preamble_seen_ = false;
   if (!this->packet_waiting_()) {
     this->commands_.clear_rx_fifo();
   }
@@ -353,6 +354,7 @@ RadioEffects LR2021Radio::receive_(bool holding, uint32_t now, std::span<uint8_t
     // Cleared before the read, so a packet that completes during the read raises the pin again.
     // A held packet keeps its IRQ until restoration.
     this->commands_.clear_irqs(status);
+    this->preamble_seen_ = false;
   }
   float rssi = 0, snr = 0;
   uint8_t length = 0;
