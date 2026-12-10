@@ -1,6 +1,11 @@
+import itertools
+import struct
+from typing import Any
+
 from esphome import automation
 from esphome.automation import maybe_simple_id
 import esphome.codegen as cg
+from esphome.config_helpers import filter_source_files_from_defines
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_DEVICE_CLASS,
@@ -244,6 +249,75 @@ async def new_cover(config: ConfigType, *args: SafeExpType) -> MockObj:
     return var
 
 
+# For covers that work out their position from how long the motor has run
+CONF_POSITION_CALIBRATION = "position_calibration"
+
+_CALIBRATION_POINT = cg.std_ns.class_("array").template(cg.float_, 2)
+
+
+def _validate_calibration_point(value: Any) -> list[float]:
+    value = cv.string(value)
+    if "->" not in value:
+        raise cv.Invalid(
+            "A calibration point is written 'time -> position', for example '50% -> 30%'"
+        )
+    time, position = value.split("->", 1)
+    return [cv.percentage(time.strip()), cv.percentage(position.strip())]
+
+
+def _as_float(value: float) -> float:
+    """Return ``value`` rounded as the C++ ``float`` it becomes."""
+    return struct.unpack("f", struct.pack("f", value))[0]
+
+
+def _validate_position_calibration(points: list[list[float]]) -> list[list[float]]:
+    # 0% -> 0% and 100% -> 100% are always part of the curve, so check each step along it, as the
+    # device sees it: two values that round to the same float would leave a segment of no width.
+    curve = [
+        [0.0, 0.0],
+        *([_as_float(time), _as_float(position)] for time, position in points),
+        [1.0, 1.0],
+    ]
+    for index, (prev, point) in enumerate(itertools.pairwise(curve)):
+        path = [min(index, len(points) - 1)]
+        if point[0] <= prev[0]:
+            raise cv.Invalid(
+                "Each time must be later than the one before, above 0% and below 100%",
+                path=path,
+            )
+        if point[1] <= prev[1]:
+            raise cv.Invalid(
+                "Each position must be higher than the one before, above 0% and below "
+                "100%; where the cover barely moves, use a small step such as 1%",
+                path=path,
+            )
+    return points
+
+
+POSITION_CALIBRATION_SCHEMA = cv.Schema(
+    {
+        cv.Optional(CONF_POSITION_CALIBRATION): cv.All(
+            cv.ensure_list(_validate_calibration_point),
+            cv.Length(min=1),
+            _validate_position_calibration,
+        ),
+    }
+)
+
+
+def add_position_calibration(var: MockObj, config: ConfigType) -> None:
+    """Give a cover its position calibration from ``POSITION_CALIBRATION_SCHEMA``, if it has one."""
+    if (points := config.get(CONF_POSITION_CALIBRATION)) is None:
+        return
+    cg.add_define("USE_COVER_POSITION_CALIBRATION")
+    table = cg.shared_progmem_array(
+        "cover_position_calibration",
+        _CALIBRATION_POINT,
+        [[0.0, 0.0], *points, [1.0, 1.0]],
+    )
+    cg.add(var.set_position_calibration(table))
+
+
 COVER_ACTION_SCHEMA = maybe_simple_id(
     {
         cv.Required(CONF_ID): cv.use_id(Cover),
@@ -305,3 +379,8 @@ automation.register_apply_condition(
 @coroutine_with_priority(CoroPriority.CORE)
 async def to_code(config: ConfigType) -> None:
     cg.add_global(cover_ns.using)
+
+
+FILTER_SOURCE_FILES = filter_source_files_from_defines(
+    {"position_calibration.cpp": "USE_COVER_POSITION_CALIBRATION"}
+)
