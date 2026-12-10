@@ -13,8 +13,6 @@ from esphome.const import (
     CONF_ON_EVENT,
     CONF_SECOND,
 )
-from esphome.core import ID
-from esphome.cpp_generator import MockObj, TemplateArgsType
 import esphome.final_validate as fv
 from esphome.types import ConfigType
 
@@ -43,7 +41,6 @@ CONF_ALARM_HOUR = "alarm_hour"
 CONF_ALARM_WEEKDAY = "alarm_weekday"
 CONF_ALARM_DAY = "alarm_day"
 CONF_ALARM_ENABLED = "alarm_enabled"
-CONF_PRESERVE_AIE = "preserve_aie"
 CONF_ON_ALARM = "on_alarm"
 CONF_TIMER_COUNT = "timer_count"
 CONF_TIMER_CLOCK = "timer_clock"
@@ -129,7 +126,6 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_ALARM_WEEKDAY): cv.int_range(min=1, max=7),
             cv.Optional(CONF_ALARM_DAY): cv.int_range(min=1, max=31),
             cv.Optional(CONF_ALARM_ENABLED): cv.boolean,
-            cv.Optional(CONF_PRESERVE_AIE): cv.boolean,
             cv.Optional(CONF_ON_ALARM): automation.validate_automation({}),
             cv.Optional(CONF_TIMER_COUNT): cv.int_range(min=1, max=0xFFFFFF),
             cv.Optional(CONF_TIMER_CLOCK, default="1hz"): cv.enum(
@@ -192,50 +188,32 @@ _validate_set_alarm = cv.All(
 )
 
 
-_SET_ALARM_SCHEMA = cv.All(
-    cv.Schema(
-        {
-            cv.Required(CONF_ID): cv.use_id(RX8111Component),
-            cv.Optional(CONF_SECOND): cv.templatable(cv.int_range(min=0, max=59)),
-            cv.Optional(CONF_MINUTE): cv.templatable(cv.int_range(min=0, max=59)),
-            cv.Optional(CONF_HOUR): cv.templatable(cv.int_range(min=0, max=23)),
-            cv.Optional(CONF_WEEKDAY): cv.templatable(cv.int_range(min=1, max=7)),
-            cv.Optional(CONF_DAY): cv.templatable(cv.int_range(min=1, max=31)),
-            cv.Optional(CONF_PRESERVE_AIE): cv.templatable(cv.boolean),
-        }
-    ),
-    _validate_set_alarm,
-)
-
-_set_alarm_builder = automation.apply_action_builder(
+automation.register_apply_action(
     "rx8111.set_alarm",
-    _SET_ALARM_SCHEMA,
+    cv.All(
+        cv.Schema(
+            {
+                cv.Required(CONF_ID): cv.use_id(RX8111Component),
+                cv.Optional(CONF_SECOND): cv.templatable(cv.int_range(min=0, max=59)),
+                cv.Optional(CONF_MINUTE): cv.templatable(cv.int_range(min=0, max=59)),
+                cv.Optional(CONF_HOUR): cv.templatable(cv.int_range(min=0, max=23)),
+                cv.Optional(CONF_WEEKDAY): cv.templatable(cv.int_range(min=1, max=7)),
+                cv.Optional(CONF_DAY): cv.templatable(cv.int_range(min=1, max=31)),
+            }
+        ),
+        _validate_set_alarm,
+    ),
     automation.ApplyCall(
-        "set_alarm({}, {}, {}, {}, {}, {})",
+        "set_alarm({}, {}, {}, {}, {})",
         (
             (CONF_SECOND, cg.uint16),
             (CONF_MINUTE, cg.uint16),
             (CONF_HOUR, cg.uint16),
             (CONF_WEEKDAY, cg.uint16),
             (CONF_DAY, cg.uint16),
-            (CONF_PRESERVE_AIE, cg.bool_),
         ),
     ),
 )
-
-
-@automation.register_action(
-    "rx8111.set_alarm", automation.ApplyAction, _SET_ALARM_SCHEMA, synchronous=True
-)
-async def set_alarm_to_code(
-    config: ConfigType,
-    action_id: ID,
-    template_arg: cg.TemplateArguments,
-    args: TemplateArgsType,
-) -> MockObj:
-    if CONF_PRESERVE_AIE not in config:
-        config = {**config, CONF_PRESERVE_AIE: cg.RawExpression("std::nullopt")}
-    return await _set_alarm_builder(config, action_id, template_arg, args)
 
 
 # The alarm registers hold a day of month, so the target must stay inside the current month cycle
@@ -286,7 +264,6 @@ async def to_code(config: ConfigType) -> None:
         )
     )
     cg.add(var.set_alarm_explicitly_configured(CONF_ALARM_ENABLED in config))
-    cg.add_optional(var.set_preserve_aie, config.get(CONF_PRESERVE_AIE))
     if (count := config.get(CONF_TIMER_COUNT)) is not None:
         cg.add(var.set_timer_count(count))
         cg.add(var.set_timer_clock(config[CONF_TIMER_CLOCK]))

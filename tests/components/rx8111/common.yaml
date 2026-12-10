@@ -12,14 +12,12 @@ esphome:
       - rx8111.set_alarm:
           id: rtc
           day: 15
-          preserve_aie: false
       - rx8111.schedule_alarm_in:
           id: rtc
           duration: 2min
       - rx8111.set_alarm:
           id: rtc
           minute: !lambda return uint16_t{15};
-          preserve_aie: !lambda return true;
       - rx8111.schedule_alarm_in:
           id: rtc
           duration: !lambda return uint32_t{60};
@@ -43,7 +41,6 @@ time:
     id: rtc
     i2c_id: i2c_bus
     alarm_enabled: true
-    preserve_aie: true
     alarm_second: 0
     alarm_minute: 30
     alarm_hour: 7

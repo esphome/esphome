@@ -2229,32 +2229,31 @@ TEST_F(RX8111Test, AlarmI2CFailureLeavesInterruptDisabled) {
   EXPECT_TRUE(this->rtc_.status_has_warning());
 }
 
-TEST_F(RX8111Test, RuntimeAlarmPreserveAIEOverrideAndInheritance) {
+TEST_F(RX8111Test, AlarmProgrammingKeepsAssertedInterrupt) {
   this->rtc_.set_alarm_enabled(true);
   this->bus_.regs[CONTROL] = 0x5C;
-  this->bus_.regs[FLAG] = 0x08;
-  ASSERT_TRUE(this->rtc_.set_alarm(5, 0, 0, 0xFF, 0xFF, true));
+  this->bus_.regs[FLAG] = 0x08;  // AF latched, so /INT is asserted
+  ASSERT_TRUE(this->rtc_.set_alarm(5, 0, 0, 0xFF, 0xFF));
   EXPECT_EQ(this->bus_.control_writes, 0U);
   EXPECT_EQ(this->bus_.regs[SEC_ALARM], 5);
   EXPECT_EQ(this->bus_.regs[CONTROL], 0x5C);
   EXPECT_EQ(this->bus_.regs[FLAG], 0x08);
-
-  this->rtc_.set_preserve_aie(true);
-  ASSERT_TRUE(this->rtc_.set_alarm(6, 0, 0, 0xFF, 0xFF));
-  EXPECT_EQ(this->bus_.control_writes, 0U);
-  ASSERT_TRUE(this->rtc_.set_alarm(7, 0, 0, 0xFF, 0xFF, false));
-  EXPECT_EQ(this->bus_.control_writes, 2U);
-  EXPECT_EQ(this->bus_.regs[CONTROL], 0x5C);
-  EXPECT_EQ(this->bus_.regs[FLAG], 0x08);
 }
 
-TEST_F(RX8111Test, FailedAlarmProgrammingPreservesAIE) {
+TEST_F(RX8111Test, AlarmProgrammingDisablesInterruptWithoutLatchedFlag) {
   this->rtc_.set_alarm_enabled(true);
-  this->rtc_.set_preserve_aie(true);
-  this->bus_.fail_write = MIN_ALARM;
-  EXPECT_FALSE(this->rtc_.set_alarm(5, 0, 0, 0xFF, 0xFF));
-  EXPECT_EQ(this->bus_.regs[CONTROL], 0);
+  this->bus_.regs[CONTROL] = 0x5C;
+  ASSERT_TRUE(this->rtc_.set_alarm(5, 0, 0, 0xFF, 0xFF));
+  EXPECT_EQ(this->bus_.control_writes, 2U);
+  EXPECT_EQ(this->bus_.writes, (std::vector<uint8_t>{CONTROL, SEC_ALARM, MIN_ALARM, EXTENSION, CONTROL}));
+  EXPECT_EQ(this->bus_.regs[CONTROL], 0x5C);
+}
+
+TEST_F(RX8111Test, FailedAlarmProgrammingKeepsAssertedInterrupt) {
+  this->rtc_.set_alarm_enabled(true);
   this->bus_.regs[CONTROL] = 0x08;
+  this->bus_.regs[FLAG] = 0x08;
+  this->bus_.fail_write = MIN_ALARM;
   EXPECT_FALSE(this->rtc_.set_alarm(6, 0, 0, 0xFF, 0xFF));
   EXPECT_EQ(this->bus_.regs[CONTROL], 0x08);
   EXPECT_EQ(this->bus_.control_writes, 0U);
@@ -2344,19 +2343,6 @@ TEST_F(RX8111Test, RelativeAlarmUsesUTCAndRejectsInvalidDurations) {
            this->bus_.regs[MIN_ALARM + 1] == bcd(time.hour) && this->bus_.regs[MIN_ALARM + 2] == bcd(time.day_of_month);
   };
   EXPECT_TRUE(matches(before) || matches(after));
-}
-
-TEST_F(RX8111Test, RelativeAlarmInheritsPreserveAIE) {
-  this->rtc_.set_alarm_enabled(true);
-  this->rtc_.set_preserve_aie(true);
-  this->rtc_.write_time();
-  this->bus_.regs[CONTROL] |= 0x08;  // AIE
-  this->bus_.regs[FLAG] |= 0x08;     // AF
-  const auto control_writes = this->bus_.control_writes;
-  ASSERT_TRUE(this->rtc_.schedule_alarm_in(60));
-  EXPECT_EQ(this->bus_.control_writes, control_writes);
-  EXPECT_EQ(this->bus_.regs[CONTROL] & 0x08, 0x08);
-  EXPECT_EQ(this->bus_.regs[FLAG] & 0x08, 0x08);
 }
 
 TEST_F(RX8111Test, RelativeAlarmReadsRTCWithoutSynchronizingSystemClock) {
@@ -2721,9 +2707,8 @@ TEST_F(RX8111Test, BootAlarmIsPreservedAndLatchedEventIsDelivered) {
   EXPECT_EQ(calls, 2);
 }
 
-TEST_F(RX8111Test, BootAlarmProgrammingPreservesEnabledAIEAndReportsLatchedFlag) {
+TEST_F(RX8111Test, BootAlarmProgrammingKeepsAssertedInterruptAndReportsLatchedFlag) {
   this->rtc_.set_alarm_enabled(true);
-  this->rtc_.set_preserve_aie(true);
   this->rtc_.set_alarm_second(5);
   this->bus_.regs[CONTROL] = 0x08;
   this->bus_.regs[FLAG] = 0x08;
@@ -2736,17 +2721,6 @@ TEST_F(RX8111Test, BootAlarmProgrammingPreservesEnabledAIEAndReportsLatchedFlag)
   EXPECT_EQ(this->bus_.control_writes, 0U);
   EXPECT_EQ(this->bus_.regs[FLAG], 0x08);
   EXPECT_EQ(calls, 1U);
-}
-
-TEST_F(RX8111Test, BootAlarmPreserveAIEArmsOnlyAfterProgramming) {
-  this->rtc_.set_alarm_enabled(true);
-  this->rtc_.set_preserve_aie(true);
-  this->rtc_.set_alarm_second(5);
-  this->rtc_.setup();
-  EXPECT_EQ(this->bus_.regs[SEC_ALARM], 5);
-  EXPECT_EQ(this->bus_.regs[CONTROL], 0x08);
-  EXPECT_EQ(this->bus_.control_writes, 1U);
-  EXPECT_EQ(this->bus_.writes, (std::vector<uint8_t>{SEC_ALARM, MIN_ALARM, EXTENSION, CONTROL}));
 }
 
 TEST_F(RX8111Test, BootAlarmRetriesPartialWriteAndPreservesLatchedFlag) {
