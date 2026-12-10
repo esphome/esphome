@@ -75,18 +75,12 @@ CONFIG_SCHEMA = cv.All(
 async def to_code(config: ConfigType) -> None:
     var = await i2c.new_i2c_component(config)
 
-    for channel, key in enumerate(CHANNEL_KEYS):
-        channel_config = config.get(key)
-        if channel_config is None:
-            continue
-        for child_key in channel_config:
-            child_config = channel_config[child_key]
-            if child_key == CONF_CURRENT:
-                sens = await sensor.new_sensor(child_config)
-                cg.add(var.set_current_sensor(channel, sens))
-            elif child_key == CONF_ADC:
-                sens = await sensor.new_sensor(child_config)
-                cg.add(var.set_adc_sensor(channel, sens))
+    await sensor.sub_sensors(config, hub=var).indexed(
+        CHANNEL_KEYS,
+        CONF_CURRENT,
+        CONF_ADC,
+        config_order=True,
+    )
 
 
 CALIBRATE_SCHEMA = cv.Schema(

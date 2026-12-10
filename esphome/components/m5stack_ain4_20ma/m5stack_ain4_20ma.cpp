@@ -59,13 +59,21 @@ void M5StackAIN420MAComponent::update() {
         this->current_sensors_[channel]->publish_state(current_ma);
         read_any = true;
 
-        if (current_ma > 30.0f) {
+        if (current_ma > 30.0f || current_ma < 3.6f) {
           if (!this->out_of_range_warned_[channel]) {
             this->out_of_range_warned_[channel] = true;
-            ESP_LOGW(TAG,
-                     "Channel %u reads %.2f mA, outside the 4-20 mA range. The unit may be uncalibrated or the "
-                     "input may be open; run the m5stack_ain4_20ma.calibrate action with a known reference current.",
-                     static_cast<unsigned>(channel), current_ma);
+            if (current_ma < 3.6f) {
+              ESP_LOGW(TAG,
+                       "Channel %u reads %.2f mA, below the 4-20 mA range. The input may be open or the transmitter "
+                       "may have failed.",
+                       static_cast<unsigned>(channel), current_ma);
+            } else {
+              ESP_LOGW(TAG,
+                       "Channel %u reads %.2f mA, above the 4-20 mA range. The unit may be uncalibrated or the "
+                       "input may be over-driven; run the m5stack_ain4_20ma.calibrate action with a known reference "
+                       "current.",
+                       static_cast<unsigned>(channel), current_ma);
+            }
           }
         } else {
           this->out_of_range_warned_[channel] = false;
