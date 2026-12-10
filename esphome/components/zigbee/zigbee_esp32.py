@@ -206,7 +206,7 @@ def final_validate_esp32(config: ConfigType) -> ConfigType:
 
 def setup_attributes(config: ConfigType, clusters: list[dict[str, Any]]) -> None:
     for cl in clusters:
-        for attr in cl[CONF_ATTRIBUTES]:
+        for attr in cl.get(CONF_ATTRIBUTES, []):
             if (
                 attr[CONF_ATTRIBUTE_ID] == 0x1C
                 and CONF_VALUE not in attr
@@ -421,25 +421,24 @@ def validate_light_esp32(config: ConfigType) -> ConfigType:
     elif not config[CONF_USE_DEVICE_TYPE]:
         raise cv.Invalid("{CONF_USE_DEVICE_TYPE} cannot be set to `False` for lights.")
     ep = {
-        DEVICE_TYPE: "ON_OFF_LIGHT",
+        DEVICE_TYPE: "CUSTOM_GATEWAY",
         CONF_CLUSTERS: [
             {
                 CONF_ID: "ON_OFF",
                 ROLE: "SERVER",
                 CONF_ATTRIBUTES: [
-                    {
-                        CONF_ATTRIBUTE_ID: 0x0,
-                        CONF_TYPE: "BOOL",
-                    },
                     {CONF_ATTRIBUTE_ID: 0x4000, CONF_TYPE: "BOOL", CONF_VALUE: True},
                     {CONF_ATTRIBUTE_ID: 0x4001, CONF_TYPE: "UINT16", CONF_VALUE: 0},
                     {CONF_ATTRIBUTE_ID: 0x4002, CONF_TYPE: "UINT16", CONF_VALUE: 0},
                 ],
             },
             {
-                CONF_ID: "ON_OFF",
-                ROLE: "CLIENT",
-                CONF_ATTRIBUTES: [],
+                CONF_ID: "GROUPS",
+                ROLE: "SERVER",
+            },
+            {
+                CONF_ID: "SCENES",
+                ROLE: "SERVER",
             },
         ],
     }

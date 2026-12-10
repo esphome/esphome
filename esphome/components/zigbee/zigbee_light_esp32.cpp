@@ -39,6 +39,8 @@ void ZigbeeLight::setup() {
     this->zb_->update_device_id(this->endpoint_id_, EZB_ZHA_COLOR_DIMMABLE_LIGHT_DEVICE_ID);
   } else if (level) {
     this->zb_->update_device_id(this->endpoint_id_, EZB_ZHA_DIMMABLE_LIGHT_DEVICE_ID);
+  } else {
+    this->zb_->update_device_id(this->endpoint_id_, EZB_ZHA_ON_OFF_LIGHT_DEVICE_ID);
   }
 
   this->light_state_->add_remote_values_listener(this);
@@ -52,7 +54,6 @@ void ZigbeeLight::setup() {
     this->level_forwarder_ = new ZigbeeOnValueForwarder<uint8_t, ZigbeeLight>(this, EZB_ZCL_ATTR_TYPE_UINT8,
                                                                               &ZigbeeLight::apply_level_, false);
     this->zb_->add_cluster(this->endpoint_id_, EZB_ZCL_CLUSTER_ID_LEVEL, EZB_ZCL_CLUSTER_SERVER);
-    this->zb_->add_cluster(this->endpoint_id_, EZB_ZCL_CLUSTER_ID_LEVEL, EZB_ZCL_CLUSTER_CLIENT);
     uint8_t level_value = brightness_to_level(values.get_brightness());
     this->zb_->add_attr(this->level_forwarder_, this->endpoint_id_, EZB_ZCL_CLUSTER_ID_LEVEL, EZB_ZCL_CLUSTER_SERVER,
                         EZB_ZCL_ATTR_LEVEL_CURRENT_LEVEL_ID, 0, 0, 0, level_value);
@@ -72,7 +73,6 @@ void ZigbeeLight::setup() {
   // setup color cluster
   if (color || ct) {
     this->zb_->add_cluster(this->endpoint_id_, EZB_ZCL_CLUSTER_ID_COLOR_CONTROL, EZB_ZCL_CLUSTER_SERVER);
-    this->zb_->add_cluster(this->endpoint_id_, EZB_ZCL_CLUSTER_ID_COLOR_CONTROL, EZB_ZCL_CLUSTER_CLIENT);
     uint8_t options = 0b00000001;  // execute if off
     this->zb_->add_attr(this->endpoint_id_, EZB_ZCL_CLUSTER_ID_COLOR_CONTROL, EZB_ZCL_CLUSTER_SERVER,
                         EZB_ZCL_ATTR_COLOR_CONTROL_OPTIONS_ID, 0, 0, 0, options);
