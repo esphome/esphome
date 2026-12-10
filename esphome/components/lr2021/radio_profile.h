@@ -118,6 +118,8 @@ struct AppliedProfile {
   uint8_t tcxo_voltage{TCXO_CTRL_NONE};
   uint32_t tcxo_delay{0};
   bool rx_start{false};
+  // The time on air of the longest packet, rounded up
+  uint32_t max_airtime_ms{0};
   // Whether the settings that only start() applies, after a reset, are the same
   bool same_startup(const RadioProfile &profile) const {
     return this->irq_dio == profile.irq_dio && this->regulator == profile.regulator &&

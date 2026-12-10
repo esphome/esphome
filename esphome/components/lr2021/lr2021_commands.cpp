@@ -84,6 +84,29 @@ uint32_t LR2021Commands::preamble_hold_ms(const RadioProfile &profile) {
   }
   return symbol_us * quarters / 4 / 1000 + 1;
 }
+
+uint32_t LR2021Commands::max_airtime_ms(const RadioProfile &profile) {
+  const uint32_t length = profile.max_packet_size();
+  if (profile.modulation != PACKET_TYPE_LORA) {
+    if (profile.bitrate == 0) {
+      return 0;
+    }
+    // Preamble, sync word, length byte (two at most), payload and CRC
+    const uint64_t bits = 8ULL * (profile.preamble_size + profile.sync_size + 2 + length + profile.crc_size);
+    return bits * 1000 / profile.bitrate + 1;
+  }
+  const uint32_t sf = profile.spreading_factor;
+  const uint32_t symbol_us = (uint64_t(1000000) << sf) / BANDWIDTHS[profile.bandwidth].hz;
+  const uint32_t low_data_rate = symbol_us >= LOW_DATA_RATE_SYMBOL_US ? 2 : 0;
+  const uint32_t coding_rate = clamp<uint32_t>(profile.coding_rate, LORA_CR_4_5, LORA_CR_4_8);
+  // The explicit header form of the LoRa time on air formula, with SF5 and SF6's longer sync as the upper bound
+  const uint32_t bits = 8 * length + 28 + (profile.crc_enable ? 16 : 0);
+  const uint32_t per_block = 4 * (sf - low_data_rate);
+  const uint32_t payload_symbols = 8 + (bits + per_block - 1) / per_block * (coding_rate + 4);
+  // In quarter symbols: the preamble, 6.25 symbols of sync, and the header and payload
+  const uint64_t quarters = 4ULL * profile.preamble_size + 25 + 4ULL * payload_symbols;
+  return quarters * symbol_us / 4000 + 1;
+}
 uint16_t LR2021Commands::ramp_us(uint8_t ramp) { return ramp < std::size(RAMP_US) ? RAMP_US[ramp] : 0; }
 
 void LR2021Commands::write_u32_(uint16_t opcode, uint32_t value) {
@@ -217,6 +240,7 @@ ConfigurationResult LR2021Commands::configure(const RadioProfile &profile, Appli
   applied.regulator = profile.regulator;
   applied.tcxo_voltage = profile.tcxo_voltage;
   applied.tcxo_delay = profile.tcxo_delay;
+  applied.max_airtime_ms = max_airtime_ms(profile);
   applied.standby = profile.tcxo_voltage != TCXO_CTRL_NONE ? STDBY_XOSC : STDBY_RC;
   encode_packet_params(profile, applied);
 
@@ -270,7 +294,7 @@ ConfigurationResult LR2021Commands::configure(const RadioProfile &profile, Appli
       sync = (profile.sync_value[0] & 0xF0) | (profile.sync_value[1] >> 4);
     }
     this->spi_device_.command(CMD_SET_LORA_SYNCWORD, {&sync, 1});
-    // No symbol timeout: continuous receive waits for a preamble however long
+    // No symbol timeout: receive waits for a preamble however long
     const uint8_t timeout[2] = {0, 0};
     this->spi_device_.command(CMD_SET_LORA_SYNCH_TIMEOUT, timeout);
   } else {
@@ -385,9 +409,11 @@ void LR2021Commands::set_dio_irq_(uint8_t dio, uint32_t irq) {
 void LR2021Commands::receive(const AppliedProfile &applied) {
   this->set_rx_path_(applied.rx_boost, applied.frequency);
   // A valid header or sync word is flagged for LR2021Radio::is_receiving(), but not signalled on the pin
-  this->set_dio_irq_(applied.irq_dio, IRQ_RX_DONE | IRQ_TIMEOUT | IRQ_CRC_ERROR | IRQ_LEN_ERROR);
+  this->set_dio_irq_(applied.irq_dio,
+                     IRQ_RX_DONE | IRQ_TIMEOUT | IRQ_CRC_ERROR | IRQ_LEN_ERROR | IRQ_LORA_HEADER_ERROR);
+  // One packet at a time: the FIFO then never holds two packets, whose boundary the chip does not report
   uint8_t buf[3];
-  put_be24(buf, RX_CONTINUOUS);
+  put_be24(buf, RX_SINGLE);
   this->spi_device_.command(CMD_SET_RX, buf);
   this->receiving_ = true;
 }
@@ -460,21 +486,6 @@ void LR2021Commands::read_packet(uint8_t modulation, std::span<uint8_t, LR2021_M
   }
   length = clamp_at_most<uint16_t>(encode_uint16(reply[0], reply[1]), LR2021_MAX_PACKET_SIZE);
   this->spi_device_.read_fifo(packet.first(length));
-}
-
-uint16_t LR2021Commands::rx_packet_length() {
-  uint8_t reply[2]{};
-  this->spi_device_.read(CMD_GET_RX_PKT_LENGTH, {}, reply);
-  return encode_uint16(reply[0], reply[1]);
-}
-
-void LR2021Commands::discard_rx_fifo(uint16_t count) {
-  uint8_t scratch[32];
-  while (count != 0 && this->spi_device_.ok()) {
-    const uint16_t chunk = std::min<uint16_t>(count, sizeof(scratch));
-    this->spi_device_.read_fifo({scratch, chunk});
-    count -= chunk;
-  }
 }
 
 float LR2021Commands::read_rssi_instant() {

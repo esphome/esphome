@@ -13,7 +13,7 @@ static constexpr uint32_t RESET_BOOT_MS = 300;
 static constexpr uint32_t RESET_TIMEOUT_MS = 3000;
 static constexpr uint32_t RECEIVE_RETRY_INTERVAL_MS = 200;
 // Flags of a packet that ended without a valid payload; its bytes stay in the FIFO
-static constexpr uint32_t IRQ_RX_FAILED = IRQ_CRC_ERROR | IRQ_LEN_ERROR;
+static constexpr uint32_t IRQ_RX_FAILED = IRQ_CRC_ERROR | IRQ_LEN_ERROR | IRQ_LORA_HEADER_ERROR;
 
 static const LogString *configuration_warning(ConfigurationResult result) {
   switch (result) {
@@ -70,7 +70,6 @@ const LogString *LR2021Radio::apply_configuration_(const RadioProfile &requested
   if ((requested.modulation == PACKET_TYPE_LORA) != (requested.bandwidth <= LR2021_BW_1000000)) {
     return LOG_STR("Bandwidth does not suit the modulation");
   }
-  this->stale_rx_bytes_ = 0;
   if (this->state_ == RadioState::RADIO_STATE_NEEDS_CONFIGURATION || !this->applied_.same_startup(requested)) {
     pulse_pin(this->rst_pin_, false, RESET_PULSE_US);
     delay(RESET_BOOT_MS);
@@ -107,13 +106,11 @@ void LR2021Radio::listen_() {
   this->commands_.clear_irqs(IRQ_PREAMBLE_DETECTED | IRQ_SYNC_HEADER_VALID);
   this->preamble_seen_ = false;
   if (this->packet_waiting_()) {
-    const uint16_t level = this->commands_.rx_fifo_level();
-    const uint16_t length = this->commands_.rx_packet_length();
-    this->stale_rx_bytes_ = level > length ? level - length : 0;
-  } else {
-    this->commands_.clear_rx_fifo();
-    this->stale_rx_bytes_ = 0;
+    // A second packet would follow it in the FIFO, so RX starts again once it is read
+    this->commands_.await_read();
+    return;
   }
+  this->commands_.clear_rx_fifo();
   this->commands_.receive(this->applied_);
 }
 
@@ -219,7 +216,6 @@ RadioEffects LR2021Radio::start_transmit(LR2021TransmitListener *listener, const
   }
   this->commands_.clear_irqs();
   this->commands_.clear_rx_fifo();
-  this->stale_rx_bytes_ = 0;
   this->pending_irq_ = 0;
   if (fixed_length == 0) {
     this->commands_.set_packet_length(this->applied_, len);
@@ -294,7 +290,6 @@ bool LR2021Radio::restore_() {
   this->commands_.standby(this->applied_.standby);
   this->commands_.clear_irqs();
   this->commands_.clear_rx_fifo();
-  this->stale_rx_bytes_ = 0;
   if (this->applied_.payload_length == 0) {
     this->commands_.set_packet_length(this->applied_, this->max_packet_size());
   }
@@ -367,7 +362,8 @@ RadioEffects LR2021Radio::poll(uint32_t now, std::span<uint8_t, LR2021_MAX_PACKE
     return effects;
   }
   const bool holding = this->state_ == RadioState::RADIO_STATE_HOLDING_RX;
-  if (!holding && this->pending_irq_ == 0 && !this->irq_pin_->digital_read()) {
+  // In sleep, DIO5's pull-up holds the pin high, and reading the flags would wake the radio
+  if (!holding && this->pending_irq_ == 0 && (this->bus().asleep() || !this->irq_pin_->digital_read())) {
     effects.sleep_loop = this->irq_pin_->is_internal();  // Its interrupt wakes the loop.
     return effects;
   }
@@ -393,19 +389,17 @@ RadioEffects LR2021Radio::receive_(bool holding, uint32_t now, std::span<uint8_t
     this->commands_.read_packet(this->applied_.modulation, packet, length, rssi, snr);
     // Reading takes the packet out of the FIFO, so a failure after it must not read it again
     read_ok = this->bus().ok();
-    this->commands_.discard_rx_fifo(std::exchange(this->stale_rx_bytes_, 0));
-    // Bytes left behind the packet belong to none, unless another packet is arriving
-    if (this->commands_.rx_fifo_level() != 0 && !(this->commands_.read_irq() & IRQ_SYNC_HEADER_VALID)) {
-      this->commands_.clear_rx_fifo();
-    }
   } else if (status & IRQ_RX_FAILED) {
     // A packet that failed its checks leaves its bytes in the FIFO, ahead of the next one
     this->commands_.clear_rx_fifo();
-    this->stale_rx_bytes_ = 0;
+  }
+  const bool read = received ? read_ok : this->bus().ok();
+  this->pending_irq_ = read ? 0 : status;
+  // RX stopped after the packet. A held packet is followed by restoration instead.
+  if (read && !holding && this->commands_.receiving()) {
+    this->listen_();
   }
   const bool cleaned = this->bus().ok();
-  const bool read = received ? read_ok : cleaned;
-  this->pending_irq_ = read ? 0 : status;
   // Do not spend a BUSY timeout on every loop while a read keeps failing.
   this->rx_retry_pending_ = !read;
   this->rx_retry_started_ms_ = now;

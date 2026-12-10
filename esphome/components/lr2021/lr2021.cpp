@@ -3,6 +3,7 @@
 #include "esphome/core/hal.h"
 #include "esphome/core/log.h"
 #include "esphome/core/progmem.h"
+#include <algorithm>
 
 namespace esphome::lr2021 {
 
@@ -49,6 +50,8 @@ void LR2021::apply_(const RadioEffects &effects) {
   this->watch_configuration_();
   // The packet buffer is borrowed from the status report until listeners return;
   // loop() will not refill it meanwhile.
+  // The owner the packet was received for; the callbacks below can apply another profile
+  LR2021Listener *const owner = this->profile_owner_;
   if (effects.received) {
     this->rx_dispatching_ = true;
   }
@@ -60,8 +63,8 @@ void LR2021::apply_(const RadioEffects &effects) {
   }
   if (effects.received) {
     const ByteView packet(this->packet_.data(), effects.packet_length);
-    if (this->profile_owner_ != nullptr) {
-      this->profile_owner_->on_packet(packet, effects.rssi, effects.snr);
+    if (owner != nullptr) {
+      owner->on_packet(packet, effects.rssi, effects.snr);
     } else {
       for (auto *listener : this->listeners_) {
         listener->on_packet(packet, effects.rssi, effects.snr);
@@ -160,7 +163,9 @@ void LR2021::change_mode_(ModeCommand command, uint8_t arg) {
 size_t LR2021::get_max_packet_size() { return this->radio_.max_packet_size(); }
 
 LR2021Error LR2021::transmit_packet(const uint8_t *data, size_t len) {
-  LR2021Error result = this->start_transmit_(nullptr, data, len, TRANSMIT_TIMEOUT_MS);
+  // Slow LoRa settings can take longer than TRANSMIT_TIMEOUT_MS for one packet
+  const uint32_t timeout_ms = std::min(TRANSMIT_TIMEOUT_MS + this->radio_.max_airtime_ms(), MAX_TRANSMIT_TIMEOUT_MS);
+  LR2021Error result = this->start_transmit_(nullptr, data, len, timeout_ms);
   if (result == LR2021Error::LR2021_ERROR_NONE) {
     // Wait for this send's own completion. A send without a listener cannot be cancelled,
     // and no user code runs between these polls, so the send cannot be replaced.

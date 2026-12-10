@@ -16,7 +16,7 @@ TEST(LR2021Setup, ConfiguresAndReceives) {
   EXPECT_TRUE(hw.dio_mask & IRQ_RX_DONE);
   const Command *rx = hw.last(CMD_SET_RX);
   ASSERT_NE(rx, nullptr);
-  EXPECT_EQ(rx->params, (std::vector<uint8_t>{0xFF, 0xFF, 0xFF}));
+  EXPECT_EQ(rx->params, (std::vector<uint8_t>{0x00, 0x00, 0x00}));
 }
 
 TEST(LR2021Setup, MissingChipFails) {
@@ -153,22 +153,32 @@ TEST(LR2021Receive, DropsBytesLeftBehindAPacket) {
   EXPECT_TRUE(hw.rx_fifo.empty());
 }
 
-TEST(LR2021Receive, KeepsAPacketThatIsArriving) {
+TEST(LR2021Receive, ReceivesOnePacketAtATime) {
   RadioHardware hw;
   PacketListener listener;
   hw.radio.register_listener(&listener);
   hw.configure();
+  EXPECT_TRUE(hw.rx_single);
   hw.receive({0x11, 0x22});
-  // The next packet's sync word arrives while this one is read
-  hw.on_command = [&hw](uint16_t opcode) {
-    if (opcode == CMD_GET_RX_PKT_LENGTH) {
-      hw.rx_fifo.push_back(0x99);
-      hw.irq |= IRQ_SYNC_HEADER_VALID;
-    }
-  };
+  hw.receive({0x33, 0x44, 0x55});
   hw.radio.loop();
   ASSERT_EQ(listener.packets.size(), 1u);
-  EXPECT_EQ(hw.rx_fifo.size(), 1u);
+  EXPECT_EQ(listener.packets[0], (std::vector<uint8_t>{0x11, 0x22}));
+  EXPECT_TRUE(hw.receiving);
+  hw.receive({0x66});
+  hw.radio.loop();
+  ASSERT_EQ(listener.packets.size(), 2u);
+  EXPECT_EQ(listener.packets[1], (std::vector<uint8_t>{0x66}));
+}
+
+TEST(LR2021Receive, ListensAgainAfterAFailedPacket) {
+  RadioHardware hw;
+  hw.configure();
+  hw.receive({0x11, 0x22});
+  hw.irq |= IRQ_LORA_HEADER_ERROR;
+  hw.radio.loop();
+  EXPECT_TRUE(hw.rx_fifo.empty());
+  EXPECT_TRUE(hw.receiving);
 }
 
 TEST(LR2021Receive, DeliversAPacketOnceWhenTheCleanupFails) {
@@ -178,7 +188,7 @@ TEST(LR2021Receive, DeliversAPacketOnceWhenTheCleanupFails) {
   hw.configure();
   hw.receive({0x11, 0x22});
   hw.on_command = [&hw](uint16_t opcode) {
-    if (opcode == CMD_GET_RX_FIFO_LEVEL) {
+    if (opcode == CMD_CLEAR_RX_FIFO) {
       hw.busy.level = true;
     }
   };
@@ -234,6 +244,19 @@ TEST(LR2021Transmit, WaitsForTheTcxoAfterSleep) {
   };
   EXPECT_EQ(hw.radio.transmit_packet({0x01}), LR2021Error::LR2021_ERROR_NONE);
   EXPECT_EQ(hw.sends, 1u);
+}
+
+TEST(LR2021Transmit, TimeoutCoversTheTimeOnAir) {
+  RadioHardware hw;
+  hw.radio.set_spreading_factor(12);
+  hw.radio.set_bandwidth(LR2021_BW_7810);
+  hw.configure();
+  EXPECT_EQ(hw.radio.transmit_packet({0x01}), LR2021Error::LR2021_ERROR_NONE);
+  const Command *tx = hw.last(CMD_SET_TX);
+  ASSERT_NE(tx, nullptr);
+  // In 32.768 kHz ticks: 4 s plus the 255 byte packet's 151 s
+  const uint32_t ticks = (tx->params[0] << 16) | (tx->params[1] << 8) | tx->params[2];
+  EXPECT_EQ(ticks, uint32_t(uint64_t(4000 + 150612) * 32768 / 1000));
 }
 
 TEST(LR2021Transmit, KeepsAReceivedPacket) {
@@ -317,26 +340,20 @@ TEST(LR2021Mode, ListeningAgainKeepsAReceivedPacket) {
   EXPECT_EQ(listener.packets[0], (std::vector<uint8_t>{0x11, 0x22}));
 }
 
-TEST(LR2021Mode, ListeningAgainDropsACutOffPacketBehindAReceivedOne) {
+TEST(LR2021Mode, ListeningAgainWaitsForAReceivedPacketToBeRead) {
   RadioHardware hw;
   PacketListener listener;
   hw.radio.register_listener(&listener);
   hw.configure();
   hw.receive({0x11, 0x22});
-  hw.rx_fifo.push_back(0x99);  // The start of a packet cut off by standby
   hw.radio.set_mode_standby(STDBY_XOSC);
   hw.radio.set_mode_rx();
-  // The next packet arrives while the received one is read
-  hw.on_command = [&hw](uint16_t opcode) {
-    if (opcode == CMD_GET_RX_PKT_LENGTH) {
-      hw.rx_fifo.insert(hw.rx_fifo.end(), {0xAA, 0xBB});
-      hw.irq |= IRQ_SYNC_HEADER_VALID;
-    }
-  };
+  EXPECT_FALSE(hw.receiving);
+  EXPECT_TRUE(hw.radio.is_receiving());
   hw.radio.loop();
   ASSERT_EQ(listener.packets.size(), 1u);
   EXPECT_EQ(listener.packets[0], (std::vector<uint8_t>{0x11, 0x22}));
-  EXPECT_EQ(hw.rx_fifo, (std::deque<uint8_t>{0xAA, 0xBB}));
+  EXPECT_TRUE(hw.receiving);
 }
 
 TEST(LR2021Mode, ReceivingFollowsAnRxAction) {
@@ -345,6 +362,16 @@ TEST(LR2021Mode, ReceivingFollowsAnRxAction) {
   hw.radio.set_mode_rx();
   hw.irq = IRQ_SYNC_HEADER_VALID;
   EXPECT_TRUE(hw.radio.is_receiving());
+}
+
+TEST(LR2021Mode, IrqPinHighInSleepDoesNotWakeTheRadio) {
+  RadioHardware hw;
+  hw.configure(true, false);
+  hw.clear_trace();
+  // DIO5's sleep pull-up
+  hw.irq_pin.on_read = []() { return true; };
+  hw.radio.loop();
+  EXPECT_TRUE(hw.commands.empty());
 }
 
 TEST(LR2021Mode, NotReceivingAfterASleepAction) {

@@ -40,18 +40,17 @@ class LR2021Commands {
   bool calibrate_front_end(uint32_t frequency);
   void set_frequency(uint32_t frequency);
   void standby(uint8_t mode);
+  // Receives one packet; the chip then falls back to standby until the next call
   void receive(const AppliedProfile &applied);
+  // Counts the radio as receiving while a received packet waits to be read, after which RX starts again
+  void await_read() { this->receiving_ = true; }
   void transmit(const AppliedProfile &applied, uint32_t timeout_ms = 0);
   void sleep(bool cold = false);
-  // Whether the last mode command put the radio in RX
+  // Whether the last mode command put the radio in RX, or await_read() was called since
   bool receiving() const { return this->receiving_; }
   void clear_irqs(uint32_t mask = IRQ_ALL);
   void clear_rx_fifo();
   uint16_t rx_fifo_level();
-  // The length of the received packet, as the chip reports it
-  uint16_t rx_packet_length();
-  // Reads and drops the oldest count bytes of the receive FIFO
-  void discard_rx_fifo(uint16_t count);
   // Returns 0 if the read was skipped or failed.
   uint32_t read_irq();
   void write_fifo(const uint8_t *data, size_t size);
@@ -65,6 +64,8 @@ class LR2021Commands {
   // to spare. With an implicit LoRa header no header is flagged, so it covers the whole packet.
   static uint32_t preamble_hold_ms(const RadioProfile &profile);
   static uint16_t ramp_us(uint8_t ramp);
+  // The time on air of the profile's longest packet, in ms, rounded up
+  static uint32_t max_airtime_ms(const RadioProfile &profile);
   // The front end calibration holds for this far either side of the frequency it was run for
   static constexpr uint32_t CALIBRATION_SPAN = 20000000;
   // The error flags read after the last calibration

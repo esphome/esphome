@@ -170,5 +170,7 @@ static constexpr uint8_t SLEEP_RETAIN_CONFIG = 0x02;
 static constexpr uint8_t RX_PATH_LF = 0x00;
 // SetRx and SetTx timeouts count periods of the 32.768 kHz clock
 static constexpr uint32_t RX_CONTINUOUS = 0xFFFFFF;
+// RX that stops after one packet, with no timeout
+static constexpr uint32_t RX_SINGLE = 0;
 
 }  // namespace esphome::lr2021
