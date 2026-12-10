@@ -4,6 +4,7 @@ module.exports = {
   CODEOWNERS_MARKER: '<!-- codeowners-request -->',
   TOO_BIG_MARKER: '<!-- too-big-request -->',
   DEPRECATED_COMPONENT_MARKER: '<!-- deprecated-component-request -->',
+  PR_TEMPLATE_MARKER: '<!-- pr-template-request -->',
   ORG_FORK_MARKER: '<!-- maintainer-access-warning -->',
 
   MANAGED_LABELS: [
@@ -26,6 +27,7 @@ module.exports = {
     'needs-docs',
     'needs-developer-docs',
     'needs-codeowners',
+    'needs-pr-template',
     'too-big',
     'labeller-recheck',
     'bugfix',
