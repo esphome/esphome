@@ -153,6 +153,10 @@ void OpenTherm::process_response(OpenthermData &data) {
   }
 }
 
+#ifdef OPENTHERM_USE_SWITCH
+void OpenTherm::restore_switches() { OPENTHERM_SWITCH_LIST(OPENTHERM_RESTORE_SWITCH, ) }
+#endif
+
 void OpenTherm::setup() {
   // One transport per build: RMT where the chip has it, timer sampling everywhere else.
 #if defined(USE_ESP32) && SOC_RMT_SUPPORTED

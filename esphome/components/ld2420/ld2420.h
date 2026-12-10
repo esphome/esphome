@@ -106,10 +106,14 @@ class LD2420Component final : public Component, public uart::UARTDevice {
   void publish_gate_still_threshold(uint8_t gate) {
     this->gate_still_threshold_numbers_[0]->publish_state(this->new_config.still_thresh[gate]);
   };
+  // Store a gate distance, or republish the current one when it would pass the other distance
+  void set_min_gate_distance(float min_gate);
+  void set_max_gate_distance(float max_gate);
+  // Show the selected gate's thresholds on the gate_select threshold numbers
+  void select_gate(float gate_select);
   // Stores a threshold number's value for its gate, or for the selected gate with gate_select
   void set_gate_threshold_value(number::Number *n, float value);
   void init_gate_config_numbers();
-  void refresh_gate_config_numbers();
 #endif
 #ifdef USE_BUTTON
   SUB_BUTTON(apply_config)

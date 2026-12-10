@@ -2323,9 +2323,30 @@ def test_mac_address_non_hex() -> None:
         cv.mac_address("GG:BB:CC:DD:EE:FF")
 
 
+@pytest.mark.parametrize(
+    "value",
+    (
+        " A:BB:CC:DD:EE:FF",
+        "A :BB:CC:DD:EE:FF",
+        "+A:BB:CC:DD:EE:FF",
+        "-B:BB:CC:DD:EE:FF",
+    ),
+)
+def test_mac_address_rejects_sign_padded_parts(value: str) -> None:
+    with pytest.raises(Invalid, match="hexadecimal values"):
+        cv.mac_address(value)
+
+
 def test_uuid_valid() -> None:
     result = cv.uuid("12345678-1234-5678-1234-567812345678")
     assert str(result) == "12345678-1234-5678-1234-567812345678"
+
+
+@pytest.mark.parametrize("value", (12345, 12.5, None))
+def test_uuid_rejects_non_string(value: object) -> None:
+    # a raw AttributeError escaped from uuid.UUID's hex.replace before
+    with pytest.raises(Invalid, match="Must be string"):
+        cv.uuid(value)
 
 
 # ---------------------------------------------------------------------------
@@ -2852,6 +2873,35 @@ def test_one_of_string_underscore_unknown() -> None:
 def test_one_of_string_underscore_default_unchanged() -> None:
     with pytest.raises(Invalid):
         cv.one_of("a-b", string=True)("a_b")
+
+
+@pytest.mark.parametrize("value", (True, False))
+def test_one_of_rejects_boolean_matching_int_option(value: object) -> None:
+    # bool is an int subclass (True == 1): the raw boolean used to pass the
+    # membership check and flow into the config unconverted
+    with pytest.raises(Invalid, match="Unknown value"):
+        cv.one_of(1, 2, 4, 8)(value)
+
+
+@pytest.mark.parametrize("value", (True, False))
+def test_one_of_rejects_boolean_matching_float_option(value: object) -> None:
+    # float_ would coerce True to 1.0 before the membership check, so the
+    # boolean guard has to run before the coercions
+    with pytest.raises(Invalid, match="Unknown value"):
+        cv.one_of(0.0, 1.0, 2.0, float=True)(value)
+
+
+@pytest.mark.parametrize("value", (True, False))
+def test_one_of_rejects_boolean_matching_string_option(value: object) -> None:
+    # string validators keep cv.string's quoting diagnostic, which is more
+    # helpful for a user who typed an unquoted on/off
+    with pytest.raises(Invalid, match="wrap the value in quotes"):
+        cv.one_of("on", "off", string=True)(value)
+
+
+def test_one_of_accepts_boolean_options() -> None:
+    assert cv.one_of(True, False)(True) is True
+    assert cv.one_of(True, False)(False) is False
 
 
 def test_one_of_string_and_hyphen() -> None:

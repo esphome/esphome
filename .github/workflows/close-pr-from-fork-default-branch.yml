@@ -22,7 +22,7 @@ jobs:
   close:
     name: Close PR from fork default branch
     # yamllint disable-line rule:line-length
-    uses: esphome/workflows/.github/workflows/close-pr-from-fork-default-branch.yml@886af25315702719568e5190091c1abbfbfaadb1  # 2026.12.1
+    uses: esphome/workflows/.github/workflows/close-pr-from-fork-default-branch.yml@fa064249e84b22cd52372814b64fdcfad00f6188  # 2026.12.2
     permissions:
       contents: read  # the shared workflow checks out its own script
       issues: write  # GITHUB_TOKEN fallback comment; the shared workflow declares it, so the caller must grant it
