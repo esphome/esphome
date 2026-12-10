@@ -7,3 +7,32 @@ filesystem:
   - platform: fatfs
     id: filesystem_fat
     storage_id: filesystem_ram_disk
+
+image:
+  - platform: filesystem
+    id: filesystem_image
+    filesystem_id: filesystem_fat
+    path: /images/photo.jpg
+    format: AUTO
+    type: RGB565
+    resize: 64x48
+    chunk_size: 1KB
+    update_interval: 60s
+    on_load_progress:
+      - logger.log:
+          format: "Loaded %.0f%% (%u bytes)"
+          args: [progress, (unsigned) bytes_read]
+    on_load_finished:
+      - logger.log: Image loaded
+    on_error:
+      - filesystem.release_image: filesystem_image
+
+interval:
+  - interval: 30s
+    then:
+      - filesystem.load_image:
+          id: filesystem_image
+          path: /images/other.png
+      - filesystem.load_image:
+          id: filesystem_image
+          path: !lambda 'return "/images/photo.jpg";'

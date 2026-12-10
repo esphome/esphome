@@ -17,6 +17,13 @@ file:
     filesystem_id: file_fat
     max_path_length: 32
 
+image:
+  - platform: filesystem
+    id: file_image
+    file_id: file_unset
+    format: BMP
+    type: RGB565
+
 interval:
   - interval: 10s
     then:
@@ -43,6 +50,7 @@ interval:
       - file.set_path:
           id: file_config
           path: /other.txt
+      - component.update: file_image
       - lambda: |-
           auto f = id(file_unset).open(filesystem::OPEN_WRITE | filesystem::OPEN_CREATE);
           if (f)
