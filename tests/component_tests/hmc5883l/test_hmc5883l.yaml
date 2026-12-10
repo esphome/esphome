@@ -1,0 +1,39 @@
+esphome:
+  name: test
+
+esp8266:
+  board: d1_mini
+
+i2c:
+  sda: GPIO4
+  scl: GPIO5
+
+sensor:
+  - platform: hmc5883l
+    id: hmc_default
+    heading:
+      name: Default Heading
+  - platform: hmc5883l
+    id: hmc_fast
+    address: 0x1F
+    oversampling: 8x
+    range: 88uT
+    update_interval: 100ms
+    heading:
+      name: Fast Heading
+  - platform: hmc5883l
+    id: hmc_slow
+    address: 0x20
+    oversampling: 2x
+    range: 810µT
+    update_interval: 2s
+    heading:
+      name: Slow Heading
+  - platform: hmc5883l
+    id: hmc_mid
+    address: 0x21
+    oversampling: 4x
+    range: 400uT
+    update_interval: 50ms
+    heading:
+      name: Mid Heading

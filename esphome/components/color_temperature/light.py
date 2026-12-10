@@ -16,9 +16,8 @@ color_temperature_ns = cg.esphome_ns.namespace("color_temperature")
 CTLightOutput = color_temperature_ns.class_("CTLightOutput", light.LightOutput)
 
 CONFIG_SCHEMA = cv.All(
-    light.RGB_LIGHT_SCHEMA.extend(
+    light.light_schema(CTLightOutput, light.LightType.RGB).extend(
         {
-            cv.GenerateID(CONF_OUTPUT_ID): cv.declare_id(CTLightOutput),
             cv.Required(CONF_COLOR_TEMPERATURE): cv.use_id(output.FloatOutput),
             cv.Required(CONF_BRIGHTNESS): cv.use_id(output.FloatOutput),
             cv.Required(CONF_COLD_WHITE_COLOR_TEMPERATURE): cv.color_temperature,

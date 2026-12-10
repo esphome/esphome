@@ -1,4 +1,3 @@
-from esphome import core
 import esphome.codegen as cg
 from esphome.components import i2c, sensor
 import esphome.config_validation as cv
@@ -12,14 +11,9 @@ from esphome.const import (
     CONF_PRESSURE,
     CONF_TEMPERATURE,
     DEVICE_CLASS_ATMOSPHERIC_PRESSURE,
-    DEVICE_CLASS_HUMIDITY,
-    DEVICE_CLASS_TEMPERATURE,
     ICON_GAS_CYLINDER,
     STATE_CLASS_MEASUREMENT,
-    UNIT_CELSIUS,
     UNIT_HECTOPASCAL,
-    UNIT_OHM,
-    UNIT_PERCENT,
 )
 from esphome.types import ConfigType
 
@@ -45,10 +39,7 @@ CONFIG_SCHEMA = (
         {
             cv.GenerateID(): cv.declare_id(BME680Component),
             cv.Optional(CONF_TEMPERATURE): sensor.sensor_schema(
-                unit_of_measurement=UNIT_CELSIUS,
-                accuracy_decimals=1,
-                device_class=DEVICE_CLASS_TEMPERATURE,
-                state_class=STATE_CLASS_MEASUREMENT,
+                kind=sensor.TEMPERATURE
             ).extend(
                 {
                     cv.Optional(CONF_OVERSAMPLING, default="16X"): cv.enum(
@@ -69,10 +60,7 @@ CONFIG_SCHEMA = (
                 }
             ),
             cv.Optional(CONF_HUMIDITY): sensor.sensor_schema(
-                unit_of_measurement=UNIT_PERCENT,
-                accuracy_decimals=1,
-                device_class=DEVICE_CLASS_HUMIDITY,
-                state_class=STATE_CLASS_MEASUREMENT,
+                kind=sensor.HUMIDITY
             ).extend(
                 {
                     cv.Optional(CONF_OVERSAMPLING, default="16X"): cv.enum(
@@ -81,10 +69,7 @@ CONFIG_SCHEMA = (
                 }
             ),
             cv.Optional(CONF_GAS_RESISTANCE): sensor.sensor_schema(
-                unit_of_measurement=UNIT_OHM,
-                icon=ICON_GAS_CYLINDER,
-                accuracy_decimals=1,
-                state_class=STATE_CLASS_MEASUREMENT,
+                kind=sensor.RESISTANCE, icon=ICON_GAS_CYLINDER, accuracy_decimals=1
             ),
             cv.Optional(CONF_IIR_FILTER, default="OFF"): cv.enum(
                 IIR_FILTER_OPTIONS, upper=True
@@ -97,9 +82,10 @@ CONFIG_SCHEMA = (
                             cv.Optional(CONF_TEMPERATURE, default=320): cv.int_range(
                                 min=200, max=400
                             ),
-                            cv.Optional(CONF_DURATION, default="150ms"): cv.All(
-                                cv.positive_time_period_milliseconds,
-                                cv.Range(max=core.TimePeriod(milliseconds=4032)),
+                            cv.Optional(
+                                CONF_DURATION, default="150ms"
+                            ): cv.time_period_range(
+                                cv.positive_time_period_milliseconds, max="4032ms"
                             ),
                         }
                     ),
@@ -116,15 +102,15 @@ CONFIG_SCHEMA = (
 async def to_code(config: ConfigType) -> None:
     var = await i2c.new_i2c_component(config)
 
-    sensors = sensor.sub_sensors(config)
-    if await sensors(CONF_TEMPERATURE, var.set_temperature_sensor):
+    sensors = sensor.sub_sensors(config, hub=var)
+    if await sensors(CONF_TEMPERATURE):
         oversampling = config[CONF_TEMPERATURE][CONF_OVERSAMPLING]
         cg.add(var.set_temperature_oversampling(oversampling))
-    if await sensors(CONF_PRESSURE, var.set_pressure_sensor):
+    if await sensors(CONF_PRESSURE):
         cg.add(var.set_pressure_oversampling(config[CONF_PRESSURE][CONF_OVERSAMPLING]))
-    if await sensors(CONF_HUMIDITY, var.set_humidity_sensor):
+    if await sensors(CONF_HUMIDITY):
         cg.add(var.set_humidity_oversampling(config[CONF_HUMIDITY][CONF_OVERSAMPLING]))
-    await sensors(CONF_GAS_RESISTANCE, var.set_gas_resistance_sensor)
+    await sensors(CONF_GAS_RESISTANCE)
 
     cg.add(var.set_iir_filter(IIR_FILTER_OPTIONS[config[CONF_IIR_FILTER]]))
 

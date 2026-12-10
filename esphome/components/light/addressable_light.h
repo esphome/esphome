@@ -1,5 +1,6 @@
 #pragma once
 
+#include "channel_colors.h"
 #include "esp_color_correction.h"
 #include "esp_color_view.h"
 #include "esp_range_view.h"
@@ -11,6 +12,8 @@
 #include "light_transformer.h"
 
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
 
 #ifdef USE_POWER_SUPPLY
 #include "esphome/components/power_supply/power_supply.h"
@@ -30,11 +33,17 @@ class AddressableLightState final : public LightState {
 #ifdef USE_LIGHT_POWER_ESTIMATION
   float get_estimated_current_ma() const;
   void loop() override;
+
+ protected:
+#ifdef USE_LIGHT_WRITE_ON_SETUP
+  void write_start_up_state() override { this->limit_and_write_(); }
+#endif
+  void limit_and_write_();
 #endif
 };
 
 #ifdef USE_LIGHT_POWER_ESTIMATION
-// Allocated only for a strip with power_estimation configured
+// Static storage from codegen, only for a strip with power_estimation configured
 struct PowerEstimation {
   float ma_per_level[4];
   float idle_ma_per_led;
@@ -87,15 +96,14 @@ class AddressableLight : public LightOutput, public Component {
   }
 #ifdef USE_LIGHT_POWER_ESTIMATION
   // Per-channel draw at full level and idle draw per LED
-  void set_power_estimation(float ma_red, float ma_green, float ma_blue, float ma_white, float idle_ma_per_led) {
-    if (this->power_estimation_ == nullptr)
-      this->power_estimation_ = new PowerEstimation();  // NOLINT(cppcoreguidelines-owning-memory)
-    auto *power = this->power_estimation_;
-    power->ma_per_level[0] = ma_red / 255.0f;
-    power->ma_per_level[1] = ma_green / 255.0f;
-    power->ma_per_level[2] = ma_blue / 255.0f;
-    power->ma_per_level[3] = ma_white / 255.0f;
-    power->idle_ma_per_led = idle_ma_per_led;
+  void set_power_estimation(PowerEstimation *storage, float ma_red, float ma_green, float ma_blue, float ma_white,
+                            float idle_ma_per_led) {
+    this->power_estimation_ = storage;
+    storage->ma_per_level[0] = ma_red / 255.0f;
+    storage->ma_per_level[1] = ma_green / 255.0f;
+    storage->ma_per_level[2] = ma_blue / 255.0f;
+    storage->ma_per_level[3] = ma_white / 255.0f;
+    storage->idle_ma_per_led = idle_ma_per_led;
   }
   // Called after set_power_estimation()
   void set_max_current_ma(float max_current_ma) { this->power_estimation_->max_current_ma = max_current_ma; }
@@ -162,6 +170,29 @@ class AddressableLight : public LightOutput, public Component {
   power_supply::PowerSupplyRequester power_;
 #endif
   bool effect_active_{false};
+};
+
+/// Base for a strip driver that keeps `num_leds_` LEDs in a color corrected buffer described by its ChannelColors.
+/// The driver points `accessor_` at `internal_accessor_` once the buffer is ready.
+class BufferedAddressableLight : public AddressableLight {
+ public:
+  int32_t size() const override { return this->num_leds_; }
+  LightTraits get_traits() override { return this->internal_accessor_.channel_colors.traits(); }
+  void clear_effect_data() override { this->internal_accessor_.clear_effect_data(this->num_leds_); }
+
+ protected:
+  /// The LED count and channel order are fixed, so code generation passes them to the driver's constructor.
+  BufferedAddressableLight(ChannelColors channel_colors, uint16_t num_leds)
+      : num_leds_(num_leds), internal_accessor_(nullptr, nullptr, channel_colors, &this->correction_) {}
+  /// For a driver that sets `num_leds_` itself before setup() and stores RGB in this order, like fastled.
+  BufferedAddressableLight() : num_leds_(0), internal_accessor_(nullptr, nullptr, {0, 1, 2}, &this->correction_) {}
+
+  /// The color data of all LEDs, without the effect data.
+  size_t get_buffer_size_() const { return this->num_leds_ * this->internal_accessor_.channel_colors.bytes_per_led(); }
+
+  // Ahead of the accessor so it can sit in the tail padding of AddressableLight
+  uint16_t num_leds_;
+  CorrectedBufferColorAccessor internal_accessor_;
 };
 
 class AddressableLightTransformer : public LightTransformer {

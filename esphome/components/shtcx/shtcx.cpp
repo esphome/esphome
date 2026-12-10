@@ -1,5 +1,6 @@
 #include "shtcx.h"
 #include "esphome/core/log.h"
+#include "esphome/core/progmem.h"
 #include "esphome/core/hal.h"
 
 namespace esphome::shtcx {
@@ -12,16 +13,8 @@ static constexpr uint16_t SHTCX_COMMAND_READ_ID_REGISTER = 0xEFC8;
 static constexpr uint16_t SHTCX_COMMAND_SOFT_RESET = 0x805D;
 static constexpr uint16_t SHTCX_COMMAND_POLLING_H = 0x7866;
 
-static const LogString *shtcx_type_to_string(SHTCXType type) {
-  switch (type) {
-    case SHTCX_TYPE_SHTC3:
-      return LOG_STR("SHTC3");
-    case SHTCX_TYPE_SHTC1:
-      return LOG_STR("SHTC1");
-    default:
-      return LOG_STR("UNKNOWN");
-  }
-}
+// Indexed by SHTCXType
+PROGMEM_STRING_TABLE(TypeStrings, "SHTC3", "SHTC1", "UNKNOWN");
 
 void SHTCXComponent::setup() {
   this->wake_up();
@@ -36,11 +29,7 @@ void SHTCXComponent::setup() {
   this->sensor_id_ = device_id_register;
 
   if ((device_id_register & 0x3F) == 0x07) {
-    if (device_id_register & 0x800) {
-      this->type_ = SHTCX_TYPE_SHTC3;
-    } else {
-      this->type_ = SHTCX_TYPE_SHTC1;
-    }
+    this->type_ = device_id_register & 0x800 ? SHTCX_TYPE_SHTC3 : SHTCX_TYPE_SHTC1;
   } else {
     this->type_ = SHTCX_TYPE_UNKNOWN;
   }
@@ -50,7 +39,7 @@ void SHTCXComponent::dump_config() {
   ESP_LOGCONFIG(TAG,
                 "SHTCx:\n"
                 "  Model: %s (%04x)",
-                LOG_STR_ARG(shtcx_type_to_string(this->type_)), this->sensor_id_);
+                LOG_STR_ARG(TypeStrings::get_log_str(this->type_)), this->sensor_id_);
   LOG_I2C_DEVICE(this);
   LOG_UPDATE_INTERVAL(this);
 

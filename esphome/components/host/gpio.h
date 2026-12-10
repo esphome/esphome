@@ -26,13 +26,22 @@ class HostGPIOPin final : public GPIOPin {
   gpio::Flags get_flags() const override { return flags_; }
   bool is_inverted() const { return inverted_; }
   bool is_internal() override { return true; }
+  /// Run the attached interrupt handler, as the hardware would on an edge; host has no real interrupts.
+  void trigger_interrupt() const {
+    if (this->isr_func_ != nullptr)
+      this->isr_func_(this->isr_arg_);
+  }
+  gpio::InterruptType get_interrupt_type() const { return this->isr_type_; }
 
  protected:
   void attach_interrupt_(void (*func)(void *), void *arg, gpio::InterruptType type) const;
 
+  mutable void (*isr_func_)(void *){nullptr};
+  mutable void *isr_arg_{nullptr};
   uint8_t pin_;
   bool inverted_{};
   gpio::Flags flags_{};
+  mutable gpio::InterruptType isr_type_{};
 };
 
 }  // namespace esphome::host

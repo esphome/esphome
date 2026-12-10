@@ -1,0 +1,170 @@
+esphome:
+  name: ${name}
+  includes:
+    - spkidle.hpp
+  on_boot:
+    priority: -100
+    then:
+      - lambda: |-
+          spkidle::add("i2s", id(spk_i2s));
+          spkidle::add("mx_a", id(mx_a));
+          spkidle::add("mx_b", id(mx_b));
+          spkidle::add("mx_ann", id(mx_ann));
+          spkidle::add("rs_media", id(rs_media));
+          spkidle::add("rs_ann", id(rs_ann));
+          spkidle::add("router", id(rtr));
+          spkidle::set_loopback(id(bus_mic)->get_port(), 4, 5, 6);
+          ESP_LOGI("si", "loopback rx port %d, tx port %d", id(bus_mic)->get_port(), id(bus_spk)->get_port());
+          spkidle::start_monitor();
+          id(mic).add_data_callback([](const microphone::AudioCapture &c) { spkidle::on_data(c); });
+      - microphone.capture: mic
+
+esp32:
+  board: esp32-s3-devkitc-1
+  framework:
+    type: esp-idf
+
+psram:
+  mode: octal
+  speed: 80MHz
+
+logger:
+  hardware_uart: USB_SERIAL_JTAG
+  level: DEBUG
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  power_save_mode: none
+
+api:
+  reboot_timeout: 0s
+  actions:
+    - action: mark
+      variables:
+        label: string
+      then:
+        - lambda: ESP_LOGI("si", "PHASE %s t=%.1f", label.c_str(), spkidle::now_ms());
+    - action: beep
+      variables:
+        target: int
+        ms: int
+        amp: int
+        freq: float
+        endmode: int
+      then:
+        - lambda: |-
+            speaker::Speaker *s = target == 0 ? (speaker::Speaker *) id(rs_ann) : (speaker::Speaker *) id(rs_media);
+            spkidle::beep(s, ms, amp, freq, endmode);
+    - action: beeprate
+      variables:
+        rate: int
+      then:
+        - lambda: spkidle::beep_rate = rate;
+    - action: route
+      variables:
+        out: int
+      then:
+        - if:
+            condition:
+              lambda: return out == 0;
+            then:
+              - router.speaker.switch_output:
+                  id: rtr
+                  target_speaker: mx_a
+            else:
+              - router.speaker.switch_output:
+                  id: rtr
+                  target_speaker: mx_b
+        - lambda: ESP_LOGI("si", "ROUTE %d t=%.1f", out, spkidle::now_ms());
+
+ota:
+  - platform: esphome
+
+i2s_audio:
+  - id: bus_spk
+    i2s_bclk_pin: GPIO4
+    i2s_lrclk_pin: GPIO5
+  - id: bus_mic
+    i2s_bclk_pin: GPIO15
+    i2s_lrclk_pin: GPIO16
+
+microphone:
+  - platform: i2s_audio
+    id: mic
+    i2s_audio_id: bus_mic
+    i2s_din_pin: GPIO17
+    adc_type: external
+    pdm: false
+    i2s_mode: secondary
+    sample_rate: 48000
+    bits_per_sample: 16bit
+    channel: stereo
+
+speaker:
+  - platform: i2s_audio
+    id: spk_i2s
+    i2s_audio_id: bus_spk
+    i2s_dout_pin: GPIO6
+    dac_type: external
+    sample_rate: 48000
+    bits_per_sample: 16bit
+    channel: stereo
+    timeout: ${i2s_timeout}
+  - platform: mixer
+    id: mixer_spk
+    output_speaker: spk_i2s
+    num_channels: 2
+    source_speakers:
+      - id: mx_a
+        timeout: ${mx_timeout}
+      - id: mx_b
+        timeout: ${mx_timeout}
+      - id: mx_ann
+        timeout: ${mx_timeout}
+  - platform: router
+    id: rtr
+    output_speakers:
+      - mx_a
+      - mx_b
+    sample_rate: 48000
+    bits_per_sample: 16
+    num_channels: 2
+  - platform: resampler
+    id: rs_media
+    output_speaker: rtr
+    sample_rate: 48000
+    bits_per_sample: 16
+  - platform: resampler
+    id: rs_ann
+    output_speaker: mx_ann
+    sample_rate: 48000
+    bits_per_sample: 16
+
+media_source:
+  # Whole files fit, so a Wi-Fi stall mid-track cannot underrun the speaker
+  - platform: audio_http
+    id: http_media
+    buffer_size: 400000
+  - platform: audio_http
+    id: http_ann
+    buffer_size: 400000
+
+media_player:
+  - platform: speaker_source
+    id: player
+    name: Player
+    volume_initial: 0.5
+    announcement_volume: 100%
+    announcement_pipeline:
+      speaker: rs_ann
+      format: FLAC
+      sources:
+        - http_ann
+    media_pipeline:
+      speaker: rs_media
+      format: FLAC
+      sources:
+        - http_media
+    on_state:
+      - lambda: ESP_LOGI("si", "MP state=%d t=%.1f", (int) id(player).state, spkidle::now_ms());

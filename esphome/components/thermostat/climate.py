@@ -564,7 +564,7 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_HUMIDITY_HYSTERESIS, default=1.0): cv.percentage,
             cv.Optional(CONF_DEFAULT_MODE, default=None): cv.valid,
             cv.Optional(CONF_DEFAULT_PRESET): cv.string,
-            **{cv.Optional(key): cv.temperature for key in _TARGET_TEMPERATURES},
+            **cv.indexed_keys(_TARGET_TEMPERATURES, cv.temperature),
             cv.Optional(
                 CONF_SET_POINT_MINIMUM_DIFFERENTIAL, default=0.5
             ): cv.temperature_delta,
@@ -572,12 +572,12 @@ CONFIG_SCHEMA = cv.All(
                 cv.Optional(key, default=0.5): cv.temperature_delta
                 for key in _DEADBAND_OVERRUNS
             },
-            **{cv.Optional(key): cv.positive_time_period_seconds for key in _TIMERS},
+            **cv.indexed_keys(_TIMERS, cv.positive_time_period_seconds),
             cv.Required(CONF_MIN_IDLE_TIME): cv.positive_time_period_seconds,
-            **{cv.Optional(key): cv.temperature_delta for key in _SUPPLEMENTAL_DELTAS},
+            **cv.indexed_keys(_SUPPLEMENTAL_DELTAS, cv.temperature_delta),
             **{cv.Optional(key, default=False): cv.boolean for key in _FLAGS},
             cv.Optional(CONF_AWAY_CONFIG): cv.Schema(
-                {cv.Optional(key): cv.temperature for key in _TARGET_TEMPERATURES}
+                cv.indexed_keys(_TARGET_TEMPERATURES, cv.temperature)
             ),
             cv.Optional(CONF_PRESET): cv.All(
                 cv.ensure_list(PRESET_CONFIG_SCHEMA), cv.Length(max=255)
@@ -660,6 +660,7 @@ async def to_code(config: ConfigType) -> None:
         # Presets live in shared PROGMEM tables; the thermostat keeps a pointer and a count.
         standard_presets: list[cg.StructInitializer] = []
         custom_presets: list[cg.StructInitializer] = []
+        custom_names: list[str] = []
         nan = float("nan")
         unset = cg.RawExpression("std::nullopt")
 
@@ -684,6 +685,7 @@ async def to_code(config: ConfigType) -> None:
                     )
                 )
             else:
+                custom_names.append(name)
                 custom_presets.append(
                     cg.StructInitializer(
                         ThermostatCustomPresetEntry,
@@ -702,6 +704,7 @@ async def to_code(config: ConfigType) -> None:
                 "thermostat_custom_presets", ThermostatCustomPresetEntry, custom_presets
             )
             cg.add(var.set_custom_preset_config(table, len(custom_presets)))
+            climate.set_custom_presets(var, custom_names)
 
     if (default_preset := config.get(CONF_DEFAULT_PRESET)) is not None:
         # a built in preset is passed as its enum value

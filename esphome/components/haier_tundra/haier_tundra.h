@@ -3,7 +3,7 @@
 #include "esphome/components/climate_ir/climate_ir.h"
 #include "esphome/components/remote_base/haier_protocol.h"
 
-#ifdef USE_SWITCH
+#ifdef USE_HAIER_TUNDRA_SWITCH
 #include "esphome/components/switch/switch.h"
 #endif
 
@@ -93,20 +93,31 @@ class HaierTundra final : public climate_ir::ClimateIR {
                                climate::CLIMATE_SWING_HORIZONTAL, climate::CLIMATE_SWING_BOTH}),
         unit_(unit) {}
 
-#ifdef USE_SWITCH
+#ifdef USE_HAIER_TUNDRA_SWITCH
   SUB_SWITCH(health_mode);
   SUB_SWITCH(quiet_mode);
   SUB_SWITCH(turbo_mode);
 #endif
 
   void set_health_mode(bool health, bool transmit = true);
-  void set_quiet_mode(bool quiet, bool transmit = true);
-  void set_turbo_mode(bool turbo, bool transmit = true);
+  /// False, and nothing changes, when turning it on outside Cool or Heat mode
+  bool set_quiet_mode(bool quiet, bool transmit = true);
+  bool set_turbo_mode(bool turbo, bool transmit = true);
 
   void toggle_light();
   void start_self_clean();
+#ifdef USE_HAIER_TUNDRA_SWITCH
+  /// Restores the switches in switch_mask: bit 0 Health, 1 Quiet, 2 Turbo
+  void restore_switches(uint8_t switch_mask);
+#endif
 
  protected:
+#ifdef USE_HAIER_TUNDRA_SWITCH
+  void publish_switches_(uint8_t switch_mask = 0b111);
+#endif
+  bool quiet_turbo_allowed_() const {
+    return this->mode == climate::CLIMATE_MODE_COOL || this->mode == climate::CLIMATE_MODE_HEAT;
+  }
   // Transmit via IR the state of this climate controller.
   void transmit_state() override;
 
@@ -116,10 +127,8 @@ class HaierTundra final : public climate_ir::ClimateIR {
   uint8_t horizontal_swing_();
   uint8_t health_();
   uint8_t power_();
-  uint8_t fan_speed_();
   uint8_t quiet_();
   uint8_t turbo_();
-  uint8_t operation_mode_();
 
   // Handle received IR Buffer
   bool on_receive(remote_base::RemoteReceiveData data) override;
@@ -127,13 +136,25 @@ class HaierTundra final : public climate_ir::ClimateIR {
 
   float get_temperature_(uint8_t temp);
   climate::ClimateSwingMode get_swing_mode_(uint8_t swing_v, uint8_t swing_h);
-  climate::ClimateMode get_operation_mode_(uint8_t power, uint8_t mode);
-  climate::ClimateFanMode get_fan_speed_(uint8_t fan);
 
   Unit unit_;
   bool health_mode_{false};
   bool quiet_mode_{false};
   bool turbo_mode_{false};
 };
+
+#ifdef USE_HAIER_TUNDRA_SWITCH
+// Restores the switches at the priority and position they had as one Component each, so ESP8266 and RP2040
+// preference slots keep their order
+class HaierTundraSwitchRestore final : public Component {
+ public:
+  HaierTundraSwitchRestore(HaierTundra *hub, uint8_t switch_mask) : hub_(hub), switch_mask_(switch_mask) {}
+  void setup() override { this->hub_->restore_switches(this->switch_mask_); }
+
+ protected:
+  HaierTundra *hub_;
+  uint8_t switch_mask_;
+};
+#endif
 
 }  // namespace esphome::haier_tundra

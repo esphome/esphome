@@ -2,6 +2,7 @@
 
 #ifdef USE_LIBRETINY
 
+#include <sys/cdefs.h>
 #include <cstdint>
 
 // For the inline millis() fast paths (xTaskGetTickCount, portTICK_PERIOD_MS).
@@ -13,16 +14,17 @@
 
 // IRAM_ATTR places a function in executable RAM so it is callable from an
 // ISR even while flash is busy (XIP stall, OTA, logger flash write). All
-// LibreTiny families that need it share the same .sram.text input section
-// name; how that section is routed into RAM differs per family:
+// LibreTiny families that need it give each function its own input section,
+// .sram.text.<n>, so --gc-sections drops unused ones; how *(.sram.text*) is
+// routed into RAM differs per family:
 //   RTL8720C: stock linker consumes *(.sram.text*) into .ram.code_text.
-//   RTL8710B: patch_linker.py.script injects KEEP(*(.sram.text*)) at the
+//   RTL8710B: patch_linker.py.script injects *(.sram.text*) at the
 //             top of .ram_image2.data (which IS in ltchiptool's
 //             sections_ram). The stock linker has KEEP(*(.image2.ram.text*))
 //             in .ram_image2.text but that output section is NOT in
 //             ltchiptool's AmebaZ elf2bin sections_ram list, so code routed
 //             there is dropped from the flashed binary.
-//   LN882H:   patch_linker.py.script injects KEEP(*(.sram.text*)) into
+//   LN882H:   patch_linker.py.script injects *(.sram.text*) into
 //             .flash_copysection (> RAM0 AT> FLASH), after KEEP(*(.vectors))
 //             so the Cortex-M4 vector table stays 512-byte-aligned for VTOR.
 //
@@ -36,7 +38,7 @@
 #if defined(USE_BK72XX)
 #define IRAM_ATTR
 #else
-#define IRAM_ATTR __attribute__((noinline, section(".sram.text")))
+#define IRAM_ATTR __attribute__((noinline, section(".sram.text." __XSTRING(__COUNTER__))))
 #endif
 #define PROGMEM
 
@@ -90,11 +92,22 @@ __attribute__((always_inline)) inline bool is_main_loop_thread() {
   return xTaskGetCurrentTaskHandle() == esphome_main_task_handle;
 }
 __attribute__((always_inline)) inline void yield() { ::yield(); }
+#if defined(USE_LIBRETINY_VARIANT_RTL8710B)
+// Already sleeps to a deadline (rtl8710b_micros.c)
 __attribute__((always_inline)) inline void delay(uint32_t ms) { ::delay(ms); }
+#else
+// vTaskDelay() counts the partial tick, so one more tick makes the wait at least ms
+__attribute__((always_inline)) inline void delay(uint32_t ms) {
+  vTaskDelay(ms == 0 ? 0 : (ms + portTICK_PERIOD_MS - 1) / portTICK_PERIOD_MS + 1);
+}
+#endif
 __attribute__((always_inline)) inline uint32_t micros() { return static_cast<uint32_t>(::micros()); }
 
 // Per-variant millis() fast path — matches MillisInternal::get().
-#if defined(USE_RTL87XX) || defined(USE_LN882X)
+#if defined(USE_LIBRETINY_VARIANT_RTL8710B)
+// The RTL8710B tick is 976.6 us; millis() comes from the system timer instead (rtl8710b_micros.c)
+__attribute__((always_inline)) inline uint32_t millis() { return static_cast<uint32_t>(::millis()); }
+#elif defined(USE_RTL87XX) || defined(USE_LN882X)
 static_assert(configTICK_RATE_HZ == 1000, "millis() fast path requires 1 kHz FreeRTOS tick");
 __attribute__((always_inline)) inline uint32_t millis() {
   // xTaskGetTickCountFromISR is mandatory in interrupt context per the FreeRTOS API contract.

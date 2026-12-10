@@ -41,9 +41,7 @@ def _final_validate(config: ConfigType) -> ConfigType:
     uart.final_validate_device_schema(
         "teleinfo",
         baud_rate=baud_rate,
-        data_bits=7,
-        parity="EVEN",
-        stop_bits=1,
+        framing=uart.Framing.F_7E1,
     )(config)
     return config
 

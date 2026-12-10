@@ -30,7 +30,7 @@ void Alpha3::extract_publish_sensor_value_(const uint8_t *response, int16_t leng
   // offset inside current response packet
   auto rel_offset = value_offset - response_offset;
   if (rel_offset <= -value_length)
-    return;  // aready passed the value completly
+    return;  // already passed the value completely
   if (rel_offset >= length)
     return;  // value not in this packet
 
@@ -86,9 +86,9 @@ void Alpha3::handle_geni_response_(const uint8_t *response, uint16_t length) {
     extract_publish_sensor_value(GENI_RESPONSE_MOTOR_SPEED_OFFSET, this->speed_sensor_, 1.0F);
     extract_publish_sensor_value(GENI_RESPONSE_VOLTAGE_AC_OFFSET, this->voltage_sensor_, 1.0F);
   } else {
-    ESP_LOGW(TAG, "unkown GENI response Type %d %d %d %d %d %d %d %d", this->response_type_[0], this->response_type_[1],
-             this->response_type_[2], this->response_type_[3], this->response_type_[4], this->response_type_[5],
-             this->response_type_[6], this->response_type_[7]);
+    ESP_LOGW(TAG, "unknown GENI response Type %d %d %d %d %d %d %d %d", this->response_type_[0],
+             this->response_type_[1], this->response_type_[2], this->response_type_[3], this->response_type_[4],
+             this->response_type_[5], this->response_type_[6], this->response_type_[7]);
   }
   this->response_offset_ += length;
 }
@@ -123,17 +123,11 @@ void Alpha3::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t gattc
       break;
     }
     case ESP_GATTC_SEARCH_CMPL_EVT: {
-      auto *chr = this->parent_->get_characteristic(ALPHA3_GENI_SERVICE_UUID, ALPHA3_GENI_CHARACTERISTIC_UUID);
-      if (chr == nullptr) {
-        ESP_LOGE(TAG, "[%s] No GENI service found at device, not an Alpha3..?", this->parent_->address_str());
-        break;
+      this->geni_handle_ =
+          this->parent_->find_char_handle(ALPHA3_GENI_SERVICE_UUID, ALPHA3_GENI_CHARACTERISTIC_UUID, true);
+      if (this->geni_handle_ == 0) {
+        ESP_LOGW(TAG, "[%s] Not an Alpha3?", this->parent_->address_str());
       }
-      auto status = esp_ble_gattc_register_for_notify(this->parent_->get_gattc_if(), this->parent_->get_remote_bda(),
-                                                      chr->handle);
-      if (status) {
-        ESP_LOGW(TAG, "esp_ble_gattc_register_for_notify failed, status=%d", status);
-      }
-      this->geni_handle_ = chr->handle;
       break;
     }
     case ESP_GATTC_REG_FOR_NOTIFY_EVT: {
@@ -153,12 +147,7 @@ void Alpha3::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t gattc
 }
 
 void Alpha3::send_request_(uint8_t *request, size_t len) {
-  auto status =
-      esp_ble_gattc_write_char(this->parent_->get_gattc_if(), this->parent_->get_conn_id(), this->geni_handle_, len,
-                               request, ESP_GATT_WRITE_TYPE_NO_RSP, ESP_GATT_AUTH_REQ_NONE);
-  if (status) {
-    ESP_LOGW(TAG, "[%s] esp_ble_gattc_write_char failed, status=%d", this->parent_->address_str(), status);
-  }
+  this->parent_->write_char(this->geni_handle_, request, len);
 }
 
 void Alpha3::update() {

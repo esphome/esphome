@@ -25,8 +25,7 @@ from esphome.const import (
     CONF_X,
     CONF_Y,
 )
-from esphome.core import TimePeriod
-from esphome.core.config import StartupTrigger
+from esphome.core.config import StartupCallback
 from esphome.schema_extractors import (
     SCHEMA_EXTRACT,
     EnableSchemaExtraction,
@@ -142,9 +141,7 @@ LIST_ACTION_SCHEMA = cv.ensure_list(
     )
 )
 
-PRESS_TIME = cv.All(
-    lvalid.lv_milliseconds, cv.Range(max=TimePeriod(milliseconds=65535))
-)
+PRESS_TIME = cv.time_period_range(lvalid.lv_milliseconds, max="65535ms")
 
 ENCODER_SCHEMA = cv.Schema(
     {
@@ -382,15 +379,11 @@ FULL_STYLE_SCHEMA = STYLE_SCHEMA.extend(
 )
 
 # Object states. Top level properties apply to MAIN
-STATE_SCHEMA = cv.Schema(
-    {cv.Optional(state): STYLE_SCHEMA for state in df.STATES}
-).extend(STYLE_SCHEMA)
+STATE_SCHEMA = cv.Schema(cv.indexed_keys(df.STATES, STYLE_SCHEMA)).extend(STYLE_SCHEMA)
 # Setting object states
-SET_STATE_SCHEMA = cv.Schema(
-    {cv.Optional(state): lvalid.lv_bool for state in df.STATES}
-)
+SET_STATE_SCHEMA = cv.Schema(cv.indexed_keys(df.STATES, lvalid.lv_bool))
 # Setting object flags
-FLAG_SCHEMA = cv.Schema({cv.Optional(flag): lvalid.lv_bool for flag in df.OBJ_FLAGS})
+FLAG_SCHEMA = cv.Schema(cv.indexed_keys(df.OBJ_FLAGS, lvalid.lv_bool))
 
 VALUE_TRIGGER_SCHEMA = {
     cv.Optional(CONF_TRIGGER, default=CONF_ON_VALUE): cv.one_of(
@@ -422,7 +415,7 @@ def part_dict(parts: tuple[str, ...] | list[str]) -> dict[Any, Any]:
     return {
         **STATE_SCHEMA.schema,
         **FLAG_SCHEMA.schema,
-        **{cv.Optional(part): STATE_SCHEMA for part in parts},
+        **cv.indexed_keys(parts, STATE_SCHEMA),
     }
 
 
@@ -487,7 +480,7 @@ def automation_schema(typ: LvType) -> dict[Any, Any]:
             for event in events
         },
         cv.Optional(CONF_ON_BOOT): _lazy_validate_automation(
-            {cv.GenerateID(CONF_TRIGGER_ID): cv.declare_id(StartupTrigger)}
+            {cv.GenerateID(CONF_TRIGGER_ID): cv.declare_id(StartupCallback)}
         ),
     }
 

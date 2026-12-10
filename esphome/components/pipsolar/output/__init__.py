@@ -5,7 +5,12 @@ import esphome.config_validation as cv
 from esphome.const import CONF_ID, CONF_VALUE
 from esphome.types import ConfigType
 
-from .. import CONF_PIPSOLAR_ID, PIPSOLAR_COMPONENT_SCHEMA, pipsolar_ns
+from .. import (
+    CONF_PIPSOLAR_ID,
+    PIPSOLAR_COMPONENT_SCHEMA,
+    pipsolar_ns,
+    validate_protocol,
+)
 
 DEPENDENCIES = ["pipsolar"]
 
@@ -74,6 +79,8 @@ CONFIG_SCHEMA = PIPSOLAR_COMPONENT_SCHEMA.extend(
     }
 )
 
+FINAL_VALIDATE_SCHEMA = validate_protocol(TYPES)
+
 
 async def to_code(config: ConfigType) -> None:
     paren = await cg.get_variable(config[CONF_PIPSOLAR_ID])
@@ -85,8 +92,7 @@ async def to_code(config: ConfigType) -> None:
             await output.register_output(var, conf)
             cg.add(var.set_parent(paren))
             cg.add(var.set_set_command(command))
-            if (CONF_POSSIBLE_VALUES) in conf:
-                cg.add(var.set_possible_values(conf[CONF_POSSIBLE_VALUES]))
+            cg.add(var.set_possible_values(conf[CONF_POSSIBLE_VALUES]))
 
 
 automation.register_apply_action(
