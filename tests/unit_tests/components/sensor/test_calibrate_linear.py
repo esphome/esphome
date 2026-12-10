@@ -12,20 +12,26 @@ def test_fit_linear_linear_input_output() -> None:
     assert b == pytest.approx(1.0)
 
 
-def test_fit_linear_constant_zero_output() -> None:
-    """All 'to' values equal to 0 must fit the constant line y = 0.
+@pytest.mark.parametrize(
+    ("y_values", "expected_b"),
+    [
+        ([0.0, 0.0, 0.0], 0.0),
+        ([5.0, 5.0, 5.0], 5.0),
+    ],
+)
+def test_fit_linear_constant_output(y_values: list[float], expected_b: float) -> None:
+    """All 'to' values equal must fit the constant line y = mean(y).
 
     Zero-calibrating a sensor is a valid configuration, but a constant y
     vector has zero variance, so the correlation coefficient used to divide
     by zero instead of returning the flat fit.
     """
-    k, b = fit_linear([1.0, 2.0, 3.0], [0.0, 0.0, 0.0])
+    k, b = fit_linear([1.0, 2.0, 3.0], y_values)
     assert k == 0.0
-    assert b == 0.0
+    assert b == pytest.approx(expected_b)
 
 
-def test_fit_linear_constant_nonzero_output() -> None:
-    """All 'to' values equal to a constant must fit y = that constant."""
-    k, b = fit_linear([1.0, 2.0, 3.0], [5.0, 5.0, 5.0])
-    assert k == 0.0
-    assert b == pytest.approx(5.0)
+def test_fit_linear_constant_input_raises() -> None:
+    """All 'from' values equal leave the slope undefined, so fit_linear raises."""
+    with pytest.raises(ValueError, match="at least two different x values"):
+        fit_linear([2.0, 2.0, 2.0], [1.0, 2.0, 3.0])
