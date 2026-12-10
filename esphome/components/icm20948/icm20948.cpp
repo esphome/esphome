@@ -120,7 +120,7 @@ bool ICM20948Component::setup_magnetometer_() {
 
 void ICM20948Component::read_magnetometer_() {
   uint8_t reg = AK09916_REG_ST1;
-  uint8_t raw[AK09916_DATA_SIZE];
+  uint8_t raw[AK09916_DATA_SIZE]{};
   if (this->bus_->write_readv(AK09916_ADDRESS, &reg, 1, raw, sizeof(raw)) != i2c::ERROR_OK)
     return;
   // Bit 0 of ST1: a new measurement is ready
@@ -153,7 +153,7 @@ void ICM20948Component::dump_config() {
 
 bool ICM20948Component::update_data(motion::MotionData &data) {
   // Accelerometer X, Y, Z, gyroscope X, Y, Z, temperature: big-endian 16-bit values
-  uint8_t raw[14];
+  uint8_t raw[14]{};
   if (!this->status_comm_result(this->select_bank_(0) && this->read_bytes(REG_ACCEL_XOUT_H, raw, sizeof(raw)))) {
     // The bank is unknown after a failed write
     this->bank_ = 0xFF;
