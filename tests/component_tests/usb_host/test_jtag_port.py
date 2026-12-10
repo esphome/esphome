@@ -13,16 +13,9 @@ from esphome.components.esp32 import (
     VARIANT_ESP32S3,
     VARIANT_ESP32S31,
 )
-from esphome.config import Config
-from esphome.const import (
-    CONF_FRAMEWORK,
-    KEY_IDF_VERSION,
-    KEY_VARIANT,
-    PlatformFramework,
-)
 from esphome.core import CORE
 from tests.component_tests.types import SetCoreConfigCallable
-from tests.component_tests.usb_host import IDF_5_5, set_variant
+from tests.component_tests.usb_host import set_variant
 
 DEFINE = "USE_USB_HOST_JTAG_PORT"
 
@@ -75,16 +68,35 @@ def test_jtag_port_is_refused_with_full_speed_only(
         )
 
 
-def test_jtag_port_keeps_the_default_fifo_split(
+def test_jtag_port_sizes_the_full_speed_fifo(
     set_core_config: SetCoreConfigCallable,
 ) -> None:
-    full = Config()
-    full["esp32"] = {CONF_FRAMEWORK: {"sdkconfig_options": {}}}
-    full[usb_host.DOMAIN] = {usb_host.CONF_JTAG_PORT: True}
-    set_core_config(
-        PlatformFramework.ESP32_IDF,
-        platform_data={KEY_VARIANT: VARIANT_ESP32P4, KEY_IDF_VERSION: IDF_5_5},
-        full_config=full,
-    )
+    # 196 bytes is more than the full-speed controller's default 128 bytes of periodic TX
+    set_variant(set_core_config, VARIANT_ESP32P4)
+    usb_host.CONFIG_SCHEMA({usb_host.CONF_JTAG_PORT: True})
+    usb_host.request_periodic_fifo(out_bytes=196)
+    assert usb_host.fifo_split() == (34, 16, 150)
+
+
+def test_jtag_port_refuses_packets_the_full_speed_fifo_cannot_hold(
+    set_core_config: SetCoreConfigCallable,
+) -> None:
+    set_variant(set_core_config, VARIANT_ESP32P4)
+    usb_host.CONFIG_SCHEMA({usb_host.CONF_JTAG_PORT: True})
     usb_host.request_periodic_fifo(in_bytes=1024)
-    assert usb_host.fifo_split() is None
+    with pytest.raises(cv.Invalid, match="bytes of USB FIFO"):
+        usb_host.fifo_split()
+
+
+@pytest.mark.parametrize(
+    ("yaml", "warned"),
+    [("usb_host_jtag_port_logger.yaml", True), ("usb_host_jtag_port.yaml", False)],
+)
+def test_jtag_port_warns_of_a_logger_on_usb_serial_jtag(
+    generate_main: Callable[[str], str],
+    caplog: pytest.LogCaptureFixture,
+    yaml: str,
+    warned: bool,
+) -> None:
+    generate_main(f"tests/component_tests/usb_host/{yaml}")
+    assert ("USB_SERIAL_JTAG will not be seen" in caplog.text) is warned
