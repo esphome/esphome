@@ -598,13 +598,13 @@ bool USBClient::open_next_pending_() {
   fill_attached_addresses(attached);
   for (size_t word = 0; word < attached.size(); word++)
     this->pending_addresses_[word] &= attached[word];
-  for (uint8_t word = 0; word < this->pending_addresses_.size(); word++) {
+  for (size_t word = 0; word < this->pending_addresses_.size(); word++) {
     const uint32_t bits = this->pending_addresses_[word];
     if (bits == 0)
       continue;
-    const uint8_t bit = __builtin_ctz(bits);
+    const int bit = __builtin_ctz(bits);
     this->pending_addresses_[word] = bits & ~(1u << bit);
-    this->device_addr_ = word * 32 + bit;
+    this->device_addr_ = static_cast<int>(word) * 32 + bit;
     this->state_ = USB_CLIENT_OPEN;
     return true;
   }
