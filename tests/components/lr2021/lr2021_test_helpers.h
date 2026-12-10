@@ -285,6 +285,11 @@ class RadioHardware {
       case CMD_SET_RF_FREQUENCY:
         this->frequency = be32(p, 0);
         break;
+      case CMD_SET_RX_PATH:
+        if (this->receiving) {
+          this->irq |= IRQ_CMD_ERROR;
+        }
+        break;
       case CMD_SET_RX:
         this->receiving = true;
         this->rx_single = (p[0] | p[1] | p[2]) == 0;

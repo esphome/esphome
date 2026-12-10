@@ -407,6 +407,10 @@ RadioEffects LR2021Radio::receive_(bool holding, uint32_t now, std::span<uint8_t
   // RX stopped after the packet. A held packet is followed by restoration instead.
   bool rejected = false;
   if (read && !holding && this->commands_.receiving()) {
+    // A LoRa header error leaves the radio in RX, which refuses the RX settings
+    if (!(status & IRQ_RX_DONE)) {
+      this->commands_.standby(this->applied_.standby);
+    }
     this->listen_();
     rejected = this->rejected_();
   }

@@ -209,6 +209,17 @@ TEST(LR2021Receive, ListensAgainAfterAFailedPacket) {
   EXPECT_TRUE(hw.receiving);
 }
 
+TEST(LR2021Receive, ListensAgainAfterAHeaderError) {
+  RadioHardware hw;
+  hw.configure();
+  // The radio stays in RX after a LoRa header error
+  hw.irq |= IRQ_PREAMBLE_DETECTED | IRQ_LORA_HEADER_ERROR;
+  hw.radio.loop();
+  EXPECT_FALSE(hw.radio.status_has_warning());
+  EXPECT_TRUE(hw.receiving);
+  EXPECT_EQ(hw.irq, 0u);
+}
+
 TEST(LR2021Receive, DeliversAPacketOnceWhenTheCleanupFails) {
   RadioHardware hw;
   PacketListener listener;
