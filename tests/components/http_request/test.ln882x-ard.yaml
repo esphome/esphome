@@ -1,4 +1,2 @@
-substitutions:
-  verify_ssl: "false"
-
-<<: !include common.yaml
+packages:
+  http_request: !include common.yaml

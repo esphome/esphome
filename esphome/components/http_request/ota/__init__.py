@@ -37,6 +37,7 @@ CONFIG_SCHEMA = cv.All(
         rp2_arduino=cv.Version(0, 0, 0),
         rtl87xx_arduino=cv.Version(0, 0, 0),
         ln882x_arduino=cv.Version(0, 0, 0),
+        bk72xx_arduino=cv.Version(0, 0, 0),
     ),
 )
 
