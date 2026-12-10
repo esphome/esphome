@@ -235,6 +235,17 @@ FILE_WRITE_SCHEMA = cv.All(
 )
 
 
+# One builder for each value of append, which is a constant
+_WRITE_DATA = {
+    append: automation.apply_action_builder(
+        "file.write",
+        FILE_WRITE_SCHEMA,
+        automation.ApplyBytes(CONF_DATA, f"write({{}}, {str(append).lower()})"),
+    )
+    for append in (True, False)
+}
+
+
 @automation.register_action(
     "file.write", automation.ApplyAction, FILE_WRITE_SCHEMA, synchronous=True
 )
@@ -244,28 +255,12 @@ async def file_write_to_code(
     template_arg: cg.TemplateArguments,
     args: TemplateArgsType,
 ) -> MockObj:
+    if CONF_DATA in config:
+        return await _WRITE_DATA[config[CONF_APPEND]](
+            config, action_id, template_arg, args
+        )
     parent = await automation.apply_parent(config)
     append = "true" if config[CONF_APPEND] else "false"
-    if (data := config.get(CONF_DATA)) is not None:
-        if isinstance(data, Lambda):
-            bind = await automation.bind_lambda(
-                data, args, cg.std_vector.template(cg.uint8), "esphome__data"
-            )
-            statements = [
-                bind,
-                f"{parent}->write(esphome__data.data(), esphome__data.size(), {append});",
-            ]
-        elif data:
-            values = ", ".join(f"0x{b:02X}" for b in data)
-            statements = [
-                f"static const uint8_t esphome__data[] = {{{values}}};",
-                f"{parent}->write(esphome__data, sizeof(esphome__data), {append});",
-            ]
-        else:
-            statements = [f"{parent}->write(nullptr, 0, {append});"]
-        return automation.apply_statements_action(
-            action_id, template_arg, args, statements
-        )
     text = config[CONF_TEXT]
     if isinstance(text, Lambda):
         bind = await automation.bind_lambda(text, args, cg.std_string, "esphome__text")
