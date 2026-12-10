@@ -75,7 +75,7 @@ class SchedulerCallback {
     }
   }
   /// The key of the SchedulerItem holding self; defined in scheduler.h, which a keyed callable's file must include
-  static uintptr_t item_key(const SchedulerCallback *self);
+  static inline uintptr_t item_key(const SchedulerCallback *self);
   /// Frees a boxed callable
   void release_() {
     const bool boxed = this->invoke_ == &SchedulerCallback::invoke_boxed;
