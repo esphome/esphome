@@ -43,6 +43,8 @@ class LR2021Commands {
   void receive(const AppliedProfile &applied);
   void transmit(const AppliedProfile &applied, uint32_t timeout_ms = 0);
   void sleep(bool cold = false);
+  // Whether the last mode command put the radio in RX
+  bool receiving() const { return this->receiving_; }
   void clear_irqs(uint32_t mask = IRQ_ALL);
   void clear_rx_fifo();
   uint16_t rx_fifo_level();
@@ -75,6 +77,7 @@ class LR2021Commands {
   static void encode_packet_params(const RadioProfile &profile, AppliedProfile &applied);
   LR2021SpiDevice spi_device_;
   uint16_t calibration_errors_{0};
+  bool receiving_{false};
 };
 
 }  // namespace esphome::lr2021

@@ -1,5 +1,6 @@
 #include "lr2021_test_helpers.h"
 #include <algorithm>
+#include <cmath>
 #include <vector>
 
 namespace esphome::lr2021::testing {
@@ -32,6 +33,14 @@ TEST(LR2021Setup, OscillatorThatDoesNotStartFails) {
   hw.configure();
   EXPECT_TRUE(hw.radio.is_failed());
   // Only a saturated receiver is worth calibrating again
+  EXPECT_EQ(hw.calibrations.size(), 1u);
+}
+
+TEST(LR2021Setup, OscillatorErrorAloneFails) {
+  RadioHardware hw;
+  hw.calibration_errors = ERROR_HF_XOSC_START;
+  hw.configure();
+  EXPECT_TRUE(hw.radio.is_failed());
   EXPECT_EQ(hw.calibrations.size(), 1u);
 }
 
@@ -118,6 +127,25 @@ TEST(LR2021Receive, KeepsAPacketThatIsArriving) {
   EXPECT_EQ(hw.rx_fifo.size(), 1u);
 }
 
+TEST(LR2021Receive, DeliversAPacketOnceWhenTheCleanupFails) {
+  RadioHardware hw;
+  PacketListener listener;
+  hw.radio.register_listener(&listener);
+  hw.configure();
+  hw.receive({0x11, 0x22});
+  hw.on_command = [&hw](uint16_t opcode) {
+    if (opcode == CMD_GET_RX_FIFO_LEVEL) {
+      hw.busy.level = true;
+    }
+  };
+  hw.radio.loop();
+  hw.on_command = nullptr;
+  hw.busy.level = false;
+  hw.radio.loop();
+  ASSERT_EQ(listener.packets.size(), 1u);
+  EXPECT_EQ(listener.packets[0], (std::vector<uint8_t>{0x11, 0x22}));
+}
+
 TEST(LR2021Receive, FailedCrcClearsTheFifo) {
   RadioHardware hw;
   PacketListener listener;
@@ -202,6 +230,59 @@ TEST(LR2021Retune, KeepsAReceivedPacket) {
   hw.radio.loop();
   ASSERT_EQ(listener.packets.size(), 1u);
   EXPECT_EQ(listener.packets[0], (std::vector<uint8_t>{0x11}));
+}
+
+TEST(LR2021Mode, ListeningAgainDropsAnAbandonedPacket) {
+  RadioHardware hw;
+  hw.configure();
+  hw.rx_fifo = {0x11, 0x22};
+  hw.irq = IRQ_PREAMBLE_DETECTED | IRQ_SYNC_HEADER_VALID;
+  hw.radio.set_mode_standby(STDBY_XOSC);
+  hw.radio.set_mode_rx();
+  EXPECT_TRUE(hw.rx_fifo.empty());
+  EXPECT_EQ(hw.irq, 0u);
+  EXPECT_TRUE(hw.receiving);
+}
+
+TEST(LR2021Mode, ListeningAgainKeepsAReceivedPacket) {
+  RadioHardware hw;
+  PacketListener listener;
+  hw.radio.register_listener(&listener);
+  hw.configure();
+  hw.receive({0x11, 0x22});
+  hw.radio.set_mode_standby(STDBY_XOSC);
+  hw.radio.set_mode_rx();
+  hw.radio.loop();
+  ASSERT_EQ(listener.packets.size(), 1u);
+  EXPECT_EQ(listener.packets[0], (std::vector<uint8_t>{0x11, 0x22}));
+}
+
+TEST(LR2021Mode, ReceivingFollowsAnRxAction) {
+  RadioHardware hw;
+  hw.configure(true, false);
+  hw.radio.set_mode_rx();
+  hw.irq = IRQ_SYNC_HEADER_VALID;
+  EXPECT_TRUE(hw.radio.is_receiving());
+}
+
+TEST(LR2021Mode, NotReceivingAfterASleepAction) {
+  RadioHardware hw;
+  hw.configure();
+  hw.radio.set_mode_sleep(false);
+  hw.clear_trace();
+  EXPECT_FALSE(hw.radio.is_receiving());
+  EXPECT_TRUE(std::isnan(hw.radio.get_rssi_instant()));
+  EXPECT_TRUE(hw.commands.empty());  // A sleeping radio is not woken to ask
+}
+
+TEST(LR2021Profile, StartupSettingsResetTheRadio) {
+  RadioHardware hw;
+  hw.configure();
+  hw.radio.set_regulator(REGULATOR_DCDC);
+  hw.radio.configure();
+  EXPECT_EQ(hw.resets, 2u);
+  ASSERT_NE(hw.last(CMD_SET_REG_MODE), nullptr);
+  EXPECT_EQ(hw.last(CMD_SET_REG_MODE)->params, (std::vector<uint8_t>{REGULATOR_DCDC}));
 }
 
 TEST(LR2021Profile, SwitchesModulationWithoutAReset) {

@@ -39,7 +39,7 @@ const LogString *LR2021Radio::apply_configuration_(const RadioProfile &requested
   if (!requested.sync_valid) {
     return LOG_STR("Invalid sync value");
   }
-  if (this->state_ == RadioState::RADIO_STATE_NEEDS_CONFIGURATION) {
+  if (this->state_ == RadioState::RADIO_STATE_NEEDS_CONFIGURATION || !this->applied_.same_startup(requested)) {
     pulse_pin(this->rst_pin_, false, RESET_PULSE_US);
     delay(RESET_BOOT_MS);
     this->bus().begin();
@@ -72,10 +72,20 @@ const LogString *LR2021Radio::apply_configuration_(const RadioProfile &requested
 
 void LR2021Radio::resume_() {
   if (this->applied_.rx_start) {
-    this->commands_.receive(this->applied_);
+    this->listen_();
   } else {
     this->commands_.sleep();
   }
+}
+
+void LR2021Radio::listen_() {
+  // A packet cut off by standby leaves its bytes in the FIFO, ahead of the next one, and its sync word or header flag
+  // would keep is_receiving() true. A packet already received stays flagged for loop().
+  this->commands_.clear_irqs(IRQ_PREAMBLE_DETECTED | IRQ_SYNC_HEADER_VALID);
+  if (!this->packet_waiting_()) {
+    this->commands_.clear_rx_fifo();
+  }
+  this->commands_.receive(this->applied_);
 }
 
 RadioEffects LR2021Radio::retune(uint32_t frequency) {
@@ -83,9 +93,6 @@ RadioEffects LR2021Radio::retune(uint32_t frequency) {
   this->busy_ = true;
   this->bus().begin();
   this->commands_.standby(this->applied_.standby);
-  // A packet begun on the old frequency is abandoned, and its sync word or header flag would keep is_receiving()
-  // true. A packet already received stays flagged for loop().
-  this->commands_.clear_irqs(IRQ_PREAMBLE_DETECTED | IRQ_SYNC_HEADER_VALID);
   const uint32_t calibrated = this->calibrated_frequency_;
   const uint32_t offset = frequency > calibrated ? frequency - calibrated : calibrated - frequency;
   bool calibrated_ok = true;
@@ -101,11 +108,7 @@ RadioEffects LR2021Radio::retune(uint32_t frequency) {
   // A radio that sleeps keeps a received packet in standby, held, so that reading it puts the radio back to sleep
   const bool hold = !this->applied_.rx_start && this->packet_waiting_();
   if (this->applied_.rx_start) {
-    // A packet cut off by standby leaves its bytes in the FIFO, ahead of the next one
-    if (!this->packet_waiting_()) {
-      this->commands_.clear_rx_fifo();
-    }
-    this->commands_.receive(this->applied_);
+    this->listen_();
   } else if (!hold) {
     // An error left flagged would keep the interrupt pin high, and reading it would wake the radio
     this->commands_.clear_irqs();
@@ -131,7 +134,8 @@ RadioEffects LR2021Radio::change_mode(ModeCommand command, uint8_t arg) {
   bool calibrated = true;
   switch (command) {
     case ModeCommand::MODE_COMMAND_RX:
-      this->commands_.receive(this->applied_);
+      this->commands_.standby(this->applied_.standby);
+      this->listen_();
       break;
     case ModeCommand::MODE_COMMAND_TX:
       this->commands_.transmit(this->applied_);
@@ -271,8 +275,8 @@ bool LR2021Radio::is_receiving() {
   if (this->state_ == RadioState::RADIO_STATE_HOLDING_RX) {
     return true;
   }
-  // A radio that sleeps after sending is not listening, and reading it would wake it
-  if (this->busy_ || this->state_ != RadioState::RADIO_STATE_IDLE || !this->applied_.rx_start) {
+  // A radio that is not in RX has no packet arriving, and reading it in sleep would wake it
+  if (this->busy_ || this->state_ != RadioState::RADIO_STATE_IDLE || !this->commands_.receiving()) {
     return false;
   }
   // The interrupt pin signals a received packet that loop() has not read yet
@@ -288,8 +292,9 @@ bool LR2021Radio::is_receiving() {
 }
 
 float LR2021Radio::read_rssi_instant() {
-  // A radio that sleeps after sending is not listening, and reading it would wake it
-  if (this->busy_ || this->state_ != RadioState::RADIO_STATE_IDLE || !this->applied_.rx_start || this->is_receiving()) {
+  // A radio that is not in RX has no channel power to report, and reading it in sleep would wake it
+  if (this->busy_ || this->state_ != RadioState::RADIO_STATE_IDLE || !this->commands_.receiving() ||
+      this->is_receiving()) {
     return NAN;
   }
   this->busy_ = true;
@@ -335,8 +340,11 @@ RadioEffects LR2021Radio::receive_(bool holding, uint32_t now, std::span<uint8_t
   }
   float rssi = 0, snr = 0;
   uint8_t length = 0;
+  bool read_ok = true;
   if (received) {
     this->commands_.read_packet(this->applied_.modulation, packet, length, rssi, snr);
+    // Reading takes the packet out of the FIFO, so a failure after it must not read it again
+    read_ok = this->bus().ok();
     // Bytes left behind the packet belong to none, unless another packet is arriving
     if (this->commands_.rx_fifo_level() != 0 && !(this->commands_.read_irq() & IRQ_SYNC_HEADER_VALID)) {
       this->commands_.clear_rx_fifo();
@@ -345,17 +353,21 @@ RadioEffects LR2021Radio::receive_(bool holding, uint32_t now, std::span<uint8_t
     // A packet that failed its checks leaves its bytes in the FIFO, ahead of the next one
     this->commands_.clear_rx_fifo();
   }
-  const bool read = this->bus().ok();
+  const bool cleaned = this->bus().ok();
+  const bool read = received ? read_ok : cleaned;
   this->pending_irq_ = read ? 0 : status;
   // Do not spend a BUSY timeout on every loop while a read keeps failing.
   this->rx_retry_pending_ = !read;
   this->rx_retry_started_ms_ = now;
   RadioState next = this->state_;
-  if (read && holding) {
+  if (read && !cleaned) {
+    // The FIFO may still hold bytes ahead of the next packet
+    next = RadioState::RADIO_STATE_NEEDS_CONFIGURATION;
+  } else if (read && holding) {
     next = this->restore_() ? RadioState::RADIO_STATE_IDLE : RadioState::RADIO_STATE_NEEDS_CONFIGURATION;
   }
   this->commit_(next);
-  RadioEffects effects = comm_report(read && next != RadioState::RADIO_STATE_NEEDS_CONFIGURATION);
+  RadioEffects effects = comm_report(cleaned && next != RadioState::RADIO_STATE_NEEDS_CONFIGURATION);
   effects.received = read && received;
   effects.rssi = rssi;
   effects.snr = snr;

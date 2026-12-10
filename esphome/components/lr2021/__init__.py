@@ -163,6 +163,7 @@ def validate_raw_data(value: Any) -> bytes | list[int]:
 
 
 MAX_PACKET_SIZE = 255
+FSK_MAX_PREAMBLE_SIZE = 0xFFFF // 8
 # The radio sends packets of 1 to MAX_PACKET_SIZE bytes.
 validate_packet_data = cv.All(validate_raw_data, cv.Length(min=1, max=MAX_PACKET_SIZE))
 
@@ -179,11 +180,18 @@ def validate_config(config: ConfigType) -> ConfigType:
                 "A LoRa sync value is one byte, or two in the SX126x form",
                 path=[CONF_SYNC_VALUE],
             )
-    elif config[CONF_BANDWIDTH] not in FSK_BW:
-        raise cv.Invalid(
-            f"{config[CONF_BANDWIDTH]} is not available with FSK",
-            path=[CONF_BANDWIDTH],
-        )
+    else:
+        if config[CONF_BANDWIDTH] not in FSK_BW:
+            raise cv.Invalid(
+                f"{config[CONF_BANDWIDTH]} is not available with FSK",
+                path=[CONF_BANDWIDTH],
+            )
+        # The FSK preamble is set in bits, in 16 bits
+        if config[CONF_PREAMBLE_SIZE] > FSK_MAX_PREAMBLE_SIZE:
+            raise cv.Invalid(
+                f"An FSK preamble is at most {FSK_MAX_PREAMBLE_SIZE} bytes",
+                path=[CONF_PREAMBLE_SIZE],
+            )
     return config
 
 
