@@ -1,0 +1,11 @@
+esphome:
+  name: test
+
+bk72xx:
+  board: generic-bk7231n-qfn32-tuya
+
+wifi:
+  ssid: test
+  password: testtest
+
+http_request:

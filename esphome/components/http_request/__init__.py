@@ -17,7 +17,12 @@ from esphome.const import (
     CONF_TIMEOUT,
     CONF_URL,
     CONF_WATCHDOG_TIMEOUT,
+    PLATFORM_BK72XX,
+    PLATFORM_ESP32,
     PLATFORM_HOST,
+    PLATFORM_LN882X,
+    PLATFORM_RP2,
+    PLATFORM_RTL87XX,
     PlatformFramework,
     __version__,
 )
@@ -96,20 +101,25 @@ WATCHDOG_TIMEOUT_MULTIPLIER = 3
 # Headroom over the exact worst case so a fully stalled open does not land on
 # the watchdog deadline.
 WATCHDOG_TIMEOUT_MARGIN_MS = 1000
+# libretiny::WDT_TIMEOUT_MS, the hardware watchdog arch_init() arms
+LIBRETINY_WDT_TIMEOUT_MS = 10000
 
 
 def default_watchdog_timeout(config: ConfigType) -> None:
-    """Arm the request watchdog on ESP32 when the user did not set it.
+    """Arm the request watchdog on ESP32 and LibreTiny when the user did not set it.
 
-    The default never goes below the platform task watchdog, so a user who
+    The default never goes below the platform watchdog, so a user who
     widened `esp32.watchdog_timeout` or overrode it in sdkconfig_options keeps
     that window during requests.
-    When the task watchdog is disabled, the request watchdog cannot be set.
+    When the ESP32 task watchdog is disabled, the request watchdog cannot be set.
     """
-    if not CORE.is_esp32:
+    if CORE.is_libretiny:
+        platform_ms = LIBRETINY_WDT_TIMEOUT_MS
+    elif CORE.is_esp32:
+        esp32.validate_task_wdt_enabled(config, CONF_WATCHDOG_TIMEOUT)
+        platform_ms = esp32.effective_task_wdt_timeout_ms()
+    else:
         return
-    esp32.validate_task_wdt_enabled(config, CONF_WATCHDOG_TIMEOUT)
-    platform_ms = esp32.effective_task_wdt_timeout_ms()
     if platform_ms == 0 or CONF_WATCHDOG_TIMEOUT in config:
         return
     derived_ms = (
@@ -152,7 +162,15 @@ CONFIG_SCHEMA = cv.All(
             ),
             cv.Optional(CONF_VERIFY_SSL, default=True): cv.boolean,
             cv.Optional(CONF_WATCHDOG_TIMEOUT): cv.All(
-                cv.Any(cv.only_on_esp32, cv.only_on_rp2),
+                cv.only_on(
+                    [
+                        PLATFORM_ESP32,
+                        PLATFORM_RP2,
+                        PLATFORM_BK72XX,
+                        PLATFORM_LN882X,
+                        PLATFORM_RTL87XX,
+                    ]
+                ),
                 cv.positive_not_null_time_period,
                 cv.positive_time_period_milliseconds,
             ),

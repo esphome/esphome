@@ -1,0 +1,12 @@
+esphome:
+  name: test
+
+rtl87xx:
+  board: bw15
+
+wifi:
+  ssid: test
+  password: testtest
+
+http_request:
+  timeout: 2s
