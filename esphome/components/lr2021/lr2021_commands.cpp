@@ -54,6 +54,29 @@ static constexpr uint16_t FRONT_END_ERRORS = 0xF080;
 static constexpr uint32_t CLOCK_HZ = 32768;
 
 uint32_t LR2021Commands::bandwidth_hz(LR2021Bw bw) { return BANDWIDTHS[bw].hz; }
+
+uint32_t LR2021Commands::preamble_hold_ms(const RadioProfile &profile) {
+  if (profile.modulation != PACKET_TYPE_LORA) {
+    const uint64_t bits = (profile.preamble_size + profile.sync_size + 1) * 8;
+    return bits * 1000 / profile.bitrate + 1;
+  }
+  const int sf = profile.spreading_factor;
+  const uint64_t symbol_us = (uint64_t{1000000} << sf) / BANDWIDTHS[profile.bandwidth].hz;
+  // In quarter symbols: the preamble, 4.25 symbols of sync word and frame start, and one to spare
+  uint64_t quarters = profile.preamble_size * 4 + 17 + 4;
+  if (profile.payload_length == 0) {
+    // The explicit header is in the first 8 symbols after the frame start
+    quarters += 8 * 4;
+  } else {
+    // The payload symbols of an implicit header packet, from the LoRa time on air formula
+    const int de = symbol_us >= LOW_DATA_RATE_SYMBOL_US ? 2 : 0;
+    const int numerator = 8 * profile.payload_length - 4 * sf + 8 + (profile.crc_enable ? 16 : 0);
+    const int denominator = 4 * (sf - de);
+    const int blocks = numerator > 0 ? (numerator + denominator - 1) / denominator : 0;
+    quarters += (8 + blocks * (profile.coding_rate + 4)) * 4;
+  }
+  return symbol_us * quarters / 4 / 1000 + 1;
+}
 uint16_t LR2021Commands::ramp_us(uint8_t ramp) { return ramp < std::size(RAMP_US) ? RAMP_US[ramp] : 0; }
 
 void LR2021Commands::write_u32_(uint16_t opcode, uint32_t value) {
@@ -165,6 +188,7 @@ ConfigurationResult LR2021Commands::configure(const RadioProfile &profile, Appli
   applied.payload_length = profile.payload_length;
   applied.modulation = profile.modulation;
   applied.rx_start = profile.rx_start;
+  applied.preamble_hold_ms = preamble_hold_ms(profile);
   applied.rx_boost = profile.rx_boost;
   applied.irq_dio = profile.irq_dio;
   applied.standby = profile.tcxo_voltage != TCXO_CTRL_NONE ? STDBY_XOSC : STDBY_RC;

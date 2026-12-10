@@ -55,6 +55,9 @@ class LR2021Commands {
   // The power on the channel at this moment, in dBm, while receiving
   float read_rssi_instant();
   static uint32_t bandwidth_hz(LR2021Bw bw);
+  // The time from the start of a preamble until the header (LoRa) or sync word (FSK) is valid, with one symbol or byte
+  // to spare. With an implicit LoRa header no header is flagged, so it covers the whole packet.
+  static uint32_t preamble_hold_ms(const RadioProfile &profile);
   static uint16_t ramp_us(uint8_t ramp);
   // The front end calibration holds for this far either side of the frequency it was run for
   static constexpr uint32_t CALIBRATION_SPAN = 20000000;
