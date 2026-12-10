@@ -20,8 +20,6 @@ PROGMEM_STRING_TABLE(LR2021ErrorStrings, "none", "timeout", "invalid payload", "
 void LR2021::setup() {
   GPIOPin *irq = this->radio_.get_irq_pin();
   this->radio_.bus().get_busy_pin()->setup();
-  this->radio_.get_rst_pin()->setup();
-  this->radio_.get_rst_pin()->digital_write(true);
   setup_wake_interrupt(irq, this, gpio::INTERRUPT_RISING_EDGE);
 
   this->radio_.bus().setup();
@@ -69,7 +67,7 @@ void LR2021::apply_(const RadioEffects &effects) {
       for (auto *listener : this->listeners_) {
         listener->on_packet(packet, effects.rssi, effects.snr);
       }
-      this->packet_trigger_.trigger(packet, effects.rssi, effects.snr);
+      this->packet_callback_.call(packet, effects.rssi, effects.snr);
     }
     this->rx_dispatching_ = false;
   }
@@ -181,7 +179,7 @@ LR2021Error LR2021::transmit_packet(const uint8_t *data, size_t len) {
     }
   }
   // A send refused for a received packet still waiting to be read is not a fault
-  if (result == LR2021Error::LR2021_ERROR_BUSY) {
+  if (result == LR2021Error::LR2021_ERROR_BUSY && this->radio_.state() == RadioState::RADIO_STATE_HOLDING_RX) {
     ESP_LOGD(TAG, "Packet send failed: %s", LOG_STR_ARG(LR2021ErrorStrings::get_log_str(result)));
   } else if (result != LR2021Error::LR2021_ERROR_NONE) {
     ESP_LOGW(TAG, "Packet send failed: %s", LOG_STR_ARG(LR2021ErrorStrings::get_log_str(result)));

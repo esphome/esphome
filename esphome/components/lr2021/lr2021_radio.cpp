@@ -7,7 +7,7 @@ namespace esphome::lr2021 {
 
 // No ESP_LOG calls in this file: log listeners are user code, see lr2021_radio.h.
 
-static constexpr uint32_t RESET_PULSE_US = 10000;
+static constexpr uint32_t RESET_PULSE_MS = 10;
 // The chip boots for about 273 ms after a reset, with BUSY high
 static constexpr uint32_t RESET_BOOT_MS = 300;
 static constexpr uint32_t RESET_TIMEOUT_MS = 3000;
@@ -40,9 +40,14 @@ RadioEffects LR2021Radio::comm_report(bool ok, const LogString *failure) {
   return effects;
 }
 
-const LogString *LR2021Radio::calibration_failure_() {
+RadioEffects LR2021Radio::comm_report(bool ok) { return comm_report(ok, LOG_STR("Wait busy timeout")); }
+
+const LogString *LR2021Radio::failure_(bool rejected) {
   if (!this->bus().ok()) {
     return LOG_STR("Wait busy timeout");
+  }
+  if (rejected) {
+    return configuration_warning(ConfigurationResult::CONFIGURATION_RESULT_COMMAND_FAILED);
   }
   return configuration_warning((this->commands_.calibration_errors() & ERROR_HF_XOSC_START)
                                    ? ConfigurationResult::CONFIGURATION_RESULT_TCXO_FAILED
@@ -71,8 +76,7 @@ const LogString *LR2021Radio::apply_configuration_(const RadioProfile &requested
     return LOG_STR("Bandwidth does not suit the modulation");
   }
   if (this->state_ == RadioState::RADIO_STATE_NEEDS_CONFIGURATION || !this->applied_.same_startup(requested)) {
-    pulse_pin(this->rst_pin_, false, RESET_PULSE_US);
-    delay(RESET_BOOT_MS);
+    pulse_reset(this->rst_pin_, {.low_ms = RESET_PULSE_MS, .high_after_ms = RESET_BOOT_MS});
     this->bus().begin();
     this->bus().wait_ready(RESET_TIMEOUT_MS);
     this->calibrated_frequency_ = 0;
@@ -118,6 +122,7 @@ RadioEffects LR2021Radio::retune(uint32_t frequency) {
   ESPHOME_DEBUG_ASSERT(this->can_change_mode());
   this->busy_ = true;
   this->bus().begin();
+  this->commands_.clear_irqs(IRQ_CMD_ERROR);
   this->commands_.standby(this->applied_.standby);
   const uint32_t calibrated = this->calibrated_frequency_;
   const uint32_t offset = frequency > calibrated ? frequency - calibrated : calibrated - frequency;
@@ -131,6 +136,8 @@ RadioEffects LR2021Radio::retune(uint32_t frequency) {
   this->commands_.set_frequency(frequency);
   // Receiving sets the frequency again, from the applied profile
   this->applied_.frequency = frequency;
+  // Read before RX or sleep: reading a sleeping radio would wake it
+  const bool rejected = this->rejected_();
   // A radio that sleeps keeps a received packet in standby, held, so that reading it puts the radio back to sleep
   const bool hold = !this->applied_.rx_start && this->packet_waiting_();
   if (this->applied_.rx_start) {
@@ -141,12 +148,14 @@ RadioEffects LR2021Radio::retune(uint32_t frequency) {
     this->pending_irq_ = 0;
     this->commands_.sleep();
   }
-  const bool ok = this->bus().ok() && calibrated_ok;
+  const bool ok = this->bus().ok() && calibrated_ok && !rejected;
   this->commit_(!ok    ? RadioState::RADIO_STATE_NEEDS_CONFIGURATION
                 : hold ? RadioState::RADIO_STATE_HOLDING_RX
                        : RadioState::RADIO_STATE_IDLE);
-  return comm_report(ok, this->calibration_failure_());
+  return comm_report(ok, this->failure_(rejected));
 }
+
+bool LR2021Radio::rejected_() { return (this->commands_.read_irq() & IRQ_CMD_ERROR) != 0; }
 
 bool LR2021Radio::packet_waiting_() {
   const uint32_t irq = this->commands_.read_irq() | this->pending_irq_;
@@ -157,17 +166,26 @@ RadioEffects LR2021Radio::change_mode(ModeCommand command, uint8_t arg) {
   ESPHOME_DEBUG_ASSERT(this->can_change_mode());
   this->busy_ = true;
   this->bus().begin();
+  const bool sleep = command == ModeCommand::MODE_COMMAND_SLEEP || command == ModeCommand::MODE_COMMAND_COLD_SLEEP;
+  // A sleeping radio cannot report a rejected command without being woken
+  if (!sleep) {
+    this->commands_.clear_irqs(IRQ_CMD_ERROR);
+  }
   bool calibrated = true;
+  bool rejected = false;
   switch (command) {
     case ModeCommand::MODE_COMMAND_RX:
       this->commands_.standby(this->applied_.standby);
       this->listen_();
+      rejected = this->rejected_();
       break;
     case ModeCommand::MODE_COMMAND_TX:
       this->commands_.transmit(this->applied_);
+      rejected = this->rejected_();
       break;
     case ModeCommand::MODE_COMMAND_STANDBY:
       this->commands_.standby(arg);
+      rejected = this->rejected_();
       break;
     case ModeCommand::MODE_COMMAND_SLEEP:
     case ModeCommand::MODE_COMMAND_COLD_SLEEP:
@@ -177,14 +195,15 @@ RadioEffects LR2021Radio::change_mode(ModeCommand command, uint8_t arg) {
       this->commands_.standby(this->applied_.standby);
       calibrated = this->commands_.calibrate_front_end(this->applied_.frequency);
       this->calibrated_frequency_ = calibrated ? this->applied_.frequency : 0;
+      rejected = this->rejected_();
       this->resume_();
       break;
   }
-  const bool ok = this->bus().ok() && calibrated;
+  const bool ok = this->bus().ok() && calibrated && !rejected;
   // Cold sleep loses the configuration, and a failed command leaves the chip state unknown.
   this->commit_(ok && command != ModeCommand::MODE_COMMAND_COLD_SLEEP ? RadioState::RADIO_STATE_IDLE
                                                                       : RadioState::RADIO_STATE_NEEDS_CONFIGURATION);
-  return comm_report(ok, this->calibration_failure_());
+  return comm_report(ok, this->failure_(rejected));
 }
 
 RadioEffects LR2021Radio::start_transmit(LR2021TransmitListener *listener, const uint8_t *data, size_t len,
@@ -222,6 +241,12 @@ RadioEffects LR2021Radio::start_transmit(LR2021TransmitListener *listener, const
   }
   this->commands_.write_fifo(data, len);
   this->commands_.transmit(this->applied_, timeout_ms);
+  if (this->bus().ok() && this->rejected_()) {
+    this->commit_(RadioState::RADIO_STATE_NEEDS_CONFIGURATION);
+    effects = comm_report(false, this->failure_(true));
+    effects.result = LR2021Error::LR2021_ERROR_NOT_READY;
+    return effects;
+  }
   if (!this->bus().ok()) {
     const bool restored = this->restore_();
     this->commit_(restored ? RadioState::RADIO_STATE_IDLE : RadioState::RADIO_STATE_NEEDS_CONFIGURATION);

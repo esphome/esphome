@@ -133,9 +133,12 @@ class LR2021Radio {
     this->state_ = state;
     this->busy_ = false;
   }
-  static RadioEffects comm_report(bool ok, const LogString *failure = LOG_STR("Wait busy timeout"));
-  // Why a calibration that returned false failed
-  const LogString *calibration_failure_();
+  static RadioEffects comm_report(bool ok, const LogString *failure);
+  static RadioEffects comm_report(bool ok);
+  // Why a sequence failed: the bus, a rejected command, or else a calibration
+  const LogString *failure_(bool rejected);
+  // The chip flagged a command it rejected since the flag was cleared
+  bool rejected_();
   const LogString *apply_configuration_(const RadioProfile &requested, std::span<char, 16> version);
   // Receives or sleeps as the applied profile says
   void resume_();
