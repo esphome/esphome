@@ -136,6 +136,8 @@ class LR2021Radio {
   const LogString *apply_configuration_(const RadioProfile &requested, std::span<char, 16> version);
   // Receives or sleeps as the applied profile says
   void resume_();
+  // Puts the radio in RX from standby
+  void listen_();
   bool restore_();
   // A received packet that passed its checks is in the FIFO
   bool packet_waiting_();

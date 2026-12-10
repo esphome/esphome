@@ -114,7 +114,15 @@ struct AppliedProfile {
   uint8_t standby{STDBY_RC};
   uint8_t rx_boost{0};
   uint8_t irq_dio{8};
+  uint8_t regulator{REGULATOR_LDO};
+  uint8_t tcxo_voltage{TCXO_CTRL_NONE};
+  uint32_t tcxo_delay{0};
   bool rx_start{false};
+  // Whether the settings that only start() applies, after a reset, are the same
+  bool same_startup(const RadioProfile &profile) const {
+    return this->irq_dio == profile.irq_dio && this->regulator == profile.regulator &&
+           this->tcxo_voltage == profile.tcxo_voltage && this->tcxo_delay == profile.tcxo_delay;
+  }
   size_t max_packet_size() const { return this->payload_length > 0 ? this->payload_length : 255; }
 };
 

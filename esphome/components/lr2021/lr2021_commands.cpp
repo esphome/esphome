@@ -170,11 +170,11 @@ bool LR2021Commands::calibrate_front_end(uint32_t frequency) {
     if (!this->spi_device_.ok()) {
       return false;
     }
-    if ((errors & FRONT_END_ERRORS) == 0) {
+    if ((errors & (FRONT_END_ERRORS | ERROR_HF_XOSC_START)) == 0) {
       return true;
     }
     // A strong signal nearby can saturate the receiver during calibration; nothing else is worth retrying
-    if ((errors & ERROR_SRC_SATURATION_CALIB) == 0) {
+    if ((errors & ERROR_SRC_SATURATION_CALIB) == 0 || (errors & ERROR_HF_XOSC_START) != 0) {
       return false;
     }
     delay(5);
@@ -191,6 +191,9 @@ ConfigurationResult LR2021Commands::configure(const RadioProfile &profile, Appli
   applied.preamble_hold_ms = preamble_hold_ms(profile);
   applied.rx_boost = profile.rx_boost;
   applied.irq_dio = profile.irq_dio;
+  applied.regulator = profile.regulator;
+  applied.tcxo_voltage = profile.tcxo_voltage;
+  applied.tcxo_delay = profile.tcxo_delay;
   applied.standby = profile.tcxo_voltage != TCXO_CTRL_NONE ? STDBY_XOSC : STDBY_RC;
   encode_packet_params(profile, applied);
 
@@ -358,9 +361,11 @@ void LR2021Commands::receive(const AppliedProfile &applied) {
   uint8_t buf[3];
   put_be24(buf, RX_CONTINUOUS);
   this->spi_device_.command(CMD_SET_RX, buf);
+  this->receiving_ = true;
 }
 
 void LR2021Commands::transmit(const AppliedProfile &applied, uint32_t timeout_ms) {
+  this->receiving_ = false;
   this->set_dio_irq_(applied.irq_dio, IRQ_TX_DONE | IRQ_TIMEOUT);
   uint8_t buf[3];
   put_be24(buf, clamp_at_most<uint32_t>(uint64_t(timeout_ms) * CLOCK_HZ / 1000, RX_CONTINUOUS - 1));
@@ -368,6 +373,7 @@ void LR2021Commands::transmit(const AppliedProfile &applied, uint32_t timeout_ms
 }
 
 void LR2021Commands::sleep(bool cold) {
+  this->receiving_ = false;
   // Configuration kept, and no wake-up timer
   uint8_t buf[5]{};
   buf[0] = cold ? 0x00 : SLEEP_RETAIN_CONFIG;
@@ -375,7 +381,10 @@ void LR2021Commands::sleep(bool cold) {
   this->spi_device_.set_asleep();
 }
 
-void LR2021Commands::standby(uint8_t mode) { this->spi_device_.command(CMD_SET_STANDBY, {&mode, 1}); }
+void LR2021Commands::standby(uint8_t mode) {
+  this->receiving_ = false;
+  this->spi_device_.command(CMD_SET_STANDBY, {&mode, 1});
+}
 
 void LR2021Commands::clear_irqs(uint32_t mask) { this->write_u32_(CMD_CLEAR_IRQ, mask); }
 
