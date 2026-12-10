@@ -31,6 +31,7 @@ CONFIG_SCHEMA = (
             cv.Optional(CONF_MAX_DURATION): cv.positive_time_period_milliseconds,
         }
     )
+    .extend(cover.POSITION_CALIBRATION_SCHEMA)
     .extend(cv.COMPONENT_SCHEMA)
 )
 
@@ -58,3 +59,4 @@ async def to_code(config: ConfigType) -> None:
     )
 
     cg.add_optional(var.set_max_duration, config.get(CONF_MAX_DURATION))
+    cover.add_position_calibration(var, config)
