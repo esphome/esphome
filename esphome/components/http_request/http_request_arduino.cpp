@@ -102,6 +102,9 @@ std::shared_ptr<HttpContainer> HttpRequestArduino::perform(const char *url, cons
 
   container->client_.setReuse(true);
   container->client_.setTimeout(timeout_ms);
+#ifdef USE_LIBRETINY
+  container->client_.setConnectTimeout(timeout_ms);  // setTimeout() only covers reads here
+#endif
 
   if (this->useragent_ != nullptr) {
     container->client_.setUserAgent(this->useragent_);
