@@ -325,9 +325,10 @@ async def to_code(config: ConfigType) -> None:
     set_idf_sdkconfig_default("CONFIG_USB_HOST_CONTROL_TRANSFER_MAX_SIZE", 1024)
     if config.get(CONF_ENABLE_HUBS):
         add_idf_sdkconfig_option("CONFIG_USB_HOST_HUBS_SUPPORTED", True)
-        # ESP-IDF resets a hub port once and talks to the device 30 ms later. A device that needs
-        # longer fails that first request and is never enumerated (seen with the second hub chip
-        # inside a 7-port Genesys Logic hub, 05E3:0610, which works with 100 ms).
+        # ESP-IDF resets a hub port once and starts its 30 ms wait when it sends the reset request,
+        # not when the reset ends. A device that is not ready fails its first request and is never
+        # enumerated (espressif/esp-usb#687; seen with the second hub chip inside a 7-port Genesys
+        # Logic hub, 05E3:0610, which works with 50 ms or more).
         set_idf_sdkconfig_default(
             "CONFIG_USB_HOST_EXT_PORT_RESET_RECOVERY_DELAY_MS", 100
         )
