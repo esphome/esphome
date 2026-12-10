@@ -23,7 +23,6 @@ class SchedulerCallback {
   static constexpr size_t INLINE_WORDS = 3;
 
   /// A timer's key, given to a callable that takes one; a struct so no integer parameter picks it up by accident.
-  /// A pointer only for self-keyed timers.
   struct Key {
     uintptr_t value;
   };

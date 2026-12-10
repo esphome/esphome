@@ -46,6 +46,7 @@ TEST(DelayActionTest, PassesTheArgumentsOnAfterTheDelay) {
   EXPECT_EQ(next.text, "115200");
   EXPECT_EQ(next.index, 2u);
   EXPECT_FALSE(list.is_running());
+  App.scheduler.trim_freelist();
 }
 
 }  // namespace esphome::core::testing

@@ -78,12 +78,15 @@ TEST(SchedulerCallbackStorage, KeyedCallbackReceivesItsKey) {
 // A callable that can be called with no arguments is, even if it could also take the key
 TEST(SchedulerCallbackStorage, NullaryCallIsPreferred) {
   Scheduler scheduler;
-  int self = 0;
-  uintptr_t seen = 1;
-  scheduler.set_timeout(&self, 1, [out = &seen](uintptr_t value = 0) { *out = value; });
-  scheduler.set_timeout(&seen, 1, [out = &seen](auto... key) { *out += sizeof...(key) * 100; });
+  int defaulted_self = 0;
+  int variadic_self = 0;
+  uintptr_t defaulted_value = 1;
+  size_t variadic_args = 1;
+  scheduler.set_timeout(&defaulted_self, 1, [out = &defaulted_value](uintptr_t value = 0) { *out = value; });
+  scheduler.set_timeout(&variadic_self, 1, [out = &variadic_args](auto... key) { *out = sizeof...(key); });
   run_due(scheduler);
-  EXPECT_EQ(seen, 0u);
+  EXPECT_EQ(defaulted_value, 0u);
+  EXPECT_EQ(variadic_args, 0u);
   scheduler.trim_freelist();
 }
 
