@@ -36,10 +36,10 @@ class HttpContainerArduino : public HttpContainer {
 
  protected:
   friend class HttpRequestArduino;
-  HTTPClient client_{};
 #ifdef USE_LIBRETINY
-  WiFiClient tcp_client_{};  // must outlive client_, which keeps a pointer to it
+  WiFiClient tcp_client_{};  // declared first so it is destroyed after client_, whose destructor stops it
 #endif
+  HTTPClient client_{};
 
   /// Decode chunked transfer encoding from the raw stream
   int read_chunked_(uint8_t *buf, size_t max_len, WiFiClient *stream);
