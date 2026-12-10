@@ -1,0 +1,11 @@
+psram:
+  mode: octal
+
+display:
+  - platform: epaper_parallel
+    id: epd_display
+    model: lilygo-t5-epaper-s3
+    full_update_every: 5
+    rotation: 270
+    lambda: |-
+      it.filled_rectangle(0, 0, it.get_width() / 2, it.get_height(), Color::BLACK);

@@ -30,11 +30,14 @@ from esphome.const import (
 )
 from esphome.types import ConfigType
 
-DEPENDENCIES = ["esp32", "psram", "tps65185"]
+DEPENDENCIES = ["esp32", "psram"]
 
 CONF_CKV_PIN = "ckv_pin"
 CONF_CKV_HIGH_CLOCKS = "ckv_high_clocks"
 CONF_CLEAR_FRAMES = "clear_frames"
+CONF_CONFIG_CLOCK_PIN = "config_clock_pin"
+CONF_CONFIG_DATA_PIN = "config_data_pin"
+CONF_CONFIG_STROBE_PIN = "config_strobe_pin"
 CONF_LE_PIN = "le_pin"
 CONF_MODE_PIN = "mode_pin"
 CONF_SPH_PIN = "sph_pin"
@@ -46,7 +49,15 @@ TRANSFORM_MIRROR_X = epaper_parallel_ns.TRANSFORM_MIRROR_X
 TRANSFORM_MIRROR_Y = epaper_parallel_ns.TRANSFORM_MIRROR_Y
 
 # Pins that the LCD peripheral drives through the GPIO matrix
-INTERNAL_PINS = (CONF_PCLK_PIN, CONF_LE_PIN, CONF_SPH_PIN, CONF_CKV_PIN, CONF_STV_PIN)
+CONTROL_PINS = (CONF_PCLK_PIN, CONF_SPH_PIN, CONF_CKV_PIN)
+# LE and STV on their own GPIOs, with a TPS65185 for the panel power
+GATE_PINS = (CONF_LE_PIN, CONF_STV_PIN)
+# A shift register that holds LE, STV, OE, MODE and the panel power switches
+CONFIG_REGISTER_PINS = (
+    CONF_CONFIG_DATA_PIN,
+    CONF_CONFIG_CLOCK_PIN,
+    CONF_CONFIG_STROBE_PIN,
+)
 
 MODELS = {
     "lilygo-t5-s3-pro": {
@@ -58,6 +69,18 @@ MODELS = {
         CONF_SPH_PIN: 41,
         CONF_CKV_PIN: 48,
         CONF_STV_PIN: 45,
+    },
+    # The 4.7" board without the TPS65185 (board v2.3 and v2.4)
+    "lilygo-t5-epaper-s3": {
+        CONF_WIDTH: 960,
+        CONF_HEIGHT: 540,
+        CONF_DATA_PINS: [8, 1, 2, 3, 4, 5, 6, 7],
+        CONF_PCLK_PIN: 41,
+        CONF_SPH_PIN: 40,
+        CONF_CKV_PIN: 38,
+        CONF_CONFIG_DATA_PIN: 13,
+        CONF_CONFIG_CLOCK_PIN: 12,
+        CONF_CONFIG_STROBE_PIN: 0,
     },
 }
 
@@ -102,6 +125,25 @@ def _add_metadata(config: ConfigType) -> ConfigType:
     return config
 
 
+def _pin_defaults(defaults: dict[str, Any], keys: tuple[str, ...]) -> dict:
+    return {
+        cv.Optional(key, default=defaults[key]): pins.internal_gpio_output_pin_number
+        for key in keys
+    }
+
+
+def _control_schema(defaults: dict[str, Any]) -> dict:
+    """How the model drives LE, STV, OE, MODE and the panel power."""
+    if CONF_CONFIG_STROBE_PIN in defaults:
+        return _pin_defaults(defaults, CONFIG_REGISTER_PINS)
+    return {
+        cv.GenerateID(CONF_TPS65185_ID): cv.use_id(TPS65185),
+        **_pin_defaults(defaults, GATE_PINS),
+        cv.Optional(CONF_OE_PIN): pins.gpio_output_pin_schema,
+        cv.Optional(CONF_MODE_PIN): pins.gpio_output_pin_schema,
+    }
+
+
 def _model_schema(defaults: dict[str, Any]) -> cv.Schema:
     """The display schema with a model's size and pins as defaults, so they are checked like configured ones."""
     return display.FULL_DISPLAY_SCHEMA.extend(
@@ -109,7 +151,7 @@ def _model_schema(defaults: dict[str, Any]) -> cv.Schema:
     ).extend(
         {
             cv.GenerateID(): cv.declare_id(EPaperParallel),
-            cv.GenerateID(CONF_TPS65185_ID): cv.use_id(TPS65185),
+            **_control_schema(defaults),
             cv.Optional(CONF_WIDTH, default=defaults[CONF_WIDTH]): cv.int_range(
                 min=32, max=2048
             ),
@@ -119,14 +161,7 @@ def _model_schema(defaults: dict[str, Any]) -> cv.Schema:
             cv.Optional(CONF_DATA_PINS, default=defaults[CONF_DATA_PINS]): cv.All(
                 [pins.internal_gpio_output_pin_number], cv.Length(min=8, max=8)
             ),
-            **{
-                cv.Optional(
-                    key, default=defaults[key]
-                ): pins.internal_gpio_output_pin_number
-                for key in INTERNAL_PINS
-            },
-            cv.Optional(CONF_OE_PIN): pins.gpio_output_pin_schema,
-            cv.Optional(CONF_MODE_PIN): pins.gpio_output_pin_schema,
+            **_pin_defaults(defaults, CONTROL_PINS),
             cv.Optional(CONF_PCLK_FREQUENCY, default="20MHz"): cv.All(
                 cv.frequency, cv.Range(min=1e6, max=40e6)
             ),
@@ -164,16 +199,22 @@ async def to_code(config: ConfigType) -> None:
     # The LCD copies each frame out of PSRAM; with the default 32 KB cache it falls behind
     add_idf_sdkconfig_option("CONFIG_ESP32S3_DATA_CACHE_64KB", True)
     add_idf_sdkconfig_option("CONFIG_ESP32S3_DATA_CACHE_LINE_64B", True)
-    pmic = await cg.get_variable(config[CONF_TPS65185_ID])
-    var = cg.new_Pvariable(
-        config[CONF_ID], config[CONF_WIDTH], config[CONF_HEIGHT], pmic
-    )
+    var = cg.new_Pvariable(config[CONF_ID], config[CONF_WIDTH], config[CONF_HEIGHT])
     await display.register_display(var, config)
     await display.add_writer(var, config)
     cg.add(var.set_data_pins(config[CONF_DATA_PINS]))
-    cg.add(var.set_control_pins(*(config[key] for key in INTERNAL_PINS)))
-    await cg.add_pin(var.set_oe_pin, config.get(CONF_OE_PIN))
-    await cg.add_pin(var.set_mode_pin, config.get(CONF_MODE_PIN))
+    cg.add(var.set_control_pins(*(config[key] for key in CONTROL_PINS)))
+    if CONF_TPS65185_ID in config:
+        cg.add_define("USE_EPAPER_PARALLEL_TPS65185")
+        pmic = await cg.get_variable(config[CONF_TPS65185_ID])
+        cg.add(var.set_pmic(pmic))
+        cg.add(var.set_gate_pins(*(config[key] for key in GATE_PINS)))
+        await cg.add_pin(var.set_oe_pin, config.get(CONF_OE_PIN))
+        await cg.add_pin(var.set_mode_pin, config.get(CONF_MODE_PIN))
+    else:
+        cg.add(
+            var.set_config_register_pins(*(config[key] for key in CONFIG_REGISTER_PINS))
+        )
     cg.add(var.set_pixel_clock(int(config[CONF_PCLK_FREQUENCY])))
     cg.add(var.set_ckv_high_clocks(config[CONF_CKV_HIGH_CLOCKS]))
     cg.add(var.set_clear_frames(config[CONF_CLEAR_FRAMES]))
