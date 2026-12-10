@@ -6,6 +6,7 @@
 #include "esphome/core/defines.h"
 #include "esphome/core/component.h"
 #include "esphome/core/helpers.h"
+#include <array>
 #include <vector>
 #include "usb/usb_host.h"
 #include <freertos/FreeRTOS.h>
@@ -65,6 +66,7 @@ static constexpr size_t STRING_TRANSFER_SIZE = SETUP_PACKET_SIZE + 256;
 static constexpr uint16_t STRING_DESC_LANGID = 0x0409;
 // Never a bInterfaceNumber: those run from 0 to bNumInterfaces - 1, so at most 254
 static constexpr uint8_t NO_INTERFACE = 0xFF;
+static constexpr uint8_t USB_MAX_ADDRESSES = 127;  // USB addresses are 1 to 127
 
 static constexpr size_t MAX_REQUESTS = USB_HOST_MAX_REQUESTS;  // maximum number of outstanding requests possible.
 static_assert(MAX_REQUESTS >= 1 && MAX_REQUESTS <= 32, "MAX_REQUESTS must be between 1 and 32");
@@ -164,6 +166,8 @@ class USBClient : public Component {
   void loop() override;
   // setup must happen after the host bus has been setup
   float get_setup_priority() const override { return setup_priority::IO; }
+  /// A device was enumerated at this address. It is remembered until the client is free to try it, so a burst of
+  /// new devices (several behind a hub at boot) does not lose the one this client is looking for.
   void on_opened(uint8_t addr);
   void on_removed(usb_device_handle_t handle);
   bool transfer_in(uint8_t ep_address, const transfer_cb_t &callback, uint16_t length);
@@ -211,6 +215,10 @@ class USBClient : public Component {
   bool process_usb_events_();
   void handle_open_state_();
   void handle_get_desc_state_();
+  /// Remember an address to try once the client is free
+  void add_pending_address_(uint8_t addr);
+  /// When the client is free, start opening the lowest remembered address. Returns true if it did.
+  bool open_next_pending_();
   void finish_open_();
   /// Start reading the iInterface string of an interface; the host stack does not cache
   /// those. Completes on the main loop through on_interface_string(), one read at a time.
@@ -250,6 +258,8 @@ class USBClient : public Component {
   TaskHandle_t usb_task_handle_{nullptr};
   usb_host_client_handle_t handle_{};
   usb_device_handle_t device_handle_{};
+  // Addresses of enumerated devices this client has not tried yet, one bit per USB address (1 to 127)
+  std::array<uint32_t, 4> pending_addresses_{};
   int device_addr_{-1};
   int state_{USB_CLIENT_INIT};
   LazyCallbackManager<void(bool)> connection_callback_;
