@@ -222,7 +222,7 @@ def test_get_idedata_prog_path_points_at_firmware_elf(setup_core: Path) -> None:
 
     # Use Path semantics so the contract holds on Windows too (backslashes).
     prog_path = Path(result["prog_path"])
-    assert prog_path.name == "firmware.elf"
+    assert prog_path.name == "test.elf"
     assert prog_path.parent.name == "build"
 
 
@@ -763,7 +763,7 @@ def test_component_cache_is_per_target_and_drops_missing_component(
         (idf_path / "components" / "lwip").mkdir()
         toolchain.save_cached_builtin_components(["lwip"])
         path = toolchain._builtin_component_cache_path()
-        assert path.parent == idf_path / ".esphome_component_lists"
+        assert path.parent == idf_path / ".esphome_component_lists_v2"
         assert path.name == "esp32.json"
         assert toolchain.load_cached_builtin_components() == ["lwip"]
         with patch.dict(os.environ, {"IDF_PATH": str(idf_path)}):
@@ -789,7 +789,7 @@ def test_component_cache_save_skips_empty_list_or_custom_idf_path(
         toolchain.save_cached_builtin_components([])
         with patch.dict(os.environ, {"IDF_PATH": str(idf_path)}):
             toolchain.save_cached_builtin_components(["lwip"])
-        assert not (idf_path / ".esphome_component_lists").exists()
+        assert not (idf_path / ".esphome_component_lists_v2").exists()
 
 
 def test_component_cache_write_failure_is_logged(
@@ -1037,9 +1037,8 @@ def test_run_compile_passes_compile_process_limit(
 
 
 def test_run_compile_passes_size_summary_paths(setup_core: Path) -> None:
-    """print_summary receives the size json, partitions.csv, and the built
-    ELF from get_built_elf_path, which must stay in lockstep with the
-    project() name in the generated CMakeLists."""
+    """print_summary receives the size json, partitions.csv, and the ELF,
+    which ESP-IDF names after the project() in the generated CMakeLists."""
     _setup_build(setup_core)
     with _up_to_date_compile() as (_, mock_summary):
         assert toolchain.run_compile({CONF_ESPHOME: {}}, verbose=False) == 0
@@ -1051,20 +1050,20 @@ def test_run_compile_passes_size_summary_paths(setup_core: Path) -> None:
     )
 
 
-def test_create_elf_copy(setup_core: Path) -> None:
-    """The built <name>.elf is copied to the firmware.elf dashboard name."""
+def test_check_elf(setup_core: Path) -> None:
+    """The build writes <name>.elf."""
     _setup_build(setup_core)
-    src = toolchain.get_built_elf_path()
-    src.parent.mkdir(parents=True, exist_ok=True)
-    src.write_bytes(b"elf")
-    assert toolchain.create_elf_copy() is True
-    assert toolchain.get_elf_path().read_bytes() == b"elf"
+    elf = toolchain.get_elf_path()
+    assert elf.name == "test.elf"
+    elf.parent.mkdir(parents=True, exist_ok=True)
+    elf.write_bytes(b"elf")
+    assert toolchain.check_elf() is True
 
 
-def test_create_elf_copy_missing_source(setup_core: Path) -> None:
-    """A missing built ELF is a warning and False, not a crash."""
+def test_check_elf_missing(setup_core: Path) -> None:
+    """A missing ELF is a warning and False, not a crash."""
     _setup_build(setup_core)
-    assert toolchain.create_elf_copy() is False
+    assert toolchain.check_elf() is False
 
 
 def test_run_compile_writes_the_pch_checksum_before_the_build(

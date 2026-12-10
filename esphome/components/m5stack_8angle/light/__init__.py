@@ -13,10 +13,11 @@ M5Stack8AngleLightsComponent = m5stack_8angle_ns.class_(
 
 
 CONFIG_SCHEMA = cv.All(
-    light.ADDRESSABLE_LIGHT_SCHEMA.extend(
+    light.light_schema(
+        M5Stack8AngleLightsComponent, light.LightType.ADDRESSABLE
+    ).extend(
         {
             cv.GenerateID(CONF_M5STACK_8ANGLE_ID): cv.use_id(M5Stack8AngleComponent),
-            cv.GenerateID(CONF_OUTPUT_ID): cv.declare_id(M5Stack8AngleLightsComponent),
         }
     )
 )
