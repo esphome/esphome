@@ -1,0 +1,366 @@
+#include "lr2021_radio.h"
+#include "esphome/core/log.h"
+#include <cmath>
+#include <utility>
+
+namespace esphome::lr2021 {
+
+// No ESP_LOG calls in this file: log listeners are user code, see lr2021_radio.h.
+
+static constexpr uint32_t RESET_PULSE_US = 10000;
+// The chip boots for about 273 ms after a reset, with BUSY high
+static constexpr uint32_t RESET_BOOT_MS = 300;
+static constexpr uint32_t RESET_TIMEOUT_MS = 3000;
+static constexpr uint32_t RECEIVE_RETRY_INTERVAL_MS = 200;
+// Flags of a packet that ended without a valid payload; its bytes stay in the FIFO
+static constexpr uint32_t IRQ_RX_FAILED = IRQ_CRC_ERROR | IRQ_LEN_ERROR;
+
+RadioEffects LR2021Radio::comm_report(bool ok) {
+  RadioEffects effects;
+  effects.report = true;
+  effects.warning = ok ? nullptr : LOG_STR("Wait busy timeout");
+  return effects;
+}
+
+RadioEffects LR2021Radio::configure(const RadioProfile &requested, std::span<char, 16> version) {
+  ESPHOME_DEBUG_ASSERT(this->can_configure());
+  this->busy_ = true;
+  this->rx_retry_pending_ = false;
+  this->pending_irq_ = 0;
+  RadioEffects effects;
+  effects.report = true;
+  effects.warning = this->apply_configuration_(requested, version);
+  this->commit_(effects.warning == nullptr ? RadioState::RADIO_STATE_IDLE
+                                           : RadioState::RADIO_STATE_NEEDS_CONFIGURATION);
+  return effects;
+}
+
+const LogString *LR2021Radio::apply_configuration_(const RadioProfile &requested, std::span<char, 16> version) {
+  if (!requested.sync_valid) {
+    return LOG_STR("Invalid sync value");
+  }
+  if (this->state_ == RadioState::RADIO_STATE_NEEDS_CONFIGURATION) {
+    pulse_pin(this->rst_pin_, false, RESET_PULSE_US);
+    delay(RESET_BOOT_MS);
+    this->bus().begin();
+    this->bus().wait_ready(RESET_TIMEOUT_MS);
+    this->calibrated_frequency_ = 0;
+    switch (this->commands_.start(requested, version)) {
+      case ConfigurationResult::CONFIGURATION_RESULT_OK:
+        break;
+      case ConfigurationResult::CONFIGURATION_RESULT_UNSUPPORTED:
+        return LOG_STR("No LR2021 found");
+      default:
+        return LOG_STR("Wait busy timeout");
+    }
+  } else {
+    this->bus().begin();
+  }
+  AppliedProfile applied;
+  switch (this->commands_.configure(requested, applied, this->calibrated_frequency_)) {
+    case ConfigurationResult::CONFIGURATION_RESULT_OK:
+      this->applied_ = applied;
+      return nullptr;
+    case ConfigurationResult::CONFIGURATION_RESULT_CALIBRATION_FAILED:
+      return LOG_STR("Front end calibration failed");
+    case ConfigurationResult::CONFIGURATION_RESULT_TCXO_FAILED:
+      return LOG_STR("TCXO did not start; try a longer tcxo_delay");
+    default:
+      return LOG_STR("Wait busy timeout");
+  }
+}
+
+void LR2021Radio::resume_() {
+  if (this->applied_.rx_start) {
+    this->commands_.receive(this->applied_);
+  } else {
+    this->commands_.sleep();
+  }
+}
+
+RadioEffects LR2021Radio::retune(uint32_t frequency) {
+  ESPHOME_DEBUG_ASSERT(this->can_change_mode());
+  this->busy_ = true;
+  this->bus().begin();
+  this->commands_.standby(this->applied_.standby);
+  // A packet begun on the old frequency is abandoned, and its sync word or header flag would keep is_receiving()
+  // true. A packet already received stays flagged for loop().
+  this->commands_.clear_irqs(IRQ_PREAMBLE_DETECTED | IRQ_SYNC_HEADER_VALID);
+  const uint32_t calibrated = this->calibrated_frequency_;
+  const uint32_t offset = frequency > calibrated ? frequency - calibrated : calibrated - frequency;
+  bool calibrated_ok = true;
+  if (offset >= LR2021Commands::CALIBRATION_SPAN) {
+    calibrated_ok = this->commands_.calibrate_front_end(frequency);
+    if (calibrated_ok) {
+      this->calibrated_frequency_ = frequency;
+    }
+  }
+  this->commands_.set_frequency(frequency);
+  // Receiving sets the frequency again, from the applied profile
+  this->applied_.frequency = frequency;
+  // A radio that sleeps keeps a received packet in standby, held, so that reading it puts the radio back to sleep
+  const bool hold = !this->applied_.rx_start && this->packet_waiting_();
+  if (this->applied_.rx_start) {
+    // A packet cut off by standby leaves its bytes in the FIFO, ahead of the next one
+    if (!this->packet_waiting_()) {
+      this->commands_.clear_rx_fifo();
+    }
+    this->commands_.receive(this->applied_);
+  } else if (!hold) {
+    // An error left flagged would keep the interrupt pin high, and reading it would wake the radio
+    this->commands_.clear_irqs();
+    this->pending_irq_ = 0;
+    this->commands_.sleep();
+  }
+  const bool ok = this->bus().ok() && calibrated_ok;
+  this->commit_(!ok    ? RadioState::RADIO_STATE_NEEDS_CONFIGURATION
+                : hold ? RadioState::RADIO_STATE_HOLDING_RX
+                       : RadioState::RADIO_STATE_IDLE);
+  return comm_report(ok);
+}
+
+bool LR2021Radio::packet_waiting_() {
+  const uint32_t irq = this->commands_.read_irq() | this->pending_irq_;
+  return (irq & IRQ_RX_DONE) && !(irq & IRQ_RX_FAILED);
+}
+
+RadioEffects LR2021Radio::change_mode(ModeCommand command, uint8_t arg) {
+  ESPHOME_DEBUG_ASSERT(this->can_change_mode());
+  this->busy_ = true;
+  this->bus().begin();
+  bool calibrated = true;
+  switch (command) {
+    case ModeCommand::MODE_COMMAND_RX:
+      this->commands_.receive(this->applied_);
+      break;
+    case ModeCommand::MODE_COMMAND_TX:
+      this->commands_.transmit(this->applied_);
+      break;
+    case ModeCommand::MODE_COMMAND_STANDBY:
+      this->commands_.standby(arg);
+      break;
+    case ModeCommand::MODE_COMMAND_SLEEP:
+    case ModeCommand::MODE_COMMAND_COLD_SLEEP:
+      this->commands_.sleep(command == ModeCommand::MODE_COMMAND_COLD_SLEEP);
+      break;
+    case ModeCommand::MODE_COMMAND_IMAGE_CAL:
+      this->commands_.standby(this->applied_.standby);
+      calibrated = this->commands_.calibrate_front_end(this->applied_.frequency);
+      this->calibrated_frequency_ = calibrated ? this->applied_.frequency : 0;
+      this->resume_();
+      break;
+  }
+  const bool ok = this->bus().ok() && calibrated;
+  // Cold sleep loses the configuration, and a failed command leaves the chip state unknown.
+  this->commit_(ok && command != ModeCommand::MODE_COMMAND_COLD_SLEEP ? RadioState::RADIO_STATE_IDLE
+                                                                      : RadioState::RADIO_STATE_NEEDS_CONFIGURATION);
+  return comm_report(ok);
+}
+
+RadioEffects LR2021Radio::start_transmit(LR2021TransmitListener *listener, const uint8_t *data, size_t len,
+                                         uint32_t timeout_ms) {
+  RadioEffects effects;
+  if (this->state_ == RadioState::RADIO_STATE_NEEDS_CONFIGURATION) {
+    effects.result = LR2021Error::LR2021_ERROR_NOT_READY;
+    return effects;
+  }
+  if (this->busy_ || this->state_ != RadioState::RADIO_STATE_IDLE) {
+    effects.result = LR2021Error::LR2021_ERROR_BUSY;
+    return effects;
+  }
+  const uint8_t fixed_length = this->applied_.payload_length;
+  if (data == nullptr || len == 0 || len > this->max_packet_size() || (fixed_length != 0 && len != fixed_length)) {
+    effects.result = LR2021Error::LR2021_ERROR_INVALID_PARAMS;
+    return effects;
+  }
+  this->busy_ = true;
+  this->bus().begin();
+  this->commands_.standby(this->applied_.standby);
+  // RX cannot advance in standby. Keep a packet that completed before standby intact for
+  // poll(), before clearing IRQs. A failed read returns 0. A packet that failed its checks is
+  // not delivered, so it does not hold up the send.
+  if (this->packet_waiting_()) {
+    this->commit_(RadioState::RADIO_STATE_HOLDING_RX);
+    effects.result = LR2021Error::LR2021_ERROR_BUSY;
+    return effects;
+  }
+  this->commands_.clear_irqs();
+  this->commands_.clear_rx_fifo();
+  this->pending_irq_ = 0;
+  if (fixed_length == 0) {
+    this->commands_.set_packet_length(this->applied_, len);
+  }
+  this->commands_.write_fifo(data, len);
+  this->commands_.transmit(this->applied_, timeout_ms);
+  if (!this->bus().ok()) {
+    const bool restored = this->restore_();
+    this->commit_(restored ? RadioState::RADIO_STATE_IDLE : RadioState::RADIO_STATE_NEEDS_CONFIGURATION);
+    effects = comm_report(restored);
+    effects.result = LR2021Error::LR2021_ERROR_BUSY_TIMEOUT;
+    return effects;
+  }
+  this->tx_ = {listener, millis(), timeout_ms};
+  this->commit_(RadioState::RADIO_STATE_TRANSMITTING);
+  // No status report on success, so no user code runs before the caller has the result.
+  // The completion reports status instead.
+  return effects;
+}
+
+RadioEffects LR2021Radio::poll_transmit(uint32_t now) {
+  if (this->busy_ || !this->is_transmitting()) {
+    return {};
+  }
+  bool done = false;
+  LR2021Error outcome = LR2021Error::LR2021_ERROR_NONE;
+  if (this->irq_pin_->digital_read()) {
+    this->busy_ = true;
+    this->bus().begin();
+    const uint32_t status = this->commands_.read_irq();
+    this->commands_.clear_irqs(status);
+    this->busy_ = false;
+    if (!this->bus().ok()) {
+      outcome = LR2021Error::LR2021_ERROR_BUSY_TIMEOUT;
+      done = true;
+    } else if (status & IRQ_TIMEOUT) {
+      outcome = LR2021Error::LR2021_ERROR_TIMEOUT;
+      done = true;
+    } else if (status & IRQ_TX_DONE) {
+      done = true;
+    }
+  }
+  // A cached loop tick can precede admission; signed subtraction also handles wraparound.
+  if (!done && static_cast<int32_t>(now - this->tx_.started_ms) >= static_cast<int32_t>(this->tx_.timeout_ms)) {
+    outcome = LR2021Error::LR2021_ERROR_TIMEOUT;
+    done = true;
+  }
+  return done ? this->finish_transmit_(outcome) : RadioEffects{};
+}
+
+RadioEffects LR2021Radio::cancel_transmit(LR2021TransmitListener *listener) {
+  if (this->busy_ || !this->is_transmitting() || listener == nullptr || listener != this->tx_.listener) {
+    return {};
+  }
+  return this->finish_transmit_(LR2021Error::LR2021_ERROR_CANCELLED);
+}
+
+// The only place a send ends.
+RadioEffects LR2021Radio::finish_transmit_(LR2021Error result) {
+  this->busy_ = true;
+  const bool restored = this->restore_();
+  this->commit_(restored ? RadioState::RADIO_STATE_IDLE : RadioState::RADIO_STATE_NEEDS_CONFIGURATION);
+  RadioEffects effects = comm_report(restored);
+  effects.result = restored ? result : LR2021Error::LR2021_ERROR_BUSY_TIMEOUT;
+  effects.listener = std::exchange(this->tx_.listener, nullptr);
+  effects.finished = true;
+  return effects;
+}
+
+bool LR2021Radio::restore_() {
+  this->bus().begin();
+  this->commands_.standby(this->applied_.standby);
+  this->commands_.clear_irqs();
+  this->commands_.clear_rx_fifo();
+  if (this->applied_.payload_length == 0) {
+    this->commands_.set_packet_length(this->applied_, this->max_packet_size());
+  }
+  this->resume_();
+  return this->bus().ok();
+}
+
+bool LR2021Radio::is_receiving() {
+  if (this->state_ == RadioState::RADIO_STATE_HOLDING_RX) {
+    return true;
+  }
+  // A radio that sleeps after sending is not listening, and reading it would wake it
+  if (this->busy_ || this->state_ != RadioState::RADIO_STATE_IDLE || !this->applied_.rx_start) {
+    return false;
+  }
+  // The interrupt pin signals a received packet that loop() has not read yet
+  if (this->pending_irq_ != 0 || this->irq_pin_->digital_read()) {
+    return true;
+  }
+  this->busy_ = true;
+  this->bus().begin();
+  const uint32_t status = this->commands_.read_irq();
+  this->busy_ = false;
+  // A failed read counts as receiving, so the link holds the send and warns if the radio stays unreadable
+  return !this->bus().ok() || (status & IRQ_SYNC_HEADER_VALID) != 0;
+}
+
+float LR2021Radio::read_rssi_instant() {
+  // A radio that sleeps after sending is not listening, and reading it would wake it
+  if (this->busy_ || this->state_ != RadioState::RADIO_STATE_IDLE || !this->applied_.rx_start || this->is_receiving()) {
+    return NAN;
+  }
+  this->busy_ = true;
+  this->bus().begin();
+  const float rssi = this->commands_.read_rssi_instant();
+  this->busy_ = false;
+  return this->bus().ok() ? rssi : NAN;
+}
+
+RadioEffects LR2021Radio::poll(uint32_t now, std::span<uint8_t, LR2021_MAX_PACKET_SIZE> packet) {
+  if (this->busy_) {
+    return {};
+  }
+  if (this->is_transmitting()) {
+    return this->poll_transmit(now);
+  }
+  RadioEffects effects;
+  if (this->state_ == RadioState::RADIO_STATE_NEEDS_CONFIGURATION) {
+    effects.sleep_loop = true;  // Polling cannot recover the radio; configure() can.
+    return effects;
+  }
+  if (this->rx_retry_pending_ && now - this->rx_retry_started_ms_ < RECEIVE_RETRY_INTERVAL_MS) {
+    return effects;
+  }
+  const bool holding = this->state_ == RadioState::RADIO_STATE_HOLDING_RX;
+  if (!holding && this->pending_irq_ == 0 && !this->irq_pin_->digital_read()) {
+    effects.sleep_loop = this->irq_pin_->is_internal();  // Its interrupt wakes the loop.
+    return effects;
+  }
+  return this->receive_(holding, now, packet);
+}
+
+RadioEffects LR2021Radio::receive_(bool holding, uint32_t now, std::span<uint8_t, LR2021_MAX_PACKET_SIZE> packet) {
+  this->busy_ = true;
+  this->bus().begin();
+  // A packet whose read failed has had its flags cleared, so they are kept until it is read.
+  const uint32_t status = this->commands_.read_irq() | this->pending_irq_;
+  const bool received = (status & IRQ_RX_DONE) && !(status & IRQ_RX_FAILED);
+  if (!holding) {
+    // Cleared before the read, so a packet that completes during the read raises the pin again.
+    // A held packet keeps its IRQ until restoration.
+    this->commands_.clear_irqs(status);
+  }
+  float rssi = 0, snr = 0;
+  uint8_t length = 0;
+  if (received) {
+    this->commands_.read_packet(this->applied_.modulation, packet, length, rssi, snr);
+    // Bytes left behind the packet belong to none, unless another packet is arriving
+    if (this->commands_.rx_fifo_level() != 0 && !(this->commands_.read_irq() & IRQ_SYNC_HEADER_VALID)) {
+      this->commands_.clear_rx_fifo();
+    }
+  } else if (status & IRQ_RX_FAILED) {
+    // A packet that failed its checks leaves its bytes in the FIFO, ahead of the next one
+    this->commands_.clear_rx_fifo();
+  }
+  const bool read = this->bus().ok();
+  this->pending_irq_ = read ? 0 : status;
+  // Do not spend a BUSY timeout on every loop while a read keeps failing.
+  this->rx_retry_pending_ = !read;
+  this->rx_retry_started_ms_ = now;
+  RadioState next = this->state_;
+  if (read && holding) {
+    next = this->restore_() ? RadioState::RADIO_STATE_IDLE : RadioState::RADIO_STATE_NEEDS_CONFIGURATION;
+  }
+  this->commit_(next);
+  RadioEffects effects = comm_report(read && next != RadioState::RADIO_STATE_NEEDS_CONFIGURATION);
+  effects.received = read && received;
+  effects.rssi = rssi;
+  effects.snr = snr;
+  effects.packet_length = length;
+  return effects;
+}
+
+}  // namespace esphome::lr2021

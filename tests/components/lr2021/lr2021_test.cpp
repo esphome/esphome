@@ -1,0 +1,246 @@
+#include "lr2021_test_helpers.h"
+#include <algorithm>
+#include <vector>
+
+namespace esphome::lr2021::testing {
+
+TEST(LR2021Setup, ConfiguresAndReceives) {
+  RadioHardware hw;
+  hw.configure();
+  ASSERT_FALSE(hw.radio.is_failed());
+  EXPECT_EQ(hw.resets, 1u);
+  EXPECT_TRUE(hw.receiving);
+  EXPECT_EQ(hw.frequency, 917000000u);
+  EXPECT_EQ(hw.calibrations, (std::vector<uint32_t>{916000000}));
+  EXPECT_TRUE(hw.dio_mask & IRQ_RX_DONE);
+  const Command *rx = hw.last(CMD_SET_RX);
+  ASSERT_NE(rx, nullptr);
+  EXPECT_EQ(rx->params, (std::vector<uint8_t>{0xFF, 0xFF, 0xFF}));
+}
+
+TEST(LR2021Setup, MissingChipFails) {
+  RadioHardware hw;
+  hw.present = false;
+  hw.configure();
+  EXPECT_TRUE(hw.radio.is_failed());
+  EXPECT_FALSE(hw.sent(CMD_SET_RX));
+}
+
+TEST(LR2021Setup, OscillatorThatDoesNotStartFails) {
+  RadioHardware hw;
+  hw.calibration_errors = ERROR_HF_XOSC_START | 0x2080;
+  hw.configure();
+  EXPECT_TRUE(hw.radio.is_failed());
+  // Only a saturated receiver is worth calibrating again
+  EXPECT_EQ(hw.calibrations.size(), 1u);
+}
+
+TEST(LR2021Setup, SaturationIsCalibratedAgain) {
+  RadioHardware hw;
+  hw.calibration_errors = ERROR_SRC_SATURATION_CALIB;
+  hw.configure();
+  EXPECT_TRUE(hw.radio.is_failed());
+  EXPECT_EQ(hw.calibrations.size(), 3u);
+}
+
+TEST(LR2021Setup, LoRaSyncWordTakesTheSX126xForm) {
+  const std::vector<std::pair<std::vector<uint8_t>, uint8_t>> cases = {
+      {{}, 0x12}, {{0x34}, 0x34}, {{0x34, 0x44}, 0x34}, {{0x14, 0x24}, 0x12}};
+  for (const auto &[value, word] : cases) {
+    RadioHardware hw;
+    hw.radio.set_sync_value(value);
+    hw.configure();
+    const Command *sync = hw.last(CMD_SET_LORA_SYNCWORD);
+    ASSERT_NE(sync, nullptr);
+    EXPECT_EQ(sync->params, (std::vector<uint8_t>{word}));
+  }
+}
+
+TEST(LR2021Setup, FskPacketParameters) {
+  RadioHardware hw;
+  hw.radio.set_preamble_detect(2);
+  hw.radio.set_crc_inverted(true);
+  hw.radio.set_crc_size(2);
+  hw.configure(false);
+  ASSERT_FALSE(hw.radio.is_failed());
+  const Command *params = hw.last(CMD_SET_GFSK_PACKET_PARAMS);
+  ASSERT_NE(params, nullptr);
+  // 64 preamble bits, detection of 16, variable 8 bit length, up to 255 bytes, CRC of 2 bytes inverted
+  EXPECT_EQ(params->params, (std::vector<uint8_t>{0x00, 0x40, 0x10, GFSK_PACKET_VARIABLE_8BIT, 0x00, 0xFF, 0xA0}));
+  const Command *sync = hw.last(CMD_SET_GFSK_SYNCWORD);
+  ASSERT_NE(sync, nullptr);
+  EXPECT_EQ(sync->params, (std::vector<uint8_t>{0, 0, 0, 0, 0, 0, 0x2D, 0xD4, 0x80 | 16}));
+}
+
+TEST(LR2021Receive, DeliversAPacket) {
+  RadioHardware hw;
+  PacketListener listener;
+  hw.radio.register_listener(&listener);
+  hw.configure();
+  hw.receive({0x11, 0x22, 0x33});
+  hw.radio.loop();
+  ASSERT_EQ(listener.packets.size(), 1u);
+  EXPECT_EQ(listener.packets[0], (std::vector<uint8_t>{0x11, 0x22, 0x33}));
+  EXPECT_FLOAT_EQ(listener.rssi, -80.0f);
+  EXPECT_FLOAT_EQ(listener.snr, 10.0f);
+  EXPECT_EQ(hw.irq, 0u);
+  EXPECT_TRUE(hw.receiving);
+}
+
+TEST(LR2021Receive, DropsBytesLeftBehindAPacket) {
+  RadioHardware hw;
+  PacketListener listener;
+  hw.radio.register_listener(&listener);
+  hw.configure();
+  hw.receive({0x11, 0x22});
+  hw.rx_fifo.push_back(0x99);
+  hw.radio.loop();
+  ASSERT_EQ(listener.packets.size(), 1u);
+  EXPECT_EQ(listener.packets[0], (std::vector<uint8_t>{0x11, 0x22}));
+  EXPECT_TRUE(hw.rx_fifo.empty());
+}
+
+TEST(LR2021Receive, KeepsAPacketThatIsArriving) {
+  RadioHardware hw;
+  PacketListener listener;
+  hw.radio.register_listener(&listener);
+  hw.configure();
+  hw.receive({0x11, 0x22});
+  // The next packet's sync word arrives while this one is read
+  hw.on_command = [&hw](uint16_t opcode) {
+    if (opcode == CMD_GET_RX_PKT_LENGTH) {
+      hw.rx_fifo.push_back(0x99);
+      hw.irq |= IRQ_SYNC_HEADER_VALID;
+    }
+  };
+  hw.radio.loop();
+  ASSERT_EQ(listener.packets.size(), 1u);
+  EXPECT_EQ(hw.rx_fifo.size(), 1u);
+}
+
+TEST(LR2021Receive, FailedCrcClearsTheFifo) {
+  RadioHardware hw;
+  PacketListener listener;
+  hw.radio.register_listener(&listener);
+  hw.configure();
+  hw.receive({0x11, 0x22});
+  hw.irq |= IRQ_CRC_ERROR;
+  hw.radio.loop();
+  EXPECT_TRUE(listener.packets.empty());
+  EXPECT_TRUE(hw.rx_fifo.empty());
+  EXPECT_EQ(hw.irq, 0u);
+}
+
+TEST(LR2021Transmit, SendsAndListensAgain) {
+  RadioHardware hw;
+  hw.configure();
+  hw.clear_trace();
+  EXPECT_EQ(hw.radio.transmit_packet({0x01, 0x02, 0x03}), LR2021Error::LR2021_ERROR_NONE);
+  EXPECT_EQ(hw.sends, 1u);
+  EXPECT_EQ(hw.tx_fifo, (std::vector<uint8_t>{0x01, 0x02, 0x03}));
+  // The FIFO appends, so it is cleared before the write
+  const auto ops = hw.opcodes();
+  const auto clear = std::find(ops.begin(), ops.end(), CMD_CLEAR_TX_FIFO);
+  const auto write = std::find(ops.begin(), ops.end(), CMD_WRITE_TX_FIFO);
+  ASSERT_NE(clear, ops.end());
+  EXPECT_LT(clear, write);
+  EXPECT_TRUE(hw.receiving);
+  EXPECT_FALSE(hw.radio.is_transmitting());
+}
+
+TEST(LR2021Transmit, KeepsAReceivedPacket) {
+  RadioHardware hw;
+  PacketListener listener;
+  hw.radio.register_listener(&listener);
+  hw.configure();
+  hw.receive({0x11});
+  EXPECT_EQ(hw.radio.transmit_packet({0x01}), LR2021Error::LR2021_ERROR_BUSY);
+  EXPECT_EQ(hw.sends, 0u);
+  hw.radio.loop();
+  ASSERT_EQ(listener.packets.size(), 1u);
+  EXPECT_EQ(listener.packets[0], (std::vector<uint8_t>{0x11}));
+  EXPECT_TRUE(hw.receiving);
+  EXPECT_EQ(hw.radio.transmit_packet({0x01}), LR2021Error::LR2021_ERROR_NONE);
+}
+
+TEST(LR2021Transmit, RejectsAWrongLength) {
+  RadioHardware hw;
+  hw.configure();
+  EXPECT_EQ(hw.radio.transmit_packet(nullptr, 0), LR2021Error::LR2021_ERROR_INVALID_PARAMS);
+  EXPECT_EQ(hw.sends, 0u);
+}
+
+TEST(LR2021Retune, MovesWithoutConfiguring) {
+  RadioHardware hw;
+  hw.configure();
+  hw.rx_fifo.push_back(0x99);  // The start of a packet cut off by the move
+  hw.clear_trace();
+  hw.radio.retune(917400000);
+  EXPECT_EQ(hw.frequency, 917400000u);
+  EXPECT_TRUE(hw.receiving);
+  EXPECT_TRUE(hw.rx_fifo.empty());
+  EXPECT_EQ(hw.calibrations.size(), 1u);
+  EXPECT_EQ(hw.resets, 1u);
+  EXPECT_FALSE(hw.sent(CMD_SET_PACKET_TYPE));
+}
+
+TEST(LR2021Retune, CalibratesAfterALongMove) {
+  RadioHardware hw;
+  hw.configure();
+  hw.radio.retune(868000000);
+  EXPECT_EQ(hw.calibrations, (std::vector<uint32_t>{916000000, 868000000}));
+  EXPECT_EQ(hw.frequency, 868000000u);
+}
+
+TEST(LR2021Retune, KeepsAReceivedPacket) {
+  RadioHardware hw;
+  PacketListener listener;
+  hw.radio.register_listener(&listener);
+  hw.configure();
+  hw.receive({0x11});
+  hw.radio.retune(917400000);
+  hw.radio.loop();
+  ASSERT_EQ(listener.packets.size(), 1u);
+  EXPECT_EQ(listener.packets[0], (std::vector<uint8_t>{0x11}));
+}
+
+TEST(LR2021Profile, SwitchesModulationWithoutAReset) {
+  RadioHardware hw;
+  PacketListener owner;
+  hw.configure();
+  RadioProfile fsk = hw.radio.get_requested_profile();
+  fsk.modulation = PACKET_TYPE_GFSK;
+  fsk.bandwidth = LR2021_BW_238100;
+  fsk.bitrate = 100000;
+  fsk.deviation = 50000;
+  const std::vector<uint8_t> sync{0x2D, 0xD4};
+  fsk.set_sync_value(sync);
+  ASSERT_TRUE(hw.radio.apply_profile(&fsk, &owner));
+  EXPECT_EQ(hw.resets, 1u);
+  ASSERT_NE(hw.last(CMD_SET_PACKET_TYPE), nullptr);
+  EXPECT_EQ(hw.last(CMD_SET_PACKET_TYPE)->params, (std::vector<uint8_t>{PACKET_TYPE_GFSK}));
+  hw.receive({0x42});
+  hw.radio.loop();
+  EXPECT_EQ(owner.packets.size(), 1u);
+  ASSERT_TRUE(hw.radio.apply_profile(nullptr, nullptr));
+  EXPECT_EQ(hw.last(CMD_SET_PACKET_TYPE)->params, (std::vector<uint8_t>{PACKET_TYPE_LORA}));
+  EXPECT_EQ(hw.resets, 1u);
+}
+
+TEST(LR2021Sleep, ColdSleepIsConfiguredAgainOnWaking) {
+  RadioHardware hw;
+  hw.configure();
+  hw.radio.set_mode_sleep(true);
+  EXPECT_FALSE(hw.receiving);
+  hw.radio.set_mode_rx();
+  EXPECT_EQ(hw.resets, 2u);
+  EXPECT_TRUE(hw.receiving);
+}
+
+TEST(LR2021Rssi, ReadsTheChannelPower) {
+  RadioHardware hw;
+  hw.configure();
+  EXPECT_FLOAT_EQ(hw.radio.get_rssi_instant(), -100.0f);
+}
+
+}  // namespace esphome::lr2021::testing
