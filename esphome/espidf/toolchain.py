@@ -23,7 +23,7 @@ from esphome.const import (
     KEY_IDF_VERSION,
     KEY_VARIANT,
 )
-from esphome.core import CORE, EsphomeError
+from esphome.core import CORE, EsphomeError, core_data_accessor
 from esphome.espidf import variant_to_idf_target
 from esphome.espidf.component_mirror import component_mirror_env, sync_component_mirror
 from esphome.espidf.framework import check_esp_idf_install, get_framework_env
@@ -48,10 +48,7 @@ class _CacheData:
     mirror_sync_failed: bool = False
 
 
-def _cache() -> _CacheData:
-    if DOMAIN not in CORE.data:
-        CORE.data[DOMAIN] = _CacheData()
-    return CORE.data[DOMAIN]
+_cache = core_data_accessor(DOMAIN, _CacheData)
 
 
 def _get_core_framework_version():
@@ -147,6 +144,9 @@ def _get_idf_env(version: str | None = None) -> dict[str, str]:
         # `git describe` for the app version can't error out on an
         # uninitialized or corrupt git repo in a parent directory.
         add_git_ceiling_directory(env_cache[version], CORE.config_dir)
+
+        # IDF's cmake prints a status line on every configure when this is unset.
+        env_cache[version].setdefault("KCONFIG_REPORT_VERBOSITY", "default")
     return env_cache[version]
 
 
@@ -215,6 +215,13 @@ def _get_idf_tool(name: str) -> str:
     return executable
 
 
+# Multi-line cmake warnings dropped with their body unless ``-v`` is given.
+FILTER_IDF_BLOCKS: list[str] = [
+    # Hides every component validation warning; IDF 6.1.1 prints five about its own
+    # esp_wifi and wpa_supplicant (fixed on release/v6.1 by cf480bd48b4).
+    r"CMake Warning at .*/component_validation\.cmake:\d+ \(message\):",
+]
+
 # Lines dropped from cmake and ninja output unless ``-v`` is given; matched
 # with ``re.match`` against the line without ANSI codes or trailing space.
 FILTER_IDF_LINES: list[str] = [
@@ -232,6 +239,13 @@ FILTER_IDF_LINES: list[str] = [
     r"-- git rev-parse returned ",
     r"fatal: not a git repository",
     r"Stopping at filesystem boundary",
+    # IDF's own Kconfig defaults trip esp-idf-kconfig's hex prefix deprecation note.
+    r"NOTE: .*Deprecation notice: hex literal ",
+    # Options ESPHome sets whose dependency is off; Kconfig ignores the value.
+    r"NOTE: .* has user-set value .* but is not visible",
+    r"NOTE: Status: Finished with notifications",
+    # IDF 6.1.1's Bluedroid Kconfig puts a warning on choice members.
+    r"NOTE: .*Choice symbol .* is defined with a warning",
 ]
 
 # click's boolean spellings, which idf.py applies to IDF_CCACHE_ENABLE.
@@ -452,6 +466,7 @@ def run_reconfigure(
         cwd=build_dir,
         env={**_tool_env(), **(extra_env or {})},
         filter_lines=None if verbose else FILTER_IDF_LINES,
+        filter_blocks=None if verbose else FILTER_IDF_BLOCKS,
         log_path=log_path,
     )
     if rc != 0:
@@ -509,6 +524,7 @@ def _run_ninja(
         cwd=_build_dir(),
         env={**_tool_env(), **(extra_env or {})},
         filter_lines=None if verbose else FILTER_IDF_LINES,
+        filter_blocks=None if verbose else FILTER_IDF_BLOCKS,
         progress=progress and not verbose,
         log_path=log_path,
     )
@@ -589,7 +605,7 @@ def _builtin_component_cache_path() -> Path | None:
     if not _esphome_manages_idf():
         return None
     target = variant_to_idf_target(CORE.data[KEY_ESP32][KEY_VARIANT])
-    return _get_idf_path() / ".esphome_component_lists" / f"{target}.json"
+    return _get_idf_path() / ".esphome_component_lists_v2" / f"{target}.json"
 
 
 def load_cached_builtin_components() -> list[str] | None:
@@ -923,7 +939,7 @@ def run_compile(config, verbose: bool) -> int:
     if rc == 0:
         size_json = CORE.relative_build_path("build", "esp_idf_size.json")
         partitions = CORE.relative_build_path("partitions.csv")
-        print_summary(size_json, partitions, get_built_elf_path())
+        print_summary(size_json, partitions, get_elf_path())
     return rc
 
 
@@ -960,26 +976,10 @@ def get_ota_firmware_path() -> Path:
     return build_dir / "firmware.ota.bin"
 
 
-def get_built_elf_path() -> Path:
-    """Path to the ELF the build writes directly, ``<build>/<name>.elf``.
-
-    Exists as soon as the build finishes, unlike the ``firmware.elf``
-    copy that ``create_elf_copy`` makes later.
-    """
+def get_elf_path() -> Path:
+    """Get the path to the firmware ELF file, ``<build>/<name>.elf``."""
     build_dir = CORE.relative_build_path("build")
     return build_dir / f"{CORE.name}.elf"
-
-
-def get_elf_path() -> Path:
-    """Get the path to the firmware ELF file.
-
-    The build writes ``<build>/<name>.elf`` directly; this returns the
-    ``<build>/firmware.elf`` copy created by ``create_elf_copy`` so
-    the dashboard's "download ELF" link can find it under the
-    PlatformIO-convention name.
-    """
-    build_dir = CORE.relative_build_path("build")
-    return build_dir / "firmware.elf"
 
 
 def get_cmake_cache_value(var_name: str) -> str | None:
@@ -1112,20 +1112,10 @@ def create_ota_bin() -> bool:
     return True
 
 
-def create_elf_copy() -> bool:
-    """Copy the ELF binary to firmware.elf for dashboard compatibility.
-
-    The build writes the ELF at ``<build>/<name>.elf``; the dashboard's
-    "download ELF" link requests the literal filename ``firmware.elf``
-    (PlatformIO convention), so copy it to that name.
-    """
-    src_elf = get_built_elf_path()
-    dst_elf = get_elf_path()
-
-    if not src_elf.is_file():
-        _LOGGER.warning("ELF not found: %s", src_elf)
+def check_elf() -> bool:
+    """Check the build wrote the ELF."""
+    elf = get_elf_path()
+    if not elf.is_file():
+        _LOGGER.warning("ELF not found: %s", elf)
         return False
-
-    shutil.copy(src_elf, dst_elf)
-    _LOGGER.info("Created: %s", dst_elf)
     return True

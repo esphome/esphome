@@ -6,6 +6,7 @@ from esphome.components import spi
 from esphome.components.const import (
     CONF_BANDWIDTH,
     CONF_BITRATE,
+    CONF_CODING_RATE,
     CONF_CRC_ENABLE,
     CONF_DEVIATION,
     CONF_MODULATION,
@@ -13,15 +14,16 @@ from esphome.components.const import (
     CONF_PA_POWER,
     CONF_PA_RAMP,
     CONF_PAYLOAD_LENGTH,
+    CONF_PREAMBLE_DETECT,
     CONF_PREAMBLE_SIZE,
     CONF_RST_PIN,
     CONF_RX_START,
     CONF_SHAPING,
+    CONF_SPREADING_FACTOR,
     CONF_SYNC_VALUE,
 )
 import esphome.config_validation as cv
 from esphome.const import CONF_BUSY_PIN, CONF_DATA, CONF_FREQUENCY
-from esphome.core import TimePeriod
 from esphome.types import ConfigType
 
 DOMAIN = "sx126x"
@@ -31,7 +33,6 @@ DEPENDENCIES = ["spi"]
 
 CONF_SX126X_ID = "sx126x_id"
 
-CONF_CODING_RATE = "coding_rate"
 CONF_COLD = "cold"
 CONF_CRC_INVERTED = "crc_inverted"
 CONF_CRC_SIZE = "crc_size"
@@ -39,9 +40,7 @@ CONF_CRC_POLYNOMIAL = "crc_polynomial"
 CONF_CRC_INITIAL = "crc_initial"
 CONF_DIO1_PIN = "dio1_pin"
 CONF_HW_VERSION = "hw_version"
-CONF_PREAMBLE_DETECT = "preamble_detect"
 CONF_RF_SWITCH = "rf_switch"
-CONF_SPREADING_FACTOR = "spreading_factor"
 CONF_TCXO_VOLTAGE = "tcxo_voltage"
 CONF_TCXO_DELAY = "tcxo_delay"
 CONF_WHITENING_ENABLE = "whitening_enable"
@@ -176,6 +175,9 @@ def validate_config(config: ConfigType) -> ConfigType:
     return config
 
 
+validate_frequency = cv.All(cv.frequency, cv.int_range(min=int(137e6), max=int(1020e6)))
+
+
 CONFIG_SCHEMA = (
     cv.Schema(
         {
@@ -197,9 +199,7 @@ CONFIG_SCHEMA = (
                 cv.frequency, cv.int_range(min=0, max=100000)
             ),
             cv.Required(CONF_DIO1_PIN): pins.gpio_input_pin_schema,
-            cv.Required(CONF_FREQUENCY): cv.All(
-                cv.frequency, cv.int_range(min=int(137e6), max=int(1020e6))
-            ),
+            cv.Required(CONF_FREQUENCY): validate_frequency,
             cv.Required(CONF_HW_VERSION): cv.one_of(
                 "sx1261", "sx1262", "sx1268", "llcc68", lower=True
             ),
@@ -221,9 +221,8 @@ CONFIG_SCHEMA = (
                 cv.ensure_list(cv.hex_uint8_t), cv.Length(max=8)
             ),
             cv.Optional(CONF_TCXO_VOLTAGE, default="NONE"): cv.enum(TCXO_VOLTAGE),
-            cv.Optional(CONF_TCXO_DELAY, default="5ms"): cv.All(
-                cv.positive_time_period_microseconds,
-                cv.Range(max=TimePeriod(microseconds=262144000)),
+            cv.Optional(CONF_TCXO_DELAY, default="5ms"): cv.time_period_range(
+                cv.positive_time_period_microseconds, max="262144000us"
             ),
             cv.Optional(CONF_WHITENING_ENABLE, default=False): cv.boolean,
             cv.Optional(CONF_WHITENING_INITIAL, default=0x0100): cv.All(
@@ -325,4 +324,20 @@ automation.register_apply_action(
     "sx126x.send_packet",
     SEND_PACKET_ACTION_SCHEMA,
     automation.ApplyBytes(CONF_DATA, "transmit_packet({})", stack=MAX_PACKET_SIZE),
+)
+
+
+SET_FREQUENCY_ACTION_SCHEMA = cv.maybe_simple_value(
+    {
+        cv.GenerateID(): cv.use_id(SX126x),
+        cv.Required(CONF_FREQUENCY): cv.templatable(validate_frequency),
+    },
+    key=CONF_FREQUENCY,
+)
+
+
+automation.register_apply_action(
+    "sx126x.set_frequency",
+    SET_FREQUENCY_ACTION_SCHEMA,
+    automation.ApplyField(CONF_FREQUENCY, "retune", cg.uint32),
 )

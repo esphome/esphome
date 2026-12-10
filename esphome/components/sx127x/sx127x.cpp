@@ -58,34 +58,19 @@ void SX127xListener::on_packet(std::span<const uint8_t> packet, float rssi, floa
 #pragma GCC diagnostic pop
 }
 
-uint8_t SX127x::read_register_(uint8_t reg) {
-  this->enable();
-  this->write_byte(reg & 0x7F);
-  uint8_t value = this->read_byte();
-  this->disable();
-  return value;
-}
+uint8_t SX127x::read_register_(uint8_t reg) { return this->read_register(reg & 0x7F); }
 
-void SX127x::write_register_(uint8_t reg, uint8_t value) {
-  this->enable();
-  this->write_byte(reg | 0x80);
-  this->write_byte(value);
-  this->disable();
-}
+void SX127x::write_register_(uint8_t reg, uint8_t value) { this->write_register(reg | 0x80, value); }
 
 void SX127x::read_fifo_(std::span<uint8_t> packet) {
-  this->enable();
-  this->write_byte(REG_FIFO & 0x7F);
-  this->read_array(packet.data(), packet.size());
-  this->disable();
+  // Arduino's read_array clocks the buffer out on MOSI; clear it so no stale packet bytes are sent
+  memset(packet.data(), 0, packet.size());
+  this->read_registers(REG_FIFO & 0x7F, packet.data(), packet.size());
 }
 
 // Burst write: the radio moves to the next register after each byte, except for REG_FIFO
 void SX127x::write_registers_(uint8_t reg, const uint8_t *data, size_t len) {
-  this->enable();
-  this->write_byte(reg | 0x80);
-  this->write_array(data, len);
-  this->disable();
+  this->write_registers(reg | 0x80, data, len);
 }
 
 void SX127x::write_register16_(uint8_t msb_reg, uint16_t value) {
@@ -94,24 +79,14 @@ void SX127x::write_register16_(uint8_t msb_reg, uint16_t value) {
   this->write_registers_(msb_reg, bytes, sizeof(bytes));
 }
 
-void SX127x::setup_irq_pin_(GPIOPin *pin, gpio::InterruptType type) {
-  if (pin == nullptr) {
-    return;
-  }
-  pin->setup();
-  if (pin->is_internal()) {
-    static_cast<InternalGPIOPin *>(pin)->attach_interrupt(&SX127x::gpio_intr, this, type);
-  }
-}
-
 void SX127x::setup() {
   // setup reset
   this->rst_pin_->setup();
 
-  this->setup_irq_pin_(this->dio0_pin_, gpio::INTERRUPT_RISING_EDGE);
+  setup_wake_interrupt(this->dio0_pin_, this, gpio::INTERRUPT_RISING_EDGE);
 #ifdef USE_SX127X_LONG_PACKET
   // FifoEmpty falling edge during long packet RX; unset on a radio without long packets
-  this->setup_irq_pin_(this->dio1_pin_, gpio::INTERRUPT_FALLING_EDGE);
+  setup_wake_interrupt(this->dio1_pin_, this, gpio::INTERRUPT_FALLING_EDGE);
 #endif
 
   // start spi
@@ -163,7 +138,12 @@ void SX127x::fail_(const LogString *reason) {
 const LogString *SX127x::configure_radio_() {
   // Until this succeeds; a held packet is discarded
   this->state_ = RadioState::RADIO_STATE_NEEDS_CONFIGURATION;
-  this->applied_ = {this->frequency_, this->payload_length_, this->modulation_, this->packet_mode_, this->rx_start_};
+  // The preamble and sync word, with a byte to spare
+  const uint32_t preamble_hold_ms =
+      this->modulation_ == MOD_LORA ? 0
+                                    : (this->preamble_size_ + this->sync_value_.size() + 1) * 8000 / this->bitrate_ + 1;
+  this->applied_ = {this->frequency_,  this->payload_length_, preamble_hold_ms,
+                    this->modulation_, this->packet_mode_,    this->rx_start_};
 #ifdef USE_SX127X_LONG_PACKET
   this->applied_.payload_length_func = this->payload_length_func_;
   if (this->is_long_packet_mode_()) {
@@ -187,11 +167,7 @@ const LogString *SX127x::configure_radio_() {
     return set_mode_failure();
   }
 
-  // set freq
-  uint64_t frf = ((uint64_t) this->frequency_ << 19) / FXOSC;
-  uint8_t frf_bytes[3];
-  put_be24(frf_bytes, static_cast<uint32_t>(frf));
-  this->write_registers_(REG_FRF_MSB, frf_bytes, sizeof(frf_bytes));
+  this->write_frequency_(this->frequency_);
 
   // enter standby mode
   if (!this->set_mode_(MOD_FSK, MODE_STDBY)) {
@@ -393,7 +369,10 @@ SX127xError SX127x::transmit_packet(const uint8_t *data, size_t len) {
       App.feed_wdt();
     }
   }
-  if (result != SX127xError::SX127X_ERROR_NONE) {
+  // BUSY: another packet, being sent or waiting to be read, has the radio; not a fault
+  if (result == SX127xError::SX127X_ERROR_BUSY) {
+    ESP_LOGD(TAG, "Packet send failed: %s", LOG_STR_ARG(SX127xErrorStrings::get_log_str(result)));
+  } else if (result != SX127xError::SX127X_ERROR_NONE) {
     ESP_LOGW(TAG, "Packet send failed: %s", LOG_STR_ARG(SX127xErrorStrings::get_log_str(result)));
   }
   return result;
@@ -436,10 +415,7 @@ SX127xError SX127x::start_transmit_(SX127xTransmitListener *listener, const uint
     this->fail_(set_mode_failure());
     return SX127xError::SX127X_ERROR_NOT_READY;
   }
-  // A packet received before standby stays in the FIFO for loop()
-  if (this->packet_waiting_()) {
-    this->state_ = RadioState::RADIO_STATE_HOLDING_RX;
-    this->enable_loop();
+  if (this->hold_received_()) {
     return SX127xError::SX127X_ERROR_BUSY;
   }
   if (this->applied_.modulation == MOD_LORA) {
@@ -503,13 +479,64 @@ SX127xError SX127x::finish_transmit_(SX127xError result) {
 
 bool SX127x::restore_() {
   // Via standby: the chip ignores RX while a packet is still going out
-  if (!this->set_mode_(this->applied_.modulation, MODE_STDBY)) {
-    return false;
-  }
+  return this->set_mode_(this->applied_.modulation, MODE_STDBY) && this->resume_();
+}
+
+bool SX127x::resume_() {
   if (this->applied_.modulation == MOD_LORA) {
     this->write_register_(REG_IRQ_FLAGS, 0xFF);
   }
   return this->applied_.rx_start ? this->enter_rx_() : this->set_mode_(this->applied_.modulation, MODE_SLEEP);
+}
+
+float SX127x::get_rssi_instant() {
+  if (this->state_ != RadioState::RADIO_STATE_IDLE) {
+    return NAN;
+  }
+  // The mode register, not rx_start: an action can start or stop receiving
+  const uint8_t mode = this->read_register_(REG_OP_MODE) & MODE_MASK;
+  // With a preamble trigger the chip can report FS-RX while it listens; set_mode_() accepts it for RX too
+  if (mode != MODE_RX && mode != MODE_RX_SINGLE && mode != MODE_RX_FS) {
+    return NAN;
+  }
+  if (this->applied_.modulation == MOD_LORA) {
+    // The modem status follows the signal from its preamble on, so it is never left set
+    if ((this->read_register_(REG_IRQ_FLAGS) & RX_DONE) != 0 ||
+        (this->read_register_(REG_MODEM_STAT) &
+         (MODEM_STAT_SIGNAL_DETECTED | MODEM_STAT_SIGNAL_SYNCHRONIZED | MODEM_STAT_HEADER_VALID)) != 0) {
+      return NAN;
+    }
+    return (float) this->read_register_(REG_RSSI_VALUE) -
+           (this->applied_.frequency > 700000000 ? RSSI_OFFSET_HF : RSSI_OFFSET_LF);
+  }
+#ifdef USE_SX127X_LONG_PACKET
+  if (this->packet_received_length_ > 0) {
+    return NAN;
+  }
+#endif
+  // Bytes in the FIFO belong to a packet that is arriving or has not been read yet
+  if (this->applied_.packet_mode &&
+      (this->read_register_(REG_IRQ_FLAGS2) & (PAYLOAD_READY | FIFO_EMPTY)) != FIFO_EMPTY) {
+    return NAN;
+  }
+  const uint8_t flags1 = this->read_register_(REG_IRQ_FLAGS_1);
+  if (flags1 & IRQ_FLAGS_1_SYNC_ADDRESS_MATCH) {
+    return NAN;
+  }
+  if ((flags1 & IRQ_FLAGS_1_PREAMBLE_DETECT) == 0) {
+    this->preamble_seen_ = false;
+    return rssi_dbm(this->read_register_(REG_RSSI_VALUE_FSK));
+  }
+  const uint32_t now = App.get_loop_component_start_time();
+  if (!this->preamble_seen_) {
+    this->preamble_seen_ = true;
+    this->preamble_seen_ms_ = now;
+  } else if (now - this->preamble_seen_ms_ >= this->applied_.preamble_hold_ms) {
+    // The flag stays set when no sync word follows: a lone preamble, or noise taken as one
+    this->write_register_(REG_IRQ_FLAGS_1, IRQ_FLAGS_1_PREAMBLE_DETECT);
+    this->preamble_seen_ = false;
+  }
+  return NAN;
 }
 
 bool SX127x::is_receiving() {
@@ -542,6 +569,23 @@ bool SX127x::is_receiving() {
   }
   return (this->read_register_(REG_MODEM_STAT) &
           (MODEM_STAT_SIGNAL_DETECTED | MODEM_STAT_SIGNAL_SYNCHRONIZED | MODEM_STAT_HEADER_VALID)) != 0;
+}
+
+bool SX127x::hold_received_() {
+  // A packet received before standby stays in the FIFO for loop()
+  if (!this->packet_waiting_()) {
+    return false;
+  }
+  this->state_ = RadioState::RADIO_STATE_HOLDING_RX;
+  this->enable_loop();
+  return true;
+}
+
+void SX127x::write_frequency_(uint32_t frequency) {
+  uint64_t frf = ((uint64_t) frequency << 19) / FXOSC;
+  uint8_t frf_bytes[3];
+  put_be24(frf_bytes, static_cast<uint32_t>(frf));
+  this->write_registers_(REG_FRF_MSB, frf_bytes, sizeof(frf_bytes));
 }
 
 bool SX127x::packet_waiting_() {
@@ -902,6 +946,47 @@ void SX127x::change_mode_(uint8_t mode) {
   if (!ok) {
     this->fail_(set_mode_failure());
   }
+}
+
+void SX127x::retune(uint32_t frequency) {
+  if (frequency < MIN_FREQUENCY || frequency > MAX_FREQUENCY) {
+    ESP_LOGW(TAG, "Frequency %" PRIu32 " Hz out of range, ignored", frequency);
+    return;
+  }
+  const bool configured = this->state_ != RadioState::RADIO_STATE_NEEDS_CONFIGURATION;
+  if (configured && !this->can_retune_()) {
+    ESP_LOGW(TAG, "Radio unavailable, frequency change ignored");
+    return;
+  }
+  // Kept for the next configuration, which is all an unconfigured radio gets
+  this->frequency_ = frequency;
+  if (!configured) {
+    return;
+  }
+  if (!this->set_mode_(this->applied_.modulation, MODE_STDBY)) {
+    this->fail_(set_mode_failure());
+    return;
+  }
+  this->applied_.frequency = frequency;
+  this->write_frequency_(frequency);
+  // Entering RX clears a received packet's flag, so loop() reads it first
+  if (!this->hold_received_() && !this->resume_()) {
+    this->fail_(set_mode_failure());
+  }
+}
+
+bool SX127x::can_retune_() {
+  if (this->state_ != RadioState::RADIO_STATE_IDLE) {
+    return false;
+  }
+#ifdef USE_SX127X_LONG_PACKET
+  // The mode change drops a long packet that is partly read or still in the FIFO
+  if (this->is_long_packet_mode_() &&
+      (this->packet_received_length_ > 0 || (this->read_register_(REG_IRQ_FLAGS2) & FIFO_EMPTY) == 0)) {
+    return false;
+  }
+#endif
+  return true;
 }
 
 void SX127x::set_mode_rx() { this->change_mode_(MODE_RX); }

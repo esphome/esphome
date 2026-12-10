@@ -1164,7 +1164,8 @@ void WiFiComponent::wifi_process_event_(IDFWiFiEvent *data) {
       return;
     }
     const ExpectedLeave expected = s_expected_disconnect.consume_disconnect(
-        it.bssid, it.reason == WIFI_REASON_ASSOC_LEAVE || it.reason == WIFI_REASON_STA_LEAVING);
+        it.bssid, it.reason == WIFI_REASON_ASSOC_LEAVE || it.reason == WIFI_REASON_STA_LEAVING ||
+                      it.reason == WIFI_REASON_AUTH_LEAVE);
     const bool expected_disconnect = expected != ExpectedLeave::EXPECTED_LEAVE_NONE;
     if (expected_disconnect) {
       ESP_LOGD(TAG, "Expected leave of the previous %s",
@@ -1545,7 +1546,7 @@ bool WiFiComponent::wifi_ap_ip_config_(const optional<ManualIP> &manual_ip) {
     return false;
   }
 
-#if (defined(USE_CAPTIVE_PORTAL) || defined(USE_WEBSERVER_CAPTIVE)) && ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 4, 0)
+#if defined(USE_CAPTIVE_PORTAL) || defined(USE_WEBSERVER_CAPTIVE)
   // DHCP option 114 (captive portal URI) lets clients find the portal; either define means one exists
   // Buffer must be static - dhcps_set_option_info stores pointer, doesn't copy
   static char captive_portal_uri[24];        // "http://" (7) + IPv4 max (15) + null
