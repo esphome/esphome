@@ -1707,6 +1707,12 @@ def test_int_float_fractional() -> None:
         cv.int_(5.5)
 
 
+@pytest.mark.parametrize("value", (float("nan"), float("inf"), float("-inf")))
+def test_int_non_finite(value: float) -> None:
+    with pytest.raises(Invalid, match="not a finite number"):
+        cv.int_(value)
+
+
 def test_int_hex_string() -> None:
     assert cv.int_("0xFF") == 255
 
