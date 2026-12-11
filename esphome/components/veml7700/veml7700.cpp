@@ -103,14 +103,7 @@ void VEML7700Component::dump_config() {
                 "  Glass attenuation factor: %f",
                 YESNO(this->lux_compensation_enabled_), this->glass_attenuation_factor_);
   LOG_UPDATE_INTERVAL(this);
-
-  LOG_SENSOR("  ", "ALS channel lux", this->ambient_light_sensor_);
-  LOG_SENSOR("  ", "ALS channel counts", this->ambient_light_counts_sensor_);
-  LOG_SENSOR("  ", "WHITE channel lux", this->full_spectrum_sensor_);
-  LOG_SENSOR("  ", "WHITE channel counts", this->full_spectrum_counts_sensor_);
-  LOG_SENSOR("  ", "FAKE_IR channel lux", this->infrared_sensor_);
-  LOG_SENSOR("  ", "Actual gain", this->actual_gain_sensor_);
-  LOG_SENSOR("  ", "Actual integration time", this->actual_integration_time_sensor_);
+  LOG_SUB_SENSORS(this);
 }
 
 void VEML7700Component::update() {

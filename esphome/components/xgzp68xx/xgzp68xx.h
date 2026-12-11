@@ -22,8 +22,7 @@ enum XGZP68XXOversampling : uint8_t {
 
 class XGZP68XXComponent final : public PollingComponent, public sensor::Sensor, public i2c::I2CDevice {
  public:
-  SUB_SENSOR(temperature)
-  SUB_SENSOR(pressure)
+  SUB_SENSORS((temperature, "Temperature: "), (pressure, "Pressure: "))
   void set_k_value(uint16_t k_value) { this->k_value_ = k_value; }
   /// Set the pressure oversampling value. Defaults to 4096X.
   void set_pressure_oversampling(XGZP68XXOversampling pressure_oversampling) {

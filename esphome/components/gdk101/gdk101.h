@@ -24,10 +24,9 @@ static const uint8_t GDK101_REG_READ_1MIN_AVG = 0xB3;        // Average radiatio
 
 class GDK101Component final : public PollingComponent, public i2c::I2CDevice {
 #ifdef USE_SENSOR
-  SUB_SENSOR(radiation_dose_per_1m)
-  SUB_SENSOR(radiation_dose_per_10m)
-  SUB_SENSOR(status)
-  SUB_SENSOR(measurement_duration)
+  SUB_SENSORS((radiation_dose_per_1m, "Average Radiation Dose per 1 minute"),
+              (radiation_dose_per_10m, "Average Radiation Dose per 10 minutes"), (status, "Status"),
+              (measurement_duration, "Measurement Duration"))
 #endif  // USE_SENSOR
 #ifdef USE_BINARY_SENSOR
   SUB_BINARY_SENSOR(vibration)

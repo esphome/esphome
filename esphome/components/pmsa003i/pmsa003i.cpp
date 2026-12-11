@@ -53,6 +53,7 @@ void PMSA003IComponent::poll_until_ready_or_timeout_(uint32_t start_time) {
 void PMSA003IComponent::dump_config() {
   ESP_LOGCONFIG(TAG, "PMSA003I:");
   LOG_I2C_DEVICE(this);
+  LOG_SUB_SENSORS(this);
 }
 
 void PMSA003IComponent::update() {

@@ -8,11 +8,8 @@ namespace esphome::gy39 {
 
 class GY39 final : public i2c::I2CDevice, public PollingComponent {
  public:
-  SUB_SENSOR(illuminance)
-  SUB_SENSOR(temperature)
-  SUB_SENSOR(pressure)
-  SUB_SENSOR(humidity)
-  SUB_SENSOR(altitude)
+  SUB_SENSORS((illuminance, "Illuminance"), (temperature, "Temperature"), (pressure, "Pressure"),
+              (humidity, "Humidity"), (altitude, "Altitude"))
 
   void setup() override;
   void update() override;

@@ -34,16 +34,7 @@ static constexpr uint32_t LOAD_READ_ID = 1;
 void RenogyInverterBle::dump_config() {
   ESP_LOGCONFIG(TAG, "Renogy Inverter BLE:");
   LOG_UPDATE_INTERVAL(this);
-  LOG_SENSOR("  ", "AC input voltage", this->ac_input_voltage_sensor_);
-  LOG_SENSOR("  ", "AC output voltage", this->ac_output_voltage_sensor_);
-  LOG_SENSOR("  ", "AC output current", this->ac_output_current_sensor_);
-  LOG_SENSOR("  ", "AC output frequency", this->ac_output_frequency_sensor_);
-  LOG_SENSOR("  ", "Input frequency", this->input_frequency_sensor_);
-  LOG_SENSOR("  ", "Battery voltage", this->battery_voltage_sensor_);
-  LOG_SENSOR("  ", "Temperature", this->temperature_sensor_);
-  LOG_SENSOR("  ", "Load current", this->load_current_sensor_);
-  LOG_SENSOR("  ", "Load active power", this->load_active_power_sensor_);
-  LOG_SENSOR("  ", "Load apparent power", this->load_apparent_power_sensor_);
+  LOG_SUB_SENSORS(this);
 }
 
 void RenogyInverterBle::abort_cycle_() {

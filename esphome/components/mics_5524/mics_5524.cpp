@@ -116,9 +116,7 @@ void MiCS5524Component::dump_config() {
   } else {
     ESP_LOGCONFIG(TAG, "  %s: not available yet", LOG_STR_ARG(model_strings(this->conversion_).reference));
   }
-  LOG_SENSOR("  ", "Voltage", this->voltage_sensor_);
-  LOG_SENSOR("  ", "Ratio", this->ratio_sensor_);
-  LOG_SENSOR("  ", "RS", this->rs_sensor_);
+  LOG_SUB_SENSORS(this);
 #ifdef MICS_5524_GAS_COUNT
   for (auto *gas : this->gases_) {
     LOG_SENSOR("  ", "Gas", gas);

@@ -7,8 +7,7 @@
 namespace esphome::hdc2010 {
 
 class HDC2010Component final : public PollingComponent, public i2c::I2CDevice {
-  SUB_SENSOR(temperature)
-  SUB_SENSOR(humidity)
+  SUB_SENSORS((temperature, "Temperature"), (humidity, "Humidity"))
 
  public:
   /// Setup the sensor and check for connection.

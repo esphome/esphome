@@ -43,42 +43,22 @@ class PZEM6L24 final : public PollingComponent, public modbus::ModbusClientDevic
   // Failed polls since the last good one; stops counting at MAX_CONSECUTIVE_READ_FAILURES.
   uint8_t consecutive_failures_{0};
 
- public:
-  SUB_SENSOR(voltage_a)
-  SUB_SENSOR(voltage_b)
-  SUB_SENSOR(voltage_c)
-  SUB_SENSOR(current_a)
-  SUB_SENSOR(current_b)
-  SUB_SENSOR(current_c)
-  SUB_SENSOR(active_power_a)
-  SUB_SENSOR(active_power_b)
-  SUB_SENSOR(active_power_c)
-  SUB_SENSOR(reactive_power_a)
-  SUB_SENSOR(reactive_power_b)
-  SUB_SENSOR(reactive_power_c)
-  SUB_SENSOR(apparent_power_a)
-  SUB_SENSOR(apparent_power_b)
-  SUB_SENSOR(apparent_power_c)
-  SUB_SENSOR(power_factor_a)
-  SUB_SENSOR(power_factor_b)
-  SUB_SENSOR(power_factor_c)
-  SUB_SENSOR(active_energy_a)
-  SUB_SENSOR(active_energy_b)
-  SUB_SENSOR(active_energy_c)
-  SUB_SENSOR(reactive_energy_a)
-  SUB_SENSOR(reactive_energy_b)
-  SUB_SENSOR(reactive_energy_c)
-  SUB_SENSOR(apparent_energy_a)
-  SUB_SENSOR(apparent_energy_b)
-  SUB_SENSOR(apparent_energy_c)
-  SUB_SENSOR(frequency)
-  SUB_SENSOR(total_active_power)
-  SUB_SENSOR(total_reactive_power)
-  SUB_SENSOR(total_apparent_power)
-  SUB_SENSOR(total_power_factor)
-  SUB_SENSOR(total_active_energy)
-  SUB_SENSOR(total_reactive_energy)
-  SUB_SENSOR(total_apparent_energy)
+  SUB_SENSORS((voltage_a, "Voltage A"), (voltage_b, "Voltage B"), (voltage_c, "Voltage C"), (current_a, "Current A"),
+              (current_b, "Current B"), (current_c, "Current C"), (active_power_a, "Active Power A"),
+              (active_power_b, "Active Power B"), (active_power_c, "Active Power C"),
+              (reactive_power_a, "Reactive Power A"), (reactive_power_b, "Reactive Power B"),
+              (reactive_power_c, "Reactive Power C"), (apparent_power_a, "Apparent Power A"),
+              (apparent_power_b, "Apparent Power B"), (apparent_power_c, "Apparent Power C"),
+              (power_factor_a, "Power Factor A"), (power_factor_b, "Power Factor B"),
+              (power_factor_c, "Power Factor C"), (active_energy_a, "Active Energy A"),
+              (active_energy_b, "Active Energy B"), (active_energy_c, "Active Energy C"),
+              (reactive_energy_a, "Reactive Energy A"), (reactive_energy_b, "Reactive Energy B"),
+              (reactive_energy_c, "Reactive Energy C"), (apparent_energy_a, "Apparent Energy A"),
+              (apparent_energy_b, "Apparent Energy B"), (apparent_energy_c, "Apparent Energy C"),
+              (frequency, "Frequency"), (total_active_power, "Total Active Power"),
+              (total_reactive_power, "Total Reactive Power"), (total_apparent_power, "Total Apparent Power"),
+              (total_power_factor, "Total Power Factor"), (total_active_energy, "Total Active Energy"),
+              (total_reactive_energy, "Total Reactive Energy"), (total_apparent_energy, "Total Apparent Energy"))
 
  public:
   // Queues the energy reset command for the selected phase(s); the pzem6l24.reset_energy action calls this.

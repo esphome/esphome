@@ -69,12 +69,7 @@ void PZEMAC::dump_config() {
                 "PZEMAC:\n"
                 "  Address: 0x%02X",
                 this->address_);
-  LOG_SENSOR("", "Voltage", this->voltage_sensor_);
-  LOG_SENSOR("", "Current", this->current_sensor_);
-  LOG_SENSOR("", "Power", this->power_sensor_);
-  LOG_SENSOR("", "Energy", this->energy_sensor_);
-  LOG_SENSOR("", "Frequency", this->frequency_sensor_);
-  LOG_SENSOR("", "Power Factor", this->power_factor_sensor_);
+  LOG_SUB_SENSORS(this);
 }
 
 void PZEMAC::reset_energy() {

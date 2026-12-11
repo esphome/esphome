@@ -8,8 +8,7 @@ namespace esphome::ens210 {
 
 /// This class implements support for the ENS210 relative humidity and temperature i2c sensor.
 class ENS210Component final : public PollingComponent, public i2c::I2CDevice {
-  SUB_SENSOR(humidity)
-  SUB_SENSOR(temperature)
+  SUB_SENSORS((humidity, "Humidity"), (temperature, "Temperature"))
 
  public:
   void dump_config() override;

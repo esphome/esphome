@@ -38,11 +38,7 @@ void XiaomiBodyScale::dump_config() {
                 "Xiaomi Body Scale\n"
                 "  MAC Address: %s",
                 format_mac_addr_upper(mac, mac_buf));
-  LOG_SENSOR("  ", "Weight", this->weight_sensor_);
-  LOG_SENSOR("  ", "Impedance Low (50 kHz)", this->impedance_low_sensor_);
-  LOG_SENSOR("  ", "Impedance High (250 kHz)", this->impedance_high_sensor_);
-  LOG_SENSOR("  ", "Heart Rate", this->heart_rate_sensor_);
-  LOG_SENSOR("  ", "Profile ID", this->profile_id_sensor_);
+  LOG_SUB_SENSORS(this);
   LOG_BINARY_SENSOR("  ", "Stabilized", this->stabilized_binary_sensor_);
 }
 

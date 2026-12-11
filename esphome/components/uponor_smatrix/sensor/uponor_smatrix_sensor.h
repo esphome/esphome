@@ -6,10 +6,8 @@
 namespace esphome::uponor_smatrix {
 
 class UponorSmatrixSensor final : public sensor::Sensor, public UponorSmatrixDevice {
-  SUB_SENSOR(temperature)
-  SUB_SENSOR(external_temperature)
-  SUB_SENSOR(humidity)
-  SUB_SENSOR(target_temperature)
+  SUB_SENSORS((temperature, "Temperature"), (external_temperature, "External Temperature"), (humidity, "Humidity"),
+              (target_temperature, "Target Temperature"))
 
  public:
   void dump_child_config() override;

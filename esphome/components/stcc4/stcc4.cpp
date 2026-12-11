@@ -147,18 +147,8 @@ void STCC4Component::dump_config() {
     ESP_LOGCONFIG(TAG, "  Ambient pressure compensation: %f hPa",
                   pressure_in_pa_2_to_hpa(this->ambient_pressure_in_pa_2_));
   }
-  if (this->temperature_source_sensor_ != nullptr) {
-    ESP_LOGCONFIG(TAG, "  Temperature compensation using '%s'",
-                  LOG_STR_ARG(this->temperature_source_sensor_->get_log_name()));
-  }
-  if (this->humidity_source_sensor_ != nullptr) {
-    ESP_LOGCONFIG(TAG, "  Humidity compensation using '%s'",
-                  LOG_STR_ARG(this->humidity_source_sensor_->get_log_name()));
-  }
   LOG_UPDATE_INTERVAL(this);
-  LOG_SENSOR("  ", "CO2", this->co2_sensor_);
-  LOG_SENSOR("  ", "Temperature", this->temperature_sensor_);
-  LOG_SENSOR("  ", "Humidity", this->humidity_sensor_);
+  LOG_SUB_SENSORS(this);
 }
 
 void STCC4Component::update() {

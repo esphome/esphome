@@ -53,30 +53,10 @@ class PMSX003Component final : public uart::UARTDevice, public Component {
 
   void set_type(Type type) { this->type_ = type; }
 
-  // "Standard Particle"
-  SUB_SENSOR(pm_1_0_std)
-  SUB_SENSOR(pm_2_5_std)
-  SUB_SENSOR(pm_10_0_std)
-
-  // "Under Atmospheric Pressure"
-  SUB_SENSOR(pm_1_0)
-  SUB_SENSOR(pm_2_5)
-  SUB_SENSOR(pm_10_0)
-
-  // Particle counts by size
-  SUB_SENSOR(pm_0_3um)
-  SUB_SENSOR(pm_0_5um)
-  SUB_SENSOR(pm_1_0um)
-  SUB_SENSOR(pm_2_5um)
-  SUB_SENSOR(pm_5_0um)
-  SUB_SENSOR(pm_10_0um)
-
-  // Formaldehyde
-  SUB_SENSOR(formaldehyde)
-
-  // Temperature and Humidity
-  SUB_SENSOR(temperature)
-  SUB_SENSOR(humidity)
+  SUB_SENSORS((pm_1_0_std, "PM1.0STD"), (pm_2_5_std, "PM2.5STD"), (pm_10_0_std, "PM10.0STD"), (pm_1_0, "PM1.0"),
+              (pm_2_5, "PM2.5"), (pm_10_0, "PM10.0"), (pm_0_3um, "PM0.3um"), (pm_0_5um, "PM0.5um"),
+              (pm_1_0um, "PM1.0um"), (pm_2_5um, "PM2.5um"), (pm_5_0um, "PM5.0um"), (pm_10_0um, "PM10.0um"),
+              (formaldehyde, "Formaldehyde"), (temperature, "Temperature"), (humidity, "Humidity"))
 
  protected:
   bool check_frame_(const uint8_t *frame, size_t total_size);

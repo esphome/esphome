@@ -27,9 +27,8 @@ void MAX31855Sensor::dump_config() {
   LOG_PIN("  CS Pin: ", this->cs_);
   LOG_UPDATE_INTERVAL(this);
   LOG_SENSOR("  ", "Thermocouple", this);
-  if (this->reference_temperature_sensor_) {
-    LOG_SENSOR("  ", "Reference", this->reference_temperature_sensor_);
-  } else {
+  LOG_SUB_SENSORS(this);
+  if (this->reference_temperature_sensor_ == nullptr) {
     ESP_LOGCONFIG(TAG, "  Reference temperature disabled.");
   }
 }

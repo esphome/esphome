@@ -79,8 +79,7 @@ void XGZP68XXComponent::setup() {
 
 void XGZP68XXComponent::dump_config() {
   ESP_LOGCONFIG(TAG, "XGZP68xx:");
-  LOG_SENSOR("  ", "Temperature: ", this->temperature_sensor_);
-  LOG_SENSOR("  ", "Pressure: ", this->pressure_sensor_);
+  LOG_SUB_SENSORS(this);
   if (this->pressure_sensor_ != nullptr) {
     ESP_LOGCONFIG(TAG, "    Oversampling: %s",
                   LOG_STR_ARG(OversamplingStrings::get_log_str(this->pressure_oversampling_)));

@@ -11,15 +11,7 @@ void PylontechSensor::dump_config() {
                 "Pylontech Sensor:\n"
                 " Battery %u",
                 this->bat_num_);
-  LOG_SENSOR("  ", "Voltage", this->voltage_sensor_);
-  LOG_SENSOR("  ", "Current", this->current_sensor_);
-  LOG_SENSOR("  ", "Temperature", this->temperature_sensor_);
-  LOG_SENSOR("  ", "Temperature low", this->temperature_low_sensor_);
-  LOG_SENSOR("  ", "Temperature high", this->temperature_high_sensor_);
-  LOG_SENSOR("  ", "Voltage low", this->voltage_low_sensor_);
-  LOG_SENSOR("  ", "Voltage high", this->voltage_high_sensor_);
-  LOG_SENSOR("  ", "Coulomb", this->coulomb_sensor_);
-  LOG_SENSOR("  ", "MOS Temperature", this->mos_temperature_sensor_);
+  LOG_SUB_SENSORS(this);
 #ifdef PYLONTECH_SENSOR_CELL_COUNT
   for (const CellSensors &c : this->cells_) {
     ESP_LOGCONFIG(TAG, "  Cell %u", c.cell);

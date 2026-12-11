@@ -464,7 +464,7 @@ void NPM1300Component::dump_config() {
     ESP_LOGCONFIG(TAG, "  Thermistor B constant: %u", config.thermistor_beta);
   }
 #ifdef USE_SENSOR
-  LOG_SENSOR("  ", "VBUS Current Limit", this->vbus_current_limit_sensor_);
+  LOG_SUB_SENSORS(this);
 #endif
 #ifdef USE_SWITCH
   LOG_SWITCH("  ", "Charger", this->charger_switch_);

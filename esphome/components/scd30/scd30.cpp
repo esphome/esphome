@@ -101,9 +101,7 @@ void SCD30Component::dump_config() {
                 "  Update interval: %ds",
                 ONOFF(this->enable_asc_), this->ambient_pressure_compensation_, this->temperature_offset_,
                 this->update_interval_);
-  LOG_SENSOR("  ", "CO2", this->co2_sensor_);
-  LOG_SENSOR("  ", "Temperature", this->temperature_sensor_);
-  LOG_SENSOR("  ", "Humidity", this->humidity_sensor_);
+  LOG_SUB_SENSORS(this);
 }
 
 void SCD30Component::update() {

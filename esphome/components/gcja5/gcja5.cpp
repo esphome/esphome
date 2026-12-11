@@ -82,6 +82,9 @@ bool GCJA5Component::check_frame_(const uint8_t *frame) {
   return true;
 }
 
-void GCJA5Component::dump_config() { ; }
+void GCJA5Component::dump_config() {
+  ESP_LOGCONFIG(TAG, "GCJA5:");
+  LOG_SUB_SENSORS(this);
+}
 
 }  // namespace esphome::gcja5

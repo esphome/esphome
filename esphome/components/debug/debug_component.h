@@ -33,19 +33,17 @@ class DebugComponent final : public PollingComponent {
   SUB_TEXT_SENSOR(reset_reason)
 #endif  // USE_TEXT_SENSOR
 #ifdef USE_SENSOR
-  SUB_SENSOR(free)
-  SUB_SENSOR(block)
+  SUB_SENSORS((free, "Free space on heap"), (block, "Largest free heap block"), (cpu_frequency, "CPU frequency"),
+              (loop_time, "Max loop time"))
 #if defined(USE_ESP8266) || defined(USE_ESP32)
   SUB_SENSOR(fragmentation)
 #endif
 #if defined(USE_ESP32) || defined(USE_LIBRETINY)
   SUB_SENSOR(min_free)
 #endif
-  SUB_SENSOR(loop_time)
 #ifdef USE_ESP32
   SUB_SENSOR(psram)
 #endif  // USE_ESP32
-  SUB_SENSOR(cpu_frequency)
 #endif  // USE_SENSOR
 #ifdef USE_ESP32
   void on_shutdown() override;

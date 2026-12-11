@@ -12,8 +12,7 @@ namespace esphome::honeywellabp2_i2c {
 enum ABP2TRANFERFUNCTION { ABP2_TRANS_FUNC_A = 0, ABP2_TRANS_FUNC_B = 1 };
 
 class HONEYWELLABP2Sensor final : public PollingComponent, public i2c::I2CDevice {
-  SUB_SENSOR(pressure)
-  SUB_SENSOR(temperature)
+  SUB_SENSORS((pressure, "Pressure"), (temperature, "Temperature"))
 
  public:
   void loop() override;

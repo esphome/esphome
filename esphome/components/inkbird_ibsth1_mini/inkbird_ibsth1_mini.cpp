@@ -8,10 +8,7 @@ ESPHOME_LOG_TAG(TAG, "inkbird_ibsth1_mini");
 
 void InkbirdIbstH1Mini::dump_child_config() {
   ESP_LOGCONFIG(TAG, "Inkbird IBS TH1 MINI");
-  LOG_SENSOR("  ", "Temperature", this->temperature_sensor_);
-  LOG_SENSOR("  ", "External Temperature", this->external_temperature_sensor_);
-  LOG_SENSOR("  ", "Humidity", this->humidity_sensor_);
-  LOG_SENSOR("  ", "Battery Level", this->battery_level_sensor_);
+  LOG_SUB_SENSORS(this);
 }
 
 bool InkbirdIbstH1Mini::parse_device(const ble_device_base::ESPBTDevice &device) {

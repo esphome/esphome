@@ -25,13 +25,7 @@ void AirthingsWaveMini::read_sensors(uint8_t *raw_value, uint16_t value_len) {
 }
 
 void AirthingsWaveMini::dump_config() {
-  // these really don't belong here, but there doesn't seem to be a
-  // practical way to have the base class use LOG_SENSOR and include
-  // the TAG from this component
-  LOG_SENSOR("  ", "Humidity", this->humidity_sensor_);
-  LOG_SENSOR("  ", "Temperature", this->temperature_sensor_);
-  LOG_SENSOR("  ", "Pressure", this->pressure_sensor_);
-  LOG_SENSOR("  ", "TVOC", this->tvoc_sensor_);
+  LOG_SUB_SENSORS(this);
   LOG_SENSOR("  ", "Battery Voltage", this->battery_voltage_);
 }
 

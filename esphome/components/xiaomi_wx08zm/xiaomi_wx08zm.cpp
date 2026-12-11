@@ -8,8 +8,7 @@ ESPHOME_LOG_TAG(TAG, "xiaomi_wx08zm");
 void XiaomiWX08ZM::dump_child_config() {
   ESP_LOGCONFIG(TAG, "Xiaomi WX08ZM");
   LOG_BINARY_SENSOR("  ", "Mosquito Repellent", this);
-  LOG_SENSOR("  ", "Tablet Resource", this->tablet_sensor_);
-  LOG_SENSOR("  ", "Battery Level", this->battery_level_sensor_);
+  LOG_SUB_SENSORS(this);
 }
 
 void XiaomiWX08ZM::publish_result(const xiaomi_ble::XiaomiParseResult &res) {

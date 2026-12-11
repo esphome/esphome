@@ -384,23 +384,7 @@ void SEN6XComponent::dump_config() {
                     LOG_STR_ARG(this->ambient_pressure_source_sensor_->get_log_name()));
     }
   }
-  LOG_SENSOR("  ", "PM  1.0", this->pm_1_0_sensor_);
-  LOG_SENSOR("  ", "PM  2.5", this->pm_2_5_sensor_);
-  LOG_SENSOR("  ", "PM  4.0", this->pm_4_0_sensor_);
-  LOG_SENSOR("  ", "PM 10.0", this->pm_10_0_sensor_);
-#ifdef USE_SEN6X_NUMBER_CONCENTRATION
-  LOG_SENSOR("  ", "PMC  0.5", this->pmc_0_5_sensor_);
-  LOG_SENSOR("  ", "PMC  1.0", this->pmc_1_0_sensor_);
-  LOG_SENSOR("  ", "PMC  2.5", this->pmc_2_5_sensor_);
-  LOG_SENSOR("  ", "PMC  4.0", this->pmc_4_0_sensor_);
-  LOG_SENSOR("  ", "PMC 10.0", this->pmc_10_0_sensor_);
-#endif
-  LOG_SENSOR("  ", "Temperature", this->temperature_sensor_);
-  LOG_SENSOR("  ", "Humidity", this->humidity_sensor_);
-  LOG_SENSOR("  ", "VOC", this->voc_index_sensor_);
-  LOG_SENSOR("  ", "NOx", this->nox_index_sensor_);
-  LOG_SENSOR("  ", "HCHO", this->formaldehyde_sensor_);
-  LOG_SENSOR("  ", "CO2", this->co2_sensor_);
+  LOG_SUB_SENSORS(this);
 #ifdef SEN6X_STATUS_SENSOR_COUNT
   for (const auto &entry : this->status_sensors_) {
     LOG_BINARY_SENSOR("  ", "Device status", entry.sensor);

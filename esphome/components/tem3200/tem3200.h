@@ -8,8 +8,7 @@ namespace esphome::tem3200 {
 
 /// This class implements support for the tem3200 pressure and temperature i2c sensors.
 class TEM3200Component final : public PollingComponent, public i2c::I2CDevice {
-  SUB_SENSOR(temperature)
-  SUB_SENSOR(raw_pressure)
+  SUB_SENSORS((temperature, "Temperature"), (raw_pressure, "Raw Pressure"))
 
  public:
   void setup() override;

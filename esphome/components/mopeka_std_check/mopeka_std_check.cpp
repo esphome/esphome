@@ -20,10 +20,7 @@ void MopekaStdCheck::dump_child_config() {
                 "  Tank distance empty: %" PRIi32 "mm\n"
                 "  Tank distance full: %" PRIi32 "mm",
                 this->propane_butane_mix_ * 100, this->empty_mm_, this->full_mm_);
-  LOG_SENSOR("  ", "Level", this->level_sensor_);
-  LOG_SENSOR("  ", "Temperature", this->temperature_sensor_);
-  LOG_SENSOR("  ", "Battery Level", this->battery_level_sensor_);
-  LOG_SENSOR("  ", "Reading Distance", this->distance_sensor_);
+  LOG_SUB_SENSORS(this);
 }
 
 /**

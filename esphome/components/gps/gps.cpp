@@ -21,13 +21,7 @@ uint32_t GPS::get_age(GPSField field) const {
 
 void GPS::dump_config() {
   ESP_LOGCONFIG(TAG, "GPS:");
-  LOG_SENSOR("  ", "Latitude", this->latitude_sensor_);
-  LOG_SENSOR("  ", "Longitude", this->longitude_sensor_);
-  LOG_SENSOR("  ", "Speed", this->speed_sensor_);
-  LOG_SENSOR("  ", "Course", this->course_sensor_);
-  LOG_SENSOR("  ", "Altitude", this->altitude_sensor_);
-  LOG_SENSOR("  ", "Satellites", this->satellites_sensor_);
-  LOG_SENSOR("  ", "HDOP", this->hdop_sensor_);
+  LOG_SUB_SENSORS(this);
 }
 
 void GPS::update() {

@@ -86,13 +86,11 @@ class MR24HPC1Component final : public Component,
   SUB_BINARY_SENSOR(has_target)
 #endif
 #ifdef USE_SENSOR
-  SUB_SENSOR(custom_presence_of_detection)
-  SUB_SENSOR(movement_signs)
-  SUB_SENSOR(custom_motion_distance)
-  SUB_SENSOR(custom_spatial_static_value)
-  SUB_SENSOR(custom_spatial_motion_value)
-  SUB_SENSOR(custom_motion_speed)
-  SUB_SENSOR(custom_mode_num)
+  SUB_SENSORS((custom_presence_of_detection, "Custom Presence Of Detection Sensor"),
+              (movement_signs, "Movement Signs Sensor"), (custom_motion_distance, "Custom Motion Distance Sensor"),
+              (custom_spatial_static_value, "Custom Spatial Static Sensor"),
+              (custom_spatial_motion_value, "Custom Spatial Motion Sensor"),
+              (custom_motion_speed, "Custom Motion Speed Sensor"), (custom_mode_num, "Custom Mode Num Sensor"))
 #endif
 #ifdef USE_SWITCH
   SUB_SWITCH(underlying_open_function)

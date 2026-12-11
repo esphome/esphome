@@ -135,9 +135,7 @@ void UFireISEComponent::dump_config() {
   ESP_LOGCONFIG(TAG, "uFire-ISE");
   LOG_I2C_DEVICE(this)
   LOG_UPDATE_INTERVAL(this);
-  LOG_SENSOR("  ", "PH Sensor", this->ph_sensor_);
-  LOG_SENSOR("  ", "Temperature Sensor", this->temperature_sensor_);
-  LOG_SENSOR("  ", "Temperature Sensor external", this->external_temperature_sensor_);
+  LOG_SUB_SENSORS(this);
 }
 
 }  // namespace esphome::ufire_ise

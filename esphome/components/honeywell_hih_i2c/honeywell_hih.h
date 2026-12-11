@@ -15,8 +15,7 @@ class HoneywellHIComponent final : public PollingComponent, public i2c::I2CDevic
 
  protected:
   bool measurement_running_{false};
-  SUB_SENSOR(temperature)
-  SUB_SENSOR(humidity)
+  SUB_SENSORS((temperature, "Temperature"), (humidity, "Humidity"))
  private:
   void read_sensor_data_();
   void start_measurement_();

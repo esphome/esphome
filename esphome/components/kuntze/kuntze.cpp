@@ -69,13 +69,7 @@ void Kuntze::dump_config() {
                 "Kuntze:\n"
                 "  Address: 0x%02X",
                 this->address_);
-  LOG_SENSOR("", "pH", this->ph_sensor_);
-  LOG_SENSOR("", "temperature", this->temperature_sensor_);
-  LOG_SENSOR("", "DIS1", this->dis1_sensor_);
-  LOG_SENSOR("", "DIS2", this->dis2_sensor_);
-  LOG_SENSOR("", "REDOX", this->redox_sensor_);
-  LOG_SENSOR("", "EC", this->ec_sensor_);
-  LOG_SENSOR("", "OCI", this->oci_sensor_);
+  LOG_SUB_SENSORS(this);
 }
 
 }  // namespace esphome::kuntze

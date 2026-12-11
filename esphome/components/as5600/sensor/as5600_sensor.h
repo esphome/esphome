@@ -10,10 +10,8 @@
 namespace esphome::as5600 {
 
 class AS5600Sensor final : public PollingComponent, public Parented<AS5600Component>, public sensor::Sensor {
-  SUB_SENSOR(raw_position)
-  SUB_SENSOR(gain)
-  SUB_SENSOR(magnitude)
-  SUB_SENSOR(status)
+  SUB_SENSORS((raw_position, "Raw Position Sensor"), (gain, "Gain Sensor"), (magnitude, "Magnitude Sensor"),
+              (status, "Status Sensor"))
 
  public:
   void update() override;

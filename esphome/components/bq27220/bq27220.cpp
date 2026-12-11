@@ -62,14 +62,7 @@ void BQ27220Component::dump_config() {
   ESP_LOGCONFIG(TAG, "BQ27220 Battery Fuel Gauge:");
   LOG_I2C_DEVICE(this);
   LOG_UPDATE_INTERVAL(this);
-  LOG_SENSOR("  ", "Voltage", this->voltage_sensor_);
-  LOG_SENSOR("  ", "Current", this->current_sensor_);
-  LOG_SENSOR("  ", "Battery Level", this->battery_level_sensor_);
-  LOG_SENSOR("  ", "Temperature", this->temperature_sensor_);
-  LOG_SENSOR("  ", "Remaining Capacity", this->remaining_capacity_sensor_);
-  LOG_SENSOR("  ", "Full Charge Capacity", this->full_charge_capacity_sensor_);
-  LOG_SENSOR("  ", "Time To Empty", this->time_to_empty_sensor_);
-  LOG_SENSOR("  ", "State Of Health", this->state_of_health_sensor_);
+  LOG_SUB_SENSORS(this);
 }
 
 }  // namespace esphome::bq27220

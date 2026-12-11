@@ -9,10 +9,7 @@
 namespace esphome::pmwcs3 {
 
 class PMWCS3Component final : public PollingComponent, public i2c::I2CDevice {
-  SUB_SENSOR(e25)
-  SUB_SENSOR(ec)
-  SUB_SENSOR(temperature)
-  SUB_SENSOR(vwc)
+  SUB_SENSORS((e25, "e25"), (ec, "ec"), (temperature, "temperature"), (vwc, "vwc"))
 
  public:
   void update() override;

@@ -12,8 +12,7 @@ class CW2017 : public PollingComponent, public i2c::I2CDevice {
  public:
   explicit CW2017(const uint8_t *profile) : profile_(profile) {}
 
-  SUB_SENSOR(battery_level)
-  SUB_SENSOR(battery_voltage)
+  SUB_SENSORS((battery_level, "Battery Level"), (battery_voltage, "Battery Voltage"))
 
   void setup() override;
   void update() override;

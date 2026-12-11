@@ -10,7 +10,7 @@
 namespace esphome::pulse_meter {
 
 class PulseMeterSensor final : public sensor::Sensor, public Component {
-  SUB_SENSOR(total)
+  SUB_SENSORS((total, "Total"))
 
  public:
   enum InternalFilterMode : uint8_t {

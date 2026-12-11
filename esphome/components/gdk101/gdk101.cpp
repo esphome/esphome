@@ -79,10 +79,7 @@ void GDK101Component::dump_config() {
   ESP_LOGCONFIG(TAG, "GDK101:");
   LOG_I2C_DEVICE(this);
 #ifdef USE_SENSOR
-  LOG_SENSOR("  ", "Average Radaition Dose per 1 minute", this->radiation_dose_per_1m_sensor_);
-  LOG_SENSOR("  ", "Average Radaition Dose per 10 minutes", this->radiation_dose_per_10m_sensor_);
-  LOG_SENSOR("  ", "Status", this->status_sensor_);
-  LOG_SENSOR("  ", "Measurement Duration", this->measurement_duration_sensor_);
+  LOG_SUB_SENSORS(this);
 #endif  // USE_SENSOR
 
 #ifdef USE_BINARY_SENSOR

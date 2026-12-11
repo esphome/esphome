@@ -7,8 +7,7 @@
 namespace esphome::apds9930 {
 
 class APDS9930Component final : public PollingComponent, public i2c::I2CDevice {
-  SUB_SENSOR(illuminance)
-  SUB_SENSOR(proximity)
+  SUB_SENSORS((illuminance, "Illuminance"), (proximity, "Proximity"))
 
  public:
   void setup() override;

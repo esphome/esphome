@@ -100,8 +100,7 @@ class SPA06Component : public PollingComponent {
 
   //// ESPHome-side settings
   void set_conversion_time(uint16_t conversion_time) { this->conversion_time_ = conversion_time; }
-  SUB_SENSOR(temperature)
-  SUB_SENSOR(pressure)
+  SUB_SENSORS((temperature, "Temperature"), (pressure, "Pressure"))
   void set_temperature_oversampling_config(Oversampling temperature_oversampling) {
     this->temperature_oversampling_ = temperature_oversampling;
     this->kt_ = oversampling_to_scale_factor(temperature_oversampling);

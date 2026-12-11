@@ -224,7 +224,6 @@ void BL0906::bias_correction_(uint8_t address, float measurements, float correct
 
 void BL0906::dump_config() {
   ESP_LOGCONFIG(TAG, "BL0906:");
-  LOG_SENSOR("  ", "Voltage", this->voltage_sensor_);
 
   for (const Channel &channel : this->channels_) {
     LOG_SENSOR("  ", "Current", channel.current);
@@ -232,10 +231,7 @@ void BL0906::dump_config() {
     LOG_SENSOR("  ", "Energy", channel.energy);
   }
 
-  LOG_SENSOR("  ", "Total Power", this->total_power_sensor_);
-  LOG_SENSOR("  ", "Total Energy", this->total_energy_sensor_);
-  LOG_SENSOR("  ", "Frequency", this->frequency_sensor_);
-  LOG_SENSOR("  ", "Temperature", this->temperature_sensor_);
+  LOG_SUB_SENSORS(this);
 }
 
 }  // namespace esphome::bl0906

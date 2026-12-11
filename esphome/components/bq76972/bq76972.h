@@ -48,7 +48,7 @@ class BQ76972Component final : public PollingComponent, public i2c::I2CDevice {
   bool crc_mode_{false};
 
 #ifdef USE_SENSOR
-  SUB_SENSOR(stack_voltage)
+  SUB_SENSORS((stack_voltage, "Stack Voltage"))
  protected:
   std::array<sensor::Sensor *, BQ76972_NUM_CELLS> cell_sensors_{};
   std::array<sensor::Sensor *, BQ76972_NUM_TEMPERATURES> temperature_sensors_{};

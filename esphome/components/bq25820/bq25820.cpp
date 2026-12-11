@@ -112,12 +112,7 @@ void BQ25820Component::dump_config() {
   LOG_I2C_DEVICE(this);
   LOG_UPDATE_INTERVAL(this);
 #ifdef USE_BQ25820_SENSOR
-  LOG_SENSOR("  ", "Battery Voltage", this->vbat_sensor_);
-  LOG_SENSOR("  ", "System Voltage", this->vsys_sensor_);
-  LOG_SENSOR("  ", "Input Voltage", this->vac_sensor_);
-  LOG_SENSOR("  ", "Battery Current", this->ibat_sensor_);
-  LOG_SENSOR("  ", "Input Current", this->iac_sensor_);
-  LOG_SENSOR("  ", "Temperature", this->temp_in_c_sensor_);
+  LOG_SUB_SENSORS(this);
 #endif
 #ifdef USE_BQ25820_STATUS_PUBLISHER
   if (this->dump_publisher_ != nullptr)

@@ -85,6 +85,7 @@ void HONEYWELLABPSensor::dump_config() {
                 "  Max Pressure Range: %0.1f",
                 honeywellabp_min_pressure_, honeywellabp_max_pressure_);
   LOG_UPDATE_INTERVAL(this);
+  LOG_SUB_SENSORS(this);
 }
 
 }  // namespace esphome::honeywellabp

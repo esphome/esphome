@@ -238,14 +238,7 @@ void SEN5XComponent::dump_config() {
                   TRUEFALSE(this->store_baseline_), hex_buf);
   }
   LOG_UPDATE_INTERVAL(this);
-  LOG_SENSOR("  ", "PM  1.0", this->pm_1_0_sensor_);
-  LOG_SENSOR("  ", "PM  2.5", this->pm_2_5_sensor_);
-  LOG_SENSOR("  ", "PM  4.0", this->pm_4_0_sensor_);
-  LOG_SENSOR("  ", "PM 10.0", this->pm_10_0_sensor_);
-  LOG_SENSOR("  ", "Temperature", this->temperature_sensor_);
-  LOG_SENSOR("  ", "Humidity", this->humidity_sensor_);
-  LOG_SENSOR("  ", "VOC", this->voc_index_sensor_);  // SEN54 and SEN55 only
-  LOG_SENSOR("  ", "NOx", this->nox_index_sensor_);  // SEN55 only
+  LOG_SUB_SENSORS(this);
 }
 
 void SEN5XComponent::update() {

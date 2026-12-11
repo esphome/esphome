@@ -42,9 +42,7 @@ void SHTCXComponent::dump_config() {
                 LOG_STR_ARG(TypeStrings::get_log_str(this->type_)), this->sensor_id_);
   LOG_I2C_DEVICE(this);
   LOG_UPDATE_INTERVAL(this);
-
-  LOG_SENSOR("  ", "Temperature", this->temperature_sensor_);
-  LOG_SENSOR("  ", "Humidity", this->humidity_sensor_);
+  LOG_SUB_SENSORS(this);
 }
 
 void SHTCXComponent::update() {

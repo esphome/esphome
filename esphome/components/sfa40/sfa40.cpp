@@ -82,9 +82,7 @@ void SFA40Component::dump_config() {
       break;
   }
   ESP_LOGCONFIG(TAG, "  Wait for ready: %s", YESNO(this->wait_for_ready_));
-  LOG_SENSOR("  ", "Formaldehyde", this->formaldehyde_sensor_);
-  LOG_SENSOR("  ", "Temperature", this->temperature_sensor_);
-  LOG_SENSOR("  ", "Humidity", this->humidity_sensor_);
+  LOG_SUB_SENSORS(this);
 }
 
 void SFA40Component::update() {

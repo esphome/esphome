@@ -145,7 +145,7 @@ bool SenseAirComponent::senseair_write_command_(const uint8_t *command, uint8_t 
 
 void SenseAirComponent::dump_config() {
   ESP_LOGCONFIG(TAG, "SenseAir:");
-  LOG_SENSOR("  ", "CO2", this->co2_sensor_);
+  LOG_SUB_SENSORS(this);
 }
 
 }  // namespace esphome::senseair

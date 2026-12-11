@@ -8,11 +8,7 @@ ESPHOME_LOG_TAG(TAG, "xiaomi_hhccjcy10");
 
 void XiaomiHHCCJCY10::dump_child_config() {
   ESP_LOGCONFIG(TAG, "Xiaomi HHCCJCY10");
-  LOG_SENSOR("  ", "Temperature", this->temperature_sensor_);
-  LOG_SENSOR("  ", "Moisture", this->moisture_sensor_);
-  LOG_SENSOR("  ", "Conductivity", this->conductivity_sensor_);
-  LOG_SENSOR("  ", "Illuminance", this->illuminance_sensor_);
-  LOG_SENSOR("  ", "Battery Level", this->battery_level_sensor_);
+  LOG_SUB_SENSORS(this);
 }
 
 bool XiaomiHHCCJCY10::parse_device(const ble_device_base::ESPBTDevice &device) {

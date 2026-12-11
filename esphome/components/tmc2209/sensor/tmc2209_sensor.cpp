@@ -83,13 +83,7 @@ void TMC2209Sensor::update() {
 void TMC2209Sensor::dump_config() {
   ESP_LOGCONFIG(TAG, "TMC2209 Sensor:");
   LOG_UPDATE_INTERVAL(this);
-  LOG_SENSOR("  ", "Actual Current", this->actual_current_sensor_);
-  LOG_SENSOR("  ", "StallGuard Result", this->stallguard_result_sensor_);
-  LOG_SENSOR("  ", "Motor Load", this->motor_load_sensor_);
-  LOG_SENSOR("  ", "PWM Scale Sum", this->pwm_scale_sum_sensor_);
-  LOG_SENSOR("  ", "PWM Scale Auto", this->pwm_scale_auto_sensor_);
-  LOG_SENSOR("  ", "PWM Offset Auto", this->pwm_ofs_auto_sensor_);
-  LOG_SENSOR("  ", "PWM Gradient Auto", this->pwm_grad_auto_sensor_);
+  LOG_SUB_SENSORS(this);
 }
 
 }  // namespace esphome::tmc2209

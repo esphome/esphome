@@ -138,12 +138,9 @@ class AS734XComponent : public PollingComponent, public i2c::I2CDevice {
   void set_counts_sensor(sensor::Sensor *sensor, uint8_t band) { this->sensors_[band] = sensor; }
   void set_basic_counts_sensor(sensor::Sensor *sensor, uint8_t band) { this->basic_counts_sensors_[band] = sensor; }
 
-  SUB_SENSOR(saturation_level)
-  SUB_SENSOR(illuminance)
-  SUB_SENSOR(irradiance_photopic)
-  SUB_SENSOR(irradiance_par)
-  SUB_SENSOR(ppfd)
-  SUB_SENSOR(color_temperature)
+  SUB_SENSORS((saturation_level, "Saturation level"), (illuminance, "Illuminance"),
+              (irradiance_photopic, "Irradiance photopic"), (irradiance_par, "Irradiance PAR"), (ppfd, "PPFD"),
+              (color_temperature, "Color temperature"))
 
  protected:
   bool select_bank_(uint8_t reg);

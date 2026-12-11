@@ -7,10 +7,8 @@
 namespace esphome::hmc5883l {
 
 class HMC5883LComponent final : public PollingComponent, public i2c::I2CDevice {
-  SUB_SENSOR(field_strength_x)
-  SUB_SENSOR(field_strength_y)
-  SUB_SENSOR(field_strength_z)
-  SUB_SENSOR(heading)
+  SUB_SENSORS((field_strength_x, "X Axis"), (field_strength_y, "Y Axis"), (field_strength_z, "Z Axis"),
+              (heading, "Heading"))
 
  public:
   /// µT per LSB and the CONFIG_A and CONFIG_B register bytes, worked out in codegen.

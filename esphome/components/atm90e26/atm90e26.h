@@ -9,14 +9,9 @@ namespace esphome::atm90e26 {
 class ATM90E26Component final : public PollingComponent,
                                 public spi::SPIDevice<spi::BIT_ORDER_MSB_FIRST, spi::CLOCK_POLARITY_HIGH,
                                                       spi::CLOCK_PHASE_TRAILING, spi::DATA_RATE_200KHZ> {
-  SUB_SENSOR(voltage)
-  SUB_SENSOR(current)
-  SUB_SENSOR(power)
-  SUB_SENSOR(reactive_power)
-  SUB_SENSOR(forward_active_energy)
-  SUB_SENSOR(reverse_active_energy)
-  SUB_SENSOR(power_factor)
-  SUB_SENSOR(frequency)
+  SUB_SENSORS((voltage, "Voltage A"), (current, "Current A"), (power, "Power A"), (reactive_power, "Reactive Power A"),
+              (forward_active_energy, "Active Forward Energy A"), (reverse_active_energy, "Active Reverse Energy A"),
+              (power_factor, "PF A"), (frequency, "Frequency"))
 
  public:
   void setup() override;

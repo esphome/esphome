@@ -65,10 +65,7 @@ void PZEMDC::dump_config() {
                 "PZEMDC:\n"
                 "  Address: 0x%02X",
                 this->address_);
-  LOG_SENSOR("", "Voltage", this->voltage_sensor_);
-  LOG_SENSOR("", "Current", this->current_sensor_);
-  LOG_SENSOR("", "Power", this->power_sensor_);
-  LOG_SENSOR("", "Energy", this->energy_sensor_);
+  LOG_SUB_SENSORS(this);
 }
 
 void PZEMDC::reset_energy() {

@@ -229,12 +229,7 @@ void BL0940::dump_config() {  // NOLINT(readability-function-cognitive-complexit
                 "  Voltage calibration: %f\n",
                 this->current_cal_, this->energy_cal_, this->power_cal_, this->voltage_cal_);
 #endif
-  LOG_SENSOR("", "Voltage", this->voltage_sensor_);
-  LOG_SENSOR("", "Current", this->current_sensor_);
-  LOG_SENSOR("", "Power", this->power_sensor_);
-  LOG_SENSOR("", "Energy", this->energy_sensor_);
-  LOG_SENSOR("", "Internal temperature", this->internal_temperature_sensor_);
-  LOG_SENSOR("", "External temperature", this->external_temperature_sensor_);
+  LOG_SUB_SENSORS(this);
 }
 
 }  // namespace esphome::bl0940

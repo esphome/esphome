@@ -140,9 +140,7 @@ void LIS2DW12Component::dump_config() {
 #endif
 
 #ifdef USE_SENSOR
-  LOG_SENSOR("  ", "Acceleration X", this->acceleration_x_sensor_);
-  LOG_SENSOR("  ", "Acceleration Y", this->acceleration_y_sensor_);
-  LOG_SENSOR("  ", "Acceleration Z", this->acceleration_z_sensor_);
+  LOG_SUB_SENSORS(this);
 #endif
 
 #ifdef USE_TEXT_SENSOR

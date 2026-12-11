@@ -8,8 +8,7 @@
 namespace esphome::htu31d {
 
 class HTU31DComponent final : public PollingComponent, public i2c::I2CDevice {
-  SUB_SENSOR(temperature)
-  SUB_SENSOR(humidity)
+  SUB_SENSORS((temperature, "Temperature"), (humidity, "Humidity"))
 
  public:
   void setup() override;        /// Setup (reset) the sensor and check connection.

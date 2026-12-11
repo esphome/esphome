@@ -50,29 +50,7 @@ void APC1Component::dump_config() {
   ESP_LOGCONFIG(TAG, "APC1:");
   LOG_PIN("  Set Pin: ", this->set_pin_);
   LOG_PIN("  Reset Pin: ", this->reset_pin_);
-  LOG_SENSOR("  ", "PM1.0", this->pm_1_0_sensor_);
-  LOG_SENSOR("  ", "PM2.5", this->pm_2_5_sensor_);
-  LOG_SENSOR("  ", "PM10.0", this->pm_10_0_sensor_);
-  LOG_SENSOR("  ", "PM1.0 Standard", this->pm_1_0_std_sensor_);
-  LOG_SENSOR("  ", "PM2.5 Standard", this->pm_2_5_std_sensor_);
-  LOG_SENSOR("  ", "PM10.0 Standard", this->pm_10_0_std_sensor_);
-  LOG_SENSOR("  ", "PM >0.3um", this->pm_0_3um_sensor_);
-  LOG_SENSOR("  ", "PM >0.5um", this->pm_0_5um_sensor_);
-  LOG_SENSOR("  ", "PM >1.0um", this->pm_1_0um_sensor_);
-  LOG_SENSOR("  ", "PM >2.5um", this->pm_2_5um_sensor_);
-  LOG_SENSOR("  ", "PM >5.0um", this->pm_5_0um_sensor_);
-  LOG_SENSOR("  ", "PM >10.0um", this->pm_10_0um_sensor_);
-  LOG_SENSOR("  ", "TVOC", this->tvoc_sensor_);
-  LOG_SENSOR("  ", "eCO2", this->eco2_sensor_);
-  LOG_SENSOR("  ", "AQI", this->aqi_sensor_);
-  LOG_SENSOR("  ", "Temperature", this->temperature_sensor_);
-  LOG_SENSOR("  ", "Humidity", this->humidity_sensor_);
-  LOG_SENSOR("  ", "Raw Temperature", this->raw_temperature_sensor_);
-  LOG_SENSOR("  ", "Raw Humidity", this->raw_humidity_sensor_);
-  LOG_SENSOR("  ", "RS0", this->rs0_sensor_);
-  LOG_SENSOR("  ", "RS2", this->rs2_sensor_);
-  LOG_SENSOR("  ", "RS3", this->rs3_sensor_);
-  LOG_SENSOR("  ", "Error Code", this->error_code_sensor_);
+  LOG_SUB_SENSORS(this);
 }
 
 void APC1Component::loop() {

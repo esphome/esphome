@@ -151,11 +151,7 @@ void BTHomeMiThermometer::dump_child_config() {
     ESP_LOGCONFIG(TAG, "  Replay Protection: %s", YESNO(this->replay_protection_));
 #endif
   }
-  LOG_SENSOR("  ", "Temperature", this->temperature_sensor_);
-  LOG_SENSOR("  ", "Humidity", this->humidity_sensor_);
-  LOG_SENSOR("  ", "Battery Level", this->battery_level_sensor_);
-  LOG_SENSOR("  ", "Battery Voltage", this->battery_voltage_sensor_);
-  LOG_SENSOR("  ", "Signal Strength", this->signal_strength_sensor_);
+  LOG_SUB_SENSORS(this);
 }
 
 bool BTHomeMiThermometer::parse_device(const ble_device_base::ESPBTDevice &device) {

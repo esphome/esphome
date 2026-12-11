@@ -8,8 +8,7 @@ namespace esphome::npi19 {
 
 /// This class implements support for the npi19 pressure and temperature i2c sensors.
 class NPI19Component final : public PollingComponent, public i2c::I2CDevice {
-  SUB_SENSOR(temperature)
-  SUB_SENSOR(raw_pressure)
+  SUB_SENSORS((temperature, "Temperature"), (raw_pressure, "Raw Pressure"))
 
  public:
   void setup() override;

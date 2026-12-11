@@ -114,11 +114,7 @@ void APDS9960::dump_config() {
   LOG_UPDATE_INTERVAL(this);
 
 #ifdef USE_SENSOR
-  LOG_SENSOR("  ", "Red channel", this->red_sensor_);
-  LOG_SENSOR("  ", "Green channel", this->green_sensor_);
-  LOG_SENSOR("  ", "Blue channel", this->blue_sensor_);
-  LOG_SENSOR("  ", "Clear channel", this->clear_sensor_);
-  LOG_SENSOR("  ", "Proximity", this->proximity_sensor_);
+  LOG_SUB_SENSORS(this);
 #endif
 }
 

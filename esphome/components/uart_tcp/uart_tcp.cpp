@@ -40,7 +40,7 @@ void UartTcp::dump_config() {
   LOG_BINARY_SENSOR("  ", "Connected", this->connected_binary_sensor_);
 #endif
 #ifdef USE_SENSOR
-  LOG_SENSOR("  ", "Disconnects", this->disconnects_sensor_);
+  LOG_SUB_SENSORS(this);
 #endif
 }
 

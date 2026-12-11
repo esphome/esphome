@@ -23,10 +23,7 @@ void Tx20Component::setup() {
 }
 void Tx20Component::dump_config() {
   ESP_LOGCONFIG(TAG, "Tx20:");
-
-  LOG_SENSOR("  ", "Wind speed:", this->wind_speed_sensor_);
-  LOG_SENSOR("  ", "Wind direction degrees:", this->wind_direction_degrees_sensor_);
-
+  LOG_SUB_SENSORS(this);
   LOG_PIN("  Pin: ", this->pin_);
 }
 void Tx20Component::loop() {

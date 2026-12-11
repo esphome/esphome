@@ -7,10 +7,7 @@ ESPHOME_LOG_TAG(TAG, "xiaomi_gcls002");
 
 void XiaomiGCLS002::dump_child_config() {
   ESP_LOGCONFIG(TAG, "Xiaomi GCLS002");
-  LOG_SENSOR("  ", "Temperature", this->temperature_sensor_);
-  LOG_SENSOR("  ", "Moisture", this->moisture_sensor_);
-  LOG_SENSOR("  ", "Conductivity", this->conductivity_sensor_);
-  LOG_SENSOR("  ", "Illuminance", this->illuminance_sensor_);
+  LOG_SUB_SENSORS(this);
 }
 
 void XiaomiGCLS002::publish_result(const xiaomi_ble::XiaomiParseResult &res) {

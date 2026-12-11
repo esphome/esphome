@@ -19,7 +19,7 @@ class XiaomiRTCGQ02LM final : public Component, public xiaomi_ble::XiaomiEncrypt
   SUB_BINARY_SENSOR(button)
 #endif
 #ifdef USE_SENSOR
-  SUB_SENSOR(battery_level)
+  SUB_SENSORS((battery_level, "Battery Level"))
 #endif
 
  public:
