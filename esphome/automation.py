@@ -1209,6 +1209,7 @@ TriggerForwarder = cg.esphome_ns.class_("TriggerForwarder")
 TriggerOnTrueForwarder = cg.esphome_ns.class_("TriggerOnTrueForwarder")
 TriggerOnFalseForwarder = cg.esphome_ns.class_("TriggerOnFalseForwarder")
 TriggerTarget = cg.esphome_ns.class_("TriggerTarget")
+RunningTriggerTarget = cg.esphome_ns.class_("RunningTriggerTarget")
 TriggerTargetOp = cg.esphome_ns.enum("TriggerTargetOp", is_class=True)
 
 LambdaCondition = cg.esphome_ns.class_("LambdaCondition", Condition)
@@ -2348,12 +2349,16 @@ async def build_trigger_callback(
     return await _trigger_callback(plan, args, config, params, forward, call, parent)
 
 
-async def build_trigger_target(args: TemplateArgsType, config: ConfigType) -> MockObj:
+async def build_trigger_target(
+    args: TemplateArgsType, config: ConfigType, *, checks_running: bool = False
+) -> MockObj:
     """Build ``config`` into a ``TriggerTarget<args>``, for a parent that stops or checks its automation.
 
-    Its function runs an all inline automation with no objects, else asks the Automation. Pass it to a
-    setter that takes ``TriggerTarget<args>`` by value and use it in place of a ``Trigger`` member:
+    Its function runs an all inline automation with no objects, else asks the Automation. Pass it by
+    value to a setter or constructor and use it in place of a ``Trigger`` member:
     ``cg.add(var.set_turn_on_action(await build_trigger_target([], conf)))``.
+    ``checks_running=True`` builds a ``RunningTriggerTarget<args>``, for a parent that calls
+    ``is_action_running()``; only then is the running check compiled.
     """
     plan = await _build_automation_plan(args, config)
     op = "esphome__op"
@@ -2365,6 +2370,8 @@ async def build_trigger_target(args: TemplateArgsType, config: ConfigType) -> Mo
             "return false;",
         ]
     else:
+        if checks_running:
+            cg.add_define("USE_TRIGGER_TARGET_IS_RUNNING")
         automation = parent_ref(_automation_from_plan(plan, args, config))
         call_args = ", ".join([str(automation), op, *(name for _, name in args)])
         statements = [f"return trigger_target_automation({call_args});"]
@@ -2382,7 +2389,8 @@ async def build_trigger_target(args: TemplateArgsType, config: ConfigType) -> Mo
     target = apply_static_function(
         config[CONF_AUTOMATION_ID], cg.bool_, params, statements, suffix="target"
     )
-    return TriggerTarget.template(_args_templ(args))(target)
+    target_class = RunningTriggerTarget if checks_running else TriggerTarget
+    return target_class.template(_args_templ(args))(target)
 
 
 async def _trigger_callback(
