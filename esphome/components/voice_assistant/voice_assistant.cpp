@@ -1078,11 +1078,7 @@ void VoiceAssistant::on_event(const api::VoiceAssistantEventResponse &msg) {
         text += "...";
       }
       ESP_LOGD(TAG, "Speech recognised as: \"%s\"", text.c_str());
-#ifdef USE_VOICE_ASSISTANT_TEXT_EVENT_CALLBACK
-      this->defer([this, text]() {
-        this->text_event_callback_.call(VoiceAssistantEvent::VOICE_ASSISTANT_EVENT_STT_END, text);
-      });
-#endif
+      this->defer_text_event_(VoiceAssistantEvent::VOICE_ASSISTANT_EVENT_STT_END, std::move(text));
       break;
     }
     case api::enums::VOICE_ASSISTANT_INTENT_START:
@@ -1110,12 +1106,8 @@ void VoiceAssistant::on_event(const api::VoiceAssistantEventResponse &msg) {
         }
       }
 #endif
-#ifdef USE_VOICE_ASSISTANT_TEXT_EVENT_CALLBACK
-      this->defer([this, tts_url_for_trigger]() {
-        this->text_event_callback_.call(VoiceAssistantEvent::VOICE_ASSISTANT_EVENT_INTENT_PROGRESS,
-                                        tts_url_for_trigger);
-      });
-#endif
+      this->defer_text_event_(VoiceAssistantEvent::VOICE_ASSISTANT_EVENT_INTENT_PROGRESS,
+                              std::move(tts_url_for_trigger));
       break;
     }
     case api::enums::VOICE_ASSISTANT_INTENT_END: {
