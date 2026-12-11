@@ -52,6 +52,7 @@ static_assert(!std::is_convertible_v<TriggerTarget<int>, RunningTriggerTarget<in
 
 TEST(TriggerTargetTest, EmptyDoesNothing) {
   RunningTriggerTarget<int> target;
+  EXPECT_FALSE(target.has_value());
   target.trigger(1);
   target.stop_action();
   EXPECT_FALSE(target.is_action_running());
@@ -61,6 +62,7 @@ TEST(TriggerTargetTest, FunctionRunsOnlyOnTriggerAndIsNeverRunning) {
   fn_value = 0;
   fn_calls = 0;
   RunningTriggerTarget<int> target(direct_target);
+  EXPECT_TRUE(target.has_value());
 
   target.trigger(7);
   target.stop_action();
