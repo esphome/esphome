@@ -40,7 +40,6 @@ from esphome.cpp_generator import (
     MockObjClass,
     TemplateArgsType,
     call_lambda,
-    literal,
 )
 from esphome.schema_extractors import SCHEMA_EXTRACT, schema_extractor
 from esphome.types import ConfigType, SafeExpType
@@ -691,20 +690,6 @@ def _apply_params(args: TemplateArgsType) -> TemplateArgsType:
     return [(_apply_param_type(t), arg) for t, arg in args]
 
 
-def _target_params(args: TemplateArgsType) -> TemplateArgsType:
-    """``TriggerTarget::Fn`` argument parameters; type_identity_t keeps a pointer type whole."""
-    return [
-        (
-            cg.std_ns.class_("type_identity_t")
-            .template(t)
-            .operator("const")
-            .operator("ptr"),
-            name,
-        )
-        for t, name in args
-    ]
-
-
 def _apply_function(
     id_: ID,
     return_type: SafeExpType,
@@ -1224,7 +1209,9 @@ TriggerForwarder = cg.esphome_ns.class_("TriggerForwarder")
 TriggerOnTrueForwarder = cg.esphome_ns.class_("TriggerOnTrueForwarder")
 TriggerOnFalseForwarder = cg.esphome_ns.class_("TriggerOnFalseForwarder")
 TriggerTarget = cg.esphome_ns.class_("TriggerTarget")
-TriggerTargetOp = cg.esphome_ns.enum("TriggerTargetOp", is_class=True)
+trigger_target_call = cg.esphome_ns.trigger_target_call
+trigger_target_stoppable = cg.esphome_ns.trigger_target_stoppable
+trigger_target_automation = cg.esphome_ns.trigger_target_automation
 
 LambdaCondition = cg.esphome_ns.class_("LambdaCondition", Condition)
 StatelessLambdaCondition = cg.esphome_ns.class_("StatelessLambdaCondition", Condition)
@@ -2209,7 +2196,8 @@ def _automation_from_plan(
 def _is_direct(plan: list[MockObj | list[_InlineAction]], config: ConfigType) -> bool:
     """Whether a callback automation is all inline actions, so it needs no objects.
 
-    Only a Trigger or a hand-set automation id can stop it, so it needs no stop checks.
+    Without a Trigger or an automation id set by hand nothing can reach such an automation
+    to stop it, so no stop checks are needed either. Only for callers that create no Trigger.
     """
     return (
         not config[CONF_AUTOMATION_ID].is_manual
@@ -2368,9 +2356,6 @@ async def build_trigger_callback(
     return await _trigger_callback(plan, args, config, params, forward, call, parent)
 
 
-_TARGET_OP = literal("esphome_op")
-
-
 async def build_trigger_target(
     args: TemplateArgsType,
     config: ConfigType,
@@ -2385,32 +2370,19 @@ async def build_trigger_target(
     """
     plan = await _build_automation_plan(args, config)
     types = _args_templ(args)
-    if _is_direct(plan, config):
-        run = plan[0]
-        statements = _run_statements(run)
-        if stoppable and _STOP_CHECK in statements:
-            body = _run_function(run[0].id_, cg.uint8, args, statements)
-            adapter = "trigger_target_stoppable"
-        else:
-            body = apply_static_function(
-                run[0].id_,
-                cg.void,
-                _apply_params(args),
-                [line for line in statements if line != _STOP_CHECK],
-            )
-            adapter = "trigger_target_call"
-        target = literal(adapter).template(body, *types)
+    if (
+        stoppable
+        and _is_direct(plan, config)
+        and _STOP_CHECK in (statements := _run_statements(plan[0]))
+    ):
+        body = _run_function(plan[0][0].id_, cg.uint8, args, statements)
+        target = trigger_target_stoppable.template(body, *types)
+    elif (body := _direct_function(plan, args, config)) is not None:
+        target = trigger_target_call.template(body, *types)
     else:
-        automation = parent_ref(_automation_from_plan(plan, args, config))
-        call = literal("trigger_target_automation")(
-            automation, _TARGET_OP, *(literal(name) for _, name in args)
-        )
-        target = apply_static_function(
-            config[CONF_AUTOMATION_ID],
-            cg.bool_,
-            [(TriggerTargetOp, _TARGET_OP), *_target_params(args)],
-            [f"return {call};"],
-            suffix="target",
+        automation = _automation_from_plan(plan, args, config)
+        target = trigger_target_automation.template(
+            cg.RawExpression(f"&{automation}"), *types
         )
     return TriggerTarget.template(types)(target)
 
