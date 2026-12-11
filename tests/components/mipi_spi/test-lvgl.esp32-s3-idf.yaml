@@ -3,16 +3,24 @@ packages:
 
 display:
   - platform: mipi_spi
+    id: disp_1
     spi_id: spi_bus
     model: t-display-s3-pro
   - platform: mipi_spi
+    id: disp_2
     spi_id: spi_bus
     model: WAVESHARE-ESP32-S3-LCD-2
   - platform: mipi_spi
+    id: disp_3
     spi_id: spi_bus
     model: WAVESHARE-ESP32-S3-TOUCH-LCD-2
+    cs_pin: GPIO10
+    dc_pin: GPIO11
+    backlight_pin: GPIO12
 
 lvgl:
+  displays:
+    - disp_1
 
 psram:
   mode: quad
