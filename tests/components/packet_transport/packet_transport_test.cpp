@@ -82,6 +82,30 @@ TEST(PacketTransportTest, SetProviderEncryption) {
   EXPECT_EQ(transport.find_provider_("host1")->encryption_key, KEY.data());
 }
 
+TEST(PacketTransportTest, FullProviderStorageKeepsExistingEntries) {
+  TestablePacketTransport transport;
+  static const char *const NAMES[] = {"host1", "host2", "host3", "host4"};
+  static_assert(std::size(NAMES) == TestablePacketTransport::STORAGE_COUNT);
+  for (const char *name : NAMES)
+    ASSERT_NE(transport.add_provider(name), nullptr);
+  static const Key KEY = make_key(0xCDCDCDCD);
+  EXPECT_EQ(transport.add_provider("host5"), nullptr);
+  transport.set_provider_encryption("host5", KEY.data());
+#ifdef USE_STATUS_SENSOR
+  binary_sensor::BinarySensor status;
+  transport.set_provider_status_sensor("host5", &status);
+#endif
+  ASSERT_EQ(transport.providers_.size(), std::size(NAMES));
+  for (size_t i = 0; i < std::size(NAMES); i++) {
+    EXPECT_STREQ(transport.providers_[i].name, NAMES[i]);
+    EXPECT_EQ(transport.providers_[i].encryption_key, nullptr);
+#ifdef USE_STATUS_SENSOR
+    EXPECT_EQ(transport.providers_[i].status_sensor, nullptr);
+#endif
+  }
+  EXPECT_EQ(transport.find_provider_("host5"), nullptr);
+}
+
 // --- Ping key tests ---
 
 TEST(PacketTransportTest, PingKeyStoredWhenEncrypted) {
