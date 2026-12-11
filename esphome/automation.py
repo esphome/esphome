@@ -2188,8 +2188,8 @@ def _automation_from_plan(
 def _is_direct(plan: list[MockObj | list[_InlineAction]], config: ConfigType) -> bool:
     """Whether a callback automation is all inline actions, so it needs no objects.
 
-    Without a Trigger or an automation id set by hand nothing can stop it partway (stopping a
-    TriggerTarget leaves its function to finish), so no stop checks are needed either.
+    Nothing can stop it partway: only a Trigger or an automation id set by hand reaches it, and
+    stopping a TriggerTarget does not cut its function short. So it needs no stop checks.
     """
     return (
         not config[CONF_AUTOMATION_ID].is_manual
@@ -2351,7 +2351,9 @@ async def build_trigger_callback(
 async def build_trigger_target(args: TemplateArgsType, config: ConfigType) -> MockObj:
     """Build ``config`` into a ``TriggerTarget<args>``, for a parent that stops or checks its automation.
 
-    Its function runs an all inline automation with no objects, else asks the Automation.
+    Its function runs an all inline automation with no objects, else asks the Automation. Pass it to a
+    setter that takes ``TriggerTarget<args>`` by value and use it in place of a ``Trigger`` member:
+    ``cg.add(var.set_turn_on_action(await build_trigger_target([], conf)))``.
     """
     plan = await _build_automation_plan(args, config)
     op = "esphome__op"

@@ -3773,15 +3773,15 @@ async def test_trigger_target_all_inline_is_a_function() -> None:
     assert str(target) == "TriggerTarget<bool>(esphome__auto__target)"
     assert "Automation" not in CORE.cpp_main_section
     assert "Action" not in CORE.cpp_main_section
-    text = CORE.cpp_global_section
+    text = _squash(CORE.cpp_global_section)
     assert (
         "static bool esphome__auto__target(::TriggerTargetOp esphome__op, "
         "const std::type_identity_t<bool> * x)" in text
     )
     # Stop and is running ask nothing of an automation that finishes inside the call
     assert (
-        "if (esphome__op == ::TriggerTargetOp::TRIGGER_TARGET_OP_TRIGGER)\n"
-        "    esphome__act_a__fn(*x);\n  return false;" in text
+        "if (esphome__op == ::TriggerTargetOp::TRIGGER_TARGET_OP_TRIGGER) "
+        "esphome__act_a__fn(*x); return false;" in text
     )
     assert "::comp->do_b();" in text
     assert "esphome__running" not in text
