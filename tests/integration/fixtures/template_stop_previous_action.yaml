@@ -38,3 +38,15 @@ valve:
       - logger.log: "VALVE CLOSE RAN"
     stop_action:
       - logger.log: "VALVE STOP RAN"
+
+cover:
+  - platform: template
+    name: "Test Cover"
+    id: test_cover
+    open_action:
+      - delay: 1s
+      - logger.log: "COVER OPEN DONE"
+    close_action:
+      - logger.log: "COVER CLOSE RAN"
+    stop_action:
+      - logger.log: "COVER STOP RAN"

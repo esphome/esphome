@@ -1,11 +1,11 @@
-"""Integration test for template switch, lock and valve stopping the previous action on a new command."""
+"""Integration test for template switch, lock, valve and cover stopping the previous action on a new command."""
 
 from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
 
-from aioesphomeapi import LockCommand, LockInfo, SwitchInfo, ValveInfo
+from aioesphomeapi import CoverInfo, LockCommand, LockInfo, SwitchInfo, ValveInfo
 import pytest
 
 from .log_utils import LineWaiter
@@ -30,6 +30,7 @@ async def test_template_stop_previous_action(
         switch = require_entity(entities, "test_switch", SwitchInfo)
         lock = require_entity(entities, "test_lock", LockInfo)
         valve = require_entity(entities, "test_valve", ValveInfo)
+        cover = require_entity(entities, "test_cover", CoverInfo)
 
         # Each delayed action logs its DONE line 1s after the command
         async def check(
@@ -79,4 +80,16 @@ async def test_template_stop_previous_action(
             lambda: client.valve_command(key=valve.key, position=0.0),
             "VALVE CLOSE RAN",
             "VALVE OPEN DONE",
+        )
+        await check(
+            lambda: client.cover_command(key=cover.key, position=1.0),
+            lambda: client.cover_command(key=cover.key, stop=True),
+            "COVER STOP RAN",
+            "COVER OPEN DONE",
+        )
+        await check(
+            lambda: client.cover_command(key=cover.key, position=1.0),
+            lambda: client.cover_command(key=cover.key, position=0.0),
+            "COVER CLOSE RAN",
+            "COVER OPEN DONE",
         )
