@@ -43,6 +43,11 @@ FileLog = file_ns.class_("FileLog", cg.Component)
 FsError = cg.esphome_ns.namespace("filesystem").enum("FsError", is_class=True)
 
 
+def get_filesystem_id(file_id: ID) -> ID:
+    """The id of the filesystem that a `file:` entry is on. Call it from to_code."""
+    return fv.get_declaring_config(file_id, CORE.config)[filesystem.CONF_FILESYSTEM_ID]
+
+
 def _validate_paths(config: ConfigType) -> ConfigType:
     limit = config[CONF_MAX_PATH_LENGTH]
     if len(config.get(CONF_PATH, "").encode()) > limit:

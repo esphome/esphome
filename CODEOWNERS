@@ -249,6 +249,7 @@ esphome/components/fatfs/* @clydebarrow
 esphome/components/feedback/* @ianchi
 esphome/components/file/* @esphome/core
 esphome/components/filesystem/* @clydebarrow
+esphome/components/filesystem/image/* @clydebarrow
 esphome/components/filter_lifetime/* @tuct
 esphome/components/fingerprint_grow/* @alexborro @loongyh @OnFreund
 esphome/components/font/* @clydebarrow @esphome/core
