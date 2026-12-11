@@ -1,7 +1,6 @@
 #pragma once
 
 #include "esphome/components/number/number.h"
-#include "esphome/core/automation.h"
 #include "esphome/core/component.h"
 #include "esphome/core/preferences.h"
 #include "esphome/core/template_lambda.h"
@@ -17,7 +16,7 @@ class TemplateNumber final : public number::Number, public PollingComponent {
   void dump_config() override;
   float get_setup_priority() const override { return setup_priority::HARDWARE; }
 
-  Trigger<float> *get_set_trigger() { return &this->set_trigger_; }
+  void set_set_action(void (*callback)(const float &)) { this->set_action_ = callback; }
   void set_optimistic(bool optimistic) { optimistic_ = optimistic; }
   void set_initial_value(float initial_value) { initial_value_ = initial_value; }
   void set_restore_value(bool restore_value) { this->restore_value_ = restore_value; }
@@ -27,7 +26,7 @@ class TemplateNumber final : public number::Number, public PollingComponent {
   bool optimistic_{false};
   bool restore_value_{false};
   float initial_value_{NAN};
-  Trigger<float> set_trigger_;
+  void (*set_action_)(const float &){nullptr};
   TemplateLambda<float> f_;
 
   ESPPreferenceObject pref_;

@@ -50,61 +50,71 @@ void TemplateClimate::control(const climate::ClimateCall &call) {
   if (auto mode = call.get_mode()) {
     if (this->optimistic_)
       this->mode = *mode;
-    this->set_mode_trigger_.trigger(*mode);
+    if (this->set_mode_action_ != nullptr)
+      this->set_mode_action_(*mode);
   }
 
   if (auto target_temp = call.get_target_temperature()) {
     if (this->optimistic_)
       this->target_temperature = *target_temp;
-    this->set_target_temperature_trigger_.trigger(*target_temp);
+    if (this->set_target_temperature_action_ != nullptr)
+      this->set_target_temperature_action_(*target_temp);
   }
 
   if (auto target_temp_low = call.get_target_temperature_low()) {
     if (this->optimistic_)
       this->target_temperature_low = *target_temp_low;
-    this->set_target_temperature_low_trigger_.trigger(*target_temp_low);
+    if (this->set_target_temperature_low_action_ != nullptr)
+      this->set_target_temperature_low_action_(*target_temp_low);
   }
 
   if (auto target_temp_high = call.get_target_temperature_high()) {
     if (this->optimistic_)
       this->target_temperature_high = *target_temp_high;
-    this->set_target_temperature_high_trigger_.trigger(*target_temp_high);
+    if (this->set_target_temperature_high_action_ != nullptr)
+      this->set_target_temperature_high_action_(*target_temp_high);
   }
 
   if (auto target_humidity = call.get_target_humidity()) {
     if (this->optimistic_)
       this->target_humidity = *target_humidity;
-    this->set_target_humidity_trigger_.trigger(*target_humidity);
+    if (this->set_target_humidity_action_ != nullptr)
+      this->set_target_humidity_action_(*target_humidity);
   }
 
   if (auto fan_mode = call.get_fan_mode()) {
     if (this->optimistic_)
       this->set_fan_mode_(*fan_mode);
-    this->set_fan_mode_trigger_.trigger(*fan_mode);
+    if (this->set_fan_mode_action_ != nullptr)
+      this->set_fan_mode_action_(*fan_mode);
   }
 
   if (call.has_custom_fan_mode()) {
     if (this->optimistic_)
       this->set_custom_fan_mode_(call.get_custom_fan_mode());
-    this->set_custom_fan_mode_trigger_.trigger(call.get_custom_fan_mode());
+    if (this->set_custom_fan_mode_action_ != nullptr)
+      this->set_custom_fan_mode_action_(call.get_custom_fan_mode());
   }
 
   if (auto swing_mode = call.get_swing_mode()) {
     if (this->optimistic_)
       this->swing_mode = *swing_mode;
-    this->set_swing_mode_trigger_.trigger(*swing_mode);
+    if (this->set_swing_mode_action_ != nullptr)
+      this->set_swing_mode_action_(*swing_mode);
   }
 
   if (auto preset = call.get_preset()) {
     if (this->optimistic_)
       this->set_preset_(*preset);
-    this->set_preset_trigger_.trigger(*preset);
+    if (this->set_preset_action_ != nullptr)
+      this->set_preset_action_(*preset);
   }
 
   if (call.has_custom_preset()) {
     if (this->optimistic_)
       this->set_custom_preset_(call.get_custom_preset());
-    this->set_custom_preset_trigger_.trigger(call.get_custom_preset());
+    if (this->set_custom_preset_action_ != nullptr)
+      this->set_custom_preset_action_(call.get_custom_preset());
   }
 
   if (this->optimistic_)

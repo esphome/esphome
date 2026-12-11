@@ -292,6 +292,12 @@ output:
     type: float
     write_action:
       - logger.log: "write_action"
+  - platform: template
+    id: template_binary_output
+    type: binary
+    write_action:
+      - lambda: |-
+          ESP_LOGD("test", "Binary output: %s", YESNO(state));
 
 switch:
   - platform: template
@@ -513,6 +519,18 @@ number:
         - cover.control:
             id: template_cover_with_triggers
             position: !lambda "return x / 100.0f;"
+  # delay is not an inline action, so set_action runs through an Automation
+  - platform: template
+    id: template_number_with_delay
+    optimistic: true
+    min_value: 0
+    max_value: 100
+    step: 1
+    set_action:
+      - delay: 100ms
+      - logger.log:
+          format: "Number set to %.0f"
+          args: ["x"]
 
 select:
   - platform: template
@@ -765,6 +783,14 @@ climate:
       - logger.log:
           format: "set_custom_preset_action %s"
           args: ["x.c_str()"]
+    set_target_temperature_low_action:
+      - logger.log:
+          format: "set_target_temperature_low_action %.1f"
+          args: ["x"]
+    set_target_temperature_high_action:
+      - logger.log:
+          format: "set_target_temperature_high_action %.1f"
+          args: ["x"]
     initial_state:
       custom_fan_mode: eco
       custom_preset: max

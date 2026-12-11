@@ -38,7 +38,8 @@ void TemplateText::update() {
 }
 
 void TemplateText::control(const std::string &value) {
-  this->set_trigger_.trigger(value);
+  if (this->set_action_ != nullptr)
+    this->set_action_(value);
 
   if (this->optimistic_)
     this->publish_state(value);

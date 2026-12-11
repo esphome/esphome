@@ -65,7 +65,8 @@ void TemplateTime::control(const datetime::TimeCall &call) {
   if (has_second)
     value.second = *opt_second;
 
-  this->set_trigger_.trigger(value);
+  if (this->set_action_ != nullptr)
+    this->set_action_(value);
 
   if (this->optimistic_) {
     if (has_hour)

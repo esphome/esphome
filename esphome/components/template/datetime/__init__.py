@@ -140,11 +140,12 @@ async def to_code(config):
                 )
                 cg.add(var.set_initial_value(datetime_struct))
 
-    if CONF_SET_ACTION in config:
-        await automation.build_automation(
-            var.get_set_trigger(),
-            [(cg.ESPTime, "x")],
-            config[CONF_SET_ACTION],
+    if (set_action := config.get(CONF_SET_ACTION)) is not None:
+        args = [(cg.ESPTime, "x")]
+        cg.add(
+            var.set_set_action(
+                await automation.build_trigger_callback(args, set_action, params=args)
+            )
         )
 
     await cg.register_component(var, config)
