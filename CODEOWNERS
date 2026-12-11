@@ -400,6 +400,7 @@ esphome/components/lvgl/* @clydebarrow
 esphome/components/lzss/* @clydebarrow
 esphome/components/m5stack_4relay/* @KoenBreeman
 esphome/components/m5stack_8angle/* @rnauber
+esphome/components/m5stack_ain4_20ma/* @allen1279960730
 esphome/components/m5stack_unit_bldc/* @lboue
 esphome/components/magnetic_variation/* @clydebarrow
 esphome/components/mapping/* @clydebarrow
