@@ -23,9 +23,14 @@ from esphome.core import CORE, TimePeriodMilliseconds
         ("test_esp32_sdkconfig_override.yaml", 30000),
         # explicit value is kept as is
         ("test_esp32_explicit.yaml", 20000),
+        # LibreTiny: stock 4.5s timeout, 3 x 4.5s plus 1s margin
+        ("test_bk72xx_stock.yaml", 14500),
+        # LibreTiny: never below the 10s hardware watchdog
+        ("test_rtl87xx_short.yaml", 10000),
+        ("test_ln882x_explicit.yaml", 30000),
     ],
 )
-def test_esp32_watchdog_timeout(
+def test_watchdog_timeout_default(
     component_config_path: Callable[[str], Path], yaml_file: str, expected_ms: int
 ) -> None:
     CORE.config_path = component_config_path(yaml_file)

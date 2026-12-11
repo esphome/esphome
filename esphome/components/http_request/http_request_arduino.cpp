@@ -1,6 +1,6 @@
 #include "http_request_arduino.h"
 
-#if defined(USE_ARDUINO) && !defined(USE_ESP32) && !defined(USE_LIBRETINY)
+#if defined(USE_ARDUINO) && !defined(USE_ESP32)
 
 #include <cstring>
 
@@ -82,6 +82,13 @@ std::shared_ptr<HttpContainer> HttpRequestArduino::perform(const char *url, cons
     container->client_.setInsecure();
   }
   bool status = container->client_.begin(url);
+#elif defined(USE_LIBRETINY)
+  // LibreTiny's TLS client fails every handshake on RTL8720C, and a plain client keeps it out of the build
+  if (secure) {
+    ESP_LOGE(TAG, "HTTPS is not supported on LibreTiny");
+    return nullptr;
+  }
+  bool status = container->client_.begin(container->tcp_client_, url);
 #endif
 
   App.feed_wdt();
@@ -95,6 +102,9 @@ std::shared_ptr<HttpContainer> HttpRequestArduino::perform(const char *url, cons
 
   container->client_.setReuse(true);
   container->client_.setTimeout(timeout_ms);
+#ifdef USE_LIBRETINY
+  container->client_.setConnectTimeout(timeout_ms);  // setTimeout() only covers reads here
+#endif
 
   if (this->useragent_ != nullptr) {
     container->client_.setUserAgent(this->useragent_);
