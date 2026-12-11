@@ -16,6 +16,9 @@ void ZigbeeLight::on_light_remote_values_update() {
       this->report();
     return;
   }
+  this->call_pending_ = false;
+  this->next_call_ = this->light_state_->make_call();
+  this->cancel_timeout(RECOVER_LEVEL_RETRY_TIMEOUT_ID);
   this->set_attr_internal();
 }
 
@@ -144,7 +147,7 @@ void ZigbeeLight::schedule_call_() {
 
 void ZigbeeLight::make_call_() {
   this->call_pending_ = false;
-  this->next_call_.set_transition_length(100);  // zigbee sends a new state every 100 ms
+  this->next_call_.set_transition_length(0);  // Set to 0 for now. zigbee sends a new state every 100 ms
   this->synchronizing_from_zigbee_ = true;
   this->next_call_.perform();
   this->synchronizing_from_zigbee_ = false;
@@ -178,6 +181,7 @@ void ZigbeeLight::apply_on_off_(bool on) {
     }
     esp_zigbee_lock_release();
   }
+  this->cancel_timeout(RECOVER_LEVEL_RETRY_TIMEOUT_ID);
   this->schedule_call_();
 }
 
