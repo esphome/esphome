@@ -1,8 +1,10 @@
 #include "file_model.h"
 
 #ifdef USE_TFLITE_MODEL_FILESYSTEM
+#include "esphome/core/application.h"
 #include "esphome/core/log.h"
 
+#include <algorithm>
 #include <cerrno>
 #include <cinttypes>
 #include <cstdio>
@@ -14,6 +16,7 @@ ESPHOME_LOG_TAG(TAG, "tflite_model_loader");
 
 // TFLite Micro casts into the model, whose buffers are aligned to 16 bytes.
 static constexpr size_t MODEL_ALIGNMENT = 16;
+static constexpr size_t READ_CHUNK_SIZE = 16 * 1024;
 
 bool FileModel::read(const char *path, size_t model_size) {
   this->reset();
@@ -38,7 +41,16 @@ bool FileModel::read(const char *path, size_t model_size) {
   }
   const auto address = reinterpret_cast<uintptr_t>(this->storage_.get());
   uint8_t *start = this->storage_.get() + (MODEL_ALIGNMENT - address % MODEL_ALIGNMENT) % MODEL_ALIGNMENT;
-  const size_t length = fread(start, 1, model_size, file);
+  // A slow card can take seconds for a whole model, so the watchdog is fed between chunks.
+  size_t length = 0;
+  while (length < model_size) {
+    const size_t chunk = std::min(READ_CHUNK_SIZE, model_size - length);
+    const size_t got = fread(start + length, 1, chunk, file);
+    length += got;
+    if (got != chunk)
+      break;
+    App.feed_wdt();
+  }
   fclose(file);
   if (length != model_size) {
     ESP_LOGE(TAG, "Failed to read %s (%zu of %zu bytes)", path, length, model_size);

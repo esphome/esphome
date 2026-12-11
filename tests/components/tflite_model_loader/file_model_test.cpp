@@ -59,5 +59,16 @@ TEST(FileModelTest, FailsOnAMissingFileAndDropsAnEarlierModel) {
   EXPECT_EQ(model.data(), nullptr);
 }
 
+TEST(FileModelTest, ReadsAFileLargerThanOneChunkIntact) {
+  std::vector<uint8_t> bytes(3 * 16 * 1024 + 123);  // not a multiple of the chunk size
+  for (size_t i = 0; i < bytes.size(); i++)
+    bytes[i] = static_cast<uint8_t>(i * 31 + (i >> 8));
+  const std::string path = write_file(bytes);
+  FileModel model;
+  ASSERT_TRUE(model.read(path.c_str(), bytes.size()));
+  ASSERT_NE(model.data(), nullptr);
+  EXPECT_EQ(memcmp(model.data(), bytes.data(), bytes.size()), 0);
+}
+
 }  // namespace esphome::tflite_model_loader::testing
 #endif  // USE_HOST
