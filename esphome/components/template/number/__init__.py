@@ -94,7 +94,9 @@ async def to_code(config):
         cg.add(var.set_initial_value(config[CONF_INITIAL_VALUE]))
         cg.add_optional(var.set_restore_value, config.get(CONF_RESTORE_VALUE))
 
-    if CONF_SET_ACTION in config:
-        await automation.build_automation(
-            var.get_set_trigger(), [(float, "x")], config[CONF_SET_ACTION]
+    if (set_action := config.get(CONF_SET_ACTION)) is not None:
+        cg.add_define("USE_TEMPLATE_NUMBER_SET_ACTION")
+        args = [(float, "x")]
+        await automation.build_callback_automation(
+            var, "set_set_action", args, set_action, params=args
         )

@@ -32,7 +32,10 @@ void TemplateNumber::update() {
 }
 
 void TemplateNumber::control(float value) {
-  this->set_trigger_.trigger(value);
+#ifdef USE_TEMPLATE_NUMBER_SET_ACTION
+  if (this->set_action_ != nullptr)
+    this->set_action_(value);
+#endif
 
   if (this->optimistic_)
     this->publish_state(value);

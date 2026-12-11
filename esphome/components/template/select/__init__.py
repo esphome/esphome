@@ -121,7 +121,8 @@ async def to_code(config):
         )
         cg.add(var.set_lambda(lambda_))
 
-    if CONF_SET_ACTION in config:
-        await automation.build_automation(
-            var.get_set_trigger(), [(cg.StringRef, "x")], config[CONF_SET_ACTION]
+    if (set_action := config.get(CONF_SET_ACTION)) is not None:
+        args = [(cg.StringRef, "x")]
+        await automation.build_callback_automation(
+            var, "set_set_action", args, set_action, params=args
         )

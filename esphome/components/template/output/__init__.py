@@ -37,12 +37,8 @@ CONFIG_SCHEMA = cv.typed_schema(
 
 async def to_code(config):
     var = cg.new_Pvariable(config[CONF_ID])
-    if config[CONF_TYPE] == CONF_BINARY:
-        await automation.build_automation(
-            var.get_trigger(), [(bool, "state")], config[CONF_WRITE_ACTION]
-        )
-    else:
-        await automation.build_automation(
-            var.get_trigger(), [(float, "state")], config[CONF_WRITE_ACTION]
-        )
+    args = [(bool if config[CONF_TYPE] == CONF_BINARY else float, "state")]
+    await automation.build_callback_automation(
+        var, "set_write_action", args, config[CONF_WRITE_ACTION], params=args
+    )
     await output.register_output(var, config)

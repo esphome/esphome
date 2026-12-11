@@ -67,9 +67,10 @@ async def to_code(config: ConfigType) -> None:
 
     cg.add(var.set_optimistic(config[CONF_OPTIMISTIC]))
 
-    if CONF_SET_ACTION in config:
-        await automation.build_automation(
-            var.get_set_trigger(), [], config[CONF_SET_ACTION]
+    if (set_action := config.get(CONF_SET_ACTION)) is not None:
+        cg.add_define("USE_TEMPLATE_WATER_HEATER_SET_ACTION")
+        await automation.build_callback_automation(
+            var, "set_set_action", [], set_action, params=[]
         )
 
     cg.add(var.set_restore_mode(config[CONF_RESTORE_MODE]))
