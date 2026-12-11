@@ -3,6 +3,8 @@
 from collections.abc import Callable
 from pathlib import Path
 
+from tests.component_tests.helpers import registered_components
+
 
 def test_children_register_before_setup_and_dump_from_hub(
     generate_main: Callable[[str | Path], str],
@@ -30,8 +32,8 @@ def test_children_register_before_setup_and_dump_from_hub(
         register = at(f"{var}->register_listeners();")
         assert hub_listener < register
         assert at(f"{var}->{setter}") < register
-        assert f"App.register_component_({var}" not in main_cpp
+        assert var not in registered_components(main_cpp)
         assert f"::{var}->dump_child_config();" in main_cpp
     assert "tuya_hub->set_dump_publisher(esphome__tuya_hub__dump_fn);" in main_cpp
     # The fan restores its state, so it stays a component
-    assert "App.register_component_(tuya_fan" in main_cpp
+    assert "tuya_fan" in registered_components(main_cpp)

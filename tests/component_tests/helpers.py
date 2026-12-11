@@ -13,6 +13,27 @@ from tests.testing_helpers import get_define_value  # noqa: F401  # re-exported 
 INTERNAL_BIT = 1 << 24
 
 
+def registered_components(main_cpp: str) -> list[str]:
+    """Storage ids of the registered components, in registration (APP_COMPONENT_LIST) order.
+
+    A registered alias appears under the id of the storage it points to.
+    """
+    table = re.search(r"APP_COMPONENT_LIST PROGMEM = \{(.*)\};", main_cpp).group(1)
+    ids = re.findall(r"\b[a-z0-9_]+?__(\w+?)__pstorage\b", table)
+    # Fails loudly if the table format changes, so "not registered" checks cannot pass vacuously
+    assert len(ids) == int(get_define_value("ESPHOME_COMPONENT_COUNT")), table
+    return ids
+
+
+def registered_before_safe_mode(main_cpp: str) -> list[str]:
+    """Ids of the components registered before the safe_mode check, so set up in safe mode."""
+    count = re.search(
+        r"App\.register_components_\((\d+)\);\s*if \(\w+->should_enter_safe_mode\(",
+        main_cpp,
+    ).group(1)
+    return registered_components(main_cpp)[: int(count)]
+
+
 def extract_packed_value(main_cpp: str, var_name: str) -> int:
     """Extract the packed-fields argument from the entity's configure call.
 

@@ -10,6 +10,7 @@ import pytest
 from esphome.components.tas58xx.select import FINAL_VALIDATE_SCHEMA
 import esphome.config_validation as cv
 from esphome.const import PlatformFramework
+from tests.component_tests.helpers import registered_components
 from tests.component_tests.types import SetCoreConfigCallable
 
 
@@ -50,7 +51,7 @@ def test_mixer_select_is_given_its_amplifier(
     assert "publish_state(index)" not in main_cpp
     assert "amp_btl->set_mixer_mode_select(mixer_btl);" in main_cpp
     assert "amp_pbtl->set_mixer_mode_select(mixer_pbtl);" in main_cpp
-    assert "App.register_component_(mixer_btl" not in main_cpp
+    assert "mixer_btl" not in registered_components(main_cpp)
 
 
 def test_second_select_entry_for_one_amplifier_rejected(

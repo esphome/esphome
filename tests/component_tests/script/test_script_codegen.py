@@ -6,7 +6,11 @@ ids, so adding or changing one script does not break the others.
 
 import re
 
-from tests.component_tests.helpers import constructed, function_body
+from tests.component_tests.helpers import (
+    constructed,
+    function_body,
+    registered_components,
+)
 
 CONFIG = "tests/component_tests/script/test_script_codegen.yaml"
 
@@ -61,7 +65,7 @@ def test_modes(generate_main) -> None:
     assert constructed(main_cpp, "inline_parallel") == "script::ParallelScript<>()"
     assert "inline_queued->set_max_runs(3);" in main_cpp
     assert "inline_parallel->set_max_runs(2);" in main_cpp
-    assert re.search(r"App\.register_component_\(inline_queued, \d+\);", main_cpp)
+    assert "inline_queued" in registered_components(main_cpp)
     for script in ("inline_queued", "inline_parallel"):
         code = constructed(main_cpp, _single_action(main_cpp, script))
         assert code.startswith("StatelessLambdaAction<>(")

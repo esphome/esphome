@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <ctime>
 #include <limits>
 #include <span>
@@ -38,12 +39,6 @@
 #include "esphome/core/wake.h"
 #include "esphome/core/entity_includes.h"
 
-#ifdef USE_RUNTIME_STATS
-namespace esphome::runtime_stats {
-class RuntimeStatsCollector;
-}  // namespace esphome::runtime_stats
-#endif
-
 // Forward declarations for friend access from codegen-generated setup()
 void setup();           // NOLINT(readability-redundant-declaration) - may be declared in Arduino.h
 void original_setup();  // NOLINT(readability-redundant-declaration) - used by cpp unit tests
@@ -65,6 +60,10 @@ struct HasLoopOverride<T, std::void_t<decltype(&T::loop)>>
 static constexpr uint32_t TEARDOWN_TIMEOUT_REBOOT_MS = 1000;  // 1 second for quick reboot
 
 namespace app_lists {
+/// Every registered component in registration order; App.setup() sorts an index into it.
+extern Component *const APP_COMPONENT_LIST[];
+/// component_registration() of each APP_COMPONENT_LIST entry, applied by App.register_components_().
+extern const uint16_t APP_COMPONENT_REGISTRATIONS[];
 #ifdef USE_DEVICES
 extern Device *const APP_DEVICE_LIST[];
 #endif
@@ -83,6 +82,25 @@ extern serial_proxy::SerialProxy *const APP_SERIAL_PROXY_LIST[];
 #undef ENTITY_CONTROLLER_TYPE_
 // NOLINTEND(bugprone-macro-parentheses)
 }  // namespace app_lists
+
+/// Index into app_lists::APP_COMPONENT_LIST, one byte unless there are more than 255 components.
+using ComponentIndex = std::conditional_t<(ESPHOME_COMPONENT_COUNT <= 255), uint8_t, uint16_t>;
+
+/// True when Component is not a virtual base of T. A member pointer only converts to a derived
+/// class through non-virtual bases, which are also the only ones a T * converts through at compile time.
+template<typename T>
+struct HasNonVirtualComponentBase : std::bool_constant<std::is_convertible_v<int Component::*, int T::*>> {};
+
+/// Registration data of a component of type T: its source index in the low byte and the
+/// component_state_ bits to set in the high byte.
+template<typename T> constexpr uint16_t component_registration(uint8_t source_index) {
+  // Through a virtual base, the APP_COMPONENT_LIST entry would be computed at startup from the
+  // vtable of an object that is not constructed yet
+  static_assert(HasNonVirtualComponentBase<T>::value,
+                "A registered component must inherit Component publicly, once, and not through a virtual base "
+                "(remove 'virtual' from the base class)");
+  return source_index | (HasLoopOverride<T>::value ? COMPONENT_HAS_LOOP << 8 : 0);
+}
 
 /// ESP8266 reads these aligned pointers from flash like RAM.
 template<typename T, size_t N> class AppList {
@@ -436,17 +454,15 @@ class Application {
   /// this->app_state_ (the app-wide "any component has this status" indicator).
   bool any_component_has_status_flag_(uint8_t flag) const;
 
-  /// Register a component, detecting loop() override at compile time.
-  /// Uses HasLoopOverride<T> which handles ambiguous &T::loop from multiple inheritance.
-  /// Optionally sets the component source index in the same call to avoid emitting
-  /// a separate set_component_source_() line in generated code.
-  template<typename T> void register_component_(T *comp, uint8_t source_index = 0) {
-    if (source_index != 0)
-      comp->set_component_source_(source_index);
-    this->register_component_impl_(comp, HasLoopOverride<T>::value);
-  }
+  /// Register the components of app_lists::APP_COMPONENT_LIST up to ``count``, which must be
+  /// constructed, applying their APP_COMPONENT_REGISTRATIONS entry.
+  void register_components_(size_t count);
 
-  void register_component_impl_(Component *comp, bool has_loop);
+  /// Call ``fn`` on every registered component in reverse setup order.
+  void __attribute__((noinline)) call_reverse_(void (Component::*fn)());
+
+  /// Component at position ``i`` of the setup priority order.
+  Component *component_at_(size_t i) const { return app_lists::APP_COMPONENT_LIST[this->component_order_[i]]; }
 
   void calculate_looping_components_() {
     // Capacity was pre-initialized by codegen with the exact count
@@ -487,7 +503,7 @@ class Application {
 
   /// Process dump_config output one component per loop iteration.
   /// Extracted from loop() to keep cold startup/reconnect logging out of the hot path.
-  /// Caller must ensure dump_config_at_ < components_.size().
+  /// Caller must ensure dump_config_at_ < component_count_.
   void __attribute__((noinline)) process_dump_config_();
 
   /// Slow path for feed_wdt(): actually calls arch_feed_wdt() and updates
@@ -540,7 +556,7 @@ class Application {
 #endif
 
   // 2-byte members (grouped together for alignment)
-  uint16_t dump_config_at_{std::numeric_limits<uint16_t>::max()};  // Index into components_ for dump_config progress
+  uint16_t dump_config_at_{std::numeric_limits<uint16_t>::max()};  // Index into component_order_ for dump_config
   uint16_t loop_interval_{16};                                     // Loop interval in ms (max 65535ms = 65.5 seconds)
   uint16_t looping_components_active_end_{0};  // Index marking end of active components in looping_components_
   uint16_t current_loop_index_{0};             // For safe reentrant modifications during iteration
@@ -550,8 +566,10 @@ class Application {
   bool in_loop_{false};
   volatile bool has_pending_enable_loop_requests_{false};
 
-  // StaticVectors (largest members - contain actual array data inline)
-  StaticVector<Component *, ESPHOME_COMPONENT_COUNT> components_{};
+  // Components registered so far; the rest of APP_COMPONENT_LIST may not be constructed yet
+  ComponentIndex component_count_{0};
+  // Indexes into app_lists::APP_COMPONENT_LIST: registration order until setup() sorts them by priority
+  std::array<ComponentIndex, ESPHOME_COMPONENT_COUNT> component_order_;
 };
 
 /// Global storage of Application pointer - only one Application can exist.
@@ -826,7 +844,7 @@ inline void ESPHOME_ALWAYS_INLINE Application::loop() {
     const uint32_t elapsed_since_phase = now - this->last_loop_;
 #ifdef ESPHOME_SUSPEND_LOOP
     const bool has_loop_work =
-        this->looping_components_active_end_ > 0 || this->dump_config_at_ < this->components_.size();
+        this->looping_components_active_end_ > 0 || this->dump_config_at_ < this->component_count_;
     uint32_t until_phase = std::numeric_limits<uint32_t>::max();
     if (has_loop_work) {
       until_phase = (elapsed_since_phase >= this->loop_interval_) ? 0 : (this->loop_interval_ - elapsed_since_phase);
@@ -854,7 +872,7 @@ inline void ESPHOME_ALWAYS_INLINE Application::loop() {
 #endif
 
   esphome::internal::wakeable_delay(std::min(delay_time, max_sleep));
-  if (this->dump_config_at_ < this->components_.size()) {
+  if (this->dump_config_at_ < this->component_count_) {
     this->process_dump_config_();
   }
 }

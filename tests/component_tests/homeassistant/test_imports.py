@@ -5,6 +5,7 @@ from pathlib import Path
 import re
 
 from esphome.core import CORE
+from tests.component_tests.helpers import registered_components
 
 DIR = Path(__file__).parent
 
@@ -36,7 +37,7 @@ def test_imports_subscribed_and_dumped_by_api_server(
     for var in IMPORTS:
         assert subscribe.count(f"::{var}->subscribe();") == 1, var
         assert dump.count(f"::{var}->dump_config();") == 1, var
-        assert f"App.register_component_({var}" not in main_cpp
+        assert var not in registered_components(main_cpp)
     for var in ("ha_button", "homeassistant_homeassistantlight_id"):
         assert var not in subscribe
         assert var not in dump

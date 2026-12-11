@@ -4,10 +4,14 @@
 
 namespace esphome::reboot_hook_recorder {
 
-/// Logs every shutdown lifecycle hook it receives, so a test can check their order.
+/// Logs every lifecycle hook it receives, so a test can check their order.
 class RebootHookRecorder : public Component {
  public:
   void set_name(const char *name) { this->name_ = name; }
+
+  // Logged as ORDER, not HOOK, so the shutdown hook tests only see shutdown hooks
+  void setup() override { this->record_order_("setup"); }
+  void dump_config() override { this->record_order_("dump_config"); }
 
   void on_safe_shutdown() override { this->record_("on_safe_shutdown"); }
   void on_shutdown() override { this->record_("on_shutdown"); }
@@ -25,6 +29,7 @@ class RebootHookRecorder : public Component {
 
  protected:
   void record_(const char *hook);
+  void record_order_(const char *step);
 
   const char *name_{""};
   uint8_t teardown_calls_{0};

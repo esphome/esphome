@@ -362,13 +362,6 @@ class Component {
   friend void ::setup();
   friend void ::original_setup();
 
-  /** Set where this component was loaded from for some debug messages.
-   *
-   * This is set by the ESPHome core during setup, and should not be called manually.
-   * @param index 1-based index into the component source lookup table (0 = not set)
-   */
-  void set_component_source_(uint8_t index) { this->component_source_index_ = index; }
-
   virtual void call_setup();
   void call_dump_config_();
 

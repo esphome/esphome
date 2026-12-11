@@ -90,6 +90,8 @@ async def to_code(config: ConfigType) -> None:
             config[CONF_BOOT_IS_GOOD_AFTER],
             preferences.is_in_flash(config[CONF_STORAGE]),
         )
+        # Safe mode runs App.setup() on the components registered so far, then returns
+        cg.register_components_so_far()
         cg.add(RawExpression(f"if ({condition}) return"))
 
     CORE.data[DOMAIN] = {}
