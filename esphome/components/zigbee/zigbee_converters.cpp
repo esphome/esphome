@@ -13,7 +13,7 @@ namespace esphome::zigbee {
 float level_to_brightness(uint8_t level) {
   if (level == 255)
     return std::numeric_limits<float>::quiet_NaN();
-  if (level == 0)
+  if (level <= 1)
     return std::numeric_limits<float>::min();
   return static_cast<float>(level - 1) / 253;
 }

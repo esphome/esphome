@@ -11,8 +11,11 @@ static constexpr uint32_t RECOVER_LEVEL_RETRY_TIMEOUT_ID = 0;
 ESPHOME_LOG_TAG(TAG, "zigbee.light");
 
 void ZigbeeLight::on_light_remote_values_update() {
-  if (this->synchronizing_from_zigbee_)
+  if (this->synchronizing_from_zigbee_) {
+    if (this->force_report_)
+      this->report();
     return;
+  }
   this->set_attr_internal();
 }
 
@@ -82,7 +85,7 @@ void ZigbeeLight::setup() {
     uint8_t mode = get_color_mode(values.get_color_mode());
     this->zb_->add_attr(this->endpoint_id_, EZB_ZCL_CLUSTER_ID_COLOR_CONTROL, EZB_ZCL_CLUSTER_SERVER,
                         EZB_ZCL_ATTR_COLOR_CONTROL_COLOR_MODE_ID, 0, 0, 0, mode);
-    uint8_t capa = color << 3 | ct << 4;
+    uint16_t capa = (color << 3) | (ct << 4);
     this->zb_->add_attr(this->endpoint_id_, EZB_ZCL_CLUSTER_ID_COLOR_CONTROL, EZB_ZCL_CLUSTER_SERVER,
                         EZB_ZCL_ATTR_COLOR_CONTROL_COLOR_CAPABILITIES_ID, 0, 0, 0, capa);
 
@@ -118,6 +121,9 @@ void ZigbeeLight::setup() {
       this->zb_->add_attr(this->endpoint_id_, EZB_ZCL_CLUSTER_ID_COLOR_CONTROL, EZB_ZCL_CLUSTER_SERVER,
                           EZB_ZCL_ATTR_COLOR_CONTROL_COLOR_TEMP_PHYSICAL_MAX_MIREDS_ID, 0, 0, 0, max_ct);
     }
+  }
+  if (this->force_report_) {
+    this->report();
   }
 }
 
@@ -229,7 +235,7 @@ void ZigbeeLight::set_attr_internal() {
   this->set_attr_requested_ = true;
   this->block_zigbee_ = true;  // prevent race conditions
   this->enable_loop();
-  auto values = light_state_->remote_values;
+  auto values = this->light_state_->get_reported_values();
   const auto color_mode = values.get_color_mode();
   bool on = values.is_on();
   if (this->zb_->is_started() && esp_zigbee_lock_acquire(10 / portTICK_PERIOD_MS)) {
@@ -343,8 +349,9 @@ void ZigbeeLight::set_attr_internal() {
         ct = convert_color_temp(values.get_color_temperature());
       } else {
         light::LightTraits traits = this->light_state_->get_traits();
-        ct = get_color_temp(values.get_warm_white(), values.get_cold_white(), traits.get_min_mireds(),
-                            traits.get_max_mireds());
+        ct = get_color_temp(this->light_state_->gamma_correct_lut(values.get_warm_white()),
+                            this->light_state_->gamma_correct_lut(values.get_cold_white()),
+                            traits.get_min_mireds(), traits.get_max_mireds());
       }
       if (ct > 0) {
         ezb_zcl_set_attr_value(this->endpoint_id_, EZB_ZCL_CLUSTER_ID_COLOR_CONTROL, EZB_ZCL_CLUSTER_SERVER,
