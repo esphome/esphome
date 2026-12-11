@@ -221,9 +221,15 @@ class ThermostatClimate final : public climate::Climate, public Component {
   Trigger<> *get_swing_mode_horizontal_trigger();
   Trigger<> *get_swing_mode_off_trigger();
   Trigger<> *get_swing_mode_vertical_trigger();
-  Trigger<> *get_humidity_change_trigger();
-  Trigger<> *get_temperature_change_trigger();
-  Trigger<> *get_preset_change_trigger();
+#ifdef USE_THERMOSTAT_HUMIDITY_CHANGE_TRIGGER
+  void set_on_humidity_change(void (*callback)()) { this->on_humidity_change_ = callback; }
+#endif
+#ifdef USE_THERMOSTAT_TEMPERATURE_CHANGE_TRIGGER
+  void set_on_temperature_change(void (*callback)()) { this->on_temperature_change_ = callback; }
+#endif
+#ifdef USE_THERMOSTAT_PRESET_CHANGE_TRIGGER
+  void set_on_preset_change(void (*callback)()) { this->on_preset_change_ = callback; }
+#endif
   Trigger<> *get_humidity_control_dehumidify_action_trigger();
   Trigger<> *get_humidity_control_humidify_action_trigger();
   Trigger<> *get_humidity_control_off_action_trigger();
@@ -302,6 +308,13 @@ class ThermostatClimate final : public climate::Climate, public Component {
 
   /// Check if the temperature change trigger should be called.
   void check_temperature_change_trigger_();
+
+  void notify_preset_change_() {
+#ifdef USE_THERMOSTAT_PRESET_CHANGE_TRIGGER
+    if (this->on_preset_change_ != nullptr)
+      this->on_preset_change_();
+#endif
+  }
 
   /// Is the action ready to be called? Returns true if so
   bool idle_action_ready_();
@@ -516,14 +529,16 @@ class ThermostatClimate final : public climate::Climate, public Component {
   Trigger<> swing_mode_horizontal_trigger_;
   Trigger<> swing_mode_vertical_trigger_;
 
-  /// Trigger for target humidity changes
-  Trigger<> humidity_change_trigger_;
-
-  /// Trigger for target temperature changes
-  Trigger<> temperature_change_trigger_;
-
-  /// Trigger for preset mode changes
-  Trigger<> preset_change_trigger_;
+  /// Target humidity, target temperature and preset change automations
+#ifdef USE_THERMOSTAT_HUMIDITY_CHANGE_TRIGGER
+  void (*on_humidity_change_)(){nullptr};
+#endif
+#ifdef USE_THERMOSTAT_TEMPERATURE_CHANGE_TRIGGER
+  void (*on_temperature_change_)(){nullptr};
+#endif
+#ifdef USE_THERMOSTAT_PRESET_CHANGE_TRIGGER
+  void (*on_preset_change_)(){nullptr};
+#endif
 
   /// Humidity control triggers
   Trigger<> humidity_control_dehumidify_action_trigger_;
