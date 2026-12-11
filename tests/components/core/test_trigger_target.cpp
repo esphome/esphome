@@ -26,11 +26,15 @@ class HoldAction : public Action<int> {
 HoldAction hold_action;           // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 Automation<int> hold_automation;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
-// The shapes build_trigger_target() generates
+const TriggerTarget<int> *stop_from_inside{nullptr};  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+// The shapes build_trigger_target() generates; a direct one runs two actions
 bool direct_target(TriggerTargetOp op, const int *x) {
   if (op == TriggerTargetOp::TRIGGER_TARGET_OP_TRIGGER) {
-    fn_value = *x;
     fn_calls++;
+    if (stop_from_inside != nullptr)
+      stop_from_inside->stop_action();
+    fn_value = *x;
   }
   return false;
 }
@@ -57,6 +61,19 @@ TEST(TriggerTargetTest, FunctionRunsOnlyOnTriggerAndIsNeverRunning) {
   EXPECT_FALSE(target.is_action_running());
   EXPECT_EQ(fn_value, 7);
   EXPECT_EQ(fn_calls, 1);
+}
+
+TEST(TriggerTargetTest, StopFromInsideADirectTargetRunsEveryAction) {
+  fn_value = 0;
+  fn_calls = 0;
+  TriggerTarget<int> target(direct_target);
+  stop_from_inside = &target;
+
+  target.trigger(3);
+  stop_from_inside = nullptr;
+
+  EXPECT_EQ(fn_calls, 1);
+  EXPECT_EQ(fn_value, 3);
 }
 
 TEST(TriggerTargetTest, AutomationRunsStopsAndReportsRunning) {

@@ -2186,9 +2186,10 @@ def _automation_from_plan(
 
 
 def _is_direct(plan: list[MockObj | list[_InlineAction]], config: ConfigType) -> bool:
-    """Whether a callback automation is all inline actions with no id set by hand, so it can be a function.
+    """Whether a callback automation is all inline actions, so it needs no objects.
 
-    Only for callers that create no Trigger; ``_direct_statements`` decides on its stop checks.
+    Without a Trigger or an automation id set by hand nothing can stop it partway (stopping a
+    TriggerTarget leaves its function to finish), so no stop checks are needed either.
     """
     return (
         not config[CONF_AUTOMATION_ID].is_manual
@@ -2198,30 +2199,19 @@ def _is_direct(plan: list[MockObj | list[_InlineAction]], config: ConfigType) ->
 
 
 def _direct_statements(
-    plan: list[MockObj | list[_InlineAction]],
-    config: ConfigType,
-    stoppable: bool = False,
+    plan: list[MockObj | list[_InlineAction]], config: ConfigType
 ) -> list[str] | None:
-    """The body of the direct function, or None when the automation needs its objects.
-
-    Nothing can stop a callback automation, so its stop checks are dropped. A ``stoppable`` one stays
-    direct only with no stop checks, as its parent may stop it from inside an action.
-    """
     if not _is_direct(plan, config):
         return None
-    statements = _run_statements(plan[0])
-    if stoppable and _STOP_CHECK in statements:
-        return None
-    return [line for line in statements if line != _STOP_CHECK]
+    return [line for line in _run_statements(plan[0]) if line != _STOP_CHECK]
 
 
 def _direct_function(
     plan: list[MockObj | list[_InlineAction]],
     args: TemplateArgsType,
     config: ConfigType,
-    stoppable: bool = False,
 ) -> MockObj | None:
-    if (statements := _direct_statements(plan, config, stoppable)) is None:
+    if (statements := _direct_statements(plan, config)) is None:
         return None
     return apply_static_function(
         plan[0][0].id_, cg.void, _apply_params(args), statements
@@ -2361,12 +2351,11 @@ async def build_trigger_callback(
 async def build_trigger_target(args: TemplateArgsType, config: ConfigType) -> MockObj:
     """Build ``config`` into a ``TriggerTarget<args>``, for a parent that stops or checks its automation.
 
-    Its function runs the automation with no objects when no stop could cut it short, else asks
-    the Automation.
+    Its function runs an all inline automation with no objects, else asks the Automation.
     """
     plan = await _build_automation_plan(args, config)
     op = "esphome__op"
-    if (fn := _direct_function(plan, args, config, stoppable=True)) is not None:
+    if (fn := _direct_function(plan, args, config)) is not None:
         values = ", ".join(f"*{name}" for _, name in args)
         statements = [
             f"if ({op} == {TriggerTargetOp.TRIGGER_TARGET_OP_TRIGGER})",

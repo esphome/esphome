@@ -3764,9 +3764,9 @@ async def test_trigger_callback_unchanged_params_returns_action_function() -> No
 
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("apply_actions")
-async def test_trigger_target_without_stop_points_is_a_function() -> None:
-    """An automation that a stop could not cut short runs in the function, with no objects."""
-    conf = _automation_conf(_action("my.a", "act_a"))
+async def test_trigger_target_all_inline_is_a_function() -> None:
+    """An all inline automation runs in the function on the trigger op, with no objects or stop checks."""
+    conf = _automation_conf(_action("my.a", "act_a"), _action("my.b", "act_b"))
 
     target = await build_trigger_target([(cg.bool_, "x")], conf)
 
@@ -3783,25 +3783,27 @@ async def test_trigger_target_without_stop_points_is_a_function() -> None:
         "if (esphome__op == ::TriggerTargetOp::TRIGGER_TARGET_OP_TRIGGER)\n"
         "    esphome__act_a__fn(*x);\n  return false;" in text
     )
+    assert "::comp->do_b();" in text
     assert "esphome__running" not in text
 
 
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("apply_actions")
 @pytest.mark.parametrize(
-    "then",
+    ("then", "is_manual"),
     [
-        # The parent may stop it from inside do_a(), and then do_b() must not run
-        [_action("my.a", "act_a"), _action("my.b", "act_b")],
-        [_if_action(_action("my.a", "act_a"))],
+        ([_action("my.a", "act_a"), _delay("act_d")], False),
+        ([_action("my.a", "act_a")], True),
     ],
-    ids=["two_actions", "lambda_condition"],
+    ids=["delay", "manual_id"],
 )
-async def test_trigger_target_with_stop_points_keeps_automation(
-    then: list[ConfigType],
+async def test_trigger_target_keeps_automation(
+    then: list[ConfigType], is_manual: bool
 ) -> None:
-    """An automation a stop could cut short keeps its Automation, which the function asks."""
-    target = await build_trigger_target([(cg.float_, "x")], _automation_conf(*then))
+    """A deferring action or a hand-set id keeps the Automation, which the function asks."""
+    conf = _automation_conf(*then, is_manual=is_manual)
+
+    target = await build_trigger_target([(cg.float_, "x")], conf)
 
     assert str(target) == "TriggerTarget<float>(esphome__auto__target)"
     assert "new(auto) Automation<float>();" in CORE.cpp_main_section
