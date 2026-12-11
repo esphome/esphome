@@ -151,6 +151,8 @@ class RadioHardware {
   spi::SPIComponent spi;
   TestPin cs, dio0, dio1, rst, clk, mosi, miso;
   std::array<uint8_t, 128> regs{};
+  // Writes to each register since the last chip reset
+  std::array<unsigned, 128> writes{};
   std::vector<uint8_t> rx_packet{0x11, 0x22, 0x33};
   std::vector<uint8_t> packet{0x11, 0x22, 0x33};
   std::vector<uint8_t> fifo;     // bytes written since the last send
@@ -169,7 +171,11 @@ class RadioHardware {
  protected:
   void reset_() {
     this->regs.fill(0);
+    this->writes.fill(0);
     this->regs[REG_OP_MODE] = MODE_STDBY;
+    // Reset values read from an SX1276
+    this->regs[REG_HIGH_BW_OPTIMIZE_1] = 0x03;
+    this->regs[REG_HIGH_BW_OPTIMIZE_2] = 0x4C;
     this->irq = 0;
     this->payload_ready = false;
     this->packet_sent = false;
@@ -242,6 +248,7 @@ class RadioHardware {
       return;
     }
     const uint8_t addr = this->addr_ & 0x7F;
+    this->writes[addr]++;
     if (addr == REG_FIFO) {
       this->fifo.push_back(value);
       return;

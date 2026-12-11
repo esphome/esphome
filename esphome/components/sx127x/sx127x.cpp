@@ -144,6 +144,7 @@ const LogString *SX127x::configure_radio_() {
                                     : (this->preamble_size_ + this->sync_value_.size() + 1) * 8000 / this->bitrate_ + 1;
   this->applied_ = {this->frequency_,  this->payload_length_, preamble_hold_ms,
                     this->modulation_, this->packet_mode_,    this->rx_start_};
+  this->applied_.lora_500khz = this->modulation_ == MOD_LORA && this->bandwidth_ == SX127X_BW_500_0;
 #ifdef USE_SX127X_LONG_PACKET
   this->applied_.payload_length_func = this->payload_length_func_;
   if (this->is_long_packet_mode_()) {
@@ -343,9 +344,28 @@ void SX127x::configure_lora_() {
     this->write_register_(REG_DETECT_THRESHOLD, 0x0A);
   }
 
+  this->write_high_bw_optimize_(this->frequency_);
+
   // config sync word
   if (!this->sync_value_.empty()) {
     this->write_register_(REG_SYNC_WORD, this->sync_value_[0]);
+  }
+}
+
+// Errata note section 2.1: LoRa at 500 kHz reaches the datasheet sensitivity only with these settings, which depend
+// on the frequency band. Outside the two bands the errata covers, the chip default (0x03, automatic) is right.
+void SX127x::write_high_bw_optimize_(uint32_t frequency) {
+  if (!this->applied_.lora_500khz) {
+    return;
+  }
+  if (frequency >= 862000000) {
+    this->write_register_(REG_HIGH_BW_OPTIMIZE_1, 0x02);
+    this->write_register_(REG_HIGH_BW_OPTIMIZE_2, 0x64);
+  } else if (frequency >= 410000000 && frequency <= 525000000) {
+    this->write_register_(REG_HIGH_BW_OPTIMIZE_1, 0x02);
+    this->write_register_(REG_HIGH_BW_OPTIMIZE_2, 0x7F);
+  } else {
+    this->write_register_(REG_HIGH_BW_OPTIMIZE_1, 0x03);
   }
 }
 
@@ -969,6 +989,7 @@ void SX127x::retune(uint32_t frequency) {
   }
   this->applied_.frequency = frequency;
   this->write_frequency_(frequency);
+  this->write_high_bw_optimize_(frequency);
   // Entering RX clears a received packet's flag, so loop() reads it first
   if (!this->hold_received_() && !this->resume_()) {
     this->fail_(set_mode_failure());

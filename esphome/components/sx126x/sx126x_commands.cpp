@@ -90,6 +90,8 @@ ConfigurationResult SX126xCommands::configure(const RadioProfile &profile, std::
     return ConfigurationResult::CONFIGURATION_RESULT_UNSUPPORTED;
   }
 
+  this->lora_500khz_ = profile.modulation == PACKET_TYPE_LORA && profile.bandwidth == SX126X_BW_500000;
+
   // setup packet type
   buf[0] = profile.modulation;
   this->write_opcode_(RADIO_SET_PACKETTYPE, buf, 1);
@@ -276,6 +278,7 @@ void SX126xCommands::receive() {
 }
 
 void SX126xCommands::transmit(uint32_t timeout_ms) {
+  this->write_tx_modulation_();
   this->set_dio_irq_params_(IRQ_TX_DONE | IRQ_RX_TX_TIMEOUT, IRQ_TX_DONE | IRQ_RX_TX_TIMEOUT);
 
   uint8_t buf[3];
@@ -284,6 +287,16 @@ void SX126xCommands::transmit(uint32_t timeout_ms) {
   put_be24(buf, ticks);
   this->write_opcode_(RADIO_SET_TX, buf, 3);
   this->receiving_ = false;
+}
+
+// Datasheet section 15.1: for LoRa at 500 kHz, bit 2 of this register must be clear, or receivers see a poorly
+// modulated signal; for every other setting it must be set. Like Semtech's reference driver, this writes it before
+// every send, so it holds after a warm sleep too.
+void SX126xCommands::write_tx_modulation_() {
+  uint8_t value = 0;
+  this->read_register_(REG_TX_MODULATION, &value, 1);
+  value = this->lora_500khz_ ? static_cast<uint8_t>(value & ~0x04) : static_cast<uint8_t>(value | 0x04);
+  this->write_register_(REG_TX_MODULATION, &value, 1);
 }
 
 void SX126xCommands::sleep(bool cold) {
