@@ -19,7 +19,7 @@ class LwIPSocketImpl {
  public:
   /// A closed socket, for storage the owner keeps (a member) instead of the heap; open() fills it.
   LwIPSocketImpl() = default;
-  LwIPSocketImpl(int fd, bool monitor_loop = false);
+  LwIPSocketImpl(int fd, bool monitor_loop = false) { this->attach_(fd, monitor_loop); }
   ~LwIPSocketImpl();
   LwIPSocketImpl(const LwIPSocketImpl &) = delete;
   LwIPSocketImpl &operator=(const LwIPSocketImpl &) = delete;

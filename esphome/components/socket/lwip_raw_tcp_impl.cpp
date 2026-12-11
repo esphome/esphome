@@ -738,15 +738,8 @@ int LWIPRawListenImpl::close() {
     }
   }
   this->accepted_socket_count_ = 0;
-  return this->close_pcb_();
-}
-
-void LWIPRawListenImpl::init() {
-  LWIP_LOCK();
-  LWIP_LOG("init(%p)", this->pcb_);
-  tcp_arg(this->pcb_, this);
-  tcp_accept(this->pcb_, LWIPRawListenImpl::s_accept_fn);
-  tcp_err(this->pcb_, LWIPRawListenImpl::s_err_fn);
+  // Closing a closed listener is a no-op, as on the fd-based sockets
+  return this->pcb_ == nullptr ? 0 : this->close_pcb_();
 }
 
 void LWIPRawListenImpl::s_err_fn(void *arg, err_t err) {
@@ -938,7 +931,9 @@ bool LWIPRawListenImpl::open(int domain, int type, int protocol, bool monitor_lo
     return false;
   }
   this->family_ = (sa_family_t) domain;
-  this->init();
+  tcp_arg(this->pcb_, this);
+  tcp_accept(this->pcb_, LWIPRawListenImpl::s_accept_fn);
+  tcp_err(this->pcb_, LWIPRawListenImpl::s_err_fn);
   return true;
 }
 
