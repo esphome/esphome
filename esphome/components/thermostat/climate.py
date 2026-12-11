@@ -165,37 +165,37 @@ def validate_heat_cool_mode(value: Any) -> list:
 
 class _Trigger(NamedTuple):
     key: str
-    getter: str
+    setter: str
     supports: str | None = None  # set to true when the key is configured
     validator: Callable[[Any], Any] | None = None  # None: a single automation
 
 
 # Generated in this order
 _TRIGGERS: tuple[_Trigger, ...] = (
-    _Trigger(CONF_COOL_ACTION, "get_cool_action_trigger", "set_supports_cool"),
-    _Trigger(CONF_SUPPLEMENTAL_COOLING_ACTION, "get_supplemental_cool_action_trigger"),
-    _Trigger(CONF_DRY_ACTION, "get_dry_action_trigger", "set_supports_dry"),
+    _Trigger(CONF_COOL_ACTION, "set_cool_action_trigger", "set_supports_cool"),
+    _Trigger(CONF_SUPPLEMENTAL_COOLING_ACTION, "set_supplemental_cool_action_trigger"),
+    _Trigger(CONF_DRY_ACTION, "set_dry_action_trigger", "set_supports_dry"),
     _Trigger(
-        CONF_FAN_ONLY_ACTION, "get_fan_only_action_trigger", "set_supports_fan_only"
+        CONF_FAN_ONLY_ACTION, "set_fan_only_action_trigger", "set_supports_fan_only"
     ),
-    _Trigger(CONF_HEAT_ACTION, "get_heat_action_trigger", "set_supports_heat"),
-    _Trigger(CONF_SUPPLEMENTAL_HEATING_ACTION, "get_supplemental_heat_action_trigger"),
-    _Trigger(CONF_AUTO_MODE, "get_auto_mode_trigger", "set_supports_auto"),
-    _Trigger(CONF_COOL_MODE, "get_cool_mode_trigger", "set_supports_cool"),
-    _Trigger(CONF_DRY_MODE, "get_dry_mode_trigger", "set_supports_dry"),
-    _Trigger(CONF_FAN_ONLY_MODE, "get_fan_only_mode_trigger", "set_supports_fan_only"),
-    _Trigger(CONF_HEAT_MODE, "get_heat_mode_trigger", "set_supports_heat"),
+    _Trigger(CONF_HEAT_ACTION, "set_heat_action_trigger", "set_supports_heat"),
+    _Trigger(CONF_SUPPLEMENTAL_HEATING_ACTION, "set_supplemental_heat_action_trigger"),
+    _Trigger(CONF_AUTO_MODE, "set_auto_mode_trigger", "set_supports_auto"),
+    _Trigger(CONF_COOL_MODE, "set_cool_mode_trigger", "set_supports_cool"),
+    _Trigger(CONF_DRY_MODE, "set_dry_mode_trigger", "set_supports_dry"),
+    _Trigger(CONF_FAN_ONLY_MODE, "set_fan_only_mode_trigger", "set_supports_fan_only"),
+    _Trigger(CONF_HEAT_MODE, "set_heat_mode_trigger", "set_supports_heat"),
     _Trigger(
         CONF_HEAT_COOL_MODE,
-        "get_heat_cool_mode_trigger",
+        "set_heat_cool_mode_trigger",
         "set_supports_heat_cool",
         validate_heat_cool_mode,
     ),
-    _Trigger(CONF_OFF_MODE, "get_off_mode_trigger"),
+    _Trigger(CONF_OFF_MODE, "set_off_mode_trigger"),
     *(
         _Trigger(
             key,
-            f"get_fan_mode_{mode.lower()}_trigger",
+            f"set_fan_mode_{mode.lower()}_trigger",
             f"set_supports_fan_mode_{mode.lower()}",
         )
         for mode, key in _FAN_MODE_ACTIONS.items()
@@ -203,7 +203,7 @@ _TRIGGERS: tuple[_Trigger, ...] = (
     *(
         _Trigger(
             key,
-            f"get_swing_mode_{mode.lower()}_trigger",
+            f"set_swing_mode_{mode.lower()}_trigger",
             f"set_supports_swing_mode_{mode.lower()}",
         )
         for mode, key in _SWING_MODE_ACTIONS.items()
@@ -231,12 +231,12 @@ _CHANGE_CALLBACKS: tuple[tuple[str, str, str], ...] = (
 _HUMIDITY_CONTROL_TRIGGERS: tuple[_Trigger, ...] = (
     _Trigger(
         CONF_HUMIDITY_CONTROL_DEHUMIDIFY_ACTION,
-        "get_humidity_control_dehumidify_action_trigger",
+        "set_humidity_control_dehumidify_action_trigger",
         "set_supports_dehumidification",
     ),
     _Trigger(
         CONF_HUMIDITY_CONTROL_HUMIDIFY_ACTION,
-        "get_humidity_control_humidify_action_trigger",
+        "set_humidity_control_humidify_action_trigger",
         "set_supports_humidification",
     ),
 )
@@ -625,11 +625,11 @@ CONFIG_SCHEMA = cv.All(
 
 
 async def _build_trigger(
-    var: cg.MockObj, config: ConfigType, key: str, getter: str
+    var: cg.MockObj, config: ConfigType, key: str, setter: str
 ) -> None:
     # heat_cool_mode: true is an empty list and has no automation
     if conf := config.get(key):
-        await automation.build_automation(getattr(var, getter)(), [], conf)
+        cg.add(getattr(var, setter)(await automation.build_trigger_target([], conf)))
 
 
 async def to_code(config: ConfigType) -> None:
@@ -656,9 +656,9 @@ async def to_code(config: ConfigType) -> None:
     for key, setter in _SETTINGS:
         cg.add_optional(getattr(var, setter), config.get(key))
 
-    await _build_trigger(var, config, CONF_IDLE_ACTION, "get_idle_action_trigger")
+    await _build_trigger(var, config, CONF_IDLE_ACTION, "set_idle_action_trigger")
     for t in _TRIGGERS:
-        await _build_trigger(var, config, t.key, t.getter)
+        await _build_trigger(var, config, t.key, t.setter)
         if t.supports is not None and t.key in config:
             cg.add(getattr(var, t.supports)(True))
     for key, define, setter in _CHANGE_CALLBACKS:
@@ -669,12 +669,12 @@ async def to_code(config: ConfigType) -> None:
     for t in _HUMIDITY_CONTROL_TRIGGERS:
         if t.key in config:
             cg.add(getattr(var, t.supports)(True))
-        await _build_trigger(var, config, t.key, t.getter)
+        await _build_trigger(var, config, t.key, t.setter)
     await _build_trigger(
         var,
         config,
         CONF_HUMIDITY_CONTROL_OFF_ACTION,
-        "get_humidity_control_off_action_trigger",
+        "set_humidity_control_off_action_trigger",
     )
     cg.add(var.set_humidity_hysteresis(config[CONF_HUMIDITY_HYSTERESIS]))
 
