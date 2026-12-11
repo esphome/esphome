@@ -65,6 +65,24 @@ inline time::ParsedTimezone make_us_eastern() {
   return tz;
 }
 
+// LHST-10:30LHDT-11,M10.1.0,M4.1.0: Lord Howe Island moves its clocks by 30 minutes, on 2026-10-04 at 02:00.
+inline time::ParsedTimezone make_lord_howe() {
+  time::ParsedTimezone tz{};
+  tz.std_offset_seconds = -(10 * 3600 + 1800);
+  tz.dst_offset_seconds = -11 * 3600;
+  tz.dst_start.type = time::DSTRuleType::MONTH_WEEK_DAY;
+  tz.dst_start.month = 10;
+  tz.dst_start.week = 1;
+  tz.dst_start.day_of_week = 0;
+  tz.dst_start.time_seconds = 2 * 3600;
+  tz.dst_end.type = time::DSTRuleType::MONTH_WEEK_DAY;
+  tz.dst_end.month = 4;
+  tz.dst_end.week = 1;
+  tz.dst_end.day_of_week = 0;
+  tz.dst_end.time_seconds = 2 * 3600;
+  return tz;
+}
+
 // Unnamed sensors share one preference key, so a second instance created after
 // the first one behaves like the same sensor after a reboot.
 class PeriodDeltaTest : public ::testing::Test {
@@ -79,6 +97,8 @@ class PeriodDeltaTest : public ::testing::Test {
     setenv("ESPHOME_PREFDIR", prefdir.c_str(), 1);
 #ifdef USE_HOST
     host::setup_preferences();
+    // The backend is static, so it still holds the values an earlier test saved.
+    global_preferences->reset();
 #endif
     time::set_global_tz(time::ParsedTimezone{});
   }

@@ -35,13 +35,18 @@ time_t period_start(const ESPTime &local, PeriodDeltaPeriod period);
 /// Start of the period that follows the one starting at `start`.
 time_t next_period_start(time_t start, PeriodDeltaPeriod period);
 
-/// What is kept across a reboot.
-struct PeriodDeltaState {
+/// What is kept across a reboot: saved with each source reading. Each record fits in 8 bytes, which ESP32
+/// preferences hold without a heap allocation.
+struct PeriodDeltaRunning {
   float total{0.0f};
   float last_source{NAN};
+};
+
+/// What is kept across a reboot: saved at each boundary.
+struct PeriodDeltaPeriodState {
   float previous{NAN};
   /// Start of the period `total` belongs to, 0 when not yet known.
-  uint32_t period_start{0};
+  uint32_t start{0};
 };
 
 class PeriodDeltaSensor : public sensor::Sensor, public Component {
@@ -66,23 +71,47 @@ class PeriodDeltaSensor : public sensor::Sensor, public Component {
 
  protected:
   void process_(float value);
+  /// The source's change since its last reading, which becomes the new baseline.
+  float take_change_(float value);
   /// Close the running period. `contiguous` is false when periods were missed, so the total is not for the last one.
   void end_period_(bool contiguous);
+  /// Publish the restored state.
+  void publish_();
 #ifdef USE_TIME
   void check_period_();
+  /// Settle the change counted since boot once the clock says whether the restored period is still running.
+  void settle_boot_change_(bool same_period, bool contiguous);
 #endif
-  void save_();
+  void save_running_();
+  void save_period_();
 
   sensor::Sensor *source_;
 #ifdef USE_TIME
   time::RealTimeClock *clock_{nullptr};
 #endif
-  ESPPreferenceObject pref_;
-  PeriodDeltaState state_{};
+  ESPPreferenceObject running_pref_;
+  ESPPreferenceObject period_pref_;
+  PeriodDeltaRunning running_{};
+  PeriodDeltaPeriodState period_state_{};
   uint32_t interval_ms_{0};
+#ifdef USE_TIME
+  /// Start of the next period, 0 until the clock is valid.
+  uint32_t next_start_{0};
+  /// The source's first change after boot, from its last reading before the reboot
+  float boot_gap_{0.0f};
+  /// The source's later changes since boot
+  float boot_change_{0.0f};
+#endif
   PeriodDeltaPeriod period_{PERIOD_DELTA_PERIOD_DAILY};
   PeriodDeltaReport report_{PERIOD_DELTA_REPORT_CURRENT};
   bool restore_{true};
+#ifdef USE_TIME
+  /// A restored period waits for a valid time to learn whether it is still running.
+  bool restored_pending_{false};
+  bool boot_reading_seen_{false};
+#endif
+  /// The scheduler runs an interval first within seconds, so that run does not end the first period.
+  bool interval_started_{false};
 };
 
 }  // namespace esphome::period_delta

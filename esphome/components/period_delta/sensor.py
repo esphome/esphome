@@ -18,6 +18,7 @@ from esphome.const import (
     STATE_CLASS_TOTAL_INCREASING,
 )
 from esphome.core.entity_helpers import inherit_property_from
+from esphome.schema_extractors import SCHEMA_EXTRACT, schema_extractor
 from esphome.types import ConfigType
 
 period_delta_ns = cg.esphome_ns.namespace("period_delta")
@@ -53,17 +54,29 @@ PERIOD_SCHEMA: cv.Schema = BASE_SCHEMA.extend(
     }
 )
 
+# The C++ side holds the interval in 32 bits, and 2^32 - 1 ms means a timer that never runs.
+_INTERVAL = cv.All(
+    cv.positive_time_period_milliseconds,
+    cv.Range(min=cv.TimePeriod(seconds=1), max=cv.TimePeriod(milliseconds=2**32 - 2)),
+)
+
 INTERVAL_SCHEMA: cv.Schema = BASE_SCHEMA.extend(
     {
-        cv.Required(CONF_INTERVAL): cv.All(
-            cv.positive_time_period_milliseconds,
-            cv.Range(min=cv.TimePeriod(seconds=1)),
-        ),
+        cv.Required(CONF_INTERVAL): _INTERVAL,
     }
 )
 
 
+@schema_extractor("schema")
 def _validate_schema(config: ConfigType) -> ConfigType:
+    if config is SCHEMA_EXTRACT:
+        return BASE_SCHEMA.extend(
+            {
+                cv.Optional(CONF_TIME_ID): cv.use_id(time.RealTimeClock),
+                cv.Optional(CONF_PERIOD): cv.enum(PERIODS, lower=True),
+                cv.Optional(CONF_INTERVAL): _INTERVAL,
+            }
+        )
     # Only calendar periods need a clock, so the time id is generated for them alone.
     if CONF_INTERVAL in config:
         return INTERVAL_SCHEMA(config)

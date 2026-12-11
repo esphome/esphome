@@ -10,6 +10,9 @@ namespace esphome::period_delta {
 ESPHOME_LOG_TAG(TAG, "period_delta");
 
 static constexpr uint32_t PERIOD_TIMER_ID = 0;
+// Preference versions, so these records do not share a key with the sensor's own (on_value_range uses version 0)
+static constexpr uint32_t RUNNING_PREF_VERSION = 0x50445231;  // "PDR1"
+static constexpr uint32_t PERIOD_PREF_VERSION = 0x50445031;   // "PDP1"
 static constexpr time_t SECONDS_PER_HOUR = 60 * 60;
 static constexpr time_t SECONDS_PER_DAY = 24 * SECONDS_PER_HOUR;
 // Caps each wait so it fits a 32 bit millisecond timeout and clock drift is corrected at least daily.
@@ -77,24 +80,34 @@ time_t next_period_start(time_t start, PeriodDeltaPeriod period) {
 
 void PeriodDeltaSensor::setup() {
   if (this->restore_) {
-    this->pref_ = this->make_entity_preference<PeriodDeltaState>();
-    this->pref_.load(&this->state_);
-  }
-  if (this->report_ == PERIOD_DELTA_REPORT_CURRENT) {
-    this->publish_state(this->state_.total);
-  } else if (!std::isnan(this->state_.previous)) {
-    this->publish_state(this->state_.previous);
+    this->running_pref_ = this->make_entity_preference<PeriodDeltaRunning>(RUNNING_PREF_VERSION);
+    this->running_pref_.load(&this->running_);
+    this->period_pref_ = this->make_entity_preference<PeriodDeltaPeriodState>(PERIOD_PREF_VERSION);
+    this->period_pref_.load(&this->period_state_);
   }
 
 #ifdef USE_TIME
   if (this->clock_ != nullptr) {
+    this->restored_pending_ = this->period_state_.start != 0;
+    // A restored period is published once the clock says whether it is still running.
+    if (!this->restored_pending_)
+      this->publish_();
     this->check_period_();
     // A clock sync can move the time into another period.
     this->clock_->add_on_time_sync_callback([this]() { this->check_period_(); });
   } else
 #endif
   {
-    this->set_interval(PERIOD_TIMER_ID, this->interval_ms_, [this]() { this->end_period_(true); });
+    // Intervals are measured from boot, so a running total saved by an earlier boot belongs to none of them.
+    this->running_ = PeriodDeltaRunning{};
+    this->publish_();
+    this->set_interval(PERIOD_TIMER_ID, this->interval_ms_, [this]() {
+      if (this->interval_started_) {
+        this->end_period_(true);
+      } else {
+        this->interval_started_ = true;
+      }
+    });
   }
 
   this->source_->add_on_state_callback([this](float value) { this->process_(value); });
@@ -122,37 +135,62 @@ void PeriodDeltaSensor::dump_config() {
 }
 
 void PeriodDeltaSensor::reset() {
-  this->state_.total = 0.0f;
+  this->running_.total = 0.0f;
   if (this->report_ == PERIOD_DELTA_REPORT_CURRENT)
     this->publish_state(0.0f);
-  this->save_();
+  this->save_running_();
+}
+
+void PeriodDeltaSensor::publish_() {
+  if (this->report_ == PERIOD_DELTA_REPORT_CURRENT) {
+    this->publish_state(this->running_.total);
+  } else if (!std::isnan(this->period_state_.previous)) {
+    this->publish_state(this->period_state_.previous);
+  }
+}
+
+float PeriodDeltaSensor::take_change_(float value) {
+  const float last = this->running_.last_source;
+  if (std::isnan(last) || value >= last) {
+    this->running_.last_source = value;
+    return std::isnan(last) ? 0.0f : value - last;
+  }
+  // A large drop of a positive total is the source starting again from zero, so all of its new value is change.
+  if (last > 0.0f && value < last * RESET_RATIO) {
+    this->running_.last_source = value;
+    return value;
+  }
+  // A small drop keeps the higher value, so the rise back to it is not counted twice.
+  return 0.0f;
 }
 
 void PeriodDeltaSensor::process_(float value) {
   if (!std::isfinite(value))
     return;
-  const float last = this->state_.last_source;
-  if (std::isnan(last)) {
-    this->state_.last_source = value;
-  } else if (value >= last) {
-    this->state_.total += value - last;
-    this->state_.last_source = value;
-  } else if (value < last * RESET_RATIO) {
-    // The source started again from zero, so all of its new value is change.
-    this->state_.total += value;
-    this->state_.last_source = value;
+#ifdef USE_TIME
+  if (this->clock_ != nullptr) {
+    // A reading after a boundary belongs to the new period, even when the boundary's timer has not run yet.
+    if (this->next_start_ != 0 && this->clock_->timestamp_now() >= static_cast<time_t>(this->next_start_))
+      this->check_period_();
+    if (this->restored_pending_) {
+      (this->boot_reading_seen_ ? this->boot_change_ : this->boot_gap_) += this->take_change_(value);
+      this->boot_reading_seen_ = true;
+      return;
+    }
   }
-  // A small drop keeps the higher value, so the rise back to it is not counted twice.
+#endif
+  this->running_.total += this->take_change_(value);
   if (this->report_ == PERIOD_DELTA_REPORT_CURRENT)
-    this->publish_state(this->state_.total);
-  this->save_();
+    this->publish_state(this->running_.total);
+  this->save_running_();
 }
 
 void PeriodDeltaSensor::end_period_(bool contiguous) {
-  this->state_.previous = contiguous ? this->state_.total : NAN;
-  this->state_.total = 0.0f;
-  this->publish_state(this->report_ == PERIOD_DELTA_REPORT_CURRENT ? 0.0f : this->state_.previous);
-  this->save_();
+  this->period_state_.previous = contiguous ? this->running_.total : NAN;
+  this->running_.total = 0.0f;
+  this->publish_state(this->report_ == PERIOD_DELTA_REPORT_CURRENT ? 0.0f : this->period_state_.previous);
+  this->save_running_();
+  this->save_period_();
 }
 
 #ifdef USE_TIME
@@ -161,25 +199,57 @@ void PeriodDeltaSensor::check_period_() {
   if (!now.is_valid())
     return;
   const time_t start = period_start(now, this->period_);
-  const uint32_t stored_start = this->state_.period_start;
-  if (stored_start != static_cast<uint32_t>(start)) {
-    this->state_.period_start = start;
+  const uint32_t stored_start = this->period_state_.start;
+  const bool same_period = stored_start == static_cast<uint32_t>(start);
+  // A change of daylight saving time can move the next start, but not past the stored start's next period.
+  const bool contiguous = stored_start != 0 && static_cast<uint32_t>(start) > stored_start &&
+                          start <= next_period_start(stored_start, this->period_);
+  if (!same_period) {
+    this->period_state_.start = start;
     if (stored_start == 0) {
       // The first valid time: what was counted since boot belongs to this period.
-      this->save_();
+      this->save_period_();
     } else {
-      this->end_period_(next_period_start(stored_start, this->period_) == start);
+      this->end_period_(contiguous);
     }
   }
-  const time_t remaining = next_period_start(start, this->period_) - now.timestamp;
-  const uint32_t wait_seconds = std::clamp<time_t>(remaining, 1, MAX_WAIT_SECONDS);
+  if (this->restored_pending_)
+    this->settle_boot_change_(same_period, contiguous);
+  const time_t next = next_period_start(start, this->period_);
+  this->next_start_ = next;
+  const uint32_t wait_seconds = std::clamp<time_t>(next - now.timestamp, 1, MAX_WAIT_SECONDS);
   this->set_timeout(PERIOD_TIMER_ID, wait_seconds * 1000, [this]() { this->check_period_(); });
+}
+
+void PeriodDeltaSensor::settle_boot_change_(bool same_period, bool contiguous) {
+  this->restored_pending_ = false;
+  if (same_period || contiguous) {
+    // The rise while the device was off is counted in this period, as it is without a reboot.
+    this->running_.total += this->boot_gap_;
+  } else if (!this->boot_reading_seen_) {
+    // Whole periods were missed: the source's rise over them belongs to none of the periods reported.
+    this->running_.last_source = NAN;
+  }
+  this->running_.total += this->boot_change_;
+  this->boot_gap_ = 0.0f;
+  this->boot_change_ = 0.0f;
+  if (same_period) {
+    this->publish_();
+  } else if (this->report_ == PERIOD_DELTA_REPORT_CURRENT) {
+    this->publish_state(this->running_.total);
+  }
+  this->save_running_();
 }
 #endif
 
-void PeriodDeltaSensor::save_() {
+void PeriodDeltaSensor::save_running_() {
   if (this->restore_)
-    this->pref_.save(&this->state_);
+    this->running_pref_.save(&this->running_);
+}
+
+void PeriodDeltaSensor::save_period_() {
+  if (this->restore_)
+    this->period_pref_.save(&this->period_state_);
 }
 
 }  // namespace esphome::period_delta
