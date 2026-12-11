@@ -60,7 +60,11 @@ void ZigbeeLight::setup() {
     this->level_forwarder_ = new ZigbeeOnValueForwarder<uint8_t, ZigbeeLight>(this, EZB_ZCL_ATTR_TYPE_UINT8,
                                                                               &ZigbeeLight::apply_level_, false);
     this->zb_->add_cluster(this->endpoint_id_, EZB_ZCL_CLUSTER_ID_LEVEL, EZB_ZCL_CLUSTER_SERVER);
-    uint8_t level_value = brightness_to_level(values.get_brightness());
+    float brightness = values.get_brightness();
+    if (values.get_color_mode() & light::ColorCapability::RGB) {
+      brightness *= values.get_color_brightness();
+    }
+    uint8_t level_value = brightness_to_level(brightness);
     this->zb_->add_attr(this->level_forwarder_, this->endpoint_id_, EZB_ZCL_CLUSTER_ID_LEVEL, EZB_ZCL_CLUSTER_SERVER,
                         EZB_ZCL_ATTR_LEVEL_CURRENT_LEVEL_ID, 0, 0, 0, level_value);
 
@@ -193,6 +197,7 @@ void ZigbeeLight::apply_level_(uint8_t level) {
   }
   float brightness = level_to_brightness(level);
   this->next_call_.set_brightness(brightness);
+  this->next_call_.set_color_brightness_if_supported(brightness);
   this->schedule_call_();
 }
 
@@ -333,7 +338,11 @@ void ZigbeeLight::set_attr_internal() {
     ezb_zcl_set_attr_value(this->endpoint_id_, EZB_ZCL_CLUSTER_ID_ON_OFF, EZB_ZCL_CLUSTER_SERVER,
                            EZB_ZCL_ATTR_ON_OFF_ON_OFF_ID, EZB_ZCL_STD_MANUF_CODE, &on, false);
     if (this->level_forwarder_ && color_mode & light::ColorCapability::BRIGHTNESS) {
-      uint8_t level = brightness_to_level(values.get_brightness());
+      float brightness = values.get_brightness();
+      if (color_mode & light::ColorCapability::RGB) {
+        brightness *= values.get_color_brightness();
+      }
+      uint8_t level = brightness_to_level(brightness);
       ezb_zcl_set_attr_value(this->endpoint_id_, EZB_ZCL_CLUSTER_ID_LEVEL, EZB_ZCL_CLUSTER_SERVER,
                              EZB_ZCL_ATTR_LEVEL_CURRENT_LEVEL_ID, EZB_ZCL_STD_MANUF_CODE, &level, false);
     }
