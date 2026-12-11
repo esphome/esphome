@@ -1,0 +1,60 @@
+esphome:
+  name: thermostat-action-stops-itself
+host:
+api:
+logger:
+  level: DEBUG
+
+switch:
+  - platform: template
+    name: "Obstacle"
+    id: obstacle
+    optimistic: true
+    # Handled after any step a stopped action would still run
+    on_turn_off:
+      - logger.log: "OBSTACLE OFF"
+
+sensor:
+  - platform: template
+    id: room_temperature
+    lambda: "return 20.0;"
+    update_interval: 500ms
+  - platform: template
+    id: room_humidity
+    lambda: "return 50.0;"
+    update_interval: 500ms
+
+# Each action switches the thermostat away when the obstacle is on, which stops it before its last step
+climate:
+  - platform: thermostat
+    id: test_thermostat
+    name: "Test Thermostat"
+    sensor: room_temperature
+    humidity_sensor: room_humidity
+    min_idle_time: 0s
+    min_heating_off_time: 0s
+    min_heating_run_time: 0s
+    idle_action:
+      - logger.log: "IDLE RAN"
+    heat_action:
+      - if:
+          condition:
+            switch.is_on: obstacle
+          then:
+            - climate.control:
+                id: test_thermostat
+                mode: "OFF"
+      # The thermostat runs a timer for at least 1s, so the change to idle stops this action here
+      - delay: 2s
+      - logger.log: "HEAT REST"
+    humidity_control_humidify_action:
+      - if:
+          condition:
+            switch.is_on: obstacle
+          then:
+            - climate.control:
+                id: test_thermostat
+                target_humidity: 30%
+      - logger.log: "HUMIDIFY REST"
+    humidity_control_off_action:
+      - logger.log: "HUMIDITY OFF RAN"
