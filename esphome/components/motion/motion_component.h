@@ -161,54 +161,56 @@ class MotionComponent : public PollingComponent {
 
 // --- Actions ---
 
-template<typename... Ts> class CalibrateLevelAction final : public Action<Ts...> {
+/// Shared by the calibrate actions: the parent, the save flag and the on_success and on_error automations
+class CalibrateActionBase {
  public:
-  explicit CalibrateLevelAction(MotionComponent *parent) : parent_(parent) {}
+  explicit CalibrateActionBase(MotionComponent *parent) : parent_(parent) {}
   void set_save(bool save) { this->save_ = save; }
-  Trigger<> *get_success_trigger() { return &this->success_trigger_; }
-  Trigger<> *get_error_trigger() { return &this->error_trigger_; }
+#ifdef USE_MOTION_CALIBRATE_ON_SUCCESS
+  void set_on_success(void (*callback)()) { this->on_success_ = callback; }
+#endif
+#ifdef USE_MOTION_CALIBRATE_ON_ERROR
+  void set_on_error(void (*callback)()) { this->on_error_ = callback; }
+#endif
 
  protected:
-  void play(const Ts &...) override {
-    if (this->parent_->calibrate_level()) {
-      // if not saving, calibration success is enough. If save required only report success after that succeeds too.
-      if (!this->save_ || this->parent_->save_calibration()) {
-        this->success_trigger_.trigger();
-        return;
-      }
-    }
-    this->error_trigger_.trigger();
+  /// Runs on_success or on_error; with save set, success also needs the save to succeed
+  void report_(bool calibrated) {
+    const bool success = calibrated && (!this->save_ || this->parent_->save_calibration());
+#ifdef USE_MOTION_CALIBRATE_ON_SUCCESS
+    if (success && this->on_success_ != nullptr)
+      this->on_success_();
+#endif
+#ifdef USE_MOTION_CALIBRATE_ON_ERROR
+    if (!success && this->on_error_ != nullptr)
+      this->on_error_();
+#endif
   }
 
   MotionComponent *parent_;
-  Trigger<> success_trigger_;
-  Trigger<> error_trigger_;
+#ifdef USE_MOTION_CALIBRATE_ON_SUCCESS
+  void (*on_success_)(){nullptr};
+#endif
+#ifdef USE_MOTION_CALIBRATE_ON_ERROR
+  void (*on_error_)(){nullptr};
+#endif
   bool save_{false};
 };
 
-template<typename... Ts> class CalibrateHeadingAction final : public Action<Ts...> {
+template<typename... Ts> class CalibrateLevelAction final : public Action<Ts...>, public CalibrateActionBase {
  public:
-  explicit CalibrateHeadingAction(MotionComponent *parent) : parent_(parent) {}
-  void set_save(bool save) { this->save_ = save; }
-  Trigger<> *get_success_trigger() { return &this->success_trigger_; }
-  Trigger<> *get_error_trigger() { return &this->error_trigger_; }
+  using CalibrateActionBase::CalibrateActionBase;
 
  protected:
-  void play(const Ts &...) override {
-    if (this->parent_->calibrate_heading()) {
-      // if not saving, calibration success is enough. If save required only report success after that succeeds too.
-      if (!this->save_ || this->parent_->save_calibration()) {
-        this->success_trigger_.trigger();
-        return;
-      }
-    }
-    this->error_trigger_.trigger();
-  }
+  void play(const Ts &...) override { this->report_(this->parent_->calibrate_level()); }
+};
 
-  MotionComponent *parent_;
-  Trigger<> success_trigger_;
-  Trigger<> error_trigger_;
-  bool save_{false};
+template<typename... Ts> class CalibrateHeadingAction final : public Action<Ts...>, public CalibrateActionBase {
+ public:
+  using CalibrateActionBase::CalibrateActionBase;
+
+ protected:
+  void play(const Ts &...) override { this->report_(this->parent_->calibrate_heading()); }
 };
 
 }  // namespace esphome::motion
