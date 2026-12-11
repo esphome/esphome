@@ -14,43 +14,6 @@ void OpenthermBoilerHub::setup() {
     return;
   }
   this->opentherm_->listen();
-
-#ifdef USE_NUMBER
-  if (this->modulation_level_number_ != nullptr) {
-    this->modulation_level_pref_ = this->modulation_level_number_->make_entity_preference<float>();
-    float restored;
-    if (this->modulation_level_pref_.load(&restored)) {
-      this->modulation_level_ = restored;
-      this->modulation_level_number_->publish_state(restored);
-    }
-  }
-  if (this->boiler_temperature_number_ != nullptr) {
-    this->boiler_temperature_pref_ = this->boiler_temperature_number_->make_entity_preference<float>();
-    float restored;
-    if (this->boiler_temperature_pref_.load(&restored)) {
-      this->boiler_temperature_ = restored;
-      this->boiler_temperature_number_->publish_state(restored);
-    }
-  }
-#endif
-}
-
-void OpenthermBoilerHub::set_modulation_level(float level) {
-  this->modulation_level_ = level;
-#ifdef USE_NUMBER
-  if (this->modulation_level_number_ != nullptr) {
-    this->modulation_level_pref_.save(&level);
-  }
-#endif
-}
-
-void OpenthermBoilerHub::set_boiler_temperature(float temperature) {
-  this->boiler_temperature_ = temperature;
-#ifdef USE_NUMBER
-  if (this->boiler_temperature_number_ != nullptr) {
-    this->boiler_temperature_pref_.save(&temperature);
-  }
-#endif
 }
 
 void OpenthermBoilerHub::loop() {
@@ -114,27 +77,6 @@ bool accept_write(OpenthermData &data) {
 
 }  // namespace
 
-bool OpenthermBoilerHub::handle_remote_parameter_(OpenthermData &data, int8_t min, int8_t max, float &value) {
-  if (data.type == MessageType::READ_DATA) {
-    data.type = MessageType::READ_ACK;
-    data.set_f88(value);
-    return false;
-  }
-  if (data.type != MessageType::WRITE_DATA) {
-    invalidate_response(data, MessageType::DATA_INVALID);
-    return false;
-  }
-  float const requested = data.get_f88();
-  if (requested < min || requested > max) {
-    // DATA_INVALID keeps the rejected value, so the thermostat can tell what was refused.
-    data.type = MessageType::DATA_INVALID;
-    return false;
-  }
-  value = requested;
-  data.type = MessageType::WRITE_ACK;
-  return true;
-}
-
 void OpenthermBoilerHub::build_response_(OpenthermData &data) {
   switch (data.id) {
     case MessageId::STATUS:
@@ -190,33 +132,6 @@ void OpenthermBoilerHub::build_response_(OpenthermData &data) {
         data.set_f88(this->boiler_temperature_);
       }
       break;
-    case MessageId::DHW_BOUNDS:
-      if (accept_read(data)) {
-        data.valueHB = static_cast<uint8_t>(this->dhw_setpoint_max_);
-        data.valueLB = static_cast<uint8_t>(this->dhw_setpoint_min_);
-      }
-      break;
-    case MessageId::CH_BOUNDS:
-      if (accept_read(data)) {
-        data.valueHB = static_cast<uint8_t>(this->max_ch_setpoint_max_);
-        data.valueLB = static_cast<uint8_t>(this->max_ch_setpoint_min_);
-      }
-      break;
-    case MessageId::DHW_SETPOINT:
-      if (this->handle_remote_parameter_(data, this->dhw_setpoint_min_, this->dhw_setpoint_max_, this->dhw_setpoint_)) {
-#ifdef USE_SENSOR
-        PUBLISH_STATE(this->dhw_setpoint_sensor_, this->dhw_setpoint_);
-#endif
-      }
-      break;
-    case MessageId::MAX_CH_SETPOINT:
-      if (this->handle_remote_parameter_(data, this->max_ch_setpoint_min_, this->max_ch_setpoint_max_,
-                                         this->max_ch_setpoint_)) {
-#ifdef USE_SENSOR
-        PUBLISH_STATE(this->max_ch_setpoint_sensor_, this->max_ch_setpoint_);
-#endif
-      }
-      break;
     case MessageId::THERMOSTAT_OT_VERSION:
     case MessageId::THERMOSTAT_PRODUCT_VERSION:
       // The thermostat announcing its own versions: acknowledged, nothing to store.
@@ -254,11 +169,8 @@ void OpenthermBoilerHub::dump_config() {
   LOG_PIN("  Out Pin: ", this->out_pin_);
   ESP_LOGCONFIG(TAG,
                 "  DHW present: %s\n"
-                "  MemberID: %u\n"
-                "  DHW setpoint bounds: %d..%d °C\n"
-                "  Max CH setpoint bounds: %d..%d °C",
-                YESNO(this->dhw_present_), static_cast<unsigned>(this->member_id_), this->dhw_setpoint_min_,
-                this->dhw_setpoint_max_, this->max_ch_setpoint_min_, this->max_ch_setpoint_max_);
+                "  MemberID: %u",
+                YESNO(this->dhw_present_), static_cast<unsigned>(this->member_id_));
 }
 
 }  // namespace esphome::opentherm_boiler
