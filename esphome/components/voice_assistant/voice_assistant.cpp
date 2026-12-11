@@ -1396,9 +1396,12 @@ const Configuration &VoiceAssistant::get_configuration() {
 
 #ifdef USE_MICRO_WAKE_WORD
   if (this->micro_wake_word_) {
-    this->config_.max_active_wake_words = 1;
+    // on_set_configuration() enables every requested wake word, and micro_wake_word runs all enabled
+    // models at once, so any number of the available wake words can be active together.
+    auto wake_words = this->micro_wake_word_->get_wake_words();
+    this->config_.max_active_wake_words = wake_words.size();
 
-    for (auto &model : this->micro_wake_word_->get_wake_words()) {
+    for (auto &model : wake_words) {
       if (model->is_enabled()) {
         this->config_.active_wake_words.push_back(model->get_id());
       }
