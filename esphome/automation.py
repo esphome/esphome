@@ -1208,6 +1208,8 @@ Automation = cg.esphome_ns.class_("Automation")
 TriggerForwarder = cg.esphome_ns.class_("TriggerForwarder")
 TriggerOnTrueForwarder = cg.esphome_ns.class_("TriggerOnTrueForwarder")
 TriggerOnFalseForwarder = cg.esphome_ns.class_("TriggerOnFalseForwarder")
+TriggerTarget = cg.esphome_ns.class_("TriggerTarget")
+TriggerTargetOp = cg.esphome_ns.enum("TriggerTargetOp", is_class=True)
 
 LambdaCondition = cg.esphome_ns.class_("LambdaCondition", Condition)
 StatelessLambdaCondition = cg.esphome_ns.class_("StatelessLambdaCondition", Condition)
@@ -2186,8 +2188,8 @@ def _automation_from_plan(
 def _is_direct(plan: list[MockObj | list[_InlineAction]], config: ConfigType) -> bool:
     """Whether a callback automation is all inline actions, so it needs no objects.
 
-    Without a Trigger or an automation id set by hand nothing can reach such an automation
-    to stop it, so no stop checks are needed either. Only for callers that create no Trigger.
+    Nothing can stop it partway: only a Trigger or an automation id set by hand reaches it, and
+    stopping a TriggerTarget does not cut its function short. So it needs no stop checks.
     """
     return (
         not config[CONF_AUTOMATION_ID].is_manual
@@ -2344,6 +2346,43 @@ async def build_trigger_callback(
     call = _when_call(when, parent)
     plan = await _build_automation_plan(args, config)
     return await _trigger_callback(plan, args, config, params, forward, call, parent)
+
+
+async def build_trigger_target(args: TemplateArgsType, config: ConfigType) -> MockObj:
+    """Build ``config`` into a ``TriggerTarget<args>``, for a parent that stops or checks its automation.
+
+    Its function runs an all inline automation with no objects, else asks the Automation. Pass it to a
+    setter that takes ``TriggerTarget<args>`` by value and use it in place of a ``Trigger`` member:
+    ``cg.add(var.set_turn_on_action(await build_trigger_target([], conf)))``.
+    """
+    plan = await _build_automation_plan(args, config)
+    op = "esphome__op"
+    if (fn := _direct_function(plan, args, config)) is not None:
+        values = ", ".join(f"*{name}" for _, name in args)
+        statements = [
+            f"if ({op} == {TriggerTargetOp.TRIGGER_TARGET_OP_TRIGGER})",
+            f"  {fn}({values});",
+            "return false;",
+        ]
+    else:
+        automation = parent_ref(_automation_from_plan(plan, args, config))
+        call_args = ", ".join([str(automation), op, *(name for _, name in args)])
+        statements = [f"return trigger_target_automation({call_args});"]
+    params = [
+        (TriggerTargetOp, op),
+        *(
+            # type_identity_t makes const apply to a pointer type as a whole
+            (
+                cg.RawExpression(f"const std::type_identity_t<{cg.safe_exp(type_)}> *"),
+                name,
+            )
+            for type_, name in args
+        ),
+    ]
+    target = apply_static_function(
+        config[CONF_AUTOMATION_ID], cg.bool_, params, statements, suffix="target"
+    )
+    return TriggerTarget.template(_args_templ(args))(target)
 
 
 async def _trigger_callback(
