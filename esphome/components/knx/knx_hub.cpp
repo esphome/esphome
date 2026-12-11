@@ -44,19 +44,30 @@ void KnxHub::loop() {
     this->set_timeout(STARTUP_TIMEOUT_ID, STARTUP_DELAY_MS + random_uint32() % STARTUP_DELAY_RANDOM_MS,
                       [this]() { this->startup_index_ = 0; });
   }
-  // Both loops stop when the send queue is full and carry on in the next pass
+  if (this->startup_index_ == STARTUP_WAITING)
+    return;
+  // All three loops stop when the send queue is full and carry on in the next pass
   const size_t listener_count = this->listeners_.size();
   while (this->startup_index_ < listener_count) {
+    if (!this->transport_->can_send())
+      return;
     const Listener &listener = this->listeners_[this->startup_index_];
-    if (listener.read_on_boot && !this->group_read(listener.group_address))
+    if (listener.read_on_boot)
+      this->group_read(listener.group_address);
+    this->startup_index_++;
+  }
+  while (this->startup_index_ < listener_count + this->exposes_.size()) {
+    if (!this->transport_->can_send() || !this->exposes_[this->startup_index_ - listener_count].invoke(true))
       return;
     this->startup_index_++;
   }
-  while (this->startup_index_ < listener_count + this->announcers_.size()) {
-    if (!this->announcers_[this->startup_index_ - listener_count].invoke())
+  if (!this->flush_requested_)
+    return;
+  for (const auto &expose : this->exposes_) {
+    if (!this->transport_->can_send() || !expose.invoke(false))
       return;
-    this->startup_index_++;
   }
+  this->flush_requested_ = false;
 }
 
 void KnxHub::dump_config() {
@@ -72,8 +83,14 @@ void KnxHub::dump_config() {
 
 void KnxHub::on_telegram_(const Telegram &t) {
   // A router or a switch may send this node's own telegrams back to it
-  if (t.source == this->individual_address_)
+  if (t.source == this->individual_address_) {
+    if (this->own_address_log_.allow(App.get_loop_component_start_time())) {
+      char buf[ADDRESS_STR_SIZE];
+      ESP_LOGD(TAG, "Ignored a telegram sent from this node's own address %s; no other device may use it",
+               format_individual_address(t.source, buf, sizeof(buf)));
+    }
     return;
+  }
 #if ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_VERBOSE
   char source[ADDRESS_STR_SIZE];
   char destination[ADDRESS_STR_SIZE];
@@ -115,8 +132,12 @@ bool KnxHub::send_value_(uint16_t group_address, Service service, Dpt dpt, float
 }
 
 bool KnxHub::send_raw_(uint16_t group_address, Service service, const uint8_t *data, size_t len, bool small_payload) {
-  if (len > MAX_PAYLOAD || (small_payload && len != 1))
+  if (len > MAX_PAYLOAD || (small_payload && (len != 1 || data[0] > SMALL_PAYLOAD_MAX))) {
+    char buf[ADDRESS_STR_SIZE];
+    ESP_LOGW(TAG, "%s: %u byte(s) of data do not fit a telegram, nothing sent",
+             format_group_address(group_address, buf, sizeof(buf)), static_cast<unsigned>(len));
     return false;
+  }
   Telegram t;
   t.destination = group_address;
   t.service = service;

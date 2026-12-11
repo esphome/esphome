@@ -59,22 +59,27 @@ bool KnxIpTransport::open_() {
   return true;
 }
 
+void KnxIpTransport::close_() {
+  this->socket_.reset();
+  // A command sent minutes late does more harm than one that is lost
+  this->queue_.clear();
+}
+
 void KnxIpTransport::loop(uint32_t now) {
   if (!network::is_connected()) {
     if (this->socket_ != nullptr) {
       // The multicast membership is lost with the link; start again when it returns
       ESP_LOGD(TAG, "Network lost");
-      this->socket_.reset();
+      this->close_();
       this->open_retry_.reset();
-      // A command sent minutes late does more harm than one that is lost
-      this->queue_.clear();
     }
     return;
   }
   if (this->socket_ == nullptr && (!this->open_retry_.allow(now) || !this->open_()))
     return;
   this->receive_(now);
-  this->send_next_(now);
+  if (this->socket_ != nullptr)
+    this->send_next_(now);
 }
 
 void KnxIpTransport::receive_(uint32_t now) {
@@ -87,6 +92,11 @@ void KnxIpTransport::receive_(uint32_t now) {
     const ssize_t len = this->socket_->recvfrom(buf, sizeof(buf), nullptr, nullptr);
     if (len < 0) {
       this->receive_pending_ = false;
+      if (errno != EAGAIN && errno != EWOULDBLOCK) {
+        // The socket is broken; open_retry_ opens a new one
+        ESP_LOGW(TAG, "Receive failed: errno %d, reopening", errno);
+        this->close_();
+      }
       return;
     }
     RoutingFrame frame;
@@ -130,14 +140,10 @@ void KnxIpTransport::send_next_(uint32_t now) {
     this->busy_count_--;
     this->busy_decay_at_ += BUSY_DECAY_INTERVAL_MS;
   }
-  if (this->queue_.empty())
-    return;
-  if (this->busy_) {
-    if (static_cast<int32_t>(now - this->busy_until_) < 0)
-      return;
+  // Cleared even with nothing to send: a pause left set would look like a new one once millis() wraps
+  if (this->busy_ && static_cast<int32_t>(now - this->busy_until_) >= 0)
     this->busy_ = false;
-  }
-  if (!this->send_gap_.ready(now))
+  if (this->busy_ || this->queue_.empty() || !this->send_gap_.ready(now))
     return;
   uint8_t buf[MAX_KNXIP_FRAME];
   const size_t len = knxip_encode(this->queue_.front(), buf, sizeof(buf));

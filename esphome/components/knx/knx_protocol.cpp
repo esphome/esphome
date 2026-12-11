@@ -308,12 +308,15 @@ bool dpt_decode(Dpt dpt, const Telegram &t, float &value) {
       if (info.range != 0.0f)
         value = value * info.range / static_cast<float>((1u << (info.size * 8)) - 1);
       break;
-    case DptKind::DPT_KIND_SIGNED: {
-      // Sign-extend from the width of the type
-      const unsigned shift = 32 - info.size * 8;
-      value = static_cast<float>(static_cast<int32_t>(raw << shift) >> shift);
+    case DptKind::DPT_KIND_SIGNED:
+      if (info.size == 1) {
+        value = static_cast<float>(static_cast<int8_t>(raw));
+      } else if (info.size == 2) {
+        value = static_cast<float>(static_cast<int16_t>(raw));
+      } else {
+        value = static_cast<float>(static_cast<int32_t>(raw));
+      }
       break;
-    }
     case DptKind::DPT_KIND_FLOAT:
       if (info.size == 2) {
         if (raw == DPT9_INVALID)

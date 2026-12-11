@@ -18,6 +18,7 @@ class KnxIpTransport final : public KnxTransport {
   void loop(uint32_t now) override;
   bool send(const Telegram &t) override { return this->socket_ != nullptr && this->queue_.push(t); }
   bool is_ready() const override { return this->socket_ != nullptr; }
+  bool can_send() const override { return this->socket_ != nullptr && this->queue_.size() < QUEUE_SIZE; }
   void dump_config() override;
 
  protected:
@@ -27,6 +28,7 @@ class KnxIpTransport final : public KnxTransport {
   static constexpr uint32_t SEND_GAP_MS = 20;
 
   bool open_();
+  void close_();
   void receive_(uint32_t now);
   void on_busy_(uint32_t now, uint16_t wait_ms);
   void send_next_(uint32_t now);

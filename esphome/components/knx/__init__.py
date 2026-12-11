@@ -62,7 +62,7 @@ _DPT_MAIN = (1, 2, 3, 5, 6, 7, 8, 9, 12, 13, 14, 17, 18, 20)
 _DPT_SCALED = ((5, 1), (5, 3))
 
 register_listener = cg.slot_list("KNX_LISTENER_COUNT", "register_listener", DOMAIN)
-_register_announcer = cg.slot_list("KNX_ANNOUNCER_COUNT", "register_announcer", DOMAIN)
+_register_expose = cg.slot_list("KNX_EXPOSE_COUNT", "register_expose", DOMAIN)
 
 
 def register_listeners(
@@ -341,11 +341,11 @@ async def _expose_to_code(hub: MockObj, config: ConfigType) -> None:
         state_address,
         dpt_expression(config.get(CONF_DPT, "DPT_1")),
         config.get(CONF_DELTA, 0.0),
+        config[CONF_SEND_ON_BOOT],
     )
     cg.add(expose.attach(entity))
     cg.add(register_listener(hub, state_address, expose))
-    if config[CONF_SEND_ON_BOOT]:
-        cg.add(_register_announcer(hub, expose))
+    cg.add(_register_expose(hub, expose))
     if (interval := config.get(CONF_INTERVAL)) is not None:
         cg.add(hub.resend_every(interval.total_milliseconds, expose))
 

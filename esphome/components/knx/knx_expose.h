@@ -21,8 +21,8 @@ namespace esphome::knx {
 /// to a read request.
 class KnxExpose final {
  public:
-  KnxExpose(KnxHub *hub, uint16_t address, Dpt dpt, float delta)
-      : hub_(hub), delta_(delta), address_(address), dpt_(dpt) {}
+  KnxExpose(KnxHub *hub, uint16_t address, Dpt dpt, float delta, bool send_on_boot)
+      : hub_(hub), delta_(delta), address_(address), dpt_(dpt), send_on_boot_(send_on_boot) {}
 
 #ifdef USE_BINARY_SENSOR
   void attach(binary_sensor::BinarySensor *entity) {
@@ -45,28 +45,35 @@ class KnxExpose final {
 
   void on_state(float value) {
     this->value_ = value;
-    // A value that could not be sent stays "changed" and goes out with the next state
     if (value != this->last_sent_ && !(std::abs(value - this->last_sent_) < this->delta_))
       this->resend();
   }
 
-  /// Send the current value whether it changed or not.
+  /// Send the current value whether it changed or not. A value that cannot be sent now is sent by
+  /// flush() once the transport can take it.
   void resend() {
-    if (this->hub_->group_write(this->address_, this->dpt_, this->value_))
+    // Nothing is sent while the entity has no state
+    this->unsent_ = !std::isnan(this->value_);
+    if (!this->unsent_)
+      return;
+    if (this->hub_->can_send() && this->hub_->group_write(this->address_, this->dpt_, this->value_)) {
       this->last_sent_ = this->value_;
+      this->unsent_ = false;
+    } else {
+      this->hub_->request_flush();
+    }
   }
 
-  /// Send the current value after the transport came up. Returns false to be called again.
-  bool announce() {
-    if (std::isnan(this->value_))
-      return true;  // no state yet; it is sent when the entity gets one
-    this->resend();
-    return this->last_sent_ == this->value_;
+  /// Called by the hub when the transport can take a telegram: with startup after the transport came
+  /// up, otherwise to send a value that is still waiting. Returns false to be called again.
+  bool flush(bool startup) {
+    if (this->unsent_ || (startup && this->send_on_boot_))
+      this->resend();
+    return !this->unsent_;
   }
 
   void on_telegram(const Telegram &t) {
-    // Nothing is sent while the entity has no state
-    if (t.service == Service::SERVICE_READ)
+    if (t.service == Service::SERVICE_READ && !std::isnan(this->value_))
       this->hub_->group_response(this->address_, this->dpt_, this->value_);
   }
 
@@ -77,6 +84,9 @@ class KnxExpose final {
   float delta_;
   uint16_t address_;
   Dpt dpt_;
+  bool send_on_boot_;
+  // The current value still has to be sent
+  bool unsent_{false};
 };
 
 #ifdef USE_SWITCH

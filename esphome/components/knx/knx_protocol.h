@@ -114,6 +114,9 @@ enum class Dpt : uint8_t {
   DPT_20 = DPT_5,
 };
 
+// Largest value that fits beside the service bits
+inline constexpr uint8_t SMALL_PAYLOAD_MAX = 0x3F;
+
 // In DPT 18.001 this bit asks the receiver to store the scene instead of calling it
 inline constexpr uint8_t SCENE_LEARN = 0x80;
 inline constexpr uint8_t SCENE_NUMBER_MASK = 0x3F;

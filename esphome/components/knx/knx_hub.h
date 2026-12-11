@@ -37,13 +37,17 @@ class KnxHub final : public Component {
          read_on_boot});
   }
 
-  /// Call `target->announce()` each time the transport comes up. It returns false when the send queue
-  /// was full, and is then called again.
-  template<typename T, size_t N = KNX_ANNOUNCER_COUNT>
+  /// Register an object that sends its own state. `target->flush(true)` is called each time the
+  /// transport comes up, and `target->flush(false)` after request_flush(), each time the transport can
+  /// take a telegram. It returns false to be called again.
+  template<typename T, size_t N = KNX_EXPOSE_COUNT>
     requires(N > 0)
-  void register_announcer(T *target) {
-    this->announcers_.push_back({target, [](void *self) { return static_cast<T *>(self)->announce(); }});
+  void register_expose(T *target) {
+    this->exposes_.push_back({target, [](void *self, bool startup) { return static_cast<T *>(self)->flush(startup); }});
   }
+  /// Ask for flush(false) on every registered object, for one that could not send its state.
+  void request_flush() { this->flush_requested_ = true; }
+  bool can_send() const { return this->transport_->can_send(); }
 
   /// Call `target->resend()` every interval_ms.
   template<typename T> void resend_every(uint32_t interval_ms, T *target) {
@@ -79,6 +83,7 @@ class KnxHub final : public Component {
   // startup_index_ values above any index
   static constexpr uint16_t STARTUP_NOT_STARTED = 0xFFFF;
   static constexpr uint16_t STARTUP_WAITING = 0xFFFE;
+  static constexpr uint32_t OWN_ADDRESS_LOG_MS = 60000;
 
   struct Listener {
     InstanceCallback<void(const Telegram &)> callback;
@@ -96,11 +101,13 @@ class KnxHub final : public Component {
   FixedVector<uint16_t> group_filter_;
   LazyCallbackManager<void(const Telegram &)> telegram_callback_;
   [[no_unique_address]] SlotList<Listener, KNX_LISTENER_COUNT> listeners_;
-  [[no_unique_address]] SlotList<InstanceCallback<bool()>, KNX_ANNOUNCER_COUNT> announcers_;
+  [[no_unique_address]] SlotList<InstanceCallback<bool(bool)>, KNX_EXPOSE_COUNT> exposes_;
+  RateLimiter<OWN_ADDRESS_LOG_MS> own_address_log_;
   uint16_t individual_address_;
   // Position in the pass made after the transport came up: first the listeners (read requests), then
-  // the announcers. Or one of the STARTUP_* states.
+  // the exposed states. Or one of the STARTUP_* states.
   uint16_t startup_index_{STARTUP_NOT_STARTED};
+  bool flush_requested_{false};
 };
 
 }  // namespace esphome::knx

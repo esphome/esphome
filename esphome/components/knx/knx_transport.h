@@ -19,6 +19,8 @@ class KnxTransport {
   virtual bool send(const Telegram &t) = 0;
   /// True once telegrams can be sent and received.
   virtual bool is_ready() const = 0;
+  /// True when send() would accept a telegram now.
+  virtual bool can_send() const = 0;
   /// The group addresses this node uses, sorted. A twisted pair transport must acknowledge telegrams
   /// sent to them; an IP transport has no use for the list.
   virtual void set_group_filter(std::span<const uint16_t> addresses) {}
