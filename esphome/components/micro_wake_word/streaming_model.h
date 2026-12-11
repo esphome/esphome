@@ -8,6 +8,7 @@
 #include "esphome/core/helpers.h"
 #include "esphome/core/preferences.h"
 
+#include <cmath>
 #include <memory>
 #include <tensorflow/lite/core/c/common.h>
 #include <tensorflow/lite/micro/micro_interpreter.h>
@@ -29,6 +30,12 @@ struct DetectionEvent {
   uint8_t probability_cutoff{0};
   bool blocked_by_vad = false;
 };
+
+/// Whether an 8-bit output is quantized as a probability: the raw value, offset by the lowest one of its
+/// type, counts 256ths. The softmax and sigmoid kernels produce this.
+inline bool is_probability_quantization(bool is_int8, float scale, int zero_point) {
+  return std::fabs(scale - 1.0f / 256.0f) < 1e-6f && zero_point == (is_int8 ? INT8_MIN : 0);
+}
 
 class StreamingModel {
  public:
@@ -57,6 +64,14 @@ class StreamingModel {
   /// @brief Disable the model. The next performing_streaming_inference call will unload it.
   virtual void disable() { this->enabled_ = false; }
 
+  /// @brief Selects the class to detect in a model whose output has several. Set before the model is loaded.
+  void set_output_index(uint8_t output_index) { this->output_index_ = output_index; }
+
+  /// @brief For a model without internal state: keep the latest input window and run the model on it every
+  /// `interval` feature slices, once the window has filled. 0 runs it on consecutive windows. A streaming
+  /// model keeps its own history and must not use this. Set before the model is loaded.
+  void set_inference_interval(uint8_t interval) { this->inference_interval_ = interval; }
+
   /// @brief Return true if the model is enabled.
   bool is_enabled() const { return this->enabled_; }
 
@@ -79,15 +94,23 @@ class StreamingModel {
   /// @return The required arena size rounded up to 16-byte alignment, or 0 on failure.
   size_t probe_arena_size_();
   /// @brief Returns true if successfully registered the streaming model's TensorFlow operations
-  bool register_streaming_ops_(tflite::MicroMutableOpResolver<20> &op_resolver);
+  bool register_streaming_ops_(tflite::MicroMutableOpResolver<21> &op_resolver);
+  /// @brief Adds a feature slice to the model's input; true when the input is ready for an inference.
+  bool add_features_(const int8_t features[PREPROCESSOR_FEATURE_SIZE]);
 
-  tflite::MicroMutableOpResolver<20> streaming_op_resolver_;
+  tflite::MicroMutableOpResolver<21> streaming_op_resolver_;
 
   bool loaded_{false};
   bool enabled_{true};
   bool tensor_arena_size_probed_{false};
   bool unprocessed_probability_status_{false};
   uint8_t current_stride_step_{0};
+  uint8_t output_index_{0};
+  uint8_t inference_interval_{0};
+  uint8_t window_slices_{0};           // slices held by the sliding input window
+  uint8_t slices_since_inference_{0};  // only counted with a sliding input window
+  // Only with an inference interval; the interpreter may reuse its input tensor.
+  RAMUniquePtr<int8_t[]> window_;
   int16_t ignore_windows_{-MIN_SLICES_BEFORE_DETECTION};
 
   uint8_t default_probability_cutoff_;
