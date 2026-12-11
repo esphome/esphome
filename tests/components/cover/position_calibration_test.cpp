@@ -55,6 +55,17 @@ TEST(PositionCalibration, EndsAreExact) {
   }
 }
 
+// feedback keeps a cover short of an end it has no endstop for, with or without points.
+TEST(PositionCalibration, KeepsWithinBounds) {
+  PositionCalibration linear;
+  PositionCalibration calibrated;
+  calibrated.set_points(SHUTTER);
+  for (const auto *calibration : {&linear, &calibrated}) {
+    EXPECT_EQ(calibration->advance(0.9f, 0.5f, 0.0f, 0.99f), 0.99f);
+    EXPECT_EQ(calibration->advance(0.1f, -0.5f, 0.01f, 1.0f), 0.01f);
+  }
+}
+
 // A 16 s travel moves 0.001 of the way on each 16 ms loop; rounding must not build up over the travel.
 TEST(PositionCalibration, SmallStepsAddUpToAFullTravel) {
   static constexpr float STEP = 0.001f;

@@ -32,6 +32,16 @@ class PositionCalibration final {
     return clamp(position + travel, 0.0f, 1.0f);
   }
 
+  /// As above, but kept within [`min_pos`, `max_pos`], which lie within [0, 1]. The bounds are references, as
+  /// std::clamp takes them: by value, GCC compiles feedback's call 45 bytes larger on ESP8266.
+  float advance(float position, float travel, const float &min_pos, const float &max_pos) const {
+#ifdef USE_COVER_POSITION_CALIBRATION
+    if (this->points_ != nullptr)
+      return clamp(this->advance_calibrated_(position, travel), min_pos, max_pos);
+#endif
+    return clamp(position + travel, min_pos, max_pos);
+  }
+
 #ifdef USE_COVER_POSITION_CALIBRATION
  protected:
   float advance_calibrated_(float position, float travel) const;
