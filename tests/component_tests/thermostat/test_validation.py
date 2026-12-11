@@ -310,7 +310,7 @@ def _assert_thermo_calls(main_cpp: str, expected: list[str]) -> None:
     assert len(calls) == len(expected), calls
     for call, line in zip(calls, expected, strict=True):
         # A callback setter's argument is a generated function name
-        assert call.endswith(line) or (line.endswith("(") and line in call), (
+        assert call.endswith(line) or (line.endswith("(") and call.startswith(line)), (
             f"{call!r} is not {line!r}"
         )
 
