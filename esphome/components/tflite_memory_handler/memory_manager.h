@@ -30,7 +30,8 @@ class MemoryManager {
     }
   };
 
-  [[nodiscard]] static AllocationResult allocate_tensor_arena(size_t requested_size);
+  /// @param prefer_internal Try internal RAM first, for speed, then the arena_location heap.
+  [[nodiscard]] static AllocationResult allocate_tensor_arena(size_t requested_size, bool prefer_internal = false);
   static void report_memory_status(size_t requested_size, size_t allocated_size, size_t peak_usage, size_t model_size);
 
   /**

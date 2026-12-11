@@ -40,9 +40,20 @@ bool MemoryManager::has_psram() {
   return total_psram > 0;
 }
 
-MemoryManager::AllocationResult MemoryManager::allocate_tensor_arena(size_t requested_size) {
+MemoryManager::AllocationResult MemoryManager::allocate_tensor_arena(size_t requested_size, bool prefer_internal) {
   AllocationResult result;
   result.actual_size = requested_size;
+
+  if (prefer_internal) {
+    RAMAllocator<uint8_t> internal(RAMAllocator<uint8_t>::ALLOC_INTERNAL);
+    result.data = internal.make_unique_array_for_overwrite(requested_size);
+    if (result.data) {
+      ESP_LOGD(TAG, "Allocated tensor arena: %zu bytes @ %p (SRAM, preferred)", requested_size, result.data.get());
+      return result;
+    }
+    ESP_LOGW(TAG, "Could not allocate %zu bytes of internal RAM for the tensor arena; using the default heap",
+             requested_size);
+  }
 
   const uint8_t flags = arena_allocator_flags();
   const bool from_psram = (flags & RAMAllocator<uint8_t>::ALLOC_EXTERNAL) != 0;
