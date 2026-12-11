@@ -340,14 +340,12 @@ void FeedbackCover::control(const CoverCall &call) {
   }
 }
 
-void FeedbackCover::stop_prev_trigger_() {
+void FeedbackCover::stop_prev_action_() {
   if (this->direction_change_waittime_.has_value()) {
     this->cancel_timeout(DIRECTION_CHANGE_TIMEOUT_ID);
   }
-  if (this->prev_command_trigger_ != nullptr) {
-    this->prev_command_trigger_->stop_action();
-    this->prev_command_trigger_ = nullptr;
-  }
+  this->prev_command_action_.stop_action();
+  this->prev_command_action_ = {};
 }
 
 bool FeedbackCover::is_at_target_() const {
@@ -366,7 +364,7 @@ bool FeedbackCover::is_at_target_() const {
   }
 }
 void FeedbackCover::start_direction_(CoverOperation dir, bool skip_wait) {
-  Trigger<> *trig;
+  TriggerTarget<> action;
 
 #ifdef USE_BINARY_SENSOR
   binary_sensor::BinarySensor *obstacle{nullptr};
@@ -379,18 +377,18 @@ void FeedbackCover::start_direction_(CoverOperation dir, bool skip_wait) {
 
   switch (dir) {
     case COVER_OPERATION_IDLE:
-      trig = &this->stop_trigger_;
+      action = this->stop_action_;
       break;
     case COVER_OPERATION_OPENING:
       this->last_operation_ = dir;
-      trig = &this->open_trigger_;
+      action = this->open_action_;
 #ifdef USE_BINARY_SENSOR
       obstacle = this->open_obstacle_;
 #endif
       break;
     case COVER_OPERATION_CLOSING:
       this->last_operation_ = dir;
-      trig = &this->close_trigger_;
+      action = this->close_action_;
 #ifdef USE_BINARY_SENSOR
       obstacle = this->close_obstacle_;
 #endif
@@ -399,7 +397,7 @@ void FeedbackCover::start_direction_(CoverOperation dir, bool skip_wait) {
       return;
   }
 
-  this->stop_prev_trigger_();
+  this->stop_prev_action_();
 
 #ifdef USE_BINARY_SENSOR
   // check if there is an obstacle to start the new operation -> abort without any change
@@ -422,12 +420,12 @@ void FeedbackCover::start_direction_(CoverOperation dir, bool skip_wait) {
     this->set_timeout(DIRECTION_CHANGE_TIMEOUT_ID, waittime, [this, dir]() { this->start_direction_(dir, true); });
   } else {
     this->set_current_operation_(dir, true);
-    this->prev_command_trigger_ = trig;
+    this->prev_command_action_ = action;
     ESP_LOGD(TAG, "'%s' - Firing '%s' trigger.", LOG_STR_ARG(this->get_log_name()),
              dir == COVER_OPERATION_OPENING   ? LOG_STR_LITERAL("OPEN")
              : dir == COVER_OPERATION_CLOSING ? LOG_STR_LITERAL("CLOSE")
                                               : LOG_STR_LITERAL("STOP"));
-    trig->trigger();
+    action.trigger();
   }
 }
 
