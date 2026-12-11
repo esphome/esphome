@@ -328,6 +328,12 @@ class VoiceAssistant final : public Component {
     this->defer([this, event, text = std::move(text)]() { this->text_event_callback_.call(event, text); });
 #endif
   }
+  void defer_error_(std::string code, std::string message) {
+#ifdef USE_VOICE_ASSISTANT_ERROR_CALLBACK
+    this->defer(
+        [this, code = std::move(code), message = std::move(message)]() { this->error_callback_.call(code, message); });
+#endif
+  }
   void fire_error_(const char *code, const char *message) {
 #ifdef USE_VOICE_ASSISTANT_ERROR_CALLBACK
     this->error_callback_.call(code, message);
