@@ -35,6 +35,81 @@ extern const char OSD_NAME_REPLY[] PROGMEM;
 extern const uint8_t CLAIMED_OPCODES[] PROGMEM;
 #endif
 
+// Opcode values of cec messages, according to HDMI CEC specification
+enum Opcode : uint8_t {
+  OPCODE_FEATURE_ABORT = 0x00,
+  OPCODE_IMAGE_VIEW_ON = 0x04,
+  OPCODE_TUNER_STEP_INCREMENT = 0x05,
+  OPCODE_TUNER_STEP_DECREMENT = 0x06,
+  OPCODE_TUNER_DEVICE_STATUS = 0x07,
+  OPCODE_GIVE_TUNER_DEVICE_STATUS = 0x08,
+  OPCODE_RECORD_ON = 0x09,
+  OPCODE_RECORD_STATUS = 0x0A,
+  OPCODE_RECORD_OFF = 0x0B,
+  OPCODE_TEXT_VIEW_ON = 0x0D,
+  OPCODE_RECORD_TV_SCREEN = 0x0F,
+  OPCODE_GIVE_DECK_STATUS = 0x1A,
+  OPCODE_DECK_STATUS = 0x1B,
+  OPCODE_SET_MENU_LANGUAGE = 0x32,
+  OPCODE_CLEAR_ANALOG_TIMER = 0x33,
+  OPCODE_SET_ANALOG_TIMER = 0x34,
+  OPCODE_TIMER_STATUS = 0x35,
+  OPCODE_STANDBY = 0x36,
+  OPCODE_PLAY = 0x41,
+  OPCODE_DECK_CONTROL = 0x42,
+  OPCODE_TIMER_CLEARED_STATUS = 0x43,
+  OPCODE_USER_CONTROL_PRESSED = 0x44,
+  OPCODE_USER_CONTROL_RELEASED = 0x45,
+  OPCODE_GIVE_OSD_NAME = 0x46,
+  OPCODE_SET_OSD_NAME = 0x47,
+  OPCODE_SET_OSD_STRING = 0x64,
+  OPCODE_SET_TIMER_PROGRAM_TITLE = 0x67,
+  OPCODE_SYSTEM_AUDIO_MODE_REQUEST = 0x70,
+  OPCODE_GIVE_AUDIO_STATUS = 0x71,
+  OPCODE_SET_SYSTEM_AUDIO_MODE = 0x72,
+  OPCODE_REPORT_AUDIO_STATUS = 0x7A,
+  OPCODE_GIVE_SYSTEM_AUDIO_MODE_STATUS = 0x7D,
+  OPCODE_SYSTEM_AUDIO_MODE_STATUS = 0x7E,
+  OPCODE_ROUTING_CHANGE = 0x80,
+  OPCODE_ROUTING_INFORMATION = 0x81,
+  OPCODE_ACTIVE_SOURCE = 0x82,
+  OPCODE_GIVE_PHYSICAL_ADDRESS = 0x83,
+  OPCODE_REPORT_PHYSICAL_ADDRESS = 0x84,
+  OPCODE_REQUEST_ACTIVE_SOURCE = 0x85,
+  OPCODE_SET_STREAM_PATH = 0x86,
+  OPCODE_DEVICE_VENDOR_ID = 0x87,
+  OPCODE_VENDOR_COMMAND = 0x89,
+  OPCODE_VENDOR_REMOTE_BUTTON_DOWN = 0x8A,
+  OPCODE_VENDOR_REMOTE_BUTTON_UP = 0x8B,
+  OPCODE_GIVE_DEVICE_VENDOR_ID = 0x8C,
+  OPCODE_MENU_REQUEST = 0x8D,
+  OPCODE_MENU_STATUS = 0x8E,
+  OPCODE_GIVE_DEVICE_POWER_STATUS = 0x8F,
+  OPCODE_REPORT_POWER_STATUS = 0x90,
+  OPCODE_GET_MENU_LANGUAGE = 0x91,
+  OPCODE_SELECT_ANALOGUE_SERVICE = 0x92,
+  OPCODE_SELECT_DIGITAL_SERVICE = 0x93,
+  OPCODE_SET_DIGITAL_TIMER = 0x97,
+  OPCODE_CLEAR_DIGITAL_TIMER = 0x99,
+  OPCODE_SET_AUDIO_RATE = 0x9A,
+  OPCODE_INACTIVE_SOURCE = 0x9D,
+  OPCODE_CEC_VERSION = 0x9E,
+  OPCODE_GET_CEC_VERSION = 0x9F,
+  OPCODE_VENDOR_COMMAND_WITH_ID = 0xA0,
+  OPCODE_CLEAR_EXTERNAL_TIMER = 0xA1,
+  OPCODE_SET_EXTERNAL_TIMER = 0xA2,
+  OPCODE_REPORT_SHORT_AUDIO_DESCRIPTOR = 0xA3,
+  OPCODE_REQUEST_SHORT_AUDIO_DESCRIPTOR = 0xA4,
+  OPCODE_INITIATE_ARC = 0xC0,
+  OPCODE_REPORT_ARC_INITIATED = 0xC1,
+  OPCODE_REPORT_ARC_TERMINATED = 0xC2,
+  OPCODE_REQUEST_ARC_INITIATION = 0xC3,
+  OPCODE_REQUEST_ARC_TERMINATION = 0xC4,
+  OPCODE_TERMINATE_ARC = 0xC5,
+  OPCODE_CDC_MESSAGE = 0xF8,
+  OPCODE_ABORT = 0xFF
+};
+
 // Release/acquire store and load. The read-modify-write forms of std::atomic are not available on
 // every target (the ESP8266 has none), so a writer computes the new value itself; that is safe here
 // because every atomic in this component has exactly one writer.
@@ -58,6 +133,8 @@ class Frame {
   /// The payload, in RAM or flash, is at most MAX_PAYLOAD_LENGTH bytes; send() checks that
   Frame(uint8_t initiator_addr, uint8_t destination_addr, std::span<const uint8_t> payload);
 
+  /// Convert to text, return the number of chars written into 'line'.
+  int to_text(char *line, unsigned int line_size) const;
   ESPHOME_ALWAYS_INLINE uint8_t initiator_addr() const { return this->data_[0] >> 4; }
   ESPHOME_ALWAYS_INLINE uint8_t destination_addr() const { return this->data_[0] & 0xf; }
   ESPHOME_ALWAYS_INLINE bool is_broadcast() const { return this->destination_addr() == BROADCAST_ADDRESS; }
@@ -67,6 +144,8 @@ class Frame {
   std::span<const uint8_t> bytes() const { return {this->data_.data(), this->size_}; }
   /// The bytes after the header, starting with the opcode
   std::span<const uint8_t> payload() const { return this->bytes().subspan(1); }
+  /// Access the frame data as array, only for reading
+  ESPHOME_ALWAYS_INLINE uint8_t at(unsigned int inx) const { return (inx < size_) ? this->data_[inx] : 0; }
   ESPHOME_ALWAYS_INLINE void clear() { this->size_ = 0; }
   /// False when the frame is full already; the bus allows no more
   ESPHOME_ALWAYS_INLINE bool push_back(uint8_t data) {
