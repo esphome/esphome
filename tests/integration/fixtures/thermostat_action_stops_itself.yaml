@@ -10,6 +10,9 @@ switch:
     name: "Obstacle"
     id: obstacle
     optimistic: true
+    # Handled after any step a stopped action would still run
+    on_turn_off:
+      - logger.log: "OBSTACLE OFF"
 
 sensor:
   - platform: template
@@ -21,7 +24,7 @@ sensor:
     lambda: "return 50.0;"
     update_interval: 500ms
 
-# Each action switches the thermostat away when the obstacle is on, so its last step must not run
+# Each action switches the thermostat away when the obstacle is on, which stops it before its last step
 climate:
   - platform: thermostat
     id: test_thermostat
@@ -41,7 +44,7 @@ climate:
             - climate.control:
                 id: test_thermostat
                 mode: "OFF"
-      # The heating run timer holds the change to idle for 1s; that stops this action here
+      # The thermostat runs a timer for at least 1s, so the change to idle stops this action here
       - delay: 2s
       - logger.log: "HEAT REST"
     humidity_control_humidify_action:

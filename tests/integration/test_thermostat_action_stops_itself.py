@@ -1,4 +1,4 @@
-"""Integration test for thermostat actions that stop themselves midway."""
+"""Integration test for thermostat actions that switch the thermostat away midway."""
 
 from __future__ import annotations
 
@@ -35,20 +35,22 @@ async def test_thermostat_action_stops_itself(
             reset: Callable[[], None],
             stop_line: str,
             rest_line: str,
-            settle: float = 0.3,
+            rest_delay: float = 0.0,
         ) -> None:
             rest = waiter.count(rest_line)
-            client.switch_command(obstacle.key, False)
             start()
             await waiter.wait_count(rest_line, rest + 1)
             stopped = waiter.count(stop_line)
             reset()
             await waiter.wait_count(stop_line, stopped + 1)
-            stopped += 1
             client.switch_command(obstacle.key, True)
             start()
-            await waiter.wait_count(stop_line, stopped + 1)
-            await asyncio.sleep(settle)
+            await waiter.wait_count(stop_line, stopped + 2)
+            # Past the point where a delayed last step would have run
+            await asyncio.sleep(rest_delay)
+            off = waiter.count("OBSTACLE OFF")
+            client.switch_command(obstacle.key, False)
+            await waiter.wait_count("OBSTACLE OFF", off + 1)
             assert waiter.count(rest_line) == rest + 1
 
         await check(
@@ -58,7 +60,7 @@ async def test_thermostat_action_stops_itself(
             lambda: client.climate_command(thermostat.key, mode=ClimateMode.OFF),
             "IDLE RAN",
             "HEAT REST",
-            settle=1.5,
+            rest_delay=1.5,
         )
         await check(
             lambda: client.climate_command(thermostat.key, target_humidity=70.0),
