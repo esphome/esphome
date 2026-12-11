@@ -279,10 +279,7 @@ LOCAL_SCHEMA = cv.All(
 )
 
 
-# Bare model names in the official model repository ("okay_nabu"). Must not
-# overlap with local paths, http(s) urls, or git shorthands
-# ("github://user/repo/file.json@ref"), which the shorthand validator tries
-# next; anything containing "/", ":" or "@" is not a model name.
+# Bare model names in the official repository ("okay_nabu"); a "/", ":" or "@" marks a path, url or git shorthand
 _MODEL_NAME_RE = re.compile(r"[A-Za-z0-9_.-]+")
 
 
@@ -392,8 +389,7 @@ VAD_MODEL_SCHEMA = _BASE_MODEL_SCHEMA.extend(
 
 
 def _maybe_empty_vad_schema(value):
-    # Idea borrowed from uart/__init__.py's ``maybe_empty_debug`` function. Accessed 2 July 2024.
-    # Loads a default VAD model without any parameters overridden.
+    # A default VAD model, with nothing overridden
     if value is None:
         value = {}
     return VAD_MODEL_SCHEMA(value)
