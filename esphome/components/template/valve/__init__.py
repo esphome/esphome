@@ -62,11 +62,6 @@ CONFIG_SCHEMA = (
 async def to_code(config):
     var = await valve.new_valve(config)
     await cg.register_component(var, config)
-    if lambda_config := config.get(CONF_LAMBDA):
-        template_ = await cg.process_lambda(
-            lambda_config, [], return_type=cg.optional.template(float)
-        )
-        cg.add(var.set_state_lambda(template_))
     for key, args in (
         (CONF_OPEN_ACTION, []),
         (CONF_CLOSE_ACTION, []),
@@ -77,6 +72,12 @@ async def to_code(config):
         if (conf := config.get(key)) is not None:
             target = await automation.build_trigger_target(args, conf)
             cg.add(getattr(var, f"set_{key}")(target))
+    # After the actions, so the lambda may name an action's automation id
+    if lambda_config := config.get(CONF_LAMBDA):
+        template_ = await cg.process_lambda(
+            lambda_config, [], return_type=cg.optional.template(float)
+        )
+        cg.add(var.set_state_lambda(template_))
     cg.add(
         var.set_has_position(
             CONF_POSITION_ACTION in config or config[CONF_HAS_POSITION]

@@ -74,16 +74,6 @@ CONFIG_SCHEMA = cv.All(
 async def to_code(config):
     var = await cover.new_cover(config)
     await cg.register_component(var, config)
-    if CONF_LAMBDA in config:
-        template_ = await cg.process_lambda(
-            config[CONF_LAMBDA], [], return_type=cg.optional.template(float)
-        )
-        cg.add(var.set_state_lambda(template_))
-    if CONF_TILT_LAMBDA in config:
-        tilt_template_ = await cg.process_lambda(
-            config[CONF_TILT_LAMBDA], [], return_type=cg.optional.template(float)
-        )
-        cg.add(var.set_tilt_lambda(tilt_template_))
     # Stoppable: stopped by the next command
     for key, args, stoppable in (
         (CONF_OPEN_ACTION, [], False),
@@ -99,6 +89,17 @@ async def to_code(config):
                 args, conf, stoppable=stoppable
             )
             cg.add(getattr(var, f"set_{key}")(target))
+    # After the actions, so a lambda may name an action's automation id
+    if CONF_LAMBDA in config:
+        template_ = await cg.process_lambda(
+            config[CONF_LAMBDA], [], return_type=cg.optional.template(float)
+        )
+        cg.add(var.set_state_lambda(template_))
+    if CONF_TILT_LAMBDA in config:
+        tilt_template_ = await cg.process_lambda(
+            config[CONF_TILT_LAMBDA], [], return_type=cg.optional.template(float)
+        )
+        cg.add(var.set_tilt_lambda(tilt_template_))
     cg.add(
         var.set_has_position(
             CONF_POSITION_ACTION in config or config[CONF_HAS_POSITION]
