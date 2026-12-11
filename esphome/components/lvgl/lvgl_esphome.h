@@ -235,6 +235,8 @@ class LvglComponent final : public PollingComponent {
   void loop() override;
 #ifdef USE_LVGL_IDLE_TRIGGER
   template<typename F> void add_on_idle_callback(F &&callback) { this->idle_callbacks_.add(std::forward<F>(callback)); }
+  /// Inactive time sampled once per update, so an on_idle action cannot hide it from the others
+  uint32_t get_idle_time() const { return this->idle_time_; }
 #endif
 
   static void render_end_cb(lv_event_t *event);
@@ -405,6 +407,7 @@ class LvglComponent final : public PollingComponent {
 
 #ifdef USE_LVGL_IDLE_TRIGGER
   LazyCallbackManager<void()> idle_callbacks_{};
+  uint32_t idle_time_{};
 #endif
 #ifdef USE_LVGL_PAUSE_TRIGGER
   void (*pause_callback_)(){};

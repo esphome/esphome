@@ -466,7 +466,7 @@ void LvglComponent::flush_cb_(lv_display_t *disp_drv, const lv_area_t *area, uin
 
 #ifdef USE_LVGL_IDLE_TRIGGER
 bool IdleDetector::check(LvglComponent *parent, uint32_t timeout) {
-  uint32_t idle_time = lv_display_get_inactive_time(parent->get_disp());
+  uint32_t idle_time = parent->get_idle_time();
   if (!this->is_idle_ && idle_time > timeout) {
     this->is_idle_ = true;
     return true;
@@ -932,6 +932,7 @@ void LvglComponent::update() {
     return;
   }
 #ifdef USE_LVGL_IDLE_TRIGGER
+  this->idle_time_ = lv_display_get_inactive_time(this->disp_);
   this->idle_callbacks_.call();
 #endif
 }
