@@ -923,6 +923,11 @@ void LvglComponent::loop() {
   // be discarded or replayed: once resumed, the accumulated areas are simply drawn as normal.
   // Input events and other timers keep being processed below regardless of this state.
   if (this->update_when_display_idle_) {
+    // A display without a framebuffer can lose what was drawn on it; draw everything again once it is idle
+    for (auto *disp : this->displays_) {
+      if (disp->take_redraw_request())
+        lv_obj_invalidate(this->get_screen_active());
+    }
     bool busy = this->displays_busy_();
     if (busy && !this->refr_timer_paused_) {
       this->refr_timer_paused_ = true;

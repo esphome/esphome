@@ -145,12 +145,16 @@ enum UpdateMode : uint16_t {
   UPDATE_MODE_GLD16 = 5,
   UPDATE_MODE_DU4 = 6,
   UPDATE_MODE_A2 = 7,
+  // Not a waveform: the driver picks one (update_mode, full_update_every)
   UPDATE_MODE_NONE = 8,
 };
 
 // --- Registers ---
 static constexpr uint16_t DISPLAY_REG_BASE = 0x1000;
 static constexpr uint16_t UP1SR = DISPLAY_REG_BASE + 0x138;
+// Bit of the UP1SR + 2 word that turns on 1bpp display mode: each bit of image memory picks one of
+// the two grey levels in BGVR.
+static constexpr uint16_t UP1SR_1BPP = 1U << 2;
 static constexpr uint16_t LUTAFSR = DISPLAY_REG_BASE + 0x224;
 static constexpr uint16_t BGVR = DISPLAY_REG_BASE + 0x250;
 

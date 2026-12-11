@@ -8,7 +8,7 @@ import pytest
 
 from esphome.components.const import BYTE_ORDER_BIG, BYTE_ORDER_LITTLE, CONF_BYTE_ORDER
 from esphome.components.display import add_metadata
-from esphome.components.lvgl import final_validation
+from esphome.components.lvgl import draws_on_display, final_validation
 from esphome.components.lvgl.defines import get_lv_images_used
 from esphome.config import Config
 from esphome.config_validation import Invalid
@@ -143,6 +143,29 @@ class TestHasWriterCheck:
         final_validation(configs)
 
 
+@pytest.mark.parametrize(
+    ("required", "enabled", "valid"),
+    [
+        pytest.param(True, False, False, id="required_and_missing"),
+        pytest.param(True, True, True, id="required_and_set"),
+        pytest.param(False, False, True, id="not_required"),
+    ],
+)
+def test_update_when_display_idle_check(
+    required: bool, enabled: bool, valid: bool
+) -> None:
+    """LVGL rejects a display that requires update_when_display_idle when the option is off."""
+    add_metadata(ID("my_disp"), 320, 240, requires_update_when_display_idle=required)
+    configs = [_make_lvgl_config(["my_disp"])]
+    configs[0]["update_when_display_idle"] = enabled
+    with (
+        nullcontext()
+        if valid
+        else pytest.raises(Invalid, match="update_when_display_idle: true")
+    ):
+        final_validation(configs)
+
+
 class TestRotationCheck:
     """Test that LVGL rejects displays with non-zero rotation."""
 
@@ -163,27 +186,37 @@ class TestRotationCheck:
 class TestDrawRoundingMerge:
     """Test that display draw_rounding is merged into LVGL config."""
 
-    def test_display_draw_rounding_overrides_lower(self) -> None:
-        """Display draw_rounding higher than LVGL default should win."""
-        add_metadata(ID("my_disp"), 320, 240, draw_rounding=8)
+    @pytest.mark.parametrize(
+        ("display_rounding", "configured", "expected"),
+        [
+            pytest.param(8, 2, 8, id="display_higher"),
+            pytest.param(1, 4, 4, id="display_lower"),
+            pytest.param(0, 2, 2, id="display_without_rounding"),
+            pytest.param(16, 20, 80, id="neither_a_multiple_of_the_other"),
+            pytest.param(4, 0, 4, id="configured_without_rounding"),
+            pytest.param(0, 0, 1, id="no_rounding_at_all"),
+        ],
+    )
+    def test_merged_rounding_is_a_common_multiple(
+        self, display_rounding: int, configured: int, expected: int
+    ) -> None:
+        """The merged rounding is a multiple of both, so the display's alignment holds."""
+        add_metadata(ID("my_disp"), 320, 240, draw_rounding=display_rounding)
         configs = [_make_lvgl_config(["my_disp"])]
+        configs[0]["draw_rounding"] = configured
         final_validation(configs)
-        assert configs[0]["draw_rounding"] == 8
+        assert configs[0]["draw_rounding"] == expected
 
-    def test_display_draw_rounding_does_not_lower(self) -> None:
-        """Display draw_rounding lower than LVGL config should not reduce it."""
-        add_metadata(ID("my_disp"), 320, 240, draw_rounding=1)
-        configs = [_make_lvgl_config(["my_disp"])]
-        configs[0]["draw_rounding"] = 4
-        final_validation(configs)
-        assert configs[0]["draw_rounding"] == 4
 
-    def test_zero_draw_rounding_no_change(self) -> None:
-        """Display with draw_rounding=0 should not affect LVGL config."""
-        add_metadata(ID("my_disp"), 320, 240, draw_rounding=0)
-        configs = [_make_lvgl_config(["my_disp"])]
-        final_validation(configs)
-        assert configs[0]["draw_rounding"] == 2
+def test_draws_on_display() -> None:
+    """Only a display listed by an LVGL instance counts as drawn on by LVGL."""
+    full_config.get()["lvgl"] = [
+        {"displays": [ID("first", True)]},
+        {"displays": [ID("second", True), ID("third", True)]},
+    ]
+    assert draws_on_display(ID("first", True))
+    assert draws_on_display(ID("third", True))
+    assert not draws_on_display(ID("other", True))
 
 
 class TestImageTypeValidation:

@@ -8,10 +8,16 @@ from typing import Any
 from esphome import automation, pins
 import esphome.codegen as cg
 from esphome.components import display, spi
-from esphome.components.display import CONF_SHOW_TEST_CARD, validate_rotation
+from esphome.components.display import (
+    CONF_SHOW_TEST_CARD,
+    requires_buffer,
+    validate_rotation,
+)
+from esphome.components.mipi import model_schema_extractor
 import esphome.config_validation as cv
 from esphome.config_validation import update_interval
 from esphome.const import (
+    CONF_AUTO_CLEAR_ENABLED,
     CONF_BUSY_PIN,
     CONF_CS_PIN,
     CONF_DATA_RATE,
@@ -49,6 +55,8 @@ CONF_GRAYSCALE = "grayscale"
 CONF_DITHERING = "dithering"
 CONF_UPDATE_MODE = "update_mode"
 CONF_USE_LEGACY_DPY_AREA = "use_legacy_dpy_area"
+CONF_DIRECT_DRAW = "direct_draw"
+CONF_CLEAN = "clean"
 
 # VCOM SET sub-command selectors. The IT8951 firmware accepts different
 # values across panels; most respond to 0x0001, but a few — e.g. the Seeed
@@ -59,6 +67,8 @@ VCOM_REGISTER_OPTIONS = (VCOM_REGISTER_DEFAULT, VCOM_REGISTER_ALT)
 
 it8951_ns = cg.esphome_ns.namespace("it8951")
 IT8951Display = it8951_ns.class_("IT8951Display", display.Display, spi.SPIDevice)
+IT8951BufferedDisplay = it8951_ns.class_("IT8951BufferedDisplay", IT8951Display)
+IT8951DirectDisplay = it8951_ns.class_("IT8951DirectDisplay", IT8951Display)
 
 # Hardware waveform modes exposed to YAML. Strings are mapped to the C++
 # UpdateMode enum so the runtime can store the mode as a uint16_t rather
@@ -79,9 +89,8 @@ UPDATE_MODE_OPTIONS = {
     "FULL": UpdateMode.UPDATE_MODE_GC16,
     "DEFAULT": UpdateMode.UPDATE_MODE_NONE,
 }
-# Maps the YAML mode string directly to the C++ UpdateMode enum value, so the
-# config option and the it8951.update action share one validator.
 update_mode = cv.enum(UPDATE_MODE_OPTIONS, upper=True)
+
 
 # Transform flag values mirror the C++ TRANSFORM_* constants.
 _TRANSFORM_NONE = 0
@@ -272,6 +281,9 @@ def _model_schema(config: ConfigType) -> cv.Schema:
                 default=model.get_default(CONF_USE_LEGACY_DPY_AREA, False),
             ): cv.boolean,
             cv.Optional(CONF_UPDATE_MODE): update_mode,
+            # Stream LVGL's output straight into controller memory instead of
+            # keeping a framebuffer on the ESP.
+            cv.Optional(CONF_DIRECT_DRAW, default=False): cv.boolean,
             # One or more GPIOs driven high during setup to power on the panel
             # (e.g. board power-enable rails), before reset and init.
             **display.enable_pin_schema(model, config),
@@ -295,6 +307,12 @@ def _model_schema(config: ConfigType) -> cv.Schema:
     return schema.extend(pin_extra)
 
 
+# The generic model would make dimensions and pins look required and leave out
+# force_temperature; a board preset shows every key, all optional.
+@model_schema_extractor(
+    IT8951Model.models,
+    lambda _: _model_schema({CONF_MODEL: "SEEED-RETERMINAL-E1003"}),
+)
 def _customise_schema(config: ConfigType) -> ConfigType:
     config = cv.Schema(
         {
@@ -310,26 +328,33 @@ def _customise_schema(config: ConfigType) -> ConfigType:
     model = IT8951Model.models[config[CONF_MODEL].upper()]
     width, height = model.get_dimensions(model_config)
 
+    direct_draw = model_config[CONF_DIRECT_DRAW]
+    if direct_draw and requires_buffer(model_config):
+        raise cv.Invalid(
+            f"'{CONF_DIRECT_DRAW}' cannot be used with 'lambda', 'pages' or "
+            f"'{CONF_SHOW_TEST_CARD}', which need a framebuffer.",
+            [CONF_DIRECT_DRAW],
+        )
     display.add_metadata(
         model_config[CONF_ID],
         width,
         height,
-        # Rotation is applied per-pixel in draw_pixel_at at no extra cost, so we
-        # advertise hardware rotation: LVGL routes its rotation to the driver via
-        # set_rotation rather than rotating the framebuffer in software.
+        # Both classes rotate for free: per pixel in the buffered class, by the
+        # order the source is read in when packing a direct-draw row.
         has_hardware_rotation=True,
-        has_writer=any(
-            model_config.get(key)
-            for key in (CONF_LAMBDA, CONF_PAGES, CONF_SHOW_TEST_CARD)
-        ),
+        has_writer=requires_buffer(model_config)
+        or model_config.get(CONF_AUTO_CLEAR_ENABLED) is True,
         # Report the configured rotation so LVGL can detect (and reject) a
         # rotation set in the display config instead of the LVGL config.
         rotation=model_config.get(CONF_ROTATION, 0),
-        # The IT8951 snaps partial display refreshes to a 32-pixel X boundary
-        # (see prepare_update_region_), so have LVGL round its redraw areas to
-        # 32px too — this keeps flush rectangles aligned with what the panel
-        # actually refreshes and avoids redundant re-rounding/over-draw.
-        draw_rounding=32,
+        # Direct draw loads each LVGL block as it is: a load starts and ends on a
+        # 4-pixel boundary in grayscale, 16 for the 8bpp-packed monochrome load,
+        # and an aligned panel width (see _final_validate) keeps mirrored and
+        # clipped blocks aligned. The framebuffer has no such need. The 32-pixel X
+        # snap a partial refresh needs is applied when presenting, on X only, so
+        # rounding LVGL's areas to it would only inflate every redraw.
+        draw_rounding=(16 if direct_draw and not model_config[CONF_GRAYSCALE] else 4),
+        requires_update_when_display_idle=direct_draw,
     )
 
     return model_config
@@ -344,12 +369,59 @@ def _final_validate(config: ConfigType) -> None:
         config
     )
 
-    if CONF_LAMBDA not in config and CONF_PAGES not in config:
-        if display.has_external_writer(config[CONF_ID]):
-            if CONF_UPDATE_INTERVAL not in config:
-                config[CONF_UPDATE_INTERVAL] = update_interval("never")
-        else:
+    if config[CONF_DIRECT_DRAW]:
+        from esphome.components.lvgl import draws_on_display
+
+        if not draws_on_display(config[CONF_ID]):
+            raise cv.Invalid(
+                f"'{CONF_DIRECT_DRAW}' requires an LVGL instance that draws on this display.",
+                [CONF_DIRECT_DRAW],
+            )
+        # LVGL lays out the native panel size, which a swap would not match
+        if config.get(CONF_TRANSFORM, {}).get(CONF_SWAP_XY):
+            raise cv.Invalid(
+                f"'{CONF_SWAP_XY}' cannot be used with '{CONF_DIRECT_DRAW}': "
+                "set 'rotation' in the LVGL config instead.",
+                [CONF_TRANSFORM, CONF_SWAP_XY],
+            )
+        # They draw at any position, and not only while the panel is idle
+        if writers := display.get_external_writers(config[CONF_ID]):
+            raise cv.Invalid(
+                f"'{CONF_DIRECT_DRAW}' cannot be used with {', '.join(sorted(set(writers)))}, "
+                "which draws on the display outside LVGL.",
+                [CONF_DIRECT_DRAW],
+            )
+
+    drawn_by_writer = CONF_LAMBDA in config or CONF_PAGES in config
+    if not drawn_by_writer and display.has_external_writer(config[CONF_ID]):
+        if CONF_UPDATE_INTERVAL not in config:
+            config[CONF_UPDATE_INTERVAL] = update_interval("never")
+    else:
+        if not drawn_by_writer:
             config[CONF_SHOW_TEST_CARD] = True
+        if CONF_UPDATE_INTERVAL not in config:
+            # The schema leaves this undefined so that a panel driven by LVGL is
+            # not polled at the core default of one second. A lambda or the test
+            # card still needs a clock of its own, though: without one nothing
+            # is ever drawn. Same default as epaper_spi.
+            config[CONF_UPDATE_INTERVAL] = update_interval("1min")
+
+    # A load into image memory starts and ends on a 4-pixel boundary in grayscale,
+    # 16 for the 8bpp-packed monochrome load. The buffered class loads whole rows,
+    # so the width itself must be aligned; with direct draw, rotation and mirroring
+    # map a rectangle to width - x - w, so LVGL's aligned rectangles stay aligned
+    # only on an aligned width. Every model preset satisfies this; a generic model
+    # with hand-entered dimensions need not.
+    model = IT8951Model.models[config[CONF_MODEL]]
+    width, _ = model.get_dimensions(config)
+    align = 4 if config[CONF_GRAYSCALE] else 16
+    if width % align:
+        pixel_format = "grayscale" if config[CONF_GRAYSCALE] else "monochrome"
+        raise cv.Invalid(
+            f"Width {width} must be a multiple of {align} in {pixel_format}: "
+            f"the IT8951 loads image data in blocks of {align} pixels.",
+            [CONF_DIMENSIONS],
+        )
 
 
 FINAL_VALIDATE_SCHEMA = _final_validate
@@ -359,7 +431,18 @@ async def to_code(config: ConfigType) -> None:
     model = IT8951Model.models[config[CONF_MODEL]]
     width, height = model.get_dimensions(config)
 
-    var = cg.new_Pvariable(config[CONF_ID], model.name, width, height)
+    var_id = config[CONF_ID]
+    if config[CONF_DIRECT_DRAW]:
+        var_id.type = IT8951DirectDisplay
+        # One row of the widest block in the wire format, as row_bytes() in it8951_pixels.h
+        row_bytes = (
+            (width + 1) // 2 if config[CONF_GRAYSCALE] else (width + 15) // 16 * 2
+        )
+        row_buffer = cg.static_buffer(var_id, cg.uint8, row_bytes)
+        var = cg.new_Pvariable(var_id, model.name, width, height, row_buffer)
+    else:
+        var_id.type = IT8951BufferedDisplay
+        var = cg.new_Pvariable(var_id, model.name, width, height)
     await display.register_display(var, config)
     await spi.register_spi_device(var, config, write_only=False)
 
@@ -411,4 +494,41 @@ automation.register_apply_action(
         }
     ),
     automation.ApplyField(CONF_MODE, "update_mode", UpdateMode),
+)
+
+
+automation.register_apply_action(
+    "it8951.pause",
+    automation.maybe_simple_id({cv.Required(CONF_ID): cv.use_id(IT8951Display)}),
+    automation.ApplyCall("set_refresh_paused(true)"),
+)
+
+# A mode is always passed on: DEFAULT is UPDATE_MODE_NONE, which both methods
+# already read as "the caller named no waveform". Without the default an absent
+# key would emit no statement at all, making a bare resume/refresh a no-op.
+automation.register_apply_action(
+    "it8951.resume",
+    automation.maybe_simple_id(
+        {
+            cv.Required(CONF_ID): cv.use_id(IT8951Display),
+            cv.Optional(CONF_MODE, default="DEFAULT"): cv.templatable(update_mode),
+        }
+    ),
+    automation.ApplyField(CONF_MODE, "set_refresh_paused(false, {})", UpdateMode),
+)
+
+automation.register_apply_action(
+    "it8951.refresh",
+    automation.maybe_simple_id(
+        {
+            cv.Required(CONF_ID): cv.use_id(IT8951Display),
+            cv.Optional(CONF_MODE, default="DEFAULT"): cv.templatable(update_mode),
+            # Drive every pixel to the background level first, so a fast waveform
+            # shows the frame without a ghost of the previous one
+            cv.Optional(CONF_CLEAN, default=False): cv.templatable(cv.boolean),
+        }
+    ),
+    automation.ApplyCall(
+        "refresh_now({}, {})", ((CONF_MODE, UpdateMode), (CONF_CLEAN, cg.bool_))
+    ),
 )
