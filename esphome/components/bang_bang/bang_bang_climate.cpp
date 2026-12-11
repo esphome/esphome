@@ -154,32 +154,25 @@ void BangBangClimate::switch_to_action_(climate::ClimateAction action) {
     return;
   }
 
-  if (this->prev_trigger_ != nullptr) {
-    this->prev_trigger_->stop_action();
-    this->prev_trigger_ = nullptr;
-  }
-  TriggerTarget<> *trig;
+  this->prev_action_.stop_action();
+  TriggerTarget<> next;
   switch (action) {
     case climate::CLIMATE_ACTION_OFF:
     case climate::CLIMATE_ACTION_IDLE:
-      trig = &this->idle_trigger_;
+      next = this->idle_action_;
       break;
     case climate::CLIMATE_ACTION_COOLING:
-      trig = &this->cool_trigger_;
+      next = this->cool_action_;
       break;
     case climate::CLIMATE_ACTION_HEATING:
-      trig = &this->heat_trigger_;
+      next = this->heat_action_;
       break;
     default:
-      trig = nullptr;
+      ESP_LOGW(TAG, "trig not set - unsupported action");
   }
-  if (trig != nullptr) {
-    trig->trigger();
-  } else {
-    ESP_LOGW(TAG, "trig not set - unsupported action");
-  }
+  next.trigger();
   this->action = action;
-  this->prev_trigger_ = trig;
+  this->prev_action_ = next;
   this->publish_state();
 }
 

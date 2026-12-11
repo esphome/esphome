@@ -56,9 +56,9 @@ async def to_code(config: ConfigType) -> None:
     cg.add(var.set_normal_config(normal_config))
 
     for key, setter, supports in (
-        (CONF_IDLE_ACTION, var.set_idle_trigger, None),
-        (CONF_COOL_ACTION, var.set_cool_trigger, var.set_supports_cool),
-        (CONF_HEAT_ACTION, var.set_heat_trigger, var.set_supports_heat),
+        (CONF_IDLE_ACTION, var.set_idle_action, None),
+        (CONF_COOL_ACTION, var.set_cool_action, var.set_supports_cool),
+        (CONF_HEAT_ACTION, var.set_heat_action, var.set_supports_heat),
     ):
         if conf := config.get(key):
             cg.add(setter(await automation.build_trigger_target([], conf)))

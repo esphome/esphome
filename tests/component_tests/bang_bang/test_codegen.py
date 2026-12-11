@@ -23,8 +23,8 @@ def test_stoppable_action_keeps_its_automation(
     main_cpp = generate_main(component_config_path("stoppable_action.yaml"))
 
     assert "return trigger_target_automation(" in _target_body(
-        main_cpp, "set_heat_trigger"
+        main_cpp, "set_heat_action"
     )
-    assert "trigger_target_automation" not in _target_body(main_cpp, "set_idle_trigger")
+    assert "trigger_target_automation" not in _target_body(main_cpp, "set_idle_action")
     assert "heater->set_supports_heat(true);" in main_cpp
-    assert "heater->set_cool_trigger(" not in main_cpp
+    assert "heater->set_cool_action(" not in main_cpp
