@@ -127,7 +127,7 @@ def transport_schema(cls: MockObjClass) -> cv.Schema:
 
 @dataclass
 class PacketTransportData:
-    # Remote sensor configs of every transport, keyed by CONF_SENSORS or CONF_BINARY_SENSORS.
+    # Remote sensor configs of all transports, by kind.
     remote_sensors: dict[str, list[ConfigType]] = field(
         default_factory=lambda: {CONF_SENSORS: [], CONF_BINARY_SENSORS: []}
     )

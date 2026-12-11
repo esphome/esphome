@@ -7,8 +7,7 @@ import re
 
 import pytest
 
-# Words of sha256("their key goes here") as firmware before the word arrays read the byte key:
-# a uint8_t[32] cast to uint32_t *, so each word is 4 digest bytes, little endian.
+# sha256("their key goes here") as little endian uint32 words, as older firmware read its byte key
 THEIR_KEY_WORDS = [
     2093142212,
     2159142153,
