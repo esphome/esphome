@@ -96,8 +96,8 @@ async def build_lzss(
         psram=True,
     )
     chains = shared_chains()
-    var = cg.new_Pvariable(
-        config[CONF_ID],
+    var = await cg.new_component(
+        config,
         lower,
         max_packet_size,
         table,
@@ -106,7 +106,6 @@ async def build_lzss(
         buffers,
         chains,
     )
-    await cg.register_component(var, config)
     if (size := config.get(CONF_MAX_PACKET_SIZE)) is not None:
         return var, size
     return var, LzssCompression.static_("packet_size")(lower_size)

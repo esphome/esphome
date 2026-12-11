@@ -50,10 +50,9 @@ CONFIG_SCHEMA = cv.All(
 
 
 async def to_code(config):
-    var = cg.new_Pvariable(
-        config[CONF_ID], config[CONF_RESTORE], config[CONF_INITIAL_VALUE]
+    var = await cg.new_component(
+        config, config[CONF_RESTORE], config[CONF_INITIAL_VALUE]
     )
-    await cg.register_component(var, config)
     await sensor.register_sensor(var, config)
     await cg.add_variable(var.count_updates_from, config.get(CONF_SENSOR))
     await cg.add_variable(var.count_true_from, config.get(CONF_BINARY_SENSOR))

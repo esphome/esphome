@@ -4,7 +4,6 @@ from esphome.components.const import CONF_ON_DOUBLE_TAP, CONF_ON_TAP
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_CALIBRATION,
-    CONF_ID,
     CONF_MIRROR_X,
     CONF_MIRROR_Y,
     CONF_OFFSET_X,
@@ -140,8 +139,7 @@ LIS2DW12_SENSOR_SCHEMA = cv.Schema(
 
 
 async def to_code_base(config: ConfigType) -> MockObj:
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    var = await cg.new_component(config)
 
     cg.add(var.set_range(config[CONF_RANGE]))
     cg.add(var.set_power_mode(config[CONF_POWER_MODE]))

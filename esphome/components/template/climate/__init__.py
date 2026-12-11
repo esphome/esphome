@@ -14,7 +14,6 @@ from esphome.const import (
     CONF_CUSTOM_PRESETS,
     CONF_FAN_MODE,
     CONF_HUMIDITY_SENSOR,
-    CONF_ID,
     CONF_INITIAL_STATE,
     CONF_MODE,
     CONF_OPTIMISTIC,
@@ -331,8 +330,7 @@ FINAL_VALIDATE_SCHEMA = _sensor_reports_in_the_entity_unit
 
 
 async def to_code(config: ConfigType) -> None:
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    var = await cg.new_component(config)
     await climate.register_climate(var, config)
 
     await cg.add_variable(var.set_temperature_sensor, config.get(CONF_SENSOR))

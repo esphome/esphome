@@ -41,8 +41,7 @@ BASE_SCHEMA = (
 
 
 async def new_fastled_light(config: ConfigType) -> MockObj:
-    var = cg.new_Pvariable(config[CONF_OUTPUT_ID])
-    await cg.register_component(var, config)
+    var = await cg.new_component(config, id_key=CONF_OUTPUT_ID)
 
     cg.add_optional(var.set_max_refresh_rate, config.get(CONF_MAX_REFRESH_RATE))
     buffer = light.static_led_buffer(config[CONF_OUTPUT_ID], config[CONF_NUM_LEDS], 3)

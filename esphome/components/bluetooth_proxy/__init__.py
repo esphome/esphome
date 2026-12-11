@@ -364,8 +364,7 @@ async def _to_code_esp32(config: ConfigType) -> None:
     # Register the loggers this component needs
     esp32_ble.register_bt_logger(BTLoggers.GATT, BTLoggers.L2CAP, BTLoggers.SMP)
 
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    var = await cg.new_component(config)
 
     cg.add(var.set_active(config[CONF_ACTIVE]))
     await cg.add_variable(var.set_ble_hub, config[esp32_ble_tracker.CONF_ESP32_BLE_ID])
@@ -381,8 +380,7 @@ async def _to_code_esp32(config: ConfigType) -> None:
 
 
 async def _to_code_ble_hub(config: ConfigType) -> None:
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    var = await cg.new_component(config)
 
     cg.add(var.set_active(config[CONF_ACTIVE]))
     await cg.add_variable(var.set_ble_hub, config[ble_device_base.CONF_BLE_HUB_ID])

@@ -3,13 +3,7 @@ import esphome.codegen as cg
 from esphome.components import uart
 from esphome.components.const import CONF_DATA_BITS, CONF_PARITY, CONF_STOP_BITS
 import esphome.config_validation as cv
-from esphome.const import (
-    CONF_BAUD_RATE,
-    CONF_DATA,
-    CONF_DEBUG,
-    CONF_ID,
-    CONF_RX_BUFFER_SIZE,
-)
+from esphome.const import CONF_BAUD_RATE, CONF_DATA, CONF_DEBUG, CONF_RX_BUFFER_SIZE
 from esphome.types import ConfigType
 
 CODEOWNERS = ["@Bascht74"]
@@ -48,10 +42,9 @@ CONFIG_SCHEMA = cv.Schema(
 
 
 async def to_code(config: ConfigType) -> None:
-    var = cg.new_Pvariable(
-        config[CONF_ID], cg.TemplateArguments(config[CONF_RX_BUFFER_SIZE])
+    var = await cg.new_component(
+        config, cg.TemplateArguments(config[CONF_RX_BUFFER_SIZE])
     )
-    await cg.register_component(var, config)
     cg.add(var.set_baud_rate(config[CONF_BAUD_RATE]))
     cg.add(var.set_data_bits(config[CONF_DATA_BITS]))
     if (parity := config[CONF_PARITY]) != "NONE":

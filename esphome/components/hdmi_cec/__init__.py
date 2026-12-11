@@ -8,7 +8,6 @@ import esphome.config_validation as cv
 from esphome.const import (
     CONF_ADDRESS,
     CONF_DATA,
-    CONF_ID,
     CONF_NUMBER,
     CONF_ON_MESSAGE,
     CONF_PIN,
@@ -197,8 +196,7 @@ async def to_code(config: ConfigType) -> None:
         include_builtin_idf_component("esp_driver_gptimer")
     cec_pin = await cg.gpio_pin_expression(config[CONF_PIN])
     address = config[CONF_ADDRESS]
-    var = cg.new_Pvariable(config[CONF_ID], cec_pin, address, _DEVICE_TYPES[address])
-    await cg.register_component(var, config)
+    var = await cg.new_component(config, cec_pin, address, _DEVICE_TYPES[address])
     if config[CONF_PROMISCUOUS_MODE]:
         cg.add(var.set_promiscuous_mode(True))
     if config[CONF_MONITOR_MODE]:

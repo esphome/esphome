@@ -2,7 +2,7 @@ import esphome.codegen as cg
 from esphome.components import binary_sensor
 from esphome.components.modbus.helpers import MODBUS_REGISTER_TYPE
 import esphome.config_validation as cv
-from esphome.const import CONF_ADDRESS, CONF_ID
+from esphome.const import CONF_ADDRESS
 
 from .. import (
     RANGE_REUSE,
@@ -48,15 +48,14 @@ FINAL_VALIDATE_SCHEMA = validate_custom_pdu_item
 
 async def to_code(config):
     byte_offset = modbus_calc_properties(config)
-    var = cg.new_Pvariable(
-        config[CONF_ID],
+    var = await cg.new_component(
+        config,
         config[CONF_REGISTER_TYPE],
         config[CONF_ADDRESS],
         byte_offset,
         config[CONF_BITMASK],
         RANGE_REUSE[config[CONF_REUSE_PREVIOUS_RANGE]],
     )
-    await cg.register_component(var, config)
     await binary_sensor.register_binary_sensor(var, config)
 
     paren = await cg.get_variable(config[CONF_MODBUS_CONTROLLER_ID])

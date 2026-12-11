@@ -215,10 +215,10 @@ def codegen() -> dict[str, object]:
     build_files: list[str] = []
     cmake: list[str] = []
     with (
-        mock.patch("esphome.components.esp32_ulp.cg.new_Pvariable", return_value=var),
         mock.patch(
-            "esphome.components.esp32_ulp.cg.register_component",
+            "esphome.components.esp32_ulp.cg.new_component",
             new_callable=mock.AsyncMock,
+            return_value=var,
         ),
         mock.patch("esphome.components.esp32_ulp.cg.add_global"),
         mock.patch("esphome.components.esp32_ulp.cg.add"),

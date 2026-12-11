@@ -120,11 +120,6 @@ async def to_code(config: ConfigType) -> None:
         )
     base = await cg.get_variable(config[CONF_WEB_SERVER_BASE_ID])
     clients = cg.static_buffer(config[CONF_ID], ClientSlot, config[CONF_MAX_CLIENTS])
-    var = cg.new_Pvariable(
-        config[CONF_ID],
-        source,
-        base,
-        f"{STREAM_PATH_PREFIX}{stream_id}",
-        clients,
+    await cg.new_component(
+        config, source, base, f"{STREAM_PATH_PREFIX}{stream_id}", clients
     )
-    await cg.register_component(var, config)

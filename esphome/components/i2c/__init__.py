@@ -40,7 +40,6 @@ from esphome.const import (
     CONF_DEVICE,
     CONF_FREQUENCY,
     CONF_I2C_ID,
-    CONF_ID,
     CONF_INVERTED,
     CONF_LOW_POWER_MODE,
     CONF_SCAN,
@@ -353,8 +352,7 @@ async def to_code(config: ConfigType) -> None:
             cg.add_define("USE_I2C_ISR_GUARD")
             cg.add_build_flag("-Wl,--wrap=esp_intr_alloc_intrstatus")
     if CORE.is_host:
-        var = cg.new_Pvariable(config[CONF_ID])
-        await cg.register_component(var, config)
+        var = await cg.new_component(config)
         cg.add(var.set_device(config[CONF_DEVICE]))
         cg.add(var.set_frequency(int(config[CONF_FREQUENCY])))
         cg.add(var.set_scan(config[CONF_SCAN]))
@@ -399,10 +397,9 @@ async def to_code(config: ConfigType) -> None:
                     }};
                 """
             )
-        var = cg.new_Pvariable(
-            config[CONF_ID], MockObj(f"DEVICE_DT_GET(DT_NODELABEL({i2c}))")
+        var = await cg.new_component(
+            config, MockObj(f"DEVICE_DT_GET(DT_NODELABEL({i2c}))")
         )
-        await cg.register_component(var, config)
 
         cg.add(var.set_sda_pin(config[CONF_SDA]))
         cg.add_optional(var.set_sda_pullup_enabled, config.get(CONF_SDA_PULLUP_ENABLED))
@@ -415,8 +412,7 @@ async def to_code(config: ConfigType) -> None:
             cg.add(var.set_timeout(int(timeout.total_microseconds)))
         cg.add_optional(var.set_lp_mode, config.get(CONF_LOW_POWER_MODE))
     elif CORE.is_libretiny:
-        var = cg.new_Pvariable(config[CONF_ID])
-        await cg.register_component(var, config)
+        var = await cg.new_component(config)
 
         cg.add(var.set_sda_pin(await cg.gpio_pin_expression(config[CONF_SDA])))
         cg.add(var.set_scl_pin(await cg.gpio_pin_expression(config[CONF_SCL])))
@@ -425,8 +421,7 @@ async def to_code(config: ConfigType) -> None:
         if (timeout := config.get(CONF_TIMEOUT)) is not None:
             cg.add(var.set_timeout(int(timeout.total_microseconds)))
     else:
-        var = cg.new_Pvariable(config[CONF_ID])
-        await cg.register_component(var, config)
+        var = await cg.new_component(config)
 
         cg.add(var.set_sda_pin(config[CONF_SDA]))
         cg.add_optional(var.set_sda_pullup_enabled, config.get(CONF_SDA_PULLUP_ENABLED))

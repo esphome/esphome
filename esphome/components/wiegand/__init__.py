@@ -2,7 +2,7 @@ from esphome import automation, pins
 import esphome.codegen as cg
 from esphome.components import key_provider
 import esphome.config_validation as cv
-from esphome.const import CONF_ID, CONF_ON_KEY, CONF_ON_TAG
+from esphome.const import CONF_ON_KEY, CONF_ON_TAG
 from esphome.types import ConfigType
 
 CODEOWNERS = ["@ssieb"]
@@ -43,8 +43,7 @@ CONFIG_SCHEMA = cv.Schema(
 
 
 async def to_code(config: ConfigType) -> None:
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    var = await cg.new_component(config)
     await cg.add_pin(var.set_d0_pin, config[CONF_D0])
     await cg.add_pin(var.set_d1_pin, config[CONF_D1])
 

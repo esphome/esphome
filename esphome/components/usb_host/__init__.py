@@ -341,8 +341,7 @@ CONFIG_SCHEMA = cv.All(
 
 
 async def register_usb_client(config: ConfigType) -> MockObj:
-    var = cg.new_Pvariable(config[CONF_ID], config[CONF_VID], config[CONF_PID])
-    await cg.register_component(var, config)
+    var = await cg.new_component(config, config[CONF_VID], config[CONF_PID])
     # UTF-16 literals, the encoding the descriptors use, so the device compares code units
     if (manufacturer := config.get(CONF_MANUFACTURER)) is not None:
         cg.add(
@@ -384,7 +383,6 @@ async def to_code(config: ConfigType) -> None:
     if config[CONF_JTAG_PORT]:
         cg.add_define("USE_USB_HOST_JTAG_PORT")
 
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    await cg.new_component(config)
     for device in config.get(CONF_DEVICES) or ():
         await register_usb_client(device)

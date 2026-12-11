@@ -4,7 +4,7 @@ import logging
 from esphome import automation
 import esphome.codegen as cg
 import esphome.config_validation as cv
-from esphome.const import CONF_ID, CONF_ON_TIMEOUT, CONF_TIMEOUT
+from esphome.const import CONF_ON_TIMEOUT, CONF_TIMEOUT
 from esphome.core import core_data_accessor
 from esphome.types import ConfigType
 
@@ -113,8 +113,7 @@ FINAL_VALIDATE_SCHEMA = _final_validate
 
 async def to_code(config: ConfigType) -> None:
     cg.add_define("USE_PROVISIONING")
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    var = await cg.new_component(config)
     cg.add(var.set_timeout(config[CONF_TIMEOUT]))
     if on_timeout := config.get(CONF_ON_TIMEOUT):
         await automation.build_automation(var.get_timeout_trigger(), [], on_timeout)

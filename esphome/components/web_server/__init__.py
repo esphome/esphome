@@ -574,8 +574,7 @@ def add_resource_as_progmem(
 async def to_code(config: ConfigType) -> None:
     paren = await cg.get_variable(config[CONF_WEB_SERVER_BASE_ID])
 
-    var = cg.new_Pvariable(config[CONF_ID], paren)
-    await cg.register_component(var, config)
+    var = await cg.new_component(config, paren)
 
     CORE.register_controller(var)
 

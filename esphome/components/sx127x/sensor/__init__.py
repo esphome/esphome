@@ -69,12 +69,11 @@ CONFIG_SCHEMA = cv.All(
 
 
 async def to_code(config: ConfigType) -> None:
-    var = cg.new_Pvariable(
-        config[CONF_ID],
+    var = await cg.new_component(
+        config,
         await sensor.new_sensor(config[CONF_NOISE_FLOOR]),
         config[CONF_SAMPLE_INTERVAL].total_milliseconds,
     )
-    await cg.register_component(var, config)
     await cg.register_parented(var, config[CONF_SX127X_ID])
     count = min(MAX_SAMPLES, _intervals(config) + 1)
     cg.add(var.set_sample_storage(cg.static_storage(config[CONF_ID], cg.int16, count)))

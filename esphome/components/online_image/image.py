@@ -128,8 +128,8 @@ async def setup_online_image(config: ConfigType) -> None:
     )
 
     url = config[CONF_URL]
-    var = cg.new_Pvariable(
-        config[CONF_ID],
+    var = await cg.new_component(
+        config,
         url,
         settings.width,
         settings.height,
@@ -140,7 +140,6 @@ async def setup_online_image(config: ConfigType) -> None:
         config[CONF_BUFFER_SIZE],
         settings.byte_order_big_endian,
     )
-    await cg.register_component(var, config)
     await cg.register_parented(var, config[CONF_HTTP_REQUEST_ID])
     if settings.double_buffer:
         cg.add(var.set_double_buffer(True))

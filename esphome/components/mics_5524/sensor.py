@@ -407,8 +407,7 @@ async def to_code(config: ConfigType) -> None:
         if CONF_VOLTAGE in config
         else await _create_internal_adc(config)
     )
-    var = cg.new_Pvariable(config[CONF_ID], source)
-    await cg.register_component(var, config)
+    var = await cg.new_component(config, source)
 
     cg.add(var.set_conversion(config[CONF_CONVERSION]))
     if config[CONF_CONVERSION] == CONVERSION_DATASHEET:

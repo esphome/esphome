@@ -775,8 +775,7 @@ async def to_code(config):
     cg.add_global(uart_ns.using)
     # A hardware UART is configured; uart can also be loaded only for virtual UARTs
     cg.add_define("USE_UART_HARDWARE")
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    var = await cg.new_component(config)
 
     cg.add(var.set_baud_rate(config[CONF_BAUD_RATE]))
 

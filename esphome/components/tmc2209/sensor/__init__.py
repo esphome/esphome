@@ -2,7 +2,7 @@ import esphome.codegen as cg
 from esphome.components import sensor
 from esphome.components.tmc22xx import CONF_ANALOG_CURRENT_SCALE
 import esphome.config_validation as cv
-from esphome.const import CONF_ID, ENTITY_CATEGORY_DIAGNOSTIC, STATE_CLASS_MEASUREMENT
+from esphome.const import ENTITY_CATEGORY_DIAGNOSTIC, STATE_CLASS_MEASUREMENT
 import esphome.final_validate as fv
 from esphome.types import ConfigType
 
@@ -59,8 +59,7 @@ FINAL_VALIDATE_SCHEMA = _final_validate
 
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_TMC2209_ID])
-    var = cg.new_Pvariable(config[CONF_ID], hub)
-    await cg.register_component(var, config)
+    var = await cg.new_component(config, hub)
     await sensor.sub_sensors(config, hub=var).each(
         CONF_ACTUAL_CURRENT,
         CONF_STALLGUARD_RESULT,

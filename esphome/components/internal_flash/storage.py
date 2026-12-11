@@ -1,7 +1,7 @@
 import esphome.codegen as cg
 from esphome.components import esp32, storage
 import esphome.config_validation as cv
-from esphome.const import CONF_ID, CONF_SIZE
+from esphome.const import CONF_SIZE
 from esphome.core import CORE, EsphomeError
 from esphome.coroutine import CoroPriority, coroutine_with_priority
 import esphome.final_validate as fv
@@ -86,8 +86,7 @@ async def _check_partition_exists(label: str) -> None:
 
 
 async def to_code(config: ConfigType) -> None:
-    var = cg.new_Pvariable(config[CONF_ID], config[CONF_PARTITION])
-    await cg.register_component(var, config)
+    await cg.new_component(config, config[CONF_PARTITION])
     if (size := config.get(CONF_SIZE)) is not None:
         try:
             esp32.add_partition(config[CONF_PARTITION], "data", "undefined", size)

@@ -125,8 +125,7 @@ FINAL_VALIDATE_SCHEMA = _final_validate
 
 
 async def to_code(config: ConfigType) -> None:
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    var = await cg.new_component(config)
 
     num_interfaces = len(config[CONF_INTERFACES])
     cg.add_define("ESPHOME_MAX_USB_CDC_INSTANCES", num_interfaces)

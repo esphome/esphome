@@ -490,9 +490,7 @@ async def to_code(config):
             SprinklerValve,
             len(sprinkler_controller[CONF_VALVES]),
         )
-        var = cg.new_Pvariable(sprinkler_controller[CONF_ID], name, valves)
-
-        await cg.register_component(var, sprinkler_controller)
+        var = await cg.new_component(sprinkler_controller, name, valves)
 
         if len(sprinkler_controller[CONF_VALVES]) > 1:
             sw_var = await switch.new_switch(sprinkler_controller[CONF_MAIN_SWITCH])

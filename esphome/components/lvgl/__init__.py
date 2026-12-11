@@ -470,8 +470,8 @@ async def to_code(configs):
                     df.LOGGER.info("LVGL will use software rotation (PPA accelerated)")
                 else:
                     df.LOGGER.info("LVGL will use software rotation")
-        lv_component = cg.new_Pvariable(
-            config[CONF_ID],
+        lv_component = await cg.new_component(
+            config,
             displays,
             frac,
             config[df.CONF_FULL_REFRESH],
@@ -480,7 +480,6 @@ async def to_code(configs):
             config[df.CONF_UPDATE_WHEN_DISPLAY_IDLE],
             rotation_type,
         )
-        await cg.register_component(lv_component, config)
         if rotation := config.get(CONF_ROTATION):
             cg.add(lv_component.set_rotation(rotation))
         if paused := config[df.CONF_PAUSED]:

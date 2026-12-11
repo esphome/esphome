@@ -4,7 +4,6 @@ from esphome.components import media_player, micro_wake_word, microphone, speake
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_BUFFER_DURATION,
-    CONF_ID,
     CONF_MEDIA_PLAYER,
     CONF_MICROPHONE,
     CONF_ON_CLIENT_CONNECTED,
@@ -204,8 +203,7 @@ FINAL_VALIDATE_SCHEMA = cv.All(
 
 
 async def to_code(config: ConfigType) -> None:
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    var = await cg.new_component(config)
 
     mic_sources = config[CONF_MICROPHONE]
     mic_source = await microphone.microphone_source_to_code(mic_sources[0])

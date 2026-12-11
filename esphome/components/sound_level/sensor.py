@@ -3,7 +3,6 @@ import esphome.codegen as cg
 from esphome.components import microphone, sensor
 import esphome.config_validation as cv
 from esphome.const import (
-    CONF_ID,
     CONF_MEASUREMENT_DURATION,
     CONF_MICROPHONE,
     DEVICE_CLASS_SOUND_PRESSURE,
@@ -71,8 +70,7 @@ FINAL_VALIDATE_SCHEMA = cv.Schema(
 
 
 async def to_code(config: ConfigType) -> None:
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    var = await cg.new_component(config)
 
     mic_source = await microphone.microphone_source_to_code(
         config[CONF_MICROPHONE], passive=config[CONF_PASSIVE]

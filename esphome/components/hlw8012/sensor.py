@@ -8,7 +8,6 @@ from esphome.const import (
     CONF_CURRENT,
     CONF_CURRENT_RESISTOR,
     CONF_ENERGY,
-    CONF_ID,
     CONF_INITIAL_MODE,
     CONF_MODEL,
     CONF_POWER,
@@ -93,8 +92,7 @@ async def to_code(config: ConfigType) -> None:
     if CORE.is_esp32:
         include_builtin_idf_component("esp_driver_pcnt")
 
-    var = cg.new_Pvariable(config[CONF_ID], *_multipliers(config))
-    await cg.register_component(var, config)
+    var = await cg.new_component(config, *_multipliers(config))
 
     await cg.add_pin(var.set_sel_pin, config[CONF_SEL_PIN])
     await cg.add_pin(var.set_cf_pin, config[CONF_CF_PIN])
