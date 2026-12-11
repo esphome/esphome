@@ -848,18 +848,17 @@ bool trigger_target_automation(Automation<Ts...> *automation, TriggerTargetOp op
   return false;
 }
 
-/// A TriggerTarget function over Body, an all inline automation that nothing can cut short.
-template<auto Body, typename... Ts> bool trigger_target_call(TriggerTargetOp op, const std::type_identity_t<Ts> *...x) {
+/// A TriggerTarget function that calls `void Body(const Ts &...)` on trigger; a stop does nothing.
+template<auto Body, typename... Ts> bool trigger_target_call(TriggerTargetOp op, const Ts *...x) {
   if (op == TriggerTargetOp::TRIGGER_TARGET_OP_TRIGGER)
     Body(*x...);
   return false;
 }
 
-/// A TriggerTarget function over Body, an all inline automation that returns at its next stop check once stopped.
-/// A stop inside a nested run ends the outer run too, as Automation::stop() does.
-template<auto Body, typename... Ts>
-bool trigger_target_stoppable(TriggerTargetOp op, const std::type_identity_t<Ts> *...x) {
-  static uint8_t running;  // One per Body; only set during a run
+/// A TriggerTarget function that calls `void Body(const uint8_t &running, const Ts &...)` on trigger; Body returns
+/// once `running` reads 0. A stop inside a nested run ends the outer run too, as Automation::stop() does.
+template<auto Body, typename... Ts> bool trigger_target_stoppable(TriggerTargetOp op, const Ts *...x) {
+  static uint8_t running;  // 0 once stopped; restored for an outer run
   if (op != TriggerTargetOp::TRIGGER_TARGET_OP_TRIGGER) {
     running = 0;
     return false;
@@ -867,7 +866,8 @@ bool trigger_target_stoppable(TriggerTargetOp op, const std::type_identity_t<Ts>
   const uint8_t outer = running;
   running = 1;
   Body(running, *x...);
-  running = outer && running;
+  if (!outer)
+    running = 0;
   return false;
 }
 
