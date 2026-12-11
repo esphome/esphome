@@ -1,0 +1,8 @@
+packages:
+  base: !include base.yaml
+
+speaker:
+  - platform: resampler
+    id: eight_bit_resampler
+    output_speaker: plain_meter
+    bits_per_sample: 8
