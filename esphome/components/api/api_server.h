@@ -369,17 +369,13 @@ class APIServer final : public Component
 #endif
   }
 #endif  // USE_API_HOMEASSISTANT_STATES
-  // No explicit close() needed — listen sockets have no active connections on
-  // failure/shutdown. Destructor handles fd cleanup (close or abort per platform).
-  inline void destroy_socket_() {
-    delete this->socket_;
-    this->socket_ = nullptr;
-  }
+  inline void destroy_socket_() { this->socket_.close(); }
   /// Log the failure, drop the listen socket, and mark the component failed
   /// unless this build can still dial out
   void socket_failed_(const LogString *msg);
+  // Kept in this object rather than on the heap; closed until setup() opens it
+  socket::ListenSocket socket_;
   // Pointers and pointer-like types first (4 bytes each)
-  socket::ListenSocket *socket_{nullptr};
 #ifdef USE_API_CLIENT_CONNECTED_TRIGGER
   ClientCallback client_connected_callback_;
 #endif
