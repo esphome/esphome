@@ -1,0 +1,71 @@
+esphome:
+  name: polling-deadline
+  on_boot:
+    priority: -100
+    then:
+      # Plain scheduler intervals, component-owned and self-keyed, run beside the pollers
+      - lambda: |-
+          static int self_key;
+          App.scheduler.set_interval(id(fast), 1U, 100, []() { id(owned_ticks) += 1; });
+          App.scheduler.set_interval(&self_key, 100, []() { id(self_ticks) += 1; });
+      # A raised loop interval must not hold back a 50ms poller
+      - lambda: App.set_loop_interval(2000);
+      - delay: 500ms
+      - lambda: |-
+          id(mark) = id(polls);
+          id(owned_mark) = id(owned_ticks);
+          id(self_mark) = id(self_ticks);
+      - delay: 1000ms
+      - lambda: |-
+          ESP_LOGI("test", "RUNNING delta=%d", id(polls) - id(mark));
+          ESP_LOGI("test", "OWNED delta=%d", id(owned_ticks) - id(owned_mark));
+          ESP_LOGI("test", "SELF delta=%d", id(self_ticks) - id(self_mark));
+      - component.suspend: fast
+      - lambda: |-
+          id(mark) = id(polls);
+          id(owned_mark) = id(owned_ticks);
+      - delay: 500ms
+      - lambda: |-
+          ESP_LOGI("test", "SUSPENDED delta=%d", id(polls) - id(mark));
+          ESP_LOGI("test", "OWNED_SUSPENDED delta=%d", id(owned_ticks) - id(owned_mark));
+      - component.resume: fast
+      - lambda: id(mark) = id(polls);
+      - delay: 1000ms
+      - lambda: ESP_LOGI("test", "RESUMED delta=%d", id(polls) - id(mark));
+      - component.resume:
+          id: fast
+          update_interval: 250ms
+      - lambda: id(mark) = id(polls);
+      - delay: 1000ms
+      - lambda: ESP_LOGI("test", "SLOWED delta=%d", id(polls) - id(mark));
+
+host:
+api:
+logger:
+  level: INFO
+
+globals:
+  - id: polls
+    type: int
+    initial_value: "0"
+  - id: mark
+    type: int
+    initial_value: "0"
+  - id: owned_ticks
+    type: int
+    initial_value: "0"
+  - id: owned_mark
+    type: int
+    initial_value: "0"
+  - id: self_ticks
+    type: int
+    initial_value: "0"
+  - id: self_mark
+    type: int
+    initial_value: "0"
+
+interval:
+  - id: fast
+    interval: 50ms
+    then:
+      - lambda: id(polls) += 1;

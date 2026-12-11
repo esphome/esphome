@@ -25,7 +25,9 @@ from .state_utils import assert_device_name
 from .types import APIClientConnectedFactory, RunCompiledFunction
 from .wait_utils import wait_or_fail
 
-MEASUREMENT_RE = re.compile(r"MEASUREMENT_DONE loop_delta=(\d+) sched_delta=(\d+)")
+MEASUREMENT_RE = re.compile(
+    r"MEASUREMENT_DONE loop_delta=(\d+) sched_delta=(\d+) poll_delta=(\d+)"
+)
 
 
 @pytest.mark.asyncio
@@ -50,7 +52,7 @@ async def test_loop_interval_decoupling(
         )
         match = MEASUREMENT_RE.search(line)
         assert match, line
-        loop_delta, sched_delta = int(match[1]), int(match[2])
+        loop_delta, sched_delta, poll_delta = map(int, match.groups())
 
         # Observation window = 2s, loop_interval_ = 500ms.
         # Component phase should fire ~4 times in 2s. The upper bound must be
@@ -70,4 +72,8 @@ async def test_loop_interval_decoupling(
             f"50ms scheduler interval should fire ~40 times in 2s but only "
             f"fired {sched_delta}. This indicates loop_interval_ is still "
             f"clamping scheduler cadence."
+        )
+        # The 50ms interval: component polls from the loop deadline at the same cadence
+        assert poll_delta >= 20, (
+            f"50ms interval: component should poll ~40 times in 2s, got {poll_delta}"
         )

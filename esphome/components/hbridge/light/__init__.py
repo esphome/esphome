@@ -16,7 +16,7 @@ CONFIG_SCHEMA = light.light_schema(HBridgeLightOutput, light.LightType.RGB).exte
     {
         cv.Required(CONF_PIN_A): cv.use_id(output.FloatOutput),
         cv.Required(CONF_PIN_B): cv.use_id(output.FloatOutput),
-        cv.Optional(CONF_UPDATE_INTERVAL, default="8ms"): cv.update_interval,
+        cv.Optional(CONF_UPDATE_INTERVAL, default="8ms"): cv.poll_update_interval,
     }
 )
 

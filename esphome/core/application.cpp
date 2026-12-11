@@ -62,6 +62,9 @@ void Application::setup() {
   insertion_sort_by_priority<decltype(this->components_.begin()), &Component::get_actual_setup_priority>(
       this->components_.begin(), this->components_.end());
 
+  // Due at once, so the first loop scans every poller armed below whatever the clock reads (host starts anywhere)
+  this->next_poll_due_ = millis();
+
   // Initialize looping_components_ early so enable_pending_loops_() works during setup
   this->calculate_looping_components_();
 
@@ -151,6 +154,16 @@ void Application::process_dump_config_() {
   this->dump_config_at_++;
 }
 
+uint32_t Application::run_due_polls_(uint32_t now) {
+  now = PollingComponent::run_due_polls(this->components_.data(), this->components_.data() + this->components_.size(),
+                                        now);
+#ifndef ESPHOME_THREAD_SINGLE
+  // Timers set in update() wait in to_add_, where next_schedule_in() cannot see them
+  this->scheduler.process_to_add();
+#endif
+  return now;
+}
+
 #if !defined(USE_ESP32) || defined(USE_ESP32_TASK_WDT) || defined(USE_STATUS_LED)
 void Application::feed_wdt() {
   // Cold entry: callers without a millis() timestamp in hand. Fetches the
@@ -215,7 +228,7 @@ bool Application::any_component_has_status_flag_(uint8_t flag) const {
   // actual set→clear transition, so walking O(N) here is paid once per
   // transition — not once per loop iteration.
   for (auto *component : this->components_) {
-    if ((component->get_component_state() & flag) != 0)
+    if ((component->component_state_ & flag) != 0)
       return true;
   }
   return false;

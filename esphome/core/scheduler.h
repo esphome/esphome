@@ -31,6 +31,9 @@ class Scheduler {
   template<typename... Ts> friend class DelayAction;
 
  public:
+  /// Random delay in [0, min(interval / 2, 5 s)) before an interval's first run.
+  static uint32_t __attribute__((noinline)) calculate_interval_offset(uint32_t interval);
+
   /** Set a timeout with a const char* name.
    *
    * IMPORTANT: The provided name pointer must remain valid for the lifetime of the scheduler item.
@@ -369,10 +372,6 @@ class Scheduler {
 
   // Helper to perform full cleanup when too many items are cancelled
   void full_cleanup_removed_items_();
-
-  // Helper to calculate random offset for interval timers - extracted to reduce code size of set_timer_common_
-  // IMPORTANT: Must not be inlined - called only for intervals, keeping it out of the hot path saves flash.
-  uint32_t __attribute__((noinline)) calculate_interval_offset_(uint32_t delay);
 
   // Logs recycles after the lock is released (defined in scheduler.cpp)
   struct RecycleLog;

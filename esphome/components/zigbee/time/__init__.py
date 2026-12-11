@@ -53,7 +53,7 @@ CONFIG_SCHEMA = cv.All(
                 CONF_UPDATE_INTERVAL,
                 nrf52="1s",
                 esp32="15min",
-            ): cv.update_interval,  # override default from TIME_SCHEMA. Remove once nrf52 implementation is aligned.
+            ): cv.poll_update_interval,  # override default from TIME_SCHEMA. Remove once nrf52 implementation is aligned.
         }
     ).extend(cv.COMPONENT_SCHEMA),
     _validate_zigbee_time,
