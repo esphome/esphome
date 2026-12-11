@@ -88,8 +88,8 @@ async def to_code(config):
         if (conf := config.get(key)) is not None:
             target = await automation.build_trigger_target([], conf)
             cg.add(getattr(var, f"set_{key}")(target))
-    # Tilt, stop tilt and position are stopped by name before the next command, so a stop ends them;
-    # the commands above are recorded only after they run, so they are not
+    # Position, tilt and stop tilt are stopped by name before a command that replaces them, so a
+    # stop ends them; the commands above are recorded only after they run, so they are not
     if (conf := config.get(CONF_TILT_ACTION)) is not None:
         cg.add(
             var.set_tilt_action(
