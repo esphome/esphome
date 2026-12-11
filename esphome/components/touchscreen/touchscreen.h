@@ -3,7 +3,6 @@
 #include "esphome/core/defines.h"
 #include "esphome/components/display/display.h"
 
-#include "esphome/core/automation.h"
 #include "esphome/core/hal.h"
 
 #include <vector>
@@ -58,9 +57,15 @@ class Touchscreen : public PollingComponent {
     this->y_raw_max_ = y_max;
   }
 
-  Trigger<TouchPoint, const TouchPoints_t &> *get_touch_trigger() { return &this->touch_trigger_; }
-  Trigger<const TouchPoints_t &> *get_update_trigger() { return &this->update_trigger_; }
-  Trigger<> *get_release_trigger() { return &this->release_trigger_; }
+#ifdef USE_TOUCHSCREEN_TOUCH_TRIGGER
+  void set_on_touch(void (*callback)(const TouchPoint &, const TouchPoints_t &)) { this->on_touch_ = callback; }
+#endif
+#ifdef USE_TOUCHSCREEN_UPDATE_TRIGGER
+  void set_on_update(void (*callback)(const TouchPoints_t &)) { this->on_update_ = callback; }
+#endif
+#ifdef USE_TOUCHSCREEN_RELEASE_TRIGGER
+  void set_on_release(void (*callback)()) { this->on_release_ = callback; }
+#endif
 
   void register_listener(TouchListener *listener) { this->touch_listeners_.push_back(listener); }
 
@@ -104,9 +109,15 @@ class Touchscreen : public PollingComponent {
   uint16_t touch_timeout_{0};
   bool invert_x_{false}, invert_y_{false}, swap_x_y_{false};
 
-  Trigger<TouchPoint, const TouchPoints_t &> touch_trigger_;
-  Trigger<const TouchPoints_t &> update_trigger_;
-  Trigger<> release_trigger_;
+#ifdef USE_TOUCHSCREEN_TOUCH_TRIGGER
+  void (*on_touch_)(const TouchPoint &, const TouchPoints_t &){nullptr};
+#endif
+#ifdef USE_TOUCHSCREEN_UPDATE_TRIGGER
+  void (*on_update_)(const TouchPoints_t &){nullptr};
+#endif
+#ifdef USE_TOUCHSCREEN_RELEASE_TRIGGER
+  void (*on_release_)(){nullptr};
+#endif
   std::vector<TouchListener *> touch_listeners_;
 
   std::map<uint8_t, TouchPoint> touches_;
