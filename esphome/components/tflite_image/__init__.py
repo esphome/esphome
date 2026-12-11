@@ -174,10 +174,18 @@ def final_validate_classifier(config: ConfigType) -> None:
     """Check an image classifier entry while validating; tflite_camera reuses it."""
     model_path = final_validate_image(config)
     # The classification decoder reads float32, uint8 and int8 scores.
-    if (kind := read_model_io(model_path).outputs[0].type) not in CLASSIFIER_TYPES:
+    output = read_model_io(model_path).outputs[0]
+    name = Path(str(model_path)).name
+    if output.type not in CLASSIFIER_TYPES:
         raise cv.Invalid(
-            f"Model '{Path(str(model_path)).name}' declares the output type '{kind}'; "
+            f"Model '{name}' declares the output type '{output.type}'; "
             f"a classifier needs float32, uint8 or int8 scores"
+        )
+    # The decoder needs at least one score, so a scalar or zero-sized output has none.
+    if not output.shape or any(dim <= 0 for dim in output.shape):
+        raise cv.Invalid(
+            f"Model '{name}' declares the output shape {list(output.shape)}; "
+            f"a classifier needs a non-empty score tensor"
         )
 
 

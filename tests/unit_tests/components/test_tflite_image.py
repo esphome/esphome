@@ -47,3 +47,19 @@ def test_a_classifier_output_the_decoder_cannot_read_is_rejected(kind: str) -> N
         pytest.raises(cv.Invalid, match=f"output type '{kind}'"),
     ):
         tflite_image.FINAL_VALIDATE_SCHEMA({})
+
+
+@pytest.mark.parametrize("shape", [(), (0,), (1, 0)])
+def test_a_classifier_output_without_scores_is_rejected(
+    shape: tuple[int, ...],
+) -> None:
+    model_io = ModelIo(
+        inputs=(TensorSpec((1, 96, 96, 3), "uint8"),),
+        outputs=(TensorSpec(shape, "float32"),),
+    )
+    with (
+        patch.object(tflite_image, "final_validate_image", return_value=Path("m")),
+        patch.object(tflite_image, "read_model_io", return_value=model_io),
+        pytest.raises(cv.Invalid, match="non-empty score tensor"),
+    ):
+        tflite_image.FINAL_VALIDATE_SCHEMA({})
