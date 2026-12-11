@@ -39,12 +39,12 @@ SprinklerControllerSwitch::SprinklerControllerSwitch() = default;
 
 void SprinklerControllerSwitch::loop() {
   // Loop is only enabled for a valve or main role (see setup())
-  this->publish_state(this->controller_->controller_switch_state(this->valve_number_));
+  this->publish_state(this->controller_->controller_switch_state(this->role_));
 }
 
 void SprinklerControllerSwitch::write_state(bool state) {
   if (this->controller_ != nullptr) {
-    this->controller_->controller_switch_written(this->valve_number_, state);
+    this->controller_->controller_switch_written(this->role_, state);
   }
   this->publish_state(state);
 }
@@ -54,7 +54,7 @@ float SprinklerControllerSwitch::get_setup_priority() const { return setup_prior
 void SprinklerControllerSwitch::setup() {
   this->state = this->get_initial_state_with_restore_mode().value_or(false);
   // Only valve and main switches mirror a state
-  if (this->controller_ == nullptr || this->valve_number_ == STANDBY_SWITCH) {
+  if (this->controller_ == nullptr || this->role_ == STANDBY_SWITCH) {
     this->disable_loop();
   }
 }
@@ -1098,17 +1098,17 @@ switch_::Switch *Sprinkler::valve_pump_switch_by_pump_index(size_t pump_index) {
   return nullptr;
 }
 
-void Sprinkler::controller_switch_written(size_t valve_number, bool state) {
-  if (valve_number == SprinklerControllerSwitch::STANDBY_SWITCH) {
+void Sprinkler::controller_switch_written(size_t role, bool state) {
+  if (role == SprinklerControllerSwitch::STANDBY_SWITCH) {
     if (state) {
       this->shutdown();
     }
   } else if (!state) {
     this->shutdown();
-  } else if (valve_number == SprinklerControllerSwitch::MAIN_SWITCH) {
+  } else if (role == SprinklerControllerSwitch::MAIN_SWITCH) {
     this->resume_or_start_full_cycle();
   } else {
-    this->start_single_valve(valve_number);
+    this->start_single_valve(role);
   }
 }
 

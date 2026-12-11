@@ -97,7 +97,7 @@ class SprinklerControllerSwitch final : public switch_::Switch, public Component
   /// does not
   void set_controller(Sprinkler *controller, size_t role) {
     this->controller_ = controller;
-    this->valve_number_ = role;
+    this->role_ = role;
   }
   void loop() override;
 
@@ -107,7 +107,7 @@ class SprinklerControllerSwitch final : public switch_::Switch, public Component
   void write_state(bool state) override;
 
   Sprinkler *controller_{nullptr};
-  size_t valve_number_{0};
+  size_t role_{0};
 };
 
 class SprinklerValveOperator {
@@ -410,7 +410,7 @@ class Sprinkler final : public Component {
   bool controller_switch_state(size_t valve_number);
 
   /// runs what a write to a controller switch asks for (see SprinklerControllerSwitch::set_controller)
-  void controller_switch_written(size_t valve_number, bool state);
+  void controller_switch_written(size_t role, bool state);
 
  protected:
   /// returns true if valve number is enabled
