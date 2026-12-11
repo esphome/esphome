@@ -473,7 +473,7 @@ def _target_body(main_cpp: str, setter: str) -> str:
     match = re.search(rf"heater->{setter}\(TriggerTarget<>\((\w+)\)\);", main_cpp)
     assert match is not None, main_cpp
     body = main_cpp.split(
-        f"static bool {match[1]}(::TriggerTargetOp esphome__op) {{", 1
+        f"static bool {match[1]}(::TriggerTargetOp esphome_op) {{", 1
     )[1]
     return body.split("\n}", 1)[0]
 
@@ -501,12 +501,10 @@ def test_inline_action_ends_when_stopped(
     main_cpp = generate_main(component_config_path("stoppable_action.yaml"))
 
     action = _target_body(main_cpp, "set_cool_action_trigger")
-    assert "esphome__generation++;" in action
-    assert "if (esphome__generation != esphome__run)\n    return false;" in action
-    assert action.index('"cooling"') < action.index(
-        "esphome__generation != esphome__run"
-    )
-    assert action.index("esphome__generation != esphome__run") < action.index(
+    assert "(++esphome_generation);" in action
+    assert "if (esphome_generation != esphome_run)\n    return false;" in action
+    assert action.index('"cooling"') < action.index("esphome_generation != esphome_run")
+    assert action.index("esphome_generation != esphome_run") < action.index(
         '"still cooling"'
     )
-    assert "esphome__generation" not in _target_body(main_cpp, "set_heat_mode_trigger")
+    assert "esphome_generation" not in _target_body(main_cpp, "set_heat_mode_trigger")
