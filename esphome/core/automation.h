@@ -839,9 +839,11 @@ enum class TriggerTargetOp {
 };
 
 /// Called by a TriggerTarget's generated function that keeps its Automation; `x` is only read to trigger.
-/// The running check is compiled only when a RunningTriggerTarget is built.
+/// The running check is compiled only when a RunningTriggerTarget is built. `x` is not deduced, so Ts comes from
+/// the Automation alone and a top level const argument (Automation<const int>) still matches.
 template<typename... Ts>
-bool trigger_target_automation(Automation<Ts...> *automation, TriggerTargetOp op, const Ts *...x) {
+bool trigger_target_automation(Automation<Ts...> *automation, TriggerTargetOp op,
+                               const std::type_identity_t<Ts> *...x) {
   switch (op) {
     case TriggerTargetOp::TRIGGER_TARGET_OP_TRIGGER:
       automation->trigger(*x...);
