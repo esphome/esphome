@@ -18,7 +18,9 @@ TEST(PacketTransportSensorTest, AddRemoteSensor) {
   sensor::Sensor s;
   transport.add_remote_sensor("host1", "remote_temp", &s);
   ASSERT_EQ(transport.remote_sensors_.size(), 1u);
-  EXPECT_EQ(transport.remote_sensors_[0].provider, transport.find_provider_("host1"));
+  const Provider *provider = transport.find_provider_("host1");
+  ASSERT_NE(provider, nullptr);
+  EXPECT_EQ(transport.remote_sensors_[0].provider, provider);
   EXPECT_STREQ(transport.remote_sensors_[0].id, "remote_temp");
   EXPECT_EQ(transport.remote_sensors_[0].sensor, &s);
 }
