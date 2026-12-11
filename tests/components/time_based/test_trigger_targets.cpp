@@ -12,12 +12,9 @@ std::string events;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variable
 
 // Logs a trigger as the target's letter and a stop as '-' plus the letter
 template<char NAME> bool record(TriggerTargetOp op) {
-  if (op == TriggerTargetOp::TRIGGER_TARGET_OP_TRIGGER) {
-    events += NAME;
-  } else if (op == TriggerTargetOp::TRIGGER_TARGET_OP_STOP) {
+  if (op == TriggerTargetOp::TRIGGER_TARGET_OP_STOP)
     events += '-';
-    events += NAME;
-  }
+  events += NAME;
   return false;
 }
 
