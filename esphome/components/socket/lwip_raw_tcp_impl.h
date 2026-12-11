@@ -220,10 +220,10 @@ class LWIPRawListenImpl : public LWIPRawCommon {
   // lwip's default tcp_recv_null handler drops data and ACKs it, so we must register
   // a temporary recv callback to buffer any data that arrives between accept_fn_
   // (which stores the PCB) and accept() (which creates the LWIPRawImpl).
+  // A FIN received while queued moves the pcb to CLOSE_WAIT, so accept() reads that from the pcb.
   struct QueuedPcb {
     struct tcp_pcb *pcb{nullptr};
     struct pbuf *rx_buf{nullptr};  // Data received while queued (before accept() picks it up)
-    bool rx_closed{false};         // Remote sent FIN while queued
   };
 
   // Accept queue — stores raw tcp_pcb entries instead of heap-allocated LWIPRawImpl objects.
