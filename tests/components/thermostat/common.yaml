@@ -37,6 +37,9 @@ climate:
       - logger.log: supplemental_cooling_action
     heat_action:
       - logger.log: heat_action
+      # Stopped when the action changes
+      - delay: 5s
+      - logger.log: heat_action_delayed
     supplemental_heating_action:
       - logger.log: supplemental_heating_action
     dry_action:
