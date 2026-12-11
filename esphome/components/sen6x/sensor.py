@@ -2,7 +2,7 @@ from esphome import automation
 from esphome.automation import maybe_simple_id
 import esphome.codegen as cg
 from esphome.components import i2c, sensirion_common, sensor
-from esphome.components.const import CONF_NOX_INDEX, CONF_VOC_INDEX
+from esphome.components.const import CONF_NOX_INDEX, CONF_P, CONF_VOC_INDEX
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_ALGORITHM_TUNING,
@@ -51,7 +51,6 @@ from esphome.types import ConfigType
 
 CONF_TEMPERATURE_ACCELERATION = "temperature_acceleration"
 CONF_K = "k"
-CONF_P = "p"
 CONF_T1 = "t1"
 CONF_T2 = "t2"
 

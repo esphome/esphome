@@ -59,6 +59,7 @@ from esphome.automation import (
     build_parent_callback_automation,
     build_trigger_automations,
     build_trigger_callback,
+    build_trigger_target,
     build_value_range_automation,
     call_user_lambda,
     choose_action_to_code,
@@ -3759,6 +3760,68 @@ async def test_trigger_callback_unchanged_params_returns_action_function() -> No
 
     assert str(callback) == "esphome__act_a__fn"
     assert "esphome__auto__fn" not in CORE.cpp_global_section
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("apply_actions")
+async def test_trigger_target_all_inline_is_a_function() -> None:
+    """An all inline automation runs in the function on the trigger op, with no objects or stop checks."""
+    conf = _automation_conf(_action("my.a", "act_a"), _action("my.b", "act_b"))
+
+    target = await build_trigger_target([(cg.bool_, "x")], conf)
+
+    assert str(target) == "TriggerTarget<bool>(esphome__auto__target)"
+    assert "Automation" not in CORE.cpp_main_section
+    assert "Action" not in CORE.cpp_main_section
+    text = _squash(CORE.cpp_global_section)
+    assert (
+        "static bool esphome__auto__target(::TriggerTargetOp esphome__op, "
+        "const std::type_identity_t<bool> * x)" in text
+    )
+    # Stop and is running ask nothing of an automation that finishes inside the call
+    assert (
+        "if (esphome__op == ::TriggerTargetOp::TRIGGER_TARGET_OP_TRIGGER) "
+        "esphome__act_a__fn(*x); return false;" in text
+    )
+    assert "::comp->do_b();" in text
+    assert "esphome__running" not in text
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("apply_actions")
+@pytest.mark.parametrize(
+    ("then", "is_manual"),
+    [
+        ([_action("my.a", "act_a"), _delay("act_d")], False),
+        ([_action("my.a", "act_a")], True),
+    ],
+    ids=["delay", "manual_id"],
+)
+async def test_trigger_target_keeps_automation(
+    then: list[ConfigType], is_manual: bool
+) -> None:
+    """A deferring action or a hand-set id keeps the Automation, which the function asks."""
+    conf = _automation_conf(*then, is_manual=is_manual)
+
+    target = await build_trigger_target([(cg.float_, "x")], conf)
+
+    assert str(target) == "TriggerTarget<float>(esphome__auto__target)"
+    assert "new(auto) Automation<float>();" in CORE.cpp_main_section
+    assert (
+        "return trigger_target_automation(::auto, esphome__op, x);"
+        in CORE.cpp_global_section
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("apply_actions")
+async def test_trigger_target_pointer_argument_stays_const_pointer() -> None:
+    """A pointer argument is passed as a pointer to a const pointer, matching ``TriggerTarget::Fn``."""
+    await build_trigger_target(
+        [(cg.const_char_ptr, "tag")], _automation_conf(_action("my.a", "act_a"))
+    )
+
+    assert "const std::type_identity_t<const char *> * tag" in CORE.cpp_global_section
 
 
 @pytest.fixture
