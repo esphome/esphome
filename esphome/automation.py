@@ -1990,6 +1990,21 @@ async def _build_condition_or_inline(
     return _InlineCondition(expression, collected.emit, collected.can_stop)
 
 
+def _run_function(
+    id_: ID, running_type: SafeExpType, args: TemplateArgsType, statements: list[str]
+) -> MockObj:
+    """``void fn(const running_type &esphome__running, args...)``, which returns at a stop check once it reads 0."""
+    return apply_static_function(
+        id_,
+        cg.void,
+        [
+            (cg.RawExpression(f"const {running_type} &"), _RUNNING_PARAM),
+            *_apply_params(args),
+        ],
+        statements,
+    )
+
+
 def _emit_inline_run(
     run: list[_InlineAction],
     template_arg: cg.TemplateArguments,
@@ -2002,18 +2017,9 @@ def _emit_inline_run(
     """
     if len(run) == 1 and run[0].emit is not None:
         return run[0].emit()
-    statements = _run_statements(run)
     id_ = run[0].id_.copy()
     id_.type = ApplyRunAction
-    fn = apply_static_function(
-        id_,
-        cg.void,
-        [
-            (cg.RawExpression("const int &"), _RUNNING_PARAM),
-            *_apply_params(args),
-        ],
-        statements,
-    )
+    fn = _run_function(id_, cg.int_, args, _run_statements(run))
     return cg.new_Pvariable(id_, cg.TemplateArguments(fn, *template_arg))
 
 
@@ -2365,27 +2371,6 @@ async def build_trigger_callback(
 _TARGET_OP = literal("esphome_op")
 
 
-def _stoppable_function(
-    plan: list[MockObj | list[_InlineAction]],
-    args: TemplateArgsType,
-    config: ConfigType,
-) -> MockObj | None:
-    """The body of an all inline automation with a stop check, in the ``ApplyRunAction`` shape."""
-    if not _is_direct(plan, config) or _STOP_CHECK not in (
-        statements := _run_statements(plan[0])
-    ):
-        return None
-    return apply_static_function(
-        plan[0][0].id_,
-        cg.void,
-        [
-            (cg.uint8.operator("const").operator("ref"), _RUNNING_PARAM),
-            *_apply_params(args),
-        ],
-        statements,
-    )
-
-
 async def build_trigger_target(
     args: TemplateArgsType,
     config: ConfigType,
@@ -2400,10 +2385,21 @@ async def build_trigger_target(
     """
     plan = await _build_automation_plan(args, config)
     types = _args_templ(args)
-    if stoppable and (body := _stoppable_function(plan, args, config)) is not None:
-        target = literal("trigger_target_stoppable").template(body, *types)
-    elif (body := _direct_function(plan, args, config)) is not None:
-        target = literal("trigger_target_call").template(body, *types)
+    if _is_direct(plan, config):
+        run = plan[0]
+        statements = _run_statements(run)
+        if stoppable and _STOP_CHECK in statements:
+            body = _run_function(run[0].id_, cg.uint8, args, statements)
+            adapter = "trigger_target_stoppable"
+        else:
+            body = apply_static_function(
+                run[0].id_,
+                cg.void,
+                _apply_params(args),
+                [line for line in statements if line != _STOP_CHECK],
+            )
+            adapter = "trigger_target_call"
+        target = literal(adapter).template(body, *types)
     else:
         automation = parent_ref(_automation_from_plan(plan, args, config))
         call = literal("trigger_target_automation")(
