@@ -159,7 +159,9 @@ void EthernetComponent::loop() {
         this->dump_connect_params_();
         this->status_clear_warning();
 #ifdef USE_ETHERNET_CONNECT_TRIGGER
-        this->connect_trigger_.trigger();
+        // Safe mode skips the setters, so the slots can be null
+        if (this->on_connect_ != nullptr)
+          this->on_connect_();
 #endif
         this->notify_connect_state_listeners_(true);
       } else if (now - this->connect_begin_ > 15000) {
@@ -172,7 +174,8 @@ void EthernetComponent::loop() {
         ESP_LOGI(TAG, "Stopped connection");
         this->state_ = EthernetComponentState::STOPPED;
 #ifdef USE_ETHERNET_DISCONNECT_TRIGGER
-        this->disconnect_trigger_.trigger();
+        if (this->on_disconnect_ != nullptr)
+          this->on_disconnect_();
 #endif
         this->notify_connect_state_listeners_(false);
       } else if (!this->connected_) {
@@ -180,7 +183,8 @@ void EthernetComponent::loop() {
         this->state_ = EthernetComponentState::CONNECTING;
         this->start_connect_();
 #ifdef USE_ETHERNET_DISCONNECT_TRIGGER
-        this->disconnect_trigger_.trigger();
+        if (this->on_disconnect_ != nullptr)
+          this->on_disconnect_();
 #endif
         this->notify_connect_state_listeners_(false);
       } else {
