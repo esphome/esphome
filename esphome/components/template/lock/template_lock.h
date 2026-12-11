@@ -26,13 +26,13 @@ class TemplateLock final : public lock::Lock, public Component {
  protected:
   void control(const lock::LockCall &call) override;
   void open_latch() override;
+  void stop_actions_();
 
   TemplateLambda<lock::LockState> f_;
   bool optimistic_{false};
   TriggerTarget<> lock_action_;
   TriggerTarget<> unlock_action_;
   TriggerTarget<> open_action_;
-  TriggerTarget<> prev_action_;
 };
 
 }  // namespace esphome::template_

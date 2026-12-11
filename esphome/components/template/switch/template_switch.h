@@ -34,7 +34,6 @@ class TemplateSwitch final : public switch_::Switch, public Component {
   bool assumed_state_{false};
   TriggerTarget<> turn_on_action_;
   TriggerTarget<> turn_off_action_;
-  TriggerTarget<> prev_action_;
 };
 
 }  // namespace esphome::template_

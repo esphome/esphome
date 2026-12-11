@@ -14,9 +14,10 @@ void TemplateSwitch::loop() {
   }
 }
 void TemplateSwitch::write_state(bool state) {
-  this->prev_action_.stop_action();
-  this->prev_action_ = state ? this->turn_on_action_ : this->turn_off_action_;
-  this->prev_action_.trigger();
+  // Only the last action triggered can still run
+  this->turn_on_action_.stop_action();
+  this->turn_off_action_.stop_action();
+  (state ? this->turn_on_action_ : this->turn_off_action_).trigger();
 
   if (this->optimistic_)
     this->publish_state(state);
