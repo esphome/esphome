@@ -338,10 +338,13 @@ async def _build_calibrate_action(config, action_id, template_arg, args):
     var = cg.new_Pvariable(action_id, template_arg, parent)
     if config.get(CONF_SAVE):
         cg.add(var.set_save(True))
-    if on_success := config.get(CONF_ON_SUCCESS):
-        await automation.build_automation(var.get_success_trigger(), [], on_success)
-    if on_error := config.get(CONF_ON_ERROR):
-        await automation.build_automation(var.get_error_trigger(), [], on_error)
+    for key, define, setter in (
+        (CONF_ON_SUCCESS, "USE_MOTION_CALIBRATE_ON_SUCCESS", var.set_on_success),
+        (CONF_ON_ERROR, "USE_MOTION_CALIBRATE_ON_ERROR", var.set_on_error),
+    ):
+        if (conf := config.get(key)) is not None:
+            cg.add_define(define)
+            cg.add(setter(await automation.build_trigger_callback([], conf, params=[])))
     return var
 
 
