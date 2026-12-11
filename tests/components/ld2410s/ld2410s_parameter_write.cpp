@@ -1,7 +1,9 @@
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <vector>
 #include <gtest/gtest.h>
+#include "esphome/components/binary_sensor/binary_sensor.h"
 #include "esphome/components/ld2410s/ld2410s.h"
 #include "esphome/components/uart/uart_component.h"
 #include "esphome/core/application.h"
@@ -14,16 +16,17 @@ namespace esphome::ld2410s::testing {
 
 // Vectors, so EXPECT_EQ prints both command lists on a mismatch
 static const std::vector<uint16_t> INIT_COMMANDS = {0x00FF, 0x0000, 0x0071, 0x007A, 0x00FE};
-static const std::vector<uint16_t> WRITE_COMMANDS = {0x00FF, 0x0070, 0x00FE};
+static const std::vector<uint16_t> WRITE_COMMANDS = {0x00FF, 0x0070, 0x0071, 0x00FE};
 static const std::vector<uint16_t> CONFIG_MODE_ON = {0x00FF};
 static constexpr uint32_t STEP_MS = 300;
+static constexpr uint32_t WRITE_DELAY_MS = 1000;  // after the last change
 // 0x0070 frame: 4 header + 2 length + 2 command + 6 * (2 key + 4 value) + 4 footer
 static constexpr size_t WRITE_FRAME_SIZE = 48;
-static constexpr size_t MAX_DISTANCE_VALUE_POS = 10;
+static constexpr size_t MAX_DISTANCE_VALUE_POS = 16;
 static constexpr size_t NO_DELAY_VALUE_POS = 22;
-// Init far from the wrap, across it, and ending just before it: nine 300 ms passes put the last
-// acknowledgement at 0xFFFFFF00, so the gap itself crosses the wrap
-static constexpr uint32_t START_FAR_FROM_WRAP = 1000;
+// Init far from the wrap, across it, and ending just before it: the init passes put the last acknowledgement at
+// 0xFFFFFF00, so the write delay after a change made then crosses the wrap
+static constexpr uint32_t START_FAR_FROM_WRAP = 4000;  // past the wait after power-on
 static constexpr uint32_t START_ACROSS_WRAP = 0xFFFFFC00;
 static constexpr uint32_t START_GAP_ACROSS_WRAP = 0xFFFFF474;
 
@@ -34,11 +37,26 @@ class FakeUART : public uart::UARTComponent {
     const uint16_t command = static_cast<uint16_t>(data[6] | (data[7] << 8));
     this->commands.push_back(command);
     this->frames.emplace_back(data, data + len);
-    std::vector<uint8_t> payload = {data[6], static_cast<uint8_t>(data[7] | 0x01), 0x00, 0x00};
-    if (command == 0x0071)  // six 32-bit values, each within a byte
-      payload.insert(payload.end(), {8, 0, 0, 0, 1, 0, 0, 0, 10, 0, 0, 0, 20, 0, 0, 0, 20, 0, 0, 0, 5, 0, 0, 0});
-    if (command == 0x0000)  // device type and three version words
-      payload.insert(payload.end(), size_t{10}, uint8_t{0});
+    if (this->silent)
+      return;
+    std::vector<uint8_t> payload = {data[6], static_cast<uint8_t>(data[7] | 0x01),
+                                    static_cast<uint8_t>(command == this->reject ? 0x01 : 0x00), 0x00};
+    if (command == this->wake_on) {  // the module slept: it answers as if 0xFF had been sent
+      if (!this->wake_always)
+        this->wake_on = 0xFFFF;
+      payload = {0xFF, 0x01, 0x00, 0x00, 0x03, 0x00, 0x80, 0x00};
+    }
+    // Six 32-bit values, each within a byte: nearest gate 1, farthest gate 8, no delay 10 s, 2 Hz and 2 Hz, speed 5
+    if (command == 0x0071 && payload[0] == 0x71) {
+      payload.insert(payload.end(), {1, 0, 0, 0, 8, 0, 0, 0, 10, 0, 0, 0, 20, 0, 0, 0, 20, 0, 0, 0, 5, 0, 0, 0});
+      if (this->out_of_range)
+        payload[5] = 1;  // the nearest gate no longer fits a byte
+    }
+    if (command == 0x0000 && payload[0] == 0x00) {  // device type and three version words
+      payload.insert(payload.end(), size_t{4}, uint8_t{0});
+      for (uint8_t part : this->firmware)
+        payload.insert(payload.end(), {part, 0});
+    }
     std::vector<uint8_t> frame = {0xFD, 0xFC, 0xFB, 0xFA, static_cast<uint8_t>(payload.size()), 0x00};
     frame.insert(frame.end(), payload.begin(), payload.end());
     frame.insert(frame.end(), {0x04, 0x03, 0x02, 0x01});
@@ -62,6 +80,12 @@ class FakeUART : public uart::UARTComponent {
 
   std::vector<uint16_t> commands;
   std::vector<std::vector<uint8_t>> frames;
+  uint16_t wake_on{0xFFFF};  // a command answered once with the wake-up acknowledgement
+  bool wake_always{false};   // ... or every time
+  bool silent{false};        // a module that locked up answers nothing
+  bool out_of_range{false};  // the parameter read answers a value that does not fit a byte
+  uint8_t firmware[3]{1, 1, 1};
+  uint16_t reject{0xFFFF};  // a command acknowledged with an error status
 
  protected:
   std::vector<uint8_t> rx_;
@@ -108,8 +132,8 @@ class LD2410SWriteTest : public ::testing::Test {
     if (::testing::Test::HasFatalFailure())
       return;
     EXPECT_TRUE(this->write_from_(this->acked_ + elapsed, 1).empty());
-    EXPECT_EQ(this->write_from_(this->acked_ + STEP_MS, 1), CONFIG_MODE_ON);
-    EXPECT_EQ(this->write_from_(this->acked_ + 2 * STEP_MS, 5), WRITE_COMMANDS);
+    EXPECT_EQ(this->write_from_(this->acked_ + WRITE_DELAY_MS, 1), CONFIG_MODE_ON);
+    EXPECT_EQ(this->write_from_(this->acked_ + WRITE_DELAY_MS + STEP_MS, 8), WRITE_COMMANDS);
   }
   void check_starts_on_first_pass_(uint32_t start, uint32_t elapsed) {
     this->finish_init_(start);
@@ -118,7 +142,7 @@ class LD2410SWriteTest : public ::testing::Test {
     const uint32_t now = this->acked_ + elapsed;
     EXPECT_EQ(this->write_from_(now, 1), CONFIG_MODE_ON);
     // The write, not a re-init (which would send 0000 next)
-    ASSERT_EQ(this->write_from_(now + STEP_MS, 5), WRITE_COMMANDS);
+    ASSERT_EQ(this->write_from_(now + STEP_MS, 8), WRITE_COMMANDS);
     const auto &frame = this->uart_.frames[this->sent_ + 1];
     ASSERT_EQ(frame.size(), WRITE_FRAME_SIZE);
     EXPECT_EQ(frame[NO_DELAY_VALUE_POS], 30);
@@ -131,48 +155,48 @@ class LD2410SWriteTest : public ::testing::Test {
   size_t sent_{0};
 };
 
-// Time since the last acknowledgement is inside the 300 ms gap: nothing is sent until it ends
+// Time since the change is inside the write delay: nothing is sent until it ends
 class LD2410SGapTest : public LD2410SWriteTest {};
-// Time since the last acknowledgement is at or past the gap end, up to the full 32-bit range
+// Time since the change is at or past the write delay, up to the full 32-bit range
 class LD2410SStartTest : public LD2410SWriteTest {};
 
 TEST_F(LD2410SGapTest, FarFromWrapElapsed0) { this->check_waits_for_gap_(START_FAR_FROM_WRAP, 0); }
 TEST_F(LD2410SGapTest, FarFromWrapElapsed100) { this->check_waits_for_gap_(START_FAR_FROM_WRAP, 100); }
-TEST_F(LD2410SGapTest, FarFromWrapElapsed299) { this->check_waits_for_gap_(START_FAR_FROM_WRAP, 299); }
+TEST_F(LD2410SGapTest, FarFromWrapElapsed999) { this->check_waits_for_gap_(START_FAR_FROM_WRAP, 999); }
 TEST_F(LD2410SGapTest, AcrossWrapElapsed0) { this->check_waits_for_gap_(START_ACROSS_WRAP, 0); }
 TEST_F(LD2410SGapTest, AcrossWrapElapsed100) { this->check_waits_for_gap_(START_ACROSS_WRAP, 100); }
-TEST_F(LD2410SGapTest, AcrossWrapElapsed299) { this->check_waits_for_gap_(START_ACROSS_WRAP, 299); }
+TEST_F(LD2410SGapTest, AcrossWrapElapsed999) { this->check_waits_for_gap_(START_ACROSS_WRAP, 999); }
 TEST_F(LD2410SGapTest, GapAcrossWrapElapsed0) { this->check_waits_for_gap_(START_GAP_ACROSS_WRAP, 0); }
 TEST_F(LD2410SGapTest, GapAcrossWrapElapsed100) { this->check_waits_for_gap_(START_GAP_ACROSS_WRAP, 100); }
-TEST_F(LD2410SGapTest, GapAcrossWrapElapsed299) { this->check_waits_for_gap_(START_GAP_ACROSS_WRAP, 299); }
+TEST_F(LD2410SGapTest, GapAcrossWrapElapsed999) { this->check_waits_for_gap_(START_GAP_ACROSS_WRAP, 999); }
 
-TEST_F(LD2410SStartTest, FarFromWrapGapEnd) { this->check_starts_on_first_pass_(START_FAR_FROM_WRAP, 300); }
-TEST_F(LD2410SStartTest, FarFromWrapGapEndPlus1) { this->check_starts_on_first_pass_(START_FAR_FROM_WRAP, 301); }
+TEST_F(LD2410SStartTest, FarFromWrapGapEnd) { this->check_starts_on_first_pass_(START_FAR_FROM_WRAP, 1000); }
+TEST_F(LD2410SStartTest, FarFromWrapGapEndPlus1) { this->check_starts_on_first_pass_(START_FAR_FROM_WRAP, 1001); }
 TEST_F(LD2410SStartTest, FarFromWrapHalfRangeMinus1) {
-  this->check_starts_on_first_pass_(START_FAR_FROM_WRAP, 0x8000012B);
+  this->check_starts_on_first_pass_(START_FAR_FROM_WRAP, 0x800003E7);
 }
-TEST_F(LD2410SStartTest, FarFromWrapHalfRange) { this->check_starts_on_first_pass_(START_FAR_FROM_WRAP, 0x8000012C); }
+TEST_F(LD2410SStartTest, FarFromWrapHalfRange) { this->check_starts_on_first_pass_(START_FAR_FROM_WRAP, 0x800003E8); }
 TEST_F(LD2410SStartTest, FarFromWrapThreeQuarterRange) {
   this->check_starts_on_first_pass_(START_FAR_FROM_WRAP, 0xC0000000);
 }
 TEST_F(LD2410SStartTest, FarFromWrapFullRange) { this->check_starts_on_first_pass_(START_FAR_FROM_WRAP, 0xFFFFFFFF); }
-TEST_F(LD2410SStartTest, AcrossWrapGapEnd) { this->check_starts_on_first_pass_(START_ACROSS_WRAP, 300); }
-TEST_F(LD2410SStartTest, AcrossWrapGapEndPlus1) { this->check_starts_on_first_pass_(START_ACROSS_WRAP, 301); }
+TEST_F(LD2410SStartTest, AcrossWrapGapEnd) { this->check_starts_on_first_pass_(START_ACROSS_WRAP, 1000); }
+TEST_F(LD2410SStartTest, AcrossWrapGapEndPlus1) { this->check_starts_on_first_pass_(START_ACROSS_WRAP, 1001); }
 TEST_F(LD2410SStartTest, AcrossWrapHalfRangeMinus1) {
-  this->check_starts_on_first_pass_(START_ACROSS_WRAP, 0x8000012B);
+  this->check_starts_on_first_pass_(START_ACROSS_WRAP, 0x800003E7);
 }
-TEST_F(LD2410SStartTest, AcrossWrapHalfRange) { this->check_starts_on_first_pass_(START_ACROSS_WRAP, 0x8000012C); }
+TEST_F(LD2410SStartTest, AcrossWrapHalfRange) { this->check_starts_on_first_pass_(START_ACROSS_WRAP, 0x800003E8); }
 TEST_F(LD2410SStartTest, AcrossWrapThreeQuarterRange) {
   this->check_starts_on_first_pass_(START_ACROSS_WRAP, 0xC0000000);
 }
 TEST_F(LD2410SStartTest, AcrossWrapFullRange) { this->check_starts_on_first_pass_(START_ACROSS_WRAP, 0xFFFFFFFF); }
-TEST_F(LD2410SStartTest, GapAcrossWrapGapEnd) { this->check_starts_on_first_pass_(START_GAP_ACROSS_WRAP, 300); }
-TEST_F(LD2410SStartTest, GapAcrossWrapGapEndPlus1) { this->check_starts_on_first_pass_(START_GAP_ACROSS_WRAP, 301); }
+TEST_F(LD2410SStartTest, GapAcrossWrapGapEnd) { this->check_starts_on_first_pass_(START_GAP_ACROSS_WRAP, 1000); }
+TEST_F(LD2410SStartTest, GapAcrossWrapGapEndPlus1) { this->check_starts_on_first_pass_(START_GAP_ACROSS_WRAP, 1001); }
 TEST_F(LD2410SStartTest, GapAcrossWrapHalfRangeMinus1) {
-  this->check_starts_on_first_pass_(START_GAP_ACROSS_WRAP, 0x8000012B);
+  this->check_starts_on_first_pass_(START_GAP_ACROSS_WRAP, 0x800003E7);
 }
 TEST_F(LD2410SStartTest, GapAcrossWrapHalfRange) {
-  this->check_starts_on_first_pass_(START_GAP_ACROSS_WRAP, 0x8000012C);
+  this->check_starts_on_first_pass_(START_GAP_ACROSS_WRAP, 0x800003E8);
 }
 TEST_F(LD2410SStartTest, GapAcrossWrapThreeQuarterRange) {
   this->check_starts_on_first_pass_(START_GAP_ACROSS_WRAP, 0xC0000000);
@@ -193,6 +217,293 @@ TEST_F(LD2410SWriteTest, FrameInsideTwoNestedBadFramesKeepsTheLink) {
   this->loop_at_(now + 3000);
   this->loop_at_(now + 6000);
   EXPECT_FALSE(this->radar_.status_has_warning());
+}
+
+// A range whose nearest gate is not below its farthest gate is refused before anything is written
+TEST_F(LD2410SWriteTest, DistanceRangeMustStayOrdered) {
+  const uint32_t now = this->run_init_(START_FAR_FROM_WRAP);
+  ASSERT_EQ(this->uart_.commands, INIT_COMMANDS);  // the module has gates 1 to 8
+  this->sent_ = this->uart_.commands.size();
+  EXPECT_FALSE(this->radar_.set_parameter(Parameter::PARAMETER_MAX_DISTANCE, 1));
+  EXPECT_FALSE(this->radar_.set_parameter(Parameter::PARAMETER_MIN_DISTANCE, 8));
+  EXPECT_TRUE(this->write_from_(now + STEP_MS, 6).empty());
+  EXPECT_TRUE(this->radar_.set_parameter(Parameter::PARAMETER_MIN_DISTANCE, 7));
+}
+
+// The status frequency must be a whole multiple of the distance frequency, so a measurement in presence comes
+// exactly every status / distance reports; values are tenths of a hertz, the module has 20 and 20
+TEST_F(LD2410SWriteTest, ReportingFrequenciesMustDivide) {
+  const uint32_t now = this->run_init_(START_FAR_FROM_WRAP);
+  ASSERT_EQ(this->uart_.commands, INIT_COMMANDS);
+  this->sent_ = this->uart_.commands.size();
+  EXPECT_FALSE(this->radar_.set_parameter(Parameter::PARAMETER_DISTANCE_FREQUENCY, 40));  // above the status
+  EXPECT_FALSE(this->radar_.set_parameter(Parameter::PARAMETER_STATUS_FREQUENCY, 30));    // not a multiple of 20
+  EXPECT_FALSE(this->radar_.set_parameter(Parameter::PARAMETER_STATUS_FREQUENCY, 10));    // below the distance
+  EXPECT_TRUE(this->write_from_(now + STEP_MS, 6).empty());
+  EXPECT_TRUE(this->radar_.set_parameter(Parameter::PARAMETER_STATUS_FREQUENCY, 60));
+  EXPECT_TRUE(this->radar_.set_parameter(Parameter::PARAMETER_DISTANCE_FREQUENCY, 30));
+}
+
+// After power-on the module ignores commands for 3 s, so the first init waits 3.5 s from boot
+TEST_F(LD2410SWriteTest, FirstInitWaitsForTheModule) {
+  this->loop_at_(500);
+  this->loop_at_(3499);
+  EXPECT_TRUE(this->uart_.commands.empty());
+  this->loop_at_(3500);
+  EXPECT_EQ(this->uart_.commands, CONFIG_MODE_ON);
+}
+
+// A frame from the module shows it is up already (a restart of this device only), so init starts at once
+TEST_F(LD2410SWriteTest, FirstInitStartsOnTheFirstFrame) {
+  this->loop_at_(500);
+  this->uart_.queue({0x6E, 0x00, 0x00, 0x00, 0x62});
+  this->loop_at_(800);
+  EXPECT_EQ(this->uart_.commands, CONFIG_MODE_ON);
+}
+
+// A command answered with the wake-up acknowledgement was lost, so it is sent again after the pause, and that
+// does not count as a missed acknowledgement
+TEST_F(LD2410SWriteTest, WakeUpAcknowledgementResendsTheCommand) {
+  this->uart_.wake_on = 0x0000;
+  this->run_init_(START_FAR_FROM_WRAP);
+  EXPECT_EQ(this->uart_.commands, (std::vector<uint16_t>{0x00FF, 0x0000, 0x0000, 0x0071, 0x007A, 0x00FE}));
+  EXPECT_FALSE(this->radar_.status_has_warning());
+}
+
+// A value equal to the module's writes nothing, and changes in quick succession give one write
+TEST_F(LD2410SWriteTest, OnlyChangedValuesAreWrittenOnce) {
+  uint32_t now = this->run_init_(START_FAR_FROM_WRAP);
+  ASSERT_EQ(this->uart_.commands, INIT_COMMANDS);
+  this->sent_ = this->uart_.commands.size();
+  EXPECT_TRUE(this->radar_.set_parameter(Parameter::PARAMETER_NO_DELAY, 10));  // the module's own value
+  EXPECT_TRUE(this->write_from_(now + WRITE_DELAY_MS, 4).empty());
+  now += WRITE_DELAY_MS + 4 * STEP_MS;
+  for (uint8_t value : {20, 30, 40}) {
+    this->write_from_(now, 1);
+    EXPECT_TRUE(this->radar_.set_parameter(Parameter::PARAMETER_NO_DELAY, value));
+    now += 500;
+  }
+  EXPECT_EQ(this->write_from_(now + WRITE_DELAY_MS, 8), WRITE_COMMANDS);
+  EXPECT_EQ(this->uart_.frames[this->sent_ + 1][NO_DELAY_VALUE_POS], 40);
+}
+
+// A module that stops answering is an error after four failed inits in a row; the next finished init clears it
+TEST_F(LD2410SWriteTest, ModuleThatDoesNotAnswerIsAnError) {
+  this->uart_.silent = true;
+  uint32_t now = START_FAR_FROM_WRAP;
+  for (int pass = 0; pass < 200 && !this->radar_.status_has_error(); pass++, now += STEP_MS)
+    this->loop_at_(now);
+  EXPECT_TRUE(this->radar_.status_has_error());
+  EXPECT_EQ(std::count(this->uart_.commands.begin(), this->uart_.commands.end(), 0x00FE), 4);
+  this->uart_.silent = false;
+  this->run_init_(now + 16000);
+  EXPECT_FALSE(this->radar_.status_has_error());
+  EXPECT_FALSE(this->radar_.status_has_warning());
+}
+
+// After a lost link only inits that get no answer count: the error comes after four of them, not three
+TEST_F(LD2410SWriteTest, LostLinkIsNotAFailedInit) {
+  uint32_t now = this->run_init_(START_FAR_FROM_WRAP);
+  this->sent_ = this->uart_.commands.size();
+  this->uart_.silent = true;
+  for (int pass = 0; pass < 400 && !this->radar_.status_has_error(); pass++, now += STEP_MS)
+    this->loop_at_(now);
+  ASSERT_TRUE(this->radar_.status_has_error());
+  const auto sent = this->write_from_(now, 0);
+  EXPECT_EQ(std::count(sent.begin(), sent.end(), 0x00FE), 4);
+}
+
+// A module that answers a command only with wake-up acknowledgements uses up its retries, so the init starts over
+TEST_F(LD2410SWriteTest, WakeUpResendsAreLimited) {
+  this->uart_.wake_on = 0x0000;
+  this->uart_.wake_always = true;
+  uint32_t now = START_FAR_FROM_WRAP;
+  for (int pass = 0; pass < 12; pass++, now += STEP_MS)
+    this->loop_at_(now);
+  EXPECT_EQ(this->uart_.commands, (std::vector<uint16_t>{0x00FF, 0x0000, 0x0000, 0x0000, 0x00FE}));
+  EXPECT_TRUE(this->radar_.status_has_warning());
+}
+
+// A change made after the write went out is not undone by the read after it, and goes out in one more write
+TEST_F(LD2410SWriteTest, ChangeDuringAWriteIsWrittenNext) {
+  uint32_t now = this->run_init_(START_FAR_FROM_WRAP);
+  this->sent_ = this->uart_.commands.size();
+  ASSERT_TRUE(this->radar_.set_parameter(Parameter::PARAMETER_NO_DELAY, 30));
+  now += WRITE_DELAY_MS;
+  for (int pass = 0; pass < 10 && this->uart_.commands.back() != 0x0070; pass++)
+    this->write_from_(now += STEP_MS, 1);
+  ASSERT_EQ(this->uart_.commands.back(), 0x0070);
+  ASSERT_TRUE(this->radar_.set_parameter(Parameter::PARAMETER_NO_DELAY, 40));  // the read still answers 10 s
+  std::vector<uint16_t> two_writes = WRITE_COMMANDS;
+  two_writes.insert(two_writes.end(), WRITE_COMMANDS.begin(), WRITE_COMMANDS.end());
+  EXPECT_EQ(this->write_from_(now + STEP_MS, 20), two_writes);
+  EXPECT_EQ(this->uart_.frames[this->sent_ + 1][NO_DELAY_VALUE_POS], 30);
+  EXPECT_EQ(this->uart_.frames[this->sent_ + 5][NO_DELAY_VALUE_POS], 40);
+}
+
+// A read-back with a value out of range disables changes, so a change waiting for the next write is not written
+TEST_F(LD2410SWriteTest, ChangeIsNotWrittenAfterAnOutOfRangeRead) {
+  uint32_t now = this->run_init_(START_FAR_FROM_WRAP);
+  this->sent_ = this->uart_.commands.size();
+  ASSERT_TRUE(this->radar_.set_parameter(Parameter::PARAMETER_NO_DELAY, 30));
+  now += WRITE_DELAY_MS;
+  for (int pass = 0; pass < 10 && this->uart_.commands.back() != 0x0070; pass++)
+    this->write_from_(now += STEP_MS, 1);
+  ASSERT_EQ(this->uart_.commands.back(), 0x0070);
+  ASSERT_TRUE(this->radar_.set_parameter(Parameter::PARAMETER_NO_DELAY, 40));
+  this->uart_.out_of_range = true;
+  const auto sent = this->write_from_(now + STEP_MS, 20);
+  EXPECT_EQ(std::count(sent.begin(), sent.end(), 0x0070), 1);
+}
+
+#ifdef USE_NUMBER
+class TestNumber : public number::Number {
+ protected:
+  void control(float value) override {}
+};
+
+// A refused change shows the stored value again instead of the one the module never got
+TEST_F(LD2410SWriteTest, RefusedChangeShowsTheStoredValue) {
+  TestNumber min_distance;
+  this->radar_.set_number(Parameter::PARAMETER_MIN_DISTANCE, &min_distance);
+  this->run_init_(START_FAR_FROM_WRAP);  // the module has gates 1 to 8
+  int published = 0;
+  min_distance.add_on_state_callback([&published](float) { published++; });
+  this->radar_.control_number(&min_distance, 11.2f);
+  EXPECT_EQ(published, 1);  // so Home Assistant drops the value it showed
+  EXPECT_FLOAT_EQ(min_distance.state, 0.7f);
+}
+#endif
+
+// Firmware other than exactly 1.1.1, older or newer, only passes on the reports: after the version read nothing is
+// sent but the end of configuration mode, not even the output mode, and no setting is written
+TEST_F(LD2410SWriteTest, OtherFirmwareOnlyPassesReports) {
+  for (auto firmware : {std::array<uint8_t, 3>{1, 0, 1}, std::array<uint8_t, 3>{1, 2, 1},
+                        std::array<uint8_t, 3>{2, 1, 1}, std::array<uint8_t, 3>{1, 1, 2}}) {
+    LD2410SComponent radar;
+    FakeUART uart;
+    radar.set_uart_parent(&uart);
+    std::copy(firmware.begin(), firmware.end(), uart.firmware);
+    uint32_t now = START_FAR_FROM_WRAP;
+    for (int pass = 0; pass < 10; pass++, now += STEP_MS) {
+      LoopBlockingGuard guard{nullptr, nullptr, now};
+      radar.loop();
+    }
+    EXPECT_EQ(uart.commands, (std::vector<uint16_t>{0x00FF, 0x0000, 0x00FE}));
+    EXPECT_FALSE(radar.status_has_warning());
+    EXPECT_FALSE(radar.set_parameter(Parameter::PARAMETER_NO_DELAY, 30));
+  }
+}
+
+class LD2410SPresenceTest : public LD2410SWriteTest {
+ protected:
+  // Runs init with presence on, changes a setting and returns once its write session has started
+  void start_write_session_() {
+    this->radar_.set_has_target_binary_sensor(&this->presence_);
+    this->now_ = this->run_init_(START_FAR_FROM_WRAP);
+    this->frame_(2);
+    ASSERT_TRUE(this->presence_.state);
+    ASSERT_TRUE(this->radar_.set_parameter(Parameter::PARAMETER_NO_DELAY, 30));
+    this->sent_ = this->uart_.commands.size();
+    for (int pass = 0; pass < 10 && this->uart_.commands.size() == this->sent_; pass++)
+      this->frame_(2);
+    ASSERT_EQ(this->uart_.commands.size(), this->sent_ + 1);  // configuration mode on was sent
+  }
+  void frame_(uint8_t state) {
+    this->uart_.queue({0x6E, state, 0x64, 0x00, 0x62});
+    this->loop_at_(this->now_ += STEP_MS);
+  }
+
+  binary_sensor::BinarySensor presence_;
+  uint32_t now_{0};
+};
+
+// The module reports no presence after the session until it confirms it again; that is not published
+TEST_F(LD2410SPresenceTest, KeptUntilTheModuleConfirmsIt) {
+  this->start_write_session_();
+  for (int pass = 0; pass < 8; pass++)
+    this->frame_(0);
+  EXPECT_EQ(std::vector<uint16_t>(this->uart_.commands.begin() + this->sent_, this->uart_.commands.end()),
+            WRITE_COMMANDS);
+  EXPECT_TRUE(this->presence_.state);
+  this->frame_(2);
+  this->frame_(0);  // confirmed once, so the next no-presence frame counts
+  EXPECT_FALSE(this->presence_.state);
+}
+
+// A frame the module sent before it entered configuration mode still shows presence; it confirms nothing
+TEST_F(LD2410SPresenceTest, NotConfirmedDuringTheSession) {
+  this->start_write_session_();
+  this->frame_(2);
+  for (int pass = 0; pass < 8; pass++)
+    this->frame_(0);
+  EXPECT_TRUE(this->presence_.state);
+}
+
+// A rejected write reads the values back in a new init, which also restarts the module's detection: presence stays
+TEST_F(LD2410SPresenceTest, KeptThroughARejectedWrite) {
+  this->uart_.reject = 0x0070;
+  this->start_write_session_();
+  for (int pass = 0; pass < 16; pass++)
+    this->frame_(0);
+  EXPECT_EQ(std::count(this->uart_.commands.begin(), this->uart_.commands.end(), 0x0071), 2);  // init, read-back
+  EXPECT_TRUE(this->presence_.state);
+}
+
+// A second write while the first one's hold runs restarts the detection again, so the hold starts over
+TEST_F(LD2410SPresenceTest, KeptThroughASecondWrite) {
+  this->start_write_session_();
+  for (int pass = 0; pass < 8; pass++)
+    this->frame_(0);
+  ASSERT_TRUE(this->radar_.set_parameter(Parameter::PARAMETER_NO_DELAY, 40));
+  const uint32_t second = this->now_;
+  while (this->now_ - second < 11000)  // past the first hold, inside the second one
+    this->frame_(0);
+  EXPECT_EQ(std::count(this->uart_.commands.begin(), this->uart_.commands.end(), 0x0070), 2);
+  EXPECT_TRUE(this->presence_.state);
+}
+
+// Without a confirmation the module's own state is published again 10 s after the session started
+TEST_F(LD2410SPresenceTest, KeptAtMostTenSeconds) {
+  this->start_write_session_();
+  const uint32_t started = this->now_;
+  while (this->now_ - started < 9900)
+    this->frame_(0);
+  EXPECT_TRUE(this->presence_.state);
+  this->frame_(0);
+  this->frame_(0);
+  EXPECT_FALSE(this->presence_.state);
+}
+
+// When the module goes quiet after a held no-presence report, the hold still ends after 10 s
+TEST_F(LD2410SPresenceTest, ReleasedWithoutAnotherFrame) {
+  this->start_write_session_();
+  const uint32_t started = this->now_;
+  for (int pass = 0; pass < 8; pass++)
+    this->frame_(0);
+  EXPECT_TRUE(this->presence_.state);
+  while (this->now_ - started < 10500)
+    this->loop_at_(this->now_ += STEP_MS);
+  EXPECT_FALSE(this->presence_.state);
+}
+
+// After a rejected write the values are read back by a new init, whose first command keeps the pause the module
+// takes after every acknowledgement
+TEST_F(LD2410SWriteTest, RejectedWriteKeepsThePause) {
+  uint32_t now = this->run_init_(START_FAR_FROM_WRAP);
+  this->uart_.reject = 0x0070;
+  ASSERT_TRUE(this->radar_.set_parameter(Parameter::PARAMETER_NO_DELAY, 30));
+  now += WRITE_DELAY_MS;
+  for (int pass = 0; pass < 10 && this->uart_.commands.back() != 0x0070; pass++)
+    this->write_from_(now += STEP_MS, 1);
+  ASSERT_EQ(this->uart_.commands.back(), 0x0070);
+  this->sent_ = this->uart_.commands.size();
+  this->loop_at_(now + 10);  // takes the rejecting acknowledgement
+  this->loop_at_(now + 309);
+  EXPECT_EQ(this->uart_.commands.size(), this->sent_);
+  this->loop_at_(now + 310);
+  EXPECT_EQ(std::vector<uint16_t>(this->uart_.commands.begin() + this->sent_, this->uart_.commands.end()),
+            CONFIG_MODE_ON);
 }
 
 }  // namespace esphome::ld2410s::testing
