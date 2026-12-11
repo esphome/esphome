@@ -19,6 +19,10 @@
 #include "esphome/components/text_sensor/text_sensor.h"
 #endif
 
+#ifdef USE_WIREGUARD_ACTIVE_INTERFACE_LISTENER
+#include "esphome/components/network/network_component.h"
+#endif
+
 #include <esp_wireguard.h>
 
 namespace esphome::wireguard {
@@ -30,7 +34,12 @@ struct AllowedIP {
 };
 
 /// Main Wireguard component class.
-class Wireguard final : public PollingComponent {
+class Wireguard final : public PollingComponent
+#ifdef USE_WIREGUARD_ACTIVE_INTERFACE_LISTENER
+    ,
+                        public network::ActiveInterfaceListener
+#endif
+{
 #ifdef USE_BINARY_SENSOR
   SUB_BINARY_SENSOR(status)
   SUB_BINARY_SENSOR(enabled)
@@ -49,6 +58,9 @@ class Wireguard final : public PollingComponent {
   void dump_config() override;
   void on_shutdown() override;
   bool can_proceed() override;
+#ifdef USE_WIREGUARD_ACTIVE_INTERFACE_LISTENER
+  void on_active_interface(network::NetworkInterface interface) override;
+#endif
 
   float get_setup_priority() const override { return esphome::setup_priority::BEFORE_CONNECTION; }
 

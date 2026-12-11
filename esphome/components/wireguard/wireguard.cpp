@@ -165,6 +165,29 @@ void Wireguard::dump_config() {
 
 void Wireguard::on_shutdown() { this->stop_connection_(); }
 
+#ifdef USE_WIREGUARD_ACTIVE_INTERFACE_LISTENER
+void Wireguard::on_active_interface(network::NetworkInterface interface) {
+  // Losing every interface is handled in loop(), and a stopped tunnel is skipped below.
+  if (interface == network::NetworkInterface::NETWORK_INTERFACE_NONE) {
+    return;
+  }
+  // The peer answers the old source address until it hears from the new one, which with the default
+  // peer_persistent_keepalive of 0s may be never. Deferred, so it leaves after the default route has moved.
+  this->defer("uplink", [this]() {
+    if (this->wg_initialized_ != ESP_OK || this->wg_connected_ != ESP_OK) {
+      return;
+    }
+    // No LwIPLock: the library serialises this call with the lwIP core itself
+    esp_err_t err = esp_wireguard_send_keepalive(&(this->wg_ctx_));
+    if (err == ESP_OK) {
+      ESP_LOGI(TAG, "Uplink changed, keepalive sent to the peer");
+    } else {
+      ESP_LOGD(TAG, "Uplink changed, keepalive not sent (%d)", err);
+    }
+  });
+}
+#endif
+
 bool Wireguard::can_proceed() { return (this->proceed_allowed_ || this->is_peer_up() || !this->enabled_); }
 
 bool Wireguard::is_peer_up() const {
