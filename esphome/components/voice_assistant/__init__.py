@@ -248,9 +248,10 @@ async def to_code(config: ConfigType) -> None:
         cg.add(var.set_tts_playback_start_timeout(timeout))
 
     # Each group shares one callback; an automation runs only for its own event.
-    for method, extra_args, keys in (
+    for method, define, extra_args, keys in (
         (
             "add_on_event_callback",
+            "USE_VOICE_ASSISTANT_EVENT_CALLBACK",
             [],
             (
                 CONF_ON_LISTENING,
@@ -271,6 +272,7 @@ async def to_code(config: ConfigType) -> None:
         ),
         (
             "add_on_text_event_callback",
+            "USE_VOICE_ASSISTANT_TEXT_EVENT_CALLBACK",
             [(cg.std_string, "x")],
             (
                 CONF_ON_STT_END,
@@ -279,11 +281,17 @@ async def to_code(config: ConfigType) -> None:
                 CONF_ON_INTENT_PROGRESS,
             ),
         ),
-        ("add_on_timer_event_callback", [(Timer, "timer")], TIMER_EVENT_KEYS),
+        (
+            "add_on_timer_event_callback",
+            "USE_VOICE_ASSISTANT_TIMER_EVENT_CALLBACK",
+            [(Timer, "timer")],
+            TIMER_EVENT_KEYS,
+        ),
     ):
         for conf_key in keys:
             if (conf := config.get(conf_key)) is None:
                 continue
+            cg.add_define(define)
             event = getattr(
                 VoiceAssistantEvent,
                 f"VOICE_ASSISTANT_EVENT_{conf_key.removeprefix('on_').upper()}",
@@ -299,6 +307,7 @@ async def to_code(config: ConfigType) -> None:
             )
 
     if (conf := config.get(CONF_ON_ERROR)) is not None:
+        cg.add_define("USE_VOICE_ASSISTANT_ERROR_CALLBACK")
         await automation.build_callback_automation(
             var,
             "add_on_error_callback",
@@ -307,6 +316,7 @@ async def to_code(config: ConfigType) -> None:
         )
 
     if (conf := config.get(CONF_ON_TIMER_TICK)) is not None:
+        cg.add_define("USE_VOICE_ASSISTANT_TIMER_TICK_CALLBACK")
         await automation.build_callback_automation(
             var,
             "add_on_timer_tick_callback",

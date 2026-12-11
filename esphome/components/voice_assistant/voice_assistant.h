@@ -250,32 +250,42 @@ class VoiceAssistant final : public Component {
   void set_tts_playback_start_timeout(uint32_t timeout) { this->tts_playback_start_timeout_ = timeout; }
   void reset_conversation_id();
 
+#ifdef USE_VOICE_ASSISTANT_EVENT_CALLBACK
   /// Events that carry no data
   template<typename F> void add_on_event_callback(F &&callback) {
     this->event_callback_.add(std::forward<F>(callback));
   }
+#endif
+#ifdef USE_VOICE_ASSISTANT_TEXT_EVENT_CALLBACK
   /// Events that carry a text: STT result, TTS text or URL, intent progress URL
   template<typename F> void add_on_text_event_callback(F &&callback) {
     this->text_event_callback_.add(std::forward<F>(callback));
   }
+#endif
+#ifdef USE_VOICE_ASSISTANT_ERROR_CALLBACK
   /// Errors with code and message
   template<typename F> void add_on_error_callback(F &&callback) {
     this->error_callback_.add(std::forward<F>(callback));
   }
+#endif
 
   void client_subscription(api::APIConnection *client, bool subscribe, uint32_t flags = 0);
   api::APIConnection *get_api_connection() const { return this->api_client_; }
 
   void set_wake_word(const std::string &wake_word) { this->wake_word_ = wake_word; }
 
+#ifdef USE_VOICE_ASSISTANT_TIMER_EVENT_CALLBACK
   /// Timer started, updated, cancelled or finished
   template<typename F> void add_on_timer_event_callback(F &&callback) {
     this->timer_event_callback_.add(std::forward<F>(callback));
   }
+#endif
+#ifdef USE_VOICE_ASSISTANT_TIMER_TICK_CALLBACK
   /// All timers, once a second while any timer exists
   template<typename F> void add_on_timer_tick_callback(F &&callback) {
     this->timer_tick_callback_.add(std::forward<F>(callback));
   }
+#endif
   void set_has_timers(bool has_timers) { this->has_timers_ = has_timers; }
   const std::vector<Timer> &get_timers() const { return this->timers_; }
 
@@ -297,6 +307,27 @@ class VoiceAssistant final : public Component {
   void set_state_after_mic_stop_(State state);
   /// Fire on_end once for the requested pipeline
   void end_session_();
+  // Each runs the automations of its group; empty when no automation uses that group
+  void fire_event_(VoiceAssistantEvent event) {
+#ifdef USE_VOICE_ASSISTANT_EVENT_CALLBACK
+    this->event_callback_.call(event);
+#endif
+  }
+  void defer_event_(VoiceAssistantEvent event) {
+#ifdef USE_VOICE_ASSISTANT_EVENT_CALLBACK
+    this->defer([this, event]() { this->event_callback_.call(event); });
+#endif
+  }
+  void fire_text_event_(VoiceAssistantEvent event, const std::string &text) {
+#ifdef USE_VOICE_ASSISTANT_TEXT_EVENT_CALLBACK
+    this->text_event_callback_.call(event, text);
+#endif
+  }
+  void fire_timer_event_(VoiceAssistantEvent event, const Timer &timer) {
+#ifdef USE_VOICE_ASSISTANT_TIMER_EVENT_CALLBACK
+    this->timer_event_callback_.call(event, timer);
+#endif
+  }
   /// Mark Home Assistant's run as over and drop the RUN_END fallback timer
   void end_run_();
   /// Stop a playing or queued response and tell Home Assistant when the TTS stream is still open
@@ -314,16 +345,26 @@ class VoiceAssistant final : public Component {
   std::unique_ptr<socket::Socket> socket_ = nullptr;
   struct sockaddr_storage dest_addr_;
 
+#ifdef USE_VOICE_ASSISTANT_EVENT_CALLBACK
   LazyCallbackManager<void(VoiceAssistantEvent)> event_callback_;
+#endif
+#ifdef USE_VOICE_ASSISTANT_TEXT_EVENT_CALLBACK
   LazyCallbackManager<void(VoiceAssistantEvent, const std::string &)> text_event_callback_;
+#endif
+#ifdef USE_VOICE_ASSISTANT_ERROR_CALLBACK
   LazyCallbackManager<void(const std::string &, const std::string &)> error_callback_;
+#endif
 
   api::APIConnection *api_client_{nullptr};
 
   std::vector<Timer> timers_;
   void timer_tick_();
+#ifdef USE_VOICE_ASSISTANT_TIMER_EVENT_CALLBACK
   LazyCallbackManager<void(VoiceAssistantEvent, const Timer &)> timer_event_callback_;
+#endif
+#ifdef USE_VOICE_ASSISTANT_TIMER_TICK_CALLBACK
   LazyCallbackManager<void(const std::vector<Timer> &)> timer_tick_callback_;
+#endif
 
   microphone::MicrophoneSource *mic_source_{nullptr};
   microphone::MicrophoneSource *mic_source2_{nullptr};
