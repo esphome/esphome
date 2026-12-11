@@ -512,6 +512,7 @@ esphome/components/pcf8563/* @KoenBreeman
 esphome/components/pcm1863/* @anabolyc
 esphome/components/pcm5122/* @remcom
 esphome/components/pd_pioneer_ir/* @martinsah
+esphome/components/period_delta/* @clydebarrow
 esphome/components/pi4ioe5v6408/* @jesserockz
 esphome/components/pid/* @OttoWinter
 esphome/components/pioneer_wt/* @martinsah
