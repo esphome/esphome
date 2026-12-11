@@ -43,6 +43,7 @@ workflows:
     '.github/workflows/close-pr-from-fork-default-branch.yml': []
     '.github/workflows/codeowner-approved-label-update.yml':
         - 'actions/checkout@v7.0.1'
+        - 'actions/create-github-app-token@v3.4.0'
         - 'actions/github-script@v9.0.0'
     '.github/workflows/codeowner-review-request.yml':
         - 'actions/checkout@v7.0.1'
