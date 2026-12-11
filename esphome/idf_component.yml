@@ -1,4 +1,8 @@
 dependencies:
+  # Keep in sync with esphome/components/dmx/__init__.py
+  esp_dmx:
+    git: https://github.com/KoenBreeman/esp_dmx.git
+    version: f8aa2681
   bblanchon/arduinojson:
     version: "7.4.3"
   esphome/canopennode:
