@@ -624,12 +624,30 @@ CONFIG_SCHEMA = cv.All(
 )
 
 
+# Recorded as the previous action before they are triggered, so a stop from inside ends them
+_STOPPABLE_TRIGGERS = frozenset(
+    {
+        CONF_IDLE_ACTION,
+        CONF_COOL_ACTION,
+        CONF_DRY_ACTION,
+        CONF_FAN_ONLY_ACTION,
+        CONF_HEAT_ACTION,
+        CONF_HUMIDITY_CONTROL_DEHUMIDIFY_ACTION,
+        CONF_HUMIDITY_CONTROL_HUMIDIFY_ACTION,
+        CONF_HUMIDITY_CONTROL_OFF_ACTION,
+    }
+)
+
+
 async def _build_trigger(
     var: cg.MockObj, config: ConfigType, key: str, setter: str
 ) -> None:
     # heat_cool_mode: true is an empty list and has no automation
     if conf := config.get(key):
-        cg.add(getattr(var, setter)(await automation.build_trigger_target([], conf)))
+        target = await automation.build_trigger_target(
+            [], conf, stoppable=key in _STOPPABLE_TRIGGERS
+        )
+        cg.add(getattr(var, setter)(target))
 
 
 async def to_code(config: ConfigType) -> None:
