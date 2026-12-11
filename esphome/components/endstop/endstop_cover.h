@@ -16,9 +16,9 @@ class EndstopCover final : public cover::Cover, public Component {
   void loop() override;
   void dump_config() override;
 
-  Trigger<> *get_open_trigger() { return &this->open_trigger_; }
-  Trigger<> *get_close_trigger() { return &this->close_trigger_; }
-  Trigger<> *get_stop_trigger() { return &this->stop_trigger_; }
+  void set_open_action(TriggerTarget<> target) { this->open_action_ = target; }
+  void set_close_action(TriggerTarget<> target) { this->close_action_ = target; }
+  void set_stop_action(TriggerTarget<> target) { this->stop_action_ = target; }
   void set_open_duration(uint32_t open_duration) { this->open_duration_ = open_duration; }
   void set_close_duration(uint32_t close_duration) { this->close_duration_ = close_duration; }
   void set_max_duration(uint32_t max_duration) { this->max_duration_ = max_duration; }
@@ -27,7 +27,7 @@ class EndstopCover final : public cover::Cover, public Component {
 
  protected:
   void control(const cover::CoverCall &call) override;
-  void stop_prev_trigger_();
+  void stop_prev_action_();
   bool is_open_() const { return this->open_endstop_binary_sensor_->state; }
   bool is_closed_() const { return this->close_endstop_binary_sensor_->state; }
   bool is_at_target_() const;
@@ -36,14 +36,14 @@ class EndstopCover final : public cover::Cover, public Component {
 
   void recompute_position_();
 
-  Trigger<> open_trigger_;
+  TriggerTarget<> open_action_;
   uint32_t open_duration_;
-  Trigger<> close_trigger_;
+  TriggerTarget<> close_action_;
   uint32_t close_duration_;
-  Trigger<> stop_trigger_;
+  TriggerTarget<> stop_action_;
   uint32_t max_duration_{UINT32_MAX};
 
-  Trigger<> *prev_command_trigger_{nullptr};
+  TriggerTarget<> prev_command_action_;
   uint32_t last_recompute_time_{0};
   uint32_t start_dir_time_{0};
   uint32_t last_publish_time_{0};
