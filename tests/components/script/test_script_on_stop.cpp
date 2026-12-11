@@ -4,15 +4,6 @@
 
 namespace esphome::script::testing {
 
-class CountAction : public Action<> {
- public:
-  explicit CountAction(int *count) : count_(count) {}
-
- protected:
-  void play() override { (*this->count_)++; }
-  int *count_;
-};
-
 // Stays running until release() is called, like a delay that never expires on its own.
 class HoldAction : public Action<> {
  public:
@@ -27,20 +18,21 @@ class HoldAction : public Action<> {
   void play() override {}
 };
 
+static int on_stop_calls = 0;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static void count_on_stop() { on_stop_calls++; }
+
 class QueueingScriptOnStopTest : public ::testing::Test {
  protected:
   void SetUp() override {
     this->script_.set_max_runs(3);
     this->automation_.add_action(&this->hold_);
-    this->stop_automation_.add_action(&this->count_);
+    on_stop_calls = 0;
+    this->script_.set_on_stop(count_on_stop);
   }
 
   QueueingScript<> script_;
   Automation<> automation_{&this->script_};
   HoldAction hold_;
-  int on_stop_calls_{0};
-  Automation<> stop_automation_{this->script_.get_stop_trigger()};
-  CountAction count_{&this->on_stop_calls_};
 };
 
 TEST_F(QueueingScriptOnStopTest, StopWhileRunningFiresOnStopOnceAndDropsQueuedRun) {
@@ -49,7 +41,7 @@ TEST_F(QueueingScriptOnStopTest, StopWhileRunningFiresOnStopOnceAndDropsQueuedRu
   ASSERT_EQ(this->hold_.plays, 1);
 
   this->script_.stop();
-  EXPECT_EQ(this->on_stop_calls_, 1);
+  EXPECT_EQ(on_stop_calls, 1);
 
   this->script_.loop();
   EXPECT_EQ(this->hold_.plays, 1);
@@ -63,7 +55,7 @@ TEST_F(QueueingScriptOnStopTest, StopBetweenQueuedRunsFiresOnStop) {
   ASSERT_FALSE(this->script_.is_running());
 
   this->script_.stop();
-  EXPECT_EQ(this->on_stop_calls_, 1);
+  EXPECT_EQ(on_stop_calls, 1);
 
   this->script_.loop();
   EXPECT_EQ(this->hold_.plays, 1);
@@ -71,7 +63,7 @@ TEST_F(QueueingScriptOnStopTest, StopBetweenQueuedRunsFiresOnStop) {
 
 TEST_F(QueueingScriptOnStopTest, StopWhenIdleDoesNotFireOnStop) {
   this->script_.stop();
-  EXPECT_EQ(this->on_stop_calls_, 0);
+  EXPECT_EQ(on_stop_calls, 0);
 }
 
 }  // namespace esphome::script::testing
