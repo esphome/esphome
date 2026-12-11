@@ -15,6 +15,8 @@ class ZephyrPWMChannel : public output::FloatOutput, public Component {
 
   void setup() override;
   void dump_config() override;
+  /// Change the period; fails while another channel of the same PWM block is driven at a different period
+  void update_frequency(float frequency) override;
   /// HARDWARE setup_priority
   float get_setup_priority() const override { return setup_priority::HARDWARE; }
 
@@ -25,6 +27,7 @@ class ZephyrPWMChannel : public output::FloatOutput, public Component {
   uint8_t channel_;
   bool pin_inverted_;
   uint32_t period_ns_;
+  float state_{0.0f};
 };
 }  // namespace esphome::zephyr_pwm
 
