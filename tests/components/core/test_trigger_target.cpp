@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 
+#include <type_traits>
+
 #include "esphome/core/automation.h"
 
 namespace esphome::testing {
@@ -40,6 +42,21 @@ bool direct_target(TriggerTargetOp op, const int *x) {
 }
 
 bool automation_target(TriggerTargetOp op, const int *x) { return trigger_target_automation(&hold_automation, op, x); }
+
+// A top level const argument keeps the Automation path compiling: Ts is deduced from the Automation only
+class ConstValueAction : public Action<const int> {
+ public:
+  void play(const int &x) override { this->value = x; }
+
+  int value{0};
+};
+
+ConstValueAction const_action;           // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+Automation<const int> const_automation;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+bool const_automation_target(TriggerTargetOp op, const int *x) {
+  return trigger_target_automation(&const_automation, op, x);
+}
 
 // Only a target built with checks_running=True can be asked, so forgetting it does not compile
 template<typename T>
@@ -107,6 +124,15 @@ TEST(TriggerTargetTest, AutomationRunsStopsAndReportsRunning) {
   target.trigger(8);
   EXPECT_EQ(hold_action.value, 8);
   EXPECT_TRUE(target.is_action_running());
+}
+
+TEST(TriggerTargetTest, ConstArgumentReachesTheAutomation) {
+  const_automation.add_action(&const_action);
+  TriggerTarget<const int> target(const_automation_target);
+
+  target.trigger(9);
+
+  EXPECT_EQ(const_action.value, 9);
 }
 
 }  // namespace esphome::testing
