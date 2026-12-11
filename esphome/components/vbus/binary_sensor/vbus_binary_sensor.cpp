@@ -82,7 +82,11 @@ void DeltaSolCSPlusBSensor::dump_child_config() {
   this->dump_sensor_errors_();
 }
 
-void DeltaSolCSPlusBSensor::handle_message(std::vector<uint8_t> &message) { this->publish_sensor_errors_(message[20]); }
+void DeltaSolCSPlusBSensor::handle_message(std::vector<uint8_t> &message) {
+  if (message.size() <= 20)
+    return;
+  this->publish_sensor_errors_(message[20]);
+}
 
 void DeltaSolBS2BSensor::dump_child_config() {
   ESP_LOGCONFIG(TAG, "DeltaSol BS/2 (DrainBack):");
