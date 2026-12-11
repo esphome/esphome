@@ -1,5 +1,6 @@
 import esphome.codegen as cg
 from esphome.components import i2c
+from esphome.components.const import CONF_P, CONF_PID
 import esphome.config_validation as cv
 from esphome.const import CONF_DIRECTION, CONF_MODE, CONF_MODEL
 from esphome.types import ConfigType
@@ -11,8 +12,6 @@ MULTI_CONF = True
 
 CONF_M5STACK_UNIT_BLDC_ID = "m5stack_unit_bldc_id"
 CONF_POLE_PAIRS = "pole_pairs"
-CONF_PID = "pid"
-CONF_P = "p"
 CONF_I = "i"
 CONF_D = "d"
 CONF_SAVE_TO_FLASH = "save_to_flash"

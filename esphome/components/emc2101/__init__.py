@@ -1,6 +1,6 @@
 import esphome.codegen as cg
 from esphome.components import i2c
-from esphome.components.const import CONF_CONVERSION_RATE
+from esphome.components.const import CONF_CONVERSION_RATE, CONF_PWM
 import esphome.config_validation as cv
 from esphome.const import CONF_INVERTED, CONF_RESOLUTION
 from esphome.types import ConfigType
@@ -12,7 +12,6 @@ DEPENDENCIES = ["i2c"]
 
 MULTI_CONF = True
 
-CONF_PWM = "pwm"
 CONF_DIVIDER = "divider"
 CONF_DAC = "dac"
 
