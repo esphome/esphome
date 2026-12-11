@@ -280,7 +280,7 @@ class ESPHomeOTAComponent final : public ota::OTAComponent {
   RAMUniquePtr<NoiseSession> noise_;
 #endif  // USE_OTA_ENCRYPTION
 
-  socket::ListenSocket *server_{nullptr};
+  socket::ListenSocket server_;
   std::unique_ptr<socket::Socket> client_;
   ota::OTABackendPtr backend_;
 

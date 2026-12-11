@@ -57,7 +57,7 @@ APIServer::APIServer() { global_api_server = this; }
 
 void APIServer::socket_failed_(const LogString *msg) {
   ESP_LOGW(TAG, "Socket %s: errno %d", LOG_STR_ARG(msg), errno);
-  this->destroy_socket_();
+  this->socket_.close();
 #ifdef USE_API_OUTGOING_CONNECTION
   // Dial-out needs no listener; degrade instead of stopping the component
   this->status_set_error(LOG_STR("listen socket failed"));
@@ -134,18 +134,18 @@ void APIServer::setup() {
 
   // Listener last: on failure socket_failed_() returns early, and an
   // outgoing_connection build keeps dialing out without one
-  this->socket_ = socket::socket_ip_loop_monitored(SOCK_STREAM, 0).release();  // monitored for incoming connections
-  if (this->socket_ == nullptr) {
+  // monitored for incoming connections
+  if (!this->socket_.open(socket::IP_DOMAIN, SOCK_STREAM, 0, true)) {
     this->socket_failed_(LOG_STR("creation"));
     return;
   }
   int enable = 1;
-  int err = this->socket_->setsockopt(SOL_SOCKET, SO_REUSEADDR, &enable, sizeof(int));
+  int err = this->socket_.setsockopt(SOL_SOCKET, SO_REUSEADDR, &enable, sizeof(int));
   if (err != 0) {
     ESP_LOGW(TAG, "Socket reuseaddr: errno %d", errno);
     // we can still continue
   }
-  err = this->socket_->setblocking(false);
+  err = this->socket_.setblocking(false);
   if (err != 0) {
     this->socket_failed_(LOG_STR("nonblocking"));
     return;
@@ -159,13 +159,13 @@ void APIServer::setup() {
     return;
   }
 
-  err = this->socket_->bind((struct sockaddr *) &server, sl);
+  err = this->socket_.bind((struct sockaddr *) &server, sl);
   if (err != 0) {
     this->socket_failed_(LOG_STR("bind"));
     return;
   }
 
-  err = this->socket_->listen(this->listen_backlog_);
+  err = this->socket_.listen(this->listen_backlog_);
   if (err != 0) {
     this->socket_failed_(LOG_STR("listen"));
   }
@@ -173,7 +173,7 @@ void APIServer::setup() {
 
 void APIServer::loop() {
   // Accept new clients only if the socket exists and has incoming connections
-  if (this->socket_ && this->socket_->ready()) {
+  if (this->socket_.is_open() && this->socket_.ready()) {
     this->accept_new_connections_();
   }
 
@@ -332,7 +332,7 @@ void __attribute__((flatten)) APIServer::accept_new_connections_() {
     struct sockaddr_storage source_addr;
     socklen_t addr_len = sizeof(source_addr);
 
-    auto sock = this->socket_->accept_loop_monitored((struct sockaddr *) &source_addr, &addr_len);
+    auto sock = this->socket_.accept_loop_monitored((struct sockaddr *) &source_addr, &addr_len);
     if (!sock)
       break;
 
@@ -800,7 +800,7 @@ void APIServer::on_shutdown() {
   this->shutting_down_ = true;
 
   // Close the listening socket to prevent new connections
-  this->destroy_socket_();
+  this->socket_.close();
 #ifdef USE_API_OUTGOING_CONNECTION
   this->outgoing_conn_.on_shutdown();
 #endif
