@@ -155,6 +155,7 @@ async def to_code(config: ConfigType) -> None:
         (CONF_ON_ORIENTATION, MotionEvent.MOTION_EVENT_ORIENTATION),
     ):
         if (conf := config.get(conf_key)) is not None:
+            cg.add_define("USE_MSA3XX_MOTION_CALLBACK")
             await automation.build_callback_automation(
                 var,
                 "add_on_motion_callback",

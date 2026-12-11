@@ -251,10 +251,12 @@ class MSA3xxComponent final : public PollingComponent, public i2c::I2CDevice {
   SUB_TEXT_SENSOR(orientation_z)
 #endif
 
+#ifdef USE_MSA3XX_MOTION_CALLBACK
   /// Called with each motion event the sensor reports
   template<typename F> void add_on_motion_callback(F &&callback) {
     this->motion_callback_.add(std::forward<F>(callback));
   }
+#endif
 
  protected:
   Model model_{Model::MSA311};
@@ -300,9 +302,13 @@ class MSA3xxComponent final : public PollingComponent, public i2c::I2CDevice {
 
   int64_t twos_complement_(uint64_t value, uint8_t bits);
 
+#ifdef USE_MSA3XX_MOTION_CALLBACK
   LazyCallbackManager<void(MotionEvent)> motion_callback_;
+#endif
 
   void process_motions_(RegMotionInterrupt old);
+  void binary_event_debounce_(bool state, bool old_state, uint32_t now, uint32_t &last_ms, MotionEvent event,
+                              uint32_t cooldown_ms, void *bs, const char *desc);
 };
 
 }  // namespace esphome::msa3xx
