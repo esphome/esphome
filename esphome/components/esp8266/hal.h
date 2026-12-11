@@ -22,11 +22,24 @@ extern "C" unsigned long micros(void);
 extern "C" unsigned long millis(void);
 // NOLINTEND(google-runtime-int,readability-identifier-naming,readability-redundant-declaration)
 
-// Forward decl from <user_interface.h> for arch_feed_wdt() inline below.
-// NOLINTNEXTLINE(readability-redundant-declaration)
+// Forward decls from <user_interface.h> for arch_feed_wdt() and SoftWdtPause below.
+// NOLINTBEGIN(readability-redundant-declaration)
 extern "C" void system_soft_wdt_feed(void);
+extern "C" void system_soft_wdt_stop(void);
+extern "C" void system_soft_wdt_restart(void);
+// NOLINTEND(readability-redundant-declaration)
 
-namespace esphome::esp8266 {}
+namespace esphome::esp8266 {
+
+/// Stops the SDK soft watchdog for a blocking flash erase, which cannot feed it while its timer interrupt still
+/// runs; the hardware watchdog still catches a real hang. Not nestable: the destructor always restarts it.
+class SoftWdtPause {
+ public:
+  SoftWdtPause() { system_soft_wdt_stop(); }
+  ~SoftWdtPause() { system_soft_wdt_restart(); }
+};
+
+}  // namespace esphome::esp8266
 
 namespace esphome {
 
