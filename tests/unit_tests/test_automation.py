@@ -112,6 +112,7 @@ from esphome.core import (
     ID,
     KEY_CORE,
     KEY_TARGET_PLATFORM,
+    Define,
     EsphomeError,
     Lambda,
     TimePeriodMilliseconds,
@@ -3811,6 +3812,31 @@ async def test_trigger_target_keeps_automation(
         "return trigger_target_automation(::auto, esphome__op, x);"
         in CORE.cpp_global_section
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("apply_actions")
+@pytest.mark.parametrize(
+    ("then", "checks_running", "expected"),
+    [
+        ([_delay("act_d")], False, False),
+        ([_delay("act_d")], True, True),
+        ([_action("my.a", "act_a")], True, False),
+    ],
+    ids=["not_requested", "requested", "inline_never"],
+)
+async def test_trigger_target_running_check(
+    then: list[ConfigType], checks_running: bool, expected: bool
+) -> None:
+    """Checking running gives a RunningTriggerTarget; only a kept Automation compiles the check."""
+    target = await build_trigger_target(
+        [], _automation_conf(*then), checks_running=checks_running
+    )
+
+    assert str(target).startswith(
+        "RunningTriggerTarget<>(" if checks_running else "TriggerTarget<>("
+    )
+    assert (Define("USE_TRIGGER_TARGET_IS_RUNNING") in CORE.defines) is expected
 
 
 @pytest.mark.asyncio

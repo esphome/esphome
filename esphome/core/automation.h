@@ -839,6 +839,7 @@ enum class TriggerTargetOp {
 };
 
 /// Called by a TriggerTarget's generated function that keeps its Automation; `x` is only read to trigger.
+/// The running check is compiled only when a RunningTriggerTarget is built.
 template<typename... Ts>
 bool trigger_target_automation(Automation<Ts...> *automation, TriggerTargetOp op, const Ts *...x) {
   switch (op) {
@@ -849,14 +850,19 @@ bool trigger_target_automation(Automation<Ts...> *automation, TriggerTargetOp op
       automation->stop();
       return false;
     case TriggerTargetOp::TRIGGER_TARGET_OP_IS_RUNNING:
+#ifdef USE_TRIGGER_TARGET_IS_RUNNING
       return automation->is_running();
+#else
+      return false;
+#endif
   }
   return false;
 }
 
 /// An automation a parent fires and may stop or check, as a function built by automation.build_trigger_target().
-/// The methods match Trigger, so it replaces a Trigger member at the same size. Default constructed it does nothing.
-/// An all inline automation is a plain function: stop_action() does not cut it short and is_action_running() is false.
+/// trigger() and stop_action() match Trigger, so it replaces a Trigger member at the same size.
+/// Default constructed it does nothing. An all inline automation is a plain function: stop_action() does not
+/// cut it short.
 template<typename... Ts> class TriggerTarget {
   static_assert((!std::is_reference_v<Ts> && ...), "arguments are passed by pointer");
 
@@ -874,17 +880,25 @@ template<typename... Ts> class TriggerTarget {
     if (this->fn_ != nullptr)
       this->fn_(TriggerTargetOp::TRIGGER_TARGET_OP_STOP, static_cast<const Ts *>(nullptr)...);
   }
-  bool is_action_running() const {
-    return this->fn_ != nullptr &&
-           this->fn_(TriggerTargetOp::TRIGGER_TARGET_OP_IS_RUNNING, static_cast<const Ts *>(nullptr)...);
-  }
 
  protected:
   Fn fn_{nullptr};
 };
 
-static_assert(sizeof(TriggerTarget<>) == sizeof(void *));
-static_assert(std::is_trivially_copyable_v<TriggerTarget<>>);
+/// A TriggerTarget the parent may also ask whether it runs, built with build_trigger_target(checks_running=True).
+/// An all inline automation is never running.
+template<typename... Ts> class RunningTriggerTarget : public TriggerTarget<Ts...> {
+ public:
+  using TriggerTarget<Ts...>::TriggerTarget;
+
+  bool is_action_running() const {
+    return this->fn_ != nullptr &&
+           this->fn_(TriggerTargetOp::TRIGGER_TARGET_OP_IS_RUNNING, static_cast<const Ts *>(nullptr)...);
+  }
+};
+
+static_assert(sizeof(RunningTriggerTarget<>) == sizeof(void *));
+static_assert(std::is_trivially_copyable_v<RunningTriggerTarget<>>);
 
 /// Component whose own logic decides when to run its automation: it calls fire(), which FireCallback implements.
 /// Ts is the automation's argument list; derive from FiringComponent<Ts...> instead of Component.

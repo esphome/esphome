@@ -41,10 +41,17 @@ bool direct_target(TriggerTargetOp op, const int *x) {
 
 bool automation_target(TriggerTargetOp op, const int *x) { return trigger_target_automation(&hold_automation, op, x); }
 
+// Only a target built with checks_running=True can be asked, so forgetting it does not compile
+template<typename T>
+concept ChecksRunning = requires(const T &target) { target.is_action_running(); };
+static_assert(!ChecksRunning<TriggerTarget<int>>);
+static_assert(ChecksRunning<RunningTriggerTarget<int>>);
+static_assert(!std::is_convertible_v<TriggerTarget<int>, RunningTriggerTarget<int>>);
+
 }  // namespace
 
 TEST(TriggerTargetTest, EmptyDoesNothing) {
-  TriggerTarget<int> target;
+  RunningTriggerTarget<int> target;
   target.trigger(1);
   target.stop_action();
   EXPECT_FALSE(target.is_action_running());
@@ -53,7 +60,7 @@ TEST(TriggerTargetTest, EmptyDoesNothing) {
 TEST(TriggerTargetTest, FunctionRunsOnlyOnTriggerAndIsNeverRunning) {
   fn_value = 0;
   fn_calls = 0;
-  TriggerTarget<int> target(direct_target);
+  RunningTriggerTarget<int> target(direct_target);
 
   target.trigger(7);
   target.stop_action();
@@ -78,7 +85,7 @@ TEST(TriggerTargetTest, StopFromInsideADirectTargetRunsEveryAction) {
 
 TEST(TriggerTargetTest, AutomationRunsStopsAndReportsRunning) {
   hold_automation.add_action(&hold_action);
-  TriggerTarget<int> target(automation_target);
+  RunningTriggerTarget<int> target(automation_target);
 
   target.trigger(5);
 
