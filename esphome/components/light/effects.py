@@ -207,10 +207,15 @@ async def lambda_effect_to_code(config, effect_id):
     },
 )
 async def automation_effect_to_code(config, effect_id):
-    sequence = await automation.build_trigger_target(
-        [], config[CONF_SEQUENCE], checks_running=True
+    var = cg.new_Pvariable(effect_id, config[CONF_NAME])
+    cg.add(
+        var.set_sequence(
+            await automation.build_trigger_target(
+                [], config[CONF_SEQUENCE], checks_running=True
+            )
+        )
     )
-    return cg.new_Pvariable(effect_id, config[CONF_NAME], sequence)
+    return var
 
 
 @register_monochromatic_effect(

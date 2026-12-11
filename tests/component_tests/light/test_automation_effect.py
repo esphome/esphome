@@ -1,4 +1,4 @@
-"""Code generated for an automation effect with a delay and one made only of inline actions."""
+"""Code generated for automation effects: with a delay, only inline actions, and one using its own id."""
 
 from __future__ import annotations
 
@@ -19,17 +19,21 @@ def main_cpp(
 
 def _target_body(main_cpp: str, effect_name: str) -> str:
     """The body of the RunningTriggerTarget function the effect called ``effect_name`` is built with."""
-    match = re.search(
-        rf'AutomationLightEffect\("{effect_name}", RunningTriggerTarget<>\((\w+)\)\);',
+    effect = re.search(
+        rf'new\((\w+)\) light::AutomationLightEffect\("{effect_name}"\);', main_cpp
+    )
+    assert effect is not None, effect_name
+    target = re.search(
+        rf"\b{effect.group(1)}->set_sequence\(RunningTriggerTarget<>\((\w+)\)\);",
         main_cpp,
     )
-    assert match is not None, effect_name
+    assert target is not None, effect_name
     body = re.search(
-        rf"^static bool {match.group(1)}\(::TriggerTargetOp esphome__op\) {{\n(.*?)^}}$",
+        rf"^static bool {target.group(1)}\(::TriggerTargetOp esphome__op\) {{\n(.*?)^}}$",
         main_cpp,
         re.DOTALL | re.MULTILINE,
     )
-    assert body is not None, match.group(1)
+    assert body is not None, target.group(1)
     return body.group(1)
 
 
@@ -44,3 +48,11 @@ def test_inline_sequence_is_a_plain_function(main_cpp: str) -> None:
     assert "if (esphome__op == ::TriggerTargetOp::TRIGGER_TARGET_OP_TRIGGER)" in body
     assert "Automation" not in body
     assert main_cpp.count("Automation<>();") == 1
+
+
+def test_sequence_can_reference_its_own_effect(main_cpp: str) -> None:
+    """The effect is created before its sequence is built, so an action may use the effect's id."""
+    assert "self_effect->get_current_index()" in main_cpp
+    assert _target_body(main_cpp, "Self").startswith(
+        "  if (esphome__op == ::TriggerTargetOp::TRIGGER_TARGET_OP_TRIGGER)"
+    )
