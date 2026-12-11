@@ -1,9 +1,12 @@
 #include "teleinfo.h"
 #include "esphome/core/log.h"
+#include <algorithm>
 
 namespace esphome::teleinfo {
 
 ESPHOME_LOG_TAG(TAG, "teleinfo");
+// Bytes read per loop() pass, so a full RX buffer cannot hold up other components
+static constexpr size_t MAX_READ_PER_LOOP = 128;
 
 /* Helpers */
 static int get_field(char *dest, uint8_t *buf_start, uint8_t *buf_end, int sep, int max_len) {
@@ -42,9 +45,9 @@ bool TeleInfo::check_crc_(const uint8_t *grp, const uint8_t *grp_end) {
 }
 bool TeleInfo::read_chars_until_(bool drop, uint8_t c) {
   uint8_t received;
-  int j = 0;
+  size_t j = 0;
 
-  while (available() > 0 && j < 128) {
+  while (available() > 0 && j < MAX_READ_PER_LOOP) {
     j++;
     if (!read_byte(&received))
       break;
@@ -76,6 +79,8 @@ void TeleInfo::update() {
 void TeleInfo::loop() {
   switch (state_) {
     case STATE_OFF:
+      /* Drop what the meter sends between updates; only what is there now, so a fast stream cannot stall loop() */
+      this->read_available([](uint8_t) {}, std::min<size_t>(this->available(), MAX_READ_PER_LOOP));
       break;
     case STATE_ON:
       /* Dequeue chars until start frame (0x2) */
