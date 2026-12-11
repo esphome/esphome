@@ -306,9 +306,9 @@ class MSA3xxComponent final : public PollingComponent, public i2c::I2CDevice {
   LazyCallbackManager<void(MotionEvent)> motion_callback_;
 #endif
 
-  void process_motions_(RegMotionInterrupt old);
-  void binary_event_debounce_(bool state, bool old_state, uint32_t now, uint32_t &last_ms, MotionEvent event,
-                              uint32_t cooldown_ms, void *bs, const char *desc);
+  void process_motions_();
+  void binary_event_debounce_(bool state, uint32_t now, uint32_t &last_ms, MotionEvent event, uint32_t cooldown_ms,
+                              void *bs, const char *desc);
 };
 
 }  // namespace esphome::msa3xx
