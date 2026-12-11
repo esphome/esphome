@@ -43,7 +43,9 @@ class CurrentBasedCover final : public cover::Cover, public Component {
   void set_malfunction_detection(bool malfunction_detection) { this->malfunction_detection_ = malfunction_detection; }
   void set_start_sensing_delay(uint32_t start_sensing_delay) { this->start_sensing_delay_ = start_sensing_delay; }
 
-  Trigger<> *get_malfunction_trigger() { return &this->malfunction_trigger_; }
+#ifdef USE_CURRENT_BASED_MALFUNCTION_TRIGGER
+  void set_on_malfunction(void (*callback)()) { this->on_malfunction_ = callback; }
+#endif
 
   cover::CoverTraits get_traits() override;
 
@@ -62,6 +64,12 @@ class CurrentBasedCover final : public cover::Cover, public Component {
   void start_direction_(cover::CoverOperation dir);
 
   void recompute_position_();
+  void notify_malfunction_() {
+#ifdef USE_CURRENT_BASED_MALFUNCTION_TRIGGER
+    if (this->on_malfunction_ != nullptr)
+      this->on_malfunction_();
+#endif
+  }
 
   Trigger<> stop_trigger_;
 
@@ -77,11 +85,13 @@ class CurrentBasedCover final : public cover::Cover, public Component {
 
   uint32_t max_duration_{UINT32_MAX};
   bool malfunction_detection_{true};
-  Trigger<> malfunction_trigger_;
   uint32_t start_sensing_delay_{0};
   float obstacle_rollback_{0.0f};
 
   Trigger<> *prev_command_trigger_{nullptr};
+#ifdef USE_CURRENT_BASED_MALFUNCTION_TRIGGER
+  void (*on_malfunction_)(){nullptr};
+#endif
   uint32_t last_recompute_time_{0};
   uint32_t start_dir_time_{0};
   uint32_t last_publish_time_{0};
