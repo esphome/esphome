@@ -348,9 +348,7 @@ void VoiceAssistant::handle_channel_stall_(size_t available, size_t available2) 
     this->audio_channel_stall_start_ = 0;
     this->signal_stop_();
     this->set_state_(State::STOP_MICROPHONE, State::IDLE);
-#ifdef USE_VOICE_ASSISTANT_ERROR_CALLBACK
-    this->defer([this]() { this->fire_error_("mic-channel-stalled", "A microphone channel stopped producing audio"); });
-#endif
+    this->defer_error_("mic-channel-stalled", "A microphone channel stopped producing audio");
   }
 }
 
@@ -1211,14 +1209,8 @@ void VoiceAssistant::on_event(const api::VoiceAssistantEventResponse &msg) {
         return;
       } else if (code == "wake-provider-missing" || code == "wake-engine-missing") {
         // Wake word is not set up or not ready on Home Assistant so stop and do not retry until user starts again.
-#ifdef USE_VOICE_ASSISTANT_ERROR_CALLBACK
-        this->defer([this, code, message]() {
-          this->request_stop();
-          this->error_callback_.call(code, message);
-        });
-#else
         this->defer([this]() { this->request_stop(); });
-#endif
+        this->defer_error_(std::move(code), std::move(message));
         return;
       }
       ESP_LOGE(TAG, "Error: %s - %s", code.c_str(), message.c_str());
@@ -1229,9 +1221,7 @@ void VoiceAssistant::on_event(const api::VoiceAssistantEventResponse &msg) {
         this->signal_stop_();
         this->set_state_(State::STOP_MICROPHONE, State::IDLE);
       }
-#ifdef USE_VOICE_ASSISTANT_ERROR_CALLBACK
-      this->defer([this, code, message]() { this->error_callback_.call(code, message); });
-#endif
+      this->defer_error_(std::move(code), std::move(message));
       break;
     }
     case api::enums::VOICE_ASSISTANT_TTS_STREAM_START: {
