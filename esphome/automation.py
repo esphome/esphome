@@ -2190,7 +2190,7 @@ def _is_direct(plan: list[MockObj | list[_InlineAction]], config: ConfigType) ->
     """Whether a callback automation is all inline actions, so it needs no objects.
 
     Nothing can stop it partway: only a Trigger or an automation id set by hand reaches it, and
-    stopping a TriggerTarget does not cut its function short. So it needs no stop checks.
+    stopping a TriggerTarget cuts its function short only when built stoppable. So it needs no stop checks.
     """
     return (
         not config[CONF_AUTOMATION_ID].is_manual
@@ -2349,8 +2349,50 @@ async def build_trigger_callback(
     return await _trigger_callback(plan, args, config, params, forward, call, parent)
 
 
+# A stoppable target copies each argument out of its pointer under the name the actions use
+_TARGET_ARG_PREFIX = "esphome__arg_"
+
+
+def _stoppable_target_statements(
+    run: list[_InlineAction], args: TemplateArgsType, op: str
+) -> list[str] | None:
+    """Run an all inline automation in the target itself, ending it once it is stopped or triggered again.
+
+    Each stop or trigger moves a generation on; a run whose generation has moved on returns at the next
+    stop check. ``None`` when nothing can run after a stop, so the plain function does the same.
+    """
+    if _STOP_CHECK not in (statements := _run_statements(run)):
+        return None
+    generation = "esphome__generation"
+    return [
+        f"static uint8_t {generation};",
+        f"if ({op} == {TriggerTargetOp.TRIGGER_TARGET_OP_STOP}) {{",
+        f"  {generation}++;",
+        "  return false;",
+        "}",
+        f"if ({op} != {TriggerTargetOp.TRIGGER_TARGET_OP_TRIGGER})",
+        "  return false;",
+        *(
+            f"{cg.safe_exp(_apply_param_type(type_))} {name} = *{_TARGET_ARG_PREFIX}{name};"
+            for type_, name in args
+        ),
+        f"const uint8_t esphome__run = ++{generation};",
+        *(
+            f"if ({generation} != esphome__run)\n  return false;"
+            if line == _STOP_CHECK
+            else line
+            for line in statements
+        ),
+        "return false;",
+    ]
+
+
 async def build_trigger_target(
-    args: TemplateArgsType, config: ConfigType, *, checks_running: bool = False
+    args: TemplateArgsType,
+    config: ConfigType,
+    *,
+    checks_running: bool = False,
+    stoppable: bool = False,
 ) -> MockObj:
     """Build ``config`` into a ``TriggerTarget<args>``, for a parent that stops or checks its automation.
 
@@ -2360,10 +2402,22 @@ async def build_trigger_target(
     ``cg.add(var.set_turn_on_action(await build_trigger_target([], conf)))``.
     ``checks_running=True`` builds a ``RunningTriggerTarget<args>``, for a parent that calls
     ``is_action_running()``; only then is the running check compiled.
+    ``stoppable=True`` is for a parent that records the target as its previous action before
+    ``trigger()``, so an action that stops it from inside, or triggers it again, ends the rest of an all
+    inline run as an Automation would. It costs a byte of RAM for each such target of two or more steps.
     """
     plan = await _build_automation_plan(args, config)
     op = "esphome__op"
-    if (fn := _direct_function(plan, args, config)) is not None:
+    arg_prefix = ""
+    stoppable_statements = (
+        _stoppable_target_statements(plan[0], args, op)
+        if stoppable and _is_direct(plan, config)
+        else None
+    )
+    if stoppable_statements is not None:
+        statements = stoppable_statements
+        arg_prefix = _TARGET_ARG_PREFIX
+    elif (fn := _direct_function(plan, args, config)) is not None:
         values = ", ".join(f"*{name}" for _, name in args)
         statements = [
             f"if ({op} == {TriggerTargetOp.TRIGGER_TARGET_OP_TRIGGER})",
@@ -2382,7 +2436,7 @@ async def build_trigger_target(
             # type_identity_t makes const apply to a pointer type as a whole
             (
                 cg.RawExpression(f"const std::type_identity_t<{cg.safe_exp(type_)}> *"),
-                name,
+                f"{arg_prefix}{name}",
             )
             for type_, name in args
         ),
