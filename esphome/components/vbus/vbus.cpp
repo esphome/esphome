@@ -9,7 +9,8 @@ namespace esphome::vbus {
 
 ESPHOME_LOG_TAG(TAG, "vbus");
 
-// Maximum bytes to log in verbose hex output (16 frames * 4 bytes = 64 bytes typical)
+// Longer payloads are truncated in the verbose hex log rather than growing the stack buffer
+// (16 frames * 4 bytes = 64 bytes typical).
 static constexpr size_t VBUS_MAX_LOG_BYTES = 64;
 static constexpr uint32_t VBUS_RX_IDLE_TIMEOUT_MS = 1500;
 
@@ -19,6 +20,8 @@ void VBus::dump_config() {
     listener->dump_child_config();
 }
 
+// Payload bytes are transmitted with bit 7 cleared; the septet byte carries the stripped bits,
+// least significant bit first, for the `count` bytes starting at `start`.
 static void septet_spread(uint8_t *data, int start, int count, uint8_t septet) {
   for (int i = 0; i < count; i++, septet >>= 1) {
     if (septet & 1)
@@ -26,10 +29,11 @@ static void septet_spread(uint8_t *data, int start, int count, uint8_t septet) {
   }
 }
 
-static bool checksum(const uint8_t *data, int start, int count) {
+// The checksum byte is part of the checksummed range, so a valid block sums back to zero.
+static bool checksum(const uint8_t *data, int count) {
   uint8_t csum = 0x7f;
   for (int i = 0; i < count; i++)
-    csum = (csum - data[start + i]) & 0x7f;
+    csum = (csum - data[i]) & 0x7f;
   return csum == 0;
 }
 
@@ -38,8 +42,8 @@ void VBus::loop() {
   // A delayed loop can still complete a partial frame with data waiting in the UART RX buffer.
   const size_t available = this->available();
   if (available == 0) {
-    if (this->state_ != 0 && now - this->last_rx_ms_ >= VBUS_RX_IDLE_TIMEOUT_MS) {
-      this->state_ = 0;
+    if (this->state_ != ParseState::PARSE_STATE_IDLE && now - this->last_rx_ms_ >= VBUS_RX_IDLE_TIMEOUT_MS) {
+      this->state_ = ParseState::PARSE_STATE_IDLE;
       this->buffer_.clear();
     }
     return;
@@ -48,18 +52,18 @@ void VBus::loop() {
   auto on_byte = [this, now](uint8_t c) {
     this->last_rx_ms_ = now;
     if (c == 0xaa) {
-      this->state_ = 1;
+      this->state_ = ParseState::PARSE_STATE_HEADER;
       this->buffer_.clear();
       return;
     }
     if (c & 0x80) {
-      this->state_ = 0;
+      this->state_ = ParseState::PARSE_STATE_IDLE;
       return;
     }
-    if (this->state_ == 0)
+    if (this->state_ == ParseState::PARSE_STATE_IDLE)
       return;
 
-    if (this->state_ == 1) {
+    if (this->state_ == ParseState::PARSE_STATE_HEADER) {
       this->buffer_.push_back(c);
       if (this->buffer_.size() < 7)
         return;
@@ -70,8 +74,8 @@ void VBus::loop() {
         this->command_ = encode_value_le<uint16_t>(this->buffer_.data() + 5);
       }
       if ((this->protocol_ == 0x20) && (this->buffer_.size() == 15)) {
-        this->state_ = 0;
-        if (!checksum(this->buffer_.data(), 0, 15)) {
+        this->state_ = ParseState::PARSE_STATE_IDLE;
+        if (!checksum(this->buffer_.data(), 15)) {
           ESP_LOGE(TAG, "P2 checksum failed");
           return;
         }
@@ -88,36 +92,37 @@ void VBus::loop() {
         this->datagram_callback_.call(this->command_, this->source_, this->dest_, id, value);
 #endif
       } else if ((this->protocol_ == 0x10) && (this->buffer_.size() == 9)) {
-        if (!checksum(this->buffer_.data(), 0, 9)) {
+        if (!checksum(this->buffer_.data(), 9)) {
           ESP_LOGE(TAG, "P1 checksum failed");
-          this->state_ = 0;
+          this->state_ = ParseState::PARSE_STATE_IDLE;
           return;
         }
         this->frames_ = this->buffer_[7];
         if (this->frames_) {
-          this->state_ = 2;
+          this->state_ = ParseState::PARSE_STATE_FRAMES;
           this->cframe_ = 0;
           this->fbcount_ = 0;
           this->buffer_.clear();
         } else {
-          this->state_ = 0;
+          this->state_ = ParseState::PARSE_STATE_IDLE;
           ESP_LOGD(TAG, "P1 empty message");
         }
       } else if (this->buffer_.size() > 15) {
         ESP_LOGW(TAG, "Unknown protocol 0x%02x, discarding", this->protocol_);
-        this->state_ = 0;
+        this->state_ = ParseState::PARSE_STATE_IDLE;
       }
       return;
     }
 
-    if (this->state_ == 2) {
+    if (this->state_ == ParseState::PARSE_STATE_FRAMES) {
       this->fbytes_[this->fbcount_++] = c;
       if (this->fbcount_ < 6)
         return;
       this->fbcount_ = 0;
-      if (!checksum(this->fbytes_, 0, 6)) {
+      if (!checksum(this->fbytes_, 6)) {
+        // Dropping just this frame would shift every later frame into the wrong payload offset.
         ESP_LOGE(TAG, "frame checksum failed");
-        this->state_ = 0;
+        this->state_ = ParseState::PARSE_STATE_IDLE;
         return;
       }
       septet_spread(this->fbytes_, 0, 4, this->fbytes_[4]);
@@ -129,18 +134,41 @@ void VBus::loop() {
       char hex_buf[format_hex_size(VBUS_MAX_LOG_BYTES)];
       size_t log_bytes = std::min(this->buffer_.size(), static_cast<size_t>(VBUS_MAX_LOG_BYTES));
 #endif
-      ESP_LOGV(TAG, "P2 C%04x %04x->%04x: %s", this->command_, this->source_, this->dest_,
+      ESP_LOGV(TAG, "P1 C%04x %04x->%04x: %s", this->command_, this->source_, this->dest_,
                format_hex_to(hex_buf, this->buffer_.data(), log_bytes));
       for (auto &listener : this->listeners_)
         listener->on_message(this->command_, this->source_, this->dest_, this->buffer_);
-      this->state_ = 0;
+      this->state_ = ParseState::PARSE_STATE_IDLE;
       return;
     }
   };
   this->read_available(on_byte, available);
 }
 
-void VBusListener::on_message(uint16_t command, uint16_t source, uint16_t dest, std::vector<uint8_t> &message) {
+bool VBusListener::check_payload_size_(size_t actual, size_t expected) {
+  if (actual >= expected)
+    return true;
+  if (this->short_payload_log_.allow(App.get_loop_component_start_time())) {
+    ESP_LOGW(TAG, "VBus payload too short: %zu bytes, expected at least %zu", actual, expected);
+  }
+  return false;
+}
+
+static void dump_filter_value(const LogString *label, uint16_t value) {
+  if (value == 0xffff) {
+    ESP_LOGCONFIG(TAG, "  %s: ANY", LOG_STR_ARG(label));
+  } else {
+    ESP_LOGCONFIG(TAG, "  %s: 0x%04x", LOG_STR_ARG(label), value);
+  }
+}
+
+void VBusListener::dump_filter_() {
+  dump_filter_value(LOG_STR("Source address"), this->source_);
+  dump_filter_value(LOG_STR("Dest address"), this->dest_);
+  dump_filter_value(LOG_STR("Command"), this->command_);
+}
+
+void VBusListener::on_message(uint16_t command, uint16_t source, uint16_t dest, const std::vector<uint8_t> &message) {
   if ((this->command_ != 0xffff) && (this->command_ != command))
     return;
   if ((this->source_ != 0xffff) && (this->source_ != source))
