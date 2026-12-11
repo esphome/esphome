@@ -179,11 +179,20 @@ async def to_code(config: ConfigType) -> None:
 
     cg.add(var.set_carrier_duty_percent(config[CONF_CARRIER_DUTY_PERCENT]))
 
-    for conf_key, setter in (
-        (CONF_ON_TRANSMIT, var.set_on_transmit),
-        (CONF_ON_COMPLETE, var.set_on_complete),
+    for conf_key, define, setter in (
+        (
+            CONF_ON_TRANSMIT,
+            "USE_REMOTE_TRANSMITTER_TRANSMIT_TRIGGER",
+            var.set_on_transmit,
+        ),
+        (
+            CONF_ON_COMPLETE,
+            "USE_REMOTE_TRANSMITTER_COMPLETE_TRIGGER",
+            var.set_on_complete,
+        ),
     ):
         if (conf := config.get(conf_key)) is not None:
+            cg.add_define(define)
             cg.add(setter(await automation.build_trigger_callback([], conf, params=[])))
 
 
