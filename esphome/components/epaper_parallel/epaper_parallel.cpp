@@ -2,7 +2,6 @@
 #include "epaper_parallel.h"
 #include "waveforms.h"
 
-#include <algorithm>
 #include <cstring>
 
 #include "esphome/core/application.h"
@@ -11,28 +10,15 @@
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 
-#include <driver/gpio.h>
 #include <esp_attr.h>
 #include <esp_lcd_panel_ops.h>
 #include <esp_rom_gpio.h>
 #include <hal/lcd_periph.h>
-#include <soc/gpio_sig_map.h>
 
 namespace esphome::epaper_parallel {
 
 ESPHOME_LOG_TAG(TAG, "epaper_parallel");
 
-// The LCD peripheral runs a 16-bit bus: the low byte carries 4 pixels, the high byte the gate driver clocks
-static constexpr size_t BUS_WIDTH = 16;
-static constexpr size_t CKV_DATA_LINE = 8;
-// STV, or SPH on a board with a config register. Both are active low and the output is inverted, so the idle level
-// of the data lines leaves them high.
-static constexpr size_t INVERTED_DATA_LINE = 9;
-// The config register data, clock and strobe inputs
-static constexpr size_t CONFIG_DATA_LINE = 10;
-static constexpr uint16_t CKV_BIT = 1 << CKV_DATA_LINE;
-static constexpr uint16_t STV_BIT = 1 << INVERTED_DATA_LINE;
-static constexpr uint16_t SPH_BIT = 1 << INVERTED_DATA_LINE;
 // Lines before the first row: STV with one gate clock, then one more gate clock
 static constexpr uint16_t PREFIX_LINES = 2;
 // Lines after the last row, with no-op data, so the gate driver clocks the last row out
@@ -45,18 +31,7 @@ static constexpr uint32_t FRONT_PORCH_CLOCKS = 12;
 static constexpr uint32_t FRAME_TIMEOUT_MS = 1000;
 
 void EPaperParallel::setup() {
-  if (this->has_config_register_) {
-    // The register comes up in an unknown state, which may have the panel power on
-    for (auto pin : this->config_pins_) {
-      gpio_set_level(static_cast<gpio_num_t>(pin), 0);
-      gpio_set_direction(static_cast<gpio_num_t>(pin), GPIO_MODE_OUTPUT);
-    }
-    this->config_on_gpio_ = true;
-    this->config_encoder_.set_bits(1 << CONFIG_DATA_LINE, 1 << (CONFIG_DATA_LINE + 1), 1 << (CONFIG_DATA_LINE + 2));
-    // Panel power off, as the LilyGo driver leaves it between updates
-    this->config_value_ = CONFIG_POWER_ENABLE | CONFIG_POWER_DISABLE;
-    this->write_config_register_(this->config_value_);
-  }
+  this->setup_control_();
   const size_t buffer_size = this->buffer_size_();
   RAMAllocator<uint8_t> allocator(RAMAllocator<uint8_t>::ALLOC_EXTERNAL);
   this->buffer_ = allocator.allocate(buffer_size);
@@ -69,8 +44,6 @@ void EPaperParallel::setup() {
   this->canvas_.init(this->buffer_, this->width_, this->height_);
   memset(this->buffer_, 0xFF, buffer_size);
   memset(this->previous_, 0xFF, buffer_size);
-  setup_output_pin(this->oe_pin_, false);
-  setup_output_pin(this->mode_pin_, false);
 
   this->line_words_ = this->width_ / 4;
   this->total_lines_ = (this->height_ + PREFIX_LINES + SUFFIX_LINES + BOUNCE_LINES - 1) / BOUNCE_LINES * BOUNCE_LINES;
@@ -90,16 +63,11 @@ void EPaperParallel::setup() {
     return;
   }
 
-  const uint16_t line_length = this->line_words_ + this->line_prefix_words_();
-  if (this->has_config_register_) {
-    this->first_line_ = RAMAllocator<uint16_t>(RAMAllocator<uint16_t>::ALLOC_INTERNAL).allocate(line_length);
-    if (this->first_line_ == nullptr) {
-      this->release_();
-      this->mark_failed(LOG_STR("Frame buffer allocation failed"));
-      return;
-    }
-  }
   esp_lcd_rgb_panel_config_t config{};
+  for (auto &pin : config.data_gpio_nums)
+    pin = GPIO_NUM_NC;
+  const uint8_t inverted_pin = this->configure_bus_(config);
+  const uint16_t line_length = this->line_words_ + this->line_prefix_words_;
   config.clk_src = LCD_CLK_SRC_DEFAULT;
   config.timings.pclk_hz = this->pixel_clock_;
   config.timings.h_res = line_length;
@@ -118,29 +86,9 @@ void EPaperParallel::setup() {
   config.vsync_gpio_num = GPIO_NUM_NC;
   config.pclk_gpio_num = static_cast<gpio_num_t>(this->pclk_pin_);
   config.disp_gpio_num = GPIO_NUM_NC;
-  for (auto &pin : config.data_gpio_nums)
-    pin = GPIO_NUM_NC;
   for (size_t i = 0; i != DATA_PIN_COUNT; i++)
     config.data_gpio_nums[i] = static_cast<gpio_num_t>(this->data_pins_[i]);
   config.data_gpio_nums[CKV_DATA_LINE] = static_cast<gpio_num_t>(this->ckv_pin_);
-  uint8_t inverted_pin;
-  if (this->has_config_register_) {
-    // LE and STV come from the register, which each line starts by writing, and SPH is a data line, low for the
-    // pixel words
-    config.hsync_gpio_num = GPIO_NUM_NC;
-    config.de_gpio_num = GPIO_NUM_NC;
-    inverted_pin = this->sph_pin_;
-    for (size_t i = 0; i != this->config_pins_.size(); i++)
-      config.data_gpio_nums[CONFIG_DATA_LINE + i] = static_cast<gpio_num_t>(this->config_pins_[i]);
-    this->pixel_bits_ = SPH_BIT | (SPH_BIT << 16);
-    this->start_bits_ = 0;
-  } else {
-    config.hsync_gpio_num = static_cast<gpio_num_t>(this->le_pin_);
-    config.de_gpio_num = static_cast<gpio_num_t>(this->sph_pin_);
-    inverted_pin = this->stv_pin_;
-    this->pixel_bits_ = 0;
-    this->start_bits_ = STV_BIT | (STV_BIT << 16);
-  }
   config.data_gpio_nums[INVERTED_DATA_LINE] = static_cast<gpio_num_t>(inverted_pin);
   config.flags.no_fb = 1;
   config.flags.refresh_on_demand = 1;
@@ -163,8 +111,6 @@ void EPaperParallel::setup() {
     return;
   }
   esp_rom_gpio_connect_out_signal(inverted_pin, soc_lcd_rgb_signals[0].data_sigs[INVERTED_DATA_LINE], true, false);
-  // The LCD has taken the config register inputs over, and holds them low while idle
-  this->config_on_gpio_ = false;
   this->updates_since_full_ = this->full_update_every_;
   this->disable_loop();
 }
@@ -189,9 +135,6 @@ void EPaperParallel::release_() {
     allocator.deallocate(frame, static_cast<size_t>(this->line_words_) * this->total_lines_);
     frame = nullptr;
   }
-  RAMAllocator<uint16_t>(RAMAllocator<uint16_t>::ALLOC_INTERNAL)
-      .deallocate(this->first_line_, this->line_words_ + this->line_prefix_words_());
-  this->first_line_ = nullptr;
 }
 
 bool EPaperParallel::teardown() {
@@ -208,136 +151,9 @@ bool EPaperParallel::teardown() {
 void EPaperParallel::on_powerdown() {
   if (this->state_ != UpdateState::UPDATE_STATE_IDLE) {
     this->set_panel_outputs_(false);
-    // A PMIC turns its rails off itself as it powers down
-    if (this->has_config_register_)
-      this->request_power_(false);
     this->state_ = UpdateState::UPDATE_STATE_IDLE;
   }
-  // Every output low, as the LilyGo driver leaves the register for deep sleep. This also switches the battery
-  // voltage divider off.
-  if (this->has_config_register_) {
-    this->config_value_ = 0;
-    this->write_config_register_(0);
-  }
-}
-
-void EPaperParallel::set_panel_outputs_(bool on) {
-  if (this->has_config_register_) {
-    if (on) {
-      this->config_value_ |= CONFIG_OE | CONFIG_MODE;
-    } else {
-      this->config_value_ &= ~(CONFIG_OE | CONFIG_MODE);
-    }
-    this->write_config_register_(this->config_value_);
-  }
-  if (this->oe_pin_ != nullptr)
-    this->oe_pin_->digital_write(on);
-  if (this->mode_pin_ != nullptr)
-    this->mode_pin_->digital_write(on);
-}
-
-void EPaperParallel::request_power_(bool on) {
-#ifdef USE_EPAPER_PARALLEL_TPS65185
-  if (this->pmic_ != nullptr) {
-    this->pmic_->request_power(on);
-    return;
-  }
-#endif
-  if (!this->has_config_register_)
-    return;
-  // The order and delays the LilyGo driver uses: the boost converter, then the negative and the positive rails
-  uint8_t &value = this->config_value_;
-  if (on) {
-    value = (value & ~CONFIG_POWER_DISABLE) | CONFIG_POWER_ENABLE;
-    this->write_config_register_(value);
-    delayMicroseconds(100);
-    value |= CONFIG_NEG_POWER;
-    this->write_config_register_(value);
-    delayMicroseconds(500);
-    value |= CONFIG_POS_POWER;
-    this->write_config_register_(value);
-    delayMicroseconds(100);
-    value |= CONFIG_STV;
-    this->write_config_register_(value);
-  } else {
-    value &= ~CONFIG_POS_POWER;
-    this->write_config_register_(value);
-    delayMicroseconds(10);
-    value &= ~CONFIG_NEG_POWER;
-    this->write_config_register_(value);
-    delayMicroseconds(100);
-    value |= CONFIG_POWER_DISABLE;
-    this->write_config_register_(value);
-    value &= ~CONFIG_STV;
-    this->write_config_register_(value);
-  }
-}
-
-bool EPaperParallel::power_good_() const {
-#ifdef USE_EPAPER_PARALLEL_TPS65185
-  if (this->pmic_ != nullptr)
-    return this->pmic_->get_power_state() == tps65185::PowerState::POWER_STATE_GOOD;
-#endif
-  // The config register switched the rails on in request_power_()
-  return true;
-}
-
-bool EPaperParallel::power_failed_() const {
-#ifdef USE_EPAPER_PARALLEL_TPS65185
-  if (this->pmic_ != nullptr)
-    return this->pmic_->get_power_state() == tps65185::PowerState::POWER_STATE_FAILED;
-#endif
-  return false;
-}
-
-void EPaperParallel::write_config_register_(uint8_t value) {
-  const auto data = static_cast<gpio_num_t>(this->config_pins_[0]);
-  const auto clock = static_cast<gpio_num_t>(this->config_pins_[1]);
-  const auto strobe = static_cast<gpio_num_t>(this->config_pins_[2]);
-  if (!this->config_on_gpio_) {
-    // Only called while no frame runs, so the LCD holds the inputs low
-    for (auto pin : this->config_pins_) {
-      gpio_set_level(static_cast<gpio_num_t>(pin), 0);
-      esp_rom_gpio_connect_out_signal(pin, SIG_GPIO_OUT_IDX, false, false);
-    }
-    this->config_on_gpio_ = true;
-  }
-  // The same words the LCD sends, one at a time
-  std::array<uint16_t, ConfigRegisterEncoder::WRITE_WORDS> words;
-  this->config_encoder_.write(words.data(), value);
-  for (uint16_t word : words) {
-    gpio_set_level(data, (word >> CONFIG_DATA_LINE) & 1);
-    gpio_set_level(clock, (word >> (CONFIG_DATA_LINE + 1)) & 1);
-    gpio_set_level(strobe, (word >> (CONFIG_DATA_LINE + 2)) & 1);
-  }
-  gpio_set_level(strobe, 0);
-}
-
-void EPaperParallel::connect_config_register_() {
-  // Each line latches the previous row with the register at its current value
-  this->config_encoder_.latch(this->line_prefix_.data(), this->config_value_ | CONFIG_STV);
-  // The first line latches with STV active, then ends STV while its CKV pulse is high. The gate driver takes no
-  // start pulse when STV ends after CKV falls, so the panel gave no drive at all; the LilyGo driver ends it inside
-  // the pulse too.
-  uint16_t *line = this->config_encoder_.latch(this->first_line_, this->config_value_ & ~CONFIG_STV);
-  const int ckv_start = this->line_words_ - this->ckv_high_clocks_;
-  for (int x = 0; x != this->line_words_; x++)
-    line[x] = SPH_BIT | (x >= ckv_start ? CKV_BIT : 0);
-  std::array<uint16_t, ConfigRegisterEncoder::WRITE_WORDS> words;
-  this->config_encoder_.write(words.data(), this->config_value_ | CONFIG_STV);
-  // The strobe, which ends the write, comes halfway through the pulse
-  const int strobe = ckv_start + this->ckv_high_clocks_ / 2;
-  const int first = std::max(0, strobe - static_cast<int>(words.size() - ConfigRegisterEncoder::STROBE_WORDS));
-  for (size_t i = 0; i != words.size() && first + i < this->line_words_; i++)
-    line[first + i] |= words[i];
-  if (!this->config_on_gpio_)
-    return;
-  // The GPIOs were left low, as the LCD drives the inputs while idle
-  for (size_t i = 0; i != this->config_pins_.size(); i++) {
-    esp_rom_gpio_connect_out_signal(this->config_pins_[i], soc_lcd_rgb_signals[0].data_sigs[CONFIG_DATA_LINE + i],
-                                    false, false);
-  }
-  this->config_on_gpio_ = false;
+  this->powerdown_control_();
 }
 
 void EPaperParallel::dump_config() {
@@ -351,18 +167,11 @@ void EPaperParallel::dump_config() {
       "  CKV high: %u clocks\n"
       "  Full update every: %u",
       this->pixel_clock_, this->total_lines_,
-      (unsigned) (this->line_words_ + this->line_prefix_words_() + LE_CLOCKS + BACK_PORCH_CLOCKS + FRONT_PORCH_CLOCKS),
+      (unsigned) (this->line_words_ + this->line_prefix_words_ + LE_CLOCKS + BACK_PORCH_CLOCKS + FRONT_PORCH_CLOCKS),
       this->data_pins_[0], this->data_pins_[1], this->data_pins_[2], this->data_pins_[3], this->data_pins_[4],
       this->data_pins_[5], this->data_pins_[6], this->data_pins_[7], this->pclk_pin_, this->sph_pin_, this->ckv_pin_,
       this->ckv_high_clocks_, this->full_update_every_);
-  if (this->has_config_register_) {
-    ESP_LOGCONFIG(TAG, "  Config register data pin: %u, clock pin: %u, strobe pin: %u", this->config_pins_[0],
-                  this->config_pins_[1], this->config_pins_[2]);
-  } else {
-    ESP_LOGCONFIG(TAG, "  LE pin: %u, STV pin: %u", this->le_pin_, this->stv_pin_);
-  }
-  LOG_PIN("  OE Pin: ", this->oe_pin_);
-  LOG_PIN("  MODE Pin: ", this->mode_pin_);
+  this->dump_control_config_();
 }
 
 void EPaperParallel::update_transform_() {
@@ -488,8 +297,7 @@ void EPaperParallel::loop() {
       ESP_LOGV(TAG, "Panel power up took %" PRIu32 " ms", App.get_loop_component_start_time() - this->update_start_);
       this->status_clear_warning();
       this->set_panel_outputs_(true);
-      if (this->has_config_register_)
-        this->connect_config_register_();
+      this->prepare_frames_();
       this->pass_index_ = 0;
       this->phase_index_ = 0;
       this->load_phase_();
@@ -576,27 +384,22 @@ bool IRAM_ATTR EPaperParallel::fill_bounce_buffer(esp_lcd_panel_handle_t panel, 
   auto *self = static_cast<EPaperParallel *>(ctx);
   // Each 32-bit read is 4 pixel bytes, which become 4 bus words
   const int quads = self->line_words_ / 4;
-  const int ckv_start = quads - self->ckv_high_clocks_ / 4;
-  // On a board with a config register each line starts with the words that latch the previous row
-  const int prefix_pairs = self->line_prefix_words_() / 2;
-  const int line_length = self->line_words_ + prefix_pairs * 2;
+  const int ckv_start = self->ckv_start_word_() / 4;
+  const int prefix_pairs = self->line_prefix_words_ / 2;
+  const int line_length = self->line_words_ + self->line_prefix_words_;
   int line = pos_px / line_length;
   const auto *src = reinterpret_cast<const uint32_t *>(self->frames_[self->front_] + line * self->line_words_);
   auto *dst = static_cast<uint32_t *>(buf);
   for (int lines = len_bytes / 2 / line_length; lines != 0; lines--, line++) {
-    if (prefix_pairs != 0) {
-      if (line == 0) {
-        // Prefix rows carry no pixel data, so the first line is copied whole
-        const auto *words = reinterpret_cast<const uint32_t *>(self->first_line_);
-        for (int i = 0; i != line_length / 2; i++)
-          *dst++ = words[i];
-        src += quads;
-        continue;
-      }
-      const auto *prefix = reinterpret_cast<const uint32_t *>(self->line_prefix_.data());
-      for (int i = 0; i != prefix_pairs; i++)
-        *dst++ = prefix[i];
+    if (line == 0 && self->first_line_ != nullptr) {
+      // The prefix lines carry no pixels, so the first line is copied whole
+      for (int i = 0; i != line_length / 2; i++)
+        *dst++ = self->first_line_[i];
+      src += quads;
+      continue;
     }
+    for (int i = 0; i != prefix_pairs; i++)
+      *dst++ = self->line_prefix_[i];
     const uint32_t start = (line == 0 ? self->start_bits_ : 0) | self->pixel_bits_;
     const uint32_t ckv = start | CKV_BIT | (CKV_BIT << 16);
     for (int x = 0; x != quads; x++) {
