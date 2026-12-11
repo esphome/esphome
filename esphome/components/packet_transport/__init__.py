@@ -1,8 +1,9 @@
 """ESPHome packet transport component."""
 
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 import hashlib
 import logging
+import struct
 from typing import Any
 
 import esphome.codegen as cg
@@ -123,24 +124,41 @@ def transport_schema(cls: MockObjClass) -> cv.Schema:
     return TRANSPORT_SCHEMA.extend({cv.GenerateID(): cv.declare_id(cls)})
 
 
-def get_sensors(transport_id: ID) -> Iterator[ConfigType]:
-    """Return the list of sensors for this platform."""
-    return (
+def _remote_sensors(kind: str, transport_id: ID) -> list[ConfigType]:
+    """Return the remote sensors of one kind (CONF_SENSORS or CONF_BINARY_SENSORS) for a transport."""
+    return [
         sensor
-        for sensor in CORE.data.setdefault(DOMAIN, {}).setdefault(CONF_SENSORS, [])
+        for sensor in CORE.data.setdefault(DOMAIN, {}).setdefault(kind, [])
         if sensor[CONF_TRANSPORT_ID] == transport_id
-    )
+    ]
 
 
-def validate_packet_transport_sensor(config: ConfigType) -> ConfigType:
-    if CONF_NAME in config and CONF_INTERNAL not in config:
-        raise cv.Invalid("Must provide internal: config when using name:")
-    conf_sensors = CORE.data.setdefault(DOMAIN, {}).setdefault(CONF_SENSORS, [])
-    conf_sensors.append(config)
-    return config
+def get_sensors(transport_id: ID) -> list[ConfigType]:
+    """Return the list of sensors for this platform."""
+    return [
+        *_remote_sensors(CONF_SENSORS, transport_id),
+        *_remote_sensors(CONF_BINARY_SENSORS, transport_id),
+    ]
 
 
-def packet_transport_sensor_schema(base_schema: cv.Schema) -> cv.Schema:
+def _validate_packet_transport_sensor(
+    kind: str,
+) -> Callable[[ConfigType], ConfigType]:
+    def validator(config: ConfigType) -> ConfigType:
+        if CONF_NAME in config and CONF_INTERNAL not in config:
+            raise cv.Invalid("Must provide internal: config when using name:")
+        CORE.data.setdefault(DOMAIN, {}).setdefault(kind, []).append(config)
+        return config
+
+    return validator
+
+
+validate_packet_transport_sensor = _validate_packet_transport_sensor(CONF_SENSORS)
+
+
+def packet_transport_sensor_schema(
+    base_schema: cv.Schema, kind: str = CONF_SENSORS
+) -> cv.Schema:
     return cv.All(
         base_schema.extend(
             {
@@ -150,12 +168,18 @@ def packet_transport_sensor_schema(base_schema: cv.Schema) -> cv.Schema:
             }
         ),
         cv.has_at_least_one_key(CONF_ID, CONF_REMOTE_ID),
-        validate_packet_transport_sensor,
+        _validate_packet_transport_sensor(kind),
     )
 
 
-def hash_encryption_key(config: dict) -> list[int]:
-    return list(hashlib.sha256(config[CONF_KEY].encode()).digest())
+def encryption_key_array(owner: ID, suffix: str, config: ConfigType) -> MockObj:
+    """Emit the hashed key as 8 little endian words in flash and return the array.
+
+    xxtea only reads it as aligned words, which ESP8266 can load from flash directly.
+    """
+    words = struct.unpack("<8I", hashlib.sha256(config[CONF_KEY].encode()).digest())
+    key_id = cg.unique_global_id(f"{owner.id}_{suffix}_key", cg.uint32)
+    return cg.progmem_array(key_id, cg.ArrayInitializer(*words))
 
 
 async def register_packet_transport(var: MockObj, config: ConfigType) -> set[str]:
@@ -168,27 +192,44 @@ async def register_packet_transport(var: MockObj, config: ConfigType) -> set[str
         )
     )
     # Get directly configured providers, plus those from sensors and binary sensors
-    providers = {
-        sensor[CONF_PROVIDER] for sensor in get_sensors(config[CONF_ID])
-    }.union(x[CONF_NAME] for x in config[CONF_PROVIDERS])
-    for provider in providers:
+    transport_id = config[CONF_ID]
+    providers = {sensor[CONF_PROVIDER] for sensor in get_sensors(transport_id)}.union(
+        x[CONF_NAME] for x in config[CONF_PROVIDERS]
+    )
+    if providers:
+        storage = cg.static_storage(
+            transport_id, packet_transport_ns.struct("Provider"), len(providers)
+        )
+        cg.add(var.set_provider_storage(storage))
+    for provider in sorted(providers):
         cg.add(var.add_provider(provider))
-    for provider in config[CONF_PROVIDERS]:
-        name = provider[CONF_NAME]
+    for index, provider in enumerate(config[CONF_PROVIDERS]):
         if encryption := provider.get(CONF_ENCRYPTION):
-            cg.add(var.set_provider_encryption(name, hash_encryption_key(encryption)))
+            key = encryption_key_array(transport_id, f"provider{index}", encryption)
+            cg.add(var.set_provider_encryption(provider[CONF_NAME], key))
+    for kind, setter, type_ in (
+        (CONF_SENSORS, var.set_remote_sensor_storage, Sensor),
+        (CONF_BINARY_SENSORS, var.set_remote_binary_sensor_storage, BinarySensor),
+    ):
+        if remote := _remote_sensors(kind, transport_id):
+            storage = cg.static_storage(
+                transport_id,
+                packet_transport_ns.struct("RemoteEntity").template(type_),
+                len(remote),
+            )
+            cg.add(setter(storage))
 
     is_provider = False
     sensors = config.get(CONF_SENSORS, ())
     binary_sensors = config.get(CONF_BINARY_SENSORS, ())
     if sensors:
         storage = cg.static_storage(
-            config[CONF_ID], packet_transport_ns.struct("Sensor"), len(sensors)
+            transport_id, packet_transport_ns.struct("Sensor"), len(sensors)
         )
         cg.add(var.set_sensor_storage(storage))
     if binary_sensors:
         storage = cg.static_storage(
-            config[CONF_ID],
+            transport_id,
             packet_transport_ns.struct("BinarySensor"),
             len(binary_sensors),
         )
@@ -209,7 +250,11 @@ async def register_packet_transport(var: MockObj, config: ConfigType) -> set[str
     if is_provider:
         cg.add(var.set_is_provider(True))
     if encryption := config.get(CONF_ENCRYPTION):
-        cg.add(var.set_encryption_key(hash_encryption_key(encryption)))
+        cg.add(
+            var.set_encryption_key(
+                encryption_key_array(transport_id, "own", encryption)
+            )
+        )
     return providers
 
 

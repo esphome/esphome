@@ -16,8 +16,10 @@ TEST(PacketTransportBinarySensorTest, AddRemoteBinarySensor) {
   TestablePacketTransport transport;
   binary_sensor::BinarySensor bs;
   transport.add_remote_binary_sensor("host1", "remote_motion", &bs);
-  EXPECT_TRUE(transport.providers_.contains("host1"));
-  EXPECT_EQ(transport.remote_binary_sensors_["host1"]["remote_motion"], &bs);
+  ASSERT_EQ(transport.remote_binary_sensors_.size(), 1u);
+  EXPECT_EQ(transport.remote_binary_sensors_[0].provider, transport.find_provider_("host1"));
+  EXPECT_STREQ(transport.remote_binary_sensors_[0].id, "remote_motion");
+  EXPECT_EQ(transport.remote_binary_sensors_[0].sensor, &bs);
 }
 
 TEST(PacketTransportBinarySensorTest, UnencryptedBinarySensorRoundTrip) {
