@@ -120,6 +120,80 @@ TEST(CallbackCreateBoxed, FreeDestroysCaptureExactlyOnce) {
   EXPECT_EQ(calls, 2);
 }
 
+using BoolCallback = Callback<bool(int)>;
+using IntResultCallback = Callback<int(int)>;
+
+TEST(CallbackReturn, InlineCallableReturnsBool) {
+  int threshold = 5;
+  auto above = [&threshold](int x) { return x > threshold; };
+  static_assert(BoolCallback::fits_inline<decltype(above)>());
+  auto cb = BoolCallback::create(above);
+  EXPECT_TRUE(cb.call(6));
+  EXPECT_FALSE(cb.call(5));
+  threshold = 0;
+  EXPECT_TRUE(cb.call(1));
+}
+
+TEST(CallbackReturn, InlineCallableReturnsInt) {
+  int offset = 40;
+  auto cb = IntResultCallback::create([&offset](int x) { return x + offset; });
+  EXPECT_EQ(cb.call(2), 42);
+}
+
+TEST(CallbackReturn, HeapCallableReturnsInt) {
+  int scale = 3;
+  int offset = 4;
+  auto affine = [scale, offset, pad = std::string("x")](int x) { return x * scale + offset; };
+  static_assert(!IntResultCallback::fits_inline<decltype(affine)>());
+  // create() never frees its heap path; held for the whole run like a callback registered in setup().
+  static auto cb = IntResultCallback::create(affine);
+  EXPECT_EQ(cb.call(2), 10);
+}
+
+TEST(CallbackReturn, MutableCallableReturnsBool) {
+  // create() never frees its heap path; held for the whole run like a callback registered in setup().
+  static auto cb = BoolCallback::create([on = false](int) mutable { return on = !on; });
+  EXPECT_TRUE(cb.call(0));
+  EXPECT_FALSE(cb.call(0));
+}
+
+TEST(CallbackReturn, BoxedCallableReturnsBoolAndInt) {
+  auto is_even = BoolCallback::create_boxed([pad = std::string("even")](int x) { return x % 2 == 0; });
+  EXPECT_TRUE(is_even.call(4));
+  EXPECT_FALSE(is_even.call(3));
+  is_even.free_boxed();
+
+  auto sum = IntResultCallback::create_boxed([total = 0](int x) mutable { return total += x; });
+  EXPECT_EQ(sum.call(1), 1);
+  EXPECT_EQ(sum.call(2), 3);
+  sum.free_boxed();
+}
+
+int discarded_seen = 0;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+TEST(CallbackReturn, VoidSlotDropsTheResult) {
+  int seen = 0;
+  auto inline_cb = IntCallback::create([&seen](int x) {
+    seen = x;
+    return x * 2;
+  });
+  inline_cb.call(7);
+  EXPECT_EQ(seen, 7);
+
+  auto boxed_cb = IntCallback::create_boxed([&seen](int x) { return seen = x + 1; });
+  boxed_cb.call(7);
+  EXPECT_EQ(seen, 8);
+  boxed_cb.free_boxed();
+
+  // create() never frees its heap path; held for the whole run like a callback registered in setup().
+  static auto heap_cb = IntCallback::create([pad = std::string("heap")](int x) {
+    discarded_seen = x;
+    return pad.size();
+  });
+  heap_cb.call(9);
+  EXPECT_EQ(discarded_seen, 9);
+}
+
 TEST(LazyCallbackManager, CallWithoutCallbacksDoesNothing) {
   LazyCallbackManager<void(int)> manager;
   EXPECT_TRUE(manager.empty());
@@ -251,6 +325,20 @@ TEST(LazyCallbackManager, ArgumentTypeMayBeIncompleteAtDeclaration) {
   source.callbacks.add([&seen](LateEvent e) { seen = e.value; });
   source.callbacks.call(LateEvent{7});
   EXPECT_EQ(seen, 7);
+}
+
+struct Ready {
+  bool ready;
+  bool is_ready() const { return this->ready; }
+};
+
+TEST(CallbackReturn, MemberFunctionPointer) {
+  // Two words on most ABIs, so create() puts it on the heap; held for the whole run.
+  static auto cb = Callback<bool(const Ready *)>::create(&Ready::is_ready);
+  Ready yes{true};
+  Ready no{false};
+  EXPECT_TRUE(cb.call(&yes));
+  EXPECT_FALSE(cb.call(&no));
 }
 
 }  // namespace esphome::core::testing
