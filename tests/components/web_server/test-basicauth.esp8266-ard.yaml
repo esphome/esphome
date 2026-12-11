@@ -1,5 +1,6 @@
 packages:
   web_server: !include common_v2.yaml
+  all_entities: !include common_all_entities.yaml
 
 web_server:
   auth:

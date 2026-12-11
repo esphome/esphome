@@ -1,6 +1,7 @@
 #include "web_server.h"
 
 #include <algorithm>
+#include <array>
 #ifdef USE_WEBSERVER
 #include "esphome/components/json/json_util.h"
 #include "esphome/core/progmem.h"
@@ -77,6 +78,76 @@ static bool run_action(const UrlMatch &match, Call &call, const ActionEntry<Call
     }
   }
   return false;
+}
+
+using RequestHandler = void (WebServer::*)(AsyncWebServerRequest *, const UrlMatch &);
+
+// Domains that only answer GET; every other domain also takes POST
+template<typename T> constexpr bool GET_ONLY_DOMAIN = false;
+#ifdef USE_SENSOR
+template<> constexpr bool GET_ONLY_DOMAIN<sensor::Sensor> = true;
+#endif
+#ifdef USE_BINARY_SENSOR
+template<> constexpr bool GET_ONLY_DOMAIN<binary_sensor::BinarySensor> = true;
+#endif
+#ifdef USE_TEXT_SENSOR
+template<> constexpr bool GET_ONLY_DOMAIN<text_sensor::TextSensor> = true;
+#endif
+#ifdef USE_EVENT
+template<> constexpr bool GET_ONLY_DOMAIN<event::Event> = true;
+#endif
+
+// The REST domains, one per entity type in entity_types.h; media_player is not exposed over HTTP.
+// NOLINTBEGIN(bugprone-macro-parentheses)
+#pragma push_macro("USE_MEDIA_PLAYER")
+#undef USE_MEDIA_PLAYER
+
+// The /{domain}/ names, packed in PROGMEM; the "" end entry only absorbs the trailing comma
+#define ENTITY_TYPE_(type, singular, plural, count, upper) #singular,
+#define ENTITY_CONTROLLER_TYPE_(type, singular, plural, count, upper, callback) #singular,
+struct DomainNames {
+  using Table = ProgmemStringTable<
+#include "esphome/core/entity_types.h"
+      "">;
+  static constexpr size_t COUNT = Table::COUNT;
+  static constexpr auto BLOB PROGMEM = Table::make_blob();
+};
+static constexpr size_t DOMAIN_COUNT = DomainNames::COUNT - 1;
+#undef ENTITY_TYPE_
+#undef ENTITY_CONTROLLER_TYPE_
+
+// The handler of each domain, in the order of DomainNames
+#define ENTITY_TYPE_(type, singular, plural, count, upper) &WebServer::handle_##singular##_request,
+#define ENTITY_CONTROLLER_TYPE_(type, singular, plural, count, upper, callback) \
+  ENTITY_TYPE_(type, singular, plural, count, upper)
+static constexpr std::array<RequestHandler, DOMAIN_COUNT> DOMAIN_HANDLERS PROGMEM = {{
+#include "esphome/core/entity_types.h"
+}};
+#undef ENTITY_TYPE_
+#undef ENTITY_CONTROLLER_TYPE_
+
+// Bit i set when domain i only answers GET
+#define ENTITY_TYPE_(type, singular, plural, count, upper) GET_ONLY_DOMAIN<type>,
+#define ENTITY_CONTROLLER_TYPE_(type, singular, plural, count, upper, callback) GET_ONLY_DOMAIN<type>,
+static constexpr uint32_t GET_ONLY_MASK = [] {
+  constexpr std::array<bool, DOMAIN_COUNT> get_only = {{
+#include "esphome/core/entity_types.h"
+  }};
+  static_assert(DOMAIN_COUNT <= 32, "GET_ONLY_MASK has one bit per domain");
+  uint32_t mask = 0;
+  for (size_t i = 0; i < DOMAIN_COUNT; i++)
+    mask |= uint32_t{get_only[i]} << i;
+  return mask;
+}();
+#undef ENTITY_TYPE_
+#undef ENTITY_CONTROLLER_TYPE_
+#pragma pop_macro("USE_MEDIA_PLAYER")
+// NOLINTEND(bugprone-macro-parentheses)
+
+// Index of the URL's domain in DomainNames; the cast makes "not found" (-1) huge, and the bound also rejects
+// the "" end entry, which an empty domain would match
+static size_t find_domain(const UrlMatch &match) {
+  return static_cast<size_t>(progmem_string_table_find<DomainNames>(match.domain.c_str(), match.domain.size()));
 }
 
 // Out of line: every GET handler ends with this
@@ -1956,7 +2027,7 @@ void WebServer::handle_event_request(AsyncWebServerRequest *request, const UrlMa
     if (entity_match.action_is_empty) {
       auto detail = get_request_detail(request);
       json::JsonBuilder builder;
-      this->event_json_(obj, StringRef(), detail, builder);
+      this->event_json_(obj, detail, builder);
       send_json(request, builder);
       return;
     }
@@ -1964,23 +2035,20 @@ void WebServer::handle_event_request(AsyncWebServerRequest *request, const UrlMa
   request->send(404);
 }
 
-static StringRef get_event_type(event::Event *event) { return event ? event->get_last_event_type() : StringRef(); }
-
 void WebServer::event_state_json_generator(WebServer *web_server, void *source, json::JsonBuilder &builder) {
   auto *event = static_cast<event::Event *>(source);
-  web_server->event_json_(event, get_event_type(event), DETAIL_STATE, builder);
+  web_server->event_json_(event, DETAIL_STATE, builder);
 }
 // NOLINTBEGIN(clang-analyzer-cplusplus.NewDeleteLeaks) false positive with ArduinoJson
 void WebServer::event_all_json_generator(WebServer *web_server, void *source, json::JsonBuilder &builder) {
   auto *event = static_cast<event::Event *>(source);
-  web_server->event_json_(event, get_event_type(event), DETAIL_ALL, builder);
+  web_server->event_json_(event, DETAIL_ALL, builder);
 }
-void WebServer::event_json_(event::Event *obj, StringRef event_type, JsonDetail start_config,
-                            json::JsonBuilder &builder) {
+void WebServer::event_json_(event::Event *obj, JsonDetail start_config, json::JsonBuilder &builder) {
   JsonObject root = builder.root();
 
   set_json_id(root, obj, ESPHOME_F("event"), start_config);
-  if (!event_type.empty()) {
+  if (StringRef event_type = obj->get_last_event_type(); !event_type.empty()) {
     root[ESPHOME_F("event_type")] = linked(event_type);
   }
   if (start_config == DETAIL_ALL) {
@@ -2085,115 +2153,11 @@ bool WebServer::canHandle(AsyncWebServerRequest *request) const {
   if (!match.valid)
     return false;
 
-  // Common pattern check
   bool is_get = method == HTTP_GET;
-  bool is_post = method == HTTP_POST;
-  bool is_get_or_post = is_get || is_post;
-
-  if (!is_get_or_post)
+  if (!is_get && method != HTTP_POST)
     return false;
-
-  // Check GET-only domains - use ESPHOME_F to keep strings in flash on ESP8266
-  if (is_get) {
-#ifdef USE_SENSOR
-    if (match.domain_equals(ESPHOME_F("sensor")))
-      return true;
-#endif
-#ifdef USE_BINARY_SENSOR
-    if (match.domain_equals(ESPHOME_F("binary_sensor")))
-      return true;
-#endif
-#ifdef USE_TEXT_SENSOR
-    if (match.domain_equals(ESPHOME_F("text_sensor")))
-      return true;
-#endif
-#ifdef USE_EVENT
-    if (match.domain_equals(ESPHOME_F("event")))
-      return true;
-#endif
-  }
-
-  // Check GET+POST domains
-  if (is_get_or_post) {
-#ifdef USE_SWITCH
-    if (match.domain_equals(ESPHOME_F("switch")))
-      return true;
-#endif
-#ifdef USE_BUTTON
-    if (match.domain_equals(ESPHOME_F("button")))
-      return true;
-#endif
-#ifdef USE_FAN
-    if (match.domain_equals(ESPHOME_F("fan")))
-      return true;
-#endif
-#ifdef USE_LIGHT
-    if (match.domain_equals(ESPHOME_F("light")))
-      return true;
-#endif
-#ifdef USE_COVER
-    if (match.domain_equals(ESPHOME_F("cover")))
-      return true;
-#endif
-#ifdef USE_NUMBER
-    if (match.domain_equals(ESPHOME_F("number")))
-      return true;
-#endif
-#ifdef USE_DATETIME_DATE
-    if (match.domain_equals(ESPHOME_F("date")))
-      return true;
-#endif
-#ifdef USE_DATETIME_TIME
-    if (match.domain_equals(ESPHOME_F("time")))
-      return true;
-#endif
-#ifdef USE_DATETIME_DATETIME
-    if (match.domain_equals(ESPHOME_F("datetime")))
-      return true;
-#endif
-#ifdef USE_TEXT
-    if (match.domain_equals(ESPHOME_F("text")))
-      return true;
-#endif
-#ifdef USE_SELECT
-    if (match.domain_equals(ESPHOME_F("select")))
-      return true;
-#endif
-#ifdef USE_CLIMATE
-    if (match.domain_equals(ESPHOME_F("climate")))
-      return true;
-#endif
-#ifdef USE_LOCK
-    if (match.domain_equals(ESPHOME_F("lock")))
-      return true;
-#endif
-#ifdef USE_VALVE
-    if (match.domain_equals(ESPHOME_F("valve")))
-      return true;
-#endif
-#ifdef USE_ALARM_CONTROL_PANEL
-    if (match.domain_equals(ESPHOME_F("alarm_control_panel")))
-      return true;
-#endif
-#ifdef USE_UPDATE
-    if (match.domain_equals(ESPHOME_F("update")))
-      return true;
-#endif
-#ifdef USE_WATER_HEATER
-    if (match.domain_equals(ESPHOME_F("water_heater")))
-      return true;
-#endif
-#ifdef USE_INFRARED
-    if (match.domain_equals(ESPHOME_F("infrared")))
-      return true;
-#endif
-#ifdef USE_RADIO_FREQUENCY
-    if (match.domain_equals(ESPHOME_F("radio_frequency")))
-      return true;
-#endif
-  }
-
-  return false;
+  const size_t domain = find_domain(match);
+  return domain < DOMAIN_COUNT && (is_get || !((GET_ONLY_MASK >> domain) & 1));
 }
 void WebServer::handleRequest(AsyncWebServerRequest *request) {
 #ifdef USE_ESP32
@@ -2238,125 +2202,13 @@ void WebServer::handleRequest(AsyncWebServerRequest *request) {
   UrlMatch match = match_url(url.c_str(), url.length(), false, request->method() == HTTP_POST);
   match.include_internal = this->include_internal_;
 
-  // Route to appropriate handler based on domain
-  // NOLINTNEXTLINE(readability-simplify-boolean-expr)
-  if (false) {  // Start chain for else-if macro pattern
+  if (const size_t domain = find_domain(match); domain < DOMAIN_COUNT) {
+    // Aligned word loads read flash directly on ESP8266
+    (this->*DOMAIN_HANDLERS[domain])(request, match);
+    return;
   }
-#ifdef USE_SENSOR
-  else if (match.domain_equals(ESPHOME_F("sensor"))) {
-    this->handle_sensor_request(request, match);
-  }
-#endif
-#ifdef USE_SWITCH
-  else if (match.domain_equals(ESPHOME_F("switch"))) {
-    this->handle_switch_request(request, match);
-  }
-#endif
-#ifdef USE_BUTTON
-  else if (match.domain_equals(ESPHOME_F("button"))) {
-    this->handle_button_request(request, match);
-  }
-#endif
-#ifdef USE_BINARY_SENSOR
-  else if (match.domain_equals(ESPHOME_F("binary_sensor"))) {
-    this->handle_binary_sensor_request(request, match);
-  }
-#endif
-#ifdef USE_FAN
-  else if (match.domain_equals(ESPHOME_F("fan"))) {
-    this->handle_fan_request(request, match);
-  }
-#endif
-#ifdef USE_LIGHT
-  else if (match.domain_equals(ESPHOME_F("light"))) {
-    this->handle_light_request(request, match);
-  }
-#endif
-#ifdef USE_TEXT_SENSOR
-  else if (match.domain_equals(ESPHOME_F("text_sensor"))) {
-    this->handle_text_sensor_request(request, match);
-  }
-#endif
-#ifdef USE_COVER
-  else if (match.domain_equals(ESPHOME_F("cover"))) {
-    this->handle_cover_request(request, match);
-  }
-#endif
-#ifdef USE_NUMBER
-  else if (match.domain_equals(ESPHOME_F("number"))) {
-    this->handle_number_request(request, match);
-  }
-#endif
-#ifdef USE_DATETIME_DATE
-  else if (match.domain_equals(ESPHOME_F("date"))) {
-    this->handle_date_request(request, match);
-  }
-#endif
-#ifdef USE_DATETIME_TIME
-  else if (match.domain_equals(ESPHOME_F("time"))) {
-    this->handle_time_request(request, match);
-  }
-#endif
-#ifdef USE_DATETIME_DATETIME
-  else if (match.domain_equals(ESPHOME_F("datetime"))) {
-    this->handle_datetime_request(request, match);
-  }
-#endif
-#ifdef USE_TEXT
-  else if (match.domain_equals(ESPHOME_F("text"))) {
-    this->handle_text_request(request, match);
-  }
-#endif
-#ifdef USE_SELECT
-  else if (match.domain_equals(ESPHOME_F("select"))) {
-    this->handle_select_request(request, match);
-  }
-#endif
-#ifdef USE_CLIMATE
-  else if (match.domain_equals(ESPHOME_F("climate"))) {
-    this->handle_climate_request(request, match);
-  }
-#endif
-#ifdef USE_LOCK
-  else if (match.domain_equals(ESPHOME_F("lock"))) {
-    this->handle_lock_request(request, match);
-  }
-#endif
-#ifdef USE_VALVE
-  else if (match.domain_equals(ESPHOME_F("valve"))) {
-    this->handle_valve_request(request, match);
-  }
-#endif
-#ifdef USE_ALARM_CONTROL_PANEL
-  else if (match.domain_equals(ESPHOME_F("alarm_control_panel"))) {
-    this->handle_alarm_control_panel_request(request, match);
-  }
-#endif
-#ifdef USE_UPDATE
-  else if (match.domain_equals(ESPHOME_F("update"))) {
-    this->handle_update_request(request, match);
-  }
-#endif
-#ifdef USE_WATER_HEATER
-  else if (match.domain_equals(ESPHOME_F("water_heater"))) {
-    this->handle_water_heater_request(request, match);
-  }
-#endif
-#ifdef USE_INFRARED
-  else if (match.domain_equals(ESPHOME_F("infrared"))) {
-    this->handle_infrared_request(request, match);
-  }
-#endif
-#ifdef USE_RADIO_FREQUENCY
-  else if (match.domain_equals(ESPHOME_F("radio_frequency"))) {
-    this->handle_radio_frequency_request(request, match);
-  }
-#endif
-  else {
-    // No matching handler found - send 404
-    ESP_LOGV(TAG, "Request for unknown URL: %s", url.c_str());
-    request->send(404, ESPHOME_F("text/plain"), ESPHOME_F("Not Found"));
-  }
+  ESP_LOGV(TAG, "Request for unknown URL: %s", url.c_str());
+  request->send(404, ESPHOME_F("text/plain"), ESPHOME_F("Not Found"));
 }
 
 bool WebServer::isRequestHandlerTrivial() const { return false; }

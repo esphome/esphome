@@ -75,12 +75,10 @@ struct UrlMatch {
   bool include_internal{false};  ///< Whether internal entities may match, the web server's include_internal
 
   // Helper methods for string comparisons
-  bool domain_equals(const char *str) const { return this->domain == str; }
   bool method_equals(const char *str) const { return this->method == str; }
 
 #ifdef USE_ESP8266
   // Overloads for flash strings on ESP8266
-  bool domain_equals(const __FlashStringHelper *str) const { return this->domain == str; }
   bool method_equals(const __FlashStringHelper *str) const { return this->method == str; }
 #endif
 
@@ -596,7 +594,7 @@ class WebServer final : public Component, public AsyncWebHandler {
                                  json::JsonBuilder &builder);
 #endif
 #ifdef USE_EVENT
-  void event_json_(event::Event *obj, StringRef event_type, JsonDetail start_config, json::JsonBuilder &builder);
+  void event_json_(event::Event *obj, JsonDetail start_config, json::JsonBuilder &builder);
 #endif
 #ifdef USE_WATER_HEATER
   void water_heater_json_(water_heater::WaterHeater *obj, JsonDetail start_config, json::JsonBuilder &builder);
