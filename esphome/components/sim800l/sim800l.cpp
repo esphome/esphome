@@ -467,7 +467,8 @@ void Sim800LComponent::loop() {
       this->line_reader_.log_if_overflowed(TAG);
     }
   });
-  if (state_ == STATE_INIT && this->registered_ &&
+  // While a reply is due, only update() on its interval may run the watchdog
+  if (state_ == STATE_INIT && this->registered_ && !this->expect_ack_ &&
       (this->call_state_ != 6  // A call is in progress
        || this->send_pending_ || this->dial_pending_ || this->connect_pending_ || this->disconnect_pending_)) {
     this->update();

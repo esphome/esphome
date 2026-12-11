@@ -28,9 +28,11 @@ globals:
   - id: ring_pending
     type: bool
     initial_value: "false"
+  - id: delayed_reply
+    type: std::string
 
 # A model of a SIM800L without echo. During a call, ATH is answered with "NO CARRIER" before "OK",
-# as the module does. ring_pending rings after the reply to AT+CLCC, the last command of a poll,
+# as the module does, and about 200 ms late; anything sent before that reply is logged. ring_pending rings after the reply to AT+CLCC, the last command of a poll,
 # so the call arrives while no reply is outstanding. drop_next_cmgf leaves the next AT+CMGF=1
 # unanswered.
 uart_mock:
@@ -41,6 +43,8 @@ uart_mock:
         - lambda: |-
             static std::string line;
             for (uint8_t c : data) {
+              if (c == 0x1A && !id(delayed_reply).empty())
+                ESP_LOGW("sim", "Sent before the ATH reply: Ctrl-Z");
               if (c == '\r' || c == 0x1A)
                 continue;
               if (c != '\n') {
@@ -49,6 +53,8 @@ uart_mock:
               }
               std::string cmd = line;
               line.clear();
+              if (!id(delayed_reply).empty())
+                ESP_LOGW("sim", "Sent before the ATH reply: %s", cmd.c_str());
               std::string reply = "OK\r\n";
               if (cmd == "AT+CREG?") {
                 reply = "+CREG: 0,1\r\nOK\r\n";
@@ -62,7 +68,8 @@ uart_mock:
                 reply = "OK\r\nRING\r\n\r\n+CLIP: \"+15550001\",145,\"\",0,\"\",0\r\n";
               } else if (cmd == "ATH" && id(call_active)) {
                 id(call_active) = false;
-                reply = "NO CARRIER\r\nOK\r\n";
+                id(delayed_reply) = "NO CARRIER\r\nOK\r\n";
+                continue;
               } else if (cmd == "AT+CMGF=1" && id(drop_next_cmgf)) {
                 id(drop_next_cmgf) = false;
                 ESP_LOGI("sim", "Reply to AT+CMGF=1 dropped");
@@ -72,6 +79,16 @@ uart_mock:
               }
               id(mock_uart).inject_to_rx_buffer(std::vector<uint8_t>(reply.begin(), reply.end()));
             }
+
+interval:
+  - interval: 200ms
+    then:
+      - lambda: |-
+          if (!id(delayed_reply).empty()) {
+            std::string reply = id(delayed_reply);
+            id(delayed_reply).clear();
+            id(mock_uart).inject_to_rx_buffer(std::vector<uint8_t>(reply.begin(), reply.end()));
+          }
 
 sim800l:
   id: modem
