@@ -6,6 +6,7 @@ from esphome.components import spi
 from esphome.components.const import (
     CONF_BANDWIDTH,
     CONF_BITRATE,
+    CONF_CODING_RATE,
     CONF_CRC_ENABLE,
     CONF_DEVIATION,
     CONF_MODULATION,
@@ -13,15 +14,16 @@ from esphome.components.const import (
     CONF_PA_POWER,
     CONF_PA_RAMP,
     CONF_PAYLOAD_LENGTH,
+    CONF_PREAMBLE_DETECT,
     CONF_PREAMBLE_SIZE,
     CONF_RST_PIN,
     CONF_RX_START,
     CONF_SHAPING,
+    CONF_SPREADING_FACTOR,
     CONF_SYNC_VALUE,
 )
 import esphome.config_validation as cv
 from esphome.const import CONF_BUSY_PIN, CONF_DATA, CONF_FREQUENCY
-from esphome.core import TimePeriod
 from esphome.types import ConfigType
 
 DOMAIN = "sx126x"
@@ -31,7 +33,6 @@ DEPENDENCIES = ["spi"]
 
 CONF_SX126X_ID = "sx126x_id"
 
-CONF_CODING_RATE = "coding_rate"
 CONF_COLD = "cold"
 CONF_CRC_INVERTED = "crc_inverted"
 CONF_CRC_SIZE = "crc_size"
@@ -39,9 +40,7 @@ CONF_CRC_POLYNOMIAL = "crc_polynomial"
 CONF_CRC_INITIAL = "crc_initial"
 CONF_DIO1_PIN = "dio1_pin"
 CONF_HW_VERSION = "hw_version"
-CONF_PREAMBLE_DETECT = "preamble_detect"
 CONF_RF_SWITCH = "rf_switch"
-CONF_SPREADING_FACTOR = "spreading_factor"
 CONF_TCXO_VOLTAGE = "tcxo_voltage"
 CONF_TCXO_DELAY = "tcxo_delay"
 CONF_WHITENING_ENABLE = "whitening_enable"
@@ -222,9 +221,8 @@ CONFIG_SCHEMA = (
                 cv.ensure_list(cv.hex_uint8_t), cv.Length(max=8)
             ),
             cv.Optional(CONF_TCXO_VOLTAGE, default="NONE"): cv.enum(TCXO_VOLTAGE),
-            cv.Optional(CONF_TCXO_DELAY, default="5ms"): cv.All(
-                cv.positive_time_period_microseconds,
-                cv.Range(max=TimePeriod(microseconds=262144000)),
+            cv.Optional(CONF_TCXO_DELAY, default="5ms"): cv.time_period_range(
+                cv.positive_time_period_microseconds, max="262144000us"
             ),
             cv.Optional(CONF_WHITENING_ENABLE, default=False): cv.boolean,
             cv.Optional(CONF_WHITENING_INITIAL, default=0x0100): cv.All(

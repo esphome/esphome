@@ -59,6 +59,7 @@ from esphome.core import (
     coroutine_with_priority,
 )
 from esphome.core.entity_types import ENTITY_PLATFORMS
+from esphome.cpp_generator import ExternTableDefinitionExpression
 from esphome.cpp_helpers import add_component_counts
 import esphome.final_validate as fv
 from esphome.helpers import (
@@ -99,7 +100,7 @@ def make_app_name_cpp(
     """Compute C++ expression and optional global declaration for an app name.
 
     Returns (cpp_expr, global_decl_or_none, byte_length).
-    - cpp_expr: The C++ expression to pass to pre_setup (var name or string literal).
+    - cpp_expr: The C++ expression the StringRef points at (var name or string literal).
     - global_decl: A static char[] declaration string, or None if not needed.
     - byte_length: The UTF-8 byte length of the string value.
     """
@@ -495,13 +496,9 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(
                 CONF_DEBUG_SCHEDULER, default=False, visibility=cv.Visibility.YAML_ONLY
             ): cv.boolean,
-            cv.Optional(CONF_LOOP_INTERVAL, visibility=cv.Visibility.YAML_ONLY): cv.All(
-                cv.positive_time_period_milliseconds,
-                cv.Range(
-                    min=cv.TimePeriod(milliseconds=1),
-                    max=cv.TimePeriod(milliseconds=65535),
-                ),
-            ),
+            cv.Optional(
+                CONF_LOOP_INTERVAL, visibility=cv.Visibility.YAML_ONLY
+            ): cv.uint16_milliseconds(min="1ms"),
             cv.Optional(
                 CONF_SUSPEND_LOOP, default=False, visibility=cv.Visibility.YAML_ONLY
             ): cv.All(
@@ -898,26 +895,29 @@ async def to_code(config: ConfigType) -> None:
     friendly_name = config[CONF_FRIENDLY_NAME]
     name_add_mac_suffix = config[CONF_NAME_ADD_MAC_SUFFIX]
 
-    def _emit_app_name(
-        value: str, var_name: str, sep: str
-    ) -> tuple[cg.Expression, int]:
-        """Emit codegen for an app name and return (expression, byte_length)."""
+    # Constant-initialized PROGMEM objects declared in application.h, so they sit in flash rather than in App
+    for value, var_name, ref_name, sep in (
+        (name, _APP_NAME_BUF_VAR, "esphome::APP_NAME", _APP_NAME_MAC_SEP),
+        (
+            friendly_name,
+            _APP_FRIENDLY_NAME_BUF_VAR,
+            "esphome::APP_FRIENDLY_NAME",
+            config[CONF_FRIENDLY_NAME_SEPARATOR],
+        ),
+    ):
         cpp_expr, global_decl, byte_len = make_app_name_cpp(
             value, var_name, sep, add_mac_suffix=name_add_mac_suffix
         )
         if global_decl is not None:
             cg.add_global(cg.RawStatement(global_decl))
-        return cg.RawExpression(cpp_expr), byte_len
-
-    name_expr, name_len = _emit_app_name(name, _APP_NAME_BUF_VAR, _APP_NAME_MAC_SEP)
-    friendly_expr, friendly_len = _emit_app_name(
-        friendly_name,
-        _APP_FRIENDLY_NAME_BUF_VAR,
-        config[CONF_FRIENDLY_NAME_SEPARATOR],
-    )
+        cg.add_global(
+            ExternTableDefinitionExpression(
+                ref_name, cg.StringRef(cg.RawExpression(cpp_expr), byte_len), True
+            )
+        )
     if name_add_mac_suffix:
         cg.add_define("ESPHOME_NAME_ADD_MAC_SUFFIX")
-    cg.add(cg.App.pre_setup(name_expr, name_len, friendly_expr, friendly_len))
+    cg.add(cg.App.pre_setup())
     CORE.add_job(add_component_counts)
 
     # Pre-init the list with exact capacity so calculate_looping_components_()

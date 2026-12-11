@@ -10,8 +10,14 @@ import pytest
 
 from esphome import config_validation as cv
 from esphome.components.web_server.ota import _web_server_ota_final_validate
-from esphome.const import CONF_ID, CONF_OTA, CONF_PLATFORM, CONF_WEB_SERVER
-from esphome.core import ID
+from esphome.const import (
+    CONF_ID,
+    CONF_OTA,
+    CONF_PASSWORD,
+    CONF_PLATFORM,
+    CONF_WEB_SERVER,
+)
+from esphome.core import CORE, ID
 import esphome.final_validate as fv
 
 
@@ -86,6 +92,22 @@ def test_multiple_ota_platforms(generate_main: Callable[[str], str]) -> None:
     # Check components are from correct namespaces
     assert "web_server::WebServerOTAComponent" in main_cpp
     assert "esphome::ESPHomeOTAComponent" in main_cpp
+    assert "http_request::OtaHttpRequestComponent" in main_cpp
+
+
+def test_merged_ota_platforms_keep_order(generate_main: Callable[[str], str]) -> None:
+    """Duplicate esphome and web_server entries merge in place, keeping list order."""
+    main_cpp = generate_main("tests/component_tests/ota/test_ota_merge_order.yaml")
+
+    ota_confs = CORE.config[CONF_OTA]
+    assert [conf[CONF_PLATFORM] for conf in ota_confs] == [
+        "esphome",
+        "web_server",
+        "http_request",
+    ]
+    assert ota_confs[0][CONF_PASSWORD] == "test_password"
+    assert main_cpp.count(") esphome::ESPHomeOTAComponent();") == 1
+    assert main_cpp.count(") web_server::WebServerOTAComponent();") == 1
     assert "http_request::OtaHttpRequestComponent" in main_cpp
 
 

@@ -27,6 +27,12 @@ namespace esphome {
 class ComponentIterator;
 }  // namespace esphome
 
+#ifdef USE_SERIAL_PROXY
+namespace esphome::serial_proxy {
+enum class SerialProxyResult : uint8_t;
+}  // namespace esphome::serial_proxy
+#endif
+
 namespace esphome::api {
 
 // Forward-declared to break the api_server.h cycle; full-type inlines are in api_connection_buffer.h.
@@ -236,6 +242,8 @@ class APIConnection final : public APIServerConnectionBase {
   void on_serial_proxy_request(const SerialProxyRequest &msg);
   void on_serial_proxy_set_mode_request(const SerialProxySetModeRequest &msg);
   void send_serial_proxy_data(const SerialProxyDataReceived &msg);
+  /// Answer a configure request; the proxy sends it, since the settings may apply later
+  void send_serial_proxy_configure_result(uint32_t instance, serial_proxy::SerialProxyResult result);
 #endif
 
 #ifdef USE_EVENT
