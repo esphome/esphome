@@ -42,9 +42,12 @@ void GenibusBLE::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t g
           this->link_down_();
         }
       });
-      // The pump answers only on an encrypted link
-      if (this->parent_->pair() != ESP_OK)
+      // The pump answers only on an encrypted link. One that is already encrypted gets no new AUTH_CMPL.
+      if (this->parent_->is_paired()) {
+        this->link_.encrypted();
+      } else if (this->parent_->pair() != ESP_OK) {
         this->link_fault_(LOG_STR("Starting encryption failed"));
+      }
       break;
     case ESP_GATTC_SEARCH_CMPL_EVT: {
       // A link being closed, or a discovery cut short; the close or the setup timeout ends it
