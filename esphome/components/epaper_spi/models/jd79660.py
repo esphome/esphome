@@ -199,3 +199,35 @@ gdey0213f51 = jd79660.extend(
 # Note: width=128 is the TRES value the init sequence programs, not the 122 visible columns; overriding
 # dimensions: in YAML shears the image. Not tested on V1 hardware.
 gdey0213f51.extend("Waveshare-2.13in-G-V1")
+
+# Waveshare 4.2-G
+#
+# Vendor init derived from vendor sample code
+# <https://github.com/waveshareteam/e-Paper/blob/master/E-paper_Separate_Program/4in2_e-Paper_G/ESP32/EPD_4in2g.cpp>
+# Compatible MIT license, see esphome/LICENSE file.
+#
+# Note: busy pin uses LOW=busy, HIGH=idle. Configure with inverted: true in YAML.
+# Note: no fast_update sequence is known for this panel, so only full refreshes are done.
+#
+# fmt: off
+jd79660.extend(
+    "Waveshare-4.2in-G",
+    width=400,
+    height=300,
+
+    initsequence=(
+        (0x4D, 0x78,),
+        (0x00, 0x0F, 0x29,),  # PSR
+        (0x06, 0x0D, 0x12, 0x24, 0x25, 0x12, 0x29, 0x10,),  # BTST
+        (0x30, 0x08,),  # PLL
+        (0x50, 0x37,),  # CDI
+        (0x61, 400 // 256, 400 % 256, 300 // 256, 300 % 256,),  # TRES: 400x300
+        (0xAE, 0xCF,),
+        (0xB0, 0x13,),
+        (0xBD, 0x07,),
+        (0xBE, 0xFE,),
+        (0xE9, 0x01,),
+        # Power On (0x04): Must be early part of init seq = Disabled later!
+        (0x04,),
+    ),
+)
