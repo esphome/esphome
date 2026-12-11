@@ -2561,6 +2561,8 @@ TEST(ModbusClientHubRequestAddress, ActionHandlersReportTheirOwnRequestsAddress)
   action.set_target_address([]() -> uint8_t { return target; });
   // Each handler records the address argument of every firing.
   static std::vector<uint8_t> sent, answered, failed, unanswered, dropped;
+  for (auto *recorded : {&sent, &answered, &failed, &unanswered, &dropped})
+    recorded->clear();  // statics outlive the test, so --gtest_repeat starts empty
   action.set_on_sent([](const uint8_t &address, const std::span<const uint8_t> &) { sent.push_back(address); });
   action.set_on_response([](const uint8_t &address, const std::span<const uint8_t> &,
                             const std::span<const uint8_t> &) { answered.push_back(address); });
@@ -2608,6 +2610,7 @@ TEST(ModbusClientHubRequestAddress, FullQueueReportsTheRefusedRequestsAddress) {
   static uint8_t target;
   action.set_target_address([]() -> uint8_t { return target; });
   static std::vector<uint8_t> dropped;
+  dropped.clear();
   action.set_on_not_sent([](const uint8_t &address, const std::span<const uint8_t> &) { dropped.push_back(address); });
 
   for (target = 1; target <= MODBUS_TX_BUFFER_SIZE; target++)
@@ -2633,6 +2636,7 @@ TEST(ModbusClientHubRequestAddress, RetryGetsTheTimedOutRequestsAddress) {
   action.set_pdu([]() { return read_pdu(); });
   action.set_target_address([]() -> uint8_t { return 0x02; });
   static uint8_t retry_address;
+  retry_address = 0;
   action.set_retry([](uint8_t address, std::span<const uint8_t>) {
     retry_address = address;
     return false;
@@ -2645,6 +2649,7 @@ TEST(ModbusClientHubRequestAddress, RetryGetsTheTimedOutRequestsAddress) {
     replayed->play_complex();
   });
   static std::vector<uint8_t> dropped;
+  dropped.clear();
   action.set_on_not_sent([](const uint8_t &address, const std::span<const uint8_t> &) { dropped.push_back(address); });
 
   action.play_complex();
@@ -2653,5 +2658,6 @@ TEST(ModbusClientHubRequestAddress, RetryGetsTheTimedOutRequestsAddress) {
 
   EXPECT_EQ(dropped, std::vector<uint8_t>{0x03});
   EXPECT_EQ(retry_address, 0x02);
+  replayed = nullptr;  // action lives on this stack frame
 }
 }  // namespace esphome::modbus::testing
