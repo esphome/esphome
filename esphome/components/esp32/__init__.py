@@ -1395,10 +1395,12 @@ ARDUINO_IDF_VERSION_LOOKUP = {
 # The default/recommended esp-idf framework version
 #  - https://github.com/espressif/esp-idf/releases
 ESP_IDF_FRAMEWORK_VERSION_LOOKUP = {
-    "recommended": cv.Version(6, 1, 1),
-    "latest": cv.Version(6, 1, 1),
-    "dev": cv.Version(6, 1, 1),
+    "recommended": cv.Version(6, 2, 0),
+    "latest": cv.Version(6, 2, 0),
+    "dev": cv.Version(6, 2, 0),
 }
+# PlatformIO has no platform for the version above
+PIO_ESP_IDF_FRAMEWORK_VERSION = cv.Version(6, 1, 1)
 
 ESP_IDF_PLATFORM_VERSION_LOOKUP = {
     cv.Version(6, 1, 1): cv.Version(61, 4, 0),
@@ -1434,8 +1436,10 @@ def _resolve_framework_version(value: ConfigType) -> cv.Version:
     if value[CONF_VERSION] in PLATFORM_VERSION_LOOKUP:
         if value[CONF_TYPE] == FRAMEWORK_ARDUINO:
             version = ARDUINO_FRAMEWORK_VERSION_LOOKUP[value[CONF_VERSION]]
-        else:
+        elif CORE.using_toolchain_esp_idf:
             version = ESP_IDF_FRAMEWORK_VERSION_LOOKUP[value[CONF_VERSION]]
+        else:
+            version = PIO_ESP_IDF_FRAMEWORK_VERSION
     else:
         version = cv.Version.parse(cv.version_number(value[CONF_VERSION]))
 
@@ -1449,6 +1453,9 @@ def _resolve_framework_version(value: ConfigType) -> cv.Version:
         if version < cv.Version(5, 4, 3):
             raise cv.Invalid("Only ESP-IDF 5.4.3+ is supported.")
         recommended = ESP_IDF_FRAMEWORK_VERSION_LOOKUP["recommended"]
+
+    if value[CONF_TYPE] != FRAMEWORK_ARDUINO and not CORE.using_toolchain_esp_idf:
+        recommended = PIO_ESP_IDF_FRAMEWORK_VERSION
 
     if version != recommended:
         _LOGGER.warning(
