@@ -1,3 +1,30 @@
+binary_sensor:
+  - platform: bmi270
+    bmi270_id: bmi270_motion
+    type: any_motion
+    name: "BMI270 Any motion"
+  - platform: bmi270
+    bmi270_id: bmi270_motion
+    type: no_motion
+    name: "BMI270 No motion"
+  - platform: bmi270
+    bmi270_id: bmi270_motion
+    type: significant_motion
+    name: "BMI270 Significant motion"
+  # Legacy-only
+  - platform: bmi270
+    bmi270_id: bmi270_motion
+    type: single_tap
+    name: "BMI270 Single tap"
+  - platform: bmi270
+    bmi270_id: bmi270_motion
+    type: single_tap
+    name: "BMI270 Double tap"
+  - platform: bmi270
+    bmi270_id: bmi270_motion
+    type: single_tap
+    name: "BMI270 Triple tap"
+
 sensor:
   - platform: bmi270
     bmi270_id: bmi270_motion
@@ -84,6 +111,50 @@ motion:
       x: y
       y: x
       z: -z
+
+    power_save_enabled: false
+    fifo_self_wakeup: true
+    use_legacy_config: true
+
+    # Advanced features
+    # Any motion
+    any_motion_duration: 100ms
+    any_motion_threshold: 83 # 0-1000 milligravity
+
+    # No motion
+    no_motion_duration: 100ms
+    no_motion_threshold: 70 # 0-1000 milligravity
+
+    # Significant motion
+    significant_motion_duration: 5000ms
+
+    # Legacy config only advanced features
+    # Single/double/triple tap
+    tap_threshold: 9 # 0-65535, Recommended: 0-15, 1 unit = 78.125 milligravity
+    max_delay_between_taps: 650ms
+    min_delay_between_taps: 400ms
+    multi_tap_debounce: False
+    tap_axis: 'Z'
+
+    # The interrupt pins for advanced features.
+    # A dictionary where the key is the advanced feature and the value is a list of pins
+    # Advanced features (keys):
+    #   (Any config): significant_motion, step_counter, no_motion, any_motion
+    #   (Non-legacy config): step_activity, wrist_wear, wrist_gesture
+    #   (Legacy config): high_low_g, tap, flat, orientation
+    # Pins (values): pin1, pin2
+    interrupts:
+      any_motion: pin1
+      no_motion: pin2
+      significant_motion: [pin1, pin2]
+      tap:
+        - pin1
+        - pin2
+
+    pin1_level: active_low
+    pin1_output_mode: push_pull
+    pin1_output_enabled: true
+    pin1_input_enabled: false
 
 button:
   - platform: template
