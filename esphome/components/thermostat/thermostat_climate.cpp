@@ -630,29 +630,23 @@ void ThermostatClimate::switch_to_supplemental_action_(climate::ClimateAction ac
 }
 
 void ThermostatClimate::trigger_supplemental_action_() {
-  TriggerTarget<> *trig = nullptr;
-
   switch (this->supplemental_action_) {
     case climate::CLIMATE_ACTION_COOLING:
       if (!this->timer_active_(thermostat::THERMOSTAT_TIMER_COOLING_MAX_RUN_TIME)) {
         this->start_timer_(thermostat::THERMOSTAT_TIMER_COOLING_MAX_RUN_TIME);
       }
-      trig = &this->supplemental_cool_action_trigger_;
       ESP_LOGVV(TAG, "Calling supplemental COOLING action");
+      this->supplemental_cool_action_trigger_.trigger();
       break;
     case climate::CLIMATE_ACTION_HEATING:
       if (!this->timer_active_(thermostat::THERMOSTAT_TIMER_HEATING_MAX_RUN_TIME)) {
         this->start_timer_(thermostat::THERMOSTAT_TIMER_HEATING_MAX_RUN_TIME);
       }
-      trig = &this->supplemental_heat_action_trigger_;
       ESP_LOGVV(TAG, "Calling supplemental HEATING action");
+      this->supplemental_heat_action_trigger_.trigger();
       break;
     default:
       break;
-  }
-
-  if (trig != nullptr) {
-    trig->trigger();
   }
 }
 
