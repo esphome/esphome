@@ -622,12 +622,8 @@ void SpeakerMediaPlayer::set_mute_state_(bool mute_state) {
 
   this->save_volume_restore_state_();
 
-  if (old_mute_state != mute_state) {
-    if (mute_state) {
-      this->defer([this]() { this->mute_trigger_.trigger(); });
-    } else {
-      this->defer([this]() { this->unmute_trigger_.trigger(); });
-    }
+  if (old_mute_state != mute_state && !this->mute_callback_.empty()) {
+    this->defer([this, mute_state]() { this->mute_callback_.call(mute_state); });
   }
 }
 
@@ -641,7 +637,9 @@ void SpeakerMediaPlayer::set_volume_(float volume, bool publish) {
     this->save_volume_restore_state_();
   }
 
-  this->defer([this, volume]() { this->volume_trigger_.trigger(volume); });
+  if (!this->volume_callback_.empty()) {
+    this->defer([this, volume]() { this->volume_callback_.call(volume); });
+  }
 }
 
 void SpeakerMediaPlayer::apply_speaker_volume_(float volume) {
