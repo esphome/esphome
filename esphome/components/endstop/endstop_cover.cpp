@@ -152,6 +152,7 @@ void EndstopCover::start_direction_(CoverOperation dir) {
   this->current_operation = dir;
 
   this->prev_command_action_.stop_action();
+  this->prev_command_action_ = {};
   action.trigger();
   this->prev_command_action_ = action;
 
