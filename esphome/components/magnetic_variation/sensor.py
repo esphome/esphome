@@ -6,7 +6,7 @@ from esphome.const import (
     CONF_LATITUDE,
     CONF_LONGITUDE,
     CONF_TIME_ID,
-    STATE_CLASS_MEASUREMENT,
+    STATE_CLASS_MEASUREMENT_ANGLE,
     UNIT_DEGREES,
 )
 from esphome.types import ConfigType
@@ -24,7 +24,7 @@ CONFIG_SCHEMA = (
         unit_of_measurement=UNIT_DEGREES,
         icon="mdi:compass-outline",
         accuracy_decimals=1,
-        state_class=STATE_CLASS_MEASUREMENT,
+        state_class=STATE_CLASS_MEASUREMENT_ANGLE,
     )
     .extend(
         {
