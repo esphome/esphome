@@ -495,5 +495,34 @@ socklen_t set_sockaddr_any(struct sockaddr *addr, socklen_t addrlen, uint16_t po
   return sizeof(sockaddr_in);
 #endif /* USE_NETWORK_IPV6 */
 }
+
+std::unique_ptr<ListenSocket> socket_ip_listen_tcp(uint16_t port, int backlog, const char *tag) {
+  auto sock = socket_ip_loop_monitored(SOCK_STREAM, 0);
+  if (sock == nullptr) {
+    ESP_LOGW(tag, "Socket %s, port %u: errno %d", LOG_STR_LITERAL("creation"), port, errno);
+    return nullptr;
+  }
+  int enable = 1;
+  if (sock->setsockopt(SOL_SOCKET, SO_REUSEADDR, &enable, sizeof(int)) != 0) {
+    ESP_LOGW(tag, "Socket %s, port %u: errno %d", LOG_STR_LITERAL("reuseaddr"), port, errno);  // not fatal
+  }
+  struct sockaddr_storage server;
+  const socklen_t sl = set_sockaddr_any((struct sockaddr *) &server, sizeof(server), port);
+  const char *step;
+  if (sock->setblocking(false) != 0) {
+    step = LOG_STR_LITERAL("nonblocking");
+  } else if (sl == 0) {
+    step = LOG_STR_LITERAL("set sockaddr");
+  } else if (sock->bind((struct sockaddr *) &server, sl) != 0) {
+    step = LOG_STR_LITERAL("bind");
+  } else if (sock->listen(backlog) != 0) {
+    step = LOG_STR_LITERAL("listen");
+  } else {
+    return sock;
+  }
+  // Logged before the socket closes, which can overwrite errno
+  ESP_LOGW(tag, "Socket %s, port %u: errno %d", step, port, errno);
+  return nullptr;
+}
 }  // namespace esphome::socket
 #endif

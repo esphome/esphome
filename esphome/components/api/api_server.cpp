@@ -1,6 +1,5 @@
 #include "api_server.h"
 #ifdef USE_API
-#include <cerrno>
 #include <cinttypes>
 #include <cstring>
 #include "api_connection.h"
@@ -54,17 +53,6 @@ bool load_saved_noise_psk(noise::psk_t &out) {
 #endif
 
 APIServer::APIServer() { global_api_server = this; }
-
-void APIServer::socket_failed_(const LogString *msg) {
-  ESP_LOGW(TAG, "Socket %s: errno %d", LOG_STR_ARG(msg), errno);
-  this->destroy_socket_();
-#ifdef USE_API_OUTGOING_CONNECTION
-  // Dial-out needs no listener; degrade instead of stopping the component
-  this->status_set_error(LOG_STR("listen socket failed"));
-#else
-  this->mark_failed();
-#endif
-}
 
 void APIServer::setup() {
 #ifdef USE_API_HOMEASSISTANT_IMPORTS
@@ -132,42 +120,15 @@ void APIServer::setup() {
   this->outgoing_conn_.setup();
 #endif
 
-  // Listener last: on failure socket_failed_() returns early, and an
-  // outgoing_connection build keeps dialing out without one
-  this->socket_ = socket::socket_ip_loop_monitored(SOCK_STREAM, 0).release();  // monitored for incoming connections
+  // Listener last: an outgoing_connection build keeps dialing out without one
+  this->socket_ = socket::socket_ip_listen_tcp(this->port_, this->listen_backlog_, TAG).release();
   if (this->socket_ == nullptr) {
-    this->socket_failed_(LOG_STR("creation"));
-    return;
-  }
-  int enable = 1;
-  int err = this->socket_->setsockopt(SOL_SOCKET, SO_REUSEADDR, &enable, sizeof(int));
-  if (err != 0) {
-    ESP_LOGW(TAG, "Socket reuseaddr: errno %d", errno);
-    // we can still continue
-  }
-  err = this->socket_->setblocking(false);
-  if (err != 0) {
-    this->socket_failed_(LOG_STR("nonblocking"));
-    return;
-  }
-
-  struct sockaddr_storage server;
-
-  socklen_t sl = socket::set_sockaddr_any((struct sockaddr *) &server, sizeof(server), this->port_);
-  if (sl == 0) {
-    this->socket_failed_(LOG_STR("set sockaddr"));
-    return;
-  }
-
-  err = this->socket_->bind((struct sockaddr *) &server, sl);
-  if (err != 0) {
-    this->socket_failed_(LOG_STR("bind"));
-    return;
-  }
-
-  err = this->socket_->listen(this->listen_backlog_);
-  if (err != 0) {
-    this->socket_failed_(LOG_STR("listen"));
+#ifdef USE_API_OUTGOING_CONNECTION
+    // Dial-out needs no listener; degrade instead of stopping the component
+    this->status_set_error(LOG_STR("listen socket failed"));
+#else
+    this->mark_failed(LOG_STR("listen socket failed"));
+#endif
   }
 }
 

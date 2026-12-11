@@ -375,9 +375,6 @@ class APIServer final : public Component
     delete this->socket_;
     this->socket_ = nullptr;
   }
-  /// Log the failure, drop the listen socket, and mark the component failed
-  /// unless this build can still dial out
-  void socket_failed_(const LogString *msg);
   // Pointers and pointer-like types first (4 bytes each)
   socket::ListenSocket *socket_{nullptr};
 #ifdef USE_API_CLIENT_CONNECTED_TRIGGER
