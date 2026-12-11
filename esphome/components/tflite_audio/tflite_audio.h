@@ -59,8 +59,8 @@ class TFLiteAudio final : public tflite_micro_runtime::TFLiteMicroHelper {
   /// Only track whether the average is above the cutoff, for the models this one gates; never detect.
   void set_gate_only(bool gate_only) { this->gate_only_ = gate_only; }
   /// Called on the main loop for each detection, with the window's average and highest probability (0-255).
-  void add_on_detection_callback(std::function<void(uint8_t average, uint8_t maximum)> &&callback) {
-    this->detection_callback_.add(std::move(callback));
+  template<typename F> void add_on_detection_callback(F &&callback) {
+    this->detection_callback_.add(std::forward<F>(callback));
   }
   const char *get_wake_word() const { return this->wake_word_; }
   uint8_t get_probability_cutoff() const { return this->probability_cutoff_; }
