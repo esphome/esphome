@@ -119,17 +119,23 @@ async def to_code(config: ConfigType) -> None:
     var = await cover.new_cover(config)
     await cg.register_component(var, config)
 
+    # start_direction_() records each action as the previous one before it
+    # triggers it, so a stop from inside ends it
     # STOP
     cg.add(
         var.set_stop_action(
-            await automation.build_trigger_target([], config[CONF_STOP_ACTION])
+            await automation.build_trigger_target(
+                [], config[CONF_STOP_ACTION], stoppable=True
+            )
         )
     )
 
     # OPEN
     cg.add(
         var.set_open_action(
-            await automation.build_trigger_target([], config[CONF_OPEN_ACTION])
+            await automation.build_trigger_target(
+                [], config[CONF_OPEN_ACTION], stoppable=True
+            )
         )
     )
     cg.add(var.set_open_duration(config[CONF_OPEN_DURATION]))
@@ -142,7 +148,9 @@ async def to_code(config: ConfigType) -> None:
     # CLOSE
     cg.add(
         var.set_close_action(
-            await automation.build_trigger_target([], config[CONF_CLOSE_ACTION])
+            await automation.build_trigger_target(
+                [], config[CONF_CLOSE_ACTION], stoppable=True
+            )
         )
     )
     cg.add(var.set_close_duration(config[CONF_CLOSE_DURATION]))
