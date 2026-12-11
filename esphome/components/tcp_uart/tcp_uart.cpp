@@ -33,6 +33,12 @@ void TcpUart::setup() {
     link.set_idle_timeout(this->link_.idle_timeout());
   }
 #endif
+#ifdef USE_NOISE_STREAM_RUNTIME_KEY
+  // Without a key the link stays closed: a client does not dial, a server does not listen
+  if (this->noise_ != nullptr && !this->noise_->load_key()) {
+    this->disable_loop();
+  }
+#endif
 #ifdef USE_SOCKET_TCP_LISTENER
   this->listener_.begin(TAG);
 #endif
@@ -43,6 +49,14 @@ void TcpUart::setup() {
   PUBLISH_STATE(this->disconnects_sensor_, 0);
 #endif
 }
+
+#ifdef USE_NOISE_STREAM_RUNTIME_KEY
+void TcpUart::set_encryption_key(const std::string &key) {
+  if (this->noise_ != nullptr && this->noise_->set_key(this->link_, key)) {
+    this->enable_loop();
+  }
+}
+#endif
 
 void TcpUart::dump_config() {
   ESP_LOGCONFIG(TAG,
@@ -59,6 +73,11 @@ void TcpUart::dump_config() {
                   "  Max Connections: %u\n"
                   "  Turn Timeout: %ums",
                   this->slot_count_(), this->turn_timeout_ms_);
+  }
+#endif
+#ifdef USE_NOISE_STREAM
+  if (this->noise_ != nullptr) {
+    this->noise_->dump_config();
   }
 #endif
 #ifdef USE_SOCKET_TCP_LISTENER
@@ -92,7 +111,7 @@ bool TcpUart::is_connected() {
     }
   }
 #endif
-  return this->link_.connected();
+  return this->session_up_(this->link_);
 }
 
 void TcpUart::publish_connected_(bool up) {
@@ -110,8 +129,7 @@ void TcpUart::count_disconnect_() {
 #endif
 }
 
-void TcpUart::sync_link_() {
-  bool up = this->link_.connected();
+void TcpUart::sync_link_(bool up) {
   this->link_was_up_ = up;
   // Each session is a turn of its own.
   this->turn_++;
@@ -120,6 +138,8 @@ void TcpUart::sync_link_() {
   if (up) {
     // Unread bytes of the last session stay readable while down, never into the next one.
     this->rx_start_ = this->rx_end_ = 0;
+    // Read in the first pass: a handshake's last read can leave session bytes the socket's ready flag does not show
+    this->rx_pending_ = true;
   }
   this->publish_connected_(up);
   // Only edges get here, so down is the falling edge.
@@ -140,7 +160,7 @@ size_t TcpUart::read_socket_(Link &link, size_t limit) {
     link.note_io();
     return 0;
   }
-  ssize_t count = link.read(this->rx_ + this->rx_end_, room);
+  ssize_t count = this->read_link_(link, this->rx_ + this->rx_end_, room);
   if (count <= 0) {
     // Nothing left in the socket, or the link dropped (-1, seen by the edge check on the next loop).
     this->rx_pending_ = false;
@@ -173,8 +193,9 @@ void TcpUart::loop() {
 #else
   this->link_.poll();
 #endif
-  if (this->link_.connected() != this->link_was_up_) {
-    this->sync_link_();
+  bool up = this->link_up_();
+  if (up != this->link_was_up_) {
+    this->sync_link_(up);
   }
   if (!this->link_was_up_) {
     return;
@@ -406,9 +427,9 @@ void TcpUart::write_array(const uint8_t *data, size_t len) {
   if (queued < len && this->drop_log_.allow(App.get_loop_component_start_time())) {
     // With clients open, writes find no connection before the first turn and after the last holder closed.
     ESP_LOGW(TAG, "%s, dropped %u bytes",
-             link != nullptr && link->connected() ? LOG_STR_LITERAL("TX buffer full")
-             : this->is_connected()               ? LOG_STR_LITERAL("No connection holds the turn")
-                                                  : LOG_STR_LITERAL("Not connected"),
+             link != nullptr && this->session_up_(*link) ? LOG_STR_LITERAL("TX buffer full")
+             : this->is_connected()                      ? LOG_STR_LITERAL("No connection holds the turn")
+                                                         : LOG_STR_LITERAL("Not connected"),
              static_cast<unsigned>(len - queued));
   }
 }
@@ -436,7 +457,7 @@ uart::UARTFlushResult TcpUart::flush() {
     return uart::UARTFlushResult::UART_FLUSH_RESULT_FAILED;
   }
   bool emptied = this->flush_link_(*link);
-  if (!link->connected()) {
+  if (!this->session_up_(*link)) {
     // A down link cannot have delivered anything, whether this flush dropped
     // it or an earlier loop() write did.
     return uart::UARTFlushResult::UART_FLUSH_RESULT_FAILED;
