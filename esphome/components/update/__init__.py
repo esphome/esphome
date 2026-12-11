@@ -92,8 +92,9 @@ async def setup_update_core_(var: MockObj, config: ConfigType) -> None:
     setup_device_class(config)
 
     if on_update_available := config.get(CONF_ON_UPDATE_AVAILABLE):
-        await automation.build_automation(
-            var.get_update_available_trigger(),
+        await automation.build_callback_automation(
+            var,
+            "add_on_update_available_callback",
             [(UpdateInfo.operator("ref").operator("const"), "x")],
             on_update_available,
         )

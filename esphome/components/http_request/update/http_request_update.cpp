@@ -278,7 +278,7 @@ defer:
     this_update->publish_state();
 
     if (trigger_update_available) {
-      this_update->get_update_available_trigger()->trigger(this_update->update_info_);
+      this_update->notify_update_available_();
     }
   });
 

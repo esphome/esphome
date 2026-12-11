@@ -47,4 +47,20 @@ void UpdateEntity::publish_state() {
 #endif
 }
 
+// Remove in 2027.7.0
+Trigger<const UpdateInfo &> *UpdateEntity::get_update_available_trigger() {
+  // Platforms not yet calling notify_update_available_() fire this trigger; pass it on to the callbacks
+  struct Forwarder final : Action<const UpdateInfo &> {
+    explicit Forwarder(UpdateEntity *parent) : parent(parent) { this->automation.add_action(this); }
+    void play(const UpdateInfo &info) override { this->parent->update_available_callback_.call(info); }
+    UpdateEntity *parent;
+    Trigger<const UpdateInfo &> trigger;
+    Automation<const UpdateInfo &> automation{&this->trigger};
+  };
+  if (this->legacy_update_available_trigger_ == nullptr)
+    this->legacy_update_available_trigger_ =
+        &(new Forwarder(this))->trigger;  // NOLINT(cppcoreguidelines-owning-memory)
+  return this->legacy_update_available_trigger_;
+}
+
 }  // namespace esphome::update
