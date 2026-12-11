@@ -190,6 +190,8 @@ class TFLiteMicroHelper : public Component {
   void set_input_pipeline(InputPipeline *pipeline) { this->input_pipeline_ = pipeline; }
   /// Leave the load to a streaming consumer; setup() only checks the checksum.
   void set_defer_load(bool defer) { this->defer_load_ = defer; }
+  /// Try internal RAM for the tensor arena first, for speed, before the arena_location heap.
+  void set_arena_prefer_internal(bool prefer) { this->arena_prefer_internal_ = prefer; }
   void set_output_decoder(tflite_output_processor::OutputDecoder *decoder) { this->output_decoder_ = decoder; }
   /// Resource variables for a stateful (streaming) model; nullptr for a stateless one.
   void set_resource_variables(tflite::MicroResourceVariables *variables) { this->resource_variables_ = variables; }
@@ -276,6 +278,7 @@ class TFLiteMicroHelper : public Component {
   ArenaHeap arena_heap_{ArenaHeap::ARENA_HEAP_UNKNOWN};  // cached for reports after an unload
   bool debug_{false};
   bool defer_load_{false};
+  bool arena_prefer_internal_{false};
   bool setup_pending_{false};
   uint32_t setup_start_{0};
   // One atomic value, so there is no check-then-act across flags.

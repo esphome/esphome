@@ -299,7 +299,8 @@ void TFLiteMicroHelper::clear_model_source_() {
 
 bool TFLiteMicroHelper::allocate_tensor_arena_() {
   ESP_LOGD(TAG, "Allocating tensor arena: %zu bytes", this->tensor_arena_size_effective_);
-  this->tensor_arena_allocation_ = MemoryManager::allocate_tensor_arena(this->tensor_arena_size_effective_);
+  this->tensor_arena_allocation_ =
+      MemoryManager::allocate_tensor_arena(this->tensor_arena_size_effective_, this->arena_prefer_internal_);
   if (!this->tensor_arena_allocation_) {
     this->arena_heap_ = ArenaHeap::ARENA_HEAP_UNKNOWN;
     ESP_LOGE(TAG, "Failed to allocate tensor arena");

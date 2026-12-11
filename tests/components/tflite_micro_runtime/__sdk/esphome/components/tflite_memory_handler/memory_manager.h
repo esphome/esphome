@@ -21,7 +21,7 @@ class MemoryManager {
     explicit operator bool() const { return this->data != nullptr; }
     void reset() { *this = {}; }
   };
-  static AllocationResult allocate_tensor_arena(size_t size) {
+  static AllocationResult allocate_tensor_arena(size_t size, bool = false) {
     if (!tflite_runtime_testing::engine.allocation_succeeds)
       return {};
     return {std::make_unique<uint8_t[]>(size), size, false};
