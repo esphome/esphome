@@ -8,6 +8,7 @@
 #include "esphome/core/hal.h"
 #include "esphome/core/defines.h"
 #include "esphome/core/log.h"
+#include "esphome/core/progmem.h"
 
 #ifdef USE_HDMI_CEC_DECODER
 #include "hdmi_cec.h"
@@ -206,24 +207,23 @@ template<> bool Decoder::do_operand_<Decoder::SYSTEM_AUDIO_STATUS>() {
 // A large table of names of UI Commands is split in 4 sections, so that:
 // a) each section does not exceed the size restriction of PROGMEM_STRING_TABLE
 // b) the remaining intervals in between these pieces are specified "reserved" in CEC
-PROGMEM_STRING_TABLE(UICommands_0x00to11, "Select", "Up", "Down", "Left", "Right", "Right-Up", "Right-Down", "Left-Up",
+PROGMEM_STRING_TABLE(UICommands0x00To11, "Select", "Up", "Down", "Left", "Right", "Right-Up", "Right-Down", "Left-Up",
                      /* 0x08 = */ "Left-Down", "Root Menu", "Setup Menu", "Contents Menu", "Favorite Menu", "Exit",
                      "Reserved", "Reserved",
                      /* 0x10 = */ "Media Top Menu", "Media Context-sensitive Menu");
-PROGMEM_STRING_TABLE(UICommands_0x1Dto38, "Number Entry Mode", "11", "12",
+PROGMEM_STRING_TABLE(UICommands0x1DTo38, "Number Entry Mode", "11", "12",
                      /* 0x20 = */ "0", "1", "2", "3", "4", "5", "6", "7",
                      /* 0x28 = */ "8", "9", "Dot", "Enter", "Clear", "Reserved", "Reserved", "Next Favorite",
                      /* 0x30 = */ "Channel Up", "Channel Down", "Previous Channel", "Sound Select", "Input Select",
                      "Display Information", "Help", "Page Up",
                      /* 0x38 = */ "Page Down");
-PROGMEM_STRING_TABLE(UICommands_0x40to57, "Power", "Volume Up", "Volume Down", "Mute", "Play", "Stop", "Pause",
-                     "Record",
+PROGMEM_STRING_TABLE(UICommands0x40To57, "Power", "Volume Up", "Volume Down", "Mute", "Play", "Stop", "Pause", "Record",
                      /* 0x48 = */ "Rewind", "Fast forward", "Eject", "Forward", "Backward", "Stop-Record",
                      "Pause-Record", "Reserved",
                      /* 0x50 = */ "Angle", "Sub picture", "Video on Demand", "Electronic Program Guide",
                      "Timer Programming", "Initial Configuration", "Select Broadcast Type",
                      "Select Sound Presentation");
-PROGMEM_STRING_TABLE(UICommands_0x60to76, "Play Function", "Pause-Play Function", "Record Function",
+PROGMEM_STRING_TABLE(UICommands0x60To76, "Play Function", "Pause-Play Function", "Record Function",
                      "Pause-Record Function", "Stop Function", "Mute Function", "Restore Volume Function",
                      "Tune Function",
                      /* 0x68 = */ "Select Media Function", "Select A/V Input Function", "Select Audio Input Function",
@@ -235,14 +235,14 @@ template<> bool Decoder::do_operand_<Decoder::UI_COMMAND>() {
     return this->append_operand_("?");
   }
   uint8_t command = frame_.at(offset_);
-  ProgmemStr command_name =
-      (command <= 0x11)                      ? UICommands_0x00to11::get_progmem_str(command)
-      : (command >= 0x1D && command <= 0x38) ? UICommands_0x1Dto38::get_progmem_str(command - 0x1D)
-      : (command >= 0x40 && command <= 0x57) ? UICommands_0x40to57::get_progmem_str(command - 0x40)
-      : (command >= 0x60 && command <= 0x76) ? UICommands_0x60to76::get_progmem_str(command - 0x60)
-                                             : UICommands_0x60to76::get_progmem_str(0x10);  // otherwise: "Reserved"
-  static constexpr size_t MAX_LENGTH = std::max({UICommands_0x00to11::MAX_LENGTH, UICommands_0x1Dto38::MAX_LENGTH,
-                                                 UICommands_0x40to57::MAX_LENGTH, UICommands_0x60to76::MAX_LENGTH});
+  ProgmemStr command_name = (command <= 0x11)                      ? UICommands0x00To11::get_progmem_str(command)
+                            : (command >= 0x1D && command <= 0x38) ? UICommands0x1DTo38::get_progmem_str(command - 0x1D)
+                            : (command >= 0x40 && command <= 0x57) ? UICommands0x40To57::get_progmem_str(command - 0x40)
+                            : (command >= 0x60 && command <= 0x76)
+                                ? UICommands0x60To76::get_progmem_str(command - 0x60)
+                                : UICommands0x60To76::get_progmem_str(0x10);  // otherwise: "Reserved"
+  static constexpr size_t MAX_LENGTH = std::max({UICommands0x00To11::MAX_LENGTH, UICommands0x1DTo38::MAX_LENGTH,
+                                                 UICommands0x40To57::MAX_LENGTH, UICommands0x60To76::MAX_LENGTH});
   char name[MAX_LENGTH + 1];
   ESPHOME_strncpy_P(name, reinterpret_cast<const char *>(command_name), sizeof(name));
   name[sizeof(name) - 1] = '\0';
