@@ -54,6 +54,18 @@ template<std::size_t N> inline void push_frame(MockUARTComponent &uart, const st
   uart.rx.push_back(static_cast<uint8_t>(0xFC - sum));
 }
 
+// Installer pages captured from an SVZ-AP24NL-U1. These are fixtures, never write baselines.
+inline constexpr std::array<std::array<uint8_t, 16>, 2> INSTALLER_PAGES{{
+    {0x20, 0x06, 0x0B, 0x0D, 0x11, 0x14, 0x18, 0x3E, 0x41, 0x44, 0x48, 0x4C, 0x50, 0x54, 0x58, 0},
+    {0x22, 0x1F, 0x22, 0x24, 0x2A, 0x2D, 0x31, 0x36, 0x38, 0x5D, 0x62, 0x66, 0x69, 0x6E, 0x72, 0},
+}};
+
+inline void push_installer_page(MockUARTComponent &uart, const std::array<uint8_t, 16> &page) {
+  std::array<uint8_t, 21> frame{0xFC, 0x62, 1, 0x30, 0x10};
+  std::copy(page.begin(), page.end(), frame.begin() + 5);
+  push_frame(uart, frame);
+}
+
 // Raw 0x02 mode bytes.
 static constexpr uint8_t RAW_MODE_HEAT = 0x01;
 static constexpr uint8_t RAW_MODE_COOL = 0x03;

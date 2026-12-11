@@ -1,4 +1,5 @@
 #include "../common.h"
+#include "esphome/core/optional.h"
 
 namespace esphome::mitsubishi_cn105::testing {
 
@@ -171,6 +172,637 @@ static void run_until_status_published(MitsubishiCN105TestsContext &ctx, bool po
   push_operating_status_response(ctx.uart, true);
   ctx.sut.set_current_time(106);
   ASSERT_TRUE(ctx.sut.update());
+}
+
+static void test_installer_read(bool page2_received, bool status_received, bool power_on = false,
+                                bool reset_power = false, bool newer_off = false, uint8_t mode = RAW_MODE_AUTO) {
+  MitsubishiCN105TestsContext ctx;
+  run_until_status_published(ctx, power_on, mode);
+  if (power_on) {
+    ASSERT_TRUE(ctx.sut.status().power_on);
+    ASSERT_TRUE(ctx.sut.status().operating);
+  }
+  ctx.uart.tx.clear();
+  ASSERT_TRUE(ctx.sut.request_installer_settings());
+  ctx.sut.set_current_time(107);
+  EXPECT_FALSE(ctx.sut.update());
+  EXPECT_EQ(ctx.sut.state_, TestableMitsubishiCN105::State::STATE_READING_INSTALLER_SETTINGS);
+  EXPECT_THAT(ctx.uart.tx, ::testing::ElementsAre(0xFC, 0x42, 0x01, 0x30, 0x10, 0x20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                                                  0, 0, 0, 0, 0x5D));
+  ctx.uart.tx.clear();
+  // Synthetic read response; no assumptions about the settings encoding.
+  push_frame(ctx.uart, std::array<uint8_t, 21>{0xFC, 0x62, 0x01, 0x30, 0x10, 0x20});
+  ctx.sut.set_current_time(110);
+  EXPECT_FALSE(ctx.sut.update());
+  EXPECT_TRUE(ctx.uart.tx.empty());
+  ctx.sut.set_current_time(111);
+  EXPECT_FALSE(ctx.sut.update());
+  EXPECT_THAT(ctx.uart.tx, ::testing::ElementsAre(0xFC, 0x42, 0x01, 0x30, 0x10, 0x22, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                                                  0, 0, 0, 0, 0x5B));
+  ctx.uart.tx.clear();
+  if (page2_received) {
+    push_frame(ctx.uart, std::array<uint8_t, 21>{0xFC, 0x62, 0x01, 0x30, 0x10, 0x22});
+    ctx.sut.set_current_time(112);
+    EXPECT_FALSE(ctx.sut.update());
+    ctx.sut.set_current_time(113);
+    EXPECT_FALSE(ctx.sut.update());
+    EXPECT_EQ(ctx.sut.installer_result(), MitsubishiCN105::InstallerResult::INSTALLER_RESULT_READ);
+    ASSERT_EQ(send_deferred_status_request(ctx, 114), 0x02);
+    ctx.uart.tx.clear();
+    if (status_received) {
+      if (newer_off)
+        ctx.sut.set_power(false);
+      push_settings_response(ctx.uart, power_on && !reset_power, mode);
+      ctx.sut.set_current_time(115);
+      ctx.sut.update();
+      EXPECT_TRUE(ctx.uart.rx.empty());
+      EXPECT_TRUE(ctx.uart.tx.empty());
+      if (reset_power) {
+        EXPECT_EQ(ctx.sut.status().power_on, !newer_off);
+        EXPECT_TRUE(ctx.sut.pending_updates_.contains(TestableMitsubishiCN105::PropertyId::POWER));
+        ctx.sut.set_current_time(116);
+        ctx.sut.update();
+        ASSERT_EQ(ctx.uart.tx.size(), 22);
+        EXPECT_EQ(ctx.uart.tx[1], 0x41);
+        EXPECT_EQ(ctx.uart.tx[5], 0x01);
+        EXPECT_EQ(ctx.uart.tx[6], 0x01);  // Only power is written.
+        EXPECT_EQ(ctx.uart.tx[8], newer_off ? 0 : 1);
+      }
+      return;
+    }
+    ctx.sut.set_current_time(2114);
+  } else {
+    // Missing page 2 response must not block climate control indefinitely.
+    ctx.sut.set_current_time(2111);
+  }
+  EXPECT_FALSE(ctx.sut.update());
+  EXPECT_EQ(ctx.sut.state_, TestableMitsubishiCN105::State::CONNECTING);
+  EXPECT_THAT(ctx.uart.tx, ::testing::ElementsAre(0xFC, 0x5A, 0x01, 0x30, 0x02, 0xCA, 0x01, 0xA8));
+}
+
+TEST(MitsubishiCN105Tests, InstallerReadResumesPollingWithoutReconnect) { test_installer_read(true, true); }
+TEST(MitsubishiCN105Tests, InstallerReadRestoresPower) { test_installer_read(true, true, true, true); }
+TEST(MitsubishiCN105Tests, InstallerReadPreservesNewerOffCommand) { test_installer_read(true, true, true, true, true); }
+TEST(MitsubishiCN105Tests, InstallerReadStatusTimeoutReconnects) { test_installer_read(true, false); }
+TEST(MitsubishiCN105Tests, InstallerReadPageTimeoutReconnects) { test_installer_read(false, false); }
+
+enum class InstallerFault : uint8_t {
+  INSTALLER_FAULT_NONE,
+  INSTALLER_FAULT_CHANGED,
+  INSTALLER_FAULT_ABSENT,
+  INSTALLER_FAULT_ZERO,
+  INSTALLER_FAULT_DUPLICATE,
+  INSTALLER_FAULT_TARGET_READBACK,
+  INSTALLER_FAULT_UNRELATED_READBACK,
+  INSTALLER_FAULT_PAGE1_TIMEOUT,
+  INSTALLER_FAULT_PAGE2_TIMEOUT,
+};
+
+struct InstallerWriteCase {
+  uint8_t code{125};
+  bool ack{true};
+  InstallerFault fault{InstallerFault::INSTALLER_FAULT_NONE};
+  uint8_t mode{RAW_MODE_AUTO};
+  uint8_t current_value{2};
+};
+
+class MitsubishiCN105InstallerWriteTests : public ::testing::TestWithParam<InstallerWriteCase> {};
+
+TEST_P(MitsubishiCN105InstallerWriteTests, FreshReadModifyWriteAndVerify) {
+  const auto param = GetParam();
+  MitsubishiCN105TestsContext ctx;
+  run_until_status_published(ctx, true, param.mode);
+  ctx.uart.tx.clear();
+  ASSERT_TRUE(ctx.sut.request_installer_setting(param.code, 1));
+  auto tick = [&](uint32_t time) {
+    ctx.sut.set_current_time(time);
+    EXPECT_FALSE(ctx.sut.update());
+  };
+  tick(107);
+  ASSERT_EQ(ctx.uart.tx.size(), 22);
+  EXPECT_EQ(ctx.uart.tx[1], 0x42);
+  EXPECT_EQ(ctx.uart.tx[5], 0x20);
+  ctx.uart.tx.clear();
+
+  auto pages = INSTALLER_PAGES;
+  const uint8_t page = param.code == 101 ? 0 : 1;
+  const uint8_t slot = param.code == 101 ? 1 : 11;
+  if (param.code == 163)
+    pages[page][slot] = 0xFE;
+  pages[page][slot] = (pages[page][slot] & 0xFC) | param.current_value;
+  switch (param.fault) {
+    case InstallerFault::INSTALLER_FAULT_CHANGED:
+      pages[page][slot] = (pages[page][slot] & 0xFC) | 3;
+      break;
+    case InstallerFault::INSTALLER_FAULT_ABSENT:
+      pages[page][slot] = 0;
+      break;
+    case InstallerFault::INSTALLER_FAULT_ZERO:
+      pages[page][slot] &= 0xFC;
+      break;
+    case InstallerFault::INSTALLER_FAULT_DUPLICATE:
+      pages[1 - page][14] = pages[page][slot];
+      break;
+    default:
+      break;
+  }
+  push_installer_page(ctx.uart, pages[0]);
+  tick(110);
+  EXPECT_TRUE(ctx.uart.tx.empty());
+  tick(111);
+  ASSERT_EQ(ctx.uart.tx.size(), 22);
+  EXPECT_EQ(ctx.uart.tx[5], 0x22);
+  ctx.uart.tx.clear();
+  push_installer_page(ctx.uart, pages[1]);
+  tick(112);
+  EXPECT_TRUE(ctx.uart.tx.empty());
+  tick(113);
+
+  const bool refused =
+      param.fault == InstallerFault::INSTALLER_FAULT_ABSENT || param.fault == InstallerFault::INSTALLER_FAULT_DUPLICATE;
+  if (refused) {
+    EXPECT_EQ(ctx.sut.installer_result(), MitsubishiCN105::InstallerResult::INSTALLER_RESULT_FAILED);
+    EXPECT_TRUE(ctx.uart.tx.empty());
+    EXPECT_EQ(send_deferred_status_request(ctx, 114), 0x02);
+    return;
+  }
+  ASSERT_EQ(ctx.uart.tx.size(), 22);
+  EXPECT_EQ(ctx.sut.state_, TestableMitsubishiCN105::State::STATE_WRITING_INSTALLER_SETTINGS);
+  EXPECT_EQ(ctx.uart.tx[1], 0x41);
+  EXPECT_EQ(ctx.uart.tx[5], page == 0 ? 0x1F : 0x21);
+  pages[page][slot] = (pages[page][slot] & 0xFC) | 1;  // The requested value; every other bit stays unchanged.
+  EXPECT_TRUE(std::equal(ctx.uart.tx.begin() + 6, ctx.uart.tx.begin() + 21, pages[page].begin() + 1));
+  if (param.code == 125)
+    EXPECT_EQ(ctx.uart.tx.back(), 0x95);  // Captured page-2 write checksum.
+  ctx.uart.tx.clear();
+  if (param.ack) {
+    push_write_settings_response(ctx.uart);
+    tick(114);
+  }
+  const uint32_t readback_start = param.ack ? 115 : 2113;
+  tick(readback_start);
+  ASSERT_EQ(ctx.uart.tx.size(), 22);
+  EXPECT_EQ(ctx.uart.tx[1], 0x42);
+  EXPECT_EQ(ctx.uart.tx[5], 0x20);
+  ctx.uart.tx.clear();
+  tick(readback_start + 1);
+  EXPECT_TRUE(ctx.uart.tx.empty());  // An ACK cannot stand in for a page response.
+  if (param.fault == InstallerFault::INSTALLER_FAULT_TARGET_READBACK)
+    pages[page][slot]++;
+  if (param.fault == InstallerFault::INSTALLER_FAULT_UNRELATED_READBACK)
+    pages[1 - page][2] ^= 1;
+  if (param.fault != InstallerFault::INSTALLER_FAULT_PAGE1_TIMEOUT)
+    push_installer_page(ctx.uart, pages[0]);
+  tick(readback_start + 2);
+  tick(readback_start + 2000);
+  ASSERT_EQ(ctx.uart.tx.size(), 22);
+  EXPECT_EQ(ctx.uart.tx[1], 0x42);
+  EXPECT_EQ(ctx.uart.tx[5], 0x22);
+  ctx.uart.tx.clear();
+  if (param.fault != InstallerFault::INSTALLER_FAULT_PAGE2_TIMEOUT)
+    push_installer_page(ctx.uart, pages[1]);
+  tick(readback_start + 2001);
+  tick(readback_start + 4000);
+  const bool verified = param.fault == InstallerFault::INSTALLER_FAULT_NONE ||
+                        param.fault == InstallerFault::INSTALLER_FAULT_CHANGED ||
+                        param.fault == InstallerFault::INSTALLER_FAULT_ZERO;
+  EXPECT_EQ(ctx.sut.installer_result(), verified ? MitsubishiCN105::InstallerResult::INSTALLER_RESULT_VERIFIED
+                                                 : MitsubishiCN105::InstallerResult::INSTALLER_RESULT_FAILED);
+  if (verified) {
+    EXPECT_THAT(ctx.sut.installer_setting(param.code), ::testing::Optional(1));
+  } else {
+    EXPECT_EQ(ctx.sut.installer_setting(param.code), nullopt);
+  }
+  if (param.fault == InstallerFault::INSTALLER_FAULT_PAGE1_TIMEOUT ||
+      param.fault == InstallerFault::INSTALLER_FAULT_PAGE2_TIMEOUT) {
+    ASSERT_EQ(ctx.uart.tx.size(), 8);
+    EXPECT_EQ(ctx.uart.tx[1], 0x5A);
+  } else {
+    EXPECT_TRUE(ctx.uart.tx.empty());
+    EXPECT_EQ(send_deferred_status_request(ctx, readback_start + 4001), 0x02);
+  }
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    InstallerFunctions, MitsubishiCN105InstallerWriteTests,
+    ::testing::Values(InstallerWriteCase{101}, InstallerWriteCase{125}, InstallerWriteCase{163},
+                      InstallerWriteCase{125, false},
+                      InstallerWriteCase{125, true, InstallerFault::INSTALLER_FAULT_NONE, RAW_MODE_AUTO, 0},
+                      InstallerWriteCase{125, true, InstallerFault::INSTALLER_FAULT_CHANGED},
+                      InstallerWriteCase{125, true, InstallerFault::INSTALLER_FAULT_ABSENT},
+                      InstallerWriteCase{125, true, InstallerFault::INSTALLER_FAULT_ZERO},
+                      InstallerWriteCase{125, true, InstallerFault::INSTALLER_FAULT_DUPLICATE},
+                      InstallerWriteCase{125, true, InstallerFault::INSTALLER_FAULT_TARGET_READBACK},
+                      InstallerWriteCase{125, true, InstallerFault::INSTALLER_FAULT_UNRELATED_READBACK},
+                      InstallerWriteCase{125, true, InstallerFault::INSTALLER_FAULT_PAGE1_TIMEOUT},
+                      InstallerWriteCase{125, true, InstallerFault::INSTALLER_FAULT_PAGE2_TIMEOUT},
+                      InstallerWriteCase{125, true, InstallerFault::INSTALLER_FAULT_NONE, 1},
+                      InstallerWriteCase{125, true, InstallerFault::INSTALLER_FAULT_NONE, 2},
+                      InstallerWriteCase{125, true, InstallerFault::INSTALLER_FAULT_NONE, 3},
+                      InstallerWriteCase{125, true, InstallerFault::INSTALLER_FAULT_NONE, 7}));
+
+TEST(MitsubishiCN105Tests, InstallerWriteQueuedDuringStatusPoll) {
+  MitsubishiCN105TestsContext ctx;
+  run_until_operating_status_request(ctx, true, RAW_MODE_AUTO);
+  ASSERT_EQ(ctx.sut.state_, TestableMitsubishiCN105::State::UPDATING_STATUS);
+  ASSERT_TRUE(ctx.sut.request_installer_setting(125, 1));
+  EXPECT_EQ(ctx.sut.installer_result(), MitsubishiCN105::InstallerResult::INSTALLER_RESULT_PENDING);
+  EXPECT_FALSE(ctx.sut.request_installer_setting(127, 1));
+  EXPECT_TRUE(ctx.uart.tx.empty());
+  push_operating_status_response(ctx.uart, true);
+  ctx.sut.set_current_time(106);
+  ctx.sut.update();
+  ASSERT_EQ(ctx.sut.state_, TestableMitsubishiCN105::State::WAITING_FOR_SCHEDULED_STATUS_UPDATE);
+  EXPECT_TRUE(ctx.uart.tx.empty());
+  ctx.sut.set_current_time(107);
+  EXPECT_FALSE(ctx.sut.update());
+  EXPECT_EQ(ctx.sut.state_, TestableMitsubishiCN105::State::STATE_READING_INSTALLER_SETTINGS);
+  ASSERT_EQ(ctx.uart.tx.size(), 22);
+  EXPECT_EQ(ctx.uart.tx[1], 0x42);
+  EXPECT_EQ(ctx.uart.tx[5], 0x20);
+  EXPECT_FALSE(ctx.sut.request_installer_settings());
+}
+
+TEST(MitsubishiCN105Tests, InstallerRejectsInvalidArguments) {
+  MitsubishiCN105TestsContext ctx;
+  run_until_status_published(ctx);
+  struct Request {
+    int code;
+    int value;
+  };
+  const std::array requests{
+      Request{-1, 1},     Request{100, 1}, Request{164, 1}, Request{256, 1},   Request{381, 1},   Request{125, -1},
+      Request{125, -255}, Request{125, 0}, Request{125, 4}, Request{125, 255}, Request{125, 256}, Request{125, 257},
+  };
+  for (const auto &request : requests) {
+    SCOPED_TRACE(::testing::Message() << request.code << ", " << request.value);
+    EXPECT_FALSE(ctx.sut.request_installer_setting(request.code, request.value));
+    EXPECT_EQ(ctx.sut.installer_result(), MitsubishiCN105::InstallerResult::INSTALLER_RESULT_IDLE);
+  }
+  EXPECT_TRUE(ctx.sut.request_installer_setting(125, 1));
+  EXPECT_FALSE(ctx.sut.request_installer_settings());
+}
+
+TEST(MitsubishiCN105Tests, InstallerReadWhileOperating) { test_installer_read(true, true, true); }
+
+TEST(MitsubishiCN105Tests, InstallerWriteReadTimeoutDoesNotWrite) {
+  MitsubishiCN105TestsContext ctx;
+  run_until_status_published(ctx);
+  ctx.uart.tx.clear();
+  ASSERT_TRUE(ctx.sut.request_installer_setting(125, 1));
+  ctx.sut.set_current_time(107);
+  EXPECT_FALSE(ctx.sut.update());
+  ctx.uart.tx.clear();
+  ctx.sut.set_current_time(2107);
+  EXPECT_FALSE(ctx.sut.update());
+  ASSERT_EQ(ctx.uart.tx.size(), 22);
+  EXPECT_EQ(ctx.uart.tx[1], 0x42);
+  EXPECT_EQ(ctx.uart.tx[5], 0x22);
+  ctx.uart.tx.clear();
+  ctx.sut.set_current_time(4107);
+  EXPECT_FALSE(ctx.sut.update());
+  EXPECT_EQ(ctx.sut.installer_result(), MitsubishiCN105::InstallerResult::INSTALLER_RESULT_FAILED);
+  EXPECT_EQ(ctx.sut.state_, TestableMitsubishiCN105::State::CONNECTING);
+  EXPECT_THAT(ctx.uart.tx, ::testing::ElementsAre(0xFC, 0x5A, 0x01, 0x30, 0x02, 0xCA, 0x01, 0xA8));
+}
+
+class MitsubishiCN105InstallerModeTests : public ::testing::TestWithParam<uint8_t> {};
+
+TEST_P(MitsubishiCN105InstallerModeTests, RestorePowerAcrossOperatingModes) {
+  test_installer_read(true, true, true, true, false, GetParam());
+}
+
+TEST_P(MitsubishiCN105InstallerModeTests, NewerCommandsOverrideSnapshotAndSnapshotIsConsumedOnce) {
+  MitsubishiCN105TestsContext ctx;
+  run_until_status_published(ctx, true, GetParam());
+  ctx.uart.tx.clear();
+  ASSERT_TRUE(ctx.sut.request_installer_settings());
+  auto tick = [&](uint32_t time) {
+    ctx.sut.set_current_time(time);
+    ctx.sut.update();
+  };
+  tick(107);
+  ctx.uart.tx.clear();
+  push_installer_page(ctx.uart, INSTALLER_PAGES[0]);
+  tick(108);
+  tick(109);
+  ctx.uart.tx.clear();
+  push_installer_page(ctx.uart, INSTALLER_PAGES[1]);
+  tick(110);
+  tick(111);
+  // Do not replace a snapshot still waiting for restoration with another installer request.
+  EXPECT_FALSE(ctx.sut.request_installer_settings());
+  ctx.sut.set_power(false);
+  ctx.sut.set_mode(MitsubishiCN105::Mode::FAN_ONLY);
+  ctx.sut.set_target_temperature(22);
+  ctx.sut.set_fan_mode(MitsubishiCN105::FanMode::SPEED_4);
+  tick(112);
+  ctx.uart.tx.clear();
+  // Equipment changed every writable property during the transaction.
+  push_frame(ctx.uart, std::array<uint8_t, 21>{0xFC, 0x62, 1, 0x30, 0x10, 2, 0, 0, 0, 3, 0x0A, 2, 2, 0, 0, 1});
+  tick(113);
+  tick(114);
+  ASSERT_EQ(ctx.uart.tx.size(), 22);
+  EXPECT_EQ(ctx.uart.tx[1], 0x41);
+  EXPECT_EQ(ctx.uart.tx[5], 1);
+  EXPECT_EQ(ctx.uart.tx[6], 0x1F);
+  EXPECT_EQ(ctx.uart.tx[7], 1);
+  EXPECT_EQ(ctx.uart.tx[8], 0);    // New power-off wins.
+  EXPECT_EQ(ctx.uart.tx[9], 7);    // New fan-only mode wins.
+  EXPECT_EQ(ctx.uart.tx[10], 9);   // New 22°C target wins.
+  EXPECT_EQ(ctx.uart.tx[11], 6);   // New speed 4 wins.
+  EXPECT_EQ(ctx.uart.tx[12], 4);   // Original vertical vane is restored.
+  EXPECT_EQ(ctx.uart.tx[18], 12);  // Original horizontal swing is restored.
+  ctx.uart.tx.clear();
+  push_write_settings_response(ctx.uart);
+  tick(115);
+  // A later, legitimate remote power change is not restored a second time.
+  tick(1115);
+  ASSERT_EQ(ctx.uart.tx.size(), 22);
+  EXPECT_EQ(ctx.uart.tx[5], 2);
+  ctx.uart.tx.clear();
+  push_settings_response(ctx.uart, true, RAW_MODE_COOL);
+  tick(1116);
+  EXPECT_TRUE(ctx.sut.status().power_on);
+  EXPECT_EQ(ctx.sut.status().mode, MitsubishiCN105::Mode::COOL);
+  EXPECT_FALSE(ctx.sut.pending_updates_.any());
+  EXPECT_TRUE(ctx.uart.tx.empty());
+}
+
+INSTANTIATE_TEST_SUITE_P(OperatingModes, MitsubishiCN105InstallerModeTests, ::testing::Values(1, 2, 3, 7, 8));
+
+class MitsubishiCN105InstallerMalformedTests : public ::testing::TestWithParam<unsigned> {};
+
+TEST_P(MitsubishiCN105InstallerMalformedTests, InvalidRepliesCannotAuthorizeAWrite) {
+  MitsubishiCN105TestsContext ctx;
+  run_until_status_published(ctx);
+  ctx.uart.tx.clear();
+  ASSERT_TRUE(ctx.sut.request_installer_setting(125, 1));
+  ctx.sut.set_current_time(107);
+  ctx.sut.update();
+  ctx.uart.tx.clear();
+  std::array<uint8_t, 21> frame{0xFC, 0x62, 1, 0x30, 16};
+  std::copy(INSTALLER_PAGES[0].begin(), INSTALLER_PAGES[0].end(), frame.begin() + 5);
+  switch (GetParam()) {
+    case 0:
+      frame[1] = 0x61;
+      break;
+    case 1:
+      frame[5] = 0x22;
+      break;
+    case 2:
+      frame[2] = 2;
+      break;
+    case 3:
+      frame[4] = 15;
+      break;
+    case 4:
+      frame[4] = 17;
+      break;
+    case 5:
+      frame[4] = 0;
+      break;
+    default:
+      break;
+  }
+  if (GetParam() == 3) {
+    std::array<uint8_t, 20> short_frame{};
+    std::copy_n(frame.begin(), short_frame.size(), short_frame.begin());
+    push_frame(ctx.uart, short_frame);
+  } else if (GetParam() == 4) {
+    std::array<uint8_t, 22> long_frame{};
+    std::copy(frame.begin(), frame.end(), long_frame.begin());
+    push_frame(ctx.uart, long_frame);
+  } else if (GetParam() == 5) {
+    push_frame(ctx.uart, std::array<uint8_t, 5>{0xFC, 0x62, 1, 0x30, 0});
+  } else {
+    push_frame(ctx.uart, frame);
+  }
+  if (GetParam() == 6)
+    ctx.uart.rx.back() ^= 1;
+  if (GetParam() == 7)
+    ctx.uart.rx.resize(12);
+  ctx.sut.set_current_time(108);
+  ctx.sut.update();
+  ctx.sut.set_current_time(109);
+  ctx.sut.update();
+  EXPECT_TRUE(ctx.uart.tx.empty());
+  EXPECT_EQ(ctx.sut.state_, TestableMitsubishiCN105::State::STATE_READING_INSTALLER_SETTINGS);
+  ctx.sut.set_current_time(2107);
+  ctx.sut.update();
+  ASSERT_EQ(ctx.uart.tx.size(), 22);
+  EXPECT_EQ(ctx.uart.tx[1], 0x42);
+  EXPECT_EQ(ctx.uart.tx[5], 0x22);
+  ctx.uart.tx.clear();
+  push_installer_page(ctx.uart, INSTALLER_PAGES[1]);
+  ctx.sut.set_current_time(2108);
+  ctx.sut.update();
+  ctx.sut.set_current_time(2109);
+  ctx.sut.update();
+  EXPECT_EQ(ctx.sut.installer_result(), MitsubishiCN105::InstallerResult::INSTALLER_RESULT_FAILED);
+  EXPECT_EQ(ctx.sut.installer_setting(125), nullopt);
+  ASSERT_EQ(ctx.uart.tx.size(), 8);
+  EXPECT_EQ(ctx.uart.tx[1], 0x5A);
+}
+
+INSTANTIATE_TEST_SUITE_P(ProtocolValidation, MitsubishiCN105InstallerMalformedTests, ::testing::Range(0u, 8u));
+
+TEST(MitsubishiCN105Tests, InstallerReadsAcceptFragmentedFramesAndAllEncodingBoundaries) {
+  MitsubishiCN105TestsContext ctx;
+  EXPECT_EQ(ctx.sut.installer_setting(105), nullopt);
+  run_until_status_published(ctx);
+  ctx.uart.tx.clear();
+  ASSERT_TRUE(ctx.sut.request_installer_settings());
+  EXPECT_EQ(ctx.sut.installer_setting(105), nullopt);
+  ctx.sut.set_current_time(107);
+  ctx.sut.update();
+  ctx.uart.tx.clear();
+  push_installer_page(ctx.uart, INSTALLER_PAGES[0]);
+  auto remainder = ctx.uart.rx;
+  ctx.uart.rx.resize(10);
+  ctx.sut.set_current_time(108);
+  ctx.sut.update();
+  EXPECT_TRUE(ctx.uart.tx.empty());
+  ctx.uart.rx.insert(ctx.uart.rx.end(), remainder.begin() + 10, remainder.end());
+  ctx.sut.set_current_time(109);
+  ctx.sut.update();
+  ctx.sut.set_current_time(110);
+  ctx.sut.update();
+  ASSERT_EQ(ctx.uart.tx.size(), 22);
+  EXPECT_EQ(ctx.uart.tx[5], 0x22);
+  ctx.uart.tx.clear();
+  auto page = INSTALLER_PAGES[1];
+  page[13] = page[1];  // Duplicate function 107, replacing function 127.
+  page[14] = 0xFF;     // Function 163, value 3.
+  push_installer_page(ctx.uart, page);
+  ctx.sut.set_current_time(111);
+  ctx.sut.update();
+  ctx.sut.set_current_time(112);
+  ctx.sut.update();
+  EXPECT_EQ(ctx.sut.installer_setting(101), 2);
+  EXPECT_EQ(ctx.sut.installer_setting(125), 2);
+  EXPECT_EQ(ctx.sut.installer_setting(163), 3);
+  EXPECT_THAT(ctx.sut.installer_setting(105), ::testing::Optional(0));  // A reported zero is a value.
+  EXPECT_EQ(ctx.sut.installer_setting(107), nullopt);                   // Duplicate function codes are ambiguous.
+  EXPECT_EQ(ctx.sut.installer_setting(127), nullopt);                   // Absent from the returned pages.
+  EXPECT_EQ(ctx.sut.installer_setting(100), nullopt);
+  EXPECT_EQ(ctx.sut.installer_setting(164), nullopt);
+}
+
+TEST(MitsubishiCN105Tests, InstallerQueuedRequestSurvivesConnectionRecovery) {
+  MitsubishiCN105TestsContext ctx;
+  run_until_status_published(ctx);
+  const auto tick = [&](uint32_t now) {
+    ctx.sut.set_current_time(now);
+    ctx.sut.update();
+  };
+  tick(1106);  // A normal settings poll is already outstanding when the request arrives.
+  ASSERT_EQ(ctx.uart.tx.size(), 22);
+  EXPECT_EQ(ctx.uart.tx[5], 2);
+  ctx.uart.tx.clear();
+  ASSERT_TRUE(ctx.sut.request_installer_setting(125, 1));
+  tick(3106);
+  EXPECT_EQ(ctx.sut.state_, TestableMitsubishiCN105::State::CONNECTING);
+  ctx.uart.tx.clear();
+  tick(31106);
+  EXPECT_EQ(ctx.sut.installer_result(), MitsubishiCN105::InstallerResult::INSTALLER_RESULT_PENDING);
+  ASSERT_EQ(ctx.uart.tx.size(), 8);
+  EXPECT_EQ(ctx.uart.tx[1], 0x5A);
+  ctx.uart.tx.clear();
+  ctx.uart.push_rx({0xFC, 0x7A, 1, 0x30, 0, 0x55});
+  tick(31107);
+  tick(31108);
+  ctx.uart.tx.clear();
+  push_settings_response(ctx.uart);
+  tick(31109);
+  tick(31110);
+  ASSERT_EQ(ctx.uart.tx.size(), 22);
+  EXPECT_EQ(ctx.uart.tx[1], 0x42);
+  EXPECT_EQ(ctx.uart.tx[5], 0x20);
+}
+
+TEST(MitsubishiCN105Tests, InstallerSnapshotSurvivesConnectionRecovery) {
+  MitsubishiCN105TestsContext ctx;
+  run_until_status_published(ctx, true);
+  ctx.uart.tx.clear();
+  ASSERT_TRUE(ctx.sut.request_installer_settings());
+  const auto tick = [&](uint32_t now) {
+    ctx.sut.set_current_time(now);
+    ctx.sut.update();
+  };
+  tick(107);
+  ctx.uart.tx.clear();
+  tick(2107);
+  ctx.uart.tx.clear();
+  tick(4107);
+  EXPECT_EQ(ctx.sut.installer_result(), MitsubishiCN105::InstallerResult::INSTALLER_RESULT_FAILED);
+  EXPECT_EQ(ctx.sut.state_, TestableMitsubishiCN105::State::CONNECTING);
+  ctx.uart.tx.clear();
+  tick(30108);
+  ctx.uart.tx.clear();
+  ctx.uart.push_rx({0xFC, 0x7A, 1, 0x30, 0, 0x55});
+  tick(30109);
+  tick(30110);
+  ctx.uart.tx.clear();
+  push_settings_response(ctx.uart, false);
+  tick(30111);
+  EXPECT_TRUE(ctx.sut.status().power_on);
+  EXPECT_TRUE(ctx.sut.pending_updates_.contains(TestableMitsubishiCN105::PropertyId::POWER));
+  tick(30112);
+  ASSERT_EQ(ctx.uart.tx.size(), 22);
+  EXPECT_EQ(ctx.uart.tx[1], 0x41);
+  EXPECT_EQ(ctx.uart.tx[6], 1);
+  EXPECT_EQ(ctx.uart.tx[8], 1);
+}
+
+TEST(MitsubishiCN105Tests, InstallerRequestDuringClimateWritePreservesLocalStateWithoutPreflightRead) {
+  MitsubishiCN105TestsContext ctx;
+  run_until_status_published(ctx);
+  ctx.sut.set_telemetry_request_min_interval(SCHEDULER_DONT_RUN);
+  ctx.sut.set_power(true);
+  ctx.sut.set_target_temperature(22);
+  const auto tick = [&](uint32_t now) {
+    ctx.sut.set_current_time(now);
+    ctx.sut.update();
+  };
+  tick(107);
+  ASSERT_EQ(ctx.sut.state_, TestableMitsubishiCN105::State::APPLYING_SETTINGS);
+  ctx.uart.tx.clear();
+  ASSERT_TRUE(ctx.sut.request_installer_settings());
+  EXPECT_TRUE(ctx.uart.tx.empty());
+  push_write_settings_response(ctx.uart);
+  tick(108);
+  EXPECT_TRUE(ctx.uart.tx.empty());
+  tick(109);
+  ASSERT_EQ(ctx.uart.tx.size(), 22);
+  EXPECT_EQ(ctx.uart.tx[1], 0x42);
+  EXPECT_EQ(ctx.uart.tx[5], 0x20);  // Start directly with installer pages, not an extra 0x02 read.
+  ctx.uart.tx.clear();
+  push_installer_page(ctx.uart, INSTALLER_PAGES[0]);
+  tick(110);
+  tick(111);
+  ctx.uart.tx.clear();
+  push_installer_page(ctx.uart, INSTALLER_PAGES[1]);
+  tick(112);
+  tick(113);
+  tick(114);
+  ctx.uart.tx.clear();
+  push_settings_response(ctx.uart, false);  // Equipment reports OFF and 24°C after installer work.
+  tick(115);
+  EXPECT_TRUE(ctx.sut.status().power_on);
+  EXPECT_EQ(ctx.sut.status().target_temperature, 22);
+  tick(116);
+  ASSERT_EQ(ctx.uart.tx.size(), 22);
+  EXPECT_EQ(ctx.uart.tx[1], 0x41);
+  EXPECT_EQ(ctx.uart.tx[6], 0x05);  // Restore local power and temperature through the normal encoder.
+  EXPECT_EQ(ctx.uart.tx[8], 1);
+  EXPECT_EQ(ctx.uart.tx[10], 9);  // Encoding A: 31 - 22.
+}
+
+TEST(MitsubishiCN105Tests, InstallerDoesNotRestoreInvalidClimateProperties) {
+  MitsubishiCN105TestsContext ctx;
+  run_until_status_published(ctx, true);
+  ctx.uart.tx.clear();
+  ctx.sut.status_.mode = MitsubishiCN105::Mode::UNKNOWN;
+  ctx.sut.status_.fan_mode = MitsubishiCN105::FanMode::UNKNOWN;
+  ctx.sut.status_.vane_mode = MitsubishiCN105::VaneMode::UNKNOWN;
+  ctx.sut.status_.wide_vane_mode = MitsubishiCN105::WideVaneMode::UNKNOWN;
+  ctx.sut.status_.target_temperature = NAN;
+  // Room temperature still initializes the driver while the writable properties are unavailable.
+  ASSERT_TRUE(ctx.sut.request_installer_settings());
+  uint32_t now = 107;
+  const auto tick = [&]() {
+    ctx.sut.set_current_time(now++);
+    ctx.sut.update();
+  };
+  tick();
+  ASSERT_EQ(ctx.uart.tx.size(), 22);
+  EXPECT_EQ(ctx.uart.tx[5], 0x20);
+  ctx.uart.tx.clear();
+  push_installer_page(ctx.uart, INSTALLER_PAGES[0]);
+  tick();
+  tick();
+  ctx.uart.tx.clear();
+  push_installer_page(ctx.uart, INSTALLER_PAGES[1]);
+  tick();
+  tick();
+  tick();
+  ctx.uart.tx.clear();
+  push_settings_response(ctx.uart, true, RAW_MODE_HEAT);
+  tick();
+  tick();
+  EXPECT_EQ(ctx.sut.status().mode, MitsubishiCN105::Mode::HEAT);
+  EXPECT_EQ(ctx.sut.status().target_temperature, 24);
+  EXPECT_EQ(ctx.sut.status().fan_mode, MitsubishiCN105::FanMode::AUTO);
+  EXPECT_FALSE(ctx.sut.pending_updates_.any());
+  ASSERT_EQ(ctx.uart.tx.size(), 22);
+  EXPECT_EQ(ctx.uart.tx[1], 0x42);
+  EXPECT_EQ(ctx.uart.tx[5], 0x06);  // The observed mode change requests ordinary operating telemetry.
+  ctx.uart.tx.clear();
+  push_operating_status_response(ctx.uart, true);
+  tick();
+  tick();
+  EXPECT_TRUE(ctx.uart.tx.empty());
 }
 
 // Runs the next scheduled cycle from `now` (telemetry due), leaving the 0x06 request sent at now + 4 ms.

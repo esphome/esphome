@@ -5,6 +5,7 @@
 #include "esphome/core/component.h"
 #include "esphome/core/defines.h"
 #include "esphome/core/helpers.h"
+#include "esphome/core/optional.h"
 #include "esphome/components/uart/uart.h"
 #ifdef USE_SELECT
 #include "esphome/components/select/select.h"
@@ -123,6 +124,16 @@ class MitsubishiCN105Component final : public Component, public uart::UARTDevice
 
   void set_remote_temperature(float temperature) { this->hp_.set_remote_temperature(temperature); }
   void clear_remote_temperature() { this->hp_.clear_remote_temperature(); }
+#ifdef USE_MITSUBISHI_CN105_INSTALLER_NUMBER
+  bool request_installer_settings() { return this->hp_.request_installer_settings(); }
+  void query_installer_settings();
+  bool request_installer_setting(int code, int value) { return this->hp_.request_installer_setting(code, value); }
+  optional<uint8_t> installer_setting(uint8_t code) const { return this->hp_.installer_setting(code); }
+  MitsubishiCN105::InstallerResult installer_result() const { return this->hp_.installer_result(); }
+
+  HUB_PUBLISHER(installer)
+  HUB_PUBLISHER(dump, const char *)
+#endif
 
   void set_power(bool power_on) { this->hp_.set_power(power_on); }
   void set_target_temperature(float target_temperature) { this->hp_.set_target_temperature(target_temperature); }
@@ -188,6 +199,14 @@ class MitsubishiCN105Component final : public Component, public uart::UARTDevice
     });
   }
 
+#ifdef USE_MITSUBISHI_CN105_INSTALLER_NUMBER
+  void update_installer_numbers_();
+  static constexpr uint32_t INSTALLER_DISCOVERY_RETRY_MS = 30000;
+  static constexpr uint8_t INSTALLER_DISCOVERY_MAX_ATTEMPTS = 3;
+  uint32_t installer_discovery_request_ms_{0};
+  uint8_t installer_discovery_attempts_{0};
+  MitsubishiCN105::InstallerResult last_installer_result_{MitsubishiCN105::InstallerResult::INSTALLER_RESULT_IDLE};
+#endif
   MitsubishiCN105 hp_;
   TemperatureMapping temperature_mapping_;
   CallbackManager<void()> status_callback_;

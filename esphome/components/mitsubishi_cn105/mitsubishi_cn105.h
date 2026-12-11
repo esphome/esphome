@@ -3,7 +3,9 @@
 #include "esphome/components/uart/uart.h"
 #include "esphome/core/finite_set_mask.h"
 #include "esphome/core/frame_reader.h"
+#include "esphome/core/optional.h"
 
+#include <array>
 #include <cmath>
 #include <span>
 
@@ -17,6 +19,13 @@ static constexpr size_t HEADER_LEN = 5;
 static constexpr uint8_t PREAMBLE = 0xFC;
 static constexpr uint8_t HEADER_BYTE_1 = 0x01;
 static constexpr uint8_t HEADER_BYTE_2 = 0x30;
+
+#ifdef USE_MITSUBISHI_CN105_INSTALLER_NUMBER
+static constexpr uint8_t MIN_INSTALLER_FUNCTION = 101;
+static constexpr uint8_t MAX_INSTALLER_FUNCTION = 163;
+static constexpr uint8_t MIN_INSTALLER_SETTING = 1;
+static constexpr uint8_t MAX_INSTALLER_SETTING = 3;
+#endif
 
 // The type byte sits between PREAMBLE and the fixed header bytes, so FrameHeader cannot check them
 inline bool frame_header_valid(const uint8_t *frame) { return frame[2] == HEADER_BYTE_1 && frame[3] == HEADER_BYTE_2; }
@@ -115,6 +124,31 @@ class MitsubishiCN105 {
   void set_wide_vane_mode(WideVaneMode mode);
   void set_remote_temperature(float temperature);
   void clear_remote_temperature();
+#ifdef USE_MITSUBISHI_CN105_INSTALLER_NUMBER
+  // Requests queue until the current UART transaction and pending climate commands finish.
+  bool request_installer_settings() { return this->request_installer_operation_(); }
+  // Set a supported function using fresh settings from the indoor unit.
+  bool request_installer_setting(int code, int value) {
+    // M & P Series function table (pp. 2-5) documents settings 1-3 for writes; current values may include 0.
+    // https://www.mitsubishitechinfo.ca/sites/default/files/Function%20Settings%20List.pdf#page=2
+    if (code < MIN_INSTALLER_FUNCTION || code > MAX_INSTALLER_FUNCTION || value < MIN_INSTALLER_SETTING ||
+        value > MAX_INSTALLER_SETTING || !this->request_installer_operation_())
+      return false;
+    this->installer_function_ = static_cast<uint8_t>(code);
+    this->installer_new_value_ = static_cast<uint8_t>(value);
+    return true;
+  }
+  // Returns the reported value, including zero; nullopt means absent, ambiguous, or unavailable data.
+  optional<uint8_t> installer_setting(uint8_t code) const;
+  enum class InstallerResult : uint8_t {
+    INSTALLER_RESULT_IDLE,
+    INSTALLER_RESULT_PENDING,
+    INSTALLER_RESULT_READ,
+    INSTALLER_RESULT_VERIFIED,
+    INSTALLER_RESULT_FAILED
+  };
+  InstallerResult installer_result() const { return this->installer_result_; }
+#endif
   RunDirection run_direction() const { return this->run_direction_; }
 
  protected:
@@ -129,7 +163,11 @@ class MitsubishiCN105 {
     WAITING_FOR_SCHEDULED_STATUS_UPDATE,
     APPLYING_SETTINGS,
     SETTINGS_APPLIED,
-    READ_TIMEOUT
+    READ_TIMEOUT,
+#ifdef USE_MITSUBISHI_CN105_INSTALLER_NUMBER
+    STATE_READING_INSTALLER_SETTINGS,
+    STATE_WRITING_INSTALLER_SETTINGS,
+#endif
   };
 
   enum class PropertyId : uint8_t {
@@ -213,6 +251,24 @@ class MitsubishiCN105 {
   PropertyContext property_context_;
   LengthFrameReader<MAX_FRAME_SIZE, Frame> reader_;
   uint8_t current_status_msg_type_{0};
+#ifdef USE_MITSUBISHI_CN105_INSTALLER_NUMBER
+  bool request_installer_operation_();
+  bool prepare_installer_write_();
+  void finish_installer_operation_(bool pages_valid);
+  void restore_installer_status_();
+  Status installer_saved_status_{};
+  std::array<std::array<uint8_t, 16>, 2> installer_pages_{};
+  std::array<std::array<uint8_t, 16>, 2> installer_expected_pages_{};
+  InstallerResult installer_result_{InstallerResult::INSTALLER_RESULT_IDLE};
+  uint8_t installer_function_{0};  // Zero selects a read-only transaction.
+  uint8_t installer_new_value_{0};
+  uint8_t installer_write_code_{0};
+  uint8_t installer_read_code_{0};
+  bool installer_restore_pending_ : 1 {false};
+  bool installer_read_received_ : 1 {false};  // Also used for the write acknowledgement.
+  bool installer_verify_ : 1 {false};
+  bool installer_page1_valid_ : 1 {false};
+#endif
 
   static constexpr uint8_t REMOTE_TEMPERATURE_DISABLED = 0;
   uint8_t remote_temperature_half_deg_{REMOTE_TEMPERATURE_DISABLED};
