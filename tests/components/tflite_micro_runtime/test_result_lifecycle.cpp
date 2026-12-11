@@ -504,6 +504,32 @@ TEST_F(ResultLifecycleTest, TheMainTaskDoesNotWaitForAFileModelThatIsNotLoaded) 
   EXPECT_TRUE(stored.load_model());
 }
 
+TEST_F(ResultLifecycleTest, TheMainTaskGettersDoNotWaitForABusyModel) {
+  ASSERT_TRUE(this->run());
+  ASSERT_TRUE(this->helper.get_last_result().valid);
+  std::atomic<bool> held{false};
+  std::atomic<bool> release{false};
+  // Stands for a worker inside an inference session or a parameter sweep.
+  std::thread worker([&]() {
+    InferenceSession session(&this->helper);
+    held = true;
+    while (!release)
+      std::this_thread::yield();
+  });
+  while (!held)
+    std::this_thread::yield();
+  EXPECT_FALSE(this->helper.get_last_result().valid);  // returns instead of waiting
+  EXPECT_EQ(this->helper.get_input_width(), 0);
+  EXPECT_EQ(this->helper.get_model_size_bytes(), 0u);
+  EXPECT_EQ(this->helper.get_arena_used_bytes(), 0u);
+  EXPECT_EQ(this->helper.get_model_spec().input_width, 0);
+  EXPECT_EQ(this->helper.input_tensor(), nullptr);
+  release = true;
+  worker.join();
+  EXPECT_TRUE(this->helper.get_last_result().valid);
+  EXPECT_GT(this->helper.get_model_size_bytes(), 0u);
+}
+
 TEST_F(ResultLifecycleTest, SetupIsTriedAgainWhileAnotherTaskHoldsTheModel) {
   for (bool deferred : {false, true}) {
     TFLiteMicroHelper busy;

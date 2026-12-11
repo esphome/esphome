@@ -832,66 +832,68 @@ int TFLiteMicroHelper::get_input_channels_locked_() const {
   return this->is_model_loaded() ? this->model_handler_.get_input_channels() : 0;
 }
 
+// The getters below do not wait on the main task: a worker holding the lock for an inference session or a
+// parameter sweep would stall the loop past the task watchdog. They return their empty value while it is busy.
 int TFLiteMicroHelper::get_input_width() const {
-  LockGuard guard(this);
+  LockGuard guard(this, !this->on_main_task_());
   return guard.locked() ? this->get_input_width_locked_() : 0;
 }
 
 int TFLiteMicroHelper::get_input_height() const {
-  LockGuard guard(this);
+  LockGuard guard(this, !this->on_main_task_());
   return guard.locked() ? this->get_input_height_locked_() : 0;
 }
 
 int TFLiteMicroHelper::get_input_channels() const {
-  LockGuard guard(this);
+  LockGuard guard(this, !this->on_main_task_());
   return guard.locked() ? this->get_input_channels_locked_() : 0;
 }
 
 ModelConfig TFLiteMicroHelper::get_config() const {
-  LockGuard guard(this);
+  LockGuard guard(this, !this->on_main_task_());
   if (!guard.locked())
     return ModelConfig{};
   return this->model_handler_.get_config();
 }
 
 size_t TFLiteMicroHelper::get_arena_used_bytes() const {
-  LockGuard guard(this);
+  LockGuard guard(this, !this->on_main_task_());
   return guard.locked() && this->is_model_loaded() ? this->model_handler_.get_arena_used_bytes() : 0;
 }
 
 size_t TFLiteMicroHelper::get_tensor_arena_size() const {
-  LockGuard guard(this);
+  LockGuard guard(this, !this->on_main_task_());
   return guard.locked() ? this->tensor_arena_size_requested_ : 0;
 }
 
 size_t TFLiteMicroHelper::get_tensor_arena_size_effective() const {
-  LockGuard guard(this);
+  LockGuard guard(this, !this->on_main_task_());
   return guard.locked() ? this->tensor_arena_size_effective_ : 0;
 }
 
 size_t TFLiteMicroHelper::get_tensor_arena_size_actual() const {
-  LockGuard guard(this);
+  LockGuard guard(this, !this->on_main_task_());
   return guard.locked() ? this->tensor_arena_allocation_.actual_size : 0;
 }
 
 size_t TFLiteMicroHelper::get_model_size_bytes() const {
-  LockGuard guard(this);
+  LockGuard guard(this, !this->on_main_task_());
   return guard.locked() ? this->model_length_ : 0;
 }
 
 LoadStats TFLiteMicroHelper::get_last_load_stats() const {
-  LockGuard guard(this);
+  LockGuard guard(this, !this->on_main_task_());
   return guard.locked() ? this->last_load_stats_ : LoadStats{};
 }
 
 ProcessedOutput TFLiteMicroHelper::get_last_result() const {
-  LockGuard guard(this);
+  LockGuard guard(this, !this->on_main_task_());
   return guard.locked() ? this->last_result_ : ProcessedOutput{0.0f, 0.0f, false};
 }
 
 ModelSpec TFLiteMicroHelper::get_model_spec() const {
   ModelSpec spec;
-  LockGuard guard(this);
+  LockGuard guard(this, !this->on_main_task_());
   if (!guard.locked() || !this->is_model_loaded())
     return spec;
   spec.input_width = this->get_input_width_locked_();
@@ -907,7 +909,7 @@ ModelSpec TFLiteMicroHelper::get_model_spec() const {
 
 ArenaStats TFLiteMicroHelper::get_arena_stats() const {
   ArenaStats stats;
-  LockGuard guard(this);
+  LockGuard guard(this, !this->on_main_task_());
   if (!guard.locked())
     return stats;
   stats.total_size = this->tensor_arena_allocation_.actual_size;
@@ -918,7 +920,7 @@ ArenaStats TFLiteMicroHelper::get_arena_stats() const {
 }
 
 void TFLiteMicroHelper::report_memory_status() {
-  LockGuard guard(this);
+  LockGuard guard(this, !this->on_main_task_());
   if (!guard.locked())
     return;
   MemoryManager::report_memory_status(this->tensor_arena_size_requested_, this->tensor_arena_allocation_.actual_size,
@@ -944,17 +946,17 @@ void TFLiteMicroHelper::report_memory_status() {
 }
 
 TfLiteTensor *TFLiteMicroHelper::input_tensor() {
-  LockGuard guard(this);
+  LockGuard guard(this, !this->on_main_task_());
   return guard.locked() && this->is_model_loaded() ? this->model_handler_.input_tensor() : nullptr;
 }
 
 const TfLiteTensor *TFLiteMicroHelper::input_tensor() const {
-  LockGuard guard(this);
+  LockGuard guard(this, !this->on_main_task_());
   return guard.locked() && this->is_model_loaded() ? this->model_handler_.input_tensor() : nullptr;
 }
 
 TfLiteTensor *TFLiteMicroHelper::output_tensor() {
-  LockGuard guard(this);
+  LockGuard guard(this, !this->on_main_task_());
   return guard.locked() && this->is_model_loaded() ? this->model_handler_.output_tensor() : nullptr;
 }
 
