@@ -1,38 +1,69 @@
 #include "sm300d2.h"
-#include "esphome/core/frame_reader.h"
+#include "esphome/core/application.h"
 #include "esphome/core/log.h"
 
 namespace esphome::sm300d2 {
 
 ESPHOME_LOG_TAG(TAG, "sm300d2");
-static constexpr uint8_t SM300D2_RESPONSE_LENGTH = 17;
+
+// A frame takes 18 ms at 9600 baud, and the sensor sends about once a second
+static constexpr uint32_t FRAME_GAP_MS = 250;
+static constexpr uint32_t REQUEST_TIMEOUT_MS = 5000;
+
+void SM300D2Sensor::loop() {
+  this->read_frames_();
+  // A timeout of its own, as with update_interval: never no next poll comes
+  if (this->requested_ && App.get_loop_component_start_time() - this->requested_at_ >= REQUEST_TIMEOUT_MS)
+    this->fail_request_();
+}
 
 void SM300D2Sensor::update() {
-  // Takes the first frame already received; only one cut off at the end of the buffer is waited for
-  FrameReader<SM300D2_RESPONSE_LENGTH, 0x3C, 0x02> reader;
-  const uint8_t *response = nullptr;
-  this->read_available<1>([&](uint8_t c) { return (response = reader.feed(c)) == nullptr; });
-  for (uint8_t c; response == nullptr && reader.length() > 0 && this->read_byte(&c);)
-    response = reader.feed(c);
+  // Under a raised loop_interval, polls can come without a loop() pass between them
+  this->read_frames_();
+  if (this->requested_)
+    this->fail_request_();
+  this->requested_ = true;
+  this->requested_at_ = App.get_loop_component_start_time();
+}
 
-  if (response == nullptr) {
-    ESP_LOGW(TAG, "Reading data from SM300D2 failed!");
-    this->status_set_warning();
+void SM300D2Sensor::fail_request_() {
+  ESP_LOGW(TAG, "Reading data from SM300D2 failed!");
+  this->status_set_warning();
+  this->requested_ = false;
+}
+
+void SM300D2Sensor::read_frames_() {
+  const uint32_t now = App.get_loop_component_start_time();
+  if (this->available() == 0) {
+    // A partial frame with no new byte lost one; drop it, else the next frame's header would end it
+    if (this->reader_.length() != 0 && now - this->last_rx_ >= FRAME_GAP_MS)
+      this->reader_.reset();
     return;
   }
+  this->last_rx_ = now;
+  // The sensor sends frames on its own; read them as they arrive so the RX buffer does not overflow between polls
+  this->read_available([this](uint8_t c) {
+    const uint8_t *response = this->reader_.feed(c);
+    if (response == nullptr)
+      return;
+    const uint8_t checksum = response[SM300D2_RESPONSE_LENGTH - 1];
+    const uint8_t calculated = sum_bytes(response, SM300D2_RESPONSE_LENGTH - 1);
+    // Bit 7 of the checksum is sometimes flipped, for example at negative temperatures. Tenths above 9 mark a
+    // misaligned frame whose checksum matched by chance
+    if (((calculated ^ checksum) & 0x7F) != 0 || response[13] > 9 || response[15] > 9) {
+      ESP_LOGV(TAG, "SM300D2 frame rejected, checksum 0x%02X, calculated 0x%02X", checksum, calculated);
+      // The header may have been part of the payload of a misaligned frame, so realign instead of dropping everything
+      this->reader_.resync();
+      return;
+    }
+    if (this->requested_) {
+      this->requested_ = false;
+      this->publish_(response);
+    }
+  });
+}
 
-  uint16_t calculated_checksum = sum_bytes(response, SM300D2_RESPONSE_LENGTH - 1);
-  // Occasionally the checksum has a +/- 0x80 offset. Negative temperatures are
-  // responsible for some of these. The rest are unknown/undocumented.
-  if ((calculated_checksum != response[SM300D2_RESPONSE_LENGTH - 1]) &&
-      (calculated_checksum - 0x80 != response[SM300D2_RESPONSE_LENGTH - 1]) &&
-      (calculated_checksum + 0x80 != response[SM300D2_RESPONSE_LENGTH - 1])) {
-    ESP_LOGW(TAG, "SM300D2 Checksum doesn't match: 0x%02X!=0x%02X", response[SM300D2_RESPONSE_LENGTH - 1],
-             calculated_checksum);
-    this->status_set_warning();
-    return;
-  }
-
+void SM300D2Sensor::publish_(const uint8_t *response) {
   this->status_clear_warning();
 
   ESP_LOGD(TAG, "Successfully read SM300D2 data");
