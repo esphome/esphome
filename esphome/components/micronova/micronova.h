@@ -83,9 +83,19 @@ class MicroNova final : public Component, public uart::UARTDevice {
   /// @param data Data to write
   /// @return true if command was queued, false if queue was full
   bool queue_write_command(uint8_t location, uint8_t address, uint8_t data);
+
+  /// Queue the same data to two addresses as one unit: either both writes are queued, or neither
+  /// (e.g. an EEPROM setting plus its RAM copy, so they cannot get out of sync on a full queue)
+  /// @return true if both commands were queued, false if the queue had no room for both
+  bool queue_write_command_pair(uint8_t location, uint8_t address, uint8_t mirror_location, uint8_t mirror_address,
+                                uint8_t data);
 #endif
 
  protected:
+#ifdef USE_MICRONOVA_WRITER
+  MicroNovaCommand *find_queued_write_(uint8_t location, uint8_t address);
+  bool enqueue_write_(uint8_t location, uint8_t address, uint8_t data);
+#endif
   void send_current_command_();
   int read_stove_reply_();
 #ifdef MICRONOVA_LISTENER_COUNT
