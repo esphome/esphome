@@ -156,6 +156,14 @@ dependencies:
   # Declared alongside noise-c so the library converter skips wireguard's copy
   esphome/libsodium:
     version: 1.10021.12
+    rules:
+      - if: "$ESPHOME_ARDUINO_COMPONENT == 0 || idf_version >= 6.0.0"
+  # For tsdb's headers in clang-tidy, which never runs the to_code() that adds
+  # it. Keep in sync with esphome/components/tsdb/__init__.py
+  zakery292/esp_tsdb:
+    version: 2.4.4
+    rules:
+      - if: "$ESPHOME_ARDUINO_COMPONENT == 0"
 # arduino-esp32 declares espressif/libsodium, which cannot share a build with
 # esphome/libsodium
 overrides:
