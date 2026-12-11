@@ -67,24 +67,21 @@ async def to_code(config):
             lambda_config, [], return_type=cg.optional.template(float)
         )
         cg.add(var.set_state_lambda(template_))
-    for key in (
-        CONF_OPEN_ACTION,
-        CONF_CLOSE_ACTION,
-        CONF_STOP_ACTION,
-        CONF_TOGGLE_ACTION,
+    for key, args in (
+        (CONF_OPEN_ACTION, []),
+        (CONF_CLOSE_ACTION, []),
+        (CONF_STOP_ACTION, []),
+        (CONF_TOGGLE_ACTION, []),
+        (CONF_POSITION_ACTION, [(float, "pos")]),
     ):
         if (conf := config.get(key)) is not None:
-            target = await automation.build_trigger_target([], conf)
+            target = await automation.build_trigger_target(args, conf)
             cg.add(getattr(var, f"set_{key}")(target))
-    if (conf := config.get(CONF_POSITION_ACTION)) is not None:
-        cg.add(
-            var.set_position_action(
-                await automation.build_trigger_target([(float, "pos")], conf)
-            )
+    cg.add(
+        var.set_has_position(
+            CONF_POSITION_ACTION in config or config[CONF_HAS_POSITION]
         )
-        cg.add(var.set_has_position(True))
-    else:
-        cg.add(var.set_has_position(config[CONF_HAS_POSITION]))
+    )
     cg.add(var.set_optimistic(config[CONF_OPTIMISTIC]))
     cg.add(var.set_assumed_state(config[CONF_ASSUMED_STATE]))
     cg.add(var.set_restore_mode(config[CONF_RESTORE_MODE]))

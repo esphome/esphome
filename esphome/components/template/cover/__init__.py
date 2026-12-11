@@ -79,47 +79,31 @@ async def to_code(config):
             config[CONF_LAMBDA], [], return_type=cg.optional.template(float)
         )
         cg.add(var.set_state_lambda(template_))
-    for key in (
-        CONF_OPEN_ACTION,
-        CONF_CLOSE_ACTION,
-        CONF_STOP_ACTION,
-        CONF_TOGGLE_ACTION,
-    ):
-        if (conf := config.get(key)) is not None:
-            target = await automation.build_trigger_target([], conf)
-            cg.add(getattr(var, f"set_{key}")(target))
-    # Position, tilt and stop tilt are stopped by name before a command that replaces them, so a
-    # stop ends them; the commands above are recorded only after they run, so they are not
-    if (conf := config.get(CONF_TILT_ACTION)) is not None:
-        cg.add(
-            var.set_tilt_action(
-                await automation.build_trigger_target(
-                    [(float, "tilt")], conf, stoppable=True
-                )
-            )
-        )
     if CONF_TILT_LAMBDA in config:
         tilt_template_ = await cg.process_lambda(
             config[CONF_TILT_LAMBDA], [], return_type=cg.optional.template(float)
         )
         cg.add(var.set_tilt_lambda(tilt_template_))
-    if (conf := config.get(CONF_STOP_TILT_ACTION)) is not None:
-        cg.add(
-            var.set_stop_tilt_action(
-                await automation.build_trigger_target([], conf, stoppable=True)
+    # Only actions stopped before they run need the stop check
+    for key, args, stoppable in (
+        (CONF_OPEN_ACTION, [], False),
+        (CONF_CLOSE_ACTION, [], False),
+        (CONF_STOP_ACTION, [], False),
+        (CONF_TOGGLE_ACTION, [], False),
+        (CONF_TILT_ACTION, [(float, "tilt")], True),
+        (CONF_STOP_TILT_ACTION, [], True),
+        (CONF_POSITION_ACTION, [(float, "pos")], True),
+    ):
+        if (conf := config.get(key)) is not None:
+            target = await automation.build_trigger_target(
+                args, conf, stoppable=stoppable
             )
+            cg.add(getattr(var, f"set_{key}")(target))
+    cg.add(
+        var.set_has_position(
+            CONF_POSITION_ACTION in config or config[CONF_HAS_POSITION]
         )
-    if (conf := config.get(CONF_POSITION_ACTION)) is not None:
-        cg.add(
-            var.set_position_action(
-                await automation.build_trigger_target(
-                    [(float, "pos")], conf, stoppable=True
-                )
-            )
-        )
-        cg.add(var.set_has_position(True))
-    else:
-        cg.add(var.set_has_position(config[CONF_HAS_POSITION]))
+    )
     cg.add(var.set_optimistic(config[CONF_OPTIMISTIC]))
     cg.add(var.set_assumed_state(config[CONF_ASSUMED_STATE]))
     cg.add(var.set_restore_mode(config[CONF_RESTORE_MODE]))
