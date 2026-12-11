@@ -3850,6 +3850,54 @@ async def test_trigger_target_pointer_argument_stays_const_pointer() -> None:
     assert "const std::type_identity_t<const char *> * tag" in CORE.cpp_global_section
 
 
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("apply_actions")
+async def test_trigger_target_stoppable_ends_the_run_when_stopped() -> None:
+    """A stoppable all inline target runs its steps itself and returns once its generation moves on."""
+    conf = _automation_conf(_action("my.a", "act_a"), _action("my.b", "act_b"))
+
+    target = await build_trigger_target([(cg.int_, "x")], conf, stoppable=True)
+
+    assert str(target) == "TriggerTarget<int>(esphome__auto__target)"
+    assert "Automation" not in CORE.cpp_main_section
+    text = _squash(CORE.cpp_global_section)
+    assert (
+        "static bool esphome__auto__target(::TriggerTargetOp esphome__op, "
+        "const std::type_identity_t<int> * esphome__arg_x) { "
+        "static uint8_t esphome__generation; "
+        "if (esphome__op == ::TriggerTargetOp::TRIGGER_TARGET_OP_STOP) { "
+        "esphome__generation++; return false; } "
+        "if (esphome__op != ::TriggerTargetOp::TRIGGER_TARGET_OP_TRIGGER) return false; "
+        "const std::remove_cvref_t<int> & x = *esphome__arg_x; "
+        "const uint8_t esphome__run = ++esphome__generation; "
+        "{ ::comp->do_a(); } "
+        "if (esphome__generation != esphome__run) return false; "
+        "{ ::comp->do_b(); } return false; }" in text
+    )
+    assert "esphome__running" not in text
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("apply_actions")
+@pytest.mark.parametrize(
+    ("then", "kept_automation"),
+    [
+        ([_action("my.a", "act_a")], False),
+        ([_action("my.a", "act_a"), _delay("act_d")], True),
+    ],
+    ids=["single_step", "delay"],
+)
+async def test_trigger_target_stoppable_without_steps_to_end(
+    then: list[ConfigType], kept_automation: bool
+) -> None:
+    """With nothing to cut short, or an Automation that stops itself, stoppable changes nothing."""
+    await build_trigger_target([], _automation_conf(*then), stoppable=True)
+
+    text = _squash(CORE.cpp_global_section)
+    assert "esphome__generation" not in text
+    assert ("return trigger_target_automation(" in text) is kept_automation
+
+
 @pytest.fixture
 def statements_action() -> Generator[None]:
     """Register ``my.statements`` and ``my.lambda_statements``, builders that generate their own statements."""
