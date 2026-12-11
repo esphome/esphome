@@ -41,7 +41,7 @@ bool direct_target(TriggerTargetOp op, const int *x) {
   return false;
 }
 
-// From inside the first of its two steps, set by a test
+// Called by the first step of stoppable_target; set by a test
 void (*first_step_hook)(int x){nullptr};  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 // The shape build_trigger_target(stoppable=True) generates for two steps
@@ -51,10 +51,8 @@ bool stoppable_target(TriggerTargetOp op, const int *esphome__arg_x) {
     esphome__generation++;
     return false;
   }
-  if (op != TriggerTargetOp::TRIGGER_TARGET_OP_TRIGGER)
-    return false;
-  const int &x = *esphome__arg_x;
-  const uint8_t esphome__run = ++esphome__generation;
+  const uint8_t esphome__run = esphome__generation;
+  [[maybe_unused]] const int &x = *esphome__arg_x;
   {
     fn_calls++;
     if (first_step_hook != nullptr)
@@ -149,7 +147,7 @@ TEST(TriggerTargetTest, StopFromInsideAStoppableTargetEndsTheRun) {
   EXPECT_EQ(fn_value, 4);
 }
 
-TEST(TriggerTargetTest, TriggerFromInsideAStoppableTargetEndsTheEarlierRun) {
+TEST(TriggerTargetTest, TriggerFromInsideAStoppableTargetKeepsTheEarlierRun) {
   fn_value = 0;
   fn_calls = 0;
   first_step_hook = [](int x) {
@@ -160,7 +158,24 @@ TEST(TriggerTargetTest, TriggerFromInsideAStoppableTargetEndsTheEarlierRun) {
   STOPPABLE.trigger(1);
   first_step_hook = nullptr;
 
-  // The inner run finished; the outer one ended without its second step
+  // As with an Automation, both runs finish; the outer one last
+  EXPECT_EQ(fn_calls, 2);
+  EXPECT_EQ(fn_value, 1);
+}
+
+TEST(TriggerTargetTest, StopThenTriggerFromInsideAStoppableTargetEndsOnlyTheEarlierRun) {
+  fn_value = 0;
+  fn_calls = 0;
+  first_step_hook = [](int x) {
+    if (x == 1) {
+      STOPPABLE.stop_action();
+      STOPPABLE.trigger(2);
+    }
+  };
+
+  STOPPABLE.trigger(1);
+  first_step_hook = nullptr;
+
   EXPECT_EQ(fn_calls, 2);
   EXPECT_EQ(fn_value, 2);
 }
