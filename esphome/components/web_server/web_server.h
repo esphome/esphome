@@ -601,11 +601,42 @@ class WebServer final : public Component, public AsyncWebHandler {
 #ifdef USE_WATER_HEATER
   void water_heater_json_(water_heater::WaterHeater *obj, JsonDetail start_config, json::JsonBuilder &builder);
 #endif
+#if defined(USE_INFRARED) || defined(USE_RADIO_FREQUENCY)
+  /// GET and POST '/<domain>/<id>/transmit' of infrared and radio_frequency entities, which differ only in the
+  /// name and setter of the frequency parameter
+  template<auto SET_FREQUENCY, typename Entities>
+  void handle_ir_rf_request_(AsyncWebServerRequest *request, const UrlMatch &match, const Entities &entities,
+                             ParamNameType frequency_param);
+  struct IrRfTransmitArgs {
+#ifdef USE_ESP32
+    // arg() returns its own copy on ESP-IDF, so the payload is taken over instead of copied again
+    std::string data;
+    std::string take_data() { return std::move(this->data); }
+    bool has_data() const { return !this->data.empty(); }
+#else
+    // Points into the request's argument, valid until the handler returns
+    const char *data{};
+    size_t data_len{};
+    std::string take_data() const { return {this->data, this->data_len}; }
+    bool has_data() const { return this->data_len != 0; }
+#endif
+    optional<uint32_t> frequency;
+    uint32_t repeat_count{};
+  };
+  using IrRfJsonFn = void (*)(WebServer *, ir_rf_base::IrRfEntity *, JsonDetail, json::JsonBuilder &);
+  /// Answers a request for a matched entity; returns true, after answering 200, when the caller must queue the
+  /// transmit described by args
+  bool ir_rf_request_(AsyncWebServerRequest *request, const UrlMatch &match, bool action_is_empty,
+                      ir_rf_base::IrRfEntity *obj, ParamNameType frequency_param, IrRfTransmitArgs &args,
+                      IrRfJsonFn json_fn);
+  JsonObject ir_rf_common_json_(ir_rf_base::IrRfEntity *obj, ProgmemStr domain, JsonDetail start_config,
+                                json::JsonBuilder &builder);
+#endif
 #ifdef USE_INFRARED
-  void infrared_json_(infrared::Infrared *obj, JsonDetail start_config, json::JsonBuilder &builder);
+  void ir_rf_json_(infrared::Infrared *obj, JsonDetail start_config, json::JsonBuilder &builder);
 #endif
 #ifdef USE_RADIO_FREQUENCY
-  void radio_frequency_json_(radio_frequency::RadioFrequency *obj, JsonDetail start_config, json::JsonBuilder &builder);
+  void ir_rf_json_(radio_frequency::RadioFrequency *obj, JsonDetail start_config, json::JsonBuilder &builder);
 #endif
 #ifdef USE_UPDATE
   void update_json_(update::UpdateEntity *obj, JsonDetail start_config, json::JsonBuilder &builder);
