@@ -3,12 +3,9 @@
 #include <algorithm>
 #include <array>
 #ifdef USE_WEBSERVER
-#include "esphome/components/json/json_util.h"
-#include "esphome/core/progmem.h"
 #include "esphome/components/network/util.h"
 #include "esphome/core/application.h"
 #include "esphome/core/defines.h"
-#include "esphome/core/entity_base.h"
 #include "esphome/core/hal.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
@@ -18,10 +15,6 @@
 
 #ifdef USE_LIGHT
 #include "esphome/components/light/light_json_schema.h"
-#endif
-
-#ifdef USE_LOGGER
-#include "esphome/components/logger/logger.h"
 #endif
 
 #ifdef USE_CLIMATE
@@ -62,22 +55,44 @@ ESPHOME_LOG_TAG(TAG, "web_server");
 using json::linked;
 
 // One action of a POST /{domain}/{entity}/{action} request, kept in PROGMEM with the name inline so the
-// table needs no RAM on ESP8266.
-template<typename Call> struct ActionEntry {
-  char name[16];
-  Call &(Call::*action)();
+// table needs no RAM on ESP8266. T is a call (CoverCall) or the entity itself (Switch); NAME_SIZE fits the
+// longest name with its terminator.
+template<typename T, typename Ret = T &, size_t NAME_SIZE = 16> struct ActionEntry {
+  using Action = Ret (T::*)();
+  char name[NAME_SIZE];
+  Action action;
 };
+
+// The action of the entry whose name matches the request's action; nullptr when none does.
+template<typename T, typename Ret, size_t NAME_SIZE, size_t N>
+static typename ActionEntry<T, Ret, NAME_SIZE>::Action find_action(const UrlMatch &match,
+                                                                   const ActionEntry<T, Ret, NAME_SIZE> (&table)[N]) {
+  for (const auto &entry : table) {
+    if (match.method_equals(reinterpret_cast<ProgmemStr>(entry.name)))
+      return progmem_load(&entry.action);
+  }
+  return nullptr;
+}
 
 // Runs the entry whose name matches the request's action; false when none does.
 template<typename Call, size_t N>
 static bool run_action(const UrlMatch &match, Call &call, const ActionEntry<Call> (&table)[N]) {
-  for (const auto &entry : table) {
-    if (match.method_equals(reinterpret_cast<ProgmemStr>(entry.name))) {
-      (call.*progmem_load(&entry.action))();
-      return true;
-    }
+  auto action = find_action(match, table);
+  if (action == nullptr)
+    return false;
+  (call.*action)();
+  return true;
+}
+
+// The entity the URL names, or nullptr after answering 404 when none matches
+template<typename T, size_t N>
+static T *find_entity(AsyncWebServerRequest *request, const AppList<T, N> &list, const UrlMatch &match) {
+  for (T *obj : list) {
+    if (match.match_entity(obj))
+      return obj;
   }
-  return false;
+  request->send(404);
+  return nullptr;
 }
 
 using RequestHandler = void (WebServer::*)(AsyncWebServerRequest *, const UrlMatch &);
@@ -150,8 +165,8 @@ static size_t find_domain(const UrlMatch &match) {
   return static_cast<size_t>(progmem_string_table_find<DomainNames>(match.domain.c_str(), match.domain.size()));
 }
 
-// Out of line: every GET handler ends with this
-[[maybe_unused]] static void send_json(AsyncWebServerRequest *request, json::JsonBuilder &builder) {
+// Out of line: shared by the GET replies
+static void send_json(AsyncWebServerRequest *request, json::JsonBuilder &builder) {
   auto data = builder.serialize();
   request->send(200, ESPHOME_F("application/json"), data.c_str());
 }
@@ -248,33 +263,21 @@ static UrlMatch match_url(const char *url_ptr, size_t url_len, bool only_domain,
   return match;
 }
 
-EntityMatchResult UrlMatch::match_entity(EntityBase *entity) const {
-  EntityMatchResult result{false, this->method.empty()};
-
+bool UrlMatch::match_entity(EntityBase *entity) const {
   // Internal entities are unreachable by URL unless include_internal is set, as with the native API and MQTT.
   if (!this->include_internal && entity->is_internal())
-    return result;
+    return false;
 
 #ifdef USE_DEVICES
+  // The URL's device segment must match the entity's device; both are absent for the main device
   Device *entity_device = entity->get_device();
-  bool url_has_device = !this->device_name.empty();
-  bool entity_has_device = (entity_device != nullptr);
-
-  // Device matching: URL device segment must match entity's device
-  if (url_has_device != entity_has_device) {
-    return result;  // Mismatch: one has device, other doesn't
-  }
-  if (url_has_device && this->device_name != entity_device->get_name()) {
-    return result;  // Device name doesn't match
-  }
+  if (this->device_name.empty() != (entity_device == nullptr))
+    return false;
+  if (entity_device != nullptr && this->device_name != entity_device->get_name())
+    return false;
 #endif
 
-  // Match by entity name
-  if (entity->name_equals(this->id)) {
-    result.matched = true;
-  }
-
-  return result;
+  return entity->name_equals(this->id);
 }
 
 #ifdef USE_WEBSERVER_CAPTIVE
@@ -552,7 +555,7 @@ static void set_json_icon_state_value(JsonObject root, EntityBase *obj, ProgmemS
 }
 
 // Helper to get request detail parameter
-[[maybe_unused]] static JsonDetail get_request_detail(AsyncWebServerRequest *request) {
+static JsonDetail get_request_detail(AsyncWebServerRequest *request) {
   return request->arg(ESPHOME_F("detail")) == "all" ? DETAIL_ALL : DETAIL_STATE;
 }
 
@@ -561,32 +564,66 @@ void WebServer::send_state_event_(void *source, const EntityBase *entity, messag
     this->events_.deferrable_send_state(source, generator);
 }
 
+void WebServer::send_entity_json_(AsyncWebServerRequest *request, void *source, message_generator_t *state_generator,
+                                  message_generator_t *all_generator) {
+  json::JsonBuilder builder;
+  (get_request_detail(request) == DETAIL_ALL ? all_generator : state_generator)(this, source, builder);
+  send_json(request, builder);
+}
+
+bool WebServer::is_post_target_(AsyncWebServerRequest *request, const UrlMatch &match, void *source,
+                                message_generator_t *state_generator, message_generator_t *all_generator,
+                                ProgmemStr action) {
+  if (request->method() == HTTP_GET) {
+    this->send_entity_json_(request, source, state_generator, all_generator);
+    return false;
+  }
+  if (action != nullptr && !match.method_equals(action)) {
+    request->send(404);
+    return false;
+  }
+  return true;
+}
+
+template<typename T, size_t N>
+T *WebServer::find_post_target_(AsyncWebServerRequest *request, const AppList<T, N> &list, const UrlMatch &match,
+                                message_generator_t *state_generator, message_generator_t *all_generator,
+                                ProgmemStr action) {
+  T *obj = find_entity(request, list, match);
+  if (obj == nullptr || !this->is_post_target_(request, match, obj, state_generator, all_generator, action))
+    return nullptr;
+  return obj;
+}
+
+template<typename Call>
+void WebServer::set_text_value_(AsyncWebServerRequest *request, Call call, TextSetter<Call> setter) {
+  const auto &value = request->arg(ESPHOME_F("value"));
+  // Arduino String has isEmpty() not empty(), use length() for cross-platform compatibility
+  if (value.length() == 0) {  // NOLINT(readability-container-size-empty)
+    request->send(409);
+    return;
+  }
+  (call.*setter)(value.c_str(), value.length());
+  DEFER_ACTION(call, call.perform());
+  request->send(200);
+}
+
 #ifdef USE_SENSOR
 void WebServer::on_sensor_update(sensor::Sensor *obj) { this->send_state_event_(obj, sensor_state_json_generator); }
 void WebServer::handle_sensor_request(AsyncWebServerRequest *request, const UrlMatch &match) {
-  for (sensor::Sensor *obj : App.get_sensors()) {
-    auto entity_match = match.match_entity(obj);
-    if (!entity_match.matched)
-      continue;
-    // Note: request->method() is always HTTP_GET here (canHandle ensures this)
-    if (entity_match.action_is_empty) {
-      auto detail = get_request_detail(request);
-      json::JsonBuilder builder;
-      this->sensor_json_(obj, obj->state, detail, builder);
-      send_json(request, builder);
-      return;
-    }
-  }
-  request->send(404);
+  // Only GET reaches here (canHandle ensures this)
+  if (auto *obj = find_entity(request, App.get_sensors(), match))
+    this->send_entity_json_(request, obj, sensor_state_json_generator, sensor_all_json_generator);
 }
 void WebServer::sensor_state_json_generator(WebServer *web_server, void *source, json::JsonBuilder &builder) {
-  web_server->sensor_json_((sensor::Sensor *) (source), ((sensor::Sensor *) (source))->state, DETAIL_STATE, builder);
+  web_server->sensor_json_((sensor::Sensor *) (source), DETAIL_STATE, builder);
 }
 void WebServer::sensor_all_json_generator(WebServer *web_server, void *source, json::JsonBuilder &builder) {
-  web_server->sensor_json_((sensor::Sensor *) (source), ((sensor::Sensor *) (source))->state, DETAIL_ALL, builder);
+  web_server->sensor_json_((sensor::Sensor *) (source), DETAIL_ALL, builder);
 }
-void WebServer::sensor_json_(sensor::Sensor *obj, float value, JsonDetail start_config, json::JsonBuilder &builder) {
+void WebServer::sensor_json_(sensor::Sensor *obj, JsonDetail start_config, json::JsonBuilder &builder) {
   JsonObject root = builder.root();
+  const float value = obj->state;
 
   const auto uom_ref = obj->get_unit_of_measurement_ref();
   char buf[VALUE_ACCURACY_MAX_LEN];
@@ -607,32 +644,19 @@ void WebServer::on_text_sensor_update(text_sensor::TextSensor *obj) {
   this->send_state_event_(obj, text_sensor_state_json_generator);
 }
 void WebServer::handle_text_sensor_request(AsyncWebServerRequest *request, const UrlMatch &match) {
-  for (text_sensor::TextSensor *obj : App.get_text_sensors()) {
-    auto entity_match = match.match_entity(obj);
-    if (!entity_match.matched)
-      continue;
-    // Note: request->method() is always HTTP_GET here (canHandle ensures this)
-    if (entity_match.action_is_empty) {
-      auto detail = get_request_detail(request);
-      json::JsonBuilder builder;
-      this->text_sensor_json_(obj, obj->state, detail, builder);
-      send_json(request, builder);
-      return;
-    }
-  }
-  request->send(404);
+  // Only GET reaches here (canHandle ensures this)
+  if (auto *obj = find_entity(request, App.get_text_sensors(), match))
+    this->send_entity_json_(request, obj, text_sensor_state_json_generator, text_sensor_all_json_generator);
 }
 void WebServer::text_sensor_state_json_generator(WebServer *web_server, void *source, json::JsonBuilder &builder) {
-  web_server->text_sensor_json_((text_sensor::TextSensor *) (source), ((text_sensor::TextSensor *) (source))->state,
-                                DETAIL_STATE, builder);
+  web_server->text_sensor_json_((text_sensor::TextSensor *) (source), DETAIL_STATE, builder);
 }
 void WebServer::text_sensor_all_json_generator(WebServer *web_server, void *source, json::JsonBuilder &builder) {
-  web_server->text_sensor_json_((text_sensor::TextSensor *) (source), ((text_sensor::TextSensor *) (source))->state,
-                                DETAIL_ALL, builder);
+  web_server->text_sensor_json_((text_sensor::TextSensor *) (source), DETAIL_ALL, builder);
 }
-void WebServer::text_sensor_json_(text_sensor::TextSensor *obj, const std::string &value, JsonDetail start_config,
-                                  json::JsonBuilder &builder) {
+void WebServer::text_sensor_json_(text_sensor::TextSensor *obj, JsonDetail start_config, json::JsonBuilder &builder) {
   JsonObject root = builder.root();
+  const std::string &value = obj->state;
 
   // Not linked: the main loop can rewrite the state before the document is serialized
   const JsonString state(value.c_str(), value.size());
@@ -644,69 +668,37 @@ void WebServer::text_sensor_json_(text_sensor::TextSensor *obj, const std::strin
 #endif
 
 #ifdef USE_SWITCH
-enum SwitchAction : uint8_t { SWITCH_ACTION_NONE, SWITCH_ACTION_TOGGLE, SWITCH_ACTION_TURN_ON, SWITCH_ACTION_TURN_OFF };
-
-static void execute_switch_action(switch_::Switch *obj, SwitchAction action) {
-  switch (action) {
-    case SWITCH_ACTION_TOGGLE:
-      obj->toggle();
-      break;
-    case SWITCH_ACTION_TURN_ON:
-      obj->turn_on();
-      break;
-    case SWITCH_ACTION_TURN_OFF:
-      obj->turn_off();
-      break;
-    default:
-      break;
-  }
-}
-
 void WebServer::on_switch_update(switch_::Switch *obj) { this->send_state_event_(obj, switch_state_json_generator); }
 void WebServer::handle_switch_request(AsyncWebServerRequest *request, const UrlMatch &match) {
-  for (switch_::Switch *obj : App.get_switches()) {
-    auto entity_match = match.match_entity(obj);
-    if (!entity_match.matched)
-      continue;
+  auto *obj = this->find_post_target_(request, App.get_switches(), match, switch_state_json_generator,
+                                      switch_all_json_generator);
+  if (obj == nullptr)
+    return;
 
-    if (request->method() == HTTP_GET && entity_match.action_is_empty) {
-      auto detail = get_request_detail(request);
-      json::JsonBuilder builder;
-      this->switch_json_(obj, obj->state, detail, builder);
-      send_json(request, builder);
-      return;
-    }
-
-    SwitchAction action = SWITCH_ACTION_NONE;
-
-    if (match.method_equals(ESPHOME_F("toggle"))) {
-      action = SWITCH_ACTION_TOGGLE;
-    } else if (match.method_equals(ESPHOME_F("turn_on"))) {
-      action = SWITCH_ACTION_TURN_ON;
-    } else if (match.method_equals(ESPHOME_F("turn_off"))) {
-      action = SWITCH_ACTION_TURN_OFF;
-    }
-
-    if (action != SWITCH_ACTION_NONE) {
-      this->defer([obj, action]() { execute_switch_action(obj, action); });
-      request->send(200);
-    } else {
-      request->send(404);
-    }
+  static constexpr ActionEntry<switch_::Switch, void, 12> ACTIONS[] PROGMEM = {
+      {"toggle", &switch_::Switch::toggle},
+      {"turn_on", &switch_::Switch::turn_on},
+      {"turn_off", &switch_::Switch::turn_off},
+  };
+  auto action = find_action(match, ACTIONS);
+  if (action == nullptr) {
+    request->send(404);
     return;
   }
-  request->send(404);
+  // obj plus a member function pointer is 12 bytes, which the scheduler stores inline
+  this->defer([obj, action]() { (obj->*action)(); });
+  request->send(200);
 }
 void WebServer::switch_state_json_generator(WebServer *web_server, void *source, json::JsonBuilder &builder) {
-  web_server->switch_json_((switch_::Switch *) (source), ((switch_::Switch *) (source))->state, DETAIL_STATE, builder);
+  web_server->switch_json_((switch_::Switch *) (source), DETAIL_STATE, builder);
 }
 void WebServer::switch_all_json_generator(WebServer *web_server, void *source, json::JsonBuilder &builder) {
-  web_server->switch_json_((switch_::Switch *) (source), ((switch_::Switch *) (source))->state, DETAIL_ALL, builder);
+  web_server->switch_json_((switch_::Switch *) (source), DETAIL_ALL, builder);
 }
-void WebServer::switch_json_(switch_::Switch *obj, bool value, JsonDetail start_config, json::JsonBuilder &builder) {
+void WebServer::switch_json_(switch_::Switch *obj, JsonDetail start_config, json::JsonBuilder &builder) {
   JsonObject root = builder.root();
 
-  set_json_icon_state_value(root, obj, ESPHOME_F("switch"), value ? "ON" : "OFF", value, start_config);
+  set_json_icon_state_value(root, obj, ESPHOME_F("switch"), ONOFF(obj->state), obj->state, start_config);
   if (start_config == DETAIL_ALL) {
     root[ESPHOME_F("assumed_state")] = obj->assumed_state();
     this->add_sorting_info_(root, obj);
@@ -716,25 +708,15 @@ void WebServer::switch_json_(switch_::Switch *obj, bool value, JsonDetail start_
 
 #ifdef USE_BUTTON
 void WebServer::handle_button_request(AsyncWebServerRequest *request, const UrlMatch &match) {
-  for (button::Button *obj : App.get_buttons()) {
-    auto entity_match = match.match_entity(obj);
-    if (!entity_match.matched)
-      continue;
-    if (request->method() == HTTP_GET && entity_match.action_is_empty) {
-      auto detail = get_request_detail(request);
-      json::JsonBuilder builder;
-      this->button_json_(obj, detail, builder);
-      send_json(request, builder);
-    } else if (match.method_equals(ESPHOME_F("press"))) {
-      DEFER_ACTION(obj, obj->press());
-      request->send(200);
-      return;
-    } else {
-      request->send(404);
-    }
+  auto *obj = this->find_post_target_(request, App.get_buttons(), match, button_state_json_generator,
+                                      button_all_json_generator, ESPHOME_F("press"));
+  if (obj == nullptr)
     return;
-  }
-  request->send(404);
+  DEFER_ACTION(obj, obj->press());
+  request->send(200);
+}
+void WebServer::button_state_json_generator(WebServer *web_server, void *source, json::JsonBuilder &builder) {
+  web_server->button_json_((button::Button *) (source), DETAIL_STATE, builder);
 }
 void WebServer::button_all_json_generator(WebServer *web_server, void *source, json::JsonBuilder &builder) {
   web_server->button_json_((button::Button *) (source), DETAIL_ALL, builder);
@@ -754,34 +736,21 @@ void WebServer::on_binary_sensor_update(binary_sensor::BinarySensor *obj) {
   this->send_state_event_(obj, binary_sensor_state_json_generator);
 }
 void WebServer::handle_binary_sensor_request(AsyncWebServerRequest *request, const UrlMatch &match) {
-  for (binary_sensor::BinarySensor *obj : App.get_binary_sensors()) {
-    auto entity_match = match.match_entity(obj);
-    if (!entity_match.matched)
-      continue;
-    // Note: request->method() is always HTTP_GET here (canHandle ensures this)
-    if (entity_match.action_is_empty) {
-      auto detail = get_request_detail(request);
-      json::JsonBuilder builder;
-      this->binary_sensor_json_(obj, obj->state, detail, builder);
-      send_json(request, builder);
-      return;
-    }
-  }
-  request->send(404);
+  // Only GET reaches here (canHandle ensures this)
+  if (auto *obj = find_entity(request, App.get_binary_sensors(), match))
+    this->send_entity_json_(request, obj, binary_sensor_state_json_generator, binary_sensor_all_json_generator);
 }
 void WebServer::binary_sensor_state_json_generator(WebServer *web_server, void *source, json::JsonBuilder &builder) {
-  web_server->binary_sensor_json_((binary_sensor::BinarySensor *) (source),
-                                  ((binary_sensor::BinarySensor *) (source))->state, DETAIL_STATE, builder);
+  web_server->binary_sensor_json_((binary_sensor::BinarySensor *) (source), DETAIL_STATE, builder);
 }
 void WebServer::binary_sensor_all_json_generator(WebServer *web_server, void *source, json::JsonBuilder &builder) {
-  web_server->binary_sensor_json_((binary_sensor::BinarySensor *) (source),
-                                  ((binary_sensor::BinarySensor *) (source))->state, DETAIL_ALL, builder);
+  web_server->binary_sensor_json_((binary_sensor::BinarySensor *) (source), DETAIL_ALL, builder);
 }
-void WebServer::binary_sensor_json_(binary_sensor::BinarySensor *obj, bool value, JsonDetail start_config,
+void WebServer::binary_sensor_json_(binary_sensor::BinarySensor *obj, JsonDetail start_config,
                                     json::JsonBuilder &builder) {
   JsonObject root = builder.root();
 
-  set_json_icon_state_value(root, obj, ESPHOME_F("binary_sensor"), value ? "ON" : "OFF", value, start_config);
+  set_json_icon_state_value(root, obj, ESPHOME_F("binary_sensor"), ONOFF(obj->state), obj->state, start_config);
   if (start_config == DETAIL_ALL) {
     this->add_sorting_info_(root, obj);
   }
@@ -791,43 +760,32 @@ void WebServer::binary_sensor_json_(binary_sensor::BinarySensor *obj, bool value
 #ifdef USE_FAN
 void WebServer::on_fan_update(fan::Fan *obj) { this->send_state_event_(obj, fan_state_json_generator); }
 void WebServer::handle_fan_request(AsyncWebServerRequest *request, const UrlMatch &match) {
-  for (fan::Fan *obj : App.get_fans()) {
-    auto entity_match = match.match_entity(obj);
-    if (!entity_match.matched)
-      continue;
-
-    if (request->method() == HTTP_GET && entity_match.action_is_empty) {
-      auto detail = get_request_detail(request);
-      json::JsonBuilder builder;
-      this->fan_json_(obj, detail, builder);
-      send_json(request, builder);
-    } else if (match.method_equals(ESPHOME_F("toggle"))) {
-      DEFER_ACTION(obj, obj->toggle().perform());
-      request->send(200);
-    } else {
-      bool is_on = match.method_equals(ESPHOME_F("turn_on"));
-      bool is_off = match.method_equals(ESPHOME_F("turn_off"));
-      if (!is_on && !is_off) {
-        request->send(404);
-        return;
-      }
-      auto call = is_on ? obj->turn_on() : obj->turn_off();
-
-      parse_num_param_(request, ESPHOME_F("speed_level"), call, &decltype(call)::set_speed);
-
-      if (request->hasArg(ESPHOME_F("oscillation"))) {
-        auto oscillation = request->arg(ESPHOME_F("oscillation"));
-        if (!call.parse_oscillating(oscillation.c_str())) {
-          request->send(404);
-          return;
-        }
-      }
-      DEFER_ACTION(call, call.perform());
-      request->send(200);
-    }
+  auto *obj = this->find_post_target_(request, App.get_fans(), match, fan_state_json_generator, fan_all_json_generator);
+  if (obj == nullptr)
+    return;
+  if (match.method_equals(ESPHOME_F("toggle"))) {
+    DEFER_ACTION(obj, obj->toggle().perform());
+    request->send(200);
     return;
   }
-  request->send(404);
+  bool is_on = match.method_equals(ESPHOME_F("turn_on"));
+  if (!is_on && !match.method_equals(ESPHOME_F("turn_off"))) {
+    request->send(404);
+    return;
+  }
+  auto call = is_on ? obj->turn_on() : obj->turn_off();
+
+  parse_num_param_(request, ESPHOME_F("speed_level"), call, &decltype(call)::set_speed);
+
+  if (request->hasArg(ESPHOME_F("oscillation"))) {
+    auto oscillation = request->arg(ESPHOME_F("oscillation"));
+    if (!call.parse_oscillating(oscillation.c_str())) {
+      request->send(404);
+      return;
+    }
+  }
+  DEFER_ACTION(call, call.perform());
+  request->send(200);
 }
 void WebServer::fan_state_json_generator(WebServer *web_server, void *source, json::JsonBuilder &builder) {
   web_server->fan_json_((fan::Fan *) (source), DETAIL_STATE, builder);
@@ -838,13 +796,13 @@ void WebServer::fan_all_json_generator(WebServer *web_server, void *source, json
 void WebServer::fan_json_(fan::Fan *obj, JsonDetail start_config, json::JsonBuilder &builder) {
   JsonObject root = builder.root();
 
-  set_json_icon_state_value(root, obj, ESPHOME_F("fan"), obj->state ? "ON" : "OFF", obj->state, start_config);
+  set_json_icon_state_value(root, obj, ESPHOME_F("fan"), ONOFF(obj->state), obj->state, start_config);
   const auto traits = obj->get_traits();
   if (traits.supports_speed()) {
     root[ESPHOME_F("speed_level")] = obj->speed;
     root[ESPHOME_F("speed_count")] = traits.supported_speed_count();
   }
-  if (obj->get_traits().supports_oscillation())
+  if (traits.supports_oscillation())
     root[ESPHOME_F("oscillation")] = obj->oscillating;
   if (start_config == DETAIL_ALL) {
     this->add_sorting_info_(root, obj);
@@ -855,54 +813,40 @@ void WebServer::fan_json_(fan::Fan *obj, JsonDetail start_config, json::JsonBuil
 #ifdef USE_LIGHT
 void WebServer::on_light_update(light::LightState *obj) { this->send_state_event_(obj, light_state_json_generator); }
 void WebServer::handle_light_request(AsyncWebServerRequest *request, const UrlMatch &match) {
-  for (light::LightState *obj : App.get_lights()) {
-    auto entity_match = match.match_entity(obj);
-    if (!entity_match.matched)
-      continue;
-
-    if (request->method() == HTTP_GET && entity_match.action_is_empty) {
-      auto detail = get_request_detail(request);
-      json::JsonBuilder builder;
-      this->light_json_(obj, detail, builder);
-      send_json(request, builder);
-    } else if (match.method_equals(ESPHOME_F("toggle"))) {
-      DEFER_ACTION(obj, obj->toggle().perform());
-      request->send(200);
-    } else {
-      bool is_on = match.method_equals(ESPHOME_F("turn_on"));
-      bool is_off = match.method_equals(ESPHOME_F("turn_off"));
-      if (!is_on && !is_off) {
-        request->send(404);
-        return;
-      }
-      auto call = is_on ? obj->turn_on() : obj->turn_off();
-
-      if (is_on) {
-        // Parse color parameters
-        parse_light_param_(request, ESPHOME_F("brightness"), call, &decltype(call)::set_brightness, 255.0f);
-        parse_light_param_(request, ESPHOME_F("r"), call, &decltype(call)::set_red, 255.0f);
-        parse_light_param_(request, ESPHOME_F("g"), call, &decltype(call)::set_green, 255.0f);
-        parse_light_param_(request, ESPHOME_F("b"), call, &decltype(call)::set_blue, 255.0f);
-        parse_light_param_(request, ESPHOME_F("white_value"), call, &decltype(call)::set_white, 255.0f);
-        parse_light_param_(request, ESPHOME_F("color_temp"), call, &decltype(call)::set_color_temperature);
-
-        // Parse timing parameters
-        parse_light_param_uint_(request, ESPHOME_F("flash"), call, &decltype(call)::set_flash_length, 1000);
-      }
-      parse_light_param_uint_(request, ESPHOME_F("transition"), call, &decltype(call)::set_transition_length, 1000);
-
-      if (is_on) {
-        parse_cstr_param_(
-            request, ESPHOME_F("effect"), call,
-            static_cast<light::LightCall &(light::LightCall::*)(const char *, size_t)>(&decltype(call)::set_effect));
-      }
-
-      DEFER_ACTION(call, call.perform());
-      request->send(200);
-    }
+  auto *obj =
+      this->find_post_target_(request, App.get_lights(), match, light_state_json_generator, light_all_json_generator);
+  if (obj == nullptr)
+    return;
+  if (match.method_equals(ESPHOME_F("toggle"))) {
+    DEFER_ACTION(obj, obj->toggle().perform());
+    request->send(200);
     return;
   }
-  request->send(404);
+  bool is_on = match.method_equals(ESPHOME_F("turn_on"));
+  if (!is_on && !match.method_equals(ESPHOME_F("turn_off"))) {
+    request->send(404);
+    return;
+  }
+  auto call = is_on ? obj->turn_on() : obj->turn_off();
+
+  if (is_on) {
+    // Parse color parameters
+    parse_color_param_(request, ESPHOME_F("brightness"), call, &decltype(call)::set_brightness);
+    parse_color_param_(request, ESPHOME_F("r"), call, &decltype(call)::set_red);
+    parse_color_param_(request, ESPHOME_F("g"), call, &decltype(call)::set_green);
+    parse_color_param_(request, ESPHOME_F("b"), call, &decltype(call)::set_blue);
+    parse_color_param_(request, ESPHOME_F("white_value"), call, &decltype(call)::set_white);
+    parse_num_param_<float>(request, ESPHOME_F("color_temp"), call, &decltype(call)::set_color_temperature);
+
+    // Parse timing parameters
+    parse_seconds_param_(request, ESPHOME_F("flash"), call, &decltype(call)::set_flash_length);
+
+    parse_cstr_param_(request, ESPHOME_F("effect"), call, &decltype(call)::set_effect);
+  }
+  parse_seconds_param_(request, ESPHOME_F("transition"), call, &decltype(call)::set_transition_length);
+
+  DEFER_ACTION(call, call.perform());
+  request->send(200);
 }
 void WebServer::light_state_json_generator(WebServer *web_server, void *source, json::JsonBuilder &builder) {
   web_server->light_json_((light::LightState *) (source), DETAIL_STATE, builder);
@@ -913,7 +857,7 @@ void WebServer::light_all_json_generator(WebServer *web_server, void *source, js
 void WebServer::light_json_(light::LightState *obj, JsonDetail start_config, json::JsonBuilder &builder) {
   JsonObject root = builder.root();
 
-  set_json_value(root, obj, ESPHOME_F("light"), obj->get_reported_values().is_on() ? "ON" : "OFF", start_config);
+  set_json_value(root, obj, ESPHOME_F("light"), ONOFF(obj->get_reported_values().is_on()), start_config);
 
   light::LightJSONSchema::dump_json(*obj, root);
   if (start_config == DETAIL_ALL) {
@@ -930,47 +874,35 @@ void WebServer::light_json_(light::LightState *obj, JsonDetail start_config, jso
 #ifdef USE_COVER
 void WebServer::on_cover_update(cover::Cover *obj) { this->send_state_event_(obj, cover_state_json_generator); }
 void WebServer::handle_cover_request(AsyncWebServerRequest *request, const UrlMatch &match) {
-  for (cover::Cover *obj : App.get_covers()) {
-    auto entity_match = match.match_entity(obj);
-    if (!entity_match.matched)
-      continue;
+  auto *obj =
+      this->find_post_target_(request, App.get_covers(), match, cover_state_json_generator, cover_all_json_generator);
+  if (obj == nullptr)
+    return;
+  auto call = obj->make_call();
 
-    if (request->method() == HTTP_GET && entity_match.action_is_empty) {
-      auto detail = get_request_detail(request);
-      json::JsonBuilder builder;
-      this->cover_json_(obj, detail, builder);
-      send_json(request, builder);
-      return;
-    }
+  static constexpr ActionEntry<cover::CoverCall> ACTIONS[] PROGMEM = {
+      {"open", &cover::CoverCall::set_command_open},     {"close", &cover::CoverCall::set_command_close},
+      {"stop", &cover::CoverCall::set_command_stop},     {"stop_tilt", &cover::CoverCall::set_command_stop_tilt},
+      {"toggle", &cover::CoverCall::set_command_toggle},
+  };
 
-    auto call = obj->make_call();
-
-    static constexpr ActionEntry<cover::CoverCall> ACTIONS[] PROGMEM = {
-        {"open", &cover::CoverCall::set_command_open},     {"close", &cover::CoverCall::set_command_close},
-        {"stop", &cover::CoverCall::set_command_stop},     {"stop_tilt", &cover::CoverCall::set_command_stop_tilt},
-        {"toggle", &cover::CoverCall::set_command_toggle},
-    };
-
-    if (!run_action(match, call, ACTIONS) && !match.method_equals(ESPHOME_F("set"))) {
-      request->send(404);
-      return;
-    }
-
-    auto traits = obj->get_traits();
-    if ((request->hasArg(ESPHOME_F("position")) && !traits.get_supports_position()) ||
-        (request->hasArg(ESPHOME_F("tilt")) && !traits.get_supports_tilt())) {
-      request->send(409);
-      return;
-    }
-
-    parse_num_param_(request, ESPHOME_F("position"), call, &decltype(call)::set_position);
-    parse_num_param_(request, ESPHOME_F("tilt"), call, &decltype(call)::set_tilt);
-
-    DEFER_ACTION(call, call.perform());
-    request->send(200);
+  if (!run_action(match, call, ACTIONS) && !match.method_equals(ESPHOME_F("set"))) {
+    request->send(404);
     return;
   }
-  request->send(404);
+
+  auto traits = obj->get_traits();
+  if ((request->hasArg(ESPHOME_F("position")) && !traits.get_supports_position()) ||
+      (request->hasArg(ESPHOME_F("tilt")) && !traits.get_supports_tilt())) {
+    request->send(409);
+    return;
+  }
+
+  parse_num_param_(request, ESPHOME_F("position"), call, &decltype(call)::set_position);
+  parse_num_param_(request, ESPHOME_F("tilt"), call, &decltype(call)::set_tilt);
+
+  DEFER_ACTION(call, call.perform());
+  request->send(200);
 }
 void WebServer::cover_state_json_generator(WebServer *web_server, void *source, json::JsonBuilder &builder) {
   web_server->cover_json_((cover::Cover *) (source), DETAIL_STATE, builder);
@@ -985,12 +917,13 @@ void WebServer::cover_json_(cover::Cover *obj, JsonDetail start_config, json::Js
                             obj->position, start_config);
   root[ESPHOME_F("current_operation")] = linked(cover::cover_operation_to_str(obj->current_operation));
 
-  if (obj->get_traits().get_supports_position())
+  const auto traits = obj->get_traits();
+  if (traits.get_supports_position())
     root[ESPHOME_F("position")] = obj->position;
-  if (obj->get_traits().get_supports_tilt())
+  if (traits.get_supports_tilt())
     root[ESPHOME_F("tilt")] = obj->tilt;
   if (start_config == DETAIL_ALL) {
-    root[ESPHOME_F("assumed_state")] = obj->get_traits().get_is_assumed_state();
+    root[ESPHOME_F("assumed_state")] = traits.get_is_assumed_state();
     this->add_sorting_info_(root, obj);
   }
 }
@@ -999,31 +932,16 @@ void WebServer::cover_json_(cover::Cover *obj, JsonDetail start_config, json::Js
 #ifdef USE_NUMBER
 void WebServer::on_number_update(number::Number *obj) { this->send_state_event_(obj, number_state_json_generator); }
 void WebServer::handle_number_request(AsyncWebServerRequest *request, const UrlMatch &match) {
-  for (auto *obj : App.get_numbers()) {
-    auto entity_match = match.match_entity(obj);
-    if (!entity_match.matched)
-      continue;
-
-    if (request->method() == HTTP_GET && entity_match.action_is_empty) {
-      auto detail = get_request_detail(request);
-      json::JsonBuilder builder;
-      this->number_json_(obj, detail, builder);
-      send_json(request, builder);
-      return;
-    }
-    if (!match.method_equals(ESPHOME_F("set"))) {
-      request->send(404);
-      return;
-    }
-
-    auto call = obj->make_call();
-    parse_num_param_(request, ESPHOME_F("value"), call, &decltype(call)::set_value);
-
-    DEFER_ACTION(call, call.perform());
-    request->send(200);
+  auto *obj = this->find_post_target_(request, App.get_numbers(), match, number_state_json_generator,
+                                      number_all_json_generator, ESPHOME_F("set"));
+  if (obj == nullptr)
     return;
-  }
-  request->send(404);
+
+  auto call = obj->make_call();
+  parse_num_param_(request, ESPHOME_F("value"), call, &decltype(call)::set_value);
+
+  DEFER_ACTION(call, call.perform());
+  request->send(200);
 }
 
 void WebServer::number_state_json_generator(WebServer *web_server, void *source, json::JsonBuilder &builder) {
@@ -1069,37 +987,11 @@ void WebServer::number_json_(number::Number *obj, JsonDetail start_config, json:
 #ifdef USE_DATETIME_DATE
 void WebServer::on_date_update(datetime::DateEntity *obj) { this->send_state_event_(obj, date_state_json_generator); }
 void WebServer::handle_date_request(AsyncWebServerRequest *request, const UrlMatch &match) {
-  for (auto *obj : App.get_dates()) {
-    auto entity_match = match.match_entity(obj);
-    if (!entity_match.matched)
-      continue;
-    if (request->method() == HTTP_GET && entity_match.action_is_empty) {
-      auto detail = get_request_detail(request);
-      json::JsonBuilder builder;
-      this->date_json_(obj, detail, builder);
-      send_json(request, builder);
-      return;
-    }
-    if (!match.method_equals(ESPHOME_F("set"))) {
-      request->send(404);
-      return;
-    }
-
-    auto call = obj->make_call();
-
-    const auto &value = request->arg(ESPHOME_F("value"));
-    // Arduino String has isEmpty() not empty(), use length() for cross-platform compatibility
-    if (value.length() == 0) {  // NOLINT(readability-container-size-empty)
-      request->send(409);
-      return;
-    }
-    call.set_date(value.c_str(), value.length());
-
-    DEFER_ACTION(call, call.perform());
-    request->send(200);
+  auto *obj = this->find_post_target_(request, App.get_dates(), match, date_state_json_generator,
+                                      date_all_json_generator, ESPHOME_F("set"));
+  if (obj == nullptr)
     return;
-  }
-  request->send(404);
+  this->set_text_value_(request, obj->make_call(), &datetime::DateCall::set_date);
 }
 
 void WebServer::date_state_json_generator(WebServer *web_server, void *source, json::JsonBuilder &builder) {
@@ -1124,37 +1016,11 @@ void WebServer::date_json_(datetime::DateEntity *obj, JsonDetail start_config, j
 #ifdef USE_DATETIME_TIME
 void WebServer::on_time_update(datetime::TimeEntity *obj) { this->send_state_event_(obj, time_state_json_generator); }
 void WebServer::handle_time_request(AsyncWebServerRequest *request, const UrlMatch &match) {
-  for (auto *obj : App.get_times()) {
-    auto entity_match = match.match_entity(obj);
-    if (!entity_match.matched)
-      continue;
-    if (request->method() == HTTP_GET && entity_match.action_is_empty) {
-      auto detail = get_request_detail(request);
-      json::JsonBuilder builder;
-      this->time_json_(obj, detail, builder);
-      send_json(request, builder);
-      return;
-    }
-    if (!match.method_equals(ESPHOME_F("set"))) {
-      request->send(404);
-      return;
-    }
-
-    auto call = obj->make_call();
-
-    const auto &value = request->arg(ESPHOME_F("value"));
-    // Arduino String has isEmpty() not empty(), use length() for cross-platform compatibility
-    if (value.length() == 0) {  // NOLINT(readability-container-size-empty)
-      request->send(409);
-      return;
-    }
-    call.set_time(value.c_str(), value.length());
-
-    DEFER_ACTION(call, call.perform());
-    request->send(200);
+  auto *obj = this->find_post_target_(request, App.get_times(), match, time_state_json_generator,
+                                      time_all_json_generator, ESPHOME_F("set"));
+  if (obj == nullptr)
     return;
-  }
-  request->send(404);
+  this->set_text_value_(request, obj->make_call(), &datetime::TimeCall::set_time);
 }
 void WebServer::time_state_json_generator(WebServer *web_server, void *source, json::JsonBuilder &builder) {
   web_server->time_json_((datetime::TimeEntity *) (source), DETAIL_STATE, builder);
@@ -1180,40 +1046,25 @@ void WebServer::on_datetime_update(datetime::DateTimeEntity *obj) {
   this->send_state_event_(obj, datetime_state_json_generator);
 }
 void WebServer::handle_datetime_request(AsyncWebServerRequest *request, const UrlMatch &match) {
-  for (auto *obj : App.get_datetimes()) {
-    auto entity_match = match.match_entity(obj);
-    if (!entity_match.matched)
-      continue;
-    if (request->method() == HTTP_GET && entity_match.action_is_empty) {
-      auto detail = get_request_detail(request);
-      json::JsonBuilder builder;
-      this->datetime_json_(obj, detail, builder);
-      send_json(request, builder);
-      return;
-    }
-    if (!match.method_equals(ESPHOME_F("set"))) {
-      request->send(404);
-      return;
-    }
-
-    const auto &value = request->arg(ESPHOME_F("value"));
-    // Arduino String has isEmpty() not empty(), use length() for cross-platform compatibility
-    if (value.length() == 0) {  // NOLINT(readability-container-size-empty)
-      request->send(409);
-      return;
-    }
-    ESPTime t{};
-    if (ESPTime::strptime(value.c_str(), value.length(), t)) {
-      // A DateTimeCall is too big for the scheduler's inline slot; defer the packed fields and build it there
-      datetime::DateTimeEntityRestoreState v{t.year, t.month, t.day_of_month, t.hour, t.minute, t.second};
-      this->defer([obj, v]() mutable { v.to_call(obj).perform(); });
-    } else {
-      ESP_LOGE(TAG, "Could not convert the time string to an ESPTime object");
-    }
-    request->send(200);
+  auto *obj = this->find_post_target_(request, App.get_datetimes(), match, datetime_state_json_generator,
+                                      datetime_all_json_generator, ESPHOME_F("set"));
+  if (obj == nullptr)
+    return;
+  const auto &value = request->arg(ESPHOME_F("value"));
+  // Arduino String has isEmpty() not empty(), use length() for cross-platform compatibility
+  if (value.length() == 0) {  // NOLINT(readability-container-size-empty)
+    request->send(409);
     return;
   }
-  request->send(404);
+  ESPTime t{};
+  if (ESPTime::strptime(value.c_str(), value.length(), t)) {
+    // A DateTimeCall is too big for the scheduler's inline slot; defer the packed fields and build it there
+    datetime::DateTimeEntityRestoreState v{t.year, t.month, t.day_of_month, t.hour, t.minute, t.second};
+    this->defer([obj, v]() mutable { v.to_call(obj).perform(); });
+  } else {
+    ESP_LOGE(TAG, "Could not convert the time string to an ESPTime object");
+  }
+  request->send(200);
 }
 void WebServer::datetime_state_json_generator(WebServer *web_server, void *source, json::JsonBuilder &builder) {
   web_server->datetime_json_((datetime::DateTimeEntity *) (source), DETAIL_STATE, builder);
@@ -1238,44 +1089,27 @@ void WebServer::datetime_json_(datetime::DateTimeEntity *obj, JsonDetail start_c
 #ifdef USE_TEXT
 void WebServer::on_text_update(text::Text *obj) { this->send_state_event_(obj, text_state_json_generator); }
 void WebServer::handle_text_request(AsyncWebServerRequest *request, const UrlMatch &match) {
-  for (auto *obj : App.get_texts()) {
-    auto entity_match = match.match_entity(obj);
-    if (!entity_match.matched)
-      continue;
-
-    if (request->method() == HTTP_GET && entity_match.action_is_empty) {
-      auto detail = get_request_detail(request);
-      json::JsonBuilder builder;
-      this->text_json_(obj, obj->state, detail, builder);
-      send_json(request, builder);
-      return;
-    }
-    if (!match.method_equals(ESPHOME_F("set"))) {
-      request->send(404);
-      return;
-    }
-
-    auto call = obj->make_call();
-    parse_cstr_param_(
-        request, ESPHOME_F("value"), call,
-        static_cast<text::TextCall &(text::TextCall::*)(const char *, size_t)>(&decltype(call)::set_value));
-
-    DEFER_ACTION(call, call.perform());
-    request->send(200);
+  auto *obj = this->find_post_target_(request, App.get_texts(), match, text_state_json_generator,
+                                      text_all_json_generator, ESPHOME_F("set"));
+  if (obj == nullptr)
     return;
-  }
-  request->send(404);
+
+  auto call = obj->make_call();
+  parse_cstr_param_(request, ESPHOME_F("value"), call, &decltype(call)::set_value);
+
+  DEFER_ACTION(call, call.perform());
+  request->send(200);
 }
 
 void WebServer::text_state_json_generator(WebServer *web_server, void *source, json::JsonBuilder &builder) {
-  web_server->text_json_((text::Text *) (source), ((text::Text *) (source))->state, DETAIL_STATE, builder);
+  web_server->text_json_((text::Text *) (source), DETAIL_STATE, builder);
 }
 void WebServer::text_all_json_generator(WebServer *web_server, void *source, json::JsonBuilder &builder) {
-  web_server->text_json_((text::Text *) (source), ((text::Text *) (source))->state, DETAIL_ALL, builder);
+  web_server->text_json_((text::Text *) (source), DETAIL_ALL, builder);
 }
-void WebServer::text_json_(text::Text *obj, const std::string &value, JsonDetail start_config,
-                           json::JsonBuilder &builder) {
+void WebServer::text_json_(text::Text *obj, JsonDetail start_config, json::JsonBuilder &builder) {
   JsonObject root = builder.root();
+  const std::string &value = obj->state;
 
   // Not linked: the main loop can rewrite the state before the document is serialized
   const JsonString copied_value(value.c_str(), value.size());
@@ -1297,48 +1131,27 @@ void WebServer::text_json_(text::Text *obj, const std::string &value, JsonDetail
 #ifdef USE_SELECT
 void WebServer::on_select_update(select::Select *obj) { this->send_state_event_(obj, select_state_json_generator); }
 void WebServer::handle_select_request(AsyncWebServerRequest *request, const UrlMatch &match) {
-  for (auto *obj : App.get_selects()) {
-    auto entity_match = match.match_entity(obj);
-    if (!entity_match.matched)
-      continue;
-
-    if (request->method() == HTTP_GET && entity_match.action_is_empty) {
-      auto detail = get_request_detail(request);
-      json::JsonBuilder builder;
-      this->select_json_(obj, obj->has_state() ? obj->current_option() : StringRef(), detail, builder);
-      send_json(request, builder);
-      return;
-    }
-
-    if (!match.method_equals(ESPHOME_F("set"))) {
-      request->send(404);
-      return;
-    }
-
-    auto call = obj->make_call();
-    parse_cstr_param_(
-        request, ESPHOME_F("option"), call,
-        static_cast<select::SelectCall &(select::SelectCall::*)(const char *, size_t)>(&decltype(call)::set_option));
-
-    DEFER_ACTION(call, call.perform());
-    request->send(200);
+  auto *obj = this->find_post_target_(request, App.get_selects(), match, select_state_json_generator,
+                                      select_all_json_generator, ESPHOME_F("set"));
+  if (obj == nullptr)
     return;
-  }
-  request->send(404);
+
+  auto call = obj->make_call();
+  parse_cstr_param_(request, ESPHOME_F("option"), call, &decltype(call)::set_option);
+
+  DEFER_ACTION(call, call.perform());
+  request->send(200);
 }
 void WebServer::select_state_json_generator(WebServer *web_server, void *source, json::JsonBuilder &builder) {
-  auto *obj = (select::Select *) (source);
-  web_server->select_json_(obj, obj->has_state() ? obj->current_option() : StringRef(), DETAIL_STATE, builder);
+  web_server->select_json_((select::Select *) (source), DETAIL_STATE, builder);
 }
 void WebServer::select_all_json_generator(WebServer *web_server, void *source, json::JsonBuilder &builder) {
-  auto *obj = (select::Select *) (source);
-  web_server->select_json_(obj, obj->has_state() ? obj->current_option() : StringRef(), DETAIL_ALL, builder);
+  web_server->select_json_((select::Select *) (source), DETAIL_ALL, builder);
 }
-void WebServer::select_json_(select::Select *obj, StringRef value, JsonDetail start_config,
-                             json::JsonBuilder &builder) {
+void WebServer::select_json_(select::Select *obj, JsonDetail start_config, json::JsonBuilder &builder) {
   JsonObject root = builder.root();
 
-  const JsonString state = linked(value);
+  const JsonString state = linked(obj->has_state() ? obj->current_option() : StringRef());
   set_json_icon_state_value(root, obj, ESPHOME_F("select"), state, state, start_config);
   if (start_config == DETAIL_ALL) {
     JsonArray opt = root[ESPHOME_F("option")].to<JsonArray>();
@@ -1353,55 +1166,31 @@ void WebServer::select_json_(select::Select *obj, StringRef value, JsonDetail st
 #ifdef USE_CLIMATE
 void WebServer::on_climate_update(climate::Climate *obj) { this->send_state_event_(obj, climate_state_json_generator); }
 void WebServer::handle_climate_request(AsyncWebServerRequest *request, const UrlMatch &match) {
-  for (auto *obj : App.get_climates()) {
-    auto entity_match = match.match_entity(obj);
-    if (!entity_match.matched)
-      continue;
-
-    if (request->method() == HTTP_GET && entity_match.action_is_empty) {
-      auto detail = get_request_detail(request);
-      json::JsonBuilder builder;
-      this->climate_json_(obj, detail, builder);
-      send_json(request, builder);
-      return;
-    }
-
-    if (!match.method_equals(ESPHOME_F("set"))) {
-      request->send(404);
-      return;
-    }
-
-    auto call = obj->make_call();
-
-    // Parse string mode parameters
-    parse_cstr_param_(
-        request, ESPHOME_F("mode"), call,
-        static_cast<climate::ClimateCall &(climate::ClimateCall::*)(const char *, size_t)>(&decltype(call)::set_mode));
-    parse_cstr_param_(request, ESPHOME_F("fan_mode"), call,
-                      static_cast<climate::ClimateCall &(climate::ClimateCall::*)(const char *, size_t)>(
-                          &decltype(call)::set_fan_mode));
-    parse_cstr_param_(request, ESPHOME_F("swing_mode"), call,
-                      static_cast<climate::ClimateCall &(climate::ClimateCall::*)(const char *, size_t)>(
-                          &decltype(call)::set_swing_mode));
-    parse_cstr_param_(request, ESPHOME_F("preset"), call,
-                      static_cast<climate::ClimateCall &(climate::ClimateCall::*)(const char *, size_t)>(
-                          &decltype(call)::set_preset));
-
-    // Parse temperature parameters
-    // static_cast needed to disambiguate overloaded setters (float vs optional<float>)
-    using ClimateCall = decltype(call);
-    parse_num_param_(request, ESPHOME_F("target_temperature_high"), call,
-                     static_cast<ClimateCall &(ClimateCall::*)(float)>(&ClimateCall::set_target_temperature_high));
-    parse_num_param_(request, ESPHOME_F("target_temperature_low"), call,
-                     static_cast<ClimateCall &(ClimateCall::*)(float)>(&ClimateCall::set_target_temperature_low));
-    parse_num_param_(request, ESPHOME_F("target_temperature"), call,
-                     static_cast<ClimateCall &(ClimateCall::*)(float)>(&ClimateCall::set_target_temperature));
-
-    DEFER_ACTION(call, call.perform());
-    request->send(200);
+  auto *obj = this->find_post_target_(request, App.get_climates(), match, climate_state_json_generator,
+                                      climate_all_json_generator, ESPHOME_F("set"));
+  if (obj == nullptr)
     return;
-  }
-  request->send(404);
+
+  auto call = obj->make_call();
+
+  // Parse string mode parameters
+  parse_cstr_param_(request, ESPHOME_F("mode"), call, &decltype(call)::set_mode);
+  parse_cstr_param_(request, ESPHOME_F("fan_mode"), call, &decltype(call)::set_fan_mode);
+  parse_cstr_param_(request, ESPHOME_F("swing_mode"), call, &decltype(call)::set_swing_mode);
+  parse_cstr_param_(request, ESPHOME_F("preset"), call, &decltype(call)::set_preset);
+
+  // Parse temperature parameters
+  // static_cast needed to disambiguate overloaded setters (float vs optional<float>)
+  using ClimateCall = decltype(call);
+  parse_num_param_(request, ESPHOME_F("target_temperature_high"), call,
+                   static_cast<ClimateCall &(ClimateCall::*)(float)>(&ClimateCall::set_target_temperature_high));
+  parse_num_param_(request, ESPHOME_F("target_temperature_low"), call,
+                   static_cast<ClimateCall &(ClimateCall::*)(float)>(&ClimateCall::set_target_temperature_low));
+  parse_num_param_(request, ESPHOME_F("target_temperature"), call,
+                   static_cast<ClimateCall &(ClimateCall::*)(float)>(&ClimateCall::set_target_temperature));
+
+  DEFER_ACTION(call, call.perform());
+  request->send(200);
 }
 void WebServer::climate_state_json_generator(WebServer *web_server, void *source, json::JsonBuilder &builder) {
   // NOLINTNEXTLINE(clang-analyzer-cplusplus.NewDeleteLeaks) false positive with ArduinoJson
@@ -1516,68 +1305,36 @@ void WebServer::climate_json_(climate::Climate *obj, JsonDetail start_config, js
 #endif
 
 #ifdef USE_LOCK
-enum LockAction : uint8_t { LOCK_ACTION_NONE, LOCK_ACTION_LOCK, LOCK_ACTION_UNLOCK, LOCK_ACTION_OPEN };
-
-static void execute_lock_action(lock::Lock *obj, LockAction action) {
-  switch (action) {
-    case LOCK_ACTION_LOCK:
-      obj->lock();
-      break;
-    case LOCK_ACTION_UNLOCK:
-      obj->unlock();
-      break;
-    case LOCK_ACTION_OPEN:
-      obj->open();
-      break;
-    default:
-      break;
-  }
-}
-
 void WebServer::on_lock_update(lock::Lock *obj) { this->send_state_event_(obj, lock_state_json_generator); }
 void WebServer::handle_lock_request(AsyncWebServerRequest *request, const UrlMatch &match) {
-  for (lock::Lock *obj : App.get_locks()) {
-    auto entity_match = match.match_entity(obj);
-    if (!entity_match.matched)
-      continue;
+  auto *obj =
+      this->find_post_target_(request, App.get_locks(), match, lock_state_json_generator, lock_all_json_generator);
+  if (obj == nullptr)
+    return;
 
-    if (request->method() == HTTP_GET && entity_match.action_is_empty) {
-      auto detail = get_request_detail(request);
-      json::JsonBuilder builder;
-      this->lock_json_(obj, obj->state, detail, builder);
-      send_json(request, builder);
-      return;
-    }
-
-    LockAction action = LOCK_ACTION_NONE;
-
-    if (match.method_equals(ESPHOME_F("lock"))) {
-      action = LOCK_ACTION_LOCK;
-    } else if (match.method_equals(ESPHOME_F("unlock"))) {
-      action = LOCK_ACTION_UNLOCK;
-    } else if (match.method_equals(ESPHOME_F("open"))) {
-      action = LOCK_ACTION_OPEN;
-    }
-
-    if (action != LOCK_ACTION_NONE) {
-      this->defer([obj, action]() { execute_lock_action(obj, action); });
-      request->send(200);
-    } else {
-      request->send(404);
-    }
+  static constexpr ActionEntry<lock::Lock, void, 8> ACTIONS[] PROGMEM = {
+      {"lock", &lock::Lock::lock},
+      {"unlock", &lock::Lock::unlock},
+      {"open", &lock::Lock::open},
+  };
+  auto action = find_action(match, ACTIONS);
+  if (action == nullptr) {
+    request->send(404);
     return;
   }
-  request->send(404);
+  // obj plus a member function pointer is 12 bytes, which the scheduler stores inline
+  this->defer([obj, action]() { (obj->*action)(); });
+  request->send(200);
 }
 void WebServer::lock_state_json_generator(WebServer *web_server, void *source, json::JsonBuilder &builder) {
-  web_server->lock_json_((lock::Lock *) (source), ((lock::Lock *) (source))->state, DETAIL_STATE, builder);
+  web_server->lock_json_((lock::Lock *) (source), DETAIL_STATE, builder);
 }
 void WebServer::lock_all_json_generator(WebServer *web_server, void *source, json::JsonBuilder &builder) {
-  web_server->lock_json_((lock::Lock *) (source), ((lock::Lock *) (source))->state, DETAIL_ALL, builder);
+  web_server->lock_json_((lock::Lock *) (source), DETAIL_ALL, builder);
 }
-void WebServer::lock_json_(lock::Lock *obj, lock::LockState value, JsonDetail start_config,
-                           json::JsonBuilder &builder) {
+void WebServer::lock_json_(lock::Lock *obj, JsonDetail start_config, json::JsonBuilder &builder) {
   JsonObject root = builder.root();
+  const lock::LockState value = obj->state;
 
   set_json_icon_state_value(root, obj, ESPHOME_F("lock"), linked(lock::lock_state_to_string(value)), value,
                             start_config);
@@ -1590,46 +1347,34 @@ void WebServer::lock_json_(lock::Lock *obj, lock::LockState value, JsonDetail st
 #ifdef USE_VALVE
 void WebServer::on_valve_update(valve::Valve *obj) { this->send_state_event_(obj, valve_state_json_generator); }
 void WebServer::handle_valve_request(AsyncWebServerRequest *request, const UrlMatch &match) {
-  for (valve::Valve *obj : App.get_valves()) {
-    auto entity_match = match.match_entity(obj);
-    if (!entity_match.matched)
-      continue;
+  auto *obj =
+      this->find_post_target_(request, App.get_valves(), match, valve_state_json_generator, valve_all_json_generator);
+  if (obj == nullptr)
+    return;
+  auto call = obj->make_call();
 
-    if (request->method() == HTTP_GET && entity_match.action_is_empty) {
-      auto detail = get_request_detail(request);
-      json::JsonBuilder builder;
-      this->valve_json_(obj, detail, builder);
-      send_json(request, builder);
-      return;
-    }
+  static constexpr ActionEntry<valve::ValveCall> ACTIONS[] PROGMEM = {
+      {"open", &valve::ValveCall::set_command_open},
+      {"close", &valve::ValveCall::set_command_close},
+      {"stop", &valve::ValveCall::set_command_stop},
+      {"toggle", &valve::ValveCall::set_command_toggle},
+  };
 
-    auto call = obj->make_call();
-
-    static constexpr ActionEntry<valve::ValveCall> ACTIONS[] PROGMEM = {
-        {"open", &valve::ValveCall::set_command_open},
-        {"close", &valve::ValveCall::set_command_close},
-        {"stop", &valve::ValveCall::set_command_stop},
-        {"toggle", &valve::ValveCall::set_command_toggle},
-    };
-
-    if (!run_action(match, call, ACTIONS) && !match.method_equals(ESPHOME_F("set"))) {
-      request->send(404);
-      return;
-    }
-
-    auto traits = obj->get_traits();
-    if (request->hasArg(ESPHOME_F("position")) && !traits.get_supports_position()) {
-      request->send(409);
-      return;
-    }
-
-    parse_num_param_(request, ESPHOME_F("position"), call, &decltype(call)::set_position);
-
-    DEFER_ACTION(call, call.perform());
-    request->send(200);
+  if (!run_action(match, call, ACTIONS) && !match.method_equals(ESPHOME_F("set"))) {
+    request->send(404);
     return;
   }
-  request->send(404);
+
+  auto traits = obj->get_traits();
+  if (request->hasArg(ESPHOME_F("position")) && !traits.get_supports_position()) {
+    request->send(409);
+    return;
+  }
+
+  parse_num_param_(request, ESPHOME_F("position"), call, &decltype(call)::set_position);
+
+  DEFER_ACTION(call, call.perform());
+  request->send(200);
 }
 void WebServer::valve_state_json_generator(WebServer *web_server, void *source, json::JsonBuilder &builder) {
   web_server->valve_json_((valve::Valve *) (source), DETAIL_STATE, builder);
@@ -1657,60 +1402,41 @@ void WebServer::on_alarm_control_panel_update(alarm_control_panel::AlarmControlP
   this->send_state_event_(obj, alarm_control_panel_state_json_generator);
 }
 void WebServer::handle_alarm_control_panel_request(AsyncWebServerRequest *request, const UrlMatch &match) {
-  for (alarm_control_panel::AlarmControlPanel *obj : App.get_alarm_control_panels()) {
-    auto entity_match = match.match_entity(obj);
-    if (!entity_match.matched)
-      continue;
+  auto *obj = this->find_post_target_(request, App.get_alarm_control_panels(), match,
+                                      alarm_control_panel_state_json_generator, alarm_control_panel_all_json_generator);
+  if (obj == nullptr)
+    return;
+  auto call = obj->make_call();
+  parse_cstr_param_(request, ESPHOME_F("code"), call, &decltype(call)::set_code);
 
-    if (request->method() == HTTP_GET && entity_match.action_is_empty) {
-      auto detail = get_request_detail(request);
-      json::JsonBuilder builder;
-      this->alarm_control_panel_json_(obj, obj->get_state(), detail, builder);
-      send_json(request, builder);
-      return;
-    }
+  static constexpr ActionEntry<alarm_control_panel::AlarmControlPanelCall> ACTIONS[] PROGMEM = {
+      {"disarm", &alarm_control_panel::AlarmControlPanelCall::disarm},
+      {"arm_away", &alarm_control_panel::AlarmControlPanelCall::arm_away},
+      {"arm_home", &alarm_control_panel::AlarmControlPanelCall::arm_home},
+      {"arm_night", &alarm_control_panel::AlarmControlPanelCall::arm_night},
+      {"arm_vacation", &alarm_control_panel::AlarmControlPanelCall::arm_vacation},
+  };
 
-    auto call = obj->make_call();
-    parse_cstr_param_(
-        request, ESPHOME_F("code"), call,
-        static_cast<alarm_control_panel::AlarmControlPanelCall &(alarm_control_panel::AlarmControlPanelCall::*)(
-            const char *, size_t)>(&decltype(call)::set_code));
-
-    static constexpr ActionEntry<alarm_control_panel::AlarmControlPanelCall> ACTIONS[] PROGMEM = {
-        {"disarm", &alarm_control_panel::AlarmControlPanelCall::disarm},
-        {"arm_away", &alarm_control_panel::AlarmControlPanelCall::arm_away},
-        {"arm_home", &alarm_control_panel::AlarmControlPanelCall::arm_home},
-        {"arm_night", &alarm_control_panel::AlarmControlPanelCall::arm_night},
-        {"arm_vacation", &alarm_control_panel::AlarmControlPanelCall::arm_vacation},
-    };
-
-    if (!run_action(match, call, ACTIONS)) {
-      request->send(404);
-      return;
-    }
-
-    DEFER_ACTION(call, call.perform());
-    request->send(200);
+  if (!run_action(match, call, ACTIONS)) {
+    request->send(404);
     return;
   }
-  request->send(404);
+
+  DEFER_ACTION(call, call.perform());
+  request->send(200);
 }
 void WebServer::alarm_control_panel_state_json_generator(WebServer *web_server, void *source,
                                                          json::JsonBuilder &builder) {
-  web_server->alarm_control_panel_json_((alarm_control_panel::AlarmControlPanel *) (source),
-                                        ((alarm_control_panel::AlarmControlPanel *) (source))->get_state(),
-                                        DETAIL_STATE, builder);
+  web_server->alarm_control_panel_json_((alarm_control_panel::AlarmControlPanel *) (source), DETAIL_STATE, builder);
 }
 void WebServer::alarm_control_panel_all_json_generator(WebServer *web_server, void *source,
                                                        json::JsonBuilder &builder) {
-  web_server->alarm_control_panel_json_((alarm_control_panel::AlarmControlPanel *) (source),
-                                        ((alarm_control_panel::AlarmControlPanel *) (source))->get_state(), DETAIL_ALL,
-                                        builder);
+  web_server->alarm_control_panel_json_((alarm_control_panel::AlarmControlPanel *) (source), DETAIL_ALL, builder);
 }
-void WebServer::alarm_control_panel_json_(alarm_control_panel::AlarmControlPanel *obj,
-                                          alarm_control_panel::AlarmControlPanelState value, JsonDetail start_config,
+void WebServer::alarm_control_panel_json_(alarm_control_panel::AlarmControlPanel *obj, JsonDetail start_config,
                                           json::JsonBuilder &builder) {
   JsonObject root = builder.root();
+  const alarm_control_panel::AlarmControlPanelState value = obj->get_state();
 
   set_json_icon_state_value(root, obj, ESPHOME_F("alarm_control_panel"),
                             linked(alarm_control_panel_state_to_string(value)), value, start_config);
@@ -1725,51 +1451,33 @@ void WebServer::on_water_heater_update(water_heater::WaterHeater *obj) {
   this->send_state_event_(obj, water_heater_state_json_generator);
 }
 void WebServer::handle_water_heater_request(AsyncWebServerRequest *request, const UrlMatch &match) {
-  for (water_heater::WaterHeater *obj : App.get_water_heaters()) {
-    auto entity_match = match.match_entity(obj);
-    if (!entity_match.matched)
-      continue;
-
-    if (request->method() == HTTP_GET && entity_match.action_is_empty) {
-      auto detail = get_request_detail(request);
-      json::JsonBuilder builder;
-      this->water_heater_json_(obj, detail, builder);
-      send_json(request, builder);
-      return;
-    }
-    if (!match.method_equals(ESPHOME_F("set"))) {
-      request->send(404);
-      return;
-    }
-    auto call = obj->make_call();
-    // Use base class reference for template deduction (make_call returns WaterHeaterCallInternal)
-    water_heater::WaterHeaterCall &base_call = call;
-
-    // Parse mode parameter
-    parse_cstr_param_(
-        request, ESPHOME_F("mode"), base_call,
-        static_cast<water_heater::WaterHeaterCall &(water_heater::WaterHeaterCall::*)(const char *, size_t)>(
-            &water_heater::WaterHeaterCall::set_mode));
-
-    // Parse temperature parameters
-    parse_num_param_(request, ESPHOME_F("target_temperature"), base_call,
-                     &water_heater::WaterHeaterCall::set_target_temperature);
-    parse_num_param_(request, ESPHOME_F("target_temperature_low"), base_call,
-                     &water_heater::WaterHeaterCall::set_target_temperature_low);
-    parse_num_param_(request, ESPHOME_F("target_temperature_high"), base_call,
-                     &water_heater::WaterHeaterCall::set_target_temperature_high);
-
-    // Parse away mode parameter
-    parse_bool_param_(request, ESPHOME_F("away"), base_call, &water_heater::WaterHeaterCall::set_away);
-
-    // Parse on/off parameter
-    parse_bool_param_(request, ESPHOME_F("is_on"), base_call, &water_heater::WaterHeaterCall::set_on);
-
-    DEFER_ACTION(call, call.perform());
-    request->send(200);
+  auto *obj = this->find_post_target_(request, App.get_water_heaters(), match, water_heater_state_json_generator,
+                                      water_heater_all_json_generator, ESPHOME_F("set"));
+  if (obj == nullptr)
     return;
-  }
-  request->send(404);
+  auto call = obj->make_call();
+  // Use base class reference for template deduction (make_call returns WaterHeaterCallInternal)
+  water_heater::WaterHeaterCall &base_call = call;
+
+  // Parse mode parameter
+  parse_cstr_param_(request, ESPHOME_F("mode"), base_call, &water_heater::WaterHeaterCall::set_mode);
+
+  // Parse temperature parameters
+  parse_num_param_(request, ESPHOME_F("target_temperature"), base_call,
+                   &water_heater::WaterHeaterCall::set_target_temperature);
+  parse_num_param_(request, ESPHOME_F("target_temperature_low"), base_call,
+                   &water_heater::WaterHeaterCall::set_target_temperature_low);
+  parse_num_param_(request, ESPHOME_F("target_temperature_high"), base_call,
+                   &water_heater::WaterHeaterCall::set_target_temperature_high);
+
+  // Parse away mode parameter
+  parse_bool_param_(request, ESPHOME_F("away"), base_call, &water_heater::WaterHeaterCall::set_away);
+
+  // Parse on/off parameter
+  parse_bool_param_(request, ESPHOME_F("is_on"), base_call, &water_heater::WaterHeaterCall::set_on);
+
+  DEFER_ACTION(call, call.perform());
+  request->send(200);
 }
 
 void WebServer::water_heater_state_json_generator(WebServer *web_server, void *source, json::JsonBuilder &builder) {
@@ -1832,11 +1540,10 @@ void WebServer::water_heater_json_(water_heater::WaterHeater *obj, JsonDetail st
 #ifdef USE_INFRARED
 void WebServer::handle_infrared_request(AsyncWebServerRequest *request, const UrlMatch &match) {
   for (infrared::Infrared *obj : App.get_infrareds()) {
-    auto entity_match = match.match_entity(obj);
-    if (!entity_match.matched)
+    if (!match.match_entity(obj))
       continue;
 
-    if (request->method() == HTTP_GET && entity_match.action_is_empty) {
+    if (request->method() == HTTP_GET) {
       auto detail = get_request_detail(request);
       json::JsonBuilder builder;
       this->infrared_json_(obj, detail, builder);
@@ -1921,11 +1628,10 @@ void WebServer::infrared_json_(infrared::Infrared *obj, JsonDetail start_config,
 #ifdef USE_RADIO_FREQUENCY
 void WebServer::handle_radio_frequency_request(AsyncWebServerRequest *request, const UrlMatch &match) {
   for (radio_frequency::RadioFrequency *obj : App.get_radio_frequencies()) {
-    auto entity_match = match.match_entity(obj);
-    if (!entity_match.matched)
+    if (!match.match_entity(obj))
       continue;
 
-    if (request->method() == HTTP_GET && entity_match.action_is_empty) {
+    if (request->method() == HTTP_GET) {
       auto detail = get_request_detail(request);
       json::JsonBuilder builder;
       this->radio_frequency_json_(obj, detail, builder);
@@ -2018,21 +1724,9 @@ void WebServer::radio_frequency_json_(radio_frequency::RadioFrequency *obj, Json
 void WebServer::on_event(event::Event *obj) { this->send_state_event_(obj, event_state_json_generator); }
 
 void WebServer::handle_event_request(AsyncWebServerRequest *request, const UrlMatch &match) {
-  for (event::Event *obj : App.get_events()) {
-    auto entity_match = match.match_entity(obj);
-    if (!entity_match.matched)
-      continue;
-
-    // Note: request->method() is always HTTP_GET here (canHandle ensures this)
-    if (entity_match.action_is_empty) {
-      auto detail = get_request_detail(request);
-      json::JsonBuilder builder;
-      this->event_json_(obj, detail, builder);
-      send_json(request, builder);
-      return;
-    }
-  }
-  request->send(404);
+  // Only GET reaches here (canHandle ensures this)
+  if (auto *obj = find_entity(request, App.get_events(), match))
+    this->send_entity_json_(request, obj, event_state_json_generator, event_all_json_generator);
 }
 
 void WebServer::event_state_json_generator(WebServer *web_server, void *source, json::JsonBuilder &builder) {
@@ -2066,29 +1760,13 @@ void WebServer::event_json_(event::Event *obj, JsonDetail start_config, json::Js
 #ifdef USE_UPDATE
 void WebServer::on_update(update::UpdateEntity *obj) { this->send_state_event_(obj, update_state_json_generator); }
 void WebServer::handle_update_request(AsyncWebServerRequest *request, const UrlMatch &match) {
-  for (update::UpdateEntity *obj : App.get_updates()) {
-    auto entity_match = match.match_entity(obj);
-    if (!entity_match.matched)
-      continue;
-
-    if (request->method() == HTTP_GET && entity_match.action_is_empty) {
-      auto detail = get_request_detail(request);
-      json::JsonBuilder builder;
-      this->update_json_(obj, detail, builder);
-      send_json(request, builder);
-      return;
-    }
-
-    if (!match.method_equals(ESPHOME_F("install"))) {
-      request->send(404);
-      return;
-    }
-
-    DEFER_ACTION(obj, obj->perform());
-    request->send(200);
+  auto *obj = this->find_post_target_(request, App.get_updates(), match, update_state_json_generator,
+                                      update_all_json_generator, ESPHOME_F("install"));
+  if (obj == nullptr)
     return;
-  }
-  request->send(404);
+
+  DEFER_ACTION(obj, obj->perform());
+  request->send(200);
 }
 void WebServer::update_state_json_generator(WebServer *web_server, void *source, json::JsonBuilder &builder) {
   // NOLINTNEXTLINE(clang-analyzer-cplusplus.NewDeleteLeaks) false positive with ArduinoJson

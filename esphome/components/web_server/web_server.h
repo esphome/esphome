@@ -8,6 +8,7 @@
 // The host only builds sse_chunk.cpp for unit tests, but other tests can define USE_WEBSERVER there
 #if defined(USE_WEBSERVER) && (defined(USE_ESP32) || defined(USE_ARDUINO))
 #include "event_source.h"
+#include "esphome/core/application.h"
 #include "esphome/core/component.h"
 #include "esphome/core/entity_base.h"
 #include "esphome/core/entity_includes.h"
@@ -55,12 +56,6 @@ using ParamNameType = ProgmemStr;
 // yield() from sys context causes a panic in the Arduino core.
 #define DEFER_ACTION(capture, action) this->defer([capture]() mutable { action; })
 
-/// Result of matching a URL against an entity
-struct EntityMatchResult {
-  bool matched;          ///< True if entity matched the URL
-  bool action_is_empty;  ///< True if no action/method segment in URL
-};
-
 /// Internal helper struct that is used to parse incoming URLs
 struct UrlMatch {
   // User-provided so GCC stores the defaults instead of copying a constant, which is RAM on ESP8266
@@ -82,9 +77,8 @@ struct UrlMatch {
   bool method_equals(const __FlashStringHelper *str) const { return this->method == str; }
 #endif
 
-  /// Match entity by name; internal entities match only if include_internal is set
-  /// Returns EntityMatchResult with match status and whether action segment is empty
-  EntityMatchResult match_entity(EntityBase *entity) const;
+  /// Whether the URL names entity; internal entities match only if include_internal is set
+  bool match_entity(EntityBase *entity) const;
 };
 
 #ifdef USE_WEBSERVER_SORTING
@@ -232,7 +226,7 @@ class WebServer final : public Component, public AsyncWebHandler {
   /// Handle a button request under '/button/<id>/press'.
   void handle_button_request(AsyncWebServerRequest *request, const UrlMatch &match);
 
-  // Buttons are stateless, so there is no button_state_json_generator
+  static void button_state_json_generator(WebServer *web_server, void *source, json::JsonBuilder &builder);
   static void button_all_json_generator(WebServer *web_server, void *source, json::JsonBuilder &builder);
 #endif
 
@@ -449,24 +443,39 @@ class WebServer final : public Component, public AsyncWebHandler {
 
   void add_sorting_info_(JsonObject &root, EntityBase *entity);
 
+  // Answers a GET for one entity: its state, or everything about it with ?detail=all
+  void send_entity_json_(AsyncWebServerRequest *request, void *source, message_generator_t *state_generator,
+                         message_generator_t *all_generator);
+  // The entity a POST acts on, or nullptr once the request is answered: 404 when no entity matches or the
+  // action is not the required one, the entity's JSON for a GET
+  template<typename T, size_t N>
+  T *find_post_target_(AsyncWebServerRequest *request, const AppList<T, N> &list, const UrlMatch &match,
+                       message_generator_t *state_generator, message_generator_t *all_generator,
+                       ProgmemStr action = nullptr);
+  // The part of find_post_target_ that does not depend on the entity type
+  bool is_post_target_(AsyncWebServerRequest *request, const UrlMatch &match, void *source,
+                       message_generator_t *state_generator, message_generator_t *all_generator, ProgmemStr action);
+  // Applies the required "value" argument of POST .../set through setter; 409 when it is missing
+  template<typename Call> using TextSetter = Call &(Call::*)(const char *, size_t);
+  template<typename Call> void set_text_value_(AsyncWebServerRequest *request, Call call, TextSetter<Call> setter);
+
 #ifdef USE_LIGHT
-  // Helper to parse and apply a float parameter with optional scaling
+  // Applies a 0-255 color or brightness parameter as 0-1
   template<typename T, typename Ret>
-  void parse_light_param_(AsyncWebServerRequest *request, ParamNameType param_name, T &call, Ret (T::*setter)(float),
-                          float scale = 1.0f) {
+  void parse_color_param_(AsyncWebServerRequest *request, ParamNameType param_name, T &call, Ret (T::*setter)(float)) {
     auto value = parse_number<float>(request->arg(param_name).c_str());
     if (value.has_value()) {
-      (call.*setter)(*value / scale);
+      (call.*setter)(*value / 255.0f);
     }
   }
 
-  // Helper to parse and apply a uint32_t parameter with optional scaling
+  // Applies a parameter in whole seconds as milliseconds
   template<typename T, typename Ret>
-  void parse_light_param_uint_(AsyncWebServerRequest *request, ParamNameType param_name, T &call,
-                               Ret (T::*setter)(uint32_t), uint32_t scale = 1) {
+  void parse_seconds_param_(AsyncWebServerRequest *request, ParamNameType param_name, T &call,
+                            Ret (T::*setter)(uint32_t)) {
     auto value = parse_number<uint32_t>(request->arg(param_name).c_str());
     if (value.has_value()) {
-      (call.*setter)(*value * scale);
+      (call.*setter)(*value * 1000);
     }
   }
 #endif
@@ -536,17 +545,16 @@ class WebServer final : public Component, public AsyncWebHandler {
 
  private:
 #ifdef USE_SENSOR
-  void sensor_json_(sensor::Sensor *obj, float value, JsonDetail start_config, json::JsonBuilder &builder);
+  void sensor_json_(sensor::Sensor *obj, JsonDetail start_config, json::JsonBuilder &builder);
 #endif
 #ifdef USE_SWITCH
-  void switch_json_(switch_::Switch *obj, bool value, JsonDetail start_config, json::JsonBuilder &builder);
+  void switch_json_(switch_::Switch *obj, JsonDetail start_config, json::JsonBuilder &builder);
 #endif
 #ifdef USE_BUTTON
   void button_json_(button::Button *obj, JsonDetail start_config, json::JsonBuilder &builder);
 #endif
 #ifdef USE_BINARY_SENSOR
-  void binary_sensor_json_(binary_sensor::BinarySensor *obj, bool value, JsonDetail start_config,
-                           json::JsonBuilder &builder);
+  void binary_sensor_json_(binary_sensor::BinarySensor *obj, JsonDetail start_config, json::JsonBuilder &builder);
 #endif
 #ifdef USE_FAN
   void fan_json_(fan::Fan *obj, JsonDetail start_config, json::JsonBuilder &builder);
@@ -555,8 +563,7 @@ class WebServer final : public Component, public AsyncWebHandler {
   void light_json_(light::LightState *obj, JsonDetail start_config, json::JsonBuilder &builder);
 #endif
 #ifdef USE_TEXT_SENSOR
-  void text_sensor_json_(text_sensor::TextSensor *obj, const std::string &value, JsonDetail start_config,
-                         json::JsonBuilder &builder);
+  void text_sensor_json_(text_sensor::TextSensor *obj, JsonDetail start_config, json::JsonBuilder &builder);
 #endif
 #ifdef USE_COVER
   void cover_json_(cover::Cover *obj, JsonDetail start_config, json::JsonBuilder &builder);
@@ -574,23 +581,22 @@ class WebServer final : public Component, public AsyncWebHandler {
   void datetime_json_(datetime::DateTimeEntity *obj, JsonDetail start_config, json::JsonBuilder &builder);
 #endif
 #ifdef USE_TEXT
-  void text_json_(text::Text *obj, const std::string &value, JsonDetail start_config, json::JsonBuilder &builder);
+  void text_json_(text::Text *obj, JsonDetail start_config, json::JsonBuilder &builder);
 #endif
 #ifdef USE_SELECT
-  void select_json_(select::Select *obj, StringRef value, JsonDetail start_config, json::JsonBuilder &builder);
+  void select_json_(select::Select *obj, JsonDetail start_config, json::JsonBuilder &builder);
 #endif
 #ifdef USE_CLIMATE
   void climate_json_(climate::Climate *obj, JsonDetail start_config, json::JsonBuilder &builder);
 #endif
 #ifdef USE_LOCK
-  void lock_json_(lock::Lock *obj, lock::LockState value, JsonDetail start_config, json::JsonBuilder &builder);
+  void lock_json_(lock::Lock *obj, JsonDetail start_config, json::JsonBuilder &builder);
 #endif
 #ifdef USE_VALVE
   void valve_json_(valve::Valve *obj, JsonDetail start_config, json::JsonBuilder &builder);
 #endif
 #ifdef USE_ALARM_CONTROL_PANEL
-  void alarm_control_panel_json_(alarm_control_panel::AlarmControlPanel *obj,
-                                 alarm_control_panel::AlarmControlPanelState value, JsonDetail start_config,
+  void alarm_control_panel_json_(alarm_control_panel::AlarmControlPanel *obj, JsonDetail start_config,
                                  json::JsonBuilder &builder);
 #endif
 #ifdef USE_EVENT
