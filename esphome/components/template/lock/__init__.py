@@ -56,7 +56,7 @@ async def to_code(config):
             config[CONF_LAMBDA], [], return_type=cg.optional.template(lock.LockState)
         )
         cg.add(var.set_state_lambda(template_))
-    # Stopped before the next action runs, so a stop from inside ends the rest
+    # Stopped by the next command
     for key in (CONF_UNLOCK_ACTION, CONF_LOCK_ACTION, CONF_OPEN_ACTION):
         if (conf := config.get(key)) is not None:
             target = await automation.build_trigger_target([], conf, stoppable=True)

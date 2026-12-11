@@ -84,7 +84,7 @@ async def to_code(config):
             config[CONF_TILT_LAMBDA], [], return_type=cg.optional.template(float)
         )
         cg.add(var.set_tilt_lambda(tilt_template_))
-    # Position, tilt and stop tilt are stopped before the next command, so a stop from inside ends the rest
+    # Stoppable: stopped by the next command
     for key, args, stoppable in (
         (CONF_OPEN_ACTION, [], False),
         (CONF_CLOSE_ACTION, [], False),

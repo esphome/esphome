@@ -66,7 +66,7 @@ async def to_code(config):
             config[CONF_LAMBDA], [], return_type=cg.optional.template(bool)
         )
         cg.add(var.set_state_lambda(template_))
-    # Stopped before the next action runs, so a stop from inside ends the rest
+    # Stopped by the next command
     for key in (CONF_TURN_OFF_ACTION, CONF_TURN_ON_ACTION):
         if (conf := config.get(key)) is not None:
             target = await automation.build_trigger_target([], conf, stoppable=True)

@@ -51,8 +51,7 @@ void TemplateClimate::control(const climate::ClimateCall &call) {
     if (this->optimistic_)
       this->mode = *mode;
 #ifdef USE_TEMPLATE_CLIMATE_SET_MODE_ACTION
-    if (this->set_mode_action_ != nullptr)
-      this->set_mode_action_(*mode);
+    call_(this->set_mode_action_, *mode);
 #endif
   }
 
@@ -60,8 +59,7 @@ void TemplateClimate::control(const climate::ClimateCall &call) {
     if (this->optimistic_)
       this->target_temperature = *target_temp;
 #ifdef USE_TEMPLATE_CLIMATE_SET_TARGET_TEMPERATURE_ACTION
-    if (this->set_target_temperature_action_ != nullptr)
-      this->set_target_temperature_action_(*target_temp);
+    call_(this->set_target_temperature_action_, *target_temp);
 #endif
   }
 
@@ -69,8 +67,7 @@ void TemplateClimate::control(const climate::ClimateCall &call) {
     if (this->optimistic_)
       this->target_temperature_low = *target_temp_low;
 #ifdef USE_TEMPLATE_CLIMATE_SET_TARGET_TEMPERATURE_LOW_ACTION
-    if (this->set_target_temperature_low_action_ != nullptr)
-      this->set_target_temperature_low_action_(*target_temp_low);
+    call_(this->set_target_temperature_low_action_, *target_temp_low);
 #endif
   }
 
@@ -78,8 +75,7 @@ void TemplateClimate::control(const climate::ClimateCall &call) {
     if (this->optimistic_)
       this->target_temperature_high = *target_temp_high;
 #ifdef USE_TEMPLATE_CLIMATE_SET_TARGET_TEMPERATURE_HIGH_ACTION
-    if (this->set_target_temperature_high_action_ != nullptr)
-      this->set_target_temperature_high_action_(*target_temp_high);
+    call_(this->set_target_temperature_high_action_, *target_temp_high);
 #endif
   }
 
@@ -87,8 +83,7 @@ void TemplateClimate::control(const climate::ClimateCall &call) {
     if (this->optimistic_)
       this->target_humidity = *target_humidity;
 #ifdef USE_TEMPLATE_CLIMATE_SET_TARGET_HUMIDITY_ACTION
-    if (this->set_target_humidity_action_ != nullptr)
-      this->set_target_humidity_action_(*target_humidity);
+    call_(this->set_target_humidity_action_, *target_humidity);
 #endif
   }
 
@@ -96,8 +91,7 @@ void TemplateClimate::control(const climate::ClimateCall &call) {
     if (this->optimistic_)
       this->set_fan_mode_(*fan_mode);
 #ifdef USE_TEMPLATE_CLIMATE_SET_FAN_MODE_ACTION
-    if (this->set_fan_mode_action_ != nullptr)
-      this->set_fan_mode_action_(*fan_mode);
+    call_(this->set_fan_mode_action_, *fan_mode);
 #endif
   }
 
@@ -105,8 +99,7 @@ void TemplateClimate::control(const climate::ClimateCall &call) {
     if (this->optimistic_)
       this->set_custom_fan_mode_(call.get_custom_fan_mode());
 #ifdef USE_TEMPLATE_CLIMATE_SET_CUSTOM_FAN_MODE_ACTION
-    if (this->set_custom_fan_mode_action_ != nullptr)
-      this->set_custom_fan_mode_action_(call.get_custom_fan_mode());
+    call_(this->set_custom_fan_mode_action_, call.get_custom_fan_mode());
 #endif
   }
 
@@ -114,8 +107,7 @@ void TemplateClimate::control(const climate::ClimateCall &call) {
     if (this->optimistic_)
       this->swing_mode = *swing_mode;
 #ifdef USE_TEMPLATE_CLIMATE_SET_SWING_MODE_ACTION
-    if (this->set_swing_mode_action_ != nullptr)
-      this->set_swing_mode_action_(*swing_mode);
+    call_(this->set_swing_mode_action_, *swing_mode);
 #endif
   }
 
@@ -123,8 +115,7 @@ void TemplateClimate::control(const climate::ClimateCall &call) {
     if (this->optimistic_)
       this->set_preset_(*preset);
 #ifdef USE_TEMPLATE_CLIMATE_SET_PRESET_ACTION
-    if (this->set_preset_action_ != nullptr)
-      this->set_preset_action_(*preset);
+    call_(this->set_preset_action_, *preset);
 #endif
   }
 
@@ -132,8 +123,7 @@ void TemplateClimate::control(const climate::ClimateCall &call) {
     if (this->optimistic_)
       this->set_custom_preset_(call.get_custom_preset());
 #ifdef USE_TEMPLATE_CLIMATE_SET_CUSTOM_PRESET_ACTION
-    if (this->set_custom_preset_action_ != nullptr)
-      this->set_custom_preset_action_(call.get_custom_preset());
+    call_(this->set_custom_preset_action_, call.get_custom_preset());
 #endif
   }
 
