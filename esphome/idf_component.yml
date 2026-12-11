@@ -95,10 +95,15 @@ dependencies:
     version: "1.1.0"
     rules:
       - if: "idf_version >=6.0.0 && target in [esp32, esp32p4]"
+  # arduino-esp32 4.x requires espressif/w5500 ^1.0.1
   espressif/w5500:
-    version: "1.0.1"
+    version: "2.0.1"
     rules:
       - if: "idf_version >=6.0.0"
+    matches:
+      - if: "$ESPHOME_ARDUINO_COMPONENT == 1"
+        version: "1.0.1"
+      - if: "$ESPHOME_ARDUINO_COMPONENT == 0"
   espressif/dm9051:
     version: "1.1.1"
     rules:
@@ -128,7 +133,7 @@ dependencies:
       - if: "idf_version >=6.0.0 && target in [esp32s2, esp32s3, esp32s31, esp32p4, esp32h4]"
   # Keep in sync with esphome/components/usb_audio/__init__.py
   espressif/usb_host_uac:
-    version: "1.5.0"
+    version: "1.5.1"
     rules:
       - if: "target in [esp32s2, esp32s3, esp32s31, esp32p4, esp32h4]"
   esp32async/asynctcp:

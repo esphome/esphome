@@ -8034,7 +8034,7 @@ def test_compile_program_espidf_idedata_failure_does_not_fail_build(
         patch("esphome.espidf.toolchain.run_compile", return_value=0),
         patch("esphome.espidf.toolchain.create_factory_bin"),
         patch("esphome.espidf.toolchain.create_ota_bin"),
-        patch("esphome.espidf.toolchain.create_elf_copy"),
+        patch("esphome.espidf.toolchain.check_elf"),
         patch("esphome.espidf.toolchain.get_idedata", side_effect=error),
         patch("esphome.__main__._check_and_emit_build_info"),
     ):
@@ -8055,7 +8055,7 @@ def test_compile_program_espidf_idedata_success_is_silent(
         patch("esphome.espidf.toolchain.run_compile", return_value=0),
         patch("esphome.espidf.toolchain.create_factory_bin"),
         patch("esphome.espidf.toolchain.create_ota_bin"),
-        patch("esphome.espidf.toolchain.create_elf_copy"),
+        patch("esphome.espidf.toolchain.check_elf"),
         patch("esphome.espidf.toolchain.get_idedata", return_value={"cc_path": "x"}),
         patch("esphome.__main__._check_and_emit_build_info"),
     ):
@@ -8093,7 +8093,7 @@ def test_compile_program_espidf_idedata_none_warns(
         patch("esphome.espidf.toolchain.run_compile", return_value=0),
         patch("esphome.espidf.toolchain.create_factory_bin"),
         patch("esphome.espidf.toolchain.create_ota_bin"),
-        patch("esphome.espidf.toolchain.create_elf_copy"),
+        patch("esphome.espidf.toolchain.check_elf"),
         patch("esphome.espidf.toolchain.get_idedata", return_value=None),
         patch("esphome.__main__._check_and_emit_build_info"),
     ):

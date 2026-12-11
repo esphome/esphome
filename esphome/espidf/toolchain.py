@@ -605,7 +605,7 @@ def _builtin_component_cache_path() -> Path | None:
     if not _esphome_manages_idf():
         return None
     target = variant_to_idf_target(CORE.data[KEY_ESP32][KEY_VARIANT])
-    return _get_idf_path() / ".esphome_component_lists" / f"{target}.json"
+    return _get_idf_path() / ".esphome_component_lists_v2" / f"{target}.json"
 
 
 def load_cached_builtin_components() -> list[str] | None:
@@ -939,7 +939,7 @@ def run_compile(config, verbose: bool) -> int:
     if rc == 0:
         size_json = CORE.relative_build_path("build", "esp_idf_size.json")
         partitions = CORE.relative_build_path("partitions.csv")
-        print_summary(size_json, partitions, get_built_elf_path())
+        print_summary(size_json, partitions, get_elf_path())
     return rc
 
 
@@ -976,26 +976,10 @@ def get_ota_firmware_path() -> Path:
     return build_dir / "firmware.ota.bin"
 
 
-def get_built_elf_path() -> Path:
-    """Path to the ELF the build writes directly, ``<build>/<name>.elf``.
-
-    Exists as soon as the build finishes, unlike the ``firmware.elf``
-    copy that ``create_elf_copy`` makes later.
-    """
+def get_elf_path() -> Path:
+    """Get the path to the firmware ELF file, ``<build>/<name>.elf``."""
     build_dir = CORE.relative_build_path("build")
     return build_dir / f"{CORE.name}.elf"
-
-
-def get_elf_path() -> Path:
-    """Get the path to the firmware ELF file.
-
-    The build writes ``<build>/<name>.elf`` directly; this returns the
-    ``<build>/firmware.elf`` copy created by ``create_elf_copy`` so
-    the dashboard's "download ELF" link can find it under the
-    PlatformIO-convention name.
-    """
-    build_dir = CORE.relative_build_path("build")
-    return build_dir / "firmware.elf"
 
 
 def get_cmake_cache_value(var_name: str) -> str | None:
@@ -1128,20 +1112,10 @@ def create_ota_bin() -> bool:
     return True
 
 
-def create_elf_copy() -> bool:
-    """Copy the ELF binary to firmware.elf for dashboard compatibility.
-
-    The build writes the ELF at ``<build>/<name>.elf``; the dashboard's
-    "download ELF" link requests the literal filename ``firmware.elf``
-    (PlatformIO convention), so copy it to that name.
-    """
-    src_elf = get_built_elf_path()
-    dst_elf = get_elf_path()
-
-    if not src_elf.is_file():
-        _LOGGER.warning("ELF not found: %s", src_elf)
+def check_elf() -> bool:
+    """Check the build wrote the ELF."""
+    elf = get_elf_path()
+    if not elf.is_file():
+        _LOGGER.warning("ELF not found: %s", elf)
         return False
-
-    shutil.copy(src_elf, dst_elf)
-    _LOGGER.info("Created: %s", dst_elf)
     return True
