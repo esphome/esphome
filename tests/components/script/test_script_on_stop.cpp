@@ -60,7 +60,7 @@ TEST_F(QueueingScriptOnStopTest, StopBetweenQueuedRunsFiresOnStop) {
   this->script_.execute();
   this->script_.execute();
   this->hold_.release();
-  ASSERT_FALSE(this->script_.is_running());
+  ASSERT_EQ(this->hold_.plays, 1);  // the queued run has not started yet
 
   this->script_.stop();
   EXPECT_EQ(this->on_stop_calls_, 1);
