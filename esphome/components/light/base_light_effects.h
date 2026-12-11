@@ -138,7 +138,7 @@ class LambdaLightEffect : public LightEffect {
   bool initial_run_;
 };
 
-class AutomationLightEffect : public LightEffect {
+class AutomationLightEffect final : public LightEffect {
  public:
   AutomationLightEffect(const char *name, TriggerTarget<> sequence) : LightEffect(name), sequence_(sequence) {}
   void stop() override { this->sequence_.stop_action(); }

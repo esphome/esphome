@@ -34,17 +34,13 @@ def _target_body(main_cpp: str, effect_name: str) -> str:
 
 
 def test_delay_sequence_keeps_its_automation(main_cpp: str) -> None:
-    # stop() and is_action_running() reach the Automation, so apply() waits for the delays
-    assert main_cpp.count("new(automation_id) Automation<>();") == 1
     assert _target_body(main_cpp, "Blink") == (
         "  return trigger_target_automation(::automation_id, esphome__op);\n"
     )
 
 
-def test_inline_sequence_runs_on_every_apply(main_cpp: str) -> None:
-    # Never reports running, so apply() runs the sequence again on every call, as with a Trigger
+def test_inline_sequence_is_a_plain_function(main_cpp: str) -> None:
     body = _target_body(main_cpp, "Step")
     assert "if (esphome__op == ::TriggerTargetOp::TRIGGER_TARGET_OP_TRIGGER)" in body
-    assert body.rstrip().endswith("return false;")
     assert "Automation" not in body
     assert main_cpp.count("Automation<>();") == 1

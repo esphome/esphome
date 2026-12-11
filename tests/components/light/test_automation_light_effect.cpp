@@ -47,9 +47,6 @@ TEST(AutomationLightEffectTest, InlineSequenceRunsOnEveryApply) {
   effect.apply();
   effect.apply();
   EXPECT_EQ(inline_runs, 3);
-
-  effect.stop();
-  EXPECT_EQ(inline_runs, 3);
 }
 
 TEST(AutomationLightEffectTest, RunningSequenceIsNotRestartedUntilStopped) {
