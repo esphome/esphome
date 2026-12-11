@@ -13,6 +13,7 @@
 #include <list>
 #include <tuple>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace esphome {
@@ -92,13 +93,17 @@ template<size_t N, typename... Ts> class XorCondition : public Condition<Ts...> 
   std::array<Condition<Ts...> *, N> conditions_{};
 };
 
+// A callable larger than one pointer, or mutable, is moved to the heap and never freed;
+// create these once at setup.
 template<typename... Ts> class LambdaCondition : public Condition<Ts...> {
  public:
-  explicit LambdaCondition(std::function<bool(Ts...)> &&f) : f_(std::move(f)) {}
-  bool check(const Ts &...x) override { return this->f_(x...); }
+  template<typename F>
+    requires std::is_invocable_r_v<bool, std::decay_t<F> &, Ts &...>
+  explicit LambdaCondition(F &&f) : f_(Callback<bool(Ts...)>::create(std::forward<F>(f))) {}
+  bool check(const Ts &...x) override { return this->f_.call(x...); }
 
  protected:
-  std::function<bool(Ts...)> f_;
+  Callback<bool(Ts...)> f_;
 };
 
 /// Optimized lambda condition for stateless lambdas (no capture).
@@ -230,14 +235,18 @@ template<typename... Ts> class DelayAction : public Action<Ts...> {
   void stop() override { App.scheduler.cancel_timeout(this); }
 };
 
+// A callable larger than one pointer, or mutable, is moved to the heap and never freed;
+// create these once at setup.
 template<typename... Ts> class LambdaAction : public Action<Ts...> {
  public:
-  explicit LambdaAction(std::function<void(Ts...)> &&f) : f_(std::move(f)) {}
+  template<typename F>
+    requires std::is_invocable_v<std::decay_t<F> &, Ts &...>
+  explicit LambdaAction(F &&f) : f_(Callback<void(Ts...)>::create(std::forward<F>(f))) {}
 
-  void play(const Ts &...x) override { this->f_(x...); }
+  void play(const Ts &...x) override { this->f_.call(x...); }
 
  protected:
-  std::function<void(Ts...)> f_;
+  Callback<void(Ts...)> f_;
 };
 
 /// Optimized lambda action for stateless lambdas (no capture).
