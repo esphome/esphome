@@ -1,0 +1,64 @@
+esphome:
+  on_boot:
+    then:
+      - dyplayer.play: 5
+      - dyplayer.play:
+          file: 4
+      - dyplayer.play: !lambda "return id(dyplayer_test).is_playing() ? 2 : 1;"
+      - dyplayer.select: 3
+      - dyplayer.play_path:
+          device: SD_CARD
+          path: /music/00001.mp3
+      - dyplayer.play_path:
+          device: FLASH
+          path: /MUSIC/*.MP3
+      - dyplayer.interlude_file:
+          device: SD_CARD
+          file: 7
+      - dyplayer.interlude_file:
+          device: USB
+          file: !lambda "return id(dyplayer_test).is_playing() ? 2 : 1;"
+      - dyplayer.interlude_path:
+          device: SD_CARD
+          path: /00002.wav
+      - dyplayer.stop_interlude
+      - dyplayer.set_device:
+          device: SD_CARD
+      - dyplayer.set_device: FLASH
+      - dyplayer.set_volume: 5
+      - dyplayer.set_volume:
+          volume: 12
+      - dyplayer.set_volume: !lambda "return id(dyplayer_test).is_playing() ? 10 : 5;"
+      - dyplayer.set_eq: ROCK
+      - dyplayer.set_eq:
+          eq_preset: CLASSIC
+      - dyplayer.set_eq: !lambda "return dyplayer::EQ_PRESET_JAZZ;"
+      - dyplayer.set_mode: REPEAT_ONE
+      - dyplayer.set_mode:
+          mode: SEQUENCE_FOLDER
+      - dyplayer.set_mode: !lambda "return dyplayer::PLAY_MODE_RANDOM;"
+      - dyplayer.set_repeat_count: 3
+      - dyplayer.set_repeat_count:
+          count: !lambda "return 2;"
+      - dyplayer.play_next
+      - dyplayer.play_previous
+      - dyplayer.previous_folder_first
+      - dyplayer.previous_folder_last
+      - dyplayer.start
+      - dyplayer.pause
+      - dyplayer.stop
+      - dyplayer.volume_up
+      - dyplayer.volume_down
+      - dyplayer.stop:
+          id: dyplayer_test
+
+dyplayer:
+  id: dyplayer_test
+  update_interval: 500ms
+  on_finished_playback:
+    then:
+      if:
+        condition:
+          not: dyplayer.is_playing
+        then:
+          logger.log: Playback finished event

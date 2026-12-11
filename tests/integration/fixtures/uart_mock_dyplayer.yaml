@@ -1,0 +1,200 @@
+esphome:
+  name: uart-mock-dyplayer
+
+host:
+api:
+  batch_delay: 0ms
+logger:
+  level: DEBUG
+
+external_components:
+  - source:
+      type: local
+      path: EXTERNAL_COMPONENT_PATH
+
+# Dummy uart entry to satisfy dyplayer's DEPENDENCIES = ["uart"]
+# The actual UART bus used is the uart_mock component below
+uart:
+  baud_rate: 9600
+  port: /dev/null
+
+globals:
+  # Play state the modelled module reports: 0 stopped, 1 playing, 2 paused
+  - id: module_state
+    type: uint8_t
+    initial_value: "0"
+  - id: module_mute
+    type: bool
+    initial_value: "false"
+  # The answer to the next query is kept back until "Module Release"; -1: nothing kept
+  - id: module_hold
+    type: bool
+    initial_value: "false"
+  - id: module_held_state
+    type: int
+    initial_value: "-1"
+  # The next answer is broken: 1 wrong checksum, 2 a length no answer has
+  - id: module_corrupt
+    type: uint8_t
+    initial_value: "0"
+
+# A model of the module: it answers the play state query and nothing else
+uart_mock:
+  id: mock_uart
+  baud_rate: 9600
+  on_tx:
+    - then:
+        - lambda: |-
+            if (data.size() < 4 || data[0] != 0xAA || data.size() != data[2] + 4u) {
+              ESP_LOGE("module", "Malformed frame");
+              return;
+            }
+            if (sum_bytes(data.data(), data.size() - 1) != data.back()) {
+              ESP_LOGE("module", "Bad checksum");
+              return;
+            }
+            if (data[1] == 0x01) {
+              if (data.size() != 4) {
+                ESP_LOGE("module", "Query with data");
+                return;
+              }
+              if (id(module_mute))
+                return;
+              const uint8_t state = id(module_state);
+              if (id(module_hold)) {
+                id(module_hold) = false;
+                id(module_held_state) = state;
+                ESP_LOGI("module", "Answer held");
+                return;
+              }
+              if (id(module_corrupt) == 1) {
+                const uint8_t response[5] = {0xAA, 0x01, 0x01, state, 0x00};
+                id(mock_uart).inject_to_rx_buffer(response, sizeof(response));
+              } else if (id(module_corrupt) == 2) {
+                // Checksum correct, so that only the length makes it unusable
+                const uint8_t response[5] = {0xAA, 0x01, 0x09, state, static_cast<uint8_t>(0xB4 + state)};
+                id(mock_uart).inject_to_rx_buffer(response, sizeof(response));
+              } else {
+                const uint8_t response[5] = {0xAA, 0x01, 0x01, state, static_cast<uint8_t>(0xAC + state)};
+                id(mock_uart).inject_to_rx_buffer(response, sizeof(response));
+                ESP_LOGI("module", "Query answered");
+              }
+              id(module_corrupt) = 0;
+              return;
+            }
+            char hex[200];
+            format_hex_pretty_to(hex, data.data(), data.size(), ' ');
+            ESP_LOGI("module", "Command %s", hex);
+            switch (data[1]) {
+              case 0x02:
+              case 0x07:
+              case 0x08:
+              case 0x16:
+                id(module_state) = 1;
+                break;
+              case 0x03:
+                id(module_state) = 2;
+                break;
+              // Stop, device switch, "end playing" without an interlude, and select
+              case 0x04:
+              case 0x0B:
+              case 0x10:
+              case 0x1F:
+                id(module_state) = 0;
+                break;
+              default:
+                break;
+            }
+
+dyplayer:
+  id: player
+  uart_id: mock_uart
+  update_interval: 100ms
+  on_finished_playback:
+    - logger.log: Playback finished event
+
+button:
+  - platform: template
+    name: "Play"
+    on_press:
+      - dyplayer.play: 1
+  - platform: template
+    name: "Stop"
+    on_press:
+      - dyplayer.stop
+  - platform: template
+    name: "Stop Interlude"
+    on_press:
+      - dyplayer.stop_interlude
+  - platform: template
+    name: "Set Device"
+    on_press:
+      - dyplayer.set_device: SD_CARD
+  - platform: template
+    name: "Select"
+    on_press:
+      - dyplayer.select: 3
+  - platform: template
+    name: "Pause"
+    on_press:
+      - dyplayer.pause
+  - platform: template
+    name: "Volume 200"
+    on_press:
+      - dyplayer.set_volume: !lambda return 200;
+  - platform: template
+    name: "Volume Negative"
+    on_press:
+      - dyplayer.set_volume: !lambda return -2;
+  - platform: template
+    name: "Play Path"
+    on_press:
+      - dyplayer.play_path:
+          device: SD_CARD
+          path: /music/00001.mp3
+  - platform: template
+    name: "Interlude File"
+    on_press:
+      - dyplayer.interlude_file:
+          device: FLASH
+          file: 258
+  - platform: template
+    name: "Module Finish"
+    on_press:
+      - lambda: id(module_state) = 0;
+  - platform: template
+    name: "Module Play"
+    on_press:
+      - lambda: id(module_state) = 1;
+  - platform: template
+    name: "Module Mute"
+    on_press:
+      - lambda: id(module_mute) = true;
+  - platform: template
+    name: "Module Unmute"
+    on_press:
+      - lambda: id(module_mute) = false;
+  - platform: template
+    name: "Module Hold"
+    on_press:
+      - lambda: id(module_hold) = true;
+  - platform: template
+    name: "Module Release"
+    on_press:
+      - lambda: |-
+          const uint8_t state = id(module_held_state);
+          const uint8_t response[5] = {0xAA, 0x01, 0x01, state, static_cast<uint8_t>(0xAC + state)};
+          id(module_held_state) = -1;
+          id(mock_uart).inject_to_rx_buffer(response, sizeof(response));
+  - platform: template
+    name: "Module Bad Checksum"
+    on_press:
+      - lambda: id(module_corrupt) = 1;
+  - platform: template
+    name: "Module Bad Length"
+    on_press:
+      - lambda: id(module_corrupt) = 2;
+  - platform: template
+    name: "Report"
+    on_press:
+      - lambda: ESP_LOGI("report", "is_playing=%d", id(player).is_playing());

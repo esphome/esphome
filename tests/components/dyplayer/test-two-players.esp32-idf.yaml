@@ -1,0 +1,22 @@
+packages:
+  uart: !include ../../test_build_components/common/uart_2x/esp32-idf.yaml
+
+esphome:
+  on_boot:
+    then:
+      - dyplayer.play:
+          id: dyplayer_first
+          file: 1
+      - dyplayer.play:
+          id: dyplayer_second
+          file: 1
+
+# The automation list is sized for the whole build; one player has the trigger, the other does not
+dyplayer:
+  - id: dyplayer_first
+    uart_id: uart_bus
+    on_finished_playback:
+      - logger.log: Playback finished event
+  - id: dyplayer_second
+    uart_id: uart_bus_2
+    update_interval: never
