@@ -136,6 +136,12 @@ void I2SAudioMicrophone::full_duplex_rx_enabling(i2s_chan_handle_t rx_handle, ui
   // A failure only loses capture times; the speaker may still need RX enabled, so it is not passed on
   this->start_capture_count_(rx_handle, dma_desc_num);
 }
+
+void I2SAudioMicrophone::full_duplex_rx_clock_changed(bool running) {
+  portENTER_CRITICAL(&this->dma_lock_);
+  this->dma_clock_resumed_us_ = running ? esp_timer_get_time() : INT64_MAX;
+  portEXIT_CRITICAL(&this->dma_lock_);
+}
 #endif
 
 bool I2SAudioMicrophone::start_capture_count_(i2s_chan_handle_t rx_handle, uint32_t dma_desc_num) {
@@ -350,11 +356,16 @@ void I2SAudioMicrophone::mic_task(void *params) {
         const uint32_t bytes_received = this_microphone->dma_bytes_received_;
         const uint32_t drops = this_microphone->dma_buffers_dropped_.load(std::memory_order_relaxed);
         const int64_t receive_time_us = this_microphone->dma_receive_time_us_;
+#ifdef USE_I2S_AUDIO_FULL_DUPLEX
+        const int64_t clock_resumed_us = this_microphone->dma_clock_resumed_us_;
+#else
+        const int64_t clock_resumed_us = 0;
+#endif
         portEXIT_CRITICAL(&this_microphone->dma_lock_);
 
         const int64_t capture_time_us = dma_capture_time_us(
             bytes_received, drops, drops_before_read, receive_time_us, this_microphone->dma_bytes_read_, bytes_read,
-            this_microphone->dma_desc_num_, dma_buffer_bytes, stream_info);
+            this_microphone->dma_desc_num_, dma_buffer_bytes, stream_info, clock_resumed_us);
         this_microphone->dma_bytes_read_ += bytes_read;
 
         samples.resize(bytes_read);

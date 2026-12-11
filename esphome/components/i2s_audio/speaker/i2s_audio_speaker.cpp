@@ -99,6 +99,10 @@ void I2SAudioSpeakerBase::loop() {
     ESP_LOGV(TAG, "Started");
     xEventGroupClearBits(this->event_group_, SpeakerEventGroupBits::TASK_RUNNING);
     this->state_ = speaker::STATE_RUNNING;
+#ifdef USE_I2S_AUDIO_FULL_DUPLEX
+    if (this->parent_->is_full_duplex())
+      this->parent_->clear_idle_tx_warning_if_running();
+#endif
 #ifdef USE_AUDIO_DAC
     // The task raises TASK_RUNNING only after enabling the channel, so the clocks are already running
     this->notify_audio_dacs_started_();
@@ -433,9 +437,17 @@ bool IRAM_ATTR I2SAudioSpeakerBase::i2s_on_sent_cb(i2s_chan_handle_t handle, i2s
   return need_yield1 | need_yield2;
 }
 
-void I2SAudioSpeakerBase::drain_lockstep_(uint32_t extra_frames) {
-  // Stop DMA so no more completion events arrive while the queues are rebuilt
-  i2s_channel_disable(this->tx_handle_);
+bool I2SAudioSpeakerBase::drain_lockstep_(uint32_t extra_frames) {
+  // Stop DMA so no more completion events arrive while the queues are rebuilt.
+#ifdef USE_I2S_AUDIO_FULL_DUPLEX
+  if (this->parent_->is_full_duplex() && this->parent_->is_keep_tx_active()) {
+    if (this->parent_->pause_continuous_tx() != ESP_OK)
+      return false;
+  } else
+#endif
+  {
+    i2s_channel_disable(this->tx_handle_);
+  }
   this->clear_lockstep_errors_();
 
   uint32_t frames = extra_frames;
@@ -449,6 +461,7 @@ void I2SAudioSpeakerBase::drain_lockstep_(uint32_t extra_frames) {
     ESP_LOGV(TAG, "Crediting %" PRIu32 " dropped frames as played", frames);
     this->audio_output_callback_(frames, esp_timer_get_time());
   }
+  return true;
 }
 
 bool I2SAudioSpeakerBase::take_lockstep_error_() {
