@@ -89,6 +89,7 @@ CONFIG_FEEDBACK_COVER_BASE_SCHEMA = (
             cv.Optional(CONF_OBSTACLE_ROLLBACK, default="10%"): cv.percentage,
         },
     )
+    .extend(cover.POSITION_CALIBRATION_SCHEMA)
     .extend(cv.COMPONENT_SCHEMA)
 )
 
@@ -173,3 +174,4 @@ async def to_code(config: ConfigType) -> None:
         cg.add_define("USE_FEEDBACK_COVER_OVERSHOOT")
         cg.add(var.set_overshoot_duration(overshoot))
     cg.add(var.set_obstacle_rollback(config[CONF_OBSTACLE_ROLLBACK]))
+    cover.add_position_calibration(var, config)

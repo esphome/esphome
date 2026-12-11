@@ -485,8 +485,8 @@ void FeedbackCover::recompute_position_() {
     } else {
       effective_start = this->last_recompute_time_;
     }
-    this->position += dir * (now - effective_start) / (action_dur - this->acceleration_wait_time_);
-    this->position = clamp(this->position, min_pos, max_pos);
+    const float travel = dir * (now - effective_start) / (action_dur - this->acceleration_wait_time_);
+    this->position = this->position_calibration_.advance(this->position, travel, min_pos, max_pos);
   }
   this->last_recompute_time_ = now;
 }

@@ -1,0 +1,21 @@
+esphome:
+  name: time-based-calibration
+host:
+api:
+logger:
+  level: DEBUG
+
+cover:
+  - platform: time_based
+    name: "Calibrated Cover"
+    id: calibrated_cover
+    open_action:
+      - logger.log: "CALIBRATED_OPEN"
+    open_duration: 2s
+    close_action:
+      - logger.log: "CALIBRATED_CLOSE"
+    close_duration: 1.5s
+    stop_action:
+      - logger.log: "CALIBRATED_STOP"
+    # Half of the travel time only reaches 20%, then the cover speeds up
+    position_calibration: 50% -> 20%
