@@ -720,7 +720,10 @@ ssize_t LWIPRawImpl::writev(const struct iovec *iov, int iovcnt) {
 
 // ---- LWIPRawListenImpl methods ----
 
-LWIPRawListenImpl::~LWIPRawListenImpl() {
+// close() leaves pcb_ null, so the base destructor has nothing to abort
+LWIPRawListenImpl::~LWIPRawListenImpl() { this->close(); }
+
+int LWIPRawListenImpl::close() {
   LWIP_LOCK();
   // Abort any queued PCBs that were never accepted by the main loop.
   for (uint8_t i = 0; i < this->accepted_socket_count_; i++) {
@@ -735,9 +738,7 @@ LWIPRawListenImpl::~LWIPRawListenImpl() {
     }
   }
   this->accepted_socket_count_ = 0;
-  // Close here so the base destructor's tcp_abort() never sees a listen pcb
-  if (this->pcb_ != nullptr)
-    this->close_pcb_();
+  return this->close_pcb_();
 }
 
 void LWIPRawListenImpl::init() {
@@ -924,19 +925,28 @@ std::unique_ptr<Socket> socket_loop_monitored(int domain, int type, int protocol
   return socket(domain, type, protocol);
 }
 
-std::unique_ptr<ListenSocket> socket_listen(int domain, int type, int protocol) {
+bool LWIPRawListenImpl::open(int domain, int type, int protocol, bool monitor_loop) {
   if (type != SOCK_STREAM) {
     ESP_LOGE(TAG, "Use socket_udp() for UDP sockets on this platform");
     errno = EPROTOTYPE;
-    return nullptr;
+    return false;
   }
   LWIP_LOCK();
-  auto *pcb = tcp_new();
-  if (pcb == nullptr)
+  this->pcb_ = tcp_new();
+  if (this->pcb_ == nullptr) {
+    errno = ENOMEM;
+    return false;
+  }
+  this->family_ = (sa_family_t) domain;
+  this->init();
+  return true;
+}
+
+std::unique_ptr<ListenSocket> socket_listen(int domain, int type, int protocol) {
+  auto sock = make_unique<LWIPRawListenImpl>();
+  if (!sock->open(domain, type, protocol, false))
     return nullptr;
-  auto *sock = new LWIPRawListenImpl((sa_family_t) domain, pcb);  // NOLINT(cppcoreguidelines-owning-memory)
-  sock->init();
-  return std::unique_ptr<ListenSocket>{sock};
+  return sock;
 }
 
 std::unique_ptr<ListenSocket> socket_listen_loop_monitored(int domain, int type, int protocol) {
