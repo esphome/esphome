@@ -11,6 +11,7 @@
 #include <functional>
 #include <list>
 #include <map>
+#include <memory>
 #include <span>
 #include <string>
 #include <utility>
@@ -179,6 +180,28 @@ class AsyncWebServerRequest {
   std::string arg(const char *name);
   std::string arg(const std::string &name) { return this->arg(name.c_str()); }
 
+  /// Decoded into buf_, or onto the heap when it does not fit
+  class ArgValue {
+   public:
+    ArgValue(const AsyncWebServerRequest *request, const char *name);
+    ArgValue(const ArgValue &) = delete;
+    ArgValue &operator=(const ArgValue &) = delete;
+
+    bool has_value() const { return this->value_ != nullptr; }
+    /// nullptr when absent, unlike arg()
+    const char *c_str() const { return this->value_; }
+    /// Stops at a decoded NUL
+    size_t size() const { return this->size_; }
+    StringRef ref() const { return {this->value_, this->size_}; }
+
+   protected:
+    const char *value_{nullptr};
+    size_t size_{0};
+    std::unique_ptr<char[]> heap_;
+    // Numbers, modes and option names fit
+    char buf_[64];
+  };
+
 #ifdef USE_WEBSERVER_OTA
   /// Called when the request ends, including early returns.
   // NOLINTNEXTLINE(readability-identifier-naming)
@@ -201,7 +224,6 @@ class AsyncWebServerRequest {
   // is faster than tree/hash overhead. AsyncWebParameter stores both name and value to avoid
   // duplicate storage. Only successful lookups are cached to prevent cache pollution when
   // handlers check for optional parameters that don't exist.
-  optional<std::string> find_query_value_(const char *name) const;
   std::vector<AsyncWebParameter *> params_;
   std::string post_query_;
 #ifdef USE_WEBSERVER_OTA

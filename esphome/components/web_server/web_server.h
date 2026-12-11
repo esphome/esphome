@@ -451,12 +451,22 @@ class WebServer final : public Component, public AsyncWebHandler {
 
   void add_sorting_info_(JsonObject &root, EntityBase *entity);
 
+  // Out of line on every platform: inlining these grows the ESP8266 handler frames
+  template<typename NumT>
+  static optional<NumT> __attribute__((noinline)) parse_num_arg(AsyncWebServerRequest *request,
+                                                                ParamNameType param_name) {
+    const web_server_base::RequestArg arg(request, param_name);
+    if (!arg.has_value())
+      return {};
+    return parse_number<NumT>(arg.c_str());
+  }
+
 #ifdef USE_LIGHT
   // Helper to parse and apply a float parameter with optional scaling
   template<typename T, typename Ret>
   void parse_light_param_(AsyncWebServerRequest *request, ParamNameType param_name, T &call, Ret (T::*setter)(float),
                           float scale = 1.0f) {
-    auto value = parse_number<float>(request->arg(param_name).c_str());
+    auto value = parse_num_arg<float>(request, param_name);
     if (value.has_value()) {
       (call.*setter)(*value / scale);
     }
@@ -466,7 +476,7 @@ class WebServer final : public Component, public AsyncWebHandler {
   template<typename T, typename Ret>
   void parse_light_param_uint_(AsyncWebServerRequest *request, ParamNameType param_name, T &call,
                                Ret (T::*setter)(uint32_t), uint32_t scale = 1) {
-    auto value = parse_number<uint32_t>(request->arg(param_name).c_str());
+    auto value = parse_num_arg<uint32_t>(request, param_name);
     if (value.has_value()) {
       (call.*setter)(*value * scale);
     }
@@ -476,7 +486,7 @@ class WebServer final : public Component, public AsyncWebHandler {
   // Generic helper to parse and apply a numeric parameter
   template<typename NumT, typename T, typename Ret>
   void parse_num_param_(AsyncWebServerRequest *request, ParamNameType param_name, T &call, Ret (T::*setter)(NumT)) {
-    auto value = parse_number<NumT>(request->arg(param_name).c_str());
+    auto value = parse_num_arg<NumT>(request, param_name);
     if (value.has_value()) {
       (call.*setter)(*value);
     }
@@ -484,11 +494,11 @@ class WebServer final : public Component, public AsyncWebHandler {
 
   // Generic helper to parse and apply a string parameter using const char* setter (avoids std::string allocation)
   template<typename T, typename Ret>
-  void parse_cstr_param_(AsyncWebServerRequest *request, ParamNameType param_name, T &call,
-                         Ret (T::*setter)(const char *, size_t)) {
-    if (request->hasArg(param_name)) {
-      const auto &value = request->arg(param_name);
-      (call.*setter)(value.c_str(), value.length());
+  void __attribute__((noinline)) parse_cstr_param_(AsyncWebServerRequest *request, ParamNameType param_name, T &call,
+                                                   Ret (T::*setter)(const char *, size_t)) {
+    const web_server_base::RequestArg arg(request, param_name);
+    if (arg.has_value()) {
+      (call.*setter)(arg.c_str(), arg.size());
     }
   }
 
@@ -497,18 +507,18 @@ class WebServer final : public Component, public AsyncWebHandler {
   // Accepts: "off", "false", "0" (case-insensitive) as false
   // Invalid values are ignored (setter not called)
   template<typename T, typename Ret>
-  void parse_bool_param_(AsyncWebServerRequest *request, ParamNameType param_name, T &call, Ret (T::*setter)(bool)) {
-    const auto &param_value = request->arg(param_name);
-    // Arduino String has isEmpty() not empty(), use length() for cross-platform compatibility
-    if (param_value.length() > 0) {  // NOLINT(readability-container-size-empty)
+  void __attribute__((noinline)) parse_bool_param_(AsyncWebServerRequest *request, ParamNameType param_name, T &call,
+                                                   Ret (T::*setter)(bool)) {
+    const web_server_base::RequestArg arg(request, param_name);
+    if (arg.size() > 0) {
       // First check on/off (default), then true/false (custom)
-      auto val = parse_on_off(param_value.c_str());
+      auto val = parse_on_off(arg.c_str());
       if (val == PARSE_NONE) {
-        val = parse_on_off(param_value.c_str(), "true", "false");
+        val = parse_on_off(arg.c_str(), "true", "false");
       }
-      if (val == PARSE_ON || param_value == "1") {
+      if (val == PARSE_ON || arg.ref() == "1") {
         (call.*setter)(true);
-      } else if (val == PARSE_OFF || param_value == "0") {
+      } else if (val == PARSE_OFF || arg.ref() == "0") {
         (call.*setter)(false);
       }
       // PARSE_NONE/PARSE_TOGGLE: ignore invalid values

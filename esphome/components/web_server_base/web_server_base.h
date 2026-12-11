@@ -1,7 +1,9 @@
 #pragma once
 #include "esphome/core/defines.h"
 #if defined(USE_NETWORK) && !defined(USE_ZEPHYR) && !defined(USE_HOST)
+#include "esphome/core/helpers.h"
 #include "esphome/core/progmem.h"
+#include "esphome/core/string_ref.h"
 #include "origin.h"
 
 #if USE_ESP32
@@ -25,6 +27,33 @@ namespace esphome::web_server_base {
 
 class WebServerBase;
 extern WebServerBase *global_web_server_base;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+#ifdef USE_ESP32
+using RequestArg = AsyncWebServerRequest::ArgValue;
+/// Keeps a helper's RequestArg buffer out of its caller's frame on ESP-IDF
+#define ESPHOME_REQUEST_ARG_HELPER __attribute__((noinline))
+#else
+#define ESPHOME_REQUEST_ARG_HELPER
+class RequestArg final {
+ public:
+  ESPHOME_ALWAYS_INLINE RequestArg(AsyncWebServerRequest *request, ProgmemStr name) : RequestArg(find(request, name)) {}
+
+  bool has_value() const { return this->value_ != nullptr; }
+  /// nullptr when absent, unlike arg()
+  const char *c_str() const { return this->value_; }
+  /// Stops at a NUL
+  size_t size() const { return this->size_; }
+  StringRef ref() const { return {this->value_, this->size_}; }
+
+ protected:
+  RequestArg(const char *value, size_t size) : value_(value), size_(size) {}
+  // Returned in registers, so the caller can tail-call its parser
+  static RequestArg find(AsyncWebServerRequest *request, ProgmemStr name);
+
+  const char *value_;
+  size_t size_;
+};
+#endif
 
 namespace internal {
 
