@@ -174,7 +174,7 @@ void Esp32HostedUpdate::setup() {
   this->status_clear_error();
   this->publish_state();
   // Defer so the automation runs on the main loop after setup, not during App.setup()
-  if (this->state_ == update::UPDATE_STATE_AVAILABLE) {
+  if (this->state_ == update::UPDATE_STATE_AVAILABLE && this->has_update_available_listeners_()) {
     this->defer([this]() { this->notify_update_available_(); });
   }
 #else

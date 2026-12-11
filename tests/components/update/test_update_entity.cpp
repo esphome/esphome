@@ -12,6 +12,7 @@ class TestUpdate final : public UpdateEntity {
   void check() override {}
   void set_latest(const char *version) { this->update_info_.latest_version = version; }
   void notify() { this->notify_update_available_(); }
+  bool has_listeners() const { return this->has_update_available_listeners_(); }
 };
 
 TEST(UpdateEntityUpdateAvailable, NotifyCallsCallbacksWithInfo) {
@@ -21,6 +22,13 @@ TEST(UpdateEntityUpdateAvailable, NotifyCallsCallbacksWithInfo) {
   update.set_latest("2.0.0");
   update.notify();
   EXPECT_EQ(seen, "2.0.0");
+}
+
+TEST(UpdateEntityUpdateAvailable, HasListenersOnlyWithACallback) {
+  TestUpdate update;
+  EXPECT_FALSE(update.has_listeners());
+  update.add_on_update_available_callback([](const UpdateInfo &) {});
+  EXPECT_TRUE(update.has_listeners());
 }
 
 // Remove in 2027.7.0 with get_update_available_trigger()
@@ -47,6 +55,13 @@ TEST(UpdateEntityUpdateAvailable, DeprecatedTriggerWithoutCallbacksDoesNothing) 
   TestUpdate update;
   update.get_update_available_trigger()->trigger(UpdateInfo{});
 }
+
+TEST(UpdateEntityUpdateAvailable, DeprecatedTriggerCountsAsListener) {
+  TestUpdate update;
+  update.get_update_available_trigger();
+  EXPECT_TRUE(update.has_listeners());
+}
+
 // A C++ listener on the legacy trigger, with no on_update_available, still fires when a platform notifies
 struct RecordAction final : Action<const UpdateInfo &> {
   void play(const UpdateInfo &info) override {

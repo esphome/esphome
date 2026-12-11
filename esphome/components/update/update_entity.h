@@ -57,6 +57,15 @@ class UpdateEntity : public EntityBase {
   UpdateState state_{UPDATE_STATE_UNKNOWN};
   UpdateInfo update_info_;
 
+  /// True when notify_update_available_() has anything to run
+  bool has_update_available_listeners_() const {
+#ifdef USE_UPDATE_AVAILABLE_CALLBACK
+    if (!this->update_available_callback_.empty())
+      return true;
+#endif
+    return this->legacy_update_available_trigger_ != nullptr;
+  }
+
   /// Runs the on_update_available automations with the current update info
   void notify_update_available_() {
     // Remove in 2027.7.0: the legacy trigger passes the info on to the callbacks itself
