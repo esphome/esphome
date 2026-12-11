@@ -1,7 +1,6 @@
 #include <gtest/gtest.h>
 
 #include <fcntl.h>
-#include <memory>
 #include <netinet/in.h>
 #include <sys/resource.h>
 #include <sys/socket.h>
@@ -18,8 +17,8 @@ namespace esphome::socket::testing {
 
 class ListenerUnderTest : public TcpListener {
  public:
-  void set_listen(std::unique_ptr<ListenSocket> sock) { this->listen_ = std::move(sock); }
-  bool listening() const { return this->listen_ != nullptr; }
+  ListenSocket &listen_socket() { return this->listen_; }
+  bool listening() const { return this->listen_.is_open(); }
 };
 
 class TcpListenerAccept : public ::testing::Test {
@@ -38,18 +37,17 @@ class TcpListenerAccept : public ::testing::Test {
   }
   // A non-blocking IPv4 listener on a free loopback port; returns the port.
   uint16_t listen_on_loopback() {
-    int fd = ::socket(AF_INET, SOCK_STREAM, 0);
-    EXPECT_GE(fd, 0);
+    auto &sock = this->listener_.listen_socket();
+    EXPECT_TRUE(sock.open(AF_INET, SOCK_STREAM, 0, false));
     struct sockaddr_in addr{};
     addr.sin_family = AF_INET;
     addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     socklen_t len = sizeof(addr);
-    EXPECT_EQ(::bind(fd, reinterpret_cast<struct sockaddr *>(&addr), len), 0);
-    EXPECT_EQ(::listen(fd, 1), 0);
-    EXPECT_EQ(::getsockname(fd, reinterpret_cast<struct sockaddr *>(&addr), &len), 0);
-    EXPECT_EQ(fcntl(fd, F_SETFL, fcntl(fd, F_GETFL, 0) | O_NONBLOCK), 0);
-    this->listen_fd_ = fd;
-    this->listener_.set_listen(std::make_unique<ListenSocket>(fd));
+    EXPECT_EQ(sock.bind(reinterpret_cast<struct sockaddr *>(&addr), len), 0);
+    EXPECT_EQ(sock.listen(1), 0);
+    EXPECT_EQ(sock.getsockname(reinterpret_cast<struct sockaddr *>(&addr), &len), 0);
+    EXPECT_EQ(sock.setblocking(false), 0);
+    this->listen_fd_ = sock.get_fd();
     return ntohs(addr.sin_port);
   }
   // A blocking connect to the loopback listener; it completes into the backlog.
@@ -129,8 +127,12 @@ TEST_F(TcpListenerAccept, PollLeavesASecondClientWaitingWhileTheLinkIsUp) {
 }
 
 TEST_F(TcpListenerAccept, AcceptErrorRebuildsAfterTheBackoff) {
-  // accept() on a bad descriptor fails with EBADF, which no retry fixes.
-  this->listener_.set_listen(std::make_unique<ListenSocket>(-1));
+  // accept() on a descriptor that is not a socket fails with ENOTSOCK, which no retry fixes.
+  this->listen_on_loopback();
+  int not_a_socket = ::open("/dev/null", O_RDONLY);
+  ASSERT_GE(not_a_socket, 0);
+  ASSERT_EQ(::dup2(not_a_socket, this->listen_fd_), this->listen_fd_);
+  ::close(not_a_socket);
   EXPECT_EQ(this->listener_.accept(this->link_), nullptr);
   EXPECT_FALSE(this->listener_.listening());
   EXPECT_TRUE(this->link_.in_backoff());
