@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 from collections.abc import Callable
 
 from aioesphomeapi import CoverInfo, SwitchInfo
@@ -40,10 +39,10 @@ async def test_feedback_cover_action_stops_itself(
             client.switch_command(obstacle_key, True)
             command()
             await waiter.wait_count(stop_line, stopped + 1)
-            # The remaining step would run in the same loop pass as the stop
-            await asyncio.sleep(0.3)
-            assert waiter.count(rest_line) == rest + 1
+            off = waiter.count("OBSTACLE OFF")
             client.switch_command(obstacle_key, False)
+            await waiter.wait_count("OBSTACLE OFF", off + 1)
+            assert waiter.count(rest_line) == rest + 1
 
         await check(
             lambda: client.cover_command(key=cover.key, position=1.0),
