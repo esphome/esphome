@@ -18,19 +18,15 @@ class HoldAction : public Action<> {
   void play() override {}
 };
 
-static int &on_stop_calls() {
-  static int count = 0;
-  return count;
-}
-
-static void count_on_stop() { on_stop_calls()++; }
+static int on_stop_calls = 0;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static void count_on_stop() { on_stop_calls++; }
 
 class QueueingScriptOnStopTest : public ::testing::Test {
  protected:
   void SetUp() override {
     this->script_.set_max_runs(3);
     this->automation_.add_action(&this->hold_);
-    on_stop_calls() = 0;
+    on_stop_calls = 0;
     this->script_.set_on_stop(count_on_stop);
   }
 
@@ -45,7 +41,7 @@ TEST_F(QueueingScriptOnStopTest, StopWhileRunningFiresOnStopOnceAndDropsQueuedRu
   ASSERT_EQ(this->hold_.plays, 1);
 
   this->script_.stop();
-  EXPECT_EQ(on_stop_calls(), 1);
+  EXPECT_EQ(on_stop_calls, 1);
 
   this->script_.loop();
   EXPECT_EQ(this->hold_.plays, 1);
@@ -59,7 +55,7 @@ TEST_F(QueueingScriptOnStopTest, StopBetweenQueuedRunsFiresOnStop) {
   ASSERT_FALSE(this->script_.is_running());
 
   this->script_.stop();
-  EXPECT_EQ(on_stop_calls(), 1);
+  EXPECT_EQ(on_stop_calls, 1);
 
   this->script_.loop();
   EXPECT_EQ(this->hold_.plays, 1);
@@ -67,7 +63,7 @@ TEST_F(QueueingScriptOnStopTest, StopBetweenQueuedRunsFiresOnStop) {
 
 TEST_F(QueueingScriptOnStopTest, StopWhenIdleDoesNotFireOnStop) {
   this->script_.stop();
-  EXPECT_EQ(on_stop_calls(), 0);
+  EXPECT_EQ(on_stop_calls, 0);
 }
 
 }  // namespace esphome::script::testing
