@@ -2,6 +2,7 @@
 
 #include "esphome/core/automation.h"
 #include "esphome/core/component.h"
+#include "esphome/core/defines.h"
 #include "esphome/core/entity_base.h"
 #include "esphome/core/helpers.h"
 
@@ -42,10 +43,12 @@ class UpdateEntity : public EntityBase {
   template<typename F> void add_on_state_callback(F &&callback) {
     this->state_callback_.add(std::forward<F>(callback));
   }
+#ifdef USE_UPDATE_AVAILABLE_CALLBACK
   /// Called with the update info each time a new update becomes available
   template<typename F> void add_on_update_available_callback(F &&callback) {
     this->update_available_callback_.add(std::forward<F>(callback));
   }
+#endif
   ESPDEPRECATED(
       "Fire with notify_update_available_() and listen with add_on_update_available_callback(). Removed in 2027.7.0.",
       "2027.1.0")
@@ -56,10 +59,16 @@ class UpdateEntity : public EntityBase {
   UpdateInfo update_info_;
 
   /// Runs the on_update_available automations with the current update info
-  void notify_update_available_() { this->update_available_callback_.call(this->update_info_); }
+  void notify_update_available_() {
+#ifdef USE_UPDATE_AVAILABLE_CALLBACK
+    this->update_available_callback_.call(this->update_info_);
+#endif
+  }
 
   EntityCallbackManager<void()> state_callback_{};
+#ifdef USE_UPDATE_AVAILABLE_CALLBACK
   LazyCallbackManager<void(const UpdateInfo &)> update_available_callback_;
+#endif
   // Remove in 2027.7.0 with get_update_available_trigger()
   Trigger<const UpdateInfo &> *legacy_update_available_trigger_{nullptr};
 };

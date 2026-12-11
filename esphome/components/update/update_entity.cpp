@@ -52,7 +52,11 @@ Trigger<const UpdateInfo &> *UpdateEntity::get_update_available_trigger() {
   // Platforms not yet calling notify_update_available_() fire this trigger; pass it on to the callbacks
   struct Forwarder final : Action<const UpdateInfo &> {
     explicit Forwarder(UpdateEntity *parent) : parent(parent) { this->automation.add_action(this); }
-    void play(const UpdateInfo &info) override { this->parent->update_available_callback_.call(info); }
+    void play(const UpdateInfo &info) override {
+#ifdef USE_UPDATE_AVAILABLE_CALLBACK
+      this->parent->update_available_callback_.call(info);
+#endif
+    }
     UpdateEntity *parent;
     Trigger<const UpdateInfo &> trigger;
     Automation<const UpdateInfo &> automation{&this->trigger};

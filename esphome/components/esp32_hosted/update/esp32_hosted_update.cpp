@@ -173,10 +173,12 @@ void Esp32HostedUpdate::setup() {
   // Publish state
   this->status_clear_error();
   this->publish_state();
+#ifdef USE_UPDATE_AVAILABLE_CALLBACK
   // Defer so the automation runs on the main loop after setup, not during App.setup()
   if (this->state_ == update::UPDATE_STATE_AVAILABLE && !this->update_available_callback_.empty()) {
     this->defer([this]() { this->notify_update_available_(); });
   }
+#endif
 #else
   // HTTP mode: check every 10s until network is ready (max 6 attempts)
   // Only if update interval is > 1 minute to avoid redundant checks
