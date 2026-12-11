@@ -987,6 +987,13 @@ class ESPHomeLoaderMixin:
         val = secrets[node.value]
         _SECRET_VALUES[str(val)] = node.value
         _LOADED_SECRET_NAMES.add(node.value)
+        # _SECRET_VALUES is keyed by resolved value, so two secrets that share a
+        # value collide there and the last one loaded wins. Record the name on
+        # this field's own object too, so the dumper can emit each field's
+        # original !secret reference instead of whichever name was loaded last.
+        val = make_data_base(val)
+        if isinstance(val, ESPHomeDataBase):
+            val._secret_name = node.value
         return val
 
     @_add_data_ref
@@ -1387,6 +1394,11 @@ def secrets_path_for(document: Path) -> Path:
 
 
 def is_secret(value):
+    # A per-field name recorded by construct_secret wins over the value-keyed
+    # _SECRET_VALUES, which collides when two secrets share the same value.
+    name = getattr(value, "_secret_name", None)
+    if name is not None:
+        return name
     try:
         return _SECRET_VALUES[str(value)]
     except (KeyError, ValueError):
@@ -1549,7 +1561,7 @@ class ESPHomeDumper(yaml.SafeDumper):
         return node
 
     def represent_secret(self, value):
-        name = _SECRET_VALUES[str(value)]
+        name = getattr(value, "_secret_name", None) or _SECRET_VALUES[str(value)]
         if _EMITTED_SECRET_NAMES is not None:
             _EMITTED_SECRET_NAMES.add(name)
         return self.represent_scalar(tag="!secret", value=name)

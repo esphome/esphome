@@ -2911,3 +2911,32 @@ def test_dump_literal_inside_a_shared_container_keeps_the_container() -> None:
     out = yaml_util.dump({"a": shared, "b": shared})
     loaded = yaml.load(out.replace("!literal", ""), Loader=yaml.SafeLoader)
     assert loaded == {"a": [{"x": "y"}], "b": [{"x": "y"}]}
+
+
+def test_dump_distinct_secret_names_for_shared_value(
+    tmp_path: Path, yaml_util_module: ModuleType
+) -> None:
+    """Two secrets that share a value keep their own names when dumped.
+
+    Regression test for https://github.com/esphome/esphome/issues/22319:
+    _SECRET_VALUES is keyed by resolved value, so the last-loaded name used to
+    overwrite earlier ones and dump() emitted the wrong !secret reference.
+    """
+    (tmp_path / "secrets.yaml").write_text(
+        "ap_password: example-password\nremote_shell_password: example-password\n"
+    )
+    config = tmp_path / "device.yaml"
+    config.write_text(
+        "wifi:\n"
+        "  ap:\n"
+        "    password: !secret ap_password\n"
+        "remote_shell:\n"
+        "  password: !secret remote_shell_password\n"
+    )
+
+    with patch.object(core.CORE, "config_path", config):
+        data = yaml_util_module.load_yaml(config)
+        dumped = yaml_util_module.dump(data)
+
+    assert "password: !secret 'ap_password'" in dumped
+    assert "password: !secret 'remote_shell_password'" in dumped
