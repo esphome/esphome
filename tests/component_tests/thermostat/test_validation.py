@@ -468,14 +468,14 @@ def test_dehumidify_codegen(
     )
 
 
-def _target_body(main_cpp: str, setter: str) -> str:
-    """The body of the function passed to ``heater->setter``."""
-    match = re.search(rf"heater->{setter}\(TriggerTarget<>\((\w+)\)\);", main_cpp)
+def _target(main_cpp: str, setter: str) -> tuple[str, str]:
+    """What ``heater->setter`` is given, and the body of the function it runs."""
+    match = re.search(rf"heater->{setter}\(TriggerTarget<>\((.+?)\)\);", main_cpp)
     assert match is not None, main_cpp
-    body = main_cpp.split(
-        f"static bool {match[1]}(::TriggerTargetOp esphome_op) {{", 1
-    )[1]
-    return body.split("\n}", 1)[0]
+    target = match[1]
+    name = re.sub(r"^trigger_target_\w+<(\w+)>$", r"\1", target)
+    body = re.split(rf"static \w+ {name}\([^)]*\) {{", main_cpp, maxsplit=1)[1]
+    return target, body.split("\n}", 1)[0]
 
 
 def test_stoppable_action_keeps_its_automation(
@@ -485,11 +485,12 @@ def test_stoppable_action_keeps_its_automation(
     """An action with a delay keeps an Automation the thermostat can stop; an inline one is a plain function."""
     main_cpp = generate_main(component_config_path("stoppable_action.yaml"))
 
-    assert "return trigger_target_automation(" in _target_body(
-        main_cpp, "set_heat_action_trigger"
+    assert (
+        "return trigger_target_automation("
+        in _target(main_cpp, "set_heat_action_trigger")[1]
     )
-    assert "trigger_target_automation" not in _target_body(
-        main_cpp, "set_idle_action_trigger"
+    assert _target(main_cpp, "set_idle_action_trigger")[0].startswith(
+        "trigger_target_call<"
     )
 
 
@@ -500,11 +501,11 @@ def test_inline_action_ends_when_stopped(
     """A multi step inline action checks for a stop between steps; a mode automation does not."""
     main_cpp = generate_main(component_config_path("stoppable_action.yaml"))
 
-    action = _target_body(main_cpp, "set_cool_action_trigger")
-    assert "(++esphome_generation);" in action
-    assert "if (esphome_generation != esphome_run)\n    return false;" in action
-    assert action.index('"cooling"') < action.index("esphome_generation != esphome_run")
-    assert action.index("esphome_generation != esphome_run") < action.index(
-        '"still cooling"'
+    target, action = _target(main_cpp, "set_cool_action_trigger")
+    assert target.startswith("trigger_target_stoppable<")
+    stop_check = "if (!esphome__running)\n    return;"
+    assert action.index('"cooling"') < action.index(stop_check)
+    assert action.index(stop_check) < action.index('"still cooling"')
+    assert _target(main_cpp, "set_heat_mode_trigger")[0].startswith(
+        "trigger_target_call<"
     )
-    assert "esphome_generation" not in _target_body(main_cpp, "set_heat_mode_trigger")
