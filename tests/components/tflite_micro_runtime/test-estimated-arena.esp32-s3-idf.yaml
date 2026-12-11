@@ -1,0 +1,6 @@
+# tensor_arena_size is omitted on purpose: this variant exercises the build-time
+# arena estimate, which is emitted as the runtime's configured seed. The model is
+# the fixture next to this file, so the test needs no network.
+tflite_micro_runtime:
+  - id: test_tflite
+    model: "../../components/tflite_micro_runtime/model.tflite"
