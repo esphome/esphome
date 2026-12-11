@@ -221,11 +221,12 @@ _CHANGE_CALLBACKS: tuple[tuple[str, str, str], ...] = (
         "USE_THERMOSTAT_TEMPERATURE_CHANGE_TRIGGER",
         "set_on_temperature_change",
     ),
-    (
-        CONF_PRESET_CHANGE,
-        "USE_THERMOSTAT_PRESET_CHANGE_TRIGGER",
-        "set_on_preset_change",
-    ),
+)
+# Built last, so its actions may reference any other thermostat automation
+_PRESET_CHANGE_CALLBACK: tuple[str, str, str] = (
+    CONF_PRESET_CHANGE,
+    "USE_THERMOSTAT_PRESET_CHANGE_TRIGGER",
+    "set_on_preset_change",
 )
 # Mutually exclusive; supports is set before the automation is built
 _HUMIDITY_CONTROL_TRIGGERS: tuple[_Trigger, ...] = (
@@ -570,7 +571,7 @@ CONFIG_SCHEMA = cv.All(
             },
             **{
                 cv.Optional(key): automation.validate_automation(single=True)
-                for key, _, _ in _CHANGE_CALLBACKS
+                for key, _, _ in (*_CHANGE_CALLBACKS, _PRESET_CHANGE_CALLBACK)
             },
             **{
                 cv.Exclusive(
@@ -625,7 +626,7 @@ CONFIG_SCHEMA = cv.All(
 
 
 # Recorded as the previous action before they are triggered, so a stop from inside ends them
-_STOPPABLE_TRIGGERS = frozenset(
+_STOPPABLE_TRIGGERS: frozenset[str] = frozenset(
     {
         CONF_IDLE_ACTION,
         CONF_COOL_ACTION,
@@ -648,6 +649,15 @@ async def _build_trigger(
             [], conf, stoppable=key in _STOPPABLE_TRIGGERS
         )
         cg.add(getattr(var, setter)(target))
+
+
+async def _build_change_callback(
+    var: cg.MockObj, config: ConfigType, key: str, define: str, setter: str
+) -> None:
+    if (conf := config.get(key)) is not None:
+        cg.add_define(define)
+        callback = await automation.build_trigger_callback([], conf, params=[])
+        cg.add(getattr(var, setter)(callback))
 
 
 async def to_code(config: ConfigType) -> None:
@@ -679,11 +689,8 @@ async def to_code(config: ConfigType) -> None:
         await _build_trigger(var, config, t.key, t.setter)
         if t.supports is not None and t.key in config:
             cg.add(getattr(var, t.supports)(True))
-    for key, define, setter in _CHANGE_CALLBACKS:
-        if (conf := config.get(key)) is not None:
-            cg.add_define(define)
-            callback = await automation.build_trigger_callback([], conf, params=[])
-            cg.add(getattr(var, setter)(callback))
+    for change in _CHANGE_CALLBACKS:
+        await _build_change_callback(var, config, *change)
     for t in _HUMIDITY_CONTROL_TRIGGERS:
         if t.key in config:
             cg.add(getattr(var, t.supports)(True))
@@ -755,3 +762,5 @@ async def to_code(config: ConfigType) -> None:
         )
 
     cg.add_optional(var.set_on_boot_restore_from, config.get(CONF_ON_BOOT_RESTORE_FROM))
+
+    await _build_change_callback(var, config, *_PRESET_CHANGE_CALLBACK)

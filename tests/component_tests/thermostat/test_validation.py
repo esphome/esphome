@@ -397,11 +397,11 @@ def test_all_triggers_codegen(
     expected += [
         "thermo->set_on_humidity_change(",
         "thermo->set_on_temperature_change(",
-        "thermo->set_on_preset_change(",
         "thermo->set_supports_humidification(true);",
         "thermo->set_humidity_control_humidify_action_trigger(",
         "thermo->set_humidity_control_off_action_trigger(",
         "thermo->set_humidity_hysteresis(0.5f);",
+        "thermo->set_on_preset_change(",
     ]
     _assert_thermo_calls(main_cpp, expected)
     assert {
@@ -491,3 +491,22 @@ def test_stoppable_action_keeps_its_automation(
     assert "trigger_target_automation" not in _target_body(
         main_cpp, "set_idle_action_trigger"
     )
+
+
+def test_inline_action_ends_when_stopped(
+    generate_main: Callable[[str | Path], str],
+    component_config_path: Callable[[str], Path],
+) -> None:
+    """A multi step inline action checks for a stop between steps; a mode automation does not."""
+    main_cpp = generate_main(component_config_path("stoppable_action.yaml"))
+
+    action = _target_body(main_cpp, "set_cool_action_trigger")
+    assert "esphome__generation++;" in action
+    assert "if (esphome__generation != esphome__run)\n    return false;" in action
+    assert action.index('"cooling"') < action.index(
+        "esphome__generation != esphome__run"
+    )
+    assert action.index("esphome__generation != esphome__run") < action.index(
+        '"still cooling"'
+    )
+    assert "esphome__generation" not in _target_body(main_cpp, "set_heat_mode_trigger")
