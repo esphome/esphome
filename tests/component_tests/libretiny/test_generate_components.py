@@ -36,9 +36,9 @@ def generator(monkeypatch: pytest.MonkeyPatch) -> ModuleType:
 
 def _generate(generator: ModuleType, tmp_path: Path, schema: str | None) -> str:
     if schema is not None:
-        tmp_path.joinpath("schema.py").write_text(schema)
+        tmp_path.joinpath("schema.py").write_text(schema, encoding="utf-8")
     generator.write_component_code(tmp_path, "family")
-    return tmp_path.joinpath("__init__.py").read_text()
+    return tmp_path.joinpath("__init__.py").read_text(encoding="utf-8")
 
 
 def test_no_schema_keeps_the_plain_family(

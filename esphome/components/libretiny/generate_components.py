@@ -242,14 +242,14 @@ def write_component_code(
 
     # parse gpio.py file to find custom validators
     if gpio_py.is_file():
-        gpio_code = gpio_py.read_text()
+        gpio_code = gpio_py.read_text(encoding="utf-8")
         if VAR_GPIO_PIN in gpio_code:
             values["PIN_VALIDATION"] = VAR_GPIO_PIN
             imports["gpio"].add(VAR_GPIO_PIN)
 
     # parse schema.py file to find schema extension
     if schema_py.is_file():
-        schema_names = module_names(schema_py.read_text())
+        schema_names = module_names(schema_py.read_text(encoding="utf-8"))
         if VAR_SCHEMA in schema_names:
             values["SCHEMA"] = SCHEMA_EXTRA
             imports["schema"].add(VAR_SCHEMA)
@@ -279,7 +279,7 @@ def write_component_code(
     # format with black
     code = format_str(code, mode=FileMode())
     # write back to file
-    init_py.write_text(code)
+    init_py.write_text(code, encoding="utf-8")
 
 
 def write_component_boards(
@@ -317,7 +317,7 @@ def write_component_boards(
             root_families.append(board.family)
 
         board_h = variants_dir.joinpath(f"{board.name}.h")
-        board_code = board_h.read_text()
+        board_code = board_h.read_text(encoding="utf-8")
         board_pins = {}
         for match in re.finditer(pin_regex, board_code):
             pin_name = match[1]
@@ -344,7 +344,7 @@ def write_component_boards(
     # format with black
     code = format_str(code, mode=FileMode())
     # write back to file
-    boards_py.write_text(code)
+    boards_py.write_text(code, encoding="utf-8")
     return root_families
 
 
@@ -356,7 +356,7 @@ def write_const(
     const_py = components_dir.joinpath("libretiny").joinpath("const.py")
     if not const_py.is_file():
         raise FileNotFoundError(const_py)
-    code = const_py.read_text()
+    code = const_py.read_text(encoding="utf-8")
     components = sorted(components)
     v2f = families
     families = sorted(families)
@@ -404,7 +404,7 @@ def write_const(
     # format with black
     code = format_str(code, mode=FileMode())
     # write back to file
-    const_py.write_text(code)
+    const_py.write_text(code, encoding="utf-8")
 
 
 if __name__ == "__main__":
