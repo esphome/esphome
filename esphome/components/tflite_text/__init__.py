@@ -13,7 +13,7 @@ from esphome.components.tflite_micro_runtime import (
     declare_model,
     final_validate,
 )
-from esphome.components.tflite_model_io.model_reader import read_model_io
+from esphome.components.tflite_model_io.model_reader import TensorSpec, read_model_io
 from esphome.components.tflite_model_source import resolve_model_source
 from esphome.components.tflite_output_processor import CONF_DECODER_ID
 import esphome.config_validation as cv
@@ -52,8 +52,50 @@ CONFIG_SCHEMA = cv.All(
 )
 
 
-def validate_model_io(model_path: Path, position_output: bool = False) -> None:
-    """Reject a model whose tensors the text pipeline cannot fill."""
+def resolve_input_roles(
+    inputs: tuple[TensorSpec, ...], name: str
+) -> tuple[int, int, int]:
+    """Return the input index of the token ids, attention mask and segment ids.
+
+    The flatbuffer order does not identify the roles, so the tensor names do. A
+    layout the names cannot settle is rejected; -1 marks a role the model lacks.
+    A model without names (the converter may drop them) must use the order tokens,
+    mask, segment.
+    """
+    if len(inputs) == 1:
+        return 0, -1, -1
+    roles: dict[str, int] = {}
+    for index, spec in enumerate(inputs):
+        lowered = spec.name.lower()
+        if not lowered:
+            role = ("tokens", "mask", "segment")[index]
+        elif "segment" in lowered or "type_id" in lowered:
+            role = "segment"
+        elif "mask" in lowered:
+            role = "mask"
+        elif "id" in lowered or "token" in lowered:
+            role = "tokens"
+        else:
+            raise cv.Invalid(
+                f"Model '{name}' input {index} is named '{spec.name}'; its role "
+                f"(token ids, attention mask or segment ids) cannot be told"
+            )
+        if role in roles:
+            raise cv.Invalid(
+                f"Model '{name}' has two {role} inputs; the layout is not supported"
+            )
+        roles[role] = index
+    if "tokens" not in roles or "mask" not in roles:
+        raise cv.Invalid(
+            f"Model '{name}' needs token ids and an attention mask among its inputs"
+        )
+    return roles["tokens"], roles["mask"], roles.get("segment", -1)
+
+
+def validate_model_io(
+    model_path: Path, position_output: bool = False
+) -> tuple[tuple[int, int, int], int]:
+    """Reject a model the text pipeline cannot fill; return its input roles and length."""
     try:
         model_io = read_model_io(model_path)
     except ValueError as err:
@@ -75,6 +117,7 @@ def validate_model_io(model_path: Path, position_output: bool = False) -> None:
                 f"Model '{name}' input {index} is {spec.type} {list(spec.shape)}; "
                 f"a text model needs [1, length] int32 tensors"
             )
+    roles = resolve_input_roles(model_io.inputs, name)
     if len(model_io.outputs) != 1:
         raise cv.Invalid(
             f"Model '{name}' declares {len(model_io.outputs)} output tensors; a "
@@ -102,6 +145,7 @@ def validate_model_io(model_path: Path, position_output: bool = False) -> None:
             f"position_output needs a [1, 2] output (start and end), but model "
             f"'{name}' declares {list(output.shape)}"
         )
+    return roles, model_io.inputs[roles[0]].shape[1]
 
 
 def _final_validate(config: ConfigType) -> None:
@@ -115,10 +159,13 @@ FINAL_VALIDATE_SCHEMA = _final_validate
 
 async def configure(var: cg.MockObj, config: ConfigType, model_path: Path) -> None:
     """Create the token pipeline and the output decoder for one model."""
-    validate_model_io(model_path, config[CONF_POSITION_OUTPUT])
+    roles, length = validate_model_io(model_path, config[CONF_POSITION_OUTPUT])
     pipeline = cg.new_Pvariable(config[CONF_PIPELINE_ID])
+    cg.add(pipeline.set_roles(*roles))
     cg.add(var.set_input_pipeline(pipeline))
-    decoder = cg.new_Pvariable(config[CONF_DECODER_ID], config[CONF_POSITION_OUTPUT])
+    decoder = cg.new_Pvariable(
+        config[CONF_DECODER_ID], config[CONF_POSITION_OUTPUT], length
+    )
     cg.add(var.set_output_decoder(decoder))
 
 

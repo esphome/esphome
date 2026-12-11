@@ -16,7 +16,9 @@ namespace esphome::tflite_text {
 /// configuration says which one the model produces; classification is the default.
 class TextDecoder final : public tflite_output_processor::OutputDecoder {
  public:
-  explicit TextDecoder(bool position_output = false) : position_output_(position_output) {}
+  /// @param sequence_length Token count of the input; positions must fall inside it.
+  explicit TextDecoder(bool position_output = false, int sequence_length = 0)
+      : position_output_(position_output), sequence_length_(sequence_length) {}
 
   bool decode(TfLiteTensor *const *outputs, size_t count) override;
 
@@ -28,6 +30,7 @@ class TextDecoder final : public tflite_output_processor::OutputDecoder {
 
  protected:
   bool position_output_;
+  int sequence_length_;
   bool position_{false};
   int start_{0};
   int end_{0};
