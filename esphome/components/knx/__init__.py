@@ -36,8 +36,11 @@ CONF_IP = "ip"
 CONF_KNX_ID = "knx_id"
 CONF_LISTEN_GROUP_ADDRESS = "listen_group_address"
 CONF_MULTICAST_ADDRESS = "multicast_address"
+CONF_ON_SCENE = "on_scene"
+CONF_ON_SCENE_LEARN = "on_scene_learn"
 CONF_ON_TELEGRAM = "on_telegram"
 CONF_READ_ON_BOOT = "read_on_boot"
+CONF_SCENE = "scene"
 CONF_SEND_ON_BOOT = "send_on_boot"
 CONF_SMALL_PAYLOAD = "small_payload"
 CONF_STATE_ADDRESS = "state_address"
@@ -185,6 +188,17 @@ _EXPOSE_SCHEMA = cv.All(
     _validate_expose,
 )
 
+
+def _scene_trigger_schema() -> Any:
+    """Options of on_scene and on_scene_learn. Schema extraction needs a separate object for each."""
+    return automation.validate_automation(
+        {
+            cv.Required(CONF_GROUP_ADDRESS): group_addresses,
+            cv.Optional(CONF_SCENE): cv.int_range(min=1, max=64),
+        }
+    )
+
+
 CONFIG_SCHEMA = cv.All(
     cv.Schema(
         {
@@ -207,6 +221,8 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_ON_TELEGRAM): automation.validate_automation(
                 {cv.Optional(CONF_GROUP_ADDRESS): group_address}
             ),
+            cv.Optional(CONF_ON_SCENE): _scene_trigger_schema(),
+            cv.Optional(CONF_ON_SCENE_LEARN): _scene_trigger_schema(),
         }
     ).extend(cv.COMPONENT_SCHEMA),
     cv.only_on(["esp32", "host"]),
@@ -239,6 +255,11 @@ async def to_code(config: ConfigType) -> None:
         add_idf_sdkconfig_option("CONFIG_LWIP_UDP_RECVMBOX_SIZE", 32)
 
     triggers = config.get(CONF_ON_TELEGRAM, [])
+    scene_triggers = [
+        (conf, learn)
+        for key, learn in ((CONF_ON_SCENE, False), (CONF_ON_SCENE_LEARN, True))
+        for conf in config.get(key, [])
+    ]
     # A trigger on one address makes that address one of this node's own
     addresses = sorted(
         {
@@ -248,6 +269,7 @@ async def to_code(config: ConfigType) -> None:
                 for conf in triggers
                 if CONF_GROUP_ADDRESS in conf
             ),
+            *(a for conf, _ in scene_triggers for a in conf[CONF_GROUP_ADDRESS]),
         }
     )
     if addresses:
@@ -277,6 +299,25 @@ async def to_code(config: ConfigType) -> None:
                 "std::span<const uint8_t>(telegram.payload, telegram.payload_len)",
             ],
             when=None if address is None else f"telegram.destination == {address}",
+        )
+
+    for conf, learn in scene_triggers:
+        when = [f"esphome::knx::is_scene(telegram, {str(learn).lower()})"]
+        when.append(
+            " || ".join(
+                f"telegram.destination == {a}" for a in conf[CONF_GROUP_ADDRESS]
+            )
+        )
+        if (scene := conf.get(CONF_SCENE)) is not None:
+            when.append(f"esphome::knx::scene_number(telegram) == {scene}")
+        await automation.build_callback_automation(
+            var,
+            "add_on_telegram_callback",
+            [(cg.uint8, "scene"), (cg.uint16, "group_address")],
+            conf,
+            params=[(Telegram.operator("const").operator("ref"), "telegram")],
+            forward=["esphome::knx::scene_number(telegram)", "telegram.destination"],
+            when=" && ".join(f"({part})" for part in when),
         )
 
 

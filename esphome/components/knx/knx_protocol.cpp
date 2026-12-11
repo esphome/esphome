@@ -46,6 +46,7 @@ enum class DptKind : uint8_t {
   DPT_KIND_UNSIGNED,
   DPT_KIND_SIGNED,
   DPT_KIND_FLOAT,
+  DPT_KIND_SCENE,
 };
 
 struct DptInfo {
@@ -69,6 +70,7 @@ constexpr DptInfo DPT_TABLE[] = {
     {DptKind::DPT_KIND_UNSIGNED, 4, 0.0f},    // DPT_12
     {DptKind::DPT_KIND_SIGNED, 4, 0.0f},      // DPT_13
     {DptKind::DPT_KIND_FLOAT, 4, 0.0f},       // DPT_14
+    {DptKind::DPT_KIND_SCENE, 1, 0.0f},       // DPT_17
 };
 
 const DptInfo &dpt_info(Dpt dpt) {
@@ -283,6 +285,9 @@ bool dpt_encode(Dpt dpt, float value, Telegram &t) {
         put_be32(t.payload, raw);
       }
       break;
+    case DptKind::DPT_KIND_SCENE:
+      t.payload[0] = static_cast<uint8_t>(to_count(value, 1, SCENE_NUMBER_MASK + 1) - 1);
+      break;
   }
   return true;
 }
@@ -317,6 +322,11 @@ bool dpt_decode(Dpt dpt, const Telegram &t, float &value) {
       } else {
         memcpy(&value, &raw, sizeof(value));
       }
+      break;
+    case DptKind::DPT_KIND_SCENE:
+      if ((raw & SCENE_LEARN) != 0)
+        return false;
+      value = static_cast<float>((raw & SCENE_NUMBER_MASK) + 1);
       break;
   }
   return true;

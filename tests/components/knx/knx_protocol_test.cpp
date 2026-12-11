@@ -230,32 +230,30 @@ TEST_P(KnxDpt, EncodeAndDecode) {
   EXPECT_NEAR(value, param.value, std::abs(param.value) * 0.005f + 0.005f + step);
 }
 
-INSTANTIATE_TEST_SUITE_P(Values, KnxDpt,
-                         ::testing::Values(DptCase{"dpt1_on", Dpt::DPT_1, 1, true, {0x01}},
-                                           DptCase{"dpt1_off", Dpt::DPT_1, 0, true, {0x00}},
-                                           DptCase{"dpt2", Dpt::DPT_2, 3, true, {0x03}},
-                                           DptCase{"dpt3", Dpt::DPT_3, 9, true, {0x09}},
-                                           DptCase{"dpt5", Dpt::DPT_5, 200, false, {0xC8}},
-                                           DptCase{"dpt5_percent_full", Dpt::DPT_5_001, 100, false, {0xFF}},
-                                           DptCase{"dpt5_percent_half", Dpt::DPT_5_001, 50, false, {0x80}},
-                                           DptCase{"dpt5_percent_one", Dpt::DPT_5_001, 1, false, {0x03}},
-                                           DptCase{"dpt5_angle_half", Dpt::DPT_5_003, 180, false, {0x80}},
-                                           DptCase{"dpt5_angle", Dpt::DPT_5_003, 360, false, {0xFF}},
-                                           DptCase{"dpt6", Dpt::DPT_6, -2, false, {0xFE}},
-                                           DptCase{"dpt7", Dpt::DPT_7, 3123, false, {0x0C, 0x33}},
-                                           DptCase{"dpt8", Dpt::DPT_8, -2, false, {0xFF, 0xFE}},
-                                           DptCase{"dpt9_21_5", Dpt::DPT_9, 21.5f, false, {0x0C, 0x33}},
-                                           DptCase{"dpt9_21", Dpt::DPT_9, 21.0f, false, {0x0C, 0x1A}},
-                                           DptCase{"dpt9_zero", Dpt::DPT_9, 0.0f, false, {0x00, 0x00}},
-                                           DptCase{"dpt9_minus_1", Dpt::DPT_9, -1.0f, false, {0x87, 0x9C}},
-                                           DptCase{"dpt9_minus_30", Dpt::DPT_9, -30.0f, false, {0x8A, 0x24}},
-                                           DptCase{"dpt9_max", Dpt::DPT_9, 670433.28f, false, {0x7F, 0xFE}},
-                                           DptCase{"dpt9_min", Dpt::DPT_9, -671088.64f, false, {0xF8, 0x00}},
-                                           DptCase{"dpt12", Dpt::DPT_12, 65536, false, {0x00, 0x01, 0x00, 0x00}},
-                                           DptCase{"dpt13", Dpt::DPT_13, -2, false, {0xFF, 0xFF, 0xFF, 0xFE}},
-                                           DptCase{"dpt14", Dpt::DPT_14, 1.0f, false, {0x3F, 0x80, 0x00, 0x00}},
-                                           DptCase{"dpt17", Dpt::DPT_17, 63, false, {0x3F}}),
-                         [](const ::testing::TestParamInfo<DptCase> &info) { return info.param.name; });
+INSTANTIATE_TEST_SUITE_P(
+    Values, KnxDpt,
+    ::testing::Values(
+        DptCase{"dpt1_on", Dpt::DPT_1, 1, true, {0x01}}, DptCase{"dpt1_off", Dpt::DPT_1, 0, true, {0x00}},
+        DptCase{"dpt2", Dpt::DPT_2, 3, true, {0x03}}, DptCase{"dpt3", Dpt::DPT_3, 9, true, {0x09}},
+        DptCase{"dpt5", Dpt::DPT_5, 200, false, {0xC8}}, DptCase{"dpt17_first", Dpt::DPT_17, 1, false, {0x00}},
+        DptCase{"dpt17_last", Dpt::DPT_17, 64, false, {0x3F}}, DptCase{"dpt18", Dpt::DPT_18, 3, false, {0x02}},
+        DptCase{"dpt5_percent_full", Dpt::DPT_5_001, 100, false, {0xFF}},
+        DptCase{"dpt5_percent_half", Dpt::DPT_5_001, 50, false, {0x80}},
+        DptCase{"dpt5_percent_one", Dpt::DPT_5_001, 1, false, {0x03}},
+        DptCase{"dpt5_angle_half", Dpt::DPT_5_003, 180, false, {0x80}},
+        DptCase{"dpt5_angle", Dpt::DPT_5_003, 360, false, {0xFF}}, DptCase{"dpt6", Dpt::DPT_6, -2, false, {0xFE}},
+        DptCase{"dpt7", Dpt::DPT_7, 3123, false, {0x0C, 0x33}}, DptCase{"dpt8", Dpt::DPT_8, -2, false, {0xFF, 0xFE}},
+        DptCase{"dpt9_21_5", Dpt::DPT_9, 21.5f, false, {0x0C, 0x33}},
+        DptCase{"dpt9_21", Dpt::DPT_9, 21.0f, false, {0x0C, 0x1A}},
+        DptCase{"dpt9_zero", Dpt::DPT_9, 0.0f, false, {0x00, 0x00}},
+        DptCase{"dpt9_minus_1", Dpt::DPT_9, -1.0f, false, {0x87, 0x9C}},
+        DptCase{"dpt9_minus_30", Dpt::DPT_9, -30.0f, false, {0x8A, 0x24}},
+        DptCase{"dpt9_max", Dpt::DPT_9, 670433.28f, false, {0x7F, 0xFE}},
+        DptCase{"dpt9_min", Dpt::DPT_9, -671088.64f, false, {0xF8, 0x00}},
+        DptCase{"dpt12", Dpt::DPT_12, 65536, false, {0x00, 0x01, 0x00, 0x00}},
+        DptCase{"dpt13", Dpt::DPT_13, -2, false, {0xFF, 0xFF, 0xFF, 0xFE}},
+        DptCase{"dpt14", Dpt::DPT_14, 1.0f, false, {0x3F, 0x80, 0x00, 0x00}}),
+    [](const ::testing::TestParamInfo<DptCase> &info) { return info.param.name; });
 
 TEST(KnxDpt, EncodeLimitsToRange) {
   Telegram t;
@@ -301,6 +299,28 @@ TEST(KnxDpt, Dpt9InvalidMarker) {
   float value = 0;
   EXPECT_TRUE(dpt_matches(Dpt::DPT_9, t));
   EXPECT_FALSE(dpt_decode(Dpt::DPT_9, t, value));
+}
+
+TEST(KnxProtocol, SceneLearnBit) {
+  Telegram t;
+  t.service = Service::SERVICE_WRITE;
+  t.payload_len = 1;
+  t.payload[0] = 0x82;  // learn scene 3
+  float value = NAN;
+  EXPECT_FALSE(dpt_decode(Dpt::DPT_18, t, value));
+  EXPECT_TRUE(is_scene(t, true));
+  EXPECT_FALSE(is_scene(t, false));
+  EXPECT_EQ(scene_number(t), 3);
+  t.payload[0] = 0x02;
+  EXPECT_TRUE(is_scene(t, false));
+  t.service = Service::SERVICE_RESPONSE;
+  EXPECT_FALSE(is_scene(t, false));
+
+  // Out of range numbers are limited to 1..64
+  ASSERT_TRUE(dpt_encode(Dpt::DPT_17, 0.0f, t));
+  EXPECT_EQ(t.payload[0], 0x00);
+  ASSERT_TRUE(dpt_encode(Dpt::DPT_17, 99.0f, t));
+  EXPECT_EQ(t.payload[0], 0x3F);
 }
 
 }  // namespace esphome::knx::testing

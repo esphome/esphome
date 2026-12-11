@@ -107,17 +107,31 @@ enum class Dpt : uint8_t {
   DPT_12,     // 32 bit unsigned
   DPT_13,     // 32 bit signed
   DPT_14,     // 32 bit float
-  // Same encoding as DPT 5: scene number, scene control, one-byte modes
-  DPT_17 = DPT_5,
-  DPT_18 = DPT_5,
+  DPT_17,     // scene number 1..64, sent as 0..63
+  // Scene control: a scene number, plus a "learn" bit that this type never sets and does not decode
+  DPT_18 = DPT_17,
+  // Same encoding as DPT 5: one-byte modes
   DPT_20 = DPT_5,
 };
+
+// In DPT 18.001 this bit asks the receiver to store the scene instead of calling it
+inline constexpr uint8_t SCENE_LEARN = 0x80;
+inline constexpr uint8_t SCENE_NUMBER_MASK = 0x3F;
+
+/// True for a write of one scene byte whose learn bit equals learn.
+inline bool is_scene(const Telegram &t, bool learn) {
+  return t.service == Service::SERVICE_WRITE && !t.small_payload && t.payload_len == 1 &&
+         ((t.payload[0] & SCENE_LEARN) != 0) == learn;
+}
+/// Scene number 1..64 of a telegram that passed is_scene().
+inline uint8_t scene_number(const Telegram &t) { return (t.payload[0] & SCENE_NUMBER_MASK) + 1; }
 
 /// True when the payload of t has the length the type requires.
 bool dpt_matches(Dpt dpt, const Telegram &t);
 /// Set the payload of t from value, limited to the range of the type. Returns false for NaN.
 bool dpt_encode(Dpt dpt, float value, Telegram &t);
-/// Returns false when the length does not match or the payload is the "invalid" marker of DPT 9.
+/// Returns false when the length does not match, the payload is the "invalid" marker of DPT 9, or a
+/// scene byte has the learn bit set.
 bool dpt_decode(Dpt dpt, const Telegram &t, float &value);
 
 }  // namespace esphome::knx

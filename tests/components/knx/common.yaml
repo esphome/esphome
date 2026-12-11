@@ -30,7 +30,24 @@ knx:
             ESP_LOGD("test", "from %u to %u service %u, %u bytes", source, group_address,
                      static_cast<unsigned>(service), static_cast<unsigned>(data.size()));
 
+  on_scene:
+    - group_address: [0/1/1, 0/1/2]
+      scene: 3
+      then:
+        - logger.log: "scene 3"
+    - group_address: 0/1/1
+      then:
+        - lambda: ESP_LOGD("test", "scene %u on %u", scene, group_address);
+  on_scene_learn:
+    - group_address: 0/1/1
+      then:
+        - lambda: ESP_LOGD("test", "store scene %u", scene);
+
 sensor:
+  - platform: knx
+    name: Scene
+    group_address: 0/1/1
+    dpt: 18.001
   - platform: knx
     name: Outside temperature
     group_address: 1/2/3
