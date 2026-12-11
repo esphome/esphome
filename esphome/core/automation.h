@@ -880,6 +880,8 @@ template<typename... Ts> class TriggerTarget {
     if (this->fn_ != nullptr)
       this->fn_(TriggerTargetOp::TRIGGER_TARGET_OP_STOP, static_cast<const Ts *>(nullptr)...);
   }
+  /// Whether an automation was set, so a parent needs no flag of its own.
+  bool has_value() const { return this->fn_ != nullptr; }
 
  protected:
   Fn fn_{nullptr};
