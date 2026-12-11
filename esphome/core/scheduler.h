@@ -29,6 +29,7 @@ class Scheduler {
   // We use friend instead of a public API because skip_cancel is dangerous - it can cause delays
   // to accumulate and overload the scheduler if misused.
   template<typename... Ts> friend class DelayAction;
+  friend uintptr_t SchedulerCallback::item_key(const SchedulerCallback *self);  // reads the item holding a callback
 
  public:
   /** Set a timeout with a const char* name.
@@ -145,6 +146,8 @@ class Scheduler {
 
  protected:
   struct SchedulerItem {
+    // First, so a callback's address is its item's (see SchedulerCallback::item_key)
+    SchedulerCallback callback;  // owns a boxed callable's heap copy until release_()
     // Ordered by size to minimize padding. Mutually exclusive by state; read the component via
     // get_component() so SELF_POINTER items read as component-less.
     union {
@@ -166,7 +169,6 @@ class Scheduler {
     // even when devices run for months. Split into two fields for better memory
     // alignment on 32-bit systems.
     uint32_t next_execution_low_;   // Lower 32 bits of execution time (millis value)
-    SchedulerCallback callback;     // owns a boxed callable's heap copy until release_()
     uint16_t next_execution_high_;  // Upper 16 bits (millis_major counter)
 
 #ifdef ESPHOME_THREAD_MULTI_ATOMICS
@@ -590,5 +592,12 @@ class Scheduler {
   bool debug_verify_no_leak_() const;
 #endif
 };
+
+inline uintptr_t SchedulerCallback::item_key(const SchedulerCallback *self) {
+  using Item = Scheduler::SchedulerItem;
+  // A callback only runs from inside its item, as the item's first member, so they share an address
+  static_assert(std::is_standard_layout_v<Item> && offsetof(Item, callback) == 0);
+  return reinterpret_cast<const Item *>(self)->name_key_;
+}
 
 }  // namespace esphome

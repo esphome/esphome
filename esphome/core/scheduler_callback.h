@@ -22,21 +22,26 @@ class SchedulerCallback {
  public:
   static constexpr size_t INLINE_WORDS = 3;
 
+  /// A timer's key, given to a callable that takes one; a struct so no integer parameter picks it up by accident.
+  struct Key {
+    uintptr_t value;
+  };
+
   template<typename F>
   static constexpr bool FITS_INLINE = sizeof(F) <= INLINE_WORDS * sizeof(uintptr_t) &&
                                       alignof(F) <= alignof(uintptr_t) && std::is_trivially_copyable_v<F>;
 
   template<typename F>
-    requires std::invocable<std::decay_t<F> &>
+    requires std::invocable<std::decay_t<F> &> || std::invocable<std::decay_t<F> &, Key>
   SchedulerCallback(F &&f) {
     using D = std::decay_t<F>;
     if constexpr (FITS_INLINE<D>) {
-      this->invoke_ = [](SchedulerCallback *self) { (*std::launder(reinterpret_cast<D *>(self->bytes_)))(); };
+      this->invoke_ = [](SchedulerCallback *self) { call(*std::launder(reinterpret_cast<D *>(self->bytes_)), self); };
       ::new (this->bytes_) D(std::forward<F>(f));
     } else {
       this->invoke_ = &SchedulerCallback::invoke_boxed;
       this->boxed_.obj = ::new D(std::forward<F>(f));
-      this->boxed_.run = [](void *obj) { (*static_cast<D *>(obj))(); };
+      this->boxed_.run = [](SchedulerCallback *self) { call(*static_cast<D *>(self->boxed_.obj), self); };
       if constexpr (std::is_trivially_destructible_v<D> && alignof(D) <= __STDCPP_DEFAULT_NEW_ALIGNMENT__) {
         this->boxed_.release = static_cast<void (*)(void *)>(&::operator delete);  // one for all such types
       } else {
@@ -60,6 +65,16 @@ class SchedulerCallback {
   SchedulerCallback() : invoke_(nullptr) {}  // a SchedulerItem's slot, filled by take_()
 
   void run_() { this->invoke_(this); }
+  /// Only a callable that cannot be called without a Key reads it from the item
+  template<typename D> static void call(D &f, SchedulerCallback *self) {
+    if constexpr (std::invocable<D &>) {
+      f();
+    } else {
+      f(Key{item_key(self)});
+    }
+  }
+  /// The key of the SchedulerItem holding self; defined in scheduler.h, which a keyed callable's file must include
+  static inline uintptr_t item_key(const SchedulerCallback *self);
   /// Frees a boxed callable
   void release_() {
     const bool boxed = this->invoke_ == &SchedulerCallback::invoke_boxed;
@@ -85,14 +100,14 @@ class SchedulerCallback {
 #ifdef ESPHOME_DEBUG_SCHEDULER
   [[noreturn]] static void report_dropped();  // defined in scheduler.cpp
 #endif
-  static void invoke_boxed(SchedulerCallback *self) { self->boxed_.run(self->boxed_.obj); }
+  static void invoke_boxed(SchedulerCallback *self) { self->boxed_.run(self); }
 
   void (*invoke_)(SchedulerCallback *self);
   union {
     alignas(uintptr_t) unsigned char bytes_[INLINE_WORDS * sizeof(uintptr_t)];  // an inline callable
     struct {
       void *obj;
-      void (*run)(void *obj);
+      void (*run)(SchedulerCallback *self);
       void (*release)(void *obj);
     } boxed_;
   };

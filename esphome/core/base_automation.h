@@ -216,7 +216,10 @@ template<typename... Ts> class DelayAction : public Action<Ts...> {
 
     // Arguments are captured by value, as the original references may be gone when the delay ends. `mutable`
     // passes copies of non-const reference args (e.g. std::string&) to play_next_(const Ts&...) as lvalues.
-    auto f = [this, x...]() mutable { this->play_next_(x...); };
+    // The timer's key is this action, so the scheduler passes it back and the capture is only the arguments.
+    auto f = [x...](SchedulerCallback::Key key) mutable {
+      reinterpret_cast<DelayAction *>(key.value)->play_next_(x...);  // NOLINT(performance-no-int-to-ptr)
+    };
     // The owner is the running script (if any), so the blocking warning can name it; it propagates across
     // chained delays. Read after the delay is evaluated, so it is not held across that call.
     const uint32_t delay = this->delay_.value(x...);
