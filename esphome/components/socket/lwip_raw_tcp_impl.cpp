@@ -11,6 +11,7 @@
 #include "esphome/core/wake.h"
 #include "esphome/core/log.h"
 #include "lwip_raw_common_impl.h"
+#include "lwip/priv/tcp_priv.h"  // tcp_process_refused_data()
 
 #ifdef USE_OTA_PLATFORM_ESPHOME
 extern "C" void esphome_wake_ota_component_any_context();
@@ -376,17 +377,18 @@ LWIPRawImpl::~LWIPRawImpl() {
   // Base class destructor handles pcb_ cleanup via tcp_abort
 }
 
-void LWIPRawImpl::init(struct pbuf *initial_rx, bool initial_rx_closed) {
+void LWIPRawImpl::init() {
   LWIP_LOCK();
   LWIP_LOG("init(%p)", this->pcb_);
   tcp_arg(this->pcb_, this);
   tcp_recv(this->pcb_, LWIPRawImpl::s_recv_fn);
   tcp_err(this->pcb_, LWIPRawImpl::s_err_fn);
-  if (initial_rx != nullptr) {
-    this->rx_buf_ = initial_rx;
-    this->rx_buf_offset_ = 0;
+  // A FIN received while the pcb was queued moved it to CLOSE_WAIT
+  this->rx_closed_ = this->pcb_->state == CLOSE_WAIT;
+  // Data lwip held while queued arrives now, not on its next 250 ms timer
+  if (this->pcb_->refused_data != nullptr) {
+    tcp_process_refused_data(this->pcb_);
   }
-  this->rx_closed_ = initial_rx_closed;
 }
 
 void LWIPRawImpl::s_err_fn(void *arg, err_t err) {
@@ -723,15 +725,12 @@ ssize_t LWIPRawImpl::writev(const struct iovec *iov, int iovcnt) {
 LWIPRawListenImpl::~LWIPRawListenImpl() {
   LWIP_LOCK();
   // Abort any queued PCBs that were never accepted by the main loop.
+  // lwip frees any data it holds for them (refused_data) with the pcb.
   for (uint8_t i = 0; i < this->accepted_socket_count_; i++) {
-    auto &entry = this->accepted_pcbs_[i];
-    if (entry.pcb != nullptr) {
-      pcb_detach_abort(entry.pcb);
-      entry.pcb = nullptr;
-    }
-    if (entry.rx_buf != nullptr) {
-      pbuf_free(entry.rx_buf);
-      entry.rx_buf = nullptr;
+    auto &pcb = this->accepted_pcbs_[i];
+    if (pcb != nullptr) {
+      pcb_detach_abort(pcb);
+      pcb = nullptr;
     }
   }
   this->accepted_socket_count_ = 0;
@@ -756,35 +755,19 @@ void LWIPRawListenImpl::s_err_fn(void *arg, err_t err) {
   arg_this->pcb_ = nullptr;
 }
 
-void LWIPRawListenImpl::s_queued_err_fn(void *arg, err_t err) {
+void LWIPRawListenImpl::s_queued_err_fn(void *arg, err_t /*err*/) {
   // LWIP CALLBACK — runs from IRQ context on RP2040 (low-priority user IRQ).
   // No heap allocation allowed — malloc is not IRQ-safe (see #14687).
   // Called when a queued (not yet accepted) PCB errors — e.g., remote sent RST.
   // The PCB is already freed by lwip. Null our pointer so accept() skips it.
-  (void) err;
-  auto *entry = reinterpret_cast<QueuedPcb *>(arg);
-  entry->pcb = nullptr;
-  // Don't free rx_buf here — accept() will clean it up when it sees pcb==nullptr
+  *reinterpret_cast<struct tcp_pcb **>(arg) = nullptr;
 }
 
-err_t LWIPRawListenImpl::s_queued_recv_fn(void *arg, struct tcp_pcb *pcb, struct pbuf *pb, err_t err) {
+err_t LWIPRawListenImpl::s_queued_recv_fn(void * /*arg*/, struct tcp_pcb * /*pcb*/, struct pbuf *pb, err_t /*err*/) {
   // LWIP CALLBACK — runs from IRQ context on RP2040 (low-priority user IRQ).
-  // No heap allocation allowed — malloc is not IRQ-safe (see #14687).
-  // Temporary recv callback for PCBs queued between accept_fn_ and accept().
-  // Without this, lwip's default tcp_recv_null handler would ACK and drop the data,
-  // causing the API handshake to silently fail (client sends Hello, server never sees it).
-  (void) pcb;
-  if (pb == nullptr || err != ERR_OK) {
-    // Remote closed (the pcb is now in CLOSE_WAIT, which accept() reads) or error
-    if (pb != nullptr) {
-      pbuf_free(pb);
-    }
-    return ERR_OK;
-  }
-  auto *entry = reinterpret_cast<QueuedPcb *>(arg);
-  // Buffered until accept(); tcp_recved() is deferred to read() once the socket exists
-  queue_rx(entry->rx_buf, pb);
-  return ERR_OK;
+  // Refused data stays in pcb->refused_data until LWIPRawImpl::init() takes it. lwip holds one
+  // refused chain, so a later segment is dropped unacked and the peer retransmits it after accept().
+  return pb == nullptr ? ERR_OK : ERR_MEM;
 }
 
 err_t LWIPRawListenImpl::s_accept_fn(void *arg, struct tcp_pcb *newpcb, err_t err) {
@@ -799,31 +782,27 @@ std::unique_ptr<LWIPRawImpl> LWIPRawListenImpl::accept(struct sockaddr *addr, so
     return nullptr;
   }
   // Dequeue front entry, skipping any null entries (PCBs freed by lwip while queued).
-  // The error callback nulled their pcb pointers; clean up buffered data and discard.
   while (this->accepted_socket_count_ > 0) {
-    QueuedPcb entry = this->accepted_pcbs_[0];
+    struct tcp_pcb *pcb = this->accepted_pcbs_[0];
     // Shift remaining entries forward, updating tcp_arg pointers as we go.
     // Safe because we hold LWIP_LOCK, so err/recv callbacks can't fire during the update.
     for (uint8_t i = 1; i < this->accepted_socket_count_; i++) {
       this->accepted_pcbs_[i - 1] = this->accepted_pcbs_[i];
-      if (this->accepted_pcbs_[i - 1].pcb != nullptr) {
-        tcp_arg(this->accepted_pcbs_[i - 1].pcb, &this->accepted_pcbs_[i - 1]);
+      if (this->accepted_pcbs_[i - 1] != nullptr) {
+        tcp_arg(this->accepted_pcbs_[i - 1], &this->accepted_pcbs_[i - 1]);
       }
     }
-    this->accepted_pcbs_[this->accepted_socket_count_ - 1] = {};
+    this->accepted_pcbs_[this->accepted_socket_count_ - 1] = nullptr;
     this->accepted_socket_count_--;
-    if (entry.pcb == nullptr) {
-      // PCB was freed by lwip (RST/timeout) while queued — discard and try next
-      if (entry.rx_buf != nullptr) {
-        pbuf_free(entry.rx_buf);
-      }
+    if (pcb == nullptr) {
+      // PCB was freed by lwip (RST/timeout) while queued, with any data it held — try next
       continue;
     }
     LWIP_LOG("Connection accepted by application, queue size: %d", this->accepted_socket_count_);
     // Create socket wrapper on the main loop (not in accept callback) to avoid
-    // heap allocation in IRQ context on RP2040. Transfer any data received while queued.
-    auto sock = make_unique<LWIPRawImpl>(this->family_, entry.pcb);
-    sock->init(entry.rx_buf, entry.pcb->state == CLOSE_WAIT);
+    // heap allocation in IRQ context on RP2040.
+    auto sock = make_unique<LWIPRawImpl>(this->family_, pcb);
+    sock->init();
     if (addr != nullptr) {
       sock->getpeername(addr, addrlen);
     }
@@ -882,11 +861,10 @@ err_t LWIPRawListenImpl::accept_fn_(struct tcp_pcb *newpcb, err_t err) {
   // Store the raw PCB — LWIPRawImpl creation is deferred to the main-loop accept().
   // This avoids heap allocation in this callback, which is unsafe from IRQ context on RP2040.
   uint8_t idx = this->accepted_socket_count_++;
-  this->accepted_pcbs_[idx] = {newpcb, nullptr};
+  this->accepted_pcbs_[idx] = newpcb;
   // Register temporary callbacks so that while the PCB is queued:
   // - err: nulls our pointer if the connection errors (RST, timeout)
-  // - recv: buffers any data that arrives before accept() creates the LWIPRawImpl
-  //   (without this, lwip's default tcp_recv_null would ACK and drop the data)
+  // - recv: refuses data so lwip keeps it until accept() creates the LWIPRawImpl
   // tcp_arg points to our queue entry; accept() updates these pointers after shifting.
   tcp_arg(newpcb, &this->accepted_pcbs_[idx]);
   tcp_err(newpcb, LWIPRawListenImpl::s_queued_err_fn);

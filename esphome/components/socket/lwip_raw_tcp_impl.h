@@ -79,7 +79,8 @@ class LWIPRawImpl : public LWIPRawCommon {
   using LWIPRawCommon::LWIPRawCommon;
   ~LWIPRawImpl();
 
-  void init(struct pbuf *initial_rx = nullptr, bool initial_rx_closed = false);
+  /// Takes over pcb_'s callbacks; a pcb from the accept queue also brings its FIN and held data.
+  void init();
 
   // Non-listening sockets return error
   std::unique_ptr<LWIPRawImpl> accept(struct sockaddr *, socklen_t *) {
@@ -216,23 +217,15 @@ class LWIPRawListenImpl : public LWIPRawCommon {
   static void s_queued_err_fn(void *arg, err_t err);
   static err_t s_queued_recv_fn(void *arg, struct tcp_pcb *pcb, struct pbuf *pb, err_t err);
 
-  // Accept queue entry — stores a raw tcp_pcb and any data received while queued.
-  // lwip's default tcp_recv_null handler drops data and ACKs it, so we must register
-  // a temporary recv callback to buffer any data that arrives between accept_fn_
-  // (which stores the PCB) and accept() (which creates the LWIPRawImpl).
-  // A FIN received while queued moves the pcb to CLOSE_WAIT, so accept() reads that from the pcb.
-  struct QueuedPcb {
-    struct tcp_pcb *pcb{nullptr};
-    struct pbuf *rx_buf{nullptr};  // Data received while queued (before accept() picks it up)
-  };
-
   // Accept queue — stores raw tcp_pcb entries instead of heap-allocated LWIPRawImpl objects.
   // LWIPRawImpl creation is deferred to the main-loop accept() call. This avoids:
   // - Heap allocation in the accept callback (unsafe from IRQ context on RP2040)
   // - Dangling LWIPRawImpl if the connection errors before accept() picks it up
   // 2 slots is plenty since the main loop drains the queue every iteration.
   static constexpr size_t MAX_ACCEPTED_SOCKETS = 2;
-  std::array<QueuedPcb, MAX_ACCEPTED_SOCKETS> accepted_pcbs_{};
+  // While queued, the temporary recv callback refuses data so lwip keeps it in the pcb (refused_data);
+  // without it, lwip's default tcp_recv_null would ACK and drop it.
+  std::array<struct tcp_pcb *, MAX_ACCEPTED_SOCKETS> accepted_pcbs_{};
   uint8_t accepted_socket_count_ = 0;  // Number of entries currently in queue
 };
 
