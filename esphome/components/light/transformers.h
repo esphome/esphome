@@ -10,7 +10,10 @@ namespace esphome::light {
 
 class LightTransitionTransformer : public LightTransformer {
  public:
+  bool can_reuse() const override { return true; }
+
   void start() override {
+    this->changing_color_mode_ = false;
     // When turning light on from off state, use target state and only increase brightness from zero.
     if (!this->start_values_.is_on() && this->target_values_.is_on()) {
       this->start_values_ = LightColorValues(this->target_values_);

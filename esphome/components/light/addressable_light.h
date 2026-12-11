@@ -199,6 +199,7 @@ class AddressableLightTransformer : public LightTransformer {
  public:
   AddressableLightTransformer(AddressableLight &light) : light_(light) {}
 
+  bool can_reuse() const override { return true; }
   void start() override;
   optional<LightColorValues> apply() override;
 

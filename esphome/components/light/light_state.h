@@ -368,6 +368,9 @@ class LightState : public EntityBase, public Component {
   /// Internal method to start a transition to the target color with the given length.
   void start_transition_(const LightColorValues &target, uint32_t length, bool set_remote_values);
 
+  /// Move a reusable active transformer into the cache, or discard a non-reusable one.
+  void cache_transformer_();
+
   /// Internal method to start a flash for the specified amount of time.
   void start_flash_(const LightColorValues &target, uint32_t length, bool set_remote_values);
 
@@ -402,6 +405,8 @@ class LightState : public EntityBase, public Component {
   LightOutput *output_;
   /// The currently active transformer for this light (transition/flash).
   std::unique_ptr<LightTransformer> transformer_{nullptr};
+  /// One restartable transition kept for reuse after completion or interruption.
+  std::unique_ptr<LightTransformer> cached_transformer_{nullptr};
 #ifdef USE_LIGHT_EFFECTS
   /// List of effects for this light.
   ConstVector<LightEffect *> effects_;

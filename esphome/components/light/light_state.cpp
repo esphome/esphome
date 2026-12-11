@@ -177,7 +177,7 @@ void LightState::apply_effect_and_transformer_() {
       this->current_values = this->transformer_->get_target_values();
       this->transformer_->stop();
       this->is_transformer_active_ = false;
-      this->transformer_ = nullptr;
+      this->cache_transformer_();
 #ifdef USE_LIGHT_TRANSITION_PUBLISH_INTERVAL
       if (this->transition_publish_enabled_) {
         // Report the end state from remote_values; a flash's stop() left publishing to us
@@ -406,11 +406,26 @@ void LightState::stop_effect_() {
 }
 
 void LightState::start_transition_(const LightColorValues &target, uint32_t length, bool set_remote_values) {
-  this->transformer_ = this->output_->create_default_transition();
+  if (this->transformer_ == nullptr || !this->transformer_->can_reuse()) {
+    this->cache_transformer_();
+    if (this->cached_transformer_ != nullptr) {
+      this->transformer_ = std::move(this->cached_transformer_);
+    } else {
+      this->transformer_ = this->output_->create_default_transition();
+    }
+  }
   this->transformer_->setup(this->current_values, target, length);
   this->set_transformer_remote_values_(target, set_remote_values);
   // Enable loop while transition is active
   this->enable_loop();
+}
+
+void LightState::cache_transformer_() {
+  if (this->transformer_ != nullptr && this->transformer_->can_reuse()) {
+    this->cached_transformer_ = std::move(this->transformer_);
+  } else {
+    this->transformer_.reset();
+  }
 }
 
 void LightState::start_flash_(const LightColorValues &target, uint32_t length, bool set_remote_values) {
@@ -420,6 +435,7 @@ void LightState::start_flash_(const LightColorValues &target, uint32_t length, b
   if (this->transformer_ != nullptr)
     end_colors = this->transformer_->get_start_values();
 
+  this->cache_transformer_();
   this->transformer_ = make_unique<LightFlashTransformer>(*this);
   this->transformer_->setup(end_colors, target, length);
   this->set_transformer_remote_values_(target, set_remote_values);
@@ -429,7 +445,7 @@ void LightState::start_flash_(const LightColorValues &target, uint32_t length, b
 
 void LightState::set_immediately_(const LightColorValues &target, bool set_remote_values) {
   this->is_transformer_active_ = false;
-  this->transformer_ = nullptr;
+  this->cache_transformer_();
 #ifdef USE_LIGHT_TRANSITION_PUBLISH_INTERVAL
   this->transition_publish_enabled_ = false;
 #endif
