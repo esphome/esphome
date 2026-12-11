@@ -68,13 +68,13 @@ def test_modes(generate_main) -> None:
 
 
 def test_restart_executes_itself(generate_main) -> None:
-    """A script can execute itself; on_stop has its own Automation."""
+    """A script can execute itself; an inline on_stop is one generated function."""
     main_cpp = generate_main(CONFIG)
     body = function_body(main_cpp, _run_function(main_cpp, "inline_restart"))
     assert "::inline_restart->execute();" in body
-    stop = _automation(main_cpp, r"inline_restart->get_stop_trigger\(\)")
-    (action,) = _actions_of(main_cpp, stop)
-    assert '"RESTART stopped"' in constructed(main_cpp, action)
+    stop = re.search(r"\binline_restart->set_on_stop\((\w+)\);", main_cpp)
+    assert stop is not None
+    assert '"RESTART stopped"' in function_body(main_cpp, stop.group(1))
 
 
 def test_parameters_by_value(generate_main) -> None:
