@@ -231,7 +231,8 @@ void MagneticVariationSensor::loop() {
     float east_degrees = std::fabs(longitude - this->longitude_);
     if (east_degrees > 180.0f)
       east_degrees = 360.0f - east_degrees;
-    const float east = east_degrees * METERS_PER_DEGREE * std::cos(latitude * std::numbers::pi_v<float> / 180.0f);
+    const float east =
+        east_degrees * METERS_PER_DEGREE * static_cast<float>(std::cos(latitude * std::numbers::pi / 180.0));
     if (north * north + east * east < this->update_distance_ * this->update_distance_ &&
         std::fabs(altitude - this->altitude_) < UPDATE_ALTITUDE &&
         std::fabs(year - this->year_calculated_) < UPDATE_YEARS)
