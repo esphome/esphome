@@ -80,8 +80,11 @@ class TFLiteAudio final : public tflite_micro_runtime::TFLiteMicroHelper {
   /// On the main loop, with no task running: give up listening until the next start().
   void abort() {
     this->wanted_ = false;
+    this->failed_ = true;
     this->state_ = State::STATE_STOPPED;
   }
+  /// True when loading or inference failed, or the engine aborted, since the last start().
+  bool has_failed() const { return this->failed_; }
 
  protected:
   enum class State : uint8_t {
@@ -104,8 +107,13 @@ class TFLiteAudio final : public tflite_micro_runtime::TFLiteMicroHelper {
   void fail_(Error error);
   void set_enabled_(bool enabled);
   bool should_listen_() const { return this->wanted_ && this->enabled_; }
-  /// On the task: whether a model gated by this one may detect. A gate that does not listen lets everything pass.
-  bool gate_open_() const { return this->state_ != State::STATE_DETECTING || this->above_cutoff_; }
+  /// On the task: whether a model gated by this one may detect. A gate that is not asked to listen lets everything
+  /// pass; one that is, or that failed, lets nothing pass until it hears speech.
+  bool gate_open_() const {
+    if (this->failed_)
+      return false;
+    return !this->should_listen_() || (this->state_ == State::STATE_DETECTING && this->above_cutoff_);
+  }
 
   AudioEngine *engine_{nullptr};
   const char *wake_word_{""};
@@ -128,12 +136,13 @@ class TFLiteAudio final : public tflite_micro_runtime::TFLiteMicroHelper {
   std::atomic<uint8_t> detected_maximum_{0};
   std::atomic<uint8_t> blocked_{0};
   std::atomic<bool> above_cutoff_{false};
+  std::atomic<bool> failed_{false};  // since the last start(); keeps a gate that failed closed
 
   uint8_t output_index_{0};
   uint8_t inference_interval_{0};
   bool output_int8_{false};
   bool gate_only_{false};
-  uint8_t probability_cutoff_{229};
+  std::atomic<uint8_t> probability_cutoff_{229};  // the main loop may change it while the task reads it
   bool stop_after_detection_{true};
 };
 

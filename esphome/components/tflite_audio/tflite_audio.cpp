@@ -70,6 +70,7 @@ void TFLiteAudio::start() {
     ESP_LOGW(TAG, "'%s' can't start, the component failed", this->wake_word_);
     return;
   }
+  this->failed_ = false;
   this->wanted_ = true;
 }
 
@@ -156,6 +157,7 @@ void TFLiteAudio::check_detection() {
 void TFLiteAudio::fail_(Error error) {
   this->unload_streaming_model_();
   this->wanted_ = false;  // until the next start()
+  this->failed_ = true;
   this->error_ = error;
   this->state_ = State::STATE_STOPPED;
   App.wake_loop_threadsafe();
