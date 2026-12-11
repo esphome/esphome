@@ -315,16 +315,18 @@ async def to_code(config):
             cg.add(var.set_packet_length_lambda(lambda_))
         else:
             cg.add(var.set_packet_length(packet_length))
-    if CONF_ON_PACKET in config:
-        await automation.build_automation(
-            var.get_packet_trigger(),
-            [
-                (PACKET_TYPE, "x"),
-                (cg.float_, "freq_offset"),
-                (cg.float_, "rssi"),
-                (cg.uint8, "lqi"),
-            ],
-            config[CONF_ON_PACKET],
+    if (on_packet := config.get(CONF_ON_PACKET)) is not None:
+        cg.add_define("USE_CC1101_PACKET_TRIGGER")
+        args = [
+            (PACKET_TYPE, "x"),
+            (cg.float_, "freq_offset"),
+            (cg.float_, "rssi"),
+            (cg.uint8, "lqi"),
+        ]
+        cg.add(
+            var.set_on_packet(
+                await automation.build_trigger_callback(args, on_packet, params=args)
+            )
         )
 
 
