@@ -161,11 +161,9 @@ void CurrentBasedCover::dump_config() {
                 this->start_sensing_delay_ / 1e3f, YESNO(this->malfunction_detection_));
 }
 
-void CurrentBasedCover::stop_prev_trigger_() {
-  if (this->prev_command_trigger_ != nullptr) {
-    this->prev_command_trigger_->stop_action();
-    this->prev_command_trigger_ = nullptr;
-  }
+void CurrentBasedCover::stop_prev_action_() {
+  this->prev_command_action_.stop_action();
+  this->prev_command_action_ = {};
 }
 
 bool CurrentBasedCover::is_opening_() const {
@@ -219,18 +217,18 @@ void CurrentBasedCover::start_direction_(CoverOperation dir) {
     return;
 
   this->recompute_position_();
-  Trigger<> *trig;
+  TriggerTarget<> action;
   switch (dir) {
     case COVER_OPERATION_IDLE:
-      trig = &this->stop_trigger_;
+      action = this->stop_action_;
       break;
     case COVER_OPERATION_OPENING:
       this->last_operation_ = dir;
-      trig = &this->open_trigger_;
+      action = this->open_action_;
       break;
     case COVER_OPERATION_CLOSING:
       this->last_operation_ = dir;
-      trig = &this->close_trigger_;
+      action = this->close_action_;
       break;
     default:
       return;
@@ -238,9 +236,9 @@ void CurrentBasedCover::start_direction_(CoverOperation dir) {
 
   this->current_operation = dir;
 
-  this->stop_prev_trigger_();
-  trig->trigger();
-  this->prev_command_trigger_ = trig;
+  this->stop_prev_action_();
+  action.trigger();
+  this->prev_command_action_ = action;
 
   const auto now = millis();
   this->start_dir_time_ = now;

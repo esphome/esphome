@@ -72,8 +72,10 @@ async def to_code(config: ConfigType) -> None:
     var = await cover.new_cover(config)
     await cg.register_component(var, config)
 
-    await automation.build_automation(
-        var.get_stop_trigger(), [], config[CONF_STOP_ACTION]
+    cg.add(
+        var.set_stop_action(
+            await automation.build_trigger_target([], config[CONF_STOP_ACTION])
+        )
     )
 
     # OPEN
@@ -91,8 +93,10 @@ async def to_code(config: ConfigType) -> None:
         cg.add(var.set_open_obstacle_current_threshold(open_obsticle_current_threshold))
 
     cg.add(var.set_open_duration(config[CONF_OPEN_DURATION]))
-    await automation.build_automation(
-        var.get_open_trigger(), [], config[CONF_OPEN_ACTION]
+    cg.add(
+        var.set_open_action(
+            await automation.build_trigger_target([], config[CONF_OPEN_ACTION])
+        )
     )
 
     # CLOSE
@@ -112,8 +116,10 @@ async def to_code(config: ConfigType) -> None:
         )
 
     cg.add(var.set_close_duration(config[CONF_CLOSE_DURATION]))
-    await automation.build_automation(
-        var.get_close_trigger(), [], config[CONF_CLOSE_ACTION]
+    cg.add(
+        var.set_close_action(
+            await automation.build_trigger_target([], config[CONF_CLOSE_ACTION])
+        )
     )
 
     cg.add(var.set_obstacle_rollback(config[CONF_OBSTACLE_ROLLBACK]))
