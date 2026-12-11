@@ -8,7 +8,6 @@
 #include "esphome/core/log.h"
 
 #include <cmath>
-#include <cstring>
 
 #include "tensorflow/lite/micro/micro_allocator.h"
 #include "tensorflow/lite/micro/micro_resource_variable.h"
@@ -200,17 +199,9 @@ bool TFLiteAudio::load_streaming_model_() {
     ESP_LOGW(TAG, "The output is not quantized as a probability (scale %f, zero point %d), so detection is unreliable",
              output->params.scale, static_cast<int>(output->params.zero_point));
   }
-  this->stride_ = input->dims->data[1];
-  this->stride_step_ = 0;
-  this->window_slices_ = 0;
-  this->slices_since_inference_ = 0;
-  this->input_window_.reset();
-  if (this->inference_interval_ > 0) {
-    this->input_window_ = RAMAllocator<int8_t>().make_unique_array_for_overwrite(this->stride_ * FEATURE_COUNT);
-    if (this->input_window_ == nullptr) {
-      ESP_LOGE(TAG, "Could not allocate the model's input window");
-      return false;
-    }
+  if (!this->input_.init(input->dims->data[1], FEATURE_COUNT, this->inference_interval_)) {
+    ESP_LOGE(TAG, "Could not allocate the model's input window");
+    return false;
   }
   this->window_.reset();
   return true;
@@ -225,7 +216,7 @@ void TFLiteAudio::unload_streaming_model_() {
   this->set_resource_variables(nullptr);
   this->detected_ = false;  // a detection of this session must not stop the next one
   this->variable_arena_.reset();
-  this->input_window_.reset();
+  this->input_.release();
 }
 
 bool TFLiteAudio::invoke_on_(const int8_t *features) {
@@ -233,39 +224,14 @@ bool TFLiteAudio::invoke_on_(const int8_t *features) {
   TfLiteTensor *input = session.input_tensor();
   if (input == nullptr)
     return false;
-  if (this->add_features_(input->data.int8, features)) {
+  if (this->input_.add(input->data.int8, features)) {
     if (session.invoke() != kTfLiteOk)
       return false;
     const TfLiteTensor *output = session.output_tensor();
-    // An int8 probability has the same 1/256 scale as a uint8 one, offset by its zero point of -128.
-    this->window_.add(this->output_int8_ ? static_cast<uint8_t>(output->data.int8[this->output_index_] - INT8_MIN)
-                                         : output->data.uint8[this->output_index_]);
+    this->window_.add(this->output_int8_ ? class_probability(output->data.int8, this->output_index_)
+                                         : class_probability(output->data.uint8, this->output_index_));
   }
   this->window_.count_feature(this->probability_cutoff_);
-  return true;
-}
-
-bool TFLiteAudio::add_features_(int8_t *input, const int8_t *features) {
-  if (this->input_window_ == nullptr) {
-    // Slices fill the input in order, and the model runs once per full stride.
-    std::memcpy(input + FEATURE_COUNT * this->stride_step_, features, FEATURE_COUNT);
-    if (++this->stride_step_ < this->stride_)
-      return false;
-    this->stride_step_ = 0;
-    return true;
-  }
-  // Drop the oldest slice and append the new one.
-  const size_t kept = (this->stride_ - 1) * FEATURE_COUNT;
-  std::memmove(this->input_window_.get(), this->input_window_.get() + FEATURE_COUNT, kept);
-  std::memcpy(this->input_window_.get() + kept, features, FEATURE_COUNT);
-  if (this->window_slices_ < this->stride_)
-    this->window_slices_++;
-  if (this->slices_since_inference_ < this->inference_interval_)
-    this->slices_since_inference_++;
-  if (this->window_slices_ < this->stride_ || this->slices_since_inference_ < this->inference_interval_)
-    return false;
-  this->slices_since_inference_ = 0;
-  std::memcpy(input, this->input_window_.get(), kept + FEATURE_COUNT);
   return true;
 }
 
