@@ -169,7 +169,6 @@ class LWIPRawListenImpl : public LWIPRawCommon {
   LWIPRawListenImpl() : LWIPRawCommon(0, nullptr) {}
   ~LWIPRawListenImpl();
 
-  void init();
   /// Opens a new pcb in this closed object; false with errno set on failure. Raw pcbs need no loop monitoring.
   bool open(int domain, int type, int protocol, bool monitor_loop);
   /// Also drops connections still waiting to be accepted, so the object can be opened again.

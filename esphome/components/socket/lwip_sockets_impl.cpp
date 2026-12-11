@@ -12,8 +12,6 @@
 
 namespace esphome::socket {
 
-LwIPSocketImpl::LwIPSocketImpl(int fd, bool monitor_loop) { this->attach_(fd, monitor_loop); }
-
 void LwIPSocketImpl::attach_(int fd, bool monitor_loop) {
   this->fd_ = fd;
   if (!monitor_loop || this->fd_ < 0)

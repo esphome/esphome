@@ -17,8 +17,6 @@ namespace esphome::socket {
 ESPHOME_LOG_TAG(TAG, "socket");
 #endif
 
-BSDSocketImpl::BSDSocketImpl(int fd, bool monitor_loop) { this->attach_(fd, monitor_loop); }
-
 void BSDSocketImpl::attach_(int fd, bool monitor_loop) {
   this->fd_ = fd;
   if (this->fd_ < 0)

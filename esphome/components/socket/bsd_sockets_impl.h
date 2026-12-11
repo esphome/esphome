@@ -23,7 +23,7 @@ class BSDSocketImpl {
  public:
   /// A closed socket, for storage the owner keeps (a member) instead of the heap; open() fills it.
   BSDSocketImpl() = default;
-  BSDSocketImpl(int fd, bool monitor_loop = false);
+  BSDSocketImpl(int fd, bool monitor_loop = false) { this->attach_(fd, monitor_loop); }
   ~BSDSocketImpl();
   BSDSocketImpl(const BSDSocketImpl &) = delete;
   BSDSocketImpl &operator=(const BSDSocketImpl &) = delete;
