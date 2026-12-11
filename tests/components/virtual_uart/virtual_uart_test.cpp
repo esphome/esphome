@@ -2,14 +2,28 @@
 
 #ifdef USE_HOST
 
+#include "esphome/components/logger/logger.h"
+
 #include <gtest/gtest.h>
 
 #include <cstdint>
+#include <string>
+#include <utility>
 #include <vector>
 
 namespace esphome::virtual_uart::testing {
 
 static constexpr uint8_t FRAME[] = {0x01, 0x03, 0x00, 0x00, 0x00, 0x01, 0x84, 0x0A};
+
+// What the logger prints while action runs.
+template<typename F> static std::string capture_logs(F action) {
+  const auto previous_baud_rate = logger::global_logger->get_baud_rate();
+  ::testing::internal::CaptureStdout();
+  logger::global_logger->set_baud_rate(115200);
+  action();
+  logger::global_logger->set_baud_rate(previous_baud_rate);
+  return ::testing::internal::GetCapturedStdout();
+}
 
 TEST(VirtualUART, WrittenBytesGoToOnTx) {
   VirtualUART<16> uart;
@@ -57,6 +71,47 @@ TEST(VirtualUART, BlockThatDoesNotFitIsDropped) {
     EXPECT_EQ(uart.available(), 0u);
   }
 }
+
+#ifdef USE_UART_RX_SINK
+class RecordingSink : public uart::UARTSink {
+ public:
+  void on_block(const uint8_t *data, size_t len) override { this->blocks.emplace_back(data, data + len); }
+  void on_dropped(size_t len, const LogString *why) override { this->dropped.emplace_back(len, LOG_STR_ARG(why)); }
+
+  std::vector<std::vector<uint8_t>> blocks;
+  std::vector<std::pair<size_t, std::string>> dropped;
+};
+
+// A bridged virtual_uart: a constant payload on ESP8266 goes through inject_progmem() and must reach the sink too
+TEST(VirtualUART, InjectedBlockGoesToTheSinkWhole) {
+  for (bool progmem : {false, true}) {
+    VirtualUART<16> uart;
+    RecordingSink sink;
+    uart.set_rx_sink(&sink);
+    progmem ? uart.inject_progmem(FRAME, sizeof(FRAME)) : uart.inject(FRAME, sizeof(FRAME));
+    ASSERT_EQ(sink.blocks.size(), 1u);
+    EXPECT_EQ(sink.blocks[0], std::vector<uint8_t>(std::begin(FRAME), std::end(FRAME)));
+    EXPECT_EQ(uart.available(), 0u);
+  }
+}
+
+// The stack copy for a constant takes 256 bytes; a longer one is the sink's to log, not a full RX buffer.
+TEST(VirtualUART, ConstantOver256BytesIsDroppedByTheSinkWithItsReason) {
+  VirtualUART<16> uart;
+  RecordingSink sink;
+  uart.set_rx_sink(&sink);
+  const std::vector<uint8_t> payload(257, 0x55);
+  const std::string logs = capture_logs([&] { uart.inject_progmem(payload.data(), payload.size()); });
+  EXPECT_TRUE(sink.blocks.empty());
+  ASSERT_EQ(sink.dropped.size(), 1u);
+  EXPECT_EQ(sink.dropped[0], std::make_pair(size_t{257}, std::string("Constant over 256 bytes")));
+  EXPECT_EQ(logs.find("No room"), std::string::npos);
+  // 256 bytes still go through
+  uart.inject_progmem(payload.data(), 256);
+  ASSERT_EQ(sink.blocks.size(), 1u);
+  EXPECT_EQ(sink.blocks[0].size(), 256u);
+}
+#endif
 
 }  // namespace esphome::virtual_uart::testing
 

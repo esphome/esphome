@@ -7,6 +7,16 @@ virtual_uart:
       - virtual_uart.inject_rx:
           id: loop_a
           data: [0x06]
+  - id: bridged_a
+    baud_rate: 9600
+  - id: bridged_b
+    baud_rate: 9600
+
+# A constant inject_rx into a bridged virtual_uart takes the flash path through the bridge's sink
+bridge:
+  - platform: uart
+    uart_id: bridged_a
+    peer_id: bridged_b
 
 interval:
   - interval: 10s
@@ -14,6 +24,9 @@ interval:
       - virtual_uart.inject_rx:
           id: loop_a
           data: "hello"
+      - virtual_uart.inject_rx:
+          id: bridged_a
+          data: [0x01, 0x03, 0x00, 0x00, 0x00, 0x01, 0x84, 0x0A]
       - uart.write:
           id: loop_a
           data: [0x01, 0x02]

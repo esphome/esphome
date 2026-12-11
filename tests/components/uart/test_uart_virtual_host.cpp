@@ -69,6 +69,27 @@ TEST(VirtualUART, DebuggerSeesReadAndWrittenBytes) {
   EXPECT_EQ(seen[2], std::make_pair(UART_DIRECTION_TX, FRAME[0]));
 }
 
+class CountingSink : public UARTSink {
+ public:
+  void on_block(const uint8_t *data, size_t len) override { this->bytes += len; }
+  void on_dropped(size_t len, const LogString *why) override {}
+
+  size_t bytes{0};
+};
+
+TEST(VirtualUART, DebuggerSeesBytesHandedToASink) {
+  TestVirtualUART<16> uart;
+  CountingSink sink;
+  uart.set_rx_sink(&sink);
+  std::vector<std::pair<UARTDirection, uint8_t>> seen;
+  uart.add_debug_callback([&seen](UARTDirection dir, uint8_t b) { seen.emplace_back(dir, b); });
+  ASSERT_TRUE(uart.inject_rx(FRAME, 2));
+  EXPECT_EQ(sink.bytes, 2u);
+  ASSERT_EQ(seen.size(), 2u);
+  EXPECT_EQ(seen[0], std::make_pair(UART_DIRECTION_RX, FRAME[0]));
+  EXPECT_EQ(seen[1], std::make_pair(UART_DIRECTION_RX, FRAME[1]));
+}
+
 }  // namespace esphome::uart::testing
 
 #endif  // USE_HOST
