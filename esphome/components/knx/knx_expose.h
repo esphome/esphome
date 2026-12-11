@@ -45,6 +45,11 @@ class KnxExpose final {
 
   void on_state(float value) {
     this->value_ = value;
+    // Without send_on_boot the first state is where changes are counted from, not a change itself
+    if (!this->send_on_boot_ && std::isnan(this->last_sent_)) {
+      this->last_sent_ = value;
+      return;
+    }
     if (value != this->last_sent_ && !(std::abs(value - this->last_sent_) < this->delta_))
       this->resend();
   }
