@@ -18,8 +18,6 @@ def override_manifest(manifest: ComponentManifestOverride) -> None:
         cg.add_define("USE_LIGHT_EFFECTS")
         # Color modes and transitions, compiled in unless every light is on/off only
         cg.add_define("USE_LIGHT_BRIGHTNESS")
-        # The running check the automation effect asks its sequence
-        cg.add_define("USE_TRIGGER_TARGET_IS_RUNNING")
 
     manifest.to_code = to_code_testing
     manifest.dependencies = manifest.dependencies + ["json"]
