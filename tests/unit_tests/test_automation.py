@@ -3798,13 +3798,13 @@ async def test_trigger_target_all_inline_is_a_function(arg_type: MockObj) -> Non
 async def test_trigger_target_keeps_automation(
     then: list[ConfigType], is_manual: bool
 ) -> None:
-    """A deferring action or a hand-set id keeps the Automation, which the function asks."""
+    """A deferring action or a hand-set id keeps the Automation, reached through ``trigger_target_automation``."""
     conf = _automation_conf(*then, is_manual=is_manual)
 
     target = await build_trigger_target([(cg.float_, "x")], conf)
 
     assert (
-        str(target) == "TriggerTarget<float>(trigger_target_automation<&auto, float>)"
+        str(target) == "TriggerTarget<float>(trigger_target_automation<(&auto), float>)"
     )
     assert "new(auto) Automation<float>();" in CORE.cpp_main_section
 

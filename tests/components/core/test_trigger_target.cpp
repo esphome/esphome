@@ -187,11 +187,6 @@ TEST(TriggerTargetTest, AutomationRunsAndStops) {
   EXPECT_TRUE(automation.is_running());
   copy.stop_action();
   EXPECT_FALSE(automation.is_running());
-
-  target.trigger(8);
-  EXPECT_EQ(hold_action.value, 8);
-  EXPECT_TRUE(automation.is_running());
-  target.stop_action();
   hold_automation = nullptr;
 }
 

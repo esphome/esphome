@@ -875,8 +875,10 @@ template<auto Body, typename... Ts> void trigger_target_stoppable(TriggerTargetO
     running = 0;
 }
 
-/// An automation a parent fires and may stop, built by build_trigger_target(); a drop-in for a Trigger member.
-/// R is what its function returns; a component that needs an answer from it adds an op for that.
+/// Replaces a Trigger member: set by a setter from build_trigger_target(), checked with has_value().
+/// stop_action() reaches only a kept Automation or a stoppable inline run.
+/// R != void is for a component that derives from it to ask its own op through fn_; it wraps the adapters
+/// and answers that op itself, as they run on any op but STOP.
 template<typename R, typename... Ts> class BasicTriggerTarget {
   static_assert((!std::is_reference_v<Ts> && ...), "arguments are passed by pointer");
 
