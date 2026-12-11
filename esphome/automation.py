@@ -1208,6 +1208,9 @@ Automation = cg.esphome_ns.class_("Automation")
 TriggerForwarder = cg.esphome_ns.class_("TriggerForwarder")
 TriggerOnTrueForwarder = cg.esphome_ns.class_("TriggerOnTrueForwarder")
 TriggerOnFalseForwarder = cg.esphome_ns.class_("TriggerOnFalseForwarder")
+TriggerTarget = cg.esphome_ns.class_("TriggerTarget")
+RunningTriggerTarget = cg.esphome_ns.class_("RunningTriggerTarget")
+TriggerTargetOp = cg.esphome_ns.enum("TriggerTargetOp", is_class=True)
 
 LambdaCondition = cg.esphome_ns.class_("LambdaCondition", Condition)
 StatelessLambdaCondition = cg.esphome_ns.class_("StatelessLambdaCondition", Condition)
@@ -2186,8 +2189,8 @@ def _automation_from_plan(
 def _is_direct(plan: list[MockObj | list[_InlineAction]], config: ConfigType) -> bool:
     """Whether a callback automation is all inline actions, so it needs no objects.
 
-    Without a Trigger or an automation id set by hand nothing can reach such an automation
-    to stop it, so no stop checks are needed either. Only for callers that create no Trigger.
+    Nothing can stop it partway: only a Trigger or an automation id set by hand reaches it, and a
+    stoppable TriggerTarget adds its own checks. So the plain function needs none.
     """
     return (
         not config[CONF_AUTOMATION_ID].is_manual
@@ -2344,6 +2347,116 @@ async def build_trigger_callback(
     call = _when_call(when, parent)
     plan = await _build_automation_plan(args, config)
     return await _trigger_callback(plan, args, config, params, forward, call, parent)
+
+
+# A stoppable target copies each argument out of its pointer under the name the actions use
+_TARGET_ARG_PREFIX = "esphome__arg_"
+
+
+def _stoppable_target_statements(
+    plan: list[MockObj | list[_InlineAction]],
+    args: TemplateArgsType,
+    config: ConfigType,
+    op: str,
+    checks_running: bool,
+) -> list[str] | None:
+    """Run an all inline automation in the target itself, ending it once it is stopped.
+
+    A stop moves the generation on, and a run that started in an earlier generation returns at its next
+    stop check; a trigger from inside leaves the earlier run going, as an Automation does. ``None`` when not
+    all inline or nothing can run after a stop, so the plain function does.
+    """
+    if not _is_direct(plan, config) or _STOP_CHECK not in (
+        statements := _run_statements(plan[0])
+    ):
+        return None
+    return [
+        "static uint8_t esphome__generation;",
+        f"if ({op} == {TriggerTargetOp.TRIGGER_TARGET_OP_STOP}) {{",
+        "  esphome__generation++;",
+        "  return false;",
+        "}",
+        # Only a RunningTriggerTarget sends anything but trigger and stop
+        *(
+            [
+                f"if ({op} != {TriggerTargetOp.TRIGGER_TARGET_OP_TRIGGER})\n  return false;"
+            ]
+            if checks_running
+            else []
+        ),
+        "const uint8_t esphome__run = esphome__generation;",
+        *(
+            f"[[maybe_unused]] {cg.safe_exp(type_)} {name} = *{_TARGET_ARG_PREFIX}{name};"
+            for type_, name in _apply_params(args)
+        ),
+        *(
+            "if (esphome__generation != esphome__run)\n  return false;"
+            if line == _STOP_CHECK
+            else line
+            for line in statements
+        ),
+        "return false;",
+    ]
+
+
+async def build_trigger_target(
+    args: TemplateArgsType,
+    config: ConfigType,
+    *,
+    checks_running: bool = False,
+    stoppable: bool = False,
+) -> MockObj:
+    """Build ``config`` into a ``TriggerTarget<args>``, for a parent that stops or checks its automation.
+
+    Its function runs an all inline automation with no objects, else asks the Automation. Use it in
+    place of a ``Trigger`` member. Pass it by value to a setter, never the parent's constructor: an
+    action that references the parent waits for its id.
+    ``cg.add(var.set_turn_on_action(await build_trigger_target([], conf)))``.
+    ``checks_running=True`` builds a ``RunningTriggerTarget<args>``, for a parent that calls
+    ``is_action_running()``; only then is the running check compiled.
+    ``stoppable=True`` is for a parent that records the target as its previous action, or stops it by
+    name, before ``trigger()``, so an action that stops it from inside ends the rest of an all inline run
+    as an Automation would. It costs a byte of RAM for each such target with a stop check (two or more
+    steps, a loop, or a condition that can stop).
+    """
+    plan = await _build_automation_plan(args, config)
+    op = "esphome__op"
+    arg_prefix = ""
+    if stoppable and (
+        statements := _stoppable_target_statements(
+            plan, args, config, op, checks_running
+        )
+    ):
+        arg_prefix = _TARGET_ARG_PREFIX
+    elif (fn := _direct_function(plan, args, config)) is not None:
+        values = ", ".join(f"*{name}" for _, name in args)
+        statements = [
+            f"if ({op} == {TriggerTargetOp.TRIGGER_TARGET_OP_TRIGGER})",
+            f"  {fn}({values});",
+            "return false;",
+        ]
+    else:
+        if checks_running:
+            cg.add_define("USE_TRIGGER_TARGET_IS_RUNNING")
+        automation = parent_ref(_automation_from_plan(plan, args, config))
+        call_args = ", ".join([str(automation), op, *(name for _, name in args)])
+        statements = [f"return trigger_target_automation({call_args});"]
+    params = [
+        (TriggerTargetOp, op),
+        *(
+            # type_identity_t makes const apply to a pointer type as a whole
+            (
+                cg.RawExpression(f"const std::type_identity_t<{cg.safe_exp(type_)}> *"),
+                f"{arg_prefix}{name}",
+            )
+            for type_, name in args
+        ),
+    ]
+    target = apply_static_function(
+        config[CONF_AUTOMATION_ID], cg.bool_, params, statements, suffix="target"
+    )
+    target_class = RunningTriggerTarget if checks_running else TriggerTarget
+    return target_class.template(_args_templ(args))(target)
 
 
 async def _trigger_callback(
