@@ -5,14 +5,7 @@ namespace esphome::copy {
 
 ESPHOME_LOG_TAG(TAG, "copy.cover");
 
-void CopyCover::setup() {
-  source_->add_on_state_callback([this]() {
-    this->current_operation = this->source_->current_operation;
-    this->position = this->source_->position;
-    this->tilt = this->source_->tilt;
-    this->publish_state();
-  });
-
+void CopyCover::copy_source_state_() {
   this->current_operation = this->source_->current_operation;
   this->position = this->source_->position;
   this->tilt = this->source_->tilt;

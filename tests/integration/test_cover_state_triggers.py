@@ -51,3 +51,13 @@ async def test_cover_state_triggers(
                 "TRIG closed delayed", expected.count("closed delayed")
             )
             assert fired() == expected, step
+        # The copy follows after the door's triggers, once despite the trigger's republish
+        lines = [
+            line
+            for line in waiter.lines
+            if "TRIG opening" in line or "COPY opening" in line
+        ]
+        assert ["COPY" if "COPY" in line else "TRIG" for line in lines] == [
+            "TRIG",
+            "COPY",
+        ]
