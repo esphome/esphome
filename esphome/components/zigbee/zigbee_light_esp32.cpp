@@ -350,8 +350,8 @@ void ZigbeeLight::set_attr_internal() {
       } else {
         light::LightTraits traits = this->light_state_->get_traits();
         ct = get_color_temp(this->light_state_->gamma_correct_lut(values.get_warm_white()),
-                            this->light_state_->gamma_correct_lut(values.get_cold_white()),
-                            traits.get_min_mireds(), traits.get_max_mireds());
+                            this->light_state_->gamma_correct_lut(values.get_cold_white()), traits.get_min_mireds(),
+                            traits.get_max_mireds());
       }
       if (ct > 0) {
         ezb_zcl_set_attr_value(this->endpoint_id_, EZB_ZCL_CLUSTER_ID_COLOR_CONTROL, EZB_ZCL_CLUSTER_SERVER,
