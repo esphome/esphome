@@ -3776,7 +3776,7 @@ async def test_trigger_target_without_stop_points_is_a_function() -> None:
     text = CORE.cpp_global_section
     assert (
         "static bool esphome__auto__target(::TriggerTargetOp esphome__op, "
-        "const bool * x)" in text
+        "const std::type_identity_t<bool> * x)" in text
     )
     # Stop and is running ask nothing of an automation that finishes inside the call
     assert (
@@ -3809,6 +3809,17 @@ async def test_trigger_target_with_stop_points_keeps_automation(
         "return trigger_target_automation(::auto, esphome__op, x);"
         in CORE.cpp_global_section
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("apply_actions")
+async def test_trigger_target_pointer_argument_stays_const_pointer() -> None:
+    """A pointer argument is passed as a pointer to a const pointer, matching ``TriggerTarget::Fn``."""
+    await build_trigger_target(
+        [(cg.const_char_ptr, "tag")], _automation_conf(_action("my.a", "act_a"))
+    )
+
+    assert "const std::type_identity_t<const char *> * tag" in CORE.cpp_global_section
 
 
 @pytest.fixture

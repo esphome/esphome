@@ -830,15 +830,15 @@ static_assert(std::is_trivially_copyable_v<TriggerForwarder<>>);
 static_assert(std::is_trivially_copyable_v<TriggerOnTrueForwarder>);
 static_assert(std::is_trivially_copyable_v<TriggerOnFalseForwarder>);
 
-/// What a TriggerTarget asks its generated function to do.
-enum class TriggerTargetOp : uint8_t {
+/// What a TriggerTarget asks its generated function to do. Only ever passed, never stored, so it keeps the int
+/// underlying type: a uint8_t one costs a zero extension in every generated function on Xtensa.
+enum class TriggerTargetOp {
   TRIGGER_TARGET_OP_TRIGGER,
   TRIGGER_TARGET_OP_STOP,
   TRIGGER_TARGET_OP_IS_RUNNING,
 };
 
-/// Runs `op` on an Automation; the generated function of a TriggerTarget that keeps its Automation calls this.
-/// The arguments are only read to trigger.
+/// Called by a TriggerTarget's generated function that keeps its Automation; `x` is only read to trigger.
 template<typename... Ts>
 bool trigger_target_automation(Automation<Ts...> *automation, TriggerTargetOp op, const Ts *...x) {
   switch (op) {
@@ -854,10 +854,8 @@ bool trigger_target_automation(Automation<Ts...> *automation, TriggerTargetOp op
   return false;
 }
 
-/// An automation a parent fires and may stop or check, built by automation.build_trigger_target() into one
-/// generated function. An automation no stop could cut short runs in it with no objects, so it is never running and
-/// nothing is left to stop; any other keeps its Automation. The methods match Trigger, so it replaces a Trigger
-/// member at the same size. Default constructed it does nothing.
+/// An automation a parent fires and may stop or check, as a function built by automation.build_trigger_target().
+/// The methods match Trigger, so it replaces a Trigger member at the same size. Default constructed it does nothing.
 template<typename... Ts> class TriggerTarget {
   static_assert((!std::is_reference_v<Ts> && ...), "arguments are passed by pointer");
 
@@ -885,6 +883,7 @@ template<typename... Ts> class TriggerTarget {
 };
 
 static_assert(sizeof(TriggerTarget<>) == sizeof(void *));
+static_assert(std::is_trivially_copyable_v<TriggerTarget<>>);
 
 /// Component whose own logic decides when to run its automation: it calls fire(), which FireCallback implements.
 /// Ts is the automation's argument list; derive from FiringComponent<Ts...> instead of Component.

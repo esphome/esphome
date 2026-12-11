@@ -2204,8 +2204,8 @@ def _direct_statements(
 ) -> list[str] | None:
     """The body of the direct function, or None when the automation needs its objects.
 
-    Nothing can stop a callback automation, so its stop checks are dropped. A ``stoppable`` one's
-    parent may stop it from inside an action, which must skip the rest, so it needs none.
+    Nothing can stop a callback automation, so its stop checks are dropped. A ``stoppable`` one stays
+    direct only with no stop checks, as its parent may stop it from inside an action.
     """
     if not _is_direct(plan, config):
         return None
@@ -2366,7 +2366,6 @@ async def build_trigger_target(args: TemplateArgsType, config: ConfigType) -> Mo
     """
     plan = await _build_automation_plan(args, config)
     op = "esphome__op"
-    names = _arg_names(args)
     if (fn := _direct_function(plan, args, config, stoppable=True)) is not None:
         values = ", ".join(f"*{name}" for _, name in args)
         statements = [
@@ -2376,12 +2375,16 @@ async def build_trigger_target(args: TemplateArgsType, config: ConfigType) -> Mo
         ]
     else:
         automation = parent_ref(_automation_from_plan(plan, args, config))
-        call_args = ", ".join([str(automation), op, *([names] if names else [])])
+        call_args = ", ".join([str(automation), op, *(name for _, name in args)])
         statements = [f"return trigger_target_automation({call_args});"]
     params = [
         (TriggerTargetOp, op),
         *(
-            (cg.RawExpression(f"const {cg.safe_exp(type_)} *"), name)
+            # type_identity_t makes const apply to a pointer type as a whole
+            (
+                cg.RawExpression(f"const std::type_identity_t<{cg.safe_exp(type_)}> *"),
+                name,
+            )
             for type_, name in args
         ),
     ]
