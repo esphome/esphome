@@ -100,8 +100,6 @@ async def to_code(config):
     if (set_action := config.get(CONF_SET_ACTION)) is not None:
         cg.add_define("USE_TEMPLATE_TEXT_SET_ACTION")
         args = [(cg.std_string, "x")]
-        cg.add(
-            var.set_set_action(
-                await automation.build_trigger_callback(args, set_action, params=args)
-            )
+        await automation.build_callback_automation(
+            var, "set_set_action", args, set_action, params=args
         )

@@ -123,8 +123,6 @@ async def to_code(config):
 
     if (set_action := config.get(CONF_SET_ACTION)) is not None:
         args = [(cg.StringRef, "x")]
-        cg.add(
-            var.set_set_action(
-                await automation.build_trigger_callback(args, set_action, params=args)
-            )
+        await automation.build_callback_automation(
+            var, "set_set_action", args, set_action, params=args
         )

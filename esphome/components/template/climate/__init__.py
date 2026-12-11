@@ -354,10 +354,8 @@ async def to_code(config: ConfigType) -> None:
         if (conf := config.get(key)) is not None:
             cg.add_define(f"USE_TEMPLATE_CLIMATE_{key.upper()}")
             args = [(arg_type, "x")]
-            cg.add(
-                getattr(var, f"set_{key}")(
-                    await automation.build_trigger_callback(args, conf, params=args)
-                )
+            await automation.build_callback_automation(
+                var, f"set_{key}", args, conf, params=args
             )
 
     cg.add(var.set_optimistic(config[CONF_OPTIMISTIC]))
