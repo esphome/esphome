@@ -1,0 +1,39 @@
+esphome:
+  name: test-light-automation-effects
+
+esp32:
+  board: esp32dev
+
+logger:
+
+output:
+  - platform: gpio
+    id: out_a
+    pin: GPIO4
+
+light:
+  - platform: binary
+    id: lamp
+    output: out_a
+    effects:
+      - automation:
+          name: Blink
+          sequence:
+            - output.turn_on: out_a
+            - delay: 500ms
+            - output.turn_off: out_a
+            - delay: 500ms
+      - automation:
+          name: Step
+          sequence:
+            - logger.log: step
+      - automation:
+          name: Steps
+          sequence:
+            - logger.log: first
+            - logger.log: second
+      - automation:
+          name: Self
+          sequence:
+            - lambda: 'ESP_LOGD("test", "index %u", (unsigned) id(self_effect)->get_current_index());'
+        type_id: self_effect

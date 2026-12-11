@@ -3849,6 +3849,51 @@ async def test_trigger_target_stoppable_stop_checks(
     assert ("if (!esphome__running) return;" in text) is stoppable
 
 
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("apply_actions")
+@pytest.mark.parametrize(
+    ("then", "checks_running", "target"),
+    [
+        (
+            [_delay("act_d")],
+            False,
+            "TriggerTarget<>(trigger_target_automation<(&auto)>)",
+        ),
+        (
+            [_delay("act_d")],
+            True,
+            "RunningTriggerTarget<>(trigger_target_automation_running<(&auto)>)",
+        ),
+        (
+            [_action("my.a", "act_a"), _action("my.b", "act_b")],
+            True,
+            (
+                "RunningTriggerTarget<>(trigger_target_inline_running<"
+                "trigger_target_stoppable<esphome__act_a__fn>>)"
+            ),
+        ),
+        (
+            [_action("my.a", "act_a")],
+            True,
+            (
+                "RunningTriggerTarget<>(trigger_target_inline_running<"
+                "trigger_target_call<esphome__act_a__fn>>)"
+            ),
+        ),
+    ],
+    ids=["not_requested", "requested", "stoppable_inline", "inline"],
+)
+async def test_trigger_target_running_check(
+    then: list[ConfigType], checks_running: bool, target: str
+) -> None:
+    """Only a RunningTriggerTarget wraps its adapter in one that answers the running check."""
+    built = await build_trigger_target(
+        [], _automation_conf(*then), checks_running=checks_running, stoppable=True
+    )
+
+    assert str(built) == target
+
+
 @pytest.fixture
 def statements_action() -> Generator[None]:
     """Register ``my.statements`` and ``my.lambda_statements``, builders that generate their own statements."""

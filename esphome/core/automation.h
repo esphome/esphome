@@ -834,9 +834,11 @@ static_assert(std::is_trivially_copyable_v<TriggerOnFalseForwarder>);
 enum class TriggerTargetOp {
   TRIGGER_TARGET_OP_TRIGGER,
   TRIGGER_TARGET_OP_STOP,
+  TRIGGER_TARGET_OP_IS_RUNNING,  // RunningTriggerTarget only; its functions answer it before the adapters
 };
 
-/// Runs or stops a kept Automation; one copy per argument list, which trigger_target_automation() calls.
+/// Runs or stops a kept Automation; one copy per argument list, shared by trigger_target_automation() and
+/// trigger_target_automation_running().
 /// `x` is not deduced, so Automation<const int> matches.
 template<typename... Ts>
 void trigger_target_run_automation(Automation<Ts...> *automation, TriggerTargetOp op,
@@ -905,8 +907,36 @@ template<typename R, typename... Ts> class BasicTriggerTarget {
 
 template<typename... Ts> using TriggerTarget = BasicTriggerTarget<void, Ts...>;
 
+/// A RunningTriggerTarget function around an inline adapter; an inline automation never reports running.
+template<auto Adapter, typename... Ts> bool trigger_target_inline_running(TriggerTargetOp op, const Ts *...x) {
+  if (op != TriggerTargetOp::TRIGGER_TARGET_OP_IS_RUNNING)
+    Adapter(op, x...);
+  return false;
+}
+
+/// A RunningTriggerTarget function for a kept Automation; A is the address of its pointer.
+template<auto *A, typename... Ts> bool trigger_target_automation_running(TriggerTargetOp op, const Ts *...x) {
+  if (op == TriggerTargetOp::TRIGGER_TARGET_OP_IS_RUNNING)
+    return (*A)->is_running();
+  trigger_target_run_automation(*A, op, x...);
+  return false;
+}
+
+/// A TriggerTarget the parent may also ask whether it runs, built with checks_running=True.
+template<typename... Ts> class RunningTriggerTarget : public BasicTriggerTarget<bool, Ts...> {
+ public:
+  using BasicTriggerTarget<bool, Ts...>::BasicTriggerTarget;
+
+  bool is_action_running() const {
+    return this->fn_ != nullptr &&
+           this->fn_(TriggerTargetOp::TRIGGER_TARGET_OP_IS_RUNNING, static_cast<const Ts *>(nullptr)...);
+  }
+};
+
 static_assert(sizeof(TriggerTarget<>) == sizeof(void *));
 static_assert(std::is_trivially_copyable_v<TriggerTarget<>>);
+static_assert(sizeof(RunningTriggerTarget<>) == sizeof(void *));
+static_assert(std::is_trivially_copyable_v<RunningTriggerTarget<>>);
 
 /// Component whose own logic decides when to run its automation: it calls fire(), which FireCallback implements.
 /// Ts is the automation's argument list; derive from FiringComponent<Ts...> instead of Component.

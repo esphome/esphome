@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 
+#include <type_traits>
+
 #include "esphome/core/automation.h"
 
 namespace esphome::testing {
@@ -71,6 +73,13 @@ class ConstValueAction : public Action<const int> {
 
   int value{0};
 };
+
+// Only a target built with checks_running=True can be asked, so forgetting it does not compile
+template<typename T>
+concept ChecksRunning = requires(const T &target) { target.is_action_running(); };
+static_assert(!ChecksRunning<TriggerTarget<int>>);
+static_assert(ChecksRunning<RunningTriggerTarget<int>>);
+static_assert(!std::is_convertible_v<TriggerTarget<int>, RunningTriggerTarget<int>>);
 
 }  // namespace
 
@@ -187,6 +196,34 @@ TEST(TriggerTargetTest, AutomationRunsAndStops) {
   EXPECT_TRUE(automation.is_running());
   copy.stop_action();
   EXPECT_FALSE(automation.is_running());
+  hold_automation = nullptr;
+}
+
+TEST(TriggerTargetTest, RunningTargetReportsOnlyAKeptAutomation) {
+  EXPECT_FALSE(RunningTriggerTarget<int>().is_action_running());
+
+  fn_calls = 0;
+  RunningTriggerTarget<int> inline_target(trigger_target_inline_running<trigger_target_call<direct_body, int>, int>);
+  inline_target.trigger(1);
+  EXPECT_FALSE(inline_target.is_action_running());
+  // The question reaches neither adapter, so it runs and stops nothing
+  RunningTriggerTarget<int> stoppable_target(
+      trigger_target_inline_running<trigger_target_stoppable<stoppable_body, int>, int>);
+  EXPECT_FALSE(stoppable_target.is_action_running());
+  EXPECT_EQ(fn_calls, 1);
+  stoppable_target.trigger(2);
+  EXPECT_EQ(fn_calls, 2);
+
+  HoldAction hold_action;
+  Automation<int> automation;
+  automation.add_action(&hold_action);
+  hold_automation = &automation;
+  RunningTriggerTarget<int> target(trigger_target_automation_running<&hold_automation, int>);
+
+  target.trigger(5);
+  EXPECT_TRUE(target.is_action_running());
+  target.stop_action();
+  EXPECT_FALSE(target.is_action_running());
   hold_automation = nullptr;
 }
 
