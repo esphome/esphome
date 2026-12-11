@@ -44,7 +44,6 @@ void get_mac_address_raw(uint8_t *mac) {  // NOLINT(readability-non-const-parame
 #endif
 }  // namespace esphome
 
-void setup();
 void loop();
 
 int main() {

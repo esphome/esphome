@@ -44,10 +44,6 @@ class RuntimeStatsCollector;
 }  // namespace esphome::runtime_stats
 #endif
 
-// Forward declarations for friend access from codegen-generated setup()
-void setup();           // NOLINT(readability-redundant-declaration) - may be declared in Arduino.h
-void original_setup();  // NOLINT(readability-redundant-declaration) - used by cpp unit tests
-
 namespace esphome {
 
 /// SFINAE helper: detects whether T overrides Component::loop().
@@ -402,8 +398,7 @@ class Application {
 #ifdef USE_RUNTIME_STATS
   friend class runtime_stats::RuntimeStatsCollector;
 #endif
-  friend void ::setup();
-  friend void ::original_setup();
+  ESPHOME_FRIEND_GENERATED_SETUP;
 
   // For setup(): applies the EntityBase offset once instead of a literal per call
   // NOLINTBEGIN(bugprone-macro-parentheses)

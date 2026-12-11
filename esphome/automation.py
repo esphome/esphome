@@ -2390,13 +2390,14 @@ def _same_types(params: TemplateArgsType, args: TemplateArgsType) -> bool:
 
 async def build_callback_automation(
     parent: MockObj,
-    callback_method: str,
+    callback_method: str | None,
     args: TemplateArgsType,
     config: ConfigType,
     forwarder: MockObj | MockObjClass | None = None,
     params: TemplateArgsType | None = None,
     forward: Sequence[str | Expression] | None = None,
     when: str | ApplyCall | None = None,
+    listeners: cg.EntityListeners | None = None,
 ) -> None:
     """Build an Automation and register it as a callback on the parent.
 
@@ -2415,13 +2416,18 @@ async def build_callback_automation(
     same filter. A ``forwarder`` alone keeps its objects.
 
     :param parent: The component object (e.g., button, sensor).
-    :param callback_method: Name of the callback method (e.g., "add_on_press_callback").
+    :param callback_method: Name of the callback method (e.g., "add_on_press_callback"); None with ``listeners``.
     :param args: Automation template args as list of (type, name) tuples.
     :param config: The automation config dict.
     :param forwarder: Optional forwarder type to use instead of the default
         TriggerForwarder<Ts...>. Pass any struct type whose aggregate init takes
         a single Automation pointer (e.g., TriggerOnTrueForwarder).
+    :param listeners: Add the callback to this ``cg.EntityListeners`` instead of registering it. Its
+        ``forwarder`` can only be ``TriggerOnTrueForwarder`` or ``TriggerOnFalseForwarder``; give any other
+        filter as ``params``, ``forward`` and ``when``, without ``forwarder``.
     """
+    if (callback_method is None) == (listeners is None):
+        raise ValueError("give one of callback_method and listeners")
     custom = params is not None or forward is not None or when is not None
     if not custom and (
         forwarder is TriggerOnTrueForwarder or forwarder is TriggerOnFalseForwarder
@@ -2430,22 +2436,31 @@ async def build_callback_automation(
             raise ValueError(f"{forwarder} triggers an automation with no arguments")
         params, forward, custom = [(cg.bool_, "state")], [], True
         when = "state" if forwarder is TriggerOnTrueForwarder else "!state"
+    elif listeners is not None and forwarder is not None:
+        # Its filter lives in C++, so a listener would drop it
+        raise ValueError(
+            f"{forwarder} cannot be a listener; describe its filter with params, forward and when"
+        )
+    params = args if params is None else params
+    if listeners is not None and not _same_types(params, listeners.parameters):
+        raise ValueError(
+            f"{listeners!r} passes ({', '.join(str(t) for t, _ in listeners.parameters)}); "
+            f"the callback takes ({', '.join(str(t) for t, _ in params)})"
+        )
     call = _when_call(when, parent)
     plan = await _build_automation_plan(args, config)
     # A forwarder alone says nothing about what it filters, so it cannot be replaced
-    if (custom and forwarder is None) or (
+    replaceable = (custom and forwarder is None) or (
         (custom or forwarder is None) and _is_direct(plan, config)
-    ):
+    )
+    if listeners is not None or replaceable:
         callback = await _trigger_callback(
-            plan,
-            args,
-            config,
-            args if params is None else params,
-            forward,
-            call,
-            parent,
+            plan, args, config, params, forward, call, parent
         )
-        cg.add(getattr(parent, callback_method)(callback))
+        if listeners is None:
+            cg.add(getattr(parent, callback_method)(callback))
+        else:
+            listeners.add_callback(parent, callback)
         return
     obj = _automation_from_plan(plan, args, config)
     # Use template forwarder structs for deduplication. The compiler generates
@@ -2514,15 +2529,22 @@ async def build_automation_lists(
 
 @dataclass(frozen=True, slots=True)
 class CallbackAutomation:
-    """A single callback automation entry for build_callback_automations."""
+    """A callback automation entry for build_callback_automations; give ``callback_method`` or ``listeners``."""
 
     conf_key: str
-    callback_method: str
+    callback_method: str | None = None
     args: TemplateArgsType = field(default_factory=list)
     forwarder: MockObj | MockObjClass | None = None
     params: TemplateArgsType | None = None
     forward: Sequence[str | Expression] | None = None
     when: str | ApplyCall | None = None
+    listeners: cg.EntityListeners | None = None
+
+    def __post_init__(self) -> None:
+        if (self.callback_method is None) == (self.listeners is None):
+            raise ValueError(
+                f"{self.conf_key}: give one of callback_method and listeners"
+            )
 
 
 async def build_callback_automations(
@@ -2547,4 +2569,5 @@ async def build_callback_automations(
                 params=entry.params,
                 forward=entry.forward,
                 when=entry.when,
+                listeners=entry.listeners,
             )

@@ -2,7 +2,7 @@
 
 from collections.abc import Callable, Generator
 from functools import partial
-from typing import NamedTuple
+from typing import Any, NamedTuple
 from unittest.mock import AsyncMock, MagicMock, call, patch
 
 import pytest
@@ -117,9 +117,9 @@ from esphome.core import (
 )
 from esphome.cpp_generator import LambdaExpression, MockObj, RawExpression
 from esphome.schema_extractors import SCHEMA_EXTRACT
-from esphome.types import ConfigType
+from esphome.types import ConfigType, TemplateArgsType
 from esphome.util import Registry, RegistryEntry
-from tests.component_tests.helpers import get_define_value
+from tests.component_tests.helpers import get_define_value, key_listeners
 
 
 def _make_registry(non_synchronous_actions: set[str]) -> dict[str, RegistryEntry]:
@@ -612,6 +612,7 @@ async def test_build_callback_automations_single_entry(
         params=None,
         forward=None,
         when=None,
+        listeners=None,
     )
 
 
@@ -639,6 +640,7 @@ async def test_build_callback_automations_multiple_configs(
         params=None,
         forward=None,
         when=None,
+        listeners=None,
     )
     mock_build_callback.assert_any_call(
         parent,
@@ -649,6 +651,7 @@ async def test_build_callback_automations_multiple_configs(
         params=None,
         forward=None,
         when=None,
+        listeners=None,
     )
 
 
@@ -685,6 +688,7 @@ async def test_build_callback_automations_multiple_entries(
             params=None,
             forward=None,
             when=None,
+            listeners=None,
         ),
         call(
             parent,
@@ -695,6 +699,7 @@ async def test_build_callback_automations_multiple_entries(
             params=None,
             forward=None,
             when=None,
+            listeners=None,
         ),
     ]
 
@@ -725,6 +730,7 @@ async def test_build_callback_automations_with_forwarder(
         params=None,
         forward=None,
         when=None,
+        listeners=None,
     )
 
 
@@ -766,6 +772,7 @@ async def test_build_callback_automations_mixed_entries(
             params=None,
             forward=None,
             when=None,
+            listeners=None,
         ),
         call(
             parent,
@@ -776,6 +783,7 @@ async def test_build_callback_automations_mixed_entries(
             params=None,
             forward=None,
             when=None,
+            listeners=None,
         ),
         call(
             parent,
@@ -786,6 +794,7 @@ async def test_build_callback_automations_mixed_entries(
             params=None,
             forward=None,
             when=None,
+            listeners=None,
         ),
     ]
 
@@ -819,6 +828,7 @@ async def test_build_callback_automations_skips_missing_keys(
         params=None,
         forward=None,
         when=None,
+        listeners=None,
     )
 
 
@@ -844,6 +854,7 @@ async def test_build_callback_automations_defaults(
         params=None,
         forward=None,
         when=None,
+        listeners=None,
     )
 
 
@@ -4144,3 +4155,152 @@ async def test_new_automation(mock_cg: MockCodegen) -> None:
 def test_float_bits(value: float, bits: int) -> None:
     """A priority is a float's bit pattern; out of range is signed infinity."""
     assert _float_bits(value) == bits
+
+
+def _blocks_text() -> str:
+    CORE.flush_tasks()
+    return _squash(CORE.cpp_global_section + CORE.cpp_main_section)
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("apply_actions")
+async def test_callback_automations_listener_is_flash_block_entry() -> None:
+    """An all-inline automation is one entry in the entity's constant block, with nothing registered."""
+    entries = (CallbackAutomation("on_press", listeners=key_listeners()),)
+    conf = _automation_conf(_action("my.a", "act_a"))
+
+    await build_callback_automations(CALLBACK_PARENT, {"on_press": [conf]}, entries)
+
+    text = _blocks_text()
+    assert "add_on_press_callback" not in text
+    assert (
+        "{nullptr, "
+        "{(esphome::CallbackBlockHeader::FLASH | 1)}, "
+        "{{(&esphome::callback_function_thunk<>), "
+        "reinterpret_cast<void *>(static_cast<esphome::callback_function_t<>>((&esphome__act_a__fn)))}}}"
+        in text
+    )
+    assert (
+        "void *const esphome__listener_managers[] = "
+        "{static_cast<esphome::LazyCallbackManager<void()> *>("
+        "(&static_cast<keys::Key *>(::parent)->press_callback_))};" in text
+    )
+    assert "::comp->do_a();" in text
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("apply_actions")
+@pytest.mark.parametrize(
+    "filter_kwargs",
+    [
+        {"params": [(cg.bool_, "state")], "forward": [], "when": "state"},
+        # TriggerOnTrueForwarder becomes the same filter, so it can be a listener
+        {"forwarder": TriggerOnTrueForwarder},
+    ],
+    ids=["params", "core_forwarder"],
+)
+async def test_callback_automation_listener_keeps_filter(
+    filter_kwargs: dict[str, object],
+) -> None:
+    """The listener parameters are passed to the callback, which applies the entry's filter."""
+    await build_callback_automation(
+        CALLBACK_PARENT,
+        None,
+        [],
+        _automation_conf(_action("my.a", "act_a")),
+        listeners=key_listeners([(cg.bool_, "state")]),
+        **filter_kwargs,
+    )
+
+    text = _blocks_text()
+    assert "&esphome::callback_function_thunk<bool>" in text
+    assert "if (!(state))" in text
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("apply_actions")
+async def test_callback_automation_listener_triggers_automation_objects() -> None:
+    """An automation that needs objects is triggered from the block entry, not through a forwarder."""
+    await build_callback_automation(
+        CALLBACK_PARENT,
+        None,
+        [],
+        _automation_conf(_delay("delay_1")),
+        listeners=key_listeners(),
+    )
+
+    text = _blocks_text()
+    assert "Forwarder" not in CORE.cpp_main_section
+    assert "static_cast<esphome::callback_function_t<>>((&esphome__auto__fn))" in text
+    assert "static void esphome__auto__fn() { ::auto->trigger(); }" in text
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"forwarder": cg.esphome_ns.struct("MyForwarder")},
+        {"forwarder": TriggerOnTrueForwarder, "params": [(cg.bool_, "state")]},
+    ],
+)
+@pytest.mark.asyncio
+async def test_callback_automation_listener_rejects_forwarder(
+    kwargs: dict[str, Any],
+) -> None:
+    """A forwarder's filter lives in C++, so a listener would drop it."""
+    with pytest.raises(ValueError, match="cannot be a listener"):
+        await build_callback_automation(
+            CALLBACK_PARENT,
+            None,
+            [],
+            _automation_conf(),
+            listeners=key_listeners(),
+            **kwargs,
+        )
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [{}, {"callback_method": "add_on_press_callback", "listeners": key_listeners()}],
+)
+def test_callback_automation_needs_one_target(kwargs: dict[str, object]) -> None:
+    with pytest.raises(ValueError, match="give one of callback_method and listeners"):
+        CallbackAutomation("on_press", **kwargs)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("callback_method", [None, "add_on_press_callback"])
+async def test_build_callback_automation_needs_one_target(
+    callback_method: str | None,
+) -> None:
+    """A direct call also needs exactly one of callback_method and listeners."""
+    with pytest.raises(ValueError, match="give one of callback_method and listeners"):
+        await build_callback_automation(
+            CALLBACK_PARENT,
+            callback_method,
+            [],
+            _automation_conf(),
+            listeners=None if callback_method is None else key_listeners(),
+        )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("args", "listener_params"),
+    [([], [(cg.bool_, "state")]), ([(cg.float_, "x")], [(cg.bool_, "state")])],
+    ids=["arity", "type"],
+)
+async def test_callback_automation_listener_rejects_other_parameters(
+    args: TemplateArgsType, listener_params: TemplateArgsType
+) -> None:
+    """A callback whose parameters differ from the listeners' fails in codegen, not in the C++ compile."""
+    with pytest.raises(
+        ValueError,
+        match="EntityListeners 'keys::Key::press_callback_' passes .*the callback takes",
+    ):
+        await build_callback_automation(
+            CALLBACK_PARENT,
+            None,
+            args,
+            _automation_conf(),
+            listeners=key_listeners(listener_params),
+        )

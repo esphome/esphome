@@ -501,10 +501,12 @@ def build_and_run(
 
     components = sorted(components)
 
-    # Build include list: main entry point + component folders + extra dirs. The core tree
-    # folder is listed file by file, nested files included, since a folder include would
-    # land in src/esphome (see CORE_TREE_DIR)
-    includes: list[str] = [main_entry]
+    # Build include list: main entry point + the shared test headers beside it + component
+    # folders + extra dirs. The core tree folder is listed file by file, nested files included,
+    # since a folder include would land in src/esphome (see CORE_TREE_DIR)
+    includes: list[str] = [main_entry] + [
+        path.name for path in sorted(tests_dir.glob("*.h"))
+    ]
     for component in components:
         if component != CORE_TREE_DIR:
             includes.append(component)
