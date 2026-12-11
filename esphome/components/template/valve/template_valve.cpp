@@ -95,11 +95,6 @@ ValveTraits TemplateValve::get_traits() {
   return traits;
 }
 
-void TemplateValve::stop_prev_action_() {
-  this->prev_command_action_.stop_action();
-  this->prev_command_action_ = {};
-}
-
 void TemplateValve::run_command_(TriggerTarget<> action) {
   this->stop_prev_action_();
   action.trigger();

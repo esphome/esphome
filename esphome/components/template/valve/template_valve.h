@@ -37,7 +37,10 @@ class TemplateValve final : public valve::Valve, public Component {
  protected:
   void control(const valve::ValveCall &call) override;
   valve::ValveTraits get_traits() override;
-  void stop_prev_action_();
+  void stop_prev_action_() {
+    this->prev_command_action_.stop_action();
+    this->prev_command_action_ = {};
+  }
   void run_command_(TriggerTarget<> action);
 
   TemplateLambda<float> state_f_;

@@ -109,11 +109,6 @@ CoverTraits TemplateCover::get_traits() {
   traits.set_supports_stop_tilt(this->stop_tilt_action_.has_value());
   return traits;
 }
-void TemplateCover::stop_prev_action_() {
-  this->position_action_.stop_action();
-  this->prev_command_action_.stop_action();
-  this->prev_command_action_ = {};
-}
 void TemplateCover::run_command_(TriggerTarget<> action) {
   this->stop_prev_action_();
   action.trigger();
