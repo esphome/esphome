@@ -323,7 +323,7 @@ void ZigbeeComponent::create_default_cluster(uint8_t endpoint_id, uint16_t devic
 }
 
 void ZigbeeComponent::add_cluster(uint8_t endpoint_id, uint16_t cluster_id, uint8_t role) {
-  if (cluster_id == EZB_ZCL_CLUSTER_ID_BASIC) {
+  if (cluster_id == EZB_ZCL_CLUSTER_ID_BASIC && role == EZB_ZCL_CLUSTER_SERVER) {
     return;
   }
   ezb_af_ep_desc_t ep_desc = ezb_af_device_get_endpoint_desc(this->dev_desc_, endpoint_id);

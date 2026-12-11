@@ -81,3 +81,32 @@ zigbee:
   on_start:
     then:
       - logger.log: "Started zigbee stack"
+  endpoints:
+    number: 3
+    device_type: LEVEL_CONTROLLABLE_OUTPUT
+    clusters:
+      - cluster_id: on_off
+        role: server
+        attributes:
+          - attribute_id: 0
+            type: bool
+          - attribute_id: 2  # custom attribute
+            type: uint8
+            value: 3
+            access: READ_WRITE
+            report: enable
+      - cluster_id: 8
+        role: server
+        attributes:
+          - attribute_id: 0
+            type: uint8
+      - cluster_id: 8
+        role: client
+      - cluster_id: 0xFC12
+        role: server
+        attributes:
+          - attribute_id: 1
+            type: uint8
+            value: 3
+            access: READ_WRITE
+            report: enable
