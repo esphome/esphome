@@ -18,11 +18,6 @@ modbus_client:
     modbus_id: modbus_bus
     address: 0x02
 
-script:
-  - id: modbus_client_handler_script
-    then:
-      - logger.log: "handler script ran"
-
 globals:
   - id: read_retries
     type: int
@@ -412,27 +407,22 @@ button:
             automation_id: send_on_sent_automation
             then:
               - lambda: 'ESP_LOGI("modbus_client.test", "sent %u bytes to %u", (unsigned) request.size(), address);'
-              - script.execute: modbus_client_handler_script
           on_response:
             automation_id: send_on_response_automation
             then:
               - lambda: 'ESP_LOGI("modbus_client.test", "%u: %u byte reply", address, (unsigned) response.size());'
-              - script.execute: modbus_client_handler_script
           on_error:
             automation_id: send_on_error_automation
             then:
               - lambda: 'ESP_LOGW("modbus_client.test", "%u: exception %d", address, (int) exception_code);'
-              - script.execute: modbus_client_handler_script
           on_no_response:
             automation_id: send_on_no_response_automation
             then:
               - lambda: 'ESP_LOGW("modbus_client.test", "%u: no reply", address);'
-              - script.execute: modbus_client_handler_script
           on_not_sent:
             automation_id: send_on_not_sent_automation
             then:
               - lambda: 'ESP_LOGW("modbus_client.test", "%u: not sent", address);'
-              - script.execute: modbus_client_handler_script
       - modbus_client.read_holding_registers:
           address: 0x01
           start_address: 0x10
@@ -441,12 +431,10 @@ button:
             automation_id: registers_on_response_automation
             then:
               - lambda: 'ESP_LOGI("modbus_client.test", "reg0=%u", values[0]);'
-              - script.execute: modbus_client_handler_script
           on_custom_response:
             automation_id: registers_on_custom_response_automation
             then:
               - lambda: 'ESP_LOGW("modbus_client.test", "custom %u bytes", (unsigned) response.size());'
-              - script.execute: modbus_client_handler_script
       - modbus_client.read_coils:
           address: 0x01
           start_address: 0x03
@@ -455,7 +443,6 @@ button:
             automation_id: coils_on_response_automation
             then:
               - lambda: 'ESP_LOGI("modbus_client.test", "coil0=%d", bits[0]);'
-              - script.execute: modbus_client_handler_script
       - modbus_client.write_single_register:
           address: 0x01
           start_address: 0x0102
@@ -464,7 +451,6 @@ button:
             automation_id: register_write_on_response_automation
             then:
               - logger.log: "register write acked"
-              - script.execute: modbus_client_handler_script
 number:
   - platform: template
     name: "Modbus Client Write Value"

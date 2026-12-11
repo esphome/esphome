@@ -14,6 +14,25 @@ using request_callback_t = void (*)(const uint8_t &, const std::span<const uint8
 /// The generated on_error handler: the request's address and PDU, then the exception code.
 using error_callback_t = void (*)(const uint8_t &, const std::span<const uint8_t> &, const modbus::ExceptionCode &);
 
+/// The on_response handler slot of an action, taking the reply as Args.
+template<typename... Args> class ResponseSlot {
+#ifdef USE_MODBUS_CLIENT_ON_RESPONSE
+ public:
+  void set_on_response(void (*callback)(const Args &...)) { this->on_response_ = callback; }
+
+ protected:
+  void respond_(const Args &...args) const {
+    if (this->on_response_ != nullptr)
+      this->on_response_(args...);
+  }
+
+  void (*on_response_)(const Args &...){nullptr};
+#else
+ protected:
+  void respond_(const Args &...) const {}
+#endif
+};
+
 /// Shared base for the modbus_client actions. Each ACTION INSTANCE is its own modbus::ModbusClientDevice:
 /// the hub routes every reply (or its lack) straight back to the action that sent it, so there is no
 /// central client object and no request matching. The device address is templatable; it is stamped on the
@@ -40,31 +59,33 @@ template<typename... Ts> class ClientActionBase : public Action<Ts...>, public m
   /// The retry decision for on_no_response: given the request (address, PDU), return true to have the hub re-queue
   /// the frame. Set from the lambda form or a then: automation's nested retry lambda; may coexist with
   /// the on_no_response handler (actions run, then this decides the retry).
+#ifdef USE_MODBUS_CLIENT_RETRY
   using retry_func_t = bool (*)(uint8_t, std::span<const uint8_t>);
   void set_retry(retry_func_t f) { this->retry_func_ = f; }
+#endif
 
+#ifdef USE_MODBUS_CLIENT_ON_SENT
   /// The frame was written to the wire: fires once per transmission, before any reply, and never for a
   /// send that ended in on_not_sent. request_pdu is the PDU sent (function code + data).
   void on_sent(uint8_t address, std::span<const uint8_t> request_pdu) override {
-#ifdef USE_MODBUS_CLIENT_ON_SENT
     if (this->on_sent_ != nullptr)
       this->on_sent_(address, request_pdu);
-#endif
   }
+#endif
   /// Never reached the wire, from either of two sources. The hub calls this for a request it accepted
   /// and then dropped, which happens only when clear_tx_queue_for_address() retires it - a modbus
   /// device going offline, say. Everything the hub refuses at the door instead returns false from
   /// queue_pdu() with no callback at all, so send_or_resolve_() below turns those into this same
   /// callback: a full queue, a duplicate write, or an empty PDU from a rejecting builder.
-  void on_not_sent(uint8_t address, std::span<const uint8_t> request_pdu) override {
 #ifdef USE_MODBUS_CLIENT_ON_NOT_SENT
+  void on_not_sent(uint8_t address, std::span<const uint8_t> request_pdu) override {
     if (this->on_not_sent_ != nullptr)
       this->on_not_sent_(address, request_pdu);
-#endif
   }
+#endif
   /// A Modbus exception reply. Lives here beside its handler so every action subclass gets the pairing:
   /// register_client_action() wires on_error for all of them, so a derived class must not have to
-  /// remember the override.
+  /// remember the override. Kept without a handler too: the base would run the typed dispatch.
   void on_error(uint8_t address, std::span<const uint8_t> request_pdu, modbus::ExceptionCode exception_code) override {
 #ifdef USE_MODBUS_CLIENT_ON_ERROR
     if (this->on_error_ != nullptr)
@@ -74,15 +95,19 @@ template<typename... Ts> class ClientActionBase : public Action<Ts...>, public m
   /// No reply within send_wait_time. Run the on_no_response actions (empty in the pure-lambda form),
   /// then let the retry lambda, if set, decide whether the hub re-queues the frame (true = retry). The
   /// two coexist: a then: automation can also carry a retry lambda. No lambda = no retry.
+#if defined(USE_MODBUS_CLIENT_ON_NO_RESPONSE) || defined(USE_MODBUS_CLIENT_RETRY)
   bool on_no_response(uint8_t address, std::span<const uint8_t> request_pdu) override {
 #ifdef USE_MODBUS_CLIENT_ON_NO_RESPONSE
     if (this->on_no_response_ != nullptr)
       this->on_no_response_(address, request_pdu);
 #endif
+#ifdef USE_MODBUS_CLIENT_RETRY
     if (this->retry_func_ != nullptr)
       return this->retry_func_(address, request_pdu);
+#endif
     return false;
   }
+#endif
   /// Stamp the templated device address before every play(): subclasses cannot forget it, and the hub
   /// routes each reply by device pointer, so a changed address never mis-routes earlier replies.
   void play_complex(const Ts &...x) override {
@@ -114,7 +139,9 @@ template<typename... Ts> class ClientActionBase : public Action<Ts...>, public m
 #ifdef USE_MODBUS_CLIENT_ON_NOT_SENT
   request_callback_t on_not_sent_{nullptr};
 #endif
+#ifdef USE_MODBUS_CLIENT_RETRY
   retry_func_t retry_func_{nullptr};
+#endif
 };
 
 /// The read-side per-command options (modbus::CommandOptions), declared once for every action that
@@ -166,15 +193,10 @@ template<typename... Ts> class WriteCommandOptions {
 template<typename... Ts>
 class ModbusClientSendAction : public ClientActionBase<Ts...>,
                                public ReadCommandOptions<Ts...>,
-                               public WriteCommandOptions<Ts...> {
+                               public WriteCommandOptions<Ts...>,
+                               public ResponseSlot<uint8_t, std::span<const uint8_t>, std::span<const uint8_t>> {
  public:
   TEMPLATABLE_VALUE(modbus::helpers::PduBuffer, pdu)
-
-#ifdef USE_MODBUS_CLIENT_ON_RESPONSE
-  using response_callback_t = void (*)(const uint8_t &, const std::span<const uint8_t> &,
-                                       const std::span<const uint8_t> &);
-  void set_on_response(response_callback_t callback) { this->on_response_ = callback; }
-#endif
 
   void play(const Ts &...x) override {
     modbus::CommandOptions options = this->command_options_(x...);
@@ -182,18 +204,11 @@ class ModbusClientSendAction : public ClientActionBase<Ts...>,
     this->send_or_resolve_(this->pdu_.value(x...), options);
   }
 
+  /// Kept without a handler too: the base would run the typed dispatch.
   void on_response(uint8_t address, std::span<const uint8_t> request_pdu,
                    std::span<const uint8_t> response_pdu) override {
-#ifdef USE_MODBUS_CLIENT_ON_RESPONSE
-    if (this->on_response_ != nullptr)
-      this->on_response_(address, request_pdu, response_pdu);
-#endif
+    this->respond_(address, request_pdu, response_pdu);
   }
-
-#ifdef USE_MODBUS_CLIENT_ON_RESPONSE
- protected:
-  response_callback_t on_response_{nullptr};
-#endif
 };
 
 // PDU builders for the static values tables, shared by every action instantiation. On ESP8266 the tables
@@ -216,8 +231,9 @@ modbus::helpers::PduBuffer static_read_write_registers_pdu(uint16_t read_start, 
 template<typename... Ts> class TypedClientActionBase : public ClientActionBase<Ts...> {
  public:
 #ifdef USE_MODBUS_CLIENT_ON_CUSTOM_RESPONSE
-  using custom_response_callback_t = void (*)(const std::span<const uint8_t> &, const std::span<const uint8_t> &);
-  void set_on_custom_response(custom_response_callback_t callback) { this->on_custom_response_ = callback; }
+  void set_on_custom_response(void (*callback)(const std::span<const uint8_t> &, const std::span<const uint8_t> &)) {
+    this->on_custom_response_ = callback;
+  }
 
   /// Without a handler the base's warn-once diagnostic reports the diverted reply.
   void on_custom_response(std::span<const uint8_t> request_pdu, std::span<const uint8_t> response_pdu,
@@ -230,23 +246,20 @@ template<typename... Ts> class TypedClientActionBase : public ClientActionBase<T
   }
 
  protected:
-  custom_response_callback_t on_custom_response_{nullptr};
+  void (*on_custom_response_)(const std::span<const uint8_t> &, const std::span<const uint8_t> &){nullptr};
 #endif
 };
 
 /// modbus_client.read_holding_registers / read_input_registers: on_response delivers the registers in
 /// host byte order as `values` (only valid for the duration of the handler).
 template<typename... Ts>
-class ReadRegistersAction : public TypedClientActionBase<Ts...>, public ReadCommandOptions<Ts...> {
+class ReadRegistersAction : public TypedClientActionBase<Ts...>,
+                            public ReadCommandOptions<Ts...>,
+                            public ResponseSlot<std::span<const uint16_t>> {
  public:
   explicit ReadRegistersAction(bool holding) : holding_(holding) {}
   TEMPLATABLE_VALUE(uint16_t, start_address)
   TEMPLATABLE_VALUE(uint16_t, count)
-
-#ifdef USE_MODBUS_CLIENT_ON_RESPONSE
-  using response_callback_t = void (*)(const std::span<const uint16_t> &);
-  void set_on_response(response_callback_t callback) { this->on_response_ = callback; }
-#endif
 
   void play(const Ts &...x) override {
     const auto function_code =
@@ -255,33 +268,28 @@ class ReadRegistersAction : public TypedClientActionBase<Ts...>, public ReadComm
         modbus::helpers::create_read_pdu(function_code, this->start_address_.value(x...), this->count_.value(x...)),
         this->command_options_(x...));
   }
+#ifdef USE_MODBUS_CLIENT_ON_RESPONSE
   void on_read_registers(modbus::EntityType entity_type, uint16_t start_address, std::span<const uint16_t> registers,
                          modbus::ResponseStatus status) override {
-#ifdef USE_MODBUS_CLIENT_ON_RESPONSE
-    if (this->on_response_ != nullptr && modbus::succeeded(status))
-      this->on_response_(registers);
-#endif
+    if (modbus::succeeded(status))
+      this->respond_(registers);
   }
+#endif
 
  protected:
-#ifdef USE_MODBUS_CLIENT_ON_RESPONSE
-  response_callback_t on_response_{nullptr};
-#endif
   bool holding_;
 };
 
 /// modbus_client.read_coils / read_discrete_inputs: on_response delivers the bits as a PackedBits view
 /// (bit 0 = the bit at start_address; only valid for the duration of the handler).
-template<typename... Ts> class ReadBitsAction : public TypedClientActionBase<Ts...>, public ReadCommandOptions<Ts...> {
+template<typename... Ts>
+class ReadBitsAction : public TypedClientActionBase<Ts...>,
+                       public ReadCommandOptions<Ts...>,
+                       public ResponseSlot<modbus::PackedBits> {
  public:
   explicit ReadBitsAction(bool coils) : coils_(coils) {}
   TEMPLATABLE_VALUE(uint16_t, start_address)
   TEMPLATABLE_VALUE(uint16_t, count)
-
-#ifdef USE_MODBUS_CLIENT_ON_RESPONSE
-  using response_callback_t = void (*)(const modbus::PackedBits &);
-  void set_on_response(response_callback_t callback) { this->on_response_ = callback; }
-#endif
 
   void play(const Ts &...x) override {
     const auto function_code =
@@ -290,78 +298,61 @@ template<typename... Ts> class ReadBitsAction : public TypedClientActionBase<Ts.
         modbus::helpers::create_read_pdu(function_code, this->start_address_.value(x...), this->count_.value(x...)),
         this->command_options_(x...));
   }
+#ifdef USE_MODBUS_CLIENT_ON_RESPONSE
   void on_read_bits(modbus::EntityType entity_type, uint16_t start_address, modbus::PackedBits bits,
                     modbus::ResponseStatus status) override {
-#ifdef USE_MODBUS_CLIENT_ON_RESPONSE
-    if (this->on_response_ != nullptr && modbus::succeeded(status))
-      this->on_response_(bits);
-#endif
+    if (modbus::succeeded(status))
+      this->respond_(bits);
   }
+#endif
 
  protected:
-#ifdef USE_MODBUS_CLIENT_ON_RESPONSE
-  response_callback_t on_response_{nullptr};
-#endif
   bool coils_;
 };
 
 /// modbus_client.write_single_register: on_response is the acknowledgement (the ack only echoes the
 /// request, so it carries no arguments).
 template<typename... Ts>
-class WriteSingleRegisterAction : public TypedClientActionBase<Ts...>, public WriteCommandOptions<Ts...> {
+class WriteSingleRegisterAction : public TypedClientActionBase<Ts...>,
+                                  public WriteCommandOptions<Ts...>,
+                                  public ResponseSlot<> {
  public:
   TEMPLATABLE_VALUE(uint16_t, start_address)
   TEMPLATABLE_VALUE(uint16_t, value)
-
-#ifdef USE_MODBUS_CLIENT_ON_RESPONSE
-  void set_on_response(void (*callback)()) { this->on_response_ = callback; }
-#endif
 
   void play(const Ts &...x) override {
     this->send_or_resolve_(
         modbus::helpers::create_write_single_register_pdu(this->start_address_.value(x...), this->value_.value(x...)),
         this->write_command_options_(x...));
   }
+#ifdef USE_MODBUS_CLIENT_ON_RESPONSE
   void on_write_single_register(uint16_t address, uint16_t value, modbus::ResponseStatus status) override {
-#ifdef USE_MODBUS_CLIENT_ON_RESPONSE
-    if (this->on_response_ != nullptr && modbus::succeeded(status))
-      this->on_response_();
-#endif
+    if (modbus::succeeded(status))
+      this->respond_();
   }
-
- protected:
-#ifdef USE_MODBUS_CLIENT_ON_RESPONSE
-  void (*on_response_)(){nullptr};
 #endif
 };
 
 /// modbus_client.write_single_coil: on_response is the acknowledgement (no arguments). A coil holds one
 /// bit, so the value is a bool - the wire only ever carries 0x0000 or 0xFF00.
 template<typename... Ts>
-class WriteSingleCoilAction : public TypedClientActionBase<Ts...>, public WriteCommandOptions<Ts...> {
+class WriteSingleCoilAction : public TypedClientActionBase<Ts...>,
+                              public WriteCommandOptions<Ts...>,
+                              public ResponseSlot<> {
  public:
   TEMPLATABLE_VALUE(uint16_t, start_address)
   TEMPLATABLE_VALUE(bool, value)
-
-#ifdef USE_MODBUS_CLIENT_ON_RESPONSE
-  void set_on_response(void (*callback)()) { this->on_response_ = callback; }
-#endif
 
   void play(const Ts &...x) override {
     this->send_or_resolve_(
         modbus::helpers::create_write_single_coil_pdu(this->start_address_.value(x...), this->value_.value(x...)),
         this->write_command_options_(x...));
   }
+#ifdef USE_MODBUS_CLIENT_ON_RESPONSE
   void on_write_single_coil(uint16_t address, bool value, modbus::ResponseStatus status) override {
-#ifdef USE_MODBUS_CLIENT_ON_RESPONSE
-    if (this->on_response_ != nullptr && modbus::succeeded(status))
-      this->on_response_();
-#endif
+    if (modbus::succeeded(status))
+      this->respond_();
   }
-
- protected:
-#ifdef USE_MODBUS_CLIENT_ON_RESPONSE
-  void (*on_response_)(){nullptr};
 #endif
 };
 
@@ -370,7 +361,9 @@ class WriteSingleCoilAction : public TypedClientActionBase<Ts...>, public WriteC
 /// vector, and only when it runs. Same split as canbus's send action, and for the same reason: a static
 /// list must not allocate on every play().
 template<typename... Ts>
-class WriteMultipleRegistersAction : public TypedClientActionBase<Ts...>, public WriteCommandOptions<Ts...> {
+class WriteMultipleRegistersAction : public TypedClientActionBase<Ts...>,
+                                     public WriteCommandOptions<Ts...>,
+                                     public ResponseSlot<> {
  public:
   TEMPLATABLE_VALUE(uint16_t, start_address)
 
@@ -386,10 +379,6 @@ class WriteMultipleRegistersAction : public TypedClientActionBase<Ts...>, public
     this->len_ = -1;  // sentinel: template mode
   }
 
-#ifdef USE_MODBUS_CLIENT_ON_RESPONSE
-  void set_on_response(void (*callback)()) { this->on_response_ = callback; }
-#endif
-
   void play(const Ts &...x) override {
     const uint16_t start = this->start_address_.value(x...);
     // An empty or over-long set rejects into an empty PDU inside the builder, which logs the reason;
@@ -399,18 +388,15 @@ class WriteMultipleRegistersAction : public TypedClientActionBase<Ts...>, public
                                : modbus::helpers::create_write_registers_pdu(start, this->values_.func(x...)),
                            this->write_command_options_(x...));
   }
+#ifdef USE_MODBUS_CLIENT_ON_RESPONSE
   void on_write_multiple_registers(uint16_t start_address, std::span<const uint16_t> registers,
                                    modbus::ResponseStatus status) override {
-#ifdef USE_MODBUS_CLIENT_ON_RESPONSE
-    if (this->on_response_ != nullptr && modbus::succeeded(status))
-      this->on_response_();
-#endif
+    if (modbus::succeeded(status))
+      this->respond_();
   }
+#endif
 
  protected:
-#ifdef USE_MODBUS_CLIENT_ON_RESPONSE
-  void (*on_response_)(){nullptr};
-#endif
   ssize_t len_{-1};  // -1 = template mode, >= 0 = static mode with this many registers
   union Values {
     std::vector<uint16_t> (*func)(Ts...);
@@ -423,7 +409,9 @@ class WriteMultipleRegistersAction : public TypedClientActionBase<Ts...>, public
 /// neither allocates nor packs. A lambda returns std::vector<bool> - already a bit per coil rather than
 /// a byte - and is packed into a stack buffer on the way to the builder.
 template<typename... Ts>
-class WriteMultipleCoilsAction : public TypedClientActionBase<Ts...>, public WriteCommandOptions<Ts...> {
+class WriteMultipleCoilsAction : public TypedClientActionBase<Ts...>,
+                                 public WriteCommandOptions<Ts...>,
+                                 public ResponseSlot<> {
  public:
   TEMPLATABLE_VALUE(uint16_t, start_address)
 
@@ -438,10 +426,6 @@ class WriteMultipleCoilsAction : public TypedClientActionBase<Ts...>, public Wri
     this->count_ = -1;  // sentinel: template mode
   }
 
-#ifdef USE_MODBUS_CLIENT_ON_RESPONSE
-  void set_on_response(void (*callback)()) { this->on_response_ = callback; }
-#endif
-
   void play(const Ts &...x) override {
     const uint16_t start = this->start_address_.value(x...);
     // For a lambda the builder packs and bound-checks; an over-long set is rejected and logged there.
@@ -450,18 +434,15 @@ class WriteMultipleCoilsAction : public TypedClientActionBase<Ts...>, public Wri
                           : modbus::helpers::create_write_coils_pdu(start, this->values_.func(x...)),
         this->write_command_options_(x...));
   }
+#ifdef USE_MODBUS_CLIENT_ON_RESPONSE
   void on_write_multiple_coils(uint16_t start_address, modbus::PackedBits bits,
                                modbus::ResponseStatus status) override {
-#ifdef USE_MODBUS_CLIENT_ON_RESPONSE
-    if (this->on_response_ != nullptr && modbus::succeeded(status))
-      this->on_response_();
-#endif
+    if (modbus::succeeded(status))
+      this->respond_();
   }
+#endif
 
  protected:
-#ifdef USE_MODBUS_CLIENT_ON_RESPONSE
-  void (*on_response_)(){nullptr};
-#endif
   ssize_t count_{-1};  // -1 = template mode, >= 0 = static mode with this many coils
   union Values {
     std::vector<bool> (*func)(Ts...);
@@ -472,7 +453,9 @@ class WriteMultipleCoilsAction : public TypedClientActionBase<Ts...>, public Wri
 /// modbus_client.read_write_multiple_registers (FC 0x17): writes one register block and reads another back in
 /// one transaction (write first, per Modbus 6.17). on_response delivers the read-back words as `values`.
 template<typename... Ts>
-class ReadWriteMultipleRegistersAction : public TypedClientActionBase<Ts...>, public ReadCommandOptions<Ts...> {
+class ReadWriteMultipleRegistersAction : public TypedClientActionBase<Ts...>,
+                                         public ReadCommandOptions<Ts...>,
+                                         public ResponseSlot<std::span<const uint16_t>> {
  public:
   TEMPLATABLE_VALUE(uint16_t, read_address)
   TEMPLATABLE_VALUE(uint16_t, read_count)
@@ -489,11 +472,6 @@ class ReadWriteMultipleRegistersAction : public TypedClientActionBase<Ts...>, pu
     this->len_ = -1;  // sentinel: template mode
   }
 
-#ifdef USE_MODBUS_CLIENT_ON_RESPONSE
-  using response_callback_t = void (*)(const std::span<const uint16_t> &);
-  void set_on_response(response_callback_t callback) { this->on_response_ = callback; }
-#endif
-
   void play(const Ts &...x) override {
     const uint16_t read_start = this->read_address_.value(x...);
     const uint16_t read_count = this->read_count_.value(x...);
@@ -507,18 +485,15 @@ class ReadWriteMultipleRegistersAction : public TypedClientActionBase<Ts...>, pu
                            this->command_options_(x...));
   }
   // The 0x17 response carries only the read block, so the hub dispatch delivers it as a holding-register read.
+#ifdef USE_MODBUS_CLIENT_ON_RESPONSE
   void on_read_registers(modbus::EntityType entity_type, uint16_t start_address, std::span<const uint16_t> registers,
                          modbus::ResponseStatus status) override {
-#ifdef USE_MODBUS_CLIENT_ON_RESPONSE
-    if (this->on_response_ != nullptr && modbus::succeeded(status))
-      this->on_response_(registers);
-#endif
+    if (modbus::succeeded(status))
+      this->respond_(registers);
   }
+#endif
 
  protected:
-#ifdef USE_MODBUS_CLIENT_ON_RESPONSE
-  response_callback_t on_response_{nullptr};
-#endif
   ssize_t len_{-1};  // -1 = template mode, >= 0 = static mode with this many write registers
   union Values {
     std::vector<uint16_t> (*func)(Ts...);

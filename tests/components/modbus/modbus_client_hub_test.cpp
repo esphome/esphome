@@ -8,7 +8,6 @@
 #include "common.h"
 #include "esphome/components/modbus/modbus.h"
 #include "esphome/components/modbus_client/modbus_client.h"
-#include "esphome/core/base_automation.h"
 #include "esphome/core/hal.h"
 
 namespace esphome::modbus::testing {

@@ -238,6 +238,7 @@ async def register_client_action(
             )
             retry_conf = no_response_conf.get(CONF_RETRY)
         if retry_conf is not None:
+            cg.add_define("USE_MODBUS_CLIENT_RETRY")
             retry_lambda = await cg.process_lambda(
                 retry_conf, request_args, return_type=cg.bool_
             )
