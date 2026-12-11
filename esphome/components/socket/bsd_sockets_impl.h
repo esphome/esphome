@@ -43,7 +43,7 @@ class BSDSocketImpl {
   }
 
   int bind(const struct sockaddr *addr, socklen_t addrlen) { return ::bind(this->fd_, addr, addrlen); }
-  /// Opens a new socket in this closed object; false with errno set on failure.
+  /// Opens a new socket in this object, closing any socket it holds; false with errno set on failure.
   bool open(int domain, int type, int protocol, bool monitor_loop);
   bool is_open() const { return this->fd_ >= 0; }
   int close();
