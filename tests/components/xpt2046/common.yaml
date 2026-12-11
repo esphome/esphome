@@ -28,3 +28,9 @@ touchscreen:
       - logger.log:
           format: Touch at (%d, %d)
           args: [touch.x, touch.y]
+    on_update:
+      - logger.log:
+          format: "%u touches"
+          args: [touches.size()]
+    on_release:
+      - logger.log: Released
