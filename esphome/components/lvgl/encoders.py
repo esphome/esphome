@@ -81,4 +81,5 @@ async def initial_focus_to_code(config):
     for enc_conf in config[CONF_ENCODERS]:
         if default_focus := enc_conf.get(CONF_INITIAL_FOCUS):
             widget = await get_widgets(default_focus)
-            lv.group_focus_obj(widget[0].obj)
+            # After the listener blocks are installed, so the entities on_focus reaches run their automations
+            cg.add_after_listener_install(lv_expr.group_focus_obj(widget[0].obj))
