@@ -38,7 +38,7 @@ void OpenTherm::listen() {
   this->stop_timer_();
   this->timeout_counter_ = this->device_timeout_ * 5;  // timer_ ticks at 5 ticks/ms
 
-  this->mode_ = OperationMode::LISTEN;
+  this->set_mode_(OperationMode::LISTEN);
   this->data_ = 0;
   this->bit_pos_ = 0;
 
@@ -57,13 +57,13 @@ void OpenTherm::send(OpenthermData &data) {
 
   this->clock_ = 1;     // clock starts at HIGH
   this->bit_pos_ = 33;  // count down (33 == start bit, 32-1 data, 0 == stop bit)
-  this->mode_ = OperationMode::WRITE;
+  this->set_mode_(OperationMode::WRITE);
 
   this->start_write_timer_();
 }
 
 bool OpenTherm::get_message(OpenthermData &data) {
-  if (this->mode_ == OperationMode::RECEIVED) {
+  if (this->get_mode() == OperationMode::RECEIVED) {
     data.type = (this->data_ >> 28) & 0x7;
     data.id = (this->data_ >> 16) & 0xFF;
     data.valueHB = (this->data_ >> 8) & 0xFF;
@@ -75,25 +75,26 @@ bool OpenTherm::get_message(OpenthermData &data) {
 
 void OpenTherm::stop() {
   this->stop_timer_();
-  this->mode_ = OperationMode::IDLE;
+  this->set_mode_(OperationMode::IDLE);
   this->out_pin_->digital_write(true);
 }
 
 void IRAM_ATTR OpenTherm::read_() {
   this->data_ = 0;
   this->bit_pos_ = 0;
-  this->mode_ = OperationMode::READ;
-  this->capture_ = 1;         // reset counter and add as if read start bit
-  this->clock_ = 1;           // clock is high at the start of comm
-  this->start_read_timer_();  // get us into 1/4 of manchester code. 5 timer ticks constitute 1 ms, which is 1 bit
-                              // period in OpenTherm.
+  this->set_mode_(OperationMode::READ);
+  this->capture_ = 1;  // reset counter and add as if read start bit
+  this->clock_ = 1;    // clock is high at the start of comm
+  // The 5 kHz sampling timer started by listen() keeps running: restarting a running gptimer fails
+  // with ESP_ERR_INVALID_STATE before ESP-IDF 5.5.
 }
 
 bool IRAM_ATTR OpenTherm::timer_isr(gptimer_handle_t timer, const gptimer_alarm_event_data_t *edata, void *user_ctx) {
   auto *arg = static_cast<OpenTherm *>(user_ctx);
-  if (arg->mode_ == OperationMode::LISTEN) {
+  OperationMode const mode = arg->mode_.load(std::memory_order_relaxed);
+  if (mode == OperationMode::LISTEN) {
     if (arg->timeout_counter_ == 0) {
-      arg->mode_ = OperationMode::ERROR_TIMEOUT;
+      arg->set_mode_(OperationMode::ERROR_TIMEOUT);
       arg->stop_timer_();
       return false;
     }
@@ -104,14 +105,14 @@ bool IRAM_ATTR OpenTherm::timer_isr(gptimer_handle_t timer, const gptimer_alarm_
     if (arg->timeout_counter_ > 0) {
       arg->timeout_counter_--;
     }
-  } else if (arg->mode_ == OperationMode::READ) {
+  } else if (mode == OperationMode::READ) {
     bool const value = arg->isr_in_pin_.digital_read();
     uint8_t const last = (arg->capture_ & 1);
     if (value != last) {
       // transition of signal from last sampling
       if (arg->clock_ == 1 && arg->capture_ > 0xF) {
         // no transition in the middle of the bit
-        arg->mode_ = OperationMode::ERROR_PROTOCOL;
+        arg->set_mode_(OperationMode::ERROR_PROTOCOL);
         arg->error_type_ = ProtocolErrorType::NO_TRANSITION;
         arg->stop_timer_();
         return false;
@@ -121,12 +122,12 @@ bool IRAM_ATTR OpenTherm::timer_isr(gptimer_handle_t timer, const gptimer_alarm_
           // expecting stop bit
           auto stop_bit_error = arg->verify_stop_bit_(last);
           if (stop_bit_error == ProtocolErrorType::NO_ERROR) {
-            arg->mode_ = OperationMode::RECEIVED;
+            arg->set_mode_(OperationMode::RECEIVED);
             arg->stop_timer_();
             return false;
           } else {
             // end of data not verified, invalid data
-            arg->mode_ = OperationMode::ERROR_PROTOCOL;
+            arg->set_mode_(OperationMode::ERROR_PROTOCOL);
             arg->error_type_ = stop_bit_error;
             arg->stop_timer_();
             return false;
@@ -143,13 +144,13 @@ bool IRAM_ATTR OpenTherm::timer_isr(gptimer_handle_t timer, const gptimer_alarm_
       arg->capture_ = 1;  // reset counter
     } else if (arg->capture_ > 0xFF) {
       // no change for too long, invalid manchester encoding
-      arg->mode_ = OperationMode::ERROR_PROTOCOL;
+      arg->set_mode_(OperationMode::ERROR_PROTOCOL);
       arg->error_type_ = ProtocolErrorType::NO_CHANGE_TOO_LONG;
       arg->stop_timer_();
       return false;
     }
     arg->capture_ = (arg->capture_ << 1) | value;
-  } else if (arg->mode_ == OperationMode::WRITE) {
+  } else if (mode == OperationMode::WRITE) {
     // write data to pin
     if (arg->bit_pos_ == 33 || arg->bit_pos_ == 0) {  // start bit
       arg->write_bit_(1, arg->clock_);
@@ -157,8 +158,8 @@ bool IRAM_ATTR OpenTherm::timer_isr(gptimer_handle_t timer, const gptimer_alarm_
       arg->write_bit_(read_bit(arg->data_, arg->bit_pos_ - 1), arg->clock_);
     }
     if (arg->clock_ == 0) {
-      if (arg->bit_pos_ <= 0) {            // check termination
-        arg->mode_ = OperationMode::SENT;  // all data written
+      if (arg->bit_pos_ <= 0) {               // check termination
+        arg->set_mode_(OperationMode::SENT);  // all data written
         arg->stop_timer_();
       }
       arg->bit_pos_--;
@@ -237,13 +238,13 @@ void IRAM_ATTR OpenTherm::start_esp32_timer_(uint64_t alarm_value) {
   this->timer_error_ = gptimer_set_alarm_action(this->timer_handle_, &this->alarm_config_);
   if (this->timer_error_ != ESP_OK) {
     this->timer_error_type_ = TimerErrorType::SET_ALARM_VALUE_ERROR;
-    this->mode_ = OperationMode::ERROR_TIMER;
+    this->set_mode_(OperationMode::ERROR_TIMER);
     return;
   }
   this->timer_error_ = gptimer_start(this->timer_handle_);
   if (this->timer_error_ != ESP_OK) {
     this->timer_error_type_ = TimerErrorType::TIMER_START_ERROR;
-    this->mode_ = OperationMode::ERROR_TIMER;
+    this->set_mode_(OperationMode::ERROR_TIMER);
   }
 }
 

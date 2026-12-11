@@ -14,6 +14,8 @@
 
 #ifdef USE_ESP32
 
+#include <atomic>
+
 #include "esphome/core/hal.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
@@ -120,7 +122,7 @@ class OpenTherm {
   void listen();
 
   /// True once listen() has captured a valid data packet.
-  bool has_message() { return mode_ == OperationMode::RECEIVED; }
+  bool has_message() { return this->get_mode() == OperationMode::RECEIVED; }
 
   /// Retrieve the packet captured by listen(); may be called repeatedly until stop() is called.
   bool get_message(OpenthermData &data);
@@ -131,17 +133,23 @@ class OpenTherm {
   /// Stop listening/sending, stop the timer, and reset internal state.
   void stop();
 
-  bool is_sent() { return mode_ == OperationMode::SENT; }
-  bool is_idle() { return mode_ == OperationMode::IDLE; }
+  bool is_sent() { return this->get_mode() == OperationMode::SENT; }
+  bool is_idle() { return this->get_mode() == OperationMode::IDLE; }
   bool is_error() {
-    return mode_ == OperationMode::ERROR_TIMEOUT || mode_ == OperationMode::ERROR_PROTOCOL || mode_ == ERROR_TIMER;
+    OperationMode const mode = this->get_mode();
+    return mode == OperationMode::ERROR_TIMEOUT || mode == OperationMode::ERROR_PROTOCOL ||
+           mode == OperationMode::ERROR_TIMER;
   }
-  bool is_timeout() { return mode_ == OperationMode::ERROR_TIMEOUT; }
-  bool is_protocol_error() { return mode_ == OperationMode::ERROR_PROTOCOL; }
-  bool is_timer_error() { return mode_ == OperationMode::ERROR_TIMER; }
-  bool is_active() { return mode_ == LISTEN || mode_ == READ || mode_ == WRITE; }
+  bool is_timeout() { return this->get_mode() == OperationMode::ERROR_TIMEOUT; }
+  bool is_protocol_error() { return this->get_mode() == OperationMode::ERROR_PROTOCOL; }
+  bool is_timer_error() { return this->get_mode() == OperationMode::ERROR_TIMER; }
+  bool is_active() {
+    OperationMode const mode = this->get_mode();
+    return mode == OperationMode::LISTEN || mode == OperationMode::READ || mode == OperationMode::WRITE;
+  }
 
-  OperationMode get_mode() { return mode_; }
+  // Acquire pairs with set_mode_()'s release, so a frame the ISR finished is fully visible here.
+  OperationMode get_mode() const { return this->mode_.load(std::memory_order_acquire); }
 
   void report_and_reset_timer_error();
 
@@ -163,7 +171,8 @@ class OpenTherm {
       .flags = {.auto_reload_on_alarm = true},
   };
 
-  OperationMode mode_;
+  // Written by timer_isr() and read from the main loop.
+  std::atomic<OperationMode> mode_;
   ProtocolErrorType error_type_;
   uint32_t capture_;
   uint8_t clock_;
@@ -174,6 +183,8 @@ class OpenTherm {
 
   esp_err_t timer_error_ = ESP_OK;
   TimerErrorType timer_error_type_ = TimerErrorType::NO_TIMER_ERROR;
+
+  void set_mode_(OperationMode mode) { this->mode_.store(mode, std::memory_order_release); }
 
   bool init_esp32_timer_();
   void start_esp32_timer_(uint64_t alarm_value);
