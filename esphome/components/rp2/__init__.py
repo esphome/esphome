@@ -324,6 +324,7 @@ CONFIG_SCHEMA = cv.All(
 @coroutine_with_priority(CoroPriority.PLATFORM)
 async def to_code(config: ConfigType) -> None:
     cg.add(rp2_ns.setup_preferences())
+    cg.add_define("USE_PREFERENCE_SLOT_SEARCH")
 
     # Allow LDF to properly discover dependency including those in preprocessor
     # conditionals

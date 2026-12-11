@@ -14,7 +14,7 @@ class ESP32PreferenceBackend final {
 
   uint32_t key{0};
   uint32_t nvs_handle{0};   // NVS (flash) path
-  uint16_t rtc_offset{0};   // RTC path: word offset into the RTC storage region
+  uint16_t rtc_offset{0};   // RTC path: byte offset into the RTC storage region
   uint8_t length_words{0};  // RTC path: data length in 32-bit words
   bool in_flash{true};      // true: store in NVS (flash); false: store in RTC memory
 };

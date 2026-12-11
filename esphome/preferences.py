@@ -89,6 +89,7 @@ def request_rtc_storage() -> None:
     """
     if CORE.is_esp32:
         cg.add_define("USE_ESP32_RTC_PREFERENCES")
+        cg.add_define("USE_PREFERENCE_SLOT_SEARCH")
     elif _libretiny_rtc_supported():
         cg.add_define("USE_LIBRETINY_RTC_PREFERENCES")
 

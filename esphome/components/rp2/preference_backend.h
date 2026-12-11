@@ -12,8 +12,9 @@ class RP2PreferenceBackend final {
   bool load(uint8_t *data, size_t len);
   bool sync();
 
-  size_t offset = 0;
   uint32_t type = 0;
+  uint16_t offset = 0;
+  uint16_t old_offset = 0;  // pre-2027.1.0 layout
 };
 
 class RP2Preferences;

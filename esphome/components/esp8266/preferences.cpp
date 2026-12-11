@@ -3,6 +3,10 @@
 #include <c_types.h>
 extern "C" {
 #include "spi_flash.h"
+#include <user_interface.h>
+
+// Reset info the Arduino core copies from the SDK at boot
+extern struct rst_info resetInfo;
 }
 
 #include "preferences.h"
@@ -125,30 +129,48 @@ static bool load_from_rtc(size_t offset, uint32_t *data, size_t len) {
 static constexpr size_t PREF_MAX_BUFFER_WORDS =
     ESP8266_FLASH_STORAGE_SIZE > RTC_NORMAL_REGION_WORDS ? ESP8266_FLASH_STORAGE_SIZE : RTC_NORMAL_REGION_WORDS;
 
+// No search after a power-on (garbage) or a deep sleep wake (same firmware)
+static bool rtc_kept() { return resetInfo.reason != REASON_DEFAULT_RST && resetInfo.reason != REASON_DEEP_SLEEP_AWAKE; }
+
+// The snapshot holds the flash sector, then RTC memory when kept
+static constexpr size_t FLASH_BYTES = ESP8266_FLASH_STORAGE_SIZE * 4;
+static constexpr size_t RTC_BYTES = PREF_TOTAL_WORDS * 4;
+
+static void fill_snapshot(uint32_t *words) {
+  load_from_flash(0, words, ESP8266_FLASH_STORAGE_SIZE);
+  if (rtc_kept())
+    load_from_rtc(0, words + ESP8266_FLASH_STORAGE_SIZE, PREF_TOTAL_WORDS);
+}
+
+// rtc_pref_load() and rtc_pref_save() pass word-aligned buffers
+struct Store {
+  static constexpr size_t STEP = 4;
+  static constexpr size_t MAX_RECORD = PREF_MAX_BUFFER_WORDS * 4;
+  bool in_flash;
+  size_t size() const { return this->in_flash ? FLASH_BYTES : RTC_BYTES; }
+  bool kept() const { return this->in_flash || rtc_kept(); }
+  bool read(size_t at, uint8_t *dest, size_t n) const {
+    // Zeroed only for clang-analyzer, which cannot see the loads fill it
+    memset(dest, 0, n);
+    auto *words = reinterpret_cast<uint32_t *>(dest);
+    return this->in_flash ? load_from_flash(at / 4, words, n / 4) : load_from_rtc(at / 4, words, n / 4);
+  }
+  bool write(size_t at, const uint8_t *src, size_t n) const {
+    const auto *words = reinterpret_cast<const uint32_t *>(src);
+    return this->in_flash ? save_to_flash(at / 4, words, n / 4) : save_to_rtc(at / 4, words, n / 4);
+  }
+  const uint8_t *snapshot(bool take) const {
+    const uint8_t *old = rtc_pref_snapshot(take, (FLASH_BYTES + (rtc_kept() ? RTC_BYTES : 0)) / 4, fill_snapshot);
+    return old == nullptr || this->in_flash ? old : old + FLASH_BYTES;
+  }
+};
+
 bool ESP8266PreferenceBackend::save(const uint8_t *data, size_t len) {
-  if (rtc_pref_bytes_to_words(len) != this->length_words)
-    return false;
-  const size_t buffer_size = static_cast<size_t>(this->length_words) + 1;
-  if (buffer_size > PREF_MAX_BUFFER_WORDS)
-    return false;
-  uint32_t buffer[PREF_MAX_BUFFER_WORDS];
-  rtc_pref_encode(buffer, this->type, this->length_words, data, len);
-  return this->in_flash ? save_to_flash(this->offset, buffer, buffer_size)
-                        : save_to_rtc(this->offset, buffer, buffer_size);
+  return rtc_pref_save(Store{this->in_flash}, this->offset, this->type, this->length_words * 4u, data, len);
 }
 
 bool ESP8266PreferenceBackend::load(uint8_t *data, size_t len) {
-  if (rtc_pref_bytes_to_words(len) != this->length_words)
-    return false;
-  const size_t buffer_size = static_cast<size_t>(this->length_words) + 1;
-  if (buffer_size > PREF_MAX_BUFFER_WORDS)
-    return false;
-  uint32_t buffer[PREF_MAX_BUFFER_WORDS];
-  bool ret = this->in_flash ? load_from_flash(this->offset, buffer, buffer_size)
-                            : load_from_rtc(this->offset, buffer, buffer_size);
-  if (!ret)
-    return false;
-  return rtc_pref_decode(buffer, this->type, this->length_words, data, len);
+  return rtc_pref_load(Store{this->in_flash}, this->offset, this->type, this->length_words * 4u, data, len);
 }
 
 void ESP8266Preferences::setup() {
@@ -193,7 +215,7 @@ ESPPreferenceObject ESP8266Preferences::make_preference(size_t length, uint32_t 
   }
 
   auto *pref = new ESP8266PreferenceBackend();  // NOLINT(cppcoreguidelines-owning-memory)
-  pref->offset = offset;
+  pref->offset = static_cast<uint16_t>(offset * 4);
   pref->type = type;
   pref->length_words = static_cast<uint8_t>(length_words);
   pref->in_flash = in_flash;

@@ -6,6 +6,7 @@
 #include "esphome/core/preferences_rtc.h"
 #include <esp_attr.h>
 #include <esp_idf_version.h>
+#include <esp_system.h>
 #include <nvs_flash.h>
 #include <soc/soc_caps.h>
 #include <algorithm>
@@ -137,24 +138,29 @@ static constexpr size_t RTC_PREF_MAX_WORDS = 255;  // length_words field is a ui
 // NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
 static RTC_NOINIT_ATTR uint32_t s_rtc_storage[RTC_PREF_SIZE_WORDS];
 
-static bool save_to_rtc(uint16_t offset, uint32_t key, uint8_t length_words, const uint8_t *data, size_t len) {
-  if (rtc_pref_bytes_to_words(len) != length_words)
-    return false;
-  const size_t buffer_size = static_cast<size_t>(length_words) + 1;
-  if (static_cast<size_t>(offset) + buffer_size > RTC_PREF_SIZE_WORDS)
-    return false;
-  rtc_pref_encode(&s_rtc_storage[offset], key, length_words, data, len);
-  return true;
-}
+struct RtcStore {
+  static constexpr size_t STEP = 4;
+  static constexpr size_t MAX_RECORD = sizeof(s_rtc_storage);
+  size_t size() const { return sizeof(s_rtc_storage); }
+  // No search after a power-on or brownout (garbage) or a deep sleep wake (same firmware)
+  bool kept() const {
+    const esp_reset_reason_t reason = esp_reset_reason();
+    return reason != ESP_RST_POWERON && reason != ESP_RST_BROWNOUT && reason != ESP_RST_DEEPSLEEP;
+  }
+  bool read(size_t at, uint8_t *dest, size_t n) const {
+    memcpy(dest, reinterpret_cast<const uint8_t *>(s_rtc_storage) + at, n);
+    return true;
+  }
+  bool write(size_t at, const uint8_t *src, size_t n) const {
+    memcpy(reinterpret_cast<uint8_t *>(s_rtc_storage) + at, src, n);
+    return true;
+  }
+  const uint8_t *snapshot(bool take) const {
+    return rtc_pref_snapshot(take, RTC_PREF_SIZE_WORDS,
+                             [](uint32_t *words) { memcpy(words, s_rtc_storage, sizeof(s_rtc_storage)); });
+  }
+};
 
-static bool load_from_rtc(uint16_t offset, uint32_t key, uint8_t length_words, uint8_t *data, size_t len) {
-  if (rtc_pref_bytes_to_words(len) != length_words)
-    return false;
-  const size_t buffer_size = static_cast<size_t>(length_words) + 1;
-  if (static_cast<size_t>(offset) + buffer_size > RTC_PREF_SIZE_WORDS)
-    return false;
-  return rtc_pref_decode(&s_rtc_storage[offset], key, length_words, data, len);
-}
 #endif  // USE_ESP32_RTC_PREFERENCES_STORAGE
 
 // open() runs from app_main() before the logger is initialized, so any failure
@@ -447,7 +453,7 @@ static void migration_log_result() {
 bool ESP32PreferenceBackend::save(const uint8_t *data, size_t len) {
 #ifdef USE_ESP32_RTC_PREFERENCES_STORAGE
   if (!this->in_flash)
-    return save_to_rtc(this->rtc_offset, this->key, this->length_words, data, len);
+    return rtc_pref_save(RtcStore{}, this->rtc_offset, this->key, this->length_words * 4u, data, len);
 #endif
   // try find in pending saves and update that
   for (auto &obj : s_pending_save) {
@@ -475,7 +481,7 @@ bool ESP32PreferenceBackend::sync() {
 bool ESP32PreferenceBackend::load(uint8_t *data, size_t len) {
 #ifdef USE_ESP32_RTC_PREFERENCES_STORAGE
   if (!this->in_flash)
-    return load_from_rtc(this->rtc_offset, this->key, this->length_words, data, len);
+    return rtc_pref_load(RtcStore{}, this->rtc_offset, this->key, this->length_words * 4u, data, len);
 #endif
   // try find in pending saves and load from that
   for (auto &obj : s_pending_save) {
@@ -635,7 +641,7 @@ ESPPreferenceObject ESP32Preferences::make_rtc_preference_(size_t length, uint32
   auto *pref = new ESP32PreferenceBackend();  // NOLINT(cppcoreguidelines-owning-memory)
   pref->key = type;
   pref->in_flash = false;
-  pref->rtc_offset = this->current_rtc_offset_;
+  pref->rtc_offset = this->current_rtc_offset_ * 4u;
   pref->length_words = static_cast<uint8_t>(length_words);
   this->current_rtc_offset_ += static_cast<uint16_t>(total_words);
 
