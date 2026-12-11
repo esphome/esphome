@@ -349,9 +349,7 @@ void VoiceAssistant::handle_channel_stall_(size_t available, size_t available2) 
     this->signal_stop_();
     this->set_state_(State::STOP_MICROPHONE, State::IDLE);
 #ifdef USE_VOICE_ASSISTANT_ERROR_CALLBACK
-    this->defer([this]() {
-      this->error_callback_.call("mic-channel-stalled", "A microphone channel stopped producing audio");
-    });
+    this->defer([this]() { this->fire_error_("mic-channel-stalled", "A microphone channel stopped producing audio"); });
 #endif
   }
 }
@@ -493,9 +491,7 @@ void VoiceAssistant::loop() {
       this->end_run_();
       if (this->api_client_ == nullptr || !this->api_client_->send_message(msg)) {
         ESP_LOGW(TAG, "Could not request start");
-#ifdef USE_VOICE_ASSISTANT_ERROR_CALLBACK
-        this->error_callback_.call("not-connected", "Could not request start");
-#endif
+        this->fire_error_("not-connected", "Could not request start");
         this->continuous_ = false;
         this->set_state_(State::IDLE, State::IDLE);
         break;
@@ -513,10 +509,7 @@ void VoiceAssistant::loop() {
         this->set_timeout(WAKE_WORD_VERDICT_TIMEOUT_ID, this->wake_word_audio_timeout_, [this]() {
           ESP_LOGW(TAG, "Wake word was not accepted or rejected in time");
           this->request_stop();
-#ifdef USE_VOICE_ASSISTANT_ERROR_CALLBACK
-          this->error_callback_.call("wake-word-verification-timeout",
-                                     "Wake word was not accepted or rejected in time");
-#endif
+          this->fire_error_("wake-word-verification-timeout", "Wake word was not accepted or rejected in time");
         });
         break;
       }
@@ -831,9 +824,7 @@ void VoiceAssistant::set_state_after_mic_stop_(State state) {
 
 void VoiceAssistant::failed_to_start() {
   ESP_LOGE(TAG, "Failed to start server. See Home Assistant logs for more details.");
-#ifdef USE_VOICE_ASSISTANT_ERROR_CALLBACK
-  this->error_callback_.call("failed-to-start", "Failed to start server. See Home Assistant logs for more details.");
-#endif
+  this->fire_error_("failed-to-start", "Failed to start server. See Home Assistant logs for more details.");
   this->set_state_(State::STOP_MICROPHONE, State::IDLE);
 }
 

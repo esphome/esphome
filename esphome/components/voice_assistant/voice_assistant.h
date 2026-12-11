@@ -323,6 +323,11 @@ class VoiceAssistant final : public Component {
     this->text_event_callback_.call(event, text);
 #endif
   }
+  void fire_error_(const char *code, const char *message) {
+#ifdef USE_VOICE_ASSISTANT_ERROR_CALLBACK
+    this->error_callback_.call(code, message);
+#endif
+  }
   void fire_timer_event_(VoiceAssistantEvent event, const Timer &timer) {
 #ifdef USE_VOICE_ASSISTANT_TIMER_EVENT_CALLBACK
     this->timer_event_callback_.call(event, timer);
