@@ -131,6 +131,7 @@ class BMI270Component final : public motion::MotionComponent, public i2c::I2CDev
   void set_accel_odr(BMI270AccelODR o) { this->accel_odr_ = o; }
   void set_gyro_range(BMI270GyroRange r) { this->gyro_range_ = r; }
   void set_gyro_odr(BMI270GyroODR o) { this->gyro_odr_ = o; }
+  void set_use_legacy_config(bool l) { this->use_legacy_config_ = l; };
 #ifdef USE_BMI270_BMM150
   void set_aux_device(BMI270AuxDevice device) { this->aux_device_ = device; }
   void set_aux_device_address(uint8_t address) { this->aux_device_address_ = address; }
@@ -154,6 +155,7 @@ class BMI270Component final : public motion::MotionComponent, public i2c::I2CDev
   BMI270AccelODR accel_odr_{BMI270_ACCEL_ODR_100};
   BMI270GyroRange gyro_range_{BMI270_GYRO_RANGE_2000};
   BMI270GyroODR gyro_odr_{BMI270_GYRO_ODR_200};
+  bool use_legacy_config_{false};
 #ifdef USE_BMI270_BMM150
   bmm150::BMM150Trim mag_trim_{};
   BMI270AuxDevice aux_device_{BMI270_AUX_DEVICE_NONE};

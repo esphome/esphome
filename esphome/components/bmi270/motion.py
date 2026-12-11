@@ -16,6 +16,7 @@ DEPENDENCIES = ["i2c"]
 
 CONF_AUX_ADDRESS = "aux_address"
 CONF_AUX_DEVICE = "aux_device"
+CONF_USE_LEGACY_CONFIG = "use_legacy_config"
 
 # to_code skips the setters at these values, so each must match its member default in bmi270.h
 DEFAULT_ACCELEROMETER_RANGE = "4G"
@@ -24,6 +25,7 @@ DEFAULT_GYROSCOPE_RANGE = "2000DPS"
 DEFAULT_GYROSCOPE_ODR = "200HZ"
 # The BMM150's fixed address
 DEFAULT_AUX_ADDRESS = 0x10
+DEFAULT_USE_LEGACY_CONFIG = False
 
 #  Enum proxies (must match the C++ enum values exactly)
 BMI270AuxDevice = bmi270_ns.enum("BMI270AuxDevice")
@@ -85,6 +87,9 @@ CONFIG_SCHEMA = (
                 "NONE", "BMM150", upper=True
             ),
             cv.Optional(CONF_AUX_ADDRESS, default=DEFAULT_AUX_ADDRESS): cv.i2c_address,
+            cv.Optional(
+                CONF_USE_LEGACY_CONFIG, default=DEFAULT_USE_LEGACY_CONFIG
+            ): cv.boolean,
         }
     )
     .extend(i2c.i2c_device_schema(0x68))
@@ -94,15 +99,56 @@ CONFIG_SCHEMA = (
 async def to_code(config: ConfigType) -> None:
     var = await new_motion_component(config)
     await i2c.register_i2c_device(var, config)
+    legacy = config[CONF_USE_LEGACY_CONFIG]
+
+    if legacy:
+        cg.add_define("USE_BMI270_LEGACY_CONFIG")
+    else:
+        cg.add_define("USE_BMI270_NON_LEGACY_CONFIG")
 
     # The C++ members already hold the schema defaults
-    for key, default, setter in (
-        (CONF_ACCELEROMETER_RANGE, DEFAULT_ACCELEROMETER_RANGE, var.set_accel_range),
-        (CONF_ACCELEROMETER_ODR, DEFAULT_ACCELEROMETER_ODR, var.set_accel_odr),
-        (CONF_GYROSCOPE_RANGE, DEFAULT_GYROSCOPE_RANGE, var.set_gyro_range),
-        (CONF_GYROSCOPE_ODR, DEFAULT_GYROSCOPE_ODR, var.set_gyro_odr),
+    # If config_version is not one of "any", "legacy", or "non_legacy", the entry will behave as if it was set to "any"
+    for key, default, setter, config_version in (
+        (
+            CONF_ACCELEROMETER_RANGE,
+            DEFAULT_ACCELEROMETER_RANGE,
+            var.set_accel_range,
+            "any",
+        ),
+        (
+            CONF_ACCELEROMETER_ODR,
+            DEFAULT_ACCELEROMETER_ODR,
+            var.set_accel_odr,
+            "any",
+        ),
+        (
+            CONF_GYROSCOPE_RANGE,
+            DEFAULT_GYROSCOPE_RANGE,
+            var.set_gyro_range,
+            "any",
+        ),
+        (
+            CONF_GYROSCOPE_ODR,
+            DEFAULT_GYROSCOPE_ODR,
+            var.set_gyro_odr,
+            "any",
+        ),
+        (
+            CONF_USE_LEGACY_CONFIG,
+            DEFAULT_USE_LEGACY_CONFIG,
+            var.set_use_legacy_config,
+            "any",
+        ),
     ):
         if config[key] != default:
+            if (legacy and config_version == "non_legacy") or (
+                not legacy and config_version == "legacy"
+            ):
+                # requires another config version
+                raise cv.Invalid(
+                    f"{key} requires 'use_legacy_config' to be set to '{not legacy}'",
+                    path=[key],
+                )
             cg.add(setter(config[key]))
     # The aux interface code only compiles when some instance has a BMM150; the
     # instance still records its own device, as another one may have none

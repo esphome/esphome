@@ -85,6 +85,8 @@ motion:
       y: x
       z: -z
 
+    use_legacy_config: true
+
 button:
   - platform: template
     name: Calibrate Motion
