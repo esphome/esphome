@@ -77,7 +77,14 @@ static constexpr uint32_t SIM_RESTART_AFTER_MS = 60000;
 static constexpr uint8_t SIM_RESTART_MAX_BACKOFF = 5;  // 60 s << 5 = 32 min
 // A restarted modem stays silent for 20 to 40 s, varying per restart; ENABLING's probe backoff covers the rest, and a
 // longer wait only delayed the resync on a SIM7080G
-static constexpr uint32_t MODEM_RESTART_WAIT_MS = 10000;
+static constexpr uint16_t MODEM_RESTART_WAIT_MS = 10000;
+#ifdef USE_MODEM_POWER_KEY
+// A modem that stays silent through this many presses in a row may be hung, which a short press does not change, so
+// the next press is preceded by a hold long enough to switch it off
+static constexpr uint8_t POWER_KEY_OFF_EVERY = 3;
+// After the hold that switches it off, the hardware design guides ask for 2 s (SIM7000, SIM7080) before the next press
+static constexpr uint32_t POWER_KEY_OFF_WAIT_MS = 3000;
+#endif
 // SIM status polls that fail at CFUN=4 before CFUN=1 is tried: some modems (SIM7070) power the SIM down at CFUN=0 and
 // only power it up again at CFUN=1
 static constexpr uint8_t SIM_FULL_POWER_AFTER = 5;
@@ -327,6 +334,11 @@ void ModemComponent::loop() {
 }
 
 void ModemComponent::setup() {
+#ifdef USE_MODEM_POWER_KEY
+  // Released before anything else, so a failed setup does not leave the key held
+  this->power_key_pin_->setup();
+  this->power_key_pin_->digital_write(false);
+#endif
   this->pref_ = global_preferences->make_preference<int>(BAUD_PREF_HASH);
   this->pref_.load(&this->restored_baud_);
 #ifdef USE_MODEM_PIN_CODE
@@ -516,6 +528,14 @@ void ModemComponent::dump_config() {
                 this->model_, this->apn_, pin_code, this->tx_pin_->get_pin(), this->rx_pin_->get_pin(),
                 static_cast<int>(this->uart_port_), this->current_baud_rate_, this->tx_buffer_size_,
                 this->rx_buffer_size_, this->dte_buffer_size_, this->timeout_, YESNO(this->is_enabled()));
+#ifdef USE_MODEM_POWER_KEY
+  LOG_PIN("  Power key pin: ", this->power_key_pin_);
+  ESP_LOGCONFIG(TAG,
+                "  Power key switch on time: %u ms\n"
+                "  Power key switch off time: %u ms\n"
+                "  Power key boot time: %u ms",
+                this->power_key_on_ms_, this->power_key_off_ms_, this->power_key_boot_ms_);
+#endif
 #ifdef USE_MODEM_POLL
   ESP_LOGCONFIG(TAG, "  Update interval: %" PRIu32 " ms", this->update_interval_);
 #endif
@@ -533,14 +553,15 @@ void ModemComponent::task_entry(void *arg) { static_cast<ModemComponent *>(arg)-
 
 void ModemComponent::run_task_() {
   while (true) {
-    // A modem restarting for its SIM gets nothing, not even send_at(), until the wait is over
-    if (this->sim_restart_pending_) {
-      const uint32_t since = millis() - this->sim_wait_started_ms_;
-      if (since < MODEM_RESTART_WAIT_MS) {
-        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(MODEM_RESTART_WAIT_MS - since));
+    // A modem that is restarting or booting gets nothing, not even send_at(), until the wait is over; disable() too,
+    // since a modem the power key has just switched on still has its radio turned off once it answers
+    if (this->quiet_ms_ != 0) {
+      const uint32_t since = millis() - this->quiet_started_ms_;
+      if (since < this->quiet_ms_) {
+        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(this->quiet_ms_ - since));
         continue;
       }
-      this->sim_restart_pending_ = false;
+      this->quiet_ms_ = 0;
     }
 #ifdef USE_MODEM_SEND_AT
     // A command from send_at() goes out between state steps, never in the middle of a sequence
@@ -614,6 +635,11 @@ ModemState ModemComponent::compute_next_state_() {
     case ModemState::MODEM_STATE_DISABLED:
       // A new attempt starts its SIM wait afresh, with the shortest wait
       this->reset_sim_wait_();
+#ifdef USE_MODEM_POWER_KEY
+      // and its presses afresh, probing before it presses in case the modem was switched on meanwhile
+      this->power_key_press_due_ = false;
+      this->power_key_presses_ = 0;
+#endif
 #ifdef USE_MODEM_PIN_CODE
       // A new attempt may send the PIN again; a counted send that has not gone out yet still does
       if (this->pin_step_ == PinStep::PIN_STEP_SENT) {
@@ -644,6 +670,20 @@ ModemState ModemComponent::compute_next_state_() {
 }
 
 ModemState ModemComponent::handle_state_enabling_() {
+#ifdef USE_MODEM_POWER_KEY
+  // The last probe pass got no answer; run_task_() keeps quiet while the modem boots, then this state probes again
+  if (this->power_key_press_due_) {
+    this->power_key_press_due_ = false;
+    // A later press waited out the probe backoff, during which a slow modem may have finished booting (or a send_at()
+    // got an answer): one that answers now is not pressed, since the third press would switch it off
+    if (this->power_key_presses_ != 0 && this->at_reply_("AT", PROBE_TIMEOUT_MS) != command_result::TIMEOUT) {
+      this->power_key_presses_ = 0;
+    } else {
+      this->press_power_key_();
+      return ModemState::MODEM_STATE_ENABLING;
+    }
+  }
+#endif
   // With echo on (SIM7670G after power-up), the modem sends esp_modem's PPP probe back and the detection takes it for
   // a PPP reply; in PPP or CMUX these bytes are dropped as a bad frame
   this->at_reply_("ATE0", ECHO_OFF_TIMEOUT_MS);
@@ -715,7 +755,14 @@ ModemState ModemComponent::handle_state_enabling_() {
         if (delay_ms == PROBE_RETRY_MAX_MS) {
           this->answered_ = false;  // silent for minutes, so the wiring hint applies again
         }
+#ifdef USE_MODEM_POWER_KEY
+        // A modem that starts switched off is the usual case at boot, so the first press goes out at once; the later
+        // ones wait like the probes do
+        this->power_key_press_due_ = true;
+        return this->retry_(ModemState::MODEM_STATE_ENABLING, this->power_key_presses_ == 0 ? 0 : delay_ms);
+#else
         return this->retry_(ModemState::MODEM_STATE_ENABLING, delay_ms);
+#endif
       }
       ESP_LOGD(TAG, "Modem responded at baud %d", this->current_baud_rate_);
       break;
@@ -742,6 +789,10 @@ ModemState ModemComponent::handle_state_enabling_() {
       break;
   }
 
+#ifdef USE_MODEM_POWER_KEY
+  // It answered, so the next silence starts the presses over
+  this->power_key_presses_ = 0;
+#endif
   if (exited && this->dce_->sync() != command_result::OK) {
     // The detection proved the modem answers, so the CMUX or data mode exit is what failed; the exit can block
     // for 20 s, so it backs off like the probe
@@ -1033,7 +1084,15 @@ ModemState ModemComponent::handle_state_wait_ip_() {
 ModemState ModemComponent::handle_state_disconnecting_() {
   // Each teardown command holds the task for up to 20 s, so a modem that never answered is skipped
   if (!this->modem_synced_) {
+#ifdef USE_MODEM_POWER_KEY
+    // unless a press may have switched it on since: one that answers now has its radio turned off like any other
+    if (this->power_key_presses_ == 0 || this->dce_->sync() != command_result::OK) {
+      return ModemState::MODEM_STATE_DISABLED;
+    }
+    this->power_key_presses_ = 0;
+#else
     return ModemState::MODEM_STATE_DISABLED;
+#endif
   }
   this->modem_synced_ = false;
   // COMMAND_MODE stops PPP and leaves CMUX; the manual exit only applies to a warm reboot
@@ -1183,6 +1242,13 @@ int ModemComponent::read_registration_() {
 }
 
 void ModemComponent::not_responding_(int baud) {
+#ifdef USE_MODEM_POWER_KEY
+  // Before the first press, a silent modem is most likely switched off, which the press is for
+  if (this->power_key_presses_ == 0) {
+    ESP_LOGD(TAG, "Modem not responding at %d baud; it may be switched off", baud);
+    return;
+  }
+#endif
   if (this->answered_) {
     // It answered before, so the wiring is fine; a long command or a modem restart keeps it silent for minutes
     ESP_LOGW(TAG, "Modem not responding at %d baud; it may be busy or restarting", baud);
@@ -1207,7 +1273,7 @@ ModemState ModemComponent::restart_for_sim_(uint32_t now) {
   if (this->sim_restarts_ < SIM_RESTART_MAX_BACKOFF) {
     this->sim_restarts_++;
   }
-  this->sim_wait_started_ms_ = now;  // also when run_task_() ends the wait for the restart
+  this->sim_wait_started_ms_ = now;  // the next restart waits from here
   // The restart can cut its own OK short, so only an ERROR means it did not happen
   const bool refused = this->at_reply_("AT+CFUN=1,1") == command_result::FAIL;
   if (refused) {
@@ -1216,9 +1282,32 @@ ModemState ModemComponent::restart_for_sim_(uint32_t now) {
     return this->retry_(ModemState::MODEM_STATE_CONNECTING);
   }
   ESP_LOGW(TAG, "SIM not ready after %" PRIu32 " s; restarting the modem (AT+CFUN=1,1)", waited_s);
-  this->sim_restart_pending_ = true;
+  this->keep_quiet_(MODEM_RESTART_WAIT_MS);
   return ModemState::MODEM_STATE_ENABLING;
 }
+
+#ifdef USE_MODEM_POWER_KEY
+void ModemComponent::hold_power_key_(uint32_t ms) {
+  this->power_key_pin_->digital_write(true);
+  delay(ms);  // NOLINT: at least ms, on the modem task
+  this->power_key_pin_->digital_write(false);
+}
+
+void ModemComponent::press_power_key_() {
+  // A press that switches a modem on is shorter than the hold that switches it off, so it cannot switch off a modem
+  // that is only slow to boot; the count runs 1 to POWER_KEY_OFF_EVERY and starts over
+  this->power_key_presses_ = this->power_key_presses_ % POWER_KEY_OFF_EVERY + 1;
+  if (this->power_key_presses_ == POWER_KEY_OFF_EVERY) {
+    ESP_LOGW(TAG, "Modem still not responding; holding the power key %u ms to switch it off", this->power_key_off_ms_);
+    this->hold_power_key_(this->power_key_off_ms_);
+    delay(POWER_KEY_OFF_WAIT_MS);  // NOLINT
+  }
+  ESP_LOGI(TAG, "Pressing the power key (%u ms); waiting %u ms for the modem to boot", this->power_key_on_ms_,
+           this->power_key_boot_ms_);
+  this->hold_power_key_(this->power_key_on_ms_);
+  this->keep_quiet_(this->power_key_boot_ms_);
+}
+#endif
 
 void ModemComponent::sim_not_ready_(const char *reason) {
   // A missing or broken SIM never gets ready; the status is polled every second, so only some polls warn

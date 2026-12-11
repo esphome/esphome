@@ -1,0 +1,18 @@
+esphome:
+  name: test
+
+esp32:
+  board: esp32dev
+
+modem:
+  rx_pin: GPIO26
+  tx_pin: GPIO27
+  model: GENERIC
+  apn: internet
+  power_key:
+    pin:
+      number: GPIO32
+      inverted: true
+    switch_on_time: 150ms
+    switch_off_time: 3s
+    boot_time: 12s

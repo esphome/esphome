@@ -9,6 +9,7 @@ modem:
   tx_pin: GPIO27
   rts_pin: GPIO25
   cts_pin: GPIO33
+  power_key: GPIO32
   baud_rate: 115200
   model: SIM7600
   apn: orange
