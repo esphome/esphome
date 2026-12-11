@@ -507,7 +507,7 @@ class APIConnection final : public APIServerConnectionBase {
 #undef API_ENTITY_TYPE_
 #undef API_STATE_ENTITY_TYPE_
 #ifdef USE_EVENT
-  static uint16_t try_send_event_response(event::Event *event, StringRef event_type, APIConnection *conn,
+  static uint16_t try_send_event_response(event::Event *event, uint8_t aux_data_index, APIConnection *conn,
                                           uint32_t remaining_size);
 #endif
 
