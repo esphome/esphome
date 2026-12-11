@@ -487,6 +487,7 @@ esphome/components/nextion/text_sensor/* @senexcrenshaw
 esphome/components/nfc/* @jesserockz @kbx81
 esphome/components/noblex/* @AGalfra
 esphome/components/noise/* @esphome/core
+esphome/components/nor_flash/* @clydebarrow
 esphome/components/npi19/* @bakerkj
 esphome/components/npm1300/* @tomaszduda23
 esphome/components/nrf52/* @tomaszduda23
