@@ -84,7 +84,6 @@ class CurrentBasedCover final : public cover::Cover, public Component {
   uint32_t close_duration_{0};
 
   uint32_t max_duration_{UINT32_MAX};
-  bool malfunction_detection_{true};
   uint32_t start_sensing_delay_{0};
   float obstacle_rollback_{0.0f};
 
@@ -98,6 +97,7 @@ class CurrentBasedCover final : public cover::Cover, public Component {
   float target_position_{0};
 
   cover::CoverOperation last_operation_{cover::COVER_OPERATION_OPENING};
+  bool malfunction_detection_{true};
 };
 
 }  // namespace esphome::current_based
