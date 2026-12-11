@@ -52,7 +52,7 @@ async def test_template_stop_previous_action(
         ) -> None:
             done = waiter.count(done_line)
             interrupted = waiter.count(interrupt_line)
-            passed = waiter.count("barrier")
+            passed = waiter.count("BARRIER PASSED")
             start()
             interrupt()
             if restart:
@@ -60,7 +60,7 @@ async def test_template_stop_previous_action(
                 start()
             client.button_command(barrier.key)
             await waiter.wait_count(interrupt_line, interrupted + 1)
-            await waiter.wait_count("barrier", passed + 1)
+            await waiter.wait_count("BARRIER PASSED", passed + 1)
             assert waiter.count(done_line) == done + restart
 
         await check(
@@ -68,7 +68,19 @@ async def test_template_stop_previous_action(
             lambda: client.switch_command(switch.key, False),
             "slow switch off ran",
             "slow switch on done",
+        )
+        await check(
+            lambda: client.switch_command(switch.key, True),
+            lambda: client.switch_command(switch.key, False),
+            "slow switch off ran",
+            "slow switch on done",
             restart=True,
+        )
+        await check(
+            lambda: client.lock_command(key=lock.key, command=LockCommand.LOCK),
+            lambda: client.lock_command(key=lock.key, command=LockCommand.UNLOCK),
+            "slow unlock ran",
+            "slow lock done",
         )
         await check(
             lambda: client.lock_command(key=lock.key, command=LockCommand.LOCK),
