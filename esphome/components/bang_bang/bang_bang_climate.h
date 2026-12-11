@@ -30,9 +30,9 @@ class BangBangClimate final : public climate::Climate, public Component {
   void set_normal_config(const BangBangClimateTargetTempConfig &normal_config) { this->normal_config_ = normal_config; }
   void set_away_config(const BangBangClimateTargetTempConfig &away_config);
 
-  Trigger<> *get_idle_trigger();
-  Trigger<> *get_cool_trigger();
-  Trigger<> *get_heat_trigger();
+  void set_idle_trigger(TriggerTarget<> target) { this->idle_trigger_ = target; }
+  void set_cool_trigger(TriggerTarget<> target) { this->cool_trigger_ = target; }
+  void set_heat_trigger(TriggerTarget<> target) { this->heat_trigger_ = target; }
 
  protected:
   /// Override control to change settings of the climate device.
@@ -52,18 +52,18 @@ class BangBangClimate final : public climate::Climate, public Component {
    *
    * In idle mode, the controller is assumed to have both heating and cooling disabled.
    */
-  Trigger<> idle_trigger_;
+  TriggerTarget<> idle_trigger_;
   /** The trigger to call when the controller should switch to cooling mode.
    */
-  Trigger<> cool_trigger_;
+  TriggerTarget<> cool_trigger_;
   /** The trigger to call when the controller should switch to heating mode.
    */
-  Trigger<> heat_trigger_;
+  TriggerTarget<> heat_trigger_;
   /** A reference to the trigger that was previously active.
    *
    * This is so that the previous trigger can be stopped before enabling a new one.
    */
-  Trigger<> *prev_trigger_{nullptr};
+  TriggerTarget<> *prev_trigger_{nullptr};
 
   /** Whether the controller supports cooling/heating
    *
