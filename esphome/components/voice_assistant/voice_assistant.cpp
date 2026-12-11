@@ -625,7 +625,7 @@ void VoiceAssistant::loop() {
         playing = (this->media_player_response_state_ == MediaPlayerResponseState::PLAYING);
 
         if (this->media_player_response_state_ == MediaPlayerResponseState::FINISHED) {
-          this->media_player_response_state_ = MediaPlayerResponseState::IDLE;
+          // Retain completion until the next request so a late TTS_END cannot reopen the response.
           this->cancel_timeout(PLAYBACK_TIMEOUT_ID);
           ESP_LOGD(TAG, "Announcement finished playing");
           this->set_state_(State::RESPONSE_FINISHED, State::RESPONSE_FINISHED);
@@ -972,8 +972,9 @@ void VoiceAssistant::cancel_response_() {
         .set_command(media_player::MEDIA_PLAYER_COMMAND_STOP)
         .set_announcement(true)
         .perform();
-    if (this->media_player_response_state_ == MediaPlayerResponseState::URL_SENT) {
-      // Playback never started, so no media player state change will finish the response.
+    if (this->media_player_response_state_ == MediaPlayerResponseState::URL_SENT ||
+        this->media_player_response_state_ == MediaPlayerResponseState::IDLE) {
+      // Playback may still be deferred, so no media player state change will finish the response.
       // Finish it now instead of waiting for the playback start timeout.
       ESP_LOGD(TAG, "Response stopped before playback started");
       this->media_player_response_state_ = MediaPlayerResponseState::FINISHED;
@@ -1146,6 +1147,12 @@ void VoiceAssistant::on_event(const api::VoiceAssistantEventResponse &msg) {
       break;
     }
     case api::enums::VOICE_ASSISTANT_TTS_END: {
+#ifdef USE_MEDIA_PLAYER
+      const bool response_finished =
+          this->media_player_ != nullptr && this->media_player_response_state_ == MediaPlayerResponseState::FINISHED;
+#else
+      const bool response_finished = false;
+#endif
       std::string url;
       for (const auto &arg : msg.data) {
         if (arg.name == "url") {
@@ -1159,7 +1166,8 @@ void VoiceAssistant::on_event(const api::VoiceAssistantEventResponse &msg) {
       ESP_LOGD(TAG, "Response URL: \"%s\"", url.c_str());
       this->defer([this, url]() {
 #ifdef USE_MEDIA_PLAYER
-        if ((this->media_player_ != nullptr) && (!this->started_streaming_tts_)) {
+        if ((this->media_player_ != nullptr) && (!this->started_streaming_tts_) &&
+            this->media_player_response_state_ != MediaPlayerResponseState::FINISHED) {
           this->media_player_response_state_ = MediaPlayerResponseState::URL_SENT;
 
           this->media_player_->make_call().set_media_url(url).set_announcement(true).perform();
@@ -1171,7 +1179,9 @@ void VoiceAssistant::on_event(const api::VoiceAssistantEventResponse &msg) {
         this->tts_end_trigger_.trigger(url);
       });
       // The intent progress stage may already have moved to streaming response
-      this->set_state_after_mic_stop_(this->local_output_ ? State::STREAMING_RESPONSE : State::IDLE);
+      if (!response_finished) {
+        this->set_state_after_mic_stop_(this->local_output_ ? State::STREAMING_RESPONSE : State::IDLE);
+      }
       break;
     }
     case api::enums::VOICE_ASSISTANT_RUN_END: {
