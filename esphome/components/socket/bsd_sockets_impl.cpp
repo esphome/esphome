@@ -55,6 +55,7 @@ int BSDSocketImpl::close() {
 #elif defined(USE_HOST)
   if (this->loop_monitored_) {
     wake_unregister_fd(this->fd_);
+    this->loop_monitored_ = false;  // a reopen without monitoring must not inherit it
   }
 #endif
   int ret = ::close(this->fd_);
@@ -92,6 +93,7 @@ size_t BSDSocketImpl::getsockname_to(std::span<char, SOCKADDR_STR_LEN> buf) {
 }
 
 bool BSDSocketImpl::open(int domain, int type, int protocol, bool monitor_loop) {
+  this->close();  // an open socket would leak its fd
   int fd = ::socket(domain, type, protocol);
   if (fd == -1) {
 #if defined(USE_ZEPHYR) && !defined(CONFIG_NET_TCP)

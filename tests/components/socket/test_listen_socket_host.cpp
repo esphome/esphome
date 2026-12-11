@@ -73,6 +73,26 @@ TEST(ListenSocketInPlace, ReopensAfterClose) {
   open_listen_accept(sock);
 }
 
+TEST(ListenSocketInPlace, ReopenWithoutMonitoringDropsMonitoring) {
+  ListenSocket sock;
+  ASSERT_TRUE(sock.open(AF_INET, SOCK_STREAM, 0, true));
+  EXPECT_EQ(sock.close(), 0);
+  // Unmonitored sockets always read as ready; a flag left from the monitored open would read false
+  ASSERT_TRUE(sock.open(AF_INET, SOCK_STREAM, 0, false));
+  int client = connect_client(listen_on_loopback(sock));
+  EXPECT_TRUE(sock.ready());
+  ::close(client);
+}
+
+TEST(ListenSocketInPlace, OpenClosesTheSocketItHolds) {
+  ListenSocket sock;
+  ASSERT_TRUE(sock.open(AF_INET, SOCK_STREAM, 0, false));
+  int first = sock.get_fd();
+  ASSERT_TRUE(sock.open(AF_INET, SOCK_STREAM, 0, false));
+  // POSIX hands out the lowest free fd, so the new socket reuses the first one only if it was closed
+  EXPECT_EQ(sock.get_fd(), first);
+}
+
 TEST(ListenSocketInPlace, FailedOpenStaysClosed) {
   ListenSocket sock;
   errno = 0;

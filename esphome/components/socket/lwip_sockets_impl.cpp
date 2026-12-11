@@ -40,6 +40,7 @@ int LwIPSocketImpl::close() {
 #else
   if (this->loop_monitored_) {
     wake_unregister_fd(this->fd_);
+    this->loop_monitored_ = false;  // a reopen without monitoring must not inherit it
   }
 #endif
   int ret = lwip_close(this->fd_);
@@ -77,6 +78,7 @@ size_t LwIPSocketImpl::getsockname_to(std::span<char, SOCKADDR_STR_LEN> buf) {
 }
 
 bool LwIPSocketImpl::open(int domain, int type, int protocol, bool monitor_loop) {
+  this->close();  // an open socket would leak its fd
   int fd = lwip_socket(domain, type, protocol);
   if (fd == -1)
     return false;
