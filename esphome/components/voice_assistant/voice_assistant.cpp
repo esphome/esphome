@@ -272,6 +272,7 @@ void VoiceAssistant::deallocate_buffers_() {
 
 void VoiceAssistant::reset_conversation_id() {
   this->conversation_id_ = "";
+  this->lender_conversation_id_ = "";
   ESP_LOGD(TAG, "reset conversation ID");
 }
 
@@ -357,6 +358,8 @@ void VoiceAssistant::handle_channel_stall_(size_t available, size_t available2) 
 void VoiceAssistant::loop() {
   if (this->api_client_ == nullptr && this->state_ != State::IDLE && this->state_ != State::STOP_MICROPHONE &&
       this->state_ != State::STOPPING_MICROPHONE) {
+    // Before set_state_(), which can put back a subscribed client that this run was not for
+    this->signal_stop_();
     if (this->mic_source_->is_running() || (this->mic_source2_ && this->mic_source2_->is_running()) ||
         this->state_ == State::STARTING_MICROPHONE) {
       this->set_state_(State::STOP_MICROPHONE, State::IDLE);
@@ -364,7 +367,6 @@ void VoiceAssistant::loop() {
       this->set_state_(State::IDLE, State::IDLE);
     }
     this->continuous_ = false;
-    this->signal_stop_();
     this->clear_buffers_();
 #ifdef USE_VOICE_ASSISTANT_WAKE_WORD_AUDIO
     this->clear_wake_word_verdict_();
@@ -718,6 +720,24 @@ void VoiceAssistant::write_speaker_() {
 
 void VoiceAssistant::client_subscription(api::APIConnection *client, bool subscribe, uint32_t flags) {
   if (!subscribe) {
+    if (this->lender_ != nullptr && client == this->api_client_) {
+      // The borrower left: loop() ends its run, and set_state_() hands the device back
+      this->api_client_ = nullptr;
+      return;
+    }
+    if (client == this->lender_) {
+      // The subscribed client left during a loan, which ends with it. The borrower is told that its
+      // announcement, or else its run, is over.
+      if (this->api_client_ != nullptr && this->state_ == State::STREAMING_RESPONSE) {
+        api::VoiceAssistantAnnounceFinished failed;
+        if (!this->api_client_->send_message(failed)) {
+          API_LOG_MSG_DROPPED(TAG, "Announce-finished");
+        }
+      } else {
+        this->signal_stop_();
+      }
+      this->end_loan_();
+    }
     if (this->api_client_ == nullptr || client != this->api_client_) {
       ESP_LOGE(TAG, "Client attempting to unsubscribe that is not the current API Client");
       return;
@@ -733,14 +753,15 @@ void VoiceAssistant::client_subscription(api::APIConnection *client, bool subscr
     return;
   }
 
-  if (this->api_client_ != nullptr) {
+  // Also during a loan, and after one whose borrower left, until the device is idle
+  if (api::APIConnection *subscribed = this->get_subscriber(); subscribed != nullptr) {
     char current_peername[socket::SOCKADDR_STR_LEN];
     char new_peername[socket::SOCKADDR_STR_LEN];
     ESP_LOGE(TAG,
              "Multiple API Clients attempting to connect to Voice Assistant\n"
              "  Current client: %s (%s)\n"
              "  New client: %s (%s)",
-             this->api_client_->get_name(), this->api_client_->get_peername_to(current_peername), client->get_name(),
+             subscribed->get_name(), subscribed->get_peername_to(current_peername), client->get_name(),
              client->get_peername_to(new_peername));
     return;
   }
@@ -771,6 +792,9 @@ static bool is_microphone_streaming_state(State state) {
 void VoiceAssistant::set_state_(State state) {
   State old_state = this->state_;
   this->state_ = state;
+  if (state == State::IDLE && this->lender_ != nullptr) {
+    this->end_loan_();
+  }
   ESP_LOGD(TAG, "State changed from %s to %s", LOG_STR_ARG(StateStrings::get_log_str(old_state)),
            LOG_STR_ARG(StateStrings::get_log_str(state)));
 #ifdef USE_VOICE_ASSISTANT_WAKE_WORD_AUDIO
@@ -787,6 +811,18 @@ void VoiceAssistant::set_state_(State state) {
       this->end_session_();
     }
   }
+}
+
+void VoiceAssistant::end_loan_() {
+  this->api_client_ = this->lender_;
+  this->lender_ = nullptr;
+  // Nothing of the borrower's run carries over to the subscribed client: not its conversation, not a
+  // follow-up it asked for, not the end of its announcement. No RUN_END can arrive from it any more.
+  this->conversation_id_ = std::move(this->lender_conversation_id_);
+  this->lender_conversation_id_.clear();
+  this->continue_conversation_ = false;
+  this->cancel_timeout(PLAYBACK_TIMEOUT_ID);
+  this->end_run_();
 }
 
 void VoiceAssistant::end_run_() {
@@ -1336,9 +1372,26 @@ void VoiceAssistant::timer_tick_() {
   this->timer_tick_trigger_.trigger(this->timers_);
 }
 
-void VoiceAssistant::on_announce(const api::VoiceAssistantAnnounceRequest &msg) {
+void VoiceAssistant::on_announce(api::APIConnection *client, const api::VoiceAssistantAnnounceRequest &msg) {
 #ifdef USE_MEDIA_PLAYER
   if (this->media_player_ != nullptr) {
+    if (this->lender_ != nullptr || client != this->api_client_) {
+      // A client other than the subscribed one may announce while the device is idle. It stands in for the
+      // subscribed client until the device is idle again, so a conversation it starts is its own. During
+      // such a loan nobody can announce.
+      if (this->lender_ != nullptr || this->api_client_ == nullptr || this->state_ != State::IDLE) {
+        api::VoiceAssistantAnnounceFinished refused;
+        if (!client->send_message(refused)) {
+          API_LOG_MSG_DROPPED(TAG, "Announce-finished");
+        }
+        return;
+      }
+      this->lender_ = this->api_client_;
+      this->api_client_ = client;
+      // The borrower starts without the subscribed client's conversation, which is kept for it
+      this->lender_conversation_id_ = std::move(this->conversation_id_);
+      this->conversation_id_.clear();
+    }
     this->tts_start_trigger_.trigger(msg.text);
 
     this->media_player_response_state_ = MediaPlayerResponseState::URL_SENT;
