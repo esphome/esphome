@@ -23,16 +23,18 @@ class HoldAction : public Action<int> {
   bool stopped{false};
 };
 
-HoldAction hold_action;           // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
-Automation<int> hold_automation;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+// Set by the test that owns them, so --gtest_repeat never adds an action twice
+Automation<int> *hold_automation{nullptr};         // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+Automation<const int> *const_automation{nullptr};  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 const TriggerTarget<int> *stop_from_inside{nullptr};  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
-// The shapes build_trigger_target() generates; a direct one runs two actions
-bool direct_target(TriggerTargetOp op, const int *esphome_arg_x) {
+// The shapes build_trigger_target() generates for two steps (it names these esphome_arg_x, esphome_generation
+// and esphome_run)
+bool direct_target(TriggerTargetOp op, const int *arg_x) {
   if (op != TriggerTargetOp::TRIGGER_TARGET_OP_TRIGGER)
     return false;
-  [[maybe_unused]] const int &x = *esphome_arg_x;
+  [[maybe_unused]] const int &x = *arg_x;
   {
     fn_calls++;
     if (stop_from_inside != nullptr)
@@ -47,21 +49,21 @@ bool direct_target(TriggerTargetOp op, const int *esphome_arg_x) {
 // Called by the first step of stoppable_target; set by a test
 void (*first_step_hook)(int x){nullptr};  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
-// The shape build_trigger_target(stoppable=True) generates for two steps
-bool stoppable_target(TriggerTargetOp op, const int *esphome_arg_x) {
-  static uint8_t esphome_generation;
+// With stoppable=True
+bool stoppable_target(TriggerTargetOp op, const int *arg_x) {
+  static uint8_t generation;
   if (op == TriggerTargetOp::TRIGGER_TARGET_OP_STOP) {
-    ++esphome_generation;
+    ++generation;
     return false;
   }
-  const uint8_t esphome_run = esphome_generation;
-  [[maybe_unused]] const int &x = *esphome_arg_x;
+  const uint8_t run = generation;
+  [[maybe_unused]] const int &x = *arg_x;
   {
     fn_calls++;
     if (first_step_hook != nullptr)
       first_step_hook(x);
   }
-  if (esphome_generation != esphome_run)
+  if (generation != run)
     return false;
   {
     fn_value = x;
@@ -71,7 +73,7 @@ bool stoppable_target(TriggerTargetOp op, const int *esphome_arg_x) {
 
 const TriggerTarget<int> STOPPABLE{stoppable_target};
 
-bool automation_target(TriggerTargetOp op, const int *x) { return trigger_target_automation(&hold_automation, op, x); }
+bool automation_target(TriggerTargetOp op, const int *x) { return trigger_target_automation(hold_automation, op, x); }
 
 // Automation<const int> must compile on the automation path
 class ConstValueAction : public Action<const int> {
@@ -81,11 +83,8 @@ class ConstValueAction : public Action<const int> {
   int value{0};
 };
 
-ConstValueAction const_action;           // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
-Automation<const int> const_automation;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
-
 bool const_automation_target(TriggerTargetOp op, const int *x) {
-  return trigger_target_automation(&const_automation, op, x);
+  return trigger_target_automation(const_automation, op, x);
 }
 
 }  // namespace
@@ -163,36 +162,45 @@ TEST(TriggerTargetTest, FromInsideAStoppableTarget) {
 }
 
 TEST(TriggerTargetTest, AutomationRunsAndStops) {
-  hold_automation.add_action(&hold_action);
+  HoldAction hold_action;
+  Automation<int> automation;
+  automation.add_action(&hold_action);
+  hold_automation = &automation;
   TriggerTarget<int> target(automation_target);
 
   target.trigger(5);
 
   EXPECT_EQ(hold_action.value, 5);
-  EXPECT_TRUE(hold_automation.is_running());
+  EXPECT_TRUE(automation.is_running());
   target.stop_action();
   EXPECT_TRUE(hold_action.stopped);
-  EXPECT_FALSE(hold_automation.is_running());
+  EXPECT_FALSE(automation.is_running());
 
   // Stopping a copy stops the same automation
   TriggerTarget<int> copy = target;
   copy.trigger(6);
-  EXPECT_TRUE(hold_automation.is_running());
+  EXPECT_TRUE(automation.is_running());
   copy.stop_action();
-  EXPECT_FALSE(hold_automation.is_running());
+  EXPECT_FALSE(automation.is_running());
 
   target.trigger(8);
   EXPECT_EQ(hold_action.value, 8);
-  EXPECT_TRUE(hold_automation.is_running());
+  EXPECT_TRUE(automation.is_running());
+  target.stop_action();
+  hold_automation = nullptr;
 }
 
 TEST(TriggerTargetTest, ConstArgumentReachesTheAutomation) {
-  const_automation.add_action(&const_action);
+  ConstValueAction const_action;
+  Automation<const int> automation;
+  automation.add_action(&const_action);
+  const_automation = &automation;
   TriggerTarget<const int> target(const_automation_target);
 
   target.trigger(9);
 
   EXPECT_EQ(const_action.value, 9);
+  const_automation = nullptr;
 }
 
 }  // namespace esphome::testing
