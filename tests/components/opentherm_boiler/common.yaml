@@ -2,16 +2,32 @@ opentherm_boiler:
   id: boiler
   in_pin: 4
   out_pin: 16
+  dhw_present: true
+  member_id: 0
+  dhw_setpoint_bounds:
+    min: 35
+    max: 65
+  max_ch_setpoint_bounds:
+    min: 25
+    max: 75
 
 sensor:
   - platform: opentherm_boiler
     ch_setpoint:
       name: "Boiler CH setpoint"
+    max_modulation_level:
+      name: "Boiler Max modulation level"
+    dhw_setpoint:
+      name: "Boiler DHW setpoint"
+    max_ch_setpoint:
+      name: "Boiler Max CH setpoint"
 
 number:
   - platform: opentherm_boiler
     relative_modulation_level:
       name: "Boiler Relative modulation level"
+    boiler_temperature:
+      name: "Boiler Water temperature"
 
 switch:
   - platform: opentherm_boiler

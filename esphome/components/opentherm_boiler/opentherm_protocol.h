@@ -70,14 +70,26 @@ enum MessageType {
 enum MessageId {
   STATUS = 0,
   CH_SETPOINT = 1,
+  MASTER_CONFIG = 2,
+  SLAVE_CONFIG = 3,
+  MAX_MODULATION_LEVEL = 14,
   MODULATION_LEVEL = 17,
+  BOILER_TEMP = 25,
+  DHW_BOUNDS = 48,
+  CH_BOUNDS = 49,
+  DHW_SETPOINT = 56,
+  MAX_CH_SETPOINT = 57,
+  MASTER_OT_VERSION = 124,
+  SLAVE_OT_VERSION = 125,
+  MASTER_PRODUCT_VERSION = 126,
+  SLAVE_PRODUCT_VERSION = 127,
 };
 
 enum BitPositions { STOP_BIT = 33 };
 
 /**
  * Structure to hold an OpenTherm data packet. Use get_f88() or set_f88() to read/write the fixed-point
- * value of a message (the only representation this component needs for Status/CH setpoint/modulation).
+ * value of a message; flag8/u8/s8 values are read and written through valueHB/valueLB directly.
  */
 struct OpenthermData {
   uint8_t type;
