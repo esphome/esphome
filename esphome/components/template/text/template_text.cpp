@@ -39,8 +39,7 @@ void TemplateText::update() {
 
 void TemplateText::control(const std::string &value) {
 #ifdef USE_TEMPLATE_TEXT_SET_ACTION
-  if (this->set_action_ != nullptr)
-    this->set_action_(value);
+  this->set_action_(value);
 #endif
 
   if (this->optimistic_)

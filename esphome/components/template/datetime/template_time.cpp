@@ -66,8 +66,7 @@ void TemplateTime::control(const datetime::TimeCall &call) {
     value.second = *opt_second;
 
 #ifdef USE_TEMPLATE_TIME_SET_ACTION
-  if (this->set_action_ != nullptr)
-    this->set_action_(value);
+  this->set_action_(value);
 #endif
 
   if (this->optimistic_) {

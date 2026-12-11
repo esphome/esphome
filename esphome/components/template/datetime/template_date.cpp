@@ -66,8 +66,7 @@ void TemplateDate::control(const datetime::DateCall &call) {
     value.day_of_month = *opt_day;
 
 #ifdef USE_TEMPLATE_DATE_SET_ACTION
-  if (this->set_action_ != nullptr)
-    this->set_action_(value);
+  this->set_action_(value);
 #endif
 
   if (this->optimistic_) {

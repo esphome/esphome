@@ -5,6 +5,7 @@
 #include "esphome/core/helpers.h"
 #include "esphome/core/string_ref.h"
 #include "esphome/components/climate/climate.h"
+#include "esphome/components/template/set_action.h"
 #ifdef USE_SENSOR
 #include "esphome/components/sensor/sensor.h"
 #endif
@@ -17,13 +18,6 @@ enum class TemplateClimateRestoreMode {
 };
 
 class TemplateClimate final : public climate::Climate, public Component {
-  template<typename T> using SetAction = void (*)(const T &);
-
-  template<typename T> static void call_(SetAction<T> action, const T &value) {
-    if (action != nullptr)
-      action(value);
-  }
-
 #ifdef USE_SENSOR
   // Codegen adds the matching feature flags, so the configuration alone decides them.
   SUB_SENSOR(temperature)
@@ -54,38 +48,38 @@ class TemplateClimate final : public climate::Climate, public Component {
 
   // Fired from control() for each field the call carries, so a device-backed config can forward it on.
 #ifdef USE_TEMPLATE_CLIMATE_SET_MODE_ACTION
-  void set_set_mode_action(SetAction<climate::ClimateMode> action) { this->set_mode_action_ = action; }
+  void set_set_mode_action(SetAction<climate::ClimateMode>::Fn fn) { this->set_mode_action_.set(fn); }
 #endif
 #ifdef USE_TEMPLATE_CLIMATE_SET_TARGET_TEMPERATURE_ACTION
-  void set_set_target_temperature_action(SetAction<float> action) { this->set_target_temperature_action_ = action; }
+  void set_set_target_temperature_action(SetAction<float>::Fn fn) { this->set_target_temperature_action_.set(fn); }
 #endif
 #ifdef USE_TEMPLATE_CLIMATE_SET_TARGET_TEMPERATURE_LOW_ACTION
-  void set_set_target_temperature_low_action(SetAction<float> action) {
-    this->set_target_temperature_low_action_ = action;
+  void set_set_target_temperature_low_action(SetAction<float>::Fn fn) {
+    this->set_target_temperature_low_action_.set(fn);
   }
 #endif
 #ifdef USE_TEMPLATE_CLIMATE_SET_TARGET_TEMPERATURE_HIGH_ACTION
-  void set_set_target_temperature_high_action(SetAction<float> action) {
-    this->set_target_temperature_high_action_ = action;
+  void set_set_target_temperature_high_action(SetAction<float>::Fn fn) {
+    this->set_target_temperature_high_action_.set(fn);
   }
 #endif
 #ifdef USE_TEMPLATE_CLIMATE_SET_TARGET_HUMIDITY_ACTION
-  void set_set_target_humidity_action(SetAction<float> action) { this->set_target_humidity_action_ = action; }
+  void set_set_target_humidity_action(SetAction<float>::Fn fn) { this->set_target_humidity_action_.set(fn); }
 #endif
 #ifdef USE_TEMPLATE_CLIMATE_SET_FAN_MODE_ACTION
-  void set_set_fan_mode_action(SetAction<climate::ClimateFanMode> action) { this->set_fan_mode_action_ = action; }
+  void set_set_fan_mode_action(SetAction<climate::ClimateFanMode>::Fn fn) { this->set_fan_mode_action_.set(fn); }
 #endif
 #ifdef USE_TEMPLATE_CLIMATE_SET_CUSTOM_FAN_MODE_ACTION
-  void set_set_custom_fan_mode_action(SetAction<StringRef> action) { this->set_custom_fan_mode_action_ = action; }
+  void set_set_custom_fan_mode_action(SetAction<StringRef>::Fn fn) { this->set_custom_fan_mode_action_.set(fn); }
 #endif
 #ifdef USE_TEMPLATE_CLIMATE_SET_SWING_MODE_ACTION
-  void set_set_swing_mode_action(SetAction<climate::ClimateSwingMode> action) { this->set_swing_mode_action_ = action; }
+  void set_set_swing_mode_action(SetAction<climate::ClimateSwingMode>::Fn fn) { this->set_swing_mode_action_.set(fn); }
 #endif
 #ifdef USE_TEMPLATE_CLIMATE_SET_PRESET_ACTION
-  void set_set_preset_action(SetAction<climate::ClimatePreset> action) { this->set_preset_action_ = action; }
+  void set_set_preset_action(SetAction<climate::ClimatePreset>::Fn fn) { this->set_preset_action_.set(fn); }
 #endif
 #ifdef USE_TEMPLATE_CLIMATE_SET_CUSTOM_PRESET_ACTION
-  void set_set_custom_preset_action(SetAction<StringRef> action) { this->set_custom_preset_action_ = action; }
+  void set_set_custom_preset_action(SetAction<StringRef>::Fn fn) { this->set_custom_preset_action_.set(fn); }
 #endif
 
   // Public so the climate.template.publish action and the initial_state codegen can set them.
@@ -110,34 +104,34 @@ class TemplateClimate final : public climate::Climate, public Component {
   TemplateClimateRestoreMode restore_mode_{TemplateClimateRestoreMode::TEMPLATE_CLIMATE_RESTORE_MODE_NO_RESTORE};
 
 #ifdef USE_TEMPLATE_CLIMATE_SET_MODE_ACTION
-  SetAction<climate::ClimateMode> set_mode_action_{nullptr};
+  SetAction<climate::ClimateMode> set_mode_action_;
 #endif
 #ifdef USE_TEMPLATE_CLIMATE_SET_TARGET_TEMPERATURE_ACTION
-  SetAction<float> set_target_temperature_action_{nullptr};
+  SetAction<float> set_target_temperature_action_;
 #endif
 #ifdef USE_TEMPLATE_CLIMATE_SET_TARGET_TEMPERATURE_LOW_ACTION
-  SetAction<float> set_target_temperature_low_action_{nullptr};
+  SetAction<float> set_target_temperature_low_action_;
 #endif
 #ifdef USE_TEMPLATE_CLIMATE_SET_TARGET_TEMPERATURE_HIGH_ACTION
-  SetAction<float> set_target_temperature_high_action_{nullptr};
+  SetAction<float> set_target_temperature_high_action_;
 #endif
 #ifdef USE_TEMPLATE_CLIMATE_SET_TARGET_HUMIDITY_ACTION
-  SetAction<float> set_target_humidity_action_{nullptr};
+  SetAction<float> set_target_humidity_action_;
 #endif
 #ifdef USE_TEMPLATE_CLIMATE_SET_FAN_MODE_ACTION
-  SetAction<climate::ClimateFanMode> set_fan_mode_action_{nullptr};
+  SetAction<climate::ClimateFanMode> set_fan_mode_action_;
 #endif
 #ifdef USE_TEMPLATE_CLIMATE_SET_CUSTOM_FAN_MODE_ACTION
-  SetAction<StringRef> set_custom_fan_mode_action_{nullptr};
+  SetAction<StringRef> set_custom_fan_mode_action_;
 #endif
 #ifdef USE_TEMPLATE_CLIMATE_SET_SWING_MODE_ACTION
-  SetAction<climate::ClimateSwingMode> set_swing_mode_action_{nullptr};
+  SetAction<climate::ClimateSwingMode> set_swing_mode_action_;
 #endif
 #ifdef USE_TEMPLATE_CLIMATE_SET_PRESET_ACTION
-  SetAction<climate::ClimatePreset> set_preset_action_{nullptr};
+  SetAction<climate::ClimatePreset> set_preset_action_;
 #endif
 #ifdef USE_TEMPLATE_CLIMATE_SET_CUSTOM_PRESET_ACTION
-  SetAction<StringRef> set_custom_preset_action_{nullptr};
+  SetAction<StringRef> set_custom_preset_action_;
 #endif
 };
 

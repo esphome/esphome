@@ -43,6 +43,8 @@ from esphome.types import ConfigType
 
 from .. import template_ns
 
+# The root package holds the shared set_action.h header.
+AUTO_LOAD = ["template"]
 _LOGGER = logging.getLogger(__name__)
 
 CONF_CURRENT_HUMIDITY = "current_humidity"

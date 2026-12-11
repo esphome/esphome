@@ -5,6 +5,7 @@
 #include "esphome/core/defines.h"
 #include "esphome/core/preferences.h"
 #include "esphome/core/template_lambda.h"
+#include "esphome/components/template/set_action.h"
 
 namespace esphome::template_ {
 
@@ -74,7 +75,7 @@ class TemplateText final : public text::Text, public PollingComponent {
   float get_setup_priority() const override { return setup_priority::HARDWARE; }
 
 #ifdef USE_TEMPLATE_TEXT_SET_ACTION
-  void set_set_action(void (*callback)(const std::string &)) { this->set_action_ = callback; }
+  void set_set_action(SetAction<std::string>::Fn fn) { this->set_action_.set(fn); }
 #endif
   void set_optimistic(bool optimistic) { this->optimistic_ = optimistic; }
   void set_initial_value(const char *initial_value) { this->initial_value_ = initial_value; }
@@ -87,7 +88,7 @@ class TemplateText final : public text::Text, public PollingComponent {
   bool optimistic_ = false;
   const char *initial_value_{nullptr};
 #ifdef USE_TEMPLATE_TEXT_SET_ACTION
-  void (*set_action_)(const std::string &){nullptr};
+  SetAction<std::string> set_action_;
 #endif
   TemplateLambda<std::string> f_{};
 

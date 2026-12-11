@@ -4,6 +4,7 @@
 #include "esphome/core/defines.h"
 #include "esphome/core/template_lambda.h"
 #include "esphome/components/water_heater/water_heater.h"
+#include "esphome/components/template/set_action.h"
 
 namespace esphome::template_ {
 
@@ -35,7 +36,7 @@ class TemplateWaterHeater final : public Component, public water_heater::WaterHe
   }
 
 #ifdef USE_TEMPLATE_WATER_HEATER_SET_ACTION
-  void set_set_action(void (*callback)()) { this->set_action_ = callback; }
+  void set_set_action(SetAction<>::Fn fn) { this->set_action_.set(fn); }
 #endif
 
   void setup() override;
@@ -51,7 +52,7 @@ class TemplateWaterHeater final : public Component, public water_heater::WaterHe
 
   // Ordered to minimize padding on 32-bit: 4-byte members first, then smaller
 #ifdef USE_TEMPLATE_WATER_HEATER_SET_ACTION
-  void (*set_action_)(){nullptr};
+  SetAction<> set_action_;
 #endif
   TemplateLambda<float> current_temperature_f_;
   TemplateLambda<float> target_temperature_f_;

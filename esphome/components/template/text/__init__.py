@@ -17,6 +17,8 @@ from esphome.core import ID
 
 from .. import template_ns
 
+# The root package holds the shared set_action.h header.
+AUTO_LOAD = ["template"]
 TemplateText = template_ns.class_("TemplateText", text.Text, cg.PollingComponent)
 
 TextSaverBase = template_ns.class_("TemplateTextSaverBase")

@@ -33,8 +33,7 @@ void TemplateNumber::update() {
 
 void TemplateNumber::control(float value) {
 #ifdef USE_TEMPLATE_NUMBER_SET_ACTION
-  if (this->set_action_ != nullptr)
-    this->set_action_(value);
+  this->set_action_(value);
 #endif
 
   if (this->optimistic_)

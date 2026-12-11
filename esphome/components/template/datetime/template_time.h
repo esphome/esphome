@@ -9,6 +9,7 @@
 #include "esphome/core/preferences.h"
 #include "esphome/core/time.h"
 #include "esphome/core/template_lambda.h"
+#include "esphome/components/template/set_action.h"
 
 namespace esphome::template_ {
 
@@ -22,7 +23,7 @@ class TemplateTime final : public datetime::TimeEntity, public PollingComponent 
   float get_setup_priority() const override { return setup_priority::HARDWARE; }
 
 #ifdef USE_TEMPLATE_TIME_SET_ACTION
-  void set_set_action(void (*callback)(const ESPTime &)) { this->set_action_ = callback; }
+  void set_set_action(SetAction<ESPTime>::Fn fn) { this->set_action_.set(fn); }
 #endif
   void set_optimistic(bool optimistic) { this->optimistic_ = optimistic; }
 
@@ -36,7 +37,7 @@ class TemplateTime final : public datetime::TimeEntity, public PollingComponent 
   ESPTime initial_value_{};
   bool restore_value_{false};
 #ifdef USE_TEMPLATE_TIME_SET_ACTION
-  void (*set_action_)(const ESPTime &){nullptr};
+  SetAction<ESPTime> set_action_;
 #endif
   TemplateLambda<ESPTime> f_;
 

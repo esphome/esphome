@@ -19,6 +19,8 @@ from esphome.const import (
 
 from .. import template_ns
 
+# The root package holds the shared set_action.h header.
+AUTO_LOAD = ["template"]
 CODEOWNERS = ["@rfdarter"]
 
 
