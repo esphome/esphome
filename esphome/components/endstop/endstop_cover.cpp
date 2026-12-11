@@ -112,10 +112,6 @@ void EndstopCover::dump_config() {
   LOG_BINARY_SENSOR("  ", "Close Endstop", this->close_endstop_binary_sensor_);
 }
 
-void EndstopCover::stop_prev_action_() {
-  this->prev_command_action_.stop_action();
-  this->prev_command_action_ = {};
-}
 bool EndstopCover::is_at_target_() const {
   switch (this->current_operation) {
     case COVER_OPERATION_OPENING:
@@ -155,7 +151,7 @@ void EndstopCover::start_direction_(CoverOperation dir) {
 
   this->current_operation = dir;
 
-  this->stop_prev_action_();
+  this->prev_command_action_.stop_action();
   action.trigger();
   this->prev_command_action_ = action;
 
