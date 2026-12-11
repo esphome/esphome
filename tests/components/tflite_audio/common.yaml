@@ -45,3 +45,10 @@ tflite_audio:
   - id: test_audio_own_engine
     model: "../../components/tflite_audio/model.tflite"
     microphone: audio_microphone
+  # A model without internal state, run every 2 slices on the latest window.
+  - id: test_audio_interval
+    model: "../../components/tflite_audio/model.tflite"
+    microphone: audio_microphone
+    features_step_size: 20
+    output_index: 0
+    inference_interval: 2

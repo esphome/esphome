@@ -24,7 +24,8 @@ def test_fixture_is_accepted() -> None:
         ((TensorSpec((1, 3, 32), "int8"),), (PROBABILITY,), "input int8"),
         ((TensorSpec((2, 3, 40), "int8"),), (PROBABILITY,), "input int8"),
         ((TensorSpec((1, 3, 40), "float32"),), (PROBABILITY,), "input float32"),
-        ((STREAMING_INPUT,), (TensorSpec((1, 4), "uint8"),), "output uint8"),
+        ((TensorSpec((1, 256, 40), "int8"),), (PROBABILITY,), "input int8"),
+        ((STREAMING_INPUT,), (TensorSpec((1, 4, 1), "uint8"),), "output uint8"),
         ((STREAMING_INPUT,), (TensorSpec((1, 1), "float32"),), "output float32"),
         ((STREAMING_INPUT, STREAMING_INPUT), (PROBABILITY,), "2 inputs"),
         ((STREAMING_INPUT,), (PROBABILITY, PROBABILITY), "2 outputs"),
@@ -41,6 +42,37 @@ def test_unsupported_models_are_rejected(
     )
     with pytest.raises(cv.Invalid, match=message):
         tflite_audio.validate_model_io(FIXTURE)
+
+
+@pytest.mark.parametrize(
+    ("output", "output_index"),
+    [
+        (TensorSpec((1, 1), "int8"), 0),
+        (TensorSpec((1, 4), "uint8"), 3),
+        (TensorSpec((1, 4), "int8"), 1),
+    ],
+)
+def test_models_with_several_classes_are_accepted(
+    monkeypatch: pytest.MonkeyPatch, output: TensorSpec, output_index: int
+) -> None:
+    monkeypatch.setattr(
+        tflite_audio,
+        "read_model_io",
+        lambda path: ModelIo((TensorSpec((1, 255, 40), "int8"),), (output,)),
+    )
+    tflite_audio.validate_model_io(FIXTURE, output_index)
+
+
+def test_the_class_must_be_one_the_model_outputs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        tflite_audio,
+        "read_model_io",
+        lambda path: ModelIo((STREAMING_INPUT,), (TensorSpec((1, 4), "uint8"),)),
+    )
+    with pytest.raises(cv.Invalid, match="class 4"):
+        tflite_audio.validate_model_io(FIXTURE, 4)
 
 
 def test_unreadable_model_is_rejected(tmp_path: Path) -> None:

@@ -46,6 +46,11 @@ class TFLiteAudio final : public tflite_micro_runtime::TFLiteMicroHelper {
   void set_probability_cutoff(uint8_t cutoff) { this->probability_cutoff_ = cutoff; }
   void set_sliding_window_size(size_t size) { this->sliding_window_size_ = size; }
   void set_stop_after_detection(bool stop) { this->stop_after_detection_ = stop; }
+  /// The class to detect, in a model whose output holds several. Set before the model loads.
+  void set_output_index(uint8_t index) { this->output_index_ = index; }
+  /// For a model without internal state: keep the latest input window and run the model on it every `interval`
+  /// feature slices, once the window is full. 0 runs it once per full stride, as a streaming model needs.
+  void set_inference_interval(uint8_t interval) { this->inference_interval_ = interval; }
   void set_preference_key(uint32_t key);
   Trigger<StringRef> *get_wake_word_detected_trigger() { return &this->wake_word_detected_trigger_; }
 
@@ -76,7 +81,9 @@ class TFLiteAudio final : public tflite_micro_runtime::TFLiteMicroHelper {
   bool load_streaming_model_();
   bool create_variables_();
   void unload_streaming_model_();
-  /// Add one feature slice to the model input and invoke once the input holds a full stride.
+  /// Add one feature slice to the model input; true when the input is ready for an inference.
+  bool add_features_(int8_t *input, const int8_t *features);
+  /// Add one feature slice to the model input and invoke once the input is ready.
   bool invoke_on_(const int8_t *features);
   /// On the task: unload and report why.
   void fail_(Error error);
@@ -88,10 +95,13 @@ class TFLiteAudio final : public tflite_micro_runtime::TFLiteMicroHelper {
   Trigger<StringRef> wake_word_detected_trigger_;
   DetectionWindow window_;
   RAMUniquePtr<uint8_t[]> variable_arena_;
+  RAMUniquePtr<int8_t[]> input_window_;  // only with an inference interval; the interpreter may reuse its input
   size_t sliding_window_size_{5};
   size_t base_arena_size_{0};  // the configured size, which a retry does not change
-  size_t stride_{1};  // feature slices per inference, from the model input
+  size_t stride_{1};           // feature slices per inference, from the model input
   size_t stride_step_{0};
+  size_t window_slices_{0};           // slices held by the input window
+  size_t slices_since_inference_{0};  // only counted with an input window
   ESPPreferenceObject preference_;
   // Written by one side and read by the other.
   std::atomic<State> state_{State::STATE_STOPPED};
@@ -101,6 +111,9 @@ class TFLiteAudio final : public tflite_micro_runtime::TFLiteMicroHelper {
   std::atomic<uint8_t> detected_{0};
   std::atomic<uint8_t> detected_probability_{0};
 
+  uint8_t output_index_{0};
+  uint8_t inference_interval_{0};
+  bool output_int8_{false};
   uint8_t probability_cutoff_{229};
   bool stop_after_detection_{true};
 };

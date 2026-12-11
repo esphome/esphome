@@ -47,9 +47,13 @@ MULTI_CONF = True
 AUDIO_DEFAULT_TENSOR_ARENA_SIZE = 100 * 1024
 # Spectrogram features per slice, as in tflite_audio.h.
 FEATURE_COUNT = 40
+# The slices of one model input are counted in 8 bits.
+MAX_SLICES = 255
 
 CONF_ENGINE_ID = "engine_id"
 CONF_FEATURES_STEP_SIZE = "features_step_size"
+CONF_INFERENCE_INTERVAL = "inference_interval"
+CONF_OUTPUT_INDEX = "output_index"
 CONF_ON_DETECTION = "on_detection"
 CONF_PROBABILITY_CUTOFF = "probability_cutoff"
 CONF_SLIDING_WINDOW_SIZE = "sliding_window_size"
@@ -133,6 +137,10 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_SLIDING_WINDOW_SIZE): SLIDING_WINDOW_RANGE,
             cv.Optional(CONF_FEATURES_STEP_SIZE): FEATURES_STEP_RANGE,
             cv.Optional(CONF_STOP_AFTER_DETECTION, default=True): cv.boolean,
+            # The class to detect, for a model with several output classes
+            cv.Optional(CONF_OUTPUT_INDEX, default=0): cv.int_range(min=0, max=255),
+            # Feature slices between two inferences of a model without internal state
+            cv.Optional(CONF_INFERENCE_INTERVAL): cv.int_range(min=1, max=255),
             cv.Optional(CONF_TASK_STACK_IN_PSRAM): psram.validate_task_stack_in_psram,
             cv.Optional(CONF_ON_DETECTION): automation.validate_automation(single=True),
             cv.Optional(CONF_ON_RESULT): cv.invalid(
@@ -145,8 +153,8 @@ CONFIG_SCHEMA = cv.All(
 )
 
 
-def validate_model_io(model_path: Path) -> None:
-    """Reject a model the streaming detector cannot fill or read."""
+def validate_model_io(model_path: Path, output_index: int = 0) -> None:
+    """Reject a model the detector cannot fill or read."""
     try:
         model_io = read_model_io(model_path)
     except ValueError as err:
@@ -155,7 +163,7 @@ def validate_model_io(model_path: Path) -> None:
     if len(model_io.inputs) != 1 or len(model_io.outputs) != 1:
         raise cv.Invalid(
             f"Model '{name}' declares {len(model_io.inputs)} inputs and "
-            f"{len(model_io.outputs)} outputs; a streaming wake word model has one of each"
+            f"{len(model_io.outputs)} outputs; a wake word model has one of each"
         )
     spec = model_io.inputs[0]
     shape = list(spec.shape)
@@ -163,25 +171,31 @@ def validate_model_io(model_path: Path) -> None:
         spec.type != "int8"
         or len(shape) != 3
         or shape[0] != 1
-        or shape[1] < 1
+        or not 1 <= shape[1] <= MAX_SLICES
         or shape[2] != FEATURE_COUNT
     ):
         raise cv.Invalid(
-            f"Model '{name}' declares the input {spec.type} {shape}; a streaming wake "
-            f"word model needs int8 [1, slices, {FEATURE_COUNT}]"
+            f"Model '{name}' declares the input {spec.type} {shape}; a wake word "
+            f"model needs int8 [1, 1-{MAX_SLICES} slices, {FEATURE_COUNT}]"
         )
     output = model_io.outputs[0]
-    if output.type != "uint8" or list(output.shape) != [1, 1]:
+    out_shape = list(output.shape)
+    if (
+        output.type not in ("uint8", "int8")
+        or len(out_shape) != 2
+        or out_shape[0] != 1
+        or out_shape[1] <= output_index
+    ):
         raise cv.Invalid(
-            f"Model '{name}' declares the output {output.type} {list(output.shape)}; a "
-            f"streaming wake word model needs uint8 [1, 1]"
+            f"Model '{name}' declares the output {output.type} {out_shape}; a wake "
+            f"word model needs uint8 or int8 [1, N] with a class {output_index}"
         )
 
 
 def _validate_model(config: ConfigType) -> ConfigType:
     final_validate(config)
     model_path, _ = resolve_model_source(config)
-    validate_model_io(model_path)
+    validate_model_io(model_path, config[CONF_OUTPUT_INDEX])
     return config
 
 
@@ -251,6 +265,10 @@ async def to_code(config: ConfigType) -> None:
     cg.add(var.set_probability_cutoff(int(config[CONF_PROBABILITY_CUTOFF] * 255)))
     cg.add(var.set_sliding_window_size(config[CONF_SLIDING_WINDOW_SIZE]))
     cg.add(var.set_stop_after_detection(config[CONF_STOP_AFTER_DETECTION]))
+    if config[CONF_OUTPUT_INDEX]:
+        cg.add(var.set_output_index(config[CONF_OUTPUT_INDEX]))
+    if (interval := config.get(CONF_INFERENCE_INTERVAL)) is not None:
+        cg.add(var.set_inference_interval(interval))
     cg.add(var.set_preference_key(fnv1a_32bit_hash(f"{DOMAIN} {config[CONF_ID]}")))
     esp32.add_idf_component(name="esphome/esp-micro-speech-features", ref="1.2.3")
 
