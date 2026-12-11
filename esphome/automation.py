@@ -2355,10 +2355,9 @@ async def build_trigger_target(
     """Build ``config`` into a ``TriggerTarget<args>``, for a parent that stops or checks its automation.
 
     Its function runs an all inline automation with no objects, else asks the Automation. Use it in
-    place of a ``Trigger`` member and pass it by value to a setter called after the parent is created:
-    ``cg.add(var.set_turn_on_action(await build_trigger_target([], conf)))``. Never pass it to the
-    parent's constructor: an action that references the parent waits for its id, so building the
-    target before the parent exists never finishes.
+    place of a ``Trigger`` member. Pass it by value to a setter, never the parent's constructor: an
+    action that references the parent waits for its id.
+    ``cg.add(var.set_turn_on_action(await build_trigger_target([], conf)))``.
     ``checks_running=True`` builds a ``RunningTriggerTarget<args>``, for a parent that calls
     ``is_action_running()``; only then is the running check compiled.
     """
