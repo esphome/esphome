@@ -27,7 +27,9 @@ void SlowPWMOutput::set_output_state_(bool new_state) {
       ESP_LOGV(TAG, "Switching to %s", ONOFF(new_state));
     }
 
+#ifdef USE_SLOW_PWM_STATE_CALLBACK
     this->state_callback_.call(new_state);
+#endif
     current_state_ = new_state;
   }
 }

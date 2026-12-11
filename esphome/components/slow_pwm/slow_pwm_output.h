@@ -1,5 +1,6 @@
 #pragma once
 #include "esphome/core/component.h"
+#include "esphome/core/defines.h"
 #include "esphome/core/hal.h"
 #include "esphome/core/helpers.h"
 #include "esphome/components/output/float_output.h"
@@ -21,10 +22,12 @@ class SlowPWMOutput final : public output::FloatOutput, public Component {
   /// HARDWARE setup_priority
   float get_setup_priority() const override { return setup_priority::HARDWARE; }
 
+#ifdef USE_SLOW_PWM_STATE_CALLBACK
   /// Called with the new output state each time it switches
   template<typename F> void add_on_state_callback(F &&callback) {
     this->state_callback_.add(std::forward<F>(callback));
   }
+#endif
 
  protected:
   void loop() override;
@@ -33,7 +36,9 @@ class SlowPWMOutput final : public output::FloatOutput, public Component {
   void set_output_state_(bool state);
 
   GPIOPin *pin_{nullptr};
+#ifdef USE_SLOW_PWM_STATE_CALLBACK
   LazyCallbackManager<void(bool)> state_callback_;
+#endif
   float state_{0};
   unsigned int period_start_time_{0};
   unsigned int period_;
