@@ -3,7 +3,7 @@ import logging
 from typing import NamedTuple
 
 import esphome.codegen as cg
-from esphome.components.const import CONF_MANUFACTURER, CONF_MAX_PACKET_SIZE
+from esphome.components.const import CONF_MANUFACTURER, CONF_MAX_PACKET_SIZE, CONF_PID
 from esphome.components.esp32 import (
     VARIANT_ESP32H4,
     VARIANT_ESP32P4,
@@ -39,7 +39,6 @@ USBClient = usb_host_ns.class_("USBClient", Component)
 DOMAIN = "usb_host"
 CONF_JTAG_PORT = "jtag_port"
 CONF_VID = "vid"
-CONF_PID = "pid"
 CONF_PRODUCT = "product"
 CONF_INTERFACE_DESCRIPTION = "interface_description"
 CONF_ENABLE_HUBS = "enable_hubs"
