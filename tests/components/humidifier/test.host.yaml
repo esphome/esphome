@@ -1,0 +1,64 @@
+esphome:
+  name: humidifier-host-test
+  on_boot:
+    then:
+      - lambda: |-
+          #define CHECK(cond) do { if (!(cond)) { ESP_LOGE("humidifier.test", "CHECK failed: %s", #cond); exit(1); } } while (0)
+          class DeferredHumidifier : public esphome::humidifier::Humidifier {
+           public:
+            esphome::humidifier::HumidifierCommand pending;
+            int requests = 0;
+            void confirm() { CHECK(publish_confirmed_state(pending)); }
+           protected:
+            void control(const esphome::humidifier::HumidifierCommand &command) override {
+              pending = command;
+              requests++;
+            }
+          } physical;
+          static const char *const PHYSICAL_MODES[] = {"Silent"};
+          physical.set_modes(PHYSICAL_MODES, 1);
+          esphome::humidifier::Humidifier *base = &physical;
+          esphome::humidifier::HumidifierCommand request;
+          request.on = true;
+          request.target_humidity = 55;
+          request.mode = 0;
+          CHECK(base->apply(request));
+          CHECK(physical.requests == 1 && !physical.is_on());
+          CHECK(std::isnan(physical.target_humidity()) && strlen(physical.mode()) == 0);
+          CHECK(!physical.has_state());
+          request.mode = 1;
+          CHECK(!base->apply(request));
+          CHECK(physical.requests == 1);
+          physical.confirm();
+          CHECK(physical.is_on() && physical.target_humidity() == 55 && strcmp(physical.mode(), "Silent") == 0);
+          CHECK(physical.has_state());
+          CHECK(App.get_humidifiers().size() == 1);
+          CHECK(App.get_humidifiers()[0] == id(test_humidifier));
+          esphome::humidifier::HumidifierCommand cmd;
+          cmd.on = true;
+          cmd.target_humidity = 55;
+          cmd.mode = 0;
+          CHECK(id(test_humidifier).apply(cmd));
+          CHECK(id(test_humidifier).is_on());
+          CHECK(id(test_humidifier).target_humidity() == 55);
+          CHECK(strcmp(id(test_humidifier).mode(), "Silent") == 0);
+          cmd.on = false;
+          cmd.mode = 2;
+          CHECK(!id(test_humidifier).apply(cmd));
+          CHECK(id(test_humidifier).is_on());
+          CHECK(id(test_humidifier).set_current_humidity(40));
+          id(test_humidifier).set_active(true);
+          CHECK(id(test_humidifier).is_active());
+          CHECK(id(test_humidifier).current_humidity() == 40);
+          ESP_LOGI("humidifier.test", "HOST_ASSERTIONS_PASSED");
+          exit(0);
+external_components:
+  - source:
+      type: local
+      path: ../../fixtures/humidifier/fixture_components
+host:
+logger:
+humidifier:
+  - platform: fixture_humidifier
+    id: test_humidifier
+    name: Test Humidifier

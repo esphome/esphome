@@ -156,6 +156,9 @@ class APIConnection final : public APIServerConnectionBase {
 #ifdef USE_LOCK
   void on_lock_command_request(const LockCommandRequest &msg);
 #endif
+#ifdef USE_HUMIDIFIER
+  void on_humidifier_command_request(const HumidifierCommandRequest &msg);
+#endif
 #ifdef USE_VALVE
   void on_valve_command_request(const ValveCommandRequest &msg);
 #endif

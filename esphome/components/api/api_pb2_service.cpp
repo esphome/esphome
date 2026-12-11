@@ -774,6 +774,17 @@ void APIConnection::read_message_(uint32_t msg_size, uint32_t msg_type, const ui
       break;
     }
 #endif
+#ifdef USE_HUMIDIFIER
+    case HumidifierCommandRequest::MESSAGE_TYPE: {
+      HumidifierCommandRequest msg;
+      msg.decode(msg_data, msg_size);
+#ifdef HAS_PROTO_MESSAGE_DUMP
+      this->log_receive_message_(LOG_STR("on_humidifier_command_request"), msg);
+#endif
+      this->on_humidifier_command_request(msg);
+      break;
+    }
+#endif
     default:
       break;
   }

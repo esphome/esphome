@@ -205,6 +205,10 @@ class APIServerConnectionBase {
   void on_time_command_request(const TimeCommandRequest &value) {};
 #endif
 
+#ifdef USE_HUMIDIFIER
+  void on_humidifier_command_request(const HumidifierCommandRequest &value) {};
+#endif
+
 #ifdef USE_VALVE
   void on_valve_command_request(const ValveCommandRequest &value) {};
 #endif

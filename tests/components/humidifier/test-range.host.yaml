@@ -1,0 +1,16 @@
+esphome:
+  name: humidifier-range-test
+external_components:
+  - source:
+      type: local
+      path: ../../fixtures/humidifier/fixture_components
+host:
+logger:
+api:
+  port: 16054
+humidifier:
+  - platform: fixture_humidifier
+    name: Range Humidifier
+    min_humidity: 30
+    max_humidity: 70
+    humidity_step: 5

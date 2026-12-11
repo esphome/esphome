@@ -404,6 +404,11 @@ class WebServer final : public Component, public AsyncWebHandler {
   static void radio_frequency_all_json_generator(WebServer *web_server, void *source, json::JsonBuilder &builder);
 #endif
 
+#ifdef USE_HUMIDIFIER
+  // Not exposed over HTTP; the stub only satisfies ControllerContract
+  void on_humidifier_update(humidifier::Humidifier *) {}
+#endif
+
 #ifdef USE_MEDIA_PLAYER
   // Not exposed over HTTP; the stub only satisfies ControllerContract
   void on_media_player_update(media_player::MediaPlayer *) {}
