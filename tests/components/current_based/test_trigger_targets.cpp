@@ -11,11 +11,10 @@ namespace {
 std::string events;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 // Logs a trigger as the target's letter and a stop as '-' plus the letter
-template<char NAME> bool record(TriggerTargetOp op) {
+template<char NAME> void record(TriggerTargetOp op) {
   if (op == TriggerTargetOp::TRIGGER_TARGET_OP_STOP)
     events += '-';
   events += NAME;
-  return false;
 }
 
 }  // namespace
