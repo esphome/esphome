@@ -119,8 +119,13 @@ async def to_code(config: ConfigType) -> None:
     cg.add(var.set_obstacle_rollback(config[CONF_OBSTACLE_ROLLBACK]))
     cg.add_optional(var.set_max_duration, config.get(CONF_MAX_DURATION))
     cg.add(var.set_malfunction_detection(config[CONF_MALFUNCTION_DETECTION]))
-    if malfunction_action := config.get(CONF_MALFUNCTION_ACTION):
-        await automation.build_automation(
-            var.get_malfunction_trigger(), [], malfunction_action
+    if (malfunction_action := config.get(CONF_MALFUNCTION_ACTION)) is not None:
+        cg.add_define("USE_CURRENT_BASED_MALFUNCTION_TRIGGER")
+        cg.add(
+            var.set_on_malfunction(
+                await automation.build_trigger_callback(
+                    [], malfunction_action, params=[]
+                )
+            )
         )
     cg.add(var.set_start_sensing_delay(config[CONF_START_SENSING_DELAY]))
