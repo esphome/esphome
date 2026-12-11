@@ -59,11 +59,6 @@ TEST(ListenSocketInPlace, StartsClosed) {
   EXPECT_EQ(sock.close(), 0);  // closing a closed socket is a no-op
 }
 
-TEST(ListenSocketInPlace, OpensListensAndAccepts) {
-  ListenSocket sock;
-  open_listen_accept(sock);
-}
-
 TEST(ListenSocketInPlace, ReopensAfterClose) {
   ListenSocket sock;
   open_listen_accept(sock);
