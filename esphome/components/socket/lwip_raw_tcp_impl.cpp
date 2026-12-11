@@ -919,12 +919,12 @@ std::unique_ptr<Socket> socket_loop_monitored(int domain, int type, int protocol
 }
 
 bool LWIPRawListenImpl::open(int domain, int type, int protocol, bool monitor_loop) {
+  this->close();  // an open listener would leak its pcb, still pointing back at this
   if (type != SOCK_STREAM) {
     ESP_LOGE(TAG, "Use socket_udp() for UDP sockets on this platform");
     errno = EPROTOTYPE;
     return false;
   }
-  this->close();  // an open listener would leak its pcb, still pointing back at this
   LWIP_LOCK();
   this->pcb_ = tcp_new();
   if (this->pcb_ == nullptr) {
