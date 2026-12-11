@@ -1,5 +1,6 @@
 import esphome.codegen as cg
 from esphome.components import i2c
+from esphome.components.const import CONF_P, CONF_PID, CONF_PWM
 import esphome.config_validation as cv
 from esphome.const import CONF_MAX_SPEED, CONF_MODE, CONF_POSITION, CONF_SPEED
 from esphome.core import ID
@@ -15,9 +16,6 @@ CONF_M5STACK_UNIT_4ENCODER_MOTOR_ID = "m5stack_unit_4encoder_motor_id"
 CONF_D = "d"
 CONF_ENCODER_MODE = "encoder_mode"
 CONF_I = "i"
-CONF_P = "p"
-CONF_PID = "pid"
-CONF_PWM = "pwm"
 CONF_SOFT_START = "soft_start"
 
 # motor_1 to motor_4 are the device's channels 0 to 3

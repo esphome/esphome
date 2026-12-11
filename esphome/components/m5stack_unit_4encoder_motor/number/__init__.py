@@ -2,13 +2,13 @@ import functools
 
 import esphome.codegen as cg
 from esphome.components import number
+from esphome.components.const import CONF_PWM
 import esphome.config_validation as cv
 from esphome.const import CONF_POSITION, CONF_SPEED, ICON_ROTATE_RIGHT
 from esphome.types import ConfigType
 
 from .. import (
     CONF_M5STACK_UNIT_4ENCODER_MOTOR_ID,
-    CONF_PWM,
     MOTOR_KEYS,
     M5StackUnit4EncoderMotor,
     motor_mode,

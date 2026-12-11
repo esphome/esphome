@@ -1,5 +1,6 @@
 import esphome.codegen as cg
 from esphome.components import output
+from esphome.components.const import CONF_PWM
 import esphome.config_validation as cv
 from esphome.const import CONF_ID, CONF_REVERSED
 import esphome.final_validate as fv
@@ -7,7 +8,6 @@ from esphome.types import ConfigType
 
 from .. import (
     CONF_M5STACK_UNIT_4ENCODER_MOTOR_ID,
-    CONF_PWM,
     DOMAIN,
     MOTOR_KEYS,
     M5StackUnit4EncoderMotor,
