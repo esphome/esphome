@@ -241,7 +241,7 @@ template<> bool Decoder::do_operand_<Decoder::UI_COMMAND>() {
       : (command >= 0x40 && command <= 0x57) ? UICommands_0x40to57::get_progmem_str(command - 0x40)
       : (command >= 0x60 && command <= 0x76) ? UICommands_0x60to76::get_progmem_str(command - 0x60)
                                              : UICommands_0x60to76::get_progmem_str(0x10);  // otherwise: "Reserved"
-  static constexpr size_t MAX_LENGTH = std::max({UICommands_0x00to11::MAX_LENGTH, UICommands_0x17to38::MAX_LENGTH,
+  static constexpr size_t MAX_LENGTH = std::max({UICommands_0x00to11::MAX_LENGTH, UICommands_0x1Dto38::MAX_LENGTH,
                                                  UICommands_0x40to57::MAX_LENGTH, UICommands_0x60to76::MAX_LENGTH});
   char name[MAX_LENGTH + 1];
   ESPHOME_strncpy_P(name, reinterpret_cast<const char *>(command_name), sizeof(name));
