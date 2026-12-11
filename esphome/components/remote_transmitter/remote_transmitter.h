@@ -177,9 +177,10 @@ class RemoteTransmitterComponent final : public remote_base::RemoteTransmitterBa
   bool inverted_{false};
   bool non_blocking_{false};
 #endif
+  uint8_t carrier_duty_percent_{50};
+
   void (*on_transmit_)(){nullptr};
   void (*on_complete_)(){nullptr};
-  uint8_t carrier_duty_percent_{50};
 };
 
 }  // namespace esphome::remote_transmitter
