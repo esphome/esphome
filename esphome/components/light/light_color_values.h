@@ -333,6 +333,10 @@ class LightColorValues {
   ESPHOME_LIGHT_UNIT_FIELDS_UNION();
   float color_temperature_;  ///< Color Temperature in Mired
   ColorMode color_mode_;
+
+ public:
+  /// Identifies the caller that requested these values; not part of color equality.
+  uint8_t caller_id{0};
 };
 
 }  // namespace esphome::light

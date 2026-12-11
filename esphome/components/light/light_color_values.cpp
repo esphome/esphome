@@ -14,6 +14,7 @@ LightColorValues LightColorValues::lerp(const LightColorValues &start, const Lig
   // - lerp_fast output stays in range when inputs are in range and 0 <= completion <= 1
   // - Therefore the output doesn't need clamping, so we can skip the setters
   LightColorValues v;
+  v.caller_id = end.caller_id;
   v.color_mode_ = end.color_mode_;
   v.state_ = lerp_fast(start.state_, end.state_, completion);
   v.brightness_ = lerp_fast(start.brightness_, end.brightness_, completion);
