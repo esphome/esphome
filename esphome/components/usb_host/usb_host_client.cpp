@@ -9,6 +9,7 @@
 
 #include <cinttypes>
 #include <cstring>
+#include <algorithm>
 #include <atomic>
 #include <span>
 #include <string>
@@ -234,6 +235,20 @@ bool USBClient::get_device_info(UsbDeviceInfo &info) const {
   return true;
 }
 
+static void set_address_bit(std::array<uint32_t, 4> &bits, uint8_t addr) {
+  if (addr != 0 && addr <= USB_MAX_ADDRESSES)
+    bits[addr / 32] |= 1u << (addr % 32);
+}
+
+static void fill_attached_addresses(std::array<uint32_t, 4> &bits) {
+  uint8_t addresses[USB_MAX_ADDRESSES];
+  int count = 0;
+  if (usb_host_device_addr_list_fill(sizeof(addresses), addresses, &count) != ESP_OK)
+    return;
+  for (int i = 0; i < count; i++)
+    set_address_bit(bits, addresses[i]);
+}
+
 // CALLBACK CONTEXT: USB task (called from usb_host_client_handle_events in USB task)
 static void client_event_cb(const usb_host_client_event_msg_t *event_msg, void *ptr) {
   auto *client = static_cast<USBClient *>(ptr);
@@ -302,6 +317,10 @@ void USBClient::setup() {
   }
   this->string_transfer_->context = this;
 
+  // Devices enumerated before this client was registered send it no event. Registering first means a device
+  // enumerated in between is listed here, gets an event as well, or both; a duplicate is harmless.
+  fill_attached_addresses(this->pending_addresses_);
+
   // Create and start USB task
   xTaskCreate(usb_task_fn, "usb_task",
               USB_TASK_STACK_SIZE,  // Stack size
@@ -343,6 +362,10 @@ bool USBClient::process_usb_events_() {
     // Return event to pool for reuse
     this->event_pool.release(event);
   }
+
+  // The client is free again after declining or losing a device: try the next one it was told about
+  if (this->open_next_pending_())
+    had_work = true;
 
   // Log dropped events periodically
   uint16_t dropped = this->event_queue.get_and_reset_dropped_count();
@@ -395,7 +418,9 @@ void USBClient::handle_open_state_() {
     return;
   }
   ESP_LOGD(TAG, "Device descriptor: vid %X pid %X", desc->idVendor, desc->idProduct);
-  if ((this->vid_ != 0 && desc->idVendor != this->vid_) || (this->pid_ != 0 && desc->idProduct != this->pid_)) {
+  // Hubs belong to the host stack; the address list from setup() includes them, events never did
+  if (desc->bDeviceClass == USB_CLASS_HUB || (this->vid_ != 0 && desc->idVendor != this->vid_) ||
+      (this->pid_ != 0 && desc->idProduct != this->pid_)) {
     ESP_LOGD(TAG, "Not our device, closing");
     this->disconnect();
     return;
@@ -555,10 +580,35 @@ void USBClient::report_connected_() {
 }
 
 void USBClient::on_opened(uint8_t addr) {
-  if (this->state_ == USB_CLIENT_INIT) {
-    this->device_addr_ = addr;
+  this->add_pending_address_(addr);
+  this->open_next_pending_();
+}
+
+void USBClient::add_pending_address_(uint8_t addr) { set_address_bit(this->pending_addresses_, addr); }
+
+bool USBClient::open_next_pending_() {
+  if (this->state_ != USB_CLIENT_INIT)
+    return false;
+  if (std::all_of(this->pending_addresses_.begin(), this->pending_addresses_.end(),
+                  [](uint32_t bits) { return bits == 0; }))
+    return false;
+  // Drop devices that are gone again (after a hub or the root port lost power, the client would try every
+  // remembered address and the host library logs an error for each)
+  std::array<uint32_t, 4> attached{};
+  fill_attached_addresses(attached);
+  for (size_t word = 0; word < attached.size(); word++)
+    this->pending_addresses_[word] &= attached[word];
+  for (size_t word = 0; word < this->pending_addresses_.size(); word++) {
+    const uint32_t bits = this->pending_addresses_[word];
+    if (bits == 0)
+      continue;
+    const int bit = __builtin_ctz(bits);
+    this->pending_addresses_[word] = bits & ~(1u << bit);
+    this->device_addr_ = static_cast<int>(word) * 32 + bit;
     this->state_ = USB_CLIENT_OPEN;
+    return true;
   }
+  return false;
 }
 void USBClient::on_removed(usb_device_handle_t handle) {
   if (this->device_handle_ == handle) {
