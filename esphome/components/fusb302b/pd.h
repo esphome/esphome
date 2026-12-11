@@ -21,7 +21,9 @@ enum PdSpecRevision : uint8_t {
 enum PdDataMsgType : uint8_t {
   PD_DATA_SOURCE_CAP = 0x01,
   PD_DATA_REQUEST = 0x02,
+  PD_DATA_BIST = 0x03,
   PD_DATA_SINK_CAP = 0x04,
+  PD_DATA_ALERT = 0x06,
 };
 
 enum PdControlMsgType : uint8_t {
@@ -116,6 +118,18 @@ class PowerDelivery {
  protected:
   /// Returns false when the message could not be handed to the chip; the PHY logs the failure.
   virtual bool send_message(const PdMsg &msg) = 0;
+  /// Returns true while the source allows the sink to start a sequence of its own (PD 3.0 SinkTxOk, Rp at 3 A).
+  /// Only asked once source capabilities in this session set revision 3.
+  virtual bool sink_tx_ok() { return true; }
+  PdSpecRevision get_spec_revision_() const { return this->spec_revision_; }
+  /// A source only signals SinkTxOk in an explicit PD 3.0 contract, so the start value 3 alone does not count. The
+  /// state only leaves EXPLICIT_CONTRACT between Accept and PS_RDY, when no sequence of our own can start.
+  bool uses_sink_tx_ok_() const {
+    return this->revision_from_source_ && this->spec_revision_ == PD_SPEC_REV_3 &&
+           this->state_ == PdState::PD_STATE_EXPLICIT_CONTRACT;
+  }
+  /// Returns false while a sequence of our own must wait; the caller tries again on a later pass.
+  bool can_start_ams_() { return !this->uses_sink_tx_ok_() || this->sink_tx_ok(); }
   /// Called after state_ or contract_ changed, to let the main loop publish it.
   virtual void on_state_changed() = 0;
   /// Called after the source soft reset the protocol; it sends new source capabilities next.
@@ -132,7 +146,8 @@ class PowerDelivery {
   void handle_message_(const PdMsg &msg);
   /// Called by the PHY when the chip gave up on a message after its retries without receiving a GoodCRC.
   void handle_transmit_failed_();
-  void reset_protocol_();
+  /// A soft reset keeps the negotiated revision (reset_revision false); other resets start again at revision 3.
+  void reset_protocol_(bool reset_revision = true);
   void set_state_(PdState state);
   void set_contract_(const PdContract &contract);
   void clear_contract_();
@@ -172,6 +187,10 @@ class PowerDelivery {
   PdContract requested_contract_{};
   PdContract accepted_contract_{};
   uint32_t last_rdo_{0};
+  // Before source capabilities, follows each received message (at most revision 3), so answers use its revision
+  PdSpecRevision spec_revision_{PD_SPEC_REV_3};
+  // Set when source capabilities set spec_revision_; kept over a soft reset like the revision
+  bool revision_from_source_{false};
   bool active_ams_{false};
   // Set by Accept; PS_RDY is only valid after the source accepted the request of the current sequence
   bool ps_rdy_expected_{false};

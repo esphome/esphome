@@ -1,5 +1,6 @@
 #include "pd.h"
 
+#include <algorithm>
 #include <cstring>
 
 #include "esphome/core/hal.h"
@@ -55,6 +56,7 @@ uint16_t PdMsg::get_coded_header() const {
 PdMsg PowerDelivery::make_control_msg_(PdControlMsgType type) const {
   PdMsg msg;
   msg.type = type;
+  msg.spec_rev = this->spec_revision_;
   msg.id = this->msg_counter_ % 8;
   return msg;
 }
@@ -62,13 +64,18 @@ PdMsg PowerDelivery::make_control_msg_(PdControlMsgType type) const {
 PdMsg PowerDelivery::make_data_msg_(PdDataMsgType type, const uint32_t *objects, uint8_t len) const {
   PdMsg msg;
   msg.type = type;
+  msg.spec_rev = this->spec_revision_;
   msg.id = this->msg_counter_ % 8;
   msg.num_of_obj = len;
   memcpy(msg.data_objects, objects, len * sizeof(uint32_t));
   return msg;
 }
 
-void PowerDelivery::reset_protocol_() {
+void PowerDelivery::reset_protocol_(bool reset_revision) {
+  if (reset_revision) {
+    this->spec_revision_ = PD_SPEC_REV_3;
+    this->revision_from_source_ = false;
+  }
   this->last_received_msg_id_ = 255;
   this->msg_counter_ = 0;
   this->active_ams_ = false;
@@ -128,6 +135,15 @@ bool PowerDelivery::check_ams_() {
 void PowerDelivery::check_request_retry_() {
   if (!this->retry_request_pending_ || millis() - this->wait_received_ms_ < SINK_REQUEST_MS)
     return;
+  // Checked first, since sink_tx_ok() may end the protocol on a chip error
+  if (this->uses_sink_tx_ok_() && millis() - this->wait_received_ms_ > AMS_TIMEOUT_MS) {
+    ESP_LOGW(TAG, "Source did not allow repeating the request in time");
+    this->retry_request_pending_ = false;
+    this->request_failed_();
+    return;
+  }
+  if (!this->can_start_ams_())
+    return;
   if (this->send_request_()) {
     this->retry_request_pending_ = false;
   } else if (this->wait_retries_ < MAX_WAIT_RETRIES) {
@@ -174,7 +190,7 @@ void PowerDelivery::handle_transmit_failed_() {
 }
 
 void PowerDelivery::handle_message_(const PdMsg &msg) {
-  if (msg.num_of_obj == 0 && msg.type == PD_CNTRL_GOODCRC) {
+  if (!msg.extended && msg.num_of_obj == 0 && msg.type == PD_CNTRL_GOODCRC) {
     // A GoodCRC carries the MessageID it acknowledges; a duplicate or stray one must not advance the counter
     if (msg.id != this->msg_counter_ % 8) {
       ESP_LOGD(TAG, "Ignoring GoodCRC for MessageID %u, expected %u", msg.id, this->msg_counter_ % 8);
@@ -184,8 +200,11 @@ void PowerDelivery::handle_message_(const PdMsg &msg) {
     this->msg_counter_++;
     return;
   }
+  // USB PD 6.2.1.1.5: until source capabilities set the revision, answer with the lower of the sender's and ours
+  if (!this->revision_from_source_)
+    this->spec_revision_ = std::min(msg.spec_rev, PD_SPEC_REV_3);
   // Soft_Reset always has MessageID 0, so it must not be dropped as a retransmission of the last message
-  if (msg.num_of_obj == 0 && msg.type == PD_CNTRL_SOFT_RESET) {
+  if (!msg.extended && msg.num_of_obj == 0 && msg.type == PD_CNTRL_SOFT_RESET) {
     this->handle_soft_reset_(msg);
     return;
   }
@@ -194,7 +213,7 @@ void PowerDelivery::handle_message_(const PdMsg &msg) {
     return;
   this->last_received_msg_id_ = msg.id;
 
-  if (msg.num_of_obj == 0) {
+  if (!msg.extended && msg.num_of_obj == 0) {
     this->handle_control_message_(msg);
   } else {
     this->handle_data_message_(msg);
@@ -202,12 +221,23 @@ void PowerDelivery::handle_message_(const PdMsg &msg) {
 }
 
 void PowerDelivery::handle_data_message_(const PdMsg &msg) {
-  if (msg.extended || msg.type != PD_DATA_SOURCE_CAP) {
-    // BIST and Vendor_Defined messages must not be answered with Reject, so unsupported data messages are ignored
-    ESP_LOGV(TAG, "Ignoring data message type %u%s", msg.type,
-             msg.extended ? LOG_STR_LITERAL(" (extended)") : LOG_STR_LITERAL(""));
+  // Alert needs no answer beyond GoodCRC. This driver supports no BIST mode and ignores BIST requests.
+  if (!msg.extended && (msg.type == PD_DATA_ALERT || msg.type == PD_DATA_BIST)) {
+    ESP_LOGD(TAG, "%s received", msg.type == PD_DATA_ALERT ? LOG_STR_LITERAL("Alert") : LOG_STR_LITERAL("BIST"));
     return;
   }
+  if (msg.extended || msg.type != PD_DATA_SOURCE_CAP) {
+    ESP_LOGV(TAG, "Unsupported data message type %u%s", msg.type,
+             msg.extended ? LOG_STR_LITERAL(" (extended)") : LOG_STR_LITERAL(""));
+    // In PD 2.0, Vendor_Defined messages must not be answered with Reject, so unsupported data messages are
+    // ignored. PD 3.0 answers every other unsupported message with Not_Supported.
+    if (this->spec_revision_ == PD_SPEC_REV_3)
+      this->send_message(this->make_control_msg_(PD_CNTRL_NOT_SUPPORTED));
+    return;
+  }
+  // Both sides use the lower of their two revisions
+  this->spec_revision_ = std::min(msg.spec_rev, PD_SPEC_REV_3);
+  this->revision_from_source_ = true;
   this->on_source_caps_received();
   this->respond_to_source_caps_(msg);
 }
@@ -274,14 +304,15 @@ void PowerDelivery::handle_control_message_(const PdMsg &msg) {
       break;
     }
     default:
-      // Messages are sent as PD 2.0, which has no Not_Supported message
-      this->send_message(this->make_control_msg_(PD_CNTRL_REJECT));
+      // PD 2.0 has no Not_Supported message
+      this->send_message(
+          this->make_control_msg_(this->spec_revision_ == PD_SPEC_REV_3 ? PD_CNTRL_NOT_SUPPORTED : PD_CNTRL_REJECT));
       break;
   }
 }
 
 void PowerDelivery::handle_soft_reset_(const PdMsg &msg) {
-  this->reset_protocol_();
+  this->reset_protocol_(false);
   this->last_received_msg_id_ = msg.id;
   // If this fails the source escalates to a hard reset. The hook still runs, so the PHY starts waiting for source
   // capabilities and recovers on its own if neither follows.
