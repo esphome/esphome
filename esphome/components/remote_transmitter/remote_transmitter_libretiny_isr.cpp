@@ -158,14 +158,14 @@ void RemoteTransmitterComponent::send_internal(uint32_t send_times, uint32_t sen
   if (!this->envelope_ready_()) {
     // both triggers still fire, so an on_complete-sequenced automation does not stall
     ESP_LOGW(TAG, "Cannot send: PWM not initialized");
-    this->transmit_trigger_.trigger();
+    this->fire_transmit_();
     this->fire_complete_(false);
     return;
   }
   if (send_times == 0) {
     // parity with the loop-based implementations: transmit nothing, but both triggers
     // still fire so an on_complete-sequenced automation does not stall
-    this->transmit_trigger_.trigger();
+    this->fire_transmit_();
     this->fire_complete_(false);
     return;
   }
@@ -175,12 +175,12 @@ void RemoteTransmitterComponent::send_internal(uint32_t send_times, uint32_t sen
   this->isr_data_.assign(this->temp_.get_data().begin(), this->temp_.get_data().end());
   if (this->isr_data_.empty()) {
     ESP_LOGW(TAG, "Empty data");
-    this->transmit_trigger_.trigger();
+    this->fire_transmit_();
     this->fire_complete_(false);
     return;
   }
   // trigger first: the deadline computed in arm_chain_ must not be charged for user code
-  this->transmit_trigger_.trigger();
+  this->fire_transmit_();
   // the automation may have started a send on another instance; let it finish before
   // claiming the shared timer (a same-instance send remains unsupported here)
   this->wait_until_idle_();
