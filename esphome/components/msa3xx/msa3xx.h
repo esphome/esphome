@@ -278,6 +278,7 @@ class MSA3xxComponent final : public PollingComponent, public i2c::I2CDevice {
     uint32_t last_tap_ms{0};
     uint32_t last_double_tap_ms{0};
     uint32_t last_action_ms{0};
+    uint32_t last_freefall_ms{0};
 
     bool never_published{true};
   } status_{};

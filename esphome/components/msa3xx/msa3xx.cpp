@@ -19,6 +19,7 @@ const uint8_t RESOLUTION[] = {14, 12, 10, 8};
 const uint32_t TAP_COOLDOWN_MS = 500;
 const uint32_t DOUBLE_TAP_COOLDOWN_MS = 500;
 const uint32_t ACTIVITY_COOLDOWN_MS = 500;
+const uint32_t FREEFALL_COOLDOWN_MS = 500;
 
 const char *model_to_string(Model model) {
   switch (model) {
@@ -144,7 +145,7 @@ void MSA3xxComponent::setup() {
   this->write_byte(static_cast<uint8_t>(RegisterMap::TAP_DURATION), 0b11000100);        // set tap duration 250ms
   this->write_byte(static_cast<uint8_t>(RegisterMap::SWAP_POLARITY), this->swap_.raw);  // set axes polarity
   this->write_byte(static_cast<uint8_t>(RegisterMap::INT_SET_0), 0b01110111);           // enable all interrupts
-  this->write_byte(static_cast<uint8_t>(RegisterMap::INT_SET_1), 0b00011000);           // including orientation
+  this->write_byte(static_cast<uint8_t>(RegisterMap::INT_SET_1), 0b00011000);           // freefall and new data
 }
 
 void MSA3xxComponent::dump_config() {
@@ -381,6 +382,9 @@ void MSA3xxComponent::process_motions_(RegMotionInterrupt old) {
   binary_event_debounce(this->status_.motion_int.active_interrupt, old.active_interrupt, now,
                         this->status_.last_action_ms, this->active_trigger_, ACTIVITY_COOLDOWN_MS,
                         BS_OPTIONAL_PTR(this->active_binary_sensor_), "Activity");
+  binary_event_debounce(this->status_.motion_int.freefall_interrupt, old.freefall_interrupt, now,
+                        this->status_.last_freefall_ms, this->freefall_trigger_, FREEFALL_COOLDOWN_MS, nullptr,
+                        "Freefall");
 
   if (this->status_.motion_int.orientation_interrupt) {
     ESP_LOGVV(TAG, "Orientation changed");
