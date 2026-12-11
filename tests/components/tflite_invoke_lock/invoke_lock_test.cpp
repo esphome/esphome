@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <atomic>
 #include <thread>
 
 #include "esphome/components/tflite_invoke_lock/invoke_lock.h"
@@ -49,6 +50,29 @@ TEST(InvokeLockTest, TheGuardKeepsOtherTasksOutUntilItIsReleased) {
     EXPECT_FALSE(another_thread_can_lock());
   }
   EXPECT_TRUE(another_thread_can_lock());
+}
+
+TEST(InvokeLockTest, ALockThatDoesNotWaitIsRefusedWhileAnotherTaskInvokes) {
+  std::atomic<bool> held{false};
+  std::atomic<bool> release{false};
+  std::thread worker([&]() {
+    InvokeLock lock;
+    held = true;
+    while (!release)
+      std::this_thread::yield();
+  });
+  while (!held)
+    std::this_thread::yield();
+  {
+    InvokeLock busy(false);  // returns instead of waiting
+    EXPECT_FALSE(busy.acquired());
+    EXPECT_FALSE(InvokeLock::held_by_current_task());
+  }
+  release = true;
+  worker.join();
+  InvokeLock free_lock(false);
+  EXPECT_TRUE(free_lock.acquired());
+  EXPECT_TRUE(InvokeLock::held_by_current_task());
 }
 
 }  // namespace esphome::tflite_invoke_lock::testing

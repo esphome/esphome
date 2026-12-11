@@ -47,15 +47,22 @@ inline bool &holds_invoke_mutex() {
 /// @brief Hold this around every tflite::MicroInterpreter::Invoke().
 ///
 /// The optimized ESP-NN kernels keep their scratch buffers in globals, so only one interpreter may invoke at a
-/// time. The constructor waits while another task is invoking. It does not wait when the calling task already
-/// invokes, for example from a log emitted by a kernel: acquired() is then false and the model must not run.
+/// time. The constructor waits while another task is invoking, unless it is told not to wait. It does not wait when the
+/// calling task already invokes, for example from a log emitted by a kernel: acquired() is then false and the model
+/// must not run.
 class InvokeLock {
  public:
-  InvokeLock() : acquired_(!held_by_current_task()) {
+  /// With wait false the constructor takes the lock only if it is free, so a task that must keep servicing its
+  /// watchdog, such as the main task, does not wait for a long inference or parameter sweep on another task.
+  explicit InvokeLock(bool wait = true) : acquired_(!held_by_current_task()) {
     if (!this->acquired_)
       return;
-    internal::invoke_mutex().lock();
-    internal::holds_invoke_mutex() = true;
+    if (wait)
+      internal::invoke_mutex().lock();
+    else if (!internal::invoke_mutex().try_lock())
+      this->acquired_ = false;
+    if (this->acquired_)
+      internal::holds_invoke_mutex() = true;
   }
   ~InvokeLock() {
     if (!this->acquired_)
@@ -73,7 +80,7 @@ class InvokeLock {
   static bool held_by_current_task() { return internal::holds_invoke_mutex(); }
 
  private:
-  const bool acquired_;
+  bool acquired_;
 };
 
 }  // namespace esphome::tflite_invoke_lock
