@@ -3,10 +3,12 @@
 #include "microphone.h"
 
 #include "esphome/components/audio/audio.h"
+#include "esphome/core/helpers.h"
 
 #include <bitset>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <span>
 #include <vector>
 
@@ -51,13 +53,8 @@ class MicrophoneSource final {
     this->mic_->add_data_callback(
         [this, callback = as_capture_callback(std::forward<F>(data_callback))](const AudioCapture &capture) {
           if (this->enabled_ || this->passive_) {
-            if (this->processed_samples_ == nullptr) {
-              // Create vector if its unused
-              this->processed_samples_ = std::make_shared<std::vector<uint8_t>>();
-            }
-
             // Take temporary ownership of samples vector to avoid deallocation before the callback finishes
-            std::shared_ptr<std::vector<uint8_t>> output_samples = this->processed_samples_;
+            std::shared_ptr<std::vector<uint8_t>> output_samples = this->share_processed_samples_();
             this->process_audio_(capture.data, capture.stream_info, *output_samples);
             callback(AudioCapture{*output_samples,
                                   audio::AudioStreamInfo(this->bits_per_sample_, this->channels_.count(),
@@ -85,6 +82,17 @@ class MicrophoneSource final {
   void process_audio_(std::span<const uint8_t> data, const audio::AudioStreamInfo &source_info,
                       std::vector<uint8_t> &filtered_data);
 
+  /// The samples vector, created if unused. For the microphone task, while stop() may run on another one.
+  std::shared_ptr<std::vector<uint8_t>> share_processed_samples_() {
+    LockGuard lock(this->processed_samples_mutex_);
+    if (this->processed_samples_ == nullptr) {
+      this->processed_samples_ = std::make_shared<std::vector<uint8_t>>();
+    }
+    return this->processed_samples_;
+  }
+
+  // Guards the pointer only: a callback keeps its own share of the vector, so the lock is not held while it runs
+  Mutex processed_samples_mutex_;
   std::shared_ptr<std::vector<uint8_t>> processed_samples_;
 
   Microphone *mic_;
