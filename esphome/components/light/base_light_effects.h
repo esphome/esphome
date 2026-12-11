@@ -140,7 +140,7 @@ class LambdaLightEffect : public LightEffect {
 
 class AutomationLightEffect final : public LightEffect {
  public:
-  AutomationLightEffect(const char *name, TriggerTarget<> sequence) : LightEffect(name), sequence_(sequence) {}
+  AutomationLightEffect(const char *name, RunningTriggerTarget<> sequence) : LightEffect(name), sequence_(sequence) {}
   void stop() override { this->sequence_.stop_action(); }
   // An all inline sequence never reports running, so it runs again on every apply()
   void apply() override {
@@ -154,7 +154,7 @@ class AutomationLightEffect final : public LightEffect {
   uint32_t get_current_index() const { return this->get_index(); }
 
  protected:
-  TriggerTarget<> sequence_;
+  RunningTriggerTarget<> sequence_;
 };
 
 /// One strobe step. Codegen keeps the steps in a flash table, so it is read with progmem_load() or progmem_memcpy().

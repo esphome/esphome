@@ -18,9 +18,9 @@ def main_cpp(
 
 
 def _target_body(main_cpp: str, effect_name: str) -> str:
-    """The body of the TriggerTarget function the effect called ``effect_name`` is built with."""
+    """The body of the RunningTriggerTarget function the effect called ``effect_name`` is built with."""
     match = re.search(
-        rf'AutomationLightEffect\("{effect_name}", TriggerTarget<>\((\w+)\)\);',
+        rf'AutomationLightEffect\("{effect_name}", RunningTriggerTarget<>\((\w+)\)\);',
         main_cpp,
     )
     assert match is not None, effect_name

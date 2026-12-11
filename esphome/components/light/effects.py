@@ -207,7 +207,9 @@ async def lambda_effect_to_code(config, effect_id):
     },
 )
 async def automation_effect_to_code(config, effect_id):
-    sequence = await automation.build_trigger_target([], config[CONF_SEQUENCE])
+    sequence = await automation.build_trigger_target(
+        [], config[CONF_SEQUENCE], checks_running=True
+    )
     return cg.new_Pvariable(effect_id, config[CONF_NAME], sequence)
 
 

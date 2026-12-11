@@ -41,7 +41,7 @@ bool held_sequence(TriggerTargetOp op) { return trigger_target_automation(&hold_
 
 TEST(AutomationLightEffectTest, InlineSequenceRunsOnEveryApply) {
   inline_runs = 0;
-  AutomationLightEffect effect("Inline", TriggerTarget<>(inline_sequence));
+  AutomationLightEffect effect("Inline", RunningTriggerTarget<>(inline_sequence));
 
   effect.apply();
   effect.apply();
@@ -51,7 +51,7 @@ TEST(AutomationLightEffectTest, InlineSequenceRunsOnEveryApply) {
 
 TEST(AutomationLightEffectTest, RunningSequenceIsNotRestartedUntilStopped) {
   hold_automation.add_action(&hold_action);
-  AutomationLightEffect effect("Held", TriggerTarget<>(held_sequence));
+  AutomationLightEffect effect("Held", RunningTriggerTarget<>(held_sequence));
 
   effect.apply();
   effect.apply();
