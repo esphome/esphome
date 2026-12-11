@@ -98,6 +98,17 @@ class Sensitive:
 
     __slots__ = ()
 
+    @property
+    def secret_name(self) -> str | None:
+        # Slot-backed on SensitiveStr/Int/Float; __dict__ when mixed into
+        # other types via add_class_to_obj. None for plain marked values.
+        return getattr(self, "_secret_name", None)
+
+    @secret_name.setter
+    def secret_name(self, value: str | None) -> None:
+        # pylint: disable=attribute-defined-outside-init,assigning-non-slot
+        self._secret_name = value
+
 
 class SensitiveStr(Sensitive, str):
     """Marker subclass for validated strings that should be masked in
@@ -106,19 +117,23 @@ class SensitiveStr(Sensitive, str):
     needing a post-process regex.
     """
 
-    __slots__ = ()
+    __slots__ = ("_secret_name",)
+    _secret_name: str | None
 
 
 class SensitiveInt(Sensitive, int):
     """Marker subclass for integer credentials masked in user-visible YAML."""
 
-    __slots__ = ()
+    # No __slots__: CPython rejects non-empty slots on int subclasses, so the
+    # secret name lives in the instance __dict__ here.
+    _secret_name: str | None = None
 
 
 class SensitiveFloat(Sensitive, float):
     """Marker subclass for a float credential (a password written as ``1234.5``)."""
 
-    __slots__ = ()
+    __slots__ = ("_secret_name",)
+    _secret_name: str | None
 
 
 class SensitiveHexInt(core.HexInt, SensitiveInt):
@@ -141,6 +156,15 @@ class ESPHomeDataBase:
         return DocumentLocation(
             start.document, start.line + self.content_offset, start.column
         )
+
+    @property
+    def secret_name(self) -> str | None:
+        return getattr(self, "_secret_name", None)
+
+    @secret_name.setter
+    def secret_name(self, value: str) -> None:
+        # pylint: disable=attribute-defined-outside-init
+        self._secret_name = value
 
     def from_node(self, node):
         # pylint: disable=attribute-defined-outside-init
@@ -987,6 +1011,13 @@ class ESPHomeLoaderMixin:
         val = secrets[node.value]
         _SECRET_VALUES[str(val)] = node.value
         _LOADED_SECRET_NAMES.add(node.value)
+        # _SECRET_VALUES is keyed by resolved value, so two secrets that share a
+        # value collide there and the last one loaded wins. Record the name on
+        # this field's own object too, so the dumper can emit each field's
+        # original !secret reference instead of whichever name was loaded last.
+        val = make_data_base(val)
+        if isinstance(val, ESPHomeDataBase):
+            val.secret_name = node.value
         return val
 
     @_add_data_ref
@@ -1344,6 +1375,7 @@ def dump(
     # processing is single-threaded today, so this isolates only the flags.)
     class _Dumper(ESPHomeDumper):
         _redact_sensitive = not show_secrets
+        _show_secrets = show_secrets
         _relative_to = relative_to
         _data_dir = data_dir
 
@@ -1386,7 +1418,26 @@ def secrets_path_for(document: Path) -> Path:
     return beside
 
 
+def secret_name_of(value: Any) -> str | None:
+    """The per-field ``!secret`` name recorded on *value*, if it has one.
+
+    Duck-typed on purpose: re-imported yaml_util copies (test suite, add-ons)
+    have their own class objects but the same ``secret_name`` accessor.
+    """
+    try:
+        name = value.secret_name
+    except AttributeError:
+        return None
+    return name if isinstance(name, str) else None
+
+
 def is_secret(value):
+    # A per-field name recorded by construct_secret (and preserved across
+    # cv.sensitive re-wrapping) wins over the value-keyed _SECRET_VALUES,
+    # which collides when two secrets share a value.
+    name = secret_name_of(value)
+    if name is not None:
+        return name
     try:
         return _SECRET_VALUES[str(value)]
     except (KeyError, ValueError):
@@ -1514,6 +1565,10 @@ class ESPHomeDumper(yaml.SafeDumper):
     # Defaults for the base class; per-call subclass in ``dump()`` overrides.
     # When True, ``represent_sensitive`` wraps values in ANSI conceal codes.
     _redact_sensitive: bool = False
+    # When True the dump shows resolved secret values; per-field secret
+    # names must not re-introduce !secret references (CORE.config_hash
+    # hashes the resolved content, not the references).
+    _show_secrets: bool = False
     # When set, ``represent_path`` dumps Path values relative to this
     # directory (in POSIX form) so the output does not depend on where the
     # config lives on the machine that produced it.
@@ -1521,6 +1576,11 @@ class ESPHomeDumper(yaml.SafeDumper):
     # Paths under this directory are dumped as ``.esphome/<rest>`` so the
     # add-on's ``/data`` mount matches the CLI layout.
     _data_dir: Path | None = None
+
+    def _is_secret(self, value):
+        if self._show_secrets:
+            return None
+        return is_secret(value)
 
     def represent_mapping(self, tag, mapping, flow_style=None):
         value = []
@@ -1549,13 +1609,13 @@ class ESPHomeDumper(yaml.SafeDumper):
         return node
 
     def represent_secret(self, value):
-        name = _SECRET_VALUES[str(value)]
+        name = secret_name_of(value) or _SECRET_VALUES[str(value)]
         if _EMITTED_SECRET_NAMES is not None:
             _EMITTED_SECRET_NAMES.add(name)
         return self.represent_scalar(tag="!secret", value=name)
 
     def represent_stringify(self, value):
-        if is_secret(value):
+        if self._is_secret(value):
             return self.represent_secret(value)
         return self.represent_scalar(tag="tag:yaml.org,2002:str", value=str(value))
 
@@ -1587,7 +1647,7 @@ class ESPHomeDumper(yaml.SafeDumper):
         # is emitted as literal ``\033`` text (not actual ESC bytes) so the
         # output matches the prior regex format and device-builder's
         # ``\033[8m...\033[28m`` parser keeps working.
-        if self._redact_sensitive and not is_secret(value):
+        if self._redact_sensitive and not self._is_secret(value):
             return self.represent_scalar(
                 tag="tag:yaml.org,2002:str",
                 value=f"\\033[8m{value}\\033[28m",
@@ -1608,13 +1668,13 @@ class ESPHomeDumper(yaml.SafeDumper):
 
     # pylint: disable=arguments-renamed
     def represent_int(self, value):
-        if is_secret(value):
+        if self._is_secret(value):
             return self.represent_secret(value)
         return self.represent_scalar(tag="tag:yaml.org,2002:int", value=str(value))
 
     # pylint: disable=arguments-renamed
     def represent_float(self, value):
-        if is_secret(value):
+        if self._is_secret(value):
             return self.represent_secret(value)
         if math.isnan(value):
             value = ".nan"
@@ -1634,7 +1694,7 @@ class ESPHomeDumper(yaml.SafeDumper):
         return self.represent_scalar(tag="tag:yaml.org,2002:float", value=value)
 
     def represent_lambda(self, value):
-        if is_secret(value.value):
+        if self._is_secret(value.value):
             return self.represent_secret(value.value)
         return self.represent_scalar(tag="!lambda", value=value.value, style="|")
 
@@ -1651,7 +1711,7 @@ class ESPHomeDumper(yaml.SafeDumper):
             return self.represent_mapping("!literal", value)
         if isinstance(value, list):
             return self.represent_sequence("!literal", value)
-        if is_secret(value):
+        if self._is_secret(value):
             return self._represent_tagged_secret("!literal", value)
         return self.represent_scalar(tag="!literal", value=str(value))
 
@@ -1669,12 +1729,12 @@ class ESPHomeDumper(yaml.SafeDumper):
     def represent_extend(self, value):
         # Consult is_secret like the other scalar representers so a payload
         # equal to a registered secret is never written out in cleartext.
-        if is_secret(value.value):
+        if self._is_secret(value.value):
             return self._represent_tagged_secret("!extend", value.value)
         return self.represent_scalar(tag="!extend", value=value.value)
 
     def represent_remove(self, value):
-        if is_secret(value.value):
+        if self._is_secret(value.value):
             return self._represent_tagged_secret("!remove", value.value)
         return self.represent_scalar(tag="!remove", value=value.value)
 
@@ -1690,12 +1750,12 @@ class ESPHomeDumper(yaml.SafeDumper):
             return self.represent_mapping(
                 tag="!include", mapping=mapping, flow_style=False
             )
-        if is_secret(value.file):
+        if self._is_secret(value.file):
             return self._represent_tagged_secret("!include", value.file)
         return self.represent_scalar(tag="!include", value=value.file)
 
     def represent_id(self, value):
-        if is_secret(value.id):
+        if self._is_secret(value.id):
             return self.represent_secret(value.id)
         return self.represent_stringify(value.id)
 

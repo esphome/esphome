@@ -2911,3 +2911,91 @@ def test_dump_literal_inside_a_shared_container_keeps_the_container() -> None:
     out = yaml_util.dump({"a": shared, "b": shared})
     loaded = yaml.load(out.replace("!literal", ""), Loader=yaml.SafeLoader)
     assert loaded == {"a": [{"x": "y"}], "b": [{"x": "y"}]}
+
+
+def test_dump_distinct_secret_names_for_shared_value(
+    tmp_path: Path, yaml_util_module: ModuleType
+) -> None:
+    """Two secrets that share a value keep their own names when dumped.
+
+    Regression test for https://github.com/esphome/esphome/issues/22319:
+    _SECRET_VALUES is keyed by resolved value, so the last-loaded name used to
+    overwrite earlier ones and dump() emitted the wrong !secret reference.
+    """
+    (tmp_path / "secrets.yaml").write_text(
+        "ap_password: example-password\nremote_shell_password: example-password\n"
+    )
+    config = tmp_path / "device.yaml"
+    config.write_text(
+        "wifi:\n"
+        "  ap:\n"
+        "    password: !secret ap_password\n"
+        "remote_shell:\n"
+        "  password: !secret remote_shell_password\n"
+    )
+
+    with patch.object(core.CORE, "config_path", config):
+        data = yaml_util_module.load_yaml(config)
+        dumped = yaml_util_module.dump(data)
+
+    assert "password: !secret 'ap_password'" in dumped
+    assert "password: !secret 'remote_shell_password'" in dumped
+
+
+def test_sensitive_rewrap_keeps_secret_name(
+    tmp_path: Path, yaml_util_module: ModuleType
+) -> None:
+    """cv.sensitive re-wrapping keeps each field's own !secret name.
+
+    The validate output path runs values through cv.sensitive, which builds
+    a fresh SensitiveStr; the per-field name must survive that re-wrap, or
+    two secrets sharing a value still collide on dump (issue #22319).
+    """
+    (tmp_path / "secrets.yaml").write_text(
+        "ap_password: example-password\nremote_shell_password: example-password\n"
+    )
+    config = tmp_path / "device.yaml"
+    config.write_text(
+        "wifi:\n"
+        "  ap:\n"
+        "    password: !secret ap_password\n"
+        "remote_shell:\n"
+        "  password: !secret remote_shell_password\n"
+    )
+
+    with patch.object(core.CORE, "config_path", config):
+        data = yaml_util_module.load_yaml(config)
+        # What cv.sensitive(validate_password) does to the loaded value:
+        # validate, then re-wrap in a fresh SensitiveStr.
+        wrapped = cv.sensitive(cv.string)(data["wifi"]["ap"]["password"])
+        dumped = yaml_util_module.dump({"wifi": {"ap": {"password": wrapped}}})
+
+    assert "password: !secret 'ap_password'" in dumped
+
+
+def test_dump_show_secrets_ignores_per_field_secret_name(
+    tmp_path: Path, yaml_util_module: ModuleType
+) -> None:
+    """show_secrets dumps resolved values even when the field keeps its name.
+
+    CORE.config_hash and --show-secrets rely on the resolved content, not on
+    !secret references, so per-field names must not leak into that mode.
+    """
+    (tmp_path / "secrets.yaml").write_text(
+        "ap_password: example-password\nremote_shell_password: example-password\n"
+    )
+    config = tmp_path / "device.yaml"
+    config.write_text(
+        "wifi:\n"
+        "  ap:\n"
+        "    password: !secret ap_password\n"
+        "remote_shell:\n"
+        "  password: !secret remote_shell_password\n"
+    )
+
+    with patch.object(core.CORE, "config_path", config):
+        data = yaml_util_module.load_yaml(config)
+        dumped = yaml_util_module.dump(data, show_secrets=True)
+
+    assert "example-password" in dumped
+    assert "!secret" not in dumped
