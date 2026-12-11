@@ -1,4 +1,4 @@
-#if defined(USE_ESP32) || defined(USE_HOST)
+#if defined(USE_ESP32) || defined(USE_NRF52) || defined(USE_HOST)
 
 #include "littlefs.h"
 
