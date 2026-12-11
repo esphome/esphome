@@ -2,6 +2,8 @@
 
 #include "zephyr_pwm.h"
 
+#include <cmath>
+
 #include <zephyr/drivers/pwm.h>
 
 namespace esphome::zephyr_pwm {
@@ -29,8 +31,7 @@ void ZephyrPWMChannel::dump_config() {
   LOG_FLOAT_OUTPUT(this);
 }
 void ZephyrPWMChannel::update_frequency(float frequency) {
-  // Written so that NaN fails too
-  if (!(frequency >= MIN_FREQUENCY && frequency <= MAX_FREQUENCY)) {
+  if (std::isnan(frequency) || frequency < MIN_FREQUENCY || frequency > MAX_FREQUENCY) {
     ESP_LOGE(TAG, "Invalid frequency %.1f Hz", frequency);
     return;
   }
