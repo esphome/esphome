@@ -94,6 +94,17 @@ TEST(TriggerTargetTest, AutomationRunsStopsAndReportsRunning) {
   target.stop_action();
   EXPECT_TRUE(hold_action.stopped);
   EXPECT_FALSE(target.is_action_running());
+
+  // A parent keeps a copy as its previous action: stopping the copy stops the same automation
+  TriggerTarget<int> copy = target;
+  copy.trigger(6);
+  EXPECT_TRUE(target.is_action_running());
+  copy.stop_action();
+  EXPECT_FALSE(target.is_action_running());
+
+  target.trigger(8);
+  EXPECT_EQ(hold_action.value, 8);
+  EXPECT_TRUE(target.is_action_running());
 }
 
 }  // namespace esphome::testing
