@@ -137,6 +137,15 @@ valve:
       - logger.log: "slow valve close ran"
     stop_action:
       - logger.log: "slow valve stop ran"
+  # Open is not stopped by its own command, so its last step runs
+  - platform: template
+    name: "Test Valve"
+    id: test_valve
+    open_action:
+      - valve.close: test_valve
+      - logger.log: "VALVE OPEN REST"
+    close_action:
+      - logger.log: "VALVE CLOSE RAN"
 
 cover:
   - platform: template
@@ -152,6 +161,10 @@ cover:
   - platform: template
     name: "Test Cover"
     id: test_cover
+    # Not stopped by its own command, so its last step runs
+    open_action:
+      - cover.stop: test_cover
+      - logger.log: "COVER OPEN REST"
     position_action:
       - if:
           condition:
