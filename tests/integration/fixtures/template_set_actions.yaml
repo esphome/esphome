@@ -40,6 +40,7 @@ datetime:
     name: Test Date
     optimistic: true
     set_action:
+      - delay: 50ms
       - logger.log:
           format: "date set_action %04d-%02d-%02d"
           args: ["x.year", "x.month", "x.day_of_month"]
@@ -61,3 +62,13 @@ datetime:
       - logger.log:
           format: "datetime set_action %04d-%02d-%02d %02d:%02d:%02d"
           args: ["x.year", "x.month", "x.day_of_month", "x.hour", "x.minute", "x.second"]
+
+# A fixed date and time, so the check does not depend on the time zone an epoch would need
+button:
+  - platform: template
+    id: set_datetime
+    name: Set DateTime
+    on_press:
+      - datetime.datetime.set:
+          id: test_datetime
+          datetime: "2024-02-29 23:59:58"

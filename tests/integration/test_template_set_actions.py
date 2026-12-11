@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-import time
+import asyncio
 
 from aioesphomeapi import (
+    ButtonInfo,
     DateInfo,
-    DateTimeInfo,
     NumberInfo,
     NumberState,
     TextInfo,
@@ -16,12 +16,14 @@ from aioesphomeapi import (
 import pytest
 
 from .log_utils import LineWaiter
-from .state_utils import require_only_entity, subscribe_after_initial_states
+from .state_utils import (
+    require_entity,
+    require_only_entity,
+    subscribe_after_initial_states,
+)
 from .types import APIClientConnectedFactory, RunCompiledFunction
 
 TEXT_VALUES = ["hello", "", "x" * 200]
-# 2024-02-29 23:59:58 UTC; the device converts it with the same local time zone as this process
-DATETIME_EPOCH = 1709251198
 
 
 @pytest.mark.asyncio
@@ -42,16 +44,17 @@ async def test_template_set_actions(
         text = require_only_entity(entities, TextInfo)
         date = require_only_entity(entities, DateInfo)
         time_entity = require_only_entity(entities, TimeInfo)
-        datetime_entity = require_only_entity(entities, DateTimeInfo)
         sub = await subscribe_after_initial_states(client, entities)
 
         # The optimistic state is published at once; the action logs after its 200 ms delay
+        loop = asyncio.get_running_loop()
         number_log = waiter.expect("number set_action 42.5")
         number_state = sub.waiter.next_state(key=number.key, state_type=NumberState)
+        sent = loop.time()
         client.number_command(number.key, 42.5)
         assert (await number_state).state == 42.5
-        assert not number_log.done()
         await waiter.wait(number_log, timeout=2.0)
+        assert loop.time() - sent >= 0.2
 
         for value in TEXT_VALUES:
             text_log = waiter.expect(f"text set_action len={len(value)} [{value}]")
@@ -68,11 +71,6 @@ async def test_template_set_actions(
         client.time_command(time_entity.key, 7, 8, 9)
         await waiter.wait(time_log)
 
-        local = time.localtime(DATETIME_EPOCH)
-        datetime_log = waiter.expect(
-            "datetime set_action "
-            f"{local.tm_year:04d}-{local.tm_mon:02d}-{local.tm_mday:02d} "
-            f"{local.tm_hour:02d}:{local.tm_min:02d}:{local.tm_sec:02d}"
-        )
-        client.datetime_command(datetime_entity.key, DATETIME_EPOCH)
+        datetime_log = waiter.expect("datetime set_action 2024-02-29 23:59:58")
+        client.button_command(require_entity(entities, "set_datetime", ButtonInfo).key)
         await waiter.wait(datetime_log)
