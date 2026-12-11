@@ -18,6 +18,14 @@ media_player:
     volume_min: 0.0
     announcement_volume: 60%
     task_stack_in_psram: true
+    on_mute:
+      - logger.log: "Muted"
+    on_unmute:
+      - logger.log: "Unmuted"
+    on_volume:
+      - logger.log:
+          format: "Volume %.2f"
+          args: [x]
     files:
       - id: speaker_test_audio
         file:
