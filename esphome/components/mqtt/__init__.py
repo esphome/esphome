@@ -7,7 +7,10 @@ from esphome.components import logger, network, socket
 from esphome.components.const import CONF_VERIFY_SSL
 from esphome.components.esp32 import (
     add_idf_component,
+    add_src_cmake,
     allow_insecure_tls,
+    idf_private_headers_cmake,
+    idf_private_headers_supported,
     idf_version,
     include_builtin_idf_component,
     request_tls,
@@ -107,7 +110,8 @@ _SHA1_FINGERPRINT_RE = re.compile(
 def AUTO_LOAD():
     if CORE.is_esp8266 or CORE.is_libretiny:
         return ["async_tcp", "json"]
-    return ["json"]
+    # socket enables USE_LWIP_FAST_SELECT, whose helpers check the broker socket
+    return ["json", "socket"]
 
 
 CONF_TLS = "tls"
@@ -651,6 +655,26 @@ def _validate_topic_lengths(config: ConfigType) -> ConfigType:
     return config
 
 
+def _validate_sync_publish(config: ConfigType) -> ConfigType:
+    """Check what the synchronous ESP32 publish needs to test the broker socket."""
+    if not CORE.is_esp32 or config.get(CONF_IDF_SEND_ASYNC):
+        return config
+    # esp_mqtt_client_get_transport() is new in the esp-mqtt of ESP-IDF 5.5.1
+    if (version := idf_version()) < cv.Version(5, 5, 1):
+        raise cv.Invalid(
+            f"MQTT needs ESP-IDF 5.5.1 or later (Arduino 3.3.1 or later), got "
+            f"ESP-IDF {version}; or set '{CONF_IDF_SEND_ASYNC}: true'"
+        )
+    # The socket check uses the fast select helpers, which lwip_tcp leaves out
+    if not socket.fast_select_enabled():
+        raise cv.Invalid(
+            f"MQTT on ESP32 needs socket implementation "
+            f"'{socket.IMPLEMENTATION_BSD_SOCKETS}' or "
+            f"'{socket.IMPLEMENTATION_LWIP_SOCKETS}'; or set '{CONF_IDF_SEND_ASYNC}: true'"
+        )
+    return config
+
+
 # Platforms whose MQTT components subscribe to an object_id-derived command topic;
 # date and time entities belong to the datetime platform
 _COMMAND_TOPIC_PLATFORMS = frozenset(
@@ -700,6 +724,7 @@ FINAL_VALIDATE_SCHEMA = cv.All(
         "which is the name converted to ASCII",
         conflict_filter=_topics_conflict,
     ),
+    _validate_sync_publish,
 )
 
 
@@ -729,6 +754,13 @@ _CALLBACK_AUTOMATIONS = (
 )
 
 
+def api_lock_headers_cmake(component: str) -> str:
+    """Give mqtt_api_lock.c esp-mqtt's private include dirs."""
+    return idf_private_headers_cmake(
+        component, "mqtt/mqtt_api_lock.c", "USE_MQTT_IDF_API_LOCK_HEADERS"
+    )
+
+
 @coroutine_with_priority(CoroPriority.WEB)
 async def to_code(config):
     var = cg.new_Pvariable(config[CONF_ID])
@@ -747,8 +779,15 @@ async def to_code(config):
         # IDF 6.0 moved esp-mqtt to an external component
         if idf_version() >= cv.Version(6, 0, 0):
             add_idf_component(name="espressif/mqtt", ref="1.0.0")
+            mqtt_idf_component = "espressif__mqtt"
         else:
             include_builtin_idf_component("mqtt")
+            mqtt_idf_component = "mqtt"
+        # The synchronous publish waits at most 20 ms for esp-mqtt's client lock instead of blocking;
+        # the lock's handle comes from esp-mqtt's private headers
+        if not config.get(CONF_IDF_SEND_ASYNC) and idf_private_headers_supported():
+            cg.add_define("USE_MQTT_IDF_API_LOCK")
+            add_src_cmake(api_lock_headers_cmake(mqtt_idf_component))
         # esp-mqtt links transport_ssl.c (esp_tls) even for plain MQTT
         request_tls()
 
@@ -1065,10 +1104,12 @@ _platform_filter = filter_source_files_from_platform(
 )
 
 # Each entity file is fully #ifdef'd on the USE_<ENTITY> define the core
-# emits for entity platforms present in the config.
+# emits for entity platforms present in the config; mqtt_api_lock.c is only
+# needed when to_code emits its private header block.
 _define_filter = filter_source_files_from_defines(
     {
         "mqtt_alarm_control_panel.cpp": "USE_ALARM_CONTROL_PANEL",
+        "mqtt_api_lock.c": "USE_MQTT_IDF_API_LOCK",
         "mqtt_binary_sensor.cpp": "USE_BINARY_SENSOR",
         "mqtt_button.cpp": "USE_BUTTON",
         "mqtt_climate.cpp": "USE_CLIMATE",

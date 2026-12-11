@@ -146,7 +146,7 @@ class MQTTComponent : public Component {
   void schedule_resend_state();
 
   /// Check if a resend is pending (called by MQTTClientComponent to rate-limit work)
-  bool is_resend_pending() const { return this->resend_state_; }
+  bool is_resend_pending() const { return this->resend_state_ || this->resend_discovery_; }
 
   /// Process pending resend if needed (called by MQTTClientComponent)
   void process_resend();
@@ -362,6 +362,8 @@ class MQTTComponent : public Component {
 
   /// Internal method to start sending discovery info, this will call send_discovery().
   bool send_discovery_();
+  /// Marks the state for a resend when the link was busy; returns whether it was sent.
+  bool sent_or_defer_(MQTTPublishResult result);
 
   // ========== INTERNAL METHODS ==========
   // (In most use cases you won't need these)
@@ -380,6 +382,7 @@ class MQTTComponent : public Component {
   bool retain_ : 1 {true};
   bool discovery_enabled_ : 1 {true};
   bool resend_state_ : 1 {false};
+  bool resend_discovery_ : 1 {false};
   bool is_internal_ : 1 {false};  ///< Cached result of compute_is_internal_(), set during setup
 
   /// Compute is_internal status based on topics and entity state.

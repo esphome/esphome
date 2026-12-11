@@ -27,6 +27,13 @@ enum class MQTTTransport : uint8_t {
   MQTT_TRANSPORT_WSS = 2,
 };
 
+/// Result of a publish; a link too busy to send without blocking is told apart so the state can be resent.
+enum class MQTTPublishResult : uint8_t {
+  MQTT_PUBLISH_RESULT_SENT,
+  MQTT_PUBLISH_RESULT_BUSY,
+  MQTT_PUBLISH_RESULT_FAILED,
+};
+
 /// Sets a flag for the guard's scope and restores its previous value on exit.
 class DispatchGuard {
  public:
@@ -78,8 +85,16 @@ class MQTTBackend {
   virtual bool subscribe(const char *topic, uint8_t qos) = 0;
   /// Whether another SUBSCRIBE fits the inbound queue.
   virtual bool can_subscribe() const { return true; }
+  /// Whether a publish can go out now without blocking the caller.
+  virtual bool can_publish() const { return true; }
   virtual bool unsubscribe(const char *topic) = 0;
   virtual bool publish(const char *topic, const char *payload, size_t length, uint8_t qos, bool retain) = 0;
+  /// publish(), reporting a link too busy to send without blocking as MQTT_PUBLISH_RESULT_BUSY.
+  virtual MQTTPublishResult publish_result(const char *topic, const char *payload, size_t length, uint8_t qos,
+                                           bool retain) {
+    return this->publish(topic, payload, length, qos, retain) ? MQTTPublishResult::MQTT_PUBLISH_RESULT_SENT
+                                                              : MQTTPublishResult::MQTT_PUBLISH_RESULT_FAILED;
+  }
   /// Publish at QoS 1 or higher and keep the packet id, so publish_acknowledged() tells when the broker has
   /// confirmed it. Used for the shutdown message, whose connection is about to close.
   virtual bool publish_tracked(const MQTTMessage &message) = 0;
