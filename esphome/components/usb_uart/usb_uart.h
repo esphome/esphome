@@ -155,7 +155,8 @@ class USBUartChannelBase : public uart::UARTComponent, public Parented<USBUartCo
   bool peek_byte(uint8_t *data) override;
   bool read_array(uint8_t *data, size_t len) override;
   size_t available() override { return this->input_buffer_.size(); }
-  bool is_connected() override { return this->initialised_.load(); }
+  /// True once every channel of the device has been set up
+  bool is_connected() override;
   uart::UARTFlushResult flush() override;
   // Re-apply the current line settings (baud, parity, etc) to this already-open channel.
   void load_settings(bool dump_config) override;
