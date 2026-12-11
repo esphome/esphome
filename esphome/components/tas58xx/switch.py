@@ -20,6 +20,7 @@ from .audio_dac import (
     CONF_TAS58XX_ID,
     TAS58xx,
     eq_mode_switch_count,
+    raw_biquads,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -66,7 +67,7 @@ def _final_validate(config: ConfigType) -> ConfigType:
             [CONF_EQ_MODE],
         )
     dac = fv.get_declaring_config(dac_id)
-    if not (biquads := dac.get(CONF_RAW_BIQUADS)):
+    if not (biquads := raw_biquads(dac)):
         raise cv.Invalid(
             f"'{CONF_EQ_MODE}' needs at least one EQ entry on the tas58xx ({CONF_RAW_BIQUADS})",
             [CONF_EQ_MODE],

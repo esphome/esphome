@@ -5,16 +5,17 @@ audio_dac:
     i2c_id: i2c_bus
     address: 0x2C
     ignore_enable_pin_warning: true
-    raw_biquads:
-      - coefficients: [0.99980853, -1.99894535, 0.99915382, 1.99894535, -0.99896235]  # cut, no channel
-        always_on: false
-      - coefficients: [1.00563275, -1.97418004, 0.97022009, 1.97418004, -0.97585284]
-        channel: left
-      - coefficients: [0.99436725, -1.97418004, 0.98110569, 1.97418004, -0.97547294]
-        channel: right
-      - {coefficients: [1.0, 0.0, 0.0, 0.0, 0.0], channel: right}
-      - words: [0x07FB2FA0, 0xF00E1A3C, 0x07F6BBBD, 0x0FF1E5C4, 0xF80E14A4]
-        channel: left
+    dsp_filters:
+      raw_biquads:
+        - coefficients: [0.99980853, -1.99894535, 0.99915382, 1.99894535, -0.99896235]  # cut, no channel
+          always_on: false
+        - coefficients: [1.00563275, -1.97418004, 0.97022009, 1.97418004, -0.97585284]
+          channel: left
+        - coefficients: [0.99436725, -1.97418004, 0.98110569, 1.97418004, -0.97547294]
+          channel: right
+        - {coefficients: [1.0, 0.0, 0.0, 0.0, 0.0], channel: right}
+        - words: [0x07FB2FA0, 0xF00E1A3C, 0x07F6BBBD, 0x0FF1E5C4, 0xF80E14A4]
+          channel: left
 
 switch:
   - platform: tas58xx

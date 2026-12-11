@@ -59,9 +59,11 @@ def _config(*entries: dict) -> dict:
     return {
         CONF_ID: ID("amp"),
         audio_dac.CONF_DAC_MODE: "btl",
-        audio_dac.CONF_RAW_BIQUADS: [
-            audio_dac.RAW_BIQUAD_SCHEMA(entry) for entry in entries
-        ],
+        audio_dac.CONF_DSP_FILTERS: {
+            audio_dac.CONF_RAW_BIQUADS: [
+                audio_dac.RAW_BIQUAD_SCHEMA(entry) for entry in entries
+            ],
+        },
     }
 
 

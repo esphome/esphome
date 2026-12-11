@@ -24,9 +24,11 @@ ADD = re.compile(r"(\w+)->add_raw_biquad\((\d+), (\d+), \{([^}]*)\}\);")
 def _config(*entries: dict, dac_mode: str = "btl") -> dict:
     return {
         audio_dac.CONF_DAC_MODE: dac_mode,
-        audio_dac.CONF_RAW_BIQUADS: [
-            audio_dac.RAW_BIQUAD_SCHEMA(entry) for entry in entries
-        ],
+        audio_dac.CONF_DSP_FILTERS: {
+            audio_dac.CONF_RAW_BIQUADS: [
+                audio_dac.RAW_BIQUAD_SCHEMA(entry) for entry in entries
+            ],
+        },
     }
 
 
@@ -143,7 +145,7 @@ def test_no_raw_biquad_code_without_entries(
 def test_no_boost_without_channel_is_both(entry: dict) -> None:
     config = _config(entry)
     audio_dac.validate_raw_biquads(config)
-    assert config[audio_dac.CONF_RAW_BIQUADS][0]["channel"] == "both"
+    assert audio_dac.raw_biquads(config)[0]["channel"] == "both"
 
 
 def test_boost_without_channel_is_an_error() -> None:
@@ -271,6 +273,29 @@ def test_value_errors(entry: dict, message: str) -> None:
     assert _error(_config(entry)).startswith(message)
 
 
+@pytest.mark.parametrize(
+    ("config", "path"),
+    [
+        (
+            _config({"coefficients": CUT}, {"coefficients": BOOST}),
+            ["dsp_filters", "raw_biquads", 1],
+        ),
+        (
+            _config({"coefficients": FLAT, "channel": "right"}, dac_mode="pbtl"),
+            ["dsp_filters", "raw_biquads", 0, "channel"],
+        ),
+        (
+            _config(*[{"coefficients": FLAT, "channel": "left"}] * 16),
+            ["dsp_filters", "raw_biquads"],
+        ),
+    ],
+)
+def test_error_path_is_under_dsp_filters(config: dict, path: list) -> None:
+    with pytest.raises(cv.Invalid) as error:
+        audio_dac.validate_raw_biquads(config)
+    assert error.value.path == path
+
+
 def test_right_is_an_error_with_pbtl() -> None:
     message = _error(
         _config({"coefficients": FLAT, "channel": "right"}, dac_mode="pbtl")
@@ -302,15 +327,16 @@ def test_fifteen_per_channel() -> None:
 @pytest.mark.parametrize(
     "platform", [PlatformFramework.ESP8266_ARDUINO, PlatformFramework.RP2040_ARDUINO]
 )
-def test_raw_biquads_rejected_without_esp32(
-    set_core_config: SetCoreConfigCallable, platform: PlatformFramework
+@pytest.mark.parametrize("dsp_filters", [{}, {"raw_biquads": [{"coefficients": CUT}]}])
+def test_dsp_filters_rejected_without_esp32(
+    set_core_config: SetCoreConfigCallable,
+    platform: PlatformFramework,
+    dsp_filters: dict,
 ) -> None:
-    """raw_biquads is ESP32 only."""
+    """dsp_filters, even empty, is ESP32 only."""
     set_core_config(platform)
     with pytest.raises(cv.Invalid, match="only available on"):
-        audio_dac.CONFIG_SCHEMA(
-            {"model": "tas5805m", "raw_biquads": [{"coefficients": CUT}]}
-        )
+        audio_dac.CONFIG_SCHEMA({"model": "tas5805m", "dsp_filters": dsp_filters})
 
 
 def test_update_interval_never_is_an_error_with_raw_biquads(
@@ -319,19 +345,22 @@ def test_update_interval_never_is_an_error_with_raw_biquads(
     """The status poll retries a failed EQ write and restarts it after the amplifier is turned on."""
     set_core_config(PlatformFramework.ESP32_IDF)
     with pytest.raises(
-        cv.Invalid, match="update_interval cannot be never with raw_biquads"
+        cv.Invalid,
+        match="update_interval: never is not allowed with DSP filters; set a valid update_interval",
     ) as error:
         audio_dac.CONFIG_SCHEMA(
             {
                 "model": "tas5805m",
                 "update_interval": "never",
-                "raw_biquads": [{"coefficients": CUT}],
+                "dsp_filters": {"raw_biquads": [{"coefficients": CUT}]},
             }
         )
     assert error.value.path == ["update_interval"]
 
 
-@pytest.mark.parametrize("entries", [{}, {"raw_biquads": []}])
+@pytest.mark.parametrize(
+    "entries", [{}, {"dsp_filters": {}}, {"dsp_filters": {"raw_biquads": []}}]
+)
 def test_update_interval_never_without_raw_biquad_entries(
     set_core_config: SetCoreConfigCallable, entries: dict
 ) -> None:
