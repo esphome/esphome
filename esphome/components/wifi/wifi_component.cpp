@@ -873,12 +873,12 @@ void WiFiComponent::loop() {
     if (this->is_connected() != this->handled_connected_state_) {
 #ifdef USE_WIFI_DISCONNECT_TRIGGER
       if (this->handled_connected_state_) {
-        this->disconnect_trigger_.trigger();
+        this->on_disconnect_();
       }
 #endif
 #ifdef USE_WIFI_CONNECT_TRIGGER
       if (!this->handled_connected_state_) {
-        this->connect_trigger_.trigger();
+        this->on_connect_();
       }
 #endif
       this->handled_connected_state_ = this->is_connected();
