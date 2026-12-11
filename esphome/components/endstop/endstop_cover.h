@@ -27,7 +27,6 @@ class EndstopCover final : public cover::Cover, public Component {
 
  protected:
   void control(const cover::CoverCall &call) override;
-  void stop_prev_action_();
   bool is_open_() const { return this->open_endstop_binary_sensor_->state; }
   bool is_closed_() const { return this->close_endstop_binary_sensor_->state; }
   bool is_at_target_() const;
