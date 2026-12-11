@@ -1,0 +1,79 @@
+esphome:
+  name: tmpl-set-actions
+host:
+api:
+logger:
+
+# Each set_action logs the value it was given; the delays check the value survives the wait.
+# The number on_value log shows the optimistic state is published before the delayed action runs.
+number:
+  - platform: template
+    id: test_number
+    name: Test Number
+    optimistic: true
+    min_value: 0
+    max_value: 100
+    step: 0.5
+    initial_value: 0
+    on_value:
+      - logger.log:
+          format: "number on_value %.1f"
+          args: ["x"]
+    set_action:
+      - delay: 200ms
+      - logger.log:
+          format: "number set_action %.1f"
+          args: ["x"]
+
+text:
+  - platform: template
+    id: test_text
+    name: Test Text
+    optimistic: true
+    mode: text
+    max_length: 255
+    set_action:
+      - delay: 50ms
+      - logger.log:
+          format: "text set_action len=%u [%s]"
+          args: ["(unsigned) x.size()", "x.c_str()"]
+
+datetime:
+  - platform: template
+    id: test_date
+    type: date
+    name: Test Date
+    optimistic: true
+    set_action:
+      - delay: 50ms
+      - logger.log:
+          format: "date set_action %04d-%02d-%02d"
+          args: ["x.year", "x.month", "x.day_of_month"]
+  - platform: template
+    id: test_time
+    type: time
+    name: Test Time
+    optimistic: true
+    set_action:
+      - logger.log:
+          format: "time set_action %02d:%02d:%02d"
+          args: ["x.hour", "x.minute", "x.second"]
+  - platform: template
+    id: test_datetime
+    type: datetime
+    name: Test DateTime
+    optimistic: true
+    set_action:
+      - logger.log:
+          format: "datetime set_action %04d-%02d-%02d %02d:%02d:%02d"
+          args: ["x.year", "x.month", "x.day_of_month", "x.hour", "x.minute", "x.second"]
+
+# A fixed date and time, so the check does not depend on the time zone an epoch would need
+button:
+  - platform: template
+    id: set_datetime
+    name: Set DateTime
+    on_press:
+      - datetime.datetime.set:
+          id: test_datetime
+          datetime: "2024-02-29 23:59:58"
