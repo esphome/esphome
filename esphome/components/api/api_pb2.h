@@ -3757,7 +3757,7 @@ class ListEntitiesUpdateResponse final : public InfoResponseProtoMessage {
 class UpdateStateResponse final : public StateResponseProtoMessage {
  public:
   static constexpr uint16_t MESSAGE_TYPE = 117;
-  static constexpr uint8_t ESTIMATED_SIZE = 65;
+  static constexpr uint8_t ESTIMATED_SIZE = 83;
 #ifdef HAS_PROTO_MESSAGE_DUMP
   const LogString *message_name() const override { return LOG_STR("update_state_response"); }
 #endif
@@ -3770,6 +3770,8 @@ class UpdateStateResponse final : public StateResponseProtoMessage {
   StringRef title{nullptr, 0};            // null until set, encode only
   StringRef release_summary{nullptr, 0};  // null until set, encode only
   StringRef release_url{nullptr, 0};      // null until set, encode only
+  StringRef manifest_url{nullptr, 0};     // null until set, encode only
+  ProgmemStringRef chip_family{};
   static uint8_t *encode_msg(const void *self, uint8_t *pos PROTO_ENCODE_DEBUG_PARAM);
   uint8_t *encode(ProtoWriteBuffer &buffer PROTO_ENCODE_DEBUG_PARAM) const {
     return encode_msg(this, buffer.get_pos() PROTO_ENCODE_DEBUG_ARG);

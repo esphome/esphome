@@ -1,0 +1,9 @@
+packages:
+  base: !include update_base.yaml
+
+logger:
+
+update:
+  - id: !extend firmware_update
+    on_update_available:
+      - logger.log: available

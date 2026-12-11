@@ -1824,6 +1824,9 @@ uint16_t APIConnection::try_send_radio_frequency_info(EntityBase *entity, APICon
 }
 #endif
 
+// A flash string on ESP8266, a mergeable literal elsewhere; #undef after the device info reply
+#define PROGMEM_STRING_REF(s) ProgmemStringRef(ESPHOME_PSTR(s), sizeof(s) - 1)
+
 #ifdef USE_UPDATE
 uint16_t APIConnection::try_send_update_state(EntityBase *entity, APIConnection *conn, uint32_t remaining_size) {
   auto *update = static_cast<update::UpdateEntity *>(entity);
@@ -1840,6 +1843,12 @@ uint16_t APIConnection::try_send_update_state(EntityBase *entity, APIConnection 
     resp.title = StringRef(update->update_info.title);
     resp.release_summary = StringRef(update->update_info.summary);
     resp.release_url = StringRef(update->update_info.release_url);
+    // Only for notes the device dropped, so a client never fetches notes another build lists; clients before 1.21
+    // skip these fields
+    if (update->summary_dropped()) {
+      resp.manifest_url = StringRef(update->get_manifest_url());
+      resp.chip_family = PROGMEM_STRING_REF(ESPHOME_VARIANT);
+    }
   }
   return fill_and_encode_entity_state(update, resp, conn, remaining_size);
 }
@@ -1897,6 +1906,10 @@ void APIConnection::complete_authentication_() {
     this->send_time_request();
   }
 #endif
+#if defined(USE_UPDATE) && !defined(USE_UPDATE_SUMMARY)
+  if (!this->client_supports_api_version(1, 21))  // reads the release notes from the device, not the manifest
+    this->parent_->recheck_dropped_update_summaries();
+#endif
 #ifdef USE_ZWAVE_PROXY
   if (zwave_proxy::global_zwave_proxy != nullptr) {
     zwave_proxy::global_zwave_proxy->api_connection_authenticated(this);
@@ -1904,8 +1917,6 @@ void APIConnection::complete_authentication_() {
 #endif
 }
 
-// A flash string on ESP8266, a mergeable literal elsewhere; #undef after the device info reply
-#define PROGMEM_STRING_REF(s) ProgmemStringRef(ESPHOME_PSTR(s), sizeof(s) - 1)
 // One flash copy for the hello and device info replies
 static ProgmemStringRef esphome_version_ref() { return PROGMEM_STRING_REF(ESPHOME_VERSION); }
 
@@ -1922,7 +1933,7 @@ bool APIConnection::send_hello_response_(const HelloRequest &msg) {
 
   HelloResponse resp;
   resp.api_version_major = 1;
-  resp.api_version_minor = 20;
+  resp.api_version_minor = 21;
   // Send only the version string - the client only logs this for debugging and doesn't use it otherwise
   resp.server_info = esphome_version_ref();
   resp.name = StringRef(App.get_name());

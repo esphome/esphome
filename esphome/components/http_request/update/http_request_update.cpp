@@ -82,6 +82,7 @@ void HttpRequestUpdate::begin_check_(TaskResult *result) {
   result->update = this;
   result->source_url = this->source_url_;
   result->owns_source_url = this->source_url_owned_;
+  result->keep_summary = summary_needed();
   this->source_url_owned_ = false;
 }
 
@@ -168,7 +169,9 @@ void HttpRequestUpdate::update_task(void *params) {
 
     bool valid = false;
     {  // Scope to ensure JsonDocument is destroyed before deallocating buffer
-      valid = json::parse_json(data, read_index, [info](JsonObject root) -> bool {
+      // One pointer, so std::function keeps the lambda inline instead of on the heap
+      valid = json::parse_json(data, read_index, [result](JsonObject root) -> bool {
+        auto *info = &result->info;
         if (!root[ESPHOME_F("name")].is<const char *>() || !root[ESPHOME_F("version")].is<const char *>() ||
             !root[ESPHOME_F("builds")].is<JsonArray>()) {
           ESP_LOGE(TAG, "Manifest does not contain required fields");
@@ -196,8 +199,14 @@ void HttpRequestUpdate::update_task(void *params) {
             info->firmware_url = ota[ESPHOME_F("path")].as<std::string>();
             info->md5 = ota[ESPHOME_F("md5")].as<std::string>();
 
-            if (ota[ESPHOME_F("summary")].is<const char *>())
-              info->summary = ota[ESPHOME_F("summary")].as<std::string>();
+            auto summary = ota[ESPHOME_F("summary")];
+            if (summary.is<const char *>() && summary.as<const char *>()[0] != '\0') {  // "" counts as none
+              if (result->keep_summary) {
+                info->summary = summary.as<const char *>();
+              } else {
+                result->summary_dropped = true;
+              }
+            }
             if (ota[ESPHOME_F("release_url")].is<const char *>())
               info->release_url = ota[ESPHOME_F("release_url")].as<std::string>();
 
@@ -247,42 +256,50 @@ defer:
   // same thread as readers (API, MQTT, web server). This is a single defer for
   // both success and error paths to avoid multiple std::function instantiations.
   // Lambda captures only 2 pointers (8 bytes) — fits in std::function SBO on supported toolchains.
-  this_update->defer([this_update, result]() {
-#ifdef USE_ESP32
-    this_update->task_result_ = nullptr;
-    this_update->end_check_(result);
-#endif
-    if (result->error_str != nullptr) {
-      this_update->status_set_error(result->error_str);
-      delete result;
-      return;
-    }
-
-    // Determine new state on main loop (avoids extra lambda captures from task)
-    bool trigger_update_available = false;
-    update::UpdateState new_state;
-    if (result->info.latest_version.empty() || result->info.latest_version == result->info.current_version) {
-      new_state = update::UPDATE_STATE_NO_UPDATE;
-    } else {
-      new_state = update::UPDATE_STATE_AVAILABLE;
-      if (this_update->state_ != update::UPDATE_STATE_AVAILABLE) {
-        trigger_update_available = true;
-      }
-    }
-
-    this_update->update_info_ = std::move(result->info);
-    this_update->state_ = new_state;
-    delete result;  // Safe: moved-from state is valid for destruction
-
-    this_update->status_clear_error();
-    this_update->publish_state();
-
-    if (trigger_update_available) {
-      this_update->get_update_available_trigger()->trigger(this_update->update_info_);
-    }
-  });
+  this_update->defer([this_update, result]() { this_update->apply_check_(result); });
 
   UPDATE_RETURN;
+}
+
+void HttpRequestUpdate::apply_check_(TaskResult *result) {
+#ifdef USE_ESP32
+  this->task_result_ = nullptr;
+  this->end_check_(result);
+#endif
+  if (result->error_str != nullptr) {
+    this->status_set_error(result->error_str);
+    delete result;
+    return;
+  }
+
+  // Determine new state on main loop (avoids extra lambda captures from task)
+  bool trigger_update_available = false;
+  update::UpdateState new_state;
+  if (result->info.latest_version.empty() || result->info.latest_version == result->info.current_version) {
+    new_state = update::UPDATE_STATE_NO_UPDATE;
+  } else {
+    new_state = update::UPDATE_STATE_AVAILABLE;
+    if (this->state_ != update::UPDATE_STATE_AVAILABLE) {
+      trigger_update_available = true;
+    }
+  }
+
+  this->update_info_ = std::move(result->info);
+  if (this->update_info_.summary.empty())
+    std::string().swap(this->update_info_.summary);  // a move from a short string keeps the old buffer
+  this->state_ = new_state;
+  this->summary_dropped_ = result->summary_dropped;
+  delete result;  // Safe: moved-from state is valid for destruction
+
+  this->status_clear_error();
+  this->publish_state();
+
+  if (trigger_update_available) {
+    this->get_update_available_trigger()->trigger(this->update_info_);
+  }
+  // A client that reads the notes from the device connected while this check ran; its own recheck was refused
+  if (this->summary_dropped() && summary_needed())
+    this->update();
 }
 
 void HttpRequestUpdate::perform(bool force) {

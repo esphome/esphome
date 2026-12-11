@@ -911,5 +911,28 @@ void APIServer::send_action_response_json_(uint32_t action_call_id, bool success
 #endif  // USE_API_USER_DEFINED_ACTION_RESPONSES_JSON
 #endif  // USE_API_USER_DEFINED_ACTION_RESPONSES
 
+#ifdef USE_UPDATE
+// Remove in 2027.7.0, when only MQTT and automations keep the notes
+#ifndef USE_UPDATE_SUMMARY
+void APIServer::recheck_dropped_update_summaries() {
+  // Deferred: a check blocks the loop for its download on platforms without a task for it
+  this->defer(UPDATE_RECHECK_ID, []() {
+    for (auto *update : App.get_updates()) {
+      if (update->summary_dropped())
+        update->check();
+    }
+  });
+}
+#endif
+
+bool APIServer::update_summary_needed() const {
+  for (const auto &client : this->active_clients()) {
+    if (!client->client_supports_api_version(1, 21))  // 1.21 clients read the notes from the manifest
+      return true;
+  }
+  return false;
+}
+#endif
+
 }  // namespace esphome::api
 #endif

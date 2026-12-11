@@ -208,6 +208,14 @@ class APIServer final : public Component
   ESPHOME_ALWAYS_INLINE ActiveClientsView active_clients() const {
     return {this->clients_.data(), this->clients_.data() + this->api_connection_count_};
   }
+#ifdef USE_UPDATE
+  /// True while a connected client older than 1.21 needs the update release notes from the device
+  bool update_summary_needed() const;
+#ifndef USE_UPDATE_SUMMARY
+  /// Checks again each update entity whose last check dropped its release notes, for a client older than 1.21
+  void recheck_dropped_update_summaries();
+#endif
+#endif
 
 #ifdef USE_API_HOMEASSISTANT_STATES
   struct HomeAssistantStateSubscription {
@@ -324,6 +332,11 @@ class APIServer final : public Component
   /// checked at_client_limit_() first
   APIConnection *add_client_(std::unique_ptr<socket::Socket> sock);
   bool at_client_limit_() const { return this->api_connection_count_ >= MAX_API_CONNECTIONS; }
+  friend class testing::UpdateSummaryNeededTest;
+#if defined(USE_UPDATE) && !defined(USE_UPDATE_SUMMARY)
+  // Action call timeouts use their call id, which is never 0
+  static constexpr uint32_t UPDATE_RECHECK_ID = 0;
+#endif
 #ifdef USE_API_OUTGOING_CONNECTION
   // Returns the new connection, or nullptr (socket dropped) when at the limit
   APIConnection *add_outgoing_client_(std::unique_ptr<socket::Socket> sock);

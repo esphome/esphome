@@ -2798,6 +2798,10 @@ message UpdateStateResponse {
   string release_summary = 9;
   string release_url = 10;
   uint32 device_id = 11 [(field_ifdef) = "USE_DEVICES"];
+  // Set when an update is available and release_summary is empty: a 1.21+ client downloads the manifest
+  // and reads ota.summary of the build whose chipFamily equals chip_family
+  string manifest_url = 12;
+  string chip_family = 13 [(progmem) = true];
 }
 enum UpdateCommand {
   UPDATE_COMMAND_NONE = 0;

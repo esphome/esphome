@@ -26,6 +26,8 @@ struct TaskResult {
   update::UpdateInfo info;
   const LogString *error_str{nullptr};  // set on failure, nullptr on success
   bool owns_source_url{false};          // the check holds the buffer until it ends, see begin_check_()
+  bool keep_summary{false};             // decided on the main loop, see UpdateEntity::summary_needed()
+  bool summary_dropped{false};          // the manifest has release notes this check did not keep
 };
 
 class HttpRequestUpdate final : public update::UpdateEntity, public PollingComponent, public ota::OTAStateListener {
@@ -33,6 +35,9 @@ class HttpRequestUpdate final : public update::UpdateEntity, public PollingCompo
   void setup() override;
   void update() override;
 
+  bool summary_dropped() const override {
+    return this->summary_dropped_ && this->state_ == update::UPDATE_STATE_AVAILABLE;
+  }
   void perform(bool force) override;
   void check() override { this->update(); }
 
@@ -48,6 +53,7 @@ class HttpRequestUpdate final : public update::UpdateEntity, public PollingCompo
   void set_source_url(const std::string &source_url) { this->set_source_url(source_url.data(), source_url.size()); }
   void set_source_url(const char *source_url, size_t len);
   const char *get_source_url() const { return this->source_url_; }
+  const char *get_manifest_url() const override { return this->get_source_url(); }
 
   void set_request_parent(HttpRequestComponent *request_parent) { this->request_parent_ = request_parent; }
   void set_ota_parent(OtaHttpRequestComponent *ota_parent) { this->ota_parent_ = ota_parent; }
@@ -74,8 +80,11 @@ class HttpRequestUpdate final : public update::UpdateEntity, public PollingCompo
   // meantime cannot free it; end_check_() hands it back or frees it on the main loop.
   void begin_check_(TaskResult *result);
   void end_check_(TaskResult *result);
+  /// Main loop: takes the result of a check, then frees it
+  void apply_check_(TaskResult *result);
 
   bool source_url_owned_{false};  // source_url_ was copied by a run-time setter; sits in the padding above
+  bool summary_dropped_{false};   // the last check did not keep the manifest's release notes
   const char *source_url_{nullptr};
 };
 

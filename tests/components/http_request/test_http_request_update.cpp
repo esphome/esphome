@@ -1,8 +1,12 @@
 #include <gtest/gtest.h>
 
+#include <memory>
 #include <string>
 
 #include "esphome/components/http_request/update/http_request_update.h"
+#ifdef USE_API
+#include "esphome/components/api/api_server.h"
+#endif
 
 #if defined(__SANITIZE_ADDRESS__)
 #define HAS_ASAN
@@ -41,8 +45,27 @@ void expect_live(const char *buffer, const char *content) {
 // Friend of HttpRequestUpdate, so a check can be begun and ended without an HTTP fetch.
 class HttpRequestUpdateTest : public ::testing::Test {
  protected:
+#ifdef USE_API
+  // begin_check_ asks the API server whether a client still needs the summary; this one has no clients
+  void SetUp() override { this->server_ = std::make_unique<api::APIServer>(); }
+  void TearDown() override {
+    this->server_.reset();
+    api::global_api_server = nullptr;
+  }
+  std::unique_ptr<api::APIServer> server_;
+#endif
   static void begin_check(HttpRequestUpdate &update, TaskResult &result) { update.begin_check_(&result); }
   static void end_check(HttpRequestUpdate &update, TaskResult &result) { update.end_check_(&result); }
+  // Applies a finished check offering latest_version with the given release notes
+  static void apply_check(HttpRequestUpdate &update, const char *latest_version, const std::string &summary,
+                          bool summary_dropped = false) {
+    auto *result = new TaskResult();
+    result->info.current_version = "1.0.0";
+    result->info.latest_version = latest_version;
+    result->info.summary = summary;
+    result->summary_dropped = summary_dropped;
+    update.apply_check_(result);
+  }
 };
 
 TEST(HttpRequestUpdateSourceUrl, ConfigLiteralIsKeptByPointer) {
@@ -57,6 +80,14 @@ TEST(HttpRequestUpdateSourceUrl, RuntimeStringIsCopied) {
   update.set_source_url(url);
   EXPECT_NE(update.get_source_url(), url.c_str());
   EXPECT_STREQ(update.get_source_url(), url.c_str());
+}
+
+// The API sends this URL so the client reads the release notes from the manifest the device checks.
+TEST(HttpRequestUpdateSourceUrl, ManifestUrlFollowsTheSourceUrl) {
+  HttpRequestUpdate update;
+  const update::UpdateEntity &entity = update;
+  update.set_source_url_static(LITERAL);
+  EXPECT_EQ(entity.get_manifest_url(), LITERAL);
 }
 
 // Device firmware passes base_url.c_str() of a local and runs the update after the lambda returned.
@@ -85,6 +116,20 @@ TEST(HttpRequestUpdateSourceUrl, ConfigLiteralAfterRuntimeUrlDropsTheCopy) {
   update.set_source_url_static(LITERAL);
   EXPECT_EQ(update.get_source_url(), LITERAL);
   expect_freed(copy);
+}
+
+// A check keeps the release notes only when something on the device reads them
+TEST_F(HttpRequestUpdateTest, SummaryKeptOnlyWhenSomethingReadsIt) {
+  HttpRequestUpdate update;
+  update.set_source_url_static(LITERAL);
+  TaskResult result;
+  begin_check(update, result);
+#ifdef USE_UPDATE_SUMMARY
+  EXPECT_TRUE(result.keep_summary);  // MQTT or on_update_available reads it
+#else
+  EXPECT_FALSE(result.keep_summary);  // no API client older than 1.21 is connected
+#endif
+  end_check(update, result);
 }
 
 // The URL a check started with stays readable until the check ends, however often it is replaced in
@@ -136,6 +181,34 @@ TEST_F(HttpRequestUpdateTest, ConfigLiteralDuringACheckIsNeverFreed) {
   end_check(update, result);
   EXPECT_STREQ(LITERAL, "http://example.invalid/manifest.json");
   EXPECT_STREQ(update.get_source_url(), "http://example.invalid/runtime-manifest.json");
+}
+
+// A check that drops the notes frees the buffer an earlier check kept them in
+TEST_F(HttpRequestUpdateTest, DroppedNotesFreeTheEarlierBuffer) {
+  HttpRequestUpdate update;
+  update.set_source_url_static(LITERAL);
+  apply_check(update, "1.1.0", std::string(679, 'n'));
+  const char *kept = update.update_info.summary.data();
+  apply_check(update, "1.1.0", "", true);
+  EXPECT_TRUE(update.update_info.summary.empty());
+  EXPECT_LT(update.update_info.summary.capacity(), 679u);
+  expect_freed(kept);
+}
+
+// A client older than 1.21 brings the notes back with a new check only when one dropped them, not when the
+// manifest has none
+TEST_F(HttpRequestUpdateTest, SummaryDroppedOnlyWhenACheckDroppedNotes) {
+  HttpRequestUpdate update;
+  update.set_source_url_static(LITERAL);
+  const update::UpdateEntity &entity = update;
+  apply_check(update, "1.1.0", "notes");
+  EXPECT_FALSE(entity.summary_dropped());
+  apply_check(update, "1.1.0", "", true);
+  EXPECT_TRUE(entity.summary_dropped());
+  apply_check(update, "1.1.0", "");  // the manifest has no notes
+  EXPECT_FALSE(entity.summary_dropped());
+  apply_check(update, "1.0.0", "", true);  // up to date
+  EXPECT_FALSE(entity.summary_dropped());
 }
 
 }  // namespace esphome::http_request::testing

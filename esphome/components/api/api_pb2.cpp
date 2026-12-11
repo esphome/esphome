@@ -3949,6 +3949,8 @@ uint8_t *UpdateStateResponse::encode_msg(const void *self, uint8_t *__restrict__
 #ifdef USE_DEVICES
   pos = ProtoEncode::encode_uint32(pos PROTO_ENCODE_DEBUG_ARG, 11, msg.device_id);
 #endif
+  pos = ProtoEncode::encode_string(pos PROTO_ENCODE_DEBUG_ARG, 12, msg.manifest_url);
+  pos = ProtoEncode::encode_progmem_string(pos PROTO_ENCODE_DEBUG_ARG, 13, msg.chip_family);
   return pos;
 }
 uint32_t UpdateStateResponse::calc_size_msg(const void *self) {
@@ -3967,6 +3969,8 @@ uint32_t UpdateStateResponse::calc_size_msg(const void *self) {
 #ifdef USE_DEVICES
   size += ProtoSize::calc_uint32(1, msg.device_id);
 #endif
+  size += ProtoSize::calc_length(1, msg.manifest_url.size());
+  size += ProtoSize::calc_length(1, msg.chip_family.size());
   return size;
 }
 void UpdateCommandRequest::decode_field(void *self, uint32_t tag, const uint8_t *data, proto_varint_value_t scalar) {

@@ -3,6 +3,9 @@
 #include "esphome/core/controller_registry.h"
 #include "esphome/core/log.h"
 #include "esphome/core/progmem.h"
+#if defined(USE_API) && defined(USE_UPDATE)
+#include "esphome/components/api/api_server.h"
+#endif
 
 namespace esphome::update {
 
@@ -14,6 +17,16 @@ PROGMEM_STRING_TABLE(UpdateStateStrings, "UNKNOWN", "NO UPDATE", "UPDATE AVAILAB
 const LogString *update_state_to_string(UpdateState state) {
   return UpdateStateStrings::get_log_str(state, UpdateState::UPDATE_STATE_UNKNOWN);
 }
+
+#ifndef USE_UPDATE_SUMMARY
+bool UpdateEntity::summary_needed() {
+#if defined(USE_API) && defined(USE_UPDATE)  // the update component can be loaded with no update entity
+  return api::global_api_server->update_summary_needed();
+#else
+  return false;
+#endif
+}
+#endif
 
 void UpdateEntity::publish_state() {
   ESP_LOGV(TAG,
