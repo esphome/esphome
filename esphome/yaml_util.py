@@ -142,6 +142,15 @@ class ESPHomeDataBase:
             start.document, start.line + self.content_offset, start.column
         )
 
+    @property
+    def secret_name(self) -> str | None:
+        return getattr(self, "_secret_name", None)
+
+    @secret_name.setter
+    def secret_name(self, value: str) -> None:
+        # pylint: disable=attribute-defined-outside-init
+        self._secret_name = value
+
     def from_node(self, node):
         # pylint: disable=attribute-defined-outside-init
         self._esp_range = DocumentRange.from_marks(node.start_mark, node.end_mark)
@@ -993,7 +1002,7 @@ class ESPHomeLoaderMixin:
         # original !secret reference instead of whichever name was loaded last.
         val = make_data_base(val)
         if isinstance(val, ESPHomeDataBase):
-            val._secret_name = node.value
+            val.secret_name = node.value
         return val
 
     @_add_data_ref
@@ -1396,7 +1405,7 @@ def secrets_path_for(document: Path) -> Path:
 def is_secret(value):
     # A per-field name recorded by construct_secret wins over the value-keyed
     # _SECRET_VALUES, which collides when two secrets share the same value.
-    name = getattr(value, "_secret_name", None)
+    name = value.secret_name if isinstance(value, ESPHomeDataBase) else None
     if name is not None:
         return name
     try:
@@ -1561,7 +1570,9 @@ class ESPHomeDumper(yaml.SafeDumper):
         return node
 
     def represent_secret(self, value):
-        name = getattr(value, "_secret_name", None) or _SECRET_VALUES[str(value)]
+        name = (
+            value.secret_name if isinstance(value, ESPHomeDataBase) else None
+        ) or _SECRET_VALUES[str(value)]
         if _EMITTED_SECRET_NAMES is not None:
             _EMITTED_SECRET_NAMES.add(name)
         return self.represent_scalar(tag="!secret", value=name)
