@@ -146,12 +146,13 @@ bool AnalogGaugeReader::process_image_(const uint8_t *data, size_t len) {
       // A tolerance flattens off-colour pixels, leaving only the needle.
       const float tol = dial.color_tolerance;
       const float range = tol > 0.0f && tol < MAX_COLOR_DISTANCE ? tol : MAX_COLOR_DISTANCE;
+      const float scale = 255.0f / range;
       for (int i = 0; i < pixels; i++) {
         const float dr = static_cast<float>(gray[i * 3 + 0] - tr);
         const float dg = static_cast<float>(gray[i * 3 + 1] - tg);
         const float db = static_cast<float>(gray[i * 3 + 2] - tb);
         this->scratch_buffer_[i] =
-            static_cast<uint8_t>(std::min(sqrtf(dr * dr + dg * dg + db * db) * 255.0f / range, 255.0f));
+            static_cast<uint8_t>(std::min(sqrtf(dr * dr + dg * dg + db * db) * scale, 255.0f));
       }
       gray = this->scratch_buffer_;
     } else if (dial.process_channel != PROCESS_CHANNEL_GRAYSCALE) {
