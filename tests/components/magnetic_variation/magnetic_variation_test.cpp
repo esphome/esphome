@@ -91,6 +91,15 @@ TEST(MagneticVariation, MeasuresAcrossTheAntimeridian) {
   EXPECT_EQ(f.published, 1);
 }
 
+TEST(MagneticVariation, RecalculatesAfterLeavingAPole) {
+  Fixture f;
+  f.move(90.0f, 0.0f);
+  // About 1.1 km from the pole
+  f.move(89.99f, 0.0f);
+  EXPECT_EQ(f.published, 2);
+  EXPECT_FALSE(std::isnan(f.component.get_state()));
+}
+
 TEST(MagneticVariation, WaitsForBothCoordinates) {
   Fixture f;
   f.latitude.publish_state(-33.87f);

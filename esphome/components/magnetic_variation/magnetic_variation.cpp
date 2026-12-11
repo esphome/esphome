@@ -225,7 +225,7 @@ void MagneticVariationSensor::loop() {
   if (std::isnan(altitude))
     altitude = 0.0f;
   const float year = this->year_();
-  if (!std::isnan(this->latitude_)) {
+  if (!std::isnan(this->latitude_) && !std::isnan(this->state)) {
     // Distance by the equirectangular approximation: near enough over a few km
     const float north = (latitude - this->latitude_) * METERS_PER_DEGREE;
     float east_degrees = std::fabs(longitude - this->longitude_);
