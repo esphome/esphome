@@ -13,6 +13,7 @@ namespace {
 
 /// Votes edge pixels into a radial histogram, weighted by edge magnitude.
 constexpr int VOTE_MAGNITUDE_MIN = 40;
+constexpr int VOTE_MAGNITUDE_MIN_SQ = VOTE_MAGNITUDE_MIN * VOTE_MAGNITUDE_MIN;
 
 DetectionResult detect_hough(const uint8_t *filtered, const ScanWindow &window, float *scores) {
   if (filtered == nullptr || !window.valid())
@@ -45,7 +46,10 @@ DetectionResult detect_hough(const uint8_t *filtered, const ScanWindow &window, 
                      filtered[(y - 1) * window.width + (x + 1)] + filtered[(y + 1) * window.width + (x - 1)] +
                      2 * filtered[(y + 1) * window.width + x] + filtered[(y + 1) * window.width + (x + 1)];
 
-      const int magnitude = static_cast<int>(std::sqrt(static_cast<float>(gx * gx + gy * gy)));
+      const int magnitude_sq = gx * gx + gy * gy;
+      if (magnitude_sq <= VOTE_MAGNITUDE_MIN_SQ)
+        continue;
+      const int magnitude = static_cast<int>(std::sqrt(static_cast<float>(magnitude_sq)));
       if (magnitude <= VOTE_MAGNITUDE_MIN)
         continue;
 
