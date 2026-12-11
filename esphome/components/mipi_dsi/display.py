@@ -60,7 +60,7 @@ from esphome.const import (
 from esphome.final_validate import full_config
 from esphome.types import ConfigType
 
-from . import mipi_dsi_ns, models
+from . import mipi_dsi_ns, models, register_display_capabilities
 from .models import DsiDriverChip
 
 # Currently only ESP32-P4 is supported, so esp_ldo and psram are required
@@ -185,6 +185,13 @@ def _config_schema(config: ConfigType) -> ConfigType:
         or config.get(CONF_AUTO_CLEAR_ENABLED) is True,
         rotation=config.get(CONF_ROTATION, 0),
         draw_rounding=config.get(CONF_DRAW_ROUNDING, 0),
+    )
+    # Final validators in consumer components inspect these after ID resolution.
+    register_display_capabilities(
+        config[CONF_ID],
+        readback=get_color_depth(config) == 16,
+        transform=get_color_depth(config) == 16
+        and config[CONF_BYTE_ORDER] == BYTE_ORDER_LITTLE,
     )
     return config
 

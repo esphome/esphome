@@ -1,0 +1,15 @@
+packages:
+  display_config: !include owned.yaml
+
+external_components:
+  - source:
+      type: local
+      path: ../external_components
+
+display:
+  - platform: mipi_dsi
+    id: other
+    model: WAVESHARE-10.1-DSI-TOUCH-A
+
+fake_mipi_consumer:
+  display_id: panel
