@@ -25,7 +25,7 @@ void TcpListener::try_listen_(TcpClientLinkBase &link, uint8_t backlog) {
       return;
     }
   }
-  // Captured before close(), which can overwrite errno; closing a socket that failed to open is a no-op.
+  // Captured before close(), which can overwrite errno.
   int err = errno;
   this->listen_.close();
   ESP_LOGW(this->tag_, "Listen on %u failed: %d", link.port(), err);

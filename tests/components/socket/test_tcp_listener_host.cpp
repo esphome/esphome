@@ -47,7 +47,6 @@ class TcpListenerAccept : public ::testing::Test {
     EXPECT_EQ(sock.listen(1), 0);
     EXPECT_EQ(sock.getsockname(reinterpret_cast<struct sockaddr *>(&addr), &len), 0);
     EXPECT_EQ(sock.setblocking(false), 0);
-    this->listen_fd_ = sock.get_fd();
     return ntohs(addr.sin_port);
   }
   // A blocking connect to the loopback listener; it completes into the backlog.
@@ -60,7 +59,7 @@ class TcpListenerAccept : public ::testing::Test {
     addr.sin_port = htons(port);
     ASSERT_EQ(::connect(this->client_fd_, reinterpret_cast<struct sockaddr *>(&addr), sizeof(addr)), 0);
     // The stack may queue the connection for accept() a moment after connect() returns.
-    struct pollfd pfd{this->listen_fd_, POLLIN, 0};
+    struct pollfd pfd{this->listener_.listen_socket().get_fd(), POLLIN, 0};
     ASSERT_EQ(::poll(&pfd, 1, 1000), 1);
   }
 
@@ -80,7 +79,6 @@ class TcpListenerAccept : public ::testing::Test {
 
   TcpClientLink link_;
   ListenerUnderTest listener_;
-  int listen_fd_{-1};
   int client_fd_{-1};
 };
 
@@ -131,7 +129,8 @@ TEST_F(TcpListenerAccept, AcceptErrorRebuildsAfterTheBackoff) {
   this->listen_on_loopback();
   int not_a_socket = ::open("/dev/null", O_RDONLY);
   ASSERT_GE(not_a_socket, 0);
-  ASSERT_EQ(::dup2(not_a_socket, this->listen_fd_), this->listen_fd_);
+  const int listen_fd = this->listener_.listen_socket().get_fd();
+  ASSERT_EQ(::dup2(not_a_socket, listen_fd), listen_fd);
   ::close(not_a_socket);
   EXPECT_EQ(this->listener_.accept(this->link_), nullptr);
   EXPECT_FALSE(this->listener_.listening());
