@@ -43,7 +43,7 @@ bool direct_target(TriggerTargetOp op, const int *x) {
 
 bool automation_target(TriggerTargetOp op, const int *x) { return trigger_target_automation(&hold_automation, op, x); }
 
-// A top level const argument keeps the Automation path compiling: Ts is deduced from the Automation only
+// Automation<const int> must compile on the automation path
 class ConstValueAction : public Action<const int> {
  public:
   void play(const int &x) override { this->value = x; }
