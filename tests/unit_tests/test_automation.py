@@ -3870,10 +3870,29 @@ async def test_trigger_target_stoppable_ends_the_run_when_stopped() -> None:
             True,
             False,
         ),
+        (
+            [
+                {
+                    "repeat": {CONF_COUNT: 2, CONF_THEN: [_action("my.a", "act_a")]},
+                    CONF_TYPE_ID: ID(
+                        "act_r", is_declaration=True, type=RepeatAction, is_manual=False
+                    ),
+                }
+            ],
+            True,
+            False,
+        ),
         ([_action("my.a", "act_a")], False, False),
         ([_action("my.a", "act_a"), _delay("act_d")], False, True),
     ],
-    ids=["two_steps", "nested_if", "nested_while", "single_step", "delay"],
+    ids=[
+        "two_steps",
+        "nested_if",
+        "nested_while",
+        "nested_repeat",
+        "single_step",
+        "delay",
+    ],
 )
 async def test_trigger_target_stoppable_stop_checks(
     then: list[ConfigType], generation: bool, kept_automation: bool
