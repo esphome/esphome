@@ -369,3 +369,31 @@ def test_validate_config_suppresses_merge_warning(
     )
     # The queue is drained even when the warning is suppressed.
     assert yaml_util.take_dropped_merge_keys() == []
+
+
+def test_validate_config_no_warning_on_explicit_merge_override(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Overriding an anchor key directly next to `<<` does not log a merge warning."""
+    main = tmp_path / "main.yaml"
+    main.write_text(
+        "esphome:\n"
+        "  name: test\n"
+        "switch:\n"
+        "  - &base_switch\n"
+        "      platform: template\n"
+        "      name: Switch 1\n"
+        "  - <<: *base_switch\n"
+        "    name: Switch 2\n"
+    )
+    CORE.config_path = main
+    raw_config = yaml_util.load_yaml(main)
+
+    with caplog.at_level(logging.WARNING, logger="esphome.config"):
+        config.validate_config(raw_config, {})
+
+    assert not any(
+        "was dropped while processing a '<<' merge" in record.message
+        for record in caplog.records
+    )
+    assert yaml_util.take_dropped_merge_keys() == []
