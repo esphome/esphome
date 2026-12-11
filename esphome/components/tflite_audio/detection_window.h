@@ -40,6 +40,14 @@ class DetectionWindow {
     if (this->cool_off_ > 0 && (latest < cutoff || latest == 0))
       this->cool_off_--;
   }
+  /// True while the average is above the cutoff, with no cool-off: how a voice activity model gates.
+  bool exceeds(uint8_t cutoff) const { return this->sum_() > static_cast<uint32_t>(cutoff) * this->size_; }
+  uint8_t maximum() const {
+    uint8_t highest = 0;
+    for (size_t i = 0; i < this->size_; i++)
+      highest = this->probabilities_[i] > highest ? this->probabilities_[i] : highest;
+    return highest;
+  }
   /// True when a new probability lifts the average above the cutoff.
   bool detect(uint8_t cutoff) {
     if (!this->unread_ || this->cool_off_ > 0)

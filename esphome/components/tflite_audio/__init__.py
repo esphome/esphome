@@ -41,6 +41,8 @@ DOMAIN = "tflite_audio"
 AUTO_LOAD = ["ring_buffer", "tflite_micro_runtime"]
 DEPENDENCIES = ["microphone"]
 MULTI_CONF = True
+# Other components load it for its engine, without an entry of their own.
+MULTI_CONF_NO_DEFAULT = True
 
 # Streaming state and resource tensors are not part of the model, so the
 # generic estimator cannot size an audio arena.
@@ -55,10 +57,19 @@ CONF_FEATURES_STEP_SIZE = "features_step_size"
 CONF_INFERENCE_INTERVAL = "inference_interval"
 CONF_OUTPUT_INDEX = "output_index"
 CONF_ON_DETECTION = "on_detection"
+CONF_PREFER_INTERNAL_RAM = "prefer_internal_ram"
 CONF_PROBABILITY_CUTOFF = "probability_cutoff"
+CONF_RING_BUFFER_DURATION = "ring_buffer_duration"
 CONF_SLIDING_WINDOW_SIZE = "sliding_window_size"
 CONF_STOP_AFTER_DETECTION = "stop_after_detection"
+CONF_TASK_CORE = "task_core"
 CONF_WAKE_WORD = "wake_word"
+
+# The capture buffer holds at least one feature window and at most a second of audio
+RING_BUFFER_DURATION_SCHEMA = cv.All(
+    cv.positive_time_period_milliseconds,
+    cv.Range(min=cv.TimePeriod(milliseconds=120), max=cv.TimePeriod(seconds=1)),
+)
 
 TUNING_DEFAULTS = {
     CONF_PROBABILITY_CUTOFF: 0.9,
@@ -142,6 +153,11 @@ CONFIG_SCHEMA = cv.All(
             # Feature slices between two inferences of a model without internal state
             cv.Optional(CONF_INFERENCE_INTERVAL): cv.int_range(min=1, max=255),
             cv.Optional(CONF_TASK_STACK_IN_PSRAM): psram.validate_task_stack_in_psram,
+            # The task of the engine this entry joins; entries that differ get an engine each
+            cv.Optional(CONF_TASK_CORE, default=-1): cv.int_range(min=-1, max=1),
+            cv.Optional(CONF_RING_BUFFER_DURATION): RING_BUFFER_DURATION_SCHEMA,
+            # Place the tensor arena in internal RAM when it fits; the model data stays in flash
+            cv.Optional(CONF_PREFER_INTERNAL_RAM, default=False): cv.boolean,
             cv.Optional(CONF_ON_DETECTION): automation.validate_automation(single=True),
             cv.Optional(CONF_ON_RESULT): cv.invalid(
                 f"tflite_audio reports detections through {CONF_ON_DETECTION}"
@@ -192,6 +208,25 @@ def validate_model_io(model_path: Path, output_index: int = 0) -> None:
         )
 
 
+def validate_task_core(config: ConfigType, domain: str = DOMAIN) -> ConfigType:
+    """Reject task_core: 1 where the chip or the sdkconfig has no second core."""
+    if config[CONF_TASK_CORE] != 1:
+        return config
+    esp32.only_on_variant(
+        supported=[
+            esp32.VARIANT_ESP32,
+            esp32.VARIANT_ESP32S3,
+            esp32.VARIANT_ESP32P4,
+            esp32.VARIANT_ESP32H4,
+            esp32.VARIANT_ESP32S31,
+        ],
+        msg_prefix=f"{domain} task_core: 1",
+    )(config)
+    if esp32.user_sdkconfig_bool("CONFIG_FREERTOS_UNICORE"):
+        raise cv.Invalid("task_core: 1 requires FreeRTOS dual-core mode")
+    return config
+
+
 def _validate_model(config: ConfigType) -> ConfigType:
     final_validate(config)
     model_path, _ = resolve_model_source(config)
@@ -210,6 +245,7 @@ FINAL_VALIDATE_SCHEMA = cv.All(
         },
         extra=cv.ALLOW_EXTRA,
     ),
+    validate_task_core,
     _validate_model,
 )
 
@@ -223,6 +259,8 @@ def engine_key(config: ConfigType) -> tuple:
         tuple(source[CONF_CHANNELS]),
         source[CONF_GAIN_FACTOR],
         config[CONF_FEATURES_STEP_SIZE],
+        config[CONF_TASK_CORE],
+        str(config.get(CONF_RING_BUFFER_DURATION)),
     )
 
 
@@ -237,6 +275,10 @@ async def _engine_for(config: ConfigType) -> cg.MockObj:
     entries = [e for e in CORE.config[DOMAIN] if engine_key(e) == key]
     cg.add(engine.init_models(len(entries)))
     cg.add(engine.set_features_step_size(config[CONF_FEATURES_STEP_SIZE]))
+    if config[CONF_TASK_CORE] != -1:
+        cg.add(engine.set_task_core(config[CONF_TASK_CORE]))
+    if (duration := config.get(CONF_RING_BUFFER_DURATION)) is not None:
+        cg.add(engine.set_ring_buffer_duration_ms(duration.total_milliseconds))
     if any(e.get(CONF_TASK_STACK_IN_PSRAM) for e in entries):
         cg.add(engine.set_task_stack_in_psram(True))
         psram.request_external_task_stack()
@@ -269,6 +311,8 @@ async def to_code(config: ConfigType) -> None:
         cg.add(var.set_output_index(config[CONF_OUTPUT_INDEX]))
     if (interval := config.get(CONF_INFERENCE_INTERVAL)) is not None:
         cg.add(var.set_inference_interval(interval))
+    if config[CONF_PREFER_INTERNAL_RAM]:
+        cg.add(var.set_arena_prefer_internal(True))
     cg.add(var.set_preference_key(fnv1a_32bit_hash(f"{DOMAIN} {config[CONF_ID]}")))
     esp32.add_idf_component(name="esphome/esp-micro-speech-features", ref="1.2.3")
 

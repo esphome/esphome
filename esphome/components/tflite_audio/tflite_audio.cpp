@@ -60,6 +60,8 @@ void TFLiteAudio::dump_config() {
                 YESNO(this->enabled_.load()));
   if (this->inference_interval_ > 0)
     ESP_LOGCONFIG(TAG, "  Inference interval: %u slices", this->inference_interval_);
+  if (this->gate_ != nullptr)
+    ESP_LOGCONFIG(TAG, "  Gated by: %s", this->gate_->get_wake_word());
 }
 
 // Also called before setup(), from on_boot: loop() acts on the request once the component is set up.
@@ -80,13 +82,18 @@ void TFLiteAudio::loop() {
         LOG_STR_ARG(error == Error::ERROR_MODEL ? LOG_STR("could not load the model") : LOG_STR("inference failed")));
   }
 
+  if (this->blocked_.exchange(false))
+    ESP_LOGD(TAG, "Model predicts '%s', but the voice activity model doesn't", this->wake_word_);
   if (this->detected_.exchange(false) && this->should_listen_()) {
-    ESP_LOGD(TAG, "Detected '%s' with an average probability of %.2f", this->wake_word_,
-             this->detected_probability_.load() / 255.0f);
+    const uint8_t average = this->detected_probability_;
+    const uint8_t maximum = this->detected_maximum_;
+    ESP_LOGD(TAG, "Detected '%s' with sliding average probability %.2f and max probability %.2f", this->wake_word_,
+             average / 255.0f, maximum / 255.0f);
     if (this->stop_after_detection_)
       this->stop();
     // After stop(), so an automation can call start() again.
     this->wake_word_detected_trigger_.trigger(StringRef(this->wake_word_));
+    this->detection_callback_.call(average, maximum);
   }
 
   // An engine that failed after start() runs no task for anyone.
@@ -125,12 +132,20 @@ void TFLiteAudio::process_features(const int8_t *features) {
     this->fail_(Error::ERROR_INFERENCE);
     return;
   }
-  if (this->window_.detect(this->probability_cutoff_)) {
-    this->detected_probability_ = this->window_.average();
-    this->window_.reset();
-    this->detected_ = true;
+  this->above_cutoff_ = this->window_.exceeds(this->probability_cutoff_);
+  if (this->gate_only_ || !this->window_.detect(this->probability_cutoff_))
+    return;
+  if (this->gate_ != nullptr && !this->gate_->gate_open_()) {
+    // The window is kept, so the next probability tries again, as in micro_wake_word.
+    this->blocked_ = true;
     App.wake_loop_threadsafe();
+    return;
   }
+  this->detected_probability_ = this->window_.average();
+  this->detected_maximum_ = this->window_.maximum();
+  this->window_.reset();
+  this->detected_ = true;
+  App.wake_loop_threadsafe();
 }
 
 void TFLiteAudio::fail_(Error error) {
@@ -204,6 +219,7 @@ bool TFLiteAudio::load_streaming_model_() {
     return false;
   }
   this->window_.reset();
+  this->above_cutoff_ = false;
   return true;
 }
 
@@ -217,6 +233,7 @@ void TFLiteAudio::unload_streaming_model_() {
   this->detected_ = false;  // a detection of this session must not stop the next one
   this->variable_arena_.reset();
   this->input_.release();
+  this->above_cutoff_ = false;
 }
 
 bool TFLiteAudio::invoke_on_(const int8_t *features) {

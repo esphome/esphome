@@ -52,3 +52,11 @@ tflite_audio:
     features_step_size: 20
     output_index: 0
     inference_interval: 2
+  # The task, the capture buffer and the arena placement.
+  - id: test_audio_task
+    model: "../../components/tflite_audio/model.tflite"
+    microphone: audio_microphone
+    features_step_size: 30
+    task_core: 0
+    ring_buffer_duration: 500ms
+    prefer_internal_ram: true

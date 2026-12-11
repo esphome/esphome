@@ -33,7 +33,6 @@ constexpr uint32_t TASK_STACK_SIZE = 6144;
 #endif
 constexpr UBaseType_t TASK_PRIORITY = 3;
 constexpr uint32_t DATA_TIMEOUT_MS = 50;
-constexpr uint32_t RING_BUFFER_DURATION_MS = 120;
 constexpr uint32_t NO_AUDIO_WARNING_MS = 10000;
 
 void AudioEngine::setup() {
@@ -82,8 +81,14 @@ void AudioEngine::dump_config() {
   ESP_LOGCONFIG(TAG,
                 "TFLite Audio engine:\n"
                 "  Models: %zu\n"
-                "  Feature step size: %u ms",
-                this->models_.size(), this->features_step_size_);
+                "  Feature step size: %u ms\n"
+                "  Ring buffer: %u ms",
+                this->models_.size(), this->features_step_size_, this->ring_buffer_duration_ms_);
+  if (this->task_core_ == tskNO_AFFINITY) {
+    ESP_LOGCONFIG(TAG, "  Task core: any");
+  } else {
+    ESP_LOGCONFIG(TAG, "  Task core: %d", static_cast<int>(this->task_core_));
+  }
 }
 
 #ifdef USE_OTA_STATE_LISTENER
@@ -135,7 +140,7 @@ void AudioEngine::start_task_() {
     ESP_LOGE(TAG, "Could not set up the audio frontend");
     this->abort_models_();
   } else if (!this->task_.create(AudioEngine::inference_task, "tflite_audio", TASK_STACK_SIZE, this, TASK_PRIORITY,
-                                 this->task_stack_in_psram_)) {
+                                 this->task_stack_in_psram_, this->task_core_)) {
     ESP_LOGE(TAG, "Could not create the inference task");
     FrontendFreeStateContents(&this->frontend_state_);
     this->abort_models_();
@@ -162,7 +167,8 @@ void AudioEngine::run_() {
   const auto &stream_info = this->microphone_source_->get_audio_stream_info();
   const size_t bytes_per_frame = stream_info.frames_to_bytes(1);
   // A multiple of the frame size, so the wrap boundary never splits a sample.
-  const size_t buffer_size = (stream_info.ms_to_bytes(RING_BUFFER_DURATION_MS) / bytes_per_frame) * bytes_per_frame;
+  const size_t buffer_size =
+      (stream_info.ms_to_bytes(this->ring_buffer_duration_ms_) / bytes_per_frame) * bytes_per_frame;
   std::shared_ptr<ring_buffer::RingBuffer> buffer = ring_buffer::RingBuffer::create(buffer_size);
   std::unique_ptr<audio::RingBufferAudioSource> source;
   if (buffer != nullptr) {

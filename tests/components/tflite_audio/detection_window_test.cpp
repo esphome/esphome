@@ -87,4 +87,35 @@ TEST(DetectionWindowTest, AZeroCutoffStillEndsTheCoolOff) {
   EXPECT_TRUE(window.detect(0));
 }
 
+TEST(DetectionWindowTest, ExceedsFollowsTheAverageWithoutTheCoolOff) {
+  DetectionWindow window;
+  window.init(2);
+  window.add(255);
+  EXPECT_FALSE(window.exceeds(CUTOFF));  // the other slot of the window is still empty
+  window.add(255);
+  EXPECT_TRUE(window.exceeds(CUTOFF));  // with the cool-off still running
+  window.add(0);
+  EXPECT_FALSE(window.exceeds(CUTOFF));
+  window.add(CUTOFF + 1);
+  window.add(CUTOFF + 1);
+  EXPECT_TRUE(window.exceeds(CUTOFF));
+  window.add(CUTOFF);
+  window.add(CUTOFF);
+  EXPECT_FALSE(window.exceeds(CUTOFF));  // an average equal to the cutoff is not above it
+}
+
+TEST(DetectionWindowTest, MaximumIsTheHighestProbabilityOfTheWindow) {
+  DetectionWindow window;
+  window.init(3);
+  EXPECT_EQ(window.maximum(), 0);
+  window.add(10);
+  window.add(200);
+  window.add(30);
+  EXPECT_EQ(window.maximum(), 200);
+  window.add(40);
+  window.add(50);
+  window.add(60);
+  EXPECT_EQ(window.maximum(), 60);  // the old high left the window
+}
+
 }  // namespace esphome::tflite_audio::testing

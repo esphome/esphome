@@ -55,6 +55,10 @@ class AudioEngine final : public Component
   void set_microphone_source(microphone::MicrophoneSource *source) { this->microphone_source_ = source; }
   void set_features_step_size(uint8_t ms) { this->features_step_size_ = ms; }
   void set_task_stack_in_psram(bool in_psram) { this->task_stack_in_psram_ = in_psram; }
+  /// The audio the capture buffer holds, from 120 ms (one feature window) to 1 s.
+  void set_ring_buffer_duration_ms(uint16_t ms) { this->ring_buffer_duration_ms_ = ms; }
+  /// The core the task runs on; tskNO_AFFINITY lets the scheduler choose.
+  void set_task_core(BaseType_t core) { this->task_core_ = core; }
 
  protected:
   static void inference_task(void *params);
@@ -76,6 +80,8 @@ class AudioEngine final : public Component
   EventGroupHandle_t event_group_{nullptr};
   StaticTask task_;
 
+  BaseType_t task_core_{tskNO_AFFINITY};
+  uint16_t ring_buffer_duration_ms_{120};
   uint8_t features_step_size_{10};
   bool task_exists_{false};
   bool task_stack_in_psram_{false};

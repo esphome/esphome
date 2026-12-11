@@ -16,6 +16,7 @@
 #include "esphome/core/string_ref.h"
 
 #include <atomic>
+#include <functional>
 
 namespace esphome::tflite_audio {
 
@@ -53,6 +54,18 @@ class TFLiteAudio final : public tflite_micro_runtime::TFLiteMicroHelper {
   /// feature slices, once the window is full. 0 runs it once per full stride, as a streaming model needs.
   void set_inference_interval(uint8_t interval) { this->inference_interval_ = interval; }
   void set_preference_key(uint32_t key);
+  /// A voice activity model that must hear speech for a detection to count. It gates only while it listens.
+  void set_gate(TFLiteAudio *gate) { this->gate_ = gate; }
+  /// Only track whether the average is above the cutoff, for the models this one gates; never detect.
+  void set_gate_only(bool gate_only) { this->gate_only_ = gate_only; }
+  /// Called on the main loop for each detection, with the window's average and highest probability (0-255).
+  void add_on_detection_callback(std::function<void(uint8_t average, uint8_t maximum)> &&callback) {
+    this->detection_callback_.add(std::move(callback));
+  }
+  const char *get_wake_word() const { return this->wake_word_; }
+  uint8_t get_probability_cutoff() const { return this->probability_cutoff_; }
+  /// While the window's average is above the cutoff. Updated on the engine's task after each inference.
+  bool is_above_cutoff() const { return this->above_cutoff_; }
   Trigger<StringRef> *get_wake_word_detected_trigger() { return &this->wake_word_detected_trigger_; }
 
   /// True while the model waits for the task to load it.
@@ -88,10 +101,14 @@ class TFLiteAudio final : public tflite_micro_runtime::TFLiteMicroHelper {
   void fail_(Error error);
   void set_enabled_(bool enabled);
   bool should_listen_() const { return this->wanted_ && this->enabled_; }
+  /// On the task: whether a model gated by this one may detect. A gate that does not listen lets everything pass.
+  bool gate_open_() const { return this->state_ != State::STATE_DETECTING || this->above_cutoff_; }
 
   AudioEngine *engine_{nullptr};
   const char *wake_word_{""};
   Trigger<StringRef> wake_word_detected_trigger_;
+  CallbackManager<void(uint8_t, uint8_t)> detection_callback_;
+  TFLiteAudio *gate_{nullptr};
   DetectionWindow window_;
   RAMUniquePtr<uint8_t[]> variable_arena_;
   size_t sliding_window_size_{5};
@@ -105,10 +122,14 @@ class TFLiteAudio final : public tflite_micro_runtime::TFLiteMicroHelper {
   std::atomic<uint8_t> enabled_{1};
   std::atomic<uint8_t> detected_{0};
   std::atomic<uint8_t> detected_probability_{0};
+  std::atomic<uint8_t> detected_maximum_{0};
+  std::atomic<uint8_t> blocked_{0};
+  std::atomic<bool> above_cutoff_{false};
 
   uint8_t output_index_{0};
   uint8_t inference_interval_{0};
   bool output_int8_{false};
+  bool gate_only_{false};
   uint8_t probability_cutoff_{229};
   bool stop_after_detection_{true};
 };

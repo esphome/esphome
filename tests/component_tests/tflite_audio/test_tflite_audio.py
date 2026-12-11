@@ -165,6 +165,7 @@ def _entry(**changes: object) -> dict:
     return {
         "microphone": source | {"gain_factor": 1, "id": object()},
         "features_step_size": 10,
+        "task_core": -1,
     } | changes
 
 
@@ -182,11 +183,12 @@ def test_models_on_one_microphone_share_an_engine() -> None:
         ("channels", [1]),
         ("gain_factor", 4),
         ("features_step_size", 20),
+        ("task_core", 1),
+        ("ring_buffer_duration", cv.TimePeriod(milliseconds=500)),
     ],
 )
 def test_different_audio_needs_its_own_engine(option: str, value: object) -> None:
     changed = _entry()
-    (changed if option == "features_step_size" else changed["microphone"])[option] = (
-        value
-    )
+    microphone_options = ("microphone", "channels", "gain_factor")
+    (changed["microphone"] if option in microphone_options else changed)[option] = value
     assert tflite_audio.engine_key(changed) != tflite_audio.engine_key(_entry())
