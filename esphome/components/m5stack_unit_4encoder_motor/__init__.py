@@ -36,7 +36,7 @@ MOTOR_MODES = MotorMode.options(
 EncoderMode = m5stack_unit_4encoder_motor_ns.enum("EncoderMode", is_class=True)
 ENCODER_MODES = EncoderMode.options("ab", "ba", prefix="ENCODER_MODE_")
 
-# The device starts with all gains at zero, so a closed loop does nothing until they are set
+# Required: the unit's stored gains are generic defaults, not tuned for the motor wired to it
 PID_SCHEMA = cv.Schema(
     {
         cv.Required(CONF_P): cv.uint8_t,
