@@ -1,6 +1,10 @@
 import esphome.codegen as cg
 from esphome.components import sensor
-from esphome.components.const import CONF_NOISE_FLOOR, CONF_SAMPLE_INTERVAL
+from esphome.components.const import (
+    CONF_NOISE_FLOOR,
+    CONF_PREAMBLE_DETECT,
+    CONF_SAMPLE_INTERVAL,
+)
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_ID,
@@ -75,6 +79,12 @@ def _final_validate(config: ConfigType) -> ConfigType:
         raise cv.Invalid(
             f"Without LoRa modulation the radio needs a '{CONF_SYNC_VALUE}', so that the sensor can tell when a "
             "packet is arriving and not count its power as noise",
+            path=[CONF_LR2021_ID],
+        )
+    if radio[CONF_MODULATION] != "LORA" and radio[CONF_PREAMBLE_DETECT] == 0:
+        raise cv.Invalid(
+            f"Without LoRa modulation the radio needs a nonzero '{CONF_PREAMBLE_DETECT}', so that the sensor "
+            "does not count a packet's preamble as noise",
             path=[CONF_LR2021_ID],
         )
     return config
