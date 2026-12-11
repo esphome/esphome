@@ -13,6 +13,8 @@ const char ASCII_LF = 0x0A;
 void Sim800LComponent::update() {
   if (this->watch_dog_++ == 2) {
     this->state_ = STATE_INIT;
+    // A reply that never came must not block the restart below
+    this->expect_ack_ = false;
     this->write(26);
     // The module may have restarted, enable DTMF detection again
     this->dtmf_ready_ = false;
@@ -84,6 +86,9 @@ void Sim800LComponent::parse_cmd_(std::string message) {
         this->call_state_ = 6;
         this->call_disconnected_callback_.call();
       }
+      // Only the final result of ATD or ATA; otherwise unsolicited, e.g. before the OK of ATH
+      if (this->state_ != STATE_DIALING2 && this->state_ != STATE_ATA_SENT)
+        return;
     } else if (message.starts_with("+DTMF:")) {
       // Unsolicited DTMF key report: "+DTMF: <key>[,<duration>]"
       size_t start = message.find_first_not_of(' ', 6);
@@ -133,11 +138,6 @@ void Sim800LComponent::parse_cmd_(std::string message) {
         if (message == "RING") {
           // Incoming call...
           this->state_ = STATE_PARSE_CLIP;
-        } else if (message == "NO CARRIER") {
-          if (this->call_state_ != 6) {
-            this->call_state_ = 6;
-            this->call_disconnected_callback_.call();
-          }
         } else if (message.starts_with("+CUSD:")) {
           // Incoming USSD MESSAGE
           this->state_ = STATE_CHECK_USSD;
@@ -467,7 +467,8 @@ void Sim800LComponent::loop() {
       this->line_reader_.log_if_overflowed(TAG);
     }
   });
-  if (state_ == STATE_INIT && this->registered_ &&
+  // While a reply is due, only update() on its interval may run the watchdog
+  if (state_ == STATE_INIT && this->registered_ && !this->expect_ack_ &&
       (this->call_state_ != 6  // A call is in progress
        || this->send_pending_ || this->dial_pending_ || this->connect_pending_ || this->disconnect_pending_)) {
     this->update();
