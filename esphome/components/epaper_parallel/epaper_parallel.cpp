@@ -31,7 +31,7 @@ static constexpr uint32_t FRONT_PORCH_CLOCKS = 12;
 static constexpr uint32_t FRAME_TIMEOUT_MS = 1000;
 
 void EPaperParallel::setup() {
-  this->setup_control_();
+  this->setup_control();
   const size_t buffer_size = this->buffer_size_();
   RAMAllocator<uint8_t> allocator(RAMAllocator<uint8_t>::ALLOC_EXTERNAL);
   this->buffer_ = allocator.allocate(buffer_size);
@@ -66,7 +66,7 @@ void EPaperParallel::setup() {
   esp_lcd_rgb_panel_config_t config{};
   for (auto &pin : config.data_gpio_nums)
     pin = GPIO_NUM_NC;
-  const uint8_t inverted_pin = this->configure_bus_(config);
+  const uint8_t inverted_pin = this->configure_bus(config);
   const uint16_t line_length = this->line_words_ + this->line_prefix_words_;
   config.clk_src = LCD_CLK_SRC_DEFAULT;
   config.timings.pclk_hz = this->pixel_clock_;
@@ -150,10 +150,10 @@ bool EPaperParallel::teardown() {
 
 void EPaperParallel::on_powerdown() {
   if (this->state_ != UpdateState::UPDATE_STATE_IDLE) {
-    this->set_panel_outputs_(false);
+    this->set_panel_outputs(false);
     this->state_ = UpdateState::UPDATE_STATE_IDLE;
   }
-  this->powerdown_control_();
+  this->powerdown_control();
 }
 
 void EPaperParallel::dump_config() {
@@ -171,7 +171,7 @@ void EPaperParallel::dump_config() {
       this->data_pins_[0], this->data_pins_[1], this->data_pins_[2], this->data_pins_[3], this->data_pins_[4],
       this->data_pins_[5], this->data_pins_[6], this->data_pins_[7], this->pclk_pin_, this->sph_pin_, this->ckv_pin_,
       this->ckv_high_clocks_, this->full_update_every_);
-  this->dump_control_config_();
+  this->dump_control_config();
 }
 
 void EPaperParallel::update_transform_() {
@@ -267,7 +267,7 @@ void EPaperParallel::start_update_() {
   // Called from update() after the drawing, so not the cached loop time, which predates the drawing
   this->update_start_ = millis();
   this->frame_count_ = 0;
-  this->request_power_(true);
+  this->request_power(true);
   this->state_ = UpdateState::UPDATE_STATE_POWERING_UP;
   this->high_freq_.start();
   this->enable_loop();
@@ -284,7 +284,7 @@ void EPaperParallel::loop() {
       return;
 
     case UpdateState::UPDATE_STATE_POWERING_UP:
-      if (this->power_failed_()) {
+      if (this->power_failed()) {
         this->status_set_warning(LOG_STR("Panel power failed"));
         // update() counted this one as done, so a full update it started would be lost
         this->updates_since_full_ = this->full_update_every_;
@@ -292,12 +292,12 @@ void EPaperParallel::loop() {
         this->state_ = UpdateState::UPDATE_STATE_IDLE;
         return;
       }
-      if (!this->power_good_())
+      if (!this->power_good())
         return;
       ESP_LOGV(TAG, "Panel power up took %" PRIu32 " ms", App.get_loop_component_start_time() - this->update_start_);
       this->status_clear_warning();
-      this->set_panel_outputs_(true);
-      this->prepare_frames_();
+      this->set_panel_outputs(true);
+      this->prepare_frames();
       this->pass_index_ = 0;
       this->phase_index_ = 0;
       this->load_phase_();
@@ -357,8 +357,8 @@ bool EPaperParallel::advance_phase_() {
 void EPaperParallel::load_phase_() { this->encoder_.load(this->passes_[this->pass_index_], this->phase_index_); }
 
 void EPaperParallel::finish_update_(bool shown) {
-  this->set_panel_outputs_(false);
-  this->request_power_(false);
+  this->set_panel_outputs(false);
+  this->request_power(false);
   if (shown) {
     memcpy(this->previous_, this->buffer_, this->buffer_size_());
   } else {

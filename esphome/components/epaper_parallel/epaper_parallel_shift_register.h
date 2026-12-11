@@ -23,15 +23,15 @@ class EPaperParallelShiftRegister final : public EPaperParallel {
   }
 
  protected:
-  void setup_control_() override;
-  uint8_t configure_bus_(esp_lcd_rgb_panel_config_t &config) override;
-  void request_power_(bool on) override;
-  // The register switches the power on in request_power_()
-  bool power_good_() const override { return true; }
-  void set_panel_outputs_(bool on) override;
-  void prepare_frames_() override;
-  void dump_control_config_() override;
-  void powerdown_control_() override;
+  void setup_control() override;
+  uint8_t configure_bus(esp_lcd_rgb_panel_config_t &config) override;
+  void request_power(bool on) override;
+  // The register switches the power on in request_power()
+  bool power_good() const override { return true; }
+  void set_panel_outputs(bool on) override;
+  void prepare_frames() override;
+  void dump_control_config() override;
+  void powerdown_control() override;
 
   // Takes the register inputs from the LCD, the strobe first, so a frame still running cannot latch a value it
   // has only partly shifted in
@@ -43,7 +43,7 @@ class EPaperParallelShiftRegister final : public EPaperParallel {
   std::array<uint8_t, 3> register_pins_{};
   // The row latch words at the start of each line after the first
   alignas(4) std::array<uint16_t, ConfigRegister::LATCH_WORDS> prefix_words_{};
-  // Every bus word of the first line, built once in configure_bus_()
+  // Every bus word of the first line, built once in configure_bus()
   std::vector<uint32_t> first_line_words_;
   // What the register outputs now, without LE
   uint8_t value_{0};

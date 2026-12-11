@@ -16,16 +16,16 @@ ESPHOME_LOG_TAG(TAG, "epaper_parallel");
 
 // Between updates, as the LilyGo driver leaves it: the supply on, STV low
 static constexpr uint8_t IDLE_VALUE = CONFIG_POWER_ENABLE | CONFIG_POWER_DISABLE;
-// During frames, which is what request_power_(true) and set_panel_outputs_(true) leave
+// During frames, which is what request_power(true) and set_panel_outputs(true) leave
 static constexpr uint8_t RUN_VALUE =
     CONFIG_POWER_ENABLE | CONFIG_NEG_POWER | CONFIG_POS_POWER | CONFIG_STV | CONFIG_MODE | CONFIG_OE;
 
-void EPaperParallelShiftRegister::setup_control_() {
+void EPaperParallelShiftRegister::setup_control() {
   // The register comes up in an unknown state, which may have the panel supply on
   this->write_register_(IDLE_VALUE);
 }
 
-uint8_t EPaperParallelShiftRegister::configure_bus_(esp_lcd_rgb_panel_config_t &config) {
+uint8_t EPaperParallelShiftRegister::configure_bus(esp_lcd_rgb_panel_config_t &config) {
   // LE and STV come from the register, and SPH is the inverted data line, active for the pixel words
   config.hsync_gpio_num = GPIO_NUM_NC;
   config.de_gpio_num = GPIO_NUM_NC;
@@ -77,7 +77,7 @@ void EPaperParallelShiftRegister::write_register_(uint8_t value) {
   this->value_ = value;
 }
 
-void EPaperParallelShiftRegister::request_power_(bool on) {
+void EPaperParallelShiftRegister::request_power(bool on) {
   // The order and delays of the LilyGo driver, about 0.7 ms in all. On board v2.3 and v2.4 only the supply switch is
   // connected; the outputs named for the boost converter and the rails are not.
   uint8_t value = this->value_;
@@ -105,14 +105,15 @@ void EPaperParallelShiftRegister::request_power_(bool on) {
   }
 }
 
-void EPaperParallelShiftRegister::set_panel_outputs_(bool on) {
+void EPaperParallelShiftRegister::set_panel_outputs(bool on) {
   constexpr uint8_t outputs = CONFIG_OE | CONFIG_MODE;
   this->write_register_(on ? this->value_ | outputs : this->value_ & ~outputs);
 }
 
-void EPaperParallelShiftRegister::prepare_frames_() {
-  if (this->value_ != RUN_VALUE)
+void EPaperParallelShiftRegister::prepare_frames() {
+  if (this->value_ != RUN_VALUE) {
     ESP_LOGW(TAG, "Config register is 0x%02X before the frames, which write 0x%02X", this->value_, RUN_VALUE);
+  }
   // The strobe last, so the LCD drives it only once data and clock are its own
   for (size_t i = 0; i != this->register_pins_.size(); i++) {
     esp_rom_gpio_connect_out_signal(this->register_pins_[i], soc_lcd_rgb_signals[0].data_sigs[CONFIG_DATA_LINE + i],
@@ -121,14 +122,14 @@ void EPaperParallelShiftRegister::prepare_frames_() {
   this->on_gpio_ = false;
 }
 
-void EPaperParallelShiftRegister::powerdown_control_() {
+void EPaperParallelShiftRegister::powerdown_control() {
   if (this->value_ & (CONFIG_POS_POWER | CONFIG_NEG_POWER))
-    this->request_power_(false);
+    this->request_power(false);
   // Every output low, as the LilyGo driver leaves the register for deep sleep, which also turns the supply off
   this->write_register_(0);
 }
 
-void EPaperParallelShiftRegister::dump_control_config_() {
+void EPaperParallelShiftRegister::dump_control_config() {
   ESP_LOGCONFIG(TAG, "  Config register data pin: %u, clock pin: %u, strobe pin: %u", this->register_pins_[0],
                 this->register_pins_[1], this->register_pins_[2]);
 }

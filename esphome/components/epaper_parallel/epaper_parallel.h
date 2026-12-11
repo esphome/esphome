@@ -84,20 +84,20 @@ class EPaperParallel : public display::Display {
   static constexpr uint16_t INVERTED_BIT = 1 << INVERTED_DATA_LINE;
 
   // Puts the control lines into a known state, first thing in setup()
-  virtual void setup_control_() {}
+  virtual void setup_control() {}
   // Sets the sync, DE and upper data lines of the bus, and the line words below; returns the pin of the inverted
   // data line
-  virtual uint8_t configure_bus_(esp_lcd_rgb_panel_config_t &config) = 0;
-  // Starts or ends the panel power; power_good_() and power_failed_() tell how a start went
-  virtual void request_power_(bool on) = 0;
-  virtual bool power_good_() const = 0;
-  virtual bool power_failed_() const { return false; }
-  virtual void set_panel_outputs_(bool on) = 0;
+  virtual uint8_t configure_bus(esp_lcd_rgb_panel_config_t &config) = 0;
+  // Starts or ends the panel power; power_good() and power_failed() tell how a start went
+  virtual void request_power(bool on) = 0;
+  virtual bool power_good() const = 0;
+  virtual bool power_failed() const { return false; }
+  virtual void set_panel_outputs(bool on) = 0;
   // Called once the outputs are on, before the first frame of an update
-  virtual void prepare_frames_() {}
-  virtual void dump_control_config_() = 0;
+  virtual void prepare_frames() {}
+  virtual void dump_control_config() = 0;
   // Called last as the device powers down, also when setup() never ran
-  virtual void powerdown_control_() {}
+  virtual void powerdown_control() {}
 
   int get_width_internal() override { return this->width_; }
   int get_height_internal() override { return this->height_; }
@@ -123,7 +123,7 @@ class EPaperParallel : public display::Display {
   // Frees what setup() allocated, after it failed part way
   void release_();
 
-  // Set by configure_bus_(). Bus words before the pixels of each line but the first, read 32 bits at a time.
+  // Set by configure_bus(). Bus words before the pixels of each line but the first, read 32 bits at a time.
   uint16_t line_prefix_words_{0};
   const uint32_t *line_prefix_{nullptr};
   // When set, every bus word of the first line, which then carries no pixels

@@ -25,13 +25,13 @@ class EPaperParallelTPS65185 final : public EPaperParallel {
   void set_mode_pin(GPIOPin *pin) { this->mode_pin_ = pin; }
 
  protected:
-  void setup_control_() override;
-  uint8_t configure_bus_(esp_lcd_rgb_panel_config_t &config) override;
-  void request_power_(bool on) override { this->pmic_->request_power(on); }
-  bool power_good_() const override;
-  bool power_failed_() const override;
-  void set_panel_outputs_(bool on) override;
-  void dump_control_config_() override;
+  void setup_control() override;
+  uint8_t configure_bus(esp_lcd_rgb_panel_config_t &config) override;
+  void request_power(bool on) override { this->pmic_->request_power(on); }
+  bool power_good() const override;
+  bool power_failed() const override;
+  void set_panel_outputs(bool on) override;
+  void dump_control_config() override;
 
   tps65185::TPS65185 *pmic_{nullptr};
   GPIOPin *oe_pin_{nullptr};
