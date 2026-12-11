@@ -334,6 +334,12 @@ class VoiceAssistant final : public Component {
         [this, code = std::move(code), message = std::move(message)]() { this->error_callback_.call(code, message); });
 #endif
   }
+  // Literals: this plus two pointers fits the scheduler's inline storage, no heap box
+  void defer_error_(const char *code, const char *message) {
+#ifdef USE_VOICE_ASSISTANT_ERROR_CALLBACK
+    this->defer([this, code, message]() { this->error_callback_.call(code, message); });
+#endif
+  }
   void fire_error_(const char *code, const char *message) {
 #ifdef USE_VOICE_ASSISTANT_ERROR_CALLBACK
     this->error_callback_.call(code, message);
