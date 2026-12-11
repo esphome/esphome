@@ -20,6 +20,7 @@ from esphome.bundle import add_bundle_file
 import esphome.codegen as cg
 from esphome.components import esp32, microphone, ota, psram
 from esphome.components.http_request import validate_url
+from esphome.components.micro_wake_word import CONF_ON_WAKE_WORD_DETECTED
 from esphome.components.tflite_audio import (
     CONF_ENGINE_ID,
     CONF_INFERENCE_INTERVAL,
@@ -43,7 +44,10 @@ from esphome.components.tflite_micro_runtime import (
     declare_model,
     final_validate as runtime_final_validate,
 )
-from esphome.components.tflite_micro_runtime.schema import CONF_COMPRESSED
+from esphome.components.tflite_micro_runtime.schema import (
+    CONF_COMPRESSED,
+    TENSOR_ARENA_SIZE_SCHEMA,
+)
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_DEBUG,
@@ -78,7 +82,6 @@ DOMAIN = "tflite_wake_word"
 CONF_DETECTOR_ID = "detector_id"
 CONF_FEATURE_STEP_SIZE = "feature_step_size"
 CONF_MODELS = "models"
-CONF_ON_WAKE_WORD_DETECTED = "on_wake_word_detected"
 CONF_SLIDING_WINDOW_AVERAGE_SIZE = "sliding_window_average_size"
 CONF_VAD = "vad"
 
@@ -172,7 +175,7 @@ MANIFEST_SCHEMA_V2 = cv.Schema(
         cv.Required(KEY_MICRO): cv.Schema(
             {
                 cv.Required(CONF_FEATURE_STEP_SIZE): FEATURES_STEP_RANGE,
-                cv.Required(CONF_TENSOR_ARENA_SIZE): cv.positive_int,
+                cv.Required(CONF_TENSOR_ARENA_SIZE): TENSOR_ARENA_SIZE_SCHEMA,
                 cv.Required(CONF_PROBABILITY_CUTOFF): cv.percentage,
                 cv.Required(CONF_SLIDING_WINDOW_SIZE): SLIDING_WINDOW_RANGE,
                 cv.Required(KEY_MINIMUM_ESPHOME_VERSION): cv.All(
@@ -211,12 +214,12 @@ def _validate_manifest_version(manifest_data):
     if manifest_version := manifest_data.get(KEY_VERSION):
         if manifest_version == 1:
             try:
-                MANIFEST_SCHEMA_V1(manifest_data)
+                return MANIFEST_SCHEMA_V1(manifest_data)
             except cv.Invalid as e:
                 raise cv.Invalid(f"Invalid manifest file: {e}") from e
         elif manifest_version == 2:
             try:
-                MANIFEST_SCHEMA_V2(manifest_data)
+                return MANIFEST_SCHEMA_V2(manifest_data)
             except cv.Invalid as e:
                 raise cv.Invalid(f"Invalid manifest file: {e}") from e
         else:
@@ -352,7 +355,6 @@ MODEL_SOURCE_SCHEMA = cv.Any(
 
 _BASE_MODEL_SCHEMA = cv.Schema(
     {
-        cv.GenerateID(CONF_ID): cv.declare_id(WakeWordModel),
         cv.Optional(CONF_MODEL): MODEL_SOURCE_SCHEMA,
         cv.Optional(CONF_PROBABILITY_CUTOFF): cv.percentage,
         cv.Optional(CONF_SLIDING_WINDOW_SIZE): SLIDING_WINDOW_RANGE,
@@ -365,6 +367,8 @@ _BASE_MODEL_SCHEMA = cv.Schema(
 
 MODEL_SCHEMA = _BASE_MODEL_SCHEMA.extend(
     {
+        # The voice activity model has no id, so no action can name it
+        cv.GenerateID(CONF_ID): cv.declare_id(WakeWordModel),
         # The VAD model has a default; a wake word does not
         cv.Required(CONF_MODEL): MODEL_SOURCE_SCHEMA,
         # The class to detect, for a model with several output classes
@@ -469,8 +473,9 @@ CONFIG_SCHEMA = cv.All(
                 min_channels=1,
                 max_channels=1,
             ),
-            cv.Optional(CONF_MODELS, default=[]): cv.ensure_list(
-                cv.maybe_simple_value(MODEL_SCHEMA, key=CONF_MODEL)
+            cv.Required(CONF_MODELS): cv.All(
+                cv.ensure_list(cv.maybe_simple_value(MODEL_SCHEMA, key=CONF_MODEL)),
+                cv.Length(min=1),
             ),
             cv.Optional(CONF_ON_WAKE_WORD_DETECTED): automation.validate_automation(
                 single=True
@@ -506,7 +511,7 @@ def _load_model_data(manifest_path: Path):
     if not isinstance(manifest, dict):
         raise cv.Invalid(f"The manifest {manifest_path} must contain a JSON object")
 
-    _validate_manifest_version(manifest)
+    manifest = _validate_manifest_version(manifest)
 
     model_path = manifest_path.parent / manifest[CONF_MODEL]
     if not model_path.is_file():

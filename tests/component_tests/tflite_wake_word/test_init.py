@@ -12,6 +12,7 @@ from esphome.components.tflite_wake_word import (
     CONFIG_SCHEMA,
     LOCAL_SCHEMA,
     MODEL_SCHEMA,
+    VAD_MODEL_SCHEMA,
     _convert_manifest_v1_to_v2,
     _download_http_models,
     _load_model_data,
@@ -43,7 +44,7 @@ def test_ring_buffer_duration_is_absent_by_default(
     set_core_config: SetCoreConfigCallable,
 ) -> None:
     set_core_config(PlatformFramework.ESP32_IDF)
-    assert CONF_RING_BUFFER_DURATION not in CONFIG_SCHEMA({})
+    assert CONF_RING_BUFFER_DURATION not in CONFIG_SCHEMA({"models": ["okay_nabu"]})
 
 
 @pytest.mark.parametrize(
@@ -54,7 +55,9 @@ def test_ring_buffer_duration_is_configurable(
     duration: str, expected_ms: int, set_core_config: SetCoreConfigCallable
 ) -> None:
     set_core_config(PlatformFramework.ESP32_IDF)
-    config = CONFIG_SCHEMA({CONF_RING_BUFFER_DURATION: duration})
+    config = CONFIG_SCHEMA(
+        {"models": ["okay_nabu"], CONF_RING_BUFFER_DURATION: duration}
+    )
     assert config[CONF_RING_BUFFER_DURATION].total_milliseconds == expected_ms
 
 
@@ -64,7 +67,7 @@ def test_ring_buffer_duration_schema_rejects_out_of_range(
 ) -> None:
     set_core_config(PlatformFramework.ESP32_IDF)
     with pytest.raises(cv.Invalid):
-        CONFIG_SCHEMA({CONF_RING_BUFFER_DURATION: duration})
+        CONFIG_SCHEMA({"models": ["okay_nabu"], CONF_RING_BUFFER_DURATION: duration})
 
 
 def _registered_files() -> list[Path]:
@@ -154,7 +157,7 @@ def test_task_core_and_arena_options_are_those_of_micro_wake_word(
     set_core_config: SetCoreConfigCallable,
 ) -> None:
     set_core_config(PlatformFramework.ESP32_IDF)
-    config = CONFIG_SCHEMA({})
+    config = CONFIG_SCHEMA({"models": ["okay_nabu"]})
     assert config["task_core"] == -1
     assert config["prefer_internal_ram"] is False
     assert config["stop_after_detection"] is True
@@ -265,3 +268,19 @@ def test_a_manifest_cannot_download_outside_its_folder(
     with pytest.raises(cv.MultipleInvalid, match="outside its folder"):
         _download_http_models(config)
     assert not [f for f in downloads if "escape" in str(f)]
+
+
+def test_at_least_one_wake_word_model_is_required() -> None:
+    with pytest.raises(cv.Invalid):
+        CONFIG_SCHEMA({"models": []})
+
+
+def test_the_voice_activity_model_declares_no_id_for_actions_to_use() -> None:
+    assert "id" not in VAD_MODEL_SCHEMA({})
+
+
+def test_the_manifest_values_are_the_normalised_ones() -> None:
+    manifest = _validate_manifest_version(
+        {**MANIFEST, "micro": {**MANIFEST["micro"], "probability_cutoff": "90%"}}
+    )
+    assert manifest["micro"]["probability_cutoff"] == pytest.approx(0.9)
