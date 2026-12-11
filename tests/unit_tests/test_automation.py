@@ -3853,7 +3853,7 @@ async def test_trigger_target_pointer_argument_stays_const_pointer() -> None:
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("apply_actions")
 async def test_trigger_target_stoppable_ends_the_run_when_stopped() -> None:
-    """A stoppable all inline target runs its steps itself and returns once its generation moves on."""
+    """A stoppable all inline target runs its steps itself and returns once a stop moves its generation on."""
     conf = _automation_conf(_action("my.a", "act_a"), _action("my.b", "act_b"))
 
     target = await build_trigger_target([(cg.int_, "x")], conf, stoppable=True)
@@ -3867,14 +3867,29 @@ async def test_trigger_target_stoppable_ends_the_run_when_stopped() -> None:
         "static uint8_t esphome__generation; "
         "if (esphome__op == ::TriggerTargetOp::TRIGGER_TARGET_OP_STOP) { "
         "esphome__generation++; return false; } "
-        "if (esphome__op != ::TriggerTargetOp::TRIGGER_TARGET_OP_TRIGGER) return false; "
-        "const std::remove_cvref_t<int> & x = *esphome__arg_x; "
-        "const uint8_t esphome__run = ++esphome__generation; "
+        "const uint8_t esphome__run = esphome__generation; "
+        "[[maybe_unused]] const std::remove_cvref_t<int> & x = *esphome__arg_x; "
         "{ ::comp->do_a(); } "
         "if (esphome__generation != esphome__run) return false; "
         "{ ::comp->do_b(); } return false; }" in text
     )
     assert "esphome__running" not in text
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("apply_actions")
+async def test_trigger_target_stoppable_running_check_runs_nothing() -> None:
+    """Asking a stoppable target whether it runs returns before its steps."""
+    conf = _automation_conf(_action("my.a", "act_a"), _action("my.b", "act_b"))
+
+    await build_trigger_target([], conf, checks_running=True, stoppable=True)
+
+    assert (
+        "esphome__generation++; return false; } "
+        "if (esphome__op != ::TriggerTargetOp::TRIGGER_TARGET_OP_TRIGGER) return false; "
+        "const uint8_t esphome__run = esphome__generation;"
+        in _squash(CORE.cpp_global_section)
+    )
 
 
 @pytest.mark.asyncio
