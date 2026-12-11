@@ -2,7 +2,6 @@
 
 #include "sx127x_reg.h"
 #include "esphome/components/spi/spi.h"
-#include "esphome/core/automation.h"
 #include "esphome/core/component.h"
 #include "esphome/core/hal.h"
 #include "esphome/core/helpers.h"
@@ -160,7 +159,11 @@ class SX127x final : public Component,
   // The power on the channel, in dBm, while the radio listens with no packet arriving, which is the noise floor;
   // NAN while it sends, sleeps or receives a packet
   float get_rssi_instant();
-  Trigger<ByteView, float, float> *get_packet_trigger() { return &this->packet_trigger_; }
+#ifdef USE_SX127X_PACKET_TRIGGER
+  // Runs the on_packet automation after the listeners
+  using PacketCallback = void (*)(const ByteView &, const float &, const float &);
+  void set_on_packet(PacketCallback callback) { this->on_packet_ = callback; }
+#endif
 
  protected:
   // Settings as last applied by configure(), used by sends and reception
@@ -227,7 +230,9 @@ class SX127x final : public Component,
   void discard_too_long_(uint32_t length);
   void finish_long_packet_();
 #endif
-  Trigger<ByteView, float, float> packet_trigger_;
+#ifdef USE_SX127X_PACKET_TRIGGER
+  PacketCallback on_packet_{nullptr};
+#endif
   std::vector<SX127xListener *> listeners_;
   alignas(4) std::array<uint8_t, SX127X_PACKET_BUFFER_SIZE> packet_;
   std::vector<uint8_t> sync_value_;
