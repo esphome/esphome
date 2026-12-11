@@ -369,13 +369,11 @@ class APIServer final : public Component
 #endif
   }
 #endif  // USE_API_HOMEASSISTANT_STATES
-  inline void destroy_socket_() { this->socket_.close(); }
   /// Log the failure, drop the listen socket, and mark the component failed
   /// unless this build can still dial out
   void socket_failed_(const LogString *msg);
-  // Kept in this object rather than on the heap; closed until setup() opens it
-  socket::ListenSocket socket_;
-  // Pointers and pointer-like types first (4 bytes each)
+  socket::ListenSocket socket_;  // closed until setup() opens it
+  // Pointers and pointer-like types next (4 bytes each)
 #ifdef USE_API_CLIENT_CONNECTED_TRIGGER
   ClientCallback client_connected_callback_;
 #endif

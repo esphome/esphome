@@ -57,7 +57,7 @@ APIServer::APIServer() { global_api_server = this; }
 
 void APIServer::socket_failed_(const LogString *msg) {
   ESP_LOGW(TAG, "Socket %s: errno %d", LOG_STR_ARG(msg), errno);
-  this->destroy_socket_();
+  this->socket_.close();
 #ifdef USE_API_OUTGOING_CONNECTION
   // Dial-out needs no listener; degrade instead of stopping the component
   this->status_set_error(LOG_STR("listen socket failed"));
@@ -800,7 +800,7 @@ void APIServer::on_shutdown() {
   this->shutting_down_ = true;
 
   // Close the listening socket to prevent new connections
-  this->destroy_socket_();
+  this->socket_.close();
 #ifdef USE_API_OUTGOING_CONNECTION
   this->outgoing_conn_.on_shutdown();
 #endif
