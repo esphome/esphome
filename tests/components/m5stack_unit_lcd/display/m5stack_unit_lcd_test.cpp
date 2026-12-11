@@ -343,21 +343,46 @@ TEST(M5StackUnitLCDDiff, SeparatedDirtyRowsGetSeparateWindows) {
             (std::vector<uint8_t>{CMD_CASET, 100, 104, CMD_RASET, 100, 100}));
 }
 
-TEST(M5StackUnitLCDDiff, RegionSpanIsUnionOfRowSpans) {
+TEST(M5StackUnitLCDDiff, OverlappingRowSpansShareOneWindowAroundTheirUnion) {
   Fixture f;
   f.boot();
   f.display.set_writer([](display::Display &it) {
-    it.draw_pixel_at(2, 20, Color(255, 255, 255));
-    it.draw_pixel_at(50, 21, Color(255, 255, 255));
+    it.horizontal_line(2, 20, 47, Color(255, 255, 255));  // x 2 to 48
+    it.horizontal_line(4, 21, 47, Color(255, 255, 255));  // x 4 to 50
   });
   f.display.update();
   f.drain();
 
   const auto px = f.bus.pixel_writes();
-  ASSERT_EQ(px.size(), 1u);
+  ASSERT_FALSE(px.empty());
+  EXPECT_EQ(std::count_if(px.begin(), px.end(), [](const Transaction &t) { return t.has_window(); }), 1);
   EXPECT_EQ(std::vector<uint8_t>(px[0].written.begin(), px[0].written.begin() + 6),
             (std::vector<uint8_t>{CMD_CASET, 2, 50, CMD_RASET, 20, 21}));
-  EXPECT_EQ(px[0].pixel_count(), 49u * 2);
+  EXPECT_EQ(f.bus.pixels_sent(), 49u * 2);
+  EXPECT_TRUE(f.panel_in_sync());
+}
+
+TEST(M5StackUnitLCDDiff, FarApartSpansInConsecutiveRowsGetWindowsOfTheirOwn) {
+  // One pixel per row, at alternate ends. A window around them all would be the whole screen.
+  Fixture f;
+  f.boot();
+  f.display.set_writer([](display::Display &it) {
+    for (int y = 0; y < PANEL_HEIGHT; y++)
+      it.draw_pixel_at(y % 2 == 0 ? 0 : PANEL_WIDTH - 1, y, Color(255, 255, 255));
+  });
+  f.display.update();
+  f.drain();
+  EXPECT_EQ(f.bus.pixels_sent(), static_cast<size_t>(PANEL_HEIGHT));
+  EXPECT_TRUE(f.panel_in_sync());
+}
+
+TEST(M5StackUnitLCDDiff, DiagonalLineIsNotSentAsItsBoundingBox) {
+  Fixture f;
+  f.boot();
+  f.display.set_writer([](display::Display &it) { it.line(0, 0, 99, 99, Color(255, 255, 255)); });
+  f.display.update();
+  f.drain();
+  EXPECT_LT(f.bus.pixels_sent(), 4u * 100) << "its bounding box is 10000 px";
   EXPECT_TRUE(f.panel_in_sync());
 }
 
@@ -584,7 +609,7 @@ TEST(M5StackUnitLCDFlowControl, DoesNotQueryPanelWhileCreditRemains) {
   f.bus.clear();
   f.display.update();
   f.drain();
-  // The probe in update() refreshes the credit; 64 px then fit without asking again.
+  // The probe that starts the pass refreshes the credit, and 64 px then fit without asking again.
   EXPECT_EQ(f.bus.query_count(CMD_READ_BUFCOUNT), 1u);
 }
 
@@ -599,7 +624,9 @@ TEST(M5StackUnitLCDFlowControl, CreditIsConsumedByPixelDataAndRefilled) {
   EXPECT_GE(f.bus.query_count(CMD_READ_BUFCOUNT), 20u);
 }
 
-TEST(M5StackUnitLCDFlowControl, GivesUpWaitingAfterTimeoutAndContinues) {
+TEST(M5StackUnitLCDFlowControl, QueueThatNeverDrainsIsTreatedAsALostUnit) {
+  // The unit does not check its queue for overflow, so no pixels go out without credit. A unit
+  // that answers but stops working through its queue is redrawn once it takes commands again.
   Fixture f;
   f.bus.bufcount = 1;  // the lowest count the unit reports
   f.boot();
@@ -609,10 +636,19 @@ TEST(M5StackUnitLCDFlowControl, GivesUpWaitingAfterTimeoutAndContinues) {
   f.display.loop();
   Fixture::at(499);
   f.display.loop();
-  EXPECT_TRUE(f.bus.pixel_writes().empty());
+  EXPECT_TRUE(f.display.is_transfer_pending());
   Fixture::at(500);
   f.display.loop();
-  EXPECT_EQ(f.bus.pixel_writes().size(), 1u) << "after the timeout the driver must not stall forever";
+  EXPECT_TRUE(f.bus.pixel_writes().empty());
+  EXPECT_FALSE(f.display.is_transfer_pending());
+  EXPECT_TRUE(f.display.status_has_warning());
+
+  f.bus.bufcount = 255;  // working again
+  f.display.update();
+  f.drain();
+  EXPECT_EQ(f.bus.pixels_sent(), FRAME_PIXELS);
+  EXPECT_TRUE(f.panel_in_sync());
+  EXPECT_FALSE(f.display.status_has_warning());
 }
 
 TEST(M5StackUnitLCDFlowControl, SettingsCommandsLeaveTheWaitTimerAlone) {
@@ -632,11 +668,15 @@ TEST(M5StackUnitLCDFlowControl, SettingsCommandsLeaveTheWaitTimerAlone) {
   f.display.update();
   f.display.loop();
   f.display.loop();
-  EXPECT_TRUE(f.bus.pixel_writes().empty()) << "the transfer must wait for the unit, not time out at once";
+  EXPECT_TRUE(f.bus.pixel_writes().empty());
+  EXPECT_TRUE(f.display.is_transfer_pending()) << "the transfer must wait for the unit, not time out at once";
 
+  Fixture::at(1499);
+  f.display.loop();
+  EXPECT_TRUE(f.display.is_transfer_pending());
   Fixture::at(1500);
   f.display.loop();
-  EXPECT_EQ(f.bus.pixel_writes().size(), 1u);
+  EXPECT_FALSE(f.display.is_transfer_pending()) << "the wait started with the transfer";
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -652,17 +692,20 @@ TEST(M5StackUnitLCDErrors, FailedWriteIsRetriedWithFreshWindow) {
   f.display.loop();
   EXPECT_TRUE(f.display.status_has_warning());
   EXPECT_TRUE(f.display.is_transfer_pending());
-  const auto attempts = f.bus.pixel_writes();
-  ASSERT_EQ(attempts.size(), 1u);
+  ASSERT_EQ(f.bus.pixel_writes().size(), 1u);
 
   f.bus.fail_writes = false;
   f.bus.clear();
   f.drain();
   EXPECT_FALSE(f.display.status_has_warning());
+  // The failed write may have reached the panel in part, so its row goes out again in full.
   const auto retries = f.bus.pixel_writes();
-  ASSERT_EQ(retries.size(), 1u);
-  EXPECT_TRUE(retries[0].has_window()) << "the panel's write pointer is unknown after a failure";
-  EXPECT_EQ(retries[0].written, attempts[0].written) << "the same pixels must be resent";
+  ASSERT_FALSE(retries.empty());
+  EXPECT_EQ(std::vector<uint8_t>(retries[0].written.begin(), retries[0].written.begin() + 6),
+            (std::vector<uint8_t>{CMD_CASET, 0, PANEL_WIDTH - 1, CMD_RASET, 3, 3}))
+      << "the panel's write pointer is unknown after a failure";
+  EXPECT_EQ(f.bus.pixels_sent(), static_cast<size_t>(PANEL_WIDTH));
+  EXPECT_TRUE(f.panel_in_sync());
 
   // A single failure is not a lost unit: the next update sends nothing extra.
   f.bus.clear();
@@ -672,7 +715,7 @@ TEST(M5StackUnitLCDErrors, FailedWriteIsRetriedWithFreshWindow) {
   EXPECT_TRUE(f.panel_in_sync());
 }
 
-TEST(M5StackUnitLCDErrors, MidRegionFailureResendsOnlyUnsentPixels) {
+TEST(M5StackUnitLCDErrors, MidRegionFailureResendsTheRowsOfTheFailedWrite) {
   Fixture f;
   f.boot();
   // Two full rows in one region (270 px). Let the first chunks land, then fail one mid-row.
@@ -693,16 +736,38 @@ TEST(M5StackUnitLCDErrors, MidRegionFailureResendsOnlyUnsentPixels) {
   f.drain();
   EXPECT_FALSE(f.display.is_transfer_pending());
 
-  // Row 0 and the start of row 1 were mirrored as they were sent; only the pixels that never
-  // made it are dirty again, and they go out with a fresh window.
+  // Row 0 was mirrored as it was sent and does not go out again. The failed write may have
+  // reached part of row 1, so all of row 1 is sent again, with a fresh window.
   const auto px = f.bus.pixel_writes();
-  ASSERT_EQ(px.size(), 1u);
-  const auto resend_x = static_cast<uint8_t>(sent_ok - PANEL_WIDTH);
+  ASSERT_FALSE(px.empty());
   EXPECT_EQ(std::vector<uint8_t>(px[0].written.begin(), px[0].written.begin() + 6),
-            (std::vector<uint8_t>{CMD_CASET, resend_x, PANEL_WIDTH - 1, CMD_RASET, 1, 1}));
-  EXPECT_EQ(px[0].pixel_count(), total - sent_ok);
-  EXPECT_EQ(px[0].pixels(), rgb565_bytes(255, 255, 255, total - sent_ok));
+            (std::vector<uint8_t>{CMD_CASET, 0, PANEL_WIDTH - 1, CMD_RASET, 1, 1}));
+  EXPECT_EQ(f.bus.pixels_sent(), static_cast<size_t>(PANEL_WIDTH));
   EXPECT_TRUE(f.panel_in_sync());
+}
+
+TEST(M5StackUnitLCDErrors, FailedWriteThatReachedThePanelIsResentWhenTheFrameChangesBack) {
+  // The shadow copy still holds the old pixels after a failed write, but the panel may show the
+  // new ones. If the next frame brings back the old pixels, only the failed rows give that away.
+  Fixture f;
+  f.boot();
+  f.display.set_writer([](display::Display &it) { it.horizontal_line(0, 3, 4, Color(255, 255, 255)); });
+  f.display.update();
+  f.drain();
+  ASSERT_TRUE(f.panel_in_sync());
+
+  f.bus.fail_after_pixel_writes = 0;
+  f.bus.deliver_failed_writes = true;
+  f.display.set_writer([](display::Display &it) { it.horizontal_line(0, 3, 4, Color(255, 0, 0)); });
+  f.display.update();
+  f.display.loop();  // the red line reaches the panel, but the write reports a failure
+  ASSERT_TRUE(f.display.is_transfer_pending());
+  f.bus.fail_after_pixel_writes = -1;
+
+  f.display.set_writer([](display::Display &it) { it.horizontal_line(0, 3, 4, Color(255, 255, 255)); });
+  f.display.update();
+  f.drain();
+  EXPECT_TRUE(f.panel_in_sync()) << "the red line must not stay on the panel";
 }
 
 TEST(M5StackUnitLCDErrors, FailedSettingsCommandIsSentAgainAtTheNextUpdate) {
@@ -713,7 +778,50 @@ TEST(M5StackUnitLCDErrors, FailedSettingsCommandIsSentAgainAtTheNextUpdate) {
   f.bus.fail_writes = false;
   EXPECT_EQ(f.bus.panel.brightness, 255);
   f.display.update();
+  f.drain();
   EXPECT_EQ(f.bus.panel.brightness, 51);
+}
+
+TEST(M5StackUnitLCDErrors, SettingsLostMidTransferAreSentAgainBeforeMorePixels) {
+  Fixture f;
+  f.boot();
+  f.bus.delay_per_write_ms = 12;  // one chunk per loop()
+  f.display.set_writer([](display::Display &it) { draw_noise(it, 7); });
+  f.display.update();
+  f.display.loop();
+  ASSERT_TRUE(f.display.is_transfer_pending());
+
+  f.bus.fail_next = 1;
+  f.display.set_brightness(0.2f);  // -> 51, lost on the bus
+  ASSERT_EQ(f.bus.panel.brightness, 255);
+  f.display.loop();
+  EXPECT_EQ(f.bus.panel.brightness, 51) << "the settings must not wait for the transfer to end";
+  EXPECT_TRUE(f.display.is_transfer_pending());
+
+  f.bus.delay_per_write_ms = 0;
+  f.drain();
+  EXPECT_TRUE(f.panel_in_sync());
+}
+
+TEST(M5StackUnitLCDErrors, CreditQueriesBetweenFailedWritesDoNotResetTheCount) {
+  // Writes that keep failing add up to a lost unit, even while the unit answers credit queries.
+  Fixture f;
+  f.boot();
+  f.display.set_writer([](display::Display &it) { draw_noise(it, 8, 4); });
+  f.bus.bufcount = 60;  // credit for one chunk, then a query that says to wait
+  f.bus.fail_writes = true;
+  Fixture::at(0);
+  f.display.update();
+  f.display.loop();  // the probe, then a chunk that fails
+  f.display.loop();  // a credit query that answers
+  ASSERT_EQ(f.bus.pixel_writes().size(), 1u);
+  ASSERT_TRUE(f.display.is_transfer_pending());
+
+  f.bus.bufcount = 255;
+  f.drain();
+  EXPECT_EQ(f.bus.pixel_writes().size(), 3u) << "three failed writes in a row mean the unit is gone";
+  EXPECT_FALSE(f.display.is_transfer_pending());
+  EXPECT_TRUE(f.display.status_has_warning());
 }
 
 TEST(M5StackUnitLCDConnection, UnpluggedMidTransferStopsRetrying) {
@@ -746,7 +854,9 @@ TEST(M5StackUnitLCDConnection, UnpluggedWhileIdleIsNoticedAtTheNextUpdate) {
 
   f.bus.unplugged = true;
   f.bus.clear();
-  f.display.update();  // the probe fails three times in a row, so the unit is marked as gone
+  f.display.update();
+  EXPECT_TRUE(f.bus.log.empty()) << "update() only renders, and loop() checks the unit";
+  EXPECT_EQ(f.drain(), 3) << "one check per loop iteration, so the main loop is not held up";
   EXPECT_EQ(f.bus.query_count(CMD_READ_BUFCOUNT), 3u);
   EXPECT_TRUE(f.display.status_has_warning());
   EXPECT_FALSE(f.display.is_transfer_pending());
@@ -791,6 +901,7 @@ TEST(M5StackUnitLCDConnection, ReplugRedrawsEverythingWithTheSettings) {
 
   f.bus.unplugged = true;
   f.display.update();
+  f.drain();
   ASSERT_TRUE(f.display.status_has_warning());
 
   // Plugged back in, the unit has rebooted: its picture and settings are gone.
@@ -844,10 +955,12 @@ TEST(M5StackUnitLCDConnection, ReplugRestoresInversionAndSleep) {
   f.display.set_sleep(true);
   f.bus.unplugged = true;
   f.display.update();
+  f.drain();
   f.bus.unplugged = false;
   f.bus.panel.reboot();
   f.bus.clear();
   f.display.update();
+  f.drain();
   const auto w = f.bus.writes();
   ASSERT_FALSE(w.empty());
   EXPECT_EQ(w[0].written, config_bytes(255, true, true));
@@ -860,6 +973,7 @@ TEST(M5StackUnitLCDConnection, SettingsChangedWhileUnpluggedAreAppliedOnReconnec
   f.boot();
   f.bus.unplugged = true;
   f.display.update();
+  f.drain();
   f.bus.clear();
   f.display.set_brightness(0.2f);  // -> 51; nothing is attempted while the unit is gone
   EXPECT_TRUE(f.bus.log.empty());
@@ -867,6 +981,7 @@ TEST(M5StackUnitLCDConnection, SettingsChangedWhileUnpluggedAreAppliedOnReconnec
   f.bus.unplugged = false;
   f.bus.panel.reboot();
   f.display.update();
+  f.drain();
   EXPECT_EQ(f.bus.panel.brightness, 51);
 }
 
@@ -953,9 +1068,27 @@ TEST(M5StackUnitLCDControls, BrightnessInvertAndSleepSendCommands) {
   EXPECT_EQ(w[0].written, (std::vector<uint8_t>{CMD_BRIGHTNESS, 64}));
   EXPECT_EQ(w[1].written, std::vector<uint8_t>{CMD_INVON});
   EXPECT_EQ(w[2].written, (std::vector<uint8_t>{CMD_SET_SLEEP, 1}));
-  EXPECT_EQ(w[3].written, (std::vector<uint8_t>{CMD_SET_SLEEP, 0}));
+  EXPECT_EQ(w[3].written, (std::vector<uint8_t>{CMD_BRIGHTNESS, 64, CMD_SET_SLEEP, 0}));
   EXPECT_EQ(w[4].written, std::vector<uint8_t>{CMD_INVOFF});
   EXPECT_EQ(f.bus.query_count(CMD_READ_BUFCOUNT), 0u) << "settings commands do not query the unit";
+}
+
+TEST(M5StackUnitLCDControls, BrightnessSetWhileAsleepWaitsForWakingUp) {
+  // The unit sets its backlight on any brightness command at once, even while asleep.
+  Fixture f;
+  f.boot();
+  f.display.set_sleep(true);
+  ASSERT_EQ(f.bus.panel.backlight, 0);
+  f.bus.clear();
+  f.display.set_brightness(0.5f);  // -> 128
+  EXPECT_TRUE(f.bus.log.empty());
+  EXPECT_EQ(f.bus.panel.backlight, 0);
+
+  f.display.set_sleep(false);
+  const auto w = f.bus.writes();
+  ASSERT_EQ(w.size(), 1u);
+  EXPECT_EQ(w[0].written, (std::vector<uint8_t>{CMD_BRIGHTNESS, 128, CMD_SET_SLEEP, 0}));
+  EXPECT_EQ(f.bus.panel.backlight, 128);
 }
 
 TEST(M5StackUnitLCDControls, SettersBeforeSetupOnlyRecordState) {

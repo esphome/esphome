@@ -132,6 +132,13 @@ def test_pages_and_lambda_are_exclusive(
         )
 
 
+def test_rejects_esp8266(set_core_config: SetCoreConfigCallable) -> None:
+    """The two frame buffers take about 130 KB, more RAM than an ESP8266 has."""
+    set_core_config(PlatformFramework.ESP8266_ARDUINO)
+    with pytest.raises(cv.Invalid, match="ESP8266"):
+        CONFIG_SCHEMA({})
+
+
 def test_metadata_registers_fixed_panel_size(
     set_core_config: SetCoreConfigCallable,
 ) -> None:
@@ -146,6 +153,8 @@ def test_metadata_registers_fixed_panel_size(
     assert meta.rotation == 90
     assert meta.has_hardware_rotation is False
     assert meta.has_writer is True
+    # Pixels are drawn one at a time, so LVGL may render in either byte order.
+    assert meta.byte_order is cv.UNDEFINED
 
 
 def test_metadata_without_writer(set_core_config: SetCoreConfigCallable) -> None:
@@ -168,15 +177,18 @@ def _full_config_with_bus(frequency: float) -> Config:
 @pytest.mark.parametrize(
     ("frequency", "valid"),
     [
+        pytest.param(10_000.0, False, id="10kHz_too_slow"),
+        pytest.param(50_000.0, True, id="50kHz_default"),
         pytest.param(100_000.0, True, id="100kHz"),
         pytest.param(400_000.0, True, id="400kHz_limit"),
         pytest.param(800_000.0, False, id="800kHz_too_fast"),
     ],
 )
-def test_final_validate_rejects_bus_faster_than_400khz(
+def test_final_validate_limits_bus_frequency(
     frequency: float, valid: bool, set_core_config: SetCoreConfigCallable
 ) -> None:
-    """The unit's firmware tops out at 400 kHz, so faster buses are rejected at config time."""
+    """The unit's firmware tops out at 400 kHz. Below 50 kHz each write of pixels would
+    hold up the main loop for too long, so slower buses are rejected too."""
     set_core_config(
         PlatformFramework.ESP32_IDF,
         platform_data={KEY_BOARD: "esp32dev", KEY_VARIANT: VARIANT_ESP32},
@@ -187,7 +199,7 @@ def test_final_validate_rejects_bus_faster_than_400khz(
     if valid:
         FINAL_VALIDATE_SCHEMA(config)
     else:
-        with pytest.raises(cv.Invalid, match="400kHz"):
+        with pytest.raises(cv.Invalid, match="between 50kHz and 400kHz"):
             FINAL_VALIDATE_SCHEMA(config)
 
 
@@ -240,3 +252,5 @@ def test_light_platform_code_generation(
     assert re.search(
         rf"new\(backlight\) light::LightState\({output.group(1)}\);", main_cpp
     )
+    # The restored level is written at setup, so it is in the panel's boot settings.
+    assert re.search(r"backlight->set_write_on_setup\(true\);", main_cpp)

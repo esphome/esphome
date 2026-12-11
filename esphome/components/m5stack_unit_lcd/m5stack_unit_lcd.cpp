@@ -44,9 +44,13 @@ static constexpr uint32_t BUFCOUNT_TIMEOUT_MS = 500;
 // Failed transactions in a row before the unit is treated as gone.
 static constexpr uint8_t MAX_CONSECUTIVE_FAILURES = 3;
 
-// Time budget for pushing pixels per loop() call. A 263-byte transaction takes about 7 ms at
-// 400 kHz, so this normally means one or two chunks per loop iteration.
+// Time budget for pushing pixels per loop() call. A full chunk takes about 3 ms at 400 kHz, so
+// this normally means three or four chunks per loop iteration.
 static constexpr uint32_t MAX_TRANSFER_TIME_MS = 10;
+
+// A window costs 7 bytes of CASET, RASET and WRITE_RAW_16 plus the address byte of a transaction
+// of its own, about as much as four pixels.
+static constexpr int WINDOW_COST_PX = 4;
 
 void M5StackUnitLCD::setup() {
   if (!this->read_id_()) {
@@ -54,6 +58,7 @@ void M5StackUnitLCD::setup() {
     return;
   }
   if (!this->buffer_.init(FRAME_BYTES) || !this->prev_.init(FRAME_BYTES)) {
+    this->buffer_.free();  // leave the memory to the other components
     this->mark_failed(LOG_STR("Failed to allocate frame buffers"));
     return;
   }
@@ -92,40 +97,30 @@ void M5StackUnitLCD::update() {
     this->rescan_ = true;
     return;
   }
-  if (this->check_connection_())
-    this->start_transfer_();
-}
-
-bool M5StackUnitLCD::check_connection_() {
   if (this->connection_lost_) {
     if (!this->read_id_())
-      return false;  // still gone; try again at the next update
+      return;  // still gone; try again at the next update
     this->connection_lost_ = false;
     this->note_bus_ok_();
-  } else {
-    // A cheap probe that also refreshes the flow-control credit. It notices a unit that was
-    // unplugged while the screen had nothing to send. A failed probe is retried at once, so one
-    // glitch does not force a full redraw. Counting failures over later updates instead would
-    // miss a unit plugged back in before then, which has rebooted and lost its picture.
-    uint8_t free_slots;
-    while (this->write_read(&CMD_READ_BUFCOUNT, 1, &free_slots, 1) != i2c::ERROR_OK) {
-      this->note_bus_error_();
-      if (this->connection_lost_)
-        return false;  // the third failure in a row
-    }
-    this->note_bus_ok_();
-    this->buf_free_ = free_slots;
   }
-  if (this->resync_pending_ || this->config_dirty_) {
-    if (!this->send_config_())
-      return false;
-    this->config_dirty_ = false;
+  this->start_transfer_();
+}
+
+bool M5StackUnitLCD::probe_() {
+  uint8_t free_slots;
+  if (this->write_read(&CMD_READ_BUFCOUNT, 1, &free_slots, 1) != i2c::ERROR_OK) {
+    this->note_bus_error_();
+    return false;
   }
+  this->note_bus_ok_();
+  this->buf_free_ = free_slots;
+  this->probe_pending_ = false;
   return true;
 }
 
 void M5StackUnitLCD::start_transfer_() {
   this->transfer_active_ = true;
+  this->probe_pending_ = true;
   this->rescan_ = false;
   this->full_resend_ = this->resync_pending_;
   this->resync_pending_ = false;
@@ -143,6 +138,14 @@ void M5StackUnitLCD::loop() {
     this->disable_loop();
     return;
   }
+  // A pass first checks that the unit answers, to notice one unplugged while the screen had nothing
+  // to send. A failed check is retried at the next loop iteration, not the next update. A unit
+  // plugged back in by then has rebooted with a blank screen, and an answer cannot show that.
+  if (this->probe_pending_ && !this->probe_())
+    return;
+  // Settings that did not get through go out again before more pixels, also in the middle of a pass.
+  if (this->config_dirty_ && !this->send_config_())
+    return;
   // Each I2C chunk takes several milliseconds, so the slice is measured with sub-tick resolution
   // from the moment it starts rather than from the cached loop timestamp.
   const uint32_t start = millis();
@@ -215,7 +218,7 @@ void M5StackUnitLCD::set_native_pixel_(int x, int y, uint16_t rgb565) {
     return;
   p[0] = hi;
   p_lo = lo;
-  this->mark_row_touched_(y);
+  set_row_bit(this->touched_rows_, y);
 }
 
 void M5StackUnitLCD::fill(Color color) {
@@ -247,6 +250,8 @@ void M5StackUnitLCD::fill(Color color) {
 
 void M5StackUnitLCD::set_brightness(float brightness) {
   this->brightness_ = static_cast<uint8_t>(lroundf(clamp(brightness, 0.0f, 1.0f) * 255.0f));
+  if (this->sleeping_)
+    return;  // the unit would turn the backlight on at once, so waking up sends the level
   const uint8_t cmd[] = {CMD_BRIGHTNESS, this->brightness_};
   this->send_command_(cmd, sizeof(cmd));
 }
@@ -259,8 +264,11 @@ void M5StackUnitLCD::set_invert_colors(bool invert) {
 
 void M5StackUnitLCD::set_sleep(bool enable) {
   this->sleeping_ = enable;
-  const uint8_t cmd[] = {CMD_SET_SLEEP, static_cast<uint8_t>(enable)};
-  this->send_command_(cmd, sizeof(cmd));
+  // Waking up restores the last level the unit was sent, so the current one goes first. Going to
+  // sleep turns the backlight off at any level.
+  const uint8_t cmd[] = {CMD_BRIGHTNESS, this->brightness_, CMD_SET_SLEEP, static_cast<uint8_t>(enable)};
+  const size_t skip = enable ? 2 : 0;
+  this->send_command_(cmd + skip, sizeof(cmd) - skip);
 }
 
 void M5StackUnitLCD::read_frame_(size_t index, uint8_t *dst, size_t len) {
@@ -315,11 +323,12 @@ void M5StackUnitLCD::note_bus_ok_() {
 }
 
 void M5StackUnitLCD::lose_connection_() {
-  // Stop retrying until the next update; a unit that comes back has rebooted, so send the
+  // Stop retrying until the next update. A unit that comes back has rebooted, so send the
   // settings again and redraw everything.
   this->status_set_warning(LOG_STR(ESP_LOG_MSG_COMM_FAIL));
   this->connection_lost_ = true;
   this->resync_pending_ = true;
+  this->config_dirty_ = true;
   this->transfer_active_ = false;
   this->region_active_ = false;
   this->buf_free_ = 0;
@@ -358,7 +367,10 @@ bool M5StackUnitLCD::send_config_() {
       static_cast<uint8_t>(this->sleeping_),
   };
   this->consume_credit_(5);
-  return this->send_(cfg, sizeof(cfg));
+  if (!this->send_(cfg, sizeof(cfg)))
+    return false;
+  this->config_dirty_ = false;
+  return true;
 }
 
 M5StackUnitLCD::CreditResult M5StackUnitLCD::reserve_(int cost) {
@@ -370,9 +382,9 @@ M5StackUnitLCD::CreditResult M5StackUnitLCD::reserve_(int cost) {
   uint8_t free_slots = 0;
   if (this->write_read(&CMD_READ_BUFCOUNT, 1, &free_slots, 1) != i2c::ERROR_OK) {
     this->note_bus_error_();
-    return CreditResult::CREDIT_RESULT_BUS_ERROR;
+    return CreditResult::CREDIT_RESULT_FAILED;
   }
-  this->note_bus_ok_();
+  // An answer here does not end a run of failed writes. Only a write shows that pixels get through.
   if (free_slots >= BUFCOUNT_REFILL) {
     this->buf_free_ = free_slots - cost;
     this->waiting_for_credit_ = false;
@@ -386,20 +398,20 @@ M5StackUnitLCD::CreditResult M5StackUnitLCD::reserve_(int cost) {
   }
   if (now - this->credit_wait_start_ < BUFCOUNT_TIMEOUT_MS)
     return CreditResult::CREDIT_RESULT_WAIT;
-  // The unit answers but never reports enough free space; carry on rather than stall forever.
-  ESP_LOGW(TAG, "Command buffer did not drain (free=%u); continuing", free_slots);
-  this->waiting_for_credit_ = false;
-  this->buf_free_ = 0;
-  return CreditResult::CREDIT_RESULT_GRANTED;
+  // The unit answers but has stopped working through its queue, and more pixels would overflow
+  // it. Stop, and redraw everything once the unit takes commands again.
+  ESP_LOGW(TAG, "Command buffer did not drain (free=%u)", free_slots);
+  this->lose_connection_();
+  return CreditResult::CREDIT_RESULT_FAILED;
 }
 
 bool M5StackUnitLCD::row_dirty_(int y, int &x0, int &x1) {
-  if (this->full_resend_) {
+  if (this->full_resend_ || row_bit(this->unknown_rows_, y)) {
     x0 = 0;
     x1 = WIDTH - 1;
     return true;
   }
-  if (!this->row_touched_(y))
+  if (!row_bit(this->touched_rows_, y))
     return false;
   // Compare a row of both buffers a contiguous piece at a time; a piece ends at a chunk boundary
   // of either buffer when the allocation was split.
@@ -430,7 +442,7 @@ bool M5StackUnitLCD::row_dirty_(int y, int &x0, int &x1) {
   }
   if (first == ROW_BYTES) {
     // Touched but ended up identical (e.g. cleared and redrawn with the same content).
-    this->clear_row_touched_(y);
+    clear_row_bit(this->touched_rows_, y);
     return false;
   }
   x0 = static_cast<int>(first / BYTES_PER_PIXEL);
@@ -443,14 +455,22 @@ bool M5StackUnitLCD::find_next_region_() {
     while (this->next_row_ < HEIGHT) {
       int x0, x1;
       if (this->row_dirty_(this->next_row_, x0, x1)) {
-        // Extend over consecutive dirty rows, tracking the union of their spans.
+        // Extend over the dirty rows below while one window around them all, unchanged pixels
+        // included, sends fewer bytes than giving the next row a window of its own.
         int y1 = this->next_row_;
+        int area = x1 - x0 + 1;
         while (y1 + 1 < HEIGHT) {
           int a, b;
           if (!this->row_dirty_(y1 + 1, a, b))
             break;
-          x0 = std::min(x0, a);
-          x1 = std::max(x1, b);
+          const int u0 = std::min(x0, a);
+          const int u1 = std::max(x1, b);
+          const int merged = (y1 + 2 - this->next_row_) * (u1 - u0 + 1);
+          if (merged > area + (b - a + 1) + WINDOW_COST_PX)
+            break;
+          x0 = u0;
+          x1 = u1;
+          area = merged;
           y1++;
         }
         this->region_xs_ = x0;
@@ -515,8 +535,12 @@ bool M5StackUnitLCD::send_next_chunk_() {
   });
 
   if (!this->send_(this->tx_, len)) {
-    // The panel's write pointer is now unknown. Drop the region; whatever was not mirrored into
-    // prev_ still differs from the frame buffer and will be resent with a fresh window.
+    // A failed write may still have reached the panel in part, so the rows it covers are sent
+    // again in full, whatever the shadow copy says. The panel's write pointer is unknown too, so
+    // the region is dropped and its rows get a fresh window.
+    const int last_row = this->region_y_ + static_cast<int>((static_cast<size_t>(this->region_x_) + px - 1) / w);
+    for (int y = this->region_y_; y <= last_row; y++)
+      set_row_bit(this->unknown_rows_, y);
     this->region_active_ = false;
     this->next_row_ = std::min(this->next_row_, this->region_y_);
     return false;
@@ -527,7 +551,11 @@ bool M5StackUnitLCD::send_next_chunk_() {
   // the rescan pass that follows must compare those rows again rather than trust the flag.
   for_each_segment([this](size_t offset, size_t bytes) { this->mirror_frame_(offset, bytes); });
   const size_t advanced = static_cast<size_t>(this->region_x_) + px;
-  this->region_y_ += static_cast<int>(advanced / w);
+  const int rows_done = static_cast<int>(advanced / w);
+  // A region with an unknown row spans the whole width, so each row it completes is known again.
+  for (int y = this->region_y_; y < this->region_y_ + rows_done; y++)
+    clear_row_bit(this->unknown_rows_, y);
+  this->region_y_ += rows_done;
   this->region_x_ = static_cast<int>(advanced % w);
   this->region_started_ = true;
   this->transfer_pixels_ += px;

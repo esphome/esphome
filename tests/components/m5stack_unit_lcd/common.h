@@ -131,6 +131,7 @@ struct PanelModel {
         }
         case CMD_BRIGHTNESS:
           this->brightness = param();
+          this->backlight = this->brightness;  // at once, even while asleep
           break;
         case CMD_INVON:
         case CMD_INVOFF:
@@ -138,6 +139,7 @@ struct PanelModel {
           break;
         case CMD_SET_SLEEP:
           this->sleeping = param() != 0;
+          this->backlight = this->sleeping ? 0 : this->brightness;
           break;
         case CMD_SET_POWER:
         case CMD_ROTATE:
@@ -155,6 +157,7 @@ struct PanelModel {
     std::fill(this->ram.begin(), this->ram.end(), 0);
     this->xs = this->xe = this->ys = this->ye = this->xptr = this->yptr = 0;
     this->brightness = 128;
+    this->backlight = 128;
     this->inverted = false;
     this->sleeping = false;
   }
@@ -178,7 +181,8 @@ struct PanelModel {
 
   std::vector<uint8_t> ram;
   int xs{0}, xe{0}, ys{0}, ye{0}, xptr{0}, yptr{0};
-  uint8_t brightness{128};
+  uint8_t brightness{128};  // the level the unit keeps, restored on waking up
+  uint8_t backlight{128};   // the level the backlight shows now
   bool inverted{false};
   bool sleeping{false};
 };
@@ -215,8 +219,11 @@ class FakeUnitLCDBus : public i2c::I2CBus {
     if (this->fail_writes)
       return i2c::ERROR_TIMEOUT;
     if (t.is_pixel_data()) {
-      if (this->fail_after_pixel_writes >= 0 && this->pixel_writes_seen++ >= this->fail_after_pixel_writes)
+      if (this->fail_after_pixel_writes >= 0 && this->pixel_writes_seen++ >= this->fail_after_pixel_writes) {
+        if (this->deliver_failed_writes)
+          this->panel.apply(t.written);
         return i2c::ERROR_TIMEOUT;
+      }
       if (this->delay_per_write_ms > 0)
         delay(this->delay_per_write_ms);  // NOLINT - emulate a slow bus so loop() yields after one chunk
     }
@@ -270,6 +277,9 @@ class FakeUnitLCDBus : public i2c::I2CBus {
   /// When >= 0, the Nth (0-based) successful pixel write and every later one fail until reset.
   int fail_after_pixel_writes{-1};
   int pixel_writes_seen{0};
+  /// Pixel writes failed by fail_after_pixel_writes still reach the panel, as when the bus
+  /// failed after the unit had taken the data.
+  bool deliver_failed_writes{false};
   /// Wall-clock time burnt per pixel write, to exercise the loop() time slicing deterministically.
   uint32_t delay_per_write_ms{0};
 };

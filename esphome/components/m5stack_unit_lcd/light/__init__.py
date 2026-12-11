@@ -15,6 +15,9 @@ CONFIG_SCHEMA = light.light_schema(
 ).extend(
     {
         cv.GenerateID(CONF_M5STACK_UNIT_LCD_ID): cv.use_id(M5StackUnitLCD),
+        # The light sets up before the display. Writing the restored level at setup puts it in the
+        # panel's boot settings, instead of the display's brightness until the main loop starts.
+        cv.Optional(light.CONF_WRITE_ON_SETUP, default=True): cv.boolean,
     }
 )
 

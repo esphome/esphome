@@ -8,7 +8,6 @@
 #include "esphome/components/i2c/i2c.h"
 #include "esphome/components/split_buffer/split_buffer.h"
 #include "esphome/core/component.h"
-#include "esphome/core/defines.h"
 
 namespace esphome::m5stack_unit_lcd {
 
@@ -18,8 +17,8 @@ namespace esphome::m5stack_unit_lcd {
 /// Drawing happens in a local RGB565 frame buffer. On every update() the frame buffer is diffed
 /// against a shadow copy of what the panel currently shows and only the changed row spans are
 /// pushed with CASET/RASET + WRITE_RAW_16. The I2C link is slow (a full frame is ~65 KB, about
-/// 3.5 s at 400 kHz with one chunk per main-loop tick), so the transfer is time-sliced from
-/// loop() and the main loop keeps running while pixels stream out.
+/// 3.5 s at 400 kHz), so the transfer is time-sliced from loop() and the main loop keeps running
+/// while pixels stream out.
 ///
 /// If the unit stops answering (for example it was unplugged), the driver stops retrying and
 /// checks for it again at each update. A unit that comes back has rebooted and lost its picture
@@ -33,17 +32,9 @@ class M5StackUnitLCD : public display::Display, public i2c::I2CDevice {
   static constexpr int HEIGHT = 240;
   static constexpr size_t BYTES_PER_PIXEL = 2;
   static constexpr size_t TX_HEADER_LEN = 7;  // CASET(3) + RASET(3) + WRITE_RAW_16(1)
-#if defined(USE_ESP8266)
-  /// The ESP8266 Wire library sends each write from a 128-byte buffer.
-  static constexpr size_t MAX_PIXELS_PER_TX = (128 - TX_HEADER_LEN) / BYTES_PER_PIXEL;
-#elif defined(USE_RP2)
-  /// The RP2040 Wire library sends each write from a 256-byte buffer.
-  static constexpr size_t MAX_PIXELS_PER_TX = (256 - TX_HEADER_LEN) / BYTES_PER_PIXEL;
-#else
-  /// The other I2C buses have no write buffer limit. A 263-byte write also finishes well inside
-  /// ESP-IDF's 100 ms transaction timeout at the default 50 kHz.
-  static constexpr size_t MAX_PIXELS_PER_TX = 128;
-#endif
+  /// Pixels per I2C write. A write of up to 135 bytes fits the 256-byte buffer of the RP2040 Wire
+  /// library, and takes about 25 ms at 50 kHz, the slowest bus display.py accepts.
+  static constexpr size_t MAX_PIXELS_PER_TX = 64;
 
   void setup() override;
   void loop() override;
@@ -75,16 +66,19 @@ class M5StackUnitLCD : public display::Display, public i2c::I2CDevice {
   enum class CreditResult : uint8_t {
     CREDIT_RESULT_GRANTED,
     CREDIT_RESULT_WAIT,
-    CREDIT_RESULT_BUS_ERROR,
+    CREDIT_RESULT_FAILED,
   };
+
+  /// One bit per panel row.
+  using RowBits = std::array<uint8_t, (HEIGHT + 7) / 8>;
+  static bool row_bit(const RowBits &bits, int y) { return (bits[y >> 3] >> (y & 7)) & 1; }
+  static void set_row_bit(RowBits &bits, int y) { bits[y >> 3] |= 1 << (y & 7); }
+  static void clear_row_bit(RowBits &bits, int y) { bits[y >> 3] &= ~(1 << (y & 7)); }
 
   int get_width_internal() override { return WIDTH; }
   int get_height_internal() override { return HEIGHT; }
 
   void set_native_pixel_(int x, int y, uint16_t rgb565);
-  bool row_touched_(int y) const { return (this->touched_rows_[y >> 3] >> (y & 7)) & 1; }
-  void mark_row_touched_(int y) { this->touched_rows_[y >> 3] |= 1 << (y & 7); }
-  void clear_row_touched_(int y) { this->touched_rows_[y >> 3] &= ~(1 << (y & 7)); }
   /// Copy len bytes of the frame buffer starting at index into dst.
   void read_frame_(size_t index, uint8_t *dst, size_t len);
   /// Copy len bytes of the frame buffer starting at index into the shadow copy.
@@ -92,12 +86,13 @@ class M5StackUnitLCD : public display::Display, public i2c::I2CDevice {
 
   bool read_id_();
   bool send_(const uint8_t *data, size_t len);
-  /// Send a single command outside a transfer. When the unit is not reachable the state is only
-  /// stored; send_config_() applies it after the next (re)connect.
+  /// Send settings commands at once, between two chunks when a transfer is running. When the unit
+  /// is not reachable the state is only stored, and send_config_() applies it after a reconnect.
   void send_command_(const uint8_t *data, size_t len);
+  /// Send all settings in one transaction. Clears config_dirty_ once they are through.
   bool send_config_();
-  /// Probe the unit before a transfer. Returns false when it is not reachable.
-  bool check_connection_();
+  /// Check that the unit answers, at the start of a pass, and refresh the flow-control credit.
+  bool probe_();
   void start_transfer_();
   void note_bus_error_();
   void note_bus_ok_();
@@ -120,13 +115,17 @@ class M5StackUnitLCD : public display::Display, public i2c::I2CDevice {
   /// One bit per row, set when a pixel write changed that row. Cleared only once a scan has
   /// found the row identical to the shadow copy, so nothing sent while the frame was still
   /// being drawn can be mistaken for up to date.
-  std::array<uint8_t, (HEIGHT + 7) / 8> touched_rows_{};
+  RowBits touched_rows_{};
+  /// One bit per row that a failed write may have reached in part. The shadow copy no longer
+  /// says what such a row shows, so it is sent in full, and the bit clears once that worked.
+  RowBits unknown_rows_{};
   uint8_t tx_[TX_HEADER_LEN + MAX_PIXELS_PER_TX * BYTES_PER_PIXEL];
 
   // Transfer state machine, driven from loop() while transfer_active_.
   bool transfer_active_{false};
-  bool rescan_{false};       // update() ran mid-transfer: scan the frame again when this pass ends
-  bool full_resend_{false};  // this pass sends every row, whatever the shadow copy says
+  bool probe_pending_{false};  // the pass has not yet checked that the unit answers
+  bool rescan_{false};         // update() ran mid-transfer: scan the frame again when this pass ends
+  bool full_resend_{false};    // this pass sends every row, whatever the shadow copy says
   int next_row_{0};
   bool region_active_{false};
   bool region_started_{false};  // window (CASET/RASET) already sent for the active region
@@ -144,11 +143,11 @@ class M5StackUnitLCD : public display::Display, public i2c::I2CDevice {
   bool waiting_for_credit_{false};
   uint32_t credit_wait_start_{0};
 
-  // Connection tracking (see check_connection_()).
+  // Connection tracking (see update() and probe_()).
   uint8_t consecutive_failures_{0};
   bool connection_lost_{false};
-  bool resync_pending_{false};  // send the settings and redraw everything at the next transfer
-  bool config_dirty_{false};    // a settings command failed; send the settings again
+  bool resync_pending_{false};  // redraw everything at the next transfer
+  bool config_dirty_{false};    // the unit may not have the current settings, so send them again
 
   uint8_t brightness_{255};
   bool invert_{false};

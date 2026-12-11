@@ -41,8 +41,9 @@ TEST(M5StackUnitLCDLight, WritesBrightnessToTheBacklight) {
 }
 
 TEST(M5StackUnitLCDLight, StateWrittenBeforeDisplaySetupIsAppliedAtBoot) {
-  // The light sets up before the display (HARDWARE - 1 vs PROCESSOR), so a restored level
-  // reaches the display before it has talked to the panel and must be part of the boot config.
+  // The light sets up before the display (HARDWARE - 1 vs PROCESSOR). With write_on_setup, on by
+  // default for this platform, its restored level reaches the display before the display has
+  // talked to the panel, and must be part of the boot config.
   LightFixture f;
   f.set(true, 0.2f);  // -> 51
   EXPECT_TRUE(f.bus.log.empty());
