@@ -104,12 +104,16 @@ bool M5StackUnitLCD::check_connection_() {
     this->note_bus_ok_();
   } else {
     // A cheap probe that also refreshes the flow-control credit. It notices a unit that was
-    // unplugged while the screen had nothing to send.
+    // unplugged while the screen had nothing to send. A failed probe is retried at once, so one
+    // glitch does not force a full redraw. Counting failures over later updates instead would
+    // miss a unit plugged back in before then, which has rebooted and lost its picture.
     uint8_t free_slots;
-    if (this->write_read(&CMD_READ_BUFCOUNT, 1, &free_slots, 1) != i2c::ERROR_OK) {
-      this->lose_connection_();
-      return false;
+    while (this->write_read(&CMD_READ_BUFCOUNT, 1, &free_slots, 1) != i2c::ERROR_OK) {
+      this->note_bus_error_();
+      if (this->connection_lost_)
+        return false;  // the third failure in a row
     }
+    this->note_bus_ok_();
     this->buf_free_ = free_slots;
   }
   if (this->resync_pending_ || this->config_dirty_) {

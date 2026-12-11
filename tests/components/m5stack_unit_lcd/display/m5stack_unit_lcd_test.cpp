@@ -745,7 +745,9 @@ TEST(M5StackUnitLCDConnection, UnpluggedWhileIdleIsNoticedAtTheNextUpdate) {
   ASSERT_TRUE(f.panel_in_sync());
 
   f.bus.unplugged = true;
-  f.display.update();  // the probe fails: nothing to send, but the unit is marked as gone
+  f.bus.clear();
+  f.display.update();  // the probe fails three times in a row, so the unit is marked as gone
+  EXPECT_EQ(f.bus.query_count(CMD_READ_BUFCOUNT), 3u);
   EXPECT_TRUE(f.display.status_has_warning());
   EXPECT_FALSE(f.display.is_transfer_pending());
 
@@ -753,6 +755,29 @@ TEST(M5StackUnitLCDConnection, UnpluggedWhileIdleIsNoticedAtTheNextUpdate) {
   f.display.update();  // still gone: a single ID check and nothing else
   ASSERT_EQ(f.bus.log.size(), 1u);
   EXPECT_EQ(f.bus.log[0].written, std::vector<uint8_t>{CMD_READ_ID});
+}
+
+TEST(M5StackUnitLCDConnection, FailedIdleProbeIsRetriedWithoutARedraw) {
+  for (int glitches : {1, 2}) {
+    SCOPED_TRACE(glitches);
+    Fixture f;
+    f.boot();
+    f.display.set_writer([](display::Display &it) { draw_noise(it, 4); });
+    f.display.update();
+    f.drain();
+    ASSERT_TRUE(f.panel_in_sync());
+
+    f.bus.fail_next = glitches;
+    f.bus.clear();
+    f.display.update();
+    f.drain();
+    EXPECT_EQ(f.bus.query_count(CMD_READ_BUFCOUNT), static_cast<size_t>(glitches) + 1);
+    EXPECT_FALSE(f.display.status_has_warning());
+
+    f.display.update();  // a lost unit would be redrawn in full here
+    f.drain();
+    EXPECT_TRUE(f.bus.writes().empty()) << "fewer than three failures in a row are not a lost unit";
+  }
 }
 
 TEST(M5StackUnitLCDConnection, ReplugRedrawsEverythingWithTheSettings) {

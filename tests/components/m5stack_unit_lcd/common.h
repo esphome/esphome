@@ -185,7 +185,7 @@ struct PanelModel {
 
 /// Fake Unit LCD on a fake I2C bus. Answers READ_ID and READ_BUFCOUNT, records every transaction
 /// so tests can assert on the exact byte stream, applies successful writes to a PanelModel, and
-/// can be told to fail writes or to act unplugged.
+/// can be told to fail writes, to miss a few transactions or to act unplugged.
 class FakeUnitLCDBus : public i2c::I2CBus {
  public:
   i2c::ErrorCode write_readv(uint8_t address, const uint8_t *write_buffer, size_t write_count, uint8_t *read_buffer,
@@ -198,6 +198,10 @@ class FakeUnitLCDBus : public i2c::I2CBus {
 
     if (this->unplugged)
       return i2c::ERROR_NOT_ACKNOWLEDGED;
+    if (this->fail_next > 0) {
+      this->fail_next--;
+      return i2c::ERROR_NOT_ACKNOWLEDGED;
+    }
     if (write_count == 1 && write_buffer[0] == CMD_READ_ID && read_count == 4) {
       if (this->fail_id_read)
         return i2c::ERROR_TIMEOUT;
@@ -259,6 +263,8 @@ class FakeUnitLCDBus : public i2c::I2CBus {
   uint8_t id[4] = {0x77, 0x89, 0x01, 0x02};
   uint8_t bufcount{255};
   bool unplugged{false};
+  /// The next N transactions go unanswered, like a short glitch on the bus.
+  int fail_next{0};
   bool fail_id_read{false};
   bool fail_writes{false};
   /// When >= 0, the Nth (0-based) successful pixel write and every later one fail until reset.
