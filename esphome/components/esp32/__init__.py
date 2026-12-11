@@ -912,6 +912,25 @@ async def _reconcile_unused_idf_features() -> None:
     # bthome_mithermometer).
 
 
+SIGNED_OTA_SIGNED_BY_BUILD = "build"
+SIGNED_OTA_SIGNED_EXTERNALLY = "external"
+SIGNED_OTA_SIGNED_EXTERNALLY_MULTI_KEY = "external_multi_key"
+
+
+def signed_ota_signing(config: ConfigType) -> str | None:
+    """Return how OTA images are signed for a validated config: None when they are
+    not verified, SIGNED_OTA_SIGNED_BY_BUILD when the build signs them, or one of the
+    external modes. With verification_keys the device also verifies a bootloader OTA."""
+    advanced = config.get(DOMAIN, {}).get(CONF_FRAMEWORK, {}).get(CONF_ADVANCED, {})
+    if (signed_ota := advanced.get(CONF_SIGNED_OTA_VERIFICATION)) is None:
+        return None
+    if CONF_SIGNING_KEY in signed_ota:
+        return SIGNED_OTA_SIGNED_BY_BUILD
+    if CONF_VERIFICATION_KEYS in signed_ota:
+        return SIGNED_OTA_SIGNED_EXTERNALLY_MULTI_KEY
+    return SIGNED_OTA_SIGNED_EXTERNALLY
+
+
 def _effective_task_wdt_timeout_ms(config: ConfigType) -> int:
     """Return the task watchdog timeout the firmware gets, in ms; 0 when disabled.
 

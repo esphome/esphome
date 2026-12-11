@@ -2,7 +2,9 @@
 import argparse
 from collections.abc import Callable
 from contextlib import suppress
+import copy
 import functools
+import hashlib
 import importlib
 import logging
 import os
@@ -1251,6 +1253,18 @@ def upload_program(
     host = devices[0]
     port_type = get_port_type(host)
     ota_key = getattr(args, "ota_key", None)
+    if factory := getattr(args, "factory", False):
+        if not CORE.is_esp32:
+            raise EsphomeError(
+                "--factory is only supported on ESP32; other platforms update the "
+                "app image only"
+            )
+        for flag in ("bootloader", "partition_table", "file"):
+            if getattr(args, flag, None):
+                raise EsphomeError(
+                    "--factory uploads the complete image itself and cannot be "
+                    f"combined with --{flag.replace('_', '-')}"
+                )
     if ota_key and port_type in (PortType.SERIAL, PortType.BOOTSEL):
         _LOGGER.warning(
             "The presented OTA key only applies to network uploads; ignored for %s",
@@ -1279,7 +1293,13 @@ def upload_program(
         raise EsphomeError(
             "The options --partition-table and --bootloader can't be used together."
         )
-    option_string = "--partition-table" if is_partition_table else "--bootloader"
+    option_string = (
+        "--factory"
+        if factory
+        else "--partition-table"
+        if is_partition_table
+        else "--bootloader"
+    )
     if port_type in (PortType.SERIAL, PortType.BOOTSEL) and (
         is_partition_table or is_bootloader
     ):
@@ -1295,6 +1315,8 @@ def upload_program(
 
     if port_type == PortType.SERIAL:
         check_permissions(host)
+        if factory:
+            _LOGGER.info("A serial upload already flashes the complete factory image")
 
         exit_code = 1
         if CORE.is_esp32 or CORE.is_esp8266:
@@ -1315,13 +1337,15 @@ def upload_program(
     if chosen_platform == CONF_WEB_SERVER:
         if ota_key:
             raise EsphomeError(OTA_KEY_PLATFORM_ERROR)
-        if is_partition_table or is_bootloader:
+        if is_partition_table or is_bootloader or factory:
             raise EsphomeError(
                 f"{option_string} is only supported with the esphome OTA platform; "
                 "the web_server OTA path can only update the firmware image."
             )
         return _upload_via_web_server(config, network_devices, _app_ota_image(args))
 
+    if factory:
+        return _upload_factory_image(config, network_devices, args)
     return _upload_via_native_api(config, network_devices, args)
 
 
@@ -1386,6 +1410,23 @@ def _app_ota_image(args: ArgsProtocol) -> Path:
     return ota_image(binary) if ota_image is not None else binary
 
 
+def _check_partition_access(ota_conf: ConfigType, option_string: str) -> None:
+    if not ota_conf.get("allow_partition_access"):
+        raise EsphomeError(
+            f"The option {option_string} requires 'allow_partition_access: true' on the "
+            "esphome OTA platform in the device's YAML configuration. Add it, recompile, "
+            f"flash a build with the option enabled, and then retry {option_string}."
+        )
+
+
+def _raise_missing_bootloader_hint() -> None:
+    """The native toolchain explains why it has no bootloader image to send."""
+    if (native := native_backend()) and (
+        hint := getattr(native, "missing_image_hint", lambda: None)()
+    ):
+        raise EsphomeError(hint)
+
+
 def _upload_via_native_api(
     config: ConfigType, network_devices: list[str], args: ArgsProtocol
 ) -> tuple[int, str | None]:
@@ -1427,29 +1468,17 @@ def _upload_via_native_api(
         noise_psk = str(api_key)
         plaintext_fallback = True
 
-    def check_partition_access(option_string: str) -> None:
-        if not ota_conf.get("allow_partition_access"):
-            raise EsphomeError(
-                f"The option {option_string} requires 'allow_partition_access: true' on the "
-                "esphome OTA platform in the device's YAML configuration. Add it, recompile, "
-                f"flash a build with the option enabled, and then retry {option_string}."
-            )
-
     file = getattr(args, "file", None)
     if getattr(args, "partition_table", False):
         # Fail fast if the resolved ESPHome OTA config does not enable allow_partition_access.
         # The device-side handshake also rejects this with "Device only supports app updates",
         # but checking here surfaces the misconfiguration before opening a network connection.
-        check_partition_access("--partition-table")
+        _check_partition_access(ota_conf, "--partition-table")
         binary = Path(file) if file is not None else CORE.partition_table_bin
     elif getattr(args, "bootloader", False):
-        check_partition_access("--bootloader")
-        if (
-            file is None
-            and (native := native_backend())
-            and (hint := getattr(native, "missing_image_hint", lambda: None)())
-        ):
-            raise EsphomeError(hint)
+        _check_partition_access(ota_conf, "--bootloader")
+        if file is None:
+            _raise_missing_bootloader_hint()
         binary = Path(file) if file is not None else CORE.bootloader_bin
     else:
         binary = _app_ota_image(args)
@@ -1562,13 +1591,28 @@ def _validate_partition_table_binary(binary: Path) -> None:
     # The MD5 checksum entry is required: without it the device-side
     # esp_partition_table_verify will accept the table but the bootloader will
     # refuse to boot from it. Scan the 32-byte entries for the MD5 magic.
-    if not any(
-        (data[off] | (data[off + 1] << 8)) == ESP_PARTITION_MAGIC_MD5
-        for off in range(0, _PARTITION_TABLE_MAX_LEN, 32)
-    ):
+    md5_offset = next(
+        (
+            off
+            for off in range(0, _PARTITION_TABLE_MAX_LEN, 32)
+            if (data[off] | (data[off + 1] << 8)) == ESP_PARTITION_MAGIC_MD5
+        ),
+        None,
+    )
+    if md5_offset is None:
         raise EsphomeError(
             f"Partition table file '{binary}' is missing the MD5 checksum entry. "
             "Regenerate the partition table with gen_esp32part.py or rebuild the project."
+        )
+    # The entry's last 16 bytes are the MD5 of every entry before it; the device checks it too, but only
+    # after it has received the table
+    if (
+        hashlib.md5(data[:md5_offset]).digest()
+        != data[md5_offset + 16 : md5_offset + 32]
+    ):
+        raise EsphomeError(
+            f"Partition table file '{binary}' MD5 checksum does not match; the file is corrupt "
+            "or was edited. Rebuild the project."
         )
 
 
@@ -1863,6 +1907,11 @@ def command_upload_without_config(args: ArgsProtocol) -> int:
     from esphome import espota2
     from esphome.ota_image import detect_platform, is_factory_image, is_partition_table
 
+    if getattr(args, "factory", False):
+        raise EsphomeError(
+            "--factory builds the complete image from the device's YAML; "
+            "without a configuration there is nothing to compose"
+        )
     if args.file is None or not args.device:
         raise EsphomeError(
             "Give a YAML configuration, or --file and --device to upload a "
@@ -1941,6 +1990,111 @@ def command_upload_without_config(args: ArgsProtocol) -> int:
             port,
         )
     return exit_code
+
+
+# Lets the device close the finished upload and reboot before the next step
+# connects; run_ota's connect retries cover the Wi-Fi rejoin after that.
+OTA_REBOOT_WAIT_SECONDS = 5
+
+
+def _validate_app_image(binary: Path) -> None:
+    if not binary.is_file():
+        raise EsphomeError(
+            f"--factory needs the app image; compile the firmware first (missing: {binary})"
+        )
+    try:
+        with binary.open("rb") as file:
+            magic = file.read(1)
+    except OSError as err:
+        raise EsphomeError(f"Cannot read app image '{binary}': {err}") from err
+    if magic != bytes([ESP_IMAGE_HEADER_MAGIC]):
+        raise EsphomeError(
+            f"App image '{binary}' does not look like an ESP32 app image"
+        )
+
+
+def _check_build_signs_the_app(config: ConfigType) -> None:
+    """--factory sends the build output, which is unsigned when the app is signed
+    outside the build; the device would reject it after the first two steps."""
+    from esphome.components import esp32
+
+    signing = esp32.signed_ota_signing(config)
+    if signing == esp32.SIGNED_OTA_SIGNED_EXTERNALLY:
+        raise EsphomeError(
+            "--factory sends the build's unsigned app image, but this config verifies "
+            "externally signed OTA images. Send the bootloader and the partition table "
+            "with --bootloader and --partition-table, then the signed app with --file."
+        )
+    if signing == esp32.SIGNED_OTA_SIGNED_EXTERNALLY_MULTI_KEY:
+        raise EsphomeError(
+            "--factory sends the build's unsigned app image, but this config verifies "
+            "externally signed OTA images, and the device also requires a signed bootloader. "
+            "Sign and 4 KiB-pad the bootloader and the app, then send the bootloader with "
+            "--bootloader --file, the partition table with --partition-table, and the app "
+            "with --file."
+        )
+
+
+def _warn_factory_stopped(name: str, completed: list) -> None:
+    done = ", ".join(step[0] for step in completed) or "nothing"
+    _LOGGER.warning(
+        "--factory stopped at the %s step, which may have changed flash; "
+        "completed before it: %s",
+        name,
+        done,
+    )
+
+
+def _upload_factory_image(
+    config: ConfigType, network_devices: list[str], args: ArgsProtocol
+) -> tuple[int, str | None]:
+    """Upload the bootloader, the partition table and the app image over OTA, in that
+    order, waiting for each reboot; later steps stay on the device the first one reached.
+    The PR description explains why every intermediate state stays bootable."""
+    _check_partition_access(_esphome_ota_conf(config) or {}, "--factory")
+    _check_build_signs_the_app(config)
+    _raise_missing_bootloader_hint()
+    steps = (
+        (
+            "bootloader",
+            {"bootloader": True},
+            CORE.bootloader_bin,
+            _validate_bootloader_binary,
+        ),
+        (
+            "partition table",
+            {"partition_table": True},
+            CORE.partition_table_bin,
+            _validate_partition_table_binary,
+        ),
+        ("app image", {}, _app_ota_image(args), _validate_app_image),
+    )
+    # Every image is checked before the first write
+    for _, _, binary, validate in steps:
+        validate(Path(binary))
+
+    for index, (name, overrides, _, _) in enumerate(steps):
+        try:
+            if index:
+                _LOGGER.info(
+                    "Waiting %d seconds for the device to reboot...",
+                    OTA_REBOOT_WAIT_SECONDS,
+                )
+                time.sleep(OTA_REBOOT_WAIT_SECONDS)
+            step_args = copy.copy(args)
+            vars(step_args).update(overrides)
+            exit_code, resolved = _upload_via_native_api(
+                config, network_devices, step_args
+            )
+        except BaseException:
+            _warn_factory_stopped(name, steps[:index])
+            raise
+        if exit_code != 0:
+            _warn_factory_stopped(name, steps[:index])
+            return exit_code, None
+        # run_ota returns the address it reached whenever it succeeds
+        network_devices = [resolved]
+    return 0, network_devices[0]
 
 
 def command_discover(args: ArgsProtocol, config: ConfigType) -> int | None:
@@ -2612,8 +2766,9 @@ def parse_args(argv):
 
     parser_upload = subparsers.add_parser(
         "upload",
-        help="Validate the configuration and upload the latest binary, or upload "
-        "a prebuilt image named by --file to the device named by --device.",
+        help="Validate the configuration and upload the latest binary, upload "
+        "a prebuilt image named by --file to the device named by --device, "
+        "or with --factory upload the complete factory image over the air.",
         parents=[mqtt_options],
     )
     parser_upload.add_argument(
@@ -2671,6 +2826,13 @@ def parse_args(argv):
     parser_upload.add_argument(
         "--bootloader",
         help="Upload as bootloader (OTA).",
+        action="store_true",
+    )
+    parser_upload.add_argument(
+        "--factory",
+        help="Upload the complete factory image (bootloader, partition table "
+        "and app) over the air. Requires 'allow_partition_access: true' "
+        "on the esphome OTA platform in the device's YAML configuration.",
         action="store_true",
     )
 
