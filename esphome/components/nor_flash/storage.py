@@ -17,7 +17,16 @@ NorFlash = nor_flash_ns.class_(
     "NorFlash", storage.BlockDevice, cg.Component, spi.SPIDevice
 )
 
-CONFIG_SCHEMA = (
+
+def check_spi_mode(config: ConfigType) -> ConfigType:
+    """NOR flash chips sample on the rising clock edge, so only modes 0 and 3 work."""
+    mode = config.get(spi.CONF_SPI_MODE)
+    if mode is not None and str(mode) not in ("MODE0", "MODE3", "0", "3"):
+        raise cv.Invalid("NOR flash chips need SPI mode 0 or 3", [spi.CONF_SPI_MODE])
+    return config
+
+
+CONFIG_SCHEMA = cv.All(
     storage.block_device_schema(NorFlash)
     .extend(
         {
@@ -29,16 +38,18 @@ CONFIG_SCHEMA = (
     .extend(spi.spi_device_schema(cs_pin_required=True))
     .extend(
         {
-            # Every nRF52 hardware SPI interface can run at 8 MHz
+            # ESP-IDF's full-duplex limit on GPIO matrix pins is below 40 MHz;
+            # every nRF52 hardware SPI interface can run at 8 MHz
             cv.SplitDefault(
                 CONF_DATA_RATE,
-                esp32="40MHz",
+                esp32="20MHz",
                 esp8266="20MHz",
                 rp2="20MHz",
                 nrf52="8MHz",
             ): spi.SPI_DATA_RATE_SCHEMA,
         }
-    )
+    ),
+    check_spi_mode,
 )
 
 FINAL_VALIDATE_SCHEMA = spi.final_validate_device_schema(

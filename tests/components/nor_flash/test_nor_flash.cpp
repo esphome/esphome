@@ -71,6 +71,49 @@ TEST(NorFlash, UsesOnlyFirst16MiB) {
   EXPECT_EQ(flash.get_capacity(), 16u * 1024 * 1024);
 }
 
+TEST(NorFlash, WaitsForChipStillBusyAtBoot) {
+  FakeChip chip;
+  chip.powered_down = false;
+  chip.start_busy(20);
+  TestNorFlash flash(&chip);
+  flash.setup();
+  ASSERT_FALSE(flash.is_failed());
+  EXPECT_EQ(flash.get_capacity(), 1u << 20);
+}
+
+TEST(NorFlash, ProtectedChipIsReadOnly) {
+  FakeChip chip;
+  chip.status_bits = 0x1C;
+  TestNorFlash flash(&chip);
+  flash.setup();
+  ASSERT_FALSE(flash.is_failed());
+  EXPECT_TRUE(flash.get_geometry().flags & storage::BLOCK_FLAG_READ_ONLY);
+  const uint8_t byte = 0x55;
+  EXPECT_EQ(flash.program(0, 0, &byte, 1), StorageError::STORAGE_ERROR_READ_ONLY);
+  EXPECT_EQ(flash.erase(0, 1), StorageError::STORAGE_ERROR_READ_ONLY);
+}
+
+TEST(NorFlash, UnprotectedChipIsWritable) {
+  FakeChip chip;
+  // Bit 6 is outside the block protect bits of most chips
+  chip.status_bits = 0x40;
+  TestNorFlash flash(&chip);
+  flash.setup();
+  EXPECT_FALSE(flash.get_geometry().flags & storage::BLOCK_FLAG_READ_ONLY);
+}
+
+TEST(NorFlash, SplitsLongReads) {
+  FakeChip chip;
+  const auto expected = pattern(10000, 5);
+  std::copy(expected.begin(), expected.end(), chip.data.begin() + 100);
+  TestNorFlash flash(&chip);
+  flash.setup();
+  std::vector<uint8_t> buf(expected.size());
+  ASSERT_EQ(flash.read(0, 100, buf.data(), buf.size()), StorageError::STORAGE_ERROR_NONE);
+  EXPECT_EQ(buf, expected);
+  EXPECT_EQ(std::count(chip.commands.begin(), chip.commands.end(), 0x0B), 3);
+}
+
 TEST(NorFlash, DrivesWriteProtectAndHoldHigh) {
   FakeChip chip;
   TestNorFlash flash(&chip);

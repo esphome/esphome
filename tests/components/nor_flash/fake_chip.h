@@ -35,6 +35,8 @@ class FakeChip : public spi::SPIDelegate {
   bool powered_down{true};
   // Status reads that report busy after each program or erase
   uint32_t busy_polls{3};
+  // Status register bits other than busy and write enable, such as block protection
+  uint8_t status_bits{0};
   // Never leaves busy, as a chip that has failed
   bool stuck_busy{false};
   // Commands other than a status read sent while busy
@@ -48,6 +50,8 @@ class FakeChip : public spi::SPIDelegate {
   bool busy() const { return this->stuck_busy || this->busy_left_ != 0; }
   // Ends the write in progress at once
   void finish_write() { this->busy_left_ = 0; }
+  // Busy for this many status reads, as after a write that the MCU did not wait for
+  void start_busy(uint32_t polls) { this->busy_left_ = polls; }
 
  protected:
   void finish_command_();

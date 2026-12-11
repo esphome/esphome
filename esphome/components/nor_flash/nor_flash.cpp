@@ -32,6 +32,8 @@ static constexpr uint8_t MIN_CAPACITY_CODE = 16;
 static constexpr uint32_t RELEASE_POWER_DOWN_US = 50;
 static constexpr uint32_t PROGRAM_TIMEOUT_MS = 20;
 static constexpr uint32_t ERASE_TIMEOUT_MS = 2000;
+// The most read in one transfer, so the watchdog is fed at slow clock rates
+static constexpr uint32_t READ_CHUNK = 4096;
 
 void NorFlash::setup() {
   if (this->wp_pin_ != nullptr) {
@@ -45,6 +47,13 @@ void NorFlash::setup() {
   this->spi_setup();
   this->command_(CMD_RELEASE_POWER_DOWN);
   delayMicroseconds(RELEASE_POWER_DOWN_US);
+  // A chip still erasing after the MCU restarted ignores the ID command; no chip reads as 0xFF
+  const uint32_t start = millis();
+  for (uint8_t status = this->read_status_(); (status & STATUS_BUSY) && status != 0xFF; status = this->read_status_()) {
+    if (millis() - start > ERASE_TIMEOUT_MS)
+      break;
+    App.feed_wdt_if_watched();
+  }
 
   this->enable();
   this->write_byte(CMD_READ_JEDEC_ID);
@@ -66,6 +75,9 @@ void NorFlash::setup() {
   this->geometry_.block_size = SECTOR_SIZE;
   this->geometry_.block_count = (1UL << code) / SECTOR_SIZE;
   this->geometry_.flags = storage::BLOCK_FLAG_NEEDS_ERASE;
+  // The chip ignores writes to protected blocks, which would otherwise look successful
+  if (this->status_ & STATUS_PROTECT_MASK)
+    this->geometry_.flags |= storage::BLOCK_FLAG_READ_ONLY;
   this->media_changed_();
 }
 
@@ -80,7 +92,7 @@ void NorFlash::dump_config() {
   LOG_PIN("  HOLD Pin: ", this->hold_pin_);
   this->dump_geometry_(TAG);
   if (this->status_ & STATUS_PROTECT_MASK) {
-    ESP_LOGW(TAG, "  Block protection is on, so writes to protected blocks are ignored");
+    ESP_LOGW(TAG, "  Block protection is on, so the chip is read-only");
   }
 }
 
@@ -134,11 +146,20 @@ storage::StorageError NorFlash::finish_write_() {
 storage::StorageError NorFlash::device_read(uint32_t block, uint32_t offset, void *buf, uint32_t len) {
   if (auto err = this->finish_write_(); err != storage::StorageError::STORAGE_ERROR_NONE)
     return err;
-  this->enable();
-  this->command_addr_(CMD_FAST_READ, block * SECTOR_SIZE + offset);
-  this->write_byte(0);  // Dummy byte
-  this->read_array(static_cast<uint8_t *>(buf), len);
-  this->disable();
+  uint32_t address = block * SECTOR_SIZE + offset;
+  auto *dst = static_cast<uint8_t *>(buf);
+  while (len != 0) {
+    const uint32_t chunk = std::min(len, READ_CHUNK);
+    this->enable();
+    this->command_addr_(CMD_FAST_READ, address);
+    this->write_byte(0);  // Dummy byte
+    this->read_array(dst, chunk);
+    this->disable();
+    App.feed_wdt_if_watched();
+    address += chunk;
+    dst += chunk;
+    len -= chunk;
+  }
   return storage::StorageError::STORAGE_ERROR_NONE;
 }
 

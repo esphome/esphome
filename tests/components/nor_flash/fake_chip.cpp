@@ -44,9 +44,10 @@ uint8_t FakeChip::transfer(uint8_t in) {
     return 0xFF;
   switch (cmd) {
     case 0x9F:
-      return pos <= 3 ? this->jedec_id[pos - 1] : 0xFF;
+      // A busy chip ignores the command
+      return pos <= 3 && !this->busy() ? this->jedec_id[pos - 1] : 0xFF;
     case 0x05: {
-      const uint8_t status = (this->busy() ? 0x01 : 0x00) | (this->write_enabled_ ? 0x02 : 0x00);
+      const uint8_t status = this->status_bits | (this->busy() ? 0x01 : 0x00) | (this->write_enabled_ ? 0x02 : 0x00);
       if (this->busy_left_ != 0)
         this->busy_left_--;
       return status;
