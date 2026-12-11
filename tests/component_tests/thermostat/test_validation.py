@@ -309,7 +309,10 @@ def _assert_thermo_calls(main_cpp: str, expected: list[str]) -> None:
     calls = [line.strip() for line in main_cpp.splitlines() if "thermo->" in line]
     assert len(calls) == len(expected), calls
     for call, line in zip(calls, expected, strict=True):
-        assert call.endswith(line), f"{call!r} is not {line!r}"
+        # A callback setter's argument is a generated function name
+        assert call.endswith(line) or (line.endswith("(") and line in call), (
+            f"{call!r} is not {line!r}"
+        )
 
 
 def test_all_triggers_codegen(
@@ -392,15 +395,30 @@ def test_all_triggers_codegen(
             f"thermo->set_supports_swing_mode_{mode}(true);",
         ]
     expected += [
-        "(thermo->get_humidity_change_trigger());",
-        "(thermo->get_temperature_change_trigger());",
+        "thermo->set_on_humidity_change(",
+        "thermo->set_on_temperature_change(",
+        "thermo->set_on_preset_change(",
         "thermo->set_supports_humidification(true);",
         "(thermo->get_humidity_control_humidify_action_trigger());",
         "(thermo->get_humidity_control_off_action_trigger());",
         "thermo->set_humidity_hysteresis(0.5f);",
-        "(thermo->get_preset_change_trigger());",
     ]
     _assert_thermo_calls(main_cpp, expected)
+    assert {
+        "USE_THERMOSTAT_HUMIDITY_CHANGE_TRIGGER",
+        "USE_THERMOSTAT_PRESET_CHANGE_TRIGGER",
+        "USE_THERMOSTAT_TEMPERATURE_CHANGE_TRIGGER",
+    } <= {define.name for define in CORE.defines}
+
+
+def test_change_callback_defines_only_when_used(
+    generate_main: Callable[[str | Path], str],
+    component_config_path: Callable[[str], Path],
+) -> None:
+    """The change automation slots are compiled only when their key is set."""
+    generate_main(component_config_path("heat_cool_true.yaml"))
+
+    assert not any(define.name.startswith("USE_THERMOSTAT_") for define in CORE.defines)
 
 
 def test_heat_cool_mode_true_sets_support_only(

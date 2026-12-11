@@ -1020,9 +1020,10 @@ void ThermostatClimate::check_humidity_change_trigger_() {
     // save the new temperature so we can check it again later; the trigger will fire below
     this->prev_target_humidity_ = this->target_humidity;
   }
-  // trigger the action
-  Trigger<> *trig = &this->humidity_change_trigger_;
-  trig->trigger();
+#ifdef USE_THERMOSTAT_HUMIDITY_CHANGE_TRIGGER
+  if (this->on_humidity_change_ != nullptr)
+    this->on_humidity_change_();
+#endif
 }
 
 void ThermostatClimate::check_temperature_change_trigger_() {
@@ -1044,9 +1045,10 @@ void ThermostatClimate::check_temperature_change_trigger_() {
       this->prev_target_temperature_ = this->target_temperature;
     }
   }
-  // trigger the action
-  Trigger<> *trig = &this->temperature_change_trigger_;
-  trig->trigger();
+#ifdef USE_THERMOSTAT_TEMPERATURE_CHANGE_TRIGGER
+  if (this->on_temperature_change_ != nullptr)
+    this->on_temperature_change_();
+#endif
 }
 
 bool ThermostatClimate::cooling_required_() {
@@ -1204,10 +1206,8 @@ void ThermostatClimate::change_preset_(climate::ClimatePreset preset) {
   if (config.has_value()) {
     ESP_LOGV(TAG, "Preset %s requested", LOG_STR_ARG(climate::climate_preset_to_string(preset)));
     if (this->change_preset_internal_(*config) || (!this->preset.has_value()) || this->preset.value() != preset) {
-      // Fire preset changed trigger
-      Trigger<> *trig = &this->preset_change_trigger_;
       this->set_preset_(preset);
-      trig->trigger();
+      this->notify_preset_change_();
 
       this->refresh();
       ESP_LOGI(TAG, "Preset %s applied", LOG_STR_ARG(climate::climate_preset_to_string(preset)));
@@ -1235,11 +1235,9 @@ void ThermostatClimate::change_custom_preset_(const char *custom_preset, size_t 
     ESP_LOGV(TAG, "Custom preset %s requested", custom_preset);
     if (this->change_preset_internal_(*config) || !this->has_custom_preset() ||
         this->get_custom_preset() != custom_preset) {
-      // Fire preset changed trigger
-      Trigger<> *trig = &this->preset_change_trigger_;
       // Use the base class method which handles pointer lookup and preset reset internally
       this->set_custom_preset_(custom_preset);
-      trig->trigger();
+      this->notify_preset_change_();
 
       this->refresh();
       ESP_LOGI(TAG, "Custom preset %s applied", custom_preset);
@@ -1418,9 +1416,6 @@ Trigger<> *ThermostatClimate::get_swing_mode_both_trigger() { return &this->swin
 Trigger<> *ThermostatClimate::get_swing_mode_off_trigger() { return &this->swing_mode_off_trigger_; }
 Trigger<> *ThermostatClimate::get_swing_mode_horizontal_trigger() { return &this->swing_mode_horizontal_trigger_; }
 Trigger<> *ThermostatClimate::get_swing_mode_vertical_trigger() { return &this->swing_mode_vertical_trigger_; }
-Trigger<> *ThermostatClimate::get_humidity_change_trigger() { return &this->humidity_change_trigger_; }
-Trigger<> *ThermostatClimate::get_temperature_change_trigger() { return &this->temperature_change_trigger_; }
-Trigger<> *ThermostatClimate::get_preset_change_trigger() { return &this->preset_change_trigger_; }
 Trigger<> *ThermostatClimate::get_humidity_control_dehumidify_action_trigger() {
   return &this->humidity_control_dehumidify_action_trigger_;
 }
