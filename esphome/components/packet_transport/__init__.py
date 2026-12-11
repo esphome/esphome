@@ -1,6 +1,7 @@
 """ESPHome packet transport component."""
 
 from collections.abc import Callable
+from dataclasses import dataclass, field
 import hashlib
 import logging
 import struct
@@ -21,7 +22,7 @@ from esphome.const import (
     CONF_PLATFORM,
     CONF_SENSORS,
 )
-from esphome.core import CORE, ID
+from esphome.core import ID, core_data_accessor
 from esphome.cpp_generator import MockObj, MockObjClass
 from esphome.types import ConfigType
 
@@ -124,11 +125,22 @@ def transport_schema(cls: MockObjClass) -> cv.Schema:
     return TRANSPORT_SCHEMA.extend({cv.GenerateID(): cv.declare_id(cls)})
 
 
+@dataclass
+class PacketTransportData:
+    # Remote sensor configs of every transport, keyed by CONF_SENSORS or CONF_BINARY_SENSORS.
+    remote_sensors: dict[str, list[ConfigType]] = field(
+        default_factory=lambda: {CONF_SENSORS: [], CONF_BINARY_SENSORS: []}
+    )
+
+
+_get_data = core_data_accessor(DOMAIN, PacketTransportData)
+
+
 def _remote_sensors(kind: str, transport_id: ID) -> list[ConfigType]:
     """Return the remote sensors of one kind (CONF_SENSORS or CONF_BINARY_SENSORS) for a transport."""
     return [
         sensor
-        for sensor in CORE.data.setdefault(DOMAIN, {}).setdefault(kind, [])
+        for sensor in _get_data().remote_sensors[kind]
         if sensor[CONF_TRANSPORT_ID] == transport_id
     ]
 
@@ -147,7 +159,7 @@ def _validate_packet_transport_sensor(
     def validator(config: ConfigType) -> ConfigType:
         if CONF_NAME in config and CONF_INTERNAL not in config:
             raise cv.Invalid("Must provide internal: config when using name:")
-        CORE.data.setdefault(DOMAIN, {}).setdefault(kind, []).append(config)
+        _get_data().remote_sensors[kind].append(config)
         return config
 
     return validator

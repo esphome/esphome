@@ -585,8 +585,10 @@ void PacketTransport::dump_config() {
   }
 #endif
   for (const auto &host : this->providers_) {
-    ESP_LOGCONFIG(TAG, "  Remote host: %s", host.name);
-    ESP_LOGCONFIG(TAG, "    Encrypted: %s", YESNO(host.encryption_key != nullptr));
+    ESP_LOGCONFIG(TAG,
+                  "  Remote host: %s\n"
+                  "    Encrypted: %s",
+                  host.name, YESNO(host.encryption_key != nullptr));
 #ifdef USE_SENSOR
     for (const auto &remote : this->remote_sensors_) {
       if (remote.provider == &host) {
