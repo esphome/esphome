@@ -78,9 +78,6 @@ class TFLiteWakeWord final : public Component {
   void add_wake_word_model(WakeWordModel *model) { this->wake_word_models_.push_back(model); }
   void set_vad_model(tflite_audio::TFLiteAudio *vad_model) { this->vad_model_ = vad_model; }
 
-  /// Returns the wake word model with the given id, or nullptr if none matches.
-  WakeWordModel *get_model_by_id(const std::string &model_id);
-
   /// The wake words that are not internal, to list or to enable and disable from a lambda.
   std::vector<WakeWordModel *> get_wake_words();
 

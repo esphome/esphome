@@ -136,14 +136,6 @@ void TFLiteWakeWord::on_detection_(WakeWordModel *model) {
   this->wake_word_detected_trigger_.trigger(model->get_wake_word());
 }
 
-WakeWordModel *TFLiteWakeWord::get_model_by_id(const std::string &model_id) {
-  for (WakeWordModel *model : this->wake_word_models_) {
-    if (model->get_id() == model_id)
-      return model;
-  }
-  return nullptr;
-}
-
 std::vector<WakeWordModel *> TFLiteWakeWord::get_wake_words() {
   std::vector<WakeWordModel *> external_wake_word_models;
   for (WakeWordModel *model : this->wake_word_models_) {
