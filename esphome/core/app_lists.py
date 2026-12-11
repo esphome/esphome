@@ -2,21 +2,19 @@
 
 from dataclasses import dataclass, field
 
-from esphome.core import (
-    CORE,
-    CoroPriority,
-    EsphomeError,
-    core_data_accessor,
-    coroutine_with_priority,
-)
+from esphome.core import CORE, EsphomeError, core_data_accessor, coroutine_with_priority
 from esphome.core.entity_types import DATETIME_SUBTYPES, ENTITY_PLATFORMS
 from esphome.cpp_generator import (
+    AFTER_ALL_JOBS,
     MockObj,
     RawExpression,
     add_define,
     defined_values,
     extern_progmem_table,
+    is_static_pointer,
+    no_static_address_error,
     require_static_address,
+    static_pointer_address,
 )
 
 DOMAIN = "app_lists"
@@ -54,7 +52,9 @@ _FIXED_LISTS: tuple[tuple[str, str | None, str, str], ...] = (
 
 @dataclass
 class AppListsState:
-    lists: dict[str, list[str]] = field(default_factory=dict)
+    # The variables in each list; their addresses are read when the lists are emitted, after any
+    # LatePvariable.define()
+    lists: dict[str, list[MockObj]] = field(default_factory=dict)
     emitted: bool = False
 
 
@@ -72,12 +72,13 @@ def _check_not_emitted(what: str) -> AppListsState:
 def add_to_list(upper: str, var: MockObj) -> int:
     """Add ``var`` to the ``upper`` list and return its index there."""
     state = _check_not_emitted(f"{var} was added to the {upper} list")
-    address = require_static_address(
-        var,
-        f"to be added to the {upper} list; entities cannot be added at run time",
-    )
+    if not is_static_pointer(var):
+        require_static_address(
+            var,
+            f"to be added to the {upper} list; entities cannot be added at run time",
+        )
     items = state.lists.setdefault(upper, [])
-    items.append(address)
+    items.append(var)
     return len(items) - 1
 
 
@@ -85,16 +86,22 @@ def add_entity(platform: str, var: MockObj) -> None:
     add_to_list(ENTITY_LISTS[platform], var)
 
 
-def _emit_list(upper: str, objs: list[str], count_define: str, reason: str) -> None:
+def _emit_list(upper: str, objs: list[MockObj], count_define: str, reason: str) -> None:
+    addresses = []
+    for var in objs:
+        if (address := static_pointer_address(var)) is None:
+            raise no_static_address_error(var)
+        addresses.append(RawExpression(address))
     extern_progmem_table(
         f"esphome::app_lists::APP_{upper}_LIST",
-        [RawExpression(obj) for obj in objs],
+        addresses,
         count_define=count_define,
         reason=reason,
     )
 
 
-@coroutine_with_priority(CoroPriority.FINAL)
+# After all jobs, so a LatePvariable defined by a builder that waited below FINAL has its address
+@coroutine_with_priority(AFTER_ALL_JOBS)
 async def _emit_entity_lists() -> None:
     state = _get_state()
     state.emitted = True
