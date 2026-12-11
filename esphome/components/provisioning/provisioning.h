@@ -2,7 +2,6 @@
 
 #include "esphome/core/defines.h"
 #ifdef USE_PROVISIONING
-#include "esphome/core/automation.h"
 #include "esphome/core/component.h"
 #include "esphome/core/helpers.h"
 
@@ -62,18 +61,22 @@ class ProvisioningManager : public Component {
   bool closed() const { return this->closed_; }
 
   // Register a callback fired once when the window closes (runtime expiry). Used
-  // internally by transports/Improv to stop accepting provisioning. The user-facing
-  // on_timeout automation is wired to get_timeout_trigger() instead.
+  // internally by transports/Improv to stop accepting provisioning. The on_timeout
+  // automation runs after these callbacks.
   template<typename F> void add_on_closed_callback(F &&callback) {
     this->closed_callback_.add(std::forward<F>(callback));
   }
-  Trigger<> *get_timeout_trigger() { return &this->timeout_trigger_; }
+#ifdef USE_PROVISIONING_TIMEOUT_TRIGGER
+  void set_on_timeout(void (*callback)()) { this->on_timeout_ = callback; }
+#endif
 
  protected:
   void close_window_();
 
-  Trigger<> timeout_trigger_;
   LazyCallbackManager<void()> closed_callback_;
+#ifdef USE_PROVISIONING_TIMEOUT_TRIGGER
+  void (*on_timeout_)(){nullptr};
+#endif
   uint32_t timeout_{0};
   uint32_t registered_mask_{0};
   uint32_t provisioned_mask_{0};
