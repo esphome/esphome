@@ -1229,6 +1229,7 @@ TriggerForwarder = cg.esphome_ns.class_("TriggerForwarder")
 TriggerOnTrueForwarder = cg.esphome_ns.class_("TriggerOnTrueForwarder")
 TriggerOnFalseForwarder = cg.esphome_ns.class_("TriggerOnFalseForwarder")
 TriggerTarget = cg.esphome_ns.class_("TriggerTarget")
+RunningTriggerTarget = cg.esphome_ns.class_("RunningTriggerTarget", TriggerTarget)
 TriggerTargetOp = cg.esphome_ns.enum("TriggerTargetOp", is_class=True)
 
 LambdaCondition = cg.esphome_ns.class_("LambdaCondition", Condition)
@@ -2389,6 +2390,7 @@ def _inline_target_statements(
     args: TemplateArgsType,
     config: ConfigType,
     stoppable: bool,
+    checks_running: bool,
 ) -> list[str | Statement] | None:
     """The target body for an all inline automation, else ``None``.
 
@@ -2425,6 +2427,17 @@ def _inline_target_statements(
             UnaryOpExpression("++", _TARGET_GENERATION),
             _RETURN_FALSE,
         ),
+        # Only a RunningTriggerTarget sends anything but trigger and stop
+        *(
+            [
+                _if(
+                    _TARGET_OP != TriggerTargetOp.TRIGGER_TARGET_OP_TRIGGER,
+                    _RETURN_FALSE,
+                )
+            ]
+            if checks_running
+            else []
+        ),
         cg.statement(
             AssignmentExpression(
                 cg.uint8.operator("const"), "", _TARGET_RUN, _TARGET_GENERATION
@@ -2441,22 +2454,29 @@ async def build_trigger_target(
     config: ConfigType,
     *,
     stoppable: bool = False,
+    checks_running: bool = False,
 ) -> MockObj:
     """Build ``config`` into a ``TriggerTarget<args>``, in place of a ``Trigger`` member.
 
     Pass it to a setter, not the parent's constructor:
     ``cg.add(var.set_turn_on_action(await build_trigger_target([], conf)))``.
     ``stoppable``: an action may stop it from inside, so an inline run ends early (one byte of RAM).
+    ``checks_running``: a ``RunningTriggerTarget``, for a parent that calls ``is_action_running()``.
     """
     plan = await _build_automation_plan(args, config)
     if (
-        statements := _inline_target_statements(plan, args, config, stoppable)
+        statements := _inline_target_statements(
+            plan, args, config, stoppable, checks_running
+        )
     ) is not None:
         params = _target_params(args, _TARGET_ARG_PREFIX)
     else:
         automation = parent_ref(_automation_from_plan(plan, args, config))
         call = literal("trigger_target_automation")(
-            automation, _TARGET_OP, *(literal(name) for _, name in args)
+            *([cg.TemplateArguments(True)] if checks_running else []),
+            automation,
+            _TARGET_OP,
+            *(literal(name) for _, name in args),
         )
         statements = [RawStatement(f"return {call};")]
         params = _target_params(args)
@@ -2467,7 +2487,8 @@ async def build_trigger_target(
         statements,
         suffix="target",
     )
-    return TriggerTarget.template(_args_templ(args))(target)
+    target_class = RunningTriggerTarget if checks_running else TriggerTarget
+    return target_class.template(_args_templ(args))(target)
 
 
 async def _trigger_callback(

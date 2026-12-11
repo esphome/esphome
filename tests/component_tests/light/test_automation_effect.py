@@ -29,7 +29,7 @@ def _target_body(main_cpp: str, effect_name: str) -> str:
     )
     assert target is not None, effect_name
     body = re.search(
-        rf"^static bool {target.group(1)}\(::TriggerTargetOp esphome__op\) {{\n(.*?)^}}$",
+        rf"^static bool {target.group(1)}\(::TriggerTargetOp esphome_op\) {{\n(.*?)^}}$",
         main_cpp,
         re.DOTALL | re.MULTILINE,
     )
@@ -39,13 +39,13 @@ def _target_body(main_cpp: str, effect_name: str) -> str:
 
 def test_delay_sequence_keeps_its_automation(main_cpp: str) -> None:
     assert _target_body(main_cpp, "Blink") == (
-        "  return trigger_target_automation(::automation_id, esphome__op);\n"
+        "  return trigger_target_automation<true>(::automation_id, esphome_op);\n"
     )
 
 
 def test_inline_sequence_is_a_plain_function(main_cpp: str) -> None:
     body = _target_body(main_cpp, "Step")
-    assert "if (esphome__op == ::TriggerTargetOp::TRIGGER_TARGET_OP_TRIGGER)" in body
+    assert "if (esphome_op != ::TriggerTargetOp::TRIGGER_TARGET_OP_TRIGGER)" in body
     assert "Automation" not in body
     assert main_cpp.count("Automation<>();") == 1
 
@@ -53,8 +53,8 @@ def test_inline_sequence_is_a_plain_function(main_cpp: str) -> None:
 def test_inline_steps_end_once_the_effect_stops(main_cpp: str) -> None:
     """Changing the effect from inside a sequence of inline steps ends the rest, as the Automation did."""
     body = _target_body(main_cpp, "Steps")
-    assert "esphome__generation++;" in body
-    assert "if (esphome__generation != esphome__run)" in body
+    assert "(++esphome_generation);" in body
+    assert "if (esphome_generation != esphome_run)" in body
     assert "Automation" not in body
 
 
@@ -62,5 +62,5 @@ def test_sequence_can_reference_its_own_effect(main_cpp: str) -> None:
     """The effect is created before its sequence is built, so an action may use the effect's id."""
     assert "self_effect->get_current_index()" in main_cpp
     assert _target_body(main_cpp, "Self").startswith(
-        "  if (esphome__op == ::TriggerTargetOp::TRIGGER_TARGET_OP_TRIGGER)"
+        "  if (esphome_op != ::TriggerTargetOp::TRIGGER_TARGET_OP_TRIGGER)"
     )

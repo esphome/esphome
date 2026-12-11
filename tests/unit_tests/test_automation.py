@@ -3907,6 +3907,43 @@ async def test_trigger_target_stoppable_stop_checks(
     assert "return;" not in text
 
 
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("apply_actions")
+@pytest.mark.parametrize(
+    ("then", "checks_running", "call"),
+    [
+        ([_delay("act_d")], False, "trigger_target_automation(::auto, esphome_op);"),
+        (
+            [_delay("act_d")],
+            True,
+            "trigger_target_automation<true>(::auto, esphome_op);",
+        ),
+        (
+            [_action("my.a", "act_a"), _action("my.b", "act_b")],
+            True,
+            (
+                "(++esphome_generation);\n    return false;\n  }\n"
+                "  if (esphome_op != ::TriggerTargetOp::TRIGGER_TARGET_OP_TRIGGER)\n"
+                "    return false;\n"
+            ),
+        ),
+    ],
+    ids=["not_requested", "requested", "stoppable_inline"],
+)
+async def test_trigger_target_running_check(
+    then: list[ConfigType], checks_running: bool, call: str
+) -> None:
+    """Only a RunningTriggerTarget compiles the running check; an inline one returns before its steps."""
+    target = await build_trigger_target(
+        [], _automation_conf(*then), checks_running=checks_running, stoppable=True
+    )
+
+    assert str(target).startswith(
+        "RunningTriggerTarget<>(" if checks_running else "TriggerTarget<>("
+    )
+    assert call in CORE.cpp_global_section
+
+
 @pytest.fixture
 def statements_action() -> Generator[None]:
     """Register ``my.statements`` and ``my.lambda_statements``, builders that generate their own statements."""

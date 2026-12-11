@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 
+#include <type_traits>
+
 #include "esphome/core/automation.h"
 
 namespace esphome::testing {
@@ -82,6 +84,17 @@ class ConstValueAction : public Action<const int> {
 
   int value{0};
 };
+
+bool running_automation_target(TriggerTargetOp op, const int *x) {
+  return trigger_target_automation<true>(hold_automation, op, x);
+}
+
+// Only a target built with checks_running=True can be asked, so forgetting it does not compile
+template<typename T>
+concept ChecksRunning = requires(const T &target) { target.is_action_running(); };
+static_assert(!ChecksRunning<TriggerTarget<int>>);
+static_assert(ChecksRunning<RunningTriggerTarget<int>>);
+static_assert(!std::is_convertible_v<TriggerTarget<int>, RunningTriggerTarget<int>>);
 
 bool const_automation_target(TriggerTargetOp op, const int *x) {
   return trigger_target_automation(const_automation, op, x);
@@ -187,6 +200,26 @@ TEST(TriggerTargetTest, AutomationRunsAndStops) {
   EXPECT_EQ(hold_action.value, 8);
   EXPECT_TRUE(automation.is_running());
   target.stop_action();
+  hold_automation = nullptr;
+}
+
+TEST(TriggerTargetTest, RunningTargetReportsOnlyAKeptAutomation) {
+  EXPECT_FALSE(RunningTriggerTarget<int>().is_action_running());
+
+  RunningTriggerTarget<int> inline_target(direct_target);
+  inline_target.trigger(1);
+  EXPECT_FALSE(inline_target.is_action_running());
+
+  HoldAction hold_action;
+  Automation<int> automation;
+  automation.add_action(&hold_action);
+  hold_automation = &automation;
+  RunningTriggerTarget<int> target(running_automation_target);
+
+  target.trigger(5);
+  EXPECT_TRUE(target.is_action_running());
+  target.stop_action();
+  EXPECT_FALSE(target.is_action_running());
   hold_automation = nullptr;
 }
 

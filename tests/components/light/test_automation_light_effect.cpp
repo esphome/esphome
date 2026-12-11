@@ -26,16 +26,17 @@ class HoldAction : public Action<> {
   int stops{0};
 };
 
-HoldAction hold_action;        // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
-Automation<> hold_automation;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+// Set by the test that owns it, so --gtest_repeat never adds an action twice
+Automation<> *hold_automation{nullptr};  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 bool inline_sequence(TriggerTargetOp op) {
-  if (op == TriggerTargetOp::TRIGGER_TARGET_OP_TRIGGER)
-    inline_runs++;
+  if (op != TriggerTargetOp::TRIGGER_TARGET_OP_TRIGGER)
+    return false;
+  inline_runs++;
   return false;
 }
 
-bool held_sequence(TriggerTargetOp op) { return trigger_target_automation(&hold_automation, op); }
+bool held_sequence(TriggerTargetOp op) { return trigger_target_automation<true>(hold_automation, op); }
 
 }  // namespace
 
@@ -51,7 +52,10 @@ TEST(AutomationLightEffectTest, InlineSequenceRunsOnEveryApply) {
 }
 
 TEST(AutomationLightEffectTest, RunningSequenceIsNotRestartedUntilStopped) {
-  hold_automation.add_action(&hold_action);
+  HoldAction hold_action;
+  Automation<> automation;
+  automation.add_action(&hold_action);
+  hold_automation = &automation;
   AutomationLightEffect effect("Held");
   effect.set_sequence(RunningTriggerTarget<>(held_sequence));
 
@@ -64,6 +68,8 @@ TEST(AutomationLightEffectTest, RunningSequenceIsNotRestartedUntilStopped) {
 
   effect.apply();
   EXPECT_EQ(hold_action.plays, 2);
+  effect.stop();
+  hold_automation = nullptr;
 }
 
 }  // namespace esphome::light::testing
