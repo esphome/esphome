@@ -22,6 +22,7 @@ from esphome.components.network import (
     add_use_address,
     get_network_priority,
     has_high_performance_wifi,
+    register_active_interface_listener,
     require_high_performance_wifi,
     require_ipv4,
 )
@@ -943,6 +944,10 @@ async def to_code(config):
                     cg.add_define(
                         f"WIFI_AP_WISP_DNS_{i}", int.from_bytes(ip.packed, "little")
                     )
+            elif await register_active_interface_listener(var):
+                # The resolvers passed on to the AP clients follow the default route, which
+                # can move to an interface that is already up without a new GOT_IP event
+                cg.add_define("USE_WIFI_ACTIVE_INTERFACE_LISTENER")
         cg.add_define("USE_WIFI_AP")
         # The LN882H radio cannot run the AP and STA together; the fallback AP
         # takes turns with the networks instead.

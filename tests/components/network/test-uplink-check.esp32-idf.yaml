@@ -1,0 +1,24 @@
+# Compiled wifi + cellular modem test with the uplink check: the default route
+# passes over an interface that is connected but no longer carries traffic.
+wifi:
+  ssid: MySSID
+  password: password1
+
+modem:
+  rx_pin: GPIO26
+  tx_pin: GPIO27
+  model: SIM7670
+  apn: internet
+
+network:
+  priority:
+    - wifi
+    - modem
+  check:
+    targets:
+      - 192.0.2.1
+      - 198.51.100.1
+    interval: 20s
+    timeout: 3s
+    failures: 2
+    successes: 3
