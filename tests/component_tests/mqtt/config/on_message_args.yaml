@@ -1,0 +1,24 @@
+esphome:
+  name: test_mqtt_on_message_args
+
+esp8266:
+  board: esp01_1m
+
+logger:
+
+wifi:
+  ssid: "wifi-ssid"
+  password: "wifi pwd"
+
+mqtt:
+  id: mqtt_client
+  broker: "some.bro.ker"
+  log_topic: null
+  on_message:
+    - topic: view/topic
+      then:
+        - lambda: 'ESP_LOGD("test", "view %s", x.c_str());'
+    - topic: deferred/topic
+      then:
+        - delay: 10ms
+        - lambda: 'ESP_LOGD("test", "copy %s", x.c_str());'
