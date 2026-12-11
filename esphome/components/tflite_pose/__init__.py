@@ -25,6 +25,9 @@ DOMAIN = "tflite_pose"
 AUTO_LOAD = ["tflite_image", "tflite_micro_runtime"]
 MULTI_CONF = True
 
+# The tensor types read_tensor_value() can decode.
+READABLE_TYPES = ("float32", "uint8", "int8", "int32")
+
 tflite_pose_ns = cg.esphome_ns.namespace("tflite_pose")
 PoseDecoder = tflite_pose_ns.class_("PoseDecoder")
 Keypoint = tflite_pose_ns.struct("Keypoint")
@@ -51,6 +54,11 @@ def validate_model_io(model_path: Path) -> int:
         raise cv.Invalid(
             f"Model '{name}' declares {len(model_io.outputs)} output tensors; a "
             f"pose model needs one keypoint tensor"
+        )
+    if (kind := model_io.outputs[0].type) not in READABLE_TYPES:
+        raise cv.Invalid(
+            f"Model '{name}' declares the keypoint type '{kind}'; the decoder "
+            f"reads float32, uint8, int8 or int32"
         )
     shape = model_io.outputs[0].shape
     if (
