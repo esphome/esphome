@@ -196,7 +196,10 @@ void CC1101Component::call_listeners_(const std::vector<uint8_t> &packet, float 
   for (auto &listener : this->listeners_) {
     listener->on_packet(packet, freq_offset, rssi, lqi);
   }
-  this->packet_trigger_.trigger(packet, freq_offset, rssi, lqi);
+#ifdef USE_CC1101_PACKET_TRIGGER
+  if (this->on_packet_ != nullptr)
+    this->on_packet_(packet, freq_offset, rssi, lqi);
+#endif
 }
 
 float CC1101Component::symbol_rate_() const {
