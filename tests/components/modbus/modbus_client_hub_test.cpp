@@ -2660,4 +2660,84 @@ TEST(ModbusClientHubRequestAddress, RetryGetsTheTimedOutRequestsAddress) {
   EXPECT_EQ(retry_address, 0x02);
   replayed = nullptr;  // action lives on this stack frame
 }
+
+// A typed read delivers the decoded registers to its on_response handler.
+TEST(ModbusClientTypedAction, ReadRegistersResponseDeliversValues) {
+  NullUART uart;
+  NoResponseProbeHub hub;
+  hub.set_uart_parent(&uart);
+  hub.setup();
+  modbus_client::ReadRegistersAction<> action(/*holding=*/true);
+  action.set_parent(&hub);
+  action.set_target_address([]() -> uint8_t { return 0x02; });
+  action.set_start_address([]() -> uint16_t { return 0x100; });
+  action.set_count([]() -> uint16_t { return 2; });
+  static std::vector<uint16_t> values;
+  values.clear();
+  action.set_on_response(
+      [](const std::span<const uint16_t> &registers) { values.assign(registers.begin(), registers.end()); });
+
+  action.play_complex();
+  hub.send_next_for_test();
+  hub.receive_frame_for_test(0x02, OK_RESPONSE);
+
+  EXPECT_EQ(values, (std::vector<uint16_t>{0x002A, 0x0100}));
+}
+
+namespace {
+// Exposes the base fallback's warn-once flag, which only the base on_custom_response() sets.
+class CustomResponseProbeAction : public modbus_client::ReadRegistersAction<> {
+ public:
+  CustomResponseProbeAction() : modbus_client::ReadRegistersAction<>(/*holding=*/true) {}
+  bool base_fallback_ran() const { return this->custom_response_warned_; }
+};
+
+// A reply carrying one register to a two register read, which the dispatch gate diverts.
+constexpr uint8_t SHORT_RESPONSE[] = {0x03, 0x02, 0x00, 0x2A};
+}  // namespace
+
+// A diverted reply to a typed action runs on_custom_response with both PDUs when a handler is set, and the
+// base fallback when none is.
+TEST(ModbusClientTypedAction, DivertedReplyRunsCustomResponseHandlerOrFallback) {
+  static std::vector<uint8_t> request, response;
+  static int handled;
+  for (bool with_handler : {true, false}) {
+    SCOPED_TRACE(with_handler ? "handler set" : "no handler");
+    request.clear();
+    response.clear();
+    handled = 0;
+    NullUART uart;
+    NoResponseProbeHub hub;
+    hub.set_uart_parent(&uart);
+    hub.setup();
+    CustomResponseProbeAction action;
+    action.set_parent(&hub);
+    action.set_target_address([]() -> uint8_t { return 0x02; });
+    action.set_start_address([]() -> uint16_t { return 0x100; });
+    action.set_count([]() -> uint16_t { return 2; });
+    action.set_on_response([](const std::span<const uint16_t> &) { ADD_FAILURE() << "diverted reply decoded"; });
+    if (with_handler) {
+      action.set_on_custom_response(
+          [](const std::span<const uint8_t> &request_pdu, const std::span<const uint8_t> &response_pdu) {
+            handled++;
+            request.assign(request_pdu.begin(), request_pdu.end());
+            response.assign(response_pdu.begin(), response_pdu.end());
+          });
+    }
+
+    action.play_complex();
+    hub.send_next_for_test();
+    hub.receive_frame_for_test(0x02, SHORT_RESPONSE);
+
+    if (with_handler) {
+      EXPECT_EQ(handled, 1);
+      EXPECT_EQ(request, std::vector<uint8_t>(READ_PDU, READ_PDU + sizeof(READ_PDU)));
+      EXPECT_EQ(response, std::vector<uint8_t>(SHORT_RESPONSE, SHORT_RESPONSE + sizeof(SHORT_RESPONSE)));
+      EXPECT_FALSE(action.base_fallback_ran());
+    } else {
+      EXPECT_EQ(handled, 0);
+      EXPECT_TRUE(action.base_fallback_ran());
+    }
+  }
+}
 }  // namespace esphome::modbus::testing
