@@ -193,40 +193,56 @@ class ThermostatClimate final : public climate::Climate, public Component {
     this->custom_preset_count_ = count;
   }
 
-  Trigger<> *get_cool_action_trigger();
-  Trigger<> *get_supplemental_cool_action_trigger();
-  Trigger<> *get_dry_action_trigger();
-  Trigger<> *get_fan_only_action_trigger();
-  Trigger<> *get_heat_action_trigger();
-  Trigger<> *get_supplemental_heat_action_trigger();
-  Trigger<> *get_idle_action_trigger();
-  Trigger<> *get_auto_mode_trigger();
-  Trigger<> *get_cool_mode_trigger();
-  Trigger<> *get_dry_mode_trigger();
-  Trigger<> *get_fan_only_mode_trigger();
-  Trigger<> *get_heat_mode_trigger();
-  Trigger<> *get_heat_cool_mode_trigger();
-  Trigger<> *get_off_mode_trigger();
-  Trigger<> *get_fan_mode_on_trigger();
-  Trigger<> *get_fan_mode_off_trigger();
-  Trigger<> *get_fan_mode_auto_trigger();
-  Trigger<> *get_fan_mode_low_trigger();
-  Trigger<> *get_fan_mode_medium_trigger();
-  Trigger<> *get_fan_mode_high_trigger();
-  Trigger<> *get_fan_mode_middle_trigger();
-  Trigger<> *get_fan_mode_focus_trigger();
-  Trigger<> *get_fan_mode_diffuse_trigger();
-  Trigger<> *get_fan_mode_quiet_trigger();
-  Trigger<> *get_swing_mode_both_trigger();
-  Trigger<> *get_swing_mode_horizontal_trigger();
-  Trigger<> *get_swing_mode_off_trigger();
-  Trigger<> *get_swing_mode_vertical_trigger();
-  Trigger<> *get_humidity_change_trigger();
-  Trigger<> *get_temperature_change_trigger();
-  Trigger<> *get_preset_change_trigger();
-  Trigger<> *get_humidity_control_dehumidify_action_trigger();
-  Trigger<> *get_humidity_control_humidify_action_trigger();
-  Trigger<> *get_humidity_control_off_action_trigger();
+  void set_cool_action_trigger(TriggerTarget<> target) { this->cool_action_trigger_ = target; }
+  void set_supplemental_cool_action_trigger(TriggerTarget<> target) {
+    this->supplemental_cool_action_trigger_ = target;
+  }
+  void set_dry_action_trigger(TriggerTarget<> target) { this->dry_action_trigger_ = target; }
+  void set_fan_only_action_trigger(TriggerTarget<> target) { this->fan_only_action_trigger_ = target; }
+  void set_heat_action_trigger(TriggerTarget<> target) { this->heat_action_trigger_ = target; }
+  void set_supplemental_heat_action_trigger(TriggerTarget<> target) {
+    this->supplemental_heat_action_trigger_ = target;
+  }
+  void set_idle_action_trigger(TriggerTarget<> target) { this->idle_action_trigger_ = target; }
+  void set_auto_mode_trigger(TriggerTarget<> target) { this->auto_mode_trigger_ = target; }
+  void set_cool_mode_trigger(TriggerTarget<> target) { this->cool_mode_trigger_ = target; }
+  void set_dry_mode_trigger(TriggerTarget<> target) { this->dry_mode_trigger_ = target; }
+  void set_fan_only_mode_trigger(TriggerTarget<> target) { this->fan_only_mode_trigger_ = target; }
+  void set_heat_mode_trigger(TriggerTarget<> target) { this->heat_mode_trigger_ = target; }
+  void set_heat_cool_mode_trigger(TriggerTarget<> target) { this->heat_cool_mode_trigger_ = target; }
+  void set_off_mode_trigger(TriggerTarget<> target) { this->off_mode_trigger_ = target; }
+  void set_fan_mode_on_trigger(TriggerTarget<> target) { this->fan_mode_on_trigger_ = target; }
+  void set_fan_mode_off_trigger(TriggerTarget<> target) { this->fan_mode_off_trigger_ = target; }
+  void set_fan_mode_auto_trigger(TriggerTarget<> target) { this->fan_mode_auto_trigger_ = target; }
+  void set_fan_mode_low_trigger(TriggerTarget<> target) { this->fan_mode_low_trigger_ = target; }
+  void set_fan_mode_medium_trigger(TriggerTarget<> target) { this->fan_mode_medium_trigger_ = target; }
+  void set_fan_mode_high_trigger(TriggerTarget<> target) { this->fan_mode_high_trigger_ = target; }
+  void set_fan_mode_middle_trigger(TriggerTarget<> target) { this->fan_mode_middle_trigger_ = target; }
+  void set_fan_mode_focus_trigger(TriggerTarget<> target) { this->fan_mode_focus_trigger_ = target; }
+  void set_fan_mode_diffuse_trigger(TriggerTarget<> target) { this->fan_mode_diffuse_trigger_ = target; }
+  void set_fan_mode_quiet_trigger(TriggerTarget<> target) { this->fan_mode_quiet_trigger_ = target; }
+  void set_swing_mode_both_trigger(TriggerTarget<> target) { this->swing_mode_both_trigger_ = target; }
+  void set_swing_mode_horizontal_trigger(TriggerTarget<> target) { this->swing_mode_horizontal_trigger_ = target; }
+  void set_swing_mode_off_trigger(TriggerTarget<> target) { this->swing_mode_off_trigger_ = target; }
+  void set_swing_mode_vertical_trigger(TriggerTarget<> target) { this->swing_mode_vertical_trigger_ = target; }
+#ifdef USE_THERMOSTAT_HUMIDITY_CHANGE_TRIGGER
+  void set_on_humidity_change(void (*callback)()) { this->on_humidity_change_ = callback; }
+#endif
+#ifdef USE_THERMOSTAT_TEMPERATURE_CHANGE_TRIGGER
+  void set_on_temperature_change(void (*callback)()) { this->on_temperature_change_ = callback; }
+#endif
+#ifdef USE_THERMOSTAT_PRESET_CHANGE_TRIGGER
+  void set_on_preset_change(void (*callback)()) { this->on_preset_change_ = callback; }
+#endif
+  void set_humidity_control_dehumidify_action_trigger(TriggerTarget<> target) {
+    this->humidity_control_dehumidify_action_trigger_ = target;
+  }
+  void set_humidity_control_humidify_action_trigger(TriggerTarget<> target) {
+    this->humidity_control_humidify_action_trigger_ = target;
+  }
+  void set_humidity_control_off_action_trigger(TriggerTarget<> target) {
+    this->humidity_control_off_action_trigger_ = target;
+  }
   /// Get current hysteresis values
   float cool_deadband() { return this->cooling_deadband_; }
   float cool_overrun() { return this->cooling_overrun_; }
@@ -302,6 +318,13 @@ class ThermostatClimate final : public climate::Climate, public Component {
 
   /// Check if the temperature change trigger should be called.
   void check_temperature_change_trigger_();
+
+  void notify_preset_change_() {
+#ifdef USE_THERMOSTAT_PRESET_CHANGE_TRIGGER
+    if (this->on_preset_change_ != nullptr)
+      this->on_preset_change_();
+#endif
+  }
 
   /// Is the action ready to be called? Returns true if so
   bool idle_action_ready_();
@@ -471,74 +494,76 @@ class ThermostatClimate final : public climate::Climate, public Component {
   sensor::Sensor *humidity_sensor_{nullptr};
 
   /// Trigger for cooling action/mode
-  Trigger<> cool_action_trigger_;
-  Trigger<> supplemental_cool_action_trigger_;
-  Trigger<> cool_mode_trigger_;
+  TriggerTarget<> cool_action_trigger_;
+  TriggerTarget<> supplemental_cool_action_trigger_;
+  TriggerTarget<> cool_mode_trigger_;
 
   /// Trigger for dry (dehumidification) mode
-  Trigger<> dry_action_trigger_;
-  Trigger<> dry_mode_trigger_;
+  TriggerTarget<> dry_action_trigger_;
+  TriggerTarget<> dry_mode_trigger_;
 
   /// Trigger for heating action/mode
-  Trigger<> heat_action_trigger_;
-  Trigger<> supplemental_heat_action_trigger_;
-  Trigger<> heat_mode_trigger_;
+  TriggerTarget<> heat_action_trigger_;
+  TriggerTarget<> supplemental_heat_action_trigger_;
+  TriggerTarget<> heat_mode_trigger_;
 
   /// Trigger for heat/cool mode
-  Trigger<> heat_cool_mode_trigger_;
+  TriggerTarget<> heat_cool_mode_trigger_;
 
   /// Trigger for auto mode
-  Trigger<> auto_mode_trigger_;
+  TriggerTarget<> auto_mode_trigger_;
 
   /// Trigger for idle action/off mode
-  Trigger<> idle_action_trigger_;
-  Trigger<> off_mode_trigger_;
+  TriggerTarget<> idle_action_trigger_;
+  TriggerTarget<> off_mode_trigger_;
 
   /// Trigger for fan-only action/mode
-  Trigger<> fan_only_action_trigger_;
-  Trigger<> fan_only_mode_trigger_;
+  TriggerTarget<> fan_only_action_trigger_;
+  TriggerTarget<> fan_only_mode_trigger_;
 
   /// Fan mode triggers
-  Trigger<> fan_mode_on_trigger_;
-  Trigger<> fan_mode_off_trigger_;
-  Trigger<> fan_mode_auto_trigger_;
-  Trigger<> fan_mode_low_trigger_;
-  Trigger<> fan_mode_medium_trigger_;
-  Trigger<> fan_mode_high_trigger_;
-  Trigger<> fan_mode_middle_trigger_;
-  Trigger<> fan_mode_focus_trigger_;
-  Trigger<> fan_mode_diffuse_trigger_;
-  Trigger<> fan_mode_quiet_trigger_;
+  TriggerTarget<> fan_mode_on_trigger_;
+  TriggerTarget<> fan_mode_off_trigger_;
+  TriggerTarget<> fan_mode_auto_trigger_;
+  TriggerTarget<> fan_mode_low_trigger_;
+  TriggerTarget<> fan_mode_medium_trigger_;
+  TriggerTarget<> fan_mode_high_trigger_;
+  TriggerTarget<> fan_mode_middle_trigger_;
+  TriggerTarget<> fan_mode_focus_trigger_;
+  TriggerTarget<> fan_mode_diffuse_trigger_;
+  TriggerTarget<> fan_mode_quiet_trigger_;
 
   /// Swing mode triggers
-  Trigger<> swing_mode_both_trigger_;
-  Trigger<> swing_mode_off_trigger_;
-  Trigger<> swing_mode_horizontal_trigger_;
-  Trigger<> swing_mode_vertical_trigger_;
+  TriggerTarget<> swing_mode_both_trigger_;
+  TriggerTarget<> swing_mode_off_trigger_;
+  TriggerTarget<> swing_mode_horizontal_trigger_;
+  TriggerTarget<> swing_mode_vertical_trigger_;
 
-  /// Trigger for target humidity changes
-  Trigger<> humidity_change_trigger_;
-
-  /// Trigger for target temperature changes
-  Trigger<> temperature_change_trigger_;
-
-  /// Trigger for preset mode changes
-  Trigger<> preset_change_trigger_;
+  /// Target humidity, target temperature and preset change automations
+#ifdef USE_THERMOSTAT_HUMIDITY_CHANGE_TRIGGER
+  void (*on_humidity_change_)(){nullptr};
+#endif
+#ifdef USE_THERMOSTAT_TEMPERATURE_CHANGE_TRIGGER
+  void (*on_temperature_change_)(){nullptr};
+#endif
+#ifdef USE_THERMOSTAT_PRESET_CHANGE_TRIGGER
+  void (*on_preset_change_)(){nullptr};
+#endif
 
   /// Humidity control triggers
-  Trigger<> humidity_control_dehumidify_action_trigger_;
-  Trigger<> humidity_control_humidify_action_trigger_;
-  Trigger<> humidity_control_off_action_trigger_;
+  TriggerTarget<> humidity_control_dehumidify_action_trigger_;
+  TriggerTarget<> humidity_control_humidify_action_trigger_;
+  TriggerTarget<> humidity_control_off_action_trigger_;
 
   /// A reference to the trigger that was previously active.
   ///
   /// This is so that the previous trigger can be stopped before enabling a new one
   /// for each climate category (mode, action, fan_mode, swing_mode).
-  Trigger<> *prev_action_trigger_{nullptr};
-  Trigger<> *prev_fan_mode_trigger_{nullptr};
-  Trigger<> *prev_mode_trigger_{nullptr};
-  Trigger<> *prev_swing_mode_trigger_{nullptr};
-  Trigger<> *prev_humidity_control_trigger_{nullptr};
+  TriggerTarget<> *prev_action_trigger_{nullptr};
+  TriggerTarget<> *prev_fan_mode_trigger_{nullptr};
+  TriggerTarget<> *prev_mode_trigger_{nullptr};
+  TriggerTarget<> *prev_swing_mode_trigger_{nullptr};
+  TriggerTarget<> *prev_humidity_control_trigger_{nullptr};
 
   /// Climate action timers
   std::array<ThermostatClimateTimer, THERMOSTAT_TIMER_COUNT> timer_{};
