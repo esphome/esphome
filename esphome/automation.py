@@ -1208,7 +1208,8 @@ Automation = cg.esphome_ns.class_("Automation")
 TriggerForwarder = cg.esphome_ns.class_("TriggerForwarder")
 TriggerOnTrueForwarder = cg.esphome_ns.class_("TriggerOnTrueForwarder")
 TriggerOnFalseForwarder = cg.esphome_ns.class_("TriggerOnFalseForwarder")
-TriggerSlot = cg.esphome_ns.class_("TriggerSlot")
+TriggerTarget = cg.esphome_ns.class_("TriggerTarget")
+TriggerTargetOp = cg.esphome_ns.enum("TriggerTargetOp", is_class=True)
 
 LambdaCondition = cg.esphome_ns.class_("LambdaCondition", Condition)
 StatelessLambdaCondition = cg.esphome_ns.class_("StatelessLambdaCondition", Condition)
@@ -2185,10 +2186,9 @@ def _automation_from_plan(
 
 
 def _is_direct(plan: list[MockObj | list[_InlineAction]], config: ConfigType) -> bool:
-    """Whether a callback automation is all inline actions, so it needs no objects.
+    """Whether a callback automation is all inline actions with no id set by hand, so it can be a function.
 
-    Without a Trigger or an automation id set by hand nothing can reach such an automation
-    to stop it, so no stop checks are needed either. Only for callers that create no Trigger.
+    Only for callers that create no Trigger; ``_direct_statements`` decides on its stop checks.
     """
     return (
         not config[CONF_AUTOMATION_ID].is_manual
@@ -2204,15 +2204,13 @@ def _direct_statements(
 ) -> list[str] | None:
     """The body of the direct function, or None when the automation needs its objects.
 
-    A ``stoppable`` automation's parent may stop it from inside one of its actions, which must
-    then skip the rest, so it is direct only when it has no such point.
+    Nothing can stop a callback automation, so its stop checks are dropped. A ``stoppable`` one's
+    parent may stop it from inside an action, which must skip the rest, so it needs none.
     """
     if not _is_direct(plan, config):
         return None
     statements = _run_statements(plan[0])
-    if _STOP_CHECK not in statements:
-        return statements
-    if stoppable:
+    if stoppable and _STOP_CHECK in statements:
         return None
     return [line for line in statements if line != _STOP_CHECK]
 
@@ -2360,20 +2358,37 @@ async def build_trigger_callback(
     return await _trigger_callback(plan, args, config, params, forward, call, parent)
 
 
-async def build_trigger_slot(args: TemplateArgsType, config: ConfigType) -> MockObj:
-    """Build ``config`` into a ``TriggerSlot<args>`` for a parent that stops its automation or checks
-    whether it is running, in place of a ``Trigger``.
+async def build_trigger_target(args: TemplateArgsType, config: ConfigType) -> MockObj:
+    """Build ``config`` into a ``TriggerTarget<args>``, for a parent that stops or checks its automation.
 
-    An automation of inline actions that a stop could not cut short becomes a function with no
-    Automation or action objects: it finishes inside the call, so it is never running and there
-    is nothing to stop. Any other automation is kept as an Automation, which the slot stops and checks.
+    Its function runs the automation with no objects when no stop could cut it short, else asks
+    the Automation.
     """
     plan = await _build_automation_plan(args, config)
+    op = "esphome__op"
+    names = _arg_names(args)
     if (fn := _direct_function(plan, args, config, stoppable=True)) is not None:
-        automation = cg.nullptr
+        values = ", ".join(f"*{name}" for _, name in args)
+        statements = [
+            f"if ({op} == {TriggerTargetOp.TRIGGER_TARGET_OP_TRIGGER})",
+            f"  {fn}({values});",
+            "return false;",
+        ]
     else:
-        fn, automation = cg.nullptr, _automation_from_plan(plan, args, config)
-    return TriggerSlot.template(*(arg[0] for arg in args))(fn, automation)
+        automation = parent_ref(_automation_from_plan(plan, args, config))
+        call_args = ", ".join([str(automation), op, *([names] if names else [])])
+        statements = [f"return trigger_target_automation({call_args});"]
+    params = [
+        (TriggerTargetOp, op),
+        *(
+            (cg.RawExpression(f"const {cg.safe_exp(type_)} *"), name)
+            for type_, name in args
+        ),
+    ]
+    target = apply_static_function(
+        config[CONF_AUTOMATION_ID], cg.bool_, params, statements, suffix="target"
+    )
+    return TriggerTarget.template(_args_templ(args))(target)
 
 
 async def _trigger_callback(

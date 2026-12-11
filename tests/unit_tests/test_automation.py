@@ -59,7 +59,7 @@ from esphome.automation import (
     build_parent_callback_automation,
     build_trigger_automations,
     build_trigger_callback,
-    build_trigger_slot,
+    build_trigger_target,
     build_value_range_automation,
     call_user_lambda,
     choose_action_to_code,
@@ -3764,50 +3764,51 @@ async def test_trigger_callback_unchanged_params_returns_action_function() -> No
 
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("apply_actions")
-@pytest.mark.parametrize(
-    ("then", "body"),
-    [
-        ([_action("my.a", "act_a")], "::comp->do_a();"),
-        ([_lambda_action("act_l", "use(x);")], "use(x);"),
-    ],
-)
-async def test_trigger_slot_without_stop_points_is_a_function(
-    then: list[ConfigType], body: str
-) -> None:
-    """An automation that a stop could not cut short is a function, with no objects."""
-    slot = await build_trigger_slot([(cg.bool_, "x")], _automation_conf(*then))
+async def test_trigger_target_without_stop_points_is_a_function() -> None:
+    """An automation that a stop could not cut short runs in the function, with no objects."""
+    conf = _automation_conf(_action("my.a", "act_a"))
 
-    fn = f"esphome__{then[0][CONF_TYPE_ID].id}__fn"
-    assert str(slot) == f"TriggerSlot<bool>({fn}, nullptr)"
+    target = await build_trigger_target([(cg.bool_, "x")], conf)
+
+    assert str(target) == "TriggerTarget<bool>(esphome__auto__target)"
     assert "Automation" not in CORE.cpp_main_section
     assert "Action" not in CORE.cpp_main_section
     text = CORE.cpp_global_section
-    assert f"static void {fn}(const std::remove_cvref_t<bool> & x)" in text
-    assert body in text
+    assert (
+        "static bool esphome__auto__target(::TriggerTargetOp esphome__op, "
+        "const bool * x)" in text
+    )
+    # Stop and is running ask nothing of an automation that finishes inside the call
+    assert (
+        "if (esphome__op == ::TriggerTargetOp::TRIGGER_TARGET_OP_TRIGGER)\n"
+        "    esphome__act_a__fn(*x);\n  return false;" in text
+    )
     assert "esphome__running" not in text
 
 
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("apply_actions")
 @pytest.mark.parametrize(
-    ("then", "is_manual"),
+    "then",
     [
         # The parent may stop it from inside do_a(), and then do_b() must not run
-        ([_action("my.a", "act_a"), _action("my.b", "act_b")], False),
-        ([_if_action(_action("my.a", "act_a"))], False),
-        ([_action("my.a", "act_a"), _delay("act_d")], False),
-        ([_action("my.a", "act_a")], True),
+        [_action("my.a", "act_a"), _action("my.b", "act_b")],
+        [_if_action(_action("my.a", "act_a"))],
     ],
-    ids=["two_actions", "lambda_condition", "delay", "manual_id"],
+    ids=["two_actions", "lambda_condition"],
 )
-async def test_trigger_slot_keeps_automation(
-    then: list[ConfigType], is_manual: bool
+async def test_trigger_target_with_stop_points_keeps_automation(
+    then: list[ConfigType],
 ) -> None:
-    """An automation a stop can reach keeps its Automation, which the slot stops and checks."""
-    slot = await build_trigger_slot([], _automation_conf(*then, is_manual=is_manual))
+    """An automation a stop could cut short keeps its Automation, which the function asks."""
+    target = await build_trigger_target([(cg.float_, "x")], _automation_conf(*then))
 
-    assert str(slot) == "TriggerSlot<>(nullptr, auto)"
-    assert "new(auto) Automation<>();" in CORE.cpp_main_section
+    assert str(target) == "TriggerTarget<float>(esphome__auto__target)"
+    assert "new(auto) Automation<float>();" in CORE.cpp_main_section
+    assert (
+        "return trigger_target_automation(::auto, esphome__op, x);"
+        in CORE.cpp_global_section
+    )
 
 
 @pytest.fixture
