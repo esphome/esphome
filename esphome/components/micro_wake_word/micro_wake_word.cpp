@@ -491,7 +491,8 @@ void MicroWakeWord::loop() {
                    detection_event.wake_word->c_str(), (detection_event.average_probability / uint8_to_float_divisor),
                    (detection_event.max_probability / uint8_to_float_divisor));
           this->wake_word_detected_callback_.call(detection_event);
-          this->wake_word_detected_trigger_.trigger(*detection_event.wake_word);
+          if (this->on_wake_word_detected_ != nullptr)
+            this->on_wake_word_detected_(detection_event);
           if (this->stop_after_detection_) {
             this->stop();
           }
