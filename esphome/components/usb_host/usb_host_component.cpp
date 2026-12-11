@@ -46,6 +46,10 @@ void USBHost::setup() {
 #endif
 
   if (usb_host_install(&config) != ESP_OK) {
+#ifdef USE_USB_HOST_JTAG_PORT
+    // Give the connector back to the USB JTAG unit, so the error can be logged and the board flashed through it
+    usb_wrap_ll_phy_select(&USB_WRAP, 1);
+#endif
     this->status_set_error(LOG_STR("usb_host_install failed"));
     this->mark_failed();
     return;
