@@ -7,6 +7,7 @@ extern "C" {
 
 #include "preferences.h"
 #include "rtc_layout.h"
+#include "esphome/core/hal.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 #include "esphome/core/preferences_rtc.h"
