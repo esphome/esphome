@@ -151,7 +151,7 @@ async def to_code(config):
     # the '+1' modifier is relative to the device's own address that will
     # be automatically added to the provided list.
     cg.add_build_flag(f"-DCONFIG_WIREGUARD_MAX_SRC_IPS={len(allowed_ips) + 1}")
-    cg.add_library("esphome/wireguard", "0.4.8")
+    cg.add_library("esphome/wireguard", "0.5.0")
     # Same rule as noise: the wireguard library then uses the registry libsodium
     # instead of its own copy
     if use_registry_libsodium():
