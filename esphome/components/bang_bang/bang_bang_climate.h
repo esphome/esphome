@@ -30,9 +30,9 @@ class BangBangClimate final : public climate::Climate, public Component {
   void set_normal_config(const BangBangClimateTargetTempConfig &normal_config) { this->normal_config_ = normal_config; }
   void set_away_config(const BangBangClimateTargetTempConfig &away_config);
 
-  void set_idle_trigger(TriggerTarget<> target) { this->idle_trigger_ = target; }
-  void set_cool_trigger(TriggerTarget<> target) { this->cool_trigger_ = target; }
-  void set_heat_trigger(TriggerTarget<> target) { this->heat_trigger_ = target; }
+  void set_idle_action(TriggerTarget<> target) { this->idle_action_ = target; }
+  void set_cool_action(TriggerTarget<> target) { this->cool_action_ = target; }
+  void set_heat_action(TriggerTarget<> target) { this->heat_action_ = target; }
 
  protected:
   /// Override control to change settings of the climate device.
@@ -52,18 +52,18 @@ class BangBangClimate final : public climate::Climate, public Component {
    *
    * In idle mode, the controller is assumed to have both heating and cooling disabled.
    */
-  TriggerTarget<> idle_trigger_;
+  TriggerTarget<> idle_action_;
   /** The trigger to call when the controller should switch to cooling mode.
    */
-  TriggerTarget<> cool_trigger_;
+  TriggerTarget<> cool_action_;
   /** The trigger to call when the controller should switch to heating mode.
    */
-  TriggerTarget<> heat_trigger_;
-  /** A reference to the trigger that was previously active.
+  TriggerTarget<> heat_action_;
+  /** The action that was previously active.
    *
-   * This is so that the previous trigger can be stopped before enabling a new one.
+   * This is so that the previous action can be stopped before enabling a new one.
    */
-  TriggerTarget<> *prev_trigger_{nullptr};
+  TriggerTarget<> prev_action_;
 
   /** Whether the controller supports cooling/heating
    *
