@@ -14,13 +14,9 @@ spi:
     miso_pin: GPIO19
 
 ethernet:
-  id: eth_component
   type: W5500
   spi_id: spi_bus
   cs_pin: GPIO5
-  interrupt_pin: GPIO36
-  reset_pin: GPIO22
-  clock_speed: 20MHz
   enable_on_boot: false
   on_link_detected:
     - logger.log: "Ethernet link detected"

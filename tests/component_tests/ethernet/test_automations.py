@@ -4,6 +4,8 @@ from collections.abc import Callable
 from pathlib import Path
 import re
 
+from esphome.core import CORE
+
 from ..helpers import delayed_automation, function_body
 
 
@@ -24,6 +26,9 @@ def test_automations_use_function_slots(
     assert "Automation" not in function_body(main_cpp, connect_fn)
     delayed_automation(main_cpp, _slot_function(main_cpp, "set_on_disconnect"))
     assert "Trigger<" not in main_cpp
+    defines = {d.name for d in CORE.defines}
+    assert "USE_ETHERNET_CONNECT_TRIGGER" in defines
+    assert "USE_ETHERNET_DISCONNECT_TRIGGER" in defines
 
 
 def test_link_detected_uses_function_slot(
@@ -36,3 +41,4 @@ def test_link_detected_uses_function_slot(
     link_fn = _slot_function(main_cpp, "set_on_link_detected")
     assert "Automation" not in function_body(main_cpp, link_fn)
     assert "Trigger<" not in main_cpp
+    assert "USE_ETHERNET_LINK_DETECT_TRIGGER" in {d.name for d in CORE.defines}
