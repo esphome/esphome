@@ -78,7 +78,7 @@ size_t LwIPSocketImpl::getsockname_to(std::span<char, SOCKADDR_STR_LEN> buf) {
 }
 
 bool LwIPSocketImpl::open(int domain, int type, int protocol, bool monitor_loop) {
-  this->close();  // an open socket would leak its fd
+  this->close();
   int fd = lwip_socket(domain, type, protocol);
   if (fd == -1)
     return false;
