@@ -300,13 +300,23 @@ TEST_F(FilesystemImageTest, MediaRemovedDuringALoadFailsTheLoad) {
   EXPECT_EQ(this->image_.get_width(), 800);
 }
 
-TEST_F(FilesystemImageTest, LoadWhileLoadingCallsOnError) {
+TEST_F(FilesystemImageTest, LoadWhileLoadingReplacesTheLoad) {
   this->image_.load("/solid.png");
   this->image_.load("/gradient.jpg");
-  EXPECT_EQ(this->errors_, 1);
-  this->run_until_(2);
+  this->run_until_(1);
+  EXPECT_EQ(this->errors_, 0);
   EXPECT_EQ(this->finished_, 1);
-  EXPECT_EQ(this->image_.get_width(), 800);
+  EXPECT_EQ(this->image_.get_width(), 128);
+}
+
+TEST_F(FilesystemImageTest, PngCutShortFails) {
+  for (const size_t length : {sizeof(PNG_SOLID) / 2, sizeof(PNG_SOLID) - 12}) {
+    this->fs_.files["/cut.png"] = std::vector<uint8_t>(PNG_SOLID, PNG_SOLID + length);
+    this->image_.load("/cut.png");
+    this->run_until_(this->errors_ + 1);
+    EXPECT_EQ(this->finished_, 0) << length;
+  }
+  EXPECT_EQ(this->errors_, 2);
 }
 
 TEST_F(FilesystemImageTest, LoadFromTheFinalProgressCallbackRuns) {

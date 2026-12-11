@@ -46,8 +46,8 @@ class FilesystemImage final : public PollingComponent, public runtime_image::Run
   void loop() override;
   void dump_config() override;
 
-  /// Start loading a file. Progress is reported through the progress, finished and error callbacks; the error
-  /// callback is also called when a load is already running, and this one is not started.
+  /// Start loading a file, stopping any load in progress. Progress is reported through the progress, finished and
+  /// error callbacks.
   void load(const char *path);
   void load(const std::string &path) { this->load(path.c_str()); }
   /// Stop any load in progress and free the image.
@@ -75,6 +75,8 @@ class FilesystemImage final : public PollingComponent, public runtime_image::Run
   /// Fail with the filesystem error a read, seek or size call returned
   void fail_read_(int32_t error);
   void stop_();
+  /// Stop the load without calling a callback; the image shown is kept when double buffered
+  void cancel_();
   /// Reports progress, at most every PROGRESS_INTERVAL_MS
   void report_progress_(uint32_t now);
   bool allocate_buffer_();

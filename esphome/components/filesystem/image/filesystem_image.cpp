@@ -15,7 +15,8 @@ ESPHOME_LOG_TAG(TAG, "filesystem.image");
 
 using runtime_image::ImageFormat;
 
-// A loop pass starts no new read or decode step after this time; one step can take longer on slow media
+// A loop pass starts no read or decode step that would take it past this time, judged by the step before; one step
+// can take longer on slow media
 static constexpr uint32_t PASS_BUDGET_MS = 20;
 // Shortest time between two on_load_progress calls
 static constexpr uint32_t PROGRESS_INTERVAL_MS = 100;
@@ -51,8 +52,11 @@ const char *FilesystemImage::update_path_() const {
 
 void FilesystemImage::update() {
   const char *path = this->update_path_();
-  if (path != nullptr)
-    this->load(path);
+  if (path == nullptr) {
+    ESP_LOGW(TAG, "No path to load");
+    return;
+  }
+  this->load(path);
 }
 
 void FilesystemImage::dump_config() {
@@ -89,9 +93,8 @@ void FilesystemImage::free_buffer_() {
 
 void FilesystemImage::load(const char *path) {
   if (this->is_decoding() || this->file_) {
-    ESP_LOGW(TAG, "Already loading an image");
-    this->error_callback_.call();
-    return;
+    ESP_LOGD(TAG, "Stopping the load in progress");
+    this->cancel_();
   }
   this->file_ = this->fs_->open(path, OPEN_READ);
   if (!this->file_) {
@@ -157,7 +160,13 @@ void FilesystemImage::load(const char *path) {
 
 void FilesystemImage::loop() {
   const uint32_t start = App.get_loop_component_start_time();
-  while (this->step_() && millis() - start < PASS_BUDGET_MS) {
+  uint32_t step_start = millis();
+  while (this->step_()) {
+    // Start another step only when one as long as the last would still end within the budget
+    const uint32_t now = millis();
+    if ((now - start) + (now - step_start) >= PASS_BUDGET_MS)
+      break;
+    step_start = now;
   }
   if (this->file_)
     this->report_progress_(start);
@@ -228,12 +237,7 @@ bool FilesystemImage::step_() {
   if (consumed != 0)
     return true;
   if (this->end_of_file_) {
-    // A decoder that counts pixels knows the image was cut off; PNG cannot tell
-    if (this->unread_ == 0 && !this->decoder_knows_end()) {
-      this->finish_();
-    } else {
-      this->fail_(LOG_STR("File ended before the image was complete"));
-    }
+    this->fail_(LOG_STR("File ended before the image was complete"));
     return false;
   }
   if (this->unread_ == this->read_buffer_size_) {
@@ -254,10 +258,14 @@ void FilesystemImage::finish_() {
 
 void FilesystemImage::fail_(const LogString *reason) {
   ESP_LOGE(TAG, "Image load failed: %s", LOG_STR_ARG(reason));
+  this->cancel_();
+  this->error_callback_.call();
+}
+
+void FilesystemImage::cancel_() {
   if (this->is_decoding())
     this->abort_decode();
   this->stop_();
-  this->error_callback_.call();
 }
 
 void FilesystemImage::fail_read_(int32_t error) {
