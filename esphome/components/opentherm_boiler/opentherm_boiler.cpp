@@ -165,11 +165,11 @@ void OpenthermBoilerHub::build_response_(OpenthermData &data) {
         data.set_f88(this->modulation_level_);
       }
       break;
-    case MessageId::MASTER_CONFIG:
+    case MessageId::THERMOSTAT_CONFIG:
       // HB: master configuration flags, LB: master MemberID code. Nothing to configure here.
       accept_write(data);
       break;
-    case MessageId::SLAVE_CONFIG:
+    case MessageId::BOILER_CONFIG:
       // HB flags: bit0 DHW present, bit1 control type (0 = modulating), bit2 cooling, bit3 DHW
       // configuration (0 = instantaneous), bit4 master low-off & pump control (0 = allowed), bit5 CH2.
       if (accept_read(data)) {
@@ -217,17 +217,17 @@ void OpenthermBoilerHub::build_response_(OpenthermData &data) {
 #endif
       }
       break;
-    case MessageId::MASTER_OT_VERSION:
-    case MessageId::MASTER_PRODUCT_VERSION:
+    case MessageId::THERMOSTAT_OT_VERSION:
+    case MessageId::THERMOSTAT_PRODUCT_VERSION:
       // The thermostat announcing its own versions: acknowledged, nothing to store.
       accept_write(data);
       break;
-    case MessageId::SLAVE_OT_VERSION:
+    case MessageId::BOILER_OT_VERSION:
       if (accept_read(data)) {
         data.set_f88(OPENTHERM_VERSION);
       }
       break;
-    case MessageId::SLAVE_PRODUCT_VERSION:
+    case MessageId::BOILER_PRODUCT_VERSION:
       // HB: product type, LB: product version. Both are manufacturer specific; 0 means "not set".
       if (accept_read(data)) {
         data.valueHB = 0;

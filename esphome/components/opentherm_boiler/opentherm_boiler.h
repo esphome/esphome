@@ -86,7 +86,7 @@ class OpenthermBoilerHub : public Component {
   float modulation_level_{0.0f};
   float boiler_temperature_{0.0f};
 
-  // Slave configuration (ID3) and the bounds this boiler accepts for the remote parameters (ID48/49).
+  // Boiler configuration (ID3) and the bounds this boiler accepts for the remote parameters (ID48/49).
   bool dhw_present_{false};
   uint8_t member_id_{0};
   int8_t dhw_setpoint_min_{40};
