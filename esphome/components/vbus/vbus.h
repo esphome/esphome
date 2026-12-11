@@ -2,9 +2,12 @@
 
 #include "esphome/core/component.h"
 #include "esphome/components/uart/uart.h"
-#ifdef USE_VBUS_DATAGRAM
 #include "esphome/core/helpers.h"
-#endif
+#include "esphome/core/log.h"
+
+#include <cstddef>
+#include <utility>
+#include <vector>
 
 namespace esphome::vbus {
 
@@ -18,14 +21,20 @@ class VBusListener {
   void set_source(uint16_t source) { this->source_ = source; }
   void set_dest(uint16_t dest) { this->dest_ = dest; }
 
-  void on_message(uint16_t command, uint16_t source, uint16_t dest, std::vector<uint8_t> &message);
+  void on_message(uint16_t command, uint16_t source, uint16_t dest, const std::vector<uint8_t> &message);
 
  protected:
+  static constexpr uint32_t SHORT_PAYLOAD_LOG_INTERVAL_MS = 60000;
+
+  RateLimiter<SHORT_PAYLOAD_LOG_INTERVAL_MS> short_payload_log_;
   uint16_t command_{0xffff};
   uint16_t source_{0xffff};
   uint16_t dest_{0xffff};
 
-  virtual void handle_message(std::vector<uint8_t> &message) = 0;
+  bool check_payload_size_(size_t actual, size_t expected);
+  // Logs the source, destination and command filter; 0xffff means any.
+  void dump_filter_();
+  virtual void handle_message(const std::vector<uint8_t> &message) = 0;
 };
 
 class VBus final : public uart::UARTDevice, public Component {
@@ -33,7 +42,7 @@ class VBus final : public uart::UARTDevice, public Component {
   void dump_config() override;
   void loop() override;
 
-  void register_listener(VBusListener *listener) { this->listeners_.push_back(listener); }
+  SLOT_LIST(VBusListener, listeners_, register_listener, VBUS_LISTENER_COUNT)
 #ifdef USE_VBUS_DATAGRAM
   template<typename F> void add_on_datagram_callback(F &&callback) {
     this->datagram_callback_.add(std::forward<F>(callback));
@@ -41,21 +50,83 @@ class VBus final : public uart::UARTDevice, public Component {
 #endif
 
  protected:
-  int state_{0};
+  // A telegram is <sync 0xaa> <9 or 15 byte header> [<6 byte frame> ...]; every other byte is 7-bit,
+  // so a byte with bit 7 set that is not the sync byte always aborts the telegram in progress.
+  enum class ParseState : uint8_t { PARSE_STATE_IDLE, PARSE_STATE_HEADER, PARSE_STATE_FRAMES };
+
   uint32_t last_rx_ms_{0};
   std::vector<uint8_t> buffer_;
-  uint8_t protocol_;
-  uint16_t source_;
-  uint16_t dest_;
-  uint16_t command_;
-  uint8_t frames_;
-  uint8_t cframe_;
-  uint8_t fbytes_[6];
-  int fbcount_;
-  std::vector<VBusListener *> listeners_{};
 #ifdef USE_VBUS_DATAGRAM
   CallbackManager<void(uint16_t, uint16_t, uint16_t, uint16_t, uint32_t)> datagram_callback_;
 #endif
+  uint16_t source_{0};
+  uint16_t dest_{0};
+  uint16_t command_{0};
+  ParseState state_{ParseState::PARSE_STATE_IDLE};
+  uint8_t protocol_{0};
+  uint8_t frames_{0};
+  uint8_t cframe_{0};
+  uint8_t fbcount_{0};
+  uint8_t fbytes_[6]{};
+};
+
+// A built-in model: each configured entity reads one field of the payload. Code generation passes
+// the model name, the payload size the model needs and one add_field() call per entity, from the
+// tables in the platform's Python file. Format says how the field is decoded and is platform specific.
+template<typename Entity, typename Format> class DeltaSolListener final : public VBusListener {
+ public:
+  DeltaSolListener(const LogString *model, uint8_t payload_size, uint8_t field_count)
+      : model_(model), payload_size_(payload_size) {
+    this->fields_.init(field_count);
+  }
+  // Defined by each entity platform, which knows how to log and decode its entity type.
+  void dump_child_config() override;
+  void add_field(Entity *entity, uint8_t offset, Format format) { this->fields_.push_back({entity, offset, format}); }
+
+ protected:
+  struct Field {
+    Entity *entity;
+    uint8_t offset;
+    Format format;
+  };
+
+  const LogString *model_;
+  FixedVector<Field> fields_;
+  uint8_t payload_size_;
+
+  void publish_field_(const Field &field, const std::vector<uint8_t> &message);
+  void handle_message(const std::vector<uint8_t> &message) override {
+    if (!this->check_payload_size_(message.size(), this->payload_size_))
+      return;
+    for (const Field &field : this->fields_)
+      this->publish_field_(field, message);
+  }
+};
+
+// A `custom` model entity whose value comes from a lambda run on the payload.
+template<typename Entity, typename Value> class VBusCustomSubEntity final : public Entity {
+ public:
+  using message_parser_t = Value (*)(const std::vector<uint8_t> &);
+  void set_message_parser(message_parser_t parser) { this->message_parser_ = parser; }
+  void parse_message(const std::vector<uint8_t> &message) { this->publish_state(this->message_parser_(message)); }
+
+ protected:
+  message_parser_t message_parser_{nullptr};
+};
+
+// The `custom` model: any number of lambda entities fed from telegrams that match the filter.
+template<typename Sub> class VBusCustomListener final : public VBusListener {
+ public:
+  // Defined by each entity platform, which knows how to log its entity type.
+  void dump_child_config() override;
+  void set_entities(std::vector<Sub *> entities) { this->entities_ = std::move(entities); }
+
+ protected:
+  std::vector<Sub *> entities_;
+  void handle_message(const std::vector<uint8_t> &message) override {
+    for (Sub *entity : this->entities_)
+      entity->parse_message(message);
+  }
 };
 
 }  // namespace esphome::vbus
