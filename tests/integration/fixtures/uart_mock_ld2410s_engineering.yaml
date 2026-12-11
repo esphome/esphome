@@ -1,0 +1,94 @@
+esphome:
+  name: uart-mock-ld2410s-engineering
+
+host:
+api:
+  batch_delay: 0ms  # Disable batching to receive all state updates
+logger:
+  level: VERBOSE
+
+external_components:
+  - source:
+      type: local
+      path: EXTERNAL_COMPONENT_PATH
+
+# Dummy uart entry to satisfy ld2410s's DEPENDENCIES = ["uart"]
+# The actual UART bus used is the uart_mock component below
+uart:
+  baud_rate: 115200
+  port: /dev/null
+
+uart_mock:
+  id: mock_uart
+  baud_rate: 115200
+  auto_start: false
+  on_tx:
+    - then:
+        - lambda: |-
+            // Acknowledges every command: configuration mode with protocol 2, firmware 1.1.1, the parameter read with
+            // gates 0 to 16, no delay 10 s, 8 Hz and normal speed. After the end of configuration mode with
+            // engineering output chosen, it sends an engineering frame: state 2, 80 frames of 32/256 s left in the hold
+            // timer, absence check length 6 units and counter 12
+            static bool engineering = false;
+            if (data.size() < 12 || data[0] != 0xFD)
+              return;
+            const uint8_t command = data[6];
+            std::vector<uint8_t> payload = {command, 0x01, 0x00, 0x00};
+            if (command == 0xFF)
+              payload.insert(payload.end(), {0x02, 0x00, 0x20, 0x00});
+            if (command == 0x00 && data[4] == 0x02)
+              payload.insert(payload.end(), {0x01, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x01, 0x00});
+            if (command == 0x71)
+              payload.insert(payload.end(), {0, 0, 0, 0, 16, 0, 0, 0, 10, 0, 0, 0, 80, 0, 0, 0, 80, 0, 0, 0, 5, 0, 0, 0});
+            if (command == 0x7A)
+              engineering = data[10] == 2;
+            std::vector<uint8_t> answer = {0xFD, 0xFC, 0xFB, 0xFA, static_cast<uint8_t>(payload.size()), 0x00};
+            answer.insert(answer.end(), payload.begin(), payload.end());
+            answer.insert(answer.end(), {0x04, 0x03, 0x02, 0x01});
+            if (command == 0xFE && engineering) {
+              answer.insert(answer.end(), {0xF4, 0xF3, 0xF2, 0xF1, 0x59, 0x00, 0x02, 0x02, 0x02, 0x64, 0x00, 0x8C,
+                                           0x00, 0x0C, 0x00, 0x00, 0x02, 0x20, 0x00, 0x20, 0x00, 0x0A, 0x00, 0x50,
+                                           0x00, 0x06, 0x00, 0x0C, 0x00, 0x00, 0x00});
+              for (int gate = 0; gate < 16; gate++)
+                answer.insert(answer.end(), {0x10, 0x27, 0x00, 0x00});
+              answer.insert(answer.end(), {0xF8, 0xF7, 0xF6, 0xF5});
+            }
+            id(mock_uart).inject_to_rx_buffer(answer);
+  injections:
+    # Minimal frames long after the module took engineering output: it restarted, so the init runs again
+    - delay: 2500ms
+      inject_rx: [0x6E, 0x02, 0x2C, 0x01, 0x62]
+
+ld2410s:
+  id: ld2410s_dev
+  uart_id: mock_uart
+
+sensor:
+  - platform: ld2410s
+    ld2410s_id: ld2410s_dev
+    detection_state:
+      name: "Detection State"
+    hold_remaining:
+      name: "Hold Remaining"
+    absence_check_progress:
+      name: "Absence Check Progress"
+
+select:
+  - platform: ld2410s
+    ld2410s_id: ld2410s_dev
+    output_mode:
+      name: "Output Mode"
+
+button:
+  - platform: template
+    name: "Start Scenario"
+    on_press:
+      - lambda: 'id(mock_uart).start_scenario();'
+  - platform: template
+    name: "Lock State"
+    on_press:
+      - ld2410s.lock_state: 1
+  - platform: template
+    name: "Unlock State"
+    on_press:
+      - ld2410s.unlock_state
