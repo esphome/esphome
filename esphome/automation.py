@@ -2360,10 +2360,11 @@ def _stoppable_target_statements(
     op: str,
     checks_running: bool,
 ) -> list[str] | None:
-    """Run an all inline automation in the target itself, ending it once it is stopped or triggered again.
+    """Run an all inline automation in the target itself, ending it once it is stopped.
 
-    Each stop or trigger moves a generation on; a run whose generation has moved on returns at the next
-    stop check. ``None`` when not all inline or nothing can run after a stop, so the plain function does.
+    A stop moves the generation on, and a run that started in an earlier generation returns at its next
+    stop check; a trigger from inside leaves the earlier run going, as an Automation does. ``None`` when not
+    all inline or nothing can run after a stop, so the plain function does.
     """
     if not _is_direct(plan, config) or _STOP_CHECK not in (
         statements := _run_statements(plan[0])
@@ -2371,16 +2372,19 @@ def _stoppable_target_statements(
         return None
     return [
         "static uint8_t esphome__generation;",
-        # Asking whether it runs must not end a run
+        f"if ({op} == {TriggerTargetOp.TRIGGER_TARGET_OP_STOP}) {{",
+        "  esphome__generation++;",
+        "  return false;",
+        "}",
+        # Only a RunningTriggerTarget sends anything but trigger and stop
         *(
             [
-                f"if ({op} == {TriggerTargetOp.TRIGGER_TARGET_OP_IS_RUNNING})\n  return false;"
+                f"if ({op} != {TriggerTargetOp.TRIGGER_TARGET_OP_TRIGGER})\n  return false;"
             ]
             if checks_running
             else []
         ),
-        "const uint8_t esphome__run = ++esphome__generation;",
-        f"if ({op} != {TriggerTargetOp.TRIGGER_TARGET_OP_TRIGGER})\n  return false;",
+        "const uint8_t esphome__run = esphome__generation;",
         *(
             f"[[maybe_unused]] {cg.safe_exp(type_)} {name} = *{_TARGET_ARG_PREFIX}{name};"
             for type_, name in _apply_params(args)
@@ -2410,9 +2414,10 @@ async def build_trigger_target(
     ``cg.add(var.set_turn_on_action(await build_trigger_target([], conf)))``.
     ``checks_running=True`` builds a ``RunningTriggerTarget<args>``, for a parent that calls
     ``is_action_running()``; only then is the running check compiled.
-    ``stoppable=True`` is for a parent that records the target as its previous action before
-    ``trigger()``, so an action that stops it from inside, or triggers it again, ends the rest of an all
-    inline run as an Automation would. It costs a byte of RAM for each such target of two or more steps.
+    ``stoppable=True`` is for a parent that records the target as its previous action, or stops it by
+    name, before ``trigger()``, so an action that stops it from inside ends the rest of an all inline run
+    as an Automation would. It costs a byte of RAM for each such target with a stop check (two or more
+    steps, a loop, or a condition that can stop).
     """
     plan = await _build_automation_plan(args, config)
     op = "esphome__op"
