@@ -18,7 +18,14 @@ from esphome.components.esp32.const import (
 )
 from esphome.components.esp32_hosted import DOMAIN as ESP32_HOSTED_DOMAIN
 from esphome.config import read_config
-from esphome.const import CONF_ACTIVE, CONF_FRAMEWORK, CONF_MAC_ADDRESS
+from esphome.const import (
+    CONF_ACTIVE,
+    CONF_FRAMEWORK,
+    CONF_MAC_ADDRESS,
+    KEY_CORE,
+    KEY_TARGET_PLATFORM,
+    PLATFORM_ESP32,
+)
 from esphome.core import CORE
 
 NO_ADVERTISING = {esp32_ble.CONF_ADVERTISING: False}
@@ -27,6 +34,7 @@ NO_ADVERTISING = {esp32_ble.CONF_ADVERTISING: False}
 @pytest.fixture(autouse=True)
 def variant() -> None:
     """Run on a chip whose controller supports BLE 5.0."""
+    CORE.data.setdefault(KEY_CORE, {})[KEY_TARGET_PLATFORM] = PLATFORM_ESP32
     CORE.data.setdefault(KEY_ESP32, {})[KEY_VARIANT] = VARIANT_ESP32C3
 
 
