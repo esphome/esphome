@@ -53,6 +53,13 @@ def test_library_follows_the_actuator() -> None:
         {CONF_ACTUATOR: "LRA", CONF_LIBRARY: "A"},
         {CONF_ACTUATOR: "ERM", CONF_LIBRARY: "LRA"},
         {CONF_ACTUATOR: "ERM", CONF_RESONANT_FREQUENCY: 170.0},
+        # More than the registers can hold
+        {CONF_ACTUATOR: "ERM", CONF_RATED_VOLTAGE: 5.5},
+        {
+            CONF_ACTUATOR: "LRA",
+            CONF_OVERDRIVE_VOLTAGE: 5.5,
+            CONF_RESONANT_FREQUENCY: 300.0,
+        },
         {CONF_ACTUATOR: "LRA", CONF_RATED_VOLTAGE: 2.0},
     ],
 )

@@ -62,6 +62,15 @@ def _validate_config(config: ConfigType) -> ConfigType:
             "An LRA actuator's voltages need its resonant_frequency",
             [CONF_RESONANT_FREQUENCY],
         )
+    values = register_values(config)
+    for key, conf in (
+        ("rated_voltage", CONF_RATED_VOLTAGE),
+        ("overdrive_clamp", CONF_OVERDRIVE_VOLTAGE),
+    ):
+        if values.get(key, 0) > 255:
+            limit = config[conf] * 255 / values[key]
+            which = "an LRA at this resonant_frequency" if lra else "an ERM"
+            raise cv.Invalid(f"{conf} can be at most {limit:.2f}V for {which}", [conf])
     return config
 
 
@@ -93,7 +102,7 @@ CONFIG_SCHEMA = cv.All(
 
 
 def _register(volts: float, step: float) -> int:
-    return max(0, min(255, round(volts / step)))
+    return round(volts / step)
 
 
 def register_values(config: ConfigType) -> dict[str, int]:
@@ -115,7 +124,7 @@ def register_values(config: ConfigType) -> dict[str, int]:
     if overdrive is not None:
         scale = math.sqrt(1 - frequency * 800e-6)
         values["overdrive_clamp"] = _register(overdrive / scale, LRA_OVERDRIVE_STEP)
-    # Half the resonant period, as 0.5 ms plus 0.1 ms steps
+    # Half the resonant period, as 0.5 ms plus 0.1 ms steps, up to the register's 3.6 ms
     half_period_ms = 500 / frequency
     values["drive_time"] = max(0, min(31, round((half_period_ms - 0.5) / 0.1)))
     return values
@@ -132,12 +141,9 @@ async def to_code(config: ConfigType) -> None:
         cg.add(var.set_lra(True))
     cg.add(var.set_library(LIBRARIES[config[CONF_LIBRARY]]))
     values = register_values(config)
-    if (value := values.get("rated_voltage")) is not None:
-        cg.add(var.set_rated_voltage(value))
-    if (value := values.get("overdrive_clamp")) is not None:
-        cg.add(var.set_overdrive_clamp(value))
-    if (value := values.get("drive_time")) is not None:
-        cg.add(var.set_drive_time(value))
+    cg.add_optional(var.set_rated_voltage, values.get("rated_voltage"))
+    cg.add_optional(var.set_overdrive_clamp, values.get("overdrive_clamp"))
+    cg.add_optional(var.set_drive_time, values.get("drive_time"))
     if not config[CONF_AUTO_CALIBRATE]:
         cg.add(var.set_auto_calibrate(False))
 

@@ -4,6 +4,7 @@
 #include <vector>
 
 #include "esphome/components/drv2605/drv2605.h"
+#include "esphome/core/application.h"
 #include "esphome/core/hal.h"
 
 namespace esphome::drv2605::testing {
@@ -55,9 +56,10 @@ class DRV2605Test : public ::testing::Test {
     this->haptic_.set_i2c_address(ADDRESS);
   }
 
-  // Runs loop() once its poll interval has passed
+  // Runs loop() once its poll interval has passed, with the loop time it would see
   void poll_() {
     delay(25);
+    LoopBlockingGuard guard(&this->haptic_, nullptr, millis());
     this->haptic_.loop();
   }
 
@@ -194,6 +196,21 @@ TEST_F(DRV2605Test, PlaybackWaitsForCalibration) {
   this->haptic_.play_effect(47);
   EXPECT_FALSE(this->haptic_.is_playing());
   EXPECT_EQ(this->reg_(DRV2605_REG_SEQUENCE), 0);
+  this->bus_.finish();
+  this->poll_();
+  EXPECT_FALSE(this->haptic_.is_calibrating());
+  EXPECT_TRUE(this->haptic_.is_playing());
+  EXPECT_EQ(this->reg_(DRV2605_REG_SEQUENCE), 47);
+  EXPECT_EQ(this->reg_(DRV2605_REG_MODE), DRV2605_MODE_INTERNAL_TRIGGER);
+}
+
+TEST_F(DRV2605Test, SequenceWithAnEffectOutsideTheLibraryIsIgnored) {
+  this->haptic_.set_auto_calibrate(false);
+  this->haptic_.setup();
+  const uint8_t sequence[] = {1, DRV2605_SEQUENCE_WAIT | 10, 124};
+  this->haptic_.play_sequence(sequence, sizeof(sequence));
+  EXPECT_FALSE(this->haptic_.is_playing());
+  EXPECT_EQ(this->reg_(DRV2605_REG_GO), 0);
 }
 
 TEST_F(DRV2605Test, NewEffectStopsTheOneThatPlays) {

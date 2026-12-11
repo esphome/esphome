@@ -1,14 +1,14 @@
 #include "drv2605.h"
+#include "esphome/core/application.h"
 #include "esphome/core/log.h"
 
 #include <algorithm>
-#include <array>
+#include <utility>
 
 namespace esphome::drv2605 {
 
 ESPHOME_LOG_TAG(TAG, "drv2605");
 
-static constexpr uint32_t POLL_INTERVAL_MS = 20;
 // Auto calibration takes up to 1.2 s
 static constexpr uint32_t CALIBRATION_TIMEOUT_MS = 2000;
 // The chip accepts I2C 250 us after EN rises
@@ -21,23 +21,20 @@ void DRV2605Component::setup() {
     delayMicroseconds(ENABLE_DELAY_US);
   }
   uint8_t status = 0;
-  if (!this->read_byte(DRV2605_REG_STATUS, &status)) {
-    this->mark_failed(LOG_STR("Not found"));
+  if (!this->setup_check(this->read_byte(DRV2605_REG_STATUS, &status), LOG_STR("Not found"))) {
     return;
   }
   this->device_id_ = status >> 5;
-  if (this->device_id_ != DRV2605_ID && this->device_id_ != DRV2605L_ID) {
-    this->mark_failed(LOG_STR("Unknown device id"));
-    return;
-  }
-  if (!this->configure_()) {
-    this->mark_failed(LOG_STR("Configuration failed"));
+  if (!this->setup_check(this->device_id_ == DRV2605_ID || this->device_id_ == DRV2605L_ID,
+                         LOG_STR("Unknown device id")) ||
+      !this->setup_check(this->configure_(), LOG_STR("Configuration failed"))) {
     return;
   }
   if (this->auto_calibrate_ && this->write_byte(DRV2605_REG_MODE, DRV2605_MODE_AUTO_CALIBRATION) &&
       this->write_byte(DRV2605_REG_GO, DRV2605_GO)) {
     this->state_ = State::CALIBRATING;
-    this->started_ms_ = this->polled_ms_ = millis();
+    this->started_ms_ = millis();
+    this->poll_.mark(this->started_ms_);
     return;
   }
   if (this->auto_calibrate_) {
@@ -52,13 +49,13 @@ bool DRV2605Component::configure_() {
       !this->write_byte(DRV2605_REG_LIBRARY, this->library_)) {
     return false;
   }
-  if (this->has_rated_voltage_ && !this->write_byte(DRV2605_REG_RATED_VOLTAGE, this->rated_voltage_)) {
+  if (this->rated_voltage_ != 0 && !this->write_byte(DRV2605_REG_RATED_VOLTAGE, this->rated_voltage_)) {
     return false;
   }
-  if (this->has_overdrive_clamp_ && !this->write_byte(DRV2605_REG_OD_CLAMP, this->overdrive_clamp_)) {
+  if (this->overdrive_clamp_ != 0 && !this->write_byte(DRV2605_REG_OD_CLAMP, this->overdrive_clamp_)) {
     return false;
   }
-  return !this->has_drive_time_ ||
+  return this->drive_time_ == 0 ||
          this->update_register(DRV2605_REG_CONTROL1, DRV2605_CONTROL1_DRIVE_TIME, this->drive_time_);
 }
 
@@ -67,11 +64,10 @@ void DRV2605Component::loop() {
     this->disable_loop();
     return;
   }
-  const uint32_t now = millis();
-  if (now - this->polled_ms_ < POLL_INTERVAL_MS) {
+  const uint32_t now = App.get_loop_component_start_time();
+  if (!this->poll_.allow(now)) {
     return;
   }
-  this->polled_ms_ = now;
   uint8_t go = 0;
   if (!this->read_byte(DRV2605_REG_GO, &go)) {
     this->finish_(false);
@@ -79,9 +75,8 @@ void DRV2605Component::loop() {
   }
   if (go & DRV2605_GO) {
     if (this->state_ == State::CALIBRATING && now - this->started_ms_ >= CALIBRATION_TIMEOUT_MS) {
-      this->write_byte(DRV2605_REG_GO, 0);
       this->status_set_warning(LOG_STR("Auto calibration timed out"));
-      this->finish_(true);
+      this->finish_(this->write_byte(DRV2605_REG_GO, 0));
     }
     return;
   }
@@ -115,6 +110,9 @@ void DRV2605Component::finish_(bool ok) {
     ESP_LOGW(TAG, "Communication failed");
   }
   this->disable_loop();
+  if (this->pending_length_ != 0) {
+    this->play_sequence(this->pending_.data(), std::exchange(this->pending_length_, 0));
+  }
 }
 
 void DRV2605Component::play_effect(uint8_t effect) {
@@ -129,13 +127,24 @@ void DRV2605Component::play_sequence(const uint8_t *data, size_t len) {
   if (this->is_failed() || len == 0) {
     return;
   }
-  if (this->state_ == State::CALIBRATING) {
-    ESP_LOGW(TAG, "Calibrating, playback ignored");
-    return;
+  if (len > DRV2605_SEQUENCE_LENGTH) {
+    ESP_LOGW(TAG, "Sequence of %u entries cut to %u", (unsigned) len, DRV2605_SEQUENCE_LENGTH);
+    len = DRV2605_SEQUENCE_LENGTH;
+  }
+  for (size_t i = 0; i < len; i++) {
+    if ((data[i] & DRV2605_SEQUENCE_WAIT) == 0 && (data[i] == 0 || data[i] > DRV2605_MAX_EFFECT)) {
+      ESP_LOGW(TAG, "Effect %u is not in the library", data[i]);
+      return;
+    }
   }
   // A shorter sequence ends at a zero entry
   std::array<uint8_t, DRV2605_SEQUENCE_LENGTH> sequence{};
-  std::copy_n(data, std::min<size_t>(len, sequence.size()), sequence.begin());
+  std::copy_n(data, len, sequence.begin());
+  if (this->state_ == State::CALIBRATING) {
+    this->pending_ = sequence;
+    this->pending_length_ = len;
+    return;
+  }
   if ((this->state_ == State::PLAYING && !this->write_byte(DRV2605_REG_GO, 0)) ||
       !this->write_byte(DRV2605_REG_MODE, DRV2605_MODE_INTERNAL_TRIGGER) ||
       !this->write_bytes(DRV2605_REG_SEQUENCE, sequence) || !this->write_byte(DRV2605_REG_GO, DRV2605_GO)) {
@@ -143,7 +152,7 @@ void DRV2605Component::play_sequence(const uint8_t *data, size_t len) {
     return;
   }
   this->state_ = State::PLAYING;
-  this->polled_ms_ = millis();
+  this->poll_.mark(App.get_loop_component_start_time());
   this->enable_loop();
 }
 
@@ -170,9 +179,6 @@ void DRV2605Component::dump_config() {
                   "    Back-EMF: 0x%02X\n"
                   "    Back-EMF Gain: %u",
                   this->compensation_, this->back_emf_, this->back_emf_gain_);
-  }
-  if (this->is_failed()) {
-    ESP_LOGE(TAG, ESP_LOG_MSG_COMM_FAIL);
   }
 }
 

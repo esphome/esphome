@@ -3,6 +3,9 @@
 #include "esphome/components/i2c/i2c.h"
 #include "esphome/core/component.h"
 #include "esphome/core/hal.h"
+#include "esphome/core/helpers.h"
+
+#include <array>
 
 namespace esphome::drv2605 {
 
@@ -35,34 +38,27 @@ static constexpr uint8_t DRV2605_MAX_EFFECT = 123;
 // The device ids of the chips with the ROM effect libraries
 static constexpr uint8_t DRV2605_ID = 3;
 static constexpr uint8_t DRV2605L_ID = 7;
+static constexpr uint32_t DRV2605_POLL_INTERVAL_MS = 20;
 
-class DRV2605Component : public Component, public i2c::I2CDevice {
+class DRV2605Component final : public Component, public i2c::I2CDevice {
  public:
   void setup() override;
   void loop() override;
   void dump_config() override;
-  float get_setup_priority() const override { return setup_priority::DATA; }
 
   void set_enable_pin(GPIOPin *pin) { this->enable_pin_ = pin; }
   void set_lra(bool lra) { this->lra_ = lra; }
   void set_library(uint8_t library) { this->library_ = library; }
-  void set_rated_voltage(uint8_t value) {
-    this->rated_voltage_ = value;
-    this->has_rated_voltage_ = true;
-  }
-  void set_overdrive_clamp(uint8_t value) {
-    this->overdrive_clamp_ = value;
-    this->has_overdrive_clamp_ = true;
-  }
-  void set_drive_time(uint8_t value) {
-    this->drive_time_ = value;
-    this->has_drive_time_ = true;
-  }
+  // A register value of 0 is not valid, and leaves the chip's reset value
+  void set_rated_voltage(uint8_t value) { this->rated_voltage_ = value; }
+  void set_overdrive_clamp(uint8_t value) { this->overdrive_clamp_ = value; }
+  void set_drive_time(uint8_t value) { this->drive_time_ = value; }
   void set_auto_calibrate(bool auto_calibrate) { this->auto_calibrate_ = auto_calibrate; }
 
   /// Plays one effect of the library, 1 to 123.
   void play_effect(uint8_t effect);
   /// Plays up to 8 entries: effects of the library, and waits (DRV2605_SEQUENCE_WAIT).
+  /// A sequence asked for during calibration plays once calibration ends.
   void play_sequence(const uint8_t *data, size_t len);
   void stop();
   bool is_playing() const { return this->state_ == State::PLAYING; }
@@ -77,7 +73,9 @@ class DRV2605Component : public Component, public i2c::I2CDevice {
 
   GPIOPin *enable_pin_{nullptr};
   uint32_t started_ms_{0};
-  uint32_t polled_ms_{0};
+  RateLimiter<DRV2605_POLL_INTERVAL_MS> poll_;
+  std::array<uint8_t, DRV2605_SEQUENCE_LENGTH> pending_{};
+  uint8_t pending_length_{0};
   State state_{State::IDLE};
   uint8_t library_{1};
   uint8_t rated_voltage_{0};
@@ -88,9 +86,6 @@ class DRV2605Component : public Component, public i2c::I2CDevice {
   uint8_t back_emf_{0};
   uint8_t back_emf_gain_{0};
   bool lra_{false};
-  bool has_rated_voltage_{false};
-  bool has_overdrive_clamp_{false};
-  bool has_drive_time_{false};
   bool auto_calibrate_{true};
   bool calibrated_{false};
 };
