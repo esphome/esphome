@@ -187,6 +187,13 @@ TEST(TriggerTargetTest, AutomationRunsAndStops) {
   EXPECT_TRUE(automation.is_running());
   copy.stop_action();
   EXPECT_FALSE(automation.is_running());
+
+  // Runs again after a stop, as heat, idle, heat does
+  target.trigger(8);
+  EXPECT_EQ(hold_action.value, 8);
+  EXPECT_TRUE(automation.is_running());
+  target.stop_action();
+  EXPECT_FALSE(automation.is_running());
   hold_automation = nullptr;
 }
 
