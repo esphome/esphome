@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+import math
 
 from esphome import pins
 import esphome.codegen as cg
@@ -163,11 +164,21 @@ CONF_BIT1_LOW = "bit1_low"
 
 
 def _validate_timing(value: str) -> float:
+    value = cv.string_strict(value)
     # if doesn't end with us, raise error
     if not value.endswith("us"):
         raise cv.Invalid("Timing must be in microseconds (us)")
-    value = float(value[:-2])
-    nops = get_nops(value)
+    try:
+        value = float(value[:-2])
+    except ValueError as e:
+        raise cv.Invalid("Timing must be a number followed by us") from e
+    if not math.isfinite(value) or value <= 0:
+        # non-positive or non-finite timings produce invalid PIO delays
+        raise cv.Invalid("Timing must be a positive number of microseconds")
+    # The assembly is generated from PIO clock cycles, so the program size
+    # check has to count cycles, not the raw microsecond number ("20us" is
+    # 1150 cycles at 57.5MHz, far beyond what 32 PIO instructions can emit)
+    nops = get_nops(time_to_cycles(value))
     nops.pop(0)
     if len(nops) > 3:
         raise cv.Invalid("Timing is too long, please try again.")
