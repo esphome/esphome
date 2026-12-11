@@ -97,6 +97,8 @@ async def to_code(config):
     if (set_action := config.get(CONF_SET_ACTION)) is not None:
         cg.add_define("USE_TEMPLATE_NUMBER_SET_ACTION")
         args = [(float, "x")]
-        await automation.build_callback_automation(
-            var, "set_set_action", args, set_action, params=args
+        cg.add(
+            var.set_set_action(
+                await automation.build_trigger_callback(args, set_action, args)
+            )
         )
