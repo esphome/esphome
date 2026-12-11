@@ -70,7 +70,8 @@ lvgl:
                 timeout: 5s
             then:
               logger.log: Lvgl2 is idle
-      - timeout: !lambda return 12000;
+      # Must not be shadowed by a name in the generated callback
+      - timeout: !lambda return id(idle_time).state;
         then:
           - logger.log: Lvgl2 idle for the lambda timeout
     widgets:
@@ -93,6 +94,15 @@ lvgl:
           id: host_hue_picker
           width: 200
           sliders: hue
+
+number:
+  - platform: template
+    id: idle_time
+    optimistic: true
+    min_value: 1000
+    max_value: 60000
+    step: 1000
+    initial_value: 12000
 
 binary_sensor:
   - platform: template

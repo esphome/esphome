@@ -404,7 +404,7 @@ class LvglComponent final : public PollingComponent {
   std::map<lv_group_t *, lv_obj_t *> focus_marks_{};
 
 #ifdef USE_LVGL_IDLE_TRIGGER
-  LazyCallbackManager<void(uint32_t)> idle_callbacks_{};
+  LazyCallbackManager<void()> idle_callbacks_{};
 #endif
 #ifdef USE_LVGL_PAUSE_TRIGGER
   void (*pause_callback_)(){};
@@ -435,8 +435,8 @@ class LvglComponent final : public PollingComponent {
 /// Tracks the idle state of one on_idle automation.
 class IdleDetector {
  public:
-  /// Whether the display has just become idle for longer than `timeout` ms.
-  bool check(uint32_t idle_time, uint32_t timeout);
+  /// Whether the display of `parent` has just become idle for longer than `timeout` ms.
+  bool check(LvglComponent *parent, uint32_t timeout);
 
  protected:
   bool is_idle_{};

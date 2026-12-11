@@ -161,7 +161,7 @@ SIMPLE_TRIGGERS = {
 }
 
 _IDLE_WHEN = ApplyCall(
-    "{}->check(idle_time, {})",
+    "{}->check({parent}, {})",
     ((CONF_TRIGGER_ID, IdleDetector.operator("ptr")), (CONF_TIMEOUT, cg.uint32)),
 )
 
@@ -537,8 +537,6 @@ async def to_code(configs):
                     "add_on_idle_callback",
                     [],
                     conf,
-                    params=[(cg.uint32, "idle_time")],
-                    forward=[],
                     when=_IDLE_WHEN,
                 )
             for trigger_name, define in SIMPLE_TRIGGERS.items():
