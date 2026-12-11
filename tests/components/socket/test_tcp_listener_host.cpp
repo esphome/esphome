@@ -7,6 +7,7 @@
 #include <unistd.h>
 
 #include "esphome/components/socket/tcp_listener.h"
+#include "esphome/core/application.h"
 
 #ifdef USE_HOST
 
@@ -14,6 +15,19 @@
 #include <poll.h>
 
 namespace esphome::socket::testing {
+
+// A loopback port nothing listens on, found by binding port 0 and closing the socket again.
+uint16_t free_loopback_port() {
+  int fd = ::socket(AF_INET, SOCK_STREAM, 0);
+  struct sockaddr_in addr{};
+  addr.sin_family = AF_INET;
+  addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  socklen_t len = sizeof(addr);
+  EXPECT_EQ(::bind(fd, reinterpret_cast<struct sockaddr *>(&addr), len), 0);
+  EXPECT_EQ(::getsockname(fd, reinterpret_cast<struct sockaddr *>(&addr), &len), 0);
+  ::close(fd);
+  return ntohs(addr.sin_port);
+}
 
 class ListenerUnderTest : public TcpListener {
  public:
@@ -138,6 +152,18 @@ TEST_F(TcpListenerAccept, AcceptErrorRebuildsAfterTheBackoff) {
   // No new listen socket until the backoff has passed.
   this->listener_.poll(this->link_, true);
   EXPECT_FALSE(this->listener_.listening());
+  // After it, poll() opens the listener again in place.
+  const uint16_t port = free_loopback_port();
+  this->link_.set_port(port);
+  {
+    LoopBlockingGuard clock(nullptr, LOG_STR("test"),
+                            App.get_loop_component_start_time() + this->link_.reconnect_interval());
+  }
+  this->listener_.poll(this->link_, true);
+  ASSERT_TRUE(this->listener_.listening());
+  this->connect_client(port);
+  // The reopened socket is loop monitored, so ready() waits for a main loop select this test does not run.
+  EXPECT_NE(this->listener_.accept(this->link_), nullptr);
 }
 
 TEST_F(TcpListenerAccept, AcceptWithoutAFreeDescriptorKeepsListening) {
