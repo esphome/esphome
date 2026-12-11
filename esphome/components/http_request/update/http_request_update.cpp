@@ -30,7 +30,7 @@ static constexpr uint32_t INITIAL_CHECK_INTERVAL_MS = 10000;
 static constexpr uint8_t INITIAL_CHECK_MAX_ATTEMPTS = 6;
 
 void HttpRequestUpdate::setup() {
-  this->ota_parent_->add_state_listener(this);
+  ota::get_global_ota_callback()->add_global_state_listener(this);
 
   // Check periodically until network is ready
   // Only if update interval is > total retry window to avoid redundant checks
@@ -49,7 +49,10 @@ void HttpRequestUpdate::setup() {
   }
 }
 
-void HttpRequestUpdate::on_ota_state(ota::OTAState state, float progress, uint8_t error) {
+void HttpRequestUpdate::on_ota_global_state(ota::OTAState state, float progress, uint8_t error,
+                                            ota::OTAComponent *component) {
+  if (component != this->ota_parent_)
+    return;
   if (state == ota::OTAState::OTA_IN_PROGRESS) {
     this->state_ = update::UPDATE_STATE_INSTALLING;
     this->update_info_.has_progress = true;

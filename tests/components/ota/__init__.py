@@ -4,10 +4,12 @@ from tests.testing_helpers import ComponentManifestOverride
 
 
 def override_manifest(manifest: ComponentManifestOverride) -> None:
-    # The real to_code requests these from ota_to_code when on_* automations are configured
+    # The real final step emits these from the automation callbacks and listener requests
     async def to_code_testing(config: ConfigType) -> None:
         cg.add_define("USE_OTA_STATE_LISTENER")
+        cg.add_define("USE_OTA_COMPONENT_STATE_LISTENER")
         cg.add_define("OTA_STATE_CALLBACK_COUNT", 5)
-        cg.add_define("ESPHOME_OTA_GLOBAL_LISTENER_COUNT", 0)
+        # The ota and http_request unit tests each register one global listener
+        cg.add_define("ESPHOME_OTA_GLOBAL_LISTENER_COUNT", 2)
 
     manifest.to_code = to_code_testing
