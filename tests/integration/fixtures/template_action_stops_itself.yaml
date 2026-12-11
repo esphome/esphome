@@ -11,6 +11,9 @@ switch:
     name: "Obstacle"
     id: obstacle
     optimistic: true
+    # Handled after any step a stopped action would still run
+    on_turn_off:
+      - logger.log: "OBSTACLE OFF"
   - platform: template
     name: "Test Switch"
     id: test_switch
@@ -60,7 +63,7 @@ cover:
           args: [pos]
     stop_action:
       - logger.log: "COVER STOP RAN"
-    # The tilt itself is the obstacle here, so a stop tilt that tilts again cannot loop
+    # A tilt above 0.6 stops itself; stop tilt tilts to 0.3, so they cannot loop
     tilt_action:
       - if:
           condition:

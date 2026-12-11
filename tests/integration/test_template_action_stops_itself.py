@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 from collections.abc import Callable
 
 from aioesphomeapi import ButtonInfo, CoverInfo, LockCommand, LockInfo, SwitchInfo
@@ -33,69 +32,56 @@ async def test_template_action_stops_itself(
         cover = require_entity(entities, "test_cover", CoverInfo)
         stop_tilt = require_entity(entities, "stop_tilt", ButtonInfo)
 
-        def with_obstacle(on: bool, command: Callable[[], None]) -> Callable[[], None]:
-            def run() -> None:
-                client.switch_command(obstacle.key, on)
-                command()
-
-            return run
+        async def clear_obstacle() -> None:
+            """Turn the obstacle off; once that logs, any step after a stop has logged too."""
+            off = waiter.count("OBSTACLE OFF")
+            client.switch_command(obstacle.key, True)
+            client.switch_command(obstacle.key, False)
+            await waiter.wait_count("OBSTACLE OFF", off + 1)
 
         async def check(
-            runs_to_end: Callable[[], None],
-            stops_itself: Callable[[], None],
-            stop_line: str,
-            rest_line: str,
-        ) -> None:
-            rest = waiter.count(rest_line)
-            runs_to_end()
-            await waiter.wait_count(rest_line, rest + 1)
-            stopped = waiter.count(stop_line)
-            stops_itself()
-            await waiter.wait_count(stop_line, stopped + 1)
-            # The remaining step would run in the same loop pass as the stop
-            await asyncio.sleep(0.3)
-            assert waiter.count(rest_line) == rest + 1
-
-        async def check_obstacle(
             command: Callable[[], None], stop_line: str, rest_line: str
         ) -> None:
-            await check(
-                with_obstacle(False, command),
-                with_obstacle(True, command),
-                stop_line,
-                rest_line,
-            )
+            rest = waiter.count(rest_line)
+            command()
+            await waiter.wait_count(rest_line, rest + 1)
+            stopped = waiter.count(stop_line)
+            client.switch_command(obstacle.key, True)
+            command()
+            await waiter.wait_count(stop_line, stopped + 1)
+            await clear_obstacle()
+            assert waiter.count(rest_line) == rest + 1
 
-        await check_obstacle(
+        await check(
             lambda: client.switch_command(switch.key, True),
             "SWITCH OFF RAN",
             "SWITCH ON REST",
         )
-        await check_obstacle(
+        await check(
             lambda: client.lock_command(key=lock.key, command=LockCommand.LOCK),
             "UNLOCK RAN",
             "LOCK ACTION REST",
         )
-        await check_obstacle(
+        await check(
             lambda: client.lock_command(key=lock.key, command=LockCommand.OPEN),
             "UNLOCK RAN",
             "OPEN ACTION REST",
         )
-        await check_obstacle(
+        await check(
             lambda: client.cover_command(key=cover.key, position=0.5),
             "COVER STOP RAN",
             "COVER POSITION REST 0.5",
         )
-        # Obstacle off: a tilt above 0.6 stops the tilt from its own action
-        await check(
-            with_obstacle(False, lambda: client.cover_command(key=cover.key, tilt=0.3)),
-            with_obstacle(False, lambda: client.cover_command(key=cover.key, tilt=0.9)),
-            "COVER STOP TILT REST",
-            "COVER TILT REST 0.3",
-        )
+        # A tilt above 0.6 stops the tilt from its own action
+        client.cover_command(key=cover.key, tilt=0.3)
+        await waiter.wait_count("COVER TILT REST 0.3", 1)
+        stopped = waiter.count("COVER STOP TILT REST")
+        client.cover_command(key=cover.key, tilt=0.9)
+        await waiter.wait_count("COVER STOP TILT REST", stopped + 1)
+        await clear_obstacle()
         assert waiter.count("COVER TILT REST 0.9") == 0
-        # Obstacle on: stop tilt tilts the cover, which stops the stop tilt action
-        await check_obstacle(
+        # Stop tilt tilts the cover, which stops the stop tilt action
+        await check(
             lambda: client.button_command(stop_tilt.key),
             "COVER TILT REST 0.3",
             "COVER STOP TILT REST",
