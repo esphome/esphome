@@ -138,47 +138,33 @@ void LD2450Component::dump_config() {
 #ifdef USE_BINARY_SENSOR
   ESP_LOGCONFIG(TAG, "Binary Sensors:");
   LOG_BINARY_SENSOR("  ", "Connected", this->connected_binary_sensor_);
-  LOG_BINARY_SENSOR("  ", "MovingTarget", this->moving_target_binary_sensor_);
-  LOG_BINARY_SENSOR("  ", "StillTarget", this->still_target_binary_sensor_);
-  LOG_BINARY_SENSOR("  ", "Target", this->target_binary_sensor_);
+  LOG_BINARY_SENSOR("  ", "MovingTarget", this->has_moving_target_binary_sensor_);
+  LOG_BINARY_SENSOR("  ", "StillTarget", this->has_still_target_binary_sensor_);
+  LOG_BINARY_SENSOR("  ", "Target", this->has_target_binary_sensor_);
 #endif
 #ifdef USE_SENSOR
   ESP_LOGCONFIG(TAG, "Sensors:");
   LOG_SENSOR_WITH_DEDUP("  ", "MovingTargetCount", this->moving_target_count_sensor_);
   LOG_SENSOR_WITH_DEDUP("  ", "StillTargetCount", this->still_target_count_sensor_);
   LOG_SENSOR_WITH_DEDUP("  ", "TargetCount", this->target_count_sensor_);
-  for (auto &s : this->move_x_sensors_) {
-    LOG_SENSOR_WITH_DEDUP("  ", "TargetX", s);
+  for (auto &t : this->target_sensors_) {
+    LOG_SENSOR_WITH_DEDUP("  ", "TargetX", t.x);
+    LOG_SENSOR_WITH_DEDUP("  ", "TargetY", t.y);
+    LOG_SENSOR_WITH_DEDUP("  ", "TargetAngle", t.angle);
+    LOG_SENSOR_WITH_DEDUP("  ", "TargetDistance", t.distance);
+    LOG_SENSOR_WITH_DEDUP("  ", "TargetResolution", t.resolution);
+    LOG_SENSOR_WITH_DEDUP("  ", "TargetSpeed", t.speed);
   }
-  for (auto &s : this->move_y_sensors_) {
-    LOG_SENSOR_WITH_DEDUP("  ", "TargetY", s);
-  }
-  for (auto &s : this->move_angle_sensors_) {
-    LOG_SENSOR_WITH_DEDUP("  ", "TargetAngle", s);
-  }
-  for (auto &s : this->move_distance_sensors_) {
-    LOG_SENSOR_WITH_DEDUP("  ", "TargetDistance", s);
-  }
-  for (auto &s : this->move_resolution_sensors_) {
-    LOG_SENSOR_WITH_DEDUP("  ", "TargetResolution", s);
-  }
-  for (auto &s : this->move_speed_sensors_) {
-    LOG_SENSOR_WITH_DEDUP("  ", "TargetSpeed", s);
-  }
-  for (auto &s : this->zone_target_count_sensors_) {
-    LOG_SENSOR_WITH_DEDUP("  ", "ZoneTargetCount", s);
-  }
-  for (auto &s : this->zone_moving_target_count_sensors_) {
-    LOG_SENSOR_WITH_DEDUP("  ", "ZoneMovingTargetCount", s);
-  }
-  for (auto &s : this->zone_still_target_count_sensors_) {
-    LOG_SENSOR_WITH_DEDUP("  ", "ZoneStillTargetCount", s);
+  for (auto &z : this->zone_sensors_) {
+    LOG_SENSOR_WITH_DEDUP("  ", "ZoneTargetCount", z.target_count);
+    LOG_SENSOR_WITH_DEDUP("  ", "ZoneMovingTargetCount", z.moving_target_count);
+    LOG_SENSOR_WITH_DEDUP("  ", "ZoneStillTargetCount", z.still_target_count);
   }
 #endif
 #ifdef USE_TEXT_SENSOR
   ESP_LOGCONFIG(TAG, "Text Sensors:");
   LOG_TEXT_SENSOR("  ", "Version", this->version_text_sensor_);
-  LOG_TEXT_SENSOR("  ", "MAC address", this->mac_text_sensor_);
+  LOG_TEXT_SENSOR("  ", "MAC address", this->mac_address_text_sensor_);
   for (text_sensor::TextSensor *s : this->direction_text_sensors_) {
     LOG_TEXT_SENSOR("  ", "Direction", s);
   }
@@ -290,12 +276,12 @@ void LD2450Component::on_link_up_(bool restored) {
 
 #ifdef USE_SENSOR
 void LD2450Component::publish_target_unknown_(uint8_t target) {
-  SAFE_PUBLISH_SENSOR_UNKNOWN(this->move_x_sensors_[target]);
-  SAFE_PUBLISH_SENSOR_UNKNOWN(this->move_y_sensors_[target]);
-  SAFE_PUBLISH_SENSOR_UNKNOWN(this->move_resolution_sensors_[target]);
-  SAFE_PUBLISH_SENSOR_UNKNOWN(this->move_speed_sensors_[target]);
-  SAFE_PUBLISH_SENSOR_UNKNOWN(this->move_distance_sensors_[target]);
-  SAFE_PUBLISH_SENSOR_UNKNOWN(this->move_angle_sensors_[target]);
+  SAFE_PUBLISH_SENSOR_UNKNOWN(this->target_sensors_[target].x);
+  SAFE_PUBLISH_SENSOR_UNKNOWN(this->target_sensors_[target].y);
+  SAFE_PUBLISH_SENSOR_UNKNOWN(this->target_sensors_[target].resolution);
+  SAFE_PUBLISH_SENSOR_UNKNOWN(this->target_sensors_[target].speed);
+  SAFE_PUBLISH_SENSOR_UNKNOWN(this->target_sensors_[target].distance);
+  SAFE_PUBLISH_SENSOR_UNKNOWN(this->target_sensors_[target].angle);
 }
 #endif
 
@@ -312,8 +298,8 @@ void LD2450Component::on_link_lost_(uint32_t silent_ms, bool was_up) {
     return;  // no frame since boot, so the live values are still unknown
   }
 #ifdef USE_BINARY_SENSOR
-  for (binary_sensor::BinarySensor *s :
-       {this->target_binary_sensor_, this->moving_target_binary_sensor_, this->still_target_binary_sensor_}) {
+  for (binary_sensor::BinarySensor *s : {this->has_target_binary_sensor_, this->has_moving_target_binary_sensor_,
+                                         this->has_still_target_binary_sensor_}) {
     if (s != nullptr) {
       s->invalidate_state();
     }
@@ -347,9 +333,9 @@ void LD2450Component::on_link_lost_(uint32_t silent_ms, bool was_up) {
   }
 #ifdef USE_SENSOR
   for (uint8_t i = 0; i < MAX_ZONES; i++) {
-    SAFE_PUBLISH_SENSOR_UNKNOWN(this->zone_target_count_sensors_[i]);
-    SAFE_PUBLISH_SENSOR_UNKNOWN(this->zone_still_target_count_sensors_[i]);
-    SAFE_PUBLISH_SENSOR_UNKNOWN(this->zone_moving_target_count_sensors_[i]);
+    SAFE_PUBLISH_SENSOR_UNKNOWN(this->zone_sensors_[i].target_count);
+    SAFE_PUBLISH_SENSOR_UNKNOWN(this->zone_sensors_[i].still_target_count);
+    SAFE_PUBLISH_SENSOR_UNKNOWN(this->zone_sensors_[i].moving_target_count);
   }
   SAFE_PUBLISH_SENSOR_UNKNOWN(this->target_count_sensor_);
   SAFE_PUBLISH_SENSOR_UNKNOWN(this->still_target_count_sensor_);
@@ -557,14 +543,14 @@ void LD2450Component::handle_periodic_data_(const uint8_t *frame) {
     if (td == 0) {
       this->publish_target_unknown_(index);
     } else {
-      SAFE_PUBLISH_SENSOR(this->move_x_sensors_[index], tx);
-      SAFE_PUBLISH_SENSOR(this->move_y_sensors_[index], ty);
-      SAFE_PUBLISH_SENSOR(this->move_resolution_sensors_[index], res);
-      SAFE_PUBLISH_SENSOR(this->move_speed_sensors_[index], ts);
-      SAFE_PUBLISH_SENSOR(this->move_distance_sensors_[index], td);
+      SAFE_PUBLISH_SENSOR(this->target_sensors_[index].x, tx);
+      SAFE_PUBLISH_SENSOR(this->target_sensors_[index].y, ty);
+      SAFE_PUBLISH_SENSOR(this->target_sensors_[index].resolution, res);
+      SAFE_PUBLISH_SENSOR(this->target_sensors_[index].speed, ts);
+      SAFE_PUBLISH_SENSOR(this->target_sensors_[index].distance, td);
       // ANGLE - atan2f computes angle from Y axis directly, no sqrt/division needed
       angle = atan2f(static_cast<float>(-tx), static_cast<float>(ty)) * (180.0f / std::numbers::pi_v<float>);
-      SAFE_PUBLISH_SENSOR(this->move_angle_sensors_[index], angle);
+      SAFE_PUBLISH_SENSOR(this->target_sensors_[index].angle, angle);
     }
 #endif
 #ifdef USE_TEXT_SENSOR
@@ -628,11 +614,11 @@ void LD2450Component::handle_periodic_data_(const uint8_t *frame) {
     zone_all_targets = zone_still_targets + zone_moving_targets;
 
     // Publish Still Target Count in Zones
-    SAFE_PUBLISH_SENSOR(this->zone_still_target_count_sensors_[index], zone_still_targets);
+    SAFE_PUBLISH_SENSOR(this->zone_sensors_[index].still_target_count, zone_still_targets);
     // Publish Moving Target Count in Zones
-    SAFE_PUBLISH_SENSOR(this->zone_moving_target_count_sensors_[index], zone_moving_targets);
+    SAFE_PUBLISH_SENSOR(this->zone_sensors_[index].moving_target_count, zone_moving_targets);
     // Publish All Target Count in Zones
-    SAFE_PUBLISH_SENSOR(this->zone_target_count_sensors_[index], zone_all_targets);
+    SAFE_PUBLISH_SENSOR(this->zone_sensors_[index].target_count, zone_all_targets);
   }  // End loop thru zones
 
   // Target Count
@@ -646,34 +632,34 @@ void LD2450Component::handle_periodic_data_(const uint8_t *frame) {
 
 #ifdef USE_BINARY_SENSOR
   // Target Presence
-  if (this->target_binary_sensor_ != nullptr) {
+  if (this->has_target_binary_sensor_ != nullptr) {
     if (target_count > 0) {
-      this->target_binary_sensor_->publish_state(true);
+      this->has_target_binary_sensor_->publish_state(true);
     } else {
       if (this->get_timeout_status_(this->presence_millis_)) {
-        this->target_binary_sensor_->publish_state(false);
+        this->has_target_binary_sensor_->publish_state(false);
       } else {
         ESP_LOGV(TAG, "Clear presence waiting timeout: %" PRIu32, this->timeout_);
       }
     }
   }
   // Moving Target Presence
-  if (this->moving_target_binary_sensor_ != nullptr) {
+  if (this->has_moving_target_binary_sensor_ != nullptr) {
     if (moving_target_count > 0) {
-      this->moving_target_binary_sensor_->publish_state(true);
+      this->has_moving_target_binary_sensor_->publish_state(true);
     } else {
       if (this->get_timeout_status_(this->moving_presence_millis_)) {
-        this->moving_target_binary_sensor_->publish_state(false);
+        this->has_moving_target_binary_sensor_->publish_state(false);
       }
     }
   }
   // Still Target Presence
-  if (this->still_target_binary_sensor_ != nullptr) {
+  if (this->has_still_target_binary_sensor_ != nullptr) {
     if (still_target_count > 0) {
-      this->still_target_binary_sensor_->publish_state(true);
+      this->has_still_target_binary_sensor_->publish_state(true);
     } else {
       if (this->get_timeout_status_(this->still_presence_millis_)) {
-        this->still_target_binary_sensor_->publish_state(false);
+        this->has_still_target_binary_sensor_->publish_state(false);
       }
     }
   }
@@ -749,7 +735,7 @@ bool LD2450Component::handle_ack_data_(const uint8_t *frame, uint8_t len) {
       const char *mac_str = ld24xx::format_mac_str(this->mac_address_, mac_s);
       ESP_LOGV(TAG, "MAC address: %s", mac_str);
 #ifdef USE_TEXT_SENSOR
-      PUBLISH_STATE(this->mac_text_sensor_, mac_str);
+      PUBLISH_STATE(this->mac_address_text_sensor_, mac_str);
 #endif
 #ifdef USE_SWITCH
       PUBLISH_STATE(this->bluetooth_switch_, this->bluetooth_on_);
@@ -933,37 +919,8 @@ void LD2450Component::query_target_tracking_mode_() { this->send_command_(CMD_QU
 // Query for zone info
 void LD2450Component::query_zone_() { this->send_command_(CMD_QUERY_ZONE, nullptr, 0); }
 
-#ifdef USE_SENSOR
-void LD2450Component::set_move_x_sensor(uint8_t target, sensor::Sensor *s) {
-  this->move_x_sensors_[target].set_sensor(s);
-}
-void LD2450Component::set_move_y_sensor(uint8_t target, sensor::Sensor *s) {
-  this->move_y_sensors_[target].set_sensor(s);
-}
-void LD2450Component::set_move_speed_sensor(uint8_t target, sensor::Sensor *s) {
-  this->move_speed_sensors_[target].set_sensor(s);
-}
-void LD2450Component::set_move_angle_sensor(uint8_t target, sensor::Sensor *s) {
-  this->move_angle_sensors_[target].set_sensor(s);
-}
-void LD2450Component::set_move_distance_sensor(uint8_t target, sensor::Sensor *s) {
-  this->move_distance_sensors_[target].set_sensor(s);
-}
-void LD2450Component::set_move_resolution_sensor(uint8_t target, sensor::Sensor *s) {
-  this->move_resolution_sensors_[target].set_sensor(s);
-}
-void LD2450Component::set_zone_target_count_sensor(uint8_t zone, sensor::Sensor *s) {
-  this->zone_target_count_sensors_[zone].set_sensor(s);
-}
-void LD2450Component::set_zone_still_target_count_sensor(uint8_t zone, sensor::Sensor *s) {
-  this->zone_still_target_count_sensors_[zone].set_sensor(s);
-}
-void LD2450Component::set_zone_moving_target_count_sensor(uint8_t zone, sensor::Sensor *s) {
-  this->zone_moving_target_count_sensors_[zone].set_sensor(s);
-}
-#endif
 #ifdef USE_TEXT_SENSOR
-void LD2450Component::set_direction_text_sensor(uint8_t target, text_sensor::TextSensor *s) {
+void LD2450Component::set_target_direction_text_sensor(uint8_t target, text_sensor::TextSensor *s) {
   this->direction_text_sensors_[target] = s;
 }
 #endif

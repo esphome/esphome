@@ -58,8 +58,6 @@ async def to_code(config: ConfigType) -> None:
     cg.add(var.set_max_current_a(config[CONF_MAX_CURRENT]))
     cg.add(var.set_max_voltage_v(config[CONF_MAX_VOLTAGE]))
 
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_BUS_VOLTAGE, var.set_bus_voltage_sensor)
-    await sensors(CONF_SHUNT_VOLTAGE, var.set_shunt_voltage_sensor)
-    await sensors(CONF_CURRENT, var.set_current_sensor)
-    await sensors(CONF_POWER, var.set_power_sensor)
+    await sensor.sub_sensors(config, hub=var).each(
+        CONF_BUS_VOLTAGE, CONF_SHUNT_VOLTAGE, CONF_CURRENT, CONF_POWER
+    )

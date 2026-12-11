@@ -38,6 +38,4 @@ CONFIG_SCHEMA = (
 async def to_code(config: ConfigType) -> None:
     var = await i2c.new_i2c_component(config)
 
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_CO2, var.set_co2_sensor)
-    await sensors(CONF_TVOC, var.set_tvoc_sensor)
+    await sensor.sub_sensors(config, hub=var).each(CONF_CO2, CONF_TVOC)

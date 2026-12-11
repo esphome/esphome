@@ -124,6 +124,7 @@ CONF_PHY_REGISTERS = "phy_registers"
 CONF_INTERFACE = "interface"
 
 CONF_CLOCK_SPEED = "clock_speed"
+CONF_ON_LINK_DETECTED = "on_link_detected"
 
 EthernetType = ethernet_ns.enum("EthernetType")
 ETHERNET_TYPES = EthernetType.options(
@@ -181,6 +182,8 @@ class IDFRegistryComponent:
 
     name: str
     version: str
+    # Set when arduino-esp32 requires an older release than ESP-IDF builds use
+    arduino_version: str | None = None
 
 
 # IDF 6.0 moved per-chip PHY/MAC drivers to the Espressif Component Registry.
@@ -191,7 +194,8 @@ _IDF6_ETHERNET_COMPONENTS: dict[str, IDFRegistryComponent] = {
     "IP101": IDFRegistryComponent("espressif/ip101", "1.1.0"),
     "KSZ8081": IDFRegistryComponent("espressif/ksz80xx", "1.1.0"),
     "KSZ8081RNA": IDFRegistryComponent("espressif/ksz80xx", "1.1.0"),
-    "W5500": IDFRegistryComponent("espressif/w5500", "1.0.1"),
+    # arduino-esp32 4.x requires espressif/w5500 ^1.0.1
+    "W5500": IDFRegistryComponent("espressif/w5500", "2.0.1", arduino_version="1.0.1"),
     "DM9051": IDFRegistryComponent("espressif/dm9051", "1.1.1"),
     "ENC28J60": IDFRegistryComponent("espressif/enc28j60", "1.1.0"),
     "LAN8670": IDFRegistryComponent("espressif/lan867x", "2.1.0"),
@@ -303,7 +307,30 @@ def _validate_spi_interface(config: ConfigType) -> ConfigType:
     return config
 
 
+def _validate_link_detect(config: ConfigType) -> None:
+    """on_link_detected probes a W5500 on a shared spi bus while the driver is not installed."""
+    if CONF_ON_LINK_DETECTED not in config:
+        return
+    if not CORE.is_esp32 or config[CONF_TYPE] != "W5500":
+        raise cv.Invalid(
+            f"'{CONF_ON_LINK_DETECTED}' is only supported for W5500 on ESP32.",
+            path=[CONF_ON_LINK_DETECTED],
+        )
+    if CONF_SPI_ID not in config:
+        raise cv.Invalid(
+            f"'{CONF_ON_LINK_DETECTED}' requires '{CONF_SPI_ID}'.",
+            path=[CONF_ON_LINK_DETECTED],
+        )
+    if config[CONF_ENABLE_ON_BOOT]:
+        raise cv.Invalid(
+            f"'{CONF_ON_LINK_DETECTED}' requires '{CONF_ENABLE_ON_BOOT}: false'; "
+            "the link is only probed until Ethernet is first enabled.",
+            path=[CONF_ON_LINK_DETECTED],
+        )
+
+
 def _validate(config: ConfigType) -> ConfigType:
+    _validate_link_detect(config)
     if CONF_USE_ADDRESS not in config:
         if CONF_MANUAL_IP in config:
             use_address = str(config[CONF_MANUAL_IP][CONF_STATIC_IP])
@@ -386,6 +413,7 @@ BASE_SCHEMA = cv.Schema(
         cv.Optional(CONF_ENABLE_ON_BOOT, default=True): cv.boolean,
         cv.Optional(CONF_ON_CONNECT): automation.validate_automation(single=True),
         cv.Optional(CONF_ON_DISCONNECT): automation.validate_automation(single=True),
+        cv.Optional(CONF_ON_LINK_DETECTED): automation.validate_automation(single=True),
     }
 ).extend(cv.COMPONENT_SCHEMA)
 
@@ -480,8 +508,9 @@ def _spi_schema(default_clock: str = "26.67MHz", max_clock: int = int(80e6)) -> 
                     # Set default value (SPI_ETHERNET_DEFAULT_POLLING_INTERVAL) at _validate()
                     cv.Optional(CONF_POLLING_INTERVAL): cv.All(
                         cv.only_on_esp32,
-                        cv.positive_time_period_milliseconds,
-                        cv.Range(min=TimePeriodMilliseconds(milliseconds=1)),
+                        cv.time_period_range(
+                            cv.positive_time_period_milliseconds, min="1ms"
+                        ),
                     ),
                 }
             ),
@@ -685,6 +714,12 @@ async def to_code(config: ConfigType) -> None:
             var.get_disconnect_trigger(), [], on_disconnect_config
         )
 
+    if on_link_detected_config := config.get(CONF_ON_LINK_DETECTED):
+        cg.add_define("USE_ETHERNET_LINK_DETECT_TRIGGER")
+        await automation.build_automation(
+            var.get_link_detect_trigger(), [], on_link_detected_config
+        )
+
     CORE.add_job(final_step)
 
 
@@ -697,9 +732,39 @@ def _add_mdio_setters(var: cg.MockObj, config: ConfigType) -> None:
         cg.add(var.set_mdio_pin(mdio_pin))
 
 
+@coroutine_with_priority(CoroPriority.FINAL - 1)
+async def _add_arduino_aware_component(component: IDFRegistryComponent) -> None:
+    """Pick the driver version once the `framework: components:` entries are registered.
+
+    An ESP-IDF build can add arduino-esp32 there, which CORE.using_arduino does not show.
+    """
+    from esphome.components.esp32 import ARDUINO_ESP32_COMPONENT_NAME, add_idf_component
+    from esphome.components.esp32.const import KEY_COMPONENTS, KEY_ESP32
+
+    components = CORE.data[KEY_ESP32][KEY_COMPONENTS]
+    # A version the configuration gives for the driver itself is kept
+    if component.name in components:
+        return
+    arduino_linked = ARDUINO_ESP32_COMPONENT_NAME in components
+    add_idf_component(
+        name=component.name,
+        ref=component.arduino_version if arduino_linked else component.version,
+    )
+
+
+def _add_registry_component(component: IDFRegistryComponent) -> None:
+    from esphome.components.esp32 import add_idf_component
+
+    if component.arduino_version is None:
+        add_idf_component(name=component.name, ref=component.version)
+    elif CORE.using_arduino:
+        add_idf_component(name=component.name, ref=component.arduino_version)
+    else:
+        CORE.add_job(_add_arduino_aware_component, component)
+
+
 async def _to_code_esp32(var: cg.MockObj, config: ConfigType) -> None:
     from esphome.components.esp32 import (
-        add_idf_component,
         add_idf_sdkconfig_option,
         idf_version,
         include_builtin_idf_component,
@@ -762,13 +827,12 @@ async def _to_code_esp32(var: cg.MockObj, config: ConfigType) -> None:
     include_builtin_idf_component("esp_eth")
 
     if config[CONF_TYPE] in _ALWAYS_EXTERNAL_IDF_COMPONENTS:
-        component = _IDF6_ETHERNET_COMPONENTS[config[CONF_TYPE]]
-        add_idf_component(name=component.name, ref=component.version)
+        _add_registry_component(_IDF6_ETHERNET_COMPONENTS[config[CONF_TYPE]])
     elif idf_version() >= cv.Version(6, 0, 0) and (
         # IDF 6.0 moved per-chip PHY/MAC drivers to the Espressif Component Registry
         component := _IDF6_ETHERNET_COMPONENTS.get(config[CONF_TYPE])
     ):
-        add_idf_component(name=component.name, ref=component.version)
+        _add_registry_component(component)
 
 
 async def _to_code_rp2040(var: cg.MockObj, config: ConfigType) -> None:

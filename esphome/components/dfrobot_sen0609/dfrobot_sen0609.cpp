@@ -140,7 +140,7 @@ void DFRobotSEN0609Component::dump_config() {
 #endif
 #ifdef USE_BUTTON
   LOG_BUTTON("  ", "FactoryReset", this->factory_reset_button_);
-  LOG_BUTTON("  ", "Query", this->query_button_);
+  LOG_BUTTON("  ", "Query", this->query_params_button_);
   LOG_BUTTON("  ", "Restart", this->restart_button_);
 #endif
 }

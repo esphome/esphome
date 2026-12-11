@@ -78,6 +78,11 @@ enum WakeupCause : uint8_t {
 /// Return why the device woke from deep sleep. Implemented per platform.
 WakeupCause get_wakeup_cause();
 
+#ifdef USE_ESP32
+/// The single wakeup source of this boot, in the priority order of IDF 5's esp_sleep_get_wakeup_cause().
+esp_sleep_wakeup_cause_t primary_wakeup_cause();
+#endif
+
 /// Return true when this boot is a wake from deep sleep.
 inline bool woke_from_deep_sleep() { return get_wakeup_cause() != WAKEUP_CAUSE_NONE; }
 
@@ -100,7 +105,7 @@ template<auto Fn, uint32_t PRIORITY_BITS, uint8_t PIN>
 class Ext1WakeCallback final : public PriorityComponent<PRIORITY_BITS> {
  public:
   void setup() override {
-    if (esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_EXT1 && (esp_sleep_get_ext1_wakeup_status() & (1ULL << PIN))) {
+    if (primary_wakeup_cause() == ESP_SLEEP_WAKEUP_EXT1 && (esp_sleep_get_ext1_wakeup_status() & (1ULL << PIN))) {
       Fn();
     }
   }

@@ -44,14 +44,15 @@ CONFIG_SCHEMA = RENOGY_INVERTER_BLE_COMPONENT_SCHEMA.extend(
 
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_RENOGY_INVERTER_BLE_ID])
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_AC_INPUT_VOLTAGE, hub.set_ac_input_voltage_sensor)
-    await sensors(CONF_AC_OUTPUT_VOLTAGE, hub.set_ac_output_voltage_sensor)
-    await sensors(CONF_AC_OUTPUT_CURRENT, hub.set_ac_output_current_sensor)
-    await sensors(CONF_AC_OUTPUT_FREQUENCY, hub.set_ac_output_frequency_sensor)
-    await sensors(CONF_INPUT_FREQUENCY, hub.set_input_frequency_sensor)
-    await sensors(CONF_BATTERY_VOLTAGE, hub.set_battery_voltage_sensor)
-    await sensors(CONF_TEMPERATURE, hub.set_temperature_sensor)
-    await sensors(CONF_LOAD_CURRENT, hub.set_load_current_sensor)
-    await sensors(CONF_LOAD_ACTIVE_POWER, hub.set_load_active_power_sensor)
-    await sensors(CONF_LOAD_APPARENT_POWER, hub.set_load_apparent_power_sensor)
+    await sensor.sub_sensors(config, hub=hub).each(
+        CONF_AC_INPUT_VOLTAGE,
+        CONF_AC_OUTPUT_VOLTAGE,
+        CONF_AC_OUTPUT_CURRENT,
+        CONF_AC_OUTPUT_FREQUENCY,
+        CONF_INPUT_FREQUENCY,
+        CONF_BATTERY_VOLTAGE,
+        CONF_TEMPERATURE,
+        CONF_LOAD_CURRENT,
+        CONF_LOAD_ACTIVE_POWER,
+        CONF_LOAD_APPARENT_POWER,
+    )

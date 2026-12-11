@@ -40,6 +40,4 @@ CONFIG_SCHEMA = (
 async def to_code(config: ConfigType) -> None:
     var = await ble_client.new_ble_node_component(config)
 
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_BATTERY_LEVEL, var.set_battery_sensor)
-    await sensors(CONF_ILLUMINANCE, var.set_illuminance_sensor)
+    await sensor.sub_sensors(config, hub=var).each(CONF_BATTERY_LEVEL, CONF_ILLUMINANCE)

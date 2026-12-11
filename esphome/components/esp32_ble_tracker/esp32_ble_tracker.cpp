@@ -6,6 +6,7 @@
 #include "esphome/core/hal.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
+#include "esphome/core/progmem.h"
 
 #ifndef CONFIG_BT_CONTROLLER_DISABLED
 #include <esp_bt.h>
@@ -36,6 +37,9 @@
 namespace esphome::esp32_ble_tracker {
 
 ESPHOME_LOG_TAG(TAG, "esp32_ble_tracker");
+
+// Indexed by ScannerState; STOPPED prints UNKNOWN
+PROGMEM_STRING_TABLE(ScannerStateStrings, "IDLE", "STARTING", "RUNNING", "FAILED", "STOPPING", "UNKNOWN");
 
 ESP32BLETracker *global_esp32_ble_tracker = nullptr;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
@@ -252,7 +256,7 @@ bool ESP32BLETracker::stop_scan_() {
     // IDLE means there is nothing to stop; STOPPING means a stop is already in
     // flight and will finish on its own. Neither is an error.
     if (this->scanner_state_ != ScannerState::IDLE && this->scanner_state_ != ScannerState::STOPPING) {
-      ESP_LOGE(TAG, "Cannot stop scan: %s", this->scanner_state_to_string_(this->scanner_state_));
+      ESP_LOGE(TAG, "Cannot stop scan: %s", LOG_STR_ARG(ScannerStateStrings::get_log_str(this->scanner_state_)));
     }
     return false;
   }
@@ -465,9 +469,9 @@ void ESP32BLETracker::dump_config() {
   ESP_LOGCONFIG(TAG,
                 "  Scanner State: %s\n"
                 "  Connecting: %d, discovered: %d, disconnecting: %d, active: %d",
-                this->scanner_state_to_string_(this->scanner_state_), this->client_state_counts_.connecting,
-                this->client_state_counts_.discovered, this->client_state_counts_.disconnecting,
-                this->client_state_counts_.active);
+                LOG_STR_ARG(ScannerStateStrings::get_log_str(this->scanner_state_)),
+                this->client_state_counts_.connecting, this->client_state_counts_.discovered,
+                this->client_state_counts_.disconnecting, this->client_state_counts_.active);
   if (this->scan_start_fail_count_) {
     ESP_LOGCONFIG(TAG, "  Scan Start Fail Count: %d", this->scan_start_fail_count_);
   }
@@ -616,26 +620,10 @@ void ESP32BLETracker::try_promote_discovered_clients_() {
 #endif
 }
 
-const char *ESP32BLETracker::scanner_state_to_string_(ScannerState state) const {
-  switch (state) {
-    case ScannerState::IDLE:
-      return "IDLE";
-    case ScannerState::STARTING:
-      return "STARTING";
-    case ScannerState::RUNNING:
-      return "RUNNING";
-    case ScannerState::STOPPING:
-      return "STOPPING";
-    case ScannerState::FAILED:
-      return "FAILED";
-    default:
-      return "UNKNOWN";
-  }
-}
-
 void ESP32BLETracker::log_unexpected_state_(const char *operation, ScannerState expected_state) const {
-  ESP_LOGE(TAG, "Unexpected state: %s on %s, expected: %s", this->scanner_state_to_string_(this->scanner_state_),
-           operation, this->scanner_state_to_string_(expected_state));
+  ESP_LOGE(TAG, "Unexpected state: %s on %s, expected: %s",
+           LOG_STR_ARG(ScannerStateStrings::get_log_str(this->scanner_state_)), operation,
+           LOG_STR_ARG(ScannerStateStrings::get_log_str(expected_state)));
 }
 
 #ifdef USE_ESP32_BLE_SOFTWARE_COEXISTENCE

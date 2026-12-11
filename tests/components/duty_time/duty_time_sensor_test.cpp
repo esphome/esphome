@@ -12,7 +12,7 @@ TEST(DutyTimeSensor, SourceCountsItsFirstOnPeriod) {
   source.set_trigger_on_initial_state(false);
   sensor::Sensor last_duty_time;
   DutyTimeSensor duty_time;
-  duty_time.set_last_duty_time_sensor(&last_duty_time);
+  duty_time.set_last_time_sensor(&last_duty_time);
   duty_time.set_restore(false);
   duty_time.set_sensor(&source);
   duty_time.setup();
@@ -30,7 +30,7 @@ TEST(DutyTimeSensor, SourceCountsAcrossAnUnknownState) {
   source.set_trigger_on_initial_state(false);
   sensor::Sensor last_duty_time;
   DutyTimeSensor duty_time;
-  duty_time.set_last_duty_time_sensor(&last_duty_time);
+  duty_time.set_last_time_sensor(&last_duty_time);
   duty_time.set_restore(false);
   duty_time.set_sensor(&source);
   duty_time.setup();

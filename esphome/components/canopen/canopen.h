@@ -296,6 +296,12 @@ class CANopenComponent : public Component {
   // at most UPLOAD_BURST_US
   static constexpr uint32_t UPLOAD_BURST_US = 10000;
   void send_upload_block_();
+#ifdef USE_CANOPEN_NODE
+  // keeps the time CO_process() spent before a block acknowledgement off the next sub-block's timer (see canopen.cpp)
+  void compensate_sdo_block_timer_(uint32_t pass_start_us);
+  uint32_t sdo_block_timeout_us_{0};    // CANopenNode's sub-block timeout (70% of the SDO server timeout)
+  uint32_t sdo_block_extension_us_{0};  // added to it for the next pass, then taken off the timer
+#endif
 #ifdef USE_CANOPEN_LOCAL_NODES
   // another local node's queue is at least half full
   bool local_queues_busy_() const;

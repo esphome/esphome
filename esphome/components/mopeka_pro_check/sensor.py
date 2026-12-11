@@ -138,10 +138,11 @@ async def to_code(config: ConfigType) -> None:
     ) is not None:
         cg.add(var.set_min_signal_quality(minimum_signal_quality))
 
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_TEMPERATURE, var.set_temperature_sensor)
-    await sensors(CONF_LEVEL, var.set_level_sensor)
-    await sensors(CONF_DISTANCE, var.set_distance_sensor)
-    await sensors(CONF_BATTERY_LEVEL, var.set_battery_level_sensor)
-    await sensors(CONF_SIGNAL_QUALITY, var.set_signal_quality_sensor)
-    await sensors(CONF_IGNORED_READS, var.set_ignored_reads_sensor)
+    await sensor.sub_sensors(config, hub=var).each(
+        CONF_TEMPERATURE,
+        CONF_LEVEL,
+        CONF_DISTANCE,
+        CONF_BATTERY_LEVEL,
+        CONF_SIGNAL_QUALITY,
+        CONF_IGNORED_READS,
+    )

@@ -8,7 +8,7 @@ from esphome.const import ICON_POWER
 from esphome.cpp_generator import MockObj
 from esphome.types import ConfigType
 
-from . import CONF_PIPSOLAR_ID, PIPSOLAR_COMPONENT_SCHEMA
+from . import CONF_PIPSOLAR_ID, PIPSOLAR_COMPONENT_SCHEMA, validate_protocol
 
 DEPENDENCIES = ["uart"]
 
@@ -71,8 +71,10 @@ PIPSWITCH_SCHEMA = switch.switch_schema(
 )
 
 CONFIG_SCHEMA = PIPSOLAR_COMPONENT_SCHEMA.extend(
-    {cv.Optional(type): PIPSWITCH_SCHEMA for type in TYPES}
+    cv.indexed_keys(TYPES, PIPSWITCH_SCHEMA)
 )
+
+FINAL_VALIDATE_SCHEMA = validate_protocol(TYPES)
 
 
 async def to_code(config: ConfigType) -> None:

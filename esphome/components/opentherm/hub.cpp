@@ -133,6 +133,12 @@ void OpenthermHub::process_response(OpenthermData &data) {
            this->opentherm_->message_id_to_str((MessageId) data.id));
   this->opentherm_->debug_data(data);
 
+  // UNKNOWN_DATAID and DATA_INVALID replies carry no reading
+  if (data.type == MessageType::UNKNOWN_DATAID || data.type == MessageType::DATA_INVALID) {
+    ESP_LOGD(TAG, "Response has no data, not publishing");
+    return;
+  }
+
   switch (data.id) {
     OPENTHERM_SENSOR_MESSAGE_HANDLERS(OPENTHERM_MESSAGE_RESPONSE_MESSAGE, OPENTHERM_MESSAGE_RESPONSE_ENTITY, ,
                                       OPENTHERM_MESSAGE_RESPONSE_POSTSCRIPT, )
@@ -142,6 +148,10 @@ void OpenthermHub::process_response(OpenthermData &data) {
                                              OPENTHERM_MESSAGE_RESPONSE_POSTSCRIPT, )
   }
 }
+
+#ifdef OPENTHERM_USE_SWITCH
+void OpenthermHub::restore_switches() { OPENTHERM_SWITCH_LIST(OPENTHERM_RESTORE_SWITCH, ) }
+#endif
 
 void OpenthermHub::setup() {
   this->opentherm_ = make_unique<OpenTherm>(this->in_pin_, this->out_pin_);

@@ -47,8 +47,9 @@ async def to_code(config: ConfigType) -> None:
     var = cg.new_Pvariable(config[CONF_ID], hub)
     await cg.register_component(var, config)
 
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_INTERNAL_TEMPERATURE, var.set_internal_temperature_sensor)
-    await sensors(CONF_EXTERNAL_TEMPERATURE, var.set_external_temperature_sensor)
-    await sensors(CONF_SPEED, var.set_speed_sensor)
-    await sensors(CONF_DUTY_CYCLE, var.set_duty_cycle_sensor)
+    await sensor.sub_sensors(config, hub=var).each(
+        CONF_INTERNAL_TEMPERATURE,
+        CONF_EXTERNAL_TEMPERATURE,
+        CONF_SPEED,
+        CONF_DUTY_CYCLE,
+    )

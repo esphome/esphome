@@ -1,5 +1,6 @@
 # on_message with a payload filter, a subscription callback larger than a pointer with its unsubscribe,
-# a callback that unsubscribes itself, and a mutable callback, which keeps its state instead of being copied per call.
+# a callback that unsubscribes itself, a mutable callback, which keeps its state instead of being copied per call,
+# and callbacks taking StringRef views or a std::function of the old std::string signature.
 mqtt:
   id: mqtt_client
   on_message:
@@ -23,3 +24,11 @@ esphome:
         id(mqtt_client).subscribe("some/topic/counted", [n = 0](const std::string &topic, const std::string &payload) mutable {
           ESP_LOGD("test", "message %d: %s", ++n, payload.c_str());
         });
+        id(mqtt_client).subscribe("some/topic/view", [](StringRef topic, StringRef payload) {
+          ESP_LOGD("test", "%s: %.*s", topic.c_str(), (int) payload.size(), payload.c_str());
+        });
+        std::function<void(const std::string &, const std::string &)> fn = [](const std::string &topic,
+                                                                              const std::string &payload) {
+          ESP_LOGD("test", "%s", payload.c_str());
+        };
+        id(mqtt_client).subscribe("some/topic/function", fn);

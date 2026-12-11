@@ -83,8 +83,6 @@ async def to_code(config: ConfigType) -> None:
     if out_of_range_mode_config := config.get(CONF_OUT_OF_RANGE_MODE):
         cg.add(var.set_out_of_range_mode(out_of_range_mode_config))
 
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_RAW_POSITION, var.set_raw_position_sensor)
-    await sensors(CONF_GAIN, var.set_gain_sensor)
-    await sensors(CONF_MAGNITUDE, var.set_magnitude_sensor)
-    await sensors(CONF_STATUS, var.set_status_sensor)
+    await sensor.sub_sensors(config, hub=var).each(
+        CONF_RAW_POSITION, CONF_GAIN, CONF_MAGNITUDE, CONF_STATUS
+    )

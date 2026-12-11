@@ -69,7 +69,7 @@ void LTR390Component::read_als_() {
     this->light_sensor_->publish_state(lux);
   }
 
-  PUBLISH_STATE(this->als_sensor_, als);
+  PUBLISH_STATE(this->ambient_light_sensor_, als);
 }
 
 void LTR390Component::read_uvs_() {
@@ -78,11 +78,11 @@ void LTR390Component::read_uvs_() {
     return;
   uint32_t uv = *val;
 
-  if (this->uvi_sensor_ != nullptr) {
+  if (this->uv_index_sensor_ != nullptr) {
     // Set sensitivity by linearly scaling against known value in the datasheet
     float sensitivity_uv = SENSITIVITY_MAX * gain_value(this->gain_uv_) / (GAIN_MAX * (1 << this->res_uv_));
 
-    this->uvi_sensor_->publish_state((uv / sensitivity_uv) * this->wfac_);
+    this->uv_index_sensor_->publish_state((uv / sensitivity_uv) * this->wfac_);
   }
 
   PUBLISH_STATE(this->uv_sensor_, uv);
@@ -152,10 +152,10 @@ void LTR390Component::setup() {
   this->reading_ = false;
 
   // Determine which modes are enabled based on configured sensors
-  if (this->light_sensor_ != nullptr || this->als_sensor_ != nullptr) {
+  if (this->light_sensor_ != nullptr || this->ambient_light_sensor_ != nullptr) {
     this->enabled_modes_ |= ENABLED_MODE_ALS;
   }
-  if (this->uvi_sensor_ != nullptr || this->uv_sensor_ != nullptr) {
+  if (this->uv_index_sensor_ != nullptr || this->uv_sensor_ != nullptr) {
     this->enabled_modes_ |= ENABLED_MODE_UVS;
   }
 }

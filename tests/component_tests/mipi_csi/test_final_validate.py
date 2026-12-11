@@ -9,14 +9,14 @@ import pytest
 
 from esphome import final_validate
 from esphome.components.esp32 import (
-    CONF_EXECUTE_FROM_PSRAM,
     CONF_SDKCONFIG_OPTIONS,
+    KEY_EXECUTE_FROM_PSRAM,
     KEY_SDKCONFIG_OPTIONS,
 )
 from esphome.components.mipi_csi import FINAL_VALIDATE_SCHEMA
 from esphome.config import Config
 import esphome.config_validation as cv
-from esphome.const import CONF_ADVANCED, CONF_FRAMEWORK, CONF_PLATFORM, KEY_ESP32
+from esphome.const import CONF_FRAMEWORK, CONF_PLATFORM, KEY_ESP32
 from esphome.core import CORE
 
 
@@ -27,12 +27,10 @@ def _final_validate(
     sdkconfig_options: dict[str, str] | None = None,
 ) -> None:
     """Final-validate a camera in a full config with these display platforms."""
+    CORE.data[KEY_ESP32] = {KEY_EXECUTE_FROM_PSRAM: execute_from_psram}
     full = Config()
     full[KEY_ESP32] = {
-        CONF_FRAMEWORK: {
-            CONF_ADVANCED: {CONF_EXECUTE_FROM_PSRAM: execute_from_psram},
-            CONF_SDKCONFIG_OPTIONS: sdkconfig_options or {},
-        }
+        CONF_FRAMEWORK: {CONF_SDKCONFIG_OPTIONS: sdkconfig_options or {}}
     }
     if displays:
         full["display"] = [{CONF_PLATFORM: platform} for platform in displays]

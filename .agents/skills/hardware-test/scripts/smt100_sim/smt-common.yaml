@@ -1,0 +1,57 @@
+# SMT100 on a virtual_uart, answered by smt100sim.hpp. Board files set substitutions name and the platform block.
+esphome:
+  name: ${name}
+  includes:
+    - smt100sim.hpp
+  on_boot:
+    - priority: 800
+      then:
+        - lambda: 'ESP_LOGI("hwt", "HWT PRE-SETUP UPDATE t=%u", (unsigned) millis()); id(smt).update();'
+    - priority: -100
+      then:
+        - logger.log: "HWT BOOT"
+        - delay: 2s
+        - lambda: 'ESP_LOGI("hwt", "DUMP START"); id(smt).dump_config(); ESP_LOGI("hwt", "DUMP END");'
+
+logger:
+  level: DEBUG
+
+virtual_uart:
+  - id: smt_vu
+    baud_rate: 9600
+    on_tx:
+      - lambda: smt100sim::feed(data);
+
+sensor:
+  - platform: smt100
+    id: smt
+    uart_id: smt_vu
+    update_interval: 5s
+    counts:
+      name: Counts
+      id: s_counts
+    permittivity:
+      name: Permittivity
+      id: s_perm
+    moisture:
+      name: Moisture
+      id: s_moist
+    temperature:
+      name: Temperature
+      id: s_temp
+    voltage:
+      name: Voltage
+      id: s_volt
+      on_value:
+        - lambda: |-
+            ESP_LOGI("hwt", "PUB req %u +%u ms c=%.0f p=%.2f m=%.2f t=%.3f v=%.2f", (unsigned) smt100sim::requests,
+                     (unsigned) (millis() - smt100sim::last_req_ms), id(s_counts).state, id(s_perm).state,
+                     id(s_moist).state, id(s_temp).state, id(s_volt).state);
+
+interval:
+  - interval: 5ms
+    then:
+      - lambda: smt100sim::poll(id(smt_vu), id(smt));
+  - interval: 60s
+    then:
+      - lambda: 'ESP_LOGI("hwt", "ALIVE req %u enables %u", (unsigned) smt100sim::requests, (unsigned) smt100sim::total_enables);'

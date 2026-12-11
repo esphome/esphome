@@ -22,5 +22,4 @@ CONFIG_SCHEMA = cv.Schema(
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_ID])
 
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_BATTERY_LEVEL, hub.set_battery_level_sensor)
+    await sensor.sub_sensors(config, hub=hub)(CONF_BATTERY_LEVEL)

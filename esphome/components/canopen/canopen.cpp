@@ -2,6 +2,7 @@
 // features are in their own files, see canopen.h.
 #include "canopen.h"
 
+#include <algorithm>
 #include <array>
 
 #ifdef CANOPEN_SDO_BLOCK_SIZE
@@ -146,6 +147,9 @@ void CANopenComponent::setup() {
 #ifdef USE_CANOPEN_NODE_MONITOR
     this->init_node_monitor_();
 #endif
+#ifdef CANOPEN_SDO_BLOCK_SIZE
+    this->sdo_block_timeout_us_ = this->co_->SDOserver[0].block_SDOtimeoutTime_us;
+#endif
     this->last_us_ = micros();
   }
 #endif
@@ -270,6 +274,31 @@ void CANopenComponent::loop() {
   }
 }
 
+#if defined(USE_CANOPEN_NODE) && defined(CANOPEN_SDO_BLOCK_SIZE)
+// CANopenNode resets the SDO server's sub-block timer when it queues a block acknowledgement, right after writing the
+// block to the OD, and the next pass charges the whole of this one to it, the write included. A slow write (a flash
+// erase) then ended the next sub-block at once: an early acknowledgement a client may take for the next block's, and a
+// block the server takes twice. So the next pass runs with the sub-block timeout lengthened by the time this pass spent
+// in CO_process(), and takes that time off the timer again afterwards: the rest of the sub-block (a lost last segment)
+// runs on the normal timeout. Every other timer keeps the wall-clock time, so a pass of 1 s or more still ends the
+// download on the SDO server's own 1 s timeout (an abort, not corrupted data).
+void CANopenComponent::compensate_sdo_block_timer_(uint32_t pass_start_us) {
+  CO_SDOserver_t &srv = this->co_->SDOserver[0];
+  // A zero timer here means CO_process() just reset it: it adds dt on every pass in this state, and segments are only
+  // received on this thread, before CO_process(). A CANopenNode update must keep both true.
+  const bool fresh = srv.state == CO_SDO_ST_DOWNLOAD_BLK_SUBBLOCK_REQ && srv.block_timeoutTimer == 0;
+  if (this->sdo_block_extension_us_ != 0) {
+    srv.block_timeoutTimer -= std::min(srv.block_timeoutTimer, this->sdo_block_extension_us_);
+    srv.block_SDOtimeoutTime_us = this->sdo_block_timeout_us_;
+    this->sdo_block_extension_us_ = 0;
+  }
+  if (fresh) {
+    this->sdo_block_extension_us_ = micros() - pass_start_us;
+    srv.block_SDOtimeoutTime_us = this->sdo_block_timeout_us_ + this->sdo_block_extension_us_;
+  }
+}
+#endif
+
 void CANopenComponent::process_node_() {
 #ifdef USE_CANOPEN_NODE
   this->processing_ = true;
@@ -277,6 +306,9 @@ void CANopenComponent::process_node_() {
   uint32_t dt = now - this->last_us_;
   this->last_us_ = now;
   CO_NMT_reset_cmd_t reset = CO_process(this->co_, false, dt, nullptr);
+#ifdef CANOPEN_SDO_BLOCK_SIZE
+  this->compensate_sdo_block_timer_(now);
+#endif
 #ifdef USE_CANOPEN_NODE_MONITOR
   this->process_node_monitor_(dt);
   this->dispatch_node_events_();

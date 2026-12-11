@@ -57,9 +57,7 @@ async def to_code(config: ConfigType) -> None:
     cg.add(var.set_temperature_compensation(config[CONF_TEMPERATURE_COMPENSATION]))
     cg.add(var.set_temperature_coefficient(config[CONF_TEMPERATURE_COEFFICIENT]))
 
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_TEMPERATURE, var.set_temperature_sensor)
-    await sensors(CONF_EC, var.set_ec_sensor)
+    await sensor.sub_sensors(config, hub=var).each(CONF_TEMPERATURE, CONF_EC)
 
     await cg.add_variable(
         var.set_external_temperature_sensor, config.get(CONF_TEMPERATURE_SENSOR)

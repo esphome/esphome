@@ -23,6 +23,6 @@ CONFIG_SCHEMA = {
 
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_DFROBOT_SEN0609_ID])
-    text_sensors = text_sensor.sub_text_sensors(config)
-    await text_sensors(CONF_VERSION, hub.set_version_text_sensor)
-    await text_sensors(CONF_HARDWARE_VERSION, hub.set_hardware_version_text_sensor)
+    await text_sensor.sub_text_sensors(config, hub=hub).each(
+        CONF_VERSION, CONF_HARDWARE_VERSION
+    )

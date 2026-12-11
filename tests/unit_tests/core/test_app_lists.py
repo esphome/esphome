@@ -146,32 +146,72 @@ def test_count_override_is_rejected(override: str) -> None:
         CORE.flush_tasks()
 
 
-@pytest.mark.parametrize("upper", ["DEVICE", "AREA"])
-def test_device_and_area_lists_keep_their_order(upper: str) -> None:
-    app_lists.add_to_list(upper, _new_sensor("first"))
-    app_lists.add_to_list(upper, _new_sensor("second"))
+_FIXED_LISTS = pytest.mark.parametrize(
+    ("upper", "count_define"),
+    [
+        ("DEVICE", "ESPHOME_DEVICE_COUNT"),
+        ("AREA", "ESPHOME_AREA_COUNT"),
+        ("SERIAL_PROXY", "SERIAL_PROXY_COUNT"),
+    ],
+)
+
+
+@_FIXED_LISTS
+def test_fixed_lists_keep_their_order(upper: str, count_define: str) -> None:
+    assert app_lists.add_to_list(upper, _new_sensor("first")) == 0
+    assert app_lists.add_to_list(upper, _new_sensor("second")) == 1
     app_lists.schedule_emit()
     CORE.flush_tasks()
-    assert get_define_value(f"ESPHOME_{upper}_COUNT") == "2"
+    assert get_define_value(count_define) == "2"
     line = next(line for line in _global_lines() if f"APP_{upper}_LIST PROGMEM" in line)
     assert line.index("__first__") < line.index("__second__")
 
 
-@pytest.mark.parametrize("upper", ["DEVICE", "AREA"])
-def test_device_and_area_lists_are_absent_without_yaml(upper: str) -> None:
+@_FIXED_LISTS
+def test_fixed_lists_are_absent_when_unused(upper: str, count_define: str) -> None:
     app_lists.schedule_emit()
     CORE.flush_tasks()
-    assert get_define_value(f"ESPHOME_{upper}_COUNT") is None
+    assert get_define_value(count_define) is None
     assert f"APP_{upper}_LIST" not in CORE.cpp_global_section
 
 
-@pytest.mark.parametrize("upper", ["DEVICE", "AREA"])
-def test_device_and_area_count_override_is_rejected(upper: str) -> None:
+@_FIXED_LISTS
+def test_fixed_list_count_override_is_rejected(upper: str, count_define: str) -> None:
     app_lists.add_to_list(upper, _new_sensor("only_one"))
-    cg.add_define(f"ESPHOME_{upper}_COUNT", 4)
+    cg.add_define(count_define, 4)
     app_lists.schedule_emit()
     with pytest.raises(
         EsphomeError,
-        match=f"ESPHOME_{upper}_COUNT is defined as 4 elsewhere.*devices and areas come from the YAML",
+        match=f"{count_define} is defined as 4 elsewhere.*come from the YAML",
     ):
         CORE.flush_tasks()
+
+
+def test_directly_defined_serial_proxy_gets_an_empty_list() -> None:
+    # Test harnesses define USE_SERIAL_PROXY without adding a proxy; the getter still needs the table
+    cg.add_define("USE_SERIAL_PROXY")
+    app_lists.schedule_emit()
+    CORE.flush_tasks()
+    assert get_define_value("SERIAL_PROXY_COUNT") == "0"
+    assert (
+        "esphome::app_lists::APP_SERIAL_PROXY_LIST PROGMEM = {nullptr};"
+        in CORE.cpp_global_section
+    )
+
+
+@pytest.mark.parametrize(
+    ("define", "upper", "count_define"),
+    [
+        ("USE_DEVICES", "DEVICE", "ESPHOME_DEVICE_COUNT"),
+        ("USE_AREAS", "AREA", "ESPHOME_AREA_COUNT"),
+    ],
+)
+def test_directly_defined_device_or_area_gets_no_empty_list(
+    define: str, upper: str, count_define: str
+) -> None:
+    # USE_AREAS promises at least one area, so a direct define must not get an empty table
+    cg.add_define(define)
+    app_lists.schedule_emit()
+    CORE.flush_tasks()
+    assert get_define_value(count_define) is None
+    assert f"APP_{upper}_LIST" not in CORE.cpp_global_section

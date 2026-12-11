@@ -31,6 +31,8 @@ static constexpr size_t FRAME_HEADER_SIZE = 9;
 // take longer; 90 s matches improv_ble's default wifi_timeout.
 static constexpr uint32_t WIFI_CONNECT_TIMEOUT_MS = 30000;
 static constexpr uint32_t WIFI_SWITCH_TIMEOUT_MS = 90000;
+// Attempts given before reporting; one can meet a busy access point or be a hidden network's first try
+static constexpr uint8_t WIFI_CONNECT_ATTEMPT_LIMIT = 2;
 #endif
 
 // The serial frame length field is one byte
@@ -77,7 +79,7 @@ class ImprovSerialComponent final : public Component, public improv_base::Improv
   void send_state_byte_(improv::ImprovSerialType type, uint8_t value);
   void send_response_(std::span<const uint8_t> response);
 #ifdef USE_WIFI
-  void on_wifi_connect_timeout_();
+  void on_wifi_connect_failed_();
 #endif
 
 #ifdef USE_WEBSERVER

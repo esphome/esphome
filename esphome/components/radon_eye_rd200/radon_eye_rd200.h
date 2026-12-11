@@ -30,7 +30,6 @@ class RadonEyeRD200 final : public PollingComponent, public ble_client::BLEClien
   void read_sensors_(uint8_t *value, uint16_t value_len);
 
   uint8_t write_command_;
-  uint16_t read_handle_;
   uint16_t write_handle_;
   esp32_ble_tracker::ESPBTUUID service_uuid_;
   esp32_ble_tracker::ESPBTUUID sensors_write_characteristic_uuid_;

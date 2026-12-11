@@ -26,5 +26,4 @@ CONFIG_SCHEMA = (
 async def to_code(config: ConfigType) -> None:
     var = await spi.new_spi_component(config)
     await sensor.register_sensor(var, config)
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_REFERENCE_TEMPERATURE, var.set_reference_sensor)
+    await sensor.sub_sensors(config, hub=var)(CONF_REFERENCE_TEMPERATURE)

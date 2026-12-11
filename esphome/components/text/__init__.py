@@ -140,9 +140,14 @@ APPLY_ENTITY = ApplyEntity(
 )
 
 
-def sub_texts(config: ConfigType, *, parent: MockObj | ID | None = None) -> SubEntities:
+def sub_texts(
+    config: ConfigType,
+    *,
+    parent: MockObj | ID | None = None,
+    hub: MockObj | ID | None = None,
+) -> SubEntities:
     """Return a SubEntities bound to new_text; ``apply`` statements can use ``entity`` and ``value``."""
-    return SubEntities(new_text, config, parent, APPLY_ENTITY)
+    return SubEntities(new_text, config, parent, APPLY_ENTITY, hub=hub, domain="text")
 
 
 @coroutine_with_priority(CoroPriority.CORE)

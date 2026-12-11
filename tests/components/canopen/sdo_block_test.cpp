@@ -196,6 +196,91 @@ TEST(CanopenSdoBlock, Download) {
   }
 }
 
+// A slow OD write (a firmware image's flash erase) before a block acknowledgement isn't charged to the next sub-block:
+// CANopenNode resets the sub-block timer (70% of the 1 s SDO server timeout) when it queues the acknowledgement, after
+// the write. Charged to it, the first segment of the next block arrived after a timeout: the server ended that block
+// after 1 segment, and a client reading its acknowledgements late (python-canopen) took that one for the next block's
+// and resent a block the server then took twice.
+TEST(CanopenSdoBlock, SlowWriteDoesNotEndTheNextBlock) {
+  struct SlowDomain : Domain {
+    int calls{0};
+    OdResult od_write(OdStream stream, const void *buf, size_t count, size_t *done) {
+      if (++this->calls == 3)
+        std::this_thread::sleep_for(std::chrono::milliseconds(800));
+      return Domain::od_write(stream, buf, count, done);
+    }
+  };
+  const auto data = pattern(2000);
+  FakeCanbus bus;
+  TestHub hub(&bus);
+  SlowDomain image;
+  setup_hub(hub, 0x3000, &image, OD_WRITE);
+  BlockClient client(hub, bus);
+  std::vector<uint8_t> acks;
+  client.download(0x3000, 0, data, {}, &acks);
+  EXPECT_EQ(image.data, data);
+  ASSERT_GE(image.calls, 3);
+  // every block but the last (2000 bytes = 17 full blocks of 16 segments + 14 segments) acknowledged in full
+  ASSERT_EQ(acks.size(), 18u);
+  for (size_t i = 0; i + 1 < acks.size(); i++)
+    EXPECT_EQ(acks[i], CANOPEN_SDO_BLOCK_SIZE) << "block " << i;
+  EXPECT_EQ(acks.back(), 14);
+}
+
+// The longer sub-block timeout covers only the pass that charged the slow write: the block after it then runs on the
+// normal timeout, so its lost last segment is acknowledged after 700 ms, before the SDO server's 1 s timeout. (With the
+// longer timeout kept for the whole block, 400 ms + 700 ms, the server aborted the transfer at 1 s first.)
+TEST(CanopenSdoBlock, SlowWriteThenLostBlockTail) {
+  struct SlowDomain : Domain {
+    int calls{0};
+    OdResult od_write(OdStream stream, const void *buf, size_t count, size_t *done) {
+      if (++this->calls == 3)
+        std::this_thread::sleep_for(std::chrono::milliseconds(400));
+      return Domain::od_write(stream, buf, count, done);
+    }
+  };
+  const auto data = pattern(2000);
+  FakeCanbus bus;
+  TestHub hub(&bus);
+  SlowDomain image;
+  setup_hub(hub, 0x3000, &image, OD_WRITE);
+  BlockClient client(hub, bus);
+  std::vector<uint8_t> acks;
+  // the third write is block 2's, before its acknowledgement: block 3 loses its last segment
+  client.download(0x3000, 0, data, {{3, 16}}, &acks);
+  EXPECT_EQ(image.data, data);
+  ASSERT_GT(acks.size(), 3u);
+  EXPECT_EQ(acks[2], CANOPEN_SDO_BLOCK_SIZE);
+  EXPECT_EQ(acks[3], 15);
+}
+
+// Only the sub-block timer is compensated for slow writes: other timers keep the wall-clock time, so a download into a
+// handler that's slow on every write doesn't hold back the heartbeat (a peer would take the node for offline).
+TEST(CanopenSdoBlock, SlowWritesKeepTheHeartbeat) {
+  struct SlowDomain : Domain {
+    OdResult od_write(OdStream stream, const void *buf, size_t count, size_t *done) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(50));
+      return Domain::od_write(stream, buf, count, done);
+    }
+  };
+  const auto data = pattern(2000);  // 18 writes: ~900 ms in the handler, little time outside it
+  FakeCanbus bus;
+  TestHub hub(&bus);
+  hub.set_heartbeat_interval(100);
+  SlowDomain image;
+  setup_hub(hub, 0x3000, &image, OD_WRITE);
+  size_t heartbeats = 0;
+  bus.on_send = [&heartbeats](uint32_t can_id) { heartbeats += can_id == 0x710; };
+  BlockClient client(hub, bus);
+  const auto start = std::chrono::steady_clock::now();
+  client.download(0x3000, 0, data);
+  const auto elapsed_ms =
+      std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
+  EXPECT_EQ(image.data, data);
+  // one heartbeat per 100 ms of wall-clock time, at most one per loop pass; give or take the pass a write lands in
+  EXPECT_GE(heartbeats, size_t(elapsed_ms / 100 / 2)) << elapsed_ms << " ms";
+}
+
 TEST(CanopenSdoBlock, WrongCrcAborts) {
   FakeCanbus bus;
   TestHub hub(&bus);

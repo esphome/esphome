@@ -1,0 +1,29 @@
+# SDO client node 0x21 on node B for cop.yaml: read, write and read back 64 B every 50 ms, SDO line every 10 s.
+substitutions:
+  name: mcp-order-sdo-b
+packages:
+  c3: !include c3.yaml
+esphome:
+  includes:
+    - coc.hpp
+  on_boot:
+    priority: -100
+    then:
+      - lambda: coc::hub = id(node_c);
+external_components:
+  - source:
+      type: local
+      path: components
+    components: [sdouse]
+sdouse:
+canopen:
+  - id: node_c
+    canbus_id: can_bus
+    node_id: 0x21
+interval:
+  - interval: 50ms
+    then:
+      - lambda: coc::tick();
+  - interval: 10s
+    then:
+      - lambda: coc::report();

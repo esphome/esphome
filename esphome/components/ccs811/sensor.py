@@ -46,12 +46,9 @@ CONFIG_SCHEMA = (
 async def to_code(config: ConfigType) -> None:
     var = await i2c.new_i2c_component(config)
 
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_ECO2, var.set_co2_sensor)
-    await sensors(CONF_TVOC, var.set_tvoc_sensor)
+    await sensor.sub_sensors(config, hub=var).each(CONF_ECO2, CONF_TVOC)
 
-    text_sensors = text_sensor.sub_text_sensors(config)
-    await text_sensors(CONF_VERSION, var.set_version_text_sensor)
+    await text_sensor.sub_text_sensors(config, hub=var)(CONF_VERSION)
 
     cg.add_optional(var.set_baseline, config.get(CONF_BASELINE))
 

@@ -20,5 +20,4 @@ CONFIG_SCHEMA = {
 async def to_code(config):
     hub = await cg.get_variable(config[CONF_SIM800L_ID])
 
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_RSSI, hub.set_rssi_sensor)
+    await sensor.sub_sensors(config, hub=hub)(CONF_RSSI)

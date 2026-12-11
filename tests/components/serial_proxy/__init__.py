@@ -11,6 +11,5 @@ def override_manifest(manifest: ComponentManifestOverride) -> None:
 
     async def to_code_testing(config):
         cg.add_define("USE_SERIAL_PROXY")
-        cg.add_define("SERIAL_PROXY_COUNT", 0)
 
     manifest.to_code = to_code_testing

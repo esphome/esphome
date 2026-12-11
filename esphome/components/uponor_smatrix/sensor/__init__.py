@@ -46,8 +46,9 @@ async def to_code(config: ConfigType) -> None:
     var = cg.new_Pvariable(config[CONF_ID])
     await register_uponor_smatrix_device(var, config)
 
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_TEMPERATURE, var.set_temperature_sensor)
-    await sensors(CONF_EXTERNAL_TEMPERATURE, var.set_external_temperature_sensor)
-    await sensors(CONF_HUMIDITY, var.set_humidity_sensor)
-    await sensors(CONF_TARGET_TEMPERATURE, var.set_target_temperature_sensor)
+    await sensor.sub_sensors(config, hub=var).each(
+        CONF_TEMPERATURE,
+        CONF_EXTERNAL_TEMPERATURE,
+        CONF_HUMIDITY,
+        CONF_TARGET_TEMPERATURE,
+    )

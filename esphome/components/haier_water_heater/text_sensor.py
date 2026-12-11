@@ -16,5 +16,4 @@ CONFIG_SCHEMA = cv.Schema(
 
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_HAIER_WATER_HEATER_ID])
-    text_sensors = text_sensor.sub_text_sensors(config)
-    await text_sensors(CONF_MODE, hub.set_mode_text_sensor)
+    await text_sensor.sub_text_sensors(config, hub=hub)(CONF_MODE)

@@ -46,10 +46,9 @@ FINAL_VALIDATE_SCHEMA = i2c.final_validate_device_schema("ags10", max_frequency=
 async def to_code(config: ConfigType) -> None:
     var = await i2c.new_i2c_component(config)
 
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_TVOC, var.set_tvoc_sensor)
-    await sensors(CONF_VERSION, var.set_version_sensor)
-    await sensors(CONF_RESISTANCE, var.set_resistance_sensor)
+    await sensor.sub_sensors(config, hub=var).each(
+        CONF_TVOC, CONF_VERSION, CONF_RESISTANCE
+    )
 
 
 AGS10_NEW_I2C_ADDRESS_SCHEMA = cv.maybe_simple_value(

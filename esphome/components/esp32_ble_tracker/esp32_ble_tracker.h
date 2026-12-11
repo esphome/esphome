@@ -268,8 +268,6 @@ class ESP32BLETracker final : public Component,
   void handle_scanner_failure_();
   /// Try to promote discovered clients to ready to connect
   void try_promote_discovered_clients_();
-  /// Convert scanner state enum to string for logging
-  const char *scanner_state_to_string_(ScannerState state) const;
   /// Log an unexpected scanner state
   void log_unexpected_state_(const char *operation, ScannerState expected_state) const;
   /// Count clients in each state

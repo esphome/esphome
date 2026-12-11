@@ -169,9 +169,7 @@ def _final_validate(config: ConfigType) -> ConfigType:
             DOMAIN,
             baud_rate=UART_BAUD_RATE,
             require_tx=True,
-            data_bits=8,
-            parity="NONE",
-            stop_bits=1,
+            framing=uart.Framing.F_8N1,
         )(config)
         if CORE.is_esp8266:
             cv.Schema(

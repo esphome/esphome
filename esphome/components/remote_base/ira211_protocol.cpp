@@ -45,8 +45,7 @@ static const CommandLayout LAYOUTS[] PROGMEM = {
 
 static optional<CommandLayout> find_layout(IRA211Command command) {
   for (const auto &slot : LAYOUTS) {
-    CommandLayout layout;
-    progmem_memcpy(&layout, &slot, sizeof(layout));
+    const auto &layout = progmem_load(&slot);
     if (layout.command == command)
       return layout;
   }

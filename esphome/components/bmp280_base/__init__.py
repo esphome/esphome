@@ -54,12 +54,12 @@ async def to_code_base(config: ConfigType) -> MockObj:
     var = cg.new_Pvariable(config[CONF_ID])
     await cg.register_component(var, config)
 
-    sensors = sensor.sub_sensors(config)
-    if await sensors(CONF_TEMPERATURE, var.set_temperature_sensor):
+    sensors = sensor.sub_sensors(config, hub=var)
+    if await sensors(CONF_TEMPERATURE):
         temperature_config = config[CONF_TEMPERATURE]
         cg.add(var.set_temperature_oversampling(temperature_config[CONF_OVERSAMPLING]))
 
-    if await sensors(CONF_PRESSURE, var.set_pressure_sensor):
+    if await sensors(CONF_PRESSURE):
         pressure_config = config[CONF_PRESSURE]
         cg.add(var.set_pressure_oversampling(pressure_config[CONF_OVERSAMPLING]))
 

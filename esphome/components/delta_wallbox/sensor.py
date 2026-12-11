@@ -34,9 +34,10 @@ CONFIG_SCHEMA = cv.Schema(
 
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_DELTA_WALLBOX_ID])
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_CHARGER_STATE, hub.set_charger_state_sensor)
-    await sensors(CONF_MAX_CURRENT, hub.set_max_current_sensor)
-    await sensors(CONF_POWER, hub.set_power_sensor)
-    await sensors(CONF_ENERGY, hub.set_energy_sensor)
-    await sensors(CONF_CHARGING_TIME, hub.set_charging_time_sensor)
+    await sensor.sub_sensors(config, hub=hub).each(
+        CONF_CHARGER_STATE,
+        CONF_MAX_CURRENT,
+        CONF_POWER,
+        CONF_ENERGY,
+        CONF_CHARGING_TIME,
+    )

@@ -228,6 +228,23 @@ static bool expect_char(const char *&p, const char *end, char expected) {
   return true;
 }
 
+// Parses HH:MM[:SS] (seconds default to 0) and requires it to end the input
+static bool parse_hms(const char *&p, const char *end, ESPTime &t) {
+  uint16_t hour, minute, second;
+  if (!parse_digits(p, end, 2, hour) || !expect_char(p, end, ':') || !parse_digits(p, end, 2, minute))
+    return false;
+  t.hour = hour;
+  t.minute = minute;
+  if (p == end) {
+    t.second = 0;
+    return true;
+  }
+  if (!expect_char(p, end, ':') || !parse_digits(p, end, 2, second))
+    return false;
+  t.second = second;
+  return p == end;
+}
+
 bool ESPTime::strptime(const char *time_to_parse, size_t len, ESPTime &esp_time) {
   // Supported formats:
   //   YYYY-MM-DD HH:MM:SS (19 chars)
@@ -241,88 +258,43 @@ bool ESPTime::strptime(const char *time_to_parse, size_t len, ESPTime &esp_time)
 
   const char *p = time_to_parse;
   const char *end = time_to_parse + len;
-  uint16_t v1, v2, v3, v4, v5, v6;
 
   // Try date formats first (start with 4-digit year)
   if (len >= 10 && time_to_parse[4] == '-') {
-    // YYYY-MM-DD...
-    if (!parse_digits(p, end, 4, v1))
-      return false;
-    if (!expect_char(p, end, '-'))
-      return false;
-    if (!parse_digits(p, end, 2, v2))
-      return false;
-    if (!expect_char(p, end, '-'))
-      return false;
-    if (!parse_digits(p, end, 2, v3))
+    uint16_t year, month, day;
+    if (!parse_digits(p, end, 4, year) || !expect_char(p, end, '-') || !parse_digits(p, end, 2, month) ||
+        !expect_char(p, end, '-') || !parse_digits(p, end, 2, day))
       return false;
 
-    esp_time.year = v1;
-    esp_time.month = v2;
-    esp_time.day_of_month = v3;
+    esp_time.year = year;
+    esp_time.month = month;
+    esp_time.day_of_month = day;
 
-    if (p == end) {
-      // YYYY-MM-DD (date only)
-      return true;
-    }
-
-    if (!expect_char(p, end, ' '))
-      return false;
-
-    // Continue with time part: HH:MM[:SS]
-    if (!parse_digits(p, end, 2, v4))
-      return false;
-    if (!expect_char(p, end, ':'))
-      return false;
-    if (!parse_digits(p, end, 2, v5))
-      return false;
-
-    esp_time.hour = v4;
-    esp_time.minute = v5;
-
-    if (p == end) {
-      // YYYY-MM-DD HH:MM
-      esp_time.second = 0;
-      return true;
-    }
-
-    if (!expect_char(p, end, ':'))
-      return false;
-    if (!parse_digits(p, end, 2, v6))
-      return false;
-
-    esp_time.second = v6;
-    return p == end;  // YYYY-MM-DD HH:MM:SS
+    if (p == end)
+      return true;  // YYYY-MM-DD
+    return expect_char(p, end, ' ') && parse_hms(p, end, esp_time);
   }
 
   // Try time-only formats (HH:MM[:SS])
-  if (len >= 5 && time_to_parse[2] == ':') {
-    if (!parse_digits(p, end, 2, v1))
-      return false;
-    if (!expect_char(p, end, ':'))
-      return false;
-    if (!parse_digits(p, end, 2, v2))
-      return false;
-
-    esp_time.hour = v1;
-    esp_time.minute = v2;
-
-    if (p == end) {
-      // HH:MM
-      esp_time.second = 0;
-      return true;
-    }
-
-    if (!expect_char(p, end, ':'))
-      return false;
-    if (!parse_digits(p, end, 2, v3))
-      return false;
-
-    esp_time.second = v3;
-    return p == end;  // HH:MM:SS
-  }
+  if (len >= 5 && time_to_parse[2] == ':')
+    return parse_hms(p, end, esp_time);
 
   return false;
+}
+
+// Moves the calendar fields to the next day; the caller has already updated the timestamp
+static void advance_day(ESPTime &t) {
+  increment_time_value(t.day_of_week, 1, 8);
+
+  if (increment_time_value(t.day_of_month, 1, days_in_month(t.month, t.year) + 1)) {
+    // day of month roll-over, increment month
+    increment_time_value(t.month, 1, 13);
+  }
+
+  if (increment_time_value(t.day_of_year, 1, days_in_year(t.year) + 1)) {
+    // day of year roll-over, increment year
+    t.year++;
+  }
 }
 
 void ESPTime::increment_second() {
@@ -339,34 +311,12 @@ void ESPTime::increment_second() {
     return;
 
   // hour roll-over, increment day
-  increment_time_value(this->day_of_week, 1, 8);
-
-  if (increment_time_value(this->day_of_month, 1, days_in_month(this->month, this->year) + 1)) {
-    // day of month roll-over, increment month
-    increment_time_value(this->month, 1, 13);
-  }
-
-  if (increment_time_value(this->day_of_year, 1, days_in_year(this->year) + 1)) {
-    // day of year roll-over, increment year
-    this->year++;
-  }
+  advance_day(*this);
 }
 
 void ESPTime::increment_day() {
   this->timestamp += 86400;
-
-  // increment day
-  increment_time_value(this->day_of_week, 1, 8);
-
-  if (increment_time_value(this->day_of_month, 1, days_in_month(this->month, this->year) + 1)) {
-    // day of month roll-over, increment month
-    increment_time_value(this->month, 1, 13);
-  }
-
-  if (increment_time_value(this->day_of_year, 1, days_in_year(this->year) + 1)) {
-    // day of year roll-over, increment year
-    this->year++;
-  }
+  advance_day(*this);
 }
 
 void ESPTime::recalc_timestamp_utc(bool use_day_of_year) { this->recalc_timestamp_utc_(use_day_of_year); }

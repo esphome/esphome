@@ -75,7 +75,7 @@ void DutyTimeSensor::process_state_(const bool state) {
       this->last_time_ = ms;  // temporary store ms correction only
       this->last_state_ = false;
 
-      PUBLISH_STATE(this->last_duty_time_sensor_, (now - this->edge_time_) * 1e-3f);
+      PUBLISH_STATE(this->last_time_sensor_, (now - this->edge_time_) * 1e-3f);
     }
 
   } else if (state) {
@@ -101,7 +101,7 @@ void DutyTimeSensor::dump_config() {
                 "  Restore: %s",
                 this->get_update_interval(), ONOFF(this->restore_));
   LOG_SENSOR("  ", "Duty Time Sensor:", this);
-  LOG_SENSOR("  ", "Last Duty Time Sensor:", this->last_duty_time_sensor_);
+  LOG_SENSOR("  ", "Last Duty Time Sensor:", this->last_time_sensor_);
 }
 
 }  // namespace esphome::duty_time_sensor

@@ -9,6 +9,7 @@
 #include "esphome/core/hal.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
+#include "esphome/core/progmem.h"
 
 #ifdef USE_I2C_ISR_GUARD
 #include <esp_intr_alloc.h>
@@ -77,6 +78,10 @@ esp_err_t __wrap_esp_intr_alloc_intrstatus(int source, int flags, uint32_t reg, 
 namespace esphome::i2c {
 
 ESPHOME_LOG_TAG(TAG, "i2c");
+
+// Indexed by RecoveryCode
+PROGMEM_STRING_TABLE(RecoveryStrings, "failed, SCL is held low on the bus", "failed, SDA is held low on the bus",
+                     "bus successfully recovered");
 
 // Maximum bytes to log in hex format (truncates larger transfers)
 static constexpr size_t I2C_MAX_LOG_BYTES = 32;
@@ -186,17 +191,7 @@ void IDFI2CBus::dump_config() {
     ESP_LOGW(TAG, "  Interrupt guard inactive");
   }
 #endif
-  switch (this->recovery_result_) {
-    case RECOVERY_COMPLETED:
-      ESP_LOGCONFIG(TAG, "  Recovery: bus successfully recovered");
-      break;
-    case RECOVERY_FAILED_SCL_LOW:
-      ESP_LOGCONFIG(TAG, "  Recovery: failed, SCL is held low on the bus");
-      break;
-    case RECOVERY_FAILED_SDA_LOW:
-      ESP_LOGCONFIG(TAG, "  Recovery: failed, SDA is held low on the bus");
-      break;
-  }
+  ESP_LOGCONFIG(TAG, "  Recovery: %s", LOG_STR_ARG(RecoveryStrings::get_log_str(this->recovery_result_)));
   this->dump_scan_results_();
 }
 

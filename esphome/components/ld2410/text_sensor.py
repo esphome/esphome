@@ -36,7 +36,6 @@ FINAL_VALIDATE_SCHEMA = require_background_correction_button(CONF_CALIBRATION_RE
 
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_LD2410_ID])
-    text_sensors = text_sensor.sub_text_sensors(config)
-    await text_sensors(CONF_VERSION, hub.set_version_text_sensor)
-    await text_sensors(CONF_MAC_ADDRESS, hub.set_mac_text_sensor)
-    await text_sensors(CONF_CALIBRATION_RESULT, hub.set_calibration_result_text_sensor)
+    await text_sensor.sub_text_sensors(config, hub=hub).each(
+        CONF_VERSION, CONF_MAC_ADDRESS, CONF_CALIBRATION_RESULT
+    )

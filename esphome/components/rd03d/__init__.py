@@ -12,6 +12,8 @@ MULTI_CONF = True
 CONF_RD03D_ID = "rd03d_id"
 CONF_TRACKING_MODE = "tracking_mode"
 
+TARGET_KEYS = cv.numbered_keys("target_{}", 3)
+
 rd03d_ns = cg.esphome_ns.namespace("rd03d")
 RD03DComponent = rd03d_ns.class_("RD03DComponent", cg.Component, uart.UARTDevice)
 TrackingMode = rd03d_ns.enum("TrackingMode", is_class=True)

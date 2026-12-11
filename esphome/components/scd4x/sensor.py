@@ -97,12 +97,6 @@ CONFIG_SCHEMA = cv.All(
     validate_asc_target,
 )
 
-SENSOR_MAP = {
-    CONF_CO2: "set_co2_sensor",
-    CONF_TEMPERATURE: "set_temperature_sensor",
-    CONF_HUMIDITY: "set_humidity_sensor",
-}
-
 SETTING_MAP = {
     CONF_AUTOMATIC_SELF_CALIBRATION: "set_automatic_self_calibration",
     CONF_AUTOMATIC_SELF_CALIBRATION_TARGET: "set_automatic_self_calibration_target",
@@ -118,10 +112,9 @@ async def to_code(config: ConfigType) -> None:
     for key, funcName in SETTING_MAP.items():
         cg.add_optional(getattr(var, funcName), config.get(key))
 
-    for key, funcName in SENSOR_MAP.items():
-        if key in config:
-            sens = await sensor.new_sensor(config[key])
-            cg.add(getattr(var, funcName)(sens))
+    await sensor.sub_sensors(config, hub=var).each(
+        CONF_CO2, CONF_TEMPERATURE, CONF_HUMIDITY
+    )
 
     await cg.add_variable(
         var.set_ambient_pressure_source_sensor,

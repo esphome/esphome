@@ -8,7 +8,6 @@ namespace esphome::bedjet {
 using namespace esphome::fan;
 
 void BedJetFan::dump_config() { LOG_FAN("", "BedJet Fan", this); }
-std::string BedJetFan::describe() { return "BedJet Fan"; }
 
 void BedJetFan::control(const fan::FanCall &call) {
   ESP_LOGD(TAG, "Received BedJetFan::control");

@@ -1,0 +1,8 @@
+# ESP32-C3 node (../canopen/c3-can.yaml) logging at 460800 baud, so a node's log lines do not slow the bus test.
+packages:
+  c3: !include ../canopen/c3-can.yaml
+esphome:
+  name: ${name}
+logger:
+  baud_rate: 460800
+  level: INFO

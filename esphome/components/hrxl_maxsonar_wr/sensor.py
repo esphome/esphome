@@ -21,9 +21,7 @@ CONFIG_SCHEMA = sensor.sensor_schema(
 FINAL_VALIDATE_SCHEMA = uart.final_validate_device_schema(
     "hrxl_maxsonar_wr",
     baud_rate=9600,
-    data_bits=8,
-    parity="NONE",
-    stop_bits=1,
+    framing=uart.Framing.F_8N1,
 )
 
 

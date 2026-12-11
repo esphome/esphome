@@ -1,0 +1,12 @@
+# Per-run file for a classic ESP32 (Improv on UART0, shared with the log); save it as <name>.yaml, run.sh wants the
+# file name to match. Add `inject: !include inject.yaml` under packages for the injected first-attempt failure.
+substitutions:
+  name: improvwifi32
+packages:
+  common: !include common.yaml
+esp32:
+  board: esp32dev
+  framework:
+    type: esp-idf
+logger:
+  hardware_uart: UART0

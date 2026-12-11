@@ -76,13 +76,14 @@ async def to_code(config: ConfigType) -> None:
 
     cg.add_optional(var.set_anti_creep_threshold, config.get(CONF_ANTI_CREEP_THRESHOLD))
 
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_VOLTAGE, var.set_voltage_sensor)
-    await sensors(CONF_CURRENT_1, var.set_current_1_sensor)
-    await sensors(CONF_CURRENT_2, var.set_current_2_sensor)
-    await sensors(CONF_ACTIVE_POWER_1, var.set_power_1_sensor)
-    await sensors(CONF_ACTIVE_POWER_2, var.set_power_2_sensor)
-    await sensors(CONF_ENERGY_1, var.set_energy_1_sensor)
-    await sensors(CONF_ENERGY_2, var.set_energy_2_sensor)
-    await sensors(CONF_ENERGY_TOTAL, var.set_energy_sum_sensor)
-    await sensors(CONF_INTERNAL_TEMPERATURE, var.set_internal_temperature_sensor)
+    await sensor.sub_sensors(config, hub=var).each(
+        CONF_VOLTAGE,
+        CONF_CURRENT_1,
+        CONF_CURRENT_2,
+        CONF_ACTIVE_POWER_1,
+        CONF_ACTIVE_POWER_2,
+        CONF_ENERGY_1,
+        CONF_ENERGY_2,
+        CONF_ENERGY_TOTAL,
+        CONF_INTERNAL_TEMPERATURE,
+    )

@@ -1,0 +1,64 @@
+# Package on top of common.yaml (add it under packages:). The runner stays idle and LVGL drives the updates;
+# with update_when_display_idle LVGL must never draw while the driver or the simulated chip is busy
+# (draws_while_busy stays 0).
+esphome:
+  on_boot:
+    - priority: 1000
+      then:
+        - lambda: stsim::R.disabled = true;
+display:
+  - id: !extend disp
+    lambda: !remove
+globals:
+  - id: draws
+    type: int
+    initial_value: "0"
+  - id: draws_busy
+    type: int
+    initial_value: "0"
+  - id: moves
+    type: int
+    initial_value: "0"
+lvgl:
+  displays: disp
+  update_when_display_idle: true
+  buffer_size: 25%
+  on_draw_start:
+    - lambda: |-
+        id(draws)++;
+        // The simulated chip's own busy state too, so a driver that goes idle early is caught
+        portENTER_CRITICAL(&stsim::MUX);
+        const bool chip_busy = stsim::busy_locked(esp_timer_get_time());
+        portEXIT_CRITICAL(&stsim::MUX);
+        if (chip_busy || id(disp).is_updating() || !id(disp).is_idle()) id(draws_busy)++;
+        ESP_LOGI("lvt", "DRAW start n=%d updating=%d comp_idle=%d chip_busy=%d", id(draws), (int) id(disp).is_updating(), (int) id(disp).is_idle(), (int) chip_busy);
+  on_draw_end:
+    - lambda: |-
+        ESP_LOGI("lvt", "DRAW end n=%d", id(draws));
+  pages:
+    - id: p1
+      widgets:
+        - obj:
+            id: box
+            x: 0
+            y: 100
+            width: 80
+            height: 80
+            bg_color: 0x000000
+        - label:
+            id: lbl
+            x: 300
+            y: 20
+            text: "0"
+interval:
+  - interval: 250ms
+    then:
+      - lambda: |-
+          id(moves)++;
+          lv_obj_set_x(id(box), (id(moves) * 17) % 700);
+          lv_label_set_text_fmt(id(lbl), "%d", id(moves));
+  - interval: 10s
+    then:
+      - lambda: |-
+          ESP_LOGI("lvt", "LVSTAT t=%u moves=%d draws=%d draws_while_busy=%d viol=%u busy_periods=%u resets=%u", (unsigned) millis(), id(moves), id(draws), id(draws_busy), (unsigned) stsim::M.violations, (unsigned) stsim::M.busy_periods, (unsigned) stsim::M.resets);
+          if (!stsim::R_ALL_DONE && millis() > 65000 && strlen(stsim::R.modes) > 1) stsim::next_case();

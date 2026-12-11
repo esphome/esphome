@@ -132,18 +132,18 @@ void LD2412Component::dump_config() {
   ESP_LOGCONFIG(TAG, "Binary Sensors:");
   LOG_BINARY_SENSOR("  ", "DynamicBackgroundCorrectionStatus",
                     this->dynamic_background_correction_status_binary_sensor_);
-  LOG_BINARY_SENSOR("  ", "MovingTarget", this->moving_target_binary_sensor_);
-  LOG_BINARY_SENSOR("  ", "StillTarget", this->still_target_binary_sensor_);
-  LOG_BINARY_SENSOR("  ", "Target", this->target_binary_sensor_);
+  LOG_BINARY_SENSOR("  ", "MovingTarget", this->has_moving_target_binary_sensor_);
+  LOG_BINARY_SENSOR("  ", "StillTarget", this->has_still_target_binary_sensor_);
+  LOG_BINARY_SENSOR("  ", "Target", this->has_target_binary_sensor_);
 #endif
 #ifdef USE_SENSOR
   ESP_LOGCONFIG(TAG, "Sensors:");
   LOG_SENSOR_WITH_DEDUP("  ", "Light", this->light_sensor_);
   LOG_SENSOR_WITH_DEDUP("  ", "DetectionDistance", this->detection_distance_sensor_);
-  LOG_SENSOR_WITH_DEDUP("  ", "MovingTargetDistance", this->moving_target_distance_sensor_);
-  LOG_SENSOR_WITH_DEDUP("  ", "MovingTargetEnergy", this->moving_target_energy_sensor_);
-  LOG_SENSOR_WITH_DEDUP("  ", "StillTargetDistance", this->still_target_distance_sensor_);
-  LOG_SENSOR_WITH_DEDUP("  ", "StillTargetEnergy", this->still_target_energy_sensor_);
+  LOG_SENSOR_WITH_DEDUP("  ", "MovingTargetDistance", this->moving_distance_sensor_);
+  LOG_SENSOR_WITH_DEDUP("  ", "MovingTargetEnergy", this->moving_energy_sensor_);
+  LOG_SENSOR_WITH_DEDUP("  ", "StillTargetDistance", this->still_distance_sensor_);
+  LOG_SENSOR_WITH_DEDUP("  ", "StillTargetEnergy", this->still_energy_sensor_);
   for (auto &s : this->gate_still_sensors_) {
     LOG_SENSOR_WITH_DEDUP("  ", "GateStill", s);
   }
@@ -153,7 +153,7 @@ void LD2412Component::dump_config() {
 #endif
 #ifdef USE_TEXT_SENSOR
   ESP_LOGCONFIG(TAG, "Text Sensors:");
-  LOG_TEXT_SENSOR("  ", "MAC address", this->mac_text_sensor_);
+  LOG_TEXT_SENSOR("  ", "MAC address", this->mac_address_text_sensor_);
   LOG_TEXT_SENSOR("  ", "Version", this->version_text_sensor_);
 #endif
 #ifdef USE_NUMBER
@@ -184,7 +184,7 @@ void LD2412Component::dump_config() {
 #ifdef USE_BUTTON
   ESP_LOGCONFIG(TAG, "Buttons:");
   LOG_BUTTON("  ", "FactoryReset", this->factory_reset_button_);
-  LOG_BUTTON("  ", "Query", this->query_button_);
+  LOG_BUTTON("  ", "Query", this->query_params_button_);
   LOG_BUTTON("  ", "Restart", this->restart_button_);
   LOG_BUTTON("  ", "StartDynamicBackgroundCorrection", this->start_dynamic_background_correction_button_);
 #endif
@@ -288,9 +288,9 @@ bool LD2412Component::handle_periodic_data_(const uint8_t *frame, uint8_t len) {
     0x03 = Moving+Still targets
   */
   char target_state = frame[TARGET_STATES];
-  PUBLISH_STATE(this->target_binary_sensor_, target_state != 0x00);
-  PUBLISH_STATE(this->moving_target_binary_sensor_, target_state & MOVE_BITMASK);
-  PUBLISH_STATE(this->still_target_binary_sensor_, target_state & STILL_BITMASK);
+  PUBLISH_STATE(this->has_target_binary_sensor_, target_state != 0x00);
+  PUBLISH_STATE(this->has_moving_target_binary_sensor_, target_state & MOVE_BITMASK);
+  PUBLISH_STATE(this->has_still_target_binary_sensor_, target_state & STILL_BITMASK);
 #endif
   /*
     Moving target distance: 10~11th bytes
@@ -300,12 +300,11 @@ bool LD2412Component::handle_periodic_data_(const uint8_t *frame, uint8_t len) {
     Detect distance: 16~17th bytes
   */
 #ifdef USE_SENSOR
-  SAFE_PUBLISH_SENSOR(this->moving_target_distance_sensor_,
+  SAFE_PUBLISH_SENSOR(this->moving_distance_sensor_,
                       encode_uint16(frame[MOVING_TARGET_HIGH], frame[MOVING_TARGET_LOW]));
-  SAFE_PUBLISH_SENSOR(this->moving_target_energy_sensor_, frame[MOVING_ENERGY]);
-  SAFE_PUBLISH_SENSOR(this->still_target_distance_sensor_,
-                      encode_uint16(frame[STILL_TARGET_HIGH], frame[STILL_TARGET_LOW]));
-  SAFE_PUBLISH_SENSOR(this->still_target_energy_sensor_, frame[STILL_ENERGY]);
+  SAFE_PUBLISH_SENSOR(this->moving_energy_sensor_, frame[MOVING_ENERGY]);
+  SAFE_PUBLISH_SENSOR(this->still_distance_sensor_, encode_uint16(frame[STILL_TARGET_HIGH], frame[STILL_TARGET_LOW]));
+  SAFE_PUBLISH_SENSOR(this->still_energy_sensor_, frame[STILL_ENERGY]);
   if (this->detection_distance_sensor_.has_sensor()) {
     int new_detect_distance = 0;
     if (target_state != 0x00 && (target_state & MOVE_BITMASK)) {
@@ -460,7 +459,7 @@ bool LD2412Component::handle_ack_data_(const uint8_t *frame, uint8_t len) {
       const char *mac_str = ld24xx::format_mac_str(this->mac_address_, mac_s);
       ESP_LOGV(TAG, "MAC address: %s", mac_str);
 #ifdef USE_TEXT_SENSOR
-      PUBLISH_STATE(this->mac_text_sensor_, mac_str);
+      PUBLISH_STATE(this->mac_address_text_sensor_, mac_str);
 #endif
 #ifdef USE_SWITCH
       PUBLISH_STATE(this->bluetooth_switch_, this->bluetooth_on_);
@@ -825,10 +824,10 @@ void LD2412Component::set_light_out_control() {
 }
 
 #ifdef USE_SENSOR
-void LD2412Component::set_gate_move_sensor(uint8_t gate, sensor::Sensor *s) {
+void LD2412Component::set_gate_move_energy_sensor(uint8_t gate, sensor::Sensor *s) {
   this->gate_move_sensors_[gate].set_sensor(s);
 }
-void LD2412Component::set_gate_still_sensor(uint8_t gate, sensor::Sensor *s) {
+void LD2412Component::set_gate_still_energy_sensor(uint8_t gate, sensor::Sensor *s) {
   this->gate_still_sensors_[gate].set_sensor(s);
 }
 #endif

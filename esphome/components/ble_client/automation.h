@@ -176,14 +176,7 @@ template<typename... Ts> class BLEClientWriteAction final : public Action<Ts...>
     char hex_buf[format_hex_pretty_size(BLE_WRITE_MAX_LOG_BYTES)];
     esph_log_vv(Automation::TAG, "Will write %d bytes: %s", len, format_hex_pretty_to(hex_buf, data, len));
 #endif
-    esp_err_t err =
-        esp_ble_gattc_write_char(this->parent()->get_gattc_if(), this->parent()->get_conn_id(), this->char_handle_, len,
-                                 const_cast<uint8_t *>(data), this->write_type_, ESP_GATT_AUTH_REQ_NONE);
-    if (err != ESP_OK) {
-      esph_log_e(Automation::TAG, "Error writing to characteristic: %s!", esp_err_to_name(err));
-      return false;
-    }
-    return true;
+    return this->parent()->write_char(this->char_handle_, data, len, this->write_type_);
   }
 
   bool write(const std::vector<uint8_t> &value) { return this->write(value.data(), value.size()); }

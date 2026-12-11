@@ -43,6 +43,4 @@ CONFIG_SCHEMA = cv.All(
 async def to_code(config: ConfigType) -> None:
     var = await ble_client.new_ble_node_component(config)
 
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_RADON, var.set_radon_sensor)
-    await sensors(CONF_RADON_LONG_TERM, var.set_radon_long_term_sensor)
+    await sensor.sub_sensors(config, hub=var).each(CONF_RADON, CONF_RADON_LONG_TERM)

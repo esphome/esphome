@@ -1,0 +1,105 @@
+external_components:
+  - source:
+      type: local
+      path: components
+    components: [schtest]
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  power_save_mode: none
+
+api:
+  reboot_timeout: 0s
+ota:
+  - platform: esphome
+web_server:
+  port: 80
+
+logger:
+  level: DEBUG
+  baud_rate: 460800
+
+globals:
+  - id: g_cnt
+    type: int
+    initial_value: "0"
+  - id: t_str
+    type: uint32_t
+    initial_value: "0"
+  - id: t_int
+    type: uint32_t
+    initial_value: "0"
+  - id: t_none
+    type: uint32_t
+    initial_value: "0"
+  - id: t_iv
+    type: uint32_t
+    initial_value: "0"
+  - id: delay_bad
+    type: int
+    initial_value: "0"
+
+script:
+  - id: s_str
+    mode: parallel
+    parameters:
+      msg: string
+    then:
+      - delay: 250ms
+      - lambda: |-
+          char want[80];
+          snprintf(want, sizeof(want), "delay-script-string-argument-beyond-sso-%d", id(g_cnt));
+          bool ok = msg == want;
+          if (!ok) id(delay_bad)++;
+          ESP_LOGI("dly", "DELAYFIRE script_string elapsed=%u expected=250 ok=%d msg=%s", (unsigned)(millis() - id(t_str)), ok, msg.c_str());
+  - id: s_int
+    parameters:
+      n: int
+    then:
+      - delay: 150ms
+      - lambda: |-
+          bool ok = n == id(g_cnt) * 3;
+          if (!ok) id(delay_bad)++;
+          ESP_LOGI("dly", "DELAYFIRE script_int elapsed=%u expected=150 ok=%d", (unsigned)(millis() - id(t_int)), ok);
+  - id: s_none
+    then:
+      - delay: 200ms
+      - lambda: |-
+          ESP_LOGI("dly", "DELAYFIRE script_none elapsed=%u expected=200", (unsigned)(millis() - id(t_none)));
+
+interval:
+  - interval: 2s
+    then:
+      - lambda: id(t_iv) = millis();
+      - delay: 100ms
+      - lambda: |-
+          ESP_LOGI("dly", "DELAYFIRE interval_delay elapsed=%u expected=100", (unsigned)(millis() - id(t_iv)));
+  - interval: 5s
+    then:
+      - lambda: |-
+          id(g_cnt)++;
+          char buf[80];
+          snprintf(buf, sizeof(buf), "delay-script-string-argument-beyond-sso-%d", id(g_cnt));
+          id(t_str) = millis();
+          id(s_str).execute(std::string(buf));
+          id(t_int) = millis();
+          id(s_int).execute(id(g_cnt) * 3);
+          id(t_none) = millis();
+          id(s_none).execute();
+
+button:
+  - platform: restart
+    name: Restart
+  # one destructor-reschedules case each, for builds that deadlock when rx runs them in the loop
+  - {platform: template, name: RX a, on_press: {lambda: "id(sch).rx_single('a');"}}
+  - {platform: template, name: RX b, on_press: {lambda: "id(sch).rx_single('b');"}}
+  - {platform: template, name: RX c, on_press: {lambda: "id(sch).rx_single('c');"}}
+  - {platform: template, name: RX d, on_press: {lambda: "id(sch).rx_single('d');"}}
+  - {platform: template, name: RX e, on_press: {lambda: "id(sch).rx_single('e');"}}
+  - {platform: template, name: RX x, on_press: {lambda: "id(sch).rx_single('x');"}}
+  - {platform: template, name: RX o, on_press: {lambda: "id(sch).rx_single('o');"}}
+
+sensor:
+  - platform: uptime
+    name: Uptime

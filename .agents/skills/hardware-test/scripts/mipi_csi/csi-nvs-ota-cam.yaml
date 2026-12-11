@@ -1,0 +1,40 @@
+# Package: the camera at 1280x960 plus an "NVS burst" button (5 preference saves, each followed by a sync).
+# Use with csi-base.yaml: packages: {base: !include csi-base.yaml, cam: !include csi-nvs-ota-cam.yaml}.
+i2c:
+  - id: cam_i2c
+    sda: GPIO7
+    scl: GPIO8
+    frequency: 400kHz
+    scan: true
+mipi_csi:
+  id: cam
+  name: OV5647 Camera
+  sensor: OV5647
+  resolution: 1280x960
+  vertical_flip: true
+  sccb_frequency: 400kHz
+  idle_framerate: 0 fps  # idle frames would count as stream frames in nvsdrv.py
+  on_stream_start:
+    - logger.log: {format: "TRIG stream_start", level: INFO}
+  on_stream_stop:
+    - logger.log: {format: "TRIG stream_stop", level: INFO}
+  on_image:
+    - lambda: |-
+        static uint32_t n = 0;
+        n++;
+        if (n <= 3 || n % 100 == 0) ESP_LOGI("trig", "TRIG new_image #%u len=%u", (unsigned) n, (unsigned) image.length);
+button:
+  - platform: template
+    name: NVS burst
+    on_press:
+      - lambda: |-
+          static auto pref = global_preferences->make_preference<uint32_t>(0x4970A001u);
+          static uint32_t v = 0;
+          uint32_t t0 = millis();
+          int failed = 0;
+          for (int i = 0; i < 5; i++) {
+            v++;
+            failed += !pref.save(&v);
+            failed += !global_preferences->sync();
+          }
+          ESP_LOGI("nvs", "NVSBURST done v=%u in %u ms failed=%d", (unsigned) v, (unsigned) (millis() - t0), failed);

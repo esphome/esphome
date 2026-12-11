@@ -79,12 +79,12 @@ uint8_t PanasonicIrClimate::vane_v_() const {
 
 void PanasonicIrClimate::sync_vane_select_() {
 #ifdef USE_SELECT
-  if (this->vane_select_ == nullptr)
+  if (this->vane_position_select_ == nullptr)
     return;
   const uint8_t vane = this->vane_v_();
   const size_t index = vane == VANE_V_AUTO ? 0 : vane;
-  if (this->vane_select_->active_index().value_or(SIZE_MAX) != index)
-    this->vane_select_->publish_state(index);
+  if (this->vane_position_select_->active_index().value_or(SIZE_MAX) != index)
+    this->vane_position_select_->publish_state(index);
 #endif
 }
 

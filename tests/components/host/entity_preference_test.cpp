@@ -28,7 +28,6 @@ class EntityPreferenceTest : public ::testing::Test {
     fs::remove_all(this->temp_dir_);
     fs::create_directories(this->temp_dir_);
     setenv("ESPHOME_PREFDIR", this->temp_dir_.c_str(), 1);
-    App.pre_setup("test_entity_pref", strlen("test_entity_pref"), "", 0);
     setup_preferences();
     // Clear the in-memory store so values do not leak between tests.
     host_preferences->reset();

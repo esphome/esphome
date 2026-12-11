@@ -26,5 +26,4 @@ CONFIG_SCHEMA = {
 
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_UART_TCP_ID])
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_DISCONNECTS, hub.set_disconnects_sensor)
+    await sensor.sub_sensors(config, hub=hub)(CONF_DISCONNECTS)

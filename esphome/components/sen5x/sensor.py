@@ -170,17 +170,6 @@ CONFIG_SCHEMA = cv.All(
     .extend(i2c.i2c_device_schema(0x69)),
 )
 
-SENSOR_MAP = {
-    CONF_PM_1_0: "set_pm_1_0_sensor",
-    CONF_PM_2_5: "set_pm_2_5_sensor",
-    CONF_PM_4_0: "set_pm_4_0_sensor",
-    CONF_PM_10_0: "set_pm_10_0_sensor",
-    CONF_VOC_INDEX: "set_voc_sensor",
-    CONF_NOX_INDEX: "set_nox_sensor",
-    CONF_TEMPERATURE: "set_temperature_sensor",
-    CONF_HUMIDITY: "set_humidity_sensor",
-}
-
 SETTING_MAP = {
     CONF_AUTO_CLEANING_INTERVAL: "set_auto_cleaning_interval",
     CONF_ACCELERATION_MODE: "set_acceleration_mode",
@@ -197,10 +186,16 @@ async def to_code(config: ConfigType) -> None:
 
     cg.add_optional(var.set_model, config.get(CONF_MODEL))
 
-    for key, funcName in SENSOR_MAP.items():
-        if cfg := config.get(key):
-            sens = await sensor.new_sensor(cfg)
-            cg.add(getattr(var, funcName)(sens))
+    await sensor.sub_sensors(config, hub=var).each(
+        CONF_PM_1_0,
+        CONF_PM_2_5,
+        CONF_PM_4_0,
+        CONF_PM_10_0,
+        CONF_VOC_INDEX,
+        CONF_NOX_INDEX,
+        CONF_TEMPERATURE,
+        CONF_HUMIDITY,
+    )
 
     if cfg := config.get(CONF_VOC_INDEX, {}).get(CONF_ALGORITHM_TUNING):
         cg.add(

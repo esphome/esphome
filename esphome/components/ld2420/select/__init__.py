@@ -28,7 +28,6 @@ async def to_code(config: ConfigType) -> None:
     selects = select.sub_selects(config, parent=hub)
     await selects(
         CONF_OPERATING_MODE,
-        hub.set_operating_mode_select,
         options=SELECT_OPTIONS,
         apply="change_operating_mode(static_cast<ld2420::OpMode>(index + 1))",
     )

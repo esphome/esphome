@@ -58,7 +58,6 @@ inline ble_device_base::ESPBTDevice advert(uint64_t address, const Frame &frame)
 
 struct Harness {
   Harness(uint64_t address, const char *key) : scale(address, key) {
-    App.pre_setup("test_scale", 10, "", 0);
     this->scale.set_weight_sensor(&this->weight);
     this->scale.set_impedance_low_sensor(&this->impedance_low);
     this->scale.set_impedance_high_sensor(&this->impedance_high);

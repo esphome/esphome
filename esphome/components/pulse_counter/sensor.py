@@ -138,8 +138,7 @@ async def to_code(config: ConfigType) -> None:
     cg.add(var.set_falling_edge_mode(count[CONF_FALLING_EDGE]))
     cg.add(var.set_filter_us(config[CONF_INTERNAL_FILTER]))
 
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_TOTAL, var.set_total_sensor)
+    await sensor.sub_sensors(config, hub=var)(CONF_TOTAL)
 
 
 automation.register_apply_action(

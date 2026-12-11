@@ -33,13 +33,6 @@ static constexpr uint8_t AS7343_CHAIN_CMD = 0xE4;
 static constexpr uint8_t AS7343_CHAIN_SMUX = 0xE7;
 static constexpr uint8_t AS7343_CHAINS = 3;
 
-// Read one field of a ChipInfo kept in flash
-template<typename T> static T pgm(const T &field) {
-  T value;
-  progmem_memcpy(&value, &field, sizeof(T));
-  return value;
-}
-
 static constexpr uint8_t NO_SLOT = 0xFF;
 static constexpr uint8_t CLEAR_BAND = NUM_BANDS - 1;
 static constexpr uint8_t MAX_SMUX_LEN = 20;
@@ -261,7 +254,7 @@ bool AS734XComponent::select_bank_(uint8_t reg) {
     return true;
   }
   this->bank_low_ = low;
-  return this->write_byte(pgm(this->chip_->cfg0_reg), low ? CFG0_REG_BANK : 0);
+  return this->write_byte(progmem_load(&this->chip_->cfg0_reg), low ? CFG0_REG_BANK : 0);
 }
 
 bool AS734XComponent::update_bits_(uint8_t reg, uint8_t mask, bool value) {
@@ -273,8 +266,8 @@ bool AS734XComponent::update_bits_(uint8_t reg, uint8_t mask, bool value) {
 bool AS734XComponent::write_exposure_() {
   const ChipInfo *chip = this->chip_;
   if (!this->select_bank_(REG_ATIME) || !this->write_byte(REG_ATIME, this->atime_) ||
-      !this->write_byte_16_le(pgm(chip->astep_reg), this->astep_) ||
-      !this->write_byte(pgm(chip->cfg1_reg), this->gain_)) {
+      !this->write_byte_16_le(progmem_load(&chip->astep_reg), this->astep_) ||
+      !this->write_byte(progmem_load(&chip->cfg1_reg), this->gain_)) {
     return false;
   }
   this->reading_gain_ = this->gain_;
@@ -282,34 +275,33 @@ bool AS734XComponent::write_exposure_() {
   this->reading_astep_ = this->astep_;
   // One integration cycle lasts (ATIME + 1) * (ASTEP + 1) * 2.78 us.
   const uint32_t cycle_ms = (this->atime_ + 1UL) * (this->astep_ + 1UL) * 139 / 50000;
-  this->integration_ms_ = cycle_ms * pgm(chip->integration_cycles);
+  this->integration_ms_ = cycle_ms * progmem_load(&chip->integration_cycles);
   this->timeout_ms_ = std::max(MIN_COLLECTION_TIMEOUT_MS, 2 * this->integration_ms_);
   return true;
 }
 
 void AS734XComponent::setup() {
   const ChipInfo *chip = this->chip_;
-  const uint8_t id_reg = pgm(chip->id_reg);
+  const uint8_t id_reg = progmem_load(&chip->id_reg);
   uint8_t id = 0;
   // The sensor keeps its bank across an MCU reset, so the first access always writes CFG0
   bool ok = this->select_bank_(REG_ENABLE) && this->write_byte(REG_ENABLE, ENABLE_PON);
   delayMicroseconds(200);  // oscillator start-up
   ok = ok && this->select_bank_(id_reg) && this->read_byte(id_reg, &id);
-  if (ok && (id & pgm(chip->id_mask)) != pgm(chip->id_value)) {
+  if (ok && (id & progmem_load(&chip->id_mask)) != progmem_load(&chip->id_value)) {
     this->mark_failed(LOG_STR("Wrong chip ID"));
     return;
   }
-  const i2c::I2CRegValue *init = pgm(chip->init);
-  for (uint8_t i = 0, n = pgm(chip->init_count); ok && i < n; i++) {
-    i2c::I2CRegValue rv;
-    progmem_memcpy(&rv, &init[i], sizeof(rv));
+  const i2c::I2CRegValue *init = progmem_load(&chip->init);
+  for (uint8_t i = 0, n = progmem_load(&chip->init_count); ok && i < n; i++) {
+    const auto &rv = progmem_load(&init[i]);
     ok = this->select_bank_(rv.reg) && this->write_byte(rv.reg, rv.value);
   }
   // Everything from here on, including the measurement registers, is in the high bank.
   ok = ok && this->write_exposure_();
-  if (pgm(chip->auto_smux)) {
-    const uint8_t *smux = pgm(chip->smux);
-    const uint8_t len = pgm(chip->smux_len);
+  if (progmem_load(&chip->auto_smux)) {
+    const uint8_t *smux = progmem_load(&chip->smux);
+    const uint8_t len = progmem_load(&chip->smux_len);
     for (uint8_t i = 0; ok && i < AS7343_CHAINS * len; i++) {
       ok = this->write_byte(AS7343_CHAIN_SMUX, progmem_read_byte(&smux[i])) &&
            this->write_byte(AS7343_CHAIN_CMD, 0x46 + (i / len) * 0x10);
@@ -329,7 +321,8 @@ void AS734XComponent::dump_config() {
                 "  ATIME: %u\n"
                 "  ASTEP: %u\n"
                 "  Glass attenuation factor: %.3f",
-                LOG_STR_ARG(pgm(this->chip_->name)), gain, this->atime_, this->astep_, this->glass_attenuation_factor_);
+                LOG_STR_ARG(progmem_load(&this->chip_->name)), gain, this->atime_, this->astep_,
+                this->glass_attenuation_factor_);
   LOG_I2C_DEVICE(this);
   LOG_UPDATE_INTERVAL(this);
   for (uint8_t band = 0; band < NUM_BANDS; band++) {
@@ -352,14 +345,14 @@ void AS734XComponent::dump_config() {
 }
 
 void AS734XComponent::enable_led(bool enable) {
-  const uint8_t led_reg = pgm(this->chip_->led_reg);
+  const uint8_t led_reg = progmem_load(&this->chip_->led_reg);
   if (led_reg == 0) {
     return;
   }
   // The LED register only drives the LED while LED_SEL is set, so the pin is handed over before
   // switching on and released only after switching off. The other order would leave the LED lit
   // with nothing able to turn it off.
-  const uint8_t led_sel_reg = pgm(this->chip_->led_sel_reg);
+  const uint8_t led_sel_reg = progmem_load(&this->chip_->led_sel_reg);
   bool ok = true;
   if (enable && led_sel_reg != 0) {
     ok = this->update_bits_(led_sel_reg, CONFIG_LED_SEL, true);
@@ -395,14 +388,14 @@ void AS734XComponent::update() {
 
 bool AS734XComponent::start_step_() {
   this->start_ms_ = App.get_loop_component_start_time();
-  if (pgm(this->chip_->auto_smux)) {
+  if (progmem_load(&this->chip_->auto_smux)) {
     this->state_ = State::STATE_READ_DATA;
     return this->write_byte(REG_ENABLE, ENABLE_PON | ENABLE_SP_EN);
   }
   // Load this step's image into SMUX RAM; SMUX_EN copies it to the chain and clears itself when done.
   std::array<uint8_t, MAX_SMUX_LEN> image{};
-  const uint8_t len = pgm(this->chip_->smux_len);
-  progmem_memcpy(image.data(), pgm(this->chip_->smux) + this->step_ * len, len);
+  const uint8_t len = progmem_load(&this->chip_->smux_len);
+  progmem_memcpy(image.data(), progmem_load(&this->chip_->smux) + this->step_ * len, len);
   this->state_ = State::STATE_WAIT_SMUX;
   return this->write_byte(AS7341_CFG6, AS7341_SMUX_CMD_WRITE) &&
          this->write_bytes(AS7341_SMUX_RAM, image.data(), len) &&
@@ -428,7 +421,7 @@ void AS734XComponent::loop() {
       if (now - this->start_ms_ < this->integration_ms_) {
         return;
       }
-      if (this->read_byte(pgm(this->chip_->status2_reg), &value) && (value & STATUS2_AVALID)) {
+      if (this->read_byte(progmem_load(&this->chip_->status2_reg), &value) && (value & STATUS2_AVALID)) {
         this->read_step_();
         return;
       }
@@ -445,7 +438,7 @@ void AS734XComponent::loop() {
 void AS734XComponent::read_step_() {
   // Reading ASTATUS latches the data, which is only consistent within one burst starting there.
   std::array<uint8_t, 1 + 2 * MAX_ADC_SLOTS> frame{};
-  if (!this->read_bytes(REG_ASTATUS, frame.data(), 1 + 2 * pgm(this->chip_->adc_slots)) ||
+  if (!this->read_bytes(REG_ASTATUS, frame.data(), 1 + 2 * progmem_load(&this->chip_->adc_slots)) ||
       !this->write_byte(REG_ENABLE, ENABLE_PON)) {
     this->abort_measurement_(LOG_STR("Failed to read channel data"));
     return;
@@ -454,8 +447,8 @@ void AS734XComponent::read_step_() {
     ESP_LOGV(TAG, "Step %u saturated", this->step_);
   }
   auto slot_value = [&frame](uint8_t slot) { return encode_value_le<uint16_t>(&frame[1 + 2 * slot]); };
-  const uint8_t *readout = pgm(this->chip_->readout) + this->step_ * NUM_BANDS;
-  const uint8_t extra_clear = pgm(this->chip_->extra_clear_slot);
+  const uint8_t *readout = progmem_load(&this->chip_->readout) + this->step_ * NUM_BANDS;
+  const uint8_t extra_clear = progmem_load(&this->chip_->extra_clear_slot);
   for (uint8_t band = 0; band < NUM_BANDS; band++) {
     const uint8_t slot = progmem_read_byte(&readout[band]);
     if (slot == NO_SLOT) {
@@ -471,7 +464,7 @@ void AS734XComponent::read_step_() {
     }
     this->raw_counts_[band] = counts;
   }
-  if (++this->step_ < pgm(this->chip_->smux_steps)) {
+  if (++this->step_ < progmem_load(&this->chip_->smux_steps)) {
     if (!this->start_step_()) {
       this->abort_measurement_(LOG_STR("Failed to configure SMUX"));
     }
@@ -500,20 +493,20 @@ void AS734XComponent::calculate_basic_counts_() {
   }
   const float inv_exposure = 1.0f / (gain_x * integration_ms);
   const ChipInfo *chip = this->chip_;
-  const uint16_t *wavelengths = pgm(chip->wavelengths);
-  const float *gain_correction = pgm(chip->gain_correction);
-  const bool per_band = pgm(chip->gain_correction_per_band);
+  const uint16_t *wavelengths = progmem_load(&chip->wavelengths);
+  const float *gain_correction = progmem_load(&chip->gain_correction);
+  const bool per_band = progmem_load(&chip->gain_correction_per_band);
   const uint8_t correction_base = per_band ? this->reading_gain_ * NUM_BANDS : this->reading_gain_;
 
   for (uint8_t band = 0; band < NUM_BANDS; band++) {
-    const uint16_t wavelength = pgm(wavelengths[band]);
+    const uint16_t wavelength = progmem_load(&wavelengths[band]);
     if (wavelength == ABSENT_NM) {
       continue;
     }
     float basic_count = this->raw_counts_[band] * inv_exposure;
     basic_count -= this->dark_current_[band];
     basic_count = std::max(basic_count, 0.0f);
-    basic_count *= pgm(gain_correction[per_band ? correction_base + band : correction_base]);
+    basic_count *= progmem_load(&gain_correction[per_band ? correction_base + band : correction_base]);
     basic_count *= this->channel_correction_[band];
     basic_count *= this->glass_attenuation_factor_;
 
@@ -565,10 +558,10 @@ void AS734XComponent::publish_light_metrics_() {
   float irradiance_par = 0.0f;
   float ppfd = 0.0f;
 
-  const ChannelContribution *contributions = pgm(this->chip_->contributions);
+  const ChannelContribution *contributions = progmem_load(&this->chip_->contributions);
   for (uint8_t band = 0; band < NUM_BANDS; band++) {
     const float basic_count = this->basic_counts_[band];
-    const ChannelContribution contribution = pgm(contributions[band]);
+    const auto &contribution = progmem_load(&contributions[band]);
 
     irradiance_photopic += contribution.irradiance_photopic * basic_count;
     irradiance_par += contribution.irradiance_par * basic_count;
@@ -592,10 +585,10 @@ void AS734XComponent::publish_color_() {
   float tri_y = 0.0f;
   float tri_z = 0.0f;
 
-  const ChannelTristimulus *table = pgm(this->chip_->tristimulus);
+  const ChannelTristimulus *table = progmem_load(&this->chip_->tristimulus);
   for (uint8_t band = 0; band < NUM_BANDS; band++) {
     const float basic_count = this->basic_counts_[band];
-    const ChannelTristimulus tristimulus = pgm(table[band]);
+    const auto &tristimulus = progmem_load(&table[band]);
 
     tri_x += tristimulus.x * basic_count;
     tri_y += tristimulus.y * basic_count;

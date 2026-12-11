@@ -53,18 +53,19 @@ CONFIG_SCHEMA = cv.All(
 )
 
 FINAL_VALIDATE_SCHEMA = uart.final_validate_device_schema(
-    "sm300d2", baud_rate=9600, require_rx=True, data_bits=8, parity="NONE", stop_bits=1
+    "sm300d2", baud_rate=9600, require_rx=True, framing=uart.Framing.F_8N1
 )
 
 
 async def to_code(config: ConfigType) -> None:
     var = await uart.new_uart_component(config)
 
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_CO2, var.set_co2_sensor)
-    await sensors(CONF_FORMALDEHYDE, var.set_formaldehyde_sensor)
-    await sensors(CONF_TVOC, var.set_tvoc_sensor)
-    await sensors(CONF_PM_2_5, var.set_pm_2_5_sensor)
-    await sensors(CONF_PM_10_0, var.set_pm_10_0_sensor)
-    await sensors(CONF_TEMPERATURE, var.set_temperature_sensor)
-    await sensors(CONF_HUMIDITY, var.set_humidity_sensor)
+    await sensor.sub_sensors(config, hub=var).each(
+        CONF_CO2,
+        CONF_FORMALDEHYDE,
+        CONF_TVOC,
+        CONF_PM_2_5,
+        CONF_PM_10_0,
+        CONF_TEMPERATURE,
+        CONF_HUMIDITY,
+    )

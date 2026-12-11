@@ -2,6 +2,7 @@
 #include <cstdint>
 #include <cstring>
 #include <string>
+#include <type_traits>
 #include "gpio.h"
 #include "esphome/core/defines.h"
 
@@ -55,5 +56,45 @@ inline uint16_t progmem_read_uint16(const uint16_t *addr) { return *addr; }
 // plain `std::memcpy` is correct and the fast path here.
 inline void progmem_memcpy(void *dst, const void *src, size_t len) { std::memcpy(dst, src, len); }
 #endif
+
+/// True when progmem_load reads `T` with aligned 32-bit word loads on ESP8266 instead of `progmem_memcpy`.
+template<typename T> constexpr bool progmem_word_readable() {
+  return alignof(T) >= 4 && sizeof(T) % 4 == 0 && sizeof(T) <= 16;
+}
+
+/// Read the object at `src`, which may be in PROGMEM (on ESP8266 a byte or 16-bit read of flash faults).
+/// A copy on ESP8266 and a reference to `*src` elsewhere, so bind it to `const auto &`; a function that passes
+/// the result on returns `progmem_ref_t<T>`. Bytes handed to a bus or DMA need a local copy (`const T x = ...`),
+/// since a reference points into flash off ESP8266.
+#ifdef USE_ESP8266
+template<typename T> using progmem_ref_t = T;
+#else
+template<typename T> using progmem_ref_t = const T &;
+#endif
+// Forced inline: GCC 10 otherwise emits the ESP8266 copy out of line at -Os.
+template<typename T> __attribute__((always_inline)) inline progmem_ref_t<T> progmem_load(const T *src) {
+  static_assert(std::is_trivially_copyable_v<T>, "progmem_load needs a trivially copyable type");
+  static_assert(std::is_default_constructible_v<T>, "progmem_load needs a default-constructible type");
+#ifdef USE_ESP8266
+  T value;
+  if constexpr (progmem_word_readable<T>()) {
+    // Aligned 32-bit flash reads are safe, so a small word-aligned type skips the memcpy_P call. The empty asm
+    // keeps the compiler from narrowing a word read into a byte read, which faults.
+    using word_t = uint32_t __attribute__((may_alias));
+    uint32_t words[sizeof(T) / 4];
+    for (size_t i = 0; i < sizeof(T) / 4; i++) {
+      uint32_t word = reinterpret_cast<const word_t *>(src)[i];
+      __asm__("" : "+r"(word));
+      words[i] = word;
+    }
+    __builtin_memcpy(&value, words, sizeof(T));
+  } else {
+    progmem_memcpy(&value, src, sizeof(T));
+  }
+  return value;
+#else
+  return *src;
+#endif
+}
 
 }  // namespace esphome

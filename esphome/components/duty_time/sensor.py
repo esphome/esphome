@@ -12,7 +12,6 @@ from esphome.const import (
     STATE_CLASS_TOTAL,
     STATE_CLASS_TOTAL_INCREASING,
 )
-from esphome.core import TimePeriod
 from esphome.types import ConfigType
 
 CONF_LAST_TIME = "last_time"
@@ -59,8 +58,7 @@ async def to_code(config: ConfigType) -> None:
     if CONF_LAMBDA in config:
         lambda_ = await cg.process_lambda(config[CONF_LAMBDA], [], return_type=cg.bool_)
         cg.add(var.set_lambda(lambda_))
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_LAST_TIME, var.set_last_duty_time_sensor)
+    await sensor.sub_sensors(config, hub=var)(CONF_LAST_TIME)
 
 
 # AUTOMATIONS
@@ -90,9 +88,8 @@ automation.register_apply_action(
             cv.Required(CONF_VALUE): cv.templatable(
                 cv.Any(
                     cv.uint32_t,
-                    cv.All(
-                        cv.positive_time_period_seconds,
-                        cv.Range(max=TimePeriod(seconds=4294967295)),
+                    cv.time_period_range(
+                        cv.positive_time_period_seconds, max="4294967295s"
                     ),
                 )
             ),

@@ -9,7 +9,11 @@ Covered:
   1. Get Current State reports AUTHORIZED
   2. Get Device Info returns the firmware/device info RPC response
   3. Get Wi-Fi Networks returns deduplicated scan results and a terminator
-  4. Wi-Fi Settings provisions: saves credentials and reports PROVISIONED
+  4. Wi-Fi Settings for a network that cannot be joined reports an error
+     when the third attempt starts, without waiting for the timer
+  5. Wi-Fi Settings for a network joined on the third attempt provisions:
+     a connection at the cutoff wins, the credentials are saved and
+     PROVISIONED is reported
 
 Between 1 and 2, a 255 byte payload, malformed input, two frames back to back
 without a newline and a frame cut off past the timeout must each leave the
@@ -42,6 +46,7 @@ CMD_WIFI_SETTINGS = 0x01
 
 # improv::Error values
 ERROR_INVALID_RPC = 0x01
+ERROR_UNABLE_TO_CONNECT = 0x03
 
 
 def build_rpc_frame(command: int, data: bytes = b"") -> list[int]:
@@ -168,17 +173,45 @@ async def test_improv_serial_uart(
             f"Duplicate scan entry not deduplicated: {testnet_count} TestNet responses"
         )
 
-        # 4. Wi-Fi Settings: stub connects immediately; expect the credentials
-        # saved, the PROVISIONED state frame (0x04), and the settings response
+        # 4. Wi-Fi Settings for a network the stub fails to join: expect the
+        # error frame once the third attempt starts, and the credentials dropped,
+        # well before the 30 s timer
+        error_frame = (
+            f"TX 12 bytes: {state_frame_hex(ERROR_UNABLE_TO_CONNECT, TYPE_ERROR_STATE)}"
+        )
+        third = waiter.expect("start_connecting ssid=BadNet attempt=3")
+        error = waiter.expect(error_frame)
+        dropped = waiter.expect("clear_sta")
+        reply = waiter.expect(authorized)
         await client.execute_service(
             inject,
             {
                 "payload": build_rpc_frame(
-                    CMD_WIFI_SETTINGS, wifi_settings_data("NewNet", "secret123")
+                    CMD_WIFI_SETTINGS, wifi_settings_data("BadNet", "secret123")
                 )
             },
         )
-        await waiter.wait_for("save_wifi_sta ssid=NewNet")
+        await waiter.wait(third, msg="no third attempt before the error")
+        await waiter.wait(error, msg="no error frame after the attempts failed")
+        await waiter.wait(dropped, msg="failed credentials were not dropped")
+        await waiter.wait(reply, msg="not back to AUTHORIZED after the failure")
+        attempts = [line for line in waiter.lines if "ssid=BadNet attempt=" in line]
+        assert len(attempts) == 3, f"expected exactly three attempts: {attempts}"
+        errors = waiter.count(error_frame)
+
+        # 5. Wi-Fi Settings for a network joined on the third attempt, the same
+        # pass the cutoff is reached: expect the credentials saved, the
+        # PROVISIONED state frame (0x04), the settings response and no error
+        await client.execute_service(
+            inject,
+            {
+                "payload": build_rpc_frame(
+                    CMD_WIFI_SETTINGS, wifi_settings_data("LateNet", "secret123")
+                )
+            },
+        )
+        await waiter.wait_for("start_connecting ssid=LateNet attempt=3")
+        await waiter.wait_for("save_wifi_sta ssid=LateNet")
         await waiter.wait_for("uart_mock", f"TX 12 bytes: {state_frame_hex(0x04)}")
         # Settings RPC response carries the formatted next_url and its footer
         next_url = b"https://example.com/?device=improv-uart"
@@ -192,3 +225,6 @@ async def test_improv_serial_uart(
             f"TX {len(payload)} bytes: " + ":".join(f"{b:02X}" for b in payload),
         )
         await waiter.wait_for("uart_mock", f"TX 2 bytes: {rpc_footer_hex(payload)}")
+        assert waiter.count(error_frame) == errors, (
+            "a join at the cutoff was reported as failed"
+        )

@@ -942,17 +942,21 @@ class MetadataValidationStep(ConfigValidationStep):
                 return
             for i, part_conf in enumerate(self.conf):
                 path = self.path + [i]
-                result.add_validation_step(
-                    SchemaValidationStep(self.domain, path, part_conf, self.comp)
+                schema_step = SchemaValidationStep(
+                    self.domain, path, part_conf, self.comp
                 )
-                result.add_validation_step(FinalValidateValidationStep(path, self.comp))
+                result.add_validation_step(schema_step)
+                result.add_validation_step(
+                    FinalValidateValidationStep(path, self.comp, schema_step)
+                )
 
             return
 
+        schema_step = SchemaValidationStep(self.domain, self.path, self.conf, self.comp)
+        result.add_validation_step(schema_step)
         result.add_validation_step(
-            SchemaValidationStep(self.domain, self.path, self.conf, self.comp)
+            FinalValidateValidationStep(self.path, self.comp, schema_step)
         )
-        result.add_validation_step(FinalValidateValidationStep(self.path, self.comp))
 
 
 class AddDynamicAutoLoadsValidationStep(ConfigValidationStep):
@@ -996,6 +1000,7 @@ class SchemaValidationStep(ConfigValidationStep):
         self.path = path
         self.conf = conf
         self.comp = comp
+        self.validated: ConfigType | None = None
 
     def run(self, result: Config) -> None:
         token = path_context.set(self.path)
@@ -1013,10 +1018,12 @@ class SchemaValidationStep(ConfigValidationStep):
                 validated["platform"] = platform_val
                 validated.move_to_end("platform", last=False)
                 result.set_by_path(self.path, validated)
+                self.validated = validated
             elif self.comp.config_schema is not None:
                 schema = cv.Schema(self.comp.config_schema)
                 validated = schema(self.conf)
                 result.set_by_path(self.path, validated)
+                self.validated = validated
 
         path_context.reset(token)
 
@@ -1218,19 +1225,57 @@ class FinalValidateValidationStep(ConfigValidationStep):
     # Has to happen after ID pass validated
     priority = -20.0
 
-    def __init__(self, path: ConfigPath, comp: ComponentManifest) -> None:
+    def __init__(
+        self,
+        path: ConfigPath,
+        comp: ComponentManifest,
+        schema_step: SchemaValidationStep,
+    ) -> None:
         self.path = path
         self.comp = comp
+        self.schema_step = schema_step
+
+    def _current_path(self, result: Config) -> ConfigPath | None:
+        """Find this step's config where it is now.
+
+        Another component's final validation may merge, reorder or drop entries
+        of a list, so an entry that declares an ID is found again by that ID, not
+        by the index it had. Returns None when no entry has the ID any more: it
+        was merged into another entry, whose own step validates the result. An
+        entry without a declared ID keeps its old index.
+        """
+        if not isinstance(self.path[-1], int):
+            return self.path
+        validated = self.schema_step.validated
+        entry_id = validated.get(CONF_ID) if isinstance(validated, dict) else None
+        parent_path = self.path[:-1]
+        entries = result.get_nested_item(parent_path, raise_error=True)
+        # A use_id reference under CONF_ID is shared by entries, so it can't find one
+        if isinstance(entry_id, core.ID) and entry_id.is_declaration:
+            for index, entry in enumerate(entries):
+                if isinstance(entry, dict) and entry.get(CONF_ID) == entry_id:
+                    return [*parent_path, index]
+            return None
+        if self.path[-1] >= len(entries):
+            # A component bug, not a user error: raise so it escapes catch_error
+            raise IndexError(
+                f"{'.'.join(map(str, self.path))} has no ID and was removed "
+                "during final validation"
+            )
+        return self.path
 
     def run(self, result: Config) -> None:
         if result.errors:
             # If result already has errors, skip this step
             return
 
+        if (path := self._current_path(result)) is None:
+            return
+
         token = fv.full_config.set(result)
 
-        conf = result.get_nested_item(self.path)
-        with result.catch_error(self.path):
+        conf = result.get_nested_item(path)
+        with result.catch_error(path):
             if self.comp.final_validate_schema is not None:
                 self.comp.final_validate_schema(conf)
 
@@ -1773,6 +1818,93 @@ def strip_default_ids(config):
         for k in to_remove:
             config.pop(k)
     return config
+
+
+def _sensitive_form(value: Any) -> str:
+    # Validators may normalize case (wifi's dpp private_key is lowercased).
+    return str(int(value)) if isinstance(value, int) else str(value).casefold()
+
+
+def _user_forms(value: Any) -> set[str]:
+    """Return the forms a snapshot value can match, including the integer form
+    of a string (quoted hex ``"0x00ff"`` or zero-padded ``"0005"``)."""
+    forms = {_sensitive_form(value)}
+    if isinstance(value, str):
+        with suppress(cv.Invalid):
+            forms.add(str(cv.int_(value)))
+    return forms
+
+
+def _key_form(key: Any) -> Any:
+    return key.casefold() if isinstance(key, str) else key
+
+
+def _collect_sensitive_values(
+    conf: Any,
+    key: Any,
+    pairs: set[tuple[Any, str]],
+    values: set[str],
+    parent: Any = None,
+) -> None:
+    if isinstance(conf, dict):
+        for k, v in conf.items():
+            _collect_sensitive_values(v, k, pairs, values, key)
+    elif isinstance(conf, list):
+        for v in conf:
+            _collect_sensitive_values(v, key, pairs, values, parent)
+    elif isinstance(conf, (yaml_util.SensitiveStr, yaml_util.SensitiveInt)) and (
+        form := _sensitive_form(conf)
+    ):
+        pairs.add((_key_form(key), form))
+        # A shorthand (cv.maybe_simple_value) such as `encryption: <key>` is
+        # written under the parent key of the validated `encryption: {key: ...}`
+        pairs.add((_key_form(parent), form))
+        values.add(form)
+
+
+def _mark_sensitive(
+    conf: Any, key: Any, pairs: set[tuple[Any, str]], values: set[str]
+) -> Any:
+    if isinstance(conf, dict):
+        for k, v in conf.items():
+            conf[k] = _mark_sensitive(v, k, pairs, values)
+    elif isinstance(conf, list):
+        conf[:] = [_mark_sensitive(v, key, pairs, values) for v in conf]
+    elif (
+        isinstance(conf, (str, int, float))
+        and not isinstance(conf, (yaml_util.Sensitive, bool))
+        and any(
+            (_key_form(key), f) in pairs
+            # Length of the value as written: "0x00123456" is 1193046 once validated
+            or (len(str(conf)) >= 8 and f in values)
+            for f in _user_forms(conf)
+        )
+    ):
+        if isinstance(conf, str):
+            return yaml_util.SensitiveStr(conf)
+        if isinstance(conf, float):
+            return yaml_util.SensitiveFloat(conf)
+        return yaml_util.SensitiveInt(conf)
+    return conf
+
+
+def mark_sensitive_user_values(user_config: ConfigType, validated: ConfigType) -> None:
+    """Mark values in the pre-validation snapshot that the schema marked sensitive.
+
+    Matched by key name and value, since validators move fields (wifi's top-level
+    ``password`` ends up under ``networks``). Substitution definitions have
+    arbitrary names, so there sensitive values of 8 or more characters also match
+    by value alone; shorter ones (a 4-digit PIN) only by name.
+    """
+    pairs: set[tuple[Any, str]] = set()
+    values: set[str] = set()
+    _collect_sensitive_values(validated, None, pairs, values)
+    if not pairs:
+        return
+    for k, v in user_config.items():
+        user_config[k] = _mark_sensitive(
+            v, k, pairs, values if k == CONF_SUBSTITUTIONS else set()
+        )
 
 
 def read_config(

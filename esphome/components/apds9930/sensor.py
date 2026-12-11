@@ -54,6 +54,4 @@ async def to_code(config: ConfigType) -> None:
     cg.add(var.set_led_drive(config[CONF_LED_DRIVE]))
     cg.add(var.set_proximity_gain(config[CONF_PROXIMITY_GAIN]))
     cg.add(var.set_ambient_gain(config[CONF_AMBIENT_LIGHT_GAIN]))
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_ILLUMINANCE, var.set_illuminance_sensor)
-    await sensors(CONF_PROXIMITY, var.set_proximity_sensor)
+    await sensor.sub_sensors(config, hub=var).each(CONF_ILLUMINANCE, CONF_PROXIMITY)

@@ -401,9 +401,10 @@ def test_icon__valid(value):
     assert actual == value
 
 
-def test_icon__invalid():
+@pytest.mark.parametrize("value", ["foo", "mdi:home\n"])
+def test_icon__invalid(value: str) -> None:
     with pytest.raises(Invalid, match="Icons must match the format "):
-        cv.icon("foo")
+        cv.icon(value)
 
 
 def test_icon__max_length():
@@ -1706,6 +1707,12 @@ def test_int_float_fractional() -> None:
         cv.int_(5.5)
 
 
+@pytest.mark.parametrize("value", (float("nan"), float("inf"), float("-inf")))
+def test_int_non_finite(value: float) -> None:
+    with pytest.raises(Invalid, match="not a finite number"):
+        cv.int_(value)
+
+
 def test_int_hex_string() -> None:
     assert cv.int_("0xFF") == 255
 
@@ -1840,6 +1847,24 @@ def test_only_with_framework_suggestion_without_docs_path() -> None:
 # ---------------------------------------------------------------------------
 # has_*_key helpers
 # ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("start", "expected"),
+    [(1, ("zone_1", "zone_2", "zone_3")), (0, ("zone_0", "zone_1", "zone_2"))],
+)
+def test_numbered_keys(start: int, expected: tuple[str, ...]) -> None:
+    assert cv.numbered_keys("zone_{}", 3, start=start) == expected
+
+
+def test_indexed_keys() -> None:
+    """Every numbered key is optional and validated by the shared schema."""
+    schema = cv.Schema(cv.indexed_keys(cv.numbered_keys("g{}", 2, start=0), cv.int_))
+    assert schema({"g1": "5"}) == {"g1": 5}
+    with pytest.raises(Invalid, match="extra keys not allowed"):
+        schema({"g2": 1})
+    with pytest.raises(Invalid, match="Expected integer"):
+        schema({"g0": "x"})
 
 
 def test_has_at_least_one_key_not_dict() -> None:
@@ -2023,6 +2048,17 @@ def test_time_period_str_colon_too_many_parts() -> None:
         cv.time_period_str_colon("1:2:3:4")
 
 
+@pytest.mark.parametrize(
+    "value", ("25:99", "0:99", "1:30:99", "0:-5", "1:-30", "1:-30:00", "1:30:-1")
+)
+def test_time_period_str_colon_out_of_range_minute_second(value: str) -> None:
+    # a minute/second value of 99 silently carried into the next unit
+    # ("0:99" was 1h39) and a negative one was borrowed from it ("1:-30" was
+    # 30min), while the sibling date_time range-checks every field
+    with pytest.raises(Invalid, match="between 0 and 59"):
+        cv.time_period_str_colon(value)
+
+
 def test_time_period_str_unit_int() -> None:
     with pytest.raises(Invalid, match=r"no time \*unit\*"):
         cv.time_period_str_unit(5)
@@ -2072,6 +2108,120 @@ def test_time_period_in_nanoseconds_ok() -> None:
     assert cv.time_period_in_nanoseconds_(
         TimePeriod(nanoseconds=5)
     ) == TimePeriodNanoseconds(nanoseconds=5)
+
+
+@pytest.mark.parametrize(
+    ("validator", "value", "expected_type"),
+    [
+        (cv.positive_time_period_milliseconds, "1s", cv.TimePeriodMilliseconds),
+        (cv.positive_time_period_microseconds, "1s", TimePeriodMicroseconds),
+        (cv.positive_time_period_seconds, "1s", TimePeriodSeconds),
+        (cv.positive_time_period_minutes, "1min", TimePeriodMinutes),
+    ],
+)
+def test_time_period_range_keeps_validator_type(
+    validator: Callable, value: str, expected_type: type
+) -> None:
+    result = cv.time_period_range(validator, min="1ms", max="1h")(value)
+    assert type(result) is expected_type
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "value", "message"),
+    [
+        ({"min": "10ms"}, "5ms", "value must be at least 10ms"),
+        ({"max": "512ms"}, "513ms", "value must be at most 512ms"),
+        ({"max": TimePeriod(hours=1)}, "61min", "value must be at most 1h"),
+    ],
+)
+def test_time_period_range_rejects(
+    kwargs: dict[str, object], value: str, message: str
+) -> None:
+    with pytest.raises(Invalid, match=message):
+        cv.time_period_range(cv.positive_time_period_milliseconds, **kwargs)(value)
+
+
+@pytest.mark.parametrize("value", ["1ms", "512ms", "0.25s"])
+def test_time_period_range_accepts_bounds(value: str) -> None:
+    validator = cv.time_period_range(
+        cv.positive_time_period_milliseconds, min="1ms", max="512ms"
+    )
+    assert validator(value) == cv.positive_time_period_milliseconds(value)
+
+
+def test_time_period_range_runs_validator_first() -> None:
+    validator = cv.time_period_range(cv.positive_time_period_milliseconds, max="1s")
+    with pytest.raises(Invalid, match="Maximum precision is milliseconds"):
+        validator("5us")
+
+
+def test_time_period_range_bad_bound_string() -> None:
+    with pytest.raises(Invalid):
+        cv.time_period_range(cv.positive_time_period_milliseconds, max="512")
+
+
+@pytest.mark.parametrize(
+    ("helper", "value", "expected"),
+    [
+        (cv.uint16_milliseconds, "0ms", cv.TimePeriodMilliseconds(milliseconds=0)),
+        (
+            cv.uint16_milliseconds,
+            "65535ms",
+            cv.TimePeriodMilliseconds(milliseconds=65535),
+        ),
+        (cv.uint16_milliseconds, "1min", cv.TimePeriodMilliseconds(milliseconds=60000)),
+        (cv.uint16_seconds, "65535s", TimePeriodSeconds(seconds=65535)),
+        (cv.uint16_seconds, "5min", TimePeriodSeconds(seconds=300)),
+        (cv.uint32_microseconds, "0us", TimePeriodMicroseconds(microseconds=0)),
+        (
+            cv.uint32_microseconds,
+            "4294967295us",
+            TimePeriodMicroseconds(microseconds=4294967295),
+        ),
+        (cv.uint32_microseconds, "10ms", TimePeriodMicroseconds(microseconds=10000)),
+    ],
+)
+def test_uint_time_period_accepts(
+    helper: Callable, value: str, expected: TimePeriod
+) -> None:
+    result = helper()(value)
+    assert result == expected
+    assert type(result) is type(expected)
+
+
+@pytest.mark.parametrize(
+    ("validator", "value", "message"),
+    [
+        (cv.uint16_milliseconds(), "65536ms", "value must be at most 65535ms"),
+        (cv.uint16_milliseconds(), "66s", "value must be at most 65535ms"),
+        (cv.uint16_milliseconds(min="1ms"), "0ms", "value must be at least 1ms"),
+        (
+            cv.uint16_milliseconds(min=TimePeriod(milliseconds=100)),
+            "99ms",
+            "value must be at least 100ms",
+        ),
+        (cv.uint16_milliseconds(), "5us", "Maximum precision is milliseconds"),
+        (cv.uint16_milliseconds(), "-1ms", "value must be at least 0s"),
+        (cv.uint16_seconds(), "65536s", "value must be at most 65535s"),
+        (cv.uint16_seconds(min="1s"), "0s", "value must be at least 1s"),
+        (cv.uint16_seconds(), "500ms", "Maximum precision is seconds"),
+        (
+            cv.uint32_microseconds(),
+            "4294967296us",
+            "value must be at most 4294967295us",
+        ),
+        (
+            cv.uint32_microseconds(min="20000us"),
+            "19999us",
+            "value must be at least 20000us",
+        ),
+    ],
+)
+def test_uint_time_period_rejects(
+    validator: Callable, value: str, message: str
+) -> None:
+    with pytest.raises(Invalid, match=message):
+        validator(value)
 
 
 @pytest.mark.parametrize(
@@ -2191,9 +2341,30 @@ def test_mac_address_non_hex() -> None:
         cv.mac_address("GG:BB:CC:DD:EE:FF")
 
 
+@pytest.mark.parametrize(
+    "value",
+    (
+        " A:BB:CC:DD:EE:FF",
+        "A :BB:CC:DD:EE:FF",
+        "+A:BB:CC:DD:EE:FF",
+        "-B:BB:CC:DD:EE:FF",
+    ),
+)
+def test_mac_address_rejects_sign_padded_parts(value: str) -> None:
+    with pytest.raises(Invalid, match="hexadecimal values"):
+        cv.mac_address(value)
+
+
 def test_uuid_valid() -> None:
     result = cv.uuid("12345678-1234-5678-1234-567812345678")
     assert str(result) == "12345678-1234-5678-1234-567812345678"
+
+
+@pytest.mark.parametrize("value", (12345, 12.5, None))
+def test_uuid_rejects_non_string(value: object) -> None:
+    # a raw AttributeError escaped from uuid.UUID's hex.replace before
+    with pytest.raises(Invalid, match="Must be string"):
+        cv.uuid(value)
 
 
 # ---------------------------------------------------------------------------
@@ -2380,13 +2551,26 @@ def test_validate_bytes_negative_exponent() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_hostname_valid() -> None:
-    assert cv.hostname("my-host01") == "my-host01"
+@pytest.mark.parametrize("value", ["my-host01", "My-Device-01"])
+def test_hostname_valid(value: str) -> None:
+    assert cv.hostname(value) == value
 
 
-def test_hostname_invalid() -> None:
+@pytest.mark.parametrize(
+    "value",
+    [
+        "invalid_host!",
+        "",
+        "a" * 64,
+        "my_device",
+        "my.device",
+        "my device",
+        "my-device\n",
+    ],
+)
+def test_hostname_invalid(value: str) -> None:
     with pytest.raises(Invalid, match="Invalid hostname"):
-        cv.hostname("invalid_host!")
+        cv.hostname(value)
 
 
 def test_domain_valid_name() -> None:
@@ -2588,6 +2772,16 @@ def test_mqtt_qos_out_of_range() -> None:
         cv.mqtt_qos(5)
 
 
+@pytest.mark.parametrize(
+    "value", (2.9, 1.2, True, False, float("nan"), float("inf"), float("-inf"))
+)
+def test_mqtt_qos_rejects_fractions_and_booleans(value: float | bool) -> None:
+    # a float silently truncated to the QoS below it, and bool is an int
+    # subclass so `qos: yes` silently selected 1
+    with pytest.raises(Invalid, match="must be integer"):
+        cv.mqtt_qos(value)
+
+
 # ---------------------------------------------------------------------------
 # requires_component / conflicts_with_component
 # ---------------------------------------------------------------------------
@@ -2720,6 +2914,35 @@ def test_one_of_string_underscore_unknown() -> None:
 def test_one_of_string_underscore_default_unchanged() -> None:
     with pytest.raises(Invalid):
         cv.one_of("a-b", string=True)("a_b")
+
+
+@pytest.mark.parametrize("value", (True, False))
+def test_one_of_rejects_boolean_matching_int_option(value: object) -> None:
+    # bool is an int subclass (True == 1): the raw boolean used to pass the
+    # membership check and flow into the config unconverted
+    with pytest.raises(Invalid, match="Unknown value"):
+        cv.one_of(1, 2, 4, 8)(value)
+
+
+@pytest.mark.parametrize("value", (True, False))
+def test_one_of_rejects_boolean_matching_float_option(value: object) -> None:
+    # float_ would coerce True to 1.0 before the membership check, so the
+    # boolean guard has to run before the coercions
+    with pytest.raises(Invalid, match="Unknown value"):
+        cv.one_of(0.0, 1.0, 2.0, float=True)(value)
+
+
+@pytest.mark.parametrize("value", (True, False))
+def test_one_of_rejects_boolean_matching_string_option(value: object) -> None:
+    # string validators keep cv.string's quoting diagnostic, which is more
+    # helpful for a user who typed an unquoted on/off
+    with pytest.raises(Invalid, match="wrap the value in quotes"):
+        cv.one_of("on", "off", string=True)(value)
+
+
+def test_one_of_accepts_boolean_options() -> None:
+    assert cv.one_of(True, False)(True) is True
+    assert cv.one_of(True, False)(False) is False
 
 
 def test_one_of_string_and_hyphen() -> None:
@@ -3189,6 +3412,15 @@ def test_validate_registry_entry_none_value() -> None:
     registry = _make_registry("foo")
     result = cv.validate_registry_entry("action", registry)({"foo": None})
     assert "foo" in result
+
+
+def test_validate_registry_entry_does_not_mutate_input() -> None:
+    # the `{}` substituted for a null value must not land in the caller's
+    # (YAML-parsed) mapping: copy first, mutate after
+    registry = _make_registry("foo")
+    original = {"foo": None}
+    cv.validate_registry_entry("action", registry)(original)
+    assert original == {"foo": None}
 
 
 def test_validate_registry_entry_no_type_id() -> None:
@@ -3729,6 +3961,16 @@ def test_file__remapped_path_is_directory_raises(setup_core: Path) -> None:
         cv.file_("/original/config/headers")
 
 
+def test_toolchain_enum() -> None:
+    supported = (Toolchain.ESP_IDF, Toolchain.PLATFORMIO)
+    validator = cv.toolchain_enum(supported)
+
+    assert validator(SCHEMA_EXTRACT) == supported
+    assert validator("ESP-IDF") is Toolchain.ESP_IDF
+    with pytest.raises(Invalid, match="Unknown value 'zephyr'"):
+        validator("zephyr")
+
+
 def test_require_platformio_toolchain() -> None:
     """Platforms with only the PlatformIO backend reject other toolchains."""
     validator = cv.require_platformio_toolchain("RP2")
@@ -3770,3 +4012,12 @@ def test_every_platformio_only_platform_rejects_arduino_toolchain(
     CORE.toolchain = Toolchain.ARDUINO
     with pytest.raises(Invalid, match="Unsupported toolchain 'arduino'"):
         module.CONFIG_SCHEMA(dict(minimal_config))
+
+
+def test_git_schema_password_is_sensitive() -> None:
+    """A git source password is tagged for redaction and keeps its value."""
+    config = cv.GIT_SCHEMA(
+        {"url": "https://example.com/repo.git", "password": "hunter2"}
+    )
+    assert isinstance(config["password"], Sensitive)
+    assert config["password"] == "hunter2"

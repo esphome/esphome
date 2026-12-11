@@ -8,7 +8,6 @@
 #include "esphome/components/climate_ir/climate_ir.h"
 #include "esphome/components/remote_base/aeha_protocol.h"
 #include "esphome/components/remote_base/remote_base.h"
-#include "esphome/core/application.h"
 #include "esphome/core/preferences.h"
 
 namespace esphome::fuzz22773 {
@@ -25,9 +24,6 @@ class Cap : public remote_base::RemoteTransmitterBase {
 template<typename C> void prep(C &c, Cap &tx) {
   if (global_preferences != nullptr)
     global_preferences->reset();
-  static char name[] = "fuzz";
-  static char fn[] = "";
-  App.pre_setup(name, sizeof(name) - 1, fn, 0);
   c.set_transmitter(&tx);
   static_cast<Component &>(c).setup();
 }

@@ -11,7 +11,6 @@ namespace esphome::tcp_uart {
 
 ESPHOME_LOG_TAG(TAG, "tcp_uart");
 
-static constexpr uint32_t DROP_LOG_INTERVAL_MS = 5000;
 #ifdef USE_TCP_UART_MAX_CONNECTIONS
 // Longer than a few Wi-Fi retransmissions, which can stall the send for seconds.
 static constexpr uint32_t TX_STALL_TIMEOUT_MS = 5000;
@@ -404,17 +403,13 @@ void TcpUart::write_array(const uint8_t *data, size_t len) {
     this->last_traffic_ms_ = App.get_loop_component_start_time();
   }
 #endif
-  if (queued < len) {
-    uint32_t now = App.get_loop_component_start_time();
-    if (this->last_drop_log_ms_ == 0 || now - this->last_drop_log_ms_ >= DROP_LOG_INTERVAL_MS) {
-      // With clients open, writes find no connection before the first turn and after the last holder closed.
-      ESP_LOGW(TAG, "%s, dropped %u bytes",
-               link != nullptr && link->connected() ? LOG_STR_LITERAL("TX buffer full")
-               : this->is_connected()               ? LOG_STR_LITERAL("No connection holds the turn")
-                                                    : LOG_STR_LITERAL("Not connected"),
-               static_cast<unsigned>(len - queued));
-      this->last_drop_log_ms_ = now;
-    }
+  if (queued < len && this->drop_log_.allow(App.get_loop_component_start_time())) {
+    // With clients open, writes find no connection before the first turn and after the last holder closed.
+    ESP_LOGW(TAG, "%s, dropped %u bytes",
+             link != nullptr && link->connected() ? LOG_STR_LITERAL("TX buffer full")
+             : this->is_connected()               ? LOG_STR_LITERAL("No connection holds the turn")
+                                                  : LOG_STR_LITERAL("Not connected"),
+             static_cast<unsigned>(len - queued));
   }
 }
 

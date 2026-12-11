@@ -41,6 +41,7 @@ LvButtonMatrixButton = LvBoolean(
     str(cg.uint16),
     parents=(lv_pseudo_button_t,),
 )
+_CTRL_KEYS = tuple(k.lower() for k in BUTTONMATRIX_CTRLS.choices)
 BUTTONMATRIX_BUTTON_SCHEMA = cv.Schema(
     {
         cv.Optional(CONF_TEXT): cv.string,
@@ -48,9 +49,7 @@ BUTTONMATRIX_BUTTON_SCHEMA = cv.Schema(
         cv.GenerateID(): cv.declare_id(LvButtonMatrixButton),
         cv.Optional(CONF_WIDTH, default=1): cv.positive_int,
         cv.Optional(CONF_CONTROL): cv.ensure_list(
-            cv.Schema(
-                {cv.Optional(k.lower()): cv.boolean for k in BUTTONMATRIX_CTRLS.choices}
-            )
+            cv.Schema(cv.indexed_keys(_CTRL_KEYS, cv.boolean))
         ),
     }
 ).extend(automation_schema(lv_button_t))
@@ -224,12 +223,7 @@ buttonmatrix_spec = ButtonMatrixType()
         {
             cv.Optional(CONF_WIDTH): cv.positive_int,
             cv.Optional(CONF_CONTROL): cv.ensure_list(
-                cv.Schema(
-                    {
-                        cv.Optional(k.lower()): cv.boolean
-                        for k in BUTTONMATRIX_CTRLS.choices
-                    }
-                ),
+                cv.Schema(cv.indexed_keys(_CTRL_KEYS, cv.boolean)),
             ),
             cv.Required(CONF_ID): cv.ensure_list(
                 cv.maybe_simple_value(

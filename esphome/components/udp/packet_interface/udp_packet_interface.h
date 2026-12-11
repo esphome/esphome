@@ -9,6 +9,7 @@
 
 #include "esphome/components/packet_interface/packet_interface.h"
 #include "esphome/components/socket/socket.h"
+#include "esphome/core/helpers.h"
 #include "../udp_component.h"
 
 namespace esphome::udp {
@@ -37,12 +38,11 @@ class UdpPacketInterface : public packet_interface::PacketInterface {
   bool accepts_from_(const sockaddr *source) const;
   void warn_dropped_(const sockaddr *source);
 
-  // First, so it fills the spare byte at the end of PacketInterface
-  bool drop_warned_{false};
+  static constexpr uint32_t DROP_WARNING_INTERVAL_MS = 60000;
   UDPComponent *parent_;
   const std::span<uint8_t> tx_buffer_;
   std::array<uint8_t, 4> peer_;
-  uint32_t last_drop_warning_ms_{0};
+  RateLimiter<DROP_WARNING_INTERVAL_MS> drop_warning_;
 };
 }  // namespace esphome::udp
 #endif

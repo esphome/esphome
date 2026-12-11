@@ -59,6 +59,10 @@ static const char *frame_size_to_str(framesize_t size) {
       return "1080x1920 (P_FHD)";
     case FRAMESIZE_QSXGA:
       return "2560x1920 (QSXGA)";
+    case FRAMESIZE_HD:
+      return "1280x720 (HD)";
+    case FRAMESIZE_5MP:
+      return "2592x1944 (5MP)";
     default:
       return "UNKNOWN";
   }
@@ -420,6 +424,12 @@ void ESP32Camera::set_frame_size(ESP32CameraFrameSize size) {
       break;
     case ESP32_CAMERA_SIZE_2560X1920:
       this->config_.frame_size = FRAMESIZE_QSXGA;
+      break;
+    case ESP32_CAMERA_SIZE_1280X720:
+      this->config_.frame_size = FRAMESIZE_HD;
+      break;
+    case ESP32_CAMERA_SIZE_2592X1944:
+      this->config_.frame_size = FRAMESIZE_5MP;
       break;
   }
 }

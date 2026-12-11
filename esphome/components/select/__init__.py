@@ -158,12 +158,20 @@ APPLY_ENTITY = ApplyEntity(
 
 
 def sub_selects(
-    config: ConfigType, *, parent: MockObj | ID | None = None
+    config: ConfigType,
+    *,
+    parent: MockObj | ID | None = None,
+    hub: MockObj | ID | None = None,
 ) -> SubEntities:
     """Return a SubEntities bound to new_select; ``apply`` statements can use ``entity``, ``index`` and ``option``."""
     # Hub selects get their options from code generation only
     return SubEntities(
-        functools.partial(new_select, fixed_options=True), config, parent, APPLY_ENTITY
+        functools.partial(new_select, fixed_options=True),
+        config,
+        parent,
+        APPLY_ENTITY,
+        hub=hub,
+        domain="select",
     )
 
 

@@ -64,12 +64,12 @@ class PMSX003Component final : public uart::UARTDevice, public Component {
   SUB_SENSOR(pm_10_0)
 
   // Particle counts by size
-  SUB_SENSOR(pm_particles_03um)
-  SUB_SENSOR(pm_particles_05um)
-  SUB_SENSOR(pm_particles_10um)
-  SUB_SENSOR(pm_particles_25um)
-  SUB_SENSOR(pm_particles_50um)
-  SUB_SENSOR(pm_particles_100um)
+  SUB_SENSOR(pm_0_3um)
+  SUB_SENSOR(pm_0_5um)
+  SUB_SENSOR(pm_1_0um)
+  SUB_SENSOR(pm_2_5um)
+  SUB_SENSOR(pm_5_0um)
+  SUB_SENSOR(pm_10_0um)
 
   // Formaldehyde
   SUB_SENSOR(formaldehyde)

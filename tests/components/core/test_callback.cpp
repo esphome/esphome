@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <string>
 #include <vector>
 
 #include "esphome/core/helpers.h"
@@ -142,7 +143,19 @@ TEST(LazyCallbackManager, CallRunsEveryCallbackInOrder) {
   EXPECT_EQ(seen, (std::vector<int>{1, 2, 20, 3, 30}));
 }
 
-// Not trivially copyable, so LazyCallbackManager borrows it instead of copying it into call_all().
+TEST(LazyCallbackManager, GrowingKeepsEveryCallbackInOrder) {
+  LazyCallbackManager<void(int)> manager;
+  std::vector<int> seen;
+  for (int i = 0; i < 6; i++)
+    manager.add([&seen, i](int x) { seen.push_back(x * 10 + i); });
+  // A capture too large to store inline lives on the heap; growing the list must keep it callable
+  std::string tag = "ninechars";
+  manager.add([&seen, tag](int x) { seen.push_back(x * 10 + static_cast<int>(tag.size())); });
+  EXPECT_EQ(manager.size(), 7u);
+  manager.call(1);
+  EXPECT_EQ(seen, (std::vector<int>{10, 11, 12, 13, 14, 15, 19}));
+}
+
 // The callbacks take a mutable reference so clang-tidy does not flag the by-value Callback parameters.
 struct CopyCounter {
   static int copies;
@@ -152,20 +165,22 @@ struct CopyCounter {
 };
 int CopyCounter::copies = 0;
 
-TEST(LazyCallbackManager, NonTrivialArgumentIsNotCopiedMoreThanCallbackManager) {
+// Both lists borrow the caller's argument; only the listener's own by-value parameter copies it.
+template<typename Manager> static void expect_one_copy_per_listener() {
   CopyCounter arg;
-  CallbackManager<void(CopyCounter)> plain;
-  plain.add([](CopyCounter & /*c*/) {});
+  Manager callbacks;
+  callbacks.add([](CopyCounter & /*c*/) {});
   CopyCounter::copies = 0;
-  plain.call(arg);
-  const int plain_copies = CopyCounter::copies;
+  callbacks.call(arg);
+  EXPECT_EQ(CopyCounter::copies, 1);
+}
 
-  LazyCallbackManager<void(CopyCounter)> lazy;
-  lazy.add([](CopyCounter & /*c*/) {});
-  CopyCounter::copies = 0;
-  lazy.call(arg);
-  // The one extra copy is the by-value parameter of call(), as before call_all() existed.
-  EXPECT_EQ(CopyCounter::copies, plain_copies + 1);
+TEST(LazyCallbackManager, NonTrivialArgumentIsCopiedOncePerListener) {
+  expect_one_copy_per_listener<LazyCallbackManager<void(CopyCounter)>>();
+}
+
+TEST(CallbackManager, NonTrivialArgumentIsCopiedOncePerListener) {
+  expect_one_copy_per_listener<CallbackManager<void(CopyCounter)>>();
 }
 
 // A copy from a mutable source marks that source, so a listener only sees a clean value if it was
@@ -180,13 +195,42 @@ struct SourceMarker {
   SourceMarker(SourceMarker &&) noexcept = default;
 };
 
-TEST(LazyCallbackManager, EveryListenerCopiesFromConstSource) {
-  LazyCallbackManager<void(SourceMarker)> lazy;
+template<typename Manager> static void expect_every_listener_copies_from_const_source() {
+  Manager callbacks;
   std::vector<bool> seen;
-  lazy.add([&seen](SourceMarker &m) { seen.push_back(m.marked); });
-  lazy.add([&seen](SourceMarker &m) { seen.push_back(m.marked); });
-  lazy.call(SourceMarker{});
+  callbacks.add([&seen](SourceMarker &m) { seen.push_back(m.marked); });
+  callbacks.add([&seen](SourceMarker &m) { seen.push_back(m.marked); });
+  callbacks.call(SourceMarker{});
   EXPECT_EQ(seen, (std::vector<bool>{false, false}));
+}
+
+TEST(LazyCallbackManager, EveryListenerCopiesFromConstSource) {
+  expect_every_listener_copies_from_const_source<LazyCallbackManager<void(SourceMarker)>>();
+}
+
+TEST(CallbackManager, EveryListenerCopiesFromConstSource) {
+  expect_every_listener_copies_from_const_source<CallbackManager<void(SourceMarker)>>();
+}
+
+// A small trivially copyable argument is copied when the lazy list dispatches, so a listener that
+// changes the caller's value does not change what later listeners see, as before.
+TEST(LazyCallbackManager, SmallArgumentIsCopiedForTheDispatch) {
+  float state = 1.0f;
+  float seen = 0.0f;
+  LazyCallbackManager<void(float)> callbacks;
+  callbacks.add([&state](float) { state = 2.0f; });
+  callbacks.add([&seen](float value) { seen = value; });
+  callbacks.call(state);
+  EXPECT_EQ(seen, 1.0f);
+}
+
+TEST(LazyCallbackManager, ReferenceArgumentsPassThrough) {
+  std::string state = "a";
+  const std::string *seen = nullptr;
+  LazyCallbackManager<void(const std::string &)> callbacks;
+  callbacks.add([&seen](const std::string &value) { seen = &value; });
+  callbacks.call(state);
+  EXPECT_EQ(seen, &state);
 }
 
 // The argument type may still be incomplete where the manager is declared; it is only checked by call().

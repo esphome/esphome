@@ -408,7 +408,6 @@ bool IRAM_ATTR I2SAudioSpeakerBase::i2s_on_sent_cb(i2s_chan_handle_t handle, i2s
 
   BaseType_t need_yield1 = pdFALSE;
   BaseType_t need_yield2 = pdFALSE;
-  BaseType_t need_yield3 = pdFALSE;
 
   I2SAudioSpeakerBase *this_speaker = (I2SAudioSpeakerBase *) user_ctx;
 
@@ -416,18 +415,28 @@ bool IRAM_ATTR I2SAudioSpeakerBase::i2s_on_sent_cb(i2s_chan_handle_t handle, i2s
     // Queue is full, so discard the oldest event. The lockstep queues are now desynced; the task resyncs them.
     int64_t dummy;
     xQueueReceiveFromISR(this_speaker->i2s_event_queue_, &dummy, &need_yield1);
-    xEventGroupSetBitsFromISR(this_speaker->event_group_, SpeakerEventGroupBits::ERR_DROPPED_EVENT, &need_yield2);
+    this_speaker->dropped_event_.store(1, std::memory_order_relaxed);
   }
 
-  xQueueSendToBackFromISR(this_speaker->i2s_event_queue_, &now, &need_yield3);
+  xQueueSendToBackFromISR(this_speaker->i2s_event_queue_, &now, &need_yield2);
 
-  return need_yield1 | need_yield2 | need_yield3;
+  // The buffer the DMA starts now must already have a write record waiting. If it does not, the DMA plays it unwritten,
+  // so this event takes the next buffer's record and every later timestamp is one buffer early.
+  // Events are read before records on purpose: if the task pops a pair between the reads on the other core, the check
+  // can only raise a false alarm instead of missing an underrun.
+  const UBaseType_t events_waiting = uxQueueMessagesWaitingFromISR(this_speaker->i2s_event_queue_);
+  const UBaseType_t records_waiting = uxQueueMessagesWaitingFromISR(this_speaker->write_records_queue_);
+  if (records_waiting <= events_waiting) {
+    this_speaker->late_buffer_.store(1, std::memory_order_relaxed);
+  }
+
+  return need_yield1 | need_yield2;
 }
 
 void I2SAudioSpeakerBase::drain_lockstep_(uint32_t extra_frames) {
   // Stop DMA so no more completion events arrive while the queues are rebuilt
   i2s_channel_disable(this->tx_handle_);
-  xEventGroupClearBits(this->event_group_, SpeakerEventGroupBits::ERR_DROPPED_EVENT);
+  this->clear_lockstep_errors_();
 
   uint32_t frames = extra_frames;
   uint32_t record_frames = 0;
@@ -440,6 +449,18 @@ void I2SAudioSpeakerBase::drain_lockstep_(uint32_t extra_frames) {
     ESP_LOGV(TAG, "Crediting %" PRIu32 " dropped frames as played", frames);
     this->audio_output_callback_(frames, esp_timer_get_time());
   }
+}
+
+bool I2SAudioSpeakerBase::take_lockstep_error_() {
+  if (this->dropped_event_.exchange(0, std::memory_order_relaxed) != 0) {
+    ESP_LOGE(TAG, "ISR event queue overflow, resyncing DMA lockstep");
+    return true;
+  }
+  if (this->late_buffer_.exchange(0, std::memory_order_relaxed) != 0) {
+    ESP_LOGW(TAG, "DMA underrun, resyncing DMA lockstep");
+    return true;
+  }
+  return false;
 }
 
 bool I2SAudioSpeakerBase::leave_idle_if_needed_(uint32_t event_group_bits,

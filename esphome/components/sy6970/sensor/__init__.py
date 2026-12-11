@@ -1,6 +1,10 @@
 import esphome.codegen as cg
 from esphome.components import sensor
-from esphome.components.const import CONF_CHARGE_CURRENT, CONF_PRECHARGE_CURRENT
+from esphome.components.const import (
+    CONF_CHARGE_CURRENT,
+    CONF_PRECHARGE_CURRENT,
+    CONF_VBUS_VOLTAGE,
+)
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_BATTERY_VOLTAGE,
@@ -14,7 +18,6 @@ from .. import CONF_SY6970_ID, DATA_PUBLISHER, REGISTERS, SY6970Component, sy697
 
 DEPENDENCIES = ["sy6970"]
 
-CONF_VBUS_VOLTAGE = "vbus_voltage"
 CONF_SYSTEM_VOLTAGE = "system_voltage"
 
 

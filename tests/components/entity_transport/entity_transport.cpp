@@ -21,7 +21,8 @@ using packet_interface::PacketBuffer;
 using packet_interface::PacketMetaData;
 using Packet = std::vector<uint8_t>;
 
-static constexpr const char *DEVICE_NAME = "this-device";
+// The local device name is the generated App name
+static const char *device_name() { return App.get_name().c_str(); }
 static constexpr uint8_t PACKET_DICTIONARY = 0x11;
 static constexpr uint8_t PACKET_DATA = 0x12;
 static constexpr uint8_t PACKET_REQUEST = 0x13;
@@ -82,8 +83,9 @@ static Packet header(uint8_t packet_type, uint32_t id) {
 static Packet dictionary_start(uint32_t id, uint8_t part = 0x80) {
   Packet packet = header(PACKET_DICTIONARY, id);
   packet.push_back(part);
-  packet.push_back(strlen(DEVICE_NAME));
-  packet.insert(packet.end(), DEVICE_NAME, DEVICE_NAME + strlen(DEVICE_NAME));
+  const StringRef &name = App.get_name();
+  packet.push_back(name.size());
+  packet.insert(packet.end(), name.begin(), name.end());
   return packet;
 }
 
@@ -92,9 +94,6 @@ class EntityTransportTest : public ::testing::Test {
   void SetUp() override {
     App.~Application();
     new (&App) Application();
-    static char name[] = "this-device";
-    static char friendly_name[] = "";
-    App.pre_setup(name, sizeof(name) - 1, friendly_name, 0);
   }
   void TearDown() override {
     App.~Application();
@@ -111,7 +110,7 @@ class EntityTransportTest : public ::testing::Test {
     return transport;
   }
   // The receiver, showing the sender's entities; both run on this device, so they share its name
-  std::unique_ptr<TestTransport> make_receiver_(const char *provider = DEVICE_NAME, uint32_t timeout_ms = 0) {
+  std::unique_ptr<TestTransport> make_receiver_(const char *provider = device_name(), uint32_t timeout_ms = 0) {
     auto transport = std::make_unique<TestTransport>(&this->link_b_);
     transport->set_remote_timeout(timeout_ms);
     transport->add_remote_sensor(provider, "temp", &this->remote_temp_);
@@ -174,7 +173,7 @@ TEST_F(EntityTransportTest, StatesReachRemoteEntities) {
 }
 
 TEST_F(EntityTransportTest, SplitsAcrossPackets) {
-  MockInterface link(5 + 2 + strlen(DEVICE_NAME) + 3 + 5);
+  MockInterface link(5 + 2 + strlen(device_name()) + 3 + 5);
   this->temp_.publish_state(1.0f);
   this->door_.publish_state(true);
   auto sender = this->make_sender_(&link);
@@ -340,7 +339,7 @@ TEST_F(EntityTransportTest, EntityLeftOutOfSeenDictionaryCleared) {
 
 TEST_F(EntityTransportTest, LostDictionaryPartRequested) {
   // One entity in each dictionary packet
-  MockInterface link(5 + 2 + strlen(DEVICE_NAME) + 3 + 5);
+  MockInterface link(5 + 2 + strlen(device_name()) + 3 + 5);
   this->temp_.publish_state(2.0f);
   this->door_.publish_state(true);
   auto sender = this->make_sender_(&link);
@@ -518,7 +517,7 @@ TEST_F(EntityTransportTest, SessionConnectSendsAllAndLossClearsRemote) {
 
 TEST_F(EntityTransportTest, RefusedDictionaryPartResumes) {
   // One entity in each dictionary packet
-  MockInterface link(5 + 2 + strlen(DEVICE_NAME) + 3 + 5);
+  MockInterface link(5 + 2 + strlen(device_name()) + 3 + 5);
   this->temp_.publish_state(4.0f);
   this->door_.publish_state(true);
   auto sender = this->make_sender_(&link);
@@ -541,7 +540,7 @@ TEST_F(EntityTransportTest, RemoteStatesTimeOut) {
   this->temp_.publish_state(6.0f);
   this->door_.publish_state(true);
   auto sender = this->make_sender_();
-  auto receiver = this->make_receiver_(DEVICE_NAME, 5000);
+  auto receiver = this->make_receiver_(device_name(), 5000);
   {
     LoopBlockingGuard guard{nullptr, nullptr, 1000};
   }
@@ -576,7 +575,7 @@ TEST_F(EntityTransportTest, IdMatchingOnlyUpToNulNotLearnt) {
 
 TEST_F(EntityTransportTest, PacketTooSmallForIdsFailsSetup) {
   // One byte short of a dictionary packet holding the device name and a four character id
-  MockInterface small_link(5 + 2 + strlen(DEVICE_NAME) + 3 + 1 + 4 - 1);
+  MockInterface small_link(5 + 2 + strlen(device_name()) + 3 + 1 + 4 - 1);
   auto sender = this->make_sender_(&small_link);
   EXPECT_TRUE(sender->is_failed());
   EXPECT_FALSE(this->make_sender_()->is_failed());

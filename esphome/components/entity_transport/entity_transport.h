@@ -141,6 +141,8 @@ class EntityTransport : public Component {
     DROP_REASON_MALFORMED_DATA,
   };
   static constexpr size_t DROP_REASON_COUNT = 4;
+  static constexpr uint32_t REQUEST_INTERVAL_MS = 5000;
+  static constexpr uint32_t WARNING_INTERVAL_MS = 60000;
   bool warning_due_(DropReason reason);
   void sending_refused_();
   void on_session_(bool connected);
@@ -161,21 +163,19 @@ class EntityTransport : public Component {
   uint32_t update_interval_ms_{0};
   uint32_t remote_timeout_ms_{0};
   uint32_t dictionary_id_{0};
-  uint32_t last_request_ms_{0};
+  RateLimiter<REQUEST_INTERVAL_MS> dictionary_request_;
   uint32_t refused_since_ms_{0};  // when the interface began refusing every packet
   uint32_t rx_dictionary_id_{0};  // the dictionary whose parts are arriving
   // The last dictionary ids received in full, so a provider whose dictionary names none of our entities is not asked
   // again
   std::array<uint32_t, 8> seen_dictionaries_{};
-  std::array<uint32_t, DROP_REASON_COUNT> last_warning_ms_{};
+  std::array<RateLimiter<WARNING_INTERVAL_MS>, DROP_REASON_COUNT> drop_warnings_{};
   uint8_t seen_next_{0};
   uint8_t rx_next_part_{0};     // the index of its next part, or PART_NONE if one was missed
   uint8_t dictionary_part_{0};  // the index of the next dictionary packet to send
   uint8_t sensor_count_{0};
   uint8_t binary_sensor_count_{0};
-  uint8_t warned_{0};  // a bit for each DropReason already warned about
   bool dictionary_pending_ : 1 {true};
-  bool request_sent_ : 1 {false};
   bool refusing_ : 1 {false};
 };
 

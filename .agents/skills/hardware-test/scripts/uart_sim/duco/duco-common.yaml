@@ -1,0 +1,136 @@
+esphome:
+  name: ${name}
+  includes:
+    - ducovu.hpp
+  on_boot:
+    priority: -100
+    then:
+      - logger.log: "HWT BOOT"
+      - delay: 140s
+      - lambda: 'ESP_LOGI("hwt", "DUMP START"); id(duco_disc).dump_config(); ESP_LOGI("hwt", "DUMP END");'
+      - delay: 1s
+      - script.execute: sweep
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+
+api:
+  reboot_timeout: 0s
+
+logger:
+  level: DEBUG
+  logs:
+    text_sensor: DEBUG
+
+virtual_uart:
+  - id: duco_vu
+    baud_rate: 57600
+    on_tx:
+      - lambda: ducovu::feed(data);
+
+duco:
+  id: duco_hub
+  uart_id: duco_vu
+  discovery:
+    id: duco_disc
+
+interval:
+  - interval: 5ms
+    then:
+      - lambda: ducovu::poll(id(duco_vu));
+  - interval: 30s
+    then:
+      - lambda: 'ESP_LOGI("hwt", "ALIVE requests %u node queries %u", (unsigned) ducovu::requests, (unsigned) ducovu::node_queries);'
+
+script:
+  - id: sweep
+    then:
+      - repeat:
+          count: 33
+          then:
+            - lambda: ducovu::sweep_step();
+            - delay: 200ms
+      - logger.log: "SWEEP DONE"
+
+text_sensor:
+  - platform: duco
+    node_type:
+      - address: 1
+        id: nt_1
+        name: Node type 1
+        update_interval: 20s
+        on_value:
+          - lambda: 'ESP_LOGI("hwt", "STATE node 1 = %s", x.c_str());'
+      - address: 8
+        id: nt_8
+        name: Node type 8
+        update_interval: 20s
+        on_value:
+          - lambda: 'ESP_LOGI("hwt", "STATE node 8 = %s", x.c_str());'
+      - address: 10
+        id: nt_10
+        name: Node type 10
+        update_interval: 20s
+        on_value:
+          - lambda: 'ESP_LOGI("hwt", "STATE node 10 = %s", x.c_str());'
+      - address: 12
+        id: nt_12
+        name: Node type 12
+        update_interval: 20s
+        on_value:
+          - lambda: 'ESP_LOGI("hwt", "STATE node 12 = %s", x.c_str());'
+      - address: 17
+        id: nt_17
+        name: Node type 17
+        update_interval: 20s
+        on_value:
+          - lambda: 'ESP_LOGI("hwt", "STATE node 17 = %s", x.c_str());'
+      - address: 35
+        id: nt_35
+        name: Node type 35
+        update_interval: 20s
+        on_value:
+          - lambda: 'ESP_LOGI("hwt", "STATE node 35 = %s", x.c_str());'
+      - address: 37
+        id: nt_37
+        name: Node type 37
+        update_interval: 20s
+        on_value:
+          - lambda: 'ESP_LOGI("hwt", "STATE node 37 = %s", x.c_str());'
+      - address: 49
+        id: nt_49
+        name: Node type 49
+        update_interval: 20s
+        on_value:
+          - lambda: 'ESP_LOGI("hwt", "STATE node 49 = %s", x.c_str());'
+      - address: 50
+        id: nt_50
+        name: Node type 50
+        update_interval: 20s
+        on_value:
+          - lambda: 'ESP_LOGI("hwt", "STATE node 50 = %s", x.c_str());'
+      - address: 52
+        id: nt_52
+        name: Node type 52
+        update_interval: 20s
+        on_value:
+          - lambda: 'ESP_LOGI("hwt", "STATE node 52 = %s", x.c_str());'
+      - address: 53
+        id: nt_53
+        name: Node type 53
+        update_interval: 20s
+        on_value:
+          - lambda: 'ESP_LOGI("hwt", "STATE node 53 = %s", x.c_str());'
+      - address: 54
+        id: nt_54
+        name: Node type 54
+        update_interval: 20s
+        on_value:
+          - lambda: 'ESP_LOGI("hwt", "STATE node 54 = %s", x.c_str());'
+      - address: 58
+        id: nt_58
+        name: Node type 58
+        update_interval: 20s
+        on_value:
+          - lambda: 'ESP_LOGI("hwt", "STATE node 58 = %s", x.c_str());'

@@ -1,0 +1,48 @@
+# Gree loopback on one pin of a D1 mini (../esp8266-ir.yaml). Every capture is dumped raw on serial at 460800 and
+# decoded on the host; `mark` logs `STEP i` before each step, so captures are matched to steps by serial order, and
+# `on_raw` logs the device millis of each capture (the iFeel report intervals). Set `idle` from the including config:
+# 250ms puts a command, its two follow-up messages and the iFeel report 200 ms later in one capture.
+esphome:
+  name: ${name}
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  power_save_mode: none
+logger:
+  baud_rate: 460800
+  level: DEBUG
+api:
+  reboot_timeout: 0s
+  actions:
+    - action: mark
+      variables:
+        i: int
+      then:
+        - lambda: ESP_LOGI("step", "STEP %d", i);
+    # replay raw timings (positive mark, negative space) at 38 kHz
+    - action: inject_raw
+      variables:
+        t: int[]
+      then:
+        - lambda: |-
+            ESP_LOGI("inj", "inject %u timings", (unsigned) t.size());
+            auto call = id(irtx).transmit();
+            auto *d = call.get_data();
+            d->set_carrier_frequency(38000);
+            for (int v : t) {
+              if (v > 0)
+                d->mark(v);
+              else if (v < 0)
+                d->space(-v);
+            }
+            call.perform();
+ota:
+  - platform: esphome
+packages:
+  board: !include ../esp8266-ir.yaml
+remote_receiver:
+  buffer_size: 6kb
+  idle: ${idle}
+  on_raw:
+    then:
+      - lambda: ESP_LOGI("rxt", "capture n=%u at %u ms", (unsigned) x.size(), (unsigned) millis());

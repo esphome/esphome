@@ -19,5 +19,4 @@ CONFIG_SCHEMA = cv.Schema(
 
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_LD2420_ID])
-    binary_sensors = binary_sensor.sub_binary_sensors(config)
-    await binary_sensors(CONF_HAS_TARGET, hub.set_presence_binary_sensor)
+    await binary_sensor.sub_binary_sensors(config, hub=hub)(CONF_HAS_TARGET)

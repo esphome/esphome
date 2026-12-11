@@ -659,10 +659,15 @@ async def new_binary_sensor(config, *args):
 
 
 def sub_binary_sensors(
-    config: ConfigType, *, parent: MockObj | ID | None = None
+    config: ConfigType,
+    *,
+    parent: MockObj | ID | None = None,
+    hub: MockObj | ID | None = None,
 ) -> SubEntities:
     """Return a SubEntities bound to new_binary_sensor."""
-    return SubEntities(new_binary_sensor, config, parent)
+    return SubEntities(
+        new_binary_sensor, config, parent, hub=hub, domain="binary_sensor"
+    )
 
 
 BINARY_SENSOR_CONDITION_SCHEMA = maybe_simple_id(

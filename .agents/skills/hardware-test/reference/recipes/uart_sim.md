@@ -150,3 +150,88 @@ records API states and logs. No wiring; `vu-esp8266.yaml`, `vu-c3.yaml` and `vu-
 - `discard_available()` is on `UARTDevice`, not on the component; drain with `read_array` in a harness.
 - A RP2040 build with only virtual buses still links arduino-pico `SerialUART` (about 2 KB flash, 400 B RAM),
   because `uart_component_rp2.cpp` is compiled.
+
+## DSMR / P1 meter fed from the host (#23459)
+
+`scripts/uart_sim/dsmr/` (see its README): the host plays the smart meter on the board's USB serial bridge, which
+drives UART0 RX, and reads the P1 out copy back on UART0 TX, so no wire is needed. `gen.py` writes DSMR 5 (CRC on),
+DSMR 2.2 style (CRC off, 7E1, request pin) and Luxembourg encrypted configs for ESP32 and ESP8266; `drive.py` runs
+the telegram cases (good, bad CRC, exact maximum length, LF only line ends, wrong key, back to back telegrams) over
+the API and writes JSON for a PR and dev comparison.
+
+## LD2451 radar simulated on virtual_uart (#23330)
+
+`scripts/ld2451_sim/`: `ld2451sim.hpp` builds LD2451 data frames (direction byte 0x01 means approaching, as the PR's
+captures show), idle frames (empty payload), ACK frames and the PR's two captured frames, and runs 20 cases on the
+hub's `virtual_uart` from a 20 ms interval. For each case it compares every target slot's state with the expected
+decode, counts `ld2451` warnings and `Frame:` VERBOSE lines (`logger: initial_level: DEBUG`, `logs: ld2451:
+VERBOSE`, an `on_message` hook at VERBOSE) and the target 1 distance publishes. A 300 s soak follows (an idle frame
+every 1.4 s, a one-target frame every fifth time) with `SOAK` lines: sent, frames, warnings, publishes and the heap
+range. `gen.py NAME esp8266|esp32s3 > NAME.yaml` writes the config (it needs a `secrets.yaml`); `frames.py` prints
+and decodes the same frames on the host.
+
+- The sensors drop repeated values, so repeated idle frames publish nothing: count `Frame:` lines, not states.
+- A cut frame followed at once by more frames fails its footer (one warning) and the frames inside it are recovered;
+  a cut frame followed by a 400 ms gap is kept through the gap (the idle flush finds no frame in it and puts it back),
+  and the idle flush after the next good frame finds that frame inside and drops the cut bytes, without a warning.
+- Expected result: 20 of 20 cases, soak frames equal to frames sent, no warnings, on ESP8266 and ESP32-S3.
+
+## SMT100 soil sensor simulated on virtual_uart (#23336)
+
+`scripts/smt100_sim/`: `smt100sim.hpp` and `smt-common.yaml` put `smt100` on a `virtual_uart`. `on_tx` collects
+`GetAllMeasurements!\r` and answers request n from a case list (good after 400 ms, no answer, late by 1.2 s, a text
+field, 4 or 6 fields, a cut line, only the tail, idle noise, late into the next request), then good from then on.
+Answer n carries 10000 + n as its counts value, so each publish names the answer it came from. The 5 ms poll injects
+the bytes that are due and samples `is_in_loop_state()` and `status_has_warning()` (share of samples with the loop
+on, off to on switches, warning on and off). An `on_boot` priority 800 `update()` checks a request made before
+setup. `analyze.py CAP` prints one line per case and a soak summary, and exits 1 when a soak request misses its
+own answer, the capture ends before the soak or the device rebooted. A board file only needs `substitutions: name:`
+and the platform block (on an ESP32-C3 also `logger: hardware_uart: UART0`).
+
+- Compare the case lines of a PR build and a dev build: they should differ only where the PR changes the parser,
+  and every soak request should publish exactly its own answer.
+
+## LengthFrameReader FrameFormat options A/B (#23337)
+
+`scripts/uart_sim/frame_format/`: `gen.py NAME esp8266|esp32s3 > NAME.yaml` writes `frcases.h` (byte steps in flash,
+219 cases), `expect.txt` and a config without Wi-Fi that puts seeed_mr60bha2, seeed_mr60fda2, ld2451, pmsx003, tuya
+and mitsubishi_cn105 each on a `virtual_uart`. `frsim.hpp` plays the steps (a step is injected only once the
+component has read the previous one, so the chunking is the same on every build), runs a Tuya MCU (handshake answers
+held during the tuya cases) and a CN105 heat pump whose status answers cycle through 15 mangling modes. Each
+component gets good, split, garbage, failed check, over-long, short, bad checksum, doubled, idle flush and cut frames.
+
+- `run.sh NAME esp8266|esp32s3 SECONDS` generates, builds, flashes and captures; `compare.py PR_CAP DEV_CAP
+  expect.txt` diffs each case (timestamps and line numbers removed) and the CN105 stream, and checks that each case's
+  marker value was published.
+- Expected result: every case and the CN105 stream identical between the PR and dev on ESP8266 and ESP32-S3.
+- Do not prefix `millis()` with `esphome::` in an included header: the generated code defines `millis()` as a macro.
+
+## Duco node types without any UART (#23315)
+
+`scripts/uart_sim/duco/ducovu.hpp` and `duco-common.yaml` put the duco hub on a `virtual_uart`: `on_tx` feeds the box
+model and a 5 ms interval injects the ack and the node info answer (address N reports type N for 1 to 49, then edge
+cases). After discovery (about 130 s) the config calls the discovery `dump_config()` and sweeps
+`duco::node_type_name()` over 0 to 255 (`SWEEP` lines; the names come from flash through `strncpy_P` on ESP8266).
+The model also answers box parameter reads and writes (function 24) for the comfort temperatures 0x12, 0x13
+and 0x14 in group 0A, logged as `BOX REQ` and `BOX WR` lines, for a comfort temperature check (#22847). It works on
+any platform; a board file only needs `substitutions: name:` plus the platform block.
+
+## Duco per-node mode, time remaining and flow level (#23397, #23399)
+
+`scripts/uart_sim/duco/ducond.hpp` is a box with nodes 1 BOX, 2 UCRH, 3 VLVCO2 and 4 UC (all take a mode), 5 a CO2
+sensor (status mode byte FF, mode writes answered with {00} and ignored), and any other address absent (ack only).
+The status answer (0C 02 node) carries the mode, the flow (byte 2), the request level (byte 5, steps every 30 s) and
+the time remaining (bytes 12 and 13, counts down each second; a timed manual mode returns to AUTO at 0). Mode writes
+(0C 04 node code) change only that node and its timer (MANx 900 s, x2 1800 s, x3 2700 s). Every answer logs
+`BOX ANS node N ...`, every write `BOX MODEWR node N ...` and every request `BOX REQ`.
+
+- `gen_nd.py NAME 66|32 n1|m397|m399|combo` writes the board config; n1 is node 1 only, in the shape every release
+  accepts, so it is the frame-identical A/B against dev.
+- `drive_nd.py HOST n1|m397|none OUT` sets the mode selects over the API at fixed times.
+- `check_nd.py CAPTURE` compares each `STATE` line with the last answer for its node and counts requests per minute,
+  per node and per request shape (message id and CRC masked).
+- `run_nd.sh NAME 66|32 VARIANT PLAN SECONDS` generates, builds, flashes, captures, drives and checks.
+- An absent node keeps the hub warning on and logs one `No answer to request` per poll; a node that answers mode FF
+  leaves its select without a state. Both are expected.
+- In an `includes:` header use `esphome::App.get_loop_component_start_time()`, not `esphome::millis()`: on ESP8266
+  the generated main.cpp defines `millis()` as a macro and `esphome::millis()` does not compile.

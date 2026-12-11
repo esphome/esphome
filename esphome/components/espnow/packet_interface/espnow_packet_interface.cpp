@@ -15,8 +15,6 @@ using packet_interface::PacketMetaData;
 
 ESPHOME_LOG_TAG(TAG, "espnow.packet_interface");
 
-static constexpr uint32_t WARNING_INTERVAL_MS = 60000;
-
 ESPNowPacketInterface::ESPNowPacketInterface(ESPNowComponent *parent, std::span<uint8_t> tx_buffer,
                                              peer_address_t peer_address)
     : packet_interface::PacketInterface(tx_buffer.size()),
@@ -80,40 +78,31 @@ bool ESPNowPacketInterface::send_to_interface(const PacketBuffer &data, const Pa
 // A full send queue is logged by the espnow component, and ESP-NOW is not running before setup or while disabled.
 // Other errors, such as a peer that could not be added, repeat on every send, so warn now and then
 void ESPNowPacketInterface::send_failed_(esp_err_t err) {
-  uint32_t now = App.get_loop_component_start_time();
   if (err == ESP_ERR_ESPNOW_NO_MEM || err == ESP_ERR_ESPNOW_NOT_INIT ||
-      (this->send_warned_ && now - this->last_send_warning_ms_ < WARNING_INTERVAL_MS)) {
+      !this->send_warning_.allow(App.get_loop_component_start_time())) {
     ESP_LOGV(TAG, "%s: Send failed: %s", this->name_, LOG_STR_ARG(espnow_error_to_str(err)));
     return;
   }
-  this->send_warned_ = true;
-  this->last_send_warning_ms_ = now;
   ESP_LOGW(TAG, "%s: Send failed: %s", this->name_, LOG_STR_ARG(espnow_error_to_str(err)));
 }
 
 // A peer that is off, out of range or has another address never acknowledges; without a reliability layer above,
 // nothing else would report that, so warn now and then
 void ESPNowPacketInterface::delivery_failed_() {
-  uint32_t now = App.get_loop_component_start_time();
-  if (this->delivery_warned_ && now - this->last_delivery_warning_ms_ < WARNING_INTERVAL_MS) {
+  if (!this->delivery_warning_.allow(App.get_loop_component_start_time())) {
     ESP_LOGV(TAG, "%s: Packet not acknowledged by the peer", this->name_);
     return;
   }
-  this->delivery_warned_ = true;
-  this->last_delivery_warning_ms_ = now;
   ESP_LOGW(TAG, "%s: Packet not acknowledged by the peer; it may be off, out of range, or have another address",
            this->name_);
 }
 
 // Every larger packet from a peer whose max_packet_size is larger is lost, so warn now and then
 void ESPNowPacketInterface::oversized_(uint16_t size) {
-  uint32_t now = App.get_loop_component_start_time();
-  if (this->size_warned_ && now - this->last_size_warning_ms_ < WARNING_INTERVAL_MS) {
+  if (!this->size_warning_.allow(App.get_loop_component_start_time())) {
     ESP_LOGV(TAG, "%s: Packet of %u bytes is larger than %zu, dropped", this->name_, size, this->max_packet_size_);
     return;
   }
-  this->size_warned_ = true;
-  this->last_size_warning_ms_ = now;
   ESP_LOGW(TAG, "%s: Packet of %u bytes is larger than %zu, dropped; set the same max_packet_size on both devices",
            this->name_, size, this->max_packet_size_);
 }

@@ -4,7 +4,7 @@ import logging
 from esphome import automation, pins
 import esphome.codegen as cg
 from esphome.components import esp32, i2c, logger, network
-from esphome.components.const import CONF_PIXEL_FORMAT
+from esphome.components.const import CONF_JPEG_QUALITY, CONF_PIXEL_FORMAT
 from esphome.components.display import DOMAIN as DISPLAY_DOMAIN
 from esphome.components.esp32 import add_idf_component, add_idf_sdkconfig_option
 from esphome.components.esp32.const import VARIANT_ESP32P4
@@ -32,7 +32,6 @@ from .const import (
     CONF_FRAMERATE,
     CONF_HORIZONTAL_FLIP,
     CONF_IDLE_FRAMERATE,
-    CONF_JPEG_QUALITY,
     CONF_ON_IMAGE,
     CONF_ON_STREAM_START,
     CONF_ON_STREAM_STOP,

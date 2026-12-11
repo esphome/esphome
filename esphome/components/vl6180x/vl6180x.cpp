@@ -91,8 +91,7 @@ static constexpr RegValue DEFAULT_SETTINGS[] PROGMEM = {
 
 template<size_t N> static bool write_settings(i2c::I2CDevice *device, const RegValue (&table)[N]) {
   for (const auto &entry : table) {
-    RegValue setting;
-    progmem_memcpy(&setting, &entry, sizeof(setting));
+    const auto &setting = progmem_load(&entry);
     if (!device->write_byte_reg16(setting.reg, setting.value))
       return false;
   }

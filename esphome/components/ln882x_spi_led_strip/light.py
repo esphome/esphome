@@ -113,9 +113,10 @@ def _validate_num_leds(config: ConfigType) -> ConfigType:
 
 
 CONFIG_SCHEMA = cv.All(
-    light.ADDRESSABLE_LIGHT_SCHEMA.extend(
+    light.light_schema(
+        LN882xSPILEDStripLightOutput, light.LightType.ADDRESSABLE
+    ).extend(
         {
-            cv.GenerateID(CONF_OUTPUT_ID): cv.declare_id(LN882xSPILEDStripLightOutput),
             cv.Required(CONF_PIN): pins.internal_gpio_output_pin_number,
             cv.Required(CONF_NUM_LEDS): cv.positive_not_null_int,
             cv.Required(CONF_CHANNEL_COLORS): light.validate_channel_colors,

@@ -103,17 +103,16 @@ async def to_code(config: ConfigType) -> None:
 
     cg.add(var.set_address(config[CONF_MAC_ADDRESS].as_hex))
 
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_TEMPERATURE, var.set_temperature_sensor)
-    await sensors(CONF_HUMIDITY, var.set_humidity_sensor)
-    await sensors(CONF_PRESSURE, var.set_pressure_sensor)
-    await sensors(CONF_ACCELERATION, var.set_acceleration_sensor)
-    await sensors(CONF_ACCELERATION_X, var.set_acceleration_x_sensor)
-    await sensors(CONF_ACCELERATION_Y, var.set_acceleration_y_sensor)
-    await sensors(CONF_ACCELERATION_Z, var.set_acceleration_z_sensor)
-    await sensors(CONF_BATTERY_VOLTAGE, var.set_battery_voltage_sensor)
-    await sensors(CONF_TX_POWER, var.set_tx_power_sensor)
-    await sensors(CONF_MOVEMENT_COUNTER, var.set_movement_counter_sensor)
-    await sensors(
-        CONF_MEASUREMENT_SEQUENCE_NUMBER, var.set_measurement_sequence_number_sensor
+    await sensor.sub_sensors(config, hub=var).each(
+        CONF_TEMPERATURE,
+        CONF_HUMIDITY,
+        CONF_PRESSURE,
+        CONF_ACCELERATION,
+        CONF_ACCELERATION_X,
+        CONF_ACCELERATION_Y,
+        CONF_ACCELERATION_Z,
+        CONF_BATTERY_VOLTAGE,
+        CONF_TX_POWER,
+        CONF_MOVEMENT_COUNTER,
+        CONF_MEASUREMENT_SEQUENCE_NUMBER,
     )

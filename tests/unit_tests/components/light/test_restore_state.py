@@ -8,7 +8,7 @@ import esphome.codegen as cg
 from esphome.components.light import (
     CONF_RESTORE_MODE,
     CONF_RESTORE_STATE,
-    LIGHT_SCHEMA,
+    LightOutput,
     LightType,
     _final_validate,
     light_schema,
@@ -50,6 +50,9 @@ LEGACY_MODE_TABLE = [
     ("RESTORE_AND_ON", True, True, True),
 ]
 
+# Every light type shares the restore rules
+_SCHEMA = light_schema(LightOutput, LightType.BINARY)
+
 
 @pytest.mark.parametrize(
     ("mode", "cold_boot_state", "restore_action", "save_enabled"), LEGACY_MODE_TABLE
@@ -69,7 +72,7 @@ def test_all_eight_legacy_modes_present() -> None:
 
 def test_restore_mode_and_restore_state_are_exclusive() -> None:
     with pytest.raises(cv.Invalid, match="restore"):
-        LIGHT_SCHEMA(
+        _SCHEMA(
             {
                 "name": "test",
                 CONF_RESTORE_MODE: "ALWAYS_ON",
@@ -79,7 +82,7 @@ def test_restore_mode_and_restore_state_are_exclusive() -> None:
 
 
 def test_neither_restore_key_required_or_defaulted() -> None:
-    config = LIGHT_SCHEMA({"name": "test"})
+    config = _SCHEMA({"name": "test"})
     assert CONF_RESTORE_MODE not in config
     assert CONF_RESTORE_STATE not in config
 
@@ -155,7 +158,7 @@ def test_restore_state_none_is_still_exclusive_with_restore_mode() -> None:
     # cv.Exclusive checks which keys are present, regardless of their resolved
     # value, so restore_state: none must still conflict with restore_mode:.
     with pytest.raises(cv.Invalid, match="restore"):
-        LIGHT_SCHEMA(
+        _SCHEMA(
             {
                 "name": "test",
                 CONF_RESTORE_MODE: "ALWAYS_ON",
@@ -375,7 +378,7 @@ def test_final_validate_warns_when_restore_mode_overrides_initial_state(
     # of configured lights, not once per light -- pass a one-element list, matching
     # the real call shape, not the single light's own config dict.
     config = [
-        LIGHT_SCHEMA(
+        _SCHEMA(
             {
                 "name": "test",
                 CONF_RESTORE_MODE: "ALWAYS_OFF",
@@ -393,7 +396,7 @@ def test_final_validate_does_not_warn_without_conflict(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     config = [
-        LIGHT_SCHEMA(
+        _SCHEMA(
             {
                 "name": "test",
                 CONF_RESTORE_MODE: "ALWAYS_OFF",

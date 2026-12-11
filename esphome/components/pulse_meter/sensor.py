@@ -88,8 +88,7 @@ async def to_code(config: ConfigType) -> None:
     cg.add(var.set_timeout_us(config[CONF_TIMEOUT]))
     cg.add(var.set_filter_mode(config[CONF_INTERNAL_FILTER_MODE]))
 
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_TOTAL, var.set_total_sensor)
+    await sensor.sub_sensors(config, hub=var)(CONF_TOTAL)
 
 
 automation.register_apply_action(

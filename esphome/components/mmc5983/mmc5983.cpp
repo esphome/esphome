@@ -55,9 +55,12 @@ void MMC5983Component::update() {
   //   data[4]: Zout[17:10]
   //   data[5]: Zout[9:2]
   //   data[6]: { Xout[1], Xout[0], Yout[1], Yout[0], Zout[1], Zout[0], 0, 0 }
-  PUBLISH_STATE(this->x_sensor_, convert_data_to_microtesla(data[0], data[1], (data[6] & 0b11000000) >> 6));
-  PUBLISH_STATE(this->y_sensor_, convert_data_to_microtesla(data[2], data[3], (data[6] & 0b00110000) >> 4));
-  PUBLISH_STATE(this->z_sensor_, convert_data_to_microtesla(data[4], data[5], (data[6] & 0b00001100) >> 2));
+  PUBLISH_STATE(this->field_strength_x_sensor_,
+                convert_data_to_microtesla(data[0], data[1], (data[6] & 0b11000000) >> 6));
+  PUBLISH_STATE(this->field_strength_y_sensor_,
+                convert_data_to_microtesla(data[2], data[3], (data[6] & 0b00110000) >> 4));
+  PUBLISH_STATE(this->field_strength_z_sensor_,
+                convert_data_to_microtesla(data[4], data[5], (data[6] & 0b00001100) >> 2));
 }
 
 void MMC5983Component::setup() {
@@ -110,9 +113,9 @@ void MMC5983Component::setup() {
 void MMC5983Component::dump_config() {
   ESP_LOGD(TAG, "MMC5983:");
   LOG_I2C_DEVICE(this);
-  LOG_SENSOR("  ", "X", this->x_sensor_);
-  LOG_SENSOR("  ", "Y", this->y_sensor_);
-  LOG_SENSOR("  ", "Z", this->z_sensor_);
+  LOG_SENSOR("  ", "X", this->field_strength_x_sensor_);
+  LOG_SENSOR("  ", "Y", this->field_strength_y_sensor_);
+  LOG_SENSOR("  ", "Z", this->field_strength_z_sensor_);
 }
 
 }  // namespace esphome::mmc5983

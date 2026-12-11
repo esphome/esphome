@@ -7,7 +7,7 @@
 
 namespace esphome::jsn_sr04t {
 
-enum Model {
+enum Model : uint8_t {
   JSN_SR04T,
   AJ_SR04M,
 };
@@ -16,7 +16,6 @@ class Jsnsr04tComponent final : public sensor::Sensor, public PollingComponent, 
  public:
   void set_model(Model model) { this->model_ = model; }
 
-  // ========== INTERNAL METHODS ==========
   void update() override;
   void loop() override;
   void dump_config() override;

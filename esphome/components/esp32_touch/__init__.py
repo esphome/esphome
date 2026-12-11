@@ -24,7 +24,6 @@ from esphome.const import (
     CONF_SLEEP_DURATION,
     CONF_VOLTAGE_ATTENUATION,
 )
-from esphome.core import TimePeriod
 from esphome.types import ConfigType
 
 _LOGGER = logging.getLogger(__name__)
@@ -244,12 +243,12 @@ CONFIG_SCHEMA = cv.All(
             cv.GenerateID(): cv.declare_id(ESP32TouchComponent),
             cv.Optional(CONF_SETUP_MODE, default=False): cv.boolean,
             # common options
-            cv.Optional(CONF_SLEEP_DURATION, default="27306us"): cv.All(
-                cv.positive_time_period, cv.Range(max=TimePeriod(microseconds=436906))
+            cv.Optional(CONF_SLEEP_DURATION, default="27306us"): cv.time_period_range(
+                cv.positive_time_period, max="436906us"
             ),
-            cv.Optional(CONF_MEASUREMENT_DURATION, default="8192us"): cv.All(
-                cv.positive_time_period, cv.Range(max=TimePeriod(microseconds=8192))
-            ),
+            cv.Optional(
+                CONF_MEASUREMENT_DURATION, default="8192us"
+            ): cv.time_period_range(cv.positive_time_period, max="8192us"),
             cv.Optional(CONF_LOW_VOLTAGE_REFERENCE, default="0.5V"): validate_voltage(
                 LOW_VOLTAGE_REFERENCE
             ),

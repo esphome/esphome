@@ -892,9 +892,10 @@ bool IT8951Display::rotate_coordinates_(int &x, int &y) {
 
 // --- Color / drawing ---------------------------------------------------------
 
+// Map an 8-bit grey (0-255) to the nearest of the panel's 16 levels (0-15).
+// The levels are at 0, 17, ..., 255; the multiply and shift is round(value / 17) without a division.
 static uint8_t quantize_8bit_to_nibble(uint8_t value) {
-  uint8_t nibble = static_cast<uint8_t>((static_cast<uint16_t>(value) + 8) >> 4);
-  return nibble > 0x0F ? 0x0F : nibble;
+  return static_cast<uint8_t>((static_cast<uint32_t>(value) * 241u + 2048u) >> 12);
 }
 
 static uint8_t color_to_nibble(const Color &color) {

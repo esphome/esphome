@@ -29,9 +29,10 @@ CONFIG_SCHEMA = cv.Schema(
 
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_HAIER_WATER_HEATER_ID])
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_PRIMARY_TEMPERATURE, hub.set_primary_temperature_sensor)
-    await sensors(CONF_SECONDARY_TEMPERATURE, hub.set_secondary_temperature_sensor)
-    await sensors(CONF_TARGET_TEMPERATURE, hub.set_target_temperature_sensor)
-    await sensors(CONF_ESTIMATED_HEATING_TIME, hub.set_estimated_heating_time_sensor)
-    await sensors(CONF_AVAILABLE_WATER, hub.set_available_water_sensor)
+    await sensor.sub_sensors(config, hub=hub).each(
+        CONF_PRIMARY_TEMPERATURE,
+        CONF_SECONDARY_TEMPERATURE,
+        CONF_TARGET_TEMPERATURE,
+        CONF_ESTIMATED_HEATING_TIME,
+        CONF_AVAILABLE_WATER,
+    )

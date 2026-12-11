@@ -105,6 +105,12 @@ void LightState::setup() {
 void LightState::dump_config() {
   ESP_LOGCONFIG(TAG, "Light '%s'", LOG_STR_ARG(this->get_log_name()));
   auto traits = this->get_traits();
+#ifndef USE_LIGHT_BRIGHTNESS
+  // Every light in this build is declared on/off only, so brightness and color requests are dropped
+  if (traits.supports_color_capability(ColorCapability::BRIGHTNESS)) {
+    ESP_LOGE(TAG, "  Has brightness but is LightType.BINARY");
+  }
+#else
   if (traits.supports_color_capability(ColorCapability::BRIGHTNESS)) {
 #ifdef USE_LIGHT_GAMMA_LUT
     // Read the stored gamma * 100 directly so dump_config does not pull in get_gamma_correct()
@@ -131,6 +137,7 @@ void LightState::dump_config() {
                   "  Max Mireds: %.1f",
                   traits.get_min_mireds(), traits.get_max_mireds());
   }
+#endif
 }
 void LightState::loop() {
   this->apply_effect_and_transformer_();

@@ -307,9 +307,8 @@ CONFIG_SCHEMA = cv.All(
             ),
             cv.Optional(CONF_VARIANT): cv.one_of(*VARIANTS, upper=True),
             cv.Optional(CONF_FRAMEWORK, default={}): ARDUINO_FRAMEWORK_SCHEMA,
-            cv.Optional(CONF_WATCHDOG_TIMEOUT, default="8388ms"): cv.All(
-                cv.positive_time_period_milliseconds,
-                cv.Range(max=cv.TimePeriod(milliseconds=8388)),
+            cv.Optional(CONF_WATCHDOG_TIMEOUT, default="8388ms"): cv.time_period_range(
+                cv.positive_time_period_milliseconds, max="8388ms"
             ),
             cv.Optional(CONF_ENABLE_FULL_PRINTF, default=False): cv.boolean,
         }

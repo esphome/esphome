@@ -5,6 +5,7 @@
 #include "esphome/core/application.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
+#include "esphome/core/progmem.h"
 
 #ifdef USE_PROVISIONING
 #include "esphome/components/provisioning/provisioning.h"
@@ -96,8 +97,6 @@ void ImprovBLEComponent::setup_characteristics() {
       this->incoming_data_.insert(this->incoming_data_.end(), data.begin(), data.end());
     }
   });
-  BLEDescriptor *rpc_descriptor = new BLE2902();
-  rpc->add_descriptor(rpc_descriptor);
 
   this->rpc_response_ = this->service_->create_characteristic(
       improv::RPC_RESULT_UUID, BLECharacteristic::PROPERTY_READ | BLECharacteristic::PROPERTY_NOTIFY);
@@ -106,8 +105,6 @@ void ImprovBLEComponent::setup_characteristics() {
 
   auto *capabilities_chr =
       this->service_->create_characteristic(improv::CAPABILITIES_UUID, BLECharacteristic::PROPERTY_READ);
-  BLEDescriptor *capabilities_descriptor = new BLE2902();
-  capabilities_chr->add_descriptor(capabilities_descriptor);
   uint8_t capabilities = 0x00;
 #ifdef USE_OUTPUT
   if (this->status_indicator_ != nullptr)
@@ -239,22 +236,9 @@ void ImprovBLEComponent::set_status_indicator_state_(bool state) {
 }
 
 #if ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_DEBUG
-const char *ImprovBLEComponent::state_to_string_(improv::State state) {
-  switch (state) {
-    case improv::STATE_STOPPED:
-      return "STOPPED";
-    case improv::STATE_AWAITING_AUTHORIZATION:
-      return "AWAITING_AUTHORIZATION";
-    case improv::STATE_AUTHORIZED:
-      return "AUTHORIZED";
-    case improv::STATE_PROVISIONING:
-      return "PROVISIONING";
-    case improv::STATE_PROVISIONED:
-      return "PROVISIONED";
-    default:
-      return "UNKNOWN";
-  }
-}
+// Indexed by improv::State
+PROGMEM_STRING_TABLE(StateStrings, "STOPPED", "AWAITING_AUTHORIZATION", "AUTHORIZED", "PROVISIONING", "PROVISIONED",
+                     "UNKNOWN");
 #endif
 
 bool ImprovBLEComponent::check_identify_() {
@@ -276,8 +260,8 @@ void ImprovBLEComponent::set_state_(improv::State state, bool update_advertising
   }
 
 #if ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_DEBUG
-  ESP_LOGD(TAG, "State transition: %s (0x%02X) -> %s (0x%02X)", this->state_to_string_(this->state_), this->state_,
-           this->state_to_string_(state), state);
+  ESP_LOGD(TAG, "State transition: %s (0x%02X) -> %s (0x%02X)", LOG_STR_ARG(StateStrings::get_log_str(this->state_)),
+           this->state_, LOG_STR_ARG(StateStrings::get_log_str(state)), state);
 #endif
   this->state_ = state;
   if (this->status_ != nullptr && (this->status_->get_value().empty() || this->status_->get_value()[0] != state)) {

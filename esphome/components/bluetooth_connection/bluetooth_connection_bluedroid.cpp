@@ -570,6 +570,8 @@ void BluedroidGattClient::stream_service_batch(BluetoothConnection &conn) {
           characteristic_resp.descriptors.init(total_desc_count);
           uint16_t desc_offset = 0;
           esp_gattc_descr_elem_t desc_result;
+          // Bluedroid files characteristics past CONFIG_BT_GATTC_MAX_CACHE_CHAR as descriptors of the last one kept
+          uint16_t dropped = 0;
           while (desc_offset < total_desc_count) {
             uint16_t dc = 1;
             auto desc_status = esp_ble_gattc_get_all_descr(this->gattc_if_, this->conn_id_, char_result.char_handle,
@@ -584,7 +586,15 @@ void BluedroidGattClient::stream_service_batch(BluetoothConnection &conn) {
             fill_gatt_uuid(descriptor_resp.uuid, descriptor_resp.short_uuid,
                            ble_device_base::ESPBTUUID::from_uuid(desc_result.uuid), use_efficient_uuids);
             descriptor_resp.handle = desc_result.handle;
+            if (desc_result.uuid.len == ESP_UUID_LEN_16 && desc_result.uuid.uuid.uuid16 == ESP_GATT_UUID_CHAR_DECLARE)
+              dropped++;
             desc_offset++;
+          }
+          if (dropped > 0) {
+            ESP_LOGW(TAG,
+                     "[%d] [%s] %u characteristics after handle 0x%x were dropped during discovery; raise esp32_ble "
+                     "max_discovered_characteristics",
+                     conn.connection_index_, conn.address_str_, dropped, char_result.char_handle);
           }
         }
         char_offset++;

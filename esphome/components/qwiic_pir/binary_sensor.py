@@ -1,4 +1,3 @@
-from esphome import core
 import esphome.codegen as cg
 from esphome.components import binary_sensor, i2c
 import esphome.config_validation as cv
@@ -29,9 +28,8 @@ CONFIG_SCHEMA = cv.All(
     )
     .extend(
         {
-            cv.Optional(CONF_DEBOUNCE): cv.All(
-                cv.time_period,
-                cv.Range(max=core.TimePeriod(milliseconds=65535)),
+            cv.Optional(CONF_DEBOUNCE): cv.time_period_range(
+                cv.time_period, max="65535ms"
             ),
             cv.Optional(CONF_DEBOUNCE_MODE, default="HYBRID"): cv.enum(
                 DEBOUNCE_MODE_OPTIONS, upper=True
