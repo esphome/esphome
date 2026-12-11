@@ -47,6 +47,26 @@ TEST(UpdateEntityUpdateAvailable, DeprecatedTriggerWithoutCallbacksDoesNothing) 
   TestUpdate update;
   update.get_update_available_trigger()->trigger(UpdateInfo{});
 }
+// A C++ listener on the legacy trigger, with no on_update_available, still fires when a platform notifies
+struct RecordAction final : Action<const UpdateInfo &> {
+  void play(const UpdateInfo &info) override {
+    this->calls++;
+    this->seen = info.latest_version;
+  }
+  int calls{0};
+  std::string seen;
+};
+
+TEST(UpdateEntityUpdateAvailable, NotifyReachesDeprecatedTriggerListener) {
+  TestUpdate update;
+  RecordAction action;
+  Automation<const UpdateInfo &> listener(update.get_update_available_trigger());
+  listener.add_action(&action);
+  update.set_latest("4.0.0");
+  update.notify();
+  EXPECT_EQ(action.calls, 1);
+  EXPECT_EQ(action.seen, "4.0.0");
+}
 #pragma GCC diagnostic pop
 
 }  // namespace esphome::update::testing

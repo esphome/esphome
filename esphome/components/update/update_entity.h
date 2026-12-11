@@ -59,6 +59,11 @@ class UpdateEntity : public EntityBase {
 
   /// Runs the on_update_available automations with the current update info
   void notify_update_available_() {
+    // Remove in 2027.7.0: the legacy trigger passes the info on to the callbacks itself
+    if (this->legacy_update_available_trigger_ != nullptr) {
+      this->legacy_update_available_trigger_->trigger(this->update_info_);
+      return;
+    }
 #ifdef USE_UPDATE_AVAILABLE_CALLBACK
     this->update_available_callback_.call(this->update_info_);
 #endif
