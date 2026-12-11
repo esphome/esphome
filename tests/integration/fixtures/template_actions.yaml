@@ -203,4 +203,4 @@ button:
     id: barrier
     on_press:
       - delay: 250ms
-      - logger.log: "barrier"
+      - logger.log: "BARRIER PASSED"
