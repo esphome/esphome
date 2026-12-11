@@ -4,3 +4,14 @@ output:
     pin: 4
     period: 15s
     restart_cycle_on_state_change: false
+  - platform: slow_pwm
+    id: test_slow_pwm_actions
+    period: 10s
+    state_change_action:
+      - logger.log:
+          format: "State %d"
+          args: [state]
+    turn_on_action:
+      - logger.log: "On"
+    turn_off_action:
+      - logger.log: "Off"
