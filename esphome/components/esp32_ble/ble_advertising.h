@@ -1,10 +1,10 @@
 #pragma once
 
 #include "esphome/core/defines.h"
+#include "esphome/core/helpers.h"
 #include "ble_uuid.h"
 
 #include <array>
-#include <functional>
 #include <span>
 #include <vector>
 
@@ -31,7 +31,12 @@ class BLEAdvertising {
   /// Give `uuid` and the service data the advertising packet; the rest moves to the scan response.
   void set_priority_uuid(ESPBTUUID uuid) { this->priority_uuid_ = uuid; }
   void clear_priority_uuid() { this->priority_uuid_ = {}; }
-  void register_raw_advertisement_callback(std::function<void(bool)> &&callback);
+  template<typename F> void register_raw_advertisement_callback(F &&callback) {
+    static_assert(
+        Callback<void(bool)>::fits_inline<F>(),
+        "pass a non-mutable lambda capturing at most one pointer, such as [this]; keep other state in members");
+    this->raw_advertisements_callbacks_.push_back(Callback<void(bool)>::create(std::forward<F>(callback)));
+  }
 
   void start();
   void stop();
@@ -62,7 +67,7 @@ class BLEAdvertising {
   esp_ble_adv_params_t advertising_params_;
   std::vector<ESPBTUUID> advertising_uuids_;
 
-  std::vector<std::function<void(bool)>> raw_advertisements_callbacks_;
+  std::vector<Callback<void(bool)>> raw_advertisements_callbacks_;
 
   const uint32_t advertising_cycle_time_;
   uint32_t last_advertisement_time_{0};
