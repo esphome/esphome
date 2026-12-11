@@ -743,7 +743,7 @@ def apply_static_function(
     id_: ID,
     return_type: SafeExpType,
     params: TemplateArgsType,
-    statements: list[str],
+    statements: list[str | Statement],
     share: bool = False,
     suffix: str = "fn",
 ) -> MockObj:
@@ -2355,19 +2355,24 @@ async def build_trigger_callback(
     return await _trigger_callback(plan, args, config, params, forward, call, parent)
 
 
-# Names a generated target declares, kept apart from user names by the prefix
+# Names a generated target declares
 _TARGET_OP = literal("esphome_op")
 _TARGET_GENERATION = literal("esphome_generation")
 _TARGET_RUN = literal("esphome_run")
 # A stoppable target copies each argument out of its pointer under the name the actions use
 _TARGET_ARG_PREFIX = "esphome_arg_"
-_TYPE_IDENTITY = cg.std_ns.class_("type_identity_t")
 _RETURN_FALSE = RawStatement("return false;")
 
 
-def _if(condition: MockObj, body: SafeExpType | Statement) -> str:
-    # A comparison of MockObj is already parenthesized
-    return f"if {condition}\n  {cg.statement(body)}"
+def _if(condition: MockObj, *body: SafeExpType | Statement) -> str:
+    """``if`` running ``body``, braced when it is more than one statement.
+
+    A MockObj comparison brings its own parentheses.
+    """
+    lines = "\n".join(f"  {cg.statement(line)}" for line in body)
+    if len(body) == 1:
+        return f"if {condition}\n{lines}"
+    return f"if {condition} {{\n{lines}\n}}"
 
 
 def _deref(name: str) -> UnaryOpExpression:
@@ -2390,15 +2395,16 @@ def _stoppable_target_statements(
         statements := _run_statements(plan[0])
     ):
         return None
-    ended = _if(_TARGET_GENERATION != _TARGET_RUN, _RETURN_FALSE)
+    stop_check = _if(_TARGET_GENERATION != _TARGET_RUN, _RETURN_FALSE)
     return [
         cg.statement(
             VariableDeclarationExpression(cg.uint8, "", _TARGET_GENERATION, static=True)
         ),
-        f"if {_TARGET_OP == TriggerTargetOp.TRIGGER_TARGET_OP_STOP} {{",
-        cg.statement(UnaryOpExpression("++", _TARGET_GENERATION)),
-        _RETURN_FALSE,
-        "}",
+        _if(
+            _TARGET_OP == TriggerTargetOp.TRIGGER_TARGET_OP_STOP,
+            UnaryOpExpression("++", _TARGET_GENERATION),
+            _RETURN_FALSE,
+        ),
         # Only a RunningTriggerTarget sends anything but trigger and stop
         *(
             [
@@ -2426,7 +2432,7 @@ def _stoppable_target_statements(
             )
             for type_, name in _apply_params(args)
         ),
-        *(ended if line == _STOP_CHECK else line for line in statements),
+        *(stop_check if line == _STOP_CHECK else line for line in statements),
         _RETURN_FALSE,
     ]
 
@@ -2472,13 +2478,16 @@ async def build_trigger_target(
         call = literal("trigger_target_automation")(
             automation, _TARGET_OP, *(literal(name) for _, name in args)
         )
-        statements = [f"return {call};"]
+        statements = [RawStatement(f"return {call};")]
     params = [
-        (TriggerTargetOp, str(_TARGET_OP)),
+        (TriggerTargetOp, _TARGET_OP),
         *(
             # type_identity_t makes const apply to a pointer type as a whole
             (
-                _TYPE_IDENTITY.template(type_).operator("const").operator("ptr"),
+                cg.std_ns.class_("type_identity_t")
+                .template(type_)
+                .operator("const")
+                .operator("ptr"),
                 f"{arg_prefix}{name}",
             )
             for type_, name in args

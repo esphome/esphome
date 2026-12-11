@@ -48,7 +48,7 @@ void (*first_step_hook)(int x){nullptr};  // NOLINT(cppcoreguidelines-avoid-non-
 bool stoppable_target(TriggerTargetOp op, const int *esphome_arg_x) {
   static uint8_t esphome_generation;
   if (op == TriggerTargetOp::TRIGGER_TARGET_OP_STOP) {
-    esphome_generation++;
+    ++esphome_generation;
     return false;
   }
   const uint8_t esphome_run = esphome_generation;
