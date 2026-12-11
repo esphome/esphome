@@ -81,6 +81,8 @@ class TuyaUART final : public Tuya, public uart::UARTDevice {
   void set_status_pin(InternalGPIOPin *status_pin) { this->status_pin_ = status_pin; }
   void set_heartbeat(bool heartbeat) { this->heartbeat_ = heartbeat; }
   void set_datapoint_ack(bool datapoint_ack) { this->datapoint_ack_ = datapoint_ack; }
+  /// false for an MCU that does not answer the datapoint query: the initialization ends without it.
+  void set_datapoint_query(bool datapoint_query) { this->datapoint_query_ = datapoint_query; }
 #ifdef USE_TUYA_MCU_WATCHDOG
   void set_mcu_watchdog(uint8_t missed_heartbeats) { this->watchdog_missed_heartbeats_ = missed_heartbeats; }
 #endif
@@ -119,6 +121,8 @@ class TuyaUART final : public Tuya, public uart::UARTDevice {
   void start_init_retry_();
   void log_init_failure_();
   void clear_warning_();
+  void start_datapoint_step_();
+  void finish_init_();
   void start_network_status_();
   void send_wifi_status_();
   void resend_wifi_status_();
@@ -178,6 +182,7 @@ class TuyaUART final : public Tuya, public uart::UARTDevice {
   bool resent_{false};
   bool heartbeat_{true};
   bool datapoint_ack_{false};
+  bool datapoint_query_{true};
   LengthFrameReader<MAX_FRAME_SIZE, TuyaFrame> reader_;
 };
 

@@ -34,6 +34,7 @@ CONF_FORCE_TIME_SYNC = "force_time_sync"
 CONF_MCU_WATCHDOG = "mcu_watchdog"
 CONF_MISSED_HEARTBEATS = "missed_heartbeats"
 CONF_DATAPOINT_ACK = "datapoint_ack"
+CONF_DATAPOINT_QUERY = "datapoint_query"
 
 ACTION_REBOOT = "reboot"
 
@@ -140,6 +141,7 @@ UART_SCHEMA = cv.All(
             cv.Optional(CONF_STATUS_PIN): pins.gpio_output_pin_schema,
             cv.Optional(CONF_HEARTBEAT, default=True): cv.boolean,
             cv.Optional(CONF_DATAPOINT_ACK, default=False): cv.boolean,
+            cv.Optional(CONF_DATAPOINT_QUERY, default=True): cv.boolean,
             cv.Optional(CONF_MCU_WATCHDOG): MCU_WATCHDOG_SCHEMA,
         }
     ).extend(uart.UART_DEVICE_SCHEMA),
@@ -190,6 +192,8 @@ async def to_code(config: ConfigType | AutoLoad) -> None:
         cg.add(var.set_heartbeat(False))
     if config[CONF_DATAPOINT_ACK]:
         cg.add(var.set_datapoint_ack(True))
+    if not config[CONF_DATAPOINT_QUERY]:
+        cg.add(var.set_datapoint_query(False))
     if watchdog := config.get(CONF_MCU_WATCHDOG):
         cg.add_define("USE_TUYA_MCU_WATCHDOG")
         cg.add(var.set_mcu_watchdog(watchdog[CONF_MISSED_HEARTBEATS]))
