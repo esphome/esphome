@@ -33,3 +33,8 @@ select:
   - platform: ld2410s
     response_speed:
       name: Response Speed
+
+button:
+  - platform: ld2410s
+    factory_reset:
+      name: Factory Reset
