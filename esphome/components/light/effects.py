@@ -210,8 +210,9 @@ async def automation_effect_to_code(config, effect_id):
     var = cg.new_Pvariable(effect_id, config[CONF_NAME])
     cg.add(
         var.set_sequence(
+            # Changing the effect from inside the sequence stops it, which ends the rest
             await automation.build_trigger_target(
-                [], config[CONF_SEQUENCE], checks_running=True
+                [], config[CONF_SEQUENCE], checks_running=True, stoppable=True
             )
         )
     )

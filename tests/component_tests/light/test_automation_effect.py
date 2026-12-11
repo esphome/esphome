@@ -1,4 +1,4 @@
-"""Code generated for automation effects: with a delay, only inline actions, and one using its own id."""
+"""Code generated for automation effects: with a delay, inline actions, and one using its own id."""
 
 from __future__ import annotations
 
@@ -48,6 +48,14 @@ def test_inline_sequence_is_a_plain_function(main_cpp: str) -> None:
     assert "if (esphome__op == ::TriggerTargetOp::TRIGGER_TARGET_OP_TRIGGER)" in body
     assert "Automation" not in body
     assert main_cpp.count("Automation<>();") == 1
+
+
+def test_inline_steps_end_once_the_effect_stops(main_cpp: str) -> None:
+    """Changing the effect from inside a sequence of inline steps ends the rest, as the Automation did."""
+    body = _target_body(main_cpp, "Steps")
+    assert "esphome__generation++;" in body
+    assert "if (esphome__generation != esphome__run)" in body
+    assert "Automation" not in body
 
 
 def test_sequence_can_reference_its_own_effect(main_cpp: str) -> None:

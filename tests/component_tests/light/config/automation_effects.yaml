@@ -28,6 +28,11 @@ light:
           sequence:
             - logger.log: step
       - automation:
+          name: Steps
+          sequence:
+            - logger.log: first
+            - logger.log: second
+      - automation:
           name: Self
           sequence:
             - lambda: 'ESP_LOGD("test", "index %u", (unsigned) id(self_effect)->get_current_index());'
