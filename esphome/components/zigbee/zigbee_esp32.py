@@ -3,9 +3,16 @@ import logging
 import re
 from typing import Any
 
+import voluptuous
+
 from esphome import automation
 import esphome.codegen as cg
-from esphome.components.const import CONF_MANUFACTURER
+from esphome.components.const import (
+    CONF_DEVICE_TYPE,
+    CONF_MANUFACTURER,
+    CONF_ROLE,
+    CONF_SCALE,
+)
 from esphome.components.esp32 import (
     CONF_PARTITIONS,
     DOMAIN as ESP32_DOMAIN,
@@ -37,7 +44,7 @@ from esphome.const import (
     DEVICE_CLASS_OUTLET,
     DEVICE_CLASS_VOLTAGE,
 )
-from esphome.core import CORE
+from esphome.core import CORE, EsphomeError, Lambda
 from esphome.coroutine import CoroPriority, coroutine_with_priority
 from esphome.cpp_generator import MockObj
 import esphome.final_validate as fv
@@ -47,8 +54,14 @@ from .const import (
     ANALOG_APPTYPE,
     BACNET_UNIT_NO_UNITS,
     BACNET_UNITS,
+    CONF_ACCESS,
+    CONF_ATTRIBUTE_ID,
+    CONF_ATTRIBUTES,
     CONF_CLUSTER,
+    CONF_CLUSTER_ID,
+    CONF_CLUSTERS,
     CONF_ENDPOINT,
+    CONF_MAX_EP_NUMBER,
     CONF_POWER_SOURCE,
     CONF_REPORT,
     CONF_ROUTER,
@@ -60,28 +73,23 @@ from .const import (
     KEY_ZIGBEE_AREA_STR,
     KEY_ZIGBEE_VERSION_STR,
     POWER_SOURCE,
+    REPORT,
     ZigbeeAttribute,
     ZigbeeComponent,
     ZigbeeNumber,
 )
 from .const_esp32 import (
-    ACCESS,
     ALLOWED_UNITS,
     ATTR_ACCESS,
     ATTR_TYPE,
     CLUSTER_ID,
+    CLUSTER_ID_BY_VALUE,
     CLUSTER_ROLE,
-    CONF_ATTRIBUTE_ID,
-    CONF_ATTRIBUTES,
-    CONF_CLUSTERS,
     CONNECT,
     DEVICE_ID,
-    DEVICE_TYPE,
     DEVICE_TYPES_WITH_HELPER_CASES,
     KEY_ZIGBEE_ATTRIBUTES,
     KEY_ZIGBEE_EP,
-    ROLE,
-    SCALE,
 )
 from .zigbee_ep_esp32 import (
     ANALOG_INPUT_EP,
@@ -99,6 +107,16 @@ from .zigbee_ep_esp32 import (
 _LOGGER = logging.getLogger(__name__)
 
 
+def get_zb_str(value: str) -> str:
+    value = cv.string(value)
+    length = len(value.encode("utf-8"))
+    if length > 254:
+        raise cv.Invalid(
+            "String attributes must not exceed 254 UTF-8 bytes",
+        )
+    return bytes([length]).decode("utf-8") + value
+
+
 def get_c_size(bits: str, options: list[int]) -> str:
     return str([n for n in options if n >= int(bits)][0])
 
@@ -111,7 +129,7 @@ def get_c_type(attr_type: str) -> Any | None:
     if attr_type == "DOUBLE":
         return cg.double
     if "STRING" in attr_type:
-        return cg.std_string
+        return cg.const_char_ptr
     test = re.match(r"^(DATA|UINT|MAP|ENUM)(\d{1,2})$", attr_type)
     if test:
         return getattr(cg, "uint" + get_c_size(test.group(2), [8, 16, 32, 64]))
@@ -127,13 +145,15 @@ def get_cv_by_type(attr_type: str) -> Any | None:
     if attr_type in ["SINGLE", "DOUBLE"]:
         return cv.float_
     if "STRING" in attr_type:
-        return cv.string
+        return get_zb_str
     test = re.match(r"^(DATA|UINT|MAP|ENUM)(\d{1,2})$", attr_type)
     if test:
-        return cv.positive_int
+        max_int = 2 ** int(test.group(2)) - 1
+        return cv.int_range(0, max_int)
     test = re.match(r"^INT(\d{1,2})$", attr_type)
     if test:
-        return cv.int_
+        max_int = 2 ** (int(test.group(1)) - 1)
+        return cv.int_range(-max_int, max_int - 1)
     raise cv.Invalid(f"Zigbee: type {attr_type} not supported or implemented")
 
 
@@ -214,7 +234,6 @@ def setup_attributes(config: ConfigType, clusters: list[dict[str, Any]]) -> None
                     config[CONF_NAME].encode("ascii", "ignore").decode()
                 )  # or use unidecode
                 attr[CONF_VALUE] = str(name)
-                attr[CONF_MAX_LENGTH] = len(str(name))
             if attr.get(CONNECT):  # connect device
                 if (report := config.get(CONF_REPORT, "default")) not in (
                     "default",
@@ -246,8 +265,8 @@ def validate_sensor_esp32(config: ConfigType) -> ConfigType:
                 f"Device class '{dev_class}' requires one of units {', '.join(ep[ALLOWED_UNITS])}."
             )
         for attr in ep[CONF_CLUSTERS][0][CONF_ATTRIBUTES]:
-            if isinstance(attr.get(SCALE), dict):
-                attr[SCALE] = attr[SCALE][unit]
+            if isinstance(attr.get(CONF_SCALE), dict):
+                attr[CONF_SCALE] = attr[CONF_SCALE][unit]
             if isinstance(attr.get(CONF_LAMBDA), dict):
                 attr[CONF_LAMBDA] = attr[CONF_LAMBDA][unit]
     elif config[CONF_CLUSTER] == "power_config":
@@ -262,14 +281,14 @@ def validate_sensor_esp32(config: ConfigType) -> ConfigType:
                 f"unit_of_measurement to be one of {', '.join(allowed_units)}.",
                 path=[CONF_UNIT_OF_MEASUREMENT],
             )
-        cl = {CONF_ID: "POWER_CONFIG", ROLE: "SERVER"}
+        cl = {CONF_CLUSTER_ID: "POWER_CONFIG", CONF_ROLE: "SERVER"}
         if dev_class == DEVICE_CLASS_BATTERY:
             cl[CONF_ATTRIBUTES] = [
                 {
                     CONF_ATTRIBUTE_ID: 0x0021,
                     CONF_TYPE: "UINT8",
                     CONNECT: True,
-                    SCALE: 2,  # in 0.5%
+                    CONF_SCALE: 2,  # in 0.5%
                 }
             ]
         elif dev_class == DEVICE_CLASS_VOLTAGE:
@@ -278,8 +297,8 @@ def validate_sensor_esp32(config: ConfigType) -> ConfigType:
                     CONF_ATTRIBUTE_ID: 0x0020,
                     CONF_TYPE: "UINT8",
                     CONNECT: True,
-                    SCALE: 0.01 if unit == "mV" else 10,  # in 100mV
-                    ACCESS: ATTR_ACCESS["READ"] | ATTR_ACCESS["REPORT"],  # 5
+                    CONF_SCALE: 0.01 if unit == "mV" else 10,  # in 100mV
+                    CONF_ACCESS: ATTR_ACCESS["READ"] | ATTR_ACCESS["REPORT"],  # 5
                 }
             ]
         if config.get(CONF_ENDPOINT):
@@ -388,7 +407,7 @@ def validate_switch_esp32(config: ConfigType) -> ConfigType:
     if config[CONF_CLUSTER] == "on_off":
         ep = copy.deepcopy(SWITCH_EP_CONFIGS["on_off"])
         if config.get(CONF_DEVICE_CLASS) == DEVICE_CLASS_OUTLET:
-            ep[DEVICE_TYPE] = "MAINS_POWER_OUTLET"
+            ep[CONF_DEVICE_TYPE] = "MAINS_POWER_OUTLET"
     else:
         if config.get(CONF_DEVICE_CLASS) == DEVICE_CLASS_OUTLET:
             _LOGGER.warning(
@@ -409,6 +428,109 @@ def validate_light_esp32(config: ConfigType) -> ConfigType:
                 f"Zigbee option '{key}' is not supported on lights yet", path=[key]
             )
     return config
+
+
+def _validate_endpoint(config: ConfigType) -> ConfigType:
+    add_ep(config, config.get(CONF_NUMBER), CONF_DEVICE_TYPE in config)
+    clusters = [
+        (cl[CONF_CLUSTER_ID], cl[CONF_ROLE]) for cl in config.get(CONF_CLUSTERS, [])
+    ]
+    duplicates = [f"{cl[0]}({cl[1]})" for cl in set(clusters) if clusters.count(cl) > 1]
+    if duplicates:
+        raise cv.Invalid(f"Clusters {', '.join(duplicates)} defined more than once")
+    return config
+
+
+def _validate_cluster(config):
+    cluster_id = config[CONF_CLUSTER_ID]
+    if isinstance(cluster_id, int) and cluster_id >= 0xFC00:
+        for attr in config.get(CONF_ATTRIBUTES, []):
+            if CONF_ACCESS not in attr:
+                raise cv.Invalid(
+                    f"Attribute {attr[CONF_ATTRIBUTE_ID]} in custom cluster requires '{CONF_ACCESS}'."
+                )
+    attr_ids = [attr[CONF_ATTRIBUTE_ID] for attr in config.get(CONF_ATTRIBUTES, [])]
+    duplicates = [str(attr) for attr in set(attr_ids) if attr_ids.count(attr) > 1]
+    if duplicates:
+        raise cv.Invalid(f"Attributes {', '.join(duplicates)} defined more than once")
+    return config
+
+
+def _validate_custom_attribute(config):
+    validate_attributes(config)
+    if config.get(CONF_REPORT) in ["enable", "force"]:
+        if CONF_ACCESS in config:
+            config[CONF_ACCESS] = (
+                ATTR_ACCESS[config[CONF_ACCESS]] | ATTR_ACCESS["REPORT"]
+            )
+        elif CONF_ID not in config:
+            raise cv.Invalid(
+                f"{CONF_REPORT} can only be used together with {CONF_ACCESS} or {CONF_ID}",
+                path=[CONF_REPORT],
+            )
+    if (length := config.get(CONF_MAX_LENGTH)) and config[CONF_TYPE] != "STRING":
+        raise cv.Invalid(
+            f"{CONF_MAX_LENGTH} can only be used together with type 'string'",
+            path=[CONF_MAX_LENGTH],
+        )
+    if (
+        length
+        and (value := config.get(CONF_VALUE))
+        and (len(value.encode("utf-8")) > length)
+    ):
+        raise cv.Invalid(
+            f"'{value}' does not fit in string length '{length}' defined by {CONF_MAX_LENGTH}",
+            path=[CONF_MAX_LENGTH],
+        )
+    return config
+
+
+_ESP32_ATTRIBUTE_SCHEMA = cv.Schema(
+    {
+        cv.Optional(CONF_ID): cv.declare_id(ZigbeeAttribute),
+        cv.Required(CONF_ATTRIBUTE_ID): cv.uint16_t,
+        cv.Required(CONF_TYPE): cv.enum(ATTR_TYPE, upper=True),
+        cv.Optional(CONF_ACCESS): cv.enum(ATTR_ACCESS, upper=True),
+        cv.Optional(CONF_VALUE): cv.valid,
+        cv.Optional(CONF_REPORT): cv.enum(REPORT, lower=True),
+        cv.Optional(CONF_MAX_LENGTH): cv.int_range(1, 254),
+    }
+)
+
+
+_ESP32_CLUSTER_SCHEMA = cv.Schema(
+    {
+        cv.Required(CONF_CLUSTER_ID): cv.Any(
+            cv.enum(CLUSTER_ID, upper=True),
+            cv.enum(CLUSTER_ID_BY_VALUE),
+            cv.int_range(0xFC00, 0xFFFF),
+        ),
+        cv.Optional(CONF_ROLE, default="SERVER"): cv.one_of(
+            "SERVER", "CLIENT", upper=True
+        ),
+        cv.Optional(CONF_ATTRIBUTES): cv.ensure_list(
+            _ESP32_ATTRIBUTE_SCHEMA,
+            _validate_custom_attribute,
+        ),
+    },
+)
+
+
+ESP32_ENDPOINT_SCHEMA = cv.All(
+    cv.Schema(
+        {
+            cv.Required(CONF_NUMBER): cv.int_range(1, CONF_MAX_EP_NUMBER),
+            cv.Optional(CONF_DEVICE_TYPE): cv.Any(
+                cv.enum(DEVICE_ID, upper=True), cv.int_range(0xFFF0, 0xFFFF)
+            ),
+            cv.Optional(CONF_CLUSTERS): cv.ensure_list(
+                _ESP32_CLUSTER_SCHEMA,
+                _validate_cluster,
+            ),
+        },
+    ),
+    _validate_endpoint,
+)
 
 
 def zigbee_require_vfs_select(config: ConfigType) -> ConfigType:
@@ -433,10 +555,12 @@ async def _zigbee_add_sdkconfigs(config: ConfigType) -> None:
 
 def add_zigbee_defines(ep_dict: dict[int, dict]) -> None:
     for ep in ep_dict.values():
-        if (device_type := ep.get(DEVICE_TYPE)) in DEVICE_TYPES_WITH_HELPER_CASES:
+        if (device_type := ep.get(CONF_DEVICE_TYPE)) in DEVICE_TYPES_WITH_HELPER_CASES:
             cg.add_define(f"USE_ZB_DEVICE_{device_type}")
         for cluster in ep.get(CONF_CLUSTERS, []):
-            if (cluster_id := cluster[CONF_ID]) in CLUSTER_ID and cluster_id not in (
+            if (
+                cluster_id := cluster[CONF_CLUSTER_ID]
+            ) in CLUSTER_ID and cluster_id not in (
                 "BASIC",
                 "IDENTIFY",
             ):
@@ -450,13 +574,13 @@ async def attributes_to_code(
         if attr.get(CONF_ID) is None:
             cg.add(
                 var.add_attr(
+                    cg.TemplateArguments(get_c_type(attr[CONF_TYPE])),
                     ep_num,
-                    CLUSTER_ID.get(cl[CONF_ID], cl[CONF_ID]),
-                    CLUSTER_ROLE[cl[ROLE]],
+                    CLUSTER_ID.get(cl[CONF_CLUSTER_ID], cl[CONF_CLUSTER_ID]),
+                    CLUSTER_ROLE[cl[CONF_ROLE]],
                     attr[CONF_ATTRIBUTE_ID],
-                    attr.get(CONF_MAX_LENGTH, 0),
                     ATTR_TYPE[attr[CONF_TYPE]],
-                    attr.get(ACCESS, 0),
+                    attr.get(CONF_ACCESS, 0),
                     attr[CONF_VALUE],
                 )
             )
@@ -465,17 +589,23 @@ async def attributes_to_code(
             attr[CONF_ID],
             var,
             ep_num,
-            CLUSTER_ID.get(cl[CONF_ID], cl[CONF_ID]),
-            CLUSTER_ROLE[cl[ROLE]],
+            CLUSTER_ID.get(cl[CONF_CLUSTER_ID], cl[CONF_CLUSTER_ID]),
+            CLUSTER_ROLE[cl[CONF_ROLE]],
             attr[CONF_ATTRIBUTE_ID],
             ATTR_TYPE[attr[CONF_TYPE]],
-            attr.get(SCALE, 1),
-            attr.get(CONF_MAX_LENGTH, 0),
+            attr.get(CONF_SCALE, 1),
+            attr.get(CONF_MAX_LENGTH, 254),
         )
         await cg.register_component(attr_var, attr)
 
         template_arg = cg.TemplateArguments(get_c_type(attr[CONF_TYPE]))
-        cg.add(attr_var.add_attr(template_arg, attr.get(ACCESS, 0), attr[CONF_VALUE]))
+        cg.add(
+            attr_var.add_attr(
+                template_arg,
+                attr.get(CONF_ACCESS, 0),
+                attr[CONF_VALUE],
+            )
+        )
         if CONF_REPORT in attr:
             cg.add(attr_var.set_report(attr[CONF_REPORT]))
 
@@ -523,13 +653,17 @@ async def esp32_to_code(config: ConfigType) -> "MockObj":
         )
     )
     for ep_num, ep in ep_dict.items():
-        cg.add(var.create_default_cluster(ep_num, DEVICE_ID[ep[DEVICE_TYPE]]))
+        cg.add(
+            var.create_default_cluster(
+                ep_num, DEVICE_ID.get(ep[CONF_DEVICE_TYPE], ep[CONF_DEVICE_TYPE])
+            )
+        )
         for cl in ep.get(CONF_CLUSTERS, []):
             cg.add(
                 var.add_cluster(
                     ep_num,
-                    CLUSTER_ID.get(cl[CONF_ID], cl[CONF_ID]),
-                    CLUSTER_ROLE[cl[ROLE]],
+                    CLUSTER_ID.get(cl[CONF_CLUSTER_ID], cl[CONF_CLUSTER_ID]),
+                    CLUSTER_ROLE[cl[CONF_ROLE]],
                 )
             )
             await attributes_to_code(var, ep_num, cl)
@@ -572,6 +706,17 @@ async def add_light(entity: cg.MockObj, config: ConfigType) -> None:
     """Placeholder: lights are not exposed over Zigbee yet."""
 
 
+def find_attr(id):
+    zb_data = CORE.data.get(KEY_ZIGBEE, {})
+    ep_dict: dict[int, dict] = zb_data.get(KEY_ZIGBEE_EP, {})
+    for ep in ep_dict.values():
+        for cl in ep.get(CONF_CLUSTERS, []):
+            for attr in cl.get(CONF_ATTRIBUTES, []):
+                if attr.get(CONF_ID) == id:
+                    return attr
+    raise EsphomeError(f"Zigbee: Cannot find attribute {id}.")
+
+
 ZIGBEE_ACTION_SCHEMA_ESP32 = automation.maybe_simple_id(
     cv.All(
         cv.Schema(
@@ -588,3 +733,45 @@ automation.register_apply_action(
     ZIGBEE_ACTION_SCHEMA_ESP32,
     automation.ApplyCall("report()"),
 )
+
+ZIGBEE_ATTRIBUTE_ACTION_SCHEMA = cv.Schema(
+    {
+        cv.Required(CONF_ID): cv.use_id(ZigbeeAttribute),
+    }
+)
+
+ZIGBEE_SET_ATTR_SCHEMA = cv.All(
+    automation.maybe_simple_id(
+        ZIGBEE_ATTRIBUTE_ACTION_SCHEMA.extend(
+            cv.Schema(
+                {
+                    cv.Required(CONF_VALUE): cv.templatable(cv.valid),
+                }
+            ),
+        )
+    ),
+)
+
+
+@automation.register_action(
+    "zigbee.setAttr", automation.ApplyAction, ZIGBEE_SET_ATTR_SCHEMA, synchronous=True
+)
+async def zigbee_set_attr_to_code(config, action_id, template_arg, args):
+    attr_type = find_attr(config[CONF_ID])[CONF_TYPE]
+    template_arg = cg.TemplateArguments(
+        get_c_type(attr_type),
+        template_arg.args if template_arg.args.args else None,
+    )
+    parent = automation.parent_ref(await cg.get_variable(config[CONF_ID]))
+    value = config[CONF_VALUE]
+    if isinstance(value, Lambda):
+        value = await automation.call_user_lambda(value, args, get_c_type(attr_type))
+    else:
+        try:
+            value = get_cv_by_type(attr_type)(value)
+            if isinstance(value, str):
+                value = value[1:]  # remove length as it is added later
+        except voluptuous.error.Invalid as e:
+            raise EsphomeError(e) from e
+    text = str(cg.statement(parent.set_attr(value)))
+    return automation.apply_statements_action(action_id, template_arg, args, [text])

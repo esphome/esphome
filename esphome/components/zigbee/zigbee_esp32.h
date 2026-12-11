@@ -29,7 +29,8 @@ static constexpr uint8_t MAX_ZB_QUEUE_SIZE = 32;
       .radio_mode = ESP_ZIGBEE_RADIO_MODE_NATIVE, \
   }
 
-uint8_t *get_zcl_string(const char *str, uint8_t max_size, bool use_max_size = false);
+uint8_t *get_zcl_string(const char *str, uint8_t max_size = 254);
+void get_zcl_string(const char *str, uint8_t max_size, uint8_t *storage);
 
 class ZigbeeAttributeInterface {
  public:
@@ -56,11 +57,11 @@ class ZigbeeComponent final : public Component {
 
   template<typename T>
   void add_attr(ZigbeeAttributeInterface *attr, uint8_t endpoint_id, uint16_t cluster_id, uint8_t role,
-                uint16_t attr_id, uint8_t max_size, uint8_t attr_type, uint8_t attr_access, T value);
+                uint16_t attr_id, uint8_t attr_type, uint8_t attr_access, T value);
 
   template<typename T>
-  void add_attr(uint8_t endpoint_id, uint16_t cluster_id, uint8_t role, uint16_t attr_id, uint8_t max_size,
-                uint8_t attr_type, uint8_t attr_access, T value);
+  void add_attr(uint8_t endpoint_id, uint16_t cluster_id, uint8_t role, uint16_t attr_id, uint8_t attr_type,
+                uint8_t attr_access, T value);
 
   static bool app_signal_handler(const ezb_app_signal_t *app_signal);
   static void esp_zigbee_alarm_bdb_commissioning(ezb_bdb_comm_mode_mask_t mode);
@@ -103,7 +104,7 @@ class ZigbeeComponent final : public Component {
   void reset_parent_link_failures_();
   template<typename T>
   void add_attr_(ZigbeeAttributeInterface *attr, uint8_t endpoint_id, uint16_t cluster_id, uint8_t role,
-                 uint16_t attr_id, uint8_t attr_type, uint8_t attr_access, T *value_p);
+                 uint16_t attr_id, uint8_t attr_type, uint8_t attr_access, const T *value_p);
   void handle_attribute_(ezb_zcl_message_info_t info, ezb_zcl_attribute_t attribute);
   // attributes_ will be used during operation in zigbee callbacks to update the attribute values and trigger
   // automations
@@ -136,23 +137,17 @@ class ZigbeeComponent final : public Component {
 
 template<typename T>
 void ZigbeeComponent::add_attr(uint8_t endpoint_id, uint16_t cluster_id, uint8_t role, uint16_t attr_id,
-                               uint8_t max_size, uint8_t attr_type, uint8_t attr_access, T value) {
-  this->add_attr<T>(nullptr, endpoint_id, cluster_id, role, attr_id, max_size, attr_type, attr_access, value);
+                               uint8_t attr_type, uint8_t attr_access, T value) {
+  this->add_attr<T>(nullptr, endpoint_id, cluster_id, role, attr_id, attr_type, attr_access, value);
 }
 
 template<typename T>
 void ZigbeeComponent::add_attr(ZigbeeAttributeInterface *attr, uint8_t endpoint_id, uint16_t cluster_id, uint8_t role,
-                               uint16_t attr_id, uint8_t max_size, uint8_t attr_type, uint8_t attr_access, T value) {
-  // The size byte of the zcl_str must be set to the maximum value,
-  // even though the initial string may be shorter.
+                               uint16_t attr_id, uint8_t attr_type, uint8_t attr_access, T value) {
   if constexpr (std::is_same<T, std::string>::value) {
-    auto zcl_str = get_zcl_string(value.c_str(), max_size, true);
-    add_attr_(attr, endpoint_id, cluster_id, role, attr_id, attr_type, attr_access, zcl_str);
-    delete[] zcl_str;
-  } else if constexpr (std::is_convertible<T, const char *>::value) {
-    auto zcl_str = get_zcl_string(value, max_size, true);
-    add_attr_(attr, endpoint_id, cluster_id, role, attr_id, attr_type, attr_access, zcl_str);
-    delete[] zcl_str;
+    add_attr_(attr, endpoint_id, cluster_id, role, attr_id, attr_type, attr_access, value.c_str());
+  } else if constexpr ((std::is_convertible<T, const char *>::value)) {
+    add_attr_(attr, endpoint_id, cluster_id, role, attr_id, attr_type, attr_access, value);
   } else {
     add_attr_(attr, endpoint_id, cluster_id, role, attr_id, attr_type, attr_access, &value);
   }
@@ -160,7 +155,7 @@ void ZigbeeComponent::add_attr(ZigbeeAttributeInterface *attr, uint8_t endpoint_
 
 template<typename T>
 void ZigbeeComponent::add_attr_(ZigbeeAttributeInterface *attr, uint8_t endpoint_id, uint16_t cluster_id, uint8_t role,
-                                uint16_t attr_id, uint8_t attr_type, uint8_t attr_access, T *value_p) {
+                                uint16_t attr_id, uint8_t attr_type, uint8_t attr_access, const T *value_p) {
   ezb_af_ep_desc_t ep_desc = ezb_af_device_get_endpoint_desc(this->dev_desc_, endpoint_id);
   if (ep_desc == NULL) {
     return;
