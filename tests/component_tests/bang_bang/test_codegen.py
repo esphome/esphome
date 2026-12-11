@@ -26,6 +26,9 @@ def test_stoppable_action_keeps_its_automation(
     assert _target(main_cpp, "set_heat_action")[0].startswith(
         "trigger_target_automation<(&"
     )
-    assert _target(main_cpp, "set_idle_action")[0].startswith("trigger_target_call<")
+    idle, idle_body = _target(main_cpp, "set_idle_action")
+    assert idle.startswith("trigger_target_call<")
+    assert 'ESP_LOGD("main", "idle");' in idle_body
+    assert "Automation" not in idle_body
     assert "heater->set_supports_heat(true);" in main_cpp
     assert "heater->set_cool_action(" not in main_cpp
