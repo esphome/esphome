@@ -54,7 +54,8 @@ async def test_template_set_actions(
         client.number_command(number.key, 42.5)
         assert (await number_state).state == 42.5
         await waiter.wait(number_log, timeout=2.0)
-        assert loop.time() - sent >= 0.2
+        # The host scheduler truncates to whole milliseconds
+        assert loop.time() - sent >= 0.19
 
         for value in TEXT_VALUES:
             text_log = waiter.expect(f"text set_action len={len(value)} [{value}]")
