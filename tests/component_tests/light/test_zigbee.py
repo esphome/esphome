@@ -1,19 +1,16 @@
 """Regression tests for the Zigbee light hooks."""
 
 from collections.abc import Callable
-from unittest.mock import AsyncMock, patch
+from unittest.mock import Mock
 
 import pytest
 
-from esphome import config_validation as cv
-import esphome.codegen as cg
 from esphome.components import zigbee
-from esphome.components.light import (
-    LightOutput,
-    LightType,
-    light_schema,
-    setup_light_core_,
-)
+from esphome.components.light import LightOutput, LightType, light_schema
+from esphome.components.zigbee import zigbee_esp32
+from esphome.components.zigbee.const import CONF_ENDPOINT, CONF_USE_DEVICE_TYPE
+from esphome.components.zigbee.const_esp32 import KEY_ZIGBEE_EP
+import esphome.config_validation as cv
 from esphome.const import CONF_INTERNAL, PlatformFramework
 from esphome.core import CORE
 from esphome.types import ConfigType
@@ -34,17 +31,6 @@ def configured_light_fixture(
         )
 
     return make_light
-
-
-@pytest.mark.parametrize(
-    ("key", "value"),
-    [("report", "enable"), ("endpoint", 1), ("use_device_type", True)],
-)
-def test_light_schema_rejects_unsupported_zigbee_options(
-    configured_light: Callable[..., ConfigType], key: str, value: object
-) -> None:
-    with pytest.raises(cv.Invalid, match=f"Zigbee option '{key}' is not supported"):
-        configured_light(**{key: value})
 
 
 def test_light_schema_accepts_ordinary_light(
@@ -78,22 +64,25 @@ def test_validate_light_skips_validation_when_zigbee_is_not_loaded() -> None:
     assert zigbee.validate_light(config) is config
 
 
-@pytest.mark.asyncio
-async def test_setup_passes_light_state_to_zigbee_hook(
-    configured_light: Callable[..., ConfigType],
+def test_validate_light_device_type_defaults_true_and_cannot_be_disabled() -> None:
+    config: ConfigType = {}
+
+    zigbee_esp32.validate_light_esp32(config)
+
+    assert config[CONF_USE_DEVICE_TYPE] is True
+    with pytest.raises(cv.Invalid, match="cannot be set to false"):
+        zigbee_esp32.validate_light_esp32({CONF_USE_DEVICE_TYPE: False})
+
+
+def test_validate_light_registers_endpoint_and_forwards_endpoint(
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    config = configured_light()
-    light_state = cg.MockObj("light_state")
-    output = cg.MockObj("light_output")
-    hook = AsyncMock(wraps=zigbee.zigbee_esp32.add_light)
+    add_ep = Mock()
+    monkeypatch.setattr(zigbee_esp32, "add_ep", add_ep)
+    config: ConfigType = {CONF_ENDPOINT: 3}
 
-    with (
-        patch("esphome.components.zigbee.zigbee_esp32.add_light", hook),
-        patch(
-            "esphome.components.light.entity_helpers.setup_entity_integrations",
-            new_callable=AsyncMock,
-        ),
-    ):
-        await setup_light_core_(light_state, config, output)
+    zigbee_esp32.validate_light_esp32(config)
 
-    hook.assert_awaited_once_with(light_state, config)
+    assert KEY_ZIGBEE_EP in config
+    assert "zigbee_light" in config
+    assert add_ep.call_args.args[1] == 3

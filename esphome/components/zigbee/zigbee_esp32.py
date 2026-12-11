@@ -55,6 +55,7 @@ from .const import (
     CONF_SLEEPY,
     CONF_USE_DEVICE_TYPE,
     CONF_ZIGBEE_ID,
+    CONF_ZIGBEE_LIGHT,
     CONF_ZIGBEE_NUMBER,
     KEY_ZIGBEE,
     KEY_ZIGBEE_AREA_STR,
@@ -62,6 +63,7 @@ from .const import (
     POWER_SOURCE,
     ZigbeeAttribute,
     ZigbeeComponent,
+    ZigbeeLight,
     ZigbeeNumber,
 )
 from .const_esp32 import (
@@ -204,7 +206,7 @@ def final_validate_esp32(config: ConfigType) -> ConfigType:
 
 def setup_attributes(config: ConfigType, clusters: list[dict[str, Any]]) -> None:
     for cl in clusters:
-        for attr in cl[CONF_ATTRIBUTES]:
+        for attr in cl.get(CONF_ATTRIBUTES, []):
             if (
                 attr[CONF_ATTRIBUTE_ID] == 0x1C
                 and CONF_VALUE not in attr
@@ -333,6 +335,26 @@ def validate_sensor_esp32(config: ConfigType) -> ConfigType:
     return config
 
 
+def _register_attribute_ep(
+    config: ConfigType,
+    ep: dict[str, Any],
+    id_key: str,
+    cls: cg.MockObjClass,
+) -> ConfigType:
+    ep_ref: dict[str, Any] = {}
+    config[KEY_ZIGBEE_EP] = ep_ref
+    setup_attributes(config, ep[CONF_CLUSTERS])
+    add_ep(
+        ep,
+        config.get(CONF_ENDPOINT),
+        config.get(CONF_USE_DEVICE_TYPE),
+        ep_ref=ep_ref,
+    )
+    config[id_key] = cv.declare_id(cls)(None)
+    config[CONF_ZIGBEE_ID] = cv.use_id(ZigbeeComponent)(None)
+    return config
+
+
 def validate_number_esp32(config: ConfigType) -> ConfigType:
     # get application type from device class and meas unit
     # if none get BACNET unit from meas unit
@@ -356,15 +378,7 @@ def validate_number_esp32(config: ConfigType) -> ConfigType:
             CONF_TYPE: "ENUM16",
         },
     )
-    ep_ref: dict[str, Any] = {}
-    config[KEY_ZIGBEE_EP] = ep_ref
-    setup_attributes(config, ep[CONF_CLUSTERS])
-    add_ep(
-        ep, config.get(CONF_ENDPOINT), config.get(CONF_USE_DEVICE_TYPE), ep_ref=ep_ref
-    )
-    config[CONF_ZIGBEE_NUMBER] = cv.declare_id(ZigbeeNumber)(None)
-    config[CONF_ZIGBEE_ID] = cv.use_id(ZigbeeComponent)(None)
-    return config
+    return _register_attribute_ep(config, ep, CONF_ZIGBEE_NUMBER, ZigbeeNumber)
 
 
 def validate_binary_sensor_esp32(config: ConfigType) -> ConfigType:
@@ -402,13 +416,36 @@ def validate_switch_esp32(config: ConfigType) -> ConfigType:
 
 
 def validate_light_esp32(config: ConfigType) -> ConfigType:
-    # Implemented in #22283
-    for key in (CONF_USE_DEVICE_TYPE, CONF_REPORT, CONF_ENDPOINT):
-        if key in config:
-            raise cv.Invalid(
-                f"Zigbee option '{key}' is not supported on lights yet", path=[key]
-            )
-    return config
+    if CONF_USE_DEVICE_TYPE not in config:
+        config[CONF_USE_DEVICE_TYPE] = True
+    elif not config[CONF_USE_DEVICE_TYPE]:
+        raise cv.Invalid(
+            f"'{CONF_USE_DEVICE_TYPE}' cannot be set to false for lights",
+            path=[CONF_USE_DEVICE_TYPE],
+        )
+    ep = {
+        DEVICE_TYPE: "CUSTOM_GATEWAY",
+        CONF_CLUSTERS: [
+            {
+                CONF_ID: "ON_OFF",
+                ROLE: "SERVER",
+                CONF_ATTRIBUTES: [
+                    {CONF_ATTRIBUTE_ID: 0x4000, CONF_TYPE: "BOOL", CONF_VALUE: True},
+                    {CONF_ATTRIBUTE_ID: 0x4001, CONF_TYPE: "UINT16", CONF_VALUE: 0},
+                    {CONF_ATTRIBUTE_ID: 0x4002, CONF_TYPE: "UINT16", CONF_VALUE: 0},
+                ],
+            },
+            {
+                CONF_ID: "GROUPS",
+                ROLE: "SERVER",
+            },
+            {
+                CONF_ID: "SCENES",
+                ROLE: "SERVER",
+            },
+        ],
+    }
+    return _register_attribute_ep(config, ep, CONF_ZIGBEE_LIGHT, ZigbeeLight)
 
 
 def zigbee_require_vfs_select(config: ConfigType) -> ConfigType:
@@ -483,7 +520,7 @@ async def attributes_to_code(
 async def esp32_to_code(config: ConfigType) -> "MockObj":
     add_idf_component(
         name="espressif/esp-zigbee-lib",
-        ref="2.0.5",
+        ref="2.1.1",
     )
 
     # Zigbee's crypto platform uses AES-CCM directly.
@@ -552,13 +589,16 @@ async def add_component(entity: cg.MockObj, config: ConfigType) -> None:
             cg.add(zb_attr.connect(template_arg, entity))
 
 
-async def add_number(entity: cg.MockObj, config: ConfigType) -> None:
+async def _add_attribute_entity(
+    entity: cg.MockObj, config: ConfigType, id_key: str, *args: Any
+) -> None:
     zb = await cg.get_variable(config[CONF_ZIGBEE_ID])
     var = cg.new_Pvariable(
-        config[CONF_ZIGBEE_NUMBER],
+        config[id_key],
         zb,
         config[KEY_ZIGBEE_EP][CONF_NUMBER],
         entity,
+        *args,
     )
     await cg.register_component(var, {})
     if (report := config.get(CONF_REPORT, "default")) not in (
@@ -568,8 +608,15 @@ async def add_number(entity: cg.MockObj, config: ConfigType) -> None:
         cg.add(var.set_report(report))
 
 
+async def add_number(entity: cg.MockObj, config: ConfigType) -> None:
+    await _add_attribute_entity(entity, config, CONF_ZIGBEE_NUMBER)
+
+
 async def add_light(entity: cg.MockObj, config: ConfigType) -> None:
-    """Placeholder: lights are not exposed over Zigbee yet."""
+    await _add_attribute_entity(entity, config, CONF_ZIGBEE_LIGHT)
+    # level and color control clusters are added in setup
+    cg.add_define("USE_ZB_CLUSTER_LEVEL")
+    cg.add_define("USE_ZB_CLUSTER_COLOR_CONTROL")
 
 
 ZIGBEE_ACTION_SCHEMA_ESP32 = automation.maybe_simple_id(
