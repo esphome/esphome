@@ -1,4 +1,4 @@
-"""Integration test for an automation light effect that turns its own light off midway."""
+"""Integration test for automation light effects that are stopped midway."""
 
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ async def test_light_automation_effect_stops_itself(
     run_compiled: RunCompiledFunction,
     api_client_connected: APIClientConnectedFactory,
 ) -> None:
-    """Turning the light off from the effect stops the effect before its remaining steps."""
+    """Turning the light off stops the effect before its remaining steps."""
     waiter = LineWaiter()
 
     async with (
@@ -32,14 +32,25 @@ async def test_light_automation_effect_stops_itself(
         # Without the obstacle the sequence runs to its end, again on every loop pass
         client.light_command(key=light.key, state=True, effect="Check")
         await waiter.wait_count("EFFECT REST", 1)
-        off = waiter.count("LIGHT OFF")
         client.light_command(key=light.key, state=False)
-        await waiter.wait_count("LIGHT OFF", off + 1)
+        await waiter.wait_count("LIGHT OFF", 1)
         rest = waiter.count("EFFECT REST")
 
+        # The effect turns its own light off
         client.switch_command(obstacle.key, True)
         client.light_command(key=light.key, state=True, effect="Check")
-        await waiter.wait_count("LIGHT OFF", off + 2)
-        # The remaining step would run in the same loop pass as the stop
-        await asyncio.sleep(0.3)
+        await waiter.wait_count("LIGHT OFF", 2)
+        client.switch_command(obstacle.key, False)
+        await waiter.wait_count("OBSTACLE OFF", 1)
         assert waiter.count("EFFECT REST") == rest
+
+        # A sequence that waits starts again only after it ends
+        client.light_command(key=light.key, state=True, effect="Slow")
+        await waiter.wait_count("SLOW START", 2)
+        assert waiter.count("SLOW END") == 1
+        client.light_command(key=light.key, state=False)
+        await waiter.wait_count("LIGHT OFF", 3)
+        # Past the end of the delay the stopped sequence was waiting on
+        await asyncio.sleep(1.2)
+        assert waiter.count("SLOW END") == 1
+        assert waiter.count("SLOW START") == 2

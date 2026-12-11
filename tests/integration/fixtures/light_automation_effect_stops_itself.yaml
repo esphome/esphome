@@ -10,6 +10,9 @@ switch:
     name: "Obstacle"
     id: obstacle
     optimistic: true
+    # Handled after any step a stopped effect would still run
+    on_turn_off:
+      - logger.log: "OBSTACLE OFF"
 
 output:
   - platform: template
@@ -18,7 +21,6 @@ output:
     write_action:
       - lambda: ""
 
-# The effect turns its own light off when the obstacle is on, so its last step must not run
 light:
   - platform: binary
     name: "Test Light"
@@ -27,6 +29,7 @@ light:
     on_turn_off:
       - logger.log: "LIGHT OFF"
     effects:
+      # Turns its own light off when the obstacle is on, so its last step must not run
       - automation:
           name: "Check"
           sequence:
@@ -36,3 +39,10 @@ light:
                 then:
                   - light.turn_off: test_light
             - logger.log: "EFFECT REST"
+      # Not restarted while it waits, and stopped by turning the light off
+      - automation:
+          name: "Slow"
+          sequence:
+            - logger.log: "SLOW START"
+            - delay: 1s
+            - logger.log: "SLOW END"
