@@ -6,6 +6,7 @@
 #include "esphome/core/defines.h"
 #include "esphome/core/component.h"
 #include "esphome/core/helpers.h"
+#include "transfer_callback.h"
 #include <vector>
 #include "usb/usb_host.h"
 #include <freertos/FreeRTOS.h>
@@ -84,24 +85,12 @@ static constexpr size_t USB_EVENT_QUEUE_SIZE = 32;   // Size of event queue betw
 static constexpr size_t USB_TASK_STACK_SIZE = 4096;  // Stack size for USB task (same as ESP-IDF USB examples)
 static constexpr UBaseType_t USB_TASK_PRIORITY = 5;  // Higher priority than main loop (tskIDLE_PRIORITY + 5)
 
-// used to report a transfer status
-struct TransferStatus {
-  uint8_t *data;
-  size_t data_len;
-  void *user_data;
-  uint16_t error_code;
-  uint8_t endpoint;
-  bool success;
-};
-
-using transfer_cb_t = std::function<void(const TransferStatus &)>;
-
 class USBClient;
 
 // struct used to capture all data needed for a transfer
 struct TransferRequest {
   usb_transfer_t *transfer;
-  transfer_cb_t callback;
+  TransferCallback callback;
   TransferStatus status;
   USBClient *client;
 };
@@ -166,13 +155,23 @@ class USBClient : public Component {
   float get_setup_priority() const override { return setup_priority::IO; }
   void on_opened(uint8_t addr);
   void on_removed(usb_device_handle_t handle);
-  bool transfer_in(uint8_t ep_address, const transfer_cb_t &callback, uint16_t length);
-  bool transfer_out(uint8_t ep_address, const transfer_cb_t &callback, const uint8_t *data, uint16_t length);
+  /// The callback runs on the USB task. A lambda that captures at most one pointer, such as `this`, is
+  /// stored in the transfer slot; anything larger is deprecated and allocates on every transfer.
+  template<typename F> bool transfer_in(uint8_t ep_address, F &&callback, uint16_t length) {
+    return this->transfer_in_(ep_address, internal::make_transfer_callback(std::forward<F>(callback)), length);
+  }
+  template<typename F> bool transfer_out(uint8_t ep_address, F &&callback, const uint8_t *data, uint16_t length) {
+    return this->transfer_out_(ep_address, internal::make_transfer_callback(std::forward<F>(callback)), data, length);
+  }
+  template<typename F>
+  bool control_transfer(uint8_t type, uint8_t request, uint16_t value, uint16_t index, F &&callback,
+                        const std::vector<uint8_t> &data = {}) {
+    return this->control_transfer_(type, request, value, index,
+                                   internal::make_transfer_callback(std::forward<F>(callback)), data);
+  }
   void dump_config() override;
   void release_trq(TransferRequest *trq);
   trq_bitmask_t get_trq_in_use() const { return trq_in_use_; }
-  bool control_transfer(uint8_t type, uint8_t request, uint16_t value, uint16_t index, const transfer_cb_t &callback,
-                        const std::vector<uint8_t> &data = {});
   void set_manufacturer_filter(const char16_t *manufacturer) { this->manufacturer_filter_ = manufacturer; }
   void set_product_filter(const char16_t *product) { this->product_filter_ = product; }
   /// A device matches when any of its interfaces carries exactly this iInterface string.
@@ -205,6 +204,11 @@ class USBClient : public Component {
   EventPool<UsbEvent, USB_EVENT_QUEUE_SIZE - 1> event_pool;
 
  protected:
+  // Each takes ownership of the callback: on failure it is freed before returning
+  bool transfer_in_(uint8_t ep_address, TransferCallback callback, uint16_t length);
+  bool transfer_out_(uint8_t ep_address, TransferCallback callback, const uint8_t *data, uint16_t length);
+  bool control_transfer_(uint8_t type, uint8_t request, uint16_t value, uint16_t index, TransferCallback callback,
+                         const std::vector<uint8_t> &data);
   // Process USB events from the queue. Returns true if any work was done.
   // Subclasses should call this instead of USBClient::loop() to combine
   // with their own work check for a single disable_loop() decision.

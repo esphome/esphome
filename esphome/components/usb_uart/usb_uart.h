@@ -235,6 +235,8 @@ class USBUartChannelBase : public uart::UARTComponent, public Parented<USBUartCo
   LazyCallbackManager<void(bool)> settings_applied_callback_;
   CdcEps cdc_dev_{};
   StringRef debug_prefix_{};
+  // The chunk the output transfer in flight is sending
+  UsbOutputChunk *output_chunk_{nullptr};
   // 4-byte fields
   uint32_t flush_timeout_ms_{100};
   // 1-byte fields (no padding between groups)

@@ -267,7 +267,8 @@ void USBUartComponent::start_input(USBUartChannelBase *channel) {
     return;
   const auto *ep = channel->cdc_dev_.in_ep;
   // CALLBACK CONTEXT: This lambda is executed in USB task via transfer_callback
-  auto callback = [this, channel](const usb_host::TransferStatus &status) {
+  auto callback = [channel](const usb_host::TransferStatus &status) {
+    auto *self = channel->get_parent();
     ESP_LOGV(TAG, "Transfer result: length: %u; status %X", status.data_len, status.error_code);
     if (!status.success) {
       ESP_LOGE(TAG, "Input transfer failed, status=%s", esp_err_to_name(status.error_code));
@@ -278,10 +279,10 @@ void USBUartComponent::start_input(USBUartChannelBase *channel) {
 
     if (!channel->dummy_receiver_ && status.data_len > 0) {
       // Allocate a chunk from the pool
-      UsbDataChunk *chunk = this->chunk_pool_.allocate();
+      UsbDataChunk *chunk = self->chunk_pool_.allocate();
       if (chunk == nullptr) {
         // No chunks available - queue is full or we're out of memory
-        this->usb_data_queue_.increment_dropped_count();
+        self->usb_data_queue_.increment_dropped_count();
         // Mark input as not started so we can retry
         channel->input_started_.store(false);
         return;
@@ -295,10 +296,10 @@ void USBUartComponent::start_input(USBUartChannelBase *channel) {
       // Push to lock-free queue for main loop processing
       // Push always succeeds: pool is sized to queue capacity (SIZE-1), so if
       // allocate() returned non-null, the queue cannot be full.
-      this->usb_data_queue_.push(chunk);
+      self->usb_data_queue_.push(chunk);
 
       // Re-enable component loop to process the queued data
-      this->enable_loop_soon_any_context();
+      self->enable_loop_soon_any_context();
 
       // Wake main loop immediately to process USB data
       App.wake_loop_threadsafe();
@@ -307,8 +308,9 @@ void USBUartComponent::start_input(USBUartChannelBase *channel) {
     // On success, restart input immediately from USB task for performance
     // The lock-free queue will handle backpressure
     channel->input_started_.store(false);
-    this->start_input(channel);
+    self->start_input(channel);
   };
+  static_assert(usb_host::TransferCallback::fits_inline<decltype(callback)>());
   if (!this->transfer_in(ep->bEndpointAddress, callback, ep->wMaxPacketSize)) {
     ESP_LOGE(TAG, "IN transfer submission failed for ep=0x%02X", ep->bEndpointAddress);
     channel->input_started_.store(false);
@@ -339,19 +341,22 @@ void USBUartComponent::start_output(USBUartChannelBase *channel) {
   // CALLBACK CONTEXT: This lambda is executed in the USB task via transfer_callback.
   // It releases the chunk, clears the flag, and directly restarts output without
   // going through defer() — eliminating one full main-loop-wakeup cycle of latency.
-  auto callback = [this, channel, chunk](const usb_host::TransferStatus &status) {
+  auto callback = [channel](const usb_host::TransferStatus &status) {
     if (!status.success) {
       ESP_LOGW(TAG, "Output transfer failed: status %X", status.error_code);
     } else {
       ESP_LOGV(TAG, "Output Transfer result: length: %u; status %X", status.data_len, status.error_code);
     }
-    channel->output_pool_.release(chunk);
+    channel->output_pool_.release(channel->output_chunk_);
     channel->output_started_.store(false, std::memory_order_release);
     // Restart directly from USB task — safe because output_queue_ is lock-free
     // and transfer_out() uses thread-safe atomic slot allocation.
-    this->start_output(channel);
+    channel->get_parent()->start_output(channel);
   };
 
+  static_assert(usb_host::TransferCallback::fits_inline<decltype(callback)>());
+  // Set before the submit, so the callback sees it; output_started_ keeps one chunk in flight
+  channel->output_chunk_ = chunk;
   const auto len = chunk->length;
   if (!this->transfer_out(ep->bEndpointAddress, callback, chunk->data, len)) {
     // Transfer submission failed — return chunk and release flag so callers can retry.
@@ -615,38 +620,36 @@ void USBUartComponent::start_config_(ConfigMode mode) {
 void USBUartComponent::config_transfer_(uint8_t type, uint8_t request, uint16_t value, uint16_t index,
                                         const std::vector<uint8_t> &data, uint8_t *dest) {
   this->cfg_done_.store(0);
-  // Members, not captures: a lambda holding more than `this` outgrows std::function's inline
-  // storage and would allocate on every step
+  // Members, not captures: a transfer callback holding more than one pointer allocates
   this->cfg_read_dest_ = dest;
   this->cfg_read_len_ = data.size();
   // The completion callback runs in the USB-task context: it only records the result and
   // wakes the loop. The next transfer is issued from run_config_machine_() on the loop thread.
-  bool submitted = this->control_transfer(
-      type, request, value, index,
-      [this](const usb_host::TransferStatus &status) {
-        this->cfg_ok_ = status.success;
-        if (!status.success) {
-          ESP_LOGW(TAG, "Config control transfer failed: %s", esp_err_to_name(status.error_code));
-        } else {
-          // The buffer and its length both start with the setup packet
-          const uint8_t *payload = status.data + usb_host::SETUP_PACKET_SIZE;
-          const size_t received =
-              status.data_len > usb_host::SETUP_PACKET_SIZE ? status.data_len - usb_host::SETUP_PACKET_SIZE : 0;
-          if (this->cfg_read_dest_ == nullptr) {
-            memcpy(this->cfg_response_, payload, std::min(received, sizeof(this->cfg_response_)));
-          } else if (received == this->cfg_read_len_) {
-            memcpy(this->cfg_read_dest_, payload, received);
-          } else {
-            ESP_LOGW(TAG, "Config read returned %zu of %zu bytes", received, this->cfg_read_len_);
-            this->cfg_ok_ = false;
-          }
-        }
-        // Release: publishes cfg_ok_ and the reply before the loop observes cfg_done_.
-        this->cfg_done_.store(1, std::memory_order_release);
-        this->enable_loop_soon_any_context();
-        App.wake_loop_threadsafe();
-      },
-      data);
+  auto callback = [this](const usb_host::TransferStatus &status) {
+    this->cfg_ok_ = status.success;
+    if (!status.success) {
+      ESP_LOGW(TAG, "Config control transfer failed: %s", esp_err_to_name(status.error_code));
+    } else {
+      // The buffer and its length both start with the setup packet
+      const uint8_t *payload = status.data + usb_host::SETUP_PACKET_SIZE;
+      const size_t received =
+          status.data_len > usb_host::SETUP_PACKET_SIZE ? status.data_len - usb_host::SETUP_PACKET_SIZE : 0;
+      if (this->cfg_read_dest_ == nullptr) {
+        memcpy(this->cfg_response_, payload, std::min(received, sizeof(this->cfg_response_)));
+      } else if (received == this->cfg_read_len_) {
+        memcpy(this->cfg_read_dest_, payload, received);
+      } else {
+        ESP_LOGW(TAG, "Config read returned %zu of %zu bytes", received, this->cfg_read_len_);
+        this->cfg_ok_ = false;
+      }
+    }
+    // Release: publishes cfg_ok_ and the reply before the loop observes cfg_done_.
+    this->cfg_done_.store(1, std::memory_order_release);
+    this->enable_loop_soon_any_context();
+    App.wake_loop_threadsafe();
+  };
+  static_assert(usb_host::TransferCallback::fits_inline<decltype(callback)>());
+  bool submitted = this->control_transfer(type, request, value, index, callback, data);
   if (!submitted) {
     // Submission failed (e.g. no free transfer request). No callback will fire, so synthesize
     // a failed completion here so the state machine advances/aborts instead of hanging.

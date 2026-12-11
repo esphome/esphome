@@ -576,9 +576,8 @@ static void control_callback(const usb_transfer_t *xfer) {
   trq->status.data_len = xfer->actual_num_bytes;
 
   // Execute callback in USB task context
-  if (trq->callback != nullptr) {
-    trq->callback(trq->status);
-  }
+  if (trq->callback.fn_ != nullptr)
+    trq->callback.call(trq->status);
 
   // Release transfer slot immediately in USB task
   // The release_trq() uses thread-safe atomic operations
@@ -642,11 +641,15 @@ void USBClient::disconnect() {
 
 // THREAD CONTEXT: Called from main loop thread only
 // - Used for device configuration and control operations
-bool USBClient::control_transfer(uint8_t type, uint8_t request, uint16_t value, uint16_t index,
-                                 const transfer_cb_t &callback, const std::vector<uint8_t> &data) {
+bool USBClient::control_transfer_(uint8_t type, uint8_t request, uint16_t value, uint16_t index,
+                                  TransferCallback callback, const std::vector<uint8_t> &data) {
   auto *trq = this->get_trq_();
-  if (trq == nullptr)
+  if (trq == nullptr) {
+    internal::free_if_boxed(callback);
     return false;
+  }
+  // Set first, so every failure below frees it through release_trq()
+  trq->callback = callback;
   auto length = data.size();
   if (length > trq->transfer->data_buffer_size - SETUP_PACKET_SIZE) {
     ESP_LOGE(TAG, "Control transfer data size too large: %u > %u", length,
@@ -664,7 +667,6 @@ bool USBClient::control_transfer(uint8_t type, uint8_t request, uint16_t value, 
   if (length != 0 && !(type & USB_DIR_IN)) {
     memcpy(trq->transfer->data_buffer + SETUP_PACKET_SIZE, data.data(), length);
   }
-  trq->callback = callback;
   trq->transfer->bEndpointAddress = type & USB_DIR_MASK;
   trq->transfer->num_bytes = static_cast<int>(length + SETUP_PACKET_SIZE);
   trq->transfer->callback = reinterpret_cast<usb_transfer_cb_t>(control_callback);
@@ -688,9 +690,8 @@ static void transfer_callback(usb_transfer_t *xfer) {
 
   // Always execute callback in USB task context
   // Callbacks should be fast and non-blocking (e.g., copy data to queue)
-  if (trq->callback != nullptr) {
-    trq->callback(trq->status);
-  }
+  if (trq->callback.fn_ != nullptr)
+    trq->callback.call(trq->status);
 
   // Release transfer slot AFTER callback completes to prevent slot exhaustion
   // This is critical for high-throughput transfers (e.g., USB UART at 115200 baud)
@@ -710,18 +711,20 @@ static void transfer_callback(usb_transfer_t *xfer) {
  *
  * @throws None.
  */
-bool USBClient::transfer_in(uint8_t ep_address, const transfer_cb_t &callback, uint16_t length) {
+bool USBClient::transfer_in_(uint8_t ep_address, TransferCallback callback, uint16_t length) {
   auto *trq = this->get_trq_();
   if (trq == nullptr) {
     ESP_LOGE(TAG, "Too many requests queued");
+    internal::free_if_boxed(callback);
     return false;
   }
+  // Set first, so every failure below frees it through release_trq()
+  trq->callback = callback;
   if (length > trq->transfer->data_buffer_size) {
     ESP_LOGE(TAG, "transfer_in: data length %u exceeds buffer size %u", length, trq->transfer->data_buffer_size);
     this->release_trq(trq);
     return false;
   }
-  trq->callback = callback;
   trq->transfer->callback = transfer_callback;
   trq->transfer->bEndpointAddress = ep_address | USB_DIR_IN;
   trq->transfer->num_bytes = length;
@@ -751,18 +754,20 @@ bool USBClient::transfer_in(uint8_t ep_address, const transfer_cb_t &callback, u
  *
  * @throws None.
  */
-bool USBClient::transfer_out(uint8_t ep_address, const transfer_cb_t &callback, const uint8_t *data, uint16_t length) {
+bool USBClient::transfer_out_(uint8_t ep_address, TransferCallback callback, const uint8_t *data, uint16_t length) {
   auto *trq = this->get_trq_();
   if (trq == nullptr) {
     ESP_LOGE(TAG, "Too many requests queued");
+    internal::free_if_boxed(callback);
     return false;
   }
+  // Set first, so every failure below frees it through release_trq()
+  trq->callback = callback;
   if (length > trq->transfer->data_buffer_size) {
     ESP_LOGE(TAG, "transfer_out: data length %u exceeds buffer size %u", length, trq->transfer->data_buffer_size);
     this->release_trq(trq);
     return false;
   }
-  trq->callback = callback;
   trq->transfer->callback = transfer_callback;
   trq->transfer->bEndpointAddress = ep_address | USB_DIR_OUT;
   trq->transfer->num_bytes = length;
@@ -808,6 +813,9 @@ void USBClient::release_trq(TransferRequest *trq) {
     ESP_LOGE(TAG, "Invalid TransferRequest pointer");
     return;
   }
+
+  // The slot is still ours, so its box is freed exactly once
+  internal::free_if_boxed(trq->callback);
 
   // Atomically clear the bit to mark slot as available
   // fetch_and with inverted bitmask clears the bit atomically
