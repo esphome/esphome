@@ -483,7 +483,7 @@ async def attributes_to_code(
 async def esp32_to_code(config: ConfigType) -> "MockObj":
     add_idf_component(
         name="espressif/esp-zigbee-lib",
-        ref="2.0.5",
+        ref="2.1.1",
     )
 
     # Zigbee's crypto platform uses AES-CCM directly.

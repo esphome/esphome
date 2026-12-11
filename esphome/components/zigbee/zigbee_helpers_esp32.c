@@ -387,6 +387,10 @@ ezb_zcl_cluster_desc_t esphome_zb_default_cluster_dscr_create(uint16_t cluster_i
     case EZB_ZCL_CLUSTER_ID_ELECTRICAL_MEASUREMENT:
       return ezb_zcl_electrical_measurement_create_cluster_desc(NULL, role_mask);
 #endif
+#ifdef USE_ZB_CLUSTER_DIAGNOSTICS
+    case EZB_ZCL_CLUSTER_ID_DIAGNOSTICS:
+      return ezb_zcl_diagnostics_create_cluster_desc(NULL, role_mask);
+#endif
 #ifdef USE_ZB_CLUSTER_TOUCHLINK_COMMISSIONING
     case EZB_ZCL_CLUSTER_ID_TOUCHLINK_COMMISSIONING:
       return ezb_zcl_touchlink_commissioning_create_cluster_desc(NULL, role_mask);
@@ -594,6 +598,10 @@ ezb_err_t esphome_zb_cluster_add_attr(uint16_t cluster_id, ezb_zcl_cluster_desc_
 #ifdef USE_ZB_CLUSTER_ELECTRICAL_MEASUREMENT
     case EZB_ZCL_CLUSTER_ID_ELECTRICAL_MEASUREMENT:
       return ezb_zcl_electrical_measurement_cluster_desc_add_attr(cluster_desc, attr_id, value_p);
+#endif
+#ifdef USE_ZB_CLUSTER_DIAGNOSTICS
+    case EZB_ZCL_CLUSTER_ID_DIAGNOSTICS:
+      return ezb_zcl_diagnostics_cluster_desc_add_attr(cluster_desc, attr_id, value_p);
 #endif
 #ifdef USE_ZB_CLUSTER_TOUCHLINK_COMMISSIONING
     case EZB_ZCL_CLUSTER_ID_TOUCHLINK_COMMISSIONING:
