@@ -2,14 +2,13 @@
 
 #include "esphome/components/esp32_ble/ble_uuid.h"
 #include "esphome/components/bytebuffer/bytebuffer.h"
+#include "esphome/core/helpers.h"
 
 #ifdef USE_ESP32
 
 #include <esp_gatt_defs.h>
 #include <esp_gatts_api.h>
 #include <span>
-#include <functional>
-#include <memory>
 
 namespace esphome::esp32_ble_server {
 
@@ -37,10 +36,13 @@ class BLEDescriptor {
   bool is_created() { return this->state_ == CREATED; }
   bool is_failed() { return this->state_ == FAILED; }
 
-  // Direct callback registration - only allocates when callback is set
-  void on_write(std::function<void(std::span<const uint8_t>, uint16_t)> &&callback) {
-    this->on_write_callback_ =
-        std::make_unique<std::function<void(std::span<const uint8_t>, uint16_t)>>(std::move(callback));
+  // Direct callback registration
+  template<typename F> void on_write(F &&callback) {
+    using WriteCallback = Callback<void(std::span<const uint8_t>, uint16_t)>;
+    static_assert(
+        WriteCallback::fits_inline<F>(),
+        "pass a non-mutable lambda capturing at most one pointer, such as [this]; keep other state in members");
+    this->on_write_callback_ = WriteCallback::create(std::forward<F>(callback));
   }
 
  protected:
@@ -50,7 +52,7 @@ class BLEDescriptor {
 
   esp_attr_value_t value_{};
 
-  std::unique_ptr<std::function<void(std::span<const uint8_t>, uint16_t)>> on_write_callback_;
+  Callback<void(std::span<const uint8_t>, uint16_t)> on_write_callback_{};
 
   esp_gatt_perm_t permissions_;
 
