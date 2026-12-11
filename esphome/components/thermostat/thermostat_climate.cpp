@@ -90,8 +90,12 @@ void ThermostatClimate::refresh() {
   this->switch_to_fan_mode_(this->fan_mode.value_or(climate::CLIMATE_FAN_ON), false);
   this->switch_to_swing_mode_(this->swing_mode, false);
   this->switch_to_humidity_control_action_(this->compute_humidity_control_action_());
+#ifdef USE_THERMOSTAT_HUMIDITY_CHANGE_TRIGGER
   this->check_humidity_change_trigger_();
+#endif
+#ifdef USE_THERMOSTAT_TEMPERATURE_CHANGE_TRIGGER
   this->check_temperature_change_trigger_();
+#endif
   this->publish_state();
 }
 
@@ -1007,6 +1011,7 @@ void ThermostatClimate::idle_on_timer_callback_() {
   this->switch_to_supplemental_action_(this->compute_supplemental_action_());
 }
 
+#ifdef USE_THERMOSTAT_HUMIDITY_CHANGE_TRIGGER
 void ThermostatClimate::check_humidity_change_trigger_() {
   if ((this->prev_target_humidity_ == this->target_humidity) && this->setup_complete_) {
     return;  // nothing changed, no reason to trigger
@@ -1014,12 +1019,12 @@ void ThermostatClimate::check_humidity_change_trigger_() {
     // save the new temperature so we can check it again later; the trigger will fire below
     this->prev_target_humidity_ = this->target_humidity;
   }
-#ifdef USE_THERMOSTAT_HUMIDITY_CHANGE_TRIGGER
   if (this->on_humidity_change_ != nullptr)
     this->on_humidity_change_();
-#endif
 }
+#endif
 
+#ifdef USE_THERMOSTAT_TEMPERATURE_CHANGE_TRIGGER
 void ThermostatClimate::check_temperature_change_trigger_() {
   if (this->supports_two_points_) {
     // setup_complete_ helps us ensure an action is called immediately after boot
@@ -1039,11 +1044,10 @@ void ThermostatClimate::check_temperature_change_trigger_() {
       this->prev_target_temperature_ = this->target_temperature;
     }
   }
-#ifdef USE_THERMOSTAT_TEMPERATURE_CHANGE_TRIGGER
   if (this->on_temperature_change_ != nullptr)
     this->on_temperature_change_();
-#endif
 }
+#endif
 
 bool ThermostatClimate::cooling_required_() {
   auto temperature = this->supports_two_points_ ? this->target_temperature_high : this->target_temperature;

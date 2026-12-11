@@ -313,11 +313,14 @@ class ThermostatClimate final : public climate::Climate, public Component {
   /// Switch the climate device to the given climate swing mode.
   void switch_to_swing_mode_(climate::ClimateSwingMode swing_mode, bool publish_state = true);
 
+#ifdef USE_THERMOSTAT_HUMIDITY_CHANGE_TRIGGER
   /// Check if the humidity change trigger should be called.
   void check_humidity_change_trigger_();
-
+#endif
+#ifdef USE_THERMOSTAT_TEMPERATURE_CHANGE_TRIGGER
   /// Check if the temperature change trigger should be called.
   void check_temperature_change_trigger_();
+#endif
 
   void notify_preset_change_() {
 #ifdef USE_THERMOSTAT_PRESET_CHANGE_TRIGGER
@@ -467,10 +470,14 @@ class ThermostatClimate final : public climate::Climate, public Component {
   /// Store previously-known humidity and temperatures
   ///
   /// These are used to determine when a temperature/humidity has changed
+#ifdef USE_THERMOSTAT_HUMIDITY_CHANGE_TRIGGER
   float prev_target_humidity_{NAN};
+#endif
+#ifdef USE_THERMOSTAT_TEMPERATURE_CHANGE_TRIGGER
   float prev_target_temperature_{NAN};
   float prev_target_temperature_low_{NAN};
   float prev_target_temperature_high_{NAN};
+#endif
 
   /// Minimum differential required between set points
   float set_point_minimum_differential_{0};
