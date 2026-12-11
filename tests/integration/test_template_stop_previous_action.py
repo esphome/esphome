@@ -2,10 +2,16 @@
 
 from __future__ import annotations
 
-import asyncio
 from collections.abc import Callable
 
-from aioesphomeapi import CoverInfo, LockCommand, LockInfo, SwitchInfo, ValveInfo
+from aioesphomeapi import (
+    ButtonInfo,
+    CoverInfo,
+    LockCommand,
+    LockInfo,
+    SwitchInfo,
+    ValveInfo,
+)
 import pytest
 
 from .log_utils import LineWaiter
@@ -13,6 +19,7 @@ from .state_utils import require_entity
 from .types import APIClientConnectedFactory, RunCompiledFunction
 
 
+@pytest.mark.shared_yaml("template_actions")
 @pytest.mark.asyncio
 async def test_template_stop_previous_action(
     yaml_config: str,
@@ -27,69 +34,78 @@ async def test_template_stop_previous_action(
         api_client_connected() as client,
     ):
         entities, _ = await client.list_entities_services()
-        switch = require_entity(entities, "test_switch", SwitchInfo)
-        lock = require_entity(entities, "test_lock", LockInfo)
-        valve = require_entity(entities, "test_valve", ValveInfo)
-        cover = require_entity(entities, "test_cover", CoverInfo)
+        switch = require_entity(entities, "slow_switch", SwitchInfo)
+        lock = require_entity(entities, "slow_lock", LockInfo)
+        valve = require_entity(entities, "slow_valve", ValveInfo)
+        cover = require_entity(entities, "slow_cover", CoverInfo)
 
-        # Each delayed action logs its DONE line 1s after the command
+        barrier = require_entity(entities, "barrier", ButtonInfo)
+
+        # Commands on one connection run in order, so the interrupt lands in the start's delay and
+        # the barrier logs after every action started before it would have ended
         async def check(
             start: Callable[[], None],
             interrupt: Callable[[], None],
             interrupt_line: str,
             done_line: str,
+            restart: bool = False,
         ) -> None:
             done = waiter.count(done_line)
             interrupted = waiter.count(interrupt_line)
+            passed = waiter.count("barrier")
             start()
-            await asyncio.sleep(0.2)
             interrupt()
+            if restart:
+                # The previous action is now one with no delay; stopping it does not stop this one
+                start()
+            client.button_command(barrier.key)
             await waiter.wait_count(interrupt_line, interrupted + 1)
-            await asyncio.sleep(1.3)
-            assert waiter.count(done_line) == done
-            # The previous action is now one with no delay; stopping it does not stop this one
-            start()
-            await waiter.wait_count(done_line, done + 1, timeout=3.0)
+            await waiter.wait_count("barrier", passed + 1)
+            assert waiter.count(done_line) == done + restart
 
         await check(
             lambda: client.switch_command(switch.key, True),
             lambda: client.switch_command(switch.key, False),
-            "SWITCH OFF RAN",
-            "SWITCH ON DONE",
+            "slow switch off ran",
+            "slow switch on done",
+            restart=True,
         )
         await check(
             lambda: client.lock_command(key=lock.key, command=LockCommand.LOCK),
             lambda: client.lock_command(key=lock.key, command=LockCommand.UNLOCK),
-            "UNLOCK RAN",
-            "LOCK DONE",
+            "slow unlock ran",
+            "slow lock done",
+            restart=True,
         )
         await check(
             lambda: client.lock_command(key=lock.key, command=LockCommand.LOCK),
             lambda: client.lock_command(key=lock.key, command=LockCommand.OPEN),
-            "OPEN RAN",
-            "LOCK DONE",
+            "slow open ran",
+            "slow lock done",
         )
         await check(
             lambda: client.valve_command(key=valve.key, position=1.0),
             lambda: client.valve_command(key=valve.key, stop=True),
-            "VALVE STOP RAN",
-            "VALVE OPEN DONE",
+            "slow valve stop ran",
+            "slow valve open done",
+            restart=True,
         )
         await check(
             lambda: client.valve_command(key=valve.key, position=1.0),
             lambda: client.valve_command(key=valve.key, position=0.0),
-            "VALVE CLOSE RAN",
-            "VALVE OPEN DONE",
+            "slow valve close ran",
+            "slow valve open done",
         )
         await check(
             lambda: client.cover_command(key=cover.key, position=1.0),
             lambda: client.cover_command(key=cover.key, stop=True),
-            "COVER STOP RAN",
-            "COVER OPEN DONE",
+            "slow cover stop ran",
+            "slow cover open done",
+            restart=True,
         )
         await check(
             lambda: client.cover_command(key=cover.key, position=1.0),
             lambda: client.cover_command(key=cover.key, position=0.0),
-            "COVER CLOSE RAN",
-            "COVER OPEN DONE",
+            "slow cover close ran",
+            "slow cover open done",
         )

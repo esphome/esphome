@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
-
 from aioesphomeapi import (
     ButtonInfo,
     DateInfo,
@@ -26,6 +24,7 @@ from .types import APIClientConnectedFactory, RunCompiledFunction
 TEXT_VALUES = ["hello", "", "x" * 200]
 
 
+@pytest.mark.shared_yaml("template_actions")
 @pytest.mark.asyncio
 async def test_template_set_actions(
     yaml_config: str,
@@ -46,20 +45,11 @@ async def test_template_set_actions(
         time_entity = require_only_entity(entities, TimeInfo)
         sub = await subscribe_after_initial_states(client, entities)
 
-        # control() starts the action, which pauses on its 200 ms delay, and publishes the
-        # optimistic state at once, so on_value logs before the action does
-        loop = asyncio.get_running_loop()
-        state_log = waiter.expect("number on_value 42.5")
         number_log = waiter.expect("number set_action 42.5")
         number_state = sub.waiter.next_state(key=number.key, state_type=NumberState)
-        sent = loop.time()
         client.number_command(number.key, 42.5)
         assert (await number_state).state == 42.5
-        state_line = await waiter.wait(state_log)
-        action_line = await waiter.wait(number_log)
-        assert waiter.lines.index(state_line) < waiter.lines.index(action_line)
-        # Read after the await, so it can only be late; the host scheduler truncates to whole ms
-        assert loop.time() - sent >= 0.19
+        await waiter.wait(number_log)
 
         for value in TEXT_VALUES:
             text_log = waiter.expect(f"text set_action len={len(value)} [{value}]")

@@ -12,6 +12,7 @@ from .state_utils import require_entity
 from .types import APIClientConnectedFactory, RunCompiledFunction
 
 
+@pytest.mark.shared_yaml("template_actions")
 @pytest.mark.asyncio
 async def test_template_action_stops_itself(
     yaml_config: str,
