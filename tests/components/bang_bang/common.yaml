@@ -29,6 +29,8 @@ climate:
     cool_action:
       - switch.turn_on: template_switch2
     heat_action:
+      # Stopped when the action changes
+      - delay: 5s
       - switch.turn_on: bang_bang_template_switch1
     away_config:
       default_target_temperature_low: 16°C
