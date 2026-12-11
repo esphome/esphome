@@ -1,0 +1,97 @@
+esphome:
+  name: uart-mock-sim800l-hangup
+
+host:
+api:
+  batch_delay: 0ms  # Disable batching to receive all state updates
+logger:
+  level: VERBOSE
+
+external_components:
+  - source:
+      type: local
+      path: EXTERNAL_COMPONENT_PATH
+
+# Dummy uart entry to satisfy sim800l's DEPENDENCIES = ["uart"]
+# The actual UART bus used is the uart_mock component below
+uart:
+  baud_rate: 9600
+  port: /dev/null
+
+globals:
+  - id: call_active
+    type: bool
+    initial_value: "false"
+  - id: drop_next_cmgf
+    type: bool
+    initial_value: "false"
+  - id: ring_pending
+    type: bool
+    initial_value: "false"
+
+# A model of a SIM800L without echo. During a call, ATH is answered with "NO CARRIER" before "OK",
+# as the module does. ring_pending rings after the reply to AT+CLCC, the last command of a poll,
+# so the call arrives while no reply is outstanding. drop_next_cmgf leaves the next AT+CMGF=1
+# unanswered.
+uart_mock:
+  id: mock_uart
+  baud_rate: 9600
+  on_tx:
+    - then:
+        - lambda: |-
+            static std::string line;
+            for (uint8_t c : data) {
+              if (c == '\r' || c == 0x1A)
+                continue;
+              if (c != '\n') {
+                line += static_cast<char>(c);
+                continue;
+              }
+              std::string cmd = line;
+              line.clear();
+              std::string reply = "OK\r\n";
+              if (cmd == "AT+CREG?") {
+                reply = "+CREG: 0,1\r\nOK\r\n";
+              } else if (cmd == "AT+CSQ") {
+                reply = "+CSQ: 18,0\r\nOK\r\n";
+              } else if (cmd == "AT+CLCC" && id(call_active)) {
+                reply = "+CLCC: 1,1,4,0,0,\"+15550001\",145,\"\"\r\nOK\r\n";
+              } else if (cmd == "AT+CLCC" && id(ring_pending)) {
+                id(ring_pending) = false;
+                id(call_active) = true;
+                reply = "OK\r\nRING\r\n\r\n+CLIP: \"+15550001\",145,\"\",0,\"\",0\r\n";
+              } else if (cmd == "ATH" && id(call_active)) {
+                id(call_active) = false;
+                reply = "NO CARRIER\r\nOK\r\n";
+              } else if (cmd == "AT+CMGF=1" && id(drop_next_cmgf)) {
+                id(drop_next_cmgf) = false;
+                ESP_LOGI("sim", "Reply to AT+CMGF=1 dropped");
+                continue;
+              } else if (cmd.starts_with("ATD")) {
+                ESP_LOGI("sim", "Dial command received: %s", cmd.c_str());
+              }
+              id(mock_uart).inject_to_rx_buffer(std::vector<uint8_t>(reply.begin(), reply.end()));
+            }
+
+sim800l:
+  id: modem
+  uart_id: mock_uart
+  update_interval: 1s
+  on_incoming_call:
+    - sim800l.disconnect:
+  on_call_disconnected:
+    - logger.log: "Test call ended"
+    - sim800l.dial:
+        recipient: "+15550002"
+
+button:
+  - platform: template
+    name: "Ring"
+    id: ring_btn
+    on_press:
+      - lambda: 'id(ring_pending) = true;'
+  - platform: template
+    name: "Drop Reply"
+    id: drop_reply_btn
+    on_press:
+      - lambda: 'id(drop_next_cmgf) = true;'
