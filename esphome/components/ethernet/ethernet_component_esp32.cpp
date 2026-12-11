@@ -74,6 +74,7 @@
 #ifdef USE_ETHERNET_SPI
 #include <driver/gpio.h>
 #include <driver/spi_master.h>
+#include "esphome/components/esp32/gpio.h"
 #ifdef USE_SPI
 #include "esphome/components/spi/spi.h"
 #endif
@@ -350,8 +351,11 @@ void EthernetComponent::ethernet_lazy_init_() {
   esp_err_t err;
 
 #ifdef USE_ETHERNET_SPI
-  // Install GPIO ISR handler to be able to service SPI Eth modules interrupts
-  gpio_install_isr_service(0);
+  if (this->interrupt_pin_ >= 0) {
+    // Install GPIO ISR handler to be able to service SPI Eth modules interrupts
+    err = esp32::install_gpio_isr_service();
+    ESPHL_ERROR_CHECK(err, "GPIO ISR service install error");
+  }
 
   spi_host_device_t host;
 #ifdef USE_SPI

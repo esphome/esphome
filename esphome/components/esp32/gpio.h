@@ -11,6 +11,8 @@ namespace esphome::esp32 {
 static_assert(GPIO_NUM_MAX <= 256, "gpio_num_t has too many values for uint8_t");
 static_assert(GPIO_DRIVE_CAP_MAX <= 4, "gpio_drive_cap_t has too many values for 2-bit field");
 
+esp_err_t install_gpio_isr_service();
+
 class ESP32InternalGPIOPin final : public GPIOPin {
   // Its arg_ points at this pin, so the ISR-safe calls read the fields below directly.
   friend class esphome::ISRInternalGPIOPin;
@@ -62,8 +64,6 @@ class ESP32InternalGPIOPin final : public GPIOPin {
     uint8_t rtc_io : 5;          // RTC IO number + 1, 0 when not an RTC IO; set by to_isr()
   } pin_flags_{};                // Total: 1 byte
   gpio::Flags isr_flags_{};      // Mode last set by ISRInternalGPIOPin::pin_mode()
-  // NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
-  static bool isr_service_installed;
 };
 
 }  // namespace esphome::esp32
