@@ -29,6 +29,7 @@ DIR = Path("tests/component_tests/analog_gauge_reader")
         ("test_two_sensor_entries.yaml", "one analog_gauge_reader sensor entry"),
         ("test_empty_calibration.yaml", "at least 1"),
         ("test_nan_calibration.yaml", "value must be at least"),
+        ("test_zero_crop.yaml", "higher than 0"),
         ("test_infinite_value.yaml", "value must be at most"),
     ],
 )
