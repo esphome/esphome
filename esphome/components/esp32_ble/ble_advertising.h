@@ -32,6 +32,9 @@ class BLEAdvertising {
   void set_priority_uuid(ESPBTUUID uuid) { this->priority_uuid_ = uuid; }
   void clear_priority_uuid() { this->priority_uuid_ = {}; }
   void register_raw_advertisement_callback(std::function<void(bool)> &&callback);
+  /// Whether the services advertisement takes a turn in the rotation with the raw
+  /// advertisements. Off, only the raw ones (e.g. a beacon) are sent.
+  void set_advertise_services(bool advertise) { this->advertise_services_ = advertise; }
 
   void start();
   void stop();
@@ -45,15 +48,17 @@ class BLEAdvertising {
 
   esp_err_t services_advertisement_();
   /// Whether the standard advertisement has anything to offer (services, data, appearance, name in the packet,
-  /// or the connectable advertising a BLE server with its own services needs). When it has not, raw
-  /// advertisements (e.g. an iBeacon) get the air to themselves instead of alternating with an empty one every
-  /// advertising_cycle_time.
+  /// or the connectable advertising a BLE server with its own services needs) and advertise_services is on.
+  /// When it has not, raw advertisements (e.g. an iBeacon) get the air to themselves instead of alternating with
+  /// an empty one every advertising_cycle_time.
   bool has_services_() const {
+    // advertise_services: false leaves the standard advertisement out whatever it holds
 #ifdef USE_ESP32_BLE_SERVER_ADVERTISING
-    return true;
+    return this->advertise_services_;
 #else
-    return !this->advertising_uuids_.empty() || this->service_data_len_ > 0 || this->manufacturer_data_len_ > 0 ||
-           this->appearance_ != 0 || this->include_name_in_adv_;
+    return this->advertise_services_ &&
+           (!this->advertising_uuids_.empty() || this->service_data_len_ > 0 || this->manufacturer_data_len_ > 0 ||
+            this->appearance_ != 0 || this->include_name_in_adv_);
 #endif
   }
   /// Slots taking turns on air: the standard advertisement (if it has anything) and each raw one.
@@ -74,6 +79,7 @@ class BLEAdvertising {
   uint8_t manufacturer_data_len_{0};
   uint8_t service_data_len_{0};
   bool include_name_in_adv_{false};
+  bool advertise_services_{true};
   bool start_pending_{false};
 };
 
