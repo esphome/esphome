@@ -1,7 +1,7 @@
 import logging
 
 import esphome.codegen as cg
-from esphome.components import web_server_base, web_server_idf, wifi
+from esphome.components import network, web_server_base, web_server_idf, wifi
 from esphome.components.web_server_base import CONF_WEB_SERVER_BASE_ID
 from esphome.components.wifi import DOMAIN as WIFI_DOMAIN
 import esphome.config_validation as cv
@@ -66,6 +66,8 @@ CONFIG_SCHEMA = cv.All(
         ]
     ),
     _require_plain_http,
+    # The captive portal's DNS server only handles IPv4 sockets.
+    network.require_ipv4(DOMAIN),
 )
 
 

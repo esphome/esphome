@@ -27,6 +27,7 @@ from esphome.const import (
 )
 from esphome.core import CORE, EsphomeCore
 from esphome.core.config import BOARD_MAX_LENGTH
+import esphome.final_validate as fv
 from esphome.helpers import copy_file_if_changed, write_file
 from esphome.platformio.toolchain import copy_ccache_script
 from esphome.storage_json import StorageJSON
@@ -39,6 +40,7 @@ from .const import (
     CONF_LOGLEVEL,
     CONF_SDK_SILENT,
     CONF_UART_PORT,
+    CUSTOM_VERSIONS,
     FAMILIES,
     FAMILY_BK7231N,
     FAMILY_BK7231T,
@@ -63,8 +65,19 @@ from .gpio import lookup_board_pins
 _LOGGER = logging.getLogger(__name__)
 # Fault handlers the crash handler wraps (BK7238, BK7231N)
 BK_TRAP_HANDLERS = ("bk_trap_udef", "bk_trap_pabt", "bk_trap_dabt")
-# Timing functions RTL8710B builds replace (rtl8710b_micros.c)
-RTL8710B_TIME_WRAPS = ("millis", "micros", "delay", "delayMicroseconds")
+# Timing functions <family>_micros.c replaces
+TIME_WRAPS = {
+    FAMILY_RTL8710B: ("millis", "micros", "delay", "delayMicroseconds"),
+    FAMILY_RTL8720C: ("micros", "delayMicroseconds"),
+    FAMILY_LN882H: ("micros", "delayMicroseconds", "vApplicationTickHook"),
+}
+
+
+def time_wrap_source(family: str) -> str:
+    """The file that replaces a family's timing functions."""
+    return f"{family.lower()}_micros.c"
+
+
 # Families with a crash handler; the Cortex-M ones install it at run time (no wraps).
 CRASH_HANDLER_FAMILIES = (
     FAMILY_BK7231N,
@@ -163,13 +176,12 @@ def _update_core_data(config):
 
 
 def FILTER_SOURCE_FILES() -> list[str]:
-    """Leave the RTL8710B timing wrappers out of every other family's build."""
-    if (data := CORE.data.get(KEY_LIBRETINY)) is None or data.get(KEY_FAMILY) in (
-        None,
-        FAMILY_RTL8710B,
-    ):
+    """Leave each family's timing wrappers out of every other family's build."""
+    if (data := CORE.data.get(KEY_LIBRETINY)) is None or (
+        family := data.get(KEY_FAMILY)
+    ) is None:
         return []
-    return ["rtl8710b_micros.c"]
+    return [time_wrap_source(other) for other in TIME_WRAPS if other != family]
 
 
 def get_libretiny_component(core_obj=None):
@@ -239,9 +251,47 @@ def has_software_serial() -> bool:
     return get_libretiny_family() == FAMILY_RTL8710B
 
 
+# LT_UART_DEFAULT_PORT of lt_family.h: the first of these ports the board has
+_DEFAULT_UART_PORTS = {
+    "bk72xx": (2, 1),
+    "ln882x": (1, 0, 2),
+    "rtl87xx": (2, 0, 1),
+}
+
+
+def default_uart_port_option(framework: dict):
+    """Configured LT_UART_DEFAULT_PORT: the option goes over uart_port; None when neither is set."""
+    return framework.get(CONF_OPTIONS, {}).get(
+        "LT_UART_DEFAULT_PORT", framework.get(CONF_UART_PORT)
+    )
+
+
+def get_default_uart_port() -> int | None:
+    """Hardware UART of a logger without a port of its own, for final validation.
+
+    None when the board data does not tell.
+    """
+    framework = fv.full_config.get()[CORE.target_platform].get(CONF_FRAMEWORK, {})
+    if (default := default_uart_port_option(framework)) is not None:
+        # decimal, hex or octal; an option can be an expression of the SDK
+        try:
+            return int(str(default), 0)
+        except ValueError:
+            return None
+    ports = {uart.port for uart in get_hardware_uarts()}
+    return next(
+        (
+            port
+            for port in _DEFAULT_UART_PORTS.get(CORE.target_platform, ())
+            if port in ports
+        ),
+        None,
+    )
+
+
 def can_choose_uart_pins() -> bool:
     """True when SerialClass::begin() takes the pins, which LibreTiny added in 1.12.0."""
-    return CORE.data[KEY_CORE][KEY_FRAMEWORK_VERSION] >= cv.Version(1, 12, 0)
+    return CORE.framework_version >= cv.Version(1, 12, 0)
 
 
 def only_on_family(*, supported=None, unsupported=None):
@@ -613,17 +663,21 @@ async def component_to_code(config):
     # required by AsyncTCP 3.4.3+ (https://github.com/esphome/esphome/issues/10220)
     # RTL8720C (ambz2) requires FreeRTOS 10.x so this only applies to RTL8710B
     if config[CONF_FAMILY] == FAMILY_RTL8710B:
-        cg.add_platformio_option("custom_versions.freertos", "8.2.3")
-        # millis(), micros() and delays on the system timer and CPU cycles (see rtl8710b_micros.c)
-        for func in RTL8710B_TIME_WRAPS:
-            cg.add_build_flag(f"-Wl,--wrap={func}")
+        cg.add_platformio_option(
+            "custom_versions.freertos", CUSTOM_VERSIONS["freertos"]
+        )
+    # Timing functions replaced by <family>_micros.c
+    for func in TIME_WRAPS.get(config[CONF_FAMILY], ()):
+        cg.add_build_flag(f"-Wl,--wrap={func}")
 
     # LibreTiny bundles BDK 3.0.33 for these two but already builds BK7238 with 3.0.78,
     # where STA+AP works (esphome#19430), the web server OTA does not trip the watchdog
     # (esphome#19429) and the no WiFi reboot loop is gone (esphome#18268). A
     # platformio_options custom_versions.beken-bdk entry in the config still wins.
     if config[CONF_FAMILY] in (FAMILY_BK7231N, FAMILY_BK7231T):
-        cg.add_platformio_option("custom_versions.beken-bdk", "3.0.78")
+        cg.add_platformio_option(
+            "custom_versions.beken-bdk", CUSTOM_VERSIONS["beken-bdk"]
+        )
 
     # force using arduino framework
     cg.add_platformio_option("framework", "arduino")
@@ -643,8 +697,7 @@ async def component_to_code(config):
         build_src_flags += " -Os"
     cg.add_platformio_option("build_src_flags", build_src_flags)
     # LibreTiny before 1.14.0 breaks under SCons 4.11 without this script; see the script
-    version = CORE.data[KEY_CORE][KEY_FRAMEWORK_VERSION]
-    if (version.major, version.minor, version.patch) < (1, 14, 0):
+    if CORE.framework_version < cv.Version(1, 14, 0):
         cg.add_platformio_option("extra_scripts", ["pre:scons_dont_inherit.py"])
     cg.add_platformio_option("extra_scripts", ["pre:ccache.py"])
     # IRAM_ATTR is a no-op on BK72xx (SDK masks FIQ+IRQ around flash ops).
@@ -711,7 +764,7 @@ async def component_to_code(config):
         lt_options["LT_UART_SILENT_ENABLED"] = 0
         lt_options["LT_UART_SILENT_ALL"] = 0
     # set default UART port
-    if (uart_port := framework.get(CONF_UART_PORT, None)) is not None:
+    if (uart_port := default_uart_port_option(framework)) is not None:
         lt_options["LT_UART_DEFAULT_PORT"] = uart_port
     # add custom options
     lt_options.update(framework[CONF_OPTIONS])

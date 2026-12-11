@@ -13,13 +13,10 @@ from esphome.const import (
     CONF_GLASS_ATTENUATION_FACTOR,
     CONF_ILLUMINANCE,
     CONF_INTEGRATION_TIME,
-    DEVICE_CLASS_ILLUMINANCE,
     ICON_LIGHTBULB,
     ICON_THERMOMETER,
     STATE_CLASS_MEASUREMENT,
     UNIT_KELVIN,
-    UNIT_LUX,
-    UNIT_PERCENT,
 )
 from esphome.types import ConfigType
 
@@ -58,10 +55,7 @@ TCS34725Gain = tcs34725_ns.enum("TCS34725Gain")
 TCS34725_GAINS = TCS34725Gain.options("1X", "4X", "16X", "60X", prefix="TCS34725_GAIN_")
 
 color_channel_schema = sensor.sensor_schema(
-    unit_of_measurement=UNIT_PERCENT,
-    icon=ICON_LIGHTBULB,
-    accuracy_decimals=1,
-    state_class=STATE_CLASS_MEASUREMENT,
+    kind=sensor.PERCENT, icon=ICON_LIGHTBULB, accuracy_decimals=1
 )
 color_temperature_schema = sensor.sensor_schema(
     unit_of_measurement=UNIT_KELVIN,
@@ -69,12 +63,7 @@ color_temperature_schema = sensor.sensor_schema(
     accuracy_decimals=1,
     state_class=STATE_CLASS_MEASUREMENT,
 )
-illuminance_schema = sensor.sensor_schema(
-    unit_of_measurement=UNIT_LUX,
-    accuracy_decimals=1,
-    device_class=DEVICE_CLASS_ILLUMINANCE,
-    state_class=STATE_CLASS_MEASUREMENT,
-)
+illuminance_schema = sensor.sensor_schema(kind=sensor.ILLUMINANCE, accuracy_decimals=1)
 
 CONFIG_SCHEMA = (
     cv.Schema(
@@ -107,10 +96,11 @@ async def to_code(config: ConfigType) -> None:
     cg.add(var.set_gain(config[CONF_GAIN]))
     cg.add(var.set_glass_attenuation_factor(config[CONF_GLASS_ATTENUATION_FACTOR]))
 
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_RED_CHANNEL, var.set_red_sensor)
-    await sensors(CONF_GREEN_CHANNEL, var.set_green_sensor)
-    await sensors(CONF_BLUE_CHANNEL, var.set_blue_sensor)
-    await sensors(CONF_CLEAR_CHANNEL, var.set_clear_sensor)
-    await sensors(CONF_ILLUMINANCE, var.set_illuminance_sensor)
-    await sensors(CONF_COLOR_TEMPERATURE, var.set_color_temperature_sensor)
+    await sensor.sub_sensors(config, hub=var).each(
+        CONF_RED_CHANNEL,
+        CONF_GREEN_CHANNEL,
+        CONF_BLUE_CHANNEL,
+        CONF_CLEAR_CHANNEL,
+        CONF_ILLUMINANCE,
+        CONF_COLOR_TEMPERATURE,
+    )

@@ -7,14 +7,12 @@ from esphome.const import (
     CONF_TEMPERATURE,
     DEVICE_CLASS_DISTANCE,
     DEVICE_CLASS_DURATION,
-    DEVICE_CLASS_TEMPERATURE,
     ENTITY_CATEGORY_DIAGNOSTIC,
     ICON_ARROW_EXPAND_VERTICAL,
     ICON_SIGNAL,
     ICON_THERMOMETER,
     ICON_TIMER,
     STATE_CLASS_MEASUREMENT,
-    UNIT_CELSIUS,
     UNIT_CENTIMETER,
     UNIT_MILLISECOND,
 )
@@ -34,11 +32,9 @@ CONFIG_SCHEMA = {
         state_class=STATE_CLASS_MEASUREMENT,
     ),
     cv.Optional(CONF_TEMPERATURE): sensor.sensor_schema(
-        unit_of_measurement=UNIT_CELSIUS,
+        kind=sensor.TEMPERATURE,
         icon=ICON_THERMOMETER,
         accuracy_decimals=2,
-        device_class=DEVICE_CLASS_TEMPERATURE,
-        state_class=STATE_CLASS_MEASUREMENT,
         entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
     ),
     cv.Optional(CONF_SIGNAL_STRENGTH): sensor.sensor_schema(
@@ -59,8 +55,6 @@ CONFIG_SCHEMA = {
 
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_TFLUNA_ID])
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_DISTANCE, hub.set_distance_sensor)
-    await sensors(CONF_TEMPERATURE, hub.set_temperature_sensor)
-    await sensors(CONF_SIGNAL_STRENGTH, hub.set_signal_strength_sensor)
-    await sensors(CONF_TIMESTAMP, hub.set_timestamp_sensor)
+    await sensor.sub_sensors(config, hub=hub).each(
+        CONF_DISTANCE, CONF_TEMPERATURE, CONF_SIGNAL_STRENGTH, CONF_TIMESTAMP
+    )

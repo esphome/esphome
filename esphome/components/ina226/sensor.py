@@ -1,5 +1,6 @@
 from collections.abc import Callable
 import math
+import struct
 from typing import Any
 
 from esphome import automation
@@ -16,13 +17,6 @@ from esphome.const import (
     CONF_SHUNT_RESISTANCE,
     CONF_SHUNT_VOLTAGE,
     CONF_VOLTAGE,
-    DEVICE_CLASS_CURRENT,
-    DEVICE_CLASS_POWER,
-    DEVICE_CLASS_VOLTAGE,
-    STATE_CLASS_MEASUREMENT,
-    UNIT_AMPERE,
-    UNIT_VOLT,
-    UNIT_WATT,
 )
 from esphome.cpp_generator import MockObj
 from esphome.types import ConfigType
@@ -107,6 +101,47 @@ ALERT_SCHEMA = cv.typed_schema(
 )
 
 
+def _f32(value: float) -> float:
+    """Round to float32, as the C++ math did at each step."""
+    return struct.unpack("f", struct.pack("f", value))[0]
+
+
+def _current_lsb(config: ConfigType) -> int:
+    """Current LSB in uA, rounded through float32 like the device computed it."""
+    return math.ceil(_f32(_f32(config[CONF_MAX_CURRENT]) * 1e6) / 32768)
+
+
+def _calibration(config: ConfigType) -> int:
+    """CALIBRATION register value, rounded through float32 like the device computed it."""
+    product = _f32(_current_lsb(config) * _f32(config[CONF_SHUNT_RESISTANCE]))
+    return int(_f32(_f32(0.00512) / _f32(product / 1e6)))
+
+
+def _validate_calibration(config: ConfigType) -> ConfigType:
+    # Bit 15 of the register is unused, so larger values would wrap into wrong readings
+    try:
+        # The current LSB is passed as a uint32_t
+        if _current_lsb(config) > 0xFFFFFFFF:
+            raise cv.Invalid(
+                "'max_current' is too large; its current LSB must fit in 32 bits",
+                path=[CONF_MAX_CURRENT],
+            )
+        calibration = _calibration(config)
+    except (OverflowError, ZeroDivisionError):
+        # Past float32 range; the same formula in double still tells which way it is off
+        product = config[CONF_MAX_CURRENT] / 32768 * config[CONF_SHUNT_RESISTANCE]
+        calibration = 0.00512 / product if product else math.inf
+    if not 1 <= calibration <= 0x7FFF:
+        # The calibration value falls as the shunt or max_current grows
+        fix = "raise" if calibration > 0x7FFF else "lower"
+        raise cv.Invalid(
+            f"'shunt_resistance' and 'max_current' give calibration value {calibration:g}, "
+            f"allowed 1 to 32767; check the shunt value or {fix} 'max_current'",
+            path=[CONF_SHUNT_RESISTANCE],
+        )
+    return config
+
+
 def _alert_limit_register(config: ConfigType) -> int:
     """The ALERT_LIMIT value as a signed count; range checked by the caller."""
     alert = config[CONF_ALERT]
@@ -119,7 +154,7 @@ def _alert_limit_register(config: ConfigType) -> int:
         lsb = BUS_LSB_V
     else:
         # The power register counts 25 current LSBs
-        lsb = math.ceil(config[CONF_MAX_CURRENT] * 1e6 / 32768) * 25 / 1e6
+        lsb = _current_lsb(config) * 25 / 1e6
     return round(alert[CONF_LIMIT] / lsb)
 
 
@@ -135,11 +170,6 @@ def _validate_alert(config: ConfigType) -> ConfigType:
             path=[CONF_ALERT, CONF_LIMIT],
         )
     return config
-
-
-def validate_adc_time(value: Any) -> int:
-    value = cv.positive_time_period_microseconds(value).total_microseconds
-    return cv.enum(ADC_TIMES, int=True)(value)
 
 
 def _per_channel(validator: Callable[[Any], Any]) -> Callable[[Any], ConfigType]:
@@ -160,37 +190,25 @@ CONFIG_SCHEMA = cv.All(
         {
             cv.GenerateID(): cv.declare_id(INA226Component),
             cv.Optional(CONF_BUS_VOLTAGE): sensor.sensor_schema(
-                unit_of_measurement=UNIT_VOLT,
-                accuracy_decimals=2,
-                device_class=DEVICE_CLASS_VOLTAGE,
-                state_class=STATE_CLASS_MEASUREMENT,
+                kind=sensor.VOLTAGE, accuracy_decimals=2
             ),
             cv.Optional(CONF_SHUNT_VOLTAGE): sensor.sensor_schema(
-                unit_of_measurement=UNIT_VOLT,
-                accuracy_decimals=2,
-                device_class=DEVICE_CLASS_VOLTAGE,
-                state_class=STATE_CLASS_MEASUREMENT,
+                kind=sensor.VOLTAGE, accuracy_decimals=2
             ),
             cv.Optional(CONF_CURRENT): sensor.sensor_schema(
-                unit_of_measurement=UNIT_AMPERE,
-                accuracy_decimals=3,
-                device_class=DEVICE_CLASS_CURRENT,
-                state_class=STATE_CLASS_MEASUREMENT,
+                kind=sensor.CURRENT, accuracy_decimals=3
             ),
             cv.Optional(CONF_POWER): sensor.sensor_schema(
-                unit_of_measurement=UNIT_WATT,
-                accuracy_decimals=2,
-                device_class=DEVICE_CLASS_POWER,
-                state_class=STATE_CLASS_MEASUREMENT,
+                kind=sensor.POWER, accuracy_decimals=2
             ),
             cv.Optional(CONF_SHUNT_RESISTANCE, default=0.1): cv.All(
-                cv.resistance, cv.Range(min=0.0)
+                cv.resistance, cv.Range(min=0.0, min_included=False)
             ),
             cv.Optional(CONF_MAX_CURRENT, default=3.2): cv.All(
                 cv.current, cv.Range(min=0.0, min_included=False)
             ),
-            cv.Optional(CONF_ADC_TIME, default="1100 us"): _per_channel(
-                validate_adc_time
+            cv.Optional(CONF_ADC_TIME, default="1100us"): _per_channel(
+                cv.time_period_enum(ADC_TIMES, unit="us")
             ),
             cv.Optional(CONF_ADC_AVERAGING, default=4): cv.enum(
                 ADC_AVG_SAMPLES, int=True
@@ -200,15 +218,15 @@ CONFIG_SCHEMA = cv.All(
     )
     .extend(cv.polling_component_schema("60s"))
     .extend(i2c.i2c_device_schema(0x40)),
+    _validate_calibration,
     _validate_alert,
 )
 
 
 async def to_code(config: ConfigType) -> None:
-    var = await i2c.new_i2c_component(config)
-
-    cg.add(var.set_shunt_resistance_ohm(config[CONF_SHUNT_RESISTANCE]))
-    cg.add(var.set_max_current_a(config[CONF_MAX_CURRENT]))
+    var = await i2c.new_i2c_component(
+        config, _current_lsb(config), _calibration(config)
+    )
 
     adc_time = config[CONF_ADC_TIME]
     cg.add(var.set_adc_time_voltage(adc_time[CONF_VOLTAGE]))
@@ -216,11 +234,9 @@ async def to_code(config: ConfigType) -> None:
 
     cg.add(var.set_adc_avg_samples(config[CONF_ADC_AVERAGING]))
 
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_BUS_VOLTAGE, var.set_bus_voltage_sensor)
-    await sensors(CONF_SHUNT_VOLTAGE, var.set_shunt_voltage_sensor)
-    await sensors(CONF_CURRENT, var.set_current_sensor)
-    await sensors(CONF_POWER, var.set_power_sensor)
+    await sensor.sub_sensors(config, hub=var).each(
+        CONF_BUS_VOLTAGE, CONF_SHUNT_VOLTAGE, CONF_CURRENT, CONF_POWER
+    )
 
     if (alert := config.get(CONF_ALERT)) is not None:
         cg.add_define("USE_INA226_ALERT")

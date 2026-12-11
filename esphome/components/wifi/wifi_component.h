@@ -6,6 +6,7 @@
 #include "esphome/core/automation.h"
 #include "esphome/core/component.h"
 #include "esphome/core/helpers.h"
+#include "esphome/core/progmem.h"
 #ifdef USE_ESP32
 #include "esphome/core/lock_free_queue.h"
 #endif
@@ -15,6 +16,10 @@
 #include "esphome/core/freertos_queue.h"
 #endif
 #include "esphome/core/string_ref.h"
+
+#if defined(USE_WIFI_AP) && defined(USE_OTA)
+#include "esphome/components/ota/ota_backend.h"
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -31,11 +36,7 @@
 #endif
 
 #if defined(USE_ESP32) && defined(USE_WIFI_WPA2_EAP)
-#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 1, 0)
 #include <esp_eap_client.h>
-#else
-#include <esp_wpa2.h>
-#endif
 #endif
 
 #ifdef USE_ESP8266
@@ -241,6 +242,10 @@ class CompactString {
 
   CompactString() : length_(0), is_heap_(0) { this->storage_[0] = '\0'; }
   CompactString(const char *str, size_t len);
+#ifdef USE_ESP8266
+  /// Copy a string kept in flash with ESPHOME_F.
+  static CompactString from_progmem(ProgmemStr str);
+#endif
   CompactString(const CompactString &other);
   CompactString(CompactString &&other) noexcept;
   CompactString &operator=(const CompactString &other);
@@ -296,11 +301,17 @@ class WiFiAP {
   void set_ssid(const std::string &ssid) { this->ssid_ = CompactString(ssid.c_str(), ssid.size()); }
   void set_ssid(const char *ssid) { this->set_ssid(StringRef(ssid)); }
   void set_ssid(StringRef ssid) { this->ssid_ = CompactString(ssid.c_str(), ssid.size()); }
+#ifdef USE_ESP8266
+  void set_ssid(ProgmemStr ssid) { this->ssid_ = CompactString::from_progmem(ssid); }
+#endif
   void set_bssid(const bssid_t &bssid) { this->bssid_ = bssid; }
   void clear_bssid() { this->bssid_ = {}; }
   void set_password(const std::string &password) { this->password_ = CompactString(password.c_str(), password.size()); }
   void set_password(const char *password) { this->set_password(StringRef(password)); }
   void set_password(StringRef password) { this->password_ = CompactString(password.c_str(), password.size()); }
+#ifdef USE_ESP8266
+  void set_password(ProgmemStr password) { this->password_ = CompactString::from_progmem(password); }
+#endif
 #ifdef USE_WIFI_WPA2_EAP
   void set_eap(optional<EAPAuth> eap_auth) { this->eap_ = std::move(eap_auth); }
 #endif  // USE_WIFI_WPA2_EAP
@@ -528,6 +539,8 @@ class WiFiComponent final : public Component {
   void check_connecting_finished(uint32_t now);
 
   void retry_connect();
+  /// Connection attempts started since set_sta() last replaced the networks
+  uint8_t get_connect_attempts() const { return this->connect_attempts_; }
 
   void set_reboot_timeout(uint32_t reboot_timeout) { this->reboot_timeout_ = reboot_timeout; }
 
@@ -711,46 +724,42 @@ class WiFiComponent final : public Component {
 #endif  // USE_WIFI_RUNTIME_POWER_SAVE
 
 #if defined(USE_ESP32) && defined(USE_WIFI_RUNTIME_ROAMING_SUPPRESSION)
-  /** Request that post-connect roaming scans be suppressed.
+  /** Add or release one request to suppress post-connect roaming scans.
    *
    * Components that are disrupted by the radio briefly going off-channel during a
-   * scan (e.g., audio playback) can call this to pause periodic roaming scans while
-   * active. Multiple components can request suppression simultaneously; roaming
-   * resumes once every requester has called release_roaming_suppression().
+   * scan (e.g., audio playback) can pass true to pause periodic roaming scans while
+   * active, and false once they are done. Multiple components can hold a request at
+   * the same time; roaming resumes once every request has been released.
    *
    * A roaming scan already in progress is allowed to finish; this only prevents new
    * roaming scans from starting. The roaming interval timer is not reset, so roaming
    * resumes on the next loop once suppression is released (and the interval elapsed).
    *
+   * The count saturates instead of wrapping, and a release with no outstanding request
+   * is ignored, so an unmatched call can never leave roaming suppressed for good.
+   *
    * Note: Only supported on ESP32.
    *
    * Thread-safe: may be called from any task.
    */
-  void request_roaming_suppression() {
+  void set_roaming_suppressed(bool suppressed) {
     uint8_t current = this->roaming_suppression_count_.load(std::memory_order_relaxed);
-    // CAS loop: saturate at max instead of wrapping, so an excess of requests can't roll the
-    // counter back to zero and unintentionally re-enable roaming.
-    while (current < std::numeric_limits<uint8_t>::max() &&
-           !this->roaming_suppression_count_.compare_exchange_weak(current, current + 1, std::memory_order_relaxed)) {
+    if (suppressed) {
+      while (current < std::numeric_limits<uint8_t>::max() &&
+             !this->roaming_suppression_count_.compare_exchange_weak(current, current + 1, std::memory_order_relaxed)) {
+      }
+    } else {
+      while (current > 0 &&
+             !this->roaming_suppression_count_.compare_exchange_weak(current, current - 1, std::memory_order_relaxed)) {
+      }
     }
   }
 
-  /** Release a roaming suppression request.
-   *
-   * Must be paired with a prior request_roaming_suppression() call. When all requests
-   * are released (count reaches zero), post-connect roaming resumes. A release with no
-   * outstanding request is ignored rather than underflowing the counter.
-   *
-   * Thread-safe: may be called from any task.
-   */
-  void release_roaming_suppression() {
-    uint8_t current = this->roaming_suppression_count_.load(std::memory_order_relaxed);
-    // CAS loop: decrement only if non-zero, so an unmatched release can't wrap the counter
-    // and permanently suppress roaming.
-    while (current > 0 &&
-           !this->roaming_suppression_count_.compare_exchange_weak(current, current - 1, std::memory_order_relaxed)) {
-    }
-  }
+  /// Same as set_roaming_suppressed(true).
+  void request_roaming_suppression() { this->set_roaming_suppressed(true); }
+
+  /// Same as set_roaming_suppressed(false); must be paired with a prior request.
+  void release_roaming_suppression() { this->set_roaming_suppressed(false); }
 #endif  // USE_ESP32 && USE_WIFI_RUNTIME_ROAMING_SUPPRESSION
 
  protected:
@@ -907,6 +916,14 @@ class WiFiComponent final : public Component {
   bool is_dpp_active_();
   /// A portal, improv or DPP is waiting for credentials, so the retry machine must not disturb the radio
   bool is_provisioning_active_();
+  /// An OTA upload may be running over the AP
+  bool ota_hold_() const {
+#if defined(USE_WIFI_AP) && defined(USE_OTA)
+    return this->ap_setup_ && ota::UpdateLock::any_held();
+#else
+    return false;
+#endif
+  }
   /// The provisioning window has closed, so no new provisioning surface may start
   bool is_provisioning_closed_();
   bool is_captive_portal_active_();
@@ -1107,6 +1124,7 @@ class WiFiComponent final : public Component {
   WifiMinAuthMode min_auth_mode_{WIFI_MIN_AUTH_MODE_WPA2};
   WiFiRetryPhase retry_phase_{WiFiRetryPhase::INITIAL_CONNECT};
   uint8_t num_retried_{0};
+  uint8_t connect_attempts_{0};
   // Index into sta_ array for the currently selected AP configuration (-1 = none selected)
   // Used to access password, manual_ip, priority, EAP settings, and hidden flag
   // int8_t limits to 127 APs (enforced in __init__.py via MAX_WIFI_NETWORKS)

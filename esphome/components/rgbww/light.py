@@ -20,9 +20,8 @@ RGBWWLightOutput = rgbww_ns.class_("RGBWWLightOutput", light.LightOutput)
 
 
 CONFIG_SCHEMA = cv.All(
-    light.RGB_LIGHT_SCHEMA.extend(
+    light.light_schema(RGBWWLightOutput, light.LightType.RGB).extend(
         {
-            cv.GenerateID(CONF_OUTPUT_ID): cv.declare_id(RGBWWLightOutput),
             cv.Required(CONF_RED): cv.use_id(output.FloatOutput),
             cv.Required(CONF_GREEN): cv.use_id(output.FloatOutput),
             cv.Required(CONF_BLUE): cv.use_id(output.FloatOutput),
