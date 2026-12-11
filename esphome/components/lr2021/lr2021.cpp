@@ -221,6 +221,8 @@ void LR2021::loop() {
   this->apply_(this->radio_.poll(App.get_loop_component_start_time(), this->packet_));
 }
 
+float LR2021::get_rssi_instant() { return this->radio_.read_rssi_instant(App.get_loop_component_start_time()); }
+
 void LR2021::dump_config() {
   const RadioProfile &profile = this->requested_profile_;
   ESP_LOGCONFIG(TAG, "LR2021:\n  Ready for operation: %s",
