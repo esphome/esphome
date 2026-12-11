@@ -111,8 +111,9 @@ void ZigbeeLight::setup() {
       if (traits.supports_color_capability(light::ColorCapability::COLOR_TEMPERATURE)) {
         colortemp = convert_color_temp(values.get_color_temperature());
       } else {
-        colortemp = get_color_temp(values.get_warm_white(), values.get_cold_white(), traits.get_min_mireds(),
-                                   traits.get_max_mireds());
+        colortemp = get_color_temp(this->light_state_->gamma_correct_lut(values.get_warm_white()),
+                                   this->light_state_->gamma_correct_lut(values.get_cold_white()),
+                                   traits.get_min_mireds(), traits.get_max_mireds());
       }
       this->zb_->add_attr(this->ct_forwarder_, this->endpoint_id_, EZB_ZCL_CLUSTER_ID_COLOR_CONTROL,
                           EZB_ZCL_CLUSTER_SERVER, EZB_ZCL_ATTR_COLOR_CONTROL_COLOR_TEMPERATURE_MIREDS_ID, 0, 0, 0,
