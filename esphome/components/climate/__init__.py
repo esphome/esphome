@@ -504,7 +504,12 @@ def set_custom_presets(var: MockObj, presets: list[str]) -> None:
         cg.add(var.set_supported_custom_presets_static(table, len(presets)))
 
 
-async def register_climate(var: MockObj, config: ConfigType) -> None:
+async def register_climate(
+    var: MockObj, config: ConfigType, *, preferences: bool = True
+) -> None:
+    """Register a climate; pass preferences=False when it never calls restore_state_()."""
+    if preferences:
+        cg.add_define("USE_CLIMATE_PREFERENCES")
     if not CORE.has_id(config[CONF_ID]):
         var = cg.Pvariable(config[CONF_ID], var)
     queue_entity_register("climate", config)
@@ -512,9 +517,11 @@ async def register_climate(var: MockObj, config: ConfigType) -> None:
     await setup_climate_core_(var, config)
 
 
-async def new_climate(config: ConfigType, *args: SafeExpType) -> MockObj:
+async def new_climate(
+    config: ConfigType, *args: SafeExpType, preferences: bool = True
+) -> MockObj:
     var = cg.new_Pvariable(config[CONF_ID], *args)
-    await register_climate(var, config)
+    await register_climate(var, config, preferences=preferences)
     return var
 
 

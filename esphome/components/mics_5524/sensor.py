@@ -429,6 +429,8 @@ async def to_code(config: ConfigType) -> None:
     at_boot = calibration is not None
     if calibration is None:
         calibration = CALIBRATION_SCHEMA({})
+    elif calibration[CONF_PERSIST]:
+        cg.add_define("USE_MICS_5524_PREFERENCES")
     cg.add(
         var.set_calibration(
             calibration[CONF_DELAY],

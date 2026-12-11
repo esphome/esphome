@@ -38,7 +38,9 @@ class DutyTimeSensor final : public sensor::Sensor, public PollingComponent {
   void publish_and_save_(uint32_t sec, uint32_t ms);
 
   bool (*func_)(){nullptr};
+#ifdef USE_DUTY_TIME_PREFERENCES
   ESPPreferenceObject pref_;
+#endif
 
   uint32_t total_sec_{0};
   uint32_t last_time_{0};

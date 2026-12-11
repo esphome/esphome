@@ -40,5 +40,5 @@ FINAL_VALIDATE_SCHEMA = uart.final_validate_device_schema(
 
 async def to_code(config: ConfigType) -> None:
     var = await uart.new_uart_component(config)
-    await water_heater.register_water_heater(var, config)
+    await water_heater.register_water_heater(var, config, preferences=False)
     cg.add(var.set_communication_timeout(config[CONF_COMMUNICATION_TIMEOUT]))

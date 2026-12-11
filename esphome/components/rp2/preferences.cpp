@@ -35,7 +35,7 @@ static uint8_t calculate_crc(const uint8_t *data, size_t len, uint32_t type) {
 }
 
 bool RP2PreferenceBackend::save(const uint8_t *data, size_t len) {
-  if (len >= PREF_MAX_BUFFER_SIZE)
+  if (!this->is_valid() || len >= PREF_MAX_BUFFER_SIZE)
     return false;
   const size_t buffer_size = len + 1;
   uint8_t buffer[PREF_MAX_BUFFER_SIZE];
@@ -90,9 +90,9 @@ ESPPreferenceObject RP2Preferences::make_preference(size_t length, uint32_t type
   if (end > RP2040_FLASH_STORAGE_SIZE) {
     return {};
   }
-  auto *pref = new RP2PreferenceBackend();  // NOLINT(cppcoreguidelines-owning-memory)
-  pref->offset = start;
-  pref->type = type;
+  RP2PreferenceBackend pref;
+  pref.offset = start;
+  pref.type = type;
   this->current_flash_offset = end;
   return ESPPreferenceObject(pref);
 }
@@ -132,7 +132,7 @@ bool RP2Preferences::reset() {
 
 static RP2Preferences s_preferences;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
-bool RP2PreferenceBackend::sync() { return get_preferences()->sync(); }
+bool RP2PreferenceBackend::sync() { return this->is_valid() && get_preferences()->sync(); }
 
 RP2Preferences *get_preferences() { return &s_preferences; }
 

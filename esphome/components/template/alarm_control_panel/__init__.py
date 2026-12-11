@@ -115,7 +115,9 @@ CONFIG_SCHEMA = cv.All(
 
 
 async def to_code(config):
-    var = await alarm_control_panel.new_alarm_control_panel(config)
+    var = await alarm_control_panel.new_alarm_control_panel(
+        config, preferences=config[CONF_RESTORE_MODE] == "RESTORE_DEFAULT_DISARMED"
+    )
     await cg.register_component(var, config)
     # Shared flash table ended by nullptr, so the panel stores only a pointer.
     # requires_code_to_arm needs codes (validate_config) and defaults to false.

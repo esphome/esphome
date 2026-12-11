@@ -18,8 +18,10 @@ PROGMEM_STRING_TABLE(MotorStatusStrings, "Standby", "Running", "Error", "Unknown
 // RPM readback says when that is, polled at this rate for at most this many polls
 static constexpr uint32_t DIRECTION_CHANGE_POLL_MS = 200;
 static constexpr uint8_t DIRECTION_CHANGE_MAX_POLLS = 25;
+#ifdef USE_M5STACK_UNIT_BLDC_PREFERENCES
 // What was last saved to the unit's flash, keyed by the I2C address
 static constexpr uint32_t SAVE_PREF_HASH = 0x7B1D4C25;
+#endif
 
 bool M5StackUnitBldc::write_command_raw_(float value) {
   if (this->control_mode_ == ControlMode::CONTROL_MODE_CLOSED_LOOP)
@@ -79,6 +81,7 @@ void M5StackUnitBldc::setup() {
   // The unit's flash has limited write cycles and its live registers do not say whether they are persisted, so
   // a hash of what was last saved is kept on the ESP: each configuration is saved once, and a failed save is
   // retried at the next boot
+#ifdef USE_M5STACK_UNIT_BLDC_PREFERENCES
   if (this->save_to_flash_) {
     uint32_t wanted = fnv1a_hash_extend(FNV1_OFFSET_BASIS, static_cast<uint8_t>(this->motor_model_));
     wanted = fnv1a_hash_extend(wanted, this->pole_pairs_);
@@ -97,6 +100,7 @@ void M5StackUnitBldc::setup() {
       }
     }
   }
+#endif
 
   // Without a readback entity there is nothing to poll
 #ifdef USE_SENSOR

@@ -122,7 +122,9 @@ class MiCS5524Component : public PollingComponent {
   float reference_{0.0f};
 
   uint32_t preference_key_{0};
+#ifdef USE_MICS_5524_PREFERENCES
   ESPPreferenceObject reference_pref_;
+#endif
 
   // Sized by code generation; the host unit tests run none, so the list compiles out there.
 #ifdef MICS_5524_GAS_COUNT

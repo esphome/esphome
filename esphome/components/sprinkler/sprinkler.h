@@ -87,7 +87,9 @@ class SprinklerControllerNumber final : public number::Number, public Component 
   bool restore_value_{true};
   Trigger<float> set_trigger_;
 
+#ifdef USE_SPRINKLER_NUMBER_PREFERENCES
   ESPPreferenceObject pref_;
+#endif
 };
 
 class SprinklerControllerSwitch final : public switch_::Switch, public Component {

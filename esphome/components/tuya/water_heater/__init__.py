@@ -82,7 +82,7 @@ CONFIG_SCHEMA = cv.All(
 
 
 async def to_code(config: ConfigType) -> None:
-    var = await water_heater.new_water_heater(config)
+    var = await water_heater.new_water_heater(config, preferences=False)
 
     hub = await cg.add_variable(var.set_tuya_parent, config[CONF_TUYA_ID])
 

@@ -185,6 +185,8 @@ async def to_code(config: ConfigType) -> None:
             cg.add(getattr(var, funcName)(cfg))
 
     cg.add_optional(var.set_model, config.get(CONF_MODEL))
+    if config[CONF_STORE_BASELINE] and CONF_VOC_INDEX in config:
+        cg.add_define("USE_SEN5X_PREFERENCES")
 
     await sensor.sub_sensors(config, hub=var).each(
         CONF_PM_1_0,

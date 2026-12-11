@@ -98,6 +98,13 @@ CONFIG_SCHEMA = cv.All(
 )
 
 
+_PREFERENCES_DEFINES = {
+    "DATE": "USE_TEMPLATE_DATE_PREFERENCES",
+    "TIME": "USE_TEMPLATE_TIME_PREFERENCES",
+    "DATETIME": "USE_TEMPLATE_DATETIME_PREFERENCES",
+}
+
+
 async def to_code(config):
     var = await datetime.new_datetime(config)
 
@@ -109,6 +116,8 @@ async def to_code(config):
 
     else:
         cg.add(var.set_optimistic(config[CONF_OPTIMISTIC]))
+        if config[CONF_RESTORE_VALUE]:
+            cg.add_define(_PREFERENCES_DEFINES[config[CONF_TYPE]])
         cg.add(var.set_restore_value(config[CONF_RESTORE_VALUE]))
 
         if initial_value := config.get(CONF_INITIAL_VALUE):

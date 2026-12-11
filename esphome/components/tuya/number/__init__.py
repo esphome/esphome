@@ -94,4 +94,6 @@ async def to_code(config):
             hidden_init_value := hidden_config.get(CONF_INITIAL_VALUE, None)
         ) is not None:
             cg.add(var.set_datapoint_initial_value(hidden_init_value))
+        if hidden_config[CONF_RESTORE_VALUE]:
+            cg.add_define("USE_TUYA_NUMBER_PREFERENCES")
         cg.add(var.set_restore_value(hidden_config[CONF_RESTORE_VALUE]))

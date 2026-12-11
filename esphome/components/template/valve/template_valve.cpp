@@ -10,6 +10,7 @@ ESPHOME_LOG_TAG(TAG, "template.valve");
 TemplateValve::TemplateValve() = default;
 
 void TemplateValve::setup() {
+#ifdef USE_VALVE_PREFERENCES
   switch (this->restore_mode_) {
     case VALVE_NO_RESTORE:
       break;
@@ -27,6 +28,7 @@ void TemplateValve::setup() {
       break;
     }
   }
+#endif
   if (!this->state_f_.has_value())
     this->disable_loop();
 }

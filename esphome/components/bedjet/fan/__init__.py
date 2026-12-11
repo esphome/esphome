@@ -18,6 +18,6 @@ CONFIG_SCHEMA = (
 
 
 async def to_code(config: ConfigType) -> None:
-    var = await fan.new_fan(config)
+    var = await fan.new_fan(config, preferences=False)
     await cg.register_component(var, config)
     await register_bedjet_child(var, config)

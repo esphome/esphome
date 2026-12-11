@@ -27,6 +27,7 @@ ScaledDuration scale_duration(uint32_t ms) {
 }
 
 void ExponentialMovingAverageSensor::setup() {
+#ifdef USE_EXPONENTIAL_MOVING_AVERAGE_PREFERENCES
   if (this->restore_) {
     this->pref_ = this->make_entity_preference<float>();
     float restored;
@@ -35,6 +36,7 @@ void ExponentialMovingAverageSensor::setup() {
       this->publish_state(restored);
     }
   }
+#endif
   const uint32_t now = App.get_loop_component_start_time();
   this->last_update_ = now;
   this->source_->add_on_state_callback(
@@ -106,8 +108,10 @@ void ExponentialMovingAverageSensor::process_(float value, uint32_t now) {
 void ExponentialMovingAverageSensor::publish_and_save_(float value) {
   this->accumulator_ = value;
   this->publish_state(value);
+#ifdef USE_EXPONENTIAL_MOVING_AVERAGE_PREFERENCES
   if (this->restore_)
     this->pref_.save(&value);
+#endif
 }
 
 }  // namespace esphome::exponential_moving_average

@@ -359,6 +359,7 @@ ClimateCall &ClimateCall::set_swing_mode(optional<ClimateSwingMode> swing_mode) 
   return *this;
 }
 
+#ifdef USE_CLIMATE_PREFERENCES
 // Random 32bit value; If this changes existing restore preferences are invalidated
 static const uint32_t RESTORE_STATE_VERSION = 0x848EA6ADUL;
 
@@ -428,6 +429,7 @@ void Climate::save_state_(const ClimateTraits &traits) {
 
   this->rtc_.save(&state);
 }
+#endif
 
 void Climate::publish_state() {
   this->set_has_state(true);
@@ -475,8 +477,10 @@ void Climate::publish_state() {
 #if defined(USE_CLIMATE) && defined(USE_CONTROLLER_REGISTRY)
   ControllerRegistry::notify_climate_update(this);
 #endif
+#ifdef USE_CLIMATE_PREFERENCES
   // Save state
   this->save_state_(traits);
+#endif
 }
 
 ClimateTraits Climate::get_traits() {

@@ -13,12 +13,14 @@ class LVGLNumber final : public number::Number, public Component {
 
   void setup() override {
     float value = this->value_lambda_();
+#ifdef USE_LVGL_NUMBER_PREFERENCES
     if (this->restore_) {
       this->pref_ = this->make_entity_preference<float>();
       if (this->pref_.load(&value)) {
         this->control_lambda_(value);
       }
     }
+#endif
     this->publish_state(value);
   }
 
@@ -27,8 +29,10 @@ class LVGLNumber final : public number::Number, public Component {
  protected:
   void publish_(float value) {
     this->publish_state(value);
+#ifdef USE_LVGL_NUMBER_PREFERENCES
     if (this->restore_)
       this->pref_.save(&value);
+#endif
   }
   void control(float value) override {
     this->control_lambda_(value);
@@ -37,7 +41,9 @@ class LVGLNumber final : public number::Number, public Component {
   void (*control_lambda_)(float);
   float (*value_lambda_)();
   bool restore_;
+#ifdef USE_LVGL_NUMBER_PREFERENCES
   ESPPreferenceObject pref_{};
+#endif
 };
 
 }  // namespace esphome::lvgl

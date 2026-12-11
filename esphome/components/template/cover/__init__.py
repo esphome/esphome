@@ -72,7 +72,9 @@ CONFIG_SCHEMA = cv.All(
 
 
 async def to_code(config):
-    var = await cover.new_cover(config)
+    var = await cover.new_cover(
+        config, preferences=config[CONF_RESTORE_MODE] != "NO_RESTORE"
+    )
     await cg.register_component(var, config)
     if CONF_LAMBDA in config:
         template_ = await cg.process_lambda(

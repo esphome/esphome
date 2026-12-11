@@ -40,6 +40,7 @@ void ThermostatClimate::setup() {
 
   auto use_default_preset = true;
 
+#ifdef USE_CLIMATE_PREFERENCES
   if (this->on_boot_restore_from_ == thermostat::OnBootRestoreFrom::MEMORY) {
     // restore all climate data, if possible
     auto restore = this->restore_state_();
@@ -48,6 +49,7 @@ void ThermostatClimate::setup() {
       restore->to_call(this).perform();
     }
   }
+#endif
 
   // Either we failed to restore state or the user has requested we always apply the default preset
   if (use_default_preset) {

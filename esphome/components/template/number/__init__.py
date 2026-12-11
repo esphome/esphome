@@ -92,7 +92,9 @@ async def to_code(config):
     else:
         cg.add(var.set_optimistic(config[CONF_OPTIMISTIC]))
         cg.add(var.set_initial_value(config[CONF_INITIAL_VALUE]))
-        cg.add_optional(var.set_restore_value, config.get(CONF_RESTORE_VALUE))
+        if restore := config.get(CONF_RESTORE_VALUE):
+            cg.add_define("USE_TEMPLATE_NUMBER_PREFERENCES")
+        cg.add_optional(var.set_restore_value, restore)
 
     if CONF_SET_ACTION in config:
         await automation.build_automation(

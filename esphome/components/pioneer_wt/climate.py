@@ -28,4 +28,4 @@ FINAL_VALIDATE_SCHEMA = uart.final_validate_device_schema(
 
 async def to_code(config: ConfigType) -> None:
     var = await uart.new_uart_component(config)
-    await climate.register_climate(var, config)
+    await climate.register_climate(var, config, preferences=False)

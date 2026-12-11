@@ -445,8 +445,10 @@ static void migration_log_result() {
 #endif  // USE_ESP32_NVS_PLAINTEXT_MIGRATION
 
 bool ESP32PreferenceBackend::save(const uint8_t *data, size_t len) {
+  if (!this->is_valid())
+    return false;
 #ifdef USE_ESP32_RTC_PREFERENCES_STORAGE
-  if (!this->in_flash)
+  if (this->storage == PreferenceStorage::PREFERENCE_STORAGE_RTC)
     return save_to_rtc(this->rtc_offset, this->key, this->length_words, data, len);
 #endif
   // try find in pending saves and update that
@@ -464,17 +466,16 @@ bool ESP32PreferenceBackend::save(const uint8_t *data, size_t len) {
   return true;
 }
 
+// RTC memory does not survive a power loss, so only an NVS preference syncs
 bool ESP32PreferenceBackend::sync() {
-#ifdef USE_ESP32_RTC_PREFERENCES_STORAGE
-  if (!this->in_flash)
-    return false;  // RTC memory does not survive a power loss
-#endif
-  return get_preferences()->sync_key(this->key);
+  return this->storage == PreferenceStorage::PREFERENCE_STORAGE_NVS && get_preferences()->sync_key(this->key);
 }
 
 bool ESP32PreferenceBackend::load(uint8_t *data, size_t len) {
+  if (!this->is_valid())
+    return false;
 #ifdef USE_ESP32_RTC_PREFERENCES_STORAGE
-  if (!this->in_flash)
+  if (this->storage == PreferenceStorage::PREFERENCE_STORAGE_RTC)
     return load_from_rtc(this->rtc_offset, this->key, this->length_words, data, len);
 #endif
   // try find in pending saves and load from that
@@ -490,7 +491,7 @@ bool ESP32PreferenceBackend::load(uint8_t *data, size_t len) {
   }
 
   char key_name[KEY_NAME_MAX_SIZE];
-  const esp_err_t err = nvs_read_value(this->nvs_handle, this->key, key_name, data, len);
+  const esp_err_t err = nvs_read_value(get_preferences()->nvs_handle, this->key, key_name, data, len);
   if (err == ESP_OK) {
     ESP_LOGVV(TAG, "NVS read '%s': length=%zu", key_name, len);
     return true;
@@ -603,14 +604,12 @@ ESPPreferenceObject ESP32Preferences::make_preference(size_t length, uint32_t ty
 
 ESPPreferenceObject ESP32Preferences::make_preference(size_t length, uint32_t type) {
   log_deferred_open_result(this->nvs_handle);
-  // NOLINTNEXTLINE(cppcoreguidelines-owning-memory)
-  return ESPPreferenceObject(new ESP32PreferenceBackend(this->make_backend_(type)));
+  return ESPPreferenceObject(this->make_backend_(type));
 }
 
 ESP32PreferenceBackend ESP32Preferences::make_backend_(uint32_t type) const {
-  // in_flash keeps its default of true, selecting the NVS path
   ESP32PreferenceBackend backend;
-  backend.nvs_handle = this->nvs_handle;
+  backend.storage = PreferenceStorage::PREFERENCE_STORAGE_NVS;
   backend.key = type;
   return backend;
 }
@@ -632,11 +631,11 @@ ESPPreferenceObject ESP32Preferences::make_rtc_preference_(size_t length, uint32
     ESP_LOGE(TAG, "RTC preference storage full, cannot allocate %" PRIu32 " words", total_words);
     return {};
   }
-  auto *pref = new ESP32PreferenceBackend();  // NOLINT(cppcoreguidelines-owning-memory)
-  pref->key = type;
-  pref->in_flash = false;
-  pref->rtc_offset = this->current_rtc_offset_;
-  pref->length_words = static_cast<uint8_t>(length_words);
+  ESP32PreferenceBackend pref;
+  pref.key = type;
+  pref.storage = PreferenceStorage::PREFERENCE_STORAGE_RTC;
+  pref.rtc_offset = this->current_rtc_offset_;
+  pref.length_words = static_cast<uint8_t>(length_words);
   this->current_rtc_offset_ += static_cast<uint16_t>(total_words);
 
   return ESPPreferenceObject(pref);

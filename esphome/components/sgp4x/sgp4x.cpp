@@ -61,6 +61,7 @@ void SGP4xComponent::setup() {
         nox_tuning_params_.value().std_initial, nox_tuning_params_.value().gain_factor);
   }
 
+#ifdef USE_SGP4X_PREFERENCES
   if (this->store_baseline_) {
     // Initialize storage timestamp
     this->seconds_since_last_store_ = 0;
@@ -87,6 +88,7 @@ void SGP4xComponent::setup() {
       }
     }
   }
+#endif
 
   this->self_test_();
 
@@ -132,6 +134,7 @@ void SGP4xComponent::update_gas_indices_() {
   if (this->nox_sensor_ != nullptr)
     this->nox_index_ = this->nox_algorithm_.process(this->nox_sraw_);
   ESP_LOGV(TAG, "VOC: %" PRId32 ", NOx: %" PRId32, this->voc_index_, this->nox_index_);
+#ifdef USE_SGP4X_PREFERENCES
   // Store baselines once the minimum interval has passed and the state has drifted from the stored copy;
   // both conditions limit flash wear
   if (this->store_baseline_ && this->seconds_since_last_store_ > SHORTEST_BASELINE_STORE_INTERVAL) {
@@ -150,6 +153,7 @@ void SGP4xComponent::update_gas_indices_() {
       }
     }
   }
+#endif
 
   if (this->samples_read_ < this->samples_to_stabilize_) {
     this->samples_read_++;

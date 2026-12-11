@@ -97,6 +97,8 @@ async def to_code(config: ConfigType) -> None:
     cg.add(var.set_time(config[CONF_TIME_UNIT]))
     cg.add(var.set_method(config[CONF_INTEGRATION_METHOD]))
     cg.add(var.set_restore(config[CONF_RESTORE]))
+    if config[CONF_RESTORE]:
+        cg.add_define("USE_INTEGRATION_PREFERENCES")
 
 
 automation.register_apply_action(

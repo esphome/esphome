@@ -18,5 +18,5 @@ CONFIG_SCHEMA = (
 
 async def to_code(config: ConfigType) -> None:
     parent = await cg.get_variable(config[CONF_HOERMANN_HCP_ID])
-    var = await cover.new_cover(config, parent)
+    var = await cover.new_cover(config, parent, preferences=False)
     await cg.register_component(var, config)

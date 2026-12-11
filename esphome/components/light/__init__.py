@@ -797,6 +797,7 @@ async def setup_light_core_(light_var, config, output_var):
     ) is not None:
         cg.add(light_var.set_state_callback(lamb))
     if save_enabled:  # matches LightState::save_enabled_'s own default of false
+        cg.add_define("USE_LIGHT_PREFERENCES")
         cg.add(light_var.set_save_enabled(save_enabled))
 
     if (

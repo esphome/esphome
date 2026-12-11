@@ -159,7 +159,7 @@ FINAL_VALIDATE_SCHEMA = _legacy_final_validate
 
 
 async def to_code(config: ConfigType) -> None:
-    var = await climate.new_climate(config)
+    var = await climate.new_climate(config, preferences=False)
     climate_config = config.copy()
     # update_interval configures the protocol hub, not the climate entity.
     climate_config.pop(CONF_UPDATE_INTERVAL, None)

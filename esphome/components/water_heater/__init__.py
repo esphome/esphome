@@ -21,7 +21,7 @@ from esphome.core.entity_helpers import (
 )
 from esphome.cpp_generator import MockObjClass
 import esphome.final_validate as fv
-from esphome.types import ConfigType
+from esphome.types import ConfigType, SafeExpType
 
 CODEOWNERS = ["@esphome/core"]
 DOMAIN = "water_heater"
@@ -119,11 +119,16 @@ async def setup_water_heater_core_(var: cg.Pvariable, config: ConfigType) -> Non
     setup_entity_temperature_unit(var, config)
 
 
-async def register_water_heater(var: cg.Pvariable, config: ConfigType) -> cg.Pvariable:
+async def register_water_heater(
+    var: cg.Pvariable, config: ConfigType, *, preferences: bool = True
+) -> cg.Pvariable:
+    """Register a water heater; pass preferences=False when it never calls restore_state_()."""
     if not CORE.has_id(config[CONF_ID]):
         var = cg.Pvariable(config[CONF_ID], var)
 
     cg.add_define("USE_WATER_HEATER")
+    if preferences:
+        cg.add_define("USE_WATER_HEATER_PREFERENCES")
 
     queue_entity_register("water_heater", config)
 
@@ -132,9 +137,11 @@ async def register_water_heater(var: cg.Pvariable, config: ConfigType) -> cg.Pva
     return var
 
 
-async def new_water_heater(config: ConfigType, *args) -> cg.Pvariable:
+async def new_water_heater(
+    config: ConfigType, *args: SafeExpType, preferences: bool = True
+) -> cg.Pvariable:
     var = cg.new_Pvariable(config[CONF_ID], *args)
-    await register_water_heater(var, config)
+    await register_water_heater(var, config, preferences=preferences)
     return var
 
 

@@ -333,7 +333,9 @@ FINAL_VALIDATE_SCHEMA = _sensor_reports_in_the_entity_unit
 async def to_code(config: ConfigType) -> None:
     var = cg.new_Pvariable(config[CONF_ID])
     await cg.register_component(var, config)
-    await climate.register_climate(var, config)
+    await climate.register_climate(
+        var, config, preferences=config[CONF_RESTORE_MODE] == "RESTORE"
+    )
 
     await cg.add_variable(var.set_temperature_sensor, config.get(CONF_SENSOR))
     await cg.add_variable(var.set_humidity_sensor, config.get(CONF_HUMIDITY_SENSOR))

@@ -17,7 +17,8 @@ from esphome.core.entity_helpers import (
     queue_entity_register,
     setup_entity,
 )
-from esphome.cpp_generator import MockObjClass
+from esphome.cpp_generator import MockObj, MockObjClass
+from esphome.types import ConfigType, SafeExpType
 
 CODEOWNERS = ["@grahambrown11", "@hwstar"]
 DOMAIN = "alarm_control_panel"
@@ -139,7 +140,12 @@ async def setup_alarm_control_panel_core_(var, config):
     await entity_helpers.setup_entity_integrations(var, config)
 
 
-async def register_alarm_control_panel(var, config):
+async def register_alarm_control_panel(
+    var: MockObj, config: ConfigType, *, preferences: bool = True
+) -> None:
+    """Register a panel; pass preferences=False when it never creates pref_."""
+    if preferences:
+        cg.add_define("USE_ALARM_CONTROL_PANEL_PREFERENCES")
     if not CORE.has_id(config[CONF_ID]):
         var = cg.Pvariable(config[CONF_ID], var)
     queue_entity_register("alarm_control_panel", config)
@@ -147,9 +153,11 @@ async def register_alarm_control_panel(var, config):
     await setup_alarm_control_panel_core_(var, config)
 
 
-async def new_alarm_control_panel(config, *args):
+async def new_alarm_control_panel(
+    config: ConfigType, *args: SafeExpType, preferences: bool = True
+) -> MockObj:
     var = cg.new_Pvariable(config[CONF_ID], *args)
-    await register_alarm_control_panel(var, config)
+    await register_alarm_control_panel(var, config, preferences=preferences)
     return var
 
 
