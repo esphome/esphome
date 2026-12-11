@@ -34,6 +34,7 @@ DEPENDENCIES = ["i2c"]
 CONF_ANALOG_GAIN = "analog_gain"
 CONF_COEFFICIENTS = "coefficients"
 CONF_DAC_MODE = "dac_mode"
+CONF_DSP_FILTERS = "dsp_filters"
 CONF_FAULT_OUTPUT = "fault_output"
 CONF_IGNORE_ENABLE_PIN_WARNING = "ignore_enable_pin_warning"
 CONF_MIXER_MODE = "mixer_mode"
@@ -156,6 +157,13 @@ RAW_BIQUAD_SCHEMA = cv.All(
     cv.has_exactly_one_key(CONF_COEFFICIENTS, CONF_WORDS),
 )
 
+DSP_FILTERS_SCHEMA: cv.Schema = cv.Schema(
+    {
+        cv.Optional(CONF_RAW_BIQUADS): cv.ensure_list(RAW_BIQUAD_SCHEMA),
+    }
+)
+RAW_BIQUADS_PATH: tuple[str, str] = (CONF_DSP_FILTERS, CONF_RAW_BIQUADS)
+
 
 def pack_coefficient(value: float) -> int:
     """One coefficient as the DSP's 32-bit word"""
@@ -275,11 +283,16 @@ def raw_biquad_counts(bqs: list[tuple[int, int]]) -> tuple[int, int]:
     return tuple(sum(bq[side] != NO_BQ for bq in bqs) for side in (0, 1))
 
 
+def raw_biquads(config: ConfigType) -> list[ConfigType]:
+    """The raw biquad entries under dsp_filters, in YAML order"""
+    return config.get(CONF_DSP_FILTERS, {}).get(CONF_RAW_BIQUADS, [])
+
+
 def validate_raw_biquads(config: ConfigType) -> None:
-    biquads = config.get(CONF_RAW_BIQUADS, [])
+    biquads = raw_biquads(config)
     pbtl = config[CONF_DAC_MODE] == "pbtl"
     for index, entry in enumerate(biquads):
-        path = [CONF_RAW_BIQUADS, index]
+        path = [*RAW_BIQUADS_PATH, index]
         _validate_raw_biquad(entry, index + 1, path)
         if pbtl and entry[CONF_CHANNEL] == CHANNEL_RIGHT:
             raise cv.Invalid(
@@ -294,7 +307,7 @@ def validate_raw_biquads(config: ConfigType) -> None:
         if count > BIQUADS_PER_CHANNEL:
             raise cv.Invalid(
                 f"{channel} channel has {count} raw biquads; the maximum is {BIQUADS_PER_CHANNEL}",
-                [CONF_RAW_BIQUADS],
+                [*RAW_BIQUADS_PATH],
             )
 
 
@@ -330,8 +343,8 @@ def _model_schema(model: Model) -> cv.Schema:
                 cv.Optional(
                     CONF_VOLUME_MAX_DB, default=model.volume_max_db
                 ): volume_validator,
-                cv.Optional(CONF_RAW_BIQUADS): cv.All(
-                    cv.only_on_esp32, cv.ensure_list(RAW_BIQUAD_SCHEMA)
+                cv.Optional(CONF_DSP_FILTERS): cv.All(
+                    cv.only_on_esp32, DSP_FILTERS_SCHEMA
                 ),
             }
         )
@@ -370,13 +383,13 @@ def _validate_config(config: ConfigType) -> ConfigType:
 
 
 def _check_update_interval(config: ConfigType) -> ConfigType:
-    # The status poll retries a failed EQ write and restarts it after the amplifier is turned on
+    # update() is needed to retry a failed EQ write
     if (
-        config.get(CONF_RAW_BIQUADS)
+        raw_biquads(config)
         and config[CONF_UPDATE_INTERVAL].total_milliseconds == SCHEDULER_DONT_RUN
     ):
         raise cv.Invalid(
-            f"{CONF_UPDATE_INTERVAL} cannot be never with {CONF_RAW_BIQUADS}: the poll retries the EQ write",
+            f"{CONF_UPDATE_INTERVAL}: never is not allowed with DSP filters; set a valid {CONF_UPDATE_INTERVAL}",
             path=[CONF_UPDATE_INTERVAL],
         )
     return config
@@ -419,7 +432,7 @@ async def to_code(config: ConfigType) -> None:
     cg.add(var.set_volume_max_db(config[CONF_VOLUME_MAX_DB]))
     await cg.add_pin(var.set_enable_pin, config.get(CONF_ENABLE_PIN))
 
-    if not (biquads := config.get(CONF_RAW_BIQUADS)):
+    if not (biquads := raw_biquads(config)):
         return
     cg.add_define("USE_TAS58XX_RAW_BIQUADS")
     storage = cg.static_storage(config[CONF_ID], RawBiquad, len(biquads))
