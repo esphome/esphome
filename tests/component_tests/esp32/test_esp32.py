@@ -1886,8 +1886,8 @@ def _tls_compiled_out(sdkconfig: dict[str, Any]) -> bool:
             "exclusion_reincludes_nextion.yaml", False, False, False, id="nextion"
         ),
         pytest.param("mbedtls_tls_wifi_eap.yaml", False, False, True, id="wifi_eap"),
-        # zigbee needs neither TLS nor ECP
-        pytest.param("tls_zigbee_c6.yaml", True, True, True, id="zigbee"),
+        # zigbee needs no TLS, but keeps ECP for its Curve25519 key exchange
+        pytest.param("tls_zigbee_c6.yaml", True, False, True, id="zigbee"),
         # A raw bundle keeps the TLS role but no longer compiles esp-tls.
         pytest.param(
             "certificate_bundle_sdkconfig.yaml", False, False, True, id="raw_bundle"
@@ -3101,6 +3101,8 @@ def test_mbedtls_tls_zigbee_keeps_only_what_it_uses(
     generate_main(component_config_path("tls_zigbee_c6.yaml"))
     sdkconfig = CORE.data[KEY_ESP32][KEY_SDKCONFIG_OPTIONS]
     assert _tls_compiled_out(sdkconfig)
+    # esp-zigbee-sdk 2.1's dynamic link key exchange needs Curve25519
+    assert sdkconfig.get("CONFIG_MBEDTLS_ECP_DP_CURVE25519_ENABLED") is not False
     assert tuple(sdkconfig.get(name) for name in _TLS_SERVER_OPTIONS) == (None, None)
     for name in MBEDTLS_TLS_EXTRA_OPTIONS:
         assert sdkconfig.get(name) is (None if name in _CCM_EXTRAS else False)
