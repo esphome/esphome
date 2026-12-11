@@ -3,13 +3,14 @@
 #include <cerrno>
 #include <fcntl.h>
 #include <netinet/in.h>
-#include <poll.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
 #include "esphome/components/socket/socket.h"
 
 #ifdef USE_HOST
+
+#include <poll.h>
 
 namespace esphome::socket::testing {
 
