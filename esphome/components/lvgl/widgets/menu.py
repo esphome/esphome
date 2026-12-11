@@ -1,8 +1,8 @@
 from esphome import automation
-from esphome.automation import Trigger
 import esphome.codegen as cg
 import esphome.config_validation as cv
-from esphome.const import CONF_BUTTON, CONF_ID, CONF_PAGES, CONF_TRIGGER_ID
+from esphome.const import CONF_AUTOMATION_ID, CONF_BUTTON, CONF_ID, CONF_PAGES
+from esphome.cpp_generator import MockObj
 from esphome.final_validate import FinalValidateConfig
 from esphome.types import ConfigType
 
@@ -147,9 +147,7 @@ MENU_SCHEMA = cv.Schema(
         ): LV_MENU_ROOT_BACK_BUTTON_MODES.one_of,
         cv.Optional(CONF_HEADER_STYLE): part_schema(obj_spec.parts),
         cv.Optional(CONF_SIDEBAR_HEADER_STYLE): part_schema(obj_spec.parts),
-        cv.Optional(CONF_ON_ROOT_BACK_BUTTON_CLICK): automation.validate_automation(
-            {cv.GenerateID(CONF_TRIGGER_ID): cv.declare_id(Trigger.template())}
-        ),
+        cv.Optional(CONF_ON_ROOT_BACK_BUTTON_CLICK): automation.validate_automation(),
     }
 )
 
@@ -278,13 +276,14 @@ async def add_root_back_button_triggers() -> None:
         if not isinstance(w.type, MenuType):
             continue
         for conf in w.config.get(CONF_ON_ROOT_BACK_BUTTON_CLICK, ()):
-            trigger = cg.new_Pvariable(conf[CONF_TRIGGER_ID])
-            await automation.build_automation(trigger, [], conf)
-            async with LambdaContext(EVENT_ARG, where=conf[CONF_TRIGGER_ID]) as context:
+            fire = MockObj(await automation.build_trigger_callback([], conf, []))
+            async with LambdaContext(
+                EVENT_ARG, where=conf[CONF_AUTOMATION_ID]
+            ) as context:
                 with LvConditional(
                     lvgl_ns.lv_menu_back_button_is_root_click(w.obj, literal("event"))
                 ):
-                    lv_add(trigger.trigger())
+                    lv_add(fire())
             lv_obj.add_event_cb(
                 w.obj, await context.get_lambda(), LV_EVENT.CLICKED, cg.nullptr
             )

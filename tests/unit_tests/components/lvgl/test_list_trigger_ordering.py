@@ -1,22 +1,18 @@
-"""Regression test: an lvgl.list.add action must fire a list's on_add trigger
+"""Regression test: an lvgl.list.add action must fire a list's on_add automation
 even if it reaches _fire_on_add() before finish_list_triggers() has built that
-list's Trigger Pvariable.
+automation.
 
-ListType.on_create() only records on_add/on_remove configs (via
-_declare_list_triggers()) - finish_list_triggers() is what actually builds the
-Trigger Pvariables from them. An lvgl.list.add action for a list can be
-scheduled as part of a different component's own to_code() coroutine, entirely
-independent of lvgl's own, so it can reach _fire_on_add() before
-finish_list_triggers() has run for that list. _fire_on_add()/_fire_on_remove()
-resolve each trigger via cg.get_variable(), which blocks until
-finish_list_triggers() builds it - regardless of which of the two jobs the
-scheduler happens to run first.
+ListType.on_create() declares a static function for each on_add/on_remove
+automation (via _declare_functions()); finish_list_triggers() only builds
+their bodies. An lvgl.list.add action for a list can be scheduled as part of a
+different component's own to_code() coroutine, entirely independent of lvgl's
+own, so it can reach _fire_on_add() before finish_list_triggers() has run for
+that list. The function is declared already, so the action can call it
+regardless of which of the two jobs the scheduler happens to run first.
 
 This is reproduced deterministically here (no reliance on incidental component
 priority/scheduling) by scheduling the action's job before finish_list_triggers()
-on ESPHome's own coroutine scheduler: without cg.get_variable()'s wait, the
-action job would run to completion first and observe the trigger as not yet
-built.
+on ESPHome's own coroutine scheduler.
 """
 
 from __future__ import annotations
@@ -92,11 +88,13 @@ async def test_list_add_action_running_before_finish_list_triggers_still_fires_o
     CORE.flush_tasks()
 
     statements = _statements()
-    assert any("->trigger(" in s for s in statements), (
+    assert any("__fn(lvgl::lv_list_get_row_index(" in s for s in statements), (
         "on_add did not fire: the lvgl.list.add action ran before "
-        "finish_list_triggers() built the list's on_add trigger, and "
-        "_fire_on_add() didn't wait for it"
+        "finish_list_triggers() built the list's on_add automation"
     )
+    assert any(
+        s.startswith("static void esphome__") and "{" in s for s in statements
+    ), "finish_list_triggers() did not build the on_add function body"
 
 
 @pytest.mark.asyncio

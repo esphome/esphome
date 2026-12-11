@@ -1,11 +1,10 @@
 from esphome import automation
-import esphome.codegen as cg
 from esphome.const import (
+    CONF_AUTOMATION_ID,
     CONF_ID,
     CONF_ON_BOOT,
     CONF_ON_UPDATE,
     CONF_ON_VALUE,
-    CONF_TRIGGER_ID,
     CONF_X,
     CONF_Y,
 )
@@ -162,8 +161,6 @@ async def add_trigger(
         `nullptr`.
     """
     is_selected = is_selected or w.is_selected()
-    tid = conf[CONF_TRIGGER_ID]
-    trigger = cg.new_Pvariable(tid)
     args = w.get_args()
     value: list = w.get_values()
     if len(events) == 1 and is_press_event(str(events[0])):
@@ -171,10 +168,10 @@ async def add_trigger(
         args.append((lv_point_t, "point"))
         value.append(lvgl_static.get_touch_relative_to_obj(w.obj))
     args.extend(EVENT_ARG)
-    await automation.build_automation(trigger, args, conf)
-    async with LambdaContext(EVENT_ARG, where=tid) as context:
+    fire = MockObj(await automation.build_trigger_callback(args, conf, args))
+    async with LambdaContext(EVENT_ARG, where=conf[CONF_AUTOMATION_ID]) as context:
         with LvConditional(is_selected):
-            lv_add(trigger.trigger(*value, literal("event")))
+            lv_add(fire(*value, literal("event")))
     callback = await context.get_lambda()
     event_literals = [_get_event_literal(event) for event in events]
     attach_obj = w.obj if attach_obj is None else attach_obj

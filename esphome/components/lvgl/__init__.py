@@ -3,7 +3,12 @@ from pathlib import Path
 import pkgutil
 import re
 
-from esphome.automation import Trigger, build_automation, validate_automation
+from esphome.automation import (
+    ApplyCall,
+    build_callback_automation,
+    build_trigger_callback,
+    validate_automation,
+)
 import esphome.codegen as cg
 from esphome.components.const import (
     BYTE_ORDER_BIG,
@@ -76,7 +81,7 @@ from .encoders import (
 from .gradient import GRADIENT_SCHEMA, gradients_to_code
 from .keypads import KEYPADS_CONFIG, keypads_to_code
 from .lv_validation import lv_bool
-from .lvcode import LvContext, LvglComponent, lv_event_t_ptr, lvgl_static
+from .lvcode import LvContext, LvglComponent, lvgl_static
 from .schemas import (
     DISP_BG_SCHEMA,
     FULL_STYLE_SCHEMA,
@@ -95,13 +100,11 @@ from .styles import styles_to_code, theme_to_code
 from .touchscreens import touchscreen_schema, touchscreens_to_code
 from .trigger import generate_align_tos, generate_triggers
 from .types import (
-    IdleTrigger,
-    PlainTrigger,
+    IdleDetector,
     RotationType,
     lv_font_t,
     lv_group_t,
     lv_lambda_t,
-    lv_obj_t_ptr,
     lv_style_t,
     lvgl_ns,
 )
@@ -147,13 +150,19 @@ CODEOWNERS = ["@clydebarrow"]
 HELLO_WORLD_FILE = "hello_world.yaml"
 
 
-SIMPLE_TRIGGERS = (
-    df.CONF_ON_PAUSE,
-    df.CONF_ON_RESUME,
-    df.CONF_ON_DRAW_START,
-    df.CONF_ON_DRAW_END,
-    df.CONF_ON_LANDSCAPE,
-    df.CONF_ON_PORTRAIT,
+# Each top level automation and the define that compiles its slot in
+SIMPLE_TRIGGERS = {
+    df.CONF_ON_PAUSE: "USE_LVGL_PAUSE_TRIGGER",
+    df.CONF_ON_RESUME: "USE_LVGL_RESUME_TRIGGER",
+    df.CONF_ON_DRAW_START: "USE_LVGL_DRAW_START_TRIGGER",
+    df.CONF_ON_DRAW_END: "USE_LVGL_DRAW_END_TRIGGER",
+    df.CONF_ON_LANDSCAPE: "USE_LVGL_ORIENTATION_TRIGGER",
+    df.CONF_ON_PORTRAIT: "USE_LVGL_ORIENTATION_TRIGGER",
+}
+
+_IDLE_WHEN = ApplyCall(
+    "{}->check(idle_time, {})",
+    ((CONF_TRIGGER_ID, IdleDetector.operator("ptr")), (CONF_TIMEOUT, cg.uint32)),
 )
 
 
@@ -520,21 +529,23 @@ async def to_code(configs):
             await generate_page_triggers(config)
             await initial_focus_to_code(config)
             for conf in config.get(CONF_ON_IDLE, ()):
-                templ = await cg.templatable(conf[CONF_TIMEOUT], [], cg.uint32)
-                idle_trigger = cg.new_Pvariable(
-                    conf[CONF_TRIGGER_ID], lv_component, templ
+                cg.add_define("USE_LVGL_IDLE_TRIGGER")
+                # The detector must exist before the automation that names it is built
+                cg.new_Pvariable(conf[CONF_TRIGGER_ID])
+                await build_callback_automation(
+                    lv_component,
+                    "add_on_idle_callback",
+                    [],
+                    conf,
+                    params=[(cg.uint32, "idle_time")],
+                    forward=[],
+                    when=_IDLE_WHEN,
                 )
-                await build_automation(idle_trigger, [], conf)
-            for trigger_name in SIMPLE_TRIGGERS:
+            for trigger_name, define in SIMPLE_TRIGGERS.items():
                 if conf := config.get(trigger_name):
-                    trigger_var = cg.new_Pvariable(conf[CONF_TRIGGER_ID])
-                    await build_automation(trigger_var, [], conf)
-                    cg.add(
-                        getattr(
-                            lv_component,
-                            f"set_{trigger_name.removeprefix('on_')}_trigger",
-                        )(trigger_var)
-                    )
+                    cg.add_define(define)
+                    callback = await build_trigger_callback([], conf, [])
+                    cg.add(getattr(lv_component, f"set_{trigger_name}")(callback))
 
     # This must be done after all widgets are created
     styles_used = df.get_styles_used()
@@ -614,13 +625,7 @@ LVGL_TOP_LEVEL_SCHEMA = (
         {
             **cv.indexed_keys(
                 df.LV_SCREEN_EVENT_TRIGGERS + df.LV_DISPLAY_EVENT_TRIGGERS,
-                validate_automation(
-                    {
-                        cv.GenerateID(CONF_TRIGGER_ID): cv.declare_id(
-                            Trigger.template(lv_obj_t_ptr, lv_event_t_ptr)
-                        ),
-                    }
-                ),
+                validate_automation(),
             ),
             cv.GenerateID(CONF_ID): cv.declare_id(LvglComponent),
             cv.GenerateID(CONF_ALIGN_TO_LAMBDA_ID): cv.declare_id(lv_lambda_t),
@@ -647,22 +652,14 @@ LVGL_TOP_LEVEL_SCHEMA = (
             ),
             cv.Optional(CONF_ON_IDLE): validate_automation(
                 {
-                    cv.GenerateID(CONF_TRIGGER_ID): cv.declare_id(IdleTrigger),
+                    cv.GenerateID(CONF_TRIGGER_ID): cv.declare_id(IdleDetector),
                     cv.Required(CONF_TIMEOUT): cv.templatable(
                         cv.positive_time_period_milliseconds
                     ),
                 }
             ),
             cv.Optional(CONF_PAGES): cv.ensure_list(container_schema(page_spec)),
-            **cv.indexed_keys(
-                SIMPLE_TRIGGERS,
-                validate_automation(
-                    {
-                        cv.GenerateID(CONF_TRIGGER_ID): cv.declare_id(PlainTrigger),
-                    },
-                    single=True,
-                ),
-            ),
+            **cv.indexed_keys(SIMPLE_TRIGGERS, validate_automation(single=True)),
             cv.Optional(df.CONF_MSGBOXES): cv.ensure_list(MSGBOX_SCHEMA),
             cv.Optional(df.CONF_ANIMATIONS): cv.ensure_list(ANIMATION_SCHEMA),
             cv.Optional(df.CONF_PAGE_WRAP, default=True): lv_bool,
