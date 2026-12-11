@@ -765,6 +765,107 @@ def _patch_tools_json_demote_unused_tools(framework_path: Path) -> None:
     )
 
 
+# Espressif's fix for https://github.com/espressif/esp-idf/issues/19473, as
+# (unpatched, patched) pairs. Light sleep with ESP_SLEEP_ALWAYS_FLUSH_UART (set
+# by logger) bootloops on the vTaskStepTick() assert. Espressif intends to release
+# in 6.2 and backport, so currently assuming fix shows up in 6.0.4, 6.1.2, 6.2.0
+_GH19473_VERSIONS = frozenset({"6.0.0", "6.0.1", "6.0.2", "6.0.3", "6.1.0", "6.1.1"})
+_GH19473_SLEEP_MODES_EDITS = (
+    (
+        "static esp_err_t timer_wakeup_prepare(int64_t sleep_duration);\n",
+        (
+            "static esp_err_t timer_wakeup_prepare(int64_t sleep_duration, "
+            "bool allow_sleep_rejection);\n"
+        ),
+    ),
+    (
+        "        if (timer_wakeup_prepare(sleep_duration) != ESP_OK) {\n",
+        (
+            "        if (timer_wakeup_prepare(sleep_duration, allow_sleep_rejection) "
+            "!= ESP_OK) {\n"
+        ),
+    ),
+    (
+        "static SLEEP_FN_ATTR esp_err_t timer_wakeup_prepare(int64_t sleep_duration)\n",
+        (
+            "static SLEEP_FN_ATTR esp_err_t timer_wakeup_prepare(int64_t sleep_duration, "
+            "bool allow_sleep_rejection)\n"
+        ),
+    ),
+    (
+        r"""    int64_t target_wakeup_tick = s_config.rtc_ticks_at_sleep_start + ticks;
+
+#if CONFIG_PM_POWER_DOWN_PERIPHERAL_IN_LIGHT_SLEEP
+    int64_t backup_cost_ticks = rtc_time_us_to_slowclk(((pmu_sleep_machine_constant_t *)PMU_instance()->mc)->hp.regdma_a2s_work_time_us, s_config.rtc_clk_cal_period);
+    // Last timer wake-up validity check
+    if ((sleep_duration == 0) || \
+        (target_wakeup_tick < rtc_time_get() + SLEEP_TIMER_ALARM_TO_SLEEP_TICKS + backup_cost_ticks)) {
+        // Treat too short sleep duration setting as timer reject
+        return ESP_ERR_SLEEP_REJECT;
+    }
+#endif
+    rtc_timer_hal_set_wakeup_time(0, target_wakeup_tick);
+""",
+        """    int64_t target_wakeup_tick = s_config.rtc_ticks_at_sleep_start + ticks;
+
+    /* The anchor is sampled before steps that may block unboundedly (e.g. a console UART
+     * flush), so the target can already be in the past. Arming it then makes the prepare
+     * time count as sleep, and the tick compensation steps past xNextTaskUnblockTime.
+     * Checked in software for every target, so no per-chip capability is needed here. */
+    int64_t earliest_tick = rtc_time_get() + SLEEP_TIMER_ALARM_TO_SLEEP_TICKS;
+#if CONFIG_PM_POWER_DOWN_PERIPHERAL_IN_LIGHT_SLEEP
+    /* REGDMA restores the peripheral context before the CPU resumes, so account for it */
+    earliest_tick += rtc_time_us_to_slowclk(((pmu_sleep_machine_constant_t *)PMU_instance()->mc)->hp.regdma_a2s_work_time_us, s_config.rtc_clk_cal_period);
+#endif
+    if ((sleep_duration == 0) || (target_wakeup_tick < earliest_tick)) {
+        /* Light sleep and esp_deep_sleep_try_to_start() both return the rejection to the
+         * caller. esp_deep_sleep_start() drops it and never returns, so it still needs a
+         * programmed comparator rather than an unarmed one. */
+        if (allow_sleep_rejection) {
+            return ESP_ERR_SLEEP_REJECT;
+        }
+        target_wakeup_tick = earliest_tick;
+    }
+    rtc_timer_hal_set_wakeup_time(0, target_wakeup_tick);
+""",
+    ),
+)
+
+
+def _patch_sleep_modes_gh19473(framework_path: Path, version: str) -> None:
+    """Apply the ESP-IDF 19473 light sleep fix to 6.0.0 through 6.1.1.
+
+    Runs on every invocation, so an install extracted before this patch
+    existed is fixed without a clean. All edits apply, or none.
+    """
+    if version not in _GH19473_VERSIONS:
+        return
+    path = framework_path / "components" / "esp_hw_support" / "sleep_modes.c"
+    try:
+        content = path.read_text(encoding="utf-8")
+    except OSError as err:
+        _LOGGER.warning("Could not read %s to apply the light sleep fix: %s", path, err)
+        return
+    if all(new in content for _, new in _GH19473_SLEEP_MODES_EDITS):
+        return
+    patched = content
+    for old, new in _GH19473_SLEEP_MODES_EDITS:
+        if patched.count(old) != 1:
+            # A custom source (git or mirror URL) can carry other changes here
+            _LOGGER.warning(
+                "Could not apply the ESP-IDF light sleep fix "
+                "(https://github.com/espressif/esp-idf/issues/19473) to %s: "
+                "the file does not match ESP-IDF %s. Light sleep with UART "
+                "logging may crash.",
+                path,
+                version,
+            )
+            return
+        patched = patched.replace(old, new)
+    write_file_if_changed(path, patched)
+    _LOGGER.info("Patched %s with the ESP-IDF 19473 light sleep fix.", path)
+
+
 def _prefetch_idf_tool_archives(
     framework_path: Path,
     targets_str: str,
@@ -1035,6 +1136,8 @@ def _check_esphome_idf_framework_install(
     # invocation, so an install that previously failed on the openocd libusb
     # check recovers on the next build.
     _patch_tools_json_demote_unused_tools(framework_path)
+
+    _patch_sleep_modes_gh19473(framework_path, version)
 
     # 3. Check if the framework tools are the same and correctly installed
     stored_stamp = None if fresh_extract else _read_stamp(env_stamp_file)
