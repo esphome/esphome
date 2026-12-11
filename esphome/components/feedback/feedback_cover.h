@@ -21,12 +21,27 @@ class FeedbackCover final : public cover::Cover, public Component {
   Trigger<> *get_stop_trigger() { return &this->stop_trigger_; }
 
 #ifdef USE_BINARY_SENSOR
-  void set_open_endstop(binary_sensor::BinarySensor *open_endstop);
-  void set_open_sensor(binary_sensor::BinarySensor *open_feedback);
-  void set_open_obstacle_sensor(binary_sensor::BinarySensor *open_obstacle);
-  void set_close_endstop(binary_sensor::BinarySensor *close_endstop);
-  void set_close_sensor(binary_sensor::BinarySensor *close_feedback);
-  void set_close_obstacle_sensor(binary_sensor::BinarySensor *close_obstacle);
+  void set_open_endstop(binary_sensor::BinarySensor *open_endstop) { this->open_endstop_ = open_endstop; }
+  void set_open_sensor(binary_sensor::BinarySensor *open_feedback) { this->open_feedback_ = open_feedback; }
+  void set_open_obstacle_sensor(binary_sensor::BinarySensor *open_obstacle) { this->open_obstacle_ = open_obstacle; }
+  void set_close_endstop(binary_sensor::BinarySensor *close_endstop) { this->close_endstop_ = close_endstop; }
+  void set_close_sensor(binary_sensor::BinarySensor *close_feedback) { this->close_feedback_ = close_feedback; }
+  void set_close_obstacle_sensor(binary_sensor::BinarySensor *close_obstacle) {
+    this->close_obstacle_ = close_obstacle;
+  }
+  // From the binary sensors' listener blocks
+  void on_open_feedback(bool state);
+  void on_close_feedback(bool state);
+  void on_open_endstop(bool state) {
+    if (state)
+      this->endstop_reached_(true);
+  }
+  void on_close_endstop(bool state) {
+    if (state)
+      this->endstop_reached_(false);
+  }
+  void on_open_obstacle(bool state);
+  void on_close_obstacle(bool state);
 #endif
   void set_open_duration(uint32_t duration) { this->open_duration_ = duration; }
   void set_close_duration(uint32_t duration) { this->close_duration_ = duration; }

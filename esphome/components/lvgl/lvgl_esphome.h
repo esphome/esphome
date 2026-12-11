@@ -1,9 +1,6 @@
 #pragma once
 #include "esphome/core/defines.h"
 
-#ifdef USE_BINARY_SENSOR
-#include "esphome/components/binary_sensor/binary_sensor.h"
-#endif  // USE_BINARY_SENSOR
 #ifdef USE_IMAGE
 #include "esphome/components/image/image.h"
 #endif  // USE_IMAGE
@@ -448,12 +445,6 @@ class IndicatorLine : public LvCompound {
 class LVEncoderListener final : public Parented<LvglComponent> {
  public:
   LVEncoderListener(lv_indev_type_t type, uint16_t long_press_time, uint16_t long_press_repeat_time);
-
-#ifdef USE_BINARY_SENSOR
-  void add_button(binary_sensor::BinarySensor *button, lv_key_t key) {
-    button->add_on_state_callback([this, key](bool state) { this->event(key, state); });
-  }
-#endif
 
 #ifdef USE_LVGL_ROTARY_ENCODER
   void set_sensor(rotary_encoder::RotaryEncoderSensor *sensor) {

@@ -541,19 +541,29 @@ _CLICK_DETECTORS = (
     (CONF_ON_DOUBLE_CLICK, DoubleClickDetector),
 )
 
+STATE_LISTENERS = cg.EntityListeners(
+    BinarySensor, "state_callbacks_", [(cg.bool_, "state")]
+)
+
+
+# Run a call (built with parent_ref and STATE_LISTENERS.param("state")) or method=(obj, Class, "name")
+# with the state on each state change, from flash
+register_state_listener = STATE_LISTENERS.register
+
+
 _CALLBACK_AUTOMATIONS = (
     automation.CallbackAutomation(
         CONF_ON_PRESS,
-        "add_on_state_callback",
         forwarder=automation.TriggerOnTrueForwarder,
+        listeners=STATE_LISTENERS,
     ),
     automation.CallbackAutomation(
         CONF_ON_RELEASE,
-        "add_on_state_callback",
         forwarder=automation.TriggerOnFalseForwarder,
+        listeners=STATE_LISTENERS,
     ),
     automation.CallbackAutomation(
-        CONF_ON_STATE, "add_on_state_callback", [(bool, "x")]
+        CONF_ON_STATE, args=[(bool, "x")], listeners=STATE_LISTENERS
     ),
     automation.CallbackAutomation(
         CONF_ON_RAW_VALUE, "add_on_raw_state_callback", [(bool, "x")]
@@ -566,7 +576,6 @@ _CALLBACK_AUTOMATIONS = (
     *(
         automation.CallbackAutomation(
             conf_key,
-            "add_on_state_callback",
             params=[(bool, "state")],
             forward=[],
             when=automation.ApplyCall(
@@ -577,6 +586,7 @@ _CALLBACK_AUTOMATIONS = (
                     (CONF_MAX_LENGTH, cg.uint32),
                 ),
             ),
+            listeners=STATE_LISTENERS,
         )
         for conf_key, detector in _CLICK_DETECTORS
     ),
@@ -616,6 +626,9 @@ async def _build_binary_sensor_automations(var, config):
             template_args=[MultiClickBase],
             ctor_args=(var, table, len(timings)),
         )
+        register_state_listener(
+            var, method=(callback, MultiClickBase, "on_state"), follower=True
+        )
         if (
             cooldown := conf[CONF_INVALID_COOLDOWN]
         ).total_milliseconds != DEFAULT_INVALID_COOLDOWN_MS:
@@ -639,7 +652,18 @@ async def setup_binary_sensor_core_(var, config):
 
     CORE.add_job(_build_binary_sensor_automations, var, config)
 
-    await entity_helpers.setup_entity_integrations(var, config)
+    if (
+        mqtt_ := await entity_helpers.setup_entity_integrations(var, config)
+    ) is not None:
+        from esphome.components import mqtt
+
+        mqtt.register_companion_listener(
+            STATE_LISTENERS,
+            var,
+            mqtt_,
+            mqtt.MQTTBinarySensorComponent,
+            "on_binary_sensor_state",
+        )
 
     await lazy_load_setup("zigbee", "setup_binary_sensor", var, config)
 

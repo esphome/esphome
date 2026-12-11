@@ -93,56 +93,29 @@ void FeedbackCover::dump_config() {
 
 #ifdef USE_BINARY_SENSOR
 
-void FeedbackCover::set_open_sensor(binary_sensor::BinarySensor *open_feedback) {
-  this->open_feedback_ = open_feedback;
-
-  // setup callbacks to react to sensor changes
-  open_feedback->add_on_state_callback([this](bool state) {
-    ESP_LOGD(TAG, "'%s' - Open feedback '%s'.", LOG_STR_ARG(this->get_log_name()),
-             state ? LOG_STR_LITERAL("STARTED") : LOG_STR_LITERAL("ENDED"));
-    this->recompute_position_();
-    if (!state && this->infer_endstop_ && this->current_trigger_operation_ == COVER_OPERATION_OPENING) {
-      this->endstop_reached_(true);
-    }
-    // In a reversal the other sensor may already report the new direction
-    if (state || this->current_operation == COVER_OPERATION_OPENING)
-      this->set_current_operation_(state ? COVER_OPERATION_OPENING : COVER_OPERATION_IDLE, false);
-  });
+void FeedbackCover::on_open_feedback(bool state) {
+  ESP_LOGD(TAG, "'%s' - Open feedback '%s'.", LOG_STR_ARG(this->get_log_name()),
+           state ? LOG_STR_LITERAL("STARTED") : LOG_STR_LITERAL("ENDED"));
+  this->recompute_position_();
+  if (!state && this->infer_endstop_ && this->current_trigger_operation_ == COVER_OPERATION_OPENING) {
+    this->endstop_reached_(true);
+  }
+  // In a reversal the other sensor may already report the new direction
+  if (state || this->current_operation == COVER_OPERATION_OPENING)
+    this->set_current_operation_(state ? COVER_OPERATION_OPENING : COVER_OPERATION_IDLE, false);
 }
 
-void FeedbackCover::set_close_sensor(binary_sensor::BinarySensor *close_feedback) {
-  this->close_feedback_ = close_feedback;
+void FeedbackCover::on_close_feedback(bool state) {
+  ESP_LOGD(TAG, "'%s' - Close feedback '%s'.", LOG_STR_ARG(this->get_log_name()),
+           state ? LOG_STR_LITERAL("STARTED") : LOG_STR_LITERAL("ENDED"));
+  this->recompute_position_();
+  if (!state && this->infer_endstop_ && this->current_trigger_operation_ == COVER_OPERATION_CLOSING) {
+    this->endstop_reached_(false);
+  }
 
-  close_feedback->add_on_state_callback([this](bool state) {
-    ESP_LOGD(TAG, "'%s' - Close feedback '%s'.", LOG_STR_ARG(this->get_log_name()),
-             state ? LOG_STR_LITERAL("STARTED") : LOG_STR_LITERAL("ENDED"));
-    this->recompute_position_();
-    if (!state && this->infer_endstop_ && this->current_trigger_operation_ == COVER_OPERATION_CLOSING) {
-      this->endstop_reached_(false);
-    }
-
-    // In a reversal the other sensor may already report the new direction
-    if (state || this->current_operation == COVER_OPERATION_CLOSING)
-      this->set_current_operation_(state ? COVER_OPERATION_CLOSING : COVER_OPERATION_IDLE, false);
-  });
-}
-
-void FeedbackCover::set_open_endstop(binary_sensor::BinarySensor *open_endstop) {
-  this->open_endstop_ = open_endstop;
-  open_endstop->add_on_state_callback([this](bool state) {
-    if (state) {
-      this->endstop_reached_(true);
-    }
-  });
-}
-
-void FeedbackCover::set_close_endstop(binary_sensor::BinarySensor *close_endstop) {
-  this->close_endstop_ = close_endstop;
-  close_endstop->add_on_state_callback([this](bool state) {
-    if (state) {
-      this->endstop_reached_(false);
-    }
-  });
+  // In a reversal the other sensor may already report the new direction
+  if (state || this->current_operation == COVER_OPERATION_CLOSING)
+    this->set_current_operation_(state ? COVER_OPERATION_CLOSING : COVER_OPERATION_IDLE, false);
 }
 #endif
 
@@ -205,38 +178,30 @@ void FeedbackCover::set_current_operation_(cover::CoverOperation operation, bool
 }
 
 #ifdef USE_BINARY_SENSOR
-void FeedbackCover::set_close_obstacle_sensor(binary_sensor::BinarySensor *close_obstacle) {
-  this->close_obstacle_ = close_obstacle;
+void FeedbackCover::on_close_obstacle(bool state) {
+  if (state && (this->current_operation == COVER_OPERATION_CLOSING ||
+                this->current_trigger_operation_ == COVER_OPERATION_CLOSING)) {
+    ESP_LOGD(TAG, "'%s' - Close obstacle detected.", LOG_STR_ARG(this->get_log_name()));
+    this->start_direction_(COVER_OPERATION_IDLE);
 
-  close_obstacle->add_on_state_callback([this](bool state) {
-    if (state && (this->current_operation == COVER_OPERATION_CLOSING ||
-                  this->current_trigger_operation_ == COVER_OPERATION_CLOSING)) {
-      ESP_LOGD(TAG, "'%s' - Close obstacle detected.", LOG_STR_ARG(this->get_log_name()));
-      this->start_direction_(COVER_OPERATION_IDLE);
-
-      if (this->obstacle_rollback_) {
-        this->target_position_ = clamp(this->position + this->obstacle_rollback_, COVER_CLOSED, COVER_OPEN);
-        this->start_direction_(COVER_OPERATION_OPENING);
-      }
+    if (this->obstacle_rollback_) {
+      this->target_position_ = clamp(this->position + this->obstacle_rollback_, COVER_CLOSED, COVER_OPEN);
+      this->start_direction_(COVER_OPERATION_OPENING);
     }
-  });
+  }
 }
 
-void FeedbackCover::set_open_obstacle_sensor(binary_sensor::BinarySensor *open_obstacle) {
-  this->open_obstacle_ = open_obstacle;
+void FeedbackCover::on_open_obstacle(bool state) {
+  if (state && (this->current_operation == COVER_OPERATION_OPENING ||
+                this->current_trigger_operation_ == COVER_OPERATION_OPENING)) {
+    ESP_LOGD(TAG, "'%s' - Open obstacle detected.", LOG_STR_ARG(this->get_log_name()));
+    this->start_direction_(COVER_OPERATION_IDLE);
 
-  open_obstacle->add_on_state_callback([this](bool state) {
-    if (state && (this->current_operation == COVER_OPERATION_OPENING ||
-                  this->current_trigger_operation_ == COVER_OPERATION_OPENING)) {
-      ESP_LOGD(TAG, "'%s' - Open obstacle detected.", LOG_STR_ARG(this->get_log_name()));
-      this->start_direction_(COVER_OPERATION_IDLE);
-
-      if (this->obstacle_rollback_) {
-        this->target_position_ = clamp(this->position - this->obstacle_rollback_, COVER_CLOSED, COVER_OPEN);
-        this->start_direction_(COVER_OPERATION_CLOSING);
-      }
+    if (this->obstacle_rollback_) {
+      this->target_position_ = clamp(this->position - this->obstacle_rollback_, COVER_CLOSED, COVER_OPEN);
+      this->start_direction_(COVER_OPERATION_CLOSING);
     }
-  });
+  }
 }
 #endif
 

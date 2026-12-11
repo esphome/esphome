@@ -5,6 +5,7 @@ from pathlib import Path
 import re
 
 from esphome.core import CORE
+from tests.component_tests.helpers import listener_blocks, listener_record
 
 
 def test_click_triggers(generate_main: Callable[[str | Path], str]) -> None:
@@ -22,7 +23,15 @@ def test_click_triggers(generate_main: Callable[[str | Path], str]) -> None:
         ("Click", "1000", "3000"),
         ("DoubleClick", "20", "400"),
     ]
-    assert main_cpp.count("button_a->add_on_state_callback(esphome__automation_id") == 3
+    # Each automation's function is an entry of button_a's flash block, in config order
+    record = listener_record(listener_blocks(main_cpp), "button_a", "state_callbacks_")
+    assert "FLASH | 3)" in record
+    assert re.findall(r"\(&(esphome__automation_id\w*)__fn\)", record) == [
+        "esphome__automation_id",
+        "esphome__automation_id_2",
+        "esphome__automation_id_3",
+    ]
+    assert "add_on_state_callback" not in main_cpp
     # Only the automation with a delay keeps an Automation object
     assert re.findall(r"new\((\w+)\) Automation<>\(\);", main_cpp) == [
         "automation_id_2"

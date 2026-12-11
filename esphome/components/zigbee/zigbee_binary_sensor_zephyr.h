@@ -28,15 +28,16 @@ namespace esphome::zigbee {
 
 class ZigbeeBinarySensor final : public ZigbeeEntity, public Component {
  public:
-  explicit ZigbeeBinarySensor(binary_sensor::BinarySensor *binary_sensor);
+  // The binary sensor argument is unused; _add_zigbee_ep() constructs every endpoint with its entity
+  explicit ZigbeeBinarySensor(binary_sensor::BinarySensor * /*binary_sensor*/) {}
   void set_cluster_attributes(BinaryAttrs &cluster_attributes) { this->cluster_attributes_ = &cluster_attributes; }
 
-  void setup() override;
+  /// From the binary sensor's listener block.
+  void on_binary_sensor_state(bool state);
   void dump_config() override;
 
  protected:
   BinaryAttrs *cluster_attributes_{nullptr};
-  binary_sensor::BinarySensor *binary_sensor_;
 };
 
 }  // namespace esphome::zigbee

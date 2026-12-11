@@ -52,9 +52,11 @@ class MultiClickBase : public FiringComponent<> {
   MultiClickBase(BinarySensor *parent, const MultiClickTriggerEvent *timing, uint8_t timing_count)
       : parent_(parent), timing_(timing), timing_count_(timing_count) {}
 
-  void setup() override {
-    this->last_state_ = this->parent_->get_state_default(false);
-    this->parent_->add_on_state_callback([this](bool state) { this->on_state_(state); });
+  void setup() override { this->last_state_ = this->parent_->get_state_default(false); }
+  /// From the binary sensor's listener block, which also runs before setup().
+  void on_state(bool state) {
+    if (this->is_ready())
+      this->on_state_(state);
   }
 
   float get_setup_priority() const override { return setup_priority::HARDWARE; }

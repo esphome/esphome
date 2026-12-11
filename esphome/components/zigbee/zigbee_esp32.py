@@ -536,15 +536,6 @@ async def esp32_to_code(config: ConfigType) -> "MockObj":
     return var
 
 
-async def add_component(entity: cg.MockObj, config: ConfigType) -> None:
-    attrs = config.get(KEY_ZIGBEE_ATTRIBUTES, [])
-    for attr in attrs:
-        zb_attr = await cg.get_variable(attr[CONF_ID])
-        template_arg = cg.TemplateArguments(get_c_type(attr[CONF_TYPE]))
-        # Sensor attributes, the only ones with a lambda, go through add_sensor()
-        cg.add(zb_attr.connect(template_arg, entity))
-
-
 async def add_sensor(entity: cg.MockObj, config: ConfigType) -> None:
     from esphome.components import sensor
 
@@ -587,6 +578,12 @@ async def _add_binary_state_listeners(
             entity,
             method=(zb_attr, ZigbeeAttribute, f"set_binary_state<{value_type}>"),
         )
+
+
+async def add_binary_sensor(entity: cg.MockObj, config: ConfigType) -> None:
+    from esphome.components import binary_sensor
+
+    await _add_binary_state_listeners(entity, config, binary_sensor.STATE_LISTENERS)
 
 
 async def add_switch(entity: cg.MockObj, config: ConfigType) -> None:

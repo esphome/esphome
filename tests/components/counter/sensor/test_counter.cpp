@@ -63,15 +63,12 @@ TEST_F(CounterTest, SourceUpdatesAddToCurrentValue) {
 }
 
 TEST_F(CounterTest, CountsOnlyTrueFromBinarySource) {
-  FakeBinarySource source;
-  this->counter_.count_true_from(&source);
-
-  source.publish(true);
-  source.publish(false);
+  this->counter_.on_source_state(true);
+  this->counter_.on_source_state(false);
   EXPECT_EQ(this->counter_.state, 1.0f);
-  source.publish(true);
-  source.publish(false);
-  source.publish(false);
+  this->counter_.on_source_state(true);
+  this->counter_.on_source_state(false);
+  this->counter_.on_source_state(false);
   EXPECT_EQ(this->counter_.state, 2.0f);
 }
 
