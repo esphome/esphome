@@ -3,7 +3,7 @@ from typing import Any
 
 from esphome import automation
 import esphome.codegen as cg
-from esphome.components import socket
+from esphome.components import network, socket
 import esphome.config_validation as cv
 from esphome.const import CONF_ID, CONF_PORT, CONF_VALUE
 from esphome.core import CORE
@@ -74,10 +74,10 @@ def dpt(value: Any) -> str:
     """Validate a datapoint type such as "9.001" or 9 and return the name of its Dpt value."""
     text = str(value).strip()
     # YAML reads an unquoted 5.010 as the number 5.01, which must not be taken for 5.001
-    if (match := re.fullmatch(r"(\d{1,3})(?:\.(\d{3}))?", text)) is None:
+    if (match := re.fullmatch(r"(\d{1,3})(?:\.(\d{3}|[1-9]\d{3}))?", text)) is None:
         raise cv.Invalid(
             'Expected a datapoint type like 9 or "9.001", with the sub number as '
-            "three digits and in quotes"
+            "three or four digits and in quotes"
         )
     main = int(match[1])
     sub = int(match[2]) if match[2] is not None else 0
@@ -114,13 +114,17 @@ CONFIG_SCHEMA = cv.All(
                     cv.Optional(CONF_PORT, default=3671): cv.port,
                 }
             ),
-            cv.Optional(CONF_ON_TELEGRAM): automation.validate_automation(
-                {cv.Optional(CONF_GROUP_ADDRESS): group_addresses}
+            # The payload an automation gets is only valid while the telegram is handled
+            cv.Optional(CONF_ON_TELEGRAM): automation.validate_synchronous_automation(
+                "on_telegram",
+                "the telegram data",
+                extra_schema={cv.Optional(CONF_GROUP_ADDRESS): group_addresses},
             ),
         }
     ).extend(cv.COMPONENT_SCHEMA),
     cv.only_on(["esp32", "bk72xx", "ln882x", "rtl87xx", "host"]),
     socket.consume_sockets(1, DOMAIN, socket.SocketType.UDP),
+    network.require_ipv4(DOMAIN),
 )
 
 
@@ -134,11 +138,11 @@ async def to_code(config: ConfigType) -> None:
     var = await cg.new_component(config, transport, config[CONF_INDIVIDUAL_ADDRESS])
 
     if CORE.is_esp32:
-        from esphome.components.esp32 import add_idf_sdkconfig_option
+        from esphome.components.esp32 import set_idf_sdkconfig_default
 
         # Routing delivers the traffic of the whole installation; the default of 6 drops bursts.
         # The KNX specification recommends room for at least 30 telegrams.
-        add_idf_sdkconfig_option("CONFIG_LWIP_UDP_RECVMBOX_SIZE", 32)
+        set_idf_sdkconfig_default("CONFIG_LWIP_UDP_RECVMBOX_SIZE", 32)
 
     for conf in config.get(CONF_ON_TELEGRAM, []):
         addresses = conf.get(CONF_GROUP_ADDRESS)

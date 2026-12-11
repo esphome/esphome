@@ -45,18 +45,22 @@ bool KnxIpTransport::open_() {
     ESP_LOGW(TAG, "Could not join %s: errno %d", this->multicast_address_, errno);
     return false;
   }
-  // Without these the telegrams stop at the first router, and this node hears its own telegrams
+  // Without this the telegrams stop at the first router
   int ttl = MULTICAST_TTL;
-  uint8_t loop = 0;
   if (sock->setsockopt(IPPROTO_IP, IP_MULTICAST_TTL, &ttl, sizeof(ttl)) != 0) {
     ESP_LOGW(TAG, "Could not set multicast TTL: errno %d", errno);
   }
-  // Not fatal: the hub drops telegrams that carry its own address
-  sock->setsockopt(IPPROTO_IP, IP_MULTICAST_LOOP, &loop, sizeof(loop));
   this->socket_ = std::move(sock);
   this->receive_pending_ = true;
   ESP_LOGD(TAG, "Joined %s:%u", this->multicast_address_, this->port_);
   return true;
+}
+
+bool KnxIpTransport::send(const Telegram &t) {
+  // An automation that runs when the network comes up can send before loop() has opened the socket
+  if (this->socket_ == nullptr && (!network::is_connected() || !this->open_()))
+    return false;
+  return this->queue_.push(t);
 }
 
 void KnxIpTransport::close_() {

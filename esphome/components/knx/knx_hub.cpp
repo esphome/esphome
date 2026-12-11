@@ -24,11 +24,11 @@ void KnxHub::dump_config() {
 }
 
 void KnxHub::on_telegram_(const Telegram &t) {
-  // A router or a switch may send this node's own telegrams back to it
+  // A router, a switch or multicast loopback may send this node's own telegrams back to it
   if (t.source == this->individual_address_) {
     if (this->own_address_log_.allow(App.get_loop_component_start_time())) {
       char buf[ADDRESS_STR_SIZE];
-      ESP_LOGD(TAG, "Ignored a telegram sent from this node's own address %s; no other device may use it",
+      ESP_LOGD(TAG, "Ignored a telegram that carries this node's own address %s",
                format_individual_address(t.source, buf, sizeof(buf)));
     }
     return;

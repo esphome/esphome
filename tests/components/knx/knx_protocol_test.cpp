@@ -183,6 +183,9 @@ TEST(KnxIp, DecodeBusyAndLost) {
   RoutingFrame out;
   ASSERT_EQ(knxip_decode(busy.data(), busy.size(), out), FrameType::FRAME_TYPE_BUSY);
   EXPECT_EQ(out.value, 100);
+  // A busy body without its control field must not pause sending
+  const Bytes cut_busy{0x06, 0x10, 0x05, 0x32, 0x00, 0x0A, 0x06, 0x00, 0xFF, 0xFF};
+  EXPECT_EQ(knxip_decode(cut_busy.data(), cut_busy.size(), out), FrameType::FRAME_TYPE_INVALID);
   const Bytes lost{0x06, 0x10, 0x05, 0x31, 0x00, 0x0A, 0x04, 0x00, 0x00, 0x05};
   ASSERT_EQ(knxip_decode(lost.data(), lost.size(), out), FrameType::FRAME_TYPE_LOST_MESSAGE);
   EXPECT_EQ(out.value, 5);

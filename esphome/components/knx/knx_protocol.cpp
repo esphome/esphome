@@ -207,7 +207,7 @@ FrameType knxip_decode(const uint8_t *buf, size_t len, RoutingFrame &out) {
       return FrameType::FRAME_TYPE_LOST_MESSAGE;
     case KNXIP_ROUTING_BUSY:
       // Structure length, device state, wait time in ms, control field
-      if (body_len < 4)
+      if (body_len < 6)
         return FrameType::FRAME_TYPE_INVALID;
       out.value = get_be16(body + 2);
       return FrameType::FRAME_TYPE_BUSY;

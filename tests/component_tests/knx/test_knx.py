@@ -18,6 +18,8 @@ import esphome.config_validation as cv
         ("5.003", "DPT_5_003"),
         ("5.010", "DPT_5"),
         ("20.102", "DPT_20"),
+        ("12.1200", "DPT_12"),
+        ("20.1000", "DPT_20"),
     ],
 )
 def test_dpt(value: Any, expected: str) -> None:
@@ -32,6 +34,8 @@ def test_dpt(value: Any, expected: str) -> None:
         "5.1",
         "4",
         "9.0010",
+        12.12,  # an unquoted 12.1200
+        "12.12000",
         "temperature",
     ],
 )

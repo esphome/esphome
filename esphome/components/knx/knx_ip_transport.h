@@ -16,7 +16,7 @@ class KnxIpTransport final : public KnxTransport {
   KnxIpTransport(const char *multicast_address, uint16_t port) : multicast_address_(multicast_address), port_(port) {}
 
   void loop(uint32_t now) override;
-  bool send(const Telegram &t) override { return this->socket_ != nullptr && this->queue_.push(t); }
+  bool send(const Telegram &t) override;
   void dump_config() override;
 
  protected:
