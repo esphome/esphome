@@ -1,5 +1,6 @@
 # Config-only: partial algorithm_tuning, temperature_compensation and
-# temperature_acceleration blocks, so the schema defaults fill in the keys that are left out.
+# temperature_acceleration blocks, so the schema defaults fill in the keys that are left out,
+# and the VOC baseline store turned off.
 packages:
   i2c: !include ../../test_build_components/common/i2c/esp32-idf.yaml
 
@@ -8,6 +9,7 @@ sensor:
     id: sen6x_partial_tuning
     type: SEN65
     i2c_id: i2c_bus
+    store_baseline: false
     temperature_compensation:
       offset: 1.5
     temperature_acceleration:
