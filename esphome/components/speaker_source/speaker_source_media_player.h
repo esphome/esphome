@@ -184,12 +184,16 @@ class SpeakerSourceMediaPlayer final : public Component, public media_player::Me
     this->pipelines_[pipeline].format = format;
   }
 
+#ifdef USE_SPEAKER_SOURCE_MUTE_CALLBACK
   /// Called on the main loop with the new mute state
   template<typename F> void add_on_mute_callback(F &&callback) { this->mute_callback_.add(std::forward<F>(callback)); }
+#endif
+#ifdef USE_SPEAKER_SOURCE_VOLUME_CALLBACK
   /// Called on the main loop with the new volume
   template<typename F> void add_on_volume_callback(F &&callback) {
     this->volume_callback_.add(std::forward<F>(callback));
   }
+#endif
 
   void set_playlist_delay_ms(uint8_t pipeline, uint32_t delay_ms);
 
@@ -264,8 +268,12 @@ class SpeakerSourceMediaPlayer final : public Component, public media_player::Me
   // Used to save volume/mute state for restoration on reboot
   ESPPreferenceObject pref_;
 
+#ifdef USE_SPEAKER_SOURCE_MUTE_CALLBACK
   LazyCallbackManager<void(bool)> mute_callback_;
+#endif
+#ifdef USE_SPEAKER_SOURCE_VOLUME_CALLBACK
   LazyCallbackManager<void(float)> volume_callback_;
+#endif
 
   // The amount to change the volume on volume up/down commands
   float volume_increment_;

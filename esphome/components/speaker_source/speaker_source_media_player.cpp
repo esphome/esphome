@@ -855,9 +855,11 @@ void SpeakerSourceMediaPlayer::set_mute_state_(bool mute_state, bool publish) {
     }
   }
 
+#ifdef USE_SPEAKER_SOURCE_MUTE_CALLBACK
   if (!this->mute_callback_.empty()) {
     this->defer([this, mute_state]() { this->mute_callback_.call(mute_state); });
   }
+#endif
 }
 
 void SpeakerSourceMediaPlayer::set_volume_(float volume, bool publish) {
@@ -880,9 +882,11 @@ void SpeakerSourceMediaPlayer::set_volume_(float volume, bool publish) {
     this->save_volume_restore_state_();
   }
 
+#ifdef USE_SPEAKER_SOURCE_VOLUME_CALLBACK
   if (!this->volume_callback_.empty()) {
     this->defer([this, volume]() { this->volume_callback_.call(volume); });
   }
+#endif
 }
 
 void SpeakerSourceMediaPlayer::apply_speaker_volume_(float volume) {

@@ -215,17 +215,31 @@ async def to_code(config: ConfigType) -> None:
                     )
                 )
 
-    for key, method, args, forwarder in (
-        (CONF_ON_MUTE, "add_on_mute_callback", [], automation.TriggerOnTrueForwarder),
+    for key, define, method, args, forwarder in (
+        (
+            CONF_ON_MUTE,
+            "USE_SPEAKER_SOURCE_MUTE_CALLBACK",
+            "add_on_mute_callback",
+            [],
+            automation.TriggerOnTrueForwarder,
+        ),
         (
             CONF_ON_UNMUTE,
+            "USE_SPEAKER_SOURCE_MUTE_CALLBACK",
             "add_on_mute_callback",
             [],
             automation.TriggerOnFalseForwarder,
         ),
-        (CONF_ON_VOLUME, "add_on_volume_callback", [(cg.float_, "x")], None),
+        (
+            CONF_ON_VOLUME,
+            "USE_SPEAKER_SOURCE_VOLUME_CALLBACK",
+            "add_on_volume_callback",
+            [(cg.float_, "x")],
+            None,
+        ),
     ):
         if (conf := config.get(key)) is not None:
+            cg.add_define(define)
             await automation.build_callback_automation(
                 var, method, args, conf, forwarder=forwarder
             )
