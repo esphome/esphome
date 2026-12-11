@@ -1062,6 +1062,7 @@ class MbedtlsSdkconfigData:
     tls13_required: bool = False  # offer TLS 1.3 next to TLS 1.2
     pkcs7_required: bool = False  # PKCS#7 parsing
     sha512_required: bool = False  # SHA-384/SHA-512
+    curve25519_required: bool = False  # X25519 key exchange without TLS (Zigbee)
     # esp32 advanced disable_mbedtls_* options
     disable_tls: bool = True
     disable_tls_server: bool = True
@@ -2426,6 +2427,17 @@ def require_mbedtls_sha512() -> None:
     _mbedtls_sdkconfig().sha512_required = True
 
 
+def require_mbedtls_curve25519() -> None:
+    """Keep the Curve25519 curve (CONFIG_MBEDTLS_ECP_DP_CURVE25519_ENABLED) and elliptic curve support.
+
+    ESP-IDF 6 builds without TLS drop every curve but P-256. Call this from components that
+    do an X25519 key exchange outside TLS (Zigbee's dynamic link keys). A user sdkconfig_options
+    value takes precedence.
+    """
+    require_mbedtls_ecp()
+    _mbedtls_sdkconfig().curve25519_required = True
+
+
 def idf_version() -> cv.Version:
     """Return the underlying ESP-IDF version regardless of framework choice.
 
@@ -3238,6 +3250,11 @@ async def _reconcile_mbedtls_sdkconfig() -> None:
             # larger than the hardware supports need the software MPI.
             set_idf_sdkconfig_default("CONFIG_MBEDTLS_PEM_PARSE_C", False)
             set_idf_sdkconfig_default("CONFIG_MBEDTLS_LARGE_KEY_SOFTWARE_MPI", False)
+            # Set first, so the trim below leaves it alone
+            if data.curve25519_required:
+                set_idf_sdkconfig_default(
+                    "CONFIG_MBEDTLS_ECP_DP_CURVE25519_ENABLED", True
+                )
             _trim_mbedtls_options(MBEDTLS_NON_P256_CURVE_OPTIONS)
             # Without TLS only Wi-Fi (WPA), websocket handshakes and PPP use
             # SHA-1, yet the hardware SHA driver links it whenever it is on.

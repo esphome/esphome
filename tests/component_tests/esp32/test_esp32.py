@@ -42,6 +42,7 @@ from esphome.components.esp32 import (
     idf_version,
     require_fatfs,
     require_idf_version,
+    require_mbedtls_curve25519,
 )
 from esphome.components.esp32.boards import BOARDS, STANDARD_BOARDS
 from esphome.components.esp32.const import (
@@ -1029,6 +1030,9 @@ _TLS_OFF_IDF6 = {
     "CONFIG_MBEDTLS_LARGE_KEY_SOFTWARE_MPI": False,
     **dict.fromkeys(MBEDTLS_NON_P256_CURVE_OPTIONS, False),
 }
+_TLS_OFF_IDF6_KEEP_ECP = {
+    k: v for k, v in _TLS_OFF_IDF6.items() if k != "CONFIG_MBEDTLS_ECP_C"
+}
 _CIPHER_MODES_OFF = dict.fromkeys(MBEDTLS_UNUSED_CIPHER_MODE_OPTIONS, False)
 _SHA512_OFF = {
     "CONFIG_MBEDTLS_SHA384_C": False,
@@ -1232,6 +1236,34 @@ _IDF61 = cv.Version(6, 1, 1)
             },
             set(_ESP_TLS_LINKING_COMPONENTS),
             id="idf6_sha512_required",
+        ),
+        pytest.param(
+            # require_mbedtls_curve25519() keeps ECP and Curve25519 out of the trim.
+            PlatformFramework.ESP32_IDF,
+            _IDF6,
+            MbedtlsSdkconfigData(ecp_required=True, curve25519_required=True),
+            {},
+            {
+                **_TLS_OFF_IDF6_KEEP_ECP,
+                "CONFIG_MBEDTLS_ECP_DP_CURVE25519_ENABLED": True,
+                **_IDF6_TRIMS,
+            },
+            set(_ESP_TLS_LINKING_COMPONENTS),
+            id="idf6_curve25519_required",
+        ),
+        pytest.param(
+            # A user choice for Curve25519 still wins.
+            PlatformFramework.ESP32_IDF,
+            _IDF6,
+            MbedtlsSdkconfigData(ecp_required=True, curve25519_required=True),
+            {"CONFIG_MBEDTLS_ECP_DP_CURVE25519_ENABLED": RawSdkconfigValue("n")},
+            {
+                **_TLS_OFF_IDF6_KEEP_ECP,
+                "CONFIG_MBEDTLS_ECP_DP_CURVE25519_ENABLED": RawSdkconfigValue("n"),
+                **_IDF6_TRIMS,
+            },
+            set(_ESP_TLS_LINKING_COMPONENTS),
+            id="idf6_curve25519_user_wins",
         ),
         pytest.param(
             PlatformFramework.ESP32_IDF,
@@ -1444,6 +1476,18 @@ def test_reconcile_mbedtls_sdkconfig(
 
 
 _WIFI = NetworkSdkconfigData(wifi=True)
+
+
+def test_require_mbedtls_curve25519_keeps_ecp(
+    set_core_config: SetCoreConfigCallable,
+) -> None:
+    """Curve25519 needs ECP, so the helper asks for both."""
+    set_core_config(PlatformFramework.ESP32_IDF)
+    _seed_mbedtls()
+    require_mbedtls_curve25519()
+    assert CORE.data[KEY_ESP32][KEY_MBEDTLS_SDKCONFIG] == MbedtlsSdkconfigData(
+        ecp_required=True, curve25519_required=True
+    )
 
 
 def _seed_mbedtls(
