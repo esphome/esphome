@@ -830,6 +830,35 @@ static_assert(std::is_trivially_copyable_v<TriggerForwarder<>>);
 static_assert(std::is_trivially_copyable_v<TriggerOnTrueForwarder>);
 static_assert(std::is_trivially_copyable_v<TriggerOnFalseForwarder>);
 
+/// An automation a parent fires and may stop or check, built by automation.build_trigger_slot(): a function
+/// when its actions all finish inside the call, so it is never running and nothing is left to stop, else an
+/// Automation. The methods match Trigger, so it replaces a Trigger member. Default constructed it does nothing.
+template<typename... Ts> class TriggerSlot {
+ public:
+  constexpr TriggerSlot() = default;
+  constexpr TriggerSlot(void (*fn)(const Ts &...), Automation<Ts...> *automation) : fn_(fn), automation_(automation) {}
+
+  void trigger(const Ts &...x) {
+    if (this->automation_ != nullptr) {
+      this->automation_->trigger(x...);
+    } else if (this->fn_ != nullptr) {
+      this->fn_(x...);
+    }
+  }
+  void stop_action() {
+    if (this->automation_ != nullptr)
+      this->automation_->stop();
+  }
+  bool is_action_running() { return this->automation_ != nullptr && this->automation_->is_running(); }
+
+ private:
+  // At most one is set
+  void (*fn_)(const Ts &...){nullptr};
+  Automation<Ts...> *automation_{nullptr};
+};
+
+static_assert(sizeof(TriggerSlot<>) == 2 * sizeof(void *));
+
 /// Component whose own logic decides when to run its automation: it calls fire(), which FireCallback implements.
 /// Ts is the automation's argument list; derive from FiringComponent<Ts...> instead of Component.
 template<typename... Ts> class FiringComponent : public Component {

@@ -59,6 +59,7 @@ from esphome.automation import (
     build_parent_callback_automation,
     build_trigger_automations,
     build_trigger_callback,
+    build_trigger_slot,
     build_value_range_automation,
     call_user_lambda,
     choose_action_to_code,
@@ -3759,6 +3760,54 @@ async def test_trigger_callback_unchanged_params_returns_action_function() -> No
 
     assert str(callback) == "esphome__act_a__fn"
     assert "esphome__auto__fn" not in CORE.cpp_global_section
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("apply_actions")
+@pytest.mark.parametrize(
+    ("then", "body"),
+    [
+        ([_action("my.a", "act_a")], "::comp->do_a();"),
+        ([_lambda_action("act_l", "use(x);")], "use(x);"),
+    ],
+)
+async def test_trigger_slot_without_stop_points_is_a_function(
+    then: list[ConfigType], body: str
+) -> None:
+    """An automation that a stop could not cut short is a function, with no objects."""
+    slot = await build_trigger_slot([(cg.bool_, "x")], _automation_conf(*then))
+
+    fn = f"esphome__{then[0][CONF_TYPE_ID].id}__fn"
+    assert str(slot) == f"TriggerSlot<bool>({fn}, nullptr)"
+    assert "Automation" not in CORE.cpp_main_section
+    assert "Action" not in CORE.cpp_main_section
+    text = CORE.cpp_global_section
+    assert f"static void {fn}(const std::remove_cvref_t<bool> & x)" in text
+    assert body in text
+    assert "esphome__running" not in text
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("apply_actions")
+@pytest.mark.parametrize(
+    ("then", "is_manual"),
+    [
+        # The parent may stop it from inside do_a(), and then do_b() must not run
+        ([_action("my.a", "act_a"), _action("my.b", "act_b")], False),
+        ([_if_action(_action("my.a", "act_a"))], False),
+        ([_action("my.a", "act_a"), _delay("act_d")], False),
+        ([_action("my.a", "act_a")], True),
+    ],
+    ids=["two_actions", "lambda_condition", "delay", "manual_id"],
+)
+async def test_trigger_slot_keeps_automation(
+    then: list[ConfigType], is_manual: bool
+) -> None:
+    """An automation a stop can reach keeps its Automation, which the slot stops and checks."""
+    slot = await build_trigger_slot([], _automation_conf(*then, is_manual=is_manual))
+
+    assert str(slot) == "TriggerSlot<>(nullptr, auto)"
+    assert "new(auto) Automation<>();" in CORE.cpp_main_section
 
 
 @pytest.fixture

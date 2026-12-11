@@ -1208,6 +1208,7 @@ Automation = cg.esphome_ns.class_("Automation")
 TriggerForwarder = cg.esphome_ns.class_("TriggerForwarder")
 TriggerOnTrueForwarder = cg.esphome_ns.class_("TriggerOnTrueForwarder")
 TriggerOnFalseForwarder = cg.esphome_ns.class_("TriggerOnFalseForwarder")
+TriggerSlot = cg.esphome_ns.class_("TriggerSlot")
 
 LambdaCondition = cg.esphome_ns.class_("LambdaCondition", Condition)
 StatelessLambdaCondition = cg.esphome_ns.class_("StatelessLambdaCondition", Condition)
@@ -2197,19 +2198,32 @@ def _is_direct(plan: list[MockObj | list[_InlineAction]], config: ConfigType) ->
 
 
 def _direct_statements(
-    plan: list[MockObj | list[_InlineAction]], config: ConfigType
+    plan: list[MockObj | list[_InlineAction]],
+    config: ConfigType,
+    stoppable: bool = False,
 ) -> list[str] | None:
+    """The body of the direct function, or None when the automation needs its objects.
+
+    A ``stoppable`` automation's parent may stop it from inside one of its actions, which must
+    then skip the rest, so it is direct only when it has no such point.
+    """
     if not _is_direct(plan, config):
         return None
-    return [line for line in _run_statements(plan[0]) if line != _STOP_CHECK]
+    statements = _run_statements(plan[0])
+    if _STOP_CHECK not in statements:
+        return statements
+    if stoppable:
+        return None
+    return [line for line in statements if line != _STOP_CHECK]
 
 
 def _direct_function(
     plan: list[MockObj | list[_InlineAction]],
     args: TemplateArgsType,
     config: ConfigType,
+    stoppable: bool = False,
 ) -> MockObj | None:
-    if (statements := _direct_statements(plan, config)) is None:
+    if (statements := _direct_statements(plan, config, stoppable)) is None:
         return None
     return apply_static_function(
         plan[0][0].id_, cg.void, _apply_params(args), statements
@@ -2344,6 +2358,22 @@ async def build_trigger_callback(
     call = _when_call(when, parent)
     plan = await _build_automation_plan(args, config)
     return await _trigger_callback(plan, args, config, params, forward, call, parent)
+
+
+async def build_trigger_slot(args: TemplateArgsType, config: ConfigType) -> MockObj:
+    """Build ``config`` into a ``TriggerSlot<args>`` for a parent that stops its automation or checks
+    whether it is running, in place of a ``Trigger``.
+
+    An automation of inline actions that a stop could not cut short becomes a function with no
+    Automation or action objects: it finishes inside the call, so it is never running and there
+    is nothing to stop. Any other automation is kept as an Automation, which the slot stops and checks.
+    """
+    plan = await _build_automation_plan(args, config)
+    if (fn := _direct_function(plan, args, config, stoppable=True)) is not None:
+        automation = cg.nullptr
+    else:
+        fn, automation = cg.nullptr, _automation_from_plan(plan, args, config)
+    return TriggerSlot.template(*(arg[0] for arg in args))(fn, automation)
 
 
 async def _trigger_callback(
