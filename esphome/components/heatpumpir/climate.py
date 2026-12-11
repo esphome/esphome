@@ -88,10 +88,13 @@ VERTICAL_DIRECTIONS = VerticalDirections.options(
     "auto", "up", "mup", "middle", "mdown", "down", prefix="VERTICAL_DIRECTION_"
 )
 
-LIGHT_CAPABLE_PROTOCOLS = {"greeyap", "vaillantvai8"}
+LIGHT_CAPABLE_PROTOCOLS = {
+    "greeyap": "USE_HEATPUMPIR_GREEYAP_LIGHT",
+    "vaillantvai8": "USE_HEATPUMPIR_VAILLANTVAI8_LIGHT",
+}
 
 
-def _validate_light_supported_protocols(config):
+def _validate_light_supported_protocols(config: ConfigType) -> ConfigType:
     protocol = str(config[CONF_PROTOCOL])
     if CONF_LIGHT in config and protocol not in LIGHT_CAPABLE_PROTOCOLS:
         supported = ", ".join(sorted(LIGHT_CAPABLE_PROTOCOLS))
@@ -137,9 +140,10 @@ async def to_code(config: ConfigType) -> None:
     cg.add(var.set_max_temperature(config[CONF_MAX_TEMPERATURE]))
     cg.add(var.set_min_temperature(config[CONF_MIN_TEMPERATURE]))
 
-    if str(config[CONF_PROTOCOL]) in LIGHT_CAPABLE_PROTOCOLS:
+    if (light := config.get(CONF_LIGHT)) is not None:
         cg.add_define("USE_HEATPUMPIR_LIGHT")
-        cg.add(var.set_light(config.get(CONF_LIGHT, True)))
+        cg.add_define(LIGHT_CAPABLE_PROTOCOLS[str(config[CONF_PROTOCOL])])
+        cg.add(var.set_light(light))
 
     cg.add_library("tonia/HeatpumpIR", "1.0.42")
     if CORE.is_libretiny or CORE.is_esp32:
