@@ -73,10 +73,8 @@ async def to_code(config):
         cg.add(var.set_close_action(await automation.build_trigger_target([], conf)))
     if (conf := config.get(CONF_STOP_ACTION)) is not None:
         cg.add(var.set_stop_action(await automation.build_trigger_target([], conf)))
-        cg.add(var.set_has_stop(True))
     if (conf := config.get(CONF_TOGGLE_ACTION)) is not None:
         cg.add(var.set_toggle_action(await automation.build_trigger_target([], conf)))
-        cg.add(var.set_has_toggle(True))
     if (conf := config.get(CONF_POSITION_ACTION)) is not None:
         cg.add(
             var.set_position_action(

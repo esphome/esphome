@@ -96,8 +96,8 @@ void TemplateValve::control(const ValveCall &call) {
 ValveTraits TemplateValve::get_traits() {
   auto traits = ValveTraits();
   traits.set_is_assumed_state(this->assumed_state_);
-  traits.set_supports_stop(this->has_stop_);
-  traits.set_supports_toggle(this->has_toggle_);
+  traits.set_supports_stop(this->stop_action_.has_value());
+  traits.set_supports_toggle(this->toggle_action_.has_value());
   traits.set_supports_position(this->has_position_);
   return traits;
 }

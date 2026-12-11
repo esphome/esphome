@@ -28,11 +28,7 @@ class TemplateCover final : public cover::Cover, public Component {
   void set_tilt_action(TriggerTarget<float> target) { this->tilt_action_ = target; }
   void set_optimistic(bool optimistic) { this->optimistic_ = optimistic; }
   void set_assumed_state(bool assumed_state) { this->assumed_state_ = assumed_state; }
-  void set_has_stop(bool has_stop) { this->has_stop_ = has_stop; }
   void set_has_position(bool has_position) { this->has_position_ = has_position; }
-  void set_has_tilt(bool has_tilt) { this->has_tilt_ = has_tilt; }
-  void set_has_stop_tilt(bool has_stop_tilt) { this->has_stop_tilt_ = has_stop_tilt; }
-  void set_has_toggle(bool has_toggle) { this->has_toggle_ = has_toggle; }
   void set_restore_mode(TemplateCoverRestoreMode restore_mode) { restore_mode_ = restore_mode; }
 
   void setup() override;
@@ -59,11 +55,7 @@ class TemplateCover final : public cover::Cover, public Component {
   TemplateCoverRestoreMode restore_mode_{COVER_RESTORE};
   bool assumed_state_{false};
   bool optimistic_{false};
-  bool has_stop_{false};
-  bool has_toggle_{false};
   bool has_position_{false};
-  bool has_tilt_{false};
-  bool has_stop_tilt_{false};
 };
 
 }  // namespace esphome::template_
