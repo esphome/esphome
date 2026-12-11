@@ -1,0 +1,48 @@
+esphome:
+  name: test
+  devices:
+    - id: meter_device
+      name: Primary Meter
+      relation: via
+
+esp32:
+  board: esp32dev
+
+spi:
+  clk_pin: GPIO18
+  mosi_pin: GPIO23
+  miso_pin: GPIO19
+
+sensor:
+  - platform: atm90e32
+    id: meter
+    cs_pin: GPIO25
+    line_frequency: 60Hz
+    enable_gain_calibration: true
+    enable_offset_calibration: true
+  - platform: atm90e32
+    id: other_meter
+    cs_pin: GPIO26
+    line_frequency: 60Hz
+    enable_offset_calibration: true
+
+button:
+  - platform: atm90e32
+    id: meter
+    run_gain_calibration:
+      name: Gain Reference
+      device_id: meter_device
+    run_offset_calibration:
+      id: zero_voltage_current
+    run_power_offset_calibration:
+      name: >-
+        Référence de puissance avant étalonnage au tableau A
+        avec la charge débranchée sur tous les circuits
+  - platform: atm90e32
+    id: other_meter
+    run_power_offset_calibration:
+      name: Run With Explicit Clear
+  - platform: atm90e32
+    id: other_meter
+    clear_power_offset_calibration:
+      name: Clear Power Offset Calibration for Run With Explicit Clear
