@@ -227,6 +227,8 @@ void AudioEngine::run_() {
         continue;
       for (TFLiteAudio *model : this->models_)
         model->process_features(features);
+      for (TFLiteAudio *model : this->models_)
+        model->check_detection();
     }
   }
 }

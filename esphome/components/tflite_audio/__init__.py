@@ -66,9 +66,10 @@ CONF_TASK_CORE = "task_core"
 CONF_WAKE_WORD = "wake_word"
 
 # The capture buffer holds at least one feature window and at most a second of audio
+DEFAULT_RING_BUFFER_DURATION = cv.TimePeriod(milliseconds=120)
 RING_BUFFER_DURATION_SCHEMA = cv.All(
     cv.positive_time_period_milliseconds,
-    cv.Range(min=cv.TimePeriod(milliseconds=120), max=cv.TimePeriod(seconds=1)),
+    cv.Range(min=DEFAULT_RING_BUFFER_DURATION, max=cv.TimePeriod(seconds=1)),
 )
 
 TUNING_DEFAULTS = {
@@ -260,7 +261,7 @@ def engine_key(config: ConfigType) -> tuple:
         source[CONF_GAIN_FACTOR],
         config[CONF_FEATURES_STEP_SIZE],
         config[CONF_TASK_CORE],
-        str(config.get(CONF_RING_BUFFER_DURATION)),
+        str(config.get(CONF_RING_BUFFER_DURATION, DEFAULT_RING_BUFFER_DURATION)),
     )
 
 

@@ -192,3 +192,10 @@ def test_different_audio_needs_its_own_engine(option: str, value: object) -> Non
     microphone_options = ("microphone", "channels", "gain_factor")
     (changed["microphone"] if option in microphone_options else changed)[option] = value
     assert tflite_audio.engine_key(changed) != tflite_audio.engine_key(_entry())
+
+
+def test_the_default_ring_buffer_duration_shares_an_engine_with_leaving_it_out() -> (
+    None
+):
+    explicit = _entry(ring_buffer_duration=cv.TimePeriod(milliseconds=120))
+    assert tflite_audio.engine_key(explicit) == tflite_audio.engine_key(_entry())
