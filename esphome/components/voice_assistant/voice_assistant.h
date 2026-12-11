@@ -351,13 +351,13 @@ class VoiceAssistant final : public Component {
   struct sockaddr_storage dest_addr_;
 
 #ifdef USE_VOICE_ASSISTANT_EVENT_CALLBACK
-  LazyCallbackManager<void(VoiceAssistantEvent)> event_callback_;
+  CallbackManager<void(VoiceAssistantEvent)> event_callback_;
 #endif
 #ifdef USE_VOICE_ASSISTANT_TEXT_EVENT_CALLBACK
-  LazyCallbackManager<void(VoiceAssistantEvent, const std::string &)> text_event_callback_;
+  CallbackManager<void(VoiceAssistantEvent, const std::string &)> text_event_callback_;
 #endif
 #ifdef USE_VOICE_ASSISTANT_ERROR_CALLBACK
-  LazyCallbackManager<void(const std::string &, const std::string &)> error_callback_;
+  CallbackManager<void(const std::string &, const std::string &)> error_callback_;
 #endif
 
   api::APIConnection *api_client_{nullptr};
@@ -365,10 +365,10 @@ class VoiceAssistant final : public Component {
   std::vector<Timer> timers_;
   void timer_tick_();
 #ifdef USE_VOICE_ASSISTANT_TIMER_EVENT_CALLBACK
-  LazyCallbackManager<void(VoiceAssistantEvent, const Timer &)> timer_event_callback_;
+  CallbackManager<void(VoiceAssistantEvent, const Timer &)> timer_event_callback_;
 #endif
 #ifdef USE_VOICE_ASSISTANT_TIMER_TICK_CALLBACK
-  LazyCallbackManager<void(const std::vector<Timer> &)> timer_tick_callback_;
+  CallbackManager<void(const std::vector<Timer> &)> timer_tick_callback_;
 #endif
 
   microphone::MicrophoneSource *mic_source_{nullptr};
