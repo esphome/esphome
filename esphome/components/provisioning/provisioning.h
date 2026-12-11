@@ -66,13 +66,17 @@ class ProvisioningManager : public Component {
   template<typename F> void add_on_closed_callback(F &&callback) {
     this->closed_callback_.add(std::forward<F>(callback));
   }
+#ifdef USE_PROVISIONING_TIMEOUT_TRIGGER
   void set_on_timeout(void (*callback)()) { this->on_timeout_ = callback; }
+#endif
 
  protected:
   void close_window_();
 
   LazyCallbackManager<void()> closed_callback_;
+#ifdef USE_PROVISIONING_TIMEOUT_TRIGGER
   void (*on_timeout_)(){nullptr};
+#endif
   uint32_t timeout_{0};
   uint32_t registered_mask_{0};
   uint32_t provisioned_mask_{0};
