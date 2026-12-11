@@ -485,6 +485,7 @@ static constexpr uint32_t AP_DEAUTH_RETRY_TIMEOUT_ID = 2;
 #if USE_NETWORK_IPV6 && (USE_NETWORK_MIN_IPV6_ADDR_COUNT > 0)
 static constexpr uint32_t IPV6_RECOUNT_TIMEOUT_ID = 3;
 #endif
+static constexpr uint32_t POWER_SAVE_APPLY_TIMEOUT_ID = 4;
 
 /// This component is responsible for managing the ESP WiFi interface.
 class WiFiComponent final : public Component {
