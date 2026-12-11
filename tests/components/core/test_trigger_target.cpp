@@ -41,6 +41,35 @@ bool direct_target(TriggerTargetOp op, const int *x) {
   return false;
 }
 
+// From inside the first of its two steps, set by a test
+void (*first_step_hook)(int x){nullptr};  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+// The shape build_trigger_target(stoppable=True) generates for two steps
+bool stoppable_target(TriggerTargetOp op, const int *esphome__arg_x) {
+  static uint8_t esphome__generation;
+  if (op == TriggerTargetOp::TRIGGER_TARGET_OP_STOP) {
+    esphome__generation++;
+    return false;
+  }
+  if (op != TriggerTargetOp::TRIGGER_TARGET_OP_TRIGGER)
+    return false;
+  const int &x = *esphome__arg_x;
+  const uint8_t esphome__run = ++esphome__generation;
+  {
+    fn_calls++;
+    if (first_step_hook != nullptr)
+      first_step_hook(x);
+  }
+  if (esphome__generation != esphome__run)
+    return false;
+  {
+    fn_value = x;
+  }
+  return false;
+}
+
+const TriggerTarget<int> STOPPABLE{stoppable_target};
+
 bool automation_target(TriggerTargetOp op, const int *x) { return trigger_target_automation(&hold_automation, op, x); }
 
 // Automation<const int> must compile on the automation path
@@ -100,6 +129,40 @@ TEST(TriggerTargetTest, StopFromInsideADirectTargetRunsEveryAction) {
 
   EXPECT_EQ(fn_calls, 1);
   EXPECT_EQ(fn_value, 3);
+}
+
+TEST(TriggerTargetTest, StopFromInsideAStoppableTargetEndsTheRun) {
+  fn_value = 0;
+  fn_calls = 0;
+  first_step_hook = [](int /*x*/) { STOPPABLE.stop_action(); };
+
+  STOPPABLE.trigger(3);
+  first_step_hook = nullptr;
+
+  EXPECT_EQ(fn_calls, 1);
+  EXPECT_EQ(fn_value, 0);
+
+  // A stop between runs leaves the next run whole
+  STOPPABLE.stop_action();
+  STOPPABLE.trigger(4);
+  EXPECT_EQ(fn_calls, 2);
+  EXPECT_EQ(fn_value, 4);
+}
+
+TEST(TriggerTargetTest, TriggerFromInsideAStoppableTargetEndsTheEarlierRun) {
+  fn_value = 0;
+  fn_calls = 0;
+  first_step_hook = [](int x) {
+    if (x == 1)
+      STOPPABLE.trigger(2);
+  };
+
+  STOPPABLE.trigger(1);
+  first_step_hook = nullptr;
+
+  // The inner run finished; the outer one ended without its second step
+  EXPECT_EQ(fn_calls, 2);
+  EXPECT_EQ(fn_value, 2);
 }
 
 TEST(TriggerTargetTest, AutomationRunsStopsAndReportsRunning) {

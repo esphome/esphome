@@ -863,8 +863,8 @@ bool trigger_target_automation(Automation<Ts...> *automation, TriggerTargetOp op
 
 /// An automation a parent fires and may stop or check, as a function built by automation.build_trigger_target().
 /// trigger() and stop_action() match Trigger, so it replaces a Trigger member at the same size.
-/// Default constructed it does nothing. An all inline automation is a plain function: stop_action() does not
-/// cut it short.
+/// Default constructed it does nothing. An all inline automation is a plain function: stop_action() cuts it short
+/// only when built with stoppable=True.
 template<typename... Ts> class TriggerTarget {
   static_assert((!std::is_reference_v<Ts> && ...), "arguments are passed by pointer");
 
