@@ -2,6 +2,7 @@
 
 #ifdef USE_ESP32
 
+#include "esphome/components/tflite_invoke_lock/invoke_lock.h"
 #include "esphome/core/application.h"
 #include "esphome/core/hal.h"
 #include "esphome/core/helpers.h"
@@ -146,7 +147,7 @@ void MicroWakeWord::setup() {
 void MicroWakeWord::on_ota_global_state(ota::OTAState state, float progress, uint8_t error, ota::OTAComponent *comp) {
   if (state == ota::OTA_STARTED) {
     this->suspend_task_();
-  } else if (state == ota::OTA_ERROR) {
+  } else if (state == ota::OTA_ERROR || state == ota::OTA_ABORT) {
     this->resume_task_();
   }
 }
@@ -392,6 +393,10 @@ void MicroWakeWord::add_vad_model(const uint8_t *model_start, size_t model_size,
 
 void MicroWakeWord::suspend_task_() {
   if (this->inference_task_.is_created()) {
+    // A task suspended inside Invoke() would keep the shared lock and block every other model. Holding the lock here
+    // means the inference task does not. If this task already holds it, the inference task cannot.
+    // The wait lasts at most for the Invoke() that is running, the slowest of any model in the firmware.
+    tflite_invoke_lock::InvokeLock lock;
     vTaskSuspend(this->inference_task_.get_handle());
   }
 }

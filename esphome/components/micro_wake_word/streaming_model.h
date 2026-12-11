@@ -136,7 +136,7 @@ class WakeWordModel final : public StreamingModel {
   /// @param wake_word (std::string) Friendly name of the wake word
   /// @param trained_languages (std::vector<std::string>) Languages the model was trained on
   /// @param tensor_arena_size (size_t) Size in bytes for allocating the tensor arena
-  WakeWordModel(const std::string &id, std::shared_ptr<ModelData> model_data, uint8_t default_probability_cutoff,
+  WakeWordModel(const std::string &id, const std::shared_ptr<ModelData> &model_data, uint8_t default_probability_cutoff,
                 size_t sliding_window_average_size, const std::string &wake_word,
                 std::vector<std::string> trained_languages, size_t tensor_arena_size);
 
