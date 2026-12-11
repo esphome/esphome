@@ -26,6 +26,9 @@ DOMAIN = "tflite_segmentation"
 AUTO_LOAD = ["tflite_image", "tflite_micro_runtime"]
 MULTI_CONF = True
 
+# The tensor types read_tensor_value() can decode.
+READABLE_TYPES = ("float32", "uint8", "int8", "int32")
+
 tflite_segmentation_ns = cg.esphome_ns.namespace("tflite_segmentation")
 SegmentationDecoder = tflite_segmentation_ns.class_("SegmentationDecoder")
 
@@ -51,6 +54,11 @@ def validate_model_io(model_path: Path) -> int:
         raise cv.Invalid(
             f"Model '{name}' declares {len(model_io.outputs)} output tensors; a "
             f"segmentation model needs one mask"
+        )
+    if (kind := model_io.outputs[0].type) not in READABLE_TYPES:
+        raise cv.Invalid(
+            f"Model '{name}' declares the mask type '{kind}'; the decoder reads "
+            f"float32, uint8, int8 or int32"
         )
     shape = model_io.outputs[0].shape
     if (
