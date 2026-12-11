@@ -85,4 +85,8 @@ class ConfigRegister {
   }
 };
 
+// display.py checks the line width against its own copy of this value, so that first_line() stays inside the line
+static_assert(ConfigRegister::MIN_LINE_WORDS_BEFORE_STROBE == 32,
+              "update CONFIG_WRITE_WORDS_BEFORE_STROBE in display.py to match");
+
 }  // namespace esphome::epaper_parallel

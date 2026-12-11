@@ -65,8 +65,8 @@ CONFIG_REGISTER_PINS = (
     CONF_CONFIG_CLOCK_PIN,
     CONF_CONFIG_STROBE_PIN,
 )
-# Bus words of a config register write, up to its strobe (ConfigRegister::MIN_LINE_WORDS_BEFORE_STROBE): the first
-# line must fit one before the middle of its CKV pulse
+# Bus words of a config register write, up to its strobe: the first line must fit one before the middle of its CKV
+# pulse. A static_assert in config_register.h keeps ConfigRegister::MIN_LINE_WORDS_BEFORE_STROBE equal to it.
 CONFIG_WRITE_WORDS_BEFORE_STROBE = 32
 
 # The class that drives a model's control lines and power
