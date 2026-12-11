@@ -15,7 +15,7 @@ ESPHOME_LOG_TAG(TAG, "filesystem.image");
 
 using runtime_image::ImageFormat;
 
-// Time one loop pass may spend reading and decoding
+// A loop pass starts no new read or decode step after this time; one step can take longer on slow media
 static constexpr uint32_t PASS_BUDGET_MS = 20;
 // Shortest time between two on_load_progress calls
 static constexpr uint32_t PROGRESS_INTERVAL_MS = 100;
@@ -33,7 +33,11 @@ static ImageFormat sniff_format(const uint8_t *data, size_t len) {
   return runtime_image::AUTO;
 }
 
-void FilesystemImage::setup() { this->disable_loop(); }
+void FilesystemImage::setup() {
+  // A load may have started before setup()
+  if (!this->file_)
+    this->disable_loop();
+}
 
 const char *FilesystemImage::update_path_() const {
 #ifdef USE_FILE
@@ -86,6 +90,7 @@ void FilesystemImage::free_buffer_() {
 void FilesystemImage::load(const char *path) {
   if (this->is_decoding() || this->file_) {
     ESP_LOGW(TAG, "Already loading an image");
+    this->error_callback_.call();
     return;
   }
   this->file_ = this->fs_->open(path, OPEN_READ);
@@ -97,7 +102,11 @@ void FilesystemImage::load(const char *path) {
   const int32_t size = this->file_.size();
   this->unread_ = 0;
   this->end_of_file_ = false;
-  if (size <= 0) {
+  if (size < 0) {
+    this->fail_read_(size);
+    return;
+  }
+  if (size == 0) {
     this->fail_(LOG_STR("File is empty"));
     return;
   }
@@ -106,13 +115,18 @@ void FilesystemImage::load(const char *path) {
   if (format == runtime_image::AUTO) {
     uint8_t head[16];
     const int32_t n = this->file_.read(head, sizeof(head));
-    format = sniff_format(head, n > 0 ? n : 0);
+    if (n < 0) {
+      this->fail_read_(n);
+      return;
+    }
+    format = sniff_format(head, n);
     if (format == runtime_image::AUTO) {
       this->fail_(LOG_STR("Unknown image format"));
       return;
     }
-    if (this->file_.seek(0) != 0) {
-      this->fail_(LOG_STR("Read failed"));
+    const int32_t position = this->file_.seek(0);
+    if (position < 0) {
+      this->fail_read_(position);
       return;
     }
   }
@@ -156,14 +170,16 @@ void FilesystemImage::report_progress_(uint32_t now) {
   if (position < 0)
     return;
   this->last_progress_time_ = now;
-  // Bytes still in the chunk buffer have been read but not decoded
+  // Bytes still in the chunk buffer have been read but not decoded; a decoder reading the file itself reads ahead
   const size_t used = this->reading_source_ ? position : position - this->unread_;
-  this->progress_callback_.call(std::min(100.0f, used * 100.0f / this->file_size_), used);
+  // 100% is reported by finish_()
+  this->progress_callback_.call(clamp_at_most(used * 100.0f / this->file_size_, 99.0f), used);
 }
 
 bool FilesystemImage::step_() {
   if (!this->is_decoding() || !this->file_) {
-    this->stop_();
+    // The media was removed or changed, or the decoder was reset from outside
+    this->fail_(LOG_STR("Load interrupted"));
     return false;
   }
   if (this->reading_source_) {
@@ -185,8 +201,7 @@ bool FilesystemImage::step_() {
     const size_t want = std::min<size_t>(this->read_buffer_size_ - this->unread_, this->chunk_size_);
     const int32_t n = this->file_.read(this->read_buffer_ + this->unread_, want);
     if (n < 0) {
-      ESP_LOGE(TAG, "Read failed: %s", LOG_STR_ARG(fs_error_to_string(static_cast<FsError>(n))));
-      this->fail_(LOG_STR("Read failed"));
+      this->fail_read_(n);
       return false;
     }
     this->end_of_file_ = n == 0;
@@ -229,19 +244,25 @@ bool FilesystemImage::step_() {
 }
 
 void FilesystemImage::finish_() {
-  this->progress_callback_.call(100.0f, this->file_size_);
   this->end_decode();
-  ESP_LOGD(TAG, "Image loaded in %" PRIu32 " ms", millis() - this->start_time_);
   this->stop_();
+  ESP_LOGD(TAG, "Image loaded in %" PRIu32 " ms", millis() - this->start_time_);
+  // Last, so a callback can start the next load
+  this->progress_callback_.call(100.0f, this->file_size_);
   this->finished_callback_.call();
 }
 
 void FilesystemImage::fail_(const LogString *reason) {
   ESP_LOGE(TAG, "Image load failed: %s", LOG_STR_ARG(reason));
   if (this->is_decoding())
-    RuntimeImage::release();
+    this->abort_decode();
   this->stop_();
   this->error_callback_.call();
+}
+
+void FilesystemImage::fail_read_(int32_t error) {
+  ESP_LOGE(TAG, "Read failed: %s", LOG_STR_ARG(fs_error_to_string(static_cast<FsError>(error))));
+  this->fail_(LOG_STR("Read failed"));
 }
 
 void FilesystemImage::stop_() {

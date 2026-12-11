@@ -46,7 +46,8 @@ class FilesystemImage final : public PollingComponent, public runtime_image::Run
   void loop() override;
   void dump_config() override;
 
-  /// Start loading a file. Progress is reported through the progress, finished and error callbacks.
+  /// Start loading a file. Progress is reported through the progress, finished and error callbacks; the error
+  /// callback is also called when a load is already running, and this one is not started.
   void load(const char *path);
   void load(const std::string &path) { this->load(path.c_str()); }
   /// Stop any load in progress and free the image.
@@ -58,7 +59,7 @@ class FilesystemImage final : public PollingComponent, public runtime_image::Run
   template<typename F> void add_on_load_finished_callback(F &&callback) {
     this->finished_callback_.add(std::forward<F>(callback));
   }
-  /// Called with the percentage of the file decoded so far, and the bytes of it the decoder has used
+  /// Called with the percentage of the file read so far, and the bytes read. 100% is reported only once loaded.
   template<typename F> void add_on_load_progress_callback(F &&callback) {
     this->progress_callback_.add(std::forward<F>(callback));
   }
@@ -71,6 +72,8 @@ class FilesystemImage final : public PollingComponent, public runtime_image::Run
   bool step_();
   void finish_();
   void fail_(const LogString *reason);
+  /// Fail with the filesystem error a read, seek or size call returned
+  void fail_read_(int32_t error);
   void stop_();
   /// Reports progress, at most every PROGRESS_INTERVAL_MS
   void report_progress_(uint32_t now);

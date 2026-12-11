@@ -208,7 +208,7 @@ static const uint8_t JPEG_GRADIENT[] = {
 
 static void set_loop_time(uint32_t now) { LoopBlockingGuard clock(nullptr, LOG_STR("test"), now); }
 
-class FilesystemImageProgress : public ::testing::TestWithParam<std::pair<const char *, runtime_image::ImageFormat>> {
+class FilesystemImageTest : public ::testing::Test {
  protected:
   void SetUp() override {
     this->disk_.setup();
@@ -216,11 +216,32 @@ class FilesystemImageProgress : public ::testing::TestWithParam<std::pair<const 
     this->fs_.call();
     this->fs_.files["/solid.png"] = std::vector<uint8_t>(PNG_SOLID, PNG_SOLID + sizeof(PNG_SOLID));
     this->fs_.files["/gradient.jpg"] = std::vector<uint8_t>(JPEG_GRADIENT, JPEG_GRADIENT + sizeof(JPEG_GRADIENT));
+    this->image_.add_on_load_finished_callback([this]() { this->finished_++; });
+    this->image_.add_on_error_callback([this]() { this->errors_++; });
+  }
+
+  /// Run loop passes until `ended` loads have finished or failed
+  void run_until_(int ended) {
+    for (int passes = 0; passes < 10000 && this->finished_ + this->errors_ < ended; passes++) {
+      this->now_ += 50;
+      set_loop_time(this->now_);
+      this->image_.loop();
+    }
   }
 
   ram_disk::RamDisk disk_{512, 16};
   FakeFs fs_{&disk_};
+  FilesystemImage image_{
+      &fs_,    nullptr, 0,    0, runtime_image::AUTO, image::IMAGE_TYPE_RGB565, image::TRANSPARENCY_OPAQUE,
+      nullptr, 256,     false};
+  uint32_t now_{1000};
+  int finished_{0};
+  int errors_{0};
 };
+
+class FilesystemImageProgress
+    : public FilesystemImageTest,
+      public ::testing::WithParamInterface<std::pair<const char *, runtime_image::ImageFormat>> {};
 
 // Progress starts at 0, is reported at most every 100 ms, and reaches 100% before the image is finished
 TEST_P(FilesystemImageProgress, ReportsProgressUntilLoaded) {
@@ -265,5 +286,60 @@ TEST_P(FilesystemImageProgress, ReportsProgressUntilLoaded) {
 INSTANTIATE_TEST_SUITE_P(Formats, FilesystemImageProgress,
                          ::testing::Values(std::make_pair("/solid.png", runtime_image::PNG),
                                            std::make_pair("/gradient.jpg", runtime_image::JPEG)));
+
+TEST_F(FilesystemImageTest, MediaRemovedDuringALoadFailsTheLoad) {
+  this->image_.load("/solid.png");
+  this->fs_.unmount();
+  this->run_until_(1);
+  EXPECT_EQ(this->errors_, 1);
+  EXPECT_FALSE(this->image_.is_decoding());
+
+  this->image_.load("/solid.png");
+  this->run_until_(2);
+  EXPECT_EQ(this->finished_, 1);
+  EXPECT_EQ(this->image_.get_width(), 800);
+}
+
+TEST_F(FilesystemImageTest, LoadWhileLoadingCallsOnError) {
+  this->image_.load("/solid.png");
+  this->image_.load("/gradient.jpg");
+  EXPECT_EQ(this->errors_, 1);
+  this->run_until_(2);
+  EXPECT_EQ(this->finished_, 1);
+  EXPECT_EQ(this->image_.get_width(), 800);
+}
+
+TEST_F(FilesystemImageTest, LoadFromTheFinalProgressCallbackRuns) {
+  this->image_.add_on_load_progress_callback([this](float progress, size_t) {
+    if (progress == 100.0f && this->finished_ == 0)
+      this->image_.load("/gradient.jpg");
+  });
+  this->image_.load("/solid.png");
+  this->run_until_(2);
+  EXPECT_EQ(this->errors_, 0);
+  EXPECT_EQ(this->finished_, 2);
+  EXPECT_EQ(this->image_.get_width(), 128);
+}
+
+TEST_F(FilesystemImageTest, SetupKeepsTheLoopOfALoadAlreadyStarted) {
+  this->image_.load("/solid.png");
+  this->image_.setup();
+  EXPECT_NE(this->image_.get_component_state() & COMPONENT_STATE_MASK, COMPONENT_STATE_LOOP_DONE);
+}
+
+TEST_F(FilesystemImageTest, FailedLoadKeepsTheShownImageWhenDoubleBuffered) {
+  this->image_.set_double_buffer(true);
+  this->image_.load("/solid.png");
+  this->run_until_(1);
+  ASSERT_EQ(this->finished_, 1);
+  std::vector<uint8_t> bad(JPEG_GRADIENT, JPEG_GRADIENT + 3);
+  bad.resize(64, 0x55);
+  this->fs_.files["/bad.jpg"] = bad;
+  this->image_.load("/bad.jpg");
+  this->run_until_(2);
+  EXPECT_EQ(this->errors_, 1);
+  EXPECT_TRUE(this->image_.is_loaded());
+  EXPECT_EQ(this->image_.get_width(), 800);
+}
 
 }  // namespace esphome::filesystem::testing
