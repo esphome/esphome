@@ -22,7 +22,13 @@ from esphome.core import CORE
 from esphome.types import ConfigType
 
 from . import zephyr_data, zephyr_set_core_data
-from .const import KEY_BOOTLOADER, KEY_VARIANT_RESOLVED, KEY_ZEPHYR, VERSION_RECOMMENDED
+from .const import (
+    KEY_BOARD_EDT_CACHE,
+    KEY_BOOTLOADER,
+    KEY_VARIANT_RESOLVED,
+    KEY_ZEPHYR,
+    VERSION_RECOMMENDED,
+)
 from .framework_helpers import FrameworkSource
 
 _LOGGER = logging.getLogger(__name__)
@@ -183,5 +189,7 @@ def set_variant_core_data(
     """Fill CORE.data for a variant's config_schema; ``bootloader`` is "" for none."""
     zephyr_set_core_data({**config, KEY_BOOTLOADER: bootloader})
     zephyr_data()[KEY_VARIANT_RESOLVED] = resolved
+    # Filled as code generation reads the board's devicetree
+    zephyr_data()[KEY_BOARD_EDT_CACHE] = {}
     CORE.data[KEY_CORE][KEY_TARGET_FRAMEWORK] = KEY_ZEPHYR
     CORE.data[KEY_CORE][KEY_FRAMEWORK_VERSION] = resolved.version
