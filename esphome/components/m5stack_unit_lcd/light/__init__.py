@@ -10,9 +10,10 @@ M5StackUnitLCDLight = m5stack_unit_lcd_ns.class_(
     "M5StackUnitLCDLight", light.LightOutput
 )
 
-CONFIG_SCHEMA = light.BRIGHTNESS_ONLY_LIGHT_SCHEMA.extend(
+CONFIG_SCHEMA = light.light_schema(
+    M5StackUnitLCDLight, light.LightType.BRIGHTNESS_ONLY
+).extend(
     {
-        cv.GenerateID(CONF_OUTPUT_ID): cv.declare_id(M5StackUnitLCDLight),
         cv.GenerateID(CONF_M5STACK_UNIT_LCD_ID): cv.use_id(M5StackUnitLCD),
     }
 )
