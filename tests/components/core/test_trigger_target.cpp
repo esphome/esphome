@@ -1,7 +1,5 @@
 #include <gtest/gtest.h>
 
-#include <type_traits>
-
 #include "esphome/core/automation.h"
 
 namespace esphome::testing {
@@ -31,12 +29,17 @@ Automation<int> hold_automation;  // NOLINT(cppcoreguidelines-avoid-non-const-gl
 const TriggerTarget<int> *stop_from_inside{nullptr};  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 // The shapes build_trigger_target() generates; a direct one runs two actions
-bool direct_target(TriggerTargetOp op, const int *x) {
-  if (op == TriggerTargetOp::TRIGGER_TARGET_OP_TRIGGER) {
+bool direct_target(TriggerTargetOp op, const int *esphome_arg_x) {
+  if (op != TriggerTargetOp::TRIGGER_TARGET_OP_TRIGGER)
+    return false;
+  [[maybe_unused]] const int &x = *esphome_arg_x;
+  {
     fn_calls++;
     if (stop_from_inside != nullptr)
       stop_from_inside->stop_action();
-    fn_value = *x;
+  }
+  {
+    fn_value = x;
   }
   return false;
 }
@@ -85,123 +88,102 @@ bool const_automation_target(TriggerTargetOp op, const int *x) {
   return trigger_target_automation(&const_automation, op, x);
 }
 
-// Only a target built with checks_running=True can be asked, so forgetting it does not compile
-template<typename T>
-concept ChecksRunning = requires(const T &target) { target.is_action_running(); };
-static_assert(!ChecksRunning<TriggerTarget<int>>);
-static_assert(ChecksRunning<RunningTriggerTarget<int>>);
-static_assert(!std::is_convertible_v<TriggerTarget<int>, RunningTriggerTarget<int>>);
-
 }  // namespace
 
 TEST(TriggerTargetTest, EmptyDoesNothing) {
-  RunningTriggerTarget<int> target;
+  TriggerTarget<int> target;
   EXPECT_FALSE(target.has_value());
   target.trigger(1);
   target.stop_action();
-  EXPECT_FALSE(target.is_action_running());
 }
 
-TEST(TriggerTargetTest, FunctionRunsOnlyOnTriggerAndIsNeverRunning) {
+TEST(TriggerTargetTest, DirectFunctionRunsOnlyOnTriggerAndCannotBeCutShort) {
   fn_value = 0;
   fn_calls = 0;
-  RunningTriggerTarget<int> target(direct_target);
+  TriggerTarget<int> target(direct_target);
   EXPECT_TRUE(target.has_value());
+  stop_from_inside = &target;
 
   target.trigger(7);
+  stop_from_inside = nullptr;
   target.stop_action();
 
-  EXPECT_FALSE(target.is_action_running());
   EXPECT_EQ(fn_value, 7);
   EXPECT_EQ(fn_calls, 1);
 }
 
-TEST(TriggerTargetTest, StopFromInsideADirectTargetRunsEveryAction) {
-  fn_value = 0;
-  fn_calls = 0;
-  TriggerTarget<int> target(direct_target);
-  stop_from_inside = &target;
+struct FromInsideCase {
+  const char *name;
+  void (*first_step_hook)(int x);
+  int fn_calls;
+  int fn_value;
+};
 
-  target.trigger(3);
-  stop_from_inside = nullptr;
+// What the first step of run 1 does, and the expected calls and value
+const FromInsideCase FROM_INSIDE_CASES[] = {
+    // The rest of the stopped run is skipped
+    {"Stop", [](int /*x*/) { STOPPABLE.stop_action(); }, 1, 0},
+    // As with an Automation, both runs finish; the outer one last
+    {"Trigger",
+     [](int x) {
+       if (x == 1)
+         STOPPABLE.trigger(2);
+     },
+     2, 1},
+    // The stop ends only the earlier run
+    {"StopThenTrigger",
+     [](int x) {
+       if (x == 1) {
+         STOPPABLE.stop_action();
+         STOPPABLE.trigger(2);
+       }
+     },
+     2, 2},
+};
 
-  EXPECT_EQ(fn_calls, 1);
-  EXPECT_EQ(fn_value, 3);
+TEST(TriggerTargetTest, FromInsideAStoppableTarget) {
+  for (const auto &test_case : FROM_INSIDE_CASES) {
+    SCOPED_TRACE(test_case.name);
+    fn_value = 0;
+    fn_calls = 0;
+    first_step_hook = test_case.first_step_hook;
+
+    STOPPABLE.trigger(1);
+    first_step_hook = nullptr;
+
+    EXPECT_EQ(fn_calls, test_case.fn_calls);
+    EXPECT_EQ(fn_value, test_case.fn_value);
+
+    // A stop between runs leaves the next run whole
+    STOPPABLE.stop_action();
+    STOPPABLE.trigger(4);
+    EXPECT_EQ(fn_calls, test_case.fn_calls + 1);
+    EXPECT_EQ(fn_value, 4);
+  }
 }
 
-TEST(TriggerTargetTest, StopFromInsideAStoppableTargetEndsTheRun) {
-  fn_value = 0;
-  fn_calls = 0;
-  first_step_hook = [](int /*x*/) { STOPPABLE.stop_action(); };
-
-  STOPPABLE.trigger(3);
-  first_step_hook = nullptr;
-
-  EXPECT_EQ(fn_calls, 1);
-  EXPECT_EQ(fn_value, 0);
-
-  // A stop between runs leaves the next run whole
-  STOPPABLE.stop_action();
-  STOPPABLE.trigger(4);
-  EXPECT_EQ(fn_calls, 2);
-  EXPECT_EQ(fn_value, 4);
-}
-
-TEST(TriggerTargetTest, TriggerFromInsideAStoppableTargetKeepsTheEarlierRun) {
-  fn_value = 0;
-  fn_calls = 0;
-  first_step_hook = [](int x) {
-    if (x == 1)
-      STOPPABLE.trigger(2);
-  };
-
-  STOPPABLE.trigger(1);
-  first_step_hook = nullptr;
-
-  // As with an Automation, both runs finish; the outer one last
-  EXPECT_EQ(fn_calls, 2);
-  EXPECT_EQ(fn_value, 1);
-}
-
-TEST(TriggerTargetTest, StopThenTriggerFromInsideAStoppableTargetEndsOnlyTheEarlierRun) {
-  fn_value = 0;
-  fn_calls = 0;
-  first_step_hook = [](int x) {
-    if (x == 1) {
-      STOPPABLE.stop_action();
-      STOPPABLE.trigger(2);
-    }
-  };
-
-  STOPPABLE.trigger(1);
-  first_step_hook = nullptr;
-
-  EXPECT_EQ(fn_calls, 2);
-  EXPECT_EQ(fn_value, 2);
-}
-
-TEST(TriggerTargetTest, AutomationRunsStopsAndReportsRunning) {
+TEST(TriggerTargetTest, AutomationRunsAndStops) {
   hold_automation.add_action(&hold_action);
-  RunningTriggerTarget<int> target(automation_target);
+  TriggerTarget<int> target(automation_target);
 
   target.trigger(5);
 
   EXPECT_EQ(hold_action.value, 5);
-  EXPECT_TRUE(target.is_action_running());
+  EXPECT_TRUE(hold_automation.is_running());
   target.stop_action();
   EXPECT_TRUE(hold_action.stopped);
-  EXPECT_FALSE(target.is_action_running());
+  EXPECT_FALSE(hold_automation.is_running());
 
-  // A parent keeps a copy as its previous action: stopping the copy stops the same automation
+  // Stopping a copy stops the same automation
   TriggerTarget<int> copy = target;
   copy.trigger(6);
-  EXPECT_TRUE(target.is_action_running());
+  EXPECT_TRUE(hold_automation.is_running());
   copy.stop_action();
-  EXPECT_FALSE(target.is_action_running());
+  EXPECT_FALSE(hold_automation.is_running());
 
   target.trigger(8);
   EXPECT_EQ(hold_action.value, 8);
-  EXPECT_TRUE(target.is_action_running());
+  EXPECT_TRUE(hold_automation.is_running());
 }
 
 TEST(TriggerTargetTest, ConstArgumentReachesTheAutomation) {
