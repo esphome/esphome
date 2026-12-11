@@ -1,10 +1,17 @@
-"""Integration test for template switch, lock and cover actions that stop their own entity midway."""
+"""Integration test for template switch, lock, cover and valve actions that command their own entity midway."""
 
 from __future__ import annotations
 
 from collections.abc import Callable
 
-from aioesphomeapi import ButtonInfo, CoverInfo, LockCommand, LockInfo, SwitchInfo
+from aioesphomeapi import (
+    ButtonInfo,
+    CoverInfo,
+    LockCommand,
+    LockInfo,
+    SwitchInfo,
+    ValveInfo,
+)
 import pytest
 
 from .log_utils import LineWaiter
@@ -19,7 +26,7 @@ async def test_template_action_stops_itself(
     run_compiled: RunCompiledFunction,
     api_client_connected: APIClientConnectedFactory,
 ) -> None:
-    """An action that stops its own entity does not run its remaining steps."""
+    """An action that stops its own entity does not run its remaining steps; an open action runs them."""
     waiter = LineWaiter()
 
     async with (
@@ -31,6 +38,7 @@ async def test_template_action_stops_itself(
         switch = require_entity(entities, "test_switch", SwitchInfo)
         lock = require_entity(entities, "test_lock", LockInfo)
         cover = require_entity(entities, "test_cover", CoverInfo)
+        valve = require_entity(entities, "test_valve", ValveInfo)
         stop_tilt = require_entity(entities, "stop_tilt", ButtonInfo)
 
         async def clear_obstacle() -> None:
@@ -87,3 +95,21 @@ async def test_template_action_stops_itself(
             "COVER TILT REST 0.3",
             "COVER STOP TILT REST",
         )
+
+        # Open actions are not stopped by a command to their own entity, so they run to their end
+        for command, ran_line, rest_line in (
+            (
+                lambda: client.cover_command(key=cover.key, position=1.0),
+                "COVER STOP RAN",
+                "COVER OPEN REST",
+            ),
+            (
+                lambda: client.valve_command(key=valve.key, position=1.0),
+                "VALVE CLOSE RAN",
+                "VALVE OPEN REST",
+            ),
+        ):
+            ran = waiter.count(ran_line)
+            command()
+            await waiter.wait_count(rest_line, 1)
+            assert waiter.count(ran_line) == ran + 1
