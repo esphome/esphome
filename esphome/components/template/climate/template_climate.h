@@ -3,6 +3,7 @@
 #include "esphome/core/component.h"
 #include "esphome/core/defines.h"
 #include "esphome/core/helpers.h"
+#include "esphome/core/string_ref.h"
 #include "esphome/components/climate/climate.h"
 #ifdef USE_SENSOR
 #include "esphome/components/sensor/sensor.h"
@@ -51,8 +52,7 @@ class TemplateClimate final : public climate::Climate, public Component {
   void set_optimistic(bool optimistic) { this->optimistic_ = optimistic; }
   void set_restore_mode(TemplateClimateRestoreMode restore_mode) { this->restore_mode_ = restore_mode; }
 
-  // Fired from control() for each field the call carries, so a device-backed config can forward
-  // it on. Which of these are configured also decides the two-point/target-humidity traits.
+  // Fired from control() for each field the call carries, so a device-backed config can forward it on.
 #ifdef USE_TEMPLATE_CLIMATE_SET_MODE_ACTION
   void set_set_mode_action(SetAction<climate::ClimateMode> action) { this->set_mode_action_ = action; }
 #endif
