@@ -19,6 +19,7 @@ class LightTransitionTransformer : public LightTransformer {
       this->start_values_ = LightColorValues(this->target_values_);
       this->start_values_.set_brightness(0.0f);
     }
+    this->start_values_.caller_id = this->target_values_.caller_id;
 
     // When turning light off from on state, use source state and only decrease brightness to zero. Use a second
     // variable for transition end state, as overwriting target_values breaks LightState logic.
@@ -28,6 +29,7 @@ class LightTransitionTransformer : public LightTransformer {
     } else {
       this->end_values_ = LightColorValues(this->target_values_);
     }
+    this->end_values_.caller_id = this->target_values_.caller_id;
 
     // When changing color mode, go through off state, as color modes are orthogonal and there can't be two active.
     if (this->start_values_.get_color_mode() != this->end_values_.get_color_mode()) {

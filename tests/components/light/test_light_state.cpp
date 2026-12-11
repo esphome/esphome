@@ -52,6 +52,25 @@ TEST(LightStateGamma, IsZeroWithoutATable) {
   EXPECT_EQ(state.get_gamma_table(), nullptr);
 }
 
+TEST(LightCall, CarriesCallerIdIntoReportedValues) {
+  BrightnessOutput output;
+  LightState state(&output);
+  state.setup();
+  state.loop();
+
+  state.make_call().set_state(true).set_transition_length(0).set_caller_id(0x34).perform();
+
+  EXPECT_EQ(state.get_reported_values().caller_id, 0x34u);
+}
+
+TEST(LightColorValues, InterpolationKeepsTargetCallerId) {
+  LightColorValues start;
+  LightColorValues end;
+  end.caller_id = 0x34;
+
+  EXPECT_EQ(LightColorValues::lerp(start, end, 0.5f).caller_id, 0x34u);
+}
+
 TEST(LightStateTransitions, ReusesDefaultTransformerAcrossRetargetsAndTransitions) {
   CountingTransitionOutput output;
   LightState state(&output);

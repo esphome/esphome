@@ -11,9 +11,8 @@ static constexpr uint32_t RECOVER_LEVEL_RETRY_TIMEOUT_ID = 0;
 ESPHOME_LOG_TAG(TAG, "zigbee.light");
 
 void ZigbeeLight::on_light_remote_values_update() {
-  if (this->synchronizing_from_zigbee_) {
-    if (this->force_report_)
-      this->report();
+  auto values = this->light_state_->get_reported_values();
+  if (values.caller_id == light::ZIGBEE_CALLER_ID) {
     return;
   }
   this->call_pending_ = false;
@@ -153,6 +152,7 @@ void ZigbeeLight::schedule_call_() {
 void ZigbeeLight::make_call_() {
   this->call_pending_ = false;
   this->next_call_.set_transition_length(0);  // Set to 0 for now. zigbee sends a new state every 100 ms
+  this->next_call_.set_caller_id(light::ZIGBEE_CALLER_ID);
   this->synchronizing_from_zigbee_ = true;
   this->next_call_.perform();
   this->synchronizing_from_zigbee_ = false;
@@ -252,86 +252,89 @@ void ZigbeeLight::set_attr_internal() {
   if (this->zb_->is_started() && esp_zigbee_lock_acquire(10 / portTICK_PERIOD_MS)) {
     // the sdk internal state machine can only be stopped by sending local zigbee commands. We need to check
     // if a transition is active and send the appropiate commands. Those are applied before set_attr_value.
-    if (ezb_zcl_get_cluster_desc(this->endpoint_id_, EZB_ZCL_CLUSTER_ID_ON_OFF, EZB_ZCL_CLUSTER_SERVER) != NULL) {
-      ezb_zcl_attr_desc_t on_time =
-          ezb_zcl_get_attr_desc(this->endpoint_id_, EZB_ZCL_CLUSTER_ID_ON_OFF, EZB_ZCL_CLUSTER_SERVER,
-                                EZB_ZCL_ATTR_ON_OFF_ON_TIME_ID, EZB_ZCL_STD_MANUF_CODE);
-      ezb_zcl_attr_desc_t off_time =
-          ezb_zcl_get_attr_desc(this->endpoint_id_, EZB_ZCL_CLUSTER_ID_ON_OFF, EZB_ZCL_CLUSTER_SERVER,
-                                EZB_ZCL_ATTR_ON_OFF_OFF_WAIT_TIME_ID, EZB_ZCL_STD_MANUF_CODE);
-      if (on_time && off_time) {
-        uint16_t ontime = 0;
-        ezb_zcl_attr_desc_get_value(on_time, &ontime);
-        uint16_t offtime = 0;
-        ezb_zcl_attr_desc_get_value(off_time, &offtime);
-        if (ontime > 0 || offtime > 0) {
-          // on with timed off in progress, send off then on
-          ezb_zcl_on_off_cmd_t cmd_req = {};
-          cmd_req.cmd_ctrl.src_ep = this->endpoint_id_;
-          cmd_req.cmd_ctrl.dst_ep = this->endpoint_id_;
-          cmd_req.cmd_ctrl.dst_addr.addr_mode = EZB_ADDR_MODE_SHORT;
-          cmd_req.cmd_ctrl.dst_addr.u.short_addr = ezb_get_short_address();
-          cmd_req.cmd_ctrl.dis_default_rsp = true;
-          if (ontime > 0) {
-            ezb_err_t ret = ezb_zcl_on_off_off_cmd_req(&cmd_req);  // send off command
+    // only if not synchronizing from zigbee (not for nested calls)
+    if (!this->synchronizing_from_zigbee_) {
+      if (ezb_zcl_get_cluster_desc(this->endpoint_id_, EZB_ZCL_CLUSTER_ID_ON_OFF, EZB_ZCL_CLUSTER_SERVER) != NULL) {
+        ezb_zcl_attr_desc_t on_time =
+            ezb_zcl_get_attr_desc(this->endpoint_id_, EZB_ZCL_CLUSTER_ID_ON_OFF, EZB_ZCL_CLUSTER_SERVER,
+                                  EZB_ZCL_ATTR_ON_OFF_ON_TIME_ID, EZB_ZCL_STD_MANUF_CODE);
+        ezb_zcl_attr_desc_t off_time =
+            ezb_zcl_get_attr_desc(this->endpoint_id_, EZB_ZCL_CLUSTER_ID_ON_OFF, EZB_ZCL_CLUSTER_SERVER,
+                                  EZB_ZCL_ATTR_ON_OFF_OFF_WAIT_TIME_ID, EZB_ZCL_STD_MANUF_CODE);
+        if (on_time && off_time) {
+          uint16_t ontime = 0;
+          ezb_zcl_attr_desc_get_value(on_time, &ontime);
+          uint16_t offtime = 0;
+          ezb_zcl_attr_desc_get_value(off_time, &offtime);
+          if (ontime > 0 || offtime > 0) {
+            // on with timed off in progress, send off then on
+            ezb_zcl_on_off_cmd_t cmd_req = {};
+            cmd_req.cmd_ctrl.src_ep = this->endpoint_id_;
+            cmd_req.cmd_ctrl.dst_ep = this->endpoint_id_;
+            cmd_req.cmd_ctrl.dst_addr.addr_mode = EZB_ADDR_MODE_SHORT;
+            cmd_req.cmd_ctrl.dst_addr.u.short_addr = ezb_get_short_address();
+            cmd_req.cmd_ctrl.dis_default_rsp = true;
+            if (ontime > 0) {
+              ezb_err_t ret = ezb_zcl_on_off_off_cmd_req(&cmd_req);  // send off command
+              esp_zigbee_lock_release();
+              if (ret != EZB_ERR_NONE) {
+                ESP_LOGW(TAG, "Could not send off command: Error %u", ret);
+              }
+              return;  // proceed in next loop iteration so the off command is processed.
+            }
+            ezb_err_t ret = ezb_zcl_on_off_on_cmd_req(&cmd_req);  // send on command
             esp_zigbee_lock_release();
             if (ret != EZB_ERR_NONE) {
-              ESP_LOGW(TAG, "Could not send off command: Error %u", ret);
+              ESP_LOGW(TAG, "Could not send on command: Error %u", ret);
             }
-            return;  // proceed in next loop iteration so the off command is processed.
-          }
-          ezb_err_t ret = ezb_zcl_on_off_on_cmd_req(&cmd_req);  // send on command
-          esp_zigbee_lock_release();
-          if (ret != EZB_ERR_NONE) {
-            ESP_LOGW(TAG, "Could not send on command: Error %u", ret);
-          }
-          return;  // proceed in next loop iteration so the on command is processed.
-        }
-      }
-    }
-    if (this->level_forwarder_ &&
-        ezb_zcl_get_cluster_desc(this->endpoint_id_, EZB_ZCL_CLUSTER_ID_LEVEL, EZB_ZCL_CLUSTER_SERVER) != NULL) {
-      ezb_zcl_attr_desc_t current_time =
-          ezb_zcl_get_attr_desc(this->endpoint_id_, EZB_ZCL_CLUSTER_ID_LEVEL, EZB_ZCL_CLUSTER_SERVER,
-                                EZB_ZCL_ATTR_LEVEL_REMAINING_TIME_ID, EZB_ZCL_STD_MANUF_CODE);
-      if (current_time) {
-        uint16_t time = 0;
-        ezb_zcl_attr_desc_get_value(current_time, &time);
-        if (time > 0) {
-          // level transition in progress, send stop
-          ezb_zcl_level_stop_cmd_t cmd_req = {};
-          cmd_req.cmd_ctrl.src_ep = this->endpoint_id_;
-          cmd_req.cmd_ctrl.dst_ep = this->endpoint_id_;
-          cmd_req.cmd_ctrl.dst_addr.addr_mode = EZB_ADDR_MODE_SHORT;
-          cmd_req.cmd_ctrl.dst_addr.u.short_addr = ezb_get_short_address();
-          cmd_req.cmd_ctrl.dis_default_rsp = true;
-          ezb_err_t ret = ezb_zcl_level_stop_cmd_req(&cmd_req);  // send stop command
-          if (ret != EZB_ERR_NONE) {
-            ESP_LOGW(TAG, "Could not send stop command: Error %u", ret);
+            return;  // proceed in next loop iteration so the on command is processed.
           }
         }
       }
-    }
-    if ((this->x_forwarder_ || this->ct_forwarder_) &&
-        ezb_zcl_get_cluster_desc(this->endpoint_id_, EZB_ZCL_CLUSTER_ID_COLOR_CONTROL, EZB_ZCL_CLUSTER_SERVER) !=
-            NULL) {
-      ezb_zcl_attr_desc_t current_time =
-          ezb_zcl_get_attr_desc(this->endpoint_id_, EZB_ZCL_CLUSTER_ID_COLOR_CONTROL, EZB_ZCL_CLUSTER_SERVER,
-                                EZB_ZCL_ATTR_COLOR_CONTROL_REMAINING_TIME_ID, EZB_ZCL_STD_MANUF_CODE);
-      if (current_time) {
-        uint16_t time = 0;
-        ezb_zcl_attr_desc_get_value(current_time, &time);
-        if (time > 0) {
-          // color transition in progress, send stop
-          ezb_zcl_color_control_stop_move_step_cmd_t cmd_req = {};
-          cmd_req.cmd_ctrl.src_ep = this->endpoint_id_;
-          cmd_req.cmd_ctrl.dst_ep = this->endpoint_id_;
-          cmd_req.cmd_ctrl.dst_addr.addr_mode = EZB_ADDR_MODE_SHORT;
-          cmd_req.cmd_ctrl.dst_addr.u.short_addr = ezb_get_short_address();
-          cmd_req.cmd_ctrl.dis_default_rsp = true;
-          ezb_err_t ret = ezb_zcl_color_control_stop_move_step_cmd_req(&cmd_req);  // send stop command
-          if (ret != EZB_ERR_NONE) {
-            ESP_LOGW(TAG, "Could not send stop_move_step command: Error %u", ret);
+      if (this->level_forwarder_ &&
+          ezb_zcl_get_cluster_desc(this->endpoint_id_, EZB_ZCL_CLUSTER_ID_LEVEL, EZB_ZCL_CLUSTER_SERVER) != NULL) {
+        ezb_zcl_attr_desc_t current_time =
+            ezb_zcl_get_attr_desc(this->endpoint_id_, EZB_ZCL_CLUSTER_ID_LEVEL, EZB_ZCL_CLUSTER_SERVER,
+                                  EZB_ZCL_ATTR_LEVEL_REMAINING_TIME_ID, EZB_ZCL_STD_MANUF_CODE);
+        if (current_time) {
+          uint16_t time = 0;
+          ezb_zcl_attr_desc_get_value(current_time, &time);
+          if (time > 0) {
+            // level transition in progress, send stop
+            ezb_zcl_level_stop_cmd_t cmd_req = {};
+            cmd_req.cmd_ctrl.src_ep = this->endpoint_id_;
+            cmd_req.cmd_ctrl.dst_ep = this->endpoint_id_;
+            cmd_req.cmd_ctrl.dst_addr.addr_mode = EZB_ADDR_MODE_SHORT;
+            cmd_req.cmd_ctrl.dst_addr.u.short_addr = ezb_get_short_address();
+            cmd_req.cmd_ctrl.dis_default_rsp = true;
+            ezb_err_t ret = ezb_zcl_level_stop_cmd_req(&cmd_req);  // send stop command
+            if (ret != EZB_ERR_NONE) {
+              ESP_LOGW(TAG, "Could not send stop command: Error %u", ret);
+            }
+          }
+        }
+      }
+      if ((this->x_forwarder_ || this->ct_forwarder_) &&
+          ezb_zcl_get_cluster_desc(this->endpoint_id_, EZB_ZCL_CLUSTER_ID_COLOR_CONTROL, EZB_ZCL_CLUSTER_SERVER) !=
+              NULL) {
+        ezb_zcl_attr_desc_t current_time =
+            ezb_zcl_get_attr_desc(this->endpoint_id_, EZB_ZCL_CLUSTER_ID_COLOR_CONTROL, EZB_ZCL_CLUSTER_SERVER,
+                                  EZB_ZCL_ATTR_COLOR_CONTROL_REMAINING_TIME_ID, EZB_ZCL_STD_MANUF_CODE);
+        if (current_time) {
+          uint16_t time = 0;
+          ezb_zcl_attr_desc_get_value(current_time, &time);
+          if (time > 0) {
+            // color transition in progress, send stop
+            ezb_zcl_color_control_stop_move_step_cmd_t cmd_req = {};
+            cmd_req.cmd_ctrl.src_ep = this->endpoint_id_;
+            cmd_req.cmd_ctrl.dst_ep = this->endpoint_id_;
+            cmd_req.cmd_ctrl.dst_addr.addr_mode = EZB_ADDR_MODE_SHORT;
+            cmd_req.cmd_ctrl.dst_addr.u.short_addr = ezb_get_short_address();
+            cmd_req.cmd_ctrl.dis_default_rsp = true;
+            ezb_err_t ret = ezb_zcl_color_control_stop_move_step_cmd_req(&cmd_req);  // send stop command
+            if (ret != EZB_ERR_NONE) {
+              ESP_LOGW(TAG, "Could not send stop_move_step command: Error %u", ret);
+            }
           }
         }
       }
