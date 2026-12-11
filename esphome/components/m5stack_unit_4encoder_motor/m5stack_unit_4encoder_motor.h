@@ -70,8 +70,9 @@ class M5StackUnit4EncoderMotor final : public i2c::I2CDevice, public PollingComp
     this->motors_[motor] = {{kp, ki, kd}, max_speed, mode};
   }
 
-  /// Send the target of the motor's mode: PWM duty or speed (-127 to 127), or position in encoder pulses.
-  /// False when the write failed or setup failed.
+  /// Send the target of the motor's mode, rounded: PWM duty or speed (-127 to 127), or position in encoder pulses.
+  /// On success, publish the value sent on the motor's number. False when the write failed, setup failed, or the
+  /// unit is restarting.
   bool write_target(uint8_t motor, float value);
   bool write_rgb(uint8_t red, uint8_t green, uint8_t blue);
 
@@ -92,7 +93,11 @@ class M5StackUnit4EncoderMotor final : public i2c::I2CDevice, public PollingComp
     MotorMode mode{MotorMode::MOTOR_MODE_UNUSED};
   };
 
+  void poll_restart_();
+  void setup_motors_();
   bool setup_motor_(uint8_t motor);
+  /// False after a failed setup, and while the unit restarts with a new encoder mode, when it would drop writes.
+  bool accepts_writes_() const { return !this->is_failed() && this->restart_polls_left_ == 0; }
 
 #ifdef USE_SENSOR
   std::array<sensor::Sensor *, MOTOR_COUNT> speed_sensors_{};
@@ -103,6 +108,8 @@ class M5StackUnit4EncoderMotor final : public i2c::I2CDevice, public PollingComp
 #endif
   std::array<MotorConfig, MOTOR_COUNT> motors_{};
   const uint8_t soft_start_mask_;
+  // Non-zero while waiting for the unit to restart with a new encoder mode
+  uint8_t restart_polls_left_{0};
   EncoderMode encoder_mode_{EncoderMode::ENCODER_MODE_UNCHANGED};
 };
 

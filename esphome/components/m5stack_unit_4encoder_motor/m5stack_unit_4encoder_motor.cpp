@@ -3,7 +3,6 @@
 #include <cmath>
 #include <cstring>
 
-#include "esphome/core/hal.h"
 #include "esphome/core/log.h"
 #include "esphome/core/progmem.h"
 
@@ -14,39 +13,75 @@ ESPHOME_LOG_TAG(TAG, "m5stack_unit_4encoder_motor");
 // Indexed by the MotorMode value; anything past "Speed" reads as "Unused"
 PROGMEM_STRING_TABLE(MotorModeStrings, "PWM", "Position", "Speed", "Unused");
 
-// The unit saves a new encoder mode to its flash and restarts; it answers again well within this time
-static constexpr uint32_t ENCODER_MODE_RESTART_MS = 200;
+// After a new encoder mode, the unit saves it to its flash and restarts. Its bootloader then waits 500 ms and acks
+// writes without applying them, so setup resumes only once the application reads back the new mode.
+static constexpr uint32_t ENCODER_MODE_RESTART_MS = 700;
+static constexpr uint32_t ENCODER_MODE_POLL_MS = 100;
+static constexpr uint8_t ENCODER_MODE_POLLS = 30;
+static constexpr uint32_t RESTART_ID = 0;
 
 static constexpr uint8_t config_reg(uint8_t motor, uint8_t offset) { return REG_CONFIG + motor * 0x10 + offset; }
 
 void M5StackUnit4EncoderMotor::setup() {
   if (this->encoder_mode_ != EncoderMode::ENCODER_MODE_UNCHANGED) {
-    const auto wanted = static_cast<uint8_t>(this->encoder_mode_);
     uint8_t current;
     if (!this->setup_check(this->read_byte(REG_ENCODER_MODE, &current)))
       return;
     // Only a change is written, so the unit's flash is written and the unit restarted once per change of the setting
-    if (current != wanted) {
-      if (!this->setup_check(this->write_byte(REG_ENCODER_MODE, wanted)))
+    if (current != static_cast<uint8_t>(this->encoder_mode_)) {
+      if (!this->setup_check(this->write_byte(REG_ENCODER_MODE, static_cast<uint8_t>(this->encoder_mode_))))
         return;
-      delay(ENCODER_MODE_RESTART_MS);
+      this->restart_polls_left_ = ENCODER_MODE_POLLS;
+      this->stop_poller();
+      this->set_timeout(RESTART_ID, ENCODER_MODE_RESTART_MS, [this]() {
+        this->set_interval(RESTART_ID, ENCODER_MODE_POLL_MS, [this]() { this->poll_restart_(); });
+      });
+      return;
     }
   }
-  // The unit writes its flash only when the value changes
-  if (!this->setup_check(this->write_byte(REG_SOFT_START_STOP, this->soft_start_mask_)))
-    return;
+  this->setup_motors_();
+}
+
+void M5StackUnit4EncoderMotor::poll_restart_() {
+  uint8_t current;
+  if (this->read_byte(REG_ENCODER_MODE, &current) && current == static_cast<uint8_t>(this->encoder_mode_)) {
+    this->cancel_interval(RESTART_ID);
+    this->restart_polls_left_ = 0;
+    this->setup_motors_();
+  } else if (--this->restart_polls_left_ == 0) {
+    this->cancel_interval(RESTART_ID);
+    this->mark_failed(LOG_STR("The unit did not restart with the new encoder mode"));
+  }
+}
+
+void M5StackUnit4EncoderMotor::setup_motors_() {
+  // Only the configured motors' soft start bits are changed, and the unit writes its flash only when the value changes
+  uint8_t configured = 0;
   for (uint8_t motor = 0; motor < MOTOR_COUNT; motor++) {
-    if (this->motors_[motor].mode != MotorMode::MOTOR_MODE_UNUSED &&
+    if (this->motors_[motor].mode != MotorMode::MOTOR_MODE_UNUSED)
+      configured |= 1 << motor;
+  }
+  if (configured != 0) {
+    uint8_t soft_start;
+    if (!this->setup_check(this->read_byte(REG_SOFT_START_STOP, &soft_start)))
+      return;
+    const uint8_t wanted = (soft_start & ~configured) | this->soft_start_mask_;
+    if (wanted != soft_start && !this->setup_check(this->write_byte(REG_SOFT_START_STOP, wanted)))
+      return;
+  }
+  for (uint8_t motor = 0; motor < MOTOR_COUNT; motor++) {
+    if ((configured & (1 << motor)) != 0 &&
         !this->setup_check(this->setup_motor_(motor), LOG_STR("Failed to configure a motor")))
       return;
   }
 
 #ifdef USE_SENSOR
-  if (this->current_sensor_ != nullptr || this->voltage_sensor_ != nullptr)
+  bool has_sensor = this->current_sensor_ != nullptr || this->voltage_sensor_ != nullptr;
+  for (uint8_t motor = 0; motor < MOTOR_COUNT; motor++)
+    has_sensor |= this->speed_sensors_[motor] != nullptr || this->encoder_sensors_[motor] != nullptr;
+  if (has_sensor) {
+    this->start_poller();
     return;
-  for (uint8_t motor = 0; motor < MOTOR_COUNT; motor++) {
-    if (this->speed_sensors_[motor] != nullptr || this->encoder_sensors_[motor] != nullptr)
-      return;
   }
 #endif
   // Without a sensor there is nothing to poll
@@ -64,7 +99,7 @@ bool M5StackUnit4EncoderMotor::setup_motor_(uint8_t motor) {
   float target;
   if (config.mode == MotorMode::MOTOR_MODE_PWM) {
     uint8_t duty = 0;
-    if (keep_target ? !this->read_byte(REG_PWM_DUTY + motor, &duty) : !this->write_byte(REG_PWM_DUTY + motor, 0))
+    if (keep_target && !this->read_byte(REG_PWM_DUTY + motor, &duty))
       return false;
     target = static_cast<int8_t>(duty);
   } else if (config.mode == MotorMode::MOTOR_MODE_SPEED) {
@@ -81,6 +116,9 @@ bool M5StackUnit4EncoderMotor::setup_motor_(uint8_t motor) {
   }
   block[CONFIG_MODE] = static_cast<uint8_t>(config.mode);
   if (!this->write_bytes(config_reg(motor, 0), block, sizeof(block)))
+    return false;
+  // Cleared only once the mode is PWM: until then the previous mode's loop keeps writing the duty
+  if (config.mode == MotorMode::MOTOR_MODE_PWM && !keep_target && !this->write_byte(REG_PWM_DUTY + motor, 0))
     return false;
 #ifdef USE_NUMBER
   PUBLISH_STATE(this->target_numbers_[motor], target);
@@ -144,7 +182,7 @@ void M5StackUnit4EncoderMotor::dump_config() {
 }
 
 bool M5StackUnit4EncoderMotor::write_target(uint8_t motor, float value) {
-  if (this->is_failed())
+  if (!this->accepts_writes_())
     return false;
   const MotorMode mode = this->motors_[motor].mode;
   const auto rounded = static_cast<int32_t>(lroundf(value));
@@ -158,11 +196,19 @@ bool M5StackUnit4EncoderMotor::write_target(uint8_t motor, float value) {
         mode == MotorMode::MOTOR_MODE_SPEED ? config_reg(motor, CONFIG_SPEED_TARGET) : REG_PWM_DUTY + motor;
     ok = this->write_byte(reg, static_cast<uint8_t>(static_cast<int8_t>(rounded)));
   }
-  return this->status_comm_result(ok);
+  if (!this->status_comm_result(ok))
+    return false;
+#ifdef USE_NUMBER
+  // The value sent, which a fractional request was rounded to
+  PUBLISH_STATE(this->target_numbers_[motor], static_cast<float>(rounded));
+#endif
+  return true;
 }
 
 bool M5StackUnit4EncoderMotor::write_rgb(uint8_t red, uint8_t green, uint8_t blue) {
   // Brightness 255 leaves the colour as sent; the light state already applied its own brightness
+  if (!this->accepts_writes_())
+    return false;
   const uint8_t data[5] = {blue, green, red, 0, 255};
   return this->status_comm_result(this->write_bytes(REG_RGB, data, sizeof(data)));
 }

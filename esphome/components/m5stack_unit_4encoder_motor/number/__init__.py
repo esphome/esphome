@@ -68,7 +68,6 @@ async def to_code(config: ConfigType) -> None:
                 conf,
                 functools.partial(hub.set_target_number, index),
                 apply=f"write_target({index}, value)",
-                publish="on_success",
                 min_value=low,
                 max_value=high,
                 step=1,
