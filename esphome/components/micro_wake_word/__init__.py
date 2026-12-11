@@ -640,6 +640,7 @@ async def to_code(config):
     cg.add(var.set_stop_after_detection(config[CONF_STOP_AFTER_DETECTION]))
 
     if (on_detected := config.get(CONF_ON_WAKE_WORD_DETECTED)) is not None:
+        cg.add_define("USE_MICRO_WAKE_WORD_DETECTED_TRIGGER")
         # Not on the shared callbacks: voice_assistant must record the detection first
         cg.add(
             var.set_on_wake_word_detected(

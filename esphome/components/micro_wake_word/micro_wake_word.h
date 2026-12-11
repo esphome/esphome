@@ -66,8 +66,10 @@ class MicroWakeWord final : public Component
 
   void set_task_stack_in_psram(bool task_stack_in_psram) { this->task_stack_in_psram_ = task_stack_in_psram; }
 
+#ifdef USE_MICRO_WAKE_WORD_DETECTED_TRIGGER
   /// Sets the on_wake_word_detected automation, run after the callbacks
   void set_on_wake_word_detected(void (*callback)(const DetectionEvent &)) { this->on_wake_word_detected_ = callback; }
+#endif
 
   /// The event's string pointers are only valid during the call.
   template<typename F> void add_on_wake_word_detected_callback(F &&callback) {
@@ -124,7 +126,9 @@ class MicroWakeWord final : public Component
 
  protected:
   microphone::MicrophoneSource *microphone_source_{nullptr};
+#ifdef USE_MICRO_WAKE_WORD_DETECTED_TRIGGER
   void (*on_wake_word_detected_)(const DetectionEvent &){nullptr};
+#endif
   LazyCallbackManager<void(const DetectionEvent &)> wake_word_detected_callback_;
   State state_{State::STOPPED};
 
