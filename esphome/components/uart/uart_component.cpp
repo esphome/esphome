@@ -67,4 +67,14 @@ void UARTComponent::write_array_progmem(const uint8_t *data, size_t len) {
 }
 #endif
 
+#ifdef USE_LIBRETINY
+void UARTComponent::load_settings(bool /*dump_config*/) {
+  static bool warned = false;
+  if (!warned) {
+    warned = true;
+    ESP_LOGW(TAG, "This UART cannot load new settings; they are not changed");
+  }
+}
+#endif
+
 }  // namespace esphome::uart
