@@ -41,20 +41,16 @@ bool direct_target(TriggerTargetOp op, const int *x) {
   return false;
 }
 
-// From inside the first of its two steps, set by a test
+// Called by the first step of stoppable_target; set by a test
 void (*first_step_hook)(int x){nullptr};  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 // The shape build_trigger_target(stoppable=True) generates for two steps
 bool stoppable_target(TriggerTargetOp op, const int *esphome__arg_x) {
   static uint8_t esphome__generation;
-  if (op == TriggerTargetOp::TRIGGER_TARGET_OP_STOP) {
-    esphome__generation++;
-    return false;
-  }
+  const uint8_t esphome__run = ++esphome__generation;
   if (op != TriggerTargetOp::TRIGGER_TARGET_OP_TRIGGER)
     return false;
-  const int &x = *esphome__arg_x;
-  const uint8_t esphome__run = ++esphome__generation;
+  [[maybe_unused]] const int &x = *esphome__arg_x;
   {
     fn_calls++;
     if (first_step_hook != nullptr)
