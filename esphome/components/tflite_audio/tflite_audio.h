@@ -74,6 +74,9 @@ class TFLiteAudio final : public tflite_micro_runtime::TFLiteMicroHelper {
   bool service(bool paused, bool *loaded);
   /// On the task: run the model on one feature slice, when it listens.
   void process_features(const int8_t *features);
+  /// On the task, once every model of the engine has processed the slice: detect, so that a gate decides on the
+  /// same slice whatever the order its models were added in.
+  void check_detection();
   /// On the main loop, with no task running: give up listening until the next start().
   void abort() {
     this->wanted_ = false;

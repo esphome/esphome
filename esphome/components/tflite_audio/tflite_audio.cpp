@@ -133,6 +133,11 @@ void TFLiteAudio::process_features(const int8_t *features) {
     return;
   }
   this->above_cutoff_ = this->window_.exceeds(this->probability_cutoff_);
+}
+
+void TFLiteAudio::check_detection() {
+  if (this->state_ != State::STATE_DETECTING || !this->should_listen_())
+    return;
   if (this->gate_only_ || !this->window_.detect(this->probability_cutoff_))
     return;
   if (this->gate_ != nullptr && !this->gate_->gate_open_()) {
