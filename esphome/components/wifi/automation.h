@@ -23,7 +23,8 @@ template<typename... Ts> class WiFiConfigureAction final : public Action<Ts...>,
     char ssid_buf[SSID_BUFFER_SIZE];
     if (strcmp(global_wifi_component->wifi_ssid_to(ssid_buf), ssid.c_str()) == 0) {
       // Callback to notify the user that the connection was successful
-      this->notify_(this->on_connect_);
+      if (this->on_connect_ != nullptr)
+        this->on_connect_();
       return;
     }
     // Create a new WiFiAP object with the new SSID and password
@@ -54,7 +55,8 @@ template<typename... Ts> class WiFiConfigureAction final : public Action<Ts...>,
       // Start a timeout for the fallback if the connection to the old AP fails
       this->set_timeout(FALLBACK_TIMEOUT_ID, this->connection_timeout_.value(x...), [this]() {
         this->connecting_ = false;
-        this->notify_(this->on_error_);
+        if (this->on_error_ != nullptr)
+          this->on_error_();
       });
     });
   }
@@ -73,20 +75,17 @@ template<typename... Ts> class WiFiConfigureAction final : public Action<Ts...>,
       char ssid_buf[SSID_BUFFER_SIZE];
       if (strcmp(global_wifi_component->wifi_ssid_to(ssid_buf), this->new_sta_.get_ssid().c_str()) == 0) {
         // Callback to notify the user that the connection was successful
-        this->notify_(this->on_connect_);
+        if (this->on_connect_ != nullptr)
+          this->on_connect_();
       } else {
         // Callback to notify the user that the connection failed
-        this->notify_(this->on_error_);
+        if (this->on_error_ != nullptr)
+          this->on_error_();
       }
     }
   }
 
  protected:
-  static void notify_(void (*callback)()) {
-    if (callback != nullptr)
-      callback();
-  }
-
   static constexpr uint32_t CONNECT_TIMEOUT_ID = 0;
   static constexpr uint32_t FALLBACK_TIMEOUT_ID = 1;
 
