@@ -1,0 +1,25 @@
+esphome:
+  name: test
+
+esp8266:
+  board: d1_mini_lite
+
+switch:
+  - platform: template
+    id: sw_auto
+    name: With automation
+    optimistic: true
+    on_turn_on:
+      - logger.log: turned on
+  - platform: template
+    id: sw_none
+    name: Without automation
+    optimistic: true
+
+logger:
+
+binary_sensor:
+  - platform: switch
+    id: bs_follow
+    name: Follows sw_auto
+    source_id: sw_auto

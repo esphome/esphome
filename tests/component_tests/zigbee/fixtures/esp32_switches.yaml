@@ -1,0 +1,17 @@
+esphome:
+  name: zigbee-switches
+esp32:
+  board: esp32-c6-devkitc-1
+  framework:
+    type: esp-idf
+zigbee:
+  model: zigbee_test
+switch:
+  - platform: template
+    id: relay_a
+    name: Relay A
+    optimistic: true
+  - platform: template
+    id: relay_b
+    name: Relay B
+    optimistic: true

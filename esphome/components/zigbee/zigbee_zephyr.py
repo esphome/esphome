@@ -40,6 +40,7 @@ from .const import (
     AnalogAttrs,
     AnalogAttrsOutput,
     BinaryAttrs,
+    ZigbeeSwitch,
 )
 from .const_zephyr import (
     CONF_IEEE802154_VENDOR_OUI,
@@ -421,6 +422,13 @@ async def add_switch(entity: cg.MockObj, config: ConfigType) -> None:
         "ZB_HA_CUSTOM_ATTR_DEVICE_ID",
     )
     await add_zcl_device_handler(config, var, ep_id)
+    from esphome.components import switch
+
+    switch.register_state_listener(
+        entity,
+        method=(var, ZigbeeSwitch, "on_switch_state"),
+        follower=True,
+    )
 
 
 async def _add_number(
