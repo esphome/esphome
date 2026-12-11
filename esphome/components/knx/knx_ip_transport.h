@@ -19,6 +19,11 @@ class KnxIpTransport final : public KnxTransport {
   bool send(const Telegram &t) override { return this->socket_ != nullptr && this->queue_.push(t); }
   bool is_ready() const override { return this->socket_ != nullptr; }
   bool can_send() const override { return this->socket_ != nullptr && this->queue_.size() < QUEUE_SIZE; }
+  bool take_lost() override {
+    const bool lost = this->lost_;
+    this->lost_ = false;
+    return lost;
+  }
   void dump_config() override;
 
  protected:
@@ -49,6 +54,8 @@ class KnxIpTransport final : public KnxTransport {
   bool busy_{false};
   // The last receive pass stopped before the socket was empty
   bool receive_pending_{false};
+  // Queued telegrams were discarded and the hub has not asked yet
+  bool lost_{false};
 };
 
 }  // namespace esphome::knx

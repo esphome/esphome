@@ -61,8 +61,12 @@ bool KnxIpTransport::open_() {
 
 void KnxIpTransport::close_() {
   this->socket_.reset();
+  if (this->queue_.empty())
+    return;
   // A command sent minutes late does more harm than one that is lost
+  ESP_LOGW(TAG, "Discarded %u telegram(s) that were not sent yet", static_cast<unsigned>(this->queue_.size()));
   this->queue_.clear();
+  this->lost_ = true;
 }
 
 void KnxIpTransport::loop(uint32_t now) {

@@ -24,7 +24,6 @@ CODEOWNERS = ["@rene-dev"]
 DEPENDENCIES = ["network"]
 DOMAIN = "knx"
 
-CONF_ADDRESSES_ID = "addresses_id"
 CONF_BINARY_SENSOR_ID = "binary_sensor_id"
 CONF_COMMAND_ID = "command_id"
 CONF_DPT = "dpt"
@@ -34,7 +33,6 @@ CONF_GROUP_ADDRESS = "group_address"
 CONF_INDIVIDUAL_ADDRESS = "individual_address"
 CONF_IP = "ip"
 CONF_KNX_ID = "knx_id"
-CONF_LISTEN_GROUP_ADDRESS = "listen_group_address"
 CONF_MULTICAST_ADDRESS = "multicast_address"
 CONF_ON_SCENE = "on_scene"
 CONF_ON_SCENE_LEARN = "on_scene_learn"
@@ -112,8 +110,12 @@ def individual_address(value: Any) -> int:
 def dpt(value: Any) -> str:
     """Validate a datapoint type such as "9.001" or 9 and return the name of its Dpt value."""
     text = str(value).strip()
-    if (match := re.fullmatch(r"(\d{1,3})(?:\.(\d{1,3}))?", text)) is None:
-        raise cv.Invalid('Expected a datapoint type like "9.001"')
+    # YAML reads an unquoted 5.010 as the number 5.01, which must not be taken for 5.001
+    if (match := re.fullmatch(r"(\d{1,3})(?:\.(\d{3}))?", text)) is None:
+        raise cv.Invalid(
+            'Expected a datapoint type like 9 or "9.001", with the sub number as '
+            "three digits and in quotes"
+        )
     main = int(match[1])
     sub = int(match[2]) if match[2] is not None else 0
     if main not in _DPT_MAIN:
@@ -203,7 +205,6 @@ CONFIG_SCHEMA = cv.All(
     cv.Schema(
         {
             cv.GenerateID(): cv.declare_id(KnxHub),
-            cv.GenerateID(CONF_ADDRESSES_ID): cv.declare_id(cg.uint16),
             cv.Required(CONF_INDIVIDUAL_ADDRESS): individual_address,
             cv.Required(CONF_IP): cv.Schema(
                 {
@@ -214,18 +215,15 @@ CONFIG_SCHEMA = cv.All(
                     cv.Optional(CONF_PORT, default=3671): cv.port,
                 }
             ),
-            cv.Optional(CONF_LISTEN_GROUP_ADDRESS, default=[]): cv.ensure_list(
-                group_address
-            ),
             cv.Optional(CONF_EXPOSE, default=[]): cv.ensure_list(_EXPOSE_SCHEMA),
             cv.Optional(CONF_ON_TELEGRAM): automation.validate_automation(
-                {cv.Optional(CONF_GROUP_ADDRESS): group_address}
+                {cv.Optional(CONF_GROUP_ADDRESS): group_addresses}
             ),
             cv.Optional(CONF_ON_SCENE): _scene_trigger_schema(),
             cv.Optional(CONF_ON_SCENE_LEARN): _scene_trigger_schema(),
         }
     ).extend(cv.COMPONENT_SCHEMA),
-    cv.only_on(["esp32", "host"]),
+    cv.only_on(["esp32", "bk72xx", "ln882x", "rtl87xx", "host"]),
     socket.consume_sockets(1, DOMAIN, socket.SocketType.UDP),
 )
 
@@ -260,27 +258,11 @@ async def to_code(config: ConfigType) -> None:
         for key, learn in ((CONF_ON_SCENE, False), (CONF_ON_SCENE_LEARN, True))
         for conf in config.get(key, [])
     ]
-    # A trigger on one address makes that address one of this node's own
-    addresses = sorted(
-        {
-            *config[CONF_LISTEN_GROUP_ADDRESS],
-            *(
-                conf[CONF_GROUP_ADDRESS]
-                for conf in triggers
-                if CONF_GROUP_ADDRESS in conf
-            ),
-            *(a for conf, _ in scene_triggers for a in conf[CONF_GROUP_ADDRESS]),
-        }
-    )
-    if addresses:
-        table = cg.static_const_array(config[CONF_ADDRESSES_ID], addresses)
-        cg.add(var.set_listen_group_addresses(table, len(addresses)))
-
     for conf in config[CONF_EXPOSE]:
         await _expose_to_code(var, conf)
 
     for conf in triggers:
-        address = conf.get(CONF_GROUP_ADDRESS)
+        addresses = conf.get(CONF_GROUP_ADDRESS)
         await automation.build_callback_automation(
             var,
             "add_on_telegram_callback",
@@ -298,16 +280,12 @@ async def to_code(config: ConfigType) -> None:
                 "telegram.service",
                 "std::span<const uint8_t>(telegram.payload, telegram.payload_len)",
             ],
-            when=None if address is None else f"telegram.destination == {address}",
+            when=None if addresses is None else _destination_is(addresses),
         )
 
     for conf, learn in scene_triggers:
         when = [f"esphome::knx::is_scene(telegram, {str(learn).lower()})"]
-        when.append(
-            " || ".join(
-                f"telegram.destination == {a}" for a in conf[CONF_GROUP_ADDRESS]
-            )
-        )
+        when.append(_destination_is(conf[CONF_GROUP_ADDRESS]))
         if (scene := conf.get(CONF_SCENE)) is not None:
             when.append(f"esphome::knx::scene_number(telegram) == {scene}")
         await automation.build_callback_automation(
@@ -319,6 +297,11 @@ async def to_code(config: ConfigType) -> None:
             forward=["esphome::knx::scene_number(telegram)", "telegram.destination"],
             when=" && ".join(f"({part})" for part in when),
         )
+
+
+def _destination_is(addresses: list[int]) -> str:
+    """C++ condition that is true when the telegram was sent to one of the addresses."""
+    return " || ".join(f"telegram.destination == {a}" for a in addresses)
 
 
 async def _expose_to_code(hub: MockObj, config: ConfigType) -> None:

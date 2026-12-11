@@ -64,10 +64,15 @@ class KnxExpose final {
     }
   }
 
-  /// Called by the hub when the transport can take a telegram: with startup after the transport came
-  /// up, otherwise to send a value that is still waiting. Returns false to be called again.
-  bool flush(bool startup) {
-    if (this->unsent_ || (startup && this->send_on_boot_))
+  /// Called by the hub, see KnxHub::register_expose(). Returns false to be called again.
+  bool flush(FlushReason reason) {
+    if (reason == FlushReason::FLUSH_REASON_LOST) {
+      // The last value sent may be among the discarded telegrams; the next flush sends it again
+      if (!std::isnan(this->last_sent_))
+        this->unsent_ = true;
+      return true;
+    }
+    if (this->unsent_ || (reason == FlushReason::FLUSH_REASON_STARTUP && this->send_on_boot_))
       this->resend();
     return !this->unsent_;
   }

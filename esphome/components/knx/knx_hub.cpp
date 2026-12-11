@@ -16,9 +16,7 @@ static constexpr uint32_t STARTUP_DELAY_RANDOM_MS = 1000;
 static constexpr uint32_t STARTUP_TIMEOUT_ID = 0;
 
 void KnxHub::setup() {
-  this->group_filter_.init(this->listen_addresses_.size() + this->listeners_.size());
-  for (uint16_t address : this->listen_addresses_)
-    this->group_filter_.push_back(address);
+  this->group_filter_.init(this->listeners_.size());
   for (const Listener &listener : this->listeners_)
     this->group_filter_.push_back(listener.group_address);
   std::sort(this->group_filter_.begin(), this->group_filter_.end());
@@ -31,6 +29,12 @@ void KnxHub::setup() {
 
 void KnxHub::loop() {
   this->transport_->loop(App.get_loop_component_start_time());
+  if (this->transport_->take_lost()) {
+    // A state among the discarded telegrams would otherwise count as sent
+    for (const auto &expose : this->exposes_)
+      expose.invoke(FlushReason::FLUSH_REASON_LOST);
+    this->flush_requested_ = true;
+  }
   if (!this->transport_->is_ready()) {
     // Start again when the transport returns: values may have changed on both sides meanwhile
     if (this->startup_index_ != STARTUP_NOT_STARTED) {
@@ -57,14 +61,15 @@ void KnxHub::loop() {
     this->startup_index_++;
   }
   while (this->startup_index_ < listener_count + this->exposes_.size()) {
-    if (!this->transport_->can_send() || !this->exposes_[this->startup_index_ - listener_count].invoke(true))
+    if (!this->transport_->can_send() ||
+        !this->exposes_[this->startup_index_ - listener_count].invoke(FlushReason::FLUSH_REASON_STARTUP))
       return;
     this->startup_index_++;
   }
   if (!this->flush_requested_)
     return;
   for (const auto &expose : this->exposes_) {
-    if (!this->transport_->can_send() || !expose.invoke(false))
+    if (!this->transport_->can_send() || !expose.invoke(FlushReason::FLUSH_REASON_PENDING))
       return;
   }
   this->flush_requested_ = false;

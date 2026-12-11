@@ -10,6 +10,13 @@
 
 namespace esphome::knx {
 
+/// Why the hub calls an object registered with register_expose().
+enum class FlushReason : uint8_t {
+  FLUSH_REASON_PENDING,  // the transport can take a telegram again
+  FLUSH_REASON_STARTUP,  // the transport came up
+  FLUSH_REASON_LOST,     // telegrams that were queued have been discarded
+};
+
 /// Connects entities and automations to a transport. Knows group addresses, not frames or media.
 class KnxHub final : public Component {
  public:
@@ -20,11 +27,6 @@ class KnxHub final : public Component {
   void loop() override;
   void dump_config() override;
   float get_setup_priority() const override { return setup_priority::AFTER_CONNECTION; }
-
-  /// Group addresses this node uses besides those of its listeners.
-  void set_listen_group_addresses(const uint16_t *addresses, size_t count) {
-    this->listen_addresses_ = {addresses, count};
-  }
 
   /// Call `listener->on_telegram(const Telegram &)` for every telegram sent to group_address. With
   /// read_on_boot, one read request is sent each time the transport comes up.
@@ -37,15 +39,16 @@ class KnxHub final : public Component {
          read_on_boot});
   }
 
-  /// Register an object that sends its own state. `target->flush(true)` is called each time the
-  /// transport comes up, and `target->flush(false)` after request_flush(), each time the transport can
-  /// take a telegram. It returns false to be called again.
+  /// Register an object that sends its own state. `target->flush(reason)` is called each time the
+  /// transport comes up, after request_flush() each time the transport can take a telegram, and when
+  /// queued telegrams were discarded. It returns false to be called again.
   template<typename T, size_t N = KNX_EXPOSE_COUNT>
     requires(N > 0)
   void register_expose(T *target) {
-    this->exposes_.push_back({target, [](void *self, bool startup) { return static_cast<T *>(self)->flush(startup); }});
+    this->exposes_.push_back(
+        {target, [](void *self, FlushReason reason) { return static_cast<T *>(self)->flush(reason); }});
   }
-  /// Ask for flush(false) on every registered object, for one that could not send its state.
+  /// Ask for a flush of every registered object, for one that could not send its state.
   void request_flush() { this->flush_requested_ = true; }
   bool can_send() const { return this->transport_->can_send(); }
 
@@ -97,11 +100,10 @@ class KnxHub final : public Component {
   bool send_raw_(uint16_t group_address, Service service, const uint8_t *data, size_t len, bool small_payload);
 
   KnxTransport *transport_;
-  std::span<const uint16_t> listen_addresses_;
   FixedVector<uint16_t> group_filter_;
   LazyCallbackManager<void(const Telegram &)> telegram_callback_;
   [[no_unique_address]] SlotList<Listener, KNX_LISTENER_COUNT> listeners_;
-  [[no_unique_address]] SlotList<InstanceCallback<bool(bool)>, KNX_EXPOSE_COUNT> exposes_;
+  [[no_unique_address]] SlotList<InstanceCallback<bool(FlushReason)>, KNX_EXPOSE_COUNT> exposes_;
   RateLimiter<OWN_ADDRESS_LOG_MS> own_address_log_;
   uint16_t individual_address_;
   // Position in the pass made after the transport came up: first the listeners (read requests), then

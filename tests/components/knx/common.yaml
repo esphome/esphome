@@ -2,8 +2,6 @@ knx:
   id: knx_hub
   individual_address: 1.1.250
   ip: {}
-  listen_group_address:
-    - 0/0/3
   expose:
     - switch_id: local_relay
       address:
@@ -25,6 +23,9 @@ knx:
     - group_address: 0/0/1
       then:
         - logger.log: "telegram on 0/0/1"
+    - group_address: [0/0/2, 0/0/3]
+      then:
+        - lambda: ESP_LOGD("test", "telegram on %u", group_address);
     - then:
         - lambda: |-
             ESP_LOGD("test", "from %u to %u service %u, %u bytes", source, group_address,
