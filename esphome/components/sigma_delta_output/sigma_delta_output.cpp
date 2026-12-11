@@ -30,7 +30,9 @@ void SigmaDeltaOutput::update() {
     if (this->pin_) {
       this->pin_->digital_write(next_value);
     }
+#ifdef USE_SIGMA_DELTA_OUTPUT_STATE_CALLBACK
     this->state_callback_.call(next_value);
+#endif
   }
 }
 

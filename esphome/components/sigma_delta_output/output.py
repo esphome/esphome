@@ -52,6 +52,7 @@ async def to_code(config: ConfigType) -> None:
         (CONF_TURN_OFF_ACTION, [], automation.TriggerOnFalseForwarder),
     ):
         if (conf := config.get(key)) is not None:
+            cg.add_define("USE_SIGMA_DELTA_OUTPUT_STATE_CALLBACK")
             await automation.build_callback_automation(
                 var, "add_on_state_callback", args, conf, forwarder=forwarder
             )
