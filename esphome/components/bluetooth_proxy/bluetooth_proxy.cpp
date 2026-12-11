@@ -2,10 +2,7 @@
 
 #ifdef USE_BLUETOOTH_PROXY
 
-#include "esphome/components/api/api_server.h"
-#include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
-#include "esphome/core/macros.h"
 #include "esphome/core/application.h"
 #include <algorithm>
 #include <cinttypes>
@@ -91,7 +88,8 @@ void BluetoothProxy::setup() {
 
 // The hub delivers raw advertisements on the ESPHome main loop.
 void BluetoothProxy::on_raw_advertisement_(const ble_device_base::RawAdvertisement &raw) {
-  if (!api::global_api_server->is_connected() || this->api_connection_ == nullptr)
+  // A subscriber implies a connected client: ~APIConnection unsubscribes it.
+  if (this->api_connection_ == nullptr)
     return;
 
 #ifdef USE_BLUETOOTH_PROXY_ADVERTISEMENT_FILTER
@@ -180,11 +178,10 @@ void BluetoothProxy::dump_config() {
 #ifdef USE_BLUETOOTH_PROXY_CONNECTIONS
   ESP_LOGCONFIG(TAG,
                 "Bluetooth Proxy:\n"
-                "  Active: %s\n"
                 "  Connections: %d\n"
                 "  Configured scan: %s\n"
                 "  Adapter MAC: %s",
-                YESNO(this->active_), this->connection_count_, scan_mode, mac_out);
+                this->connection_count_, scan_mode, mac_out);
 #else
   ESP_LOGCONFIG(TAG,
                 "Bluetooth Proxy:\n"
@@ -393,14 +390,14 @@ void BluetoothProxy::bluetooth_device_request(const api::BluetoothDeviceRequest 
         if (!connection->is_paired()) {
           auto err = connection->pair();
           if (err != CONN_OK) {
-            this->send_device_pairing(msg.address, false, err);
+            this->send_device_pairing(msg.address, err);
           }
         } else {
-          this->send_device_pairing(msg.address, true);
+          this->send_device_pairing(msg.address);
         }
       } else {
         // Answer instead of leaving the client to time out.
-        this->send_device_pairing(msg.address, false, GATT_NOT_CONNECTED);
+        this->send_device_pairing(msg.address, GATT_NOT_CONNECTED);
       }
       break;
     }
@@ -414,12 +411,12 @@ void BluetoothProxy::bluetooth_device_request(const api::BluetoothDeviceRequest 
           connection->set_unpaired();
         }
       }
-      this->send_device_unpairing(msg.address, ret == CONN_OK, ret);
+      this->send_device_unpairing(msg.address, ret);
       break;
     }
     case api::enums::BLUETOOTH_DEVICE_REQUEST_TYPE_CLEAR_CACHE: {
       conn_err_t ret = bluetooth_connection::clear_gatt_cache(msg.address);
-      this->send_device_clear_cache(msg.address, ret == CONN_OK, ret);
+      this->send_device_clear_cache(msg.address, ret);
       break;
     }
     case api::enums::BLUETOOTH_DEVICE_REQUEST_TYPE_CONNECT: {
@@ -430,55 +427,42 @@ void BluetoothProxy::bluetooth_device_request(const api::BluetoothDeviceRequest 
   }
 }
 
-void BluetoothProxy::bluetooth_gatt_read(const api::BluetoothGATTReadRequest &msg) {
-  auto *connection = this->get_connection_(msg.address, false);
-  if (connection == nullptr) {
-    this->handle_gatt_not_connected_(msg.address, msg.handle, "read", "characteristic");
-    return;
-  }
+BluetoothConnection *BluetoothProxy::get_gatt_connection_(uint64_t address, uint16_t handle, const char *action,
+                                                          const char *type) {
+  auto *connection = this->get_connection_(address, false);
+  if (connection == nullptr)
+    this->handle_gatt_not_connected_(address, handle, action, type);
+  return connection;
+}
 
-  auto err = connection->read_characteristic(msg.handle);
-  if (err != CONN_OK) {
-    connection->send_gatt_error_(msg.handle, err);
+void BluetoothProxy::report_gatt_result_(BluetoothConnection *connection, uint16_t handle, conn_err_t err) {
+  if (err != CONN_OK)
+    connection->send_gatt_error_(handle, err);
+}
+
+void BluetoothProxy::bluetooth_gatt_read(const api::BluetoothGATTReadRequest &msg) {
+  if (auto *connection = this->get_gatt_connection_(msg.address, msg.handle, "read", "characteristic")) {
+    this->report_gatt_result_(connection, msg.handle, connection->read_characteristic(msg.handle));
   }
 }
 
 void BluetoothProxy::bluetooth_gatt_write(const api::BluetoothGATTWriteRequest &msg) {
-  auto *connection = this->get_connection_(msg.address, false);
-  if (connection == nullptr) {
-    this->handle_gatt_not_connected_(msg.address, msg.handle, "write", "characteristic");
-    return;
-  }
-
-  auto err = connection->write_characteristic(msg.handle, msg.data, msg.data_len, msg.response);
-  if (err != CONN_OK) {
-    connection->send_gatt_error_(msg.handle, err);
+  if (auto *connection = this->get_gatt_connection_(msg.address, msg.handle, "write", "characteristic")) {
+    this->report_gatt_result_(connection, msg.handle,
+                              connection->write_characteristic(msg.handle, msg.data, msg.data_len, msg.response));
   }
 }
 
 void BluetoothProxy::bluetooth_gatt_read_descriptor(const api::BluetoothGATTReadDescriptorRequest &msg) {
-  auto *connection = this->get_connection_(msg.address, false);
-  if (connection == nullptr) {
-    this->handle_gatt_not_connected_(msg.address, msg.handle, "read", "descriptor");
-    return;
-  }
-
-  auto err = connection->read_descriptor(msg.handle);
-  if (err != CONN_OK) {
-    connection->send_gatt_error_(msg.handle, err);
+  if (auto *connection = this->get_gatt_connection_(msg.address, msg.handle, "read", "descriptor")) {
+    this->report_gatt_result_(connection, msg.handle, connection->read_descriptor(msg.handle));
   }
 }
 
 void BluetoothProxy::bluetooth_gatt_write_descriptor(const api::BluetoothGATTWriteDescriptorRequest &msg) {
-  auto *connection = this->get_connection_(msg.address, false);
-  if (connection == nullptr) {
-    this->handle_gatt_not_connected_(msg.address, msg.handle, "write", "descriptor");
-    return;
-  }
-
-  auto err = connection->write_descriptor(msg.handle, msg.data, msg.data_len, true);
-  if (err != CONN_OK) {
-    connection->send_gatt_error_(msg.handle, err);
+  if (auto *connection = this->get_gatt_connection_(msg.address, msg.handle, "write", "descriptor")) {
+    this->report_gatt_result_(connection, msg.handle,
+                              connection->write_descriptor(msg.handle, msg.data, msg.data_len, true));
   }
 }
 
@@ -521,15 +505,8 @@ void BluetoothProxy::bluetooth_gatt_send_services(const api::BluetoothGATTGetSer
 }
 
 void BluetoothProxy::bluetooth_gatt_notify(const api::BluetoothGATTNotifyRequest &msg) {
-  auto *connection = this->get_connection_(msg.address, false);
-  if (connection == nullptr) {
-    this->handle_gatt_not_connected_(msg.address, msg.handle, "notify", "characteristic");
-    return;
-  }
-
-  auto err = connection->notify_characteristic(msg.handle, msg.enable);
-  if (err != CONN_OK) {
-    connection->send_gatt_error_(msg.handle, err);
+  if (auto *connection = this->get_gatt_connection_(msg.address, msg.handle, "notify", "characteristic")) {
+    this->report_gatt_result_(connection, msg.handle, connection->notify_characteristic(msg.handle, msg.enable));
   }
 }
 
@@ -548,19 +525,15 @@ void BluetoothProxy::bluetooth_set_connection_params(const api::BluetoothSetConn
              connection ? static_cast<int>(connection->get_connection_index()) : -1,
              connection ? connection->address_str() : "unknown");
     resp.error = GATT_NOT_CONNECTED;
-    if (!this->api_connection_->send_message(resp)) {
-      this->log_reply_dropped_("Connection-params", msg.address);
-    }
-    return;
+  } else {
+    // Protobuf fields are uint32_t to future-proof the API if BLE ever supports wider values;
+    // clamp to uint16_t since the current BLE spec defines these as 16-bit.
+    constexpr uint32_t max_val = std::numeric_limits<uint16_t>::max();
+    resp.error = connection->update_connection_params(static_cast<uint16_t>(std::min(msg.min_interval, max_val)),
+                                                      static_cast<uint16_t>(std::min(msg.max_interval, max_val)),
+                                                      static_cast<uint16_t>(std::min(msg.latency, max_val)),
+                                                      static_cast<uint16_t>(std::min(msg.timeout, max_val)));
   }
-
-  // Protobuf fields are uint32_t to future-proof the API if BLE ever supports wider values;
-  // clamp to uint16_t since the current BLE spec defines these as 16-bit.
-  constexpr uint32_t max_val = std::numeric_limits<uint16_t>::max();
-  resp.error = connection->update_connection_params(static_cast<uint16_t>(std::min(msg.min_interval, max_val)),
-                                                    static_cast<uint16_t>(std::min(msg.max_interval, max_val)),
-                                                    static_cast<uint16_t>(std::min(msg.latency, max_val)),
-                                                    static_cast<uint16_t>(std::min(msg.timeout, max_val)));
   if (!this->api_connection_->send_message(resp)) {
     this->log_reply_dropped_("Connection-params", msg.address);
   }
@@ -634,7 +607,7 @@ void BluetoothProxy::loop() {
   }
 #endif
 
-  if (!api::global_api_server->is_connected() || this->api_connection_ == nullptr) {
+  if (this->api_connection_ == nullptr) {
     // The API subscriber is gone: tear down any connections it left behind.
     this->disconnect_all_connections_();
     return;
@@ -660,8 +633,7 @@ void BluetoothProxy::loop() {
   // An owed unpair reply. Not pre-cleared: the sender clears on success and
   // re-latches on refusal, keeping its leading-edge warn guard honest.
   if (!this->pending_unpairing_.empty()) {
-    conn_err_t error = this->pending_unpairing_.error();
-    this->send_device_unpairing(this->pending_unpairing_.address(), error == CONN_OK, error);
+    this->send_device_unpairing(this->pending_unpairing_.address(), this->pending_unpairing_.error());
   }
 #endif
 
@@ -825,12 +797,12 @@ bool BluetoothProxy::send_gatt_error(uint64_t address, uint16_t handle, conn_err
   return this->api_connection_->send_message(call);
 }
 
-void BluetoothProxy::send_device_pairing(uint64_t address, bool paired, conn_err_t error) {
+void BluetoothProxy::send_device_pairing(uint64_t address, conn_err_t error) {
   if (this->api_connection_ == nullptr)
     return;
   api::BluetoothDevicePairingResponse call;
   call.address = address;
-  call.paired = paired;
+  call.paired = error == CONN_OK;
   call.error = error;
 
   if (!this->api_connection_->send_message(call)) {
@@ -840,19 +812,18 @@ void BluetoothProxy::send_device_pairing(uint64_t address, bool paired, conn_err
   }
 }
 
-void BluetoothProxy::send_device_unpairing(uint64_t address, bool success, conn_err_t error) {
+void BluetoothProxy::send_device_unpairing(uint64_t address, conn_err_t error) {
   if (this->api_connection_ == nullptr)
     return;
   // An owed success is the authoritative answer: a later attempt for the
   // same address fails only because the first already removed the bond.
   if (!this->pending_unpairing_.empty() && this->pending_unpairing_.matches(address) &&
       this->pending_unpairing_.error() == CONN_OK) {
-    success = true;
     error = CONN_OK;
   }
   api::BluetoothDeviceUnpairingResponse call;
   call.address = address;
-  call.success = success;
+  call.success = error == CONN_OK;
   call.error = error;
 
   if (this->api_connection_->send_message(call)) {
@@ -873,12 +844,12 @@ void BluetoothProxy::send_device_unpairing(uint64_t address, bool success, conn_
 
 // GATT arm only: the advertisement-only arm no longer dispatches CLEAR_CACHE,
 // so its response encoder would be dead weight there.
-void BluetoothProxy::send_device_clear_cache(uint64_t address, bool success, conn_err_t error) {
+void BluetoothProxy::send_device_clear_cache(uint64_t address, conn_err_t error) {
   if (this->api_connection_ == nullptr)
     return;
   api::BluetoothDeviceClearCacheResponse call;
   call.address = address;
-  call.success = success;
+  call.success = error == CONN_OK;
   call.error = error;
 
   if (!this->api_connection_->send_message(call)) {

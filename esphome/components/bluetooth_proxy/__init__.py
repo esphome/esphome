@@ -1,5 +1,4 @@
 import functools
-import logging
 
 import esphome.codegen as cg
 from esphome.components import ble_device_base, bluetooth_connection
@@ -60,7 +59,6 @@ DEPENDENCIES = ["api"]
 CODEOWNERS = ["@jesserockz", "@bdraco"]
 DOMAIN = "bluetooth_proxy"
 
-_LOGGER = logging.getLogger(__name__)
 
 CONF_CONNECTION_SLOTS = "connection_slots"
 CONF_CACHE_SERVICES = "cache_services"
@@ -118,10 +116,7 @@ def _esp32_config_schema() -> cv.All:
                     cv.Optional(
                         CONF_CONNECTION_SLOTS,
                         default=DEFAULT_CONNECTION_SLOTS,
-                    ): cv.All(
-                        cv.positive_int,
-                        cv.Range(min=1, max=esp32_ble.IDF_MAX_CONNECTIONS),
-                    ),
+                    ): cv.int_range(min=1, max=esp32_ble.IDF_MAX_CONNECTIONS),
                     cv.Optional(CONF_CONNECTIONS): cv.All(
                         cv.ensure_list(CONNECTION_SCHEMA),
                         cv.Length(min=1, max=esp32_ble.IDF_MAX_CONNECTIONS),
@@ -345,9 +340,8 @@ CONFIG_SCHEMA = cv.All(
             # Bounded by the loosest platform cap so range walkers (the
             # device-builder field-range sync) see a real Range; the
             # per-platform schemas tighten it (1 on rp2) with their own error.
-            cv.Optional(CONF_CONNECTION_SLOTS): cv.All(
-                cv.positive_int,
-                cv.Range(min=1, max=_IDF_MAX_CONNECTIONS),
+            cv.Optional(CONF_CONNECTION_SLOTS): cv.int_range(
+                min=1, max=_IDF_MAX_CONNECTIONS
             ),
         },
         extra=cv.ALLOW_EXTRA,
@@ -367,7 +361,6 @@ async def _to_code_esp32(config: ConfigType) -> None:
     var = cg.new_Pvariable(config[CONF_ID])
     await cg.register_component(var, config)
 
-    cg.add(var.set_active(config[CONF_ACTIVE]))
     await cg.add_variable(var.set_ble_hub, config[esp32_ble_tracker.CONF_ESP32_BLE_ID])
 
     # Compiles the scanner-state push slot into the tracker and the matching
@@ -384,7 +377,6 @@ async def _to_code_ble_hub(config: ConfigType) -> None:
     var = cg.new_Pvariable(config[CONF_ID])
     await cg.register_component(var, config)
 
-    cg.add(var.set_active(config[CONF_ACTIVE]))
     await cg.add_variable(var.set_ble_hub, config[ble_device_base.CONF_BLE_HUB_ID])
 
     await _connections_to_code(var, config)

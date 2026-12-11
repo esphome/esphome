@@ -8,7 +8,6 @@
 
 #include "esphome/components/api/api_connection.h"
 #include "esphome/components/api/api_pb2.h"
-#include "esphome/core/automation.h"
 #include "esphome/core/component.h"
 #include "esphome/core/helpers.h"
 
@@ -33,17 +32,6 @@ using bluetooth_connection::SERVICES_DONE_PENDING;
 using bluetooth_connection::BluetoothConnection;
 using ble_device_base::ClientState;
 #endif
-
-// Legacy versions:
-// Version 1: Initial version without active connections
-// Version 2: Support for active connections
-// Version 3: New connection API
-// Version 4: Pairing support
-// Version 5: Cache clear support
-static constexpr uint32_t LEGACY_ACTIVE_CONNECTIONS_VERSION = 5;
-static constexpr uint32_t LEGACY_ACTIVE_NO_CACHE_CLEAR_VERSION = 4;
-static constexpr uint32_t LEGACY_ACTIVE_NO_PAIRING_VERSION = 3;
-static constexpr uint32_t LEGACY_PASSIVE_ONLY_VERSION = 1;
 
 enum BluetoothProxyFeature : uint32_t {
   FEATURE_PASSIVE_SCAN = 1 << 0,
@@ -167,36 +155,18 @@ class BluetoothProxy final : public Component {
   bool send_gatt_services_done(uint64_t address);
   /// False only when the API refused the frame, so the reply is still owed.
   bool send_gatt_error(uint64_t address, uint16_t handle, conn_err_t error);
-  void send_device_pairing(uint64_t address, bool paired, conn_err_t error = CONN_OK);
-  /// No default error: the drain rebuilds success as (error == CONN_OK), so a
-  /// caller that omitted it would have a reported failure resent as a success.
-  void send_device_unpairing(uint64_t address, bool success, conn_err_t error);
-  void send_device_clear_cache(uint64_t address, bool success, conn_err_t error = CONN_OK);
+  /// The reply's paired/success field is (error == CONN_OK).
+  void send_device_pairing(uint64_t address, conn_err_t error = CONN_OK);
+  void send_device_unpairing(uint64_t address, conn_err_t error);
+  void send_device_clear_cache(uint64_t address, conn_err_t error);
 #endif
 
   void bluetooth_scanner_set_mode(bool active);
-
-  void set_active(bool active) { this->active_ = active; }
-  bool has_active() { return this->active_; }
 
 #ifdef USE_BLUETOOTH_PROXY_ADVERTISEMENT_FILTER
   /// One subscriber; a later call replaces an earlier one.
   void set_advertisement_filter(AdvertisementFilter filter) { this->advertisement_filter_ = filter; }
 #endif
-
-  uint32_t get_legacy_version() const {
-    if (!this->active_) {
-      return LEGACY_PASSIVE_ONLY_VERSION;
-    }
-    // Legacy clients (which predate the feature flags) map versions to
-    // capability sets: 5 adds cache clearing, 4 adds pairing, 3 is active
-    // connections only.
-    if (bluetooth_connection::SUPPORTS_CACHE_CLEARING) {
-      return LEGACY_ACTIVE_CONNECTIONS_VERSION;
-    }
-    return bluetooth_connection::SUPPORTS_PAIRING ? LEGACY_ACTIVE_NO_CACHE_CLEAR_VERSION
-                                                  : LEGACY_ACTIVE_NO_PAIRING_VERSION;
-  }
 
   uint32_t get_feature_flags() const {
     uint32_t flags = 0;
@@ -213,20 +183,21 @@ class BluetoothProxy final : public Component {
       flags |= BluetoothProxyFeature::FEATURE_STATE_AND_MODE;
     }
 #endif
-    if (this->active_) {
-      // REMOTE_CACHING is mandatory for active connections: API clients
-      // refuse to connect without it (it selects which V3 connect request
-      // they send, not device-side caching).
-      flags |= BluetoothProxyFeature::FEATURE_ACTIVE_CONNECTIONS;
-      flags |= BluetoothProxyFeature::FEATURE_REMOTE_CACHING;
-      flags |= BluetoothProxyFeature::FEATURE_CONNECTION_PARAMS_SETTING;
-      if (bluetooth_connection::SUPPORTS_PAIRING) {
-        flags |= BluetoothProxyFeature::FEATURE_PAIRING;
-      }
-      if (bluetooth_connection::SUPPORTS_CACHE_CLEARING) {
-        flags |= BluetoothProxyFeature::FEATURE_CACHE_CLEARING;
-      }
+#ifdef USE_BLUETOOTH_PROXY_CONNECTIONS
+    // Defined exactly when `active: true` configured connection slots.
+    // REMOTE_CACHING is mandatory for active connections: API clients
+    // refuse to connect without it (it selects which V3 connect request
+    // they send, not device-side caching).
+    flags |= BluetoothProxyFeature::FEATURE_ACTIVE_CONNECTIONS;
+    flags |= BluetoothProxyFeature::FEATURE_REMOTE_CACHING;
+    flags |= BluetoothProxyFeature::FEATURE_CONNECTION_PARAMS_SETTING;
+    if (bluetooth_connection::SUPPORTS_PAIRING) {
+      flags |= BluetoothProxyFeature::FEATURE_PAIRING;
     }
+    if (bluetooth_connection::SUPPORTS_CACHE_CLEARING) {
+      flags |= BluetoothProxyFeature::FEATURE_CACHE_CLEARING;
+    }
+#endif
 
     return flags;
   }
@@ -272,6 +243,10 @@ class BluetoothProxy final : public Component {
   void log_connection_info_(BluetoothConnection *connection, const char *message);
   void log_not_connected_gatt_(const char *action, const char *type);
   void handle_gatt_not_connected_(uint64_t address, uint16_t handle, const char *action, const char *type);
+  /// The connection for address, or nullptr after answering the request as not connected.
+  BluetoothConnection *get_gatt_connection_(uint64_t address, uint16_t handle, const char *action, const char *type);
+  /// Answer a GATT operation that failed to start; a started one answers on completion.
+  void report_gatt_result_(BluetoothConnection *connection, uint16_t handle, conn_err_t err);
 
   /// Keep the pre-allocated connections-free message in step when a
   /// connection slot changes address (0 = free). Called from the connection
@@ -350,9 +325,11 @@ class BluetoothProxy final : public Component {
   PendingReply pending_unpairing_{};
 #endif
   ble_device_base::BLEHub *hub_{nullptr};
+#ifdef USE_BLUETOOTH_PROXY_CONNECTIONS
   // Group 3: 4-byte types; paired with hub_ so the 8-aligned messages below
   // start on an even word, closing two alignment holes.
   uint32_t last_advertisement_flush_time_{0};
+#endif
 
 #ifdef USE_BLUETOOTH_PROXY_ADVERTISEMENT_FILTER
   AdvertisementFilter advertisement_filter_{};
@@ -366,8 +343,14 @@ class BluetoothProxy final : public Component {
   api::BluetoothConnectionsFreeResponse connections_free_response_;
 #endif
 
+#ifndef USE_BLUETOOTH_PROXY_CONNECTIONS
+  // Without connections, hub_ already ends on an even word; this one shares
+  // the tail word with the flags below instead of leaving a hole before
+  // response_.
+  uint32_t last_advertisement_flush_time_{0};
+#endif
+
   // Group 4: 1-byte types grouped together
-  bool active_;
 #ifdef USE_BLUETOOTH_PROXY_CONNECTIONS
   // A dropped send (full TCP buffer) would leave the API client with a stale
   // slot state forever; the cached response is current by construction, so
