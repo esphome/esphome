@@ -179,15 +179,12 @@ async def to_code(config: ConfigType) -> None:
 
     cg.add(var.set_carrier_duty_percent(config[CONF_CARRIER_DUTY_PERCENT]))
 
-    if on_transmit_config := config.get(CONF_ON_TRANSMIT):
-        await automation.build_automation(
-            var.get_transmit_trigger(), [], on_transmit_config
-        )
-
-    if on_complete_config := config.get(CONF_ON_COMPLETE):
-        await automation.build_automation(
-            var.get_complete_trigger(), [], on_complete_config
-        )
+    for conf_key, setter in (
+        (CONF_ON_TRANSMIT, var.set_on_transmit),
+        (CONF_ON_COMPLETE, var.set_on_complete),
+    ):
+        if (conf := config.get(conf_key)) is not None:
+            cg.add(setter(await automation.build_trigger_callback([], conf, params=[])))
 
 
 FILTER_SOURCE_FILES = filter_source_files_from_platform(
