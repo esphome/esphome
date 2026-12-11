@@ -3765,33 +3765,24 @@ async def test_trigger_callback_unchanged_params_returns_action_function() -> No
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("apply_actions")
 @pytest.mark.parametrize(
-    ("arg_type", "param"),
-    [
-        (cg.bool_, "const std::type_identity_t<bool> * esphome_arg_x"),
-        # A pointer argument stays a pointer to a const pointer, matching TriggerTarget::Fn
-        (cg.const_char_ptr, "const std::type_identity_t<const char *> * esphome_arg_x"),
-    ],
-    ids=["value", "pointer"],
+    "arg_type", [cg.bool_, cg.const_char_ptr], ids=["value", "pointer"]
 )
-async def test_trigger_target_all_inline_is_a_function(
-    arg_type: MockObj, param: str
-) -> None:
-    """An all inline automation runs in the target function on the trigger op, with no objects or stop checks."""
+async def test_trigger_target_all_inline_is_a_function(arg_type: MockObj) -> None:
+    """A target nothing stops is one plain function under ``trigger_target_call``, with no stop checks."""
     conf = _automation_conf(_action("my.a", "act_a"), _action("my.b", "act_b"))
 
     target = await build_trigger_target([(arg_type, "x")], conf)
 
-    assert str(target) == f"TriggerTarget<{arg_type}>(esphome__auto__target)"
+    assert (
+        str(target)
+        == f"TriggerTarget<{arg_type}>(trigger_target_call<esphome__act_a__fn, {arg_type}>)"
+    )
     assert "Automation" not in CORE.cpp_main_section
     assert "Action" not in CORE.cpp_main_section
-    text = _squash(CORE.cpp_global_section)
     assert (
-        f"static bool esphome__auto__target(::TriggerTargetOp esphome_op, {param}) {{ "
-        "if (esphome_op != ::TriggerTargetOp::TRIGGER_TARGET_OP_TRIGGER) return false; "
-        f"[[maybe_unused]] const std::remove_cvref_t<{arg_type}> & x = (*esphome_arg_x); "
-        "{ ::comp->do_a(); } { ::comp->do_b(); } return false; }" in text
+        f"static void esphome__act_a__fn(const std::remove_cvref_t<{arg_type}> & x) {{ "
+        "{ ::comp->do_a(); } { ::comp->do_b(); } }" in _squash(CORE.cpp_global_section)
     )
-    assert "esphome__running" not in text
 
 
 @pytest.mark.asyncio
@@ -3824,37 +3815,36 @@ async def test_trigger_target_keeps_automation(
 
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("apply_actions")
-async def test_trigger_target_stoppable_ends_the_run_when_stopped() -> None:
-    """A stoppable all inline target runs its steps itself and returns once a stop moves its generation on."""
+async def test_trigger_target_stoppable_checks_the_running_reference() -> None:
+    """A stoppable all inline target is the ApplyRunAction shape under ``trigger_target_stoppable``."""
     conf = _automation_conf(_action("my.a", "act_a"), _action("my.b", "act_b"))
 
     target = await build_trigger_target([(cg.int_, "x")], conf, stoppable=True)
 
-    assert str(target) == "TriggerTarget<int>(esphome__auto__target)"
+    assert (
+        str(target)
+        == "TriggerTarget<int>(trigger_target_stoppable<esphome__act_a__fn, int>)"
+    )
     assert "Automation" not in CORE.cpp_main_section
     text = _squash(CORE.cpp_global_section)
     assert (
-        "static bool esphome__auto__target(::TriggerTargetOp esphome_op, "
-        "const std::type_identity_t<int> * esphome_arg_x) { "
-        "static uint8_t esphome_generation; "
-        "if (esphome_op == ::TriggerTargetOp::TRIGGER_TARGET_OP_STOP) { "
-        "(++esphome_generation); return false; } "
-        "const uint8_t esphome_run = esphome_generation; "
-        "[[maybe_unused]] const std::remove_cvref_t<int> & x = (*esphome_arg_x); "
-        "{ ::comp->do_a(); } "
-        "if (esphome_generation != esphome_run) return false; "
-        "{ ::comp->do_b(); } return false; }" in text
+        "static void esphome__act_a__fn(const uint8_t & esphome__running, "
+        "const std::remove_cvref_t<int> & x) { "
+        "{ ::comp->do_a(); } if (!esphome__running) return; { ::comp->do_b(); } }"
+        in text
     )
-    assert "esphome__running" not in text
 
 
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("apply_actions")
 @pytest.mark.parametrize(
-    ("then", "generation", "kept_automation"),
+    ("then", "adapter"),
     [
-        ([_action("my.a", "act_a"), _action("my.b", "act_b")], True, False),
-        ([_if_action(_action("my.a", "act_a"))], True, False),
+        (
+            [_action("my.a", "act_a"), _action("my.b", "act_b")],
+            "trigger_target_stoppable",
+        ),
+        ([_if_action(_action("my.a", "act_a"))], "trigger_target_stoppable"),
         (
             [
                 {
@@ -3867,8 +3857,7 @@ async def test_trigger_target_stoppable_ends_the_run_when_stopped() -> None:
                     ),
                 }
             ],
-            True,
-            False,
+            "trigger_target_stoppable",
         ),
         (
             [
@@ -3879,11 +3868,10 @@ async def test_trigger_target_stoppable_ends_the_run_when_stopped() -> None:
                     ),
                 }
             ],
-            True,
-            False,
+            "trigger_target_stoppable",
         ),
-        ([_action("my.a", "act_a")], False, False),
-        ([_action("my.a", "act_a"), _delay("act_d")], False, True),
+        ([_action("my.a", "act_a")], "trigger_target_call"),
+        ([_action("my.a", "act_a"), _delay("act_d")], "esphome__auto__target"),
     ],
     ids=[
         "two_steps",
@@ -3895,16 +3883,19 @@ async def test_trigger_target_stoppable_ends_the_run_when_stopped() -> None:
     ],
 )
 async def test_trigger_target_stoppable_stop_checks(
-    then: list[ConfigType], generation: bool, kept_automation: bool
+    then: list[ConfigType], adapter: str
 ) -> None:
-    """Only a run with a stop check keeps a generation; every check returns false from the target."""
-    await build_trigger_target([], _automation_conf(*then), stoppable=True)
+    """Only a run with a stop check takes the running reference; nested checks return from the body."""
+    target = await build_trigger_target([], _automation_conf(*then), stoppable=True)
 
+    assert str(target).startswith(f"TriggerTarget<>({adapter}")
     text = CORE.cpp_global_section
-    assert ("static uint8_t esphome_generation;" in text) is generation
-    assert ("return trigger_target_automation(" in text) is kept_automation
-    assert "esphome__running" not in text
-    assert "return;" not in text
+    assert ("const uint8_t & esphome__running" in text) is (
+        adapter == "trigger_target_stoppable"
+    )
+    assert ("return trigger_target_automation(" in text) is (
+        adapter == "esphome__auto__target"
+    )
 
 
 @pytest.fixture
