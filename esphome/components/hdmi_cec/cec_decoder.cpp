@@ -210,7 +210,7 @@ PROGMEM_STRING_TABLE(UICommands_0x00to11, "Select", "Up", "Down", "Left", "Right
                      /* 0x08 = */ "Left-Down", "Root Menu", "Setup Menu", "Contents Menu", "Favorite Menu", "Exit",
                      "Reserved", "Reserved",
                      /* 0x10 = */ "Media Top Menu", "Media Context-sensitive Menu");
-PROGMEM_STRING_TABLE(UICommands_0x17to38, "Number Entry Mode", "11", "12",
+PROGMEM_STRING_TABLE(UICommands_0x1Dto38, "Number Entry Mode", "11", "12",
                      /* 0x20 = */ "0", "1", "2", "3", "4", "5", "6", "7",
                      /* 0x28 = */ "8", "9", "Dot", "Enter", "Clear", "Reserved", "Reserved", "Next Favorite",
                      /* 0x30 = */ "Channel Up", "Channel Down", "Previous Channel", "Sound Select", "Input Select",
@@ -231,10 +231,13 @@ PROGMEM_STRING_TABLE(UICommands_0x60to76, "Play Function", "Pause-Play Function"
                      /* 0x70 = */ "Reserved", "F1 (Blue)", "F2 (Red)", "F3 (Green)", "F4 (Yellow)", "F5", "Data");
 
 template<> bool Decoder::do_operand_<Decoder::UI_COMMAND>() {
+  if (this->offset_ >= this->frame_.size()) {
+    return this->append_operand_("?");
+  }
   uint8_t command = frame_.at(offset_);
   ProgmemStr command_name =
       (command <= 0x11)                      ? UICommands_0x00to11::get_progmem_str(command)
-      : (command >= 0x17 && command <= 0x38) ? UICommands_0x17to38::get_progmem_str(command - 0x17)
+      : (command >= 0x1D && command <= 0x38) ? UICommands_0x1Dto38::get_progmem_str(command - 0x1D)
       : (command >= 0x40 && command <= 0x57) ? UICommands_0x40to57::get_progmem_str(command - 0x40)
       : (command >= 0x60 && command <= 0x76) ? UICommands_0x60to76::get_progmem_str(command - 0x60)
                                              : UICommands_0x60to76::get_progmem_str(0x10);  // otherwise: "Reserved"
