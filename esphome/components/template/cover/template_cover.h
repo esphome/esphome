@@ -7,7 +7,7 @@
 
 namespace esphome::template_ {
 
-enum TemplateCoverRestoreMode {
+enum TemplateCoverRestoreMode : uint8_t {
   COVER_NO_RESTORE,
   COVER_RESTORE,
   COVER_RESTORE_AND_CALL,
@@ -46,22 +46,22 @@ class TemplateCover final : public cover::Cover, public Component {
   cover::CoverTraits get_traits() override;
   void stop_prev_action_();
 
-  TemplateCoverRestoreMode restore_mode_{COVER_RESTORE};
   TemplateLambda<float> state_f_;
   TemplateLambda<float> tilt_f_;
-  bool assumed_state_{false};
-  bool optimistic_{false};
   TriggerTarget<> open_action_;
   TriggerTarget<> close_action_;
-  bool has_stop_{false};
-  bool has_toggle_{false};
   TriggerTarget<> stop_action_;
   TriggerTarget<> toggle_action_;
   TriggerTarget<> prev_command_action_;
   TriggerTarget<float> position_action_;
-  bool has_position_{false};
   TriggerTarget<float> tilt_action_;
   TriggerTarget<> stop_tilt_action_;
+  TemplateCoverRestoreMode restore_mode_{COVER_RESTORE};
+  bool assumed_state_{false};
+  bool optimistic_{false};
+  bool has_stop_{false};
+  bool has_toggle_{false};
+  bool has_position_{false};
   bool has_tilt_{false};
   bool has_stop_tilt_{false};
 };

@@ -7,7 +7,7 @@
 
 namespace esphome::template_ {
 
-enum TemplateValveRestoreMode {
+enum TemplateValveRestoreMode : uint8_t {
   VALVE_NO_RESTORE,
   VALVE_RESTORE,
   VALVE_RESTORE_AND_CALL,
@@ -41,18 +41,18 @@ class TemplateValve final : public valve::Valve, public Component {
   valve::ValveTraits get_traits() override;
   void stop_prev_action_();
 
-  TemplateValveRestoreMode restore_mode_{VALVE_NO_RESTORE};
   TemplateLambda<float> state_f_;
-  bool assumed_state_{false};
-  bool optimistic_{false};
   TriggerTarget<> open_action_;
   TriggerTarget<> close_action_;
-  bool has_stop_{false};
-  bool has_toggle_{false};
   TriggerTarget<> stop_action_;
   TriggerTarget<> toggle_action_;
   TriggerTarget<> prev_command_action_;
   TriggerTarget<float> position_action_;
+  TemplateValveRestoreMode restore_mode_{VALVE_NO_RESTORE};
+  bool assumed_state_{false};
+  bool optimistic_{false};
+  bool has_stop_{false};
+  bool has_toggle_{false};
   bool has_position_{false};
 };
 
