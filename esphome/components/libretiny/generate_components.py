@@ -3,6 +3,7 @@
 # pylint: skip-file
 # ruff: noqa: C408, I001
 
+import ast
 import json
 import re
 from pathlib import Path
@@ -186,6 +187,21 @@ def subst_many(code: str, *templates: tuple[str, str]) -> str:
     return code
 
 
+def module_names(code: str) -> set[str]:
+    """Names bound at module level, so a comment or docstring is not taken as a hook."""
+    names = set()
+    for node in ast.parse(code).body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            names.add(node.name)
+        elif isinstance(node, ast.Assign):
+            names.update(t.id for t in node.targets if isinstance(t, ast.Name))
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+            names.add(node.target.id)
+        elif isinstance(node, (ast.Import, ast.ImportFrom)):
+            names.update((a.asname or a.name).split(".")[0] for a in node.names)
+    return names
+
+
 def check_base_code(code: str) -> None:
     code = subst_all(code, "DUMMY")
     formatted = format_str(code, mode=FileMode())
@@ -233,17 +249,17 @@ def write_component_code(
 
     # parse schema.py file to find schema extension
     if schema_py.is_file():
-        schema_code = schema_py.read_text()
-        if VAR_SCHEMA in schema_code:
+        schema_names = module_names(schema_py.read_text())
+        if VAR_SCHEMA in schema_names:
             values["SCHEMA"] = SCHEMA_EXTRA
             imports["schema"].add(VAR_SCHEMA)
-        if VAR_PIN_SCHEMA in schema_code:
+        if VAR_PIN_SCHEMA in schema_names:
             values["PIN_SCHEMA"] = PIN_SCHEMA_EXTRA
             imports["schema"].add(VAR_PIN_SCHEMA)
-        if VAR_FINAL_VALIDATE in schema_code:
+        if VAR_FINAL_VALIDATE in schema_names:
             # read by the config loader from this module
             final_validate = f"from .schema import {VAR_FINAL_VALIDATE}  # noqa: F401"
-        if f"def {VAR_TO_CODE}(" in schema_code:
+        if VAR_TO_CODE in schema_names:
             values["TO_CODE"] = TO_CODE_EXTRA
             imports["schema"].add(VAR_TO_CODE)
 
