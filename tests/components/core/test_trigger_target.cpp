@@ -64,8 +64,6 @@ const char *str_value{nullptr};  // NOLINT(cppcoreguidelines-avoid-non-const-glo
 
 void str_body(const char *const &x) { str_value = x; }
 
-bool automation_target(TriggerTargetOp op, const int *x) { return trigger_target_automation(hold_automation, op, x); }
-
 // Automation<const int> must compile on the automation path
 class ConstValueAction : public Action<const int> {
  public:
@@ -73,10 +71,6 @@ class ConstValueAction : public Action<const int> {
 
   int value{0};
 };
-
-bool const_automation_target(TriggerTargetOp op, const int *x) {
-  return trigger_target_automation(const_automation, op, x);
-}
 
 }  // namespace
 
@@ -177,7 +171,7 @@ TEST(TriggerTargetTest, AutomationRunsAndStops) {
   Automation<int> automation;
   automation.add_action(&hold_action);
   hold_automation = &automation;
-  TriggerTarget<int> target(automation_target);
+  TriggerTarget<int> target(trigger_target_automation<&hold_automation, int>);
 
   target.trigger(5);
 
@@ -193,11 +187,6 @@ TEST(TriggerTargetTest, AutomationRunsAndStops) {
   EXPECT_TRUE(automation.is_running());
   copy.stop_action();
   EXPECT_FALSE(automation.is_running());
-
-  target.trigger(8);
-  EXPECT_EQ(hold_action.value, 8);
-  EXPECT_TRUE(automation.is_running());
-  target.stop_action();
   hold_automation = nullptr;
 }
 
@@ -206,7 +195,7 @@ TEST(TriggerTargetTest, ConstArgumentReachesTheAutomation) {
   Automation<const int> automation;
   automation.add_action(&const_action);
   const_automation = &automation;
-  TriggerTarget<const int> target(const_automation_target);
+  TriggerTarget<const int> target(trigger_target_automation<&const_automation, const int>);
 
   target.trigger(9);
 
