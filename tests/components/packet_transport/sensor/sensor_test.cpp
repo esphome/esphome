@@ -17,8 +17,12 @@ TEST(PacketTransportSensorTest, AddRemoteSensor) {
   TestablePacketTransport transport;
   sensor::Sensor s;
   transport.add_remote_sensor("host1", "remote_temp", &s);
-  EXPECT_TRUE(transport.providers_.contains("host1"));
-  EXPECT_EQ(transport.remote_sensors_["host1"]["remote_temp"], &s);
+  ASSERT_EQ(transport.remote_sensors_.size(), 1u);
+  const Provider *provider = transport.find_provider_("host1");
+  ASSERT_NE(provider, nullptr);
+  EXPECT_EQ(transport.remote_sensors_[0].provider, provider);
+  EXPECT_STREQ(transport.remote_sensors_[0].id, "remote_temp");
+  EXPECT_EQ(transport.remote_sensors_[0].sensor, &s);
 }
 
 TEST(PacketTransportSensorTest, UnencryptedSensorRoundTrip) {
@@ -46,13 +50,11 @@ TEST(PacketTransportSensorTest, UnencryptedSensorRoundTrip) {
 }
 
 TEST(PacketTransportSensorTest, EncryptedSensorRoundTrip) {
-  std::vector<uint8_t> key(32);
-  for (int i = 0; i < 32; i++)
-    key[i] = i;
+  Key key{0, 1, 2, 3, 4, 5, 6, 7};
 
   TestablePacketTransport encoder;
   encoder.init_for_test("sender");
-  encoder.set_encryption_key(key);
+  encoder.set_encryption_key(key.data());
   sensor::Sensor local_sensor;
   local_sensor.state = 99.9f;
   encoder.set_sensor_count(1);
@@ -68,7 +70,7 @@ TEST(PacketTransportSensorTest, EncryptedSensorRoundTrip) {
   decoder.max_receive_size = 512;
   sensor::Sensor remote_sensor;
   decoder.add_remote_sensor("sender", "temp", &remote_sensor);
-  decoder.set_provider_encryption("sender", key);
+  decoder.set_provider_encryption("sender", key.data());
   ASSERT_TRUE(decoder.init_decrypt_buffer_());
 
   // Other listeners share the radio's or socket's buffer, so it must stay as received; offset 1 is misaligned
@@ -116,12 +118,12 @@ TEST(PacketTransportSensorTest, SendDataOnlyUpdated) {
 }
 
 TEST(PacketTransportSensorTest, PingKeyIncludedInTransmittedPacket) {
-  std::vector<uint8_t> key(32, 0xBB);
+  Key key = make_key(0xBBBBBBBB);
 
   // Responder: encrypted, owns a sensor
   TestablePacketTransport responder;
   responder.init_for_test("responder");
-  responder.set_encryption_key(key);
+  responder.set_encryption_key(key.data());
   sensor::Sensor local_sensor;
   local_sensor.state = 77.7f;
   responder.set_sensor_count(1);
@@ -144,7 +146,7 @@ TEST(PacketTransportSensorTest, PingKeyIncludedInTransmittedPacket) {
   sensor::Sensor remote_sensor;
   remote_sensor.state = -999.0f;
   requester.add_remote_sensor("responder", "temp", &remote_sensor);
-  requester.set_provider_encryption("responder", key);
+  requester.set_provider_encryption("responder", key.data());
   ASSERT_TRUE(requester.init_decrypt_buffer_());
 
   // The requester decrypts the packet and finds its ping key echoed back,
@@ -155,12 +157,12 @@ TEST(PacketTransportSensorTest, PingKeyIncludedInTransmittedPacket) {
 }
 
 TEST(PacketTransportSensorTest, MissingPingKeyBlocksSensorData) {
-  std::vector<uint8_t> key(32, 0xBB);
+  Key key = make_key(0xBBBBBBBB);
 
   // Responder sends data WITHOUT receiving any MAGIC_PING first — no ping keys
   TestablePacketTransport responder;
   responder.init_for_test("responder");
-  responder.set_encryption_key(key);
+  responder.set_encryption_key(key.data());
   sensor::Sensor local_sensor;
   local_sensor.state = 77.7f;
   responder.set_sensor_count(1);
@@ -176,7 +178,7 @@ TEST(PacketTransportSensorTest, MissingPingKeyBlocksSensorData) {
   sensor::Sensor remote_sensor;
   remote_sensor.state = -999.0f;
   requester.add_remote_sensor("responder", "temp", &remote_sensor);
-  requester.set_provider_encryption("responder", key);
+  requester.set_provider_encryption("responder", key.data());
   ASSERT_TRUE(requester.init_decrypt_buffer_());
 
   auto &packet = responder.sent_packets[0];
@@ -185,10 +187,10 @@ TEST(PacketTransportSensorTest, MissingPingKeyBlocksSensorData) {
 }
 
 TEST(PacketTransportSensorTest, DecryptBufferCapacity) {
-  std::vector<uint8_t> key(32, 0x5A);
+  Key key = make_key(0x5A5A5A5A);
   TestablePacketTransport encoder;
   encoder.init_for_test("sender");
-  encoder.set_encryption_key(key);
+  encoder.set_encryption_key(key.data());
   sensor::Sensor s1, s2;
   s1.state = 1.5f;
   s2.state = 2.5f;
@@ -210,7 +212,7 @@ TEST(PacketTransportSensorTest, DecryptBufferCapacity) {
   decoder.max_receive_size = small.size() - header_len;  // exactly the small payload
   sensor::Sensor r1;
   decoder.add_remote_sensor("sender", "t1", &r1);
-  decoder.set_provider_encryption("sender", key);
+  decoder.set_provider_encryption("sender", key.data());
   ASSERT_TRUE(decoder.init_decrypt_buffer_());
   ASSERT_EQ(decoder.decrypt_words_ * 4u, small.size() - header_len);
 
@@ -222,6 +224,39 @@ TEST(PacketTransportSensorTest, DecryptBufferCapacity) {
 
   decoder.process_({small.data(), small.size()});
   EXPECT_FLOAT_EQ(r1.state, 1.5f);
+}
+
+// Only the provider whose name matches exactly gets the value; sensors of other providers with the same id stay put
+TEST(PacketTransportSensorTest, RemoteSensorMatchesExactProvider) {
+  sensor::Sensor local_sensor;
+  local_sensor.state = 7.0f;
+  auto send_from = [&local_sensor](const char *name) {
+    TestablePacketTransport encoder;
+    encoder.init_for_test(name);
+    encoder.set_sensor_count(1);
+    encoder.add_sensor("temp", &local_sensor);
+    encoder.send_data_(true);
+    return encoder.sent_packets.at(0);
+  };
+
+  TestablePacketTransport decoder;
+  decoder.init_for_test("receiver");
+  sensor::Sensor from_sender, from_sender2;
+  from_sender.state = from_sender2.state = -999.0f;
+  decoder.add_remote_sensor("sender", "temp", &from_sender);
+  decoder.add_remote_sensor("sender2", "temp", &from_sender2);
+
+  for (const char *name : {"sende", "sender22", "unknown"}) {
+    auto packet = send_from(name);
+    decoder.process_({packet.data(), packet.size()});
+  }
+  EXPECT_FLOAT_EQ(from_sender.state, -999.0f);
+  EXPECT_FLOAT_EQ(from_sender2.state, -999.0f);
+
+  auto packet = send_from("sender2");
+  decoder.process_({packet.data(), packet.size()});
+  EXPECT_FLOAT_EQ(from_sender.state, -999.0f);
+  EXPECT_FLOAT_EQ(from_sender2.state, 7.0f);
 }
 
 TEST(PacketTransportSensorTest, NoDecryptBufferWithoutEncryptedProvider) {

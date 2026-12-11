@@ -2,6 +2,8 @@
 
 namespace esphome::packet_transport::testing {
 
+static const Key KEY_AA = make_key(0xAAAAAAAA);
+
 // --- Configuration setter tests ---
 
 TEST(PacketTransportTest, SetIsProvider) {
@@ -12,9 +14,9 @@ TEST(PacketTransportTest, SetIsProvider) {
 
 TEST(PacketTransportTest, SetEncryptionKey) {
   TestablePacketTransport transport;
-  std::vector<uint8_t> key(32, 0xAB);
-  transport.set_encryption_key(key);
-  EXPECT_EQ(transport.encryption_key_, key);
+  static const Key KEY = make_key(0xABABABAB);
+  transport.set_encryption_key(KEY.data());
+  EXPECT_EQ(transport.encryption_key_, KEY.data());
   EXPECT_TRUE(transport.is_encrypted_());
 }
 
@@ -45,24 +47,63 @@ TEST(PacketTransportTest, SetPingPongRecycleTime) {
 
 TEST(PacketTransportTest, AddProvider) {
   TestablePacketTransport transport;
-  transport.add_provider("host1");
-  EXPECT_TRUE(transport.providers_.contains("host1"));
+  Provider *provider = transport.add_provider("host1");
+  ASSERT_NE(provider, nullptr);
+  EXPECT_STREQ(provider->name, "host1");
+  EXPECT_EQ(provider->encryption_key, nullptr);
+  EXPECT_EQ(transport.find_provider_("host1"), provider);
   EXPECT_EQ(transport.providers_.size(), 1u);
 }
 
 TEST(PacketTransportTest, AddProviderDuplicate) {
   TestablePacketTransport transport;
-  transport.add_provider("host1");
-  transport.add_provider("host1");
+  Provider *first = transport.add_provider("host1");
+  EXPECT_EQ(transport.add_provider("host1"), first);
   EXPECT_EQ(transport.providers_.size(), 1u);
+}
+
+TEST(PacketTransportTest, FindProviderExactNameOnly) {
+  TestablePacketTransport transport;
+  transport.add_provider("host1");
+  transport.add_provider("host10");
+  EXPECT_STREQ(transport.find_provider_("host1")->name, "host1");
+  EXPECT_STREQ(transport.find_provider_("host10")->name, "host10");
+  EXPECT_EQ(transport.find_provider_("host"), nullptr);
+  EXPECT_EQ(transport.find_provider_("host100"), nullptr);
+  EXPECT_EQ(transport.find_provider_("Host1"), nullptr);
+  EXPECT_EQ(transport.find_provider_("unknown"), nullptr);
 }
 
 TEST(PacketTransportTest, SetProviderEncryption) {
   TestablePacketTransport transport;
   transport.add_provider("host1");
-  std::vector<uint8_t> key(32, 0xCD);
-  transport.set_provider_encryption("host1", key);
-  EXPECT_EQ(transport.providers_["host1"].encryption_key, key);
+  static const Key KEY = make_key(0xCDCDCDCD);
+  transport.set_provider_encryption("host1", KEY.data());
+  EXPECT_EQ(transport.find_provider_("host1")->encryption_key, KEY.data());
+}
+
+TEST(PacketTransportTest, FullProviderStorageKeepsExistingEntries) {
+  TestablePacketTransport transport;
+  static const char *const NAMES[] = {"host1", "host2", "host3", "host4"};
+  static_assert(std::size(NAMES) == TestablePacketTransport::STORAGE_COUNT);
+  for (const char *name : NAMES)
+    ASSERT_NE(transport.add_provider(name), nullptr);
+  static const Key KEY = make_key(0xCDCDCDCD);
+  EXPECT_EQ(transport.add_provider("host5"), nullptr);
+  transport.set_provider_encryption("host5", KEY.data());
+#ifdef USE_STATUS_SENSOR
+  binary_sensor::BinarySensor status;
+  transport.set_provider_status_sensor("host5", &status);
+#endif
+  ASSERT_EQ(transport.providers_.size(), std::size(NAMES));
+  for (size_t i = 0; i < std::size(NAMES); i++) {
+    EXPECT_STREQ(transport.providers_[i].name, NAMES[i]);
+    EXPECT_EQ(transport.providers_[i].encryption_key, nullptr);
+#ifdef USE_STATUS_SENSOR
+    EXPECT_EQ(transport.providers_[i].status_sensor, nullptr);
+#endif
+  }
+  EXPECT_EQ(transport.find_provider_("host5"), nullptr);
 }
 
 // --- Ping key tests ---
@@ -70,7 +111,7 @@ TEST(PacketTransportTest, SetProviderEncryption) {
 TEST(PacketTransportTest, PingKeyStoredWhenEncrypted) {
   TestablePacketTransport transport;
   transport.init_for_test("receiver");
-  transport.set_encryption_key(std::vector<uint8_t>(32, 0xAA));
+  transport.set_encryption_key(KEY_AA.data());
 
   auto ping = build_ping_packet("requester", 0xDEADBEEF);
   transport.process_({ping.data(), ping.size()});
@@ -93,7 +134,7 @@ TEST(PacketTransportTest, PingKeyIgnoredWhenNotEncrypted) {
 TEST(PacketTransportTest, PingKeyUpdatedOnRepeat) {
   TestablePacketTransport transport;
   transport.init_for_test("receiver");
-  transport.set_encryption_key(std::vector<uint8_t>(32, 0xAA));
+  transport.set_encryption_key(KEY_AA.data());
 
   auto ping1 = build_ping_packet("host1", 0x1111);
   transport.process_({ping1.data(), ping1.size()});
@@ -109,7 +150,7 @@ TEST(PacketTransportTest, PingKeyUpdatedOnRepeat) {
 TEST(PacketTransportTest, PingKeyMaxLimit) {
   TestablePacketTransport transport;
   transport.init_for_test("receiver");
-  transport.set_encryption_key(std::vector<uint8_t>(32, 0xAA));
+  transport.set_encryption_key(KEY_AA.data());
 
   // Fill to MAX_PING_KEYS (4)
   for (int i = 0; i < 4; i++) {
