@@ -318,6 +318,14 @@ switch:
       - switch.template.publish:
           id: test_switch
           state: !lambda return false;
+  # A delay keeps an Automation, which the next command stops
+  - platform: template
+    id: test_switch_delayed
+    name: "Template Switch Delayed"
+    optimistic: true
+    turn_on_action:
+      - delay: 1s
+      - logger.log: "turn_on_action done"
 
 button:
   - platform: template
@@ -442,6 +450,11 @@ cover:
       - cover.template.publish:
           id: template_cover_actions
           current_operation: IDLE
+    position_action:
+      - delay: 1s
+      - cover.template.publish:
+          id: template_cover_actions
+          position: !lambda "return pos;"
     on_idle:
       # position only
       - cover.control:
@@ -605,6 +618,8 @@ lock:
           state: !lambda "return LOCK_STATE_UNLOCKED;"
     open_action:
       - logger.log: open_action
+      - delay: 1s
+      - logger.log: open_action done
 
 valve:
   - platform: template
@@ -646,6 +661,13 @@ valve:
       - valve.control:
           id: template_valve
           position: !lambda 'return 0.25f;'
+    toggle_action:
+      - logger.log: toggle_action
+    position_action:
+      - delay: 1s
+      - logger.log:
+          format: "position_action %.2f"
+          args: [pos]
     optimistic: true
 
 text:

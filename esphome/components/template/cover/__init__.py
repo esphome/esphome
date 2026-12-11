@@ -79,27 +79,21 @@ async def to_code(config):
             config[CONF_LAMBDA], [], return_type=cg.optional.template(float)
         )
         cg.add(var.set_state_lambda(template_))
-    if CONF_OPEN_ACTION in config:
-        await automation.build_automation(
-            var.get_open_trigger(), [], config[CONF_OPEN_ACTION]
-        )
-    if CONF_CLOSE_ACTION in config:
-        await automation.build_automation(
-            var.get_close_trigger(), [], config[CONF_CLOSE_ACTION]
-        )
-    if CONF_STOP_ACTION in config:
-        await automation.build_automation(
-            var.get_stop_trigger(), [], config[CONF_STOP_ACTION]
-        )
+    if (conf := config.get(CONF_OPEN_ACTION)) is not None:
+        cg.add(var.set_open_action(await automation.build_trigger_target([], conf)))
+    if (conf := config.get(CONF_CLOSE_ACTION)) is not None:
+        cg.add(var.set_close_action(await automation.build_trigger_target([], conf)))
+    if (conf := config.get(CONF_STOP_ACTION)) is not None:
+        cg.add(var.set_stop_action(await automation.build_trigger_target([], conf)))
         cg.add(var.set_has_stop(True))
-    if CONF_TOGGLE_ACTION in config:
-        await automation.build_automation(
-            var.get_toggle_trigger(), [], config[CONF_TOGGLE_ACTION]
-        )
+    if (conf := config.get(CONF_TOGGLE_ACTION)) is not None:
+        cg.add(var.set_toggle_action(await automation.build_trigger_target([], conf)))
         cg.add(var.set_has_toggle(True))
-    if CONF_TILT_ACTION in config:
-        await automation.build_automation(
-            var.get_tilt_trigger(), [(float, "tilt")], config[CONF_TILT_ACTION]
+    if (conf := config.get(CONF_TILT_ACTION)) is not None:
+        cg.add(
+            var.set_tilt_action(
+                await automation.build_trigger_target([(float, "tilt")], conf)
+            )
         )
         cg.add(var.set_has_tilt(True))
     if CONF_TILT_LAMBDA in config:
@@ -107,14 +101,16 @@ async def to_code(config):
             config[CONF_TILT_LAMBDA], [], return_type=cg.optional.template(float)
         )
         cg.add(var.set_tilt_lambda(tilt_template_))
-    if CONF_STOP_TILT_ACTION in config:
-        await automation.build_automation(
-            var.get_stop_tilt_trigger(), [], config[CONF_STOP_TILT_ACTION]
+    if (conf := config.get(CONF_STOP_TILT_ACTION)) is not None:
+        cg.add(
+            var.set_stop_tilt_action(await automation.build_trigger_target([], conf))
         )
         cg.add(var.set_has_stop_tilt(True))
-    if CONF_POSITION_ACTION in config:
-        await automation.build_automation(
-            var.get_position_trigger(), [(float, "pos")], config[CONF_POSITION_ACTION]
+    if (conf := config.get(CONF_POSITION_ACTION)) is not None:
+        cg.add(
+            var.set_position_action(
+                await automation.build_trigger_target([(float, "pos")], conf)
+            )
         )
         cg.add(var.set_has_position(True))
     else:

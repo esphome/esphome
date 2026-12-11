@@ -18,11 +18,11 @@ class TemplateValve final : public valve::Valve, public Component {
   TemplateValve();
 
   template<typename F> void set_state_lambda(F &&f) { this->state_f_.set(std::forward<F>(f)); }
-  Trigger<> *get_open_trigger();
-  Trigger<> *get_close_trigger();
-  Trigger<> *get_stop_trigger();
-  Trigger<> *get_toggle_trigger();
-  Trigger<float> *get_position_trigger();
+  void set_open_action(TriggerTarget<> target) { this->open_action_ = target; }
+  void set_close_action(TriggerTarget<> target) { this->close_action_ = target; }
+  void set_stop_action(TriggerTarget<> target) { this->stop_action_ = target; }
+  void set_toggle_action(TriggerTarget<> target) { this->toggle_action_ = target; }
+  void set_position_action(TriggerTarget<float> target) { this->position_action_ = target; }
   void set_optimistic(bool optimistic) { this->optimistic_ = optimistic; }
   void set_assumed_state(bool assumed_state) { this->assumed_state_ = assumed_state; }
   void set_has_stop(bool has_stop) { this->has_stop_ = has_stop; }
@@ -39,20 +39,20 @@ class TemplateValve final : public valve::Valve, public Component {
  protected:
   void control(const valve::ValveCall &call) override;
   valve::ValveTraits get_traits() override;
-  void stop_prev_trigger_();
+  void stop_prev_action_();
 
   TemplateValveRestoreMode restore_mode_{VALVE_NO_RESTORE};
   TemplateLambda<float> state_f_;
   bool assumed_state_{false};
   bool optimistic_{false};
-  Trigger<> open_trigger_;
-  Trigger<> close_trigger_;
+  TriggerTarget<> open_action_;
+  TriggerTarget<> close_action_;
   bool has_stop_{false};
   bool has_toggle_{false};
-  Trigger<> stop_trigger_;
-  Trigger<> toggle_trigger_;
-  Trigger<> *prev_command_trigger_{nullptr};
-  Trigger<float> position_trigger_;
+  TriggerTarget<> stop_action_;
+  TriggerTarget<> toggle_action_;
+  TriggerTarget<> prev_command_action_;
+  TriggerTarget<float> position_action_;
   bool has_position_{false};
 };
 

@@ -56,18 +56,12 @@ async def to_code(config):
             config[CONF_LAMBDA], [], return_type=cg.optional.template(lock.LockState)
         )
         cg.add(var.set_state_lambda(template_))
-    if CONF_UNLOCK_ACTION in config:
-        await automation.build_automation(
-            var.get_unlock_trigger(), [], config[CONF_UNLOCK_ACTION]
-        )
-    if CONF_LOCK_ACTION in config:
-        await automation.build_automation(
-            var.get_lock_trigger(), [], config[CONF_LOCK_ACTION]
-        )
-    if CONF_OPEN_ACTION in config:
-        await automation.build_automation(
-            var.get_open_trigger(), [], config[CONF_OPEN_ACTION]
-        )
+    if (conf := config.get(CONF_UNLOCK_ACTION)) is not None:
+        cg.add(var.set_unlock_action(await automation.build_trigger_target([], conf)))
+    if (conf := config.get(CONF_LOCK_ACTION)) is not None:
+        cg.add(var.set_lock_action(await automation.build_trigger_target([], conf)))
+    if (conf := config.get(CONF_OPEN_ACTION)) is not None:
+        cg.add(var.set_open_action(await automation.build_trigger_target([], conf)))
     cg.add(var.traits.set_supports_open(CONF_OPEN_ACTION in config))
     cg.add(var.traits.set_assumed_state(config[CONF_ASSUMED_STATE]))
     cg.add(var.set_optimistic(config[CONF_OPTIMISTIC]))

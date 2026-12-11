@@ -49,11 +49,6 @@ void TemplateValve::loop() {
 
 float TemplateValve::get_setup_priority() const { return setup_priority::HARDWARE; }
 
-Trigger<> *TemplateValve::get_open_trigger() { return &this->open_trigger_; }
-Trigger<> *TemplateValve::get_close_trigger() { return &this->close_trigger_; }
-Trigger<> *TemplateValve::get_stop_trigger() { return &this->stop_trigger_; }
-Trigger<> *TemplateValve::get_toggle_trigger() { return &this->toggle_trigger_; }
-
 void TemplateValve::dump_config() {
   LOG_VALVE("", "Template Valve", this);
   ESP_LOGCONFIG(TAG,
@@ -64,30 +59,30 @@ void TemplateValve::dump_config() {
 
 void TemplateValve::control(const ValveCall &call) {
   if (call.get_stop()) {
-    this->stop_prev_trigger_();
-    this->stop_trigger_.trigger();
-    this->prev_command_trigger_ = &this->stop_trigger_;
+    this->stop_prev_action_();
+    this->stop_action_.trigger();
+    this->prev_command_action_ = this->stop_action_;
     this->publish_state();
   }
   if (call.get_toggle().has_value()) {
-    this->stop_prev_trigger_();
-    this->toggle_trigger_.trigger();
-    this->prev_command_trigger_ = &this->toggle_trigger_;
+    this->stop_prev_action_();
+    this->toggle_action_.trigger();
+    this->prev_command_action_ = this->toggle_action_;
     this->publish_state();
   }
   auto pos_val = call.get_position();
   if (pos_val.has_value()) {
     auto pos = *pos_val;
-    this->stop_prev_trigger_();
+    this->stop_prev_action_();
 
     if (pos == VALVE_OPEN) {
-      this->open_trigger_.trigger();
-      this->prev_command_trigger_ = &this->open_trigger_;
+      this->open_action_.trigger();
+      this->prev_command_action_ = this->open_action_;
     } else if (pos == VALVE_CLOSED) {
-      this->close_trigger_.trigger();
-      this->prev_command_trigger_ = &this->close_trigger_;
+      this->close_action_.trigger();
+      this->prev_command_action_ = this->close_action_;
     } else {
-      this->position_trigger_.trigger(pos);
+      this->position_action_.trigger(pos);
     }
 
     if (this->optimistic_) {
@@ -107,13 +102,9 @@ ValveTraits TemplateValve::get_traits() {
   return traits;
 }
 
-Trigger<float> *TemplateValve::get_position_trigger() { return &this->position_trigger_; }
-
-void TemplateValve::stop_prev_trigger_() {
-  if (this->prev_command_trigger_ != nullptr) {
-    this->prev_command_trigger_->stop_action();
-    this->prev_command_trigger_ = nullptr;
-  }
+void TemplateValve::stop_prev_action_() {
+  this->prev_command_action_.stop_action();
+  this->prev_command_action_ = {};
 }
 
 }  // namespace esphome::template_

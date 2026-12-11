@@ -67,27 +67,21 @@ async def to_code(config):
             lambda_config, [], return_type=cg.optional.template(float)
         )
         cg.add(var.set_state_lambda(template_))
-    if open_action_config := config.get(CONF_OPEN_ACTION):
-        await automation.build_automation(
-            var.get_open_trigger(), [], open_action_config
-        )
-    if close_action_config := config.get(CONF_CLOSE_ACTION):
-        await automation.build_automation(
-            var.get_close_trigger(), [], close_action_config
-        )
-    if stop_action_config := config.get(CONF_STOP_ACTION):
-        await automation.build_automation(
-            var.get_stop_trigger(), [], stop_action_config
-        )
+    if (conf := config.get(CONF_OPEN_ACTION)) is not None:
+        cg.add(var.set_open_action(await automation.build_trigger_target([], conf)))
+    if (conf := config.get(CONF_CLOSE_ACTION)) is not None:
+        cg.add(var.set_close_action(await automation.build_trigger_target([], conf)))
+    if (conf := config.get(CONF_STOP_ACTION)) is not None:
+        cg.add(var.set_stop_action(await automation.build_trigger_target([], conf)))
         cg.add(var.set_has_stop(True))
-    if toggle_action_config := config.get(CONF_TOGGLE_ACTION):
-        await automation.build_automation(
-            var.get_toggle_trigger(), [], toggle_action_config
-        )
+    if (conf := config.get(CONF_TOGGLE_ACTION)) is not None:
+        cg.add(var.set_toggle_action(await automation.build_trigger_target([], conf)))
         cg.add(var.set_has_toggle(True))
-    if position_action_config := config.get(CONF_POSITION_ACTION):
-        await automation.build_automation(
-            var.get_position_trigger(), [(float, "pos")], position_action_config
+    if (conf := config.get(CONF_POSITION_ACTION)) is not None:
+        cg.add(
+            var.set_position_action(
+                await automation.build_trigger_target([(float, "pos")], conf)
+            )
         )
         cg.add(var.set_has_position(True))
     else:
