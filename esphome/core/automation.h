@@ -837,7 +837,8 @@ enum class TriggerTargetOp {
   TRIGGER_TARGET_OP_IS_RUNNING,  // RunningTriggerTarget only; its functions answer it before the adapters
 };
 
-/// Runs or stops a kept Automation; one copy per argument list, which trigger_target_automation() calls.
+/// Runs or stops a kept Automation; one copy per argument list, shared by trigger_target_automation() and
+/// trigger_target_automation_running().
 /// `x` is not deduced, so Automation<const int> matches.
 template<typename... Ts>
 void trigger_target_run_automation(Automation<Ts...> *automation, TriggerTargetOp op,
