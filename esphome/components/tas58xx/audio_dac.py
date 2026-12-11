@@ -1,5 +1,9 @@
+import cmath
+from collections.abc import Callable
 from dataclasses import dataclass
+from fractions import Fraction
 import logging
+import math
 
 from esphome import automation, pins
 from esphome.automation import maybe_simple_id
@@ -12,7 +16,14 @@ from esphome.components.const import (
     CONF_VOLUME_MIN_DB,
 )
 import esphome.config_validation as cv
-from esphome.const import CONF_ENABLE_PIN, CONF_ID, CONF_MODEL
+from esphome.const import (
+    CONF_CHANNEL,
+    CONF_ENABLE_PIN,
+    CONF_ID,
+    CONF_MODEL,
+    CONF_UPDATE_INTERVAL,
+    SCHEDULER_DONT_RUN,
+)
 from esphome.cpp_generator import MockObj
 from esphome.types import ConfigType
 
@@ -21,17 +32,22 @@ _LOGGER = logging.getLogger(__name__)
 DEPENDENCIES = ["i2c"]
 
 CONF_ANALOG_GAIN = "analog_gain"
+CONF_COEFFICIENTS = "coefficients"
 CONF_DAC_MODE = "dac_mode"
+CONF_DSP_FILTERS = "dsp_filters"
 CONF_FAULT_OUTPUT = "fault_output"
 CONF_IGNORE_ENABLE_PIN_WARNING = "ignore_enable_pin_warning"
 CONF_MIXER_MODE = "mixer_mode"
+CONF_RAW_BIQUADS = "raw_biquads"
 CONF_TAS58XX_ID = "tas58xx_id"
+CONF_WORDS = "words"
 
 DAC_TAS5805M = "tas5805m"
 DAC_TAS5825M = "tas5825m"
 
 tas58xx_ns = cg.esphome_ns.namespace("tas58xx")
 TAS58xx = tas58xx_ns.class_("TAS58xx", AudioDac, cg.PollingComponent, i2c.I2CDevice)
+RawBiquad = tas58xx_ns.struct("RawBiquad")
 
 DacMode = tas58xx_ns.enum("DacMode")
 DAC_MODES = DacMode.options("btl", "pbtl", prefix="DAC_MODE_")
@@ -45,6 +61,23 @@ Modulation = tas58xx_ns.enum("Modulation")
 MODULATIONS = Modulation.options("bd_mode", "1spw_mode", prefix="MODULATION_")
 
 FAULT_OUTPUT_NONE = "none"
+
+CHANNEL_LEFT = "left"
+CHANNEL_RIGHT = "right"
+CHANNEL_BOTH = "both"
+BIQUAD_VALUE_NAMES = ("b0", "b1", "b2", "a1", "a2")
+BIQUADS_PER_CHANNEL = 15  # same as TAS58XX_BIQUADS_PER_CHANNEL in tas58xx.h
+# The raw biquad does not apply to that channel; same as NO_BQ in tas58xx.h
+NO_BQ = 0xFF
+# 5.27 fixed point as the TI tuning software packs it
+COEFFICIENT_LIMIT = 16.0
+COEFFICIENT_UNIT = (2**31 - 1) / COEFFICIENT_LIMIT
+# The DSP reads a word as word / 2^27
+WORD_ONE = 1 << 27
+WORD_MAX = 0xFFFFFFFF
+# The DSP runs at 96 kHz whatever the input rate (TI process flows SLOA263A, SLAA786A)
+DESIGN_SAMPLE_RATE = 96000.0
+BOOST_LIMIT_DB = 0.1
 
 
 @dataclass(frozen=True)
@@ -97,6 +130,191 @@ def _analog_gain_validator(model: Model):
     return validator
 
 
+def _five_values(key: str, validator: Callable) -> Callable:
+    def length(value: list) -> list:
+        if len(value) != len(BIQUAD_VALUE_NAMES):
+            raise cv.Invalid(f"{key} must have exactly 5 values: b0 b1 b2 a1 a2")
+        return value
+
+    return cv.All(cv.ensure_list(validator), length)
+
+
+RAW_BIQUAD_SCHEMA = cv.All(
+    cv.Schema(
+        {
+            cv.Optional(CONF_COEFFICIENTS): _five_values(
+                CONF_COEFFICIENTS,
+                cv.float_range(min=-COEFFICIENT_LIMIT, max=COEFFICIENT_LIMIT),
+            ),
+            cv.Optional(CONF_WORDS): _five_values(
+                CONF_WORDS, cv.int_range(min=0, max=WORD_MAX)
+            ),
+            cv.Optional(CONF_CHANNEL): cv.one_of(
+                CHANNEL_LEFT, CHANNEL_RIGHT, CHANNEL_BOTH, lower=True
+            ),
+        }
+    ),
+    cv.has_exactly_one_key(CONF_COEFFICIENTS, CONF_WORDS),
+)
+
+DSP_FILTERS_SCHEMA: cv.Schema = cv.Schema(
+    {
+        cv.Optional(CONF_RAW_BIQUADS): cv.ensure_list(RAW_BIQUAD_SCHEMA),
+    }
+)
+RAW_BIQUADS_PATH: tuple[str, str] = (CONF_DSP_FILTERS, CONF_RAW_BIQUADS)
+
+
+def pack_coefficient(value: float) -> int:
+    """One coefficient as the DSP's 32-bit word"""
+    scaled = value * COEFFICIENT_UNIT
+    word = math.floor(abs(scaled) + 0.5)
+    return (word if scaled >= 0 else -word) & WORD_MAX
+
+
+def decode_word(word: int) -> float:
+    return (word - (1 << 32) if word & 0x80000000 else word) / WORD_ONE
+
+
+def raw_biquad_words(entry: ConfigType) -> list[int]:
+    """Raw biquads as packed coefficients, or the words as given"""
+    if CONF_WORDS in entry:
+        return list(entry[CONF_WORDS])
+    return [pack_coefficient(value) for value in entry[CONF_COEFFICIENTS]]
+
+
+def _phi_terms(
+    x0: Fraction, x1: Fraction, x2: Fraction
+) -> tuple[Fraction, Fraction, Fraction]:
+    """|x0 + x1 z^-1 + x2 z^-2|^2 on the unit circle as k0 + k1 phi + k2 phi^2, phi = sin^2(w / 2)"""
+    return ((x0 + x1 + x2) ** 2, -4 * (x0 * x1 + x1 * x2 + 4 * x0 * x2), 16 * x0 * x2)
+
+
+def _stationary_points(
+    n: tuple[Fraction, Fraction, Fraction], d: tuple[Fraction, Fraction, Fraction]
+) -> list[float]:
+    """Values of phi where (N / D)' = 0: N'D - ND' is a quadratic, as the phi^3 terms cancel"""
+    p2 = n[2] * d[1] - n[1] * d[2]
+    p1 = 2 * (n[2] * d[0] - n[0] * d[2])
+    p0 = n[1] * d[0] - n[0] * d[1]
+    if p2 != 0 and p1 * p1 >= 4 * p2 * p0:
+        # Roots as q / p2 and p0 / q: no cancellation
+        q = -(p1 + math.copysign(math.sqrt(p1 * p1 - 4 * p2 * p0), p1)) / 2
+        return [q / p2] + ([p0 / q] if q != 0 else [])
+    if p2 == 0 and p1 != 0:
+        return [float(-p0 / p1)]
+    return []
+
+
+def peak_gain(values: list[float]) -> tuple[float, float]:
+    """Peak gain in dB of a stable biquad (TI signs) from 0 Hz to Nyquist at 96 kHz, and its frequency"""
+    b0, b1, b2, a1, a2 = values
+    # |H|^2 = N(phi) / D(phi), phi = sin^2(w / 2), peaks at a band end or a stationary point. Exact terms: in
+    # floats they cancel near a narrow peak and move the stationary point off it
+    e0, e1, e2, f1, f2 = (Fraction(value) for value in values)
+    # TI signs: the denominator is 1 - a1 z^-1 - a2 z^-2
+    n = _phi_terms(e0, e1, e2)
+    d = _phi_terms(Fraction(1), -f1, -f2)
+    angles = [0.0, math.pi]
+    angles.extend(
+        2 * math.asin(math.sqrt(phi))
+        for phi in _stationary_points(n, d)
+        if 0 <= phi <= 1
+    )
+
+    def gain_squared(w: float) -> float:
+        # On the unit circle, not from N / D, which loses precision near Nyquist
+        z1 = cmath.exp(-1j * w)
+        numerator = abs(b0 + b1 * z1 + b2 * z1 * z1) ** 2
+        return numerator / abs(1 - a1 * z1 - a2 * z1 * z1) ** 2
+
+    w = max(angles, key=gain_squared)
+    gain = gain_squared(w)
+    peak_db = 10 * math.log10(gain) if gain > 0 else -math.inf
+    return peak_db, w * DESIGN_SAMPLE_RATE / (2 * math.pi)
+
+
+def _validate_raw_biquad(
+    entry: ConfigType, number: int, path: list[str | int], pbtl: bool
+) -> None:
+    # Checked on the words the DSP runs; sets channel to both when the filter does not boost
+    values = [decode_word(word) for word in raw_biquad_words(entry)]
+    b0, b1, b2, a1, a2 = values
+    if b0 == 0 and b1 == 0 and b2 == 0:
+        raise cv.Invalid(
+            f"Raw biquad {number} has b0, b1 and b2 all 0, which silences its channel",
+            path,
+        )
+    # TI signs a1 = -A1, a2 = -A2: stable when |a2| < 1 and |a1| < 1 - a2
+    if not (abs(a2) < 1 and abs(a1) < 1 - a2):
+        raise cv.Invalid(
+            f"Raw biquad {number} is unstable: check that a1 and a2 use the TI sign convention",
+            path,
+        )
+    if CONF_CHANNEL not in entry:
+        peak_db, peak_hz = peak_gain(values)
+        if peak_db > BOOST_LIMIT_DB:
+            # PBTL outputs the left channel only
+            channels = CHANNEL_LEFT if pbtl else f"{CHANNEL_LEFT} or {CHANNEL_RIGHT}"
+            raise cv.Invalid(
+                f"Raw biquad {number} has no channel: channel required on a filter that "
+                f"boosts (up to +{peak_db:.1f} dB at {peak_hz:.0f} Hz); on both channels a boost meant for one "
+                f"speaker could damage another; set channel: {channels} (or both, if the boost is meant for "
+                "every speaker)",
+                path,
+            )
+        entry[CONF_CHANNEL] = CHANNEL_BOTH
+
+
+def raw_biquad_bqs(biquads: list[ConfigType], pbtl: bool) -> list[tuple[int, int]]:
+    """Left and right biquad of each entry, in YAML order; NO_BQ where it does not apply."""
+    bqs = []
+    left = right = 0
+    for entry in biquads:
+        channel = entry[CONF_CHANNEL]
+        left_bq = right_bq = NO_BQ
+        if channel in (CHANNEL_LEFT, CHANNEL_BOTH):
+            left_bq, left = left, left + 1
+        # PBTL outputs the left channel only
+        if channel == CHANNEL_RIGHT or (channel == CHANNEL_BOTH and not pbtl):
+            right_bq, right = right, right + 1
+        bqs.append((left_bq, right_bq))
+    return bqs
+
+
+def raw_biquad_counts(bqs: list[tuple[int, int]]) -> tuple[int, int]:
+    """DSP biquads used on the left and right channel"""
+    return tuple(sum(bq[side] != NO_BQ for bq in bqs) for side in (0, 1))
+
+
+def raw_biquads(config: ConfigType) -> list[ConfigType]:
+    """The raw biquad entries under dsp_filters, in YAML order"""
+    return config.get(CONF_DSP_FILTERS, {}).get(CONF_RAW_BIQUADS, [])
+
+
+def validate_raw_biquads(config: ConfigType) -> None:
+    biquads = raw_biquads(config)
+    pbtl = config[CONF_DAC_MODE] == "pbtl"
+    for index, entry in enumerate(biquads):
+        path = [*RAW_BIQUADS_PATH, index]
+        _validate_raw_biquad(entry, index + 1, path, pbtl)
+        if pbtl and entry[CONF_CHANNEL] == CHANNEL_RIGHT:
+            raise cv.Invalid(
+                f"Channel '{CHANNEL_RIGHT}' is not available with {CONF_DAC_MODE} 'pbtl'; PBTL outputs the "
+                "left channel",
+                path + [CONF_CHANNEL],
+            )
+    bqs = raw_biquad_bqs(biquads, pbtl)
+    for channel, count in zip(
+        (CHANNEL_LEFT, CHANNEL_RIGHT), raw_biquad_counts(bqs), strict=True
+    ):
+        if count > BIQUADS_PER_CHANNEL:
+            raise cv.Invalid(
+                f"{channel} channel has {count} raw biquads; the maximum is {BIQUADS_PER_CHANNEL}",
+                [*RAW_BIQUADS_PATH],
+            )
+
+
 def _model_schema(model: Model) -> cv.Schema:
     volume_validator = cv.All(
         cv.decibel,
@@ -129,6 +347,9 @@ def _model_schema(model: Model) -> cv.Schema:
                 cv.Optional(
                     CONF_VOLUME_MAX_DB, default=model.volume_max_db
                 ): volume_validator,
+                cv.Optional(CONF_DSP_FILTERS): cv.All(
+                    cv.only_on_esp32, DSP_FILTERS_SCHEMA
+                ),
             }
         )
         .extend(cv.polling_component_schema("1s"))
@@ -161,6 +382,20 @@ def _validate_config(config: ConfigType) -> ConfigType:
             CONF_ENABLE_PIN,
             CONF_IGNORE_ENABLE_PIN_WARNING,
         )
+    validate_raw_biquads(config)
+    return config
+
+
+def _check_update_interval(config: ConfigType) -> ConfigType:
+    # update() is needed to retry a failed EQ write
+    if (
+        raw_biquads(config)
+        and config[CONF_UPDATE_INTERVAL].total_milliseconds == SCHEDULER_DONT_RUN
+    ):
+        raise cv.Invalid(
+            f"{CONF_UPDATE_INTERVAL}: never is not allowed with DSP filters; set a valid {CONF_UPDATE_INTERVAL}",
+            path=[CONF_UPDATE_INTERVAL],
+        )
     return config
 
 
@@ -171,6 +406,7 @@ CONFIG_SCHEMA = cv.All(
         lower=True,
     ),
     _validate_config,
+    _check_update_interval,
 )
 
 
@@ -199,3 +435,17 @@ async def to_code(config: ConfigType) -> None:
     cg.add(var.set_volume_min_db(config[CONF_VOLUME_MIN_DB]))
     cg.add(var.set_volume_max_db(config[CONF_VOLUME_MAX_DB]))
     await cg.add_pin(var.set_enable_pin, config.get(CONF_ENABLE_PIN))
+
+    if not (biquads := raw_biquads(config)):
+        return
+    cg.add_define("USE_TAS58XX_RAW_BIQUADS")
+    storage = cg.static_storage(config[CONF_ID], RawBiquad, len(biquads))
+    cg.add(var.set_raw_biquad_storage(storage))
+    bqs = raw_biquad_bqs(biquads, config[CONF_DAC_MODE] == "pbtl")
+    for entry, (left_bq, right_bq) in zip(biquads, bqs, strict=True):
+        words = cg.ArrayInitializer(
+            *(cg.RawExpression(f"0x{word:08X}") for word in raw_biquad_words(entry))
+        )
+        cg.add(var.add_raw_biquad(left_bq, right_bq, words))
+    # DSP biquads used per channel, for the logs
+    cg.add(var.set_raw_biquad_counts(*raw_biquad_counts(bqs)))
