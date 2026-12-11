@@ -47,6 +47,7 @@ class LWIPRawCommon {
   int setsockopt(int level, int optname, const void *optval, socklen_t optlen);
 
   int get_fd() const { return -1; }
+  bool is_open() const { return this->pcb_ != nullptr; }
 
  protected:
   int ip2sockaddr_(ip_addr_t *ip, uint16_t port, struct sockaddr *name, socklen_t *addrlen);
@@ -164,10 +165,15 @@ static_assert(sizeof(LWIPRawImpl) == sizeof(LWIPRawCommon) + sizeof(pbuf *) + si
 /// Separate from LWIPRawImpl — no virtual dispatch needed.
 class LWIPRawListenImpl : public LWIPRawCommon {
  public:
-  using LWIPRawCommon::LWIPRawCommon;
+  /// A closed listener, for storage the owner keeps (a member) instead of the heap; open() fills it.
+  LWIPRawListenImpl() : LWIPRawCommon(0, nullptr) {}
   ~LWIPRawListenImpl();
 
-  void init();
+  /// Opens a new pcb in this object, closing any listener it holds; false with errno set on failure.
+  /// Raw pcbs need no loop monitoring.
+  bool open(int domain, int type, int protocol, bool monitor_loop);
+  /// Also drops connections still waiting to be accepted, so the object can be opened again.
+  int close();
 
   // Intentionally unlocked — polling check, see LWIPRawImpl::ready() comment.
   bool ready() const { return this->accepted_socket_count_ > 0; }

@@ -17,7 +17,9 @@ namespace esphome::socket {
 
 class LwIPSocketImpl {
  public:
-  LwIPSocketImpl(int fd, bool monitor_loop = false);
+  /// A closed socket, for storage the owner keeps (a member) instead of the heap; open() fills it.
+  LwIPSocketImpl() = default;
+  LwIPSocketImpl(int fd, bool monitor_loop = false) { this->attach_(fd, monitor_loop); }
   ~LwIPSocketImpl();
   LwIPSocketImpl(const LwIPSocketImpl &) = delete;
   LwIPSocketImpl &operator=(const LwIPSocketImpl &) = delete;
@@ -37,6 +39,9 @@ class LwIPSocketImpl {
   }
 
   int bind(const struct sockaddr *addr, socklen_t addrlen) { return lwip_bind(this->fd_, addr, addrlen); }
+  /// Opens a new socket in this object, closing any socket it holds; false with errno set on failure.
+  bool open(int domain, int type, int protocol, bool monitor_loop);
+  bool is_open() const { return this->fd_ >= 0; }
   int close();
   int shutdown(int how) { return lwip_shutdown(this->fd_, how); }
 
@@ -88,6 +93,8 @@ class LwIPSocketImpl {
   uint16_t get_rx_dropped() const { return 0; }
 
  protected:
+  void attach_(int fd, bool monitor_loop);
+
   // fd_ < 0 means "not open" — used both pre-open (initial state) and post-close. This
   // replaces a separate closed_ flag: close() sets fd_ = -1 after lwip_close(), and the
   // destructor / double-close path just check fd_ < 0.
