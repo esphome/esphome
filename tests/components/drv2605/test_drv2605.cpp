@@ -194,7 +194,7 @@ TEST_F(DRV2605Test, StopEndsPlayback) {
 TEST_F(DRV2605Test, PlaybackWaitsForCalibration) {
   this->haptic_.setup();
   this->haptic_.play_effect(47);
-  EXPECT_FALSE(this->haptic_.is_playing());
+  EXPECT_TRUE(this->haptic_.is_playing());
   EXPECT_EQ(this->reg_(DRV2605_REG_SEQUENCE), 0);
   this->bus_.finish();
   this->poll_();
@@ -202,6 +202,19 @@ TEST_F(DRV2605Test, PlaybackWaitsForCalibration) {
   EXPECT_TRUE(this->haptic_.is_playing());
   EXPECT_EQ(this->reg_(DRV2605_REG_SEQUENCE), 47);
   EXPECT_EQ(this->reg_(DRV2605_REG_MODE), DRV2605_MODE_INTERNAL_TRIGGER);
+}
+
+TEST_F(DRV2605Test, StopDuringCalibrationDropsThePendingEffect) {
+  this->haptic_.setup();
+  this->haptic_.play_effect(47);
+  this->haptic_.stop();
+  EXPECT_FALSE(this->haptic_.is_playing());
+  EXPECT_TRUE(this->haptic_.is_calibrating());
+  this->bus_.finish();
+  this->poll_();
+  EXPECT_FALSE(this->haptic_.is_playing());
+  EXPECT_EQ(this->reg_(DRV2605_REG_SEQUENCE), 0);
+  EXPECT_EQ(this->reg_(DRV2605_REG_MODE), DRV2605_MODE_STANDBY);
 }
 
 TEST_F(DRV2605Test, SequenceWithAnEffectOutsideTheLibraryIsIgnored) {

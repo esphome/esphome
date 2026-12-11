@@ -157,6 +157,7 @@ void DRV2605Component::play_sequence(const uint8_t *data, size_t len) {
 }
 
 void DRV2605Component::stop() {
+  this->pending_length_ = 0;
   if (this->state_ != State::PLAYING) {
     return;
   }

@@ -32,11 +32,11 @@ SEQUENCE_LENGTH = 8
 SEQUENCE_WAIT = 0x80
 MAX_WAIT_MS = 1270
 
-# Volts per register step, from the DRV2605L datasheet
-ERM_RATED_STEP = 21.18e-3
-ERM_OVERDRIVE_STEP = 21.64e-3
+# Volts per register step, from the DRV2605L datasheet. An ERM is driven open loop (the chip's default),
+# where OD_CLAMP sets the drive level; an LRA is driven closed loop, where OD_CLAMP is the peak clamp.
+ERM_OVERDRIVE_STEP = 21.59e-3
 LRA_RATED_STEP = 20.58e-3
-LRA_OVERDRIVE_STEP = 21.32e-3
+LRA_OVERDRIVE_STEP = 21.22e-3
 # The back-EMF sample time at its default, 300 us
 SAMPLE_TIME_S = 300e-6
 
@@ -53,24 +53,24 @@ def _validate_config(config: ConfigType) -> ConfigType:
         raise cv.Invalid(
             "resonant_frequency is only for an LRA actuator", [CONF_RESONANT_FREQUENCY]
         )
-    if (
-        lra
-        and CONF_RESONANT_FREQUENCY not in config
-        and (CONF_RATED_VOLTAGE in config or CONF_OVERDRIVE_VOLTAGE in config)
-    ):
+    if CONF_RATED_VOLTAGE in config and not lra:
         raise cv.Invalid(
-            "An LRA actuator's voltages need its resonant_frequency",
+            "rated_voltage is only for an LRA actuator; an ERM is driven at its overdrive_voltage",
+            [CONF_RATED_VOLTAGE],
+        )
+    config.setdefault(CONF_AUTO_CALIBRATE, lra)
+    if lra and CONF_RATED_VOLTAGE in config and CONF_RESONANT_FREQUENCY not in config:
+        raise cv.Invalid(
+            "An LRA actuator's rated_voltage needs its resonant_frequency",
             [CONF_RESONANT_FREQUENCY],
         )
     values = register_values(config)
-    for key, conf in (
-        ("rated_voltage", CONF_RATED_VOLTAGE),
-        ("overdrive_clamp", CONF_OVERDRIVE_VOLTAGE),
-    ):
-        if values.get(key, 0) > 255:
-            limit = config[conf] * 255 / values[key]
-            which = "an LRA at this resonant_frequency" if lra else "an ERM"
-            raise cv.Invalid(f"{conf} can be at most {limit:.2f}V for {which}", [conf])
+    if values.get("overdrive_clamp", 0) > 255:
+        limit = 255 * LRA_OVERDRIVE_STEP
+        raise cv.Invalid(
+            f"overdrive_voltage can be at most {limit:.2f}V for an LRA",
+            [CONF_OVERDRIVE_VOLTAGE],
+        )
     return config
 
 
@@ -92,7 +92,7 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_RESONANT_FREQUENCY): cv.All(
                 cv.frequency, cv.Range(min=125, max=300)
             ),
-            cv.Optional(CONF_AUTO_CALIBRATE, default=True): cv.boolean,
+            cv.Optional(CONF_AUTO_CALIBRATE): cv.boolean,
         }
     )
     .extend(cv.COMPONENT_SCHEMA)
@@ -111,19 +111,16 @@ def register_values(config: ConfigType) -> dict[str, int]:
     rated = config.get(CONF_RATED_VOLTAGE)
     overdrive = config.get(CONF_OVERDRIVE_VOLTAGE)
     if config[CONF_ACTUATOR] == ACTUATOR_ERM:
-        if rated is not None:
-            values["rated_voltage"] = _register(rated, ERM_RATED_STEP)
         if overdrive is not None:
             values["overdrive_clamp"] = _register(overdrive, ERM_OVERDRIVE_STEP)
         return values
+    if overdrive is not None:
+        values["overdrive_clamp"] = _register(overdrive, LRA_OVERDRIVE_STEP)
     if (frequency := config.get(CONF_RESONANT_FREQUENCY)) is None:
         return values
     if rated is not None:
         scale = math.sqrt(1 - (4 * SAMPLE_TIME_S + 300e-6) * frequency)
         values["rated_voltage"] = _register(rated * scale, LRA_RATED_STEP)
-    if overdrive is not None:
-        scale = math.sqrt(1 - frequency * 800e-6)
-        values["overdrive_clamp"] = _register(overdrive / scale, LRA_OVERDRIVE_STEP)
     # Half the resonant period, as 0.5 ms plus 0.1 ms steps, up to the register's 3.6 ms
     half_period_ms = 500 / frequency
     values["drive_time"] = max(0, min(31, round((half_period_ms - 0.5) / 0.1)))

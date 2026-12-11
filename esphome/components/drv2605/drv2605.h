@@ -61,7 +61,8 @@ class DRV2605Component final : public Component, public i2c::I2CDevice {
   /// A sequence asked for during calibration plays once calibration ends.
   void play_sequence(const uint8_t *data, size_t len);
   void stop();
-  bool is_playing() const { return this->state_ == State::PLAYING; }
+  // True also while a sequence waits for calibration to end
+  bool is_playing() const { return this->state_ == State::PLAYING || this->pending_length_ != 0; }
   bool is_calibrating() const { return this->state_ == State::CALIBRATING; }
 
  protected:
