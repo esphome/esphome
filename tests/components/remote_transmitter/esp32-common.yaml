@@ -2,6 +2,10 @@ remote_transmitter:
   - id: xmitr
     pin: ${pin}
     carrier_duty_percent: 50%
+    on_transmit:
+      - logger.log: Transmitting
+    on_complete:
+      - logger.log: Transmit complete
     non_blocking: true
     clock_resolution: ${clock_resolution}
     rmt_symbols: ${rmt_symbols}
