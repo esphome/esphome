@@ -465,10 +465,11 @@ TfLiteStatus TFLiteMicroHelper::invoke_locked_() {
     ESP_LOGE(TAG, "Cannot invoke -- model not loaded");
     return kTfLiteError;
   }
-  InvokeLock invoke_lock;
+  InvokeLock invoke_lock(!this->on_main_task_());
   if (!invoke_lock.acquired()) {
-    // A log emitted by a kernel can run an automation that invokes another model.
-    ESP_LOGE(TAG, "Cannot invoke a model while this task is invoking another one");
+    // Busy on the main task, which does not wait for another task's inference, or a log emitted by a kernel
+    // ran an automation that invokes another model.
+    ESP_LOGE(TAG, "Cannot invoke a model while another one is being invoked");
     return kTfLiteError;
   }
   // The invocation overwrites the output, so the stored result no longer describes it.
@@ -796,9 +797,9 @@ void TFLiteMicroHelper::debug_test_parameters(const std::vector<std::vector<uint
     return;
   }
   // Held for the whole sweep, so other models wait until it ends.
-  InvokeLock invoke_lock;
+  InvokeLock invoke_lock(!this->on_main_task_());
   if (!invoke_lock.acquired()) {
-    ESP_LOGE(TAG, "Cannot sweep the parameters while this task is invoking a model");
+    ESP_LOGE(TAG, "Cannot sweep the parameters while a model is being invoked");
     return;
   }
   this->last_result_ = ProcessedOutput{0.0f, 0.0f, false};

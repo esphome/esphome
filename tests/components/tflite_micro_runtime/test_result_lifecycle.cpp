@@ -530,6 +530,24 @@ TEST_F(ResultLifecycleTest, TheMainTaskGettersDoNotWaitForABusyModel) {
   EXPECT_GT(this->helper.get_model_size_bytes(), 0u);
 }
 
+TEST_F(ResultLifecycleTest, TheMainTaskDoesNotWaitForAnotherTasksInvocation) {
+  std::atomic<bool> held{false};
+  std::atomic<bool> release{false};
+  // Stands for a worker inside another model's invoke() or a parameter sweep.
+  std::thread worker([&]() {
+    tflite_invoke_lock::InvokeLock lock;
+    held = true;
+    while (!release)
+      std::this_thread::yield();
+  });
+  while (!held)
+    std::this_thread::yield();
+  EXPECT_EQ(this->helper.invoke(), kTfLiteError);  // returns instead of waiting
+  release = true;
+  worker.join();
+  EXPECT_EQ(this->helper.invoke(), kTfLiteOk);
+}
+
 TEST_F(ResultLifecycleTest, SetupIsTriedAgainWhileAnotherTaskHoldsTheModel) {
   for (bool deferred : {false, true}) {
     TFLiteMicroHelper busy;
