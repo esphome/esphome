@@ -1,0 +1,38 @@
+esphome:
+  name: light-effect-stops-itself
+host:
+api:
+logger:
+  level: DEBUG
+
+switch:
+  - platform: template
+    name: "Obstacle"
+    id: obstacle
+    optimistic: true
+
+output:
+  - platform: template
+    id: test_output
+    type: binary
+    write_action:
+      - lambda: ""
+
+# The effect turns its own light off when the obstacle is on, so its last step must not run
+light:
+  - platform: binary
+    name: "Test Light"
+    id: test_light
+    output: test_output
+    on_turn_off:
+      - logger.log: "LIGHT OFF"
+    effects:
+      - automation:
+          name: "Check"
+          sequence:
+            - if:
+                condition:
+                  switch.is_on: obstacle
+                then:
+                  - light.turn_off: test_light
+            - logger.log: "EFFECT REST"
