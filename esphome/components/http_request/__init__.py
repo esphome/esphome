@@ -395,26 +395,27 @@ async def http_request_action_to_code(
     for value in config.get(CONF_COLLECT_HEADERS, []):
         cg.add(var.add_collect_header(value.lower()))
 
-    if response_conf := config.get(CONF_ON_RESPONSE):
+    response = (cg.std_shared_ptr.template(HttpContainer), "response")
+    if (response_conf := config.get(CONF_ON_RESPONSE)) is not None:
         if capture_response:
-            await automation.build_automation(
-                var.get_success_trigger_with_response(),
-                [
-                    (cg.std_shared_ptr.template(HttpContainer), "response"),
-                    (cg.std_string_ref, "body"),
-                    *args,
-                ],
-                response_conf,
-            )
+            # The body slot is compiled with USE_HTTP_REQUEST_RESPONSE, set above
+            response_args = [response, (cg.std_string_ref, "body"), *args]
+            setter = var.set_on_response_with_body
         else:
-            await automation.build_automation(
-                var.get_success_trigger(),
-                [(cg.std_shared_ptr.template(HttpContainer), "response"), *args],
-                response_conf,
-            )
+            cg.add_define("USE_HTTP_REQUEST_ON_RESPONSE")
+            response_args = [response, *args]
+            setter = var.set_on_response
+        callback = await automation.build_trigger_callback(
+            response_args, response_conf, params=response_args
+        )
+        cg.add(setter(callback))
 
-    if error_conf := config.get(CONF_ON_ERROR):
-        await automation.build_automation(var.get_error_trigger(), args, error_conf)
+    if (error_conf := config.get(CONF_ON_ERROR)) is not None:
+        cg.add_define("USE_HTTP_REQUEST_ON_ERROR")
+        callback = await automation.build_trigger_callback(
+            args, error_conf, params=args
+        )
+        cg.add(var.set_on_error(callback))
 
     return var
 
