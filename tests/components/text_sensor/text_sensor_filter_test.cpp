@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <iterator>
 #include <string>
 #include <vector>
 
@@ -8,6 +10,25 @@
 #include "esphome/core/application.h"
 
 namespace esphome::text_sensor::testing {
+
+static_assert(!HasLoopOverride<TimeoutFilterLast>::value);
+static_assert(!HasLoopOverride<TimeoutFilterConfigured>::value);
+static_assert(!HasLoopOverride<TimeoutThrottleFilter>::value);
+
+/// Runs the filter's poll deadline the way App's poll walk does
+template<typename F> class Driven : public F {
+ public:
+  using F::F;
+  static void run_all(Component *const *first, Component *const *last, uint32_t now) {
+    PollingComponent::run_due_polls(first, last, now);
+  }
+  void run(uint32_t now) {
+    Component *list[] = {this};
+    run_all(list, list + 1, now);
+  }
+  uint32_t deadline() const { return this->next_update_; }
+  bool armed() const { return this->is_poller_armed_(); }
+};
 
 class TextFilterTest : public ::testing::Test {
  protected:
@@ -18,11 +39,6 @@ class TextFilterTest : public ::testing::Test {
     LoopBlockingGuard guard{nullptr, nullptr, now};
     this->sensor_.publish_state(value);
   }
-  static void loop_at(Component &filter, uint32_t now) {
-    LoopBlockingGuard guard{nullptr, nullptr, now};
-    filter.loop();
-  }
-
   TextSensor sensor_;
   std::vector<std::string> seen_;
 };
@@ -49,23 +65,50 @@ TEST_F(TextFilterTest, PrioritizedValuePassesAtOnce) {
 }
 
 TEST_F(TextFilterTest, TimeoutRearmsOnEachValueAndFiresOnce) {
-  TimeoutFilterLast timeout(1000);
+  Driven<TimeoutFilterLast> timeout(1000);
   this->sensor_.add_filter(&timeout);
   this->publish_at_(1000, "a");
   this->publish_at_(1800, "b");
-  loop_at(timeout, 2500);
+  EXPECT_EQ(timeout.deadline(), 2800u);
+  timeout.run(2799);
   EXPECT_EQ(this->seen_, (std::vector<std::string>{"a", "b"}));
-  EXPECT_FALSE(timeout.is_idle());
-  loop_at(timeout, 2800);
+  EXPECT_TRUE(timeout.armed());
+  timeout.run(2800);
   EXPECT_EQ(this->seen_, (std::vector<std::string>{"a", "b", "b"}));
-  EXPECT_TRUE(timeout.is_idle());
+  EXPECT_FALSE(timeout.armed());
+  timeout.run(9000);
+  EXPECT_EQ(this->seen_.size(), 3u);
+}
+
+TEST_F(TextFilterTest, TimeoutNotArmedAtBoot) {
+  Driven<TimeoutFilterLast> timeout(1000);
+  this->sensor_.add_filter(&timeout);
+  timeout.call_setup();
+  EXPECT_FALSE(timeout.armed());
+  timeout.run(9000);
+  EXPECT_TRUE(this->seen_.empty());
+}
+
+// stop_poller() must run before sending, so a value published from the timeout's own send re-arms the filter
+TEST_F(TextFilterTest, TimeoutValuePublishedDuringExpiryRearms) {
+  Driven<TimeoutFilterConfigured> timeout(1000, "Offline");
+  this->sensor_.add_filter(&timeout);
+  this->sensor_.add_on_state_callback([this](const std::string &state) {
+    if (state == "Offline")
+      this->sensor_.publish_state("back");
+  });
+  this->publish_at_(1000, "a");
+  timeout.run(2000);
+  EXPECT_EQ(this->seen_, (std::vector<std::string>{"a", "Offline", "back"}));
+  EXPECT_TRUE(timeout.armed());
+  EXPECT_EQ(timeout.deadline(), 3000u);
 }
 
 TEST_F(TextFilterTest, TimeoutSendsTheConfiguredValue) {
-  TimeoutFilterConfigured timeout(1000, "Offline");
+  Driven<TimeoutFilterConfigured> timeout(1000, "Offline");
   this->sensor_.add_filter(&timeout);
   this->publish_at_(1000, "a");
-  loop_at(timeout, 2000);
+  timeout.run(2000);
   EXPECT_EQ(this->seen_, (std::vector<std::string>{"a", "Offline"}));
 }
 
@@ -81,11 +124,11 @@ TEST_F(TextFilterTest, EveryFilterRunsInOrderThenTheSensorGetsTheValue) {
 
 // A timeout that is not the last filter sends its value on through the rest of the chain
 TEST_F(TextFilterTest, TimeoutBeforeTheLastSendsThroughTheChain) {
-  TimeoutFilterConfigured timeout(1000, "offline");
+  Driven<TimeoutFilterConfigured> timeout(1000, "offline");
   ToUpperFilter upper;
   this->sensor_.add_filters({&timeout, &upper});
   this->publish_at_(1000, "a");
-  loop_at(timeout, 2000);
+  timeout.run(2000);
   EXPECT_EQ(this->seen_, (std::vector<std::string>{"A", "OFFLINE"}));
 }
 
@@ -135,7 +178,7 @@ TEST_F(TextFilterTest, ReapplyFiltersSkipsRawCallbacks) {
 }
 
 // Feeds the same values to the timeout + throttle chain and to the merged filter
-static std::vector<std::string> run_sequence(std::initializer_list<Filter *> filters, Component &timeout) {
+template<typename T> static std::vector<std::string> run_sequence(std::initializer_list<Filter *> filters, T &timeout) {
   TextSensor sensor;
   std::vector<std::string> seen;
   sensor.add_on_state_callback([&seen](const std::string &state) { seen.push_back(state); });
@@ -144,36 +187,69 @@ static std::vector<std::string> run_sequence(std::initializer_list<Filter *> fil
     LoopBlockingGuard guard{nullptr, nullptr, now};
     sensor.publish_state(value);
   };
-  const auto loop_at = [&timeout](uint32_t now) {
-    LoopBlockingGuard guard{nullptr, nullptr, now};
-    timeout.loop();
-  };
   publish_at(1000, "a");
   publish_at(1200, "b");  // held by the throttle, sent once updates pause
-  loop_at(2200);
+  timeout.run(2200);
   publish_at(2300, "c");
   publish_at(2400, "NA");  // a priority value passes at once
   publish_at(2500, "d");
-  loop_at(3500);
+  timeout.run(3500);
   return seen;
 }
 
 TEST(TextFilterChain, CombinedTimeoutThrottleMatchesTheChain) {
-  TimeoutFilterLast timeout(1000);
+  Driven<TimeoutFilterLast> timeout(1000);
   ThrottleWithPriorityFilter throttle(1000, PRIORITIZED);
   const auto chain = run_sequence({&timeout, &throttle}, timeout);
-  TimeoutThrottleFilter combined(1000, PRIORITIZED);
+  Driven<TimeoutThrottleFilter> combined(1000, PRIORITIZED);
   EXPECT_EQ(run_sequence({&combined}, combined), chain);
   EXPECT_EQ(chain, (std::vector<std::string>{"a", "b", "NA", "d"}));
 }
 
 TEST_F(TextFilterTest, CombinedWithoutPriorityIsAPlainThrottle) {
-  TimeoutThrottleFilter combined(1000, nullptr);
+  Driven<TimeoutThrottleFilter> combined(1000, nullptr);
   this->sensor_.add_filter(&combined);
   this->publish_at_(1000, "a");
   this->publish_at_(1300, "NA");
-  loop_at(combined, 2300);
+  combined.run(2300);
   EXPECT_EQ(this->seen_, (std::vector<std::string>{"a", "NA"}));
+}
+
+// A polled text sensor like template: its filters are registered before it
+class PolledTextSensor : public TextSensor, public PollingComponent {
+ public:
+  explicit PolledTextSensor(uint32_t interval) : PollingComponent(interval) {}
+  void update() override { this->publish_state("fresh"); }
+  float get_setup_priority() const override { return setup_priority::HARDWARE; }
+  void arm_at(uint32_t deadline) { this->arm_poller_(deadline); }
+};
+
+// The producer's poll due at the timeout's own deadline runs first, so the timeout re-arms instead of firing
+template<typename F, typename... Args> void expect_fresh_value_on_coincident_deadline(Args... args) {
+  PolledTextSensor sensor(1000);
+  Driven<F> timeout(1000, args...);
+  sensor.add_filter(&timeout);
+  std::vector<std::string> seen;
+  sensor.add_on_state_callback([&seen](const std::string &state) { seen.push_back(state); });
+  {
+    LoopBlockingGuard guard{nullptr, nullptr, 1000};
+    sensor.publish_state("a");
+  }
+  // Registration order, stably sorted by setup priority as Application::setup() does
+  Component *list[] = {&timeout, &sensor};
+  std::stable_sort(std::begin(list), std::end(list), [](Component *a, Component *b) {
+    return a->get_actual_setup_priority() > b->get_actual_setup_priority();
+  });
+  sensor.arm_at(timeout.deadline());
+  timeout.run_all(list, std::end(list), 2000);
+  EXPECT_EQ(seen, (std::vector<std::string>{"a", "fresh"}));
+  EXPECT_TRUE(timeout.armed());
+}
+
+TEST(TextFilterOrder, ProducerRunsBeforeACoincidentTimeout) {
+  expect_fresh_value_on_coincident_deadline<TimeoutFilterLast>();
+  expect_fresh_value_on_coincident_deadline<TimeoutFilterConfigured>("Offline");
+  expect_fresh_value_on_coincident_deadline<TimeoutThrottleFilter>(PRIORITIZED);
 }
 
 }  // namespace esphome::text_sensor::testing

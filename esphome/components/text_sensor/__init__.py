@@ -69,7 +69,9 @@ ThrottleFilter = text_sensor_ns.class_("ThrottleFilter", Filter)
 ThrottleWithPriorityFilter = text_sensor_ns.class_(
     "ThrottleWithPriorityFilter", ThrottleFilter
 )
-TimeoutFilterBase = text_sensor_ns.class_("TimeoutFilterBase", Filter, cg.Component)
+TimeoutFilterBase = text_sensor_ns.class_(
+    "TimeoutFilterBase", Filter, cg.PollingComponent
+)
 TimeoutFilterLast = text_sensor_ns.class_("TimeoutFilterLast", TimeoutFilterBase)
 TimeoutFilterConfigured = text_sensor_ns.class_(
     "TimeoutFilterConfigured", TimeoutFilterBase
