@@ -9,6 +9,11 @@
 
 namespace esphome::modbus_client {
 
+/// The generated handler for on_sent, on_no_response and on_not_sent: the request's address and PDU.
+using request_callback_t = void (*)(const uint8_t &, const std::span<const uint8_t> &);
+/// The generated on_error handler: the request's address and PDU, then the exception code.
+using error_callback_t = void (*)(const uint8_t &, const std::span<const uint8_t> &, const modbus::ExceptionCode &);
+
 /// Shared base for the modbus_client actions. Each ACTION INSTANCE is its own modbus::ModbusClientDevice:
 /// the hub routes every reply (or its lack) straight back to the action that sent it, so there is no
 /// central client object and no request matching. The device address is templatable; it is stamped on the
@@ -19,23 +24,32 @@ template<typename... Ts> class ClientActionBase : public Action<Ts...>, public m
  public:
   TEMPLATABLE_VALUE(uint8_t, target_address)  // the modbus device address
 
-  Trigger<uint8_t, std::span<const uint8_t>> *get_sent_trigger() { return &this->sent_trigger_; }
-  Trigger<uint8_t, std::span<const uint8_t>, modbus::ExceptionCode> *get_error_trigger() {
-    return &this->error_trigger_;
-  }
-  Trigger<uint8_t, std::span<const uint8_t>> *get_no_response_trigger() { return &this->no_response_trigger_; }
-  Trigger<uint8_t, std::span<const uint8_t>> *get_not_sent_trigger() { return &this->not_sent_trigger_; }
+#ifdef USE_MODBUS_CLIENT_ON_SENT
+  void set_on_sent(request_callback_t callback) { this->on_sent_ = callback; }
+#endif
+#ifdef USE_MODBUS_CLIENT_ON_ERROR
+  void set_on_error(error_callback_t callback) { this->on_error_ = callback; }
+#endif
+#ifdef USE_MODBUS_CLIENT_ON_NO_RESPONSE
+  void set_on_no_response(request_callback_t callback) { this->on_no_response_ = callback; }
+#endif
+#ifdef USE_MODBUS_CLIENT_ON_NOT_SENT
+  void set_on_not_sent(request_callback_t callback) { this->on_not_sent_ = callback; }
+#endif
 
   /// The retry decision for on_no_response: given the request (address, PDU), return true to have the hub re-queue
   /// the frame. Set from the lambda form or a then: automation's nested retry lambda; may coexist with
-  /// the no_response trigger (actions run, then this decides the retry).
+  /// the on_no_response handler (actions run, then this decides the retry).
   using retry_func_t = bool (*)(uint8_t, std::span<const uint8_t>);
   void set_retry(retry_func_t f) { this->retry_func_ = f; }
 
   /// The frame was written to the wire: fires once per transmission, before any reply, and never for a
   /// send that ended in on_not_sent. request_pdu is the PDU sent (function code + data).
   void on_sent(uint8_t address, std::span<const uint8_t> request_pdu) override {
-    this->sent_trigger_.trigger(address, request_pdu);
+#ifdef USE_MODBUS_CLIENT_ON_SENT
+    if (this->on_sent_ != nullptr)
+      this->on_sent_(address, request_pdu);
+#endif
   }
   /// Never reached the wire, from either of two sources. The hub calls this for a request it accepted
   /// and then dropped, which happens only when clear_tx_queue_for_address() retires it - a modbus
@@ -43,19 +57,28 @@ template<typename... Ts> class ClientActionBase : public Action<Ts...>, public m
   /// queue_pdu() with no callback at all, so send_or_resolve_() below turns those into this same
   /// callback: a full queue, a duplicate write, or an empty PDU from a rejecting builder.
   void on_not_sent(uint8_t address, std::span<const uint8_t> request_pdu) override {
-    this->not_sent_trigger_.trigger(address, request_pdu);
+#ifdef USE_MODBUS_CLIENT_ON_NOT_SENT
+    if (this->on_not_sent_ != nullptr)
+      this->on_not_sent_(address, request_pdu);
+#endif
   }
-  /// A Modbus exception reply. Lives here beside its trigger so every action subclass gets the pairing:
+  /// A Modbus exception reply. Lives here beside its handler so every action subclass gets the pairing:
   /// register_client_action() wires on_error for all of them, so a derived class must not have to
   /// remember the override.
   void on_error(uint8_t address, std::span<const uint8_t> request_pdu, modbus::ExceptionCode exception_code) override {
-    this->error_trigger_.trigger(address, request_pdu, exception_code);
+#ifdef USE_MODBUS_CLIENT_ON_ERROR
+    if (this->on_error_ != nullptr)
+      this->on_error_(address, request_pdu, exception_code);
+#endif
   }
   /// No reply within send_wait_time. Run the on_no_response actions (empty in the pure-lambda form),
   /// then let the retry lambda, if set, decide whether the hub re-queues the frame (true = retry). The
   /// two coexist: a then: automation can also carry a retry lambda. No lambda = no retry.
   bool on_no_response(uint8_t address, std::span<const uint8_t> request_pdu) override {
-    this->no_response_trigger_.trigger(address, request_pdu);
+#ifdef USE_MODBUS_CLIENT_ON_NO_RESPONSE
+    if (this->on_no_response_ != nullptr)
+      this->on_no_response_(address, request_pdu);
+#endif
     if (this->retry_func_ != nullptr)
       return this->retry_func_(address, request_pdu);
     return false;
@@ -79,10 +102,18 @@ template<typename... Ts> class ClientActionBase : public Action<Ts...>, public m
       this->on_not_sent(this->address_, pdu);
   }
 
-  Trigger<uint8_t, std::span<const uint8_t>> sent_trigger_;
-  Trigger<uint8_t, std::span<const uint8_t>, modbus::ExceptionCode> error_trigger_;
-  Trigger<uint8_t, std::span<const uint8_t>> no_response_trigger_;
-  Trigger<uint8_t, std::span<const uint8_t>> not_sent_trigger_;
+#ifdef USE_MODBUS_CLIENT_ON_SENT
+  request_callback_t on_sent_{nullptr};
+#endif
+#ifdef USE_MODBUS_CLIENT_ON_ERROR
+  error_callback_t on_error_{nullptr};
+#endif
+#ifdef USE_MODBUS_CLIENT_ON_NO_RESPONSE
+  request_callback_t on_no_response_{nullptr};
+#endif
+#ifdef USE_MODBUS_CLIENT_ON_NOT_SENT
+  request_callback_t on_not_sent_{nullptr};
+#endif
   retry_func_t retry_func_{nullptr};
 };
 
@@ -139,9 +170,11 @@ class ModbusClientSendAction : public ClientActionBase<Ts...>,
  public:
   TEMPLATABLE_VALUE(modbus::helpers::PduBuffer, pdu)
 
-  Trigger<uint8_t, std::span<const uint8_t>, std::span<const uint8_t>> *get_response_trigger() {
-    return &this->response_trigger_;
-  }
+#ifdef USE_MODBUS_CLIENT_ON_RESPONSE
+  using response_callback_t = void (*)(const uint8_t &, const std::span<const uint8_t> &,
+                                       const std::span<const uint8_t> &);
+  void set_on_response(response_callback_t callback) { this->on_response_ = callback; }
+#endif
 
   void play(const Ts &...x) override {
     modbus::CommandOptions options = this->command_options_(x...);
@@ -151,11 +184,16 @@ class ModbusClientSendAction : public ClientActionBase<Ts...>,
 
   void on_response(uint8_t address, std::span<const uint8_t> request_pdu,
                    std::span<const uint8_t> response_pdu) override {
-    this->response_trigger_.trigger(address, request_pdu, response_pdu);
+#ifdef USE_MODBUS_CLIENT_ON_RESPONSE
+    if (this->on_response_ != nullptr)
+      this->on_response_(address, request_pdu, response_pdu);
+#endif
   }
 
+#ifdef USE_MODBUS_CLIENT_ON_RESPONSE
  protected:
-  Trigger<uint8_t, std::span<const uint8_t>, std::span<const uint8_t>> response_trigger_;
+  response_callback_t on_response_{nullptr};
+#endif
 };
 
 // PDU builders for the static values tables, shared by every action instantiation. On ESP8266 the tables
@@ -167,39 +205,37 @@ modbus::helpers::PduBuffer static_read_write_registers_pdu(uint16_t read_start, 
 
 /// Typed actions: these do NOT override the raw on_response, so the base ModbusClientDevice default runs
 /// the shared dispatch (validation gate + decode) and the typed callbacks below fire directly on the
-/// action. A reply the gate diverts (not a standard-conformant transaction) fires the on_custom_response
-/// trigger with the raw request/response PDUs, so non-standard replies stay handleable; the spans are only
-/// valid for the duration of the trigger. (For a typed-built request the gate can only divert on the
+/// action. A reply the gate diverts (not a standard-conformant transaction) runs the on_custom_response
+/// handler with the raw request/response PDUs, so non-standard replies stay handleable; the spans are only
+/// valid for the duration of the handler. (For a typed-built request the gate can only divert on the
 /// response, never with an exception status - real device exceptions arrive via on_error, which
-/// ClientActionBase already routes straight to its trigger, so the typed callbacks below only ever see a
-/// success status.) Each typed callback still checks succeeded() before firing its trigger: that branch
+/// ClientActionBase already routes straight to its handler, so the typed callbacks below only ever see a
+/// success status.) Each typed callback still checks succeeded() before running its handler: that branch
 /// is unreachable today, and is kept so a future change to that interception cannot silently deliver an
 /// exception as a successful reply.
 template<typename... Ts> class TypedClientActionBase : public ClientActionBase<Ts...> {
  public:
-  Trigger<std::span<const uint8_t>, std::span<const uint8_t>> *get_custom_response_trigger() {
-    return &this->custom_response_trigger_;
-  }
-  /// Set by codegen when the config declares on_custom_response. Without it an unhandled diverted reply
-  /// would fire an empty trigger and vanish, so the base's warn-once diagnostic has to stay reachable.
-  void set_custom_response_handled() { this->custom_response_handled_ = true; }
+#ifdef USE_MODBUS_CLIENT_ON_CUSTOM_RESPONSE
+  using custom_response_callback_t = void (*)(const std::span<const uint8_t> &, const std::span<const uint8_t> &);
+  void set_on_custom_response(custom_response_callback_t callback) { this->on_custom_response_ = callback; }
 
+  /// Without a handler the base's warn-once diagnostic reports the diverted reply.
   void on_custom_response(std::span<const uint8_t> request_pdu, std::span<const uint8_t> response_pdu,
                           modbus::ResponseStatus status) override {
-    if (!this->custom_response_handled_) {
+    if (this->on_custom_response_ == nullptr) {
       modbus::ModbusClientDevice::on_custom_response(request_pdu, response_pdu, status);
       return;
     }
-    this->custom_response_trigger_.trigger(request_pdu, response_pdu);
+    this->on_custom_response_(request_pdu, response_pdu);
   }
 
  protected:
-  Trigger<std::span<const uint8_t>, std::span<const uint8_t>> custom_response_trigger_;
-  bool custom_response_handled_{false};
+  custom_response_callback_t on_custom_response_{nullptr};
+#endif
 };
 
 /// modbus_client.read_holding_registers / read_input_registers: on_response delivers the registers in
-/// host byte order as `values` (only valid for the duration of the trigger).
+/// host byte order as `values` (only valid for the duration of the handler).
 template<typename... Ts>
 class ReadRegistersAction : public TypedClientActionBase<Ts...>, public ReadCommandOptions<Ts...> {
  public:
@@ -207,7 +243,10 @@ class ReadRegistersAction : public TypedClientActionBase<Ts...>, public ReadComm
   TEMPLATABLE_VALUE(uint16_t, start_address)
   TEMPLATABLE_VALUE(uint16_t, count)
 
-  Trigger<std::span<const uint16_t>> *get_response_trigger() { return &this->response_trigger_; }
+#ifdef USE_MODBUS_CLIENT_ON_RESPONSE
+  using response_callback_t = void (*)(const std::span<const uint16_t> &);
+  void set_on_response(response_callback_t callback) { this->on_response_ = callback; }
+#endif
 
   void play(const Ts &...x) override {
     const auto function_code =
@@ -218,24 +257,31 @@ class ReadRegistersAction : public TypedClientActionBase<Ts...>, public ReadComm
   }
   void on_read_registers(modbus::EntityType entity_type, uint16_t start_address, std::span<const uint16_t> registers,
                          modbus::ResponseStatus status) override {
-    if (modbus::succeeded(status))
-      this->response_trigger_.trigger(registers);
+#ifdef USE_MODBUS_CLIENT_ON_RESPONSE
+    if (this->on_response_ != nullptr && modbus::succeeded(status))
+      this->on_response_(registers);
+#endif
   }
 
  protected:
-  Trigger<std::span<const uint16_t>> response_trigger_;
+#ifdef USE_MODBUS_CLIENT_ON_RESPONSE
+  response_callback_t on_response_{nullptr};
+#endif
   bool holding_;
 };
 
 /// modbus_client.read_coils / read_discrete_inputs: on_response delivers the bits as a PackedBits view
-/// (bit 0 = the bit at start_address; only valid for the duration of the trigger).
+/// (bit 0 = the bit at start_address; only valid for the duration of the handler).
 template<typename... Ts> class ReadBitsAction : public TypedClientActionBase<Ts...>, public ReadCommandOptions<Ts...> {
  public:
   explicit ReadBitsAction(bool coils) : coils_(coils) {}
   TEMPLATABLE_VALUE(uint16_t, start_address)
   TEMPLATABLE_VALUE(uint16_t, count)
 
-  Trigger<modbus::PackedBits> *get_response_trigger() { return &this->response_trigger_; }
+#ifdef USE_MODBUS_CLIENT_ON_RESPONSE
+  using response_callback_t = void (*)(const modbus::PackedBits &);
+  void set_on_response(response_callback_t callback) { this->on_response_ = callback; }
+#endif
 
   void play(const Ts &...x) override {
     const auto function_code =
@@ -246,12 +292,16 @@ template<typename... Ts> class ReadBitsAction : public TypedClientActionBase<Ts.
   }
   void on_read_bits(modbus::EntityType entity_type, uint16_t start_address, modbus::PackedBits bits,
                     modbus::ResponseStatus status) override {
-    if (modbus::succeeded(status))
-      this->response_trigger_.trigger(bits);
+#ifdef USE_MODBUS_CLIENT_ON_RESPONSE
+    if (this->on_response_ != nullptr && modbus::succeeded(status))
+      this->on_response_(bits);
+#endif
   }
 
  protected:
-  Trigger<modbus::PackedBits> response_trigger_;
+#ifdef USE_MODBUS_CLIENT_ON_RESPONSE
+  response_callback_t on_response_{nullptr};
+#endif
   bool coils_;
 };
 
@@ -263,7 +313,9 @@ class WriteSingleRegisterAction : public TypedClientActionBase<Ts...>, public Wr
   TEMPLATABLE_VALUE(uint16_t, start_address)
   TEMPLATABLE_VALUE(uint16_t, value)
 
-  Trigger<> *get_response_trigger() { return &this->response_trigger_; }
+#ifdef USE_MODBUS_CLIENT_ON_RESPONSE
+  void set_on_response(void (*callback)()) { this->on_response_ = callback; }
+#endif
 
   void play(const Ts &...x) override {
     this->send_or_resolve_(
@@ -271,12 +323,16 @@ class WriteSingleRegisterAction : public TypedClientActionBase<Ts...>, public Wr
         this->write_command_options_(x...));
   }
   void on_write_single_register(uint16_t address, uint16_t value, modbus::ResponseStatus status) override {
-    if (modbus::succeeded(status))
-      this->response_trigger_.trigger();
+#ifdef USE_MODBUS_CLIENT_ON_RESPONSE
+    if (this->on_response_ != nullptr && modbus::succeeded(status))
+      this->on_response_();
+#endif
   }
 
  protected:
-  Trigger<> response_trigger_;
+#ifdef USE_MODBUS_CLIENT_ON_RESPONSE
+  void (*on_response_)(){nullptr};
+#endif
 };
 
 /// modbus_client.write_single_coil: on_response is the acknowledgement (no arguments). A coil holds one
@@ -287,7 +343,9 @@ class WriteSingleCoilAction : public TypedClientActionBase<Ts...>, public WriteC
   TEMPLATABLE_VALUE(uint16_t, start_address)
   TEMPLATABLE_VALUE(bool, value)
 
-  Trigger<> *get_response_trigger() { return &this->response_trigger_; }
+#ifdef USE_MODBUS_CLIENT_ON_RESPONSE
+  void set_on_response(void (*callback)()) { this->on_response_ = callback; }
+#endif
 
   void play(const Ts &...x) override {
     this->send_or_resolve_(
@@ -295,12 +353,16 @@ class WriteSingleCoilAction : public TypedClientActionBase<Ts...>, public WriteC
         this->write_command_options_(x...));
   }
   void on_write_single_coil(uint16_t address, bool value, modbus::ResponseStatus status) override {
-    if (modbus::succeeded(status))
-      this->response_trigger_.trigger();
+#ifdef USE_MODBUS_CLIENT_ON_RESPONSE
+    if (this->on_response_ != nullptr && modbus::succeeded(status))
+      this->on_response_();
+#endif
   }
 
  protected:
-  Trigger<> response_trigger_;
+#ifdef USE_MODBUS_CLIENT_ON_RESPONSE
+  void (*on_response_)(){nullptr};
+#endif
 };
 
 /// modbus_client.write_multiple_registers: on_response is the acknowledgement (no arguments).
@@ -324,7 +386,9 @@ class WriteMultipleRegistersAction : public TypedClientActionBase<Ts...>, public
     this->len_ = -1;  // sentinel: template mode
   }
 
-  Trigger<> *get_response_trigger() { return &this->response_trigger_; }
+#ifdef USE_MODBUS_CLIENT_ON_RESPONSE
+  void set_on_response(void (*callback)()) { this->on_response_ = callback; }
+#endif
 
   void play(const Ts &...x) override {
     const uint16_t start = this->start_address_.value(x...);
@@ -337,12 +401,16 @@ class WriteMultipleRegistersAction : public TypedClientActionBase<Ts...>, public
   }
   void on_write_multiple_registers(uint16_t start_address, std::span<const uint16_t> registers,
                                    modbus::ResponseStatus status) override {
-    if (modbus::succeeded(status))
-      this->response_trigger_.trigger();
+#ifdef USE_MODBUS_CLIENT_ON_RESPONSE
+    if (this->on_response_ != nullptr && modbus::succeeded(status))
+      this->on_response_();
+#endif
   }
 
  protected:
-  Trigger<> response_trigger_;
+#ifdef USE_MODBUS_CLIENT_ON_RESPONSE
+  void (*on_response_)(){nullptr};
+#endif
   ssize_t len_{-1};  // -1 = template mode, >= 0 = static mode with this many registers
   union Values {
     std::vector<uint16_t> (*func)(Ts...);
@@ -370,7 +438,9 @@ class WriteMultipleCoilsAction : public TypedClientActionBase<Ts...>, public Wri
     this->count_ = -1;  // sentinel: template mode
   }
 
-  Trigger<> *get_response_trigger() { return &this->response_trigger_; }
+#ifdef USE_MODBUS_CLIENT_ON_RESPONSE
+  void set_on_response(void (*callback)()) { this->on_response_ = callback; }
+#endif
 
   void play(const Ts &...x) override {
     const uint16_t start = this->start_address_.value(x...);
@@ -382,12 +452,16 @@ class WriteMultipleCoilsAction : public TypedClientActionBase<Ts...>, public Wri
   }
   void on_write_multiple_coils(uint16_t start_address, modbus::PackedBits bits,
                                modbus::ResponseStatus status) override {
-    if (modbus::succeeded(status))
-      this->response_trigger_.trigger();
+#ifdef USE_MODBUS_CLIENT_ON_RESPONSE
+    if (this->on_response_ != nullptr && modbus::succeeded(status))
+      this->on_response_();
+#endif
   }
 
  protected:
-  Trigger<> response_trigger_;
+#ifdef USE_MODBUS_CLIENT_ON_RESPONSE
+  void (*on_response_)(){nullptr};
+#endif
   ssize_t count_{-1};  // -1 = template mode, >= 0 = static mode with this many coils
   union Values {
     std::vector<bool> (*func)(Ts...);
@@ -415,7 +489,10 @@ class ReadWriteMultipleRegistersAction : public TypedClientActionBase<Ts...>, pu
     this->len_ = -1;  // sentinel: template mode
   }
 
-  Trigger<std::span<const uint16_t>> *get_response_trigger() { return &this->response_trigger_; }
+#ifdef USE_MODBUS_CLIENT_ON_RESPONSE
+  using response_callback_t = void (*)(const std::span<const uint16_t> &);
+  void set_on_response(response_callback_t callback) { this->on_response_ = callback; }
+#endif
 
   void play(const Ts &...x) override {
     const uint16_t read_start = this->read_address_.value(x...);
@@ -432,12 +509,16 @@ class ReadWriteMultipleRegistersAction : public TypedClientActionBase<Ts...>, pu
   // The 0x17 response carries only the read block, so the hub dispatch delivers it as a holding-register read.
   void on_read_registers(modbus::EntityType entity_type, uint16_t start_address, std::span<const uint16_t> registers,
                          modbus::ResponseStatus status) override {
-    if (modbus::succeeded(status))
-      this->response_trigger_.trigger(registers);
+#ifdef USE_MODBUS_CLIENT_ON_RESPONSE
+    if (this->on_response_ != nullptr && modbus::succeeded(status))
+      this->on_response_(registers);
+#endif
   }
 
  protected:
-  Trigger<std::span<const uint16_t>> response_trigger_;
+#ifdef USE_MODBUS_CLIENT_ON_RESPONSE
+  response_callback_t on_response_{nullptr};
+#endif
   ssize_t len_{-1};  // -1 = template mode, >= 0 = static mode with this many write registers
   union Values {
     std::vector<uint16_t> (*func)(Ts...);

@@ -2548,18 +2548,6 @@ TEST(ModbusClientHubAddress, BroadcastReportsAddressZero) {
   EXPECT_EQ(device.sent_, BROADCAST_ADDRESS);
 }
 
-namespace {
-// A handler on one modbus_client trigger that records the address argument of every firing.
-template<typename... Ts> struct AddressRecorder {
-  explicit AddressRecorder(Trigger<uint8_t, Ts...> *trigger) : automation(trigger) {
-    this->automation.add_action(&this->action);
-  }
-  std::vector<uint8_t> addresses;
-  LambdaAction<uint8_t, Ts...> action{[this](uint8_t address, Ts...) { this->addresses.push_back(address); }};
-  Automation<uint8_t, Ts...> automation;
-};
-}  // namespace
-
 // One action, overlapping sends with a moving address: each handler reports its own request's address, not the
 // action's latest stamp. The requests dropped in between cover on_not_sent from the hub.
 TEST(ModbusClientHubRequestAddress, ActionHandlersReportTheirOwnRequestsAddress) {
@@ -2572,11 +2560,17 @@ TEST(ModbusClientHubRequestAddress, ActionHandlersReportTheirOwnRequestsAddress)
   action.set_pdu([]() { return read_pdu(); });
   static uint8_t target;
   action.set_target_address([]() -> uint8_t { return target; });
-  AddressRecorder<std::span<const uint8_t>> sent(action.get_sent_trigger());
-  AddressRecorder<std::span<const uint8_t>, std::span<const uint8_t>> answered(action.get_response_trigger());
-  AddressRecorder<std::span<const uint8_t>, ExceptionCode> failed(action.get_error_trigger());
-  AddressRecorder<std::span<const uint8_t>> unanswered(action.get_no_response_trigger());
-  AddressRecorder<std::span<const uint8_t>> dropped(action.get_not_sent_trigger());
+  // Each handler records the address argument of every firing.
+  static std::vector<uint8_t> sent, answered, failed, unanswered, dropped;
+  action.set_on_sent([](const uint8_t &address, const std::span<const uint8_t> &) { sent.push_back(address); });
+  action.set_on_response([](const uint8_t &address, const std::span<const uint8_t> &,
+                            const std::span<const uint8_t> &) { answered.push_back(address); });
+  action.set_on_error([](const uint8_t &address, const std::span<const uint8_t> &, const ExceptionCode &) {
+    failed.push_back(address);
+  });
+  action.set_on_no_response(
+      [](const uint8_t &address, const std::span<const uint8_t> &) { unanswered.push_back(address); });
+  action.set_on_not_sent([](const uint8_t &address, const std::span<const uint8_t> &) { dropped.push_back(address); });
   const uint8_t exception_response[] = {0x83, 0x02};
   auto drop = [&hub](uint8_t address) {
     hub.clear_tx_queue_for_address(address);
@@ -2595,11 +2589,11 @@ TEST(ModbusClientHubRequestAddress, ActionHandlersReportTheirOwnRequestsAddress)
   drop(0x07);
   hub.timeout_waiting();
 
-  EXPECT_EQ(sent.addresses, (std::vector<uint8_t>{0x02, 0x03, 0x04}));
-  EXPECT_EQ(answered.addresses, std::vector<uint8_t>{0x02});
-  EXPECT_EQ(failed.addresses, std::vector<uint8_t>{0x03});
-  EXPECT_EQ(unanswered.addresses, std::vector<uint8_t>{0x04});
-  EXPECT_EQ(dropped.addresses, (std::vector<uint8_t>{0x05, 0x06, 0x07}));
+  EXPECT_EQ(sent, (std::vector<uint8_t>{0x02, 0x03, 0x04}));
+  EXPECT_EQ(answered, std::vector<uint8_t>{0x02});
+  EXPECT_EQ(failed, std::vector<uint8_t>{0x03});
+  EXPECT_EQ(unanswered, std::vector<uint8_t>{0x04});
+  EXPECT_EQ(dropped, (std::vector<uint8_t>{0x05, 0x06, 0x07}));
 }
 
 // A full queue refuses the send at the door: on_not_sent reports the address of the refused request, also
@@ -2614,17 +2608,18 @@ TEST(ModbusClientHubRequestAddress, FullQueueReportsTheRefusedRequestsAddress) {
   action.set_pdu([]() { return read_pdu(); });
   static uint8_t target;
   action.set_target_address([]() -> uint8_t { return target; });
-  AddressRecorder<std::span<const uint8_t>> dropped(action.get_not_sent_trigger());
+  static std::vector<uint8_t> dropped;
+  action.set_on_not_sent([](const uint8_t &address, const std::span<const uint8_t> &) { dropped.push_back(address); });
 
   for (target = 1; target <= MODBUS_TX_BUFFER_SIZE; target++)
     action.play_complex();  // one entry per address fills the queue
-  ASSERT_TRUE(dropped.addresses.empty());
+  ASSERT_TRUE(dropped.empty());
   target = 200;
   action.play_complex();
   target = 201;
   action.play_complex();
 
-  EXPECT_EQ(dropped.addresses, (std::vector<uint8_t>{200, 201}));
+  EXPECT_EQ(dropped, (std::vector<uint8_t>{200, 201}));
 }
 
 // The on_no_response handler re-plays the action at 0x03 and the hub refuses it (empty PDU), which reports
@@ -2643,20 +2638,21 @@ TEST(ModbusClientHubRequestAddress, RetryGetsTheTimedOutRequestsAddress) {
     retry_address = address;
     return false;
   });
-  LambdaAction<uint8_t, std::span<const uint8_t>> replay{[&action](uint8_t, std::span<const uint8_t>) {
-    action.set_target_address([]() -> uint8_t { return 0x03; });
-    action.set_pdu([]() { return helpers::PduBuffer{}; });
-    action.play_complex();
-  }};
-  Automation<uint8_t, std::span<const uint8_t>> on_no_response(action.get_no_response_trigger());
-  on_no_response.add_action(&replay);
-  AddressRecorder<std::span<const uint8_t>> dropped(action.get_not_sent_trigger());
+  static modbus_client::ModbusClientSendAction<> *replayed;
+  replayed = &action;
+  action.set_on_no_response([](const uint8_t &, const std::span<const uint8_t> &) {
+    replayed->set_target_address([]() -> uint8_t { return 0x03; });
+    replayed->set_pdu([]() { return helpers::PduBuffer{}; });
+    replayed->play_complex();
+  });
+  static std::vector<uint8_t> dropped;
+  action.set_on_not_sent([](const uint8_t &address, const std::span<const uint8_t> &) { dropped.push_back(address); });
 
   action.play_complex();
   hub.send_next_for_test();
   hub.timeout_waiting();
 
-  EXPECT_EQ(dropped.addresses, std::vector<uint8_t>{0x03});
+  EXPECT_EQ(dropped, std::vector<uint8_t>{0x03});
   EXPECT_EQ(retry_address, 0x02);
 }
 }  // namespace esphome::modbus::testing
