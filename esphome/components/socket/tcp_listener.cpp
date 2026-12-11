@@ -11,36 +11,34 @@
 namespace esphome::socket {
 
 void TcpListener::try_listen_(TcpClientLinkBase &link, uint8_t backlog) {
-  this->listen_ = socket_ip_loop_monitored(SOCK_STREAM, IPPROTO_TCP);
-  int err = errno;
-  if (this->listen_ != nullptr) {
+  if (this->listen_.open(IP_DOMAIN, SOCK_STREAM, IPPROTO_TCP, true)) {
     int yes = 1;
-    this->listen_->setsockopt(SOL_SOCKET, SO_REUSEADDR, &yes, sizeof(yes));
+    this->listen_.setsockopt(SOL_SOCKET, SO_REUSEADDR, &yes, sizeof(yes));
     struct sockaddr_storage local;
     socklen_t local_len = set_sockaddr_any(reinterpret_cast<struct sockaddr *>(&local), sizeof(local), link.port());
     // A blocking listener would stall loop() inside accept(), so its
     // setblocking result is part of the success condition.
-    if (this->listen_->setblocking(false) == 0 && local_len != 0 &&
-        this->listen_->bind(reinterpret_cast<struct sockaddr *>(&local), local_len) == 0 &&
-        this->listen_->listen(backlog) == 0) {
+    if (this->listen_.setblocking(false) == 0 && local_len != 0 &&
+        this->listen_.bind(reinterpret_cast<struct sockaddr *>(&local), local_len) == 0 &&
+        this->listen_.listen(backlog) == 0) {
       ESP_LOGI(this->tag_, "Listening on %u", link.port());
       return;
     }
-    // Captured before reset(); the close inside can overwrite errno.
-    err = errno;
-    this->listen_.reset();
   }
+  // Captured before close(), which can overwrite errno.
+  int err = errno;
+  this->listen_.close();
   ESP_LOGW(this->tag_, "Listen on %u failed: %d", link.port(), err);
   link.note_attempt();
 }
 
 std::unique_ptr<Socket> TcpListener::accept(TcpClientLinkBase &link) {
-  if (this->listen_ == nullptr) {
+  if (!this->listen_.is_open()) {
     return nullptr;
   }
   struct sockaddr_storage peer{};
   socklen_t peer_len = sizeof(peer);
-  auto client = this->listen_->accept_loop_monitored(reinterpret_cast<struct sockaddr *>(&peer), &peer_len);
+  auto client = this->listen_.accept_loop_monitored(reinterpret_cast<struct sockaddr *>(&peer), &peer_len);
   if (client == nullptr) {
     // Out of sockets or memory, or a reset/signal on that connection: try again next loop. lwIP reports a
     // connection reset before it was accepted as ENOTCONN.
@@ -50,7 +48,7 @@ std::unique_ptr<Socket> TcpListener::accept(TcpClientLinkBase &link) {
     }
     // Rebuild the listener after the backoff instead of spinning on it.
     int err = errno;
-    this->listen_.reset();
+    this->listen_.close();
     ESP_LOGW(this->tag_, "Accept failed: %d", err);
     link.note_attempt();
     return nullptr;

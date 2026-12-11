@@ -38,25 +38,25 @@ class TcpListener {
   /// Opens the listen socket on link's port after its backoff; true when a connection waits.
   /// A backlog of 1 serves one client at a time; a second waits in the stack until the first drops.
   bool poll_listen(TcpClientLinkBase &link, uint8_t backlog = 1) {
-    if (this->listen_ == nullptr) {
+    if (!this->listen_.is_open()) {
       if (!link.in_backoff()) {
         this->try_listen_(link, backlog);
       }
       return false;
     }
-    return this->listen_->ready();
+    return this->listen_.ready();
   }
   /// Accepts a waiting connection that the allow list admits, or returns nullptr.
   /// A listener error closes the listen socket until link's backoff has passed.
   std::unique_ptr<Socket> accept(TcpClientLinkBase &link);
-  void close() { this->listen_.reset(); }
+  void close() { this->listen_.close(); }
   /// One config line per allowed network.
   void dump_config() const;
 
  protected:
   void try_listen_(TcpClientLinkBase &link, uint8_t backlog);
 
-  std::unique_ptr<ListenSocket> listen_;
+  ListenSocket listen_;
   const char *tag_{nullptr};
 #ifdef USE_SOCKET_IPV4_ALLOW
   Ipv4Allow allow_;
