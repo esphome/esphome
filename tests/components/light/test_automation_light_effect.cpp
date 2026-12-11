@@ -31,14 +31,12 @@ Automation<> *hold_automation{nullptr};  // NOLINT(cppcoreguidelines-avoid-non-c
 
 void inline_sequence() { inline_runs++; }
 
-bool held_sequence(TriggerTargetOp op) { return trigger_target_automation<true>(hold_automation, op); }
-
 }  // namespace
 
 TEST(AutomationLightEffectTest, InlineSequenceRunsOnEveryApply) {
   inline_runs = 0;
   AutomationLightEffect effect("Inline");
-  effect.set_sequence(RunningTriggerTarget<>(trigger_target_call<inline_sequence>));
+  effect.set_sequence(RunningTriggerTarget<>(trigger_target_inline_running<trigger_target_call<inline_sequence>>));
 
   effect.apply();
   effect.apply();
@@ -52,7 +50,7 @@ TEST(AutomationLightEffectTest, RunningSequenceIsNotRestartedUntilStopped) {
   automation.add_action(&hold_action);
   hold_automation = &automation;
   AutomationLightEffect effect("Held");
-  effect.set_sequence(RunningTriggerTarget<>(held_sequence));
+  effect.set_sequence(RunningTriggerTarget<>(trigger_target_automation_running<&hold_automation>));
 
   effect.apply();
   effect.apply();

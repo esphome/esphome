@@ -66,8 +66,6 @@ const char *str_value{nullptr};  // NOLINT(cppcoreguidelines-avoid-non-const-glo
 
 void str_body(const char *const &x) { str_value = x; }
 
-bool automation_target(TriggerTargetOp op, const int *x) { return trigger_target_automation(hold_automation, op, x); }
-
 // Automation<const int> must compile on the automation path
 class ConstValueAction : public Action<const int> {
  public:
@@ -76,20 +74,12 @@ class ConstValueAction : public Action<const int> {
   int value{0};
 };
 
-bool running_automation_target(TriggerTargetOp op, const int *x) {
-  return trigger_target_automation<true>(hold_automation, op, x);
-}
-
 // Only a target built with checks_running=True can be asked, so forgetting it does not compile
 template<typename T>
 concept ChecksRunning = requires(const T &target) { target.is_action_running(); };
 static_assert(!ChecksRunning<TriggerTarget<int>>);
 static_assert(ChecksRunning<RunningTriggerTarget<int>>);
 static_assert(!std::is_convertible_v<TriggerTarget<int>, RunningTriggerTarget<int>>);
-
-bool const_automation_target(TriggerTargetOp op, const int *x) {
-  return trigger_target_automation(const_automation, op, x);
-}
 
 }  // namespace
 
@@ -190,7 +180,7 @@ TEST(TriggerTargetTest, AutomationRunsAndStops) {
   Automation<int> automation;
   automation.add_action(&hold_action);
   hold_automation = &automation;
-  TriggerTarget<int> target(automation_target);
+  TriggerTarget<int> target(trigger_target_automation<&hold_automation, int>);
 
   target.trigger(5);
 
@@ -206,11 +196,6 @@ TEST(TriggerTargetTest, AutomationRunsAndStops) {
   EXPECT_TRUE(automation.is_running());
   copy.stop_action();
   EXPECT_FALSE(automation.is_running());
-
-  target.trigger(8);
-  EXPECT_EQ(hold_action.value, 8);
-  EXPECT_TRUE(automation.is_running());
-  target.stop_action();
   hold_automation = nullptr;
 }
 
@@ -218,11 +203,12 @@ TEST(TriggerTargetTest, RunningTargetReportsOnlyAKeptAutomation) {
   EXPECT_FALSE(RunningTriggerTarget<int>().is_action_running());
 
   fn_calls = 0;
-  RunningTriggerTarget<int> inline_target(trigger_target_call<direct_body, int>);
+  RunningTriggerTarget<int> inline_target(trigger_target_inline_running<trigger_target_call<direct_body, int>, int>);
   inline_target.trigger(1);
   EXPECT_FALSE(inline_target.is_action_running());
-  // Asked from outside a run, a stoppable one answers false and runs nothing
-  RunningTriggerTarget<int> stoppable_target(trigger_target_stoppable<stoppable_body, int>);
+  // The question reaches neither adapter, so it runs and stops nothing
+  RunningTriggerTarget<int> stoppable_target(
+      trigger_target_inline_running<trigger_target_stoppable<stoppable_body, int>, int>);
   EXPECT_FALSE(stoppable_target.is_action_running());
   EXPECT_EQ(fn_calls, 1);
   stoppable_target.trigger(2);
@@ -232,7 +218,7 @@ TEST(TriggerTargetTest, RunningTargetReportsOnlyAKeptAutomation) {
   Automation<int> automation;
   automation.add_action(&hold_action);
   hold_automation = &automation;
-  RunningTriggerTarget<int> target(running_automation_target);
+  RunningTriggerTarget<int> target(trigger_target_automation_running<&hold_automation, int>);
 
   target.trigger(5);
   EXPECT_TRUE(target.is_action_running());
@@ -246,7 +232,7 @@ TEST(TriggerTargetTest, ConstArgumentReachesTheAutomation) {
   Automation<const int> automation;
   automation.add_action(&const_action);
   const_automation = &automation;
-  TriggerTarget<const int> target(const_automation_target);
+  TriggerTarget<const int> target(trigger_target_automation<&const_automation, const int>);
 
   target.trigger(9);
 

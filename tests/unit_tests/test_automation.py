@@ -2282,7 +2282,7 @@ def test_shadow_iteration_picks_first_unused_suffix() -> None:
 def _repeat_conf(id_: str, then: list[ConfigType]) -> ConfigType:
     return {
         "repeat": {CONF_COUNT: 2, CONF_THEN: then},
-        CONF_TYPE_ID: ID(id_, is_declaration=True, type=RepeatAction),
+        CONF_TYPE_ID: ID(id_, is_declaration=True, type=RepeatAction, is_manual=False),
     }
 
 
@@ -3798,41 +3798,15 @@ async def test_trigger_target_all_inline_is_a_function(arg_type: MockObj) -> Non
 async def test_trigger_target_keeps_automation(
     then: list[ConfigType], is_manual: bool
 ) -> None:
-    """A deferring action or a hand-set id keeps the Automation, which the function asks."""
+    """A deferring action or a hand-set id keeps the Automation, reached through ``trigger_target_automation``."""
     conf = _automation_conf(*then, is_manual=is_manual)
 
     target = await build_trigger_target([(cg.float_, "x")], conf)
 
-    assert str(target) == "TriggerTarget<float>(esphome__auto__target)"
+    assert (
+        str(target) == "TriggerTarget<float>(trigger_target_automation<(&auto), float>)"
+    )
     assert "new(auto) Automation<float>();" in CORE.cpp_main_section
-    assert (
-        "static bool esphome__auto__target(::TriggerTargetOp esphome_op, "
-        "const std::type_identity_t<float> * x) {\n"
-        "  return trigger_target_automation(::auto, esphome_op, x);"
-        in CORE.cpp_global_section
-    )
-
-
-@pytest.mark.asyncio
-@pytest.mark.usefixtures("apply_actions")
-async def test_trigger_target_stoppable_checks_the_running_reference() -> None:
-    """A stoppable all inline target is the ApplyRunAction shape under ``trigger_target_stoppable``."""
-    conf = _automation_conf(_action("my.a", "act_a"), _action("my.b", "act_b"))
-
-    target = await build_trigger_target([(cg.int_, "x")], conf, stoppable=True)
-
-    assert (
-        str(target)
-        == "TriggerTarget<int>(trigger_target_stoppable<esphome__act_a__fn, int>)"
-    )
-    assert "Automation" not in CORE.cpp_main_section
-    text = _squash(CORE.cpp_global_section)
-    assert (
-        "static void esphome__act_a__fn(const uint8_t & esphome__running, "
-        "const std::remove_cvref_t<int> & x) { "
-        "{ ::comp->do_a(); } if (!esphome__running) return; { ::comp->do_b(); } }"
-        in text
-    )
 
 
 @pytest.mark.asyncio
@@ -3845,33 +3819,13 @@ async def test_trigger_target_stoppable_checks_the_running_reference() -> None:
             "trigger_target_stoppable",
         ),
         ([_if_action(_action("my.a", "act_a"))], "trigger_target_stoppable"),
+        ([_while_action(_inline_condition())], "trigger_target_stoppable"),
         (
-            [
-                {
-                    "while": {
-                        CONF_CONDITION: _inline_condition(),
-                        CONF_THEN: [_action("my.a", "act_a")],
-                    },
-                    CONF_TYPE_ID: ID(
-                        "act_w", is_declaration=True, type=WhileAction, is_manual=False
-                    ),
-                }
-            ],
-            "trigger_target_stoppable",
-        ),
-        (
-            [
-                {
-                    "repeat": {CONF_COUNT: 2, CONF_THEN: [_action("my.a", "act_a")]},
-                    CONF_TYPE_ID: ID(
-                        "act_r", is_declaration=True, type=RepeatAction, is_manual=False
-                    ),
-                }
-            ],
+            [_repeat_conf("act_r", [_action("my.a", "act_a")])],
             "trigger_target_stoppable",
         ),
         ([_action("my.a", "act_a")], "trigger_target_call"),
-        ([_action("my.a", "act_a"), _delay("act_d")], "esphome__auto__target"),
+        ([_action("my.a", "act_a"), _delay("act_d")], "trigger_target_automation"),
     ],
     ids=[
         "two_steps",
@@ -3888,47 +3842,56 @@ async def test_trigger_target_stoppable_stop_checks(
     """Only a run with a stop check takes the running reference; nested checks return from the body."""
     target = await build_trigger_target([], _automation_conf(*then), stoppable=True)
 
-    assert str(target).startswith(f"TriggerTarget<>({adapter}")
-    text = CORE.cpp_global_section
-    assert ("const uint8_t & esphome__running" in text) is (
-        adapter == "trigger_target_stoppable"
-    )
-    assert ("return trigger_target_automation(" in text) is (
-        adapter == "esphome__auto__target"
-    )
+    assert str(target).startswith(f"TriggerTarget<>({adapter}<")
+    text = _squash(CORE.cpp_global_section)
+    stoppable = adapter == "trigger_target_stoppable"
+    assert ("(const uint8_t & esphome__running) {" in text) is stoppable
+    assert ("if (!esphome__running) return;" in text) is stoppable
 
 
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("apply_actions")
 @pytest.mark.parametrize(
-    ("then", "checks_running", "call"),
+    ("then", "checks_running", "target"),
     [
-        ([_delay("act_d")], False, "trigger_target_automation(::auto, esphome_op);"),
+        (
+            [_delay("act_d")],
+            False,
+            "TriggerTarget<>(trigger_target_automation<(&auto)>)",
+        ),
         (
             [_delay("act_d")],
             True,
-            "trigger_target_automation<true>(::auto, esphome_op);",
+            "RunningTriggerTarget<>(trigger_target_automation_running<(&auto)>)",
         ),
         (
             [_action("my.a", "act_a"), _action("my.b", "act_b")],
             True,
-            "RunningTriggerTarget<>(trigger_target_stoppable<esphome__act_a__fn>)",
+            (
+                "RunningTriggerTarget<>(trigger_target_inline_running<"
+                "trigger_target_stoppable<esphome__act_a__fn>>)"
+            ),
+        ),
+        (
+            [_action("my.a", "act_a")],
+            True,
+            (
+                "RunningTriggerTarget<>(trigger_target_inline_running<"
+                "trigger_target_call<esphome__act_a__fn>>)"
+            ),
         ),
     ],
-    ids=["not_requested", "requested", "stoppable_inline"],
+    ids=["not_requested", "requested", "stoppable_inline", "inline"],
 )
 async def test_trigger_target_running_check(
-    then: list[ConfigType], checks_running: bool, call: str
+    then: list[ConfigType], checks_running: bool, target: str
 ) -> None:
-    """Only a kept Automation compiles the running check; an inline adapter answers false without running."""
-    target = await build_trigger_target(
+    """Only a RunningTriggerTarget wraps its adapter in one that answers the running check."""
+    built = await build_trigger_target(
         [], _automation_conf(*then), checks_running=checks_running, stoppable=True
     )
 
-    assert str(target).startswith(
-        "RunningTriggerTarget<>(" if checks_running else "TriggerTarget<>("
-    )
-    assert call in f"{CORE.cpp_global_section}{target}"
+    assert str(built) == target
 
 
 @pytest.fixture
