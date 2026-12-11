@@ -33,17 +33,12 @@ from esphome.const import (
 )
 from esphome.core import CORE, ID, EsphomeError, HexInt, Lambda
 from esphome.cpp_generator import (
-    AssignmentExpression,
     CallExpression,
     Expression,
     LambdaExpression,
     MockObj,
     MockObjClass,
-    RawStatement,
-    Statement,
     TemplateArgsType,
-    UnaryOpExpression,
-    VariableDeclarationExpression,
     call_lambda,
     literal,
 )
@@ -696,7 +691,7 @@ def _apply_params(args: TemplateArgsType) -> TemplateArgsType:
     return [(_apply_param_type(t), arg) for t, arg in args]
 
 
-def _target_params(args: TemplateArgsType, prefix: str = "") -> TemplateArgsType:
+def _target_params(args: TemplateArgsType) -> TemplateArgsType:
     """``TriggerTarget::Fn`` argument parameters; type_identity_t keeps a pointer type whole."""
     return [
         (
@@ -704,7 +699,7 @@ def _target_params(args: TemplateArgsType, prefix: str = "") -> TemplateArgsType
             .template(t)
             .operator("const")
             .operator("ptr"),
-            f"{prefix}{name}",
+            name,
         )
         for t, name in args
     ]
@@ -757,7 +752,7 @@ def apply_static_function(
     id_: ID,
     return_type: SafeExpType,
     params: TemplateArgsType,
-    statements: list[str | Statement],
+    statements: list[str],
     share: bool = False,
     suffix: str = "fn",
 ) -> MockObj:
@@ -2368,85 +2363,28 @@ async def build_trigger_callback(
     return await _trigger_callback(plan, args, config, params, forward, call, parent)
 
 
-# Names a generated target declares
 _TARGET_OP = literal("esphome_op")
-_TARGET_GENERATION = literal("esphome_generation")
-_TARGET_RUN = literal("esphome_run")
-# An inline target copies each argument out of this pointer
-_TARGET_ARG_PREFIX = "esphome_arg_"
-_RETURN_FALSE = RawStatement("return false;")
 
 
-def _if(condition: MockObj, *body: SafeExpType | Statement) -> str:
-    """``if`` over ``body``; a MockObj comparison brings its own parentheses."""
-    lines = "\n".join(f"  {cg.statement(line)}" for line in body)
-    if len(body) == 1:
-        return f"if {condition}\n{lines}"
-    return f"if {condition} {{\n{lines}\n}}"
-
-
-def _inline_target_statements(
+def _stoppable_function(
     plan: list[MockObj | list[_InlineAction]],
     args: TemplateArgsType,
     config: ConfigType,
-    stoppable: bool,
-    checks_running: bool,
-) -> list[str | Statement] | None:
-    """The target body for an all inline automation, else ``None``.
-
-    A stoppable one ends a run at its next stop check once a stop moves the generation on.
-    """
-    if not _is_direct(plan, config):
+) -> MockObj | None:
+    """The body of an all inline automation with a stop check, in the ``ApplyRunAction`` shape."""
+    if not _is_direct(plan, config) or _STOP_CHECK not in (
+        statements := _run_statements(plan[0])
+    ):
         return None
-    statements = _run_statements(plan[0])
-    copies = [
-        cg.statement(
-            AssignmentExpression(
-                cg.RawExpression(f"[[maybe_unused]] {cg.safe_exp(type_)}"),
-                "",
-                name,
-                UnaryOpExpression("*", literal(f"{_TARGET_ARG_PREFIX}{name}")),
-            )
-        )
-        for type_, name in _apply_params(args)
-    ]
-    if not stoppable or _STOP_CHECK not in statements:
-        return [
-            _if(_TARGET_OP != TriggerTargetOp.TRIGGER_TARGET_OP_TRIGGER, _RETURN_FALSE),
-            *copies,
-            *(line for line in statements if line != _STOP_CHECK),
-            _RETURN_FALSE,
-        ]
-    stop_check = _if(_TARGET_GENERATION != _TARGET_RUN, _RETURN_FALSE)
-    return [
-        cg.statement(
-            VariableDeclarationExpression(cg.uint8, "", _TARGET_GENERATION, static=True)
-        ),
-        _if(
-            _TARGET_OP == TriggerTargetOp.TRIGGER_TARGET_OP_STOP,
-            UnaryOpExpression("++", _TARGET_GENERATION),
-            _RETURN_FALSE,
-        ),
-        # Only a RunningTriggerTarget sends anything but trigger and stop
-        *(
-            [
-                _if(
-                    _TARGET_OP != TriggerTargetOp.TRIGGER_TARGET_OP_TRIGGER,
-                    _RETURN_FALSE,
-                )
-            ]
-            if checks_running
-            else []
-        ),
-        cg.statement(
-            AssignmentExpression(
-                cg.uint8.operator("const"), "", _TARGET_RUN, _TARGET_GENERATION
-            )
-        ),
-        *copies,
-        *(stop_check if line == _STOP_CHECK else line for line in statements),
-        _RETURN_FALSE,
-    ]
+    return apply_static_function(
+        plan[0][0].id_,
+        cg.void,
+        [
+            (cg.uint8.operator("const").operator("ref"), _RUNNING_PARAM),
+            *_apply_params(args),
+        ],
+        statements,
+    )
 
 
 async def build_trigger_target(
@@ -2464,12 +2402,11 @@ async def build_trigger_target(
     ``checks_running``: a ``RunningTriggerTarget``, for a parent that calls ``is_action_running()``.
     """
     plan = await _build_automation_plan(args, config)
-    if (
-        statements := _inline_target_statements(
-            plan, args, config, stoppable, checks_running
-        )
-    ) is not None:
-        params = _target_params(args, _TARGET_ARG_PREFIX)
+    types = _args_templ(args)
+    if stoppable and (body := _stoppable_function(plan, args, config)) is not None:
+        target = literal("trigger_target_stoppable").template(body, *types)
+    elif (body := _direct_function(plan, args, config)) is not None:
+        target = literal("trigger_target_call").template(body, *types)
     else:
         automation = parent_ref(_automation_from_plan(plan, args, config))
         call = literal("trigger_target_automation")(
@@ -2478,17 +2415,15 @@ async def build_trigger_target(
             _TARGET_OP,
             *(literal(name) for _, name in args),
         )
-        statements = [RawStatement(f"return {call};")]
-        params = _target_params(args)
-    target = apply_static_function(
-        config[CONF_AUTOMATION_ID],
-        cg.bool_,
-        [(TriggerTargetOp, _TARGET_OP), *params],
-        statements,
-        suffix="target",
-    )
+        target = apply_static_function(
+            config[CONF_AUTOMATION_ID],
+            cg.bool_,
+            [(TriggerTargetOp, _TARGET_OP), *_target_params(args)],
+            [f"return {call};"],
+            suffix="target",
+        )
     target_class = RunningTriggerTarget if checks_running else TriggerTarget
-    return target_class.template(_args_templ(args))(target)
+    return target_class.template(types)(target)
 
 
 async def _trigger_callback(

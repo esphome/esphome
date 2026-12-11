@@ -31,12 +31,8 @@ Automation<const int> *const_automation{nullptr};  // NOLINT(cppcoreguidelines-a
 
 const TriggerTarget<int> *stop_from_inside{nullptr};  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
-// The shapes build_trigger_target() generates for two steps (it names these esphome_arg_x, esphome_generation
-// and esphome_run)
-bool direct_target(TriggerTargetOp op, const int *arg_x) {
-  if (op != TriggerTargetOp::TRIGGER_TARGET_OP_TRIGGER)
-    return false;
-  [[maybe_unused]] const int &x = *arg_x;
+// The bodies build_trigger_target() generates for two steps
+void direct_body(const int &x) {
   {
     fn_calls++;
     if (stop_from_inside != nullptr)
@@ -45,35 +41,30 @@ bool direct_target(TriggerTargetOp op, const int *arg_x) {
   {
     fn_value = x;
   }
-  return false;
 }
 
-// Called by the first step of stoppable_target; set by a test
+// Called by the first step of stoppable_body; set by a test
 void (*first_step_hook)(int x){nullptr};  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 // With stoppable=True
-bool stoppable_target(TriggerTargetOp op, const int *arg_x) {
-  static uint8_t generation;
-  if (op == TriggerTargetOp::TRIGGER_TARGET_OP_STOP) {
-    ++generation;
-    return false;
-  }
-  const uint8_t run = generation;
-  [[maybe_unused]] const int &x = *arg_x;
+void stoppable_body(const uint8_t &running, const int &x) {
   {
     fn_calls++;
     if (first_step_hook != nullptr)
       first_step_hook(x);
   }
-  if (generation != run)
-    return false;
+  if (!running)
+    return;
   {
     fn_value = x;
   }
-  return false;
 }
 
-const TriggerTarget<int> STOPPABLE{stoppable_target};
+const TriggerTarget<int> STOPPABLE{trigger_target_stoppable<stoppable_body, int>};
+
+const char *str_value{nullptr};  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+void str_body(const char *const &x) { str_value = x; }
 
 bool automation_target(TriggerTargetOp op, const int *x) { return trigger_target_automation(hold_automation, op, x); }
 
@@ -112,7 +103,7 @@ TEST(TriggerTargetTest, EmptyDoesNothing) {
 TEST(TriggerTargetTest, DirectFunctionRunsOnlyOnTriggerAndCannotBeCutShort) {
   fn_value = 0;
   fn_calls = 0;
-  TriggerTarget<int> target(direct_target);
+  TriggerTarget<int> target(trigger_target_call<direct_body, int>);
   EXPECT_TRUE(target.has_value());
   stop_from_inside = &target;
 
@@ -151,6 +142,16 @@ const FromInsideCase FROM_INSIDE_CASES[] = {
        }
      },
      2, 2},
+    // As Automation::stop() does, a stop inside the nested run ends the outer one too
+    {"StopInsideNestedRun",
+     [](int x) {
+       if (x == 1) {
+         STOPPABLE.trigger(2);
+       } else {
+         STOPPABLE.stop_action();
+       }
+     },
+     2, 0},
 };
 
 TEST(TriggerTargetTest, FromInsideAStoppableTarget) {
@@ -172,6 +173,16 @@ TEST(TriggerTargetTest, FromInsideAStoppableTarget) {
     EXPECT_EQ(fn_calls, test_case.fn_calls + 1);
     EXPECT_EQ(fn_value, 4);
   }
+}
+
+TEST(TriggerTargetTest, PointerArgumentReachesTheFunction) {
+  static const char *const TEXT = "on";
+  str_value = nullptr;
+  TriggerTarget<const char *> target(trigger_target_call<str_body, const char *>);
+
+  target.trigger(TEXT);
+
+  EXPECT_EQ(str_value, TEXT);
 }
 
 TEST(TriggerTargetTest, AutomationRunsAndStops) {
