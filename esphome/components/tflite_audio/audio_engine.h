@@ -1,0 +1,92 @@
+#pragma once
+
+#include "esphome/core/defines.h"
+
+// ESP_PLATFORM: host tests build the runtime define without having FreeRTOS or the audio frontend.
+#if defined(USE_TFLITE_MICRO_HELPER) && defined(ESP_PLATFORM)
+
+#include "esphome/components/microphone/microphone_source.h"
+#include "esphome/components/ring_buffer/ring_buffer.h"
+#include "esphome/core/component.h"
+#include "esphome/core/helpers.h"
+#include "esphome/core/static_task.h"
+
+#ifdef USE_OTA_STATE_LISTENER
+#include "esphome/components/ota/ota_backend.h"
+#endif
+
+#include <memory>
+
+#include <freertos/FreeRTOS.h>
+#include <freertos/event_groups.h>
+
+#include <frontend.h>
+#include <frontend_util.h>
+
+namespace esphome::tflite_audio {
+
+/// Spectrogram features per slice, which is what the streaming wake word models are trained on.
+static constexpr size_t FEATURE_COUNT = 40;
+
+class TFLiteAudio;
+
+/// @brief One audio capture and feature extraction for every model on the same microphone.
+/// A task of its own turns the audio into spectrogram features once and hands each slice to the models that are
+/// listening. It runs only while a model wants to listen, and loads and unloads the models as they come and go.
+class AudioEngine final : public Component
+#ifdef USE_OTA_STATE_LISTENER
+    ,
+                          public ota::OTAGlobalStateListener
+#endif
+{
+ public:
+  void setup() override;
+  void loop() override;
+  void dump_config() override;
+  float get_setup_priority() const override { return setup_priority::AFTER_CONNECTION; }
+
+#ifdef USE_OTA_STATE_LISTENER
+  void on_ota_global_state(ota::OTAState state, float progress, uint8_t error, ota::OTAComponent *comp) override;
+#endif
+
+  /// Code generation calls this once, before adding the models.
+  void init_models(size_t count) { this->models_.init(count); }
+  void add_model(TFLiteAudio *model) { this->models_.push_back(model); }
+  void set_microphone_source(microphone::MicrophoneSource *source) { this->microphone_source_ = source; }
+  void set_features_step_size(uint8_t ms) { this->features_step_size_ = ms; }
+  void set_task_stack_in_psram(bool in_psram) { this->task_stack_in_psram_ = in_psram; }
+  /// The audio the capture buffer holds, from 120 ms (one feature window) to 1 s.
+  void set_ring_buffer_duration_ms(uint16_t ms) { this->ring_buffer_duration_ms_ = ms; }
+  /// The core the task runs on; tskNO_AFFINITY lets the scheduler choose.
+  void set_task_core(BaseType_t core) { this->task_core_ = core; }
+
+ protected:
+  static void inference_task(void *params);
+  /// Capture and infer until no model listens or the buffers cannot be allocated. Runs on the task.
+  void run_();
+  /// Consume samples until the frontend emits a slice; false when it needs more samples.
+  bool generate_features_(const int16_t *samples, size_t count, int8_t *features, size_t *consumed);
+  /// Create the task for the models that are waiting to listen.
+  void start_task_();
+  /// Stop every model, after a failure that none of them can work around.
+  void abort_models_();
+
+  microphone::MicrophoneSource *microphone_source_{nullptr};
+  FixedVector<TFLiteAudio *> models_;
+  std::weak_ptr<ring_buffer::RingBuffer> ring_buffer_;
+  Mutex ring_buffer_mutex_;  // guards ring_buffer_, which a microphone callback may read as it is replaced
+  struct FrontendConfig frontend_config_{};
+  struct FrontendState frontend_state_{};
+  EventGroupHandle_t event_group_{nullptr};
+  StaticTask task_;
+
+  BaseType_t task_core_{tskNO_AFFINITY};
+  uint16_t ring_buffer_duration_ms_{120};
+  uint8_t features_step_size_{10};
+  bool task_exists_{false};
+  bool task_stack_in_psram_{false};
+};
+
+}  // namespace esphome::tflite_audio
+
+#endif  // USE_TFLITE_MICRO_HELPER && ESP_PLATFORM
