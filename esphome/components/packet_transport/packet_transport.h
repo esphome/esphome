@@ -98,7 +98,7 @@ class PacketTransport : public PollingComponent {
   }
 #endif
 
-  /// The provider with this name, added if new; storage is sized by code generation
+  /// The provider with this name, added if new; nullptr if the storage sized by code generation is full
   Provider *add_provider(const char *hostname);
 
   void set_is_provider(bool is_provider) { this->is_provider_ = is_provider; }
@@ -108,11 +108,13 @@ class PacketTransport : public PollingComponent {
   void set_ping_pong_enable(bool enable) { this->ping_pong_enable_ = enable; }
   void set_ping_pong_recycle_time(uint32_t recycle_time) { this->ping_pong_recycle_time_ = recycle_time; }
   void set_provider_encryption(const char *name, const uint32_t *key) {
-    this->add_provider(name)->encryption_key = key;
+    if (auto *provider = this->add_provider(name))
+      provider->encryption_key = key;
   }
 #ifdef USE_STATUS_SENSOR
   void set_provider_status_sensor(const char *name, binary_sensor::BinarySensor *sensor) {
-    this->add_provider(name)->status_sensor = sensor;
+    if (auto *provider = this->add_provider(name))
+      provider->status_sensor = sensor;
   }
 #endif
   void set_platform_name(const char *name) { this->platform_name_ = name; }
