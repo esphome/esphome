@@ -1,3 +1,5 @@
+from typing import Any
+
 from esphome import automation, pins
 import esphome.codegen as cg
 from esphome.components import i2c
@@ -18,6 +20,7 @@ DOMAIN = "fusb302b"
 CONF_FUSB302B_ID = "fusb302b_id"
 CONF_ON_POWER_READY = "on_power_ready"
 CONF_ON_REQUEST_FAILED = "on_request_failed"
+CONF_PPS: str = "pps"
 CONF_REQUEST_VOLTAGE = "request_voltage"
 
 fusb302b_ns = cg.esphome_ns.namespace("fusb302b")
@@ -29,12 +32,46 @@ PdState = fusb302b_ns.enum("PdState", is_class=True)
 # requested voltage is chosen.
 validate_voltage = cv.int_range(min=5, max=20)
 
+
+def validate_pps_voltage(value: Any) -> int | float:
+    """A Programmable Power Supply covers a range; this sink asks for it in 0.1 V steps."""
+    value = cv.All(cv.voltage, cv.float_range(min=5.0, max=20.0))(value)
+    tenths = round(value * 10)
+    if abs(value * 10 - tenths) > 1e-6:
+        raise cv.Invalid(
+            f"{value} V is not possible: use whole volts, or steps of 0.1 V with 'pps: true'"
+        )
+    # Whole volts such as 9V stay integers, so they also work without PPS
+    if tenths % 10 == 0:
+        return tenths // 10
+    return tenths / 10
+
+
+def validate_request_voltage(value: Any) -> int | float:
+    # Whole volts stay integers, so they validate as before
+    try:
+        return validate_voltage(value)
+    except cv.Invalid:
+        return validate_pps_voltage(value)
+
+
+def _validate_pps(config: ConfigType) -> ConfigType:
+    voltage = config[CONF_REQUEST_VOLTAGE]
+    if not config[CONF_PPS] and isinstance(voltage, float):
+        raise cv.Invalid(
+            f"Requesting {voltage} V needs 'pps: true'; without it, give a whole number of volts from 5 to 20",
+            path=[CONF_REQUEST_VOLTAGE],
+        )
+    return config
+
+
 CONFIG_SCHEMA = cv.All(
     cv.Schema(
         {
             cv.GenerateID(): cv.declare_id(FUSB302B),
             cv.Required(CONF_INTERRUPT_PIN): pins.internal_gpio_input_pullup_pin_schema,
-            cv.Required(CONF_REQUEST_VOLTAGE): validate_voltage,
+            cv.Required(CONF_REQUEST_VOLTAGE): validate_request_voltage,
+            cv.Optional(CONF_PPS, default=False): cv.boolean,
             cv.Optional(CONF_ON_CONNECT): automation.validate_automation({}),
             cv.Optional(CONF_ON_DISCONNECT): automation.validate_automation({}),
             cv.Optional(CONF_ON_POWER_READY): automation.validate_automation({}),
@@ -44,6 +81,7 @@ CONFIG_SCHEMA = cv.All(
     )
     .extend(cv.COMPONENT_SCHEMA)
     .extend(i2c.i2c_device_schema(0x22)),
+    _validate_pps,
     cv.only_on_esp32,
 )
 
@@ -95,6 +133,8 @@ async def to_code(config: ConfigType) -> None:
     interrupt_pin = await cg.gpio_pin_expression(config[CONF_INTERRUPT_PIN])
     var = await i2c.new_i2c_component(config, interrupt_pin)
     cg.add(var.set_request_voltage(config[CONF_REQUEST_VOLTAGE]))
+    if config[CONF_PPS]:
+        cg.add(var.set_pps(True))
 
     await automation.build_callback_automations(var, config, _CALLBACK_AUTOMATIONS)
 
@@ -104,11 +144,11 @@ automation.register_apply_action(
     cv.maybe_simple_value(
         {
             cv.GenerateID(): cv.use_id(FUSB302B),
-            cv.Required(CONF_VOLTAGE): cv.templatable(validate_voltage),
+            cv.Required(CONF_VOLTAGE): cv.templatable(validate_request_voltage),
         },
         key=CONF_VOLTAGE,
     ),
-    automation.ApplyField(CONF_VOLTAGE, "request_voltage", cg.int_),
+    automation.ApplyField(CONF_VOLTAGE, "request_voltage", cg.float_),
 )
 
 automation.register_apply_condition(
