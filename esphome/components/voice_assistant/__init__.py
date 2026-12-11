@@ -442,6 +442,11 @@ automation.register_apply_action(
     VOICE_ASSISTANT_ACTION_SCHEMA,
     automation.ApplyCall("request_stop()"),
 )
+automation.register_apply_action(
+    "voice_assistant.cancel",
+    VOICE_ASSISTANT_ACTION_SCHEMA,
+    automation.ApplyCall("request_cancel()"),
+)
 
 
 automation.register_apply_condition(
