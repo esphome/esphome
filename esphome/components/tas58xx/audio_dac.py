@@ -234,7 +234,9 @@ def peak_gain(values: list[float]) -> tuple[float, float]:
     return peak_db, w * DESIGN_SAMPLE_RATE / (2 * math.pi)
 
 
-def _validate_raw_biquad(entry: ConfigType, number: int, path: list[str | int]) -> None:
+def _validate_raw_biquad(
+    entry: ConfigType, number: int, path: list[str | int], pbtl: bool
+) -> None:
     # Checked on the words the DSP runs; sets channel to both when the filter does not boost
     values = [decode_word(word) for word in raw_biquad_words(entry)]
     b0, b1, b2, a1, a2 = values
@@ -252,10 +254,12 @@ def _validate_raw_biquad(entry: ConfigType, number: int, path: list[str | int]) 
     if CONF_CHANNEL not in entry:
         peak_db, peak_hz = peak_gain(values)
         if peak_db > BOOST_LIMIT_DB:
+            # PBTL outputs the left channel only
+            channels = CHANNEL_LEFT if pbtl else f"{CHANNEL_LEFT} or {CHANNEL_RIGHT}"
             raise cv.Invalid(
                 f"Raw biquad {number} has no channel: channel required on a filter that "
                 f"boosts (up to +{peak_db:.1f} dB at {peak_hz:.0f} Hz); on both channels a boost meant for one "
-                "speaker could damage another; set channel: left or right (or both, if the boost is meant for "
+                f"speaker could damage another; set channel: {channels} (or both, if the boost is meant for "
                 "every speaker)",
                 path,
             )
@@ -293,7 +297,7 @@ def validate_raw_biquads(config: ConfigType) -> None:
     pbtl = config[CONF_DAC_MODE] == "pbtl"
     for index, entry in enumerate(biquads):
         path = [*RAW_BIQUADS_PATH, index]
-        _validate_raw_biquad(entry, index + 1, path)
+        _validate_raw_biquad(entry, index + 1, path, pbtl)
         if pbtl and entry[CONF_CHANNEL] == CHANNEL_RIGHT:
             raise cv.Invalid(
                 f"Channel '{CHANNEL_RIGHT}' is not available with {CONF_DAC_MODE} 'pbtl'; PBTL outputs the "
