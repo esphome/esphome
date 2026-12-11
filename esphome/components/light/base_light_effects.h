@@ -140,7 +140,7 @@ class LambdaLightEffect : public LightEffect {
 
 class AutomationLightEffect final : public LightEffect {
  public:
-  AutomationLightEffect(const char *name) : LightEffect(name) {}
+  explicit AutomationLightEffect(const char *name) : LightEffect(name) {}
   void set_sequence(RunningTriggerTarget<> sequence) { this->sequence_ = sequence; }
   void stop() override { this->sequence_.stop_action(); }
   // An all inline sequence never reports running, so it runs again on every apply()
