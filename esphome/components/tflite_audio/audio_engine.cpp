@@ -160,7 +160,8 @@ void AudioEngine::inference_task(void *params) {
   engine->microphone_source_->stop();
   FrontendFreeStateContents(&engine->frontend_state_);
   xEventGroupSetBits(engine->event_group_, TASK_STOPPED);
-  vTaskSuspend(nullptr);  // until loop() deletes the task
+  engine->enable_loop_soon_any_context();  // so a raised loop_interval does not delay the cleanup
+  vTaskSuspend(nullptr);                   // until loop() deletes the task
 }
 
 void AudioEngine::run_() {
