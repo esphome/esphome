@@ -5,6 +5,12 @@ display:
   - platform: mipi_spi
     spi_id: spi_bus
     model: t-display-s3-pro
+  - platform: mipi_spi
+    spi_id: spi_bus
+    model: WAVESHARE-ESP32-S3-LCD-2
+  - platform: mipi_spi
+    spi_id: spi_bus
+    model: WAVESHARE-ESP32-S3-TOUCH-LCD-2
 
 lvgl:
 
