@@ -3,6 +3,7 @@
 #include <csignal>
 #include <cstring>
 #include <memory>
+#include <string>
 #include <sys/socket.h>
 #include <unistd.h>
 
@@ -106,6 +107,25 @@ TEST_F(TcpUartBuffers, FullBufferWaitsAndCompactsAfterARead) {
   ASSERT_TRUE(this->uart_.read_array(got + 1124, TOTAL - 1124));
   EXPECT_EQ(std::memcmp(got, data, TOTAL), 0);
   EXPECT_TRUE(this->uart_.is_connected());
+}
+
+TEST_F(TcpUartBuffers, UnreadBytesAreParsedInPlaceUntilConsumed) {
+  const auto unread = [this]() {
+    const auto view = this->uart_.unread();
+    return std::string(reinterpret_cast<const char *>(view.data()), view.size());
+  };
+  this->loops(1);
+  this->send("ABCDEF", 6);
+  this->loops(1);
+  ASSERT_EQ(unread(), "ABCDEF");
+  this->uart_.consume(2);
+  EXPECT_EQ(this->uart_.available(), 4u);
+  // The bytes left unconsumed move to the front when the next ones arrive.
+  this->send("GH", 2);
+  this->loops(1);
+  ASSERT_EQ(unread(), "CDEFGH");
+  this->uart_.consume(6);
+  EXPECT_EQ(unread(), "");
 }
 
 TEST_F(TcpUartBuffers, WritesBeyondTheSendBufferAreDropped) {

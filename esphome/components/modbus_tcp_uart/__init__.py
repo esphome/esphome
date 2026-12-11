@@ -1,0 +1,109 @@
+import esphome.codegen as cg
+from esphome.components import modbus, tcp_uart, uart
+from esphome.components.const import CONF_ROLE
+from esphome.components.tcp_uart import CONF_TCP_UART_ID
+import esphome.config_validation as cv
+from esphome.const import CONF_DEBUG, CONF_ID, CONF_MAX_CONNECTIONS, CONF_UART_ID
+from esphome.core import CORE
+import esphome.final_validate as fv
+from esphome.types import ConfigType
+
+CODEOWNERS = ["@Bascht74"]
+DEPENDENCIES = ["tcp_uart"]
+DOMAIN = "modbus_tcp_uart"
+MULTI_CONF = True
+
+DEFAULT_REPLY_TIMEOUT_MS = 1000
+
+modbus_tcp_uart_ns = cg.esphome_ns.namespace("modbus_tcp_uart")
+ModbusTcpUart = modbus_tcp_uart_ns.class_(
+    "ModbusTcpUart", uart.VirtualUARTComponent, cg.Component
+)
+
+
+def _inherit_settings(config: ConfigType) -> ConfigType:
+    # A device on this link is checked against the tcp_uart's baud rate and framing.
+    uart.inherit_settings(config[CONF_ID], config[CONF_TCP_UART_ID])
+    return config
+
+
+CONFIG_SCHEMA = cv.All(
+    cv.Schema(
+        {
+            cv.GenerateID(): cv.declare_id(ModbusTcpUart),
+            cv.Required(CONF_TCP_UART_ID): cv.use_id(tcp_uart.TcpUart),
+            cv.Optional(CONF_ROLE, default="client"): cv.one_of(
+                *modbus.MODBUS_ROLES, lower=True
+            ),
+            cv.Optional(CONF_DEBUG): uart.maybe_empty_debug,
+        }
+    ).extend(cv.COMPONENT_SCHEMA),
+    _inherit_settings,
+)
+
+
+def _claim_link(config: ConfigType) -> None:
+    # A second reader would take the other's replies, and the first reader answers for the wrong unit.
+    # Only uart_id is scanned: tcp_uart's own sensor platforms name the link by tcp_uart_id.
+    uart.claim_exclusive(config, DOMAIN, CONF_TCP_UART_ID, scan_keys=(CONF_UART_ID,))
+
+
+def _final_validate(config: ConfigType) -> None:
+    _claim_link(config)
+    want = config[CONF_ROLE]
+    full = fv.full_config.get()
+    link = str(config[CONF_TCP_UART_ID])
+    if want == "client" and any(
+        str(parent[CONF_ID]) == link and parent.get(CONF_MAX_CONNECTIONS, 1) > 1
+        for parent in full.get(tcp_uart.DOMAIN) or []
+    ):
+        raise cv.Invalid(
+            "A client link needs a tcp_uart with one connection. With several, "
+            "a request would go to the connection that has the turn, not to the "
+            "server of its unit, and no connection has the turn before a server "
+            "sends its first byte",
+            [CONF_ROLE],
+        )
+    # The hub's write is a request in one role and a reply in the other.
+    for role in modbus.hub_roles(full, str(config[CONF_ID])):
+        if role == want:
+            continue
+        raise cv.Invalid(
+            f"The modbus hub on this link must use role: {want}. A client link "
+            "sends the hub's write as a new request. A server link sends it as "
+            "the reply, with the request's transaction id",
+            [CONF_ROLE],
+        )
+
+
+FINAL_VALIDATE_SCHEMA = _final_validate
+
+
+def _reply_timeout_ms(full: ConfigType) -> int:
+    """Server: room for one transaction ahead of a forwarded request on a client hub, then its own."""
+    # A client hub on a client link only talks Modbus TCP, never on a bridge path.
+    tcp_links = {
+        str(link[CONF_ID])
+        for link in full.get(DOMAIN) or []
+        if link[CONF_ROLE] == "client"
+    }
+    # One second for the frames and the reply path, as without a client hub.
+    return DEFAULT_REPLY_TIMEOUT_MS + 2 * modbus.longest_client_wait_ms(full, tcp_links)
+
+
+async def to_code(config: ConfigType) -> None:
+    parent = await cg.get_variable(config[CONF_TCP_UART_ID])
+    server = config[CONF_ROLE] == "server"
+    var = await cg.new_component(config, parent, server)
+    if debug := config.get(CONF_DEBUG):
+        cg.add_global(uart.uart_ns.using)
+        await uart.debug_to_code(debug, var)
+    if server:
+        cg.add(var.set_reply_timeout(_reply_timeout_ms(CORE.config)))
+        if units := modbus.server_addresses(CORE.config, str(config[CONF_ID])):
+            arr = cg.shared_progmem_array(
+                "modbus_tcp_uart_units", cg.uint8, cg.ArrayInitializer(*units)
+            )
+            cg.add(var.set_units(arr, len(units)))
+    # The reader takes these in setup(); every cg.add() runs before that.
+    uart.apply_inherited_settings(var, config[CONF_ID])

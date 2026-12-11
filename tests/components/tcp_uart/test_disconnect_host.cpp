@@ -67,6 +67,15 @@ TEST_F(TcpUartDisconnect, CountsTheFallingEdgeOnce) {
   EXPECT_FLOAT_EQ(this->disconnects_.state, 1);
 }
 
+TEST_F(TcpUartDisconnect, CloseTurnDropsTheSession) {
+  this->uart_.loop();
+  ASSERT_TRUE(this->uart_.is_connected());
+  this->uart_.close_turn();
+  this->uart_.loop();
+  EXPECT_FALSE(this->uart_.is_connected());
+  EXPECT_FLOAT_EQ(this->disconnects_.state, 1);
+}
+
 TEST_F(TcpUartDisconnect, CountsACloseByThePeer) {
   this->loops(1);
   this->close_peer();

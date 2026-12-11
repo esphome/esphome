@@ -1,0 +1,176 @@
+"""Tests for the modbus_tcp_uart schema and code generation."""
+
+from collections.abc import Callable
+from pathlib import Path
+import re
+
+import pytest
+
+from esphome import config_validation as cv
+from esphome.components import modbus_tcp_uart, uart
+from esphome.components.const import CONF_ROLE
+from esphome.components.tcp_uart import CONF_TCP_UART_ID
+from esphome.const import CONF_ID, CONF_MAX_CONNECTIONS, CONF_UART_ID, PlatformFramework
+from esphome.core import ID, TimePeriod
+from esphome.types import ConfigType
+from tests.component_tests.helpers import uart_full_config
+from tests.component_tests.types import SetCoreConfigCallable
+
+
+def test_devices_are_checked_against_the_tcp_uart_settings() -> None:
+    config = modbus_tcp_uart.CONFIG_SCHEMA(
+        {CONF_ID: "adapter", CONF_TCP_UART_ID: "link"}
+    )
+    # A device such as senseair on the adapter is checked against the settings of the tcp_uart.
+    assert str(uart._settings_source(config[CONF_ID])) == "link"
+
+
+def _set(set_core_config: SetCoreConfigCallable, **domains: list[ConfigType]) -> None:
+    set_core_config(
+        PlatformFramework.ESP32_IDF,
+        full_config=uart_full_config([{CONF_ID: ID("link")}], **domains),
+    )
+
+
+def _adapter(adapter_id: str, role: str = "client") -> ConfigType:
+    return {CONF_ID: ID(adapter_id), CONF_TCP_UART_ID: ID("link"), CONF_ROLE: role}
+
+
+def _hub(hub_id: str, uart_id: str, role: str, **extra: object) -> ConfigType:
+    return {CONF_ID: ID(hub_id), CONF_UART_ID: ID(uart_id), CONF_ROLE: role, **extra}
+
+
+def test_a_second_adapter_on_one_link_is_rejected(
+    set_core_config: SetCoreConfigCallable,
+) -> None:
+    _set(set_core_config)
+    modbus_tcp_uart.FINAL_VALIDATE_SCHEMA(_adapter("first"))
+    with pytest.raises(cv.Invalid, match="already used by another 'modbus_tcp_uart'"):
+        modbus_tcp_uart.FINAL_VALIDATE_SCHEMA(_adapter("second"))
+
+
+def test_a_device_reading_the_link_directly_is_rejected(
+    set_core_config: SetCoreConfigCallable,
+) -> None:
+    _set(set_core_config, senseair=[{CONF_UART_ID: ID("link")}])
+    with pytest.raises(cv.Invalid, match="also used by 'senseair'"):
+        modbus_tcp_uart.FINAL_VALIDATE_SCHEMA(_adapter("first"))
+
+
+def test_a_sensor_that_only_names_the_link_is_allowed(
+    set_core_config: SetCoreConfigCallable,
+) -> None:
+    # The tcp_uart sensors read the connection state, not the bytes.
+    _set(set_core_config, sensor=[{CONF_TCP_UART_ID: ID("link"), CONF_ID: ID("s")}])
+    modbus_tcp_uart.FINAL_VALIDATE_SCHEMA(_adapter("first"))
+
+
+@pytest.mark.parametrize(
+    ("link_role", "hub_role", "hub_uart", "error"),
+    [
+        ("client", "server", "mb_link", "role: client"),
+        ("client", "client", "mb_link", None),
+        ("server", "server", "mb_link", None),
+        ("server", "client", "mb_link", "role: server"),
+        # A hub on another UART is not checked.
+        ("client", "server", "pins", None),
+    ],
+)
+def test_the_hub_on_the_link_uses_the_link_role(
+    set_core_config: SetCoreConfigCallable,
+    link_role: str,
+    hub_role: str,
+    hub_uart: str,
+    error: str | None,
+) -> None:
+    _set(set_core_config, modbus=[_hub("hub", hub_uart, hub_role)])
+    config = {
+        CONF_ID: ID("mb_link", is_declaration=True),
+        CONF_TCP_UART_ID: ID("link"),
+        CONF_ROLE: link_role,
+    }
+    if error is None:
+        modbus_tcp_uart.FINAL_VALIDATE_SCHEMA(config)
+    else:
+        with pytest.raises(cv.Invalid, match=error):
+            modbus_tcp_uart.FINAL_VALIDATE_SCHEMA(config)
+
+
+@pytest.mark.parametrize(
+    ("link_role", "connections", "error"),
+    [
+        ("client", 1, None),
+        ("client", 2, "one connection"),
+        ("server", 2, None),
+    ],
+)
+def test_a_client_link_needs_a_tcp_uart_with_one_connection(
+    set_core_config: SetCoreConfigCallable,
+    link_role: str,
+    connections: int,
+    error: str | None,
+) -> None:
+    _set(
+        set_core_config,
+        tcp_uart=[{CONF_ID: ID("link"), CONF_MAX_CONNECTIONS: connections}],
+    )
+    if error is None:
+        modbus_tcp_uart.FINAL_VALIDATE_SCHEMA(_adapter("first", link_role))
+    else:
+        with pytest.raises(cv.Invalid, match=error):
+            modbus_tcp_uart.FINAL_VALIDATE_SCHEMA(_adapter("first", link_role))
+
+
+def _client_hub(hub_id: str, uart_id: str) -> ConfigType:
+    return _hub(
+        hub_id,
+        uart_id,
+        "client",
+        send_wait_time=TimePeriod(seconds=2),
+        turnaround_time=TimePeriod(milliseconds=600),
+    )
+
+
+def test_reply_timeout_outlasts_two_transactions_on_a_client_hub() -> None:
+    full = {
+        "modbus": [_client_hub("rtu", "pins"), _hub("tcp", "inbound", "server")],
+    }
+    # 1 s for the reply, plus 2 x (0.6 s + 2 s): the transaction ahead and this one
+    assert modbus_tcp_uart._reply_timeout_ms(full) == 6200
+    assert (
+        modbus_tcp_uart._reply_timeout_ms(
+            {"modbus": [_hub("tcp", "inbound", "server")]}
+        )
+        == 1000
+    )
+
+
+def test_reply_timeout_skips_a_client_hub_on_a_client_link() -> None:
+    # That hub only talks Modbus TCP, so no forwarded request waits behind it.
+    full = {
+        "modbus_tcp_uart": [
+            {CONF_ID: ID("outbound"), CONF_ROLE: "client"},
+            {CONF_ID: ID("inbound"), CONF_ROLE: "server"},
+        ],
+        "modbus": [
+            _client_hub("tcp_client", "outbound"),
+            _hub("tcp", "inbound", "server"),
+        ],
+    }
+    assert modbus_tcp_uart._reply_timeout_ms(full) == 1000
+    full["modbus"].append(_client_hub("rtu", "pins"))
+    assert modbus_tcp_uart._reply_timeout_ms(full) == 6200
+
+
+def test_served_units_are_kept_in_flash(
+    generate_main: Callable[[str | Path], str],
+    component_config_path: Callable[[str], Path],
+) -> None:
+    main_cpp = generate_main(component_config_path("served_units.yaml"))
+
+    # On ESP8266 a plain const array would sit in RAM.
+    assert re.search(
+        r"static constexpr uint8_t modbus_tcp_uart_units\w*\[\] PROGMEM = \{0x05\};",
+        main_cpp,
+    )
+    assert "set_reply_timeout(1000)" in main_cpp

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Coroutine
+from dataclasses import dataclass, field
 import logging
 from typing import Any, Literal, NamedTuple
 
@@ -9,7 +10,14 @@ import esphome.codegen as cg
 from esphome.components import uart
 from esphome.components.const import CONF_ROLE
 import esphome.config_validation as cv
-from esphome.const import CONF_ADDRESS, CONF_CONTINUOUS, CONF_FLOW_CONTROL_PIN
+from esphome.const import (
+    CONF_ADDRESS,
+    CONF_CONTINUOUS,
+    CONF_FLOW_CONTROL_PIN,
+    CONF_ID,
+    CONF_UART_ID,
+)
+from esphome.core import core_data_accessor
 from esphome.cpp_generator import MockObj
 import esphome.final_validate as fv
 from esphome.types import ConfigType, TemplateArgsType
@@ -51,6 +59,51 @@ CONF_SEND_WAIT_TIME = "send_wait_time"
 CONF_TURNAROUND_TIME = "turnaround_time"
 
 MODBUS_ROLES = ["client", "server"]
+
+
+@dataclass
+class ModbusData:
+    # Hub id -> addresses of the server devices on it, recorded by final_validate_modbus_device().
+    server_addresses: dict[str, set[int]] = field(default_factory=dict)
+
+
+_get_data = core_data_accessor(DOMAIN, ModbusData)
+
+
+def _hubs_on_uart(full: ConfigType, uart_id: str) -> list[ConfigType]:
+    return [hub for hub in full.get(DOMAIN) or [] if str(hub[CONF_UART_ID]) == uart_id]
+
+
+def hub_roles(full: ConfigType, uart_id: str) -> list[str]:
+    """Roles of the modbus hubs on this UART."""
+    return [hub[CONF_ROLE] for hub in _hubs_on_uart(full, uart_id)]
+
+
+def server_addresses(full: ConfigType, uart_id: str) -> list[int]:
+    """Sorted addresses of the server devices on the hubs on this UART; for to_code, after final validation."""
+    data = _get_data().server_addresses
+    return sorted(
+        {
+            address
+            for hub in _hubs_on_uart(full, uart_id)
+            for address in data.get(str(hub[CONF_ID]), ())
+        }
+    )
+
+
+def longest_client_wait_ms(full: ConfigType, skip_uart_ids: set[str]) -> int:
+    """turnaround_time plus send_wait_time of the slowest client hub not on skip_uart_ids, 0 without one."""
+    return max(
+        (
+            hub[CONF_TURNAROUND_TIME].total_milliseconds
+            + hub[CONF_SEND_WAIT_TIME].total_milliseconds
+            for hub in full.get(DOMAIN) or []
+            if hub[CONF_ROLE] == "client"
+            and str(hub[CONF_UART_ID]) not in skip_uart_ids
+        ),
+        default=0,
+    )
+
 
 # The client hub takes these times as 16-bit milliseconds; a Modbus timeout is far shorter anyway.
 _HUB_TIME_PERIOD = cv.uint16_milliseconds()
@@ -400,10 +453,20 @@ def final_validate_modbus_device(
 
         return cv.Schema(hub_schema, extra=cv.ALLOW_EXTRA)(hub_config)
 
-    return cv.Schema(
+    schema = cv.Schema(
         {cv.Required(CONF_MODBUS_ID): fv.id_declaration_match_schema(validate_hub)},
         extra=cv.ALLOW_EXTRA,
     )
+    if role != "server":
+        return schema
+
+    def validate(config: ConfigType) -> ConfigType:
+        hub_id = str(config[CONF_MODBUS_ID])
+        config = schema(config)
+        _get_data().server_addresses.setdefault(hub_id, set()).add(config[CONF_ADDRESS])
+        return config
+
+    return validate
 
 
 async def register_modbus_client_device(var: MockObj, config: ConfigType) -> None:

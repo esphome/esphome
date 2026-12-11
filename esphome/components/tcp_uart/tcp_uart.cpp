@@ -110,6 +110,20 @@ void TcpUart::count_disconnect_() {
 #endif
 }
 
+void TcpUart::close_turn() {
+#ifdef USE_TCP_UART_MAX_CONNECTIONS
+  if (!this->extra_.empty()) {
+    const uint8_t slot = this->holder_ != NO_SLOT ? this->holder_ : this->tx_slot_;
+    if (slot != NO_SLOT) {
+      this->slot_(slot).close();
+      this->slot_edge_(slot);
+    }
+    return;
+  }
+#endif
+  this->link_.close();
+}
+
 void TcpUart::sync_link_() {
   bool up = this->link_.connected();
   this->link_was_up_ = up;
@@ -204,12 +218,16 @@ void TcpUart::loop_pool_(bool waiting) {
   }
   if (this->holder_ != NO_SLOT) {
     // After release_turn() only the bytes already read are left to consume, and the rest of a request started in them.
-    const bool rest = this->rest_ != 0 && !this->held_ && this->available() == 0;
-    if ((!this->release_ || rest) && (this->rx_pending_ || this->slot_(this->holder_).ready())) {
+    if ((!this->release_ || (this->rest_ != 0 && !this->held_)) &&
+        (this->rx_pending_ || this->slot_(this->holder_).ready())) {
       this->read_holder_(now);
     }
-    if (this->available() == 0 && !this->held_ &&
-        ((this->release_ && this->rest_ == 0) || now - this->last_traffic_ms_ >= this->turn_timeout_ms_)) {
+    // Unread bytes keep the turn until it is released, and a released turn until they are consumed. Only the rest of a
+    // request started in them that never came ends a released turn with the timeout.
+    const bool quiet = now - this->last_traffic_ms_ >= this->turn_timeout_ms_;
+    const bool over =
+        this->release_ ? (this->rest_ != 0 ? quiet : this->available() == 0) : (this->available() == 0 && quiet);
+    if (!this->held_ && over) {
       this->end_turn_(now);
     }
   }
@@ -387,11 +405,21 @@ void TcpUart::end_turn_(uint32_t now) {
     this->pending_mask_ |= 1u << this->holder_;
     this->rx_pending_ = false;
   }
-  this->last_holder_ = this->holder_;
+  // A request the released turn left incomplete never reaches another connection.
+  const bool incomplete = this->available() != 0;
+  const uint8_t slot = this->holder_;
+  this->rx_start_ = this->rx_end_ = 0;
+  this->last_holder_ = slot;
   this->holder_ = NO_SLOT;
   this->held_ = false;
   this->release_ = false;
   this->rest_ = 0;
+  if (incomplete) {
+    // Its rest would come in later as the start of a request, so the frame boundary is lost with it.
+    ESP_LOGW(TAG, "Request incomplete after the turn timeout, closing the connection");
+    this->slot_(slot).close();
+    this->slot_edge_(slot);
+  }
 }
 #endif
 
@@ -426,7 +454,7 @@ bool TcpUart::read_array(uint8_t *data, size_t len) {
     return false;
   }
   std::memcpy(data, this->rx_ + this->rx_start_, len);
-  this->rx_start_ += static_cast<uint16_t>(len);
+  this->consume(len);
   return true;
 }
 

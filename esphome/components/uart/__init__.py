@@ -891,6 +891,18 @@ def _settings_source(uart_id: ID) -> ID | None:
     return found
 
 
+def apply_inherited_settings(var: cg.MockObj, uart_id: ID) -> None:
+    """Give var the baud rate, data bits, parity and stop bits of the UART that inherit_settings() named for uart_id."""
+    source_id = _settings_source(uart_id)
+    source = CORE.config.get_config_for_path(
+        CORE.config.get_path_for_id(source_id)[:-1]
+    )
+    cg.add(var.set_baud_rate(source[CONF_BAUD_RATE]))
+    cg.add(var.set_data_bits(source[CONF_DATA_BITS]))
+    cg.add(var.set_stop_bits(source[CONF_STOP_BITS]))
+    cg.add(var.set_parity(source[CONF_PARITY]))
+
+
 def mark_unclocked(uart_id: ID) -> ID:
     """Record that the bytes of uart_id do not arrive with the timing of a serial line, e.g. over TCP or USB.
 
@@ -1052,13 +1064,17 @@ def subtree_references_uart(node: object, uart_id: str, *conf_keys: str) -> bool
 
 
 def claim_exclusive(
-    config: ConfigType, owner: str, conf_key: str = CONF_UART_ID
+    config: ConfigType,
+    owner: str,
+    conf_key: str = CONF_UART_ID,
+    scan_keys: tuple[str, ...] | None = None,
 ) -> None:
     """Claim the UART in config[conf_key] for owner alone; call it from final validation.
 
     Fails on a second owner entry for that UART, on another domain that names it by
-    uart_id or conf_key (skipped in testing mode) and on a dummy_receiver in its debug.
-    owner must be the caller's top-level config key: the scan skips that domain.
+    one of scan_keys (uart_id and conf_key by default; skipped in testing mode) and on a
+    dummy_receiver in its debug. owner must be the caller's top-level config key: the
+    scan skips that domain.
     """
     full_config = fv.full_config.get()
     uart_id = str(config[conf_key])
@@ -1075,7 +1091,7 @@ def claim_exclusive(
     if not CORE.testing_mode:
         for domain, domain_conf in full_config.items():
             if domain != owner and subtree_references_uart(
-                domain_conf, uart_id, CONF_UART_ID, conf_key
+                domain_conf, uart_id, *(scan_keys or (CONF_UART_ID, conf_key))
             ):
                 raise cv.Invalid(
                     f"The UART '{uart_id}' is also used by '{domain}'. "

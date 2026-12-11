@@ -1,0 +1,221 @@
+#include <gtest/gtest.h>
+
+#include <chrono>
+#include <csignal>
+#include <cstdint>
+#include <memory>
+#include <thread>
+#include <vector>
+
+#include "common.h"
+#include "esphome/core/wake.h"
+
+#if defined(USE_HOST) && defined(USE_TCP_UART_MAX_CONNECTIONS)
+
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <poll.h>
+#include <sys/socket.h>
+#include <unistd.h>
+
+namespace esphome::modbus_tcp_uart::testing {
+namespace {
+
+const uint8_t PDU[] = {0x03, 0x00, 0x00, 0x00, 0x01};
+
+class SharedPort : public tcp_uart::TcpUart {
+ public:
+  // Hands slot i one end of a local socket pair, as an accept would, and returns the client's end.
+  int adopt_socket_pair(uint8_t i) {
+    int fds[2];
+    EXPECT_EQ(socketpair(AF_UNIX, SOCK_STREAM, 0, fds), 0);
+    this->slot_(i).adopt(std::make_unique<socket::Socket>(fds[0]));
+    this->slot_edge_(i);
+    return fds[1];
+  }
+};
+
+// A server link on a port shared by clients A and B, with a 100 ms turn timeout and a 1 s reply timeout.
+class ModbusTcpUartSharedPort : public ::testing::Test {
+ protected:
+  void SetUp() override {
+    signal(SIGPIPE, SIG_IGN);
+    this->at(1000);
+    this->uart_.set_server(true);
+    this->uart_.set_port(this->free_port_());
+    this->uart_.set_max_connections(2);
+    this->uart_.set_turn_timeout(100);
+    this->uart_.setup();
+    this->link_.set_reply_timeout(1000);
+    this->a_ = this->uart_.adopt_socket_pair(0);
+    this->b_ = this->uart_.adopt_socket_pair(1);
+  }
+  void TearDown() override {
+    ::close(this->a_);
+    ::close(this->b_);
+    this->uart_.on_shutdown();
+  }
+
+  static uint16_t free_port_() {
+    int probe = ::socket(AF_INET, SOCK_STREAM, 0);
+    struct sockaddr_in addr{};
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    ::bind(probe, reinterpret_cast<struct sockaddr *>(&addr), sizeof(addr));
+    socklen_t len = sizeof(addr);
+    ::getsockname(probe, reinterpret_cast<struct sockaddr *>(&addr), &len);
+    ::close(probe);
+    return ntohs(addr.sin_port);
+  }
+  static void at(uint32_t ms) { LoopBlockingGuard{nullptr, nullptr, ms}; }
+  // Main loop passes: select() marks the ready sockets, then tcp_uart and the link run.
+  void passes(int count) {
+    for (int i = 0; i < count; i++) {
+      internal::wakeable_delay(5);
+      this->uart_.loop();
+      this->link_.loop();
+    }
+  }
+  static void ask(int fd, uint16_t txn) {
+    uint8_t frame[16];
+    const size_t n = write_mbap(frame, txn, 1, PDU, sizeof(PDU));
+    ASSERT_EQ(::write(fd, frame, n), static_cast<ssize_t>(n));
+  }
+  // The hub takes the request waiting in the link, if any.
+  bool hub_takes() {
+    uint8_t request[16];
+    const size_t n = this->link_.available();
+    return n == sizeof(PDU) + 3 && this->link_.read_array(request, n);
+  }
+  void hub_answers() {
+    uint8_t reply[] = {0x01, 0x03, 0x02, 0x12, 0x34, 0, 0};
+    put_le16(reply + 5, crc16(reply, 5));
+    this->link_.write_array(reply, sizeof(reply));
+    this->passes(1);
+  }
+  // The transaction id of the reply the client received within 200 ms, or -1.
+  static int reply_txn(int fd) {
+    struct pollfd pfd{fd, POLLIN, 0};
+    uint8_t buf[32];
+    if (::poll(&pfd, 1, 200) != 1 || ::read(fd, buf, sizeof(buf)) < 7) {
+      return -1;
+    }
+    return encode_uint16(buf[0], buf[1]);
+  }
+
+  SharedPort uart_;
+  ModbusTcpUart link_{&uart_, true};
+  int a_{-1};
+  int b_{-1};
+};
+
+// The second request comes from A itself (true) or from B (false), after more than the turn timeout of quiet and
+// before the reply to A's first request.
+class ModbusTcpUartSecondRequest : public ModbusTcpUartSharedPort, public ::testing::WithParamInterface<bool> {};
+
+TEST_P(ModbusTcpUartSecondRequest, AReplyLaterThanTheTurnTimeoutReachesItsClient) {
+  const int second = GetParam() ? this->a_ : this->b_;
+  ask(this->a_, 1);
+  this->passes(3);
+  ASSERT_TRUE(this->hub_takes());
+  this->at(1500);
+  this->passes(1);
+  ask(second, 2);
+  std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  this->passes(3);
+  // The second request waits for the reply to the first.
+  EXPECT_EQ(this->link_.available(), 0u);
+
+  this->hub_answers();
+  EXPECT_EQ(reply_txn(this->a_), 1);
+  this->passes(3);
+  ASSERT_TRUE(this->hub_takes());
+  this->hub_answers();
+  EXPECT_EQ(reply_txn(second), 2);
+}
+
+INSTANTIATE_TEST_SUITE_P(From, ModbusTcpUartSecondRequest, ::testing::Values(true, false),
+                         [](const ::testing::TestParamInfo<bool> &info) { return info.param ? "A" : "B"; });
+
+TEST_F(ModbusTcpUartSharedPort, AnUnansweredRequestReleasesTheTurnAfterTheReplyTimeout) {
+  ask(this->a_, 1);
+  this->passes(3);
+  ASSERT_TRUE(this->hub_takes());
+  ask(this->b_, 2);
+  std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  this->at(1500);
+  this->passes(3);
+  EXPECT_EQ(this->link_.available(), 0u);
+
+  // The hub never answers A. After the reply timeout B gets the turn.
+  this->at(2100);
+  this->passes(5);
+  ASSERT_TRUE(this->hub_takes());
+  this->hub_answers();
+  EXPECT_EQ(reply_txn(this->b_), 2);
+  EXPECT_EQ(reply_txn(this->a_), -1);
+}
+
+TEST_F(ModbusTcpUartSharedPort, ARequestBehindABroadcastOutlastsASlowLoop) {
+  // A broadcast and a request in one read. The request waits until the hub has read the broadcast.
+  uint8_t frames[32];
+  size_t n = write_mbap(frames, 1, 0, PDU, sizeof(PDU));
+  n += write_mbap(frames + n, 2, 1, PDU, sizeof(PDU));
+  ASSERT_EQ(::write(this->a_, frames, n), static_cast<ssize_t>(n));
+  this->passes(3);
+  ASSERT_TRUE(this->hub_takes());
+
+  // The next loop pass comes after more than the turn timeout.
+  this->at(1150);
+  this->passes(3);
+  ASSERT_TRUE(this->hub_takes());
+  this->hub_answers();
+  EXPECT_EQ(reply_txn(this->a_), 2);
+}
+
+TEST_F(ModbusTcpUartSharedPort, AFirstRequestThatStopsHalfwayPassesTheTurnOn) {
+  uint8_t frame[16];
+  write_mbap(frame, 1, 1, PDU, sizeof(PDU));
+  ASSERT_EQ(::write(this->a_, frame, 3), 3);
+  this->passes(3);
+  ask(this->b_, 2);
+  std::this_thread::sleep_for(std::chrono::milliseconds(20));
+
+  // A sends nothing more. After the turn timeout B gets the turn.
+  this->at(1150);
+  this->passes(3);
+  ASSERT_TRUE(this->hub_takes());
+  this->hub_answers();
+  EXPECT_EQ(reply_txn(this->b_), 2);
+}
+
+TEST_F(ModbusTcpUartSharedPort, ARequestCutOffByTheTurnTimeoutClosesItsConnection) {
+  ask(this->a_, 1);
+  this->passes(3);
+  ASSERT_TRUE(this->hub_takes());
+
+  // A's next request writes registers with the bytes of a whole Modbus TCP frame. Only its first part comes in time.
+  uint8_t inner[16];
+  const size_t inner_len = write_mbap(inner, 9, 1, PDU, sizeof(PDU));
+  uint8_t pdu[32] = {0x10, 0x00, 0x00, 0x00, static_cast<uint8_t>(inner_len / 2), static_cast<uint8_t>(inner_len)};
+  std::memcpy(pdu + 6, inner, inner_len);
+  uint8_t request[48];
+  const size_t head = write_mbap(request, 2, 1, pdu, 6 + inner_len) - inner_len;
+  ASSERT_EQ(::write(this->a_, request, head), static_cast<ssize_t>(head));
+  this->passes(3);
+  this->hub_answers();
+  EXPECT_EQ(reply_txn(this->a_), 1);
+  this->at(1150);
+  this->passes(3);
+
+  // The rest comes after the turn timeout. It is no request of its own.
+  [[maybe_unused]] const ssize_t sent = ::write(this->a_, request + head, inner_len);
+  std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  this->passes(3);
+  EXPECT_EQ(this->link_.available(), 0u);
+}
+
+}  // namespace
+}  // namespace esphome::modbus_tcp_uart::testing
+
+#endif
