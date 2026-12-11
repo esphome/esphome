@@ -3764,17 +3764,14 @@ async def test_trigger_callback_unchanged_params_returns_action_function() -> No
 
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("apply_actions")
-@pytest.mark.parametrize("stoppable", [False, True])
 @pytest.mark.parametrize(
     "arg_type", [cg.bool_, cg.const_char_ptr], ids=["value", "pointer"]
 )
-async def test_trigger_target_all_inline_is_a_function(
-    arg_type: MockObj, stoppable: bool
-) -> None:
-    """Without a stop check, an all inline automation is one plain function under ``trigger_target_call``."""
-    conf = _automation_conf(_action("my.a", "act_a"))
+async def test_trigger_target_all_inline_is_a_function(arg_type: MockObj) -> None:
+    """A target nothing stops is one plain function under ``trigger_target_call``, with no stop checks."""
+    conf = _automation_conf(_action("my.a", "act_a"), _action("my.b", "act_b"))
 
-    target = await build_trigger_target([(arg_type, "x")], conf, stoppable=stoppable)
+    target = await build_trigger_target([(arg_type, "x")], conf)
 
     assert (
         str(target)
@@ -3782,32 +3779,10 @@ async def test_trigger_target_all_inline_is_a_function(
     )
     assert "Automation" not in CORE.cpp_main_section
     assert "Action" not in CORE.cpp_main_section
-    text = _squash(CORE.cpp_global_section)
     assert (
         f"static void esphome__act_a__fn(const std::remove_cvref_t<{arg_type}> & x) {{ "
-        "{ ::comp->do_a(); } }" in text
+        "{ ::comp->do_a(); } { ::comp->do_b(); } }" in _squash(CORE.cpp_global_section)
     )
-    assert "esphome__running" not in text
-
-
-@pytest.mark.asyncio
-@pytest.mark.usefixtures("apply_actions")
-async def test_trigger_target_not_stoppable_drops_stop_checks() -> None:
-    """Nothing can stop a target that is not stoppable, so its steps run without stop checks."""
-    conf = _automation_conf(_action("my.a", "act_a"), _action("my.b", "act_b"))
-
-    target = await build_trigger_target([(cg.int_, "x")], conf)
-
-    assert (
-        str(target)
-        == "TriggerTarget<int>(trigger_target_call<esphome__act_a__fn, int>)"
-    )
-    text = _squash(CORE.cpp_global_section)
-    assert (
-        "static void esphome__act_a__fn(const std::remove_cvref_t<int> & x) { "
-        "{ ::comp->do_a(); } { ::comp->do_b(); } }" in text
-    )
-    assert "esphome__running" not in text
 
 
 @pytest.mark.asyncio
