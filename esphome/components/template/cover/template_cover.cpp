@@ -57,9 +57,7 @@ float TemplateCover::get_setup_priority() const { return setup_priority::HARDWAR
 void TemplateCover::dump_config() { LOG_COVER("", "Template Cover", this); }
 void TemplateCover::control(const CoverCall &call) {
   if (call.get_stop()) {
-    this->stop_prev_action_();
-    this->stop_action_.trigger();
-    this->prev_command_action_ = this->stop_action_;
+    this->run_command_(this->stop_action_);
     this->publish_state();
   }
   if (call.get_stop_tilt()) {
@@ -68,23 +66,18 @@ void TemplateCover::control(const CoverCall &call) {
     this->stop_tilt_action_.trigger();
   }
   if (call.get_toggle().has_value()) {
-    this->stop_prev_action_();
-    this->toggle_action_.trigger();
-    this->prev_command_action_ = this->toggle_action_;
+    this->run_command_(this->toggle_action_);
     this->publish_state();
   }
   auto pos_val = call.get_position();
   if (pos_val.has_value()) {
     auto pos = *pos_val;
-    this->stop_prev_action_();
-
     if (pos == COVER_OPEN) {
-      this->open_action_.trigger();
-      this->prev_command_action_ = this->open_action_;
+      this->run_command_(this->open_action_);
     } else if (pos == COVER_CLOSED) {
-      this->close_action_.trigger();
-      this->prev_command_action_ = this->close_action_;
+      this->run_command_(this->close_action_);
     } else {
+      this->stop_prev_action_();
       this->position_action_.trigger(pos);
     }
 
@@ -120,6 +113,11 @@ void TemplateCover::stop_prev_action_() {
   this->position_action_.stop_action();
   this->prev_command_action_.stop_action();
   this->prev_command_action_ = {};
+}
+void TemplateCover::run_command_(TriggerTarget<> action) {
+  this->stop_prev_action_();
+  action.trigger();
+  this->prev_command_action_ = action;
 }
 
 }  // namespace esphome::template_

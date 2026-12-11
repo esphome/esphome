@@ -59,29 +59,22 @@ void TemplateValve::dump_config() {
 
 void TemplateValve::control(const ValveCall &call) {
   if (call.get_stop()) {
-    this->stop_prev_action_();
-    this->stop_action_.trigger();
-    this->prev_command_action_ = this->stop_action_;
+    this->run_command_(this->stop_action_);
     this->publish_state();
   }
   if (call.get_toggle().has_value()) {
-    this->stop_prev_action_();
-    this->toggle_action_.trigger();
-    this->prev_command_action_ = this->toggle_action_;
+    this->run_command_(this->toggle_action_);
     this->publish_state();
   }
   auto pos_val = call.get_position();
   if (pos_val.has_value()) {
     auto pos = *pos_val;
-    this->stop_prev_action_();
-
     if (pos == VALVE_OPEN) {
-      this->open_action_.trigger();
-      this->prev_command_action_ = this->open_action_;
+      this->run_command_(this->open_action_);
     } else if (pos == VALVE_CLOSED) {
-      this->close_action_.trigger();
-      this->prev_command_action_ = this->close_action_;
+      this->run_command_(this->close_action_);
     } else {
+      this->stop_prev_action_();
       this->position_action_.trigger(pos);
     }
 
@@ -105,6 +98,12 @@ ValveTraits TemplateValve::get_traits() {
 void TemplateValve::stop_prev_action_() {
   this->prev_command_action_.stop_action();
   this->prev_command_action_ = {};
+}
+
+void TemplateValve::run_command_(TriggerTarget<> action) {
+  this->stop_prev_action_();
+  action.trigger();
+  this->prev_command_action_ = action;
 }
 
 }  // namespace esphome::template_
