@@ -24,3 +24,15 @@ def test_automations_use_function_slots(
     assert "Automation" not in function_body(main_cpp, connect_fn)
     delayed_automation(main_cpp, _slot_function(main_cpp, "set_on_disconnect"))
     assert "Trigger<" not in main_cpp
+
+
+def test_link_detected_uses_function_slot(
+    generate_main: Callable[[str | Path], str],
+    component_config_path: Callable[[str], Path],
+) -> None:
+    """on_link_detected on a shared spi bus W5500 gets a plain function."""
+    main_cpp = generate_main(component_config_path("spi_link_detected.yaml"))
+
+    link_fn = _slot_function(main_cpp, "set_on_link_detected")
+    assert "Automation" not in function_body(main_cpp, link_fn)
+    assert "Trigger<" not in main_cpp
