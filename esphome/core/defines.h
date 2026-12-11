@@ -501,6 +501,7 @@
 #define USE_WHIRLPOOL_WLP
 #define USE_ZWAVE_PROXY
 #define ZWAVE_PROXY_UART_COUNT 2
+#define USE_ZWAVE_PROXY_TAP
 
 // Feature flags which do not work for zephyr
 #ifndef USE_ZEPHYR
