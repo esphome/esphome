@@ -10,8 +10,9 @@ def _target(main_cpp: str, setter: str) -> tuple[str, str]:
     match = re.search(rf"heater->{setter}\(TriggerTarget<>\((.+?)\)\);", main_cpp)
     assert match is not None, main_cpp
     target = match[1]
-    name = re.sub(r"^trigger_target_\w+<(\w+)>$", r"\1", target)
-    body = re.split(rf"static \w+ {name}\([^)]*\) {{", main_cpp, maxsplit=1)[1]
+    if (name := re.fullmatch(r"trigger_target_\w+<(\w+)>", target)) is None:
+        return target, ""
+    body = re.split(rf"static \w+ {name[1]}\([^)]*\) {{", main_cpp, maxsplit=1)[1]
     return target, body.split("\n}", 1)[0]
 
 
@@ -22,8 +23,8 @@ def test_stoppable_action_keeps_its_automation(
     """An action with a delay keeps an Automation the climate can stop; an inline one is a plain function."""
     main_cpp = generate_main(component_config_path("stoppable_action.yaml"))
 
-    assert (
-        "return trigger_target_automation(" in _target(main_cpp, "set_heat_action")[1]
+    assert _target(main_cpp, "set_heat_action")[0].startswith(
+        "trigger_target_automation<(&"
     )
     assert _target(main_cpp, "set_idle_action")[0].startswith("trigger_target_call<")
     assert "heater->set_supports_heat(true);" in main_cpp
