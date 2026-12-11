@@ -176,6 +176,14 @@ MODBUS_CLIENT_SEND_SCHEMA = cv.All(
 )
 
 
+async def _set_handler(
+    setter: cg.MockObj, what: str, args: TemplateArgsType, conf: ConfigType
+) -> None:
+    """Compile the handler slot in and set it to a function running the automation."""
+    cg.add_define(f"USE_MODBUS_CLIENT_{what}")
+    cg.add(setter(await automation.build_trigger_callback(args, conf, params=args)))
+
+
 async def register_client_action(
     var: cg.MockObj,
     config: ConfigType,
@@ -183,7 +191,7 @@ async def register_client_action(
     response_args: TemplateArgsType,
     command_direction: str = "read",
 ) -> cg.MockObj:
-    """Wire the shared action plumbing: hub parent, templated device address, outcome triggers.
+    """Wire the shared action plumbing: hub parent, templated device address, outcome handlers.
 
     response_args are the on_response handler's arguments, which differ per action.
     """
@@ -198,27 +206,25 @@ async def register_client_action(
         cg.add(
             var.set_start_address(await cg.templatable(start_address, args, cg.uint16))
         )
-    if sent_conf := config.get(CONF_ON_SENT):
-        await automation.build_automation(
-            var.get_sent_trigger(), [_ADDRESS_ARG, (_PDU_SPAN, "request")], sent_conf
+    request_args = [_ADDRESS_ARG, (_PDU_SPAN, "request")]
+    if (sent_conf := config.get(CONF_ON_SENT)) is not None:
+        await _set_handler(var.set_on_sent, "ON_SENT", request_args, sent_conf)
+    if (response_conf := config.get(CONF_ON_RESPONSE)) is not None:
+        await _set_handler(
+            var.set_on_response, "ON_RESPONSE", response_args, response_conf
         )
-    if response_conf := config.get(CONF_ON_RESPONSE):
-        await automation.build_automation(
-            var.get_response_trigger(), response_args, response_conf
-        )
-    if custom_conf := config.get(CONF_ON_CUSTOM_RESPONSE):
-        # Tell the action a handler exists; without this it falls back to the base's warn-once log so an
-        # unhandled diverted reply is still reported instead of firing an empty trigger.
-        cg.add(var.set_custom_response_handled())
-        await automation.build_automation(
-            var.get_custom_response_trigger(),
+    if (custom_conf := config.get(CONF_ON_CUSTOM_RESPONSE)) is not None:
+        await _set_handler(
+            var.set_on_custom_response,
+            "ON_CUSTOM_RESPONSE",
             [(_PDU_SPAN, "request"), (_PDU_SPAN, "response")],
             custom_conf,
         )
-    if error_conf := config.get(CONF_ON_ERROR):
-        await automation.build_automation(
-            var.get_error_trigger(),
-            [_ADDRESS_ARG, (_PDU_SPAN, "request"), (ExceptionCode, "exception_code")],
+    if (error_conf := config.get(CONF_ON_ERROR)) is not None:
+        await _set_handler(
+            var.set_on_error,
+            "ON_ERROR",
+            [*request_args, (ExceptionCode, "exception_code")],
             error_conf,
         )
     if (no_response_conf := config.get(CONF_ON_NO_RESPONSE)) is not None:
@@ -227,22 +233,19 @@ async def register_client_action(
         if isinstance(no_response_conf, Lambda):
             retry_conf = no_response_conf
         else:
-            await automation.build_automation(
-                var.get_no_response_trigger(),
-                [_ADDRESS_ARG, (_PDU_SPAN, "request")],
-                no_response_conf,
+            await _set_handler(
+                var.set_on_no_response, "ON_NO_RESPONSE", request_args, no_response_conf
             )
             retry_conf = no_response_conf.get(CONF_RETRY)
         if retry_conf is not None:
+            cg.add_define("USE_MODBUS_CLIENT_RETRY")
             retry_lambda = await cg.process_lambda(
-                retry_conf, [_ADDRESS_ARG, (_PDU_SPAN, "request")], return_type=cg.bool_
+                retry_conf, request_args, return_type=cg.bool_
             )
             cg.add(var.set_retry(retry_lambda))
-    if not_sent_conf := config.get(CONF_ON_NOT_SENT):
-        await automation.build_automation(
-            var.get_not_sent_trigger(),
-            [_ADDRESS_ARG, (_PDU_SPAN, "request")],
-            not_sent_conf,
+    if (not_sent_conf := config.get(CONF_ON_NOT_SENT)) is not None:
+        await _set_handler(
+            var.set_on_not_sent, "ON_NOT_SENT", request_args, not_sent_conf
         )
     # Wire any command options the action's schema opted into (e.g. continuous on reads). Pass the
     # matching direction so a write action never generates a read option's setter.
