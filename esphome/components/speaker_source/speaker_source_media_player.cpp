@@ -855,10 +855,8 @@ void SpeakerSourceMediaPlayer::set_mute_state_(bool mute_state, bool publish) {
     }
   }
 
-  if (mute_state) {
-    this->defer([this]() { this->mute_trigger_.trigger(); });
-  } else {
-    this->defer([this]() { this->unmute_trigger_.trigger(); });
+  if (!this->mute_callback_.empty()) {
+    this->defer([this, mute_state]() { this->mute_callback_.call(mute_state); });
   }
 }
 
@@ -882,7 +880,9 @@ void SpeakerSourceMediaPlayer::set_volume_(float volume, bool publish) {
     this->save_volume_restore_state_();
   }
 
-  this->defer([this, volume]() { this->volume_trigger_.trigger(volume); });
+  if (!this->volume_callback_.empty()) {
+    this->defer([this, volume]() { this->volume_callback_.call(volume); });
+  }
 }
 
 void SpeakerSourceMediaPlayer::apply_speaker_volume_(float volume) {
