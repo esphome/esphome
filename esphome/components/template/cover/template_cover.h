@@ -40,11 +40,6 @@ class TemplateCover final : public cover::Cover, public Component {
  protected:
   void control(const cover::CoverCall &call) override;
   cover::CoverTraits get_traits() override;
-  void stop_prev_action_() {
-    this->position_action_.stop_action();
-    this->prev_command_action_.stop_action();
-    this->prev_command_action_ = {};
-  }
   void run_command_(TriggerTarget<> action);
 
   TemplateLambda<float> state_f_;

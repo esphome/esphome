@@ -74,7 +74,7 @@ void TemplateValve::control(const ValveCall &call) {
     } else if (pos == VALVE_CLOSED) {
       this->run_command_(this->close_action_);
     } else {
-      this->stop_prev_action_();
+      this->run_command_({});
       this->position_action_.trigger(pos);
     }
 
@@ -95,8 +95,10 @@ ValveTraits TemplateValve::get_traits() {
   return traits;
 }
 
+// An empty action only stops the previous command
 void TemplateValve::run_command_(TriggerTarget<> action) {
-  this->stop_prev_action_();
+  this->prev_command_action_.stop_action();
+  this->prev_command_action_ = {};
   action.trigger();
   this->prev_command_action_ = action;
 }
