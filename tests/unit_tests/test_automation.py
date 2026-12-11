@@ -3912,11 +3912,7 @@ async def test_trigger_target_stoppable_stop_checks(
         (
             [_action("my.a", "act_a"), _action("my.b", "act_b")],
             True,
-            (
-                "(++esphome_generation);\n    return false;\n  }\n"
-                "  if (esphome_op != ::TriggerTargetOp::TRIGGER_TARGET_OP_TRIGGER)\n"
-                "    return false;\n"
-            ),
+            "RunningTriggerTarget<>(trigger_target_stoppable<esphome__act_a__fn>)",
         ),
     ],
     ids=["not_requested", "requested", "stoppable_inline"],
@@ -3924,7 +3920,7 @@ async def test_trigger_target_stoppable_stop_checks(
 async def test_trigger_target_running_check(
     then: list[ConfigType], checks_running: bool, call: str
 ) -> None:
-    """Only a RunningTriggerTarget compiles the running check; an inline one returns before its steps."""
+    """Only a kept Automation compiles the running check; an inline adapter answers false without running."""
     target = await build_trigger_target(
         [], _automation_conf(*then), checks_running=checks_running, stoppable=True
     )
@@ -3932,7 +3928,7 @@ async def test_trigger_target_running_check(
     assert str(target).startswith(
         "RunningTriggerTarget<>(" if checks_running else "TriggerTarget<>("
     )
-    assert call in CORE.cpp_global_section
+    assert call in f"{CORE.cpp_global_section}{target}"
 
 
 @pytest.fixture

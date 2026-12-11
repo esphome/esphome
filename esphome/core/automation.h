@@ -903,6 +903,7 @@ template<typename... Ts> class TriggerTarget {
 };
 
 /// A TriggerTarget the parent may also ask whether it runs; an all inline automation never is.
+/// trigger_target_stoppable takes the question as a stop, so ask only from outside its run.
 template<typename... Ts> class RunningTriggerTarget : public TriggerTarget<Ts...> {
  public:
   using TriggerTarget<Ts...>::TriggerTarget;

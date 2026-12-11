@@ -217,9 +217,16 @@ TEST(TriggerTargetTest, AutomationRunsAndStops) {
 TEST(TriggerTargetTest, RunningTargetReportsOnlyAKeptAutomation) {
   EXPECT_FALSE(RunningTriggerTarget<int>().is_action_running());
 
-  RunningTriggerTarget<int> inline_target(direct_target);
+  fn_calls = 0;
+  RunningTriggerTarget<int> inline_target(trigger_target_call<direct_body, int>);
   inline_target.trigger(1);
   EXPECT_FALSE(inline_target.is_action_running());
+  // Asked from outside a run, a stoppable one answers false and runs nothing
+  RunningTriggerTarget<int> stoppable_target(trigger_target_stoppable<stoppable_body, int>);
+  EXPECT_FALSE(stoppable_target.is_action_running());
+  EXPECT_EQ(fn_calls, 1);
+  stoppable_target.trigger(2);
+  EXPECT_EQ(fn_calls, 2);
 
   HoldAction hold_action;
   Automation<int> automation;

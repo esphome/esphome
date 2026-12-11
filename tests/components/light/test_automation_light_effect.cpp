@@ -29,12 +29,7 @@ class HoldAction : public Action<> {
 // Set by the test that owns it, so --gtest_repeat never adds an action twice
 Automation<> *hold_automation{nullptr};  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
-bool inline_sequence(TriggerTargetOp op) {
-  if (op != TriggerTargetOp::TRIGGER_TARGET_OP_TRIGGER)
-    return false;
-  inline_runs++;
-  return false;
-}
+void inline_sequence() { inline_runs++; }
 
 bool held_sequence(TriggerTargetOp op) { return trigger_target_automation<true>(hold_automation, op); }
 
@@ -43,7 +38,7 @@ bool held_sequence(TriggerTargetOp op) { return trigger_target_automation<true>(
 TEST(AutomationLightEffectTest, InlineSequenceRunsOnEveryApply) {
   inline_runs = 0;
   AutomationLightEffect effect("Inline");
-  effect.set_sequence(RunningTriggerTarget<>(inline_sequence));
+  effect.set_sequence(RunningTriggerTarget<>(trigger_target_call<inline_sequence>));
 
   effect.apply();
   effect.apply();
