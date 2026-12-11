@@ -33,13 +33,19 @@ from esphome.const import (
 )
 from esphome.core import CORE, ID, EsphomeError, HexInt, Lambda
 from esphome.cpp_generator import (
+    AssignmentExpression,
     CallExpression,
     Expression,
     LambdaExpression,
     MockObj,
     MockObjClass,
+    RawStatement,
+    Statement,
     TemplateArgsType,
+    UnaryOpExpression,
+    VariableDeclarationExpression,
     call_lambda,
+    literal,
 )
 from esphome.schema_extractors import SCHEMA_EXTRACT, schema_extractor
 from esphome.types import ConfigType, SafeExpType
@@ -2349,17 +2355,31 @@ async def build_trigger_callback(
     return await _trigger_callback(plan, args, config, params, forward, call, parent)
 
 
+# Names a generated target declares, kept apart from user names by the prefix
+_TARGET_OP = literal("esphome_op")
+_TARGET_GENERATION = literal("esphome_generation")
+_TARGET_RUN = literal("esphome_run")
 # A stoppable target copies each argument out of its pointer under the name the actions use
-_TARGET_ARG_PREFIX = "esphome__arg_"
+_TARGET_ARG_PREFIX = "esphome_arg_"
+_TYPE_IDENTITY = cg.std_ns.class_("type_identity_t")
+_RETURN_FALSE = RawStatement("return false;")
+
+
+def _if(condition: MockObj, body: SafeExpType | Statement) -> str:
+    # A comparison of MockObj is already parenthesized
+    return f"if {condition}\n  {cg.statement(body)}"
+
+
+def _deref(name: str) -> UnaryOpExpression:
+    return UnaryOpExpression("*", literal(name))
 
 
 def _stoppable_target_statements(
     plan: list[MockObj | list[_InlineAction]],
     args: TemplateArgsType,
     config: ConfigType,
-    op: str,
     checks_running: bool,
-) -> list[str] | None:
+) -> list[str | Statement] | None:
     """Run an all inline automation in the target itself, ending it once it is stopped.
 
     A stop moves the generation on, and a run that started in an earlier generation returns at its next
@@ -2370,32 +2390,44 @@ def _stoppable_target_statements(
         statements := _run_statements(plan[0])
     ):
         return None
+    ended = _if(_TARGET_GENERATION != _TARGET_RUN, _RETURN_FALSE)
     return [
-        "static uint8_t esphome__generation;",
-        f"if ({op} == {TriggerTargetOp.TRIGGER_TARGET_OP_STOP}) {{",
-        "  esphome__generation++;",
-        "  return false;",
+        cg.statement(
+            VariableDeclarationExpression(cg.uint8, "", _TARGET_GENERATION, static=True)
+        ),
+        f"if {_TARGET_OP == TriggerTargetOp.TRIGGER_TARGET_OP_STOP} {{",
+        cg.statement(UnaryOpExpression("++", _TARGET_GENERATION)),
+        _RETURN_FALSE,
         "}",
         # Only a RunningTriggerTarget sends anything but trigger and stop
         *(
             [
-                f"if ({op} != {TriggerTargetOp.TRIGGER_TARGET_OP_TRIGGER})\n  return false;"
+                _if(
+                    _TARGET_OP != TriggerTargetOp.TRIGGER_TARGET_OP_TRIGGER,
+                    _RETURN_FALSE,
+                )
             ]
             if checks_running
             else []
         ),
-        "const uint8_t esphome__run = esphome__generation;",
+        cg.statement(
+            AssignmentExpression(
+                cg.uint8.operator("const"), "", _TARGET_RUN, _TARGET_GENERATION
+            )
+        ),
         *(
-            f"[[maybe_unused]] {cg.safe_exp(type_)} {name} = *{_TARGET_ARG_PREFIX}{name};"
+            cg.statement(
+                AssignmentExpression(
+                    cg.RawExpression(f"[[maybe_unused]] {cg.safe_exp(type_)}"),
+                    "",
+                    name,
+                    _deref(f"{_TARGET_ARG_PREFIX}{name}"),
+                )
+            )
             for type_, name in _apply_params(args)
         ),
-        *(
-            "if (esphome__generation != esphome__run)\n  return false;"
-            if line == _STOP_CHECK
-            else line
-            for line in statements
-        ),
-        "return false;",
+        *(ended if line == _STOP_CHECK else line for line in statements),
+        _RETURN_FALSE,
     ]
 
 
@@ -2420,33 +2452,33 @@ async def build_trigger_target(
     steps, a loop, or a condition that can stop).
     """
     plan = await _build_automation_plan(args, config)
-    op = "esphome__op"
     arg_prefix = ""
     if stoppable and (
-        statements := _stoppable_target_statements(
-            plan, args, config, op, checks_running
-        )
+        statements := _stoppable_target_statements(plan, args, config, checks_running)
     ):
         arg_prefix = _TARGET_ARG_PREFIX
     elif (fn := _direct_function(plan, args, config)) is not None:
-        values = ", ".join(f"*{name}" for _, name in args)
         statements = [
-            f"if ({op} == {TriggerTargetOp.TRIGGER_TARGET_OP_TRIGGER})",
-            f"  {fn}({values});",
-            "return false;",
+            _if(
+                _TARGET_OP == TriggerTargetOp.TRIGGER_TARGET_OP_TRIGGER,
+                CallExpression(fn, *(_deref(name) for _, name in args)),
+            ),
+            _RETURN_FALSE,
         ]
     else:
         if checks_running:
             cg.add_define("USE_TRIGGER_TARGET_IS_RUNNING")
         automation = parent_ref(_automation_from_plan(plan, args, config))
-        call_args = ", ".join([str(automation), op, *(name for _, name in args)])
-        statements = [f"return trigger_target_automation({call_args});"]
+        call = literal("trigger_target_automation")(
+            automation, _TARGET_OP, *(literal(name) for _, name in args)
+        )
+        statements = [f"return {call};"]
     params = [
-        (TriggerTargetOp, op),
+        (TriggerTargetOp, str(_TARGET_OP)),
         *(
             # type_identity_t makes const apply to a pointer type as a whole
             (
-                cg.RawExpression(f"const std::type_identity_t<{cg.safe_exp(type_)}> *"),
+                _TYPE_IDENTITY.template(type_).operator("const").operator("ptr"),
                 f"{arg_prefix}{name}",
             )
             for type_, name in args

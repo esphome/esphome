@@ -3776,13 +3776,13 @@ async def test_trigger_target_all_inline_is_a_function() -> None:
     assert "Action" not in CORE.cpp_main_section
     text = _squash(CORE.cpp_global_section)
     assert (
-        "static bool esphome__auto__target(::TriggerTargetOp esphome__op, "
+        "static bool esphome__auto__target(::TriggerTargetOp esphome_op, "
         "const std::type_identity_t<bool> * x)" in text
     )
     # Stop and is running ask nothing of an automation that finishes inside the call
     assert (
-        "if (esphome__op == ::TriggerTargetOp::TRIGGER_TARGET_OP_TRIGGER) "
-        "esphome__act_a__fn(*x); return false;" in text
+        "if (esphome_op == ::TriggerTargetOp::TRIGGER_TARGET_OP_TRIGGER) "
+        "esphome__act_a__fn((*x)); return false;" in text
     )
     assert "::comp->do_b();" in text
     assert "esphome__running" not in text
@@ -3809,7 +3809,7 @@ async def test_trigger_target_keeps_automation(
     assert str(target) == "TriggerTarget<float>(esphome__auto__target)"
     assert "new(auto) Automation<float>();" in CORE.cpp_main_section
     assert (
-        "return trigger_target_automation(::auto, esphome__op, x);"
+        "return trigger_target_automation(::auto, esphome_op, x);"
         in CORE.cpp_global_section
     )
 
@@ -3862,15 +3862,15 @@ async def test_trigger_target_stoppable_ends_the_run_when_stopped() -> None:
     assert "Automation" not in CORE.cpp_main_section
     text = _squash(CORE.cpp_global_section)
     assert (
-        "static bool esphome__auto__target(::TriggerTargetOp esphome__op, "
-        "const std::type_identity_t<int> * esphome__arg_x) { "
-        "static uint8_t esphome__generation; "
-        "if (esphome__op == ::TriggerTargetOp::TRIGGER_TARGET_OP_STOP) { "
-        "esphome__generation++; return false; } "
-        "const uint8_t esphome__run = esphome__generation; "
-        "[[maybe_unused]] const std::remove_cvref_t<int> & x = *esphome__arg_x; "
+        "static bool esphome__auto__target(::TriggerTargetOp esphome_op, "
+        "const std::type_identity_t<int> * esphome_arg_x) { "
+        "static uint8_t esphome_generation; "
+        "if (esphome_op == ::TriggerTargetOp::TRIGGER_TARGET_OP_STOP) { "
+        "(++esphome_generation); return false; } "
+        "const uint8_t esphome_run = esphome_generation; "
+        "[[maybe_unused]] const std::remove_cvref_t<int> & x = (*esphome_arg_x); "
         "{ ::comp->do_a(); } "
-        "if (esphome__generation != esphome__run) return false; "
+        "if (esphome_generation != esphome_run) return false; "
         "{ ::comp->do_b(); } return false; }" in text
     )
     assert "esphome__running" not in text
@@ -3885,9 +3885,9 @@ async def test_trigger_target_stoppable_running_check_runs_nothing() -> None:
     await build_trigger_target([], conf, checks_running=True, stoppable=True)
 
     assert (
-        "esphome__generation++; return false; } "
-        "if (esphome__op != ::TriggerTargetOp::TRIGGER_TARGET_OP_TRIGGER) return false; "
-        "const uint8_t esphome__run = esphome__generation;"
+        "(++esphome_generation); return false; } "
+        "if (esphome_op != ::TriggerTargetOp::TRIGGER_TARGET_OP_TRIGGER) return false; "
+        "const uint8_t esphome_run = esphome_generation;"
         in _squash(CORE.cpp_global_section)
     )
 
@@ -3909,7 +3909,7 @@ async def test_trigger_target_stoppable_without_steps_to_end(
     await build_trigger_target([], _automation_conf(*then), stoppable=True)
 
     text = _squash(CORE.cpp_global_section)
-    assert "esphome__generation" not in text
+    assert "esphome_generation" not in text
     assert ("return trigger_target_automation(" in text) is kept_automation
 
 
