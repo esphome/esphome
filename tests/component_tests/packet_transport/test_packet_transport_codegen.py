@@ -34,7 +34,15 @@ def _capacity(main_cpp: str, setter: str) -> int:
     return int(match.group(1))
 
 
-def _key_words(main_cpp: str, name: str) -> list[int]:
+def _key_array(main_cpp: str, call: str) -> str:
+    """The name of the key array passed to *call*, given up to the key argument."""
+    match = re.search(rf"transport_udp->{re.escape(call)}(\w+)\);", main_cpp)
+    assert match is not None, call
+    return match.group(1)
+
+
+def _key_words(main_cpp: str, call: str) -> list[int]:
+    name = _key_array(main_cpp, call)
     match = re.search(
         rf"static constexpr uint32_t {name}\[\] PROGMEM = \{{([^}}]*)\}};", main_cpp
     )
@@ -74,18 +82,39 @@ def test_storage_is_set_before_registrations(
 
 
 @pytest.mark.parametrize(
-    ("array", "key"),
+    ("call", "key"),
     [
-        ("transport_udp_provider0_key", "their key goes here"),
-        ("transport_udp_own_key", "our key goes here"),
+        ('set_provider_encryption("shared-device", ', "their key goes here"),
+        ("set_encryption_key(", "our key goes here"),
     ],
 )
 def test_key_words_match_the_legacy_byte_key(
-    main_cpp: str, array: str, key: str
+    main_cpp: str, call: str, key: str
 ) -> None:
     """Firmware built before and after the change must keep talking to each other."""
-    assert _key_words(main_cpp, array) == _legacy_key_words(key)
+    assert _key_words(main_cpp, call) == _legacy_key_words(key)
 
 
 def test_known_key_words(main_cpp: str) -> None:
-    assert _key_words(main_cpp, "transport_udp_provider0_key") == THEIR_KEY_WORDS
+    assert (
+        _key_words(main_cpp, 'set_provider_encryption("shared-device", ')
+        == THEIR_KEY_WORDS
+    )
+
+
+def test_same_key_shares_one_array(
+    generate_main: Callable[[str | Path], str],
+    component_config_path: Callable[[str], Path],
+) -> None:
+    main_cpp = generate_main(component_config_path("packet_transport_shared_key.yaml"))
+    own = _key_array(main_cpp, "set_encryption_key(")
+    first = _key_array(main_cpp, 'set_provider_encryption("first-device", ')
+    second = _key_array(main_cpp, 'set_provider_encryption("second-device", ')
+    third = _key_array(main_cpp, 'set_provider_encryption("third-device", ')
+    assert own == first == second
+    assert third != own
+    assert main_cpp.count("static constexpr uint32_t packet_transport_key") == 2
+    assert _key_words(main_cpp, "set_encryption_key(") == _legacy_key_words("one key")
+    assert _key_words(
+        main_cpp, 'set_provider_encryption("third-device", '
+    ) == _legacy_key_words("another key")

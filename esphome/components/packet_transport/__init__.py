@@ -184,14 +184,16 @@ def packet_transport_sensor_schema(
     )
 
 
-def encryption_key_array(owner: ID, suffix: str, config: ConfigType) -> MockObj:
+def encryption_key_array(config: ConfigType) -> MockObj:
     """Emit the hashed key as 8 little endian words in flash and return the array.
 
     xxtea only reads it as aligned words, which ESP8266 can load from flash directly.
+    The same key is emitted once, however many providers and transports use it.
     """
     words = struct.unpack("<8I", hashlib.sha256(config[CONF_KEY].encode()).digest())
-    key_id = cg.unique_global_id(f"{owner.id}_{suffix}_key", cg.uint32)
-    return cg.progmem_array(key_id, cg.ArrayInitializer(*words))
+    return cg.shared_progmem_array(
+        "packet_transport_key", cg.uint32, cg.ArrayInitializer(*words)
+    )
 
 
 async def register_packet_transport(var: MockObj, config: ConfigType) -> set[str]:
@@ -215,9 +217,9 @@ async def register_packet_transport(var: MockObj, config: ConfigType) -> set[str
         cg.add(var.set_provider_storage(storage))
     for provider in sorted(providers):
         cg.add(var.add_provider(provider))
-    for index, provider in enumerate(config[CONF_PROVIDERS]):
+    for provider in config[CONF_PROVIDERS]:
         if encryption := provider.get(CONF_ENCRYPTION):
-            key = encryption_key_array(transport_id, f"provider{index}", encryption)
+            key = encryption_key_array(encryption)
             cg.add(var.set_provider_encryption(provider[CONF_NAME], key))
     for kind, setter, type_ in (
         (CONF_SENSORS, var.set_remote_sensor_storage, Sensor),
@@ -262,11 +264,7 @@ async def register_packet_transport(var: MockObj, config: ConfigType) -> set[str
     if is_provider:
         cg.add(var.set_is_provider(True))
     if encryption := config.get(CONF_ENCRYPTION):
-        cg.add(
-            var.set_encryption_key(
-                encryption_key_array(transport_id, "own", encryption)
-            )
-        )
+        cg.add(var.set_encryption_key(encryption_key_array(encryption)))
     return providers
 
 
