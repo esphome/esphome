@@ -53,6 +53,8 @@ cover:
     close_duration: 10s
     close_action:
       - switch.turn_on: template_switch2
+      - delay: 15s
+      - switch.turn_off: template_switch2
     stop_action:
       - switch.turn_off: current_based_template_switch1
       - switch.turn_off: template_switch2
