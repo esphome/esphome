@@ -1,10 +1,10 @@
 #include "magnetic_variation.h"
 #include "esphome/core/application.h"
+#include "esphome/core/hal.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 
 #include <cmath>
-#include <cstdint>
 #include <numbers>
 
 namespace esphome::magnetic_variation {
@@ -17,10 +17,9 @@ static constexpr float UPDATE_YEARS = 30.0f / 365.25f;
 static constexpr float METERS_PER_DEGREE = 111195.0f;
 static constexpr float SECONDS_PER_YEAR = 31556952.0f;
 
-// WMM2025 (NOAA NCEI, epoch 2025.0): degree n, order m, g and h in nT, and their yearly changes, in order of n then m
+// WMM2025 (NOAA NCEI, epoch 2025.0): g and h in nT, and their yearly changes, for degree n from 1 and order m from 0
+// to n, in order of n then m
 struct Coefficient {
-  uint8_t n;
-  uint8_t m;
   float g;
   float h;
   float g_dot;
@@ -29,97 +28,97 @@ struct Coefficient {
 static constexpr float EPOCH = 2025.0f;
 static constexpr int DEGREE = 12;
 // clang-format off
-static constexpr Coefficient COEFFICIENTS[] = {
-    {1, 0, -29351.8f, 0.0f, 12.0f, 0.0f},
-    {1, 1, -1410.8f, 4545.4f, 9.7f, -21.5f},
-    {2, 0, -2556.6f, 0.0f, -11.6f, 0.0f},
-    {2, 1, 2951.1f, -3133.6f, -5.2f, -27.7f},
-    {2, 2, 1649.3f, -815.1f, -8.0f, -12.1f},
-    {3, 0, 1361.0f, 0.0f, -1.3f, 0.0f},
-    {3, 1, -2404.1f, -56.6f, -4.2f, 4.0f},
-    {3, 2, 1243.8f, 237.5f, 0.4f, -0.3f},
-    {3, 3, 453.6f, -549.5f, -15.6f, -4.1f},
-    {4, 0, 895.0f, 0.0f, -1.6f, 0.0f},
-    {4, 1, 799.5f, 278.6f, -2.4f, -1.1f},
-    {4, 2, 55.7f, -133.9f, -6.0f, 4.1f},
-    {4, 3, -281.1f, 212.0f, 5.6f, 1.6f},
-    {4, 4, 12.1f, -375.6f, -7.0f, -4.4f},
-    {5, 0, -233.2f, 0.0f, 0.6f, 0.0f},
-    {5, 1, 368.9f, 45.4f, 1.4f, -0.5f},
-    {5, 2, 187.2f, 220.2f, 0.0f, 2.2f},
-    {5, 3, -138.7f, -122.9f, 0.6f, 0.4f},
-    {5, 4, -142.0f, 43.0f, 2.2f, 1.7f},
-    {5, 5, 20.9f, 106.1f, 0.9f, 1.9f},
-    {6, 0, 64.4f, 0.0f, -0.2f, 0.0f},
-    {6, 1, 63.8f, -18.4f, -0.4f, 0.3f},
-    {6, 2, 76.9f, 16.8f, 0.9f, -1.6f},
-    {6, 3, -115.7f, 48.8f, 1.2f, -0.4f},
-    {6, 4, -40.9f, -59.8f, -0.9f, 0.9f},
-    {6, 5, 14.9f, 10.9f, 0.3f, 0.7f},
-    {6, 6, -60.7f, 72.7f, 0.9f, 0.9f},
-    {7, 0, 79.5f, 0.0f, -0.0f, 0.0f},
-    {7, 1, -77.0f, -48.9f, -0.1f, 0.6f},
-    {7, 2, -8.8f, -14.4f, -0.1f, 0.5f},
-    {7, 3, 59.3f, -1.0f, 0.5f, -0.8f},
-    {7, 4, 15.8f, 23.4f, -0.1f, 0.0f},
-    {7, 5, 2.5f, -7.4f, -0.8f, -1.0f},
-    {7, 6, -11.1f, -25.1f, -0.8f, 0.6f},
-    {7, 7, 14.2f, -2.3f, 0.8f, -0.2f},
-    {8, 0, 23.2f, 0.0f, -0.1f, 0.0f},
-    {8, 1, 10.8f, 7.1f, 0.2f, -0.2f},
-    {8, 2, -17.5f, -12.6f, 0.0f, 0.5f},
-    {8, 3, 2.0f, 11.4f, 0.5f, -0.4f},
-    {8, 4, -21.7f, -9.7f, -0.1f, 0.4f},
-    {8, 5, 16.9f, 12.7f, 0.3f, -0.5f},
-    {8, 6, 15.0f, 0.7f, 0.2f, -0.6f},
-    {8, 7, -16.8f, -5.2f, -0.0f, 0.3f},
-    {8, 8, 0.9f, 3.9f, 0.2f, 0.2f},
-    {9, 0, 4.6f, 0.0f, -0.0f, 0.0f},
-    {9, 1, 7.8f, -24.8f, -0.1f, -0.3f},
-    {9, 2, 3.0f, 12.2f, 0.1f, 0.3f},
-    {9, 3, -0.2f, 8.3f, 0.3f, -0.3f},
-    {9, 4, -2.5f, -3.3f, -0.3f, 0.3f},
-    {9, 5, -13.1f, -5.2f, 0.0f, 0.2f},
-    {9, 6, 2.4f, 7.2f, 0.3f, -0.1f},
-    {9, 7, 8.6f, -0.6f, -0.1f, -0.2f},
-    {9, 8, -8.7f, 0.8f, 0.1f, 0.4f},
-    {9, 9, -12.9f, 10.0f, -0.1f, 0.1f},
-    {10, 0, -1.3f, 0.0f, 0.1f, 0.0f},
-    {10, 1, -6.4f, 3.3f, 0.0f, 0.0f},
-    {10, 2, 0.2f, 0.0f, 0.1f, -0.0f},
-    {10, 3, 2.0f, 2.4f, 0.1f, -0.2f},
-    {10, 4, -1.0f, 5.3f, -0.0f, 0.1f},
-    {10, 5, -0.6f, -9.1f, -0.3f, -0.1f},
-    {10, 6, -0.9f, 0.4f, 0.0f, 0.1f},
-    {10, 7, 1.5f, -4.2f, -0.1f, 0.0f},
-    {10, 8, 0.9f, -3.8f, -0.1f, -0.1f},
-    {10, 9, -2.7f, 0.9f, -0.0f, 0.2f},
-    {10, 10, -3.9f, -9.1f, -0.0f, -0.0f},
-    {11, 0, 2.9f, 0.0f, 0.0f, 0.0f},
-    {11, 1, -1.5f, 0.0f, -0.0f, -0.0f},
-    {11, 2, -2.5f, 2.9f, 0.0f, 0.1f},
-    {11, 3, 2.4f, -0.6f, 0.0f, -0.0f},
-    {11, 4, -0.6f, 0.2f, 0.0f, 0.1f},
-    {11, 5, -0.1f, 0.5f, -0.1f, -0.0f},
-    {11, 6, -0.6f, -0.3f, 0.0f, -0.0f},
-    {11, 7, -0.1f, -1.2f, -0.0f, 0.1f},
-    {11, 8, 1.1f, -1.7f, -0.1f, -0.0f},
-    {11, 9, -1.0f, -2.9f, -0.1f, 0.0f},
-    {11, 10, -0.2f, -1.8f, -0.1f, 0.0f},
-    {11, 11, 2.6f, -2.3f, -0.1f, 0.0f},
-    {12, 0, -2.0f, 0.0f, 0.0f, 0.0f},
-    {12, 1, -0.2f, -1.3f, 0.0f, -0.0f},
-    {12, 2, 0.3f, 0.7f, -0.0f, 0.0f},
-    {12, 3, 1.2f, 1.0f, -0.0f, -0.1f},
-    {12, 4, -1.3f, -1.4f, -0.0f, 0.1f},
-    {12, 5, 0.6f, -0.0f, -0.0f, -0.0f},
-    {12, 6, 0.6f, 0.6f, 0.1f, -0.0f},
-    {12, 7, 0.5f, -0.1f, -0.0f, -0.0f},
-    {12, 8, -0.1f, 0.8f, 0.0f, 0.0f},
-    {12, 9, -0.4f, 0.1f, 0.0f, -0.0f},
-    {12, 10, -0.2f, -1.0f, -0.1f, -0.0f},
-    {12, 11, -1.3f, 0.1f, -0.0f, 0.0f},
-    {12, 12, -0.7f, 0.2f, -0.1f, -0.1f},
+static constexpr Coefficient COEFFICIENTS[] PROGMEM = {
+    {-29351.8f, 0.0f, 12.0f, 0.0f},
+    {-1410.8f, 4545.4f, 9.7f, -21.5f},
+    {-2556.6f, 0.0f, -11.6f, 0.0f},
+    {2951.1f, -3133.6f, -5.2f, -27.7f},
+    {1649.3f, -815.1f, -8.0f, -12.1f},
+    {1361.0f, 0.0f, -1.3f, 0.0f},
+    {-2404.1f, -56.6f, -4.2f, 4.0f},
+    {1243.8f, 237.5f, 0.4f, -0.3f},
+    {453.6f, -549.5f, -15.6f, -4.1f},
+    {895.0f, 0.0f, -1.6f, 0.0f},
+    {799.5f, 278.6f, -2.4f, -1.1f},
+    {55.7f, -133.9f, -6.0f, 4.1f},
+    {-281.1f, 212.0f, 5.6f, 1.6f},
+    {12.1f, -375.6f, -7.0f, -4.4f},
+    {-233.2f, 0.0f, 0.6f, 0.0f},
+    {368.9f, 45.4f, 1.4f, -0.5f},
+    {187.2f, 220.2f, 0.0f, 2.2f},
+    {-138.7f, -122.9f, 0.6f, 0.4f},
+    {-142.0f, 43.0f, 2.2f, 1.7f},
+    {20.9f, 106.1f, 0.9f, 1.9f},
+    {64.4f, 0.0f, -0.2f, 0.0f},
+    {63.8f, -18.4f, -0.4f, 0.3f},
+    {76.9f, 16.8f, 0.9f, -1.6f},
+    {-115.7f, 48.8f, 1.2f, -0.4f},
+    {-40.9f, -59.8f, -0.9f, 0.9f},
+    {14.9f, 10.9f, 0.3f, 0.7f},
+    {-60.7f, 72.7f, 0.9f, 0.9f},
+    {79.5f, 0.0f, -0.0f, 0.0f},
+    {-77.0f, -48.9f, -0.1f, 0.6f},
+    {-8.8f, -14.4f, -0.1f, 0.5f},
+    {59.3f, -1.0f, 0.5f, -0.8f},
+    {15.8f, 23.4f, -0.1f, 0.0f},
+    {2.5f, -7.4f, -0.8f, -1.0f},
+    {-11.1f, -25.1f, -0.8f, 0.6f},
+    {14.2f, -2.3f, 0.8f, -0.2f},
+    {23.2f, 0.0f, -0.1f, 0.0f},
+    {10.8f, 7.1f, 0.2f, -0.2f},
+    {-17.5f, -12.6f, 0.0f, 0.5f},
+    {2.0f, 11.4f, 0.5f, -0.4f},
+    {-21.7f, -9.7f, -0.1f, 0.4f},
+    {16.9f, 12.7f, 0.3f, -0.5f},
+    {15.0f, 0.7f, 0.2f, -0.6f},
+    {-16.8f, -5.2f, -0.0f, 0.3f},
+    {0.9f, 3.9f, 0.2f, 0.2f},
+    {4.6f, 0.0f, -0.0f, 0.0f},
+    {7.8f, -24.8f, -0.1f, -0.3f},
+    {3.0f, 12.2f, 0.1f, 0.3f},
+    {-0.2f, 8.3f, 0.3f, -0.3f},
+    {-2.5f, -3.3f, -0.3f, 0.3f},
+    {-13.1f, -5.2f, 0.0f, 0.2f},
+    {2.4f, 7.2f, 0.3f, -0.1f},
+    {8.6f, -0.6f, -0.1f, -0.2f},
+    {-8.7f, 0.8f, 0.1f, 0.4f},
+    {-12.9f, 10.0f, -0.1f, 0.1f},
+    {-1.3f, 0.0f, 0.1f, 0.0f},
+    {-6.4f, 3.3f, 0.0f, 0.0f},
+    {0.2f, 0.0f, 0.1f, -0.0f},
+    {2.0f, 2.4f, 0.1f, -0.2f},
+    {-1.0f, 5.3f, -0.0f, 0.1f},
+    {-0.6f, -9.1f, -0.3f, -0.1f},
+    {-0.9f, 0.4f, 0.0f, 0.1f},
+    {1.5f, -4.2f, -0.1f, 0.0f},
+    {0.9f, -3.8f, -0.1f, -0.1f},
+    {-2.7f, 0.9f, -0.0f, 0.2f},
+    {-3.9f, -9.1f, -0.0f, -0.0f},
+    {2.9f, 0.0f, 0.0f, 0.0f},
+    {-1.5f, 0.0f, -0.0f, -0.0f},
+    {-2.5f, 2.9f, 0.0f, 0.1f},
+    {2.4f, -0.6f, 0.0f, -0.0f},
+    {-0.6f, 0.2f, 0.0f, 0.1f},
+    {-0.1f, 0.5f, -0.1f, -0.0f},
+    {-0.6f, -0.3f, 0.0f, -0.0f},
+    {-0.1f, -1.2f, -0.0f, 0.1f},
+    {1.1f, -1.7f, -0.1f, -0.0f},
+    {-1.0f, -2.9f, -0.1f, 0.0f},
+    {-0.2f, -1.8f, -0.1f, 0.0f},
+    {2.6f, -2.3f, -0.1f, 0.0f},
+    {-2.0f, 0.0f, 0.0f, 0.0f},
+    {-0.2f, -1.3f, 0.0f, -0.0f},
+    {0.3f, 0.7f, -0.0f, 0.0f},
+    {1.2f, 1.0f, -0.0f, -0.1f},
+    {-1.3f, -1.4f, -0.0f, 0.1f},
+    {0.6f, -0.0f, -0.0f, -0.0f},
+    {0.6f, 0.6f, 0.1f, -0.0f},
+    {0.5f, -0.1f, -0.0f, -0.0f},
+    {-0.1f, 0.8f, 0.0f, 0.0f},
+    {-0.4f, 0.1f, 0.0f, -0.0f},
+    {-0.2f, -1.0f, -0.1f, -0.0f},
+    {-1.3f, 0.1f, -0.0f, 0.0f},
+    {-0.7f, 0.2f, -0.1f, -0.1f},
 };
 // clang-format on
 static_assert(sizeof(COEFFICIENTS) / sizeof(COEFFICIENTS[0]) == DEGREE * (DEGREE + 3) / 2);
@@ -165,12 +164,12 @@ float MagneticVariationSensor::calculate(float latitude, float longitude, float 
   double br = 0.0, bt = 0.0, bp = 0.0;
   // The Schmidt semi-normalization factor for order 0 of degree n
   double norm0 = 1.0;
-  const Coefficient *coefficient = COEFFICIENTS;
+  const Coefficient *entry = COEFFICIENTS;
   for (int n = 1; n <= DEGREE; n++) {
     ar *= aor;
     norm0 *= double(2 * n - 1) / n;
     double norm = norm0;
-    for (int m = 0; m <= n; m++, coefficient++) {
+    for (int m = 0; m <= n; m++, entry++) {
       if (m > 0)
         norm *= std::sqrt(double((n - m + 1) * (m == 1 ? 2 : 1)) / double(n + m));
       if (n == m) {
@@ -186,8 +185,9 @@ float MagneticVariationSensor::calculate(float latitude, float longitude, float 
         p[m] = ct * p1[m] - k * pm2;
         dp[m] = ct * dp1[m] - st * p1[m] - k * dpm2;
       }
-      const double g = (coefficient->g + dt * coefficient->g_dot) * norm;
-      const double h = (coefficient->h + dt * coefficient->h_dot) * norm;
+      const auto &coefficient = progmem_load(entry);
+      const double g = (coefficient.g + dt * coefficient.g_dot) * norm;
+      const double h = (coefficient.h + dt * coefficient.h_dot) * norm;
       const double t1 = g * cp[m] + h * sp[m];
       const double t2 = g * sp[m] - h * cp[m];
       const double par = ar * p[m];
