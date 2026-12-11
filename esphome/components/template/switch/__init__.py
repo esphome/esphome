@@ -66,10 +66,19 @@ async def to_code(config):
             config[CONF_LAMBDA], [], return_type=cg.optional.template(bool)
         )
         cg.add(var.set_state_lambda(template_))
+    # write_state() records each as the previous action before it is triggered, so a stop ends it
     if (conf := config.get(CONF_TURN_OFF_ACTION)) is not None:
-        cg.add(var.set_turn_off_action(await automation.build_trigger_target([], conf)))
+        cg.add(
+            var.set_turn_off_action(
+                await automation.build_trigger_target([], conf, stoppable=True)
+            )
+        )
     if (conf := config.get(CONF_TURN_ON_ACTION)) is not None:
-        cg.add(var.set_turn_on_action(await automation.build_trigger_target([], conf)))
+        cg.add(
+            var.set_turn_on_action(
+                await automation.build_trigger_target([], conf, stoppable=True)
+            )
+        )
     # optimistic_ and assumed_state_ are false in C++; only emit setters to turn them on.
     if config[CONF_OPTIMISTIC]:
         cg.add(var.set_optimistic(True))

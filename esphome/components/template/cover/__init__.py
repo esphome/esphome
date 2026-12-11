@@ -88,10 +88,14 @@ async def to_code(config):
         if (conf := config.get(key)) is not None:
             target = await automation.build_trigger_target([], conf)
             cg.add(getattr(var, f"set_{key}")(target))
+    # Tilt, stop tilt and position are stopped by name before the next command, so a stop ends them;
+    # the commands above are recorded only after they run, so they are not
     if (conf := config.get(CONF_TILT_ACTION)) is not None:
         cg.add(
             var.set_tilt_action(
-                await automation.build_trigger_target([(float, "tilt")], conf)
+                await automation.build_trigger_target(
+                    [(float, "tilt")], conf, stoppable=True
+                )
             )
         )
     if CONF_TILT_LAMBDA in config:
@@ -101,12 +105,16 @@ async def to_code(config):
         cg.add(var.set_tilt_lambda(tilt_template_))
     if (conf := config.get(CONF_STOP_TILT_ACTION)) is not None:
         cg.add(
-            var.set_stop_tilt_action(await automation.build_trigger_target([], conf))
+            var.set_stop_tilt_action(
+                await automation.build_trigger_target([], conf, stoppable=True)
+            )
         )
     if (conf := config.get(CONF_POSITION_ACTION)) is not None:
         cg.add(
             var.set_position_action(
-                await automation.build_trigger_target([(float, "pos")], conf)
+                await automation.build_trigger_target(
+                    [(float, "pos")], conf, stoppable=True
+                )
             )
         )
         cg.add(var.set_has_position(True))
