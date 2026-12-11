@@ -10,6 +10,9 @@
 #include "socket.h"
 #include "tcp_client_link.h"
 
+#include "esphome/core/progmem.h"
+
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 
@@ -27,14 +30,19 @@ class TcpListener {
   /// Call from setup(); tag names the log lines.
   void begin(const char *tag) { this->tag_ = tag; }
   /// Server state machine; call every loop. may_accept lets the caller hold
-  /// accepts until its own disconnect edge has run.
-  void poll(TcpClientLinkBase &link, bool may_accept) {
-    if (this->poll_listen(link) && may_accept && !link.connected()) {
-      if (auto client = this->accept(link)) {
-        link.adopt(std::move(client));
-      }
-    }
-  }
+  /// accepts until its own disconnect edge has run. A peer that arrives while
+  /// link is connected is sent reject_msg and closed instead of waiting in the
+  /// backlog; leaving reject_msg unset keeps it queued.
+  ///
+  /// reject_msg is a ProgmemStr (wrap literals with F(...) / ESPHOME_F(...)):
+  /// its bytes are read across polls, so it must be static flash storage.
+  ///
+  /// Rejecting a peer needs a second TCP socket: accept() runs while the live
+  /// peer's socket is still open, so a caller that enables rejection must also
+  /// reserve one extra socket (e.g. socket.consume_sockets(1, ...)). Without it
+  /// a full socket pool leaves accept() unable to take the newcomer and the
+  /// message is never sent.
+  void poll(TcpClientLinkBase &link, bool may_accept, ProgmemStr reject_msg = nullptr);
   /// Opens the listen socket on link's port after its backoff; true when a connection waits.
   /// A backlog of 1 serves one client at a time; a second waits in the stack until the first drops.
   bool poll_listen(TcpClientLinkBase &link, uint8_t backlog = 1) {
@@ -48,16 +56,35 @@ class TcpListener {
   }
   /// Accepts a waiting connection that the allow list admits, or returns nullptr.
   /// A listener error closes the listen socket until link's backoff has passed.
-  std::unique_ptr<Socket> accept(TcpClientLinkBase &link);
+  /// log is false for a peer that is about to be rejected, so it is not logged as connected.
+  std::unique_ptr<Socket> accept(TcpClientLinkBase &link, bool log = true);
   void close() { this->listen_.reset(); }
   /// One config line per allowed network.
   void dump_config() const;
 
  protected:
   void try_listen_(TcpClientLinkBase &link, uint8_t backlog);
+#ifdef USE_SOCKET_TCP_LISTENER_REJECT
+  /// One rate limited line: a client retrying in a loop must not fill the log.
+  void log_rejected_();
+  /// Begin turning a freshly accepted newcomer away; keeps reject_msg and queues the first write.
+  void start_reject_(std::unique_ptr<Socket> client, ProgmemStr reject_msg);
+  /// Advance the in-flight reject socket; call every poll until it is closed.
+  void drain_reject_();
+#endif
 
   std::unique_ptr<ListenSocket> listen_;
   const char *tag_{nullptr};
+#ifdef USE_SOCKET_TCP_LISTENER_REJECT
+  uint32_t last_reject_log_ms_{0};
+  // A rejected peer whose message has not fully drained yet; at most one at a time.
+  std::unique_ptr<Socket> reject_socket_;
+  // The reject text is a ProgmemStr (flash string); only the pointer is kept.
+  ProgmemStr reject_msg_{nullptr};
+  size_t reject_len_{0};
+  size_t reject_sent_{0};
+  uint32_t reject_deadline_ms_{0};
+#endif
 #ifdef USE_SOCKET_IPV4_ALLOW
   Ipv4Allow allow_;
 #endif
