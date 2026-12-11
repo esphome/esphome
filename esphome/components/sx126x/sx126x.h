@@ -2,7 +2,6 @@
 
 #include "sx126x_radio.h"
 #include "esphome/components/spi/spi.h"
-#include "esphome/core/automation.h"
 #include "esphome/core/component.h"
 #include "esphome/core/hal.h"
 #include "esphome/core/helpers.h"
@@ -116,7 +115,11 @@ class SX126x final : public Component {
   // The power on the channel, in dBm, while the radio listens with no packet arriving, which is the noise floor;
   // NAN while it sends, sleeps or receives a packet
   float get_rssi_instant();
-  Trigger<ByteView, float, float> *get_packet_trigger() { return &this->packet_trigger_; }
+#ifdef USE_SX126X_PACKET_TRIGGER
+  // Runs the on_packet automation after the listeners
+  using PacketCallback = void (*)(const ByteView &, const float &, const float &);
+  void set_on_packet(PacketCallback callback) { this->on_packet_ = callback; }
+#endif
 
  private:
   void change_mode_(ModeCommand command, uint8_t arg = 0);
@@ -128,7 +131,9 @@ class SX126x final : public Component {
   SX126xRadio radio_;
   RadioProfile requested_profile_;
   char version_[16]{};
-  Trigger<ByteView, float, float> packet_trigger_;
+#ifdef USE_SX126X_PACKET_TRIGGER
+  PacketCallback on_packet_{nullptr};
+#endif
   std::vector<SX126xListener *> listeners_;
   std::array<uint8_t, SX126X_MAX_PACKET_SIZE> packet_;
   bool rx_dispatching_{false};
