@@ -47,19 +47,19 @@ async def test_template_set_actions(
         sub = await subscribe_after_initial_states(client, entities)
 
         # control() starts the action, which pauses on its 200 ms delay, and publishes the
-        # optimistic state at once, so the state arrives before the action's log line
+        # optimistic state at once, so on_value logs before the action does
         loop = asyncio.get_running_loop()
+        state_log = waiter.expect("number on_value 42.5")
         number_log = waiter.expect("number set_action 42.5")
-        log_at: list[float] = []
-        number_log.add_done_callback(lambda _: log_at.append(loop.time()))
         number_state = sub.waiter.next_state(key=number.key, state_type=NumberState)
         sent = loop.time()
         client.number_command(number.key, 42.5)
         assert (await number_state).state == 42.5
-        assert not number_log.done()
-        await waiter.wait(number_log, timeout=2.0)
-        # The host scheduler truncates to whole milliseconds
-        assert log_at[0] - sent >= 0.19
+        state_line = await waiter.wait(state_log)
+        action_line = await waiter.wait(number_log)
+        assert waiter.lines.index(state_line) < waiter.lines.index(action_line)
+        # Read after the await, so it can only be late; the host scheduler truncates to whole ms
+        assert loop.time() - sent >= 0.19
 
         for value in TEXT_VALUES:
             text_log = waiter.expect(f"text set_action len={len(value)} [{value}]")
