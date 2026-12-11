@@ -11,9 +11,9 @@ from .. import (
     LISTENER_SCHEMA,
     dpt,
     dpt_expression,
-    group_address,
+    group_addresses,
     knx_ns,
-    register_listener,
+    register_listeners,
 )
 
 DEPENDENCIES = ["knx"]
@@ -25,7 +25,7 @@ CONFIG_SCHEMA = (
     .extend(LISTENER_SCHEMA)
     .extend(
         {
-            cv.Required(CONF_GROUP_ADDRESS): group_address,
+            cv.Required(CONF_GROUP_ADDRESS): group_addresses,
             cv.Required(CONF_DPT): dpt,
         }
     )
@@ -35,8 +35,4 @@ CONFIG_SCHEMA = (
 async def to_code(config: ConfigType) -> None:
     var = await sensor.new_sensor(config, dpt_expression(config[CONF_DPT]))
     hub = await cg.get_variable(config[CONF_KNX_ID])
-    cg.add(
-        register_listener(
-            hub, config[CONF_GROUP_ADDRESS], var, config[CONF_READ_ON_BOOT]
-        )
-    )
+    register_listeners(hub, config[CONF_GROUP_ADDRESS], var, config[CONF_READ_ON_BOOT])

@@ -26,7 +26,10 @@ class KnxExpose final {
 
 #ifdef USE_BINARY_SENSOR
   void attach(binary_sensor::BinarySensor *entity) {
-    entity->add_on_state_callback([this](bool state) { this->on_state(state ? 1.0f : 0.0f); });
+    // The plain state callback can be configured to skip the first state, which must be known here
+    entity->add_full_state_callback([this](optional<bool> /*previous*/, optional<bool> state) {
+      this->on_state(state.has_value() ? (*state ? 1.0f : 0.0f) : NAN);
+    });
   }
 #endif
 #ifdef USE_SENSOR
@@ -51,6 +54,14 @@ class KnxExpose final {
   void resend() {
     if (this->hub_->group_write(this->address_, this->dpt_, this->value_))
       this->last_sent_ = this->value_;
+  }
+
+  /// Send the current value after the transport came up. Returns false to be called again.
+  bool announce() {
+    if (std::isnan(this->value_))
+      return true;  // no state yet; it is sent when the entity gets one
+    this->resend();
+    return this->last_sent_ == this->value_;
   }
 
   void on_telegram(const Telegram &t) {

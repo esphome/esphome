@@ -27,7 +27,7 @@ class KnxHub final : public Component {
   }
 
   /// Call `listener->on_telegram(const Telegram &)` for every telegram sent to group_address. With
-  /// read_on_boot, one read request is sent once the transport is up.
+  /// read_on_boot, one read request is sent each time the transport comes up.
   template<typename T, size_t N = KNX_LISTENER_COUNT>
     requires(N > 0)
   void register_listener(uint16_t group_address, T *listener, bool read_on_boot = false) {
@@ -35,6 +35,14 @@ class KnxHub final : public Component {
         {{listener, [](void *self, const Telegram &t) { static_cast<T *>(self)->on_telegram(t); }},
          group_address,
          read_on_boot});
+  }
+
+  /// Call `target->announce()` each time the transport comes up. It returns false when the send queue
+  /// was full, and is then called again.
+  template<typename T, size_t N = KNX_ANNOUNCER_COUNT>
+    requires(N > 0)
+  void register_announcer(T *target) {
+    this->announcers_.push_back({target, [](void *self) { return static_cast<T *>(self)->announce(); }});
   }
 
   /// Call `target->resend()` every interval_ms.
@@ -68,9 +76,9 @@ class KnxHub final : public Component {
   uint16_t get_individual_address() const { return this->individual_address_; }
 
  protected:
-  // read_index_ values above any listener index
-  static constexpr uint16_t READ_NOT_STARTED = 0xFFFF;
-  static constexpr uint16_t READ_WAITING = 0xFFFE;
+  // startup_index_ values above any index
+  static constexpr uint16_t STARTUP_NOT_STARTED = 0xFFFF;
+  static constexpr uint16_t STARTUP_WAITING = 0xFFFE;
 
   struct Listener {
     InstanceCallback<void(const Telegram &)> callback;
@@ -88,9 +96,11 @@ class KnxHub final : public Component {
   FixedVector<uint16_t> group_filter_;
   LazyCallbackManager<void(const Telegram &)> telegram_callback_;
   [[no_unique_address]] SlotList<Listener, KNX_LISTENER_COUNT> listeners_;
+  [[no_unique_address]] SlotList<InstanceCallback<bool()>, KNX_ANNOUNCER_COUNT> announcers_;
   uint16_t individual_address_;
-  // Next listener to check for read_on_boot, or one of the READ_* states
-  uint16_t read_index_{READ_NOT_STARTED};
+  // Position in the pass made after the transport came up: first the listeners (read requests), then
+  // the announcers. Or one of the STARTUP_* states.
+  uint16_t startup_index_{STARTUP_NOT_STARTED};
 };
 
 }  // namespace esphome::knx

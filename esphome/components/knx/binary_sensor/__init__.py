@@ -8,9 +8,9 @@ from .. import (
     CONF_KNX_ID,
     CONF_READ_ON_BOOT,
     LISTENER_SCHEMA,
-    group_address,
+    group_addresses,
     knx_ns,
-    register_listener,
+    register_listeners,
 )
 
 DEPENDENCIES = ["knx"]
@@ -20,15 +20,11 @@ KnxBinarySensor = knx_ns.class_("KnxBinarySensor", binary_sensor.BinarySensor)
 CONFIG_SCHEMA = (
     binary_sensor.binary_sensor_schema(KnxBinarySensor)
     .extend(LISTENER_SCHEMA)
-    .extend({cv.Required(CONF_GROUP_ADDRESS): group_address})
+    .extend({cv.Required(CONF_GROUP_ADDRESS): group_addresses})
 )
 
 
 async def to_code(config: ConfigType) -> None:
     var = await binary_sensor.new_binary_sensor(config)
     hub = await cg.get_variable(config[CONF_KNX_ID])
-    cg.add(
-        register_listener(
-            hub, config[CONF_GROUP_ADDRESS], var, config[CONF_READ_ON_BOOT]
-        )
-    )
+    register_listeners(hub, config[CONF_GROUP_ADDRESS], var, config[CONF_READ_ON_BOOT])

@@ -9,8 +9,11 @@ namespace esphome::knx {
 
 ESPHOME_LOG_TAG(TAG, "knx");
 
-// Time for switches and routers to learn that this node joined, so that the answers find their way back
-static constexpr uint32_t READ_ON_BOOT_DELAY_MS = 3000;
+// Time for switches and routers to learn that this node joined, so that the answers find their way back.
+// The random part keeps nodes that start together, as after a power cut, from sending at the same moment.
+static constexpr uint32_t STARTUP_DELAY_MS = 3000;
+static constexpr uint32_t STARTUP_DELAY_RANDOM_MS = 1000;
+static constexpr uint32_t STARTUP_TIMEOUT_ID = 0;
 
 void KnxHub::setup() {
   this->group_filter_.init(this->listen_addresses_.size() + this->listeners_.size());
@@ -28,18 +31,31 @@ void KnxHub::setup() {
 
 void KnxHub::loop() {
   this->transport_->loop(App.get_loop_component_start_time());
-  if (!this->transport_->is_ready())
+  if (!this->transport_->is_ready()) {
+    // Start again when the transport returns: values may have changed on both sides meanwhile
+    if (this->startup_index_ != STARTUP_NOT_STARTED) {
+      this->cancel_timeout(STARTUP_TIMEOUT_ID);
+      this->startup_index_ = STARTUP_NOT_STARTED;
+    }
     return;
-  if (this->read_index_ == READ_NOT_STARTED) {
-    this->read_index_ = READ_WAITING;
-    this->set_timeout(READ_ON_BOOT_DELAY_MS, [this]() { this->read_index_ = 0; });
   }
-  // Stops when the send queue is full and carries on in the next pass
-  while (this->read_index_ < this->listeners_.size()) {
-    const Listener &listener = this->listeners_[this->read_index_];
+  if (this->startup_index_ == STARTUP_NOT_STARTED) {
+    this->startup_index_ = STARTUP_WAITING;
+    this->set_timeout(STARTUP_TIMEOUT_ID, STARTUP_DELAY_MS + random_uint32() % STARTUP_DELAY_RANDOM_MS,
+                      [this]() { this->startup_index_ = 0; });
+  }
+  // Both loops stop when the send queue is full and carry on in the next pass
+  const size_t listener_count = this->listeners_.size();
+  while (this->startup_index_ < listener_count) {
+    const Listener &listener = this->listeners_[this->startup_index_];
     if (listener.read_on_boot && !this->group_read(listener.group_address))
-      break;
-    this->read_index_++;
+      return;
+    this->startup_index_++;
+  }
+  while (this->startup_index_ < listener_count + this->announcers_.size()) {
+    if (!this->announcers_[this->startup_index_ - listener_count].invoke())
+      return;
+    this->startup_index_++;
   }
 }
 

@@ -6,7 +6,9 @@ knx:
     - 0/0/3
   expose:
     - switch_id: local_relay
-      address: 4/0/1
+      address:
+        - 4/0/1
+        - 0/0/9
       state_address: 4/0/2
       interval: 10min
     - switch_id: local_relay
@@ -18,6 +20,7 @@ knx:
       interval: 5min
     - binary_sensor_id: local_contact
       address: 4/2/1
+      send_on_boot: false
   on_telegram:
     - group_address: 0/0/1
       then:
@@ -35,7 +38,10 @@ sensor:
     read_on_boot: true
   - platform: knx
     name: Brightness
-    group_address: 1/2/4
+    group_address:
+      - 1/2/4
+      - 1/2/5
+    read_on_boot: true
     dpt: 5.001
 
   - platform: template
@@ -55,7 +61,7 @@ switch:
   - platform: knx
     name: Hall light
     address: 1/1/1
-    state_address: 1/1/2
+    state_address: [1/1/2, 1/1/5]
   - platform: template
     id: local_relay
     name: Local relay

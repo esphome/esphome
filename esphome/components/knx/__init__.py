@@ -38,6 +38,7 @@ CONF_LISTEN_GROUP_ADDRESS = "listen_group_address"
 CONF_MULTICAST_ADDRESS = "multicast_address"
 CONF_ON_TELEGRAM = "on_telegram"
 CONF_READ_ON_BOOT = "read_on_boot"
+CONF_SEND_ON_BOOT = "send_on_boot"
 CONF_SMALL_PAYLOAD = "small_payload"
 CONF_STATE_ADDRESS = "state_address"
 CONF_SWITCH_ID = "switch_id"
@@ -58,6 +59,15 @@ _DPT_MAIN = (1, 2, 3, 5, 6, 7, 8, 9, 12, 13, 14, 17, 18, 20)
 _DPT_SCALED = ((5, 1), (5, 3))
 
 register_listener = cg.slot_list("KNX_LISTENER_COUNT", "register_listener", DOMAIN)
+_register_announcer = cg.slot_list("KNX_ANNOUNCER_COUNT", "register_announcer", DOMAIN)
+
+
+def register_listeners(
+    hub: MockObj, addresses: list[int], listener: MockObj, read_on_boot: bool = False
+) -> None:
+    """Register listener for each address. Only the first address is read on boot."""
+    for index, address in enumerate(addresses):
+        cg.add(register_listener(hub, address, listener, read_on_boot and index == 0))
 
 
 def _address(value: Any, separator: str, limits: tuple[int, int, int]) -> list[int]:
@@ -80,6 +90,14 @@ def group_address(value: Any) -> int:
     if (address := main << 11 | middle << 8 | sub) == 0:
         raise cv.Invalid("0/0/0 is the broadcast address and cannot be used")
     return address
+
+
+def group_addresses(value: Any) -> list[int]:
+    """Validate one group address or a list of them, without duplicates."""
+    addresses = cv.All(cv.ensure_list(group_address), cv.Length(min=1))(value)
+    if len(set(addresses)) != len(addresses):
+        raise cv.Invalid("The same group address is listed twice")
+    return addresses
 
 
 def individual_address(value: Any) -> int:
@@ -120,7 +138,7 @@ def _validate_expose(config: ConfigType) -> ConfigType:
     if CONF_SWITCH_ID in config:
         if CONF_ADDRESS not in config and CONF_STATE_ADDRESS not in config:
             raise cv.Invalid("A switch needs 'address', 'state_address' or both")
-        if config.get(CONF_ADDRESS) == config.get(CONF_STATE_ADDRESS):
+        if config.get(CONF_STATE_ADDRESS) in config.get(CONF_ADDRESS, []):
             raise cv.Invalid(
                 "'address' and 'state_address' must differ, or the state telegram "
                 "would be taken as a command by other devices"
@@ -130,6 +148,11 @@ def _validate_expose(config: ConfigType) -> ConfigType:
     else:
         if CONF_ADDRESS not in config:
             raise cv.Invalid("'address' is required")
+        if len(config[CONF_ADDRESS]) != 1:
+            raise cv.Invalid(
+                "Only a switch takes several addresses; a state is sent to one",
+                path=[CONF_ADDRESS],
+            )
         if CONF_STATE_ADDRESS in config:
             raise cv.Invalid("'state_address' only applies to a switch; use 'address'")
     if CONF_SENSOR_ID in config:
@@ -150,11 +173,12 @@ _EXPOSE_SCHEMA = cv.All(
             cv.Optional(CONF_BINARY_SENSOR_ID): cv.use_id(binary_sensor.BinarySensor),
             cv.Optional(CONF_SENSOR_ID): cv.use_id(sensor.Sensor),
             cv.Optional(CONF_SWITCH_ID): cv.use_id(switch.Switch),
-            cv.Optional(CONF_ADDRESS): group_address,
+            cv.Optional(CONF_ADDRESS): group_addresses,
             cv.Optional(CONF_STATE_ADDRESS): group_address,
             cv.Optional(CONF_DPT): dpt,
             cv.Optional(CONF_DELTA): cv.positive_float,
             cv.Optional(CONF_INTERVAL): cv.positive_time_period_milliseconds,
+            cv.Optional(CONF_SEND_ON_BOOT, default=True): cv.boolean,
         }
     ),
     cv.has_exactly_one_key(CONF_BINARY_SENSOR_ID, CONF_SENSOR_ID, CONF_SWITCH_ID),
@@ -260,14 +284,14 @@ async def _expose_to_code(hub: MockObj, config: ConfigType) -> None:
     if (switch_id := config.get(CONF_SWITCH_ID)) is not None:
         entity = await cg.get_variable(switch_id)
         state_address = config.get(CONF_STATE_ADDRESS)
-        if (address := config.get(CONF_ADDRESS)) is not None:
+        if (addresses := config.get(CONF_ADDRESS)) is not None:
             command = cg.new_Pvariable(config[CONF_COMMAND_ID], entity)
-            cg.add(register_listener(hub, address, command))
+            register_listeners(hub, addresses, command)
     else:
         entity = await cg.get_variable(
             config.get(CONF_SENSOR_ID, config.get(CONF_BINARY_SENSOR_ID))
         )
-        state_address = config[CONF_ADDRESS]
+        state_address = config[CONF_ADDRESS][0]
     if state_address is None:
         return
     expose = cg.new_Pvariable(
@@ -279,6 +303,8 @@ async def _expose_to_code(hub: MockObj, config: ConfigType) -> None:
     )
     cg.add(expose.attach(entity))
     cg.add(register_listener(hub, state_address, expose))
+    if config[CONF_SEND_ON_BOOT]:
+        cg.add(_register_announcer(hub, expose))
     if (interval := config.get(CONF_INTERVAL)) is not None:
         cg.add(hub.resend_every(interval.total_milliseconds, expose))
 

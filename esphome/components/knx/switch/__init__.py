@@ -10,8 +10,9 @@ from .. import (
     CONF_STATE_ADDRESS,
     LISTENER_SCHEMA,
     group_address,
+    group_addresses,
     knx_ns,
-    register_listener,
+    register_listeners,
 )
 
 DEPENDENCIES = ["knx"]
@@ -24,7 +25,7 @@ CONFIG_SCHEMA = (
     .extend(
         {
             cv.Required(CONF_ADDRESS): group_address,
-            cv.Optional(CONF_STATE_ADDRESS): group_address,
+            cv.Optional(CONF_STATE_ADDRESS): group_addresses,
         }
     )
 )
@@ -32,8 +33,9 @@ CONFIG_SCHEMA = (
 
 async def to_code(config: ConfigType) -> None:
     address = config[CONF_ADDRESS]
-    state_address = config.get(CONF_STATE_ADDRESS, address)
-    var = await switch.new_switch(config, address, state_address == address)
+    state_addresses = config.get(CONF_STATE_ADDRESS, [address])
+    # With no address for feedback, the state is published when the command is sent
+    var = await switch.new_switch(config, address, state_addresses == [address])
     hub = await cg.get_variable(config[CONF_KNX_ID])
     await cg.register_parented(var, hub)
-    cg.add(register_listener(hub, state_address, var, config[CONF_READ_ON_BOOT]))
+    register_listeners(hub, state_addresses, var, config[CONF_READ_ON_BOOT])
