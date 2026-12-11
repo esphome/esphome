@@ -22,9 +22,8 @@ class DerivativeSensorBase : public sensor::Sensor, public Component {
 /// MS_PER_UNIT is the configured time unit in milliseconds, a constant rather than a member.
 template<uint32_t MS_PER_UNIT> class DerivativeSensor final : public DerivativeSensorBase {
  public:
-  explicit DerivativeSensor(sensor::Sensor *source) {
-    source->add_on_state_callback([this](float state) { this->process_sensor_value_(state, MS_PER_UNIT); });
-  }
+  /// From the source sensor's listener block.
+  void on_source_state(float state) { this->process_sensor_value_(state, MS_PER_UNIT); }
 };
 
 }  // namespace esphome::derivative

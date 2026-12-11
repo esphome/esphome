@@ -64,6 +64,13 @@ async def test_sensor_raw_state(
         )
         assert state == 43.0
         assert raw_state == 21.5
+        # on_raw_value gets the reading before the filters, then on_value the filtered value
+        order = [
+            re.sub(r"\x1b\[[0-9;]*m", "", line.split("FILTER_ORDER ")[1])
+            for line in waiter.lines
+            if "FILTER_ORDER " in line
+        ]
+        assert order == ["RAW x=21.5", "VALUE x=43.0"]
 
 
 @pytest.mark.asyncio
@@ -86,3 +93,17 @@ async def test_sensor_raw_state_no_filter(
         )
         assert state == 21.5
         assert raw_state == 21.5
+        # Automations and runtime callbacks share one list; each runs once, raw after the state is set
+        lines = [re.sub(r"\x1b\[[0-9;]*m", "", line) for line in waiter.lines]
+        for expected in (
+            "ORDER RAW x=21.5 state=21.5",
+            "ORDER VALUE x=21.5",
+            "RUNTIME RAW x=21.5",
+            "RUNTIME VALUE x=21.5",
+        ):
+            assert sum(expected in line for line in lines) == 1, expected
+        # The automations in the flash block run before callbacks added at run time
+        first_runtime = min(i for i, line in enumerate(lines) if "RUNTIME " in line)
+        assert all(
+            i < first_runtime for i, line in enumerate(lines) if "ORDER " in line
+        )

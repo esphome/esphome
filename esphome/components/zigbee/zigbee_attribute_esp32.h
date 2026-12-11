@@ -13,9 +13,6 @@
 #include "esp_zigbee.h"
 #include "zigbee_esp32.h"
 
-#ifdef USE_SENSOR
-#include "esphome/components/sensor/sensor.h"
-#endif
 #ifdef USE_BINARY_SENSOR
 #include "esphome/components/binary_sensor/binary_sensor.h"
 #endif
@@ -39,8 +36,10 @@ class ZigbeeAttribute final : public ZigbeeAttributeBase {
   }
 
 #ifdef USE_SENSOR
-  template<typename T> void connect(sensor::Sensor *sensor);
-  template<typename T, typename F> void connect(sensor::Sensor *sensor, F &&f);
+  /// From the sensor's listener block.
+  template<typename T> void set_sensor_state(float value) {
+    this->set_attr(this->scale_value_<T>(value, this->scale_));
+  }
 #endif
 #ifdef USE_BINARY_SENSOR
   template<typename T> void connect(binary_sensor::BinarySensor *sensor);
@@ -55,14 +54,6 @@ class ZigbeeAttribute final : public ZigbeeAttributeBase {
   LazyCallbackManager<void(ezb_zcl_attribute_t attribute)> on_value_callback_{};
 };
 
-#ifdef USE_SENSOR
-template<typename T> void ZigbeeAttribute::connect(sensor::Sensor *sensor) {
-  sensor->add_on_state_callback([this](float value) { this->set_attr(this->scale_value_<T>(value, this->scale_)); });
-}
-template<typename T, typename F> void ZigbeeAttribute::connect(sensor::Sensor *sensor, F &&f) {
-  sensor->add_on_state_callback([f = std::forward<F>(f), this](float value) { this->set_attr((T) f(value)); });
-}
-#endif
 #ifdef USE_BINARY_SENSOR
 template<typename T> void ZigbeeAttribute::connect(binary_sensor::BinarySensor *sensor) {
   sensor->add_on_state_callback([this](bool value) { this->set_attr((T) (this->scale_ * value)); });

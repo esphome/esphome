@@ -1226,12 +1226,27 @@ async def _build_chain_filters(config: list[ConfigType]) -> list:
     )
 
 
+VALUE_LISTENERS = cg.EntityListeners(Sensor, "callback_", [(cg.float_, "state")])
+# Without filters the raw value is the filtered one, as add_on_raw_state_callback() does
+RAW_LISTENERS = cg.EntityListeners(
+    Sensor,
+    "raw_callback_",
+    [(cg.float_, "state")],
+    member_without=("USE_SENSOR_FILTER", "callback_"),
+)
+
+
+# Run a call (built with parent_ref and VALUE_LISTENERS.param("state")) or method=(obj, Class, "name")
+# with the filtered value on each value, from flash
+register_value_listener = VALUE_LISTENERS.register
+
+
 _CALLBACK_AUTOMATIONS = (
     automation.CallbackAutomation(
-        CONF_ON_VALUE, "add_on_state_callback", [(float, "x")]
+        CONF_ON_VALUE, args=[(float, "x")], listeners=VALUE_LISTENERS
     ),
     automation.CallbackAutomation(
-        CONF_ON_RAW_VALUE, "add_on_raw_state_callback", [(float, "x")]
+        CONF_ON_RAW_VALUE, args=[(float, "x")], listeners=RAW_LISTENERS
     ),
 )
 
@@ -1260,15 +1275,21 @@ async def setup_sensor_core_(var, config):
 
     CORE.add_job(_build_sensor_automations, var, config)
 
-    mqtt_ = await entity_helpers.setup_entity_integrations(var, config)
-    if mqtt_ is not None and (
-        (expire_after := config.get(CONF_EXPIRE_AFTER, cv.UNDEFINED))
-        is not cv.UNDEFINED
-    ):
-        if expire_after is None:
-            cg.add(mqtt_.disable_expire_after())
-        else:
-            cg.add(mqtt_.set_expire_after(expire_after))
+    if (
+        mqtt_ := await entity_helpers.setup_entity_integrations(var, config)
+    ) is not None:
+        from esphome.components import mqtt
+
+        mqtt.register_companion_listener(
+            VALUE_LISTENERS, var, mqtt_, mqtt.MQTTSensorComponent, "on_sensor_state"
+        )
+        if (
+            expire_after := config.get(CONF_EXPIRE_AFTER, cv.UNDEFINED)
+        ) is not cv.UNDEFINED:
+            if expire_after is None:
+                cg.add(mqtt_.disable_expire_after())
+            else:
+                cg.add(mqtt_.set_expire_after(expire_after))
 
     await lazy_load_setup("zigbee", "setup_sensor", var, config)
 
@@ -1297,8 +1318,17 @@ def sub_sensors(
     return SubEntities(new_sensor, config, parent, hub=hub, domain="sensor")
 
 
-# Makes a plain sensor follow another sensor: follow_sensor(entity, source)
-follow_sensor = FollowEntity("add_on_state_callback", ((cg.float_, "x"),), "x")
+_FOLLOW_STATE = FollowEntity("add_on_state_callback", ((cg.float_, "x"),), "x")
+
+
+def follow_sensor(entity: MockObj, source: MockObj) -> None:
+    """Make the plain sensor ``entity`` publish every value of ``source``."""
+    source_id = CORE.variable_ids.get(str(source.base))
+    if source_id is not None and source_id.type.inherits_from(Sensor):
+        register_value_listener(source, method=(entity, Sensor, "publish_state"))
+    else:
+        # Any other float source (a number, for example) keeps its callback: this is public API
+        _FOLLOW_STATE(entity, source)
 
 
 SENSOR_IN_RANGE_CONDITION_SCHEMA = cv.All(

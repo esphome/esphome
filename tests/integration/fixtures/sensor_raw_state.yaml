@@ -22,6 +22,14 @@ sensor:
     accuracy_decimals: 1
     filters:
       - multiply: 2.0
+    on_raw_value:
+      - logger.log:
+          format: "FILTER_ORDER RAW x=%.1f"
+          args: [x]
+    on_value:
+      - logger.log:
+          format: "FILTER_ORDER VALUE x=%.1f"
+          args: [x]
 
 button:
   - platform: template

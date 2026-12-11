@@ -13,26 +13,25 @@ namespace {
 // Sets App.get_loop_component_start_time(); the guard leaves it set when it goes out of scope.
 void set_loop_time(uint32_t now) { LoopBlockingGuard clock(nullptr, LOG_STR("test"), now); }
 
-// Publishes source readings at chosen loop times, as the generated code does.
+// Feeds source readings at chosen loop times, as the source's listener block does.
 template<uint32_t MS_PER_UNIT = 1000> struct Fixture {
-  sensor::Sensor source;
   DerivativeSensor<MS_PER_UNIT> derivative;
   int publishes{0};
   float last_rate{NAN};
 
-  Fixture() : derivative(&this->source) {
+  Fixture() {
     this->derivative.add_on_state_callback([this](float rate) {
       this->publishes++;
       this->last_rate = rate;
     });
   }
 
-  // Publishes one source reading at the given loop time; returns true when the derivative
+  // Feeds one source reading at the given loop time; returns true when the derivative
   // published a rate for that reading.
   bool feed(uint32_t now, float value) {
     const int before = this->publishes;
     set_loop_time(now);
-    this->source.publish_state(value);
+    this->derivative.on_source_state(value);
     return this->publishes > before;
   }
 };

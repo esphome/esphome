@@ -19,10 +19,8 @@ class CounterSensor final : public sensor::Sensor, public Component {
   // restore value before `on_boot` automations run
   float get_setup_priority() const override { return setup_priority::DATA + 50.0f; }
 
-  /// Increment by one each time the given sensor publishes a state.
-  void count_updates_from(sensor::Sensor *source) {
-    source->add_on_state_callback([this](float) { this->increment(); });
-  }
+  /// From the counted sensor's listener block: increment by one for each state it publishes.
+  void on_source_update(float /*state*/) { this->increment(); }
 
   /// Increment by one each time the given binary sensor changes to true.
   template<typename T> void count_true_from(T *source) {

@@ -122,7 +122,8 @@ class Sensor : public EntityBase {
 
   // ========== INTERNAL METHODS ==========
   // (In most use cases you won't need these)
-  /// Add a callback that will be called every time a filtered value arrives.
+  /// Add a callback that will be called every time a filtered value arrives; sensor.register_value_listener()
+  /// in to_code needs no RAM.
   template<typename F> void add_on_state_callback(F &&callback) { this->callback_.add(std::forward<F>(callback)); }
   /// Add a callback that will be called every time the sensor sends a raw value.
   /// When USE_SENSOR_FILTER is not enabled, delegates to the regular callback
@@ -147,11 +148,13 @@ class Sensor : public EntityBase {
   void internal_send_state_to_frontend(float state);
 
  protected:
+  ESPHOME_FRIEND_GENERATED_SETUP;
+
 #ifdef USE_SENSOR_FILTER
   float raw_state_{NAN};                           ///< The last state passed to publish_state(), before filters.
   LazyCallbackManager<void(float)> raw_callback_;  ///< Storage for raw state callbacks.
 #endif
-  EntityCallbackManager<void(float)> callback_;  ///< Storage for filtered state callbacks.
+  LazyCallbackManager<void(float)> callback_;  ///< Storage for filtered state callbacks.
 
 #ifdef USE_SENSOR_FILTER
   Filter *filter_list_{nullptr};  ///< Store all active filters.

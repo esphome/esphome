@@ -39,7 +39,7 @@ from esphome.const import (
 )
 from esphome.core import CORE
 from esphome.coroutine import CoroPriority, coroutine_with_priority
-from esphome.cpp_generator import MockObj
+from esphome.cpp_generator import CallExpression, MockObj
 import esphome.final_validate as fv
 from esphome.types import ConfigType
 
@@ -541,15 +541,32 @@ async def add_component(entity: cg.MockObj, config: ConfigType) -> None:
     for attr in attrs:
         zb_attr = await cg.get_variable(attr[CONF_ID])
         template_arg = cg.TemplateArguments(get_c_type(attr[CONF_TYPE]))
-        if attr.get(CONF_LAMBDA) is not None:
-            lambda_ = await cg.process_lambda(
-                attr[CONF_LAMBDA],
-                [(cg.float_, "x")],
-                return_type=get_c_type(attr[CONF_TYPE]),
+        # Sensor attributes, the only ones with a lambda, go through add_sensor()
+        cg.add(zb_attr.connect(template_arg, entity))
+
+
+async def add_sensor(entity: cg.MockObj, config: ConfigType) -> None:
+    from esphome.components import sensor
+
+    for attr in config.get(KEY_ZIGBEE_ATTRIBUTES, []):
+        zb_attr = await cg.get_variable(attr[CONF_ID])
+        value_type = get_c_type(attr[CONF_TYPE])
+        if (lambda_conf := attr.get(CONF_LAMBDA)) is None:
+            sensor.register_value_listener(
+                entity,
+                method=(zb_attr, ZigbeeAttribute, f"set_sensor_state<{value_type}>"),
             )
-            cg.add(zb_attr.connect(template_arg, entity, lambda_))
-        else:
-            cg.add(zb_attr.connect(template_arg, entity))
+            continue
+        lambda_ = await cg.process_lambda(
+            lambda_conf, [(cg.float_, "x")], return_type=value_type
+        )
+        state = sensor.VALUE_LISTENERS.param("state")
+        sensor.register_value_listener(
+            entity,
+            automation.parent_ref(zb_attr).set_attr(
+                cg.TemplateArguments(value_type), CallExpression(lambda_, state)
+            ),
+        )
 
 
 async def _add_binary_state_listeners(
