@@ -98,6 +98,7 @@ async def to_code(config):
             cg.add(var.set_value_saver(saver))
 
     if (set_action := config.get(CONF_SET_ACTION)) is not None:
+        cg.add_define("USE_TEMPLATE_TEXT_SET_ACTION")
         args = [(cg.std_string, "x")]
         cg.add(
             var.set_set_action(

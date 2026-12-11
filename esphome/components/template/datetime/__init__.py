@@ -141,6 +141,7 @@ async def to_code(config):
                 cg.add(var.set_initial_value(datetime_struct))
 
     if (set_action := config.get(CONF_SET_ACTION)) is not None:
+        cg.add_define(f"USE_TEMPLATE_{config[CONF_TYPE]}_SET_ACTION")
         args = [(cg.ESPTime, "x")]
         cg.add(
             var.set_set_action(

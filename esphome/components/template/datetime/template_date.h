@@ -21,7 +21,9 @@ class TemplateDate final : public datetime::DateEntity, public PollingComponent 
   void dump_config() override;
   float get_setup_priority() const override { return setup_priority::HARDWARE; }
 
+#ifdef USE_TEMPLATE_DATE_SET_ACTION
   void set_set_action(void (*callback)(const ESPTime &)) { this->set_action_ = callback; }
+#endif
   void set_optimistic(bool optimistic) { this->optimistic_ = optimistic; }
 
   void set_initial_value(ESPTime initial_value) { this->initial_value_ = initial_value; }
@@ -33,7 +35,9 @@ class TemplateDate final : public datetime::DateEntity, public PollingComponent 
   bool optimistic_{false};
   ESPTime initial_value_{};
   bool restore_value_{false};
+#ifdef USE_TEMPLATE_DATE_SET_ACTION
   void (*set_action_)(const ESPTime &){nullptr};
+#endif
   TemplateLambda<ESPTime> f_;
 
   ESPPreferenceObject pref_;

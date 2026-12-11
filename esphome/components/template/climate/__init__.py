@@ -352,6 +352,7 @@ async def to_code(config: ConfigType) -> None:
 
     for key, arg_type in SET_ACTIONS:
         if (conf := config.get(key)) is not None:
+            cg.add_define(f"USE_TEMPLATE_CLIMATE_{key.upper()}")
             args = [(arg_type, "x")]
             cg.add(
                 getattr(var, f"set_{key}")(

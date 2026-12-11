@@ -95,6 +95,7 @@ async def to_code(config):
         cg.add_optional(var.set_restore_value, config.get(CONF_RESTORE_VALUE))
 
     if (set_action := config.get(CONF_SET_ACTION)) is not None:
+        cg.add_define("USE_TEMPLATE_NUMBER_SET_ACTION")
         args = [(float, "x")]
         cg.add(
             var.set_set_action(

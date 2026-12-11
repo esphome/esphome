@@ -86,8 +86,10 @@ void TemplateDateTime::control(const datetime::DateTimeCall &call) {
   if (has_second)
     value.second = *opt_second;
 
+#ifdef USE_TEMPLATE_DATETIME_SET_ACTION
   if (this->set_action_ != nullptr)
     this->set_action_(value);
+#endif
 
   if (this->optimistic_) {
     if (has_year)

@@ -138,8 +138,10 @@ void TemplateWaterHeater::control(const water_heater::WaterHeaterCall &call) {
     }
   }
 
+#ifdef USE_TEMPLATE_WATER_HEATER_SET_ACTION
   if (this->set_action_ != nullptr)
     this->set_action_();
+#endif
 
   if (this->optimistic_) {
     this->publish_state();
