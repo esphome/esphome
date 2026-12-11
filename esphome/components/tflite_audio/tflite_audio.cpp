@@ -68,6 +68,7 @@ void TFLiteAudio::dump_config() {
 void TFLiteAudio::start() {
   if (this->is_failed() || this->engine_->is_failed()) {
     ESP_LOGW(TAG, "'%s' can't start, the component failed", this->wake_word_);
+    this->failed_ = true;  // a gate must stay closed, and has_failed() tells the caller
     return;
   }
   this->failed_ = false;
