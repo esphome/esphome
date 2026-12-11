@@ -67,14 +67,15 @@ async def to_code(config):
             lambda_config, [], return_type=cg.optional.template(float)
         )
         cg.add(var.set_state_lambda(template_))
-    if (conf := config.get(CONF_OPEN_ACTION)) is not None:
-        cg.add(var.set_open_action(await automation.build_trigger_target([], conf)))
-    if (conf := config.get(CONF_CLOSE_ACTION)) is not None:
-        cg.add(var.set_close_action(await automation.build_trigger_target([], conf)))
-    if (conf := config.get(CONF_STOP_ACTION)) is not None:
-        cg.add(var.set_stop_action(await automation.build_trigger_target([], conf)))
-    if (conf := config.get(CONF_TOGGLE_ACTION)) is not None:
-        cg.add(var.set_toggle_action(await automation.build_trigger_target([], conf)))
+    for key in (
+        CONF_OPEN_ACTION,
+        CONF_CLOSE_ACTION,
+        CONF_STOP_ACTION,
+        CONF_TOGGLE_ACTION,
+    ):
+        if (conf := config.get(key)) is not None:
+            target = await automation.build_trigger_target([], conf)
+            cg.add(getattr(var, f"set_{key}")(target))
     if (conf := config.get(CONF_POSITION_ACTION)) is not None:
         cg.add(
             var.set_position_action(
