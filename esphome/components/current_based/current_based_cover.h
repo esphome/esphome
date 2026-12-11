@@ -17,9 +17,9 @@ class CurrentBasedCover final : public cover::Cover, public Component {
   void loop() override;
   void dump_config() override;
 
-  Trigger<> *get_stop_trigger() { return &this->stop_trigger_; }
+  void set_stop_action(TriggerTarget<> target) { this->stop_action_ = target; }
 
-  Trigger<> *get_open_trigger() { return &this->open_trigger_; }
+  void set_open_action(TriggerTarget<> target) { this->open_action_ = target; }
   void set_open_moving_current_threshold(float open_moving_current_threshold) {
     this->open_moving_current_threshold_ = open_moving_current_threshold;
   }
@@ -28,7 +28,7 @@ class CurrentBasedCover final : public cover::Cover, public Component {
   }
   void set_open_duration(uint32_t open_duration) { this->open_duration_ = open_duration; }
 
-  Trigger<> *get_close_trigger() { return &this->close_trigger_; }
+  void set_close_action(TriggerTarget<> target) { this->close_action_ = target; }
   void set_close_moving_current_threshold(float close_moving_current_threshold) {
     this->close_moving_current_threshold_ = close_moving_current_threshold;
   }
@@ -43,13 +43,15 @@ class CurrentBasedCover final : public cover::Cover, public Component {
   void set_malfunction_detection(bool malfunction_detection) { this->malfunction_detection_ = malfunction_detection; }
   void set_start_sensing_delay(uint32_t start_sensing_delay) { this->start_sensing_delay_ = start_sensing_delay; }
 
-  Trigger<> *get_malfunction_trigger() { return &this->malfunction_trigger_; }
+#ifdef USE_CURRENT_BASED_MALFUNCTION_TRIGGER
+  void set_on_malfunction(void (*callback)()) { this->on_malfunction_ = callback; }
+#endif
 
   cover::CoverTraits get_traits() override;
 
  protected:
   void control(const cover::CoverCall &call) override;
-  void stop_prev_trigger_();
+  void stop_prev_action_();
 
   bool is_at_target_() const;
   bool is_opening_() const;
@@ -62,26 +64,34 @@ class CurrentBasedCover final : public cover::Cover, public Component {
   void start_direction_(cover::CoverOperation dir);
 
   void recompute_position_();
+  void notify_malfunction_() {
+#ifdef USE_CURRENT_BASED_MALFUNCTION_TRIGGER
+    if (this->on_malfunction_ != nullptr)
+      this->on_malfunction_();
+#endif
+  }
 
-  Trigger<> stop_trigger_;
+  TriggerTarget<> stop_action_;
 
-  Trigger<> open_trigger_;
+  TriggerTarget<> open_action_;
   float open_moving_current_threshold_{0.0f};
   float open_obstacle_current_threshold_{FLT_MAX};
   uint32_t open_duration_{0};
 
-  Trigger<> close_trigger_;
+  TriggerTarget<> close_action_;
   float close_moving_current_threshold_{0.0f};
   float close_obstacle_current_threshold_{FLT_MAX};
   uint32_t close_duration_{0};
 
   uint32_t max_duration_{UINT32_MAX};
   bool malfunction_detection_{true};
-  Trigger<> malfunction_trigger_;
   uint32_t start_sensing_delay_{0};
   float obstacle_rollback_{0.0f};
 
-  Trigger<> *prev_command_trigger_{nullptr};
+  TriggerTarget<> prev_command_action_;
+#ifdef USE_CURRENT_BASED_MALFUNCTION_TRIGGER
+  void (*on_malfunction_)(){nullptr};
+#endif
   uint32_t last_recompute_time_{0};
   uint32_t start_dir_time_{0};
   uint32_t last_publish_time_{0};
