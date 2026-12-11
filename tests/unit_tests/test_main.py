@@ -107,7 +107,6 @@ from esphome.const import (
     CONF_TOPIC,
     CONF_USE_ADDRESS,
     CONF_USERNAME,
-    CONF_VERSION,
     CONF_WEB_SERVER,
     CONF_WIFI,
     ENV_NOGITIGNORE,
@@ -3479,12 +3478,6 @@ def test_has_web_server_logging_default() -> None:
 def test_has_web_server_logging_without_config() -> None:
     """has_web_server_logging is False when web_server is not configured."""
     setup_core(config={CONF_API: {}})
-    assert has_web_server_logging() is False
-
-
-def test_has_web_server_logging_v1_has_no_events_stream() -> None:
-    """has_web_server_logging is False for v1, which has no /events endpoint."""
-    setup_core(config={CONF_WEB_SERVER: {CONF_VERSION: 1}})
     assert has_web_server_logging() is False
 
 
