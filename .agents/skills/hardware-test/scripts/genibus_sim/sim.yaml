@@ -1,0 +1,59 @@
+# GENIBUS BLE pump simulator (genisim): a raw Bluedroid GATT server with the ALPHA3 replies from
+# tests/components/grundfos_alpha/common.h and fault modes switched over API actions (simctl.py). Its BT address
+# (logged at boot as "BT address") goes into the master's `geni_sim_mac` secret. Any ESP32 with BLE works; the board
+# below is an example.
+esphome:
+  name: genisim
+
+esp32:
+  board: esp32-c6-devkitc-1
+  framework:
+    type: esp-idf
+
+external_components:
+  - source:
+      type: local
+      path: components
+
+logger:
+  hardware_uart: USB_SERIAL_JTAG
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  power_save_mode: none
+
+api:
+  reboot_timeout: 0s
+  actions:
+    - action: set_mode
+      variables:
+        mode: int
+        count: int
+      then:
+        - lambda: id(sim).set_mode(mode, count);
+    - action: cycle
+      variables:
+        hold_ms: int
+      then:
+        - lambda: id(sim).cycle(hold_ms);
+    - action: chunk
+      variables:
+        size: int
+        gap_ms: int
+      then:
+        - lambda: id(sim).set_chunk(size, gap_ms);
+    - action: wipe_bonds
+      then:
+        - lambda: id(sim).wipe_bonds();
+    - action: stats
+      then:
+        - lambda: id(sim).stats();
+    - action: power_cycle
+      then:
+        - lambda: |-
+            ESP_LOGI("sim", "POWER CYCLE (restart without disconnect)");
+            esp_restart();
+
+genisim:
+  id: sim

@@ -375,9 +375,6 @@ void Logger::set_log_level(const char *tag, uint8_t log_level) { this->log_level
 void Logger::set_boot_log_level(const char *tag, uint8_t log_level) { this->boot_log_levels_[tag] = log_level; }
 #endif
 
-// Log level strings - packed into flash on ESP8266, indexed by log level (0-7)
-PROGMEM_STRING_TABLE(LogLevelStrings, "NONE", "ERROR", "WARN", "INFO", "CONFIG", "DEBUG", "VERBOSE", "VERY_VERBOSE");
-
 #ifndef USE_HOST
 const LogString *Logger::get_uart_selection_() {
 #ifdef USE_LOGGER_UART_SELECTION_DEFAULT
