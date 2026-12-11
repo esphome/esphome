@@ -306,6 +306,8 @@ void DebugComponent::update_platform_() {
     }
   }
   PUBLISH_STATE(this->psram_sensor_, heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
+  PUBLISH_STATE(this->psram_block_sensor_, heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM));
+  PUBLISH_STATE(this->psram_min_free_sensor_, heap_caps_get_minimum_free_size(MALLOC_CAP_SPIRAM));
 #endif
 }
 
