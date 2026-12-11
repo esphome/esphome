@@ -77,6 +77,35 @@ def test_ap_mode_defines(
 
 
 @pytest.mark.parametrize(
+    ("config_file", "listens"),
+    [
+        # The resolvers passed on follow the default route the arbitration moves
+        ("wisp_modem_priority.yaml", True),
+        # Configured resolvers do not depend on the route
+        ("wisp_modem_priority_static_dns.yaml", False),
+        # Without the arbitration there is no route change to follow
+        ("wisp.yaml", False),
+    ],
+)
+def test_wisp_dns_follows_active_interface(
+    generate_main: Callable[[str | Path], str],
+    component_config_path: Callable[[str], Path],
+    config_file: str,
+    listens: bool,
+) -> None:
+    """A WISP AP without dns_servers refreshes its DHCP resolver when the default route moves."""
+    main_cpp = generate_main(component_config_path(config_file))
+    defines = {define.name: define.value for define in CORE.defines}
+
+    assert ("USE_WIFI_ACTIVE_INTERFACE_LISTENER" in defines) is listens
+    assert (
+        "add_active_interface_listener(wifi_wificomponent_id)" in main_cpp
+    ) is listens
+    if listens:
+        assert str(defines["NETWORK_ACTIVE_INTERFACE_LISTENER_COUNT"]) == "1"
+
+
+@pytest.mark.parametrize(
     ("platform_framework", "wifi", "match"),
     [
         (

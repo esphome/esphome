@@ -351,8 +351,7 @@ bool ImprovSerialComponent::parse_improv_payload_(improv::ImprovCommand &command
       char *flags_end = int8_to_str(flags_buf, static_cast<int8_t>(flags));
       builder.add_string(flags_buf, flags_end - flags_buf);
 #ifdef USE_WEBSERVER
-      // Not tied to one interface, so follow the configured priority the way
-      // network::get_ip_addresses() does: a wifi-first network priority list leads with Wi-Fi.
+      // Not tied to one interface, so lead with Wi-Fi when network: priority: lists it first
       if (flags & improv::NETWORK_IS_ONLINE)
         this->add_webserver_urls_(builder, WIFI_URL_FIRST);
 #endif
