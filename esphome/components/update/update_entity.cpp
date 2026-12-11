@@ -57,9 +57,10 @@ Trigger<const UpdateInfo &> *UpdateEntity::get_update_available_trigger() {
     Trigger<const UpdateInfo &> trigger;
     Automation<const UpdateInfo &> automation{&this->trigger};
   };
-  if (this->legacy_update_available_trigger_ == nullptr)
-    this->legacy_update_available_trigger_ =
-        &(new Forwarder(this))->trigger;  // NOLINT(cppcoreguidelines-owning-memory)
+  if (this->legacy_update_available_trigger_ == nullptr) {
+    auto *forwarder = new Forwarder(this);  // NOLINT(cppcoreguidelines-owning-memory)
+    this->legacy_update_available_trigger_ = &forwarder->trigger;
+  }
   return this->legacy_update_available_trigger_;
 }
 
