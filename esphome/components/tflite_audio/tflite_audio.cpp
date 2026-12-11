@@ -1,0 +1,176 @@
+#include "tflite_audio.h"
+
+// ESP_PLATFORM: host tests build the runtime define without having FreeRTOS or the audio frontend.
+#if defined(USE_TFLITE_MICRO_HELPER) && defined(ESP_PLATFORM)
+
+#include "esphome/core/application.h"
+#include "esphome/core/helpers.h"
+#include "esphome/core/log.h"
+
+#include <cstring>
+
+#include "tensorflow/lite/micro/micro_allocator.h"
+#include "tensorflow/lite/micro/micro_resource_variable.h"
+
+namespace esphome::tflite_audio {
+
+ESPHOME_LOG_TAG(TAG, "tflite_audio");
+
+namespace {
+
+constexpr size_t VARIABLE_ARENA_SIZE = 1024;
+constexpr int MAX_RESOURCE_VARIABLES = 20;
+
+}  // namespace
+
+void TFLiteAudio::setup() {
+  TFLiteMicroHelper::setup();  // checks the model data; the load is left to the task
+  if (!this->is_failed())
+    this->window_.init(this->sliding_window_size_);
+}
+
+void TFLiteAudio::dump_config() {
+  TFLiteMicroHelper::dump_config();
+  ESP_LOGCONFIG(TAG,
+                "TFLite Audio model:\n"
+                "  Wake word: %s\n"
+                "  Probability cutoff: %.2f\n"
+                "  Sliding window size: %zu",
+                this->wake_word_, this->probability_cutoff_ / 255.0f, this->sliding_window_size_);
+}
+
+// Also called before setup(), from on_boot: loop() acts on the request once the component is set up.
+void TFLiteAudio::start() {
+  if (this->is_failed() || this->engine_->is_failed()) {
+    ESP_LOGW(TAG, "'%s' can't start, the component failed", this->wake_word_);
+    return;
+  }
+  this->wanted_ = true;
+}
+
+// The base loop() delivers on_result, which this component does not offer, and then disables itself.
+void TFLiteAudio::loop() {
+  const Error error = this->error_.exchange(Error::ERROR_NONE);
+  if (error != Error::ERROR_NONE) {
+    ESP_LOGE(
+        TAG, "'%s' stopped: %s", this->wake_word_,
+        LOG_STR_ARG(error == Error::ERROR_MODEL ? LOG_STR("could not load the model") : LOG_STR("inference failed")));
+  }
+
+  if (this->detected_.exchange(false) && this->wanted_) {
+    ESP_LOGD(TAG, "Detected '%s' with an average probability of %.2f", this->wake_word_,
+             this->detected_probability_.load() / 255.0f);
+    if (this->stop_after_detection_)
+      this->stop();
+    // After stop(), so an automation can call start() again.
+    this->wake_word_detected_trigger_.trigger(StringRef(this->wake_word_));
+  }
+
+  // An engine that failed after start() runs no task for anyone.
+  if (this->engine_->is_failed())
+    this->wanted_ = false;
+
+  // The engine sees this and brings up its task.
+  if (this->wanted_ && this->state_ == State::STATE_STOPPED)
+    this->state_ = State::STATE_STARTING;
+}
+
+bool TFLiteAudio::service(bool paused, bool *loaded) {
+  const State state = this->state_;
+  if (state == State::STATE_STOPPED)
+    return false;
+  if (!this->wanted_) {
+    this->unload_streaming_model_();
+    this->state_ = State::STATE_STOPPED;
+    return false;
+  }
+  if (state == State::STATE_STARTING && !paused) {
+    if (!this->load_streaming_model_()) {
+      this->fail_(Error::ERROR_MODEL);
+      return false;
+    }
+    this->state_ = State::STATE_DETECTING;
+    *loaded = true;
+  }
+  return true;
+}
+
+void TFLiteAudio::process_features(const int8_t *features) {
+  if (this->state_ != State::STATE_DETECTING || !this->wanted_)
+    return;
+  if (!this->invoke_on_(features)) {
+    this->fail_(Error::ERROR_INFERENCE);
+    return;
+  }
+  if (this->window_.detect(this->probability_cutoff_)) {
+    this->detected_probability_ = this->window_.average();
+    this->window_.reset();
+    this->detected_ = true;
+    App.wake_loop_threadsafe();
+  }
+}
+
+void TFLiteAudio::fail_(Error error) {
+  this->unload_streaming_model_();
+  this->wanted_ = false;  // until the next start()
+  this->error_ = error;
+  this->state_ = State::STATE_STOPPED;
+  App.wake_loop_threadsafe();
+}
+
+bool TFLiteAudio::load_streaming_model_() {
+  if (this->variable_arena_ != nullptr)
+    return false;  // a refused unload left it in use
+  this->variable_arena_ = RAMAllocator<uint8_t>().make_unique_array_for_overwrite(VARIABLE_ARENA_SIZE);
+  if (this->variable_arena_ == nullptr)
+    return false;
+  tflite::MicroAllocator *micro_allocator =
+      tflite::MicroAllocator::Create(this->variable_arena_.get(), VARIABLE_ARENA_SIZE);
+  if (micro_allocator == nullptr)
+    return false;
+  this->set_resource_variables(tflite::MicroResourceVariables::Create(micro_allocator, MAX_RESOURCE_VARIABLES));
+  if (!this->load_model())
+    return false;
+
+  tflite_micro_runtime::InferenceSession session(this);
+  const TfLiteTensor *input = session.input_tensor();
+  const TfLiteTensor *output = session.output_tensor();
+  if (input == nullptr || output == nullptr || input->type != kTfLiteInt8 || input->dims->size != 3 ||
+      input->dims->data[1] < 1 || input->dims->data[2] != static_cast<int>(FEATURE_COUNT) ||
+      output->type != kTfLiteUInt8 || output->bytes != 1) {
+    ESP_LOGE(TAG, "The model needs an int8 [1, slices, %zu] input and one uint8 output", FEATURE_COUNT);
+    return false;
+  }
+  this->stride_ = input->dims->data[1];
+  this->stride_step_ = 0;
+  this->window_.reset();
+  return true;
+}
+
+void TFLiteAudio::unload_streaming_model_() {
+  // The interpreter refers to the resource variables, so it goes first. A refused unload keeps them.
+  if (this->is_model_loaded() && !this->unload_model())
+    return;
+  this->set_resource_variables(nullptr);
+  this->variable_arena_.reset();
+}
+
+bool TFLiteAudio::invoke_on_(const int8_t *features) {
+  tflite_micro_runtime::InferenceSession session(this);
+  TfLiteTensor *input = session.input_tensor();
+  if (input == nullptr)
+    return false;
+  std::memcpy(input->data.int8 + FEATURE_COUNT * this->stride_step_, features, FEATURE_COUNT);
+  if (++this->stride_step_ >= this->stride_) {
+    this->stride_step_ = 0;
+    if (session.invoke() != kTfLiteOk)
+      return false;
+    this->window_.add(session.output_tensor()->data.uint8[0]);
+  }
+  this->window_.count_feature(this->probability_cutoff_);
+  return true;
+}
+
+}  // namespace esphome::tflite_audio
+
+#endif  // USE_TFLITE_MICRO_HELPER && ESP_PLATFORM
