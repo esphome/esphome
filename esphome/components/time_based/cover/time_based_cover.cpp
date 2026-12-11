@@ -107,11 +107,9 @@ void TimeBasedCover::control(const CoverCall &call) {
     }
   }
 }
-void TimeBasedCover::stop_prev_trigger_() {
-  if (this->prev_command_trigger_ != nullptr) {
-    this->prev_command_trigger_->stop_action();
-    this->prev_command_trigger_ = nullptr;
-  }
+void TimeBasedCover::stop_prev_action_() {
+  this->prev_command_action_.stop_action();
+  this->prev_command_action_ = {};
 }
 bool TimeBasedCover::is_at_target_() const {
   switch (this->current_operation) {
@@ -129,18 +127,18 @@ void TimeBasedCover::start_direction_(CoverOperation dir) {
     return;
 
   this->recompute_position_();
-  Trigger<> *trig;
+  TriggerTarget<> action;
   switch (dir) {
     case COVER_OPERATION_IDLE:
-      trig = &this->stop_trigger_;
+      action = this->stop_action_;
       break;
     case COVER_OPERATION_OPENING:
       this->last_operation_ = dir;
-      trig = &this->open_trigger_;
+      action = this->open_action_;
       break;
     case COVER_OPERATION_CLOSING:
       this->last_operation_ = dir;
-      trig = &this->close_trigger_;
+      action = this->close_action_;
       break;
     default:
       return;
@@ -152,9 +150,9 @@ void TimeBasedCover::start_direction_(CoverOperation dir) {
   this->start_dir_time_ = now;
   this->last_recompute_time_ = now;
 
-  this->stop_prev_trigger_();
-  trig->trigger();
-  this->prev_command_trigger_ = trig;
+  this->stop_prev_action_();
+  action.trigger();
+  this->prev_command_action_ = action;
 }
 void TimeBasedCover::recompute_position_() {
   if (this->current_operation == COVER_OPERATION_IDLE)
