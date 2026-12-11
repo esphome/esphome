@@ -651,10 +651,10 @@ class WiFiComponent final : public Component {
   void force_roam_check();
 
 #ifdef USE_WIFI_CONNECT_TRIGGER
-  Trigger<> *get_connect_trigger() { return &this->connect_trigger_; }
+  void set_on_connect(void (*callback)()) { this->on_connect_ = callback; }
 #endif
 #ifdef USE_WIFI_DISCONNECT_TRIGGER
-  Trigger<> *get_disconnect_trigger() { return &this->disconnect_trigger_; }
+  void set_on_disconnect(void (*callback)()) { this->on_disconnect_ = callback; }
 #endif
 #ifdef USE_WIFI_AP_START_TRIGGER
   void set_on_ap_start(void (*callback)()) { this->on_ap_start_ = callback; }
@@ -1050,10 +1050,10 @@ class WiFiComponent final : public Component {
   uint32_t lease_cache_max_age_{0};  // 0 = no cap
 #endif
 #ifdef USE_WIFI_CONNECT_TRIGGER
-  Trigger<> connect_trigger_;
+  void (*on_connect_)(){nullptr};
 #endif
 #ifdef USE_WIFI_DISCONNECT_TRIGGER
-  Trigger<> disconnect_trigger_;
+  void (*on_disconnect_)(){nullptr};
 #endif
 #ifdef USE_WIFI_AP_START_TRIGGER
   void (*on_ap_start_)(){nullptr};

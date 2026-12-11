@@ -1146,22 +1146,12 @@ async def to_code(config):
     for conf_key, define, setter in (
         (CONF_ON_AP_START, "USE_WIFI_AP_START_TRIGGER", var.set_on_ap_start),
         (CONF_ON_AP_STOP, "USE_WIFI_AP_STOP_TRIGGER", var.set_on_ap_stop),
+        (CONF_ON_CONNECT, "USE_WIFI_CONNECT_TRIGGER", var.set_on_connect),
+        (CONF_ON_DISCONNECT, "USE_WIFI_DISCONNECT_TRIGGER", var.set_on_disconnect),
     ):
         if (conf := config.get(conf_key)) is not None:
             cg.add_define(define)
             cg.add(setter(await automation.build_trigger_callback([], conf, params=[])))
-
-    if on_connect_config := config.get(CONF_ON_CONNECT):
-        cg.add_define("USE_WIFI_CONNECT_TRIGGER")
-        await automation.build_automation(
-            var.get_connect_trigger(), [], on_connect_config
-        )
-
-    if on_disconnect_config := config.get(CONF_ON_DISCONNECT):
-        cg.add_define("USE_WIFI_DISCONNECT_TRIGGER")
-        await automation.build_automation(
-            var.get_disconnect_trigger(), [], on_disconnect_config
-        )
 
     if (on_dpp_uri := config.get(CONF_ON_DPP_URI)) is not None:
         cg.add_define("USE_WIFI_DPP_URI_TRIGGER")
@@ -1403,12 +1393,12 @@ async def wifi_set_sta_to_code(config, action_id, template_arg, args):
     cg.add(var.set_password(password))
     cg.add(var.set_save(save))
     cg.add(var.set_connection_timeout(timeout))
-    if on_connect_config := config.get(CONF_ON_CONNECT):
-        await automation.build_automation(
-            var.get_connect_trigger(), [], on_connect_config
-        )
-    if on_error_config := config.get(CONF_ON_ERROR):
-        await automation.build_automation(var.get_error_trigger(), [], on_error_config)
+    for conf_key, setter in (
+        (CONF_ON_CONNECT, var.set_on_connect),
+        (CONF_ON_ERROR, var.set_on_error),
+    ):
+        if (conf := config.get(conf_key)) is not None:
+            cg.add(setter(await automation.build_trigger_callback([], conf, params=[])))
     await cg.register_component(var, config)
     return var
 

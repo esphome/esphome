@@ -1,6 +1,8 @@
 // Host stand-ins for the platform hooks wifi_component.cpp calls, so the retry logic links and runs in a gtest.
 #include "host_hooks.h"
 
+#include <algorithm>
+
 #ifdef USE_WIFI
 
 namespace esphome::wifi {
@@ -27,7 +29,7 @@ bool WiFiComponent::wifi_apply_power_save_() {
 }
 bool WiFiComponent::wifi_apply_hostname_() { return true; }
 void WiFiComponent::wifi_pre_setup_() {}
-bool WiFiComponent::wifi_loop_() { return false; }
+bool WiFiComponent::wifi_loop_() { return host_hooks.events_processed; }
 
 bool WiFiComponent::wifi_sta_connect_(const WiFiAP &ap) {
   host_hooks.connects++;
@@ -35,7 +37,7 @@ bool WiFiComponent::wifi_sta_connect_(const WiFiAP &ap) {
   return host_hooks.connect_ok;
 }
 
-WiFiSTAConnectStatus WiFiComponent::wifi_sta_connect_status_() const { return WiFiSTAConnectStatus::IDLE; }
+WiFiSTAConnectStatus WiFiComponent::wifi_sta_connect_status_() const { return host_hooks.sta_status; }
 // Completes at once with the results the test set, as a platform scan-done callback would
 bool WiFiComponent::wifi_scan_start_(bool passive) {
   host_hooks.scans++;
@@ -55,6 +57,12 @@ network::IPAddress WiFiComponent::wifi_soft_ap_ip() { return {}; }
 network::IPAddresses WiFiComponent::wifi_sta_ip_addresses() { return {}; }
 const char *WiFiComponent::wifi_ssid_to(std::span<char, SSID_BUFFER_SIZE> buffer) {
   buffer[0] = '\0';
+  StringRef ssid = host_hooks.last_connect.get_ssid();
+  if (host_hooks.sta_status == WiFiSTAConnectStatus::CONNECTED && !ssid.empty()) {
+    const size_t len = std::min(ssid.size(), buffer.size() - 1);
+    memcpy(buffer.data(), ssid.c_str(), len);
+    buffer[len] = '\0';
+  }
   return buffer.data();
 }
 bssid_t WiFiComponent::wifi_bssid() { return {}; }

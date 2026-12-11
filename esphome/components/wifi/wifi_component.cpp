@@ -858,11 +858,11 @@ void WiFiComponent::loop() {
   if (const bool ap_up = this->ap_setup_; ap_up != this->handled_ap_state_) {
     this->handled_ap_state_ = ap_up;
 #ifdef USE_WIFI_AP_START_TRIGGER
-    if (ap_up)
+    if (ap_up && this->on_ap_start_ != nullptr)
       this->on_ap_start_();
 #endif
 #ifdef USE_WIFI_AP_STOP_TRIGGER
-    if (!ap_up)
+    if (!ap_up && this->on_ap_stop_ != nullptr)
       this->on_ap_stop_();
 #endif
   }
@@ -872,13 +872,14 @@ void WiFiComponent::loop() {
 #if defined(USE_WIFI_CONNECT_TRIGGER) || defined(USE_WIFI_DISCONNECT_TRIGGER)
     if (this->is_connected() != this->handled_connected_state_) {
 #ifdef USE_WIFI_DISCONNECT_TRIGGER
-      if (this->handled_connected_state_) {
-        this->disconnect_trigger_.trigger();
+      // Safe mode skips the setters, so the slots can be null
+      if (this->handled_connected_state_ && this->on_disconnect_ != nullptr) {
+        this->on_disconnect_();
       }
 #endif
 #ifdef USE_WIFI_CONNECT_TRIGGER
-      if (!this->handled_connected_state_) {
-        this->connect_trigger_.trigger();
+      if (!this->handled_connected_state_ && this->on_connect_ != nullptr) {
+        this->on_connect_();
       }
 #endif
       this->handled_connected_state_ = this->is_connected();
