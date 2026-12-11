@@ -16,7 +16,7 @@ display:
     model: WAVESHARE-ESP32-S3-TOUCH-LCD-2
     cs_pin: GPIO10
     dc_pin: GPIO11
-    backlight_pin: GPIO12
+
 
 lvgl:
   displays:
