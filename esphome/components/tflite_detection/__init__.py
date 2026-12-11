@@ -30,6 +30,9 @@ CONF_SCORE_THRESHOLD = "score_threshold"
 CONF_MAX_DETECTIONS = "max_detections"
 CONF_IOU_THRESHOLD = "iou_threshold"
 
+# The tensor types read_tensor_value() can decode.
+READABLE_TYPES = ("float32", "uint8", "int8", "int32")
+
 
 tflite_detection_ns = cg.esphome_ns.namespace("tflite_detection")
 DetectionDecoder = tflite_detection_ns.class_("DetectionDecoder")
@@ -62,11 +65,23 @@ def validate_model_io(model_path: Path) -> None:
             f"Model '{name}' declares {len(model_io.outputs)} output tensors; a "
             f"detection model needs boxes, classes, scores and the detection count"
         )
+    for index, output in enumerate(model_io.outputs):
+        if output.type not in READABLE_TYPES:
+            raise cv.Invalid(
+                f"Model '{name}' declares the output type '{output.type}' for "
+                f"output {index}; the decoder reads float32, uint8, int8 or int32"
+            )
     boxes = model_io.outputs[0].shape
-    if len(boxes) != 3 or boxes[2] != 4:
+    if len(boxes) != 3 or boxes[0] != 1 or boxes[1] <= 0 or boxes[2] != 4:
         raise cv.Invalid(
             f"Model '{name}' declares the boxes tensor {list(boxes)}; the decoder "
-            f"needs [1, N, 4]"
+            f"needs [1, N, 4] with N above zero"
+        )
+    detection_count = model_io.outputs[3].shape
+    if not detection_count or any(dim <= 0 for dim in detection_count):
+        raise cv.Invalid(
+            f"Model '{name}' declares the detection count tensor "
+            f"{list(detection_count)}; the decoder needs at least one value"
         )
 
 
