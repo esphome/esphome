@@ -10,7 +10,7 @@ def _target_body(main_cpp: str, setter: str) -> str:
     match = re.search(rf"heater->{setter}\(TriggerTarget<>\((\w+)\)\);", main_cpp)
     assert match is not None, main_cpp
     body = main_cpp.split(
-        f"static bool {match[1]}(::TriggerTargetOp esphome__op) {{", 1
+        f"static bool {match[1]}(::TriggerTargetOp esphome_op) {{", 1
     )[1]
     return body.split("\n}", 1)[0]
 
