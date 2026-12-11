@@ -238,15 +238,17 @@ CONFIG_SCHEMA = (
 
 async def to_code(config: ConfigType) -> None:
     var = await spi.new_spi_component(config)
-    if CONF_ON_PACKET in config:
-        await automation.build_automation(
-            var.get_packet_trigger(),
-            [
-                (cg.ByteView, "x"),
-                (cg.float_, "rssi"),
-                (cg.float_, "snr"),
-            ],
-            config[CONF_ON_PACKET],
+    if (on_packet := config.get(CONF_ON_PACKET)) is not None:
+        cg.add_define("USE_SX126X_PACKET_TRIGGER")
+        args = [
+            (cg.ByteView, "x"),
+            (cg.float_, "rssi"),
+            (cg.float_, "snr"),
+        ]
+        cg.add(
+            var.set_on_packet(
+                await automation.build_trigger_callback(args, on_packet, params=args)
+            )
         )
     await cg.add_pin(var.set_dio1_pin, config.get(CONF_DIO1_PIN))
     await cg.add_pin(var.set_rst_pin, config[CONF_RST_PIN])

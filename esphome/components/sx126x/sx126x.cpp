@@ -75,7 +75,10 @@ void SX126x::apply_(const RadioEffects &effects) {
     for (auto *listener : this->listeners_) {
       listener->on_packet(packet, effects.rssi, effects.snr);
     }
-    this->packet_trigger_.trigger(packet, effects.rssi, effects.snr);
+#ifdef USE_SX126X_PACKET_TRIGGER
+    if (this->on_packet_ != nullptr)
+      this->on_packet_(packet, effects.rssi, effects.snr);
+#endif
     this->rx_dispatching_ = false;
   }
 }
