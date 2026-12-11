@@ -143,6 +143,12 @@ dependencies:
     version: 0.10.0
     rules:
       - if: "$ESPHOME_ARDUINO_COMPONENT == 0"
+  youkorr/lv_draw_ortho:
+    git: https://github.com/youkorr/ppa-alternative-.git
+    version: ea4f066c009cacae1466cf01e1318806cb125907
+    path: registry/lv_draw_ortho
+    rules:
+      - if: "target in [esp32p4]"
   lvgl/lvgl:
     version: 9.6.0
   fastled/FastLED:

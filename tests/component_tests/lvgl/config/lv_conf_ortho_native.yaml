@@ -1,0 +1,39 @@
+esphome:
+  name: test-lv-conf-ortho-native
+
+esp32:
+  variant: ESP32P4
+  framework:
+    type: esp-idf
+    version: 6.1.1
+
+display:
+  - platform: mipi_dsi
+    id: panel
+    model: WAVESHARE-ESP32-P4-WIFI6-TOUCH-LCD-7B
+    pixel_mode: 16
+    color_depth: 16
+    framebuffers: 3
+
+psram:
+
+esp_ldo:
+  - channel: 3
+    voltage: 2.5V
+
+lvgl:
+  displays: [panel]
+  buffer_size: 100%
+  check_args: true
+  byte_order: little_endian
+  widgets:
+    - label:
+        text: Native framebuffer renderer
+
+lvgl_ortho:
+  display_id: panel
+  rotation: 180
+  ppa: true
+  cores: 1
+  native_dsi: true
+  native_optimized: true

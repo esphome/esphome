@@ -89,6 +89,7 @@ ISOLATED_COMPONENTS = {
     "ethernet_info": "Related to ethernet component which conflicts with wifi",
     "hdmi_cec": "Drives hardware timer 1 on the ESP8266, which the esp8266 component refuses to share with lightwaverf and opentherm",
     "lvgl": "Defines multiple SDL displays on host platform that conflict when merged with other display configs",
+    "lvgl_ortho": "Requires exclusive MIPI DSI display and LDO; compile every rendering profile separately",
     "lightwaverf": "Drives hardware timer 1 on the ESP8266, which the esp8266 component refuses to share with hdmi_cec and opentherm",
     "mapping": "Uses dict format for image/display sections incompatible with standard list format - ESPHome merge_config cannot handle",
     "openthread": "Conflicts with wifi: used by most components",
