@@ -261,7 +261,9 @@ def engine_key(config: ConfigType) -> tuple:
         source[CONF_GAIN_FACTOR],
         config[CONF_FEATURES_STEP_SIZE],
         config[CONF_TASK_CORE],
-        str(config.get(CONF_RING_BUFFER_DURATION, DEFAULT_RING_BUFFER_DURATION)),
+        config.get(
+            CONF_RING_BUFFER_DURATION, DEFAULT_RING_BUFFER_DURATION
+        ).total_milliseconds,
     )
 
 

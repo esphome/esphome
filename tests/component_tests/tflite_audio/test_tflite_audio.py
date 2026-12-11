@@ -199,3 +199,9 @@ def test_the_default_ring_buffer_duration_shares_an_engine_with_leaving_it_out()
 ):
     explicit = _entry(ring_buffer_duration=cv.TimePeriod(milliseconds=120))
     assert tflite_audio.engine_key(explicit) == tflite_audio.engine_key(_entry())
+
+
+def test_equivalent_ring_buffer_durations_share_an_engine() -> None:
+    one_second = _entry(ring_buffer_duration=cv.TimePeriod(seconds=1))
+    milliseconds = _entry(ring_buffer_duration=cv.TimePeriod(milliseconds=1000))
+    assert tflite_audio.engine_key(one_second) == tflite_audio.engine_key(milliseconds)
