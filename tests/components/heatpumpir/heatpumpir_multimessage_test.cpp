@@ -84,11 +84,15 @@ TEST(HeatpumpIRMultiMessage, GreeYapSendsThreeSeparateBursts) {
 TEST(HeatpumpIRMultiMessage, PanasonicCkpKeepsInterMessageGap) {
   CapturingTransmitter transmitter;
   panasonic_ckp_delay_ms = 0;
+  size_t bursts_before_delay = 0;
+  panasonic_ckp_on_delay = [&]() { bursts_before_delay = transmitter.bursts.size(); };
   HeatpumpIRClimate climate{ProtocolTag<PROTOCOL_PANASONIC_CKP>{}};
   configure_climate(climate, transmitter);
   transmit_cool(climate);
+  panasonic_ckp_on_delay = nullptr;
 
   ASSERT_EQ(transmitter.bursts.size(), 2) << "collecting every space(0) into one transmit collapses the CKP gap";
+  EXPECT_EQ(bursts_before_delay, 1);
   EXPECT_EQ(panasonic_ckp_delay_ms, 1000);
   const remote_base::RawTimings first{111, -222};
   const remote_base::RawTimings second{333, -444};

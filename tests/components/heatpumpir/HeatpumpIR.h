@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 
 #include "IRSender.h"
 
@@ -129,6 +130,7 @@ class GreeYAPHeatpumpIR : public HeatpumpIR {
 
 // panasonic_ckp sends one message, delay(1000), then a second message; both end in space(0).
 inline uint32_t panasonic_ckp_delay_ms = 0;
+inline std::function<void()> panasonic_ckp_on_delay;
 
 class PanasonicCKPHeatpumpIR : public HeatpumpIR {
  public:
@@ -138,6 +140,8 @@ class PanasonicCKPHeatpumpIR : public HeatpumpIR {
     ir.space(222);
     ir.space(0);
     panasonic_ckp_delay_ms += 1000;
+    if (panasonic_ckp_on_delay)
+      panasonic_ckp_on_delay();
     ir.setFrequency(38);
     ir.mark(333);
     ir.space(444);
