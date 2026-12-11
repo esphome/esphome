@@ -157,12 +157,18 @@ class AsyncEventSource {
   void __attribute__((noinline, cold)) adopt_pending_sessions_main_loop_();
   // Network context: queue a new session for the main loop
   void push_pending_(AsyncEventSourceResponse *rsp);
+  // Any context: put one session on the pending list
+  void link_pending_(AsyncEventSourceResponse *rsp);
+  // Main loop: take the whole pending list
+  AsyncEventSourceResponse *take_pending_();
 
   // Main-loop only; intrusive list through AsyncEventSourceResponse::next_
   AsyncEventSourceResponse *sessions_{nullptr};
-  // Network-context intake, guarded by pending_mutex_; non-null means work to adopt
+  // Network-context intake, lock-free where the CPU has atomic read-modify-write; non-null means work to adopt
   std::atomic<AsyncEventSourceResponse *> pending_sessions_{nullptr};
+#ifndef ESPHOME_THREAD_MULTI_ATOMICS
   [[no_unique_address]] Mutex pending_mutex_;
+#endif
 };
 
 }  // namespace esphome::web_server
