@@ -182,6 +182,7 @@ void ZigbeeLight::apply_on_off_(bool on) {
         ezb_zcl_attr_desc_get_value(current_level, &lvl);
         float brightness = level_to_brightness(lvl);
         this->next_call_.set_brightness(brightness);
+        this->next_call_.set_color_brightness_if_supported(1.0f);
       }
     }
     esp_zigbee_lock_release();
@@ -197,7 +198,7 @@ void ZigbeeLight::apply_level_(uint8_t level) {
   }
   float brightness = level_to_brightness(level);
   this->next_call_.set_brightness(brightness);
-  this->next_call_.set_color_brightness_if_supported(brightness);
+  this->next_call_.set_color_brightness_if_supported(1.0f);
   this->schedule_call_();
 }
 
