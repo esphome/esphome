@@ -3,6 +3,7 @@
 #include <cerrno>
 #include <fcntl.h>
 #include <netinet/in.h>
+#include <poll.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
@@ -27,7 +28,7 @@ uint16_t listen_on_loopback(ListenSocket &sock) {
 }
 
 // A blocking connect that completes into the listener's backlog; returns the client fd.
-int connect_client(uint16_t port) {
+int connect_client(const ListenSocket &sock, uint16_t port) {
   int fd = ::socket(AF_INET, SOCK_STREAM, 0);
   EXPECT_GE(fd, 0);
   struct sockaddr_in addr{};
@@ -35,6 +36,10 @@ int connect_client(uint16_t port) {
   addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
   addr.sin_port = htons(port);
   EXPECT_EQ(::connect(fd, reinterpret_cast<struct sockaddr *>(&addr), sizeof(addr)), 0);
+  // The stack may queue the connection for accept() a moment after connect() returns; bounded so a
+  // failed connect fails the test instead of hanging it
+  struct pollfd pfd{sock.get_fd(), POLLIN, 0};
+  EXPECT_EQ(::poll(&pfd, 1, 1000), 1);
   return fd;
 }
 
@@ -42,7 +47,8 @@ int connect_client(uint16_t port) {
 void open_listen_accept(ListenSocket &sock) {
   ASSERT_TRUE(sock.open(AF_INET, SOCK_STREAM, 0, false));
   ASSERT_TRUE(sock.is_open());
-  int client = connect_client(listen_on_loopback(sock));
+  ASSERT_EQ(sock.setblocking(false), 0);
+  int client = connect_client(sock, listen_on_loopback(sock));
   struct sockaddr_storage peer{};
   socklen_t peer_len = sizeof(peer);
   auto accepted = sock.accept(reinterpret_cast<struct sockaddr *>(&peer), &peer_len);
@@ -74,7 +80,7 @@ TEST(ListenSocketInPlace, ReopenWithoutMonitoringDropsMonitoring) {
   EXPECT_EQ(sock.close(), 0);
   // Unmonitored sockets always read as ready; a flag left from the monitored open would read false
   ASSERT_TRUE(sock.open(AF_INET, SOCK_STREAM, 0, false));
-  int client = connect_client(listen_on_loopback(sock));
+  int client = connect_client(sock, listen_on_loopback(sock));
   EXPECT_TRUE(sock.ready());
   ::close(client);
 }
