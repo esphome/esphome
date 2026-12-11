@@ -136,6 +136,7 @@ void CC1101Component::setup() {
 
   // Defer pin mode setup until after all components have completed setup()
   // This handles the case where remote_transmitter runs after CC1101 and changes pin mode
+  // On ESP32 this also hands the output enable to the GPIO register, which begin_tx()/begin_rx() rely on
   if (this->gdo0_pin_ != nullptr) {
     this->defer([this]() {
       this->gdo0_pin_->pin_mode(gpio::FLAG_INPUT);
@@ -521,7 +522,13 @@ void CC1101Component::begin_tx() {
   }
   ESP_LOGV(TAG, "Beginning TX sequence");
   if (this->gdo0_pin_ != nullptr) {
+#ifdef USE_ESP32
+    // pin_mode() would route the plain GPIO output to the pad and cut off the RMT signal of
+    // remote_transmitter, so only switch the output driver on and keep the GPIO matrix routing
+    this->gdo0_pin_->to_isr().pin_mode(gpio::FLAG_INPUT | gpio::FLAG_OUTPUT);
+#else
     this->gdo0_pin_->pin_mode(gpio::FLAG_OUTPUT);
+#endif
   }
   // Transition through IDLE to bypass CCA (Clear Channel Assessment) which can
   // block TX entry when strobing from RX, and to ensure FS_AUTOCAL calibration
@@ -534,7 +541,12 @@ void CC1101Component::begin_tx() {
 void CC1101Component::begin_rx() {
   ESP_LOGV(TAG, "Beginning RX sequence");
   if (this->gdo0_pin_ != nullptr) {
+#ifdef USE_ESP32
+    // Only switch the output driver off, see begin_tx()
+    this->gdo0_pin_->to_isr().pin_mode(gpio::FLAG_INPUT);
+#else
     this->gdo0_pin_->pin_mode(gpio::FLAG_INPUT);
+#endif
   }
   // Transition through IDLE to ensure FS_AUTOCAL calibration occurs
   this->enter_idle_();
