@@ -1,5 +1,5 @@
 from esphome import automation, codegen as cg, config_validation as cv
-from esphome.automation import ApplyAction, Trigger, build_automation
+from esphome.automation import ApplyAction, build_trigger_callback
 from esphome.config_validation import COMPONENT_SCHEMA
 from esphome.const import (
     CONF_ACCELERATION,
@@ -9,7 +9,6 @@ from esphome.const import (
     CONF_ON_START,
     CONF_TIMING,
     CONF_TO,
-    CONF_TRIGGER_ID,
     CONF_TYPE,
     CONF_WEIGHT,
 )
@@ -147,16 +146,8 @@ ANIMATION_SCHEMA = cv.Schema(
         cv.Optional(CONF_START_DELAY, default="0s"): lv_milliseconds,
         cv.Optional(CONF_TIMING, default=[]): cv.ensure_list(TIMING_SCHEMA),
         cv.Required(CONF_ID): cv.declare_id(LvAnimation),
-        cv.Optional(CONF_ON_START): automation.validate_automation(
-            {
-                cv.GenerateID(CONF_TRIGGER_ID): cv.declare_id(Trigger.template()),
-            }
-        ),
-        cv.Optional(CONF_ON_STOP): automation.validate_automation(
-            {
-                cv.GenerateID(CONF_TRIGGER_ID): cv.declare_id(Trigger.template()),
-            }
-        ),
+        cv.Optional(CONF_ON_START): automation.validate_automation(),
+        cv.Optional(CONF_ON_STOP): automation.validate_automation(),
         cv.Required(CONF_WIDGETS): cv.ensure_list(
             cv.Schema(
                 {
@@ -236,16 +227,8 @@ async def animations_to_code(config):
 async def add_animation_triggers(config):
     async def add_triggers(animation: MockObj, event: str, config: dict) -> None:
         for conf in config:
-            trigger = cg.new_Pvariable(conf[CONF_TRIGGER_ID])
-            await build_automation(trigger, [], conf)
-            async with LambdaContext([]) as context:
-                lv_add(trigger.trigger())
-            lv_add(
-                getattr(
-                    animation,
-                    f"add_{event}_callback",
-                )(await context.get_lambda())
-            )
+            callback = await build_trigger_callback([], conf, [])
+            lv_add(getattr(animation, f"add_{event}_callback")(callback))
 
     for animation in config:
         var = await cg.get_variable(animation[CONF_ID])
