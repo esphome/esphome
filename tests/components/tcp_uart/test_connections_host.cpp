@@ -309,6 +309,126 @@ TEST_F(TcpUartTwoClients, ExactRestLeavesNoEmptyTurn) {
   EXPECT_EQ(this->read_all(), "x");
 }
 
+TEST_F(TcpUartTwoClients, UnconsumedBytesKeepTheTurn) {
+  const auto unread = [this]() {
+    const auto view = this->uart_.unread();
+    return std::string(reinterpret_cast<const char *>(view.data()), view.size());
+  };
+  send(this->a_, "ping");
+  this->wait_for_bytes(4);
+  const uint16_t turn_of_a = this->uart_.turn();
+  ASSERT_EQ(unread(), "ping");
+  this->uart_.consume(2);
+  // B asks while "ng" waits for the consumer, long past the turn timeout. A keeps the turn.
+  send(this->b_, "hi");
+  this->at(5000);
+  this->deliver();
+  EXPECT_EQ(unread(), "ng");
+  EXPECT_EQ(this->uart_.turn(), turn_of_a);
+
+  this->uart_.consume(2);
+  this->wait_for_bytes(2);
+  EXPECT_EQ(unread(), "hi");
+  EXPECT_NE(this->uart_.turn(), turn_of_a);
+}
+
+TEST_F(TcpUartTwoClients, ReleasedTurnReadsTheRestWhileTheStartedRequestIsUnread) {
+  // Requests are two bytes. A consumer that parses in place takes "1." and leaves the "2" of request 2 unread.
+  send(this->a_, "1.2");
+  this->wait_for_bytes(3);
+  send(this->b_, "hi");
+  this->uart_.hold_turn();
+  this->uart_.consume(2);
+  this->uart_.release_turn(1);
+  send(this->a_, ".3.");
+  this->deliver();
+  // Only the missing "." is read. "3." stays in A's socket.
+  EXPECT_EQ(this->read_all(), "2.");
+  this->answer_then_expect("hi");
+}
+
+TEST_F(TcpUartTwoClients, ReleasedTurnWhoseRestNeverComesEndsAfterTheTimeout) {
+  send(this->a_, "1.2");
+  this->wait_for_bytes(3);
+  send(this->b_, "hi");
+  const uint16_t turn_of_a = this->uart_.turn();
+  this->uart_.consume(2);
+  this->uart_.release_turn(1);
+  this->deliver();
+  EXPECT_EQ(this->uart_.turn(), turn_of_a);
+  // A never sends the missing byte. The "2" goes with A's turn, and B's "hi" comes alone.
+  this->at(1100);
+  this->wait_for_bytes(2);
+  EXPECT_NE(this->uart_.turn(), turn_of_a);
+  EXPECT_EQ(this->read_all(), "hi");
+  // A late "." would start A's next request, so A's connection is closed.
+  EXPECT_EQ(received(this->a_), "<closed>");
+}
+
+TEST_F(TcpUartTwoClients, ReleasedTurnWhoseRestNeverComesClosesAlsoWhenAllBytesWereRead) {
+  // The consumer read "1." and "2" and lacks one byte, which A never sends.
+  this->split_second_request();
+  const uint16_t turn_of_a = this->uart_.turn();
+  this->at(1100);
+  this->wait_for_bytes(2);
+  EXPECT_NE(this->uart_.turn(), turn_of_a);
+  EXPECT_EQ(this->read_all(), "hi");
+  // A late "." would start A's next request, so A's connection is closed.
+  EXPECT_EQ(received(this->a_), "<closed>");
+}
+
+TEST_F(TcpUartTwoClients, ReleasedTurnWaitsForRoomForTheRestPastTheTimeout) {
+  // A fills the receive buffer. Its last request lacks one byte, which waits in A's socket for room.
+  const std::string full(1024, 'x');
+  send(this->a_, full.c_str());
+  this->wait_for_bytes(full.size());
+  const uint16_t turn_of_a = this->uart_.turn();
+  this->uart_.release_turn(1);
+  send(this->a_, ".");
+  // The consumer takes longer than the turn timeout to read the buffer. The turn and the connection stay.
+  this->at(1200);
+  this->deliver();
+  ASSERT_EQ(this->uart_.available(), full.size());
+  EXPECT_EQ(this->uart_.turn(), turn_of_a);
+
+  this->uart_.consume(full.size());
+  this->deliver();
+  EXPECT_EQ(this->read_all(), ".");
+}
+
+TEST_F(TcpUartTwoClients, UnreleasedTurnEndsWhenAFullBufferIsReadPastTheTimeout) {
+  // A turn without release_turn() ends once its bytes are read and its peer was quiet for turn_timeout.
+  const std::string full(1024, 'x');
+  send(this->a_, full.c_str());
+  this->wait_for_bytes(full.size());
+  const uint16_t turn_of_a = this->uart_.turn();
+  send(this->b_, "hi");
+  this->at(1200);
+  this->deliver();
+  ASSERT_EQ(this->uart_.available(), full.size());
+  EXPECT_EQ(this->uart_.turn(), turn_of_a);
+  this->uart_.consume(full.size());
+  this->wait_for_bytes(2);
+  EXPECT_NE(this->uart_.turn(), turn_of_a);
+  EXPECT_EQ(this->read_all(), "hi");
+}
+
+TEST_F(TcpUartTwoClients, ReleasedTurnKeepsItsWholeUnreadRequestsPastTheTimeout) {
+  // Requests are two bytes. A consumer that parses in place answers "1." and leaves "2." unread.
+  send(this->a_, "1.2.");
+  this->wait_for_bytes(4);
+  send(this->b_, "hi");
+  const uint16_t turn_of_a = this->uart_.turn();
+  this->uart_.consume(2);
+  this->uart_.release_turn();
+  // The next loop pass comes long after the turn timeout. "2." keeps A's turn until it is read.
+  this->at(5000);
+  this->deliver();
+  EXPECT_EQ(this->uart_.turn(), turn_of_a);
+  EXPECT_EQ(this->read_all(), "2.");
+  this->answer_then_expect("hi");
+}
+
 TEST_F(TcpUartTwoClients, ClosingDuringItsTurnDropsItsBytes) {
   send(this->a_, "abc");
   this->wait_for_bytes(3);
@@ -317,6 +437,21 @@ TEST_F(TcpUartTwoClients, ClosingDuringItsTurnDropsItsBytes) {
   EXPECT_EQ(this->uart_.available(), 0u);
   EXPECT_NE(this->uart_.turn(), turn_of_a);
   EXPECT_TRUE(this->uart_.is_connected());
+  EXPECT_FLOAT_EQ(this->disconnects_.state, 1);
+
+  send(this->b_, "hi");
+  this->wait_for_bytes(2);
+  EXPECT_EQ(this->read_all(), "hi");
+}
+
+TEST_F(TcpUartTwoClients, CloseTurnClosesOnlyTheHolder) {
+  send(this->a_, "abc");
+  this->wait_for_bytes(3);
+  const uint16_t turn_of_a = this->uart_.turn();
+  this->uart_.close_turn();
+  EXPECT_EQ(this->uart_.available(), 0u);
+  EXPECT_NE(this->uart_.turn(), turn_of_a);
+  EXPECT_EQ(this->uart_.open_connections(), 1);
   EXPECT_FLOAT_EQ(this->disconnects_.state, 1);
 
   send(this->b_, "hi");
