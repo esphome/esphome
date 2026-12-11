@@ -36,4 +36,6 @@ FINAL_VALIDATE_SCHEMA = uart.final_validate_device_schema(
 
 
 async def to_code(config: ConfigType) -> None:
+    # A scan started from the vendor's tool must not be disturbed even without calibration entities
+    cg.add_define("USE_LD2410S_CALIBRATION")
     await uart.new_uart_component(config)
