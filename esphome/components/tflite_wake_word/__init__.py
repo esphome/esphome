@@ -21,18 +21,25 @@ import esphome.codegen as cg
 from esphome.components import esp32, microphone, ota, psram
 from esphome.components.http_request import validate_url
 from esphome.components.tflite_audio import (
+    CONF_ENGINE_ID,
     CONF_INFERENCE_INTERVAL,
     CONF_OUTPUT_INDEX,
     CONF_PREFER_INTERNAL_RAM,
+    CONF_PROBABILITY_CUTOFF,
     CONF_RING_BUFFER_DURATION,
+    CONF_SLIDING_WINDOW_SIZE,
+    CONF_STOP_AFTER_DETECTION,
     CONF_TASK_CORE,
+    FEATURES_STEP_RANGE,
     RING_BUFFER_DURATION_SCHEMA,
+    SLIDING_WINDOW_RANGE,
     AudioEngine,
     TFLiteAudio,
     validate_model_io,
     validate_task_core,
 )
 from esphome.components.tflite_micro_runtime import (
+    CONF_TENSOR_ARENA_SIZE,
     declare_model,
     final_validate as runtime_final_validate,
 )
@@ -69,15 +76,10 @@ DEPENDENCIES = ["microphone"]
 DOMAIN = "tflite_wake_word"
 
 CONF_DETECTOR_ID = "detector_id"
-CONF_ENGINE_ID = "engine_id"
 CONF_FEATURE_STEP_SIZE = "feature_step_size"
 CONF_MODELS = "models"
 CONF_ON_WAKE_WORD_DETECTED = "on_wake_word_detected"
-CONF_PROBABILITY_CUTOFF = "probability_cutoff"
 CONF_SLIDING_WINDOW_AVERAGE_SIZE = "sliding_window_average_size"
-CONF_SLIDING_WINDOW_SIZE = "sliding_window_size"
-CONF_STOP_AFTER_DETECTION = "stop_after_detection"
-CONF_TENSOR_ARENA_SIZE = "tensor_arena_size"
 CONF_VAD = "vad"
 
 TYPE_HTTP = "http"
@@ -148,8 +150,8 @@ MANIFEST_SCHEMA_V1 = cv.Schema(
         cv.Required(CONF_MODEL): cv.string,
         cv.Required(KEY_MICRO): cv.Schema(
             {
-                cv.Required(CONF_PROBABILITY_CUTOFF): cv.float_,
-                cv.Required(CONF_SLIDING_WINDOW_AVERAGE_SIZE): cv.positive_int,
+                cv.Required(CONF_PROBABILITY_CUTOFF): cv.percentage,
+                cv.Required(CONF_SLIDING_WINDOW_AVERAGE_SIZE): SLIDING_WINDOW_RANGE,
                 cv.Optional(KEY_MINIMUM_ESPHOME_VERSION): cv.All(
                     cv.version_number, cv.validate_esphome_version
                 ),
@@ -169,10 +171,10 @@ MANIFEST_SCHEMA_V2 = cv.Schema(
         cv.Optional(KEY_WEBSITE): cv.url,
         cv.Required(KEY_MICRO): cv.Schema(
             {
-                cv.Required(CONF_FEATURE_STEP_SIZE): cv.int_range(min=0, max=30),
-                cv.Required(CONF_TENSOR_ARENA_SIZE): cv.int_,
-                cv.Required(CONF_PROBABILITY_CUTOFF): cv.float_,
-                cv.Required(CONF_SLIDING_WINDOW_SIZE): cv.positive_int,
+                cv.Required(CONF_FEATURE_STEP_SIZE): FEATURES_STEP_RANGE,
+                cv.Required(CONF_TENSOR_ARENA_SIZE): cv.positive_int,
+                cv.Required(CONF_PROBABILITY_CUTOFF): cv.percentage,
+                cv.Required(CONF_SLIDING_WINDOW_SIZE): SLIDING_WINDOW_RANGE,
                 cv.Required(KEY_MINIMUM_ESPHOME_VERSION): cv.All(
                     cv.version_number, cv.validate_esphome_version
                 ),
@@ -353,7 +355,7 @@ _BASE_MODEL_SCHEMA = cv.Schema(
         cv.GenerateID(CONF_ID): cv.declare_id(WakeWordModel),
         cv.Optional(CONF_MODEL): MODEL_SOURCE_SCHEMA,
         cv.Optional(CONF_PROBABILITY_CUTOFF): cv.percentage,
-        cv.Optional(CONF_SLIDING_WINDOW_SIZE): cv.positive_int,
+        cv.Optional(CONF_SLIDING_WINDOW_SIZE): SLIDING_WINDOW_RANGE,
         cv.Optional(CONF_INTERNAL, default=False): cv.boolean,
         cv.GenerateID(CONF_RAW_DATA_ID): cv.declare_id(cg.uint8),
         # The tflite_audio detector that runs the model
@@ -363,6 +365,8 @@ _BASE_MODEL_SCHEMA = cv.Schema(
 
 MODEL_SCHEMA = _BASE_MODEL_SCHEMA.extend(
     {
+        # The VAD model has a default; a wake word does not
+        cv.Required(CONF_MODEL): MODEL_SOURCE_SCHEMA,
         # The class to detect, for a model with several output classes
         cv.Optional(CONF_OUTPUT_INDEX, default=0): cv.int_range(min=0, max=255),
         # Feature slices between two inferences of a model without internal state
@@ -438,7 +442,13 @@ def _download_http_models(config: ConfigType) -> ConfigType:
                 cv.Invalid(f"Manifest file at {url} is missing the 'model' key")
             )
             continue
-        model_files.append(external_files.RemoteFile(urljoin(url, model), path / model))
+        destination = (path / model).resolve()
+        if not destination.is_relative_to(path.resolve()):
+            errors.append(
+                cv.Invalid(f"Manifest file at {url} names a model outside its folder")
+            )
+            continue
+        model_files.append(external_files.RemoteFile(urljoin(url, model), destination))
     if errors:
         raise cv.MultipleInvalid(errors)
 
@@ -488,8 +498,13 @@ CONFIG_SCHEMA = cv.All(
 
 
 def _load_model_data(manifest_path: Path):
-    with manifest_path.open(encoding="utf-8") as f:
-        manifest = json.load(f)
+    try:
+        with manifest_path.open(encoding="utf-8") as f:
+            manifest = json.load(f)
+    except (OSError, ValueError) as err:
+        raise cv.Invalid(f"Could not read the manifest {manifest_path}: {err}") from err
+    if not isinstance(manifest, dict):
+        raise cv.Invalid(f"The manifest {manifest_path} must contain a JSON object")
 
     _validate_manifest_version(manifest)
 
@@ -561,7 +576,7 @@ def _models_validate(config: ConfigType) -> ConfigType:
 def _feature_step_size_validate(config):
     features_step_size = None
 
-    for model_parameters in config[CONF_MODELS]:
+    for model_parameters in _model_entries(config):
         model_config = model_parameters.get(CONF_MODEL)
         manifest, _ = _model_config_to_manifest_data(model_config)
 

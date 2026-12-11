@@ -11,7 +11,10 @@ from esphome.components.tflite_wake_word import (
     CONF_RING_BUFFER_DURATION,
     CONFIG_SCHEMA,
     LOCAL_SCHEMA,
+    MODEL_SCHEMA,
     _convert_manifest_v1_to_v2,
+    _download_http_models,
+    _load_model_data,
     _validate_manifest_version,
 )
 import esphome.config_validation as cv
@@ -200,3 +203,65 @@ def test_version_1_manifest_is_converted_to_version_2() -> None:
 def test_invalid_manifests_are_rejected(manifest: dict, message: str) -> None:
     with pytest.raises(cv.Invalid, match=message):
         _validate_manifest_version(manifest)
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("sliding_window_size", 0),
+        ("feature_step_size", 0),
+        ("tensor_arena_size", -1),
+        ("probability_cutoff", 1.5),
+    ],
+)
+def test_manifest_values_that_break_detection_are_rejected(
+    key: str, value: object
+) -> None:
+    manifest = {**MANIFEST, "micro": {**MANIFEST["micro"], key: value}}
+    with pytest.raises(cv.Invalid):
+        _validate_manifest_version(manifest)
+
+
+def test_a_wake_word_model_needs_its_manifest() -> None:
+    with pytest.raises(cv.Invalid, match="model"):
+        MODEL_SCHEMA({"id": "word"})
+
+
+def test_a_sliding_window_of_zero_is_rejected() -> None:
+    with pytest.raises(cv.Invalid):
+        MODEL_SCHEMA({"model": "okay_nabu", "sliding_window_size": 0})
+
+
+@pytest.mark.parametrize("contents", ["{not valid json", json.dumps(["a", "list"])])
+def test_a_malformed_local_manifest_is_a_validation_error(
+    tmp_path: Path, contents: str
+) -> None:
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text(contents)
+    with pytest.raises(cv.Invalid):
+        _load_model_data(manifest)
+
+
+def test_a_manifest_cannot_download_outside_its_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    (cache / "manifest.json").write_text(
+        json.dumps({**MANIFEST, "model": "../escape.tflite"})
+    )
+    monkeypatch.setattr(
+        "esphome.components.tflite_wake_word._compute_local_file_path",
+        lambda config: cache,
+    )
+    downloads: list[object] = []
+    monkeypatch.setattr(
+        "esphome.components.tflite_wake_word.external_files.download_content_many",
+        lambda files, description: downloads.extend(files),
+    )
+    config = {
+        "models": [{"model": {"type": "http", "url": "https://example.com/m.json"}}]
+    }
+    with pytest.raises(cv.MultipleInvalid, match="outside its folder"):
+        _download_http_models(config)
+    assert not [f for f in downloads if "escape" in str(f)]
