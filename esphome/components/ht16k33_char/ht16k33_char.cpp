@@ -25,60 +25,34 @@ static constexpr uint8_t DISPLAY_ON = 0x01;
 static constexpr uint8_t MAX_BLINK = 3;
 static constexpr uint8_t MAX_INTENSITY = 15;
 
-// MAX_BUFFER_LENGTH in display.py plus the terminator
+// MAX_BUFFER_LENGTH in display.py plus the terminator. This is the size of the buffer used for printf type functions.
+//    TODO: Should this ever be bigger than this->capacity?
+//    TODO: Can the printf functions write directly to the message buffer to remove the need for this?
 static constexpr size_t FORMAT_BUFFER_SIZE = 64 + 1;
 
-// A frame is the data address followed by the 16 bytes of display memory
-static constexpr uint8_t DISPLAY_RAM_SIZE = 16;
-static constexpr uint8_t FRAME_SIZE = DISPLAY_RAM_SIZE + 1;
-
-// Adafruit 0.56" backpack: digits in bytes 0, 2, 6 and 8, colon in byte 4
-static constexpr uint8_t DIGITS_PER_CHIP = 4;
-static constexpr uint8_t DIGIT_RAM_OFFSET[DIGITS_PER_CHIP] PROGMEM = {0, 2, 6, 8};
-static constexpr uint8_t COLON_RAM_OFFSET = 4;
-static constexpr uint8_t COLON_BIT = 0x02;
-static constexpr uint8_t COLON_DIGIT = 2;  // the colon sits between the second and third digit
-static constexpr uint8_t DECIMAL_POINT_BIT = 0x80;
-
-// ASCII 0x20 to 0x7E; 0 is a dark digit
-//
-//      A
-//     ---
-//  F |   | B
-//     -G-
-//  E |   | C
-//     ---
-//      D
-//  bit 0 is A, bit 6 is G
-static constexpr uint8_t FONT[] PROGMEM = {
-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,  // space ! " # $ % & '
-    0x00, 0x00, 0x00, 0x00, 0x00, 0x40, 0x00, 0x00,  // ( ) * + , - . /
-    0x3F, 0x06, 0x5B, 0x4F, 0x66, 0x6D, 0x7D, 0x07,  // 0 1 2 3 4 5 6 7
-    0x7F, 0x6F, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,  // 8 9 : ; < = > ?
-    0x00, 0x77, 0x00, 0x39, 0x00, 0x79, 0x71, 0x3D,  // @ A B C D E F G
-    0x76, 0x30, 0x0E, 0x00, 0x38, 0x00, 0x37, 0x3F,  // H I J K L M N O
-    0x73, 0x00, 0x00, 0x6D, 0x00, 0x3E, 0x00, 0x00,  // P Q R S T U V W
-    0x00, 0x6E, 0x00, 0x00, 0x00, 0x00, 0x00, 0x08,  // X Y Z [ \ ] ^ _
-    0x00, 0x00, 0x7C, 0x58, 0x5E, 0x00, 0x00, 0x00,  // ` a b c d e f g
-    0x74, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x5C,  // h i j k l m n o
-    0x00, 0x00, 0x50, 0x00, 0x78, 0x1C, 0x00, 0x00,  // p q r s t u v w
-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,        // x y z { | } ~
-};
+// A frame consists of:
+//  - One byte for the address of the first byte in display memory to write (typically 0)
+//  - 16 bytes of display memory
+// static constexpr uint8_t DISPLAY_RAM_SIZE = 16;
+static constexpr uint8_t FRAME_SIZE = 16 + 1;
 
 void HT16K33CharDisplay::setup() {
   // Cleared before the display turns on, so a message from before an MCU-only reboot never shows
-  if (!this->write_all_(this->system_setup_()) || !this->write_frames_(0) ||
+  if (!this->write_all_(this->system_setup_command_()) || !this->write_frames_(0) ||
       !this->write_all_(this->display_setup_command_()) || !this->write_all_(COMMAND_DIMMING | this->intensity_)) {
     this->mark_failed(LOG_STR(ESP_LOG_MSG_COMM_FAIL));
   }
 }
 
+// Called at update interval to update the message on the display
+// TODO: if the display message is static, don't do anything here.
 void HT16K33CharDisplay::update() {
   if (this->writer_.has_value()) {
     this->clear();
     (*this->writer_)(*this);
   }
   this->status_comm_result(this->write_frames_(this->length_));
+  // ESP_LOGD("ht16k33_dev", "in update");
 }
 
 void HT16K33CharDisplay::dump_config() {
@@ -96,14 +70,20 @@ void HT16K33CharDisplay::dump_config() {
   LOG_UPDATE_INTERVAL(this);
 }
 
-uint8_t HT16K33CharDisplay::system_setup_() const {
+// Returns the system setup command. This should be sent to the device during initialization and if the device goes
+// into/out of standby.
+uint8_t HT16K33CharDisplay::system_setup_command_() const {
   return COMMAND_SYSTEM_SETUP | ((this->display_setup_ & STANDBY_FLAG) ? 0 : OSCILLATOR_ON);
 }
 
+// Returns the display setup command. This turns the display on or off and sets up the blink rates.
+//  The class variable this->display_setup_ stores the desired state of the device.
 uint8_t HT16K33CharDisplay::display_setup_command_() const {
   return COMMAND_DISPLAY_SETUP | (this->display_setup_ & DISPLAY_SETUP_MASK);
 }
 
+// Writes `command` to all chips. Does not check if the device is ready first.
+//  This should be used during initialization only.
 bool HT16K33CharDisplay::write_all_(uint8_t command) {
   bool ok = true;
   this->for_each_chip_([&](uint8_t address) {
@@ -113,12 +93,17 @@ bool HT16K33CharDisplay::write_all_(uint8_t command) {
   return ok;
 }
 
+// Writes `command` to all chips. Checks if the device is ready before sending.
+//  Use this for sending commands to the chip after initialization.
 void HT16K33CharDisplay::send_(uint8_t command) {
   if (this->is_ready())
     this->status_comm_result(this->write_all_(command));
 }
 
-uint8_t HT16K33CharDisplay::find_segments_(uint32_t codepoint) const {
+// Finds the segments to display for a given codepoint.
+//  This function starts by checking for glyph overrides, so if a standard font character
+//  is overridden, the overridden value will be returned.
+uint16_t HT16K33CharDisplay::find_segments_(const Layout &layout, uint32_t codepoint) const {
 #ifdef USE_HT16K33_CHAR_GLYPH_OVERRIDES
   // The define is global; a display without add_characters has no table
   if (this->glyph_overrides_ != nullptr) {
@@ -130,35 +115,104 @@ uint8_t HT16K33CharDisplay::find_segments_(uint32_t codepoint) const {
 #endif
   if (codepoint < ' ' || codepoint > '~')
     return 0;
-  return progmem_read_byte(&FONT[codepoint - ' ']);
+  // return progmem_read_byte(&FONT[codepoint - ' ']);
+  const uint8_t *glyph = layout.font + (codepoint - ' ');
+#ifdef USE_HT16K33_CHAR_WIDE_FONT
+  // The define is global; a narrow board in the same configuration takes the other path
+  if (layout.wide) {
+    glyph += codepoint - ' ';
+    return encode_uint16(progmem_read_byte(glyph + 1), progmem_read_byte(glyph));
+  }
+#endif
+  // ESP_LOGD("ht16k33_dev", "not wide");
+  return progmem_read_byte(glyph);
 }
 
-// A decimal point lights on the digit before it and a colon only in its place; neither takes a digit
+// Checks if the given `codepoint` represents a mark and if it is valid at the given `position` on the display
+// Returns:
+//   - The packed mark defition if `codepoint` is a valid mark at this `position`
+//   - Codepoint if `codepoint` is a valid mark, but not at this `position`
+//   - Zero if `codepoint` is not a mark
+uint32_t HT16K33CharDisplay::find_mark_(const uint32_t *marks, uint32_t codepoint, uint8_t position) const {
+  uint32_t found = 0;
+  for (; *marks != 0; marks++) {
+    if ((*marks & 0xFF) != codepoint)
+      continue;
+    if ((*marks >> 8 & 0xFF) == position)
+      return *marks;
+    found = codepoint;
+  }
+  return found;
+}
+
+// Write the message buffer to the displays
 bool HT16K33CharDisplay::write_frames_(uint8_t length) {
-  uint8_t pos = 0;
+  uint8_t pos = 0;  // Position in the message, starts at 0
   bool ok = true;
+  Layout layout;
+  progmem_memcpy(&layout, this->layout_,
+                 sizeof(layout));  // In order to use the layout struct, we need to copy it into ram.
+
+  // ESP_LOGD("ht16k33_dev", "in write frames");
+
   this->for_each_chip_([&](uint8_t address) {
     uint8_t frame[FRAME_SIZE] = {COMMAND_DISPLAY_DATA};
     uint8_t *ram = frame + 1;
     uint8_t digit = 0;
     while (pos < length) {
       size_t consumed;
+
+      // Find the next character to display
       uint32_t codepoint = unicode::extract_unicode_codepoint(this->message_ + pos, &consumed);
       if (consumed == 0) {
+        // We reached the end of the string and did not find a valid character
         consumed = 1;
         codepoint = 0;
       }
-      if (codepoint == '.') {
-        if (digit > 0)
-          ram[progmem_read_byte(&DIGIT_RAM_OFFSET[digit - 1])] |= DECIMAL_POINT_BIT;
-      } else if (codepoint == ':') {
-        if (digit == COLON_DIGIT)
-          ram[COLON_RAM_OFFSET] |= COLON_BIT;
-      } else {
-        if (digit == DIGITS_PER_CHIP)
-          break;  // the next chip takes this character
-        ram[progmem_read_byte(&DIGIT_RAM_OFFSET[digit++])] = this->find_segments_(codepoint);
+
+      // Check if the extracted character is a 'mark'. Marks are displayed with dedicated LEDs and do not count against
+      // the display digits.
+      const uint32_t mark = this->find_mark_(layout.marks, codepoint, digit);
+      if (mark >> 24 != 0) {
+        // Extracted character is a mark
+        ram[mark >> 16 & 0xFF] |= mark >> 24;
+      } else if (digit == DIGITS_PER_CHIP) {
+        // We have reached the end of the chip. This character will be displayed on the next display if present.
+        break;
+      } else if (mark == 0) {
+        // Extracted character is a normal character, display it at this digit location and increase digit location.
+        uint16_t segments = this->find_segments_(layout, codepoint);
+        // ESP_LOGD("ht16k33_dev", "character %c: %d", (char)codepoint, segments);
+
+        if (layout.wiring_type == 0) {
+          // Adafruit wiring. TODO: make these defines?
+          // ESP_LOGD("ht16k33_dev", "Adafruit wiring");
+          // ESP_LOGD("ht16k33_dev", "character %c: %d at digit %d", (char) codepoint, segments, digit);
+          const uint8_t at = layout.digits[digit++];
+          ram[at] |= segments;
+#ifdef USE_HT16K33_CHAR_WIDE_FONT
+          if (layout.wide)
+            ram[at + 1] |= segments >> 8;
+#endif
+        }
+
+        else if (layout.wiring_type == 1) {
+          // Sparkfun wiring
+          // ESP_LOGD("ht16k33_dev", "Sparkfun wiring");
+          // ESP_LOGD("ht16k33_dev", "character %c: %d at digit %u", (char)codepoint, segments, digit);
+          const uint8_t at = layout.digits[digit];
+          for (uint8_t i = 0; i < 7; i++) {
+            // i counts through the com positions
+            ram[i * 2] |= ((segments >> i) & 0x01) << (at);
+#ifdef USE_HT16K33_CHAR_WIDE_FONT
+            if (layout.wide)
+              ram[i * 2] |= ((segments >> (i + 7)) & 0x01) << (at + 4);
+#endif
+          }
+          digit = digit + 1;
+        }
       }
+      // Move to the next position in the message
       pos += consumed;
     }
     if (this->bus_->write(address, frame, FRAME_SIZE) != i2c::ERROR_OK)
@@ -240,7 +294,7 @@ void HT16K33CharDisplay::display_power(bool power_status) {
 
 void HT16K33CharDisplay::display_standby(bool standby) {
   assign_bits(this->display_setup_, STANDBY_FLAG, standby);
-  this->send_(this->system_setup_());
+  this->send_(this->system_setup_command_());
 }
 
 void HT16K33CharDisplay::blank() {

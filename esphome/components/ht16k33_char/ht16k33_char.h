@@ -9,14 +9,39 @@
 
 namespace esphome::ht16k33_char {
 
+// Number of digits controlled by each chip. This could be as large as 8, but I have never seen any real devices that
+// are not 4.
+static constexpr uint8_t DIGITS_PER_CHIP = 4;
+
+/// Defines how the board is wired to the chip. This is written by the python code and stored in flash.
+///   `font`: Defines which segments to light for ASCII characters from ' ' to '~'.
+///           One byte each for 7-segment displays, two bytes for 14-segment devices.
+///   'marks': Marks are characters that light a separate LED instead of taking a digit. Each word holds, from the low
+///   byte up:
+///            the mark character, the digit it sits in front of (0 to DIGITS_PER_CHIP),
+///            the RAM byte and the bits to set; 0 ends the table.
+///   `digits`: defines which ram address controls which digit. The first digit is the leftmost.
+///   `wide`: set to `true` to use a 16-bit font table. 14 segment displays are wide.
+struct Layout {
+  const uint8_t *font;
+  const uint32_t *marks;
+  uint8_t digits[DIGITS_PER_CHIP];
+  bool wide;
+  uint8_t wiring_type;
+};
+
 class HT16K33CharDisplay;
 using ht16k33_char_writer_t = display::DisplayWriter<HT16K33CharDisplay>;
 
 class HT16K33CharDisplay final : public PollingComponent, public i2c::I2CDevice {
  public:
-  /// message holds capacity bytes of UTF-8 text; intensity is 0 (dimmest) to 15
-  HT16K33CharDisplay(char *message, uint8_t capacity, uint8_t intensity)
-      : message_(message), capacity_(capacity), intensity_(intensity) {}
+  /// Class initializer
+  ///   `message`: a pointer to the message buffer
+  ///   `capacity': The max size of the message buffer
+  ///   `intensity': The initial brightness of the display (0-15)
+  ///   `layout`: a pointer to the layout struct that defines how the device is setup
+  HT16K33CharDisplay(char *message, uint8_t capacity, uint8_t intensity, const Layout *layout)
+      : message_(message), layout_(layout), capacity_(capacity), intensity_(intensity) {}
 
   void setup() override;
   void update() override;
@@ -24,21 +49,25 @@ class HT16K33CharDisplay final : public PollingComponent, public i2c::I2CDevice 
   float get_setup_priority() const override { return setup_priority::PROCESSOR; }
 
   void set_writer(ht16k33_char_writer_t &&writer) { this->writer_ = std::move(writer); }
-  /// 0 (dimmest) to 15, clamped
   void set_intensity(uint8_t intensity);
 #ifdef HT16K33_CHAR_SECONDARY_COUNT
   void add_secondary_display(uint8_t address) { this->secondary_addresses_.push_back(address); }
 #endif
 #ifdef USE_HT16K33_CHAR_GLYPH_OVERRIDES
-  /// add_characters entries, each a word with the code point in the low half and the segments in the high half,
-  /// ending with 0. A word is read from flash directly on every platform.
+  /// Adds a character to the override list. If not overrides are defined in Python, this function is removed.
+  ///   The low two bytes of `glyphs` is the character to add.
+  //    The high two bytes of `glyphs` is the segments definition
+  /// The override list is stored in flash on every platform.
   void set_glyph_overrides(const uint32_t *glyphs) { this->glyph_overrides_ = glyphs; }
 #endif
 
-  /// For printing from automations; the lambda starts from an empty message
+  /// Clears the message by setting its length to 0. This is called before executing the lambda code.
+  ///   TODO: This means that the message is cleared before running the lambda code. Do I want that?
   void clear() { this->length_ = 0; }
-  /// Write str at byte offset pos, where a `.`, a `:` and each byte of a multi-byte character count as one.
-  /// Returns the bytes written.
+
+  /// Write string `str` to position `pos` in the message buffer. All other write functions eventually use this one.
+  ///   Returns the bytes written.
+  ///   NOTE: this is where we enforce that the string written does not exceede the max allowable message length.
   uint8_t print(uint8_t pos, const char *str);
   uint8_t print(const char *str) { return this->print(0, str); }
   uint8_t printf(uint8_t pos, const char *format, ...) __attribute__((format(printf, 3, 4)));
@@ -47,10 +76,20 @@ class HT16K33CharDisplay final : public PollingComponent, public i2c::I2CDevice 
   uint8_t strftime(const char *format, ESPTime time) __attribute__((format(strftime, 2, 0))) {
     return this->strftime(0, format, time);
   }
-  /// HH:MM, or H:MM without the leading zero; 12-hour when use_ampm
+
+  /// Displays a clock in the format HH:MM at position `pos`.
+  ///   `show_leading_zero`: Shows the leading zero before hours with a single digit (ex: 02:30).
+  ///                        Setting this to `false` will hide that leading zero, but will not change the size of the
+  ///                        clock display.
+  ///   `use_ampm`: Set to `true` to display the time in AM or PM (ex: displays 02:00 instead of 14:00)
+  ///   `time`: the current time object.
   uint8_t clock_display(uint8_t pos, bool show_leading_zero, bool use_ampm, ESPTime time);
 
-  /// 0 steady, 1 at 2 Hz, 2 at 1 Hz, 3 at 0.5 Hz; before setup only the value is kept
+  /// Set blink rate independent of the CPU. Valid values for `blink` are:
+  ///   `0`: steady
+  ///   `1`: 2 Hz
+  ///   `2`: 1 Hz
+  ///   `3`: 0.5 Hz
   void set_blink(uint8_t blink);
   /// Turn the display on or off
   void display_power(bool power_status);
@@ -74,27 +113,31 @@ class HT16K33CharDisplay final : public PollingComponent, public i2c::I2CDevice 
 #endif
     return this->address_;
   }
-  // One call site, so a small f inlines
+  // Note: this template function appears to be inlined when used. This means that variables defined outisde its scope
+  // are accessable inside.
   template<typename F> void for_each_chip_(F &&f) {
     for (uint8_t chip = 0, count = this->chip_count_(); chip < count; chip++)
       f(this->chip_address_(chip));
   }
-  uint8_t system_setup_() const;
+  uint8_t system_setup_command_() const;
   uint8_t display_setup_command_() const;
   bool write_all_(uint8_t command);
   /// Send a command to every chip once set up, and report the result
   void send_(uint8_t command);
   /// Draw the first length bytes of the message; the chips it does not reach are cleared
   bool write_frames_(uint8_t length);
-  uint8_t find_segments_(uint32_t codepoint) const;
+  uint16_t find_segments_(const Layout &layout, uint32_t codepoint) const;
+  uint32_t find_mark_(const uint32_t *marks, uint32_t codepoint, uint8_t position) const;
   uint8_t vprintf_(uint8_t pos, const char *format, va_list arg);
 
-  char *const message_;
-  const uint8_t capacity_;
-  uint8_t length_{0};
-  uint8_t intensity_;
-  /// Display setup register: on bit and blink rate; bit 7 remembers standby, which the register does not use
-  uint8_t display_setup_{1};
+  char *const message_;         // The message buffer
+  const Layout *const layout_;  // Pointer to the device layout struct stored in flash. Note: this struct needs to be
+                                // read into ram before it can be used.
+  const uint8_t capacity_;      // The length of the message buffer
+  uint8_t length_{0};           // The length of the message in the buffer
+  uint8_t intensity_;           // The brightness of the display 0 (dimmest) to 15 (brightest)
+  uint8_t display_setup_{
+      1};  // Display setup register: on bit and blink rate; bit 7 remembers standby, which the register does not use
   ht16k33_char_writer_t writer_{};
 #ifdef HT16K33_CHAR_SECONDARY_COUNT
   StaticVector<uint8_t, HT16K33_CHAR_SECONDARY_COUNT> secondary_addresses_;
