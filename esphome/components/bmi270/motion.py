@@ -1,5 +1,4 @@
 from dataclasses import dataclass, field
-import logging
 
 import esphome.codegen as cg
 from esphome.components import i2c
@@ -18,8 +17,6 @@ import esphome.final_validate as fv
 from esphome.types import ConfigType
 
 from . import CONF_BMI270_ID, DOMAIN, BMI270Component, bmi270_ns
-
-_LOGGER = logging.getLogger(__name__)
 
 DEPENDENCIES = ["i2c"]
 
@@ -41,11 +38,6 @@ CONF_ANY_MOTION_THRESHOLD = "any_motion_threshold"
 CONF_NO_MOTION_DURATION = "no_motion_duration"
 CONF_NO_MOTION_THRESHOLD = "no_motion_threshold"
 CONF_SIGNIFICANT_MOTION_DURATION = "significant_motion_duration"
-CONF_TAP_THRESHOLD = "tap_threshold"
-CONF_MAX_DELAY_BETWEEN_TAPS = "max_delay_between_taps"
-CONF_MIN_DELAY_BETWEEN_TAPS = "min_delay_between_taps"
-CONF_MULTI_TAP_DEBOUNCE = "multi_tap_debounce"
-CONF_TAP_AXIS = "tap_axis"
 CONF_INTERRUPTS = "interrupts"
 CONF_PIN1 = "pin1"
 CONF_PIN2 = "pin2"
@@ -56,32 +48,13 @@ CONF_PUSH_PULL = "push_pull"
 CONF_ANY_MOTION = "any_motion"
 CONF_NO_MOTION = "no_motion"
 CONF_SIGNIFICANT_MOTION = "significant_motion"
-CONF_SINGLE_TAP = "single_tap"
-CONF_DOUBLE_TAP = "double_tap"
-CONF_TRIPLE_TAP = "triple_tap"
-# TAP_1 enable bit of each tap sensor
-TAP_SENSORS = {CONF_SINGLE_TAP: 0x01, CONF_DOUBLE_TAP: 0x02, CONF_TRIPLE_TAP: 0x04}
-TAP_OPTIONS = (
-    CONF_TAP_THRESHOLD,
-    CONF_MAX_DELAY_BETWEEN_TAPS,
-    CONF_MIN_DELAY_BETWEEN_TAPS,
-    CONF_MULTI_TAP_DEBOUNCE,
-    CONF_TAP_AXIS,
-)
-DEFAULT_TAP_THRESHOLD = 9
-DEFAULT_MAX_DELAY_BETWEEN_TAPS_MS = 650
-DEFAULT_MIN_DELAY_BETWEEN_TAPS_MS = 400
-TAP_AXES = {"X": 0, "Y": 1, "Z": 2}
-DEFAULT_TAP_AXIS = "Z"
 
-# Bits of INT_STATUS_0 and INTx_MAP_FEAT; both config files place the motion features alike
-INTERRUPTS_BOTH = {
+# Bits of INT_STATUS_0 and INTx_MAP_FEAT
+INTERRUPTS = {
     "significant_motion": 0x01,
     "no_motion": 0x20,
     "any_motion": 0x40,
 }
-# Only the legacy file has tap detection
-INTERRUPTS_LEGACY = {"tap": 0x08}
 
 # INTx_IO_CTRL bits
 PIN_LEVELS = {CONF_ACTIVE_LOW: 0x00, CONF_ACTIVE_HIGH: 0x02}
@@ -97,7 +70,6 @@ DEFAULT_PWR_CONF = PWR_CONF_FIFO_SELF_WAKEUP
 # Durations step in 20 ms over 13 bits, thresholds 0 to 1000 mg over 11 bits
 MOTION_DURATION_STEP_MS = 20
 MOTION_DURATION_MAX_MS = 8191 * MOTION_DURATION_STEP_MS
-TAP_DELAY_STEP_MS = 5
 ANYMO_1_ALL_AXES = 0xE000
 ANYMO_2_EN = 0x8000
 NOMO_1_ALL_AXES = 0xE000
@@ -106,14 +78,9 @@ SIGMO_2_EN = 0x0001
 
 
 @dataclass
-class BMI270Hub:
-    legacy: bool
-    binary_sensors: set[str]
-
-
-@dataclass
 class BMI270Data:
-    hubs: dict[str, BMI270Hub] = field(default_factory=dict)
+    # The binary sensor types of each hub
+    binary_sensors: dict[str, set[str]] = field(default_factory=dict)
 
 
 _get_data = core_data_accessor(DOMAIN, BMI270Data)
@@ -172,7 +139,6 @@ def _step_ms(step: int, maximum: str):
 
 
 _motion_duration = _step_ms(MOTION_DURATION_STEP_MS, f"{MOTION_DURATION_MAX_MS}ms")
-_tap_delay = _step_ms(TAP_DELAY_STEP_MS, "65535ms")
 
 
 CONFIG_SCHEMA = (
@@ -204,16 +170,10 @@ CONFIG_SCHEMA = (
             cv.Optional(
                 CONF_SIGNIFICANT_MOTION_DURATION, default="5000ms"
             ): _motion_duration,
-            # Any tap option needs the legacy config file, so none has a default here
-            cv.Optional(CONF_TAP_THRESHOLD): cv.int_range(0, 65535),
-            cv.Optional(CONF_MAX_DELAY_BETWEEN_TAPS): _tap_delay,
-            cv.Optional(CONF_MIN_DELAY_BETWEEN_TAPS): _tap_delay,
-            cv.Optional(CONF_MULTI_TAP_DEBOUNCE): cv.boolean,
-            cv.Optional(CONF_TAP_AXIS): cv.enum(TAP_AXES, upper=True),
             cv.Optional(CONF_INTERRUPTS, default={}): cv.Schema(
                 {
                     cv.Optional(name): cv.ensure_list(cv.one_of(CONF_PIN1, CONF_PIN2))
-                    for name in INTERRUPTS_BOTH | INTERRUPTS_LEGACY
+                    for name in INTERRUPTS
                 }
             ),
             **{
@@ -239,20 +199,8 @@ CONFIG_SCHEMA = (
 )
 
 
-def _warn_outside(config: ConfigType, key: str, low: int, high: int) -> None:
-    if (value := config.get(key)) is None:
-        return
-    if isinstance(value, cv.TimePeriod):
-        value = value.total_milliseconds
-    if not low <= value <= high:
-        _LOGGER.warning(
-            "%s is outside Bosch's recommended range of %s to %s", key, low, high
-        )
-
-
 def _final_validate(config: ConfigType) -> None:
-    """Choose Bosch's config file: taps need the legacy one."""
-    binary_sensors = {
+    _get_data().binary_sensors[str(config[CONF_ID])] = {
         entry[CONF_TYPE]
         for entry in fv.platform_entries(
             domain=CONF_BINARY_SENSOR,
@@ -260,18 +208,6 @@ def _final_validate(config: ConfigType) -> None:
             match={CONF_BMI270_ID: config[CONF_ID]},
         )
     }
-    interrupts = config[CONF_INTERRUPTS]
-    legacy = [
-        *sorted(binary_sensors & TAP_SENSORS.keys()),
-        *(key for key in TAP_OPTIONS if key in config),
-        *(key for key in interrupts if key in INTERRUPTS_LEGACY),
-    ]
-    _warn_outside(config, CONF_TAP_THRESHOLD, 0, 15)
-    _warn_outside(config, CONF_MAX_DELAY_BETWEEN_TAPS, 250, 1000)
-    _warn_outside(config, CONF_MIN_DELAY_BETWEEN_TAPS, 250, 500)
-    _get_data().hubs[str(config[CONF_ID])] = BMI270Hub(
-        legacy=bool(legacy), binary_sensors=binary_sensors
-    )
 
 
 FINAL_VALIDATE_SCHEMA = _final_validate
@@ -286,18 +222,10 @@ def _motion_duration_steps(config: ConfigType, key: str) -> int:
     return config[key].total_milliseconds // MOTION_DURATION_STEP_MS
 
 
-def _tap_delay_steps(config: ConfigType, key: str, default_ms: int) -> int:
-    if (delay := config.get(key)) is not None:
-        return delay.total_milliseconds // TAP_DELAY_STEP_MS
-    return default_ms // TAP_DELAY_STEP_MS
-
-
 async def to_code(config: ConfigType) -> None:
-    hub = _get_data().hubs[str(config[CONF_ID])]
-    variant = "LEGACY" if hub.legacy else "STANDARD"
-    cg.add_define(f"USE_BMI270_{variant}_CONFIG")
+    cg.add_define("USE_BMI270_STANDARD_CONFIG")
     var = cg.new_Pvariable(
-        config[CONF_ID], cg.RawExpression(f"&bmi270::BMI270_{variant}_VARIANT")
+        config[CONF_ID], cg.RawExpression("&bmi270::BMI270_STANDARD_VARIANT")
     )
     await register_motion_component(var, config)
     await i2c.register_i2c_device(var, config)
@@ -319,7 +247,7 @@ async def to_code(config: ConfigType) -> None:
         if (address := config[CONF_AUX_ADDRESS]) != DEFAULT_AUX_ADDRESS:
             cg.add(var.set_aux_device_address(address))
 
-    sensors = hub.binary_sensors
+    sensors = _get_data().binary_sensors[str(config[CONF_ID])]
     if CONF_ANY_MOTION in sensors:
         cg.add(
             var.set_any_motion(
@@ -350,36 +278,15 @@ async def to_code(config: ConfigType) -> None:
                 SIGMO_2_EN | (0x1 << 1),
             )
         )
-    if tap_enable := sum(bit for key, bit in TAP_SENSORS.items() if key in sensors):
-        cg.add(
-            var.set_tap(
-                tap_enable,
-                config.get(CONF_TAP_THRESHOLD, DEFAULT_TAP_THRESHOLD),
-                _tap_delay_steps(
-                    config,
-                    CONF_MAX_DELAY_BETWEEN_TAPS,
-                    DEFAULT_MAX_DELAY_BETWEEN_TAPS_MS,
-                ),
-                _tap_delay_steps(
-                    config,
-                    CONF_MIN_DELAY_BETWEEN_TAPS,
-                    DEFAULT_MIN_DELAY_BETWEEN_TAPS_MS,
-                ),
-                int(config.get(CONF_MULTI_TAP_DEBOUNCE, False)),
-                TAP_AXES[config.get(CONF_TAP_AXIS, DEFAULT_TAP_AXIS)],
-            )
-        )
-
     # Interrupts not listed go to pin 1, so they all reach INT_STATUS_0
-    available = INTERRUPTS_BOTH | (INTERRUPTS_LEGACY if hub.legacy else {})
     interrupts = config[CONF_INTERRUPTS]
-    pin1 = sum(bit for key, bit in available.items() if key not in interrupts)
+    pin1 = sum(bit for key, bit in INTERRUPTS.items() if key not in interrupts)
     pin2 = 0
     for key, pins in interrupts.items():
         if CONF_PIN1 in pins:
-            pin1 |= available[key]
+            pin1 |= INTERRUPTS[key]
         if CONF_PIN2 in pins:
-            pin2 |= available[key]
+            pin2 |= INTERRUPTS[key]
     cg.add(var.set_interrupt_map(pin1, pin2))
 
     io_ctrl = [

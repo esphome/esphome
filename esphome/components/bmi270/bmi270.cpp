@@ -13,26 +13,11 @@ using namespace bmm150;  // NOLINT - sole consumer of the BMM150 aux-device defi
 #endif
 
 #ifdef USE_BMI270_STANDARD_CONFIG
-const BMI270ConfigVariant BMI270_STANDARD_VARIANT PROGMEM{
-    .file = BMI270_STANDARD_CONFIG_FILE,
-    .size = sizeof(BMI270_STANDARD_CONFIG_FILE),
-    .anymo_page = BMI270_STANDARD_PAGE_ANYMO,
-    .anymo_reg = BMI270_STANDARD_REG_ANYMO_1,
-    .nomo_page = BMI270_STANDARD_PAGE_NOMO,
-    .nomo_reg = BMI270_STANDARD_REG_NOMO_1,
-    .sigmo_page = BMI270_STANDARD_PAGE_SIGMO,
-};
+const BMI270ConfigVariant BMI270_STANDARD_VARIANT PROGMEM{BMI270_STANDARD_CONFIG_FILE,
+                                                          sizeof(BMI270_STANDARD_CONFIG_FILE)};
 #endif
 #ifdef USE_BMI270_LEGACY_CONFIG
-const BMI270ConfigVariant BMI270_LEGACY_VARIANT PROGMEM{
-    .file = BMI270_LEGACY_CONFIG_FILE,
-    .size = sizeof(BMI270_LEGACY_CONFIG_FILE),
-    .anymo_page = BMI270_LEGACY_PAGE_ANYMO,
-    .anymo_reg = BMI270_LEGACY_REG_ANYMO_1,
-    .nomo_page = BMI270_LEGACY_PAGE_NOMO,
-    .nomo_reg = BMI270_LEGACY_REG_NOMO_1,
-    .sigmo_page = BMI270_LEGACY_PAGE_SIGMO,
-};
+const BMI270ConfigVariant BMI270_LEGACY_VARIANT PROGMEM{BMI270_LEGACY_CONFIG_FILE, sizeof(BMI270_LEGACY_CONFIG_FILE)};
 #endif
 
 ESPHOME_LOG_TAG(TAG, "bmi270");
@@ -150,32 +135,11 @@ bool BMI270Component::write_feature_words_(uint8_t page, uint8_t reg1, uint8_t r
 }
 
 bool BMI270Component::setup_features_() {
-  const auto &v = progmem_load(this->variant_);
-  if (!(this->write_feature_words_(v.anymo_page, v.anymo_reg, v.anymo_reg + 2, this->any_motion_) &&
-        this->write_feature_words_(v.nomo_page, v.nomo_reg, v.nomo_reg + 2, this->no_motion_) &&
-        this->write_feature_words_(v.sigmo_page, BMI270_REG_SIGMO_1, BMI270_REG_SIGMO_2, this->significant_motion_)))
+  if (!(this->write_feature_words_(BMI270_PAGE_ANYMO, BMI270_REG_ANYMO_1, BMI270_REG_ANYMO_1 + 2, this->any_motion_) &&
+        this->write_feature_words_(BMI270_PAGE_NOMO, BMI270_REG_NOMO_1, BMI270_REG_NOMO_1 + 2, this->no_motion_) &&
+        this->write_feature_words_(BMI270_PAGE_SIGMO, BMI270_REG_SIGMO_1, BMI270_REG_SIGMO_2,
+                                   this->significant_motion_)))
     return false;
-
-#ifdef USE_BMI270_LEGACY_CONFIG
-  // Only set on instances that load the legacy file
-  if (this->tap_enable_ != 0) {
-    uint8_t data[2];
-    if (!(this->write_byte(BMI270_REG_FEAT_PAGE, BMI270_PAGE_TAP_1_4) && this->read_bytes(BMI270_REG_TAP_1, data, 2)))
-      return false;
-    // Tap detection on unfiltered accelerometer data
-    const uint16_t tap_1 = (encode_value_le<uint16_t>(data) | this->tap_enable_) & ~BMI270_TAP_1_FILTERED_DATA;
-    if (!(this->write_byte_16_le(BMI270_REG_TAP_1, tap_1) && this->write_byte_16_le(BMI270_REG_TAP_2, this->tap_[0]) &&
-          this->write_byte_16_le(BMI270_REG_TAP_3, this->tap_[1]) &&
-          this->write_byte_16_le(BMI270_REG_TAP_4, this->tap_[2]) &&
-          this->write_byte(BMI270_REG_FEAT_PAGE, BMI270_PAGE_TAP_5_6) &&
-          this->write_byte_16_le(BMI270_REG_TAP_5, this->tap_[3]) && this->read_bytes(BMI270_REG_TAP_6, data, 2)))
-      return false;
-    // Bits 2 to 15 are reserved
-    const uint16_t tap_6 = (encode_value_le<uint16_t>(data) & ~BMI270_TAP_6_AXIS_MASK) | this->tap_axis_;
-    if (!this->write_byte_16_le(BMI270_REG_TAP_6, tap_6))
-      return false;
-  }
-#endif
 
   // Feature interrupts to INT_STATUS_0 and the pins; the data ready interrupts stay unmapped
   return this->write_byte(BMI270_REG_INT1_MAP_FEAT, this->int_map_[0]) &&
@@ -347,8 +311,7 @@ bool BMI270Component::update_data(motion::MotionData &data) {
 #ifdef USE_BMI270_FEATURE_STATUS
   if (this->feature_status_publisher_ != nullptr) {
     static constexpr uint8_t INT_STATUS_0_OFFS = BMI270_REG_INT_STATUS_0 - BMI270_REG_DATA_8;
-    static constexpr uint8_t FEAT_ACT_OFFS = BMI270_REG_FEAT_ACT - BMI270_REG_DATA_8;
-    this->feature_status_publisher_(raw_data[INT_STATUS_0_OFFS], raw_data[FEAT_ACT_OFFS]);
+    this->feature_status_publisher_(raw_data[INT_STATUS_0_OFFS]);
   }
 #endif
   return true;

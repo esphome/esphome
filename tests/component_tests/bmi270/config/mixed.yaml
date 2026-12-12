@@ -10,7 +10,7 @@ i2c:
 
 motion:
   - platform: bmi270
-    id: tap_imu
+    id: idle_imu
   - platform: bmi270
     id: still_imu
     address: 0x69
@@ -18,10 +18,6 @@ motion:
       no_motion: pin2
 
 binary_sensor:
-  - platform: bmi270
-    bmi270_id: tap_imu
-    type: triple_tap
-    name: Tap
   - platform: bmi270
     bmi270_id: still_imu
     type: no_motion
