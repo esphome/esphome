@@ -2082,63 +2082,62 @@ def test_tcp_retransmits_unsupported_option() -> None:
         assert espota2._tcp_retransmits(sock) is None
 
 
-@pytest.mark.usefixtures("mock_socket_constructor", "mock_resolve_ip")
-def test_run_ota_impl_handshake_failure_prefers_udp(
-    firmware_file: Path, mock_perform_ota: Mock, mock_sleep: Mock
+@pytest.mark.usefixtures("mock_socket_constructor")
+@pytest.mark.parametrize(
+    ("addresses", "failures", "history"),
+    [
+        # A handshake that dies after reaching the device moves the retry to UDP
+        (
+            [DUAL_STACK_SA4],
+            [espota2.OTAHandshakeNetworkError("noise handshake: timed out")],
+            [None, "tcp"],
+        ),
+        # After a UDP failure the next attempt uses TCP, then UDP again
+        (
+            [DUAL_STACK_SA4],
+            [
+                espota2.OTANetworkError("timed out"),
+                espota2.OTAUdpNetworkError("no progress over UDP for 160s"),
+                espota2.OTANetworkError("timed out"),
+            ],
+            [None, "tcp", "udp", "tcp"],
+        ),
+        # Each address alternates its own transport while attempts cycle through them
+        (
+            [DUAL_STACK_SA6, DUAL_STACK_SA4],
+            [
+                espota2.OTAUdpNetworkError("no progress over UDP"),  # IPv6 over UDP
+                espota2.OTANetworkError("timed out"),  # IPv4 over TCP
+                espota2.OTANetworkError("timed out"),  # IPv6, now over TCP
+            ],
+            [None, None, "udp", "tcp"],  # then IPv4, now over UDP
+        ),
+    ],
+)
+def test_run_ota_impl_retry_transport(
+    firmware_file: Path,
+    mock_resolve_ip: Mock,
+    mock_perform_ota: Mock,
+    mock_sleep: Mock,
+    addresses: list[tuple],
+    failures: list[espota2.OTANetworkError],
+    history: list[str | None],
 ) -> None:
-    """A handshake that dies after reaching the device moves the retry to UDP."""
-    mock_perform_ota.side_effect = [
-        espota2.OTAHandshakeNetworkError("noise handshake: timed out"),
-        None,
+    """Each network failure picks the transport of the next attempt to that address."""
+    mock_resolve_ip.return_value = [
+        (
+            socket.AF_INET6 if len(sa) == 4 else socket.AF_INET,
+            socket.SOCK_STREAM,
+            0,
+            "",
+            sa,
+        )
+        for sa in addresses
     ]
+    mock_perform_ota.side_effect = [*failures, None]
     result_code, _ = espota2.run_ota_impl_("test.local", 3232, None, str(firmware_file))
     assert result_code == 0
-    assert [c.kwargs["last_failed"] for c in mock_perform_ota.call_args_list] == [
-        None,
-        "tcp",
-    ]
-
-
-@pytest.mark.usefixtures("mock_socket_constructor", "mock_resolve_ip")
-def test_run_ota_impl_udp_failure_retries_on_tcp(
-    firmware_file: Path, mock_perform_ota: Mock, mock_sleep: Mock
-) -> None:
-    """After a UDP failure the next attempt uses TCP, then UDP again."""
-    mock_perform_ota.side_effect = [
-        espota2.OTANetworkError("timed out"),
-        espota2.OTAUdpNetworkError("no progress over UDP for 160s"),
-        espota2.OTANetworkError("timed out"),
-        None,
-    ]
-    result_code, _ = espota2.run_ota_impl_("test.local", 3232, None, str(firmware_file))
-    assert result_code == 0
-    assert [c.kwargs["last_failed"] for c in mock_perform_ota.call_args_list] == [
-        None,
-        "tcp",
-        "udp",
-        "tcp",
-    ]
-
-
-@pytest.mark.usefixtures("mock_socket_constructor", "mock_resolve_ip_dual")
-def test_run_ota_impl_udp_failure_tracked_per_address(
-    firmware_file: Path, mock_perform_ota: Mock, mock_sleep: Mock
-) -> None:
-    """Each address alternates its own transport while attempts cycle through them."""
-    mock_perform_ota.side_effect = [
-        espota2.OTAUdpNetworkError("no progress over UDP"),  # IPv6 over UDP
-        espota2.OTANetworkError("timed out"),  # IPv4 over TCP
-        espota2.OTANetworkError("timed out"),  # IPv6, now over TCP
-        None,  # IPv4, now over UDP
-    ]
-    result_code, _ = espota2.run_ota_impl_("test.local", 3232, None, str(firmware_file))
-    assert result_code == 0
-    assert [c.kwargs["last_failed"] for c in mock_perform_ota.call_args_list] == [
-        None,
-        None,
-        "udp",
-        "tcp",
-    ]
+    assert [c.kwargs["last_failed"] for c in mock_perform_ota.call_args_list] == history
 
 
 def test_start_udp_socket_error_falls_back(mock_socket: Mock) -> None:
