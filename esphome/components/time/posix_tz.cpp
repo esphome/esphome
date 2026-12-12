@@ -180,6 +180,7 @@ extern "C" struct tm *localtime(const time_t *timer) {
   return localtime_r(timer, &localtime_buf);
 }
 
+// NOLINTNEXTLINE(readability-inconsistent-declaration-parameter-name) - libc names it _timeptr
 extern "C" time_t mktime(struct tm *tm) { return esphome::time::local_tm_to_epoch(tm, esphome::time::get_global_tz()); }
 #endif  // !USE_HOST
 

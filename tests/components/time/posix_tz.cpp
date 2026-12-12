@@ -1207,7 +1207,7 @@ INSTANTIATE_TEST_SUITE_P(
     ::testing::Values(
         // Winter, summer, and no DST at all
         MktimeCase{US_CENTRAL, 2026, 0, 15, 10, 30, 0, -1}, MktimeCase{US_CENTRAL, 2026, 6, 15, 10, 30, 0, -1},
-        MktimeCase{INDIA, 2026, 6, 15, 10, 30, 0, -1}, MktimeCase{INDIA, 2026, 6, 15, 10, 30, 0, 1},
+        MktimeCase{INDIA, 2026, 6, 15, 10, 30, 0, -1},
         // Skipped hour moves forward; tm_isdst picks the repeated hour (with -1 libc varies, see FallBackRepeatedHour)
         MktimeCase{US_CENTRAL, 2026, 2, 8, 2, 30, 0, -1}, MktimeCase{US_CENTRAL, 2026, 10, 1, 1, 30, 0, 0},
         MktimeCase{US_CENTRAL, 2026, 10, 1, 1, 30, 0, 1},
@@ -1224,6 +1224,19 @@ INSTANTIATE_TEST_SUITE_P(
         MktimeCase{US_CENTRAL, 2026, 2, 7, 26, 30, 0, -1},
         // Before the epoch
         MktimeCase{US_CENTRAL, 1969, 11, 31, 20, 0, 0, -1}));
+
+// Like newlib, tm_isdst is ignored in a zone without DST (glibc shifts by an hour instead)
+TEST(Mktime, DstHintIgnoredWithoutDst) {
+  struct tm tm{};
+  tm.tm_year = 2026 - 1900;
+  tm.tm_mon = 6;
+  tm.tm_mday = 15;
+  tm.tm_hour = 10;
+  tm.tm_isdst = 1;
+  EXPECT_EQ(local_tm_to_epoch(&tm, make_india()), make_utc(2026, 7, 15, 4, 30));
+  EXPECT_EQ(tm.tm_hour, 10);
+  EXPECT_EQ(tm.tm_isdst, 0);
+}
 
 TEST(Mktime, YearOutOfRangeReturnsError) {
   struct tm tm{};
