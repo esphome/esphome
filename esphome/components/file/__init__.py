@@ -34,6 +34,7 @@ CONF_FILE_ID = "file_id"
 CONF_MAX_PATH_LENGTH = "max_path_length"
 CONF_MAX_SIZE = "max_size"
 CONF_PARENT_ONLY = "parent_only"
+CONF_SYNC_INTERVAL = "sync_interval"
 CONF_TIME_FORMAT = "time_format"
 CONF_UPDATE_PATH = "update_path"
 
@@ -67,6 +68,11 @@ _LOG_SCHEMA = cv.Schema(
         cv.Optional(CONF_TIME_ID): cv.use_id(time_.RealTimeClock),
         cv.Optional(CONF_MAX_SIZE): storage.storage_size_range(
             min_size=1024, max_size=0x7FFFFFFF
+        ),
+        # How often the collected lines are written and the file synced
+        cv.Optional(CONF_SYNC_INTERVAL, default="10s"): cv.All(
+            cv.positive_time_period_milliseconds,
+            cv.Range(min=cv.TimePeriod(seconds=1)),
         ),
     }
 ).extend(cv.COMPONENT_SCHEMA)
@@ -312,6 +318,7 @@ async def to_code(config: ConfigType) -> None:
             var,
             logger.LOG_LEVELS[log[CONF_LEVEL]],
             log.get(CONF_MAX_SIZE, 0),
+            log[CONF_SYNC_INTERVAL].total_milliseconds,
         )
         await cg.register_component(log_var, log)
         logger.request_log_listener()
