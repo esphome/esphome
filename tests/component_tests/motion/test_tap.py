@@ -8,6 +8,7 @@ from esphome.components.const import CONF_ON_DOUBLE_TAP, CONF_ON_TAP, CONF_TAP
 from esphome.components.motion import (
     AXES,
     CONF_AXES,
+    CONF_ON_TRIPLE_TAP,
     KEY_TAP_THRESHOLD_IDS,
     _final_validate,
     tap_schema,
@@ -36,6 +37,14 @@ def test_tap_without_trigger_when_platform_allows() -> None:
     config = tap_schema("0.6g", require_trigger=False)({CONF_THRESHOLD: "1g"})
     assert config[CONF_THRESHOLD] == pytest.approx(1.0)
     assert CONF_ON_TAP not in config
+
+
+def test_triple_tap_only_when_platform_detects_it() -> None:
+    """on_triple_tap is accepted only from a chip that detects triple taps."""
+    config = tap_schema("0.6g", triple_tap=True)({CONF_ON_TRIPLE_TAP: []})
+    assert CONF_ON_TRIPLE_TAP in config
+    with pytest.raises(cv.Invalid):
+        tap_schema("0.6g")({CONF_ON_TRIPLE_TAP: []})
 
 
 def test_tap_accepts_both_triggers() -> None:
