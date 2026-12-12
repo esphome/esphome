@@ -13,7 +13,13 @@ from esphome.components.const import (
 from esphome.components.motion import motion_schema, register_motion_component
 import esphome.config_validation as cv
 from esphome.const import CONF_BINARY_SENSOR, CONF_ID, CONF_OPEN_DRAIN, CONF_TYPE
-from esphome.core import CORE, CoroPriority, core_data_accessor, coroutine_with_priority
+from esphome.core import (
+    CORE,
+    ID,
+    CoroPriority,
+    core_data_accessor,
+    coroutine_with_priority,
+)
 import esphome.final_validate as fv
 from esphome.types import ConfigType
 
@@ -66,8 +72,6 @@ PIN_SCHEMA = cv.Schema(
 
 PWR_CONF_ADV_POWER_SAVE = 0x01
 PWR_CONF_FIFO_SELF_WAKEUP = 0x02
-# The C++ default of pwr_conf_
-DEFAULT_PWR_CONF = PWR_CONF_FIFO_SELF_WAKEUP
 
 
 # The two words of each motion feature: word 1 holds the duration in 20 ms steps and these
@@ -92,10 +96,23 @@ MOTION_FEATURES = {
 
 @dataclass
 class BMI270Hub:
-    var: cg.MockObj
-    # Interrupts listed in the config; the other used features go to pin 1
+    """The values of a hub's BMI270Settings; its binary sensors add their features."""
+
+    settings_id: ID
+    # Interrupts listed in the config; the other features in use go to pin 1
     interrupts: dict[str, list[str]]
     int_map: list[int]
+    io_ctrl: list[int]
+    pwr_conf: int
+    feature_words: list[tuple[int, int]] = field(
+        default_factory=lambda: [(0, 0)] * len(MOTION_FEATURES)
+    )
+
+    def set_feature(self, feature: str, words: tuple[int, int]) -> None:
+        self.feature_words[list(MOTION_FEATURES).index(feature)] = words
+        if feature not in self.interrupts:
+            # Reaches INT_STATUS_0 only when mapped to a pin
+            self.int_map[0] |= INTERRUPTS[feature]
 
 
 @dataclass
@@ -113,6 +130,7 @@ def get_hub(hub_id: object) -> BMI270Hub:
 
 #  Enum proxies (must match the C++ enum values exactly)
 BMI270AuxDevice = bmi270_ns.enum("BMI270AuxDevice")
+BMI270Settings = bmi270_ns.struct("BMI270Settings")
 BMI270AccelRange = bmi270_ns.enum("BMI270AccelRange")
 ACCEL_RANGE_OPTIONS = BMI270AccelRange.options(
     "2G", "4G", "8G", "16G", prefix="BMI270_ACCEL_RANGE_"
@@ -213,25 +231,35 @@ def _final_validate(config: ConfigType) -> None:
 FINAL_VALIDATE_SCHEMA = _final_validate
 
 
+def _hex_list(values: list[int], width: int) -> str:
+    return "{" + ", ".join(f"{v:#0{width + 2}x}" for v in values) + "}"
+
+
 @coroutine_with_priority(CoroPriority.FINAL)
-async def _set_interrupt_maps() -> None:
+async def _add_settings() -> None:
     # After the binary sensors, which add their features
     for hub in _get_data().hubs.values():
-        cg.add(hub.var.set_interrupt_map(*hub.int_map))
+        words = ", ".join(_hex_list(w, 4) for w in hub.feature_words)
+        cg.add_global(
+            cg.RawStatement(
+                f"static constexpr {BMI270Settings} {hub.settings_id} PROGMEM = {{\n"
+                f"    .variant = &bmi270::BMI270_STANDARD_VARIANT,\n"
+                f"    .feature_words = {{{words}}},\n"
+                f"    .int_map = {_hex_list(hub.int_map, 2)},\n"
+                f"    .io_ctrl = {_hex_list(hub.io_ctrl, 2)},\n"
+                f"    .pwr_conf = {hub.pwr_conf:#04x},\n"
+                "};"
+            )
+        )
 
 
 async def to_code(config: ConfigType) -> None:
     cg.add_define("USE_BMI270_STANDARD_CONFIG")
-    var = cg.new_Pvariable(
-        config[CONF_ID], cg.RawExpression("&bmi270::BMI270_STANDARD_VARIANT")
-    )
-    # Registered before the first await, as the binary sensors look it up once var exists
     interrupts = config[CONF_INTERRUPTS]
-    data = _get_data()
-    if not data.hubs:
-        CORE.add_job(_set_interrupt_maps)
-    data.hubs[str(config[CONF_ID])] = BMI270Hub(
-        var=var,
+    hub = BMI270Hub(
+        settings_id=cg.unique_global_id(
+            f"{config[CONF_ID].id}_settings", BMI270Settings
+        ),
         interrupts=interrupts,
         int_map=[
             sum(
@@ -239,7 +267,19 @@ async def to_code(config: ConfigType) -> None:
             )
             for pin in PINS
         ],
+        io_ctrl=[
+            sum(bit for key, bit in IO_CTRL_BITS.items() if config[pin][key])
+            for pin in PINS
+        ],
+        pwr_conf=(PWR_CONF_ADV_POWER_SAVE if config[CONF_POWER_SAVE_ENABLED] else 0)
+        | (PWR_CONF_FIFO_SELF_WAKEUP if config[CONF_FIFO_SELF_WAKEUP] else 0),
     )
+    # Stored before the first await, as the binary sensors look it up once var exists
+    data = _get_data()
+    if not data.hubs:
+        CORE.add_job(_add_settings)
+    data.hubs[str(config[CONF_ID])] = hub
+    var = cg.new_Pvariable(config[CONF_ID], cg.RawExpression(f"&{hub.settings_id}"))
     await register_motion_component(var, config)
     await i2c.register_i2c_device(var, config)
 
@@ -259,16 +299,3 @@ async def to_code(config: ConfigType) -> None:
         cg.add(var.set_aux_device(BMI270AuxDevice.BMI270_AUX_DEVICE_BMM150))
         if (address := config[CONF_AUX_ADDRESS]) != DEFAULT_AUX_ADDRESS:
             cg.add(var.set_aux_device_address(address))
-
-    io_ctrl = [
-        sum(bit for key, bit in IO_CTRL_BITS.items() if config[pin][key])
-        for pin in PINS
-    ]
-    if any(io_ctrl):
-        cg.add(var.set_int_io_ctrl(*io_ctrl))
-
-    pwr_conf = (PWR_CONF_ADV_POWER_SAVE if config[CONF_POWER_SAVE_ENABLED] else 0) | (
-        PWR_CONF_FIFO_SELF_WAKEUP if config[CONF_FIFO_SELF_WAKEUP] else 0
-    )
-    if pwr_conf != DEFAULT_PWR_CONF:
-        cg.add(var.set_pwr_conf(pwr_conf))

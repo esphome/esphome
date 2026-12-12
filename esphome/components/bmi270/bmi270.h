@@ -5,7 +5,6 @@
 #include "esphome/core/helpers.h"
 #include "esphome/components/i2c/i2c.h"
 #include "esphome/core/defines.h"
-#include <array>
 #ifdef USE_BMI270_BMM150
 #include "bmm150_aux.h"
 #endif
@@ -34,21 +33,10 @@ static constexpr uint8_t BMI270_REG_ACC_RANGE = 0x41;
 static constexpr uint8_t BMI270_REG_GYR_CONF = 0x42;
 static constexpr uint8_t BMI270_REG_GYR_RANGE = 0x43;
 static constexpr uint8_t BMI270_REG_INT1_IO_CTRL = 0x53;
-static constexpr uint8_t BMI270_REG_INT2_IO_CTRL = 0x54;
 static constexpr uint8_t BMI270_REG_INT1_MAP_FEAT = 0x56;
-static constexpr uint8_t BMI270_REG_INT2_MAP_FEAT = 0x57;
-static constexpr uint8_t BMI270_REG_INT_MAP_DATA = 0x58;
 
-// Feature registers, paged through FEAT_PAGE
+// Feature registers are paged through FEAT_PAGE
 static constexpr uint8_t BMI270_REG_FEAT_PAGE = 0x2F;
-static constexpr uint8_t BMI270_REG_SIGMO_1 = 0x34;
-static constexpr uint8_t BMI270_REG_SIGMO_2 = 0x3E;
-// Where the standard config file places the motion features
-static constexpr uint8_t BMI270_PAGE_ANYMO = 0x01;
-static constexpr uint8_t BMI270_REG_ANYMO_1 = 0x3C;
-static constexpr uint8_t BMI270_PAGE_NOMO = 0x02;
-static constexpr uint8_t BMI270_REG_NOMO_1 = 0x30;
-static constexpr uint8_t BMI270_PAGE_SIGMO = 0x02;
 
 static constexpr uint8_t BMI270_CHIP_ID_VALUE = 0x24;
 
@@ -67,7 +55,6 @@ static constexpr uint8_t BMI270_REG_CMD = 0x7E;
 // Register values and bitfields
 static constexpr uint8_t BMI270_CMD_SOFT_RESET = 0xB6;
 static constexpr uint8_t BMI270_PWR_CONF_ADV_POWER_SAVE_OFF = 0x00;
-static constexpr uint8_t BMI270_PWR_CONF_FIFO_SELF_WAKEUP = 0x02;
 static constexpr uint8_t BMI270_INIT_CTRL_LOAD_START = 0x00;
 static constexpr uint8_t BMI270_INIT_CTRL_LOAD_DONE = 0x01;
 static constexpr uint8_t BMI270_INTERNAL_STATUS_MASK = 0x0F;
@@ -83,8 +70,6 @@ static constexpr uint8_t BMI270_PWR_CTRL_AUX_EN = 0x01;
 static constexpr uint8_t BMI270_PWR_CTRL_ACC_EN = 0x02;
 static constexpr uint8_t BMI270_PWR_CTRL_GYR_EN = 0x04;
 static constexpr uint8_t BMI270_PWR_CTRL_TEMP_EN = 0x08;
-static constexpr uint8_t BMI270_PWR_CTRL_IMU =
-    BMI270_PWR_CTRL_ACC_EN | BMI270_PWR_CTRL_GYR_EN | BMI270_PWR_CTRL_TEMP_EN;
 static constexpr uint8_t BMI270_AUX_IF_CONF_MANUAL_EN = 0x80;
 static constexpr uint8_t BMI270_AUX_IF_CONF_FCU_WRITE_EN = 0x40;
 static constexpr uint8_t BMI270_AUX_IF_CONF_MAN_RD_BURST_8 = 0x0C;  // bits 3:2 = 3
@@ -152,9 +137,22 @@ extern const BMI270ConfigVariant BMI270_STANDARD_VARIANT;
 extern const BMI270ConfigVariant BMI270_LEGACY_VARIANT;
 #endif
 
+// Any motion, no motion and significant motion, in the order of BMI270Settings::feature_words
+static constexpr uint8_t BMI270_MOTION_FEATURES = 3;
+
+/// What setup() writes, worked out by code generation and kept in flash (PROGMEM)
+struct BMI270Settings {
+  const BMI270ConfigVariant *variant;
+  // The two words of each motion feature; a zero second word leaves the feature off
+  uint16_t feature_words[BMI270_MOTION_FEATURES][2];
+  uint8_t int_map[2];  // INT1_MAP_FEAT, INT2_MAP_FEAT
+  uint8_t io_ctrl[2];  // INT1_IO_CTRL, INT2_IO_CTRL
+  uint8_t pwr_conf;
+};
+
 class BMI270Component final : public motion::MotionComponent, public i2c::I2CDevice {
  public:
-  explicit BMI270Component(const BMI270ConfigVariant *variant) : variant_(variant) {}
+  explicit BMI270Component(const BMI270Settings *settings) : settings_(settings) {}
   void setup() override;
   void dump_config() override;
 
@@ -172,19 +170,10 @@ class BMI270Component final : public motion::MotionComponent, public i2c::I2CDev
   HUB_PUBLISHER(feature_status, uint8_t)
 #endif
 
-  // The two words of each feature's registers, worked out by code generation; zero leaves it off
-  void set_any_motion(uint16_t word1, uint16_t word2) { this->any_motion_ = {word1, word2}; }
-  void set_no_motion(uint16_t word1, uint16_t word2) { this->no_motion_ = {word1, word2}; }
-  void set_significant_motion(uint16_t word1, uint16_t word2) { this->significant_motion_ = {word1, word2}; }
-  void set_interrupt_map(uint8_t pin1, uint8_t pin2) { this->int_map_ = {pin1, pin2}; }
-  void set_int_io_ctrl(uint8_t pin1, uint8_t pin2) { this->int_io_ctrl_ = {pin1, pin2}; }
-  void set_pwr_conf(uint8_t pwr_conf) { this->pwr_conf_ = pwr_conf; }
-
  protected:
   bool update_data(motion::MotionData &data) override;
-  bool load_config_file_();
-  bool write_feature_words_(uint8_t page, uint8_t reg1, uint8_t reg2, const std::array<uint16_t, 2> &words);
-  bool setup_features_();
+  bool load_config_file_(const BMI270ConfigVariant *variant);
+  bool setup_features_(const BMI270Settings &settings);
 #ifdef USE_BMI270_BMM150
   // Returns the step that failed, or nullptr once the BMM150 is running
   const LogString *setup_magnetometer_();
@@ -195,13 +184,7 @@ class BMI270Component final : public motion::MotionComponent, public i2c::I2CDev
   bool write_aux_register_(uint8_t reg, uint8_t value);
 #endif
 
-  const BMI270ConfigVariant *variant_;
-  std::array<uint16_t, 2> any_motion_{};
-  std::array<uint16_t, 2> no_motion_{};
-  std::array<uint16_t, 2> significant_motion_{};
-  std::array<uint8_t, 2> int_map_{};
-  std::array<uint8_t, 2> int_io_ctrl_{};
-  uint8_t pwr_conf_{BMI270_PWR_CONF_FIFO_SELF_WAKEUP};
+  const BMI270Settings *settings_;
   BMI270AccelRange accel_range_{BMI270_ACCEL_RANGE_4G};
   BMI270AccelODR accel_odr_{BMI270_ACCEL_ODR_100};
   BMI270GyroRange gyro_range_{BMI270_GYRO_RANGE_2000};

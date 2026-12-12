@@ -31,7 +31,7 @@ static constexpr size_t MAX_I2C_BUFFER_SIZE = 32;
 static constexpr size_t MAX_I2C_BUFFER_SIZE = 256;
 #endif
 
-bool BMI270Component::load_config_file_() {
+bool BMI270Component::load_config_file_(const BMI270ConfigVariant *variant_ptr) {
   // The config port is only reachable with advanced power save off
   if (!this->write_byte(BMI270_REG_PWR_CONF, BMI270_PWR_CONF_ADV_POWER_SAVE_OFF))
     return false;
@@ -39,7 +39,7 @@ bool BMI270Component::load_config_file_() {
   if (!this->write_byte(BMI270_REG_INIT_CTRL, BMI270_INIT_CTRL_LOAD_START))
     return false;
 
-  const auto &variant = progmem_load(this->variant_);
+  const auto &variant = progmem_load(variant_ptr);
   const uint8_t *config_file = variant.file;
   const size_t cfg_len = variant.size;
 
@@ -87,7 +87,8 @@ void BMI270Component::setup() {
     return;
   delay(20);
 
-  if (!this->setup_check(this->load_config_file_(), LOG_STR("Config file upload failed")))
+  const auto &settings = progmem_load(this->settings_);
+  if (!this->setup_check(this->load_config_file_(settings.variant), LOG_STR("Config file upload failed")))
     return;
 
   // Normal filter bandwidth; performance mode for the accelerometer, noise and filter performance for the gyroscope
@@ -95,11 +96,10 @@ void BMI270Component::setup() {
       this->accel_odr_ | (BMI270_CONF_BWP_NORMAL << BMI270_CONF_BWP_SHIFT) | BMI270_ACC_CONF_PERF_MODE;
   const uint8_t gyr_conf = this->gyro_odr_ | (BMI270_CONF_BWP_NORMAL << BMI270_CONF_BWP_SHIFT) |
                            BMI270_GYR_CONF_NOISE_PERF | BMI270_GYR_CONF_FILTER_PERF;
+  uint8_t pwr_ctrl = BMI270_PWR_CTRL_ACC_EN | BMI270_PWR_CTRL_GYR_EN;
 #ifdef USE_MOTION_TEMPERATURE_PUBLISHER
-  const uint8_t pwr_ctrl =
-      this->temperature_publisher_ != nullptr ? BMI270_PWR_CTRL_IMU : BMI270_PWR_CTRL_IMU & ~BMI270_PWR_CTRL_TEMP_EN;
-#else
-  const uint8_t pwr_ctrl = BMI270_PWR_CTRL_IMU & ~BMI270_PWR_CTRL_TEMP_EN;
+  if (this->temperature_publisher_ != nullptr)
+    pwr_ctrl |= BMI270_PWR_CTRL_TEMP_EN;
 #endif
   if (!this->setup_check(this->write_byte(BMI270_REG_ACC_CONF, acc_conf) &&
                          this->write_byte(BMI270_REG_ACC_RANGE, this->accel_range_) &&
@@ -122,31 +122,46 @@ void BMI270Component::setup() {
 
   // The features only start once the accelerometer is on; advanced power save goes last,
   // so the feature writes run with it off
-  if (!this->setup_check(this->setup_features_() && this->write_byte(BMI270_REG_PWR_CONF, this->pwr_conf_)))
+  if (!this->setup_check(this->setup_features_(settings) && this->write_byte(BMI270_REG_PWR_CONF, settings.pwr_conf)))
     return;
 }
 
-bool BMI270Component::write_feature_words_(uint8_t page, uint8_t reg1, uint8_t reg2,
-                                           const std::array<uint16_t, 2> &words) {
-  if (words[1] == 0)
-    return true;
-  return this->write_byte(BMI270_REG_FEAT_PAGE, page) && this->write_byte_16_le(reg1, words[0]) &&
-         this->write_byte_16_le(reg2, words[1]);
-}
+// Where the standard config file places each motion feature: its FEAT_PAGE, then the registers of its two words
+struct FeatureRegs {
+  uint8_t page;
+  uint8_t word1;
+  uint8_t word2;
+};
+static constexpr FeatureRegs STANDARD_FEATURE_REGS[BMI270_MOTION_FEATURES] PROGMEM = {
+    {.page = 0x01, .word1 = 0x3C, .word2 = 0x3E},  // any motion
+    {.page = 0x02, .word1 = 0x30, .word2 = 0x32},  // no motion
+    {.page = 0x02, .word1 = 0x34, .word2 = 0x3E},  // significant motion
+};
 
-bool BMI270Component::setup_features_() {
-  if (!(this->write_feature_words_(BMI270_PAGE_ANYMO, BMI270_REG_ANYMO_1, BMI270_REG_ANYMO_1 + 2, this->any_motion_) &&
-        this->write_feature_words_(BMI270_PAGE_NOMO, BMI270_REG_NOMO_1, BMI270_REG_NOMO_1 + 2, this->no_motion_) &&
-        this->write_feature_words_(BMI270_PAGE_SIGMO, BMI270_REG_SIGMO_1, BMI270_REG_SIGMO_2,
-                                   this->significant_motion_)))
-    return false;
+bool BMI270Component::setup_features_(const BMI270Settings &settings) {
+  uint8_t page = 0;  // No feature is on page 0, so the first feature written sets FEAT_PAGE
+  for (uint8_t i = 0; i < BMI270_MOTION_FEATURES; i++) {
+    const uint16_t *words = settings.feature_words[i];
+    if (words[1] == 0)
+      continue;
+    const auto &regs = progmem_load(&STANDARD_FEATURE_REGS[i]);
+    if (regs.page != page) {
+      if (!this->write_byte(BMI270_REG_FEAT_PAGE, regs.page))
+        return false;
+      page = regs.page;
+    }
+    if (!(this->write_byte_16_le(regs.word1, words[0]) && this->write_byte_16_le(regs.word2, words[1])))
+      return false;
+  }
 
-  // Feature interrupts to INT_STATUS_0 and the pins; the data ready interrupts stay unmapped
-  return this->write_byte(BMI270_REG_INT1_MAP_FEAT, this->int_map_[0]) &&
-         this->write_byte(BMI270_REG_INT2_MAP_FEAT, this->int_map_[1]) &&
-         this->write_byte(BMI270_REG_INT_MAP_DATA, 0x00) &&
-         this->write_byte(BMI270_REG_INT1_IO_CTRL, this->int_io_ctrl_[0]) &&
-         this->write_byte(BMI270_REG_INT2_IO_CTRL, this->int_io_ctrl_[1]);
+  // Feature interrupts to INT_STATUS_0 and the pins. The soft reset leaves these registers, and
+  // INT_MAP_DATA with the data ready interrupts, at zero, so only the ones set need a write.
+  for (uint8_t i = 0; i < 2; i++) {
+    if ((settings.int_map[i] != 0 && !this->write_byte(BMI270_REG_INT1_MAP_FEAT + i, settings.int_map[i])) ||
+        (settings.io_ctrl[i] != 0 && !this->write_byte(BMI270_REG_INT1_IO_CTRL + i, settings.io_ctrl[i])))
+      return false;
+  }
+  return true;
 }
 
 #ifdef USE_BMI270_BMM150

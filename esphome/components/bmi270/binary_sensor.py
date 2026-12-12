@@ -86,11 +86,8 @@ async def to_code(config: ConfigType) -> None:
     sensor_type = config[CONF_TYPE]
     var = await binary_sensor.new_binary_sensor(config)
     parent = await cg.get_variable(config[CONF_BMI270_ID])
-    bit = INTERRUPTS[sensor_type]
-    hub = get_hub(config[CONF_BMI270_ID])
-    if sensor_type not in hub.interrupts:
-        # Reaches INT_STATUS_0 only when mapped to a pin
-        hub.int_map[0] |= bit
-    cg.add(getattr(parent, f"set_{sensor_type}")(*feature_words(config)))
-    state = cg.RawExpression(f"({FEATURE_STATUS} & {bit:#04x}) != 0")
+    get_hub(config[CONF_BMI270_ID]).set_feature(sensor_type, feature_words(config))
+    state = cg.RawExpression(
+        f"({FEATURE_STATUS} & {INTERRUPTS[sensor_type]:#04x}) != 0"
+    )
     FEATURE_STATUS_PUBLISHER.add(parent, parent_ref(var).publish_state(state))

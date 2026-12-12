@@ -56,7 +56,8 @@ TEST(BMI270ConfigUpload, UploadsTheWholeConfigFileInOrder) {
   for (const auto *variant : {&BMI270_STANDARD_VARIANT, &BMI270_LEGACY_VARIANT}) {
     SCOPED_TRACE(variant == &BMI270_LEGACY_VARIANT ? "legacy" : "standard");
     Bmi270Bus bus;
-    BMI270Component imu(variant);
+    const BMI270Settings settings{.variant = variant};
+    BMI270Component imu(&settings);
     imu.set_i2c_bus(&bus);
     imu.set_i2c_address(0x68);
     imu.setup();
@@ -67,6 +68,34 @@ TEST(BMI270ConfigUpload, UploadsTheWholeConfigFileInOrder) {
     // One INIT_ADDR write and one INIT_DATA write per burst
     EXPECT_EQ(bus.upload_writes, 2 * ((variant->size + MAX_BURST - 1) / MAX_BURST));
   }
+}
+
+TEST(BMI270ConfigUpload, WritesTheSettings) {
+  Bmi270Bus bus;
+  const BMI270Settings settings{
+      .variant = &BMI270_STANDARD_VARIANT,
+      .feature_words = {{0, 0}, {0xE005, 0xB08F}, {0, 0}},
+      .int_map = {0x00, 0x20},
+      .io_ctrl = {0x0E, 0x18},
+      .pwr_conf = 0x01,
+  };
+  BMI270Component imu(&settings);
+  imu.set_i2c_bus(&bus);
+  imu.set_i2c_address(0x68);
+  imu.setup();
+
+  EXPECT_FALSE(imu.is_failed());
+  // No motion sits on feature page 2 at 0x30 in the standard file
+  EXPECT_EQ(bus.regs[BMI270_REG_FEAT_PAGE], 0x02);
+  EXPECT_EQ(bus.regs[0x30], 0x05);
+  EXPECT_EQ(bus.regs[0x31], 0xE0);
+  EXPECT_EQ(bus.regs[0x32], 0x8F);
+  EXPECT_EQ(bus.regs[0x33], 0xB0);
+  EXPECT_EQ(bus.regs[BMI270_REG_INT1_MAP_FEAT], 0x00);
+  EXPECT_EQ(bus.regs[BMI270_REG_INT1_MAP_FEAT + 1], 0x20);
+  EXPECT_EQ(bus.regs[BMI270_REG_INT1_IO_CTRL], 0x0E);
+  EXPECT_EQ(bus.regs[BMI270_REG_INT1_IO_CTRL + 1], 0x18);
+  EXPECT_EQ(bus.regs[BMI270_REG_PWR_CONF], 0x01);
 }
 
 }  // namespace esphome::bmi270::testing

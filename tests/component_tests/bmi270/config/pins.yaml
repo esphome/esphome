@@ -18,3 +18,5 @@ motion:
     pin2:
       output_enabled: true
       input_enabled: true
+    power_save_enabled: true
+    fifo_self_wakeup: false
