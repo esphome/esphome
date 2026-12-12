@@ -53,10 +53,7 @@ CONF_TURNAROUND_TIME = "turnaround_time"
 MODBUS_ROLES = ["client", "server"]
 
 # The client hub takes these times as 16-bit milliseconds; a Modbus timeout is far shorter anyway.
-_HUB_TIME_PERIOD = cv.All(
-    cv.positive_time_period_milliseconds,
-    cv.Range(max=cv.TimePeriod(milliseconds=65535)),
-)
+_HUB_TIME_PERIOD = cv.uint16_milliseconds()
 
 
 # The write (mutating) function codes, matching modbus::helpers::is_function_code_write(). 0x17
@@ -171,7 +168,7 @@ def reject_broadcast_options_for_unicast(
 
 
 # Raw PDU; valid only during the automation.
-PDU_SPAN = cg.std_span.template(cg.uint8.operator("const"))
+PDU_SPAN = cg.byte_span
 
 _request_on_request_slot = cg.slot_counter("MODBUS_ON_REQUEST_COUNT")
 

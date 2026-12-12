@@ -59,43 +59,36 @@ void MMC5603Component::dump_config() {
   LOG_UPDATE_INTERVAL(this);
   ESP_LOGCONFIG(TAG, "  Auto set/reset: %s", ONOFF(this->auto_set_reset_));
 
-  LOG_SENSOR("  ", "X Axis", this->x_sensor_);
-  LOG_SENSOR("  ", "Y Axis", this->y_sensor_);
-  LOG_SENSOR("  ", "Z Axis", this->z_sensor_);
+  LOG_SENSOR("  ", "X Axis", this->field_strength_x_sensor_);
+  LOG_SENSOR("  ", "Y Axis", this->field_strength_y_sensor_);
+  LOG_SENSOR("  ", "Z Axis", this->field_strength_z_sensor_);
   LOG_SENSOR("  ", "Heading", this->heading_sensor_);
 }
 
 void MMC5603Component::update() {
   uint8_t ctrl0 = (this->auto_set_reset_) ? 0x21 : 0x01;
-  if (!this->write_byte(MMC56X3_CTRL0_REG, ctrl0)) {
-    this->status_set_warning();
+  if (!this->status_comm_check(this->write_byte(MMC56X3_CTRL0_REG, ctrl0)))
     return;
-  }
   uint8_t status = 0;
-  if (!this->read_byte(MMC56X3_STATUS_REG, &status)) {
-    this->status_set_warning();
+  if (!this->status_comm_check(this->read_byte(MMC56X3_STATUS_REG, &status)))
     return;
-  }
 
   uint8_t buffer[9] = {0};
 
-  if (!this->read_byte(MMC56X3_ADDR_XOUT0, &buffer[0]) || !this->read_byte(MMC56X3_ADDR_XOUT1, &buffer[1]) ||
-      !this->read_byte(MMC56X3_ADDR_XOUT2, &buffer[2])) {
-    this->status_set_warning();
+  if (!this->status_comm_check(this->read_byte(MMC56X3_ADDR_XOUT0, &buffer[0]) &&
+                               this->read_byte(MMC56X3_ADDR_XOUT1, &buffer[1]) &&
+                               this->read_byte(MMC56X3_ADDR_XOUT2, &buffer[2])))
     return;
-  }
 
-  if (!this->read_byte(MMC56X3_ADDR_YOUT0, &buffer[3]) || !this->read_byte(MMC56X3_ADDR_YOUT1, &buffer[4]) ||
-      !this->read_byte(MMC56X3_ADDR_YOUT2, &buffer[5])) {
-    this->status_set_warning();
+  if (!this->status_comm_check(this->read_byte(MMC56X3_ADDR_YOUT0, &buffer[3]) &&
+                               this->read_byte(MMC56X3_ADDR_YOUT1, &buffer[4]) &&
+                               this->read_byte(MMC56X3_ADDR_YOUT2, &buffer[5])))
     return;
-  }
 
-  if (!this->read_byte(MMC56X3_ADDR_ZOUT0, &buffer[6]) || !this->read_byte(MMC56X3_ADDR_ZOUT1, &buffer[7]) ||
-      !this->read_byte(MMC56X3_ADDR_ZOUT2, &buffer[8])) {
-    this->status_set_warning();
+  if (!this->status_comm_result(this->read_byte(MMC56X3_ADDR_ZOUT0, &buffer[6]) &&
+                                this->read_byte(MMC56X3_ADDR_ZOUT1, &buffer[7]) &&
+                                this->read_byte(MMC56X3_ADDR_ZOUT2, &buffer[8])))
     return;
-  }
 
   int32_t raw_x = 0;
   raw_x |= buffer[0] << 12;
@@ -121,9 +114,9 @@ void MMC5603Component::update() {
   const float heading = atan2f(0.0f - x, y) * 180.0f / std::numbers::pi_v<float>;
   ESP_LOGD(TAG, "Got x=%0.02fµT y=%0.02fµT z=%0.02fµT heading=%0.01f°", x, y, z, heading);
 
-  PUBLISH_STATE(this->x_sensor_, x);
-  PUBLISH_STATE(this->y_sensor_, y);
-  PUBLISH_STATE(this->z_sensor_, z);
+  PUBLISH_STATE(this->field_strength_x_sensor_, x);
+  PUBLISH_STATE(this->field_strength_y_sensor_, y);
+  PUBLISH_STATE(this->field_strength_z_sensor_, z);
   PUBLISH_STATE(this->heading_sensor_, heading);
 }
 

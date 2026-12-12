@@ -233,3 +233,41 @@ def test_generated_code_without_spi_id_initializes_own_bus(
     assert "eth_component->set_mosi_pin(23);" in main_cpp
     assert "eth_component->set_cs_pin(5);" in main_cpp
     assert "eth_component->set_interface(::SPI3_HOST);" in main_cpp
+
+
+_LINK_DETECT = {"on_link_detected": [{"delay": "1s"}]}
+
+
+def test_link_detect_accepted(set_core_config: SetCoreConfigCallable) -> None:
+    """on_link_detected validates for a W5500 on a shared bus that starts disabled."""
+    _set_esp32_s3(set_core_config)
+    config = CONFIG_SCHEMA(
+        {**_W5500_SPI_ID_CONFIG, "enable_on_boot": False, **_LINK_DETECT}
+    )
+    assert "on_link_detected" in config
+
+
+@pytest.mark.parametrize(
+    ("config", "message"),
+    [
+        (
+            {**_W5500_PIN_CONFIG, "enable_on_boot": False},
+            "'on_link_detected' requires 'spi_id'",
+        ),
+        (
+            _W5500_SPI_ID_CONFIG,
+            "'on_link_detected' requires 'enable_on_boot: false'",
+        ),
+        (
+            {**_W5500_SPI_ID_CONFIG, "type": "DM9051", "enable_on_boot": False},
+            "'on_link_detected' is only supported for W5500 on ESP32",
+        ),
+    ],
+)
+def test_link_detect_rejected(
+    set_core_config: SetCoreConfigCallable, config: dict, message: str
+) -> None:
+    """on_link_detected needs a W5500, a shared spi bus and enable_on_boot: false."""
+    _set_esp32_s3(set_core_config)
+    with pytest.raises(Invalid, match=message):
+        CONFIG_SCHEMA({**config, **_LINK_DETECT})

@@ -1,5 +1,6 @@
 import esphome.codegen as cg
 from esphome.components import text_sensor
+from esphome.components.const import CONF_HARDWARE_VERSION
 import esphome.config_validation as cv
 from esphome.const import CONF_ID, CONF_VERSION, ENTITY_CATEGORY_DIAGNOSTIC, ICON_CHIP
 from esphome.types import ConfigType
@@ -7,8 +8,6 @@ from esphome.types import ConfigType
 from . import CONF_DFROBOT_SEN0609_ID, DFRobotSEN0609Component
 
 DEPENDENCIES = ["dfrobot_sen0609"]
-
-CONF_HARDWARE_VERSION = "hardware_version"
 
 CONFIG_SCHEMA = {
     cv.GenerateID(CONF_ID): cv.declare_id(cg.EntityBase),
@@ -24,6 +23,6 @@ CONFIG_SCHEMA = {
 
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_DFROBOT_SEN0609_ID])
-    text_sensors = text_sensor.sub_text_sensors(config)
-    await text_sensors(CONF_VERSION, hub.set_version_text_sensor)
-    await text_sensors(CONF_HARDWARE_VERSION, hub.set_hardware_version_text_sensor)
+    await text_sensor.sub_text_sensors(config, hub=hub).each(
+        CONF_VERSION, CONF_HARDWARE_VERSION
+    )

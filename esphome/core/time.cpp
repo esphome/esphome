@@ -1,21 +1,113 @@
 #include "time.h"  // NOLINT
+#include "hal.h"
 #include "helpers.h"
+#include "time_utc.h"
 
-#include <algorithm>
 #ifdef USE_TIME_TIMEZONE
 #include "esphome/components/time/posix_tz.h"
 #endif
 
 namespace esphome {
 
-uint8_t days_in_month(uint8_t month, uint16_t year) {
-  static const uint8_t DAYS_IN_MONTH[] = {0, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
-  if (month == 2 && (year % 4 == 0) && (year % 100 != 0 || year % 400 == 0))
-    return 29;
-  return DAYS_IN_MONTH[month];
+namespace internal {
+
+// A year divisible by 100 is divisible by 400 exactly when it is divisible by 16
+bool is_leap_year(int year) { return (year & 3) == 0 && (year % 100 != 0 || (year & 15) == 0); }
+
+// Count leap years in [1, year]. Shifted by 400 years (97 leap years) so it stays right for year 0, whose year
+// before is -1
+static constexpr int count_leap_years_up_to(int year) {
+  const unsigned shifted = year + 400;
+  return static_cast<int>(shifted / 4 - shifted / 100 + shifted / 400) - 97;
 }
 
-static uint16_t days_in_year(uint16_t year) { return days_in_month(2, year) == 29 ? 366 : 365; }
+static constexpr int EPOCH_YEAR = 1970;
+static constexpr int LEAP_YEARS_BEFORE_EPOCH = count_leap_years_up_to(EPOCH_YEAR - 1);
+static constexpr int DAYS_PER_YEAR = 365;
+static constexpr int32_t DAYS_FROM_YEAR_0 = 719528;  // 0000-01-01 to 1970-01-01
+
+int32_t days_to_year_start(int year) {
+  return DAYS_PER_YEAR * (year - EPOCH_YEAR) + (count_leap_years_up_to(year - 1) - LEAP_YEARS_BEFORE_EPOCH);
+}
+
+// Every year has at least 365 days, so the estimate is never early; step back to the year that holds the day.
+// Leaves the day of that year in days.
+static int days_to_year(int32_t &days) {
+  // Signed: a local time just before year 0 rounds up to year 0 and steps back to -1
+  int year = (days + DAYS_FROM_YEAR_0) / DAYS_PER_YEAR;
+  int32_t year_start;
+  while (days < (year_start = days_to_year_start(year)))
+    year--;
+  days -= year_start;
+  return year;
+}
+
+int days_in_month(int year, int month) {
+  if (month == 2)
+    return 28 + is_leap_year(year);
+  // 31 days in odd months up to July and even months from August
+  return 30 + ((month ^ (month >> 3)) & 1);
+}
+
+// One 64-bit division, and the remainder from 32-bit math instead of a 64-bit modulo
+static int32_t epoch_to_days(time_t epoch, int32_t &secs) {
+  int32_t days = static_cast<int32_t>(epoch / SECONDS_PER_DAY);
+  secs = static_cast<int32_t>(static_cast<uint32_t>(epoch) - static_cast<uint32_t>(days) * SECONDS_PER_DAY);
+  if (secs < 0) {
+    days--;
+    secs += SECONDS_PER_DAY;
+  }
+  return days;
+}
+
+int epoch_to_year(time_t epoch) {
+  int32_t secs;
+  int32_t days = epoch_to_days(epoch, secs);
+  return days_to_year(days);
+}
+
+void epoch_to_tm_utc(time_t epoch, struct tm *out_tm) {
+  int32_t remaining_secs;
+  int32_t days = epoch_to_days(epoch, remaining_secs);
+
+  out_tm->tm_sec = remaining_secs % 60;
+  remaining_secs /= 60;
+  out_tm->tm_min = remaining_secs % 60;
+  out_tm->tm_hour = remaining_secs / 60;
+
+  out_tm->tm_wday = days_to_weekday(days);
+
+  // Calculate year (updates days to day-of-year)
+  int year = days_to_year(days);
+  out_tm->tm_year = year - 1900;
+  out_tm->tm_yday = days;
+
+  // Calculate month and day
+  int month = 1;
+  int dim;
+  while (days >= (dim = days_in_month(year, month))) {
+    days -= dim;
+    month++;
+  }
+
+  out_tm->tm_mon = month - 1;
+  out_tm->tm_mday = days + 1;
+  out_tm->tm_isdst = 0;
+}
+
+}  // namespace internal
+
+uint8_t days_in_month(uint8_t month, uint16_t year) { return internal::days_in_month(year, month); }
+
+static uint16_t days_in_year(uint16_t year) { return internal::is_leap_year(year) ? 366 : 365; }
+
+ESPTime ESPTime::from_epoch_utc(time_t epoch) {
+  if (!internal::epoch_in_range(epoch))
+    return ESPTime{};
+  struct tm c_tm;
+  internal::epoch_to_tm_utc(epoch, &c_tm);
+  return ESPTime::from_c_tm(&c_tm, epoch);
+}
 
 size_t ESPTime::strftime(char *buffer, size_t buffer_len, const char *format) {
   struct tm c_tm = this->to_c_tm();
@@ -76,9 +168,9 @@ size_t ESPTime::strftime_to(std::span<char, STRFTIME_BUFFER_SIZE> buffer, const 
     return len;
   }
   // Write "ERROR" to buffer on failure for consistent behavior
-  constexpr char error_str[] = "ERROR";
-  std::copy_n(error_str, sizeof(error_str), buffer.data());
-  return sizeof(error_str) - 1;  // Length excluding null terminator
+  static constexpr char ERROR_STR[] PROGMEM = "ERROR";
+  progmem_memcpy(buffer.data(), ERROR_STR, sizeof(ERROR_STR));
+  return sizeof(ERROR_STR) - 1;  // Length excluding null terminator
 }
 
 ESPTime ESPTime::from_c_tm(struct tm *c_tm, time_t c_time) {
@@ -136,6 +228,23 @@ static bool expect_char(const char *&p, const char *end, char expected) {
   return true;
 }
 
+// Parses HH:MM[:SS] (seconds default to 0) and requires it to end the input
+static bool parse_hms(const char *&p, const char *end, ESPTime &t) {
+  uint16_t hour, minute, second;
+  if (!parse_digits(p, end, 2, hour) || !expect_char(p, end, ':') || !parse_digits(p, end, 2, minute))
+    return false;
+  t.hour = hour;
+  t.minute = minute;
+  if (p == end) {
+    t.second = 0;
+    return true;
+  }
+  if (!expect_char(p, end, ':') || !parse_digits(p, end, 2, second))
+    return false;
+  t.second = second;
+  return p == end;
+}
+
 bool ESPTime::strptime(const char *time_to_parse, size_t len, ESPTime &esp_time) {
   // Supported formats:
   //   YYYY-MM-DD HH:MM:SS (19 chars)
@@ -149,88 +258,43 @@ bool ESPTime::strptime(const char *time_to_parse, size_t len, ESPTime &esp_time)
 
   const char *p = time_to_parse;
   const char *end = time_to_parse + len;
-  uint16_t v1, v2, v3, v4, v5, v6;
 
   // Try date formats first (start with 4-digit year)
   if (len >= 10 && time_to_parse[4] == '-') {
-    // YYYY-MM-DD...
-    if (!parse_digits(p, end, 4, v1))
-      return false;
-    if (!expect_char(p, end, '-'))
-      return false;
-    if (!parse_digits(p, end, 2, v2))
-      return false;
-    if (!expect_char(p, end, '-'))
-      return false;
-    if (!parse_digits(p, end, 2, v3))
+    uint16_t year, month, day;
+    if (!parse_digits(p, end, 4, year) || !expect_char(p, end, '-') || !parse_digits(p, end, 2, month) ||
+        !expect_char(p, end, '-') || !parse_digits(p, end, 2, day))
       return false;
 
-    esp_time.year = v1;
-    esp_time.month = v2;
-    esp_time.day_of_month = v3;
+    esp_time.year = year;
+    esp_time.month = month;
+    esp_time.day_of_month = day;
 
-    if (p == end) {
-      // YYYY-MM-DD (date only)
-      return true;
-    }
-
-    if (!expect_char(p, end, ' '))
-      return false;
-
-    // Continue with time part: HH:MM[:SS]
-    if (!parse_digits(p, end, 2, v4))
-      return false;
-    if (!expect_char(p, end, ':'))
-      return false;
-    if (!parse_digits(p, end, 2, v5))
-      return false;
-
-    esp_time.hour = v4;
-    esp_time.minute = v5;
-
-    if (p == end) {
-      // YYYY-MM-DD HH:MM
-      esp_time.second = 0;
-      return true;
-    }
-
-    if (!expect_char(p, end, ':'))
-      return false;
-    if (!parse_digits(p, end, 2, v6))
-      return false;
-
-    esp_time.second = v6;
-    return p == end;  // YYYY-MM-DD HH:MM:SS
+    if (p == end)
+      return true;  // YYYY-MM-DD
+    return expect_char(p, end, ' ') && parse_hms(p, end, esp_time);
   }
 
   // Try time-only formats (HH:MM[:SS])
-  if (len >= 5 && time_to_parse[2] == ':') {
-    if (!parse_digits(p, end, 2, v1))
-      return false;
-    if (!expect_char(p, end, ':'))
-      return false;
-    if (!parse_digits(p, end, 2, v2))
-      return false;
-
-    esp_time.hour = v1;
-    esp_time.minute = v2;
-
-    if (p == end) {
-      // HH:MM
-      esp_time.second = 0;
-      return true;
-    }
-
-    if (!expect_char(p, end, ':'))
-      return false;
-    if (!parse_digits(p, end, 2, v3))
-      return false;
-
-    esp_time.second = v3;
-    return p == end;  // HH:MM:SS
-  }
+  if (len >= 5 && time_to_parse[2] == ':')
+    return parse_hms(p, end, esp_time);
 
   return false;
+}
+
+// Moves the calendar fields to the next day; the caller has already updated the timestamp
+static void advance_day(ESPTime &t) {
+  increment_time_value(t.day_of_week, 1, 8);
+
+  if (increment_time_value(t.day_of_month, 1, days_in_month(t.month, t.year) + 1)) {
+    // day of month roll-over, increment month
+    increment_time_value(t.month, 1, 13);
+  }
+
+  if (increment_time_value(t.day_of_year, 1, days_in_year(t.year) + 1)) {
+    // day of year roll-over, increment year
+    t.year++;
+  }
 }
 
 void ESPTime::increment_second() {
@@ -247,52 +311,29 @@ void ESPTime::increment_second() {
     return;
 
   // hour roll-over, increment day
-  increment_time_value(this->day_of_week, 1, 8);
-
-  if (increment_time_value(this->day_of_month, 1, days_in_month(this->month, this->year) + 1)) {
-    // day of month roll-over, increment month
-    increment_time_value(this->month, 1, 13);
-  }
-
-  if (increment_time_value(this->day_of_year, 1, days_in_year(this->year) + 1)) {
-    // day of year roll-over, increment year
-    this->year++;
-  }
+  advance_day(*this);
 }
 
 void ESPTime::increment_day() {
   this->timestamp += 86400;
-
-  // increment day
-  increment_time_value(this->day_of_week, 1, 8);
-
-  if (increment_time_value(this->day_of_month, 1, days_in_month(this->month, this->year) + 1)) {
-    // day of month roll-over, increment month
-    increment_time_value(this->month, 1, 13);
-  }
-
-  if (increment_time_value(this->day_of_year, 1, days_in_year(this->year) + 1)) {
-    // day of year roll-over, increment year
-    this->year++;
-  }
+  advance_day(*this);
 }
 
-void ESPTime::recalc_timestamp_utc(bool use_day_of_year) {
-  time_t res = 0;
+void ESPTime::recalc_timestamp_utc(bool use_day_of_year) { this->recalc_timestamp_utc_(use_day_of_year); }
+
+bool ESPTime::recalc_timestamp_utc_(bool use_day_of_year) {
   if (!this->fields_in_range(false, use_day_of_year)) {
     this->timestamp = -1;
-    return;
+    return false;
   }
 
-  for (int i = 1970; i < this->year; i++)
-    res += days_in_year(i);
+  // 64-bit, so a 32-bit time_t near its minimum does not overflow before the seconds are added
+  int64_t res = internal::days_to_year_start(this->year);
 
   if (use_day_of_year) {
     res += this->day_of_year - 1;
   } else {
-    for (int i = 1; i < this->month; i++)
-      res += days_in_month(i, this->year);
-    res += this->day_of_month - 1;
+    res += internal::days_before_month(this->year, this->month) + this->day_of_month - 1;
   }
 
   res *= 24;
@@ -301,15 +342,16 @@ void ESPTime::recalc_timestamp_utc(bool use_day_of_year) {
   res += this->minute;
   res *= 60;
   res += this->second;
-  this->timestamp = res;
+  this->timestamp = static_cast<time_t>(res);
+  return true;
 }
 
 void ESPTime::recalc_timestamp_local() {
 #ifdef USE_TIME_TIMEZONE
   // Calculate timestamp as if fields were UTC
-  this->recalc_timestamp_utc(false);
-  if (this->timestamp == -1) {
-    return;  // Invalid time
+  // -1 is also a real time (1969-12-31 23:59:59), so ask for validity instead
+  if (!this->recalc_timestamp_utc_(false)) {
+    return;
   }
 
   // Now convert from local to UTC by adding the offset

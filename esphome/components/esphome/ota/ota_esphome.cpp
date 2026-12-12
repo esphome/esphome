@@ -294,7 +294,9 @@ void ESPHomeOTAComponent::handle_handshake_() {
       }
 
       // Validate magic bytes
-      if (memcmp(this->handshake_buf_, MAGIC_BYTES, sizeof(MAGIC_BYTES)) != 0) {
+      uint8_t magic[sizeof(MAGIC_BYTES)];
+      progmem_memcpy(magic, MAGIC_BYTES, sizeof(MAGIC_BYTES));
+      if (memcmp(this->handshake_buf_, magic, sizeof(magic)) != 0) {
 #if ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_WARN
         char hex_buf[format_hex_pretty_size(HANDSHAKE_BUF_SIZE)];
         ESP_LOGW(TAG, "Magic bytes mismatch! %s",
@@ -379,7 +381,7 @@ void ESPHomeOTAComponent::handle_handshake_() {
           // Value initialized: a corrupt stream that back references the
           // window before it is filled then copies zeros, never stale memory.
           // Default placement, PSRAM first where present: the session lives for one
-          // upload and keeps 4.9 KB of internal heap free while it runs
+          // upload and keeps 6.0 KB of internal heap free while it runs
           this->inflate_ = RAMAllocator<InflateSession>().make_unique();
           if (this->inflate_ != nullptr) {
             this->handshake_buf_[1] |= SERVER_FEATURE_SUPPORTS_DEFLATE;
@@ -422,10 +424,15 @@ void ESPHomeOTAComponent::handle_handshake_() {
       } else
 #endif
       {
-        // No password, move directly to data phase
+        // No password, move directly to data phase. Not a fallthrough: the next
+        // case is AUTH_SEND, which would demand a password that is not set.
         this->transition_ota_state_(OTAState::DATA);
+        this->handle_data_();
+        return;
       }
+#ifdef USE_OTA_PASSWORD
       [[fallthrough]];
+#endif
     }
 
 #ifdef USE_OTA_PASSWORD
@@ -672,13 +679,11 @@ void ESPHomeOTAComponent::handle_data_() {
     }
 
   this->cleanup_connection_();
-  delay(10);
   ESP_LOGI(TAG, "Update complete");
   this->status_clear_warning();
 #ifdef USE_OTA_STATE_LISTENER
   this->notify_state_(ota::OTA_COMPLETED, 100.0f, 0);
 #endif
-  delay(100);  // NOLINT
 #ifdef USE_OTA_PARTITIONS
   if (ota_type == ota::OTA_TYPE_UPDATE_PARTITION_TABLE) {
     // Skip on_safe_shutdown: nvs_flash_deinit() has already invalidated open NVS handles, so

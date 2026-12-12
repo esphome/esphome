@@ -122,8 +122,6 @@ class DS3231Component final : public Component, public i2c::I2CDevice {
   /// Scheduler ids: one pulse timer per alarm (id + alarm - 1).
   static constexpr uint32_t ALARM_PULSE_TIMEOUT_ID = 0;
 
-  static void interrupt_handler(DS3231Component *arg);
-
   /// Read the control and status registers into the cached copies. Sets the warning flag on failure.
   bool read_control_status_();
   /// Replace the bits in @p mask of the control register with @p value, on the chip and in the cache.
