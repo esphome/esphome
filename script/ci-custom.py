@@ -1062,8 +1062,8 @@ def lint_final_validate_returns_nothing(fname: Path, content: str) -> list:
             continue
         msg = (
             "FINAL_VALIDATE_SCHEMA validators return nothing; their return value is "
-            f"ignored. Use a bare return in {highlight(func.name)} and annotate it "
-            "-> None."
+            f"ignored. In {highlight(func.name)}, keep a returned validation call as a "
+            "plain statement, use a bare return to exit, and annotate it -> None."
         )
         errs.extend(
             (ret.lineno, ret.col_offset + 1, msg) for ret in _returned_values(func)
