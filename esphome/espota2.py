@@ -1394,7 +1394,11 @@ def perform_ota(
         commit_start = time.perf_counter()
         try:
             receive_exactly(sock, 1, "update receive result", RESPONSE_RECEIVE_OK)
-            receive_exactly(sock, 1, "update end result", RESPONSE_UPDATE_END_OK)
+            try:
+                receive_exactly(sock, 1, "update end result", RESPONSE_UPDATE_END_OK)
+            except OTAUnknownDeviceError as err:
+                # All data arrived, so this is the device failing, not the link
+                raise OTAError(str(err)) from err
         except OTANetworkError as err:
             raise _committed_error(err) from err
         commit_duration = time.perf_counter() - commit_start

@@ -1970,6 +1970,27 @@ def test_perform_ota_over_udp_device_error(
 
 
 @pytest.mark.usefixtures("mock_time")
+def test_perform_ota_over_udp_unknown_end_result_is_final(mock_socket: Mock) -> None:
+    """Once the device confirmed all data, its unknown error is not a UDP failure."""
+    mock_socket.recv.side_effect = _udp_handshake()
+    mock_socket.getsockopt.return_value = b""  # no retransmit counter
+    udp = Mock()
+    udp.pending.return_value = False
+    udp.recv.side_effect = [
+        bytes([espota2.RESPONSE_UPDATE_PREPARE_OK]),
+        bytes([espota2.RESPONSE_BIN_MD5_OK]),
+        bytes([espota2.RESPONSE_RECEIVE_OK]),
+        bytes([espota2.RESPONSE_ERROR_UNKNOWN]),
+    ]
+    with (
+        patch.object(espota2, "_start_udp", return_value=udp),
+        pytest.raises(espota2.OTAError, match="update end result") as exc,
+    ):
+        espota2.perform_ota(mock_socket, None, io.BytesIO(bytes(100)), "test.bin")
+    assert not isinstance(exc.value, espota2.OTANetworkError)
+
+
+@pytest.mark.usefixtures("mock_time")
 def test_perform_ota_udp_declined_stays_on_tcp(mock_socket: Mock) -> None:
     """Without a channel the upload continues on TCP with chunk acks."""
     mock_socket.recv.side_effect = [
