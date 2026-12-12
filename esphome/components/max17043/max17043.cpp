@@ -15,18 +15,18 @@ void MAX17043Component::update() {
   uint16_t raw;
   bool ok = true;
 
-  if (this->voltage_sensor_ != nullptr) {
+  if (this->battery_voltage_sensor_ != nullptr) {
     if (this->read_byte_16(max170xx::REG_VCELL, &raw)) {
       // 12 bits in the top of the word at 1.25 mV
-      this->voltage_sensor_->publish_state((raw >> 4) * 1.25e-3f);
+      this->battery_voltage_sensor_->publish_state((raw >> 4) * 1.25e-3f);
     } else {
       ok = false;
     }
   }
-  if (this->battery_remaining_sensor_ != nullptr) {
+  if (this->battery_level_sensor_ != nullptr) {
     if (this->read_byte_16(max170xx::REG_SOC, &raw)) {
       float percent = (float) ((raw >> 8) + 0.003906f * (raw & 0x00ff));
-      this->battery_remaining_sensor_->publish_state(percent);
+      this->battery_level_sensor_->publish_state(percent);
     } else {
       ok = false;
     }
@@ -39,8 +39,8 @@ void MAX17043Component::dump_config() {
   ESP_LOGCONFIG(TAG, "MAX17043:");
   LOG_I2C_DEVICE(this);
   LOG_UPDATE_INTERVAL(this);
-  LOG_SENSOR("  ", "Battery Voltage", this->voltage_sensor_);
-  LOG_SENSOR("  ", "Battery Level", this->battery_remaining_sensor_);
+  LOG_SENSOR("  ", "Battery Voltage", this->battery_voltage_sensor_);
+  LOG_SENSOR("  ", "Battery Level", this->battery_level_sensor_);
 }
 
 }  // namespace esphome::max17043

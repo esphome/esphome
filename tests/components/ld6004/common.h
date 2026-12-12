@@ -170,7 +170,7 @@ class LD6004Test : public ::testing::Test {
 
   /// Attach the entities under test before setup(); the default is the presence hub.
   virtual void configure_() {
-    this->sut_.set_presence_binary_sensor(&this->presence_);
+    this->sut_.set_target_binary_sensor(&this->presence_);
     for (uint8_t i = 0; i < MAX_TARGETS; i++)
       this->sut_.set_target_presence_binary_sensor(i, &this->target_presence_[i]);
     for (uint8_t i = 0; i < AREA_COUNT; i++)

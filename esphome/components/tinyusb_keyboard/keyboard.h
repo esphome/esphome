@@ -5,6 +5,11 @@
 
 #include "esphome/core/component.h"
 
+#ifdef USE_TINYUSB_KEYBOARD_LED_STATE
+#include <atomic>
+#include "esphome/components/binary_sensor/binary_sensor.h"
+#endif
+
 #include "tusb.h"
 // tusb.h only pulls the HID class in when CFG_TUD_HID is set, which the static analysis build does not do
 #include "class/hid/hid_device.h"
@@ -32,7 +37,16 @@ inline constexpr uint8_t CONFIGURATION_DESCRIPTOR[] = {
 };
 
 class TinyUSBKeyboard final : public Component {
+#ifdef USE_TINYUSB_KEYBOARD_LED_STATE
+  SUB_BINARY_SENSOR(capslock)
+  SUB_BINARY_SENSOR(numlock)
+  SUB_BINARY_SENSOR(scrolllock)
+#endif
+
  public:
+#ifdef USE_TINYUSB_KEYBOARD_LED_STATE
+  TinyUSBKeyboard();
+#endif
   void setup() override { this->disable_loop(); }
   void loop() override;
   void dump_config() override;
@@ -44,11 +58,19 @@ class TinyUSBKeyboard final : public Component {
   void press_media(uint16_t usage) { this->set_consumer_(usage); }
   void release_media() { this->set_consumer_(0); }
 
+#ifdef USE_TINYUSB_KEYBOARD_LED_STATE
+  /// Host keyboard LED byte; called from the TinyUSB task
+  void set_led_state(uint8_t led_state);
+#endif
+
  protected:
   void set_keyboard_(uint8_t keycode, uint8_t modifiers);
   void set_consumer_(uint16_t usage);
   /// Sends whatever changed; a report the endpoint cannot take yet is retried from loop()
   void flush_();
+#ifdef USE_TINYUSB_KEYBOARD_LED_STATE
+  void publish_led_state_();
+#endif
 
   // The wanted state of each report, resent until the endpoint accepts it so a release is never lost.
   // Only the latest state is kept, so consecutive key actions need a short delay between them.
@@ -58,6 +80,11 @@ class TinyUSBKeyboard final : public Component {
   bool keyboard_pending_{false};
   bool consumer_pending_{false};
   bool wakeup_requested_{false};
+#ifdef USE_TINYUSB_KEYBOARD_LED_STATE
+  // Written by the TinyUSB task; uint8_t because atomic<bool> is an out-of-line call on Xtensa
+  std::atomic<uint8_t> led_state_{0};
+  std::atomic<uint8_t> led_pending_{0};
+#endif
 };
 
 }  // namespace esphome::tinyusb_keyboard

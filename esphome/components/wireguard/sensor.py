@@ -21,5 +21,4 @@ CONFIG_SCHEMA = {
 async def to_code(config):
     hub = await cg.get_variable(config[CONF_WIREGUARD_ID])
 
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_LATEST_HANDSHAKE, hub.set_handshake_sensor)
+    await sensor.sub_sensors(config, hub=hub)(CONF_LATEST_HANDSHAKE)

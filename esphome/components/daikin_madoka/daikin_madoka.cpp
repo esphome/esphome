@@ -144,16 +144,14 @@ void DaikinMadoka::gap_event_handler(esp_gap_ble_cb_event_t event, esp_ble_gap_c
         this->fail_connection_(LOG_STR("Pairing failed"));
         break;
       }
-      auto *nfy = this->parent_->get_characteristic(MADOKA_SERVICE_UUID, NOTIFY_CHARACTERISTIC_UUID);
-      auto *wwr = this->parent_->get_characteristic(MADOKA_SERVICE_UUID, WWR_CHARACTERISTIC_UUID);
-      if (nfy == nullptr || wwr == nullptr) {
+      this->notify_handle_ = this->parent_->find_char_handle(MADOKA_SERVICE_UUID, NOTIFY_CHARACTERISTIC_UUID);
+      this->wwr_handle_ = this->parent_->find_char_handle(MADOKA_SERVICE_UUID, WWR_CHARACTERISTIC_UUID);
+      if (this->notify_handle_ == 0 || this->wwr_handle_ == 0) {
         this->fail_connection_(LOG_STR("Madoka control service not found"));
         break;
       }
-      this->notify_handle_ = nfy->handle;
-      this->wwr_handle_ = wwr->handle;
 
-      if (this->parent_->register_for_notify(nfy->handle) != ESP_OK) {
+      if (this->parent_->register_for_notify(this->notify_handle_) != ESP_OK) {
         this->fail_connection_(LOG_STR("Notify registration failed"));
       }
       break;
@@ -336,14 +334,7 @@ bool DaikinMadoka::write_query_(const Query &query) {
   ESP_LOGV(TAG, "Writing query. ID: 0x%04X, len: %u", query.cmd, msg_len + 1);
   ESP_LOGV_HEX(TAG, frame.data(), msg_len + 1, MAX_CHUNK_SIZE, "%s");
 
-  esp_err_t err =
-      esp_ble_gattc_write_char(this->parent_->get_gattc_if(), this->parent_->get_conn_id(), this->wwr_handle_,
-                               msg_len + 1, frame.data(), ESP_GATT_WRITE_TYPE_NO_RSP, ESP_GATT_AUTH_REQ_NONE);
-  if (err != ESP_OK) {
-    ESP_LOGW(TAG, "[%s] Writing command 0x%04X failed, status=%d", this->parent_->address_str(), query.cmd, err);
-    return false;
-  }
-  return true;
+  return this->parent_->write_char(this->wwr_handle_, frame.data(), msg_len + 1);
 }
 
 void DaikinMadoka::update_mode_from_status_() {

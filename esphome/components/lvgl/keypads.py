@@ -44,9 +44,7 @@ KEYPAD_KEYS = (
 )
 
 KEYPADS_CONFIG = cv.ensure_list(
-    ENCODER_SCHEMA.extend(
-        {cv.Optional(key): cv.use_id(BinarySensor) for key in KEYPAD_KEYS}
-    )
+    ENCODER_SCHEMA.extend(cv.indexed_keys(KEYPAD_KEYS, cv.use_id(BinarySensor)))
 )
 
 

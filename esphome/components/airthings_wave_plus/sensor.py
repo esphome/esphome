@@ -9,13 +9,9 @@ from esphome.const import (
     CONF_RADON,
     CONF_RADON_LONG_TERM,
     CONF_TVOC,
-    DEVICE_CLASS_CARBON_DIOXIDE,
-    DEVICE_CLASS_ILLUMINANCE,
     ICON_RADIOACTIVE,
     STATE_CLASS_MEASUREMENT,
     UNIT_BECQUEREL_PER_CUBIC_METER,
-    UNIT_LUX,
-    UNIT_PARTS_PER_MILLION,
 )
 from esphome.types import ConfigType
 
@@ -59,17 +55,9 @@ CONFIG_SCHEMA = cv.All(
                 accuracy_decimals=0,
                 state_class=STATE_CLASS_MEASUREMENT,
             ),
-            cv.Optional(CONF_CO2): sensor.sensor_schema(
-                unit_of_measurement=UNIT_PARTS_PER_MILLION,
-                accuracy_decimals=0,
-                device_class=DEVICE_CLASS_CARBON_DIOXIDE,
-                state_class=STATE_CLASS_MEASUREMENT,
-            ),
+            cv.Optional(CONF_CO2): sensor.sensor_schema(kind=sensor.CARBON_DIOXIDE),
             cv.Optional(CONF_ILLUMINANCE): sensor.sensor_schema(
-                unit_of_measurement=UNIT_LUX,
-                accuracy_decimals=0,
-                device_class=DEVICE_CLASS_ILLUMINANCE,
-                state_class=STATE_CLASS_MEASUREMENT,
+                kind=sensor.ILLUMINANCE
             ),
             cv.Optional(CONF_DEVICE_TYPE, default="WAVE_PLUS"): cv.enum(
                 DEVICE_TYPES, upper=True
@@ -84,9 +72,7 @@ async def to_code(config: ConfigType) -> None:
     var = cg.new_Pvariable(config[CONF_ID])
     await airthings_wave_base.wave_base_to_code(var, config)
 
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_RADON, var.set_radon_sensor)
-    await sensors(CONF_RADON_LONG_TERM, var.set_radon_long_term_sensor)
-    await sensors(CONF_CO2, var.set_co2_sensor)
-    await sensors(CONF_ILLUMINANCE, var.set_illuminance_sensor)
+    await sensor.sub_sensors(config, hub=var).each(
+        CONF_RADON, CONF_RADON_LONG_TERM, CONF_CO2, CONF_ILLUMINANCE
+    )
     cg.add(var.set_device_type(config[CONF_DEVICE_TYPE]))

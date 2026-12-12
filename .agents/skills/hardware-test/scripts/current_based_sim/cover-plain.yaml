@@ -1,0 +1,18 @@
+cover:
+  - platform: current_based
+    name: Blind
+    id: blind
+    open_sensor: open_current
+    open_moving_current_threshold: 0.1
+    open_duration: ${open_duration}
+    open_action:
+      - switch.turn_on: open_relay
+    close_sensor: close_current
+    close_moving_current_threshold: 0.1
+    close_duration: ${close_duration}
+    close_action:
+      - switch.turn_on: close_relay
+    stop_action:
+      - switch.turn_off: open_relay
+      - switch.turn_off: close_relay
+    max_duration: 40s

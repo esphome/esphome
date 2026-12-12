@@ -1,0 +1,2 @@
+substitutions: {name: e788late, wipe: "true", eth_on_boot: "false", eth_delay_s: "120"}
+packages: {base: !include s3eth-base.yaml}

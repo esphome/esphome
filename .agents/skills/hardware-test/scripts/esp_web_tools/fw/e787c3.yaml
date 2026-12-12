@@ -1,0 +1,7 @@
+substitutions: {name: e787c3, wipe: "true"}
+packages: {common: !include common.yaml}
+esp32:
+  variant: ESP32C3
+  board: esp32-c3-devkitm-1
+  framework: {type: esp-idf}
+logger: {hardware_uart: USB_SERIAL_JTAG}

@@ -21,17 +21,9 @@ from esphome.const import (
     CONF_TEMPERATURE,
     CONF_TYPE,
     CONF_UPDATE_INTERVAL,
-    DEVICE_CLASS_HUMIDITY,
-    DEVICE_CLASS_PM1,
-    DEVICE_CLASS_PM10,
-    DEVICE_CLASS_PM25,
-    DEVICE_CLASS_TEMPERATURE,
     ICON_CHEMICAL_WEAPON,
     STATE_CLASS_MEASUREMENT,
-    UNIT_CELSIUS,
     UNIT_COUNT_DECILITRE,
-    UNIT_MICROGRAMS_PER_CUBIC_METER,
-    UNIT_PERCENT,
 )
 from esphome.core import TimePeriodMilliseconds
 from esphome.types import ConfigType
@@ -204,48 +196,12 @@ CONFIG_SCHEMA = cv.All(
         {
             cv.GenerateID(): cv.declare_id(PMSX003Component),
             cv.Required(CONF_TYPE): cv.enum(PMSX003_TYPES, upper=True),
-            cv.Optional(CONF_PM_1_0_STD): sensor.sensor_schema(
-                unit_of_measurement=UNIT_MICROGRAMS_PER_CUBIC_METER,
-                icon=ICON_CHEMICAL_WEAPON,
-                accuracy_decimals=0,
-                device_class=DEVICE_CLASS_PM1,
-                state_class=STATE_CLASS_MEASUREMENT,
-            ),
-            cv.Optional(CONF_PM_2_5_STD): sensor.sensor_schema(
-                unit_of_measurement=UNIT_MICROGRAMS_PER_CUBIC_METER,
-                icon=ICON_CHEMICAL_WEAPON,
-                accuracy_decimals=0,
-                device_class=DEVICE_CLASS_PM25,
-                state_class=STATE_CLASS_MEASUREMENT,
-            ),
-            cv.Optional(CONF_PM_10_0_STD): sensor.sensor_schema(
-                unit_of_measurement=UNIT_MICROGRAMS_PER_CUBIC_METER,
-                icon=ICON_CHEMICAL_WEAPON,
-                accuracy_decimals=0,
-                device_class=DEVICE_CLASS_PM10,
-                state_class=STATE_CLASS_MEASUREMENT,
-            ),
-            cv.Optional(CONF_PM_1_0): sensor.sensor_schema(
-                unit_of_measurement=UNIT_MICROGRAMS_PER_CUBIC_METER,
-                icon=ICON_CHEMICAL_WEAPON,
-                accuracy_decimals=0,
-                device_class=DEVICE_CLASS_PM1,
-                state_class=STATE_CLASS_MEASUREMENT,
-            ),
-            cv.Optional(CONF_PM_2_5): sensor.sensor_schema(
-                unit_of_measurement=UNIT_MICROGRAMS_PER_CUBIC_METER,
-                icon=ICON_CHEMICAL_WEAPON,
-                accuracy_decimals=0,
-                device_class=DEVICE_CLASS_PM25,
-                state_class=STATE_CLASS_MEASUREMENT,
-            ),
-            cv.Optional(CONF_PM_10_0): sensor.sensor_schema(
-                unit_of_measurement=UNIT_MICROGRAMS_PER_CUBIC_METER,
-                icon=ICON_CHEMICAL_WEAPON,
-                accuracy_decimals=0,
-                device_class=DEVICE_CLASS_PM10,
-                state_class=STATE_CLASS_MEASUREMENT,
-            ),
+            cv.Optional(CONF_PM_1_0_STD): sensor.sensor_schema(kind=sensor.PM1),
+            cv.Optional(CONF_PM_2_5_STD): sensor.sensor_schema(kind=sensor.PM25),
+            cv.Optional(CONF_PM_10_0_STD): sensor.sensor_schema(kind=sensor.PM10),
+            cv.Optional(CONF_PM_1_0): sensor.sensor_schema(kind=sensor.PM1),
+            cv.Optional(CONF_PM_2_5): sensor.sensor_schema(kind=sensor.PM25),
+            cv.Optional(CONF_PM_10_0): sensor.sensor_schema(kind=sensor.PM10),
             cv.Optional(CONF_PM_0_3UM): sensor.sensor_schema(
                 unit_of_measurement=UNIT_COUNT_DECILITRE,
                 icon=ICON_CHEMICAL_WEAPON,
@@ -283,23 +239,12 @@ CONFIG_SCHEMA = cv.All(
                 state_class=STATE_CLASS_MEASUREMENT,
             ),
             cv.Optional(CONF_FORMALDEHYDE): sensor.sensor_schema(
-                unit_of_measurement=UNIT_MICROGRAMS_PER_CUBIC_METER,
-                icon=ICON_CHEMICAL_WEAPON,
-                accuracy_decimals=0,
-                state_class=STATE_CLASS_MEASUREMENT,
+                kind=sensor.MASS_CONCENTRATION, icon=ICON_CHEMICAL_WEAPON
             ),
             cv.Optional(CONF_TEMPERATURE): sensor.sensor_schema(
-                unit_of_measurement=UNIT_CELSIUS,
-                accuracy_decimals=1,
-                device_class=DEVICE_CLASS_TEMPERATURE,
-                state_class=STATE_CLASS_MEASUREMENT,
+                kind=sensor.TEMPERATURE
             ),
-            cv.Optional(CONF_HUMIDITY): sensor.sensor_schema(
-                unit_of_measurement=UNIT_PERCENT,
-                accuracy_decimals=1,
-                device_class=DEVICE_CLASS_HUMIDITY,
-                state_class=STATE_CLASS_MEASUREMENT,
-            ),
+            cv.Optional(CONF_HUMIDITY): sensor.sensor_schema(kind=sensor.HUMIDITY),
             cv.Optional(CONF_UPDATE_INTERVAL, default="0s"): validate_update_interval,
         }
     )
@@ -316,9 +261,7 @@ def final_validate(config: ConfigType) -> None:
         baud_rate=9600,
         require_rx=True,
         require_tx=require_tx,
-        data_bits=8,
-        parity="NONE",
-        stop_bits=1,
+        framing=uart.Framing.F_8N1,
     )
     schema(config)
 
@@ -331,21 +274,22 @@ async def to_code(config: ConfigType) -> None:
 
     cg.add(var.set_type(config[CONF_TYPE]))
 
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_PM_1_0_STD, var.set_pm_1_0_std_sensor)
-    await sensors(CONF_PM_2_5_STD, var.set_pm_2_5_std_sensor)
-    await sensors(CONF_PM_10_0_STD, var.set_pm_10_0_std_sensor)
-    await sensors(CONF_PM_1_0, var.set_pm_1_0_sensor)
-    await sensors(CONF_PM_2_5, var.set_pm_2_5_sensor)
-    await sensors(CONF_PM_10_0, var.set_pm_10_0_sensor)
-    await sensors(CONF_PM_0_3UM, var.set_pm_particles_03um_sensor)
-    await sensors(CONF_PM_0_5UM, var.set_pm_particles_05um_sensor)
-    await sensors(CONF_PM_1_0UM, var.set_pm_particles_10um_sensor)
-    await sensors(CONF_PM_2_5UM, var.set_pm_particles_25um_sensor)
-    await sensors(CONF_PM_5_0UM, var.set_pm_particles_50um_sensor)
-    await sensors(CONF_PM_10_0UM, var.set_pm_particles_100um_sensor)
-    await sensors(CONF_FORMALDEHYDE, var.set_formaldehyde_sensor)
-    await sensors(CONF_TEMPERATURE, var.set_temperature_sensor)
-    await sensors(CONF_HUMIDITY, var.set_humidity_sensor)
+    await sensor.sub_sensors(config, hub=var).each(
+        CONF_PM_1_0_STD,
+        CONF_PM_2_5_STD,
+        CONF_PM_10_0_STD,
+        CONF_PM_1_0,
+        CONF_PM_2_5,
+        CONF_PM_10_0,
+        CONF_PM_0_3UM,
+        CONF_PM_0_5UM,
+        CONF_PM_1_0UM,
+        CONF_PM_2_5UM,
+        CONF_PM_5_0UM,
+        CONF_PM_10_0UM,
+        CONF_FORMALDEHYDE,
+        CONF_TEMPERATURE,
+        CONF_HUMIDITY,
+    )
 
     cg.add(var.set_update_interval(config[CONF_UPDATE_INTERVAL]))

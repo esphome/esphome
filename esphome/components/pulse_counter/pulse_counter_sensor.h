@@ -16,7 +16,7 @@
 
 namespace esphome::pulse_counter {
 
-enum PulseCounterCountMode {
+enum PulseCounterCountMode : uint8_t {
   PULSE_COUNTER_DISABLE = 0,
   PULSE_COUNTER_INCREMENT,
   PULSE_COUNTER_DECREMENT,
@@ -29,10 +29,11 @@ struct PulseCounterStorageBase {
   virtual pulse_counter_t read_raw_value() = 0;
 
   InternalGPIOPin *pin{nullptr};
-  PulseCounterCountMode rising_edge_mode{PULSE_COUNTER_INCREMENT};
-  PulseCounterCountMode falling_edge_mode{PULSE_COUNTER_DISABLE};
   uint32_t filter_us{0};
   pulse_counter_t last_value{0};
+  // Last, so BasicPulseCounterStorage::fixed_mode fills the tail padding
+  PulseCounterCountMode rising_edge_mode{PULSE_COUNTER_INCREMENT};
+  PulseCounterCountMode falling_edge_mode{PULSE_COUNTER_DISABLE};
 };
 
 struct BasicPulseCounterStorage : public PulseCounterStorageBase {
@@ -41,11 +42,11 @@ struct BasicPulseCounterStorage : public PulseCounterStorageBase {
   bool pulse_counter_setup(InternalGPIOPin *pin) override;
   pulse_counter_t read_raw_value() override;
 
+  PulseCounterCountMode fixed_mode{PULSE_COUNTER_DISABLE};
   volatile pulse_counter_t counter{0};
   volatile uint32_t last_pulse{0};
 
   ISRInternalGPIOPin isr_pin;
-  PulseCounterCountMode fixed_mode{PULSE_COUNTER_DISABLE};
 };
 
 #ifdef HAS_PCNT
@@ -58,13 +59,19 @@ struct HwPulseCounterStorage : public PulseCounterStorageBase {
 };
 #endif  // HAS_PCNT
 
-PulseCounterStorageBase *get_storage(bool hw_pcnt = false);
+// The backends this build's sensors use; use_pcnt on a chip without PCNT falls back to the basic one
+#if defined(USE_PULSE_COUNTER_HW) && defined(HAS_PCNT)
+#define PULSE_COUNTER_HW_STORAGE
+#endif
+#if defined(USE_PULSE_COUNTER_BASIC) || !defined(PULSE_COUNTER_HW_STORAGE)
+#define PULSE_COUNTER_BASIC_STORAGE
+#endif
 
 class PulseCounterSensor final : public sensor::Sensor, public PollingComponent {
   SUB_SENSOR(total)
 
  public:
-  explicit PulseCounterSensor(bool hw_pcnt = false) : storage_(*get_storage(hw_pcnt)) {}
+  explicit PulseCounterSensor(bool hw_pcnt = false);
 
   void set_pin(InternalGPIOPin *pin) { pin_ = pin; }
   void set_rising_edge_mode(PulseCounterCountMode mode);
@@ -80,8 +87,20 @@ class PulseCounterSensor final : public sensor::Sensor, public PollingComponent 
 
  protected:
   bool before_setup_();
+  PulseCounterStorageBase &make_storage_(bool hw_pcnt);
 
   InternalGPIOPin *pin_;
+  // Holds the storage in place instead of on the heap
+  union StorageSlot {
+    StorageSlot() {}
+    ~StorageSlot() {}
+#ifdef PULSE_COUNTER_BASIC_STORAGE
+    BasicPulseCounterStorage basic;
+#endif
+#ifdef PULSE_COUNTER_HW_STORAGE
+    HwPulseCounterStorage hw;
+#endif
+  } storage_slot_;
   PulseCounterStorageBase &storage_;
   uint32_t last_time_{0};
   uint32_t current_total_{0};

@@ -1,0 +1,23 @@
+esphome:
+  name: test-binary-and-mono
+
+esp32:
+  board: esp32dev
+  framework:
+    type: esp-idf
+
+output:
+  - platform: gpio
+    id: relay
+    pin: GPIO22
+  - platform: ledc
+    id: backlight_pwm
+    pin: GPIO23
+
+light:
+  - platform: binary
+    id: lamp
+    output: relay
+  - platform: monochromatic
+    id: backlight
+    output: backlight_pwm

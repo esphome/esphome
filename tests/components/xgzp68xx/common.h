@@ -71,9 +71,6 @@ struct Fixture {
   XGZP6899DCComponent chip{1000.0f};
 
   Fixture() {
-    static char name[] = "test_xgzp6899dc";
-    static char friendly_name[] = "";
-    App.pre_setup(name, sizeof(name) - 1, friendly_name, 0);
     this->chip.set_i2c_bus(&this->bus);
     this->chip.set_i2c_address(ADDRESS);
     this->chip.set_pressure_sensor(&this->pressure);

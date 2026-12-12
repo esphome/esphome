@@ -1,0 +1,26 @@
+esphome:
+  name: sched-debug
+  debug_scheduler: true
+
+external_components:
+  - source:
+      type: local
+      path: EXTERNAL_COMPONENT_PATH
+    components: [scheduler_debug_test_component]
+
+host:
+
+logger:
+  level: DEBUG
+
+scheduler_debug_test_component:
+  id: sched_debug
+
+api:
+  actions:
+    - action: run_dump_cancel
+      then:
+        - lambda: id(sched_debug)->run_dump_cancel();
+    - action: run_log_reentry
+      then:
+        - lambda: id(sched_debug)->run_log_reentry();

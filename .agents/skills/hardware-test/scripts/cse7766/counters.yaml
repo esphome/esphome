@@ -1,0 +1,40 @@
+# Frame and warning counters for a plug's own config, without copying it (esphome#23506). Per-run file:
+#   substitutions:
+#     cse_id: athom_cse7766  # the cse7766 sensor's id in the plug's config
+#   packages:
+#     plug: !include <the plug's config>
+#     counters: !include counters.yaml
+# The 10 s line gives frames parsed, the status warning flag and the cse7766 WARN lines since boot, so warnings
+# logged before the API reconnects after a boot are still counted.
+logger:
+  level: VERBOSE
+  on_message:
+    - level: WARN
+      then:
+        - lambda: 'if (strcmp(tag, "cse7766") == 0) id(cse_warn)++;'
+  logs:
+    cse7766: VERBOSE
+    sensor: INFO
+    sensor.filter: INFO
+globals:
+  - id: cse_warn
+    type: uint32_t
+    initial_value: "0"
+  - id: frames
+    type: uint32_t
+    initial_value: "0"
+sensor:
+  - id: !extend ${cse_id}
+    voltage:
+      on_raw_value:
+        then:
+          - lambda: 'id(frames) += 1;'
+interval:
+  - interval: 10s
+    then:
+      - lambda: |-
+          static uint32_t last = 0;
+          ESP_LOGI("frames", "cse7766 frames parsed: %u in 10 s (total %u) warn=%d cse_warn_lines=%u up=%us",
+                   (unsigned) (id(frames) - last), (unsigned) id(frames), (int) id(${cse_id})->status_has_warning(),
+                   (unsigned) id(cse_warn), (unsigned) (millis() / 1000));
+          last = id(frames);

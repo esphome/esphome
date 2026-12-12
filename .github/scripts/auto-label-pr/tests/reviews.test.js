@@ -36,3 +36,18 @@ describe('too-big review message', () => {
     assert.match(tooBigMessage(3, 1500), /mega-pr/);
   });
 });
+
+describe('pr-template review message', () => {
+  it('points the author at the template and says no new PR is needed', () => {
+    const messages = generateReviewMessages(['needs-pr-template'], 1, null, [], 0, 0, 'someone', MAX_LABELS, TOO_BIG_THRESHOLD);
+    assert.equal(messages.length, 1);
+    assert.match(messages[0], /@someone/);
+    assert.match(messages[0], /\.github\/PULL_REQUEST_TEMPLATE\.md/);
+    assert.match(messages[0], /no need to open a new pull request/);
+  });
+
+  it('is not produced without the label', () => {
+    const messages = generateReviewMessages(['bugfix'], 1, null, [], 0, 0, 'someone', MAX_LABELS, TOO_BIG_THRESHOLD);
+    assert.equal(messages.length, 0);
+  });
+});

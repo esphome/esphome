@@ -1,0 +1,33 @@
+---
+esphome:
+  name: i2s-test
+
+esp32:
+  variant: esp32s3
+  framework:
+    type: esp-idf
+    advanced:
+      execute_from_psram: true
+
+psram:
+  mode: octal
+
+i2s_audio:
+  - id: bus_a
+    i2s_bclk_pin: GPIO4
+    i2s_lrclk_pin: GPIO5
+  - id: bus_b
+
+speaker:
+  - platform: i2s_audio
+    i2s_audio_id: bus_a
+    dac_type: external
+    i2s_dout_pin: GPIO6
+  - platform: i2s_audio
+    i2s_audio_id: bus_b
+    dac_type: external
+    i2s_dout_pin: GPIO7
+    spdif_mode: true
+    use_apll: true
+    sample_rate: 48000
+    channel: stereo

@@ -6,14 +6,25 @@ namespace esphome::vbus {
 
 ESPHOME_LOG_TAG(TAG, "vbus.binary_sensor");
 
-void DeltaSolBSPlusBSensor::dump_config() {
+void DeltaSolBSensor::dump_sensor_errors_() {
+  LOG_BINARY_SENSOR("  ", "Sensor 1 Error", this->sensor1_error_binary_sensor_);
+  LOG_BINARY_SENSOR("  ", "Sensor 2 Error", this->sensor2_error_binary_sensor_);
+  LOG_BINARY_SENSOR("  ", "Sensor 3 Error", this->sensor3_error_binary_sensor_);
+  LOG_BINARY_SENSOR("  ", "Sensor 4 Error", this->sensor4_error_binary_sensor_);
+}
+
+void DeltaSolBSensor::publish_sensor_errors_(uint8_t flags) {
+  PUBLISH_STATE(this->sensor1_error_binary_sensor_, flags & 1);
+  PUBLISH_STATE(this->sensor2_error_binary_sensor_, flags & 2);
+  PUBLISH_STATE(this->sensor3_error_binary_sensor_, flags & 4);
+  PUBLISH_STATE(this->sensor4_error_binary_sensor_, flags & 8);
+}
+
+void DeltaSolBSPlusBSensor::dump_child_config() {
   ESP_LOGCONFIG(TAG, "Deltasol BS Plus:");
   LOG_BINARY_SENSOR("  ", "Relay 1 On", this->relay1_binary_sensor_);
   LOG_BINARY_SENSOR("  ", "Relay 2 On", this->relay2_binary_sensor_);
-  LOG_BINARY_SENSOR("  ", "Sensor 1 Error", this->s1_error_binary_sensor_);
-  LOG_BINARY_SENSOR("  ", "Sensor 2 Error", this->s2_error_binary_sensor_);
-  LOG_BINARY_SENSOR("  ", "Sensor 3 Error", this->s3_error_binary_sensor_);
-  LOG_BINARY_SENSOR("  ", "Sensor 4 Error", this->s4_error_binary_sensor_);
+  this->dump_sensor_errors_();
   LOG_BINARY_SENSOR("  ", "Option Collector Max", this->collector_max_binary_sensor_);
   LOG_BINARY_SENSOR("  ", "Option Collector Min", this->collector_min_binary_sensor_);
   LOG_BINARY_SENSOR("  ", "Option Collector Frost", this->collector_frost_binary_sensor_);
@@ -25,10 +36,7 @@ void DeltaSolBSPlusBSensor::dump_config() {
 void DeltaSolBSPlusBSensor::handle_message(std::vector<uint8_t> &message) {
   PUBLISH_STATE(this->relay1_binary_sensor_, message[10] & 1);
   PUBLISH_STATE(this->relay2_binary_sensor_, message[10] & 2);
-  PUBLISH_STATE(this->s1_error_binary_sensor_, message[11] & 1);
-  PUBLISH_STATE(this->s2_error_binary_sensor_, message[11] & 2);
-  PUBLISH_STATE(this->s3_error_binary_sensor_, message[11] & 4);
-  PUBLISH_STATE(this->s4_error_binary_sensor_, message[11] & 8);
+  this->publish_sensor_errors_(message[11]);
   PUBLISH_STATE(this->collector_max_binary_sensor_, message[15] & 1);
   PUBLISH_STATE(this->collector_min_binary_sensor_, message[15] & 2);
   PUBLISH_STATE(this->collector_frost_binary_sensor_, message[15] & 4);
@@ -37,99 +45,53 @@ void DeltaSolBSPlusBSensor::handle_message(std::vector<uint8_t> &message) {
   PUBLISH_STATE(this->hqm_binary_sensor_, message[15] & 0x20);
 }
 
-void DeltaSolBS2009BSensor::dump_config() {
+void DeltaSolBS2009BSensor::dump_child_config() {
   ESP_LOGCONFIG(TAG, "Deltasol BS 2009:");
-  LOG_BINARY_SENSOR("  ", "Sensor 1 Error", this->s1_error_binary_sensor_);
-  LOG_BINARY_SENSOR("  ", "Sensor 2 Error", this->s2_error_binary_sensor_);
-  LOG_BINARY_SENSOR("  ", "Sensor 3 Error", this->s3_error_binary_sensor_);
-  LOG_BINARY_SENSOR("  ", "Sensor 4 Error", this->s4_error_binary_sensor_);
+  this->dump_sensor_errors_();
   LOG_BINARY_SENSOR("  ", "Frost Protection Active", this->frost_protection_active_binary_sensor_);
 }
 
 void DeltaSolBS2009BSensor::handle_message(std::vector<uint8_t> &message) {
-  PUBLISH_STATE(this->s1_error_binary_sensor_, message[20] & 1);
-  PUBLISH_STATE(this->s2_error_binary_sensor_, message[20] & 2);
-  PUBLISH_STATE(this->s3_error_binary_sensor_, message[20] & 4);
-  PUBLISH_STATE(this->s4_error_binary_sensor_, message[20] & 8);
+  this->publish_sensor_errors_(message[20]);
   PUBLISH_STATE(this->frost_protection_active_binary_sensor_, message[25] & 1);
 }
 
-void DeltaSolCBSensor::dump_config() {
+void DeltaSolCBSensor::dump_child_config() {
   ESP_LOGCONFIG(TAG, "Deltasol C:");
-  LOG_BINARY_SENSOR("  ", "Sensor 1 Error", this->s1_error_binary_sensor_);
-  LOG_BINARY_SENSOR("  ", "Sensor 2 Error", this->s2_error_binary_sensor_);
-  LOG_BINARY_SENSOR("  ", "Sensor 3 Error", this->s3_error_binary_sensor_);
-  LOG_BINARY_SENSOR("  ", "Sensor 4 Error", this->s4_error_binary_sensor_);
+  this->dump_sensor_errors_();
 }
 
-void DeltaSolCBSensor::handle_message(std::vector<uint8_t> &message) {
-  PUBLISH_STATE(this->s1_error_binary_sensor_, message[10] & 1);
-  PUBLISH_STATE(this->s2_error_binary_sensor_, message[10] & 2);
-  PUBLISH_STATE(this->s3_error_binary_sensor_, message[10] & 4);
-  PUBLISH_STATE(this->s4_error_binary_sensor_, message[10] & 8);
-}
+void DeltaSolCBSensor::handle_message(std::vector<uint8_t> &message) { this->publish_sensor_errors_(message[10]); }
 
-void DeltaSolCS2BSensor::dump_config() {
+void DeltaSolCS2BSensor::dump_child_config() {
   ESP_LOGCONFIG(TAG, "Deltasol CS2:");
-  LOG_BINARY_SENSOR("  ", "Sensor 1 Error", this->s1_error_binary_sensor_);
-  LOG_BINARY_SENSOR("  ", "Sensor 2 Error", this->s2_error_binary_sensor_);
-  LOG_BINARY_SENSOR("  ", "Sensor 3 Error", this->s3_error_binary_sensor_);
-  LOG_BINARY_SENSOR("  ", "Sensor 4 Error", this->s4_error_binary_sensor_);
+  this->dump_sensor_errors_();
 }
 
-void DeltaSolCS2BSensor::handle_message(std::vector<uint8_t> &message) {
-  PUBLISH_STATE(this->s1_error_binary_sensor_, message[18] & 1);
-  PUBLISH_STATE(this->s2_error_binary_sensor_, message[18] & 2);
-  PUBLISH_STATE(this->s3_error_binary_sensor_, message[18] & 4);
-  PUBLISH_STATE(this->s4_error_binary_sensor_, message[18] & 8);
-}
+void DeltaSolCS2BSensor::handle_message(std::vector<uint8_t> &message) { this->publish_sensor_errors_(message[18]); }
 
-void DeltaSolCS4BSensor::dump_config() {
+void DeltaSolCS4BSensor::dump_child_config() {
   ESP_LOGCONFIG(TAG, "Deltasol CS4:");
-  LOG_BINARY_SENSOR("  ", "Sensor 1 Error", this->s1_error_binary_sensor_);
-  LOG_BINARY_SENSOR("  ", "Sensor 2 Error", this->s2_error_binary_sensor_);
-  LOG_BINARY_SENSOR("  ", "Sensor 3 Error", this->s3_error_binary_sensor_);
-  LOG_BINARY_SENSOR("  ", "Sensor 4 Error", this->s4_error_binary_sensor_);
+  this->dump_sensor_errors_();
 }
 
-void DeltaSolCS4BSensor::handle_message(std::vector<uint8_t> &message) {
-  PUBLISH_STATE(this->s1_error_binary_sensor_, message[20] & 1);
-  PUBLISH_STATE(this->s2_error_binary_sensor_, message[20] & 2);
-  PUBLISH_STATE(this->s3_error_binary_sensor_, message[20] & 4);
-  PUBLISH_STATE(this->s4_error_binary_sensor_, message[20] & 8);
-}
+void DeltaSolCS4BSensor::handle_message(std::vector<uint8_t> &message) { this->publish_sensor_errors_(message[20]); }
 
-void DeltaSolCSPlusBSensor::dump_config() {
+void DeltaSolCSPlusBSensor::dump_child_config() {
   ESP_LOGCONFIG(TAG, "Deltasol CS Plus:");
-  LOG_BINARY_SENSOR("  ", "Sensor 1 Error", this->s1_error_binary_sensor_);
-  LOG_BINARY_SENSOR("  ", "Sensor 2 Error", this->s2_error_binary_sensor_);
-  LOG_BINARY_SENSOR("  ", "Sensor 3 Error", this->s3_error_binary_sensor_);
-  LOG_BINARY_SENSOR("  ", "Sensor 4 Error", this->s4_error_binary_sensor_);
+  this->dump_sensor_errors_();
 }
 
-void DeltaSolCSPlusBSensor::handle_message(std::vector<uint8_t> &message) {
-  PUBLISH_STATE(this->s1_error_binary_sensor_, message[20] & 1);
-  PUBLISH_STATE(this->s2_error_binary_sensor_, message[20] & 2);
-  PUBLISH_STATE(this->s3_error_binary_sensor_, message[20] & 4);
-  PUBLISH_STATE(this->s4_error_binary_sensor_, message[20] & 8);
-}
+void DeltaSolCSPlusBSensor::handle_message(std::vector<uint8_t> &message) { this->publish_sensor_errors_(message[20]); }
 
-void DeltaSolBS2BSensor::dump_config() {
+void DeltaSolBS2BSensor::dump_child_config() {
   ESP_LOGCONFIG(TAG, "DeltaSol BS/2 (DrainBack):");
-  LOG_BINARY_SENSOR("  ", "Sensor 1 Error", this->s1_error_binary_sensor_);
-  LOG_BINARY_SENSOR("  ", "Sensor 2 Error", this->s2_error_binary_sensor_);
-  LOG_BINARY_SENSOR("  ", "Sensor 3 Error", this->s3_error_binary_sensor_);
-  LOG_BINARY_SENSOR("  ", "Sensor 4 Error", this->s4_error_binary_sensor_);
+  this->dump_sensor_errors_();
 }
 
-void DeltaSolBS2BSensor::handle_message(std::vector<uint8_t> &message) {
-  PUBLISH_STATE(this->s1_error_binary_sensor_, message[10] & 1);
-  PUBLISH_STATE(this->s2_error_binary_sensor_, message[10] & 2);
-  PUBLISH_STATE(this->s3_error_binary_sensor_, message[10] & 4);
-  PUBLISH_STATE(this->s4_error_binary_sensor_, message[10] & 8);
-}
+void DeltaSolBS2BSensor::handle_message(std::vector<uint8_t> &message) { this->publish_sensor_errors_(message[10]); }
 
-void VBusCustomBSensor::dump_config() {
+void VBusCustomBSensor::dump_child_config() {
   ESP_LOGCONFIG(TAG, "VBus Custom Binary Sensor:");
   if (this->source_ == 0xffff) {
     ESP_LOGCONFIG(TAG, "  Source address: ANY");

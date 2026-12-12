@@ -2,6 +2,7 @@
 #include "esphome/core/application.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
+#include "esphome/core/progmem.h"
 #include <limits>
 
 using esphome::i2c::ErrorCode;
@@ -9,6 +10,9 @@ using esphome::i2c::ErrorCode;
 namespace esphome::ltr501 {
 
 ESPHOME_LOG_TAG(TAG, "ltr501");
+
+// Indexed by LtrType
+PROGMEM_STRING_TABLE(DeviceTypeStrings, "Unknown", "ALS only", "PS only", "Als + PS");
 
 static const uint8_t MAX_TRIES = 5;
 static const uint8_t MAX_SENSITIVITY_ADJUSTMENTS = 10;
@@ -79,19 +83,6 @@ void LTRAlsPs501Component::setup() {
 }
 
 void LTRAlsPs501Component::dump_config() {
-  auto get_device_type = [](LtrType typ) {
-    switch (typ) {
-      case LtrType::LTR_TYPE_ALS_ONLY:
-        return "ALS only";
-      case LtrType::LTR_TYPE_PS_ONLY:
-        return "PS only";
-      case LtrType::LTR_TYPE_ALS_AND_PS:
-        return "Als + PS";
-      default:
-        return "Unknown";
-    }
-  };
-
   LOG_I2C_DEVICE(this);
   ESP_LOGCONFIG(TAG,
                 "  Device type: %s\n"
@@ -104,7 +95,8 @@ void LTRAlsPs501Component::dump_config() {
                 "  Proximity cooldown time: %d s\n"
                 "  Proximity high threshold: %d\n"
                 "  Proximity low threshold: %d",
-                get_device_type(this->ltr_type_), ONOFF(this->automatic_mode_enabled_), get_gain_coeff(this->gain_),
+                LOG_STR_ARG(DeviceTypeStrings::get_log_str(this->ltr_type_, LtrType::LTR_TYPE_UNKNOWN)),
+                ONOFF(this->automatic_mode_enabled_), get_gain_coeff(this->gain_),
                 get_itime_ms(this->integration_time_), get_meas_time_ms(this->repeat_rate_),
                 this->glass_attenuation_factor_, get_ps_gain_coeff(this->ps_gain_), this->ps_cooldown_time_s_,
                 this->ps_threshold_high_, this->ps_threshold_low_);
@@ -515,7 +507,7 @@ void LTRAlsPs501Component::apply_lux_calculation_(AlsReadings &data) {
 }
 
 void LTRAlsPs501Component::publish_data_part_1_(AlsReadings &data) {
-  PUBLISH_STATE(this->proximity_counts_sensor_, this->ps_readings_);
+  PUBLISH_STATE(this->ps_counts_sensor_, this->ps_readings_);
   PUBLISH_STATE(this->ambient_light_sensor_, data.lux);
   PUBLISH_STATE(this->infrared_counts_sensor_, data.ch1);
   PUBLISH_STATE(this->full_spectrum_counts_sensor_, data.ch0);

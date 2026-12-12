@@ -98,16 +98,13 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_MICRO_WAKE_WORD): cv.use_id(micro_wake_word.MicroWakeWord),
             cv.Optional(CONF_WAKE_WORD_AUDIO): cv.Schema(
                 {
-                    cv.Optional(CONF_BUFFER_DURATION, default="1500ms"): cv.All(
-                        cv.positive_time_period_milliseconds,
-                        cv.Range(
-                            min=core.TimePeriod(milliseconds=100),
-                            max=core.TimePeriod(seconds=5),
-                        ),
+                    cv.Optional(
+                        CONF_BUFFER_DURATION, default="1500ms"
+                    ): cv.time_period_range(
+                        cv.positive_time_period_milliseconds, min="100ms", max="5s"
                     ),
-                    cv.Optional(CONF_TIMEOUT, default="2s"): cv.All(
-                        cv.positive_time_period_milliseconds,
-                        cv.Range(min=core.TimePeriod(milliseconds=1)),
+                    cv.Optional(CONF_TIMEOUT, default="2s"): cv.time_period_range(
+                        cv.positive_time_period_milliseconds, min="1ms"
                     ),
                 }
             ),
@@ -125,10 +122,7 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(
                 CONF_TTS_PLAYBACK_START_TIMEOUT,
                 default=TTS_PLAYBACK_START_TIMEOUT_DEFAULT,
-            ): cv.All(
-                cv.positive_time_period_milliseconds,
-                cv.Range(min=core.TimePeriod(milliseconds=1)),
-            ),
+            ): cv.time_period_range(cv.positive_time_period_milliseconds, min="1ms"),
             cv.Optional(CONF_VOLUME_MULTIPLIER, default=1.0): cv.float_range(
                 min=0.0, min_included=False
             ),

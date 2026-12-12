@@ -1,0 +1,28 @@
+# Node A: CANopen node 0x10 with a 100 ms heartbeat; domain 0x2000 stalls 800 ms on every 20th od_write chunk, 0x2001
+# never stalls. One SRVDL line per finished download (bytes, chunks, stalls, CRC32).
+substitutions:
+  name: canopen-slow-write-server
+packages:
+  c3: !include c3.yaml
+external_components:
+  - source:
+      type: local
+      path: components
+    components: [slow_domain]
+canbus:
+  - id: !extend can_bus
+    rx_queue_len: 64
+    tx_queue_len: 32
+canopen:
+  - id: node
+    canbus_id: can_bus
+    node_id: 0x10
+    heartbeat_interval: 100ms
+slow_domain:
+  - canopen_id: node
+    index: 0x2000
+    stall_every: 20
+    stall_ms: 800
+  - canopen_id: node
+    index: 0x2001
+    stall_every: 0

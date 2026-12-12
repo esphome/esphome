@@ -3,7 +3,7 @@ import esphome.codegen as cg
 from esphome.components import binary_sensor, uart
 import esphome.config_validation as cv
 from esphome.const import CONF_DATA, CONF_UART_ID
-from esphome.core import CORE, ID
+from esphome.core import ID, core_data_accessor
 import esphome.final_validate as fv
 from esphome.types import ConfigType
 
@@ -73,9 +73,8 @@ def _one_hub_per_bus(config: ConfigType) -> ConfigType:
 FINAL_VALIDATE_SCHEMA = _one_hub_per_bus
 
 
-def _hubs() -> dict[ID, cg.MockObj]:
-    """The hub of each bus, keyed by the bus id."""
-    return CORE.data.setdefault(DOMAIN, {})
+# The hub of each bus, keyed by the bus id
+_hubs = core_data_accessor(DOMAIN, dict[ID, cg.MockObj])
 
 
 async def _hub_for(config: ConfigType) -> cg.MockObj:

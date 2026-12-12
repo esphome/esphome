@@ -353,14 +353,14 @@ def test_capability_message_fields_keep_their_wire_numbers() -> None:
 
 def test_device_capabilities_rpc_requires_authentication() -> None:
     """The `device_capabilities` RPC must not set
-    `option (needs_authentication) = false;` (or set it to anything at all).
-    Leaving it unset makes it inherit needs_authentication = true, keeping
+    `option (needs_setup_connection) = false;` (or set it to anything at all).
+    Leaving it unset makes it inherit needs_setup_connection = true, keeping
     capability data behind authentication (and encryption, when configured).
     """
     body = _extract_rpc_body(PROTO_TEXT, "device_capabilities")
-    assert "needs_authentication" not in body, (
-        "rpc device_capabilities sets a `needs_authentication` option in "
-        "api.proto. It must stay unset so it inherits needs_authentication = "
+    assert "needs_setup_connection" not in body, (
+        "rpc device_capabilities sets a `needs_setup_connection` option in "
+        "api.proto. It must stay unset so it inherits needs_setup_connection = "
         "true; otherwise device capability data could be requested over an "
         "unauthenticated connection."
     )
@@ -444,10 +444,10 @@ def test_wizard_messages_are_compiled_out_without_a_wizard() -> None:
 
 def test_device_wizard_rpc_requires_authentication() -> None:
     """The wizard is only served on an authenticated connection, so the rpc
-    must not set `needs_authentication` and inherits the default of true.
+    must not set `needs_setup_connection` and inherits the default of true.
     """
     body = _extract_rpc_body(PROTO_TEXT, "device_wizard")
-    assert "needs_authentication" not in body
+    assert "needs_setup_connection" not in body
 
 
 def test_sendspin_pairing_token_messages_keep_their_wire_ids() -> None:
@@ -477,10 +477,10 @@ def test_sendspin_pairing_token_response_fields_keep_their_wire_numbers() -> Non
 
 def test_sendspin_pairing_token_rpc_requires_authentication() -> None:
     """The pairing token is a long-lived secret, so the rpc must not set
-    `needs_authentication` and inherits the default of true.
+    `needs_setup_connection` and inherits the default of true.
     """
     body = _extract_rpc_body(PROTO_TEXT, "sendspin_pairing_token")
-    assert "needs_authentication" not in body
+    assert "needs_setup_connection" not in body
 
 
 # ==================== Group C: advertised API version ====================
@@ -527,9 +527,9 @@ def test_crash_report_response_fields_keep_their_wire_numbers() -> None:
 
 
 def test_crash_report_rpc_requires_authentication() -> None:
-    """The rpc inherits the default of needs_authentication = true."""
+    """The rpc inherits the default of needs_setup_connection = true."""
     body = _extract_rpc_body(PROTO_TEXT, "crash_report")
-    assert "needs_authentication" not in body
+    assert "needs_setup_connection" not in body
 
 
 def test_api_version_minor_is_at_least_15() -> None:

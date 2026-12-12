@@ -1,3 +1,8 @@
+esphome:
+  on_boot:
+    then:
+      - component.update: openthread_eui64
+
 network:
   enable_ipv6: true
 
@@ -19,6 +24,7 @@ text_sensor:
     ext_addr:
       name: "Extended Address"
     eui64:
+      id: openthread_eui64
       name: "EUI64"
     network_name:
       name: "Network Name"

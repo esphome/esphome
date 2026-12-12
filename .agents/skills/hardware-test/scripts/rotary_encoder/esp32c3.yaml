@@ -1,0 +1,20 @@
+# ESP32-C3: no jumpers, GPIO3 and GPIO10 drive themselves (INPUT_OUTPUT); UART0 logger for CP2102N boards
+substitutions:
+  name: re-esp32c3
+  pin_a: GPIO3
+  pin_b: GPIO10
+  resolution: "2"
+  restore_mode: RESTORE_DEFAULT_ZERO
+esp32:
+  variant: esp32c3
+  board: esp32-c3-devkitm-1
+  framework:
+    type: esp-idf
+esphome:
+  build_flags:
+    - -DRE_DRV_A=3
+    - -DRE_DRV_B=10
+packages:
+  common: !include common.yaml
+logger:
+  hardware_uart: UART0

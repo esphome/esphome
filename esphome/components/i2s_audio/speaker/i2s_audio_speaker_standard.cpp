@@ -8,6 +8,7 @@
 #include "esphome/components/audio/audio.h"
 #include "esphome/components/audio/audio_transfer_buffer.h"
 
+#include "esphome/core/defines.h"
 #include "esphome/core/hal.h"
 #include "esphome/core/log.h"
 
@@ -20,8 +21,9 @@ namespace esphome::i2s_audio {
 
 ESPHOME_LOG_TAG(TAG, "i2s_audio.speaker.std");
 
-static constexpr uint32_t DMA_BUFFER_DURATION_MS = 10;
-static constexpr size_t DMA_BUFFERS_COUNT = 5;
+// Set by codegen: a shorter queue when code runs from PSRAM, as flash writes then do not stall the speaker task
+static constexpr uint32_t DMA_BUFFER_DURATION_MS = I2S_AUDIO_SPEAKER_DMA_BUFFER_DURATION_MS;
+static constexpr size_t DMA_BUFFERS_COUNT = I2S_AUDIO_SPEAKER_DMA_BUFFERS_COUNT;
 // ESP-IDF clamps each DMA descriptor to this many bytes when allocating the channel (see i2s_get_buf_size in
 // the I2S driver). Mirror its target-dependent selection so the requested dma_frame_num stays in range; the
 // speaker task reads the size actually allocated back from the driver rather than relying on this value.
@@ -38,11 +40,6 @@ static constexpr size_t I2S_EVENT_QUEUE_COUNT = DMA_BUFFERS_COUNT * 2;
 // DMA_BUFFER_DURATION_MS, so a multiple of that gives plenty of slack against scheduling jitter
 // without masking real failures.
 static constexpr TickType_t WRITE_TIMEOUT_TICKS = pdMS_TO_TICKS(DMA_BUFFER_DURATION_MS * (DMA_BUFFERS_COUNT + 1));
-#ifdef USE_ESP32_VARIANT_ESP32
-// Stack buffer that widened audio passes through on the original ESP32. Small enough for the speaker task's stack,
-// large enough that the extra i2s_channel_write calls cost little.
-static constexpr size_t WIDEN_BUFFER_BYTES = 512;
-#endif
 
 // Requested frames per DMA buffer for the given stream, clamped so the byte size stays within the ESP-IDF
 // maximum DMA descriptor size. This is only the value handed to the channel config: ESP-IDF may still adjust
@@ -82,6 +79,7 @@ void I2SAudioSpeaker::run_speaker_task() {
   // Stale records from the previous run would pair with the wrong DMA events
   xQueueReset(this->i2s_event_queue_);
   xQueueReset(this->write_records_queue_);
+  this->clear_lockstep_errors_();
 
   const uint32_t dma_buffers_duration_ms = DMA_BUFFER_DURATION_MS * DMA_BUFFERS_COUNT;
   // Ensure ring buffer duration is at least the duration of all DMA buffers
@@ -129,12 +127,14 @@ void I2SAudioSpeaker::run_speaker_task() {
 
   std::unique_ptr<audio::RingBufferAudioSource> audio_source;
 
-  // Pre-zeroed buffer used to silence-pad each DMA descriptor whenever real audio doesn't fully fill it.
-  RAMAllocator<uint8_t> silence_allocator;
-  uint8_t *silence_buffer = silence_allocator.allocate(dma_buffer_bytes);
+  // Assembles a DMA buffer that cannot be written straight from the ring buffer, so it still goes out in one write
+  RAMAllocator<uint8_t> staging_allocator(RAMAllocator<uint8_t>::PREFER_INTERNAL);
+  uint8_t *staging_buffer = staging_allocator.allocate(dma_buffer_bytes);
+  // Staging bytes that may be non-zero; everything past them is silence
+  size_t staging_dirty_bytes = 0;
 
-  if (silence_buffer != nullptr) {
-    memset(silence_buffer, 0, dma_buffer_bytes);
+  if (staging_buffer != nullptr) {
+    memset(staging_buffer, 0, dma_buffer_bytes);
 
     std::shared_ptr<ring_buffer::RingBuffer> temp_ring_buffer = ring_buffer::RingBuffer::create(ring_buffer_size);
     audio_source = audio::RingBufferAudioSource::create(temp_ring_buffer, dma_buffer_input_bytes,
@@ -150,9 +150,11 @@ void I2SAudioSpeaker::run_speaker_task() {
   // Preload every DMA descriptor with silence and push a matching zero-real-frames record per buffer, so every
   // on_sent event has a write record from the start. Runs with the channel disabled: at startup and after a resync.
   auto preload_silence = [&]() -> bool {
+    memset(staging_buffer, 0, staging_dirty_bytes);
+    staging_dirty_bytes = 0;
     for (size_t i = 0; i < DMA_BUFFERS_COUNT; i++) {
       size_t bytes_loaded = 0;
-      esp_err_t err = i2s_channel_preload_data(this->tx_handle_, silence_buffer, dma_buffer_bytes, &bytes_loaded);
+      esp_err_t err = i2s_channel_preload_data(this->tx_handle_, staging_buffer, dma_buffer_bytes, &bytes_loaded);
       if (err != ESP_OK || bytes_loaded != dma_buffer_bytes) {
         ESP_LOGV(TAG, "Failed to preload silence into DMA buffer %u (err=%d, loaded=%u)", (unsigned) i, (int) err,
                  (unsigned) bytes_loaded);
@@ -230,8 +232,7 @@ void I2SAudioSpeaker::run_speaker_task() {
         break;
       }
 
-      if (event_group_bits & SpeakerEventGroupBits::ERR_DROPPED_EVENT) {
-        ESP_LOGE(TAG, "ISR event queue overflow, resyncing DMA lockstep");
+      if (this->take_lockstep_error_()) {
         resync_needed = true;
       }
       if (resync_needed) {
@@ -251,7 +252,8 @@ void I2SAudioSpeaker::run_speaker_task() {
       // iteration alongside exactly one DMA-buffer-sized write).
       int64_t write_timestamp;
       bool lockstep_broken = false;
-      while (xQueueReceive(this->i2s_event_queue_, &write_timestamp, 0)) {
+      // Records leave before their events, so the ISR's depth check can only err towards a false alarm
+      while (xQueuePeek(this->i2s_event_queue_, &write_timestamp, 0)) {
         uint32_t real_frames = 0;
         if (xQueueReceive(this->write_records_queue_, &real_frames, 0) != pdTRUE) {
           // Should never happen: would indicate the lockstep invariant is broken.
@@ -259,6 +261,7 @@ void I2SAudioSpeaker::run_speaker_task() {
           lockstep_broken = true;
           break;
         }
+        xQueueReceive(this->i2s_event_queue_, &write_timestamp, 0);
         if (real_frames > 0) {
           pending_real_buffers--;
           // Real audio is packed at the start of each DMA buffer with any silence padding on the
@@ -285,17 +288,19 @@ void I2SAudioSpeaker::run_speaker_task() {
         break;
       }
 
-      // Compose exactly one DMA buffer's worth: drain as much real audio as the source currently
-      // exposes (may take multiple fill() calls when crossing a ring buffer wrap), then pad any
-      // remainder with silence. All writes pack into the next free DMA descriptor in order, so the
-      // descriptor ends up holding [real audio][silence padding]. ``bytes_written_total`` counts
-      // output-format bytes so it tracks how full the DMA buffer is regardless of any narrowing.
-      size_t bytes_written_total = 0;
+      // Compose exactly one DMA buffer and hand it to the driver in a single write. ESP-IDF drops a part-filled buffer
+      // when a later write starts while it is nearly out of free buffers, which would split this buffer across two
+      // and shift the lockstep unnoticed. A full buffer of source audio that needs no widening is written straight
+      // from the ring buffer; anything else is assembled in the staging buffer, padded with silence.
+      size_t staged_bytes = 0;
       uint32_t real_frames_total = 0;
-      bool partial_write_failure = false;
+      bool written_direct = false;
+      size_t bw = 0;
 
-      if (!this->pause_state_) {
-        while (bytes_written_total < dma_buffer_bytes) {
+      const bool idle = this->leave_idle_if_needed_(event_group_bits, *audio_source);
+
+      if (!this->pause_state_ && !idle) {
+        while (staged_bytes < dma_buffer_bytes) {
           size_t bytes_read = audio_source->fill(pdMS_TO_TICKS(DMA_BUFFER_DURATION_MS) / 2);
           if (bytes_read > 0) {
             // Apply volume at the input bit depth, before any narrowing, so the full precision is scaled.
@@ -306,8 +311,7 @@ void I2SAudioSpeaker::run_speaker_task() {
           // Convert as many whole frames as fit in the remaining DMA space, bounded by what the source
           // currently exposes. Frame counts are shared between input and output; only the byte widths differ.
           uint32_t frames_available = this->current_stream_info_.bytes_to_frames(audio_source->available());
-          const uint32_t frames_room =
-              this->output_stream_info_.bytes_to_frames(dma_buffer_bytes - bytes_written_total);
+          const uint32_t frames_room = this->output_stream_info_.bytes_to_frames(dma_buffer_bytes - staged_bytes);
           uint32_t padding_frames = 0;
           if (pair_aligned && frames_available == 0 && frames_room >= 2 && !audio_source->has_buffered_data()) {
             // Silence padding follows, so write a held half pair now with a silent partner rather than strand it.
@@ -321,8 +325,7 @@ void I2SAudioSpeaker::run_speaker_task() {
           }
           const uint32_t frames_to_write = std::min(frames_available, frames_room);
           if (frames_to_write == 0) {
-            // Ring buffer has nothing more to hand over right now; pad the rest of this DMA buffer
-            // with silence so the lockstep invariant (one write per iteration) is preserved.
+            // Ring buffer has nothing more to hand over right now; the rest of this DMA buffer is silence.
             break;
           }
 
@@ -330,13 +333,11 @@ void I2SAudioSpeaker::run_speaker_task() {
           const size_t output_bytes = this->output_stream_info_.frames_to_bytes(frames_to_write);
 
           uint8_t *chunk = audio_source->mutable_data();
-          size_t bw = 0;
+          bool direct = staged_bytes == 0 && output_bytes == dma_buffer_bytes;
 #ifdef USE_ESP32_VARIANT_ESP32
-          if (widening) {
-            bw = this->write_widened_(chunk, frames_to_write);
-          } else
+          direct = direct && !widening;
 #endif
-          {
+          if (direct) {
             if (narrowing) {
               // Narrow the bit depth in place: output exactly aliases input with the same channel count and a
               // smaller width, which copy_frames handles as a single forward pass. Only the frames about to be
@@ -346,22 +347,22 @@ void I2SAudioSpeaker::run_speaker_task() {
             }
             this->swap_esp32_mono_samples_(chunk, output_bytes);
             i2s_channel_write(this->tx_handle_, chunk, output_bytes, &bw, WRITE_TIMEOUT_TICKS);
-          }
-          if (bw != output_bytes) {
-            // A short write breaks DMA descriptor alignment for every subsequent event. Drop the chunk rather
-            // than retry it: it may already have been converted in place.
-            ESP_LOGE(TAG, "Partial DMA write (%u of %u bytes), resyncing DMA lockstep", (unsigned) bw,
-                     (unsigned) output_bytes);
-            audio_source->consume(input_bytes);
-            real_frames_total += frames_to_write - padding_frames;
-            partial_write_failure = true;
-            break;
+            written_direct = true;
+          } else {
+            uint8_t *staged = staging_buffer + staged_bytes;
+            if (input_bytes_per_sample == output_bytes_per_sample) {
+              memcpy(staged, chunk, output_bytes);
+            } else {
+              esp_audio_libs::pcm_convert::copy_frames(chunk, staged, input_bytes_per_sample, channels,
+                                                       output_bytes_per_sample, channels, frames_to_write);
+            }
+            this->swap_esp32_mono_samples_(staged, output_bytes);
+            staged_bytes += output_bytes;
           }
           audio_source->consume(input_bytes);
-          bytes_written_total += output_bytes;
           real_frames_total += frames_to_write - padding_frames;
-          if (padding_frames > 0) {
-            // The source was already empty; skip waiting on another fill() before the silence padding
+          if (written_direct || padding_frames > 0) {
+            // A padded pair means the source was already empty; skip waiting on another fill()
             break;
           }
         }
@@ -370,24 +371,21 @@ void I2SAudioSpeaker::run_speaker_task() {
         }
       }
 
-      if (partial_write_failure) {
+      if (!written_direct) {
+        // Silence past the audio: zero only what an earlier buffer left there
+        if (staging_dirty_bytes > staged_bytes) {
+          memset(staging_buffer + staged_bytes, 0, staging_dirty_bytes - staged_bytes);
+        }
+        staging_dirty_bytes = staged_bytes;
+        i2s_channel_write(this->tx_handle_, staging_buffer, dma_buffer_bytes, &bw, WRITE_TIMEOUT_TICKS);
+      }
+      if (bw != dma_buffer_bytes) {
+        // A short write breaks DMA descriptor alignment for every subsequent event.
+        ESP_LOGE(TAG, "Partial DMA write (%u of %u bytes), resyncing DMA lockstep", (unsigned) bw,
+                 (unsigned) dma_buffer_bytes);
         unrecorded_frames += real_frames_total;
         resync_needed = true;
         continue;
-      }
-
-      const size_t silence_bytes = dma_buffer_bytes - bytes_written_total;
-      if (silence_bytes > 0) {
-        size_t bw = 0;
-        i2s_channel_write(this->tx_handle_, silence_buffer, silence_bytes, &bw, WRITE_TIMEOUT_TICKS);
-        if (bw != silence_bytes) {
-          // Same descriptor-alignment hazard as a partial real-audio write.
-          ESP_LOGE(TAG, "Partial DMA write (%u of %u bytes), resyncing DMA lockstep", (unsigned) bw,
-                   (unsigned) silence_bytes);
-          unrecorded_frames += real_frames_total;
-          resync_needed = true;
-          continue;
-        }
       }
 
       // Push the matching write record. Capacity headroom in I2S_EVENT_QUEUE_COUNT guarantees this
@@ -402,16 +400,22 @@ void I2SAudioSpeaker::run_speaker_task() {
       if (real_frames_total > 0) {
         pending_real_buffers++;
       }
+
+      // A finishing speaker stops instead of going idle
+      if (!idle && !stop_gracefully) {
+        this->enter_idle_if_drained_(pending_real_buffers, *audio_source);
+      }
     }
   }
 
+  xEventGroupClearBits(this->event_group_, SpeakerEventGroupBits::TASK_IDLE);
   xEventGroupSetBits(this->event_group_, SpeakerEventGroupBits::TASK_STOPPING);
 
   audio_source.reset();
 
-  if (silence_buffer != nullptr) {
-    silence_allocator.deallocate(silence_buffer, dma_buffer_bytes);
-    silence_buffer = nullptr;
+  if (staging_buffer != nullptr) {
+    staging_allocator.deallocate(staging_buffer, dma_buffer_bytes);
+    staging_buffer = nullptr;
   }
 
   xEventGroupSetBits(this->event_group_, SpeakerEventGroupBits::TASK_STOPPED);
@@ -506,6 +510,11 @@ audio::AudioStreamInfo I2SAudioSpeaker::full_duplex_stream_info_() const {
 
 void I2SAudioSpeaker::build_full_duplex_config(i2s_chan_config_t &chan_cfg, i2s_std_config_t &std_cfg) {
   this->build_i2s_config_(this->full_duplex_stream_info_(), chan_cfg, std_cfg);
+#ifdef USE_ESP32_VARIANT_ESP32
+  // The microphone shares this frame count. Its 16-bit mono buffers must be whole 32-bit words, so that each one holds
+  // whole pairs for the sample swap.
+  chan_cfg.dma_frame_num &= ~1U;
+#endif
 }
 #endif  // USE_I2S_AUDIO_FULL_DUPLEX
 
@@ -589,35 +598,6 @@ uint8_t I2SAudioSpeaker::slot_memory_bits_() const {
 #endif
   return static_cast<uint8_t>(this->slot_bit_width_);
 }
-
-#ifdef USE_ESP32_VARIANT_ESP32
-size_t I2SAudioSpeaker::write_widened_(const uint8_t *input, uint32_t frames) {
-  alignas(4) uint8_t widened[WIDEN_BUFFER_BYTES];
-  const uint8_t channels = this->current_stream_info_.get_channels();
-  const uint8_t input_bytes_per_sample = this->current_stream_info_.get_bits_per_sample() / 8;
-  const uint8_t output_bytes_per_sample = this->output_stream_info_.get_bits_per_sample() / 8;
-  const uint32_t frames_per_pass = WIDEN_BUFFER_BYTES / this->output_stream_info_.frames_to_bytes(1);
-
-  size_t bytes_written = 0;
-  while (frames > 0) {
-    const uint32_t pass_frames = std::min(frames, frames_per_pass);
-    esp_audio_libs::pcm_convert::copy_frames(input, widened, input_bytes_per_sample, channels, output_bytes_per_sample,
-                                             channels, pass_frames);
-    const size_t pass_bytes = this->output_stream_info_.frames_to_bytes(pass_frames);
-    // 8-bit mono widened to 16-bit mono needs the pair swap; passes hold whole pairs since writes are pair-aligned
-    this->swap_esp32_mono_samples_(widened, pass_bytes);
-    size_t bw = 0;
-    i2s_channel_write(this->tx_handle_, widened, pass_bytes, &bw, WRITE_TIMEOUT_TICKS);
-    bytes_written += bw;
-    if (bw != pass_bytes) {
-      break;
-    }
-    input += this->current_stream_info_.frames_to_bytes(pass_frames);
-    frames -= pass_frames;
-  }
-  return bytes_written;
-}
-#endif  // USE_ESP32_VARIANT_ESP32
 
 }  // namespace esphome::i2s_audio
 

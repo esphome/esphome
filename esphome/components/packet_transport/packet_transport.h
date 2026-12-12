@@ -105,7 +105,7 @@ class PacketTransport : public PollingComponent {
   void set_encryption_key(std::vector<uint8_t> key) { this->encryption_key_ = std::move(key); }
   void set_rolling_code_enable(bool enable) { this->rolling_code_enable_ = enable; }
   void set_ping_pong_enable(bool enable) { this->ping_pong_enable_ = enable; }
-  void set_ping_pong_recycle_time(uint32_t recycle_time) { this->ping_pong_recyle_time_ = recycle_time; }
+  void set_ping_pong_recycle_time(uint32_t recycle_time) { this->ping_pong_recycle_time_ = recycle_time; }
   void set_provider_encryption(const char *name, std::vector<uint8_t> key) {
     this->providers_[name].encryption_key = std::move(key);
   }
@@ -120,10 +120,14 @@ class PacketTransport : public PollingComponent {
   // child classes must implement this
   virtual void send_packet(const std::vector<uint8_t> &buf) const = 0;
   virtual size_t get_max_packet_size() = 0;
+  // Largest packet that can arrive while the transport runs; sizes the decrypt buffer. Override where
+  // get_max_packet_size() changes at runtime.
+  virtual size_t get_max_receive_size() { return this->get_max_packet_size(); }
   virtual bool should_send() { return true; }
 
   // to be called by child classes when a data packet is received.
   void process_(std::span<const uint8_t> data);
+  bool init_decrypt_buffer_();
   void send_data_(bool all);
   void flush_();
   void add_data_(uint8_t key, const char *id, float data);
@@ -137,14 +141,18 @@ class PacketTransport : public PollingComponent {
   uint32_t rolling_code_[2]{};
   bool rolling_code_enable_{};
   bool ping_pong_enable_{};
-  uint32_t ping_pong_recyle_time_{};
+  uint32_t ping_pong_recycle_time_{};
   uint32_t last_key_time_{};
   bool resend_ping_key_{};
   bool is_provider_{};
+  // Words in decrypt_buffer_, allocated in setup() when a provider is encrypted
+  uint16_t decrypt_words_{};
   const char *name_{};
   ESPPreferenceObject pref_{};
 
   std::vector<uint8_t> encryption_key_{};
+  // Received packets are decrypted here, never in the caller's buffer, which other listeners also read
+  RAMUniquePtr<uint32_t[]> decrypt_buffer_;
 
 #ifdef USE_SENSOR
   StaticFixedVector<Sensor> sensors_;

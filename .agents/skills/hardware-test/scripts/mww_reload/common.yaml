@@ -1,0 +1,280 @@
+# ESP32-S3-BOX-3 microWakeWord reload bench: okay_nabu and hey_jarvis, on-device WAVs played on its own speaker,
+# mwwpeek.hpp stream state peeks, cycle and warm scripts, gap and play_after numbers. Run mkwav.sh first.
+esphome:
+  name: ${name}
+  includes:
+    - mwwpeek.hpp
+  on_boot:
+    - priority: -100
+      then:
+        - lambda: ESP_LOGI("test", "BOOTMARK name=${name}");
+        - micro_wake_word.start:
+esp32:
+  board: esp32s3box
+  flash_size: 16MB
+  cpu_frequency: 240MHz
+  framework:
+    type: esp-idf
+psram:
+  mode: octal
+  speed: 80MHz
+logger:
+  hardware_uart: USB_SERIAL_JTAG
+  level: DEBUG
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  power_save_mode: none
+api:
+  reboot_timeout: 0s
+ota:
+  - platform: esphome
+
+i2c:
+  - id: bsp_bus
+    scl: GPIO18
+    sda: GPIO8
+i2s_audio:
+  - id: i2s_audio_bus
+    i2s_lrclk_pin: GPIO45
+    i2s_bclk_pin: GPIO17
+    i2s_mclk_pin: GPIO2
+    full_duplex: true
+audio_adc:
+  - platform: es7210
+    id: es7210_adc
+    i2c_id: bsp_bus
+    bits_per_sample: 16bit
+    sample_rate: 16000
+audio_dac:
+  - platform: es8311
+    id: es8311_dac
+    i2c_id: bsp_bus
+    bits_per_sample: 16bit
+    sample_rate: 16000
+speaker:
+  - platform: i2s_audio
+    id: box_speaker
+    i2s_audio_id: i2s_audio_bus
+    i2s_dout_pin: GPIO15
+    dac_type: external
+    sample_rate: 16000
+    bits_per_sample: 16bit
+    channel: mono
+    audio_dac: es8311_dac
+switch:
+  - platform: gpio
+    pin: GPIO46
+    id: speaker_enable
+    restore_mode: ALWAYS_ON
+media_player:
+  - platform: speaker
+    id: box_player
+    announcement_pipeline:
+      speaker: box_speaker
+      format: NONE
+    buffer_size: 100000
+    volume_initial: ${vol}
+    volume_max: 1.0
+    task_stack_in_psram: true
+    files:
+      - id: f_nabu
+        file: nabu.wav
+      - id: f_jarvis
+        file: jarvis.wav
+      - id: f_other
+        file: other.wav
+microphone:
+  - platform: i2s_audio
+    id: box_mic
+    i2s_audio_id: i2s_audio_bus
+    sample_rate: 16000
+    i2s_din_pin: GPIO16
+    bits_per_sample: 16bit
+    adc_type: external
+    channel: stereo
+
+micro_wake_word:
+  id: mww
+  microphone:
+    microphone: box_mic
+    channels: ${mww_ch}
+  stop_after_detection: false
+  models:
+    - model: okay_nabu
+      id: nabu_model
+    - model: hey_jarvis
+      id: jarvis_model
+  on_wake_word_detected:
+    - lambda: |-
+        ESP_LOGI("mwwtest", "DETECTED '%s' t=%u", wake_word.c_str(), (unsigned) millis());
+
+globals:
+  - id: gap_ms
+    type: int
+    initial_value: "200"
+  - id: play_after
+    type: int
+    initial_value: "0"
+
+script:
+  - id: cycle_nabu
+    mode: single
+    then:
+      - lambda: ESP_LOGI("mwwtest", "CYCLE_START t=%u", (unsigned) millis());
+      - micro_wake_word.disable_model: nabu_model
+      - wait_until:
+          condition:
+            lambda: return !mwwpeek::Peek::loaded(id(nabu_model)) || !id(mww).is_running();
+          timeout: 2s
+      - lambda: mwwpeek::after_unload(id(nabu_model), "nabu");
+      - delay: !lambda return id(gap_ms);
+      - lambda: mwwpeek::enable(id(nabu_model), "nabu");
+      - if:
+          condition:
+            lambda: return id(play_after) != 0;
+          then:
+            - script.execute: say_nabu
+            - delay: 3s
+            - script.execute: say_nabu
+  - id: say_nabu
+    then:
+      - lambda: ESP_LOGI("mwwtest", "SAY nabu t=%u", (unsigned) millis());
+      - media_player.speaker.play_on_device_media_file:
+          id: box_player
+          media_file: f_nabu
+          announcement: true
+  - id: say_jarvis
+    then:
+      - lambda: ESP_LOGI("mwwtest", "SAY jarvis t=%u", (unsigned) millis());
+      - media_player.speaker.play_on_device_media_file:
+          id: box_player
+          media_file: f_jarvis
+          announcement: true
+  - id: say_other
+    then:
+      - lambda: ESP_LOGI("mwwtest", "SAY other t=%u", (unsigned) millis());
+      - media_player.speaker.play_on_device_media_file:
+          id: box_player
+          media_file: f_other
+          announcement: true
+  - id: warm_cycle
+    mode: single
+    then:
+      - lambda: ESP_LOGI("mwwtest", "WARM_START t=%u", (unsigned) millis());
+      - micro_wake_word.stop:
+      - wait_until:
+          condition:
+            lambda: return !id(mww).is_running();
+          timeout: 5s
+      - micro_wake_word.start:
+      - wait_until:
+          condition:
+            lambda: return mwwpeek::Peek::loaded(id(nabu_model));
+          timeout: 5s
+      - delay: !lambda return id(gap_ms);
+      - micro_wake_word.disable_model: nabu_model
+      - wait_until:
+          condition:
+            lambda: return !mwwpeek::Peek::loaded(id(nabu_model));
+          timeout: 2s
+      - lambda: mwwpeek::after_unload(id(nabu_model), "nabu-warm");
+      - delay: 100ms
+      - lambda: mwwpeek::enable(id(nabu_model), "nabu-warm");
+
+button:
+  - platform: template
+    name: say_nabu
+    on_press:
+      - script.execute: say_nabu
+  - platform: template
+    name: say_jarvis
+    on_press:
+      - script.execute: say_jarvis
+  - platform: template
+    name: say_other
+    on_press:
+      - script.execute: say_other
+  - platform: template
+    name: cycle_nabu
+    on_press:
+      - script.execute: cycle_nabu
+  - platform: template
+    name: warm_cycle
+    on_press:
+      - script.execute: warm_cycle
+  - platform: template
+    name: disable_nabu
+    on_press:
+      - micro_wake_word.disable_model: nabu_model
+  - platform: template
+    name: enable_nabu
+    on_press:
+      - lambda: mwwpeek::enable(id(nabu_model), "nabu");
+  - platform: template
+    name: disable_jarvis
+    on_press:
+      - micro_wake_word.disable_model: jarvis_model
+  - platform: template
+    name: enable_jarvis
+    on_press:
+      - micro_wake_word.enable_model: jarvis_model
+  - platform: template
+    name: mww_stop
+    on_press:
+      - micro_wake_word.stop:
+  - platform: template
+    name: mww_start
+    on_press:
+      - micro_wake_word.start:
+  - platform: template
+    name: peek
+    on_press:
+      - lambda: |-
+          mwwpeek::state(id(nabu_model), "nabu");
+          mwwpeek::state(id(jarvis_model), "jarvis");
+          mwwpeek::heap();
+number:
+  - platform: template
+    name: play_after
+    min_value: 0
+    max_value: 1
+    step: 1
+    optimistic: true
+    initial_value: 0
+    on_value:
+      - lambda: id(play_after) = (int) x;
+  - platform: template
+    name: gap_ms
+    min_value: 0
+    max_value: 10000
+    step: 1
+    optimistic: true
+    initial_value: 200
+    on_value:
+      - lambda: id(gap_ms) = (int) x;
+sensor:
+  - platform: sound_level
+    microphone:
+      microphone: box_mic
+      channels: 0
+    passive: true
+    measurement_duration: 1000ms
+    peak:
+      name: peak0
+      on_value:
+        - lambda: 'ESP_LOGI("lvl", "PEAK0 %.1f", x);'
+  - platform: sound_level
+    microphone:
+      microphone: box_mic
+      channels: 1
+    passive: true
+    measurement_duration: 1000ms
+    peak:
+      name: peak1
+      on_value:
+        - lambda: 'ESP_LOGI("lvl", "PEAK1 %.1f", x);'
+interval:
+  - interval: 30s
+    then:
+      - lambda: mwwpeek::heap();

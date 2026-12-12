@@ -49,9 +49,6 @@ static constexpr uint16_t SAMPLE_RATE = 16000;
 PROGMEM_STRING_TABLE(RtttlStateStrings, "State::STOPPED", "State::INIT", "State::STARTING", "State::RUNNING",
                      "State::STOPPING", "UNKNOWN");
 
-static const LogString *state_to_string(State state) {
-  return RtttlStateStrings::get_log_str(static_cast<uint8_t>(state), RtttlStateStrings::LAST_INDEX);
-}
 #endif  // ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_VERBOSE
 
 static uint8_t note_index_from_char(char note) {
@@ -111,8 +108,16 @@ void Rtttl::loop() {
         return;
       }
     } else if (this->state_ == State::INIT) {
-      if (this->speaker_->is_stopped()) {
-        audio::AudioStreamInfo audio_stream_info = audio::AudioStreamInfo(16, 1, SAMPLE_RATE);
+      const audio::AudioStreamInfo audio_stream_info(16, 1, SAMPLE_RATE);
+      if (this->speaker_->is_played_out()) {
+        // A running speaker cannot change its format, so stop it first when the format differs
+        if (this->speaker_->get_audio_stream_info() == audio_stream_info) {
+          this->speaker_->set_volume(this->gain_);
+          this->set_state_(State::RUNNING);
+        } else {
+          this->speaker_->finish();
+        }
+      } else if (this->speaker_->is_stopped()) {
         this->speaker_->set_audio_stream_info(audio_stream_info);
         this->speaker_->set_volume(this->gain_);
         this->speaker_->start();
@@ -122,8 +127,11 @@ void Rtttl::loop() {
       if (this->speaker_->is_running()) {
         this->set_state_(State::RUNNING);
       }
+    } else if (this->state_ == State::RUNNING && this->speaker_->is_stopped()) {
+      // Something else stopped the speaker; start it again and go on with the current note
+      this->set_state_(State::INIT);
     }
-    if (!this->speaker_->is_running()) {
+    if (this->state_ != State::RUNNING || !this->speaker_->is_running()) {
       return;
     }
     if (this->samples_sent_ != this->samples_count_) {
@@ -504,8 +512,8 @@ void Rtttl::finish_() {
 void Rtttl::set_state_(State state) {
   State old_state = this->state_;
   this->state_ = state;
-  ESP_LOGV(TAG, "State changed from %s to %s", LOG_STR_ARG(state_to_string(old_state)),
-           LOG_STR_ARG(state_to_string(state)));
+  ESP_LOGV(TAG, "State changed from %s to %s", LOG_STR_ARG(RtttlStateStrings::get_log_str(old_state)),
+           LOG_STR_ARG(RtttlStateStrings::get_log_str(state)));
 
   // Clear loop_done when transitioning from `State::STOPPED` to any other state
   if (state == State::STOPPED) {

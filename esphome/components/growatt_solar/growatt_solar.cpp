@@ -46,8 +46,8 @@ void GrowattSolar::on_read_input_registers(uint16_t start_address, std::span<con
       publish_1_reg_sensor_state(this->pvs_[1].current_sensor_, RTU_PV2_CURRENT, ONE_DEC_UNIT);
       publish_2_reg_sensor_state(this->pvs_[1].active_power_sensor_, RTU_PV2_ACTIVE_POWER, ONE_DEC_UNIT);
 
-      publish_2_reg_sensor_state(this->grid_active_power_sensor_, RTU_GRID_ACTIVE_POWER, ONE_DEC_UNIT);
-      publish_1_reg_sensor_state(this->grid_frequency_sensor_, RTU_GRID_FREQUENCY, TWO_DEC_UNIT);
+      publish_2_reg_sensor_state(this->active_power_sensor_, RTU_GRID_ACTIVE_POWER, ONE_DEC_UNIT);
+      publish_1_reg_sensor_state(this->frequency_sensor_, RTU_GRID_FREQUENCY, TWO_DEC_UNIT);
 
       publish_1_reg_sensor_state(this->phases_[0].voltage_sensor_, RTU_PHASE1_VOLTAGE, ONE_DEC_UNIT);
       publish_1_reg_sensor_state(this->phases_[0].current_sensor_, RTU_PHASE1_CURRENT, ONE_DEC_UNIT);
@@ -61,7 +61,7 @@ void GrowattSolar::on_read_input_registers(uint16_t start_address, std::span<con
       publish_1_reg_sensor_state(this->phases_[2].current_sensor_, RTU_PHASE3_CURRENT, ONE_DEC_UNIT);
       publish_2_reg_sensor_state(this->phases_[2].active_power_sensor_, RTU_PHASE3_ACTIVE_POWER, ONE_DEC_UNIT);
 
-      publish_2_reg_sensor_state(this->today_production_sensor_, RTU_TODAY_PRODUCTION, ONE_DEC_UNIT);
+      publish_2_reg_sensor_state(this->energy_production_day_sensor_, RTU_TODAY_PRODUCTION, ONE_DEC_UNIT);
       publish_2_reg_sensor_state(this->total_energy_production_sensor_, RTU_TOTAL_ENERGY_PRODUCTION, ONE_DEC_UNIT);
 
       publish_1_reg_sensor_state(this->inverter_module_temp_sensor_, RTU_INVERTER_MODULE_TEMP, ONE_DEC_UNIT);
@@ -80,8 +80,8 @@ void GrowattSolar::on_read_input_registers(uint16_t start_address, std::span<con
       publish_1_reg_sensor_state(this->pvs_[1].current_sensor_, RTU2_PV2_CURRENT, ONE_DEC_UNIT);
       publish_2_reg_sensor_state(this->pvs_[1].active_power_sensor_, RTU2_PV2_ACTIVE_POWER, ONE_DEC_UNIT);
 
-      publish_2_reg_sensor_state(this->grid_active_power_sensor_, RTU2_GRID_ACTIVE_POWER, ONE_DEC_UNIT);
-      publish_1_reg_sensor_state(this->grid_frequency_sensor_, RTU2_GRID_FREQUENCY, TWO_DEC_UNIT);
+      publish_2_reg_sensor_state(this->active_power_sensor_, RTU2_GRID_ACTIVE_POWER, ONE_DEC_UNIT);
+      publish_1_reg_sensor_state(this->frequency_sensor_, RTU2_GRID_FREQUENCY, TWO_DEC_UNIT);
 
       publish_1_reg_sensor_state(this->phases_[0].voltage_sensor_, RTU2_PHASE1_VOLTAGE, ONE_DEC_UNIT);
       publish_1_reg_sensor_state(this->phases_[0].current_sensor_, RTU2_PHASE1_CURRENT, ONE_DEC_UNIT);
@@ -95,7 +95,7 @@ void GrowattSolar::on_read_input_registers(uint16_t start_address, std::span<con
       publish_1_reg_sensor_state(this->phases_[2].current_sensor_, RTU2_PHASE3_CURRENT, ONE_DEC_UNIT);
       publish_2_reg_sensor_state(this->phases_[2].active_power_sensor_, RTU2_PHASE3_ACTIVE_POWER, ONE_DEC_UNIT);
 
-      publish_2_reg_sensor_state(this->today_production_sensor_, RTU2_TODAY_PRODUCTION, ONE_DEC_UNIT);
+      publish_2_reg_sensor_state(this->energy_production_day_sensor_, RTU2_TODAY_PRODUCTION, ONE_DEC_UNIT);
       publish_2_reg_sensor_state(this->total_energy_production_sensor_, RTU2_TOTAL_ENERGY_PRODUCTION, ONE_DEC_UNIT);
 
       publish_1_reg_sensor_state(this->inverter_module_temp_sensor_, RTU2_INVERTER_MODULE_TEMP, ONE_DEC_UNIT);

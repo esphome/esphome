@@ -59,16 +59,11 @@ CONFIG_SCHEMA = cv.Schema(
 async def to_code(config):
     hub = await cg.get_variable(config[CONF_FINGERPRINT_GROW_ID])
 
-    for key in [
+    await sensor.sub_sensors(config, hub=hub).each(
         CONF_FINGERPRINT_COUNT,
         CONF_STATUS,
         CONF_CAPACITY,
         CONF_SECURITY_LEVEL,
         CONF_LAST_FINGER_ID,
         CONF_LAST_CONFIDENCE,
-    ]:
-        if key not in config:
-            continue
-        conf = config[key]
-        sens = await sensor.new_sensor(conf)
-        cg.add(getattr(hub, f"set_{key}_sensor")(sens))
+    )

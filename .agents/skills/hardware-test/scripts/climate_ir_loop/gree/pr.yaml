@@ -1,0 +1,6 @@
+# Every model plus the YAA1FB8 entities, 250 ms receiver idle (plans pr, warn, base).
+substitutions: {name: gree-pr, idle: 250ms}
+packages:
+  common: !include common.yaml
+  others: !include others.yaml
+  yaa: !include yaa.yaml

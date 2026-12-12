@@ -306,10 +306,15 @@ APPLY_ENTITY = ApplyEntity(
 
 
 def sub_switches(
-    config: ConfigType, *, parent: MockObj | ID | None = None
+    config: ConfigType,
+    *,
+    parent: MockObj | ID | None = None,
+    hub: MockObj | ID | None = None,
 ) -> SubEntities:
     """Return a SubEntities bound to new_switch; ``apply`` statements can use ``entity`` and ``state``."""
-    return SubEntities(new_switch, config, parent, APPLY_ENTITY)
+    return SubEntities(
+        new_switch, config, parent, APPLY_ENTITY, hub=hub, domain="switch"
+    )
 
 
 SWITCH_ACTION_SCHEMA = maybe_simple_id(

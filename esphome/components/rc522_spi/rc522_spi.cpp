@@ -26,11 +26,8 @@ void RC522Spi::dump_config() {
  */
 uint8_t RC522Spi::pcd_read_register(PcdRegister reg  ///< The register to read from. One of the PCD_Register enums.
 ) {
-  uint8_t value;
-  enable();
-  transfer_byte(0x80 | reg);
-  value = read_byte();
-  disable();
+  // MSB == 1 is for reading. LSB is not used in address. Datasheet section 8.1.2.3.
+  const uint8_t value = this->read_register(0x80 | reg);
   ESP_LOGVV(TAG, "read_register_(%d) -> %d", reg, value);
   return value;
 }
@@ -99,11 +96,8 @@ void RC522Spi::pcd_read_register(PcdRegister reg,  ///< The register to read fro
 void RC522Spi::pcd_write_register(PcdRegister reg,  ///< The register to write to. One of the PCD_Register enums.
                                   uint8_t value     ///< The value to write.
 ) {
-  enable();
   // MSB == 0 is for writing. LSB is not used in address. Datasheet section 8.1.2.3.
-  transfer_byte(reg);
-  transfer_byte(value);
-  disable();
+  this->write_register(reg, value);
 }
 
 /**
@@ -120,18 +114,13 @@ void RC522Spi::pcd_write_register(PcdRegister reg,  ///< The register to write t
   char cstrb[20];
 #endif
 
-  enable();
-  transfer_byte(reg);
-
-  for (uint8_t index = 0; index < count; index++) {
-    transfer_byte(values[index]);
-
+  this->write_registers(reg, values, count);
 #ifdef ESPHOME_LOG_HAS_VERY_VERBOSE
+  for (uint8_t index = 0; index < count; index++) {
     buf_append_printf(cstrb, sizeof(cstrb), 0, " %x", values[index]);
     buf.append(cstrb);
-#endif
   }
-  disable();
+#endif
   ESP_LOGVV(TAG, "write_register_(%d, %d) -> %s", reg, count, buf.c_str());
 }
 

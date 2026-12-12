@@ -59,47 +59,34 @@ void BL0940::update() {
   this->write_byte(BL0940_FULL_PACKET);
 }
 
-void BL0940::setup() {
-#ifdef USE_NUMBER
-  // add calibration callbacks
-  if (this->voltage_calibration_number_ != nullptr) {
-    this->voltage_calibration_number_->add_on_state_callback(
-        [this](float state) { this->voltage_calibration_callback_(state); });
-    if (this->voltage_calibration_number_->has_state()) {
-      this->voltage_calibration_callback_(this->voltage_calibration_number_->state);
-    }
+#ifdef USE_BL0940_NUMBER
+void BL0940::restore_calibrations(uint8_t slot_mask) {
+  const auto slots = this->calibration_slots_();
+  for (size_t i = 0; i < slots.size(); i++) {
+    if ((slot_mask & (1 << i)) == 0)
+      continue;
+    this->calibration_prefs_[i] = slots[i].number->make_entity_preference<float>();
+    float value = 0.0f;
+    this->calibration_prefs_[i].load(&value);
+    // Before publishing, so an on_value automation that sets the number again wins
+    *slots[i].cal = this->calculate_calibration_value_(value);
+    slots[i].number->publish_state(value);
   }
-
-  if (this->current_calibration_number_ != nullptr) {
-    this->current_calibration_number_->add_on_state_callback(
-        [this](float state) { this->current_calibration_callback_(state); });
-    if (this->current_calibration_number_->has_state()) {
-      this->current_calibration_callback_(this->current_calibration_number_->state);
-    }
-  }
-
-  if (this->power_calibration_number_ != nullptr) {
-    this->power_calibration_number_->add_on_state_callback(
-        [this](float state) { this->power_calibration_callback_(state); });
-    if (this->power_calibration_number_->has_state()) {
-      this->power_calibration_callback_(this->power_calibration_number_->state);
-    }
-  }
-
-  if (this->energy_calibration_number_ != nullptr) {
-    this->energy_calibration_number_->add_on_state_callback(
-        [this](float state) { this->energy_calibration_callback_(state); });
-    if (this->energy_calibration_number_->has_state()) {
-      this->energy_calibration_callback_(this->energy_calibration_number_->state);
-    }
-  }
+  // Only when the hub set up first (a higher setup_priority); otherwise its setup() recalibrates
+  if (this->is_ready())
+    this->recalibrate_();
+}
 #endif
 
-  // calculate calibrated reference values
-  this->voltage_reference_cal_ = this->voltage_reference_ / this->voltage_cal_;
-  this->current_reference_cal_ = this->current_reference_ / this->current_cal_;
-  this->power_reference_cal_ = this->power_reference_ / this->power_cal_;
-  this->energy_reference_cal_ = this->energy_reference_ / this->energy_cal_;
+void BL0940::setup() {
+#ifdef USE_BL0940_NUMBER
+  this->recalibrate_();
+#else
+  this->voltage_reference_cal_ = this->voltage_reference_;
+  this->current_reference_cal_ = this->current_reference_;
+  this->power_reference_cal_ = this->power_reference_;
+  this->energy_reference_cal_ = this->energy_reference_;
+#endif
 
   for (auto *i : BL0940_INIT) {
     this->write_byte(this->write_command_), this->write_array(i, 5);
@@ -115,7 +102,7 @@ float BL0940::calculate_power_reference_() {
 
 float BL0940::calculate_energy_reference_() {
   // formula: 3600000 * 4046 * RL * R1 * 1000 / (1638.4 * 256) / Vref² / (R1 + R2)
-  // or:  power_reference_ * 3600000 / (1638.4 * 256)
+  // or:  power_reference_cal_ * 3600000 / (1638.4 * 256)
   return this->power_reference_cal_ * 3600000 / (1638.4f * 256);
 }
 
@@ -123,58 +110,46 @@ float BL0940::calculate_calibration_value_(float state) { return (100 + state) /
 
 void BL0940::reset_calibration() {
   ESP_LOGI(TAG, "Resetting calibration defaults...");
-#ifdef USE_NUMBER
-  if (this->current_calibration_number_ != nullptr && this->current_cal_ != 1) {
-    this->current_calibration_number_->make_call().set_value(0).perform();
-  }
-  if (this->voltage_calibration_number_ != nullptr && this->voltage_cal_ != 1) {
-    this->voltage_calibration_number_->make_call().set_value(0).perform();
-  }
-  if (this->power_calibration_number_ != nullptr && this->power_cal_ != 1) {
-    this->power_calibration_number_->make_call().set_value(0).perform();
-  }
-  if (this->energy_calibration_number_ != nullptr && this->energy_cal_ != 1) {
-    this->energy_calibration_number_->make_call().set_value(0).perform();
+#ifdef USE_BL0940_NUMBER
+  for (const auto &slot : this->calibration_slots_()) {
+    if (slot.number != nullptr && *slot.cal != 1)
+      slot.number->make_call().set_value(0).perform();
   }
 #endif
   ESP_LOGD(TAG, "external calibration values restored to initial state");
 }
 
-void BL0940::current_calibration_callback_(float state) {
-  this->current_cal_ = this->calculate_calibration_value_(state);
-  ESP_LOGV(TAG, "update current calibration state: %f", this->current_cal_);
-  this->recalibrate_();
+#ifdef USE_BL0940_NUMBER
+void BL0940::apply_calibration(number::Number *number, float value) {
+  const auto slots = this->calibration_slots_();
+  for (size_t i = 0; i < slots.size(); i++) {
+    if (slots[i].number != number)
+      continue;
+    // Applied before publishing, so a number.set from on_value wins
+    this->calibration_prefs_[i].save(&value);
+    *slots[i].cal = this->calculate_calibration_value_(value);
+    number->publish_state(value);
+    if (this->is_ready())  // otherwise setup() recalibrates with the final values
+      this->recalibrate_();
+    return;
+  }
 }
-void BL0940::voltage_calibration_callback_(float state) {
-  this->voltage_cal_ = this->calculate_calibration_value_(state);
-  ESP_LOGV(TAG, "update voltage calibration state: %f", this->voltage_cal_);
-  this->recalibrate_();
-}
-void BL0940::power_calibration_callback_(float state) {
-  this->power_cal_ = this->calculate_calibration_value_(state);
-  ESP_LOGV(TAG, "update power calibration state: %f", this->power_cal_);
-  this->recalibrate_();
-}
-void BL0940::energy_calibration_callback_(float state) {
-  this->energy_cal_ = this->calculate_calibration_value_(state);
-  ESP_LOGV(TAG, "update energy calibration state: %f", this->energy_cal_);
-  this->recalibrate_();
-}
+#endif
 
 void BL0940::recalibrate_() {
   ESP_LOGV(TAG, "Recalibrating reference values");
   this->voltage_reference_cal_ = this->voltage_reference_ / this->voltage_cal_;
   this->current_reference_cal_ = this->current_reference_ / this->current_cal_;
 
-  if (this->voltage_cal_ != 1 || this->current_cal_ != 1) {
-    this->power_reference_ = this->calculate_power_reference_();
-  }
-  this->power_reference_cal_ = this->power_reference_ / this->power_cal_;
+  // The configured power and energy references stay as they are, so they apply again once the calibrations
+  // are back at 0 %
+  const bool voltage_or_current = this->voltage_cal_ != 1 || this->current_cal_ != 1;
+  const float power_reference = voltage_or_current ? this->calculate_power_reference_() : this->power_reference_;
+  this->power_reference_cal_ = power_reference / this->power_cal_;
 
-  if (this->voltage_cal_ != 1 || this->current_cal_ != 1 || this->power_cal_ != 1) {
-    this->energy_reference_ = this->calculate_energy_reference_();
-  }
-  this->energy_reference_cal_ = this->energy_reference_ / this->energy_cal_;
+  const float energy_reference =
+      voltage_or_current || this->power_cal_ != 1 ? this->calculate_energy_reference_() : this->energy_reference_;
+  this->energy_reference_cal_ = energy_reference / this->energy_cal_;
 
   ESP_LOGD(TAG,
            "Recalibrated reference values:\n"
@@ -245,7 +220,7 @@ void BL0940::dump_config() {  // NOLINT(readability-function-cognitive-complexit
                 "  Voltage reference: %f\n",
                 TRUEFALSE(this->legacy_mode_enabled_), this->read_command_, this->write_command_,
                 this->current_reference_, this->energy_reference_, this->power_reference_, this->voltage_reference_);
-#ifdef USE_NUMBER
+#ifdef USE_BL0940_NUMBER
   ESP_LOGCONFIG(TAG,
                 "BL0940:\n"
                 "  Current calibration: %f\n"

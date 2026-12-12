@@ -1,0 +1,87 @@
+# SLWF-08 (ESP8266, CEC on GPIO14) base: API send_frame action, address poll, TV queries and a soak switch.
+# The including file defines `hdmi_cec:` with `id: cec`.
+esphome:
+  name: ${name}
+esp8266:
+  board: esp12e
+logger:
+  level: DEBUG
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  power_save_mode: none
+api:
+  reboot_timeout: 0s
+  actions:
+    - action: send_frame
+      variables:
+        source: int
+        destination: int
+        data: int[]
+      then:
+        - lambda: |-
+            // Larger than a CEC frame, so send() sees an oversize payload as sent; never truncated
+            uint8_t buf[32];
+            size_t n = data.size();
+            if (n > sizeof(buf)) {
+              ESP_LOGW("cectest", "send_frame %X->%X %u bytes rejected (test buffer is 32)", source, destination, (unsigned) n);
+              return;
+            }
+            for (size_t i = 0; i < n; i++) buf[i] = data[i];
+            bool ok = id(cec).send(source, destination, std::span<const uint8_t>(buf, n));
+            ESP_LOGI("cectest", "send_frame %X->%X %u bytes queued=%d", source, destination, (unsigned) n, ok);
+ota:
+  - platform: esphome
+button:
+  - platform: template
+    name: "Poll all"
+    on_press:
+      - lambda: |-
+          id(poll_next) = 0;
+  - platform: template
+    name: "Ask TV"
+    on_press:
+      - lambda: |-
+          id(cec).send(0x0, {0x8F});  // Give Device Power Status
+          id(cec).send(0x0, {0x9F});  // Get CEC Version
+          id(cec).send(0x0, {0x83});  // Give Physical Address
+      - delay: 2s
+      - lambda: |-
+          id(cec).send(0x0, {0x46});  // Give OSD Name
+          id(cec).send(0x0, {0x8C});  // Give Device Vendor ID
+          id(cec).send(0xF, {0x85});  // Request Active Source
+globals:
+  - id: poll_next
+    type: int
+    initial_value: "16"
+  - id: soak_on
+    type: bool
+    initial_value: "false"
+switch:
+  - platform: template
+    name: "Soak"
+    optimistic: true
+    on_turn_on:
+      - lambda: id(soak_on) = true;
+    on_turn_off:
+      - lambda: id(soak_on) = false;
+interval:
+  - interval: 500ms
+    then:
+      - lambda: |-
+          // one poll per tick so the 4 deep send queue never overflows
+          if (id(poll_next) < 15) {
+            id(cec).send(0x4, id(poll_next), std::span<const uint8_t>());
+            id(poll_next)++;
+          }
+  - interval: 3s
+    then:
+      - lambda: |-
+          if (!id(soak_on)) return;
+          static uint8_t step = 0;
+          switch (step++ % 4) {
+            case 0: id(cec).send(0x0, {0x8F}); break;
+            case 1: { static const uint8_t q[] = {0x9F}; id(cec).send(0x8, 0x0, std::span<const uint8_t>(q, 1)); break; }
+            case 2: id(cec).send(0xF, {0x87, 0x00, 0x09, 0xB0}); break;
+            case 3: id(cec).send(0x4, 0x0, std::span<const uint8_t>()); break;
+          }

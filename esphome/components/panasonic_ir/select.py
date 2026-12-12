@@ -29,7 +29,6 @@ async def to_code(config: ConfigType) -> None:
     selects = select.sub_selects(config, parent=var)
     await selects(
         CONF_VANE_POSITION,
-        var.set_vane_select,
         options=VANE_POSITIONS,
         apply="set_vane_position(index)",
     )

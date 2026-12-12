@@ -25,7 +25,13 @@ static const bt_data SD[] = {
 #endif
 };
 
+// Zephyr 4.0 replaced BT_LE_ADV_CONN with one-time advertising, which is restarted from bt_conn_cb.recycled
+// once the connection object is free again. Older SDKs restart advertising on their own.
+#ifdef BT_LE_ADV_CONN_FAST_2
+const bt_le_adv_param *const ADV_PARAM = BT_LE_ADV_CONN_FAST_2;
+#else
 const bt_le_adv_param *const ADV_PARAM = BT_LE_ADV_CONN;
+#endif
 
 static void advertise(k_work *work) {
   int rc = bt_le_adv_stop();
@@ -38,7 +44,7 @@ static void advertise(k_work *work) {
   const auto &app_name = App.get_name();
   const size_t name_len =
       truncate_name_to(name, sizeof(name), app_name.c_str(), app_name.length(),
-                       App.is_name_add_mac_suffix_enabled() ? MAC_ADDRESS_SUFFIX_WITH_SEPARATOR_LEN : 0);
+                       Application::is_name_add_mac_suffix_enabled() ? MAC_ADDRESS_SUFFIX_WITH_SEPARATOR_LEN : 0);
   const uint8_t name_type = name_len < app_name.length() ? BT_DATA_NAME_SHORTENED : BT_DATA_NAME_COMPLETE;
   static constexpr uint8_t FLAGS[] = {BT_LE_AD_GENERAL | BT_LE_AD_NO_BREDR};
   const bt_data ad[] = {
@@ -85,8 +91,15 @@ void BLEServer::disconnected(bt_conn *conn, uint8_t reason) {
     }
     bt_conn_unref(conn);
   });
+#ifndef BT_LE_ADV_CONN_FAST_2
   k_work_submit(&advertise_work);
+#endif
 }
+
+#ifdef BT_LE_ADV_CONN_FAST_2
+// Advertising cannot start while all connection objects are in use, so wait until one is returned to the pool
+static void recycled() { k_work_submit(&advertise_work); }
+#endif
 
 void BLEServer::set_conn_(bt_conn *conn) {
   // The disconnect may have run first; deferred callbacks are not ordered on this platform.
@@ -231,6 +244,9 @@ void BLEServer::setup() {
   static bt_conn_cb conn_callbacks = {
       .connected = connected,
       .disconnected = disconnected,
+#ifdef BT_LE_ADV_CONN_FAST_2
+      .recycled = recycled,
+#endif
 #ifdef CONFIG_BT_SMP
       .identity_resolved = identity_resolved,
       .security_changed = security_changed,

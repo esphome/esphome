@@ -25,6 +25,7 @@
 #include "esphome/components/ld24xx/ld24xx.h"
 #include "esphome/components/uart/uart.h"
 #include "esphome/core/automation.h"
+#include "esphome/core/frame_reader.h"
 #include "esphome/core/helpers.h"
 
 #include <array>
@@ -61,20 +62,20 @@ static constexpr uint8_t DISTANCE_RESOLUTIONS[] PROGMEM = {DISTANCE_RESOLUTION_0
 class LD2412Component final : public Component, public uart::UARTDevice {
 #ifdef USE_BINARY_SENSOR
   SUB_BINARY_SENSOR(dynamic_background_correction_status)
-  SUB_BINARY_SENSOR(moving_target)
-  SUB_BINARY_SENSOR(still_target)
-  SUB_BINARY_SENSOR(target)
+  SUB_BINARY_SENSOR(has_moving_target)
+  SUB_BINARY_SENSOR(has_still_target)
+  SUB_BINARY_SENSOR(has_target)
 #endif
 #ifdef USE_SENSOR
   SUB_SENSOR_WITH_DEDUP(light, uint8_t)
   SUB_SENSOR_WITH_DEDUP(detection_distance, int)
-  SUB_SENSOR_WITH_DEDUP(moving_target_distance, int)
-  SUB_SENSOR_WITH_DEDUP(moving_target_energy, uint8_t)
-  SUB_SENSOR_WITH_DEDUP(still_target_distance, int)
-  SUB_SENSOR_WITH_DEDUP(still_target_energy, uint8_t)
+  SUB_SENSOR_WITH_DEDUP(moving_distance, int)
+  SUB_SENSOR_WITH_DEDUP(moving_energy, uint8_t)
+  SUB_SENSOR_WITH_DEDUP(still_distance, int)
+  SUB_SENSOR_WITH_DEDUP(still_energy, uint8_t)
 #endif
 #ifdef USE_TEXT_SENSOR
-  SUB_TEXT_SENSOR(mac)
+  SUB_TEXT_SENSOR(mac_address)
   SUB_TEXT_SENSOR(version)
 #endif
 #ifdef USE_NUMBER
@@ -95,7 +96,7 @@ class LD2412Component final : public Component, public uart::UARTDevice {
 #endif
 #ifdef USE_BUTTON
   SUB_BUTTON(factory_reset)
-  SUB_BUTTON(query)
+  SUB_BUTTON(query_params)
   SUB_BUTTON(restart)
   SUB_BUTTON(start_dynamic_background_correction)
 #endif
@@ -117,8 +118,8 @@ class LD2412Component final : public Component, public uart::UARTDevice {
   void get_gate_threshold();
 #endif
 #ifdef USE_SENSOR
-  void set_gate_move_sensor(uint8_t gate, sensor::Sensor *s);
-  void set_gate_still_sensor(uint8_t gate, sensor::Sensor *s);
+  void set_gate_move_energy_sensor(uint8_t gate, sensor::Sensor *s);
+  void set_gate_still_energy_sensor(uint8_t gate, sensor::Sensor *s);
 #endif
   void set_engineering_mode(bool enable);
   void read_all_info();
@@ -134,11 +135,10 @@ class LD2412Component final : public Component, public uart::UARTDevice {
  protected:
   void send_command_(uint8_t command_str, const uint8_t *command_value, uint8_t command_value_len);
   void set_config_mode_(bool enable);
-  void handle_periodic_data_();
-  void handle_ack_data_();
-  bool handle_frame_(uint8_t frame_len);
+  bool handle_periodic_data_(const uint8_t *frame, uint8_t len);
+  bool handle_ack_data_(const uint8_t *frame, uint8_t len);
+  bool handle_frame_(const uint8_t *frame, uint8_t len);
   void basic_conf_timeout_();
-  void readline_(int readch);
   void query_parameters_();
   void get_version_();
   void get_mac_();
@@ -160,6 +160,7 @@ class LD2412Component final : public Component, public uart::UARTDevice {
   void gate_query_timeout_(bool motion);
 #endif
 
+  uint32_t last_rx_{0};
   uint8_t light_function_ = 0;
   uint8_t light_threshold_ = 0;
   // Basic configuration as last reported by the module; resent for entities that are not configured
@@ -168,8 +169,7 @@ class LD2412Component final : public Component, public uart::UARTDevice {
   uint8_t min_gate_ = 1;
   uint8_t max_gate_ = TOTAL_GATES;
   uint8_t out_pin_level_ = 1;
-  uint8_t buffer_pos_ = 0;  // where to resume processing/populating buffer
-  uint8_t buffer_data_[MAX_LINE_LENGTH];
+  LengthFrameReader<MAX_LINE_LENGTH, ld24xx::CmdFrameFormat, ld24xx::DataFrameFormat> reader_;
   uint8_t mac_address_[MAC_ADDRESS_SIZE] = {0, 0, 0, 0, 0, 0};
   uint8_t version_[6] = {0, 0, 0, 0, 0, 0};
   bool bluetooth_on_{false};

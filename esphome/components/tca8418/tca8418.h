@@ -57,9 +57,6 @@ class TCA8418Component : public key_provider::KeyProvider, public Component, pub
   HUB_PUBLISHER(key, uint8_t, bool)
 #endif
 
-  /// Wakes the loop so queued events are read. Runs in interrupt context.
-  static void interrupt_handler(TCA8418Component *arg);
-
  protected:
   /// Write the matrix / individual-input pin configuration. Returns false on I2C failure.
   bool configure_pins_();

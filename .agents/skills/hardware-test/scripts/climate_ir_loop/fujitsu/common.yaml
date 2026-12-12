@@ -1,0 +1,40 @@
+# Fujitsu loopback on one pin of a D1 mini (../esp8266-ir.yaml). Every frame on the air is dumped raw on serial at
+# 460800 and decoded on the host; the `inject` action replays a byte frame with the component's timings.
+esphome:
+  name: ${name}
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  power_save_mode: none
+logger:
+  baud_rate: 460800
+  level: DEBUG
+api:
+  reboot_timeout: 0s
+  actions:
+    - action: inject
+      variables:
+        frame: int[]
+      then:
+        - lambda: |-
+            static constexpr remote_base::BitTimings T{.bit_mark = 420, .one_space = 1200, .zero_space = 420};
+            uint8_t b[16];
+            size_t n = std::min<size_t>(frame.size(), sizeof(b));
+            for (size_t i = 0; i < n; i++)
+              b[i] = frame[i];
+            auto call = id(irtx).transmit();
+            auto *d = call.get_data();
+            d->set_carrier_frequency(38000);
+            d->mark(3300);
+            d->space(1600);
+            d->item_bytes<T>(b, n);
+            d->mark(420);
+            d->space(8000);
+            call.perform();
+ota:
+  - platform: esphome
+packages:
+  board: !include ../esp8266-ir.yaml
+remote_receiver:
+  buffer_size: 2kb
+  idle: 9ms
