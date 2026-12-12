@@ -11,6 +11,8 @@ from esphome.const import (
     DEVICE_CLASS_MOTION,
     ICON_VIBRATE,
 )
+from esphome.core import HexInt
+from esphome.cpp_generator import BinOpExpression
 from esphome.types import ConfigType
 
 from . import (
@@ -90,12 +92,11 @@ async def to_code(config: ConfigType) -> None:
     parent = await cg.get_variable(config[CONF_BMI270_ID])
     if (tap := TAPS.get(sensor_type)) is not None:
         activity = tap.enable << TAP_ACTIVITY_SHIFT
-        state = cg.RawExpression(
-            f"({FEATURE_STATUS} & {INTERRUPTS[CONF_TAP]:#04x}) != 0 && "
-            f"({FEATURE_ACTIVITY} & {activity:#04x}) != 0"
+        state = BinOpExpression(
+            (FEATURE_STATUS & HexInt(INTERRUPTS[CONF_TAP])) != 0,
+            "&&",
+            (FEATURE_ACTIVITY & HexInt(activity)) != 0,
         )
     else:
-        state = cg.RawExpression(
-            f"({FEATURE_STATUS} & {INTERRUPTS[sensor_type]:#04x}) != 0"
-        )
+        state = (FEATURE_STATUS & HexInt(INTERRUPTS[sensor_type])) != 0
     FEATURE_STATUS_PUBLISHER.add(parent, parent_ref(var).publish_state(state))
