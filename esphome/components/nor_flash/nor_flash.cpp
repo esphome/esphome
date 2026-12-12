@@ -63,8 +63,8 @@ void NorFlash::setup() {
   const uint8_t maker = this->jedec_id_[0];
   uint8_t code = this->jedec_id_[2];
   if (maker == 0x00 || maker == 0xFF || code < MIN_CAPACITY_CODE || code > 0x20) {
-    ESP_LOGE(TAG, "No flash chip found (JEDEC ID %02X %02X %02X)", this->jedec_id_[0], this->jedec_id_[1], code);
-    this->mark_failed();
+    ESP_LOGE(TAG, "JEDEC ID %02X %02X %02X", this->jedec_id_[0], this->jedec_id_[1], code);
+    this->mark_failed(LOG_STR("No flash chip found"));
     return;
   }
   if (code > MAX_CAPACITY_CODE) {
