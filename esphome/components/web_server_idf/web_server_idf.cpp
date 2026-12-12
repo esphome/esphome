@@ -976,8 +976,8 @@ void AsyncStreamResponse::socket_closing(httpd_handle_t hd, int fd) {
   auto *rsp = static_cast<AsyncStreamResponse *>(httpd_sess_get_ctx(hd, fd));
   if (rsp == nullptr)
     return;
-  // httpd calls close_fn once per session, so CLOSED is added once. write() starts no send after this, and a send
-  // already past its check finishes first; the delay lets the lower priority loop task run.
+  // httpd calls close_fn once per session; a second add would carry into SENDING and hang here. A write() that set
+  // SENDING before CLOSED may still send, so wait for it; the delay lets the lower priority loop task run.
   rsp->send_state_.fetch_add(SEND_STATE_CLOSED, std::memory_order_acq_rel);
   while (rsp->send_state_.load(std::memory_order_acquire) & SEND_STATE_SENDING)
     vTaskDelay(1);
