@@ -421,14 +421,18 @@ esp_err_t AsyncWebServer::request_post_handler(httpd_req_t *r) {
   std::string post_query;
   if (r->content_len > 0) {
     post_query.resize(r->content_len);
-    const int ret = httpd_req_recv(r, &post_query[0], r->content_len + 1);
-    if (ret <= 0) {  // 0 return value indicates connection closed
-      if (ret == HTTPD_SOCK_ERR_TIMEOUT) {
-        httpd_resp_send_err(r, HTTPD_408_REQ_TIMEOUT, nullptr);
-        return ESP_ERR_TIMEOUT;
+    // A successful read may return only part of the form.
+    for (size_t offset = 0; offset < post_query.size();) {
+      const int recv_len = httpd_req_recv(r, post_query.data() + offset, post_query.size() - offset);
+      if (recv_len <= 0) {
+        if (recv_len == HTTPD_SOCK_ERR_TIMEOUT) {
+          httpd_resp_send_err(r, HTTPD_408_REQ_TIMEOUT, nullptr);
+          return ESP_ERR_TIMEOUT;
+        }
+        httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, nullptr);
+        return ESP_FAIL;
       }
-      httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, nullptr);
-      return ESP_FAIL;
+      offset += static_cast<size_t>(recv_len);
     }
   }
 
