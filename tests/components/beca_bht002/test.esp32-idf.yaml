@@ -1,0 +1,6 @@
+substitutions:
+  heating_state_pin: GPIO12
+
+packages:
+  uart: !include ../../test_build_components/common/uart/esp32-idf.yaml
+  beca_bht002: !include common.yaml

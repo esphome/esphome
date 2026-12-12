@@ -1,0 +1,20 @@
+wifi:
+  ssid: MySSID
+  password: password1
+
+time:
+  - platform: sntp
+    id: sntp_time
+
+tuya:
+  time_id: sntp_time
+
+climate:
+  - platform: beca_bht002
+    id: thermostat
+    name: Thermostat
+    time_id: sntp_time
+    deadzone: 1.5
+    eco_temperature: 18
+    switch_back_to_schedule: true
+    heating_state_pin: ${heating_state_pin}
