@@ -1145,8 +1145,13 @@ void WiFiComponent::wifi_process_event_(IDFWiFiEvent *data) {
 #endif
 
   } else if (data->event_base == WIFI_EVENT && data->event_id == WIFI_EVENT_STA_STOP) {
-    s_expected_disconnect.clear();
     ESP_LOGV(TAG, "STA stop");
+#ifdef USE_WIFI_BAND_MODE_SELECT
+    // A band switch queues STA_STOP and STA_START. A hidden network may already be joining on the new band.
+    if (this->state_ == WIFI_COMPONENT_STATE_STA_CONNECTING)
+      return;
+#endif
+    s_expected_disconnect.clear();
     s_sta_connecting = false;
 
   } else if (data->event_base == WIFI_EVENT && data->event_id == WIFI_EVENT_STA_AUTHMODE_CHANGE) {
