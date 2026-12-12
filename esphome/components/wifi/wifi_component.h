@@ -864,10 +864,6 @@ class WiFiComponent final : public Component {
   bool wifi_sta_pre_setup_();
   bool wifi_apply_output_power_(float output_power);
   bool wifi_apply_power_save_();
-#if defined(USE_ESP32) && defined(USE_WIFI_LONG_RANGE)
-  /// Add Espressif Long Range to the station protocols (for ESP-NOW LR); no-op once set
-  void wifi_apply_long_range_();
-#endif
   /// Output power and power save, wherever the radio first comes up: start() with networks, the AP without.
   void apply_radio_settings_();
 #if defined(USE_ESP32) && defined(SOC_WIFI_SUPPORT_5G)
