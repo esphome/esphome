@@ -1,0 +1,10 @@
+# Minimal configuration: compiled without a time source
+packages:
+  uart: !include ../../test_build_components/common/uart/esp32-idf.yaml
+
+tuya:
+
+climate:
+  - platform: beca_bht002
+    name: Thermostat
+    temperature_multiplier: "0.5"  # quoted numbers are accepted

@@ -1,0 +1,6 @@
+substitutions:
+  heating_state_pin: GPIO5
+
+packages:
+  uart: !include ../../test_build_components/common/uart/esp8266-ard.yaml
+  beca_bht002: !include common.yaml
