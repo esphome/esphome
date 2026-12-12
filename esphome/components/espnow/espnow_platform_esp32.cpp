@@ -91,52 +91,55 @@ esp_err_t del_peer(const uint8_t *mac) { return esp_now_del_peer(mac); }
 void rebind_peers() {}
 
 #ifdef USE_ESPNOW_LONG_RANGE
-// Only used without the wifi component, which otherwise applies LR itself before it starts. With no access point
-// link to keep, a fixed 802.11b/g/n + LR set is fine (it is also what the ESP-IDF ESP-NOW example uses).
-esp_err_t enable_long_range() {
+// Station 2.4 GHz protocols; esp_wifi_get/set_protocol() fail on dual-band chips in the default band mode
 #ifdef SOC_WIFI_SUPPORT_5G
-  // esp_wifi_set_protocol() fails in the default dual-band mode; LR only exists on 2.4 GHz
+static esp_err_t get_sta_protocol(uint8_t *protocol) {
+  wifi_protocols_t protocols{};
+  esp_err_t err = esp_wifi_get_protocols(WIFI_IF_STA, &protocols);
+  *protocol = static_cast<uint8_t>(protocols.ghz_2g);
+  return err;
+}
+static esp_err_t set_sta_protocol(uint8_t protocol) {
   wifi_protocols_t protocols{};
   esp_err_t err = esp_wifi_get_protocols(WIFI_IF_STA, &protocols);
   if (err != ESP_OK)
     return err;
-  protocols.ghz_2g = WIFI_PROTOCOL_11B | WIFI_PROTOCOL_11G | WIFI_PROTOCOL_11N | WIFI_PROTOCOL_LR;
+  protocols.ghz_2g = protocol;
   return esp_wifi_set_protocols(WIFI_IF_STA, &protocols);
+}
 #else
-  return esp_wifi_set_protocol(WIFI_IF_STA,
-                               WIFI_PROTOCOL_11B | WIFI_PROTOCOL_11G | WIFI_PROTOCOL_11N | WIFI_PROTOCOL_LR);
+static esp_err_t get_sta_protocol(uint8_t *protocol) { return esp_wifi_get_protocol(WIFI_IF_STA, protocol); }
+static esp_err_t set_sta_protocol(uint8_t protocol) { return esp_wifi_set_protocol(WIFI_IF_STA, protocol); }
 #endif
+
+// Only used while Wi-Fi is off: with no access point link to keep, a fixed set (as in the IDF example) is fine
+esp_err_t enable_long_range() {
+  return set_sta_protocol(WIFI_PROTOCOL_11B | WIFI_PROTOCOL_11G | WIFI_PROTOCOL_11N | WIFI_PROTOCOL_LR);
 }
 
 bool long_range_active() {
-#ifdef SOC_WIFI_SUPPORT_5G
-  wifi_protocols_t protocols{};
-  return esp_wifi_get_protocols(WIFI_IF_STA, &protocols) == ESP_OK && (protocols.ghz_2g & WIFI_PROTOCOL_LR);
-#else
   uint8_t protocol = 0;
-  return esp_wifi_get_protocol(WIFI_IF_STA, &protocol) == ESP_OK && (protocol & WIFI_PROTOCOL_LR);
-#endif
+  return get_sta_protocol(&protocol) == ESP_OK && (protocol & WIFI_PROTOCOL_LR);
 }
 #endif
 
 #ifdef USE_ESPNOW_DATA_RATE
+struct RateConfig {
+  wifi_phy_mode_t phymode;
+  wifi_phy_rate_t rate;
+};
+// Indexed by ESPNowDataRate
+static constexpr RateConfig RATE_CONFIGS[] = {
+    {WIFI_PHY_MODE_11B, WIFI_PHY_RATE_1M_L},
+    {WIFI_PHY_MODE_LR, WIFI_PHY_RATE_LORA_500K},
+    {WIFI_PHY_MODE_LR, WIFI_PHY_RATE_LORA_250K},
+};
+
 esp_err_t set_peer_rate(const uint8_t *mac, ESPNowDataRate rate) {
+  const RateConfig &entry = RATE_CONFIGS[static_cast<uint8_t>(rate)];
   esp_now_rate_config_t config = {};
-  switch (rate) {
-    case ESPNowDataRate::LR_500K:
-      config.phymode = WIFI_PHY_MODE_LR;
-      config.rate = WIFI_PHY_RATE_LORA_500K;
-      break;
-    case ESPNowDataRate::LR_250K:
-      config.phymode = WIFI_PHY_MODE_LR;
-      config.rate = WIFI_PHY_RATE_LORA_250K;
-      break;
-    case ESPNowDataRate::RATE_1M:
-    default:
-      config.phymode = WIFI_PHY_MODE_11B;
-      config.rate = WIFI_PHY_RATE_1M_L;
-      break;
-  }
+  config.phymode = entry.phymode;
+  config.rate = entry.rate;
   return esp_now_set_peer_rate_config(mac, &config);
 }
 #endif

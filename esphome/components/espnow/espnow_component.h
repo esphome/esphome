@@ -200,7 +200,7 @@ class ESPNowComponent final : public Component {
   bool auto_add_peer_{false};
   bool enable_on_boot_{true};
 #ifdef USE_ESPNOW_DATA_RATE
-  ESPNowDataRate data_rate_{ESPNowDataRate::RATE_1M};
+  ESPNowDataRate data_rate_{ESPNowDataRate::ESPNOW_DATA_RATE_1M};
 #endif
 };
 
