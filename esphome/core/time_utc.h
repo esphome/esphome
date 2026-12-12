@@ -26,14 +26,19 @@ inline int days_before_month(int year, int month) {
   return days;
 }
 
+/// Days from the epoch (Jan 1 1970) to Jan 1 of the given year
+int32_t days_to_year_start(int year);
+
+/// Seconds from the epoch to a date and time; day_of_year counts from 0, and any field may run past its range
+inline int64_t date_to_seconds(int year, int64_t day_of_year, int64_t hour, int64_t min, int64_t sec) {
+  return (((days_to_year_start(year) + day_of_year) * 24 + hour) * 60 + min) * 60 + sec;
+}
+
 /// Day of the week (0 = Sunday) of a day counted from the epoch, which may be negative
 constexpr int days_to_weekday(int32_t days) {
   const int wday = (days + 4) % 7;  // Jan 1, 1970 was a Thursday
   return wday < 0 ? wday + 7 : wday;
 }
-
-/// Days from the epoch (Jan 1 1970) to Jan 1 of the given year
-int32_t days_to_year_start(int year);
 
 /// Whether a UTC epoch is in the years 0 to 65535, which the epoch functions below take without checking.
 /// A 32-bit time_t never leaves that range.

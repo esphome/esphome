@@ -1065,7 +1065,8 @@ static ParsedTimezone make_europe_berlin() {
 // epoch_to_local_tm() and the equivalent POSIX TZ string drives libc localtime().
 using LibcVerificationParam = std::tuple<ParsedTimezone (*)(), const char *, time_t>;
 
-class LibcVerificationTest : public ::testing::TestWithParam<LibcVerificationParam> {
+// Restores TZ after a test that sets it for libc
+template<typename P> class TzRestoringTest : public ::testing::TestWithParam<P> {
  protected:
   // NOLINTNEXTLINE(readability-identifier-naming) - Google Test requires this name
   void SetUp() override {
@@ -1090,6 +1091,8 @@ class LibcVerificationTest : public ::testing::TestWithParam<LibcVerificationPar
   std::string saved_tz_;
   bool had_tz_{false};
 };
+
+using LibcVerificationTest = TzRestoringTest<LibcVerificationParam>;
 
 TEST_P(LibcVerificationTest, MatchesLibc) {
   auto [make_tz, tz_str, epoch] = GetParam();
@@ -1151,5 +1154,85 @@ INSTANTIATE_TEST_SUITE_P(
     ::testing::Values(std::make_tuple(&make_australia_sydney, "AEST-10AEDT,M10.1.0,M4.1.0/3", 1704067200),
                       std::make_tuple(&make_australia_sydney, "AEST-10AEDT,M10.1.0,M4.1.0/3", 1720000000),
                       std::make_tuple(&make_australia_sydney, "AEST-10AEDT,M10.1.0,M4.1.0/3", 1735689600)));
+
+// local_tm_to_epoch() (our ::mktime() on embedded) against libc mktime() with the same zone and fields
+struct TestZone {
+  ParsedTimezone (*make)();
+  const char *posix;
+};
+
+static constexpr TestZone US_CENTRAL{&make_us_central, "CST6CDT,M3.2.0,M11.1.0"};
+static constexpr TestZone INDIA{&make_india, "IST-5:30"};
+static constexpr TestZone BERLIN{&make_europe_berlin, "CET-1CEST,M3.5.0,M10.5.0/3"};
+static constexpr TestZone SYDNEY{&make_australia_sydney, "AEST-10AEDT,M10.1.0,M4.1.0/3"};
+
+struct MktimeCase {
+  TestZone zone;
+  int year, mon, mday, hour, min, sec, isdst;  // raw tm fields, out of range on purpose in some cases
+};
+
+using MktimeLibcTest = TzRestoringTest<MktimeCase>;
+
+TEST_P(MktimeLibcTest, MatchesLibc) {
+  const MktimeCase &c = GetParam();
+  struct tm ours{};
+  ours.tm_year = c.year - 1900;
+  ours.tm_mon = c.mon;
+  ours.tm_mday = c.mday;
+  ours.tm_hour = c.hour;
+  ours.tm_min = c.min;
+  ours.tm_sec = c.sec;
+  ours.tm_isdst = c.isdst;
+  struct tm theirs = ours;
+
+  const time_t our_epoch = local_tm_to_epoch(&ours, c.zone.make());
+  setenv("TZ", c.zone.posix, 1);
+  tzset();
+  const time_t libc_epoch = mktime(&theirs);
+
+  EXPECT_EQ(our_epoch, libc_epoch);
+  EXPECT_EQ(ours.tm_year, theirs.tm_year);
+  EXPECT_EQ(ours.tm_mon, theirs.tm_mon);
+  EXPECT_EQ(ours.tm_mday, theirs.tm_mday);
+  EXPECT_EQ(ours.tm_hour, theirs.tm_hour);
+  EXPECT_EQ(ours.tm_min, theirs.tm_min);
+  EXPECT_EQ(ours.tm_sec, theirs.tm_sec);
+  EXPECT_EQ(ours.tm_wday, theirs.tm_wday);
+  EXPECT_EQ(ours.tm_yday, theirs.tm_yday);
+  EXPECT_EQ(ours.tm_isdst, theirs.tm_isdst);
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    Mktime, MktimeLibcTest,
+    ::testing::Values(
+        // Winter, summer, and no DST at all
+        MktimeCase{US_CENTRAL, 2026, 0, 15, 10, 30, 0, -1}, MktimeCase{US_CENTRAL, 2026, 6, 15, 10, 30, 0, -1},
+        MktimeCase{INDIA, 2026, 6, 15, 10, 30, 0, -1}, MktimeCase{INDIA, 2026, 6, 15, 10, 30, 0, 1},
+        // Skipped hour moves forward; tm_isdst picks the repeated hour (with -1 libc varies, see FallBackRepeatedHour)
+        MktimeCase{US_CENTRAL, 2026, 2, 8, 2, 30, 0, -1}, MktimeCase{US_CENTRAL, 2026, 10, 1, 1, 30, 0, 0},
+        MktimeCase{US_CENTRAL, 2026, 10, 1, 1, 30, 0, 1},
+        // tm_isdst that disagrees with the date shifts by the DST difference, like libc
+        MktimeCase{US_CENTRAL, 2026, 6, 15, 10, 30, 0, 0}, MktimeCase{US_CENTRAL, 2026, 0, 15, 10, 30, 0, 1},
+        // Local midnight from a localtime() result on the day DST starts (tm_isdst still 1 from noon)
+        MktimeCase{BERLIN, 2026, 2, 29, 0, 0, 0, 1}, MktimeCase{BERLIN, 2026, 2, 29, 0, 0, 0, -1},
+        MktimeCase{SYDNEY, 2026, 0, 15, 12, 0, 0, -1}, MktimeCase{SYDNEY, 2026, 6, 15, 12, 0, 0, -1},
+        // Fields out of range carry over
+        MktimeCase{US_CENTRAL, 2026, 0, 32, 0, 0, 0, -1}, MktimeCase{US_CENTRAL, 2026, 12, 1, 0, 0, 0, -1},
+        MktimeCase{US_CENTRAL, 2026, -1, 1, 0, 0, 0, -1}, MktimeCase{US_CENTRAL, 2026, -25, 1, 0, 0, 0, -1},
+        MktimeCase{US_CENTRAL, 2026, 0, 0, 0, 0, 0, -1}, MktimeCase{US_CENTRAL, 2026, 0, 1, -1, 0, 0, -1},
+        MktimeCase{US_CENTRAL, 2026, 0, 1, 0, -90, 100000, -1}, MktimeCase{US_CENTRAL, 2024, 1, 30, 12, 0, 0, -1},
+        MktimeCase{US_CENTRAL, 2026, 2, 7, 26, 30, 0, -1},
+        // Before the epoch
+        MktimeCase{US_CENTRAL, 1969, 11, 31, 20, 0, 0, -1}));
+
+TEST(Mktime, YearOutOfRangeReturnsError) {
+  struct tm tm{};
+  tm.tm_year = 70000 - 1900;
+  tm.tm_mday = 1;
+  tm.tm_isdst = -1;
+  EXPECT_EQ(local_tm_to_epoch(&tm, US_CENTRAL.make()), static_cast<time_t>(-1));
+  tm.tm_year = -1 - 1900;
+  EXPECT_EQ(local_tm_to_epoch(&tm, US_CENTRAL.make()), static_cast<time_t>(-1));
+}
 
 }  // namespace esphome::time::testing
