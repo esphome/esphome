@@ -1,4 +1,4 @@
-# Minimal configuration: compiled without a time source, without schedule entities
+# Minimal configuration: compiled without a time source, without schedule entities, without the runtime switch
 packages:
   uart: !include ../../test_build_components/common/uart/esp32-idf.yaml
 

@@ -90,6 +90,11 @@ void BecaBHT002Climate::setup() {
     this->heating_state_pin_->setup();
     this->heating_pin_state_ = this->heating_state_pin_->digital_read();
   }
+#ifdef USE_BECA_BHT002_SWITCH
+  // The switch cannot be inverted, so the option's value is the switch state
+  if (this->switch_back_to_schedule_switch_ != nullptr)
+    this->switch_back_to_schedule_switch_->restore(this->switch_back_);
+#endif
   this->set_interval(TICK_INTERVAL_MS, [this]() { this->tick_(); });
 }
 
