@@ -1,10 +1,11 @@
 #pragma once
 
 #include "esphome/components/text/text.h"
-#include "esphome/core/automation.h"
 #include "esphome/core/component.h"
+#include "esphome/core/defines.h"
 #include "esphome/core/preferences.h"
 #include "esphome/core/template_lambda.h"
+#include "esphome/components/template/set_action.h"
 
 namespace esphome::template_ {
 
@@ -73,7 +74,9 @@ class TemplateText final : public text::Text, public PollingComponent {
   void dump_config() override;
   float get_setup_priority() const override { return setup_priority::HARDWARE; }
 
-  Trigger<std::string> *get_set_trigger() { return &this->set_trigger_; }
+#ifdef USE_TEMPLATE_TEXT_SET_ACTION
+  void set_set_action(SetAction<std::string>::Fn fn) { this->set_action_.set(fn); }
+#endif
   void set_optimistic(bool optimistic) { this->optimistic_ = optimistic; }
   void set_initial_value(const char *initial_value) { this->initial_value_ = initial_value; }
   /// Prevent accidental use of std::string which would dangle
@@ -84,7 +87,9 @@ class TemplateText final : public text::Text, public PollingComponent {
   void control(const std::string &value) override;
   bool optimistic_ = false;
   const char *initial_value_{nullptr};
-  Trigger<std::string> set_trigger_;
+#ifdef USE_TEMPLATE_TEXT_SET_ACTION
+  SetAction<std::string> set_action_;
+#endif
   TemplateLambda<std::string> f_{};
 
   TemplateTextSaverBase *pref_ = nullptr;

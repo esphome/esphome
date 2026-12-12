@@ -54,43 +54,31 @@ void TemplateCover::loop() {
     this->publish_state();
 }
 float TemplateCover::get_setup_priority() const { return setup_priority::HARDWARE; }
-Trigger<> *TemplateCover::get_open_trigger() { return &this->open_trigger_; }
-Trigger<> *TemplateCover::get_close_trigger() { return &this->close_trigger_; }
-Trigger<> *TemplateCover::get_stop_trigger() { return &this->stop_trigger_; }
-Trigger<> *TemplateCover::get_stop_tilt_trigger() { return &this->stop_tilt_trigger_; }
-Trigger<> *TemplateCover::get_toggle_trigger() { return &this->toggle_trigger_; }
 void TemplateCover::dump_config() { LOG_COVER("", "Template Cover", this); }
 void TemplateCover::control(const CoverCall &call) {
   if (call.get_stop()) {
-    this->stop_prev_trigger_();
-    this->stop_trigger_.trigger();
-    this->prev_command_trigger_ = &this->stop_trigger_;
+    this->run_command_(this->stop_action_);
     this->publish_state();
   }
   if (call.get_stop_tilt()) {
-    this->tilt_trigger_.stop_action();
-    this->stop_tilt_trigger_.stop_action();
-    this->stop_tilt_trigger_.trigger();
+    this->tilt_action_.stop_action();
+    this->stop_tilt_action_.stop_action();
+    this->stop_tilt_action_.trigger();
   }
   if (call.get_toggle().has_value()) {
-    this->stop_prev_trigger_();
-    this->toggle_trigger_.trigger();
-    this->prev_command_trigger_ = &this->toggle_trigger_;
+    this->run_command_(this->toggle_action_);
     this->publish_state();
   }
   auto pos_val = call.get_position();
   if (pos_val.has_value()) {
     auto pos = *pos_val;
-    this->stop_prev_trigger_();
-
     if (pos == COVER_OPEN) {
-      this->open_trigger_.trigger();
-      this->prev_command_trigger_ = &this->open_trigger_;
+      this->run_command_(this->open_action_);
     } else if (pos == COVER_CLOSED) {
-      this->close_trigger_.trigger();
-      this->prev_command_trigger_ = &this->close_trigger_;
+      this->run_command_(this->close_action_);
     } else {
-      this->position_trigger_.trigger(pos);
+      this->run_command_({});
+      this->position_action_.trigger(pos);
     }
 
     if (this->optimistic_) {
@@ -101,8 +89,8 @@ void TemplateCover::control(const CoverCall &call) {
   auto tilt_val = call.get_tilt();
   if (tilt_val.has_value()) {
     auto tilt = *tilt_val;
-    this->stop_tilt_trigger_.stop_action();
-    this->tilt_trigger_.trigger(tilt);
+    this->stop_tilt_action_.stop_action();
+    this->tilt_action_.trigger(tilt);
 
     if (this->optimistic_) {
       this->tilt = tilt;
@@ -114,21 +102,20 @@ void TemplateCover::control(const CoverCall &call) {
 CoverTraits TemplateCover::get_traits() {
   auto traits = CoverTraits();
   traits.set_is_assumed_state(this->assumed_state_);
-  traits.set_supports_stop(this->has_stop_);
-  traits.set_supports_toggle(this->has_toggle_);
+  traits.set_supports_stop(this->stop_action_.has_value());
+  traits.set_supports_toggle(this->toggle_action_.has_value());
   traits.set_supports_position(this->has_position_);
-  traits.set_supports_tilt(this->has_tilt_);
-  traits.set_supports_stop_tilt(this->has_stop_tilt_);
+  traits.set_supports_tilt(this->tilt_action_.has_value());
+  traits.set_supports_stop_tilt(this->stop_tilt_action_.has_value());
   return traits;
 }
-Trigger<float> *TemplateCover::get_position_trigger() { return &this->position_trigger_; }
-Trigger<float> *TemplateCover::get_tilt_trigger() { return &this->tilt_trigger_; }
-void TemplateCover::stop_prev_trigger_() {
-  this->position_trigger_.stop_action();
-  if (this->prev_command_trigger_ != nullptr) {
-    this->prev_command_trigger_->stop_action();
-    this->prev_command_trigger_ = nullptr;
-  }
+// An empty action only stops the previous command
+void TemplateCover::run_command_(TriggerTarget<> action) {
+  this->position_action_.stop_action();
+  this->prev_command_action_.stop_action();
+  this->prev_command_action_ = {};
+  action.trigger();
+  this->prev_command_action_ = action;
 }
 
 }  // namespace esphome::template_

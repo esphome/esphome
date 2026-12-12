@@ -21,31 +21,30 @@ void TemplateLock::loop() {
   }
 }
 void TemplateLock::control(const lock::LockCall &call) {
-  if (this->prev_trigger_ != nullptr) {
-    this->prev_trigger_->stop_action();
-  }
+  this->stop_actions_();
 
   auto opt_state = call.get_state();
   if (!opt_state.has_value())
     return;
   auto state = *opt_state;
   if (state == LOCK_STATE_LOCKED) {
-    this->prev_trigger_ = &this->lock_trigger_;
-    this->lock_trigger_.trigger();
+    this->lock_action_.trigger();
   } else if (state == LOCK_STATE_UNLOCKED) {
-    this->prev_trigger_ = &this->unlock_trigger_;
-    this->unlock_trigger_.trigger();
+    this->unlock_action_.trigger();
   }
 
   if (this->optimistic_)
     this->publish_state(state);
 }
 void TemplateLock::open_latch() {
-  if (this->prev_trigger_ != nullptr) {
-    this->prev_trigger_->stop_action();
-  }
-  this->prev_trigger_ = &this->open_trigger_;
-  this->open_trigger_.trigger();
+  this->stop_actions_();
+  this->open_action_.trigger();
+}
+// Only the last action triggered can still run
+void TemplateLock::stop_actions_() {
+  this->lock_action_.stop_action();
+  this->unlock_action_.stop_action();
+  this->open_action_.stop_action();
 }
 float TemplateLock::get_setup_priority() const { return setup_priority::HARDWARE; }
 void TemplateLock::dump_config() {
