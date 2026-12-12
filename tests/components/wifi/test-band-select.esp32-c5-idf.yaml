@@ -2,6 +2,9 @@ wifi:
   ssid: MySSID
   password: password1
 
+ota:
+  - platform: esphome
+
 select:
   - platform: wifi
     band_mode:

@@ -452,7 +452,6 @@ void WiFiComponent::request_band_mode(size_t index) {
     ESP_LOGW(TAG, "Failed to disconnect for band change");
     return;
   }
-  s_expected_disconnect.arm(bssid.data());
   this->clear_sta_session_();
   this->update_connected_state_();
 
@@ -464,20 +463,39 @@ void WiFiComponent::request_band_mode(size_t index) {
     this->band_mode_ = BAND_MODES[index];
     // The controller cannot undo an unreachable band over the link we just dropped.
     static constexpr uint32_t BAND_MODE_TIMEOUT_MS = 30000;
-    this->set_timeout(BAND_MODE_TIMEOUT_ID, BAND_MODE_TIMEOUT_MS, [this, previous]() {
-      ESP_LOGW(TAG, "Band change timed out, restoring previous mode");
-      this->band_mode_ = previous;
-      if (this->is_disabled())
+    this->set_timeout(BAND_MODE_ROLLBACK_ID, BAND_MODE_TIMEOUT_MS, [this, previous]() {
+#ifdef USE_OTA
+      // An upload may have started on the fallback AP while the station was offline.
+      if (ota::UpdateLock::any_held()) {
+        this->set_interval(BAND_MODE_ROLLBACK_ID, 1000, [this, previous]() {
+          if (ota::UpdateLock::any_held())
+            return;
+          this->cancel_interval(BAND_MODE_ROLLBACK_ID);
+          this->restore_band_mode_(previous);
+        });
         return;
-      this->transition_to_phase_(WiFiRetryPhase::RESTARTING_ADAPTER);
-      // Provisioning keeps the radio running, so there may be no STA_START to reapply the mode.
-      if (s_wifi_started && !this->wifi_apply_band_mode_()) {
-        ESP_LOGW(TAG, "Failed to restore WiFi band mode");
       }
+#endif
+      this->restore_band_mode_(previous);
     });
   }
   // A saved BSSID and channel may belong to the previous band.
   this->start_initial_connection_();
+  // A hidden network starts connecting synchronously and clears any earlier expectation.
+  // The queued leave of the old AP is processed in wifi_loop_().
+  s_expected_disconnect.arm(bssid.data());
+}
+
+void WiFiComponent::restore_band_mode_(wifi_band_mode_t previous) {
+  ESP_LOGW(TAG, "Band change timed out, restoring previous mode");
+  this->band_mode_ = previous;
+  if (this->is_disabled())
+    return;
+  this->transition_to_phase_(WiFiRetryPhase::RESTARTING_ADAPTER);
+  // Provisioning keeps the radio running, so there may be no STA_START to reapply the mode.
+  if (s_wifi_started && !this->wifi_apply_band_mode_()) {
+    ESP_LOGW(TAG, "Failed to restore WiFi band mode");
+  }
 }
 
 void WiFiComponent::confirm_band_mode_() {
@@ -486,7 +504,7 @@ void WiFiComponent::confirm_band_mode_() {
     ESP_LOGW(TAG, "WiFi band mode differs from the requested mode");
     return;
   }
-  if (this->cancel_timeout(BAND_MODE_TIMEOUT_ID)) {
+  if (this->cancel_timeout(BAND_MODE_ROLLBACK_ID) || this->cancel_interval(BAND_MODE_ROLLBACK_ID)) {
     const auto it = std::find(BAND_MODES.begin(), BAND_MODES.end(), mode);
     this->band_mode_select_->publish_state(it - BAND_MODES.begin());
   }

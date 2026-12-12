@@ -16,26 +16,49 @@ from esphome.const import (
     PlatformFramework,
 )
 from esphome.core import CORE
+from esphome.types import ConfigType
 from tests.component_tests.types import SetCoreConfigCallable
 
 
 @pytest.mark.parametrize(
-    ("variant", "mode", "error"),
+    ("variant", "wifi", "error"),
     [
-        ("esp32c5", "AUTO", None),
-        ("esp32c5", "2.4GHZ", "requires wifi.band_mode: AUTO"),
-        ("esp32c5", "5GHZ", "requires wifi.band_mode: AUTO"),
-        ("esp32c6", None, "only available on ESP32C5"),
+        ("esp32c5", {"ssid": "test", "band_mode": "AUTO"}, None),
+        ("esp32c5", {"ssid": "test", "ap": {}}, None),
+        ("esp32c5", {"ap": {}, "dpp": {}}, None),
+        ("esp32c5", {"ap": {}}, "requires a station network or WiFi provisioning"),
+        (
+            "esp32c5",
+            {
+                "ssid": "test",
+                "post_connect_roaming": False,
+                "ap": {"ap_mode": "ALWAYS_ON"},
+            },
+            "requires ap_mode: FALLBACK",
+        ),
+        (
+            "esp32c5",
+            {"ssid": "test", "ap": {"ap_mode": "WISP", "password": "password1"}},
+            "requires ap_mode: FALLBACK",
+        ),
+        (
+            "esp32c5",
+            {"ssid": "test", "band_mode": "2.4GHZ"},
+            "requires wifi.band_mode: AUTO",
+        ),
+        (
+            "esp32c5",
+            {"ssid": "test", "band_mode": "5GHZ"},
+            "requires wifi.band_mode: AUTO",
+        ),
+        ("esp32c6", {"ssid": "test"}, "only available on ESP32C5"),
     ],
 )
 def test_band_mode_select(
-    tmp_path: Path, variant: str, mode: str | None, error: str | None
+    tmp_path: Path, variant: str, wifi: ConfigType, error: str | None
 ) -> None:
-    """The select may only override automatic band selection on a dual-band radio."""
+    """The select requires a dual-band station in auto mode without a persistent AP."""
     CORE.config_path = tmp_path / "wifi.yaml"
-    wifi = {"ssid": "test"}
-    if mode is not None:
-        wifi["band_mode"] = mode
     result = config.validate_config(
         {
             "esphome": {"name": "wifi-test"},

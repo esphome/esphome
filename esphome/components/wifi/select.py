@@ -1,11 +1,18 @@
 import esphome.codegen as cg
 from esphome.components import esp32, select
 import esphome.config_validation as cv
-from esphome.const import ENTITY_CATEGORY_CONFIG
+from esphome.const import CONF_AP, ENTITY_CATEGORY_CONFIG
 import esphome.final_validate as fv
 from esphome.types import ConfigType
 
-from . import CONF_BAND_MODE, DOMAIN, WiFiComponent
+from . import (
+    CONF_AP_MODE,
+    CONF_BAND_MODE,
+    DOMAIN,
+    WIFI_AP_MODE_FALLBACK,
+    WiFiComponent,
+    wifi_stays_ap_only,
+)
 
 DEPENDENCIES = ["wifi"]
 CONF_WIFI_ID = "wifi_id"
@@ -27,6 +34,14 @@ def _validate_band_mode(config: ConfigType) -> ConfigType:
     wifi = fv.get_declaring_config(config[CONF_WIFI_ID])
     if wifi.get(CONF_BAND_MODE, "AUTO") != "AUTO":
         raise cv.Invalid("The band mode select requires wifi.band_mode: AUTO")
+    if (ap := wifi.get(CONF_AP)) and ap[CONF_AP_MODE] != WIFI_AP_MODE_FALLBACK:
+        raise cv.Invalid(
+            "The band mode select requires ap_mode: FALLBACK when using an access point"
+        )
+    if wifi_stays_ap_only(wifi, fv.full_config.get()):
+        raise cv.Invalid(
+            "The band mode select requires a station network or WiFi provisioning"
+        )
     return config
 
 

@@ -489,7 +489,7 @@ static constexpr uint32_t AP_DEAUTH_RETRY_TIMEOUT_ID = 2;
 static constexpr uint32_t IPV6_RECOUNT_TIMEOUT_ID = 3;
 #endif
 #ifdef USE_WIFI_BAND_MODE_SELECT
-static constexpr uint32_t BAND_MODE_TIMEOUT_ID = 4;
+static constexpr uint32_t BAND_MODE_ROLLBACK_ID = 4;
 #endif
 
 /// This component is responsible for managing the ESP WiFi interface.
@@ -881,6 +881,7 @@ class WiFiComponent final : public Component {
   bool wifi_apply_band_mode_();
 #ifdef USE_WIFI_BAND_MODE_SELECT
   void confirm_band_mode_();
+  void restore_band_mode_(wifi_band_mode_t previous);
 #endif
 #endif
 #ifdef USE_WIFI_PHY_MODE
