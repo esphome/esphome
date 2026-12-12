@@ -6,9 +6,7 @@
 #include <atomic>
 
 #include "esphome/components/display/display.h"
-#include "esphome/components/tps65185/tps65185.h"
 #include "esphome/core/component.h"
-#include "esphome/core/gpio.h"
 #include "esphome/core/helpers.h"
 #include "frame_encoder.h"
 #include "gray4_canvas.h"
@@ -25,23 +23,21 @@ enum class UpdateState : uint8_t {
   UPDATE_STATE_RUNNING,
 };
 
-class EPaperParallel final : public display::Display {
+/// What every board shares: the image buffers, rendering, waveform passes, the update state machine, the LCD and its
+/// bounce buffer callback. A subclass drives the panel's other control lines and its power.
+class EPaperParallel : public display::Display {
  public:
   static constexpr size_t DATA_PIN_COUNT = 8;
   static constexpr size_t MAX_PASSES = 3;
 
-  EPaperParallel(uint16_t width, uint16_t height, tps65185::TPS65185 *pmic)
-      : pmic_(pmic), width_(width), height_(height) {}
+  EPaperParallel(uint16_t width, uint16_t height) : width_(width), height_(height) {}
 
   void set_data_pins(const std::array<uint8_t, DATA_PIN_COUNT> &pins) { this->data_pins_ = pins; }
-  void set_control_pins(uint8_t pclk, uint8_t le, uint8_t sph, uint8_t ckv, uint8_t stv) {
+  void set_control_pins(uint8_t pclk, uint8_t sph, uint8_t ckv) {
     this->pclk_pin_ = pclk;
-    this->le_pin_ = le;
     this->sph_pin_ = sph;
     this->ckv_pin_ = ckv;
-    this->stv_pin_ = stv;
   }
-  void set_oe_pin(GPIOPin *pin) { this->oe_pin_ = pin; }
   // TRANSFORM_MIRROR_X and TRANSFORM_MIRROR_Y bits, applied before the rotation
   void set_transform(uint8_t transform) {
     this->transform_ = transform;
@@ -51,7 +47,6 @@ class EPaperParallel final : public display::Display {
     Display::set_rotation(rotation);
     this->update_transform_();
   }
-  void set_mode_pin(GPIOPin *pin) { this->mode_pin_ = pin; }
   void set_pixel_clock(uint32_t hz) { this->pixel_clock_ = hz; }
   void set_ckv_high_clocks(uint16_t clocks) { this->ckv_high_clocks_ = clocks; }
   void set_clear_frames(uint8_t frames) { this->clear_frames_ = frames; }
@@ -80,11 +75,38 @@ class EPaperParallel final : public display::Display {
   void request_full_update() { this->updates_since_full_ = this->full_update_every_; }
 
  protected:
+  // The LCD runs a 16-bit bus. The low byte carries 4 pixels, line 8 is CKV and line 9 an active-low control line,
+  // driven inverted so that the idle level of the data lines leaves it high. A subclass may use the lines above.
+  static constexpr size_t BUS_WIDTH = 16;
+  static constexpr size_t CKV_DATA_LINE = 8;
+  static constexpr size_t INVERTED_DATA_LINE = 9;
+  static constexpr uint16_t CKV_BIT = 1 << CKV_DATA_LINE;
+  static constexpr uint16_t INVERTED_BIT = 1 << INVERTED_DATA_LINE;
+
+  // Puts the control lines into a known state, first thing in setup()
+  virtual void setup_control() {}
+  // Sets the sync, DE and upper data lines of the bus, and the line words below; returns the pin of the inverted
+  // data line
+  virtual uint8_t configure_bus(esp_lcd_rgb_panel_config_t &config) = 0;
+  // Starts or ends the panel power; power_good() and power_failed() tell how a start went
+  virtual void request_power(bool on) = 0;
+  virtual bool power_good() const = 0;
+  virtual bool power_failed() const { return false; }
+  virtual void set_panel_outputs(bool on) = 0;
+  // Called once the outputs are on, before the first frame of an update
+  virtual void prepare_frames() {}
+  virtual void dump_control_config() = 0;
+  // Called last as the device powers down, also when setup() never ran
+  virtual void powerdown_control() {}
+
   int get_width_internal() override { return this->width_; }
   int get_height_internal() override { return this->height_; }
   void draw_pixels_internal(int x_start, int y_start, int w, int h, const uint8_t *ptr, display::ColorBitness bitness,
                             bool big_endian, int x_offset, int y_offset, int x_pad) override;
   void update_transform_();
+  // The first pixel word of a line with CKV high. ckv_high_clocks is a multiple of 4, so it starts a group of the
+  // 4 words the bounce buffer callback writes at a time.
+  uint16_t ckv_start_word_() const { return this->line_words_ - this->ckv_high_clocks_; }
 
   static bool fill_bounce_buffer(esp_lcd_panel_handle_t panel, void *buf, int pos_px, int len_bytes, void *ctx);
   static bool on_frame_end(esp_lcd_panel_handle_t panel, const esp_lcd_rgb_panel_event_data_t *data, void *ctx);
@@ -94,7 +116,6 @@ class EPaperParallel final : public display::Display {
   bool advance_phase_();
   void load_phase_();
   void start_update_();
-  void set_panel_outputs_(bool on);
   // Bytes in the image buffers, two pixels per byte
   size_t buffer_size_() const { return static_cast<size_t>(this->width_) * this->height_ / 2; }
   // shown is false when the update stopped part way, so the panel image is unknown
@@ -102,9 +123,15 @@ class EPaperParallel final : public display::Display {
   // Frees what setup() allocated, after it failed part way
   void release_();
 
-  tps65185::TPS65185 *pmic_;
-  GPIOPin *oe_pin_{nullptr};
-  GPIOPin *mode_pin_{nullptr};
+  // Set by configure_bus(). Bus words before the pixels of each line but the first, read 32 bits at a time.
+  uint16_t line_prefix_words_{0};
+  const uint32_t *line_prefix_{nullptr};
+  // When set, every bus word of the first line, which then carries no pixels
+  const uint32_t *first_line_{nullptr};
+  // Bits set in every pixel word, and in those of the first line, in both halves of a 32-bit pair
+  uint32_t pixel_bits_{0};
+  uint32_t start_bits_{0};
+
   esp_lcd_panel_handle_t panel_{nullptr};
   // The image being drawn and the one on the panel, 4 bits per pixel in panel order
   uint8_t *buffer_{nullptr};
@@ -138,10 +165,8 @@ class EPaperParallel final : public display::Display {
   uint16_t updates_since_full_{0};
   uint16_t frame_count_{0};
   uint8_t pclk_pin_{0};
-  uint8_t le_pin_{0};
   uint8_t sph_pin_{0};
   uint8_t ckv_pin_{0};
-  uint8_t stv_pin_{0};
   uint8_t clear_frames_{8};
   uint8_t transform_{0};
   uint8_t pass_index_{0};

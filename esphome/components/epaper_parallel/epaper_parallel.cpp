@@ -19,13 +19,6 @@ namespace esphome::epaper_parallel {
 
 ESPHOME_LOG_TAG(TAG, "epaper_parallel");
 
-// The LCD peripheral runs a 16-bit bus: the low byte carries 4 pixels, the high byte the gate driver clocks
-static constexpr size_t BUS_WIDTH = 16;
-static constexpr size_t CKV_DATA_LINE = 8;
-static constexpr size_t STV_DATA_LINE = 9;
-static constexpr uint16_t CKV_BIT = 1 << CKV_DATA_LINE;
-// STV is active low and the output is inverted, so the idle level of the data lines leaves it high
-static constexpr uint16_t STV_BIT = 1 << STV_DATA_LINE;
 // Lines before the first row: STV with one gate clock, then one more gate clock
 static constexpr uint16_t PREFIX_LINES = 2;
 // Lines after the last row, with no-op data, so the gate driver clocks the last row out
@@ -38,6 +31,7 @@ static constexpr uint32_t FRONT_PORCH_CLOCKS = 12;
 static constexpr uint32_t FRAME_TIMEOUT_MS = 1000;
 
 void EPaperParallel::setup() {
+  this->setup_control();
   const size_t buffer_size = this->buffer_size_();
   RAMAllocator<uint8_t> allocator(RAMAllocator<uint8_t>::ALLOC_EXTERNAL);
   this->buffer_ = allocator.allocate(buffer_size);
@@ -50,8 +44,6 @@ void EPaperParallel::setup() {
   this->canvas_.init(this->buffer_, this->width_, this->height_);
   memset(this->buffer_, 0xFF, buffer_size);
   memset(this->previous_, 0xFF, buffer_size);
-  setup_output_pin(this->oe_pin_, false);
-  setup_output_pin(this->mode_pin_, false);
 
   this->line_words_ = this->width_ / 4;
   this->total_lines_ = (this->height_ + PREFIX_LINES + SUFFIX_LINES + BOUNCE_LINES - 1) / BOUNCE_LINES * BOUNCE_LINES;
@@ -72,9 +64,13 @@ void EPaperParallel::setup() {
   }
 
   esp_lcd_rgb_panel_config_t config{};
+  for (auto &pin : config.data_gpio_nums)
+    pin = GPIO_NUM_NC;
+  const uint8_t inverted_pin = this->configure_bus(config);
+  const uint16_t line_length = this->line_words_ + this->line_prefix_words_;
   config.clk_src = LCD_CLK_SRC_DEFAULT;
   config.timings.pclk_hz = this->pixel_clock_;
-  config.timings.h_res = this->line_words_;
+  config.timings.h_res = line_length;
   config.timings.v_res = this->total_lines_;
   config.timings.hsync_pulse_width = LE_CLOCKS;
   config.timings.hsync_back_porch = BACK_PORCH_CLOCKS;
@@ -85,19 +81,15 @@ void EPaperParallel::setup() {
   config.timings.flags.hsync_idle_low = 1;
   config.timings.flags.de_idle_high = 1;
   config.data_width = BUS_WIDTH;
-  config.bounce_buffer_size_px = this->line_words_ * BOUNCE_LINES;
+  config.bounce_buffer_size_px = line_length * BOUNCE_LINES;
   config.dma_burst_size = 64;
-  config.hsync_gpio_num = static_cast<gpio_num_t>(this->le_pin_);
   config.vsync_gpio_num = GPIO_NUM_NC;
-  config.de_gpio_num = static_cast<gpio_num_t>(this->sph_pin_);
   config.pclk_gpio_num = static_cast<gpio_num_t>(this->pclk_pin_);
   config.disp_gpio_num = GPIO_NUM_NC;
-  for (auto &pin : config.data_gpio_nums)
-    pin = GPIO_NUM_NC;
   for (size_t i = 0; i != DATA_PIN_COUNT; i++)
     config.data_gpio_nums[i] = static_cast<gpio_num_t>(this->data_pins_[i]);
   config.data_gpio_nums[CKV_DATA_LINE] = static_cast<gpio_num_t>(this->ckv_pin_);
-  config.data_gpio_nums[STV_DATA_LINE] = static_cast<gpio_num_t>(this->stv_pin_);
+  config.data_gpio_nums[INVERTED_DATA_LINE] = static_cast<gpio_num_t>(inverted_pin);
   config.flags.no_fb = 1;
   config.flags.refresh_on_demand = 1;
 
@@ -118,7 +110,7 @@ void EPaperParallel::setup() {
     this->mark_failed(LOG_STR("LCD setup failed"));
     return;
   }
-  esp_rom_gpio_connect_out_signal(this->stv_pin_, soc_lcd_rgb_signals[0].data_sigs[STV_DATA_LINE], true, false);
+  esp_rom_gpio_connect_out_signal(inverted_pin, soc_lcd_rgb_signals[0].data_sigs[INVERTED_DATA_LINE], true, false);
   this->updates_since_full_ = this->full_update_every_;
   this->disable_loop();
 }
@@ -143,6 +135,8 @@ void EPaperParallel::release_() {
     allocator.deallocate(frame, static_cast<size_t>(this->line_words_) * this->total_lines_);
     frame = nullptr;
   }
+  // setup_control() may have switched the panel supply on
+  this->powerdown_control();
 }
 
 bool EPaperParallel::teardown() {
@@ -157,35 +151,29 @@ bool EPaperParallel::teardown() {
 }
 
 void EPaperParallel::on_powerdown() {
-  if (this->state_ == UpdateState::UPDATE_STATE_IDLE)
-    return;
-  this->set_panel_outputs_(false);
-  this->state_ = UpdateState::UPDATE_STATE_IDLE;
-}
-
-void EPaperParallel::set_panel_outputs_(bool on) {
-  if (this->oe_pin_ != nullptr)
-    this->oe_pin_->digital_write(on);
-  if (this->mode_pin_ != nullptr)
-    this->mode_pin_->digital_write(on);
+  if (this->state_ != UpdateState::UPDATE_STATE_IDLE) {
+    this->set_panel_outputs(false);
+    this->state_ = UpdateState::UPDATE_STATE_IDLE;
+  }
+  this->powerdown_control();
 }
 
 void EPaperParallel::dump_config() {
   LOG_DISPLAY("", "E-Paper parallel", this);
-  ESP_LOGCONFIG(TAG,
-                "  Pixel clock: %" PRIu32 " Hz\n"
-                "  Lines per frame: %u, line length %u clocks\n"
-                "  Data pins: %u %u %u %u %u %u %u %u\n"
-                "  PCLK pin: %u, LE pin: %u, SPH pin: %u, CKV pin: %u, STV pin: %u\n"
-                "  CKV high: %u clocks\n"
-                "  Full update every: %u",
-                this->pixel_clock_, this->total_lines_,
-                (unsigned) (this->line_words_ + LE_CLOCKS + BACK_PORCH_CLOCKS + FRONT_PORCH_CLOCKS),
-                this->data_pins_[0], this->data_pins_[1], this->data_pins_[2], this->data_pins_[3], this->data_pins_[4],
-                this->data_pins_[5], this->data_pins_[6], this->data_pins_[7], this->pclk_pin_, this->le_pin_,
-                this->sph_pin_, this->ckv_pin_, this->stv_pin_, this->ckv_high_clocks_, this->full_update_every_);
-  LOG_PIN("  OE Pin: ", this->oe_pin_);
-  LOG_PIN("  MODE Pin: ", this->mode_pin_);
+  ESP_LOGCONFIG(
+      TAG,
+      "  Pixel clock: %" PRIu32 " Hz\n"
+      "  Lines per frame: %u, line length %u clocks\n"
+      "  Data pins: %u %u %u %u %u %u %u %u\n"
+      "  PCLK pin: %u, SPH pin: %u, CKV pin: %u\n"
+      "  CKV high: %u clocks\n"
+      "  Full update every: %u",
+      this->pixel_clock_, this->total_lines_,
+      (unsigned) (this->line_words_ + this->line_prefix_words_ + LE_CLOCKS + BACK_PORCH_CLOCKS + FRONT_PORCH_CLOCKS),
+      this->data_pins_[0], this->data_pins_[1], this->data_pins_[2], this->data_pins_[3], this->data_pins_[4],
+      this->data_pins_[5], this->data_pins_[6], this->data_pins_[7], this->pclk_pin_, this->sph_pin_, this->ckv_pin_,
+      this->ckv_high_clocks_, this->full_update_every_);
+  this->dump_control_config();
 }
 
 void EPaperParallel::update_transform_() {
@@ -281,7 +269,7 @@ void EPaperParallel::start_update_() {
   // Called from update() after the drawing, so not the cached loop time, which predates the drawing
   this->update_start_ = millis();
   this->frame_count_ = 0;
-  this->pmic_->request_power(true);
+  this->request_power(true);
   this->state_ = UpdateState::UPDATE_STATE_POWERING_UP;
   this->high_freq_.start();
   this->enable_loop();
@@ -298,22 +286,20 @@ void EPaperParallel::loop() {
       return;
 
     case UpdateState::UPDATE_STATE_POWERING_UP:
-      switch (this->pmic_->get_power_state()) {
-        case tps65185::PowerState::POWER_STATE_GOOD:
-          break;
-        case tps65185::PowerState::POWER_STATE_FAILED:
-          this->status_set_warning(LOG_STR("Panel power failed"));
-          // update() counted this one as done, so a full update it started would be lost
-          this->updates_since_full_ = this->full_update_every_;
-          this->high_freq_.stop();
-          this->state_ = UpdateState::UPDATE_STATE_IDLE;
-          return;
-        default:
-          return;
+      if (this->power_failed()) {
+        this->status_set_warning(LOG_STR("Panel power failed"));
+        // update() counted this one as done, so a full update it started would be lost
+        this->updates_since_full_ = this->full_update_every_;
+        this->high_freq_.stop();
+        this->state_ = UpdateState::UPDATE_STATE_IDLE;
+        return;
       }
+      if (!this->power_good())
+        return;
       ESP_LOGV(TAG, "Panel power up took %" PRIu32 " ms", App.get_loop_component_start_time() - this->update_start_);
       this->status_clear_warning();
-      this->set_panel_outputs_(true);
+      this->set_panel_outputs(true);
+      this->prepare_frames();
       this->pass_index_ = 0;
       this->phase_index_ = 0;
       this->load_phase_();
@@ -373,8 +359,8 @@ bool EPaperParallel::advance_phase_() {
 void EPaperParallel::load_phase_() { this->encoder_.load(this->passes_[this->pass_index_], this->phase_index_); }
 
 void EPaperParallel::finish_update_(bool shown) {
-  this->set_panel_outputs_(false);
-  this->pmic_->request_power(false);
+  this->set_panel_outputs(false);
+  this->request_power(false);
   if (shown) {
     memcpy(this->previous_, this->buffer_, this->buffer_size_());
   } else {
@@ -400,12 +386,23 @@ bool IRAM_ATTR EPaperParallel::fill_bounce_buffer(esp_lcd_panel_handle_t panel, 
   auto *self = static_cast<EPaperParallel *>(ctx);
   // Each 32-bit read is 4 pixel bytes, which become 4 bus words
   const int quads = self->line_words_ / 4;
-  const int ckv_start = quads - self->ckv_high_clocks_ / 4;
-  const auto *src = reinterpret_cast<const uint32_t *>(self->frames_[self->front_] + pos_px);
+  const int ckv_start = self->ckv_start_word_() / 4;
+  const int prefix_pairs = self->line_prefix_words_ / 2;
+  const int line_length = self->line_words_ + self->line_prefix_words_;
+  int line = pos_px / line_length;
+  const auto *src = reinterpret_cast<const uint32_t *>(self->frames_[self->front_] + line * self->line_words_);
   auto *dst = static_cast<uint32_t *>(buf);
-  int line = pos_px / self->line_words_;
-  for (int lines = len_bytes / 2 / self->line_words_; lines != 0; lines--, line++) {
-    const uint32_t start = line == 0 ? STV_BIT | (STV_BIT << 16) : 0;
+  for (int lines = len_bytes / 2 / line_length; lines != 0; lines--, line++) {
+    if (line == 0 && self->first_line_ != nullptr) {
+      // The prefix lines carry no pixels, so the first line is copied whole
+      for (int i = 0; i != line_length / 2; i++)
+        *dst++ = self->first_line_[i];
+      src += quads;
+      continue;
+    }
+    for (int i = 0; i != prefix_pairs; i++)
+      *dst++ = self->line_prefix_[i];
+    const uint32_t start = (line == 0 ? self->start_bits_ : 0) | self->pixel_bits_;
     const uint32_t ckv = start | CKV_BIT | (CKV_BIT << 16);
     for (int x = 0; x != quads; x++) {
       const uint32_t ctrl = x < ckv_start ? start : ckv;
