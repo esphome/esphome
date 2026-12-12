@@ -1,3 +1,6 @@
+packages:
+  tx_break: !include tx_break.yaml
+
 esphome:
   on_boot:
     then:
@@ -19,6 +22,7 @@ uart:
     rx_buffer_size: 512
     parity: EVEN
     stop_bits: 2
+    auto_baud_sync_byte: 0x55
   - id: uart_debug
     tx_pin: 14
     rx_pin: 12
@@ -65,3 +69,7 @@ binary_sensor:
     id: down
     uart_id: uart_id
     data: [0x1B, 0x5B, 0x42]
+
+# set_tx_break() of the hardware bus too
+uart_tx_break_test:
+  - uart_id: uart_swapped

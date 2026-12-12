@@ -33,10 +33,7 @@ CONFIG_SCHEMA = cv.Schema(
             icon="mdi:human-greeting-variant",
         ),
         cv.Optional(CONF_CUSTOM_MOTION_DISTANCE): sensor.sensor_schema(
-            unit_of_measurement=UNIT_METER,
-            accuracy_decimals=2,
-            icon="mdi:signal-distance-variant",
-            state_class=STATE_CLASS_MEASUREMENT,
+            kind=sensor.LENGTH_M, icon="mdi:signal-distance-variant"
         ),
         cv.Optional(CONF_CUSTOM_SPATIAL_STATIC_VALUE): sensor.sensor_schema(
             icon="mdi:counter",
@@ -60,17 +57,12 @@ CONFIG_SCHEMA = cv.Schema(
 
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_MR24HPC1_ID])
-    sensors = sensor.sub_sensors(config)
-    await sensors(
-        CONF_CUSTOM_PRESENCE_OF_DETECTION, hub.set_custom_presence_of_detection_sensor
+    await sensor.sub_sensors(config, hub=hub).each(
+        CONF_CUSTOM_PRESENCE_OF_DETECTION,
+        CONF_MOVEMENT_SIGNS,
+        CONF_CUSTOM_MOTION_DISTANCE,
+        CONF_CUSTOM_SPATIAL_STATIC_VALUE,
+        CONF_CUSTOM_SPATIAL_MOTION_VALUE,
+        CONF_CUSTOM_MOTION_SPEED,
+        CONF_CUSTOM_MODE_NUM,
     )
-    await sensors(CONF_MOVEMENT_SIGNS, hub.set_movement_signs_sensor)
-    await sensors(CONF_CUSTOM_MOTION_DISTANCE, hub.set_custom_motion_distance_sensor)
-    await sensors(
-        CONF_CUSTOM_SPATIAL_STATIC_VALUE, hub.set_custom_spatial_static_value_sensor
-    )
-    await sensors(
-        CONF_CUSTOM_SPATIAL_MOTION_VALUE, hub.set_custom_spatial_motion_value_sensor
-    )
-    await sensors(CONF_CUSTOM_MOTION_SPEED, hub.set_custom_motion_speed_sensor)
-    await sensors(CONF_CUSTOM_MODE_NUM, hub.set_custom_mode_num_sensor)

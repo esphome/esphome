@@ -1,0 +1,21 @@
+# MQTT load for program 4 and the control: a publish every 100 ms to a broker of your own (never a shared one).
+mqtt:
+  broker: !secret mqtt_broker
+  port: 1883
+  discovery: false
+  reboot_timeout: 0s
+  topic_prefix: ${name}
+
+interval:
+  - interval: 100ms
+    then:
+      # MQTTLOAD every 10 s: a run with fail > 0 or ok far below 100 per line had no real load and is invalid;
+      # failures count from the first successful publish, so the boot before the broker connects is not one
+      - lambda: |-
+          static uint32_t ok = 0, fail = 0, n = 0;
+          if (mqtt::global_mqtt_client->publish("${name}/load", "x", 1))
+            ok++;
+          else if (ok != 0)
+            fail++;
+          if (++n % 100 == 0)
+            ESP_LOGI("acdm", "MQTTLOAD ok=%u fail=%u", (unsigned) ok, (unsigned) fail);

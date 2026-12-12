@@ -2,7 +2,9 @@
 #ifdef USE_API
 #include <cerrno>
 #include <cinttypes>
+#include <cstring>
 #include "api_connection.h"
+#include "api_connection_buffer.h"
 #include "esphome/components/network/util.h"
 #include "esphome/core/application.h"
 #include "esphome/core/defines.h"
@@ -65,8 +67,9 @@ void APIServer::socket_failed_(const LogString *msg) {
 }
 
 void APIServer::setup() {
-#if defined(USE_API_HOMEASSISTANT_STATES) && defined(HOMEASSISTANT_STATE_SUBSCRIPTION_COUNT)
-  this->state_subs_.reserve(HOMEASSISTANT_STATE_SUBSCRIPTION_COUNT);
+#ifdef USE_API_HOMEASSISTANT_IMPORTS
+  if (this->homeassistant_subscribe_publisher_ != nullptr)
+    this->homeassistant_subscribe_publisher_();
 #endif
 #ifdef USE_API_NOISE
   // Always reserve the slot: flash preferences are positional on esp8266, so
@@ -174,6 +177,14 @@ void APIServer::loop() {
     this->accept_new_connections_();
   }
 
+#ifdef USE_API_HOMEASSISTANT_ACTION_RESPONSES
+  if (this->action_response_unsent_) {
+    // A retry from on_error that is dropped again sets it for the next pass
+    this->action_response_unsent_ = false;
+    this->fail_pending_action_responses_(false, StringRef("Not sent"));
+  }
+#endif
+
   const bool connected = network::is_connected();
 #ifdef USE_NOISE_SPARE_EPHEMERAL
   if (connected && !noise::has_spare_ephemeral()) {
@@ -256,9 +267,10 @@ void APIServer::remove_client_(uint8_t client_index) {
 
 #ifdef USE_API_CLIENT_DISCONNECTED_TRIGGER
   // Save client info before closing socket and removal for the trigger
-  char peername_buf[socket::SOCKADDR_STR_LEN];
-  std::string client_name(client->get_name());
-  std::string client_peername(client->get_peername_to(peername_buf));
+  char client_name[CLIENT_INFO_NAME_MAX_LEN];
+  memcpy(client_name, client->get_name(), sizeof(client_name));
+  char peername[socket::SOCKADDR_STR_LEN];
+  client->get_peername_to(peername);
 #endif
 
   // Read before the swap-and-reset below destroys the connection
@@ -286,6 +298,16 @@ void APIServer::remove_client_(uint8_t client_index) {
   this->api_connection_count_--;
   this->clients_[last_index].reset();
 
+#ifdef USE_API_HOMEASSISTANT_ACTION_RESPONSES
+  // No client is left that could answer the pending action calls, so they fail
+  bool has_subscriber = false;
+  for (auto &other : this->active_clients())
+    has_subscriber |= other->flags_.service_call_subscription;
+  // Calls that were never sent keep their "Not sent" from loop()
+  if (!has_subscriber)
+    this->fail_pending_action_responses_(true, StringRef("Disconnected"));
+#endif
+
   // Last client disconnected - set warning and start tracking for reboot timeout
   // (suppressed while provisioning is pending - see loop()).
   // Refresh on every authenticated removal, not just the last one, so an
@@ -301,7 +323,7 @@ void APIServer::remove_client_(uint8_t client_index) {
 
 #ifdef USE_API_CLIENT_DISCONNECTED_TRIGGER
   // Fire trigger after client is removed so api.connected reflects the true state
-  this->client_disconnected_trigger_.trigger(client_name, client_peername);
+  this->client_disconnected_callback_.call(StringRef(client_name), StringRef(peername));
 #endif
 }
 
@@ -387,92 +409,26 @@ void APIServer::dump_config() {
 #ifdef USE_API_OUTGOING_CONNECTION
   this->outgoing_conn_.dump_config();
 #endif
+#ifdef USE_API_HOMEASSISTANT_IMPORTS
+  if (this->homeassistant_dump_publisher_ != nullptr)
+    this->homeassistant_dump_publisher_();
+#endif
 }
 
 void APIServer::handle_disconnect(APIConnection *conn) {}
 
-// Macro for controller update dispatch
-#define API_DISPATCH_UPDATE(entity_type, entity_name) \
-  void APIServer::on_##entity_name##_update(entity_type *obj) { /* NOLINT(bugprone-macro-parentheses) */ \
-    if (obj->is_internal()) \
-      return; \
-    for (auto &c : this->active_clients()) { \
-      if (c->flags_.state_subscription) \
-        c->send_##entity_name##_state(obj); \
-    } \
+// The checks stay apart from the loop so a publish with no client builds no stack frame
+void APIServer::on_entity_state_(EntityBase &obj, uint16_t message_type, uint8_t estimated_size) {
+  if (!obj.is_internal() && this->api_connection_count_ != 0)
+    this->send_entity_state_(obj, message_type, estimated_size);
+}
+void __attribute__((noinline)) APIServer::send_entity_state_(EntityBase &obj, uint16_t message_type,
+                                                             uint8_t estimated_size) {
+  for (auto &c : this->active_clients()) {
+    if (c->flags_.state_subscription)
+      c->send_message_smart_(&obj, message_type, estimated_size);
   }
-
-#ifdef USE_BINARY_SENSOR
-API_DISPATCH_UPDATE(binary_sensor::BinarySensor, binary_sensor)
-#endif
-
-#ifdef USE_COVER
-API_DISPATCH_UPDATE(cover::Cover, cover)
-#endif
-
-#ifdef USE_FAN
-API_DISPATCH_UPDATE(fan::Fan, fan)
-#endif
-
-#ifdef USE_LIGHT
-API_DISPATCH_UPDATE(light::LightState, light)
-#endif
-
-#ifdef USE_SENSOR
-API_DISPATCH_UPDATE(sensor::Sensor, sensor)
-#endif
-
-#ifdef USE_SWITCH
-API_DISPATCH_UPDATE(switch_::Switch, switch)
-#endif
-
-#ifdef USE_TEXT_SENSOR
-API_DISPATCH_UPDATE(text_sensor::TextSensor, text_sensor)
-#endif
-
-#ifdef USE_CLIMATE
-API_DISPATCH_UPDATE(climate::Climate, climate)
-#endif
-
-#ifdef USE_NUMBER
-API_DISPATCH_UPDATE(number::Number, number)
-#endif
-
-#ifdef USE_DATETIME_DATE
-API_DISPATCH_UPDATE(datetime::DateEntity, date)
-#endif
-
-#ifdef USE_DATETIME_TIME
-API_DISPATCH_UPDATE(datetime::TimeEntity, time)
-#endif
-
-#ifdef USE_DATETIME_DATETIME
-API_DISPATCH_UPDATE(datetime::DateTimeEntity, datetime)
-#endif
-
-#ifdef USE_TEXT
-API_DISPATCH_UPDATE(text::Text, text)
-#endif
-
-#ifdef USE_SELECT
-API_DISPATCH_UPDATE(select::Select, select)
-#endif
-
-#ifdef USE_LOCK
-API_DISPATCH_UPDATE(lock::Lock, lock)
-#endif
-
-#ifdef USE_VALVE
-API_DISPATCH_UPDATE(valve::Valve, valve)
-#endif
-
-#ifdef USE_MEDIA_PLAYER
-API_DISPATCH_UPDATE(media_player::MediaPlayer, media_player)
-#endif
-
-#ifdef USE_WATER_HEATER
-API_DISPATCH_UPDATE(water_heater::WaterHeater, water_heater)
-#endif
+}
 
 #ifdef USE_EVENT
 void APIServer::on_event(event::Event *obj) {
@@ -481,18 +437,6 @@ void APIServer::on_event(event::Event *obj) {
   for (auto &c : this->active_clients()) {
     if (c->flags_.state_subscription)
       c->send_event(obj);
-  }
-}
-#endif
-
-#ifdef USE_UPDATE
-// Update is a special case - the method is called on_update, not on_update_update
-void APIServer::on_update(update::UpdateEntity *obj) {
-  if (obj->is_internal())
-    return;
-  for (auto &c : this->active_clients()) {
-    if (c->flags_.state_subscription)
-      c->send_update_state(obj);
   }
 }
 #endif
@@ -534,15 +478,15 @@ void APIServer::send_infrared_rf_receive_event([[maybe_unused]] uint32_t device_
 
 #endif
 
-#ifdef USE_ALARM_CONTROL_PANEL
-API_DISPATCH_UPDATE(alarm_control_panel::AlarmControlPanel, alarm_control_panel)
-#endif
-
 #ifdef USE_API_HOMEASSISTANT_SERVICES
-void APIServer::send_homeassistant_action(const HomeassistantActionRequest &call) {
+bool APIServer::send_homeassistant_action(const HomeassistantActionRequest &call) {
   bool has_subscriber = false;
+  bool sent = false;
   for (auto &client : this->active_clients()) {
-    has_subscriber |= client->send_homeassistant_action(call);
+    if (!client->flags_.service_call_subscription)
+      continue;
+    has_subscriber = true;
+    sent |= client->send_homeassistant_action(call);
   }
   if (!has_subscriber) {
     // Home Assistant subscribes to actions shortly *after* authenticating, so actions
@@ -554,118 +498,152 @@ void APIServer::send_homeassistant_action(const HomeassistantActionRequest &call
              this->is_connected() ? LOG_STR_LITERAL("client has not subscribed to actions (yet)")
                                   : LOG_STR_LITERAL("no client connected"));
   }
+  return sent;
 }
 #ifdef USE_API_HOMEASSISTANT_ACTION_RESPONSES
-void APIServer::register_action_response_callback(uint32_t call_id, ActionResponseCallback callback) {
-  this->action_response_callbacks_.push_back({call_id, std::move(callback)});
+void APIServer::register_action_response_callback(uint32_t call_id, bool sent, ActionResponseCallback callback) {
+  this->action_response_callbacks_.push_back({call_id, sent, std::move(callback)});
+  // Failed on the next loop pass, so an on_error that sends the action again does not recurse
+  if (!sent)
+    this->action_response_unsent_ = true;
 }
 
-void APIServer::handle_action_response(uint32_t call_id, bool success, StringRef error_message) {
-  for (auto it = this->action_response_callbacks_.begin(); it != this->action_response_callbacks_.end(); ++it) {
-    if (it->call_id == call_id) {
-      auto callback = std::move(it->callback);
-      this->action_response_callbacks_.erase(it);
-      ActionResponse response(success, error_message);
-      callback(response);
-      return;
+void APIServer::fail_pending_action_responses_(bool sent, StringRef error_message) {
+  auto &pending = this->action_response_callbacks_;
+  // Only the calls pending now: one an on_error starts is added behind them
+  for (size_t i = 0, n = pending.size(); i < n && i < pending.size();) {
+    if (pending[i].sent == sent) {
+      this->fail_action_response_(pending[i].call_id, error_message);  // erases entry i
+      n--;
+    } else {
+      i++;
     }
   }
 }
+
+void APIServer::fail_action_response_(uint32_t call_id, StringRef error_message) {
+#ifdef USE_API_HOMEASSISTANT_ACTION_RESPONSES_JSON
+  this->handle_action_response(call_id, false, error_message, nullptr, 0);
+#else
+  this->handle_action_response(call_id, false, error_message);
+#endif
+}
+
 #ifdef USE_API_HOMEASSISTANT_ACTION_RESPONSES_JSON
 void APIServer::handle_action_response(uint32_t call_id, bool success, StringRef error_message,
                                        const uint8_t *response_data, size_t response_data_len) {
+#else
+void APIServer::handle_action_response(uint32_t call_id, bool success, StringRef error_message) {
+#endif
   for (auto it = this->action_response_callbacks_.begin(); it != this->action_response_callbacks_.end(); ++it) {
     if (it->call_id == call_id) {
       auto callback = std::move(it->callback);
       this->action_response_callbacks_.erase(it);
+#ifdef USE_API_HOMEASSISTANT_ACTION_RESPONSES_JSON
       ActionResponse response(success, error_message, response_data, response_data_len);
+#else
+      ActionResponse response(success, error_message);
+#endif
       callback(response);
       return;
     }
   }
 }
-#endif  // USE_API_HOMEASSISTANT_ACTION_RESPONSES_JSON
 #endif  // USE_API_HOMEASSISTANT_ACTION_RESPONSES
 #endif  // USE_API_HOMEASSISTANT_SERVICES
 
 #ifdef USE_API_HOMEASSISTANT_STATES
-// Helper to add subscription (reduces duplication)
 void APIServer::add_state_subscription_(const char *entity_id, const char *attribute,
-                                        std::function<void(StringRef)> &&f, bool once) {
-  this->state_subs_.push_back(HomeAssistantStateSubscription{
-      .entity_id = entity_id,
-      .attribute = attribute,
-      .callback = std::move(f),
-      .once = once,
-      // entity_id_dynamic_storage and attribute_dynamic_storage remain nullptr (no heap allocation)
-  });
-}
-
-// Helper to add subscription with heap-allocated strings (reduces duplication)
-void APIServer::add_state_subscription_(std::string entity_id, optional<std::string> attribute,
-                                        std::function<void(StringRef)> &&f, bool once) {
-  HomeAssistantStateSubscription sub;
-  // Allocate heap storage for the strings
-  sub.entity_id_dynamic_storage = std::make_unique<std::string>(std::move(entity_id));
-  sub.entity_id = sub.entity_id_dynamic_storage->c_str();
-
-  if (attribute.has_value()) {
-    sub.attribute_dynamic_storage = std::make_unique<std::string>(std::move(attribute.value()));
-    sub.attribute = sub.attribute_dynamic_storage->c_str();
-  } else {
-    sub.attribute = nullptr;
+                                        Callback<void(StringRef)> callback, bool once) {
+  const HomeAssistantStateSubscription sub{entity_id, attribute, callback, once,
+                                           static_cast<uint16_t>(strlen(entity_id))};
+#ifdef HOMEASSISTANT_STATE_SUBSCRIPTION_COUNT
+  static constexpr size_t COUNTED_SLOTS = HOMEASSISTANT_STATE_SUBSCRIPTION_COUNT;
+  if (this->state_subs_.size() < COUNTED_SLOTS) {
+    this->state_subs_.push_back(sub);
+    return;
   }
-
-  sub.callback = std::move(f);
-  sub.once = once;
-  this->state_subs_.push_back(std::move(sub));
+#endif
+  this->add_extra_state_subscription_(sub);
 }
 
-// New const char* overload (for internal components - zero allocation)
-void APIServer::subscribe_home_assistant_state(const char *entity_id, const char *attribute,
-                                               std::function<void(StringRef)> &&f) {
-  this->add_state_subscription_(entity_id, attribute, std::move(f), false);
+void APIServer::add_extra_state_subscription_(const HomeAssistantStateSubscription &sub) {
+  uint16_t capacity;
+  this->extra_state_subs_ = static_cast<HomeAssistantStateSubscription *>(callback_manager_grow(
+      this->extra_state_subs_, this->extra_state_sub_count_, capacity, sizeof(HomeAssistantStateSubscription)));
+  this->extra_state_subs_[this->extra_state_sub_count_++] = sub;
 }
 
-void APIServer::get_home_assistant_state(const char *entity_id, const char *attribute,
-                                         std::function<void(StringRef)> &&f) {
-  this->add_state_subscription_(entity_id, attribute, std::move(f), true);
+// Strings and callback of a std::string subscription; never freed, so the record's pointers stay valid
+template<typename F> struct OwnedStateSubscription {
+  std::string entity_id;
+  std::string attribute;
+  F callback;
+};
+
+template<typename F>
+static APIServer::HomeAssistantStateSubscription make_owned_state_subscription(std::string entity_id,
+                                                                               optional<std::string> attribute, F &&f,
+                                                                               bool once) {
+  // NOLINTNEXTLINE(cppcoreguidelines-owning-memory)
+  auto *owned = new OwnedStateSubscription<std::decay_t<F>>{
+      std::move(entity_id), attribute.has_value() ? std::move(*attribute) : std::string(), std::forward<F>(f)};
+  return {owned->entity_id.c_str(), attribute.has_value() ? owned->attribute.c_str() : nullptr,
+          // A legacy std::string callback gets a copy through StringRef's conversion
+          Callback<void(StringRef)>::create([owned](StringRef state) { owned->callback(state); }), once,
+          static_cast<uint16_t>(owned->entity_id.size())};
 }
 
-// std::string overload with StringRef callback (zero-allocation callback)
+// Not in state_subs_: its slots are counted for the homeassistant entities
 void APIServer::subscribe_home_assistant_state(std::string entity_id, optional<std::string> attribute,
                                                std::function<void(StringRef)> &&f) {
-  this->add_state_subscription_(std::move(entity_id), std::move(attribute), std::move(f), false);
+  this->add_extra_state_subscription_(
+      make_owned_state_subscription(std::move(entity_id), std::move(attribute), std::move(f), false));
 }
 
 void APIServer::get_home_assistant_state(std::string entity_id, optional<std::string> attribute,
                                          std::function<void(StringRef)> &&f) {
-  this->add_state_subscription_(std::move(entity_id), std::move(attribute), std::move(f), true);
+  this->add_extra_state_subscription_(
+      make_owned_state_subscription(std::move(entity_id), std::move(attribute), std::move(f), true));
 }
 
-// Legacy helper: wraps std::string callback and delegates to StringRef version
-void APIServer::add_state_subscription_(std::string entity_id, optional<std::string> attribute,
-                                        std::function<void(const std::string &)> &&f, bool once) {
-  // Wrap callback to convert StringRef -> std::string, then delegate
-  this->add_state_subscription_(std::move(entity_id), std::move(attribute),
-                                std::function<void(StringRef)>([f = std::move(f)](StringRef state) { f(state.str()); }),
-                                once);
-}
-
-// Legacy std::string overload (for custom_api_device.h - converts StringRef to std::string)
+// Legacy std::string callback (for custom_api_device.h)
 void APIServer::subscribe_home_assistant_state(std::string entity_id, optional<std::string> attribute,
                                                std::function<void(const std::string &)> &&f) {
-  this->add_state_subscription_(std::move(entity_id), std::move(attribute), std::move(f), false);
+  this->add_extra_state_subscription_(
+      make_owned_state_subscription(std::move(entity_id), std::move(attribute), std::move(f), false));
 }
 
 void APIServer::get_home_assistant_state(std::string entity_id, optional<std::string> attribute,
                                          std::function<void(const std::string &)> &&f) {
-  this->add_state_subscription_(std::move(entity_id), std::move(attribute), std::move(f), true);
+  this->add_extra_state_subscription_(
+      make_owned_state_subscription(std::move(entity_id), std::move(attribute), std::move(f), true));
 }
 
-const std::vector<APIServer::HomeAssistantStateSubscription> &APIServer::get_state_subs() const {
-  return this->state_subs_;
+const APIServer::HomeAssistantStateSubscription *APIServer::get_state_sub(size_t index) const {
+  std::span<const HomeAssistantStateSubscription> counted = this->state_sub_list_(false);
+  if (index < counted.size())
+    return &counted[index];
+  index -= counted.size();
+  std::span<const HomeAssistantStateSubscription> extra = this->state_sub_list_(true);
+  return index < extra.size() ? &extra[index] : nullptr;
 }
+
+#ifdef USE_API_WIZARD_LINKED_INPUTS
+void APIServer::update_state_subscription_entity_id(const char *entity_id) {
+  const auto len = static_cast<uint16_t>(strlen(entity_id));
+  auto update = [entity_id, len](HomeAssistantStateSubscription *it, HomeAssistantStateSubscription *end) {
+    for (; it != end; ++it) {
+      if (it->entity_id == entity_id)
+        it->entity_id_len = len;
+    }
+  };
+#ifdef HOMEASSISTANT_STATE_SUBSCRIPTION_COUNT
+  update(this->state_subs_.begin(), this->state_subs_.end());
+#endif
+  update(this->extra_state_subs_, this->extra_state_subs_ + this->extra_state_sub_count_);
+}
+#endif
 #endif
 
 #ifdef USE_API_NOISE
@@ -676,8 +654,7 @@ bool APIServer::update_noise_psk_(const SavedNoisePsk &new_psk, const LogString 
     ESP_LOGW(TAG, "%s", LOG_STR_ARG(fail_log_msg));
     return false;
   }
-  // ensure it's written immediately
-  if (!global_preferences->sync()) {
+  if (!this->noise_pref_.sync()) {
     ESP_LOGW(TAG, "Failed to sync preferences");
     return false;
   }
@@ -794,6 +771,31 @@ void APIServer::on_camera_image(const std::shared_ptr<camera::CameraImage> &imag
 }
 #endif
 
+// Kept out of api_connection.cpp so GCC inlines its send path as before
+void APIConnection::send_shutdown_disconnect_() {
+#ifndef USE_DEEP_SLEEP
+  // Queued states first: Home Assistant mishandles states after DisconnectRequest (#22610).
+  // Not with deep sleep: its entities stay available, and the disconnect must not wait on a slow link
+  this->flags_.state_subscription = false;
+  this->destroy_active_iterator_();
+  // process_batch_ first flushes any overflow without blocking; stop once the queue stops shrinking
+  for (size_t left = this->deferred_batch_.size(); left != 0;) {
+    this->process_batch_();
+    const size_t now_left = this->deferred_batch_.size();
+    if (now_left >= left)
+      break;
+    left = now_left;
+  }
+#endif
+  DisconnectRequest req;
+  if (!this->send_message(req)) {
+    // tx buffer full: first in the queue, so a slow link still delivers it before the teardown timeout.
+    // Due at once: teardown does not advance the cached loop time the batch_delay gate reads
+    this->schedule_message_front_(nullptr, DisconnectRequest::MESSAGE_TYPE, DisconnectRequest::ESTIMATED_SIZE);
+    this->make_batch_due_now_();
+  }
+}
+
 void APIServer::on_shutdown() {
   this->shutting_down_ = true;
 
@@ -806,15 +808,8 @@ void APIServer::on_shutdown() {
   // Change batch delay to 5ms for quick flushing during shutdown
   this->batch_delay_ = 5;
 
-  // Send disconnect requests to all connected clients
-  for (auto &c : this->active_clients()) {
-    DisconnectRequest req;
-    if (!c->send_message(req)) {
-      // If we can't send the disconnect request directly (tx_buffer full),
-      // schedule it at the front of the batch so it will be sent with priority
-      c->schedule_message_front_(nullptr, DisconnectRequest::MESSAGE_TYPE, DisconnectRequest::ESTIMATED_SIZE);
-    }
-  }
+  for (auto &c : this->active_clients())
+    c->send_shutdown_disconnect_();
 }
 
 bool APIServer::teardown() {
@@ -883,26 +878,35 @@ void APIServer::unregister_active_action_calls_for_connection(APIConnection *con
   }
 }
 
+#ifdef USE_API_USER_DEFINED_ACTION_RESPONSES_JSON
+void APIServer::send_action_response(uint32_t action_call_id, bool success, StringRef error_message,
+                                     const uint8_t *response_data, size_t response_data_len) {
+#else
 void APIServer::send_action_response(uint32_t action_call_id, bool success, StringRef error_message) {
+#endif
   for (auto &call : this->active_action_calls_) {
     if (call.action_call_id == action_call_id) {
+#ifdef USE_API_USER_DEFINED_ACTION_RESPONSES_JSON
+      call.connection->send_execute_service_response(call.client_call_id, success, error_message, response_data,
+                                                     response_data_len);
+#else
       call.connection->send_execute_service_response(call.client_call_id, success, error_message);
+#endif
       return;
     }
   }
   ESP_LOGW(TAG, "Cannot send response: no active call found for action_call_id %" PRIu32, action_call_id);
 }
 #ifdef USE_API_USER_DEFINED_ACTION_RESPONSES_JSON
-void APIServer::send_action_response(uint32_t action_call_id, bool success, StringRef error_message,
-                                     const uint8_t *response_data, size_t response_data_len) {
-  for (auto &call : this->active_action_calls_) {
-    if (call.action_call_id == action_call_id) {
-      call.connection->send_execute_service_response(call.client_call_id, success, error_message, response_data,
-                                                     response_data_len);
-      return;
-    }
+void APIServer::send_action_response_json_(uint32_t action_call_id, bool success, StringRef error_message,
+                                           void (*build)(void *ctx, JsonObject root), void *ctx, bool with_data) {
+  if (!with_data) {
+    this->send_action_response(action_call_id, success, error_message);
+    return;
   }
-  ESP_LOGW(TAG, "Cannot send response: no active call found for action_call_id %" PRIu32, action_call_id);
+  const auto json = json::build_json([build, ctx](JsonObject root) { build(ctx, root); });
+  this->send_action_response(action_call_id, success, error_message, reinterpret_cast<const uint8_t *>(json.data()),
+                             json.size());
 }
 #endif  // USE_API_USER_DEFINED_ACTION_RESPONSES_JSON
 #endif  // USE_API_USER_DEFINED_ACTION_RESPONSES

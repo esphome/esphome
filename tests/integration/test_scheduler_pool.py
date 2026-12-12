@@ -146,10 +146,22 @@ async def test_scheduler_pool(
     # Phase 5 + Phase 6 schedule 8 + 10 same-component timeouts respectively, so the
     # observed peak should comfortably exceed 5. Without this lower-bound check, a
     # silent regression that re-introduced a small cap could pass the test above.
+    # Also replay the pool size through the debug lines, in the order they were logged.
+    trimmed_pattern = re.compile(r"Freelist trimmed \(\d+ items freed\)")
     max_pool_size = 0
+    size = 0
     for line in waiter.lines:
         if match := recycle_pattern.search(line):
-            max_pool_size = max(max_pool_size, int(match.group(1)))
+            assert int(match.group(1)) == size + 1, f"recycle from {size}: {line}"
+            size += 1
+            max_pool_size = max(max_pool_size, size)
+        elif match := reuse_pattern.search(line):
+            assert int(match.group(1)) == size - 1, f"reuse from {size}: {line}"
+            size -= 1
+        elif new_alloc_pattern.search(line):
+            assert size == 0, f"allocated with {size} items pooled: {line}"
+        elif trimmed_pattern.search(line):
+            size = 0
     assert max_pool_size > 5, (
         f"Pool should grow past the old cap of 5; observed peak {max_pool_size}"
     )

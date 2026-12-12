@@ -1,0 +1,10 @@
+# LP UART at 19200 with an explicit rx_full_threshold above the LP cap
+substitutions:
+  name: lpc6t
+  lp_baud: "19200"
+  step: lpt::step(id(lp), id(hp))
+packages:
+  common: !include c6common.yaml
+uart:
+  - id: !extend lp
+    rx_full_threshold: 60

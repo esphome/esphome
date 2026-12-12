@@ -1,6 +1,7 @@
 #include "exponential_moving_average_sensor.h"
 #include "esphome/core/application.h"
 #include "esphome/core/log.h"
+#include "esphome/core/progmem.h"
 
 #include <cmath>
 
@@ -8,15 +9,11 @@ namespace esphome::exponential_moving_average {
 
 ESPHOME_LOG_TAG(TAG, "exponential_moving_average");
 
+// Indexed by TimeWeighting
+PROGMEM_STRING_TABLE(TimeWeightingStrings, "new", "previous", "linear");
+
 const LogString *time_weighting_to_string(TimeWeighting weighting) {
-  switch (weighting) {
-    case TIME_WEIGHTING_PREVIOUS:
-      return LOG_STR("previous");
-    case TIME_WEIGHTING_LINEAR:
-      return LOG_STR("linear");
-    default:
-      return LOG_STR("new");
-  }
+  return TimeWeightingStrings::get_log_str(weighting, TIME_WEIGHTING_NEW);
 }
 
 ScaledDuration scale_duration(uint32_t ms) {

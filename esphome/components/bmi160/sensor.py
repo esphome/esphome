@@ -9,7 +9,6 @@ from esphome.const import (
     CONF_GYROSCOPE_Y,
     CONF_GYROSCOPE_Z,
     CONF_TEMPERATURE,
-    DEVICE_CLASS_TEMPERATURE,
     ICON_ACCELERATION_X,
     ICON_ACCELERATION_Y,
     ICON_ACCELERATION_Z,
@@ -17,7 +16,6 @@ from esphome.const import (
     ICON_GYROSCOPE_Y,
     ICON_GYROSCOPE_Z,
     STATE_CLASS_MEASUREMENT,
-    UNIT_CELSIUS,
     UNIT_DEGREE_PER_SECOND,
     UNIT_METER_PER_SECOND_SQUARED,
 )
@@ -70,10 +68,7 @@ CONFIG_SCHEMA = (
                 **gyro_schema,
             ),
             cv.Optional(CONF_TEMPERATURE): sensor.sensor_schema(
-                unit_of_measurement=UNIT_CELSIUS,
-                accuracy_decimals=0,
-                device_class=DEVICE_CLASS_TEMPERATURE,
-                state_class=STATE_CLASS_MEASUREMENT,
+                kind=sensor.TEMPERATURE, accuracy_decimals=0
             ),
         }
     )
@@ -85,11 +80,12 @@ CONFIG_SCHEMA = (
 async def to_code(config: ConfigType) -> None:
     var = await i2c.new_i2c_component(config)
 
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_ACCELERATION_X, var.set_accel_x_sensor)
-    await sensors(CONF_GYROSCOPE_X, var.set_gyro_x_sensor)
-    await sensors(CONF_ACCELERATION_Y, var.set_accel_y_sensor)
-    await sensors(CONF_GYROSCOPE_Y, var.set_gyro_y_sensor)
-    await sensors(CONF_ACCELERATION_Z, var.set_accel_z_sensor)
-    await sensors(CONF_GYROSCOPE_Z, var.set_gyro_z_sensor)
-    await sensors(CONF_TEMPERATURE, var.set_temperature_sensor)
+    await sensor.sub_sensors(config, hub=var).each(
+        CONF_ACCELERATION_X,
+        CONF_GYROSCOPE_X,
+        CONF_ACCELERATION_Y,
+        CONF_GYROSCOPE_Y,
+        CONF_ACCELERATION_Z,
+        CONF_GYROSCOPE_Z,
+        CONF_TEMPERATURE,
+    )

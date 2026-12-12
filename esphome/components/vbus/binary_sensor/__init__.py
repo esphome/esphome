@@ -28,14 +28,14 @@ from .. import (
     vbus_ns,
 )
 
-DeltaSol_BS_Plus = vbus_ns.class_("DeltaSolBSPlusBSensor", cg.Component)
-DeltaSol_BS_2009 = vbus_ns.class_("DeltaSolBS2009BSensor", cg.Component)
-DeltaSol_BS2 = vbus_ns.class_("DeltaSolBS2BSensor", cg.Component)
-DeltaSol_C = vbus_ns.class_("DeltaSolCBSensor", cg.Component)
-DeltaSol_CS2 = vbus_ns.class_("DeltaSolCS2BSensor", cg.Component)
-DeltaSol_CS4 = vbus_ns.class_("DeltaSolCS4BSensor", cg.Component)
-DeltaSol_CS_Plus = vbus_ns.class_("DeltaSolCSPlusBSensor", cg.Component)
-VBusCustom = vbus_ns.class_("VBusCustomBSensor", cg.Component)
+DeltaSol_BS_Plus = vbus_ns.class_("DeltaSolBSPlusBSensor")
+DeltaSol_BS_2009 = vbus_ns.class_("DeltaSolBS2009BSensor")
+DeltaSol_BS2 = vbus_ns.class_("DeltaSolBS2BSensor")
+DeltaSol_C = vbus_ns.class_("DeltaSolCBSensor")
+DeltaSol_CS2 = vbus_ns.class_("DeltaSolCS2BSensor")
+DeltaSol_CS4 = vbus_ns.class_("DeltaSolCS4BSensor")
+DeltaSol_CS_Plus = vbus_ns.class_("DeltaSolCSPlusBSensor")
+VBusCustom = vbus_ns.class_("VBusCustomBSensor")
 VBusCustomSub = vbus_ns.class_("VBusCustomSubBSensor", binary_sensor.BinarySensor)
 
 CONF_RELAY1 = "relay1"
@@ -51,10 +51,16 @@ CONF_TUBE_COLLECTOR = "tube_collector"
 CONF_RECOOLING = "recooling"
 CONF_HQM = "hqm"
 CONF_FROST_PROTECTION_ACTIVE = "frost_protection_active"
+SENSOR_ERRORS = (
+    CONF_SENSOR1_ERROR,
+    CONF_SENSOR2_ERROR,
+    CONF_SENSOR3_ERROR,
+    CONF_SENSOR4_ERROR,
+)
 
 CONFIG_SCHEMA = cv.typed_schema(
     {
-        CONF_DELTASOL_BS_PLUS: cv.COMPONENT_SCHEMA.extend(
+        CONF_DELTASOL_BS_PLUS: cv.Schema(
             {
                 cv.GenerateID(): cv.declare_id(DeltaSol_BS_Plus),
                 cv.GenerateID(CONF_VBUS_ID): cv.use_id(VBus),
@@ -96,7 +102,7 @@ CONFIG_SCHEMA = cv.typed_schema(
                 ),
             }
         ),
-        CONF_DELTASOL_BS_2009: cv.COMPONENT_SCHEMA.extend(
+        CONF_DELTASOL_BS_2009: cv.Schema(
             {
                 cv.GenerateID(): cv.declare_id(DeltaSol_BS_2009),
                 cv.GenerateID(CONF_VBUS_ID): cv.use_id(VBus),
@@ -123,7 +129,7 @@ CONFIG_SCHEMA = cv.typed_schema(
                 ),
             }
         ),
-        CONF_DELTASOL_BS2: cv.COMPONENT_SCHEMA.extend(
+        CONF_DELTASOL_BS2: cv.Schema(
             {
                 cv.GenerateID(): cv.declare_id(DeltaSol_BS2),
                 cv.GenerateID(CONF_VBUS_ID): cv.use_id(VBus),
@@ -145,7 +151,7 @@ CONFIG_SCHEMA = cv.typed_schema(
                 ),
             }
         ),
-        CONF_DELTASOL_C: cv.COMPONENT_SCHEMA.extend(
+        CONF_DELTASOL_C: cv.Schema(
             {
                 cv.GenerateID(): cv.declare_id(DeltaSol_C),
                 cv.GenerateID(CONF_VBUS_ID): cv.use_id(VBus),
@@ -167,7 +173,7 @@ CONFIG_SCHEMA = cv.typed_schema(
                 ),
             }
         ),
-        CONF_DELTASOL_CS2: cv.COMPONENT_SCHEMA.extend(
+        CONF_DELTASOL_CS2: cv.Schema(
             {
                 cv.GenerateID(): cv.declare_id(DeltaSol_CS2),
                 cv.GenerateID(CONF_VBUS_ID): cv.use_id(VBus),
@@ -189,7 +195,7 @@ CONFIG_SCHEMA = cv.typed_schema(
                 ),
             }
         ),
-        CONF_DELTASOL_CS4: cv.COMPONENT_SCHEMA.extend(
+        CONF_DELTASOL_CS4: cv.Schema(
             {
                 cv.GenerateID(): cv.declare_id(DeltaSol_CS4),
                 cv.GenerateID(CONF_VBUS_ID): cv.use_id(VBus),
@@ -211,7 +217,7 @@ CONFIG_SCHEMA = cv.typed_schema(
                 ),
             }
         ),
-        CONF_DELTASOL_CS_PLUS: cv.COMPONENT_SCHEMA.extend(
+        CONF_DELTASOL_CS_PLUS: cv.Schema(
             {
                 cv.GenerateID(): cv.declare_id(DeltaSol_CS_Plus),
                 cv.GenerateID(CONF_VBUS_ID): cv.use_id(VBus),
@@ -233,14 +239,14 @@ CONFIG_SCHEMA = cv.typed_schema(
                 ),
             }
         ),
-        CONF_CUSTOM: cv.COMPONENT_SCHEMA.extend(
+        CONF_CUSTOM: cv.Schema(
             {
                 cv.GenerateID(): cv.declare_id(VBusCustom),
                 cv.GenerateID(CONF_VBUS_ID): cv.use_id(VBus),
                 cv.Optional(CONF_COMMAND): cv.uint16_t,
                 cv.Optional(CONF_SOURCE): cv.uint16_t,
                 cv.Optional(CONF_DEST): cv.uint16_t,
-                cv.Optional(CONF_BINARY_SENSORS): cv.ensure_list(
+                cv.Required(CONF_BINARY_SENSORS): cv.ensure_list(
                     binary_sensor.binary_sensor_schema().extend(
                         {
                             cv.GenerateID(): cv.declare_id(VBusCustomSub),
@@ -259,84 +265,59 @@ CONFIG_SCHEMA = cv.typed_schema(
 
 async def to_code(config: ConfigType) -> None:
     var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
-    binary_sensors = binary_sensor.sub_binary_sensors(config)
+    binary_sensors = binary_sensor.sub_binary_sensors(config, hub=var)
 
     if config[CONF_MODEL] == CONF_DELTASOL_BS_PLUS:
         cg.add(var.set_command(0x0100))
         cg.add(var.set_source(0x4221))
         cg.add(var.set_dest(0x0010))
-        await binary_sensors(CONF_RELAY1, var.set_relay1_binary_sensor)
-        await binary_sensors(CONF_RELAY2, var.set_relay2_binary_sensor)
-        await binary_sensors(CONF_SENSOR1_ERROR, var.set_s1_error_binary_sensor)
-        await binary_sensors(CONF_SENSOR2_ERROR, var.set_s2_error_binary_sensor)
-        await binary_sensors(CONF_SENSOR3_ERROR, var.set_s3_error_binary_sensor)
-        await binary_sensors(CONF_SENSOR4_ERROR, var.set_s4_error_binary_sensor)
-        await binary_sensors(CONF_COLLECTOR_MAX, var.set_collector_max_binary_sensor)
-        await binary_sensors(CONF_COLLECTOR_MIN, var.set_collector_min_binary_sensor)
-        await binary_sensors(
-            CONF_COLLECTOR_FROST, var.set_collector_frost_binary_sensor
+        await binary_sensors.each(
+            CONF_RELAY1,
+            CONF_RELAY2,
+            *SENSOR_ERRORS,
+            CONF_COLLECTOR_MAX,
+            CONF_COLLECTOR_MIN,
+            CONF_COLLECTOR_FROST,
+            CONF_TUBE_COLLECTOR,
+            CONF_RECOOLING,
+            CONF_HQM,
         )
-        await binary_sensors(CONF_TUBE_COLLECTOR, var.set_tube_collector_binary_sensor)
-        await binary_sensors(CONF_RECOOLING, var.set_recooling_binary_sensor)
-        await binary_sensors(CONF_HQM, var.set_hqm_binary_sensor)
 
     elif config[CONF_MODEL] == CONF_DELTASOL_BS_2009:
         cg.add(var.set_command(0x0100))
         cg.add(var.set_source(0x427B))
         cg.add(var.set_dest(0x0010))
-        await binary_sensors(CONF_SENSOR1_ERROR, var.set_s1_error_binary_sensor)
-        await binary_sensors(CONF_SENSOR2_ERROR, var.set_s2_error_binary_sensor)
-        await binary_sensors(CONF_SENSOR3_ERROR, var.set_s3_error_binary_sensor)
-        await binary_sensors(CONF_SENSOR4_ERROR, var.set_s4_error_binary_sensor)
-        await binary_sensors(
-            CONF_FROST_PROTECTION_ACTIVE, var.set_frost_protection_active_binary_sensor
-        )
+        await binary_sensors.each(*SENSOR_ERRORS, CONF_FROST_PROTECTION_ACTIVE)
 
     elif config[CONF_MODEL] == CONF_DELTASOL_BS2:
         cg.add(var.set_command(0x0100))
         cg.add(var.set_source(0x4278))
         cg.add(var.set_dest(0x0010))
-        await binary_sensors(CONF_SENSOR1_ERROR, var.set_s1_error_binary_sensor)
-        await binary_sensors(CONF_SENSOR2_ERROR, var.set_s2_error_binary_sensor)
-        await binary_sensors(CONF_SENSOR3_ERROR, var.set_s3_error_binary_sensor)
-        await binary_sensors(CONF_SENSOR4_ERROR, var.set_s4_error_binary_sensor)
+        await binary_sensors.each(*SENSOR_ERRORS)
 
     elif config[CONF_MODEL] == CONF_DELTASOL_C:
         cg.add(var.set_command(0x0100))
         cg.add(var.set_source(0x4212))
         cg.add(var.set_dest(0x0010))
-        await binary_sensors(CONF_SENSOR1_ERROR, var.set_s1_error_binary_sensor)
-        await binary_sensors(CONF_SENSOR2_ERROR, var.set_s2_error_binary_sensor)
-        await binary_sensors(CONF_SENSOR3_ERROR, var.set_s3_error_binary_sensor)
-        await binary_sensors(CONF_SENSOR4_ERROR, var.set_s4_error_binary_sensor)
+        await binary_sensors.each(*SENSOR_ERRORS)
 
     elif config[CONF_MODEL] == CONF_DELTASOL_CS2:
         cg.add(var.set_command(0x0100))
         cg.add(var.set_source(0x1121))
         cg.add(var.set_dest(0x0010))
-        await binary_sensors(CONF_SENSOR1_ERROR, var.set_s1_error_binary_sensor)
-        await binary_sensors(CONF_SENSOR2_ERROR, var.set_s2_error_binary_sensor)
-        await binary_sensors(CONF_SENSOR3_ERROR, var.set_s3_error_binary_sensor)
-        await binary_sensors(CONF_SENSOR4_ERROR, var.set_s4_error_binary_sensor)
+        await binary_sensors.each(*SENSOR_ERRORS)
 
     elif config[CONF_MODEL] == CONF_DELTASOL_CS4:
         cg.add(var.set_command(0x0100))
         cg.add(var.set_source(0x1122))
         cg.add(var.set_dest(0x0010))
-        await binary_sensors(CONF_SENSOR1_ERROR, var.set_s1_error_binary_sensor)
-        await binary_sensors(CONF_SENSOR2_ERROR, var.set_s2_error_binary_sensor)
-        await binary_sensors(CONF_SENSOR3_ERROR, var.set_s3_error_binary_sensor)
-        await binary_sensors(CONF_SENSOR4_ERROR, var.set_s4_error_binary_sensor)
+        await binary_sensors.each(*SENSOR_ERRORS)
 
     elif config[CONF_MODEL] == CONF_DELTASOL_CS_PLUS:
         cg.add(var.set_command(0x0100))
         cg.add(var.set_source(0x2211))
         cg.add(var.set_dest(0x0010))
-        await binary_sensors(CONF_SENSOR1_ERROR, var.set_s1_error_binary_sensor)
-        await binary_sensors(CONF_SENSOR2_ERROR, var.set_s2_error_binary_sensor)
-        await binary_sensors(CONF_SENSOR3_ERROR, var.set_s3_error_binary_sensor)
-        await binary_sensors(CONF_SENSOR4_ERROR, var.set_s4_error_binary_sensor)
+        await binary_sensors.each(*SENSOR_ERRORS)
 
     elif config[CONF_MODEL] == CONF_CUSTOM:
         cg.add_optional(var.set_command, config.get(CONF_COMMAND))

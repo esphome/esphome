@@ -56,6 +56,7 @@ class WiFiComponent : public Component {
   WiFiComponent();
   void setup() override;
   void dump_config() override;
+  void loop() override;
   float get_setup_priority() const override { return setup_priority::WIFI; }
 
   bool has_sta() const { return false; }
@@ -68,6 +69,9 @@ class WiFiComponent : public Component {
     snprintf(buffer.data(), buffer.size(), "%s", this->connected_ssid_.c_str());
     return buffer.data();
   }
+  // Attempts started since set_sta(). "BadNet" is never joined and "LateNet" on the third attempt;
+  // a failed attempt is retried once per loop pass, as the real component retries.
+  uint8_t get_connect_attempts() const { return this->connect_attempts_; }
   void start_scanning();
   const std::vector<WiFiScanResult> &get_scan_result() const { return this->scan_result_; }
   void set_sta(const WiFiAP &ap);
@@ -81,6 +85,9 @@ class WiFiComponent : public Component {
  protected:
   std::vector<WiFiScanResult> scan_result_;
   std::string connected_ssid_;
+  WiFiAP retry_ap_;
+  uint8_t connect_attempts_{0};
+  bool retrying_{false};
 };
 
 extern WiFiComponent *global_wifi_component;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)

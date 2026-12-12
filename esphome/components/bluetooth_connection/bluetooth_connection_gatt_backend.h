@@ -46,6 +46,7 @@ class StubGattBackend {
   }
   ble_device_base::GattServiceTable get_service_table() { return {}; }
   void set_connection_type(ble_device_base::ConnectionType ct) {}
+  void set_relaxed_open(bool relaxed) {}
   void release_services() {}
 };
 

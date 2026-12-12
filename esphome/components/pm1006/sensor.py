@@ -1,15 +1,7 @@
 import esphome.codegen as cg
 from esphome.components import sensor, uart
 import esphome.config_validation as cv
-from esphome.const import (
-    CONF_PM_2_5,
-    CONF_UPDATE_INTERVAL,
-    DEVICE_CLASS_PM25,
-    ICON_BLUR,
-    SCHEDULER_DONT_RUN,
-    STATE_CLASS_MEASUREMENT,
-    UNIT_MICROGRAMS_PER_CUBIC_METER,
-)
+from esphome.const import CONF_PM_2_5, CONF_UPDATE_INTERVAL, SCHEDULER_DONT_RUN
 from esphome.types import ConfigType
 
 CODEOWNERS = ["@habbie"]
@@ -25,13 +17,7 @@ CONFIG_SCHEMA = cv.All(
     cv.Schema(
         {
             cv.GenerateID(): cv.declare_id(PM1006Component),
-            cv.Optional(CONF_PM_2_5): sensor.sensor_schema(
-                unit_of_measurement=UNIT_MICROGRAMS_PER_CUBIC_METER,
-                icon=ICON_BLUR,
-                accuracy_decimals=0,
-                device_class=DEVICE_CLASS_PM25,
-                state_class=STATE_CLASS_MEASUREMENT,
-            ),
+            cv.Optional(CONF_PM_2_5): sensor.sensor_schema(kind=sensor.PM25),
         }
     )
     .extend(cv.COMPONENT_SCHEMA)
@@ -47,9 +33,7 @@ def validate_interval_uart(config: ConfigType) -> None:
         baud_rate=9600,
         require_rx=True,
         require_tx=interval.total_milliseconds != SCHEDULER_DONT_RUN,
-        data_bits=8,
-        parity="NONE",
-        stop_bits=1,
+        framing=uart.Framing.F_8N1,
     )(config)
 
 
@@ -59,5 +43,4 @@ FINAL_VALIDATE_SCHEMA = validate_interval_uart
 async def to_code(config: ConfigType) -> None:
     var = await uart.new_uart_component(config)
 
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_PM_2_5, var.set_pm_2_5_sensor)
+    await sensor.sub_sensors(config, hub=var)(CONF_PM_2_5)

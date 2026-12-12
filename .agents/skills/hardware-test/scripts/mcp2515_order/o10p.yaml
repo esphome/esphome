@@ -1,0 +1,32 @@
+# 10 kbit/s order check on the Pico: rounds of three canbus.send actions to 0x123 with data [k, round], then rounds
+# of four. Pair with o10b.yaml on node B and node A held off the bus.
+substitutions:
+  name: mcp-order-10k-pico
+packages:
+  pico: !include pico-mcp.yaml
+globals:
+  - id: r
+    type: uint32_t
+    initial_value: "0"
+canbus:
+  - id: !extend can_bus
+    bit_rate: 10KBPS
+interval:
+  - interval: 300ms
+    then:
+      - lambda: id(r)++;
+      - if:
+          condition:
+            lambda: return (id(r) > 50 && id(r) <= 250) || (id(r) > 260 && id(r) <= 300);
+          then:
+            - repeat:
+                count: !lambda "return id(r) <= 250 ? 3 : 4;"
+                then:
+                  - canbus.send: {can_id: 0x123, data: !lambda "return {(uint8_t) (iteration + 1), (uint8_t) id(r)};"}
+      - if:
+          condition:
+            lambda: return id(r) == 50 || id(r) == 255 || id(r) == 305;
+          then:
+            - lambda: |-
+                auto s = id(can_bus)->get_status();
+                ESP_LOGI("o10", "STATUS round=%u bus_off=%d tec=%u rec=%u", (unsigned) id(r), s.bus_off, s.tx_error_counter, s.rx_error_counter);

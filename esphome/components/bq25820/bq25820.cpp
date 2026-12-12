@@ -98,7 +98,7 @@ void BQ25820Component::setup() {
 }
 
 void BQ25820Component::dump_config() {
-  const BQ25820Config config = this->load_config_();
+  const auto &config = progmem_load(this->config_);
   ESP_LOGCONFIG(TAG,
                 "BQ25820:\n"
                 "  Watchdog: %s\n"
@@ -125,12 +125,6 @@ void BQ25820Component::dump_config() {
 #endif
 }
 
-BQ25820Config BQ25820Component::load_config_() const {
-  BQ25820Config config;
-  progmem_memcpy(&config, this->config_, sizeof(config));
-  return config;
-}
-
 bool BQ25820Component::watchdog_enabled_() const {
   return (progmem_read_byte(&this->config_->controls[CONTROL_TIMER]) & TIMER_CONTROL_WATCHDOG) != 0;
 }
@@ -138,7 +132,7 @@ bool BQ25820Component::watchdog_enabled_() const {
 // ADC off, charging off, configure, charging on, ADC last: a failure before charger control leaves charging off,
 // and any failure leaves ADC_EN clear so the next poll writes it all again.
 bool BQ25820Component::write_config_registers_() {
-  BQ25820Config config = this->load_config_();
+  BQ25820Config config = progmem_load(this->config_);
   // The charger control write also feeds the watchdog
   if (this->watchdog_enabled_())
     config.controls[CONTROL_CHARGER] |= WD_RST;
@@ -150,8 +144,7 @@ bool BQ25820Component::write_config_registers_() {
       ok = this->write_byte_16_le(progmem_read_byte(&LIMIT_REGISTERS[i]), config.limits[i]);
   }
   for (size_t i = 0; ok && i < BQ25820_CONTROL_COUNT; i++) {
-    ControlRegister entry;
-    progmem_memcpy(&entry, &CONTROL_REGISTERS[i], sizeof(entry));
+    const auto &entry = progmem_load(&CONTROL_REGISTERS[i]);
     const uint8_t value = config.controls[i];
     ok = entry.mask == 0xFF ? this->write_byte(entry.reg, value) : this->update_register(entry.reg, entry.mask, value);
   }

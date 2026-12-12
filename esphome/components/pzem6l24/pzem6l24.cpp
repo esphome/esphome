@@ -221,8 +221,7 @@ void PZEM6L24::publish_(const uint8_t *data) {
   };
 
   for (const SensorEntry &flash_entry : SENSORS) {
-    SensorEntry entry;
-    progmem_memcpy(&entry, &flash_entry, sizeof(entry));
+    const auto &entry = progmem_load(&flash_entry);
     sensor::Sensor *sens = this->*entry.member;
     if (sens == nullptr)
       continue;

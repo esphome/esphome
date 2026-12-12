@@ -1,0 +1,104 @@
+esphome:
+  name: test-ha-action-call-ids
+
+host:
+
+api:
+  on_client_connected:
+    # Fires before the client subscribes to actions, so it is dropped.
+    # Its argument types differ from the button action below.
+    - homeassistant.action:
+        action: test.connected_action
+        on_success:
+          - logger.log: "Connected action succeeded"
+        on_error:
+          - logger.log:
+              format: "Connected action failed: %s"
+              args: [error.c_str()]
+          # Starts another action that is dropped too, the first time only
+          - if:
+              condition:
+                lambda: return !id(connect_retried);
+              then:
+                - globals.set:
+                    id: connect_retried
+                    value: "true"
+                # Two loop passes can start in the same millisecond; the delay makes the next one later
+                - lambda: |-
+                    id(connect_fail_loop) = App.get_loop_component_start_time();
+                    delay(2);
+                - script.execute: connect_retry_script
+    # Logged before the drop's on_error, which waits for the next loop pass
+    - logger.log: "Connected action played"
+  on_client_disconnected:
+    - logger.log: "Client disconnected"
+  actions:
+    # Its argument types differ from the button action, so on dev it counted ids on its own
+    - action: send_tagged_action
+      variables:
+        tag: string
+      then:
+        - homeassistant.action:
+            action: test.tagged_action
+            on_success:
+              - logger.log:
+                  format: "Tagged action succeeded: %s"
+                  args: [tag.c_str()]
+
+logger:
+  level: DEBUG
+
+button:
+  - platform: template
+    name: Send Action Button
+    on_press:
+      - homeassistant.action:
+          action: test.button_action
+          on_success:
+            - logger.log: "Button action succeeded"
+          on_error:
+            - logger.log:
+                format: "Button action failed: %s"
+                args: [error.c_str()]
+            # Starts one more action from on_error, the first time only
+            - if:
+                condition:
+                  lambda: return !id(retried);
+                then:
+                  - globals.set:
+                      id: retried
+                      value: "true"
+                  - script.execute: retry_script
+
+globals:
+  - id: retried
+    type: bool
+    initial_value: "false"
+  - id: connect_retried
+    type: bool
+    initial_value: "false"
+  - id: connect_fail_loop
+    type: uint32_t
+    initial_value: "0"
+
+script:
+  # Dropped as well; its "Not sent" must wait for a later loop pass than the one that started it
+  - id: connect_retry_script
+    then:
+      - homeassistant.action:
+          action: test.connect_retry_action
+          on_error:
+            - logger.log:
+                format: "Connect retry failed: %s, later pass %d"
+                args:
+                  - error.c_str()
+                  - (int) (App.get_loop_component_start_time() != id(connect_fail_loop))
+  # A homeassistant.action cannot sit directly in another one's on_error
+  - id: retry_script
+    then:
+      - homeassistant.action:
+          action: test.retry_action
+          on_error:
+            - logger.log:
+                format: "Retry action failed: %s"
+                args: [error.c_str()]

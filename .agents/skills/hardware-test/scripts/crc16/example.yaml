@@ -1,0 +1,6 @@
+# Per-build file for run.sh: copy to NAME.yaml.
+esphome:
+  name: crc16test
+
+packages:
+  c: !include common.yaml

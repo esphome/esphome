@@ -1,14 +1,18 @@
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Hashable
+from dataclasses import dataclass
 
 from esphome.const import (
+    CONF_ID,
     CONF_LEVEL,
     CONF_LOGGER,
+    CONF_PLATFORM,
     KEY_CORE,
     KEY_TARGET_FRAMEWORK,
     KEY_TARGET_PLATFORM,
     PlatformFramework,
 )
-from esphome.core import CORE
+from esphome.core import CORE, ID
+from esphome.types import ConfigType
 from esphome.util import OrderedDict
 
 # Pre-build lookup map from (platform, framework) tuples to PlatformFramework enum
@@ -96,6 +100,58 @@ def merge_config(old, new):
         return old
 
     return new
+
+
+@dataclass
+class MergedPlatformEntries:
+    """The result of :func:`merge_platform_entries`."""
+
+    # The whole domain list, with each group merged into its first entry's position
+    entries: list[ConfigType]
+    # The merged entry for each key, in the order the keys first appear
+    merged: dict[Hashable, ConfigType]
+    # How many entries were merged into each key's entry (1 means no merge)
+    counts: dict[Hashable, int]
+
+
+def merge_platform_entries(
+    entries: list[ConfigType],
+    platform: str,
+    check: Callable[[ConfigType, ConfigType], None],
+    key: Callable[[ConfigType], Hashable] = lambda conf: None,
+) -> MergedPlatformEntries:
+    """Merge the entries of one platform that share a key.
+
+    Packages join lists, so a package and the device file can each list the same
+    platform. Entries of ``platform`` with the same ``key`` are merged with
+    :func:`merge_config` into the position of the first of them; every other entry
+    keeps its order. A manual ID is kept over a later entry's ID, so ``check``
+    sees it. ``check(merged, entry)`` runs before each merge and raises to
+    refuse it.
+    """
+    result = MergedPlatformEntries([], {}, {})
+    position: dict[Hashable, int] = {}
+    for conf in entries:
+        if conf.get(CONF_PLATFORM) != platform:
+            result.entries.append(conf)
+            continue
+        conf_key = key(conf)
+        if (merged := result.merged.get(conf_key)) is None:
+            position[conf_key] = len(result.entries)
+            result.entries.append(conf)
+            result.merged[conf_key] = conf
+            result.counts[conf_key] = 1
+            continue
+        check(merged, conf)
+        kept_id = merged.get(CONF_ID)
+        merged = merge_config(merged, conf)
+        if isinstance(kept_id, ID) and kept_id.is_manual:
+            # merge_config takes the later ID; an auto one must not replace the user's
+            merged[CONF_ID] = kept_id
+        result.entries[position[conf_key]] = merged
+        result.merged[conf_key] = merged
+        result.counts[conf_key] += 1
+    return result
 
 
 def frameworks_for_platforms(platforms: Collection[str]) -> set[PlatformFramework]:

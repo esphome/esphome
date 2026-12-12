@@ -23,7 +23,6 @@ async def to_code(config: ConfigType) -> None:
     selects = select.sub_selects(config, parent=var)
     await selects(
         CONF_POWER_SELECTION,
-        var.set_power_selection_select,
         options=["100%", "75%", "50%", "Silent 1", "Silent 2"],
         apply="set_power_selection(index)",
     )

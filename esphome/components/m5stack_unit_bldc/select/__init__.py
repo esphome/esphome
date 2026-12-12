@@ -23,7 +23,6 @@ async def to_code(config: ConfigType) -> None:
     selects = select.sub_selects(config, parent=hub)
     await selects(
         CONF_DIRECTION,
-        hub.set_direction_select,
         apply="control_direction(index)",
         options=DIRECTION_OPTIONS,
     )

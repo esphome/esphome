@@ -1,0 +1,148 @@
+# MQTT receive path bench config (esphome#23444). Substitutions: ${name} (also the topic prefix), ${maxp}
+# (max_payload_size), ${broker} (mqproxy.py's host), ${broker_port} (default 18854, the proxy).
+substitutions:
+  broker_port: "18854"
+
+external_components:
+  - source:
+      type: local
+      path: components
+    components: [hbm]
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  power_save_mode: none
+
+hbm:
+  id: mon
+
+mqtt:
+  id: mq
+  broker: ${broker}
+  port: ${broker_port}
+  discovery: false
+  reboot_timeout: 0s
+  log_topic: null
+  topic_prefix: ${name}
+  max_payload_size: ${maxp}
+  on_connect:
+    - logger.log:
+        format: "HBMEV CONNECTED"
+        level: INFO
+  on_disconnect:
+    - logger.log:
+        format: "HBMEV DISCONNECTED"
+        level: INFO
+  on_message:
+    - topic: ${name}/b
+      then:
+        - lambda: |-
+            id(sp).execute(x);
+            id(mon).on_msg(x, 0);
+        - delay: 50ms
+        - lambda: id(mon).on_msg(x, 1);
+        - delay: 20ms
+        - lambda: id(mon).on_msg(x, 2);
+    - topic: ${name}/slow
+      then:
+        - lambda: |-
+            // 50 ms of work per message, so a 200 message drain is about 10 s of automations
+            uint32_t t0 = millis();
+            while (millis() - t0 < 50) {
+            }
+            ESP_LOGI("hbmf", "HBMSLOW %.8s", x.c_str());
+    - topic: ${name}/cmd
+      then:
+        - lambda: id(mon).cmd(x);
+    - topic: ${name}/ret/#
+      then:
+        - lambda: id(mon).on_msg(x, 3);
+    - topic: ${name}/cut
+      then:
+        - lambda: |-
+            id(mon).on_msg(x, 4);
+            ESP_LOGW("hbmf", "HBMCUT dispatched len=%u", (unsigned) x.size());
+    - topic: ${name}/big
+      then:
+        - lambda: |-
+            id(mon).on_msg(x, 5);
+            uint32_t sum = 0;
+            for (char ch : x) sum += (uint8_t) ch;
+            ESP_LOGI("hbmf", "HBMBIG len=%u sum=%u", (unsigned) x.size(), (unsigned) sum);
+    - topic: ${name}/f/msg
+      then:
+        - lambda: |-
+            char hex[2 * 12 + 1] = {0};
+            for (size_t i = 0; i < x.size() && i < 12; i++) sprintf(hex + 2 * i, "%02x", (uint8_t) x[i]);
+            ESP_LOGI("hbmf", "HBMF msg len=%u hex=%s", (unsigned) x.size(), hex);
+    - topic: ${name}/f/msg
+      payload: "ON"
+      then:
+        - logger.log:
+            format: "HBMF msg filtered ON"
+            level: INFO
+    - topic: ${name}/f/abcdefghijklmnopqrstuvwxyz0123456789/abcdefghijklmnopqrstuvwxyz0123456789/end
+      then:
+        - lambda: ESP_LOGI("hbmf", "HBMF long len=%u '%s'", (unsigned) x.size(), x.c_str());
+    - topic: ${name}/f/wild/+/x
+      then:
+        - lambda: ESP_LOGI("hbmf", "HBMF wild '%s'", x.c_str());
+  on_json_message:
+    - topic: ${name}/f/json
+      then:
+        - lambda: |-
+            int a = x["a"] | -1;
+            const char *s = x["s"] | "none";
+            ESP_LOGI("hbmf", "HBMF json a=%d s=%s", a, s);
+
+sensor:
+  - platform: mqtt_subscribe
+    name: fsens
+    id: fsens
+    topic: ${name}/f/sensor
+    on_raw_value:
+      - lambda: ESP_LOGI("hbmf", "HBMF sensor %.3f", x);
+
+text_sensor:
+  - platform: mqtt_subscribe
+    name: ftext
+    id: ftext
+    topic: ${name}/f/text
+    on_raw_value:
+      - lambda: |-
+          char hex[2 * 12 + 1] = {0};
+          for (size_t i = 0; i < x.size() && i < 12; i++) sprintf(hex + 2 * i, "%02x", (uint8_t) x[i]);
+          ESP_LOGI("hbmf", "HBMF text len=%u hex=%s '%s'", (unsigned) x.size(), hex, x.c_str());
+
+script:
+  - id: sp
+    mode: parallel
+    max_runs: 0
+    parameters:
+      msg: string
+    then:
+      - delay: 20ms
+      - lambda: id(mon).sample();
+      - delay: 30ms
+      - lambda: id(mon).sample();
+
+esphome:
+  name: ${name}
+  on_boot:
+    - lambda: |-
+        // Copy-free subscriber for the max_payload_size checks: logs the size and a byte sum of the payload view
+        id(mq).subscribe("${name}/big2", [](const auto &topic, const auto &payload) {
+          uint32_t sum = 0;
+          for (size_t i = 0; i < payload.size(); i++) sum += (uint8_t) payload.c_str()[i];
+          ESP_LOGI("hbmf", "HBMBIG2 len=%u sum=%u", (unsigned) payload.size(), (unsigned) sum);
+        });
+
+interval:
+  - interval: 50ms
+    then:
+      - delay: 10ms
+      - lambda: id(mon).sample();
+      - delay: 10ms
+      - delay: 10ms
+      - lambda: id(mon).sample();

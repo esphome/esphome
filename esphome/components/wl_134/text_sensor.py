@@ -24,14 +24,11 @@ CONFIG_SCHEMA = (
 FINAL_VALIDATE_SCHEMA = uart.final_validate_device_schema(
     "wl_134",
     baud_rate=9600,
-    data_bits=8,
-    parity="NONE",
-    stop_bits=1,
+    framing=uart.Framing.F_8N1,
 )
 
 
 async def to_code(config: ConfigType) -> None:
-    var = await text_sensor.new_text_sensor(config)
-    await cg.register_component(var, config)
+    var = await uart.new_uart_component(config)
+    await text_sensor.register_text_sensor(var, config)
     cg.add(var.set_do_reset(config[CONF_RESET]))
-    await uart.register_uart_device(var, config)

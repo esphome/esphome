@@ -1,0 +1,25 @@
+substitutions:
+  name: csi-cam
+packages:
+  base: !include csi-base.yaml
+i2c:
+  - id: cam_i2c
+    sda: GPIO7
+    scl: GPIO8
+    frequency: 400kHz
+    scan: true
+mipi_csi:
+  id: cam
+  name: OV5647 Camera
+  sensor: OV5647
+  sccb_frequency: 400kHz
+  idle_framerate: 0 fps  # an idle frame would pass a single request that did nothing
+  on_stream_start:
+    - logger.log: {format: "TRIG stream_start", level: INFO}
+  on_stream_stop:
+    - logger.log: {format: "TRIG stream_stop", level: INFO}
+  on_image:
+    - lambda: |-
+        static uint32_t n = 0;
+        n++;
+        if (n <= 5 || n % 50 == 0) ESP_LOGI("trig", "TRIG new_image #%u len=%u", (unsigned) n, (unsigned) image.length);

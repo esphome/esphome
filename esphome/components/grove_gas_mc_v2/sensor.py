@@ -69,7 +69,6 @@ CONFIG_SCHEMA = (
 async def to_code(config: ConfigType) -> None:
     var = await i2c.new_i2c_component(config)
 
-    for key in [CONF_TVOC, CONF_CARBON_MONOXIDE, CONF_NITROGEN_DIOXIDE, CONF_ETHANOL]:
-        if sensor_config := config.get(key):
-            sensor_ = await sensor.new_sensor(sensor_config)
-            cg.add(getattr(var, f"set_{key}_sensor")(sensor_))
+    await sensor.sub_sensors(config, hub=var).each(
+        CONF_TVOC, CONF_CARBON_MONOXIDE, CONF_NITROGEN_DIOXIDE, CONF_ETHANOL
+    )

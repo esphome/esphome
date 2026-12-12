@@ -60,6 +60,9 @@ inline void ESPHOME_ALWAYS_INLINE wake_drain_notifications() {
   }
 }
 
+/// Drain wake notifications before the scheduler runs so the socket is clear for the next wake.
+inline void ESPHOME_ALWAYS_INLINE wake_before_tick() { wake_drain_notifications(); }
+
 }  // namespace esphome
 
 #endif  // USE_HOST

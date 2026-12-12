@@ -13,6 +13,8 @@
 #include "esp_crt_bundle.h"
 #endif
 
+#include "mbedtls/ssl.h"
+
 namespace esphome::audio {
 
 static const uint32_t READ_WRITE_TIMEOUT_MS = 20;
@@ -28,6 +30,25 @@ static constexpr int HTTP_BODY_TIMEOUT_MS = 100;
 static const uint8_t MAX_REDIRECTIONS = 5;
 
 ESPHOME_LOG_TAG(TAG, "audio_reader");
+
+// The URL is not logged: Home Assistant media URLs carry a signature.
+static void log_open_failure(esp_http_client_handle_t client, esp_err_t err) {
+  // esp-tls stores the negated mbedTLS error, e.g. 0x7280 for MBEDTLS_ERR_SSL_CONN_EOF
+  int tls_code = 0;
+  esp_http_client_get_and_clear_last_tls_error(client, &tls_code, nullptr);
+  if (tls_code == 0) {
+    ESP_LOGE(TAG, "Failed to open URL: %s", esp_err_to_name(err));
+    return;
+  }
+#ifndef CONFIG_MBEDTLS_SSL_PROTO_TLS1_3
+  // A TLS 1.3-only server (Home Assistant's modern SSL profile) closes a TLS 1.2 handshake or sends an alert
+  if (tls_code == -MBEDTLS_ERR_SSL_CONN_EOF || tls_code == -MBEDTLS_ERR_SSL_FATAL_ALERT_MESSAGE) {
+    ESP_LOGE(TAG, "Failed to open URL: TLS error -0x%04X, server may need TLS 1.3 (enable_mbedtls_tls13)", tls_code);
+    return;
+  }
+#endif
+  ESP_LOGE(TAG, "Failed to open URL: TLS error -0x%04X", tls_code);
+}
 
 // Some common HTTP status codes - borrowed from http_request component accessed 20241224
 enum HttpStatus {
@@ -61,7 +82,7 @@ AudioReader::~AudioReader() { this->cleanup_connection_(); }
 
 esp_err_t AudioReader::add_sink(const std::weak_ptr<ring_buffer::RingBuffer> &output_ring_buffer) {
   if (current_audio_file_ != nullptr) {
-    // A transfer buffer isn't ncessary for a local file
+    // A transfer buffer isn't necessary for a local file
     this->file_ring_buffer_ = output_ring_buffer.lock();
     if (this->file_ring_buffer_ == nullptr) {
       return ESP_ERR_INVALID_STATE;
@@ -124,7 +145,7 @@ esp_err_t AudioReader::start(const std::string &uri, AudioFileType &file_type) {
   esp_err_t err = esp_http_client_open(this->client_, 0);
 
   if (err != ESP_OK) {
-    ESP_LOGE(TAG, "Failed to open URL");
+    log_open_failure(this->client_, err);
     this->cleanup_connection_();
     return err;
   }
@@ -278,7 +299,7 @@ AudioReaderState AudioReader::http_read_() {
     } else if (received_len <= 0) {
       // HTTP read error
       if (received_len == -1) {
-        // A true connection error occured, no chance at recovery
+        // A true connection error occurred, no chance at recovery
         this->cleanup_connection_();
         return AudioReaderState::FAILED;
       }

@@ -1,5 +1,7 @@
 import abc
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Sequence
+from dataclasses import dataclass, field
+import functools
 import inspect
 import math
 import re
@@ -23,9 +25,9 @@ from esphome.core import (
 )
 from esphome.helpers import (
     cpp_string_escape,
-    ensure_unique_string,
     indent,
     indent_all_but_first_and_last,
+    unique_name,
 )
 from esphome.types import Expression, SafeExpType, TemplateArgsType
 from esphome.util import OrderedDict
@@ -215,18 +217,24 @@ class LambdaExpression(Expression):
         if self.return_type is not None:
             cpp += f" -> {self.return_type}"
         cpp += " {\n"
-        body = f"{self.content}\n"
-        if self.source is not None:
-            body = f"{self.source.as_line_directive}\n{body}"
-        # A #line in the body, the source's or lvgl's own marks, needs the reset after it
-        if "#line " in body:
-            body += f"{LINE_DIRECTIVE_RESET}\n"
-        cpp += f"{body}}}"
+        cpp += "".join(f"{line}\n" for line in self.body_lines)
+        cpp += "}"
         return indent_all_but_first_and_last(cpp)
 
     @property
     def content(self):
         return "".join(str(part) for part in self.parts)
+
+    @property
+    def body_lines(self) -> list[str]:
+        """The body with its source line mark, as the statements of a function."""
+        lines = [self.content]
+        if self.source is not None:
+            lines.insert(0, self.source.as_line_directive)
+        # A #line in the body, the source's or lvgl's own marks, needs the reset after it
+        if any("#line " in line for line in lines):
+            lines.append(LINE_DIRECTIVE_RESET)
+        return lines
 
 
 # pylint: disable=abstract-method
@@ -455,16 +463,20 @@ class LineComment(Statement):
 
 
 class ProgmemAssignmentExpression(AssignmentExpression):
-    __slots__ = ("constexpr",)
+    __slots__ = ("constexpr", "align")
 
-    def __init__(self, type_, name, rhs, constexpr: bool = True):
+    def __init__(
+        self, type_, name, rhs, constexpr: bool = True, align: int | None = None
+    ):
         super().__init__(type_, "", name, rhs)
         self.constexpr = constexpr
+        self.align = align
 
     def __str__(self):
+        prefix = "" if self.align is None else f"alignas({self.align}) "
         if self.constexpr:
-            return f"static constexpr {self.type} {self.name}[] PROGMEM = {self.rhs}"
-        return f"ESPHOME_FLASH_CONSTINIT static {self.type} const {self.name}[] PROGMEM = {self.rhs}"
+            return f"{prefix}static constexpr {self.type} {self.name}[] PROGMEM = {self.rhs}"
+        return f"{prefix}ESPHOME_FLASH_CONSTINIT static {self.type} const {self.name}[] PROGMEM = {self.rhs}"
 
 
 class StaticConstAssignmentExpression(AssignmentExpression):
@@ -477,24 +489,44 @@ class StaticConstAssignmentExpression(AssignmentExpression):
         return f"static const {self.type} {self.name}[] = {self.rhs}"
 
 
-def progmem_array(id_, rhs) -> "MockObj":
+def progmem_array(id_, rhs, *, align: int | None = None) -> "MockObj":
+    """Emit a ``static constexpr`` PROGMEM array and return a reference to it.
+
+    ``align`` prefixes the declaration with ``alignas(align)``. Without it the array
+    only gets its element type's alignment (1 byte for a byte array), so data read
+    through a cast, such as a flatbuffer model buffer, needs this to stay aligned.
+    """
     rhs = safe_exp(rhs)
     obj = MockObj(id_, ".")
-    assignment = ProgmemAssignmentExpression(id_.type, id_, rhs)
+    assignment = ProgmemAssignmentExpression(id_.type, id_, rhs, align=align)
     CORE.add(assignment)
     CORE.register_variable(id_, obj)
     return obj
 
 
+_CONFIG_ID_NAMES = "config_id_names"
+
+
 def unique_global_id(name: str, type_: "MockObjClass") -> ID:
     """A declaration ID for a generated global, unique against config ids, variables and reserved names."""
     from esphome.config import iter_ids
-    from esphome.config_validation import RESERVED_IDS
+    from esphome.config_validation import RESERVED_IDS_SET
 
-    used = {str(i) for i, _ in iter_ids(CORE.config)}
-    used |= {str(i) for i in CORE.variables}
-    used |= set(RESERVED_IDS) | CORE.loaded_integrations
-    return ID(ensure_unique_string(name, used), is_declaration=True, type=type_)
+    # The config is final during code generation, so its ids are collected once per run.
+    if (config_ids := CORE.data.get(_CONFIG_ID_NAMES)) is None:
+        config_ids = CORE.data[_CONFIG_ID_NAMES] = {
+            str(i) for i, _ in iter_ids(CORE.config)
+        }
+    unique = unique_name(
+        name,
+        lambda c: (
+            c in config_ids
+            or c in RESERVED_IDS_SET
+            or c in CORE.loaded_integrations
+            or ID(c) in CORE.variables
+        ),
+    )
+    return ID(unique, is_declaration=True, type=type_)
 
 
 class ExternProgmemAssignmentExpression(ProgmemAssignmentExpression):
@@ -510,6 +542,117 @@ def extern_progmem_array(
     """Emit an externally linked PROGMEM table that a component declares extern and reads itself."""
     CORE.add_global(
         ExternProgmemAssignmentExpression(type_, qualified_name, safe_exp(rhs))
+    )
+    return MockObj(qualified_name, ".")
+
+
+class ExternTableDefinitionExpression(Expression):
+    __slots__ = ("name", "rhs", "constinit")
+
+    def __init__(self, name: str, rhs: Expression, constinit: bool) -> None:
+        self.name = name
+        self.rhs = rhs
+        self.constinit = constinit
+
+    def __str__(self) -> str:
+        prefix = "ESPHOME_FLASH_CONSTINIT " if self.constinit else ""
+        return f"{prefix}decltype({self.name}) {self.name} PROGMEM = {self.rhs}"
+
+
+def _check_static_pointers(args: Iterable[SafeExpType]) -> None:
+    # Lazy: esphome.cpp_types imports this module
+    from esphome.cpp_types import nullptr
+
+    for arg in args:
+        # A null pointer is a constant initializer too
+        if (
+            isinstance(arg, MockObj)
+            and arg is not nullptr
+            and not is_static_pointer(arg)
+        ):
+            raise EsphomeError(
+                f"'{arg}' must be created with cg.new_Pvariable so its address is known "
+                "at compile time"
+            )
+
+
+@functools.lru_cache(maxsize=16)
+def _lex_define_flags(flags: tuple[str, ...]) -> tuple[tuple[str, str], ...]:
+    """(name, value) of each -D flag; cached so a malformed flag warns once, not once per table."""
+    # Lazy: esphome.platformio imports codegen
+    from esphome.platformio.library import lex_build_flags
+
+    return tuple(
+        (name, value)
+        for flag in lex_build_flags(list(flags), "build_flags")
+        if flag.startswith("-D")
+        for name, _, value in (flag[2:].partition("="),)
+    )
+
+
+def _define_flags() -> tuple[tuple[str, str], ...]:
+    return _lex_define_flags(tuple(sorted(CORE.build_flags)))
+
+
+def defined_values() -> dict[str, set[str]]:
+    """Every value each define has so far, from add_define and from -D build flags."""
+    values: dict[str, set[str]] = {}
+    for define in CORE.defines:
+        values.setdefault(define.name, set()).add(str(define.value))
+    for name, value in _define_flags():
+        values.setdefault(name, set()).add(value)
+    return values
+
+
+def add_count_define(name: str, value: int, *, reason: str) -> None:
+    """``add_define(name, value)`` for a count codegen sizes, failing with ``reason`` if
+    ``name`` is already defined as anything else by add_define or a -D build flag."""
+    defined = {str(define.value) for define in CORE.defines if define.name == name}
+    defined.update(
+        flag_value for flag_name, flag_value in _define_flags() if flag_name == name
+    )
+    if others := sorted(defined - {str(value)}):
+        raise EsphomeError(
+            f"{name} is defined as {', '.join(others)} elsewhere, but codegen sizes it as "
+            f"{value}. Remove that define; {reason}."
+        )
+    add_define(name, value)
+
+
+def extern_progmem_table(
+    qualified_name: str,
+    items: Sequence[SafeExpType],
+    *,
+    count_define: str,
+    reason: str,
+    std_array: bool = False,
+) -> "MockObj":
+    """Define a PROGMEM table declared extern and sized by ``count_define``; see extern_progmem_array.
+
+    Sets ``count_define`` to ``len(items)`` with add_count_define and static_asserts it. Without
+    ``std_array`` the declaration is an unsized pointer array, given a nullptr when empty.
+    ``std_array`` is for ``extern const std::array<T, COUNT>``: the table is ESPHOME_FLASH_CONSTINIT
+    and goes after the user includes, so it follows the shared PROGMEM strings it may point to.
+    """
+    from esphome.cpp_types import nullptr
+
+    add_count_define(count_define, len(items), reason=reason)
+    rhs = ArrayInitializer(*items)
+    if std_array:
+        rhs = ArrayInitializer(rhs)
+    elif not items:
+        # Never read, but an unsized array needs an element
+        rhs = ArrayInitializer(nullptr)
+    add_to = add_global_after_includes if std_array else add_global
+    add_to(ExternTableDefinitionExpression(qualified_name, rhs, std_array))
+    # Also catches a count defined after the check above
+    add_to(
+        CallExpression(
+            RawExpression("static_assert"),
+            # Raw, not BinOpExpression, which would wrap the comparison in parentheses
+            RawExpression(f"{count_define} == {len(items)}"),
+            StringLiteral(f"{count_define} must match {qualified_name}"),
+        )
     )
     return MockObj(qualified_name, ".")
 
@@ -533,12 +676,7 @@ def shared_progmem_array(
     arrays: dict[str, MockObj] = CORE.data.setdefault("shared_progmem_array", {})
     rhs = safe_exp(rhs)
     if not constexpr and isinstance(rhs, ArrayInitializer):
-        for arg in rhs.args:
-            if isinstance(arg, MockObj) and not is_static_pointer(arg):
-                raise EsphomeError(
-                    f"'{arg}' must be created with cg.new_Pvariable so its address is known "
-                    "at compile time"
-                )
+        _check_static_pointers(rhs.args)
     key = f"{type_} {rhs} {constexpr}"
     if share and (array := arrays.get(key)) is not None:
         return array
@@ -565,6 +703,89 @@ def shared_progmem_string(value: str) -> Expression:
     if CORE.is_esp8266:
         return shared_progmem_array("progmem_str", char, text)
     return text
+
+
+def register_indexed_string(
+    value: str,
+    table: dict[str, int],
+    max_count: int,
+    name: str,
+    *,
+    max_len: int | None = None,
+    overflow: Callable[[str], int] | None = None,
+) -> int:
+    """Return ``value``'s 1-based index in ``table``, adding it if new; 0 for an empty value.
+
+    A full table raises ``ValueError`` unless ``overflow`` handles it and returns the index to use.
+    """
+    if not value:
+        return 0
+    if max_len is not None and (byte_len := len(value.encode("utf-8"))) > max_len:
+        raise ValueError(
+            f"{name.replace('_', ' ').capitalize()} string too long ({byte_len} bytes, "
+            f"max {max_len}): '{value}'"
+        )
+    if (idx := table.get(value)) is not None:
+        return idx
+    idx = len(table) + 1
+    if idx > max_count:
+        if overflow is not None:
+            return overflow(value)
+        raise ValueError(
+            f"Too many unique {name} values (max {max_count}), got {idx}: '{value}'"
+        )
+    table[value] = idx
+    return idx
+
+
+def progmem_lookup_table(
+    table_var: str,
+    lookup_fn: str,
+    strings: dict[str, int],
+    *,
+    return_type: str = "const char *",
+    fallback: str | None = None,
+    progmem_strings: bool = False,
+) -> str:
+    """C++ for a PROGMEM table of ``strings`` by 1-based index and its ``lookup_fn(uint8_t)``.
+
+    ``progmem_strings`` puts each string in its own PROGMEM array, so the text is in flash on
+    ESP8266 too. Index 0 or past the end returns ``fallback`` (an empty string by default).
+    Any return type other than ``const char *`` is reached with a ``reinterpret_cast``.
+    """
+    if not strings:
+        return ""
+    texts = [s for s, _ in sorted(strings.items(), key=lambda x: x[1])]
+    count = len(texts)
+    lines: list[str] = []
+    if progmem_strings:
+        names = [f"{table_var}_STR_{i}" for i in range(count)]
+        lines.extend(
+            f"static const char {n}[] PROGMEM = {cpp_string_escape(s)};"
+            for n, s in zip(names, texts, strict=True)
+        )
+        entries = ", ".join(names)
+        if fallback is None:
+            # Callers may strncpy_P the result on ESP8266, so the empty string is PROGMEM too
+            fallback = f"{table_var}_EMPTY"
+            lines.append(f'static const char {fallback}[] PROGMEM = "";')
+    else:
+        entries = ", ".join(cpp_string_escape(s) for s in texts)
+    if fallback is None:
+        fallback = '""'
+    lines.append(f"static const char *const {table_var}[] PROGMEM = {{{entries}}};")
+    lines.append(f"{return_type}{lookup_fn}(uint8_t index) {{")
+    # A uint8_t index cannot pass a full 255-entry table
+    cond = "index == 0" if count >= 255 else f"index == 0 || index > {count}"
+    lines.append(f"  if ({cond}) return {fallback};")
+    read = f"progmem_read_ptr(&{table_var}[index - 1])"
+    if return_type == "const char *":
+        lines.append(f"  return {read};")
+    else:
+        lines.append(f"  return reinterpret_cast<{return_type}>(")
+        lines.append(f"    {read});")
+    lines.append("}")
+    return "\n".join(lines) + "\n"
 
 
 def _owned_static_name(owner: ID, suffix: str, type_: "MockObjClass") -> tuple[ID, str]:
@@ -793,6 +1014,7 @@ def Pvariable(id_: ID, rhs: SafeExpType, type_: "MockObj" = None) -> "MockObj":
         pointer_type = id_.type
         storage_name = _pstorage_name(actual_type, id_.id)
 
+        address = f"reinterpret_cast<{pointer_type} *>({storage_name})"
         # Declare aligned byte array for the object storage
         CORE.add_global(
             RawStatement(
@@ -806,22 +1028,26 @@ def Pvariable(id_: ID, rhs: SafeExpType, type_: "MockObj" = None) -> "MockObj":
                 f"static {pointer_type}",
                 "*const ",
                 id_,
-                MockObj(f"reinterpret_cast<{pointer_type} *>({storage_name})"),
+                MockObj(address),
             )
         )
         placement_new = CallExpression(f"new({id_.id}) {actual_type}", *call_expr.args)
         CORE.add(ExpressionStatement(placement_new))
         CORE.data.setdefault(_STATIC_POINTER_IDS, set()).add(id_.id)
+        CORE.data.setdefault(_STATIC_POINTER_ADDRESSES, {})[id_.id] = address
     else:
         decl = VariableDeclarationExpression(id_.type, "*", id_, static=True)
         CORE.add_global(decl)
         CORE.add(AssignmentExpression(None, None, id_, rhs))
+        if (address := static_pointer_address(rhs)) is not None:
+            CORE.data[_STATIC_POINTER_ADDRESSES][id_.id] = address
 
     CORE.register_variable(id_, obj)
     return obj
 
 
 _STATIC_POINTER_IDS = "static_pointer_ids"
+_STATIC_POINTER_ADDRESSES = "static_pointer_addresses"
 
 
 def is_static_pointer(obj: SafeExpType) -> bool:
@@ -833,6 +1059,20 @@ def is_static_pointer(obj: SafeExpType) -> bool:
     return isinstance(obj, MockObj) and str(obj.base) in CORE.data.get(
         _STATIC_POINTER_IDS, ()
     )
+
+
+def static_pointer_address(obj: SafeExpType) -> str | None:
+    """Constant address expression of a static Pvariable or an alias of one, else None."""
+    if not isinstance(obj, MockObj):
+        return None
+    return CORE.data.get(_STATIC_POINTER_ADDRESSES, {}).get(str(obj.base))
+
+
+def require_static_address(var: SafeExpType, what: str) -> str:
+    """``static_pointer_address`` of ``var``; ``what`` ends the error raised when it has none."""
+    if (address := static_pointer_address(var)) is None:
+        raise EsphomeError(f"{var} must be created with cg.new_Pvariable {what}")
+    return address
 
 
 def new_Pvariable(id_: ID, *args: SafeExpType) -> "MockObj":
@@ -852,6 +1092,28 @@ def new_Pvariable(id_: ID, *args: SafeExpType) -> "MockObj":
     return Pvariable(id_, rhs)
 
 
+def declare_static_function(
+    name: str,
+    return_type: SafeExpType,
+    parameters: TemplateArgsType,
+) -> Callable[[list[str | Statement]], RawExpression]:
+    """Declare ``static <return_type> <name>(parameters)`` now; return the function that emits the body later.
+
+    The body goes after the user includes, where every id is in scope.
+    """
+    signature = (
+        f"static {safe_exp(return_type)} {name}({ParameterListExpression(*parameters)})"
+    )
+    add_global(RawStatement(f"{signature};"))
+
+    def define(body: list[str | Statement]) -> RawExpression:
+        lines = indent("\n".join(map(str, body)))
+        add_global_after_includes(RawStatement(f"{signature} {{\n{lines}\n}}"))
+        return RawExpression(name)
+
+    return define
+
+
 def static_function(
     name: str,
     return_type: SafeExpType,
@@ -860,19 +1122,56 @@ def static_function(
 ) -> RawExpression:
     """Emit ``static <return_type> <name>(parameters) { body }`` at global scope and return an
     expression naming it, for use as a template argument or a function pointer.
-
-    The declaration goes with the other globals, so a template argument can name the function
-    at once; the body goes after the user includes, where every id and everything those
-    headers declare is in scope.
     """
-    signature = (
-        f"static {safe_exp(return_type)} {name}({ParameterListExpression(*parameters)})"
+    return declare_static_function(name, return_type, parameters)(body)
+
+
+@dataclass
+class SharedStaticFunctions:
+    """Functions emitted by ``shared_static_function``, by signature and body."""
+
+    functions: dict[tuple[str, str, str], RawExpression] = field(default_factory=dict)
+
+
+def shared_static_function(
+    name: str,
+    return_type: SafeExpType,
+    parameters: TemplateArgsType,
+    body: list[str | Statement],
+    *,
+    share: bool = True,
+) -> RawExpression:
+    """Emit ``static_function`` once per signature and body, so templates on it (``ApplyAction<fn>``) fold too.
+
+    ``share=False`` always emits a new function, for user lambda code that may keep ``static`` state.
+    """
+    if not share:
+        return _new_static_function(name, return_type, parameters, body)
+    data: SharedStaticFunctions = CORE.data.setdefault(
+        "shared_static_function", SharedStaticFunctions()
     )
-    add_global(RawStatement(f"{signature};"))
-    add_global_after_includes(
-        RawStatement(f"{signature} {{\n{indent(chr(10).join(map(str, body)))}\n}}")
+    key = (
+        str(safe_exp(return_type)),
+        str(ParameterListExpression(*parameters)),
+        "\n".join(map(str, body)),
     )
-    return RawExpression(name)
+    if (fn := data.functions.get(key)) is None:
+        fn = data.functions[key] = _new_static_function(
+            name, return_type, parameters, body
+        )
+    return fn
+
+
+def _new_static_function(
+    name: str,
+    return_type: SafeExpType,
+    parameters: TemplateArgsType,
+    body: list[str | Statement],
+) -> RawExpression:
+    id_ = unique_global_id(name, None)
+    fn = static_function(id_.id, return_type, parameters, body)
+    CORE.register_variable(id_, fn)
+    return fn
 
 
 def add(expression: Expression | Statement, prepend: bool = False):
@@ -1402,9 +1701,10 @@ class MockObjClass(MockObj):
         return self._parents
 
     def inherits_from(self, other: "MockObjClass") -> bool:
-        if str(self) == str(other):
+        other_name = str(other)
+        if str(self) == other_name:
             return True
-        return any(str(parent) == str(other) for parent in self._parents)
+        return any(str(parent) == other_name for parent in self._parents)
 
     def const_ref(self) -> MockObj:
         """``const T &``, for a parameter that takes this type by reference."""
@@ -1442,7 +1742,7 @@ def call_lambda(lamb: LambdaExpression) -> Expression:
     """
     Given a lambda, either reduce to a simple expression or call it, possibly with parameters
     from the surrounding context.
-    This is for use only with value-returning lambdas, used in places where the value of a lambda call is needed.
+    This is for use where the lambda call is used as an expression (a value, or a void call).
     Use only where the surrounding scope declares the lambda's parameters with the same types.
     :param lamb: The LambdaExpression to call or reduce
     :return: An Expression representing the result of calling the lambda or reducing it to a simple expression
@@ -1450,15 +1750,17 @@ def call_lambda(lamb: LambdaExpression) -> Expression:
     # Developer error if this is called with a lambda that doesn't have a return type
     assert lamb.return_type is not None, "Lambda must have a return type to be called"
     expr = lamb.content.strip()
-    # A lone `return <expr>;` reduces to the expression; anything longer is called as is.
-    # A braced return such as `return {};` needs the lambda's return type, so it is called.
+    # A lone `return <expr>;` reduces to the expression; a longer body, a braced (`return {};`)
+    # or a bare (`return;`) return is called.
+    body = expr[6:-1].strip()
     if (
         re.match(r"^return\b", expr)
         and expr.endswith(";")
         and expr.count(";") == 1
-        and not expr[6:].lstrip().startswith("{")
+        and body
+        and not body.startswith("{")
     ):
-        expr = RawExpression(expr[6:-1].strip())
+        expr = RawExpression(body)
         # Don't cast if the return type is a class
         if isinstance(lamb.return_type, MockObjClass):
             return expr

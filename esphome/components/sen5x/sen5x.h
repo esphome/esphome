@@ -99,9 +99,9 @@ class SEN5XComponent final : public PollingComponent, public sensirion_common::S
   // SEN54 and SEN55 only
   SUB_SENSOR(temperature)
   SUB_SENSOR(humidity)
-  SUB_SENSOR(voc)
+  SUB_SENSOR(voc_index)
   // SEN55 only
-  SUB_SENSOR(nox)
+  SUB_SENSOR(nox_index)
 
  protected:
   optional<RhtAccelerationMode> acceleration_mode_;

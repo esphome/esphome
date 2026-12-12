@@ -125,13 +125,13 @@ void SEN5XComponent::setup() {
         ESP_LOGE(TAG, "Temperature requires a SEN54 or SEN55");
         this->temperature_sensor_ = nullptr;  // mark as not used
       }
-      if (this->voc_sensor_ && this->type_ == Sen5xType::SEN50) {
+      if (this->voc_index_sensor_ && this->type_ == Sen5xType::SEN50) {
         ESP_LOGE(TAG, "VOC requires a SEN54 or SEN55");
-        this->voc_sensor_ = nullptr;  // mark as not used
+        this->voc_index_sensor_ = nullptr;  // mark as not used
       }
-      if (this->nox_sensor_ && this->type_ != Sen5xType::SEN55) {
+      if (this->nox_index_sensor_ && this->type_ != Sen5xType::SEN55) {
         ESP_LOGE(TAG, "NOx requires a SEN55");
-        this->nox_sensor_ = nullptr;  // mark as not used
+        this->nox_index_sensor_ = nullptr;  // mark as not used
       }
 
       if (!this->setup_check(this->get_register(SEN5X_CMD_GET_FIRMWARE_VERSION, this->firmware_version_, 20),
@@ -140,7 +140,7 @@ void SEN5XComponent::setup() {
       this->firmware_version_ >>= 8;
       ESP_LOGV(TAG, "Firmware version %d", this->firmware_version_);
 
-      if (this->voc_sensor_ && this->store_baseline_) {
+      if (this->voc_index_sensor_ && this->store_baseline_) {
         // Hash with serial number, serial numbers are unique, so multiple sensors can be used without conflict
         uint32_t hash = fnv1a_hash(this->serial_number_);
         this->pref_ = global_preferences->make_preference<uint16_t[4]>(hash, true);
@@ -229,7 +229,7 @@ void SEN5XComponent::dump_config() {
     ESP_LOGCONFIG(TAG, "  RH/T acceleration mode: %s",
                   LOG_STR_ARG(rht_accel_mode_to_string(this->acceleration_mode_.value())));
   }
-  if (this->voc_sensor_) {
+  if (this->voc_index_sensor_) {
     char hex_buf[5 * 4];
     format_hex_pretty_to(hex_buf, this->voc_baseline_state_, 4, 0);
     ESP_LOGCONFIG(TAG,
@@ -244,8 +244,8 @@ void SEN5XComponent::dump_config() {
   LOG_SENSOR("  ", "PM 10.0", this->pm_10_0_sensor_);
   LOG_SENSOR("  ", "Temperature", this->temperature_sensor_);
   LOG_SENSOR("  ", "Humidity", this->humidity_sensor_);
-  LOG_SENSOR("  ", "VOC", this->voc_sensor_);  // SEN54 and SEN55 only
-  LOG_SENSOR("  ", "NOx", this->nox_sensor_);  // SEN55 only
+  LOG_SENSOR("  ", "VOC", this->voc_index_sensor_);  // SEN54 and SEN55 only
+  LOG_SENSOR("  ", "NOx", this->nox_index_sensor_);  // SEN55 only
 }
 
 void SEN5XComponent::update() {
@@ -303,10 +303,10 @@ void SEN5XComponent::update() {
     PUBLISH_STATE(this->pm_10_0_sensor_, pm_10_0);
     PUBLISH_STATE(this->temperature_sensor_, temperature);
     PUBLISH_STATE(this->humidity_sensor_, humidity);
-    PUBLISH_STATE(this->voc_sensor_, voc);
-    PUBLISH_STATE(this->nox_sensor_, nox);
+    PUBLISH_STATE(this->voc_index_sensor_, voc);
+    PUBLISH_STATE(this->nox_index_sensor_, nox);
 
-    if (!this->voc_sensor_ || !this->store_baseline_ ||
+    if (!this->voc_index_sensor_ || !this->store_baseline_ ||
         (App.get_loop_component_start_time() - this->voc_baseline_time_) < SHORTEST_BASELINE_STORE_INTERVAL) {
       this->status_clear_warning();
     } else {

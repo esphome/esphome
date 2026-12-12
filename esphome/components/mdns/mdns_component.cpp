@@ -1,9 +1,12 @@
 #include "esphome/core/defines.h"
 #ifdef USE_MDNS
 #include "esphome/core/application.h"
+#include "esphome/core/hal.h"
 #include "esphome/core/log.h"
 #include "esphome/core/version.h"
 #include "mdns_component.h"
+
+#include <cstdint>
 
 #ifdef USE_ESP8266
 #include <pgmspace.h>
@@ -94,6 +97,23 @@ void MDNSComponent::on_active_interface(network::NetworkInterface interface) {
 #endif
 #endif
 
+#ifdef USE_MDNS_EVENT_DRIVEN_POLLING
+void MDNSComponent::start_polling_window_() {
+  static_assert(MDNS_POLL_WINDOW_MS < INT16_MAX, "poll_window_end_ holds 16 bits of millis()");
+  this->poll_window_end_ = static_cast<uint16_t>(millis() + MDNS_POLL_WINDOW_MS);
+  this->enable_loop();
+}
+
+void MDNSComponent::loop() {
+  const auto now = static_cast<uint16_t>(App.get_loop_component_start_time());
+  if (static_cast<int16_t>(now - this->poll_window_end_) >= 0) {
+    this->disable_loop();
+    return;
+  }
+  this->poll_();
+}
+#endif
+
 void MDNSComponent::setup_buffers_and_register_(PlatformRegisterFn platform_register) {
 #ifdef USE_MDNS_STORE_SERVICES
   auto &services = this->services_;
@@ -103,7 +123,7 @@ void MDNSComponent::setup_buffers_and_register_(PlatformRegisterFn platform_regi
 #endif
 
 #ifdef USE_MDNS_DEVICE_INFO_TXT
-#ifdef USE_MDNS_STORE_SERVICES
+#if defined(USE_MDNS_STORE_SERVICES) || defined(USE_ESP8266)
   get_mac_address_into_buffer(this->mac_address_);
   char *mac_ptr = this->mac_address_;
   format_hex_to(this->config_hash_str_, App.get_config_hash());
@@ -191,10 +211,8 @@ void MDNSComponent::compile_records_(StaticVector<MDNSService, MDNS_SERVICE_COUN
     }
     txt_records.push_back({MDNS_STR(TXT_VERSION), MDNS_STR(VALUE_VERSION)});
 
-    // Config hash: passed from caller (either member buffer or stack buffer depending on USE_MDNS_STORE_SERVICES)
     txt_records.push_back({MDNS_STR(TXT_CONFIG_HASH), MDNS_STR(config_hash_buf)});
 
-    // MAC address: passed from caller (either member buffer or stack buffer depending on USE_MDNS_STORE_SERVICES)
     txt_records.push_back({MDNS_STR(TXT_MAC), MDNS_STR(mac_address_buf)});
 
 #ifdef USE_ESP8266

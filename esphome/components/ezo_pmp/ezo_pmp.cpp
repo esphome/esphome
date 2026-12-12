@@ -213,7 +213,7 @@ void EzoPMP::read_command_result_() {
         this->is_dosing_flag_ = parsed_third_parameter.value_or(0) == 1;
 
 #ifdef USE_BINARY_SENSOR
-      PUBLISH_STATE(this->is_dosing_binary_sensor_, this->is_dosing_flag_);
+      PUBLISH_STATE(this->pump_state_binary_sensor_, this->is_dosing_flag_);
 #endif
 
 #ifdef USE_SENSOR

@@ -1,10 +1,14 @@
 #include "ssd1351_base.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
+#include "esphome/core/progmem.h"
 
 namespace esphome::ssd1351_base {
 
 ESPHOME_LOG_TAG(TAG, "ssd1351");
+
+// Indexed by SSD1351Model
+PROGMEM_STRING_TABLE(ModelStrings, "SSD1351 128x96", "SSD1351 128x128", "Unknown");
 
 static const uint16_t SSD1351_COLORMASK = 0xffff;
 static const uint8_t SSD1351_MAX_CONTRAST = 15;
@@ -155,8 +159,7 @@ void HOT SSD1351::draw_absolute_pixel_internal(int x, int y, Color color) {
   const uint32_t color565 = display::ColorUtil::color_to_565(color);
   // where should the bits go in the big buffer array? math...
   uint16_t pos = (x + y * this->get_width_internal()) * SSD1351_BYTESPERPIXEL;
-  this->buffer_[pos++] = (color565 >> 8) & 0xff;
-  this->buffer_[pos] = color565 & 0xff;
+  put_be16(this->buffer_ + pos, color565);
 }
 void SSD1351::fill(Color color) {
   // If clipping is active, fall back to base implementation
@@ -171,15 +174,6 @@ void SSD1351::fill(Color color) {
   }
 }
 void SSD1351::init_reset_() { pulse_reset(this->reset_pin_, {.high_before_ms = 1, .low_ms = 10}); }
-const char *SSD1351::model_str_() {
-  switch (this->model_) {
-    case SSD1351_MODEL_128_96:
-      return "SSD1351 128x96";
-    case SSD1351_MODEL_128_128:
-      return "SSD1351 128x128";
-    default:
-      return "Unknown";
-  }
-}
+const LogString *SSD1351::model_str_() { return ModelStrings::get_log_str(this->model_); }
 
 }  // namespace esphome::ssd1351_base

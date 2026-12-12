@@ -1,0 +1,12 @@
+substitutions:
+  name: th32p
+  sda: GPIO8
+  scl: GPIO9
+esp32:
+  board: esp32-s3-devkitc-1
+  framework:
+    type: esp-idf
+logger:
+  hardware_uart: USB_SERIAL_JTAG
+packages:
+  common: !include th-common.yaml

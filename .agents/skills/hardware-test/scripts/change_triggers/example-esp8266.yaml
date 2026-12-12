@@ -1,0 +1,13 @@
+substitutions:
+  name: ch66
+  mono_platform: monochromatic
+  step: '0.05'
+esp8266:
+  board: nodemcuv2
+output:
+  - platform: esp8266_pwm
+    id: out_mono
+    pin: GPIO2
+    inverted: true
+packages:
+  common: !include chcommon.yaml

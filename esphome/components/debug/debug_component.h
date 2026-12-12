@@ -29,7 +29,7 @@ class DebugComponent final : public PollingComponent {
   void dump_config() override;
 
 #ifdef USE_TEXT_SENSOR
-  SUB_TEXT_SENSOR(device_info)
+  SUB_TEXT_SENSOR(device)
   SUB_TEXT_SENSOR(reset_reason)
 #endif  // USE_TEXT_SENSOR
 #ifdef USE_SENSOR

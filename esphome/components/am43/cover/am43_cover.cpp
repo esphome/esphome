@@ -22,7 +22,7 @@ void Am43Component::setup() { this->position = COVER_OPEN; }
 void Am43Component::loop() {
   if (this->node_state == espbt::ClientState::ESTABLISHED && !this->logged_in_) {
     ESP_LOGI(TAG, "[%s] Logging into AM43", LOG_STR_ARG(this->get_log_name()));
-    this->logged_in_ = this->write_packet_(Am43Encoder::get_send_pin_request(this->pin_), LOG_STR("set_pin"));
+    this->logged_in_ = this->write_packet_(Am43Encoder::get_send_pin_request(this->pin_));
   }
 }
 
@@ -41,14 +41,14 @@ void Am43Component::control(const CoverCall &call) {
     return;
   }
   if (call.get_stop())
-    this->write_packet_(Am43Encoder::get_stop_request(), LOG_STR("stop"));
+    this->write_packet_(Am43Encoder::get_stop_request());
   auto opt_pos = call.get_position();
   if (opt_pos.has_value()) {
     auto pos = *opt_pos;
 
     if (this->invert_position_)
       pos = 1 - pos;
-    this->write_packet_(Am43Encoder::get_set_position_request(100 - (uint8_t) (pos * 100)), LOG_STR("set_position"));
+    this->write_packet_(Am43Encoder::get_set_position_request(100 - (uint8_t) (pos * 100)));
   }
 }
 
@@ -60,22 +60,13 @@ void Am43Component::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_
       break;
     }
     case ESP_GATTC_SEARCH_CMPL_EVT: {
-      auto *chr = this->parent_->get_characteristic(AM43_SERVICE_UUID, AM43_CHARACTERISTIC_UUID);
-      if (chr == nullptr) {
+      this->char_handle_ = this->parent_->find_char_handle(AM43_SERVICE_UUID, AM43_CHARACTERISTIC_UUID, true);
+      if (this->char_handle_ == 0) {
         if (this->parent_->get_characteristic(AM43_TUYA_SERVICE_UUID, AM43_TUYA_CHARACTERISTIC_UUID) != nullptr) {
           ESP_LOGE(TAG, "[%s] Detected a Tuya AM43 which is not supported, sorry.", LOG_STR_ARG(this->get_log_name()));
         } else {
-          ESP_LOGE(TAG, "[%s] No control service found at device, not an AM43..?", LOG_STR_ARG(this->get_log_name()));
+          ESP_LOGW(TAG, "[%s] Not an AM43?", LOG_STR_ARG(this->get_log_name()));
         }
-        break;
-      }
-      this->char_handle_ = chr->handle;
-
-      auto status = esp_ble_gattc_register_for_notify(this->parent_->get_gattc_if(), this->parent_->get_remote_bda(),
-                                                      chr->handle);
-      if (status) {
-        ESP_LOGW(TAG, "[%s] esp_ble_gattc_register_for_notify failed, status=%d", LOG_STR_ARG(this->get_log_name()),
-                 status);
       }
       break;
     }
@@ -103,7 +94,7 @@ void Am43Component::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_
       if (decoder.has_pin_response()) {
         if (decoder.pin_ok_) {
           ESP_LOGI(TAG, "[%s] AM43 pin accepted.", LOG_STR_ARG(this->get_log_name()));
-          this->write_packet_(Am43Encoder::get_position_request(), LOG_STR("get_position"));
+          this->write_packet_(Am43Encoder::get_position_request());
         } else {
           ESP_LOGW(TAG, "[%s] AM43 pin rejected!", LOG_STR_ARG(this->get_log_name()));
         }
@@ -123,17 +114,8 @@ void Am43Component::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_
   }
 }
 
-bool Am43Component::write_packet_(const Am43Packet &packet, const LogString *what) {
-  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-const-cast) the IDF API takes a mutable buffer it only reads
-  auto status = esp_ble_gattc_write_char(this->parent_->get_gattc_if(), this->parent_->get_conn_id(),
-                                         this->char_handle_, packet.length, const_cast<uint8_t *>(packet.data),
-                                         ESP_GATT_WRITE_TYPE_NO_RSP, ESP_GATT_AUTH_REQ_NONE);
-  if (status) {
-    ESP_LOGW(TAG, "[%s] Error writing %s to device, error = %d", LOG_STR_ARG(this->get_log_name()), LOG_STR_ARG(what),
-             status);
-    return false;
-  }
-  return true;
+bool Am43Component::write_packet_(const Am43Packet &packet) {
+  return this->parent_->write_char(this->char_handle_, packet.data, packet.length);
 }
 
 }  // namespace esphome::am43

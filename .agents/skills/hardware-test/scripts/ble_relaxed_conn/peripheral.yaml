@@ -1,0 +1,50 @@
+# nRF52840 dongle test peripheral for the proxy 0x3e fallback (-s name NAME -s large true|false); commands on the
+# third USB CDC port (blref.h lists them).
+substitutions:
+  name: blref
+  large: "false"
+
+esphome:
+  name: ${name}
+
+nrf52:
+  board: nrf52840dongle
+  bootloader: nrf
+  dfu: true
+
+external_components:
+  - source:
+      type: local
+      path: components
+    components: [blref]
+
+logger:
+  hardware_uart: USB_CDC
+  level: DEBUG
+
+usb_cdc_acm:
+  interfaces:
+    - disabled: true
+    - id: cdc1
+
+blref:
+  id: br
+  large: ${large}
+
+interval:
+  - interval: 20ms
+    then:
+      - lambda: |-
+          static char line[24];
+          static uint8_t n = 0;
+          uint8_t b;
+          while (id(cdc1).available() > 0 && id(cdc1).read_byte(&b)) {
+            if (b == '\n' || b == '\r') {
+              if (n) { line[n] = 0; id(br).command(line); n = 0; }
+            } else if (n < sizeof(line) - 1) {
+              line[n++] = b;
+            }
+          }
+  - interval: 30s
+    then:
+      - lambda: ESP_LOGI("alive", "uptime %u s", (unsigned) (millis() / 1000));

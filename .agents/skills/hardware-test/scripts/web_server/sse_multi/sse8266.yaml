@@ -1,0 +1,15 @@
+substitutions:
+  name: sse8266
+  ws_version: "3"
+esp8266:
+  board: huzzah
+esphome:
+  platformio_options:
+    build_flags:
+      - -Wl,--wrap=malloc
+      - -Wl,--wrap=calloc
+      - -Wl,--wrap=realloc
+web_server:
+  version: ${ws_version}
+packages:
+  common: !include sse-common.yaml

@@ -1,0 +1,35 @@
+# 10 kbit/s receiver on node B: histogram of the order each round's frames arrived in ("123x200" = in order).
+substitutions:
+  name: mcp-order-10k-b
+packages:
+  c3: !include c3.yaml
+globals:
+  - id: cur
+    type: int
+    initial_value: "-1"
+  - id: pat
+    type: std::string
+  - id: hist
+    type: std::map<std::string, uint32_t>
+canbus:
+  - id: !extend can_bus
+    bit_rate: 10kbps
+    on_frame:
+      - can_id: 0x123
+        then:
+          - lambda: |-
+              if (x.size() < 2) return;
+              if (x[1] != id(cur)) {
+                if (!id(pat).empty()) id(hist)[id(pat)]++;
+                id(pat).clear();
+                id(cur) = x[1];
+              }
+              id(pat) += (char) ('0' + x[0]);
+interval:
+  - interval: 10s
+    then:
+      - lambda: |-
+          std::string s;
+          for (auto &kv : id(hist)) s += kv.first + "x" + std::to_string(kv.second) + " ";
+          auto st = id(can_bus)->get_status();
+          ESP_LOGI("o10", "PATTERNS %s(open %s) tec=%u rec=%u", s.c_str(), id(pat).c_str(), st.tx_error_counter, st.rx_error_counter);

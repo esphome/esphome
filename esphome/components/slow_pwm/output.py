@@ -1,4 +1,4 @@
-from esphome import automation, core, pins
+from esphome import automation, pins
 import esphome.codegen as cg
 from esphome.components import output
 import esphome.config_validation as cv
@@ -34,9 +34,8 @@ CONFIG_SCHEMA = output.FLOAT_OUTPUT_SCHEMA.extend(
         cv.Optional(CONF_STATE_CHANGE_ACTION): automation.validate_automation(
             single=True
         ),
-        cv.Required(CONF_PERIOD): cv.All(
-            cv.positive_time_period_milliseconds,
-            cv.Range(min=core.TimePeriod(milliseconds=100)),
+        cv.Required(CONF_PERIOD): cv.time_period_range(
+            cv.positive_time_period_milliseconds, min="100ms"
         ),
         cv.Optional(CONF_RESTART_CYCLE_ON_STATE_CHANGE, default=False): cv.boolean,
     }

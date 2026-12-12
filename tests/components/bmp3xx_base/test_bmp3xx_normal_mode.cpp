@@ -80,9 +80,6 @@ struct NormalModeFixture {
   int published{0};
 
   explicit NormalModeFixture(bool with_pressure = false) {
-    static char name[] = "test_bmp3xx_normal_mode";
-    static char friendly_name[] = "";
-    App.pre_setup(name, sizeof(name) - 1, friendly_name, 0);
     this->temperature.add_on_state_callback([this](float) { this->published++; });
     this->bmp.set_temperature_sensor(&this->temperature);
     if (with_pressure)

@@ -1,0 +1,20 @@
+# Pico 2 W with an MCP2515 (8 MHz crystal) on SPI0 at 250 kbit/s; the Pico configs include it.
+esphome:
+  name: ${name}
+rp2040:
+  board: rpipico2w
+logger:
+  level: INFO
+safe_mode:
+spi:
+  clk_pin: GPIO18
+  mosi_pin: GPIO19
+  miso_pin: GPIO16
+canbus:
+  - platform: mcp2515
+    id: can_bus
+    cs_pin: GPIO17
+    data_rate: 2MHz
+    clock: 8MHZ
+    can_id: 0
+    bit_rate: 250KBPS

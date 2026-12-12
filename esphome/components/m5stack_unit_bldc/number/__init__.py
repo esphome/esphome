@@ -1,5 +1,6 @@
 import esphome.codegen as cg
 from esphome.components import number
+from esphome.components.const import CONF_PWM
 import esphome.config_validation as cv
 from esphome.const import CONF_MODE, ICON_ROTATE_RIGHT, UNIT_REVOLUTIONS_PER_MINUTE
 import esphome.final_validate as fv
@@ -7,7 +8,6 @@ from esphome.types import ConfigType
 
 from .. import CONF_M5STACK_UNIT_BLDC_ID, M5StackUnitBldc
 
-CONF_PWM = "pwm"
 CONF_TARGET_RPM = "target_rpm"
 
 CONFIG_SCHEMA = {

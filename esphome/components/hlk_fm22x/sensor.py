@@ -35,13 +35,6 @@ CONFIG_SCHEMA = cv.Schema(
 async def to_code(config):
     hub = await cg.get_variable(config[CONF_HLK_FM22X_ID])
 
-    for key in [
-        CONF_FACE_COUNT,
-        CONF_STATUS,
-        CONF_LAST_FACE_ID,
-    ]:
-        if key not in config:
-            continue
-        conf = config[key]
-        sens = await sensor.new_sensor(conf)
-        cg.add(getattr(hub, f"set_{key}_sensor")(sens))
+    await sensor.sub_sensors(config, hub=hub).each(
+        CONF_FACE_COUNT, CONF_STATUS, CONF_LAST_FACE_ID
+    )

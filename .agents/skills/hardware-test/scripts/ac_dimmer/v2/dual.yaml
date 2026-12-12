@@ -1,0 +1,19 @@
+# Program 14: a second ac_dimmer (B) on the same zero cross input, gate on GPIO10, level ACDM_B_LEVEL.
+packages:
+  harness: !include esp32c3.yaml
+output:
+  # GPIO4 is shared only here, so both users set allow_other_uses
+  - id: !extend dim
+    zero_cross_pin:
+      number: GPIO4
+      mode: INPUT
+      allow_other_uses: true
+  - platform: ac_dimmer
+    id: dimb
+    gate_pin: GPIO10
+    zero_cross_pin:
+      number: GPIO4
+      mode: INPUT
+      allow_other_uses: true
+    method: ${method}
+    min_power: ${b_min_power}

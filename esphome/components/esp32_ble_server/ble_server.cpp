@@ -36,20 +36,12 @@ void BLEServer::loop() {
   }
   switch (this->state_) {
     case RUNNING: {
-      // Start all services that are pending to start
-      if (!this->services_to_start_.empty()) {
-        size_t write_idx = 0;
-        for (auto *service : this->services_to_start_) {
-          if (service->is_created()) {
-            service->start();  // Needs to be called once per characteristic in the service
-          }
-          // Remove services that have started or are starting
-          if (!service->is_starting() && !service->is_running()) {
-            this->services_to_start_[write_idx++] = service;
-          }
-        }
-        this->services_to_start_.erase(this->services_to_start_.begin() + write_idx, this->services_to_start_.end());
+      // start() adds one characteristic per call; the create events wake the loop for the next one
+      for (auto *service : this->services_) {
+        if (service->should_start() && service->is_created())
+          service->start();
       }
+      this->disable_loop();
       break;
     }
     case INIT: {
@@ -76,11 +68,11 @@ void BLEServer::loop() {
         // it is at the top of the GATT table
         this->device_information_service_->do_create(this);
         // Create all services previously created
-        for (auto &entry : this->services_) {
-          if (entry.service == this->device_information_service_) {
+        for (auto *service : this->services_) {
+          if (service == this->device_information_service_) {
             continue;
           }
-          entry.service->do_create(this);
+          service->do_create(this);
         }
         this->state_ = STARTING_SERVICE;
       }
@@ -143,7 +135,7 @@ BLEService *BLEServer::create_service(ESPBTUUID uuid, bool advertise, uint16_t n
   }
   BLEService *service =  // NOLINT(cppcoreguidelines-owning-memory)
       new BLEService(uuid, num_handles, inst_id, advertise);
-  this->services_.push_back({uuid, inst_id, service});
+  this->services_.push_back(service);
   if (this->parent_->is_active() && this->registered_) {
     service->do_create(this);
   }
@@ -156,23 +148,22 @@ void BLEServer::remove_service(ESPBTUUID uuid, uint8_t inst_id) {
   uuid.to_str(uuid_buf);
   ESP_LOGV(TAG, "Removing BLE service - %s %d", uuid_buf, inst_id);
 #endif
-  for (auto it = this->services_.begin(); it != this->services_.end(); ++it) {
-    if (it->uuid == uuid && it->inst_id == inst_id) {
-      it->service->do_delete();
-      delete it->service;  // NOLINT(cppcoreguidelines-owning-memory)
-      this->services_.erase(it);
-      return;
-    }
+  BLEService *service = this->get_service(uuid, inst_id);
+  if (service == nullptr) {
+    char warn_uuid_buf[esp32_ble::UUID_STR_LEN];
+    uuid.to_str(warn_uuid_buf);
+    ESP_LOGW(TAG, "BLE service %s %d does not exist", warn_uuid_buf, inst_id);
+    return;
   }
-  char warn_uuid_buf[esp32_ble::UUID_STR_LEN];
-  uuid.to_str(warn_uuid_buf);
-  ESP_LOGW(TAG, "BLE service %s %d does not exist", warn_uuid_buf, inst_id);
+  service->do_delete();
+  std::erase(this->services_, service);
+  delete service;  // NOLINT(cppcoreguidelines-owning-memory)
 }
 
 BLEService *BLEServer::get_service(ESPBTUUID uuid, uint8_t inst_id) {
-  for (auto &entry : this->services_) {
-    if (entry.uuid == uuid && entry.inst_id == inst_id) {
-      return entry.service;
+  for (auto *service : this->services_) {
+    if (service->get_inst_id() == inst_id && service->get_uuid() == uuid) {
+      return service;
     }
   }
   return nullptr;
@@ -211,12 +202,18 @@ void BLEServer::gatts_event_handler(esp_gatts_cb_event_t event, esp_gatt_if_t ga
       this->registered_ = true;
       break;
     }
+    case ESP_GATTS_CREATE_EVT:
+    case ESP_GATTS_ADD_CHAR_EVT:
+    case ESP_GATTS_ADD_CHAR_DESCR_EVT:
+      this->enable_loop();
+      break;
     default:
       break;
   }
 
-  for (auto &entry : this->services_) {
-    entry.service->gatts_event_handler(event, gatts_if, param);
+  // Indexed: a handler (an on_write lambda) can create a service, and push_back may move the vector.
+  for (size_t i = 0; i < this->services_.size(); i++) {  // NOLINT(modernize-loop-convert)
+    this->services_[i]->gatts_event_handler(event, gatts_if, param);
   }
 }
 
@@ -278,11 +275,12 @@ void BLEServer::ble_before_disabled_event_handler() {
   // Delete all clients
   this->client_count_ = 0;
   // Delete all services
-  for (auto &entry : this->services_) {
-    entry.service->do_delete();
+  for (auto *service : this->services_) {
+    service->do_delete();
   }
   this->registered_ = false;
   this->state_ = INIT;
+  this->enable_loop();
 }
 
 #ifdef USE_ESP32_BLE_SERVER_SECURITY

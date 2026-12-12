@@ -116,8 +116,8 @@ class VEML7700Component final : public PollingComponent, public i2c::I2CDevice {
 
   SUB_SENSOR(ambient_light)            // Human eye range 500-600 nm, lx
   SUB_SENSOR(ambient_light_counts)     // Raw counts
-  SUB_SENSOR(white)                    // Wide range 450-950 nm, lx
-  SUB_SENSOR(white_counts)             // Raw counts
+  SUB_SENSOR(full_spectrum)            // Wide range 450-950 nm, lx
+  SUB_SENSOR(full_spectrum_counts)     // Raw counts
   SUB_SENSOR(infrared)                 // Artificial. = WHITE lx - ALS lx.
   SUB_SENSOR(actual_gain)              // Actual gain multiplier for the measurement
   SUB_SENSOR(actual_integration_time)  // Actual integration time for the measurement

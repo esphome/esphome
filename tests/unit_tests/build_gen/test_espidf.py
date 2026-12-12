@@ -39,15 +39,28 @@ def _reset_core(tmp_path: Path) -> None:
 
 
 def _write_project_description(
-    tmp_path: Path, components: dict[str, str], idf_path: str = "/idf"
+    tmp_path: Path, components: dict[str, str], idf_path: Path | None = None
 ) -> None:
-    """Stub a project_description.json with the given component_name -> dir map."""
+    """Stub a project_description.json with the given component_name -> dir map.
+
+    Dirs under ``/idf/components`` are created in a temporary ESP-IDF tree.
+    """
+    idf = idf_path or tmp_path / "idf"
+    components = {
+        name: str(idf / dir_.removeprefix("/idf/"))
+        if dir_.startswith("/idf/components/")
+        else dir_
+        for name, dir_ in components.items()
+    }
+    for dir_ in components.values():
+        if Path(dir_).is_relative_to(idf):
+            Path(dir_).mkdir(parents=True, exist_ok=True)
     build_dir = tmp_path / "build"
     build_dir.mkdir(exist_ok=True)
     (build_dir / "project_description.json").write_text(
         json.dumps(
             {
-                "idf_path": idf_path,
+                "idf_path": str(idf),
                 "build_component_info": {
                     name: {"dir": dir_} for name, dir_ in components.items()
                 },
@@ -104,6 +117,23 @@ def test_get_available_components_keeps_only_idf_tree_components(
     from esphome.build_gen.espidf import get_available_components
 
     assert sorted(get_available_components()) == ["esp_lcd", "freertos"]
+
+
+def test_get_available_components_keeps_overridden_builtins(tmp_path: Path) -> None:
+    """A built-in overridden by a local path stays in the cached list."""
+    idf = tmp_path / "idf"
+    (idf / "components" / "nvs_flash").mkdir(parents=True)
+    _write_project_description(
+        tmp_path,
+        {
+            "nvs_flash": f"{tmp_path}/override/nvs_flash",
+            "my_component": f"{tmp_path}/override/my_component",
+        },
+        idf_path=idf,
+    )
+    from esphome.build_gen.espidf import get_available_components
+
+    assert get_available_components() == ["nvs_flash"]
 
 
 def test_codegen_and_configure_writes_render_the_same_cmakelists(

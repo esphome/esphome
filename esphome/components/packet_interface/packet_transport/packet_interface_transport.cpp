@@ -7,6 +7,8 @@ ESPHOME_LOG_TAG(TAG, "packet_interface.transport");
 
 void PacketInterfaceTransport::setup() {
   PacketTransport::setup();
+  if (this->is_failed())
+    return;
   this->interface_ = this->interface_->top();
   this->interface_->add_packet_interface_listener(
       [this](const PacketBuffer &data, const PacketMetaData &) { this->receive_(data); });

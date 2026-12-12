@@ -1,0 +1,19 @@
+# ESP32-C3 (no PCNT): use_pcnt default falls back to the interrupt counter
+substitutions:
+  name: pc-esp32c3
+  pin_a_r: GPIO0
+  pin_b_r: GPIO1
+  pin_a_b: GPIO3
+  pin_b_b: GPIO4
+  pin_cf: GPIO7
+  pin_cf1: GPIO10
+  pin_sel: GPIO2
+  drive_pins: "0, 1, 3, 4, 7, 10"
+esp32:
+  board: esp32-c3-devkitm-1
+  framework:
+    type: esp-idf
+logger:
+  hardware_uart: UART0
+packages:
+  common: !include common.yaml
