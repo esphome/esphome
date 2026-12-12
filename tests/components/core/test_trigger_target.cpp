@@ -157,7 +157,7 @@ TEST(TriggerTargetTest, FromInsideAStoppableTarget) {
 }
 
 TEST(TriggerTargetTest, PointerArgumentReachesTheFunction) {
-  static const char *const TEXT = "on";
+  static constexpr const char *TEXT = "on";
   str_value = nullptr;
   TriggerTarget<const char *> target(trigger_target_call<str_body, const char *>);
 
