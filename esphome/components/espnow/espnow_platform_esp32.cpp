@@ -4,6 +4,10 @@
 
 #include "espnow_component.h"
 
+#ifdef USE_ESPNOW_LONG_RANGE
+#include "esphome/components/esp32_wifi/esp32_wifi.h"
+#endif
+
 #include <esp_idf_version.h>
 #include <esp_now.h>
 #include <esp_wifi.h>
@@ -34,6 +38,9 @@ void init_radio() {
   ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
   ESP_ERROR_CHECK(esp_wifi_set_storage(WIFI_STORAGE_RAM));
   ESP_ERROR_CHECK(esp_wifi_set_ps(WIFI_PS_NONE));
+#ifdef USE_ESPNOW_LONG_RANGE
+  ESP_ERROR_CHECK_WITHOUT_ABORT(esp32_wifi::enable_long_range());  // with wifi, the wifi component sets it
+#endif
   ESP_ERROR_CHECK(esp_wifi_start());
   ESP_ERROR_CHECK(esp_wifi_disconnect());
 }

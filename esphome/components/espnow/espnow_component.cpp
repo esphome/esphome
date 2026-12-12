@@ -208,13 +208,6 @@ void ESPNowComponent::enable() {
 void ESPNowComponent::enable_() {
   if (!this->is_wifi_enabled()) {
     platform::init_radio();
-#ifdef USE_ESPNOW_LONG_RANGE
-    // With Wi-Fi enabled, the wifi component sets LR itself
-    esp_err_t lr_err = esp32_wifi::enable_long_range();
-    if (lr_err != ESP_OK) {
-      ESP_LOGE(TAG, "Enabling Long Range failed: %s", esp_err_to_name(lr_err));
-    }
-#endif
     this->apply_wifi_channel();
   }
   this->get_wifi_channel();
