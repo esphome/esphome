@@ -880,9 +880,9 @@ def test_run_ota_impl_network_error_retry_succeeds(
     assert mock_perform_ota.call_count == 2
     mock_sleep.assert_called_once_with(espota2.UPLOAD_RETRY_DELAY)
     # The failure marks the link lossy, so the retry moves the data to UDP
-    assert [c.kwargs["prefer_udp"] for c in mock_perform_ota.call_args_list] == [
+    assert [c.kwargs["last_failed"] for c in mock_perform_ota.call_args_list] == [
         None,
-        True,
+        "tcp",
     ]
 
 
@@ -1810,22 +1810,25 @@ def test_start_udp_clean_link_stays_on_tcp(mock_socket: Mock) -> None:
 
 
 @pytest.mark.parametrize(
-    ("slowest", "prefer_udp", "retransmits", "reason"),
+    ("slowest", "last_failed", "retransmits", "reason"),
     [
         (0.01, None, 0, None),
         (0.01, None, None, None),
         (1.5, None, 0, "a handshake reply took 1.5s"),
-        (0.01, True, 0, "an earlier attempt failed"),
+        (0.01, "tcp", 0, "an earlier attempt failed"),
         (0.01, None, 2, "TCP resent data during the handshake"),
-        (1.5, False, 2, None),  # UDP failed last time: TCP even on a lossy link
+        (1.5, "udp", 2, None),  # UDP failed last time: TCP even on a lossy link
     ],
 )
 def test_loss_reason(
-    slowest: float, prefer_udp: bool | None, retransmits: int | None, reason: str | None
+    slowest: float,
+    last_failed: str | None,
+    retransmits: int | None,
+    reason: str | None,
 ) -> None:
     """A slow exchange, a retransmit or an earlier TCP failure means UDP, with the reason."""
     with patch.object(espota2, "_tcp_retransmits", return_value=retransmits):
-        assert espota2._loss_reason(Mock(), slowest, prefer_udp) == reason
+        assert espota2._loss_reason(Mock(), slowest, last_failed) == reason
 
 
 @pytest.mark.parametrize(
@@ -1925,7 +1928,7 @@ def test_perform_ota_over_udp(mock_socket: Mock) -> None:
     ]
     with patch.object(espota2, "_start_udp", return_value=udp) as start:
         espota2.perform_ota(
-            mock_socket, None, io.BytesIO(bytes(20000)), "test.bin", prefer_udp=True
+            mock_socket, None, io.BytesIO(bytes(20000)), "test.bin", last_failed="tcp"
         )
     assert start.call_args.args[2] == "an earlier attempt failed"
     assert udp.recv.call_count == 4  # no chunk acks
@@ -1965,7 +1968,7 @@ def test_perform_ota_udp_declined_stays_on_tcp(mock_socket: Mock) -> None:
     ]
     with patch.object(espota2, "_start_udp", return_value=None):
         espota2.perform_ota(
-            mock_socket, None, io.BytesIO(b"x" * 100), "test.bin", prefer_udp=True
+            mock_socket, None, io.BytesIO(b"x" * 100), "test.bin", last_failed="tcp"
         )
     assert mock_socket.sendall.call_args_list[-1] == call(bytes([espota2.RESPONSE_OK]))
 
@@ -2067,9 +2070,9 @@ def test_run_ota_impl_handshake_failure_prefers_udp(
     ]
     result_code, _ = espota2.run_ota_impl_("test.local", 3232, None, str(firmware_file))
     assert result_code == 0
-    assert [c.kwargs["prefer_udp"] for c in mock_perform_ota.call_args_list] == [
+    assert [c.kwargs["last_failed"] for c in mock_perform_ota.call_args_list] == [
         None,
-        True,
+        "tcp",
     ]
 
 
@@ -2086,11 +2089,11 @@ def test_run_ota_impl_udp_failure_retries_on_tcp(
     ]
     result_code, _ = espota2.run_ota_impl_("test.local", 3232, None, str(firmware_file))
     assert result_code == 0
-    assert [c.kwargs["prefer_udp"] for c in mock_perform_ota.call_args_list] == [
+    assert [c.kwargs["last_failed"] for c in mock_perform_ota.call_args_list] == [
         None,
-        True,
-        False,
-        True,
+        "tcp",
+        "udp",
+        "tcp",
     ]
 
 
@@ -2163,7 +2166,7 @@ def test_perform_ota_over_udp_send_failure(
         pytest.raises(espota2.OTAError, match=match) as exc,
     ):
         espota2.perform_ota(
-            mock_socket, None, io.BytesIO(bytes(size)), "test.bin", prefer_udp=True
+            mock_socket, None, io.BytesIO(bytes(size)), "test.bin", last_failed="tcp"
         )
     assert isinstance(exc.value, espota2.OTANetworkError) is retryable
     assert isinstance(exc.value, espota2.OTAUdpNetworkError) is retryable
