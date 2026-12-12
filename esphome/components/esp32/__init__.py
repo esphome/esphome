@@ -1063,6 +1063,7 @@ class MbedtlsSdkconfigData:
     pkcs7_required: bool = False  # PKCS#7 parsing
     sha512_required: bool = False  # SHA-384/SHA-512
     psa_persistent_key_slots: int = 0  # PSA keys stored in NVS
+    reconciled: bool = False  # the flags were written; later requests would be lost
     # esp32 advanced disable_mbedtls_* options
     disable_tls: bool = True
     disable_tls_server: bool = True
@@ -2381,8 +2382,19 @@ def request_psa_persistent_key_slots(count: int) -> None:
 
     For components that create PSA keys with a persistent lifetime. Without any
     request, ESP-IDF 6 builds drop the storage layer and keep one cache slot.
+    Call it from to_code; a request after the mbedTLS flags were written raises.
     """
-    _mbedtls_sdkconfig().psa_persistent_key_slots += count
+    data = _mbedtls_sdkconfig()
+    if count < 1:
+        raise ValueError(
+            f"request_psa_persistent_key_slots() needs a count of at least 1, got {count}"
+        )
+    if data.reconciled:
+        raise ValueError(
+            "request_psa_persistent_key_slots() called after the mbedTLS flags were "
+            "written; call it from to_code"
+        )
+    data.psa_persistent_key_slots += count
 
 
 def require_mbedtls_peer_cert() -> None:
@@ -3217,6 +3229,7 @@ async def _reconcile_mbedtls_sdkconfig() -> None:
     win; a user-chosen TLS role leaves the whole choice alone.
     """
     data = _mbedtls_sdkconfig()
+    data.reconciled = True
     version = idf_version()
     idf6 = version >= cv.Version(6, 0, 0)
     opts = CORE.data[KEY_ESP32][KEY_SDKCONFIG_OPTIONS]

@@ -1642,6 +1642,26 @@ def test_reconcile_psa_persistent_key_slots(
     assert flags == ({flag} if flag else set())
 
 
+@pytest.mark.parametrize("count", [0, -1])
+def test_request_psa_persistent_key_slots_rejects_no_slots(count: int) -> None:
+    _seed_mbedtls()
+    with pytest.raises(ValueError, match="at least 1"):
+        request_psa_persistent_key_slots(count)
+
+
+def test_request_psa_persistent_key_slots_after_reconcile_raises(
+    set_core_config: SetCoreConfigCallable, idf_tools_in_tmp: Path
+) -> None:
+    """A late request would leave PSA storage compiled out, so it fails the build."""
+    set_core_config(PlatformFramework.ESP32_IDF)
+    CORE.toolchain = Toolchain.ESP_IDF
+    _seed_mbedtls(net=_WIFI)
+    asyncio.run(_reconcile_mbedtls_sdkconfig())
+
+    with pytest.raises(ValueError, match="call it from to_code"):
+        request_psa_persistent_key_slots(7)
+
+
 @pytest.mark.parametrize(
     ("framework", "toolchain", "idf"),
     [
