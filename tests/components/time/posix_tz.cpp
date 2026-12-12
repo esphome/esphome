@@ -87,6 +87,24 @@ static ParsedTimezone make_new_zealand() {
 }
 
 // Helper to build Australia/Sydney timezone (AEST-10AEDT,M10.1.0,M4.1.0/3)
+// Europe/Dublin as tzdata writes it (IST-1GMT0,M10.5.0,M3.5.0/1): summer is standard time, winter is a negative DST
+static ParsedTimezone make_dublin() {
+  ParsedTimezone tz{};
+  tz.std_offset_seconds = -1 * 3600;
+  tz.dst_offset_seconds = 0;
+  tz.dst_start.type = DSTRuleType::MONTH_WEEK_DAY;
+  tz.dst_start.month = 10;
+  tz.dst_start.week = 5;
+  tz.dst_start.day_of_week = 0;
+  tz.dst_start.time_seconds = 2 * 3600;
+  tz.dst_end.type = DSTRuleType::MONTH_WEEK_DAY;
+  tz.dst_end.month = 3;
+  tz.dst_end.week = 5;
+  tz.dst_end.day_of_week = 0;
+  tz.dst_end.time_seconds = 1 * 3600;
+  return tz;
+}
+
 static ParsedTimezone make_australia_sydney() {
   ParsedTimezone tz{};
   tz.std_offset_seconds = -10 * 3600;
@@ -677,6 +695,14 @@ TEST(RecalcTimestampLocal, SpringForwardSkippedHour) {
   EXPECT_EQ(esp_result, libc_result);
 }
 
+// The skipped hour moves forward in a negative-DST zone too: 01:30 on 2026-03-29 is 02:30 IST, 01:30 UTC.
+// libc varies here (macOS moves it back to 00:30 GMT).
+TEST(RecalcTimestampLocal, NegativeDstSkippedHourMovesForward) {
+  set_global_tz(make_dublin());
+  EXPECT_EQ(esptime_recalc_local(2026, 3, 29, 1, 30, 0), make_utc(2026, 3, 29, 1, 30));
+  set_global_tz(ParsedTimezone{});
+}
+
 TEST(RecalcTimestampLocal, FallBackRepeatedHour) {
   // Set timezone to US Central (CST6CDT)
   // DST ends November 1, 2026 at 2:00 AM -> clocks fall back to 1:00 AM
@@ -1165,6 +1191,7 @@ static constexpr TestZone US_CENTRAL{&make_us_central, "CST6CDT,M3.2.0,M11.1.0"}
 static constexpr TestZone INDIA{&make_india, "IST-5:30"};
 static constexpr TestZone BERLIN{&make_europe_berlin, "CET-1CEST,M3.5.0,M10.5.0/3"};
 static constexpr TestZone SYDNEY{&make_australia_sydney, "AEST-10AEDT,M10.1.0,M4.1.0/3"};
+static constexpr TestZone DUBLIN{&make_dublin, "IST-1GMT0,M10.5.0,M3.5.0/1"};
 
 struct MktimeCase {
   TestZone zone;
@@ -1216,6 +1243,10 @@ INSTANTIATE_TEST_SUITE_P(
         // Local midnight from a localtime() result on the day DST starts (tm_isdst still 1 from noon)
         MktimeCase{BERLIN, 2026, 2, 29, 0, 0, 0, 1}, MktimeCase{BERLIN, 2026, 2, 29, 0, 0, 0, -1},
         MktimeCase{SYDNEY, 2026, 0, 15, 12, 0, 0, -1}, MktimeCase{SYDNEY, 2026, 6, 15, 12, 0, 0, -1},
+        // Negative DST: summer, winter, and the repeated hour picked by tm_isdst (libc varies on the skipped hour,
+        // see NegativeDstSkippedHourMovesForward)
+        MktimeCase{DUBLIN, 2026, 6, 15, 12, 0, 0, -1}, MktimeCase{DUBLIN, 2026, 0, 15, 12, 0, 0, -1},
+        MktimeCase{DUBLIN, 2026, 9, 25, 1, 30, 0, 0}, MktimeCase{DUBLIN, 2026, 9, 25, 1, 30, 0, 1},
         // Fields out of range carry over
         MktimeCase{US_CENTRAL, 2026, 0, 32, 0, 0, 0, -1}, MktimeCase{US_CENTRAL, 2026, 12, 1, 0, 0, 0, -1},
         MktimeCase{US_CENTRAL, 2026, -1, 1, 0, 0, 0, -1}, MktimeCase{US_CENTRAL, 2026, -25, 1, 0, 0, 0, -1},

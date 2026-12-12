@@ -127,9 +127,14 @@ time_t local_to_utc(time_t local, const ParsedTimezone &tz, int is_dst) {
     return utc_if_std;
   }
   const time_t utc_if_dst = local + tz.dst_offset_seconds;
-  // In DST both readings land in DST. The repeated and the skipped hour take standard time, which moves the
-  // skipped hour forward like libc.
-  return is_dst > 0 || (is_in_dst(utc_if_dst, tz) && is_in_dst(utc_if_std, tz)) ? utc_if_dst : utc_if_std;
+  if (is_dst > 0) {
+    return utc_if_dst;
+  }
+  if (!is_in_dst(utc_if_std, tz)) {
+    return utc_if_std;  // standard time, or the repeated hour
+  }
+  // Neither reading is valid in the skipped hour; the later one moves it forward like libc, also when DST is negative
+  return is_in_dst(utc_if_dst, tz) ? utc_if_dst : std::max(utc_if_std, utc_if_dst);
 }
 
 time_t local_tm_to_epoch(struct tm *tm, const ParsedTimezone &tz) {
