@@ -130,17 +130,18 @@ void BMI270Component::setup() {
     uint8_t BMI270_PAGE_ANYMO;
     uint8_t BMI270_REG_ANYMO_1;
     uint8_t BMI270_REG_ANYMO_2;
-    if (this->use_legacy_config_) {
+    if (false) {
+#ifdef USE_BMI270_STANDARD_CONFIG
+    } else if (this->variant_ == &BMI270_STANDARD_VARIANT) {
+      BMI270_PAGE_ANYMO = BMI270_STANDARD_PAGE_ANYMO;
+      BMI270_REG_ANYMO_1 = BMI270_STANDARD_REG_ANYMO_1;
+      BMI270_REG_ANYMO_2 = BMI270_STANDARD_REG_ANYMO_2;
+#endif
 #ifdef USE_BMI270_LEGACY_CONFIG
+    } else if (this->variant_ == &BMI270_LEGACY_VARIANT) {
       BMI270_PAGE_ANYMO = BMI270_LEGACY_PAGE_ANYMO;
       BMI270_REG_ANYMO_1 = BMI270_LEGACY_REG_ANYMO_1;
       BMI270_REG_ANYMO_2 = BMI270_LEGACY_REG_ANYMO_2;
-#endif
-    } else {
-#ifdef USE_BMI270_NON_LEGACY_CONFIG
-      BMI270_PAGE_ANYMO = BMI270_NON_LEGACY_PAGE_ANYMO;
-      BMI270_REG_ANYMO_1 = BMI270_NON_LEGACY_REG_ANYMO_1;
-      BMI270_REG_ANYMO_2 = BMI270_NON_LEGACY_REG_ANYMO_2;
 #endif
     }
 
@@ -162,17 +163,18 @@ void BMI270Component::setup() {
     uint8_t BMI270_PAGE_NOMO;
     uint8_t BMI270_REG_NOMO_1;
     uint8_t BMI270_REG_NOMO_2;
-    if (this->use_legacy_config_) {
+    if (false) {
+#ifdef USE_BMI270_STANDARD_CONFIG
+    } else if (this->variant_ == &BMI270_STANDARD_VARIANT) {
+      BMI270_PAGE_NOMO = BMI270_STANDARD_PAGE_NOMO;
+      BMI270_REG_NOMO_1 = BMI270_STANDARD_REG_NOMO_1;
+      BMI270_REG_NOMO_2 = BMI270_STANDARD_REG_NOMO_2;
+#endif
 #ifdef USE_BMI270_LEGACY_CONFIG
+    } else if (this->variant_ == &BMI270_LEGACY_VARIANT) {
       BMI270_PAGE_NOMO = BMI270_LEGACY_PAGE_NOMO;
       BMI270_REG_NOMO_1 = BMI270_LEGACY_REG_NOMO_1;
       BMI270_REG_NOMO_2 = BMI270_LEGACY_REG_NOMO_2;
-#endif
-    } else {
-#ifdef USE_BMI270_NON_LEGACY_CONFIG
-      BMI270_PAGE_NOMO = BMI270_NON_LEGACY_PAGE_NOMO;
-      BMI270_REG_NOMO_1 = BMI270_NON_LEGACY_REG_NOMO_1;
-      BMI270_REG_NOMO_2 = BMI270_NON_LEGACY_REG_NOMO_2;
 #endif
     }
 
@@ -192,17 +194,18 @@ void BMI270Component::setup() {
     uint8_t BMI270_PAGE_SIGMO;
     uint8_t BMI270_REG_SIGMO_1;
     uint8_t BMI270_REG_SIGMO_2;
-    if (this->use_legacy_config_) {
+    if (false) {
+#ifdef USE_BMI270_STANDARD_CONFIG
+    } else if (this->variant_ == &BMI270_STANDARD_VARIANT) {
+      BMI270_PAGE_SIGMO = BMI270_STANDARD_PAGE_SIGMO;
+      BMI270_REG_SIGMO_1 = BMI270_STANDARD_REG_SIGMO_1;
+      BMI270_REG_SIGMO_2 = BMI270_STANDARD_REG_SIGMO_2;
+#endif
 #ifdef USE_BMI270_LEGACY_CONFIG
+    } else if (this->variant_ == &BMI270_LEGACY_VARIANT) {
       BMI270_PAGE_SIGMO = BMI270_LEGACY_PAGE_SIGMO;
       BMI270_REG_SIGMO_1 = BMI270_LEGACY_REG_SIGMO_1;
       BMI270_REG_SIGMO_2 = BMI270_LEGACY_REG_SIGMO_2;
-#endif
-    } else {
-#ifdef USE_BMI270_NON_LEGACY_CONFIG
-      BMI270_PAGE_SIGMO = BMI270_NON_LEGACY_PAGE_SIGMO;
-      BMI270_REG_SIGMO_1 = BMI270_NON_LEGACY_REG_SIGMO_1;
-      BMI270_REG_SIGMO_2 = BMI270_NON_LEGACY_REG_SIGMO_2;
 #endif
     }
 
@@ -400,7 +403,7 @@ void BMI270Component::set_pins_interrupts(std::array<BMI270Interrupts, 11> pin1_
       BMI270Interrupts interrupt = pins_ints[i][j];
       uint8_t bit;
       switch (interrupt) {
-        // These apply to both legacy and non-legacy configs
+        // These apply to both standard and legacy configs
         case BMI270_INTERRUPT_SIGNIFICANT_MOTION:
           bit = 0;
           break;
@@ -413,6 +416,17 @@ void BMI270Component::set_pins_interrupts(std::array<BMI270Interrupts, 11> pin1_
         case BMI270_INTERRUPT_ANY_MOTION:
           bit = 6;
           break;
+#ifdef USE_BMI270_STANDARD_CONFIG
+        case BMI270_INTERRUPT_STEP_ACTIVITY:
+          bit = 2;
+          break;
+        case BMI270_INTERRUPT_WRIST_WEAR:
+          bit = 3;
+          break;
+        case BMI270_INTERRUPT_WRIST_GESTURE:
+          bit = 4;
+          break;
+#endif
 #ifdef USE_BMI270_LEGACY_CONFIG
         case BMI270_INTERRUPT_HIGH_LOW_G:
           bit = 2;
@@ -425,17 +439,6 @@ void BMI270Component::set_pins_interrupts(std::array<BMI270Interrupts, 11> pin1_
           break;
         case BMI270_INTERRUPT_ORIENTATION:
           bit = 7;
-          break;
-#endif
-#ifdef USE_BMI270_NON_LEGACY_CONFIG
-        case BMI270_INTERRUPT_STEP_ACTIVITY:
-          bit = 2;
-          break;
-        case BMI270_INTERRUPT_WRIST_WEAR:
-          bit = 3;
-          break;
-        case BMI270_INTERRUPT_WRIST_GESTURE:
-          bit = 4;
           break;
 #endif
         case BMI270_INTERRUPT_NONE:
@@ -531,6 +534,17 @@ bool BMI270Component::update_data(motion::MotionData &data) {
   // if (!this->step_counter_callback_.empty()) {
   //   this->step_counter_callback_.call(bool(int_status_0 & (1 << 1)));
   // }
+#ifdef USE_BMI270_STANDARD_CONFIG
+  // if (!this->activity_callback_.empty()) {
+  //   this->activity_callback_.call(bool(int_status_0 & (1 << 2)));
+  // }
+  // if (!this->wrist_wear_wakeup_callback_.empty()) {
+  //   this->wrist_wear_wakeup_callback_.call(bool(int_status_0 & (1 << 3)));
+  // }
+  // if (!this->wrist_gesture_callback_.empty()) {
+  //   this->wrist_gesture_callback_.call(bool(int_status_0 & (1 << 4)));
+  // }
+#endif
 #ifdef USE_BMI270_LEGACY_CONFIG
   // if (!this->high_low_g_callback_.empty()) {
   //   this->high_low_g_callback_.call(bool(int_status_0 & (1 << 2)));
@@ -549,17 +563,6 @@ bool BMI270Component::update_data(motion::MotionData &data) {
   // }
   // if (!this->orientation_callback_.empty()) {
   //   this->orientation_callback_.call(bool(int_status_0 & (1 << 7)));
-  // }
-#endif
-#ifdef USE_BMI270_NON_LEGACY_CONFIG
-  // if (!this->activity_callback_.empty()) {
-  //   this->activity_callback_.call(bool(int_status_0 & (1 << 2)));
-  // }
-  // if (!this->wrist_wear_wakeup_callback_.empty()) {
-  //   this->wrist_wear_wakeup_callback_.call(bool(int_status_0 & (1 << 3)));
-  // }
-  // if (!this->wrist_gesture_callback_.empty()) {
-  //   this->wrist_gesture_callback_.call(bool(int_status_0 & (1 << 4)));
   // }
 #endif
   if (!this->no_motion_callback_.empty())

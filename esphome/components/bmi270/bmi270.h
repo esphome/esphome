@@ -20,11 +20,11 @@ static constexpr uint8_t BMI270_REG_INT_STATUS_0 = 0x1C;
 static constexpr uint8_t BMI270_REG_INT_STATUS_1 = 0x1D;
 static constexpr uint8_t BMI270_REG_SC_OUT_0 = 0x1E;
 static constexpr uint8_t BMI270_REG_SC_OUT_1 = 0x1F;
+#ifdef USE_BMI270_STANDARD_CONFIG
+static constexpr uint8_t BMI270_REG_WR_GEST_ACT = 0x20;
+#endif
 #ifdef USE_BMI270_LEGACY_CONFIG
 static constexpr uint8_t BMI270_REG_ORIENT_ACT = 0x20;
-#endif
-#ifdef USE_BMI270_NON_LEGACY_CONFIG
-static constexpr uint8_t BMI270_REG_WR_GEST_ACT = 0x20;
 #endif
 static constexpr uint8_t BMI270_REG_INTERNAL_STATUS = 0x21;
 static constexpr uint8_t BMI270_REG_TEMP_0 = 0x22;
@@ -64,6 +64,19 @@ static constexpr uint8_t BMI270_REG_AUX_WR_DATA = 0x4F;
 static constexpr uint8_t BMI270_REG_FEAT_PAGE = 0x2F;
 static constexpr uint8_t BMI270_REG_FEATURES = 0x30;
 
+#ifdef USE_BMI270_STANDARD_CONFIG
+// Page 1
+static constexpr uint8_t BMI270_STANDARD_PAGE_ANYMO = 0x01;
+static constexpr uint8_t BMI270_STANDARD_REG_ANYMO_1 = 0x3C;
+static constexpr uint8_t BMI270_STANDARD_REG_ANYMO_2 = 0x3E;
+// Page 2
+static constexpr uint8_t BMI270_STANDARD_PAGE_NOMO = 0x02;
+static constexpr uint8_t BMI270_STANDARD_REG_NOMO_1 = 0x30;
+static constexpr uint8_t BMI270_STANDARD_REG_NOMO_2 = 0x32;
+static constexpr uint8_t BMI270_STANDARD_PAGE_SIGMO = 0x02;
+static constexpr uint8_t BMI270_STANDARD_REG_SIGMO_1 = 0x34;
+static constexpr uint8_t BMI270_STANDARD_REG_SIGMO_2 = 0x3E;
+#endif
 #ifdef USE_BMI270_LEGACY_CONFIG
 // Page 1
 static constexpr uint8_t BMI270_LEGACY_PAGE_ANYMO = 0x01;
@@ -76,19 +89,6 @@ static constexpr uint8_t BMI270_LEGACY_REG_NOMO_2 = 0x3C;
 static constexpr uint8_t BMI270_LEGACY_PAGE_SIGMO = 0x03;
 static constexpr uint8_t BMI270_LEGACY_REG_SIGMO_1 = 0x34;
 static constexpr uint8_t BMI270_LEGACY_REG_SIGMO_2 = 0x3E;
-#endif
-#ifdef USE_BMI270_NON_LEGACY_CONFIG
-// Page 1
-static constexpr uint8_t BMI270_NON_LEGACY_PAGE_ANYMO = 0x01;
-static constexpr uint8_t BMI270_NON_LEGACY_REG_ANYMO_1 = 0x3C;
-static constexpr uint8_t BMI270_NON_LEGACY_REG_ANYMO_2 = 0x3E;
-// Page 2
-static constexpr uint8_t BMI270_NON_LEGACY_PAGE_NOMO = 0x02;
-static constexpr uint8_t BMI270_NON_LEGACY_REG_NOMO_1 = 0x30;
-static constexpr uint8_t BMI270_NON_LEGACY_REG_NOMO_2 = 0x32;
-static constexpr uint8_t BMI270_NON_LEGACY_PAGE_SIGMO = 0x02;
-static constexpr uint8_t BMI270_NON_LEGACY_REG_SIGMO_1 = 0x34;
-static constexpr uint8_t BMI270_NON_LEGACY_REG_SIGMO_2 = 0x3E;
 #endif
 
 // Register values and bitfields
@@ -198,16 +198,16 @@ enum BMI270Interrupts : uint8_t {
   BMI270_INTERRUPT_STEP_COUNTER,
   BMI270_INTERRUPT_NO_MOTION,
   BMI270_INTERRUPT_ANY_MOTION,
+#ifdef USE_BMI270_STANDARD_CONFIG
+  BMI270_INTERRUPT_STEP_ACTIVITY,
+  BMI270_INTERRUPT_WRIST_WEAR,
+  BMI270_INTERRUPT_WRIST_GESTURE,
+#endif
 #ifdef USE_BMI270_LEGACY_CONFIG
   BMI270_INTERRUPT_HIGH_LOW_G,
   BMI270_INTERRUPT_TAP,
   BMI270_INTERRUPT_FLAT,
   BMI270_INTERRUPT_ORIENTATION,
-#endif
-#ifdef USE_BMI270_STANDARD_CONFIG
-  BMI270_INTERRUPT_STEP_ACTIVITY,
-  BMI270_INTERRUPT_WRIST_WEAR,
-  BMI270_INTERRUPT_WRIST_GESTURE,
 #endif
 };
 

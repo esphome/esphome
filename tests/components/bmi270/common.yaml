@@ -124,9 +124,6 @@ motion:
       any_motion: pin1
       no_motion: pin2
       significant_motion: [pin1, pin2]
-      tap:
-        - pin1
-        - pin2
 
     pin1_level: active_low
     pin1_output_mode: push_pull

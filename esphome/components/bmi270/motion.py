@@ -110,16 +110,16 @@ INTERRUPTS = {
     "no_motion": BMI270Interrupts.BMI270_INTERRUPT_NO_MOTION,
     "any_motion": BMI270Interrupts.BMI270_INTERRUPT_ANY_MOTION,
 }
+INTERRUPTS_STANDARD = {
+    "step_activity": BMI270Interrupts.BMI270_INTERRUPT_STEP_ACTIVITY,
+    "wrist_wear": BMI270Interrupts.BMI270_INTERRUPT_WRIST_WEAR,
+    "wrist_gesture": BMI270Interrupts.BMI270_INTERRUPT_WRIST_GESTURE,
+}
 INTERRUPTS_LEGACY = {
     "high_low_g": BMI270Interrupts.BMI270_INTERRUPT_HIGH_LOW_G,
     "tap": BMI270Interrupts.BMI270_INTERRUPT_TAP,
     "flat": BMI270Interrupts.BMI270_INTERRUPT_FLAT,
     "orientation": BMI270Interrupts.BMI270_INTERRUPT_ORIENTATION,
-}
-INTERRUPTS_STANDARD = {
-    "step_activity": BMI270Interrupts.BMI270_INTERRUPT_STEP_ACTIVITY,
-    "wrist_wear": BMI270Interrupts.BMI270_INTERRUPT_WRIST_WEAR,
-    "wrist_gesture": BMI270Interrupts.BMI270_INTERRUPT_WRIST_GESTURE,
 }
 
 CONF_PIN1_LEVEL = "pin1_level"
@@ -205,7 +205,7 @@ CONFIG_SCHEMA = (
             cv.Optional(CONF_INTERRUPTS, default=DEFAULT_INTERRUPTS): cv.Schema(
                 {
                     cv.enum(
-                        INTERRUPTS | INTERRUPTS_LEGACY | INTERRUPTS_STANDARD,
+                        INTERRUPTS | INTERRUPTS_STANDARD | INTERRUPTS_LEGACY,
                         upper=False,
                     ): cv.ensure_list(cv.Any(CONF_PIN1, CONF_PIN2))
                 }
@@ -262,15 +262,16 @@ FINAL_VALIDATE_SCHEMA = _final_validate
 
 
 async def to_code(config: ConfigType) -> None:
+    interrupts = dict(INTERRUPTS)
+
     # The legacy config file is only needed by features this platform does not offer yet
     cg.add_define("USE_BMI270_STANDARD_CONFIG")
     var = cg.new_Pvariable(
         config[CONF_ID], cg.RawExpression("&bmi270::BMI270_STANDARD_VARIANT")
     )
+    interrupts |= INTERRUPTS_STANDARD
     await register_motion_component(var, config)
     await i2c.register_i2c_device(var, config)
-
-    interrupts = dict(INTERRUPTS)
 
     # The C++ members already hold the schema defaults
     for key, default, setter in (
@@ -278,21 +279,61 @@ async def to_code(config: ConfigType) -> None:
         (CONF_ACCELEROMETER_ODR, DEFAULT_ACCELEROMETER_ODR, var.set_accel_odr),
         (CONF_GYROSCOPE_RANGE, DEFAULT_GYROSCOPE_RANGE, var.set_gyro_range),
         (CONF_GYROSCOPE_ODR, DEFAULT_GYROSCOPE_ODR, var.set_gyro_odr),
-        (CONF_POWER_SAVE_ENABLED, DEFAULT_POWER_SAVE_ENABLED, var.set_power_save_enabled),
+        (
+            CONF_POWER_SAVE_ENABLED,
+            DEFAULT_POWER_SAVE_ENABLED,
+            var.set_power_save_enabled,
+        ),
         (CONF_FIFO_SELF_WAKEUP, DEFAULT_FIFO_SELF_WAKEUP, var.set_fifo_self_wakeup),
-        (CONF_ANY_MOTION_DURATION, DEFAULT_ANY_MOTION_DURATION, var.set_any_motion_duration),
-        (CONF_ANY_MOTION_THRESHOLD, DEFAULT_ANY_MOTION_THRESHOLD, var.set_any_motion_threshold),
-        (CONF_NO_MOTION_DURATION, DEFAULT_NO_MOTION_DURATION, var.set_no_motion_duration),
-        (CONF_NO_MOTION_THRESHOLD, DEFAULT_NO_MOTION_THRESHOLD, var.set_no_motion_threshold),
-        (CONF_SIGNIFICANT_MOTION_DURATION, DEFAULT_SIGNIFICANT_MOTION_DURATION, var.set_significant_motion_duration),
+        (
+            CONF_ANY_MOTION_DURATION,
+            DEFAULT_ANY_MOTION_DURATION,
+            var.set_any_motion_duration,
+        ),
+        (
+            CONF_ANY_MOTION_THRESHOLD,
+            DEFAULT_ANY_MOTION_THRESHOLD,
+            var.set_any_motion_threshold,
+        ),
+        (
+            CONF_NO_MOTION_DURATION,
+            DEFAULT_NO_MOTION_DURATION,
+            var.set_no_motion_duration,
+        ),
+        (
+            CONF_NO_MOTION_THRESHOLD,
+            DEFAULT_NO_MOTION_THRESHOLD,
+            var.set_no_motion_threshold,
+        ),
+        (
+            CONF_SIGNIFICANT_MOTION_DURATION,
+            DEFAULT_SIGNIFICANT_MOTION_DURATION,
+            var.set_significant_motion_duration,
+        ),
         (CONF_PIN1_LEVEL, DEFAULT_PIN1_LEVEL, var.set_pin1_level),
         (CONF_PIN1_OUTPUT_MODE, DEFAULT_PIN1_OUTPUT_MODE, var.set_pin1_output_mode),
-        (CONF_PIN1_OUTPUT_ENABLED, DEFAULT_PIN1_OUTPUT_ENABLED, var.set_pin1_output_enabled),
-        (CONF_PIN1_INPUT_ENABLED, DEFAULT_PIN1_INPUT_ENABLED, var.set_pin1_input_enabled),
+        (
+            CONF_PIN1_OUTPUT_ENABLED,
+            DEFAULT_PIN1_OUTPUT_ENABLED,
+            var.set_pin1_output_enabled,
+        ),
+        (
+            CONF_PIN1_INPUT_ENABLED,
+            DEFAULT_PIN1_INPUT_ENABLED,
+            var.set_pin1_input_enabled,
+        ),
         (CONF_PIN2_LEVEL, DEFAULT_PIN2_LEVEL, var.set_pin2_level),
         (CONF_PIN2_OUTPUT_MODE, DEFAULT_PIN2_OUTPUT_MODE, var.set_pin2_output_mode),
-        (CONF_PIN2_OUTPUT_ENABLED, DEFAULT_PIN2_OUTPUT_ENABLED, var.set_pin2_output_enabled),
-        (CONF_PIN2_INPUT_ENABLED, DEFAULT_PIN2_INPUT_ENABLED, var.set_pin2_input_enabled),
+        (
+            CONF_PIN2_OUTPUT_ENABLED,
+            DEFAULT_PIN2_OUTPUT_ENABLED,
+            var.set_pin2_output_enabled,
+        ),
+        (
+            CONF_PIN2_INPUT_ENABLED,
+            DEFAULT_PIN2_INPUT_ENABLED,
+            var.set_pin2_input_enabled,
+        ),
     ):
         if config[key] != default:
             cg.add(setter(config[key]))
@@ -312,12 +353,6 @@ async def to_code(config: ConfigType) -> None:
         interrupts_pin1.add(k)
     interrupts_pin2: set[EnumValue] = set()
     for feat, pins in config[CONF_INTERRUPTS].items():
-        if feat not in interrupts:
-            # feat requires another config version
-            raise cv.Invalid(
-                f"{feat} requires 'use_legacy_config' to be set to '{not legacy}'",
-                path=[CONF_INTERRUPTS],
-            )
         interrupts_pin1.discard(feat)
         interrupts_pin2.discard(feat)
         for pin in pins:
