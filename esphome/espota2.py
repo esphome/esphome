@@ -1637,9 +1637,10 @@ def run_ota_impl_(
             on_upload_start()
             on_upload_start = None  # once per upload, whatever the retries do
 
-    # A network failure means a lossy link, so the next attempt sends data over UDP;
-    # after a failure over UDP it tries TCP, alternating while either may work
-    last_failed: Literal["tcp", "udp"] | None = None
+    # A network failure means a lossy link, so the next attempt to that address
+    # sends data over UDP; after a failure over UDP it tries TCP, alternating while
+    # either may work. Kept per address, since attempts also cycle through them
+    last_failed: dict[Any, Literal["tcp", "udp"]] = {}
     while attempt < total_attempts:
         af, socktype, _, _, sa = res[attempt % len(res)]
         if not reconnect and (reached_device or attempt >= len(res)):
@@ -1680,7 +1681,7 @@ def run_ota_impl_(
                     encryption.plaintext_fallback,
                     allow_plaintext_upload=allow_plaintext_upload,
                     on_upload_start=upload_started,
-                    last_failed=last_failed,
+                    last_failed=last_failed.get(sa),
                 )
             except OTAKeyRejected as err:
                 # The device sent a reject and closed on its own, so reconnect
@@ -1700,7 +1701,7 @@ def run_ota_impl_(
                 raise
             except OTAHandshakeNetworkError as err:
                 last_error = str(err)
-                last_failed = "tcp"
+                last_failed[sa] = "tcp"
                 if encryption.handshake_fault_falls_back():
                     encryption.downgrade(last_error)
                     continue
@@ -1710,7 +1711,9 @@ def run_ota_impl_(
             except OTANetworkError as err:
                 # Transient network failure; retry
                 last_error = str(err)
-                last_failed = "udp" if isinstance(err, OTAUdpNetworkError) else "tcp"
+                last_failed[sa] = (
+                    "udp" if isinstance(err, OTAUdpNetworkError) else "tcp"
+                )
                 _LOGGER.warning("%s", last_error)
                 attempt += 1
                 continue

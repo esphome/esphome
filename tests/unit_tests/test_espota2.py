@@ -1938,17 +1938,28 @@ def test_perform_ota_over_udp(mock_socket: Mock) -> None:
 
 @pytest.mark.usefixtures("mock_time")
 @pytest.mark.parametrize(
-    ("size", "code", "match", "udp_failure"),
+    ("size", "replies", "match", "udp_failure"),
     [
-        (20000, espota2.RESPONSE_ERROR_WRITING_FLASH, "Writing OTA data", False),
+        (20000, (espota2.RESPONSE_ERROR_WRITING_FLASH,), "Writing OTA data", False),
         # The device gave up waiting for data: a UDP failure, retried over TCP
-        (20000, espota2.RESPONSE_ERROR_UNKNOWN, "data did not arrive", True),
+        (20000, (espota2.RESPONSE_ERROR_UNKNOWN,), "data did not arrive", True),
         # The same after the final block, read as the receive result
-        (100, espota2.RESPONSE_ERROR_UNKNOWN, "data did not arrive", True),
+        (100, (espota2.RESPONSE_ERROR_UNKNOWN,), "data did not arrive", True),
+        # Once all data arrived the device failing is final
+        (
+            100,
+            (espota2.RESPONSE_RECEIVE_OK, espota2.RESPONSE_ERROR_UNKNOWN),
+            "update end result",
+            False,
+        ),
     ],
 )
 def test_perform_ota_over_udp_device_error(
-    mock_socket: Mock, size: int, code: int, match: str, udp_failure: bool
+    mock_socket: Mock,
+    size: int,
+    replies: tuple[int, ...],
+    match: str,
+    udp_failure: bool,
 ) -> None:
     """A device error mid upload stops the upload; only a data timeout is retried."""
     mock_socket.recv.side_effect = _udp_handshake()
@@ -1958,7 +1969,7 @@ def test_perform_ota_over_udp_device_error(
     udp.recv.side_effect = [
         bytes([espota2.RESPONSE_UPDATE_PREPARE_OK]),
         bytes([espota2.RESPONSE_BIN_MD5_OK]),
-        bytes([code]),
+        *(bytes([reply]) for reply in replies),
     ]
     with (
         patch.object(espota2, "_start_udp", return_value=udp),
@@ -1967,27 +1978,6 @@ def test_perform_ota_over_udp_device_error(
         espota2.perform_ota(mock_socket, None, io.BytesIO(bytes(size)), "test.bin")
     assert isinstance(exc.value, espota2.OTANetworkError) is udp_failure
     udp.close.assert_called()
-
-
-@pytest.mark.usefixtures("mock_time")
-def test_perform_ota_over_udp_unknown_end_result_is_final(mock_socket: Mock) -> None:
-    """Once the device confirmed all data, its unknown error is not a UDP failure."""
-    mock_socket.recv.side_effect = _udp_handshake()
-    mock_socket.getsockopt.return_value = b""  # no retransmit counter
-    udp = Mock()
-    udp.pending.return_value = False
-    udp.recv.side_effect = [
-        bytes([espota2.RESPONSE_UPDATE_PREPARE_OK]),
-        bytes([espota2.RESPONSE_BIN_MD5_OK]),
-        bytes([espota2.RESPONSE_RECEIVE_OK]),
-        bytes([espota2.RESPONSE_ERROR_UNKNOWN]),
-    ]
-    with (
-        patch.object(espota2, "_start_udp", return_value=udp),
-        pytest.raises(espota2.OTAError, match="update end result") as exc,
-    ):
-        espota2.perform_ota(mock_socket, None, io.BytesIO(bytes(100)), "test.bin")
-    assert not isinstance(exc.value, espota2.OTANetworkError)
 
 
 @pytest.mark.usefixtures("mock_time")
@@ -2125,6 +2115,27 @@ def test_run_ota_impl_udp_failure_retries_on_tcp(
     assert [c.kwargs["last_failed"] for c in mock_perform_ota.call_args_list] == [
         None,
         "tcp",
+        "udp",
+        "tcp",
+    ]
+
+
+@pytest.mark.usefixtures("mock_socket_constructor", "mock_resolve_ip_dual")
+def test_run_ota_impl_udp_failure_tracked_per_address(
+    firmware_file: Path, mock_perform_ota: Mock, mock_sleep: Mock
+) -> None:
+    """Each address alternates its own transport while attempts cycle through them."""
+    mock_perform_ota.side_effect = [
+        espota2.OTAUdpNetworkError("no progress over UDP"),  # IPv6 over UDP
+        espota2.OTANetworkError("timed out"),  # IPv4 over TCP
+        espota2.OTANetworkError("timed out"),  # IPv6, now over TCP
+        None,  # IPv4, now over UDP
+    ]
+    result_code, _ = espota2.run_ota_impl_("test.local", 3232, None, str(firmware_file))
+    assert result_code == 0
+    assert [c.kwargs["last_failed"] for c in mock_perform_ota.call_args_list] == [
+        None,
+        None,
         "udp",
         "tcp",
     ]
