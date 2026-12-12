@@ -7,6 +7,7 @@
 #include <cstring>
 #include "esphome/components/bmi270/bmi270.h"
 #include "esphome/components/bmi270/bmi270_config.h"
+#include "esphome/components/bmi270/bmi270_legacy_config.h"
 
 namespace esphome::bmi270::testing {
 
