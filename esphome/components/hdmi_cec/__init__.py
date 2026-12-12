@@ -164,7 +164,7 @@ def _esp8266_uart1(hub_config: ConfigType) -> ConfigType:
     return hub_config
 
 
-def _final_validate(config: ConfigType) -> ConfigType:
+def _final_validate(config: ConfigType) -> None:
     if CONF_UART_ID in config:
         # The UART only drives the line, through a diode; its settings make one CEC bit of five UART bits
         uart.final_validate_device_schema(
@@ -182,7 +182,6 @@ def _final_validate(config: ConfigType) -> ConfigType:
                 },
                 extra=cv.ALLOW_EXTRA,
             )(config)
-    return config
 
 
 FINAL_VALIDATE_SCHEMA = _final_validate
