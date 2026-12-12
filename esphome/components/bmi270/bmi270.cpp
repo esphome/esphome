@@ -1,5 +1,6 @@
 #include "bmi270.h"
 #include "bmi270_config.h"
+#include "bmi270_legacy_config.h"
 #include "esphome/core/application.h"
 #include "esphome/core/log.h"
 #include "esphome/core/hal.h"
