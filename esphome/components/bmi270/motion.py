@@ -28,18 +28,14 @@ from esphome.components.motion import (
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_BINARY_SENSOR,
+    CONF_DURATION,
     CONF_ID,
     CONF_OPEN_DRAIN,
     CONF_THRESHOLD,
     CONF_TYPE,
 )
-from esphome.core import (
-    CORE,
-    ID,
-    CoroPriority,
-    core_data_accessor,
-    coroutine_with_priority,
-)
+from esphome.core import HexInt, core_data_accessor
+from esphome.cpp_generator import UnaryOpExpression
 import esphome.final_validate as fv
 from esphome.types import ConfigType
 
@@ -212,53 +208,50 @@ MOTION_FEATURES = {
 }
 
 
-@dataclass
-class BMI270Hub:
-    """The values of a hub's BMI270Settings; its binary sensors add their features."""
+# Durations step in 20 ms over 13 bits, thresholds 0 to 1 g over 11 bits
+MOTION_DURATION_STEP_MS = 20
+MOTION_THRESHOLD_STEPS = 2047
 
-    settings_id: ID
-    # Interrupts listed in the config; the other features in use go to pin 1
-    interrupts: dict[str, list[str]]
-    int_map: list[int]
-    io_ctrl: list[int]
-    pwr_conf: int
-    tap_words: list[int]
-    feature_words: list[tuple[int, int]] = field(
-        default_factory=lambda: [(0, 0)] * len(MOTION_FEATURES)
+
+def _feature_words(sensor: ConfigType) -> tuple[int, int]:
+    """The two register words that turn a motion binary sensor's feature on."""
+    sensor_type = sensor[CONF_TYPE]
+    feature = MOTION_FEATURES[sensor_type]
+    threshold = math.floor(sensor.get(CONF_THRESHOLD, 0) * MOTION_THRESHOLD_STEPS + 0.5)
+    output = INTERRUPTS[sensor_type].bit_length()
+    return (
+        sensor[CONF_DURATION].total_milliseconds // MOTION_DURATION_STEP_MS
+        | feature.word1_flags,
+        threshold | feature.enable | output << feature.output_shift,
     )
+
+
+@dataclass(frozen=True)
+class BMI270Features:
+    """What a hub's binary sensors and tap block turn on, worked out in final validation."""
+
+    feature_words: list[tuple[int, int]]
     # TAP_1 enable bits; any tap loads the legacy config file
-    tap_enable: int = 0
-
-    def _map(self, feature: str) -> None:
-        if feature not in self.interrupts:
-            # Reaches INT_STATUS_0 only when mapped to a pin
-            self.int_map[0] |= INTERRUPTS[feature]
-
-    def set_feature(self, feature: str, words: tuple[int, int]) -> None:
-        self.feature_words[list(MOTION_FEATURES).index(feature)] = words
-        self._map(feature)
-
-    def use_taps(self, enable: int) -> None:
-        self.tap_enable |= enable
-        self._map(CONF_TAP)
+    tap_enable: int
+    int_map: list[int]
 
 
 @dataclass
 class BMI270Data:
-    hubs: dict[str, BMI270Hub] = field(default_factory=dict)
+    hubs: dict[str, BMI270Features] = field(default_factory=dict)
 
 
 _get_data = core_data_accessor(DOMAIN, BMI270Data)
 
 
-def get_hub(hub_id: object) -> BMI270Hub:
-    """The code generation state of a hub, for its binary sensors."""
-    return _get_data().hubs[str(hub_id)]
-
-
 #  Enum proxies (must match the C++ enum values exactly)
 BMI270AuxDevice = bmi270_ns.enum("BMI270AuxDevice")
 BMI270Settings = bmi270_ns.struct("BMI270Settings")
+# Each config file's variant and the define that compiles it in, by whether taps are on
+VARIANTS = {
+    False: (bmi270_ns.BMI270_STANDARD_VARIANT, "USE_BMI270_STANDARD_CONFIG"),
+    True: (bmi270_ns.BMI270_LEGACY_VARIANT, "USE_BMI270_LEGACY_CONFIG"),
+}
 BMI270AccelRange = bmi270_ns.enum("BMI270AccelRange")
 ACCEL_RANGE_OPTIONS = BMI270AccelRange.options(
     "2G", "4G", "8G", "16G", prefix="BMI270_ACCEL_RANGE_"
@@ -335,14 +328,12 @@ CONFIG_SCHEMA = (
 
 
 def _final_validate(config: ConfigType) -> None:
-    types = Counter(
-        entry[CONF_TYPE]
-        for entry in fv.platform_entries(
-            domain=CONF_BINARY_SENSOR,
-            platform=DOMAIN,
-            match={CONF_BMI270_ID: config[CONF_ID]},
-        )
+    sensors = fv.platform_entries(
+        domain=CONF_BINARY_SENSOR,
+        platform=DOMAIN,
+        match={CONF_BMI270_ID: config[CONF_ID]},
     )
+    types = Counter(sensor[CONF_TYPE] for sensor in sensors)
     for sensor_type, count in types.items():
         if count > 1:
             raise cv.Invalid(
@@ -350,10 +341,11 @@ def _final_validate(config: ConfigType) -> None:
                 path=[CONF_ID],
             )
     # Any tap binary sensor or tap trigger loads the legacy config file
-    taps = any(t in types for t in TAPS) or any(
-        tap.trigger in config.get(CONF_TAP, {}) for tap in TAPS.values()
+    tap = config.get(CONF_TAP, {})
+    tap_enable = sum(
+        t.enable for name, t in TAPS.items() if name in types or t.trigger in tap
     )
-    if CONF_TAP in config and not taps:
+    if CONF_TAP in config and not tap_enable:
         raise cv.Invalid(
             "The tap block needs 'on_tap', 'on_double_tap' or 'on_triple_tap', "
             "or a tap binary sensor on this bmi270",
@@ -361,7 +353,7 @@ def _final_validate(config: ConfigType) -> None:
         )
     for key in config[CONF_INTERRUPTS]:
         if key == CONF_TAP:
-            if not taps:
+            if not tap_enable:
                 raise cv.Invalid(
                     "The 'tap' interrupt needs a tap block trigger or a tap binary "
                     "sensor on this bmi270",
@@ -372,69 +364,88 @@ def _final_validate(config: ConfigType) -> None:
                 f"The '{key}' interrupt needs a '{key}' binary sensor on this bmi270",
                 path=[CONF_INTERRUPTS, key],
             )
+    used = {
+        *(key for key in types if key in MOTION_FEATURES),
+        *([CONF_TAP] if tap_enable else []),
+    }
+    interrupts = config[CONF_INTERRUPTS]
+    # A feature in use and not listed goes to pin 1, so it reaches INT_STATUS_0
+    int_map = [
+        sum(
+            bit
+            for key, bit in INTERRUPTS.items()
+            if pin in interrupts.get(key, ())
+            or (pin == CONF_PIN1 and key in used and key not in interrupts)
+        )
+        for pin in PINS
+    ]
+    words = {
+        sensor[CONF_TYPE]: _feature_words(sensor)
+        for sensor in sensors
+        if sensor[CONF_TYPE] in MOTION_FEATURES
+    }
+    _get_data().hubs[str(config[CONF_ID])] = BMI270Features(
+        feature_words=[words.get(key, (0, 0)) for key in MOTION_FEATURES],
+        tap_enable=tap_enable,
+        int_map=int_map,
+    )
 
 
 FINAL_VALIDATE_SCHEMA = _final_validate
 
 
-def _hex_list(values: list[int], width: int) -> str:
-    return "{" + ", ".join(f"{v:#0{width + 2}x}" for v in values) + "}"
-
-
-@coroutine_with_priority(CoroPriority.FINAL)
-async def _add_settings() -> None:
-    # After the binary sensors, which add their features
-    for hub in _get_data().hubs.values():
-        variant = "LEGACY" if hub.tap_enable else "STANDARD"
-        cg.add_define(f"USE_BMI270_{variant}_CONFIG")
-        words = ", ".join(_hex_list(w, 4) for w in hub.feature_words)
-        taps = ""
-        if hub.tap_enable:
-            tap_words = [TAP_1_BASE | hub.tap_enable, *hub.tap_words]
-            taps = f"    .tap_words = {_hex_list(tap_words, 4)},\n"
-        cg.add_global(
-            cg.RawStatement(
-                f"static constexpr {BMI270Settings} {hub.settings_id} PROGMEM = {{\n"
-                f"    .variant = &bmi270::BMI270_{variant}_VARIANT,\n"
-                f"    .feature_words = {{{words}}},\n"
-                f"{taps}"
-                f"    .int_map = {_hex_list(hub.int_map, 2)},\n"
-                f"    .io_ctrl = {_hex_list(hub.io_ctrl, 2)},\n"
-                f"    .pwr_conf = {hub.pwr_conf:#04x},\n"
-                "};"
-            )
-        )
+def _hex_array(values: list[int]) -> cg.ArrayInitializer:
+    return cg.ArrayInitializer(*(HexInt(v) for v in values))
 
 
 async def to_code(config: ConfigType) -> None:
-    interrupts = config[CONF_INTERRUPTS]
+    features = _get_data().hubs[str(config[CONF_ID])]
+    variant, define = VARIANTS[bool(features.tap_enable)]
+    cg.add_define(define)
     # Tap binary sensors without a tap block use its defaults
     tap = config.get(CONF_TAP)
-    hub = BMI270Hub(
-        settings_id=cg.unique_global_id(
-            f"{config[CONF_ID].id}_settings", BMI270Settings
+    tap_words = None
+    if features.tap_enable:
+        tap_words = _hex_array(
+            [
+                TAP_1_BASE | features.tap_enable,
+                *_tap_words(tap if tap is not None else TAP_SCHEMA({})),
+            ]
+        )
+    settings = cg.StructInitializer(
+        BMI270Settings,
+        ("variant", UnaryOpExpression("&", variant)),
+        (
+            "feature_words",
+            cg.ArrayInitializer(*(_hex_array(w) for w in features.feature_words)),
         ),
-        interrupts=interrupts,
-        int_map=[
-            sum(
-                bit for key, bit in INTERRUPTS.items() if pin in interrupts.get(key, ())
-            )
-            for pin in PINS
-        ],
-        io_ctrl=[
-            sum(bit for key, bit in IO_CTRL_BITS.items() if config[pin][key])
-            for pin in PINS
-        ],
-        pwr_conf=(PWR_CONF_ADV_POWER_SAVE if config[CONF_POWER_SAVE_ENABLED] else 0)
-        | (PWR_CONF_FIFO_SELF_WAKEUP if config[CONF_FIFO_SELF_WAKEUP] else 0),
-        tap_words=_tap_words(tap if tap is not None else TAP_SCHEMA({})),
+        ("tap_words", tap_words),
+        ("int_map", _hex_array(features.int_map)),
+        (
+            "io_ctrl",
+            _hex_array(
+                [
+                    sum(bit for key, bit in IO_CTRL_BITS.items() if config[pin][key])
+                    for pin in PINS
+                ]
+            ),
+        ),
+        (
+            "pwr_conf",
+            HexInt(
+                (PWR_CONF_ADV_POWER_SAVE if config[CONF_POWER_SAVE_ENABLED] else 0)
+                | (PWR_CONF_FIFO_SELF_WAKEUP if config[CONF_FIFO_SELF_WAKEUP] else 0)
+            ),
+        ),
     )
-    # Stored before the first await, as the binary sensors look it up once var exists
-    data = _get_data()
-    if not data.hubs:
-        CORE.add_job(_add_settings)
-    data.hubs[str(config[CONF_ID])] = hub
-    var = cg.new_Pvariable(config[CONF_ID], cg.RawExpression(f"&{hub.settings_id}"))
+    # A one-element PROGMEM array at file scope, whose name is the pointer the constructor takes
+    settings_array = cg.shared_progmem_array(
+        f"{config[CONF_ID].id}_settings",
+        BMI270Settings,
+        cg.ArrayInitializer(settings),
+        share=False,
+    )
+    var = cg.new_Pvariable(config[CONF_ID], settings_array)
     await register_motion_component(var, config)
     await i2c.register_i2c_device(var, config)
 
@@ -456,5 +467,4 @@ async def to_code(config: ConfigType) -> None:
             cg.add(var.set_aux_device_address(address))
 
     if tap is not None:
-        hub.use_taps(sum(t.enable for t in TAPS.values() if t.trigger in tap))
         await setup_tap(var, tap)

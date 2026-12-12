@@ -1,33 +1,39 @@
 """Code generation of the bmi270 settings: config file, motion features, taps, pins and power."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 import pytest
 
 from esphome.config import read_config
-from esphome.core import CORE
+from esphome.core import CORE, HexInt
+
+
+def _hex(values: Sequence[int]) -> str:
+    return "{" + ", ".join(str(HexInt(v)) for v in values) + "}"
 
 
 def _settings(
     hub: str,
-    features: str = "{0x0000, 0x0000}, {0x0000, 0x0000}, {0x0000, 0x0000}",
-    int_map: str = "{0x00, 0x00}",
-    io_ctrl: str = "{0x00, 0x00}",
-    pwr_conf: str = "0x02",
-    taps: str | None = None,
+    features: Sequence[tuple[int, int]] = ((0, 0), (0, 0), (0, 0)),
+    int_map: tuple[int, int] = (0, 0),
+    io_ctrl: tuple[int, int] = (0, 0),
+    pwr_conf: int = 0x02,
+    taps: Sequence[int] | None = None,
 ) -> str:
+    """The settings array code generation emits for a hub."""
     variant = "STANDARD" if taps is None else "LEGACY"
-    tap_line = "" if taps is None else f"    .tap_words = {taps},\n"
+    tap_line = "" if taps is None else f"  .tap_words = {_hex(taps)},\n"
     return (
-        f"static constexpr bmi270::BMI270Settings {hub}_settings PROGMEM = {{\n"
-        f"    .variant = &bmi270::BMI270_{variant}_VARIANT,\n"
-        f"    .feature_words = {{{features}}},\n"
+        f"static constexpr bmi270::BMI270Settings {hub}_settings[] PROGMEM = "
+        "{bmi270::BMI270Settings{\n"
+        f"  .variant = (&bmi270::BMI270_{variant}_VARIANT),\n"
+        f"  .feature_words = {{{', '.join(_hex(w) for w in features)}}},\n"
         f"{tap_line}"
-        f"    .int_map = {int_map},\n"
-        f"    .io_ctrl = {io_ctrl},\n"
-        f"    .pwr_conf = {pwr_conf},\n"
-        "};"
+        f"  .int_map = {_hex(int_map)},\n"
+        f"  .io_ctrl = {_hex(io_ctrl)},\n"
+        f"  .pwr_conf = {HexInt(pwr_conf)},\n"
+        "}};"
     )
 
 
@@ -36,8 +42,8 @@ def test_settings_passed_to_constructor(
     component_config_path: Callable[[str], Path],
 ) -> None:
     main_cpp = generate_main(component_config_path("hub_function.yaml"))
-    assert "bmi270::BMI270Component(&imu_settings)" in main_cpp
-    assert "bmi270::BMI270Component(&idle_imu_settings)" in main_cpp
+    assert "bmi270::BMI270Component(imu_settings)" in main_cpp
+    assert "bmi270::BMI270Component(idle_imu_settings)" in main_cpp
     # Nothing on, FIFO self wakeup as before
     assert _settings("idle_imu") in main_cpp
 
@@ -53,8 +59,8 @@ def test_motion_features_and_interrupt_map(
     assert (
         _settings(
             "imu",
-            features="{0xe00a, 0xb8cd}, {0x0000, 0x0000}, {0x00fa, 0x0003}",
-            int_map="{0x41, 0x01}",
+            features=((0xE00A, 0xB8CD), (0x0000, 0x0000), (0x00FA, 0x0003)),
+            int_map=(0x41, 0x01),
         )
         in main_cpp
     )
@@ -69,8 +75,8 @@ def test_only_used_features_are_mapped(
     assert (
         _settings(
             "still_imu",
-            features="{0x0000, 0x0000}, {0xe005, 0xb08f}, {0x0000, 0x0000}",
-            int_map="{0x00, 0x20}",
+            features=((0x0000, 0x0000), (0xE005, 0xB08F), (0x0000, 0x0000)),
+            int_map=(0x00, 0x20),
         )
         in main_cpp
     )
@@ -78,8 +84,8 @@ def test_only_used_features_are_mapped(
     assert (
         _settings(
             "tap_imu",
-            int_map="{0x08, 0x00}",
-            taps="{0x0044, 0x0009, 0x0082, 0x0050, 0x0000, 0x0002}",
+            int_map=(0x08, 0x00),
+            taps=(0x0044, 0x0009, 0x0082, 0x0050, 0x0000, 0x0002),
         )
         in main_cpp
     )
@@ -94,8 +100,8 @@ def test_tap_sensors_use_the_defaults(
     assert (
         _settings(
             "imu",
-            int_map="{0x08, 0x00}",
-            taps="{0x0043, 0x0009, 0x0082, 0x0050, 0x0000, 0x0002}",
+            int_map=(0x08, 0x00),
+            taps=(0x0043, 0x0009, 0x0082, 0x0050, 0x0000, 0x0002),
         )
         in main_cpp
     )
@@ -112,8 +118,8 @@ def test_tap_block(
     assert (
         _settings(
             "imu",
-            int_map="{0x00, 0x08}",
-            taps="{0x0045, 0x000d, 0x0064, 0x003c, 0x0001, 0x0000}",
+            int_map=(0x00, 0x08),
+            taps=(0x0045, 0x000D, 0x0064, 0x003C, 0x0001, 0x0000),
         )
         in main_cpp
     )
@@ -128,7 +134,7 @@ def test_pins_and_power(
     main_cpp = generate_main(component_config_path("pins.yaml"))
     # pin1: active high, open drain, output; pin2: output and input;
     # advanced power save on, FIFO self wakeup off
-    assert _settings("imu", io_ctrl="{0x0e, 0x18}", pwr_conf="0x01") in main_cpp
+    assert _settings("imu", io_ctrl=(0x0E, 0x18), pwr_conf=0x01) in main_cpp
 
 
 @pytest.mark.parametrize(

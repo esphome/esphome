@@ -1,5 +1,3 @@
-import math
-
 from esphome.automation import parent_ref
 import esphome.codegen as cg
 from esphome.components import binary_sensor
@@ -30,10 +28,9 @@ from .motion import (
     CONF_SINGLE_TAP,
     CONF_TRIPLE_TAP,
     INTERRUPTS,
-    MOTION_FEATURES,
+    MOTION_DURATION_STEP_MS,
     TAP_ACTIVITY_SHIFT,
     TAPS,
-    get_hub,
 )
 
 AUTO_LOAD = ["bmi270"]
@@ -42,20 +39,16 @@ ICON_VIBRATE_OFF = "mdi:vibrate-off"
 ICON_TAP = "mdi:gesture-tap"
 ICON_DOUBLE_TAP = "mdi:gesture-double-tap"
 
-# Durations step in 20 ms over 13 bits, thresholds 0 to 1 g over 11 bits
-DURATION_STEP_MS = 20
-THRESHOLD_STEPS = 2047
-
 
 def _duration_steps(value: cv.TimePeriod) -> cv.TimePeriod:
-    if value.total_milliseconds % DURATION_STEP_MS:
-        raise cv.Invalid(f"Must be a multiple of {DURATION_STEP_MS}ms")
+    if value.total_milliseconds % MOTION_DURATION_STEP_MS:
+        raise cv.Invalid(f"Must be a multiple of {MOTION_DURATION_STEP_MS}ms")
     return value
 
 
 DURATION = cv.All(
     cv.time_period_range(
-        cv.positive_time_period_milliseconds, max=f"{8191 * DURATION_STEP_MS}ms"
+        cv.positive_time_period_milliseconds, max=f"{8191 * MOTION_DURATION_STEP_MS}ms"
     ),
     _duration_steps,
 )
@@ -91,33 +84,17 @@ CONFIG_SCHEMA = cv.typed_schema(
 )
 
 
-def feature_words(config: ConfigType) -> tuple[int, int]:
-    """The two register words that turn this sensor's feature on."""
-    sensor_type = config[CONF_TYPE]
-    feature = MOTION_FEATURES[sensor_type]
-    threshold = math.floor(config.get(CONF_THRESHOLD, 0) * THRESHOLD_STEPS + 0.5)
-    output = INTERRUPTS[sensor_type].bit_length()
-    return (
-        config[CONF_DURATION].total_milliseconds // DURATION_STEP_MS
-        | feature.word1_flags,
-        threshold | feature.enable | output << feature.output_shift,
-    )
-
-
 async def to_code(config: ConfigType) -> None:
     sensor_type = config[CONF_TYPE]
     var = await binary_sensor.new_binary_sensor(config)
     parent = await cg.get_variable(config[CONF_BMI270_ID])
-    hub = get_hub(config[CONF_BMI270_ID])
     if (tap := TAPS.get(sensor_type)) is not None:
-        hub.use_taps(tap.enable)
         activity = tap.enable << TAP_ACTIVITY_SHIFT
         state = cg.RawExpression(
             f"({FEATURE_STATUS} & {INTERRUPTS[CONF_TAP]:#04x}) != 0 && "
             f"({FEATURE_ACTIVITY} & {activity:#04x}) != 0"
         )
     else:
-        hub.set_feature(sensor_type, feature_words(config))
         state = cg.RawExpression(
             f"({FEATURE_STATUS} & {INTERRUPTS[sensor_type]:#04x}) != 0"
         )
