@@ -1,4 +1,4 @@
-"""Tests for the nRF52840 spi3 interface: selection, data rates, rx_delay and its devicetree overlay."""
+"""Tests for the nRF52840 spi3 interface: selection, data rates, rx_delay and the devicetree overlay."""
 
 import pytest
 
@@ -9,10 +9,12 @@ from esphome.components.spi import (
     CONF_INTERFACE,
     CONF_INTERFACE_INDEX,
     CONF_RX_DELAY,
+    NRF52_SPIMS,
     SPI_DATA_RATE_SCHEMA,
     SPI_SINGLE_SCHEMA,
     _add_nrf52_spi_overlay,
     _final_validate,
+    spi_device_schema,
     validate_spi_config,
 )
 from esphome.components.zephyr import zephyr_data, zephyr_set_core_data
@@ -130,22 +132,48 @@ def test_spi3_rejects_rate_between_fast_steps(
         _validate_rate(set_core_config, "spi3", "20MHz")
 
 
-def test_rx_delay_accepted_on_spi3(set_core_config: SetCoreConfigCallable) -> None:
-    set_core_config(PlatformFramework.NRF52_ZEPHYR)
-
-    (bus,) = validate_spi_config([_bus("flash_spi", "spi3", 19, rx_delay=1)])
-
-    assert bus[CONF_RX_DELAY] == 1
-
-
-@pytest.mark.parametrize("interface", ["spi2", "software", "any"])
-def test_rx_delay_rejected_off_spi3(
-    set_core_config: SetCoreConfigCallable, interface: str
+def _validate_rx_delay(
+    set_core_config: SetCoreConfigCallable, interfaces: list[str]
 ) -> None:
+    """Resolve one bus per interface, then final validate a device with rx_delay on the last one."""
     set_core_config(PlatformFramework.NRF52_ZEPHYR)
+    buses = validate_spi_config(
+        [
+            _bus(f"bus_{index}", interface, 11 + index * 8)
+            for index, interface in enumerate(interfaces)
+        ]
+    )
+    set_core_config(
+        PlatformFramework.NRF52_ZEPHYR,
+        full_config={
+            "spi": buses,
+            "spi_device_test": {
+                CONF_SPI_ID: ID(f"bus_{len(buses) - 1}"),
+                CONF_RX_DELAY: 1,
+            },
+        },
+    )
+    _final_validate(buses)
 
-    with pytest.raises(cv.Invalid, match="'rx_delay' needs 'interface: spi3'"):
-        validate_spi_config([_bus("flash_spi", interface, 19, rx_delay=1)])
+
+@pytest.mark.parametrize("interfaces", [["spi3"], ["any", "any"]])
+def test_rx_delay_accepted_on_spi3(
+    set_core_config: SetCoreConfigCallable, interfaces: list[str]
+) -> None:
+    _validate_rx_delay(set_core_config, interfaces)
+
+
+@pytest.mark.parametrize(
+    ("interface", "used"),
+    [("spi2", "spi2"), ("any", "spi2"), ("software", "a software interface")],
+)
+def test_rx_delay_rejected_off_spi3(
+    set_core_config: SetCoreConfigCallable, interface: str, used: str
+) -> None:
+    with pytest.raises(
+        cv.Invalid, match=f"only available on spi3, but this device's bus uses {used}"
+    ):
+        _validate_rx_delay(set_core_config, [interface])
 
 
 def test_rx_delay_rejected_off_nrf52(set_core_config: SetCoreConfigCallable) -> None:
@@ -155,12 +183,17 @@ def test_rx_delay_rejected_off_nrf52(set_core_config: SetCoreConfigCallable) -> 
     )
 
     with pytest.raises(cv.Invalid, match="rx_delay"):
-        SPI_SINGLE_SCHEMA(
-            {CONF_CLK_PIN: "GPIO18", CONF_MOSI_PIN: "GPIO23", CONF_RX_DELAY: 1}
-        )
+        spi_device_schema(False)({CONF_SPI_ID: "spi_bus", CONF_RX_DELAY: 1})
 
 
 def test_rx_delay_range(set_core_config: SetCoreConfigCallable) -> None:
+    set_core_config(PlatformFramework.NRF52_ZEPHYR)
+
+    with pytest.raises(cv.Invalid, match="rx_delay"):
+        spi_device_schema(False)({CONF_SPI_ID: "spi_bus", CONF_RX_DELAY: 8})
+
+
+def test_rx_delay_not_a_bus_option(set_core_config: SetCoreConfigCallable) -> None:
     set_core_config(PlatformFramework.NRF52_ZEPHYR)
 
     with pytest.raises(cv.Invalid, match="rx_delay"):
@@ -169,33 +202,36 @@ def test_rx_delay_range(set_core_config: SetCoreConfigCallable) -> None:
                 CONF_CLK_PIN: "P0.19",
                 CONF_MOSI_PIN: "P0.21",
                 CONF_INTERFACE: "spi3",
-                CONF_RX_DELAY: 8,
+                CONF_RX_DELAY: 1,
             }
         )
 
 
-def test_spi3_overlay_has_high_drive_and_rx_delay(
+@pytest.mark.parametrize(
+    ("data_rate", "valid"), [("8MHz", True), ("16MHz", False), ("32MHz", False)]
+)
+def test_software_bus_rate_limit(
+    set_core_config: SetCoreConfigCallable, data_rate: str, valid: bool
+) -> None:
+    if valid:
+        _validate_rate(set_core_config, "software", data_rate)
+        return
+    with pytest.raises(cv.Invalid, match="highest rate of a software SPI bus"):
+        _validate_rate(set_core_config, "software", data_rate)
+
+
+def test_spi3_overlay_has_high_drive(
     set_core_config: SetCoreConfigCallable,
 ) -> None:
     _set_zephyr_core(set_core_config)
 
-    _add_nrf52_spi_overlay(_bus("flash_spi", "spi3", 19, rx_delay=1), "spi3")
+    _add_nrf52_spi_overlay(_bus("flash_spi", "spi3", 19), NRF52_SPIMS[1])
 
     overlay = zephyr_data()[KEY_OVERLAY][""]
     assert "&spi3 {" in overlay
     assert "nordic,drive-mode = <NRF_DRIVE_H0H1>;" in overlay
-    assert "rx-delay = <1>;" in overlay
+    assert "rx-delay" not in overlay
     assert "<NRF_PSEL(SPIM_SCK, 0, 19)>" in overlay
-
-
-def test_spi3_overlay_keeps_default_rx_delay(
-    set_core_config: SetCoreConfigCallable,
-) -> None:
-    _set_zephyr_core(set_core_config)
-
-    _add_nrf52_spi_overlay(_bus("flash_spi", "spi3", 19), "spi3")
-
-    assert "rx-delay" not in zephyr_data()[KEY_OVERLAY][""]
 
 
 def test_spi2_overlay_has_standard_drive(
@@ -203,7 +239,7 @@ def test_spi2_overlay_has_standard_drive(
 ) -> None:
     _set_zephyr_core(set_core_config)
 
-    _add_nrf52_spi_overlay(_bus("radio_spi", "spi2", 11), "spi2")
+    _add_nrf52_spi_overlay(_bus("radio_spi", "spi2", 11), NRF52_SPIMS[0])
 
     overlay = zephyr_data()[KEY_OVERLAY][""]
     assert "&spi2 {" in overlay

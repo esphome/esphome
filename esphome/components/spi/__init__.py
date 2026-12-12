@@ -1,4 +1,5 @@
 from collections.abc import Coroutine
+from dataclasses import dataclass
 import re
 from typing import Any
 
@@ -69,12 +70,27 @@ PLATFORM_SPI_CLOCKS = {
 # The SPIM peripherals only implement these discrete clock steps - unlike the other platforms
 # they do not derive an arbitrary rate from a divisor of a max clock.
 PLATFORM_NRF52_SPI_RATES = (125e3, 250e3, 500e3, 1e6, 2e6, 4e6, 8e6)
-# SPIM3, on the nRF52840 only, adds two faster steps
-PLATFORM_NRF52_SPIM3_RATES = (*PLATFORM_NRF52_SPI_RATES, 16e6, 32e6)
-# The Zephyr devicetree node of each nRF52 hardware interface, by index
-NRF52_SPI_NODES = ("spi2", "spi3")
-# The only nRF52 interface that can delay sampling of MISO
-NRF52_RX_DELAY_NODE = "spi3"
+# The highest rate a software bus on the nRF52 accepts
+NRF52_SOFTWARE_MAX_RATE = 8e6
+
+
+@dataclass(frozen=True)
+class Nrf52Spim:
+    """One nRF52 hardware interface."""
+
+    node: str  # Zephyr devicetree node label
+    rates: tuple[float, ...]
+    high_drive: bool = False
+    rx_delay: bool = False
+
+
+# By interface index. SPIM3, on the nRF52840 only, adds two faster steps, which need the pins at high drive
+NRF52_SPIMS = (
+    Nrf52Spim("spi2", PLATFORM_NRF52_SPI_RATES),
+    Nrf52Spim(
+        "spi3", (*PLATFORM_NRF52_SPI_RATES, 16e6, 32e6), high_drive=True, rx_delay=True
+    ),
+)
 
 MAX_DATA_RATE_ERROR = 0.05  # Max allowable actual data rate difference from requested
 
@@ -372,13 +388,6 @@ def validate_spi_config(config: list[ConfigType]) -> list[ConfigType]:
             raise cv.Invalid("Invalid pin selections for hardware SPI interface")
         if CONF_DATA_PINS in spi and CONF_INTERFACE_INDEX not in spi:
             raise cv.Invalid("Quad and octal modes requires a hardware interface")
-        if CONF_RX_DELAY in spi and (
-            CONF_INTERFACE_INDEX not in spi
-            or NRF52_SPI_NODES[spi[CONF_INTERFACE_INDEX]] != NRF52_RX_DELAY_NODE
-        ):
-            raise cv.Invalid(
-                f"'{CONF_RX_DELAY}' needs 'interface: {NRF52_RX_DELAY_NODE}', the only nRF52 interface that has it"
-            )
 
     return config
 
@@ -393,7 +402,7 @@ def get_spi_interface(index: int) -> str:
     if platform == PLATFORM_RP2:
         return ["&SPI", "&SPI1"][index]
     if platform == PLATFORM_NRF52:
-        return f"DEVICE_DT_GET(DT_NODELABEL({NRF52_SPI_NODES[index]}))"
+        return f"DEVICE_DT_GET(DT_NODELABEL({NRF52_SPIMS[index].node}))"
     if index == 0:
         return "&SPI"
     return "new SPIClass(HSPI)"
@@ -414,10 +423,6 @@ SPI_SINGLE_SCHEMA = cv.All(
             ),
             cv.Optional(CONF_DATA_PINS): cv.invalid(
                 "'data_pins' should be used with 'type: quad or octal' only"
-            ),
-            # In periods of the 64 MHz clock; Zephyr's default is 2
-            cv.Optional(CONF_RX_DELAY): cv.All(
-                cv.only_on([PLATFORM_NRF52]), cv.int_range(min=0, max=7)
             ),
         }
     ),
@@ -472,7 +477,7 @@ CONFIG_SCHEMA = cv.All(
 )
 
 
-def _add_nrf52_spi_overlay(spi: ConfigType, node: str) -> None:
+def _add_nrf52_spi_overlay(spi: ConfigType, spim: Nrf52Spim) -> None:
     """Route the SPIM to the configured pins; a board file may leave it on the legacy non-DMA driver."""
     zephyr_add_prj_conf("SPI", True)
     signals = [("SCK", spi[CONF_CLK_PIN])]
@@ -484,15 +489,10 @@ def _add_nrf52_spi_overlay(spi: ConfigType, node: str) -> None:
         f"<NRF_PSEL(SPIM_{signal}, {pin[CONF_NUMBER] // 32}, {pin[CONF_NUMBER] % 32})>"
         for signal, pin in signals
     )
-    # SPIM3 at 16 and 32 MHz needs the pins at high drive
+    node = spim.node
     drive = (
         "\n                        nordic,drive-mode = <NRF_DRIVE_H0H1>;"
-        if node == "spi3"
-        else ""
-    )
-    rx_delay = (
-        f"\n                rx-delay = <{spi[CONF_RX_DELAY]}>;"
-        if CONF_RX_DELAY in spi
+        if spim.high_drive
         else ""
     )
     zephyr_add_overlay(
@@ -516,7 +516,7 @@ def _add_nrf52_spi_overlay(spi: ConfigType, node: str) -> None:
                 pinctrl-0 = <&{node}_default>;
                 pinctrl-1 = <&{node}_sleep>;
                 pinctrl-names = "default", "sleep";
-                overrun-character = <0>;{rx_delay}
+                overrun-character = <0>;
             }};
         """
     )
@@ -542,9 +542,9 @@ async def to_code(configs: list[ConfigType]) -> None:
             interface = get_spi_interface(index)
             cg.add(var.set_interface(cg.RawExpression(interface)))
             if CORE.using_zephyr:
-                node = NRF52_SPI_NODES[index]
-                _add_nrf52_spi_overlay(spi, node)
-                cg.add(var.set_interface_name(node))
+                spim = NRF52_SPIMS[index]
+                _add_nrf52_spi_overlay(spi, spim)
+                cg.add(var.set_interface_name(spim.node))
             else:
                 cg.add(
                     var.set_interface_name(
@@ -578,6 +578,10 @@ def spi_device_schema(
             ),
             cv.Optional(CONF_RELEASE_DEVICE): cv.All(cv.boolean, cv.only_on_esp32),
             cv.Optional(CONF_PSRAM_DMA): _validate_psram_dma,
+            # In periods of the 64 MHz clock; without it Zephyr's default of 2 applies
+            cv.Optional(CONF_RX_DELAY): cv.All(
+                cv.only_on([PLATFORM_NRF52]), cv.int_range(min=0, max=7)
+            ),
             cs_pin_option(CONF_CS_PIN): pins.gpio_output_pin_schema,
         }
     )
@@ -599,6 +603,9 @@ async def register_spi_device(
     if psram_dma := config.get(CONF_PSRAM_DMA):
         cg.add_define("USE_SPI_PSRAM_DMA")
         cg.add(var.set_psram_dma(psram_dma))
+    if (rx_delay := config.get(CONF_RX_DELAY)) is not None:
+        cg.add_define("USE_SPI_RX_DELAY")
+        cg.add(var.set_rx_delay(rx_delay))
 
 
 def new_spi_component(
@@ -667,18 +674,17 @@ def _final_validate(config: Any) -> Any:
     software_bus_ids = {
         bus[CONF_ID] for bus in buses if CONF_INTERFACE_INDEX not in bus
     }
-    nrf52_hw_bus_rates = (
+    is_nrf52 = get_target_platform() == PLATFORM_NRF52
+    nrf52_spims = (
         {
-            bus[CONF_ID]: PLATFORM_NRF52_SPIM3_RATES
-            if NRF52_SPI_NODES[bus[CONF_INTERFACE_INDEX]] == "spi3"
-            else PLATFORM_NRF52_SPI_RATES
+            bus[CONF_ID]: NRF52_SPIMS[bus[CONF_INTERFACE_INDEX]]
             for bus in buses
             if CONF_INTERFACE_INDEX in bus
         }
-        if get_target_platform() == PLATFORM_NRF52
+        if is_nrf52
         else {}
     )
-    if not software_bus_ids and not nrf52_hw_bus_rates:
+    if not software_bus_ids and not nrf52_spims:
         return config
     for candidate, path in _walk_config(fv.full_config.get()):
         if (spi_id := candidate.get(CONF_SPI_ID)) is None:
@@ -686,12 +692,25 @@ def _final_validate(config: Any) -> Any:
         if candidate.get(CONF_PSRAM_DMA) and spi_id in software_bus_ids:
             with cv.prepend_path([cv.ROOT_CONFIG_PATH, *path, CONF_PSRAM_DMA]):
                 raise cv.Invalid("psram_dma requires a hardware SPI interface")
-        if (
-            spi_id in nrf52_hw_bus_rates
-            and (data_rate := candidate.get(CONF_DATA_RATE)) is not None
-        ):
+        spim = nrf52_spims.get(spi_id)
+        if not is_nrf52 or (spim is None and spi_id not in software_bus_ids):
+            continue
+        if (data_rate := candidate.get(CONF_DATA_RATE)) is not None:
             with cv.prepend_path([cv.ROOT_CONFIG_PATH, *path, CONF_DATA_RATE]):
-                _validate_nrf52_hw_data_rate(data_rate, nrf52_hw_bus_rates[spi_id])
+                if spim is not None:
+                    _validate_nrf52_hw_data_rate(data_rate, spim.rates)
+                elif data_rate > NRF52_SOFTWARE_MAX_RATE:
+                    raise cv.Invalid(
+                        f"The configured SPI data rate ({_render_hz(data_rate)}) is above "
+                        f"{_render_hz(NRF52_SOFTWARE_MAX_RATE)}, the highest rate of a software SPI bus"
+                    )
+        if CONF_RX_DELAY in candidate and (spim is None or not spim.rx_delay):
+            used = spim.node if spim is not None else "a software interface"
+            nodes = ", ".join(s.node for s in NRF52_SPIMS if s.rx_delay)
+            with cv.prepend_path([cv.ROOT_CONFIG_PATH, *path, CONF_RX_DELAY]):
+                raise cv.Invalid(
+                    f"'{CONF_RX_DELAY}' is only available on {nodes}, but this device's bus uses {used}"
+                )
     return config
 
 
