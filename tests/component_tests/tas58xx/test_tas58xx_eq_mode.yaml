@@ -1,0 +1,68 @@
+esphome:
+  name: test
+
+esp32:
+  board: esp32dev
+
+i2c:
+  id: i2c_bus
+  sda: 21
+  scl: 22
+  frequency: 400kHz
+
+audio_dac:
+  # Case B: a switchable cut, a peak that stays on
+  - platform: tas58xx
+    model: tas5805m
+    id: amp_flat
+    ignore_enable_pin_warning: true
+    dsp_filters:
+      raw_biquads:
+        - coefficients: [0.99980853, -1.99894535, 0.99915382, 1.99894535, -0.99896235]
+          always_on: false
+        - coefficients: [1.00563275, -1.97418004, 0.97022009, 1.97418004, -0.97585284]
+          channel: left
+  # Case A: nothing always on
+  - platform: tas58xx
+    model: tas5825m
+    id: amp_bypass
+    address: 0x4D
+    ignore_enable_pin_warning: true
+    dsp_filters:
+      raw_biquads:
+        - coefficients: [0.99980853, -1.99894535, 0.99915382, 1.99894535, -0.99896235]
+          always_on: false
+  # Every entry always on: the switch changes no filter
+  - platform: tas58xx
+    model: tas5805m
+    id: amp_all_on
+    address: 0x2C
+    ignore_enable_pin_warning: true
+    dsp_filters:
+      raw_biquads:
+        - coefficients: [0.99980853, -1.99894535, 0.99915382, 1.99894535, -0.99896235]
+  # always_on: false without a switch
+  - platform: tas58xx
+    model: tas5825m
+    id: amp_no_switch
+    address: 0x4E
+    ignore_enable_pin_warning: true
+    dsp_filters:
+      raw_biquads:
+        - coefficients: [0.99980853, -1.99894535, 0.99915382, 1.99894535, -0.99896235]
+          always_on: false
+
+switch:
+  - platform: tas58xx
+    tas58xx_id: amp_flat
+    eq_mode:
+      id: eq_flat
+      name: EQ
+  - platform: tas58xx
+    tas58xx_id: amp_bypass
+    eq_mode:
+      name: EQ 2
+  - platform: tas58xx
+    tas58xx_id: amp_all_on
+    eq_mode:
+      name: EQ 3

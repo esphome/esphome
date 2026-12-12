@@ -89,6 +89,19 @@ const ModelInfo TAS5805M_MODEL = {
         },
     .fault_output_pins = 1,  // ADR
     .fault_output_name = fault_output_name,
+#ifdef USE_TAS58XX_RAW_BIQUADS
+    .biquad_page = 0x24,
+    .biquad_register = 0x18,
+    .eq_control_book = 0x00,
+    .eq_control_page = 0x00,
+    .eq_control_register = 0x66,
+    .eq_control_length = 1,
+    // DSP_MISC: unique left/right coefficients (bit 3); other bits left at reset values
+    .eq_control_on = {0x08},
+#ifdef USE_TAS58XX_EQ_MODE
+    .eq_control_bypass = {0x09},  // bit 0: EQ bypassed
+#endif
+#endif
 };
 
 }  // namespace esphome::tas58xx
