@@ -5,6 +5,8 @@ motion:
     address: 0x69
     interrupts:
       any_motion: pin2
+    pin2:
+      output_enabled: true
 
 binary_sensor:
   - platform: bmi270

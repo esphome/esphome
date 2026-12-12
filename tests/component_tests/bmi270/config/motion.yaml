@@ -12,7 +12,9 @@ motion:
   - platform: bmi270
     id: imu
     interrupts:
-      significant_motion: [pin1, pin2]
+      significant_motion: pin1
+    pin1:
+      output_enabled: true
 
 binary_sensor:
   - platform: bmi270

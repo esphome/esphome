@@ -316,7 +316,9 @@ CONFIG_SCHEMA = (
             cv.Optional(CONF_TAP): TAP_SCHEMA,
             cv.Optional(CONF_INTERRUPTS, default={}): cv.Schema(
                 {
-                    cv.Optional(name): cv.ensure_list(cv.one_of(*PINS))
+                    cv.Optional(name): cv.All(
+                        cv.ensure_list(cv.one_of(*PINS)), cv.Length(min=1)
+                    )
                     for name in INTERRUPTS
                 }
             ),
@@ -364,6 +366,15 @@ def _final_validate(config: ConfigType) -> None:
                 f"The '{key}' interrupt needs a '{key}' binary sensor on this bmi270",
                 path=[CONF_INTERRUPTS, key],
             )
+    for key, pins in config[CONF_INTERRUPTS].items():
+        for pin in pins:
+            if not config[pin][CONF_OUTPUT_ENABLED]:
+                raise cv.Invalid(
+                    f"The '{key}' interrupt needs '{pin}: output_enabled: true' to "
+                    "drive the pin; leave it out of 'interrupts' if only the binary "
+                    "sensor needs it",
+                    path=[CONF_INTERRUPTS, key],
+                )
     used = {
         *(key for key in types if key in MOTION_FEATURES),
         *([CONF_TAP] if tap_enable else []),

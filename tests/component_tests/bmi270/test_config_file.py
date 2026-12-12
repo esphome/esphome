@@ -54,13 +54,14 @@ def test_motion_features_and_interrupt_map(
 ) -> None:
     main_cpp = generate_main(component_config_path("motion.yaml"))
     # Any motion: 200 ms in 20 ms steps on all axes, 0.1 g, output on bit 6.
-    # Significant motion: Bosch's 5 s block, output on bit 0, on both pins;
+    # Significant motion: Bosch's 5 s block, output on bit 0, on pin 1;
     # any motion, not listed, goes to pin 2, whose output is off
     assert (
         _settings(
             "imu",
             features=((0xE00A, 0xB8CD), (0x0000, 0x0000), (0x00FA, 0x0003)),
-            int_map=(0x01, 0x41),
+            int_map=(0x01, 0x40),
+            io_ctrl=(0x08, 0x00),
         )
         in main_cpp
     )
@@ -77,6 +78,7 @@ def test_only_used_features_are_mapped(
             "still_imu",
             features=((0x0000, 0x0000), (0xE005, 0xB08F), (0x0000, 0x0000)),
             int_map=(0x00, 0x20),
+            io_ctrl=(0x00, 0x08),
         )
         in main_cpp
     )
@@ -128,6 +130,7 @@ def test_tap_block(
         _settings(
             "imu",
             int_map=(0x00, 0x08),
+            io_ctrl=(0x00, 0x08),
             taps=(0x0045, 0x000D, 0x0064, 0x003C, 0x0001, 0x0000),
         )
         in main_cpp
@@ -171,6 +174,14 @@ def test_pins_and_power(
             (
                 "The 'tap' interrupt needs a tap block trigger or a tap binary sensor "
                 "on this bmi270"
+            ),
+        ),
+        ("interrupt_no_pins.yaml", "length of value must be at least 1"),
+        (
+            "interrupt_pin_output_off.yaml",
+            (
+                "The 'any_motion' interrupt needs 'pin1: output_enabled: true' to drive "
+                "the pin; leave it out of 'interrupts' if only the binary sensor needs it"
             ),
         ),
         (

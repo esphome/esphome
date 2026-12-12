@@ -380,19 +380,21 @@ void BMI270Component::set_tap_threshold(float threshold_g) {
   // Before setup() the settings already hold the configured threshold
   if (!this->is_ready() || progmem_read_uint16(&this->settings_->tap_words[0]) == 0)
     return;
-  const auto steps = static_cast<uint16_t>(
-      std::clamp<long>(std::lround(threshold_g * BMI270_TAP_STEPS_PER_G), 0, BMI270_TAP_THRESHOLD_MAX));
+  const long requested = std::lround(threshold_g * BMI270_TAP_STEPS_PER_G);
+  const auto steps = static_cast<uint16_t>(std::clamp<long>(requested, 0, BMI270_TAP_THRESHOLD_MAX));
+  if (requested != steps) {
+    ESP_LOGW(TAG, "Tap threshold %.3fg is out of range, using %u steps", threshold_g, steps);
+  }
   const uint8_t pwr_conf = progmem_read_byte(&this->settings_->pwr_conf);
   // Feature registers are written with advanced power save off, as in setup()
   bool ok = this->write_byte(BMI270_REG_PWR_CONF, pwr_conf & ~BMI270_PWR_CONF_ADV_POWER_SAVE);
   delay(1);
   const auto &tap_2 = progmem_load(&TAP_REGS[BMI270_TAP_2]);
-  ok = ok && this->write_byte(BMI270_REG_FEAT_PAGE, tap_2.page) && this->write_byte_16_le(tap_2.reg, steps) &&
-       this->write_byte(BMI270_REG_PWR_CONF, pwr_conf);
-  if (!ok) {
-    this->status_set_warning(LOG_STR("Failed to set tap threshold"));
+  ok = ok && this->write_byte(BMI270_REG_FEAT_PAGE, tap_2.page) && this->write_byte_16_le(tap_2.reg, steps);
+  // Restore power save even when the threshold write failed
+  ok = this->write_byte(BMI270_REG_PWR_CONF, pwr_conf) && ok;
+  if (!this->status_comm_result(ok, LOG_STR("Failed to set tap threshold")))
     return;
-  }
   ESP_LOGD(TAG, "Tap threshold set to %u steps", steps);
 }
 #endif
