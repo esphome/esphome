@@ -11,8 +11,7 @@ static constexpr uint32_t RECOVER_LEVEL_RETRY_TIMEOUT_ID = 0;
 ESPHOME_LOG_TAG(TAG, "zigbee.light");
 
 void ZigbeeLight::on_light_remote_values_update() {
-  auto values = this->light_state_->get_reported_values();
-  if (values.caller_id == light::ZIGBEE_CALLER_ID) {
+  if (this->light_state_->get_caller_id() == light::ZIGBEE_CALLER_ID) {
     return;
   }
   this->call_pending_ = false;

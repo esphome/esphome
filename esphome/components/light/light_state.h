@@ -102,6 +102,8 @@ class LightState : public EntityBase, public Component {
   bool called_since_clear() const { return this->called_; }
   void clear_called() { this->called_ = false; }
   LightCall make_call();
+  /// Return the caller ID associated with the current call or active transition.
+  uint8_t get_caller_id() const { return this->caller_id_; }
 
   /// Take over the state of a light mirrored from elsewhere: current and target values at once,
   /// published but not written or saved; a running effect stops. False while a write is pending or
@@ -395,6 +397,16 @@ class LightState : public EntityBase, public Component {
   /// Disable loop if neither transformer nor effect is active
   void disable_loop_if_idle_();
 
+  uint32_t set_caller_id_(uint8_t caller_id) {
+    this->caller_id_ = caller_id;
+    return ++this->caller_id_generation_;
+  }
+  void clear_caller_id_(uint32_t generation) {
+    if (this->caller_id_generation_ == generation) {
+      this->caller_id_ = 0;
+    }
+  }
+
   /// Schedule a write to the light output and enable the loop to process it
   void schedule_write_() {
     this->next_write_ = true;
@@ -403,6 +415,9 @@ class LightState : public EntityBase, public Component {
 
   /// Store the output to allow effects to have more access.
   LightOutput *output_;
+  uint8_t caller_id_{0};
+  uint32_t caller_id_generation_{0};
+  uint32_t transformer_caller_id_generation_{0};
   /// The currently active transformer for this light (transition/flash).
   std::unique_ptr<LightTransformer> transformer_{nullptr};
   /// One restartable transition kept for reuse after completion or interruption.
