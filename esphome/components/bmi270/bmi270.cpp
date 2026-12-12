@@ -13,7 +13,7 @@ using namespace bmm150;  // NOLINT - sole consumer of the BMM150 aux-device defi
 #endif
 
 #ifdef USE_BMI270_STANDARD_CONFIG
-const BMI270ConfigVariant BMI270_STANDARD_VARIANT{
+const BMI270ConfigVariant BMI270_STANDARD_VARIANT PROGMEM{
     .file = BMI270_STANDARD_CONFIG_FILE,
     .size = sizeof(BMI270_STANDARD_CONFIG_FILE),
     .anymo_page = BMI270_STANDARD_PAGE_ANYMO,
@@ -24,7 +24,7 @@ const BMI270ConfigVariant BMI270_STANDARD_VARIANT{
 };
 #endif
 #ifdef USE_BMI270_LEGACY_CONFIG
-const BMI270ConfigVariant BMI270_LEGACY_VARIANT{
+const BMI270ConfigVariant BMI270_LEGACY_VARIANT PROGMEM{
     .file = BMI270_LEGACY_CONFIG_FILE,
     .size = sizeof(BMI270_LEGACY_CONFIG_FILE),
     .anymo_page = BMI270_LEGACY_PAGE_ANYMO,
@@ -54,8 +54,9 @@ bool BMI270Component::load_config_file_() {
   if (!this->write_byte(BMI270_REG_INIT_CTRL, BMI270_INIT_CTRL_LOAD_START))
     return false;
 
-  const uint8_t *config_file = this->variant_->file;
-  const size_t cfg_len = this->variant_->size;
+  const auto &variant = progmem_load(this->variant_);
+  const uint8_t *config_file = variant.file;
+  const size_t cfg_len = variant.size;
 
   // The register byte goes first, so each burst is copied once and sent with write()
   uint8_t buf[1 + MAX_I2C_BUFFER_SIZE];
@@ -149,7 +150,7 @@ bool BMI270Component::write_feature_words_(uint8_t page, uint8_t reg1, uint8_t r
 }
 
 bool BMI270Component::setup_features_() {
-  const BMI270ConfigVariant &v = *this->variant_;
+  const auto &v = progmem_load(this->variant_);
   if (!(this->write_feature_words_(v.anymo_page, v.anymo_reg, v.anymo_reg + 2, this->any_motion_) &&
         this->write_feature_words_(v.nomo_page, v.nomo_reg, v.nomo_reg + 2, this->no_motion_) &&
         this->write_feature_words_(v.sigmo_page, BMI270_REG_SIGMO_1, BMI270_REG_SIGMO_2, this->significant_motion_)))

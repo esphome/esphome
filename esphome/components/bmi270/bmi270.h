@@ -159,7 +159,7 @@ enum BMI270AuxDevice : uint8_t {
 };
 #endif
 
-/// One of Bosch's feature config files, and where it places the features both files have;
+/// One of Bosch's feature config files (PROGMEM), and where it places the features both files have;
 /// code generation picks it from the features configured
 struct BMI270ConfigVariant {
   const uint8_t *file;  // PROGMEM
