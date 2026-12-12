@@ -6,6 +6,7 @@
 
 #ifdef USE_ESPNOW_LONG_RANGE
 #include "esphome/components/esp32_wifi/esp32_wifi.h"
+#include "esphome/core/log.h"
 #endif
 
 #include <esp_idf_version.h>
@@ -15,6 +16,10 @@
 #include <cstring>
 
 namespace esphome::espnow::platform {
+
+#ifdef USE_ESPNOW_LONG_RANGE
+ESPHOME_LOG_TAG(TAG, "espnow");
+#endif
 
 static void on_data_received(const esp_now_recv_info_t *info, const uint8_t *data, int size) {
   global_esp_now->packet_received(info->src_addr, info->des_addr, data, size, info->rx_ctrl->rssi,
@@ -38,7 +43,11 @@ void init_radio() {
   ESP_ERROR_CHECK(esp_wifi_set_storage(WIFI_STORAGE_RAM));
   ESP_ERROR_CHECK(esp_wifi_set_ps(WIFI_PS_NONE));
 #ifdef USE_ESPNOW_LONG_RANGE
-  ESP_ERROR_CHECK_WITHOUT_ABORT(esp32_wifi::enable_long_range());  // with wifi, the wifi component sets it
+  // With wifi, the wifi component sets it
+  esp_err_t lr_err = esp32_wifi::enable_long_range();
+  if (lr_err != ESP_OK) {
+    ESP_LOGE(TAG, "Enabling Long Range failed: %s", esp_err_to_name(lr_err));
+  }
 #endif
   ESP_ERROR_CHECK(esp_wifi_start());
   ESP_ERROR_CHECK(esp_wifi_disconnect());
