@@ -28,6 +28,11 @@ text:
     sunday:
       name: Sunday schedule
 
+switch:
+  - platform: beca_bht002
+    switch_back_to_schedule:
+      name: Switch back to schedule
+
 datetime:
   - platform: beca_bht002
     workdays:

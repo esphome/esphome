@@ -13,6 +13,9 @@
 #include "esphome/core/gpio.h"
 #include "esphome/core/optional.h"
 
+#ifdef USE_BECA_BHT002_SWITCH
+#include "esphome/components/switch/switch.h"
+#endif
 #ifdef USE_BECA_BHT002_TEXT
 #include "esphome/components/text/text.h"
 #endif
@@ -70,6 +73,9 @@ class BecaBHT002Climate final : public climate::Climate, public Component {
       this->period_ = this->find_period_();
   }
 
+#ifdef USE_BECA_BHT002_SWITCH
+  SUB_SWITCH(switch_back_to_schedule)
+#endif
 #ifdef USE_BECA_BHT002_TEXT
   void set_schedule_text(ScheduleDay day, text::Text *text) { this->schedule_texts_[static_cast<uint8_t>(day)] = text; }
 #endif
