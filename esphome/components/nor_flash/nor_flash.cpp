@@ -64,7 +64,8 @@ void NorFlash::setup() {
   uint8_t code = this->jedec_id_[2];
   if (maker == 0x00 || maker == 0xFF || code < MIN_CAPACITY_CODE || code > 0x20) {
     ESP_LOGE(TAG, "JEDEC ID %02X %02X %02X", this->jedec_id_[0], this->jedec_id_[1], code);
-    this->mark_failed(LOG_STR("No flash chip found"));
+    this->mark_failed(maker == 0x00 || maker == 0xFF ? LOG_STR("No flash chip found")
+                                                     : LOG_STR("Unsupported capacity code"));
     return;
   }
   if (code > MAX_CAPACITY_CODE) {
@@ -101,6 +102,7 @@ void NorFlash::dump_config() {
 }
 
 void NorFlash::on_shutdown() {
+  const std::scoped_lock lock{this->mutex_};
   if (this->has_media() && this->finish_write_() == storage::StorageError::STORAGE_ERROR_NONE)
     this->command_(CMD_POWER_DOWN);
 }
