@@ -18,7 +18,7 @@ from esphome.const import (
     TYPE_GIT,
     TYPE_LOCAL,
 )
-from esphome.core import CORE, TimePeriodSeconds
+from esphome.core import CORE, TimePeriodSeconds, core_data_accessor
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -41,10 +41,7 @@ class ExternalComponentsData:
     sources: list[ExternalSource] = field(default_factory=list)
 
 
-def _get_data() -> ExternalComponentsData:
-    if DOMAIN not in CORE.data:
-        CORE.data[DOMAIN] = ExternalComponentsData()
-    return CORE.data[DOMAIN]
+_get_data = core_data_accessor(DOMAIN, ExternalComponentsData)
 
 
 def get_sources() -> list[ExternalSource]:

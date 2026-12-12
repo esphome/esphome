@@ -17,6 +17,7 @@ from esphome.components.esp32 import (
     VARIANT_ESP32,
     VARIANT_ESP32S3,
 )
+import esphome.components.pca9554  # noqa: F401  # registers its pin schema, for the expander busy pin test
 from esphome.const import PlatformFramework
 from esphome.core import CORE
 from esphome.types import ConfigType
@@ -148,7 +149,9 @@ def test_border_waveform_in_generated_init_sequence(
 # --- full_update_every / supports_partial_update ------------------------------
 
 
+@pytest.mark.parametrize("model", ["seeed-reterminal-sticky-gray4"])
 def test_full_update_every_rejected_for_gray4(
+    model: str,
     set_core_config: SetCoreConfigCallable,
     set_component_config: Callable[[str, Any], None],
 ) -> None:
@@ -163,13 +166,15 @@ def test_full_update_every_rejected_for_gray4(
         CONFIG_SCHEMA(
             {
                 "id": "test_display",
-                "model": "seeed-reterminal-sticky-gray4",
+                "model": model,
                 "full_update_every": 5,
             }
         )
 
 
+@pytest.mark.parametrize("model", ["seeed-reterminal-sticky-gray4"])
 def test_full_update_every_accepted_for_gray4_with_monochrome_partials(
+    model: str,
     set_core_config: SetCoreConfigCallable,
     set_component_config: Callable[[str, Any], None],
 ) -> None:
@@ -182,7 +187,7 @@ def test_full_update_every_accepted_for_gray4_with_monochrome_partials(
     result = CONFIG_SCHEMA(
         {
             "id": "test_display",
-            "model": "seeed-reterminal-sticky-gray4",
+            "model": model,
             "full_update_every": 5,
             "monochrome_partial_updates": True,
         }
@@ -365,12 +370,214 @@ def test_mono_ssd1677_accepts_any_width(
 # --- extend(class_name=...) --------------------------------------------------
 
 
+def test_extend_keeps_the_class_name(temp_model: Callable[..., EpaperModel]) -> None:
+    """A model extended from one with an explicit class_name drives the same class."""
+    base = temp_model("class-name-base")
+    extended = base.extend("class-name-extended")
+    MODELS.pop(extended.name, None)
+
+    assert extended.class_name == "EPaperMono"
+
+
+def test_extend_can_change_the_class_name(
+    temp_model: Callable[..., EpaperModel],
+) -> None:
+    """class_name passed to extend() overrides the one it is extended from."""
+    base = temp_model("class-name-base")
+    extended = base.extend("class-name-override", class_name="EPaperSSD1683")
+    MODELS.pop(extended.name, None)
+
+    assert extended.class_name == "EPaperSSD1683"
+    assert base.class_name == "EPaperMono"
+
+
+def test_subclass_class_name_is_inherited_by_extended_models() -> None:
+    """A subclass names its driver once; every model made from it, directly or by extend(), uses it."""
+    assert MODELS["SSD1681"].class_name == "EPaperSSD1681"
+    assert MODELS["WAVESHARE-1.54IN-V2"].class_name == "EPaperSSD1681"
+    assert MODELS["SSD1683"].class_name == "EPaperSSD1683"
+
+
+def test_model_without_a_class_name_is_rejected() -> None:
+    """The base class has no driver of its own."""
+    with pytest.raises(ValueError, match="no class_name"):
+        EpaperModel("no-class-name")
+    assert "NO-CLASS-NAME" not in MODELS
+
+
 def test_gray4_code_generation(
     generate_main: Callable[[str | Path], str],
     component_config_path: Callable[[str], Path],
 ) -> None:
-    """seeed-reterminal-sticky-gray4 generates the EPaperSSD1677Gray4 driver, not EPaperMono."""
+    """seeed-reterminal-sticky-gray4 generates the driver that chooses between the two gray4 drivers, with both init
+    sequences."""
     main_cpp = generate_main(component_config_path("ssd1677_gray4_test.yaml"))
 
-    assert "epaper_spi::EPaperSSD1677Gray4" in main_cpp
+    assert "epaper_spi::EPaperStickyGray4" in main_cpp
     assert "epaper_spi::EPaperMono" not in main_cpp
+    assert "_v2_init_sequence" in main_cpp
+
+
+def test_temperature_sensor_only_offered_with_ssd2677(
+    set_core_config: SetCoreConfigCallable,
+    set_component_config: Callable[[str, Any], None],
+) -> None:
+    """Only the SSD2677 driver chooses its waveform from a temperature: the Sticky, which may have one, takes it."""
+    _setup_esp32(
+        set_core_config, set_component_config, VARIANT_ESP32S3, "esp32-s3-devkitc-1"
+    )
+    CORE.raw_config = {"psram": {}}
+
+    with pytest.raises(cv.Invalid, match="temperature_sensor"):
+        CONFIG_SCHEMA(
+            {
+                "id": "test_display",
+                "model": "seeed-ee04-mono-4.26",
+                "temperature_sensor": "room",
+            }
+        )
+
+    for model in ("seeed-reterminal-sticky", "seeed-reterminal-sticky-gray4"):
+        result = CONFIG_SCHEMA(
+            {"id": "test_display", "model": model, "temperature_sensor": "room"}
+        )
+        assert result["temperature_sensor"].id == "room"
+
+
+@pytest.mark.parametrize(
+    ("pins", "dimensions", "message"),
+    [
+        ({"reset_pin": 17}, {"width": 800, "height": 480}, "busy pin"),
+        ({"busy_pin": 18}, {"width": 800, "height": 480}, "reset_pin"),
+        (
+            {"busy_pin": 18, "reset_pin": 17},
+            {"width": 804, "height": 480},
+            "multiple of 8",
+        ),
+        ({"busy_pin": 18, "reset_pin": 17}, {"width": 800, "height": 681}, "680 rows"),
+    ],
+)
+def test_ssd2677_rejects_unusable_settings(
+    pins: dict[str, int],
+    dimensions: dict[str, int],
+    message: str,
+    set_core_config: SetCoreConfigCallable,
+    set_component_config: Callable[[str, Any], None],
+) -> None:
+    """The generic model has no pin defaults, and its stream fixes what can work."""
+    _setup_esp32(
+        set_core_config, set_component_config, VARIANT_ESP32S3, "esp32-s3-devkitc-1"
+    )
+    config = {
+        "id": "test_display",
+        "model": "ssd2677",
+        "dc_pin": 16,
+        "dimensions": dimensions,
+        **pins,
+    }
+
+    with pytest.raises(cv.Invalid, match=message):
+        CONFIG_SCHEMA(config)
+
+
+def test_ssd2677_busy_pin_is_active_low(
+    set_core_config: SetCoreConfigCallable,
+    set_component_config: Callable[[str, Any], None],
+) -> None:
+    """The controller's busy signal is active low, so the pin is always inverted."""
+    _setup_esp32(
+        set_core_config, set_component_config, VARIANT_ESP32S3, "esp32-s3-devkitc-1"
+    )
+    config = {
+        "id": "test_display",
+        "model": "ssd2677",
+        "dc_pin": 16,
+        "busy_pin": 18,
+        "reset_pin": 17,
+        "dimensions": {"width": 800, "height": 480},
+    }
+
+    assert CONFIG_SCHEMA(config)["busy_pin"]["inverted"] is True
+
+
+@pytest.mark.parametrize(
+    "model", ["seeed-reterminal-sticky", "seeed-reterminal-sticky-gray4"]
+)
+def test_sticky_busy_pin_is_read_uninverted(
+    model: str,
+    set_core_config: SetCoreConfigCallable,
+    set_component_config: Callable[[str, Any], None],
+) -> None:
+    """The Sticky's version is read from the busy line's level, so the pin starts uninverted whatever is given."""
+    _setup_esp32(
+        set_core_config, set_component_config, VARIANT_ESP32S3, "esp32-s3-devkitc-1"
+    )
+    CORE.raw_config = {"psram": {}}
+    config = {
+        "id": "test_display",
+        "model": model,
+        "busy_pin": {"number": 18, "inverted": True},
+    }
+
+    assert CONFIG_SCHEMA(config)["busy_pin"]["inverted"] is False
+
+
+def test_sticky_v2_init_sequence_id_is_unique(
+    generate_main: Callable[[str | Path], str],
+    component_config_path: Callable[[str], Path],
+) -> None:
+    """A configured ID with the generated array's name doesn't collide with it."""
+    main_cpp = generate_main(component_config_path("sticky_id_collision.yaml"))
+
+    assert "epaper_display_v2_init_sequence_" in main_cpp
+
+
+def test_sticky_rejects_init_sequence(
+    set_core_config: SetCoreConfigCallable,
+    set_component_config: Callable[[str, Any], None],
+) -> None:
+    """One sequence can't serve both panel versions."""
+    _setup_esp32(
+        set_core_config, set_component_config, VARIANT_ESP32S3, "esp32-s3-devkitc-1"
+    )
+    CORE.raw_config = {"psram": {}}
+
+    with pytest.raises(cv.Invalid, match="takes no init_sequence"):
+        CONFIG_SCHEMA(
+            {
+                "id": "test_display",
+                "model": "seeed-reterminal-sticky",
+                "init_sequence": [[0x00, 0x01]],
+            }
+        )
+
+
+def test_sticky_rejects_expander_busy_pin(
+    set_core_config: SetCoreConfigCallable,
+    set_component_config: Callable[[str, Any], None],
+) -> None:
+    """The busy pin is inverted at setup for version 2, which only the chip's own pins allow."""
+    _setup_esp32(
+        set_core_config, set_component_config, VARIANT_ESP32S3, "esp32-s3-devkitc-1"
+    )
+    model = MODELS["SEEED-RETERMINAL-STICKY"]
+    config = {
+        "full_update_every": 1,
+        "busy_pin": {"pca9554": "hub", "number": 0, "inverted": False},
+    }
+
+    with pytest.raises(cv.Invalid, match="busy pin on the ESP32 itself"):
+        model.validate_config(config)
+
+
+def test_sticky_only_on_esp32_s3(
+    set_core_config: SetCoreConfigCallable,
+    set_component_config: Callable[[str, Any], None],
+) -> None:
+    """The reTerminal Sticky is an ESP32-S3: its models name that variant, and refuse any other."""
+    _setup_esp32(set_core_config, set_component_config)
+    CORE.raw_config = {"psram": {}}
+
+    for model in ("seeed-reterminal-sticky", "seeed-reterminal-sticky-gray4"):
+        with pytest.raises(cv.Invalid, match="only on the ESP32-S3"):
+            CONFIG_SCHEMA({"id": "test_display", "model": model})

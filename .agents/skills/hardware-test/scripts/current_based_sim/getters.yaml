@@ -1,0 +1,15 @@
+sensor:
+  - platform: template
+    name: Open duration
+    id: open_dur
+    unit_of_measurement: s
+    accuracy_decimals: 2
+    update_interval: 1s
+    lambda: return id(blind).get_open_duration() / 1000.0f;
+  - platform: template
+    name: Close duration
+    id: close_dur
+    unit_of_measurement: s
+    accuracy_decimals: 2
+    update_interval: 1s
+    lambda: return id(blind).get_close_duration() / 1000.0f;

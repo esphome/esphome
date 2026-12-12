@@ -314,8 +314,11 @@ def load_or_build_idedata(
             _LOGGER.warning("Discarding unreadable idedata cache %s: %s", cache, err)
         else:
             if _cache_usable(cached):
-                # Re-stamp so a relocated build dir cannot serve a stale ELF path
-                cached["prog_path"] = str(elf_path)
+                # Re-stamp so a relocated build dir cannot serve a stale ELF path,
+                # on disk too for readers that open the cache directly
+                if cached.get("prog_path") != str(elf_path):
+                    cached["prog_path"] = str(elf_path)
+                    write_file(cache, json.dumps(cached, indent=2) + "\n")
                 return cached
             _LOGGER.debug("Regenerating idedata: cache %s fails validation", cache)
 

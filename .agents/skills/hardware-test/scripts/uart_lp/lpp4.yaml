@@ -1,0 +1,5 @@
+substitutions:
+  name: lpp4x
+  step: lpt::step(id(lp), id(hp))
+packages:
+  common: !include p4common.yaml

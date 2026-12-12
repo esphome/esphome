@@ -21,6 +21,13 @@ void SX1509Component::setup() {
   delayMicroseconds(500);
   if (this->has_keypad_)
     this->setup_keypad_();
+#ifdef SX1509_LED_CHANNEL_COUNT
+  for (const auto &led : this->led_channels_) {
+    this->pin_mode(led.pin, gpio::FLAG_OUTPUT);
+    this->setup_led_driver(led.pin);
+    this->set_pin_value(led.pin, led.initial_duty);
+  }
+#endif
 }
 
 void SX1509Component::dump_config() {
@@ -40,8 +47,10 @@ void SX1509Component::loop() {
       return;
     this->last_loop_timestamp_ = millis();
     uint16_t key_data = this->read_key_data();
-    for (auto *binary_sensor : this->keypad_binary_sensors_)
-      binary_sensor->process(key_data);
+#ifdef USE_SX1509_KEYPAD_PUBLISHER
+    if (this->keypad_publisher_ != nullptr)
+      this->keypad_publisher_(key_data);
+#endif
     if (this->keys_ == nullptr)
       return;
     if (key_data == 0) {

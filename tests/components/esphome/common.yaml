@@ -13,7 +13,21 @@ esphome:
     id: testing_area
     name: Testing Area
   on_boot:
-    logger.log: on_boot
+    - logger.log: on_boot
+    # progmem_load: 4, 8 and 12-byte word-aligned types take the word-read path on ESP8266, 3 bytes the memcpy one
+    - lambda: |-
+        struct Word8 { uint32_t a; float b; };
+        struct Word12 { uint32_t a, b, c; };
+        struct Bytes3 { uint8_t a, b, c; };
+        static constexpr uint32_t WORD4[] PROGMEM = {1, 2};
+        static constexpr Word8 WORD8[] PROGMEM = {{3, 1.5f}, {4, 2.5f}};
+        static constexpr Word12 WORD12[] PROGMEM = {{5, 6, 7}, {8, 9, 10}};
+        static constexpr Bytes3 BYTES3[] PROGMEM = {{11, 12, 13}, {14, 15, 16}};
+        const size_t i = millis() & 1;
+        const auto &w8 = progmem_load(&WORD8[i]);
+        const auto &w12 = progmem_load(&WORD12[i]);
+        const auto &b3 = progmem_load(&BYTES3[i]);
+        ESP_LOGD("test", "%" PRIu32 " %" PRIu32 " %.1f %" PRIu32 " %u", progmem_load(&WORD4[i]), w8.a, w8.b, w12.c, b3.c);
   on_shutdown:
     logger.log: on_shutdown
   on_loop:
@@ -29,7 +43,9 @@ esphome:
     name: esphome.test
     version: "1.1"
     on_update:
-      logger.log: on_update
+      - logger.log: on_update
+      - delay: 10ms
+      - lambda: 'ESP_LOGD("test", "Updated from %s", version.c_str());'
   areas:
     - id: another_area
       name: Another area

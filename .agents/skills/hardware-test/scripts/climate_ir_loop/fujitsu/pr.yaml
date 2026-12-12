@@ -1,0 +1,10 @@
+# Both models (A = ARRAH2E, E = ARREW4E), TX and RX, for a build that has the `model:` option.
+substitutions:
+  name: fujitsu-pr
+packages:
+  common: !include common.yaml
+climate:
+  - {platform: fujitsu_general, id: a_tx, name: A TX, transmitter_id: irtx}
+  - {platform: fujitsu_general, id: e_tx, name: E TX, transmitter_id: irtx, model: arrew4e}
+  - {platform: fujitsu_general, id: a_rx, name: A RX, transmitter_id: irtx, receiver_id: irrx, model: arrah2e}
+  - {platform: fujitsu_general, id: e_rx, name: E RX, transmitter_id: irtx, receiver_id: irrx, model: arrew4e}

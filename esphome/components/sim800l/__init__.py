@@ -10,7 +10,7 @@ DOMAIN = "sim800l"
 MULTI_CONF = True
 
 sim800l_ns = cg.esphome_ns.namespace("sim800l")
-Sim800LComponent = sim800l_ns.class_("Sim800LComponent", cg.Component)
+Sim800LComponent = sim800l_ns.class_("Sim800LComponent", cg.PollingComponent)
 
 CONF_SIM800L_ID = "sim800l_id"
 CONF_ON_SMS_RECEIVED = "on_sms_received"

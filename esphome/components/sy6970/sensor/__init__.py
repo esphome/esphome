@@ -1,22 +1,23 @@
 import esphome.codegen as cg
 from esphome.components import sensor
-from esphome.components.const import CONF_CHARGE_CURRENT, CONF_PRECHARGE_CURRENT
+from esphome.components.const import (
+    CONF_CHARGE_CURRENT,
+    CONF_PRECHARGE_CURRENT,
+    CONF_VBUS_VOLTAGE,
+)
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_BATTERY_VOLTAGE,
     DEVICE_CLASS_CURRENT,
-    DEVICE_CLASS_VOLTAGE,
     STATE_CLASS_MEASUREMENT,
     UNIT_MILLIAMP,
-    UNIT_VOLT,
 )
 from esphome.types import ConfigType
 
-from .. import CONF_SY6970_ID, REGISTERS, SY6970Component, publish_children, sy6970_ns
+from .. import CONF_SY6970_ID, DATA_PUBLISHER, REGISTERS, SY6970Component, sy6970_ns
 
 DEPENDENCIES = ["sy6970"]
 
-CONF_VBUS_VOLTAGE = "vbus_voltage"
 CONF_SYSTEM_VOLTAGE = "system_voltage"
 
 
@@ -41,12 +42,10 @@ def _decode(
 
 # Voltages in V from mV, currents in mA
 STATES = {
-    CONF_VBUS_VOLTAGE: _decode(
-        sy6970_ns.SY6970_REG_VBUS_VOLTAGE,
-        sy6970_ns.VBUS_STEP_MV,
-        sy6970_ns.VBUS_BASE_MV,
-        scale=0.001,
-    ),
+    CONF_VBUS_VOLTAGE: sy6970_ns.vbus_voltage_mv(
+        REGISTERS[sy6970_ns.SY6970_REG_VBUS_VOLTAGE]
+    )
+    * 0.001,
     CONF_BATTERY_VOLTAGE: _decode(
         sy6970_ns.SY6970_REG_BATV,
         sy6970_ns.VBAT_STEP_MV,
@@ -54,7 +53,7 @@ STATES = {
         scale=0.001,
     ),
     CONF_SYSTEM_VOLTAGE: _decode(
-        sy6970_ns.SY6970_REG_VINDPM_STATUS,
+        sy6970_ns.SY6970_REG_SYSV,
         sy6970_ns.VSYS_STEP_MV,
         sy6970_ns.VSYS_BASE_MV,
         scale=0.001,
@@ -76,22 +75,13 @@ CONFIG_SCHEMA = cv.Schema(
     {
         cv.GenerateID(CONF_SY6970_ID): cv.use_id(SY6970Component),
         cv.Optional(CONF_VBUS_VOLTAGE): sensor.sensor_schema(
-            unit_of_measurement=UNIT_VOLT,
-            accuracy_decimals=2,
-            device_class=DEVICE_CLASS_VOLTAGE,
-            state_class=STATE_CLASS_MEASUREMENT,
+            kind=sensor.VOLTAGE, accuracy_decimals=2
         ),
         cv.Optional(CONF_BATTERY_VOLTAGE): sensor.sensor_schema(
-            unit_of_measurement=UNIT_VOLT,
-            accuracy_decimals=2,
-            device_class=DEVICE_CLASS_VOLTAGE,
-            state_class=STATE_CLASS_MEASUREMENT,
+            kind=sensor.VOLTAGE, accuracy_decimals=2
         ),
         cv.Optional(CONF_SYSTEM_VOLTAGE): sensor.sensor_schema(
-            unit_of_measurement=UNIT_VOLT,
-            accuracy_decimals=2,
-            device_class=DEVICE_CLASS_VOLTAGE,
-            state_class=STATE_CLASS_MEASUREMENT,
+            kind=sensor.VOLTAGE, accuracy_decimals=2
         ),
         cv.Optional(CONF_CHARGE_CURRENT): sensor.sensor_schema(
             unit_of_measurement=UNIT_MILLIAMP,
@@ -112,4 +102,4 @@ CONFIG_SCHEMA = cv.Schema(
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_SY6970_ID])
 
-    await publish_children(hub, sensor.sub_sensors(config), STATES)
+    await DATA_PUBLISHER.publish_children(hub, sensor.sub_sensors(config), STATES)

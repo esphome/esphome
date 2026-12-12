@@ -1,7 +1,7 @@
 import esphome.codegen as cg
 from esphome.components import improv_base, uart
 from esphome.components.esp32 import VARIANT_ESP32S3, get_esp32_variant
-from esphome.components.logger import DOMAIN as LOGGER_DOMAIN, USB_CDC
+from esphome.components.logger import DOMAIN as LOGGER_DOMAIN, USB_CDC, request_console
 import esphome.config_validation as cv
 from esphome.const import CONF_BAUD_RATE, CONF_HARDWARE_UART, CONF_ID, CONF_UART_ID
 from esphome.core import CORE
@@ -16,6 +16,9 @@ DOMAIN = "improv_serial"
 improv_serial_ns = cg.esphome_ns.namespace("improv_serial")
 
 ImprovSerialComponent = improv_serial_ns.class_("ImprovSerialComponent", cg.Component)
+
+# One host frame at a time; the largest (Wi-Fi settings) is 110 bytes and the ring keeps one slot free
+CONSOLE_RX_BUFFER_SIZE = 128
 
 CONFIG_SCHEMA = (
     cv.Schema(
@@ -34,7 +37,7 @@ CONFIG_SCHEMA = (
 
 
 _UART_FINAL_VALIDATE = uart.final_validate_device_schema(
-    "improv_serial", require_tx=True, require_rx=True
+    DOMAIN, require_tx=True, require_rx=True
 )
 
 
@@ -70,3 +73,6 @@ async def to_code(config: ConfigType) -> None:
     if (uart_id := config.get(CONF_UART_ID)) is not None:
         await cg.add_variable(var.set_uart, uart_id)
         cg.add_define("USE_IMPROV_SERIAL_UART")
+    # The Zephyr logger has no console, so Improv there stays a no-op
+    elif not CORE.using_zephyr:
+        request_console(CONSOLE_RX_BUFFER_SIZE)

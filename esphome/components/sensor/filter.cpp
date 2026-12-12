@@ -32,18 +32,20 @@ void Filter::input(float value) {
     this->output(*out);
 }
 void Filter::output(float value) {
-  if (this->next_ == nullptr) {
+  if (this->link_.is_owner()) {
+    // Read before logging: a log callback could append a filter and replace this link
+    Sensor *sensor = this->link_.owner();
     ESP_LOGVV(TAG, "Filter(%p)::output(%f) -> SENSOR", this, value);
-    this->parent_->internal_send_state_to_frontend(value);
+    sensor->internal_send_state_to_frontend(value);
   } else {
-    ESP_LOGVV(TAG, "Filter(%p)::output(%f) -> %p", this, value, this->next_);
-    this->next_->input(value);
+    Filter *next = this->link_.next();
+    ESP_LOGVV(TAG, "Filter(%p)::output(%f) -> %p", this, value, next);
+    next->input(value);
   }
 }
 void Filter::initialize(Sensor *parent, Filter *next) {
   ESP_LOGVV(TAG, "Filter(%p)::initialize(parent=%p next=%p)", this, parent, next);
-  this->parent_ = parent;
-  this->next_ = next;
+  this->link_.set(next, parent);
 }
 
 // SlidingWindowFilter
@@ -205,29 +207,9 @@ void ThrottleAverageFilter::initialize(Sensor *parent, Filter *next) {
   });
 }
 
-// LambdaFilter
-LambdaFilter::LambdaFilter(lambda_filter_t lambda_filter) : lambda_filter_(std::move(lambda_filter)) {}
-const lambda_filter_t &LambdaFilter::get_lambda_filter() const { return this->lambda_filter_; }
-
-optional<float> LambdaFilter::new_value(float value) {
-  auto it = this->lambda_filter_(value);
-  ESP_LOGVV(TAG, "LambdaFilter(%p)::new_value(%f) -> %f", this, value, it.value_or(INFINITY));
-  return it;
-}
-
-// OffsetFilter
-OffsetFilter::OffsetFilter(TemplatableFn<float> offset) : offset_(offset) {}
-
-optional<float> OffsetFilter::new_value(float value) { return value + this->offset_.value(); }
-
-// MultiplyFilter
-MultiplyFilter::MultiplyFilter(TemplatableFn<float> multiplier) : multiplier_(multiplier) {}
-
-optional<float> MultiplyFilter::new_value(float value) { return value * this->multiplier_.value(); }
-
 // ValueListFilter
 bool ValueListFilter::value_matches_any_(float sensor_value) {
-  int8_t accuracy = this->parent_->get_accuracy_decimals();
+  int8_t accuracy = this->chain_owner_()->get_accuracy_decimals();
   float accuracy_mult = pow10_int(accuracy);
   float rounded_sensor = roundf(accuracy_mult * sensor_value);
 
@@ -281,39 +263,27 @@ optional<float> ThrottleWithPriorityNanFilter::new_value(float value) {
 }
 
 // DeltaFilter
-DeltaFilter::DeltaFilter(float min_a0, float min_a1, float max_a0, float max_a1)
-    : min_a0_(min_a0), min_a1_(min_a1), max_a0_(max_a0), max_a1_(max_a1) {}
-
-void DeltaFilter::set_baseline(float (*fn)(float)) { this->baseline_ = fn; }
+// Bit test: std::isnan is a soft-float call on ESP8266
+static bool delta_is_nan(float value) { return (bit_cast<uint32_t>(value) & 0x7FFFFFFF) > 0x7F800000; }
 
 optional<float> DeltaFilter::new_value(float value) {
-  const bool no_value = std::isnan(value);
-  const bool no_reference = std::isnan(this->last_value_);
+  const bool no_value = delta_is_nan(value);
+  const bool no_reference = delta_is_nan(this->last_value_);
   if (no_value && no_reference)
     return {};
-  if (no_value || no_reference) {
-    this->last_value_ = value;
-    return value;
-  }
-  // calculate min and max using the linear equation
-  float ref = this->baseline_(this->last_value_);
-  float min = fabsf(this->min_a0_ + ref * this->min_a1_);
-  float max = fabsf(this->max_a0_ + ref * this->max_a1_);
-  float delta = fabsf(value - ref);
-  // accept only if within range
-  if (delta > min && delta <= max) {
-    this->last_value_ = value;
-    return value;
-  }
-  return {};
+  if (!no_value && !no_reference && !this->accept_(this->last_value_, value))
+    return {};
+  this->last_value_ = value;
+  return value;
 }
 
 // OrFilter helpers
 void or_filter_initialize(Filter **filters, size_t count, Sensor *parent, Filter *phi) {
+  // Link the join node first, so the inner filters' chains reach the sensor when they are linked
+  phi->initialize(parent, nullptr);
   for (size_t i = 0; i < count; i++) {
     filters[i]->initialize(parent, phi);
   }
-  phi->initialize(parent, nullptr);
 }
 
 optional<float> or_filter_new_value(Filter **filters, size_t count, float value, bool &has_value) {
@@ -433,25 +403,6 @@ optional<float> CalibratePolynomialFilter::new_value(float value) {
   return res;
 }
 
-ClampFilter::ClampFilter(float min, float max, bool ignore_out_of_range)
-    : min_(min), max_(max), ignore_out_of_range_(ignore_out_of_range) {}
-optional<float> ClampFilter::new_value(float value) {
-  if (std::isfinite(this->min_) && !(value >= this->min_)) {
-    if (this->ignore_out_of_range_) {
-      return {};
-    }
-    return this->min_;
-  }
-
-  if (std::isfinite(this->max_) && !(value <= this->max_)) {
-    if (this->ignore_out_of_range_) {
-      return {};
-    }
-    return this->max_;
-  }
-  return value;
-}
-
 RoundFilter::RoundFilter(uint8_t precision) : precision_(precision) {}
 optional<float> RoundFilter::new_value(float value) {
   if (std::isfinite(value)) {
@@ -469,25 +420,33 @@ optional<float> RoundMultipleFilter::new_value(float value) {
   return value;
 }
 
-optional<float> ToNTCResistanceFilter::new_value(float value) {
-  if (!std::isfinite(value)) {
+optional<float> clamp_filter_value(float value, float min, float max, bool ignore_out_of_range) {
+  if (std::isfinite(min) && !(value >= min))
+    return ignore_out_of_range ? optional<float>{} : min;
+  if (std::isfinite(max) && !(value <= max))
+    return ignore_out_of_range ? optional<float>{} : max;
+  return value;
+}
+
+float steinhart_hart_resistance(float temperature, double a, double b, double c) {
+  if (!std::isfinite(temperature)) {
     return NAN;
   }
   double k = 273.15;
   // https://de.wikipedia.org/wiki/Steinhart-Hart-Gleichung#cite_note-stein2_s4-3
-  double t = static_cast<double>(value) + k;
-  double y = (this->a_ - 1 / (t)) / (2 * this->c_);
-  double x = sqrt(pow(this->b_ / (3 * this->c_), 3) + y * y);
+  double t = static_cast<double>(temperature) + k;
+  double y = (a - 1 / (t)) / (2 * c);
+  double x = sqrt(pow(b / (3 * c), 3) + y * y);
   double resistance = exp(pow(x - y, 1 / 3.0) - pow(x + y, 1 / 3.0));
   return resistance;
 }
 
-optional<float> ToNTCTemperatureFilter::new_value(float value) {
-  if (!std::isfinite(value)) {
+float steinhart_hart_temperature(float resistance, double a, double b, double c) {
+  if (!std::isfinite(resistance)) {
     return NAN;
   }
-  double lr = log(double(value));
-  double v = this->a_ + this->b_ * lr + this->c_ * lr * lr * lr;
+  double lr = log(double(resistance));
+  double v = a + b * lr + c * lr * lr * lr;
   double temp = float(1.0 / v - 273.15);
   return temp;
 }

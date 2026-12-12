@@ -32,11 +32,9 @@ async def to_code(config: ConfigType) -> None:
     switches = switch.sub_switches(config, parent=hub)
     await switches(
         CONF_DISPLAY,
-        hub.set_display_switch,
         apply=f"set_setting({AirtonSetting.AIRTON_SETTING_DISPLAY}, state)",
     )
     await switches(
         CONF_SLEEP_MODE,
-        hub.set_sleep_mode_switch,
         apply=f"set_setting({AirtonSetting.AIRTON_SETTING_SLEEP_MODE}, state)",
     )

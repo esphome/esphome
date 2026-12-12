@@ -9,6 +9,7 @@ from esphome.components.const import (
     BYTE_ORDER_LITTLE,
     CONF_BUTTONS,
     CONF_HOST,
+    CONF_PIXEL_FORMAT,
     CONF_RECONNECT_INTERVAL,
 )
 from esphome.components.touchscreen import CONF_TOUCHSCREEN_ID, Touchscreen
@@ -47,7 +48,6 @@ _LOGGER = logging.getLogger(__name__)
 
 CONF_MAX_UPDATE_DELAY = "max_update_delay"
 CONF_UPDATE_DELAY = "update_delay"
-CONF_PIXEL_FORMAT = "pixel_format"
 
 VNC_PASSWORD_MAX_BYTES = 8
 
@@ -111,9 +111,8 @@ CONFIG_SCHEMA = cv.All(
             cv.Required(CONF_HOST): socket.ipv4_host,
             cv.Optional(CONF_PORT, default=5900): cv.port,
             cv.Optional(CONF_PASSWORD): cv.sensitive(validate_password),
-            cv.Optional(CONF_RECONNECT_INTERVAL, default="5s"): cv.All(
-                cv.positive_time_period_milliseconds,
-                cv.Range(min=cv.TimePeriod(seconds=1)),
+            cv.Optional(CONF_RECONNECT_INTERVAL, default="5s"): cv.time_period_range(
+                cv.positive_time_period_milliseconds, min="1s"
             ),
             cv.Optional(
                 CONF_UPDATE_DELAY, default="200ms"

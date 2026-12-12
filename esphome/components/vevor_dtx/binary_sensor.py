@@ -22,5 +22,4 @@ CONFIG_SCHEMA = cv.Schema(
 
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_VEVOR_DTX_ID])
-    binary_sensors = binary_sensor.sub_binary_sensors(config)
-    await binary_sensors(CONF_LOW_BATTERY, hub.set_low_battery_binary_sensor)
+    await binary_sensor.sub_binary_sensors(config, hub=hub)(CONF_LOW_BATTERY)

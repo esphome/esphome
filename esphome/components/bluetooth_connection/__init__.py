@@ -16,7 +16,7 @@ from esphome.config_helpers import (
 )
 import esphome.config_validation as cv
 from esphome.const import PLATFORM_ESP32, PLATFORM_RP2, PlatformFramework
-from esphome.core import CORE
+from esphome.core import CORE, core_data_accessor
 from esphome.types import ConfigType
 
 
@@ -65,10 +65,7 @@ class _ConnectionData:
     rp2_backend_count: int = 0
 
 
-def _get_data() -> _ConnectionData:
-    if DOMAIN not in CORE.data:
-        CORE.data[DOMAIN] = _ConnectionData()
-    return CORE.data[DOMAIN]
+_get_data = core_data_accessor(DOMAIN, _ConnectionData)
 
 
 def _esp32_schema_fragment() -> cv.Schema:

@@ -1,0 +1,77 @@
+# Four counters (a = use_pcnt default, b = use_pcnt false; _r rising only, _b both edges) plus hlw8012,
+# all driven from pcdrv.hpp. Pins come from substitutions.
+esphome:
+  name: ${name}
+  includes:
+    - pcdrv.hpp
+  on_boot:
+    priority: -100
+    then:
+      - lambda: |-
+          for (uint8_t p : {${drive_pins}}) pcdrv::add_pin(p);
+          ESP_LOGI("pcd", "BOOT heap=%u sizeof_pcs=%u sizeof_hlw=%u", (unsigned) pcdrv::free_heap(),
+                   (unsigned) sizeof(::esphome::pulse_counter::PulseCounterSensor),
+                   (unsigned) sizeof(::esphome::hlw8012::HLW8012Component));
+
+logger:
+  level: DEBUG
+  logs:
+    sensor: INFO
+
+sensor:
+  - platform: pulse_counter
+    id: a_r
+    name: a_r
+    pin: ${pin_a_r}
+    internal_filter: 13us
+    update_interval: 2s
+    total: {id: a_r_t, name: a_r_t}
+  - platform: pulse_counter
+    id: b_r
+    name: b_r
+    pin: ${pin_b_r}
+    use_pcnt: false
+    internal_filter: 13us
+    update_interval: 2s
+    total: {id: b_r_t, name: b_r_t}
+  - platform: pulse_counter
+    id: a_b
+    name: a_b
+    pin: ${pin_a_b}
+    count_mode: {rising_edge: INCREMENT, falling_edge: INCREMENT}
+    internal_filter: 13us
+    update_interval: 2s
+    total: {id: a_b_t, name: a_b_t}
+  - platform: pulse_counter
+    id: b_b
+    name: b_b
+    pin: ${pin_b_b}
+    use_pcnt: false
+    count_mode: {rising_edge: INCREMENT, falling_edge: INCREMENT}
+    internal_filter: 13us
+    update_interval: 2s
+    total: {id: b_b_t, name: b_b_t}
+  - platform: hlw8012
+    sel_pin: ${pin_sel}
+    cf_pin: ${pin_cf}
+    cf1_pin: ${pin_cf1}
+    change_mode_every: 1
+    update_interval: 2s
+    power: {id: hlw_p, name: hlw_p}
+    voltage: {id: hlw_v, name: hlw_v}
+    current: {id: hlw_i, name: hlw_i}
+    energy: {id: hlw_e, name: hlw_e}
+
+interval:
+  - interval: 50ms
+    then:
+      - lambda: |-
+          static const char *const TN[] = {"a_r", "b_r", "a_b", "b_b", "hlw_cf"};
+          static const char *const RN[] = {"a_r", "b_r", "a_b", "b_b", "hlw_p", "hlw_v", "hlw_i"};
+          float t[] = {id(a_r_t).state, id(b_r_t).state, id(a_b_t).state, id(b_b_t).state,
+                       // Wh to CF pulses with the default power multiplier from hlw8012.cpp
+                       roundf(id(hlw_e).state * 3600.0f /
+                              (2.43f * 2.43f * 2351.0f / 0.001f * 64.0f / 24.0f / 3579000.0f))};
+          float r[] = {id(a_r).state, id(b_r).state, id(a_b).state, id(b_b).state, id(hlw_p).state,
+                       id(hlw_v).state, id(hlw_i).state};
+          pcdrv::step(TN, t, 5, RN, r, 7);

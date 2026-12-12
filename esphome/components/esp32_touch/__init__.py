@@ -24,7 +24,6 @@ from esphome.const import (
     CONF_SLEEP_DURATION,
     CONF_VOLTAGE_ATTENUATION,
 )
-from esphome.core import TimePeriod
 from esphome.types import ConfigType
 
 _LOGGER = logging.getLogger(__name__)
@@ -185,6 +184,9 @@ EFFECTIVE_HIGH_VOLTAGE = {
 }
 
 
+register_touch_pad = cg.slot_list("ESP32_TOUCH_PAD_COUNT", "register_touch_pad", DOMAIN)
+
+
 def validate_touch_pad(value: Any) -> int:
     value = gpio.gpio_pin_number_validator(value)
     variant = get_esp32_variant()
@@ -241,12 +243,12 @@ CONFIG_SCHEMA = cv.All(
             cv.GenerateID(): cv.declare_id(ESP32TouchComponent),
             cv.Optional(CONF_SETUP_MODE, default=False): cv.boolean,
             # common options
-            cv.Optional(CONF_SLEEP_DURATION, default="27306us"): cv.All(
-                cv.positive_time_period, cv.Range(max=TimePeriod(microseconds=436906))
+            cv.Optional(CONF_SLEEP_DURATION, default="27306us"): cv.time_period_range(
+                cv.positive_time_period, max="436906us"
             ),
-            cv.Optional(CONF_MEASUREMENT_DURATION, default="8192us"): cv.All(
-                cv.positive_time_period, cv.Range(max=TimePeriod(microseconds=8192))
-            ),
+            cv.Optional(
+                CONF_MEASUREMENT_DURATION, default="8192us"
+            ): cv.time_period_range(cv.positive_time_period, max="8192us"),
             cv.Optional(CONF_LOW_VOLTAGE_REFERENCE, default="0.5V"): validate_voltage(
                 LOW_VOLTAGE_REFERENCE
             ),
@@ -338,12 +340,11 @@ async def to_code(config: ConfigType) -> None:
 
     # Voltage references (not applicable to P4)
     if variant != VARIANT_ESP32P4:
-        if CONF_LOW_VOLTAGE_REFERENCE in config:
-            cg.add(
-                touch.set_low_voltage_reference(
-                    LOW_VOLTAGE_REFERENCE[config[CONF_LOW_VOLTAGE_REFERENCE]]
-                )
+        cg.add(
+            touch.set_low_voltage_reference(
+                LOW_VOLTAGE_REFERENCE[config[CONF_LOW_VOLTAGE_REFERENCE]]
             )
+        )
         if CONF_HIGH_VOLTAGE_REFERENCE in config:
             if variant == VARIANT_ESP32:
                 # V1: combine high_voltage_reference with voltage_attenuation
@@ -373,13 +374,10 @@ async def to_code(config: ConfigType) -> None:
         cg.add_optional(touch.set_smooth_level, config.get(CONF_SMOOTH_MODE))
         cg.add_optional(touch.set_denoise_grade, config.get(CONF_DENOISE_GRADE))
         cg.add_optional(touch.set_denoise_cap, config.get(CONF_DENOISE_CAP_LEVEL))
-        if CONF_WATERPROOF_GUARD_RING in config:
-            cg.add(
-                touch.set_waterproof_guard_ring_pad(config[CONF_WATERPROOF_GUARD_RING])
-            )
-        if CONF_WATERPROOF_SHIELD_DRIVER in config:
-            cg.add(
-                touch.set_waterproof_shield_driver(
-                    config[CONF_WATERPROOF_SHIELD_DRIVER]
-                )
-            )
+        cg.add_optional(
+            touch.set_waterproof_guard_ring_pad, config.get(CONF_WATERPROOF_GUARD_RING)
+        )
+        cg.add_optional(
+            touch.set_waterproof_shield_driver,
+            config.get(CONF_WATERPROOF_SHIELD_DRIVER),
+        )

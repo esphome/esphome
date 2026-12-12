@@ -104,6 +104,13 @@ void I2SAudioSpeakerBase::loop() {
     this->notify_audio_dacs_started_();
 #endif  // USE_AUDIO_DAC
   }
+  if ((this->state_ == speaker::STATE_RUNNING) && (event_group_bits & SpeakerEventGroupBits::TASK_IDLE)) {
+    ESP_LOGV(TAG, "Idle");
+    this->state_ = speaker::STATE_IDLE;
+  } else if ((this->state_ == speaker::STATE_IDLE) && !(event_group_bits & SpeakerEventGroupBits::TASK_IDLE)) {
+    ESP_LOGV(TAG, "Playing");
+    this->state_ = speaker::STATE_RUNNING;
+  }
   if (event_group_bits & SpeakerEventGroupBits::TASK_STOPPING) {
     ESP_LOGV(TAG, "Stopping");
     xEventGroupClearBits(this->event_group_, SpeakerEventGroupBits::TASK_STOPPING);
@@ -184,6 +191,7 @@ void I2SAudioSpeakerBase::loop() {
       break;
     }
     case speaker::STATE_RUNNING:   // Intentional fallthrough
+    case speaker::STATE_IDLE:      // Intentional fallthrough
     case speaker::STATE_STOPPING:  // Intentional fallthrough
     case speaker::STATE_STOPPED:
       break;
@@ -224,18 +232,18 @@ size_t I2SAudioSpeakerBase::play(const uint8_t *data, size_t length, TickType_t 
     return 0;
   }
 
-  if (this->state_ != speaker::STATE_RUNNING && this->state_ != speaker::STATE_STARTING) {
+  if (!this->is_running() && this->state_ != speaker::STATE_STARTING) {
     this->start();
   }
 
-  if (this->state_ != speaker::STATE_RUNNING) {
+  if (!this->is_running()) {
     // Unable to write data to a running speaker, so delay the max amount of time so it can get ready
     vTaskDelay(ticks_to_wait);
     ticks_to_wait = 0;
   }
 
   size_t bytes_written = 0;
-  if (this->state_ == speaker::STATE_RUNNING) {
+  if (this->is_running()) {
     std::shared_ptr<ring_buffer::RingBuffer> temp_ring_buffer = this->audio_ring_buffer_.lock();
     if (temp_ring_buffer != nullptr) {
       // The weak_ptr locks successfully only while the speaker task owns the ring buffer, so it is safe to write
@@ -254,6 +262,11 @@ bool I2SAudioSpeakerBase::has_buffered_data() const {
   return false;
 }
 
+bool I2SAudioSpeakerBase::has_unplayed_audio() const {
+  // Ring buffer first: the task clears TASK_IDLE before emptying it
+  return this->has_buffered_data() || !(xEventGroupGetBits(this->event_group_) & SpeakerEventGroupBits::TASK_IDLE);
+}
+
 void I2SAudioSpeakerBase::speaker_task(void *params) {
   I2SAudioSpeakerBase *this_speaker = (I2SAudioSpeakerBase *) params;
   this_speaker->run_speaker_task();
@@ -262,7 +275,7 @@ void I2SAudioSpeakerBase::speaker_task(void *params) {
 void I2SAudioSpeakerBase::start() {
   if (!this->is_ready() || this->is_failed() || this->status_has_error())
     return;
-  if ((this->state_ == speaker::STATE_STARTING) || (this->state_ == speaker::STATE_RUNNING))
+  if ((this->state_ == speaker::STATE_STARTING) || this->is_running())
     return;
   // play() calls start() on every write, so without this a rejected stream would be retried and logged nonstop
   if (this->rejected_stream_info_.has_value() && this->rejected_stream_info_.value() == this->audio_stream_info_)
@@ -274,6 +287,12 @@ void I2SAudioSpeakerBase::start() {
 void I2SAudioSpeakerBase::stop() { this->stop_(false); }
 
 void I2SAudioSpeakerBase::finish() { this->stop_(true); }
+
+void I2SAudioSpeakerBase::drain() {
+  if (!this->drain_keeps_running_) {
+    this->finish();
+  }
+}
 
 void I2SAudioSpeakerBase::stop_(bool wait_on_empty) {
   if (!this->is_ready() || this->is_failed())
@@ -389,7 +408,6 @@ bool IRAM_ATTR I2SAudioSpeakerBase::i2s_on_sent_cb(i2s_chan_handle_t handle, i2s
 
   BaseType_t need_yield1 = pdFALSE;
   BaseType_t need_yield2 = pdFALSE;
-  BaseType_t need_yield3 = pdFALSE;
 
   I2SAudioSpeakerBase *this_speaker = (I2SAudioSpeakerBase *) user_ctx;
 
@@ -397,18 +415,28 @@ bool IRAM_ATTR I2SAudioSpeakerBase::i2s_on_sent_cb(i2s_chan_handle_t handle, i2s
     // Queue is full, so discard the oldest event. The lockstep queues are now desynced; the task resyncs them.
     int64_t dummy;
     xQueueReceiveFromISR(this_speaker->i2s_event_queue_, &dummy, &need_yield1);
-    xEventGroupSetBitsFromISR(this_speaker->event_group_, SpeakerEventGroupBits::ERR_DROPPED_EVENT, &need_yield2);
+    this_speaker->dropped_event_.store(1, std::memory_order_relaxed);
   }
 
-  xQueueSendToBackFromISR(this_speaker->i2s_event_queue_, &now, &need_yield3);
+  xQueueSendToBackFromISR(this_speaker->i2s_event_queue_, &now, &need_yield2);
 
-  return need_yield1 | need_yield2 | need_yield3;
+  // The buffer the DMA starts now must already have a write record waiting. If it does not, the DMA plays it unwritten,
+  // so this event takes the next buffer's record and every later timestamp is one buffer early.
+  // Events are read before records on purpose: if the task pops a pair between the reads on the other core, the check
+  // can only raise a false alarm instead of missing an underrun.
+  const UBaseType_t events_waiting = uxQueueMessagesWaitingFromISR(this_speaker->i2s_event_queue_);
+  const UBaseType_t records_waiting = uxQueueMessagesWaitingFromISR(this_speaker->write_records_queue_);
+  if (records_waiting <= events_waiting) {
+    this_speaker->late_buffer_.store(1, std::memory_order_relaxed);
+  }
+
+  return need_yield1 | need_yield2;
 }
 
 void I2SAudioSpeakerBase::drain_lockstep_(uint32_t extra_frames) {
   // Stop DMA so no more completion events arrive while the queues are rebuilt
   i2s_channel_disable(this->tx_handle_);
-  xEventGroupClearBits(this->event_group_, SpeakerEventGroupBits::ERR_DROPPED_EVENT);
+  this->clear_lockstep_errors_();
 
   uint32_t frames = extra_frames;
   uint32_t record_frames = 0;
@@ -420,6 +448,37 @@ void I2SAudioSpeakerBase::drain_lockstep_(uint32_t extra_frames) {
   if (frames > 0) {
     ESP_LOGV(TAG, "Crediting %" PRIu32 " dropped frames as played", frames);
     this->audio_output_callback_(frames, esp_timer_get_time());
+  }
+}
+
+bool I2SAudioSpeakerBase::take_lockstep_error_() {
+  if (this->dropped_event_.exchange(0, std::memory_order_relaxed) != 0) {
+    ESP_LOGE(TAG, "ISR event queue overflow, resyncing DMA lockstep");
+    return true;
+  }
+  if (this->late_buffer_.exchange(0, std::memory_order_relaxed) != 0) {
+    ESP_LOGW(TAG, "DMA underrun, resyncing DMA lockstep");
+    return true;
+  }
+  return false;
+}
+
+bool I2SAudioSpeakerBase::leave_idle_if_needed_(uint32_t event_group_bits,
+                                                const audio::RingBufferAudioSource &audio_source) {
+  if (!(event_group_bits & SpeakerEventGroupBits::TASK_IDLE)) {
+    return false;
+  }
+  if (this->pause_state_ || audio_source.has_buffered_data()) {
+    xEventGroupClearBits(this->event_group_, SpeakerEventGroupBits::TASK_IDLE);
+    return false;
+  }
+  return true;
+}
+
+void I2SAudioSpeakerBase::enter_idle_if_drained_(uint32_t pending_real_dma_buffers,
+                                                 const audio::RingBufferAudioSource &audio_source) {
+  if (!this->pause_state_ && (pending_real_dma_buffers == 0) && !audio_source.has_buffered_data()) {
+    xEventGroupSetBits(this->event_group_, SpeakerEventGroupBits::TASK_IDLE);
   }
 }
 

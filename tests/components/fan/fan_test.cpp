@@ -72,4 +72,40 @@ TEST(FanTraitsTest, SpeedCountKeepsSixteenBits) {
   EXPECT_TRUE(traits.supports_speed());
 }
 
+struct OscillationCase {
+  const char *text;
+  const char *on;
+  const char *off;
+  bool current;
+  bool parsed;
+  bool expected;
+};
+
+// web_server passes the default words, MQTT its own; toggle flips the fan's current state
+TEST(FanCallTest, ParseOscillating) {
+  static constexpr OscillationCase CASES[] = {
+      {"on", nullptr, nullptr, false, true, true},
+      {"OFF", nullptr, nullptr, true, true, false},
+      {"toggle", nullptr, nullptr, false, true, true},
+      {"Toggle", nullptr, nullptr, true, true, false},
+      {"oscillate_on", "oscillate_on", "oscillate_off", false, true, true},
+      {"oscillate_off", "oscillate_on", "oscillate_off", true, true, false},
+      {"toggle", "oscillate_on", "oscillate_off", true, true, false},
+      {"on", "oscillate_on", "oscillate_off", false, false, false},
+      {"maybe", nullptr, nullptr, false, false, false},
+  };
+  for (const auto &c : CASES) {
+    SCOPED_TRACE(c.text);
+    TestFan fan;
+    fan.oscillating = c.current;
+    auto call = fan.make_call();
+    EXPECT_EQ(call.parse_oscillating(c.text, c.on, c.off), c.parsed);
+    if (c.parsed) {
+      EXPECT_EQ(call.get_oscillating(), c.expected);
+    } else {
+      EXPECT_FALSE(call.get_oscillating().has_value());
+    }
+  }
+}
+
 }  // namespace esphome::fan::testing

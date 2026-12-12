@@ -20,5 +20,4 @@ CONFIG_SCHEMA = ECOCOMFORT2_CLIENT_SCHEMA.extend(
 
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_ECOCOMFORT2_ID])
-    sensors = text_sensor.sub_text_sensors(config)
-    await sensors(CONF_VERSION, hub.set_firmware_text_sensor)
+    await text_sensor.sub_text_sensors(config, hub=hub)(CONF_VERSION)

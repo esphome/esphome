@@ -1,0 +1,5 @@
+substitutions:
+  name: lpp4r
+  step: lpt::retest(id(lp))
+packages:
+  common: !include p4common.yaml

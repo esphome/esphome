@@ -1,9 +1,13 @@
 #include "esphome/core/log.h"
+#include "esphome/core/progmem.h"
 #include "absolute_humidity.h"
 
 namespace esphome::absolute_humidity {
 
 ESPHOME_LOG_TAG(TAG, "absolute_humidity.sensor");
+
+// Indexed by SaturationVaporPressureEquation
+PROGMEM_STRING_TABLE(EquationStrings, "Buck", "Tetens", "Wobus");
 
 void AbsoluteHumidityComponent::setup() {
   this->temperature_sensor_->add_on_state_callback([this](float state) {
@@ -30,20 +34,8 @@ void AbsoluteHumidityComponent::setup() {
 void AbsoluteHumidityComponent::dump_config() {
   LOG_SENSOR("", "Absolute Humidity", this);
 
-  switch (this->equation_) {
-    case BUCK:
-      ESP_LOGCONFIG(TAG, "Saturation Vapor Pressure Equation: Buck");
-      break;
-    case TETENS:
-      ESP_LOGCONFIG(TAG, "Saturation Vapor Pressure Equation: Tetens");
-      break;
-    case WOBUS:
-      ESP_LOGCONFIG(TAG, "Saturation Vapor Pressure Equation: Wobus");
-      break;
-    default:
-      ESP_LOGE(TAG, "Invalid saturation vapor pressure equation selection!");
-      break;
-  }
+  ESP_LOGCONFIG(TAG, "Saturation Vapor Pressure Equation: %s",
+                LOG_STR_ARG(EquationStrings::get_log_str(this->equation_)));
 
   ESP_LOGCONFIG(TAG,
                 "Sources\n"
@@ -107,6 +99,7 @@ void AbsoluteHumidityComponent::loop() {
 
 // Buck equation (https://en.wikipedia.org/wiki/Arden_Buck_equation)
 // More accurate than Tetens in normal meteorologic conditions
+// Buck (1996): water constants at or above 0 °C, ice constants below
 float AbsoluteHumidityComponent::es_buck(float temperature_c) {
   float a, b, c, d;
   if (temperature_c >= 0.0f) {
@@ -116,8 +109,8 @@ float AbsoluteHumidityComponent::es_buck(float temperature_c) {
     d = 257.14f;
   } else {
     a = 0.61115f;
-    b = 18.678f;
-    c = 233.7f;
+    b = 23.036f;
+    c = 333.7f;
     d = 279.82f;
   }
   return a * expf((b - (temperature_c / c)) * (temperature_c / (d + temperature_c)));

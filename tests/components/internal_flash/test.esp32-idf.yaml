@@ -1,0 +1,23 @@
+esp32:
+  partitions:
+    - name: fsdata
+      type: data
+      subtype: undefined
+      size: 0x4000
+
+storage:
+  - platform: internal_flash
+    id: internal_flash_storage
+    size: 64KB
+  - platform: internal_flash
+    id: internal_flash_listed
+    partition: fsdata
+
+interval:
+  - interval: 10s
+    then:
+      - if:
+          condition:
+            storage.has_media: internal_flash_storage
+          then:
+            - logger.log: Internal flash ready

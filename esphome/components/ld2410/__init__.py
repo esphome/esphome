@@ -19,6 +19,7 @@ ld2410_ns = cg.esphome_ns.namespace("ld2410")
 LD2410Component = ld2410_ns.class_("LD2410Component", cg.Component, uart.UARTDevice)
 
 CONF_LD2410_ID = "ld2410_id"
+GATE_KEYS = cv.numbered_keys("g{}", 9, start=0)
 CONF_MAX_MOVE_DISTANCE = "max_move_distance"
 CONF_MAX_STILL_DISTANCE = "max_still_distance"
 CONF_BACKGROUND_CORRECTION = "background_correction"
@@ -42,12 +43,8 @@ CONFIG_SCHEMA = cv.Schema(
             f"The '{CONF_TIMEOUT}' option has been moved to the '{CONF_TIMEOUT}'"
             f" number component"
         ),
-        cv.Optional(CONF_BACKGROUND_CORRECTION_DURATION): cv.All(
-            cv.positive_time_period_seconds,
-            cv.Range(
-                min=cv.TimePeriod(seconds=10),
-                max=cv.TimePeriod(seconds=120),
-            ),
+        cv.Optional(CONF_BACKGROUND_CORRECTION_DURATION): cv.time_period_range(
+            cv.positive_time_period_seconds, min="10s", max="120s"
         ),
     }
 )

@@ -50,3 +50,46 @@ reads W5500 chip ID 0x00 and fails the codec's I2C writes). Point its local `ext
 `aux-2-preprod-usb-audio-dut.yaml` (the USB speaker as the mixer output via `!extend mixing_speaker`). The console is
 the CH343 (1a86:55d3); first flash over it, OTA after. Forcing the Wi-Fi flag off with `restore_value: no` boot-loops
 when Ethernet fails, so let the package switch itself.
+
+## Sendspin source (microphone upload) and its codec (#23649)
+
+`scripts/sendspin_source/` (README): `sssrc.py` receives the source stream with aiosendspin 12.0.0 (11.0.0 also has
+the source role; 12 renamed `trust_unpaired` to `approve_unpaired(client_id, approved_roles={"source"})`, and without
+the `source` family the role never activates). Music Assistant connects to every sendspin build within seconds; dial
+with `for_playback=True` and pre-approve the client id (`--approve`), or admission keeps Music Assistant ("reject
+incoming (keep admitted)"). `--codecs pcm` drops FLAC from server/hello to test the client's fallback. The S3 loopback
+signal (`tonegen.hpp`) makes every frame checkable bit-exactly.
+
+- Over Wi-Fi, FLAC used 78 kB/s (counter and tone) or 60 kB/s (quiet room on the BOX-3) with no lost frames. 48 kHz
+  stereo PCM (192 kB/s) overflowed the device's 500 ms capture buffer and lost 5 to 23 % of the audio on the PR and on
+  dev alike.
+- FLAC encoding costs about 7.5 % of one core (the SsSrc task at 9.6 to 10.2 % against 2.0 to 2.4 % for PCM).
+- aiosendspin 12 logs "client/hello sent the removed source@v1_support" for sendspin-cpp 0.10.0 (tolerated) and twice
+  dropped one FLAC chunk at stream start as "more than 1.0 s ahead of real time".
+
+## Speaker IDLE and drain() on the ESP32-P4 DEV-KIT (#23710)
+
+`scripts/usb_audio/idle_p4/`: a USB speakerphone on the P4 DEV-KIT's high-speed host port, so the console stays on
+the UART0 bridge (2 Mbaud), unlike the S3 in host mode. `base.yaml` (P4, IP101 Ethernet, hex PSRAM at 200 MHz,
+`usb_audio` hub) wraps `uac_host_device_start/stop/suspend/resume/write` at link time. `ua.hpp` logs every stream op
+(`UAC suspend t=`), silence written by anything but the bench writers (`PADW`, the speaker's tail or finish padding),
+a 1 ms state monitor per speaker (`ST`, and `PO` for `is_played_out()` when the build has it), the frames the USB
+speaker reports as played, and `PGAP` (silence between played batches, from each report's finish time minus its
+frames). A report's finish time includes the tail or finish padding in its transfer, so the last batch of a stream
+shows a `PGAP` and a `last_play` up to one transfer (3 ms by default) late; ignore gaps under one transfer there.
+
+- `rcommon.yaml`: speaker_source -> resampler (16 to 24 bit) -> USB speaker, so `drain()` reaches the USB speaker.
+  `mcommon.yaml`: the speaker_idle chain (resampler -> router -> mixer inputs -> mixer -> USB speaker). API actions:
+  `beep` (target 2 writes 24-bit audio straight into the USB speaker; end none, drain, finish or stop; optional second
+  write N ms after the end call), `usbcall` (finish or stop on the USB speaker), `route`, `mark`.
+- `run.sh NAME PHASE[*N]...` compiles, uploads, captures with `--reset` at 2 Mbaud and runs `drive.py`; it fails when
+  the USB speaker does not enumerate. Media: the
+  `speaker_idle/mkmedia.py` set converted to FLAC and served over HTTP (`BASE`).
+- `an.py CAP...` prints per phase the USB speaker's state path, the UAC ops, frames written vs played and the end
+  state's time after the last played audio; `total.py` checks written plus media frames against the played total
+  (exact on both builds), `padan.py` splits padding writes around the end call and the second write, `pgan.py`
+  lists played-batch gaps, `gapan.py CAP PHASE [MIN_MS]` the track-to-track gaps (batch silences of at least
+  MIN_MS, default 50).
+- The resampler stops and starts the USB speaker on a 44.1 to 48 kHz input change, on dev and the PR alike.
+- `uac_host_device_set_volume ... device not ready or active` at the first volume command while stopped happens on
+  dev too.

@@ -1,0 +1,114 @@
+# Chain M: speaker_source -> resampler -> router -> mixer inputs -> mixer -> usb_audio speaker (speaker_idle kit shape).
+packages:
+  base: !include base.yaml
+
+esphome:
+  on_boot:
+    priority: -100
+    then:
+      - lambda: |-
+          ua::add("usb", id(usb_speaker));
+          ua::add("mx_a", id(mx_a));
+          ua::add("mx_b", id(mx_b));
+          ua::add("mx_ann", id(mx_ann));
+          ua::add("rs_media", id(rs_media));
+          ua::add("rs_ann", id(rs_ann));
+          ua::add("router", id(rtr));
+          id(usb_speaker).add_audio_output_callback([](uint32_t f, int64_t t) { ua::on_played(f, t); });
+          ua::start_monitor();
+
+api:
+  reboot_timeout: 0s
+  actions:
+    - action: mark
+      variables: {label: string}
+      then:
+        - lambda: ESP_LOGI("ua", "PHASE %s t=%.1f played=%u", label.c_str(), ua::now_ms(), (unsigned) ua::played_frames.load());
+    - action: beep
+      variables: {target: int, ms: int, freq: float, endmode: int, gap: int, ms2: int, freq2: float, end2: int}
+      then:
+        - lambda: |-
+            if (target == 2) {
+              ESP_LOGW("ua", "BEEP target 2 (USB speaker direct) needs rcommon.yaml");
+              return;
+            }
+            speaker::Speaker *s = target == 0 ? (speaker::Speaker *) id(rs_ann) : (speaker::Speaker *) id(rs_media);
+            ua::beep(s, false, ms, freq, endmode, gap, ms2, freq2, end2);
+    - action: usbcall
+      variables: {what: int}
+      then:
+        - lambda: |-
+            const double t = ua::now_ms();
+            if (what == 0) id(usb_speaker).finish(); else id(usb_speaker).stop();
+            ESP_LOGI("ua", "CALL %s t=%.1f state=%s", what == 0 ? "finish" : "stop", t, ua::state_name(ua::Peek::state(id(usb_speaker))));
+    - action: route
+      variables: {out: int}
+      then:
+        - if:
+            condition:
+              lambda: return out == 0;
+            then:
+              - router.speaker.switch_output: {id: rtr, target_speaker: mx_a}
+            else:
+              - router.speaker.switch_output: {id: rtr, target_speaker: mx_b}
+        - lambda: ESP_LOGI("ua", "ROUTE %d t=%.1f", out, ua::now_ms());
+
+speaker:
+  - platform: usb_audio
+    id: usb_speaker
+    usb_audio_id: usb_audio_hub
+    sample_rate: 48000
+    bits_per_sample: 24bit
+    num_channels: 2
+  - platform: mixer
+    id: mixer_spk
+    output_speaker: usb_speaker
+    num_channels: 2
+    source_speakers:
+      - id: mx_a
+        timeout: never
+      - id: mx_b
+        timeout: never
+      - id: mx_ann
+        timeout: never
+  - platform: router
+    id: rtr
+    output_speakers: [mx_a, mx_b]
+    sample_rate: 48000
+    bits_per_sample: 16
+    num_channels: 2
+  - platform: resampler
+    id: rs_media
+    output_speaker: rtr
+    sample_rate: 48000
+    bits_per_sample: 16
+  - platform: resampler
+    id: rs_ann
+    output_speaker: mx_ann
+    sample_rate: 48000
+    bits_per_sample: 16
+
+media_source:
+  - platform: audio_http
+    id: http_media
+    buffer_size: 400000
+  - platform: audio_http
+    id: http_ann
+    buffer_size: 400000
+
+media_player:
+  - platform: speaker_source
+    id: player
+    name: Player
+    volume_initial: 0.5
+    announcement_volume: 100%
+    announcement_pipeline:
+      speaker: rs_ann
+      format: FLAC
+      sources: [http_ann]
+    media_pipeline:
+      speaker: rs_media
+      format: FLAC
+      sources: [http_media]
+    on_state:
+      - lambda: ESP_LOGI("ua", "MP state=%d t=%.1f", (int) id(player).state, ua::now_ms());

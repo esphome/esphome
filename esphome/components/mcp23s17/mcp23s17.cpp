@@ -21,17 +21,9 @@ void MCP23S17::setup() {
   this->spi_setup();
 
   // Enable HAEN (broadcast to addresses 0 and 4 since HAEN isn't active yet)
-  this->enable();
-  this->transfer_byte(0b01000000);
-  this->transfer_byte(mcp23x17_base::MCP23X17_IOCONA);
-  this->transfer_byte(IOCON_SEQOP | IOCON_HAEN);
-  this->disable();
+  this->write_register({0b01000000, mcp23x17_base::MCP23X17_IOCONA}, IOCON_SEQOP | IOCON_HAEN);
 
-  this->enable();
-  this->transfer_byte(0b01001000);
-  this->transfer_byte(mcp23x17_base::MCP23X17_IOCONA);
-  this->transfer_byte(IOCON_SEQOP | IOCON_HAEN);
-  this->disable();
+  this->write_register({0b01001000, mcp23x17_base::MCP23X17_IOCONA}, IOCON_SEQOP | IOCON_HAEN);
 
   // Read current output register state
   this->read_reg(mcp23x17_base::MCP23X17_OLATA, &this->olat_a_);
@@ -60,21 +52,12 @@ void MCP23S17::dump_config() {
 }
 
 bool MCP23S17::read_reg(uint8_t reg, uint8_t *value) {
-  this->enable();
-  this->transfer_byte(this->device_opcode_ | 1);
-  this->transfer_byte(reg);
-  *value = this->transfer_byte(0xFF);
-  this->disable();
+  *value = this->read_register({static_cast<uint8_t>(this->device_opcode_ | 1), reg});
   return true;
 }
 
 bool MCP23S17::write_reg(uint8_t reg, uint8_t value) {
-  this->enable();
-  this->transfer_byte(this->device_opcode_);
-  this->transfer_byte(reg);
-  this->transfer_byte(value);
-
-  this->disable();
+  this->write_register({this->device_opcode_, reg}, value);
   return true;
 }
 

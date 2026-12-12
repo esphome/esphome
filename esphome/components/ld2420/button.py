@@ -49,21 +49,16 @@ CONFIG_SCHEMA = {
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_LD2420_ID])
     buttons = button.sub_buttons(config, parent=hub)
-    await buttons(
-        CONF_APPLY_CONFIG, hub.set_apply_config_button, apply="apply_config_action()"
-    )
+    await buttons(CONF_APPLY_CONFIG, apply="apply_config_action()")
     await buttons(
         CONF_REVERT_CONFIG,
-        hub.set_revert_config_button,
         apply="revert_config_action()",
     )
     await buttons(
         CONF_RESTART_MODULE,
-        hub.set_restart_module_button,
         apply="restart_module_action()",
     )
     await buttons(
         CONF_FACTORY_RESET,
-        hub.set_factory_reset_button,
         apply="factory_reset_action()",
     )

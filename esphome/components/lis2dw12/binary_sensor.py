@@ -36,8 +36,6 @@ CONFIG_SCHEMA = LIS2DW12_SENSOR_SCHEMA.extend(
 
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_LIS2DW12_ID])
-    sensors = binary_sensor.sub_binary_sensors(config)
-    await sensors(CONF_TAP, hub.set_tap_binary_sensor)
-    await sensors(CONF_DOUBLE_TAP, hub.set_double_tap_binary_sensor)
-    await sensors(CONF_FREEFALL, hub.set_freefall_binary_sensor)
-    await sensors(CONF_ACTIVE, hub.set_active_binary_sensor)
+    await binary_sensor.sub_binary_sensors(config, hub=hub).each(
+        CONF_TAP, CONF_DOUBLE_TAP, CONF_FREEFALL, CONF_ACTIVE
+    )

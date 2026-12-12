@@ -136,10 +136,9 @@ def touchscreen_schema(
     return cv.Schema(
         {
             cv.GenerateID(CONF_DISPLAY): cv.use_id(display.Display),
-            cv.Optional(CONF_TOUCH_TIMEOUT, default=default_touch_timeout): cv.All(
-                cv.positive_time_period_milliseconds,
-                cv.Range(max=cv.TimePeriod(milliseconds=65535)),
-            ),
+            cv.Optional(
+                CONF_TOUCH_TIMEOUT, default=default_touch_timeout
+            ): cv.uint16_milliseconds(),
             **_transform_schema(defaults),
             **_calibration_schema(defaults, calibration_required),
             cv.Optional(CONF_ON_TOUCH): automation.validate_automation(single=True),

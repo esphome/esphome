@@ -44,5 +44,5 @@ FINAL_VALIDATE_SCHEMA = _final_validate
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_TFLUNA_ID])
     buttons = button.sub_buttons(config, parent=hub)
-    await buttons(CONF_FACTORY_RESET, hub.set_reset_button, apply="factory_reset()")
-    await buttons(CONF_RESTART, hub.set_restart_button, apply="restart()")
+    await buttons(CONF_FACTORY_RESET, apply="factory_reset()")
+    await buttons(CONF_RESTART, apply="restart()")

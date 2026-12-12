@@ -180,6 +180,8 @@ enum CanEventFlags : uint8_t {
 static constexpr uint32_t CAN_STATUS_UNSET = UINT32_MAX;
 
 struct CanStatus {
+  // user-provided: with only member initializers GCC copies a constant template, which sits in RAM on ESP8266
+  CanStatus() {}  // NOLINT(modernize-use-equals-default)
   bool bus_off{false};
   uint8_t rx_error_counter{0};
   uint8_t tx_error_counter{0};
@@ -240,6 +242,8 @@ class Canbus : public Component {
 #endif
   }
   virtual CanStatus get_status() { return {}; }
+  /// The last receive pass stopped at max_frames_per_loop; more frames may be waiting.
+  bool rx_capped() const { return this->rx_capped_; }
 
   /// The frame is only valid during the call.
   template<typename F> void add_frame_callback(F &&callback) { this->frame_callbacks_.add(std::forward<F>(callback)); }
@@ -276,16 +280,17 @@ class Canbus : public Component {
   bool supports_fd_{false};
 #endif
   uint8_t events_to_log_{0};
-  bool bus_off_{false};
+  bool bus_off_ : 1 {false};  // bit fields: the byte fields above already fill their word
+  bool rx_capped_ : 1 {false};
   CallbackManager<void(const CanFrame &frame)> frame_callbacks_{};
 
   // interval in which to check for new can bus events (bus-off, passive, active)
   static constexpr uint32_t EVENT_CHECK_INTERVAL_MS = 100;
-  uint32_t last_event_check_time_{0};
+  RateLimiter<EVENT_CHECK_INTERVAL_MS> event_check_;
 
   // time to wait after logging an event before logging the next event(s)
   static constexpr uint32_t EVENT_LOG_THROTTLE_MS = 1000;
-  uint32_t last_event_log_time_{0};
+  RateLimiter<EVENT_LOG_THROTTLE_MS> event_log_;
 
   // time span without bus-off events before the bus is declared recovered
   static constexpr uint32_t EVENT_LOG_BUS_OFF_HOLDOFF_MS = 1000;
@@ -293,7 +298,7 @@ class Canbus : public Component {
 
 #ifdef ESPHOME_LOG_HAS_VERBOSE
   static constexpr uint32_t STATE_LOG_INTERVAL_MS = 1000;
-  uint32_t last_state_log_time_{0};
+  RateLimiter<STATE_LOG_INTERVAL_MS> state_log_;
 #endif
 
   void log_events_(CanEventFlags events, uint32_t now);

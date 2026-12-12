@@ -12,6 +12,7 @@ MAX_HEIGHT = 200
 
 
 class SSD1681(SSD1683):
+    class_name = "EPaperSSD1681"
     source_files = (
         "epaper_spi_mono.cpp",
         "epaper_spi_ssd1681.cpp",
@@ -19,10 +20,10 @@ class SSD1681(SSD1683):
     )
 
     def __init__(
-        self, name: str, class_name: str = "EPaperSSD1681", **defaults: Any
+        self, name: str, class_name: str | None = None, **defaults: Any
     ) -> None:
         defaults.setdefault(RESUMES_AFTER_DEEP_SLEEP, True)
-        super().__init__(name, class_name=class_name, **defaults)
+        super().__init__(name, class_name, **defaults)
 
     def validate_config(self, config: ConfigType) -> ConfigType:
         config = super().validate_config(config)

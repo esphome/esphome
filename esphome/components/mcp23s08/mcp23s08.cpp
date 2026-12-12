@@ -20,11 +20,7 @@ void MCP23S08::setup() {
   this->spi_setup();
 
   // Enable HAEN (broadcast to all chips since HAEN isn't active yet)
-  this->enable();
-  this->transfer_byte(0b01000000);
-  this->transfer_byte(mcp23x08_base::MCP23X08_IOCON);
-  this->transfer_byte(IOCON_SEQOP | IOCON_HAEN);
-  this->disable();
+  this->write_register({0b01000000, mcp23x08_base::MCP23X08_IOCON}, IOCON_SEQOP | IOCON_HAEN);
 
   // Read current output register state
   this->read_reg(mcp23x08_base::MCP23X08_OLAT, &this->olat_);
@@ -44,20 +40,12 @@ void MCP23S08::dump_config() {
 }
 
 bool MCP23S08::read_reg(uint8_t reg, uint8_t *value) {
-  this->enable();
-  this->transfer_byte(this->device_opcode_ | 1);
-  this->transfer_byte(reg);
-  *value = this->transfer_byte(0);
-  this->disable();
+  *value = this->read_register({static_cast<uint8_t>(this->device_opcode_ | 1), reg});
   return true;
 }
 
 bool MCP23S08::write_reg(uint8_t reg, uint8_t value) {
-  this->enable();
-  this->transfer_byte(this->device_opcode_);
-  this->transfer_byte(reg);
-  this->transfer_byte(value);
-  this->disable();
+  this->write_register({this->device_opcode_, reg}, value);
   return true;
 }
 

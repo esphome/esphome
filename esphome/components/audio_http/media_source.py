@@ -2,7 +2,7 @@ import logging
 from pathlib import Path
 
 import esphome.codegen as cg
-from esphome.components import audio, media_source, psram
+from esphome.components import audio, esp32, media_source, psram, wifi
 from esphome.components.const import CONF_VERIFY_SSL
 import esphome.config_validation as cv
 from esphome.const import CONF_BUFFER_SIZE, CONF_ID, CONF_TASK_STACK_IN_PSRAM
@@ -26,6 +26,8 @@ AudioHTTPMediaSource = audio_http_ns.class_(
 
 def _request_micro_decoder(config: ConfigType) -> ConfigType:
     audio.request_micro_decoder_support()
+    # A Wi-Fi roam drops the open stream, so roaming scans pause while a source is streaming
+    wifi.enable_runtime_roaming_suppression()
     return config
 
 
@@ -85,6 +87,8 @@ async def to_code(config: ConfigType) -> None:
     var = cg.new_Pvariable(config[CONF_ID])
     await cg.register_component(var, config)
     await media_source.register_media_source(var, config)
+    # Home Assistant can serve media over TLS 1.3 only
+    esp32.require_mbedtls_tls13()
 
     if config.get(CONF_TASK_STACK_IN_PSRAM):
         cg.add(var.set_task_stack_in_psram(True))

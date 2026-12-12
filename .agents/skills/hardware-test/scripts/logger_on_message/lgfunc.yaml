@@ -1,0 +1,124 @@
+esphome:
+  name: ${name}
+  includes:
+    - lghelp.hpp
+  on_boot:
+    - priority: -100
+      then:
+        - lambda: 'ESP_LOGI("obs", "BOOTDONE");'
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  power_save_mode: none
+
+api:
+  reboot_timeout: 0s
+
+logger:
+  level: DEBUG
+  on_message:
+    # (a) WARN and more severe: count the target tag vs any other tag
+    - level: WARN
+      then:
+        - lambda: |-
+            if (level > ESPHOME_LOG_LEVEL_WARN) id(a_bad)++;
+            if (strcmp(tag, "tgt.tag") == 0) id(a_match)++; else id(a_other)++;
+            if (strcmp(tag, "tgt.tag") != 0 && strcmp(tag, "other.tag") != 0 && id(a_seen).size() < 300) { id(a_seen) += std::to_string(level); id(a_seen) += ':'; id(a_seen) += tag; id(a_seen) += '|'; }
+    # (b) ERROR: print the tag and message one second later
+    - level: ERROR
+      then:
+        - lambda: 'id(b_fired)++;'
+        - delay: 1s
+        - lambda: |-
+            char t[41], m[61];
+            lg_safe_copy(t, sizeof(t), tag);
+            lg_safe_copy(m, sizeof(m), message);
+            ESP_LOGI("obs", "B level=%u tag=[%s] msg=[%s]", level, t, m);
+
+globals:
+  - id: a_match
+    type: uint32_t
+    initial_value: '0'
+  - id: a_other
+    type: uint32_t
+    initial_value: '0'
+  - id: a_bad
+    type: uint32_t
+    initial_value: '0'
+  - id: b_fired
+    type: uint32_t
+    initial_value: '0'
+  - id: a_seen
+    type: std::string
+
+script:
+  - id: mid_warn
+    then:
+      - delay: 300ms
+      - lambda: |-
+          ESP_LOGW("mid.tag", "warn during the delay");
+          ESP_LOGI("mid.tag", "info during the delay");
+  - id: second_err
+    then:
+      - delay: 300ms
+      - lambda: 'ESP_LOGE("second.err", "e-second");'
+
+button:
+  - platform: template
+    name: WarnMix
+    on_press:
+      - lambda: |-
+          ESP_LOGW("tgt.tag", "w-target");
+          ESP_LOGW("other.tag", "w-other");
+          ESP_LOGI("tgt.tag", "i-target");
+          ESP_LOGD("tgt.tag", "d-target");
+          ESP_LOGW("abcdefghijklmnopqrstuvwxyz01234", "w-tag31");
+          ESP_LOGW("abcdefghijklmnopqrstuvwxyz012345", "w-tag32");
+          ESP_LOGW("abcdefghijklmnopqrstuvwxyz0123456789ABCD", "w-tag40");
+          ESP_LOGW("", "w-empty");
+          ESP_LOGW(LG_PGM_TAG, "w-progmem");
+  - platform: template
+    name: ErrLiteral
+    on_press:
+      - lambda: 'ESP_LOGE("lit.err", "e-literal");'
+      - script.execute: mid_warn
+  - platform: template
+    name: ErrStack
+    on_press:
+      - lambda: 'lg_err_stack_tag();'
+      - script.execute: mid_warn
+  - platform: template
+    name: ErrProgmem
+    on_press:
+      - lambda: 'ESP_LOGE(LG_PGM_TAG, "e-progmem");'
+      - script.execute: mid_warn
+  - platform: template
+    name: ErrTwice
+    on_press:
+      - lambda: 'ESP_LOGE("first.err", "e-first");'
+      - script.execute: second_err
+  - platform: template
+    name: Burst
+    on_press:
+      - lambda: |-
+          for (int i = 0; i < 300; i++) {
+            switch (i % 3) {
+              case 0: ESP_LOGW("tgt.tag", "burst %d", i); break;
+              case 1: ESP_LOGW("other.tag", "burst %d", i); break;
+              default: ESP_LOGI("tgt.tag", "burst %d", i); break;
+            }
+            if ((i & 31) == 0) App.feed_wdt();
+          }
+  - platform: template
+    name: Report
+    on_press:
+      - lambda: |-
+          ESP_LOGI("obs", "REPORT match=%u other=%u bad=%u bfired=%u heap=%u", id(a_match), id(a_other), id(a_bad), id(b_fired), (unsigned) lg_free_heap());
+          ESP_LOGI("obs", "SEEN %s", id(a_seen).c_str());
+  - platform: template
+    name: Clear
+    on_press:
+      - lambda: |-
+          id(a_match) = 0; id(a_other) = 0; id(a_bad) = 0; id(b_fired) = 0; id(a_seen).clear();
+          ESP_LOGI("obs", "CLEARED");

@@ -27,6 +27,11 @@ void log_sensor(const char *tag, const char *prefix, const char *type, Sensor *o
  public: \
   void set_##name##_sensor(sensor::Sensor *sensor) { this->name##_sensor_ = sensor; }
 
+/// Declare set_<name>_sensor(idx, sensor), storing into this->array[idx].field; the class declares the array.
+#define SUB_SENSOR_INDEXED(name, array, field) \
+ public: \
+  void set_##name##_sensor(uint8_t idx, sensor::Sensor *sensor) { this->array[idx].field = sensor; }
+
 /**
  * Sensor state classes
  */
@@ -81,9 +86,8 @@ class Sensor : public EntityBase {
    * This may look like:
    *
    * sensor->add_filters({
-   *   LambdaFilter([&](float value) -> optional<float> { return 42/value; }),
-   *   OffsetFilter(1),
-   *   SlidingWindowMovingAverageFilter(15, 15), // average over last 15 values
+   *   new RoundFilter(1),
+   *   new SlidingWindowMovingAverageFilter(15, 15, 1), // average over last 15 values
    * });
    */
   void add_filters(std::initializer_list<Filter *> filters);
@@ -147,7 +151,7 @@ class Sensor : public EntityBase {
   float raw_state_{NAN};                           ///< The last state passed to publish_state(), before filters.
   LazyCallbackManager<void(float)> raw_callback_;  ///< Storage for raw state callbacks.
 #endif
-  LazyCallbackManager<void(float)> callback_;  ///< Storage for filtered state callbacks.
+  EntityCallbackManager<void(float)> callback_;  ///< Storage for filtered state callbacks.
 
 #ifdef USE_SENSOR_FILTER
   Filter *filter_list_{nullptr};  ///< Store all active filters.

@@ -12,8 +12,7 @@ bool Ipv4Allow::admit(const struct sockaddr *peer, socklen_t len, const char *ta
   if (this->allows(peer)) {
     return true;
   }
-  if (this->last_reject_log_ms_ == 0 || now - this->last_reject_log_ms_ >= REJECT_LOG_INTERVAL_MS) {
-    this->last_reject_log_ms_ = now;
+  if (this->reject_log_.allow(now)) {
     char text[SOCKADDR_STR_LEN];
     format_sockaddr_to(peer, len, std::span<char, SOCKADDR_STR_LEN>(text));
     ESP_LOGW(tag, "Rejected %s", text);
@@ -23,7 +22,7 @@ bool Ipv4Allow::admit(const struct sockaddr *peer, socklen_t len, const char *ta
 
 void Ipv4Allow::dump_config(const char *tag) const {
   for (size_t i = 0; i < this->count_; i++) {
-    const Ipv4AllowEntry e = this->entry(i);
+    const auto &e = this->entry(i);
     // Network order is dotted order, and the contiguous mask's popcount is the prefix.
     const auto *b = reinterpret_cast<const uint8_t *>(&e.addr);
     ESP_LOGCONFIG(tag, "  Allowed IP: %u.%u.%u.%u/%u", b[0], b[1], b[2], b[3],

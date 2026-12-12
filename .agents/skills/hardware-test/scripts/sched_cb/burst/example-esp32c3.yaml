@@ -1,0 +1,14 @@
+substitutions:
+  name: hbc3pr
+  tp: hbc3pr
+esp32:
+  variant: esp32c3
+  board: esp32-c3-devkitm-1
+  framework:
+    type: esp-idf
+logger:
+  level: INFO
+  hardware_uart: UART0
+  baud_rate: 115200
+packages:
+  common: !include common.yaml

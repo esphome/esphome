@@ -33,7 +33,7 @@ ExtAddrOpenThreadInfo = openthread_info_ns.class_(
     "ExtAddrOpenThreadInfo", text_sensor.TextSensor, cg.PollingComponent
 )
 Eui64OpenThreadInfo = openthread_info_ns.class_(
-    "Eui64OpenThreadInfo", text_sensor.TextSensor, cg.Component
+    "Eui64OpenThreadInfo", text_sensor.TextSensor, cg.PollingComponent
 )
 ChannelOpenThreadInfo = openthread_info_ns.class_(
     "ChannelOpenThreadInfo", text_sensor.TextSensor, cg.PollingComponent

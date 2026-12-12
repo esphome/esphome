@@ -9,9 +9,6 @@ namespace esphome::a01nyub {
 
 class A01nyubComponent final : public sensor::Sensor, public Component, public uart::UARTDevice {
  public:
-  // Nothing really public.
-
-  // ========== INTERNAL METHODS ==========
   void loop() override;
   void dump_config() override;
 

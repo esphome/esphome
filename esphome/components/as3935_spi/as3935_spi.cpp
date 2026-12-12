@@ -21,10 +21,8 @@ void SPIAS3935Component::write_register(uint8_t reg, uint8_t mask, uint8_t bits,
   write_reg &= (~mask);
   write_reg |= (bits << start_pos);
 
-  this->enable();
-  this->write_byte(reg);
-  this->write_byte(write_reg);
-  this->disable();
+  // This class's own read_register/write_register hide the SPIDevice helpers
+  SPIDevice::write_register(reg, write_reg);
 }
 
 uint8_t SPIAS3935Component::read_register(uint8_t reg) {
@@ -34,8 +32,7 @@ uint8_t SPIAS3935Component::read_register(uint8_t reg) {
   value = this->read_byte();
   // According to datsheet, the chip select must be written HIGH, LOW, HIGH
   // to correctly end the READ command.
-  this->cs_->digital_write(true);
-  this->cs_->digital_write(false);
+  pulse_pin(this->cs_, true);
   this->disable();
   ESP_LOGV(TAG, "read_register_: %d", value);
   return value;

@@ -343,9 +343,9 @@ class ThermostatClimate final : public climate::Climate, public Component {
   bool humidification_required_();
 
   void dump_preset_config_(const char *preset_name, const ThermostatClimateTargetTempConfig &config);
-  /// Copies of table entries; the tables live in PROGMEM and hold byte-sized fields.
-  PresetEntry preset_entry_(uint8_t index) const;
-  CustomPresetEntry custom_preset_entry_(uint8_t index) const;
+  /// Table entries; the tables live in PROGMEM and hold byte-sized fields.
+  progmem_ref_t<PresetEntry> preset_entry_(uint8_t index) const;
+  progmem_ref_t<CustomPresetEntry> custom_preset_entry_(uint8_t index) const;
 
   /// Minimum allowable duration in seconds for action timers
   const uint8_t min_timer_duration_{1};

@@ -11,9 +11,12 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 from esphome import codegen as cg, const, cpp_helpers as ch, cpp_types as ct
-from esphome.core import CoroPriority, coroutine_with_priority
+from esphome.core import ID, CoroPriority, coroutine_with_priority
+from esphome.coroutine import FakeAwaitable
 from esphome.cpp_generator import MockObj
 from esphome.cpp_helpers import ComponentSourcePool, register_component_source
+from esphome.types import ConfigType
+from tests.testing_helpers import get_define_value
 
 
 @pytest.mark.asyncio
@@ -34,7 +37,7 @@ async def test_register_component(monkeypatch):
     app_mock = Mock(register_component_=Mock(return_value=var))
     monkeypatch.setattr(ch, "App", app_mock)
 
-    core_mock = Mock(component_ids=["foo.bar"], data={})
+    core_mock = Mock(component_ids=["foo.bar"])
     monkeypatch.setattr(ch, "CORE", core_mock)
 
     add_mock = Mock()
@@ -71,7 +74,7 @@ async def test_register_component__with_setup_priority(monkeypatch):
     app_mock = Mock(register_component_=Mock(return_value=var))
     monkeypatch.setattr(ch, "App", app_mock)
 
-    core_mock = Mock(component_ids=["foo.bar"], data={})
+    core_mock = Mock(component_ids=["foo.bar"])
     monkeypatch.setattr(ch, "CORE", core_mock)
 
     add_mock = Mock()
@@ -93,15 +96,14 @@ async def test_register_component__with_setup_priority(monkeypatch):
     assert core_mock.component_ids == []
 
 
-def test_register_component_source_empty_name(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(ch, "CORE", Mock(data={}))
+def test_register_component_source_empty_name() -> None:
     assert register_component_source("") == 0
 
 
 def test_register_component_source_deduplicates(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(ch, "CORE", Mock(data={}))
+    monkeypatch.setattr(ch, "CORE", Mock())  # swallows the table job
     idx1 = register_component_source("wifi")
     idx2 = register_component_source("api")
     idx3 = register_component_source("wifi")
@@ -136,7 +138,6 @@ async def test_generate_component_source_table_empty_pool(
     """Test that _generate_component_source_table does nothing with an empty pool."""
     from esphome.cpp_helpers import _generate_component_source_table
 
-    monkeypatch.setattr(ch, "CORE", Mock(data={}))
     add_global_mock = Mock()
     monkeypatch.setattr(ch, "add_global", add_global_mock)
     await _generate_component_source_table()
@@ -151,9 +152,8 @@ def test_register_component_source_overflow_warns(
         sources={f"comp_{i}": i + 1 for i in range(0xFF)},
         table_registered=True,
     )
-    monkeypatch.setattr(
-        ch, "CORE", Mock(data={ch._COMPONENT_SOURCE_DOMAIN: pool}, testing_mode=False)
-    )
+    ch.CORE.data[ch._COMPONENT_SOURCE_DOMAIN] = pool
+    monkeypatch.setattr(ch.CORE, "testing_mode", False)
     with caplog.at_level(logging.WARNING):
         idx = register_component_source("overflow_component")
     assert idx == 0
@@ -169,21 +169,12 @@ def test_register_component_source_overflow_suppressed_in_testing_mode(
         sources={f"comp_{i}": i + 1 for i in range(0xFF)},
         table_registered=True,
     )
-    monkeypatch.setattr(
-        ch, "CORE", Mock(data={ch._COMPONENT_SOURCE_DOMAIN: pool}, testing_mode=True)
-    )
+    ch.CORE.data[ch._COMPONENT_SOURCE_DOMAIN] = pool
+    monkeypatch.setattr(ch.CORE, "testing_mode", True)
     with caplog.at_level(logging.WARNING):
         idx = register_component_source("overflow_component")
     assert idx == 0
     assert "Too many unique component source names" not in caplog.text
-
-
-def _define_value(name: str) -> str | None:
-    for define in ch.CORE.defines:
-        if define.name == name:
-            # Values are codegen expressions (IntLiteral); compare rendered.
-            return str(define.value)
-    return None
 
 
 def test_slot_counter_emits_requested_count() -> None:
@@ -192,7 +183,7 @@ def test_slot_counter_emits_requested_count() -> None:
     request()
     request()
     ch.CORE.flush_tasks()
-    assert _define_value("TEST_SLOT_COUNT") == "2"
+    assert get_define_value("TEST_SLOT_COUNT") == "2"
 
 
 def test_slot_counter_keyed_emits_largest_count() -> None:
@@ -205,7 +196,7 @@ def test_slot_counter_keyed_emits_largest_count() -> None:
     request("rx_b")
     assert ch.get_slot_count("TEST_SLOT_COUNT_KEYED") == 3
     ch.CORE.flush_tasks()
-    assert _define_value("TEST_SLOT_COUNT_KEYED") == "3"
+    assert get_define_value("TEST_SLOT_COUNT_KEYED") == "3"
 
 
 def test_slot_counter_rejects_mixed_keyed_and_unkeyed_requests() -> None:
@@ -224,7 +215,7 @@ def test_slot_counter_without_requests_emits_nothing() -> None:
     """No requests, no job, no define — the guarded storage compiles out."""
     ch.slot_counter("TEST_SLOT_COUNT_UNUSED")
     ch.CORE.flush_tasks()
-    assert _define_value("TEST_SLOT_COUNT_UNUSED") is None
+    assert get_define_value("TEST_SLOT_COUNT_UNUSED") is None
 
 
 def test_slot_counter_request_from_final_job_still_emits() -> None:
@@ -239,7 +230,7 @@ def test_slot_counter_request_from_final_job_still_emits() -> None:
 
     ch.CORE.add_job(late_requester)
     ch.CORE.flush_tasks()
-    assert _define_value("TEST_SLOT_COUNT_LATE") == "1"
+    assert get_define_value("TEST_SLOT_COUNT_LATE") == "1"
 
 
 def test_slot_counter_request_after_emit_raises() -> None:
@@ -248,9 +239,114 @@ def test_slot_counter_request_after_emit_raises() -> None:
     request = ch.slot_counter("TEST_SLOT_COUNT_TOO_LATE")
     request()
     ch.CORE.flush_tasks()
-    assert _define_value("TEST_SLOT_COUNT_TOO_LATE") == "1"
+    assert get_define_value("TEST_SLOT_COUNT_TOO_LATE") == "1"
     with pytest.raises(ValueError, match="TEST_SLOT_COUNT_TOO_LATE"):
         request()
+
+
+def _component_var(id_: str, cpp_type: str = "foo::Bar") -> Mock:
+    base = Mock()
+    base.__str__ = lambda self: id_
+    base.type = Mock()
+    base.type.__str__ = lambda self: cpp_type
+    return Mock(base=base)
+
+
+def _looping_count_statement() -> str:
+    lines = [
+        str(s)
+        for s in ch.CORE.global_statements
+        if "constexpr size_t ESPHOME_LOOPING_COMPONENT_COUNT" in str(s)
+    ]
+    assert len(lines) == 1
+    return lines[0]
+
+
+@pytest.fixture
+def stub_component_codegen(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep the real CORE (jobs, defines) but skip emitting C++ statements."""
+    monkeypatch.setattr(ch, "add", Mock())
+    monkeypatch.setattr(ch, "App", Mock())
+
+
+@pytest.mark.usefixtures("stub_component_codegen")
+@pytest.mark.parametrize(
+    ("declared", "registered", "expected"),
+    [
+        ({"comp_a", "comp_b", "declared_only"}, ["comp_a", "comp_b"], "2"),
+        ({"declared_only"}, [], "0"),
+    ],
+)
+def test_component_count_skips_unregistered_ids(
+    declared: set[str], registered: list[str], expected: str
+) -> None:
+    """An id declared with a Component type but never registered takes no slot."""
+    ch.CORE.component_ids.update(declared)
+
+    async def registrar() -> None:
+        for id_ in registered:
+            await ch.register_component(_component_var(id_), {})
+
+    ch.CORE.add_job(ch.add_component_counts)
+    ch.CORE.add_job(registrar)
+    ch.CORE.flush_tasks()
+    assert get_define_value("ESPHOME_COMPONENT_COUNT") == expected
+
+
+@pytest.mark.usefixtures("stub_component_codegen")
+def test_looping_component_count_without_components_is_zero() -> None:
+    """With no components the constexpr is still valid C++ (`= 0;`, not `= ;`)."""
+    ch.CORE.add_job(ch.add_component_counts)
+    ch.CORE.flush_tasks()
+    rhs = _looping_count_statement().split("=", 1)[1]
+    assert rhs.replace("\\\n", "").strip() == "0;"
+    # The storage is sized at least 1 so a zero count is not a zero-length array
+    assert any(
+        "static Component *looping_components_storage[std::max<size_t>(ESPHOME_LOOPING_COMPONENT_COUNT, 1)];"
+        in str(s)
+        for s in ch.CORE.global_statements
+    )
+
+
+@pytest.mark.usefixtures("stub_component_codegen")
+def test_component_counts_include_final_and_waiting_registrations() -> None:
+    """Registrations from FINAL jobs, and from tasks that waited long enough
+    to sink below FINAL, land in both counts before they are emitted."""
+    ch.CORE.component_ids.update({"final_comp", "slow_comp", "slow_comp_2"})
+
+    @coroutine_with_priority(CoroPriority.FINAL)
+    async def final_registrar() -> None:
+        await ch.register_component(_component_var("final_comp", "foo::Final"), {})
+
+    async def slow_registrar() -> None:
+        # Each yield lowers the task's priority by one, 1500 puts it below FINAL.
+        for _ in range(1500):
+            await FakeAwaitable(iter([None]))
+        await ch.register_component(_component_var("slow_comp", "foo::Slow"), {})
+        await ch.register_component(_component_var("slow_comp_2", "foo::Slow"), {})
+
+    ch.CORE.add_job(ch.add_component_counts)
+    ch.CORE.add_job(final_registrar)
+    ch.CORE.add_job(slow_registrar)
+    ch.CORE.flush_tasks()
+    assert get_define_value("ESPHOME_COMPONENT_COUNT") == "3"
+    # Summed per type, so each type is checked once at compile time.
+    looping = _looping_count_statement()
+    assert "(1 * HasLoopOverride<foo::Final>::value)" in looping
+    assert "(2 * HasLoopOverride<foo::Slow>::value)" in looping
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("stub_component_codegen")
+async def test_component_count_register_after_emit_raises() -> None:
+    """A registration after the counts were emitted would be dropped from
+    App.components_ at run time, so it fails loudly and leaves the id alone."""
+    ch.CORE.component_ids.add("too_late")
+    ch.CORE.add_job(ch.add_component_counts)
+    ch.CORE.flush_tasks()
+    with pytest.raises(ValueError, match="after ESPHOME_COMPONENT_COUNT"):
+        await ch.register_component(_component_var("too_late"), {})
+    assert "too_late" in ch.CORE.component_ids
 
 
 def _load_module(
@@ -271,21 +367,26 @@ def _load_module(
         # register_component looks for the source; an async one is still on the stack.
         ("def new_component(config):\n    return ", "fake_dev"),
         ("async def new_component(config):\n    return await ", "fake_bus"),
+        # No bus: the device calls cg.new_component itself.
+        (None, "fake_dev"),
     ],
 )
 @pytest.mark.asyncio
-async def test_new_bus_component_source_is_the_caller(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, wrapper: str, expected: str
+async def test_new_component_source_is_the_caller(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, wrapper: str | None, expected: str
 ) -> None:
-    bus = _load_module(
-        monkeypatch,
-        "esphome.components.fake_bus",
-        tmp_path / "fake_bus.py",
-        "from esphome import cpp_helpers as ch\n"
-        "async def register_device(var, config):\n"
-        "    pass\n"
-        f"{wrapper}ch.new_bus_component(register_device, config)\n",
-    )
+    if wrapper is None:
+        new_component = cg.new_component
+    else:
+        new_component = _load_module(
+            monkeypatch,
+            "esphome.components.fake_bus",
+            tmp_path / "fake_bus.py",
+            "from esphome import cpp_helpers as ch\n"
+            "async def register_device(var, config):\n"
+            "    pass\n"
+            f"{wrapper}ch.new_bus_component(register_device, config)\n",
+        ).new_component
     dev = _load_module(
         monkeypatch,
         "esphome.components.fake_dev",
@@ -293,18 +394,36 @@ async def test_new_bus_component_source_is_the_caller(
         "async def to_code(new_component, config):\n"
         "    return await new_component(config)\n",
     )
-    base = Mock()
-    base.__str__ = lambda self: "foo.bar"
-    var = Mock(base=base)
+    var = _component_var("foo.bar")
     monkeypatch.setattr(ch, "new_Pvariable", Mock(return_value=var))
-    monkeypatch.setattr(ch, "CORE", Mock(component_ids=["foo.bar"], data={}))
+    monkeypatch.setattr(ch, "CORE", Mock(component_ids=["foo.bar"]))
     monkeypatch.setattr(ch, "add", Mock())
     monkeypatch.setattr(ch, "App", Mock())
     source = Mock(return_value=1)
     monkeypatch.setattr(ch, "register_component_source", source)
-    result = await dev.to_code(bus.new_component, {const.CONF_ID: "foo.bar"})
+    result = await dev.to_code(new_component, {const.CONF_ID: "foo.bar"})
     assert result is var
     source.assert_called_once_with(expected)
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "used_key"),
+    [({}, const.CONF_ID), ({"id_key": const.CONF_OUTPUT_ID}, const.CONF_OUTPUT_ID)],
+)
+@pytest.mark.asyncio
+async def test_new_component_id_key(
+    monkeypatch: pytest.MonkeyPatch, kwargs: dict[str, str], used_key: str
+) -> None:
+    config = {const.CONF_ID: "light.state", const.CONF_OUTPUT_ID: "light.output"}
+    var = _component_var(config[used_key])
+    new_pvariable = Mock(return_value=var)
+    monkeypatch.setattr(ch, "new_Pvariable", new_pvariable)
+    register = AsyncMock(return_value=var)
+    monkeypatch.setattr(ch, "register_component", register)
+    result = await ch.new_component(config, 1, 2, **kwargs)
+    assert result is var
+    new_pvariable.assert_called_once_with(config[used_key], 1, 2)
+    register.assert_awaited_once_with(var, config)
 
 
 @pytest.mark.asyncio
@@ -374,7 +493,7 @@ def _register_component_mocks(monkeypatch: pytest.MonkeyPatch) -> tuple[Mock, Mo
     var = Mock(base=base)
     app_mock = Mock(register_component_=Mock(return_value=var))
     monkeypatch.setattr(ch, "App", app_mock)
-    monkeypatch.setattr(ch, "CORE", Mock(component_ids=["foo.bar"], data={}))
+    monkeypatch.setattr(ch, "CORE", Mock(component_ids=["foo.bar"]))
     monkeypatch.setattr(ch, "add", Mock())
     return var, app_mock
 
@@ -437,27 +556,27 @@ def test_slot_list_sizes_for_the_busiest_hub() -> None:
     ]
     assert ch.get_slot_count("TEST_SLOT_LIST_COUNT") == 3
     _emit_slot_lists({"wiegand": []})
-    assert _define_value("TEST_SLOT_LIST_COUNT") == "3"
+    assert get_define_value("TEST_SLOT_LIST_COUNT") == "3"
 
 
 def test_slot_list_without_registrations_emits_zero() -> None:
     """A hub in the build that nothing registered into still gets its define, as 0."""
     ch.slot_list("TEST_SLOT_LIST_EMPTY", "register_listener", "wiegand")
     _emit_slot_lists({"wiegand": []})
-    assert _define_value("TEST_SLOT_LIST_EMPTY") == "0"
+    assert get_define_value("TEST_SLOT_LIST_EMPTY") == "0"
 
 
 def test_slot_list_of_a_domain_not_in_the_build_emits_nothing() -> None:
     ch.slot_list("TEST_SLOT_LIST_UNUSED", "register_listener", "rc522")
     _emit_slot_lists({"wiegand": []})
-    assert _define_value("TEST_SLOT_LIST_UNUSED") is None
+    assert get_define_value("TEST_SLOT_LIST_UNUSED") is None
 
 
 def test_slot_list_of_a_platform_domain_follows_the_platform() -> None:
     """A hub that is a platform (display: - platform: nextion) is built with it."""
     ch.slot_list("TEST_SLOT_LIST_PLATFORM", "register_listener", "uart")
     _emit_slot_lists({"binary_sensor": [{"platform": "uart"}]})
-    assert _define_value("TEST_SLOT_LIST_PLATFORM") == "0"
+    assert get_define_value("TEST_SLOT_LIST_PLATFORM") == "0"
 
 
 def test_slot_list_keeps_a_define_set_by_hand() -> None:
@@ -526,7 +645,7 @@ def test_hub_function_without_items_emits_nothing() -> None:
     ch.CORE.flush_tasks()
     assert _after_includes() == []
     assert _main() == []
-    assert _define_value("USE_HUB_STATUS") is None
+    assert get_define_value("USE_HUB_STATUS") is None
 
 
 def test_hub_functions_on_one_hub_stay_apart() -> None:
@@ -631,3 +750,164 @@ def test_hub_functions_with_one_name_on_one_hub_raise() -> None:
         ValueError, match="two functions named esphome__hub_a__status_fn"
     ):
         ch.CORE.flush_tasks()
+
+
+@pytest.mark.parametrize(
+    ("mask", "on"),
+    [(0x01, (1,)), (0x01, (0,)), (0x03, (1,)), (0x07, (1, 2, 3, 4, 5, 6))],
+)
+def test_register_field_is_on_matches_the_on_values(
+    mask: int, on: tuple[int, ...]
+) -> None:
+    """The generated test, also valid Python, is true for exactly the field values in on."""
+    field = cg.RegisterField(register=0, shift=2, mask=mask, on=on)
+    expr = str(field.is_on(MockObj("status")))
+    for value in range(256):
+        result = eval(expr, {"__builtins__": {}}, {"status": [value]})  # noqa: S307
+        assert (result != 0) == (((value >> 2) & mask) in on), value
+
+
+def test_register_field_is_on_reads_a_set_bit_directly() -> None:
+    """Only a one-bit field that is on at 1 skips the bitmap."""
+    status = MockObj("status")
+    one_bit = cg.RegisterField(register=1, shift=3)
+    assert str(one_bit.is_on(status)) == "((status[1] >> 3) & 0x01)"
+    two_bit = cg.RegisterField(register=1, shift=3, mask=0x03)
+    assert str(two_bit.is_on(status)) == "((0b0010 >> ((status[1] >> 3) & 0x03)) & 1)"
+    assert str(cg.RegisterField(register=2).shifted(status)) == "(status[2] >> 0)"
+
+
+@pytest.mark.parametrize(("mask", "on"), [(0x01, (2,)), (0x03, (4,))])
+def test_register_field_rejects_values_outside_the_field(
+    mask: int, on: tuple[int, ...]
+) -> None:
+    """An on value outside the field would be an undefined C++ shift."""
+    with pytest.raises(ValueError, match="a value of the field"):
+        cg.RegisterField(register=0, mask=mask, on=on)
+
+
+def test_register_field_wide_mask_is_text_only() -> None:
+    """A text field can be 6 bits wide; only the binary bitmap is limited to 0x1F."""
+    field = cg.RegisterField(register=0, mask=0x3F)
+    assert str(field.shifted(MockObj("status"))) == "(status[0] >> 0)"
+    with pytest.raises(ValueError, match="at most 0x1F"):
+        field.is_on(MockObj("status"))
+
+
+def test_add_table_on_change_declares_last_and_publishes() -> None:
+    """Each text sensor gets its own 0xFF-initialised last value and one call; fallback defaults to the last string."""
+    from esphome.components import text_sensor
+
+    fn = _status_function()
+    status = fn.param("status")
+    table = cg.esphome_ns.namespace("hub").namespace("HubStrings")
+    hub = cg.MockObj("hub_a", "->")
+    text_sensor.add_table_on_change(
+        fn,
+        hub,
+        MockObj("tx_a"),
+        status,
+        cg.RegisterField(register=0, mask=0x03),
+        table=table,
+    )
+    text_sensor.add_table_on_change(
+        fn,
+        hub,
+        MockObj("tx_b"),
+        status,
+        cg.RegisterField(register=1, shift=4, mask=0x07),
+        table=table,
+        first=8,
+        fallback=5,
+    )
+    ch.CORE.flush_tasks()
+    assert _after_includes() == [
+        (
+            "static void esphome__hub_a__status_fn(const hub::Regs & esphome__arg_status) {\n"
+            "  static uint8_t esphome__tx_a__last = 0xFF;\n"
+            "  text_sensor::publish_table_on_change<hub::HubStrings, 0x03, hub::HubStrings::LAST_INDEX>("
+            "::tx_a, esphome__tx_a__last, (esphome__arg_status[0] >> 0), 0);\n"
+            "  static uint8_t esphome__tx_b__last = 0xFF;\n"
+            "  text_sensor::publish_table_on_change<hub::HubStrings, 0x07, 5>("
+            "::tx_b, esphome__tx_b__last, (esphome__arg_status[1] >> 4), 8);\n}"
+        )
+    ]
+
+
+def test_add_table_on_change_rejects_an_index_past_255() -> None:
+    """The C++ index is a uint8_t, so first + mask past 255 would wrap round the fallback."""
+    from esphome.components import text_sensor
+
+    fn = _status_function()
+    table = cg.esphome_ns.namespace("hub").namespace("HubStrings")
+    with pytest.raises(ValueError, match="past the 255 string index"):
+        text_sensor.add_table_on_change(
+            fn,
+            cg.MockObj("hub_a", "->"),
+            MockObj("tx_a"),
+            fn.param("status"),
+            cg.RegisterField(register=0, mask=0x1F),
+            table=table,
+            first=240,
+        )
+
+
+@pytest.mark.asyncio
+async def test_publish_children_publishes_only_configured_children() -> None:
+    """Each configured child publishes its state in states order."""
+    fn = _status_function()
+    status = fn.param("status")
+    hub = cg.MockObj("hub_a", "->")
+
+    async def sub_entities(key: str, _: None) -> MockObj | None:
+        return None if key == "absent" else MockObj(f"bs_{key}", "->")
+
+    await fn.publish_children(
+        hub, sub_entities, {"b": status[1], "absent": status[2], "a": status[0]}
+    )
+    ch.CORE.flush_tasks()
+    assert _after_includes() == [
+        (
+            "static void esphome__hub_a__status_fn(const hub::Regs & esphome__arg_status) {\n"
+            "  ::bs_b->publish_state(esphome__arg_status[1]);\n"
+            "  ::bs_a->publish_state(esphome__arg_status[0]);\n}"
+        )
+    ]
+
+
+async def _emit_component(
+    create: Callable[[ConfigType], Awaitable[MockObj]], *args: Any
+) -> tuple[MockObj, list[str]]:
+    """Run ``create`` on a fresh CORE and return the var and the statements it added."""
+    ch.CORE.reset()
+    id_ = ID("comp", is_declaration=True, type=ct.Component)
+    ch.CORE.component_ids.add("comp")
+    var = await create({const.CONF_ID: id_, const.CONF_SETUP_PRIORITY: 800.0}, *args)
+    statements = [str(s) for s in ch.CORE.main_statements]
+    ch.CORE.flush_tasks()  # run the source table job register_component queued
+    return var, statements
+
+
+async def _two_line_form(config: ConfigType, *args: Any) -> MockObj:
+    var = cg.new_Pvariable(config[const.CONF_ID], *args)
+    await cg.register_component(var, config)
+    return var
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "args",
+    [
+        (),
+        (42, cg.RawExpression("&foo")),
+        (cg.TemplateArguments(cg.uint8),),
+    ],
+    ids=["no-args", "ctor-args", "template-args"],
+)
+async def test_new_component_matches_two_line_form(args: tuple[Any, ...]) -> None:
+    expected_var, expected = await _emit_component(_two_line_form, *args)
+    var, statements = await _emit_component(cg.new_component, *args)
+    assert statements == expected
+    assert str(var) == str(expected_var)
+    assert str(var.base.type) == str(expected_var.base.type)
+    assert any("App.register_component_(comp" in s for s in statements)

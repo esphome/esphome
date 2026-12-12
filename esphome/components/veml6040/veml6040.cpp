@@ -49,10 +49,10 @@ void VEML6040Component::dump_config() {
                 this->integration_time_ms_(), this->glass_attenuation_factor_, this->color_temperature_offset_);
   LOG_I2C_DEVICE(this);
   LOG_UPDATE_INTERVAL(this);
-  LOG_SENSOR("  ", "Red channel", this->red_sensor_);
-  LOG_SENSOR("  ", "Green channel", this->green_sensor_);
-  LOG_SENSOR("  ", "Blue channel", this->blue_sensor_);
-  LOG_SENSOR("  ", "White channel", this->white_sensor_);
+  LOG_SENSOR("  ", "Red channel", this->red_channel_sensor_);
+  LOG_SENSOR("  ", "Green channel", this->green_channel_sensor_);
+  LOG_SENSOR("  ", "Blue channel", this->blue_channel_sensor_);
+  LOG_SENSOR("  ", "White channel", this->white_channel_sensor_);
   LOG_SENSOR("  ", "Illuminance", this->illuminance_sensor_);
   LOG_SENSOR("  ", "Color temperature", this->color_temperature_sensor_);
 }
@@ -68,10 +68,10 @@ void VEML6040Component::update() {
 
   ESP_LOGV(TAG, "Counts: red=%u green=%u blue=%u white=%u", red, green, blue, white);
 
-  PUBLISH_STATE(this->red_sensor_, red);
-  PUBLISH_STATE(this->green_sensor_, green);
-  PUBLISH_STATE(this->blue_sensor_, blue);
-  PUBLISH_STATE(this->white_sensor_, white);
+  PUBLISH_STATE(this->red_channel_sensor_, red);
+  PUBLISH_STATE(this->green_channel_sensor_, green);
+  PUBLISH_STATE(this->blue_channel_sensor_, blue);
+  PUBLISH_STATE(this->white_channel_sensor_, white);
 
   const bool saturated = red == MAX_COUNTS || green == MAX_COUNTS || blue == MAX_COUNTS;
   if (saturated) {

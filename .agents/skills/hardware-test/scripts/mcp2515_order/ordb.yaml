@@ -1,0 +1,23 @@
+# Node B: checks the order of the Pico's frames per phase and logs one CHK line per phase.
+substitutions:
+  name: mcp-order-b
+packages:
+  c3: !include c3.yaml
+esphome:
+  includes:
+    - ordb.hpp
+canbus:
+  - id: !extend can_bus
+    rx_queue_len: 512
+    max_frames_per_loop: 400
+    on_frame:
+      - can_id: 0x200
+        then:
+          - lambda: ordb::on_data(x);
+      - can_id: 0x300
+        can_id_mask: 0x7F0
+        then:
+          - lambda: ordb::on_data(x);
+      - can_id: 0x7F1
+        then:
+          - lambda: ordb::on_ctl(id(can_bus), x);
