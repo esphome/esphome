@@ -1,6 +1,7 @@
 #include "file_log.h"
 #ifdef USE_FILE_LOG
 
+#include <algorithm>
 #include <cinttypes>
 #include <cstdio>
 #include <cstring>
@@ -14,7 +15,6 @@ namespace esphome::file {
 
 ESPHOME_LOG_TAG(TAG, "file.log");
 
-static constexpr uint32_t SYNC_INTERVAL_MS = 1000;
 static constexpr char SECRET_BEGIN[] = ESPHOME_LOG_SECRET_BEGIN;
 static constexpr char SECRET_END[] = ESPHOME_LOG_SECRET_END;
 static constexpr size_t SECRET_BEGIN_LEN = sizeof(SECRET_BEGIN) - 1;
@@ -26,29 +26,32 @@ static bool at_marker(const char *text, size_t remaining, const char *marker, si
   return remaining >= marker_len && memcmp(text, marker, marker_len) == 0;
 }
 
-void LogLineWriter::append(const char *data, size_t len) {
+bool FileLog::append_(const char *data, size_t len) {
   while (len != 0) {
-    if (this->pos_ == sizeof(this->buf_))
-      this->flush_();
+    if (this->pos_ == sizeof(this->buf_) && !this->write_buffer_())
+      return false;
     const size_t count = std::min(len, sizeof(this->buf_) - this->pos_);
     memcpy(this->buf_ + this->pos_, data, count);
     this->pos_ += count;
     data += count;
     len -= count;
   }
+  return true;
 }
 
-void LogLineWriter::append_message(const char *message, size_t len) {
+bool FileLog::append_message_(const char *message, size_t len) {
   size_t i = 0;
   while (i < len) {
     const char *escape = static_cast<const char *>(memchr(message + i, '\033', len - i));
     const size_t run = escape == nullptr ? len - i : static_cast<size_t>(escape - (message + i));
-    this->append(message + i, run);
+    if (!this->append_(message + i, run))
+      return false;
     i += run;
     if (i == len)
       break;
     if (at_marker(message + i, len - i, SECRET_BEGIN, SECRET_BEGIN_LEN)) {
-      this->append(REDACTED, sizeof(REDACTED) - 1);
+      if (!this->append_(REDACTED, sizeof(REDACTED) - 1))
+        return false;
       i += SECRET_BEGIN_LEN;
       while (i < len && !at_marker(message + i, len - i, SECRET_END, SECRET_END_LEN))
         i++;
@@ -65,19 +68,26 @@ void LogLineWriter::append_message(const char *message, size_t len) {
         i++;
     }
   }
+  return true;
 }
 
-void LogLineWriter::flush_() {
-  if (this->pos_ != 0 && this->written_ >= 0) {
-    const int32_t written = this->file_.write(this->buf_, this->pos_);
-    this->written_ = written == static_cast<int32_t>(this->pos_) ? this->written_ + written : -1;
+bool FileLog::write_buffer_() {
+  if (this->pos_ == 0)
+    return true;
+  this->writing_ = true;
+  bool ok = this->log_ || this->open_();
+  if (ok) {
+    ok = this->log_.write(this->buf_, this->pos_) == static_cast<int32_t>(this->pos_);
+    if (ok) {
+      this->size_ += this->pos_;
+      this->unsynced_ = true;
+    } else {
+      this->log_.close();
+    }
   }
   this->pos_ = 0;
-}
-
-int32_t LogLineWriter::finish() {
-  this->flush_();
-  return this->written_;
+  this->writing_ = false;
+  return ok;
 }
 
 void FileLog::setup() {
@@ -85,54 +95,59 @@ void FileLog::setup() {
       this, [](void *self, uint8_t level, const char *tag, const char *message, size_t len) {
         static_cast<FileLog *>(self)->on_log(level, tag, message, len);
       });
-  this->set_interval(SYNC_INTERVAL_MS, [this]() { this->sync(); });
+  this->set_interval(this->sync_interval_ms_, [this]() { this->sync(); });
 }
 
 void FileLog::dump_config() {
   ESP_LOGCONFIG(TAG,
                 "Log file:\n"
                 "  Path: %s\n"
-                "  Level: %s",
-                this->file_->get_path(), LOG_STR_ARG(logger::LogLevelStrings::get_log_str(this->level_)));
+                "  Level: %s\n"
+                "  Sync interval: %" PRIu32 " ms",
+                this->file_->get_path(), LOG_STR_ARG(logger::LogLevelStrings::get_log_str(this->level_)),
+                this->sync_interval_ms_);
   if (this->max_size_ != 0) {
     ESP_LOGCONFIG(TAG, "  Max size: %" PRIu32 " bytes", this->max_size_);
   }
 }
 
-void FileLog::on_shutdown() { this->log_.close(); }
-
-void FileLog::sync() {
-  if (!this->unsynced_ || !this->log_)
-    return;
-  // Set before the warning, whose log line is written to this file
-  this->unsynced_ = this->log_.sync() != filesystem::FsError::FS_ERROR_NONE;
-  this->status_comm_result(!this->unsynced_, LOG_STR("Sync of the log file failed"));
+void FileLog::on_shutdown() {
+  this->write_buffer_();
+  this->log_.close();
 }
 
-// Logs from this component are dropped by the logger while a line is written, so failures here are silent
+void FileLog::release_() {
+  this->write_buffer_();
+  this->log_.close();
+}
+
+void FileLog::sync() {
+  if (this->pos_ == 0 && !this->unsynced_)
+    return;
+  bool ok = this->write_buffer_();
+  if (this->unsynced_ && this->log_) {
+    // Set before the warning, whose log line goes to this file
+    this->unsynced_ = this->log_.sync() != filesystem::FsError::FS_ERROR_NONE;
+    ok = ok && !this->unsynced_;
+  }
+  this->status_comm_result(ok, LOG_STR("Writing the log file failed"));
+}
+
+// Logs from this component are dropped by the logger while a line is handled, so failures here are silent
 void FileLog::on_log(uint8_t level, const char *tag, const char *message, size_t len) {
-  if (level > this->level_)
+  if (level > this->level_ || this->writing_)
     return;
   if (!this->log_ && !this->open_())
     return;
-  if (this->max_size_ != 0 && this->size_ >= this->max_size_) {
+  if (this->max_size_ != 0 && this->size_ + this->pos_ >= this->max_size_) {
+    this->write_buffer_();
     this->rotate_();
     if (!this->log_ && !this->open_())
       return;
   }
   char stamp[32];
-  LogLineWriter writer(this->log_);
-  writer.append(stamp, this->write_timestamp_(stamp, sizeof(stamp)));
-  writer.append_message(message, len);
-  writer.append("\n", 1);
-  const int32_t written = writer.finish();
-  if (written < 0) {
-    // Opened again for the next line, after the media came back or space was freed
-    this->log_.close();
-    return;
-  }
-  this->size_ += static_cast<uint32_t>(written);
-  this->unsynced_ = true;
+  if (this->append_(stamp, this->write_timestamp_(stamp, sizeof(stamp))) && this->append_message_(message, len))
+    this->append_("\n", 1);
 }
 
 bool FileLog::open_() {
