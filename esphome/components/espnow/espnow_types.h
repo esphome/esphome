@@ -20,6 +20,14 @@ extern "C" {
 
 namespace esphome::espnow {
 
+// PHY rate for frames sent to a peer (set from YAML, mapped in espnow_platform_esp32.cpp). Only ESP32 can change
+// it; the LR rates need long_range on both ends.
+enum class ESPNowDataRate : uint8_t {
+  RATE_1M = 0,  // 802.11b 1 Mbit/s, the ESP-NOW default
+  LR_500K,      // Espressif Long Range 500 kbit/s
+  LR_250K,      // Espressif Long Range 250 kbit/s
+};
+
 struct WifiPacketRxControl {
   int8_t rssi;         // Received Signal Strength Indicator (RSSI) of packet, unit: dBm
   uint32_t timestamp;  // Timestamp in microseconds when the packet was received, precise only if modem sleep or

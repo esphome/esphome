@@ -7,6 +7,7 @@
 #include <esp_idf_version.h>
 #include <esp_now.h>
 #include <esp_wifi.h>
+#include <soc/soc_caps.h>  // SOC_WIFI_SUPPORT_5G
 
 #include <cstring>
 
@@ -88,6 +89,57 @@ esp_err_t del_peer(const uint8_t *mac) { return esp_now_del_peer(mac); }
 
 // Peers are added on channel 0, which ESP-IDF treats as whatever channel the radio is on
 void rebind_peers() {}
+
+#ifdef USE_ESPNOW_LONG_RANGE
+// Only used without the wifi component, which otherwise applies LR itself before it starts. With no access point
+// link to keep, a fixed 802.11b/g/n + LR set is fine (it is also what the ESP-IDF ESP-NOW example uses).
+esp_err_t enable_long_range() {
+#ifdef SOC_WIFI_SUPPORT_5G
+  // esp_wifi_set_protocol() fails in the default dual-band mode; LR only exists on 2.4 GHz
+  wifi_protocols_t protocols{};
+  esp_err_t err = esp_wifi_get_protocols(WIFI_IF_STA, &protocols);
+  if (err != ESP_OK)
+    return err;
+  protocols.ghz_2g = WIFI_PROTOCOL_11B | WIFI_PROTOCOL_11G | WIFI_PROTOCOL_11N | WIFI_PROTOCOL_LR;
+  return esp_wifi_set_protocols(WIFI_IF_STA, &protocols);
+#else
+  return esp_wifi_set_protocol(WIFI_IF_STA,
+                               WIFI_PROTOCOL_11B | WIFI_PROTOCOL_11G | WIFI_PROTOCOL_11N | WIFI_PROTOCOL_LR);
+#endif
+}
+
+bool long_range_active() {
+#ifdef SOC_WIFI_SUPPORT_5G
+  wifi_protocols_t protocols{};
+  return esp_wifi_get_protocols(WIFI_IF_STA, &protocols) == ESP_OK && (protocols.ghz_2g & WIFI_PROTOCOL_LR);
+#else
+  uint8_t protocol = 0;
+  return esp_wifi_get_protocol(WIFI_IF_STA, &protocol) == ESP_OK && (protocol & WIFI_PROTOCOL_LR);
+#endif
+}
+#endif
+
+#ifdef USE_ESPNOW_DATA_RATE
+esp_err_t set_peer_rate(const uint8_t *mac, ESPNowDataRate rate) {
+  esp_now_rate_config_t config = {};
+  switch (rate) {
+    case ESPNowDataRate::LR_500K:
+      config.phymode = WIFI_PHY_MODE_LR;
+      config.rate = WIFI_PHY_RATE_LORA_500K;
+      break;
+    case ESPNowDataRate::LR_250K:
+      config.phymode = WIFI_PHY_MODE_LR;
+      config.rate = WIFI_PHY_RATE_LORA_250K;
+      break;
+    case ESPNowDataRate::RATE_1M:
+    default:
+      config.phymode = WIFI_PHY_MODE_11B;
+      config.rate = WIFI_PHY_RATE_1M_L;
+      break;
+  }
+  return esp_now_set_peer_rate_config(mac, &config);
+}
+#endif
 
 esp_err_t send(const uint8_t *mac, const uint8_t *data, uint16_t size) { return esp_now_send(mac, data, size); }
 

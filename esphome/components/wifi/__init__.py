@@ -1268,6 +1268,20 @@ def force_power_save_off(reason: str) -> None:
         reasons.append(reason)
 
 
+def request_long_range() -> None:
+    """Allow Espressif Long Range (LR) on the station next to 802.11b/g/n.
+
+    Components that send or receive ESP-NOW frames at an LR rate call this during
+    their code generation. The wifi component then enables LR before it starts the
+    Wi-Fi driver; changing the protocol of a running station disturbs its first
+    connection attempt. The link to a regular access point keeps its usual mode,
+    or falls back to 802.11b/g/n if the driver rejects the combination with LR.
+
+    Only supported on ESP32.
+    """
+    cg.add_define("USE_WIFI_LONG_RANGE")
+
+
 def enable_runtime_power_save_control():
     """Enable runtime WiFi power save control.
 

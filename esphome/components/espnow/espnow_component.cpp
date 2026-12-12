@@ -24,6 +24,20 @@ ESPHOME_LOG_TAG(TAG, "espnow");
 
 ESPNowComponent *global_esp_now = nullptr;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
+#ifdef USE_ESPNOW_DATA_RATE
+static const LogString *data_rate_to_str(ESPNowDataRate rate) {
+  switch (rate) {
+    case ESPNowDataRate::LR_500K:
+      return LOG_STR("LR 500 kbit/s");
+    case ESPNowDataRate::LR_250K:
+      return LOG_STR("LR 250 kbit/s");
+    case ESPNowDataRate::RATE_1M:
+    default:
+      return LOG_STR("1 Mbit/s");
+  }
+}
+#endif
+
 const LogString *espnow_error_to_str(esp_err_t error) {
   switch (error) {
     case ESP_ERR_ESPNOW_FAILED:
@@ -139,6 +153,13 @@ void ESPNowComponent::dump_config() {
 #ifdef USE_WIFI
   ESP_LOGCONFIG(TAG, "  Wi-Fi enabled: %s", YESNO(this->is_wifi_enabled()));
 #endif
+#ifdef USE_ESPNOW_LONG_RANGE
+  ESP_LOGCONFIG(TAG, "  Long Range: %s",
+                platform::long_range_active() ? LOG_STR_LITERAL("active") : LOG_STR_LITERAL("NOT active"));
+#endif
+#ifdef USE_ESPNOW_DATA_RATE
+  ESP_LOGCONFIG(TAG, "  Data rate: %s", LOG_STR_ARG(data_rate_to_str(this->data_rate_)));
+#endif
 }
 
 bool ESPNowComponent::is_wifi_enabled() {
@@ -192,6 +213,13 @@ void ESPNowComponent::enable() {
 void ESPNowComponent::enable_() {
   if (!this->is_wifi_enabled()) {
     platform::init_radio();
+#ifdef USE_ESPNOW_LONG_RANGE
+    // With Wi-Fi enabled, the wifi component sets LR itself before it connects
+    esp_err_t lr_err = platform::enable_long_range();
+    if (lr_err != ESP_OK) {
+      ESP_LOGE(TAG, "Enabling Long Range failed: %s", esp_err_to_name(lr_err));
+    }
+#endif
     this->apply_wifi_channel();
   }
   this->get_wifi_channel();
@@ -432,6 +460,17 @@ esp_err_t ESPNowComponent::add_peer(const uint8_t *peer) {
       this->status_momentary_warning();
       return err;
     }
+#ifdef USE_ESPNOW_DATA_RATE
+    // The rate belongs to the peer entry, so a new entry needs it again
+    err = platform::set_peer_rate(peer, this->data_rate_);
+    if (err != ESP_OK) {
+      char peer_buf[MAC_ADDRESS_PRETTY_BUFFER_SIZE];
+      format_mac_addr_upper(peer, peer_buf);
+      // The peer stays usable at the default rate, so this is not an error for the caller
+      ESP_LOGW(TAG, "Failed to set data rate for peer %s - %s", peer_buf, esp_err_to_name(err));
+      this->status_momentary_warning();
+    }
+#endif
   }
   bool found = false;
   for (auto &it : this->peers_) {
