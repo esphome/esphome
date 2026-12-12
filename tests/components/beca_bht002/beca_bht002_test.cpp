@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "esphome/components/beca_bht002/beca_bht002_climate.h"
+#include "esphome/components/beca_bht002/schedule_entities.h"
 #include "esphome/components/text/text.h"
 #include "esphome/components/time/posix_tz.h"
 #include "esphome/components/time/real_time_clock.h"
@@ -140,6 +141,7 @@ class BecaBHT002Test : public ::testing::Test {
     time::set_global_tz(time::ParsedTimezone{});
     this->climate_.set_time(&this->clock_);
     this->climate_.set_schedule_text(ScheduleDay::SCHEDULE_DAY_WORKDAYS, &this->workdays_text_);
+    this->climate_.set_schedule_temperature(ScheduleDay::SCHEDULE_DAY_WORKDAYS, 1, &this->workday_2_temperature_);
     this->climate_.setup();
   }
 
@@ -183,6 +185,7 @@ class BecaBHT002Test : public ::testing::Test {
   FakeClock clock_;
   RecordingText workdays_text_;
   BecaBHT002Climate climate_{&this->tuya_};
+  ScheduleTemperature workday_2_temperature_{&this->climate_, ScheduleDay::SCHEDULE_DAY_WORKDAYS, 1};
 };
 
 TEST_F(BecaBHT002Test, ModeFollowsPowerAndManualDatapoints) {
@@ -346,11 +349,33 @@ TEST_F(BecaBHT002Test, AcceptedScheduleTextIsShownOnceTheMcuEchoesIt) {
 }
 
 TEST_F(BecaBHT002Test, UnchangedScheduleReportsAreNotPublishedAgain) {
-  int text_updates = 0;
+  int text_updates = 0, number_updates = 0;
   this->workdays_text_.add_on_state_callback([&](const std::string &) { text_updates++; });
+  this->workday_2_temperature_.add_on_state_callback([&](float) { number_updates++; });
   this->tuya_.report_raw(DP_SCHEDULE, full_schedule());
   this->tuya_.report_raw(DP_SCHEDULE, full_schedule());
   EXPECT_EQ(text_updates, 1);
+  EXPECT_EQ(number_updates, 1);
+}
+
+TEST_F(BecaBHT002Test, ScheduleReportFillsTheTemperatureEntities) {
+  this->tuya_.report_raw(DP_SCHEDULE, full_schedule());
+  EXPECT_FLOAT_EQ(this->workday_2_temperature_.state, 15.0f);
+}
+
+TEST_F(BecaBHT002Test, NumberChangesOnePeriodTemperature) {
+  this->tuya_.report_raw(DP_SCHEDULE, full_schedule());
+  this->workday_2_temperature_.make_call().set_value(21.5f).perform();
+  const auto *sent = this->tuya_.last_sent(DP_SCHEDULE);
+  ASSERT_NE(sent, nullptr);
+  ASSERT_EQ(sent->data.size(), SCHEDULE_LEN);
+  EXPECT_EQ(sent->data[SCHEDULE_PERIOD_LEN + 2], 43);
+  this->echo_schedule_();
+  EXPECT_FLOAT_EQ(this->workday_2_temperature_.state, 21.5f);
+
+  this->workday_2_temperature_.make_call().set_value(21.3f).perform();  // not a half degree
+  EXPECT_EQ(this->tuya_.last_sent(DP_SCHEDULE), sent) << "nothing new sent";
+  EXPECT_FLOAT_EQ(this->workday_2_temperature_.state, 21.5f);
 }
 
 TEST_F(BecaBHT002Test, ScheduleTextIsRefusedUntilTheMcuReportedOne) {
@@ -709,6 +734,15 @@ TEST_F(BecaBHT002Test, PendingEditDoesNotChangeTheTargetBeforeTheEcho) {
   EXPECT_FLOAT_EQ(this->climate_.target_temperature, 15.5f) << "the MCU has not confirmed the edit";
   this->echo_schedule_();
   EXPECT_FLOAT_EQ(this->climate_.target_temperature, 22.0f);
+}
+
+TEST_F(BecaBHT002Test, RefusedEditShowsTheConfirmedValueNotAPendingOne) {
+  this->tuya_.report_raw(DP_SCHEDULE, full_schedule());
+  this->workday_2_temperature_.make_call().set_value(16.0f).perform();  // pending, no echo
+  this->workday_2_temperature_.make_call().set_value(6.3f).perform();   // refused
+  EXPECT_FLOAT_EQ(this->workday_2_temperature_.state, 15.0f);
+  this->echo_schedule_();
+  EXPECT_FLOAT_EQ(this->workday_2_temperature_.state, 16.0f) << "the pending edit still reached the MCU";
 }
 
 class BecaBHT002PinTest : public BecaBHT002Test {

@@ -9,6 +9,8 @@
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 
+#include "schedule_entities.h"
+
 namespace esphome::beca_bht002 {
 
 ESPHOME_LOG_TAG(TAG, "beca_bht002");
@@ -357,6 +359,25 @@ bool BecaBHT002Climate::set_schedule_day_text(ScheduleDay day, const std::string
   return true;
 }
 
+bool BecaBHT002Climate::set_schedule_period_temperature(ScheduleDay day, uint8_t period, float temperature) {
+  if (!this->check_schedule_known_())
+    return false;
+  uint8_t steps;
+  if (!this->temperature_steps_(temperature, steps)) {
+    ESP_LOGW(TAG, "%.1f °C is not a whole temperature step inside the thermostat's range", temperature);
+#ifdef USE_BECA_BHT002_NUMBER
+    if (auto *number = this->schedule_temperatures_[period_index(day, period)]; number != nullptr) {
+      const uint8_t current = this->schedule_[period_index(day, period) * SCHEDULE_PERIOD_LEN + PERIOD_TEMPERATURE];
+      this->restore_([&] { number->publish(current * this->temperature_multiplier_, true); });
+    }
+#endif
+    return false;
+  }
+  this->pending_[period_index(day, period) * SCHEDULE_PERIOD_LEN + PERIOD_TEMPERATURE] = steps;
+  this->write_schedule_();
+  return true;
+}
+
 void BecaBHT002Climate::write_schedule_() {
   // The MCU takes only the complete schedule; its echo publishes it, so the entities show what the MCU holds
   this->parent_->force_set_raw_datapoint_value(this->schedule_dp_, this->pending_);
@@ -386,6 +407,14 @@ void BecaBHT002Climate::publish_schedule_() {
 #ifdef USE_BECA_BHT002_TEXT
   for (uint8_t day = 0; day < SCHEDULE_DAYS; day++)
     this->publish_text_(static_cast<ScheduleDay>(day), false);
+#endif
+#ifdef USE_BECA_BHT002_NUMBER
+  for (uint8_t i = 0; i < SCHEDULE_TOTAL_PERIODS; i++) {
+    if (this->schedule_temperatures_[i] != nullptr) {
+      const uint8_t steps = this->schedule_[i * SCHEDULE_PERIOD_LEN + PERIOD_TEMPERATURE];
+      this->schedule_temperatures_[i]->publish(steps * this->temperature_multiplier_, false);
+    }
+  }
 #endif
 }
 

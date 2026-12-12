@@ -3,7 +3,7 @@ import esphome.codegen as cg
 from esphome.components import climate, time
 from esphome.components.tuya import CONF_TUYA_ID, Tuya
 import esphome.config_validation as cv
-from esphome.const import CONF_TIME_ID
+from esphome.const import CONF_ID, CONF_TIME_ID
 from esphome.types import ConfigType
 
 from . import (
@@ -11,6 +11,7 @@ from . import (
     MAX_TEMPERATURE,
     MIN_TEMPERATURE,
     BecaBHT002Climate,
+    get_data,
 )
 
 DEPENDENCIES = ["tuya"]
@@ -56,6 +57,10 @@ CONFIG_SCHEMA = cv.All(
 
 
 async def to_code(config: ConfigType) -> None:
+    # Recorded before the entity exists, so a platform waiting on its id finds it
+    get_data().temperature_steps[config[CONF_ID].id] = config[
+        CONF_TEMPERATURE_MULTIPLIER
+    ]
     hub = await cg.get_variable(config[CONF_TUYA_ID])
     var = await climate.new_climate(config, hub)
     await cg.register_component(var, config)
