@@ -275,6 +275,7 @@ CONF_ADVERTISING_CYCLE_TIME = "advertising_cycle_time"
 CONF_DISABLE_BT_LOGS = "disable_bt_logs"
 CONF_CONNECTION_TIMEOUT = "connection_timeout"
 CONF_MAX_NOTIFICATIONS = "max_notifications"
+CONF_MAX_DISCOVERED_CHARACTERISTICS = "max_discovered_characteristics"
 
 # BLE connection limits
 # ESP-IDF CONFIG_BT_ACL_CONNECTIONS has range 1-9, default 4
@@ -384,6 +385,9 @@ CONFIG_SCHEMA = cv.Schema(
         cv.Optional(CONF_MAX_NOTIFICATIONS, default=12): cv.All(
             cv.positive_int,
             cv.Range(min=1, max=64),
+        ),
+        cv.Optional(CONF_MAX_DISCOVERED_CHARACTERISTICS, default=50): cv.int_range(
+            min=1, max=500
         ),
         cv.Optional(CONF_MAX_CONNECTIONS, default=DEFAULT_MAX_CONNECTIONS): cv.All(
             cv.positive_int, cv.Range(min=1, max=IDF_MAX_CONNECTIONS)
@@ -717,6 +721,12 @@ async def to_code(config: ConfigType) -> None:
         add_idf_sdkconfig_option(
             "CONFIG_BT_GATTC_NOTIF_REG_MAX", config[CONF_MAX_NOTIFICATIONS]
         )
+
+    # Bluedroid drops characteristics past this many services plus characteristics
+    # of one service (IDF default 40); the list is only allocated during discovery.
+    add_idf_sdkconfig_option(
+        "CONFIG_BT_GATTC_MAX_CACHE_CHAR", config[CONF_MAX_DISCOVERED_CHARACTERISTICS]
+    )
 
     cg.add_define("USE_ESP32_BLE")
 

@@ -1,0 +1,6 @@
+# cover-plain.yaml with learn_durations
+packages:
+  plain: !include cover-plain.yaml
+cover:
+  - id: !extend blind
+    learn_durations: true

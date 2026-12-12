@@ -28,6 +28,10 @@ FATAL = (
 )
 
 
+class ConnectFailed(SystemExit):
+    """connect() ran out of tries; a fatal error (wrong key) is a plain SystemExit."""
+
+
 async def connect(
     host: str,
     tries: int = 30,
@@ -70,7 +74,7 @@ async def connect(
         else:
             live[0] = True
             return c
-    sys.exit(
+    raise ConnectFailed(
         f"no API connection to {host} after {tries} tries: {type(last).__name__}: {last}"
     )
 

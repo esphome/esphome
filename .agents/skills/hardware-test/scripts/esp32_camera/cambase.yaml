@@ -1,0 +1,188 @@
+# Package for a Waveshare ESP32-S3-ETH with an OV5640 on the camera header (W5500 Ethernet, octal PSRAM). The
+# per-run file sets `esphome: name:` and `substitutions: xclk: 20MHz` and includes this file under `packages:`.
+esp32:
+  board: esp32-s3-devkitc-1
+  variant: esp32s3
+  flash_size: 16MB
+  framework:
+    type: esp-idf
+    log_level: WARN
+
+psram:
+  mode: octal
+  speed: 80MHz
+
+logger:
+  level: DEBUG
+  hardware_uart: USB_SERIAL_JTAG
+
+ethernet:
+  type: W5500
+  clk_pin: GPIO13
+  mosi_pin: GPIO11
+  miso_pin: GPIO12
+  cs_pin: GPIO14
+  interrupt_pin: GPIO10
+  reset_pin: GPIO9
+
+api:
+  reboot_timeout: 0s
+
+ota:
+  - platform: esphome
+
+esphome:
+  includes:
+    - diag.hpp
+  on_boot:
+    - priority: 700
+      then:
+        - lambda: |-
+            ESP_LOGI("camtest", "camera rail on, waiting 1200 ms");
+            delay(1200);
+            cam_readdress(id(camera_i2c));
+
+switch:
+  # GPIO8 LOW powers the camera rail
+  - platform: gpio
+    id: cam_power
+    pin: GPIO8
+    restore_mode: ALWAYS_OFF
+    setup_priority: 800
+    name: Camera power off
+
+i2c:
+  - id: camera_i2c
+    sda: GPIO48
+    scl: GPIO47
+    scan: false
+
+esp32_camera:
+  id: cam
+  name: Cam
+  setup_priority: 200
+  external_clock:
+    pin: GPIO3
+    frequency: ${xclk}
+  i2c_id: camera_i2c
+  data_pins: [GPIO41, GPIO45, GPIO46, GPIO42, GPIO40, GPIO38, GPIO15, GPIO18]
+  vsync_pin: GPIO1
+  href_pin: GPIO2
+  pixel_clock_pin: GPIO39
+  resolution: 640X480
+  jpeg_quality: 10
+  frame_buffer_count: 2
+  frame_buffer_location: PSRAM
+  max_framerate: 15 fps
+  idle_framerate: 0 fps  # an idle frame would pass a single request that did nothing
+
+esp32_camera_web_server:
+  - port: 8080
+    mode: stream
+  - port: 8081
+    mode: snapshot
+
+number:
+  - platform: template
+    id: q_num
+    name: Quality
+    min_value: 0
+    max_value: 300
+    step: 1
+    optimistic: true
+    set_action:
+      - lambda: |-
+          bool ok = id(cam).set_jpeg_quality((int) x);
+          id(cam).update_camera_parameters();
+          sensor_t *s = esp_camera_sensor_get();
+          ESP_LOGI("camtest", "set quality %d returned %s, sensor quality now %d", (int) x, ok ? "true" : "false",
+                   s ? s->status.quality : -1);
+  - platform: template
+    id: fs_num
+    name: Frame size
+    min_value: 0
+    max_value: 17
+    step: 1
+    optimistic: true
+    set_action:
+      - lambda: |-
+          ESP_LOGI("camtest", "set frame size %d at %u", (int) x, (unsigned) millis());
+          id(cam).set_frame_size((esp32_camera::ESP32CameraFrameSize) (int) x);
+          id(cam).update_camera_parameters();
+  - platform: template
+    id: hog_num
+    name: PSRAM hog MB
+    min_value: 0
+    max_value: 8
+    step: 0.5
+    optimistic: true
+    set_action:
+      - lambda: |-
+          static void *hog = nullptr;
+          if (hog != nullptr) { heap_caps_free(hog); hog = nullptr; }
+          if (x > 0) hog = heap_caps_malloc((size_t) (x * 1024 * 1024), MALLOC_CAP_SPIRAM);
+          ESP_LOGI("camtest", "PSRAM hog %.1f MB %s, PSRAM free %u largest %u", x, hog ? "held" : "none",
+                   (unsigned) heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
+                   (unsigned) heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM));
+  - platform: template
+    id: br_num
+    name: Brightness
+    min_value: -2
+    max_value: 2
+    step: 1
+    optimistic: true
+    set_action:
+      - lambda: |-
+          id(cam).set_brightness((int) x);
+          id(cam).update_camera_parameters();
+          sensor_t *s = esp_camera_sensor_get();
+          ESP_LOGI("camtest", "set brightness %d, sensor brightness now %d", (int) x, s ? s->status.brightness : -99);
+  - platform: template
+    id: ct_num
+    name: Contrast
+    min_value: -2
+    max_value: 2
+    step: 1
+    optimistic: true
+    set_action:
+      - lambda: |-
+          id(cam).set_contrast((int) x);
+          id(cam).update_camera_parameters();
+          sensor_t *s = esp_camera_sensor_get();
+          ESP_LOGI("camtest", "set contrast %d, sensor contrast now %d", (int) x, s ? s->status.contrast : -99);
+
+button:
+  - platform: template
+    name: Sensor dump
+    on_press:
+      - lambda: |-
+          ESP_LOGI("camtest", "state failed %d error %d warning %d", id(cam).is_failed(), id(cam).status_has_error(),
+                   id(cam).status_has_warning());
+          sensor_t *s = esp_camera_sensor_get();
+          if (s == nullptr) { ESP_LOGW("camtest", "no sensor"); id(cam).dump_config(); return; }
+          ESP_LOGI("camtest", "PID 0x%04x framesize %d quality %d brightness %d contrast %d",
+                   s->id.PID, s->status.framesize, s->status.quality, s->status.brightness, s->status.contrast);
+          id(cam).dump_config();
+  - platform: template
+    name: Pins
+    on_press:
+      - lambda: diag_pins();
+  # Only for a camera that failed to probe: it retakes the driver's XCLK timer at 20 MHz
+  - platform: template
+    name: Readdress
+    on_press:
+      - lambda: cam_readdress(id(camera_i2c));
+
+interval:
+  - interval: 5s
+    then:
+      - lambda: |-
+          TaskHandle_t fbt = xTaskGetHandle("framebuffer_tas");
+          ESP_LOGI("camtest", "fb task %s stack free min %u bytes", fbt ? "up" : "absent",
+                   fbt ? (unsigned) uxTaskGetStackHighWaterMark(fbt) : 0u);
+          ESP_LOGI("camtest", "heap int %u min %u largest %u psram %u psram_min %u",
+                   (unsigned) heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+                   (unsigned) heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL),
+                   (unsigned) heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
+                   (unsigned) heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
+                   (unsigned) heap_caps_get_minimum_free_size(MALLOC_CAP_SPIRAM));

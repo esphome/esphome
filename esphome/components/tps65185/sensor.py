@@ -32,9 +32,9 @@ FINAL_VALIDATE_SCHEMA = fv.unique_platform_key(
 
 
 async def to_code(config: ConfigType) -> None:
-    var = await sensor.new_sensor(config)
-    await cg.register_component(var, config)
     hub = await cg.get_variable(config[CONF_TPS65185_ID])
-    await cg.register_parented(var, hub)
-    cg.add(hub.set_temperature_sensor(var))
+    var = await sensor.sub_sensors(config, parent=hub).create(
+        config, hub.set_temperature_sensor
+    )
+    await cg.register_component(var, config)
     cg.add_define("USE_TPS65185_TEMPERATURE")

@@ -89,6 +89,12 @@ void ImprovSerialComponent::loop() {
       this->send_settings_response_(improv::WIFI_SETTINGS);
     }
   }
+  // Checked after success, so a connection made in the same pass wins
+  if (this->state_ == improv::STATE_PROVISIONING && wifi != nullptr &&
+      wifi->get_connect_attempts() > WIFI_CONNECT_ATTEMPT_LIMIT) {
+    this->cancel_timeout(WIFI_CONNECT_TIMEOUT_ID);
+    this->on_wifi_connect_failed_();
+  }
 #endif
 }
 
@@ -255,7 +261,7 @@ bool ImprovSerialComponent::parse_improv_payload_(improv::ImprovCommand &command
                command.password.c_str());
 
       this->set_timeout(WIFI_CONNECT_TIMEOUT_ID, switching ? WIFI_SWITCH_TIMEOUT_MS : WIFI_CONNECT_TIMEOUT_MS,
-                        [this]() { this->on_wifi_connect_timeout_(); });
+                        [this]() { this->on_wifi_connect_failed_(); });
 #else
       // No Wi-Fi support compiled in; there is nothing to provision.
       ESP_LOGW(TAG, "Wi-Fi not supported; cannot provision");
@@ -393,11 +399,11 @@ void ImprovSerialComponent::send_response_(std::span<const uint8_t> response) {
 }
 
 #ifdef USE_WIFI
-void ImprovSerialComponent::on_wifi_connect_timeout_() {
+void ImprovSerialComponent::on_wifi_connect_failed_() {
   this->connecting_sta_.reset();
   this->send_state_byte_(improv::TYPE_ERROR_STATE, improv::ERROR_UNABLE_TO_CONNECT);
   this->set_state_(improv::STATE_AUTHORIZED);
-  ESP_LOGW(TAG, "Timed out while connecting to Wi-Fi network");
+  ESP_LOGW(TAG, "Unable to connect to Wi-Fi network");
   wifi::global_wifi_component->clear_sta();
 }
 #endif

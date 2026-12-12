@@ -4,15 +4,45 @@ from unittest.mock import patch
 
 import pytest
 
-from esphome.components.zigbee.const_esp32 import CONF_CLUSTERS, ROLE as CLUSTER_ROLE
+from esphome.components.zigbee.const_esp32 import (
+    CONF_CLUSTERS,
+    DEVICE_TYPE,
+    ROLE as CLUSTER_ROLE,
+)
 from esphome.components.zigbee.zigbee_ep_esp32 import (
     add_clusters_to_first_ep,
     add_ep,
     create_ep,
 )
+from esphome.components.zigbee.zigbee_esp32 import add_zigbee_defines
 import esphome.config_validation as cv
 from esphome.const import CONF_ID
 from esphome.core import CORE
+
+
+def test_add_zigbee_defines() -> None:
+    ep_dict = {
+        1: {
+            DEVICE_TYPE: "DOOR_LOCK",
+            CONF_CLUSTERS: [
+                {"id": "DOOR_LOCK"},
+                {"id": "BASIC"},
+                {"id": "IDENTIFY"},
+            ],
+        },
+        2: {
+            DEVICE_TYPE: "LEVEL_CONTROL_SWITCH",
+            CONF_CLUSTERS: [{"id": "BASIC"}],
+        },
+    }
+
+    with patch("esphome.components.zigbee.zigbee_esp32.cg.add_define") as add_define:
+        add_zigbee_defines(ep_dict)
+
+    assert {call.args[0] for call in add_define.call_args_list} == {
+        "USE_ZB_DEVICE_DOOR_LOCK",
+        "USE_ZB_CLUSTER_DOOR_LOCK",
+    }
 
 
 def test_numeric_standard_cluster_id_normalizes_before_endpoint_merge() -> None:

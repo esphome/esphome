@@ -45,8 +45,6 @@ void PCM1863::setup() {
   if (!this->setup_check(this->configure_i2s_format_() && this->configure_input_() && this->configure_mic_gain_()))
     return;
 
-  this->setup_complete_ = true;
-
 #ifdef USE_PCM1863_SELECT
   // Show the input the ADC booted with, so the select does not start out blank
   PUBLISH_STATE(this->input_select_, this->input_);
@@ -58,7 +56,7 @@ bool PCM1863::set_mic_gain(float mic_gain) {
   if (this->is_failed())
     return false;
   this->mic_gain_ = clamp<float>(mic_gain, PCM1863_MIC_GAIN_MIN, PCM1863_MIC_GAIN_MAX);
-  if (!this->setup_complete_)
+  if (!this->is_ready())
     return true;
   return this->status_comm_result(this->configure_mic_gain_());
 }
@@ -73,7 +71,7 @@ bool PCM1863::set_input(PCM1863Input input) {
   if (this->is_failed())
     return false;
   this->input_ = input;
-  if (!this->setup_complete_)
+  if (!this->is_ready())
     return true;
   return this->status_comm_result(this->configure_input_());
 }

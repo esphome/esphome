@@ -432,7 +432,7 @@ CONFIG_SCHEMA = cv.All(
                 bk72xx=16384,
                 rtl87xx=16384,
                 ln882x=16384,
-            ): cv.All(cv.validate_bytes, cv.int_range(min=512, max=1048576)),
+            ): cv.All(cv.validate_bytes, cv.int_range(min=512, max=65535)),
             cv.SplitDefault(CONF_IDF_SEND_ASYNC, esp32=False): cv.All(
                 cv.boolean, cv.only_on_esp32
             ),
@@ -877,11 +877,11 @@ async def to_code(config):
         callback = await automation.build_trigger_callback(
             [(cg.std_string, "x")],
             conf,
-            params=[(cg.std_string, "topic"), (cg.std_string, "payload")],
-            forward=["payload"],
+            params=[(cg.StringRef, "topic"), (cg.StringRef, "payload")],
+            forward=["payload.str()"],
             # The length is compared first; the literal stays in flash on ESP8266.
             when=automation.ApplyCall(
-                "StringRef(payload) == {}",
+                "payload == {}",
                 ((CONF_PAYLOAD, cg.std_string, automation.string_ref_literal),),
             ),
         )
@@ -891,7 +891,7 @@ async def to_code(config):
         callback = await automation.build_trigger_callback(
             [(cg.JsonObjectConst, "x")],
             conf,
-            params=[(cg.std_string, "topic"), (cg.JsonObject, "root")],
+            params=[(cg.StringRef, "topic"), (cg.JsonObject, "root")],
             forward=["root"],
         )
         cg.add(

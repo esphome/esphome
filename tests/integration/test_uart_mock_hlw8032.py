@@ -1,4 +1,4 @@
-"""HLW8032 clamps a power factor above 1 and gates current below 50 mA (mock UART)."""
+"""HLW8032 frame parsing, power factor clamp and 50 mA current gate (mock UART)."""
 
 from __future__ import annotations
 
@@ -15,13 +15,14 @@ from .state_utils import (
 from .types import APIClientConnectedFactory, RunCompiledFunction
 from .wait_utils import wait_or_fail
 
-# One value per fixture frame: clamp, PF 0.8, no load, <50 mA, cycle range, no power update
+# One value per fixture frame: clamp after a false check byte, PF 0.8 after a bad checksum, no load, <50 mA, cycle range,
+# no power update, 0x5A in the payload, <50 mA after a frame that lost its state register
 EXPECTED = {
-    "voltage": [230.0] * 6,
-    "current": [1.0, 1.0, 0.0, 0.0, 0.0, 0.0],
-    "power": [236.9, 184.0, 0.0, 5.0, 0.0, 0.0],
-    "apparent_power": [230.0, 230.0, 0.0, 0.0, 0.0, 0.0],
-    "power_factor": [1.0, 0.8, 1.0, math.nan, 1.0, math.nan],
+    "voltage": [230.0] * 8,
+    "current": [1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.858, 0.0],
+    "power": [236.9, 184.0, 0.0, 5.0, 0.0, 0.0, 184.0, 5.0],
+    "apparent_power": [230.0, 230.0, 0.0, 0.0, 0.0, 0.0, 197.34, 0.0],
+    "power_factor": [1.0, 0.8, 1.0, math.nan, 1.0, math.nan, 184.0 / 197.34, math.nan],
 }
 
 

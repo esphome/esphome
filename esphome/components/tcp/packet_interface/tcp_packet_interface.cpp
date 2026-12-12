@@ -109,8 +109,7 @@ void TcpPacketInterface::on_connection_(bool connected) {
   this->rx_have_ = 0;
   this->last_rx_ms_ = this->last_tx_ms_ = App.get_loop_component_start_time();
 #ifdef USE_BINARY_SENSOR
-  if (this->connected_binary_sensor_ != nullptr)
-    this->connected_binary_sensor_->publish_state(connected);
+  PUBLISH_STATE(this->connected_binary_sensor_, connected);
 #endif
   this->session_callback_.call(connected);
 }
@@ -132,7 +131,7 @@ void TcpPacketInterface::read_() {
     if (this->rx_have_ < LENGTH_SIZE)
       continue;
     if (this->rx_have_ == LENGTH_SIZE) {
-      this->rx_length_ = encode_uint16(this->rx_header_[1], this->rx_header_[0]);
+      this->rx_length_ = encode_value_le<uint16_t>(this->rx_header_);
       if (this->rx_length_ > this->max_packet_size_) {
         // The stream cannot be resynchronised, so start a new connection
         ESP_LOGW(TAG, "%s: Packet of %u bytes is larger than %zu, closing the connection", this->name_,
@@ -157,8 +156,7 @@ bool TcpPacketInterface::queue_frame_(const PacketBuffer *data, size_t size) {
   if (this->link_.tx_free() < size + LENGTH_SIZE)
     return false;
   uint8_t *tail = this->link_.tx_tail();
-  tail[0] = static_cast<uint8_t>(size);
-  tail[1] = static_cast<uint8_t>(size >> 8);
+  put_le16(tail, size);
   if (data != nullptr)
     data->copy_to(tail + LENGTH_SIZE, size);
   this->link_.tx_commit(size + LENGTH_SIZE);

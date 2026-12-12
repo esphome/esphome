@@ -2,7 +2,6 @@
 
 #include "sx1231_reg.h"
 #include "esphome/components/spi/spi.h"
-#include "esphome/core/automation.h"
 #include "esphome/core/component.h"
 #include "esphome/core/defines.h"
 #include "esphome/core/hal.h"
@@ -84,7 +83,9 @@ class SX1231 final : public Component,
 #endif
   // True while a packet is being received, or has been received and not yet read; sending would lose it.
   bool is_receiving();
-  Trigger<ByteView, float, float> *get_packet_trigger() { return &this->packet_trigger_; }
+  template<typename F> void add_on_packet_callback(F &&callback) {
+    this->packet_callback_.add(std::forward<F>(callback));
+  }
 
  protected:
   // Settings as last applied by configure(), used by sends and reception
@@ -94,7 +95,6 @@ class SX1231 final : public Component,
     bool high_power{false};
     bool rx_start{false};
   };
-  static void IRAM_ATTR gpio_intr(SX1231 *arg) { arg->enable_loop_soon_any_context(); }
   // Returns the failure reason, or nullptr
   const LogString *configure_radio_();
   // False if the chip did not enter the mode
@@ -114,7 +114,7 @@ class SX1231 final : public Component,
   void write_register_(uint8_t reg, uint8_t value);
   void call_listeners_(std::span<const uint8_t> packet, float rssi, float snr);
   uint8_t read_register_(uint8_t reg);
-  Trigger<ByteView, float, float> packet_trigger_;
+  LazyCallbackManager<void(ByteView, float, float)> packet_callback_;
 #ifdef SX1231_LISTENER_COUNT
   StaticVector<SX1231Listener *, SX1231_LISTENER_COUNT> listeners_;
 #endif

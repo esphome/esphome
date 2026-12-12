@@ -3729,6 +3729,16 @@ def test_file__remapped_path_is_directory_raises(setup_core: Path) -> None:
         cv.file_("/original/config/headers")
 
 
+def test_toolchain_enum() -> None:
+    supported = (Toolchain.ESP_IDF, Toolchain.PLATFORMIO)
+    validator = cv.toolchain_enum(supported)
+
+    assert validator(SCHEMA_EXTRACT) == supported
+    assert validator("ESP-IDF") is Toolchain.ESP_IDF
+    with pytest.raises(Invalid, match="Unknown value 'zephyr'"):
+        validator("zephyr")
+
+
 def test_require_platformio_toolchain() -> None:
     """Platforms with only the PlatformIO backend reject other toolchains."""
     validator = cv.require_platformio_toolchain("RP2")
@@ -3770,3 +3780,12 @@ def test_every_platformio_only_platform_rejects_arduino_toolchain(
     CORE.toolchain = Toolchain.ARDUINO
     with pytest.raises(Invalid, match="Unsupported toolchain 'arduino'"):
         module.CONFIG_SCHEMA(dict(minimal_config))
+
+
+def test_git_schema_password_is_sensitive() -> None:
+    """A git source password is tagged for redaction and keeps its value."""
+    config = cv.GIT_SCHEMA(
+        {"url": "https://example.com/repo.git", "password": "hunter2"}
+    )
+    assert isinstance(config["password"], Sensitive)
+    assert config["password"] == "hunter2"

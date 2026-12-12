@@ -157,3 +157,55 @@ through `scripts/lognorm.py`.
   Drayton's channel/command form has no checksum; compare decoded lines, raw and Pronto timings jitter between runs.
 - `cc-common.yaml`: an ESP32-C3 with a CC1101 in async OOK at 433.92 MHz, GDO0 into remote_receiver, for the RF
   dumpers on real air (a quiet band gives only a few Pronto dumps a minute and no protocol hits).
+
+## Climate IR code tables, serial only (#23338)
+
+`scripts/climate_ir_loop/tables/`: `gen.py` writes `cir-common.yaml` with 10 sender/receiver climate pairs (emmeti,
+fujitsu_general, haier_tundra, islandaire, panasonic_ir JKE and CKP, toshiba GENERIC, SEIYA, RAS-B10N3KV2 and
+RAS-25J2KVSG-ND) and an `on_boot` script that steps every mode and fan mode with `climate.control`, logging
+`MARK nnn` before each step, then sends hand-built frames from `inj.hpp` (Toshiba generic speeds 2 and 4, unknown mode
+and fan codes, the Islandaire alternative low fan, timer flag, unknown fan, rejected modes). No Wi-Fi or API: all of
+it is in the serial log. Build `esp32.yaml` or `esp8266.yaml` with `../../pio_build.sh compile NAME YAML` per tree, then
+`run.sh NAME YAML PORT BAUD [SECS]` and `ana.py A B TOL`, which joins split frames per MARK, drops gaps over 9 ms,
+compares timings within TOL and each climate's published states in order; it exits 1 when a run has no `MARK DONE`
+or no raw frames, or on a frame or sequence difference.
+
+- The receivers send through a second transmitter (`irtx2` on a spare pin): haier_tundra rejects two climates with
+  the same transmitter.
+- Quote `mode: "OFF"` and `swing_mode: "OFF"` in generated `climate.control`, or YAML turns them into booleans.
+- 258 steps at 1.5 s need a 480 s capture; at 430 s the last injected frames were cut off.
+- Panasonic CKP power is a toggle, and the receiver's on/off state comes from the state restored from the previous
+  image, so its on/off phase can be inverted between two runs (all states inverted, fan identical). Run the build
+  under test twice in a row, or compare that receiver against a run that started from the same previous image.
+- ESP32 with the default 10 ms idle: the Panasonic two-packet frame ends at the gap between packets and the receiver
+  catches only one mark of the second packet, so panasonic_ir never decodes (dev too). `idle: 15ms` keeps both packets
+  in one frame (439 items fit `receive_symbols: 384`).
+- A one-pin loopback on an ESP32 gives exact timings (0 µs deviation between builds). Boards with an FTDI USB bridge
+  such as the M5Stack Atom Lite only work at 115200: esptool reads fail at 230400 and up, and logs at 460800 or 921600
+  arrive as garbage, so `esp32.yaml` logs at 115200.
+
+## Fujitsu reference encoder A/B (#23423)
+
+`scripts/climate_ir_loop/fujitsu/`: TX-only and RX climates per model on the D1 mini one-pin loopback
+(`../esp8266-ir.yaml`), plus an `inject` API action that replays an `int[]` frame with the component's timings. Every
+frame is dumped raw on serial (460800) and decoded on the host.
+
+- `fujitsu_ref.py`: Python port of IRremoteESP8266 IRFujitsuAC (ARRAH2E and ARREW4E long codes, util codes, getTemp,
+  checksum) with a self check against the handset captures in the PR (`python3 fujitsu_ref.py`); `raw_to_bytes()`
+  decodes a raw dump.
+- `steps.py`: TX sweep per model (temperatures in the model's step, 5 modes at 4 temperatures, 5 fans, 4 swings,
+  fractional and out of range targets, OFF then on again) and RX injects (both models, util OFF, handset captures, the
+  Fahrenheit flag frame, an ARRAH2E quarter-degree field). 171 steps per PR run, 104 on the base build.
+- `pr.yaml` (A = ARRAH2E and E = ARREW4E, TX and RX) and `base.yaml` (A only, for a build without `model:`).
+  `run.sh RUN PORT pr|base [FILTER]` captures the serial log from a reset and runs `drive.py`, which waits for the
+  receiver entity's state update after each step instead of a fixed sleep. `analyze.py RUN.jsonl [BASE.jsonl]`
+  checks TX bytes against the reference, RX states against the reference decode (same model and cross model) and,
+  with a base run, the ARRAH2E frames and states step by step. The Fahrenheit flag frame is expected in Celsius at
+  0.5 steps (86 °F gives 30.0; 29.0 means the flag was ignored, which `fujitsu_general` does today, so `analyze.py`
+  prints that exact state as a known gap and does not fail on it). It exits 1 on a TX, inject or same-model RX
+  mismatch, an A RX wait timeout in either run or an unfinished or empty drive; cross-model RX and the base
+  differences are informational.
+- Do not stream raw dumps over the API log on ESP8266: climate states arrive seconds late (`run.sh` sets `NOLOG=1`).
+- IRremote's ARREW4E encoder leaves byte 14 at 0x00 (it sets the 0x20 bit only for ARRAH2E and friends); the real
+  ARREW4E handset sends 0x20, and ESPHome sends 0x20 for both models. The analysis compares with 0x20 and reports the
+  strict IRremote count separately.

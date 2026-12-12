@@ -180,7 +180,7 @@ display:
     busy_pin: 43
     dc_pin: 42
 
-  # Seeed reTerminal Sticky, four-level grayscale (800x480, SSD1677)
+  # Seeed reTerminal Sticky, four-level grayscale (800x480, SSD1677 or SSD2677, found at setup)
   # dc_pin/reset_pin overridden to avoid conflict with other display configs
   # full_update_every is not supported by this model, so left at its default of 1
   - platform: epaper_spi
@@ -191,12 +191,11 @@ display:
       it.filled_rectangle(0, 0, it.get_width(), it.get_height(), Color(170, 170, 170));
       it.circle(it.get_width() / 2, it.get_height() / 2, 100, Color::BLACK);
 
-  # Seeed reTerminal Sticky version 2, four-level grayscale (800x480, SSD2677)
+  # Seeed reTerminal Sticky, monochrome, with partial updates and the temperature version 2 uses
   # all pins overridden to avoid conflict with other display configs
   - platform: epaper_spi
-    model: seeed-reterminal-sticky-v2-gray4
+    model: seeed-reterminal-sticky
     full_update_every: 5
-    monochrome_partial_updates: true
     temperature_sensor: epaper_temperature
     dc_pin: 8
     reset_pin: 1

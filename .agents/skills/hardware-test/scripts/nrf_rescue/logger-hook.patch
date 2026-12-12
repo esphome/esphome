@@ -1,0 +1,22 @@
+diff --git a/esphome/components/logger/logger_zephyr.cpp b/esphome/components/logger/logger_zephyr.cpp
+index b6ef0ffead..d63b9fe6bb 100644
+--- a/esphome/components/logger/logger_zephyr.cpp
++++ b/esphome/components/logger/logger_zephyr.cpp
+@@ -42,6 +42,9 @@ __attribute__((section(".noinit"))) struct {
+
+ ESPHOME_LOG_TAG(TAG, "logger");
+
++// nrf_rescue test hook (hardware-test skill scripts/nrf_rescue); no-op without that component
++extern "C" __attribute__((weak)) void nrf_rescue_fatal(unsigned int /*reason*/, const void * /*esf*/) {}
++
+ #ifdef USE_LOGGER_ZEPHYR_CDC_LOOP
+ void Logger::cdc_loop_() {
+   if (this->uart_dev_ == nullptr) {
+@@ -197,6 +200,7 @@ void Logger::dump_crash_() {
+ }
+
+ void k_sys_fatal_error_handler(unsigned int reason, const FatalErrorEsf *esf) {
++  nrf_rescue_fatal(reason, esf);
+   crash_buf.magic = App.get_config_hash();
+   crash_buf.reason = reason;
+   if (esf) {

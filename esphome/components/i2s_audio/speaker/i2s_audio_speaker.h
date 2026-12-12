@@ -18,6 +18,10 @@
 
 #include <gain.h>  // esp-audio-libs
 
+namespace esphome::audio {
+class RingBufferAudioSource;
+}  // namespace esphome::audio
+
 namespace esphome::i2s_audio {
 
 // Shared constants used by both standard and SPDIF speaker implementations
@@ -33,6 +37,7 @@ enum SpeakerEventGroupBits : uint32_t {
   TASK_RUNNING = (1 << 11),
   TASK_STOPPING = (1 << 12),
   TASK_STOPPED = (1 << 13),
+  TASK_IDLE = (1 << 14),  // set while nothing is left to play
 
   ERR_ESP_NO_MEM = (1 << 19),
 
@@ -55,6 +60,7 @@ class I2SAudioSpeakerBase : public I2SAudioOut, public speaker::Speaker, public 
   void set_buffer_duration(uint32_t buffer_duration_ms) { this->buffer_duration_ms_ = buffer_duration_ms; }
   void set_timeout(uint32_t ms) { this->timeout_ = ms; }
   void set_keep_alive(bool keep_alive) { this->keep_alive_ = keep_alive; }
+  void set_drain_keeps_running(bool drain_keeps_running) { this->drain_keeps_running_ = drain_keeps_running; }
   void set_dout_pin(uint8_t pin) { this->dout_pin_ = (gpio_num_t) pin; }
 
   /// @brief Get the I2S TX channel handle
@@ -63,6 +69,8 @@ class I2SAudioSpeakerBase : public I2SAudioOut, public speaker::Speaker, public 
   void start() override;
   void stop() override;
   void finish() override;
+  /// @brief Goes idle when set up to stay running, otherwise finishes.
+  void drain() override;
 
   void set_pause_state(bool pause_state) override { this->pause_state_ = pause_state; }
   bool get_pause_state() const override { return this->pause_state_; }
@@ -90,6 +98,8 @@ class I2SAudioSpeakerBase : public I2SAudioOut, public speaker::Speaker, public 
   void set_mute_state(bool mute_state) override;
 
  protected:
+  bool has_unplayed_audio() const override;
+
   /// @brief Posts the ramp target derived from the current volume and mute state. No-op when an audio dac owns
   /// volume. Main loop only.
   /// @param rate_samples Samples the ramp takes per dB of change; 0 adopts the target at once
@@ -166,6 +176,14 @@ class I2SAudioSpeakerBase : public I2SAudioOut, public speaker::Speaker, public 
   /// and empties both lockstep queues.
   void drain_lockstep_(uint32_t extra_frames);
 
+  /// @brief Clears TASK_IDLE if audio is waiting or the speaker is paused. Speaker task only; while it returns true,
+  /// do not wait on the source, or is_played_out() can miss audio in flight.
+  /// @return Whether the task is still idle
+  bool leave_idle_if_needed_(uint32_t event_group_bits, const audio::RingBufferAudioSource &audio_source);
+
+  /// @brief Sets TASK_IDLE once no real audio is queued for DMA and the source is empty. Speaker task only.
+  void enter_idle_if_drained_(uint32_t pending_real_dma_buffers, const audio::RingBufferAudioSource &audio_source);
+
   /// @brief Apply software volume control by running the samples through the gain ramp. Called from the
   /// speaker task only.
   /// @param data Pointer to audio sample data (modified in place)
@@ -201,6 +219,7 @@ class I2SAudioSpeakerBase : public I2SAudioOut, public speaker::Speaker, public 
 
   bool pause_state_{false};
   bool keep_alive_{false};
+  bool drain_keeps_running_{false};
 
   // Smooths software gain changes. The main loop posts targets, the speaker task processes;
   // GainRamp's mailbox makes that safe. The main loop is the only poster.

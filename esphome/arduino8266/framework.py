@@ -49,40 +49,40 @@ class FrameworkRelease(NamedTuple):
 # Arduino core version -> its build in esphome-libs/arduino-esp8266
 FRAMEWORK_RELEASES: dict[Version, FrameworkRelease] = {
     Version(3, 1, 2): FrameworkRelease(
-        "3.1.2-esphome.4",
-        "d215e439e5592ca6ecac283825d08044b2bfce9cf592e03cf33dcbcec69365e2",
-        37192995,
+        "3.1.2-esphome.5",
+        "5fe2dc9630b062f2700f779b254582df949ac1527847feb9bb1509b13a62ada0",
+        37195339,
     ),
 }
 
 TOOLCHAIN_PACKAGE = "toolchain-xtensa-lx106-elf"
 # gcc 10.3, the toolchain Arduino core 3.x builds with; the build
 # generator's compile flags are tuned to it.
-TOOLCHAIN_VERSION = "10.3.0-esphome.3"
+TOOLCHAIN_VERSION = "10.3.0-esphome.4"
 _TOOLCHAIN_RELEASES = (
     "https://github.com/esphome-libs/xtensa-lx106-elf-toolchain/releases/"
 )
 # Registry system tag -> (sha256, size) of that host's archive
 TOOLCHAIN_BUILDS: dict[str, tuple[str, int]] = {
     "darwin_arm64": (
-        "ad0ea929238d9b527c43e0d20257acc2a5680bdb0d2b1cf8f2c99169786217e9",
-        60747260,
+        "b6e142375368b75cffaf2002f395442dacc7e34d6a6e9fd9836f69f8292dc432",
+        60852799,
     ),
     "darwin_x86_64": (
-        "997090cac80c8eb59604ec52b73fb3568e5f2d9b2971f83c3f2a5c545c9c949c",
-        64065752,
+        "4bd1b9eab97f8318ef44c747e58cb4cca7a1f3dd209029759292ccbed8c6304a",
+        64179987,
     ),
     "linux_aarch64": (
-        "403f14d0d5755682fcd6eaea1e4c457a1d8cad30690e52fb0c804d8db266b908",
-        67487067,
+        "ca08e62021fb5d45806951c50c261e59ee2f7473cd092d6338511bfadaccd50f",
+        67597696,
     ),
     "linux_x86_64": (
-        "64f21fa3ba736b363dc8c234dbbb39e005e574e33de08a78e9a00c55a64ae706",
-        68343668,
+        "121d70121ccd9c06f482397a4bd3af98a8882c1af6fbafb233b657507fa26b5e",
+        68450939,
     ),
     "windows_amd64": (
-        "1e62abf8df041ce5158f5770dffef955f2f981ce7f7adee88fcd5a8197705aa6",
-        67536405,
+        "b62e3578d81bc8e5fad2bb84d8196d48fafa05d810aa18a0641835b3459f35d4",
+        67724987,
     ),
 }
 

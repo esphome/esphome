@@ -37,3 +37,61 @@ churn and both together, then the actions again, and fails on a failed action, a
 Judge by counts, not order: RP2 is `ESPHOME_THREAD_SINGLE`, so `defer()` order is not FIFO on any build. Keep
 `debug_scheduler` off, it logs from the IRQ. Dev before #22688 failed the defer count on the Pico W; the PR passed.
 `looptime.sh` compares the 16 ms interval gaps with the API and page loads running between two builds.
+
+## SchedulerCallback inline and boxed callbacks (#23420)
+
+Kit `scripts/sched_cb/`: external component `schtest` plus `common.yaml` (delay scripts with a long string, an int
+and no argument, an interval with a delay, one API button per `rx` case). After `start_ms` it runs the cases (inline
+8 and 4 byte captures, a long string, a `shared_ptr` whose `use_count` must be 1 when it runs and which must be freed
+after the item is recycled, `std::function` passed as rvalue and lvalue, `uint64_t` and `double` captures, 12 and 16
+byte intervals, a mutable interval), each logged with its size, `fits_inline` and the heap and `operator new` calls of
+the set call. Then a cycle bench of `set_timeout` plus execution through direct `App.scheduler.call()` (`bench:`),
+then a soak (`soak_s:`): a re-armed named timeout with a boxed capture, `SCHEDULER_DONT_RUN` with a `shared_ptr`
+capture, and a worker task deferring 2000 boxed callbacks/s (about 1000/s on BK72xx, whose tick is 2 ms). `sum.py run-*.txt` prints one line per capture; its
+`timing` check fails when a case timeout fires early, an interval period is over 50 ms short, or any is over 500 ms
+late.
+Per-run files: `example-esp32.yaml`, `example-esp8266.yaml` and `example-host.yaml`; for RP2040, LibreTiny and
+nRF52 swap the platform block (nRF52 and a board without Wi-Fi also `!remove` `wifi`, `api`, `ota` and
+`web_server`). Copy the whole kit directory (with `components/`), not only a per-run file; `secrets.yaml` needs
+`wifi_ssid` and `wifi_password` even for a run that removes `wifi` (any value). Serial captures use
+`serial_capture.py --baud 460800` to match `common.yaml`. A board reached only over OTA and the API needs
+`start_ms: 45000`, so the cases run after a log client is connected; capture with `scripts/ble_conn_interval/apilogcap.py HOST SECONDS OUT` into a new `OUT` file per run (it
+appends, so a reused file keeps the last run's `RXDONE` and `soak_end`).
+
+- The worker is a FreeRTOS task on ESP32 and LibreTiny (stack in bytes on ESP-IDF, in words on LibreTiny), a Zephyr
+  `k_thread` on nRF52 and a `std::thread` on host; RP2 and ESP8266 have none. BK72xx (ARMv5) has no atomic
+  read-modify-write, so the task counters are single-writer, not `std::atomic`. `operator new` counting (`call_allocs`,
+  `live=` in the HEAP lines) is on for ESP32, host and Zephyr, off under ASan; `-1` means not measured. RP2 adds
+  `mallinfo()` `used=` and `arena=` to the HEAP and `RXSUM` lines, since its free heap barely moves.
+- Before #23433, `debug_scheduler: true` plus a `logger: on_message:` that schedules (a script with a 20 ms delay)
+  deadlocked the ESP32 loopTask at boot (task WDT, CPU1 idle): debug logs were written under the scheduler mutex.
+  With `debug_scheduler` the main loop cannot drain 2000 cross-task defers/s; the kit's task sleeps 50 ms per round
+  there.
+- ESP32 cycle counts for boxed callbacks depend on heap layout (3k to 9k for the same build on different boots):
+  repeat runs, alternating builds.
+- Release builds: every 32-bit GCC (10.3, 12.2, 15.2, 16.1) gives the same inline/boxed split; host 64-bit has a
+  24-byte slot. Flash was 300 to 730 B smaller per platform, RAM the same. For "identical" claims compare `objdump -d`
+  of the ELFs: log `__LINE__` constants and the build timestamp differ.
+- `interval:` with `startup_delay: 200s` and `interval: 200s` first runs at about 400 s (start poller, then one
+  interval).
+
+## Capture destructors that call the scheduler (#23428, #23433, #23434)
+
+`rx: N` in `scripts/sched_cb/` runs seven cases per cycle instead of the soak; a (four) and b to e (eight each) hold
+`shared_ptr` captures whose destructor schedules a named 300 ms timeout: a, cancelled in the heap and popped at the top; b, cancelled while
+still in `to_add_`; c, eight cancelled in the heap (full cleanup); d, freed after the timeout ran; e, named defer; x, the
+destructor cancels another timeout and an interval; o, `SCHEDULER_DONT_RUN` whose destructor reschedules its own key.
+`RXSTART` opens the run, `RXSUM` every 5 cycles gives kept/expected and fails per case; `sum.py` prints the last one,
+counts `RX case=` verdicts and flags a missing `RXSUM` or `RXDONE`, or a button case with no verdict (`NO VERDICT`). The `RX a` ... `RX o` buttons run one case, for
+builds that deadlock in the loop; they are rejected (logged) while a case runs or when `rx:` is set.
+
+- Without #23428 (which moves the capture destruction outside the lock; with it all seven cases should pass), a
+  capture whose destructor calls the scheduler is unsupported, except case o, which must pass: ESP32 deadlocks on
+  the other paths; ESP8266 and RP2 (no-op lock) lose all `to_add_` cases and about 87 % of the bulk ones, leaking
+  about 300 B per cycle. Cancelling while in `to_add_` pushes into `to_add_` inside the range-for of
+  `process_to_add_slow_path_`, then `clear()` drops it;
+  in the heap, `full_cleanup_removed_items_` recycles items whose stale pointers are still in `items_` past the write
+  index, so the nested `set_timeout`'s cancel scan finds a reused item.
+- A cancelled timer below the heap top is freed only when it reaches the top or 5 cancels accumulate, so its
+  destructor can run seconds late (all heads). With `App.set_loop_interval(5000)` a 2 s timer scheduled from such a
+  destructor fired up to one loop interval late.

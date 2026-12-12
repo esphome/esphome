@@ -1148,7 +1148,7 @@ void WiFiComponent::setup_ap_config_() {
     } else {
       char ssid_buf[AP_SSID_MAX_LEN + 1];
       truncate_name_to(ssid_buf, sizeof(ssid_buf), app_name.c_str(), app_name.length(),
-                       App.is_name_add_mac_suffix_enabled() ? MAC_ADDRESS_SUFFIX_WITH_SEPARATOR_LEN : 0);
+                       Application::is_name_add_mac_suffix_enabled() ? MAC_ADDRESS_SUFFIX_WITH_SEPARATOR_LEN : 0);
       this->ap_.set_ssid(ssid_buf);
     }
   }
@@ -1242,11 +1242,16 @@ void WiFiComponent::clear_sta() {
     ap = WiFiAP{};
   this->sta_.clear();
   this->selected_sta_index_ = -1;
+  // Held scan results stay for listing, but none belongs to a configured network now
+  ScanResultsLock lock(this);
+  for (auto &res : this->scan_result_)
+    res.set_matches(false);
 }
 void WiFiComponent::set_sta(const WiFiAP &ap) {
   this->clear_sta();  // Also clears roaming state
   this->add_sta(ap);
   this->selected_sta_index_ = 0;
+  this->connect_attempts_ = 0;
   // New credentials end the next cooldown early; start_connecting() clears this once they are tried
   this->skip_cooldown_next_cycle_ = true;
 #ifdef USE_WIFI_LEASE_CACHE
@@ -1415,7 +1420,7 @@ void WiFiComponent::start_connecting(const WiFiAP &ap) {
   // This is the canonical location for clearing the flag since all connection
   // attempts go through start_connecting(). restart_adapter() also clears it, as it
   // enters COOLDOWN without calling start_connecting(), and ESP8266 clears it again
-  // after wifi_station_connect(), whose callbacks fire synchronously.
+  // after wifi_station_connect(), as the attempt it replaces reports its failure before then.
   this->error_from_callback_ = false;
   // Every attempt passes through here, so the credentials set_sta() flagged are tried now
   this->skip_cooldown_next_cycle_ = false;
@@ -1428,7 +1433,12 @@ void WiFiComponent::start_connecting(const WiFiAP &ap) {
     return;
   }
   this->state_ = WIFI_COMPONENT_STATE_STA_CONNECTING;
+  // The previous connection is given up now; its disconnect event, which also does this, can come later
+  this->update_connected_state_();
   this->action_started_ = millis();
+  // Not counted when the join fails to start: a connected Realtek device refuses the first one at once
+  if (this->connect_attempts_ != UINT8_MAX)
+    this->connect_attempts_++;
 }
 
 void WiFiComponent::start_cooldown_() {
@@ -2172,9 +2182,11 @@ bool WiFiComponent::transition_to_phase_(WiFiRetryPhase new_phase) {
         ESP_LOGI(TAG, "Fast connect exhausted, falling back to scan");
       }
 #endif
-      // Trigger scan if we don't have scan results OR if transitioning from phases that need fresh scan
-      if (this->scan_result_.empty() || old_phase == WiFiRetryPhase::EXPLICIT_HIDDEN ||
-          old_phase == WiFiRetryPhase::RETRY_HIDDEN || old_phase == WiFiRetryPhase::RESTARTING_ADAPTER) {
+      // Trigger scan if we have no scan result for a configured network OR if transitioning from phases that
+      // need fresh scan
+      if (this->scan_result_.empty() || !this->scan_result_[0].get_matches() ||
+          old_phase == WiFiRetryPhase::EXPLICIT_HIDDEN || old_phase == WiFiRetryPhase::RETRY_HIDDEN ||
+          old_phase == WiFiRetryPhase::RESTARTING_ADAPTER) {
         this->selected_sta_index_ = -1;  // Will be set after scan completes
         this->start_scanning();
         return true;  // Started scan, wait for completion

@@ -45,7 +45,6 @@ class QMC5883LComponent final : public PollingComponent, public i2c::I2CDevice {
   void set_oversampling(QMC5883LOversampling oversampling) { oversampling_ = oversampling; }
 
  protected:
-  static void gpio_intr(QMC5883LComponent *arg);
   void read_sensor_();
 
   QMC5883LDatarate datarate_{QMC5883L_DATARATE_10_HZ};

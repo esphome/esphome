@@ -1,0 +1,48 @@
+esphome:
+  name: ${name}
+logger:
+spi:
+  clk_pin: ${clk}
+  mosi_pin: ${mosi}
+  miso_pin: ${miso}
+sensor:
+  - platform: atm90e32
+    id: hub
+    cs_pin: ${cs}
+    line_frequency: 60Hz
+    phase_a:
+      voltage:
+        name: Voltage A
+      current:
+        name: Current A
+      power:
+        name: Power A
+    phase_b:
+      voltage:
+        name: Voltage B
+      current:
+        name: Current B
+      power:
+        name: Power B
+    phase_c:
+      voltage:
+        name: Voltage C
+      current:
+        name: Current C
+      power:
+        name: Power C
+    frequency:
+      name: Frequency
+    update_interval: 10s
+text_sensor:
+  - platform: atm90e32
+    id: hub
+    phase_status:
+      phase_a:
+        name: Status A
+      phase_b:
+        name: Status B
+      phase_c:
+        name: Status C
+    frequency_status:
+      name: Freq status

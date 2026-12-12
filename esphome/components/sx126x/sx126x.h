@@ -113,10 +113,12 @@ class SX126x final : public Component {
   void register_listener(SX126xListener *listener) { this->listeners_.push_back(listener); }
   // True while a packet is being received, or has been received and not yet read; sending would lose it.
   bool is_receiving() { return this->radio_.is_receiving(); }
+  // The power on the channel, in dBm, while the radio listens with no packet arriving, which is the noise floor;
+  // NAN while it sends, sleeps or receives a packet
+  float get_rssi_instant();
   Trigger<ByteView, float, float> *get_packet_trigger() { return &this->packet_trigger_; }
 
  private:
-  static void IRAM_ATTR gpio_intr(SX126x *arg) { arg->enable_loop_soon_any_context(); }
   void change_mode_(ModeCommand command, uint8_t arg = 0);
   // The only place that runs user code for a radio operation: loop scheduling, then status,
   // then the completion or packet listeners. SX126xRadio has already committed its state.
