@@ -46,7 +46,7 @@ def validate(
         )
         # Without wifi in the config, espnow needs a channel
         config = CONFIG_SCHEMA({"channel": 1, **espnow})
-        token = fv.full_config.set({"wifi": wifi} if wifi else {})
+        token = fv.full_config.set({} if wifi is None else {"wifi": wifi})
         try:
             return FINAL_VALIDATE_SCHEMA(config)
         finally:
@@ -114,11 +114,30 @@ def test_data_rate_rejected_on_esp32p4(
         validate({"data_rate": "1mbps"}, VARIANT_ESP32P4)
 
 
-def test_long_range_rejected_on_5ghz_only(
+@pytest.mark.parametrize("wifi", [{}, {"band_mode": "AUTO"}, {"band_mode": "5GHZ"}])
+@pytest.mark.parametrize("espnow", [{"long_range": True}, {"data_rate": "1mbps"}])
+def test_esp32c5_needs_2ghz_band_mode(
+    validate: Callable[..., ConfigType], espnow: ConfigType, wifi: ConfigType
+) -> None:
+    with pytest.raises(cv.Invalid, match="set 'band_mode: 2.4GHZ'"):
+        validate(espnow, VARIANT_ESP32C5, wifi)
+
+
+@pytest.mark.parametrize("wifi", [None, {"band_mode": "2.4GHZ"}])
+def test_esp32c5_accepted_on_2ghz(
+    validate: Callable[..., ConfigType], wifi: ConfigType | None
+) -> None:
+    config = validate(
+        {"long_range": True, "data_rate": "lr_500kbps"}, VARIANT_ESP32C5, wifi
+    )
+
+    assert config["long_range"] is True
+
+
+def test_esp32c5_5ghz_without_lr_options(
     validate: Callable[..., ConfigType],
 ) -> None:
-    with pytest.raises(cv.Invalid, match="only exists on 2.4 GHz"):
-        validate({"long_range": True}, VARIANT_ESP32C5, {"band_mode": "5GHZ"})
+    validate({}, VARIANT_ESP32C5, {"band_mode": "5GHZ"})
 
 
 def test_long_range_accepted_on_esp32c3(

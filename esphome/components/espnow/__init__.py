@@ -195,6 +195,23 @@ CONFIG_SCHEMA = cv.All(
 )
 
 
+def _validate_band(config: ConfigType, variant: str) -> None:
+    # ESP-NOW follows the station's channel, and the dual-band ESP32-C5 may join a
+    # 5 GHz network, where neither LR nor the 802.11b 1 Mbit/s rate exists
+    if variant != VARIANT_ESP32C5:
+        return
+    wifi_config = fv.full_config.get().get(WIFI_DOMAIN)
+    if wifi_config is None or wifi_config.get(wifi.CONF_BAND_MODE) == "2.4GHZ":
+        return
+    for option in (CONF_LONG_RANGE, CONF_DATA_RATE):
+        if config.get(option):
+            raise cv.Invalid(
+                f"'{option}' only works on 2.4 GHz, set "
+                f"'{wifi.CONF_BAND_MODE}: 2.4GHZ' under '{CONF_WIFI}'",
+                path=[option],
+            )
+
+
 def _validate_variant(config: ConfigType) -> ConfigType:
     # ESP-NOW rides the Wi-Fi PHY. Radio-less esp32 variants have no native
     # ESP-NOW; only the ESP32-P4 has a path, via the esp32_hosted shim that
@@ -203,25 +220,18 @@ def _validate_variant(config: ConfigType) -> ConfigType:
     if not CORE.is_esp32:
         return config
     variant = get_esp32_variant()
-    if config.get(CONF_LONG_RANGE):
-        if variant not in LONG_RANGE_VARIANTS:
-            raise cv.Invalid(
-                f"ESP-NOW Long Range is not supported on {variant}",
-                path=[CONF_LONG_RANGE],
-            )
-        wifi_config = fv.full_config.get().get(WIFI_DOMAIN) or {}
-        if wifi_config.get(wifi.CONF_BAND_MODE) == "5GHZ":
-            raise cv.Invalid(
-                "ESP-NOW Long Range only exists on 2.4 GHz, "
-                f"but wifi is set to '{wifi.CONF_BAND_MODE}: 5GHZ'",
-                path=[CONF_LONG_RANGE],
-            )
+    if config.get(CONF_LONG_RANGE) and variant not in LONG_RANGE_VARIANTS:
+        raise cv.Invalid(
+            f"ESP-NOW Long Range is not supported on {variant}",
+            path=[CONF_LONG_RANGE],
+        )
     # The esp32_hosted shim has no esp_now_set_peer_rate_config()
     if CONF_DATA_RATE in config and variant == VARIANT_ESP32P4:
         raise cv.Invalid(
             f"Setting the ESP-NOW data rate is not supported on {variant}",
             path=[CONF_DATA_RATE],
         )
+    _validate_band(config, variant)
     if wifi.variant_has_wifi(variant):
         return config
     if variant != VARIANT_ESP32P4:
