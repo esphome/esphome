@@ -359,6 +359,35 @@ bool BecaBHT002Climate::set_schedule_day_text(ScheduleDay day, const std::string
   return true;
 }
 
+bool BecaBHT002Climate::set_schedule_period_start(ScheduleDay day, uint8_t period, optional<uint8_t> hour_opt,
+                                                  optional<uint8_t> minute_opt) {
+  if (!this->check_schedule_known_())
+    return false;
+  uint8_t *entry = &this->pending_[period_index(day, period) * SCHEDULE_PERIOD_LEN];
+  const uint8_t hour = hour_opt.value_or(entry[PERIOD_HOUR]), minute = minute_opt.value_or(entry[PERIOD_MINUTE]);
+  const uint8_t candidate[SCHEDULE_PERIOD_LEN] = {minute, hour};  // PERIOD_MINUTE, PERIOD_HOUR
+  const uint16_t start = period_start(candidate, period);
+  // Periods must stay in time order within their day type
+  const bool before_previous = period > 0 && start < period_start(entry - SCHEDULE_PERIOD_LEN, period - 1);
+  const bool after_next =
+      period + 1 < SCHEDULE_PERIODS && start > period_start(entry + SCHEDULE_PERIOD_LEN, period + 1);
+  if (hour > 23 || minute > 59 || before_previous || after_next) {
+    ESP_LOGW(TAG, "Period %u of day type %u cannot start at %02u:%02u: it must stay between its neighbours", period + 1,
+             static_cast<uint8_t>(day), hour, minute);
+#ifdef USE_BECA_BHT002_DATETIME
+    if (auto *time = this->schedule_times_[period_index(day, period)]; time != nullptr) {
+      const uint8_t *current = &this->schedule_[period_index(day, period) * SCHEDULE_PERIOD_LEN];
+      this->restore_([&] { time->publish(current[PERIOD_HOUR], current[PERIOD_MINUTE], true); });
+    }
+#endif
+    return false;
+  }
+  entry[PERIOD_MINUTE] = minute;
+  entry[PERIOD_HOUR] = hour;
+  this->write_schedule_();
+  return true;
+}
+
 bool BecaBHT002Climate::set_schedule_period_temperature(ScheduleDay day, uint8_t period, float temperature) {
   if (!this->check_schedule_known_())
     return false;
@@ -408,12 +437,17 @@ void BecaBHT002Climate::publish_schedule_() {
   for (uint8_t day = 0; day < SCHEDULE_DAYS; day++)
     this->publish_text_(static_cast<ScheduleDay>(day), false);
 #endif
-#ifdef USE_BECA_BHT002_NUMBER
+#if defined(USE_BECA_BHT002_DATETIME) || defined(USE_BECA_BHT002_NUMBER)
   for (uint8_t i = 0; i < SCHEDULE_TOTAL_PERIODS; i++) {
-    if (this->schedule_temperatures_[i] != nullptr) {
-      const uint8_t steps = this->schedule_[i * SCHEDULE_PERIOD_LEN + PERIOD_TEMPERATURE];
-      this->schedule_temperatures_[i]->publish(steps * this->temperature_multiplier_, false);
-    }
+    const uint8_t *entry = &this->schedule_[i * SCHEDULE_PERIOD_LEN];
+#ifdef USE_BECA_BHT002_DATETIME
+    if (this->schedule_times_[i] != nullptr)
+      this->schedule_times_[i]->publish(entry[PERIOD_HOUR], entry[PERIOD_MINUTE], false);
+#endif
+#ifdef USE_BECA_BHT002_NUMBER
+    if (this->schedule_temperatures_[i] != nullptr)
+      this->schedule_temperatures_[i]->publish(entry[PERIOD_TEMPERATURE] * this->temperature_multiplier_, false);
+#endif
   }
 #endif
 }

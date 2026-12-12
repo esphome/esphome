@@ -11,6 +11,7 @@
 #include "esphome/core/component.h"
 #include "esphome/core/defines.h"
 #include "esphome/core/gpio.h"
+#include "esphome/core/optional.h"
 
 #ifdef USE_BECA_BHT002_TEXT
 #include "esphome/components/text/text.h"
@@ -21,6 +22,7 @@
 
 namespace esphome::beca_bht002 {
 
+class ScheduleTime;
 class ScheduleTemperature;
 
 /// Day types the MCU keeps a schedule for, in the order of the raw schedule datapoint
@@ -71,6 +73,11 @@ class BecaBHT002Climate final : public climate::Climate, public Component {
 #ifdef USE_BECA_BHT002_TEXT
   void set_schedule_text(ScheduleDay day, text::Text *text) { this->schedule_texts_[static_cast<uint8_t>(day)] = text; }
 #endif
+#ifdef USE_BECA_BHT002_DATETIME
+  void set_schedule_time(ScheduleDay day, uint8_t period, ScheduleTime *entity) {
+    this->schedule_times_[period_index(day, period)] = entity;
+  }
+#endif
 #ifdef USE_BECA_BHT002_NUMBER
   void set_schedule_temperature(ScheduleDay day, uint8_t period, ScheduleTemperature *entity) {
     this->schedule_temperatures_[period_index(day, period)] = entity;
@@ -78,6 +85,9 @@ class BecaBHT002Climate final : public climate::Climate, public Component {
 #endif
   /// Parse one day type's schedule text and send the whole schedule to the MCU. Returns false when it is invalid.
   bool set_schedule_day_text(ScheduleDay day, const std::string &value);
+  /// Move the start of one period; it must stay between its neighbours. A field left out keeps its pending
+  /// value. Returns false when refused.
+  bool set_schedule_period_start(ScheduleDay day, uint8_t period, optional<uint8_t> hour, optional<uint8_t> minute);
   /// Change the temperature of one period. Returns false when the value is not a whole temperature step in range.
   bool set_schedule_period_temperature(ScheduleDay day, uint8_t period, float temperature);
 
@@ -126,6 +136,9 @@ class BecaBHT002Climate final : public climate::Climate, public Component {
   GPIOPin *heating_state_pin_{nullptr};
 #ifdef USE_BECA_BHT002_TEXT
   std::array<text::Text *, SCHEDULE_DAYS> schedule_texts_{};
+#endif
+#ifdef USE_BECA_BHT002_DATETIME
+  std::array<ScheduleTime *, SCHEDULE_TOTAL_PERIODS> schedule_times_{};
 #endif
 #ifdef USE_BECA_BHT002_NUMBER
   std::array<ScheduleTemperature *, SCHEDULE_TOTAL_PERIODS> schedule_temperatures_{};

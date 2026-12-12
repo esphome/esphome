@@ -141,6 +141,7 @@ class BecaBHT002Test : public ::testing::Test {
     time::set_global_tz(time::ParsedTimezone{});
     this->climate_.set_time(&this->clock_);
     this->climate_.set_schedule_text(ScheduleDay::SCHEDULE_DAY_WORKDAYS, &this->workdays_text_);
+    this->climate_.set_schedule_time(ScheduleDay::SCHEDULE_DAY_WORKDAYS, 1, &this->workday_2_start_);
     this->climate_.set_schedule_temperature(ScheduleDay::SCHEDULE_DAY_WORKDAYS, 1, &this->workday_2_temperature_);
     this->climate_.setup();
   }
@@ -185,6 +186,7 @@ class BecaBHT002Test : public ::testing::Test {
   FakeClock clock_;
   RecordingText workdays_text_;
   BecaBHT002Climate climate_{&this->tuya_};
+  ScheduleTime workday_2_start_{&this->climate_, ScheduleDay::SCHEDULE_DAY_WORKDAYS, 1};
   ScheduleTemperature workday_2_temperature_{&this->climate_, ScheduleDay::SCHEDULE_DAY_WORKDAYS, 1};
 };
 
@@ -349,18 +351,45 @@ TEST_F(BecaBHT002Test, AcceptedScheduleTextIsShownOnceTheMcuEchoesIt) {
 }
 
 TEST_F(BecaBHT002Test, UnchangedScheduleReportsAreNotPublishedAgain) {
-  int text_updates = 0, number_updates = 0;
+  int text_updates = 0, time_updates = 0, number_updates = 0;
   this->workdays_text_.add_on_state_callback([&](const std::string &) { text_updates++; });
+  this->workday_2_start_.add_on_state_callback([&]() { time_updates++; });
   this->workday_2_temperature_.add_on_state_callback([&](float) { number_updates++; });
   this->tuya_.report_raw(DP_SCHEDULE, full_schedule());
   this->tuya_.report_raw(DP_SCHEDULE, full_schedule());
   EXPECT_EQ(text_updates, 1);
+  EXPECT_EQ(time_updates, 1);
   EXPECT_EQ(number_updates, 1);
 }
 
-TEST_F(BecaBHT002Test, ScheduleReportFillsTheTemperatureEntities) {
+TEST_F(BecaBHT002Test, ScheduleReportFillsTheTimeAndTemperatureEntities) {
   this->tuya_.report_raw(DP_SCHEDULE, full_schedule());
+  EXPECT_EQ(this->workday_2_start_.hour, 8);
+  EXPECT_EQ(this->workday_2_start_.minute, 0);
   EXPECT_FLOAT_EQ(this->workday_2_temperature_.state, 15.0f);
+}
+
+TEST_F(BecaBHT002Test, TimeEntityMovesOnePeriodStart) {
+  this->tuya_.report_raw(DP_SCHEDULE, full_schedule());
+  this->workday_2_start_.make_call().set_time(9, 15, 0).perform();
+  const auto *sent = this->tuya_.last_sent(DP_SCHEDULE);
+  ASSERT_NE(sent, nullptr);
+  ASSERT_EQ(sent->data.size(), SCHEDULE_LEN);
+  EXPECT_EQ(sent->data[SCHEDULE_PERIOD_LEN + 0], 15);  // minute
+  EXPECT_EQ(sent->data[SCHEDULE_PERIOD_LEN + 1], 9);   // hour
+  EXPECT_EQ(sent->data[SCHEDULE_PERIOD_LEN + 2], 30);  // temperature unchanged
+  this->echo_schedule_();
+  EXPECT_EQ(this->workday_2_start_.hour, 9);
+  EXPECT_EQ(this->workday_2_start_.minute, 15);
+  EXPECT_EQ(this->workdays_text_.state, "06:00 20.0, 09:15 15.0, 11:30 15.5, 13:30 15.0, 17:00 23.0, 23:00 15.0");
+}
+
+TEST_F(BecaBHT002Test, PeriodStartMustStayBetweenItsNeighbours) {
+  this->tuya_.report_raw(DP_SCHEDULE, full_schedule());
+  this->workday_2_start_.make_call().set_time(5, 0, 0).perform();   // before period 1 at 06:00
+  this->workday_2_start_.make_call().set_time(12, 0, 0).perform();  // after period 3 at 11:30
+  EXPECT_EQ(this->tuya_.last_sent(DP_SCHEDULE), nullptr);
+  EXPECT_EQ(this->workday_2_start_.hour, 8) << "the old start is published again";
 }
 
 TEST_F(BecaBHT002Test, NumberChangesOnePeriodTemperature) {
@@ -548,6 +577,16 @@ TEST_F(BecaBHT002Test, PresetBeforeTheEcoReportIsIgnored) {
   const auto *eco = this->tuya_.last_sent(DP_ECO);
   ASSERT_NE(eco, nullptr);
   EXPECT_EQ(eco->type, tuya::TuyaDatapointType::ENUM);
+}
+
+TEST_F(BecaBHT002Test, PartialTimeCallsBuildOnThePendingEdit) {
+  this->tuya_.report_raw(DP_SCHEDULE, full_schedule());
+  this->workday_2_start_.make_call().set_hour(9).perform();     // 08:00 -> 09:00, no echo yet
+  this->workday_2_start_.make_call().set_minute(15).perform();  // must give 09:15, not 08:15
+  const auto *sent = this->tuya_.last_sent(DP_SCHEDULE);
+  ASSERT_NE(sent, nullptr);
+  EXPECT_EQ(sent->data[SCHEDULE_PERIOD_LEN + 1], 9);
+  EXPECT_EQ(sent->data[SCHEDULE_PERIOD_LEN + 0], 15);
 }
 
 TEST_F(BecaBHT002Test, RepeatedManualReportDoesNotHideTheBoundary) {
