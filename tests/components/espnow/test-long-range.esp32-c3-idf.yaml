@@ -1,2 +1,0 @@
-packages:
-  espnow: !include common-long-range.yaml

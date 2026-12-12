@@ -19,7 +19,6 @@ from esphome.components.esp32 import (
 from esphome.components.espnow import CONFIG_SCHEMA, FINAL_VALIDATE_SCHEMA
 from esphome.const import KEY_FRAMEWORK_VERSION, PlatformFramework
 from esphome.core import CORE
-import esphome.final_validate as fv
 from esphome.types import ConfigType
 from tests.component_tests.types import SetCoreConfigCallable
 
@@ -43,106 +42,101 @@ def validate(
             PlatformFramework.ESP32_IDF,
             core_data={KEY_FRAMEWORK_VERSION: cv.Version(5, 5, 5)},
             platform_data={KEY_BOARD: "esp32dev", KEY_VARIANT: variant},
+            full_config={} if wifi is None else {"wifi": wifi},
         )
         # Without wifi in the config, espnow needs a channel
-        config = CONFIG_SCHEMA({"channel": 1, **espnow})
-        token = fv.full_config.set({} if wifi is None else {"wifi": wifi})
-        try:
-            return FINAL_VALIDATE_SCHEMA(config)
-        finally:
-            fv.full_config.reset(token)
+        return FINAL_VALIDATE_SCHEMA(CONFIG_SCHEMA({"channel": 1, **espnow}))
 
     return _validate
 
 
-def test_long_range_with_wifi_requests_it_from_wifi(
+@pytest.mark.parametrize(
+    ("yaml_file", "wifi_long_range", "data_rate_call"),
+    [
+        # With wifi, the wifi component is asked to enable LR before it connects
+        (
+            "long_range_wifi.yaml",
+            True,
+            "set_data_rate(espnow::ESPNowDataRate::ESPNOW_DATA_RATE_LR_500K)",
+        ),
+        # Without wifi, espnow enables LR itself and no rate is set
+        ("long_range_no_wifi.yaml", False, None),
+    ],
+)
+def test_long_range_generate_main(
     generate_main: Callable[[str | Path], str],
     component_config_path: Callable[[str], Path],
+    yaml_file: str,
+    wifi_long_range: bool,
+    data_rate_call: str | None,
 ) -> None:
-    """With wifi, the wifi component is asked to enable LR before it connects."""
-    main_cpp = generate_main(component_config_path("long_range_wifi.yaml"))
+    main_cpp = generate_main(component_config_path(yaml_file))
 
     assert defined("USE_ESPNOW_LONG_RANGE")
-    assert defined("USE_WIFI_LONG_RANGE")
-    assert defined("USE_ESPNOW_DATA_RATE")
-    assert "set_data_rate(espnow::ESPNowDataRate::LR_500K)" in main_cpp
-
-
-def test_long_range_without_wifi(
-    generate_main: Callable[[str | Path], str],
-    component_config_path: Callable[[str], Path],
-) -> None:
-    """Without wifi, espnow enables LR itself and no rate is set."""
-    main_cpp = generate_main(component_config_path("long_range_no_wifi.yaml"))
-
-    assert defined("USE_ESPNOW_LONG_RANGE")
-    assert not defined("USE_WIFI_LONG_RANGE")
-    assert not defined("USE_ESPNOW_DATA_RATE")
-    assert "set_data_rate(" not in main_cpp
-
-
-@pytest.mark.parametrize("rate", ["lr_500kbps", "lr_250kbps"])
-def test_lr_rate_needs_long_range(
-    validate: Callable[..., ConfigType], rate: str
-) -> None:
-    with pytest.raises(cv.Invalid, match="needs 'long_range: true'"):
-        validate({"data_rate": rate})
-
-
-def test_default_rate_without_long_range(
-    validate: Callable[..., ConfigType],
-) -> None:
-    config = validate({"data_rate": "1mbps"})
-
-    assert config["data_rate"] == "1mbps"
+    assert defined("USE_WIFI_LONG_RANGE") is wifi_long_range
+    assert defined("USE_ESPNOW_DATA_RATE") is (data_rate_call is not None)
+    if data_rate_call is None:
+        assert "set_data_rate(" not in main_cpp
+    else:
+        assert data_rate_call in main_cpp
 
 
 @pytest.mark.parametrize(
-    "variant", [VARIANT_ESP32C2, VARIANT_ESP32C61, VARIANT_ESP32P4]
+    ("espnow", "variant", "wifi"),
+    [
+        ({"data_rate": "1mbps"}, VARIANT_ESP32, None),
+        ({"long_range": True, "data_rate": "lr_250kbps"}, VARIANT_ESP32C3, None),
+        ({"long_range": True, "data_rate": "lr_500kbps"}, VARIANT_ESP32C5, None),
+        (
+            {"long_range": True, "data_rate": "lr_500kbps"},
+            VARIANT_ESP32C5,
+            {"band_mode": "2.4GHZ"},
+        ),
+        ({}, VARIANT_ESP32C5, {"band_mode": "5GHZ"}),
+    ],
 )
-def test_long_range_rejected_without_lr_radio(
-    validate: Callable[..., ConfigType], variant: str
-) -> None:
-    with pytest.raises(cv.Invalid, match=f"not supported on {variant}"):
-        validate({"long_range": True}, variant)
-
-
-def test_data_rate_rejected_on_esp32p4(
+def test_accepted(
     validate: Callable[..., ConfigType],
+    espnow: ConfigType,
+    variant: str,
+    wifi: ConfigType | None,
 ) -> None:
-    with pytest.raises(cv.Invalid, match="data rate is not supported on ESP32P4"):
-        validate({"data_rate": "1mbps"}, VARIANT_ESP32P4)
+    config = validate(espnow, variant, wifi)
+
+    for key, value in espnow.items():
+        assert config[key] == value
 
 
-@pytest.mark.parametrize("wifi", [{}, {"band_mode": "AUTO"}, {"band_mode": "5GHZ"}])
-@pytest.mark.parametrize("espnow", [{"long_range": True}, {"data_rate": "1mbps"}])
-def test_esp32c5_needs_2ghz_band_mode(
-    validate: Callable[..., ConfigType], espnow: ConfigType, wifi: ConfigType
-) -> None:
-    with pytest.raises(cv.Invalid, match="set 'band_mode: 2.4GHZ'"):
-        validate(espnow, VARIANT_ESP32C5, wifi)
-
-
-@pytest.mark.parametrize("wifi", [None, {"band_mode": "2.4GHZ"}])
-def test_esp32c5_accepted_on_2ghz(
-    validate: Callable[..., ConfigType], wifi: ConfigType | None
-) -> None:
-    config = validate(
-        {"long_range": True, "data_rate": "lr_500kbps"}, VARIANT_ESP32C5, wifi
-    )
-
-    assert config["long_range"] is True
-
-
-def test_esp32c5_5ghz_without_lr_options(
+@pytest.mark.parametrize(
+    ("espnow", "variant", "wifi", "match"),
+    [
+        *(
+            ({"data_rate": rate}, VARIANT_ESP32, None, "needs 'long_range: true'")
+            for rate in ("lr_500kbps", "lr_250kbps")
+        ),
+        *(
+            ({"long_range": True}, variant, None, "Long Range is only available on")
+            for variant in (VARIANT_ESP32C2, VARIANT_ESP32C61, VARIANT_ESP32P4)
+        ),
+        (
+            {"data_rate": "1mbps"},
+            VARIANT_ESP32P4,
+            None,
+            "data rate is not available on ESP32P4",
+        ),
+        *(
+            (espnow, VARIANT_ESP32C5, wifi, "set 'band_mode: 2.4GHZ'")
+            for wifi in ({}, {"band_mode": "AUTO"}, {"band_mode": "5GHZ"})
+            for espnow in ({"long_range": True}, {"data_rate": "1mbps"})
+        ),
+    ],
+)
+def test_rejected(
     validate: Callable[..., ConfigType],
+    espnow: ConfigType,
+    variant: str,
+    wifi: ConfigType | None,
+    match: str,
 ) -> None:
-    validate({}, VARIANT_ESP32C5, {"band_mode": "5GHZ"})
-
-
-def test_long_range_accepted_on_esp32c3(
-    validate: Callable[..., ConfigType],
-) -> None:
-    config = validate({"long_range": True, "data_rate": "lr_250kbps"}, VARIANT_ESP32C3)
-
-    assert config["long_range"] is True
+    with pytest.raises(cv.Invalid, match=match):
+        validate(espnow, variant, wifi)

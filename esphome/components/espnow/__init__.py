@@ -12,6 +12,7 @@ from esphome.components.esp32 import (
     VARIANT_ESP32S2,
     VARIANT_ESP32S3,
     get_esp32_variant,
+    only_on_variant,
 )
 from esphome.components.esp32_hosted import DOMAIN as ESP32_HOSTED_DOMAIN
 from esphome.components.udp import CONF_ON_RECEIVE
@@ -103,21 +104,21 @@ CONF_LONG_RANGE = "long_range"
 
 ESPNowDataRate = espnow_ns.enum("ESPNowDataRate", is_class=True)
 DATA_RATES = {
-    "1mbps": ESPNowDataRate.RATE_1M,
-    "lr_500kbps": ESPNowDataRate.LR_500K,
-    "lr_250kbps": ESPNowDataRate.LR_250K,
+    "1mbps": ESPNowDataRate.ESPNOW_DATA_RATE_1M,
+    "lr_500kbps": ESPNowDataRate.ESPNOW_DATA_RATE_LR_500K,
+    "lr_250kbps": ESPNowDataRate.ESPNOW_DATA_RATE_LR_250K,
 }
 LR_DATA_RATES = ("lr_500kbps", "lr_250kbps")
 
 # Variants whose ESP-IDF Wi-Fi guide documents Long Range
-LONG_RANGE_VARIANTS = (
+LONG_RANGE_VARIANTS = [
     VARIANT_ESP32,
     VARIANT_ESP32C3,
     VARIANT_ESP32C5,
     VARIANT_ESP32C6,
     VARIANT_ESP32S2,
     VARIANT_ESP32S3,
-)
+]
 
 
 def _validate_max_payload_size(value: Any) -> int:
@@ -155,13 +156,20 @@ CONFIG_SCHEMA = cv.All(
                 cv.int_range(min=1, max=ESPNOW_PAYLOAD_V2), _validate_max_payload_size
             ),
             cv.Optional(CONF_AUTO_ADD_PEER, default=False): cv.boolean,
-            # Espressif Long Range: needed to receive LR frames, and by the sender
-            # for the receiver's ACK
-            cv.Optional(CONF_LONG_RANGE): cv.All(cv.only_on_esp32, cv.boolean),
-            # PHY rate of the frames this device sends, for every peer (the broadcast
-            # peer included, so with an LR rate only LR nodes hear its broadcasts)
+            # The sender needs it too, to hear the receiver's ACK
+            cv.Optional(CONF_LONG_RANGE): cv.All(
+                only_on_variant(
+                    supported=LONG_RANGE_VARIANTS, msg_prefix="ESP-NOW Long Range"
+                ),
+                cv.boolean,
+            ),
+            # Applies to the broadcast peer too; the esp32_hosted shim cannot set it
             cv.Optional(CONF_DATA_RATE): cv.All(
-                cv.only_on_esp32, cv.enum(DATA_RATES, lower=True)
+                only_on_variant(
+                    unsupported=[VARIANT_ESP32P4],
+                    msg_prefix="Setting the ESP-NOW data rate",
+                ),
+                cv.enum(DATA_RATES, lower=True),
             ),
             cv.Optional(CONF_PEERS): cv.ensure_list(cv.mac_address),
             cv.Optional(CONF_ON_UNKNOWN_PEER): automation.validate_automation(
@@ -196,12 +204,12 @@ CONFIG_SCHEMA = cv.All(
 
 
 def _validate_band(config: ConfigType, variant: str) -> None:
-    # ESP-NOW follows the station's channel, and the dual-band ESP32-C5 may join a
-    # 5 GHz network, where neither LR nor the 802.11b 1 Mbit/s rate exists
-    if variant != VARIANT_ESP32C5:
-        return
-    wifi_config = fv.full_config.get().get(WIFI_DOMAIN)
-    if wifi_config is None or wifi_config.get(wifi.CONF_BAND_MODE) == "2.4GHZ":
+    # A dual-band station may join a 5 GHz network, which has no LR or 1 Mbit/s rate
+    if (
+        variant != VARIANT_ESP32C5
+        or WIFI_DOMAIN not in fv.full_config.get()
+        or wifi.station_band_is_2ghz_only()
+    ):
         return
     for option in (CONF_LONG_RANGE, CONF_DATA_RATE):
         if config.get(option):
@@ -220,17 +228,6 @@ def _validate_variant(config: ConfigType) -> ConfigType:
     if not CORE.is_esp32:
         return config
     variant = get_esp32_variant()
-    if config.get(CONF_LONG_RANGE) and variant not in LONG_RANGE_VARIANTS:
-        raise cv.Invalid(
-            f"ESP-NOW Long Range is not supported on {variant}",
-            path=[CONF_LONG_RANGE],
-        )
-    # The esp32_hosted shim has no esp_now_set_peer_rate_config()
-    if CONF_DATA_RATE in config and variant == VARIANT_ESP32P4:
-        raise cv.Invalid(
-            f"Setting the ESP-NOW data rate is not supported on {variant}",
-            path=[CONF_DATA_RATE],
-        )
     _validate_band(config, variant)
     if wifi.variant_has_wifi(variant):
         return config
@@ -284,8 +281,6 @@ async def to_code(config: ConfigType) -> None:
     if config.get(CONF_LONG_RANGE):
         cg.add_define("USE_ESPNOW_LONG_RANGE")
         if WIFI_DOMAIN in CORE.config:
-            # wifi enables LR before it starts the driver; a later change would
-            # disturb its first connection attempt
             wifi.request_long_range()
     if CONF_DATA_RATE in config:
         cg.add_define("USE_ESPNOW_DATA_RATE")
