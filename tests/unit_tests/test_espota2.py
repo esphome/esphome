@@ -1938,15 +1938,17 @@ def test_perform_ota_over_udp(mock_socket: Mock) -> None:
 
 @pytest.mark.usefixtures("mock_time")
 @pytest.mark.parametrize(
-    ("code", "match", "udp_failure"),
+    ("size", "code", "match", "udp_failure"),
     [
-        (espota2.RESPONSE_ERROR_WRITING_FLASH, "Writing OTA data", False),
+        (20000, espota2.RESPONSE_ERROR_WRITING_FLASH, "Writing OTA data", False),
         # The device gave up waiting for data: a UDP failure, retried over TCP
-        (espota2.RESPONSE_ERROR_UNKNOWN, "no data over UDP", True),
+        (20000, espota2.RESPONSE_ERROR_UNKNOWN, "data did not arrive", True),
+        # The same after the final block, read as the receive result
+        (100, espota2.RESPONSE_ERROR_UNKNOWN, "data did not arrive", True),
     ],
 )
 def test_perform_ota_over_udp_device_error(
-    mock_socket: Mock, code: int, match: str, udp_failure: bool
+    mock_socket: Mock, size: int, code: int, match: str, udp_failure: bool
 ) -> None:
     """A device error mid upload stops the upload; only a data timeout is retried."""
     mock_socket.recv.side_effect = _udp_handshake()
@@ -1962,7 +1964,7 @@ def test_perform_ota_over_udp_device_error(
         patch.object(espota2, "_start_udp", return_value=udp),
         pytest.raises(espota2.OTAError, match=match) as exc,
     ):
-        espota2.perform_ota(mock_socket, None, io.BytesIO(bytes(20000)), "test.bin")
+        espota2.perform_ota(mock_socket, None, io.BytesIO(bytes(size)), "test.bin")
     assert isinstance(exc.value, espota2.OTANetworkError) is udp_failure
     udp.close.assert_called()
 

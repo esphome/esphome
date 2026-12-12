@@ -447,6 +447,10 @@ class _EncryptionAttempt:
         self.plaintext_fallback = False
 
 
+class OTAUnknownDeviceError(OTAError):
+    """The device's generic error; during a UDP upload it most likely got no data."""
+
+
 class OTAUdpNetworkError(OTANetworkError):
     """A network failure while the data phase ran over UDP; the next attempt uses TCP."""
 
@@ -454,19 +458,6 @@ class OTAUdpNetworkError(OTANetworkError):
 # Remove before 2027.3.0: only the fallback decision needs this distinction
 class OTAHandshakeNetworkError(OTANetworkError):
     """A transport failure inside the noise handshake; retrying encrypted may succeed."""
-
-
-def _raise_udp_device_error(sock: socket.socket) -> None:
-    """Raise the error code the device sent during a UDP upload.
-
-    The device answers a data read that failed or timed out, or a broken
-    compressed stream, with an unknown error; over UDP that most likely means
-    the data never arrived, so it is retried over TCP.
-    """
-    data = recv_decode(sock, 1)  # pending(): the byte is already buffered
-    if data == [RESPONSE_ERROR_UNKNOWN]:
-        raise OTAUdpNetworkError("the device received no data over UDP")
-    check_error(data, [])
 
 
 def _committed_error(err: OTANetworkError) -> OTAError:
@@ -564,6 +555,8 @@ def check_error(data: list[int] | bytes, expect: int | list[int] | None) -> None
         )
     dat = data[0]
     error_msg = _ERROR_MESSAGES.get(dat)
+    if dat == RESPONSE_ERROR_UNKNOWN:
+        raise OTAUnknownDeviceError(error_msg)
     if error_msg is not None:
         raise OTAError(error_msg)
     if expect is None:
@@ -1362,7 +1355,7 @@ def perform_ota(
                     # Over UDP: surface a device error code if one arrived, and
                     # treat a failure on the last chunk like a lost final ack
                     if udp.pending():
-                        _raise_udp_device_error(sock)
+                        receive_exactly(sock, 1, "data", [])
                     if offset < upload_size:
                         raise
                     raise _committed_error(err) from err
@@ -1370,7 +1363,7 @@ def perform_ota(
                 # The UDP channel acks every message itself, so anything the device
                 # sends mid upload is an error code
                 if udp is not None and udp.pending() and offset < upload_size:
-                    _raise_udp_device_error(sock)
+                    receive_exactly(sock, 1, "data", [])
                 if version >= OTA_VERSION_2_0 and udp is None:
                     try:
                         receive_exactly(sock, 1, "chunk result", RESPONSE_CHUNK_OK)
@@ -1433,6 +1426,14 @@ def perform_ota(
         if udp is None:
             raise
         raise OTAUdpNetworkError(str(err)) from err
+    except OTAUnknownDeviceError as err:
+        if udp is None:
+            raise
+        # The device answers a read that failed or timed out, or a broken
+        # compressed stream, with this error; over UDP most likely no data arrived
+        raise OTAUdpNetworkError(
+            f"{err} during a UDP upload (most likely the data did not arrive)"
+        ) from err
     finally:
         if udp is not None:
             udp.close()
