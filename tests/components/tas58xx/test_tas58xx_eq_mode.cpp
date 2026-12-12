@@ -54,6 +54,26 @@ TEST(TAS58xxEqMode, CaseBOffWritesOnlyTheSwitchableBiquadsFlat) {
   EXPECT_FALSE(amp.bus.chip_muted());
 }
 
+// An on_boot above the setup priority can turn EQ off before setup(); setup() ends the fast loop, also when it fails
+TEST(TAS58xxEqMode, EqOffBeforeSetupEndsTheFastLoop) {
+  for (const bool setup_fails : {false, true}) {
+    Amp amp(&TAS5805M_MODEL);
+    amp.amp.add_raw_biquad(0, 0, CUT, false);
+    amp.amp.set_raw_biquad_counts(1, 1, 0);
+    EXPECT_TRUE(amp.amp.set_eq_mode(false));
+    EXPECT_TRUE(HighFrequencyLoopRequester::is_high_frequency());
+    amp.bus.fail_device_ctrl_2 = setup_fails;
+    amp.setup();
+    EXPECT_EQ(amp.amp.is_failed(), setup_fails);
+    EXPECT_FALSE(HighFrequencyLoopRequester::is_high_frequency());
+    if (!setup_fails) {
+      amp.amp.on_audio_started();
+      amp.loop_until_idle();
+      EXPECT_EQ(amp.bus.at(0, 0, 0x66), 0x09);  // EQ off from before setup() is written
+    }
+  }
+}
+
 TEST(TAS58xxEqMode, CaseATas5805mBypassesTheEq) {
   Amp amp(&TAS5805M_MODEL);
   amp.amp.add_raw_biquad(0, 0, CUT, false);
