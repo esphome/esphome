@@ -84,6 +84,29 @@ TEST_F(TcpUartDisconnect, CloseTurnWaitsTheReconnectIntervalLikeADrop) {
   EXPECT_TRUE(this->uart_.link().in_backoff());
 }
 
+TEST_F(TcpUartDisconnect, CloseTurnDropsTheUnreadBytes) {
+  this->uart_.loop();
+  send_bytes(this->peer_fd_, "BAD", 3);
+  this->uart_.loop();
+  ASSERT_EQ(this->uart_.available(), 3u);
+  this->uart_.close_turn();
+  this->uart_.loop();
+  EXPECT_EQ(this->uart_.available(), 0u);
+}
+
+TEST_F(TcpUartDisconnect, CloseTurnAgainKeepsTheReconnectTime) {
+  const uint32_t interval = this->uart_.link().reconnect_interval();
+  set_loop_clock(60000);
+  this->uart_.loop();
+  this->uart_.close_turn();
+  this->uart_.loop();
+  // The link is already closed when the consumer calls again, just before the reconnect.
+  set_loop_clock(60000 + interval - 1);
+  this->uart_.close_turn();
+  set_loop_clock(60000 + interval);
+  EXPECT_FALSE(this->uart_.link().in_backoff());
+}
+
 TEST_F(TcpUartDisconnect, CountsACloseByThePeer) {
   this->loops(1);
   this->close_peer();
