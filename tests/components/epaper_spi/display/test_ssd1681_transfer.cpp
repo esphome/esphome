@@ -39,6 +39,8 @@ class TestableSSD1681 : public EPaperSSD1681 {
   using EPaperSSD1681::on_safe_shutdown;
   using EPaperSSD1681::teardown;
   void abandon() { this->abandon_update_(); }
+  /// The fast loop request is shared by the whole test binary, so a display left mid-update gives it back.
+  void stop_fast_loop() { this->high_frequency_loop_.stop(); }
 
   void set_frame(std::initializer_list<uint8_t> bytes) {
     size_t i = 0;
@@ -431,6 +433,7 @@ TEST(EPaperSSD1681, ShutdownSleepsAtOnceWithoutTheOption) {
   EXPECT_EQ(bus.commands, (Bytes{0x10}));
   EXPECT_TRUE(display.teardown());
   EXPECT_EQ(bus.commands, (Bytes{0x10})) << "teardown sent more after the panel was put to sleep";
+  display.stop_fast_loop();
 }
 
 /// With every update a full one the panel loses its RAM in deep sleep and there is nothing to keep.
