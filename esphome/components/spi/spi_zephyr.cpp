@@ -7,6 +7,10 @@
 #include <algorithm>
 #include <cstring>
 
+#ifdef USE_SPI_RX_DELAY
+#include <hal/nrf_spim.h>
+#endif
+
 namespace esphome::spi {
 
 ESPHOME_LOG_TAG(TAG, "spi.zephyr");
@@ -68,6 +72,11 @@ void ZephyrSPIDelegate::begin_transaction() {
       ESP_LOGE(TAG, "spi_transceive failed: %d", err);
     }
   }
+#ifdef USE_SPI_RX_DELAY
+  // The driver puts the devicetree rx-delay back each time it applies a config. Only SPIM3 has the delay.
+  if (this->rx_delay_ != RX_DELAY_UNSET)
+    nrf_spim_iftiming_set(NRF_SPIM3, this->rx_delay_);
+#endif
   SPIDelegate::begin_transaction();
 }
 
