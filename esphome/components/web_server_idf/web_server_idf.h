@@ -354,8 +354,9 @@ class AsyncStreamResponse {
   static constexpr uint32_t SEND_STATE_CLOSED = 1;
   static constexpr uint32_t SEND_STATE_SENDING = 2;
   // Set on the main loop before queueing close work, cleared by the HTTPD-task callback when done.
-  std::atomic<bool> close_work_queued_{false};
-  std::atomic<bool> lru_work_queued_{false};
+  // uint8_t, not bool: GCC on Xtensa makes atomic<bool> loads out-of-line calls
+  std::atomic<uint8_t> close_work_queued_{0};
+  std::atomic<uint8_t> lru_work_queued_{0};
   // Main-loop only; the HTTPD task never reads or writes these flags.
   // One byte, so the stream's flags share a word on 32-bit targets
   struct LoopFlags {

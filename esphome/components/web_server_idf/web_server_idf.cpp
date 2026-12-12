@@ -1025,14 +1025,14 @@ void AsyncStreamResponse::process_close_() {
   // Queue an identity-checked shutdown on the HTTPD task. The public
   // httpd_sess_trigger_close() queues only a reusable fd/session slot and can
   // therefore close a new client if the original peer disconnects meanwhile.
-  this->close_work_queued_.store(true, std::memory_order_release);
+  this->close_work_queued_.store(1, std::memory_order_release);
   const esp_err_t err = httpd_queue_work(this->hd_, &AsyncStreamResponse::close_session_work, this);
   this->next_close_attempt_ms_ = now + (err == ESP_OK ? CLOSE_CONFIRM_INTERVAL_MS : CLOSE_RETRY_INTERVAL_MS);
   if (err == ESP_OK) {
     return;
   }
 
-  this->close_work_queued_.store(false, std::memory_order_release);
+  this->close_work_queued_.store(0, std::memory_order_release);
   if (!this->loop_flags_.close_retry_warning_logged) {
     ESP_LOGW(TAG, "Failed to queue stream close (%s); retrying", esp_err_to_name(err));
     this->loop_flags_.close_retry_warning_logged = true;
@@ -1052,9 +1052,9 @@ void AsyncStreamResponse::refresh_lru_() {
     return;
   }
   this->last_lru_refresh_ms_ = now;  // a full queue also waits for the next interval
-  this->lru_work_queued_.store(true, std::memory_order_release);
+  this->lru_work_queued_.store(1, std::memory_order_release);
   if (httpd_queue_work(this->hd_, &AsyncStreamResponse::refresh_lru_work, this) != ESP_OK) {
-    this->lru_work_queued_.store(false, std::memory_order_release);
+    this->lru_work_queued_.store(0, std::memory_order_release);
   }
 }
 
@@ -1065,7 +1065,7 @@ void AsyncStreamResponse::refresh_lru_work(void *arg) {
     httpd_sess_update_lru_counter(response->hd_, fd);
   }
   // Release self only after the HTTPD-task callback has finished every access.
-  response->lru_work_queued_.store(false, std::memory_order_release);
+  response->lru_work_queued_.store(0, std::memory_order_release);
 }
 
 void AsyncStreamResponse::close_session_work(void *arg) {
@@ -1078,7 +1078,7 @@ void AsyncStreamResponse::close_session_work(void *arg) {
   }
 
   // Release self only after the HTTPD-task callback has finished every access.
-  response->close_work_queued_.store(false, std::memory_order_release);
+  response->close_work_queued_.store(0, std::memory_order_release);
 }
 
 ssize_t AsyncStreamResponse::write(struct iovec *iov, int iovcnt) {

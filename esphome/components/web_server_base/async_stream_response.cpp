@@ -114,7 +114,7 @@ void AsyncStreamResponse::attach_(AsyncClient *client, RAMUniquePtr<char[]> head
       this);
   client->onTimeout(
       [](void *arg, AsyncClient *, uint32_t) {
-        static_cast<AsyncStreamResponse *>(arg)->ack_timed_out_.store(true, std::memory_order_release);
+        static_cast<AsyncStreamResponse *>(arg)->ack_timed_out_.store(1, std::memory_order_release);
       },
       this);
   this->client_ = client;
