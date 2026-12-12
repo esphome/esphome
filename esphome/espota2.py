@@ -456,6 +456,19 @@ class OTAHandshakeNetworkError(OTANetworkError):
     """A transport failure inside the noise handshake; retrying encrypted may succeed."""
 
 
+def _raise_udp_device_error(sock: socket.socket) -> None:
+    """Raise the error code the device sent during a UDP upload.
+
+    The device answers a data read that failed or timed out, or a broken
+    compressed stream, with an unknown error; over UDP that most likely means
+    the data never arrived, so it is retried over TCP.
+    """
+    data = recv_decode(sock, 1)  # pending(): the byte is already buffered
+    if data == [RESPONSE_ERROR_UNKNOWN]:
+        raise OTAUdpNetworkError("the device received no data over UDP")
+    check_error(data, [])
+
+
 def _committed_error(err: OTANetworkError) -> OTAError:
     """Wrap a network failure that happened once the device had the full image.
 
@@ -1349,7 +1362,7 @@ def perform_ota(
                     # Over UDP: surface a device error code if one arrived, and
                     # treat a failure on the last chunk like a lost final ack
                     if udp.pending():
-                        receive_exactly(sock, 1, "data", [])
+                        _raise_udp_device_error(sock)
                     if offset < upload_size:
                         raise
                     raise _committed_error(err) from err
@@ -1357,7 +1370,7 @@ def perform_ota(
                 # The UDP channel acks every message itself, so anything the device
                 # sends mid upload is an error code
                 if udp is not None and udp.pending() and offset < upload_size:
-                    receive_exactly(sock, 1, "data", [])
+                    _raise_udp_device_error(sock)
                 if version >= OTA_VERSION_2_0 and udp is None:
                     try:
                         receive_exactly(sock, 1, "chunk result", RESPONSE_CHUNK_OK)
