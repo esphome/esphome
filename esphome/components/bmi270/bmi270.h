@@ -122,8 +122,21 @@ enum BMI270AuxDevice : uint8_t {
 };
 #endif
 
+/// One of Bosch's feature config files; code generation picks it from the features configured
+struct BMI270ConfigVariant {
+  const uint8_t *file;  // PROGMEM
+  uint16_t size;
+};
+#ifdef USE_BMI270_STANDARD_CONFIG
+extern const BMI270ConfigVariant BMI270_STANDARD_VARIANT;
+#endif
+#ifdef USE_BMI270_LEGACY_CONFIG
+extern const BMI270ConfigVariant BMI270_LEGACY_VARIANT;
+#endif
+
 class BMI270Component final : public motion::MotionComponent, public i2c::I2CDevice {
  public:
+  explicit BMI270Component(const BMI270ConfigVariant *variant) : variant_(variant) {}
   void setup() override;
   void dump_config() override;
 
@@ -131,7 +144,6 @@ class BMI270Component final : public motion::MotionComponent, public i2c::I2CDev
   void set_accel_odr(BMI270AccelODR o) { this->accel_odr_ = o; }
   void set_gyro_range(BMI270GyroRange r) { this->gyro_range_ = r; }
   void set_gyro_odr(BMI270GyroODR o) { this->gyro_odr_ = o; }
-  void set_use_legacy_config(bool l) { this->use_legacy_config_ = l; }
 #ifdef USE_BMI270_BMM150
   void set_aux_device(BMI270AuxDevice device) { this->aux_device_ = device; }
   void set_aux_device_address(uint8_t address) { this->aux_device_address_ = address; }
@@ -151,11 +163,11 @@ class BMI270Component final : public motion::MotionComponent, public i2c::I2CDev
   bool write_aux_register_(uint8_t reg, uint8_t value);
 #endif
 
+  const BMI270ConfigVariant *variant_;
   BMI270AccelRange accel_range_{BMI270_ACCEL_RANGE_4G};
   BMI270AccelODR accel_odr_{BMI270_ACCEL_ODR_100};
   BMI270GyroRange gyro_range_{BMI270_GYRO_RANGE_2000};
   BMI270GyroODR gyro_odr_{BMI270_GYRO_ODR_200};
-  bool use_legacy_config_{false};
 #ifdef USE_BMI270_BMM150
   bmm150::BMM150Trim mag_trim_{};
   BMI270AuxDevice aux_device_{BMI270_AUX_DEVICE_NONE};

@@ -11,8 +11,11 @@ namespace esphome::bmi270 {
 using namespace bmm150;  // NOLINT - sole consumer of the BMM150 aux-device definitions
 #endif
 
-#if !defined(USE_BMI270_LEGACY_CONFIG) && !defined(USE_BMI270_NON_LEGACY_CONFIG)
-#error "BMI270 requires USE_BMI270_LEGACY_CONFIG or USE_BMI270_NON_LEGACY_CONFIG, or both"
+#ifdef USE_BMI270_STANDARD_CONFIG
+const BMI270ConfigVariant BMI270_STANDARD_VARIANT{BMI270_STANDARD_CONFIG_FILE, sizeof(BMI270_STANDARD_CONFIG_FILE)};
+#endif
+#ifdef USE_BMI270_LEGACY_CONFIG
+const BMI270ConfigVariant BMI270_LEGACY_VARIANT{BMI270_LEGACY_CONFIG_FILE, sizeof(BMI270_LEGACY_CONFIG_FILE)};
 #endif
 
 ESPHOME_LOG_TAG(TAG, "bmi270");
@@ -34,23 +37,8 @@ bool BMI270Component::load_config_file_() {
   if (!this->write_byte(BMI270_REG_INIT_CTRL, BMI270_INIT_CTRL_LOAD_START))
     return false;
 
-  const uint8_t *config_file = nullptr;
-  size_t cfg_len = 0;
-  if (this->use_legacy_config_) {
-#ifdef USE_BMI270_LEGACY_CONFIG
-    config_file = BMI270_LEGACY_CONFIG_FILE;
-    cfg_len = sizeof(BMI270_LEGACY_CONFIG_FILE);
-#endif
-  } else {
-#ifdef USE_BMI270_NON_LEGACY_CONFIG
-    config_file = BMI270_NON_LEGACY_CONFIG_FILE;
-    cfg_len = sizeof(BMI270_NON_LEGACY_CONFIG_FILE);
-#endif
-  }
-  if (!config_file) {
-    ESP_LOGE(TAG, "No BMI270 config file selected");
-    return false;
-  }
+  const uint8_t *config_file = this->variant_->file;
+  const size_t cfg_len = this->variant_->size;
 
   // The register byte goes first, so each burst is copied once and sent with write()
   uint8_t buf[1 + MAX_I2C_BUFFER_SIZE];

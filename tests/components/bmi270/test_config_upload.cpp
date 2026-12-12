@@ -18,8 +18,7 @@ static constexpr size_t MAX_BURST = 256;
 class Bmi270Bus final : public i2c::I2CBus {
  public:
   std::array<uint8_t, 128> regs{};
-  std::array<uint8_t, std::max(sizeof(BMI270_LEGACY_CONFIG_FILE), sizeof(BMI270_NON_LEGACY_CONFIG_FILE))>
-      config_memory{};
+  std::array<uint8_t, std::max(sizeof(BMI270_LEGACY_CONFIG_FILE), sizeof(BMI270_STANDARD_CONFIG_FILE))> config_memory{};
   unsigned upload_writes{0};
 
   Bmi270Bus() {
@@ -52,28 +51,20 @@ class Bmi270Bus final : public i2c::I2CBus {
   }
 };
 
-struct UploadCase {
-  bool legacy;
-  const uint8_t *file;
-  size_t size;
-};
-
 TEST(BMI270ConfigUpload, UploadsTheWholeConfigFileInOrder) {
-  for (const auto &c : {UploadCase{false, BMI270_NON_LEGACY_CONFIG_FILE, sizeof(BMI270_NON_LEGACY_CONFIG_FILE)},
-                        UploadCase{true, BMI270_LEGACY_CONFIG_FILE, sizeof(BMI270_LEGACY_CONFIG_FILE)}}) {
-    SCOPED_TRACE(c.legacy ? "legacy" : "non-legacy");
+  for (const auto *variant : {&BMI270_STANDARD_VARIANT, &BMI270_LEGACY_VARIANT}) {
+    SCOPED_TRACE(variant == &BMI270_LEGACY_VARIANT ? "legacy" : "standard");
     Bmi270Bus bus;
-    BMI270Component imu;
+    BMI270Component imu(variant);
     imu.set_i2c_bus(&bus);
     imu.set_i2c_address(0x68);
-    imu.set_use_legacy_config(c.legacy);
     imu.setup();
 
     EXPECT_FALSE(imu.is_failed());
-    EXPECT_EQ(0, std::memcmp(bus.config_memory.data(), c.file, c.size));
+    EXPECT_EQ(0, std::memcmp(bus.config_memory.data(), variant->file, variant->size));
     EXPECT_EQ(bus.regs[BMI270_REG_INIT_CTRL], BMI270_INIT_CTRL_LOAD_DONE);
     // One INIT_ADDR write and one INIT_DATA write per burst
-    EXPECT_EQ(bus.upload_writes, 2 * ((c.size + MAX_BURST - 1) / MAX_BURST));
+    EXPECT_EQ(bus.upload_writes, 2 * ((variant->size + MAX_BURST - 1) / MAX_BURST));
   }
 }
 
