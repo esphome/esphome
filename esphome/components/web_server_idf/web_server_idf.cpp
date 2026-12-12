@@ -971,17 +971,18 @@ void AsyncStreamResponse::begin(AsyncWebServerRequest *request, const char *stat
   }
 }
 
-// Held around a stream's ownership check and send, and while its socket is marked closed.
-// Created at boot, so no allocation can fail once requests arrive.
-static Mutex stream_send_mutex;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
-
 void AsyncStreamResponse::socket_closing(httpd_handle_t hd, int fd) {
   // Only streams set a session context
   auto *rsp = static_cast<AsyncStreamResponse *>(httpd_sess_get_ctx(hd, fd));
-  if (rsp == nullptr)
+  // Only this function sets CLOSED, and a second add would carry into SENDING
+  if (rsp == nullptr || (rsp->send_state_.load(std::memory_order_relaxed) & SEND_STATE_CLOSED))
     return;
-  LockGuard guard{stream_send_mutex};
-  rsp->socket_closed_ = true;
+  // write() starts no send once CLOSED is set; a send already past its check finishes before httpd closes the fd.
+  // The delay lets the lower priority loop task run, so a single core cannot spin here forever.
+  if (rsp->send_state_.fetch_add(SEND_STATE_CLOSED, std::memory_order_acq_rel) & SEND_STATE_SENDING) {
+    while (rsp->send_state_.load(std::memory_order_acquire) & SEND_STATE_SENDING)
+      vTaskDelay(1);
+  }
 }
 
 void AsyncStreamResponse::destroy(void *ptr) {
@@ -1100,17 +1101,17 @@ ssize_t AsyncStreamResponse::write(struct iovec *iov, int iovcnt) {
   }
   ssize_t sent = 0;
   int err = 0;
-  {
-    // Held across the check and the send, so socket_closing() cannot close the socket in between
-    LockGuard guard{stream_send_mutex};
-    if (!this->socket_closed_ && this->owns_session_(fd)) {
-      struct msghdr msg{};
-      msg.msg_iov = iov;
-      msg.msg_iovlen = iovcnt;
-      sent = sendmsg(fd, &msg, MSG_DONTWAIT);
-      err = errno;
-    }
+  // SENDING spans the check and the send, so socket_closing() waits for it before httpd closes the socket.
+  // Both sides change the same atomic, so one of them always sees the other's bit.
+  if ((this->send_state_.fetch_add(SEND_STATE_SENDING, std::memory_order_acq_rel) & SEND_STATE_CLOSED) == 0 &&
+      this->owns_session_(fd)) {
+    struct msghdr msg{};
+    msg.msg_iov = iov;
+    msg.msg_iovlen = iovcnt;
+    sent = sendmsg(fd, &msg, MSG_DONTWAIT);
+    err = errno;
   }
+  this->send_state_.fetch_sub(SEND_STATE_SENDING, std::memory_order_release);
   if (sent > 0) {
     this->stall_.clear();
     return sent;
