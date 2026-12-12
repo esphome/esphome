@@ -292,6 +292,12 @@ output:
     type: float
     write_action:
       - logger.log: "write_action"
+  - platform: template
+    id: template_binary_output
+    type: binary
+    write_action:
+      - lambda: |-
+          ESP_LOGD("test", "Binary output: %s", YESNO(state));
 
 switch:
   - platform: template
@@ -312,6 +318,14 @@ switch:
       - switch.template.publish:
           id: test_switch
           state: !lambda return false;
+  # A delay keeps an Automation, which the next command stops
+  - platform: template
+    id: test_switch_delayed
+    name: "Template Switch Delayed"
+    optimistic: true
+    turn_on_action:
+      - delay: 1s
+      - logger.log: "turn_on_action done"
 
 button:
   - platform: template
@@ -436,6 +450,11 @@ cover:
       - cover.template.publish:
           id: template_cover_actions
           current_operation: IDLE
+    position_action:
+      - delay: 1s
+      - cover.template.publish:
+          id: template_cover_actions
+          position: !lambda "return pos;"
     on_idle:
       # position only
       - cover.control:
@@ -513,6 +532,18 @@ number:
         - cover.control:
             id: template_cover_with_triggers
             position: !lambda "return x / 100.0f;"
+  # delay is not an inline action, so set_action runs through an Automation
+  - platform: template
+    id: template_number_with_delay
+    optimistic: true
+    min_value: 0
+    max_value: 100
+    step: 1
+    set_action:
+      - delay: 100ms
+      - logger.log:
+          format: "Number set to %.0f"
+          args: ["x"]
 
 select:
   - platform: template
@@ -587,6 +618,8 @@ lock:
           state: !lambda "return LOCK_STATE_UNLOCKED;"
     open_action:
       - logger.log: open_action
+      - delay: 1s
+      - logger.log: open_action done
 
 valve:
   - platform: template
@@ -628,6 +661,13 @@ valve:
       - valve.control:
           id: template_valve
           position: !lambda 'return 0.25f;'
+    toggle_action:
+      - logger.log: toggle_action
+    position_action:
+      - delay: 1s
+      - logger.log:
+          format: "position_action %.2f"
+          args: [pos]
     optimistic: true
 
 text:
@@ -765,6 +805,14 @@ climate:
       - logger.log:
           format: "set_custom_preset_action %s"
           args: ["x.c_str()"]
+    set_target_temperature_low_action:
+      - logger.log:
+          format: "set_target_temperature_low_action %.1f"
+          args: ["x"]
+    set_target_temperature_high_action:
+      - logger.log:
+          format: "set_target_temperature_high_action %.1f"
+          args: ["x"]
     initial_state:
       custom_fan_mode: eco
       custom_preset: max
