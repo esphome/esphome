@@ -3,6 +3,9 @@
 #include "esphome/core/defines.h"
 #ifdef USE_WIFI
 #include "esphome/components/network/ip_address.h"
+#ifdef USE_WIFI_BAND_MODE_SELECT
+#include "esphome/components/select/select.h"
+#endif
 #include "esphome/core/automation.h"
 #include "esphome/core/component.h"
 #include "esphome/core/helpers.h"
@@ -485,6 +488,9 @@ static constexpr uint32_t AP_DEAUTH_RETRY_TIMEOUT_ID = 2;
 #if USE_NETWORK_IPV6 && (USE_NETWORK_MIN_IPV6_ADDR_COUNT > 0)
 static constexpr uint32_t IPV6_RECOUNT_TIMEOUT_ID = 3;
 #endif
+#ifdef USE_WIFI_BAND_MODE_SELECT
+static constexpr uint32_t BAND_MODE_TIMEOUT_ID = 4;
+#endif
 
 /// This component is responsible for managing the ESP WiFi interface.
 class WiFiComponent final : public Component {
@@ -564,6 +570,11 @@ class WiFiComponent final : public Component {
   void set_output_power(float output_power) { output_power_ = output_power; }
 #if defined(USE_ESP32) && defined(SOC_WIFI_SUPPORT_5G)
   void set_band_mode(wifi_band_mode_t band_mode) { this->band_mode_ = band_mode; }
+#ifdef USE_WIFI_BAND_MODE_SELECT
+  SUB_SELECT(band_mode)
+  void request_band_mode(size_t index);
+  wifi_band_mode_t get_band_mode() const { return this->band_mode_; }
+#endif
 #endif
 #ifdef USE_WIFI_PHY_MODE
   void set_phy_mode(WiFi8266PhyMode phy_mode) { this->phy_mode_ = phy_mode; }
@@ -868,6 +879,9 @@ class WiFiComponent final : public Component {
   void apply_radio_settings_();
 #if defined(USE_ESP32) && defined(SOC_WIFI_SUPPORT_5G)
   bool wifi_apply_band_mode_();
+#ifdef USE_WIFI_BAND_MODE_SELECT
+  void confirm_band_mode_();
+#endif
 #endif
 #ifdef USE_WIFI_PHY_MODE
   bool wifi_apply_phy_mode_();

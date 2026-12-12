@@ -33,6 +33,9 @@
 #ifdef USE_CAPTIVE_PORTAL
 #include "esphome/components/captive_portal/captive_portal.h"
 #endif
+#if defined(USE_WIFI_BAND_MODE_SELECT) && defined(USE_OTA)
+#include "esphome/components/ota/ota_backend.h"
+#endif
 
 #include "lwip/apps/sntp.h"
 #include "lwip/dns.h"
@@ -421,6 +424,74 @@ bool WiFiComponent::wifi_apply_power_save_() {
 
 #ifdef SOC_WIFI_SUPPORT_5G
 bool WiFiComponent::wifi_apply_band_mode_() { return esp_wifi_set_band_mode(this->band_mode_) == ESP_OK; }
+
+#ifdef USE_WIFI_BAND_MODE_SELECT
+// In the option order from wifi/select.py. The select keeps the last confirmed mode during a change.
+static constexpr std::array BAND_MODES{WIFI_BAND_MODE_AUTO, WIFI_BAND_MODE_2G_ONLY, WIFI_BAND_MODE_5G_ONLY};
+
+void WiFiComponent::request_band_mode(size_t index) {
+  if (index >= BAND_MODES.size()) {
+    ESP_LOGW(TAG, "Invalid band mode index");
+    return;
+  }
+  if (this->band_mode_ == BAND_MODES[index])
+    return;
+#ifdef USE_OTA
+  if (ota::UpdateLock::any_held()) {
+    ESP_LOGW(TAG, "Cannot change band during OTA");
+    return;
+  }
+#endif
+  if (!this->is_connected() || this->is_roaming() || this->is_ap_active()) {
+    ESP_LOGW(TAG, "Band change requires an idle station connection");
+    return;
+  }
+
+  const auto bssid = this->wifi_bssid();
+  if (esp_wifi_disconnect() != ESP_OK) {
+    ESP_LOGW(TAG, "Failed to disconnect for band change");
+    return;
+  }
+  s_expected_disconnect.arm(bssid.data());
+  this->clear_sta_session_();
+  this->update_connected_state_();
+
+  const esp_err_t err = esp_wifi_set_band_mode(BAND_MODES[index]);
+  if (err != ESP_OK) {
+    ESP_LOGW(TAG, "Failed to set WiFi band mode: %s", esp_err_to_name(err));
+  } else {
+    const auto previous = this->band_mode_;
+    this->band_mode_ = BAND_MODES[index];
+    // The controller cannot undo an unreachable band over the link we just dropped.
+    static constexpr uint32_t BAND_MODE_TIMEOUT_MS = 30000;
+    this->set_timeout(BAND_MODE_TIMEOUT_ID, BAND_MODE_TIMEOUT_MS, [this, previous]() {
+      ESP_LOGW(TAG, "Band change timed out, restoring previous mode");
+      this->band_mode_ = previous;
+      if (this->is_disabled())
+        return;
+      this->transition_to_phase_(WiFiRetryPhase::RESTARTING_ADAPTER);
+      // Provisioning keeps the radio running, so there may be no STA_START to reapply the mode.
+      if (s_wifi_started && !this->wifi_apply_band_mode_()) {
+        ESP_LOGW(TAG, "Failed to restore WiFi band mode");
+      }
+    });
+  }
+  // A saved BSSID and channel may belong to the previous band.
+  this->start_initial_connection_();
+}
+
+void WiFiComponent::confirm_band_mode_() {
+  wifi_band_mode_t mode;
+  if (esp_wifi_get_band_mode(&mode) != ESP_OK || mode != this->band_mode_) {
+    ESP_LOGW(TAG, "WiFi band mode differs from the requested mode");
+    return;
+  }
+  if (this->cancel_timeout(BAND_MODE_TIMEOUT_ID)) {
+    const auto it = std::find(BAND_MODES.begin(), BAND_MODES.end(), mode);
+    this->band_mode_select_->publish_state(it - BAND_MODES.begin());
+  }
+}
+#endif
 #endif
 
 bool WiFiComponent::wifi_sta_connect_(const WiFiAP &ap) {
