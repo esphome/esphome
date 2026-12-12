@@ -1,0 +1,7 @@
+usb_bluetooth:
+  - id: usb_bt_tp_link
+    vid: 0x2357
+    pid: 0x0604
+  - id: usb_bt_csr
+    vid: 0x0A12
+    pid: 0x0001
