@@ -73,14 +73,49 @@ TEST(LightStateTransitions, ReusesDefaultTransformerAcrossRetargetsAndTransition
   EXPECT_EQ(output.transition_creations, 1u);
 }
 
+TEST(LightStateTransitions, RecreatesNonReusableTransformerAcrossRetargetsAndTransitions) {
+  class NonReusableTransition final : public LightTransitionTransformer {
+   public:
+    bool can_reuse() const override { return false; }
+    // Complete on the first loop call without waiting for wall-clock time.
+    bool is_finished() override { return true; }
+  };
+  class NonReusableOutput final : public CountingTransitionOutput {
+   public:
+    std::unique_ptr<LightTransformer> create_default_transition() override {
+      this->transition_creations++;
+      return make_unique<NonReusableTransition>();
+    }
+  };
+
+  NonReusableOutput output;
+  LightState state(&output);
+  state.setup();
+  state.loop();
+
+  state.turn_on().set_brightness(0.5f).set_transition_length(100).perform();
+  ASSERT_EQ(output.transition_creations, 1u);
+  state.turn_on().set_brightness(0.75f).set_transition_length(100).perform();
+  EXPECT_EQ(output.transition_creations, 2u);
+
+  state.loop();
+  ASSERT_FALSE(state.is_transitioning());
+
+  state.turn_on().set_brightness(0.25f).set_transition_length(100).perform();
+  EXPECT_EQ(output.transition_creations, 3u);
+}
+
 TEST(LightStateTransitions, FlashDoesNotReuseDefaultTransformer) {
   CountingTransitionOutput output;
   LightState state(&output);
   state.setup();
   state.loop();
 
-  state.turn_on().set_brightness(0.5f).set_flash_length(50).perform();
+  state.turn_on().set_brightness(0.25f).set_transition_length(100).perform();
   ASSERT_EQ(output.transition_creations, 1u);
+
+  state.turn_on().set_brightness(0.5f).set_flash_length(50).perform();
+  ASSERT_EQ(output.transition_creations, 2u);
 
   state.turn_on().set_brightness(0.75f).set_transition_length(100).perform();
   EXPECT_EQ(output.transition_creations, 2u);
