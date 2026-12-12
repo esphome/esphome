@@ -28,6 +28,14 @@ text:
     sunday:
       name: Sunday schedule
 
+datetime:
+  - platform: beca_bht002
+    workdays:
+      - name: Workday period 1 start
+      - name: Workday period 2 start
+    sunday:
+      - name: Sunday period 1 start
+
 number:
   - platform: beca_bht002
     workdays:
