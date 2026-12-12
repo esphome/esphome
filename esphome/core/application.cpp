@@ -262,8 +262,22 @@ void Application::teardown_components(uint32_t timeout_ms) {
   const uint32_t start_time = MillisInternal::get();
   const size_t num_components = this->components_.size();
 
-  // Component order is fixed after setup. Track pending indices, not a second
-  // array of pointers on the loop stack while component callbacks run.
+  // Teardown algorithm
+  // ==================
+  // Each pass calls teardown() on every pending component, in reverse setup order (the opposite of the
+  // setup_priority order Application::setup() sorted them into), matching run_safe_shutdown_hooks() above.
+  // A component that returns true is done and its bit is cleared, so later passes skip it; one that returns
+  // false is called again on the next pass, after a 1 ms delay for its I/O. Passes repeat until every
+  // component is done or timeout_ms runs out.
+  //
+  // components_ does not change after setup, so one bit per component index tracks what is pending. This
+  // keeps the stack small while the teardown() callbacks run on top of it: a copy of the pointer list
+  // would cost 4 bytes per component.
+  //
+  // Example with 4 components A, B, C, D in setup order (each pass goes D, C, B, A):
+  //   Pass 1: D needs more time, C done, B needs more time, A done   pending: B, D
+  //   Pass 2: D done, B needs more time                              pending: B
+  //   Pass 3: B done                                                 pending: none
   std::bitset<ESPHOME_COMPONENT_COUNT> pending;
   pending.set();
 
@@ -272,9 +286,7 @@ void Application::teardown_components(uint32_t timeout_ms) {
   while (pending_count > 0 && (now - start_time) < timeout_ms) {
     this->feed_wdt_with_time(now);
 
-    // Keep reverse setup order on every pass; never revisit a completed component.
-    for (size_t next = num_components; next > 0; --next) {
-      const size_t i = next - 1;
+    for (size_t i = num_components; i-- > 0;) {
       if (pending[i] && this->components_[i]->teardown()) {
         pending[i] = false;
         --pending_count;
@@ -287,13 +299,11 @@ void Application::teardown_components(uint32_t timeout_ms) {
     now = MillisInternal::get();
   }
 
-  if (pending_count > 0) {
-    for (size_t next = num_components; next > 0; --next) {
-      const size_t i = next - 1;
-      if (pending[i]) {
-        ESP_LOGW(TAG, "%s did not complete teardown within %" PRIu32 " ms",
-                 LOG_STR_ARG(this->components_[i]->get_component_log_str()), timeout_ms);
-      }
+  // Connections are down by now, so these warnings only reach the serial log.
+  for (size_t i = num_components; i-- > 0;) {
+    if (pending[i]) {
+      ESP_LOGW(TAG, "%s did not complete teardown within %" PRIu32 " ms",
+               LOG_STR_ARG(this->components_[i]->get_component_log_str()), timeout_ms);
     }
   }
 }
