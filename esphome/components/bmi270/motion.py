@@ -1,3 +1,4 @@
+from collections import Counter
 from dataclasses import dataclass, field
 
 import esphome.codegen as cg
@@ -12,7 +13,7 @@ from esphome.components.const import (
 from esphome.components.motion import motion_schema, register_motion_component
 import esphome.config_validation as cv
 from esphome.const import CONF_BINARY_SENSOR, CONF_ID, CONF_OPEN_DRAIN, CONF_TYPE
-from esphome.core import core_data_accessor
+from esphome.core import CORE, CoroPriority, core_data_accessor, coroutine_with_priority
 import esphome.final_validate as fv
 from esphome.types import ConfigType
 
@@ -33,11 +34,6 @@ DEFAULT_AUX_ADDRESS = 0x10
 
 CONF_POWER_SAVE_ENABLED = "power_save_enabled"
 CONF_FIFO_SELF_WAKEUP = "fifo_self_wakeup"
-CONF_ANY_MOTION_DURATION = "any_motion_duration"
-CONF_ANY_MOTION_THRESHOLD = "any_motion_threshold"
-CONF_NO_MOTION_DURATION = "no_motion_duration"
-CONF_NO_MOTION_THRESHOLD = "no_motion_threshold"
-CONF_SIGNIFICANT_MOTION_DURATION = "significant_motion_duration"
 CONF_INTERRUPTS = "interrupts"
 CONF_PIN1 = "pin1"
 CONF_PIN2 = "pin2"
@@ -51,9 +47,9 @@ CONF_SIGNIFICANT_MOTION = "significant_motion"
 
 # Bits of INT_STATUS_0 and INTx_MAP_FEAT
 INTERRUPTS = {
-    "significant_motion": 0x01,
-    "no_motion": 0x20,
-    "any_motion": 0x40,
+    CONF_SIGNIFICANT_MOTION: 0x01,
+    CONF_NO_MOTION: 0x20,
+    CONF_ANY_MOTION: 0x40,
 }
 
 # INTx_IO_CTRL bit of each pin option; all of them default to off
@@ -73,23 +69,47 @@ PWR_CONF_FIFO_SELF_WAKEUP = 0x02
 # The C++ default of pwr_conf_
 DEFAULT_PWR_CONF = PWR_CONF_FIFO_SELF_WAKEUP
 
-# Durations step in 20 ms over 13 bits, thresholds 0 to 1000 mg over 11 bits
-MOTION_DURATION_STEP_MS = 20
-MOTION_DURATION_MAX_MS = 8191 * MOTION_DURATION_STEP_MS
-ANYMO_1_ALL_AXES = 0xE000
-ANYMO_2_EN = 0x8000
-NOMO_1_ALL_AXES = 0xE000
-NOMO_2_EN = 0x8000
-SIGMO_2_EN = 0x0001
+
+# The two words of each motion feature: word 1 holds the duration in 20 ms steps and these
+# flags; word 2 holds the threshold, the enable bit and, at the shift, which bit of
+# INT_STATUS_0 the output goes to. Significant motion has no threshold.
+@dataclass(frozen=True)
+class MotionFeature:
+    word1_flags: int
+    enable: int
+    output_shift: int
+
+
+_ANY_OR_NO_MOTION = MotionFeature(word1_flags=0xE000, enable=0x8000, output_shift=11)
+MOTION_FEATURES = {
+    CONF_ANY_MOTION: _ANY_OR_NO_MOTION,
+    CONF_NO_MOTION: _ANY_OR_NO_MOTION,
+    CONF_SIGNIFICANT_MOTION: MotionFeature(
+        word1_flags=0, enable=0x0001, output_shift=1
+    ),
+}
+
+
+@dataclass
+class BMI270Hub:
+    var: cg.MockObj
+    # Interrupts listed in the config; the other used features go to pin 1
+    interrupts: dict[str, list[str]]
+    int_map: list[int]
 
 
 @dataclass
 class BMI270Data:
-    # The binary sensor types of each hub
-    binary_sensors: dict[str, set[str]] = field(default_factory=dict)
+    hubs: dict[str, BMI270Hub] = field(default_factory=dict)
 
 
 _get_data = core_data_accessor(DOMAIN, BMI270Data)
+
+
+def get_hub(hub_id: object) -> BMI270Hub:
+    """The code generation state of a hub, for its binary sensors."""
+    return _get_data().hubs[str(hub_id)]
+
 
 #  Enum proxies (must match the C++ enum values exactly)
 BMI270AuxDevice = bmi270_ns.enum("BMI270AuxDevice")
@@ -132,21 +152,6 @@ GYRO_ODR_OPTIONS = {
 }
 
 
-def _step_ms(step: int, maximum: str):
-    def multiple_of_step(value: cv.TimePeriod) -> cv.TimePeriod:
-        if value.total_milliseconds % step:
-            raise cv.Invalid(f"Must be a multiple of {step}ms")
-        return value
-
-    return cv.All(
-        cv.time_period_range(cv.positive_time_period_milliseconds, max=maximum),
-        multiple_of_step,
-    )
-
-
-_motion_duration = _step_ms(MOTION_DURATION_STEP_MS, f"{MOTION_DURATION_MAX_MS}ms")
-
-
 CONFIG_SCHEMA = (
     motion_schema(BMI270Component, has_accel=True, has_gyro=True)
     .extend(
@@ -169,13 +174,6 @@ CONFIG_SCHEMA = (
             cv.Optional(CONF_AUX_ADDRESS, default=DEFAULT_AUX_ADDRESS): cv.i2c_address,
             cv.Optional(CONF_POWER_SAVE_ENABLED, default=False): cv.boolean,
             cv.Optional(CONF_FIFO_SELF_WAKEUP, default=True): cv.boolean,
-            cv.Optional(CONF_ANY_MOTION_DURATION, default="100ms"): _motion_duration,
-            cv.Optional(CONF_ANY_MOTION_THRESHOLD, default=83): cv.int_range(0, 1000),
-            cv.Optional(CONF_NO_MOTION_DURATION, default="100ms"): _motion_duration,
-            cv.Optional(CONF_NO_MOTION_THRESHOLD, default=70): cv.int_range(0, 1000),
-            cv.Optional(
-                CONF_SIGNIFICANT_MOTION_DURATION, default="5000ms"
-            ): _motion_duration,
             cv.Optional(CONF_INTERRUPTS, default={}): cv.Schema(
                 {
                     cv.Optional(name): cv.ensure_list(cv.one_of(*PINS))
@@ -190,32 +188,57 @@ CONFIG_SCHEMA = (
 
 
 def _final_validate(config: ConfigType) -> None:
-    _get_data().binary_sensors[str(config[CONF_ID])] = {
+    types = Counter(
         entry[CONF_TYPE]
         for entry in fv.platform_entries(
             domain=CONF_BINARY_SENSOR,
             platform=DOMAIN,
             match={CONF_BMI270_ID: config[CONF_ID]},
         )
-    }
+    )
+    for sensor_type, count in types.items():
+        if count > 1:
+            raise cv.Invalid(
+                f"Only one '{sensor_type}' binary sensor can use this bmi270",
+                path=[CONF_ID],
+            )
+    for key in config[CONF_INTERRUPTS]:
+        if key not in types:
+            raise cv.Invalid(
+                f"The '{key}' interrupt needs a '{key}' binary sensor on this bmi270",
+                path=[CONF_INTERRUPTS, key],
+            )
 
 
 FINAL_VALIDATE_SCHEMA = _final_validate
 
 
-def _motion_threshold(milli_g: int) -> int:
-    # 11 bits for 0 to 1000 mg, rounded to the nearest step
-    return (milli_g * 2047 + 500) // 1000
-
-
-def _motion_duration_steps(config: ConfigType, key: str) -> int:
-    return config[key].total_milliseconds // MOTION_DURATION_STEP_MS
+@coroutine_with_priority(CoroPriority.FINAL)
+async def _set_interrupt_maps() -> None:
+    # After the binary sensors, which add their features
+    for hub in _get_data().hubs.values():
+        cg.add(hub.var.set_interrupt_map(*hub.int_map))
 
 
 async def to_code(config: ConfigType) -> None:
     cg.add_define("USE_BMI270_STANDARD_CONFIG")
     var = cg.new_Pvariable(
         config[CONF_ID], cg.RawExpression("&bmi270::BMI270_STANDARD_VARIANT")
+    )
+    # Registered before the first await, as the binary sensors look it up once var exists
+    interrupts = config[CONF_INTERRUPTS]
+    data = _get_data()
+    if not data.hubs:
+        CORE.add_job(_set_interrupt_maps)
+    data.hubs[str(config[CONF_ID])] = BMI270Hub(
+        var=var,
+        interrupts=interrupts,
+        int_map=[
+            sum(
+                bit for key, bit in INTERRUPTS.items() if pin in interrupts.get(key, ())
+            )
+            for pin in PINS
+        ],
     )
     await register_motion_component(var, config)
     await i2c.register_i2c_device(var, config)
@@ -236,48 +259,6 @@ async def to_code(config: ConfigType) -> None:
         cg.add(var.set_aux_device(BMI270AuxDevice.BMI270_AUX_DEVICE_BMM150))
         if (address := config[CONF_AUX_ADDRESS]) != DEFAULT_AUX_ADDRESS:
             cg.add(var.set_aux_device_address(address))
-
-    sensors = _get_data().binary_sensors[str(config[CONF_ID])]
-    if CONF_ANY_MOTION in sensors:
-        cg.add(
-            var.set_any_motion(
-                _motion_duration_steps(config, CONF_ANY_MOTION_DURATION)
-                | ANYMO_1_ALL_AXES,
-                # The output goes to bit 6 of INT_STATUS_0
-                _motion_threshold(config[CONF_ANY_MOTION_THRESHOLD])
-                | (0x7 << 11)
-                | ANYMO_2_EN,
-            )
-        )
-    if CONF_NO_MOTION in sensors:
-        cg.add(
-            var.set_no_motion(
-                _motion_duration_steps(config, CONF_NO_MOTION_DURATION)
-                | NOMO_1_ALL_AXES,
-                # The output goes to bit 5 of INT_STATUS_0
-                _motion_threshold(config[CONF_NO_MOTION_THRESHOLD])
-                | (0x6 << 11)
-                | NOMO_2_EN,
-            )
-        )
-    if CONF_SIGNIFICANT_MOTION in sensors:
-        cg.add(
-            var.set_significant_motion(
-                _motion_duration_steps(config, CONF_SIGNIFICANT_MOTION_DURATION),
-                # The output goes to bit 0 of INT_STATUS_0
-                SIGMO_2_EN | (0x1 << 1),
-            )
-        )
-    # Interrupts not listed go to pin 1, so they all reach INT_STATUS_0
-    interrupts = config[CONF_INTERRUPTS]
-    pin1 = sum(bit for key, bit in INTERRUPTS.items() if key not in interrupts)
-    pin2 = 0
-    for key, pins in interrupts.items():
-        if CONF_PIN1 in pins:
-            pin1 |= INTERRUPTS[key]
-        if CONF_PIN2 in pins:
-            pin2 |= INTERRUPTS[key]
-    cg.add(var.set_interrupt_map(pin1, pin2))
 
     io_ctrl = [
         sum(bit for key, bit in IO_CTRL_BITS.items() if config[pin][key])
