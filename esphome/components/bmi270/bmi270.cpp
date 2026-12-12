@@ -34,20 +34,20 @@ bool BMI270Component::load_config_file_() {
   if (!this->write_byte(BMI270_REG_INIT_CTRL, BMI270_INIT_CTRL_LOAD_START))
     return false;
 
-  const uint8_t *BMI270_CONFIG_FILE = nullptr;
+  const uint8_t *config_file = nullptr;
   size_t cfg_len = 0;
   if (this->use_legacy_config_) {
 #ifdef USE_BMI270_LEGACY_CONFIG
-    BMI270_CONFIG_FILE = BMI270_LEGACY_CONFIG_FILE;
+    config_file = BMI270_LEGACY_CONFIG_FILE;
     cfg_len = sizeof(BMI270_LEGACY_CONFIG_FILE);
 #endif
   } else {
 #ifdef USE_BMI270_NON_LEGACY_CONFIG
-    BMI270_CONFIG_FILE = BMI270_NON_LEGACY_CONFIG_FILE;
+    config_file = BMI270_NON_LEGACY_CONFIG_FILE;
     cfg_len = sizeof(BMI270_NON_LEGACY_CONFIG_FILE);
 #endif
   }
-  if (!BMI270_CONFIG_FILE) {
+  if (!config_file) {
     ESP_LOGE(TAG, "No BMI270 config file selected");
     return false;
   }
@@ -64,7 +64,7 @@ bool BMI270Component::load_config_file_() {
       return false;
 
     size_t burst = clamp_at_most(cfg_len - index, MAX_I2C_BUFFER_SIZE);
-    progmem_memcpy(buf + 1, BMI270_CONFIG_FILE + index, burst);
+    progmem_memcpy(buf + 1, config_file + index, burst);
     if (this->write(buf, burst + 1) != i2c::ERROR_OK)
       return false;
 

@@ -1,0 +1,4 @@
+esphome:
+  build_flags:
+    # The unit tests upload the non-legacy config, which only a configured bmi270 compiles in
+    - -DUSE_BMI270_NON_LEGACY_CONFIG
