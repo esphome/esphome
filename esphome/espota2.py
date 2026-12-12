@@ -447,6 +447,10 @@ class _EncryptionAttempt:
         self.plaintext_fallback = False
 
 
+class OTAUdpNetworkError(OTANetworkError):
+    """A network failure while the data phase ran over UDP; the next attempt uses TCP."""
+
+
 # Remove before 2027.3.0: only the fallback decision needs this distinction
 class OTAHandshakeNetworkError(OTANetworkError):
     """A transport failure inside the noise handshake; retrying encrypted may succeed."""
@@ -975,9 +979,17 @@ def _tcp_retransmits(sock: socket.socket) -> int | None:
 
 
 def _loss_reason(
-    tcp_sock: socket.socket, slowest_exchange: float, prefer_udp: bool
+    tcp_sock: socket.socket, slowest_exchange: float, prefer_udp: bool | None
 ) -> str | None:
-    """Why the link looks lossy, so the data phase should use UDP; None if clean."""
+    """Why the data phase should use UDP; None keeps it on TCP.
+
+    prefer_udp is the retry's choice: True after a failure over TCP, False after
+    one over UDP, and None on the first attempt, which measures the link.
+    """
+    if prefer_udp is False:
+        # The probe can pass on a link that drops full size datagrams
+        _LOGGER.info("UDP failed on the last attempt, trying TCP")
+        return None
     if prefer_udp:
         return "an earlier attempt failed"
     if slowest_exchange > UDP_SLOW_EXCHANGE:
@@ -999,7 +1011,7 @@ def _start_udp(
     )
     token = receive_exactly(sock, 4, "UDP token", None, decode=False)
     if loss_reason is None:
-        _LOGGER.debug("Link looks clean, staying on TCP")
+        _LOGGER.debug("Staying on TCP")
         return None
     _LOGGER.info("Link is lossy (%s), trying UDP", loss_reason)
     if token == bytes(4):
@@ -1138,7 +1150,7 @@ def perform_ota(
     plaintext_fallback: bool = False,
     allow_plaintext_upload: bool = False,
     on_upload_start: Callable[[], None] | None = None,
-    prefer_udp: bool = False,
+    prefer_udp: bool | None = None,
 ) -> None:
     # Validate up front; an out-of-range value would only surface as a
     # ValueError deep inside send_check, bypassing OTAError handling
@@ -1402,6 +1414,10 @@ def perform_ota(
             # Our end acknowledgement also tells the device we have its
             # responses, ending its wait before it reboots
             udp.flush(2.0)
+    except OTANetworkError as err:
+        if udp is None:
+            raise
+        raise OTAUdpNetworkError(str(err)) from err
     finally:
         if udp is not None:
             udp.close()
@@ -1601,8 +1617,9 @@ def run_ota_impl_(
             on_upload_start()
             on_upload_start = None  # once per upload, whatever the retries do
 
-    # A network failure means a lossy link, so later attempts send data over UDP
-    prefer_udp = False
+    # A network failure means a lossy link, so the next attempt sends data over UDP;
+    # after a failure over UDP it tries TCP, alternating while either may work
+    prefer_udp: bool | None = None
     while attempt < total_attempts:
         af, socktype, _, _, sa = res[attempt % len(res)]
         if not reconnect and (reached_device or attempt >= len(res)):
@@ -1673,7 +1690,7 @@ def run_ota_impl_(
             except OTANetworkError as err:
                 # Transient network failure; retry
                 last_error = str(err)
-                prefer_udp = True
+                prefer_udp = not isinstance(err, OTAUdpNetworkError)
                 _LOGGER.warning("%s", last_error)
                 attempt += 1
                 continue

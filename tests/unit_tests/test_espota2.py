@@ -881,7 +881,7 @@ def test_run_ota_impl_network_error_retry_succeeds(
     mock_sleep.assert_called_once_with(espota2.UPLOAD_RETRY_DELAY)
     # The failure marks the link lossy, so the retry moves the data to UDP
     assert [c.kwargs["prefer_udp"] for c in mock_perform_ota.call_args_list] == [
-        False,
+        None,
         True,
     ]
 
@@ -1812,17 +1812,18 @@ def test_start_udp_clean_link_stays_on_tcp(mock_socket: Mock) -> None:
 @pytest.mark.parametrize(
     ("slowest", "prefer_udp", "retransmits", "reason"),
     [
-        (0.01, False, 0, None),
-        (0.01, False, None, None),
-        (1.5, False, 0, "a handshake reply took 1.5s"),
+        (0.01, None, 0, None),
+        (0.01, None, None, None),
+        (1.5, None, 0, "a handshake reply took 1.5s"),
         (0.01, True, 0, "an earlier attempt failed"),
-        (0.01, False, 2, "TCP resent data during the handshake"),
+        (0.01, None, 2, "TCP resent data during the handshake"),
+        (1.5, False, 2, None),  # UDP failed last time: TCP even on a lossy link
     ],
 )
 def test_loss_reason(
-    slowest: float, prefer_udp: bool, retransmits: int | None, reason: str | None
+    slowest: float, prefer_udp: bool | None, retransmits: int | None, reason: str | None
 ) -> None:
-    """A slow exchange, a retransmit or an earlier failure means UDP, with the reason."""
+    """A slow exchange, a retransmit or an earlier TCP failure means UDP, with the reason."""
     with patch.object(espota2, "_tcp_retransmits", return_value=retransmits):
         assert espota2._loss_reason(Mock(), slowest, prefer_udp) == reason
 
@@ -2067,6 +2068,27 @@ def test_run_ota_impl_handshake_failure_prefers_udp(
     result_code, _ = espota2.run_ota_impl_("test.local", 3232, None, str(firmware_file))
     assert result_code == 0
     assert [c.kwargs["prefer_udp"] for c in mock_perform_ota.call_args_list] == [
+        None,
+        True,
+    ]
+
+
+@pytest.mark.usefixtures("mock_socket_constructor", "mock_resolve_ip")
+def test_run_ota_impl_udp_failure_retries_on_tcp(
+    firmware_file: Path, mock_perform_ota: Mock, mock_sleep: Mock
+) -> None:
+    """After a UDP failure the next attempt uses TCP, then UDP again."""
+    mock_perform_ota.side_effect = [
+        espota2.OTANetworkError("timed out"),
+        espota2.OTAUdpNetworkError("no progress over UDP for 160s"),
+        espota2.OTANetworkError("timed out"),
+        None,
+    ]
+    result_code, _ = espota2.run_ota_impl_("test.local", 3232, None, str(firmware_file))
+    assert result_code == 0
+    assert [c.kwargs["prefer_udp"] for c in mock_perform_ota.call_args_list] == [
+        None,
+        True,
         False,
         True,
     ]
@@ -2144,6 +2166,7 @@ def test_perform_ota_over_udp_send_failure(
             mock_socket, None, io.BytesIO(bytes(size)), "test.bin", prefer_udp=True
         )
     assert isinstance(exc.value, espota2.OTANetworkError) is retryable
+    assert isinstance(exc.value, espota2.OTAUdpNetworkError) is retryable
 
 
 @pytest.mark.usefixtures("mock_time")
