@@ -18,11 +18,14 @@
 #undef PSA_WANT_ALG_RSA_PSS
 #undef PSA_WANT_ALG_RSA_PSS_ANY_SALT
 #endif
-// Only OpenThread (its PSA backend with platform key references) stores PSA
-// keys persistently, but ESP-IDF keeps the storage layer (esp_psa_its) linked
-// whenever its NVS backend is available. A custom ITS backend keeps it too.
-#if !defined(CONFIG_OPENTHREAD_ENABLED) && !defined(CONFIG_MBEDTLS_PSA_ITS_CUSTOM_STORAGE_BACKEND)
+// ESP-IDF 6 allocates every persistent key slot at boot (32 x 44 B). Storage stays only for components that ask
+// via esp32.request_psa_persistent_key_slots(), OpenThread set up outside ESPHome, or a custom ITS backend.
+#if defined(ESPHOME_PSA_PERSISTENT_KEY_SLOTS)
+#define MBEDTLS_PSA_KEY_SLOT_COUNT ESPHOME_PSA_PERSISTENT_KEY_SLOTS
+#elif !defined(CONFIG_OPENTHREAD_ENABLED) && !defined(CONFIG_MBEDTLS_PSA_ITS_CUSTOM_STORAGE_BACKEND)
+// PSA cannot start with no slots
 #undef MBEDTLS_PSA_CRYPTO_STORAGE_C
+#define MBEDTLS_PSA_KEY_SLOT_COUNT 1
 #endif
 // Only TLS uses SHA-224. Chips without SHA-224 hardware otherwise keep the
 // software SHA-256 built in next to the hardware driver.

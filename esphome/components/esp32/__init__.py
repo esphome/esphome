@@ -1062,6 +1062,7 @@ class MbedtlsSdkconfigData:
     tls13_required: bool = False  # offer TLS 1.3 next to TLS 1.2
     pkcs7_required: bool = False  # PKCS#7 parsing
     sha512_required: bool = False  # SHA-384/SHA-512
+    psa_persistent_key_slots: int = 0  # PSA keys stored in NVS
     # esp32 advanced disable_mbedtls_* options
     disable_tls: bool = True
     disable_tls_server: bool = True
@@ -2375,6 +2376,15 @@ def require_mbedtls_ecp() -> None:
     _mbedtls_sdkconfig().ecp_required = True
 
 
+def request_psa_persistent_key_slots(count: int) -> None:
+    """Keep PSA persistent key storage, with room for `count` more keys in its RAM cache.
+
+    For components that create PSA keys with a persistent lifetime. Without any
+    request, ESP-IDF 6 builds drop the storage layer and keep one cache slot.
+    """
+    _mbedtls_sdkconfig().psa_persistent_key_slots += count
+
+
 def require_mbedtls_peer_cert() -> None:
     """Keep the peer certificate after the TLS handshake (CONFIG_MBEDTLS_SSL_KEEP_PEER_CERTIFICATE).
 
@@ -3318,6 +3328,8 @@ async def _reconcile_mbedtls_sdkconfig() -> None:
         # Shared by every project on the machine, so publish it atomically.
         write_file_if_changed(header, PSA_USER_CONFIG_SOURCE.read_text())
         cg.add_build_flag(path_define_flag("MBEDTLS_USER_CONFIG_FILE", header))
+        if slots := data.psa_persistent_key_slots:
+            cg.add_build_flag(f"-DESPHOME_PSA_PERSISTENT_KEY_SLOTS={slots}")
 
     # Arduino's libraries call mbedTLS directly, so its builds keep every mode.
     if idf6 and not CORE.using_arduino:
