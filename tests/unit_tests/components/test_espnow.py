@@ -39,8 +39,7 @@ def _run(
 
 def test_variant_with_native_wifi_passes(monkeypatch) -> None:
     """A variant with a native Wi-Fi PHY needs no shim, so validation passes."""
-    config = {"id": "espnow"}
-    _run(monkeypatch, VARIANT_ESP32C3, {}, config)
+    _run(monkeypatch, VARIANT_ESP32C3, {}, {"id": "espnow"})
 
 
 def test_radioless_non_p4_variant_rejected(monkeypatch) -> None:
@@ -57,14 +56,12 @@ def test_p4_without_esp32_hosted_rejected(monkeypatch) -> None:
 
 def test_p4_with_esp32_hosted_passes(monkeypatch) -> None:
     """The P4 with esp32_hosted present validates."""
-    config = {"id": "espnow"}
-    _run(monkeypatch, VARIANT_ESP32P4, {"esp32_hosted": {}}, config)
+    _run(monkeypatch, VARIANT_ESP32P4, {"esp32_hosted": {}}, {"id": "espnow"})
 
 
 def test_esp8266_skips_variant_check(monkeypatch) -> None:
     """The ESP8266 has one Wi-Fi radio and no variants, so the check does not run."""
-    config = {"id": "espnow"}
-    _run(monkeypatch, "", {}, config, platform=PLATFORM_ESP8266)
+    _run(monkeypatch, "", {}, {"id": "espnow"}, platform=PLATFORM_ESP8266)
 
 
 def _esp8266_arduino(monkeypatch) -> None:

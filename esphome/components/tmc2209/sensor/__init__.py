@@ -43,9 +43,9 @@ CONFIG_SCHEMA = cv.Schema(
 
 
 def _final_validate(config: ConfigType) -> None:
-    if CONF_ACTUAL_CURRENT not in config:
-        return
-    if fv.get_declaring_config(config[CONF_TMC2209_ID]).get(CONF_ANALOG_CURRENT_SCALE):
+    if CONF_ACTUAL_CURRENT in config and fv.get_declaring_config(
+        config[CONF_TMC2209_ID]
+    ).get(CONF_ANALOG_CURRENT_SCALE):
         raise cv.Invalid(
             f"'{CONF_ACTUAL_CURRENT}' can't be used with '{CONF_ANALOG_CURRENT_SCALE}', "
             "the current then depends on VREF",
