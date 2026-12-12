@@ -85,13 +85,6 @@ motion:
       y: x
       z: -z
 
-    use_legacy_config: true
-  # The default non-legacy config next to the legacy one: both files are compiled in
-  - platform: bmi270
-    id: bmi270_non_legacy
-    i2c_id: i2c_bus
-    address: 0x69
-
 button:
   - platform: template
     name: Calibrate Motion
