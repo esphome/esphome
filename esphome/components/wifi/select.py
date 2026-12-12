@@ -9,6 +9,7 @@ from . import (
     CONF_AP_MODE,
     CONF_BAND_MODE,
     DOMAIN,
+    WIFI_5GHZ_VARIANTS,
     WIFI_AP_MODE_FALLBACK,
     WiFiComponent,
     wifi_stays_ap_only,
@@ -26,7 +27,7 @@ CONFIG_SCHEMA = cv.All(
             ),
         }
     ),
-    esp32.only_on_variant(supported=[esp32.VARIANT_ESP32C5]),
+    esp32.only_on_variant(supported=WIFI_5GHZ_VARIANTS),
 )
 
 
