@@ -107,48 +107,14 @@ async def to_code(config: ConfigType) -> None:
         cg.add_define("USE_BMI270_NON_LEGACY_CONFIG")
 
     # The C++ members already hold the schema defaults
-    # If config_version is not one of "any", "legacy", or "non_legacy", the entry will behave as if it was set to "any"
-    for key, default, setter, config_version in (
-        (
-            CONF_ACCELEROMETER_RANGE,
-            DEFAULT_ACCELEROMETER_RANGE,
-            var.set_accel_range,
-            "any",
-        ),
-        (
-            CONF_ACCELEROMETER_ODR,
-            DEFAULT_ACCELEROMETER_ODR,
-            var.set_accel_odr,
-            "any",
-        ),
-        (
-            CONF_GYROSCOPE_RANGE,
-            DEFAULT_GYROSCOPE_RANGE,
-            var.set_gyro_range,
-            "any",
-        ),
-        (
-            CONF_GYROSCOPE_ODR,
-            DEFAULT_GYROSCOPE_ODR,
-            var.set_gyro_odr,
-            "any",
-        ),
-        (
-            CONF_USE_LEGACY_CONFIG,
-            DEFAULT_USE_LEGACY_CONFIG,
-            var.set_use_legacy_config,
-            "any",
-        ),
+    for key, default, setter in (
+        (CONF_ACCELEROMETER_RANGE, DEFAULT_ACCELEROMETER_RANGE, var.set_accel_range),
+        (CONF_ACCELEROMETER_ODR, DEFAULT_ACCELEROMETER_ODR, var.set_accel_odr),
+        (CONF_GYROSCOPE_RANGE, DEFAULT_GYROSCOPE_RANGE, var.set_gyro_range),
+        (CONF_GYROSCOPE_ODR, DEFAULT_GYROSCOPE_ODR, var.set_gyro_odr),
+        (CONF_USE_LEGACY_CONFIG, DEFAULT_USE_LEGACY_CONFIG, var.set_use_legacy_config),
     ):
         if config[key] != default:
-            if (legacy and config_version == "non_legacy") or (
-                not legacy and config_version == "legacy"
-            ):
-                # requires another config version
-                raise cv.Invalid(
-                    f"{key} requires 'use_legacy_config' to be set to '{not legacy}'",
-                    path=[key],
-                )
             cg.add(setter(config[key]))
     # The aux interface code only compiles when some instance has a BMM150; the
     # instance still records its own device, as another one may have none

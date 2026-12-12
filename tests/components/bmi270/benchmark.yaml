@@ -1,5 +1,0 @@
-esphome:
-  build_flags:
-    # A configured bmi270 compiles in only the config it uses; the unit tests upload both
-    - -DUSE_BMI270_LEGACY_CONFIG
-    - -DUSE_BMI270_NON_LEGACY_CONFIG
