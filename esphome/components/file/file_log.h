@@ -49,6 +49,9 @@ class FileLog final : public Component {
   size_t write_timestamp_(char *buf, size_t size);
   /// Write the collected lines. They are dropped if the write fails, and the file is opened again for the next one.
   bool write_buffer_();
+  /// Close the file. Lines written but not synced are then stored by the filesystem.
+  void close_();
+  void set_write_warning_();
   /// Returns false once a write of the full buffer failed, so the rest of the line is left out.
   bool append_(const char *data, size_t len);
   /// Append a log message, leaving out its color codes and secrets.

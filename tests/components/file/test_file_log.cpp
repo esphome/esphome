@@ -202,4 +202,23 @@ TEST_F(FileLogTest, FailedSyncSetsAWarningAndIsRetried) {
   EXPECT_EQ(this->fs_.syncs, 2);
 }
 
+TEST_F(FileLogTest, FailedFullBufferWriteKeepsTheWarning) {
+  FileLog log(&this->ref_, ESPHOME_LOG_LEVEL_DEBUG, 0, SYNC_INTERVAL_MS);
+  const std::string body(FileLog::BUFFER_SIZE / 2, 'x');
+  for (int i = 0; i != 2; i++)
+    this->log_line_(log, body.c_str());
+  ASSERT_FALSE(this->fs_.contents["/log.txt"].empty());
+  this->fs_.fail_write = true;
+  for (int i = 0; i != 2; i++)
+    this->log_line_(log, body.c_str());
+  EXPECT_TRUE(log.status_has_warning());
+  this->fs_.fail_write = false;
+  log.sync();
+  EXPECT_TRUE(log.status_has_warning());
+  this->log_line_(log, "kept");
+  log.sync();
+  EXPECT_FALSE(log.status_has_warning());
+  EXPECT_NE(this->fs_.contents["/log.txt"].find("kept\n"), std::string::npos);
+}
+
 }  // namespace esphome::file::testing

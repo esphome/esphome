@@ -75,20 +75,27 @@ bool FileLog::write_buffer_() {
   if (this->pos_ == 0)
     return true;
   this->writing_ = true;
-  bool ok = this->log_ || this->open_();
+  const bool ok =
+      (this->log_ || this->open_()) && this->log_.write(this->buf_, this->pos_) == static_cast<int32_t>(this->pos_);
   if (ok) {
-    ok = this->log_.write(this->buf_, this->pos_) == static_cast<int32_t>(this->pos_);
-    if (ok) {
-      this->size_ += this->pos_;
-      this->unsynced_ = true;
-    } else {
-      this->log_.close();
-    }
+    this->size_ += this->pos_;
+    this->unsynced_ = true;
+  } else {
+    this->close_();
+    // Set while writing_ is true, so its own log line is dropped
+    this->set_write_warning_();
   }
   this->pos_ = 0;
   this->writing_ = false;
   return ok;
 }
+
+void FileLog::close_() {
+  this->log_.close();
+  this->unsynced_ = false;
+}
+
+void FileLog::set_write_warning_() { this->status_set_warning(LOG_STR("Writing the log file failed")); }
 
 void FileLog::setup() {
   logger::global_logger->add_log_callback(
@@ -113,24 +120,29 @@ void FileLog::dump_config() {
 
 void FileLog::on_shutdown() {
   this->write_buffer_();
-  this->log_.close();
+  this->close_();
 }
 
 void FileLog::release_() {
   this->write_buffer_();
-  this->log_.close();
+  this->close_();
 }
 
 void FileLog::sync() {
   if (this->pos_ == 0 && !this->unsynced_)
     return;
-  bool ok = this->write_buffer_();
-  if (this->unsynced_ && this->log_) {
+  // A failed write has set the warning already
+  if (!this->write_buffer_())
+    return;
+  if (this->unsynced_) {
     // Set before the warning, whose log line goes to this file
     this->unsynced_ = this->log_.sync() != filesystem::FsError::FS_ERROR_NONE;
-    ok = ok && !this->unsynced_;
+    if (this->unsynced_) {
+      this->set_write_warning_();
+      return;
+    }
   }
-  this->status_comm_result(ok, LOG_STR("Writing the log file failed"));
+  this->status_clear_warning();
 }
 
 // Logs from this component are dropped by the logger while a line is handled, so failures here are silent
@@ -164,8 +176,7 @@ bool FileLog::open_() {
 }
 
 void FileLog::rotate_() {
-  this->log_.close();
-  this->unsynced_ = false;
+  this->close_();
   const char *path = this->file_->get_path();
   // The longest path is 255 bytes, so the old name fits on the stack
   char old_path[256 + sizeof(OLD_SUFFIX)];

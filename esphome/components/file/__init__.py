@@ -72,7 +72,7 @@ _LOG_SCHEMA = cv.Schema(
         # How often the collected lines are written and the file synced
         cv.Optional(CONF_SYNC_INTERVAL, default="10s"): cv.All(
             cv.positive_time_period_milliseconds,
-            cv.Range(min=cv.TimePeriod(seconds=1)),
+            cv.Range(min=cv.TimePeriod(seconds=1), max=cv.TimePeriod(days=1)),
         ),
     }
 ).extend(cv.COMPONENT_SCHEMA)
