@@ -461,15 +461,15 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(wizard.CONF_WIZARD): wizard.WIZARD_SCHEMA,
             cv.Optional(CONF_OUTGOING_CONNECTION): _outgoing_connection_schema,
             # Sent to the client in HelloResponse; raised for sleepy devices
-            cv.Optional(CONF_KEEPALIVE, default=DEFAULT_KEEPALIVE): cv.All(
-                # Sent in whole seconds
-                cv.positive_time_period_seconds,
-                cv.Range(min=cv.TimePeriod(seconds=60), max=cv.TimePeriod(hours=1)),
+            # Sent in whole seconds
+            cv.Optional(
+                CONF_KEEPALIVE, default=DEFAULT_KEEPALIVE
+            ): cv.time_period_range(
+                cv.positive_time_period_seconds, min="60s", max="1h"
             ),
-            cv.Optional(CONF_BATCH_DELAY, default=DEFAULT_BATCH_DELAY): cv.All(
-                cv.positive_time_period_milliseconds,
-                cv.Range(max=cv.TimePeriod(milliseconds=65535)),
-            ),
+            cv.Optional(
+                CONF_BATCH_DELAY, default=DEFAULT_BATCH_DELAY
+            ): cv.uint16_milliseconds(),
             cv.Optional(CONF_CUSTOM_SERVICES, default=False): cv.boolean,
             cv.Optional(CONF_HOMEASSISTANT_SERVICES, default=False): cv.boolean,
             cv.Optional(CONF_HOMEASSISTANT_STATES, default=False): cv.boolean,

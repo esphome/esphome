@@ -6,8 +6,9 @@ from esphome.components.const import (
     CONF_GYROSCOPE_ODR,
     CONF_GYROSCOPE_RANGE,
 )
-from esphome.components.motion import motion_schema, new_motion_component
+from esphome.components.motion import motion_schema, register_motion_component
 import esphome.config_validation as cv
+from esphome.const import CONF_ID
 from esphome.types import ConfigType
 
 from . import BMI270Component, bmi270_ns
@@ -92,7 +93,12 @@ CONFIG_SCHEMA = (
 
 
 async def to_code(config: ConfigType) -> None:
-    var = await new_motion_component(config)
+    # The legacy config file is only needed by features this platform does not offer yet
+    cg.add_define("USE_BMI270_STANDARD_CONFIG")
+    var = cg.new_Pvariable(
+        config[CONF_ID], cg.RawExpression("&bmi270::BMI270_STANDARD_VARIANT")
+    )
+    await register_motion_component(var, config)
     await i2c.register_i2c_device(var, config)
 
     # The C++ members already hold the schema defaults

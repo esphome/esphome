@@ -129,10 +129,7 @@ _COVER_SCHEMA = (
             cv.Optional(CONF_TILT_STATE_TOPIC): cv.All(
                 cv.requires_component("mqtt"), cv.subscribe_topic
             ),
-            **{
-                cv.Optional(conf): automation.validate_automation({})
-                for conf in _STATE_TRIGGERS
-            },
+            **cv.indexed_keys(_STATE_TRIGGERS, automation.validate_automation({})),
             # Removed in 2026.12.0 - kept to provide helpful error message
             cv.Optional(CONF_ON_OPEN): cv.invalid(
                 "The 'on_open' trigger was removed in ESPHome 2026.12.0, "

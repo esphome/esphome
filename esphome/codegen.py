@@ -73,6 +73,7 @@ from esphome.cpp_helpers import (  # noqa: F401
     get_slot_count,
     gpio_pin_expression,
     new_bus_component,
+    new_component,
     past_safe_mode,
     register_component,
     register_parented,

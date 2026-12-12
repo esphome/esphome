@@ -1,7 +1,9 @@
 #include "filesystem.h"
+#include "vfs.h"
 
 #include <utility>
 
+#include "esphome/core/application.h"
 #include "esphome/core/progmem.h"
 
 namespace esphome::filesystem {
@@ -15,18 +17,35 @@ PROGMEM_STRING_TABLE(FsErrorStrings, "none", "I/O error", "no media", "not found
 
 const LogString *fs_error_to_string(FsError error) { return FsErrorStrings::get_log_str(-static_cast<int>(error)); }
 
+#ifdef USE_FILESYSTEM_VFS
+static constexpr TickType_t LOCK_WAIT_TICKS = pdMS_TO_TICKS(100);
+
+void FsMutex::lock() {
+  if (!is_main_loop_thread()) {
+    xSemaphoreTakeRecursive(this->handle_, portMAX_DELAY);
+    return;
+  }
+  while (xSemaphoreTakeRecursive(this->handle_, LOCK_WAIT_TICKS) != pdTRUE)
+    App.feed_wdt();
+}
+#endif
+
 // File
 
 File &File::operator=(File &&other) noexcept {
   if (this != &other) {
-    this->close_or_log_();
+    this->drop_();
     this->take_(other);
   }
   return *this;
 }
 
-void File::close_or_log_() {
-  FsError err = this->close();
+// The handle is detached before the close, so a log callback in the close hook can move another file into it.
+void File::drop_() {
+  Filesystem *fs = std::exchange(this->fs_, nullptr);
+  if (fs == nullptr)
+    return;
+  FsError err = fs->release_file_(this->slot_, this->mount_, true);
   if (err != FsError::FS_ERROR_NONE && err != FsError::FS_ERROR_CLOSED) {
     ESP_LOGW(TAG, "Closing a file failed: %s", LOG_STR_ARG(fs_error_to_string(err)));
   }
@@ -41,64 +60,63 @@ void File::take_(File &other) {
 int32_t File::read(void *buf, uint32_t len) {
   if (this->fs_ == nullptr)
     return static_cast<int32_t>(FsError::FS_ERROR_CLOSED);
-  // The mount is checked under the lock, as another task may unmount
-  const std::scoped_lock lock{this->fs_->mutex_};
-  if (!this->fs_->file_valid_(this->mount_))
-    return static_cast<int32_t>(FsError::FS_ERROR_CLOSED);
+  const Filesystem::Call call{this->fs_};
+  if (FsError err = this->fs_->check_handle_(call, this->mount_); err != FsError::FS_ERROR_NONE)
+    return static_cast<int32_t>(err);
   return this->fs_->fs_read(this->slot_, buf, len);
 }
 
 int32_t File::write(const void *buf, uint32_t len) {
   if (this->fs_ == nullptr)
     return static_cast<int32_t>(FsError::FS_ERROR_CLOSED);
-  const std::scoped_lock lock{this->fs_->mutex_};
-  if (!this->fs_->file_valid_(this->mount_))
-    return static_cast<int32_t>(FsError::FS_ERROR_CLOSED);
+  const Filesystem::Call call{this->fs_};
+  if (FsError err = this->fs_->check_handle_(call, this->mount_); err != FsError::FS_ERROR_NONE)
+    return static_cast<int32_t>(err);
   return this->fs_->fs_write(this->slot_, buf, len);
 }
 
 int32_t File::seek(int32_t offset, Whence whence) {
   if (this->fs_ == nullptr)
     return static_cast<int32_t>(FsError::FS_ERROR_CLOSED);
-  const std::scoped_lock lock{this->fs_->mutex_};
-  if (!this->fs_->file_valid_(this->mount_))
-    return static_cast<int32_t>(FsError::FS_ERROR_CLOSED);
+  const Filesystem::Call call{this->fs_};
+  if (FsError err = this->fs_->check_handle_(call, this->mount_); err != FsError::FS_ERROR_NONE)
+    return static_cast<int32_t>(err);
   return this->fs_->fs_seek(this->slot_, offset, whence);
 }
 
 int32_t File::tell() {
   if (this->fs_ == nullptr)
     return static_cast<int32_t>(FsError::FS_ERROR_CLOSED);
-  const std::scoped_lock lock{this->fs_->mutex_};
-  if (!this->fs_->file_valid_(this->mount_))
-    return static_cast<int32_t>(FsError::FS_ERROR_CLOSED);
+  const Filesystem::Call call{this->fs_};
+  if (FsError err = this->fs_->check_handle_(call, this->mount_); err != FsError::FS_ERROR_NONE)
+    return static_cast<int32_t>(err);
   return this->fs_->fs_tell(this->slot_);
 }
 
 int32_t File::size() {
   if (this->fs_ == nullptr)
     return static_cast<int32_t>(FsError::FS_ERROR_CLOSED);
-  const std::scoped_lock lock{this->fs_->mutex_};
-  if (!this->fs_->file_valid_(this->mount_))
-    return static_cast<int32_t>(FsError::FS_ERROR_CLOSED);
+  const Filesystem::Call call{this->fs_};
+  if (FsError err = this->fs_->check_handle_(call, this->mount_); err != FsError::FS_ERROR_NONE)
+    return static_cast<int32_t>(err);
   return this->fs_->fs_size(this->slot_);
 }
 
 FsError File::sync() {
   if (this->fs_ == nullptr)
     return FsError::FS_ERROR_CLOSED;
-  const std::scoped_lock lock{this->fs_->mutex_};
-  if (!this->fs_->file_valid_(this->mount_))
-    return FsError::FS_ERROR_CLOSED;
+  const Filesystem::Call call{this->fs_};
+  if (FsError err = this->fs_->check_handle_(call, this->mount_); err != FsError::FS_ERROR_NONE)
+    return err;
   return this->fs_->fs_sync(this->slot_);
 }
 
 FsError File::truncate() {
   if (this->fs_ == nullptr)
     return FsError::FS_ERROR_CLOSED;
-  const std::scoped_lock lock{this->fs_->mutex_};
-  if (!this->fs_->file_valid_(this->mount_))
-    return FsError::FS_ERROR_CLOSED;
+  const Filesystem::Call call{this->fs_};
+  if (FsError err = this->fs_->check_handle_(call, this->mount_); err != FsError::FS_ERROR_NONE)
+    return err;
   return this->fs_->fs_truncate(this->slot_);
 }
 
@@ -108,17 +126,33 @@ FsError File::close() {
   Filesystem *fs = std::exchange(this->fs_, nullptr);
   if (fs == nullptr)
     return FsError::FS_ERROR_NONE;
-  return fs->release_file_(this->slot_, this->mount_);
+  const uint8_t slot = this->slot_;
+  const uint16_t mount = this->mount_;
+  FsError err = fs->release_file_(slot, mount, false);
+  // A close refused as busy runs no hook, so the handle is still empty and is given back to be closed again
+  if (err == FsError::FS_ERROR_BUSY)
+    *this = File(fs, slot, mount);
+  return err;
 }
 
 // Dir
 
 Dir &Dir::operator=(Dir &&other) noexcept {
   if (this != &other) {
-    this->close();
+    this->drop_();
     this->take_(other);
   }
   return *this;
+}
+
+void Dir::drop_() {
+  Filesystem *fs = std::exchange(this->fs_, nullptr);
+  if (fs == nullptr)
+    return;
+  FsError err = fs->release_dir_(this->slot_, this->mount_, true);
+  if (err != FsError::FS_ERROR_NONE && err != FsError::FS_ERROR_CLOSED) {
+    ESP_LOGW(TAG, "Closing a directory failed: %s", LOG_STR_ARG(fs_error_to_string(err)));
+  }
 }
 
 void Dir::take_(Dir &other) {
@@ -130,9 +164,9 @@ void Dir::take_(Dir &other) {
 FsError Dir::read_next(FileInfo &info, char *name, size_t name_size) {
   if (this->fs_ == nullptr)
     return FsError::FS_ERROR_CLOSED;
-  const std::scoped_lock lock{this->fs_->mutex_};
-  if (!this->fs_->file_valid_(this->mount_))
-    return FsError::FS_ERROR_CLOSED;
+  const Filesystem::Call call{this->fs_};
+  if (FsError err = this->fs_->check_handle_(call, this->mount_); err != FsError::FS_ERROR_NONE)
+    return err;
   if (name == nullptr || name_size == 0)
     return FsError::FS_ERROR_INVALID;
   return this->fs_->fs_read_dir(this->slot_, info, name, name_size);
@@ -144,20 +178,34 @@ FsError Dir::close() {
   Filesystem *fs = std::exchange(this->fs_, nullptr);
   if (fs == nullptr)
     return FsError::FS_ERROR_NONE;
-  return fs->release_dir_(this->slot_, this->mount_);
+  const uint8_t slot = this->slot_;
+  const uint16_t mount = this->mount_;
+  FsError err = fs->release_dir_(slot, mount, false);
+  if (err == FsError::FS_ERROR_BUSY)
+    *this = Dir(fs, slot, mount);
+  return err;
 }
 
 // Filesystem
 
 void Filesystem::setup() {
+  // busy_ is read under the lock by calls on other tasks
+  const std::scoped_lock<FsMutex> lock{this->mutex_};
   FsError err = this->fs_init(this->max_files_, this->max_dirs_);
   if (err != FsError::FS_ERROR_NONE) {
     this->mark_failed(fs_error_to_string(err));
     return;
   }
+#ifdef USE_FILESYSTEM_VFS
+  if (this->vfs_ != nullptr && !this->vfs_->mount()) {
+    this->mark_failed(LOG_STR("VFS registration failed"));
+    return;
+  }
+#endif
+  this->busy_ = false;
   if (this->device_->has_media()) {
-    const std::scoped_lock lock{this->mutex_};
-    this->ready_();
+    const Call call{this};
+    this->ready_(call);
   }
 }
 
@@ -165,8 +213,8 @@ void Filesystem::on_shutdown() {
   // Other tasks' file calls then wait until the restart instead of writing to the media while it is closed
   this->mutex_.lock();  // never unlocked
   // Later calls from the main loop, such as a log callback during teardown, get FS_ERROR_BUSY instead of mounting again
-  this->changing_ = true;  // never cleared
-  FsError err = this->unmount();
+  this->busy_ = true;  // never cleared
+  FsError err = this->unmount_();
   if (err != FsError::FS_ERROR_NONE) {
     ESP_LOGW(TAG, "Closing files failed: %s", LOG_STR_ARG(fs_error_to_string(err)));
   }
@@ -185,13 +233,21 @@ void Filesystem::dump_config() {
 }
 
 FsError Filesystem::mount() {
-  const std::scoped_lock lock{this->mutex_};
-  this->mount_error_ = FsError::FS_ERROR_NONE;
-  return this->fail_(this->ready_());
+  const Call call{this};
+  FsError err = this->check_call_(call);
+  if (err == FsError::FS_ERROR_NONE) {
+    this->mount_error_ = FsError::FS_ERROR_NONE;
+    err = this->ready_(call);
+  }
+  return this->fail_(err);
 }
 
 FsError Filesystem::unmount() {
-  const std::scoped_lock lock{this->mutex_};
+  const Call call{this};
+  return call.entered() ? this->unmount_() : FsError::FS_ERROR_BUSY;
+}
+
+FsError Filesystem::unmount_() {
   if (!this->mounted_)
     return FsError::FS_ERROR_NONE;
   FsError first = FsError::FS_ERROR_NONE;
@@ -218,6 +274,8 @@ FsError Filesystem::unmount() {
   }
   this->files_in_use_ = 0;
   this->dirs_in_use_ = 0;
+  this->files_to_close_ = 0;
+  this->dirs_to_close_ = 0;
   this->fs_unmount();
   this->mounted_ = false;
   if (dropped != 0) {
@@ -227,25 +285,30 @@ FsError Filesystem::unmount() {
   return first;
 }
 
-FsError Filesystem::ready_() {
-  // Before setup(), or after fs_init() failed, the driver has no state to mount with
+FsError Filesystem::check_call_(const Call &call) const {
+  // Before setup(), or after fs_init() failed, the driver has no state to work with
   if (!this->is_ready())
     return FsError::FS_ERROR_INVALID;
-  if (this->mounted_ && this->media_current_())
-    return FsError::FS_ERROR_NONE;
-  // A log callback that uses the filesystem while it mounts or formats
-  if (this->changing_)
-    return FsError::FS_ERROR_BUSY;
-  this->changing_ = true;
-  FsError err = this->mount_media_();
-  this->changing_ = false;
-  return err;
+  return call.entered() ? FsError::FS_ERROR_NONE : FsError::FS_ERROR_BUSY;
+}
+
+FsError Filesystem::check_handle_(const Call &call, uint16_t mount) const {
+  if (!this->file_valid_(mount))
+    return FsError::FS_ERROR_CLOSED;
+  return call.entered() ? FsError::FS_ERROR_NONE : FsError::FS_ERROR_BUSY;
+}
+
+FsError Filesystem::ready_(const Call &call) {
+  FsError err = this->check_call_(call);
+  if (err != FsError::FS_ERROR_NONE || (this->mounted_ && this->media_current_()))
+    return err;
+  return this->mount_media_();
 }
 
 FsError Filesystem::mount_media_() {
   if (this->mounted_) {
     ESP_LOGI(TAG, "Media changed");
-    this->unmount();
+    this->unmount_();
   }
   if (!this->device_->has_media())
     return FsError::FS_ERROR_NO_MEDIA;
@@ -276,8 +339,8 @@ FsError Filesystem::mount_failed_(FsError error, const LogString *step) {
 }
 
 File Filesystem::open(const char *path, uint8_t flags) {
-  const std::scoped_lock lock{this->mutex_};
-  FsError err = this->ready_();
+  const Call call{this};
+  FsError err = this->ready_(call);
   if (err != FsError::FS_ERROR_NONE) {
     this->fail_(err);
     return {};
@@ -303,8 +366,8 @@ File Filesystem::open(const char *path, uint8_t flags) {
 }
 
 Dir Filesystem::open_dir(const char *path) {
-  const std::scoped_lock lock{this->mutex_};
-  FsError err = this->ready_();
+  const Call call{this};
+  FsError err = this->ready_(call);
   if (err != FsError::FS_ERROR_NONE) {
     this->fail_(err);
     return {};
@@ -329,72 +392,113 @@ Dir Filesystem::open_dir(const char *path) {
   return {};
 }
 
-FsError Filesystem::release_file_(uint8_t slot, uint16_t mount) {
-  const std::scoped_lock lock{this->mutex_};
-  // A handle from an earlier mount has no driver state left; its slot was freed by unmount()
-  if (!this->file_valid_(mount))
-    return FsError::FS_ERROR_CLOSED;
+FsError Filesystem::release_file_(uint8_t slot, uint16_t mount, bool defer) {
+  const Call call{this};
+  // A handle from an earlier mount has no driver state left; unmount() freed its slot
+  FsError err = this->check_handle_(call, mount);
+  // A valid handle refused as busy means an outer call on this thread is running; its Call closes the slot
+  if (err == FsError::FS_ERROR_BUSY && defer) {
+    this->files_to_close_ |= 1UL << slot;
+    return FsError::FS_ERROR_NONE;
+  }
+  if (err != FsError::FS_ERROR_NONE)
+    return err;
+  err = this->fs_close(slot);
   this->files_in_use_ &= ~(1UL << slot);
-  return this->fs_close(slot);
+  return err;
 }
 
-FsError Filesystem::release_dir_(uint8_t slot, uint16_t mount) {
-  const std::scoped_lock lock{this->mutex_};
-  if (!this->file_valid_(mount))
-    return FsError::FS_ERROR_CLOSED;
+FsError Filesystem::release_dir_(uint8_t slot, uint16_t mount, bool defer) {
+  const Call call{this};
+  // A handle from an earlier mount has no driver state left; unmount() freed its slot
+  FsError err = this->check_handle_(call, mount);
+  if (err == FsError::FS_ERROR_BUSY && defer) {
+    this->dirs_to_close_ |= 1U << slot;
+    return FsError::FS_ERROR_NONE;
+  }
+  if (err != FsError::FS_ERROR_NONE)
+    return err;
+  err = this->fs_close_dir(slot);
   this->dirs_in_use_ &= ~(1U << slot);
-  return this->fs_close_dir(slot);
+  return err;
+}
+
+void Filesystem::close_deferred_() {
+  // Media that changed during the call is not written to; the next call unmounts it, which clears the masks
+  if (!this->mounted_ || !this->media_current_())
+    return;
+  // A log callback in a close hook, refused as busy, must not change what the outer call reports
+  const FsError last_error = this->last_error_;
+  // A close hook can drop another handle from a log callback, which adds to the masks
+  while ((this->files_to_close_ | this->dirs_to_close_) != 0) {
+    if (this->files_to_close_ != 0) {
+      const uint8_t slot = __builtin_ctz(this->files_to_close_);
+      this->files_to_close_ &= ~(1UL << slot);
+      FsError err = this->fs_close(slot);
+      this->files_in_use_ &= ~(1UL << slot);
+      if (err != FsError::FS_ERROR_NONE) {
+        ESP_LOGW(TAG, "Closing a file failed: %s", LOG_STR_ARG(fs_error_to_string(err)));
+      }
+    } else {
+      const uint8_t slot = __builtin_ctz(this->dirs_to_close_);
+      this->dirs_to_close_ &= ~(1U << slot);
+      FsError err = this->fs_close_dir(slot);
+      this->dirs_in_use_ &= ~(1U << slot);
+      if (err != FsError::FS_ERROR_NONE) {
+        ESP_LOGW(TAG, "Closing a directory failed: %s", LOG_STR_ARG(fs_error_to_string(err)));
+      }
+    }
+  }
+  this->last_error_ = last_error;
 }
 
 FsError Filesystem::remove(const char *path) {
-  const std::scoped_lock lock{this->mutex_};
-  FsError err = this->ready_();
+  const Call call{this};
+  FsError err = this->ready_(call);
   if (err == FsError::FS_ERROR_NONE)
     err = path == nullptr ? FsError::FS_ERROR_INVALID : this->fs_remove(path);
   return this->fail_(err);
 }
 
 FsError Filesystem::rename(const char *from, const char *to) {
-  const std::scoped_lock lock{this->mutex_};
-  FsError err = this->ready_();
+  const Call call{this};
+  FsError err = this->ready_(call);
   if (err == FsError::FS_ERROR_NONE)
     err = from == nullptr || to == nullptr ? FsError::FS_ERROR_INVALID : this->fs_rename(from, to);
   return this->fail_(err);
 }
 
 FsError Filesystem::stat(const char *path, FileInfo &info) {
-  const std::scoped_lock lock{this->mutex_};
-  FsError err = this->ready_();
+  const Call call{this};
+  FsError err = this->ready_(call);
   if (err == FsError::FS_ERROR_NONE)
     err = path == nullptr ? FsError::FS_ERROR_INVALID : this->fs_stat(path, info);
   return this->fail_(err);
 }
 
 FsError Filesystem::mkdir(const char *path) {
-  const std::scoped_lock lock{this->mutex_};
-  FsError err = this->ready_();
+  const Call call{this};
+  FsError err = this->ready_(call);
   if (err == FsError::FS_ERROR_NONE)
     err = path == nullptr ? FsError::FS_ERROR_INVALID : this->fs_mkdir(path);
   return this->fail_(err);
 }
 
 FsError Filesystem::space(uint64_t &total, uint64_t &free) {
-  const std::scoped_lock lock{this->mutex_};
-  FsError err = this->ready_();
+  const Call call{this};
+  FsError err = this->ready_(call);
   if (err == FsError::FS_ERROR_NONE)
     err = this->fs_space(total, free);
   return this->fail_(err);
 }
 
 FsError Filesystem::format() {
-  const std::scoped_lock lock{this->mutex_};
-  if (!this->is_ready())
-    return this->fail_(FsError::FS_ERROR_INVALID);
-  if (this->changing_)
-    return this->fail_(FsError::FS_ERROR_BUSY);
-  this->changing_ = true;
-  this->unmount();
-  FsError err = FsError::FS_ERROR_NO_MEDIA;
+  const Call call{this};
+  FsError err = this->check_call_(call);
+  if (err != FsError::FS_ERROR_NONE)
+    return this->fail_(err);
+  this->unmount_();
+  err = FsError::FS_ERROR_NO_MEDIA;
   if (this->device_->has_media()) {
     err = this->fs_format();
     if (err == FsError::FS_ERROR_NONE) {
@@ -402,7 +506,6 @@ FsError Filesystem::format() {
       err = this->mount_media_();
     }
   }
-  this->changing_ = false;
   return this->fail_(err);
 }
 
