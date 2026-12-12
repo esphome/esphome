@@ -33,9 +33,6 @@
 #ifdef USE_CAPTIVE_PORTAL
 #include "esphome/components/captive_portal/captive_portal.h"
 #endif
-#if defined(USE_WIFI_BAND_MODE_SELECT) && defined(USE_OTA)
-#include "esphome/components/ota/ota_backend.h"
-#endif
 
 #include "lwip/apps/sntp.h"
 #include "lwip/dns.h"
@@ -436,17 +433,16 @@ void WiFiComponent::request_band_mode(size_t index) {
   }
   if (this->band_mode_ == BAND_MODES[index])
     return;
-#ifdef USE_OTA
-  if (ota::UpdateLock::any_held()) {
-    ESP_LOGW(TAG, "Cannot change band during OTA");
-    return;
-  }
-#endif
   if (!this->is_connected() || this->is_roaming() || this->is_ap_active()) {
     ESP_LOGW(TAG, "Band change requires an idle station connection");
     return;
   }
+  if (!try_band_change([this, index]() { this->change_band_mode_(index); })) {
+    ESP_LOGW(TAG, "Cannot change band during OTA");
+  }
+}
 
+void WiFiComponent::change_band_mode_(size_t index) {
   const auto bssid = this->wifi_bssid();
   if (esp_wifi_disconnect() != ESP_OK) {
     ESP_LOGW(TAG, "Failed to disconnect for band change");
@@ -464,19 +460,14 @@ void WiFiComponent::request_band_mode(size_t index) {
     // The controller cannot undo an unreachable band over the link we just dropped.
     static constexpr uint32_t BAND_MODE_TIMEOUT_MS = 30000;
     this->set_timeout(BAND_MODE_ROLLBACK_ID, BAND_MODE_TIMEOUT_MS, [this, previous]() {
-#ifdef USE_OTA
       // An upload may have started on the fallback AP while the station was offline.
-      if (ota::UpdateLock::any_held()) {
-        this->set_interval(BAND_MODE_ROLLBACK_ID, 1000, [this, previous]() {
-          if (ota::UpdateLock::any_held())
-            return;
-          this->cancel_interval(BAND_MODE_ROLLBACK_ID);
-          this->restore_band_mode_(previous);
+      auto restore = [this, previous]() { this->restore_band_mode_(previous); };
+      if (!try_band_change(restore)) {
+        this->set_interval(BAND_MODE_ROLLBACK_ID, 1000, [this, restore]() {
+          if (try_band_change(restore))
+            this->cancel_interval(BAND_MODE_ROLLBACK_ID);
         });
-        return;
       }
-#endif
-      this->restore_band_mode_(previous);
     });
   }
   // A saved BSSID and channel may belong to the previous band.

@@ -102,7 +102,7 @@ void ESPectreComponent::setup() {
 }
 
 void ESPectreComponent::start_runtime_() {
-#ifdef USE_WIFI_BAND_MODE_SELECT
+#if defined(USE_ESP32) && defined(USE_WIFI_BAND_MODE_SELECT)
   // The SDK reapplies its band policy on startup, including after a runtime fault.
   const auto mode = wifi::global_wifi_component->get_band_mode();
   using Band = ::espectre::WifiBandPolicy;

@@ -22,6 +22,7 @@ TEST(WiFiPreferencesTest, CredentialsSavedAfterReEnableAreLoadedAtBoot) {
   host_hooks = HostHooks{};
   {
     WiFiComponent wifi;
+    BandModeSelect band_mode(wifi);
     setup_ap_only(wifi);
     wifi.save_wifi_sta("old", "password1");
     wifi.disable();
@@ -29,6 +30,7 @@ TEST(WiFiPreferencesTest, CredentialsSavedAfterReEnableAreLoadedAtBoot) {
     wifi.save_wifi_sta("new", "password1");
   }
   WiFiComponent rebooted;
+  BandModeSelect rebooted_band_mode(rebooted);
   setup_ap_only(rebooted);
   EXPECT_EQ(rebooted.get_sta().get_ssid(), "new");
   // save_wifi_sta() wrote the preferences file, which a later run would load

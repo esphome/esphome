@@ -29,6 +29,18 @@ struct HostHooks {
 
 extern HostHooks host_hooks;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
+class BandModeSelect final : public select::Select {
+ public:
+  explicit BandModeSelect(WiFiComponent &wifi) {
+    static constexpr const char *const OPTIONS[] = {"Auto", "2.4 GHz", "5 GHz"};
+    this->traits.set_options_static(OPTIONS, 3);
+    wifi.set_band_mode_select(this);
+  }
+
+ protected:
+  void control(size_t index) override {}
+};
+
 inline WiFiAP make_ap(const char *ssid) {
   WiFiAP ap;
   ap.set_ssid(ssid);

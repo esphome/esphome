@@ -658,9 +658,6 @@ static const char *eap_phase2_to_str(esp_eap_ttls_phase2_types type) {
 
 void WiFiComponent::setup() {
   this->wifi_pre_setup_();
-#ifdef USE_WIFI_BAND_MODE_SELECT
-  this->band_mode_select_->publish_state(size_t{0});  // Only available with band_mode: AUTO
-#endif
 
 #if defined(USE_ESP32) && defined(USE_WIFI_RUNTIME_POWER_SAVE)
   // Create semaphore for high-performance mode requests
@@ -736,6 +733,10 @@ void WiFiComponent::setup() {
   } else {
     this->state_ = WIFI_COMPONENT_STATE_DISABLED;
   }
+#ifdef USE_WIFI_BAND_MODE_SELECT
+  // Publishing Auto can run on_value actions such as wifi.enable immediately.
+  this->band_mode_select_->publish_state(size_t{0});
+#endif
 }
 
 void WiFiComponent::apply_radio_settings_() {
@@ -1949,7 +1950,7 @@ void WiFiComponent::check_connecting_finished(uint32_t now) {
 
     this->release_scan_results_();
 
-#ifdef USE_WIFI_BAND_MODE_SELECT
+#if defined(USE_ESP32) && defined(USE_WIFI_BAND_MODE_SELECT)
     this->confirm_band_mode_();
 #endif
 #ifdef USE_WIFI_CONNECT_STATE_LISTENERS

@@ -5,6 +5,7 @@
 #include "esphome/components/network/ip_address.h"
 #ifdef USE_WIFI_BAND_MODE_SELECT
 #include "esphome/components/select/select.h"
+#include "band_mode.h"
 #endif
 #include "esphome/core/automation.h"
 #include "esphome/core/component.h"
@@ -571,10 +572,12 @@ class WiFiComponent final : public Component {
 #if defined(USE_ESP32) && defined(SOC_WIFI_SUPPORT_5G)
   void set_band_mode(wifi_band_mode_t band_mode) { this->band_mode_ = band_mode; }
 #ifdef USE_WIFI_BAND_MODE_SELECT
-  SUB_SELECT(band_mode)
   void request_band_mode(size_t index);
   wifi_band_mode_t get_band_mode() const { return this->band_mode_; }
 #endif
+#endif
+#ifdef USE_WIFI_BAND_MODE_SELECT
+  SUB_SELECT(band_mode)
 #endif
 #ifdef USE_WIFI_PHY_MODE
   void set_phy_mode(WiFi8266PhyMode phy_mode) { this->phy_mode_ = phy_mode; }
@@ -880,6 +883,7 @@ class WiFiComponent final : public Component {
 #if defined(USE_ESP32) && defined(SOC_WIFI_SUPPORT_5G)
   bool wifi_apply_band_mode_();
 #ifdef USE_WIFI_BAND_MODE_SELECT
+  void change_band_mode_(size_t index);
   void confirm_band_mode_();
   void restore_band_mode_(wifi_band_mode_t previous);
 #endif
@@ -1259,7 +1263,11 @@ class WiFiComponent final : public Component {
   // Lock-free SPSC queue for WiFi events from ESP-IDF event handler.
   // 17 slots = 16 usable (ring buffer reserves one slot). WiFi events are rare.
   // Placed at end of class to avoid padding between smaller fields.
+#ifdef USE_WIFI_BAND_MODE_SELECT
+  BandModeEventQueue<IDFWiFiEvent, 17> event_queue_;
+#else
   LockFreeQueue<IDFWiFiEvent, 17> event_queue_;
+#endif
 #endif
 
 #ifdef USE_LIBRETINY
