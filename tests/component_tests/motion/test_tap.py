@@ -31,6 +31,13 @@ def test_tap_needs_a_trigger() -> None:
         tap_schema("0.6g")({})
 
 
+def test_tap_without_trigger_when_platform_allows() -> None:
+    """A platform with another tap output can take a block that only sets options."""
+    config = tap_schema("0.6g", require_trigger=False)({CONF_THRESHOLD: "1g"})
+    assert config[CONF_THRESHOLD] == pytest.approx(1.0)
+    assert CONF_ON_TAP not in config
+
+
 def test_tap_accepts_both_triggers() -> None:
     """Single and double taps can be watched together."""
     config = tap_schema("0.6g")({CONF_ON_TAP: [], CONF_ON_DOUBLE_TAP: []})

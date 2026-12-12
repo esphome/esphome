@@ -284,8 +284,14 @@ _TAP_CALLBACK_AUTOMATIONS = (
 )
 
 
-def tap_schema(default_threshold: str, extra: dict | None = None) -> cv.All:
-    """The `tap:` block for a platform; `extra` adds the chip's timing and pin options."""
+def tap_schema(
+    default_threshold: str, extra: dict | None = None, require_trigger: bool = True
+) -> cv.Schema | cv.All:
+    """The `tap:` block for a platform; `extra` adds the chip's timing and pin options.
+
+    A platform that also reports taps another way (such as tap binary sensors) passes
+    `require_trigger=False`, so the block can set the tap options without an `on_*` trigger.
+    """
     schema = cv.Schema(
         {
             cv.Optional(CONF_THRESHOLD, default=default_threshold): ACCELERATION_G,
@@ -296,6 +302,8 @@ def tap_schema(default_threshold: str, extra: dict | None = None) -> cv.All:
     )
     if extra:
         schema = schema.extend(extra)
+    if not require_trigger:
+        return schema
     return cv.All(schema, cv.has_at_least_one_key(CONF_ON_TAP, CONF_ON_DOUBLE_TAP))
 
 
