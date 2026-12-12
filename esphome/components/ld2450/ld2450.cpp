@@ -138,9 +138,9 @@ void LD2450Component::dump_config() {
 #ifdef USE_BINARY_SENSOR
   ESP_LOGCONFIG(TAG, "Binary Sensors:");
   LOG_BINARY_SENSOR("  ", "Connected", this->connected_binary_sensor_);
-  LOG_BINARY_SENSOR("  ", "MovingTarget", this->moving_target_binary_sensor_);
-  LOG_BINARY_SENSOR("  ", "StillTarget", this->still_target_binary_sensor_);
-  LOG_BINARY_SENSOR("  ", "Target", this->target_binary_sensor_);
+  LOG_BINARY_SENSOR("  ", "MovingTarget", this->has_moving_target_binary_sensor_);
+  LOG_BINARY_SENSOR("  ", "StillTarget", this->has_still_target_binary_sensor_);
+  LOG_BINARY_SENSOR("  ", "Target", this->has_target_binary_sensor_);
 #endif
 #ifdef USE_SENSOR
   ESP_LOGCONFIG(TAG, "Sensors:");
@@ -164,7 +164,7 @@ void LD2450Component::dump_config() {
 #ifdef USE_TEXT_SENSOR
   ESP_LOGCONFIG(TAG, "Text Sensors:");
   LOG_TEXT_SENSOR("  ", "Version", this->version_text_sensor_);
-  LOG_TEXT_SENSOR("  ", "MAC address", this->mac_text_sensor_);
+  LOG_TEXT_SENSOR("  ", "MAC address", this->mac_address_text_sensor_);
   for (text_sensor::TextSensor *s : this->direction_text_sensors_) {
     LOG_TEXT_SENSOR("  ", "Direction", s);
   }
@@ -298,8 +298,8 @@ void LD2450Component::on_link_lost_(uint32_t silent_ms, bool was_up) {
     return;  // no frame since boot, so the live values are still unknown
   }
 #ifdef USE_BINARY_SENSOR
-  for (binary_sensor::BinarySensor *s :
-       {this->target_binary_sensor_, this->moving_target_binary_sensor_, this->still_target_binary_sensor_}) {
+  for (binary_sensor::BinarySensor *s : {this->has_target_binary_sensor_, this->has_moving_target_binary_sensor_,
+                                         this->has_still_target_binary_sensor_}) {
     if (s != nullptr) {
       s->invalidate_state();
     }
@@ -632,34 +632,34 @@ void LD2450Component::handle_periodic_data_(const uint8_t *frame) {
 
 #ifdef USE_BINARY_SENSOR
   // Target Presence
-  if (this->target_binary_sensor_ != nullptr) {
+  if (this->has_target_binary_sensor_ != nullptr) {
     if (target_count > 0) {
-      this->target_binary_sensor_->publish_state(true);
+      this->has_target_binary_sensor_->publish_state(true);
     } else {
       if (this->get_timeout_status_(this->presence_millis_)) {
-        this->target_binary_sensor_->publish_state(false);
+        this->has_target_binary_sensor_->publish_state(false);
       } else {
         ESP_LOGV(TAG, "Clear presence waiting timeout: %" PRIu32, this->timeout_);
       }
     }
   }
   // Moving Target Presence
-  if (this->moving_target_binary_sensor_ != nullptr) {
+  if (this->has_moving_target_binary_sensor_ != nullptr) {
     if (moving_target_count > 0) {
-      this->moving_target_binary_sensor_->publish_state(true);
+      this->has_moving_target_binary_sensor_->publish_state(true);
     } else {
       if (this->get_timeout_status_(this->moving_presence_millis_)) {
-        this->moving_target_binary_sensor_->publish_state(false);
+        this->has_moving_target_binary_sensor_->publish_state(false);
       }
     }
   }
   // Still Target Presence
-  if (this->still_target_binary_sensor_ != nullptr) {
+  if (this->has_still_target_binary_sensor_ != nullptr) {
     if (still_target_count > 0) {
-      this->still_target_binary_sensor_->publish_state(true);
+      this->has_still_target_binary_sensor_->publish_state(true);
     } else {
       if (this->get_timeout_status_(this->still_presence_millis_)) {
-        this->still_target_binary_sensor_->publish_state(false);
+        this->has_still_target_binary_sensor_->publish_state(false);
       }
     }
   }
@@ -735,7 +735,7 @@ bool LD2450Component::handle_ack_data_(const uint8_t *frame, uint8_t len) {
       const char *mac_str = ld24xx::format_mac_str(this->mac_address_, mac_s);
       ESP_LOGV(TAG, "MAC address: %s", mac_str);
 #ifdef USE_TEXT_SENSOR
-      PUBLISH_STATE(this->mac_text_sensor_, mac_str);
+      PUBLISH_STATE(this->mac_address_text_sensor_, mac_str);
 #endif
 #ifdef USE_SWITCH
       PUBLISH_STATE(this->bluetooth_switch_, this->bluetooth_on_);

@@ -50,6 +50,9 @@ struct device;
 
 namespace esphome::logger {
 
+/// Log level names, indexed by log level (0-7); packed into flash on ESP8266
+PROGMEM_STRING_TABLE(LogLevelStrings, "NONE", "ERROR", "WARN", "INFO", "CONFIG", "DEBUG", "VERBOSE", "VERY_VERBOSE");
+
 /** Lightweight callback for receiving log messages without virtual dispatch overhead.
  *
  * Usage:
@@ -60,13 +63,7 @@ namespace esphome::logger {
  *           static_cast<MyComponent *>(self)->on_log(level, tag, message, message_len);
  *         });
  */
-struct LogCallback {
-  void *instance;
-  void (*fn)(void *, uint8_t, const char *, const char *, size_t);
-  void invoke(uint8_t level, const char *tag, const char *message, size_t message_len) const {
-    this->fn(this->instance, level, tag, message, message_len);
-  }
-};
+using LogCallback = InstanceCallback<void(uint8_t, const char *, const char *, size_t)>;
 
 #ifdef USE_LOGGER_LEVEL_LISTENERS
 /** Interface for receiving log level changes without std::function overhead.
