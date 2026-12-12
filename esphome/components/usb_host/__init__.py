@@ -3,7 +3,7 @@ import logging
 from typing import NamedTuple
 
 import esphome.codegen as cg
-from esphome.components.const import CONF_MANUFACTURER, CONF_MAX_PACKET_SIZE
+from esphome.components.const import CONF_MANUFACTURER, CONF_MAX_PACKET_SIZE, CONF_PID
 from esphome.components.esp32 import (
     VARIANT_ESP32H4,
     VARIANT_ESP32P4,
@@ -20,7 +20,7 @@ from esphome.components.esp32 import (
     user_sdkconfig_bool,
 )
 import esphome.config_validation as cv
-from esphome.const import CONF_DEVICES, CONF_ID
+from esphome.const import CONF_BAUD_RATE, CONF_DEVICES, CONF_HARDWARE_UART, CONF_ID
 from esphome.core import CORE
 from esphome.cpp_generator import MockObj
 from esphome.cpp_types import Component
@@ -37,8 +37,8 @@ usb_host_ns = cg.esphome_ns.namespace("usb_host")
 USBHost = usb_host_ns.class_("USBHost", Component)
 USBClient = usb_host_ns.class_("USBClient", Component)
 DOMAIN = "usb_host"
+CONF_JTAG_PORT = "jtag_port"
 CONF_VID = "vid"
-CONF_PID = "pid"
 CONF_PRODUCT = "product"
 CONF_INTERFACE_DESCRIPTION = "interface_description"
 CONF_ENABLE_HUBS = "enable_hubs"
@@ -125,6 +125,18 @@ def _final_validate(config: ConfigType) -> ConfigType:
             if redundant
             else "narrow its filter so it no longer matches that device",
         )
+    # jtag_port takes the USB JTAG unit's pins, so a logger on it would send nothing
+    logger = fv.full_config.get().get("logger") or {}
+    if (
+        config.get(CONF_JTAG_PORT)
+        and logger.get(CONF_HARDWARE_UART) == "USB_SERIAL_JTAG"
+        and logger.get(CONF_BAUD_RATE) != 0
+    ):
+        _LOGGER.warning(
+            "usb_host '%s' takes the USB JTAG pins, so logs on the logger's hardware_uart "
+            "USB_SERIAL_JTAG will not be seen; set the logger's hardware_uart to UART0, or its baud_rate to 0",
+            CONF_JTAG_PORT,
+        )
     _reconcile_fifo()
     return config
 
@@ -172,11 +184,12 @@ FIFO_BIAS_OPTIONS = (
     "CONFIG_USB_HOST_HW_BUFFER_BIAS_IN",
     "CONFIG_USB_HOST_HW_BUFFER_BIAS_PERIODIC_OUT",
 )
-# usb_host_install() takes the high-speed controller on the P4 and the only one elsewhere
+# Full-speed: 256 lines, 7 endpoints
+FIFO_GEOMETRY_FULL_SPEED = FifoGeometry(depth=256, usable=200, bulk_mps=64)
+# usb_host_install() takes the high-speed controller on the P4, unless jtag_port is set, and the only one elsewhere
 FIFO_GEOMETRY = {
-    # Full-speed: 256 lines, 7 endpoints
-    VARIANT_ESP32S2: FifoGeometry(depth=256, usable=200, bulk_mps=64),
-    VARIANT_ESP32S3: FifoGeometry(depth=256, usable=200, bulk_mps=64),
+    VARIANT_ESP32S2: FIFO_GEOMETRY_FULL_SPEED,
+    VARIANT_ESP32S3: FIFO_GEOMETRY_FULL_SPEED,
     # High-speed: 1024 lines, 16 endpoints
     VARIANT_ESP32P4: FifoGeometry(depth=1024, usable=896, bulk_mps=512),
 }
@@ -202,10 +215,14 @@ def _bias_option() -> str | None:
 
 def fifo_split() -> tuple[int, int, int] | None:
     """(RX, NPTX, PTX) lines for the requests, or None when the default split fits them."""
-    requested = CORE.data.get(DOMAIN, {}).get(KEY_PERIODIC_FIFO)
-    if requested is None:
+    data = CORE.data.get(DOMAIN, {})
+    if (requested := data.get(KEY_PERIODIC_FIFO)) is None:
         return None
-    if (geometry := FIFO_GEOMETRY.get(get_esp32_variant())) is None:
+    controller = f"the {get_esp32_variant()}"
+    if data.get(CONF_JTAG_PORT):
+        geometry = FIFO_GEOMETRY_FULL_SPEED
+        controller += "'s full-speed controller"
+    elif (geometry := FIFO_GEOMETRY.get(get_esp32_variant())) is None:
         return None
     in_bytes, out_bytes = requested
     rx = _fifo_lines(in_bytes) + FIFO_RX_STATUS_LINES
@@ -225,7 +242,7 @@ def fifo_split() -> tuple[int, int, int] | None:
     if spare < 0:
         raise cv.Invalid(
             f"The requested USB packets need {(rx + ptx + geometry.nptx) * FIFO_LINE_BYTES} bytes of USB FIFO, "
-            f"but the {get_esp32_variant()} has {geometry.usable * FIFO_LINE_BYTES} usable"
+            f"but {controller} has {geometry.usable * FIFO_LINE_BYTES} usable"
         )
     # Devices may declare a larger max packet size, so the requested directions share the rest
     if in_bytes and out_bytes:
@@ -258,6 +275,25 @@ def _set_max_packet_size(config: dict) -> dict:
     return config
 
 
+def _validate_jtag_port(value: bool) -> bool:
+    if not value:
+        return value
+    only_on_variant(supported=VARIANT_ESP32P4, msg_prefix=CONF_JTAG_PORT)(value)
+    # usb_host_config_t.peripheral_map arrives in 5.5.1
+    return require_idf_version(cv.Version(5, 5, 1), CONF_JTAG_PORT)(value)
+
+
+def _validate_ports(config: ConfigType) -> ConfigType:
+    # full_speed_only sets up the high-speed controller, which jtag_port leaves unused
+    if config[CONF_JTAG_PORT] and config.get(CONF_FULL_SPEED_ONLY):
+        raise cv.Invalid(
+            f"'{CONF_FULL_SPEED_ONLY}' applies to the high-speed port, not to '{CONF_JTAG_PORT}'"
+        )
+    # The FIFO is sized for the controller jtag_port selects
+    CORE.data.setdefault(DOMAIN, {})[CONF_JTAG_PORT] = config[CONF_JTAG_PORT]
+    return config
+
+
 def get_max_packet_size() -> int:
     return CORE.data.get(DOMAIN, {}).get(CONF_MAX_PACKET_SIZE, 64)
 
@@ -284,6 +320,10 @@ CONFIG_SCHEMA = cv.All(
                 require_idf_version(cv.Version(5, 3, 3), CONF_FULL_SPEED_ONLY),
                 cv.boolean,
             ),
+            # ESP32-P4: host on the full-speed controller, through the pins of the USB JTAG unit (GPIO24/25)
+            cv.Optional(CONF_JTAG_PORT, default=False): cv.All(
+                cv.boolean, _validate_jtag_port
+            ),
         }
     ),
     only_on_variant(
@@ -295,6 +335,7 @@ CONFIG_SCHEMA = cv.All(
             VARIANT_ESP32S31,
         ]
     ),
+    _validate_ports,
     _set_max_packet_size,
 )
 
@@ -325,6 +366,13 @@ async def to_code(config: ConfigType) -> None:
     set_idf_sdkconfig_default("CONFIG_USB_HOST_CONTROL_TRANSFER_MAX_SIZE", 1024)
     if config.get(CONF_ENABLE_HUBS):
         add_idf_sdkconfig_option("CONFIG_USB_HOST_HUBS_SUPPORTED", True)
+        # ESP-IDF resets a hub port once and starts its 30 ms wait when it sends the reset request,
+        # not when the reset ends. A device that is not ready fails its first request and is never
+        # enumerated (espressif/esp-usb#687; seen with the second hub chip inside a 7-port Genesys
+        # Logic hub, 05E3:0610, which works with 50 ms or more).
+        set_idf_sdkconfig_default(
+            "CONFIG_USB_HOST_EXT_PORT_RESET_RECOVERY_DELAY_MS", 100
+        )
     if config.get(CONF_FULL_SPEED_ONLY):
         cg.add_define("USE_USB_HOST_FULL_SPEED_ONLY")
         # The wrappers are in libsrc.a, which the linker scans before the IDF libraries
@@ -333,6 +381,8 @@ async def to_code(config: ConfigType) -> None:
 
     cg.add_define("USB_HOST_MAX_REQUESTS", config[CONF_MAX_TRANSFER_REQUESTS])
     cg.add_define("USB_HOST_MAX_PACKET_SIZE", config[CONF_MAX_PACKET_SIZE])
+    if config[CONF_JTAG_PORT]:
+        cg.add_define("USE_USB_HOST_JTAG_PORT")
 
     var = cg.new_Pvariable(config[CONF_ID])
     await cg.register_component(var, config)

@@ -75,7 +75,7 @@ def _ota_final_validate(config: ConfigType) -> None:
 FINAL_VALIDATE_SCHEMA = _ota_final_validate
 
 BASE_OTA_SCHEMA = cv.Schema(
-    {cv.Optional(key): automation.validate_automation({}) for key in _STATE_AUTOMATIONS}
+    cv.indexed_keys(_STATE_AUTOMATIONS, automation.validate_automation({}))
 )
 
 

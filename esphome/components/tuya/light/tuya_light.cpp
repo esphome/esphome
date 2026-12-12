@@ -32,8 +32,9 @@ void TuyaLight::setup() {
         return;
       }
 
+      // The datapoint holds the gamma-corrected value write_state() sent, so undo the correction.
       auto call = this->state_->make_call();
-      call.set_brightness(float(datapoint.value_uint) / this->max_value_);
+      call.set_brightness(this->state_->gamma_uncorrect_lut(float(datapoint.value_uint) / this->max_value_));
       call.perform();
     });
   }
@@ -180,7 +181,8 @@ void TuyaLight::write_state(light::LightState *state) {
     }
 
     if (this->dimmer_id_.has_value()) {
-      auto brightness_int = static_cast<uint32_t>(brightness * this->max_value_);
+      // Rounded, so that a value the MCU reports maps back to itself through the gamma correction.
+      auto brightness_int = static_cast<uint32_t>(roundf(brightness * this->max_value_));
       brightness_int = std::max(brightness_int, this->min_value_);
 
       this->parent_->set_integer_datapoint_value(*this->dimmer_id_, brightness_int);
