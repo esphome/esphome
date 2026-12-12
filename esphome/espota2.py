@@ -451,8 +451,12 @@ class OTAUnknownDeviceError(OTAError):
     """The device's generic error; during a UDP upload it most likely got no data."""
 
 
-class OTAUdpNetworkError(OTANetworkError):
-    """A network failure while the data phase ran over UDP; the next attempt uses TCP."""
+class OTADataNetworkError(OTANetworkError):
+    """A network failure in the data phase; the next attempt switches transport."""
+
+    def __init__(self, message: str, transport: Literal["tcp", "udp"]) -> None:
+        super().__init__(message)
+        self.transport = transport
 
 
 # Remove before 2027.3.0: only the fallback decision needs this distinction
@@ -984,6 +988,18 @@ def _tcp_retransmits(sock: socket.socket) -> int | None:
     return struct.unpack_from(fmt, info, offset)[0]
 
 
+def _record_network_failure(
+    last_failed: dict[Any, Literal["tcp", "udp"]], sa: Any, err: OTANetworkError
+) -> None:
+    """Note the transport that failed, so the next attempt to sa uses the other."""
+    if isinstance(err, OTADataNetworkError):
+        last_failed[sa] = err.transport
+    else:
+        # Before the data phase only the link looks lossy; a UDP failure
+        # already recorded still means TCP comes next
+        last_failed.setdefault(sa, "tcp")
+
+
 def _loss_reason(
     tcp_sock: socket.socket,
     slowest_exchange: float,
@@ -1427,16 +1443,14 @@ def perform_ota(
             # responses, ending its wait before it reboots
             udp.flush(2.0)
     except OTANetworkError as err:
-        if udp is None:
-            raise
-        raise OTAUdpNetworkError(str(err)) from err
+        raise OTADataNetworkError(str(err), "tcp" if udp is None else "udp") from err
     except OTAUnknownDeviceError as err:
         if udp is None:
             raise
         # The device answers a read that failed or timed out, or a broken
         # compressed stream, with this error; over UDP most likely no data arrived
-        raise OTAUdpNetworkError(
-            f"{err} during a UDP upload (most likely the data did not arrive)"
+        raise OTADataNetworkError(
+            f"{err} during a UDP upload (most likely the data did not arrive)", "udp"
         ) from err
     finally:
         if udp is not None:
@@ -1701,7 +1715,7 @@ def run_ota_impl_(
                 raise
             except OTAHandshakeNetworkError as err:
                 last_error = str(err)
-                last_failed[sa] = "tcp"
+                _record_network_failure(last_failed, sa, err)
                 if encryption.handshake_fault_falls_back():
                     encryption.downgrade(last_error)
                     continue
@@ -1711,9 +1725,7 @@ def run_ota_impl_(
             except OTANetworkError as err:
                 # Transient network failure; retry
                 last_error = str(err)
-                last_failed[sa] = (
-                    "udp" if isinstance(err, OTAUdpNetworkError) else "tcp"
-                )
+                _record_network_failure(last_failed, sa, err)
                 _LOGGER.warning("%s", last_error)
                 attempt += 1
                 continue

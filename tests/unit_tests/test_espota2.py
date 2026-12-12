@@ -1996,6 +1996,37 @@ def test_perform_ota_udp_declined_stays_on_tcp(mock_socket: Mock) -> None:
     assert mock_socket.sendall.call_args_list[-1] == call(bytes([espota2.RESPONSE_OK]))
 
 
+@pytest.mark.usefixtures("mock_time")
+@pytest.mark.parametrize(
+    ("reply", "transport"),
+    [
+        # Over TCP the device's generic error is final, not a lost upload
+        (bytes([espota2.RESPONSE_ERROR_UNKNOWN]), None),
+        (TimeoutError("timed out"), "tcp"),
+    ],
+)
+def test_perform_ota_tcp_data_phase_failure(
+    mock_socket: Mock,
+    reply: bytes | Exception,
+    transport: str | None,
+) -> None:
+    """A TCP data phase failure is retried over UDP only when the link failed."""
+    mock_socket.getsockopt.return_value = b""  # no retransmit counter
+    mock_socket.recv.side_effect = [
+        *_udp_handshake(),
+        bytes([espota2.RESPONSE_UPDATE_PREPARE_OK]),
+        bytes([espota2.RESPONSE_BIN_MD5_OK]),
+        reply,
+    ]
+    with (
+        patch.object(espota2, "_start_udp", return_value=None),
+        pytest.raises(espota2.OTAError) as exc,
+    ):
+        espota2.perform_ota(mock_socket, None, io.BytesIO(bytes(20000)), "test.bin")
+    assert isinstance(exc.value, espota2.OTANetworkError) is (transport is not None)
+    assert getattr(exc.value, "transport", None) == transport
+
+
 def test_udp_channel_records_socket_errors() -> None:
     """Send and receive errors are recorded like loss."""
     sock = Mock()
@@ -2097,18 +2128,28 @@ def test_tcp_retransmits_unsupported_option() -> None:
             [DUAL_STACK_SA4],
             [
                 espota2.OTANetworkError("timed out"),
-                espota2.OTAUdpNetworkError("no progress over UDP for 160s"),
-                espota2.OTANetworkError("timed out"),
+                espota2.OTADataNetworkError("no progress over UDP for 160s", "udp"),
+                espota2.OTADataNetworkError("timed out", "tcp"),
             ],
             [None, "tcp", "udp", "tcp"],
+        ),
+        # A failure before the data phase keeps TCP next after a UDP failure
+        (
+            [DUAL_STACK_SA4],
+            [
+                espota2.OTADataNetworkError("no progress over UDP", "udp"),
+                espota2.OTANetworkError("receiving features: timed out"),
+                espota2.OTAHandshakeNetworkError("noise handshake: timed out"),
+            ],
+            [None, "udp", "udp", "udp"],
         ),
         # Each address alternates its own transport while attempts cycle through them
         (
             [DUAL_STACK_SA6, DUAL_STACK_SA4],
             [
-                espota2.OTAUdpNetworkError("no progress over UDP"),  # IPv6 over UDP
-                espota2.OTANetworkError("timed out"),  # IPv4 over TCP
-                espota2.OTANetworkError("timed out"),  # IPv6, now over TCP
+                espota2.OTADataNetworkError("no progress over UDP", "udp"),  # IPv6
+                espota2.OTADataNetworkError("timed out", "tcp"),  # IPv4 over TCP
+                espota2.OTADataNetworkError("timed out", "tcp"),  # IPv6, now TCP
             ],
             [None, None, "udp", "tcp"],  # then IPv4, now over UDP
         ),
@@ -2212,7 +2253,7 @@ def test_perform_ota_over_udp_send_failure(
             mock_socket, None, io.BytesIO(bytes(size)), "test.bin", last_failed="tcp"
         )
     assert isinstance(exc.value, espota2.OTANetworkError) is retryable
-    assert isinstance(exc.value, espota2.OTAUdpNetworkError) is retryable
+    assert isinstance(exc.value, espota2.OTADataNetworkError) is retryable
 
 
 @pytest.mark.usefixtures("mock_time")
