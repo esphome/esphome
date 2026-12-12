@@ -974,15 +974,13 @@ void AsyncStreamResponse::begin(AsyncWebServerRequest *request, const char *stat
 void AsyncStreamResponse::socket_closing(httpd_handle_t hd, int fd) {
   // Only streams set a session context
   auto *rsp = static_cast<AsyncStreamResponse *>(httpd_sess_get_ctx(hd, fd));
-  // Only this function sets CLOSED, and a second add would carry into SENDING
-  if (rsp == nullptr || (rsp->send_state_.load(std::memory_order_relaxed) & SEND_STATE_CLOSED))
+  if (rsp == nullptr)
     return;
-  // write() starts no send once CLOSED is set; a send already past its check finishes before httpd closes the fd.
-  // The delay lets the lower priority loop task run, so a single core cannot spin here forever.
-  if (rsp->send_state_.fetch_add(SEND_STATE_CLOSED, std::memory_order_acq_rel) & SEND_STATE_SENDING) {
-    while (rsp->send_state_.load(std::memory_order_acquire) & SEND_STATE_SENDING)
-      vTaskDelay(1);
-  }
+  // httpd calls close_fn once per session, so CLOSED is added once. write() starts no send after this, and a send
+  // already past its check finishes first; the delay lets the lower priority loop task run.
+  rsp->send_state_.fetch_add(SEND_STATE_CLOSED, std::memory_order_acq_rel);
+  while (rsp->send_state_.load(std::memory_order_acquire) & SEND_STATE_SENDING)
+    vTaskDelay(1);
 }
 
 void AsyncStreamResponse::destroy(void *ptr) {
@@ -1101,9 +1099,8 @@ ssize_t AsyncStreamResponse::write(struct iovec *iov, int iovcnt) {
   }
   ssize_t sent = 0;
   int err = 0;
-  // SENDING spans the check and the send, so socket_closing() waits for it before httpd closes the socket.
-  // Both sides change the same atomic, so one of them always sees the other's bit.
-  if ((this->send_state_.fetch_add(SEND_STATE_SENDING, std::memory_order_acq_rel) & SEND_STATE_CLOSED) == 0 &&
+  // SENDING spans the check and the send, so socket_closing() waits for it before httpd closes the socket
+  if ((this->send_state_.fetch_add(SEND_STATE_SENDING, std::memory_order_acquire) & SEND_STATE_CLOSED) == 0 &&
       this->owns_session_(fd)) {
     struct msghdr msg{};
     msg.msg_iov = iov;
