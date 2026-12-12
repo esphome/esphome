@@ -32,4 +32,12 @@ void EPaperSSD1681::refresh_screen(bool partial) {
   this->command(0x20);
 }
 
+// A partial refresh compares against the image the panel keeps in 0x26, which deep sleep mode 2 discards, so the
+// next update after a mode 2 sleep must be a full one even if the cadence was lowered mid-update
+void EPaperSSD1681::deep_sleep() {
+  EPaperSSD1683::deep_sleep();
+  if (!this->is_using_partial_update_())
+    this->update_count_ = 0;
+}
+
 }  // namespace esphome::epaper_spi

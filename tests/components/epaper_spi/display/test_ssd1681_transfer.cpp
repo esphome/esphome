@@ -24,6 +24,7 @@ class TestableSSD1681 : public EPaperSSD1681 {
   EPaperState state() const { return this->state_; }
   void step() { this->process_state_(); }
   uint8_t update_count() const { return this->update_count_; }
+  bool has_previous_frame() const { return this->sent_.is_valid(); }
 
   void set_frame(std::initializer_list<uint8_t> bytes) {
     size_t i = 0;
@@ -192,6 +193,65 @@ TEST(EPaperSSD1681, EveryUpdateFullSleepsWithoutKeepingRAM) {
   EXPECT_EQ(bus.data[0x24], (Bytes{0x0F, 0xF0, 0x3C, 0x00}));
   EXPECT_EQ(bus.data[0x21], (Bytes{0x40, 0x00}));
   EXPECT_EQ(bus.data[0x10], (Bytes{0x03}));
+}
+
+/// The previous frame is the panel's own 0x26, so no copy of it is kept on the microcontroller.
+TEST(EPaperSSD1681, PartialUpdatesKeepNoPreviousFrameCopy) {
+  TestableSSD1681 display(16, 2);
+  RecordingDelegate bus(&display.dc);
+  display.install(&bus, 5);
+
+  display.set_frame({0x0F, 0xF0, 0x3C, 0xC3});
+  display.run_update();
+  display.set_frame({0x0F, 0xF0, 0x3C, 0x00});
+  display.set_dirty(0, 0, 16, 2);
+  display.run_update();
+
+  EXPECT_FALSE(display.has_previous_frame()) << "a previous-frame copy was allocated";
+}
+
+/// Deep sleep mode 1 keeps the panel RAM, so the count carries on and the next update is partial.
+TEST(EPaperSSD1681, ModeOneSleepKeepsTheCountForAPartialUpdate) {
+  TestableSSD1681 display(16, 2);
+  RecordingDelegate bus(&display.dc);
+  display.install(&bus, 5);
+
+  display.set_frame({0x0F, 0xF0, 0x3C, 0xC3});
+  display.run_update();
+  EXPECT_EQ(bus.data[0x10], (Bytes{0x01}));
+  EXPECT_EQ(display.update_count(), 1);
+  bus.clear();
+
+  display.set_frame({0x0F, 0xF0, 0x3C, 0x00});
+  display.set_dirty(0, 0, 16, 2);
+  display.run_update();
+  EXPECT_EQ(bus.data.count(0x26), 0u) << "0x26 was written";
+  EXPECT_EQ(bus.data[0x22], (Bytes{0xFF})) << "the update after a mode 1 sleep was not partial";
+}
+
+/// Partial updates turned off while a refresh is in flight leave the panel in deep sleep mode 2,
+/// which discards the 0x26 a partial refresh compares against, so the next update is a full one.
+TEST(EPaperSSD1681, ModeTwoSleepMakesTheNextUpdateFull) {
+  TestableSSD1681 display(16, 2);
+  RecordingDelegate bus(&display.dc);
+  display.install(&bus, 5);
+
+  display.set_frame({0x0F, 0xF0, 0x3C, 0xC3});
+  display.run_update_state();
+  while (display.state() != EPaperState::POWER_OFF)
+    display.step();
+  display.set_full_update_every(1);
+  while (display.state() != EPaperState::IDLE)
+    display.step();
+  EXPECT_EQ(bus.data[0x10], (Bytes{0x03}));
+  EXPECT_EQ(display.update_count(), 0);
+  bus.clear();
+
+  display.set_frame({0x0F, 0xF0, 0x3C, 0x00});
+  display.set_dirty(0, 0, 16, 2);
+  display.run_update();
+  EXPECT_EQ(bus.data[0x26], (Bytes{0x0F, 0xF0, 0x3C, 0x00})) << "0x26 was not rewritten";
+  EXPECT_EQ(bus.data[0x22], (Bytes{0xF7})) << "the update after a mode 2 sleep was not full";
 }
 
 /// An update whose frame is the one already on the panel sends nothing and does not count towards
