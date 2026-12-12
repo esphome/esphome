@@ -4,7 +4,7 @@ motion:
     i2c_id: i2c_bus
     address: 0x69
     interrupts:
-      wrist_gesture: pin1
+      any_motion: pin2
 
 binary_sensor:
   - platform: bmi270

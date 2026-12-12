@@ -12,10 +12,10 @@ motion:
   - platform: bmi270
     id: tap_imu
   - platform: bmi270
-    id: wrist_imu
+    id: still_imu
     address: 0x69
     interrupts:
-      wrist_wear: pin2
+      no_motion: pin2
 
 binary_sensor:
   - platform: bmi270
@@ -23,6 +23,6 @@ binary_sensor:
     type: triple_tap
     name: Tap
   - platform: bmi270
-    bmi270_id: wrist_imu
+    bmi270_id: still_imu
     type: no_motion
     name: Still

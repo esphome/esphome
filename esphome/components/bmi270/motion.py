@@ -74,15 +74,14 @@ DEFAULT_MIN_DELAY_BETWEEN_TAPS_MS = 400
 TAP_AXES = {"X": 0, "Y": 1, "Z": 2}
 DEFAULT_TAP_AXIS = "Z"
 
-# Bits of INT_STATUS_0 and INTx_MAP_FEAT, which differ between Bosch's two config files
+# Bits of INT_STATUS_0 and INTx_MAP_FEAT; both config files place the motion features alike
 INTERRUPTS_BOTH = {
     "significant_motion": 0x01,
-    "step_counter": 0x02,
     "no_motion": 0x20,
     "any_motion": 0x40,
 }
-INTERRUPTS_LEGACY = {"high_low_g": 0x04, "tap": 0x08, "flat": 0x10, "orientation": 0x80}
-INTERRUPTS_STANDARD = {"step_activity": 0x04, "wrist_wear": 0x08, "wrist_gesture": 0x10}
+# Only the legacy file has tap detection
+INTERRUPTS_LEGACY = {"tap": 0x08}
 
 # INTx_IO_CTRL bits
 PIN_LEVELS = {CONF_ACTIVE_LOW: 0x00, CONF_ACTIVE_HIGH: 0x02}
@@ -214,9 +213,7 @@ CONFIG_SCHEMA = (
             cv.Optional(CONF_INTERRUPTS, default={}): cv.Schema(
                 {
                     cv.Optional(name): cv.ensure_list(cv.one_of(CONF_PIN1, CONF_PIN2))
-                    for name in INTERRUPTS_BOTH
-                    | INTERRUPTS_LEGACY
-                    | INTERRUPTS_STANDARD
+                    for name in INTERRUPTS_BOTH | INTERRUPTS_LEGACY
                 }
             ),
             **{
@@ -254,7 +251,7 @@ def _warn_outside(config: ConfigType, key: str, low: int, high: int) -> None:
 
 
 def _final_validate(config: ConfigType) -> None:
-    """Choose Bosch's config file from the features this sensor uses."""
+    """Choose Bosch's config file: taps need the legacy one."""
     binary_sensors = {
         entry[CONF_TYPE]
         for entry in fv.platform_entries(
@@ -269,12 +266,6 @@ def _final_validate(config: ConfigType) -> None:
         *(key for key in TAP_OPTIONS if key in config),
         *(key for key in interrupts if key in INTERRUPTS_LEGACY),
     ]
-    standard = [key for key in interrupts if key in INTERRUPTS_STANDARD]
-    if legacy and standard:
-        raise cv.Invalid(
-            f"{', '.join(legacy)} need Bosch's legacy config file and "
-            f"{', '.join(standard)} need the standard one; one sensor cannot use both"
-        )
     _warn_outside(config, CONF_TAP_THRESHOLD, 0, 15)
     _warn_outside(config, CONF_MAX_DELAY_BETWEEN_TAPS, 250, 1000)
     _warn_outside(config, CONF_MIN_DELAY_BETWEEN_TAPS, 250, 500)
@@ -380,9 +371,7 @@ async def to_code(config: ConfigType) -> None:
         )
 
     # Interrupts not listed go to pin 1, so they all reach INT_STATUS_0
-    available = INTERRUPTS_BOTH | (
-        INTERRUPTS_LEGACY if hub.legacy else INTERRUPTS_STANDARD
-    )
+    available = INTERRUPTS_BOTH | (INTERRUPTS_LEGACY if hub.legacy else {})
     interrupts = config[CONF_INTERRUPTS]
     pin1 = sum(bit for key, bit in available.items() if key not in interrupts)
     pin2 = 0
