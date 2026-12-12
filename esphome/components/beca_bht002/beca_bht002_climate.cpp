@@ -2,7 +2,11 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
+#include <cstring>
+#include <vector>
 
+#include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 
 namespace esphome::beca_bht002 {
@@ -19,6 +23,8 @@ static constexpr uint8_t DP_ECO = 5;
 
 static constexpr uint32_t TICK_INTERVAL_MS = 1000;
 static constexpr int32_t WEEK_MINUTES = 7 * 24 * 60;
+static constexpr uint32_t ECHO_TIMEOUT_MS = 5000;
+static constexpr uint32_t ECHO_TIMEOUT_ID = 0;
 
 static bool datapoint_flag(const tuya::TuyaDatapoint &datapoint) {
   return datapoint.type == tuya::TuyaDatapointType::BOOLEAN ? datapoint.value_bool : datapoint.value_enum != 0;
@@ -162,11 +168,14 @@ void BecaBHT002Climate::on_schedule_(const tuya::TuyaDatapoint &datapoint) {
     ESP_LOGW(TAG, "Datapoint %u is not a %u byte schedule", datapoint.id, SCHEDULE_LEN);
     return;
   }
+  this->cancel_timeout(ECHO_TIMEOUT_ID);
   // A boundary that passed under the old schedule still ends an override; the new schedule itself never does
   this->update_period_();
   std::copy(datapoint.value_raw.begin(), datapoint.value_raw.end(), this->schedule_.begin());
+  std::copy(this->schedule_.begin(), this->schedule_.end(), this->pending_.begin());
   this->schedule_valid_ = true;
   this->period_ = this->find_period_();
+  this->publish_schedule_();
   this->update_state_();
 }
 
@@ -262,6 +271,122 @@ void BecaBHT002Climate::update_state_() {
     this->published_current_ = this->current_temperature;
     this->publish_state();
   }
+}
+
+size_t BecaBHT002Climate::format_schedule_day_(ScheduleDay day, char *buf, size_t size) const {
+  size_t pos = 0;
+  const uint8_t *period = &this->schedule_[static_cast<uint8_t>(day) * SCHEDULE_DAY_LEN];
+  for (uint8_t i = 0; i < SCHEDULE_PERIODS; i++, period += SCHEDULE_PERIOD_LEN) {
+    if (i > 0)
+      pos = buf_append_str(buf, size, pos, ", ");
+    pos = buf_append_printf(buf, size, pos, "%02u:%02u %.1f", period[PERIOD_HOUR], period[PERIOD_MINUTE],
+                            this->decode_temperature_(period[PERIOD_TEMPERATURE]));
+  }
+  return pos;
+}
+
+bool BecaBHT002Climate::temperature_steps_(float temperature, uint8_t &steps) const {
+  if (!std::isfinite(temperature) || temperature < MIN_TEMPERATURE || temperature > MAX_TEMPERATURE)
+    return false;
+  const float exact = temperature / this->temperature_multiplier_;
+  const float rounded = roundf(exact);
+  // The MCU stores whole temperature steps only
+  if (std::fabs(exact - rounded) > 0.01f)
+    return false;
+  steps = static_cast<uint8_t>(rounded);
+  return true;
+}
+
+bool BecaBHT002Climate::check_schedule_known_() const {
+  if (!this->schedule_valid_) {
+    ESP_LOGW(TAG, "The MCU has not reported its schedule yet, cannot change it");
+  }
+  return this->schedule_valid_;
+}
+
+bool BecaBHT002Climate::parse_schedule_day_(const char *text, uint8_t *out) {
+  const char *s = text;
+  uint16_t last_start = 0;
+  for (uint8_t i = 0; i < SCHEDULE_PERIODS; i++, out += SCHEDULE_PERIOD_LEN) {
+    char *end;
+    const auto hour = strtol(s, &end, 10);
+    if (end == s || *end != ':' || hour < 0 || hour > 23)
+      return false;
+    s = end + 1;
+    const auto minute = strtol(s, &end, 10);
+    if (end == s || minute < 0 || minute > 59)
+      return false;
+    s = end;
+    // "HH:MM 20.5" and "HH:MM=20.5" are both accepted
+    while (*s == ' ' || *s == '=')
+      s++;
+    const float temperature = strtof(s, &end);
+    if (end == s)
+      return false;
+    s = end;
+    uint8_t steps;
+    if (!this->temperature_steps_(temperature, steps))
+      return false;
+    out[PERIOD_MINUTE] = minute;
+    out[PERIOD_HOUR] = hour;
+    out[PERIOD_TEMPERATURE] = steps;
+    const uint16_t start = period_start(out, i);
+    if (start < last_start)
+      return false;
+    last_start = start;
+    while (*s == ' ' || *s == ',' || *s == ';')
+      s++;
+  }
+  return *s == '\0';
+}
+
+bool BecaBHT002Climate::set_schedule_day_text(ScheduleDay day, const std::string &value) {
+  if (!this->check_schedule_known_())
+    return false;
+  uint8_t periods[SCHEDULE_DAY_LEN];
+  if (!this->parse_schedule_day_(value.c_str(), periods)) {
+    ESP_LOGW(TAG, "Invalid schedule '%s': expected six periods like '06:00 20.0, 08:00 15.0, ...' in time order",
+             value.c_str());
+#ifdef USE_BECA_BHT002_TEXT
+    this->restore_([this, day] { this->publish_text_(day, true); });
+#endif
+    return false;
+  }
+  std::copy_n(periods, SCHEDULE_DAY_LEN, this->pending_.begin() + static_cast<uint8_t>(day) * SCHEDULE_DAY_LEN);
+  this->write_schedule_();
+  return true;
+}
+
+void BecaBHT002Climate::write_schedule_() {
+  // The MCU takes only the complete schedule; its echo publishes it, so the entities show what the MCU holds
+  this->parent_->force_set_raw_datapoint_value(this->schedule_dp_, this->pending_);
+  // A write the MCU never echoes is dropped, so it cannot ride along with the next edit; the time covers the
+  // tuya command queue, which waits up to 300 ms for every answer
+  this->set_timeout(ECHO_TIMEOUT_ID, ECHO_TIMEOUT_MS, [this]() {
+    ESP_LOGW(TAG, "The MCU did not confirm the schedule write");
+    std::copy(this->schedule_.begin(), this->schedule_.end(), this->pending_.begin());
+  });
+}
+
+#ifdef USE_BECA_BHT002_TEXT
+void BecaBHT002Climate::publish_text_(ScheduleDay day, bool force) {
+  text::Text *text = this->schedule_texts_[static_cast<uint8_t>(day)];
+  if (text == nullptr)
+    return;
+  char buf[SCHEDULE_TEXT_LEN + 1];
+  const size_t len = this->format_schedule_day_(day, buf, sizeof(buf));
+  // An unchanged value is not published again, so an automation on one entity cannot re-trigger itself
+  if (!force && text->has_state() && text->state.size() == len && memcmp(text->state.data(), buf, len) == 0)
+    return;
+  text->publish_state(buf, len);
+}
+#endif
+
+void BecaBHT002Climate::publish_schedule_() {
+#ifdef USE_BECA_BHT002_TEXT
+  for (uint8_t day = 0; day < SCHEDULE_DAYS; day++)
+    this->publish_text_(static_cast<ScheduleDay>(day), false);
+#endif
 }
 
 }  // namespace esphome::beca_bht002

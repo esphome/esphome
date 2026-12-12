@@ -4,9 +4,11 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <string>
 #include <vector>
 
 #include "esphome/components/beca_bht002/beca_bht002_climate.h"
+#include "esphome/components/text/text.h"
 #include "esphome/components/time/posix_tz.h"
 #include "esphome/components/time/real_time_clock.h"
 #include "esphome/components/tuya/tuya.h"
@@ -99,6 +101,11 @@ class FakeClock : public time::RealTimeClock {
   time_t now{0};
 };
 
+class RecordingText : public text::Text {
+ protected:
+  void control(const std::string &value) override {}
+};
+
 /// A relay monitor pin the test drives
 class FakePin : public GPIOPin {
  public:
@@ -132,6 +139,7 @@ class BecaBHT002Test : public ::testing::Test {
     this->saved_tz_ = time::get_global_tz();
     time::set_global_tz(time::ParsedTimezone{});
     this->climate_.set_time(&this->clock_);
+    this->climate_.set_schedule_text(ScheduleDay::SCHEDULE_DAY_WORKDAYS, &this->workdays_text_);
     this->climate_.setup();
   }
 
@@ -146,6 +154,13 @@ class BecaBHT002Test : public ::testing::Test {
   void tick_() {
     delay(1100);  // NOLINT(runtime/delay) a test waits for the next tick
     App.scheduler.call(millis());
+  }
+
+  /// The MCU confirms the last schedule write, as the real one does
+  void echo_schedule_() {
+    const auto *sent = this->tuya_.last_sent(DP_SCHEDULE);
+    ASSERT_NE(sent, nullptr);
+    this->tuya_.report_raw(DP_SCHEDULE, sent->data);
   }
 
   /// A powered thermostat in manual mode at the given temperatures
@@ -166,6 +181,7 @@ class BecaBHT002Test : public ::testing::Test {
   time::ParsedTimezone saved_tz_{};
   FakeTuya tuya_;
   FakeClock clock_;
+  RecordingText workdays_text_;
   BecaBHT002Climate climate_{&this->tuya_};
 };
 
@@ -265,6 +281,82 @@ TEST_F(BecaBHT002Test, ScheduleTargetIsUnknownWithoutAValidTime) {
   EXPECT_EQ(this->climate_.action, climate::CLIMATE_ACTION_OFF) << "no target, no heating estimate";
   this->tuya_.report_enum(DP_MANUAL, 1);
   EXPECT_FLOAT_EQ(this->climate_.target_temperature, 22.5f);
+}
+
+TEST_F(BecaBHT002Test, ScheduleReportPublishesTheWorkdayText) {
+  this->tuya_.report_raw(DP_SCHEDULE, full_schedule());
+  EXPECT_EQ(this->workdays_text_.state, "06:00 20.0, 08:00 15.0, 11:30 15.5, 13:30 15.0, 17:00 23.0, 23:00 15.0");
+}
+
+TEST_F(BecaBHT002Test, ScheduleTextWritesTheWholeScheduleToTheMcu) {
+  this->tuya_.report_raw(DP_SCHEDULE, full_schedule());
+  ASSERT_TRUE(this->climate_.set_schedule_day_text(ScheduleDay::SCHEDULE_DAY_SATURDAY,
+                                                   "07:30 21.5; 09:00=16; 12:00 16, 14:00 16.0,18:00 22,22:00 16"));
+  const auto *sent = this->tuya_.last_sent(DP_SCHEDULE);
+  ASSERT_NE(sent, nullptr);
+  EXPECT_EQ(sent->type, tuya::TuyaDatapointType::RAW);
+  ASSERT_EQ(sent->data.size(), SCHEDULE_LEN);
+  // Workdays and Sunday are unchanged, Saturday carries the new periods
+  EXPECT_TRUE(std::equal(WORKDAYS.begin(), WORKDAYS.end(), sent->data.begin()));
+  EXPECT_TRUE(std::equal(SUNDAY.begin(), SUNDAY.end(), sent->data.begin() + 2 * SCHEDULE_DAY_LEN));
+  const DaySchedule expected{30, 7, 43, 0, 9, 32, 0, 12, 32, 0, 14, 32, 0, 18, 44, 0, 22, 32};
+  EXPECT_TRUE(std::equal(expected.begin(), expected.end(), sent->data.begin() + SCHEDULE_DAY_LEN));
+}
+
+TEST_F(BecaBHT002Test, ScheduleTextAcceptsMidnightInTheLastPeriod) {
+  this->tuya_.report_raw(DP_SCHEDULE, full_schedule());
+  EXPECT_TRUE(this->climate_.set_schedule_day_text(ScheduleDay::SCHEDULE_DAY_SATURDAY,
+                                                   "07:00 21, 09:00 16, 12:00 16, 14:00 16, 18:00 22, 00:00 16"));
+  EXPECT_NE(this->tuya_.last_sent(DP_SCHEDULE), nullptr);
+}
+
+TEST_F(BecaBHT002Test, InvalidScheduleTextsAreRejected) {
+  this->tuya_.report_raw(DP_SCHEDULE, full_schedule());
+  const char *invalid[] = {
+      "06:00 20.0, 08:00 15.0",                                                    // too few periods
+      "06:00 20.0, 08:00 15.0, 11:30 15.5, 13:30 15.0, 17:00 23.0, 16:00 15.0",    // out of order
+      "06:00 20.0, 08:00 15.0, 11:30 15.5, 13:30 15.0, 17:00 23.0, 23:00 15.2",    // not a half degree
+      "06:00 20.0, 08:00 15.0, 11:30 15.5, 13:30 15.0, 17:00 23.0, 24:00 15.0",    // bad hour
+      "06:00 20.0, 08:00 15.0, 11:30 15.5, 13:30 15.0, 17:00 40.0, 23:00 15.0",    // above the visual maximum
+      "06:00 20.0, 08:00 15.0, 11:30 15.5, 13:30 15.0, 17:00 23.0, 23:00 15.0 x",  // trailing garbage
+      "06:00 20.0, 08:00 15.0, 11:30 15.5, 13:30 15.0, 17:00 23.0, 23:00 nan",     // strtof accepts nan
+      "06:00 20.0, 08:00 15.0, 11:30 15.5, 13:30 15.0, 17:00 23.0, 23:00 inf",
+  };
+  for (const char *text : invalid) {
+    EXPECT_FALSE(this->climate_.set_schedule_day_text(ScheduleDay::SCHEDULE_DAY_WORKDAYS, text)) << text;
+  }
+  EXPECT_EQ(this->tuya_.last_sent(DP_SCHEDULE), nullptr);
+}
+
+TEST_F(BecaBHT002Test, RejectedScheduleTextRepublishesTheOldOne) {
+  this->tuya_.report_raw(DP_SCHEDULE, full_schedule());
+  this->workdays_text_.publish_state("garbage typed by the user");
+  EXPECT_FALSE(this->climate_.set_schedule_day_text(ScheduleDay::SCHEDULE_DAY_WORKDAYS, "garbage"));
+  EXPECT_EQ(this->workdays_text_.state, "06:00 20.0, 08:00 15.0, 11:30 15.5, 13:30 15.0, 17:00 23.0, 23:00 15.0");
+}
+
+TEST_F(BecaBHT002Test, AcceptedScheduleTextIsShownOnceTheMcuEchoesIt) {
+  this->tuya_.report_raw(DP_SCHEDULE, full_schedule());
+  ASSERT_TRUE(this->climate_.set_schedule_day_text(ScheduleDay::SCHEDULE_DAY_WORKDAYS,
+                                                   "06:00 21, 08:00 15, 11:30 15.5, 13:30 15, 17:00 23, 23:00 15"));
+  EXPECT_EQ(this->workdays_text_.state, "06:00 20.0, 08:00 15.0, 11:30 15.5, 13:30 15.0, 17:00 23.0, 23:00 15.0")
+      << "entities show what the MCU holds";
+  this->echo_schedule_();
+  EXPECT_EQ(this->workdays_text_.state, "06:00 21.0, 08:00 15.0, 11:30 15.5, 13:30 15.0, 17:00 23.0, 23:00 15.0");
+}
+
+TEST_F(BecaBHT002Test, UnchangedScheduleReportsAreNotPublishedAgain) {
+  int text_updates = 0;
+  this->workdays_text_.add_on_state_callback([&](const std::string &) { text_updates++; });
+  this->tuya_.report_raw(DP_SCHEDULE, full_schedule());
+  this->tuya_.report_raw(DP_SCHEDULE, full_schedule());
+  EXPECT_EQ(text_updates, 1);
+}
+
+TEST_F(BecaBHT002Test, ScheduleTextIsRefusedUntilTheMcuReportedOne) {
+  EXPECT_FALSE(this->climate_.set_schedule_day_text(
+      ScheduleDay::SCHEDULE_DAY_WORKDAYS, "06:00 20.0, 08:00 15.0, 11:30 15.5, 13:30 15.0, 17:00 23.0, 23:00 15.0"));
+  EXPECT_EQ(this->tuya_.last_sent(DP_SCHEDULE), nullptr);
 }
 
 TEST_F(BecaBHT002Test, ControlWritesPowerAndManualDatapoints) {
@@ -580,6 +672,43 @@ TEST_F(BecaBHT002Test, UnchangedReportsAreNotPublishedAgain) {
   EXPECT_EQ(publishes, after_setup);
   this->tuya_.report_int(DP_CURRENT, 40);
   EXPECT_EQ(publishes, after_setup + 1);
+}
+
+TEST_F(BecaBHT002Test, RefusedEditRetriedFromItsOwnCallbackDoesNotRecurse) {
+  this->tuya_.report_raw(DP_SCHEDULE, full_schedule());
+  int callbacks = 0;
+  this->workdays_text_.add_on_state_callback([&](const std::string &) {
+    callbacks++;
+    if (callbacks < 100)  // an automation that insists on an invalid schedule
+      this->climate_.set_schedule_day_text(ScheduleDay::SCHEDULE_DAY_WORKDAYS, "bad");
+  });
+  EXPECT_FALSE(this->climate_.set_schedule_day_text(ScheduleDay::SCHEDULE_DAY_WORKDAYS, "bad"));
+  EXPECT_EQ(callbacks, 1) << "the confirmed value is republished once, the retry inside the callback is not";
+}
+
+TEST_F(BecaBHT002Test, UnechoedEditIsDroppedAfterTheTimeout) {
+  this->tuya_.report_raw(DP_SCHEDULE, full_schedule());
+  this->climate_.set_schedule_day_text(ScheduleDay::SCHEDULE_DAY_WORKDAYS,
+                                       "06:00 20.0, 08:00 15.0, 11:30 22.0, 13:30 15.0, 17:00 23.0, 23:00 15.0");
+  delay(5100);  // NOLINT(runtime/delay) a test waits for the echo timeout the MCU never answered
+  App.scheduler.call(millis());
+  this->climate_.set_schedule_day_text(ScheduleDay::SCHEDULE_DAY_SATURDAY,
+                                       "07:00 20.0, 09:00 15.0, 11:30 22.0, 13:30 15.0, 17:00 23.0, 23:00 15.0");
+  const auto *sent = this->tuya_.last_sent(DP_SCHEDULE);
+  ASSERT_NE(sent, nullptr);
+  EXPECT_EQ(sent->data[SCHEDULE_DAY_LEN + 2], 40) << "the saturday edit is sent";
+  EXPECT_EQ(sent->data[SCHEDULE_PERIOD_LEN * 2 + 2], 31) << "the lost workday edit (44 steps) does not ride along";
+}
+
+TEST_F(BecaBHT002Test, PendingEditDoesNotChangeTheTargetBeforeTheEcho) {
+  this->schedule_mode_at_(WEDNESDAY_1200);
+  EXPECT_FLOAT_EQ(this->climate_.target_temperature, 15.5f);
+  this->climate_.set_schedule_day_text(ScheduleDay::SCHEDULE_DAY_WORKDAYS,
+                                       "06:00 20.0, 08:00 15.0, 11:30 22.0, 13:30 15.0, 17:00 23.0, 23:00 15.0");
+  this->tuya_.report_int(DP_CURRENT, 40);  // any report before the echo
+  EXPECT_FLOAT_EQ(this->climate_.target_temperature, 15.5f) << "the MCU has not confirmed the edit";
+  this->echo_schedule_();
+  EXPECT_FLOAT_EQ(this->climate_.target_temperature, 22.0f);
 }
 
 class BecaBHT002PinTest : public BecaBHT002Test {

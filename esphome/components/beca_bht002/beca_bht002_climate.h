@@ -3,6 +3,8 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <string>
+#include <vector>
 
 #include "esphome/components/climate/climate.h"
 #include "esphome/components/tuya/tuya.h"
@@ -10,6 +12,9 @@
 #include "esphome/core/defines.h"
 #include "esphome/core/gpio.h"
 
+#ifdef USE_BECA_BHT002_TEXT
+#include "esphome/components/text/text.h"
+#endif
 #ifdef USE_TIME
 #include "esphome/components/time/real_time_clock.h"
 #endif
@@ -36,6 +41,7 @@ static constexpr uint8_t PERIOD_HOUR = 1;
 static constexpr uint8_t PERIOD_TEMPERATURE = 2;
 static constexpr float MIN_TEMPERATURE = 5.0f;
 static constexpr float MAX_TEMPERATURE = 35.0f;
+static constexpr size_t SCHEDULE_TEXT_LEN = SCHEDULE_PERIODS * 10 + (SCHEDULE_PERIODS - 1) * 2;
 
 /// Beca/Moes BHT-002 thermostat. Its MCU runs the heating itself; this class mirrors the MCU state through the
 /// Tuya serial component and adds what the MCU does not report: the schedule's target and the relay state.
@@ -60,6 +66,12 @@ class BecaBHT002Climate final : public climate::Climate, public Component {
       this->period_ = this->find_period_();
   }
 
+#ifdef USE_BECA_BHT002_TEXT
+  void set_schedule_text(ScheduleDay day, text::Text *text) { this->schedule_texts_[static_cast<uint8_t>(day)] = text; }
+#endif
+  /// Parse one day type's schedule text and send the whole schedule to the MCU. Returns false when it is invalid.
+  bool set_schedule_day_text(ScheduleDay day, const std::string &value);
+
  protected:
   void control(const climate::ClimateCall &call) override;
   climate::ClimateTraits traits() override;
@@ -71,22 +83,46 @@ class BecaBHT002Climate final : public climate::Climate, public Component {
   void update_state_();
   /// Write a bool-or-enum datapoint in the type the MCU reported for it
   void write_flag_(uint8_t datapoint, tuya::TuyaDatapointType type, bool value);
+  /// Republish a refused edit's confirmed value; a retry from the entity's own callback does not recurse
+  template<typename F> void restore_(F publish) {
+    if (this->restoring_)
+      return;
+    this->restoring_ = true;
+    publish();
+    this->restoring_ = false;
+  }
   float decode_temperature_(int raw) const;
   /// The period active now as weekday x 18 + slot (another day is another period), -1 without schedule or time
   int8_t find_period_();
+  size_t format_schedule_day_(ScheduleDay day, char *buf, size_t size) const;
+  bool parse_schedule_day_(const char *text, uint8_t *out);
+  /// Whole temperature steps for a temperature inside the thermostat's range, or false
+  bool temperature_steps_(float temperature, uint8_t &steps) const;
+  bool check_schedule_known_() const;
+  void write_schedule_();
+  void publish_schedule_();
+#ifdef USE_BECA_BHT002_TEXT
+  /// Publish one day type's text; force publishes an unchanged value, to reset a rejected edit
+  void publish_text_(ScheduleDay day, bool force);
+#endif
 
   tuya::Tuya *parent_;
 #ifdef USE_TIME
   time::RealTimeClock *time_{nullptr};
 #endif
   GPIOPin *heating_state_pin_{nullptr};
+#ifdef USE_BECA_BHT002_TEXT
+  std::array<text::Text *, SCHEDULE_DAYS> schedule_texts_{};
+#endif
   float temperature_multiplier_{0.5f};
   float eco_temperature_{20.0f};
   float deadzone_{1.0f};
   float manual_target_{NAN};
   float published_current_{NAN};  // at the last publish, to publish only changes
-  /// The schedule as the MCU last reported it
+  /// The schedule as the MCU last reported it; all state comes from this copy
   std::array<uint8_t, SCHEDULE_LEN> schedule_{};
+  /// The schedule with the edits not yet echoed by the MCU; sized once, it is the payload of every write
+  std::vector<uint8_t> pending_ = std::vector<uint8_t>(SCHEDULE_LEN);
   int32_t week_minute_{-1}, last_week_minute_{-1};  // minute of the week at the last two period lookups
   int8_t period_{-1};                               // as find_period_() gives it; the slot is period_ % 18
   uint8_t schedule_dp_{101};
@@ -96,6 +132,7 @@ class BecaBHT002Climate final : public climate::Climate, public Component {
   bool schedule_valid_{false};
   bool mcu_reported_{false};
   bool eco_reported_{false};
+  bool restoring_{false};
   bool power_{false};
   bool manual_mode_{false};
   bool eco_{false};
