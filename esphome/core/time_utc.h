@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <ctime>
+#include <limits>
 
 // UTC calendar math for ESPTime and the time component's timezone code, so neither needs libc's gmtime()
 namespace esphome::internal {
@@ -40,13 +41,13 @@ constexpr int days_to_weekday(int32_t days) {
   return wday < 0 ? wday + 7 : wday;
 }
 
-/// Whether a UTC epoch is in the years 0 to 65535, which the epoch functions below take without checking.
-/// A 32-bit time_t never leaves that range.
-inline bool epoch_in_range(time_t epoch) {
+/// Whether a UTC epoch is in the years 0 to 65535 and fits time_t, which the epoch functions below take without
+/// checking. A 32-bit time_t value always passes.
+inline bool epoch_in_range(int64_t epoch) {
   if constexpr (sizeof(time_t) > sizeof(int32_t)) {
     return epoch >= -62167219200LL && epoch < 2005949145600LL;
   }
-  return true;
+  return epoch >= std::numeric_limits<time_t>::min() && epoch <= std::numeric_limits<time_t>::max();
 }
 
 /// Get the year of a UTC epoch

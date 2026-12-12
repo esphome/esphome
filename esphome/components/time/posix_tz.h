@@ -52,7 +52,7 @@ bool epoch_to_local_tm(time_t utc_epoch, const ParsedTimezone &tz, struct tm *ou
 /// Convert local wall-clock seconds (the local fields counted as if they were UTC) to a UTC epoch.
 /// is_dst > 0 or 0 picks the daylight or standard offset, like tm_isdst for mktime(). Below 0 picks the valid
 /// one: standard time in the repeated hour, and the skipped hour moves forward.
-time_t local_to_utc(time_t local, const ParsedTimezone &tz, int is_dst = -1);
+time_t local_to_utc(int64_t local, const ParsedTimezone &tz, int is_dst = -1);
 
 /// libc mktime() for the parsed timezone: fields out of range carry over, tm is rewritten as the local time.
 /// @return the UTC epoch, or -1 when the year is outside 0 to 65535

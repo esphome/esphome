@@ -87,6 +87,23 @@ static ParsedTimezone make_new_zealand() {
 }
 
 // Helper to build Australia/Sydney timezone (AEST-10AEDT,M10.1.0,M4.1.0/3)
+static ParsedTimezone make_australia_sydney() {
+  ParsedTimezone tz{};
+  tz.std_offset_seconds = -10 * 3600;
+  tz.dst_offset_seconds = -11 * 3600;
+  tz.dst_start.type = DSTRuleType::MONTH_WEEK_DAY;
+  tz.dst_start.month = 10;
+  tz.dst_start.week = 1;
+  tz.dst_start.day_of_week = 0;
+  tz.dst_start.time_seconds = 2 * 3600;
+  tz.dst_end.type = DSTRuleType::MONTH_WEEK_DAY;
+  tz.dst_end.month = 4;
+  tz.dst_end.week = 1;
+  tz.dst_end.day_of_week = 0;
+  tz.dst_end.time_seconds = 3 * 3600;
+  return tz;
+}
+
 // Europe/Dublin as tzdata writes it (IST-1GMT0,M10.5.0,M3.5.0/1): summer is standard time, winter is a negative DST
 static ParsedTimezone make_dublin() {
   ParsedTimezone tz{};
@@ -102,23 +119,6 @@ static ParsedTimezone make_dublin() {
   tz.dst_end.week = 5;
   tz.dst_end.day_of_week = 0;
   tz.dst_end.time_seconds = 1 * 3600;
-  return tz;
-}
-
-static ParsedTimezone make_australia_sydney() {
-  ParsedTimezone tz{};
-  tz.std_offset_seconds = -10 * 3600;
-  tz.dst_offset_seconds = -11 * 3600;
-  tz.dst_start.type = DSTRuleType::MONTH_WEEK_DAY;
-  tz.dst_start.month = 10;
-  tz.dst_start.week = 1;
-  tz.dst_start.day_of_week = 0;
-  tz.dst_start.time_seconds = 2 * 3600;
-  tz.dst_end.type = DSTRuleType::MONTH_WEEK_DAY;
-  tz.dst_end.month = 4;
-  tz.dst_end.week = 1;
-  tz.dst_end.day_of_week = 0;
-  tz.dst_end.time_seconds = 3 * 3600;
   return tz;
 }
 
@@ -1269,14 +1269,34 @@ TEST(Mktime, DstHintIgnoredWithoutDst) {
   EXPECT_EQ(tm.tm_isdst, 0);
 }
 
-TEST(Mktime, YearOutOfRangeReturnsError) {
+static time_t mktime_fields(const ParsedTimezone &tz, int year, int mon, int mday, int hour, int min, int sec) {
   struct tm tm{};
-  tm.tm_year = 70000 - 1900;
-  tm.tm_mday = 1;
+  tm.tm_year = year - 1900;
+  tm.tm_mon = mon;
+  tm.tm_mday = mday;
+  tm.tm_hour = hour;
+  tm.tm_min = min;
+  tm.tm_sec = sec;
   tm.tm_isdst = -1;
-  EXPECT_EQ(local_tm_to_epoch(&tm, US_CENTRAL.make()), static_cast<time_t>(-1));
-  tm.tm_year = -1 - 1900;
-  EXPECT_EQ(local_tm_to_epoch(&tm, US_CENTRAL.make()), static_cast<time_t>(-1));
+  return local_tm_to_epoch(&tm, tz);
+}
+
+// Only a result outside years 0 to 65535 is refused, with no margin
+TEST(Mktime, WholeEpochRange) {
+  if (sizeof(time_t) <= sizeof(int32_t)) {
+    GTEST_SKIP() << "years 0 and 65535 need a 64-bit time_t";
+  }
+  const ParsedTimezone utc{};
+  EXPECT_EQ(mktime_fields(utc, 0, 0, 1, 0, 0, 0), -62167219200LL);
+  EXPECT_EQ(mktime_fields(utc, 65535, 11, 31, 23, 59, 59), 2005949145599LL);
+  // India is UTC+5:30: 05:30 local on Jan 1 of year 0 is the first valid epoch
+  EXPECT_EQ(mktime_fields(make_india(), 0, 0, 1, 5, 30, 0), -62167219200LL);
+  EXPECT_EQ(mktime_fields(make_india(), 0, 0, 1, 5, 29, 59), static_cast<time_t>(-1));
+}
+
+TEST(Mktime, YearOutOfRangeReturnsError) {
+  EXPECT_EQ(mktime_fields(US_CENTRAL.make(), 70000, 0, 1, 0, 0, 0), static_cast<time_t>(-1));
+  EXPECT_EQ(mktime_fields(US_CENTRAL.make(), -1, 0, 1, 0, 0, 0), static_cast<time_t>(-1));
 }
 
 }  // namespace esphome::time::testing
