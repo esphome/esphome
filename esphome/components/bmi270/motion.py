@@ -41,8 +41,8 @@ CONF_SIGNIFICANT_MOTION_DURATION = "significant_motion_duration"
 CONF_INTERRUPTS = "interrupts"
 CONF_PIN1 = "pin1"
 CONF_PIN2 = "pin2"
-CONF_ACTIVE_LOW = "active_low"
-CONF_PUSH_PULL = "push_pull"
+CONF_OUTPUT_ENABLED = "output_enabled"
+CONF_INPUT_ENABLED = "input_enabled"
 
 # Binary sensor types, configured in binary_sensor.py
 CONF_ANY_MOTION = "any_motion"
@@ -56,11 +56,17 @@ INTERRUPTS = {
     "any_motion": 0x40,
 }
 
-# INTx_IO_CTRL bits
-PIN_LEVELS = {CONF_ACTIVE_LOW: 0x00, CONF_ACTIVE_HIGH: 0x02}
-PIN_OUTPUT_MODES = {CONF_PUSH_PULL: 0x00, CONF_OPEN_DRAIN: 0x04}
-IO_CTRL_OUTPUT_EN = 0x08
-IO_CTRL_INPUT_EN = 0x10
+# INTx_IO_CTRL bit of each pin option; all of them default to off
+IO_CTRL_BITS = {
+    CONF_ACTIVE_HIGH: 0x02,
+    CONF_OPEN_DRAIN: 0x04,
+    CONF_OUTPUT_ENABLED: 0x08,
+    CONF_INPUT_ENABLED: 0x10,
+}
+PINS = (CONF_PIN1, CONF_PIN2)
+PIN_SCHEMA = cv.Schema(
+    {cv.Optional(key, default=False): cv.boolean for key in IO_CTRL_BITS}
+)
 
 PWR_CONF_ADV_POWER_SAVE = 0x01
 PWR_CONF_FIFO_SELF_WAKEUP = 0x02
@@ -172,27 +178,11 @@ CONFIG_SCHEMA = (
             ): _motion_duration,
             cv.Optional(CONF_INTERRUPTS, default={}): cv.Schema(
                 {
-                    cv.Optional(name): cv.ensure_list(cv.one_of(CONF_PIN1, CONF_PIN2))
+                    cv.Optional(name): cv.ensure_list(cv.one_of(*PINS))
                     for name in INTERRUPTS
                 }
             ),
-            **{
-                cv.Optional(f"{pin}_level", default=CONF_ACTIVE_LOW): cv.one_of(
-                    *PIN_LEVELS, lower=True
-                )
-                for pin in (CONF_PIN1, CONF_PIN2)
-            },
-            **{
-                cv.Optional(f"{pin}_output_mode", default=CONF_PUSH_PULL): cv.one_of(
-                    *PIN_OUTPUT_MODES, lower=True
-                )
-                for pin in (CONF_PIN1, CONF_PIN2)
-            },
-            **{
-                cv.Optional(f"{pin}_{option}", default=False): cv.boolean
-                for pin in (CONF_PIN1, CONF_PIN2)
-                for option in ("output_enabled", "input_enabled")
-            },
+            **{cv.Optional(pin, default={}): PIN_SCHEMA for pin in PINS},
         }
     )
     .extend(i2c.i2c_device_schema(0x68))
@@ -290,11 +280,8 @@ async def to_code(config: ConfigType) -> None:
     cg.add(var.set_interrupt_map(pin1, pin2))
 
     io_ctrl = [
-        PIN_LEVELS[config[f"{pin}_level"]]
-        | PIN_OUTPUT_MODES[config[f"{pin}_output_mode"]]
-        | (IO_CTRL_OUTPUT_EN if config[f"{pin}_output_enabled"] else 0)
-        | (IO_CTRL_INPUT_EN if config[f"{pin}_input_enabled"] else 0)
-        for pin in (CONF_PIN1, CONF_PIN2)
+        sum(bit for key, bit in IO_CTRL_BITS.items() if config[pin][key])
+        for pin in PINS
     ]
     if any(io_ctrl):
         cg.add(var.set_int_io_ctrl(*io_ctrl))

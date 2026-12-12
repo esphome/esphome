@@ -109,11 +109,13 @@ motion:
       any_motion: pin1
       no_motion: pin2
       significant_motion: [pin1, pin2]
-    pin1_level: active_high
-    pin1_output_mode: open_drain
-    pin1_output_enabled: true
-    pin2_output_enabled: true
-    pin2_input_enabled: true
+    pin1:
+      active_high: true
+      open_drain: true
+      output_enabled: true
+    pin2:
+      output_enabled: true
+      input_enabled: true
 
 button:
   - platform: template
