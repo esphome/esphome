@@ -1,7 +1,9 @@
 import esphome.codegen as cg
 from esphome.components import filesystem
+from esphome.components.zephyr import zephyr_add_prj_conf_min
 import esphome.config_validation as cv
 from esphome.const import PLATFORM_ESP32, PLATFORM_NRF52
+from esphome.core import CORE
 from esphome.types import ConfigType
 
 from . import add_library
@@ -21,5 +23,8 @@ FINAL_VALIDATE_SCHEMA = filesystem.final_validate_filesystem
 
 async def to_code(config: ConfigType) -> None:
     add_library()
+    if CORE.using_zephyr:
+        # littlefs runs on the main thread, and needs about 1.9 KB of stack below the caller
+        zephyr_add_prj_conf_min("MAIN_STACK_SIZE", 4096)
     var = await filesystem.new_filesystem(config)
     await cg.register_component(var, config)
