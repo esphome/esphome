@@ -12,6 +12,9 @@ ESPHOME_LOG_TAG(TAG, "zigbee.light");
 
 void ZigbeeLight::on_light_remote_values_update() {
   if (this->light_state_->get_caller_id() == light::ZIGBEE_CALLER_ID) {
+    if (this->force_report_) {
+      this->report();
+    }
     return;
   }
   this->call_pending_ = false;
