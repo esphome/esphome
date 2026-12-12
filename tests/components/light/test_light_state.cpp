@@ -73,6 +73,19 @@ TEST(LightStateTransitions, ReusesDefaultTransformerAcrossRetargetsAndTransition
   EXPECT_EQ(output.transition_creations, 1u);
 }
 
+TEST(LightStateTransitions, FlashDoesNotReuseDefaultTransformer) {
+  CountingTransitionOutput output;
+  LightState state(&output);
+  state.setup();
+  state.loop();
+
+  state.turn_on().set_brightness(0.5f).set_flash_length(50).perform();
+  ASSERT_EQ(output.transition_creations, 1u);
+
+  state.turn_on().set_brightness(0.75f).set_transition_length(100).perform();
+  EXPECT_EQ(output.transition_creations, 2u);
+}
+
 TEST(LightTransitionTransformer, ResetsColorModeChangeStateOnReuse) {
   InspectableTransition transformer;
   LightColorValues start;

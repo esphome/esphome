@@ -33,6 +33,7 @@ class LightTransformer {
   virtual void stop() {}
 
   /// Whether this transformer can be set up again after it has started.
+  /// Subclasses returning true must reset all state in setup() or start().
   virtual bool can_reuse() const { return false; }
 
   const LightColorValues &get_start_values() const { return this->start_values_; }
