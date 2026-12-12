@@ -1,8 +1,11 @@
 """Beca/Moes BHT-002 thermostat: a Tuya MCU thermostat with a weekly schedule."""
 
+from dataclasses import dataclass, field
+
 import esphome.codegen as cg
 from esphome.components import climate
 import esphome.config_validation as cv
+from esphome.core import core_data_accessor
 
 CODEOWNERS = ["@carlosz1986"]
 DOMAIN = "beca_bht002"
@@ -22,7 +25,8 @@ SCHEDULE_DAYS = {
     "saturday": ScheduleDay.SCHEDULE_DAY_SATURDAY,
     "sunday": ScheduleDay.SCHEDULE_DAY_SUNDAY,
 }
-# Target temperature range of the thermostat
+# Periods per day type, and the target temperature range of the thermostat
+SCHEDULE_PERIODS = 6
 MIN_TEMPERATURE = 5.0
 MAX_TEMPERATURE = 35.0
 
@@ -38,3 +42,19 @@ def schedule_schema(day_schema: cv.Schema) -> cv.Schema:
         ),
         cv.has_at_least_one_key(*SCHEDULE_DAYS),
     )
+
+
+def period_list(schema: cv.Schema) -> cv.Schema:
+    """One entity per schedule period, in period order; an empty list has nothing to build."""
+    return cv.All(cv.ensure_list(schema), cv.Length(min=1, max=SCHEDULE_PERIODS))
+
+
+@dataclass
+class BecaBHT002Data:
+    """Codegen state shared between the climate and its schedule entity platforms."""
+
+    # Temperature step of each thermostat, by its id, for the schedule temperature numbers
+    temperature_steps: dict[str, float] = field(default_factory=dict)
+
+
+get_data = core_data_accessor(DOMAIN, BecaBHT002Data)

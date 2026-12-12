@@ -27,3 +27,12 @@ text:
       name: Saturday schedule
     sunday:
       name: Sunday schedule
+
+number:
+  - platform: beca_bht002
+    workdays:
+      - name: Workday period 1 temperature
+      - name: Workday period 2 temperature
+    saturday:
+      - name: Saturday period 1 temperature
+        mode: box

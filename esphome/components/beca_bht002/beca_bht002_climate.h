@@ -21,6 +21,8 @@
 
 namespace esphome::beca_bht002 {
 
+class ScheduleTemperature;
+
 /// Day types the MCU keeps a schedule for, in the order of the raw schedule datapoint
 enum class ScheduleDay : uint8_t {
   SCHEDULE_DAY_WORKDAYS = 0,
@@ -69,8 +71,19 @@ class BecaBHT002Climate final : public climate::Climate, public Component {
 #ifdef USE_BECA_BHT002_TEXT
   void set_schedule_text(ScheduleDay day, text::Text *text) { this->schedule_texts_[static_cast<uint8_t>(day)] = text; }
 #endif
+#ifdef USE_BECA_BHT002_NUMBER
+  void set_schedule_temperature(ScheduleDay day, uint8_t period, ScheduleTemperature *entity) {
+    this->schedule_temperatures_[period_index(day, period)] = entity;
+  }
+#endif
   /// Parse one day type's schedule text and send the whole schedule to the MCU. Returns false when it is invalid.
   bool set_schedule_day_text(ScheduleDay day, const std::string &value);
+  /// Change the temperature of one period. Returns false when the value is not a whole temperature step in range.
+  bool set_schedule_period_temperature(ScheduleDay day, uint8_t period, float temperature);
+
+  static constexpr uint8_t period_index(ScheduleDay day, uint8_t period) {
+    return static_cast<uint8_t>(day) * SCHEDULE_PERIODS + period;
+  }
 
  protected:
   void control(const climate::ClimateCall &call) override;
@@ -113,6 +126,9 @@ class BecaBHT002Climate final : public climate::Climate, public Component {
   GPIOPin *heating_state_pin_{nullptr};
 #ifdef USE_BECA_BHT002_TEXT
   std::array<text::Text *, SCHEDULE_DAYS> schedule_texts_{};
+#endif
+#ifdef USE_BECA_BHT002_NUMBER
+  std::array<ScheduleTemperature *, SCHEDULE_TOTAL_PERIODS> schedule_temperatures_{};
 #endif
   float temperature_multiplier_{0.5f};
   float eco_temperature_{20.0f};
