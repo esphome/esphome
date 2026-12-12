@@ -14,6 +14,7 @@
 #include "esphome/core/lock_free_queue.h"
 #include "esphome/core/event_pool.h"
 #include "esphome/core/log.h"
+#include "usb_address_set.h"
 #include <atomic>
 #include <span>
 
@@ -66,7 +67,6 @@ static constexpr size_t STRING_TRANSFER_SIZE = SETUP_PACKET_SIZE + 256;
 static constexpr uint16_t STRING_DESC_LANGID = 0x0409;
 // Never a bInterfaceNumber: those run from 0 to bNumInterfaces - 1, so at most 254
 static constexpr uint8_t NO_INTERFACE = 0xFF;
-static constexpr uint8_t USB_MAX_ADDRESSES = 127;  // USB addresses are 1 to 127
 
 static constexpr size_t MAX_REQUESTS = USB_HOST_MAX_REQUESTS;  // maximum number of outstanding requests possible.
 static_assert(MAX_REQUESTS >= 1 && MAX_REQUESTS <= 32, "MAX_REQUESTS must be between 1 and 32");
@@ -259,7 +259,7 @@ class USBClient : public Component {
   usb_host_client_handle_t handle_{};
   usb_device_handle_t device_handle_{};
   // Addresses of enumerated devices this client has not tried yet, one bit per USB address (1 to 127)
-  std::array<uint32_t, 4> pending_addresses_{};
+  USBAddressSet pending_addresses_{};
   int device_addr_{-1};
   int state_{USB_CLIENT_INIT};
   LazyCallbackManager<void(bool)> connection_callback_;

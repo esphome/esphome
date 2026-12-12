@@ -9,7 +9,6 @@
 
 #include <cinttypes>
 #include <cstring>
-#include <algorithm>
 #include <atomic>
 #include <span>
 #include <string>
@@ -235,18 +234,13 @@ bool USBClient::get_device_info(UsbDeviceInfo &info) const {
   return true;
 }
 
-static void set_address_bit(std::array<uint32_t, 4> &bits, uint8_t addr) {
-  if (addr != 0 && addr <= USB_MAX_ADDRESSES)
-    bits[addr / 32] |= 1u << (addr % 32);
-}
-
-static void fill_attached_addresses(std::array<uint32_t, 4> &bits) {
+static void fill_attached_addresses(USBAddressSet &bits) {
   uint8_t addresses[USB_MAX_ADDRESSES];
   int count = 0;
   if (usb_host_device_addr_list_fill(sizeof(addresses), addresses, &count) != ESP_OK)
     return;
   for (int i = 0; i < count; i++)
-    set_address_bit(bits, addresses[i]);
+    usb_address_set_add(bits, addresses[i]);
 }
 
 // CALLBACK CONTEXT: USB task (called from usb_host_client_handle_events in USB task)
@@ -584,31 +578,22 @@ void USBClient::on_opened(uint8_t addr) {
   this->open_next_pending_();
 }
 
-void USBClient::add_pending_address_(uint8_t addr) { set_address_bit(this->pending_addresses_, addr); }
+void USBClient::add_pending_address_(uint8_t addr) { usb_address_set_add(this->pending_addresses_, addr); }
 
 bool USBClient::open_next_pending_() {
-  if (this->state_ != USB_CLIENT_INIT)
-    return false;
-  if (std::all_of(this->pending_addresses_.begin(), this->pending_addresses_.end(),
-                  [](uint32_t bits) { return bits == 0; }))
+  if (this->state_ != USB_CLIENT_INIT || usb_address_set_empty(this->pending_addresses_))
     return false;
   // Drop devices that are gone again (after a hub or the root port lost power, the client would try every
   // remembered address and the host library logs an error for each)
-  std::array<uint32_t, 4> attached{};
+  USBAddressSet attached{};
   fill_attached_addresses(attached);
-  for (size_t word = 0; word < attached.size(); word++)
-    this->pending_addresses_[word] &= attached[word];
-  for (size_t word = 0; word < this->pending_addresses_.size(); word++) {
-    const uint32_t bits = this->pending_addresses_[word];
-    if (bits == 0)
-      continue;
-    const int bit = __builtin_ctz(bits);
-    this->pending_addresses_[word] = bits & ~(1u << bit);
-    this->device_addr_ = static_cast<int>(word) * 32 + bit;
-    this->state_ = USB_CLIENT_OPEN;
-    return true;
-  }
-  return false;
+  usb_address_set_keep(this->pending_addresses_, attached);
+  const uint8_t addr = usb_address_set_pop_lowest(this->pending_addresses_);
+  if (addr == 0)
+    return false;
+  this->device_addr_ = addr;
+  this->state_ = USB_CLIENT_OPEN;
+  return true;
 }
 void USBClient::on_removed(usb_device_handle_t handle) {
   if (this->device_handle_ == handle) {
