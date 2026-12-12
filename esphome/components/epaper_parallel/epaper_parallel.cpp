@@ -135,6 +135,8 @@ void EPaperParallel::release_() {
     allocator.deallocate(frame, static_cast<size_t>(this->line_words_) * this->total_lines_);
     frame = nullptr;
   }
+  // setup_control() may have switched the panel supply on
+  this->powerdown_control();
 }
 
 bool EPaperParallel::teardown() {

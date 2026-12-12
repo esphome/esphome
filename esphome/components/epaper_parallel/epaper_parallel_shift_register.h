@@ -3,7 +3,6 @@
 #ifdef USE_ESP32_VARIANT_ESP32S3
 
 #include <array>
-#include <vector>
 
 #include "config_register.h"
 #include "epaper_parallel.h"
@@ -21,6 +20,9 @@ class EPaperParallelShiftRegister final : public EPaperParallel {
   void set_config_register_pins(uint8_t data, uint8_t clock, uint8_t strobe) {
     this->register_pins_ = {data, clock, strobe};
   }
+  // Holds the bus words of the first line: first_line_size(width) of them
+  void set_first_line_buffer(uint32_t *buffer) { this->first_line_words_ = buffer; }
+  static constexpr size_t first_line_size(size_t width) { return (ConfigRegister::LATCH_WORDS + width / 4) / 2; }
 
  protected:
   void setup_control() override;
@@ -44,7 +46,7 @@ class EPaperParallelShiftRegister final : public EPaperParallel {
   // The row latch words at the start of each line after the first
   alignas(4) std::array<uint16_t, ConfigRegister::LATCH_WORDS> prefix_words_{};
   // Every bus word of the first line, built once in configure_bus()
-  std::vector<uint32_t> first_line_words_;
+  uint32_t *first_line_words_{nullptr};
   // What the register outputs now, without LE
   uint8_t value_{0};
   // The CPU drives the register inputs, not the LCD

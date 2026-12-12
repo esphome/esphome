@@ -37,10 +37,9 @@ uint8_t EPaperParallelShiftRegister::configure_bus(esp_lcd_rgb_panel_config_t &c
   ConfigRegister::latch(this->prefix_words_.data(), RUN_VALUE);
   this->line_prefix_words_ = ConfigRegister::LATCH_WORDS;
   this->line_prefix_ = reinterpret_cast<const uint32_t *>(this->prefix_words_.data());
-  this->first_line_words_.resize((ConfigRegister::LATCH_WORDS + this->line_words_) / 2);
-  ConfigRegister::first_line(reinterpret_cast<uint16_t *>(this->first_line_words_.data()), this->line_words_,
+  ConfigRegister::first_line(reinterpret_cast<uint16_t *>(this->first_line_words_), this->line_words_,
                              this->ckv_high_clocks_, RUN_VALUE, INVERTED_BIT, CKV_BIT);
-  this->first_line_ = this->first_line_words_.data();
+  this->first_line_ = this->first_line_words_;
   // The LCD takes the register inputs over as it is set up, and holds them low while idle
   this->on_gpio_ = false;
   return this->sph_pin_;

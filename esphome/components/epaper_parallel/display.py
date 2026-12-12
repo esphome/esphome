@@ -253,6 +253,13 @@ async def to_code(config: ConfigType) -> None:
         cg.add(
             var.set_config_register_pins(*(config[key] for key in CONFIG_REGISTER_PINS))
         )
+        # Read by the bounce buffer callback, so in internal RAM
+        first_line = cg.static_buffer(
+            config[CONF_ID],
+            cg.uint32,
+            f"{EPaperParallelShiftRegister}::first_line_size({config[CONF_WIDTH]})",
+        )
+        cg.add(var.set_first_line_buffer(first_line))
     cg.add(var.set_pixel_clock(int(config[CONF_PCLK_FREQUENCY])))
     cg.add(var.set_ckv_high_clocks(config[CONF_CKV_HIGH_CLOCKS]))
     cg.add(var.set_clear_frames(config[CONF_CLEAR_FRAMES]))
