@@ -5,6 +5,10 @@
 #include "espnow_err.h"
 #include "espnow_platform.h"
 
+#ifdef USE_ESPNOW_LONG_RANGE
+#include "esphome/components/esp32_wifi/esp32_wifi.h"
+#endif
+
 #include <algorithm>
 #include <cinttypes>
 #include <cstring>
@@ -146,7 +150,7 @@ void ESPNowComponent::dump_config() {
   ESP_LOGCONFIG(TAG, "  Wi-Fi enabled: %s", YESNO(this->is_wifi_enabled()));
 #endif
 #ifdef USE_ESPNOW_LONG_RANGE
-  ESP_LOGCONFIG(TAG, "  Long Range: %s", YESNO(platform::long_range_active()));
+  ESP_LOGCONFIG(TAG, "  Long Range: %s", YESNO(esp32_wifi::long_range_enabled()));
 #endif
 #ifdef USE_ESPNOW_DATA_RATE
   ESP_LOGCONFIG(TAG, "  Data rate: %s", LOG_STR_ARG(DataRateStrings::get_log_str(this->data_rate_)));
@@ -206,7 +210,7 @@ void ESPNowComponent::enable_() {
     platform::init_radio();
 #ifdef USE_ESPNOW_LONG_RANGE
     // With Wi-Fi enabled, the wifi component sets LR itself
-    esp_err_t lr_err = platform::enable_long_range();
+    esp_err_t lr_err = esp32_wifi::enable_long_range();
     if (lr_err != ESP_OK) {
       ESP_LOGE(TAG, "Enabling Long Range failed: %s", esp_err_to_name(lr_err));
     }

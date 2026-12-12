@@ -27,12 +27,6 @@ esp_err_t del_peer(const uint8_t *mac);
 // Move the registered peers to the radio's current channel; only the NONOS SDK binds peers to a channel
 void rebind_peers();
 
-#ifdef USE_ESPNOW_LONG_RANGE
-// Allow Espressif Long Range on the station interface; for the radio brought up by init_radio()
-esp_err_t enable_long_range();
-// Whether the station interface currently has Long Range enabled (for dump_config)
-bool long_range_active();
-#endif
 #ifdef USE_ESPNOW_DATA_RATE
 // Set the PHY rate of frames sent to an already added peer
 esp_err_t set_peer_rate(const uint8_t *mac, ESPNowDataRate rate);

@@ -90,39 +90,6 @@ esp_err_t del_peer(const uint8_t *mac) { return esp_now_del_peer(mac); }
 // Peers are added on channel 0, which ESP-IDF treats as whatever channel the radio is on
 void rebind_peers() {}
 
-#ifdef USE_ESPNOW_LONG_RANGE
-// Station 2.4 GHz protocols; esp_wifi_get/set_protocol() fail on dual-band chips in the default band mode
-#ifdef SOC_WIFI_SUPPORT_5G
-static esp_err_t get_sta_protocol(uint8_t *protocol) {
-  wifi_protocols_t protocols{};
-  esp_err_t err = esp_wifi_get_protocols(WIFI_IF_STA, &protocols);
-  *protocol = static_cast<uint8_t>(protocols.ghz_2g);
-  return err;
-}
-static esp_err_t set_sta_protocol(uint8_t protocol) {
-  wifi_protocols_t protocols{};
-  esp_err_t err = esp_wifi_get_protocols(WIFI_IF_STA, &protocols);
-  if (err != ESP_OK)
-    return err;
-  protocols.ghz_2g = protocol;
-  return esp_wifi_set_protocols(WIFI_IF_STA, &protocols);
-}
-#else
-static esp_err_t get_sta_protocol(uint8_t *protocol) { return esp_wifi_get_protocol(WIFI_IF_STA, protocol); }
-static esp_err_t set_sta_protocol(uint8_t protocol) { return esp_wifi_set_protocol(WIFI_IF_STA, protocol); }
-#endif
-
-// Only used while Wi-Fi is off: with no access point link to keep, a fixed set (as in the IDF example) is fine
-esp_err_t enable_long_range() {
-  return set_sta_protocol(WIFI_PROTOCOL_11B | WIFI_PROTOCOL_11G | WIFI_PROTOCOL_11N | WIFI_PROTOCOL_LR);
-}
-
-bool long_range_active() {
-  uint8_t protocol = 0;
-  return get_sta_protocol(&protocol) == ESP_OK && (protocol & WIFI_PROTOCOL_LR);
-}
-#endif
-
 #ifdef USE_ESPNOW_DATA_RATE
 struct RateConfig {
   wifi_phy_mode_t phymode;

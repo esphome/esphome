@@ -55,6 +55,10 @@
 #include "esphome/core/log.h"
 #include "esphome/core/util.h"
 
+#ifdef USE_WIFI_LONG_RANGE
+#include "esphome/components/esp32_wifi/esp32_wifi.h"
+#endif
+
 namespace esphome::wifi {
 
 ESPHOME_LOG_TAG(TAG, "wifi_esp32");
@@ -318,45 +322,6 @@ void WiFiComponent::wifi_dpp_init_() {
 }
 #endif
 
-#ifdef USE_WIFI_LONG_RANGE
-// Station 2.4 GHz protocols; esp_wifi_get/set_protocol() fail on dual-band chips in the default band mode
-#ifdef SOC_WIFI_SUPPORT_5G
-static esp_err_t get_sta_protocol(uint8_t *protocol) {
-  wifi_protocols_t protocols{};
-  esp_err_t err = esp_wifi_get_protocols(WIFI_IF_STA, &protocols);
-  *protocol = static_cast<uint8_t>(protocols.ghz_2g);
-  return err;
-}
-static esp_err_t set_sta_protocol(uint8_t protocol) {
-  wifi_protocols_t protocols{};
-  esp_err_t err = esp_wifi_get_protocols(WIFI_IF_STA, &protocols);
-  if (err != ESP_OK)
-    return err;
-  protocols.ghz_2g = protocol;
-  return esp_wifi_set_protocols(WIFI_IF_STA, &protocols);
-}
-#else
-static esp_err_t get_sta_protocol(uint8_t *protocol) { return esp_wifi_get_protocol(WIFI_IF_STA, protocol); }
-static esp_err_t set_sta_protocol(uint8_t protocol) { return esp_wifi_set_protocol(WIFI_IF_STA, protocol); }
-#endif
-
-// Add Espressif Long Range to the station protocols (for ESP-NOW LR); no-op once set
-static void wifi_apply_long_range() {
-  uint8_t protocol = 0;
-  esp_err_t err = get_sta_protocol(&protocol);
-  if (err == ESP_OK && !(protocol & WIFI_PROTOCOL_LR)) {
-    err = set_sta_protocol(protocol | WIFI_PROTOCOL_LR);
-    if (err != ESP_OK) {
-      ESP_LOGW(TAG, "Adding Long Range failed (%s), using 802.11b/g/n + LR", esp_err_to_name(err));
-      err = set_sta_protocol(WIFI_PROTOCOL_11B | WIFI_PROTOCOL_11G | WIFI_PROTOCOL_11N | WIFI_PROTOCOL_LR);
-    }
-  }
-  if (err != ESP_OK) {
-    ESP_LOGE(TAG, "Enabling Long Range failed: %s", esp_err_to_name(err));
-  }
-}
-#endif
-
 bool WiFiComponent::wifi_mode_(optional<bool> sta, optional<bool> ap) {
   esp_err_t err;
   wifi_mode_t current_mode = WIFI_MODE_NULL;
@@ -416,8 +381,12 @@ bool WiFiComponent::wifi_mode_(optional<bool> sta, optional<bool> ap) {
 
 #ifdef USE_WIFI_LONG_RANGE
   // Before the first esp_wifi_start() where possible; a later change misses the first connect attempt
-  if (set_sta && !current_sta)
-    wifi_apply_long_range();
+  if (set_sta && !current_sta) {
+    err = esp32_wifi::enable_long_range();
+    if (err != ESP_OK) {
+      ESP_LOGE(TAG, "Enabling Long Range failed: %s", esp_err_to_name(err));
+    }
+  }
 #endif
 
   if (set_mode != WIFI_MODE_NULL && !s_wifi_started) {
