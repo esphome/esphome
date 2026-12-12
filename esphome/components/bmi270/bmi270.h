@@ -125,10 +125,22 @@ enum BMI270AuxDevice : uint8_t {
 };
 #endif
 
-/// One of Bosch's feature config files (PROGMEM); code generation picks it from the features configured
+// Any motion, no motion and significant motion, in the order of BMI270Settings::feature_words
+static constexpr uint8_t BMI270_MOTION_FEATURES = 3;
+
+/// Where a config file places a feature: its FEAT_PAGE, then the registers of its two words
+struct BMI270FeatureRegs {
+  uint8_t page;
+  uint8_t word1;
+  uint8_t word2;
+};
+
+/// One of Bosch's feature config files (PROGMEM) and where it places the motion features;
+/// code generation picks it from the features configured
 struct BMI270ConfigVariant {
   const uint8_t *file;  // PROGMEM
   uint16_t size;
+  BMI270FeatureRegs features[BMI270_MOTION_FEATURES];
 };
 #ifdef USE_BMI270_STANDARD_CONFIG
 extern const BMI270ConfigVariant BMI270_STANDARD_VARIANT;
@@ -136,9 +148,6 @@ extern const BMI270ConfigVariant BMI270_STANDARD_VARIANT;
 #ifdef USE_BMI270_LEGACY_CONFIG
 extern const BMI270ConfigVariant BMI270_LEGACY_VARIANT;
 #endif
-
-// Any motion, no motion and significant motion, in the order of BMI270Settings::feature_words
-static constexpr uint8_t BMI270_MOTION_FEATURES = 3;
 
 /// What setup() writes, worked out by code generation and kept in flash (PROGMEM)
 struct BMI270Settings {
@@ -172,8 +181,8 @@ class BMI270Component final : public motion::MotionComponent, public i2c::I2CDev
 
  protected:
   bool update_data(motion::MotionData &data) override;
-  bool load_config_file_(const BMI270ConfigVariant *variant);
-  bool setup_features_(const BMI270Settings &settings);
+  bool load_config_file_(const BMI270ConfigVariant &variant);
+  bool setup_features_(const BMI270Settings &settings, const BMI270ConfigVariant &variant);
 #ifdef USE_BMI270_BMM150
   // Returns the step that failed, or nullptr once the BMM150 is running
   const LogString *setup_magnetometer_();

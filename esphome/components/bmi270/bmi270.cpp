@@ -13,11 +13,19 @@ using namespace bmm150;  // NOLINT - sole consumer of the BMM150 aux-device defi
 #endif
 
 #ifdef USE_BMI270_STANDARD_CONFIG
-const BMI270ConfigVariant BMI270_STANDARD_VARIANT PROGMEM{BMI270_STANDARD_CONFIG_FILE,
-                                                          sizeof(BMI270_STANDARD_CONFIG_FILE)};
+const BMI270ConfigVariant BMI270_STANDARD_VARIANT PROGMEM{
+    .file = BMI270_STANDARD_CONFIG_FILE,
+    .size = sizeof(BMI270_STANDARD_CONFIG_FILE),
+    // Any motion, no motion, significant motion
+    .features = {{0x01, 0x3C, 0x3E}, {0x02, 0x30, 0x32}, {0x02, 0x34, 0x3E}},
+};
 #endif
 #ifdef USE_BMI270_LEGACY_CONFIG
-const BMI270ConfigVariant BMI270_LEGACY_VARIANT PROGMEM{BMI270_LEGACY_CONFIG_FILE, sizeof(BMI270_LEGACY_CONFIG_FILE)};
+const BMI270ConfigVariant BMI270_LEGACY_VARIANT PROGMEM{
+    .file = BMI270_LEGACY_CONFIG_FILE,
+    .size = sizeof(BMI270_LEGACY_CONFIG_FILE),
+    .features = {{0x01, 0x36, 0x38}, {0x01, 0x3A, 0x3C}, {0x03, 0x34, 0x3E}},
+};
 #endif
 
 ESPHOME_LOG_TAG(TAG, "bmi270");
@@ -31,7 +39,7 @@ static constexpr size_t MAX_I2C_BUFFER_SIZE = 32;
 static constexpr size_t MAX_I2C_BUFFER_SIZE = 256;
 #endif
 
-bool BMI270Component::load_config_file_(const BMI270ConfigVariant *variant_ptr) {
+bool BMI270Component::load_config_file_(const BMI270ConfigVariant &variant) {
   // The config port is only reachable with advanced power save off
   if (!this->write_byte(BMI270_REG_PWR_CONF, BMI270_PWR_CONF_ADV_POWER_SAVE_OFF))
     return false;
@@ -39,7 +47,6 @@ bool BMI270Component::load_config_file_(const BMI270ConfigVariant *variant_ptr) 
   if (!this->write_byte(BMI270_REG_INIT_CTRL, BMI270_INIT_CTRL_LOAD_START))
     return false;
 
-  const auto &variant = progmem_load(variant_ptr);
   const uint8_t *config_file = variant.file;
   const size_t cfg_len = variant.size;
 
@@ -88,7 +95,8 @@ void BMI270Component::setup() {
   delay(20);
 
   const auto &settings = progmem_load(this->settings_);
-  if (!this->setup_check(this->load_config_file_(settings.variant), LOG_STR("Config file upload failed")))
+  const auto &variant = progmem_load(settings.variant);
+  if (!this->setup_check(this->load_config_file_(variant), LOG_STR("Config file upload failed")))
     return;
 
   // Normal filter bandwidth; performance mode for the accelerometer, noise and filter performance for the gyroscope
@@ -122,29 +130,18 @@ void BMI270Component::setup() {
 
   // The features only start once the accelerometer is on; advanced power save goes last,
   // so the feature writes run with it off
-  if (!this->setup_check(this->setup_features_(settings) && this->write_byte(BMI270_REG_PWR_CONF, settings.pwr_conf)))
+  if (!this->setup_check(this->setup_features_(settings, variant) &&
+                         this->write_byte(BMI270_REG_PWR_CONF, settings.pwr_conf)))
     return;
 }
 
-// Where the standard config file places each motion feature: its FEAT_PAGE, then the registers of its two words
-struct FeatureRegs {
-  uint8_t page;
-  uint8_t word1;
-  uint8_t word2;
-};
-static constexpr FeatureRegs STANDARD_FEATURE_REGS[BMI270_MOTION_FEATURES] PROGMEM = {
-    {.page = 0x01, .word1 = 0x3C, .word2 = 0x3E},  // any motion
-    {.page = 0x02, .word1 = 0x30, .word2 = 0x32},  // no motion
-    {.page = 0x02, .word1 = 0x34, .word2 = 0x3E},  // significant motion
-};
-
-bool BMI270Component::setup_features_(const BMI270Settings &settings) {
+bool BMI270Component::setup_features_(const BMI270Settings &settings, const BMI270ConfigVariant &variant) {
   uint8_t page = 0;  // No feature is on page 0, so the first feature written sets FEAT_PAGE
   for (uint8_t i = 0; i < BMI270_MOTION_FEATURES; i++) {
     const uint16_t *words = settings.feature_words[i];
     if (words[1] == 0)
       continue;
-    const auto &regs = progmem_load(&STANDARD_FEATURE_REGS[i]);
+    const auto &regs = variant.features[i];
     if (regs.page != page) {
       if (!this->write_byte(BMI270_REG_FEAT_PAGE, regs.page))
         return false;
