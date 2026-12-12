@@ -98,6 +98,27 @@ TEST(BMI270ConfigUpload, WritesTheSettings) {
   EXPECT_EQ(bus.regs[BMI270_REG_PWR_CONF], 0x01);
 }
 
+TEST(BMI270ConfigUpload, WritesTheTapWords) {
+  Bmi270Bus bus;
+  const BMI270Settings settings{
+      .variant = &BMI270_LEGACY_VARIANT,
+      .tap_words = {0x0043, 0x0009, 0x0082, 0x0050, 0x0001, 0x0000},
+  };
+  BMI270Component imu(&settings);
+  imu.set_i2c_bus(&bus);
+  imu.set_i2c_address(0x68);
+  imu.setup();
+
+  EXPECT_FALSE(imu.is_failed());
+  // TAP_1 to TAP_4 on page 5, then TAP_5 and TAP_6 on page 6; this bus has no pages,
+  // so the page 6 words replace TAP_1 and TAP_2
+  EXPECT_EQ(bus.regs[BMI270_REG_FEAT_PAGE], 0x06);
+  EXPECT_EQ(bus.regs[0x30], 0x01);
+  EXPECT_EQ(bus.regs[0x34], 0x00);
+  EXPECT_EQ(bus.regs[0x36], 0x82);
+  EXPECT_EQ(bus.regs[0x3E], 0x50);
+}
+
 }  // namespace esphome::bmi270::testing
 
 #endif

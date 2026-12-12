@@ -16,10 +16,11 @@ static constexpr uint8_t BMI270_REG_STATUS = 0x03;
 static constexpr uint8_t BMI270_REG_DATA_8 = 0x0C;   // ACC_X LSB
 static constexpr uint8_t BMI270_REG_DATA_14 = 0x12;  // GYR_X LSB
 static constexpr uint8_t BMI270_REG_INT_STATUS_0 = 0x1C;
+static constexpr uint8_t BMI270_REG_FEAT_ACT = 0x20;  // ORIENT_ACT in the legacy file, WR_GEST_ACT in the standard one
 static constexpr uint8_t BMI270_REG_TEMP_0 = 0x22;
 static constexpr uint8_t BMI270_REG_TEMP_MSB = 0x23;
 
-// Accel, gyro, sensor time, events, interrupt status, step counter, then temperature: 0x0C to 0x23
+// Accel, gyro, sensor time, events, interrupt status, step counter, feature activity, then temperature: 0x0C to 0x23
 static constexpr uint8_t REG_READ_LEN = BMI270_REG_TEMP_MSB - BMI270_REG_DATA_8 + 1;
 
 static constexpr uint8_t BMI270_REG_PWR_CONF = 0x7C;
@@ -55,6 +56,7 @@ static constexpr uint8_t BMI270_REG_CMD = 0x7E;
 // Register values and bitfields
 static constexpr uint8_t BMI270_CMD_SOFT_RESET = 0xB6;
 static constexpr uint8_t BMI270_PWR_CONF_ADV_POWER_SAVE_OFF = 0x00;
+static constexpr uint8_t BMI270_PWR_CONF_ADV_POWER_SAVE = 0x01;
 static constexpr uint8_t BMI270_INIT_CTRL_LOAD_START = 0x00;
 static constexpr uint8_t BMI270_INIT_CTRL_LOAD_DONE = 0x01;
 static constexpr uint8_t BMI270_INTERNAL_STATUS_MASK = 0x0F;
@@ -149,11 +151,29 @@ extern const BMI270ConfigVariant BMI270_STANDARD_VARIANT;
 extern const BMI270ConfigVariant BMI270_LEGACY_VARIANT;
 #endif
 
+#ifdef USE_BMI270_LEGACY_CONFIG
+// Tap detection, in the legacy file only: TAP_1 to TAP_6
+static constexpr uint8_t BMI270_TAP_WORDS = 6;
+static constexpr uint8_t BMI270_TAP_2 = 1;                // threshold, in steps of 78.125 mg
+static constexpr uint8_t BMI270_TAP_6 = 5;                // the axis the chip watches
+static constexpr uint16_t BMI270_TAP_THRESHOLD_MAX = 15;  // Bosch's recommended maximum
+static constexpr float BMI270_TAP_STEPS_PER_G = 1000.0f / 78.125f;
+static constexpr uint8_t BMI270_INT_STATUS_TAP = 0x08;
+// ORIENT_ACT bits
+static constexpr uint8_t BMI270_SINGLE_TAP = 0x20;
+static constexpr uint8_t BMI270_DOUBLE_TAP = 0x40;
+static constexpr uint8_t BMI270_TRIPLE_TAP = 0x80;
+#endif
+
 /// What setup() writes, worked out by code generation and kept in flash (PROGMEM)
 struct BMI270Settings {
   const BMI270ConfigVariant *variant;
   // The two words of each motion feature; a zero second word leaves the feature off
   uint16_t feature_words[BMI270_MOTION_FEATURES][2];
+#ifdef USE_BMI270_LEGACY_CONFIG
+  // A zero TAP_1 leaves tap detection off
+  uint16_t tap_words[BMI270_TAP_WORDS];
+#endif
   uint8_t int_map[2];  // INT1_MAP_FEAT, INT2_MAP_FEAT
   uint8_t io_ctrl[2];  // INT1_IO_CTRL, INT2_IO_CTRL
   uint8_t pwr_conf;
@@ -175,14 +195,20 @@ class BMI270Component final : public motion::MotionComponent, public i2c::I2CDev
   HUB_PUBLISHER(magnetometer, const bmm150::BMM150Data &)
 #endif
 #ifdef USE_BMI270_FEATURE_STATUS
-  // Called on every update with INT_STATUS_0
-  HUB_PUBLISHER(feature_status, uint8_t)
+  // Called on every update with INT_STATUS_0 and the feature activity register
+  HUB_PUBLISHER(feature_status, uint8_t, uint8_t)
+#endif
+#if defined(USE_MOTION_TAP) && defined(USE_BMI270_LEGACY_CONFIG)
+  void set_tap_threshold(float threshold_g) override;
 #endif
 
  protected:
   bool update_data(motion::MotionData &data) override;
   bool load_config_file_(const BMI270ConfigVariant &variant);
   bool setup_features_(const BMI270Settings &settings, const BMI270ConfigVariant &variant);
+#if defined(USE_MOTION_TAP) && defined(USE_BMI270_LEGACY_CONFIG)
+  void report_taps_(uint8_t activity);
+#endif
 #ifdef USE_BMI270_BMM150
   // Returns the step that failed, or nullptr once the BMM150 is running
   const LogString *setup_magnetometer_();

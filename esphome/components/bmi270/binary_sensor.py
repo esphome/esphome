@@ -3,6 +3,7 @@ import math
 from esphome.automation import parent_ref
 import esphome.codegen as cg
 from esphome.components import binary_sensor
+from esphome.components.const import CONF_TAP
 from esphome.components.motion import ACCELERATION_G
 import esphome.config_validation as cv
 from esphome.const import (
@@ -14,19 +15,32 @@ from esphome.const import (
 )
 from esphome.types import ConfigType
 
-from . import CONF_BMI270_ID, FEATURE_STATUS, FEATURE_STATUS_PUBLISHER, BMI270Component
+from . import (
+    CONF_BMI270_ID,
+    FEATURE_ACTIVITY,
+    FEATURE_STATUS,
+    FEATURE_STATUS_PUBLISHER,
+    BMI270Component,
+)
 from .motion import (
     CONF_ANY_MOTION,
+    CONF_DOUBLE_TAP,
     CONF_NO_MOTION,
     CONF_SIGNIFICANT_MOTION,
+    CONF_SINGLE_TAP,
+    CONF_TRIPLE_TAP,
     INTERRUPTS,
     MOTION_FEATURES,
+    TAP_ACTIVITY_SHIFT,
+    TAPS,
     get_hub,
 )
 
 AUTO_LOAD = ["bmi270"]
 
 ICON_VIBRATE_OFF = "mdi:vibrate-off"
+ICON_TAP = "mdi:gesture-tap"
+ICON_DOUBLE_TAP = "mdi:gesture-double-tap"
 
 # Durations step in 20 ms over 13 bits, thresholds 0 to 1 g over 11 bits
 DURATION_STEP_MS = 20
@@ -48,8 +62,12 @@ DURATION = cv.All(
 THRESHOLD = cv.All(ACCELERATION_G, cv.float_range(max=1.0))
 
 
-def _schema(icon: str, duration: str, threshold: str | None = None) -> cv.Schema:
-    options = {cv.Optional(CONF_DURATION, default=duration): DURATION}
+def _schema(
+    icon: str, duration: str | None = None, threshold: str | None = None
+) -> cv.Schema:
+    options = {}
+    if duration is not None:
+        options[cv.Optional(CONF_DURATION, default=duration)] = DURATION
     if threshold is not None:
         options[cv.Optional(CONF_THRESHOLD, default=threshold)] = THRESHOLD
     return (
@@ -65,6 +83,10 @@ CONFIG_SCHEMA = cv.typed_schema(
         CONF_ANY_MOTION: _schema(ICON_VIBRATE, "100ms", "0.083g"),
         CONF_NO_MOTION: _schema(ICON_VIBRATE_OFF, "100ms", "0.07g"),
         CONF_SIGNIFICANT_MOTION: _schema(ICON_VIBRATE, "5000ms"),
+        # Tap settings come from the hub's tap block
+        CONF_SINGLE_TAP: _schema(ICON_TAP),
+        CONF_DOUBLE_TAP: _schema(ICON_DOUBLE_TAP),
+        CONF_TRIPLE_TAP: _schema(ICON_DOUBLE_TAP),
     }
 )
 
@@ -86,8 +108,17 @@ async def to_code(config: ConfigType) -> None:
     sensor_type = config[CONF_TYPE]
     var = await binary_sensor.new_binary_sensor(config)
     parent = await cg.get_variable(config[CONF_BMI270_ID])
-    get_hub(config[CONF_BMI270_ID]).set_feature(sensor_type, feature_words(config))
-    state = cg.RawExpression(
-        f"({FEATURE_STATUS} & {INTERRUPTS[sensor_type]:#04x}) != 0"
-    )
+    hub = get_hub(config[CONF_BMI270_ID])
+    if (tap := TAPS.get(sensor_type)) is not None:
+        hub.use_taps(tap.enable)
+        activity = tap.enable << TAP_ACTIVITY_SHIFT
+        state = cg.RawExpression(
+            f"({FEATURE_STATUS} & {INTERRUPTS[CONF_TAP]:#04x}) != 0 && "
+            f"({FEATURE_ACTIVITY} & {activity:#04x}) != 0"
+        )
+    else:
+        hub.set_feature(sensor_type, feature_words(config))
+        state = cg.RawExpression(
+            f"({FEATURE_STATUS} & {INTERRUPTS[sensor_type]:#04x}) != 0"
+        )
     FEATURE_STATUS_PUBLISHER.add(parent, parent_ref(var).publish_state(state))

@@ -1,5 +1,7 @@
 from collections import Counter
 from dataclasses import dataclass, field
+import logging
+import math
 
 import esphome.codegen as cg
 from esphome.components import i2c
@@ -9,10 +11,28 @@ from esphome.components.const import (
     CONF_ACTIVE_HIGH,
     CONF_GYROSCOPE_ODR,
     CONF_GYROSCOPE_RANGE,
+    CONF_ON_DOUBLE_TAP,
+    CONF_ON_TAP,
+    CONF_TAP,
 )
-from esphome.components.motion import motion_schema, register_motion_component
+from esphome.components.motion import (
+    AXES,
+    CONF_AXES,
+    CONF_ON_TRIPLE_TAP,
+    motion_schema,
+    register_motion_component,
+    setup_tap,
+    tap_schema,
+    validate_axes,
+)
 import esphome.config_validation as cv
-from esphome.const import CONF_BINARY_SENSOR, CONF_ID, CONF_OPEN_DRAIN, CONF_TYPE
+from esphome.const import (
+    CONF_BINARY_SENSOR,
+    CONF_ID,
+    CONF_OPEN_DRAIN,
+    CONF_THRESHOLD,
+    CONF_TYPE,
+)
 from esphome.core import (
     CORE,
     ID,
@@ -24,6 +44,8 @@ import esphome.final_validate as fv
 from esphome.types import ConfigType
 
 from . import CONF_BMI270_ID, DOMAIN, BMI270Component, bmi270_ns
+
+_LOGGER = logging.getLogger(__name__)
 
 DEPENDENCIES = ["i2c"]
 
@@ -45,18 +67,114 @@ CONF_PIN1 = "pin1"
 CONF_PIN2 = "pin2"
 CONF_OUTPUT_ENABLED = "output_enabled"
 CONF_INPUT_ENABLED = "input_enabled"
+CONF_MAX_DELAY_BETWEEN_TAPS = "max_delay_between_taps"
+CONF_MIN_DELAY_BETWEEN_TAPS = "min_delay_between_taps"
+CONF_MULTI_TAP_DEBOUNCE = "multi_tap_debounce"
 
 # Binary sensor types, configured in binary_sensor.py
 CONF_ANY_MOTION = "any_motion"
 CONF_NO_MOTION = "no_motion"
 CONF_SIGNIFICANT_MOTION = "significant_motion"
+CONF_SINGLE_TAP = "single_tap"
+CONF_DOUBLE_TAP = "double_tap"
+CONF_TRIPLE_TAP = "triple_tap"
 
-# Bits of INT_STATUS_0 and INTx_MAP_FEAT
+# Bits of INT_STATUS_0 and INTx_MAP_FEAT; only the legacy config file has tap detection
 INTERRUPTS = {
     CONF_SIGNIFICANT_MOTION: 0x01,
+    CONF_TAP: 0x08,
     CONF_NO_MOTION: 0x20,
     CONF_ANY_MOTION: 0x40,
 }
+
+
+# The TAP_1 enable bit of each tap and its tap block trigger; the ORIENT_ACT bit that
+# reports the tap is the enable bit shifted up by TAP_ACTIVITY_SHIFT
+@dataclass(frozen=True)
+class Tap:
+    enable: int
+    trigger: str
+
+
+TAPS = {
+    CONF_SINGLE_TAP: Tap(enable=0x01, trigger=CONF_ON_TAP),
+    CONF_DOUBLE_TAP: Tap(enable=0x02, trigger=CONF_ON_DOUBLE_TAP),
+    CONF_TRIPLE_TAP: Tap(enable=0x04, trigger=CONF_ON_TRIPLE_TAP),
+}
+TAP_ACTIVITY_SHIFT = 5
+# TAP_1 bits 7 to 4 are read-only and read 0x4; data_reg_en (bit 3) stays off for 200 Hz unfiltered data
+TAP_1_BASE = 0x0040
+# Bosch's BMI270 legacy application note: TAP_2 steps of 78.125 mg, recommended 0 to 15;
+# TAP_3 and TAP_4 in 5 ms steps
+TAP_THRESHOLD_STEP_G = 0.078125
+TAP_THRESHOLD_MAX_STEPS = 15
+TAP_DELAY_STEP_MS = 5
+
+
+def _tap_delay_steps(value: cv.TimePeriod) -> cv.TimePeriod:
+    if value.total_milliseconds % TAP_DELAY_STEP_MS:
+        raise cv.Invalid(f"Must be a multiple of {TAP_DELAY_STEP_MS}ms")
+    return value
+
+
+TAP_DELAY = cv.All(cv.uint16_milliseconds(), _tap_delay_steps)
+
+
+def _tap_threshold_steps(threshold_g: float) -> int:
+    return math.floor(threshold_g / TAP_THRESHOLD_STEP_G + 0.5)
+
+
+def _validate_tap(config: ConfigType) -> ConfigType:
+    if _tap_threshold_steps(config[CONF_THRESHOLD]) > TAP_THRESHOLD_MAX_STEPS:
+        raise cv.Invalid(
+            f"Can be at most {TAP_THRESHOLD_MAX_STEPS * TAP_THRESHOLD_STEP_G:g}g",
+            path=[CONF_THRESHOLD],
+        )
+    for key, low, high in (
+        (CONF_MAX_DELAY_BETWEEN_TAPS, 250, 1000),
+        (CONF_MIN_DELAY_BETWEEN_TAPS, 250, 500),
+    ):
+        if not low <= config[key].total_milliseconds <= high:
+            _LOGGER.warning(
+                "bmi270: %s is outside Bosch's recommended range of %sms to %sms",
+                key,
+                low,
+                high,
+            )
+    return config
+
+
+# Bosch's defaults, except the threshold: 0.7g is the 9 steps of the register's reset value
+TAP_SCHEMA = cv.All(
+    tap_schema(
+        "0.7g",
+        {
+            # The chip watches one axis
+            cv.Optional(CONF_AXES, default=["z"]): cv.All(
+                validate_axes,
+                cv.Length(max=1, msg="The BMI270 detects taps on one axis"),
+            ),
+            cv.Optional(CONF_MAX_DELAY_BETWEEN_TAPS, default="650ms"): TAP_DELAY,
+            cv.Optional(CONF_MIN_DELAY_BETWEEN_TAPS, default="400ms"): TAP_DELAY,
+            cv.Optional(CONF_MULTI_TAP_DEBOUNCE, default=False): cv.boolean,
+        },
+        require_trigger=False,
+        triple_tap=True,
+    ),
+    _validate_tap,
+)
+
+
+def _tap_words(tap: ConfigType) -> list[int]:
+    """TAP_2 to TAP_6; TAP_1 depends on the taps in use."""
+    return [
+        _tap_threshold_steps(tap[CONF_THRESHOLD]),
+        tap[CONF_MAX_DELAY_BETWEEN_TAPS].total_milliseconds // TAP_DELAY_STEP_MS,
+        tap[CONF_MIN_DELAY_BETWEEN_TAPS].total_milliseconds // TAP_DELAY_STEP_MS,
+        int(tap[CONF_MULTI_TAP_DEBOUNCE]),
+        AXES.index(tap[CONF_AXES][0]),
+    ]
+
 
 # INTx_IO_CTRL bit of each pin option; all of them default to off
 IO_CTRL_BITS = {
@@ -104,15 +222,25 @@ class BMI270Hub:
     int_map: list[int]
     io_ctrl: list[int]
     pwr_conf: int
+    tap_words: list[int]
     feature_words: list[tuple[int, int]] = field(
         default_factory=lambda: [(0, 0)] * len(MOTION_FEATURES)
     )
+    # TAP_1 enable bits; any tap loads the legacy config file
+    tap_enable: int = 0
 
-    def set_feature(self, feature: str, words: tuple[int, int]) -> None:
-        self.feature_words[list(MOTION_FEATURES).index(feature)] = words
+    def _map(self, feature: str) -> None:
         if feature not in self.interrupts:
             # Reaches INT_STATUS_0 only when mapped to a pin
             self.int_map[0] |= INTERRUPTS[feature]
+
+    def set_feature(self, feature: str, words: tuple[int, int]) -> None:
+        self.feature_words[list(MOTION_FEATURES).index(feature)] = words
+        self._map(feature)
+
+    def use_taps(self, enable: int) -> None:
+        self.tap_enable |= enable
+        self._map(CONF_TAP)
 
 
 @dataclass
@@ -192,6 +320,7 @@ CONFIG_SCHEMA = (
             cv.Optional(CONF_AUX_ADDRESS, default=DEFAULT_AUX_ADDRESS): cv.i2c_address,
             cv.Optional(CONF_POWER_SAVE_ENABLED, default=False): cv.boolean,
             cv.Optional(CONF_FIFO_SELF_WAKEUP, default=True): cv.boolean,
+            cv.Optional(CONF_TAP): TAP_SCHEMA,
             cv.Optional(CONF_INTERRUPTS, default={}): cv.Schema(
                 {
                     cv.Optional(name): cv.ensure_list(cv.one_of(*PINS))
@@ -220,8 +349,25 @@ def _final_validate(config: ConfigType) -> None:
                 f"Only one '{sensor_type}' binary sensor can use this bmi270",
                 path=[CONF_ID],
             )
+    # Any tap binary sensor or tap trigger loads the legacy config file
+    taps = any(t in types for t in TAPS) or any(
+        tap.trigger in config.get(CONF_TAP, {}) for tap in TAPS.values()
+    )
+    if CONF_TAP in config and not taps:
+        raise cv.Invalid(
+            "The tap block needs 'on_tap', 'on_double_tap' or 'on_triple_tap', "
+            "or a tap binary sensor on this bmi270",
+            path=[CONF_TAP],
+        )
     for key in config[CONF_INTERRUPTS]:
-        if key not in types:
+        if key == CONF_TAP:
+            if not taps:
+                raise cv.Invalid(
+                    "The 'tap' interrupt needs a tap block trigger or a tap binary "
+                    "sensor on this bmi270",
+                    path=[CONF_INTERRUPTS, key],
+                )
+        elif key not in types:
             raise cv.Invalid(
                 f"The '{key}' interrupt needs a '{key}' binary sensor on this bmi270",
                 path=[CONF_INTERRUPTS, key],
@@ -239,12 +385,19 @@ def _hex_list(values: list[int], width: int) -> str:
 async def _add_settings() -> None:
     # After the binary sensors, which add their features
     for hub in _get_data().hubs.values():
+        variant = "LEGACY" if hub.tap_enable else "STANDARD"
+        cg.add_define(f"USE_BMI270_{variant}_CONFIG")
         words = ", ".join(_hex_list(w, 4) for w in hub.feature_words)
+        taps = ""
+        if hub.tap_enable:
+            tap_words = [TAP_1_BASE | hub.tap_enable, *hub.tap_words]
+            taps = f"    .tap_words = {_hex_list(tap_words, 4)},\n"
         cg.add_global(
             cg.RawStatement(
                 f"static constexpr {BMI270Settings} {hub.settings_id} PROGMEM = {{\n"
-                f"    .variant = &bmi270::BMI270_STANDARD_VARIANT,\n"
+                f"    .variant = &bmi270::BMI270_{variant}_VARIANT,\n"
                 f"    .feature_words = {{{words}}},\n"
+                f"{taps}"
                 f"    .int_map = {_hex_list(hub.int_map, 2)},\n"
                 f"    .io_ctrl = {_hex_list(hub.io_ctrl, 2)},\n"
                 f"    .pwr_conf = {hub.pwr_conf:#04x},\n"
@@ -254,8 +407,9 @@ async def _add_settings() -> None:
 
 
 async def to_code(config: ConfigType) -> None:
-    cg.add_define("USE_BMI270_STANDARD_CONFIG")
     interrupts = config[CONF_INTERRUPTS]
+    # Tap binary sensors without a tap block use its defaults
+    tap = config.get(CONF_TAP)
     hub = BMI270Hub(
         settings_id=cg.unique_global_id(
             f"{config[CONF_ID].id}_settings", BMI270Settings
@@ -273,6 +427,7 @@ async def to_code(config: ConfigType) -> None:
         ],
         pwr_conf=(PWR_CONF_ADV_POWER_SAVE if config[CONF_POWER_SAVE_ENABLED] else 0)
         | (PWR_CONF_FIFO_SELF_WAKEUP if config[CONF_FIFO_SELF_WAKEUP] else 0),
+        tap_words=_tap_words(tap if tap is not None else TAP_SCHEMA({})),
     )
     # Stored before the first await, as the binary sensors look it up once var exists
     data = _get_data()
@@ -299,3 +454,7 @@ async def to_code(config: ConfigType) -> None:
         cg.add(var.set_aux_device(BMI270AuxDevice.BMI270_AUX_DEVICE_BMM150))
         if (address := config[CONF_AUX_ADDRESS]) != DEFAULT_AUX_ADDRESS:
             cg.add(var.set_aux_device_address(address))
+
+    if tap is not None:
+        hub.use_taps(sum(t.enable for t in TAPS.values() if t.trigger in tap))
+        await setup_tap(var, tap)

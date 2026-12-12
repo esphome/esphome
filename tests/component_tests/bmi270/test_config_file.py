@@ -1,4 +1,4 @@
-"""Code generation of the bmi270 settings: motion features, interrupt map, pins and power."""
+"""Code generation of the bmi270 settings: config file, motion features, taps, pins and power."""
 
 from collections.abc import Callable
 from pathlib import Path
@@ -15,11 +15,15 @@ def _settings(
     int_map: str = "{0x00, 0x00}",
     io_ctrl: str = "{0x00, 0x00}",
     pwr_conf: str = "0x02",
+    taps: str | None = None,
 ) -> str:
+    variant = "STANDARD" if taps is None else "LEGACY"
+    tap_line = "" if taps is None else f"    .tap_words = {taps},\n"
     return (
         f"static constexpr bmi270::BMI270Settings {hub}_settings PROGMEM = {{\n"
-        "    .variant = &bmi270::BMI270_STANDARD_VARIANT,\n"
+        f"    .variant = &bmi270::BMI270_{variant}_VARIANT,\n"
         f"    .feature_words = {{{features}}},\n"
+        f"{tap_line}"
         f"    .int_map = {int_map},\n"
         f"    .io_ctrl = {io_ctrl},\n"
         f"    .pwr_conf = {pwr_conf},\n"
@@ -70,7 +74,51 @@ def test_only_used_features_are_mapped(
         )
         in main_cpp
     )
-    assert _settings("idle_imu") in main_cpp
+    # Triple tap with the default tap settings loads the legacy file
+    assert (
+        _settings(
+            "tap_imu",
+            int_map="{0x08, 0x00}",
+            taps="{0x0044, 0x0009, 0x0082, 0x0050, 0x0000, 0x0002}",
+        )
+        in main_cpp
+    )
+
+
+def test_tap_sensors_use_the_defaults(
+    generate_main: Callable[[str | Path], str],
+    component_config_path: Callable[[str], Path],
+) -> None:
+    main_cpp = generate_main(component_config_path("tap_sensors.yaml"))
+    # Single and double tap on the z axis at 9 steps of 78.125 mg, 650 ms and 400 ms
+    assert (
+        _settings(
+            "imu",
+            int_map="{0x08, 0x00}",
+            taps="{0x0043, 0x0009, 0x0082, 0x0050, 0x0000, 0x0002}",
+        )
+        in main_cpp
+    )
+    assert "set_tap_threshold" not in main_cpp
+
+
+def test_tap_block(
+    generate_main: Callable[[str | Path], str],
+    component_config_path: Callable[[str], Path],
+) -> None:
+    main_cpp = generate_main(component_config_path("tap_block.yaml"))
+    # on_tap and on_triple_tap: 1 g is 13 steps, 500 ms and 300 ms in 5 ms steps,
+    # debounce on, x axis; the tap interrupt on pin 2 only
+    assert (
+        _settings(
+            "imu",
+            int_map="{0x00, 0x08}",
+            taps="{0x0045, 0x000d, 0x0064, 0x003c, 0x0001, 0x0000}",
+        )
+        in main_cpp
+    )
+    assert "imu->set_tap_threshold(1.0f);" in main_cpp
+    assert "imu->add_on_triple_tap_callback(" in main_cpp
 
 
 def test_pins_and_power(
@@ -93,6 +141,26 @@ def test_pins_and_power(
         (
             "interrupt_without_sensor.yaml",
             "The 'no_motion' interrupt needs a 'no_motion' binary sensor on this bmi270",
+        ),
+        ("tap_two_axes.yaml", "The BMI270 detects taps on one axis"),
+        ("tap_threshold_too_high.yaml", "Can be at most 1.17188g"),
+        (
+            "tap_block_unused.yaml",
+            (
+                "The tap block needs 'on_tap', 'on_double_tap' or 'on_triple_tap', "
+                "or a tap binary sensor on this bmi270"
+            ),
+        ),
+        (
+            "tap_interrupt_without_taps.yaml",
+            (
+                "The 'tap' interrupt needs a tap block trigger or a tap binary sensor "
+                "on this bmi270"
+            ),
+        ),
+        (
+            "two_single_tap.yaml",
+            "Only one 'single_tap' binary sensor can use this bmi270",
         ),
     ],
 )
