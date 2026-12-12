@@ -830,6 +830,84 @@ static_assert(std::is_trivially_copyable_v<TriggerForwarder<>>);
 static_assert(std::is_trivially_copyable_v<TriggerOnTrueForwarder>);
 static_assert(std::is_trivially_copyable_v<TriggerOnFalseForwarder>);
 
+/// What a TriggerTarget asks its function to do; int, as uint8_t costs a zero extension on Xtensa.
+enum class TriggerTargetOp {
+  TRIGGER_TARGET_OP_TRIGGER,
+  TRIGGER_TARGET_OP_STOP,
+};
+
+/// Runs or stops a kept Automation; one copy per argument list, which trigger_target_automation() calls.
+/// `x` is not deduced, so Automation<const int> matches.
+template<typename... Ts>
+void trigger_target_run_automation(Automation<Ts...> *automation, TriggerTargetOp op,
+                                   const std::type_identity_t<Ts> *...x) {
+  if (op == TriggerTargetOp::TRIGGER_TARGET_OP_STOP) {
+    automation->stop();
+    return;
+  }
+  automation->trigger(*x...);
+}
+
+/// A TriggerTarget function for an automation that keeps its Automation; A is the address of its pointer.
+template<auto *A, typename... Ts> void trigger_target_automation(TriggerTargetOp op, const Ts *...x) {
+  trigger_target_run_automation(*A, op, x...);
+}
+
+/// A TriggerTarget function that calls `void Body(const Ts &...)` on trigger; a stop does nothing.
+template<auto Body, typename... Ts> void trigger_target_call(TriggerTargetOp op, const Ts *...x) {
+  if (op == TriggerTargetOp::TRIGGER_TARGET_OP_STOP)
+    return;
+  Body(*x...);
+}
+
+/// A TriggerTarget function that calls `void Body(const uint8_t &running, const Ts &...)` on trigger; Body returns
+/// once `running` reads 0. A stop inside a nested run ends the outer run too, as Automation::stop() does.
+template<auto Body, typename... Ts> void trigger_target_stoppable(TriggerTargetOp op, const Ts *...x) {
+  static uint8_t running;  // 0 once stopped; restored for an outer run
+  if (op == TriggerTargetOp::TRIGGER_TARGET_OP_STOP) {
+    running = 0;
+    return;
+  }
+  const uint8_t outer = running;
+  running = 1;
+  Body(running, *x...);
+  if (!outer)
+    running = 0;
+}
+
+/// Replaces a Trigger member: set by a setter from build_trigger_target(), checked with has_value().
+/// stop_action() reaches only a kept Automation or a stoppable inline run.
+/// R != void is for a component that derives from it to ask its own op through fn_; it wraps the adapters
+/// and answers that op itself, as they run on any op but STOP.
+template<typename R, typename... Ts> class BasicTriggerTarget {
+  static_assert((!std::is_reference_v<Ts> && ...), "arguments are passed by pointer");
+
+ public:
+  using Fn = R (*)(TriggerTargetOp, const Ts *...);
+
+  constexpr BasicTriggerTarget() = default;
+  constexpr explicit BasicTriggerTarget(Fn fn) : fn_(fn) {}
+
+  void trigger(const Ts &...x) const {
+    if (this->fn_ != nullptr)
+      this->fn_(TriggerTargetOp::TRIGGER_TARGET_OP_TRIGGER, &x...);
+  }
+  void stop_action() const {
+    if (this->fn_ != nullptr)
+      this->fn_(TriggerTargetOp::TRIGGER_TARGET_OP_STOP, static_cast<const Ts *>(nullptr)...);
+  }
+  /// Whether an automation was set.
+  bool has_value() const { return this->fn_ != nullptr; }
+
+ protected:
+  Fn fn_{nullptr};
+};
+
+template<typename... Ts> using TriggerTarget = BasicTriggerTarget<void, Ts...>;
+
+static_assert(sizeof(TriggerTarget<>) == sizeof(void *));
+static_assert(std::is_trivially_copyable_v<TriggerTarget<>>);
+
 /// Component whose own logic decides when to run its automation: it calls fire(), which FireCallback implements.
 /// Ts is the automation's argument list; derive from FiringComponent<Ts...> instead of Component.
 template<typename... Ts> class FiringComponent : public Component {
