@@ -79,6 +79,8 @@ void NorFlash::setup() {
   if (this->status_ & STATUS_PROTECT_MASK)
     this->geometry_.flags |= storage::BLOCK_FLAG_READ_ONLY;
   this->media_changed_();
+  for (auto *partition : this->partitions_)
+    partition->attach(this->geometry_);
 }
 
 void NorFlash::dump_config() {
@@ -94,6 +96,8 @@ void NorFlash::dump_config() {
   if (this->status_ & STATUS_PROTECT_MASK) {
     ESP_LOGW(TAG, "  Block protection is on, so the chip is read-only");
   }
+  for (auto *partition : this->partitions_)
+    partition->dump_config();
 }
 
 void NorFlash::on_shutdown() {
@@ -199,5 +203,44 @@ storage::StorageError NorFlash::device_erase(uint32_t block, uint32_t count) {
 }
 
 storage::StorageError NorFlash::device_sync() { return this->finish_write_(); }
+
+void NorFlashPartition::attach(const storage::BlockGeometry &chip_geometry) {
+  const uint32_t chip_blocks = chip_geometry.block_count;
+  uint32_t count = this->block_count_;
+  if (count == 0 && this->first_block_ < chip_blocks)
+    count = chip_blocks - this->first_block_;
+  if (count == 0 || this->first_block_ > chip_blocks || count > chip_blocks - this->first_block_) {
+    ESP_LOGE(TAG, "Partition at 0x%06" PRIX32 " does not fit in the %" PRIu32 " KiB chip",
+             this->first_block_ * SECTOR_SIZE, chip_blocks * (SECTOR_SIZE / 1024));
+    return;
+  }
+  this->geometry_ = chip_geometry;
+  this->geometry_.block_count = count;
+  this->media_changed_();
+}
+
+void NorFlashPartition::dump_config() const {
+  if (!this->has_media()) {
+    ESP_LOGCONFIG(TAG, "  Partition: offset 0x%06" PRIX32 ", not usable", this->first_block_ * SECTOR_SIZE);
+    return;
+  }
+  ESP_LOGCONFIG(TAG, "  Partition: offset 0x%06" PRIX32 ", %" PRIu32 " KiB", this->first_block_ * SECTOR_SIZE,
+                this->geometry_.block_count * (SECTOR_SIZE / 1024));
+}
+
+storage::StorageError NorFlashPartition::device_read(uint32_t block, uint32_t offset, void *buf, uint32_t len) {
+  return this->chip_->read(this->first_block_ + block, offset, buf, len);
+}
+
+storage::StorageError NorFlashPartition::device_program(uint32_t block, uint32_t offset, const void *buf,
+                                                        uint32_t len) {
+  return this->chip_->program(this->first_block_ + block, offset, buf, len);
+}
+
+storage::StorageError NorFlashPartition::device_erase(uint32_t block, uint32_t count) {
+  return this->chip_->erase(this->first_block_ + block, count);
+}
+
+storage::StorageError NorFlashPartition::device_sync() { return this->chip_->sync(); }
 
 }  // namespace esphome::nor_flash

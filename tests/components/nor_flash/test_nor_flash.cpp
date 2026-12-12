@@ -270,4 +270,87 @@ TEST(NorFlash, PowersDownAtShutdown) {
   EXPECT_TRUE(chip.powered_down);
 }
 
+TEST(NorFlashPartition, MapsBlocksIntoItsRange) {
+  FakeChip chip;
+  TestNorFlash flash(&chip);
+  NorFlashPartition part(&flash, 2, 3);
+  flash.register_partition(&part);
+  flash.setup();
+  ASSERT_TRUE(part.has_media());
+  EXPECT_EQ(part.get_geometry().block_size, SECTOR);
+  EXPECT_EQ(part.get_geometry().block_count, 3u);
+  EXPECT_TRUE(part.get_geometry().flags & storage::BLOCK_FLAG_NEEDS_ERASE);
+
+  const auto expected = pattern(300, 3);
+  ASSERT_EQ(part.erase(1, 1), StorageError::STORAGE_ERROR_NONE);
+  ASSERT_EQ(part.program(1, 10, expected.data(), expected.size()), StorageError::STORAGE_ERROR_NONE);
+  ASSERT_EQ(part.sync(), StorageError::STORAGE_ERROR_NONE);
+  EXPECT_TRUE(std::equal(expected.begin(), expected.end(), chip.data.begin() + 3 * SECTOR + 10));
+  std::vector<uint8_t> buf(expected.size());
+  ASSERT_EQ(part.read(1, 10, buf.data(), buf.size()), StorageError::STORAGE_ERROR_NONE);
+  EXPECT_EQ(buf, expected);
+}
+
+TEST(NorFlashPartition, RefusesAccessOutsideItsRange) {
+  FakeChip chip;
+  TestNorFlash flash(&chip);
+  NorFlashPartition part(&flash, 2, 3);
+  flash.register_partition(&part);
+  flash.setup();
+  uint8_t byte = 0;
+  EXPECT_EQ(part.read(3, 0, &byte, 1), StorageError::STORAGE_ERROR_INVALID);
+  EXPECT_EQ(part.read(2, SECTOR - 1, &byte, 2), StorageError::STORAGE_ERROR_INVALID);
+  EXPECT_EQ(part.erase(2, 2), StorageError::STORAGE_ERROR_INVALID);
+  EXPECT_EQ(std::count(chip.commands.begin(), chip.commands.end(), 0x20), 0);
+}
+
+TEST(NorFlashPartition, RunsToTheEndWithoutSize) {
+  FakeChip chip;
+  TestNorFlash flash(&chip);
+  NorFlashPartition first(&flash, 0, 16);
+  NorFlashPartition rest(&flash, 16, 0);
+  flash.register_partition(&first);
+  flash.register_partition(&rest);
+  flash.setup();
+  EXPECT_EQ(first.get_geometry().block_count, 16u);
+  EXPECT_EQ(rest.get_geometry().block_count, 256u - 16);
+}
+
+TEST(NorFlashPartition, HasNoMediaWhenItDoesNotFit) {
+  FakeChip chip;
+  TestNorFlash flash(&chip);
+  NorFlashPartition past_end(&flash, 200, 100);
+  NorFlashPartition after_end(&flash, 256, 0);
+  flash.register_partition(&past_end);
+  flash.register_partition(&after_end);
+  flash.setup();
+  ASSERT_FALSE(flash.is_failed());
+  EXPECT_FALSE(past_end.has_media());
+  EXPECT_FALSE(after_end.has_media());
+  uint8_t byte = 0;
+  EXPECT_EQ(past_end.read(0, 0, &byte, 1), StorageError::STORAGE_ERROR_NO_MEDIA);
+}
+
+TEST(NorFlashPartition, HasNoMediaWithoutChip) {
+  FakeChip chip;
+  chip.present = false;
+  TestNorFlash flash(&chip);
+  NorFlashPartition part(&flash, 0, 1);
+  flash.register_partition(&part);
+  flash.setup();
+  EXPECT_FALSE(part.has_media());
+}
+
+TEST(NorFlashPartition, IsReadOnlyOnProtectedChip) {
+  FakeChip chip;
+  chip.status_bits = 0x1C;
+  TestNorFlash flash(&chip);
+  NorFlashPartition part(&flash, 1, 1);
+  flash.register_partition(&part);
+  flash.setup();
+  EXPECT_TRUE(part.get_geometry().flags & storage::BLOCK_FLAG_READ_ONLY);
+  const uint8_t byte = 0x55;
+  EXPECT_EQ(part.program(0, 0, &byte, 1), StorageError::STORAGE_ERROR_READ_ONLY);
+}
+
 }  // namespace esphome::nor_flash::testing

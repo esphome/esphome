@@ -7,6 +7,8 @@
 
 namespace esphome::nor_flash {
 
+class NorFlashPartition;
+
 /** A serial NOR flash chip on an SPI bus, driven with single line commands. The size comes from the JEDEC ID.
  * Each block is one 4 KiB sector, the smallest unit the chip erases.
  *
@@ -25,6 +27,7 @@ class NorFlash : public storage::BlockDevice,
 
   void set_wp_pin(GPIOPin *pin) { this->wp_pin_ = pin; }
   void set_hold_pin(GPIOPin *pin) { this->hold_pin_ = pin; }
+  SLOT_LIST(NorFlashPartition, partitions_, register_partition, NOR_FLASH_PARTITION_COUNT)
 
  protected:
   storage::StorageError device_read(uint32_t block, uint32_t offset, void *buf, uint32_t len) override;
@@ -46,6 +49,30 @@ class NorFlash : public storage::BlockDevice,
   uint32_t pending_timeout_ms_{0};
   uint8_t status_{0};
   bool write_pending_{false};
+};
+
+/** A range of the chip's sectors, used as a block device of its own. The range is set in the configuration and
+ * nothing is stored on the chip. Its transfers go through the chip's own checks and lock.
+ */
+class NorFlashPartition final : public storage::BlockDevice {
+ public:
+  /// A block_count of 0 runs to the end of the chip.
+  NorFlashPartition(NorFlash *chip, uint32_t first_block, uint32_t block_count)
+      : chip_(chip), first_block_(first_block), block_count_(block_count) {}
+
+  /// Called by the chip once its size is known; a partition that does not fit has no media.
+  void attach(const storage::BlockGeometry &chip_geometry);
+  void dump_config() const;
+
+ protected:
+  storage::StorageError device_read(uint32_t block, uint32_t offset, void *buf, uint32_t len) override;
+  storage::StorageError device_program(uint32_t block, uint32_t offset, const void *buf, uint32_t len) override;
+  storage::StorageError device_erase(uint32_t block, uint32_t count) override;
+  storage::StorageError device_sync() override;
+
+  NorFlash *chip_;
+  uint32_t first_block_;
+  uint32_t block_count_;
 };
 
 }  // namespace esphome::nor_flash
