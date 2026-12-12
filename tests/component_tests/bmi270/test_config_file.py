@@ -55,12 +55,12 @@ def test_motion_features_and_interrupt_map(
     main_cpp = generate_main(component_config_path("motion.yaml"))
     # Any motion: 200 ms in 20 ms steps on all axes, 0.1 g, output on bit 6.
     # Significant motion: Bosch's 5 s block, output on bit 0, on both pins;
-    # any motion, not listed, goes to pin 1
+    # any motion, not listed, goes to pin 2, whose output is off
     assert (
         _settings(
             "imu",
             features=((0xE00A, 0xB8CD), (0x0000, 0x0000), (0x00FA, 0x0003)),
-            int_map=(0x41, 0x01),
+            int_map=(0x01, 0x41),
         )
         in main_cpp
     )
@@ -84,7 +84,7 @@ def test_only_used_features_are_mapped(
     assert (
         _settings(
             "tap_imu",
-            int_map=(0x08, 0x00),
+            int_map=(0x00, 0x08),
             taps=(0x0044, 0x0009, 0x0082, 0x0050, 0x0000, 0x0002),
         )
         in main_cpp
@@ -100,12 +100,21 @@ def test_tap_sensors_use_the_defaults(
     assert (
         _settings(
             "imu",
-            int_map=(0x08, 0x00),
+            int_map=(0x00, 0x08),
             taps=(0x0043, 0x0009, 0x0082, 0x0050, 0x0000, 0x0002),
         )
         in main_cpp
     )
     assert "set_tap_threshold" not in main_cpp
+
+
+def test_unlisted_feature_avoids_an_output_pin(
+    generate_main: Callable[[str | Path], str],
+    component_config_path: Callable[[str], Path],
+) -> None:
+    main_cpp = generate_main(component_config_path("unlisted_pin2_output.yaml"))
+    # pin2 drives its output, so the unlisted any motion goes to pin 1
+    assert "  .int_map = {0x40, 0x00},\n" in main_cpp
 
 
 def test_tap_block(
@@ -162,6 +171,13 @@ def test_pins_and_power(
             (
                 "The 'tap' interrupt needs a tap block trigger or a tap binary sensor "
                 "on this bmi270"
+            ),
+        ),
+        (
+            "unlisted_both_outputs.yaml",
+            (
+                "With both pin outputs on, list any_motion under 'interrupts', "
+                "so the chip can report them"
             ),
         ),
         (

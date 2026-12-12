@@ -369,13 +369,29 @@ def _final_validate(config: ConfigType) -> None:
         *([CONF_TAP] if tap_enable else []),
     }
     interrupts = config[CONF_INTERRUPTS]
-    # A feature in use and not listed goes to pin 1, so it reaches INT_STATUS_0
+    # The chip only reports a feature in INT_STATUS_0 when it is mapped to a pin, so a
+    # feature in use and not listed goes to a pin whose output is off
+    quiet_pin = None
+    if unlisted := sorted(used - interrupts.keys()):
+        quiet_pin = next(
+            (
+                pin
+                for pin in (CONF_PIN2, CONF_PIN1)
+                if not config[pin][CONF_OUTPUT_ENABLED]
+            ),
+            None,
+        )
+        if quiet_pin is None:
+            raise cv.Invalid(
+                f"With both pin outputs on, list {', '.join(unlisted)} under "
+                "'interrupts', so the chip can report them",
+                path=[CONF_INTERRUPTS],
+            )
     int_map = [
         sum(
             bit
             for key, bit in INTERRUPTS.items()
-            if pin in interrupts.get(key, ())
-            or (pin == CONF_PIN1 and key in used and key not in interrupts)
+            if pin in interrupts.get(key, ()) or (pin == quiet_pin and key in unlisted)
         )
         for pin in PINS
     ]
