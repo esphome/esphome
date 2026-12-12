@@ -952,6 +952,10 @@ class ESPHomeLoaderMixin:
     @_add_data_ref
     def construct_env_var(self, node: yaml.Node) -> str:
         args = node.value.split()
+        if not args:
+            raise yaml.MarkedYAMLError(
+                "Environment variable tag requires a variable name", node.start_mark
+            )
         # Check for a default value
         if len(args) > 1:
             return os.getenv(args[0], " ".join(args[1:]))

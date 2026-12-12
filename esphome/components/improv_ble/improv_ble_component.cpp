@@ -97,8 +97,6 @@ void ImprovBLEComponent::setup_characteristics() {
       this->incoming_data_.insert(this->incoming_data_.end(), data.begin(), data.end());
     }
   });
-  BLEDescriptor *rpc_descriptor = new BLE2902();
-  rpc->add_descriptor(rpc_descriptor);
 
   this->rpc_response_ = this->service_->create_characteristic(
       improv::RPC_RESULT_UUID, BLECharacteristic::PROPERTY_READ | BLECharacteristic::PROPERTY_NOTIFY);
@@ -107,8 +105,6 @@ void ImprovBLEComponent::setup_characteristics() {
 
   auto *capabilities_chr =
       this->service_->create_characteristic(improv::CAPABILITIES_UUID, BLECharacteristic::PROPERTY_READ);
-  BLEDescriptor *capabilities_descriptor = new BLE2902();
-  capabilities_chr->add_descriptor(capabilities_descriptor);
   uint8_t capabilities = 0x00;
 #ifdef USE_OUTPUT
   if (this->status_indicator_ != nullptr)

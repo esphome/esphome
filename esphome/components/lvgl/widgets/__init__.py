@@ -5,6 +5,7 @@ from typing import Any
 
 from esphome import codegen as cg, config_validation as cv
 from esphome.automation import ApplyAction, register_action
+from esphome.components.const import CONF_SCALE
 from esphome.config_validation import Schema
 from esphome.const import (
     CONF_DEFAULT,
@@ -35,7 +36,6 @@ from ..defines import (
     CONF_MAIN,
     CONF_PAD_COLUMN,
     CONF_PAD_ROW,
-    CONF_SCALE,
     CONF_STYLES,
     CONF_WIDGETS,
     CUSTOM_FLAGS,

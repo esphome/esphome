@@ -27,14 +27,17 @@ RGB_ORDERS = [
     "BGR",
 ]
 
-BASE_SCHEMA = light.ADDRESSABLE_LIGHT_SCHEMA.extend(
-    {
-        cv.GenerateID(CONF_OUTPUT_ID): cv.declare_id(FastLEDLightOutput),
-        cv.Required(CONF_NUM_LEDS): cv.int_range(min=1, max=65535),
-        cv.Optional(CONF_RGB_ORDER): cv.one_of(*RGB_ORDERS, upper=True),
-        cv.Optional(CONF_MAX_REFRESH_RATE): cv.positive_time_period_microseconds,
-    }
-).extend(cv.COMPONENT_SCHEMA)
+BASE_SCHEMA = (
+    light.light_schema(FastLEDLightOutput, light.LightType.ADDRESSABLE)
+    .extend(
+        {
+            cv.Required(CONF_NUM_LEDS): cv.int_range(min=1, max=65535),
+            cv.Optional(CONF_RGB_ORDER): cv.one_of(*RGB_ORDERS, upper=True),
+            cv.Optional(CONF_MAX_REFRESH_RATE): cv.positive_time_period_microseconds,
+        }
+    )
+    .extend(cv.COMPONENT_SCHEMA)
+)
 
 
 async def new_fastled_light(config: ConfigType) -> MockObj:

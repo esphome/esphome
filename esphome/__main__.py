@@ -884,13 +884,13 @@ def compile_program(args: ArgsProtocol, config: ConfigType) -> int:
         if rc != 0:
             return rc
 
-        # Create factory.bin, ota.bin, and firmware.elf copy
+        # Create factory.bin and ota.bin
         if not toolchain.create_factory_bin():
             # A build whose factory image could not be produced must not
             # exit 0; downloads would serve an image from an older build.
             return 1
         toolchain.create_ota_bin()
-        toolchain.create_elf_copy()
+        toolchain.check_elf()
         from esphome.build_helpers.idedata import warn_if_idedata_missing
 
         warn_if_idedata_missing(toolchain.get_idedata)

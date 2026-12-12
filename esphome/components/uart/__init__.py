@@ -110,6 +110,13 @@ NATIVE_UART_CLASSES = (
     str(LibreTinyUARTComponent),
     str(ZephyrUARTComponent),
 )
+# Native UARTs with a set_tx_break()
+TX_BREAK_UART_CLASSES = (
+    str(IDFUARTComponent),
+    str(ESP8266UartComponent),
+    str(RP2UartComponent),
+    str(LibreTinyUARTComponent),
+)
 
 # Baud rates the nRF UARTE has a BAUDRATE register setting for
 NRF52_BAUD_RATES = (
@@ -535,6 +542,64 @@ def _libretiny_hardware_uart(config: ConfigType) -> "HardwareUart | None":
         ),
         None,
     )
+
+
+def libretiny_uses_software_serial(config: ConfigType) -> bool:
+    """True when setup() opens this bus with SoftwareSerial; False for a board without pin data."""
+    from esphome.components.libretiny import get_hardware_uarts, has_software_serial
+
+    return (
+        has_software_serial()
+        and bool(get_hardware_uarts())
+        and _libretiny_hardware_uart(config) is None
+    )
+
+
+def _libretiny_logger_port(selection: str) -> int | None:
+    """Hardware UART a logger with this hardware_uart writes to; None when the board data does not tell."""
+    from esphome.components.libretiny import get_default_uart_port, get_hardware_uarts
+
+    ports = {uart.port for uart in get_hardware_uarts()}
+    # a port the board does not have falls back to the default port
+    if selection.startswith("UART") and (port := int(selection[-1])) in ports:
+        return port
+    return get_default_uart_port()
+
+
+def esp8266_logger_shares_port(config: ConfigType) -> bool:
+    """Whether the logger writes to the hardware UART that ESP8266UartComponent::setup() picks for this bus."""
+    from esphome.components.logger import serial_hardware_uart
+
+    if (selection := serial_hardware_uart()) is None:
+        return False
+    tx_num, rx_num = (
+        config[pin][CONF_NUMBER] if pin in config else None
+        for pin in (CONF_TX_PIN, CONF_RX_PIN)
+    )
+    # setup() skips the UART0 pins that the logger does not use, so only the logger's own pins share
+    pairs = {
+        "UART0": ESP8266_SERIAL_PINS[:1],
+        "UART0_SWAP": ESP8266_SERIAL_PINS[1:],
+        "UART1": ESP8266_SERIAL1_PINS,
+    }.get(selection, ())
+    return esp8266_hardware_uart_pins(tx_num, rx_num, pairs)
+
+
+def libretiny_logger_shares_port(config: ConfigType) -> bool | None:
+    """Whether the logger writes to the hardware UART of this bus; None when it cannot be told."""
+    from esphome.components.libretiny import get_hardware_uarts
+    from esphome.components.logger import serial_hardware_uart
+
+    if (selection := serial_hardware_uart()) is None:
+        return False
+    # without pin data the port of the bus is matched at boot
+    if not get_hardware_uarts():
+        return None
+    if (uart := _libretiny_hardware_uart(config)) is None:
+        return False
+    if (port := _libretiny_logger_port(selection)) is None:
+        return None
+    return uart.port == port
 
 
 def _final_validate(config: ConfigType) -> None:
@@ -1067,6 +1132,81 @@ automation.register_apply_action(
 def request_tx_break() -> None:
     """Compile in UARTComponent::set_tx_break() for a component that holds the TX line low."""
     cg.add_define("USE_UART_TX_BREAK")
+
+
+def validate_tx_break(bus: ConfigType, path: list[str], what: str) -> None:
+    """Final validation for a component that holds TX of ``bus`` low: rejects what set_tx_break() refuses.
+
+    ``what`` starts each message, ``path`` is where the errors point.
+    """
+    if str(bus[CONF_ID].type) not in TX_BREAK_UART_CLASSES:
+        raise cv.Invalid(
+            f"{what} requires a UART that can hold {CONF_TX_PIN} low, "
+            f"the UART of this platform cannot",
+            path=path,
+        )
+    if CONF_TX_PIN not in bus:
+        raise cv.Invalid(f"{what} requires a UART bus with a {CONF_TX_PIN}", path=path)
+    if bus[CONF_TX_PIN].get(CONF_INVERTED, False):
+        raise cv.Invalid(
+            f"{what} requires a UART bus with a {CONF_TX_PIN} that is not inverted",
+            path=path,
+        )
+    if CORE.is_libretiny:
+        from esphome.components.libretiny import (
+            get_hardware_uarts,
+            get_libretiny_board,
+            has_software_serial,
+        )
+
+        # pin flags move the bus to SoftwareSerial where the family has it, and that cannot hold TX low
+        if has_software_serial():
+            for pin in (CONF_TX_PIN, CONF_RX_PIN):
+                if pin in bus and any(
+                    bus[pin][CONF_MODE].get(flag)
+                    for flag in (CONF_OPEN_DRAIN, CONF_PULLUP, CONF_PULLDOWN)
+                ):
+                    raise cv.Invalid(
+                        f"{what} requires a hardware UART: remove "
+                        f"{CONF_OPEN_DRAIN}, {CONF_PULLUP} and {CONF_PULLDOWN} from the {pin}",
+                        path=path,
+                    )
+        # so do pins that no hardware UART of the board takes
+        if libretiny_uses_software_serial(bus):
+            raise cv.Invalid(
+                f"{what} requires a hardware UART: the board has none on these pins",
+                path=path,
+            )
+        # a board without pin data is matched to a hardware UART only at boot
+        if has_software_serial() and not get_hardware_uarts():
+            _LOGGER.warning(
+                "%s needs a hardware UART, and board %s has no pin data to check the pins of %s. "
+                "On SoftwareSerial TX cannot be held low and the request is refused at run time.",
+                what,
+                get_libretiny_board(),
+                bus[CONF_ID],
+            )
+        # the break is refused on the port the logger writes to
+        if (shared := libretiny_logger_shares_port(bus)) is None:
+            _LOGGER.warning(
+                "%s needs a UART that the logger does not write to and the port of the logger "
+                "or of %s on board %s cannot be determined. TX cannot be held low on the port of the logger "
+                "and the request is refused at run time.",
+                what,
+                bus[CONF_ID],
+                get_libretiny_board(),
+            )
+    # ESP8266: a logger on UART0 writes while TX is held low
+    elif CORE.is_esp8266:
+        shared = esp8266_logger_shares_port(bus)
+    else:
+        shared = False
+    if shared:
+        raise cv.Invalid(
+            f"{what} requires a UART that the logger does not write to.  "
+            f"Set the logger {CONF_BAUD_RATE} to 0 or move it to another hardware_uart",
+            path=path,
+        )
 
 
 @coroutine_with_priority(CoroPriority.FINAL)

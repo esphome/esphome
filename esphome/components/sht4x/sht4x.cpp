@@ -7,8 +7,7 @@ namespace esphome::sht4x {
 
 ESPHOME_LOG_TAG(TAG, "sht4x");
 
-static const uint8_t MEASURECOMMANDS[] = {0xFD, 0xF6, 0xE0};
-static const uint8_t SERIAL_NUMBER_COMMAND = 0x89;
+static constexpr uint8_t SERIAL_NUMBER_COMMAND = 0x89;
 
 // Conversion constants from SHT4x datasheet
 static constexpr float TEMPERATURE_OFFSET = -45.0f;
@@ -41,20 +40,6 @@ void SHT4XComponent::setup() {
     return;
 
   this->read_serial_number_();
-
-  if (std::isfinite(this->duty_cycle_) && this->duty_cycle_ > 0.0f) {
-    this->heater_interval_ = static_cast<uint32_t>(static_cast<uint16_t>(this->heater_time_) / this->duty_cycle_);
-    ESP_LOGD(TAG, "Heater interval: %" PRIu32, this->heater_interval_);
-
-    if (this->heater_power_ == SHT4X_HEATERPOWER_HIGH) {
-      this->heater_command_ = this->heater_time_ == SHT4X_HEATERTIME_LONG ? 0x39 : 0x32;
-    } else if (this->heater_power_ == SHT4X_HEATERPOWER_MED) {
-      this->heater_command_ = this->heater_time_ == SHT4X_HEATERTIME_LONG ? 0x2F : 0x24;
-    } else {
-      this->heater_command_ = this->heater_time_ == SHT4X_HEATERTIME_LONG ? 0x1E : 0x15;
-    }
-    ESP_LOGD(TAG, "Heater command: %x", this->heater_command_);
-  }
 }
 
 void SHT4XComponent::dump_config() {
@@ -62,6 +47,9 @@ void SHT4XComponent::dump_config() {
                 "SHT4x:\n"
                 "  Serial number: %08" PRIx32,
                 this->serial_number_);
+  if (this->heater_interval_ > 0) {
+    ESP_LOGCONFIG(TAG, "  Heater: command 0x%02X every %" PRIu32 " ms", this->heater_command_, this->heater_interval_);
+  }
 
   LOG_I2C_DEVICE(this);
   if (this->serial_number_ == 0) {
@@ -71,7 +59,7 @@ void SHT4XComponent::dump_config() {
 
 void SHT4XComponent::update() {
   // Send command
-  if (!this->write_command(MEASURECOMMANDS[this->precision_])) {
+  if (!this->write_command(this->measure_command_)) {
     // Warning will be printed only if warning status is not set yet
     this->status_set_warning(LOG_STR("Failed to send measurement command"));
     return;
