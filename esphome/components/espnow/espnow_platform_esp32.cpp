@@ -11,7 +11,6 @@
 #include <esp_idf_version.h>
 #include <esp_now.h>
 #include <esp_wifi.h>
-#include <soc/soc_caps.h>  // SOC_WIFI_SUPPORT_5G
 
 #include <cstring>
 
