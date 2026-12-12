@@ -5,10 +5,13 @@ from tests.testing_helpers import ComponentManifestOverride
 def override_manifest(manifest: ComponentManifestOverride) -> None:
     async def to_code_testing(config):
         cg.add_define("USE_TIME")
+        cg.add_define("USE_TEXT")
+        cg.add_define("USE_BECA_BHT002_TEXT")
 
     manifest.to_code = to_code_testing
     manifest.dependencies = manifest.dependencies + [
         "climate",
         "tuya",
         "time",
+        "text",
     ]

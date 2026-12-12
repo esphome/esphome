@@ -18,3 +18,12 @@ climate:
     eco_temperature: 18
     switch_back_to_schedule: true
     heating_state_pin: ${heating_state_pin}
+
+text:
+  - platform: beca_bht002
+    workdays:
+      name: Workday schedule
+    saturday:
+      name: Saturday schedule
+    sunday:
+      name: Sunday schedule
