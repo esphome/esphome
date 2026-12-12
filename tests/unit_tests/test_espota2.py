@@ -1977,6 +1977,7 @@ def test_perform_ota_over_udp_device_error(
     ):
         espota2.perform_ota(mock_socket, None, io.BytesIO(bytes(size)), "test.bin")
     assert isinstance(exc.value, espota2.OTANetworkError) is udp_failure
+    assert getattr(exc.value, "transport", None) == ("udp" if udp_failure else None)
     udp.close.assert_called()
 
 
@@ -2253,7 +2254,7 @@ def test_perform_ota_over_udp_send_failure(
             mock_socket, None, io.BytesIO(bytes(size)), "test.bin", last_failed="tcp"
         )
     assert isinstance(exc.value, espota2.OTANetworkError) is retryable
-    assert isinstance(exc.value, espota2.OTADataNetworkError) is retryable
+    assert getattr(exc.value, "transport", None) == ("udp" if retryable else None)
 
 
 @pytest.mark.usefixtures("mock_time")
