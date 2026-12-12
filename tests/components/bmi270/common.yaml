@@ -1,3 +1,30 @@
+binary_sensor:
+  - platform: bmi270
+    bmi270_id: bmi270_motion
+    type: any_motion
+    name: "BMI270 Any motion"
+  - platform: bmi270
+    bmi270_id: bmi270_motion
+    type: no_motion
+    name: "BMI270 No motion"
+  - platform: bmi270
+    bmi270_id: bmi270_motion
+    type: significant_motion
+    name: "BMI270 Significant motion"
+  # The tap sensors load the legacy config file
+  - platform: bmi270
+    bmi270_id: bmi270_motion
+    type: single_tap
+    name: "BMI270 Single tap"
+  - platform: bmi270
+    bmi270_id: bmi270_motion
+    type: double_tap
+    name: "BMI270 Double tap"
+  - platform: bmi270
+    bmi270_id: bmi270_motion
+    type: triple_tap
+    name: "BMI270 Triple tap"
+
 sensor:
   - platform: bmi270
     bmi270_id: bmi270_motion
@@ -84,6 +111,28 @@ motion:
       x: y
       y: x
       z: -z
+    power_save_enabled: true
+    fifo_self_wakeup: false
+    any_motion_duration: 200ms
+    any_motion_threshold: 100
+    no_motion_duration: 100ms
+    no_motion_threshold: 70
+    significant_motion_duration: 5000ms
+    tap_threshold: 9
+    max_delay_between_taps: 650ms
+    min_delay_between_taps: 400ms
+    multi_tap_debounce: true
+    tap_axis: Z
+    interrupts:
+      any_motion: pin1
+      no_motion: pin2
+      significant_motion: [pin1, pin2]
+      tap: [pin1, pin2]
+    pin1_level: active_high
+    pin1_output_mode: open_drain
+    pin1_output_enabled: true
+    pin2_output_enabled: true
+    pin2_input_enabled: true
 
 button:
   - platform: template

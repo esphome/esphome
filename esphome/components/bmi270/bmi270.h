@@ -5,6 +5,7 @@
 #include "esphome/core/helpers.h"
 #include "esphome/components/i2c/i2c.h"
 #include "esphome/core/defines.h"
+#include <array>
 #ifdef USE_BMI270_BMM150
 #include "bmm150_aux.h"
 #endif
@@ -15,10 +16,12 @@ static constexpr uint8_t BMI270_REG_CHIP_ID = 0x00;
 static constexpr uint8_t BMI270_REG_STATUS = 0x03;
 static constexpr uint8_t BMI270_REG_DATA_8 = 0x0C;   // ACC_X LSB
 static constexpr uint8_t BMI270_REG_DATA_14 = 0x12;  // GYR_X LSB
+static constexpr uint8_t BMI270_REG_INT_STATUS_0 = 0x1C;
+static constexpr uint8_t BMI270_REG_FEAT_ACT = 0x20;  // ORIENT_ACT in the legacy file, WR_GEST_ACT in the standard one
 static constexpr uint8_t BMI270_REG_TEMP_0 = 0x22;
 static constexpr uint8_t BMI270_REG_TEMP_MSB = 0x23;
 
-// Accel, gyro, 10 unused bytes, then temperature: 0x0C to 0x23
+// Accel, gyro, sensor time, events, interrupt status, step counter, feature activity, then temperature: 0x0C to 0x23
 static constexpr uint8_t REG_READ_LEN = BMI270_REG_TEMP_MSB - BMI270_REG_DATA_8 + 1;
 
 static constexpr uint8_t BMI270_REG_PWR_CONF = 0x7C;
@@ -31,6 +34,40 @@ static constexpr uint8_t BMI270_REG_ACC_CONF = 0x40;
 static constexpr uint8_t BMI270_REG_ACC_RANGE = 0x41;
 static constexpr uint8_t BMI270_REG_GYR_CONF = 0x42;
 static constexpr uint8_t BMI270_REG_GYR_RANGE = 0x43;
+static constexpr uint8_t BMI270_REG_INT1_IO_CTRL = 0x53;
+static constexpr uint8_t BMI270_REG_INT2_IO_CTRL = 0x54;
+static constexpr uint8_t BMI270_REG_INT1_MAP_FEAT = 0x56;
+static constexpr uint8_t BMI270_REG_INT2_MAP_FEAT = 0x57;
+static constexpr uint8_t BMI270_REG_INT_MAP_DATA = 0x58;
+
+// Feature registers, paged through FEAT_PAGE
+static constexpr uint8_t BMI270_REG_FEAT_PAGE = 0x2F;
+static constexpr uint8_t BMI270_REG_SIGMO_1 = 0x34;
+static constexpr uint8_t BMI270_REG_SIGMO_2 = 0x3E;
+#ifdef USE_BMI270_LEGACY_CONFIG
+static constexpr uint8_t BMI270_LEGACY_PAGE_ANYMO = 0x01;
+static constexpr uint8_t BMI270_LEGACY_REG_ANYMO_1 = 0x36;
+static constexpr uint8_t BMI270_LEGACY_PAGE_NOMO = 0x01;
+static constexpr uint8_t BMI270_LEGACY_REG_NOMO_1 = 0x3A;
+static constexpr uint8_t BMI270_LEGACY_PAGE_SIGMO = 0x03;
+static constexpr uint8_t BMI270_PAGE_TAP_1_4 = 0x05;
+static constexpr uint8_t BMI270_REG_TAP_1 = 0x30;
+static constexpr uint8_t BMI270_REG_TAP_2 = 0x34;
+static constexpr uint8_t BMI270_REG_TAP_3 = 0x36;
+static constexpr uint8_t BMI270_REG_TAP_4 = 0x3E;
+static constexpr uint8_t BMI270_PAGE_TAP_5_6 = 0x06;
+static constexpr uint8_t BMI270_REG_TAP_5 = 0x30;
+static constexpr uint8_t BMI270_REG_TAP_6 = 0x34;
+static constexpr uint16_t BMI270_TAP_1_FILTERED_DATA = 0x08;
+static constexpr uint16_t BMI270_TAP_6_AXIS_MASK = 0x0003;
+#endif
+#ifdef USE_BMI270_STANDARD_CONFIG
+static constexpr uint8_t BMI270_STANDARD_PAGE_ANYMO = 0x01;
+static constexpr uint8_t BMI270_STANDARD_REG_ANYMO_1 = 0x3C;
+static constexpr uint8_t BMI270_STANDARD_PAGE_NOMO = 0x02;
+static constexpr uint8_t BMI270_STANDARD_REG_NOMO_1 = 0x30;
+static constexpr uint8_t BMI270_STANDARD_PAGE_SIGMO = 0x02;
+#endif
 
 static constexpr uint8_t BMI270_CHIP_ID_VALUE = 0x24;
 
@@ -122,10 +159,16 @@ enum BMI270AuxDevice : uint8_t {
 };
 #endif
 
-/// One of Bosch's feature config files; code generation picks it from the features configured
+/// One of Bosch's feature config files, and where it places the features both files have;
+/// code generation picks it from the features configured
 struct BMI270ConfigVariant {
   const uint8_t *file;  // PROGMEM
   uint16_t size;
+  uint8_t anymo_page;
+  uint8_t anymo_reg;  // ANYMO_1; ANYMO_2 follows it
+  uint8_t nomo_page;
+  uint8_t nomo_reg;  // NOMO_1; NOMO_2 follows it
+  uint8_t sigmo_page;
 };
 #ifdef USE_BMI270_STANDARD_CONFIG
 extern const BMI270ConfigVariant BMI270_STANDARD_VARIANT;
@@ -149,10 +192,33 @@ class BMI270Component final : public motion::MotionComponent, public i2c::I2CDev
   void set_aux_device_address(uint8_t address) { this->aux_device_address_ = address; }
   HUB_PUBLISHER(magnetometer, const bmm150::BMM150Data &)
 #endif
+#ifdef USE_BMI270_FEATURE_STATUS
+  // Called on every update with INT_STATUS_0 and the feature activity register
+  HUB_PUBLISHER(feature_status, uint8_t, uint8_t)
+#endif
+
+  // The two words of each feature's registers, worked out by code generation; zero leaves it off
+  void set_any_motion(uint16_t word1, uint16_t word2) { this->any_motion_ = {word1, word2}; }
+  void set_no_motion(uint16_t word1, uint16_t word2) { this->no_motion_ = {word1, word2}; }
+  void set_significant_motion(uint16_t word1, uint16_t word2) { this->significant_motion_ = {word1, word2}; }
+#ifdef USE_BMI270_LEGACY_CONFIG
+  /// enable holds the TAP_1 single, double and triple tap bits; zero leaves tap detection off
+  void set_tap(uint8_t enable, uint16_t threshold, uint16_t max_delay, uint16_t min_delay, uint16_t debounce,
+               uint8_t axis) {
+    this->tap_enable_ = enable;
+    this->tap_ = {threshold, max_delay, min_delay, debounce};
+    this->tap_axis_ = axis;
+  }
+#endif
+  void set_interrupt_map(uint8_t pin1, uint8_t pin2) { this->int_map_ = {pin1, pin2}; }
+  void set_int_io_ctrl(uint8_t pin1, uint8_t pin2) { this->int_io_ctrl_ = {pin1, pin2}; }
+  void set_pwr_conf(uint8_t pwr_conf) { this->pwr_conf_ = pwr_conf; }
 
  protected:
   bool update_data(motion::MotionData &data) override;
   bool load_config_file_();
+  bool write_feature_words_(uint8_t page, uint8_t reg1, uint8_t reg2, const std::array<uint16_t, 2> &words);
+  bool setup_features_();
 #ifdef USE_BMI270_BMM150
   // Returns the step that failed, or nullptr once the BMM150 is running
   const LogString *setup_magnetometer_();
@@ -164,6 +230,17 @@ class BMI270Component final : public motion::MotionComponent, public i2c::I2CDev
 #endif
 
   const BMI270ConfigVariant *variant_;
+  std::array<uint16_t, 2> any_motion_{};
+  std::array<uint16_t, 2> no_motion_{};
+  std::array<uint16_t, 2> significant_motion_{};
+#ifdef USE_BMI270_LEGACY_CONFIG
+  std::array<uint16_t, 4> tap_{};  // TAP_2 to TAP_5
+  uint8_t tap_enable_{0};
+  uint8_t tap_axis_{0};
+#endif
+  std::array<uint8_t, 2> int_map_{};
+  std::array<uint8_t, 2> int_io_ctrl_{};
+  uint8_t pwr_conf_{BMI270_PWR_CONF_FIFO_SELF_WAKEUP};
   BMI270AccelRange accel_range_{BMI270_ACCEL_RANGE_4G};
   BMI270AccelODR accel_odr_{BMI270_ACCEL_ODR_100};
   BMI270GyroRange gyro_range_{BMI270_GYRO_RANGE_2000};
