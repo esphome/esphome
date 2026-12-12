@@ -173,6 +173,7 @@ void LightState::apply_effect_and_transformer_() {
 #endif
 
     if (finished) {
+      const uint32_t caller_id_generation = this->transformer_caller_id_generation_;
       // if the transition has written directly to the output, current_values is outdated, so update it
       this->current_values = this->transformer_->get_target_values();
       this->transformer_->stop();
@@ -186,6 +187,7 @@ void LightState::apply_effect_and_transformer_() {
       }
 #endif
       this->target_state_reached_callback_.call();
+      this->clear_caller_id_(caller_id_generation);
 
       // Disable loop if idle (no transformer and no effect)
       this->disable_loop_if_idle_();
@@ -207,9 +209,11 @@ bool LightState::set_external_state(const LightColorValues &values) {
   if (this->next_write_ || this->transformer_ != nullptr) {
     return false;
   }
+  const uint32_t caller_id_generation = this->set_caller_id_(0);
   const bool had_effect = this->active_effect_index_ != 0;
   this->stop_effect_();  // schedules no write, unlike a call that sets effect 0
   if (!had_effect && values == this->remote_values && values == this->current_values) {
+    this->clear_caller_id_(caller_id_generation);
     return true;  // nothing new to tell
   }
   this->current_values = values;
@@ -218,6 +222,7 @@ bool LightState::set_external_state(const LightColorValues &values) {
   // automation run by the publish may change the light again, and its own call reports that
   this->target_state_reached_callback_.call();
   this->publish_state();
+  this->clear_caller_id_(caller_id_generation);
   return true;
 }
 
@@ -407,6 +412,7 @@ void LightState::stop_effect_() {
 
 void LightState::start_transition_(const LightColorValues &target, uint32_t length, bool set_remote_values) {
   this->transformer_ = this->output_->create_default_transition();
+  this->transformer_caller_id_generation_ = this->caller_id_generation_;
   this->transformer_->setup(this->current_values, target, length);
   this->set_transformer_remote_values_(target, set_remote_values);
   // Enable loop while transition is active
@@ -421,6 +427,7 @@ void LightState::start_flash_(const LightColorValues &target, uint32_t length, b
     end_colors = this->transformer_->get_start_values();
 
   this->transformer_ = make_unique<LightFlashTransformer>(*this);
+  this->transformer_caller_id_generation_ = this->caller_id_generation_;
   this->transformer_->setup(end_colors, target, length);
   this->set_transformer_remote_values_(target, set_remote_values);
   // Enable loop while flash is active

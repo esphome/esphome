@@ -78,6 +78,7 @@ void LightCall::perform() {
   LightColorValues v = this->validate_();
   // Any call counts as newer, even one that changes nothing
   this->parent_->called_ = true;
+  const uint32_t caller_id_generation = this->parent_->set_caller_id_(this->caller_id_);
   const bool publish = this->get_publish_();
 
   if (publish) {
@@ -178,6 +179,10 @@ void LightCall::perform() {
   }
   if (this->get_save_()) {
     this->parent_->save_remote_values_();
+  }
+  if (this->parent_->transformer_ == nullptr ||
+      this->parent_->transformer_caller_id_generation_ != caller_id_generation) {
+    this->parent_->clear_caller_id_(caller_id_generation);
   }
 }
 
@@ -299,7 +304,6 @@ LightColorValues LightCall::validate_() {
 
   // Create color values and validate+apply ranges in one step to eliminate duplicate checks
   auto v = this->parent_->remote_values;
-  v.caller_id = this->caller_id_;
   if (this->has_color_mode())
     v.set_color_mode(this->color_mode_);
   if (this->has_state())
