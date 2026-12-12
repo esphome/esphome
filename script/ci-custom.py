@@ -329,6 +329,8 @@ def highlight(s):
         # Shared C wire header (byte-identical with the co-processor firmware);
         # these are protocol constants and constexpr is C++-only.
         "esphome/components/esp32_hosted/esp_now_hosted_rpc.h",
+        # mbedTLS user config: its settings are preprocessor macros.
+        "esphome/espidf/psa_user_config.h",
     ],
 )
 def lint_no_defines(fname, match):
