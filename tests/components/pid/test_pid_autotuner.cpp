@@ -1,10 +1,8 @@
 #include <gtest/gtest.h>
 
-#include <chrono>
 #include <cmath>
 #include <memory>
 #include <numbers>
-#include <thread>
 #include <vector>
 
 #include "esphome/components/pid/pid_autotuner.h"
@@ -163,15 +161,14 @@ TEST(PIDAutotunerWait, WaitsSixMorePhasesWhenCheckFails) {
     }
   };
 
-  // Asymmetric half-periods (25 ms positive vs 5 ms negative) make the symmetry check fail.
+  // Seed asymmetric zero-crossing intervals so the symmetry check fails deterministically without sleeping.
+  tuner->frequency_detector_.zerocrossing_intervals = {100, 10};
   for (int cycle = 0; cycle < 15 && finished_phase == 0; cycle++) {
     step(1.0f);
-    std::this_thread::sleep_for(std::chrono::milliseconds(25));
     if (finished_phase != 0) {
       break;
     }
     step(-1.0f);
-    std::this_thread::sleep_for(std::chrono::milliseconds(5));
   }
 
   ASSERT_NE(first_enough_phase, 0u);
