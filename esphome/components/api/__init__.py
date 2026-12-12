@@ -593,9 +593,8 @@ def _action_strings(
     return strings
 
 
-def _validate_wizard(config: ConfigType) -> ConfigType:
+def _validate_wizard(config: ConfigType) -> None:
     wizard.final_validate(config)
-    return config
 
 
 FINAL_VALIDATE_SCHEMA = _validate_wizard
