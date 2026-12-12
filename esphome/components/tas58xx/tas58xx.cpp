@@ -364,7 +364,7 @@ void TAS58xx::write_dsp_() {
 #ifdef USE_TAS58XX_RAW_BIQUADS
   // The EQ follows the mixer, written by loop() one item per call at the fast loop rate
   if (this->mixer_written_ && this->eq_force_mute_) {
-    this->high_freq_.set(this->eq_pending_());
+    this->high_freq_.start();  // until loop() releases the forced mute
     this->enable_loop();
   }
 #endif

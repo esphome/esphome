@@ -295,6 +295,7 @@ TEST(TAS58xxRawBiquads, FailedReleaseKeepsTheHold) {
 
   amp.bus.fail_device_ctrl_2 = false;
   amp.amp.update();
+  EXPECT_TRUE(HighFrequencyLoopRequester::is_high_frequency());
   amp.loop_until_idle();
   EXPECT_FALSE(amp.amp.eq_force_mute());
   EXPECT_FALSE(amp.amp.status_has_warning());
