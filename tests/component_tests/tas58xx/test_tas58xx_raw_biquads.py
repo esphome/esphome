@@ -148,12 +148,21 @@ def test_no_boost_without_channel_is_both(entry: dict) -> None:
     assert audio_dac.raw_biquads(config)[0]["channel"] == "both"
 
 
-def test_boost_without_channel_is_an_error() -> None:
-    message = _error(_config({"coefficients": CUT}, {"coefficients": BOOST}))
+@pytest.mark.parametrize(
+    ("dac_mode", "advice"),
+    [
+        ("btl", "set channel: left or right (or both"),
+        ("pbtl", "set channel: left (or both"),
+    ],
+)
+def test_boost_without_channel_is_an_error(dac_mode: str, advice: str) -> None:
+    message = _error(
+        _config({"coefficients": CUT}, {"coefficients": BOOST}, dac_mode=dac_mode)
+    )
     assert message.startswith(
         "Raw biquad 2 has no channel: channel required on a filter that boosts (up to +"
     )
-    assert "set channel: left or right" in message
+    assert advice in message
 
 
 @pytest.mark.parametrize("channel", ["left", "right", "both"])
