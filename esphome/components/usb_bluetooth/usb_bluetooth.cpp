@@ -274,9 +274,9 @@ void USBBluetooth::send_command_(uint16_t opcode) {
 
 void USBBluetooth::submit_command_() {
   const uint16_t opcode = encode_uint16(this->command_[1], this->command_[0]);
-  this->command_queued_ = !this->command_allowed_.load(std::memory_order_acquire);
+  this->command_queued_ = !this->command_submittable_();
   if (this->command_queued_) {
-    // loop() submits it when an event allows a command again
+    // loop() submits it when an event allows a command again and the last control transfer has completed
     this->set_timeout(COMMAND_TIMEOUT_ID, COMMAND_TIMEOUT_MS, [this]() {
       ESP_LOGE(TAG, "Controller does not take HCI command 0x%04X", encode_uint16(this->command_[1], this->command_[0]));
       this->finish_probe_(false);
@@ -294,6 +294,8 @@ void USBBluetooth::submit_command_() {
           ESP_LOGW(TAG, "HCI command 0x%04X not taken (status %u)", opcode, status.error_code);
         }
         this->commands_in_flight_.fetch_sub(1, std::memory_order_acq_rel);
+        // A command queued behind this transfer can go now
+        this->enable_loop_soon_any_context();
       },
       this->command_);
   if (!sent) {
@@ -353,7 +355,7 @@ void USBBluetooth::loop() {
       }
     }
   }
-  if (this->command_queued_ && this->command_allowed_.load(std::memory_order_acquire)) {
+  if (this->command_queued_ && this->command_submittable_()) {
     work = true;
     this->submit_command_();
   }

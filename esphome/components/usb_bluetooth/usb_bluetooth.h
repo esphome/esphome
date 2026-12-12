@@ -60,6 +60,12 @@ class USBBluetooth final : public usb_host::USBClient {
   bool release_interface_();
   // Main loop.
   void send_command_(uint16_t opcode);
+  // The controller takes a command and the last one has left endpoint 0. Without the second check, a
+  // controller that answers before the control transfer completes lets commands pile up in transfer slots.
+  bool command_submittable_() const {
+    return this->command_allowed_.load(std::memory_order_acquire) &&
+           this->commands_in_flight_.load(std::memory_order_acquire) == 0;
+  }
   // Main loop: submit command_, or leave it queued while the controller takes no command
   void submit_command_();
   void handle_command_complete_(const uint8_t *ret, size_t len);
