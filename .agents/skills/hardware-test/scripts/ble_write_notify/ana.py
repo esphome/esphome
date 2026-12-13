@@ -1,0 +1,87 @@
+"""ana.py LABEL...: counts from LABEL-cen.txt and LABEL-peri.txt; exits 1 on a crash line or no peripheral write."""
+
+from collections import Counter
+from pathlib import Path
+import re
+import sys
+
+PATTERNS = {
+    "client 'Characteristic not found'": "esp32_ble_client.*Characteristic not found",
+    "client 'Write to handle 0x0000 failed'": "Write to handle 0x0000 failed",
+    "client other write failed": r"Write to handle 0x(?!0000)[0-9a-f]+ failed",
+    "write action not found": "ble_write_action.*was not found",
+    "write action 'not connected'": "Cannot write to BLE characteristic - not connected",
+    "binary output not found": "ble_binary_output.*was not found",
+    "binary output 'Not connected'": "Not connected to BLE client",
+    "on_connect": "CLI on_connect",
+    "on_disconnect": "CLI on_disconnect",
+    "sensor values": "CLI notif value",
+    "anova 'Not an Anova'": "Not an Anova",
+    "anova poll incomplete": "Poll cycle incomplete",
+    "anova units": "Anova units is",
+    "crash": r"Guru|panic|abort\(\)|Backtrace|rst:0x|LoadProhibited|StoreProhibited",
+    "write chain done": "chain done",
+    "W Missing chain done": "W Missing chain done",
+}
+WRITE = re.compile(
+    r"SRV WRITE handle=(0x[0-9a-f]+) type=(\w+) len=\d+ prep=\d data=([0-9A-F ]*)"
+)
+HANDLE = re.compile(r"handle=(0x[0-9a-f]+)")
+
+
+def by_handle(lines: list[str], marker: str) -> dict[str, int]:
+    return dict(Counter(HANDLE.search(ln)[1] for ln in lines if marker in ln))
+
+
+def main(labels: list[str]) -> int:
+    rc = 0
+    for n in labels:
+        cen = (
+            Path(f"{n}-cen.txt")
+            .read_text(encoding="utf-8", errors="replace")
+            .splitlines()
+        )
+        peri = (
+            Path(f"{n}-peri.txt")
+            .read_text(encoding="utf-8", errors="replace")
+            .splitlines()
+        )
+        c: Counter[str] = Counter()
+        writes: Counter[tuple[str, ...]] = Counter()
+        for ln in peri:
+            if m := WRITE.search(ln):
+                writes[(m[1], m[2], m[3].strip())] += 1
+            c["peri connects"] += "SRV CONNECT" in ln
+            c["peri anova replies"] += "ANOVA reply" in ln
+            c["peri FFE1 marker notifies"] += "FFE1 other write" in ln
+        for k, p in PATTERNS.items():
+            c[k] = sum(1 for ln in cen if re.search(p, ln))
+        wce = Counter(
+            re.search(r"handle=(0x[0-9a-f]+) status=(\d+)", ln).groups()
+            for ln in cen
+            if "WRITE_CHAR_EVT" in ln
+        )
+        hlp = Counter(
+            re.sub(r"^\[[^]]*\]\[I\]\[helper:\d+\]: ", "", ln)
+            for ln in cen
+            if "HLP " in ln
+        )
+        print(f"===== {n}")
+        for k, v in c.items():
+            print(f"  {k}: {v}")
+        print("  REG_FOR_NOTIFY by handle:", by_handle(cen, "REG_FOR_NOTIFY handle"))
+        print("  NOTIFY by handle:", by_handle(cen, "CLI NOTIFY handle"))
+        print("  WRITE_CHAR_EVT (handle,status):", dict(wce))
+        print("  helper lines:", dict(hlp))
+        print("  peripheral writes:")
+        for k, v in sorted(writes.items()):
+            print(f"    {k}: {v}")
+        if c["crash"] or not writes:
+            print(
+                f"FAIL {n}: {c['crash']} crash lines, {sum(writes.values())} peripheral writes"
+            )
+            rc = 1
+    return rc
+
+
+sys.exit(main(sys.argv[1:]))

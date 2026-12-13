@@ -129,3 +129,4 @@ One file per component, named after it:
 - [`sht3xd.md`](sht3xd.md): two SHT3x on a fake I2C bus: soft reset busy window, heater, disconnects and a seeded soak; real chip timing after a reset
 - [`pcm1863.md`](pcm1863.md): PCM1863 audio ADC on a fake I2C bus, setup writes, select and mic gain with NACK and reboot scenarios
 - [`sy6970.md`](sy6970.md): SY6970 and BQ25896 chargers on a fake I2C bus, status and ADC decode through a scripted timeline
+- [`ble_client.md`](ble_client.md): ble_client writes and notifications by handle against a logging GATT server, write_char and find_char_handle, peripheral restart and drop
