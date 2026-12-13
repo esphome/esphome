@@ -13,6 +13,6 @@ pkill -f "[s]erial_capture.py $P "; sleep 1
 rm -f "$O/$N-serial.txt"
 $PY "$R/../serial_capture.py" "$P" "$S" "$O/$N-serial.txt" --baud "$B" --reset > /dev/null ||
   { echo "capture failed (nothing received on $P)"; exit 1; }
-D=$(grep -a -c DONE "$O/$N-serial.txt")
+D=$(grep -a -c -E '\[mark(:[0-9]+)?\]: DONE([^A-Za-z0-9_]|$)' "$O/$N-serial.txt")
 $PY "$K/ana.py" "$O/$N-serial.txt" | tee "$O/$N-ana.txt" || { echo "ana.py failed"; exit 1; }
 [ "$D" = 1 ] || { echo "INCOMPLETE: $D DONE lines (want 1); raise SECS or look for a reboot"; exit 1; }

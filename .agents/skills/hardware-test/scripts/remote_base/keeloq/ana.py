@@ -1,7 +1,8 @@
 """ana.py SERIAL: per MARK case, frames sent and KeeLoq triggers per receiver, with the decoded fields.
 
-Prints `case sent kq wide all dumper fields` and checks for reboots (boot banner after the first MARK) and DONE;
-exits 1 when a reboot is seen or there is not exactly one DONE.
+Prints `case sent kq wide all dumper fields`, with every distinct decoded-field combination, and checks for reboots
+(boot banner after the first MARK) and the `[mark]: DONE` line; exits 1 when a reboot is seen or there is not
+exactly one DONE.
 Other-protocol cases (o_*) are summed into one `others` row as well.
 """
 
@@ -12,6 +13,8 @@ import sys
 
 MARK = re.compile(r"MARK (\S+)")
 TRIG = re.compile(r"TRIG (\w+) (enc=\S+ addr=\S+ cmd=\S+ vlow=\S+ rep=\S+ suffix=\S+)")
+# Only the `ESP_LOGI("mark", "DONE")` line; genrun.sh greps the same pattern.
+DONE = re.compile(r"\[mark(:[0-9]+)?\]: DONE([^A-Za-z0-9_]|$)")
 
 
 def main() -> None:
@@ -35,7 +38,7 @@ def main() -> None:
             or "Running through setup" in line
         ):
             boots += 1
-        if "DONE" in line and "[mark" in line or line.rstrip().endswith("DONE"):
+        if DONE.search(line):
             done += 1
         if m := MARK.search(line):
             seg = m.group(1)
@@ -65,9 +68,11 @@ def main() -> None:
             for k in ("kq", "wide", "all"):
                 tot[k] += t[k]
             tot["dump"] += dumper[c]
-        f = "; ".join(f"{k} x{v}" for k, v in fields[c].most_common(4))
+        f = "; ".join(f"{k} x{v}" for k, v in fields[c].most_common())
         if c.startswith("o_"):
-            f = " ".join(f"{k}:{v}" for k, v in other[c].most_common(3))
+            f = " ".join(f"{k}:{v}" for k, v in other[c].most_common()) + (
+                f" | {f}" if f else ""
+            )
         print(
             f"{c:14} {sent[c]:4} {t['kq']:4} {t['wide']:4} {t['all']:4} {dumper[c]:4}  {f}"
         )
