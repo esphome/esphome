@@ -709,12 +709,14 @@ void load_ble_event(BLEEvent *event, esp_gatts_cb_event_t e, esp_gatt_if_t i, es
 }
 #endif
 
+void ESP32BLE::count_dropped_event_() { global_ble->ble_events_.increment_dropped_count(); }
+
 template<typename... Args> void enqueue_ble_event(Args... args) {
   // Allocate an event from the pool
   BLEEvent *event = global_ble->ble_event_pool_.allocate();
   if (event == nullptr) {
     // No events available - queue is full or we're out of memory
-    global_ble->ble_events_.increment_dropped_count();
+    ESP32BLE::count_dropped_event_();
     return;
   }
 
@@ -742,7 +744,7 @@ void ESP32BLE::gap_event_handler(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_pa
     // Scanning events - used by esp32_ble_tracker
     case ESP_GAP_BLE_SCAN_RESULT_EVT:
       if (global_ble->ble_events_.size() >= SCAN_RESULT_QUEUE_LIMIT) {
-        global_ble->ble_events_.increment_dropped_count();
+        ESP32BLE::count_dropped_event_();
         return;
       }
       [[fallthrough]];
