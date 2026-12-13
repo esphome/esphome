@@ -1,5 +1,6 @@
 #include "fujitsu_general.h"
 #include "esphome/components/climate_ir/climate_ir.h"
+#include "esphome/core/helpers.h"
 
 namespace esphome::fujitsu_general {
 
