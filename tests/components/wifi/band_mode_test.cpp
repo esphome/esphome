@@ -3,6 +3,8 @@
 #include "esphome/components/wifi/band_mode.h"
 #include "host_hooks.h"
 
+#ifdef USE_WIFI_BAND_MODE_SELECT
+
 namespace esphome::wifi::testing {
 namespace {
 
@@ -60,3 +62,5 @@ TEST(WiFiBandModeTest, InitialAutoCallbackCanEnableWiFi) {
 
 }  // namespace
 }  // namespace esphome::wifi::testing
+
+#endif  // USE_WIFI_BAND_MODE_SELECT
