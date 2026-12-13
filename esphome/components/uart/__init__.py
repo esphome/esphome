@@ -892,8 +892,12 @@ def _settings_source(uart_id: ID) -> ID | None:
 
 
 def apply_inherited_settings(var: cg.MockObj, uart_id: ID) -> None:
-    """Give var the baud rate, data bits, parity and stop bits of the UART that inherit_settings() named for uart_id."""
-    source_id = _settings_source(uart_id)
+    """Give var the baud rate, data bits, parity and stop bits of the UART that inherit_settings() named for uart_id.
+
+    inherit_settings() must have been called for uart_id first.
+    """
+    if (source_id := _settings_source(uart_id)) is None:
+        raise ValueError(f"inherit_settings() was not called for UART '{uart_id}'")
     source = CORE.config.get_config_for_path(
         CORE.config.get_path_for_id(source_id)[:-1]
     )
@@ -1087,11 +1091,14 @@ def claim_exclusive(
             [conf_key],
         )
     used.add(uart_id)
+    if scan_keys is None:
+        scan_keys = (CONF_UART_ID, conf_key)
     # Grouped CI builds share buses, like final_validate_device_schema()'s pin check.
-    if not CORE.testing_mode:
+    # An empty scan_keys skips the scan: subtree_references_uart() would fall back to uart_id.
+    if scan_keys and not CORE.testing_mode:
         for domain, domain_conf in full_config.items():
             if domain != owner and subtree_references_uart(
-                domain_conf, uart_id, *(scan_keys or (CONF_UART_ID, conf_key))
+                domain_conf, uart_id, *scan_keys
             ):
                 raise cv.Invalid(
                     f"The UART '{uart_id}' is also used by '{domain}'. "

@@ -105,3 +105,11 @@ def test_inherited_settings_are_applied_from_the_source(
         "link->set_stop_bits(1);",
         "link->set_parity(uart::UART_CONFIG_PARITY_EVEN);",
     ]
+
+
+def test_inherited_settings_need_a_registered_source(
+    set_core_config: SetCoreConfigCallable,
+) -> None:
+    set_core_config(PlatformFramework.ESP32_IDF, full_config=_full_config())
+    with pytest.raises(ValueError, match="inherit_settings\\(\\) was not called"):
+        uart.apply_inherited_settings(cg.MockObj("link", "->"), ID("copy"))
