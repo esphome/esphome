@@ -89,12 +89,12 @@ void BluetoothProxy::setup() {
 #endif
 }
 
-#if defined(USE_BLUETOOTH_PROXY_ADVERTISEMENT_FILTER) && defined(ESPHOME_LOG_HAS_VERY_VERBOSE)
-// Avoids a 64-bit printf conversion
-static const char *address_to_str(uint64_t address, char (&buf)[MAC_ADDRESS_PRETTY_BUFFER_SIZE]) {
+#ifdef ESPHOME_LOG_HAS_VERY_VERBOSE
+// Avoids a 64-bit printf conversion; returns the end of the written MAC
+static char *append_address(char *p, uint64_t address) {
   uint8_t mac[MAC_ADDRESS_SIZE];
   ble_device_base::uint64_to_mac_msb_first(address, mac);
-  return format_mac_addr_upper(mac, buf);
+  return format_mac_addr_upper(mac, p) + MAC_ADDRESS_PRETTY_BUFFER_SIZE - 1;
 }
 #endif
 
@@ -109,7 +109,8 @@ void BluetoothProxy::on_raw_advertisement_(const ble_device_base::RawAdvertiseme
   if (this->advertisement_filter_.is_set() && !this->advertisement_filter_.invoke(raw)) {
 #ifdef ESPHOME_LOG_HAS_VERY_VERBOSE
     char addr_buf[MAC_ADDRESS_PRETTY_BUFFER_SIZE];
-    ESP_LOGVV(TAG, "Filtered %s", address_to_str(raw.address, addr_buf));
+    append_address(addr_buf, raw.address);
+    ESP_LOGVV(TAG, "Filtered %s", addr_buf);
 #endif
     return;
   }
@@ -169,6 +170,7 @@ void BluetoothProxy::handle_gatt_not_connected_(uint64_t address, uint16_t handl
 }
 #endif
 
+#if ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_VERBOSE
 void BluetoothProxy::log_advertisement_flush_(bool sent) {
   if (sent) {
 #ifdef ESPHOME_LOG_HAS_VERY_VERBOSE
@@ -178,9 +180,7 @@ void BluetoothProxy::log_advertisement_flush_(bool sent) {
     char *p = line;
     for (uint16_t i = 0; i < this->response_.advertisements_len; i++) {
       const auto &adv = this->response_.advertisements[i];
-      uint8_t mac[MAC_ADDRESS_SIZE];
-      ble_device_base::uint64_to_mac_msb_first(adv.address, mac);
-      p = format_mac_addr_upper(mac, p) + MAC_ADDRESS_PRETTY_BUFFER_SIZE - 1;
+      p = append_address(p, adv.address);
       *p++ = '/';
       p = int8_to_str(p, static_cast<int8_t>(adv.rssi));
       *p++ = ' ';
@@ -193,6 +193,7 @@ void BluetoothProxy::log_advertisement_flush_(bool sent) {
     ESP_LOGV(TAG, "Batch of %u BLE advertisements dropped, TCP buffer full", this->response_.advertisements_len);
   }
 }
+#endif
 
 void BluetoothProxy::dump_config() {
   // Print configured facts. dump_config runs right after setup, before the
