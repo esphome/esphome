@@ -31,7 +31,7 @@ namespace esphome::logger {
  *
  * Design:
  * - Variable-size messages with header + text stored contiguously
- * - FreeRTOS ring buffer handles synchronization internally
+ * - The ring buffer synchronizes the reader with writers; writer_lock_ orders the writers
  * - Atomic counter for fast has_messages() check without ring buffer lock
  */
 class TaskLogBuffer {
