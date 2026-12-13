@@ -69,10 +69,11 @@ TEST_F(WiFiRetryPhaseTest, HiddenRetryKeepsThePinnedBssidAndChannel) {
   EXPECT_EQ(host_hooks.last_connect.get_channel(), 6);
 }
 
-TEST_F(WiFiRetryPhaseTest, ExplicitHiddenNetworkKeepsThePinnedBssid) {
+TEST_F(WiFiRetryPhaseTest, ExplicitHiddenNetworkKeepsThePinnedBssidAndChannel) {
   WiFiAP ap = make_ap("home");
   ap.set_hidden(true);
   ap.set_bssid(BSSID_A);
+  ap.set_channel(6);
   this->add_network_(ap);
 
   this->wifi_.start();
@@ -80,6 +81,7 @@ TEST_F(WiFiRetryPhaseTest, ExplicitHiddenNetworkKeepsThePinnedBssid) {
   ASSERT_EQ(host_hooks.connects, 1);
   ASSERT_TRUE(host_hooks.last_connect.has_bssid());
   EXPECT_EQ(host_hooks.last_connect.get_bssid(), BSSID_A);
+  EXPECT_EQ(host_hooks.last_connect.get_channel(), 6);
 }
 
 TEST_F(WiFiRetryPhaseTest, PinnedBssidMissingFromScanRestartsAtOnce) {
