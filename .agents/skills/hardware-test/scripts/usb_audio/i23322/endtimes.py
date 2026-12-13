@@ -10,10 +10,12 @@ sys.path.insert(0, str(Path(__file__).parent))
 from devlog import lines  # noqa: E402
 
 start = None
+ends = 0
 for t, text in lines(sys.argv[1]):
     if "Stream ended" in text or (
         "speaker_source_media_player" in text and "IDLE" in text
     ):
+        ends += 1
         # a second end line seconds later means the first never reached Stopped
         if start is not None and (t - start).total_seconds() > 5:
             print(f"{start:%H:%M:%S.%f} end -> NO STOP before the next stream end")
@@ -29,3 +31,7 @@ for t, text in lines(sys.argv[1]):
         print("   ", text[:150])
 if start is not None:
     print(f"{start:%H:%M:%S.%f} end -> NO STOP by the end of the capture")
+# an empty or wrong capture must not read as "no NO STOP lines"
+print(f"{ends} stream end lines")
+if not ends:
+    sys.exit("no stream end in the capture")

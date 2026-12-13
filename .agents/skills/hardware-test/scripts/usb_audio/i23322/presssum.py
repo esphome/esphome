@@ -47,6 +47,8 @@ for i, (t0, text) in enumerate(L):
     late = [n for dt, n, _ in taken if dt >= 1.5]
     flowing = late[-1] > late[-2] if len(late) >= 2 else None
     rows.setdefault(m[1], []).append((notes, flowing, [s for _, _, s in taken]))
+if not rows:
+    sys.exit("no uacase press markers in the capture")
 for kind, rs in rows.items():
     print(
         f"== {kind}: {len(rs)} presses, playback flowing again 2-3 s later in {sum(f is True for _, f, _ in rs)}"
