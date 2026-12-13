@@ -2,7 +2,8 @@
 
 usage: norreplay.py LOG [MEM_SIZE]
 Prints the expected r1/r2 CRC after each case's OP lines next to the device's MEMCRC/DRVCRC lines and exits 1 on
-a mismatch, when the log has no CRC lines or when it has no ALLDONE line (a cut-short run). The image starts
+a mismatch, when the log has no CRC lines, when it has no ALLDONE line (a cut-short run), or when the run
+reported a crash or a failed check (ALLDONE crashes/total_fails above 0 or a "RES ... FAIL" line). The image starts
 erased (0xFF) at case 0 (a fresh start); p_fs (64 KiB .. 1 MiB + 64 KiB) is left out.
 """
 
@@ -15,6 +16,8 @@ FS_LO, FS_HI = 16 * 4096, 272 * 4096
 OP_RE = re.compile(r"OP ([PCE]) ([0-9A-F]{6}) (\d+)(?: (\d+))?")
 CRC_RE = re.compile(r"(MEMCRC|DRVCRC) c(\d+) r1=([0-9A-F]{8}) r2=([0-9A-F]{8})")
 CASE_RE = re.compile(r"CASE (\d+) start")
+DONE_RE = re.compile(r"ALLDONE crashes=(\d+) total_fails=(\d+)")
+FAIL_RE = re.compile(r"RES c\d+ (\S+) FAIL")
 
 
 def pat(a: int, seed: int) -> int:
@@ -29,15 +32,19 @@ def main() -> int:
     size = int(sys.argv[2]) if len(sys.argv) > 2 else 8 * 1024 * 1024
     img = bytearray(b"\xff" * size)
     bad = compared = 0
-    done = False
+    done = None
+    res_fails: list[str] = []
     for line in (
         Path(sys.argv[1]).read_text(encoding="utf-8", errors="replace").splitlines()
     ):
         # the file log tail echoed to serial may hold old OP and CASE lines
         if "LOGTAIL" in line:
             continue
-        done = done or "ALLDONE" in line
-        if m := CASE_RE.search(line):
+        if m := DONE_RE.search(line):
+            done = (int(m.group(1)), int(m.group(2)))
+        elif m := FAIL_RE.search(line):
+            res_fails.append(m.group(1))
+        elif m := CASE_RE.search(line):
             if m.group(1) == "0":
                 img = bytearray(b"\xff" * size)
         elif m := OP_RE.search(line):
@@ -62,11 +69,18 @@ def main() -> int:
     if not compared:
         print("REPLAY no MEMCRC/DRVCRC lines found")
         return 1
-    if not done:
+    if done is None:
         print("REPLAY no ALLDONE line: the run did not finish")
         return 1
-    print("REPLAY", "OK" if bad == 0 else f"{bad} MISMATCH")
-    return 1 if bad else 0
+    problems = []
+    if bad:
+        problems.append(f"{bad} CRC MISMATCH")
+    if res_fails:
+        problems.append(f"{len(res_fails)} RES FAIL lines ({' '.join(res_fails)})")
+    if done != (0, 0):
+        problems.append(f"ALLDONE crashes={done[0]} total_fails={done[1]}")
+    print("REPLAY", "FAIL: " + "; ".join(problems) if problems else "OK")
+    return 1 if problems else 0
 
 
 if __name__ == "__main__":

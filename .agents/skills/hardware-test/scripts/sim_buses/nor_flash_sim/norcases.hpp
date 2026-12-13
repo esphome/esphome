@@ -76,7 +76,8 @@ inline void case0() {
   // H: files on littlefs
   write_a_files();
   check_a_files("fs_read_a");
-  NOR->sync();
+  StorageError se = NOR->sync();
+  res("sync_before_crc", OKE(se), "%s", err(se));
   crcs(true);
 }
 
@@ -167,7 +168,8 @@ inline void case1_after_stuck() {
     res("fs_works_after_remount", fw2, "mount=%s", ferr(m));
   }
   check_a_files("fs_a_after_stuck");
-  NOR->sync();
+  StorageError se = NOR->sync();
+  res("sync_before_crc", OKE(se), "%s", err(se));
   crcs(false);
 }
 
