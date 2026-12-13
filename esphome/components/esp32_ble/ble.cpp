@@ -54,7 +54,6 @@ namespace esphome::esp32_ble {
 
 ESPHOME_LOG_TAG(TAG, "esp32_ble");
 
-// Events handled per loop() pass; the rest wait for the next pass
 static constexpr uint8_t MAX_EVENTS_PER_LOOP = 32;
 
 #ifdef USE_ESP32_BLE_TERMINATE_PATCH
@@ -639,7 +638,7 @@ void ESP32BLE::loop() {
 
   // Log dropped events - only reachable when events were processed.
   // Drops only occur when the queue is full, and only this loop drains it,
-  // so if pop() returned nullptr above we can skip this check (saves a memw).
+  // so if the first pop() returned nullptr above we can skip this check (saves a memw).
   uint16_t dropped = this->ble_events_.get_and_reset_dropped_count();
   if (dropped > 0) {
     ESP_LOGW(TAG, "Dropped %u BLE events due to buffer overflow", dropped);
