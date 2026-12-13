@@ -80,8 +80,9 @@ the timeout, 404, refused and unreachable cases need an `OIE` and no finish, the
 and no case may leak validators), the longest loop gap, `already` (`Image already being updated`), `next` (`URL
 changed during an update`) and `leaks` (a request that carried another file's validators). `run.sh NAME FLOW...` (env
 `TREE`, `PORT`, `HOST_IP`; names starting `oih` build `heap1.yaml`) compiles and flashes over serial, captures the
-whole run into `out-NAME/`, counts resets, boots and panics, and exits 1 when a case, a `FAIL` line, a soak image or
-a validator check failed; `win.py out-NAME/serial.txt` gives the longest `took a long time` per switch.
+whole run into `out-NAME/`, counts resets, boots and panics, and exits 1 when a case, a `FAIL` line (two images not
+showing c24/c25, a periodic run with no finish or an `OIE`, a heap round where a download never ended), a soak image
+or a validator check failed; `win.py out-NAME/serial.txt` gives the longest `took a long time` per switch.
 
 - Without `buffer_size`, online_image allocates 64 KB per image, so three images do not fit a classic ESP32 without
   PSRAM. With 4 KB buffers a third PNG decoder still fails to allocate (PNGLE) while two others hold theirs, and a

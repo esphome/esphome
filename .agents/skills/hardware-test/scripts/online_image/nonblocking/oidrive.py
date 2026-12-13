@@ -391,14 +391,19 @@ async def flow_func() -> None:
     await D.call("seturl", which=1, url=u("b1000/c25.png"))
     fa = await D.wait(m, r"OI[FE] a .*", 15)
     fb = await D.wait(m, r"OI[FE] b .*", 15)
+    sa, sb = (
+        file_for_px(g.group(1))
+        if f and (g := re.search(r"px=(\w+)", f[-1][1]))
+        else "-"
+        for f in (fa, fb)
+    )
     say(
-        "two images: a="
+        ("" if (sa, sb) == ("c24.png", "c25.png") else "FAIL ")
+        + "two images: a="
         + "; ".join(x[1][-60:] for x in fa)
         + " | b="
         + "; ".join(x[1][-60:] for x in fb)
-        + f" | a shown {file_for_px(re.search(r'px=(\w+)', fa[-1][1]).group(1)) if fa and 'px=' in fa[-1][1] else '-'}"
-        + f" b shown {file_for_px(re.search(r'px=(\w+)', fb[-1][1]).group(1)) if fb and 'px=' in fb[-1][1] else '-'}"
-        + f" requests {len(reqs_since(t))}"
+        + f" | a shown {sa} b shown {sb} requests {len(reqs_since(t))}"
     )
     await flow_periodic()
 
@@ -408,14 +413,17 @@ async def flow_periodic() -> None:
     await asyncio.sleep(1.5)
     m, t = D.mark(), now()
     await D.call("seturl", which=2, url=u("c26.png"))
-    await D.wait(m, r"OI[FE] c", 10)
+    if not await D.wait(m, r"OI[FE] c", 10):
+        say("FAIL periodic: first c26 fetch never ended")
     await D.call("periodic", enable=True)
     await asyncio.sleep(31)
     await D.call("periodic", enable=False)
     await asyncio.sleep(4)
     rs = reqs_since(t)
+    bad = not D.since(m, r"OIF c") or D.since(m, r"OIE c")
     say(
-        f"periodic 30 s: requests {len(rs)} codes {[r['code'] for r in rs]} finished {len(D.since(m, r'OIF c'))} "
+        ("FAIL " if bad else "")
+        + f"periodic 30 s: requests {len(rs)} codes {[r['code'] for r in rs]} finished {len(D.since(m, r'OIF c'))} "
         f"cached {len(D.since(m, r'OIF c cached=1'))} errors {len(D.since(m, r'OIE c'))} "
         f"gaps {[int(x[2].group(1)) for x in D.since(m, r'OI[FE] c.*gap=(\d+)')]}"
     )
@@ -445,7 +453,9 @@ async def flow_heap(imgs: int, length: int) -> None:
         got = await D.wait(m, r"OI[FE] ", 20, count=imgs)
         await asyncio.sleep(4)
         m2 = D.mark()
-        say(f"round {rnd_ + 1}: ended {len(got)} heap {await heap_after(m2)}")
+        say(
+            f"{'FAIL ' if len(got) < imgs else ''}round {rnd_ + 1}: ended {len(got)} heap {await heap_after(m2)}"
+        )
 
 
 async def flow_soak() -> None:
