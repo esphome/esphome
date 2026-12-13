@@ -726,9 +726,8 @@ void SchTest::idle_resched() {
   const uint32_t t = millis();
   if (this->idle_mode_ == 2) {
     ESP_LOGI(TAG, "IDLE destructor ran %u ms after the cancel", (unsigned) (t - this->idle_t_));
-  } else {
-    this->idle_t_ = t;
   }
+  this->idle_t_ = t;
   this->set_timeout("idle2s", 2000, [this]() {
     ESP_LOGI(TAG, "IDLE mode=%u n=%u late_ms=%d", (unsigned) this->idle_mode_, (unsigned) this->idle_n_,
              (int) (millis() - this->idle_t_) - 2000);
@@ -743,7 +742,9 @@ void SchTest::idle_resched() {
 void SchTest::idle_trigger_() {
   if (this->idle_mode_ == 2) {
     this->set_timeout("idletrig", 700, [this]() {
-      this->set_timeout("idlecv", 10000, [this, sp = std::make_shared<IdleResched>(this)]() { this->case_bad_++; });
+      // longer than the loop interval, so loop() cancels it before it can run
+      this->set_timeout("idlecv", this->idle_loop_ms_ + 10000,
+                        [this, sp = std::make_shared<IdleResched>(this)]() { this->case_bad_++; });
       this->idle_cancel_pending_ = true;  // cancelled from loop(), outside the scheduler pass
     });
     return;
@@ -767,12 +768,14 @@ void SchTest::loop() {
   const uint32_t up = now - this->setup_ms_;
   switch (this->phase_) {
     case 0:
-      if (this->idle_loop_ms_ != 0 && up >= 8000) {
-        ESP_LOGI(TAG, "IDLE start loop_interval=%u mode=%u", (unsigned) this->idle_loop_ms_,
-                 (unsigned) this->idle_mode_);
-        App.set_loop_interval(this->idle_loop_ms_);
-        this->idle_trigger_();
-        this->phase_ = 99;  // no phase runs after this
+      if (this->idle_loop_ms_ != 0) {
+        if (up >= 8000) {
+          ESP_LOGI(TAG, "IDLE start loop_interval=%u mode=%u", (unsigned) this->idle_loop_ms_,
+                   (unsigned) this->idle_mode_);
+          App.set_loop_interval(this->idle_loop_ms_);
+          this->idle_trigger_();
+          this->phase_ = 99;  // no phase runs after this
+        }
         break;
       }
       if (up + 3000 >= this->start_ms_) {

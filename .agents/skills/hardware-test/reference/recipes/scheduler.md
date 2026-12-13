@@ -97,9 +97,10 @@ builds that deadlock in the loop; they are rejected (logged) while a case runs o
   destructor fired up to one loop interval late. `idle_loop_ms: 5000` runs only that check, 8 s after boot: ten
   rounds of a 700 ms timer whose capture's destructor schedules a 2 s timer, each logged as
   `IDLE mode=<m> n=<n> late_ms=<ms>`, then `IDLEDONE`. `idle_mode: 1` destroys the capture after its timer ran;
-  `idle_mode: 2` cancels a 10 s timer from `loop()` and also logs how long after the cancel the destructor ran. Like
-  the `rx` cases it needs #23428 on ESP32 and host: without it the first destructor deadlocks the loop (seen on a
-  dev host build right after `IDLE destructor ran ... after the cancel`).
+  `idle_mode: 2` cancels a long timer from `loop()` and also logs how long after the cancel the destructor ran. Add
+  `interval: !remove` to the run's config: the 2 s and 5 s intervals in `common.yaml` wake the loop and hide a late
+  timer. Like the `rx` cases it needs #23428 on ESP32 and host: without it the first destructor deadlocks the loop
+  (seen on a dev host build right after `IDLE destructor ran ... after the cancel`).
 
 ## Heap low-water under MQTT bursts and boxed callbacks (#23428)
 
