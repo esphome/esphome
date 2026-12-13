@@ -14,9 +14,9 @@ SonoffD1Output = sonoff_d1_ns.class_(
 )
 
 CONFIG_SCHEMA = (
-    light.BRIGHTNESS_ONLY_LIGHT_SCHEMA.extend(
+    light.light_schema(SonoffD1Output, light.LightType.BRIGHTNESS_ONLY)
+    .extend(
         {
-            cv.GenerateID(CONF_OUTPUT_ID): cv.declare_id(SonoffD1Output),
             cv.Optional(CONF_USE_RM433_REMOTE, default=False): cv.boolean,
             cv.Optional(CONF_MIN_VALUE, default=0): cv.int_range(min=0, max=100),
             cv.Optional(CONF_MAX_VALUE, default=100): cv.int_range(min=0, max=100),
