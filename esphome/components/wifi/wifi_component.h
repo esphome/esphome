@@ -5,7 +5,6 @@
 #include "esphome/components/network/ip_address.h"
 #ifdef USE_WIFI_BAND_MODE_SELECT
 #include "esphome/components/select/select.h"
-#include "band_mode.h"
 #endif
 #include "esphome/core/automation.h"
 #include "esphome/core/component.h"
@@ -489,9 +488,6 @@ static constexpr uint32_t AP_DEAUTH_RETRY_TIMEOUT_ID = 2;
 #if USE_NETWORK_IPV6 && (USE_NETWORK_MIN_IPV6_ADDR_COUNT > 0)
 static constexpr uint32_t IPV6_RECOUNT_TIMEOUT_ID = 3;
 #endif
-#ifdef USE_WIFI_BAND_MODE_SELECT
-static constexpr uint32_t BAND_MODE_ROLLBACK_ID = 4;
-#endif
 
 /// This component is responsible for managing the ESP WiFi interface.
 class WiFiComponent final : public Component {
@@ -570,11 +566,9 @@ class WiFiComponent final : public Component {
   void set_min_auth_mode(WifiMinAuthMode min_auth_mode) { min_auth_mode_ = min_auth_mode; }
   void set_output_power(float output_power) { output_power_ = output_power; }
 #if defined(USE_ESP32) && defined(SOC_WIFI_SUPPORT_5G)
-  void set_band_mode(wifi_band_mode_t band_mode) { this->band_mode_ = band_mode; }
-#ifdef USE_WIFI_BAND_MODE_SELECT
-  void request_band_mode(size_t index);
+  /// Once the radio is running, restarts WiFi so the station reconnects on the new band.
+  void set_band_mode(wifi_band_mode_t band_mode);
   wifi_band_mode_t get_band_mode() const { return this->band_mode_; }
-#endif
 #endif
 #ifdef USE_WIFI_BAND_MODE_SELECT
   SUB_SELECT(band_mode)
@@ -882,11 +876,6 @@ class WiFiComponent final : public Component {
   void apply_radio_settings_();
 #if defined(USE_ESP32) && defined(SOC_WIFI_SUPPORT_5G)
   bool wifi_apply_band_mode_();
-#ifdef USE_WIFI_BAND_MODE_SELECT
-  void change_band_mode_(size_t index);
-  void confirm_band_mode_();
-  void restore_band_mode_(wifi_band_mode_t previous);
-#endif
 #endif
 #ifdef USE_WIFI_PHY_MODE
   bool wifi_apply_phy_mode_();
@@ -1263,11 +1252,7 @@ class WiFiComponent final : public Component {
   // Lock-free SPSC queue for WiFi events from ESP-IDF event handler.
   // 17 slots = 16 usable (ring buffer reserves one slot). WiFi events are rare.
   // Placed at end of class to avoid padding between smaller fields.
-#ifdef USE_WIFI_BAND_MODE_SELECT
-  BandModeEventQueue<IDFWiFiEvent, 17> event_queue_;
-#else
   LockFreeQueue<IDFWiFiEvent, 17> event_queue_;
-#endif
 #endif
 
 #ifdef USE_LIBRETINY

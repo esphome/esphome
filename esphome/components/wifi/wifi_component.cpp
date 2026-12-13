@@ -1950,9 +1950,6 @@ void WiFiComponent::check_connecting_finished(uint32_t now) {
 
     this->release_scan_results_();
 
-#if defined(USE_ESP32) && defined(USE_WIFI_BAND_MODE_SELECT)
-    this->confirm_band_mode_();
-#endif
 #ifdef USE_WIFI_CONNECT_STATE_LISTENERS
     // Notify listeners now that state machine has reached STA_CONNECTED
     // This ensures wifi.connected condition returns true in listener automations

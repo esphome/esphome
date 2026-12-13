@@ -422,85 +422,16 @@ bool WiFiComponent::wifi_apply_power_save_() {
 #ifdef SOC_WIFI_SUPPORT_5G
 bool WiFiComponent::wifi_apply_band_mode_() { return esp_wifi_set_band_mode(this->band_mode_) == ESP_OK; }
 
-#ifdef USE_WIFI_BAND_MODE_SELECT
-// In the option order from wifi/select.py. The select keeps the last confirmed mode during a change.
-static constexpr std::array BAND_MODES{WIFI_BAND_MODE_AUTO, WIFI_BAND_MODE_2G_ONLY, WIFI_BAND_MODE_5G_ONLY};
-
-void WiFiComponent::request_band_mode(size_t index) {
-  if (index >= BAND_MODES.size()) {
-    ESP_LOGW(TAG, "Invalid band mode index");
+void WiFiComponent::set_band_mode(wifi_band_mode_t band_mode) {
+  if (band_mode == this->band_mode_)
     return;
-  }
-  if (this->band_mode_ == BAND_MODES[index])
-    return;
-  if (!this->is_connected() || this->is_roaming() || this->is_ap_active()) {
-    ESP_LOGW(TAG, "Band change requires an idle station connection");
-    return;
-  }
-  if (!try_band_change([this, index]() { this->change_band_mode_(index); })) {
-    ESP_LOGW(TAG, "Cannot change band during OTA");
+  this->band_mode_ = band_mode;
+  // STA_START applies the band, so restart a running radio
+  if (s_wifi_started) {
+    this->disable();
+    this->enable();
   }
 }
-
-void WiFiComponent::change_band_mode_(size_t index) {
-  const auto bssid = this->wifi_bssid();
-  if (esp_wifi_disconnect() != ESP_OK) {
-    ESP_LOGW(TAG, "Failed to disconnect for band change");
-    return;
-  }
-  this->clear_sta_session_();
-  this->update_connected_state_();
-
-  const esp_err_t err = esp_wifi_set_band_mode(BAND_MODES[index]);
-  if (err != ESP_OK) {
-    ESP_LOGW(TAG, "Failed to set WiFi band mode: %s", esp_err_to_name(err));
-  } else {
-    const auto previous = this->band_mode_;
-    this->band_mode_ = BAND_MODES[index];
-    // The controller cannot undo an unreachable band over the link we just dropped.
-    static constexpr uint32_t BAND_MODE_TIMEOUT_MS = 30000;
-    this->set_timeout(BAND_MODE_ROLLBACK_ID, BAND_MODE_TIMEOUT_MS, [this, previous]() {
-      // An upload may have started on the fallback AP while the station was offline.
-      auto restore = [this, previous]() { this->restore_band_mode_(previous); };
-      if (!try_band_change(restore)) {
-        this->set_interval(BAND_MODE_ROLLBACK_ID, 1000, [this, restore]() {
-          if (try_band_change(restore))
-            this->cancel_interval(BAND_MODE_ROLLBACK_ID);
-        });
-      }
-    });
-  }
-  // A saved BSSID and channel may belong to the previous band.
-  this->start_initial_connection_();
-  // A hidden network starts connecting synchronously and clears any earlier expectation.
-  // The queued leave of the old AP is processed in wifi_loop_().
-  s_expected_disconnect.arm(bssid.data());
-}
-
-void WiFiComponent::restore_band_mode_(wifi_band_mode_t previous) {
-  ESP_LOGW(TAG, "Band change timed out, restoring previous mode");
-  this->band_mode_ = previous;
-  if (this->is_disabled())
-    return;
-  this->transition_to_phase_(WiFiRetryPhase::RESTARTING_ADAPTER);
-  // Provisioning keeps the radio running, so there may be no STA_START to reapply the mode.
-  if (s_wifi_started && !this->wifi_apply_band_mode_()) {
-    ESP_LOGW(TAG, "Failed to restore WiFi band mode");
-  }
-}
-
-void WiFiComponent::confirm_band_mode_() {
-  wifi_band_mode_t mode;
-  if (esp_wifi_get_band_mode(&mode) != ESP_OK || mode != this->band_mode_) {
-    ESP_LOGW(TAG, "WiFi band mode differs from the requested mode");
-    return;
-  }
-  if (this->cancel_timeout(BAND_MODE_ROLLBACK_ID) || this->cancel_interval(BAND_MODE_ROLLBACK_ID)) {
-    const auto it = std::find(BAND_MODES.begin(), BAND_MODES.end(), mode);
-    this->band_mode_select_->publish_state(it - BAND_MODES.begin());
-  }
-}
-#endif
 #endif
 
 bool WiFiComponent::wifi_sta_connect_(const WiFiAP &ap) {
@@ -1136,13 +1067,8 @@ void WiFiComponent::wifi_process_event_(IDFWiFiEvent *data) {
 #endif
 
   } else if (data->event_base == WIFI_EVENT && data->event_id == WIFI_EVENT_STA_STOP) {
-    ESP_LOGV(TAG, "STA stop");
-#ifdef USE_WIFI_BAND_MODE_SELECT
-    // A band switch queues STA_STOP and STA_START. A hidden network may already be joining on the new band.
-    if (this->state_ == WIFI_COMPONENT_STATE_STA_CONNECTING)
-      return;
-#endif
     s_expected_disconnect.clear();
+    ESP_LOGV(TAG, "STA stop");
     s_sta_connecting = false;
 
   } else if (data->event_base == WIFI_EVENT && data->event_id == WIFI_EVENT_STA_AUTHMODE_CHANGE) {

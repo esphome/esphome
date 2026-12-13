@@ -24,23 +24,6 @@ from tests.component_tests.types import SetCoreConfigCallable
     ("variant", "wifi", "error"),
     [
         ("esp32c5", {"ssid": "test", "band_mode": "AUTO"}, None),
-        ("esp32c5", {"ssid": "test", "ap": {}}, None),
-        ("esp32c5", {"ap": {}, "dpp": {}}, None),
-        ("esp32c5", {"ap": {}}, "requires a station network or WiFi provisioning"),
-        (
-            "esp32c5",
-            {
-                "ssid": "test",
-                "post_connect_roaming": False,
-                "ap": {"ap_mode": "ALWAYS_ON"},
-            },
-            "requires ap_mode: FALLBACK",
-        ),
-        (
-            "esp32c5",
-            {"ssid": "test", "ap": {"ap_mode": "WISP", "password": "password1"}},
-            "requires ap_mode: FALLBACK",
-        ),
         (
             "esp32c5",
             {"ssid": "test", "band_mode": "2.4GHZ"},
@@ -57,7 +40,7 @@ from tests.component_tests.types import SetCoreConfigCallable
 def test_band_mode_select(
     tmp_path: Path, variant: str, wifi: ConfigType, error: str | None
 ) -> None:
-    """The select requires a dual-band station in auto mode without a persistent AP."""
+    """The select requires a dual-band chip and wifi.band_mode: AUTO."""
     CORE.config_path = tmp_path / "wifi.yaml"
     result = config.validate_config(
         {
