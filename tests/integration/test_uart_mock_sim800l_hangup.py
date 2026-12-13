@@ -46,9 +46,9 @@ async def test_uart_mock_sim800l_hangup(
         call_ended = waiter.expect("Test call ended")
         dialed = waiter.expect("Dial command received: ATD+15550002;")
         client.button_command(ring_btn.key)
-        await asyncio.wait_for(call_ended, 5.0)
+        await waiter.wait(call_ended, 5.0, "Call did not end")
         ended_at = loop.time()
-        await asyncio.wait_for(dialed, 5.0)
+        await waiter.wait(dialed, 5.0, "Dial not sent")
         # The watchdog would only send it after at least two 1 s update intervals
         assert loop.time() - ended_at < 1.0, (
             f"Dial was delayed; log: {waiter.lines[-20:]}"
@@ -60,9 +60,8 @@ async def test_uart_mock_sim800l_hangup(
         # Phase 2: one AT+CMGF=1 gets no reply; the polling must start again
         dropped = waiter.expect("Reply to AT+CMGF=1 dropped")
         client.button_command(drop_btn.key)
-        await asyncio.wait_for(dropped, 5.0)
+        await waiter.wait(dropped, 5.0, "AT+CMGF=1 not sent")
+        timed_out = waiter.expect("No reply in state")
         resent = waiter.expect("S: AT+CMGF=1")
-        try:
-            await asyncio.wait_for(resent, 6.0)
-        except TimeoutError:
-            pytest.fail(f"Polling did not restart; log: {waiter.lines[-20:]}")
+        await waiter.wait(timed_out, 6.0, "Missing reply not logged")
+        await waiter.wait(resent, 6.0, "Polling did not restart")

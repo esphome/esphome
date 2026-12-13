@@ -12,9 +12,12 @@ const char ASCII_LF = 0x0A;
 
 void Sim800LComponent::update() {
   if (this->watch_dog_++ == 2) {
+    if (this->expect_ack_) {
+      ESP_LOGW(TAG, "No reply in state %d, restarting", this->state_);
+      // A reply that never came must not block the restart below
+      this->expect_ack_ = false;
+    }
     this->state_ = STATE_INIT;
-    // A reply that never came must not block the restart below
-    this->expect_ack_ = false;
     this->write(26);
     // The module may have restarted, enable DTMF detection again
     this->dtmf_ready_ = false;
