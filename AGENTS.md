@@ -274,6 +274,12 @@ file does, and it is the authority when they disagree. The most useful starting 
         `size()`, `get_traits()`, `clear_effect_data()`, `num_leds_` and `internal_accessor_`; code generation passes
         the LED count and channel colors to the constructor, and `setup()` points `accessor_` at `internal_accessor_`
         once the buffer is ready.
+    *   **Subscriber slots:** a component that calls back other objects (listeners, a filter) stores one
+        `InstanceCallback<R(Args...)>` (`esphome/core/helpers.h`) per subscriber, or a `SLOT_LIST` of them; each is
+        two words, the instance and a plain function pointer. The subscriber registers `{this, [](void *self, ...) { static_cast<Me *>(self)->on_x_(...); }}`.
+        Prefer it over making the subscriber inherit a listener interface, which adds a vtable and wraps the base
+        class in `#ifdef` (`#ifdef USE_OTA_STATE_LISTENER public ota::OTAGlobalStateListener`). A slot written `{}` is
+        unset; check `is_set()` before `invoke()`.
     *   **Fast loop on a condition:** `this->high_freq_.set(condition)` on a `HighFrequencyLoopRequester`, not an
         `if` that picks `start()` or `stop()`.
     *   **At most once per interval** (a warning that could repeat every loop): a `RateLimiter<INTERVAL_MS>` member

@@ -2,7 +2,7 @@ from esphome import automation
 from esphome.automation import maybe_simple_id
 import esphome.codegen as cg
 from esphome.components import i2c, sensirion_common, sensor
-from esphome.components.const import CONF_NOX_INDEX, CONF_VOC_INDEX
+from esphome.components.const import CONF_NOX_INDEX, CONF_P, CONF_VOC_INDEX
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_ALGORITHM_TUNING,
@@ -51,7 +51,6 @@ from esphome.types import ConfigType
 
 CONF_TEMPERATURE_ACCELERATION = "temperature_acceleration"
 CONF_K = "k"
-CONF_P = "p"
 CONF_T1 = "t1"
 CONF_T2 = "t2"
 
@@ -250,8 +249,7 @@ async def to_code(config: ConfigType) -> None:
             )
         )
 
-    sensors = sensor.sub_sensors(config, hub=var)
-    await sensors.each(
+    await sensor.sub_sensors(config, hub=var).each(
         CONF_PM_1_0,
         CONF_PM_2_5,
         CONF_PM_4_0,
@@ -263,11 +261,11 @@ async def to_code(config: ConfigType) -> None:
         CONF_PMC_10_0,
         CONF_TEMPERATURE,
         CONF_HUMIDITY,
+        CONF_VOC_INDEX,
+        CONF_NOX_INDEX,
+        CONF_CO2,
+        CONF_FORMALDEHYDE,
     )
-    await sensors(CONF_VOC_INDEX, var.set_voc_sensor)
-    await sensors(CONF_NOX_INDEX, var.set_nox_sensor)
-    await sensors(CONF_CO2)
-    await sensors(CONF_FORMALDEHYDE, var.set_hcho_sensor)
 
     for key, setter in (
         (CONF_VOC_INDEX, "set_voc_algorithm_tuning"),

@@ -184,6 +184,11 @@ class Utility {
 
 class SPIDelegateDummy;
 
+#ifdef USE_SPI_RX_DELAY
+// A device with no rx_delay keeps the delay of its interface
+static constexpr uint8_t RX_DELAY_UNSET = 0xFF;
+#endif
+
 // represents a device attached to an SPI bus, with a defined clock rate, mode and bit order. On Arduino this is
 // a thin wrapper over SPIClass.
 class SPIDelegate {
@@ -266,6 +271,9 @@ class SPIDelegate {
 #ifdef USE_SPI_PSRAM_DMA
   void set_psram_dma(bool enable) { this->psram_dma_ = enable; }
 #endif
+#ifdef USE_SPI_RX_DELAY
+  void set_rx_delay(uint8_t rx_delay) { this->rx_delay_ = rx_delay; }
+#endif
 
  protected:
   SPIBitOrder bit_order_{BIT_ORDER_MSB_FIRST};
@@ -274,6 +282,9 @@ class SPIDelegate {
   GPIOPin *cs_pin_{&NullPin::instance};  // the address is constant, unlike NULL_PIN's value
 #ifdef USE_SPI_PSRAM_DMA
   bool psram_dma_{false};
+#endif
+#ifdef USE_SPI_RX_DELAY
+  uint8_t rx_delay_{RX_DELAY_UNSET};
 #endif
   static SPIDelegate *const NULL_DELEGATE;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 };
@@ -408,6 +419,9 @@ class SPIClient {
       esph_log_config("spi_device", "PSRAM DMA: enabled");
     }
 #endif
+#ifdef USE_SPI_RX_DELAY
+    this->delegate_->set_rx_delay(this->rx_delay_);
+#endif
   }
 
   virtual void spi_teardown() { this->parent_->unregister_device(this); }
@@ -417,6 +431,9 @@ class SPIClient {
   void set_write_only(bool write_only) { this->write_only_ = write_only; }
 #ifdef USE_SPI_PSRAM_DMA
   void set_psram_dma(bool enable) { this->psram_dma_ = enable; }
+#endif
+#ifdef USE_SPI_RX_DELAY
+  void set_rx_delay(uint8_t rx_delay) { this->rx_delay_ = rx_delay; }
 #endif
 
  protected:
@@ -429,6 +446,9 @@ class SPIClient {
   bool write_only_{false};
 #ifdef USE_SPI_PSRAM_DMA
   bool psram_dma_{false};
+#endif
+#ifdef USE_SPI_RX_DELAY
+  uint8_t rx_delay_{RX_DELAY_UNSET};
 #endif
   SPIDelegate *delegate_{SPIDelegate::NULL_DELEGATE};
 };

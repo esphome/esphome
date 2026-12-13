@@ -93,7 +93,7 @@ class Ecocomfort2Hub : public esphome::ble_client::BLEClientNode, public Polling
   SUB_BINARY_SENSOR(boost)
 #endif
 #ifdef USE_TEXT_SENSOR
-  SUB_TEXT_SENSOR(firmware)
+  SUB_TEXT_SENSOR(version)
 #endif
 
  public:

@@ -75,10 +75,10 @@ class LD2420Component final : public Component, public uart::UARTDevice {
   void dump_config() override;
   void loop() override;
 #ifdef USE_BINARY_SENSOR
-  SUB_BINARY_SENSOR(presence)
+  SUB_BINARY_SENSOR(has_target)
 #endif
 #ifdef USE_SENSOR
-  SUB_SENSOR_WITH_DEDUP(distance, uint16_t)
+  SUB_SENSOR_WITH_DEDUP(moving_distance, uint16_t)
 #endif
 #ifdef USE_TEXT_SENSOR
   SUB_TEXT_SENSOR(fw_version)
@@ -87,12 +87,12 @@ class LD2420Component final : public Component, public uart::UARTDevice {
   SUB_SELECT(operating_mode)
 #endif
 #ifdef USE_NUMBER
-  SUB_NUMBER(gate_timeout)
+  SUB_NUMBER(presence_timeout)
   SUB_NUMBER(gate_select)
   SUB_NUMBER(min_gate_distance)
   SUB_NUMBER(max_gate_distance)
-  SUB_NUMBER(gate_move_sensitivity_factor)
-  SUB_NUMBER(gate_still_sensitivity_factor)
+  SUB_NUMBER(gate_move_sensitivity)
+  SUB_NUMBER(gate_still_sensitivity)
   void set_gate_still_threshold_number(int gate, number::Number *n) { this->gate_still_threshold_numbers_[gate] = n; };
   void set_gate_move_threshold_number(int gate, number::Number *n) { this->gate_move_threshold_numbers_[gate] = n; };
   bool is_gate_select() { return gate_select_number_ != nullptr; };
@@ -106,10 +106,14 @@ class LD2420Component final : public Component, public uart::UARTDevice {
   void publish_gate_still_threshold(uint8_t gate) {
     this->gate_still_threshold_numbers_[0]->publish_state(this->new_config.still_thresh[gate]);
   };
+  // Store a gate distance, or republish the current one when it would pass the other distance
+  void set_min_gate_distance(float min_gate);
+  void set_max_gate_distance(float max_gate);
+  // Show the selected gate's thresholds on the gate_select threshold numbers
+  void select_gate(float gate_select);
   // Stores a threshold number's value for its gate, or for the selected gate with gate_select
   void set_gate_threshold_value(number::Number *n, float value);
   void init_gate_config_numbers();
-  void refresh_gate_config_numbers();
 #endif
 #ifdef USE_BUTTON
   SUB_BUTTON(apply_config)
