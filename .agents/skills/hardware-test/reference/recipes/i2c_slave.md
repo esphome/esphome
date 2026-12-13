@@ -75,6 +75,9 @@ injection) are in [fake_i2c.md](fake_i2c.md).
 
 ## Real-wire register-file slave on one ESP32-S3 (#24078, DRV2605)
 
+The kit needs the drv2605 component from esphome#24078, which has not merged yet: build from that branch until it
+merges.
+
 `scripts/i2c_sim/drv2605/`: `drvfake.hpp` is an ESP-IDF (v2 driver) `i2c_slave` on I2C port 1 wired to ESPHome's
 master on port 0 of the same S3, modelling the DRV2605L register map (reset, standby, GO with a modelled effect or
 wait time, auto calibration results, DIAG_RESULT cleared on read). Jumpers: master SCL/SDA (GPIO12/11 in
