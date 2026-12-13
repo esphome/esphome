@@ -30,6 +30,7 @@ B = f"http://{SERVER}:{PORT}"
 OUT = Path(f"{LABEL}-{FLOW}.txt").open("w", buffering=1, encoding="utf-8")  # noqa: SIM115
 REQ = Path(f"{LABEL}-{FLOW}-req.txt").open("w", buffering=1, encoding="utf-8")  # noqa: SIM115
 T0 = time.monotonic()
+FAILS: list[str] = []
 
 
 def now() -> float:
@@ -37,6 +38,8 @@ def now() -> float:
 
 
 def say(msg: str) -> None:
+    if msg.startswith("FAIL"):
+        FAILS.append(msg)
     line = f"{now():8.2f} {msg}"
     print(line, flush=True)
     OUT.write(line + "\n")
@@ -197,9 +200,11 @@ async def case(
     settle: float = 20,
     quiet: float = 3,
     pre: float = 1.5,
+    code: int | None = None,
 ) -> dict:
     """Run steps [(delay_before, which, url)], then wait until no request is open and the image is quiet.
-    expect="error": ok when an OIE fired and nothing finished."""
+    expect="error": ok when an OIE fired and nothing finished. code: HTTP code the last request must get.
+    A request that sends another file's validators fails the case."""
     await asyncio.sleep(pre)
     m, t = D.mark(), now()
     for delay, which, url in steps:
@@ -240,9 +245,13 @@ async def case(
         "fin_after": [round(x[0] - t, 2) for x in fins],
         "shown": shown,
         "expect": expect,
-        "ok": (bool(errs) and not fins)
-        if expect == "error"
-        else expect is None or shown == expect,
+        "ok": (
+            (bool(errs) and not fins)
+            if expect == "error"
+            else expect is None or shown == expect
+        )
+        and (code is None or bool(rs) and rs[-1]["code"] == code)
+        and not leaks(rs),
         "max_gap_ms": max(gaps) if gaps else None,
         "gaps": gaps,
         "already": len(D.since(m, r"Image already being updated")),
@@ -250,6 +259,8 @@ async def case(
         "leaks": leaks(rs),
     }
     say(json.dumps(res))
+    if not res["ok"]:
+        FAILS.append(name)
     return res
 
 
@@ -323,14 +334,22 @@ async def flow_func() -> None:
         "validators: update() c19 (expect its own ETag, 304)",
         [(0, 0, None)],
         expect="c19.png",
+        code=304,
     )
-    await case("validators: update() c19 again", [(0, 0, None)], expect="c19.png")
+    await case(
+        "validators: update() c19 again",
+        [(0, 0, None)],
+        expect="c19.png",
+        code=304,
+    )
     await case(
         "validators: set_url c18 (fresh, no validators)",
         [(0, 0, u("c18.png"))],
         expect="c18.png",
     )
-    await case("validators: update() c18 (304)", [(0, 0, None)], expect="c18.png")
+    await case(
+        "validators: update() c18 (304)", [(0, 0, None)], expect="c18.png", code=304
+    )
     # back to the in-progress URL while pending
     await case(
         "pending: set A, B, back to A",
@@ -456,6 +475,10 @@ async def flow_soak() -> None:
             f"{sum(1 for r in rs if f'/i{i}/' in r['path'])} finished {len(fins)} errors {len(errs)} "
             f"last set {last[i]} shown {shown} {'OK' if shown == last[i] else 'MISMATCH'}"
         )
+        if shown != last[i]:
+            FAILS.append(f"soak image {n} mismatch")
+    if leaks(rs):
+        FAILS.append(f"soak leaks {len(leaks(rs))}")
     say(
         f"soak totals: requests {len(rs)} codes { {c: sum(1 for r in rs if r['code'] == c) for c in {r['code'] for r in rs}} } "
         f"aborted {sum(1 for r in rs if r['state'] != 'sent')} "
@@ -499,6 +522,9 @@ async def main() -> None:
                 "".join(f"{t:8.2f} {s}\n" for t, s in D.lines), encoding="utf-8"
             )
         await D.cli.disconnect()
+    if FAILS:
+        say(f"FAILED {len(FAILS)}: {'; '.join(FAILS)}")
+        sys.exit(1)
 
 
 asyncio.run(main())
