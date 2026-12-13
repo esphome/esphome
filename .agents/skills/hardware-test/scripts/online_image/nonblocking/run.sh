@@ -1,8 +1,8 @@
 #!/bin/bash
 # run.sh NAME FLOW... : serial upload of NAME (heap1.yaml for oih*, main.yaml otherwise), capture serial for the whole
 # run into out-NAME/, run oidrive.py for each FLOW in order, then count resets, boots and panics. Exits 1 if a
-# flow failed (oidrive.py exits 1 on a failed case, a FAIL line, a soak mismatch or a validator leak), on a panic or
-# on a boot after the one from --reset.
+# flow failed (oidrive.py exits 1 on a failed case, a FAIL line, a soak mismatch or error, or a validator leak), on a
+# panic or on a boot after the one from --reset.
 # env: TREE (checkout under test), PORT (serial port), HOST_IP (this machine, serves the images on 8765),
 #      PY (default $TREE/venv/bin/python), CAPS (capture seconds, 1500), MIN (soak minutes, 10)
 # Needs secrets.yaml (wifi_ssid, wifi_password, api_key) next to base.yaml and www/ from `mkimg.py www`.

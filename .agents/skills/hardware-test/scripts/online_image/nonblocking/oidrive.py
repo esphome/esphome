@@ -70,6 +70,7 @@ rnd = random.Random(23629)
 
 async def handle(r: asyncio.StreamReader, w: asyncio.StreamWriter) -> None:
     rec = {"t": now(), "path": "?", "code": 0, "state": "open"}
+    requests.append(rec)
     try:
         async with asyncio.timeout(10):
             line = await r.readuntil(b"\r\n")
@@ -93,7 +94,6 @@ async def handle(r: asyncio.StreamReader, w: asyncio.StreamWriter) -> None:
                 body = rnd.randint(500, 2000) if rnd.random() < 0.3 else 0
         inm, ims = hd.get("if-none-match", ""), hd.get("if-modified-since", "")
         rec.update(path=path, file=f, inm=inm, ims=ims, h=hdelay, b=body)
-        requests.append(rec)
         if hdelay:
             await asyncio.sleep(hdelay / 1000)
         fp = WWW / f
@@ -451,12 +451,31 @@ async def flow_heap(imgs: int, length: int) -> None:
             if rnd_ == 0 and i == 0:
                 say(f"url length {len(url)}")
             await D.call("seturl", which=i, url=url)
-        got = await D.wait(m, r"OI[FE] ", 20, count=imgs)
+        got = await D.wait(m, r"OIF ", 20, count=imgs)
         await asyncio.sleep(4)
+        errs = D.since(m, r"OIE ")
         heap = await heap_after(D.mark())
+        bad = len(got) < imgs or errs or heap == "-"
         say(
-            f"{'FAIL ' if len(got) < imgs or heap == '-' else ''}round {rnd_ + 1}: ended {len(got)} heap {heap}"
+            f"{'FAIL ' if bad else ''}round {rnd_ + 1}: ended {len(got)} errors {len(errs)} heap {heap}"
         )
+
+
+def soak_errors(m0: int, i: int, n: str) -> int:
+    """OIE lines of image n where big.png was not among the URLs it could have been fetching: those set since its
+    previous end, plus the URL left pending by a set that came while that earlier fetch was running."""
+    cur, window, running, pending, bad = None, set(), False, False, 0
+    for *_, mm in D.since(m0, rf"OISET {i} (\S+)|OI([FE]) {n} "):
+        if mm.group(1):
+            cur = mm.group(1)
+            window.add(cur)
+            pending, running = pending or running, True
+            continue
+        if mm.group(2) == "E" and not any(w.endswith("/big.png") for w in window):
+            bad += 1
+        window = {cur} if pending else set()
+        running, pending = pending, False
+    return bad
 
 
 async def flow_soak() -> None:
@@ -472,7 +491,19 @@ async def flow_soak() -> None:
         await D.call("seturl", which=which, url=url)
         last[which], switches[which] = f, switches[which] + 1
         await asyncio.sleep(rnd.uniform(0.05, 2.5))
-    await asyncio.sleep(15)
+    # end on a small file per image, so a last draw of big.png (known not to fit) cannot decide the result
+    m = D.mark()
+    for i in range(2):
+        last[i], switches[i] = files[i], switches[i] + 1
+        await D.call("seturl", which=i, url=u(f"rnd/i{i}/{files[i]}"))
+    end = time.monotonic() + 30
+    while time.monotonic() < end and any(
+        not (fs := D.since(m, rf"OIF {n} cached=\d px=(\w+)"))
+        or file_for_px(fs[-1][2].group(1)) != files[i]
+        for i, n in enumerate("ab")
+    ):
+        await asyncio.sleep(0.5)
+    await asyncio.sleep(5)
     rs = reqs_since(t0)
     heaps = [int(x[2].group(1)) for x in D.since(m0, r"HEAP free=(\d+)")]
     bigs = [int(x[2].group(1)) for x in D.since(m0, r"HEAP free=\d+ big=(\d+)")]
@@ -488,6 +519,8 @@ async def flow_soak() -> None:
         )
         if shown != last[i]:
             FAILS.append(f"soak image {n} mismatch")
+        if foreign := soak_errors(m0, i, n):
+            FAILS.append(f"soak image {n}: {foreign} errors not on big.png")
     if leaks(rs):
         FAILS.append(f"soak leaks {len(leaks(rs))}")
     say(
@@ -495,7 +528,7 @@ async def flow_soak() -> None:
         f"aborted {sum(1 for r in rs if r['state'] != 'sent')} "
         f"already-being-updated {len(D.since(m0, r'Image already being updated'))} "
         f"fetching-it-next {len(D.since(m0, r'URL changed during an update'))} "
-        f"download-failed {len(D.since(m0, r'Download failed|Error|error'))} "
+        f"download-failed {len(D.since(m0, r'OIE '))} "
         f"leaks {len(leaks(rs))} "
         f"heap free {min(heaps) if heaps else '-'}..{max(heaps) if heaps else '-'} big {min(bigs) if bigs else '-'}..{max(bigs) if bigs else '-'}"
     )
