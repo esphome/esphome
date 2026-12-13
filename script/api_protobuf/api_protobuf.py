@@ -3309,7 +3309,8 @@ static inline void append_field_prefix(DumpBuffer &out, const char *field_name, 
 }
 
 static inline void append_uint(DumpBuffer &out, uint32_t value) {
-  out.set_pos(buf_append_printf(out.data(), DumpBuffer::CAPACITY, out.pos(), "%" PRIu32, value));
+  char buf[UINT32_MAX_STR_SIZE];
+  out.append(buf, uint32_to_str_unchecked(buf, value) - buf);
 }
 
 // RAII helper for message dump formatting
@@ -3333,22 +3334,29 @@ class MessageDumpHelper {
 #pragma GCC diagnostic ignored "-Wunused-function"
 static void dump_field(DumpBuffer &out, const char *field_name, int32_t value, int indent = 2) {
   append_field_prefix(out, field_name, indent);
-  out.set_pos(buf_append_printf(out.data(), DumpBuffer::CAPACITY, out.pos(), "%" PRId32 "\\n", value));
+  if (value < 0)
+    out.append("-");
+  append_uint(out, value < 0 ? 0u - static_cast<uint32_t>(value) : static_cast<uint32_t>(value));
+  out.append("\\n");
 }
 
 static void dump_field(DumpBuffer &out, const char *field_name, uint32_t value, int indent = 2) {
   append_field_prefix(out, field_name, indent);
-  out.set_pos(buf_append_printf(out.data(), DumpBuffer::CAPACITY, out.pos(), "%" PRIu32 "\\n", value));
+  append_uint(out, value);
+  out.append("\\n");
 }
 
+// The printf-based helpers skip formatting once the buffer is full
 static void dump_field(DumpBuffer &out, const char *field_name, float value, int indent = 2) {
   append_field_prefix(out, field_name, indent);
-  out.set_pos(buf_append_printf(out.data(), DumpBuffer::CAPACITY, out.pos(), "%g\\n", value));
+  if (!out.full())
+    out.set_pos(buf_append_printf(out.data(), DumpBuffer::CAPACITY, out.pos(), "%g\\n", value));
 }
 
 static void dump_field(DumpBuffer &out, const char *field_name, uint64_t value, int indent = 2) {
   append_field_prefix(out, field_name, indent);
-  out.set_pos(buf_append_printf(out.data(), DumpBuffer::CAPACITY, out.pos(), "%" PRIu64 "\\n", value));
+  if (!out.full())
+    out.set_pos(buf_append_printf(out.data(), DumpBuffer::CAPACITY, out.pos(), "%" PRIu64 "\\n", value));
 }
 
 static void dump_field(DumpBuffer &out, const char *field_name, bool value, int indent = 2) {
@@ -3385,13 +3393,15 @@ template<typename T> static void dump_field(DumpBuffer &out, const char *field_n
 // Bytes shown by a bytes field dump: 160 bytes is 480 chars with separators, to fit a typical log buffer
 static constexpr size_t DUMP_BYTES_MAX = 160;
 
-// Helper for bytes fields - uses stack buffer to avoid heap allocation
+// Helper for bytes fields: writes the hex straight into the free space, so bytes that do not fit are skipped
 // field_name is a PROGMEM pointer (flash on ESP8266, regular pointer on other platforms)
 static void dump_bytes_field(DumpBuffer &out, const char *field_name, const uint8_t *data, size_t len, int indent = 2) {
-  char hex_buf[format_hex_pretty_size(DUMP_BYTES_MAX)];
   append_field_prefix(out, field_name, indent);
-  format_hex_pretty_to(hex_buf, data, len);
-  out.append(hex_buf).append("\\n");
+  const size_t pos = out.pos();
+  char *hex = out.data() + pos;
+  format_hex_pretty_to(hex, DumpBuffer::CAPACITY - pos, data, std::min(len, DUMP_BYTES_MAX));
+  out.set_pos(pos + strlen(hex));
+  out.append("\\n");
 }
 
 // Helper for bytes fields in flash: copies the shown bytes out with progmem_memcpy first
@@ -3584,6 +3594,9 @@ namespace esphome::api {
 #include "api_pb2_service.h"
 #include "api_connection.h"
 #include "esphome/core/log.h"
+#ifdef USE_LOGGER
+#include "esphome/components/logger/logger.h"
+#endif
 
 namespace esphome::api {
 
@@ -3599,7 +3612,7 @@ ESPHOME_LOG_TAG(TAG, "api.service");
     # Add logging helper method declarations
     hpp += "#ifdef HAS_PROTO_MESSAGE_DUMP\n"
     hpp += " protected:\n"
-    hpp += "  void log_send_message_(const LogString *name, const char *dump);\n"
+    hpp += "  void log_send_message_(const ProtoMessage &msg);\n"
     hpp += (
         "  void log_receive_message_(const LogString *name, const ProtoMessage &msg);\n"
     )
@@ -3612,10 +3625,24 @@ ESPHOME_LOG_TAG(TAG, "api.service");
 
     # Add logging helper method implementations to cpp
     cpp += "#ifdef HAS_PROTO_MESSAGE_DUMP\n"
-    cpp += f"void {class_name}::log_send_message_(const LogString *name, const char *dump) {{\n"
-    cpp += '  ESP_LOGVV(TAG, "send_message %s: %s", LOG_STR_ARG(name), dump);\n'
+    # The dump buffer lives here, not in the callers' frames, and is only filled when the line is logged
+    cpp += "static bool message_dump_enabled() {\n"
+    cpp += "#ifdef USE_LOGGER\n"
+    cpp += "  return logger::global_logger != nullptr &&\n"
+    cpp += "         logger::global_logger->get_log_level(TAG) >= ESPHOME_LOG_LEVEL_VERY_VERBOSE;\n"
+    cpp += "#else\n"
+    cpp += "  return true;\n"
+    cpp += "#endif\n"
+    cpp += "}\n"
+    cpp += f"void {class_name}::log_send_message_(const ProtoMessage &msg) {{\n"
+    cpp += "  if (!message_dump_enabled())\n"
+    cpp += "    return;\n"
+    cpp += "  DumpBuffer dump_buf;\n"
+    cpp += '  ESP_LOGVV(TAG, "send_message %s: %s", LOG_STR_ARG(msg.message_name()), msg.dump_to(dump_buf));\n'
     cpp += "}\n"
     cpp += f"void {class_name}::log_receive_message_(const LogString *name, const ProtoMessage &msg) {{\n"
+    cpp += "  if (!message_dump_enabled())\n"
+    cpp += "    return;\n"
     cpp += "  DumpBuffer dump_buf;\n"
     cpp += '  ESP_LOGVV(TAG, "%s: %s", LOG_STR_ARG(name), msg.dump_to(dump_buf));\n'
     cpp += "}\n"
