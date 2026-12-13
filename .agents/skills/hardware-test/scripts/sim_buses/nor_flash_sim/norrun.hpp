@@ -37,6 +37,7 @@ struct Run {
   uint32_t len[NFILES];
   uint32_t r1crc, r2crc;
   uint32_t dpd_ign_end;
+  uint32_t ring_end;
 };
 RTC_NOINIT_ATTR Run R;
 static constexpr uint32_t RMAGIC = 0x52554E31;
@@ -327,6 +328,7 @@ inline void finish_case(bool reboot) {
       "");
   res("no_oob", M.oob == OOB_EXPECTED, "oob=%u expected=%u", (unsigned) M.oob, (unsigned) OOB_EXPECTED);
   R.dpd_ign_end = norsim::P.dpd_ign_total;
+  R.ring_end = norsim::P.ring_pos;
   ESP_LOGI(TAG, "CASE_END %u fails_this_boot=%u total_fails=%u", (unsigned) CASE, (unsigned) fails_this_boot,
            (unsigned) R.fails);
   if (reboot)

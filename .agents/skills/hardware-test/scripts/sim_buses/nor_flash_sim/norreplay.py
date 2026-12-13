@@ -2,8 +2,8 @@
 
 usage: norreplay.py LOG [MEM_SIZE]
 Prints the expected r1/r2 CRC after each case's OP lines next to the device's MEMCRC/DRVCRC lines and exits 1 on
-a mismatch or when the log has no CRC lines. The image starts erased (0xFF) at case 0 (a fresh start); p_fs
-(64 KiB .. 1 MiB + 64 KiB) is left out.
+a mismatch, when the log has no CRC lines or when it has no ALLDONE line (a cut-short run). The image starts
+erased (0xFF) at case 0 (a fresh start); p_fs (64 KiB .. 1 MiB + 64 KiB) is left out.
 """
 
 from pathlib import Path
@@ -29,12 +29,14 @@ def main() -> int:
     size = int(sys.argv[2]) if len(sys.argv) > 2 else 8 * 1024 * 1024
     img = bytearray(b"\xff" * size)
     bad = compared = 0
+    done = False
     for line in (
         Path(sys.argv[1]).read_text(encoding="utf-8", errors="replace").splitlines()
     ):
         # the file log tail echoed to serial may hold old OP and CASE lines
         if "LOGTAIL" in line:
             continue
+        done = done or "ALLDONE" in line
         if m := CASE_RE.search(line):
             if m.group(1) == "0":
                 img = bytearray(b"\xff" * size)
@@ -59,6 +61,9 @@ def main() -> int:
             )
     if not compared:
         print("REPLAY no MEMCRC/DRVCRC lines found")
+        return 1
+    if not done:
+        print("REPLAY no ALLDONE line: the run did not finish")
         return 1
     print("REPLAY", "OK" if bad == 0 else f"{bad} MISMATCH")
     return 1 if bad else 0

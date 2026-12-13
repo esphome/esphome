@@ -341,7 +341,11 @@ inline void step() {
           "prev_dpd=%d first=%02X dpd_ign=%u", (int) prev_dpd, (unsigned) norsim::M.first_cmds[0],
           (unsigned) norsim::M.dpd_ign);
     } else if (CASE == 3) {
-      res("no_b9_after_stuck_shutdown", !prev_dpd, "prev_dpd=%d", (int) prev_dpd);
+      // a B9 sent while the erase was stuck is ignored by the model, so look for it in the previous boot's ring
+      uint32_t b9 = 0;
+      for (uint32_t i = prev_ring_pos - R.ring_end > 32 ? prev_ring_pos - 32 : R.ring_end; i != prev_ring_pos; i++)
+        b9 += prev_ring[i % 32].cmd == 0xB9;
+      res("no_b9_after_stuck_shutdown", !prev_dpd && b9 == 0, "prev_dpd=%d b9=%u", (int) prev_dpd, (unsigned) b9);
       res("busy_at_boot_waits", norsim::M.busy_viol == 0 && NOR->has_media() && norsim::M.jedec_reads >= 1,
           "busy_viol=%u busy_viol_ab=%u rdsr=%u", (unsigned) norsim::M.busy_viol, (unsigned) norsim::M.busy_viol_ab,
           (unsigned) norsim::M.rdsr);
@@ -364,7 +368,7 @@ inline void step() {
     case 1:
       if (STEP == 1) {
         case1_start();
-        stuck_at = now;
+        stuck_at = millis();  // case1_start() itself takes seconds
         STEP = 2;
       } else if (STEP == 2 && now - stuck_at > 10000) {
         // the main loop ran 10 s against a stuck chip, with the file log writing

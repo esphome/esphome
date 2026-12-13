@@ -272,8 +272,8 @@ a per-byte `transfer(0)` sends zeros.
 `scripts/sim_buses/nor_flash_sim/`: `norsim.hpp` is a GD25Q64/W25Q64-style chip written from the datasheets (not from
 the PR's gtest fake), `norrun.hpp` and `norcases.hpp` the boot-case runner, `norsim.yaml` the ESP32-S3-BOX-3 config
 (16 MB octal PSRAM, ESP-IDF, no Wi-Fi) and `norreplay.py LOG` the host-side replay of the raw writes, which exits 1
-when a region CRC does not match. It needs the `nor_flash` component, which is not on `dev` until #24205 merges:
-build on that PR's tree (or add it with `external_components`).
+when a region CRC does not match or the log has no `ALLDONE` line. It needs the `nor_flash` component, which is not
+on `dev` until #24205 merges: build on that PR's tree (or add it with `external_components`).
 
 - Hook: a software SPI bus whose CLK, MOSI and MISO and the driver's CS are swapped for fake pins at `on_boot`
   priority 1001 (before the bus at 1000; the driver is at 800); WP and HOLD are recording pins given through
