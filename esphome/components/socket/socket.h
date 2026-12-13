@@ -111,8 +111,10 @@ inline bool Socket::ready() const {
 #endif
 }
 
-/// Whether the peer has acknowledged everything written to the socket. False when that cannot be checked (no fast
-/// select or core locking, or the socket is not loop monitored), so a caller polling for it stops at its own limit.
+/// Whether the peer has acknowledged everything written to the socket. Also true when nothing on the socket can still
+/// be acknowledged (not TCP, listening, or the connection is gone), so true is not proof of delivery. False when it
+/// cannot be checked (no fast select or core locking, or the socket is not loop monitored), so a caller polling for it
+/// stops at its own limit.
 inline bool Socket::all_sent_acked() const {
 #if defined(USE_LWIP_FAST_SELECT) && defined(CONFIG_LWIP_TCPIP_CORE_LOCKING)
   if (this->cached_sock_ != nullptr) {
