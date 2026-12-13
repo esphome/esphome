@@ -30,8 +30,8 @@ NEWLIB = "{type: esp-idf, version: 6.1.1, sdkconfig_options: {CONFIG_LIBC_NEWLIB
             id="btu_user_override",
         ),
         pytest.param("esp32s3", PICOLIBC, 2560, 7680, id="xtensa_s3"),
-        # RISC-V: 2,560 B BTC and 4,608 B BTU in total, IDF adds the 512 B allowance
-        pytest.param("esp32c3", PICOLIBC, 2048, 4096, id="riscv_c3"),
+        # RISC-V: 2,816 B BTC and 4,864 B BTU in total, IDF adds the 512 B allowance
+        pytest.param("esp32c3", PICOLIBC, 2304, 4352, id="riscv_c3"),
         pytest.param("esp32c3", NEWLIB, None, 8192, id="riscv_newlib"),
     ],
 )

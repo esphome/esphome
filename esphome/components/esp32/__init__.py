@@ -2955,15 +2955,21 @@ _EXTRA_STACK_TASK_DEFAULTS = {
 }
 
 
+def uses_picolibc() -> bool:
+    """Whether the build links picolibc, IDF 6's default C library."""
+    return (
+        idf_version() >= cv.Version(6, 0, 0)
+        and not CORE.data[KEY_ESP32][KEY_LIBC_NEWLIB]
+    )
+
+
 def picolibc_task_stack_trim() -> int:
     """Bytes to take off a Kconfig stack size that IDF adds TASK_EXTRA_STACK_SIZE to.
 
     IDF 6 still adds newlib's 512 B printf allowance (esp_task.h) on picolibc, which
     needs less; remove once IDF drops it there.
     """
-    if idf_version() < cv.Version(6, 0, 0) or CORE.data[KEY_ESP32][KEY_LIBC_NEWLIB]:
-        return 0
-    return 512
+    return 512 if uses_picolibc() else 0
 
 
 def set_idf_task_stack_default(name: str, kconfig_default: int) -> None:

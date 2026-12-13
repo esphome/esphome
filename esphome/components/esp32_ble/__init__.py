@@ -29,6 +29,7 @@ from esphome.components.esp32 import (
     picolibc_task_stack_trim,
     request_bluetooth,
     set_idf_task_stack_default,
+    uses_picolibc,
 )
 from esphome.components.esp32.const import VARIANT_ESP32C2
 from esphome.components.esp32_hosted import DOMAIN as ESP32_HOSTED_DOMAIN
@@ -289,16 +290,27 @@ CONF_MAX_DISCOVERED_CHARACTERISTICS = "max_discovered_characteristics"
 DEFAULT_MAX_CONNECTIONS = 3
 IDF_MAX_CONNECTIONS = 9
 
-# Measured RISC-V picolibc peak + 50 %; the Xtensa sizes leave KB unused there
-RISCV_BTC_TASK_STACK_SIZE = 2560  # peak 1,824 B
-RISCV_BTU_TASK_STACK_SIZE = 4608  # peak 3,148 B
+# Bluedroid task stacks. RISC-V: measured picolibc peak + at least 50 %, rounded up to 256 B;
+# the Xtensa sizes leave KB unused there
+BTC_TASK_STACK_SIZE = 3072  # Bluedroid's Kconfig default
+RISCV_BTC_TASK_STACK_SIZE = 2816  # peak 1,824 B
+TRACKER_BTU_TASK_STACK_SIZE = 8192  # Matches arduino CONFIG_BTU_TASK_STACK_SIZE
+RISCV_TRACKER_BTU_TASK_STACK_SIZE = 4864  # peak 3,148 B
 
 
-def riscv_bluedroid_stacks() -> bool:
-    """Whether the RISC-V Bluedroid task stack sizes apply (picolibc builds, where they were measured)."""
-    return (
-        bool(picolibc_task_stack_trim()) and get_esp32_variant() not in XTENSA_VARIANTS
+def _riscv_picolibc() -> bool:
+    """RISC-V picolibc builds, where the RISC-V sizes were measured."""
+    return uses_picolibc() and get_esp32_variant() not in XTENSA_VARIANTS
+
+
+def tracker_btu_task_stack_kconfig() -> int:
+    """CONFIG_BT_BTU_TASK_STACK_SIZE for scanning builds, less IDF's picolibc allowance."""
+    size = (
+        RISCV_TRACKER_BTU_TASK_STACK_SIZE
+        if _riscv_picolibc()
+        else TRACKER_BTU_TASK_STACK_SIZE
     )
+    return size - picolibc_task_stack_trim()
 
 
 # Connection slot tracking keys
@@ -603,7 +615,7 @@ def final_validation(config: ConfigType) -> None:
     # Bluedroid's Kconfig defaults (RISC-V BTC measured); esp32_ble_tracker raises BTU
     set_idf_task_stack_default(
         "CONFIG_BT_BTC_TASK_STACK_SIZE",
-        RISCV_BTC_TASK_STACK_SIZE if riscv_bluedroid_stacks() else 3072,
+        RISCV_BTC_TASK_STACK_SIZE if _riscv_picolibc() else BTC_TASK_STACK_SIZE,
     )
     set_idf_task_stack_default("CONFIG_BT_BTU_TASK_STACK_SIZE", 4352)
 
