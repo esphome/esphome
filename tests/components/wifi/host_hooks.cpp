@@ -54,8 +54,9 @@ network::IPAddress WiFiComponent::wifi_soft_ap_ip() { return {}; }
 
 network::IPAddresses WiFiComponent::wifi_sta_ip_addresses() { return {}; }
 const char *WiFiComponent::wifi_ssid_to(std::span<char, SSID_BUFFER_SIZE> buffer) {
-  strncpy(buffer.data(), host_hooks.connected_ssid, buffer.size() - 1);
-  buffer[buffer.size() - 1] = '\0';
+  // Report the network the component last asked to join
+  const StringRef ssid = host_hooks.last_connect.get_ssid();
+  snprintf(buffer.data(), buffer.size(), "%.*s", static_cast<int>(ssid.size()), ssid.data());
   return buffer.data();
 }
 bssid_t WiFiComponent::wifi_bssid() { return {}; }

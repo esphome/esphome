@@ -24,7 +24,6 @@ class WiFiRoamingTest : public ::testing::TestWithParam<bool> {
     this->wifi_.start_scanning();
     this->wifi_.check_scanning_finished();
     host_hooks.connect_status = WiFiSTAConnectStatus::CONNECTED;
-    host_hooks.connected_ssid = "home";
     this->wifi_.check_connecting_finished(millis());
     ASSERT_TRUE(this->wifi_.is_connected());
   }
