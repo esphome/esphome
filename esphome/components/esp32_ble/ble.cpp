@@ -54,6 +54,8 @@ namespace esphome::esp32_ble {
 
 ESPHOME_LOG_TAG(TAG, "esp32_ble");
 
+// Handlers log to the UART synchronously at VERY_VERBOSE, slower than the stack refills the queue
+static constexpr bool BOUND_EVENT_DRAIN = ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_VERY_VERBOSE;
 static constexpr uint8_t MAX_EVENTS_PER_LOOP = 32;
 
 #ifdef USE_ESP32_BLE_TERMINATE_PATCH
@@ -538,8 +540,7 @@ void ESP32BLE::loop() {
     return;
   }
 
-  // Bounded so a handler writing to a slow sink (a VERY_VERBOSE UART log) cannot keep the loop here while
-  // the stack refills the queue; the rest waits for the next pass and a full queue counts drops
+  // Bound the pass so loop() returns; the rest waits for the next pass and a full queue counts drops
   uint8_t budget = MAX_EVENTS_PER_LOOP;
   do {
     switch (ble_event->type_) {
@@ -634,9 +635,9 @@ void ESP32BLE::loop() {
     }
     // Return the event to the pool
     this->ble_event_pool_.release(ble_event);
-  } while (--budget != 0 && (ble_event = this->ble_events_.pop()) != nullptr);
+  } while ((!BOUND_EVENT_DRAIN || --budget != 0) && (ble_event = this->ble_events_.pop()) != nullptr);
   // Stopped by the budget: run the next pass now, not after loop_interval
-  if (budget == 0)
+  if (BOUND_EVENT_DRAIN && budget == 0)
     App.wake_loop_threadsafe();
 
   // Log dropped events - only reachable when events were processed.
