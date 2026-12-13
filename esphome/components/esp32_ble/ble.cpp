@@ -54,8 +54,6 @@ namespace esphome::esp32_ble {
 
 ESPHOME_LOG_TAG(TAG, "esp32_ble");
 
-// Handlers can be slower than the stack refills the queue (VERY_VERBOSE UART logs, heavy GATT traffic)
-static constexpr uint8_t MAX_EVENTS_PER_LOOP = 32;
 // Scan results stop here, about to overflow, so scan complete, connection and GATT events still fit
 static constexpr uint8_t SCAN_RESULT_QUEUE_LIMIT = MAX_BLE_QUEUE_SIZE - 1 - 4;
 
@@ -637,9 +635,12 @@ void ESP32BLE::loop() {
     // Return the event to the pool
     this->ble_event_pool_.release(ble_event);
   } while (--budget != 0 && (ble_event = this->ble_events_.pop()) != nullptr);
-  // Stopped by the budget: run the next pass now, not after loop_interval
-  if (budget == 0)
+  // Stopped by the budget: run the next pass now, not after loop_interval; advertising waits for the
+  // queued connection events, and drops are reported on the pass that empties the queue
+  if (budget == 0) {
     App.wake_loop_threadsafe();
+    return;
+  }
 
   // Log dropped events - only reachable when events were processed.
   // Drops only occur when the queue is (nearly) full, and only this loop drains it,

@@ -37,6 +37,10 @@ static constexpr uint8_t MAX_BLE_QUEUE_SIZE = 100;  // 64 + 36 (ring buffer size
 #else
 static constexpr uint8_t MAX_BLE_QUEUE_SIZE = 88;  // 64 + 24 (ring buffer size without PSRAM)
 #endif
+// Handlers can be slower than the stack refills the queue (VERY_VERBOSE UART logs, heavy GATT traffic)
+static constexpr uint8_t MAX_EVENTS_PER_LOOP = 32;
+// Loop passes that empty a full queue
+static constexpr uint8_t FULL_QUEUE_DRAIN_PASSES = (MAX_BLE_QUEUE_SIZE + MAX_EVENTS_PER_LOOP - 1) / MAX_EVENTS_PER_LOOP;
 
 inline uint64_t ble_addr_to_uint64(const esp_bd_addr_t address) {
   uint64_t u = 0;
