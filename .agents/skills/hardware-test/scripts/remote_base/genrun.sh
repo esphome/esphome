@@ -8,7 +8,7 @@ set -o pipefail
 T=${TREE:?set TREE}; export PY=${PY:-$T/venv/bin/python}
 O=$K/out; mkdir -p "$O"; $PY "$K/gen.py" "$O" || exit 1
 "$R/../pio_build.sh" compile "$N" "$O/$N.yaml" || exit 1
-pkill -f "[s]erial_capture.py $P"; sleep 1
+pkill -f "[s]erial_capture.py $P "; sleep 1
 "$R/../pio_build.sh" upload "$N" "$O/$N.yaml" "$P" || exit 1
 rm -f "$O/$N-serial.txt"
 $PY "$R/../serial_capture.py" "$P" "$S" "$O/$N-serial.txt" --baud "$B" --reset > /dev/null ||
