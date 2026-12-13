@@ -224,7 +224,7 @@ script:
       - script.execute: wait_done
       - script.wait: wait_done
       - lambda: |-
-          ESP_LOGI("test", "T8 invalid: effect 124, effect 0, sequence {1, 200}");
+          ESP_LOGI("test", "T8 invalid: effect 124, effect 0, sequence {1, 124}");
       - drv2605.play:
           id: hap
           effect: !lambda return 124;
@@ -233,7 +233,7 @@ script:
           effect: !lambda return 0;
       - drv2605.play:
           id: hap
-          sequence: !lambda return std::vector<uint8_t>{1, 200};
+          sequence: !lambda return std::vector<uint8_t>{1, 124};
       - lambda: |-
           ESP_LOGI("test", "  after invalid playing=%d", id(hap)->is_playing());
       - delay: 300ms
