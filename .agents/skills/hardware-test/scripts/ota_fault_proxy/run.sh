@@ -4,7 +4,7 @@
 # LABEL-dev.log (the lines a running serial capture added to SERIAL_LOG, waiting up to 40 s for the reboot after a
 # success) in the cwd, then prints a summary; exits 1 unless every fault option given fired (its TOTALS counter is
 # above 0), the proxy logged no FATAL or Traceback, the upload succeeded and the device booted the new image (a boot
-# line within 40 s, no "Unsuccessful boot"). A fault option set to 0 is off and needs no counter. env: MAX_REACHED (client override), LPORT (default 18266), PY (python).
+# line within 40 s, no nonzero "Unsuccessful boot attempts"). A fault option set to 0 is off and needs no counter. env: MAX_REACHED (client override), LPORT (default 18266), PY (python).
 LABEL=$1 TREE=$2 TARGET=$3 IMG=$4 SER=$5; shift 5
 D=$(cd "$(dirname "$0")" && pwd); PY=${PY:-python3}; LPORT=${LPORT:-18266}
 [ -r "$SER" ] || { echo "== $LABEL serial log $SER missing or unreadable"; exit 1; }
@@ -63,7 +63,7 @@ if ! grep -aq "RESULT rc=0" "$LABEL-client.log"; then
 fi
 if [ "$BOOTED" = 0 ]; then
   echo "== $LABEL FAIL: no boot line in the serial log within 40 s of the upload"; BAD=1
-elif grep -aq "Unsuccessful boot" "$LABEL-dev.log"; then
-  echo "== $LABEL FAIL: Unsuccessful boot after the upload"; BAD=1
+elif grep -aqE "Unsuccessful boot attempts: [1-9]" "$LABEL-dev.log"; then
+  echo "== $LABEL FAIL: safe mode counted unsuccessful boots after the upload"; BAD=1
 fi
 exit $BAD
