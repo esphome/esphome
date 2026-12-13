@@ -352,7 +352,8 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
 - `nvs_prefs/` (ESP32-C3 NVS preferences config with every restored value size, page and entry accounting header,
   button driver, restored value summary)
 - `online_image/` (server with prefixed misbehaviour cases, PNG, JPEG, BMP and QOI generators, API drivers, first pass
-  timer)
+  timer; `nonblocking/` URL switch, validator, periodic, heap and soak flows against a server with header and body
+  delays)
 - `openthread_race/` (border router restart race and Wi-Fi drop packages, ESP32-S31 Ethernet border router, PHY power
   link drop, restart loop with an OMR prefix sensor read over the API, meshcop check)
 - `ota_automations/` (OTA automation package for both OTA platforms, four case runner, repeated web upload runner and

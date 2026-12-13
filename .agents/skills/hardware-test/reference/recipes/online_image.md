@@ -62,3 +62,28 @@ QOI 640x480 one colour (all runs) and checkerboard, QOI 320x240 gradient and noi
 to 160 ms even for a 16x16 image, so for decode passes use `scripts/online_image/firstpass.py HOST KEY BASEURL
 LABEL IMAGE...`: it reboots the device before each fetch and reports that fetch's `took a long time` maximum. A
 `half_` file with matching Content-Length reports `download finished` with "not caching it" on dev too.
+
+## Non-blocking requests, URL switches and validators (#23629)
+
+`scripts/online_image/nonblocking/`: `main.yaml` (classic ESP32, three PNG images with 4 KB buffers built from
+`image.yaml`: a and b manual, c every 5 s once the `periodic` action resumes it) and `heap1.yaml` (image a only).
+Each image logs `OIS` on start and `OIF` (cached flag, pixel (0,0), longest loop gap since the last end) or `OIE` on
+error; API actions `seturl` and `upd` take an image index. `mkimg.py www` writes `c<i>.png` with a distinct colour in
+the top left corner (mapped in `colors.json`) and a 160x120 `big.png`. `oidrive.py DEVICE HOST_IP LABEL FLOW` serves
+`www` on port 8765 (path tokens `h<ms>` delay the headers, `b<ms>` spread the body, `rnd` picks both at random; each
+file has its own ETag and Last-Modified and gets a 304) and runs one flow: `func` (headers 1.5 s late, headers past the
+4.5 s timeout, one or three switches while a request waits for headers or downloads, switching back to the URL in
+flight, `update()` after a switch must send the new file's validators, 404, refused port, unreachable address, two
+images at once, then `per`), `per` (30 s of the periodic image), `heap1`/`heap3` (heap after rounds of long URLs) or
+`soak` (random switches on two images for `MINUTES`). Each case prints a JSON line: `shown` against `expect` (`ok`),
+the longest loop gap, `already` (`Image already being updated`), `next` (`URL changed during an update`) and `leaks`
+(a request that carried another file's validators). `run.sh NAME FLOW...` (env `TREE`, `PORT`, `HOST_IP`; names
+starting `oih` build `heap1.yaml`) flashes over serial, captures the whole run into `out-NAME/` and counts boots and
+panics; `win.py out-NAME/serial.txt` gives the longest `took a long time` per switch.
+
+- Without `buffer_size`, online_image allocates 64 KB per image, so three images do not fit a classic ESP32 without
+  PSRAM. With 4 KB buffers a third PNG decoder still fails to allocate (PNGLE) while two others hold theirs, and a
+  160x120 RGB565 image (38400 B) fails once the heap is fragmented (largest block 22 to 30 KB), on dev too.
+- On dev the wait for the headers blocks the loop; after about 6 min of random switching the device reset the API
+  connection (no reboot).
+- An API action variable named `on` is parsed by YAML as a boolean; use another name.

@@ -1,0 +1,484 @@
+"""online_image non-blocking request driver (#23629): an image server with delays and validators, plus API flows.
+
+oidrive.py DEVICE HOST_IP LABEL FLOW [MINUTES]   FLOW: func | per | heap1 | heap3 | soak
+Serves WWW (env, default www/ next to this file, from mkimg.py) on HOST_IP:8765. Path tokens before the file name:
+h<ms> delays the headers, b<ms> spreads the body over that time, rnd picks both at random; every file has its own
+ETag and Last-Modified and gets a 304 when the request sends them back. API_KEY env = Noise key (unset: plaintext).
+Writes LABEL-FLOW.txt (results), LABEL-FLOW-req.txt (server requests) and LABEL-FLOW-devlog.txt in the current
+directory.
+"""
+
+import asyncio
+import email.utils
+import json
+import os
+from pathlib import Path
+import random
+import re
+import sys
+import time
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from apiconn import connect, log_text  # noqa: E402
+
+HOST, SERVER, LABEL, FLOW = sys.argv[1:5]
+MINUTES = float(sys.argv[5]) if len(sys.argv) > 5 else 10
+WWW = Path(os.environ.get("WWW", Path(__file__).parent / "www"))
+COLORS = {k: tuple(v) for k, v in json.loads((WWW / "colors.json").read_text()).items()}
+PORT = 8765
+B = f"http://{SERVER}:{PORT}"
+OUT = Path(f"{LABEL}-{FLOW}.txt").open("w", buffering=1, encoding="utf-8")  # noqa: SIM115
+REQ = Path(f"{LABEL}-{FLOW}-req.txt").open("w", buffering=1, encoding="utf-8")  # noqa: SIM115
+T0 = time.monotonic()
+
+
+def now() -> float:
+    return time.monotonic() - T0
+
+
+def say(msg: str) -> None:
+    line = f"{now():8.2f} {msg}"
+    print(line, flush=True)
+    OUT.write(line + "\n")
+
+
+def q565(c: tuple[int, int, int]) -> tuple[int, int, int]:
+    return (c[0] >> 3, c[1] >> 2, c[2] >> 3)
+
+
+def file_for_px(px: str) -> str:
+    c = (int(px[0:2], 16), int(px[2:4], 16), int(px[4:6], 16))
+    hits = [f for f, col in COLORS.items() if q565(col) == q565(c)]
+    return hits[0] if hits else f"?{px}"
+
+
+def etag(f: str) -> str:
+    return f'"{f}-v1"'
+
+
+def lastmod(f: str) -> str:
+    n = sorted(COLORS).index(f) if f in COLORS else 99
+    return email.utils.formatdate(1700000000 + n * 86400, usegmt=True)
+
+
+requests: list[dict] = []
+rnd = random.Random(23629)
+
+
+async def handle(r: asyncio.StreamReader, w: asyncio.StreamWriter) -> None:
+    rec = {"t": now(), "path": "?", "code": 0, "state": "open"}
+    try:
+        async with asyncio.timeout(10):
+            line = await r.readuntil(b"\r\n")
+            hdr = await r.readuntil(b"\r\n\r\n")
+        path = line.split(b" ")[1].decode()
+        hd = {}
+        for h in hdr.decode(errors="replace").split("\r\n"):
+            k, _, v = h.partition(":")
+            if k:
+                hd[k.strip().lower()] = v.strip()
+        segs = path.split("?")[0].strip("/").split("/")
+        f, toks = segs[-1], segs[:-1]
+        hdelay = body = 0
+        for t in toks:
+            if re.fullmatch(r"h\d+", t):
+                hdelay = int(t[1:])
+            elif re.fullmatch(r"b\d+", t):
+                body = int(t[1:])
+            elif t == "rnd":
+                hdelay = rnd.randint(0, 1500)
+                body = rnd.randint(500, 2000) if rnd.random() < 0.3 else 0
+        inm, ims = hd.get("if-none-match", ""), hd.get("if-modified-since", "")
+        rec.update(path=path, file=f, inm=inm, ims=ims, h=hdelay, b=body)
+        requests.append(rec)
+        if hdelay:
+            await asyncio.sleep(hdelay / 1000)
+        fp = WWW / f
+        if f not in COLORS or not fp.is_file():
+            w.write(
+                b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            )
+            rec["code"] = 404
+        elif (inm and inm == etag(f)) or (ims and ims == lastmod(f)):
+            w.write(
+                (
+                    f"HTTP/1.1 304 Not Modified\r\nETag: {etag(f)}\r\nLast-Modified: {lastmod(f)}"
+                    "\r\nConnection: close\r\n\r\n"
+                ).encode()
+            )
+            rec["code"] = 304
+        else:
+            data = fp.read_bytes()
+            w.write(
+                f"HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: {len(data)}\r\n"
+                f"ETag: {etag(f)}\r\nLast-Modified: {lastmod(f)}\r\nConnection: close\r\n\r\n".encode()
+            )
+            rec["code"] = 200
+            if body:
+                n = 10
+                step = -(-len(data) // n)
+                for i in range(0, len(data), step):
+                    w.write(data[i : i + step])
+                    await w.drain()
+                    await asyncio.sleep(body / 1000 / n)
+            else:
+                w.write(data)
+        await w.drain()
+        rec["state"] = "sent"
+    except Exception as exc:  # noqa: BLE001
+        rec["state"] = f"err {type(exc).__name__}"
+    finally:
+        rec["end"] = now()
+        REQ.write(json.dumps(rec) + "\n")
+        w.close()
+
+
+class Dev:
+    def __init__(self) -> None:
+        self.lines: list[tuple[float, str]] = []
+        self.cli = None
+        self.svc: dict = {}
+
+    def on_log(self, msg) -> None:
+        txt = log_text(msg)
+        self.lines.append((now(), txt))
+
+    async def open(self) -> None:
+        self.cli = await connect(HOST, tries=90)
+        _, svcs = await self.cli.list_entities_services()
+        self.svc = {s.name: s for s in svcs}
+        from aioesphomeapi import LogLevel
+
+        self.cli.subscribe_logs(self.on_log, log_level=LogLevel.LOG_LEVEL_DEBUG)
+
+    async def call(self, name: str, **kw) -> None:
+        await self.cli.execute_service(self.svc[name], kw)
+
+    def mark(self) -> int:
+        return len(self.lines)
+
+    def since(self, m: int, pat: str) -> list[tuple[float, str, re.Match]]:
+        rx = re.compile(pat)
+        return [(t, s, mm) for t, s in self.lines[m:] if (mm := rx.search(s))]
+
+    async def wait(self, m: int, pat: str, timeout: float, count: int = 1) -> list:
+        end = time.monotonic() + timeout
+        while time.monotonic() < end:
+            got = self.since(m, pat)
+            if len(got) >= count:
+                return got
+            await asyncio.sleep(0.05)
+        return self.since(m, pat)
+
+
+D = Dev()
+L = "abc"
+
+
+def reqs_since(t: float) -> list[dict]:
+    return [r for r in requests if r["t"] >= t]
+
+
+def leaks(rs: list[dict]) -> list[str]:
+    out = []
+    for r in rs:
+        f = r.get("file", "")
+        for v, own in ((r.get("inm"), etag(f)), (r.get("ims"), lastmod(f))):
+            if v and v != own:
+                out.append(f"{r['path']} sent {v}")
+    return out
+
+
+async def case(
+    name: str,
+    steps: list,
+    img: int = 0,
+    expect: str | None = None,
+    settle: float = 20,
+    quiet: float = 3,
+    pre: float = 1.5,
+) -> dict:
+    """Run steps [(delay_before, which, url)], then wait until no request is open and the image is quiet."""
+    await asyncio.sleep(pre)
+    m, t = D.mark(), now()
+    for delay, which, url in steps:
+        if delay:
+            await asyncio.sleep(delay)
+        if url is None:
+            await D.call("upd", which=which)
+        else:
+            await D.call("seturl", which=which, url=url)
+    end = time.monotonic() + settle
+    last_n = -1
+    stable_since = time.monotonic()
+    while time.monotonic() < end:
+        await asyncio.sleep(0.2)
+        n = len(D.since(m, rf"OI[FE] {L[img]} ")) + len(reqs_since(t))
+        busy = any(r["state"] == "open" for r in reqs_since(t))
+        if n != last_n or busy:
+            last_n, stable_since = n, time.monotonic()
+        elif time.monotonic() - stable_since > quiet and n > 0:
+            break
+    fins = D.since(m, rf"OIF {L[img]} cached=(\d) px=(\w+) gap=(\d+)")
+    errs = D.since(m, rf"OIE {L[img]} gap=(\d+)")
+    gaps = [int(x[2].group(3)) for x in fins] + [int(x[2].group(1)) for x in errs]
+    rs = reqs_since(t)
+    shown = file_for_px(fins[-1][2].group(2)) if fins else "-"
+    res = {
+        "case": name,
+        "requests": [
+            f"{r['path'].split('/', 1)[-1]}:{r['code']}{'' if r['state'] == 'sent' else '/' + r['state']}"
+            + (f" INM={r['inm']}" if r.get("inm") else "")
+            + (" IMS" if r.get("ims") else "")
+            for r in rs
+        ],
+        "finished": len(fins),
+        "cached": sum(int(x[2].group(1)) for x in fins),
+        "errors": len(errs),
+        "err_after": [round(x[0] - t, 2) for x in errs],
+        "fin_after": [round(x[0] - t, 2) for x in fins],
+        "shown": shown,
+        "expect": expect,
+        "ok": expect is None or shown == expect,
+        "max_gap_ms": max(gaps) if gaps else None,
+        "gaps": gaps,
+        "already": len(D.since(m, r"Image already being updated")),
+        "next": len(D.since(m, r"URL changed during an update")),
+        "leaks": leaks(rs),
+    }
+    say(json.dumps(res))
+    return res
+
+
+def u(path: str) -> str:
+    return f"{B}/{path}"
+
+
+async def flow_func() -> None:
+    for i in range(5):
+        await case(
+            f"headers 1.5 s late #{i + 1}",
+            [(0, 0, u(f"h1500/c{i}.png"))],
+            expect=f"c{i}.png",
+        )
+    for i in range(3):
+        await case(
+            f"headers 6 s late (timeout 4.5 s) #{i + 1}",
+            [(0, 0, u(f"h6000/c{5 + i}.png"))],
+            settle=15,
+        )
+    await case(
+        "pending: switch once",
+        [(0, 0, u("h1500/c8.png")), (0.3, 0, u("c9.png"))],
+        expect="c9.png",
+    )
+    await case(
+        "pending: quick triple",
+        [
+            (0, 0, u("h1500/c10.png")),
+            (0.2, 0, u("h1500/c11.png")),
+            (0.2, 0, u("c12.png")),
+        ],
+        expect="c12.png",
+    )
+    # during the download: wait for the download to start (headers fast, body spread over 2 s)
+    for label, seq, exp in (
+        ("download: switch once", ["b2000/c13.png", "c14.png"], "c14.png"),
+        (
+            "download: quick triple",
+            ["b2000/c15.png", "b2000/c16.png", "c17.png"],
+            "c17.png",
+        ),
+    ):
+        await asyncio.sleep(1.5)
+        m = D.mark()
+        await D.call("seturl", which=0, url=u(seq[0]))
+        await D.wait(m, r"OIS a", 5)
+        await asyncio.sleep(0.3)
+        await case(
+            label + " (first URL sent before)",
+            [(0.2 if i else 0, 0, u(p)) for i, p in enumerate(seq[1:])],
+            expect=exp,
+            pre=0,
+        )
+    # validators: switch mid-download, then update() the new URL twice
+    await asyncio.sleep(1.5)
+    m = D.mark()
+    await D.call("seturl", which=0, url=u("b2000/c18.png"))
+    await D.wait(m, r"OIS a", 5)
+    await asyncio.sleep(0.3)
+    await case(
+        "validators: switch mid-download to c19",
+        [(0, 0, u("c19.png"))],
+        expect="c19.png",
+        pre=0,
+    )
+    await case(
+        "validators: update() c19 (expect its own ETag, 304)",
+        [(0, 0, None)],
+        expect="c19.png",
+    )
+    await case("validators: update() c19 again", [(0, 0, None)], expect="c19.png")
+    await case(
+        "validators: set_url c18 (fresh, no validators)",
+        [(0, 0, u("c18.png"))],
+        expect="c18.png",
+    )
+    await case("validators: update() c18 (304)", [(0, 0, None)], expect="c18.png")
+    # back to the in-progress URL while pending
+    await case(
+        "pending: set A, B, back to A",
+        [
+            (0, 0, u("h1500/c20.png")),
+            (0.2, 0, u("c21.png")),
+            (0.2, 0, u("h1500/c20.png")),
+        ],
+        expect="c20.png",
+    )
+    await case(
+        "download: set A, B, back to A",
+        [
+            (0, 0, u("b2000/c22.png")),
+            (0.5, 0, u("c23.png")),
+            (0.2, 0, u("b2000/c22.png")),
+        ],
+        expect="c22.png",
+    )
+    # errors
+    await case("404", [(0, 0, u("nope.png"))], settle=10)
+    await case("refused port", [(0, 0, f"http://{SERVER}:8799/c1.png")], settle=10)
+    await case(
+        "unreachable address",
+        [(0, 0, "http://192.0.2.1:8765/c1.png")],
+        settle=25,
+        quiet=8,
+    )
+    # two images at once
+    await asyncio.sleep(1.5)
+    m, t = D.mark(), now()
+    await D.call("seturl", which=0, url=u("b1000/c24.png"))
+    await D.call("seturl", which=1, url=u("b1000/c25.png"))
+    fa = await D.wait(m, r"OI[FE] a .*", 15)
+    fb = await D.wait(m, r"OI[FE] b .*", 15)
+    say(
+        "two images: a="
+        + "; ".join(x[1][-60:] for x in fa)
+        + " | b="
+        + "; ".join(x[1][-60:] for x in fb)
+        + f" | a shown {file_for_px(re.search(r'px=(\w+)', fa[-1][1]).group(1)) if fa and 'px=' in fa[-1][1] else '-'}"
+        + f" b shown {file_for_px(re.search(r'px=(\w+)', fb[-1][1]).group(1)) if fb and 'px=' in fb[-1][1] else '-'}"
+        + f" requests {len(reqs_since(t))}"
+    )
+    await flow_periodic()
+
+
+async def flow_periodic() -> None:
+    # periodic 5 s on image c for 30 s
+    await asyncio.sleep(1.5)
+    m, t = D.mark(), now()
+    await D.call("seturl", which=2, url=u("c26.png"))
+    await D.wait(m, r"OI[FE] c", 10)
+    await D.call("periodic", enable=True)
+    await asyncio.sleep(31)
+    await D.call("periodic", enable=False)
+    await asyncio.sleep(4)
+    rs = reqs_since(t)
+    say(
+        f"periodic 30 s: requests {len(rs)} codes {[r['code'] for r in rs]} finished {len(D.since(m, r'OIF c'))} "
+        f"cached {len(D.since(m, r'OIF c cached=1'))} errors {len(D.since(m, r'OIE c'))} "
+        f"gaps {[int(x[2].group(1)) for x in D.since(m, r'OI[FE] c.*gap=(\d+)')]}"
+    )
+
+
+def longurl(n_total: int, f: str) -> str:
+    pad = n_total - len(B) - 2 - len(f)
+    return f"{B}/{'x' * pad}/{f}"
+
+
+async def heap_after(m: int) -> str:
+    got = await D.wait(m, r"HEAP free=(\d+) big=(\d+) min=(\d+)", 8)
+    return got[0][1].split("HEAP ")[1] if got else "-"
+
+
+async def flow_heap(imgs: int, length: int) -> None:
+    await asyncio.sleep(10)
+    m = D.mark()
+    say(f"before: {await heap_after(m)}")
+    for rnd_ in range(4):
+        m = D.mark()
+        for i in range(imgs):
+            url = longurl(length, f"c{20 + i}.png")
+            if rnd_ == 0 and i == 0:
+                say(f"url length {len(url)}")
+            await D.call("seturl", which=i, url=url)
+        got = await D.wait(m, r"OI[FE] ", 20, count=imgs)
+        await asyncio.sleep(4)
+        m2 = D.mark()
+        say(f"round {rnd_ + 1}: ended {len(got)} heap {await heap_after(m2)}")
+
+
+async def flow_soak() -> None:
+    m0, t0 = D.mark(), now()
+    files = [f for f in COLORS if f != "big.png"]
+    last = {0: None, 1: None}
+    switches = {0: 0, 1: 0}
+    end = time.monotonic() + MINUTES * 60
+    while time.monotonic() < end:
+        which = rnd.randint(0, 1)
+        f = "big.png" if rnd.random() < 0.1 else rnd.choice(files)
+        url = u(f"rnd/i{which}/{f}")
+        await D.call("seturl", which=which, url=url)
+        last[which], switches[which] = f, switches[which] + 1
+        await asyncio.sleep(rnd.uniform(0.05, 2.5))
+    await asyncio.sleep(15)
+    rs = reqs_since(t0)
+    heaps = [int(x[2].group(1)) for x in D.since(m0, r"HEAP free=(\d+)")]
+    bigs = [int(x[2].group(1)) for x in D.since(m0, r"HEAP free=\d+ big=(\d+)")]
+    for i, n in enumerate("ab"):
+        fins = D.since(m0, rf"OIF {n} cached=\d px=(\w+)")
+        errs = D.since(m0, rf"OIE {n} ")
+        shown = file_for_px(fins[-1][2].group(1)) if fins else "-"
+        sets = D.since(m0, rf"OISET {i} ")
+        say(
+            f"soak image {n}: switches {switches[i]} (device saw {len(sets)}) requests "
+            f"{sum(1 for r in rs if f'/i{i}/' in r['path'])} finished {len(fins)} errors {len(errs)} "
+            f"last set {last[i]} shown {shown} {'OK' if shown == last[i] else 'MISMATCH'}"
+        )
+    say(
+        f"soak totals: requests {len(rs)} codes { {c: sum(1 for r in rs if r['code'] == c) for c in {r['code'] for r in rs}} } "
+        f"aborted {sum(1 for r in rs if r['state'] != 'sent')} "
+        f"already-being-updated {len(D.since(m0, r'Image already being updated'))} "
+        f"fetching-it-next {len(D.since(m0, r'URL changed during an update'))} "
+        f"download-failed {len(D.since(m0, r'Download failed|Error|error'))} "
+        f"reboots {len(D.since(m0, r'OIBOOT'))} leaks {len(leaks(rs))} "
+        f"heap free {min(heaps) if heaps else '-'}..{max(heaps) if heaps else '-'} big {min(bigs) if bigs else '-'}..{max(bigs) if bigs else '-'}"
+    )
+    allgaps = [int(x[2].group(1)) for x in D.since(m0, r"OI[FE] \w .*gap=(\d+)")]
+    say(
+        f"soak gaps: max {max(allgaps) if allgaps else '-'} over {len(allgaps)} ends; >100 ms {sum(g > 100 for g in allgaps)}"
+    )
+
+
+async def main() -> None:
+    server = await asyncio.start_server(handle, "0.0.0.0", PORT)
+    async with server:
+        await D.open()
+        say(f"connected {LABEL} {FLOW}")
+        if FLOW == "func":
+            await flow_func()
+        elif FLOW == "heap1":
+            await flow_heap(1, 77)
+        elif FLOW == "heap3":
+            await flow_heap(3, 167)
+        elif FLOW == "per":
+            await asyncio.sleep(8)
+            await flow_periodic()
+        elif FLOW == "soak":
+            await flow_soak()
+        Path(f"{LABEL}-{FLOW}-devlog.txt").write_text(
+            "".join(f"{t:8.2f} {s}\n" for t, s in D.lines), encoding="utf-8"
+        )
+        await D.cli.disconnect()
+
+
+asyncio.run(main())
