@@ -112,7 +112,7 @@ void DaikinArcClimate::transmit_state() {
   uint8_t remote_state[sizeof(REMOTE_STATE_TEMPLATE)];
   progmem_memcpy(remote_state, REMOTE_STATE_TEMPLATE, sizeof(remote_state));
 
-  remote_state[5] = to_ir_code(MODES, this->mode, DAIKIN_MODE_OFF) | 0x08;
+  remote_state[5] = to_ir_code(MODES, this->mode, DAIKIN_MODE_OFF) | DAIKIN_MODE_MARKER;
   remote_state[6] = this->temperature_();
   remote_state[7] = this->humidity_();
   if (remote_state[7] != this->last_humidity_ && this->mode != climate::CLIMATE_MODE_OFF) {
@@ -405,7 +405,7 @@ bool DaikinArcClimate::on_receive(remote_base::RemoteReceiveData data) {
         // this->current_temperature = state_frame[6]; // Outside temperature
         this->publish_state();
         return true;
-      } else if ((byte & 0x08) != 0x08) {
+      } else if (!(byte & DAIKIN_MODE_MARKER)) {
         ESP_LOGI(TAG, "non daikin_arc expect pos: %d header: %02x", pos, byte);
         return false;
       }
