@@ -127,18 +127,14 @@ def test_use_rmt_rejects_an_inverted_pin(validate: Callable[[str], Config]) -> N
     assert "inverted" in _error_text(validate(_yaml(ESP32_S3_IDF, USE_RMT, pin)))
 
 
-@pytest.mark.parametrize(
-    ("framework", "version"), [("esp-idf", "5.4.2"), ("arduino", "3.2.1")]
-)
-def test_use_rmt_needs_idf_5_5(
-    validate: Callable[[str], Config], framework: str, version: str
-) -> None:
+def test_use_rmt_needs_idf_5_5(validate: Callable[[str], Config]) -> None:
+    # ESP-IDF 5.4.3 is the only supported version below 5.5. Every supported
+    # Arduino version (3.3 and newer) already brings ESP-IDF 5.5 along.
     platform = (
         "esp32:\n  variant: esp32s3\n  framework:\n"
-        f"    type: {framework}\n    version: {version}\n"
+        "    type: esp-idf\n    version: 5.4.3\n"
     )
-    # Arduino 3.2.1 brings ESP-IDF 5.4.2 along
-    assert "'use_rmt' requires ESP-IDF 5.5.0 or newer, got 5.4.2" in _error_text(
+    assert "'use_rmt' requires ESP-IDF 5.5.0 or newer, got 5.4.3" in _error_text(
         validate(_yaml(platform, USE_RMT))
     )
 
