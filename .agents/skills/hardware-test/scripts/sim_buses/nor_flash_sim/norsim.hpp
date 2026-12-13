@@ -249,17 +249,23 @@ inline void frame_end(bool byte_aligned) {
       M.reads++;
       break;
     case 0x06:
-      M.wren++;
-      M.wel = true;
-      break;
     case 0x04:
-      M.wrdi++;
-      M.wel = false;
-      break;
     case 0xB9:
-      M.b9++;
-      if (n == 1)
+      // a real chip ignores these when more than the opcode byte was clocked
+      if (n != 1) {
+        M.bad_len++;
+        break;
+      }
+      if (cmd == 0x06) {
+        M.wren++;
+        M.wel = true;
+      } else if (cmd == 0x04) {
+        M.wrdi++;
+        M.wel = false;
+      } else {
+        M.b9++;
         P.dpd = true;
+      }
       break;
     case 0xAB:
       M.ab++;
