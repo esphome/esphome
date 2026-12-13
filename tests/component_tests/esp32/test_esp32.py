@@ -44,6 +44,7 @@ from esphome.components.esp32 import (
     idf_version,
     require_fatfs,
     require_idf_version,
+    uses_picolibc,
 )
 from esphome.components.esp32.boards import BOARDS, STANDARD_BOARDS
 from esphome.components.esp32.const import (
@@ -3593,3 +3594,18 @@ def test_trim_picolibc_task_stacks(
     _trim_picolibc_task_stacks()
 
     assert CORE.data[KEY_ESP32][KEY_SDKCONFIG_OPTIONS] == expected
+
+
+@pytest.mark.parametrize(
+    ("idf", "newlib", "expected"),
+    [
+        pytest.param(_IDF61, False, True, id="idf6_default"),
+        pytest.param(_IDF61, True, False, id="idf6_newlib"),
+        pytest.param(_IDF5, False, False, id="idf5"),
+    ],
+)
+def test_uses_picolibc(idf: cv.Version, newlib: bool, expected: bool) -> None:
+    """IDF 6 links picolibc unless newlib is chosen; IDF 5 is always newlib."""
+    CORE.data[KEY_ESP32] = {KEY_IDF_VERSION: idf, KEY_LIBC_NEWLIB: newlib}
+
+    assert uses_picolibc() is expected
