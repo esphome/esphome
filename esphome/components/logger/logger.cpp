@@ -261,14 +261,14 @@ void Logger::loop() {
 void Logger::on_powerdown() {
   // The loop no longer runs, so print what other tasks logged; not when a log listener itself restarted
   if (!this->main_task_recursion_guard_)
-    this->process_messages_();
+    this->process_messages_(UINT16_MAX);
 #ifdef USE_LOGGER_WAIT_TX_DONE
   this->wait_tx_done_();
 #endif
 }
 #endif
 
-void Logger::process_messages_() {
+void Logger::process_messages_(uint16_t max_messages) {
 #ifdef USE_ESPHOME_TASK_LOG_BUFFER
   // Process any buffered messages when available
   if (this->log_buffer_.has_messages()) {
@@ -278,7 +278,7 @@ void Logger::process_messages_() {
     RecursionGuard guard(this->main_task_recursion_guard_);
     logger::TaskLogBuffer::LogMessage *message;
     uint16_t text_length;
-    while (this->log_buffer_.borrow_message_main_loop(message, text_length)) {
+    while (max_messages-- != 0 && this->log_buffer_.borrow_message_main_loop(message, text_length)) {
       const char *thread_name = message->thread_name[0] != '\0' ? message->thread_name : nullptr;
       LogBuffer buf{this->tx_buffer_, ESPHOME_LOGGER_TX_BUFFER_SIZE};
       this->format_buffered_message_and_notify_(message->level, message->tag, message->line, thread_name,
