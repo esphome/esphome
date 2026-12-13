@@ -8,13 +8,15 @@
 K=$(cd "$(dirname "$0")" && pwd); N=${1:?name}; shift
 T=${TREE:?set TREE}; P=${PORT:?set PORT}; H=${HOST_IP:?set HOST_IP}; PY=${PY:-$T/venv/bin/python}
 S=$K/../..; O=$K/out-$N; mkdir -p "$O"
-API_KEY=$(sed -n 's/^api_key: *//p' "$K/secrets.yaml" | tr -d '"'); export API_KEY
+API_KEY=$($PY -c 'import sys, yaml; print(yaml.safe_load(open(sys.argv[1]))["api_key"])' "$K/secrets.yaml") || exit 1
+export API_KEY
 Y=main.yaml; case $N in oih*) Y=heap1.yaml;; esac
 pkill -f "[s]erial_capture.py $P"; sleep 1
 for A in compile upload; do
   D=""; [ $A = upload ] && D=$P
   TREE=$T PY=$PY bash "$S/pio_build.sh" $A "$N" "$K/$Y" $D -s url_base "http://$H:8765" || exit 1
 done
+: > "$O/serial.txt"  # a reused NAME must not hand the IP search the last run's address
 $PY "$S/serial_capture.py" "$P" "${CAPS:-1500}" "$O/serial.txt" --reset > /dev/null 2>&1 &
 CAP=$!; trap 'kill $CAP 2>/dev/null' EXIT
 IP=""

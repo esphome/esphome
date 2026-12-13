@@ -74,8 +74,9 @@ the top left corner (mapped in `colors.json`) and a 160x120 `big.png`. `oidrive.
 file has its own ETag and Last-Modified and gets a 304) and runs one flow: `func` (headers 1.5 s late, headers past the
 4.5 s timeout, one or three switches while a request waits for headers or downloads, switching back to the URL in
 flight, `update()` after a switch must send the new file's validators, 404, refused port, unreachable address, two
-images at once, then `per`), `per` (30 s of the periodic image), `heap1`/`heap3` (heap after rounds of long URLs) or
-`soak` (random switches on two images for `MINUTES`). Each case prints a JSON line: `shown` against `expect` (`ok`;
+images at once), `per` (30 s of the periodic image; give it its own `run.sh` call, as after `func` the third PNG
+decoder does not fit), `heap1`/`heap3` (heap after rounds of long URLs) or `soak` (random switches on two images for
+`MINUTES`). Each case prints a JSON line: `shown` against `expect` (`ok`;
 the timeout, 404, refused and unreachable cases need an `OIE` and no finish, the `update()` repeats need a 304,
 and no case may leak validators), the longest loop gap, `already` (`Image already being updated`), `next` (`URL
 changed during an update`) and `leaks` (a request that carried another file's validators). `run.sh NAME FLOW...` (env

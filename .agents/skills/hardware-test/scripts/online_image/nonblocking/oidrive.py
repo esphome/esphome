@@ -405,7 +405,6 @@ async def flow_func() -> None:
         + "; ".join(x[1][-60:] for x in fb)
         + f" | a shown {sa} b shown {sb} requests {len(reqs_since(t))}"
     )
-    await flow_periodic()
 
 
 async def flow_periodic() -> None:
