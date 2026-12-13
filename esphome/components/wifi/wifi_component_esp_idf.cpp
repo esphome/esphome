@@ -1636,8 +1636,12 @@ bool WiFiComponent::wifi_start_ap_(const WiFiAP &ap) {
 #ifdef SOC_WIFI_SUPPORT_5G
   // Configured channels are 2.4 GHz (1-14); 5 GHz only mode needs a 5 GHz channel
   static constexpr uint8_t AP_CHANNEL_5G = 36;
-  if (this->band_mode_ == WIFI_BAND_MODE_5G_ONLY)
+  if (this->band_mode_ == WIFI_BAND_MODE_5G_ONLY) {
+    if (ap.has_channel()) {
+      ESP_LOGW(TAG, "AP channel %u is not available in 5 GHz only mode, using %u", ap.get_channel(), AP_CHANNEL_5G);
+    }
     conf.ap.channel = AP_CHANNEL_5G;
+  }
 #endif
   conf.ap.ssid_hidden = ap.get_hidden();
   conf.ap.max_connection = 5;
