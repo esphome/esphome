@@ -11,9 +11,11 @@ sleep 6
 mic $((T - 8)) "$L.wav" &
 sleep 2
 # stop before the stream ends, so the end of playback is not counted or taken for a stall
-$PY "$U/volhammer.py" "$ADDR" "$N" "$L-vol.csv" --for $((T - 12)) "$@" > "$L-hammer.log" 2>&1
+$PY "$U/volhammer.py" "$ADDR" "$N" "$L-vol.csv" --for $((T - 12)) "$@" > "$L-hammer.log" 2>&1; rc=$?
 wait; rm -f "$L.fifo"
 tones "$L.wav" --min-gap-ms 2000 --csv "$L-tone.csv" | head -20
 tail -2 "$L-hammer.log"; echo "volume changes: $(grep -a -c ',vol,' "$L-vol.csv")"
 grep -a -i -E "over its buffer|ring space|Dropped|transfer errors|Failed|took a long|State changed|\[E\]" "$L-dev.txt" |
   cut -c16-220 | sort | uniq -c | sort -rn | head -20
+# a hammer that never saw PLAYING (no stream) fails the run
+exit $rc

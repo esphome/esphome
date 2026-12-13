@@ -6,7 +6,8 @@ usage: volhammer.py HOST COUNT OUT.csv [--entity Player] [--min-s 0.2] [--max-s 
 Mixes small steps (1 to 5 %) and jumps anywhere in lo..hi on one connection, with optional mute/unmute and
 pause/resume every N changes. Logs each command and every state of the entity with epoch times to OUT.csv. With
 --stop-on-idle it stops once the player leaves PLAYING unasked (the volume stall ends with the player going IDLE).
---for stops it after SECONDS, before the stream ends on its own.
+--for stops it after SECONDS, before the stream ends on its own. Exits non-zero if the player is not PLAYING
+within 10 s of connecting.
 API_KEY in the env selects Noise (see apiconn.py).
 """
 
@@ -66,7 +67,14 @@ async def main() -> None:
             log(kind, value)
 
         c.subscribe_states(on_state)
-        await asyncio.sleep(1)
+        # volume changes with no stream are no test: require PLAYING first
+        for _ in range(20):
+            if st["state"] == "PLAYING":
+                break
+            await asyncio.sleep(0.5)
+        else:
+            await c.disconnect()
+            sys.exit(f"FAIL: player not PLAYING (state {st['state']}), no stream")
         vol = 0.5
         end = time.time() + a.for_s if a.for_s else None
         for i in range(1, a.count + 1):
