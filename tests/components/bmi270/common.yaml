@@ -16,19 +16,6 @@ binary_sensor:
     type: significant_motion
     name: "BMI270 Significant motion"
     duration: 5s
-  # Any tap sensor or tap block loads the legacy config file
-  - platform: bmi270
-    bmi270_id: bmi270_motion
-    type: single_tap
-    name: "BMI270 Single tap"
-  - platform: bmi270
-    bmi270_id: bmi270_motion
-    type: double_tap
-    name: "BMI270 Double tap"
-  - platform: bmi270
-    bmi270_id: bmi270_motion
-    type: triple_tap
-    name: "BMI270 Triple tap"
 
 sensor:
   - platform: bmi270
@@ -118,25 +105,10 @@ motion:
       z: -z
     power_save_enabled: true
     fifo_self_wakeup: false
-    tap:
-      threshold: 0.7g
-      axes: z
-      max_delay_between_taps: 650ms
-      min_delay_between_taps: 400ms
-      multi_tap_debounce: true
-      on_tap:
-        - logger.log: Tap
-      on_double_tap:
-        - logger.log: Double tap
-      on_triple_tap:
-        - logger.log:
-            format: "Triple tap on axis %u"
-            args: [axis]
     interrupts:
       any_motion: pin1
       no_motion: pin2
       significant_motion: [pin1, pin2]
-      tap: [pin1, pin2]
     pin1:
       active_high: true
       open_drain: true
@@ -165,9 +137,3 @@ button:
             - logger.log: Heading calibrated
           on_error:
             - logger.log: Heading calibration failed
-  - platform: template
-    name: Firm taps
-    on_press:
-      - motion.set_tap_threshold:
-          id: bmi270_motion
-          threshold: 1g

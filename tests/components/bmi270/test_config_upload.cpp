@@ -124,12 +124,11 @@ TEST(BMI270ConfigUpload, WritesTheSettings) {
   EXPECT_EQ(bus.regs[BMI270_REG_PWR_CONF], 0x01);
 }
 
-TEST(BMI270ConfigUpload, WritesTheLegacySettingsAndTapWords) {
+TEST(BMI270ConfigUpload, WritesTheLegacyFeatureRegisters) {
   Bmi270Bus bus;
   const BMI270Settings settings{
       .variant = &BMI270_LEGACY_VARIANT,
       .feature_words = {{ANY_MOTION_1, ANY_MOTION_2}, {NO_MOTION_1, NO_MOTION_2}, {SIG_MOTION_1, SIG_MOTION_2}},
-      .tap_words = {0x0043, 0x0009, 0x0082, 0x0050, 0x0001, 0x0002},
   };
   BMI270Component imu(&settings);
   imu.set_i2c_bus(&bus);
@@ -144,13 +143,6 @@ TEST(BMI270ConfigUpload, WritesTheLegacySettingsAndTapWords) {
   EXPECT_EQ(bus.feature_word(1, 0x3C), NO_MOTION_2);
   EXPECT_EQ(bus.feature_word(3, 0x34), SIG_MOTION_1);
   EXPECT_EQ(bus.feature_word(3, 0x3E), SIG_MOTION_2);
-  // TAP_1 to TAP_4 on page 5, TAP_5 and TAP_6 on page 6
-  EXPECT_EQ(bus.feature_word(5, 0x30), 0x0043);
-  EXPECT_EQ(bus.feature_word(5, 0x34), 0x0009);
-  EXPECT_EQ(bus.feature_word(5, 0x36), 0x0082);
-  EXPECT_EQ(bus.feature_word(5, 0x3E), 0x0050);
-  EXPECT_EQ(bus.feature_word(6, 0x30), 0x0001);
-  EXPECT_EQ(bus.feature_word(6, 0x34), 0x0002);
 }
 
 }  // namespace esphome::bmi270::testing
