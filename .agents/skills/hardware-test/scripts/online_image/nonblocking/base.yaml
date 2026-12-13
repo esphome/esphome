@@ -49,8 +49,11 @@ http_request:
   timeout: 4.5s
 
 globals:
-  # longest main loop gap since the last download ended, reported on each OIF/OIE line
+  # longest main loop gap since the last download ended, reported on each OIF/OIE line; gap_at = last sample time
   - id: gap
+    type: uint32_t
+    initial_value: "0"
+  - id: gap_at
     type: uint32_t
     initial_value: "0"
 
@@ -58,10 +61,9 @@ interval:
   - interval: 1ms
     then:
       - lambda: |-
-          static uint32_t last = 0;
           uint32_t now = millis();
-          if (last != 0 && now - last > id(gap)) id(gap) = now - last;
-          last = now;
+          if (id(gap_at) != 0 && now - id(gap_at) > id(gap)) id(gap) = now - id(gap_at);
+          id(gap_at) = now;
   - interval: 3s
     then:
       - lambda: |-

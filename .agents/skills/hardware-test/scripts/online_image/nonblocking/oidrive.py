@@ -198,7 +198,8 @@ async def case(
     quiet: float = 3,
     pre: float = 1.5,
 ) -> dict:
-    """Run steps [(delay_before, which, url)], then wait until no request is open and the image is quiet."""
+    """Run steps [(delay_before, which, url)], then wait until no request is open and the image is quiet.
+    expect="error": ok when an OIE fired and nothing finished."""
     await asyncio.sleep(pre)
     m, t = D.mark(), now()
     for delay, which, url in steps:
@@ -239,7 +240,9 @@ async def case(
         "fin_after": [round(x[0] - t, 2) for x in fins],
         "shown": shown,
         "expect": expect,
-        "ok": expect is None or shown == expect,
+        "ok": (bool(errs) and not fins)
+        if expect == "error"
+        else expect is None or shown == expect,
         "max_gap_ms": max(gaps) if gaps else None,
         "gaps": gaps,
         "already": len(D.since(m, r"Image already being updated")),
@@ -265,6 +268,7 @@ async def flow_func() -> None:
         await case(
             f"headers 6 s late (timeout 4.5 s) #{i + 1}",
             [(0, 0, u(f"h6000/c{5 + i}.png"))],
+            expect="error",
             settle=15,
         )
     await case(
@@ -293,7 +297,8 @@ async def flow_func() -> None:
         await asyncio.sleep(1.5)
         m = D.mark()
         await D.call("seturl", which=0, url=u(seq[0]))
-        await D.wait(m, r"OIS a", 5)
+        if not await D.wait(m, r"OIS a", 5):
+            say(f"FAIL {label}: download of {seq[0]} did not start")
         await asyncio.sleep(0.3)
         await case(
             label + " (first URL sent before)",
@@ -305,7 +310,8 @@ async def flow_func() -> None:
     await asyncio.sleep(1.5)
     m = D.mark()
     await D.call("seturl", which=0, url=u("b2000/c18.png"))
-    await D.wait(m, r"OIS a", 5)
+    if not await D.wait(m, r"OIS a", 5):
+        say("FAIL validators: download of c18 did not start")
     await asyncio.sleep(0.3)
     await case(
         "validators: switch mid-download to c19",
@@ -345,11 +351,17 @@ async def flow_func() -> None:
         expect="c22.png",
     )
     # errors
-    await case("404", [(0, 0, u("nope.png"))], settle=10)
-    await case("refused port", [(0, 0, f"http://{SERVER}:8799/c1.png")], settle=10)
+    await case("404", [(0, 0, u("nope.png"))], expect="error", settle=10)
+    await case(
+        "refused port",
+        [(0, 0, f"http://{SERVER}:8799/c1.png")],
+        expect="error",
+        settle=10,
+    )
     await case(
         "unreachable address",
         [(0, 0, "http://192.0.2.1:8765/c1.png")],
+        expect="error",
         settle=25,
         quiet=8,
     )
@@ -450,7 +462,7 @@ async def flow_soak() -> None:
         f"already-being-updated {len(D.since(m0, r'Image already being updated'))} "
         f"fetching-it-next {len(D.since(m0, r'URL changed during an update'))} "
         f"download-failed {len(D.since(m0, r'Download failed|Error|error'))} "
-        f"reboots {len(D.since(m0, r'OIBOOT'))} leaks {len(leaks(rs))} "
+        f"leaks {len(leaks(rs))} "
         f"heap free {min(heaps) if heaps else '-'}..{max(heaps) if heaps else '-'} big {min(bigs) if bigs else '-'}..{max(bigs) if bigs else '-'}"
     )
     allgaps = [int(x[2].group(1)) for x in D.since(m0, r"OI[FE] \w .*gap=(\d+)")]
@@ -459,25 +471,33 @@ async def flow_soak() -> None:
     )
 
 
+async def flow_per() -> None:
+    await asyncio.sleep(8)
+    await flow_periodic()
+
+
+FLOWS = {
+    "func": flow_func,
+    "heap1": lambda: flow_heap(1, 77),
+    "heap3": lambda: flow_heap(3, 167),
+    "per": flow_per,
+    "soak": flow_soak,
+}
+
+
 async def main() -> None:
+    if FLOW not in FLOWS:
+        sys.exit(f"unknown flow {FLOW}")
     server = await asyncio.start_server(handle, "0.0.0.0", PORT)
     async with server:
         await D.open()
         say(f"connected {LABEL} {FLOW}")
-        if FLOW == "func":
-            await flow_func()
-        elif FLOW == "heap1":
-            await flow_heap(1, 77)
-        elif FLOW == "heap3":
-            await flow_heap(3, 167)
-        elif FLOW == "per":
-            await asyncio.sleep(8)
-            await flow_periodic()
-        elif FLOW == "soak":
-            await flow_soak()
-        Path(f"{LABEL}-{FLOW}-devlog.txt").write_text(
-            "".join(f"{t:8.2f} {s}\n" for t, s in D.lines), encoding="utf-8"
-        )
+        try:
+            await FLOWS[FLOW]()
+        finally:
+            Path(f"{LABEL}-{FLOW}-devlog.txt").write_text(
+                "".join(f"{t:8.2f} {s}\n" for t, s in D.lines), encoding="utf-8"
+            )
         await D.cli.disconnect()
 
 

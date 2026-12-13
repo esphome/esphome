@@ -186,6 +186,7 @@ nrf_rescue/*.hex
 nrf_rescue/*.uf2
 nrf_rescue/*.zip
 nrf_rescue/run-*.txt
+online_image/nonblocking/*.log
 online_image/nonblocking/out-*/
 online_image/nonblocking/www/
 openthread_race/*.txt

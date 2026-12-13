@@ -8,10 +8,11 @@ import sys
 cur, mx, out = None, 0, []
 with pathlib.Path(sys.argv[1]).open(encoding="utf-8", errors="replace") as f:
     for line in f:
-        if "OISET" in line and "rnd/" not in line:
+        if "OISET" in line:
             if cur:
                 out.append((cur, mx))
-            cur, mx = line.split("OISET ")[1].strip()[-40:], 0
+            cur = None if "rnd/" in line else line.split("OISET ")[1].strip()[-40:]
+            mx = 0
         elif cur and (
             m := re.search(r"took a long time for an operation \((\d+) ms", line)
         ):
