@@ -648,8 +648,9 @@ void ESP32BLE::loop() {
   }
 #ifdef USE_ESP32_BLE_ADVERTISING
   // A budget-cut pass can leave queued connection events that cancel a pending advertising start; wait
-  // until the events queued now have drained, but no longer, so a sustained flood cannot starve it
-  if (budget == 0 && this->advertising_deferred_passes_++ < FULL_QUEUE_DRAIN_PASSES)
+  // until the events queued when it was requested have drained, but no longer, so a flood cannot starve it
+  if (budget == 0 && this->advertising_start_pending_() &&
+      this->advertising_deferred_passes_++ < FULL_QUEUE_DRAIN_PASSES)
     return;
 #endif
   // After the events, so refreshes they trigger go out in this pass

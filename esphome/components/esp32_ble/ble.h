@@ -216,8 +216,12 @@ class ESP32BLE final : public Component {
 #ifdef USE_ESP32_BLE_ADVERTISING
   void advertising_init_();
   void advertising_cancel_start_() {
+    this->advertising_deferred_passes_ = 0;
     if (this->advertising_ != nullptr)
       this->advertising_->cancel_start();
+  }
+  bool advertising_start_pending_() const {
+    return this->advertising_ != nullptr && this->advertising_->is_start_pending();
   }
 #endif
 
@@ -282,7 +286,7 @@ class ESP32BLE final : public Component {
   esp_bd_addr_t conn_param_failed_bdas_[USE_ESP32_BLE_MAX_CONNECTIONS]{};
 #ifdef USE_ESP32_BLE_ADVERTISING
   uint8_t advertising_ref_count_{0};        // 1 byte, number of components requesting advertising
-  uint8_t advertising_deferred_passes_{0};  // 1 byte, budget-cut passes advertising has waited
+  uint8_t advertising_deferred_passes_{0};  // 1 byte, budget-cut passes the pending start has waited
 #endif
 
 #ifdef ESPHOME_ESP32_BLE_EXTENDED_AUTH_PARAMS
