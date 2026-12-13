@@ -29,6 +29,8 @@ def classify(t: list[int]) -> str:
             bits.append(0)
         else:
             return "badspace"
+    if abs(t[30] - BM) > 80:
+        return "badstop"
     word = 0
     for b in bits:  # first-sent bit as the top bit
         word = word << 1 | b
