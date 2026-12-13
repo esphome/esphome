@@ -13,6 +13,9 @@ const { loadCodeowners, getEffectiveOwners } = require('../codeowners');
 // so we can match strictly: `CONFIG_SCHEMA ` or `CONFIG_SCHEMA:`.
 const CONFIG_SCHEMA_REGEX = /^CONFIG_SCHEMA[ :]/m;
 
+// The heading the type-of-change checkboxes sit under in .github/PULL_REQUEST_TEMPLATE.md
+const PR_TEMPLATE_HEADING_REGEX = /^## Types of changes\s*$/m;
+
 // Fetch a file's contents from the PR head SHA via the GitHub API.
 // The auto-label workflow runs on `pull_request_target`, which checks out the
 // base branch — files added by the PR don't exist in the workspace, so we have
@@ -312,6 +315,24 @@ async function detectPRTemplateCheckboxes(context) {
   return labels;
 }
 
+// Strategy: PR template detection
+async function detectPRTemplate(context) {
+  const labels = new Set();
+  const pr = context.payload.pull_request;
+
+  // Bot PRs (Dependabot) never carry the template
+  if (pr.user?.type === 'Bot') {
+    return labels;
+  }
+
+  if (!PR_TEMPLATE_HEADING_REGEX.test(pr.body || '')) {
+    console.log('PR description does not use the PR template');
+    labels.add('needs-pr-template');
+  }
+
+  return labels;
+}
+
 // Strategy: Deprecated component detection
 async function detectDeprecatedComponents(github, context, changedFiles) {
   const labels = new Set();
@@ -474,6 +495,7 @@ module.exports = {
   detectTests,
   detectApiProto,
   detectPRTemplateCheckboxes,
+  detectPRTemplate,
   detectDeprecatedComponents,
   detectMaintainerAccess,
   detectRequirements

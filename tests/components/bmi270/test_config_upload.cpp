@@ -2,10 +2,12 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
 #include <cstring>
 #include "esphome/components/bmi270/bmi270.h"
 #include "esphome/components/bmi270/bmi270_config.h"
+#include "esphome/components/bmi270/bmi270_legacy_config.h"
 
 namespace esphome::bmi270::testing {
 
@@ -17,7 +19,7 @@ static constexpr size_t MAX_BURST = 256;
 class Bmi270Bus final : public i2c::I2CBus {
  public:
   std::array<uint8_t, 128> regs{};
-  std::array<uint8_t, sizeof(BMI270_CONFIG_FILE)> config_memory{};
+  std::array<uint8_t, std::max(sizeof(BMI270_LEGACY_CONFIG_FILE), sizeof(BMI270_STANDARD_CONFIG_FILE))> config_memory{};
   unsigned upload_writes{0};
 
   Bmi270Bus() {
@@ -51,17 +53,20 @@ class Bmi270Bus final : public i2c::I2CBus {
 };
 
 TEST(BMI270ConfigUpload, UploadsTheWholeConfigFileInOrder) {
-  Bmi270Bus bus;
-  BMI270Component imu;
-  imu.set_i2c_bus(&bus);
-  imu.set_i2c_address(0x68);
-  imu.setup();
+  for (const auto *variant : {&BMI270_STANDARD_VARIANT, &BMI270_LEGACY_VARIANT}) {
+    SCOPED_TRACE(variant == &BMI270_LEGACY_VARIANT ? "legacy" : "standard");
+    Bmi270Bus bus;
+    BMI270Component imu(variant);
+    imu.set_i2c_bus(&bus);
+    imu.set_i2c_address(0x68);
+    imu.setup();
 
-  EXPECT_FALSE(imu.is_failed());
-  EXPECT_EQ(0, std::memcmp(bus.config_memory.data(), BMI270_CONFIG_FILE, sizeof(BMI270_CONFIG_FILE)));
-  EXPECT_EQ(bus.regs[BMI270_REG_INIT_CTRL], BMI270_INIT_CTRL_LOAD_DONE);
-  // One INIT_ADDR write and one INIT_DATA write per burst
-  EXPECT_EQ(bus.upload_writes, 2 * ((sizeof(BMI270_CONFIG_FILE) + MAX_BURST - 1) / MAX_BURST));
+    EXPECT_FALSE(imu.is_failed());
+    EXPECT_EQ(0, std::memcmp(bus.config_memory.data(), variant->file, variant->size));
+    EXPECT_EQ(bus.regs[BMI270_REG_INIT_CTRL], BMI270_INIT_CTRL_LOAD_DONE);
+    // One INIT_ADDR write and one INIT_DATA write per burst
+    EXPECT_EQ(bus.upload_writes, 2 * ((variant->size + MAX_BURST - 1) / MAX_BURST));
+  }
 }
 
 }  // namespace esphome::bmi270::testing
