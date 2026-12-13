@@ -1732,6 +1732,7 @@ def _generate_array_dump_content(
     Shared helper to avoid code duplication between RepeatedTypeInfo and FixedArrayRepeatedType.
     """
     o = f"for (const auto {'' if is_bool else '&'}it : {field_name}) {{\n"
+    o += "  if (out.full())\n    break;\n"
     # Check if underlying type can use dump_field
     if is_const_char_ptr:
         # Special case for const char* - use it directly
@@ -2053,6 +2054,7 @@ class FixedArrayWithLengthRepeatedType(FixedArrayRepeatedType):
     def dump_content(self) -> str:
         # Dump only the active elements
         o = f"for (uint16_t i = 0; i < this->{self.field_name}_len; i++) {{\n"
+        o += "  if (out.full())\n    break;\n"
         # Check if underlying type can use dump_field
         if self._ti.can_use_dump_field():
             o += f'  dump_field(out, ESPHOME_PSTR("{self.name}"), {self._ti.dump_field_value(f"this->{self.field_name}[i]")}, 4);\n'
@@ -3310,7 +3312,7 @@ static inline void append_field_prefix(DumpBuffer &out, const char *field_name, 
 
 static inline void append_uint(DumpBuffer &out, uint32_t value) {
   char buf[UINT32_MAX_STR_SIZE];
-  out.append(buf, uint32_to_str_unchecked(buf, value) - buf);
+  out.append(buf, uint32_to_str(buf, value));
 }
 
 // RAII helper for message dump formatting
