@@ -48,10 +48,23 @@ void M5StackUnit4EncoderMotor::poll_restart_() {
     this->cancel_interval(RESTART_ID);
     this->restart_polls_left_ = 0;
     this->setup_motors_();
+    this->replay_writes_();
   } else if (--this->restart_polls_left_ == 0) {
     this->cancel_interval(RESTART_ID);
     this->mark_failed(LOG_STR("The unit did not restart with the new encoder mode"));
   }
+}
+
+// The restart lost the LED colour, including one written before setup() by a light restored at boot, and writes made
+// while the unit restarted were dropped; setup_motors_() has set the motors' modes, so the targets apply on top.
+void M5StackUnit4EncoderMotor::replay_writes_() {
+  for (uint8_t motor = 0; motor < MOTOR_COUNT; motor++) {
+    if (!std::isnan(this->last_targets_[motor]))
+      this->write_target(motor, this->last_targets_[motor]);
+  }
+  // Black is what the LED shows after the restart, and is not sent when no light is configured
+  if (this->last_rgb_[0] != 0 || this->last_rgb_[1] != 0 || this->last_rgb_[2] != 0)
+    this->write_rgb(this->last_rgb_[0], this->last_rgb_[1], this->last_rgb_[2]);
 }
 
 void M5StackUnit4EncoderMotor::setup_motors_() {
@@ -182,6 +195,7 @@ void M5StackUnit4EncoderMotor::dump_config() {
 }
 
 bool M5StackUnit4EncoderMotor::write_target(uint8_t motor, float value) {
+  this->last_targets_[motor] = value;
   if (!this->accepts_writes_())
     return false;
   const MotorMode mode = this->motors_[motor].mode;
@@ -206,9 +220,10 @@ bool M5StackUnit4EncoderMotor::write_target(uint8_t motor, float value) {
 }
 
 bool M5StackUnit4EncoderMotor::write_rgb(uint8_t red, uint8_t green, uint8_t blue) {
-  // Brightness 255 leaves the colour as sent; the light state already applied its own brightness
+  this->last_rgb_ = {red, green, blue};
   if (!this->accepts_writes_())
     return false;
+  // Brightness 255 leaves the colour as sent; the light state already applied its own brightness
   const uint8_t data[5] = {blue, green, red, 0, 255};
   return this->status_comm_result(this->write_bytes(REG_RGB, data, sizeof(data)));
 }

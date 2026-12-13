@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <cmath>
 
 #include "esphome/core/component.h"
 #include "esphome/core/defines.h"
@@ -72,8 +73,9 @@ class M5StackUnit4EncoderMotor final : public i2c::I2CDevice, public PollingComp
 
   /// Send the target of the motor's mode, rounded: PWM duty or speed (-127 to 127), or position in encoder pulses.
   /// On success, publish the value sent on the motor's number. False when the write failed, setup failed, or the
-  /// unit is restarting.
+  /// unit is restarting; a value given before or during a restart is sent again once the unit is back.
   bool write_target(uint8_t motor, float value);
+  /// Like write_target(), the last colour is sent again after a restart.
   bool write_rgb(uint8_t red, uint8_t green, uint8_t blue);
 
 #ifdef USE_SENSOR
@@ -94,6 +96,7 @@ class M5StackUnit4EncoderMotor final : public i2c::I2CDevice, public PollingComp
   };
 
   void poll_restart_();
+  void replay_writes_();
   void setup_motors_();
   bool setup_motor_(uint8_t motor);
   /// False after a failed setup, and while the unit restarts with a new encoder mode, when it would drop writes.
@@ -107,6 +110,9 @@ class M5StackUnit4EncoderMotor final : public i2c::I2CDevice, public PollingComp
   std::array<number::Number *, MOTOR_COUNT> target_numbers_{};
 #endif
   std::array<MotorConfig, MOTOR_COUNT> motors_{};
+  // Last values written, sent again after the unit restarts with a new encoder mode; NAN when never written
+  std::array<float, MOTOR_COUNT> last_targets_{NAN, NAN, NAN, NAN};
+  std::array<uint8_t, 3> last_rgb_{};  // red, green, blue
   const uint8_t soft_start_mask_;
   // Non-zero while waiting for the unit to restart with a new encoder mode
   uint8_t restart_polls_left_{0};
