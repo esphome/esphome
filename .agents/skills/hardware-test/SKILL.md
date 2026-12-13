@@ -173,7 +173,7 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
 - `atm90e32_sim/` (fake ATM90E32 with per register access counts, three-hub scenario runner with malloc counts, ESP32-S3
   and ESP8266 wrappers, size configs)
 - `att_reorder/` (Read By Type reorder wrapper for the proxy, GATT servers, service reader, table, read and notify
-  check, runner)
+  check, runner, ESP-IDF sort patch)
 - `automation_trace/` (automation marker trace driver and runner)
 - `bk72xx_flash/` (flash readback with retries, per partition diff of two dumps)
 - `ble_adv_triggers/` (advertiser with six raw frames, ESP32 and BK72xx receivers with eleven triggers, runner and
@@ -191,7 +191,8 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
   `on_write`, Improv, direct and proxy GATT clients, flow runner)
 - `ble_terminate/` (proxy and peer configs, connect and disconnect driver, peer disconnect matcher, runner)
 - `bluedroid_hex_bench/` (Bluedroid hex parsing bench)
-- `bluedroid_mtu_recursion/` (central and peer configs for the queued MTU and execute write recursion, analyzer)
+- `bluedroid_mtu_recursion/` (central and peer configs for the queued MTU and execute write recursion, analyzer,
+  ESP-IDF dequeue patch)
 - `bluetooth_proxy_half_open/` (held GATT link after a half-open API session)
 - `bmi270_real/` (real BMI270 probe header, variants, runner and summaries)
 - `bmp390/` (config generator, probe and fault injection header, runner and stats)
