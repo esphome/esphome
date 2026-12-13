@@ -16,7 +16,7 @@ echo "FINISHCASE SECOND STREAM" >> "$L-dev.txt"
 mic 25 "$L-2nd.wav" &
 serve --play 30 ${PCM:+--pcm "$PCM"} < /dev/null > "$L-ss2.log" 2>&1; RC2=$?
 wait
-tones "$L-2nd.wav" --min-gap-ms 2000 | head -3
+TONE=$(tones "$L-2nd.wav" --min-gap-ms 2000); TRC=$?; printf '%s\n' "$TONE" | head -3
 grep -a -E "Stream ended|Stream Started|speaker_mixer:.*(Stopped|Starting)|speaker_source_media_player:.*State|over its|finish completed" \
   "$L-dev.txt" | cut -c1-110
 FAIL=0
@@ -27,6 +27,12 @@ LAST=$(sed '/^FINISHCASE SECOND STREAM$/q' "$L-dev.txt" | grep -a -E "speaker_mi
 case $LAST in *Stopped*) ;; *) echo "FAIL: no speaker_mixer: Stopped after the first stream" >&2; FAIL=1 ;; esac
 sed '1,/^FINISHCASE SECOND STREAM$/d' "$L-dev.txt" | grep -a -q "Stream Started" ||
   { echo "FAIL: no Stream Started for the second stream" >&2; FAIL=1; }
-[ -n "$MIC" ] || echo "NOTE: MIC unset, the second stream was not checked by ear (device log only)" >&2
-[ "$FAIL" -eq 0 ] && echo "PASS: mixer Stopped after the first stream, second stream started"
+if [ -n "$MIC" ]; then
+  # tonetrace prints "windows=N tone=K (P%) ..." first; a failed run or tone=0 means the second stream was not heard
+  grep -q "^windows=[0-9]* tone=[1-9]" <<< "$TONE" && [ "$TRC" -eq 0 ] ||
+    { echo "FAIL: no tone heard in $L-2nd.wav (tonetrace exit $TRC)" >&2; FAIL=1; }
+else
+  echo "NOTE: MIC unset, the second stream was not checked by ear (device log only)" >&2
+fi
+[ "$FAIL" -eq 0 ] && echo "PASS: mixer Stopped after the first stream, second stream started${MIC:+ and heard}"
 exit $FAIL

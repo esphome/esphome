@@ -49,11 +49,15 @@ for i, (t0, text) in enumerate(L):
     rows.setdefault(m[1], []).append((notes, flowing, [s for _, _, s in taken]))
 if not rows:
     sys.exit("no uacase press markers in the capture")
+stalled = 0
 for kind, rs in rows.items():
     print(
         f"== {kind}: {len(rs)} presses, playback flowing again 2-3 s later in {sum(f is True for _, f, _ in rs)}"
     )
     for n, (notes, flowing, st) in enumerate(rs, 1):
+        stalled += flowing is False
         print(
             f"  {n:2d} states={','.join(st)} flowing={'?' if flowing is None else 'yes' if flowing else 'NO'} | {'; '.join(notes)}"
         )
+if stalled:
+    sys.exit(f"{stalled} presses with playback not flowing 2-3 s later")

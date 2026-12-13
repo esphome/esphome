@@ -2,6 +2,8 @@
 # run.sh LABEL SECONDS COUNT [volhammer.py options]: a Sendspin stream, the API log, the acoustic monitor and COUNT
 # random volume changes over the API. Server-side volume: echo "vol 30" > LABEL.fifo while it runs. Env: lib.sh.
 . "$(dirname "$0")/lib.sh"; L=$1; T=$2; N=$3; shift 3
+# the hammer stops 12 s before the stream ends; shorter streams give it no time (or no limit)
+[ "$T" -ge 20 ] 2>/dev/null || { echo "usage: run.sh LABEL SECONDS COUNT [volhammer.py options], SECONDS >= 20" >&2; exit 2; }
 rm -f "$L"-*.txt "$L"-*.log "$L"-*.csv "$L".wav*
 apilog $((T + 30)) "$L-dev.txt" &
 sleep 2

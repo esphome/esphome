@@ -113,7 +113,7 @@ async def main() -> None:
     stream = group.start_stream()
     t_end = time.monotonic() + a.play
     next_starve = time.monotonic() + a.starve_every if a.starve_every else None
-    pos = sent = 0
+    pos = sent = errors = 0
     while time.monotonic() < t_end:
         chunk = pcm[pos : pos + step]
         pos += step
@@ -133,6 +133,7 @@ async def main() -> None:
             await stream.commit_audio()
         except Exception as e:  # noqa: BLE001
             print(f"COMMIT ERROR {e!r}", flush=True)
+            errors += 1
             await asyncio.sleep(0.5)
             continue
         sent += 1
@@ -143,8 +144,14 @@ async def main() -> None:
         group.stop_stream()
     await asyncio.sleep(1)
     for task in background:
+        if task.done() and not task.cancelled() and (e := task.exception()):
+            print(f"STDIN TASK FAILED {e!r}", flush=True)
         task.cancel()
     await server.close()
+    print(f"DONE sent={sent} commit_errors={errors}", flush=True)
+    # a served stream with failed commits or nothing sent must not read as a clean run
+    if errors or not sent:
+        sys.exit(1)
 
 
 asyncio.run(main())

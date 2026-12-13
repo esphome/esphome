@@ -9,12 +9,16 @@ rm -f "$L"-*.txt "$L"-*.log "$L".wav*
 apilog $((T + 15)) "$L-dev.txt" &
 sleep 2
 serve --play "$T" ${PCM:+--pcm "$PCM"} < /dev/null > "$L-ss.log" 2>&1 &
+SS=$!
 sleep 6
 mic $((T - 8)) "$L.wav" &
 sleep 4
 for b in "${SEQ[@]}"; do
   echo "$(now) ${b//_/ }" >> "$L-presses.log"; press "${b//_/ }"; sleep $((4 + RANDOM % 4))
 done
+wait $SS; RC=$?
 wait
 tones "$L.wav" --min-gap-ms 2000
-$PY "$(dirname "$0")/presssum.py" "$L-dev.txt"
+$PY "$(dirname "$0")/presssum.py" "$L-dev.txt" || RC=1
+[ "$RC" -eq 0 ] || echo "FAIL: serve exited non-zero or a press left playback stalled" >&2
+exit $RC

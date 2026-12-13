@@ -47,9 +47,15 @@ if "uac_dbg_ring_len" not in s:
 sums = d / "CHECKSUMS.json"
 j = json.loads(sums.read_text(encoding="utf-8"))
 data = src.read_bytes()
+matched = False
 for f in j["files"]:
     if f["path"] == "uac_host.c":
+        matched = True
         f["size"] = len(data)
         f["hash"] = hashlib.sha256(data).hexdigest()
+if not matched:
+    sys.exit(
+        f"no uac_host.c entry in {sums}; the component manager would revert the edit"
+    )
 sums.write_text(json.dumps(j), encoding="utf-8")
 print("patched", len(data))
