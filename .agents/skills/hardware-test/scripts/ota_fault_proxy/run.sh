@@ -3,8 +3,8 @@
 # One OTA upload through proxy.py with espota2 from TREE. Writes LABEL-client.log, LABEL-proxy.log and
 # LABEL-dev.log (the lines a running serial capture added to SERIAL_LOG, waiting up to 40 s for the reboot after a
 # success) in the cwd, then prints a summary; exits 1 unless every fault option given fired (its TOTALS counter is
-# above 0), the proxy logged no FATAL or Traceback, and the upload succeeded. A fault option set to 0 is off and
-# needs no counter. env: MAX_REACHED (client override), LPORT (default 18266), PY (python).
+# above 0), the proxy logged no FATAL or Traceback, the upload succeeded and the device booted the new image (a boot
+# line within 40 s, no "Unsuccessful boot"). A fault option set to 0 is off and needs no counter. env: MAX_REACHED (client override), LPORT (default 18266), PY (python).
 LABEL=$1 TREE=$2 TARGET=$3 IMG=$4 SER=$5; shift 5
 D=$(cd "$(dirname "$0")" && pwd); PY=${PY:-python3}; LPORT=${LPORT:-18266}
 [ -r "$SER" ] || { echo "== $LABEL serial log $SER missing or unreadable"; exit 1; }
@@ -17,9 +17,14 @@ fi
 PYTHONPATH=$TREE timeout 1500 $PY -u "$D/client.py" "$LPORT" "$IMG" > "$LABEL-client.log" 2>&1
 CRC=$?
 kill -TERM $PP; wait $PP 2>/dev/null
+BOOTED=
 if grep -q "RESULT rc=0" "$LABEL-client.log"; then
+  BOOTED=0
   for _ in $(seq 40); do
-    tail -n +"$((L0 + 1))" "$SER" | grep -aqE "Running through setup|Log initialized|Unsuccessful boot" && break
+    tail -n +"$((L0 + 1))" "$SER" | grep -aqE "Running through setup|Log initialized|Unsuccessful boot" && {
+      BOOTED=1
+      break
+    }
     sleep 1
   done
   sleep 2
@@ -37,7 +42,9 @@ while [ $# -gt 1 ]; do
     --hold-first-reply) awk "BEGIN{exit !($2 > 0)}" && NEED="$NEED held" ;;
     --drop-large=*) awk "BEGIN{exit !(${1#*=} > 0)}" && NEED="$NEED udp_dropped" ;;
     --drop-large) awk "BEGIN{exit !($2 > 0)}" && NEED="$NEED udp_dropped" ;;
-    --close-conn*) NEED="$NEED closed_early" ;;
+    # Connections are numbered from 1, so a list without a positive number closes nothing.
+    --close-conn=*) echo "${1#*=}" | tr , '\n' | awk '$1 > 0 {f = 1} END {exit !f}' && NEED="$NEED closed_early" ;;
+    --close-conn) echo "$2" | tr , '\n' | awk '$1 > 0 {f = 1} END {exit !f}' && NEED="$NEED closed_early" ;;
     --reset-at=*) awk "BEGIN{exit !(${1#*=} > 0)}" && NEED="$NEED resets" ;;
     --reset-at) awk "BEGIN{exit !($2 > 0)}" && NEED="$NEED resets" ;;
   esac
@@ -53,5 +60,10 @@ grep -aqE "FATAL|Traceback" "$LABEL-proxy.log" && { echo "== $LABEL FAIL: proxy 
 if ! grep -aq "RESULT rc=0" "$LABEL-client.log"; then
   echo "== $LABEL FAILED client exit $CRC$([ $CRC = 124 ] && echo ' (TIMEOUT)')"
   grep -a -A3 Traceback "$LABEL-client.log" | tail -4; BAD=1
+fi
+if [ "$BOOTED" = 0 ]; then
+  echo "== $LABEL FAIL: no boot line in the serial log within 40 s of the upload"; BAD=1
+elif grep -aq "Unsuccessful boot" "$LABEL-dev.log"; then
+  echo "== $LABEL FAIL: Unsuccessful boot after the upload"; BAD=1
 fi
 exit $BAD

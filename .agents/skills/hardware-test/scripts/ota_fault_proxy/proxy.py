@@ -20,7 +20,7 @@ import sys
 import threading
 import time
 
-p = argparse.ArgumentParser()
+p = argparse.ArgumentParser(allow_abbrev=False)
 p.add_argument("--port", type=int, required=True)
 p.add_argument("--target", required=True)
 p.add_argument("--hold-first-reply", type=float, default=0.0)
@@ -43,6 +43,7 @@ tot = {
     "udp_c2d_bytes": 0,
     "udp_dropped": 0,
     "udp_d2c": 0,
+    "udp_send_err": 0,
 }
 states: dict[int, dict] = {}
 
@@ -55,8 +56,13 @@ def log(m: str) -> None:
 def rst(s: socket.socket) -> None:
     # SO_LINGER 0 makes the close send RST. close() alone does not end a recv() blocked in the
     # other thread (it keeps the socket open, so nothing is sent); SHUT_RD wakes it without a FIN.
-    with contextlib.suppress(OSError):
+    if s.fileno() == -1:  # already reset by the other pump
+        return
+    try:
         s.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+    except OSError as e:
+        log(f"SO_LINGER failed, close sends FIN not RST: {e}")
+    with contextlib.suppress(OSError):
         s.shutdown(socket.SHUT_RD)
     with contextlib.suppress(OSError):
         s.close()
@@ -177,16 +183,18 @@ def udp_server(u: socket.socket) -> None:
         if a.drop_large and len(b) > a.drop_large:
             tot["udp_dropped"] += 1
             continue
-        tot["udp_c2d"] += 1
-        tot["udp_c2d_bytes"] += len(b)
         try:
             up.send(b)
         except OSError as e:
+            tot["udp_send_err"] += 1
             log(f"udp send err {e}")
+            continue
+        tot["udp_c2d"] += 1
+        tot["udp_c2d_bytes"] += len(b)
 
 
 def totals(*_) -> None:
-    for n, st in states.items():
+    for n, st in list(states.items()):
         log(f"FINAL tcp#{n} c2d={st['c2d']} d2c={st['d2c']} end={st['end']}")
     log("TOTALS " + " ".join(f"{k}={v}" for k, v in tot.items()))
     sys.exit(0)

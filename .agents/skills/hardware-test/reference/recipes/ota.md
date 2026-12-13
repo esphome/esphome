@@ -191,14 +191,16 @@ peer address, so the UDP passes the relay too. Device replies are never dropped.
   `--close-conn 2` closes the second TCP connection right after accept (a failure before the data phase), and
   `--reset-at BYTES` resets both TCP sides once after BYTES client-to-device bytes (a TCP data-phase failure; pick
   half the compressed size, which the device logs as `OTA begin: ... size=`). It prints HOLD, CLOSE and RESET events,
-  COUNTERS per connection and FINAL plus TOTALS (UDP forwarded and dropped) on SIGTERM.
+  COUNTERS per connection and FINAL plus TOTALS (UDP forwarded, dropped and send errors) on SIGTERM. Options must be
+  spelled in full; `run.sh` reads them to know which faults must fire.
 - `client.py LPORT IMAGE` runs `espota2.run_ota("127.0.0.1", LPORT, None, IMAGE)` from the tree on `PYTHONPATH` with
   a timestamped DEBUG log and a `RESULT rc= secs=` line; `MAX_REACHED=N` sets `EXTRA_UPLOAD_ATTEMPTS_REACHED` and caps
   `EXTRA_UPLOAD_ATTEMPTS` at N to limit the retries of a control run.
 - `run.sh LABEL TREE DEVICE:PORT IMAGE SERIAL_LOG [proxy options]` runs one upload with a serial capture already
   writing SERIAL_LOG, writes `LABEL-client.log`, `-proxy.log` and `-dev.log` in the current directory, prints a
-  summary. It exits 0 only when the upload succeeded and every fault option given fired (its TOTALS counter is above
-  0; a fault option set to 0 is off); it exits 1 otherwise, also when SERIAL_LOG is unreadable, the proxy cannot bind
+  summary. It exits 0 only when the upload succeeded, the device logged a boot line within 40 s and no
+  `Unsuccessful boot`, and every fault option given fired (its TOTALS counter is above 0; a fault option set to 0, or
+  `--close-conn 0`, is off); it exits 1 otherwise, also when SERIAL_LOG is unreadable, the proxy cannot bind
   LPORT, a fault never fired (`FAIL: fault not triggered`) or the proxy logged FATAL or a Traceback (`FAIL: proxy
   error`). Give each board its own `LPORT` when two chains run at once, and wait about 25 s between runs so the
   board rejoins Wi-Fi.
