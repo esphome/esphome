@@ -67,12 +67,13 @@ button:
           vol = vol > 0.6f ? 0.45f : vol + 0.07f;
           id(usb_speaker).set_volume(vol);
           vTaskDelay(pdMS_TO_TICKS(2));
-          xTaskCreate([](void *) {
-                        size_t n = id(usb_speaker).play(silence, sizeof(silence), pdMS_TO_TICKS(400));
-                        ESP_LOGI("uacase", "held finish: helper write returned %u", (unsigned) n);
-                        vTaskDelete(nullptr);
-                      },
-                      "bgw", 4096, nullptr, 5, nullptr);
+          if (xTaskCreate([](void *) {
+                            size_t n = id(usb_speaker).play(silence, sizeof(silence), pdMS_TO_TICKS(400));
+                            ESP_LOGI("uacase", "held finish: helper write returned %u", (unsigned) n);
+                            vTaskDelete(nullptr);
+                          },
+                          "bgw", 4096, nullptr, 5, nullptr) != pdPASS)
+            ESP_LOGE("uacase", "held finish: helper task not created");
           vTaskDelay(pdMS_TO_TICKS(2));
           ESP_LOGI("uacase", "held finish: stop+start+finish");
           id(usb_speaker).stop();

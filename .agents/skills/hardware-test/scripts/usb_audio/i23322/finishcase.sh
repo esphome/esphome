@@ -20,6 +20,8 @@ TONE=$(tones "$L-2nd.wav" --min-gap-ms 2000); TRC=$?; printf '%s\n' "$TONE" | he
 grep -a -E "Stream ended|Stream Started|speaker_mixer:.*(Stopped|Starting)|speaker_source_media_player:.*State|over its|finish completed" \
   "$L-dev.txt" | cut -c1-110
 FAIL=0
+! grep -a -q "held finish: helper task not created" "$L-dev.txt" ||
+  { echo "FAIL: a Held finish helper task was not created" >&2; FAIL=1; }
 [ "$RC1" -eq 0 ] || { echo "FAIL: first serve exited $RC1" >&2; FAIL=1; }
 [ "$RC2" -eq 0 ] || { echo "FAIL: second serve exited $RC2" >&2; FAIL=1; }
 # the last mixer state before the second stream must be Stopped

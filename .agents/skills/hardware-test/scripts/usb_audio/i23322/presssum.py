@@ -4,6 +4,7 @@ usage: presssum.py DEVLOG (an apilogcap.py capture of an instrument.py build)
 
 START held and applied (ms, loops, finish in batch), START dropped by a later stop, FINISH seen (state), finish
 completed, settle replays, and whether transfers were still being taken 2 to 3 s later (playback resumed).
+Exits non-zero when a press stalled, has no verdict (flowing=?) or a Held finish helper task was not created.
 """
 
 from pathlib import Path
@@ -14,8 +15,10 @@ sys.path.insert(0, str(Path(__file__).parent))
 from devlog import lines  # noqa: E402
 
 L = list(lines(sys.argv[1]))
-rows: dict[str, list[tuple[list[str], bool, list[str]]]] = {}
+rows: dict[str, list[tuple[list[str], bool | None, list[str]]]] = {}
+no_helper = 0
 for i, (t0, text) in enumerate(L):
+    no_helper += "held finish: helper task not created" in text
     m = re.search(r"\[uacase:\d+\]: (.*)", text)
     if not m or m[1].startswith("held finish: helper"):
         continue
@@ -49,15 +52,25 @@ for i, (t0, text) in enumerate(L):
     rows.setdefault(m[1], []).append((notes, flowing, [s for _, _, s in taken]))
 if not rows:
     sys.exit("no uacase press markers in the capture")
-stalled = 0
+stalled = unknown = 0
 for kind, rs in rows.items():
     print(
         f"== {kind}: {len(rs)} presses, playback flowing again 2-3 s later in {sum(f is True for _, f, _ in rs)}"
     )
     for n, (notes, flowing, st) in enumerate(rs, 1):
         stalled += flowing is False
+        unknown += flowing is None
         print(
             f"  {n:2d} states={','.join(st)} flowing={'?' if flowing is None else 'yes' if flowing else 'NO'} | {'; '.join(notes)}"
         )
-if stalled:
-    sys.exit(f"{stalled} presses with playback not flowing 2-3 s later")
+fails = [
+    f"{n} {what}"
+    for n, what in (
+        (stalled, "presses with playback not flowing 2-3 s later"),
+        (unknown, "presses with no verdict (too few DBG samples)"),
+        (no_helper, "Held finish presses whose helper task was not created"),
+    )
+    if n
+]
+if fails:
+    sys.exit("; ".join(fails))

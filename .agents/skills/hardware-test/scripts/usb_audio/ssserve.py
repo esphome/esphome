@@ -113,7 +113,7 @@ async def main() -> None:
     stream = group.start_stream()
     t_end = time.monotonic() + a.play
     next_starve = time.monotonic() + a.starve_every if a.starve_every else None
-    pos = sent = errors = 0
+    pos = sent = errors = restarts = 0
     while time.monotonic() < t_end:
         chunk = pcm[pos : pos + step]
         pos += step
@@ -126,6 +126,7 @@ async def main() -> None:
             next_starve = time.monotonic() + a.starve_every
         if stream.is_stopped:
             print("STREAM STOPPED, restarting", flush=True)
+            restarts += 1
             await asyncio.sleep(1)
             stream = group.start_stream()
         stream.prepare_audio(chunk, fmt)
@@ -148,9 +149,9 @@ async def main() -> None:
             print(f"STDIN TASK FAILED {e!r}", flush=True)
         task.cancel()
     await server.close()
-    print(f"DONE sent={sent} commit_errors={errors}", flush=True)
-    # a served stream with failed commits or nothing sent must not read as a clean run
-    if errors or not sent:
+    print(f"DONE sent={sent} commit_errors={errors} restarts={restarts}", flush=True)
+    # a served stream with failed commits, a mid-run restart or nothing sent must not read as a clean run
+    if errors or restarts or not sent:
         sys.exit(1)
 
 

@@ -6,18 +6,25 @@
 [ "$T" -ge 20 ] 2>/dev/null || { echo "usage: run.sh LABEL SECONDS COUNT [volhammer.py options], SECONDS >= 20" >&2; exit 2; }
 rm -f "$L"-*.txt "$L"-*.log "$L"-*.csv "$L".wav*
 apilog $((T + 30)) "$L-dev.txt" &
+AL=$!
 sleep 2
 mkfifo "$L.fifo" 2>/dev/null; (exec 3>"$L.fifo"; sleep $((T + 20))) &
 serve --play "$T" ${PCM:+--pcm "$PCM"} --bits "${BITS:-16}" < "$L.fifo" > "$L-ss.log" 2>&1 &
+SS=$!
 sleep 6
 mic $((T - 8)) "$L.wav" &
 sleep 2
 # stop before the stream ends, so the end of playback is not counted or taken for a stall
 $PY "$U/volhammer.py" "$ADDR" "$N" "$L-vol.csv" --for $((T - 12)) "$@" > "$L-hammer.log" 2>&1; rc=$?
+wait $SS || { echo "FAIL: serve exited non-zero (see $L-ss.log)" >&2; rc=1; }
+wait $AL || { echo "FAIL: API log capture exited non-zero" >&2; rc=1; }
 wait; rm -f "$L.fifo"
 tones "$L.wav" --min-gap-ms 2000 --csv "$L-tone.csv" | head -20
 tail -2 "$L-hammer.log"; echo "volume changes: $(grep -a -c ',vol,' "$L-vol.csv")"
 grep -a -i -E "over its buffer|ring space|Dropped|transfer errors|Failed|took a long|State changed|\[E\]" "$L-dev.txt" |
   cut -c16-220 | sort | uniq -c | sort -rn | head -20
+# an empty capture (or only apilogcap's own CONNECT FAILED markers) would hide the warnings above
+[ "$(grep -a '^\[' "$L-dev.txt" 2>/dev/null | grep -v -c ' APILOGCAP ')" -gt 0 ] ||
+  { echo "FAIL: $L-dev.txt is missing or has no stamped device lines" >&2; rc=1; }
 # a hammer that never saw PLAYING (no stream) fails the run
 exit $rc
