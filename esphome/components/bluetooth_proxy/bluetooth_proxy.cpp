@@ -127,7 +127,7 @@ void BluetoothProxy::on_raw_advertisement_(const ble_device_base::RawAdvertiseme
 
 #ifdef ESPHOME_LOG_HAS_VERY_VERBOSE
   char addr_buf[MAC_ADDRESS_PRETTY_BUFFER_SIZE];
-  ESP_LOGVV(TAG, "Queued %s len %u RSSI %d", address_to_str(raw.address, addr_buf), length, raw.rssi);
+  ESP_LOGVV(TAG, "Queued %s len %d RSSI %d", address_to_str(raw.address, addr_buf), length, raw.rssi);
 #endif
 
   // Flush if we have reached BLUETOOTH_PROXY_ADVERTISEMENT_BATCH_SIZE
