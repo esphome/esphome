@@ -35,7 +35,7 @@ bool WiFiComponent::wifi_sta_connect_(const WiFiAP &ap) {
   return host_hooks.connect_ok;
 }
 
-WiFiSTAConnectStatus WiFiComponent::wifi_sta_connect_status_() const { return WiFiSTAConnectStatus::IDLE; }
+WiFiSTAConnectStatus WiFiComponent::wifi_sta_connect_status_() const { return host_hooks.connect_status; }
 // Completes at once with the results the test set, as a platform scan-done callback would
 bool WiFiComponent::wifi_scan_start_(bool passive) {
   host_hooks.scans++;
@@ -54,7 +54,8 @@ network::IPAddress WiFiComponent::wifi_soft_ap_ip() { return {}; }
 
 network::IPAddresses WiFiComponent::wifi_sta_ip_addresses() { return {}; }
 const char *WiFiComponent::wifi_ssid_to(std::span<char, SSID_BUFFER_SIZE> buffer) {
-  buffer[0] = '\0';
+  strncpy(buffer.data(), host_hooks.connected_ssid, buffer.size() - 1);
+  buffer[buffer.size() - 1] = '\0';
   return buffer.data();
 }
 bssid_t WiFiComponent::wifi_bssid() { return {}; }

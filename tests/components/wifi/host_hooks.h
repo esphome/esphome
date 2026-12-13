@@ -16,6 +16,9 @@ struct HostHooks {
   WiFiAP last_connect{};
   /// What the next join start returns.
   bool connect_ok{true};
+  /// What the station reports once a join is under way, and the SSID it reports as joined.
+  WiFiSTAConnectStatus connect_status{WiFiSTAConnectStatus::IDLE};
+  const char *connected_ssid{""};
   /// Times the station was switched off, as restart_adapter() does.
   int station_offs{0};
   /// What the next AP start returns, and how many were tried.
