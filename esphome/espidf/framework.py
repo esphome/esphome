@@ -703,8 +703,9 @@ _UNUSED_IDF_TOOLS: tuple[str, ...] = (
 # riscv compiler can set ESPHOME_IDF_DEFAULT_TARGETS=all to install it.
 # Removing the xtensa chips from its supported targets keeps it out of
 # xtensa-only installs; building a RISC-V variant still installs it. Add any
-# future Xtensa chip here; a missing entry only costs the download, while a
-# wrongly listed RISC-V chip would strip its own compiler.
+# future Xtensa chip here: esp32's XTENSA_VARIANTS reads this list, so a missing
+# entry gets the smaller RISC-V task stacks, and a wrongly listed RISC-V chip
+# would strip its own compiler.
 XTENSA_TARGETS: tuple[str, ...] = ("esp32", "esp32s2", "esp32s3")
 
 
