@@ -1,1 +1,13 @@
 <<: !include common.yaml
+
+# Builds the lwIP TCP ACK tracking, which only a define turns on
+esphome:
+  platformio_options:
+    build_flags:
+      - "-DUSE_LWIP_TCP_ACK_TRACKING"
+  on_boot:
+    then:
+      - lambda: |-
+          esphome_lwip_ack_wait_reset();
+          esphome_lwip_expect_ack(0);
+          ESP_LOGD("socket", "ACKs pending: %d", esphome_lwip_acks_pending());
