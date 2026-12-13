@@ -112,6 +112,10 @@ class USBCDCACMInstance final : public uart::UARTComponent, public Parented<USBC
   RingbufHandle_t get_tx_ringbuf() const { return this->usb_tx_ringbuf_; }
   RingbufHandle_t get_rx_ringbuf() const { return this->usb_rx_ringbuf_; }
 
+  // Move what fits from TinyUSB's FIFO into the RX ring. A reader of get_rx_ringbuf() calls this after
+  // it frees space; the host waits while bytes are left in the FIFO. Safe from any task.
+  void refill_rx();
+
   // Task handle accessor for notifying TX task
   TaskHandle_t get_tx_task_handle() const { return this->usb_tx_task_handle_; }
 #endif
