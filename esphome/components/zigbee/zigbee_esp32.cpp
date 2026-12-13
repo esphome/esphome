@@ -36,20 +36,21 @@ static constexpr uint32_t PARENT_LINK_MIN_SPAN_MS = 6000;
 static ZigbeeComponent *global_zigbee = nullptr;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 uint8_t *get_zcl_string(const char *str, uint8_t max_size) {
-  uint8_t str_len = static_cast<uint8_t>(strlen(str));
-  uint8_t zcl_str_size = std::min(max_size, str_len);
+  size_t zcl_str_size = std::min<size_t>(strlen(str), max_size);
   uint8_t *zcl_str = new uint8_t[zcl_str_size + 1];  // string + length octet
   get_zcl_string(str, max_size, zcl_str);
   return zcl_str;
 }
 
 void get_zcl_string(const char *str, uint8_t max_size, uint8_t *storage) {
-  uint8_t str_len = static_cast<uint8_t>(strlen(str));
-  uint8_t zcl_str_size = std::min(max_size, str_len);
+  size_t zcl_str_size = std::min<size_t>(strlen(str), max_size);
   storage[0] = zcl_str_size;
 
   if (zcl_str_size > 0) {
     memcpy(storage + 1, str, zcl_str_size);
+  }
+  if (strlen(str) > zcl_str_size) {
+    ESP_LOGW("String %s truncated to %s", str, storage);
   }
 }
 

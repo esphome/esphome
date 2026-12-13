@@ -5,6 +5,7 @@
 #include <type_traits>
 
 #include "esphome/core/defines.h"
+#include "esphome/core/helpers.h"
 #include "zigbee_entity_base_esp32.h"
 
 #ifdef USE_ESP32
@@ -53,6 +54,7 @@ template<typename T> void ZigbeeAttributeBase::add_attr(uint8_t attr_access, T v
       this->add_attr(attr_access, std::move(value), new uint8_t[this->max_size_ + 1]);
     } else {
       // not a valid type for a string attribute
+      this->mark_failed(LOG_STR("String type attribute needs to be added with a string or const char * value"));
       return;
     }
   } else {
@@ -74,10 +76,13 @@ template<typename T> void ZigbeeAttributeBase::set_attr(const T &value) {
   } else {
     if (this->attr_type_ == EZB_ZCL_ATTR_TYPE_STRING) {
       // not a valid type for a string attribute
+      this->status_set_error(
+          LOG_STR("Set string type attribute needs to be called with a string or const char * value"));
       return;
     }
     *static_cast<T *>(this->value_p_) = value;
   }
+  this->status_clear_error();
   this->set_attr_requested_ = true;
   this->enable_loop();
 }
