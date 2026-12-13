@@ -12,7 +12,7 @@ index fb5fe51c..b99c0928 100644
                  bta_gattc_pop_command_to_send(p_clcb);
              }
 
-@@ -1349,6 +1352,9 @@ void bta_gattc_execute(tBTA_GATTC_CLCB *p_clcb, tBTA_GATTC_DATA *p_data)
+@@ -1349,5 +1352,8 @@ void bta_gattc_execute(tBTA_GATTC_CLCB *p_clcb, tBTA_GATTC_DATA *p_data)
              /* Dequeue the data, if it was enqueued */
              if (p_clcb->p_q_cmd == p_data) {
                  p_clcb->p_q_cmd = NULL;
