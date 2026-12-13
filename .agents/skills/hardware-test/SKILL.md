@@ -275,6 +275,7 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
 - `i2c_isr_fault/` (software INA219 with seeded faults on the master's own pads, bus package, runner and summary)
 - `i2c_recovery/` (wedge planting package with VL53L1X and Qwiic PIR files, ESP-IDF and RP2 recovery probes, scenario
   table)
+- `i2c_sim/drv2605/` (fake DRV2605L register file on a real I2C slave port of the same ESP32-S3, phases over resets)
 - `i2c_sim/pcm1863/` (fake PCM1863 register file with a transaction journal and reboot scenarios, API driver and runner)
 - `i2c_sim/rtc/` (fake DS1307, PCF8563, PCF85063 and BM8563 register files with a scripted check timeline, size A/B
   config)
