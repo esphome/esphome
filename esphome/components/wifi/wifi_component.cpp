@@ -1289,7 +1289,7 @@ WiFiAP WiFiComponent::build_params_for_current_phase_() {
 
     case WiFiRetryPhase::EXPLICIT_HIDDEN:
     case WiFiRetryPhase::RETRY_HIDDEN:
-      // Probe every channel in case the AP moved, but only join a pinned BSSID
+      // Probe every channel in case the AP moved, but keep a pinned BSSID
       params.clear_channel();
       break;
 
