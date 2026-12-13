@@ -58,6 +58,7 @@ struct Persist {
   Ring ring[32];
   // counters carried over a restart, for the shutdown check
   uint32_t dpd_ign_total;
+  uint32_t b9_total;  // every B9 frame start, also while busy or in deep power-down
 };
 RTC_NOINIT_ATTR Persist P;
 static constexpr uint32_t MAGIC = 0x4E4F5231;
@@ -171,6 +172,8 @@ inline void in_byte(uint8_t v) {
       M.first_cmds[M.nfirst++] = v;
     M.ignored = false;
     M.ign_flags = 0;
+    if (v == 0xB9)
+      P.b9_total++;
     const int64_t now = esp_timer_get_time();
     if (P.dpd && v != 0xAB) {
       M.ignored = true;
@@ -429,19 +432,20 @@ inline void log_ring(const char *label, uint32_t last_n) {
   ESP_LOGI(TAG, "RING %s%s", label, buf);
 }
 
-// fresh: power-on state (array erased, not in deep power-down)
-template<typename D> inline void install(spi::SPIComponent *bus, D *dev, bool fresh) {
+// fresh: power-on state (array erased, not in deep power-down). Returns the shutdown handler registration result.
+template<typename D> inline esp_err_t install(spi::SPIComponent *bus, D *dev, bool fresh) {
   if (fresh || P.magic != MAGIC) {
     memset(MEM, 0xFF, MEM_SIZE);
     memset(&P, 0, sizeof(P));
     P.magic = MAGIC;
   }
   // dirty PSRAM cache lines would be lost at a software restart
-  esp_register_shutdown_handler([]() { Cache_WriteBack_All(); });
+  const esp_err_t err = esp_register_shutdown_handler([]() { Cache_WriteBack_All(); });
   bus->set_clk(&CLK);
   bus->set_mosi(&MOSI);
   bus->set_miso(&MISO);
   dev->set_cs_pin(&CS);
+  return err;
 }
 
 }  // namespace norsim

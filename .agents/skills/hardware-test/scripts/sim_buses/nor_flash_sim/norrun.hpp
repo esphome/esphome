@@ -38,6 +38,7 @@ struct Run {
   uint32_t r1crc, r2crc;
   uint32_t dpd_ign_end;
   uint32_t ring_end;
+  uint32_t b9_end;
 };
 RTC_NOINIT_ATTR Run R;
 static constexpr uint32_t RMAGIC = 0x52554E31;
@@ -54,6 +55,9 @@ uint32_t OOB_EXPECTED = 0;
 bool prev_dpd = false;
 bool crashed = false;
 uint32_t prev_dpd_ign = 0;
+uint32_t prev_b9 = 0;
+esp_err_t shutdown_handler_err = ESP_OK;
+int unexpected_reset = -1;  // reset reason of a fresh start that was not a power-on, flash or USB reset
 uint32_t prev_ring_pos = 0;
 norsim::Ring prev_ring[32];
 uint32_t rng = 0x12345678;
@@ -237,6 +241,9 @@ inline void boot(spi::SPIComponent *bus, nor_flash::NorFlash *nor) {
   const bool crash =
       reason == ESP_RST_PANIC || reason == ESP_RST_INT_WDT || reason == ESP_RST_TASK_WDT || reason == ESP_RST_WDT;
   bool fresh = !(sw || crash) || R.magic != RMAGIC;
+  // a flash, EN or USB reset and a power-on start the run on purpose; anything else that wipes it is unexpected
+  if (fresh && !sw && !crash && reason != ESP_RST_POWERON && reason != ESP_RST_EXT && reason != ESP_RST_USB)
+    unexpected_reset = reason;
   if (fresh) {
     memset(&R, 0, sizeof(R));
     R.magic = RMAGIC;
@@ -252,7 +259,8 @@ inline void boot(spi::SPIComponent *bus, nor_flash::NorFlash *nor) {
   prev_ring_pos = norsim::P.ring_pos;
   memcpy(prev_ring, norsim::P.ring, sizeof(prev_ring));
   prev_dpd_ign = norsim::P.dpd_ign_total;
-  norsim::install(bus, nor, fresh);
+  prev_b9 = norsim::P.b9_total;
+  shutdown_handler_err = norsim::install(bus, nor, fresh);
   nor->set_wp_pin(&norsim::WP);
   nor->set_hold_pin(&norsim::HOLD);
   auto &M = norsim::M;
@@ -306,6 +314,10 @@ inline void boot_report() {
   norsim::log_ring("now_last12", 12);
   if (crashed)  // the case that crashed never logged its own checks
     res("previous_case_no_crash", false, "reason=%d", (int) esp_reset_reason());
+  if (unexpected_reset >= 0)
+    res("unexpected_reset", false, "reason=%d", unexpected_reset);
+  // without the handler the PSRAM image loses dirty cache lines at every restart
+  res("shutdown_handler_registered", shutdown_handler_err == ESP_OK, "err=%d", (int) shutdown_handler_err);
   ESP_LOGI(TAG, "PINS wp=%d/%u/%u hold=%d/%u/%u", (int) norsim::WP.level, (unsigned) norsim::WP.setups,
            (unsigned) norsim::WP.writes, (int) norsim::HOLD.level, (unsigned) norsim::HOLD.setups,
            (unsigned) norsim::HOLD.writes);
@@ -329,6 +341,7 @@ inline void finish_case(bool reboot) {
   res("no_oob", M.oob == OOB_EXPECTED, "oob=%u expected=%u", (unsigned) M.oob, (unsigned) OOB_EXPECTED);
   R.dpd_ign_end = norsim::P.dpd_ign_total;
   R.ring_end = norsim::P.ring_pos;
+  R.b9_end = norsim::P.b9_total;
   ESP_LOGI(TAG, "CASE_END %u fails_this_boot=%u total_fails=%u", (unsigned) CASE, (unsigned) fails_this_boot,
            (unsigned) R.fails);
   if (reboot)

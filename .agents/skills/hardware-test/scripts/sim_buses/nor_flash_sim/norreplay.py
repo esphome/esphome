@@ -3,8 +3,10 @@
 usage: norreplay.py LOG [MEM_SIZE]
 Prints the expected r1/r2 CRC after each case's OP lines next to the device's MEMCRC/DRVCRC lines and exits 1 on
 a mismatch, when the log has no CRC lines, when it has no ALLDONE line (a cut-short run), or when the run
-reported a crash or a failed check (ALLDONE crashes/total_fails above 0 or a "RES ... FAIL" line). The image starts
-erased (0xFF) at case 0 (a fresh start); p_fs (64 KiB .. 1 MiB + 64 KiB) is left out.
+reported a crash or a failed check (ALLDONE crashes/total_fails above 0 or a "RES ... FAIL" line), when the
+"CASE <n> start" lines are not 0, 1, 2, ... in order (a second case 0 is a reset that restarted the run), or when an
+OP line runs past MEM_SIZE or lacks its seed. The image starts erased (0xFF) at case 0; p_fs (64 KiB .. 1 MiB +
+64 KiB) is left out.
 """
 
 from pathlib import Path
@@ -34,6 +36,7 @@ def main() -> int:
     bad = compared = 0
     done = None
     res_fails: list[str] = []
+    cases: list[int] = []
     for line in (
         Path(sys.argv[1]).read_text(encoding="utf-8", errors="replace").splitlines()
     ):
@@ -45,10 +48,21 @@ def main() -> int:
         elif m := FAIL_RE.search(line):
             res_fails.append(m.group(1))
         elif m := CASE_RE.search(line):
-            if m.group(1) == "0":
+            cases.append(int(m.group(1)))
+            if cases[-1] != len(cases) - 1:
+                print(f"REPLAY FAIL: CASE start order {cases}: a reset broke the run")
+                return 1
+            if cases[-1] == 0:
                 img = bytearray(b"\xff" * size)
         elif m := OP_RE.search(line):
             kind, addr, n = m.group(1), int(m.group(2), 16), int(m.group(3))
+            length = n * 4096 if kind == "E" else n
+            if addr + length > size:
+                print(f"REPLAY FAIL: past the {size} byte image: {line.strip()}")
+                return 1
+            if kind != "E" and m.group(4) is None:
+                print(f"REPLAY FAIL: {kind} line without its seed: {line.strip()}")
+                return 1
             if kind == "E":
                 img[addr : addr + n * 4096] = b"\xff" * (n * 4096)
             else:

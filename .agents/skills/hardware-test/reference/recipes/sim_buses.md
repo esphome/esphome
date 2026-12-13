@@ -272,9 +272,10 @@ a per-byte `transfer(0)` sends zeros.
 `scripts/sim_buses/nor_flash_sim/`: `norsim.hpp` is a GD25Q64/W25Q64-style chip written from the datasheets (not from
 the PR's gtest fake), `norrun.hpp` and `norcases.hpp` the boot-case runner, `norsim.yaml` the ESP32-S3-BOX-3 config
 (16 MB octal PSRAM, ESP-IDF, no Wi-Fi) and `norreplay.py LOG` the host-side replay of the raw writes, which exits 1
-when a region CRC does not match, the log has no `ALLDONE` line, `ALLDONE` reports a crash or a failed check, or
-the log has a `RES ... FAIL` line. It needs the `nor_flash` component, which is not
-on `dev` until #24205 merges: build on that PR's tree (or add it with `external_components`).
+when a region CRC does not match, the log has no `ALLDONE` line, `ALLDONE` reports a crash or a failed check, the
+log has a `RES ... FAIL` line, the `CASE <n> start` lines are not 0, 1, 2, ... in order (a second case 0 means a
+reset restarted the run), or an `OP` line runs past the image or lacks its seed. It needs the `nor_flash` component,
+which is not on `dev` until #24205 merges: build on that PR's tree (or add it with `external_components`).
 
 - Hook: a software SPI bus whose CLK, MOSI and MISO and the driver's CS are swapped for fake pins at `on_boot`
   priority 1001 (before the bus at 1000; the driver is at 800); WP and HOLD are recording pins given through
@@ -287,15 +288,16 @@ on `dev` until #24205 merges: build on that PR's tree (or add it with `external_
   `stuck_next`). While busy every command but 05 is ignored and counted (`busy_viol`; AB separately as
   `busy_viol_ab`); in deep power-down everything but AB is ignored (`dpd_ign`, MISO 0xFF). `status_bits` 0x1C is
   block protect (writes refused); `absent` with `fill` 0x00 or 0xFF is no chip. A write window (`set_window`)
-  counts program and erase outside a partition (`oob`). A 32-entry command ring and the deep power-down flag live in
-  RTC_NOINIT, so the next boot shows what the last shutdown sent (snapshot the ring at boot, before the driver's
-  setup traffic wraps it).
+  counts program and erase outside a partition (`oob`). A 32-entry command ring, a count of every B9 sent and the deep
+  power-down flag live in RTC_NOINIT, so the next boot shows what the last shutdown sent (snapshot the ring at boot,
+  before the driver's setup traffic wraps it; case 3 checks the B9 count, which cannot wrap).
 - Storage: 8 MiB in `EXT_RAM_NOINIT_ATTR` PSRAM (`CONFIG_SPIRAM_ALLOW_NOINIT_SEG_EXTERNAL_MEMORY: y`,
   `CONFIG_SPIRAM_MEMTEST: n`), kept across a software restart. Two traps: octal PSRAM timing calibration rewrites the
   first bytes of PSRAM at every boot, so the array sits after a 64 KiB guard; and dirty PSRAM cache lines are lost at
-  `esp_restart()`, so a shutdown handler calls `Cache_WriteBack_All()`. Without either, the first 64 KiB of the image
-  changed across a reboot.
-- Cases, one per software restart (`R.next_case` in RTC_NOINIT; a flash or USB reset is case 0 with an erased chip):
+  `esp_restart()`, so a shutdown handler calls `Cache_WriteBack_All()` (checked as
+  `shutdown_handler_registered`). Without either, the first 64 KiB of the image changed across a reboot.
+- Cases, one per software restart (`R.next_case` in RTC_NOINIT; a flash, EN, USB or power-on reset is case 0 with an
+  erased chip, and any other reset that starts over logs `RES c0 unexpected_reset FAIL`):
   0 detection, raw chip and partition I/O (first, middle and last block, page and block crossing, unaligned, AND,
   out of range, a read over 4 KiB), littlefs files and region CRCs through the driver; 1 data kept over the reboot,
   3x slow, a 1.2 s erase, a 9 ms program, a 30 ms program (timeout, then recovery), then stuck for 10 s of normal
