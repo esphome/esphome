@@ -9,7 +9,7 @@ display:
     invert_colors: true
     data_rate: 20MHz
     pages:
-      - id: page1
+      - id: chsc6540_page1
         lambda: |-
           it.rectangle(0, 0, it.get_width(), it.get_height());
 

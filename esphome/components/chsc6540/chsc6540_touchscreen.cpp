@@ -6,8 +6,12 @@ namespace esphome::chsc6540 {
 void CHSC6540Touchscreen::setup() {
   if (this->reset_pin_ != nullptr) {
     // The controller needs time after reset before it answers on I2C.
+    this->disable_loop();
     pulse_reset(this->reset_pin_, {.low_ms = 20});
-    this->set_timeout(200, [this] { this->continue_setup_(); });
+    this->set_timeout(200, [this] {
+      this->continue_setup_();
+      this->enable_loop();
+    });
   } else {
     this->continue_setup_();
   }
@@ -19,10 +23,10 @@ void CHSC6540Touchscreen::continue_setup_() {
     this->attach_interrupt_(this->interrupt_pin_, gpio::INTERRUPT_FALLING_EDGE);
   }
   if (this->x_raw_max_ == this->x_raw_min_) {
-    this->x_raw_max_ = this->display_->get_native_width();
+    this->x_raw_max_ = this->swap_x_y_ ? this->display_->get_native_height() : this->display_->get_native_width();
   }
   if (this->y_raw_max_ == this->y_raw_min_) {
-    this->y_raw_max_ = this->display_->get_native_height();
+    this->y_raw_max_ = this->swap_x_y_ ? this->display_->get_native_width() : this->display_->get_native_height();
   }
 
   // Informational only: some modules do not answer this read until the first touch.
@@ -34,8 +38,10 @@ void CHSC6540Touchscreen::continue_setup_() {
 
 void CHSC6540Touchscreen::update_touches() {
   uint8_t data[CHSC6540_REPORT_LEN];
-  // The controller may NAK while idle; treat a failed read as "no touch".
+  // On a failed read (the controller may NAK while idle), keep any active touch instead of reporting a
+  // release. The touch timeout or the next poll retries; a valid zero-count report ends the touch.
   if (!this->read_bytes(CHSC6540_REG_REPORT, data, sizeof(data))) {
+    this->skip_update_ = true;
     return;
   }
 
