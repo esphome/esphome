@@ -1,7 +1,8 @@
 """Drive espota2.run_ota() from the tree on PYTHONPATH against the proxy.
 
 Usage: PYTHONPATH=<tree> python client.py PORT IMAGE
-env: MAX_REACHED=N overrides espota2.EXTRA_UPLOAD_ATTEMPTS_REACHED (limits retries for a control run).
+env: MAX_REACHED=N sets espota2.EXTRA_UPLOAD_ATTEMPTS_REACHED to N and caps EXTRA_UPLOAD_ATTEMPTS at N
+(limits retries for a control run; the client takes the larger of the two once it reaches the device).
 Prints timestamped espota2 log lines (DEBUG) and one RESULT line: rc, seconds, error."""
 
 import logging
@@ -21,6 +22,7 @@ logging.basicConfig(
 print(f"espota2 from {espota2.__file__}", flush=True)
 if (m := os.environ.get("MAX_REACHED")) is not None:
     espota2.EXTRA_UPLOAD_ATTEMPTS_REACHED = int(m)
+    espota2.EXTRA_UPLOAD_ATTEMPTS = min(espota2.EXTRA_UPLOAD_ATTEMPTS, int(m))
     print(f"EXTRA_UPLOAD_ATTEMPTS_REACHED overridden to {m}", flush=True)
 t = time.monotonic()
 rc, err = 0, ""

@@ -193,11 +193,11 @@ peer address, so the UDP passes the relay too. Device replies are never dropped.
   half the compressed size, which the device logs as `OTA begin: ... size=`). It prints HOLD, CLOSE and RESET events,
   COUNTERS per connection and FINAL plus TOTALS (UDP forwarded and dropped) on SIGTERM.
 - `client.py LPORT IMAGE` runs `espota2.run_ota("127.0.0.1", LPORT, None, IMAGE)` from the tree on `PYTHONPATH` with
-  a timestamped DEBUG log and a `RESULT rc= secs=` line; `MAX_REACHED=N` overrides `EXTRA_UPLOAD_ATTEMPTS_REACHED` to
-  limit the retries of a control run.
+  a timestamped DEBUG log and a `RESULT rc= secs=` line; `MAX_REACHED=N` sets `EXTRA_UPLOAD_ATTEMPTS_REACHED` and caps
+  `EXTRA_UPLOAD_ATTEMPTS` at N to limit the retries of a control run.
 - `run.sh LABEL TREE DEVICE:PORT IMAGE SERIAL_LOG [proxy options]` runs one upload with a serial capture already
-  writing SERIAL_LOG, writes `LABEL-client.log`, `-proxy.log` and `-dev.log` in the current directory and prints a
-  summary. Give each board its own `LPORT` when two chains run at once, and wait about 25 s between runs so the board
+  writing SERIAL_LOG, writes `LABEL-client.log`, `-proxy.log` and `-dev.log` in the current directory, prints a
+  summary and exits 1 unless the upload succeeded (or the proxy failed to bind LPORT). Give each board its own `LPORT` when two chains run at once, and wait about 25 s between runs so the board
   rejoins Wi-Fi.
 - ESP-IDF needs `CONFIG_LWIP_TCPIP_CORE_LOCKING` (the default) for UDP OTA.
 - On a slow network the handshake replies can take 1 to 10 s, so a clean upload picks UDP by itself (most runs on an

@@ -2,13 +2,17 @@
 # run.sh LABEL TREE DEVICE_HOST:PORT IMAGE SERIAL_LOG [proxy fault options...]
 # One OTA upload through proxy.py with espota2 from TREE. Writes LABEL-client.log, LABEL-proxy.log and
 # LABEL-dev.log (the lines a running serial capture added to SERIAL_LOG, waiting up to 40 s for the reboot after a
-# success) in the cwd, then prints a summary. env: MAX_REACHED (client override), LPORT (default 18266), PY (python).
+# success) in the cwd, then prints a summary; exits 1 unless the upload succeeded. env: MAX_REACHED (client override), LPORT (default 18266), PY (python).
 LABEL=$1 TREE=$2 TARGET=$3 IMG=$4 SER=$5; shift 5
 D=$(cd "$(dirname "$0")" && pwd); PY=${PY:-python3}; LPORT=${LPORT:-18266}
 L0=$(wc -l < "$SER")
 $PY -u "$D/proxy.py" --port "$LPORT" --target "$TARGET" "$@" > "$LABEL-proxy.log" 2>&1 &
 PP=$!; sleep 0.5
+if ! kill -0 $PP 2>/dev/null || ! grep -q listening "$LABEL-proxy.log"; then
+  echo "== $LABEL proxy did not start"; tail -5 "$LABEL-proxy.log"; kill $PP 2>/dev/null; exit 1
+fi
 PYTHONPATH=$TREE timeout 1500 $PY -u "$D/client.py" "$LPORT" "$IMG" > "$LABEL-client.log" 2>&1
+CRC=$?
 kill -TERM $PP; wait $PP 2>/dev/null
 if grep -q "RESULT rc=0" "$LABEL-client.log"; then
   for _ in $(seq 40); do
@@ -22,3 +26,6 @@ echo "== $LABEL"
 grep -aE "espota2 from|overridden|Connecting to|Link is lossy|UDP failed on the last|Using UDP|Staying on TCP|handshake reply|Retrying in|WARNING|ERROR|Update took|OTA successful|RESULT" "$LABEL-client.log" | cut -c1-200
 grep -aE "HOLD|CLOSE|RESET|COUNTERS|FINAL|TOTALS" "$LABEL-proxy.log"
 grep -aE "esphome.ota|\]\[ota:|Update complete|Running through setup|Log initialized|Unsuccessful boot" "$LABEL-dev.log" | cut -c1-160
+grep -aq "RESULT rc=0" "$LABEL-client.log" && exit 0
+echo "== $LABEL FAILED client exit $CRC$([ $CRC = 124 ] && echo ' (TIMEOUT)')"; grep -a -A3 Traceback "$LABEL-client.log" | tail -4
+exit 1

@@ -115,6 +115,9 @@ def handle(n: int, c: socket.socket) -> None:
         except OSError as e:
             st["end"] = st["end"] or f"{key} err {e}"
             dead.set()
+            # Pass the failure on at once; the other pump is blocked in recv() on its socket.
+            rst(c)
+            rst(d)
 
     log(f"tcp#{n} open")
     threads = [
@@ -131,27 +134,26 @@ def handle(n: int, c: socket.socket) -> None:
     log(f"COUNTERS tcp#{n} c2d={st['c2d']} d2c={st['d2c']} end={st['end']}")
 
 
-def tcp_server() -> None:
-    srv = socket.socket()
-    srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    srv.bind(("127.0.0.1", a.port))
-    srv.listen(4)
+def tcp_server(srv: socket.socket) -> None:
     while True:
         c, _ = srv.accept()
         tot["conns"] += 1
         threading.Thread(target=handle, args=(tot["conns"], c), daemon=True).start()
 
 
-def udp_server() -> None:
-    u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    u.bind(("127.0.0.1", a.port))
+def udp_server(u: socket.socket) -> None:
     ups: dict[tuple, socket.socket] = {}
 
     def back(client: tuple, up: socket.socket) -> None:
         while True:
             try:
                 b = up.recv(4096)
-            except OSError:
+            except ConnectionRefusedError:
+                # ICMP port unreachable: the device's UDP socket is not open (yet); keep the flow
+                log(f"udp flow {client[1]} device port unreachable")
+                continue
+            except OSError as e:
+                log(f"udp flow {client[1]} reply reader stopped: {e}")
                 return
             tot["udp_d2c"] += 1
             u.sendto(b, client)
@@ -184,11 +186,22 @@ def totals(*_) -> None:
 
 signal.signal(signal.SIGTERM, totals)
 signal.signal(signal.SIGINT, totals)
+# Bind both before reporting readiness, so a port still held by another proxy fails startup.
+tcp = socket.socket()
+tcp.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+try:
+    tcp.bind(("127.0.0.1", a.port))
+    tcp.listen(4)
+    udp.bind(("127.0.0.1", a.port))
+except OSError as e:
+    log(f"BIND FAILED 127.0.0.1:{a.port} {e}")
+    sys.exit(1)
 log(
     f"listening 127.0.0.1:{a.port} -> {TARGET} hold={a.hold_first_reply} hold_all={a.hold_all} "
     f"drop_large={a.drop_large} close={sorted(CLOSE)} reset_at={a.reset_at}"
 )
-threading.Thread(target=udp_server, daemon=True).start()
-threading.Thread(target=tcp_server, daemon=True).start()
+threading.Thread(target=udp_server, args=(udp,), daemon=True).start()
+threading.Thread(target=tcp_server, args=(tcp,), daemon=True).start()
 while True:
     time.sleep(1)
