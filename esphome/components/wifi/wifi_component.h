@@ -567,6 +567,7 @@ class WiFiComponent final : public Component {
   void set_output_power(float output_power) { output_power_ = output_power; }
 #if defined(USE_ESP32) && defined(SOC_WIFI_SUPPORT_5G)
   void set_band_mode(wifi_band_mode_t band_mode);
+  wifi_band_mode_t get_band_mode() const { return this->band_mode_; }
 #endif
 #ifdef USE_WIFI_BAND_MODE_SELECT
   SUB_SELECT(band_mode)
