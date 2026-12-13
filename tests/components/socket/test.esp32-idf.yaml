@@ -2,10 +2,11 @@
 
 # Builds the lwIP TCP ACK tracking, which only a define turns on
 esphome:
-  platformio_options:
-    build_flags:
-      - "-DUSE_LWIP_TCP_ACK_TRACKING"
-  on_boot:
+  build_flags:
+    - "-DUSE_LWIP_TCP_ACK_TRACKING"
+
+interval:
+  - interval: 60s
     then:
       - lambda: |-
           esphome_lwip_ack_wait_reset();
