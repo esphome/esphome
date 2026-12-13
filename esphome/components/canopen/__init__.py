@@ -21,7 +21,7 @@ from esphome.const import (
     CONF_TIMEOUT,
     CONF_VALUE,
 )
-from esphome.core import CORE, ID, EsphomeError
+from esphome.core import CORE, ID, EsphomeError, core_data_accessor
 from esphome.coroutine import CoroPriority, coroutine_with_priority
 from esphome.cpp_generator import MockObj, TemplateArgsType
 import esphome.final_validate as fv
@@ -56,7 +56,7 @@ CONF_DEVICE_NAME = "device_name"
 CONF_SOFTWARE_VERSION = "software_version"
 
 # https://github.com/esphome-libs/CANopenNode: upstream plus ESPHome's CO_driver_target.h
-CANOPENNODE_VERSION = "4.1.0-esphome.2"
+CANOPENNODE_VERSION = "4.1.0-esphome.3"
 
 ns = cg.esphome_ns.namespace("canopen")
 CANopenComponent = ns.class_("CANopenComponent", cg.Component)
@@ -121,10 +121,7 @@ class CANopenData:
     table_setup: dict[str, cg.RawStatement] = field(default_factory=dict)
 
 
-def _get_data() -> CANopenData:
-    if DOMAIN not in CORE.data:
-        CORE.data[DOMAIN] = CANopenData()
-    return CORE.data[DOMAIN]
+_get_data = core_data_accessor(DOMAIN, CANopenData)
 
 
 def _enable_once(key: str) -> bool:
@@ -163,16 +160,14 @@ def enable_sdo_client() -> None:
     cg.add_build_flag("-DCO_CONFIG_SDO_CLI_BUFFER_SIZE=7")
 
 
-# CANopenNode's minimum server buffer for block transfer (CO_SDOserver.c checks it)
-SDO_BLOCK_BUFFER_SIZE = 900
-
-
 def enable_sdo_block(block_size: int) -> None:
     """SDO server block transfer (CiA 301), e.g. for firmware or log uploads.
 
     `block_size` (1..127) caps the segments per block the server announces for downloads (the client sends a
-    block back to back, so it must fit the CAN receive path); for uploads the client chooses it. Without block
-    transfer the server is segmented only, with a 32-byte buffer.
+    block back to back, so it must fit the CAN receive path). CANopenNode sizes the server buffer to one such block
+    (max(32, `block_size` * 7 + 2) bytes), which also caps the blocks a client may ask for in an upload: larger
+    requests are aborted with "invalid block size", and block sizes 1-3 still allow uploads of 4 segments. Without
+    block transfer the server is segmented only, with a 32-byte buffer.
 
     These are CANopenNode build flags, so they apply to every canopen node of the firmware: a node's
     sdo_block_size (validated to be the same on all of them) wins over `block_size`, otherwise the first call
@@ -188,9 +183,8 @@ def enable_sdo_block(block_size: int) -> None:
     # a bool passes cv.int_range (YAML `true` == 1) unchanged; the flags need the number
     block_size = int(block_size)
     cg.add_define("CANOPEN_SDO_BLOCK_SIZE", block_size)
-    # segmented|block, a whole-block buffer, the download block size cap (pinned CANopenNode patch), external crc16
+    # segmented|block, the block size cap (the buffer follows it, pinned CANopenNode), external crc16
     cg.add_build_flag("-DCO_CONFIG_SDO_SRV=0x06")
-    cg.add_build_flag(f"-DCO_CONFIG_SDO_SRV_BUFFER_SIZE={SDO_BLOCK_BUFFER_SIZE}")
     cg.add_build_flag(f"-DCO_CONFIG_SDO_SRV_BLKSIZE={block_size}")
     cg.add_build_flag("-DCO_CONFIG_CRC16=0x03")
 
@@ -469,13 +463,10 @@ CALLBACK_AUTOMATIONS = (
 
 
 # 0x1016 (consumer timeout) and response_timeout hold uint16 ms
-UINT16_MS = cv.All(
-    cv.positive_time_period_milliseconds,
-    cv.Range(min=cv.TimePeriod(milliseconds=1), max=cv.TimePeriod(milliseconds=65535)),
-)
+UINT16_MS = cv.uint16_milliseconds(min="1ms")
 
 # 0x1017, sent from loop() (every 16 ms by default): a shorter producer time couldn't be kept
-HEARTBEAT_INTERVAL = cv.All(UINT16_MS, cv.Range(min=cv.TimePeriod(milliseconds=100)))
+HEARTBEAT_INTERVAL = cv.uint16_milliseconds(min="100ms")
 
 # 0x1018; vendor ids are assigned by CiA
 IDENTITY_SCHEMA = cv.Schema(
@@ -589,7 +580,7 @@ CONFIG_SCHEMA = cv.All(
 )
 
 
-def _final_validate(config: ConfigType) -> ConfigType:
+def _final_validate(config: ConfigType) -> None:
     for other in fv.full_config.get().get(DOMAIN, []):
         # CANopenNode build flags (enable_sdo_block()): one value for the whole firmware
         if (
@@ -633,7 +624,6 @@ def _final_validate(config: ConfigType) -> ConfigType:
                 "per canbus",
                 path=[CONF_CANBUS_ID],
             )
-    return config
 
 
 FINAL_VALIDATE_SCHEMA = _final_validate

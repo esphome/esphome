@@ -1,3 +1,13 @@
+esphome:
+  on_boot:
+    then:
+      - output.zephyr_pwm.set_frequency:
+          id: pwm_output_1
+          frequency: 2kHz
+      - output.zephyr_pwm.set_frequency:
+          id: pwm_output_2
+          frequency: !lambda return 440.0f;
+
 output:
   - platform: zephyr_pwm
     id: pwm_output_1

@@ -165,7 +165,9 @@ def test_all_predefined_models(
 
         # Select an ESP32 variant on which all of this model's pins are valid
         # (some models default to high-numbered pins only present on the S3).
-        choose_variant_with_pins(_pins_for(model, config))
+        choose_variant_with_pins(
+            _pins_for(model, config), model.get_default("variants", None)
+        )
 
         run_schema_validation(config)
 
@@ -219,7 +221,9 @@ def test_individual_models(
 
     # Select an ESP32 variant on which all of this model's pins are valid
     # (some models default to high-numbered pins only present on the S3).
-    choose_variant_with_pins(_pins_for(model, config))
+    choose_variant_with_pins(
+        _pins_for(model, config), model.get_default("variants", None)
+    )
 
     # This should not raise any exceptions
     run_schema_validation(config)

@@ -61,6 +61,27 @@ when the player fails or hangs for 30 s.
   marker's peak. A trial whose phrase peak is under twice `LOUD_LEVEL` fails as too quiet to judge. A steady 1 kHz
   beep never reaches the PE stream (the XMOS processing removes it), so the marker has to be speech.
 
+## S3-BOX-3 wake word reload (#22781)
+
+`scripts/mww_reload/`: `common.yaml` is an S3-BOX-3 voice config that works: one `i2s_audio` bus (LRCLK 45, BCLK 17,
+MCLK 2) with `full_duplex: true` (without it the speaker logs "Parent bus is busy" while the mic runs), ES7210 mic on
+GPIO16 (stereo, channel 0 to microWakeWord), ES8311 speaker on GPIO15 with the amp enable on GPIO46, and a `speaker`
+media player with on-device WAVs (`mkwav.sh`). microWakeWord does not start by itself: `micro_wake_word.start` in
+`on_boot`.
+
+- Stimulus: the BOX plays the WAV on its own speaker (no echo cancellation, so the mic hears it): `okay_nabu` 10/10 at
+  about 1.1 s latency at volume 0.6. Sound from the host computer's speakers never reached the mic (flat -52 dBFS on
+  passive `sound_level` sensors).
+- `mwwpeek.hpp` reads StreamingModel's protected stream state (stride step, pending score, loaded, warm-up) through
+  member pointers formed in a StreamingModel subclass (WakeWordModel is final), logs the step sequence for 250 ms
+  after each enable that reloads the model (an enable of a loaded model only logs `reload=0`) and the state kept after
+  an unload.
+- `drv.py HOST baseline|cycles|silent|warm|switch|startstop ...`, `runall.sh HOST OUT [soak]` and `an.py CAP DRV` (per
+  phase counts, phases split by the driver's PHASE lines on the same clock; a failed phase is marked `FAILED`). The 1 ms poller misses step values when
+  features arrive in a burst or the model loaded before the first sample; such a sample is logged `INCONCLUSIVE`, not `EARLY`, so count partial strides from the
+  step logged after the unload.
+- Results: https://github.com/esphome/esphome/pull/22781#issuecomment-7146284368
+
 ## FLAC stream changes without a DAC (#22878)
 
 `scripts/flac_stream_changes/`: `flac-dut.yaml` is a Waveshare ESP32-S3-ETH `speaker` media player (resampler, mixer
@@ -103,3 +124,49 @@ flag). The config needs `audio: codecs: flac:`; `buffer_memory: internal|psram` 
   few percent per run, so pool about 45 runs per build over alternating boots. On micro-flac 0.3.1 an ESP32
   without PSRAM put 32 KB of decoder buffers in IRAM (16-bit stereo 16.2 times real time); 0.3.2 puts them in DRAM
   (34.1 times).
+
+## Speaker IDLE stack, I2S loopback without jumpers (#23634 to #23640)
+
+`scripts/speaker_idle/` runs on any bare ESP32-S3 with PSRAM. `common.yaml` is speaker_source (media and announcement
+`audio_http` sources with `buffer_size: 400000`, so a whole file fits and a Wi-Fi stall cannot underrun mid-track) ->
+resampler -> router (two mixer inputs) -> mixer -> i2s_audio TX on GPIO4/5/6, plus an `i2s_audio` microphone in
+secondary mode on the second I2S port. No jumpers are needed: `spkidle.hpp` connects the RX port's BCK, WS and SD inputs
+to the TX pads through the GPIO matrix every 1 ms (`set_loopback(rx_port, 4, 5, 6)`; each TX start makes the pads
+output only, so the input enable has to be set again). `example.yaml` is the per-run file (`name`, `i2s_timeout`,
+`mx_timeout`).
+
+- The microphone callback (`capture_time_us` is the DMA time) logs `SEG start/end/peak/rms/f` per tone burst, `CLICK`
+  for the end marker and `CLK gap/off` when BCLK stops (no capture data means the hardware stopped). A 1 ms monitor
+  task logs `ST <speaker> A->B t=`, `IDL` (`is_played_out()`, or `is_idle()` on older heads, picked through a
+  requires-expression) and `VOL`.
+- API actions: `mark`, `beep` (tone, 50 ms gap, 10 ms 2 kHz click, then none, drain, finish or stop; drain falls back
+  to finish on trees without it), `beeprate` (44100 makes the resampler task run) and `route`.
+- `mkmedia.py DIR` writes the test set (tones with the click marker, one at 44.1 kHz) as WAV; `audio_http` wants FLAC,
+  so convert with `flac -f DIR/*.wav` and serve the folder with `python3 -m http.server`.
+- `drive.py HOST BASEURL [PHASE...]` waits for the player state (leave IDLE, then IDLE again) instead of fixed sleeps.
+  Phases: beep_none, beep_resume, beep_drain, beep_finish, media_two, rate_change, c44_alone, ann_after_media,
+  ann_in_tail, mixer_concurrent, router, stop, gaps, plus mixer_conc_none, router_idle, beep44_none and beep44_drain.
+- `run.sh NAME [PHASE...]` (env `TREE`, `PORT`, `DEVICE`, `BASE`) uploads, captures and drives. `metrics.py CAP...`
+  prints the IDLE and STOPPED margins after the click, track gaps, announcement volume and router lag, and
+  `quality.py CAP...` source errors, mid-track dropouts and media phases with missing or split audio (exits 1; rerun that capture).
+- Volume 0.5 is about -24.5 dB of software gain. IDLE came 11 to 23 ms after the last click sample on the i2s speaker
+  (one DMA buffer plus a loop), the mixer input 2 to 16 ms after that, the resampler 1 to 3 ms after its input and the
+  router 1 to 3 ms after its output. Gaps between tracks are mostly the HTTP fetch (200 to 400 ms); pool nine or more
+  runs per build.
+- Never run a writer task at a higher priority on the loop core: `play()` returning 0 at once spins and starves the
+  loop ("api took a long time"). The kit's task runs at priority 2 on core 0 and sleeps 5 ms on a zero write.
+- Do not stream from two boards at once on a busy network. Stopping the player while `audio_http` waits on a stalled
+  socket holds the stop about 1.5 s (same on dev).
+- On dev, an announcement sent while the media speaker still plays out gets no announcement volume by design; wait
+  until the click has played to test the volume.
+
+## rtttl sharing a speaker with speaker_source (#23650)
+
+The speaker_idle kit with the router removed (a router fixes two channels, so 16 kHz mono media cannot pass) and rtttl
+on the media resampler. Media at 16 kHz mono leaves the resampler idle in rtttl's format; 48 kHz stereo media leaves it
+idle in another one. A song with a rest after every note (`d=8,o=5,b=150:c,p,d,p,...,c6`) gives one `SEG` per note,
+and the zero crossing frequency lands within 2 % of the NOTES table. On dev (with the IDLE stack) rtttl never hangs on
+an idle speaker: `is_running()` counts IDLE, so it writes at once in the speaker's current format (48 kHz stereo makes
+every note 1/6 as long at 6 times the pitch), skips its gain, and writes into media that is still playing.
+speaker_source does not restore its own volume after rtttl set the gain (same on dev). Capture with `--reset`: after
+`esphome upload` the S3 USB console can stay silent to a plain open.

@@ -55,6 +55,10 @@
 #include "esphome/core/log.h"
 #include "esphome/core/util.h"
 
+#ifdef USE_WIFI_LONG_RANGE
+#include "esphome/components/esp32_wifi/esp32_wifi.h"
+#endif
+
 namespace esphome::wifi {
 
 ESPHOME_LOG_TAG(TAG, "wifi_esp32");
@@ -375,6 +379,16 @@ bool WiFiComponent::wifi_mode_(optional<bool> sta, optional<bool> ap) {
     return false;
   }
 
+#ifdef USE_WIFI_LONG_RANGE
+  // Before the first esp_wifi_start() where possible; a later change misses the first connect attempt
+  if (set_sta && !current_sta) {
+    err = esp32_wifi::enable_long_range();
+    if (err != ESP_OK) {
+      ESP_LOGE(TAG, "Enabling Long Range failed: %s", esp_err_to_name(err));
+    }
+  }
+#endif
+
   if (set_mode != WIFI_MODE_NULL && !s_wifi_started) {
     err = esp_wifi_start();
     if (err != ESP_OK) {
@@ -421,6 +435,17 @@ bool WiFiComponent::wifi_apply_power_save_() {
 
 #ifdef SOC_WIFI_SUPPORT_5G
 bool WiFiComponent::wifi_apply_band_mode_() { return esp_wifi_set_band_mode(this->band_mode_) == ESP_OK; }
+
+void WiFiComponent::set_band_mode(wifi_band_mode_t band_mode) {
+  if (band_mode == this->band_mode_)
+    return;
+  this->band_mode_ = band_mode;
+  // STA_START applies the band, so restart a running radio
+  if (s_wifi_started) {
+    this->disable();
+    this->enable();
+  }
+}
 #endif
 
 bool WiFiComponent::wifi_sta_connect_(const WiFiAP &ap) {
@@ -1164,7 +1189,8 @@ void WiFiComponent::wifi_process_event_(IDFWiFiEvent *data) {
       return;
     }
     const ExpectedLeave expected = s_expected_disconnect.consume_disconnect(
-        it.bssid, it.reason == WIFI_REASON_ASSOC_LEAVE || it.reason == WIFI_REASON_STA_LEAVING);
+        it.bssid, it.reason == WIFI_REASON_ASSOC_LEAVE || it.reason == WIFI_REASON_STA_LEAVING ||
+                      it.reason == WIFI_REASON_AUTH_LEAVE);
     const bool expected_disconnect = expected != ExpectedLeave::EXPECTED_LEAVE_NONE;
     if (expected_disconnect) {
       ESP_LOGD(TAG, "Expected leave of the previous %s",
@@ -1545,7 +1571,7 @@ bool WiFiComponent::wifi_ap_ip_config_(const optional<ManualIP> &manual_ip) {
     return false;
   }
 
-#if (defined(USE_CAPTIVE_PORTAL) || defined(USE_WEBSERVER_CAPTIVE)) && ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 4, 0)
+#if defined(USE_CAPTIVE_PORTAL) || defined(USE_WEBSERVER_CAPTIVE)
   // DHCP option 114 (captive portal URI) lets clients find the portal; either define means one exists
   // Buffer must be static - dhcps_set_option_info stores pointer, doesn't copy
   static char captive_portal_uri[24];        // "http://" (7) + IPv4 max (15) + null

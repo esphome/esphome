@@ -1,0 +1,40 @@
+# Package: no saved network, web_server, improv_serial with a next_url, and a CONNSTATE line on every
+# is_connected() change (50 ms poll) for the analyzers.
+esphome:
+  name: ${name}
+
+wifi:
+
+logger:
+  level: VERBOSE
+  logs:
+    component: DEBUG
+    improv_serial: DEBUG
+    scheduler: DEBUG
+    api: DEBUG
+    api.service: DEBUG
+    web_server: DEBUG
+    json: DEBUG
+    mdns: DEBUG
+    sensor: DEBUG
+    esp-idf: DEBUG
+
+web_server:
+
+improv_serial:
+  next_url: https://example.com/?device_name={{device_name}}&ip_address={{ip_address}}
+
+globals:
+  - id: last_conn
+    type: int
+    initial_value: "-1"
+
+interval:
+  - interval: 50ms
+    then:
+      - lambda: |-
+          int c = wifi::global_wifi_component->is_connected() ? 1 : 0;
+          if (c != id(last_conn)) {
+            id(last_conn) = c;
+            ESP_LOGI("wtest", "CONNSTATE %d t=%u", c, (unsigned) millis());
+          }

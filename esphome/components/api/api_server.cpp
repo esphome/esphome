@@ -177,6 +177,14 @@ void APIServer::loop() {
     this->accept_new_connections_();
   }
 
+#ifdef USE_API_HOMEASSISTANT_ACTION_RESPONSES
+  if (this->action_response_unsent_) {
+    // A retry from on_error that is dropped again sets it for the next pass
+    this->action_response_unsent_ = false;
+    this->fail_pending_action_responses_(false, StringRef("Not sent"));
+  }
+#endif
+
   const bool connected = network::is_connected();
 #ifdef USE_NOISE_SPARE_EPHEMERAL
   if (connected && !noise::has_spare_ephemeral()) {
@@ -289,6 +297,16 @@ void APIServer::remove_client_(uint8_t client_index) {
   // keeps that reentrant iteration from dereferencing the now-null slot.
   this->api_connection_count_--;
   this->clients_[last_index].reset();
+
+#ifdef USE_API_HOMEASSISTANT_ACTION_RESPONSES
+  // No client is left that could answer the pending action calls, so they fail
+  bool has_subscriber = false;
+  for (auto &other : this->active_clients())
+    has_subscriber |= other->flags_.service_call_subscription;
+  // Calls that were never sent keep their "Not sent" from loop()
+  if (!has_subscriber)
+    this->fail_pending_action_responses_(true, StringRef("Disconnected"));
+#endif
 
   // Last client disconnected - set warning and start tracking for reboot timeout
   // (suppressed while provisioning is pending - see loop()).
@@ -461,10 +479,14 @@ void APIServer::send_infrared_rf_receive_event([[maybe_unused]] uint32_t device_
 #endif
 
 #ifdef USE_API_HOMEASSISTANT_SERVICES
-void APIServer::send_homeassistant_action(const HomeassistantActionRequest &call) {
+bool APIServer::send_homeassistant_action(const HomeassistantActionRequest &call) {
   bool has_subscriber = false;
+  bool sent = false;
   for (auto &client : this->active_clients()) {
-    has_subscriber |= client->send_homeassistant_action(call);
+    if (!client->flags_.service_call_subscription)
+      continue;
+    has_subscriber = true;
+    sent |= client->send_homeassistant_action(call);
   }
   if (!has_subscriber) {
     // Home Assistant subscribes to actions shortly *after* authenticating, so actions
@@ -476,10 +498,35 @@ void APIServer::send_homeassistant_action(const HomeassistantActionRequest &call
              this->is_connected() ? LOG_STR_LITERAL("client has not subscribed to actions (yet)")
                                   : LOG_STR_LITERAL("no client connected"));
   }
+  return sent;
 }
 #ifdef USE_API_HOMEASSISTANT_ACTION_RESPONSES
-void APIServer::register_action_response_callback(uint32_t call_id, ActionResponseCallback callback) {
-  this->action_response_callbacks_.push_back({call_id, std::move(callback)});
+void APIServer::register_action_response_callback(uint32_t call_id, bool sent, ActionResponseCallback callback) {
+  this->action_response_callbacks_.push_back({call_id, sent, std::move(callback)});
+  // Failed on the next loop pass, so an on_error that sends the action again does not recurse
+  if (!sent)
+    this->action_response_unsent_ = true;
+}
+
+void APIServer::fail_pending_action_responses_(bool sent, StringRef error_message) {
+  auto &pending = this->action_response_callbacks_;
+  // Only the calls pending now: one an on_error starts is added behind them
+  for (size_t i = 0, n = pending.size(); i < n && i < pending.size();) {
+    if (pending[i].sent == sent) {
+      this->fail_action_response_(pending[i].call_id, error_message);  // erases entry i
+      n--;
+    } else {
+      i++;
+    }
+  }
+}
+
+void APIServer::fail_action_response_(uint32_t call_id, StringRef error_message) {
+#ifdef USE_API_HOMEASSISTANT_ACTION_RESPONSES_JSON
+  this->handle_action_response(call_id, false, error_message, nullptr, 0);
+#else
+  this->handle_action_response(call_id, false, error_message);
+#endif
 }
 
 #ifdef USE_API_HOMEASSISTANT_ACTION_RESPONSES_JSON
@@ -607,8 +654,7 @@ bool APIServer::update_noise_psk_(const SavedNoisePsk &new_psk, const LogString 
     ESP_LOGW(TAG, "%s", LOG_STR_ARG(fail_log_msg));
     return false;
   }
-  // ensure it's written immediately
-  if (!global_preferences->sync()) {
+  if (!this->noise_pref_.sync()) {
     ESP_LOGW(TAG, "Failed to sync preferences");
     return false;
   }

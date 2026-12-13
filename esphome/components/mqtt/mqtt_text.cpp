@@ -19,9 +19,9 @@ PROGMEM_STRING_TABLE(TextMqttModeStrings, "text", "password");
 MQTTTextComponent::MQTTTextComponent(Text *text) : text_(text) {}
 
 void MQTTTextComponent::setup() {
-  this->subscribe(this->command_topic_source_(), [this](const std::string &topic, const std::string &state) {
+  this->subscribe(this->command_topic_source_(), [this](StringRef topic, StringRef state) {
     auto call = this->text_->make_call();
-    call.set_value(state);
+    call.set_value(state.c_str(), state.size());
     call.perform();
   });
 

@@ -52,6 +52,8 @@ class ZephyrVariant:
     manifest: ZephyrManifest
     # Other manifests `framework: type:` may select
     alt_manifests: tuple[ZephyrManifest, ...] = ()
+    # Zephyr SDK toolchain, e.g. "arm-zephyr-eabi"
+    toolchain: str
 
     @property
     def manifests(self) -> tuple[ZephyrManifest, ...]:

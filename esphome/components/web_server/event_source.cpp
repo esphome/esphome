@@ -135,11 +135,11 @@ void AsyncEventSourceResponse::start_session_main_loop_() {
   }
 
 #ifdef USE_WEBSERVER_SORTING
-  for (auto &group : ws->sorting_groups_) {
+  for (const auto &group : SORTING_GROUPS) {
     json::JsonBuilder builder;
     JsonObject root = builder.root();
-    root["name"] = json::linked(group.second.name);
-    root["sorting_weight"] = group.second.weight;
+    root[ESPHOME_F("name")] = json::linked(group.name);
+    root[ESPHOME_F("sorting_weight")] = group.weight;
     message = builder.serialize();
 
     // Groups the socket does not take yet queue in the tail behind the ping. A refusal means the

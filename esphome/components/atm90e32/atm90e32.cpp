@@ -97,7 +97,7 @@ void ATM90E32Component::loop() {
 
       PUBLISH_STATE(this->phase_[phase].peak_current_sensor_, this->get_local_phase_peak_current_(phase));
     }
-    PUBLISH_STATE(this->freq_sensor_, this->get_frequency_());
+    PUBLISH_STATE(this->frequency_sensor_, this->get_frequency_());
 
     PUBLISH_STATE(this->chip_temperature_sensor_, this->get_chip_temperature_());
   }
@@ -199,9 +199,10 @@ void ATM90E32Component::configure_chip_() {
       }
     }
 
-    if (migrated_offset || migrated_power_offset) {
-      global_preferences->sync();
-    }
+    if (migrated_offset)
+      this->offset_pref_.sync();
+    if (migrated_power_offset)
+      this->power_offset_pref_.sync();
 
     this->restore_offset_calibrations_(OffsetCalibrationType::OFFSET_CALIBRATION_TYPE_VOLTAGE_CURRENT);
     this->restore_offset_calibrations_(OffsetCalibrationType::OFFSET_CALIBRATION_TYPE_POWER);
@@ -239,9 +240,8 @@ void ATM90E32Component::configure_chip_() {
       }
     }
 
-    if (migrated_gain) {
-      global_preferences->sync();
-    }
+    if (migrated_gain)
+      this->gain_calibration_pref_.sync();
 
     this->restore_gain_calibrations_();
   } else {
@@ -410,7 +410,7 @@ void ATM90E32Component::dump_config() {
   LOG_SENSOR("  ", "Harmonic Power C", this->phase_[PHASEC].harmonic_active_power_sensor_);
   LOG_SENSOR("  ", "Phase Angle C", this->phase_[PHASEC].phase_angle_sensor_);
   LOG_SENSOR("  ", "Peak Current C", this->phase_[PHASEC].peak_current_sensor_);
-  LOG_SENSOR("  ", "Frequency", this->freq_sensor_);
+  LOG_SENSOR("  ", "Frequency", this->frequency_sensor_);
   LOG_SENSOR("  ", "Chip Temp", this->chip_temperature_sensor_);
   if (this->restored_offset_calibration_ || this->restored_power_offset_calibration_ ||
       this->restored_gain_calibration_ || !this->enable_offset_calibration_ || !this->enable_gain_calibration_) {
@@ -740,9 +740,7 @@ void ATM90E32Component::finish_calibration_(const LogString *name, const LogStri
 
   bool persisted = false;
   if (attempt) {
-    const bool saved = preference.save(&values);
-    const bool synced = global_preferences->sync();
-    persisted = saved && synced;
+    persisted = preference.save(&values) && preference.sync();
   }
 
   if (persisted) {
@@ -762,9 +760,7 @@ void ATM90E32Component::finish_calibration_(const LogString *name, const LogStri
   const bool rollback_verified = rollback();
 
   if (attempt) {
-    const bool rollback_saved = preference.save(&previous_stored);
-    const bool rollback_synced = global_preferences->sync();
-    if (!rollback_saved || !rollback_synced) {
+    if (!preference.save(&previous_stored) || !preference.sync()) {
       ESP_LOGE(TAG, "[CALIBRATION][%s] Failed to persist restored %s calibration values!", cs, LOG_STR_ARG(noun));
     }
   }
@@ -1091,14 +1087,13 @@ void ATM90E32Component::restore_offset_calibrations_(OffsetCalibrationType type)
 bool ATM90E32Component::clear_calibration_pref_(ESPPreferenceObject &preference, bool &has_stored, bool &restored,
                                                 bool (&mismatches)[3]) {
   const uint8_t cleared[CALIBRATION_PAYLOAD_SIZE]{};
-  const bool saved = preference.save(&cleared);
-  const bool synced = global_preferences->sync();
-  if (saved && synced)
+  const bool persisted = preference.save(&cleared) && preference.sync();
+  if (persisted)
     has_stored = false;
   restored = false;
   for (bool &mismatch : mismatches)
     mismatch = false;
-  return saved && synced;
+  return persisted;
 }
 
 void ATM90E32Component::clear_gain_calibrations() {
@@ -1304,14 +1299,14 @@ void ATM90E32Component::check_status_(bool check_phase, bool check_frequency) {
   const bool has_phase_status =
       check_phase &&
       std::ranges::any_of(this->phase_status_text_sensor_, [](const auto *sensor) { return sensor != nullptr; });
-  if (!has_phase_status && (!check_frequency || this->freq_status_text_sensor_ == nullptr))
+  if (!has_phase_status && (!check_frequency || this->frequency_status_text_sensor_ == nullptr))
     return;
 
   const uint16_t state0 = has_phase_status ? this->read16_(ATM90E32_REGISTER_EMMSTATE0) : 0;
   const uint16_t state1 = this->read16_(ATM90E32_REGISTER_EMMSTATE1);
   if (has_phase_status)
     this->publish_phase_status_(state0, state1);
-  if (check_frequency && this->freq_status_text_sensor_ != nullptr)
+  if (check_frequency && this->frequency_status_text_sensor_ != nullptr)
     this->publish_freq_status_(state1);
 }
 
@@ -1369,7 +1364,7 @@ void ATM90E32Component::publish_freq_status_(uint16_t state1) {
   } else {
     ESP_LOGW(TAG, "Frequency status: %s", LOG_STR_ARG(FreqStatusStrings::get_log_str(idx)));
   }
-  this->freq_status_text_sensor_->publish_state(FreqStatusStrings::get_progmem_str(idx));
+  this->frequency_status_text_sensor_->publish_state(FreqStatusStrings::get_progmem_str(idx));
 }
 
 #endif

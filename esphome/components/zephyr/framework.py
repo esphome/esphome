@@ -4,9 +4,10 @@ from pathlib import Path
 import time
 
 from esphome.build_helpers.tools_cache import ZEPHYR_TOOLS_CACHE, tools_cache_path
-from esphome.core import EsphomeError
+from esphome.core import CORE, EsphomeError
 from esphome.framework_helpers import get_python_env_executable_path, install_lock
 
+from . import zephyr_additional_framework_projects, zephyr_manifest, zephyr_variant
 from .framework_helpers import (
     ensure_venv,
     ensure_zephyr_requirements,
@@ -47,6 +48,22 @@ def _get_framework_path(manifest: ZephyrManifest, version: str) -> Path:
         get_zephyr_tools_path()
         / "frameworks"
         / f"{manifest.workspace_prefix}-{version}"
+    )
+
+
+def build_workspace() -> tuple[ZephyrManifest, str]:
+    """This build's manifest and workspace version; EsphomeError without a variant."""
+    if (manifest := zephyr_manifest()) is None:
+        raise EsphomeError("This build has no Zephyr variant, so no Zephyr workspace")
+    return manifest, f"v{CORE.framework_version}"
+
+
+def install_workspace_and_toolchain() -> None:
+    """The workspace first: its ``zephyr/SDK_VERSION`` picks the toolchain's version."""
+    manifest, version = build_workspace()
+    check_and_install(manifest, version, zephyr_additional_framework_projects())
+    install_toolchain(
+        _get_framework_path(manifest, version), zephyr_variant().toolchain
     )
 
 

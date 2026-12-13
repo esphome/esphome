@@ -1,0 +1,87 @@
+esphome:
+  name: ${name}
+  includes:
+    - tonegen.hpp
+  on_loop:
+    - lambda: tg::loop_tick();
+  on_boot:
+    priority: -100
+    then:
+      - lambda: |-
+          id(box_mic).add_data_callback([](const microphone::AudioCapture &c) { tg::mic_bytes += c.data.size(); });
+
+esp32:
+  board: esp32s3box
+  flash_size: 16MB
+  cpu_frequency: 240MHz
+  framework:
+    type: esp-idf
+    sdkconfig_options:
+      CONFIG_FREERTOS_USE_TRACE_FACILITY: y
+      CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS: y
+
+psram:
+  mode: octal
+  speed: 80MHz
+
+logger:
+  hardware_uart: USB_SERIAL_JTAG
+  level: DEBUG
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  power_save_mode: none
+
+api:
+  reboot_timeout: 0s
+
+i2c:
+  - id: bsp_bus
+    scl: GPIO18
+    sda: GPIO8
+
+i2s_audio:
+  - id: i2s_audio_bus
+    i2s_lrclk_pin: GPIO45
+    i2s_bclk_pin: GPIO17
+    i2s_mclk_pin: GPIO2
+
+audio_adc:
+  - platform: es7210
+    id: es7210_adc
+    i2c_id: bsp_bus
+    bits_per_sample: 16bit
+    sample_rate: 48000
+
+microphone:
+  - platform: i2s_audio
+    id: box_mic
+    i2s_audio_id: i2s_audio_bus
+    sample_rate: 48000
+    i2s_din_pin: GPIO16
+    bits_per_sample: 16bit
+    adc_type: external
+    channel: stereo
+
+sendspin:
+  id: hub
+  task_stack_in_psram: false
+  unpaired_access: true
+  source:
+    microphone:
+      microphone: box_mic
+      channels: [0, 1]
+      bits_per_sample: 16
+    on_streaming_started:
+      then:
+        - logger.log: "SRC streaming started"
+    on_streaming_stopped:
+      then:
+        - logger.log: "SRC streaming stopped"
+
+interval:
+  - interval: 5s
+    then:
+      - lambda: |-
+          tg::stats(id(hub).is_source_streaming() ? "on" : "off");

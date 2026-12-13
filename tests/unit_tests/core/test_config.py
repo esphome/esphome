@@ -10,6 +10,7 @@ import pytest
 
 from esphome import config_validation as cv, core
 import esphome.codegen as cg
+from esphome.components.esp32.const import KEY_TASK_WDT_TIMEOUT_MS
 from esphome.components.safe_mode import to_code as safe_mode_to_code
 from esphome.const import (
     CONF_AREA,
@@ -24,6 +25,7 @@ from esphome.const import (
     CONF_NAME,
     CONF_NAME_ADD_MAC_SUFFIX,
     KEY_CORE,
+    KEY_ESP32,
     KEY_TARGET_FRAMEWORK,
     KEY_TARGET_PLATFORM,
     Toolchain,
@@ -36,11 +38,13 @@ from esphome.core.config import (
     CONF_SUSPEND_LOOP,
     DEFAULT_LOOP_INTERVAL,
     DEVICE_RELATIONS,
+    NO_LIMIT_MS,
     SBOM_SCHEMA,
     SHARED_DEVICE_RELATION_DEFINES,
     Area,
     debug_scheduler_enabled,
     get_loop_interval,
+    loop_wdt_limits_ms,
     make_app_name_cpp,
     preload_core_config,
     valid_include,
@@ -49,6 +53,7 @@ from esphome.core.config import (
     validate_friendly_name_with_suffix,
     validate_hostname,
 )
+from esphome.cpp_generator import ExternTableDefinitionExpression
 import esphome.final_validate as fv
 
 from .common import load_config_from_fixture, load_config_from_yaml
@@ -403,6 +408,36 @@ def test_loop_interval_warn(
     )
 
 
+@pytest.mark.parametrize(
+    ("platform", "watchdog_timeout", "expected"),
+    [
+        ("esp8266", None, (100, 0x68D7A3)),
+        ("esp32", "5s", (1000, 2000)),
+        ("esp32", "12s", (2400, 4800)),
+        ("esp32", "0s", (NO_LIMIT_MS, NO_LIMIT_MS)),
+        ("bk72xx", None, (2000, 4000)),
+        ("host", None, (300, NO_LIMIT_MS)),
+        ("rp2040", None, (300, 600)),
+        ("nrf52", None, (300, 600)),
+    ],
+)
+def test_loop_wdt_limits_ms(
+    platform: str,
+    watchdog_timeout: str | None,
+    expected: tuple[int, int],
+) -> None:
+    """Each platform's watchdog feed interval and loop sleep cap."""
+    CORE.data[KEY_CORE] = {KEY_TARGET_PLATFORM: platform}
+    if watchdog_timeout is not None:
+        # Recorded by esp32's set_core_data during validation
+        CORE.data[KEY_ESP32] = {
+            KEY_TASK_WDT_TIMEOUT_MS: cv.positive_time_period_seconds(
+                watchdog_timeout
+            ).total_milliseconds
+        }
+    assert loop_wdt_limits_ms() == expected
+
+
 @pytest.mark.asyncio
 @pytest.mark.filterwarnings("ignore::RuntimeWarning")
 async def test_suspend_loop_and_loop_interval(
@@ -428,6 +463,8 @@ async def test_suspend_loop_and_loop_interval(
 
     mock_cg.add_define.assert_any_call("ESPHOME_SUSPEND_LOOP")
     mock_cg.add_define.assert_any_call("ESPHOME_DEBUG_SCHEDULER")
+    mock_cg.add_define.assert_any_call("ESPHOME_WDT_FEED_INTERVAL_MS", 1200)
+    mock_cg.add_define.assert_any_call("ESPHOME_LOOP_MAX_SLEEP_MS", 2400)
     mock_cg.App.set_loop_interval.assert_called_once_with(
         cv.TimePeriodMilliseconds(milliseconds=50)
     )
@@ -1670,6 +1707,15 @@ def test_make_app_name_cpp_mac_suffix_space_sep() -> None:
     assert byte_len == len("My Device XXXXXX")
 
 
+def _app_name_refs(mock_cg: MagicMock) -> dict[str, tuple[str, int]]:
+    """Map each emitted app name StringRef definition to its (pointer, length) arguments."""
+    return {
+        c.args[0].name: c.args[0].rhs
+        for c in mock_cg.add_global.call_args_list
+        if isinstance(c.args[0], ExternTableDefinitionExpression)
+    }
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("separator_line", "expected"),
@@ -1694,12 +1740,17 @@ async def test_friendly_name_separator(
 
     with patch("esphome.core.config.cg") as mock_cg:
         mock_cg.RawStatement.side_effect = lambda *args, **kwargs: MagicMock()
-        mock_cg.RawExpression.side_effect = lambda *args, **kwargs: MagicMock()
+        mock_cg.RawExpression.side_effect = lambda text: text
+        mock_cg.StringRef.side_effect = lambda *args: args
         await config.to_code(result[CONF_ESPHOME])
 
     statements = [c.args[0] for c in mock_cg.RawStatement.call_args_list]
     assert f'static char esphome_app_friendly_name_buf[] = "{expected}";' in statements
     assert 'static char esphome_app_name_buf[] = "my-device-XXXXXX";' in statements
+    assert _app_name_refs(mock_cg) == {
+        "esphome::APP_NAME": ("esphome_app_name_buf", 16),
+        "esphome::APP_FRIENDLY_NAME": ("esphome_app_friendly_name_buf", len(expected)),
+    }
 
 
 @pytest.mark.asyncio
@@ -1721,7 +1772,8 @@ async def test_friendly_name_separator_without_mac_suffix(
 
     with patch("esphome.core.config.cg") as mock_cg:
         mock_cg.RawStatement.side_effect = lambda *args, **kwargs: MagicMock()
-        mock_cg.RawExpression.side_effect = lambda *args, **kwargs: MagicMock()
+        mock_cg.RawExpression.side_effect = lambda text: text
+        mock_cg.StringRef.side_effect = lambda *args: args
         await config.to_code(result[CONF_ESPHOME])
 
     assert not [
@@ -1729,7 +1781,10 @@ async def test_friendly_name_separator_without_mac_suffix(
         for c in mock_cg.RawStatement.call_args_list
         if "esphome_app_friendly_name_buf" in c.args[0]
     ]
-    assert '"my device"' in [c.args[0] for c in mock_cg.RawExpression.call_args_list]
+    assert _app_name_refs(mock_cg) == {
+        "esphome::APP_NAME": ('"my-device"', 9),
+        "esphome::APP_FRIENDLY_NAME": ('"my device"', 9),
+    }
 
 
 def test_make_app_name_cpp_non_ascii_utf8_length() -> None:

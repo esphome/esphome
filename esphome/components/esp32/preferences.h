@@ -34,7 +34,6 @@ class ESP32Preferences final : public PreferencesMixin<ESP32Preferences> {
 
  protected:
   ESP32PreferenceBackend make_backend_(uint32_t type) const;
-  bool is_changed_(uint32_t nvs_handle, const NVSData &to_save, const char *key_str);
   /// Writes save unless NVS already holds it; *changed tells whether it wrote
   esp_err_t write_if_changed_(const NVSData &save, bool *changed);
 

@@ -68,6 +68,8 @@ file does, and it is the authority when they disagree. The most useful starting 
         on real boards and panels.
     *   `silent-failure-review`: code paths in a branch's diff that fail without telling the user, checked
         before a PR goes up for review.
+    *   `mipi-display-review`: what display maintainers ask for in the `mipi_spi`, `mipi_rgb` and `mipi_dsi`
+        drivers and models.
 
 *   **Formatting:**
     *   **Python:** Uses `ruff` for linting and formatting. Configuration is in `pyproject.toml`.
@@ -190,10 +192,9 @@ file does, and it is the authority when they disagree. The most useful starting 
         ```cpp
         // Good - an interval that actually rate limits, off the cached timestamp
         static constexpr uint32_t POLL_INTERVAL_MS = 100;
-        const uint32_t now = App.get_loop_component_start_time();
-        if (now - this->last_poll_ < POLL_INTERVAL_MS)
+        RateLimiter<POLL_INTERVAL_MS> poll_;  // member
+        if (!this->poll_.allow(App.get_loop_component_start_time()))
           return;
-        this->last_poll_ = now;
         ```
         Pick the primitive by cadence: under 250 ms use a gated `loop()`; 500 ms and above use
         `set_interval`. Full reasoning, including why `set_interval` costs more below 500 ms:
@@ -228,7 +229,8 @@ file does, and it is the authority when they disagree. The most useful starting 
     *   **Constant data lives in RAM on ESP8266** unless marked `PROGMEM`: `const` tables, class-scope
         constant arrays, and in-class `std::array` initializers (a `.rodata` template plus a copy). Mark the
         table `PROGMEM` and read it with `progmem_memcpy()` or `progmem_read_byte()` (`esphome/core/hal.h`);
-        for a table of structs copy the whole entry out and return the copy, never a pointer into flash.
+        for a table of structs read the whole entry with `const auto &e = progmem_load(&TABLE[i])` (a copy on ESP8266,
+        the entry itself elsewhere) and return it as `progmem_ref_t<T>`, never a pointer into flash.
         On other platforms they are a plain `memcpy` and dereference, so no `#ifdef` is needed. Declare log tags with
         `ESPHOME_LOG_TAG(TAG, "name")`, pass status text as `LOG_STR`, e.g.
         `this->mark_failed(LOG_STR(ESP_LOG_MSG_COMM_FAIL))`. An action that only forwards a byte payload is
@@ -250,25 +252,49 @@ file does, and it is the authority when they disagree. The most useful starting 
         with `LengthFrameReader<N, FrameFormat<FrameHeader<...>, PayloadLengthU16LE<LengthField{...}>>...>` fed by
         `read_frames(reader, handler, now, last_rx)`, which frees frames a bad length holds; I2C has `update_register`,
         `update_register16`, `read_byte_reg16` and `write_byte_reg16` for 16-bit register addresses,
-        `write_registers` (PROGMEM `I2CRegValue` table), `check_chip_id` and `read_bytes_16_le`.
+        `write_registers` (PROGMEM `I2CRegValue` table), `check_chip_id` and `read_bytes_16_le`. SPI has `read_register`,
+        `read_registers`, `write_register` and `write_registers`; each uses one chip-select window and sends the header
+        as given, so the caller adds the read or write flag (`reg | 0x80`, `{INSTRUCTION_READ, reg}`). SPI
+        `write_registers` is a burst write, unlike I2C's. Call them from one wrapper per access type.
         `if (!this->status_comm_result(ok)) return;` sets or clears the warning; an earlier step of a multi-step
         poll uses `status_comm_check(ok)`, which only sets it, so the last step must clear it; in `setup()`,
-        `if (!this->setup_check(ok)) return;` marks the component failed on error.
+        `if (!this->setup_check(ok)) return;` marks the component failed on error. An ESP32 BLE client node writes with
+        `this->parent_->write_char(handle, data, len)` and looks a characteristic up with
+        `find_char_handle(service, chr, notify)`; both log the failure.
     *   **Output pins** (`esphome/core/gpio_pin.h`): `setup_output_pin(pin, level)` sets a pin up at its starting
         level and does nothing for a null pin, so an optional pin needs no check.
         `pulse_pin(pin, level, width_us)` drives a clock, latch or strobe pulse; width 0 writes the two levels back
         to back, and the pin must not be null. `pulse_reset(pin, {.low_ms = 10, .high_after_ms = 5})` sets up an
         active-low reset pin and drives its whole reset sequence (`.high_before_ms` drives it high first); it is
         null-safe too.
+    *   **Pin interrupt that only wakes `loop()`:** `setup_wake_interrupt(pin, this, gpio::INTERRUPT_FALLING_EDGE)`
+        (`esphome/core/gpio.h`) sets the pin up and attaches one ISR shared by every component; it returns false for
+        a null or expander pin, which is then polled.
+    *   **Addressable LED strip with a color buffer:** derive from `light::BufferedAddressableLight`, which gives
+        `size()`, `get_traits()`, `clear_effect_data()`, `num_leds_` and `internal_accessor_`; code generation passes
+        the LED count and channel colors to the constructor, and `setup()` points `accessor_` at `internal_accessor_`
+        once the buffer is ready.
+    *   **Subscriber slots:** a component that calls back other objects (listeners, a filter) stores one
+        `InstanceCallback<R(Args...)>` (`esphome/core/helpers.h`) per subscriber, or a `SLOT_LIST` of them; each is
+        two words, the instance and a plain function pointer. The subscriber registers `{this, [](void *self, ...) { static_cast<Me *>(self)->on_x_(...); }}`.
+        Prefer it over making the subscriber inherit a listener interface, which adds a vtable and wraps the base
+        class in `#ifdef` (`#ifdef USE_OTA_STATE_LISTENER public ota::OTAGlobalStateListener`). A slot written `{}` is
+        unset; check `is_set()` before `invoke()`.
     *   **Fast loop on a condition:** `this->high_freq_.set(condition)` on a `HighFrequencyLoopRequester`, not an
         `if` that picks `start()` or `stop()`.
+    *   **At most once per interval** (a warning that could repeat every loop): a `RateLimiter<INTERVAL_MS>` member
+        (`esphome/core/helpers.h`, 4 bytes, the first call passes or, just before the `millis()` wrap, waits at most one
+        interval) and `if (this->drop_log_.allow(now))`, not a hand-written timestamp and `warned_` flag; `ready(now)`
+        and `mark(now)` when the action can fail.
     *   **Text into a fixed buffer:** `buf_append_str(buf, size, pos, "literal")` (a literal only) and
         `buf_append_str_p(...)` for a `PGM_P` string already in flash work on every platform, so no
         `#ifdef USE_ESP8266` is needed around them.
     *   **A hub's pointer to a child entity** comes from `SUB_SENSOR(name)`, `SUB_BINARY_SENSOR`, `SUB_TEXT_SENSOR`,
         `SUB_SWITCH`, `SUB_NUMBER`, `SUB_SELECT` or `SUB_BUTTON`, which declare the `set_<name>_<type>()` setter and
         the `<name>_<type>_` member (`SUB_SWITCH(turbo)` gives `set_turbo_switch()`); do not write the pair by hand.
-        A child sensor that skips repeated values is `SUB_SENSOR_WITH_DEDUP(name, type)`.
+        A child sensor that skips repeated values is `SUB_SENSOR_WITH_DEDUP(name, type)`. One per numbered group
+        (target, zone, phase) is `SUB_SENSOR_INDEXED(name, array, field)` (`_WITH_DEDUP` twin), whose
+        `set_<name>_sensor(idx, s)` stores into `this->array[idx].field`.
         Publish to an optional child with `PUBLISH_STATE(this->x_sensor_, value);`, not a hand-written null check.
     *   **An unset float is `NAN`**, not `optional<float>`; the optional costs 4 to 8 bytes of padding per member.
     *   **`PollingComponent` first runs `update()`** after a random share of the interval; call `this->update()` at the
@@ -491,7 +517,9 @@ file does, and it is the authority when they disagree. The most useful starting 
         The `embedded-memory` skill has the full container guidelines.
 
     *   **State Management:** keep code generation state in `CORE.data`, namespaced under the component's
-        `DOMAIN` in a `@dataclass`, never in module-level mutable globals (see the `component-codegen` skill).
+        `DOMAIN` in a `@dataclass` read through `_get_data = core_data_accessor(DOMAIN, MyComponentData)`, never in
+        module-level mutable globals (see the `component-codegen` skill). Write the getter by hand only when first use
+        must do more than create a top-level entry, such as scheduling a job or nesting under another component's key.
 
 *   **Security:** Be mindful of security when making changes to the API, web server, or any other network-related code. Do not hardcode secrets or keys.
 

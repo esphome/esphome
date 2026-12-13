@@ -1,4 +1,4 @@
-from collections.abc import Awaitable, Callable, Iterator
+from collections.abc import Awaitable, Callable, Iterator, Sequence
 from dataclasses import dataclass, field
 import functools
 from importlib import import_module
@@ -35,7 +35,14 @@ from esphome.const import (
     CONF_WEB_SERVER_ID,
     UNIT_CELSIUS,
 )
-from esphome.core import CORE, ID, CoroPriority, app_lists, coroutine_with_priority
+from esphome.core import (
+    CORE,
+    ID,
+    CoroPriority,
+    app_lists,
+    core_data_accessor,
+    coroutine_with_priority,
+)
 from esphome.core.config import (
     DEVICE_CLASS_MAX_LENGTH,
     ICON_MAX_LENGTH,
@@ -49,6 +56,8 @@ from esphome.cpp_generator import (
     RawStatement,
     add,
     get_variable,
+    progmem_lookup_table,
+    register_indexed_string,
 )
 from esphome.cpp_types import TEMPERATURE_UNITS
 import esphome.final_validate as fv
@@ -72,9 +81,10 @@ class ObjectIdEntity:
     config: ConfigType
 
 
-def _get_object_id_registry() -> dict[tuple[str, str, str], list[ObjectIdEntity]]:
-    """(device_id, platform, sanitized object_id) -> entities resolving to it."""
-    return CORE.data.setdefault(_OBJECT_ID_DOMAIN, {})
+# (device_id, platform, sanitized object_id) -> entities resolving to it
+_get_object_id_registry = core_data_accessor(
+    _OBJECT_ID_DOMAIN, dict[tuple[str, str, str], list[ObjectIdEntity]]
+)
 
 
 def validate_no_object_id_conflicts(
@@ -174,11 +184,7 @@ class EntityStringPool:
     tables_registered: bool = False
 
 
-def _get_pool() -> EntityStringPool:
-    """Get or create the entity string pool from CORE.data."""
-    if DOMAIN not in CORE.data:
-        CORE.data[DOMAIN] = EntityStringPool()
-    return CORE.data[DOMAIN]
+_get_pool = core_data_accessor(DOMAIN, EntityStringPool)
 
 
 def _ensure_tables_registered() -> None:
@@ -188,62 +194,6 @@ def _ensure_tables_registered() -> None:
         return
     pool.tables_registered = True
     CORE.add_job(_generate_tables_job)
-
-
-def _generate_category_code(
-    table_var: str,
-    lookup_fn: str,
-    strings: dict[str, int],
-    *,
-    progmem_strings: bool = False,
-) -> str:
-    """Generate C++ code for one string category (PROGMEM pointer table + lookup).
-
-    Uses a PROGMEM array of string pointers. On ESP8266, pointers are stored
-    in flash (via PROGMEM) and read with progmem_read_ptr(). String literals
-    themselves remain in RAM but benefit from linker string deduplication.
-    Index 0 means "not set" and returns empty string.
-
-    When progmem_strings=True, each string is declared as a separate PROGMEM
-    char array. This ensures the string data itself is in flash on ESP8266
-    (where .rodata is RAM). On other platforms PROGMEM is a no-op.
-    """
-    if not strings:
-        return ""
-
-    sorted_strings = sorted(strings.items(), key=lambda x: x[1])
-    count = len(sorted_strings)
-
-    if progmem_strings:
-        # Emit individual PROGMEM char arrays so string data lives in flash
-        lines: list[str] = []
-        var_names: list[str] = []
-        for i, (s, _) in enumerate(sorted_strings):
-            var_name = f"{table_var}_STR_{i}"
-            var_names.append(var_name)
-            lines.append(
-                f"static const char {var_name}[] PROGMEM = {cpp_string_escape(s)};"
-            )
-        entries = ", ".join(var_names)
-        # Empty string must also be PROGMEM — on ESP8266, callers use strncpy_P
-        empty_var = f"{table_var}_EMPTY"
-        lines.append(f'static const char {empty_var}[] PROGMEM = "";')
-        lines.append(f"static const char *const {table_var}[] PROGMEM = {{{entries}}};")
-        lines.append(f"const char *{lookup_fn}(uint8_t index) {{")
-        lines.append(f"  if (index == 0 || index > {count}) return {empty_var};")
-        lines.append(f"  return progmem_read_ptr(&{table_var}[index - 1]);")
-        lines.append("}")
-        return "\n".join(lines) + "\n"
-
-    entries = ", ".join(cpp_string_escape(s) for s, _ in sorted_strings)
-
-    return (
-        f"static const char *const {table_var}[] PROGMEM = {{{entries}}};\n"
-        f"const char *{lookup_fn}(uint8_t index) {{\n"
-        f'  if (index == 0 || index > {count}) return "";\n'
-        f"  return progmem_read_ptr(&{table_var}[index - 1]);\n"
-        f"}}\n"
-    )
 
 
 _CATEGORY_CONFIGS = (
@@ -262,7 +212,7 @@ async def _generate_tables_job() -> None:
     pool = _get_pool()
     parts = ["namespace esphome {"]
     for table_var, lookup_fn, attr, progmem_strs in _CATEGORY_CONFIGS:
-        code = _generate_category_code(
+        code = progmem_lookup_table(
             table_var, lookup_fn, getattr(pool, attr), progmem_strings=progmem_strs
         )
         if code:
@@ -272,57 +222,47 @@ async def _generate_tables_job() -> None:
 
 
 def _register_string(
-    value: str, category: dict[str, int], max_count: int, category_name: str
+    value: str,
+    category: dict[str, int],
+    max_count: int,
+    category_name: str,
+    max_len: int | None = None,
 ) -> int:
-    """Register a string in a category dict and return its 1-based index.
-
-    Returns 0 if value is empty/None (meaning "not set").
-    """
-    if not value:
-        return 0
-    if value in category:
-        return category[value]
-    idx = len(category) + 1
-    if idx > max_count:
-        raise ValueError(
-            f"Too many unique {category_name} values (max {max_count}), got {idx}: '{value}'"
-        )
-    category[value] = idx
-    _ensure_tables_registered()
+    """Register a string in a category and return its 1-based index; 0 when empty."""
+    if idx := register_indexed_string(
+        value, category, max_count, category_name, max_len=max_len
+    ):
+        _ensure_tables_registered()
     return idx
 
 
 def register_device_class(value: str) -> int:
     """Register a device_class string and return its 1-based index."""
-    byte_len = len(value.encode("utf-8")) if value else 0
-    if byte_len > DEVICE_CLASS_MAX_LENGTH:
-        raise ValueError(
-            f"Device class string too long ({byte_len} bytes, max {DEVICE_CLASS_MAX_LENGTH}): '{value}'"
-        )
     return _register_string(
-        value, _get_pool().device_classes, _MAX_DEVICE_CLASSES, "device_class"
+        value,
+        _get_pool().device_classes,
+        _MAX_DEVICE_CLASSES,
+        "device_class",
+        DEVICE_CLASS_MAX_LENGTH,
     )
 
 
 def register_unit_of_measurement(value: str) -> int:
     """Register a unit_of_measurement string and return its 1-based index."""
-    byte_len = len(value.encode("utf-8")) if value else 0
-    if byte_len > UNIT_OF_MEASUREMENT_MAX_LENGTH:
-        raise ValueError(
-            f"Unit of measurement string too long ({byte_len} bytes, "
-            f"max {UNIT_OF_MEASUREMENT_MAX_LENGTH}): '{value}'"
-        )
-    return _register_string(value, _get_pool().units, _MAX_UNITS, "unit_of_measurement")
+    return _register_string(
+        value,
+        _get_pool().units,
+        _MAX_UNITS,
+        "unit_of_measurement",
+        UNIT_OF_MEASUREMENT_MAX_LENGTH,
+    )
 
 
 def register_icon(value: str) -> int:
     """Register an icon string and return its 1-based index."""
-    byte_len = len(value.encode("utf-8")) if value else 0
-    if byte_len > ICON_MAX_LENGTH:
-        raise ValueError(
-            f"Icon string too long ({byte_len} bytes, max {ICON_MAX_LENGTH}): '{value}'"
-        )
-    return _register_string(value, _get_pool().icons, _MAX_ICONS, "icon")
+    return _register_string(
+        value, _get_pool().icons, _MAX_ICONS, "icon", ICON_MAX_LENGTH
+    )
 
 
 def setup_device_class(config: ConfigType) -> None:
@@ -564,28 +504,88 @@ class FollowEntity:
         add(getattr(source, self.callback)(*args, callback))
 
 
+class _HubSetter:
+    """Default ``setter`` of ``SubEntities``: the bound hub's ``set_<key>_<domain>``."""
+
+
+HUB_SETTER = _HubSetter()
+
+
 @dataclass(frozen=True, slots=True)
 class SubEntities:
     """Create the child entity configured under key, set parent (if bound) and pass it to setter.
 
     Returns None only when key is absent. ``apply``/``publish`` are documented on ``create``.
+    An omitted setter is ``set_<key>_<domain>`` on ``hub``, or on ``parent`` when no hub is bound.
     """
 
     new_entity: Callable[..., Awaitable[MockObj]]
     config: ConfigType
     parent: MockObj | ID | None = None
     apply_entity: ApplyEntity | None = None
+    hub: MockObj | ID | None = None
+    domain: str | None = None
 
-    async def __call__(
+    async def __call__(  # pylint: disable=keyword-arg-before-vararg
         self,
         key: str,
-        setter: Callable[[MockObj], Expression] | None,
+        setter: Callable[[MockObj], Expression] | _HubSetter | None = HUB_SETTER,
         *args: SafeExpType,
         **kwargs: Any,
     ) -> MockObj | None:
         if (conf := self.config.get(key)) is None:
             return None
+        if setter is HUB_SETTER:
+            setter = await self.hub_setter(key)
         return await self.create(conf, setter, *args, **kwargs)
+
+    async def each(self, *keys: str) -> list[MockObj | None]:
+        """Create each configured key's entity and pass it to the hub's ``set_<key>_<domain>``."""
+        return [await self(key) for key in keys]
+
+    async def indexed(
+        self,
+        groups: Sequence[str],
+        *keys: str,
+        prefix: str = "",
+        config_order: bool = False,
+        **kwargs: Any,
+    ) -> None:
+        """Create each configured group's ``keys`` (or the group itself when none are given).
+
+        The entity goes to ``hub.set_<prefix>_<key>_<domain>(index, entity)``, index being the
+        group's position in ``groups``; ``kwargs`` go to ``create``. ``config_order`` creates a
+        group's entities in the order the user wrote them instead of the order of ``keys``.
+        """
+        if not keys and not prefix:
+            raise ValueError("indexed() without keys needs prefix=")
+        for index, group in enumerate(groups):
+            if (group_conf := self.config.get(group)) is None:
+                continue
+            if not keys:
+                setter = await self.hub_setter(prefix)
+                await self.create(
+                    group_conf, functools.partial(setter, index), **kwargs
+                )
+                continue
+            ordered = [k for k in group_conf if k in keys] if config_order else keys
+            for key in ordered:
+                if (conf := group_conf.get(key)) is not None:
+                    setter = await self.hub_setter(f"{prefix}_{key}" if prefix else key)
+                    await self.create(conf, functools.partial(setter, index), **kwargs)
+
+    async def hub_setter(self, key: str) -> MockObj:
+        """``set_<key>_<domain>`` of the bound hub, or of the parent when no hub is bound."""
+        if self.domain is None:
+            raise ValueError(
+                f"{key}: this helper has no domain to derive a setter; pass one"
+            )
+        hub = self.hub if self.hub is not None else self.parent
+        if hub is None:
+            raise ValueError(f"{key}: pass a setter, or bind hub= to derive it")
+        if isinstance(hub, ID):
+            hub = await get_variable(hub)
+        return getattr(hub, f"set_{key}_{self.domain}")
 
     async def create(
         self,

@@ -7,6 +7,7 @@
 #include "esphome/core/application.h"
 #include "esphome/components/bytebuffer/bytebuffer.h"
 
+#include <algorithm>
 #include <cinttypes>
 #include <cstring>
 #include <atomic>
@@ -168,14 +169,16 @@ bool copy_descriptor_string(const usb_str_desc_t *desc, std::span<char> buffer) 
   return true;
 }
 
-// Folds UTF-16 to Latin-1 for logging, dropping anything that does not fit
-template<typename T>
-static const char *utf16_to_latin1(const T *data, size_t count, std::span<char, DESC_STRING_BUF_SIZE> buffer) {
+// Folds UTF-16 to Latin-1 for logging, dropping anything that does not fit. Takes an accessor so
+// the packed descriptor's wData is indexed in place, never through an unaligned pointer.
+template<typename F>
+static const char *utf16_to_latin1(F unit_at, size_t count, std::span<char, DESC_STRING_BUF_SIZE> buffer) {
   char *p = buffer.data();
   char *end = p + buffer.size() - 1;
   for (size_t i = 0; i != count && p < end; i++) {
-    if (data[i] < 0x100)
-      *p++ = static_cast<char>(data[i]);
+    const auto c = unit_at(i);
+    if (c < 0x100)
+      *p++ = static_cast<char>(c);
   }
   *p = '\0';
   return buffer.data();
@@ -184,11 +187,11 @@ static const char *utf16_to_latin1(const T *data, size_t count, std::span<char, 
 static const char *get_descriptor_string(const usb_str_desc_t *desc, std::span<char, DESC_STRING_BUF_SIZE> buffer) {
   if (desc == nullptr || desc->bLength < 2)
     return "(unspecified)";
-  return utf16_to_latin1(desc->wData, (desc->bLength - 2) / 2, buffer);
+  return utf16_to_latin1([desc](size_t i) { return desc->wData[i]; }, (desc->bLength - 2) / 2, buffer);
 }
 
 static const char *filter_string(const char16_t *filter, std::span<char, DESC_STRING_BUF_SIZE> buffer) {
-  return utf16_to_latin1(filter, std::char_traits<char16_t>::length(filter), buffer);
+  return utf16_to_latin1([filter](size_t i) { return filter[i]; }, std::char_traits<char16_t>::length(filter), buffer);
 }
 
 // Both sides are UTF-16: the descriptor by specification, the filter because code
@@ -346,7 +349,11 @@ bool USBClient::process_usb_events_() {
   uint16_t dropped = this->event_queue.get_and_reset_dropped_count();
   if (dropped > 0) {
     ESP_LOGW(TAG, "Dropped %u USB events due to queue overflow", dropped);
+    this->scan_after_ = 0;  // a lost new-device event: try every attached device again
   }
+
+  // The client is free again after declining or losing a device: try the next attached one
+  this->open_next_attached_();
 
   if (this->state_ == USB_CLIENT_OPEN) {
     had_work = true;
@@ -359,7 +366,7 @@ bool USBClient::process_usb_events_() {
     if (this->state_ == USB_CLIENT_GET_DESC) {
       const usb_str_desc_t *desc = this->string_result_();
       if (desc != nullptr && descriptor_string_equals(desc, this->interface_filter_))
-        this->interface_matched_ = true;
+        this->matched_interface_ = this->string_interface_;
       this->handle_get_desc_state_();
     } else if (this->state_ == USB_CLIENT_CONNECTED) {
       this->on_interface_string(this->string_interface_, this->string_result_());
@@ -393,7 +400,9 @@ void USBClient::handle_open_state_() {
     return;
   }
   ESP_LOGD(TAG, "Device descriptor: vid %X pid %X", desc->idVendor, desc->idProduct);
-  if ((this->vid_ != 0 && desc->idVendor != this->vid_) || (this->pid_ != 0 && desc->idProduct != this->pid_)) {
+  // Hubs belong to the host stack and are never a client's device
+  if (desc->bDeviceClass == USB_CLASS_HUB || (this->vid_ != 0 && desc->idVendor != this->vid_) ||
+      (this->pid_ != 0 && desc->idProduct != this->pid_)) {
     ESP_LOGD(TAG, "Not our device, closing");
     this->disconnect();
     return;
@@ -425,7 +434,7 @@ void USBClient::handle_open_state_() {
   }
   // The interface strings are not cached by the host stack, so the filter reads them itself
   this->state_ = USB_CLIENT_GET_DESC;
-  this->interface_matched_ = false;
+  this->matched_interface_ = NO_INTERFACE;
   this->filter_interface_ = 0;
   this->handle_get_desc_state_();
 }
@@ -441,12 +450,13 @@ void USBClient::handle_get_desc_state_() {
     this->disconnect();
     return;
   }
-  while (!this->interface_matched_ && this->filter_interface_ < config_desc->bNumInterfaces) {
+  while (this->matched_interface_ == NO_INTERFACE && this->filter_interface_ < config_desc->bNumInterfaces) {
     if (this->read_interface_string_(this->filter_interface_++))
       return;
   }
-  if (!this->interface_matched_) {
-    ESP_LOGD(TAG, "Device does not match interface filter, closing");
+  if (this->matched_interface_ == NO_INTERFACE) {
+    // Every other filter matched, so this is most likely a typo in interface_description
+    ESP_LOGW(TAG, "No interface matches interface_description, closing");
     this->disconnect();
     return;
   }
@@ -551,11 +561,27 @@ void USBClient::report_connected_() {
   this->connection_callback_.call(true);
 }
 
-void USBClient::on_opened(uint8_t addr) {
-  if (this->state_ == USB_CLIENT_INIT) {
-    this->device_addr_ = addr;
-    this->state_ = USB_CLIENT_OPEN;
+void USBClient::on_opened(uint8_t addr) { this->scan_after_ = std::min<uint8_t>(this->scan_after_, addr - 1); }
+
+// The only place a device is opened. Devices that are gone again are not in the list, so they are never tried
+void USBClient::open_next_attached_() {
+  if (this->state_ != USB_CLIENT_INIT || this->scan_after_ == SCAN_DONE)
+    return;
+  static constexpr uint8_t MAX_ADDRESSES = 127;  // USB addresses are 1 to 127
+  uint8_t addresses[MAX_ADDRESSES];
+  int count = 0;
+  uint8_t next = SCAN_DONE;
+  if (usb_host_device_addr_list_fill(sizeof(addresses), addresses, &count) == ESP_OK) {
+    for (int i = 0; i < count; i++) {
+      if (addresses[i] > this->scan_after_ && addresses[i] < next)
+        next = addresses[i];
+    }
   }
+  this->scan_after_ = next;
+  if (next == SCAN_DONE)
+    return;
+  this->device_addr_ = next;
+  this->state_ = USB_CLIENT_OPEN;
 }
 void USBClient::on_removed(usb_device_handle_t handle) {
   if (this->device_handle_ == handle) {

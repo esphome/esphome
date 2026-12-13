@@ -4,6 +4,7 @@ from collections.abc import Iterator
 import os
 from pathlib import Path
 import time
+from types import ModuleType
 from typing import Any
 from unittest.mock import MagicMock, patch
 
@@ -11,8 +12,15 @@ import platformdirs
 import pytest
 
 from esphome.components.zephyr import framework, framework_helpers, sdk_install
-from esphome.components.zephyr.variants import ZEPHYR_MAINLINE
-from esphome.core import EsphomeError
+from esphome.components.zephyr.variants import (
+    ZEPHYR_MAINLINE,
+    ZephyrVariant,
+    ZephyrVariantResolved,
+    set_variant_core_data,
+)
+import esphome.config_validation as cv
+from esphome.const import CONF_BOARD, KEY_CORE, KEY_FRAMEWORK_VERSION
+from esphome.core import CORE, EsphomeError
 
 TOOLCHAIN: str = "riscv64-zephyr-elf"
 
@@ -322,3 +330,50 @@ def test_install_toolchain_removes_only_stale_partial_downloads(
     assert not stale_meta.exists()
     assert fresh.exists()
     assert fresh_meta.exists()
+
+
+def test_build_workspace(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(framework, "zephyr_manifest", lambda: ZEPHYR_MAINLINE)
+    CORE.data[KEY_CORE] = {KEY_FRAMEWORK_VERSION: cv.Version(4, 5, 0)}
+    assert framework.build_workspace() == (ZEPHYR_MAINLINE, VERSION)
+
+
+def test_build_workspace_without_a_variant(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(framework, "zephyr_manifest", lambda: None)
+    with pytest.raises(EsphomeError, match="no Zephyr variant"):
+        framework.build_workspace()
+
+
+def test_workspace_is_installed_before_the_variants_toolchain(
+    workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The workspace first: the toolchain's version is in its zephyr/SDK_VERSION."""
+    family = ModuleType("chipfam_family")
+    family.FAMILY = "chipfam"
+    family.ADDITIONAL_FRAMEWORK_PROJECTS = HALS
+    variant = ZephyrVariant(
+        name="chip1",
+        family_module=family,
+        manifest=ZEPHYR_MAINLINE,
+        toolchain=TOOLCHAIN,
+    )
+    CORE.data[KEY_CORE] = {}
+    set_variant_core_data(
+        ZephyrVariantResolved(variant, ZEPHYR_MAINLINE, cv.Version(4, 5, 0)),
+        {CONF_BOARD: "chip1_dk"},
+        bootloader="",
+    )
+    calls: list[tuple[object, ...]] = []
+    monkeypatch.setattr(
+        framework, "check_and_install", lambda *args: calls.append(("workspace", *args))
+    )
+    monkeypatch.setattr(
+        framework, "install_toolchain", lambda *args: calls.append(("toolchain", *args))
+    )
+
+    framework.install_workspace_and_toolchain()
+
+    assert calls == [
+        ("workspace", ZEPHYR_MAINLINE, VERSION, HALS),
+        ("toolchain", workspace, TOOLCHAIN),
+    ]

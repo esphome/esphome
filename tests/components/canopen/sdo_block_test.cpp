@@ -160,9 +160,9 @@ class BlockClient {
 };
 
 // 2000 bytes: 286 segments, in blocks of the announced size (CANOPEN_SDO_BLOCK_SIZE, 16); more than the server buffer
-// (900), so the handler gets it in several chunks. A lost segment: the server takes the next one as out of sequence,
-// ends the block there and acknowledges the last good segment (the block's last segment: after its block timeout); the
-// client resends from the lost one, and the handler gets every byte once.
+// (16 * 7 + 2 bytes), so the handler gets it in several chunks. A lost segment: the server takes the next one as out of
+// sequence, ends the block there and acknowledges the last good segment (the block's last segment: after its block
+// timeout); the client resends from the lost one, and the handler gets every byte once.
 TEST(CanopenSdoBlock, Download) {
   const auto data = pattern(2000);
   struct Case {
@@ -194,6 +194,91 @@ TEST(CanopenSdoBlock, Download) {
       EXPECT_EQ(image.sizes[i], 0u);
     EXPECT_EQ(image.sizes.back(), data.size());
   }
+}
+
+// A slow OD write (a firmware image's flash erase) before a block acknowledgement isn't charged to the next sub-block:
+// CANopenNode resets the sub-block timer (70% of the 1 s SDO server timeout) when it queues the acknowledgement, after
+// the write. Charged to it, the first segment of the next block arrived after a timeout: the server ended that block
+// after 1 segment, and a client reading its acknowledgements late (python-canopen) took that one for the next block's
+// and resent a block the server then took twice.
+TEST(CanopenSdoBlock, SlowWriteDoesNotEndTheNextBlock) {
+  struct SlowDomain : Domain {
+    int calls{0};
+    OdResult od_write(OdStream stream, const void *buf, size_t count, size_t *done) {
+      if (++this->calls == 3)
+        std::this_thread::sleep_for(std::chrono::milliseconds(800));
+      return Domain::od_write(stream, buf, count, done);
+    }
+  };
+  const auto data = pattern(2000);
+  FakeCanbus bus;
+  TestHub hub(&bus);
+  SlowDomain image;
+  setup_hub(hub, 0x3000, &image, OD_WRITE);
+  BlockClient client(hub, bus);
+  std::vector<uint8_t> acks;
+  client.download(0x3000, 0, data, {}, &acks);
+  EXPECT_EQ(image.data, data);
+  ASSERT_GE(image.calls, 3);
+  // every block but the last (2000 bytes = 17 full blocks of 16 segments + 14 segments) acknowledged in full
+  ASSERT_EQ(acks.size(), 18u);
+  for (size_t i = 0; i + 1 < acks.size(); i++)
+    EXPECT_EQ(acks[i], CANOPEN_SDO_BLOCK_SIZE) << "block " << i;
+  EXPECT_EQ(acks.back(), 14);
+}
+
+// The longer sub-block timeout covers only the pass that charged the slow write: the block after it then runs on the
+// normal timeout, so its lost last segment is acknowledged after 700 ms, before the SDO server's 1 s timeout. (With the
+// longer timeout kept for the whole block, 400 ms + 700 ms, the server aborted the transfer at 1 s first.)
+TEST(CanopenSdoBlock, SlowWriteThenLostBlockTail) {
+  struct SlowDomain : Domain {
+    int calls{0};
+    OdResult od_write(OdStream stream, const void *buf, size_t count, size_t *done) {
+      if (++this->calls == 3)
+        std::this_thread::sleep_for(std::chrono::milliseconds(400));
+      return Domain::od_write(stream, buf, count, done);
+    }
+  };
+  const auto data = pattern(2000);
+  FakeCanbus bus;
+  TestHub hub(&bus);
+  SlowDomain image;
+  setup_hub(hub, 0x3000, &image, OD_WRITE);
+  BlockClient client(hub, bus);
+  std::vector<uint8_t> acks;
+  // the third write is block 2's, before its acknowledgement: block 3 loses its last segment
+  client.download(0x3000, 0, data, {{3, 16}}, &acks);
+  EXPECT_EQ(image.data, data);
+  ASSERT_GT(acks.size(), 3u);
+  EXPECT_EQ(acks[2], CANOPEN_SDO_BLOCK_SIZE);
+  EXPECT_EQ(acks[3], 15);
+}
+
+// Only the sub-block timer is compensated for slow writes: other timers keep the wall-clock time, so a download into a
+// handler that's slow on every write doesn't hold back the heartbeat (a peer would take the node for offline).
+TEST(CanopenSdoBlock, SlowWritesKeepTheHeartbeat) {
+  struct SlowDomain : Domain {
+    OdResult od_write(OdStream stream, const void *buf, size_t count, size_t *done) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(50));
+      return Domain::od_write(stream, buf, count, done);
+    }
+  };
+  const auto data = pattern(2000);  // 18 writes: ~900 ms in the handler, little time outside it
+  FakeCanbus bus;
+  TestHub hub(&bus);
+  hub.set_heartbeat_interval(100);
+  SlowDomain image;
+  setup_hub(hub, 0x3000, &image, OD_WRITE);
+  size_t heartbeats = 0;
+  bus.on_send = [&heartbeats](uint32_t can_id) { heartbeats += can_id == 0x710; };
+  BlockClient client(hub, bus);
+  const auto start = std::chrono::steady_clock::now();
+  client.download(0x3000, 0, data);
+  const auto elapsed_ms =
+      std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
+  EXPECT_EQ(image.data, data);
+  // one heartbeat per 100 ms of wall-clock time, at most one per loop pass; give or take the pass a write lands in
+  EXPECT_GE(heartbeats, size_t(elapsed_ms / 100 / 2)) << elapsed_ms << " ms";
 }
 
 TEST(CanopenSdoBlock, WrongCrcAborts) {
@@ -398,8 +483,8 @@ TEST(CanopenSdoBlock, UploadBlockWaitsForLocalNodes) {
   setup_hub(hub, 0x3100, &src, OD_READ);
   other.loop();
   BlockClient client(hub, bus);
-  // blksize 32: more segments than the other node's queue holds
-  client.send({0xA0, 0x00, 0x31, 0, 32, 0, 0, 0});
+  // blksize 16 (the most the buffer holds): more segments than half the other node's queue
+  client.send({0xA0, 0x00, 0x31, 0, 16, 0, 0, 0});
   auto r = client.reply();
   ASSERT_EQ(r.size(), 8u);
   ASSERT_EQ(r[0] & 0xF9, 0xC0);
@@ -408,14 +493,30 @@ TEST(CanopenSdoBlock, UploadBlockWaitsForLocalNodes) {
   client.send({0xA3, 0, 0, 0, 0, 0, 0, 0});
   hub.loop();
   EXPECT_LE(upload_seqnos(bus).size(), 8u);  // stopped at half the other node's queue
-  for (int i = 0; i < 10 && upload_seqnos(bus).size() < 32; i++) {
+  for (int i = 0; i < 10 && upload_seqnos(bus).size() < 16; i++) {
     other.loop();
     hub.loop();
   }
   other.loop();
-  const auto expected = seqnos(32);
+  const auto expected = seqnos(16);
   EXPECT_EQ(upload_seqnos(bus), expected);
   EXPECT_EQ(seen, expected);  // none lost
+}
+
+// The buffer holds one block of the announced size (16 * 7 + 2 bytes) and a block upload keeps the client's whole
+// block for retransmission: a client asking for more segments is refused at the start ("invalid block size").
+TEST(CanopenSdoBlock, UploadBlockLargerThanTheBufferRefused) {
+  FakeCanbus bus;
+  TestHub hub(&bus);
+  Source src;
+  src.data.assign(500, 0x5A);
+  setup_hub(hub, 0x3100, &src, OD_READ);
+  BlockClient client(hub, bus);
+  client.send({0xA0, 0x00, 0x31, 0, 17, 0, 0, 0});
+  auto r = client.reply();
+  ASSERT_EQ(r.size(), 8u);
+  EXPECT_EQ(r[0], 0x80);  // abort
+  EXPECT_EQ(abort_code(r), 0x05040002u);
 }
 
 // A callback inside a send (logger.on_message) that sets the NMT state doesn't process the node in the middle of the

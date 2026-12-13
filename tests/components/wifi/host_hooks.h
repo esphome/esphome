@@ -14,6 +14,8 @@ struct HostHooks {
   int scans{0};
   int connects{0};
   WiFiAP last_connect{};
+  /// What the next join start returns.
+  bool connect_ok{true};
   /// Times the station was switched off, as restart_adapter() does.
   int station_offs{0};
   /// What the next AP start returns, and how many were tried.

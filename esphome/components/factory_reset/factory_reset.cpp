@@ -40,8 +40,8 @@ void FactoryResetComponent::dump_config() {
 }
 
 void FactoryResetComponent::save_(uint8_t count) {
-  this->flash_.save(&count);
-  global_preferences->sync();
+  if (this->flash_.save(&count))
+    this->flash_.sync();
   this->defer([count, this] { this->increment_callback_.call(count, this->required_count_); });
 }
 

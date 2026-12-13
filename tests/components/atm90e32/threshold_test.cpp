@@ -152,7 +152,7 @@ TEST_P(ATM90E32StatusPolling, ReadsOnlyTheRegistersNeededByConfiguredSensors) {
   if (phase_enabled)
     this->component_.set_phase_status_text_sensor(0, &phase_status);
   if (frequency_enabled)
-    this->component_.set_freq_status_text_sensor(&frequency_status);
+    this->component_.set_frequency_status_text_sensor(&frequency_status);
 
   this->delegate_.registers[ATM90E32_REGISTER_METEREN] = 1;
   this->delegate_.registers[ATM90E32_REGISTER_URMS] = 12000;
@@ -180,7 +180,7 @@ class ATM90E32FreqStatus : public ATM90E32ThresholdRegisters, public ::testing::
 
 TEST_P(ATM90E32FreqStatus, PublishesTheFrequencyStatus) {
   text_sensor::TextSensor frequency_status;
-  this->component_.set_freq_status_text_sensor(&frequency_status);
+  this->component_.set_frequency_status_text_sensor(&frequency_status);
   this->delegate_.registers[ATM90E32_REGISTER_METEREN] = 1;
   this->delegate_.registers[ATM90E32_REGISTER_EMMSTATE1] = GetParam().emmstate1;
   this->component_.update();
@@ -281,9 +281,11 @@ TEST_F(ATM90E32ThresholdRegisters, RefreshesThresholdsAfterRestoringAndClearingS
 }
 #endif  // USE_HOST
 
+static optional<float> double_value(float value) { return value * 2.0f; }
+
 TEST_F(ATM90E32ThresholdRegisters, CombinesNativeCurrentWithOtherPhaseAlarms) {
   sensor::Sensor current;
-  sensor::MultiplyFilter multiply([]() { return 2.0f; });
+  sensor::ApplyFilter<double_value> multiply;
   current.add_filter(&multiply);
   current.publish_state(6.0f);
   ASSERT_FLOAT_EQ(current.state, 12.0f);

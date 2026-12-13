@@ -1,4 +1,6 @@
 #include "mcp2515.h"
+
+#include <cstring>
 #include "esphome/core/log.h"
 
 namespace esphome::mcp2515 {
@@ -112,64 +114,28 @@ canbus::Error MCP2515::reset_() {
   return canbus::ERROR_OK;
 }
 
-uint8_t MCP2515::read_register_(const REGISTER reg) {
-  this->enable();
-  this->transfer_byte(INSTRUCTION_READ);
-  this->transfer_byte(reg);
-  uint8_t ret = this->transfer_byte(0x00);
-  this->disable();
+uint8_t MCP2515::read_register_(const REGISTER reg) { return this->read_register({INSTRUCTION_READ, reg}); }
 
-  return ret;
-}
-
+// The address pointer auto-increments
 void MCP2515::read_registers_(const REGISTER reg, uint8_t values[], const uint8_t n) {
-  this->enable();
-  this->transfer_byte(INSTRUCTION_READ);
-  this->transfer_byte(reg);
-  // this->transfer_array(values, n);
-  // mcp2515 has auto - increment of address - pointer
-  for (uint8_t i = 0; i < n; i++) {
-    values[i] = this->transfer_byte(0x00);
-  }
-  this->disable();
+  // Arduino's read_array clocks the buffer out on MOSI; clear it so zeros go out as before
+  memset(values, 0, n);
+  this->read_registers({INSTRUCTION_READ, reg}, values, n);
 }
 
 void MCP2515::set_register_(const REGISTER reg, const uint8_t value) {
-  this->enable();
-  this->transfer_byte(INSTRUCTION_WRITE);
-  this->transfer_byte(reg);
-  this->transfer_byte(value);
-  this->disable();
+  this->write_register({INSTRUCTION_WRITE, reg}, value);
 }
 
 void MCP2515::set_registers_(const REGISTER reg, uint8_t values[], const uint8_t n) {
-  this->enable();
-  this->transfer_byte(INSTRUCTION_WRITE);
-  this->transfer_byte(reg);
-  // this->transfer_array(values, n);
-  for (uint8_t i = 0; i < n; i++) {
-    this->transfer_byte(values[i]);
-  }
-  this->disable();
+  this->write_registers({INSTRUCTION_WRITE, reg}, values, n);
 }
 
 void MCP2515::modify_register_(const REGISTER reg, const uint8_t mask, const uint8_t data) {
-  this->enable();
-  this->transfer_byte(INSTRUCTION_BITMOD);
-  this->transfer_byte(reg);
-  this->transfer_byte(mask);
-  this->transfer_byte(data);
-  this->disable();
+  this->write_register({INSTRUCTION_BITMOD, reg, mask}, data);
 }
 
-uint8_t MCP2515::get_status_() {
-  this->enable();
-  this->transfer_byte(INSTRUCTION_READ_STATUS);
-  uint8_t i = this->transfer_byte(0x00);
-  this->disable();
-
-  return i;
-}
+uint8_t MCP2515::get_status_() { return this->read_register(INSTRUCTION_READ_STATUS); }
 
 canbus::Error MCP2515::set_mode_(const CanctrlReqopMode mode) {
   modify_register_(MCP_CANCTRL, CANCTRL_REQOP, mode);
