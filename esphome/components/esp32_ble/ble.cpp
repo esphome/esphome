@@ -57,6 +57,8 @@ ESPHOME_LOG_TAG(TAG, "esp32_ble");
 // Handlers log to the UART synchronously at VERY_VERBOSE, slower than the stack refills the queue
 static constexpr bool BOUND_EVENT_DRAIN = ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_VERY_VERBOSE;
 static constexpr uint8_t MAX_EVENTS_PER_LOOP = 32;
+// Scan results stop here, about to overflow, so scan complete, connection and GATT events still fit
+static constexpr uint8_t SCAN_RESULT_QUEUE_LIMIT = MAX_BLE_QUEUE_SIZE - 1 - 4;
 
 #ifdef USE_ESP32_BLE_TERMINATE_PATCH
 // The controller ends its terminate procedure after 6 connection events without an acknowledgement and reports
@@ -641,7 +643,7 @@ void ESP32BLE::loop() {
     App.wake_loop_threadsafe();
 
   // Log dropped events - only reachable when events were processed.
-  // Drops only occur when the queue is full, and only this loop drains it,
+  // Drops only occur when the queue is (nearly) full, and only this loop drains it,
   // so if the first pop() returned nullptr above we can skip this check (saves a memw).
   uint16_t dropped = this->ble_events_.get_and_reset_dropped_count();
   if (dropped > 0) {
@@ -740,6 +742,11 @@ void ESP32BLE::gap_event_handler(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_pa
     // Queue GAP events that components need to handle
     // Scanning events - used by esp32_ble_tracker
     case ESP_GAP_BLE_SCAN_RESULT_EVT:
+      if (global_ble->ble_events_.size() >= SCAN_RESULT_QUEUE_LIMIT) {
+        global_ble->ble_events_.increment_dropped_count();
+        return;
+      }
+      [[fallthrough]];
     GAP_SCAN_COMPLETE_EVENTS:
     // Advertising events - used by esp32_ble_beacon and esp32_ble server
     GAP_ADV_COMPLETE_EVENTS:
