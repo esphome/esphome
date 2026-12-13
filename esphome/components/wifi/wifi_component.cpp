@@ -1283,16 +1283,10 @@ WiFiAP WiFiComponent::build_params_for_current_phase_() {
 #ifdef USE_WIFI_FAST_CONNECT
     case WiFiRetryPhase::FAST_CONNECT_CYCLING_APS:
 #endif
-      // Fast connect phases: use config-only (no scan results)
-      // BSSID/channel from config if user specified them, otherwise empty
-      break;
-
     case WiFiRetryPhase::EXPLICIT_HIDDEN:
     case WiFiRetryPhase::RETRY_HIDDEN:
-      // Hidden network mode: clear BSSID/channel to trigger probe request
-      // (both explicit hidden and retry hidden use same behavior)
-      params.clear_bssid();
-      params.clear_channel();
+      // Config only, no scan results: BSSID/channel are set only if the user configured them,
+      // so a hidden attempt probes for the SSID but still joins only a pinned BSSID
       break;
 
     case WiFiRetryPhase::SCAN_CONNECTING:
