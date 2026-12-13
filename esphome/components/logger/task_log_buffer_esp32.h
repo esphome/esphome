@@ -62,7 +62,7 @@ class TaskLogBuffer {
   static constexpr uint32_t WRITER_LOCK_TIMEOUT_MS = 50;
 
   bool send_locked_(uint8_t level, const char *tag, uint16_t line, const char *thread_name, const char *format,
-                    va_list args, uint16_t text_length, size_t total_size);
+                    va_list args, uint16_t text_length);
 
   // xRingbufferCreateStatic() returns the static structure itself as the handle; it only
   // returns NULL for a no-split size that is unaligned or under two item headers

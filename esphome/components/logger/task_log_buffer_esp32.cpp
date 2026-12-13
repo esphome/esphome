@@ -39,7 +39,6 @@ void TaskLogBuffer::release_message_main_loop() {
   }
   vRingbufferReturnItem(this->handle_(), this->current_token_);
   this->current_token_ = nullptr;
-  // One message processed; the loop may stop with more still queued
   this->last_processed_counter_++;
 }
 
@@ -55,23 +54,21 @@ bool TaskLogBuffer::send_message_thread_safe(uint8_t level, const char *tag, uin
   }
   uint16_t text_length = ret;
 
-  // Calculate total size needed (header + text length + null terminator)
-  size_t total_size = sizeof(LogMessage) + text_length + 1;
-
   // Wait only where blocking is allowed; on timeout the caller falls back to the console
   if (xSemaphoreTake(this->writer_lock_(), xPortCanYield() ? pdMS_TO_TICKS(WRITER_LOCK_TIMEOUT_MS) : 0) != pdTRUE) {
     return false;
   }
-  bool sent = this->send_locked_(level, tag, line, thread_name, format, args, text_length, total_size);
+  bool sent = this->send_locked_(level, tag, line, thread_name, format, args, text_length);
   xSemaphoreGive(this->writer_lock_());
   return sent;
 }
 
 bool TaskLogBuffer::send_locked_(uint8_t level, const char *tag, uint16_t line, const char *thread_name,
-                                 const char *format, va_list args, uint16_t text_length, size_t total_size) {
-  // Acquire memory directly from the ring buffer
+                                 const char *format, va_list args, uint16_t text_length) {
+  // Header + text + null terminator, acquired directly from the ring buffer
   void *acquired_memory = nullptr;
-  BaseType_t result = xRingbufferSendAcquire(this->handle_(), &acquired_memory, total_size, 0);
+  BaseType_t result =
+      xRingbufferSendAcquire(this->handle_(), &acquired_memory, sizeof(LogMessage) + text_length + 1, 0);
 
   if (result != pdTRUE || acquired_memory == nullptr) {
     return false;  // Failed to acquire memory
