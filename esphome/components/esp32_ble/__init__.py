@@ -588,7 +588,9 @@ def final_validation(config: ConfigType) -> None:
     add_idf_sdkconfig_option("CONFIG_BT_GATTS_ENABLE", has_ble_server or has_ble_client)
     add_idf_sdkconfig_option("CONFIG_BT_GATTC_ENABLE", has_ble_client)
     if trim := picolibc_task_stack_trim():
+        # Bluedroid's Kconfig defaults; esp32_ble_tracker raises BTU
         set_idf_sdkconfig_default("CONFIG_BT_BTC_TASK_STACK_SIZE", 3072 - trim)
+        set_idf_sdkconfig_default("CONFIG_BT_BTU_TASK_STACK_SIZE", 4352 - trim)
 
     # Handle max_connections: check for deprecated location in esp32_ble_tracker
     max_connections = config.get(CONF_MAX_CONNECTIONS, DEFAULT_MAX_CONNECTIONS)
