@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <improv.h>
@@ -16,14 +17,13 @@
 #include "esphome/core/application.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
+#include "improv_serial_test_helpers.h"
 
 namespace esphome::improv_serial_cdc::logger {
 
 struct FakeConsole {
-  static constexpr size_t PACKET_SIZE = 64;
   std::span<const char> rx;
   std::string tx;
-  size_t room{PACKET_SIZE};
   size_t stall_at{SIZE_MAX};
 
   bool console_read(uint8_t &byte) {
@@ -34,18 +34,12 @@ struct FakeConsole {
     return true;
   }
 
+  // Like Logger::console_write() on a USB console: all of it, or a short count once the host stops reading.
   size_t console_write(const uint8_t *data, size_t len) {
-    if (this->tx.size() == this->stall_at) {
-      // Accept any subsequent write so a retry or a stray footer is visible in the capture.
-      this->stall_at = SIZE_MAX;
-      return 0;
-    }
-    // The CDC buffer is shared across writes until it fills or the write ends in a newline.
-    const size_t count = std::min({len, this->room, this->stall_at - this->tx.size()});
+    const size_t count = std::min(len, this->stall_at - this->tx.size());
     this->tx.append(data, data + count);
-    this->room -= count;
-    if (this->room == 0 || data[len - 1] == '\n')
-      this->room = PACKET_SIZE;
+    if (count < len)
+      this->stall_at = SIZE_MAX;  // Accept later writes, so a stray footer shows in the capture.
     return count;
   }
 };
@@ -59,23 +53,21 @@ static FakeConsole *global_logger;  // NOLINT(cppcoreguidelines-avoid-non-const-
 #include "external_components/wifi/wifi_component.cpp"  // NOLINT(bugprone-suspicious-include)
 #undef USE_IMPROV_SERIAL_UART
 #define USE_LOGGER_CONSOLE
-#define USE_LOGGER_UART_SELECTION_USB_CDC
-#define USE_ESP32
 #define USE_WIFI
 #define improv_serial improv_serial_cdc                                  // NOLINT(cppcoreguidelines-macro-usage)
 #include "esphome/components/improv_serial/improv_serial_component.cpp"  // NOLINT(bugprone-suspicious-include)
 #undef improv_serial
 #undef wifi
-#undef USE_ESP32
+#undef USE_WIFI
+#undef USE_LOGGER_CONSOLE
+#define USE_IMPROV_SERIAL_UART
 
 namespace esphome::improv_serial_cdc::testing {
 
 std::string frame(improv::ImprovSerialType type, std::vector<uint8_t> data) {
-  data.insert(data.begin(),
-              {'I', 'M', 'P', 'R', 'O', 'V', improv::IMPROV_SERIAL_VERSION, type, static_cast<uint8_t>(data.size())});
-  data.push_back(sum_bytes(data.data(), data.size()));
-  data.push_back('\n');
-  return {data.begin(), data.end()};
+  auto out = improv_serial::test_helpers::frame(type, std::move(data));
+  out.push_back('\n');
+  return {out.begin(), out.end()};
 }
 
 std::string reply(improv::Command command, const std::vector<std::string> &fields) {
@@ -128,8 +120,7 @@ class ImprovSerialTxTest : public ::testing::Test {
   logger::FakeConsole console_;
 };
 
-TEST_F(ImprovSerialTxTest, CompletesShortWritesAcrossPacketBoundaries) {
-  // A 49-byte URL fills one packet. The footer splits at 50 bytes and the payload at 52.
+TEST_F(ImprovSerialTxTest, SendsWholeResponses) {
   for (size_t length : {19, 49, 50, 51, 52, 63, 192}) {
     SCOPED_TRACE(length);
     const std::string url(length, 'x');
