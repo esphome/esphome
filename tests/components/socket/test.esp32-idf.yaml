@@ -1,14 +1,9 @@
 <<: !include common.yaml
 
-# Builds the lwIP TCP ACK tracking, which only a define turns on
-esphome:
-  build_flags:
-    - "-DUSE_LWIP_TCP_ACK_TRACKING"
-
 interval:
   - interval: 60s
     then:
       - lambda: |-
-          esphome_lwip_ack_wait_reset();
-          esphome_lwip_expect_ack(0);
-          ESP_LOGD("socket", "ACKs pending: %d", esphome_lwip_acks_pending());
+          auto sock = socket::socket_loop_monitored(AF_INET, SOCK_STREAM, 0);
+          if (sock != nullptr)
+            ESP_LOGD("socket", "All sent acked: %d", sock->all_sent_acked());

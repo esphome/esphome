@@ -80,16 +80,10 @@ void esphome_fast_select_set_ota_listener_sock(struct lwip_sock *sock);
 /// Returns true if successful, false if sock/conn/pcb is NULL or the socket is not TCP.
 bool esphome_lwip_set_nodelay(struct lwip_sock *sock, bool enable);
 
-#ifdef USE_LWIP_TCP_ACK_TRACKING
-// Whether a TCP peer has acknowledged everything sent on a socket. Main loop only.
-/// Forget the sockets expecting an ACK, at the start of a new wait.
-void esphome_lwip_ack_wait_reset(void);
-/// Call after a successful write on fd: its peer's ACK for everything sent so far is now expected.
-/// An ACK that covers all data before this call returns may be missed; callers must bound their wait.
-void esphome_lwip_expect_ack(int fd);
-/// Whether a socket passed to esphome_lwip_expect_ack() since the last reset still waits for its ACK.
-bool esphome_lwip_acks_pending(void);
-#endif
+/// Whether the TCP peer has acknowledged everything queued on the socket: nothing is left unacked or unsent.
+/// Must be called with the TCPIP core lock held (LwIPLock in C++). True for a socket that is not a live TCP
+/// connection, since nothing on it can still be acknowledged.
+bool esphome_lwip_tcp_all_acked(struct lwip_sock *sock);
 
 #ifdef __cplusplus
 }

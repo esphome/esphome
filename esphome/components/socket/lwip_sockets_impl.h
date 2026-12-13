@@ -63,6 +63,18 @@ class LwIPSocketImpl {
 #endif
     return lwip_setsockopt(this->fd_, level, optname, optval, optlen);
   }
+  /// Whether the peer has acknowledged everything written to this socket. False when that cannot be checked
+  /// (no fast select or core locking, or the socket is not monitored), so a caller polling for it stops at its own
+  /// limit.
+  bool all_sent_acked() {
+#if defined(USE_LWIP_FAST_SELECT) && defined(CONFIG_LWIP_TCPIP_CORE_LOCKING)
+    if (this->cached_sock_ != nullptr) {
+      LwIPLock lock;
+      return esphome_lwip_tcp_all_acked(this->cached_sock_);
+    }
+#endif
+    return false;
+  }
   int listen(int backlog) { return lwip_listen(this->fd_, backlog); }
   ssize_t read(void *buf, size_t len) { return lwip_read(this->fd_, buf, len); }
   ssize_t recvfrom(void *buf, size_t len, sockaddr *addr, socklen_t *addr_len) {

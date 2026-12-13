@@ -102,11 +102,6 @@
 //     (LDRH), which cannot produce torn values. On single-core chips (LibreTiny,
 //     ESP32-C3/C6/H2) cross-core visibility is not an issue.
 //
-//   s_acked_sockets (uint32_t bitmask, USE_LWIP_TCP_ACK_TRACKING builds only):
-//     Bits set by TCP/IP thread in the callback, cleared and read by main loop.
-//     Safe: every access is an __atomic builtin, so no update is lost. The main loop clears a
-//     socket's bit only after its write returned, so a later set always covers the new data.
-//
 //   FreeRTOS task notification value:
 //     Written by TCP/IP thread (esphome_main_task_notify in callback) and background tasks
 //     (esphome_main_task_notify in wake_main_loop). Read by main loop (esphome_main_task_wait).
@@ -187,38 +182,6 @@ void esphome_fast_select_set_ota_listener_sock(struct lwip_sock *sock) {
 void esphome_fast_select_set_ota_listener_sock(struct lwip_sock *sock) { (void) sock; }
 #endif
 
-#ifdef USE_LWIP_TCP_ACK_TRACKING
-// One bit per lwIP socket index; a socket past these is never seen as acknowledged
-enum { ACK_TRACKED_SOCKETS = 32 };
-// Sockets the peer acknowledged everything on: set by the TCP/IP thread, cleared by the main loop
-static uint32_t s_acked_sockets = 0;
-// Main loop only: sockets expecting an ACK, and whether one could not be tracked
-static uint32_t s_ack_waiting_sockets = 0;
-static bool s_ack_untracked = false;
-
-void esphome_lwip_ack_wait_reset(void) {
-  s_ack_waiting_sockets = 0;
-  s_ack_untracked = false;
-}
-
-void esphome_lwip_expect_ack(int fd) {
-  const int index = fd - LWIP_SOCKET_OFFSET;
-  if (index < 0 || index >= ACK_TRACKED_SOCKETS) {
-    s_ack_untracked = true;
-    return;
-  }
-  const uint32_t bit = 1u << index;
-  // After the write, so a later ACK event covers the new data and an earlier one is cleared here
-  __atomic_fetch_and(&s_acked_sockets, ~bit, __ATOMIC_RELAXED);
-  s_ack_waiting_sockets |= bit;
-}
-
-bool esphome_lwip_acks_pending(void) {
-  s_ack_waiting_sockets &= ~__atomic_load_n(&s_acked_sockets, __ATOMIC_RELAXED);
-  return s_ack_waiting_sockets != 0 || s_ack_untracked;
-}
-#endif
-
 // Wrapper callback: calls original event_callback + notifies main loop task.
 // Called from LwIP's TCP/IP thread when socket events occur (task context, not ISR).
 static void esphome_socket_event_callback(struct netconn *conn, enum netconn_evt evt, u16_t len) {
@@ -227,16 +190,6 @@ static void esphome_socket_event_callback(struct netconn *conn, enum netconn_evt
   // s_original_callback is always valid here: hook_socket() sets it before swapping
   // the callback pointer, so this wrapper cannot run until it's initialized.
   s_original_callback(conn, evt, len);
-#ifdef USE_LWIP_TCP_ACK_TRACKING
-  // sent_tcp() raises SENDPLUS after an ACK frees sent data; with nothing left unacked or unsent, the peer has
-  // acknowledged everything this socket sent
-  if (evt == NETCONN_EVT_SENDPLUS && NETCONNTYPE_GROUP(conn->type) == NETCONN_TCP && conn->pcb.tcp != NULL &&
-      conn->pcb.tcp->unacked == NULL && conn->pcb.tcp->unsent == NULL) {
-    const int index = conn->callback_arg.socket - LWIP_SOCKET_OFFSET;
-    if (index >= 0 && index < ACK_TRACKED_SOCKETS)
-      __atomic_fetch_or(&s_acked_sockets, 1u << index, __ATOMIC_RELAXED);
-  }
-#endif
   // Wake the main loop task if sleeping in esphome_main_task_wait().
   // Only notify on receive events to avoid spurious wakeups from send-ready events.
   // NETCONN_EVT_ERROR is deliberately omitted: LwIP signals errors via RCVPLUS
@@ -303,6 +256,13 @@ bool esphome_lwip_set_nodelay(struct lwip_sock *sock, bool enable) {
     tcp_nagle_enable(sock->conn->pcb.tcp);
   }
   return true;
+}
+
+bool esphome_lwip_tcp_all_acked(struct lwip_sock *sock) {
+  if (sock == NULL || sock->conn == NULL || NETCONNTYPE_GROUP(sock->conn->type) != NETCONN_TCP)
+    return true;
+  const struct tcp_pcb *pcb = sock->conn->pcb.tcp;
+  return pcb == NULL || (pcb->unacked == NULL && pcb->unsent == NULL);
 }
 
 #endif  // USE_LWIP_FAST_SELECT
