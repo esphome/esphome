@@ -5,7 +5,12 @@ from esphome import automation, pins
 import esphome.codegen as cg
 from esphome.components import i2c
 from esphome.components.const import CONF_JPEG_QUALITY, CONF_PIXEL_FORMAT, CONF_WINDOW
-from esphome.components.esp32 import add_idf_component, add_idf_sdkconfig_option
+from esphome.components.esp32 import (
+    add_idf_component,
+    add_idf_sdkconfig_option,
+    get_esp32_variant,
+)
+from esphome.components.esp32.const import VARIANT_ESP32S3
 from esphome.components.psram import DOMAIN as psram_domain
 from esphome.config_helpers import filter_source_files_from_defines
 import esphome.config_validation as cv
@@ -455,6 +460,9 @@ async def to_code(config: ConfigType) -> None:
         )
 
     add_idf_component(name="espressif/esp32-camera", ref="2.1.7")
+    if get_esp32_variant() == VARIANT_ESP32S3 and config[CONF_PIXEL_FORMAT] == "JPEG":
+        cg.add_define("USE_ESP32_CAMERA_LEGACY_PY260")
+        cg.add_build_flag("-Wl,--wrap=esp32_camera_mega_ccm_init")
     add_idf_sdkconfig_option("CONFIG_SCCB_HARDWARE_I2C_DRIVER_NEW", True)
     add_idf_sdkconfig_option("CONFIG_SCCB_HARDWARE_I2C_DRIVER_LEGACY", False)
 
@@ -538,5 +546,8 @@ async def reset_window_to_code(
 
 
 FILTER_SOURCE_FILES = filter_source_files_from_defines(
-    {"esp32_camera_window.cpp": "USE_ESP32_CAMERA_WINDOW"}
+    {
+        "esp32_camera_window.cpp": "USE_ESP32_CAMERA_WINDOW",
+        "py260_legacy.cpp": "USE_ESP32_CAMERA_LEGACY_PY260",
+    }
 )

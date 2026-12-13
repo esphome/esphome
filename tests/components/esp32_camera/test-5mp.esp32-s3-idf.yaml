@@ -1,0 +1,18 @@
+packages:
+  i2c: !include ../../test_build_components/common/i2c/esp32-s3-idf.yaml
+
+psram:
+  mode: octal
+
+esp32_camera:
+  name: 5 MP camera
+  i2c_id: i2c_bus
+  external_clock:
+    pin: GPIO11
+    frequency: 20MHz
+  data_pins: [GPIO6, GPIO15, GPIO16, GPIO7, GPIO5, GPIO10, GPIO4, GPIO13]
+  vsync_pin: GPIO42
+  href_pin: GPIO18
+  pixel_clock_pin: GPIO12
+  reset_pin: GPIO21
+  resolution: 2592x1944

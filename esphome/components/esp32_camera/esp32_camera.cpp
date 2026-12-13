@@ -6,8 +6,25 @@
 #include "esphome/core/log.h"
 
 #include <freertos/task.h>
+#include <sdkconfig.h>
 
 namespace esphome::esp32_camera {
+
+#if defined(USE_ESP32_CAMERA_LEGACY_PY260) && defined(CONFIG_MEGA_CCM_SUPPORT)
+void configure_early_py260(sensor_t *sensor);
+
+// esp32-camera 2.1.7 calls this internal symbol only for MEGA_CCM. Keep the wrapper in this
+// translation unit so it can be resolved without forcing MEGA_CCM into the link.
+// NOLINTNEXTLINE(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp,readability-identifier-naming)
+extern "C" int __real_esp32_camera_mega_ccm_init(sensor_t *sensor);
+// NOLINTNEXTLINE(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp,readability-identifier-naming)
+extern "C" int __wrap_esp32_camera_mega_ccm_init(sensor_t *sensor) {
+  const int result = __real_esp32_camera_mega_ccm_init(sensor);
+  if (result == 0)
+    configure_early_py260(sensor);
+  return result;
+}
+#endif
 
 ESPHOME_LOG_TAG(TAG, "esp32_camera");
 static constexpr size_t FRAMEBUFFER_TASK_STACK_SIZE = 1792;
