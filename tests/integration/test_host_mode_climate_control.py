@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 
 import aioesphomeapi
 from aioesphomeapi import ClimateAction, ClimateInfo, ClimateMode, EntityState
@@ -15,18 +15,24 @@ from .state_utils import (
 )
 from .types import APIClientConnectedFactory, RunCompiledFunction
 
-# Longer than min_idle_time (1 s), far shorter than min_cooling_off_time (20 s)
+# Longer than min_idle_time (1 s); two windows still end before min_cooling_off_time (10 s)
 COOLING_OFF_WINDOW = 3.0
 
 
-async def _assert_never(
+def _assert_never(
     waiter: StateWaiter, predicate: Callable[[EntityState], bool], label: str
-) -> None:
-    try:
-        await waiter.expect(predicate, timeout=COOLING_OFF_WINDOW, label=label)
-    except TimeoutError:
-        return
-    raise AssertionError(f"{label} before min_cooling_off_time")
+) -> Awaitable[None]:
+    """Arm the wait now, before the command is sent, and fail if a matching state arrives in the window."""
+    seen = waiter.expect(predicate, timeout=COOLING_OFF_WINDOW, label=label)
+
+    async def check() -> None:
+        try:
+            await seen
+        except TimeoutError:
+            return
+        raise AssertionError(f"{label} before min_cooling_off_time")
+
+    return check()
 
 
 def _action(action: ClimateAction) -> Callable[[EntityState], bool]:
@@ -96,3 +102,8 @@ async def test_host_mode_climate_control(
             test_climate.key, mode=ClimateMode.COOL, target_temperature_high=19.0
         )
         await cool
+
+        # Once min_cooling_off_time has passed, the same request does start cooling
+        await sub.waiter.expect(
+            _action(ClimateAction.COOLING), timeout=10.0, label="cooling after off time"
+        )

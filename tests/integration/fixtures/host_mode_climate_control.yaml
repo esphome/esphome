@@ -11,7 +11,7 @@ climate:
     sensor: host_thermostat_temperature_sensor
     humidity_sensor: host_thermostat_humidity_sensor
     humidity_hysteresis: 1.0
-    min_cooling_off_time: 20s
+    min_cooling_off_time: 10s
     min_cooling_run_time: 1s
     max_cooling_run_time: 30s
     supplemental_cooling_delta: 3.0
