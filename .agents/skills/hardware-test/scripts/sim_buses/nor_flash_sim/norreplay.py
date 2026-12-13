@@ -2,7 +2,8 @@
 
 usage: norreplay.py LOG [MEM_SIZE]
 Prints the expected r1/r2 CRC after each case's OP lines next to the device's MEMCRC/DRVCRC lines and exits 1 on
-a mismatch. The image starts erased (0xFF) at case 0 (a fresh start); p_fs (64 KiB .. 1 MiB + 64 KiB) is left out.
+a mismatch or when the log has no CRC lines. The image starts erased (0xFF) at case 0 (a fresh start); p_fs
+(64 KiB .. 1 MiB + 64 KiB) is left out.
 """
 
 from pathlib import Path
@@ -22,12 +23,18 @@ def pat(a: int, seed: int) -> int:
 
 
 def main() -> int:
+    if len(sys.argv) < 2:
+        print(__doc__)
+        return 2
     size = int(sys.argv[2]) if len(sys.argv) > 2 else 8 * 1024 * 1024
     img = bytearray(b"\xff" * size)
-    bad = 0
+    bad = compared = 0
     for line in (
         Path(sys.argv[1]).read_text(encoding="utf-8", errors="replace").splitlines()
     ):
+        # the file log tail echoed to serial may hold old OP and CASE lines
+        if "LOGTAIL" in line:
+            continue
         if m := CASE_RE.search(line):
             if m.group(1) == "0":
                 img = bytearray(b"\xff" * size)
@@ -45,10 +52,14 @@ def main() -> int:
             d1, d2 = int(m.group(3), 16), int(m.group(4), 16)
             ok = r1 == d1 and r2 == d2
             bad += not ok
+            compared += 1
             print(
                 f"{m.group(1)} c{m.group(2)} device r1={d1:08X} r2={d2:08X} expected r1={r1:08X} r2={r2:08X} "
                 f"{'MATCH' if ok else 'MISMATCH'}"
             )
+    if not compared:
+        print("REPLAY no MEMCRC/DRVCRC lines found")
+        return 1
     print("REPLAY", "OK" if bad == 0 else f"{bad} MISMATCH")
     return 1 if bad else 0
 

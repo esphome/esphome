@@ -256,8 +256,12 @@ inline void soak_step() {
       ESP_LOGW(TAG, "SOAK write fail %s err=%s", p, ferr(FS->last_error()));
     }
   } else if (op == 7) {
-    if (FS->remove(p) == FsError::FS_ERROR_NONE)
+    if (FS->remove(p) == FsError::FS_ERROR_NONE) {
       R.len[i] = 0, R.gen[i]++;
+    } else {
+      soak_wfail++;  // the file exists here, so any error counts
+      ESP_LOGW(TAG, "SOAK remove fail %s err=%s", p, ferr(FS->last_error()));
+    }
   } else {
     if (R.len[i] != 0) {
       soak_verified++;

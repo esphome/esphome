@@ -51,6 +51,7 @@ uint32_t fails_this_boot = 0;
 uint32_t REBOOT_AT = 0;
 uint32_t OOB_EXPECTED = 0;
 bool prev_dpd = false;
+bool crashed = false;
 uint32_t prev_dpd_ign = 0;
 uint32_t prev_ring_pos = 0;
 norsim::Ring prev_ring[32];
@@ -239,6 +240,7 @@ inline void boot(spi::SPIComponent *bus, nor_flash::NorFlash *nor) {
     memset(&R, 0, sizeof(R));
     R.magic = RMAGIC;
   }
+  crashed = crash;
   if (crash)
     R.crashes++;
   CASE = R.next_case;
@@ -301,6 +303,8 @@ inline void boot_report() {
   buf[k] = 0;
   ESP_LOGI(TAG, "FIRSTCMDS c%u%s (this boot %u cmds)", (unsigned) CASE, buf, (unsigned) M.cmds);
   norsim::log_ring("now_last12", 12);
+  if (crashed)  // the case that crashed never logged its own checks
+    res("previous_case_no_crash", false, "reason=%d", (int) esp_reset_reason());
   ESP_LOGI(TAG, "PINS wp=%d/%u/%u hold=%d/%u/%u", (int) norsim::WP.level, (unsigned) norsim::WP.setups,
            (unsigned) norsim::WP.writes, (int) norsim::HOLD.level, (unsigned) norsim::HOLD.setups,
            (unsigned) norsim::HOLD.writes);

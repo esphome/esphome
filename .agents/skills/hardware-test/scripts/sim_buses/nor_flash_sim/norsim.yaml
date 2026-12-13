@@ -1,6 +1,7 @@
 # ESP32-S3-BOX-3 (16 MB flash, 16 MB octal PSRAM), ESP-IDF, no Wi-Fi: nor_flash on a software SPI bus driven by
 # the simulated chip in norsim.hpp. Boot cases in norcases.hpp, one per software restart; judge from the serial log.
 # The bus and CS pins are replaced by fake pins before setup, so no GPIO is driven.
+# Needs the nor_flash component from #24205 (not on dev until it merges): build on that PR's tree.
 substitutions:
   name: norsim
 esphome:
