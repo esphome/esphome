@@ -60,10 +60,8 @@ void ESPNowTransport::send_packet(const std::vector<uint8_t> &buf) const {
 }
 
 bool ESPNowTransport::on_receive(const ESPNowRecvInfo &info, const uint8_t *data, uint16_t size) {
-#if ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_VERBOSE
-  char src_buf[MAC_ADDRESS_PRETTY_BUFFER_SIZE];
-  ESP_LOGV(TAG, "Received packet of size %u from %s", (unsigned) size, format_mac_addr_upper(info.src_addr, src_buf));
-#endif
+  ESP_LOGV_HEX(TAG, info.src_addr, MAC_ADDRESS_SIZE, MAC_ADDRESS_SIZE, "Received packet of size %u from %s",
+               (unsigned) size);
 
   if (data == nullptr || size == 0) {
     ESP_LOGW(TAG, "Received empty or null packet");
@@ -75,11 +73,8 @@ bool ESPNowTransport::on_receive(const ESPNowRecvInfo &info, const uint8_t *data
 }
 
 bool ESPNowTransport::on_broadcast(const ESPNowRecvInfo &info, const uint8_t *data, uint16_t size) {
-#if ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_VERBOSE
-  char src_buf[MAC_ADDRESS_PRETTY_BUFFER_SIZE];
-  ESP_LOGV(TAG, "Received broadcast packet of size %u from %s", (unsigned) size,
-           format_mac_addr_upper(info.src_addr, src_buf));
-#endif
+  ESP_LOGV_HEX(TAG, info.src_addr, MAC_ADDRESS_SIZE, MAC_ADDRESS_SIZE, "Received broadcast packet of size %u from %s",
+               (unsigned) size);
 
   if (data == nullptr || size == 0) {
     ESP_LOGW(TAG, "Received empty or null broadcast packet");
