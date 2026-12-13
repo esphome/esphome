@@ -57,6 +57,7 @@ from esphome.core import CORE, EsphomeError, HexInt
 from esphome.core.config import BOARD_MAX_LENGTH
 from esphome.coroutine import CoroPriority, coroutine_with_priority
 from esphome.espidf.component import IDFComponent, generate_idf_components
+from esphome.espidf.framework import XTENSA_TARGETS
 import esphome.final_validate as fv
 from esphome.helpers import (
     copy_file_if_changed,
@@ -223,7 +224,7 @@ ROM_VSNPRINTF_WITHOUT_VASPRINTF_VARIANTS = {VARIANT_ESP32C6}
 ROM_SSCANF_VARIANTS = {VARIANT_ESP32C6}
 
 # Variants with Xtensa cores; every other variant is RISC-V
-XTENSA_VARIANTS = {VARIANT_ESP32, VARIANT_ESP32S2, VARIANT_ESP32S3}
+XTENSA_VARIANTS = {v for v in VARIANTS if v.lower() in XTENSA_TARGETS}
 
 # NVS encryption (HMAC peripheral scheme) is only available on variants that
 # expose the HMAC peripheral (SOC_HMAC_SUPPORTED in soc_caps.h). The original
