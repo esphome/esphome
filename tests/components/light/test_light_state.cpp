@@ -19,6 +19,12 @@ class BrightnessOutput : public LightOutput {
   void write_state(LightState *state) override {}
 };
 
+class NoopEffect : public LightEffect {
+ public:
+  using LightEffect::LightEffect;
+  void apply() override {}
+};
+
 }  // namespace
 
 // get_gamma_correct() reads the gamma codegen stores after the lookup table, rounded to two decimals.
@@ -109,6 +115,39 @@ TEST(LightState, FlashRestoreAndExternalStateDoNotRetainCallerId) {
   ASSERT_GE(published_caller_ids.size(), 2u);
   EXPECT_EQ(published_caller_ids.back(), LightCallerId::LIGHT_CALLER_ID_NONE);
   EXPECT_EQ(state.get_caller_id(), LightCallerId::LIGHT_CALLER_ID_NONE);
+}
+
+TEST(LightCall, UntaggedTurnOnDoesNotInheritTransitionCallerId) {
+  BrightnessOutput output;
+  LightState state(&output);
+  NoopEffect effect("Noop");
+  LightEffect *effects[] = {&effect};
+  state.add_effects(effects, 1);
+  state.setup();
+  state.loop();
+
+  std::vector<LightCallerId> published_caller_ids;
+  state.add_remote_values_callback([&]() { published_caller_ids.push_back(state.get_caller_id()); });
+
+  state.turn_on().set_effect("Noop").set_transition_length(0).perform();
+  state.loop();
+  ASSERT_EQ(state.get_current_effect_index(), 1u);
+
+  state.turn_on()
+      .set_brightness(0.5f)
+      .set_transition_length(100)
+      .set_caller_id(LightCallerId::LIGHT_CALLER_ID_ZIGBEE)
+      .perform();
+  ASSERT_TRUE(state.is_transitioning());
+  ASSERT_EQ(published_caller_ids.back(), LightCallerId::LIGHT_CALLER_ID_ZIGBEE);
+
+  published_caller_ids.clear();
+  state.turn_on().perform();
+
+  ASSERT_TRUE(state.is_transitioning());
+  ASSERT_FALSE(published_caller_ids.empty());
+  EXPECT_EQ(published_caller_ids.back(), LightCallerId::LIGHT_CALLER_ID_NONE);
+  EXPECT_EQ(state.get_caller_id(), LightCallerId::LIGHT_CALLER_ID_ZIGBEE);
 }
 
 }  // namespace esphome::light::testing

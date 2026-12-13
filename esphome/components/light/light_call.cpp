@@ -80,7 +80,9 @@ void LightCall::perform() {
   this->parent_->called_ = true;
 #ifdef USE_LIGHT_CALLER_ID
   const LightCallerId previous_call_caller_id = this->parent_->call_caller_id_;
+  const bool previous_call_caller_id_active = this->parent_->call_caller_id_active_;
   this->parent_->call_caller_id_ = this->caller_id_;
+  this->parent_->call_caller_id_active_ = true;
 #endif
   const bool publish = this->get_publish_();
 
@@ -185,6 +187,7 @@ void LightCall::perform() {
   }
 #ifdef USE_LIGHT_CALLER_ID
   this->parent_->call_caller_id_ = previous_call_caller_id;
+  this->parent_->call_caller_id_active_ = previous_call_caller_id_active;
 #endif
 }
 

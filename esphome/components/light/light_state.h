@@ -106,7 +106,7 @@ class LightState : public EntityBase, public Component {
 #ifdef USE_LIGHT_CALLER_ID
   /// Return the caller ID associated with the current call or active transition.
   LightCallerId get_caller_id() const {
-    if (this->call_caller_id_ != LightCallerId::LIGHT_CALLER_ID_NONE)
+    if (this->call_caller_id_active_)
       return this->call_caller_id_;
     return this->transformer_ != nullptr ? this->transformer_caller_id_ : LightCallerId::LIGHT_CALLER_ID_NONE;
   }
@@ -489,6 +489,9 @@ class LightState : public EntityBase, public Component {
   /// Whether setup() writes the initial state; the output must be set up before the light.
   bool write_on_setup_ : 1 {false};
 #endif  // USE_LIGHT_WRITE_ON_SETUP
+#ifdef USE_LIGHT_CALLER_ID
+  bool call_caller_id_active_ : 1 {false};
+#endif
 #ifdef USE_LIGHT_CALLER_ID
   LightCallerId call_caller_id_{LightCallerId::LIGHT_CALLER_ID_NONE};
   LightCallerId transformer_caller_id_{LightCallerId::LIGHT_CALLER_ID_NONE};
