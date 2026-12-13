@@ -5,7 +5,8 @@ usage: soaksum.py DEVLOG (an apilogcap.py capture)
 Prints the largest ring_bytes and ring_max against buffer_size, warning counts, the seconds where the speaker was
 RUNNING with bytes counted in the ring but took no transfer (a stall is a run of them), transfers per second and the
 overcount (count above the driver's real fill) statistics.
-Exits non-zero on any stalled second (the recipe gives no threshold), any failed write or ring_bytes above the buffer.
+Exits non-zero on any stalled second (the recipe gives no threshold), any failed write (wr_fail) or ring_bytes above
+the buffer. Timeout retries (wr_timeout, back-pressure while a volume request holds the driver) are printed only.
 """
 
 from itertools import pairwise
@@ -60,8 +61,13 @@ if deltas := sorted(
         f"transfers per second while running: min {deltas[0]} median {deltas[len(deltas) // 2]} max {deltas[-1]}"
     )
 last = spk[-1]
+if "wr_timeout" not in last:
+    sys.exit(
+        "no wr_timeout in the DBG line: rebuild with the current instrument.py (wr_fail counted timeouts)"
+    )
 print(
-    f"wr_ok={last['wr_ok']} wr_fail={last['wr_fail']} parks={last['parks']} over_events={last['over_events']} "
+    f"wr_ok={last['wr_ok']} wr_fail={last['wr_fail']} wr_timeout={last['wr_timeout']} (retried, not a failure) "
+    f"parks={last['parks']} over_events={last['over_events']} "
     f"over_episodes={last['over_episodes']} over_max_total={last['over_max_total']} B "
     f"over_longest={last['over_longest_us'] / 1000:.1f} ms"
 )

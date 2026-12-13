@@ -3,8 +3,9 @@
 The anchors follow #23358 at 03df47d and fail with an AssertionError when the code changes; adapt them to the head
 under test. Needs patch_uac.py on the build's managed usb_host_uac (uac_dbg_ring_len = the driver's real ring fill,
 uac_dbg_parks). debug_dump() (called once a second by cases.yaml) logs the count against the real fill, overcount
-episodes, failed writes, writes in flight, takes while a write is pending (writer task vs driver task), settle passes
-and replays, deferred STARTs, loop() runs and disable_loop() calls.
+episodes, failed writes, timeout retries (wr_timeout: back-pressure, counted apart from wr_fail), writes in flight,
+takes while a write is pending (writer task vs driver task), settle passes and replays, deferred STARTs, loop() runs
+and disable_loop() calls.
 """
 
 from pathlib import Path
@@ -15,7 +16,7 @@ s = H.read_text(encoding="utf-8")
 assert " protected:\n" in s, "protected:"
 s = s.replace(
     " protected:\n",
-    " public:\n  void debug_dump();\n  uint32_t dbg_taken_{0}, dbg_notaken_{0}, dbg_ring_max_{0}, dbg_wfail_{0}, dbg_wok_{0}, dbg_tp_own_{0}, dbg_tp_drv_{0};\n  uint32_t dbg_arms_{0}, dbg_settles_{0}, dbg_replays_{0}, dbg_last_replays_{0}, dbg_defers_{0}, dbg_defer_since_{0}, dbg_defer_loops_{0};\n  uint32_t dbg_loops_{0}, dbg_disables_{0}, dbg_start_dropped_{0}, dbg_held_finish_{0};\n  int32_t dbg_over_max_{0}, dbg_over_max_total_{0}, dbg_wdiff_min_{0}, dbg_wdiff_max_{0};\n  uint32_t dbg_over_events_{0}, dbg_over_since_us_{0}, dbg_over_longest_us_{0}, dbg_over_episodes_{0};\n\n protected:\n",
+    " public:\n  void debug_dump();\n  uint32_t dbg_taken_{0}, dbg_notaken_{0}, dbg_ring_max_{0}, dbg_wfail_{0}, dbg_wtimeout_{0}, dbg_wok_{0}, dbg_tp_own_{0}, dbg_tp_drv_{0};\n  uint32_t dbg_arms_{0}, dbg_settles_{0}, dbg_replays_{0}, dbg_last_replays_{0}, dbg_defers_{0}, dbg_defer_since_{0}, dbg_defer_loops_{0};\n  uint32_t dbg_loops_{0}, dbg_disables_{0}, dbg_start_dropped_{0}, dbg_held_finish_{0};\n  int32_t dbg_over_max_{0}, dbg_over_max_total_{0}, dbg_wdiff_min_{0}, dbg_wdiff_max_{0};\n  uint32_t dbg_over_events_{0}, dbg_over_since_us_{0}, dbg_over_longest_us_{0}, dbg_over_episodes_{0};\n\n protected:\n",
     1,
 )
 H.write_text(s, encoding="utf-8")
@@ -188,6 +189,8 @@ rep(
     """  const esp_err_t err = this->parent_->write_speaker(data, length, timeout_ms);
   if (err == ESP_OK) {
     this->dbg_wok_++;
+  } else if (err == ESP_ERR_TIMEOUT) {
+    this->dbg_wtimeout_++;  // back-pressure or the driver gate held by a volume request; the caller retries
   } else {
     this->dbg_wfail_++;
   }""",
@@ -214,12 +217,12 @@ rep(
       this->dbg_over_since_us_ != 0 ? static_cast<uint32_t>(esp_timer_get_time()) - this->dbg_over_since_us_ : 0;
   ESP_LOGI(TAG,
            "DBG state=%d ring_bytes=%" PRIu32 " real=%" PRIu32 " ring_max=%" PRIu32 " buffer=%" PRIu32 " pending=%" PRIu32
-           " padding=%" PRIu32 " taken=%" PRIu32 " notaken=%" PRIu32 " parks=%" PRIu32 " wr_ok=%" PRIu32 " wr_fail=%" PRIu32
+           " padding=%" PRIu32 " taken=%" PRIu32 " notaken=%" PRIu32 " parks=%" PRIu32 " wr_ok=%" PRIu32 " wr_fail=%" PRIu32 " wr_timeout=%" PRIu32
            " over_max=%" PRId32 " over_max_total=%" PRId32 " over_events=%" PRIu32 " over_episodes=%" PRIu32
            " over_longest_us=%" PRIu32 " over_open_us=%" PRIu32,
            (int) this->state_, (uint32_t) this->ring_bytes_, (uint32_t) uac_dbg_ring_len, this->dbg_ring_max_,
            this->buffer_size_, (uint32_t) this->pending_bytes_, (uint32_t) this->ring_padding_, this->dbg_taken_,
-           this->dbg_notaken_, (uint32_t) uac_dbg_parks, this->dbg_wok_, this->dbg_wfail_, this->dbg_over_max_,
+           this->dbg_notaken_, (uint32_t) uac_dbg_parks, this->dbg_wok_, this->dbg_wfail_, this->dbg_wtimeout_, this->dbg_over_max_,
            this->dbg_over_max_total_, this->dbg_over_events_, this->dbg_over_episodes_, this->dbg_over_longest_us_, open_us);
   ESP_LOGI(TAG,
            "DBG2 writes_in_flight=%u takes_pending_own=%" PRIu32 " takes_pending_driver=%" PRIu32 " settle_idle_passes=%" PRIu32

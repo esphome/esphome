@@ -143,15 +143,22 @@ async def main() -> None:
         await stream.sleep_to_limit_buffer(a.buffer_ms * 1000)
     if hasattr(group, "stop_stream"):
         group.stop_stream()
+    else:
+        print(
+            "WARNING: aiosendspin has no stop_stream; the stream ends with the server close",
+            flush=True,
+        )
     await asyncio.sleep(1)
+    stdin_failed = False
     for task in background:
         if task.done() and not task.cancelled() and (e := task.exception()):
             print(f"STDIN TASK FAILED {e!r}", flush=True)
+            stdin_failed = True
         task.cancel()
     await server.close()
     print(f"DONE sent={sent} commit_errors={errors} restarts={restarts}", flush=True)
-    # a served stream with failed commits, a mid-run restart or nothing sent must not read as a clean run
-    if errors or restarts or not sent:
+    # failed commits, a mid-run restart, nothing sent or a dead command reader must not read as a clean run
+    if errors or restarts or not sent or stdin_failed:
         sys.exit(1)
 
 

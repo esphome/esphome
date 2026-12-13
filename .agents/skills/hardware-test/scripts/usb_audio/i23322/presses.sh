@@ -12,13 +12,17 @@ serve --play "$T" ${PCM:+--pcm "$PCM"} < /dev/null > "$L-ss.log" 2>&1 &
 SS=$!
 sleep 6
 mic $((T - 8)) "$L.wav" &
+MP=$!
 sleep 4
 for b in "${SEQ[@]}"; do
   echo "$(now) ${b//_/ }" >> "$L-presses.log"; press "${b//_/ }"; sleep $((4 + RANDOM % 4))
 done
 wait $SS; RC=$?
+wait $MP; MRC=$?
 wait
-tones "$L.wav" --min-gap-ms 2000
+tones "$L.wav" --min-gap-ms 2000; TRC=$?
 $PY "$(dirname "$0")/presssum.py" "$L-dev.txt" || RC=1
 [ "$RC" -eq 0 ] || echo "FAIL: serve exited non-zero or a press left playback stalled" >&2
+# MIC unset: both are 0
+[ "$MRC" -eq 0 ] && [ "$TRC" -eq 0 ] || { echo "FAIL: mic recording exited $MRC, tonetrace exited $TRC" >&2; RC=1; }
 exit $RC
