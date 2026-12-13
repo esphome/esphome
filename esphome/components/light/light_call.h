@@ -22,7 +22,6 @@ class LightTraits;
  * This design keeps LightCall at ~56 bytes to minimize heap fragmentation on
  * ESP8266 and other memory-constrained devices.
  */
-
 class LightCall {
  public:
   explicit LightCall(LightState *parent) : parent_(parent) {}
