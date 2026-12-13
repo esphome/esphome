@@ -1,5 +1,5 @@
-"""ana.py LABEL...: counts from LABEL-cen.txt and LABEL-peri.txt; exits 1 on a crash line, no characteristic write
-or fewer than three central service searches (one per round)."""
+"""ana.py LABEL...: counts from LABEL-cen.txt and LABEL-peri.txt; exits 1 on a crash line, no characteristic write,
+a peripheral write of the W Missing byte or fewer than three central service searches (one per round)."""
 
 from collections import Counter
 from pathlib import Path
@@ -30,6 +30,8 @@ HANDLE = re.compile(r"handle=(0x[0-9a-f]+)")
 WCE = re.compile(r"handle=(0x[0-9a-f]+) status=(\d+)")
 # notify subscription writes to the CCCD; the test payloads never use these bytes
 CCCD_DATA = {"00 00", "01 00", "02 00"}
+# only W Missing sends this byte, so it must never reach the peripheral
+MISSING_DATA = "C1"
 # no rst:0x: the --reset boot and P Restart print it on a healthy run
 CRASH = re.compile(r"Guru|panic|abort\(\)|Backtrace|LoadProhibited|StoreProhibited")
 
@@ -87,10 +89,11 @@ def main(labels: list[str]) -> int:
         char_writes = sum(v for k, v in writes.items() if k[2] not in CCCD_DATA)
         # the connect, the reconnect after P Restart and the one after P Drop each search the services
         searches = sum(1 for ln in cen if "CLI SEARCH_CMPL" in ln)
-        if crashes or not char_writes or searches < 3:
+        missing = sum(v for k, v in writes.items() if k[2] == MISSING_DATA)
+        if crashes or not char_writes or searches < 3 or missing:
             print(
                 f"FAIL {n}: {crashes} crash lines, {char_writes} characteristic writes, "
-                f"{searches} central service searches"
+                f"{searches} central service searches, {missing} W Missing writes"
             )
             rc = 1
     return rc

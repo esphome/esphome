@@ -20,10 +20,10 @@ ports, runs `drive.py` (three rounds of every button and switch: connected, afte
 `ana.py LABEL`, which counts per build the client errors (`Characteristic not found`, writes to handle 0x0000, not
 connected), triggers, notify registrations, notifications and write results by handle, helper lines and the
 peripheral's writes by handle, type and bytes; it exits 1 on a crash line from either board, when the peripheral saw
-no characteristic write (notify subscription writes to the CCCD do not count) or when the central logged fewer than
-three `SEARCH_CMPL` (the connect and the two reconnects, so an empty capture or a missed reconnect fails). Compare a
-PR build with its base build: the peripheral write lists and handles must match, and the missing characteristic must
-log one error per press and write nothing.
+no characteristic write (notify subscription writes to the CCCD do not count), when it saw the `C1` byte that only
+`W Missing` sends, or when the central logged fewer than three `SEARCH_CMPL` (the connect and the two reconnects, so
+an empty capture or a missed reconnect fails). Compare a PR build with its base build: the peripheral write lists and
+handles must match, and the missing characteristic must log one error per press and write nothing.
 
 - The C3's Bluetooth address is its base MAC + 2.
 - A write sent right after `register_for_notify` reaches the server before the CCCD write, so the server's reply
