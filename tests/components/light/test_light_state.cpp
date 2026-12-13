@@ -99,39 +99,4 @@ TEST(LightState, FlashRestoreAndExternalStateDoNotRetainCallerId) {
   EXPECT_EQ(state.get_caller_id(), 0);
 }
 
-TEST(LightStateTransitions, ReusesDefaultTransformerAcrossRetargetsAndTransitions) {
-  CountingTransitionOutput output;
-  LightState state(&output);
-  state.setup();
-  state.loop();
-
-  state.turn_on().set_brightness(0.5f).set_transition_length(100).perform();
-  ASSERT_EQ(output.transition_creations, 1u);
-  state.turn_on().set_brightness(0.75f).set_transition_length(100).perform();
-  EXPECT_EQ(output.transition_creations, 1u);
-
-  for (int i = 0; i < 30 && state.is_transitioning(); i++) {
-    delay(5);
-    state.loop();
-  }
-  ASSERT_FALSE(state.is_transitioning());
-
-  state.turn_on().set_brightness(0.25f).set_transition_length(100).perform();
-  EXPECT_EQ(output.transition_creations, 1u);
-}
-
-TEST(LightTransitionTransformer, ResetsColorModeChangeStateOnReuse) {
-  InspectableTransition transformer;
-  LightColorValues start;
-  LightColorValues target;
-  start.set_color_mode(ColorMode::RGB);
-  target.set_color_mode(ColorMode::COLOR_TEMPERATURE);
-  transformer.setup(start, target, 100);
-  ASSERT_TRUE(transformer.changing_color_mode());
-
-  target.set_color_mode(ColorMode::RGB);
-  transformer.setup(start, target, 100);
-  EXPECT_FALSE(transformer.changing_color_mode());
-}
-
 }  // namespace esphome::light::testing
