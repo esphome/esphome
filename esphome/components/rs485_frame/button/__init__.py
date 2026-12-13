@@ -69,7 +69,7 @@ def _resolve_frame(config: ConfigType, hub_config: ConfigType) -> list[int]:
     )
 
 
-def _final_validate(config: ConfigType) -> ConfigType:
+def _final_validate(config: ConfigType) -> None:
     hub_config = fv.get_declaring_config(config[CONF_RS485_FRAME_ID])
     if (
         CONF_VALUE in config
@@ -83,7 +83,6 @@ def _final_validate(config: ConfigType) -> ConfigType:
     check_frame_length(
         "rs485_frame button", len(frame), hub_config[CONF_MAX_FRAME_LENGTH]
     )
-    return config
 
 
 FINAL_VALIDATE_SCHEMA = _final_validate

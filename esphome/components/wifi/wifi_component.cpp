@@ -733,6 +733,12 @@ void WiFiComponent::setup() {
   } else {
     this->state_ = WIFI_COMPONENT_STATE_DISABLED;
   }
+#ifdef USE_WIFI_BAND_MODE_SELECT
+  // An earlier select.set (on_boot) already published its option. Publishing Auto can run on_value actions such as
+  // wifi.enable immediately.
+  if (!this->band_mode_select_->has_state())
+    this->band_mode_select_->publish_state(size_t{0});
+#endif
 }
 
 void WiFiComponent::apply_radio_settings_() {
