@@ -278,7 +278,7 @@ void Logger::process_messages_(uint16_t max_messages) {
     RecursionGuard guard(this->main_task_recursion_guard_);
     logger::TaskLogBuffer::LogMessage *message;
     uint16_t text_length;
-    while (max_messages-- != 0 && this->log_buffer_.borrow_message_main_loop(message, text_length)) {
+    for (; max_messages != 0 && this->log_buffer_.borrow_message_main_loop(message, text_length); --max_messages) {
       const char *thread_name = message->thread_name[0] != '\0' ? message->thread_name : nullptr;
       LogBuffer buf{this->tx_buffer_, ESPHOME_LOGGER_TX_BUFFER_SIZE};
       this->format_buffered_message_and_notify_(message->level, message->tag, message->line, thread_name,
@@ -287,8 +287,9 @@ void Logger::process_messages_(uint16_t max_messages) {
       this->log_buffer_.release_message_main_loop();
       this->write_log_buffer_to_console_(buf);
     }
-    // Stopped by the cap: run the next pass now, not after loop_interval
-    if (this->log_buffer_.has_messages())
+    // Stopped by the cap: run the next pass now, not after loop_interval. A failed borrow (a writer
+    // holds the LibreTiny mutex) waits for the next pass so the writer can run
+    if (max_messages == 0 && this->log_buffer_.has_messages())
       App.wake_loop_threadsafe();
   }
   // Zephyr with USB CDC keeps the loop running for cdc_loop_()
