@@ -168,14 +168,12 @@ size_t Logger::console_write(const uint8_t *data, size_t len) {
 #if defined(USE_LOGGER_UART_SELECTION_USB_CDC)
 #ifdef CONFIG_ESP_CONSOLE_USB_CDC  // keep: not set without USB OTG, see the include above
   // Takes only what fits in the USB packet buffer, so keep writing until it takes nothing
-  size_t total = 0;
-  while (total < len) {
-    const int n = esp_usb_console_write_buf(reinterpret_cast<const char *>(data) + total, len - total);
+  while (static_cast<size_t>(written) < len) {
+    const int n = esp_usb_console_write_buf(reinterpret_cast<const char *>(data) + written, len - written);
     if (n <= 0)
       break;
-    total += n;
+    written += n;
   }
-  return total;
 #endif
 #elif defined(USE_LOGGER_UART_SELECTION_USB_SERIAL_JTAG)
   written = usb_serial_jtag_write_bytes(data, len, pdMS_TO_TICKS(20));

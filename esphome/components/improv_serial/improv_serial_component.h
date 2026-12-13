@@ -76,10 +76,7 @@ class ImprovSerialComponent final : public Component, public improv_base::Improv
   }
 
   bool send_state_() { return this->send_state_byte_(improv::TYPE_CURRENT_STATE, this->state_); }
-  bool set_state_(improv::State state) {
-    this->state_ = state;
-    return this->send_state_();
-  }
+  bool set_state_(improv::State state);
   bool send_state_byte_(improv::ImprovSerialType type, uint8_t value);
   bool send_response_(std::span<const uint8_t> response);
 #ifdef USE_WIFI

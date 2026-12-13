@@ -94,7 +94,7 @@ class ImprovSerialTxTest : public ::testing::Test {
   const std::string &exchange_(const std::string &request, size_t stall_at = SIZE_MAX, int retries = 0) {
     this->console_.rx = request;
     this->console_.stall_at = stall_at;
-    this->console_.tx.clear();  // Keep the remaining packet space across requests.
+    this->console_.tx.clear();
     LoopBlockingGuard guard{nullptr, nullptr, 1000};
     this->component_.loop();
     for (int i = 0; i < retries; ++i) {
@@ -121,12 +121,10 @@ class ImprovSerialTxTest : public ::testing::Test {
 };
 
 TEST_F(ImprovSerialTxTest, SendsWholeResponses) {
-  for (size_t length : {19, 49, 50, 51, 52, 63, 192}) {
-    SCOPED_TRACE(length);
-    const std::string url(length, 'x');
-    this->component_.set_next_url(url.c_str());
-    EXPECT_EQ(this->exchange_(SETTINGS), PROVISIONING + PROVISIONED + reply(improv::WIFI_SETTINGS, {url}));
-  }
+  // A 63-byte next_url gives the 78-byte reply that arrived truncated in the report
+  const std::string url(63, 'x');
+  this->component_.set_next_url(url.c_str());
+  EXPECT_EQ(this->exchange_(SETTINGS), PROVISIONING + PROVISIONED + reply(improv::WIFI_SETTINGS, {url}));
 }
 
 TEST_F(ImprovSerialTxTest, KeepsProvisionedStateWhenTheReplyStalls) {

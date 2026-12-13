@@ -367,6 +367,11 @@ bool ImprovSerialComponent::parse_improv_payload_(improv::ImprovCommand &command
   }
 }
 
+bool ImprovSerialComponent::set_state_(improv::State state) {
+  this->state_ = state;
+  return this->send_state_();
+}
+
 bool ImprovSerialComponent::send_state_byte_(improv::ImprovSerialType type, uint8_t value) {
   uint8_t frame[FRAME_HEADER_SIZE + 3];
   const uint8_t checksum = write_header(frame, type, 1) + value;
