@@ -254,9 +254,9 @@ static void install() {
                why == ESP_RST_BROWNOUT;
   if (RTC_MAGIC == 0xD2605A5A && crash) {
     RTC_CRASHES = RTC_CRASHES + 1;
-    ESP_LOGE(TAG, "FAIL unexpected reset (reason %d) during phase %u; phases start over", (int) why,
+    ESP_LOGE(TAG, "FAIL unexpected reset (reason %d) during phase %u; skipping to the final phase", (int) why,
              (unsigned) RTC_PHASE);
-    RTC_PHASE = 0;
+    RTC_PHASE = PH_FINAL;
   } else if (RTC_MAGIC != 0xD2605A5A || why != ESP_RST_SW) {
     RTC_MAGIC = 0xD2605A5A;
     RTC_PHASE = 0;
