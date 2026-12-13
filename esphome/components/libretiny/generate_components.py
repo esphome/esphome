@@ -135,7 +135,7 @@ VAR_TO_CODE = "component_extra_to_code"
 SCHEMA_BASE = "libretiny.BASE_SCHEMA.extend({})"
 SCHEMA_EXTRA = f"libretiny.BASE_SCHEMA.extend({VAR_SCHEMA})"
 PIN_SCHEMA_BASE = "libretiny.gpio.BASE_PIN_SCHEMA"
-PIN_SCHEMA_EXTRA = f"libretiny.BASE_PIN_SCHEMA.extend({VAR_PIN_SCHEMA})"
+PIN_SCHEMA_EXTRA = f"libretiny.gpio.BASE_PIN_SCHEMA.extend({VAR_PIN_SCHEMA})"
 TO_CODE_BASE = "return await libretiny.component_to_code(config)"
 TO_CODE_EXTRA = f"""var = await libretiny.component_to_code(config)
     await {VAR_TO_CODE}(config)
@@ -188,7 +188,7 @@ def subst_many(code: str, *templates: tuple[str, str]) -> str:
 
 
 def module_names(code: str) -> set[str]:
-    """Names bound at module level, so a comment or docstring is not taken as a hook."""
+    """Names bound at module level, so a comment, docstring or longer name is not taken as a hook."""
     names = set()
     for node in ast.parse(code).body:
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
@@ -242,10 +242,13 @@ def write_component_code(
 
     # parse gpio.py file to find custom validators
     if gpio_py.is_file():
-        gpio_code = gpio_py.read_text(encoding="utf-8")
-        if VAR_GPIO_PIN in gpio_code:
+        gpio_names = module_names(gpio_py.read_text(encoding="utf-8"))
+        if VAR_GPIO_PIN in gpio_names:
             values["PIN_VALIDATION"] = VAR_GPIO_PIN
             imports["gpio"].add(VAR_GPIO_PIN)
+        if VAR_GPIO_USAGE in gpio_names:
+            values["USAGE_VALIDATION"] = VAR_GPIO_USAGE
+            imports["gpio"].add(VAR_GPIO_USAGE)
 
     # parse schema.py file to find schema extension
     if schema_py.is_file():
