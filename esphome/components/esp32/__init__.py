@@ -222,6 +222,9 @@ ROM_VSNPRINTF_WITHOUT_VASPRINTF_VARIANTS = {VARIANT_ESP32C6}
 # format, which ESPHome turns off.
 ROM_SSCANF_VARIANTS = {VARIANT_ESP32C6}
 
+# Variants with Xtensa cores; every other variant is RISC-V
+XTENSA_VARIANTS = {VARIANT_ESP32, VARIANT_ESP32S2, VARIANT_ESP32S3}
+
 # NVS encryption (HMAC peripheral scheme) is only available on variants that
 # expose the HMAC peripheral (SOC_HMAC_SUPPORTED in soc_caps.h). The original
 # ESP32 and ESP32-C2 do not have it. New variants with an HMAC peripheral

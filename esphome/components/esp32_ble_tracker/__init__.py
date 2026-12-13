@@ -283,8 +283,13 @@ def _final_validate(config: ConfigType) -> None:
     # Match arduino CONFIG_BTU_TASK_STACK_SIZE
     # https://github.com/espressif/arduino-esp32/blob/fd72cf46ad6fc1a6de99c1d83ba8eba17d80a4ee/tools/sdk/esp32/sdkconfig#L1866
     # Set before esp32's to_code applies sdkconfig_options, so a size set there wins
+    btu = (
+        esp32_ble.RISCV_BTU_TASK_STACK_SIZE
+        if esp32_ble.riscv_bluedroid_stacks()
+        else 8192
+    )
     add_idf_sdkconfig_option(
-        "CONFIG_BT_BTU_TASK_STACK_SIZE", 8192 - picolibc_task_stack_trim()
+        "CONFIG_BT_BTU_TASK_STACK_SIZE", btu - picolibc_task_stack_trim()
     )
 
 

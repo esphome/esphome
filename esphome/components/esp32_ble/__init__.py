@@ -17,6 +17,7 @@ from esphome.components.ble_device_base import (  # noqa: F401  # pylint: disabl
 from esphome.components.const import CONF_USE_PSRAM
 from esphome.components.esp32 import (
     ROM_SSCANF_VARIANTS,
+    XTENSA_VARIANTS,
     add_idf_sdkconfig_option,
     add_src_cmake,
     ble_feature_sets,
@@ -25,6 +26,7 @@ from esphome.components.esp32 import (
     idf_private_headers_cmake,
     idf_private_headers_supported,
     idf_version,
+    picolibc_task_stack_trim,
     request_bluetooth,
     set_idf_task_stack_default,
 )
@@ -286,6 +288,18 @@ CONF_MAX_DISCOVERED_CHARACTERISTICS = "max_discovered_characteristics"
 # - ADV + SCAN: up to 8 connections
 DEFAULT_MAX_CONNECTIONS = 3
 IDF_MAX_CONNECTIONS = 9
+
+# Measured RISC-V picolibc peak + 50 %; the Xtensa sizes leave KB unused there
+RISCV_BTC_TASK_STACK_SIZE = 2560  # peak 1,824 B
+RISCV_BTU_TASK_STACK_SIZE = 4608  # peak 3,148 B
+
+
+def riscv_bluedroid_stacks() -> bool:
+    """Whether the RISC-V Bluedroid task stack sizes apply (picolibc builds, where they were measured)."""
+    return (
+        bool(picolibc_task_stack_trim()) and get_esp32_variant() not in XTENSA_VARIANTS
+    )
+
 
 # Connection slot tracking keys
 KEY_ESP32_BLE = DOMAIN
@@ -586,8 +600,11 @@ def final_validation(config: ConfigType) -> None:
     # See: https://github.com/espressif/esp-idf/issues/17724
     add_idf_sdkconfig_option("CONFIG_BT_GATTS_ENABLE", has_ble_server or has_ble_client)
     add_idf_sdkconfig_option("CONFIG_BT_GATTC_ENABLE", has_ble_client)
-    # Bluedroid's Kconfig defaults; esp32_ble_tracker raises BTU
-    set_idf_task_stack_default("CONFIG_BT_BTC_TASK_STACK_SIZE", 3072)
+    # Bluedroid's Kconfig defaults (RISC-V BTC measured); esp32_ble_tracker raises BTU
+    set_idf_task_stack_default(
+        "CONFIG_BT_BTC_TASK_STACK_SIZE",
+        RISCV_BTC_TASK_STACK_SIZE if riscv_bluedroid_stacks() else 3072,
+    )
     set_idf_task_stack_default("CONFIG_BT_BTU_TASK_STACK_SIZE", 4352)
 
     # Handle max_connections: check for deprecated location in esp32_ble_tracker
