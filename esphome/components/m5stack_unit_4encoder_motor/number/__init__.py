@@ -41,7 +41,7 @@ CONFIG_SCHEMA = cv.Schema(
 )
 
 
-def _final_validate(config: ConfigType) -> ConfigType:
+def _final_validate(config: ConfigType) -> None:
     hub_id = config[CONF_M5STACK_UNIT_4ENCODER_MOTOR_ID]
     for motor_key in MOTOR_KEYS:
         for key in config.get(motor_key, {}):
@@ -51,7 +51,6 @@ def _final_validate(config: ConfigType) -> ConfigType:
                     + ("it is not declared" if mode is None else f"not '{mode}'"),
                     path=[motor_key, key],
                 )
-    return config
 
 
 FINAL_VALIDATE_SCHEMA = _final_validate

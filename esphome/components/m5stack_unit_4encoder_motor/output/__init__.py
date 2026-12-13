@@ -32,7 +32,7 @@ _unique_motor = output.final_validate_unique_channel(
 )
 
 
-def _final_validate(config: ConfigType) -> ConfigType:
+def _final_validate(config: ConfigType) -> None:
     hub_id = config[CONF_M5STACK_UNIT_4ENCODER_MOTOR_ID]
     motor_key = MOTOR_KEYS[config[CONF_MOTOR] - 1]
     if (mode := motor_mode(hub_id, motor_key)) != CONF_PWM:
@@ -52,7 +52,7 @@ def _final_validate(config: ConfigType) -> ConfigType:
             f"'{motor_key}' of '{hub_id}' is already driven by a '{CONF_PWM}' number",
             path=[CONF_MOTOR],
         )
-    return _unique_motor(config)
+    _unique_motor(config)
 
 
 FINAL_VALIDATE_SCHEMA = _final_validate
