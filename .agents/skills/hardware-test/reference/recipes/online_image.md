@@ -76,14 +76,15 @@ file has its own ETag and Last-Modified and gets a 304) and runs one flow: `func
 flight, `update()` after a switch must send the new file's validators, 404, refused port, unreachable address, two
 images at once), `per` (30 s of the periodic image; give it its own `run.sh` call, as after `func` the third PNG
 decoder does not fit), `heap1`/`heap3` (heap after rounds of long URLs) or `soak` (random switches on two images for
-`MINUTES`). Each case prints a JSON line: `shown` against `expect` (`ok`;
-the timeout, 404, refused and unreachable cases need an `OIE` and no finish, the `update()` repeats need a 304,
-and no case may leak validators), the longest loop gap, `already` (`Image already being updated`), `next` (`URL
-changed during an update`) and `leaks` (a request that carried another file's validators). `run.sh NAME FLOW...` (env
-`TREE`, `PORT`, `HOST_IP`; names starting `oih` build `heap1.yaml`) compiles and flashes over serial, captures the
-whole run into `out-NAME/`, counts resets, boots and panics, and exits 1 when a case, a `FAIL` line (two images not
-showing c24/c25, a periodic run with no finish or an `OIE`, a heap round where a download never ended), a soak image
-or a validator check failed; `win.py out-NAME/serial.txt` gives the longest `took a long time` per switch.
+`MINUTES`). Each case prints a JSON line: `shown` against `expect` (`ok`; the timeout, 404, refused and unreachable
+cases need an `OIE` and no finish, every other case fails on an `OIE` (a superseded request still finishes), the
+`update()` repeats need a 304, and no case may leak validators), the longest loop gap, `already` (`Image already being
+updated`), `next` (`URL changed during an update`) and `leaks` (a request that carried another file's validators).
+`run.sh NAME FLOW...` (env `TREE`, `PORT`, `HOST_IP`; names starting `oih` build `heap1.yaml`) compiles and flashes over
+serial, captures the whole run into `out-NAME/`, counts resets, boots and panics, and exits 1 when a case, a `FAIL` line
+(two images not showing c24/c25, a periodic run with no finish or an `OIE`, a heap round where a download never ended or
+no `HEAP` line came), a soak image or a validator check failed, or the serial log shows a panic or a boot after the one
+from `--reset`; `win.py out-NAME/serial.txt` gives the longest `took a long time` per switch.
 
 - Without `buffer_size`, online_image allocates 64 KB per image, so three images do not fit a classic ESP32 without
   PSRAM. With 4 KB buffers a third PNG decoder still fails to allocate (PNGLE) while two others hold theirs, and a

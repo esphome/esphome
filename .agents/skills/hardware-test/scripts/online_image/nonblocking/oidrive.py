@@ -203,8 +203,8 @@ async def case(
     code: int | None = None,
 ) -> dict:
     """Run steps [(delay_before, which, url)], then wait until no request is open and the image is quiet.
-    expect="error": ok when an OIE fired and nothing finished. code: HTTP code the last request must get.
-    A request that sends another file's validators fails the case."""
+    expect="error": ok when an OIE fired and nothing finished; any other case fails on an OIE.
+    code: HTTP code the last request must get. A request that sends another file's validators fails the case."""
     await asyncio.sleep(pre)
     m, t = D.mark(), now()
     for delay, which, url in steps:
@@ -248,7 +248,7 @@ async def case(
         "ok": (
             (bool(errs) and not fins)
             if expect == "error"
-            else expect is None or shown == expect
+            else (expect is None or shown == expect) and not errs
         )
         and (code is None or bool(rs) and rs[-1]["code"] == code)
         and not leaks(rs),
@@ -453,9 +453,9 @@ async def flow_heap(imgs: int, length: int) -> None:
             await D.call("seturl", which=i, url=url)
         got = await D.wait(m, r"OI[FE] ", 20, count=imgs)
         await asyncio.sleep(4)
-        m2 = D.mark()
+        heap = await heap_after(D.mark())
         say(
-            f"{'FAIL ' if len(got) < imgs else ''}round {rnd_ + 1}: ended {len(got)} heap {await heap_after(m2)}"
+            f"{'FAIL ' if len(got) < imgs or heap == '-' else ''}round {rnd_ + 1}: ended {len(got)} heap {heap}"
         )
 
 
