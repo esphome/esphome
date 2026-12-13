@@ -298,7 +298,7 @@ bool decrypt_xiaomi_payload(uint8_t *raw, size_t size, const uint8_t *bindkey, u
     ESP_LOGVV(TAG, "decrypt_xiaomi_payload(): authenticated decryption failed.");
 #if ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_VERY_VERBOSE
     char mac_buf[MAC_ADDRESS_PRETTY_BUFFER_SIZE];
-    ble_device_base::format_address_to(address, mac_buf);
+    ble_device_base::format_address_to(mac_buf, address);
     char hex_buf[format_hex_pretty_size(XIAOMI_MAX_LOG_BYTES)];
 #endif
     ESP_LOGVV(TAG, "  MAC address : %s", mac_buf);

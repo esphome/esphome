@@ -8,7 +8,6 @@
 #include <array>
 #include <cinttypes>
 #include <cstring>
-#include <span>
 
 #include "esphome/components/ble_device_base/ble_aes_ccm.h"
 
@@ -129,7 +128,7 @@ static bool get_bthome_value_length(uint8_t obj_type, size_t &value_length) {
 void BTHomeMiThermometer::dump_child_config() {
   char addr_buf[MAC_ADDRESS_PRETTY_BUFFER_SIZE];
   ESP_LOGCONFIG(TAG, "BTHome MiThermometer");
-  ESP_LOGCONFIG(TAG, "  MAC Address: %s", ble_device_base::format_address_to(this->address_, addr_buf));
+  ESP_LOGCONFIG(TAG, "  MAC Address: %s", ble_device_base::format_address_to(addr_buf, this->address_));
   if (this->has_bindkey_) {
     char bindkey_hex[format_hex_pretty_size(BTHOME_BINDKEY_SIZE)];
     ESP_LOGCONFIG(TAG, "  Bindkey: %s", format_hex_pretty_to(bindkey_hex, this->bindkey_, BTHOME_BINDKEY_SIZE, '.'));
@@ -311,7 +310,7 @@ bool BTHomeMiThermometer::handle_service_data_(const ble_device_base::ServiceDat
   char addr_buf[MAC_ADDRESS_PRETTY_BUFFER_SIZE];
   if (source_address != this->address_) {
     ESP_LOGVV(TAG, "BTHome frame from unexpected device %s",
-              ble_device_base::format_address_to(source_address, addr_buf));
+              ble_device_base::format_address_to(addr_buf, source_address));
     return false;
   }
 

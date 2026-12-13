@@ -35,7 +35,7 @@ void XiaomiBodyScale::dump_config() {
   ESP_LOGCONFIG(TAG,
                 "Xiaomi Body Scale\n"
                 "  MAC Address: %s",
-                ble_device_base::format_address_to(this->address_, mac_buf));
+                ble_device_base::format_address_to(mac_buf, this->address_));
   LOG_SENSOR("  ", "Weight", this->weight_sensor_);
   LOG_SENSOR("  ", "Impedance Low (50 kHz)", this->impedance_low_sensor_);
   LOG_SENSOR("  ", "Impedance High (250 kHz)", this->impedance_high_sensor_);

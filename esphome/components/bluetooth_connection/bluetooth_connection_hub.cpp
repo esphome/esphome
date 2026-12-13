@@ -49,7 +49,7 @@ void BluetoothConnection::set_address(uint64_t address) {
     this->address_str_[0] = '\0';
     return;
   }
-  ble_device_base::format_address_to(address, this->address_str_);
+  ble_device_base::format_address_to(this->address_str_, address);
 }
 
 void BluetoothConnection::initiate_connection(uint8_t address_type) {
