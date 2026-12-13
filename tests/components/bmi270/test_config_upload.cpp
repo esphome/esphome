@@ -121,6 +121,43 @@ TEST(BMI270ConfigUpload, WritesTheSettings) {
   EXPECT_EQ(bus.regs[BMI270_REG_PWR_CONF], 0x01);
 }
 
+static uint8_t s_feature_status;
+static unsigned s_feature_status_calls;
+static void record_feature_status(uint8_t status) {
+  s_feature_status = status;
+  ++s_feature_status_calls;
+}
+static void ignore_magnetometer(const bmm150::BMM150Data & /*data*/) {}
+
+TEST(BMI270Update, PublishesIntStatus0WithAndWithoutTheMagnetometerBurst) {
+  for (const bool with_mag : {false, true}) {
+    SCOPED_TRACE(with_mag ? "with BMM150" : "without BMM150");
+    Bmi270Bus bus;
+    // AUX_X_LSB answers the BMM150 chip ID read during setup
+    bus.regs[BMI270_REG_AUX_X_LSB] = bmm150::BMM150_CHIP_ID_VALUE;
+    const BMI270Settings settings{.variant = &BMI270_STANDARD_VARIANT};
+    BMI270Component imu(&settings);
+    imu.set_i2c_bus(&bus);
+    imu.set_i2c_address(0x68);
+    if (with_mag) {
+      imu.set_aux_device(BMI270_AUX_DEVICE_BMM150);
+      imu.set_magnetometer_publisher(ignore_magnetometer);
+    }
+    imu.set_feature_status_publisher(record_feature_status);
+    imu.setup();
+    ASSERT_FALSE(imu.is_failed());
+
+    // Neighbouring registers differ, so a wrong offset publishes another value
+    bus.regs[BMI270_REG_INT_STATUS_0 - 1] = 0x11;
+    bus.regs[BMI270_REG_INT_STATUS_0] = 0x44;
+    bus.regs[BMI270_REG_INT_STATUS_0 + 1] = 0x22;
+    s_feature_status_calls = 0;
+    imu.update();
+    EXPECT_EQ(s_feature_status_calls, 1u);
+    EXPECT_EQ(s_feature_status, 0x44);
+  }
+}
+
 }  // namespace esphome::bmi270::testing
 
 #endif
