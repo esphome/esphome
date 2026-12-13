@@ -54,23 +54,6 @@ static constexpr size_t MAX_NEXT_URL_LEN = MAX_SERIAL_PAYLOAD - WEBSERVER_URL_RE
 
 static_assert(MAX_SERIAL_RESPONSE <= improv::RPC_RESPONSE_MAX_SIZE, "builder buffer too small for the frame");
 
-namespace internal {
-
-// ESP-IDF's USB CDC console can accept only part of a write even when the host is reading.
-template<typename Console>
-inline ESPHOME_ALWAYS_INLINE bool write_usb_cdc(Console &console, std::span<const uint8_t> data) {
-  while (!data.empty()) {
-    const size_t written = console.console_write(data.data(), data.size());
-    // Don't wait for a stalled host or log to the same console in the middle of a frame.
-    if (written == 0)
-      return false;
-    data = data.subspan(written);
-  }
-  return true;
-}
-
-}  // namespace internal
-
 class ImprovSerialComponent final : public Component, public improv_base::ImprovBase {
  public:
   void setup() override;
@@ -93,6 +76,10 @@ class ImprovSerialComponent final : public Component, public improv_base::Improv
   }
 
   bool send_state_() { return this->send_state_byte_(improv::TYPE_CURRENT_STATE, this->state_); }
+  bool set_state_(improv::State state) {
+    this->state_ = state;
+    return this->send_state_();
+  }
   bool send_state_byte_(improv::ImprovSerialType type, uint8_t value);
   bool send_response_(std::span<const uint8_t> response);
 #ifdef USE_WIFI
@@ -119,10 +106,9 @@ class ImprovSerialComponent final : public Component, public improv_base::Improv
   ESPHOME_ALWAYS_INLINE bool write_(std::span<const uint8_t> data) {
 #ifdef USE_IMPROV_SERIAL_UART
     this->uart_->write_array(data.data(), data.size());
-#elif defined(USE_LOGGER_CONSOLE) && defined(USE_ESP32) && defined(USE_LOGGER_UART_SELECTION_USB_CDC)
-    return internal::write_usb_cdc(*logger::global_logger, data);
 #elif defined(USE_LOGGER_CONSOLE)
-    logger::global_logger->console_write(data.data(), data.size());
+    // A short write means the host stopped reading; the caller drops the rest of the frame
+    return logger::global_logger->console_write(data.data(), data.size()) == data.size();
 #endif
     return true;
   }

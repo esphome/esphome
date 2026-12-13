@@ -84,8 +84,7 @@ void ImprovSerialComponent::loop() {
       wifi->save_wifi_sta(this->connecting_sta_->get_ssid(), this->connecting_sta_->get_password());
       this->connecting_sta_.reset();
       this->cancel_timeout(WIFI_CONNECT_TIMEOUT_ID);
-      this->state_ = improv::STATE_PROVISIONED;
-      if (this->send_state_())
+      if (this->set_state_(improv::STATE_PROVISIONED))
         this->send_settings_response_(improv::WIFI_SETTINGS);
     }
   }
@@ -256,8 +255,7 @@ bool ImprovSerialComponent::parse_improv_payload_(improv::ImprovCommand &command
       const bool switching = wifi->is_connected();
       wifi->set_sta(sta);
       wifi->start_connecting(sta);
-      this->state_ = improv::STATE_PROVISIONING;
-      this->send_state_();
+      this->set_state_(improv::STATE_PROVISIONING);
       ESP_LOGD(TAG, "Received settings: SSID=%s, password=" LOG_SECRET("%s"), command.ssid.c_str(),
                command.password.c_str());
 
