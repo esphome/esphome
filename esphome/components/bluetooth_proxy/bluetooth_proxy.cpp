@@ -89,8 +89,8 @@ void BluetoothProxy::setup() {
 #endif
 }
 
-#if defined(USE_BLUETOOTH_PROXY_ADVERTISEMENT_FILTER) && defined(ESPHOME_LOG_HAS_VERY_VERBOSE)
-// Filtered-advertisement log: byte-wise hex instead of a 64-bit printf conversion
+#ifdef ESPHOME_LOG_HAS_VERY_VERBOSE
+// Per-advertisement logs: byte-wise hex instead of a 64-bit printf conversion
 static const char *address_to_str(uint64_t address, char (&buf)[MAC_ADDRESS_PRETTY_BUFFER_SIZE]) {
   uint8_t mac[MAC_ADDRESS_SIZE];
   ble_device_base::uint64_to_mac_msb_first(address, mac);
@@ -171,8 +171,20 @@ void BluetoothProxy::handle_gatt_not_connected_(uint64_t address, uint16_t handl
 
 void BluetoothProxy::log_advertisement_flush_(bool sent) {
   if (sent) {
-    // VV: one line per flush drowns a verbose log in any busy environment.
-    ESP_LOGVV(TAG, "Sent batch of %u BLE advertisements", this->response_.advertisements_len);
+#ifdef ESPHOME_LOG_HAS_VERY_VERBOSE
+    // One line per batch lists every forwarded device; the API dump stops at 512 bytes.
+    // Entry: "AA:BB:CC:DD:EE:FF/-127 " is 23 chars.
+    char line[BLUETOOTH_PROXY_ADVERTISEMENT_BATCH_SIZE * 23 + 1];
+    size_t pos = 0;
+    line[0] = '\0';
+    for (uint16_t i = 0; i < this->response_.advertisements_len; i++) {
+      const auto &adv = this->response_.advertisements[i];
+      char addr_buf[MAC_ADDRESS_PRETTY_BUFFER_SIZE];
+      pos = buf_append_printf(line, sizeof(line), pos, "%s/%d ", address_to_str(adv.address, addr_buf),
+                              static_cast<int>(adv.rssi));
+    }
+    ESP_LOGVV(TAG, "Sent batch of %u: %s", this->response_.advertisements_len, line);
+#endif
   } else {
     // The rare congestion signal stays at V.
     ESP_LOGV(TAG, "Batch of %u BLE advertisements dropped, TCP buffer full", this->response_.advertisements_len);
