@@ -434,6 +434,8 @@ bool WiFiComponent::wifi_apply_power_save_() {
 }
 
 #ifdef SOC_WIFI_SUPPORT_5G
+static constexpr uint8_t AP_CHANNEL_5G = 36;
+
 bool WiFiComponent::wifi_apply_band_mode_() { return esp_wifi_set_band_mode(this->band_mode_) == ESP_OK; }
 
 void WiFiComponent::set_band_mode(wifi_band_mode_t band_mode) {
@@ -1633,6 +1635,11 @@ bool WiFiComponent::wifi_start_ap_(const WiFiAP &ap) {
   }
   memcpy(reinterpret_cast<char *>(conf.ap.ssid), ap.ssid_.c_str(), ap.ssid_.size());
   conf.ap.channel = ap.has_channel() ? ap.get_channel() : 1;
+#ifdef SOC_WIFI_SUPPORT_5G
+  // AP channels are 2.4 GHz only (1-14), which the driver rejects in 5 GHz only band mode
+  if (this->band_mode_ == WIFI_BAND_MODE_5G_ONLY)
+    conf.ap.channel = AP_CHANNEL_5G;
+#endif
   conf.ap.ssid_hidden = ap.get_hidden();
   conf.ap.max_connection = 5;
   conf.ap.beacon_interval = 100;
