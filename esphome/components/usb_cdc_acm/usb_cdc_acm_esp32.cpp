@@ -105,8 +105,7 @@ void USBCDCACMInstance::setup() {
 
   this->rx_refill_mutex_ = xSemaphoreCreateMutex();
   if (this->rx_refill_mutex_ == nullptr) {
-    ESP_LOGE(TAG, "USB RX mutex creation error for itf %d", this->itf_);
-    this->parent_->mark_failed();
+    this->parent_->mark_failed(LOG_STR("USB RX mutex creation failed"));
     return;
   }
 
