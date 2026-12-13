@@ -392,7 +392,7 @@ void EthernetComponent::ethernet_lazy_init_() {
   eth_phy_config_t phy_config = ETH_PHY_DEFAULT_CONFIG();
   eth_mac_config_t mac_config = ETH_MAC_DEFAULT_CONFIG();
 #ifdef USE_ESP32_PICOLIBC_STACK_TRIM
-  // Same trim as the IDF task stacks (see esp32/core.cpp)
+  // IDF's literal 4096 B default is sized for newlib's printf; picolibc needs about 1 KB less per log call
   mac_config.rx_task_stack_size -= TASK_EXTRA_STACK_SIZE;
 #endif
 
