@@ -709,14 +709,14 @@ void load_ble_event(BLEEvent *event, esp_gatts_cb_event_t e, esp_gatt_if_t i, es
 }
 #endif
 
-void ESP32BLE::count_dropped_event_() { global_ble->ble_events_.increment_dropped_count(); }
+void ESP32BLE::count_dropped_event() { global_ble->ble_events_.increment_dropped_count(); }
 
 template<typename... Args> void enqueue_ble_event(Args... args) {
   // Allocate an event from the pool
   BLEEvent *event = global_ble->ble_event_pool_.allocate();
   if (event == nullptr) {
     // No events available - queue is full or we're out of memory
-    ESP32BLE::count_dropped_event_();
+    ESP32BLE::count_dropped_event();
     return;
   }
 
@@ -742,12 +742,25 @@ void ESP32BLE::gap_event_handler(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_pa
   switch (event) {
     // Queue GAP events that components need to handle
     // Scanning events - used by esp32_ble_tracker
-    case ESP_GAP_BLE_SCAN_RESULT_EVT:
-      if (global_ble->ble_events_.size() >= SCAN_RESULT_QUEUE_LIMIT) {
-        ESP32BLE::count_dropped_event_();
+    case ESP_GAP_BLE_SCAN_RESULT_EVT: {
+      // Scan completion arrives here too (INQ_CMPL); only advertisements give way
+      if (param->scan_rst.search_evt != ESP_GAP_SEARCH_INQ_RES_EVT) {
+        enqueue_ble_event(event, param);
         return;
       }
-      [[fallthrough]];
+      const size_t queued = global_ble->ble_events_.size();
+      if (queued >= SCAN_RESULT_QUEUE_LIMIT) {
+        ESP32BLE::count_dropped_event();
+        return;
+      }
+      enqueue_ble_event(event, param);
+#ifdef ESPHOME_ESP32_BLE_SCAN_WAKE_THRESHOLD
+      // A consumer's batch is full: wake the loop instead of waiting out its sleep
+      if (queued + 1 == ESPHOME_ESP32_BLE_SCAN_WAKE_THRESHOLD)
+        App.wake_loop_threadsafe();
+#endif
+      return;
+    }
     GAP_SCAN_COMPLETE_EVENTS:
     // Advertising events - used by esp32_ble_beacon and esp32_ble server
     GAP_ADV_COMPLETE_EVENTS:
