@@ -2425,6 +2425,9 @@ bool APIConnection::send_buffer(ProtoWriteBuffer buffer, uint16_t message_type) 
     this->fatal_error_with_log_(LOG_STR("Packet write failed"), err);
     return false;
   }
+#if defined(ESPHOME_OPENTHREAD_RESPONSE_QUICK_FETCH_COUNT) && defined(USE_ESP32)
+  this->parent_->start_response_quick_fetch();
+#endif
   // Do not set last_traffic_ on send
   return true;
 }
@@ -2615,6 +2618,10 @@ void APIConnection::process_batch_multi_(APIBuffer &shared_buf, size_t num_items
     if (err != APIError::OK && err != APIError::WOULD_BLOCK) {
       this->fatal_error_with_log_(LOG_STR("Batch write failed"), err);
     }
+#if defined(ESPHOME_OPENTHREAD_RESPONSE_QUICK_FETCH_COUNT) && defined(USE_ESP32)
+    if (err == APIError::OK)
+      this->parent_->start_response_quick_fetch();
+#endif
 
 #ifdef HAS_PROTO_MESSAGE_DUMP
     // Log messages after send attempt for VV debugging

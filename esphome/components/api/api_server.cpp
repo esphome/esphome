@@ -15,6 +15,9 @@
 #ifdef USE_API_HOMEASSISTANT_SERVICES
 #include "homeassistant_service.h"
 #endif
+#if defined(ESPHOME_OPENTHREAD_RESPONSE_QUICK_FETCH_COUNT) && defined(USE_ESP32)
+#include "esphome/components/openthread/openthread.h"
+#endif
 
 #ifdef USE_LOGGER
 #include "esphome/components/logger/logger.h"
@@ -81,6 +84,11 @@ void APIServer::setup() {
     ESP_LOGD(TAG, "Loaded saved Noise PSK");
   }
 #endif
+#endif
+
+#if defined(ESPHOME_OPENTHREAD_RESPONSE_QUICK_FETCH_COUNT) && defined(USE_ESP32)
+  this->response_quick_fetch_slot_ = openthread::global_openthread_component->register_response_quick_fetch(
+      {this, [](void *self) { return static_cast<APIServer *>(self)->all_clients_acked_(); }});
 #endif
 
 #ifdef USE_LOGGER
@@ -795,6 +803,22 @@ void APIConnection::send_shutdown_disconnect_() {
     this->make_batch_due_now_();
   }
 }
+
+#if defined(ESPHOME_OPENTHREAD_RESPONSE_QUICK_FETCH_COUNT) && defined(USE_ESP32)
+void APIServer::start_response_quick_fetch() {
+  // Cleared while OpenThread tears down, which can come before the API's last writes
+  if (openthread::global_openthread_component != nullptr)
+    openthread::global_openthread_component->start_response_quick_fetch(this->response_quick_fetch_slot_);
+}
+
+bool APIServer::all_clients_acked_() const {
+  for (const auto &client : this->active_clients()) {
+    if (!client->helper_->all_sent_acked())
+      return false;
+  }
+  return true;
+}
+#endif
 
 void APIServer::on_shutdown() {
   this->shutting_down_ = true;

@@ -21,6 +21,7 @@ from esphome.components.noise import (  # noqa: F401
     new_psk_progmem,
     validate_encryption_key,
 )
+from esphome.components.openthread import reserve_response_quick_fetch
 from esphome.config_helpers import filter_source_files_from_defines, get_logger_level
 import esphome.config_validation as cv
 from esphome.const import (
@@ -617,6 +618,11 @@ async def to_code(config: ConfigType) -> None:
 
     # Request a log listener slot for API log streaming
     request_log_listener()
+
+    # A sleepy Thread child polls its parent for the clients' ACKs. ESP32 only: Zephyr cannot see the ACK yet, so
+    # every write would cost all the polls
+    if CORE.is_esp32:
+        reserve_response_quick_fetch()
 
     # Skip the setters when the config matches the C++ initializers (DEFAULT_*).
     if (port := config[CONF_PORT]) != DEFAULT_PORT:
