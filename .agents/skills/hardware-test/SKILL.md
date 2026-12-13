@@ -400,7 +400,7 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
 - `sigma_delta/` (sigma_delta pin density probe, sequence generator, analyzer, runner)
 - `signed_ota/` (C3 config with `verification_keys`, signing and CRC corruption script, OTA sequence runner)
 - `sim_buses/` (PCF8574 and HD44780, MAX7219, SPI spy, packet_interface and SN74HC165 simulators, status LED probe, fake
-  Home Assistant and wizard drivers)
+  Home Assistant and wizard drivers; `nor_flash_sim/` serial NOR flash chip with boot cases and a write replay)
 - `smp_udp_ota/` (SMP reset fault injector, OTA runner, per mode result check, MCUboot swap limit, running image check
   and slot blanking UF2, Thread device config)
 - `smt100_sim/` (SMT100 model on a virtual_uart with late, cut and malformed answers, loop state sampling, capture

@@ -43,16 +43,7 @@ void LightWaveRF::send_rx(const std::vector<uint8_t> &msg, uint8_t repeats, bool
 }
 
 void LightWaveRF::print_msg_(uint8_t *msg, uint8_t len) {
-#if ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_DEBUG
-  char buffer[65];  // max 10 entries * 6 chars + null
-  ESP_LOGD(TAG, " Received code (len:%i): ", len);
-
-  size_t pos = 0;
-  for (int i = 0; i < len; i++) {
-    pos = buf_append_printf(buffer, sizeof(buffer), pos, "0x%02x, ", msg[i]);
-  }
-  ESP_LOGD(TAG, "[%s]", buffer);
-#endif
+  ESP_LOGD_HEX(TAG, msg, len, sizeof(this->msg_), "Received code (len:%u): %s", len);
 }
 
 void LightWaveRF::dump_config() {
