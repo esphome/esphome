@@ -185,6 +185,8 @@ void BluetoothProxy::log_advertisement_flush_(bool sent) {
       p = int8_to_str(p, static_cast<int8_t>(adv.rssi));
       *p++ = ' ';
     }
+    if (p != line)
+      --p;  // drop the trailing space
     *p = '\0';
     ESP_LOGVV(TAG, "Sent batch of %u: %s", this->response_.advertisements_len, line);
 #endif
