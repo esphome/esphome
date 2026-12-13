@@ -43,7 +43,9 @@ enum Phase : uint32_t {
 };
 static RTC_NOINIT_ATTR uint32_t RTC_MAGIC;
 static RTC_NOINIT_ATTR uint32_t RTC_PHASE;
+static RTC_NOINIT_ATTR uint32_t RTC_CRASHES;
 static uint32_t PHASE = 0;
+static uint32_t CRASHES = 0;  // panic, watchdog or brownout resets since the run started
 
 static const uint8_t RESET_REGS[0x23] = {0xE0, 0x40, 0x00, 0x01, 0x01, 0,    0,    0,    0,    0,    0,    0,
                                          0x00, 0,    0,    0,    0,    0x05, 0x19, 0xFF, 0x19, 0xFF, 0x3E, 0x8C,
@@ -247,11 +249,21 @@ static void tick_1ms(void *) {
 }
 
 static void install() {
-  if (RTC_MAGIC != 0xD2605A5A || esp_reset_reason() != ESP_RST_SW) {
+  esp_reset_reason_t why = esp_reset_reason();
+  bool crash = why == ESP_RST_PANIC || why == ESP_RST_INT_WDT || why == ESP_RST_TASK_WDT || why == ESP_RST_WDT ||
+               why == ESP_RST_BROWNOUT;
+  if (RTC_MAGIC == 0xD2605A5A && crash) {
+    RTC_CRASHES = RTC_CRASHES + 1;
+    ESP_LOGE(TAG, "FAIL unexpected reset (reason %d) during phase %u; phases start over", (int) why,
+             (unsigned) RTC_PHASE);
+    RTC_PHASE = 0;
+  } else if (RTC_MAGIC != 0xD2605A5A || why != ESP_RST_SW) {
     RTC_MAGIC = 0xD2605A5A;
     RTC_PHASE = 0;
+    RTC_CRASHES = 0;
   }
   PHASE = RTC_PHASE;
+  CRASHES = RTC_CRASHES;
   dev_id = PHASE == PH_ID3_CALFAIL ? 3 : PHASE == PH_ID4 ? 4 : 7;
   for (size_t i = 0; i < sizeof(regs); i++)
     regs[i] = RESET_REGS[i];

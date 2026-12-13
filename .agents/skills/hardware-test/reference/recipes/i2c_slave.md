@@ -89,6 +89,8 @@ auto calibration, 240 s soak) and `erm.yaml` (no enable pin, no calibration, 30 
   the full scenario (play during calibration, effects, sequences with waits, stop, replace, invalid effects, a
   9-entry sequence, stop while idle, soak with `max_gap`), id 3 with a failed calibration, id 4 (setup must fail), no
   ACK at all, calibration GO that never clears (timeout path), then a final idle check and `ALL PHASES DONE`.
+  A panic, watchdog or brownout reset logs `FAIL unexpected reset` and starts the phases over; the run fails when
+  the last line reads `crashes=` above 0.
   `erm.yaml` never calibrates, so its id 3 and stuck-GO phases only show that play still works; judge the
   calibration result and timeout paths on the `lra.yaml` run.
 - Every write, read, EN edge and modelled GO end is logged from a 20 ms interval as `W`, `R`, `EN ->`, `DONE`;

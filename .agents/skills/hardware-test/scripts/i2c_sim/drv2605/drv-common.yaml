@@ -308,4 +308,7 @@ script:
       - lambda: |-
           ESP_LOGI("test", "P5 final: failed=%d idle=%d", id(hap)->is_failed(), id(hap)->is_idle());
           drvfake::stats("final");
-          ESP_LOGI("test", "ALL PHASES DONE");
+          if (drvfake::CRASHES)
+            ESP_LOGE("test", "FAIL %u unexpected resets during the run (see the FAIL unexpected reset lines)",
+                     (unsigned) drvfake::CRASHES);
+          ESP_LOGI("test", "ALL PHASES DONE crashes=%u", (unsigned) drvfake::CRASHES);
