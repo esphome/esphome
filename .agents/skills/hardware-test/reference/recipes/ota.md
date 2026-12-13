@@ -177,3 +177,30 @@ an upload last about a minute).
   serial reflash), which is the bug #23225 fixes, so every DATA frame now carries a sequence number and checksum and a
   lost frame closes the upload.
 - Result: https://github.com/esphome/esphome/pull/23218
+
+## OTA client retry transport with injected faults (#24224)
+
+`scripts/ota_fault_proxy/` tests the `espota2` client's UDP data phase and its choice of transport on a retry. The
+device keeps the base firmware; only the client tree changes. `proxy.py` is a TCP and UDP relay on `127.0.0.1` in
+front of the device's native OTA port (8266 on ESP8266, 3232 on ESP32). The client sends its UDP data phase to its TCP
+peer address, so the UDP passes the relay too. Device replies are never dropped.
+
+- `proxy.py --port LPORT --target DEVICE:PORT` faults: `--hold-first-reply 1.0` holds the device's first TCP reply
+  (the client picks UDP above 0.75 s and logs "a handshake reply took 1.xs"; connection 1 only unless `--hold-all`),
+  `--drop-large 200` drops client-to-device datagrams above 200 bytes (the probe passes, the data does not),
+  `--close-conn 2` closes the second TCP connection right after accept (a failure before the data phase), and
+  `--reset-at BYTES` resets both TCP sides once after BYTES client-to-device bytes (a TCP data-phase failure; pick
+  half the compressed size, which the device logs as `OTA begin: ... size=`). It prints HOLD, CLOSE and RESET events,
+  COUNTERS per connection and FINAL plus TOTALS (UDP forwarded and dropped) on SIGTERM.
+- `client.py LPORT IMAGE` runs `espota2.run_ota("127.0.0.1", LPORT, None, IMAGE)` from the tree on `PYTHONPATH` with
+  a timestamped DEBUG log and a `RESULT rc= secs=` line; `MAX_REACHED=N` overrides `EXTRA_UPLOAD_ATTEMPTS_REACHED` to
+  limit the retries of a control run.
+- `run.sh LABEL TREE DEVICE:PORT IMAGE SERIAL_LOG [proxy options]` runs one upload with a serial capture already
+  writing SERIAL_LOG, writes `LABEL-client.log`, `-proxy.log` and `-dev.log` in the current directory and prints a
+  summary. Give each board its own `LPORT` when two chains run at once, and wait about 25 s between runs so the board
+  rejoins Wi-Fi.
+- ESP-IDF needs `CONFIG_LWIP_TCPIP_CORE_LOCKING` (the default) for UDP OTA.
+- On a slow network the handshake replies can take 1 to 10 s, so a clean upload picks UDP by itself (most runs on an
+  ESP8266, about half on a C3); repeat the clean run until the client logs `Staying on TCP`.
+- During a UDP data phase that gets no data the device blocks its main loop for the whole 105 s timeout
+  (`esphome.ota took a long time for an operation`), so a reconnect in that time fails at the version response.
