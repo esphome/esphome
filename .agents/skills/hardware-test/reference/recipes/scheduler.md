@@ -94,7 +94,12 @@ builds that deadlock in the loop; they are rejected (logged) while a case runs o
   index, so the nested `set_timeout`'s cancel scan finds a reused item.
 - A cancelled timer below the heap top is freed only when it reaches the top or 5 cancels accumulate, so its
   destructor can run seconds late (all heads). With `App.set_loop_interval(5000)` a 2 s timer scheduled from such a
-  destructor fired up to one loop interval late.
+  destructor fired up to one loop interval late. `idle_loop_ms: 5000` runs only that check, 8 s after boot: ten
+  rounds of a 700 ms timer whose capture's destructor schedules a 2 s timer, each logged as
+  `IDLE mode=<m> n=<n> late_ms=<ms>`, then `IDLEDONE`. `idle_mode: 1` destroys the capture after its timer ran;
+  `idle_mode: 2` cancels a 10 s timer from `loop()` and also logs how long after the cancel the destructor ran. Like
+  the `rx` cases it needs #23428 on ESP32 and host: without it the first destructor deadlocks the loop (seen on a
+  dev host build right after `IDLE destructor ran ... after the cancel`).
 
 ## Heap low-water under MQTT bursts and boxed callbacks (#23428)
 
