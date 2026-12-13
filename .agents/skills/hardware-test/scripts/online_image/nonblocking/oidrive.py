@@ -415,12 +415,14 @@ async def flow_periodic() -> None:
     await D.call("seturl", which=2, url=u("c26.png"))
     if not await D.wait(m, r"OI[FE] c", 10):
         say("FAIL periodic: first c26 fetch never ended")
+    mp = D.mark()
     await D.call("periodic", enable=True)
     await asyncio.sleep(31)
     await D.call("periodic", enable=False)
     await asyncio.sleep(4)
     rs = reqs_since(t)
-    bad = not D.since(m, r"OIF c") or D.since(m, r"OIE c")
+    # a finish after the enable, so the first manual fetch cannot stand in for polling
+    bad = not D.since(mp, r"OIF c") or D.since(m, r"OIE c")
     say(
         ("FAIL " if bad else "")
         + f"periodic 30 s: requests {len(rs)} codes {[r['code'] for r in rs]} finished {len(D.since(m, r'OIF c'))} "
