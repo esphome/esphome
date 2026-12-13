@@ -15,7 +15,6 @@ from esphome.components.const import CONF_ON_SCAN_END, CONF_SCAN_PARAMETERS, CON
 from esphome.components.esp32 import (
     add_idf_sdkconfig_option,
     idf_version,
-    picolibc_task_stack_trim as picolibc_task_stack_trim,
     request_bluetooth,
     request_software_coexistence,
 )

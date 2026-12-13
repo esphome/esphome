@@ -55,3 +55,23 @@ def test_bluedroid_task_stacks(
     assert options["CONFIG_BT_BTU_TASK_STACK_SIZE"] == btu
     defines = {define.name for define in CORE.defines}
     assert ("USE_ESP32_PICOLIBC_STACK_TRIM" in defines) is (btc is not None)
+
+
+def test_riscv_stacks_without_trim(
+    generate_main: Callable[[str | Path], str],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The RISC-V sizes still apply once IDF drops its picolibc allowance."""
+    monkeypatch.setattr(
+        "esphome.components.esp32_ble.picolibc_task_stack_trim", lambda: 0
+    )
+    config = tmp_path / "test.yaml"
+    config.write_text(
+        f"esphome:\n  name: test\n\nesp32:\n  variant: esp32c3\n"
+        f"  framework: {PICOLIBC}\n\nesp32_ble_tracker: {{}}\n"
+    )
+    generate_main(config)
+    options = CORE.data[KEY_ESP32][KEY_SDKCONFIG_OPTIONS]
+    assert options["CONFIG_BT_BTC_TASK_STACK_SIZE"] == 2816
+    assert options["CONFIG_BT_BTU_TASK_STACK_SIZE"] == 4864
