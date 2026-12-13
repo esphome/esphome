@@ -635,12 +635,9 @@ void ESP32BLE::loop() {
     // Return the event to the pool
     this->ble_event_pool_.release(ble_event);
   } while (--budget != 0 && (ble_event = this->ble_events_.pop()) != nullptr);
-  // Stopped by the budget: run the next pass now, not after loop_interval; advertising waits for the
-  // queued connection events, and drops are reported on the pass that empties the queue
-  if (budget == 0) {
+  // Stopped by the budget: run the next pass now, not after loop_interval
+  if (budget == 0)
     App.wake_loop_threadsafe();
-    return;
-  }
 
   // Log dropped events - only reachable when events were processed.
   // Drops only occur when the queue is (nearly) full, and only this loop drains it,
@@ -649,6 +646,13 @@ void ESP32BLE::loop() {
   if (dropped > 0) {
     ESP_LOGW(TAG, "Dropped %u BLE events due to buffer overflow", dropped);
   }
+  // A budget-cut pass can leave queued connection events that cancel a pending advertising start,
+  // so advertising waits one pass for them, but no longer, so a sustained flood cannot starve it
+  if (budget == 0 && !this->advertising_deferred_) {
+    this->advertising_deferred_ = true;
+    return;
+  }
+  this->advertising_deferred_ = false;
   // After the events, so refreshes they trigger go out in this pass
   this->advertising_loop_();
 }
@@ -757,7 +761,7 @@ void ESP32BLE::gap_event_handler(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_pa
       enqueue_ble_event(event, param);
 #ifdef ESPHOME_ESP32_BLE_SCAN_WAKE_THRESHOLD
       // A consumer's batch is full: wake the loop instead of waiting out its sleep
-      if (queued + 1 == ESPHOME_ESP32_BLE_SCAN_WAKE_THRESHOLD)
+      if (queued + 1 >= ESPHOME_ESP32_BLE_SCAN_WAKE_THRESHOLD)
         App.wake_loop_threadsafe();
 #endif
       return;
