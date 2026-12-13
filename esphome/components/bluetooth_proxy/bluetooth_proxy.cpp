@@ -3,6 +3,7 @@
 #ifdef USE_BLUETOOTH_PROXY
 
 #include "esphome/components/api/api_server.h"
+#include "esphome/components/ble_device_base/ble_device.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 #include "esphome/core/macros.h"
