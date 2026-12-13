@@ -1,6 +1,10 @@
 // Host stand-ins for the platform hooks wifi_component.cpp calls, so the retry logic links and runs in a gtest.
 #include "host_hooks.h"
 
+#include <cstdio>
+
+#include "esphome/core/string_ref.h"
+
 #ifdef USE_WIFI
 
 namespace esphome::wifi {
