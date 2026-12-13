@@ -1,0 +1,8 @@
+esphome:
+  name: test
+
+esp32:
+  board: esp32dev
+  partitions: partition_labels.csv
+  framework:
+    type: esp-idf

@@ -57,11 +57,10 @@ FINAL_VALIDATE_SCHEMA = require_background_correction_button(CONF_CALIBRATION)
 
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_LD2410_ID])
-    binary_sensors = binary_sensor.sub_binary_sensors(config)
-    await binary_sensors(CONF_HAS_TARGET, hub.set_target_binary_sensor)
-    await binary_sensors(CONF_HAS_MOVING_TARGET, hub.set_moving_target_binary_sensor)
-    await binary_sensors(CONF_HAS_STILL_TARGET, hub.set_still_target_binary_sensor)
-    await binary_sensors(
-        CONF_OUT_PIN_PRESENCE_STATUS, hub.set_out_pin_presence_status_binary_sensor
+    await binary_sensor.sub_binary_sensors(config, hub=hub).each(
+        CONF_HAS_TARGET,
+        CONF_HAS_MOVING_TARGET,
+        CONF_HAS_STILL_TARGET,
+        CONF_OUT_PIN_PRESENCE_STATUS,
+        CONF_CALIBRATION,
     )
-    await binary_sensors(CONF_CALIBRATION, hub.set_calibration_binary_sensor)

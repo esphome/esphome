@@ -49,13 +49,10 @@ CONFIG_SCHEMA = cv.Schema(
 
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_FUSB302B_ID])
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_VOLTAGE, hub.set_voltage_sensor)
-    await sensors(CONF_CURRENT, hub.set_current_sensor)
+    sensors = sensor.sub_sensors(config, hub=hub)
+    await sensors.each(CONF_VOLTAGE, CONF_CURRENT)
     if any(
         key in config for key in (CONF_MAX_VOLTAGE, CONF_MAX_CURRENT, CONF_MAX_POWER)
     ):
         cg.add_define("USE_FUSB302B_SOURCE_INFO")
-    await sensors(CONF_MAX_VOLTAGE, hub.set_max_voltage_sensor)
-    await sensors(CONF_MAX_CURRENT, hub.set_max_current_sensor)
-    await sensors(CONF_MAX_POWER, hub.set_max_power_sensor)
+    await sensors.each(CONF_MAX_VOLTAGE, CONF_MAX_CURRENT, CONF_MAX_POWER)

@@ -17,12 +17,10 @@
 
 namespace esphome::fastled_base {
 
-class FastLEDLightOutput final : public light::AddressableLight {
+class FastLEDLightOutput final : public light::BufferedAddressableLight {
  public:
   /// Only for custom effects: Get the internal controller.
   CLEDController *get_controller() const { return this->controller_; }
-
-  inline int32_t size() const override { return this->num_leds_; }
 
   /// A static block from code generation: 3 color bytes and 1 effect byte per LED
   void set_buffer(uint8_t *buffer, int num_leds) { this->internal_accessor_.set_buffer(buffer, num_leds); }
@@ -203,6 +201,7 @@ class FastLEDLightOutput final : public light::AddressableLight {
 
   // ========== INTERNAL METHODS ==========
   // (In most use cases you won't need these)
+  // Always RGB: a constant, where the base reads it from the channel colors
   light::LightTraits get_traits() override {
     auto traits = light::LightTraits();
     traits.set_supported_color_modes({light::ColorMode::RGB});
@@ -213,16 +212,14 @@ class FastLEDLightOutput final : public light::AddressableLight {
   void write_state(light::LightState *state) override;
   float get_setup_priority() const override { return setup_priority::HARDWARE; }
 
-  void clear_effect_data() override { this->internal_accessor_.clear_effect_data(this->size()); }
-
  protected:
-  light::CorrectedBufferColorAccessor internal_accessor_{
-      nullptr, nullptr, {offsetof(CRGB, r), offsetof(CRGB, g), offsetof(CRGB, b)}, &this->correction_};
   CLEDController *controller_{nullptr};
-  int num_leds_{0};
   uint32_t last_refresh_{0};
   optional<uint32_t> max_refresh_rate_{};
 };
+
+// BufferedAddressableLight defaults to this channel order
+static_assert(offsetof(CRGB, r) == 0 && offsetof(CRGB, g) == 1 && offsetof(CRGB, b) == 2);
 
 }  // namespace esphome::fastled_base
 

@@ -115,7 +115,7 @@ _METER_NUMBER_SCHEMA = number.number_schema(
 
 TARGET_SCHEMA = cv.Schema(
     {
-        **{cv.Optional(key): _TARGET_AXIS_SCHEMA for key in (CONF_X, CONF_Y, CONF_Z)},
+        **cv.indexed_keys((CONF_X, CONF_Y, CONF_Z), _TARGET_AXIS_SCHEMA),
         cv.Optional(CONF_DOPPLER_INDEX): sensor.sensor_schema(
             accuracy_decimals=0,
             filters=sensor.TIMEOUT_THROTTLE_FILTERS,
@@ -132,8 +132,8 @@ AREA_SCHEMA = cv.Schema(
     {cv.Optional(key): _METER_SENSOR_SCHEMA for key, _ in _AREA_AXES}
 )
 
-_TARGET_KEYS = tuple(f"target_{i + 1}" for i in range(MAX_TARGETS))
-_DETECTION_AREA_KEYS = tuple(f"detection_area_{i}" for i in range(AREA_COUNT))
+_TARGET_KEYS = cv.numbered_keys("target_{}", MAX_TARGETS)
+_DETECTION_AREA_KEYS = cv.numbered_keys("detection_area_{}", AREA_COUNT, start=0)
 
 
 def _hub_has(domain: str, key: str, hub_id_key: str, hub_id: ID) -> bool:
@@ -161,14 +161,8 @@ def sensor_schema(
                 ),
             }
         )
-        .extend({cv.Optional(key): TARGET_SCHEMA for key in _TARGET_KEYS})
-        .extend(
-            {
-                cv.Optional(f"{kind}_area_{i}"): AREA_SCHEMA
-                for kind in area_kinds
-                for i in range(AREA_COUNT)
-            }
-        )
+        .extend(cv.indexed_keys(_TARGET_KEYS, TARGET_SCHEMA))
+        .extend(cv.indexed_keys(area_id_options(area_kinds), AREA_SCHEMA))
     )
 
 
@@ -177,22 +171,18 @@ async def sensor_to_code(
 ) -> None:
     hub = await cg.get_variable(config[hub_id_key])
 
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_TARGET_COUNT, hub.set_target_count_sensor)
-    await sensors(CONF_POINT_COUNT, hub.set_point_count_sensor)
+    sensors = sensor.sub_sensors(config, hub=hub)
+    await sensors.each(CONF_TARGET_COUNT, CONF_POINT_COUNT)
 
-    target_setters = (
-        (CONF_X, hub.set_target_x_sensor),
-        (CONF_Y, hub.set_target_y_sensor),
-        (CONF_Z, hub.set_target_z_sensor),
-        (CONF_DOPPLER_INDEX, hub.set_target_dop_idx_sensor),
-        (CONF_CLUSTER_ID, hub.set_target_cluster_id_sensor),
+    await sensors.indexed(
+        _TARGET_KEYS,
+        CONF_X,
+        CONF_Y,
+        CONF_Z,
+        CONF_DOPPLER_INDEX,
+        CONF_CLUSTER_ID,
+        prefix="target",
     )
-    for i, target_key in enumerate(_TARGET_KEYS):
-        if target_config := config.get(target_key):
-            for key, setter in target_setters:
-                if conf := target_config.get(key):
-                    cg.add(setter(i, await sensor.new_sensor(conf)))
 
     used_kinds = 0
     for kind_index, kind in enumerate(area_kinds):
@@ -219,10 +209,9 @@ def binary_sensor_schema(hub_class: MockObjClass, hub_id_key: str) -> cv.Schema:
         {
             cv.GenerateID(hub_id_key): cv.use_id(hub_class),
             cv.Optional(CONF_TARGET): _OCCUPANCY_SCHEMA,
-            **{
-                cv.Optional(key): _OCCUPANCY_SCHEMA
-                for key in (*_TARGET_KEYS, *_DETECTION_AREA_KEYS)
-            },
+            **cv.indexed_keys(
+                (*_TARGET_KEYS, *_DETECTION_AREA_KEYS), _OCCUPANCY_SCHEMA
+            ),
         }
     )
 
@@ -230,16 +219,10 @@ def binary_sensor_schema(hub_class: MockObjClass, hub_id_key: str) -> cv.Schema:
 async def binary_sensor_to_code(config: ConfigType, hub_id_key: str) -> None:
     hub = await cg.get_variable(config[hub_id_key])
 
-    sensors = binary_sensor.sub_binary_sensors(config)
-    await sensors(CONF_TARGET, hub.set_presence_binary_sensor)
-
-    for keys, setter in (
-        (_TARGET_KEYS, hub.set_target_presence_binary_sensor),
-        (_DETECTION_AREA_KEYS, hub.set_area_presence_binary_sensor),
-    ):
-        for i, key in enumerate(keys):
-            if conf := config.get(key):
-                cg.add(setter(i, await binary_sensor.new_binary_sensor(conf)))
+    sensors = binary_sensor.sub_binary_sensors(config, hub=hub)
+    await sensors(CONF_TARGET)
+    await sensors.indexed(_TARGET_KEYS, prefix="target_presence")
+    await sensors.indexed(_DETECTION_AREA_KEYS, prefix="area_presence")
 
 
 def text_sensor_schema(hub_class: MockObjClass, hub_id_key: str) -> cv.Schema:
@@ -258,9 +241,9 @@ def text_sensor_schema(hub_class: MockObjClass, hub_id_key: str) -> cv.Schema:
 
 async def text_sensor_to_code(config: ConfigType, hub_id_key: str) -> None:
     hub = await cg.get_variable(config[hub_id_key])
-    sensors = text_sensor.sub_text_sensors(config)
-    await sensors(CONF_WORK_MODE, hub.set_work_mode_text_sensor)
-    await sensors(CONF_OTA_VERSION, hub.set_ota_version_text_sensor)
+    await text_sensor.sub_text_sensors(config, hub=hub).each(
+        CONF_WORK_MODE, CONF_OTA_VERSION
+    )
 
 
 def number_schema(
@@ -331,7 +314,6 @@ async def number_to_code(config: ConfigType, hub_id_key: str) -> SubEntities:
     numbers = number.sub_numbers(config, parent=hub)
     await numbers(
         CONF_HOLD_DELAY,
-        hub.set_hold_delay_number,
         min_value=0,
         max_value=65535,
         step=1,
@@ -343,12 +325,11 @@ async def number_to_code(config: ConfigType, hub_id_key: str) -> SubEntities:
         "step": 0.1,
         **NUMBER_CONTROL,
     }
-    await numbers(CONF_Z_MIN, hub.set_z_min_number, **meters)
-    await numbers(CONF_Z_MAX, hub.set_z_max_number, **meters)
+    await numbers(CONF_Z_MIN, **meters)
+    await numbers(CONF_Z_MAX, **meters)
     # 0x0205 is a uint32 of ms with no documented maximum; cap it at a minute
     await numbers(
         CONF_LOW_POWER_SLEEP_TIME,
-        hub.set_low_power_sleep_number,
         min_value=0,
         max_value=60000,
         step=100,
@@ -367,27 +348,25 @@ async def number_to_code(config: ConfigType, hub_id_key: str) -> SubEntities:
 
 
 def select_schema(
-    hub_class: MockObjClass, hub_id_key: str, *, extra: dict[Any, Any] | None = None
+    hub_class: MockObjClass, hub_id_key: str, *, extra_keys: tuple[str, ...] = ()
 ) -> cv.Schema:
-    return (
-        cv.Schema(
-            {
-                cv.GenerateID(hub_id_key): cv.use_id(hub_class),
-                cv.Optional(CONF_SENSITIVITY): select.select_schema(
+    return cv.Schema(
+        {
+            cv.GenerateID(hub_id_key): cv.use_id(hub_class),
+            **cv.indexed_keys(
+                (
+                    CONF_SENSITIVITY,
+                    CONF_TRIGGER_SPEED,
+                    CONF_INSTALLATION_MODE,
+                    CONF_AREA_ID,
+                    *extra_keys,
+                ),
+                select.select_schema(
                     select.ApplySelect, entity_category=ENTITY_CATEGORY_CONFIG
                 ),
-                cv.Optional(CONF_TRIGGER_SPEED): select.select_schema(
-                    select.ApplySelect, entity_category=ENTITY_CATEGORY_CONFIG
-                ),
-                cv.Optional(CONF_INSTALLATION_MODE): select.select_schema(
-                    select.ApplySelect, entity_category=ENTITY_CATEGORY_CONFIG
-                ),
-                cv.Optional(CONF_AREA_ID): select.select_schema(
-                    select.ApplySelect, entity_category=ENTITY_CATEGORY_CONFIG
-                ),
-            }
-        )
-    ).extend(extra or {})
+            ),
+        }
+    )
 
 
 SELECT_CONTROL: dict[str, str] = {
@@ -405,25 +384,21 @@ async def select_to_code(
     selects = select.sub_selects(config, parent=hub)
     await selects(
         CONF_SENSITIVITY,
-        hub.set_sensitivity_select,
         options=["low", "medium", "high"],
         **SELECT_CONTROL,
     )
     await selects(
         CONF_TRIGGER_SPEED,
-        hub.set_trigger_speed_select,
         options=["slow", "medium", "fast"],
         **SELECT_CONTROL,
     )
     await selects(
         CONF_INSTALLATION_MODE,
-        hub.set_installation_select,
         options=["top", "side"],
         **SELECT_CONTROL,
     )
     await selects(
         CONF_AREA_ID,
-        hub.set_area_id_select,
         options=area_id_options(area_kinds),
         **SELECT_CONTROL,
     )
@@ -477,8 +452,8 @@ SWITCH_CONTROL: dict[str, str] = {
 async def switch_to_code(config: ConfigType, hub_id_key: str) -> None:
     hub = await cg.get_variable(config[hub_id_key])
     switches = switch.sub_switches(config, parent=hub)
-    await switches(CONF_POINT_CLOUD, hub.set_point_cloud_switch, **SWITCH_CONTROL)
-    await switches(CONF_TARGET_DISPLAY, hub.set_target_display_switch, **SWITCH_CONTROL)
+    await switches(CONF_POINT_CLOUD, **SWITCH_CONTROL)
+    await switches(CONF_TARGET_DISPLAY, **SWITCH_CONTROL)
 
 
 CONFIG_BUTTON_SCHEMA = button.button_schema(

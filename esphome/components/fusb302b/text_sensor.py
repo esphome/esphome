@@ -37,19 +37,14 @@ CONFIG_SCHEMA = cv.Schema(
 
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_FUSB302B_ID])
-    text_sensors = text_sensor.sub_text_sensors(config)
-    await text_sensors(CONF_CONTRACT, hub.set_contract_text_sensor)
-    for var, capacity in (
-        (
-            await text_sensors(
-                CONF_SOURCE_CAPABILITIES, hub.set_source_capabilities_text_sensor
-            ),
-            255,
-        ),
-        (await text_sensors(CONF_CHARGER, hub.set_charger_text_sensor), 255),
-        (await text_sensors(CONF_POWER_SHARING, hub.set_power_sharing_text_sensor), 16),
+    text_sensors = text_sensor.sub_text_sensors(config, hub=hub)
+    await text_sensors(CONF_CONTRACT)
+    for key, capacity in (
+        (CONF_SOURCE_CAPABILITIES, 255),
+        (CONF_CHARGER, 255),
+        (CONF_POWER_SHARING, 16),
     ):
-        if var is not None:
+        if (var := await text_sensors(key)) is not None:
             cg.add_define("USE_FUSB302B_SOURCE_INFO")
             cg.add(var.reserve_state(capacity))
     if CONF_CHARGER in config:

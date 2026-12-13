@@ -43,6 +43,4 @@ async def to_code(config: ConfigType) -> None:
 
     xiaomi_ble.setup_xiaomi_device(var, config)
 
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_TABLET, var.set_tablet_sensor)
-    await sensors(CONF_BATTERY_LEVEL, var.set_battery_level_sensor)
+    await sensor.sub_sensors(config, hub=var).each(CONF_TABLET, CONF_BATTERY_LEVEL)
