@@ -173,28 +173,25 @@ void LightState::apply_effect_and_transformer_() {
 #endif
 
     if (finished) {
+      {
 #ifdef USE_LIGHT_CALLER_ID
-      const LightCallerId previous_call_caller_id = this->call_caller_id_;
-      const bool previous_call_caller_id_active = this->call_caller_id_active_;
-      this->call_caller_id_ = this->transformer_caller_id_;
-      this->call_caller_id_active_ = true;
+        CallerIdScope caller_id_scope(*this, this->transformer_caller_id_);
 #endif
-      // if the transition has written directly to the output, current_values is outdated, so update it
-      this->current_values = this->transformer_->get_target_values();
-      this->transformer_->stop();
-      this->is_transformer_active_ = false;
-      this->transformer_ = nullptr;
+        // if the transition has written directly to the output, current_values is outdated, so update it
+        this->current_values = this->transformer_->get_target_values();
+        this->transformer_->stop();
+        this->is_transformer_active_ = false;
+        this->transformer_ = nullptr;
 #ifdef USE_LIGHT_TRANSITION_PUBLISH_INTERVAL
-      if (this->transition_publish_enabled_) {
-        // Report the end state from remote_values; a flash's stop() left publishing to us
-        this->transition_publish_enabled_ = false;
-        this->publish_state();
-      }
+        if (this->transition_publish_enabled_) {
+          // Report the end state from remote_values; a flash's stop() left publishing to us
+          this->transition_publish_enabled_ = false;
+          this->publish_state();
+        }
 #endif
-      this->target_state_reached_callback_.call();
+        this->target_state_reached_callback_.call();
+      }
 #ifdef USE_LIGHT_CALLER_ID
-      this->call_caller_id_ = previous_call_caller_id;
-      this->call_caller_id_active_ = previous_call_caller_id_active;
       if (this->transformer_ == nullptr)
         this->transformer_caller_id_ = LightCallerId::LIGHT_CALLER_ID_NONE;
 #endif
@@ -220,18 +217,11 @@ bool LightState::set_external_state(const LightColorValues &values) {
     return false;
   }
 #ifdef USE_LIGHT_CALLER_ID
-  const LightCallerId previous_call_caller_id = this->call_caller_id_;
-  const bool previous_call_caller_id_active = this->call_caller_id_active_;
-  this->call_caller_id_ = LightCallerId::LIGHT_CALLER_ID_NONE;
-  this->call_caller_id_active_ = true;
+  CallerIdScope caller_id_scope(*this, LightCallerId::LIGHT_CALLER_ID_NONE);
 #endif
   const bool had_effect = this->active_effect_index_ != 0;
   this->stop_effect_();  // schedules no write, unlike a call that sets effect 0
   if (!had_effect && values == this->remote_values && values == this->current_values) {
-#ifdef USE_LIGHT_CALLER_ID
-    this->call_caller_id_ = previous_call_caller_id;
-    this->call_caller_id_active_ = previous_call_caller_id_active;
-#endif
     return true;  // nothing new to tell
   }
   this->current_values = values;
@@ -240,10 +230,6 @@ bool LightState::set_external_state(const LightColorValues &values) {
   // automation run by the publish may change the light again, and its own call reports that
   this->target_state_reached_callback_.call();
   this->publish_state();
-#ifdef USE_LIGHT_CALLER_ID
-  this->call_caller_id_ = previous_call_caller_id;
-  this->call_caller_id_active_ = previous_call_caller_id_active;
-#endif
   return true;
 }
 
