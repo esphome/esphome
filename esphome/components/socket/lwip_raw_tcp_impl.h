@@ -120,6 +120,8 @@ class LWIPRawImpl : public LWIPRawCommon {
   // A stale read at worst delays processing by one loop tick; the actual I/O in
   // read() holds the lwip lock and re-checks properly. See esphome#10681.
   bool ready() const { return this->rx_buf_ != nullptr || this->rx_closed_ || this->pcb_ == nullptr; }
+  /// See all_sent_acked() in socket.h; not tracked for raw TCP, so callers stop at their own limit.
+  bool all_sent_acked() const { return false; }
 
   // No lock needed — only called during setup before callbacks are registered.
   // A stale pcb_ read is benign (returns ECONNRESET, which the caller handles).
