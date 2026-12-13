@@ -69,10 +69,17 @@ template<typename T, typename U> void ZigbeeAttributeBase::add_attr(uint8_t attr
 }
 
 template<typename T> void ZigbeeAttributeBase::set_attr(const T &value) {
-  if constexpr (std::is_same<T, std::string>::value) {
-    get_zcl_string(value.c_str(), this->max_size_, static_cast<uint8_t *>(this->value_p_));
-  } else if constexpr ((std::is_convertible<T, const char *>::value)) {
-    get_zcl_string(value, this->max_size_, static_cast<uint8_t *>(this->value_p_));
+  if constexpr ((std::is_same<T, std::string>::value) || (std::is_convertible<T, const char *>::value)) {
+    if (this->attr_type_ != EZB_ZCL_ATTR_TYPE_STRING) {
+      // not a valid type for a non-string attribute
+      this->status_set_error(LOG_STR("Set non-string type attribute needs to be called with a numeric value"));
+      return;
+    }
+    if constexpr (std::is_same<T, std::string>::value) {
+      get_zcl_string(value.c_str(), this->max_size_, static_cast<uint8_t *>(this->value_p_));
+    } else {
+      get_zcl_string(value, this->max_size_, static_cast<uint8_t *>(this->value_p_));
+    }
   } else {
     if (this->attr_type_ == EZB_ZCL_ATTR_TYPE_STRING) {
       // not a valid type for a string attribute
@@ -82,7 +89,6 @@ template<typename T> void ZigbeeAttributeBase::set_attr(const T &value) {
     }
     *static_cast<T *>(this->value_p_) = value;
   }
-  this->status_clear_error();
   this->set_attr_requested_ = true;
   this->enable_loop();
 }

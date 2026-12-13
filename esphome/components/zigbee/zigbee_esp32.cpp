@@ -50,7 +50,7 @@ void get_zcl_string(const char *str, uint8_t max_size, uint8_t *storage) {
     memcpy(storage + 1, str, zcl_str_size);  // NOLINT(bugprone-not-null-terminated-result)
   }
   if (strlen(str) > zcl_str_size) {
-    ESP_LOGW("String %s truncated to %s", str, storage);
+    ESP_LOGW(TAG, "String '%s' truncated to %u bytes", str, (unsigned) zcl_str_size);
   }
 }
 
