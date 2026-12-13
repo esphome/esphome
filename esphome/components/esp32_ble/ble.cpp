@@ -54,8 +54,7 @@ namespace esphome::esp32_ble {
 
 ESPHOME_LOG_TAG(TAG, "esp32_ble");
 
-// Handlers log to the UART synchronously at VERY_VERBOSE, slower than the stack refills the queue
-static constexpr bool BOUND_EVENT_DRAIN = ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_VERY_VERBOSE;
+// Handlers can be slower than the stack refills the queue (VERY_VERBOSE UART logs, heavy GATT traffic)
 static constexpr uint8_t MAX_EVENTS_PER_LOOP = 32;
 // Scan results stop here, about to overflow, so scan complete, connection and GATT events still fit
 static constexpr uint8_t SCAN_RESULT_QUEUE_LIMIT = MAX_BLE_QUEUE_SIZE - 1 - 4;
@@ -637,9 +636,9 @@ void ESP32BLE::loop() {
     }
     // Return the event to the pool
     this->ble_event_pool_.release(ble_event);
-  } while ((!BOUND_EVENT_DRAIN || --budget != 0) && (ble_event = this->ble_events_.pop()) != nullptr);
+  } while (--budget != 0 && (ble_event = this->ble_events_.pop()) != nullptr);
   // Stopped by the budget: run the next pass now, not after loop_interval
-  if (BOUND_EVENT_DRAIN && budget == 0)
+  if (budget == 0)
     App.wake_loop_threadsafe();
 
   // Log dropped events - only reachable when events were processed.
