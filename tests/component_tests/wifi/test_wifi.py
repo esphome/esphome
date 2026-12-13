@@ -24,6 +24,8 @@ from tests.component_tests.types import SetCoreConfigCallable
     ("variant", "wifi", "error"),
     [
         ("esp32c5", {"ssid": "test", "band_mode": "AUTO"}, None),
+        ("esp32c5", {"ap": {}, "dpp": {}}, None),
+        ("esp32c5", {"ap": {}}, "requires a station network or WiFi provisioning"),
         (
             "esp32c5",
             {"ssid": "test", "band_mode": "2.4GHZ"},

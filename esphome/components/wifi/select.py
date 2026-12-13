@@ -5,7 +5,14 @@ from esphome.const import ENTITY_CATEGORY_CONFIG
 import esphome.final_validate as fv
 from esphome.types import ConfigType
 
-from . import CONF_BAND_MODE, DOMAIN, WIFI_5GHZ_VARIANTS, WIFI_BAND_MODES, WiFiComponent
+from . import (
+    CONF_BAND_MODE,
+    DOMAIN,
+    WIFI_5GHZ_VARIANTS,
+    WIFI_BAND_MODES,
+    WiFiComponent,
+    wifi_stays_ap_only,
+)
 
 DEPENDENCIES = ["wifi"]
 CONF_WIFI_ID = "wifi_id"
@@ -29,6 +36,11 @@ def _validate_band_mode(config: ConfigType) -> ConfigType:
     wifi = fv.get_declaring_config(config[CONF_WIFI_ID])
     if wifi.get(CONF_BAND_MODE, "AUTO") != "AUTO":
         raise cv.Invalid("The band mode select requires wifi.band_mode: AUTO")
+    # The band is applied when the station starts
+    if wifi_stays_ap_only(wifi, fv.full_config.get()):
+        raise cv.Invalid(
+            "The band mode select requires a station network or WiFi provisioning"
+        )
     return config
 
 
