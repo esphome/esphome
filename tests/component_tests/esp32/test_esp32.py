@@ -36,6 +36,7 @@ from esphome.components.esp32 import (
     _reconcile_network_sdkconfig,
     _reconcile_unused_idf_features,
     _reconcile_vfs_fatfs_sdkconfig,
+    _trim_picolibc_task_stacks,
     _user_sdkconfig_wants_tls,
     allow_insecure_tls,
     idf_private_headers_cmake,
@@ -3550,3 +3551,43 @@ def test_idf_private_headers_cmake() -> None:
     assert '"$<TARGET_PROPERTY:${esphome_idf_lib},INCLUDE_DIRECTORIES>"' in cmake
     assert "USE_X_HEADERS)" in cmake
     assert r'EXCLUDE REGEX "/esphome/components/x/y\\.c$"' in cmake
+
+
+_TRIMMED_STACKS = {
+    "CONFIG_ESP_SYSTEM_EVENT_TASK_STACK_SIZE": 1792,
+    "CONFIG_LWIP_TCPIP_TASK_STACK_SIZE": 2560,
+    "CONFIG_ESP_TIMER_TASK_STACK_SIZE": 3072,
+}
+
+
+@pytest.mark.parametrize(
+    ("idf", "preset", "expected"),
+    [
+        pytest.param(_IDF61, {}, _TRIMMED_STACKS, id="picolibc_trimmed"),
+        pytest.param(_IDF5, {}, {}, id="idf5_newlib_untouched"),
+        pytest.param(
+            _IDF61,
+            {"CONFIG_LIBC_NEWLIB": RawSdkconfigValue("y")},
+            {"CONFIG_LIBC_NEWLIB": RawSdkconfigValue("y")},
+            id="newlib_chosen_untouched",
+        ),
+        pytest.param(
+            _IDF61,
+            {"CONFIG_ESP_SYSTEM_EVENT_TASK_STACK_SIZE": 4096},
+            _TRIMMED_STACKS | {"CONFIG_ESP_SYSTEM_EVENT_TASK_STACK_SIZE": 4096},
+            id="size_already_set_kept",
+        ),
+    ],
+)
+def test_trim_picolibc_task_stacks(
+    idf: cv.Version, preset: dict[str, Any], expected: dict[str, Any]
+) -> None:
+    """Picolibc builds drop IDF's 512 B newlib printf allowance; set sizes win."""
+    CORE.data[KEY_ESP32] = {
+        KEY_IDF_VERSION: idf,
+        KEY_SDKCONFIG_OPTIONS: dict(preset),
+    }
+
+    _trim_picolibc_task_stacks()
+
+    assert CORE.data[KEY_ESP32][KEY_SDKCONFIG_OPTIONS] == expected

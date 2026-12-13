@@ -2939,6 +2939,25 @@ async def _set_libc_picolibc_newlib_compat() -> None:
     )
 
 
+# IDF 6 still adds newlib's 512 B printf allowance (TASK_EXTRA_STACK_SIZE in esp_task.h)
+# on picolibc, which needs less; remove once IDF drops it there
+_PICOLIBC_TASK_STACK_SIZES = {
+    "CONFIG_ESP_SYSTEM_EVENT_TASK_STACK_SIZE": 2304 - 512,
+    "CONFIG_LWIP_TCPIP_TASK_STACK_SIZE": 3072 - 512,
+    "CONFIG_ESP_TIMER_TASK_STACK_SIZE": 3584 - 512,
+}
+
+
+def _trim_picolibc_task_stacks() -> None:
+    """Lower the IDF task stacks by the newlib allowance on picolibc builds."""
+    if idf_version() < cv.Version(6, 0, 0) or is_idf_sdkconfig_option_enabled(
+        "CONFIG_LIBC_NEWLIB"
+    ):
+        return
+    for name, size in _PICOLIBC_TASK_STACK_SIZES.items():
+        set_idf_sdkconfig_default(name, size)
+
+
 @coroutine_with_priority(CoroPriority.FINAL)
 async def _apply_nvs_cache_in_psram(explicit: bool) -> None:
     """Keep the NVS cache in PSRAM unless NVS encryption is on, however it was enabled."""
@@ -4120,6 +4139,7 @@ async def to_code(config):
 
     for name, value in conf[CONF_SDKCONFIG_OPTIONS].items():
         add_idf_sdkconfig_option(name, RawSdkconfigValue(value))
+    _trim_picolibc_task_stacks()
     # A bundle forced on through sdkconfig_options is a request like any other,
     # so it still gets the CMN variant pinned.
     if conf[CONF_SDKCONFIG_OPTIONS].get("CONFIG_MBEDTLS_CERTIFICATE_BUNDLE") == "y":
