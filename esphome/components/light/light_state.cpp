@@ -174,7 +174,8 @@ void LightState::apply_effect_and_transformer_() {
 
     if (finished) {
 #ifdef USE_LIGHT_CALLER_ID
-      const uint32_t caller_id_generation = this->transformer_caller_id_generation_;
+      const LightCallerId previous_call_caller_id = this->call_caller_id_;
+      this->call_caller_id_ = this->transformer_caller_id_;
 #endif
       // if the transition has written directly to the output, current_values is outdated, so update it
       this->current_values = this->transformer_->get_target_values();
@@ -190,7 +191,9 @@ void LightState::apply_effect_and_transformer_() {
 #endif
       this->target_state_reached_callback_.call();
 #ifdef USE_LIGHT_CALLER_ID
-      this->clear_caller_id_(caller_id_generation);
+      this->call_caller_id_ = previous_call_caller_id;
+      if (this->transformer_ == nullptr)
+        this->transformer_caller_id_ = LightCallerId::LIGHT_CALLER_ID_NONE;
 #endif
 
       // Disable loop if idle (no transformer and no effect)
@@ -214,13 +217,14 @@ bool LightState::set_external_state(const LightColorValues &values) {
     return false;
   }
 #ifdef USE_LIGHT_CALLER_ID
-  const uint32_t caller_id_generation = this->set_caller_id_(0);
+  const LightCallerId previous_call_caller_id = this->call_caller_id_;
+  this->call_caller_id_ = LightCallerId::LIGHT_CALLER_ID_NONE;
 #endif
   const bool had_effect = this->active_effect_index_ != 0;
   this->stop_effect_();  // schedules no write, unlike a call that sets effect 0
   if (!had_effect && values == this->remote_values && values == this->current_values) {
 #ifdef USE_LIGHT_CALLER_ID
-    this->clear_caller_id_(caller_id_generation);
+    this->call_caller_id_ = previous_call_caller_id;
 #endif
     return true;  // nothing new to tell
   }
@@ -231,7 +235,7 @@ bool LightState::set_external_state(const LightColorValues &values) {
   this->target_state_reached_callback_.call();
   this->publish_state();
 #ifdef USE_LIGHT_CALLER_ID
-  this->clear_caller_id_(caller_id_generation);
+  this->call_caller_id_ = previous_call_caller_id;
 #endif
   return true;
 }
@@ -423,7 +427,7 @@ void LightState::stop_effect_() {
 void LightState::start_transition_(const LightColorValues &target, uint32_t length, bool set_remote_values) {
   this->transformer_ = this->output_->create_default_transition();
 #ifdef USE_LIGHT_CALLER_ID
-  this->transformer_caller_id_generation_ = this->caller_id_generation_;
+  this->transformer_caller_id_ = this->call_caller_id_;
 #endif
   this->transformer_->setup(this->current_values, target, length);
   this->set_transformer_remote_values_(target, set_remote_values);
@@ -440,7 +444,7 @@ void LightState::start_flash_(const LightColorValues &target, uint32_t length, b
 
   this->transformer_ = make_unique<LightFlashTransformer>(*this);
 #ifdef USE_LIGHT_CALLER_ID
-  this->transformer_caller_id_generation_ = this->caller_id_generation_;
+  this->transformer_caller_id_ = this->call_caller_id_;
 #endif
   this->transformer_->setup(end_colors, target, length);
   this->set_transformer_remote_values_(target, set_remote_values);

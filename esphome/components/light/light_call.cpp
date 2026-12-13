@@ -79,7 +79,8 @@ void LightCall::perform() {
   // Any call counts as newer, even one that changes nothing
   this->parent_->called_ = true;
 #ifdef USE_LIGHT_CALLER_ID
-  const uint32_t caller_id_generation = this->parent_->set_caller_id_(this->caller_id_);
+  const LightCallerId previous_call_caller_id = this->parent_->call_caller_id_;
+  this->parent_->call_caller_id_ = this->caller_id_;
 #endif
   const bool publish = this->get_publish_();
 
@@ -183,10 +184,7 @@ void LightCall::perform() {
     this->parent_->save_remote_values_();
   }
 #ifdef USE_LIGHT_CALLER_ID
-  if (this->parent_->transformer_ == nullptr ||
-      this->parent_->transformer_caller_id_generation_ != caller_id_generation) {
-    this->parent_->clear_caller_id_(caller_id_generation);
-  }
+  this->parent_->call_caller_id_ = previous_call_caller_id;
 #endif
 }
 

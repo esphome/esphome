@@ -1,6 +1,7 @@
 #pragma once
 
 #include "light_color_values.h"
+#include "light_caller_id.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/string_ref.h"
 
@@ -18,14 +19,9 @@ class LightTraits;
  *
  * Light state changes are tracked using a bitfield flags_ to minimize memory usage.
  * Each possible light property has a flag indicating whether it has been set.
- * This design keeps LightCall at ~60 bytes to minimize heap fragmentation on
+ * This design keeps LightCall at ~56 bytes to minimize heap fragmentation on
  * ESP8266 and other memory-constrained devices.
  */
-
-// Caller IDs
-#ifdef USE_LIGHT_CALLER_ID
-static constexpr uint8_t ZIGBEE_CALLER_ID = 1;
-#endif
 
 class LightCall {
  public:
@@ -154,7 +150,7 @@ class LightCall {
   LightCall &set_save(bool save);
 #ifdef USE_LIGHT_CALLER_ID
   /// Set the caller ID carried with the resulting light values.
-  LightCall &set_caller_id(uint8_t caller_id) {
+  LightCall &set_caller_id(LightCallerId caller_id) {
     this->caller_id_ = caller_id;
     return *this;
   }
@@ -258,7 +254,7 @@ class LightCall {
   uint32_t flash_length_;
   uint32_t effect_;
 #ifdef USE_LIGHT_CALLER_ID
-  uint8_t caller_id_{0};
+  LightCallerId caller_id_{LightCallerId::LIGHT_CALLER_ID_NONE};
 #endif
   ESPHOME_LIGHT_UNIT_FIELDS_UNION();
   float color_temperature_;

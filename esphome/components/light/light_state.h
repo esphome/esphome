@@ -6,6 +6,7 @@
 #include "esphome/core/preferences.h"
 #include "esphome/core/string_ref.h"
 #include "light_call.h"
+#include "light_caller_id.h"
 #include "esp_color_correction.h"
 #include "light_color_values.h"
 #include "light_effect.h"
@@ -104,7 +105,11 @@ class LightState : public EntityBase, public Component {
   LightCall make_call();
 #ifdef USE_LIGHT_CALLER_ID
   /// Return the caller ID associated with the current call or active transition.
-  uint8_t get_caller_id() const { return this->caller_id_; }
+  LightCallerId get_caller_id() const {
+    if (this->call_caller_id_ != LightCallerId::LIGHT_CALLER_ID_NONE)
+      return this->call_caller_id_;
+    return this->transformer_ != nullptr ? this->transformer_caller_id_ : LightCallerId::LIGHT_CALLER_ID_NONE;
+  }
 #endif
 
   /// Take over the state of a light mirrored from elsewhere: current and target values at once,
@@ -396,18 +401,6 @@ class LightState : public EntityBase, public Component {
   /// Disable loop if neither transformer nor effect is active
   void disable_loop_if_idle_();
 
-#ifdef USE_LIGHT_CALLER_ID
-  uint32_t set_caller_id_(uint8_t caller_id) {
-    this->caller_id_ = caller_id;
-    return ++this->caller_id_generation_;
-  }
-  void clear_caller_id_(uint32_t generation) {
-    if (this->caller_id_generation_ == generation) {
-      this->caller_id_ = 0;
-    }
-  }
-#endif
-
   /// Schedule a write to the light output and enable the loop to process it
   void schedule_write_() {
     this->next_write_ = true;
@@ -416,11 +409,6 @@ class LightState : public EntityBase, public Component {
 
   /// Store the output to allow effects to have more access.
   LightOutput *output_;
-#ifdef USE_LIGHT_CALLER_ID
-  uint8_t caller_id_{0};
-  uint32_t caller_id_generation_{0};
-  uint32_t transformer_caller_id_generation_{0};
-#endif
   /// The currently active transformer for this light (transition/flash).
   std::unique_ptr<LightTransformer> transformer_{nullptr};
 #ifdef USE_LIGHT_EFFECTS
@@ -501,6 +489,10 @@ class LightState : public EntityBase, public Component {
   /// Whether setup() writes the initial state; the output must be set up before the light.
   bool write_on_setup_ : 1 {false};
 #endif  // USE_LIGHT_WRITE_ON_SETUP
+#ifdef USE_LIGHT_CALLER_ID
+  LightCallerId call_caller_id_{LightCallerId::LIGHT_CALLER_ID_NONE};
+  LightCallerId transformer_caller_id_{LightCallerId::LIGHT_CALLER_ID_NONE};
+#endif
 };
 
 }  // namespace esphome::light
