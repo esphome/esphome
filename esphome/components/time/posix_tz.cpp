@@ -5,7 +5,6 @@
 #include "posix_tz.h"
 #include <algorithm>
 #include <cstdio>
-#include <limits>
 
 namespace esphome::time {
 

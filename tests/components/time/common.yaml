@@ -50,4 +50,5 @@ esphome:
         t->tm_hour = 0;
         t->tm_min = 0;
         t->tm_sec = 0;
+        t->tm_isdst = -1;
         ESP_LOGD("main", "Local midnight %lld", (long long) ::mktime(t));
