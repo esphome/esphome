@@ -90,7 +90,9 @@ auto calibration, 240 s soak) and `erm.yaml` (no enable pin, no calibration, 30 
   calibration result and timeout paths on the `lra.yaml` run.
 - Every write, read, EN edge and modelled GO end is logged from a 20 ms interval as `W`, `R`, `EN ->`, `DONE`;
   `STATS` lines give the transfer counts, GO polls, accesses while EN was low and the final MODE, LIB, RATED, OD, FB
-  and CTRL1 registers, so compare RATED and OD with the datasheet formulas for the actuator and loop mode.
+  and CTRL1 registers, so compare RATED and OD with the datasheet formulas for the actuator and loop mode. EN has a
+  pull-down, so on `erm.yaml` every access counts as EN low; judge the EN figures on `lra.yaml` only. A `ring
+  dropped` warning means the log missed events, so the counts may be low.
 - Answer reads inside the `on_request` ISR: load `regs[ptr]` into the TX FIFO with `i2c_ll_txfifo_rst`,
   `i2c_ll_write_txfifo` and `i2c_ll_slave_clear_stretch`; the pointer arrives in `on_receive` just before. A task that
   calls `i2c_slave_write` is too late and the master reads 0xFF, which an `update_register` then writes back, and an
