@@ -16,6 +16,7 @@
 #include <zephyr/sys/ring_buffer.h>
 #else
 #include "freertos/ringbuf.h"
+#include "freertos/semphr.h"
 #include "esp_err.h"
 #include "tinyusb_cdc_acm.h"
 #endif
@@ -194,6 +195,8 @@ class USBCDCACMInstance final : public uart::UARTComponent, public Parented<USBC
 
   RingbufHandle_t usb_tx_ringbuf_{nullptr};
   RingbufHandle_t usb_rx_ringbuf_{nullptr};
+  // Keeps refill_rx() calls from the TinyUSB task and from reader tasks in byte order
+  SemaphoreHandle_t rx_refill_mutex_{nullptr};
   // TX task staging; a member rather than a stack array so it does not size the task stack.
   std::array<uint8_t, CONFIG_TINYUSB_CDC_TX_BUFSIZE> usb_tx_staging_{};
   // Non-zero while the TX task holds bytes it has pulled from the ring buffer but not

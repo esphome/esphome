@@ -11,7 +11,6 @@
 #include <sys/param.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/ringbuf.h"
-#include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "esp_log.h"
 
@@ -31,6 +30,9 @@ static constexpr size_t USB_TX_TASK_STACK_SIZE_VV = 8192;
 // Upper bound on how long flush() may block in total: the TX ring buffer drain and
 // the final TinyUSB flush share this budget.
 static constexpr uint32_t FLUSH_TIMEOUT_MS = 100;
+
+static constexpr size_t RX_REFILL_CHUNK_SIZE = 64;
+static constexpr uint32_t RX_REFILL_LOCK_TIMEOUT_MS = 100;
 
 static USBCDCACMInstance *get_instance_by_itf(int itf) {
   if (global_usb_cdc_component == nullptr) {
@@ -97,6 +99,13 @@ void USBCDCACMInstance::setup() {
   this->usb_rx_ringbuf_ = xRingbufferCreate(CONFIG_TINYUSB_CDC_RX_BUFSIZE, RINGBUF_TYPE_BYTEBUF);
   if (this->usb_rx_ringbuf_ == nullptr) {
     ESP_LOGE(TAG, "USB RX buffer creation error for itf %d", this->itf_);
+    this->parent_->mark_failed();
+    return;
+  }
+
+  this->rx_refill_mutex_ = xSemaphoreCreateMutex();
+  if (this->rx_refill_mutex_ == nullptr) {
+    ESP_LOGE(TAG, "USB RX mutex creation error for itf %d", this->itf_);
     this->parent_->mark_failed();
     return;
   }
@@ -261,26 +270,35 @@ void USBCDCACMInstance::write_array(const uint8_t *data, size_t len) {
 }
 
 void USBCDCACMInstance::refill_rx() {
-  if (this->usb_rx_ringbuf_ == nullptr || tud_cdc_n_available(this->itf_) == 0) {
-    return;
-  }
-  // This runs on the TinyUSB task and on every task that reads the RX ring
-  static StaticSemaphore_t mutex_storage;
-  static SemaphoreHandle_t mutex = xSemaphoreCreateMutexStatic(&mutex_storage);
-  static uint8_t rx_buf[CONFIG_TINYUSB_CDC_RX_BUFSIZE];
-  size_t rx_size = 0;
-  xSemaphoreTake(mutex, portMAX_DELAY);
-  // Take only what fits: the rest stays in TinyUSB's FIFO, and a full FIFO makes the host wait
-  const size_t free = xRingbufferGetCurFreeSize(this->usb_rx_ringbuf_);
-  if (free > 0 &&
-      tinyusb_cdcacm_read(static_cast<tinyusb_cdcacm_itf_t>(this->itf_), rx_buf, std::min(free, sizeof(rx_buf)),
-                          &rx_size) == ESP_OK &&
-      rx_size > 0) {
-    ESP_LOGVV_HEX(TAG, rx_buf, rx_size, USB_CDC_MAX_LOG_BYTES, "rx_buf = %s");
-    xRingbufferSend(this->usb_rx_ringbuf_, rx_buf, rx_size, 0);
+  // One USB packet at a time, so the buffer fits on the stack of any caller
+  uint8_t chunk[RX_REFILL_CHUNK_SIZE];
+  while (this->rx_refill_mutex_ != nullptr && tud_cdc_n_available(this->itf_) != 0) {
+    // Bounded: a reader task suspended at shutdown while it holds the mutex must not stall the TinyUSB task
+    if (xSemaphoreTake(this->rx_refill_mutex_, pdMS_TO_TICKS(RX_REFILL_LOCK_TIMEOUT_MS)) != pdTRUE) {
+      return;
+    }
+    size_t rx_size = 0;
+    bool queued = true;
+    // Take only what fits: the rest stays in TinyUSB's FIFO, and a full FIFO makes the host wait
+    const size_t free = xRingbufferGetCurFreeSize(this->usb_rx_ringbuf_);
+    if (free > 0 &&
+        tinyusb_cdcacm_read(static_cast<tinyusb_cdcacm_itf_t>(this->itf_), chunk, std::min(free, sizeof(chunk)),
+                            &rx_size) == ESP_OK &&
+        rx_size > 0) {
+      queued = xRingbufferSend(this->usb_rx_ringbuf_, chunk, rx_size, 0) == pdTRUE;
+    }
+    xSemaphoreGive(this->rx_refill_mutex_);
+    if (rx_size == 0) {
+      return;
+    }
+    // Logged after unlocking: a log listener may read this interface, which refills it again
+    if (!queued) {
+      ESP_LOGE(TAG, "USB RX itf=%d: %u bytes lost", this->itf_, rx_size);
+      return;
+    }
     ESP_LOGV(TAG, "USB RX itf=%d: queued %u bytes", this->itf_, rx_size);
+    ESP_LOGVV_HEX(TAG, chunk, rx_size, USB_CDC_MAX_LOG_BYTES, "rx_buf = %s");
   }
-  xSemaphoreGive(mutex);
 }
 
 bool USBCDCACMInstance::read_array(uint8_t *data, size_t len) {
