@@ -6,6 +6,12 @@
 #include "preferences.h"
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
+#include <sdkconfig.h>
+
+// esp32/__init__.py lowers the IDF task stacks by newlib's printf allowance only for picolibc
+#if defined(USE_ESP32_PICOLIBC_STACK_TRIM) && !defined(CONFIG_LIBC_PICOLIBC)
+#error "The IDF task stacks were lowered for picolibc, but this build uses newlib"
+#endif
 
 void setup();  // NOLINT(readability-redundant-declaration)
 

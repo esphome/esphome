@@ -746,6 +746,11 @@ def set_core_data(config):
         )
 
     CORE.data[KEY_ESP32][KEY_IDF_VERSION] = idf_ver
+    # Kept here so components can read it before to_code applies sdkconfig_options
+    newlib = conf[CONF_SDKCONFIG_OPTIONS].get("CONFIG_LIBC_NEWLIB")
+    CORE.data[KEY_ESP32][KEY_LIBC_NEWLIB] = (
+        newlib is not None and _format_sdkconfig_val(RawSdkconfigValue(newlib)) == "y"
+    )
     CORE.data[KEY_ESP32][KEY_BOARD] = config[CONF_BOARD]
     CORE.data[KEY_ESP32][KEY_FLASH_SIZE] = config[CONF_FLASH_SIZE]
     CORE.data[KEY_ESP32][KEY_VARIANT] = variant
@@ -2290,6 +2295,7 @@ KEY_USB_SERIAL_JTAG_SECONDARY_REQUIRED = "usb_serial_jtag_secondary_required"
 KEY_FATFS_REQUIRED = "fatfs_required"
 KEY_ADC_ONESHOT_IRAM_REQUIRED = "adc_oneshot_iram_required"
 KEY_LIBC_PICOLIBC_NEWLIB_COMPAT_REQUIRED = "libc_picolibc_newlib_compat_required"
+KEY_LIBC_NEWLIB = "libc_newlib"
 
 
 def require_vfs_select() -> None:
@@ -2939,23 +2945,34 @@ async def _set_libc_picolibc_newlib_compat() -> None:
     )
 
 
-# IDF 6 still adds newlib's 512 B printf allowance (TASK_EXTRA_STACK_SIZE in esp_task.h)
-# on picolibc, which needs less; remove once IDF drops it there
-_PICOLIBC_TASK_STACK_SIZES = {
-    "CONFIG_ESP_SYSTEM_EVENT_TASK_STACK_SIZE": 2304 - 512,
-    "CONFIG_LWIP_TCPIP_TASK_STACK_SIZE": 3072 - 512,
-    "CONFIG_ESP_TIMER_TASK_STACK_SIZE": 3584 - 512,
+# Kconfig defaults of the system tasks that also get TASK_EXTRA_STACK_SIZE
+_EXTRA_STACK_TASK_DEFAULTS = {
+    "CONFIG_ESP_SYSTEM_EVENT_TASK_STACK_SIZE": 2304,
+    "CONFIG_LWIP_TCPIP_TASK_STACK_SIZE": 3072,
+    "CONFIG_ESP_TIMER_TASK_STACK_SIZE": 3584,
 }
 
 
-def _trim_picolibc_task_stacks() -> None:
-    """Lower the IDF task stacks by the newlib allowance on picolibc builds."""
-    if idf_version() < cv.Version(6, 0, 0) or is_idf_sdkconfig_option_enabled(
-        "CONFIG_LIBC_NEWLIB"
+def picolibc_task_stack_trim() -> int:
+    """Bytes to take off a Kconfig stack size that IDF adds TASK_EXTRA_STACK_SIZE to.
+
+    IDF 6 still adds newlib's 512 B printf allowance (esp_task.h) on picolibc, which
+    needs less; remove once IDF drops it there.
+    """
+    if idf_version() < cv.Version(6, 0, 0) or CORE.data[KEY_ESP32].get(
+        KEY_LIBC_NEWLIB, False
     ):
-        return
-    for name, size in _PICOLIBC_TASK_STACK_SIZES.items():
-        set_idf_sdkconfig_default(name, size)
+        return 0
+    # core.cpp fails the build if the sdkconfig ends up on newlib anyway
+    cg.add_define("USE_ESP32_PICOLIBC_STACK_TRIM")
+    return 512
+
+
+def _trim_picolibc_task_stacks() -> None:
+    """Lower the system task stacks by the newlib allowance on picolibc builds."""
+    if trim := picolibc_task_stack_trim():
+        for name, size in _EXTRA_STACK_TASK_DEFAULTS.items():
+            set_idf_sdkconfig_default(name, size - trim)
 
 
 @coroutine_with_priority(CoroPriority.FINAL)

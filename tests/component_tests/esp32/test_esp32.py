@@ -17,6 +17,7 @@ from esphome.components.esp32 import (
     DEFAULT_EXCLUDED_IDF_COMPONENTS,
     ESP32_FLASH_CHIPS,
     KEY_FATFS_REQUIRED,
+    KEY_LIBC_NEWLIB,
     KEY_VFS_DIR_REQUIRED,
     KEY_VFS_SELECT_REQUIRED,
     KEY_VFS_TERMIOS_REQUIRED,
@@ -3585,6 +3586,7 @@ def test_trim_picolibc_task_stacks(
     """Picolibc builds drop IDF's 512 B newlib printf allowance; set sizes win."""
     CORE.data[KEY_ESP32] = {
         KEY_IDF_VERSION: idf,
+        KEY_LIBC_NEWLIB: "CONFIG_LIBC_NEWLIB" in preset,
         KEY_SDKCONFIG_OPTIONS: dict(preset),
     }
 
