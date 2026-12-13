@@ -455,33 +455,43 @@ async def flow_heap(imgs: int, length: int) -> None:
             if rnd_ == 0 and i == 0:
                 say(f"url length {len(url)}")
             await D.call("seturl", which=i, url=url)
-        got = await D.wait(m, r"OIF ", 20, count=imgs)
+        # each image needs its own finish: two on one image must not stand in for another
+        end = time.monotonic() + 20
+        ended = 0
+        for i in range(imgs):
+            ended += bool(
+                await D.wait(m, rf"OIF {L[i]} ", max(0.0, end - time.monotonic()))
+            )
         await asyncio.sleep(4)
         errs = D.since(m, r"OIE ")
         heap = await heap_after(D.mark())
-        bad = len(got) < imgs or errs or heap == "-"
+        bad = ended < imgs or errs or heap == "-"
         say(
-            f"{'FAIL ' if bad else ''}round {rnd_ + 1}: ended {len(got)} errors {len(errs)} heap {heap}"
+            f"{'FAIL ' if bad else ''}round {rnd_ + 1}: ended {ended}/{imgs} errors {len(errs)} heap {heap}"
         )
 
 
 def count_foreign_errors(events: list[tuple[str, str]]) -> int:
     """Count ("E", _) events whose fetch was not big.png, given ("SET", url) and ("F"/"E", _) events in order.
-    Models update(): a set during a fetch queues the new URL only when it differs from the URL in flight (the last
-    set decides), and the queued URL is fetched when the one in flight ends."""
-    cur = inflight = None
-    pending, bad = False, 0
-    for kind, url in events:
+    Models set_url() + update(): a set to a different URL marks it changed until the next request starts (even if a
+    later set returns to the URL in flight); a set during a fetch queues the URL set last when it is marked changed."""
+    url = inflight = None
+    changed = pending = False
+    bad = 0
+    for kind, val in events:
         if kind == "SET":
-            cur = url
+            changed |= val != url
+            url = val
             if inflight is None:
-                inflight = url
+                inflight, changed = url, False
             else:
-                pending = url != inflight
+                pending = changed
             continue
         if kind == "E" and not (inflight or "").endswith("/big.png"):
             bad += 1
-        inflight, pending = (cur if pending else None), False
+        inflight = None
+        if pending:
+            inflight, changed, pending = url, False, False
     return bad
 
 
