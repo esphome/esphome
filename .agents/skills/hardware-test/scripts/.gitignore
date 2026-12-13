@@ -201,6 +201,7 @@ publish_bench/*.log
 pulse_counter/*-cap.txt
 pulse_counter/*-events.txt
 pulse_counter/*.log
+remote_base/*/out/
 remote_base/dumpall/db.txt
 remote_base/dumpall/dp.txt
 remote_base/dumpall/dumpers.h
