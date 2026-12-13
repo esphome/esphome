@@ -76,11 +76,12 @@ class GrowattSolar final : public PollingComponent, public modbus::ModbusClientD
 
   SUB_SENSOR(inverter_status)
 
-  SUB_SENSOR(grid_frequency)
-  SUB_SENSOR(grid_active_power)
-  SUB_SENSOR(pv_total_active_power)
+  // Grid and PV totals; the per-phase and per-string values are the indexed setters below
+  SUB_SENSOR(frequency)
+  SUB_SENSOR(active_power)
+  SUB_SENSOR(pv_active_power)
 
-  SUB_SENSOR(today_production)
+  SUB_SENSOR(energy_production_day)
   SUB_SENSOR(total_energy_production)
   SUB_SENSOR(inverter_module_temp)
 

@@ -206,15 +206,14 @@ _CALLBACK_AUTOMATIONS = (
 async def to_code(config: ConfigType) -> None:
     var = await i2c.new_i2c_component(config)
 
-    sensors = sensor.sub_sensors(config, hub=var)
-    await sensors.each(
+    await sensor.sub_sensors(config, hub=var).each(
         CONF_AMBIENT_LIGHT,
         CONF_INFRARED_COUNTS,
         CONF_FULL_SPECTRUM_COUNTS,
         CONF_ACTUAL_GAIN,
         CONF_ACTUAL_INTEGRATION_TIME,
+        CONF_PS_COUNTS,
     )
-    await sensors(CONF_PS_COUNTS, var.set_proximity_counts_sensor)
 
     await automation.build_callback_automations(var, config, _CALLBACK_AUTOMATIONS)
 

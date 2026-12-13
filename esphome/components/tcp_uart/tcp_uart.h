@@ -15,6 +15,7 @@
 #include "esphome/core/component.h"
 #include "esphome/core/helpers.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <span>
 
@@ -71,7 +72,8 @@ class TcpUart : public uart::UARTComponent, public Component {
 #endif
   }
 
-  /// Closes the connection that has the turn, as if it dropped: a client reconnects, a server takes the next one.
+  /// Drops the unread bytes and closes the connection that has the turn: a client reconnects, a server takes the next
+  /// one. Once the connection is closed, another call does not delay the reconnect.
   void close_turn();
 
   void setup() override;
@@ -88,8 +90,10 @@ class TcpUart : public uart::UARTComponent, public Component {
   std::span<const uint8_t> unread() const {
     return {this->rx_ + this->rx_start_, static_cast<size_t>(this->rx_end_ - this->rx_start_)};
   }
-  /// Marks the first len unread bytes as read; len is at most unread().size().
-  void consume(size_t len) { this->rx_start_ += static_cast<uint16_t>(len); }
+  /// Marks the first len unread bytes as read, or all of them if there are fewer.
+  void consume(size_t len) {
+    this->rx_start_ += static_cast<uint16_t>(std::min<size_t>(len, this->rx_end_ - this->rx_start_));
+  }
   // Same room write_array() grants, so consumers can apply backpressure.
   size_t available_for_write() override {
     Link *link = this->tx_link_();

@@ -439,7 +439,7 @@ def modbus_device_schema(
 
 def final_validate_modbus_device(
     name: str, *, role: Literal["server", "client"] | None = None
-) -> cv.Schema:
+) -> Callable[[ConfigType], ConfigType]:
     def validate_role(value: str) -> str:
         assert role in MODBUS_ROLES
         if value != role:

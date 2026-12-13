@@ -128,6 +128,16 @@ TEST_F(TcpUartBuffers, UnreadBytesAreParsedInPlaceUntilConsumed) {
   EXPECT_EQ(unread(), "");
 }
 
+TEST_F(TcpUartBuffers, ConsumePastTheEndLeavesNothingUnread) {
+  this->loops(1);
+  this->send("ABC", 3);
+  this->loops(1);
+  ASSERT_EQ(this->uart_.available(), 3u);
+  this->uart_.consume(5);
+  EXPECT_EQ(this->uart_.available(), 0u);
+  EXPECT_TRUE(this->uart_.unread().empty());
+}
+
 TEST_F(TcpUartBuffers, WritesBeyondTheSendBufferAreDropped) {
   static constexpr size_t TOTAL = 1500;
   uint8_t data[TOTAL];

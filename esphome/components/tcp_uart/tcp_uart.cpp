@@ -121,7 +121,15 @@ void TcpUart::close_turn() {
     return;
   }
 #endif
+  // Its bytes stay readable after a drop, but the consumer closes because it cannot parse them.
+  this->rx_start_ = this->rx_end_ = 0;
+  if (!this->link_.connected()) {
+    // Already closed: another attempt mark would push the reconnect back.
+    return;
+  }
   this->link_.close();
+  // A dropped link waits the reconnect interval before the next attempt; so does this close.
+  this->link_.note_attempt();
 }
 
 void TcpUart::sync_link_() {
@@ -221,6 +229,10 @@ void TcpUart::loop_pool_(bool waiting) {
     if ((!this->release_ || (this->rest_ != 0 && !this->held_)) &&
         (this->rx_pending_ || this->slot_(this->holder_).ready())) {
       this->read_holder_(now);
+    }
+    if (this->rest_ != 0 && this->available() == RX_BUFFER_SIZE) {
+      // No room to read the rest, so the released turn waits on the consumer, not on its peer.
+      this->last_traffic_ms_ = now;
     }
     // Unread bytes keep the turn until it is released, and a released turn until they are consumed. Only the rest of a
     // request started in them that never came ends a released turn with the timeout.
@@ -406,7 +418,7 @@ void TcpUart::end_turn_(uint32_t now) {
     this->rx_pending_ = false;
   }
   // A request the released turn left incomplete never reaches another connection.
-  const bool incomplete = this->available() != 0;
+  const bool incomplete = this->rest_ != 0;
   const uint8_t slot = this->holder_;
   this->rx_start_ = this->rx_end_ = 0;
   this->last_holder_ = slot;

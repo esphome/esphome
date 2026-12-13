@@ -54,7 +54,7 @@ uint16_t server_pdu_length(const uint8_t *frame, size_t size) {
       return 2 + (size > 1 ? std::min(frame[1], uint8_t(MAX_NUM_OF_REGISTERS_TO_READ * 2)) : 0);
     case FunctionCode::READ_FIFO_QUEUE:
       // function(1) + byte count(2) + FIFO count(2) + at most 31 values(2 each)
-      return 3 + (size > 2 ? std::min<uint16_t>(encode_uint16(frame[1], frame[2]), 64) : 0);
+      return 3 + (size > 2 ? std::min<uint16_t>(encode_uint16(frame[1], frame[2]), 2 + MAX_NUM_OF_FIFO_VALUES * 2) : 0);
     default:
       return MIN_PDU_SIZE;  // unknown length
   }
