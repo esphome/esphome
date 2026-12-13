@@ -1,65 +1,70 @@
+from esphome.automation import parent_ref
 import esphome.codegen as cg
 from esphome.components import binary_sensor
+from esphome.components.motion import ACCELERATION_G
 import esphome.config_validation as cv
-from esphome.const import CONF_TYPE, DEVICE_CLASS_MOTION, ICON_VIBRATE
-from esphome.cpp_generator import MockObj
+from esphome.const import (
+    CONF_DURATION,
+    CONF_THRESHOLD,
+    CONF_TYPE,
+    DEVICE_CLASS_MOTION,
+    ICON_VIBRATE,
+)
+from esphome.core import HexInt
+from esphome.types import ConfigType
 
-from . import CONF_BMI270_ID, BMI270Component
+from . import CONF_BMI270_ID, FEATURE_STATUS, FEATURE_STATUS_PUBLISHER, BMI270Component
+from .motion import (
+    CONF_ANY_MOTION,
+    CONF_NO_MOTION,
+    CONF_SIGNIFICANT_MOTION,
+    INTERRUPTS,
+    MOTION_DURATION_STEP_MS,
+)
 
 AUTO_LOAD = ["bmi270"]
-
-CONF_ANY_MOTION = "any_motion"
-CONF_NO_MOTION = "no_motion"
-CONF_SIGNIFICANT_MOTION = "significant_motion"
 
 ICON_VIBRATE_OFF = "mdi:vibrate-off"
 
 
-def _parent_schema() -> cv.Schema:
-    return cv.Schema({cv.GenerateID(CONF_BMI270_ID): cv.use_id(BMI270Component)})
+def _duration_steps(value: cv.TimePeriod) -> cv.TimePeriod:
+    if value.total_milliseconds % MOTION_DURATION_STEP_MS:
+        raise cv.Invalid(f"Must be a multiple of {MOTION_DURATION_STEP_MS}ms")
+    return value
 
 
-def _generic_motion_schema():
-    return binary_sensor.binary_sensor_schema(
-        device_class=DEVICE_CLASS_MOTION,
-        icon=ICON_VIBRATE,
-    ).extend(_parent_schema())
+DURATION = cv.All(
+    cv.time_period_range(
+        cv.positive_time_period_milliseconds, max=f"{8191 * MOTION_DURATION_STEP_MS}ms"
+    ),
+    _duration_steps,
+)
+THRESHOLD = cv.All(ACCELERATION_G, cv.float_range(max=1.0))
 
 
-def _no_motion_schema():
-    return binary_sensor.binary_sensor_schema(
-        device_class=DEVICE_CLASS_MOTION,
-        icon=ICON_VIBRATE_OFF,
-    ).extend(_parent_schema())
+def _schema(icon: str, duration: str, threshold: str | None = None) -> cv.Schema:
+    options = {cv.Optional(CONF_DURATION, default=duration): DURATION}
+    if threshold is not None:
+        options[cv.Optional(CONF_THRESHOLD, default=threshold)] = THRESHOLD
+    return (
+        binary_sensor.binary_sensor_schema(device_class=DEVICE_CLASS_MOTION, icon=icon)
+        .extend({cv.GenerateID(CONF_BMI270_ID): cv.use_id(BMI270Component)})
+        .extend(options)
+    )
 
 
+# Bosch's defaults
 CONFIG_SCHEMA = cv.typed_schema(
     {
-        **{
-            x: _generic_motion_schema()
-            for x in (CONF_ANY_MOTION, CONF_SIGNIFICANT_MOTION)
-        },
-        CONF_NO_MOTION: _no_motion_schema(),
+        CONF_ANY_MOTION: _schema(ICON_VIBRATE, "100ms", "0.083g"),
+        CONF_NO_MOTION: _schema(ICON_VIBRATE_OFF, "100ms", "0.07g"),
+        CONF_SIGNIFICANT_MOTION: _schema(ICON_VIBRATE, "5000ms"),
     }
 )
 
 
-async def to_code(config):
-    var = await cg.get_variable(config[CONF_BMI270_ID])
-    sensor_type = config[CONF_TYPE]
-    if sensor_type in (
-        CONF_ANY_MOTION,
-        CONF_NO_MOTION,
-        CONF_SIGNIFICANT_MOTION,
-    ):
-        sens = await binary_sensor.new_binary_sensor(config)
-        data = MockObj("data")
-        value_lambda = await cg.process_lambda(
-            sens.publish_state(data),
-            [(cg.bool_, str(data))],
-        )
-        cg.add(getattr(var, f"add_{sensor_type.lower()}_listener")(value_lambda))
-    else:
-        raise cv.Invalid(
-            f'The type "{sensor_type}" is not recognized', path=[CONF_TYPE]
-        )
+async def to_code(config: ConfigType) -> None:
+    var = await binary_sensor.new_binary_sensor(config)
+    parent = await cg.get_variable(config[CONF_BMI270_ID])
+    state = (FEATURE_STATUS & HexInt(INTERRUPTS[config[CONF_TYPE]])) != 0
+    FEATURE_STATUS_PUBLISHER.add(parent, parent_ref(var).publish_state(state))
