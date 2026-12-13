@@ -198,13 +198,14 @@ peer address, so the UDP passes the relay too. Device replies are never dropped.
   `EXTRA_UPLOAD_ATTEMPTS` at N to limit the retries of a control run.
 - `run.sh LABEL TREE DEVICE:PORT IMAGE SERIAL_LOG [proxy options]` runs one upload with a serial capture already
   writing SERIAL_LOG, writes `LABEL-client.log`, `-proxy.log` and `-dev.log` in the current directory, prints a
-  summary. It exits 0 only when the upload succeeded, the device logged a boot line within 40 s and safe mode
-  counted no failed boot (`Unsuccessful boot attempts: 0` is a healthy boot), and every fault option given fired
-  (its TOTALS counter is above 0; a fault option set to 0, or
-  `--close-conn 0`, is off); it exits 1 otherwise, also when SERIAL_LOG is unreadable, the proxy cannot bind
-  LPORT, a fault never fired (`FAIL: fault not triggered`) or the proxy logged FATAL or a Traceback (`FAIL: proxy
-  error`). Give each board its own `LPORT` when two chains run at once, and wait about 25 s between runs so the
-  board rejoins Wi-Fi.
+  summary. It exits 0 only when the upload succeeded, the device logged `Update complete` and then a boot line
+  within 40 s, safe mode counted no failed boot after that `Update complete` (`Unsuccessful boot attempts: 0` is a
+  healthy boot; a reboot from an earlier failed attempt does not count), and every fault option given fired (its
+  TOTALS counter is above 0, and `closed_early` reaches the number of distinct positive connections in
+  `--close-conn`; a fault option set to 0, or `--close-conn 0`, is off); it exits 1 otherwise, also when SERIAL_LOG
+  is unreadable, the proxy cannot bind LPORT, a fault never fired (`FAIL: fault not triggered`) or the proxy logged
+  FATAL or a Traceback (`FAIL: proxy error`). Give each board its own `LPORT` when two chains run at once, and wait
+  about 25 s between runs so the board rejoins Wi-Fi.
 - ESP-IDF needs `CONFIG_LWIP_TCPIP_CORE_LOCKING` (the default) for UDP OTA.
 - On a slow network the handshake replies can take 1 to 10 s, so a clean upload picks UDP by itself (most runs on an
   ESP8266, about half on a C3); repeat the clean run until the client logs `Link looks clean, staying on TCP`.
