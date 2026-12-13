@@ -1,4 +1,5 @@
 from pathlib import Path
+import shlex
 
 import esphome.codegen as cg
 from esphome.loader import FileResource
@@ -18,6 +19,7 @@ def override_manifest(manifest: ComponentManifestOverride) -> None:
         cg.add_define("USE_IMPROV_SERIAL")
         cg.add_define("USE_IMPROV_SERIAL_UART")
         cg.add_define("USE_IMPROV_NEXT_URL")
-        cg.add_build_flag(f"-I{Path(__file__).parents[2] / 'integration' / 'fixtures'}")
+        fixtures_dir = Path(__file__).parents[2] / "integration" / "fixtures"
+        cg.add_build_flag(f"-I{shlex.quote(str(fixtures_dir))}")
 
     manifest.to_code = to_code_testing
