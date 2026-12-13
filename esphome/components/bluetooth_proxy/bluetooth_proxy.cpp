@@ -89,8 +89,8 @@ void BluetoothProxy::setup() {
 #endif
 }
 
-#ifdef ESPHOME_LOG_HAS_VERY_VERBOSE
-// Per-advertisement logs: byte-wise hex instead of a 64-bit printf conversion
+#if defined(USE_BLUETOOTH_PROXY_ADVERTISEMENT_FILTER) && defined(ESPHOME_LOG_HAS_VERY_VERBOSE)
+// Avoids a 64-bit printf conversion
 static const char *address_to_str(uint64_t address, char (&buf)[MAC_ADDRESS_PRETTY_BUFFER_SIZE]) {
   uint8_t mac[MAC_ADDRESS_SIZE];
   ble_device_base::uint64_to_mac_msb_first(address, mac);
@@ -173,16 +173,19 @@ void BluetoothProxy::log_advertisement_flush_(bool sent) {
   if (sent) {
 #ifdef ESPHOME_LOG_HAS_VERY_VERBOSE
     // One line per batch lists every forwarded device; the API dump stops at 512 bytes.
-    // Entry: "AA:BB:CC:DD:EE:FF/-127 " is 23 chars.
-    char line[BLUETOOTH_PROXY_ADVERTISEMENT_BATCH_SIZE * 23 + 1];
-    size_t pos = 0;
-    line[0] = '\0';
+    static constexpr size_t ENTRY_LEN = MAC_ADDRESS_PRETTY_BUFFER_SIZE + 5;  // "MAC/-127 "
+    char line[BLUETOOTH_PROXY_ADVERTISEMENT_BATCH_SIZE * ENTRY_LEN + 1];
+    char *p = line;
     for (uint16_t i = 0; i < this->response_.advertisements_len; i++) {
       const auto &adv = this->response_.advertisements[i];
-      char addr_buf[MAC_ADDRESS_PRETTY_BUFFER_SIZE];
-      pos = buf_append_printf(line, sizeof(line), pos, "%s/%d ", address_to_str(adv.address, addr_buf),
-                              static_cast<int>(adv.rssi));
+      uint8_t mac[MAC_ADDRESS_SIZE];
+      ble_device_base::uint64_to_mac_msb_first(adv.address, mac);
+      p = format_mac_addr_upper(mac, p) + MAC_ADDRESS_PRETTY_BUFFER_SIZE - 1;
+      *p++ = '/';
+      p = int8_to_str(p, static_cast<int8_t>(adv.rssi));
+      *p++ = ' ';
     }
+    *p = '\0';
     ESP_LOGVV(TAG, "Sent batch of %u: %s", this->response_.advertisements_len, line);
 #endif
   } else {
