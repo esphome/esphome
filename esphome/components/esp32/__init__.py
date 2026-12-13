@@ -748,7 +748,7 @@ def set_core_data(config):
     CORE.data[KEY_ESP32][KEY_IDF_VERSION] = idf_ver
     # Kept here so components can read it before to_code applies sdkconfig_options
     CORE.data[KEY_ESP32][KEY_LIBC_NEWLIB] = (
-        conf[CONF_SDKCONFIG_OPTIONS].get("CONFIG_LIBC_NEWLIB") == "y"
+        conf[CONF_SDKCONFIG_OPTIONS].get("CONFIG_LIBC_NEWLIB", "").lower() == "y"
     )
     CORE.data[KEY_ESP32][KEY_BOARD] = config[CONF_BOARD]
     CORE.data[KEY_ESP32][KEY_FLASH_SIZE] = config[CONF_FLASH_SIZE]
@@ -2963,13 +2963,19 @@ def picolibc_task_stack_trim() -> int:
     return 512
 
 
+def set_idf_task_stack_default(name: str, kconfig_default: int) -> None:
+    """Default a task stack Kconfig option to its Kconfig default less the picolibc trim."""
+    if trim := picolibc_task_stack_trim():
+        set_idf_sdkconfig_default(name, kconfig_default - trim)
+
+
 def _trim_picolibc_task_stacks() -> None:
     """Lower the system task stacks by the newlib allowance on picolibc builds."""
-    if trim := picolibc_task_stack_trim():
-        # core.cpp fails the build if the sdkconfig ends up on newlib anyway
+    if picolibc_task_stack_trim():
+        # core.cpp fails the build if the trim no longer matches IDF
         cg.add_define("USE_ESP32_PICOLIBC_STACK_TRIM")
         for name, size in _EXTRA_STACK_TASK_DEFAULTS.items():
-            set_idf_sdkconfig_default(name, size - trim)
+            set_idf_task_stack_default(name, size)
 
 
 @coroutine_with_priority(CoroPriority.FINAL)

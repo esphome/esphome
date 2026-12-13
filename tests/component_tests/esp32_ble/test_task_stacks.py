@@ -7,30 +7,27 @@ from pathlib import Path
 
 import pytest
 
+from esphome.components.esp32 import RawSdkconfigValue
 from esphome.components.esp32.const import KEY_ESP32, KEY_SDKCONFIG_OPTIONS
 from esphome.core import CORE
 
 
 @pytest.mark.parametrize(
-    ("framework", "btc", "btu", "trimmed"),
+    ("framework", "btc", "btu"),
     [
-        pytest.param(
-            "{type: esp-idf, version: 6.1.1}", 2560, 7680, True, id="picolibc"
-        ),
+        pytest.param("{type: esp-idf, version: 6.1.1}", 2560, 7680, id="picolibc"),
         pytest.param(
             "{type: esp-idf, version: 6.1.1, sdkconfig_options: {CONFIG_LIBC_NEWLIB: y}}",
             None,
             8192,
-            False,
             id="newlib",
         ),
-        pytest.param("{type: esp-idf, version: 5.5.5}", None, 8192, False, id="idf5"),
+        pytest.param("{type: esp-idf, version: 5.5.5}", None, 8192, id="idf5"),
         pytest.param(
             "{type: esp-idf, version: 6.1.1,"
             ' sdkconfig_options: {CONFIG_BT_BTU_TASK_STACK_SIZE: "10240"}}',
             2560,
-            "10240",
-            True,
+            RawSdkconfigValue("10240"),
             id="btu_user_override",
         ),
     ],
@@ -40,8 +37,7 @@ def test_bluedroid_task_stacks(
     tmp_path: Path,
     framework: str,
     btc: int | None,
-    btu: int | str,
-    trimmed: bool,
+    btu: int | RawSdkconfigValue,
 ) -> None:
     """Only picolibc builds drop the newlib allowance, whatever order the components run in."""
     config = tmp_path / "test.yaml"
@@ -52,7 +48,6 @@ def test_bluedroid_task_stacks(
     generate_main(config)
     options = CORE.data[KEY_ESP32][KEY_SDKCONFIG_OPTIONS]
     assert options.get("CONFIG_BT_BTC_TASK_STACK_SIZE") == btc
-    btu_value = options["CONFIG_BT_BTU_TASK_STACK_SIZE"]
-    assert getattr(btu_value, "value", btu_value) == btu
+    assert options["CONFIG_BT_BTU_TASK_STACK_SIZE"] == btu
     defines = {define.name for define in CORE.defines}
-    assert ("USE_ESP32_PICOLIBC_STACK_TRIM" in defines) is trimmed
+    assert ("USE_ESP32_PICOLIBC_STACK_TRIM" in defines) is (btc is not None)
