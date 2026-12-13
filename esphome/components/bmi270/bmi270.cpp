@@ -16,15 +16,12 @@ using namespace bmm150;  // NOLINT - sole consumer of the BMM150 aux-device defi
 const BMI270ConfigVariant BMI270_STANDARD_VARIANT PROGMEM{
     .file = BMI270_STANDARD_CONFIG_FILE,
     .size = sizeof(BMI270_STANDARD_CONFIG_FILE),
-    // Any motion, no motion, significant motion
-    .features = {{0x01, 0x3C, 0x3E}, {0x02, 0x30, 0x32}, {0x02, 0x34, 0x3E}},
 };
 #endif
 #ifdef USE_BMI270_LEGACY_CONFIG
 const BMI270ConfigVariant BMI270_LEGACY_VARIANT PROGMEM{
     .file = BMI270_LEGACY_CONFIG_FILE,
     .size = sizeof(BMI270_LEGACY_CONFIG_FILE),
-    .features = {{0x01, 0x36, 0x38}, {0x01, 0x3A, 0x3C}, {0x03, 0x34, 0x3E}},
 };
 #endif
 
@@ -130,27 +127,20 @@ void BMI270Component::setup() {
 
   // The features only start once the accelerometer is on; advanced power save goes last,
   // so the feature writes run with it off
-  if (!this->setup_check(this->setup_features_(settings, variant) &&
-                         this->write_byte(BMI270_REG_PWR_CONF, settings.pwr_conf)))
+  if (!this->setup_check(this->setup_features_(settings) && this->write_byte(BMI270_REG_PWR_CONF, settings.pwr_conf)))
     return;
 }
 
-bool BMI270Component::setup_features_(const BMI270Settings &settings, const BMI270ConfigVariant &variant) {
-  uint8_t page = 0;  // No feature is on page 0, so the first word written sets FEAT_PAGE
-  auto write_word = [this, &page](uint8_t word_page, uint8_t reg, uint16_t word) {
-    if (word_page != page) {
-      if (!this->write_byte(BMI270_REG_FEAT_PAGE, word_page))
+bool BMI270Component::setup_features_(const BMI270Settings &settings) {
+  uint8_t page = 0;  // No feature is on page 0, so the first row sets FEAT_PAGE
+  for (uint8_t i = 0; i < settings.feature_row_count; i++) {
+    const auto &row = progmem_load(&settings.feature_rows[i]);
+    if (row.page != page) {
+      if (!this->write_byte(BMI270_REG_FEAT_PAGE, row.page))
         return false;
-      page = word_page;
+      page = row.page;
     }
-    return this->write_byte_16_le(reg, word);
-  };
-  for (uint8_t i = 0; i < BMI270_MOTION_FEATURES; i++) {
-    const uint16_t *words = settings.feature_words[i];
-    if (words[1] == 0)
-      continue;
-    const auto &regs = variant.features[i];
-    if (!(write_word(regs.page, regs.word1, words[0]) && write_word(regs.page, regs.word2, words[1])))
+    if (!this->write_byte_16_le(row.reg, row.word))
       return false;
   }
 

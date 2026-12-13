@@ -55,7 +55,6 @@ static constexpr uint8_t BMI270_REG_CMD = 0x7E;
 // Register values and bitfields
 static constexpr uint8_t BMI270_CMD_SOFT_RESET = 0xB6;
 static constexpr uint8_t BMI270_PWR_CONF_ADV_POWER_SAVE_OFF = 0x00;
-static constexpr uint8_t BMI270_PWR_CONF_ADV_POWER_SAVE = 0x01;
 static constexpr uint8_t BMI270_INIT_CTRL_LOAD_START = 0x00;
 static constexpr uint8_t BMI270_INIT_CTRL_LOAD_DONE = 0x01;
 static constexpr uint8_t BMI270_INTERNAL_STATUS_MASK = 0x0F;
@@ -126,22 +125,17 @@ enum BMI270AuxDevice : uint8_t {
 };
 #endif
 
-// Any motion, no motion and significant motion, in the order of BMI270Settings::feature_words
-static constexpr uint8_t BMI270_MOTION_FEATURES = 3;
-
-/// Where a config file places a feature: its FEAT_PAGE, then the registers of its two words
-struct BMI270FeatureRegs {
+/// One feature register word to write: its FEAT_PAGE, register and value
+struct BMI270FeatureRow {
   uint8_t page;
-  uint8_t word1;
-  uint8_t word2;
+  uint8_t reg;
+  uint16_t word;
 };
 
-/// One of Bosch's feature config files (PROGMEM) and where it places the motion features;
-/// code generation picks it from the features configured
+/// One of Bosch's feature config files (PROGMEM); code generation picks it from the features configured
 struct BMI270ConfigVariant {
   const uint8_t *file;  // PROGMEM
   uint16_t size;
-  BMI270FeatureRegs features[BMI270_MOTION_FEATURES];
 };
 #ifdef USE_BMI270_STANDARD_CONFIG
 extern const BMI270ConfigVariant BMI270_STANDARD_VARIANT;
@@ -153,8 +147,9 @@ extern const BMI270ConfigVariant BMI270_LEGACY_VARIANT;
 /// What setup() writes, worked out by code generation and kept in flash (PROGMEM)
 struct BMI270Settings {
   const BMI270ConfigVariant *variant;
-  // The two words of each motion feature; a zero second word leaves the feature off
-  uint16_t feature_words[BMI270_MOTION_FEATURES][2];
+  // The words of the features that are on, sorted by page (PROGMEM); none when the count is 0
+  const BMI270FeatureRow *feature_rows;
+  uint8_t feature_row_count;
   uint8_t int_map[2];  // INT1_MAP_FEAT, INT2_MAP_FEAT
   uint8_t io_ctrl[2];  // INT1_IO_CTRL, INT2_IO_CTRL
   uint8_t pwr_conf;
@@ -183,7 +178,7 @@ class BMI270Component final : public motion::MotionComponent, public i2c::I2CDev
  protected:
   bool update_data(motion::MotionData &data) override;
   bool load_config_file_(const BMI270ConfigVariant &variant);
-  bool setup_features_(const BMI270Settings &settings, const BMI270ConfigVariant &variant);
+  bool setup_features_(const BMI270Settings &settings);
 #ifdef USE_BMI270_BMM150
   // Returns the step that failed, or nullptr once the BMM150 is running
   const LogString *setup_magnetometer_();

@@ -90,16 +90,18 @@ TEST(BMI270ConfigUpload, UploadsTheWholeConfigFileInOrder) {
   }
 }
 
-// Any motion, no motion and significant motion, as in the component test config
-static constexpr uint16_t ANY_MOTION_1 = 0xE00A, ANY_MOTION_2 = 0xB8CD;
-static constexpr uint16_t NO_MOTION_1 = 0xE005, NO_MOTION_2 = 0xB08F;
-static constexpr uint16_t SIG_MOTION_1 = 0x00FA, SIG_MOTION_2 = 0x0003;
+// Rows on several pages, as code generation emits them: sorted by page
+static constexpr BMI270FeatureRow ROWS[] = {
+    {0x01, 0x3C, 0xE00A}, {0x01, 0x3E, 0xB8CD}, {0x02, 0x30, 0xE005},
+    {0x02, 0x32, 0xB08F}, {0x02, 0x34, 0x00FA}, {0x03, 0x3E, 0x0003},
+};
 
 TEST(BMI270ConfigUpload, WritesTheSettings) {
   Bmi270Bus bus;
   const BMI270Settings settings{
       .variant = &BMI270_STANDARD_VARIANT,
-      .feature_words = {{ANY_MOTION_1, ANY_MOTION_2}, {NO_MOTION_1, NO_MOTION_2}, {SIG_MOTION_1, SIG_MOTION_2}},
+      .feature_rows = ROWS,
+      .feature_row_count = sizeof(ROWS) / sizeof(ROWS[0]),
       .int_map = {0x00, 0x20},
       .io_ctrl = {0x0E, 0x18},
       .pwr_conf = 0x01,
@@ -110,39 +112,13 @@ TEST(BMI270ConfigUpload, WritesTheSettings) {
   imu.setup();
 
   EXPECT_FALSE(imu.is_failed());
-  // The standard file: any motion on page 1, no motion and significant motion on page 2
-  EXPECT_EQ(bus.feature_word(1, 0x3C), ANY_MOTION_1);
-  EXPECT_EQ(bus.feature_word(1, 0x3E), ANY_MOTION_2);
-  EXPECT_EQ(bus.feature_word(2, 0x30), NO_MOTION_1);
-  EXPECT_EQ(bus.feature_word(2, 0x32), NO_MOTION_2);
-  EXPECT_EQ(bus.feature_word(2, 0x34), SIG_MOTION_1);
-  EXPECT_EQ(bus.feature_word(2, 0x3E), SIG_MOTION_2);
+  for (const auto &row : ROWS)
+    EXPECT_EQ(bus.feature_word(row.page, row.reg), row.word) << "page " << +row.page << " reg " << +row.reg;
   EXPECT_EQ(bus.regs[BMI270_REG_INT1_MAP_FEAT], 0x00);
   EXPECT_EQ(bus.regs[BMI270_REG_INT1_MAP_FEAT + 1], 0x20);
   EXPECT_EQ(bus.regs[BMI270_REG_INT1_IO_CTRL], 0x0E);
   EXPECT_EQ(bus.regs[BMI270_REG_INT1_IO_CTRL + 1], 0x18);
   EXPECT_EQ(bus.regs[BMI270_REG_PWR_CONF], 0x01);
-}
-
-TEST(BMI270ConfigUpload, WritesTheLegacyFeatureRegisters) {
-  Bmi270Bus bus;
-  const BMI270Settings settings{
-      .variant = &BMI270_LEGACY_VARIANT,
-      .feature_words = {{ANY_MOTION_1, ANY_MOTION_2}, {NO_MOTION_1, NO_MOTION_2}, {SIG_MOTION_1, SIG_MOTION_2}},
-  };
-  BMI270Component imu(&settings);
-  imu.set_i2c_bus(&bus);
-  imu.set_i2c_address(0x68);
-  imu.setup();
-
-  EXPECT_FALSE(imu.is_failed());
-  // The legacy file: any motion and no motion on page 1, significant motion on page 3
-  EXPECT_EQ(bus.feature_word(1, 0x36), ANY_MOTION_1);
-  EXPECT_EQ(bus.feature_word(1, 0x38), ANY_MOTION_2);
-  EXPECT_EQ(bus.feature_word(1, 0x3A), NO_MOTION_1);
-  EXPECT_EQ(bus.feature_word(1, 0x3C), NO_MOTION_2);
-  EXPECT_EQ(bus.feature_word(3, 0x34), SIG_MOTION_1);
-  EXPECT_EQ(bus.feature_word(3, 0x3E), SIG_MOTION_2);
 }
 
 }  // namespace esphome::bmi270::testing

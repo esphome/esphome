@@ -80,21 +80,22 @@ PWR_CONF_FIFO_SELF_WAKEUP = 0x02
 
 # The two words of each motion feature: word 1 holds the duration in 20 ms steps and these
 # flags; word 2 holds the threshold, the enable bit and, at the shift, which bit of
-# INT_STATUS_0 the output goes to. Significant motion has no threshold.
+# INT_STATUS_0 the output goes to. Significant motion has no threshold. page, word1_reg and
+# word2_reg are where the standard config file places the two words.
 @dataclass(frozen=True)
 class MotionFeature:
     word1_flags: int
     enable: int
     output_shift: int
+    page: int
+    word1_reg: int
+    word2_reg: int
 
 
-_ANY_OR_NO_MOTION = MotionFeature(word1_flags=0xE000, enable=0x8000, output_shift=11)
 MOTION_FEATURES = {
-    CONF_ANY_MOTION: _ANY_OR_NO_MOTION,
-    CONF_NO_MOTION: _ANY_OR_NO_MOTION,
-    CONF_SIGNIFICANT_MOTION: MotionFeature(
-        word1_flags=0, enable=0x0001, output_shift=1
-    ),
+    CONF_ANY_MOTION: MotionFeature(0xE000, 0x8000, 11, 0x01, 0x3C, 0x3E),
+    CONF_NO_MOTION: MotionFeature(0xE000, 0x8000, 11, 0x02, 0x30, 0x32),
+    CONF_SIGNIFICANT_MOTION: MotionFeature(0x0000, 0x0001, 1, 0x02, 0x34, 0x3E),
 }
 
 
@@ -103,24 +104,32 @@ MOTION_DURATION_STEP_MS = 20
 MOTION_THRESHOLD_STEPS = 2047
 
 
-def _feature_words(sensor: ConfigType) -> tuple[int, int]:
-    """The two register words that turn a motion binary sensor's feature on."""
+def _feature_rows(sensor: ConfigType) -> list[tuple[int, int, int]]:
+    """The page, register and word of the two words that turn a motion binary sensor's feature on."""
     sensor_type = sensor[CONF_TYPE]
     feature = MOTION_FEATURES[sensor_type]
     threshold = math.floor(sensor.get(CONF_THRESHOLD, 0) * MOTION_THRESHOLD_STEPS + 0.5)
     output = INTERRUPTS[sensor_type].bit_length()
-    return (
-        sensor[CONF_DURATION].total_milliseconds // MOTION_DURATION_STEP_MS
-        | feature.word1_flags,
-        threshold | feature.enable | output << feature.output_shift,
-    )
+    return [
+        (
+            feature.page,
+            feature.word1_reg,
+            sensor[CONF_DURATION].total_milliseconds // MOTION_DURATION_STEP_MS
+            | feature.word1_flags,
+        ),
+        (
+            feature.page,
+            feature.word2_reg,
+            threshold | feature.enable | output << feature.output_shift,
+        ),
+    ]
 
 
 @dataclass(frozen=True)
 class BMI270Features:
     """What a hub's binary sensors turn on, worked out in final validation."""
 
-    feature_words: list[tuple[int, int]]
+    feature_rows: list[tuple[int, int, int]]
     int_map: list[int]
 
 
@@ -135,6 +144,7 @@ _get_data = core_data_accessor(DOMAIN, BMI270Data)
 #  Enum proxies (must match the C++ enum values exactly)
 BMI270AuxDevice = bmi270_ns.enum("BMI270AuxDevice")
 BMI270Settings = bmi270_ns.struct("BMI270Settings")
+BMI270FeatureRow = bmi270_ns.struct("BMI270FeatureRow")
 BMI270AccelRange = bmi270_ns.enum("BMI270AccelRange")
 ACCEL_RANGE_OPTIONS = BMI270AccelRange.options(
     "2G", "4G", "8G", "16G", prefix="BMI270_ACCEL_RANGE_"
@@ -224,13 +234,12 @@ def _final_validate(config: ConfigType) -> None:
                 f"Only one '{sensor_type}' binary sensor can use this bmi270",
                 path=[CONF_ID],
             )
-    for key in config[CONF_INTERRUPTS]:
+    for key, pins in config[CONF_INTERRUPTS].items():
         if key not in types:
             raise cv.Invalid(
                 f"The '{key}' interrupt needs a '{key}' binary sensor on this bmi270",
                 path=[CONF_INTERRUPTS, key],
             )
-    for key, pins in config[CONF_INTERRUPTS].items():
         for pin in pins:
             if not config[pin][CONF_OUTPUT_ENABLED]:
                 raise cv.Invalid(
@@ -239,7 +248,7 @@ def _final_validate(config: ConfigType) -> None:
                     "sensor needs it",
                     path=[CONF_INTERRUPTS, key],
                 )
-    used = {key for key in types if key in MOTION_FEATURES}
+    used = set(types)
     interrupts = config[CONF_INTERRUPTS]
     # The chip only reports a feature in INT_STATUS_0 when it is mapped to a pin, so a
     # feature in use and not listed goes to a pin whose output is off
@@ -267,14 +276,10 @@ def _final_validate(config: ConfigType) -> None:
         )
         for pin in PINS
     ]
-    words = {
-        sensor[CONF_TYPE]: _feature_words(sensor)
-        for sensor in sensors
-        if sensor[CONF_TYPE] in MOTION_FEATURES
-    }
+    # Sorted by page, so setup() writes FEAT_PAGE once per page
+    rows = sorted(row for sensor in sensors for row in _feature_rows(sensor))
     _get_data().hubs[str(config[CONF_ID])] = BMI270Features(
-        feature_words=[words.get(key, (0, 0)) for key in MOTION_FEATURES],
-        int_map=int_map,
+        feature_rows=rows, int_map=int_map
     )
 
 
@@ -289,13 +294,28 @@ async def to_code(config: ConfigType) -> None:
     features = _get_data().hubs[str(config[CONF_ID])]
     # The legacy config file is only needed by features this platform does not offer yet
     cg.add_define("USE_BMI270_STANDARD_CONFIG")
+    feature_rows = cg.nullptr
+    if features.feature_rows:
+        feature_rows = cg.shared_progmem_array(
+            f"{config[CONF_ID].id}_feature_rows",
+            BMI270FeatureRow,
+            cg.ArrayInitializer(
+                *(
+                    cg.StructInitializer(
+                        BMI270FeatureRow,
+                        ("page", HexInt(page)),
+                        ("reg", HexInt(reg)),
+                        ("word", HexInt(word)),
+                    )
+                    for page, reg, word in features.feature_rows
+                )
+            ),
+        )
     settings = cg.StructInitializer(
         BMI270Settings,
         ("variant", UnaryOpExpression("&", bmi270_ns.BMI270_STANDARD_VARIANT)),
-        (
-            "feature_words",
-            cg.ArrayInitializer(*(_hex_array(w) for w in features.feature_words)),
-        ),
+        ("feature_rows", feature_rows),
+        ("feature_row_count", len(features.feature_rows)),
         ("int_map", _hex_array(features.int_map)),
         (
             "io_ctrl",
