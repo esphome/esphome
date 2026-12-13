@@ -222,12 +222,7 @@ bool DaikinArcClimate::parse_state_frame_(const uint8_t frame[]) {
     return false;
   }
 
-  char buf[DAIKIN_STATE_FRAME_SIZE * 3 + 1] = {0};
-  size_t pos = 0;
-  for (size_t i = 0; i < DAIKIN_STATE_FRAME_SIZE; i++) {
-    pos = buf_append_printf(buf, sizeof(buf), pos, "%02x ", frame[i]);
-  }
-  ESP_LOGD(TAG, "FRAME %s", buf);
+  ESP_LOGD_HEX(TAG, frame, DAIKIN_STATE_FRAME_SIZE, DAIKIN_STATE_FRAME_SIZE, "FRAME %s");
 
   uint8_t mode = frame[5];
   if (!(mode & DAIKIN_MODE_ON)) {

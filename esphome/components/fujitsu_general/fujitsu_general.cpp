@@ -281,9 +281,7 @@ bool FujitsuGeneralClimate::on_receive(remote_base::RemoteReceiveData data) {
     return false;
   }
 
-  for (uint8_t byte = 0; byte < recv_message_length; ++byte) {
-    ESP_LOGVV(TAG, "%02X", recv_message[byte]);
-  }
+  ESP_LOGVV_HEX(TAG, recv_message, recv_message_length, FUJITSU_GENERAL_STATE_MESSAGE_LENGTH, "Received %s");
 
   const uint8_t recv_checksum = recv_message[recv_message_length - 1];
   uint8_t calculated_checksum;
