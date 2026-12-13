@@ -751,18 +751,15 @@ ZIGBEE_SET_ATTR_SCHEMA = cv.All(
 )
 async def zigbee_set_attr_to_code(config, action_id, template_arg, args):
     attr_type = find_attr(config[CONF_ID])[CONF_TYPE]
-    template_arg = cg.TemplateArguments(
-        get_c_type(attr_type),
-        template_arg.args if template_arg.args.args else None,
-    )
     parent = automation.parent_ref(await cg.get_variable(config[CONF_ID]))
     value = config[CONF_VALUE]
+    c_type = get_c_type(attr_type)
     if isinstance(value, Lambda):
-        value = await automation.call_user_lambda(value, args, get_c_type(attr_type))
+        value = await automation.call_user_lambda(value, args, c_type)
     else:
         try:
             value = get_cv_by_type(attr_type)(value)
         except voluptuous.error.Invalid as e:
             raise EsphomeError(e) from e
-    text = str(cg.statement(parent.set_attr(value)))
+    text = str(cg.statement(parent.set_attr(cg.TemplateArguments(c_type), value)))
     return automation.apply_statements_action(action_id, template_arg, args, [text])
