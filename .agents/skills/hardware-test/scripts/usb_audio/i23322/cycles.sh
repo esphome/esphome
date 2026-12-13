@@ -8,12 +8,15 @@ rm -f "$L"-*.txt "$L"-*.log "$L".wav*
 apilog "$T" "$L-dev.txt" &
 sleep 2
 mic $((T - 4)) "$L.wav" &
+FAILED=0
 for i in $(seq "$N"); do
   echo "$(now) cycle $i start" >> "$L-cycles.log"
-  serve --play "$P" ${PCM:+--pcm "$PCM"} --rate "${RATE:-48000}" < /dev/null >> "$L-ss.log" 2>&1
+  serve --play "$P" ${PCM:+--pcm "$PCM"} --rate "${RATE:-48000}" < /dev/null >> "$L-ss.log" 2>&1 || {
+    echo "cycle $i: serve exited $?" >&2; FAILED=$((FAILED + 1)); }
   echo "$(now) cycle $i end" >> "$L-cycles.log"
   sleep "$G"
 done
 wait
 tones "$L.wav" --min-gap-ms 1000
-$PY "$(dirname "$0")/endtimes.py" "$L-dev.txt"
+$PY "$(dirname "$0")/endtimes.py" "$L-dev.txt" || exit 1
+[ "$FAILED" -eq 0 ] || { echo "FAIL: serve failed in $FAILED of $N cycles" >&2; exit 1; }

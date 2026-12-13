@@ -7,7 +7,8 @@ Mixes small steps (1 to 5 %) and jumps anywhere in lo..hi on one connection, wit
 pause/resume every N changes. Logs each command and every state of the entity with epoch times to OUT.csv. With
 --stop-on-idle it stops once the player leaves PLAYING unasked (the volume stall ends with the player going IDLE).
 --for stops it after SECONDS, before the stream ends on its own. Exits non-zero if the player is not PLAYING
-within 10 s of connecting.
+within 10 s of connecting, or if it left PLAYING unasked or did not resume after a pause (with or without
+--stop-on-idle), so use --for to stop before the stream ends.
 API_KEY in the env selects Noise (see apiconn.py).
 """
 
@@ -107,11 +108,16 @@ async def main() -> None:
                 await asyncio.sleep(2)
                 st["expect_idle"] = False
                 # a player that did not resume is a failure, not a pause
-                st["idle_at"] = None if st["state"] == "PLAYING" else time.time()
+                if st["state"] != "PLAYING" and not st["idle_at"]:
+                    st["idle_at"] = time.time()
             if i % 25 == 0:
                 print(f"{i} changes, state {st['state']}", flush=True)
         await asyncio.sleep(1)
         await c.disconnect()
+        if st["idle_at"]:
+            sys.exit(
+                f"FAIL: player left PLAYING at {st['idle_at']:.2f} (state {st['state']})"
+            )
 
 
 asyncio.run(main())
