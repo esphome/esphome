@@ -1,0 +1,25 @@
+"""Per stream end: time from sendspin "Stream ended" (or speaker_source IDLE) to "speaker_mixer: Stopped".
+
+usage: endtimes.py DEVLOG (an apilogcap.py capture). Settle and deferred START DBG lines are printed in between.
+"""
+
+from pathlib import Path
+import sys
+
+sys.path.insert(0, str(Path(__file__).parent))
+from devlog import lines  # noqa: E402
+
+start = None
+for t, text in lines(sys.argv[1]):
+    if start is None and (
+        "Stream ended" in text
+        or ("speaker_source_media_player" in text and "IDLE" in text)
+    ):
+        start = t
+    elif start is not None and "speaker_mixer" in text and "Stopped" in text:
+        print(
+            f"{start:%H:%M:%S.%f} end -> mixer Stopped in {(t - start).total_seconds() * 1000:.0f} ms"
+        )
+        start = None
+    elif "DBG settle" in text or "deferred START" in text:
+        print("   ", text[:150])

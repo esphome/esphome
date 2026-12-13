@@ -1,0 +1,18 @@
+#!/bin/bash
+# run.sh LABEL SECONDS COUNT [volhammer.py options]: a Sendspin stream, the API log, the acoustic monitor and COUNT
+# random volume changes over the API. Server-side volume: echo "vol 30" > LABEL.fifo while it runs. Env: lib.sh.
+. "$(dirname "$0")/lib.sh"; L=$1; T=$2; N=$3; shift 3
+rm -f "$L"-*.txt "$L"-*.log "$L"-*.csv "$L".wav*
+apilog $((T + 30)) "$L-dev.txt" &
+sleep 2
+mkfifo "$L.fifo" 2>/dev/null; (exec 3>"$L.fifo"; sleep $((T + 20))) &
+serve --play "$T" ${PCM:+--pcm "$PCM"} --bits "${BITS:-16}" < "$L.fifo" > "$L-ss.log" 2>&1 &
+sleep 6
+mic $((T - 8)) "$L.wav" &
+sleep 2
+$PY "$U/volhammer.py" "$ADDR" "$N" "$L-vol.csv" "$@" > "$L-hammer.log" 2>&1
+wait; rm -f "$L.fifo"
+tones "$L.wav" --min-gap-ms 2000 --csv "$L-tone.csv" | head -20
+tail -2 "$L-hammer.log"; echo "volume changes: $(grep -a -c ',vol,' "$L-vol.csv")"
+grep -a -i -E "over its buffer|ring space|Dropped|transfer errors|Failed|took a long|State changed|\[E\]" "$L-dev.txt" |
+  cut -c16-220 | sort | uniq -c | sort -rn | head -20

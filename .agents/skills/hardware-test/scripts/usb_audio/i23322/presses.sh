@@ -1,0 +1,20 @@
+#!/bin/bash
+# presses.sh LABEL "Button A" N_A ["Button B" N_B ...]: press the case buttons of cases.yaml in random order, 4 to 7 s
+# apart, during one Sendspin stream sized to the press count; API log, acoustic monitor, presssum.py. Env: lib.sh.
+. "$(dirname "$0")/lib.sh"; L=$1; shift
+SEQ=(); while [ $# -gt 1 ]; do for _ in $(seq "$2"); do SEQ+=("${1// /_}"); done; shift 2; done
+SEQ=($(printf '%s\n' "${SEQ[@]}" | sort -R))  # spaces are _ here, so splitting is safe
+T=$(( ${#SEQ[@]} * 6 + 25 ))
+rm -f "$L"-*.txt "$L"-*.log "$L".wav*
+apilog $((T + 15)) "$L-dev.txt" &
+sleep 2
+serve --play "$T" ${PCM:+--pcm "$PCM"} < /dev/null > "$L-ss.log" 2>&1 &
+sleep 6
+mic $((T - 8)) "$L.wav" &
+sleep 4
+for b in "${SEQ[@]}"; do
+  echo "$(now) ${b//_/ }" >> "$L-presses.log"; press "${b//_/ }"; sleep $((4 + RANDOM % 4))
+done
+wait
+tones "$L.wav" --min-gap-ms 2000
+$PY "$(dirname "$0")/presssum.py" "$L-dev.txt"

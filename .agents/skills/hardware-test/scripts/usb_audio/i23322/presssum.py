@@ -1,0 +1,51 @@
+"""Per case button press (uacase marker lines from cases.yaml): what the speaker did in the next 3.5 s.
+
+usage: presssum.py DEVLOG (an apilogcap.py capture of an instrument.py build)
+
+START held and applied (ms, loops, finish in batch), START dropped by a later stop, FINISH seen (state), finish
+completed, settle replays, and whether transfers were still being taken 2 to 3 s later (playback resumed).
+"""
+
+from pathlib import Path
+import re
+import sys
+
+sys.path.insert(0, str(Path(__file__).parent))
+from devlog import lines  # noqa: E402
+
+L = list(lines(sys.argv[1]))
+rows: dict[str, list[tuple[list[str], bool, list[str]]]] = {}
+for i, (t0, text) in enumerate(L):
+    m = re.search(r"\[uacase:\d+\]: (.*)", text)
+    if not m or m[1].startswith("held finish: helper"):
+        continue
+    notes: list[str] = []
+    taken: list[tuple[int, str]] = []
+    for t, k in L[i + 1 : i + 120]:
+        dt = (t - t0).total_seconds()
+        if dt > 3.5:
+            break
+        if "deferred START applied" in k:
+            notes.append("held+applied " + re.search(r"after .*", k)[0])
+        elif "held START dropped" in k:
+            notes.append("held START dropped")
+        elif "FINISH command seen" in k:
+            notes.append("FINISH in state " + k.split("state ")[-1])
+        elif "finish completed" in k:
+            notes.append(f"finish completed at +{dt * 1000:.0f} ms")
+        elif "settle replayed" in k:
+            notes.append("settle replay")
+        elif "DBG state=" in k:
+            taken.append(
+                (int(re.search(r"taken=(\d+)", k)[1]), re.search(r"state=(\d)", k)[1])
+            )
+    flowing = len(taken) >= 2 and taken[-1][0] > taken[-2][0]
+    rows.setdefault(m[1], []).append((notes, flowing, [s for _, s in taken]))
+for kind, rs in rows.items():
+    print(
+        f"== {kind}: {len(rs)} presses, playback flowing again 2-3 s later in {sum(f for _, f, _ in rs)}"
+    )
+    for n, (notes, flowing, st) in enumerate(rs, 1):
+        print(
+            f"  {n:2d} states={','.join(st)} flowing={'yes' if flowing else 'NO'} | {'; '.join(notes)}"
+        )
