@@ -27,7 +27,7 @@ def main() -> None:
         .read_text(encoding="utf-8", errors="replace")
         .splitlines()
     ):
-        if (
+        if order and (
             "rst:" in line
             or "Boot cause" in line
             or "ets Jan" in line
@@ -52,7 +52,7 @@ def main() -> None:
             "Raw",
         ):
             other[seg][r.group(1)] += 1
-    print(f"boot lines={boots} done={done}")
+    print(f"boot lines after the first MARK={boots} done={done}")
     print(
         f"{'case':14} {'sent':>4} {'kq':>4} {'wide':>4} {'all':>4} {'dump':>4}  fields"
     )

@@ -1,6 +1,6 @@
 """gen.py OUTDIR: write the Denon loopback configs dn32p/dn32d (ESP32 GPIO27) and dn66p/dn66d (D1 mini GPIO12).
 
-p = PR build (transmit_denon, dump denon, on_denon, binary sensor), d = dev build (Pronto frames only).
+p = PR build (transmit_denon, dump denon, on_denon, binary sensor), d = dev build (Pronto and raw frames only).
 Serial log only, no Wi-Fi. The on_boot sequence logs `MARK <case>` before every press and `DONE` at the end.
 """
 
