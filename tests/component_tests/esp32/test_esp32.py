@@ -3102,7 +3102,7 @@ def test_mbedtls_tls_zigbee_keeps_only_what_it_uses(
     sdkconfig = CORE.data[KEY_ESP32][KEY_SDKCONFIG_OPTIONS]
     assert _tls_compiled_out(sdkconfig)
     # esp-zigbee-sdk 2.1's dynamic link key exchange needs Curve25519
-    assert sdkconfig.get("CONFIG_MBEDTLS_ECP_DP_CURVE25519_ENABLED") is not False
+    assert sdkconfig.get("CONFIG_MBEDTLS_ECP_DP_CURVE25519_ENABLED") is True
     assert tuple(sdkconfig.get(name) for name in _TLS_SERVER_OPTIONS) == (None, None)
     for name in MBEDTLS_TLS_EXTRA_OPTIONS:
         assert sdkconfig.get(name) is (None if name in _CCM_EXTRAS else False)
