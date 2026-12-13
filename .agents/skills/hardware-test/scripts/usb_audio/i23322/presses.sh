@@ -4,7 +4,7 @@
 . "$(dirname "$0")/lib.sh"; L=$1; shift
 SEQ=(); while [ $# -gt 1 ]; do for _ in $(seq "$2"); do SEQ+=("${1// /_}"); done; shift 2; done
 SEQ=($(printf '%s\n' "${SEQ[@]}" | sort -R))  # spaces are _ here, so splitting is safe
-T=$(( ${#SEQ[@]} * 6 + 25 ))
+T=$(( ${#SEQ[@]} * 9 + 25 ))  # 4 to 7 s sleep plus the API press per button
 rm -f "$L"-*.txt "$L"-*.log "$L".wav*
 apilog $((T + 15)) "$L-dev.txt" &
 sleep 2

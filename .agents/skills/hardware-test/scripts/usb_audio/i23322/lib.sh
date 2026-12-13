@@ -7,6 +7,6 @@ export API_KEY PYTHONPATH=$S
 now() { $PY -c 'import time;print(f"{time.time():.3f}")'; }
 apilog() { $PY "$S/ble_conn_interval/apilogcap.py" "$ADDR" "$1" "$2"; }  # SECONDS OUT
 serve() { $PY "$U/ssserve.py" "ws://$ADDR:8928/sendspin" "$@"; }
-mic() { [ -z "$MIC" ] || "$U/micrec.sh" "$MIC" "$1" "$2" > /dev/null 2>&1; }  # SECONDS OUT.wav
+mic() { [ -z "$MIC" ] || "$U/micrec.sh" "$MIC" "$1" "$2" >&2; }  # SECONDS OUT.wav
 tones() { [ -z "$MIC" ] || $PY "$U/tonetrace.py" "$@"; }
 press() { $PY "$S/api_button.py" "$ADDR" "${API_KEY:--}" press "$1" > /dev/null; }

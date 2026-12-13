@@ -21,7 +21,7 @@ for i, (t0, text) in enumerate(L):
         continue
     notes: list[str] = []
     taken: list[tuple[int, str]] = []
-    for t, k in L[i + 1 : i + 120]:
+    for t, k in L[i + 1 :]:
         dt = (t - t0).total_seconds()
         if dt > 3.5:
             break
@@ -39,13 +39,14 @@ for i, (t0, text) in enumerate(L):
             taken.append(
                 (int(re.search(r"taken=(\d+)", k)[1]), re.search(r"state=(\d)", k)[1])
             )
-    flowing = len(taken) >= 2 and taken[-1][0] > taken[-2][0]
+    # None: fewer than two DBG samples in the window, so no verdict
+    flowing = taken[-1][0] > taken[-2][0] if len(taken) >= 2 else None
     rows.setdefault(m[1], []).append((notes, flowing, [s for _, s in taken]))
 for kind, rs in rows.items():
     print(
-        f"== {kind}: {len(rs)} presses, playback flowing again 2-3 s later in {sum(f for _, f, _ in rs)}"
+        f"== {kind}: {len(rs)} presses, playback flowing again 2-3 s later in {sum(f is True for _, f, _ in rs)}"
     )
     for n, (notes, flowing, st) in enumerate(rs, 1):
         print(
-            f"  {n:2d} states={','.join(st)} flowing={'yes' if flowing else 'NO'} | {'; '.join(notes)}"
+            f"  {n:2d} states={','.join(st)} flowing={'?' if flowing is None else 'yes' if flowing else 'NO'} | {'; '.join(notes)}"
         )

@@ -3,7 +3,7 @@
 # stream: the mixer must reach Stopped after the first and the second must play. Env: lib.sh, BTN, N.
 . "$(dirname "$0")/lib.sh"; L=$1; N=${N:-10}
 rm -f "$L"-*.txt "$L"-*.log "$L"-2nd.wav*
-apilog 170 "$L-dev.txt" &
+apilog $((N * 8 + 90)) "$L-dev.txt" &
 sleep 2
 serve --play $((N * 8 + 15)) ${PCM:+--pcm "$PCM"} < /dev/null > "$L-ss.log" 2>&1 &
 SS=$!

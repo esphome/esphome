@@ -12,6 +12,7 @@ from pathlib import Path
 H = Path("speaker/usb_audio_speaker.h")
 C = Path("speaker/usb_audio_speaker.cpp")
 s = H.read_text(encoding="utf-8")
+assert " protected:\n" in s, "protected:"
 s = s.replace(
     " protected:\n",
     " public:\n  void debug_dump();\n  uint32_t dbg_taken_{0}, dbg_notaken_{0}, dbg_ring_max_{0}, dbg_wfail_{0}, dbg_wok_{0}, dbg_tp_own_{0}, dbg_tp_drv_{0};\n  uint32_t dbg_arms_{0}, dbg_settles_{0}, dbg_replays_{0}, dbg_last_replays_{0}, dbg_defers_{0}, dbg_defer_since_{0}, dbg_defer_loops_{0};\n  uint32_t dbg_loops_{0}, dbg_disables_{0}, dbg_start_dropped_{0}, dbg_held_finish_{0};\n  int32_t dbg_over_max_{0}, dbg_over_max_total_{0}, dbg_wdiff_min_{0}, dbg_wdiff_max_{0};\n  uint32_t dbg_over_events_{0}, dbg_over_since_us_{0}, dbg_over_longest_us_{0}, dbg_over_episodes_{0};\n\n protected:\n",
@@ -206,7 +207,7 @@ rep(
   }
   return err;""",
 )
-s = s.replace(
+rep(
     "}  // namespace esphome::usb_audio",
     """void USBAudioSpeaker::debug_dump() {
   const uint32_t open_us =

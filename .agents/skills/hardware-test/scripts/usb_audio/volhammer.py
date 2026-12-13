@@ -45,9 +45,9 @@ async def main() -> None:
         f.write("t,kind,value\n")
         c = await connect(a.host)
         ents, _ = await c.list_entities_services()
-        mp = next(
-            e for e in ents if isinstance(e, MediaPlayerInfo) and e.name == a.entity
-        )
+        players = [e for e in ents if isinstance(e, MediaPlayerInfo)]
+        if (mp := next((e for e in players if e.name == a.entity), None)) is None:
+            sys.exit(f"no media player {a.entity!r}; have {[e.name for e in players]}")
         st = {"state": None, "expect_idle": False, "idle_at": None}
 
         def on_state(s) -> None:
@@ -92,7 +92,8 @@ async def main() -> None:
                 cmd("pause", "0", command=MediaPlayerCommand.PLAY)
                 await asyncio.sleep(2)
                 st["expect_idle"] = False
-                st["idle_at"] = None
+                # a player that did not resume is a failure, not a pause
+                st["idle_at"] = None if st["state"] == "PLAYING" else time.time()
             if i % 25 == 0:
                 print(f"{i} changes, state {st['state']}", flush=True)
         await asyncio.sleep(1)

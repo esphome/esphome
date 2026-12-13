@@ -37,9 +37,13 @@ for pat in (
     print(f"{pat!r}: {sum(pat in t for t in dev)}")
 running = [(a, b) for a, b in pairwise(spk) if a["state"] == b["state"] == 2]
 stalled = run = worst = 0
-for a, b in running:
+for a, b in pairwise(spk):
     # Idle after a stream end (the mixer leaves its output running, ring empty) is not a stall.
-    if b["taken"] == a["taken"] and b["ring_bytes"] > 0:
+    if (
+        a["state"] == b["state"] == 2
+        and b["taken"] == a["taken"]
+        and b["ring_bytes"] > 0
+    ):
         stalled += 1
         run += 1
         worst = max(worst, run)

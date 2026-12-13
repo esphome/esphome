@@ -59,7 +59,8 @@ button:
     on_press:
       # A volume change makes the hub's worker hold the driver gate for a control request; a helper task's write then
       # waits at the gate (a write in flight). stop(), start() and finish() in one batch: the START is held behind
-      # that write, and the finish must be held with it, so the speaker ends STOPPED. Run with no stream playing.
+      # that write, and the finish must be held with it, so the speaker ends STOPPED. Run after a stream has ended (the
+      # speaker stays RUNNING); after a fresh boot it is STOPPED, play() only starts it and no write is in flight.
       - lambda: |-
           static uint8_t silence[4608] = {};
           static float vol = 0.5f;

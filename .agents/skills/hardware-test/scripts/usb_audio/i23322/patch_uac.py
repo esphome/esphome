@@ -23,10 +23,12 @@ def insert_after(anchor: str, text: str) -> None:
 
 
 if "uac_dbg_ring_len" not in s:
+    fn = "static void stream_tx_xfer_submit(usb_transfer_t *out_xfer)\n{"
+    assert fn in s, fn
     s = s.replace(
-        "static void stream_tx_xfer_submit(usb_transfer_t *out_xfer)\n{",
+        fn,
         "volatile uint32_t uac_dbg_ring_len = 0;\nvolatile uint32_t uac_dbg_parks = 0;\n\n"
-        "static void stream_tx_xfer_submit(usb_transfer_t *out_xfer)\n{",
+        + fn,
         1,
     )
     insert_after(

@@ -41,16 +41,24 @@ def tone(seconds: float, rate: int, bits: int) -> bytes:
 async def stdin_commands(loop: asyncio.AbstractEventLoop, group) -> None:
     r = asyncio.StreamReader()
     await loop.connect_read_pipe(lambda: asyncio.StreamReaderProtocol(r), sys.stdin)
-    while line := (await r.readline()).decode().split():
-        pr = group.group_role("player")
-        if pr is None:
+    while raw := await r.readline():
+        if not (line := raw.decode().split()):
             continue
-        if line[0] == "vol":
-            print(
-                f"SRVVOL {line[1]} -> {pr.set_group_volume(int(line[1]))}", flush=True
-            )
-        elif line[0] == "mute" and hasattr(pr, "set_group_mute"):
-            pr.set_group_mute(line[1] == "1")
+        pr = group.group_role("player")
+        try:
+            if pr is None:
+                print(f"IGNORED {line}: no player role", flush=True)
+            elif line[0] == "vol":
+                print(
+                    f"SRVVOL {line[1]} -> {pr.set_group_volume(int(line[1]))}",
+                    flush=True,
+                )
+            elif line[0] == "mute" and hasattr(pr, "set_group_mute"):
+                pr.set_group_mute(line[1] == "1")
+            else:
+                print(f"IGNORED {line}", flush=True)
+        except (IndexError, ValueError) as e:
+            print(f"BAD COMMAND {line}: {e!r}", flush=True)
 
 
 async def main() -> None:
