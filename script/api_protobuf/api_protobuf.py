@@ -834,7 +834,7 @@ class BoolType(VarintTypeMixin, TypeInfo):
     wire_type = WireType.VARINT  # Uses wire type 0
 
     def dump(self, name: str) -> str:
-        return f"out.append(YESNO({name}));"
+        return f"out.append_p(YESNO({name}));"
 
     def get_size_calculation(self, name: str, force: bool = False) -> str:
         return self._get_simple_size_calculation(name, force, "bool")
@@ -3353,7 +3353,7 @@ static void dump_field(DumpBuffer &out, const char *field_name, uint64_t value, 
 
 static void dump_field(DumpBuffer &out, const char *field_name, bool value, int indent = 2) {
   append_field_prefix(out, field_name, indent);
-  out.append(YESNO(value));
+  out.append_p(YESNO(value));
   out.append("\\n");
 }
 
@@ -3637,52 +3637,19 @@ ESPHOME_LOG_TAG(TAG, "api.service");
 
     serv = file.service[0]
 
-    # Build a mapping of message input types to their authentication requirements
-    message_auth_map: dict[str, bool] = {}
-    message_conn_map: dict[str, bool] = {}
-
-    for m in serv.method:
-        inp = m.input_type[1:]
-        needs_conn = get_opt(m, pb.needs_setup_connection, True)
-        needs_auth = get_opt(m, pb.needs_authentication, True)
-
-        # Store authentication requirements for message types
-        message_auth_map[inp] = needs_auth
-        message_conn_map[inp] = needs_conn
-
-    # Categorize messages by their authentication requirements
-    no_conn_ids: set[int] = set()
-    conn_only_ids: set[int] = set()
-
-    # Build a reverse lookup from message id to message name for auth lookups
-    id_to_msg_name: dict[int, str] = {}
-    for mt in file.message_type:
-        id_ = get_opt(mt, pb.id)
-        if id_ is not None and not mt.options.deprecated:
-            id_to_msg_name[id_] = mt.name
-
-    for id_, (_, _, _case_label) in cases:
-        msg_name = id_to_msg_name.get(id_, "")
-        if msg_name in message_auth_map:
-            needs_auth = message_auth_map[msg_name]
-            needs_conn = message_conn_map[msg_name]
-
-            if not needs_conn:
-                no_conn_ids.add(id_)
-            elif not needs_auth:
-                conn_only_ids.add(id_)
-
-    # Helper to generate case statements with ifdefs
-    def generate_cases(ids: set[int], comment: str) -> str:
-        result = ""
-        for id_ in sorted(ids):
-            _, ifdef, case_label = RECEIVE_CASES[id_]
-            if ifdef:
-                result += _make_ifdef_line(ifdef) + "\n"
-            result += f"    case {case_label}:  {comment}\n"
-            if ifdef:
-                result += "#endif\n"
-        return result
+    # Ids of received messages that may be handled before the hello exchange completes
+    msg_name_to_id: dict[str, int] = {
+        mt.name: id_
+        for mt in file.message_type
+        if (id_ := get_opt(mt, pb.id)) is not None and not mt.options.deprecated
+    }
+    no_conn_ids: list[int] = sorted(
+        id_
+        for m in serv.method
+        if not get_opt(m, pb.needs_setup_connection, True)
+        and (id_ := msg_name_to_id.get(m.input_type[1:])) in RECEIVE_CASES
+    )
+    assert no_conn_ids, "hello must be allowed before authentication"
 
     # Generate read_message_ as APIConnection method (not base class) so the compiler
     # can devirtualize and inline the on_* handler calls within the same class.
@@ -3696,31 +3663,22 @@ ESPHOME_LOG_TAG(TAG, "api.service");
     out += "void APIConnection::read_message_(uint32_t msg_size, uint32_t msg_type, const uint8_t *msg_data) {\n"
 
     # Auth check block before dispatch switch
-    out += "  // Check authentication/connection requirements\n"
-    if no_conn_ids or conn_only_ids:
-        out += "  switch (msg_type) {\n"
-
-        if no_conn_ids:
-            out += generate_cases(no_conn_ids, "// No setup required")
-            out += "      break;\n"
-
-        if conn_only_ids:
-            out += generate_cases(conn_only_ids, "// Connection setup only")
-            out += "      if (!this->check_connection_setup_()) {\n"
-            out += "        return;\n"
-            out += "      }\n"
-            out += "      break;\n"
-
-        out += "    default:\n"
-        out += "      if (!this->check_authenticated_()) {\n"
-        out += "        return;\n"
-        out += "      }\n"
-        out += "      break;\n"
-        out += "  }\n"
-    else:
-        out += "  if (!this->check_authenticated_()) {\n"
-        out += "    return;\n"
-        out += "  }\n"
+    out += "  // Check authentication\n"
+    out += "  switch (msg_type) {\n"
+    for id_ in no_conn_ids:
+        _, ifdef, case_label = RECEIVE_CASES[id_]
+        if ifdef:
+            out += _make_ifdef_line(ifdef) + "\n"
+        out += f"    case {case_label}:  // No setup required\n"
+        if ifdef:
+            out += "#endif\n"
+    out += "      break;\n"
+    out += "    default:\n"
+    out += "      if (!this->check_authenticated_()) {\n"
+    out += "        return;\n"
+    out += "      }\n"
+    out += "      break;\n"
+    out += "  }\n"
 
     # Dispatch switch
     out += "  switch (msg_type) {\n"

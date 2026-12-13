@@ -2,7 +2,7 @@
 # -s name NAME; -s flags y|n for CONFIG_BT_BLE_50_FEATURES_SUPPORTED; -s window W for the scan window
 substitutions:
   name: i22859p
-  flags: "y"
+  flags: "n"
   window: 300ms
 
 esphome:

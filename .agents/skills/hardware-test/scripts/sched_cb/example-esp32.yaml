@@ -1,0 +1,14 @@
+# Per-run file: copy, set the name, and pick the cases. ESP32 adds a worker task and operator new counts.
+substitutions:
+  name: schtest-esp32
+esphome:
+  name: ${name}
+esp32:
+  board: esp32dev
+  framework:
+    type: esp-idf
+packages:
+  common: !include common.yaml
+schtest:
+  id: sch
+  # rx: 70  # destructor-reschedules cases instead of the soak; bench: false skips the cycle bench

@@ -97,20 +97,22 @@ def supported_traffic_generator_modes(config: ConfigType) -> list[str]:
     return [mode for mode in TRAFFIC_GENERATOR_MODES if wifi_raw or mode != "wifi_raw"]
 
 
+WIFI_RAW_UNSUPPORTED = (
+    "not supported on ESP32-C6 or with the ht_vht CSI capture profile"
+)
+
+
 def validate_config(config: ConfigType) -> ConfigType:
     mode = config[CONF_TRAFFIC_GENERATOR_MODE]
     if mode not in supported_traffic_generator_modes(config):
-        raise cv.Invalid(
-            "wifi_raw traffic is not supported on ESP32-C6 "
-            "or with the ht_vht CSI capture profile"
-        )
+        raise cv.Invalid(f"wifi_raw traffic is {WIFI_RAW_UNSUPPORTED}")
     if (
         CONF_TRAFFIC_GENERATOR_TARGET_MAC in config
         and "wifi_raw" not in supported_traffic_generator_modes(config)
     ):
         raise cv.Invalid(
             f"{CONF_TRAFFIC_GENERATOR_TARGET_MAC} requires wifi_raw traffic, "
-            "which is not supported on ESP32-C6 or with the ht_vht CSI capture profile"
+            f"which is {WIFI_RAW_UNSUPPORTED}"
         )
     if mode in ("wifi_raw", "external") and CONF_TRAFFIC_GENERATOR_TARGET_IP in config:
         raise cv.Invalid(f"{mode} traffic does not use a target IP address")
@@ -147,20 +149,12 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_MOTION_OFF_HITS): cv.int_range(
                 min=MOTION_HITS_MIN, max=MOTION_HITS_MAX
             ),
-            cv.Optional(CONF_WINDOW_SIZE): cv.All(
-                cv.positive_time_period_milliseconds,
-                cv.Range(
-                    min=cv.TimePeriod(milliseconds=1000),
-                    max=cv.TimePeriod(milliseconds=2000),
-                ),
+            cv.Optional(CONF_WINDOW_SIZE): cv.time_period_range(
+                cv.positive_time_period_milliseconds, min="1000ms", max="2000ms"
             ),
             cv.Optional(CONF_CSI_TARGET_PPS): cv.int_range(min=1, max=500),
-            cv.Optional(CONF_EVALUATION_INTERVAL): cv.All(
-                cv.positive_time_period_milliseconds,
-                cv.Range(
-                    min=cv.TimePeriod(milliseconds=10),
-                    max=cv.TimePeriod(milliseconds=10000),
-                ),
+            cv.Optional(CONF_EVALUATION_INTERVAL): cv.time_period_range(
+                cv.positive_time_period_milliseconds, min="10ms", max="10000ms"
             ),
             cv.Optional(CONF_LOWPASS_FILTER): cv.Schema(
                 {
@@ -249,7 +243,7 @@ async def to_code(config: ConfigType) -> None:
         )
 
     wifi.enable_runtime_roaming_suppression()
-    esp32.add_idf_component(name="francescopace/espectre", ref="3.2.0")
+    esp32.add_idf_component(name="francescopace/espectre", ref="3.2.2")
     esp32.add_idf_sdkconfig_option("CONFIG_ESP_WIFI_CSI_ENABLED", True)
     # CSI is reported once per received transmission, so aggregation hides frames from sensing.
     # Disabling TX aggregation also lets the SDK fix the station TX rate (6.5 Mbps on ESP32).

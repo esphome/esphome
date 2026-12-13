@@ -32,6 +32,7 @@ from esphome.components.esp32 import (
     require_vfs_dir,
     require_vfs_select,
 )
+from esphome.components.logger import UART1, serial_hardware_uart
 from esphome.components.mdns import MDNSComponent, enable_mdns_storage
 from esphome.components.network import (
     add_use_address,
@@ -50,11 +51,9 @@ from esphome.const import (
     CONF_ENABLE_ON_BOOT,
     CONF_ETHERNET,
     CONF_FRAMEWORK,
-    CONF_HARDWARE_UART,
     CONF_ID,
     CONF_INVERTED,
     CONF_LOG_LEVEL,
-    CONF_LOGGER,
     CONF_NETWORKS,
     CONF_NUMBER,
     CONF_OPENTHREAD,
@@ -534,7 +533,7 @@ CONFIG_SCHEMA = cv.All(
 )
 
 
-def _final_validate(config: ConfigType) -> ConfigType:
+def _final_validate(config: ConfigType) -> None:
     full_config = fv.full_config.get()
 
     wifi_config = full_config.get(CONF_WIFI)
@@ -576,11 +575,7 @@ def _final_validate(config: ConfigType) -> ConfigType:
                     "OpenThread RCP uses ESP-IDF's dedicated Spinel UART driver and "
                     "cannot currently be combined with the ESPHome UART component."
                 )
-            if (
-                (logger_config := full_config.get(CONF_LOGGER)) is not None
-                and logger_config.get(CONF_HARDWARE_UART) == "UART1"
-                and logger_config.get(CONF_BAUD_RATE, 0) > 0
-            ):
+            if serial_hardware_uart() == UART1:
                 raise cv.Invalid(
                     "OpenThread RCP reserves UART1; configure the logger to use USB "
                     "or another UART."
@@ -594,8 +589,6 @@ def _final_validate(config: ConfigType) -> ConfigType:
         add_idf_sdkconfig_option("CONFIG_OPENTHREAD_LOG_LEVEL_DYNAMIC", False)
         ot_log_level = IDF_TO_OT_LOG_LEVEL.get(log_level, log_level)
         add_idf_sdkconfig_option(f"CONFIG_OPENTHREAD_LOG_LEVEL_{ot_log_level}", True)
-
-    return config
 
 
 FINAL_VALIDATE_SCHEMA = _final_validate

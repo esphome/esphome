@@ -47,9 +47,7 @@ def _final_validate(config: ConfigType) -> None:
         baud_rate=9600,
         require_rx=True,
         require_tx=not config.get(CONF_RX_ONLY, False),
-        data_bits=8,
-        parity="NONE",
-        stop_bits=1,
+        framing=uart.Framing.F_8N1,
     )(config)
 
 
@@ -66,6 +64,4 @@ async def to_code(config: ConfigType) -> None:
         cg.add(var.set_update_interval_min(update_interval))
     cg.add(var.set_rx_mode_only(config[CONF_RX_ONLY]))
 
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_PM_2_5, var.set_pm_2_5_sensor)
-    await sensors(CONF_PM_10_0, var.set_pm_10_0_sensor)
+    await sensor.sub_sensors(config, hub=var).each(CONF_PM_2_5, CONF_PM_10_0)

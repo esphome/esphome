@@ -13,7 +13,6 @@ from esphome.components.http_request import validate_url
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_FILE,
-    CONF_FRAMEWORK,
     CONF_ID,
     CONF_INTERNAL,
     CONF_MICROPHONE,
@@ -27,12 +26,10 @@ from esphome.const import (
     CONF_TYPE,
     CONF_URL,
     CONF_USERNAME,
-    PLATFORM_ESP32,
     TYPE_GIT,
     TYPE_LOCAL,
 )
 from esphome.core import CORE, HexInt
-import esphome.final_validate as fv
 from esphome.types import ConfigType
 
 _LOGGER = logging.getLogger(__name__)
@@ -426,17 +423,9 @@ def _validate_task_core(config: ConfigType) -> ConfigType:
         ],
         msg_prefix="micro_wake_word task_core: 1",
     )(config)
-    sdkconfig = fv.full_config.get()[PLATFORM_ESP32][CONF_FRAMEWORK][
-        esp32.CONF_SDKCONFIG_OPTIONS
-    ]
-    if sdkconfig.get("CONFIG_FREERTOS_UNICORE") == "y":
+    if esp32.user_sdkconfig_bool("CONFIG_FREERTOS_UNICORE"):
         raise cv.Invalid("task_core: 1 requires FreeRTOS dual-core mode")
     return config
-
-
-# The capture buffer holds at least one feature window and at most a second of audio
-MIN_RING_BUFFER_DURATION = cv.TimePeriod(milliseconds=120)
-MAX_RING_BUFFER_DURATION = cv.TimePeriod(seconds=1)
 
 
 CONFIG_SCHEMA = cv.All(
@@ -461,9 +450,9 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_STOP_AFTER_DETECTION, default=True): cv.boolean,
             cv.Optional(CONF_TASK_CORE, default=-1): cv.int_range(min=-1, max=1),
             cv.Optional(CONF_PREFER_INTERNAL_RAM, default=False): cv.boolean,
-            cv.Optional(CONF_RING_BUFFER_DURATION): cv.All(
-                cv.positive_time_period_milliseconds,
-                cv.Range(min=MIN_RING_BUFFER_DURATION, max=MAX_RING_BUFFER_DURATION),
+            # At least one feature window and at most a second of audio
+            cv.Optional(CONF_RING_BUFFER_DURATION): cv.time_period_range(
+                cv.positive_time_period_milliseconds, min="120ms", max="1s"
             ),
             cv.Optional(CONF_TASK_STACK_IN_PSRAM): psram.validate_task_stack_in_psram,
             cv.Optional(CONF_MODEL): cv.invalid(

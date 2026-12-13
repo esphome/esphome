@@ -1,7 +1,7 @@
 from dataclasses import dataclass, field
 from typing import Any
 
-from esphome import pins
+from esphome import automation, pins
 import esphome.codegen as cg
 from esphome.components import output
 from esphome.components.nrf52.const import DEFAULT_PWM, VARIANT_PWM, VariantPWM
@@ -17,7 +17,7 @@ from esphome.const import (
     CONF_NUMBER,
     CONF_PIN,
 )
-from esphome.core import CORE
+from esphome.core import CORE, core_data_accessor
 import esphome.final_validate as fv
 from esphome.types import ConfigType
 
@@ -87,10 +87,7 @@ class ZephyrPWMData:
     pwm_blocks: list[PWMBlock] = field(default_factory=list)
 
 
-def _get_data() -> ZephyrPWMData:
-    if DOMAIN not in CORE.data:
-        CORE.data[DOMAIN] = ZephyrPWMData()
-    return CORE.data[DOMAIN]
+_get_data = core_data_accessor(DOMAIN, ZephyrPWMData)
 
 
 def _allocate_blocks() -> None:
@@ -200,3 +197,15 @@ async def to_code(config: ConfigType) -> None:
     )
     await cg.register_component(var, config)
     await output.register_output(var, config)
+
+
+automation.register_apply_action(
+    "output.zephyr_pwm.set_frequency",
+    cv.Schema(
+        {
+            cv.Required(CONF_ID): cv.use_id(ZephyrPWMChannel),
+            cv.Required(CONF_FREQUENCY): cv.templatable(validate_frequency),
+        }
+    ),
+    automation.ApplyField(CONF_FREQUENCY, "update_frequency", cg.float_),
+)

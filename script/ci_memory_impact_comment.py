@@ -470,12 +470,13 @@ def find_existing_comment(pr_number: str) -> str | None:
     """
     print(f"DEBUG: Looking for existing comment on PR #{pr_number}", file=sys.stderr)
 
-    # Use gh api to get comments directly - this returns the numeric id field
+    # Every page: on a PR with more than one page of comments, the marker comment may not be on the first
     result = run_gh_command_logged(
         [
             "gh",
             "api",
-            f"/repos/{{owner}}/{{repo}}/issues/{pr_number}/comments",
+            "--paginate",
+            f"/repos/{{owner}}/{{repo}}/issues/{pr_number}/comments?per_page=100",
             "--jq",
             ".[] | {id, body}",
         ],

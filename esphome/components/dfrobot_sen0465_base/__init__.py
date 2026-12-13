@@ -228,7 +228,5 @@ async def to_code_base(config: ConfigType) -> MockObj:
         threshold = round(alarm[CONF_THRESHOLD] * 10**decimals)
         cg.add(var.set_alarm(alarm[CONF_TYPE], threshold, decimals))
 
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_CONCENTRATION, var.set_concentration_sensor)
-    await sensors(CONF_TEMPERATURE, var.set_temperature_sensor)
+    await sensor.sub_sensors(config, hub=var).each(CONF_CONCENTRATION, CONF_TEMPERATURE)
     return var

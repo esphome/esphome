@@ -61,6 +61,7 @@ from esphome.core import (
     ID,
     CoroPriority,
     Lambda,
+    core_data_accessor,
     coroutine,
     coroutine_with_priority,
 )
@@ -154,8 +155,7 @@ class _RemoteBaseData:
     flash_dumpers: dict[str, str] = dataclasses.field(default_factory=dict)
 
 
-def _get_data() -> _RemoteBaseData:
-    return CORE.data.setdefault(DOMAIN, _RemoteBaseData())
+_get_data = core_data_accessor(DOMAIN, _RemoteBaseData)
 
 
 def _get_dumper_tables() -> dict[str, tuple[MockObj, list[MockObj]]]:
@@ -787,6 +787,22 @@ def coolix_trigger(var, config):
 @register_dumper("coolix", CoolixDumper)
 def coolix_dumper(var, config):
     pass
+
+
+# Denon
+DENON_SCHEMA = cv.Schema(
+    {
+        cv.Required(CONF_ADDRESS): cv.int_range(min=0, max=31),
+        cv.Required(CONF_COMMAND): cv.uint8_t,
+    }
+)
+DenonData, DenonBinarySensor, DenonTrigger, _, DenonDumper = register_simple_protocol(
+    "denon",
+    "Denon",
+    DENON_SCHEMA,
+    (CONF_ADDRESS, "address", cg.uint8),
+    (CONF_COMMAND, "command", cg.uint8),
+)
 
 
 # Dish

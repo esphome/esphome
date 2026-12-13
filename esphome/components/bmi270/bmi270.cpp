@@ -1,5 +1,6 @@
 #include "bmi270.h"
 #include "bmi270_config.h"
+#include "bmi270_legacy_config.h"
 #include "esphome/core/application.h"
 #include "esphome/core/log.h"
 #include "esphome/core/hal.h"
@@ -9,6 +10,14 @@ namespace esphome::bmi270 {
 
 #ifdef USE_BMI270_BMM150
 using namespace bmm150;  // NOLINT - sole consumer of the BMM150 aux-device definitions
+#endif
+
+#ifdef USE_BMI270_STANDARD_CONFIG
+const BMI270ConfigVariant BMI270_STANDARD_VARIANT PROGMEM{BMI270_STANDARD_CONFIG_FILE,
+                                                          sizeof(BMI270_STANDARD_CONFIG_FILE)};
+#endif
+#ifdef USE_BMI270_LEGACY_CONFIG
+const BMI270ConfigVariant BMI270_LEGACY_VARIANT PROGMEM{BMI270_LEGACY_CONFIG_FILE, sizeof(BMI270_LEGACY_CONFIG_FILE)};
 #endif
 
 ESPHOME_LOG_TAG(TAG, "bmi270");
@@ -30,7 +39,10 @@ bool BMI270Component::load_config_file_() {
   if (!this->write_byte(BMI270_REG_INIT_CTRL, BMI270_INIT_CTRL_LOAD_START))
     return false;
 
-  constexpr size_t cfg_len = sizeof(BMI270_CONFIG_FILE);
+  const auto &variant = progmem_load(this->variant_);
+  const uint8_t *config_file = variant.file;
+  const size_t cfg_len = variant.size;
+
   // The register byte goes first, so each burst is copied once and sent with write()
   uint8_t buf[1 + MAX_I2C_BUFFER_SIZE];
   buf[0] = BMI270_REG_INIT_DATA;
@@ -43,7 +55,7 @@ bool BMI270Component::load_config_file_() {
       return false;
 
     size_t burst = clamp_at_most(cfg_len - index, MAX_I2C_BUFFER_SIZE);
-    progmem_memcpy(buf + 1, BMI270_CONFIG_FILE + index, burst);
+    progmem_memcpy(buf + 1, config_file + index, burst);
     if (this->write(buf, burst + 1) != i2c::ERROR_OK)
       return false;
 
@@ -207,7 +219,7 @@ bool BMI270Component::update_data(motion::MotionData &data) {
   // When the magnetometer is active, the 8 aux data bytes (0x04–0x0B) sit directly before
   // the accel data, so one burst read from AUX_X_LSB fetches both.
 #ifdef USE_BMI270_BMM150
-  const bool read_mag = this->magnetometer_ready_ && !this->magnetometer_callback_.empty();
+  const bool read_mag = this->magnetometer_ready_ && this->magnetometer_publisher_ != nullptr;
   uint8_t buf[BMI270_AUX_DATA_LEN + REG_READ_LEN];
   const uint8_t *mag_raw = buf;
   const uint8_t *raw_data = read_mag ? buf + BMI270_AUX_DATA_LEN : buf;
@@ -249,19 +261,21 @@ bool BMI270Component::update_data(motion::MotionData &data) {
   data.angular_rate[motion::Y_AXIS] = encode_value_le<int16_t>(&raw_data[GYR_OFFS + 2]) * scale;
   data.angular_rate[motion::Z_AXIS] = encode_value_le<int16_t>(&raw_data[GYR_OFFS + 4]) * scale;
 
-  if (!this->temperature_callback_.empty()) {
+#ifdef USE_MOTION_TEMPERATURE_PUBLISHER
+  if (this->temperature_publisher_ != nullptr) {
     //  Temperature: registers 0x22–0x23
     // Formula from datasheet: T[°C] = raw / 512 + 23
     static constexpr uint8_t TEMP_OFFS = BMI270_REG_TEMP_0 - BMI270_REG_DATA_8;
     int16_t raw_t = encode_value_le<int16_t>(&raw_data[TEMP_OFFS]);
     float temperature = (raw_t / 512.0f) + 23.0f;
-    this->temperature_callback_.call(temperature);
+    this->temperature_publisher_(temperature);
   }
+#endif
 
 #ifdef USE_BMI270_BMM150
   if (read_mag) {
     const BMM150Data mag_data = bmm150_convert(this->mag_trim_, mag_raw);
-    this->magnetometer_callback_.call(mag_data);
+    this->magnetometer_publisher_(mag_data);
   }
 #endif
   return true;
