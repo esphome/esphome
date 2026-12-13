@@ -208,7 +208,7 @@ inline void uint64_to_mac_msb_first(uint64_t address, uint8_t out[6]) {
 }
 
 /// Print a uint64 BLE address as "AA:BB:CC:DD:EE:FF" into the caller's buffer.
-inline const char *format_address_to(uint64_t address, std::span<char, MAC_ADDRESS_PRETTY_BUFFER_SIZE> buf) {
+inline const char *format_address_to(std::span<char, MAC_ADDRESS_PRETTY_BUFFER_SIZE> buf, uint64_t address) {
   uint8_t mac[MAC_ADDRESS_SIZE];
   uint64_to_mac_msb_first(address, mac);
   return format_mac_addr_upper(mac, buf.data());
