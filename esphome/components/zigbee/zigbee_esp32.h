@@ -145,9 +145,13 @@ template<typename T>
 void ZigbeeComponent::add_attr(ZigbeeAttributeInterface *attr, uint8_t endpoint_id, uint16_t cluster_id, uint8_t role,
                                uint16_t attr_id, uint8_t attr_type, uint8_t attr_access, T value) {
   if constexpr (std::is_same<T, std::string>::value) {
-    add_attr_(attr, endpoint_id, cluster_id, role, attr_id, attr_type, attr_access, value.c_str());
-  } else if constexpr ((std::is_convertible<T, const char *>::value)) {
-    add_attr_(attr, endpoint_id, cluster_id, role, attr_id, attr_type, attr_access, value);
+    auto zcl_str = get_zcl_string(value.c_str());
+    add_attr_(attr, endpoint_id, cluster_id, role, attr_id, attr_type, attr_access, zcl_str);
+    delete[] zcl_str;
+  } else if constexpr (std::is_convertible<T, const char *>::value) {
+    auto zcl_str = get_zcl_string(value);
+    add_attr_(attr, endpoint_id, cluster_id, role, attr_id, attr_type, attr_access, zcl_str);
+    delete[] zcl_str;
   } else {
     add_attr_(attr, endpoint_id, cluster_id, role, attr_id, attr_type, attr_access, &value);
   }

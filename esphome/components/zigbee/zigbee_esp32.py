@@ -107,16 +107,6 @@ from .zigbee_ep_esp32 import (
 _LOGGER = logging.getLogger(__name__)
 
 
-def get_zb_str(value: str) -> str:
-    value = cv.string(value)
-    length = len(value.encode("utf-8"))
-    if length > 254:
-        raise cv.Invalid(
-            "String attributes must not exceed 254 UTF-8 bytes",
-        )
-    return bytes([length]).decode("utf-8") + value
-
-
 def get_c_size(bits: str, options: list[int]) -> str:
     return str([n for n in options if n >= int(bits)][0])
 
@@ -145,7 +135,7 @@ def get_cv_by_type(attr_type: str) -> Any | None:
     if attr_type in ["SINGLE", "DOUBLE"]:
         return cv.float_
     if "STRING" in attr_type:
-        return get_zb_str
+        return cv.string
     test = re.match(r"^(DATA|UINT|MAP|ENUM)(\d{1,2})$", attr_type)
     if test:
         max_int = 2 ** int(test.group(2)) - 1
@@ -482,6 +472,13 @@ def _validate_custom_attribute(config):
             f"'{value}' does not fit in string length '{length}' defined by {CONF_MAX_LENGTH}",
             path=[CONF_MAX_LENGTH],
         )
+    if config[CONF_TYPE] == "STRING":
+        length = len(config[CONF_VALUE].encode("utf-8"))
+        if length > 254:
+            raise cv.Invalid(
+                "String attributes must not exceed 254 UTF-8 bytes",
+                path=[CONF_VALUE],
+            )
     return config
 
 
@@ -600,11 +597,7 @@ async def attributes_to_code(
 
         template_arg = cg.TemplateArguments(get_c_type(attr[CONF_TYPE]))
         cg.add(
-            attr_var.add_attr(
-                template_arg,
-                attr.get(CONF_ACCESS, 0),
-                attr[CONF_VALUE],
-            )
+            attr_var.add_attr(template_arg, attr.get(CONF_ACCESS, 0), attr[CONF_VALUE])
         )
         if CONF_REPORT in attr:
             cg.add(attr_var.set_report(attr[CONF_REPORT]))
@@ -769,8 +762,6 @@ async def zigbee_set_attr_to_code(config, action_id, template_arg, args):
     else:
         try:
             value = get_cv_by_type(attr_type)(value)
-            if isinstance(value, str):
-                value = value[1:]  # remove length as it is added later
         except voluptuous.error.Invalid as e:
             raise EsphomeError(e) from e
     text = str(cg.statement(parent.set_attr(value)))
