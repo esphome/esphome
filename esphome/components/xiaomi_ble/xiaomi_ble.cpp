@@ -263,13 +263,8 @@ bool decrypt_xiaomi_payload(uint8_t *raw, size_t size, const uint8_t *bindkey, u
     return false;
   }
 
-  uint8_t mac_reverse[MAC_ADDRESS_SIZE] = {0};
-  mac_reverse[5] = (uint8_t) (address >> 40);
-  mac_reverse[4] = (uint8_t) (address >> 32);
-  mac_reverse[3] = (uint8_t) (address >> 24);
-  mac_reverse[2] = (uint8_t) (address >> 16);
-  mac_reverse[1] = (uint8_t) (address >> 8);
-  mac_reverse[0] = (uint8_t) (address >> 0);
+  uint8_t mac_reverse[MAC_ADDRESS_SIZE];
+  put_le16(put_le32(mac_reverse, static_cast<uint32_t>(address)), static_cast<uint16_t>(address >> 32));
 
   XiaomiAESVector vector{.key = {0},
                          .plaintext = {0},
