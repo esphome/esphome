@@ -646,13 +646,12 @@ void ESP32BLE::loop() {
   if (dropped > 0) {
     ESP_LOGW(TAG, "Dropped %u BLE events due to buffer overflow", dropped);
   }
-  // A budget-cut pass can leave queued connection events that cancel a pending advertising start,
-  // so advertising waits one pass for them, but no longer, so a sustained flood cannot starve it
-  if (budget == 0 && !this->advertising_deferred_) {
-    this->advertising_deferred_ = true;
+#ifdef USE_ESP32_BLE_ADVERTISING
+  // A budget-cut pass can leave queued connection events that cancel a pending advertising start; wait
+  // until the events queued now have drained, but no longer, so a sustained flood cannot starve it
+  if (budget == 0 && this->advertising_deferred_passes_++ < FULL_QUEUE_DRAIN_PASSES)
     return;
-  }
-  this->advertising_deferred_ = false;
+#endif
   // After the events, so refreshes they trigger go out in this pass
   this->advertising_loop_();
 }
