@@ -1,5 +1,6 @@
 #include "daikin_arc.h"
 
+#include <algorithm>
 #include <cmath>
 
 #include "esphome/components/remote_base/remote_base.h"
@@ -279,10 +280,8 @@ bool DaikinArcClimate::on_receive(remote_base::RemoteReceiveData data) {
   if (data.expect_item(DAIKIN_HEADER_MARK, DAIKIN_HEADER_SPACE)) {
     valid_daikin_frame = true;
     size_t bytes_count = data.size() / 2 / 8;
-    // Header (20) + state (19) = 39 bytes max; truncates gracefully via buf_append_printf
-    char buf[40 * 3 + 1] = {};
-    constexpr size_t buf_size = sizeof(buf);
-    size_t buf_pos = 0;
+    // Header (20) + state (19) = 39 bytes max; longer frames are cut off in the log
+    uint8_t frame_bytes[40];
     for (size_t i = 0; i < bytes_count; i++) {
       uint8_t byte = 0;
       for (int8_t bit = 0; bit < 8; bit++) {
@@ -293,9 +292,11 @@ bool DaikinArcClimate::on_receive(remote_base::RemoteReceiveData data) {
           break;
         }
       }
-      buf_pos = buf_append_printf(buf, buf_size, buf_pos, "%02x ", byte);
+      if (i < sizeof(frame_bytes))
+        frame_bytes[i] = byte;
     }
-    ESP_LOGD(TAG, "WHOLE FRAME %s  size: %d", buf, data.size());
+    ESP_LOGD_HEX(TAG, frame_bytes, std::min(bytes_count, sizeof(frame_bytes)), sizeof(frame_bytes),
+                 "WHOLE FRAME %s  size: %d", data.size());
   }
   if (!valid_daikin_frame) {
     char sbuf[16 * 10 + 1] = {0};
