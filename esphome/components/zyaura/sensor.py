@@ -37,7 +37,6 @@ async def to_code(config: ConfigType) -> None:
     await cg.add_pin(var.set_pin_clock, config[CONF_CLOCK_PIN])
     await cg.add_pin(var.set_pin_data, config[CONF_DATA_PIN])
 
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_CO2, var.set_co2_sensor)
-    await sensors(CONF_TEMPERATURE, var.set_temperature_sensor)
-    await sensors(CONF_HUMIDITY, var.set_humidity_sensor)
+    await sensor.sub_sensors(config, hub=var).each(
+        CONF_CO2, CONF_TEMPERATURE, CONF_HUMIDITY
+    )

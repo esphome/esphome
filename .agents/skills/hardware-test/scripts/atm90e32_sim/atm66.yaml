@@ -1,0 +1,8 @@
+# ESP8266 (NodeMCU) wrapper for atm-common.yaml; build with `-s name <name>`. The fake pins replace these pads, so
+# nothing is driven on them.
+substitutions: {name: atm66, clk: GPIO5, mosi: GPIO12, miso: GPIO14, cs0: GPIO13, cs1: GPIO15, cs2: GPIO16}
+esp8266:
+  board: nodemcuv2
+  early_pin_init: false
+packages:
+  sim: !include atm-common.yaml

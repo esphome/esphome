@@ -31,12 +31,7 @@ from esphome.const import (
 )
 from esphome.core import CORE, ID
 import esphome.final_validate as fv
-from esphome.helpers import (
-    fnv1_hash,
-    fnv1_hash_object_id,
-    fnv1a_32bit_hash,
-    zstd_module,
-)
+from esphome.helpers import fnv1_hash, fnv1_hash_name, fnv1a_32bit_hash, zstd_module
 from esphome.types import ConfigType
 
 API_DOMAIN = "api"
@@ -74,7 +69,7 @@ WIZARD_FILTER_MAX_LENGTH = 63
 WIZARD_SUPPORTED_FEATURE_MAX_LENGTH = 127
 WIZARD_ROLE_MAX_LENGTH = 63
 # <component>.<name>, so roles of different components never clash
-_WIZARD_ROLE_PATTERN = re.compile(r"[a-z0-9_]+\.[a-z0-9_]+")
+WIZARD_ROLE_PATTERN = re.compile(r"[a-z0-9_]+\.[a-z0-9_]+")
 
 
 @dataclass
@@ -83,6 +78,8 @@ class WizardData:
 
     # The entities that components gave a role, and the role, in the order they were registered
     roles: list[tuple[ID, str]] = field(default_factory=list)
+    # The entity ID buffer of each input, by input ID, created on first use
+    buffers: dict[str, cg.MockObj] = field(default_factory=dict)
 
 
 def _get_data() -> WizardData:
@@ -93,10 +90,10 @@ def register_entity_role(entity_id: ID, role: str) -> None:
     """Give an entity a role, a stable name that Home Assistant recognises it by on a wizard page.
 
     For a component to call while its config is validated, so the role is known before the wizard
-    is built. The role is <component>.<name> and is not set by the user.
+    is built. The role is <component>.<name>; the component picks it or takes it from its config.
     The wizard only sends it when the entity is on one of its pages.
     """
-    if len(role) > WIZARD_ROLE_MAX_LENGTH or not _WIZARD_ROLE_PATTERN.fullmatch(role):
+    if len(role) > WIZARD_ROLE_MAX_LENGTH or not WIZARD_ROLE_PATTERN.fullmatch(role):
         raise ValueError(f"Invalid wizard role '{role}'")
     _get_data().roles.append((entity_id, role))
 
@@ -257,6 +254,38 @@ WIZARD_DOMAIN_LIMITED_PLATFORMS = (
 )
 
 
+def _wizard_input_size(conf: ConfigType) -> int:
+    return conf.get(CONF_MAX_LENGTH, WIZARD_ENTITY_ID_MAX_LENGTH) + 1
+
+
+def _wizard_input_buffer(conf: ConfigType) -> cg.MockObj:
+    """The buffer an input's entity ID is written to, declared once by whichever caller comes first."""
+    input_id = _wizard_input_id(conf)
+    data = _get_data()
+    if (buffer := data.buffers.get(input_id.id)) is None:
+        owner = ID(input_id.id, type=WizardInput)
+        buffer = cg.static_buffer(owner, cg.char, _wizard_input_size(conf))
+        data.buffers[input_id.id] = buffer
+    return buffer
+
+
+def _linked_inputs(api_config: ConfigType) -> dict[str, ConfigType]:
+    """The inputs linked to a homeassistant entity, by the entity's ID."""
+    if (wizard := api_config.get(CONF_WIZARD)) is None:
+        return {}
+    return {
+        conf[CONF_ENTITY].id: conf
+        for conf in _wizard_inputs(wizard)
+        if CONF_ENTITY in conf
+    }
+
+
+def wizard_input_buffer(entity_id: ID) -> cg.MockObj | None:
+    """The buffer holding the entity ID of a linked wizard input, or None if the entity is not one."""
+    conf = _linked_inputs(CORE.config.get(API_DOMAIN, {})).get(entity_id.id)
+    return None if conf is None else _wizard_input_buffer(conf)
+
+
 # The C++ base class of each kind of entity a wizard page can show, and the platform an API client
 # knows it by. An entity key is only unique within its platform, so the wizard sends both.
 WIZARD_ENTITY_PLATFORMS: dict[str, str] = {
@@ -300,11 +329,7 @@ def _wizard_entity_platform(
 
 def wizard_input_ids(api_config: ConfigType) -> set[str]:
     """The IDs of the entities that are linked inputs of the wizard in the given api config."""
-    if (wizard := api_config.get(CONF_WIZARD)) is None:
-        return set()
-    return {
-        conf[CONF_ENTITY].id for conf in _wizard_inputs(wizard) if CONF_ENTITY in conf
-    }
+    return set(_linked_inputs(api_config))
 
 
 def _wizard_input_declaration(
@@ -440,8 +465,9 @@ def _validate_unique_wizard_roles(wizard: ConfigType) -> None:
                 continue
             if (other := seen.get(role)) is not None and other != entity_id:
                 raise cv.Invalid(
-                    f"Wizard entities '{other}' and '{entity_id}' both have the role '{role}', "
-                    "so only one of them can be in the wizard",
+                    f"Wizard entities '{other}' and '{entity_id}' both have the role '{role}'. "
+                    "Keep only one of them in the wizard, or change the role of one "
+                    "if its configuration sets it",
                     path=[CONF_WIZARD],
                 )
             seen[role] = entity_id
@@ -478,7 +504,7 @@ def _entity_document(
     """An entity of the device that the page shows, keyed as ListEntitiesResponse keys it."""
     _, declaration = _wizard_input_declaration(config, conf[CONF_ID])
     document: ConfigType = {
-        "key": fnv1_hash_object_id(declaration[CONF_NAME]),
+        "key": fnv1_hash_name(declaration[CONF_NAME]),
         "platform": _wizard_entity_platform(config, conf[CONF_ID]),
     }
     if (device := declaration.get(CONF_DEVICE_ID)) is not None:
@@ -527,9 +553,10 @@ def wizard_document(wizard: ConfigType, config: fv.FinalValidateConfig) -> Confi
       and device, so a client matches an entity by platform, device_id and key together. A client
       that does not know platform ignores it, so the version stays 1.
     - An entity role is a stable name, always <component>.<name>, that the component of the entity
-      gives it with register_entity_role, so Home Assistant can recognise the entity. The user
-      cannot set or change it, and no two entities of a wizard share one. A client that does not
-      know role ignores it, so the version stays 1.
+      gives it with register_entity_role, so Home Assistant can recognise the entity. The name
+      is fixed by the component or, where it has an option for it, by the configuration. No two
+      entities of a wizard share a role. A client that does not know role ignores it, so the
+      version stays 1.
     - An input key is the FNV-1 hash of the ESPHome id of the input, or of the linked entity. A linked
       entity must not set entity_id, as that is a static entry kept apart from the ones the wizard sets.
     - multiple means the user may pick several entities. The client sends them in one
@@ -584,14 +611,13 @@ async def to_code(wizard: ConfigType) -> None:
     entries: list[cg.RawExpression] = []
     for conf in _wizard_inputs(wizard):
         input_id = _wizard_input_id(conf)
-        size = conf.get(CONF_MAX_LENGTH, WIZARD_ENTITY_ID_MAX_LENGTH) + 1
-        buffer = cg.static_buffer(ID(input_id.id, type=WizardInput), cg.char, size)
+        # A linked entity takes its buffer from wizard_input_buffer()
+        buffer = _wizard_input_buffer(conf)
         if CONF_ID in conf:
             cg.new_Pvariable(input_id, buffer)
-        else:
-            cg.add((await cg.get_variable(input_id)).set_entity_id(buffer))
         key = fnv1_hash(input_id.id)
         if conf[CONF_MULTIPLE]:
+            size = _wizard_input_size(conf)
             entries.append(cg.RawExpression(f"{{{key}u, {buffer}, {size}}}"))
         else:
             entries.append(cg.RawExpression(f"{{{key}u, {buffer}}}"))

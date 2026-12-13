@@ -1,0 +1,23 @@
+# NodeMCU ESP8266: a_r on GPIO14 and a_b on GPIO4 are driven through jumpers from GPIO12 and GPIO13;
+# b_r, b_b and the hlw8012 CF/CF1 pins are driven in place.
+substitutions:
+  name: pc-esp8266
+  pin_a_r: GPIO14
+  pin_b_r: GPIO5
+  pin_a_b: GPIO4
+  pin_b_b: GPIO0
+  pin_cf: GPIO15
+  pin_cf1: GPIO2
+  pin_sel: GPIO16
+  drive_pins: "12, 13, 5, 0, 15, 2"
+esp8266:
+  board: nodemcuv2
+logger:
+  baud_rate: 115200
+packages:
+  common: !include common.yaml
+sensor:
+  - id: !extend b_r
+    use_pcnt: !remove
+  - id: !extend b_b
+    use_pcnt: !remove
