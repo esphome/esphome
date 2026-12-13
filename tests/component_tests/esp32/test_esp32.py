@@ -29,6 +29,7 @@ from esphome.components.esp32 import (
     PSA_USER_CONFIG_SOURCE,
     VARIANT_ESP32,
     VARIANTS,
+    XTENSA_VARIANTS,
     MbedtlsSdkconfigData,
     NetworkSdkconfigData,
     RawSdkconfigValue,
@@ -3609,3 +3610,8 @@ def test_uses_picolibc(idf: cv.Version, newlib: bool, expected: bool) -> None:
     CORE.data[KEY_ESP32] = {KEY_IDF_VERSION: idf, KEY_LIBC_NEWLIB: newlib}
 
     assert uses_picolibc() is expected
+
+
+def test_xtensa_variants() -> None:
+    """Only the ESP32, S2 and S3 are Xtensa; every other variant is RISC-V."""
+    assert {VARIANT_ESP32, VARIANT_ESP32S2, VARIANT_ESP32S3} == XTENSA_VARIANTS
