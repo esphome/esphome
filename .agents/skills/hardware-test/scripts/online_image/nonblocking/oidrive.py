@@ -15,6 +15,7 @@ import os
 from pathlib import Path
 import random
 import re
+import signal
 import sys
 import time
 
@@ -128,8 +129,11 @@ async def handle(r: asyncio.StreamReader, w: asyncio.StreamWriter) -> None:
                 w.write(data)
         await w.drain()
         rec["state"] = "sent"
+    except (ConnectionError, TimeoutError, asyncio.IncompleteReadError) as exc:
+        rec["state"] = f"err {type(exc).__name__}"
     except Exception as exc:  # noqa: BLE001
         rec["state"] = f"err {type(exc).__name__}"
+        say(f"FAIL server: {rec['path']} raised {type(exc).__name__}: {exc}")
     finally:
         rec["end"] = now()
         REQ.write(json.dumps(rec) + "\n")
@@ -420,8 +424,8 @@ async def flow_periodic() -> None:
     await D.call("periodic", enable=False)
     await asyncio.sleep(4)
     rs = reqs_since(t)
-    # a finish after the enable, so the first manual fetch cannot stand in for polling
-    bad = not D.since(mp, r"OIF c") or D.since(m, r"OIE c")
+    # 31 s of 5 s polling gives about 6 finishes; count only those after the enable, so the manual fetch is not one
+    bad = len(D.since(mp, r"OIF c")) < 4 or D.since(m, r"OIE c")
     say(
         ("FAIL " if bad else "")
         + f"periodic 30 s: requests {len(rs)} codes {[r['code'] for r in rs]} finished {len(D.since(m, r'OIF c'))} "
@@ -461,21 +465,34 @@ async def flow_heap(imgs: int, length: int) -> None:
         )
 
 
-def soak_errors(m0: int, i: int, n: str) -> int:
-    """OIE lines of image n where big.png was not among the URLs it could have been fetching: those set since its
-    previous end, plus the URL left pending by a set that came while that earlier fetch was running."""
-    cur, window, running, pending, bad = None, set(), False, False, 0
-    for *_, mm in D.since(m0, rf"OISET {i} (\S+)|OI([FE]) {n} "):
-        if mm.group(1):
-            cur = mm.group(1)
-            window.add(cur)
-            pending, running = pending or running, True
+def count_foreign_errors(events: list[tuple[str, str]]) -> int:
+    """Count ("E", _) events whose fetch was not big.png, given ("SET", url) and ("F"/"E", _) events in order.
+    Models update(): a set during a fetch queues the new URL only when it differs from the URL in flight (the last
+    set decides), and the queued URL is fetched when the one in flight ends."""
+    cur = inflight = None
+    pending, bad = False, 0
+    for kind, url in events:
+        if kind == "SET":
+            cur = url
+            if inflight is None:
+                inflight = url
+            else:
+                pending = url != inflight
             continue
-        if mm.group(2) == "E" and not any(w.endswith("/big.png") for w in window):
+        if kind == "E" and not (inflight or "").endswith("/big.png"):
             bad += 1
-        window = {cur} if pending else set()
-        running, pending = pending, False
+        inflight, pending = (cur if pending else None), False
     return bad
+
+
+def soak_errors(m0: int, i: int, n: str) -> int:
+    """OIE lines of image n whose fetch was not big.png (known not to fit)."""
+    return count_foreign_errors(
+        [
+            ("SET", mm.group(1)) if mm.group(1) else (mm.group(2), "")
+            for *_, mm in D.since(m0, rf"OISET {i} (\S+)|OI([FE]) {n} ")
+        ]
+    )
 
 
 async def flow_soak() -> None:
@@ -510,7 +527,9 @@ async def flow_soak() -> None:
     for i, n in enumerate("ab"):
         fins = D.since(m0, rf"OIF {n} cached=\d px=(\w+)")
         errs = D.since(m0, rf"OIE {n} ")
-        shown = file_for_px(fins[-1][2].group(1)) if fins else "-"
+        # only a finish after the final switch counts; none at all is a mismatch
+        final = D.since(m, rf"OIF {n} cached=\d px=(\w+)")
+        shown = file_for_px(final[-1][2].group(1)) if final else "-"
         sets = D.since(m0, rf"OISET {i} ")
         say(
             f"soak image {n}: switches {switches[i]} (device saw {len(sets)}) requests "
@@ -555,6 +574,8 @@ FLOWS = {
 async def main() -> None:
     if FLOW not in FLOWS:
         sys.exit(f"unknown flow {FLOW}")
+    # run.sh's timeout sends SIGTERM; exit through the finally below so the device log is still written
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
     server = await asyncio.start_server(handle, "0.0.0.0", PORT)
     async with server:
         await D.open()

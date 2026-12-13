@@ -83,10 +83,11 @@ loop gap, `already` (`Image already being updated`), `next` (`URL changed during
 carried another file's validators).
 `run.sh NAME FLOW...` (env `TREE`, `PORT`, `HOST_IP`; names starting `oih` build `heap1.yaml`) compiles and flashes over
 serial, captures the whole run into `out-NAME/`, counts resets, boots and panics, and exits 1 when a case, a `FAIL` line
-(two images not showing c24/c25, a periodic run with no finish or an `OIE`, a heap round with a download that did not
-finish, an `OIE` or no `HEAP` line), a soak image did not show its last file or had an `OIE` while `big.png` was not
-among the URLs it could have been fetching, a validator check failed, or the serial log shows a panic or a boot after
-the one from `--reset`; `win.py out-NAME/serial.txt` gives the longest `took a long time` per switch.
+(two images not showing c24/c25, a periodic run with fewer than 4 finishes after the enable or an `OIE`, a heap round
+with a download that did not finish, an `OIE` or no `HEAP` line, an unexpected exception in the test server), a soak
+image's final switch did not finish on its file, a soak `OIE` came from a fetch other than `big.png`, a validator check
+failed, or the serial log shows a panic or a boot after the one from `--reset`; `win.py out-NAME/serial.txt` gives the
+longest `took a long time` per switch. Each flow's timeout is `MIN`*60+600 s (at least 1200 s).
 
 - Without `buffer_size`, online_image allocates 64 KB per image, so three images do not fit a classic ESP32 without
   PSRAM. With 4 KB buffers a third PNG decoder still fails to allocate (PNGLE) while two others hold theirs, and a
