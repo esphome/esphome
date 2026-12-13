@@ -89,8 +89,8 @@ void BluetoothProxy::setup() {
 #endif
 }
 
-#ifdef ESPHOME_LOG_HAS_VERY_VERBOSE
-// Per-advertisement logs: byte-wise hex instead of a 64-bit printf conversion
+#if defined(USE_BLUETOOTH_PROXY_ADVERTISEMENT_FILTER) && defined(ESPHOME_LOG_HAS_VERY_VERBOSE)
+// Filtered-advertisement log: byte-wise hex instead of a 64-bit printf conversion
 static const char *address_to_str(uint64_t address, char (&buf)[MAC_ADDRESS_PRETTY_BUFFER_SIZE]) {
   uint8_t mac[MAC_ADDRESS_SIZE];
   ble_device_base::uint64_to_mac_msb_first(address, mac);
@@ -124,11 +124,6 @@ void BluetoothProxy::on_raw_advertisement_(const ble_device_base::RawAdvertiseme
   std::memcpy(adv.data, raw.data, length);
 
   this->response_.advertisements_len++;
-
-#ifdef ESPHOME_LOG_HAS_VERY_VERBOSE
-  char addr_buf[MAC_ADDRESS_PRETTY_BUFFER_SIZE];
-  ESP_LOGVV(TAG, "Queued %s len %d RSSI %d", address_to_str(raw.address, addr_buf), length, raw.rssi);
-#endif
 
   // Flush if we have reached BLUETOOTH_PROXY_ADVERTISEMENT_BATCH_SIZE
   if (this->response_.advertisements_len >= BLUETOOTH_PROXY_ADVERTISEMENT_BATCH_SIZE) {
