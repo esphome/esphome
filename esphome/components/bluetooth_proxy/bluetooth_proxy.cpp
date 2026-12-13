@@ -89,7 +89,7 @@ void BluetoothProxy::setup() {
 #endif
 }
 
-#if ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_VERY_VERBOSE
+#ifdef ESPHOME_LOG_HAS_VERY_VERBOSE
 // Per-advertisement logs: byte-wise hex instead of a 64-bit printf conversion
 static const char *address_to_str(uint64_t address, char (&buf)[MAC_ADDRESS_PRETTY_BUFFER_SIZE]) {
   uint8_t mac[MAC_ADDRESS_SIZE];
@@ -107,7 +107,7 @@ void BluetoothProxy::on_raw_advertisement_(const ble_device_base::RawAdvertiseme
   // Ask the filter before the packet is queued, so a dropped advertisement never
   // reaches the batch or the network.
   if (this->advertisement_filter_.is_set() && !this->advertisement_filter_.invoke(raw)) {
-#if ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_VERY_VERBOSE
+#ifdef ESPHOME_LOG_HAS_VERY_VERBOSE
     char addr_buf[MAC_ADDRESS_PRETTY_BUFFER_SIZE];
     ESP_LOGVV(TAG, "Filtered %s", address_to_str(raw.address, addr_buf));
 #endif
@@ -125,7 +125,7 @@ void BluetoothProxy::on_raw_advertisement_(const ble_device_base::RawAdvertiseme
 
   this->response_.advertisements_len++;
 
-#if ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_VERY_VERBOSE
+#ifdef ESPHOME_LOG_HAS_VERY_VERBOSE
   char addr_buf[MAC_ADDRESS_PRETTY_BUFFER_SIZE];
   ESP_LOGVV(TAG, "Queued %s len %u RSSI %d", address_to_str(raw.address, addr_buf), length, raw.rssi);
 #endif
