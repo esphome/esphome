@@ -761,7 +761,7 @@ void ESP32BLE::gap_event_handler(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_pa
       enqueue_ble_event(event, param);
 #ifdef ESPHOME_ESP32_BLE_SCAN_WAKE_THRESHOLD
       // A consumer's batch is full: wake the loop instead of waiting out its sleep
-      if (queued + 1 >= ESPHOME_ESP32_BLE_SCAN_WAKE_THRESHOLD)
+      if (queued + 1 == ESPHOME_ESP32_BLE_SCAN_WAKE_THRESHOLD)
         App.wake_loop_threadsafe();
 #endif
       return;
