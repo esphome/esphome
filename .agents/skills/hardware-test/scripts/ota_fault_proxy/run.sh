@@ -3,9 +3,11 @@
 # One OTA upload through proxy.py with espota2 from TREE. Writes LABEL-client.log, LABEL-proxy.log and
 # LABEL-dev.log (the lines a running serial capture added to SERIAL_LOG, waiting up to 40 s for the reboot after a
 # success) in the cwd, then prints a summary; exits 1 unless every fault option given fired (its TOTALS counter is
-# above 0) and the upload succeeded. env: MAX_REACHED (client override), LPORT (default 18266), PY (python).
+# above 0), the proxy logged no FATAL or Traceback, and the upload succeeded. A fault option set to 0 is off and
+# needs no counter. env: MAX_REACHED (client override), LPORT (default 18266), PY (python).
 LABEL=$1 TREE=$2 TARGET=$3 IMG=$4 SER=$5; shift 5
 D=$(cd "$(dirname "$0")" && pwd); PY=${PY:-python3}; LPORT=${LPORT:-18266}
+[ -r "$SER" ] || { echo "== $LABEL serial log $SER missing or unreadable"; exit 1; }
 L0=$(wc -l < "$SER")
 $PY -u "$D/proxy.py" --port "$LPORT" --target "$TARGET" "$@" > "$LABEL-proxy.log" 2>&1 &
 PP=$!; sleep 0.5
@@ -24,8 +26,8 @@ if grep -q "RESULT rc=0" "$LABEL-client.log"; then
 fi
 tail -n +"$((L0 + 1))" "$SER" > "$LABEL-dev.log"
 echo "== $LABEL"
-grep -aE "espota2 from|overridden|Connecting to|Link is lossy|UDP failed on the last|Using UDP|Staying on TCP|handshake reply|Retrying in|WARNING|ERROR|Update took|OTA successful|RESULT" "$LABEL-client.log" | cut -c1-200
-grep -aE "HOLD|CLOSE|RESET|COUNTERS|FINAL|TOTALS" "$LABEL-proxy.log"
+grep -aE "espota2 from|overridden|Connecting to|Link is lossy|UDP failed on the last|Using UDP|staying on TCP|using TCP|handshake reply|Retrying in|WARNING|ERROR|Update took|OTA successful|RESULT" "$LABEL-client.log" | cut -c1-200
+grep -aE "HOLD|CLOSE|RESET|COUNTERS|FINAL|TOTALS|unreachable|stopped|err |failed|FATAL|Traceback" "$LABEL-proxy.log"
 grep -aE "esphome.ota|\]\[ota:|Update complete|Running through setup|Log initialized|Unsuccessful boot" "$LABEL-dev.log" | cut -c1-160
 # A fault option must show its counter in TOTALS, or the run tested nothing.
 NEED=; set -- "$@" ""
@@ -33,18 +35,23 @@ while [ $# -gt 1 ]; do
   case $1 in
     --hold-first-reply=*) awk "BEGIN{exit !(${1#*=} > 0)}" && NEED="$NEED held" ;;
     --hold-first-reply) awk "BEGIN{exit !($2 > 0)}" && NEED="$NEED held" ;;
-    --drop-large*) NEED="$NEED udp_dropped" ;;
+    --drop-large=*) awk "BEGIN{exit !(${1#*=} > 0)}" && NEED="$NEED udp_dropped" ;;
+    --drop-large) awk "BEGIN{exit !($2 > 0)}" && NEED="$NEED udp_dropped" ;;
     --close-conn*) NEED="$NEED closed_early" ;;
-    --reset-at*) NEED="$NEED resets" ;;
+    --reset-at=*) awk "BEGIN{exit !(${1#*=} > 0)}" && NEED="$NEED resets" ;;
+    --reset-at) awk "BEGIN{exit !($2 > 0)}" && NEED="$NEED resets" ;;
   esac
   shift
 done
-TOT=$(grep -a TOTALS "$LABEL-proxy.log" | tail -1)
+TOT=$(grep -a TOTALS "$LABEL-proxy.log" | tail -1); BAD=0
 for F in $NEED; do
   if ! echo "$TOT" | grep -qE " $F=[1-9]"; then
-    echo "== $LABEL FAIL: fault not triggered ($F=0 or no TOTALS)"; exit 1
+    echo "== $LABEL FAIL: fault not triggered ($F=0 or no TOTALS)"; BAD=1
   fi
 done
-grep -aq "RESULT rc=0" "$LABEL-client.log" && exit 0
-echo "== $LABEL FAILED client exit $CRC$([ $CRC = 124 ] && echo ' (TIMEOUT)')"; grep -a -A3 Traceback "$LABEL-client.log" | tail -4
-exit 1
+grep -aqE "FATAL|Traceback" "$LABEL-proxy.log" && { echo "== $LABEL FAIL: proxy error"; BAD=1; }
+if ! grep -aq "RESULT rc=0" "$LABEL-client.log"; then
+  echo "== $LABEL FAILED client exit $CRC$([ $CRC = 124 ] && echo ' (TIMEOUT)')"
+  grep -a -A3 Traceback "$LABEL-client.log" | tail -4; BAD=1
+fi
+exit $BAD

@@ -148,21 +148,29 @@ def udp_server(u: socket.socket) -> None:
         while True:
             try:
                 b = up.recv(4096)
+                tot["udp_d2c"] += 1
+                u.sendto(b, client)
             except ConnectionRefusedError:
                 # ICMP port unreachable: the device's UDP socket is not open (yet); keep the flow
                 log(f"udp flow {client[1]} device port unreachable")
                 continue
             except OSError as e:
                 log(f"udp flow {client[1]} reply reader stopped: {e}")
+                # The next datagram from this client builds a new flow.
+                if ups.get(client) is up:
+                    del ups[client]
+                up.close()
                 return
-            tot["udp_d2c"] += 1
-            u.sendto(b, client)
 
     while True:
         b, client = u.recvfrom(65535)
-        if client not in ups:
-            up = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-            up.connect(TARGET)
+        if (up := ups.get(client)) is None:
+            try:
+                up = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+                up.connect(TARGET)
+            except OSError as e:
+                log(f"udp relay err for flow {client[1]}, datagram lost: {e}")
+                continue
             ups[client] = up
             threading.Thread(target=back, args=(client, up), daemon=True).start()
             log(f"udp new client flow {client[1]}")
@@ -172,7 +180,7 @@ def udp_server(u: socket.socket) -> None:
         tot["udp_c2d"] += 1
         tot["udp_c2d_bytes"] += len(b)
         try:
-            ups[client].send(b)
+            up.send(b)
         except OSError as e:
             log(f"udp send err {e}")
 
@@ -201,7 +209,15 @@ log(
     f"listening 127.0.0.1:{a.port} -> {TARGET} hold={a.hold_first_reply} hold_all={a.hold_all} "
     f"drop_large={a.drop_large} close={sorted(CLOSE)} reset_at={a.reset_at}"
 )
-threading.Thread(target=udp_server, args=(udp,), daemon=True).start()
-threading.Thread(target=tcp_server, args=(tcp,), daemon=True).start()
+servers = [
+    threading.Thread(target=udp_server, args=(udp,), daemon=True, name="udp"),
+    threading.Thread(target=tcp_server, args=(tcp,), daemon=True, name="tcp"),
+]
+for t in servers:
+    t.start()
 while True:
     time.sleep(1)
+    for t in servers:
+        if not t.is_alive():
+            log(f"FATAL {t.name} server thread died")
+            sys.exit(1)

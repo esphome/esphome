@@ -198,11 +198,12 @@ peer address, so the UDP passes the relay too. Device replies are never dropped.
 - `run.sh LABEL TREE DEVICE:PORT IMAGE SERIAL_LOG [proxy options]` runs one upload with a serial capture already
   writing SERIAL_LOG, writes `LABEL-client.log`, `-proxy.log` and `-dev.log` in the current directory, prints a
   summary. It exits 0 only when the upload succeeded and every fault option given fired (its TOTALS counter is above
-  0); it exits 1 otherwise, also when the proxy cannot bind LPORT or a fault never fired (`FAIL: fault not
-  triggered`). Give each board its own `LPORT` when two chains run at once, and wait about 25 s between runs so the
+  0; a fault option set to 0 is off); it exits 1 otherwise, also when SERIAL_LOG is unreadable, the proxy cannot bind
+  LPORT, a fault never fired (`FAIL: fault not triggered`) or the proxy logged FATAL or a Traceback (`FAIL: proxy
+  error`). Give each board its own `LPORT` when two chains run at once, and wait about 25 s between runs so the
   board rejoins Wi-Fi.
 - ESP-IDF needs `CONFIG_LWIP_TCPIP_CORE_LOCKING` (the default) for UDP OTA.
 - On a slow network the handshake replies can take 1 to 10 s, so a clean upload picks UDP by itself (most runs on an
-  ESP8266, about half on a C3); repeat the clean run until the client logs `Staying on TCP`.
+  ESP8266, about half on a C3); repeat the clean run until the client logs `Link looks clean, staying on TCP`.
 - During a UDP data phase that gets no data the device blocks its main loop for the whole 105 s timeout
   (`esphome.ota took a long time for an operation`), so a reconnect in that time fails at the version response.
