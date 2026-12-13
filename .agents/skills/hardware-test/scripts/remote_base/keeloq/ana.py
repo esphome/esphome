@@ -1,6 +1,7 @@
 """ana.py SERIAL: per MARK case, frames sent and KeeLoq triggers per receiver, with the decoded fields.
 
-Prints `case sent kq wide all dumper fields` and checks for reboots (boot banner after the first MARK) and DONE.
+Prints `case sent kq wide all dumper fields` and checks for reboots (boot banner after the first MARK) and DONE;
+exits 1 when a reboot is seen or there is not exactly one DONE.
 Other-protocol cases (o_*) are summed into one `others` row as well.
 """
 
@@ -73,6 +74,11 @@ def main() -> None:
     print(
         f"{'others':14} {tot['sent']:4} {tot['kq']:4} {tot['wide']:4} {tot['all']:4} {tot['dump']:4}"
     )
+    if boots or done != 1:
+        print(
+            f"FAIL: {boots} boot lines after the first MARK, {done} DONE (want 0 and 1)"
+        )
+        sys.exit(1)
 
 
 if __name__ == "__main__":
