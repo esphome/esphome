@@ -296,7 +296,7 @@ bool DaikinArcClimate::on_receive(remote_base::RemoteReceiveData data) {
         frame_bytes[i] = byte;
     }
     ESP_LOGD_HEX(TAG, frame_bytes, std::min(bytes_count, sizeof(frame_bytes)), sizeof(frame_bytes),
-                 "WHOLE FRAME %s  size: %d", data.size());
+                 "WHOLE FRAME size: %d  %s", data.size());
   }
   if (!valid_daikin_frame) {
     char sbuf[16 * 10 + 1] = {0};
