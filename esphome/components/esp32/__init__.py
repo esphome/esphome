@@ -222,6 +222,9 @@ ROM_VSNPRINTF_WITHOUT_VASPRINTF_VARIANTS = {VARIANT_ESP32C6}
 # format, which ESPHome turns off.
 ROM_SSCANF_VARIANTS = {VARIANT_ESP32C6}
 
+# Variants with Xtensa cores; every other variant is RISC-V
+XTENSA_VARIANTS = {VARIANT_ESP32, VARIANT_ESP32S2, VARIANT_ESP32S3}
+
 # NVS encryption (HMAC peripheral scheme) is only available on variants that
 # expose the HMAC peripheral (SOC_HMAC_SUPPORTED in soc_caps.h). The original
 # ESP32 and ESP32-C2 do not have it. New variants with an HMAC peripheral
@@ -2952,15 +2955,21 @@ _EXTRA_STACK_TASK_DEFAULTS = {
 }
 
 
+def uses_picolibc() -> bool:
+    """Whether the build links picolibc, IDF 6's default C library."""
+    return (
+        idf_version() >= cv.Version(6, 0, 0)
+        and not CORE.data[KEY_ESP32][KEY_LIBC_NEWLIB]
+    )
+
+
 def picolibc_task_stack_trim() -> int:
     """Bytes to take off a Kconfig stack size that IDF adds TASK_EXTRA_STACK_SIZE to.
 
     IDF 6 still adds newlib's 512 B printf allowance (esp_task.h) on picolibc, which
     needs less; remove once IDF drops it there.
     """
-    if idf_version() < cv.Version(6, 0, 0) or CORE.data[KEY_ESP32][KEY_LIBC_NEWLIB]:
-        return 0
-    return 512
+    return 512 if uses_picolibc() else 0
 
 
 def set_idf_task_stack_default(name: str, kconfig_default: int) -> None:
