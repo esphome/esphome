@@ -7,6 +7,7 @@
 #include "esphome/core/application.h"
 #include "esphome/components/bytebuffer/bytebuffer.h"
 
+#include <algorithm>
 #include <cinttypes>
 #include <cstring>
 #include <atomic>
@@ -234,15 +235,6 @@ bool USBClient::get_device_info(UsbDeviceInfo &info) const {
   return true;
 }
 
-static void fill_attached_addresses(USBAddressSet &bits) {
-  uint8_t addresses[USB_MAX_ADDRESSES];
-  int count = 0;
-  if (usb_host_device_addr_list_fill(sizeof(addresses), addresses, &count) != ESP_OK)
-    return;
-  for (int i = 0; i < count; i++)
-    usb_address_set_add(bits, addresses[i]);
-}
-
 // CALLBACK CONTEXT: USB task (called from usb_host_client_handle_events in USB task)
 static void client_event_cb(const usb_host_client_event_msg_t *event_msg, void *ptr) {
   auto *client = static_cast<USBClient *>(ptr);
@@ -311,10 +303,6 @@ void USBClient::setup() {
   }
   this->string_transfer_->context = this;
 
-  // Devices enumerated before this client was registered send it no event. Registering first means a device
-  // enumerated in between is listed here, gets an event as well, or both; a duplicate is harmless.
-  fill_attached_addresses(this->pending_addresses_);
-
   // Create and start USB task
   xTaskCreate(usb_task_fn, "usb_task",
               USB_TASK_STACK_SIZE,  // Stack size
@@ -357,15 +345,15 @@ bool USBClient::process_usb_events_() {
     this->event_pool.release(event);
   }
 
-  // The client is free again after declining or losing a device: try the next one it was told about
-  if (this->open_next_pending_())
-    had_work = true;
-
   // Log dropped events periodically
   uint16_t dropped = this->event_queue.get_and_reset_dropped_count();
   if (dropped > 0) {
     ESP_LOGW(TAG, "Dropped %u USB events due to queue overflow", dropped);
+    this->scan_after_ = 0;  // a lost new-device event: try every attached device again
   }
+
+  // The client is free again after declining or losing a device: try the next attached one
+  this->open_next_attached_();
 
   if (this->state_ == USB_CLIENT_OPEN) {
     had_work = true;
@@ -412,7 +400,7 @@ void USBClient::handle_open_state_() {
     return;
   }
   ESP_LOGD(TAG, "Device descriptor: vid %X pid %X", desc->idVendor, desc->idProduct);
-  // Hubs belong to the host stack; the address list from setup() includes them, events never did
+  // Hubs belong to the host stack and are never a client's device
   if (desc->bDeviceClass == USB_CLASS_HUB || (this->vid_ != 0 && desc->idVendor != this->vid_) ||
       (this->pid_ != 0 && desc->idProduct != this->pid_)) {
     ESP_LOGD(TAG, "Not our device, closing");
@@ -573,27 +561,27 @@ void USBClient::report_connected_() {
   this->connection_callback_.call(true);
 }
 
-void USBClient::on_opened(uint8_t addr) {
-  this->add_pending_address_(addr);
-  this->open_next_pending_();
-}
+void USBClient::on_opened(uint8_t addr) { this->scan_after_ = std::min<uint8_t>(this->scan_after_, addr - 1); }
 
-void USBClient::add_pending_address_(uint8_t addr) { usb_address_set_add(this->pending_addresses_, addr); }
-
-bool USBClient::open_next_pending_() {
-  if (this->state_ != USB_CLIENT_INIT || usb_address_set_empty(this->pending_addresses_))
-    return false;
-  // Drop devices that are gone again (after a hub or the root port lost power, the client would try every
-  // remembered address and the host library logs an error for each)
-  USBAddressSet attached{};
-  fill_attached_addresses(attached);
-  usb_address_set_keep(this->pending_addresses_, attached);
-  const uint8_t addr = usb_address_set_pop_lowest(this->pending_addresses_);
-  if (addr == 0)
-    return false;
-  this->device_addr_ = addr;
+// The only place a device is opened. Devices that are gone again are not in the list, so they are never tried
+void USBClient::open_next_attached_() {
+  if (this->state_ != USB_CLIENT_INIT || this->scan_after_ == SCAN_DONE)
+    return;
+  static constexpr uint8_t MAX_ADDRESSES = 127;  // USB addresses are 1 to 127
+  uint8_t addresses[MAX_ADDRESSES];
+  int count = 0;
+  uint8_t next = SCAN_DONE;
+  if (usb_host_device_addr_list_fill(sizeof(addresses), addresses, &count) == ESP_OK) {
+    for (int i = 0; i < count; i++) {
+      if (addresses[i] > this->scan_after_ && addresses[i] < next)
+        next = addresses[i];
+    }
+  }
+  this->scan_after_ = next;
+  if (next == SCAN_DONE)
+    return;
+  this->device_addr_ = next;
   this->state_ = USB_CLIENT_OPEN;
-  return true;
 }
 void USBClient::on_removed(usb_device_handle_t handle) {
   if (this->device_handle_ == handle) {
