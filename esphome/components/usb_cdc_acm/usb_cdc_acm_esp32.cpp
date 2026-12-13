@@ -6,6 +6,7 @@
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 
+#include <algorithm>
 #include <cstring>
 #include <sys/param.h>
 #include "freertos/FreeRTOS.h"
@@ -30,10 +31,6 @@ static constexpr size_t USB_TX_TASK_STACK_SIZE_VV = 8192;
 // Upper bound on how long flush() may block in total: the TX ring buffer drain and
 // the final TinyUSB flush share this budget.
 static constexpr uint32_t FLUSH_TIMEOUT_MS = 100;
-
-// refill_rx() runs on the TinyUSB task and on every task that reads the RX ring
-static StaticSemaphore_t rx_refill_mutex_storage;
-static SemaphoreHandle_t rx_refill_mutex = nullptr;
 
 static USBCDCACMInstance *get_instance_by_itf(int itf) {
   if (global_usb_cdc_component == nullptr) {
@@ -90,10 +87,6 @@ static void tinyusb_cdc_line_coding_changed_callback(int itf, cdcacm_event_t *ev
 //==============================================================================
 
 void USBCDCACMInstance::setup() {
-  if (rx_refill_mutex == nullptr) {
-    rx_refill_mutex = xSemaphoreCreateMutexStatic(&rx_refill_mutex_storage);
-  }
-
   this->usb_tx_ringbuf_ = xRingbufferCreate(CONFIG_TINYUSB_CDC_TX_BUFSIZE, RINGBUF_TYPE_BYTEBUF);
   if (this->usb_tx_ringbuf_ == nullptr) {
     ESP_LOGE(TAG, "USB TX buffer creation error for itf %d", this->itf_);
@@ -271,9 +264,12 @@ void USBCDCACMInstance::refill_rx() {
   if (this->usb_rx_ringbuf_ == nullptr || tud_cdc_n_available(this->itf_) == 0) {
     return;
   }
+  // This runs on the TinyUSB task and on every task that reads the RX ring
+  static StaticSemaphore_t mutex_storage;
+  static SemaphoreHandle_t mutex = xSemaphoreCreateMutexStatic(&mutex_storage);
   static uint8_t rx_buf[CONFIG_TINYUSB_CDC_RX_BUFSIZE];
   size_t rx_size = 0;
-  xSemaphoreTake(rx_refill_mutex, portMAX_DELAY);
+  xSemaphoreTake(mutex, portMAX_DELAY);
   // Take only what fits: the rest stays in TinyUSB's FIFO, and a full FIFO makes the host wait
   const size_t free = xRingbufferGetCurFreeSize(this->usb_rx_ringbuf_);
   if (free > 0 &&
@@ -284,7 +280,7 @@ void USBCDCACMInstance::refill_rx() {
     xRingbufferSend(this->usb_rx_ringbuf_, rx_buf, rx_size, 0);
     ESP_LOGV(TAG, "USB RX itf=%d: queued %u bytes", this->itf_, rx_size);
   }
-  xSemaphoreGive(rx_refill_mutex);
+  xSemaphoreGive(mutex);
 }
 
 bool USBCDCACMInstance::read_array(uint8_t *data, size_t len) {
