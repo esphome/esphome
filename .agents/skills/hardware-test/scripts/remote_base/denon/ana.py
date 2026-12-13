@@ -2,7 +2,8 @@
 
 Raw frames come from `Received Raw:` (dump raw) or `RAWT` (on_raw lambda) lines. Each frame is classified as a
 Denon frame (15 bit pairs + stop mark), its 15-bit word (first-sent bit as the top bit) and trailer.
-Exits 1 when the board rebooted (boot banner after the first MARK).
+Exits 1 when the board rebooted (boot banner after the first MARK), no MARK was seen, or there is not exactly one
+`[mark]: DONE` line.
 """
 
 import collections
@@ -11,6 +12,8 @@ import re
 import sys
 
 BM, B0, B1 = 263, 789, 1841
+# Only the `ESP_LOGI("mark", "DONE")` line; same pattern as keeloq/ana.py and genrun.sh.
+DONE = re.compile(r"\[mark(:[0-9]+)?\]: DONE([^A-Za-z0-9_]|$)")
 
 
 def classify(t: list[int]) -> str:
@@ -51,6 +54,7 @@ def main() -> None:
     pairs: dict[str, collections.Counter] = collections.defaultdict(collections.Counter)
     spaces: dict[str, list[int]] = collections.defaultdict(list)
     boots = 0
+    done = 0
     for line in (
         pathlib.Path(sys.argv[1])
         .read_text(encoding="utf-8", errors="replace")
@@ -63,6 +67,8 @@ def main() -> None:
             or "Running through setup" in line
         ):
             boots += 1
+        if DONE.search(line):
+            done += 1
         if m := re.search(r"MARK (.+?)\s*$", line):
             seg = m.group(1)
             cnt[seg]["presses"] += 1
@@ -137,9 +143,16 @@ def main() -> None:
             print(
                 f"space{k} n={len(v)} min={min(v)} max={max(v)} mean={sum(v) / len(v):.1f}"
             )
-    print(f"boot lines after the first MARK={boots}")
+    print(f"boot lines after the first MARK={boots} done={done}")
     if boots:
         print("FAIL: the board rebooted during the run; counts mix two runs")
+    if seg == "boot":
+        print("FAIL: no MARK line; empty or wrong capture")
+    elif done != 1:
+        print(
+            f"FAIL: {done} DONE lines (want 1); the capture is truncated or holds two runs"
+        )
+    if boots or seg == "boot" or done != 1:
         sys.exit(1)
 
 
