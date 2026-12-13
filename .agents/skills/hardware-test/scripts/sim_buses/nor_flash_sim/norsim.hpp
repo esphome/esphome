@@ -222,8 +222,10 @@ inline void in_byte(uint8_t v) {
 inline void frame_end(bool byte_aligned) {
   const uint8_t cmd = M.cmd;
   const uint32_t n = M.pos;
-  if (n == 0)
+  if (n == 0) {
+    M.partial += !byte_aligned;  // a truncated opcode
     return;
+  }
   uint8_t flags = M.ign_flags;
   if (M.absent) {
     return;
@@ -265,7 +267,7 @@ inline void frame_end(bool byte_aligned) {
       M.release_at = esp_timer_get_time();
       break;
     case 0x02: {
-      if (n < 4) {
+      if (n < 5) {
         M.bad_len++;
         break;
       }

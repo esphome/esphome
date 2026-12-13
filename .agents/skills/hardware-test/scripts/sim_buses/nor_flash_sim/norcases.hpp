@@ -336,7 +336,7 @@ inline void step() {
     prev_report();
     if (CASE == 0) {
       res("fresh_first_cmd_ab", norsim::M.first_cmds[0] == 0xAB, "");
-    } else if (CASE == 1 || CASE == 10 || CASE == 11 || CASE == 4 || CASE == 5 || CASE == 6 || CASE == 7) {
+    } else if (CASE == 1 || CASE == 2 || CASE == 10 || CASE == 11 || CASE == 4 || CASE == 5 || CASE == 6 || CASE == 7) {
       res("dpd_at_boot_then_ab_first", prev_dpd && norsim::M.first_cmds[0] == 0xAB && norsim::M.dpd_ign == 0,
           "prev_dpd=%d first=%02X dpd_ign=%u", (int) prev_dpd, (unsigned) norsim::M.first_cmds[0],
           (unsigned) norsim::M.dpd_ign);

@@ -278,7 +278,8 @@ on `dev` until #24205 merges: build on that PR's tree (or add it with `external_
 - Hook: a software SPI bus whose CLK, MOSI and MISO and the driver's CS are swapped for fake pins at `on_boot`
   priority 1001 (before the bus at 1000; the driver is at 800); WP and HOLD are recording pins given through
   `set_wp_pin` and `set_hold_pin`. MISO is read once per bit and drives the bit engine; a frame runs on the CS rise
-  (program, erase, WREN and B9 only at a byte boundary, erase only with exactly 4 bytes).
+  (program, erase, WREN and B9 only at a byte boundary, erase only with exactly 4 bytes, program with at least one
+  data byte).
 - Model: 9F, 03, 0B (one dummy byte), 06/04, 05, 02 (ANDs into the array, wraps in its 256 B page, `page_wrap`
   counter), 20 (4 KiB), B9/AB with tRES1 20 us (`too_early`), WEL needed and cleared (`wel_missing`), WIP from
   `esp_timer_get_time()` (page 0.7 ms, erase 45 ms; `time_scale_pct`, `override_page_us`/`override_erase_us`,
