@@ -67,7 +67,10 @@ extern "C" esp_err_t esp_wifi_set_default_wifi_remote_ap_handlers();
 static esp_netif_t *create_remote_sta() {
   esp_netif_inherent_config_t cfg = ESP_NETIF_INHERENT_DEFAULT_WIFI_STA();
   esp_netif_t *netif = esp_netif_create_wifi_remote(WIFI_IF_STA, &cfg);
-  esp_wifi_set_default_wifi_remote_sta_handlers();
+  if (netif != nullptr && esp_wifi_set_default_wifi_remote_sta_handlers() != ESP_OK) {
+    esp_netif_destroy(netif);
+    return nullptr;
+  }
   return netif;
 }
 #define esp_netif_create_default_wifi_sta create_remote_sta
@@ -75,7 +78,10 @@ static esp_netif_t *create_remote_sta() {
 static esp_netif_t *create_remote_ap() {
   esp_netif_inherent_config_t cfg = ESP_NETIF_INHERENT_DEFAULT_WIFI_AP();
   esp_netif_t *netif = esp_netif_create_wifi_remote(WIFI_IF_AP, &cfg);
-  esp_wifi_set_default_wifi_remote_ap_handlers();
+  if (netif != nullptr && esp_wifi_set_default_wifi_remote_ap_handlers() != ESP_OK) {
+    esp_netif_destroy(netif);
+    return nullptr;
+  }
   return netif;
 }
 #define esp_netif_create_default_wifi_ap create_remote_ap
