@@ -1,4 +1,4 @@
-"""ana.py LABEL...: counts from LABEL-cen.txt and LABEL-peri.txt; exits 1 on a crash line or no peripheral write."""
+"""ana.py LABEL...: counts from LABEL-cen.txt and LABEL-peri.txt; exits 1 on a crash line or no characteristic write."""
 
 from collections import Counter
 from pathlib import Path
@@ -27,6 +27,8 @@ WRITE = re.compile(
 )
 HANDLE = re.compile(r"handle=(0x[0-9a-f]+)")
 WCE = re.compile(r"handle=(0x[0-9a-f]+) status=(\d+)")
+# notify subscription writes to the CCCD; the test payloads never use these bytes
+CCCD_DATA = {"00 00", "01 00", "02 00"}
 # no rst:0x: the --reset boot and P Restart print it on a healthy run
 CRASH = re.compile(r"Guru|panic|abort\(\)|Backtrace|LoadProhibited|StoreProhibited")
 
@@ -81,9 +83,10 @@ def main(labels: list[str]) -> int:
         for k, v in sorted(writes.items()):
             print(f"    {k}: {v}")
         crashes = c["central crash lines"] + c["peri crash lines"]
-        if crashes or not writes:
+        char_writes = sum(v for k, v in writes.items() if k[2] not in CCCD_DATA)
+        if crashes or not char_writes:
             print(
-                f"FAIL {n}: {crashes} crash lines, {sum(writes.values())} peripheral writes"
+                f"FAIL {n}: {crashes} crash lines, {char_writes} characteristic writes"
             )
             rc = 1
     return rc
