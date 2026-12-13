@@ -3,7 +3,8 @@
 Prints `case sent kq wide all dumper fields`, with every distinct decoded-field combination, and checks for reboots
 (boot banner after the first MARK) and the `[mark]: DONE` line; exits 1 when a reboot is seen or there is not
 exactly one DONE.
-Other-protocol cases (o_*) are summed into one `others` row as well.
+Other-protocol decodes are listed before the fields in any case that has them; o_* cases are also summed
+into one `others` row.
 """
 
 import collections
@@ -69,7 +70,7 @@ def main() -> None:
                 tot[k] += t[k]
             tot["dump"] += dumper[c]
         f = "; ".join(f"{k} x{v}" for k, v in fields[c].most_common())
-        if c.startswith("o_"):
+        if other[c]:
             f = " ".join(f"{k}:{v}" for k, v in other[c].most_common()) + (
                 f" | {f}" if f else ""
             )
