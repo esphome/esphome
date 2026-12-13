@@ -2,7 +2,8 @@
 # run.sh LABEL plain|helper|anova: upload central-<kind>.yaml to the central, capture both boards over serial, run
 # drive.py (three rounds: connected, after a peripheral restart, after a peripheral-side drop) and ana.py.
 # Flash peripheral.yaml to the C3 once first (esphome run --no-logs peripheral.yaml --device $PERI_PORT).
-# Copy this directory into a scratch directory with a secrets.yaml (wifi_ssid, wifi_password) and run it there.
+# Copy this directory into a scratch directory with a secrets.yaml (wifi_ssid, wifi_password) and run it there; copy
+# ../resolve.sh and ../apiconn.py into the scratch directory's parent, which run.sh uses.
 # env: TREE (esphome checkout to build the central from), CEN_PORT and PERI_PORT (serial ports), PERI_BT_MAC (the C3's
 # Bluetooth address: base MAC + 2), SC (path to serial_capture.py), PY (checkout python), UPLOAD_SPEED (default
 # 115200, which an FTDI bridge such as the M5Stack Atom Lite's needs)
@@ -25,4 +26,4 @@ PYTHONPATH="$D/.." $PY "$D/drive.py" "$CIP" "$PIP" "$L-drive.txt" > "$L-drive.er
 sleep 5
 kill $CA $CP 2>/dev/null; wait 2>/dev/null; trap - EXIT
 [ "$RC" = 0 ] || { tail -3 "$L-drive.err"; echo "FAIL: driver rc $RC"; exit 1; }
-$PY "$D/ana.py" "$L" | tee "$L-ana.txt"
+set -o pipefail; $PY "$D/ana.py" "$L" | tee "$L-ana.txt"

@@ -19,7 +19,6 @@ PATTERNS = {
     "anova 'Not an Anova'": "Not an Anova",
     "anova poll incomplete": "Poll cycle incomplete",
     "anova units": "Anova units is",
-    "crash": r"Guru|panic|abort\(\)|Backtrace|rst:0x|LoadProhibited|StoreProhibited",
     "write chain done": "chain done",
     "W Missing chain done": "W Missing chain done",
 }
@@ -27,10 +26,15 @@ WRITE = re.compile(
     r"SRV WRITE handle=(0x[0-9a-f]+) type=(\w+) len=\d+ prep=\d data=([0-9A-F ]*)"
 )
 HANDLE = re.compile(r"handle=(0x[0-9a-f]+)")
+WCE = re.compile(r"handle=(0x[0-9a-f]+) status=(\d+)")
+# no rst:0x: the --reset boot and P Restart print it on a healthy run
+CRASH = re.compile(r"Guru|panic|abort\(\)|Backtrace|LoadProhibited|StoreProhibited")
 
 
 def by_handle(lines: list[str], marker: str) -> dict[str, int]:
-    return dict(Counter(HANDLE.search(ln)[1] for ln in lines if marker in ln))
+    return dict(
+        Counter(m[1] for ln in lines if marker in ln and (m := HANDLE.search(ln)))
+    )
 
 
 def main(labels: list[str]) -> int:
@@ -56,10 +60,10 @@ def main(labels: list[str]) -> int:
             c["peri FFE1 marker notifies"] += "FFE1 other write" in ln
         for k, p in PATTERNS.items():
             c[k] = sum(1 for ln in cen if re.search(p, ln))
+        c["central crash lines"] = sum(1 for ln in cen if CRASH.search(ln))
+        c["peri crash lines"] = sum(1 for ln in peri if CRASH.search(ln))
         wce = Counter(
-            re.search(r"handle=(0x[0-9a-f]+) status=(\d+)", ln).groups()
-            for ln in cen
-            if "WRITE_CHAR_EVT" in ln
+            m.groups() for ln in cen if "WRITE_CHAR_EVT" in ln and (m := WCE.search(ln))
         )
         hlp = Counter(
             re.sub(r"^\[[^]]*\]\[I\]\[helper:\d+\]: ", "", ln)
@@ -76,9 +80,10 @@ def main(labels: list[str]) -> int:
         print("  peripheral writes:")
         for k, v in sorted(writes.items()):
             print(f"    {k}: {v}")
-        if c["crash"] or not writes:
+        crashes = c["central crash lines"] + c["peri crash lines"]
+        if crashes or not writes:
             print(
-                f"FAIL {n}: {c['crash']} crash lines, {sum(writes.values())} peripheral writes"
+                f"FAIL {n}: {crashes} crash lines, {sum(writes.values())} peripheral writes"
             )
             rc = 1
     return rc
