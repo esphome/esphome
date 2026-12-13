@@ -750,7 +750,8 @@ ZIGBEE_SET_ATTR_SCHEMA = cv.All(
     "zigbee.setAttr", automation.ApplyAction, ZIGBEE_SET_ATTR_SCHEMA, synchronous=True
 )
 async def zigbee_set_attr_to_code(config, action_id, template_arg, args):
-    attr_type = find_attr(config[CONF_ID])[CONF_TYPE]
+    attr = find_attr(config[CONF_ID])
+    attr_type = attr[CONF_TYPE]
     parent = automation.parent_ref(await cg.get_variable(config[CONF_ID]))
     value = config[CONF_VALUE]
     c_type = get_c_type(attr_type)
@@ -759,6 +760,17 @@ async def zigbee_set_attr_to_code(config, action_id, template_arg, args):
     else:
         try:
             value = get_cv_by_type(attr_type)(value)
+            if attr_type == "STRING":
+                if (length := len(value.encode("utf-8"))) > 254:
+                    raise cv.Invalid(
+                        "String attributes must not exceed 254 UTF-8 bytes",
+                        path=[CONF_VALUE],
+                    )
+                if length > (max_len := attr.get(CONF_MAX_LENGTH, 254)):
+                    raise cv.Invalid(
+                        f"'{value}' does not fit in string length '{max_len}' defined by {CONF_MAX_LENGTH}",
+                        path=[CONF_VALUE],
+                    )
         except voluptuous.error.Invalid as e:
             raise EsphomeError(e) from e
     text = str(cg.statement(parent.set_attr(cg.TemplateArguments(c_type), value)))
