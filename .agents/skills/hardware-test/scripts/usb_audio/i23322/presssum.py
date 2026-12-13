@@ -20,7 +20,7 @@ for i, (t0, text) in enumerate(L):
     if not m or m[1].startswith("held finish: helper"):
         continue
     notes: list[str] = []
-    taken: list[tuple[int, str]] = []
+    taken: list[tuple[float, int, str]] = []
     for t, k in L[i + 1 :]:
         dt = (t - t0).total_seconds()
         if dt > 3.5:
@@ -37,11 +37,16 @@ for i, (t0, text) in enumerate(L):
             notes.append("settle replay")
         elif "DBG state=" in k:
             taken.append(
-                (int(re.search(r"taken=(\d+)", k)[1]), re.search(r"state=(\d)", k)[1])
+                (
+                    dt,
+                    int(re.search(r"taken=(\d+)", k)[1]),
+                    re.search(r"state=(\d)", k)[1],
+                )
             )
-    # None: fewer than two DBG samples in the window, so no verdict
-    flowing = taken[-1][0] > taken[-2][0] if len(taken) >= 2 else None
-    rows.setdefault(m[1], []).append((notes, flowing, [s for _, s in taken]))
+    # None: fewer than two DBG samples 1.5 s or more after the press (capture gap), so no verdict
+    late = [n for dt, n, _ in taken if dt >= 1.5]
+    flowing = late[-1] > late[-2] if len(late) >= 2 else None
+    rows.setdefault(m[1], []).append((notes, flowing, [s for _, _, s in taken]))
 for kind, rs in rows.items():
     print(
         f"== {kind}: {len(rs)} presses, playback flowing again 2-3 s later in {sum(f is True for _, f, _ in rs)}"

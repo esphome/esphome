@@ -14,19 +14,10 @@ psram:
   speed: 80MHz
 
 logger:
-  level: VERBOSE
+  # ESP-IDF lines are forwarded at this level on 2026.11.1; apilogcap.py subscribes at DEBUG
+  level: DEBUG
   hardware_uart: UART0
   baud_rate: 0
-  logs:
-    api: DEBUG
-    api.connection: DEBUG
-    api.service: DEBUG
-    sensor: DEBUG
-    ethernet: DEBUG
-    scheduler: DEBUG
-    component: DEBUG
-    json: DEBUG
-    mdns: DEBUG
 
 ethernet:
   type: W5500

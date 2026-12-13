@@ -10,7 +10,8 @@ serve --play "$T" ${PCM:+--pcm "$PCM"} --bits "${BITS:-16}" < "$L.fifo" > "$L-ss
 sleep 6
 mic $((T - 8)) "$L.wav" &
 sleep 2
-$PY "$U/volhammer.py" "$ADDR" "$N" "$L-vol.csv" "$@" > "$L-hammer.log" 2>&1
+# stop before the stream ends, so the end of playback is not counted or taken for a stall
+$PY "$U/volhammer.py" "$ADDR" "$N" "$L-vol.csv" --for $((T - 12)) "$@" > "$L-hammer.log" 2>&1
 wait; rm -f "$L.fifo"
 tones "$L.wav" --min-gap-ms 2000 --csv "$L-tone.csv" | head -20
 tail -2 "$L-hammer.log"; echo "volume changes: $(grep -a -c ',vol,' "$L-vol.csv")"

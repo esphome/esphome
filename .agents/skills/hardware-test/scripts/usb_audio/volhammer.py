@@ -1,11 +1,12 @@
 """Volume hammer over the native API: COUNT volume changes on one media player at random intervals.
 
 usage: volhammer.py HOST COUNT OUT.csv [--entity Player] [--min-s 0.2] [--max-s 5] [--lo 0.1] [--hi 1.0]
-       [--mute-every N] [--pause-every N] [--stop-on-idle] [--seed N]
+       [--mute-every N] [--pause-every N] [--stop-on-idle] [--for SECONDS] [--seed N]
 
 Mixes small steps (1 to 5 %) and jumps anywhere in lo..hi on one connection, with optional mute/unmute and
 pause/resume every N changes. Logs each command and every state of the entity with epoch times to OUT.csv. With
 --stop-on-idle it stops once the player leaves PLAYING unasked (the volume stall ends with the player going IDLE).
+--for stops it after SECONDS, before the stream ends on its own.
 API_KEY in the env selects Noise (see apiconn.py).
 """
 
@@ -34,6 +35,7 @@ async def main() -> None:
     ap.add_argument("--mute-every", type=int, default=0)
     ap.add_argument("--pause-every", type=int, default=0)
     ap.add_argument("--stop-on-idle", action="store_true")
+    ap.add_argument("--for", dest="for_s", type=float)
     ap.add_argument("--seed", type=int)
     a = ap.parse_args()
     rnd = random.Random(a.seed)
@@ -66,8 +68,12 @@ async def main() -> None:
         c.subscribe_states(on_state)
         await asyncio.sleep(1)
         vol = 0.5
+        end = time.time() + a.for_s if a.for_s else None
         for i in range(1, a.count + 1):
             await asyncio.sleep(rnd.uniform(a.min_s, a.max_s))
+            if end and time.time() > end:
+                print(f"END: --for reached after {i - 1} changes", flush=True)
+                break
             if a.stop_on_idle and st["idle_at"]:
                 print(
                     f"STOP: player left PLAYING at {st['idle_at']:.2f} after {i - 1} changes",
