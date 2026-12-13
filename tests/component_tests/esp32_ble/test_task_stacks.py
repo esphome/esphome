@@ -25,6 +25,14 @@ from esphome.core import CORE
             id="newlib",
         ),
         pytest.param("{type: esp-idf, version: 5.5.5}", None, 8192, False, id="idf5"),
+        pytest.param(
+            "{type: esp-idf, version: 6.1.1,"
+            ' sdkconfig_options: {CONFIG_BT_BTU_TASK_STACK_SIZE: "10240"}}',
+            2560,
+            "10240",
+            True,
+            id="btu_user_override",
+        ),
     ],
 )
 def test_bluedroid_task_stacks(
@@ -32,7 +40,7 @@ def test_bluedroid_task_stacks(
     tmp_path: Path,
     framework: str,
     btc: int | None,
-    btu: int,
+    btu: int | str,
     trimmed: bool,
 ) -> None:
     """Only picolibc builds drop the newlib allowance, whatever order the components run in."""
@@ -44,6 +52,7 @@ def test_bluedroid_task_stacks(
     generate_main(config)
     options = CORE.data[KEY_ESP32][KEY_SDKCONFIG_OPTIONS]
     assert options.get("CONFIG_BT_BTC_TASK_STACK_SIZE") == btc
-    assert options["CONFIG_BT_BTU_TASK_STACK_SIZE"] == btu
+    btu_value = options["CONFIG_BT_BTU_TASK_STACK_SIZE"]
+    assert getattr(btu_value, "value", btu_value) == btu
     defines = {define.name for define in CORE.defines}
     assert ("USE_ESP32_PICOLIBC_STACK_TRIM" in defines) is trimmed

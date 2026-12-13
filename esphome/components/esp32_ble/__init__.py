@@ -587,10 +587,13 @@ def final_validation(config: ConfigType) -> None:
     # See: https://github.com/espressif/esp-idf/issues/17724
     add_idf_sdkconfig_option("CONFIG_BT_GATTS_ENABLE", has_ble_server or has_ble_client)
     add_idf_sdkconfig_option("CONFIG_BT_GATTC_ENABLE", has_ble_client)
-    if trim := picolibc_task_stack_trim():
-        # Bluedroid's Kconfig defaults; esp32_ble_tracker raises BTU
+    # Bluedroid's Kconfig defaults; the tracker needs a larger BTU stack, like Arduino's
+    # (espressif/esp-idf#4101, #2503). A size in sdkconfig_options is applied later and wins.
+    trim = picolibc_task_stack_trim()
+    btu = 8192 if "esp32_ble_tracker" in full_config else 4352
+    set_idf_sdkconfig_default("CONFIG_BT_BTU_TASK_STACK_SIZE", btu - trim)
+    if trim:
         set_idf_sdkconfig_default("CONFIG_BT_BTC_TASK_STACK_SIZE", 3072 - trim)
-        set_idf_sdkconfig_default("CONFIG_BT_BTU_TASK_STACK_SIZE", 4352 - trim)
 
     # Handle max_connections: check for deprecated location in esp32_ble_tracker
     max_connections = config.get(CONF_MAX_CONNECTIONS, DEFAULT_MAX_CONNECTIONS)
