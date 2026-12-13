@@ -231,8 +231,9 @@ void EPaperParallel::update() {
   // A failed component's loop never runs, so it could not turn the panel power off again
   if (this->is_failed())
     return;
-  // After a frame timeout the render tasks may still be finishing a frame
-  if (this->state_ != UpdateState::UPDATE_STATE_IDLE || this->renders_pending_.load() != 0) {
+  // After a frame timeout the render tasks may still be finishing a frame, and the LCD may still be clocking one
+  // out: a new update would hand it the config register pins mid-write
+  if (this->state_ != UpdateState::UPDATE_STATE_IDLE || this->renders_pending_.load() != 0 || !this->frame_ended_()) {
     ESP_LOGV(TAG, "Update queued, the previous one is still running");
     this->update_pending_ = true;
     this->enable_loop();
@@ -278,7 +279,7 @@ void EPaperParallel::start_update_() {
 void EPaperParallel::loop() {
   switch (this->state_) {
     case UpdateState::UPDATE_STATE_IDLE:
-      if (this->update_pending_ && this->renders_pending_.load() == 0) {
+      if (this->update_pending_ && this->renders_pending_.load() == 0 && this->frame_ended_()) {
         this->update();
       } else if (!this->update_pending_) {
         this->disable_loop();

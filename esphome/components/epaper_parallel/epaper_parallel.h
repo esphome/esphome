@@ -120,8 +120,10 @@ class EPaperParallel : public display::Display {
   size_t buffer_size_() const { return static_cast<size_t>(this->width_) * this->height_ / 2; }
   // shown is false when the update stopped part way, so the panel image is unknown
   void finish_update_(bool shown);
-  // Frees what setup() allocated, after it failed part way
+  // Frees what setup() allocated after it failed part way, and turns the panel supply off again
   void release_();
+  // False while the LCD may still be clocking out a frame that timed out
+  bool frame_ended_() const { return !this->frame_running_ || this->frame_done_.load() != 0; }
 
   // Set by configure_bus(). Bus words before the pixels of each line but the first, read 32 bits at a time.
   uint16_t line_prefix_words_{0};
