@@ -154,6 +154,25 @@ TEST_F(UnformattedLoggerTest, WorkerThreadLineGoesThroughTaskBuffer) {
   }
 }
 
+TEST_F(UnformattedLoggerTest, LoopDrainsAtMostEightLinesPerCall) {
+  static const char *const texts[] = {"line 0", "line 1", "line 2", "line 3", "line 4",
+                                      "line 5", "line 6", "line 7", "line 8"};
+  // loop() leaves the ninth line for the next call; on_powerdown() prints all nine at once
+  for (auto drain : {&Logger::loop, &Logger::on_powerdown}) {
+    this->lines_.clear();
+    for (const char *text : texts)
+      this->log_from_worker(text);
+    (this->logger_.*drain)();
+    if (drain == &Logger::loop) {
+      ASSERT_EQ(this->lines_.size(), 8u);
+      this->logger_.loop();
+    }
+    ASSERT_EQ(this->lines_.size(), 9u);
+    for (size_t i = 0; i < 9; i++)
+      EXPECT_NE(this->lines_[i].message.find(texts[i]), std::string::npos) << this->lines_[i].message;
+  }
+}
+
 TEST_F(UnformattedLoggerTest, PowerdownFromAListenerDoesNotDeliverTheLineAgain) {
   this->power_down_from_listener_ = true;
   this->log_from_worker("restart now");

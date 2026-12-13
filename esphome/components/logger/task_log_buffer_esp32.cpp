@@ -55,7 +55,8 @@ bool TaskLogBuffer::send_message_thread_safe(uint8_t level, const char *tag, uin
   uint16_t text_length = ret;
 
   // Wait only where blocking is allowed; on timeout the caller falls back to the console
-  if (xSemaphoreTake(this->writer_lock_(), xPortCanYield() ? pdMS_TO_TICKS(WRITER_LOCK_TIMEOUT_MS) : 0) != pdTRUE) {
+  const bool can_block = xPortCanYield() && xTaskGetSchedulerState() == taskSCHEDULER_RUNNING;
+  if (xSemaphoreTake(this->writer_lock_(), can_block ? pdMS_TO_TICKS(WRITER_LOCK_TIMEOUT_MS) : 0) != pdTRUE) {
     return false;
   }
   bool sent = this->send_locked_(level, tag, line, thread_name, format, args, text_length);

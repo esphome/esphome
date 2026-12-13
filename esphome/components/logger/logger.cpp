@@ -287,6 +287,9 @@ void Logger::process_messages_(uint16_t max_messages) {
       this->log_buffer_.release_message_main_loop();
       this->write_log_buffer_to_console_(buf);
     }
+    // Stopped by the cap: run the next pass now, not after loop_interval
+    if (this->log_buffer_.has_messages())
+      App.wake_loop_threadsafe();
   }
   // Zephyr with USB CDC keeps the loop running for cdc_loop_()
 #ifndef USE_LOGGER_ZEPHYR_CDC_LOOP
