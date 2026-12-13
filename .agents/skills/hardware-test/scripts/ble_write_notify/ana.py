@@ -1,4 +1,5 @@
-"""ana.py LABEL...: counts from LABEL-cen.txt and LABEL-peri.txt; exits 1 on a crash line or no characteristic write."""
+"""ana.py LABEL...: counts from LABEL-cen.txt and LABEL-peri.txt; exits 1 on a crash line, no characteristic write
+or fewer than three central service searches (one per round)."""
 
 from collections import Counter
 from pathlib import Path
@@ -84,9 +85,12 @@ def main(labels: list[str]) -> int:
             print(f"    {k}: {v}")
         crashes = c["central crash lines"] + c["peri crash lines"]
         char_writes = sum(v for k, v in writes.items() if k[2] not in CCCD_DATA)
-        if crashes or not char_writes:
+        # the connect, the reconnect after P Restart and the one after P Drop each search the services
+        searches = sum(1 for ln in cen if "CLI SEARCH_CMPL" in ln)
+        if crashes or not char_writes or searches < 3:
             print(
-                f"FAIL {n}: {crashes} crash lines, {char_writes} characteristic writes"
+                f"FAIL {n}: {crashes} crash lines, {char_writes} characteristic writes, "
+                f"{searches} central service searches"
             )
             rc = 1
     return rc
