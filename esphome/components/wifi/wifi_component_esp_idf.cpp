@@ -435,6 +435,17 @@ bool WiFiComponent::wifi_apply_power_save_() {
 
 #ifdef SOC_WIFI_SUPPORT_5G
 bool WiFiComponent::wifi_apply_band_mode_() { return esp_wifi_set_band_mode(this->band_mode_) == ESP_OK; }
+
+void WiFiComponent::set_band_mode(wifi_band_mode_t band_mode) {
+  if (band_mode == this->band_mode_)
+    return;
+  this->band_mode_ = band_mode;
+  // STA_START applies the band, so restart a running radio
+  if (s_wifi_started) {
+    this->disable();
+    this->enable();
+  }
+}
 #endif
 
 bool WiFiComponent::wifi_sta_connect_(const WiFiAP &ap) {
