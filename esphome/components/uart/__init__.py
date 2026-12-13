@@ -1026,13 +1026,14 @@ def claim_exclusive(
             [conf_key],
         )
     used.add(uart_id)
+    if scan_keys is None:
+        scan_keys = (CONF_UART_ID, conf_key)
     # Grouped CI builds share buses, like final_validate_device_schema()'s pin check.
-    if not CORE.testing_mode:
+    # An empty scan_keys skips the scan: subtree_references_uart() would fall back to uart_id.
+    if scan_keys and not CORE.testing_mode:
         for domain, domain_conf in full_config.items():
             if domain != owner and subtree_references_uart(
-                domain_conf,
-                uart_id,
-                *((CONF_UART_ID, conf_key) if scan_keys is None else scan_keys),
+                domain_conf, uart_id, *scan_keys
             ):
                 raise cv.Invalid(
                     f"The UART '{uart_id}' is also used by '{domain}'. "

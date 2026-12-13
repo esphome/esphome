@@ -161,3 +161,10 @@ def test_scan_keys_limit_the_keys_checked(
         claim_exclusive(
             _entry("uart_0", "link_id"), "owner", "link_id", (CONF_UART_ID,)
         )
+
+
+def test_empty_scan_keys_skip_the_scan(
+    set_core_config: SetCoreConfigCallable,
+) -> None:
+    _set(set_core_config, sensor=[{CONF_UART_ID: ID("uart_0")}])
+    claim_exclusive(_entry("uart_0", "link_id"), "owner", "link_id", ())
