@@ -405,7 +405,7 @@ bool DaikinArcClimate::on_receive(remote_base::RemoteReceiveData data) {
         // this->current_temperature = state_frame[6]; // Outside temperature
         this->publish_state();
         return true;
-      } else if ((byte & 0x40) != 0x40) {
+      } else if ((byte & 0x08) != 0x08) {
         ESP_LOGI(TAG, "non daikin_arc expect pos: %d header: %02x", pos, byte);
         return false;
       }
