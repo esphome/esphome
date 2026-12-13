@@ -54,6 +54,9 @@ namespace esphome::esp32_ble {
 
 ESPHOME_LOG_TAG(TAG, "esp32_ble");
 
+// Events handled per loop() pass; the rest wait for the next pass
+static constexpr uint8_t MAX_EVENTS_PER_LOOP = 32;
+
 #ifdef USE_ESP32_BLE_TERMINATE_PATCH
 // The controller ends its terminate procedure after 6 connection events without an acknowledgement and reports
 // the link closed. A peer using peripheral latency listens only every (latency + 1) events, so it can miss all
@@ -536,6 +539,9 @@ void ESP32BLE::loop() {
     return;
   }
 
+  // Bounded so a handler writing to a slow sink (a VERY_VERBOSE UART log) cannot keep the loop here while
+  // the stack refills the queue; the rest waits for the next pass and a full queue counts drops
+  uint8_t budget = MAX_EVENTS_PER_LOOP;
   do {
     switch (ble_event->type_) {
 #if defined(USE_ESP32_BLE_SERVER) && defined(ESPHOME_ESP32_BLE_GATTS_EVENT_HANDLER_COUNT)
@@ -629,7 +635,7 @@ void ESP32BLE::loop() {
     }
     // Return the event to the pool
     this->ble_event_pool_.release(ble_event);
-  } while ((ble_event = this->ble_events_.pop()) != nullptr);
+  } while (--budget != 0 && (ble_event = this->ble_events_.pop()) != nullptr);
 
   // Log dropped events - only reachable when events were processed.
   // Drops only occur when the queue is full, and only this loop drains it,
