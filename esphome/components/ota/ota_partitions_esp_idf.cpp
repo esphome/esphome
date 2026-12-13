@@ -248,12 +248,12 @@ OTAResponseTypes IDFOTABackend::update_partition_table_() {
     ESP_LOGE(TAG, "esp_ota_end failed (err=0x%X)", err);
     return OTA_RESPONSE_ERROR_PARTITION_TABLE_UPDATE;
   }
-  // unload first, then null the member pointer; if abort() ran between the two steps it would
-  // see a freed pointer. esp_partition_unload_all() invalidates partition_table_part_ too, so
-  // an explicit deregister would be redundant.
 #ifdef OTA_PARTITION_TABLE_CALLBACK_COUNT
   partition_table_callbacks.call();
 #endif
+  // unload first, then null the member pointer; if abort() ran between the two steps it would
+  // see a freed pointer. esp_partition_unload_all() invalidates partition_table_part_ too, so
+  // an explicit deregister would be redundant.
   esp_partition_unload_all();
   this->partition_table_part_ = nullptr;
 
