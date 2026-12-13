@@ -205,7 +205,7 @@ CONFIG_SCHEMA = (
             cv.Optional(CONF_INTERRUPTS, default=DEFAULT_INTERRUPTS): cv.Schema(
                 {
                     cv.enum(
-                        INTERRUPTS | INTERRUPTS_STANDARD | INTERRUPTS_LEGACY,
+                        INTERRUPTS | INTERRUPTS_STANDARD,
                         upper=False,
                     ): cv.ensure_list(cv.Any(CONF_PIN1, CONF_PIN2))
                 }
