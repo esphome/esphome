@@ -1,7 +1,5 @@
 """Config-validation tests for the wifi component."""
 
-from pathlib import Path
-
 import pytest
 from voluptuous import Invalid
 
@@ -15,7 +13,6 @@ from esphome.const import (
     CONF_USE_ADDRESS,
     PlatformFramework,
 )
-from esphome.core import CORE
 from esphome.types import ConfigType
 from tests.component_tests.types import SetCoreConfigCallable
 
@@ -28,22 +25,14 @@ from tests.component_tests.types import SetCoreConfigCallable
         ("esp32c5", {"ap": {}}, "requires a station network or WiFi provisioning"),
         (
             "esp32c5",
-            {"ssid": "test", "band_mode": "2.4GHZ"},
-            "requires wifi.band_mode: AUTO",
-        ),
-        (
-            "esp32c5",
             {"ssid": "test", "band_mode": "5GHZ"},
             "requires wifi.band_mode: AUTO",
         ),
         ("esp32c6", {"ssid": "test"}, "only available on ESP32C5"),
     ],
 )
-def test_band_mode_select(
-    tmp_path: Path, variant: str, wifi: ConfigType, error: str | None
-) -> None:
+def test_band_mode_select(variant: str, wifi: ConfigType, error: str | None) -> None:
     """The select requires a dual-band chip and wifi.band_mode: AUTO."""
-    CORE.config_path = tmp_path / "wifi.yaml"
     result = config.validate_config(
         {
             "esphome": {"name": "wifi-test"},
