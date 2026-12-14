@@ -8,6 +8,7 @@ from esphome.core import CORE
 import esphome.final_validate as fv
 from esphome.types import ConfigType
 
+AUTO_LOAD = ["modbus_base"]
 CODEOWNERS = ["@Bascht74"]
 DEPENDENCIES = ["tcp_uart"]
 DOMAIN = "modbus_tcp_uart"
