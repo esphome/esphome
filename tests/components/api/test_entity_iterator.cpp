@@ -1,11 +1,14 @@
 #ifdef USE_HOST
 #include <gtest/gtest.h>
 
+#include <poll.h>
+#include <sys/socket.h>
 #include <unistd.h>
 
 #include <cstddef>
 #include <initializer_list>
 #include <memory>
+#include <new>
 #include <vector>
 
 #include "esphome/components/api/api_connection.h"
@@ -13,7 +16,10 @@
 #include "esphome/components/api/api_server.h"
 #include "esphome/components/api/entity_iterator.h"
 #include "esphome/components/api/user_services.h"
+#include "esphome/components/binary_sensor/binary_sensor.h"
+#include "esphome/components/sensor/sensor.h"
 #include "esphome/components/socket/socket.h"
+#include "esphome/core/application.h"
 
 #include "common.h"
 
@@ -53,6 +59,46 @@ class EntityIteratorTest : public ::testing::Test {
     if (this->client_fd_ >= 0)
       ::close(this->client_fd_);
     global_api_server = nullptr;
+  }
+  // The entities the test __init__.py adds to the App lists, constructed in place once, as setup() never runs
+  static void SetUpTestSuite() {
+    new (app_lists::APP_BINARY_SENSOR_LIST[0]) binary_sensor::BinarySensor();
+    new (app_lists::APP_SENSOR_LIST[0]) sensor::Sensor();
+    new (app_lists::APP_SENSOR_LIST[1]) sensor::Sensor();
+    app_lists::APP_SENSOR_LIST[1]->set_internal(true);
+  }
+
+  // Flushes the batch and returns the type of each plaintext frame the client receives
+  std::vector<uint16_t> sent_types_() {
+    this->conn_->process_batch_();
+    std::vector<uint8_t> data;
+    uint8_t chunk[512];
+    pollfd pfd{this->client_fd_, POLLIN, 0};
+    while (::poll(&pfd, 1, 100) > 0) {
+      ssize_t n = ::recv(this->client_fd_, chunk, sizeof(chunk), MSG_DONTWAIT);
+      if (n <= 0)
+        break;
+      data.insert(data.end(), chunk, chunk + n);
+    }
+    std::vector<uint16_t> types;
+    size_t pos = 0;
+    auto varint = [&]() {
+      uint32_t value = 0;
+      for (uint8_t shift = 0; pos < data.size(); shift += 7) {
+        uint8_t byte = data[pos++];
+        value |= static_cast<uint32_t>(byte & 0x7F) << shift;
+        if ((byte & 0x80) == 0)
+          break;
+      }
+      return value;
+    };
+    while (pos < data.size()) {
+      EXPECT_EQ(data[pos++], 0);
+      uint32_t size = varint();
+      types.push_back(static_cast<uint16_t>(varint()));
+      pos += size;
+    }
+    return types;
   }
   // A connection being removed refuses every direct send
   void refuse_sends_(bool refuse) { this->conn_->flags_.remove = refuse; }
@@ -106,6 +152,27 @@ TEST_F(EntityIteratorTest, InitialStatesSkipServices) {
   it.try_advance(BIG_BUDGET);
   EXPECT_TRUE(this->offered_.empty());
   EXPECT_TRUE(it.completed());
+}
+
+TEST_F(EntityIteratorTest, ListsEachEntityAndSkipsInternalOnes) {
+  this->connect_({});
+  EntityIterator it(this->conn_.get());
+  it.begin(true);
+  it.try_advance(BIG_BUDGET);
+  EXPECT_TRUE(it.completed());
+  EXPECT_EQ(this->sent_types_(),
+            (std::vector<uint16_t>{ListEntitiesBinarySensorResponse::MESSAGE_TYPE,
+                                   ListEntitiesSensorResponse::MESSAGE_TYPE, ListEntitiesDoneResponse::MESSAGE_TYPE}));
+}
+
+TEST_F(EntityIteratorTest, SendsEachStateAndSkipsInternalOnes) {
+  this->connect_({});
+  EntityIterator it(this->conn_.get());
+  it.begin(false);
+  it.try_advance(BIG_BUDGET);
+  EXPECT_TRUE(it.completed());
+  EXPECT_EQ(this->sent_types_(),
+            (std::vector<uint16_t>{BinarySensorStateResponse::MESSAGE_TYPE, SensorStateResponse::MESSAGE_TYPE}));
 }
 
 }  // namespace esphome::api::testing
