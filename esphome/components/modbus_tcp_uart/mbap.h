@@ -19,6 +19,11 @@ static constexpr uint8_t EXCEPTION_FLAG = 0x80;
 // [App 7] Gateway Target Device Failed to Respond.
 static constexpr uint8_t EXCEPTION_GATEWAY_TARGET_FAILED = 0x0B;
 
+/// The MBAP length field counts unit and PDU: at least unit and function code.
+constexpr bool mbap_length_valid(uint16_t length) { return length >= 2 && length <= MBAP_MAX_LENGTH; }
+/// Size of the whole frame: transaction id, protocol id and length field, then the bytes the length counts.
+constexpr size_t mbap_frame_size(uint16_t length) { return 6u + length; }
+
 struct Mbap {
   const uint8_t *pdu;
   size_t pdu_len;
@@ -41,21 +46,22 @@ inline Take take_mbap(const uint8_t *buf, size_t len, Mbap *out, size_t *used) {
   }
   uint16_t proto = encode_uint16(buf[2], buf[3]);
   uint16_t length = encode_uint16(buf[4], buf[5]);
-  if (length < 2 || length > MBAP_MAX_LENGTH) {
+  if (!mbap_length_valid(length)) {
     return Take::TAKE_BAD;
   }
+  const size_t size = mbap_frame_size(length);
   if (proto != 0) {
-    *used = 6u + length;
+    *used = size;
     return Take::TAKE_BAD;
   }
-  if (len < 6u + length) {
+  if (len < size) {
     return Take::TAKE_NEED_MORE;
   }
   out->txn = encode_uint16(buf[0], buf[1]);
   out->unit = buf[6];
   out->pdu = buf + MBAP_HEADER_SIZE;
   out->pdu_len = length - 1;
-  *used = 6u + length;
+  *used = size;
   return Take::TAKE_FRAME;
 }
 
@@ -69,13 +75,14 @@ inline size_t mbap_missing(const uint8_t *buf, size_t len) {
       return MBAP_HEADER_SIZE - left;
     }
     const uint16_t length = encode_uint16(buf[pos + 4], buf[pos + 5]);
-    if (length < 2 || length > MBAP_MAX_LENGTH) {
+    if (!mbap_length_valid(length)) {
       return 0;
     }
-    if (left < 6u + length) {
-      return 6u + length - left;
+    const size_t size = mbap_frame_size(length);
+    if (left < size) {
+      return size - left;
     }
-    pos += 6u + length;
+    pos += size;
   }
   return 0;
 }
