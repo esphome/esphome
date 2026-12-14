@@ -489,6 +489,21 @@ TEST_F(HttpRequestUpdateClientCheckTest, DownloadsWhenTheBusyCheckerNeverTakesIt
   EXPECT_EQ(this->http_.fetches, 1);
 }
 
+// set_source_url cancels a check without leaving its retries to the next one, which gets the whole window
+TEST_F(HttpRequestUpdateClientCheckTest, UrlChangeResetsTheRetries) {
+  this->connect_(true, false);
+  this->update_.update();
+  for (int i = 0; i < 10; i++)
+    client_check_timed_out(this->update_);
+  this->update_.set_source_url("http://example.invalid/beta/manifest.json");
+  this->update_.update();
+  for (int i = 0; i < 29; i++)
+    client_check_timed_out(this->update_);
+  EXPECT_EQ(this->http_.fetches, 0);
+  client_check_timed_out(this->update_);
+  EXPECT_EQ(this->http_.fetches, 1);
+}
+
 // A busy checker that leaves counts as asked at once
 TEST_F(HttpRequestUpdateClientCheckTest, BusyCheckerThatLeftCountsAsAsked) {
   this->connect_(true, false);

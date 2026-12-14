@@ -133,8 +133,9 @@ void HttpRequestUpdate::set_source_url(const char *source_url, size_t len) {
   this->source_url_ = copy;
   this->source_url_owned_ = true;
 #ifdef USE_UPDATE_CLIENT_CHECK
-  // An answer would be for the old manifest
+  // An answer would be for the old manifest; the next check starts clean
   this->client_check_asked_ = 0;
+  this->client_check_retries_ = 0;
   this->cancel_timeout(CLIENT_CHECK_ID);
 #endif
 }
