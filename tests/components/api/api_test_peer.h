@@ -20,9 +20,10 @@ namespace esphome::api::testing {
 class APITestPeer {
  public:
   // A client of API version 1.minor over loopback TCP. Its far end goes to peer_fd, or is closed when that is
-  // nullptr. A client that was not started cannot send; subscribed marks it subscribed to states.
+  // nullptr. A client that was not started cannot send. A checker is authenticated and set
+  // CLIENT_FEATURE_UPDATE_CHECKS in its hello.
   static std::unique_ptr<APIConnection> make(APIServer &server, uint8_t minor, bool started = false,
-                                             bool subscribed = false, int *peer_fd = nullptr) {
+                                             bool checker = false, int *peer_fd = nullptr) {
     int listen_fd = ::socket(AF_INET, SOCK_STREAM, 0);
     sockaddr_in addr{};
     addr.sin_family = AF_INET;
@@ -55,18 +56,23 @@ class APITestPeer {
       conn->start();
     conn->client_api_version_major_ = 1;
     conn->client_api_version_minor_ = minor;
-    conn->flags_.state_subscription = subscribed;
+#ifdef USE_UPDATE_CLIENT_CHECK
+    conn->flags_.update_checks = checker;
+    conn->flags_.authenticated = checker;
+#else
+    (void) checker;
+#endif
     return conn;
   }
 
   // As make(), and adds the client to the server's active clients
-  static APIConnection *connect(APIServer &server, uint8_t minor, bool started = false, bool subscribed = false,
+  static APIConnection *connect(APIServer &server, uint8_t minor, bool started = false, bool checker = false,
                                 int *peer_fd = nullptr) {
     if (server.api_connection_count_ >= MAX_API_CONNECTIONS) {
       ADD_FAILURE() << "more clients than MAX_API_CONNECTIONS";
       return nullptr;
     }
-    auto conn = make(server, minor, started, subscribed, peer_fd);
+    auto conn = make(server, minor, started, checker, peer_fd);
     if (conn == nullptr)
       return nullptr;
     auto *raw = conn.get();
@@ -76,6 +82,19 @@ class APITestPeer {
 
   // Disconnects the client at index, as when its socket closes
   static void remove(APIServer &server, uint8_t index) { server.remove_client_(index); }
+
+  // The client's hello with the given client_features, which authenticates it
+  static void hello(APIConnection &conn, uint32_t client_features) {
+    HelloRequest msg;
+    msg.api_version_major = 1;
+    msg.api_version_minor = 21;
+#ifdef USE_UPDATE_CLIENT_CHECK
+    msg.client_features = client_features;
+#else
+    (void) client_features;
+#endif
+    (void) conn.send_hello_response_(msg);
+  }
 };
 
 }  // namespace esphome::api::testing

@@ -84,7 +84,7 @@ class HttpRequestUpdateTest : public ::testing::Test {
       App.scheduler.call(millis());
   }
 #ifdef USE_UPDATE_CLIENT_CHECK
-  static bool client_check_pending(HttpRequestUpdate &update) { return update.client_check_pending_; }
+  static bool client_check_pending(HttpRequestUpdate &update) { return update.client_check_asked_ != 0; }
   // True if the fallback of a client check was armed, which this cancels
   static bool cancel_client_check(HttpRequestUpdate &update) {
     return update.cancel_timeout(HttpRequestUpdate::CLIENT_CHECK_ID);
@@ -92,7 +92,7 @@ class HttpRequestUpdateTest : public ::testing::Test {
   // What the 60 second timeout calls. The host scheduler reads the real clock, so the test cannot advance to it.
   static void client_check_timed_out(HttpRequestUpdate &update) {
     update.cancel_timeout(HttpRequestUpdate::CLIENT_CHECK_ID);
-    update.client_check_failed_();
+    update.client_check_timed_out_();
   }
   // One attempt of the initial check with this many attempts left, as setup()'s interval runs it
   static void initial_check(HttpRequestUpdate &update, uint8_t remaining) {
@@ -369,11 +369,12 @@ class HttpRequestUpdateClientCheckTest : public HttpRequestUpdateTest {
     HttpRequestUpdateTest::TearDown();
   }
 
-  // A connected client; a checker is on 1.21 or later and subscribed to states. One not started fails every send.
-  void connect(uint8_t minor = 21, bool subscribed = true, bool started = true) {
+  // A connected client, by default a checker. One not started fails every send.
+  api::APIConnection *connect(uint8_t minor = 21, bool checker = true, bool started = true) {
     int fd = -1;
-    api::testing::APITestPeer::connect(*this->server_, minor, started, subscribed, &fd);
+    auto *conn = api::testing::APITestPeer::connect(*this->server_, minor, started, checker, &fd);
     this->peer_fds_.push_back(fd);
+    return conn;
   }
 
   // Type and payload of the next frame the client at peer_fds_[index] received, or type 0 when none came
@@ -449,10 +450,11 @@ TEST_F(HttpRequestUpdateClientCheckTest, RequestWantsTheNotesForAnOlderClient) {
   EXPECT_NE(this->received(0).second.find(WANT_SUMMARY), std::string::npos);
 }
 
-// Only a client on 1.21 or later that subscribed to states checks; otherwise the device downloads as before
+// Only a client whose hello set the update check feature checks, whatever its version; otherwise the device
+// downloads as before
 TEST_F(HttpRequestUpdateClientCheckTest, NoCheckerDownloads) {
   this->connect(21, false);
-  this->connect(20, true);
+  this->connect(20, false);
   this->update_.update();
   EXPECT_FALSE(client_check_pending(this->update_));
   EXPECT_EQ(this->http_.fetches, 1);
@@ -470,12 +472,26 @@ TEST_F(HttpRequestUpdateClientCheckTest, NextCheckerWhenASendFails) {
   EXPECT_EQ(this->http_.fetches, 0);
 }
 
-// A checker that cannot take the request leaves the check to the timeout, not to an immediate download
-TEST_F(HttpRequestUpdateClientCheckTest, BusyCheckerWaitsForTheTimeout) {
+// A checker that cannot take the request counts as asked: with none left the device downloads
+TEST_F(HttpRequestUpdateClientCheckTest, DownloadsWhenNoCheckerTakesIt) {
   this->connect(21, true, false);
   this->update_.update();
+  EXPECT_FALSE(client_check_pending(this->update_));
+  EXPECT_EQ(this->http_.fetches, 1);
+}
+
+// The hello's feature bit makes an authenticated checker, whatever the API version
+TEST_F(HttpRequestUpdateClientCheckTest, HelloFeatureMakesAChecker) {
+  auto *plain = this->connect(21, false);
+  api::testing::APITestPeer::hello(*plain, 0);
+  this->update_.update();
+  EXPECT_EQ(this->http_.fetches, 1);
+  run_scheduler();
+  auto *checker = this->connect(20, false);
+  api::testing::APITestPeer::hello(*checker, api::CLIENT_FEATURE_UPDATE_CHECKS);
+  this->update_.update();
   EXPECT_TRUE(client_check_pending(this->update_));
-  EXPECT_EQ(this->http_.fetches, 0);
+  EXPECT_EQ(this->http_.fetches, 1);
 }
 
 // The client's answer is applied as the device's own download would be
@@ -530,7 +546,23 @@ TEST_F(HttpRequestUpdateClientCheckTest, EmptyOrIncompleteAnswerDownloads) {
   }
 }
 
-// Without an answer the device downloads after the timeout, and ignores the late answer
+// Without an answer the next checker not asked yet is asked; once all were asked, the device downloads
+TEST_F(HttpRequestUpdateClientCheckTest, TimeoutAsksTheNextChecker) {
+  this->connect();
+  this->connect();
+  this->update_.update();
+  EXPECT_EQ(this->received(0).first, UPDATE_CHECK_REQUEST_TYPE);
+  client_check_timed_out(this->update_);
+  EXPECT_EQ(this->received(1).first, UPDATE_CHECK_REQUEST_TYPE);
+  EXPECT_EQ(this->received(0).first, 0);
+  EXPECT_TRUE(client_check_pending(this->update_));
+  EXPECT_EQ(this->http_.fetches, 0);
+  client_check_timed_out(this->update_);
+  EXPECT_FALSE(client_check_pending(this->update_));
+  EXPECT_EQ(this->http_.fetches, 1);
+}
+
+// With one checker the timeout downloads, and the late answer is ignored
 TEST_F(HttpRequestUpdateClientCheckTest, TimeoutDownloads) {
   this->connect();
   this->update_.update();
@@ -581,7 +613,7 @@ TEST_F(HttpRequestUpdateClientCheckTest, InternalEntityDownloads) {
   this->update_.set_internal(true);
   this->update_.update();
   EXPECT_EQ(this->http_.fetches, 1);
-  EXPECT_FALSE(this->update_.begin_client_check());
+  EXPECT_FALSE(this->update_.begin_client_check(1));
 }
 
 // At boot the device waits for a checker until the last initial attempt, then downloads
@@ -603,17 +635,17 @@ TEST_F(HttpRequestUpdateClientCheckTest, BootAsksAChecker) {
 
 // A new checker is asked about an entity not checked since boot or with an update available
 TEST_F(HttpRequestUpdateClientCheckTest, NewCheckerAskedUntilChecked) {
-  EXPECT_TRUE(this->update_.begin_client_check());
-  EXPECT_FALSE(this->update_.begin_client_check());  // already waiting
+  EXPECT_TRUE(this->update_.begin_client_check(1));
+  EXPECT_FALSE(this->update_.begin_client_check(1));  // already waiting
   this->answer("2099.1.0");
-  EXPECT_TRUE(this->update_.begin_client_check());  // an update is available: the checker gets its notes
+  EXPECT_TRUE(this->update_.begin_client_check(1));  // an update is available: the checker gets its notes
 #ifdef ESPHOME_PROJECT_VERSION
   this->answer(ESPHOME_PROJECT_VERSION);
 #else
   this->answer(ESPHOME_VERSION);
 #endif
   EXPECT_EQ(this->update_.state, update::UPDATE_STATE_NO_UPDATE);
-  EXPECT_FALSE(this->update_.begin_client_check());
+  EXPECT_FALSE(this->update_.begin_client_check(1));
 }
 #endif
 
