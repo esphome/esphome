@@ -42,10 +42,12 @@ MANIFEST: dict[str, Any] = {
 
 
 def test_ring_buffer_duration_is_absent_by_default(
-    set_core_config: SetCoreConfigCallable,
+    config_dir: Path, set_core_config: SetCoreConfigCallable
 ) -> None:
     set_core_config(PlatformFramework.ESP32_IDF)
-    assert CONF_RING_BUFFER_DURATION not in CONFIG_SCHEMA({"models": ["okay_nabu"]})
+    assert CONF_RING_BUFFER_DURATION not in CONFIG_SCHEMA(
+        {"models": [_local_model(config_dir)]}
+    )
 
 
 @pytest.mark.parametrize(
@@ -53,22 +55,27 @@ def test_ring_buffer_duration_is_absent_by_default(
     [("120ms", 120), ("400ms", 400), ("800ms", 800), ("1s", 1000)],
 )
 def test_ring_buffer_duration_is_configurable(
-    duration: str, expected_ms: int, set_core_config: SetCoreConfigCallable
+    duration: str,
+    expected_ms: int,
+    config_dir: Path,
+    set_core_config: SetCoreConfigCallable,
 ) -> None:
     set_core_config(PlatformFramework.ESP32_IDF)
     config = CONFIG_SCHEMA(
-        {"models": ["okay_nabu"], CONF_RING_BUFFER_DURATION: duration}
+        {"models": [_local_model(config_dir)], CONF_RING_BUFFER_DURATION: duration}
     )
     assert config[CONF_RING_BUFFER_DURATION].total_milliseconds == expected_ms
 
 
 @pytest.mark.parametrize("duration", ["119ms", "1001ms", "0ms"])
 def test_ring_buffer_duration_schema_rejects_out_of_range(
-    duration: str, set_core_config: SetCoreConfigCallable
+    duration: str, config_dir: Path, set_core_config: SetCoreConfigCallable
 ) -> None:
     set_core_config(PlatformFramework.ESP32_IDF)
     with pytest.raises(cv.Invalid):
-        CONFIG_SCHEMA({"models": ["okay_nabu"], CONF_RING_BUFFER_DURATION: duration})
+        CONFIG_SCHEMA(
+            {"models": [_local_model(config_dir)], CONF_RING_BUFFER_DURATION: duration}
+        )
 
 
 def _registered_files() -> list[Path]:
@@ -85,6 +92,11 @@ def config_dir(tmp_path: Path) -> Path:
     (tmp_path / "models" / "hey_jarvis.json").write_text(json.dumps(MANIFEST))
     CORE.config_path = tmp_path / "test.yaml"
     return tmp_path
+
+
+def _local_model(config_dir: Path) -> str:
+    """A wake word model that validates without a download."""
+    return str(config_dir / "models" / "hey_jarvis.json")
 
 
 def test_local_schema_registers_model_file(config_dir: Path) -> None:
@@ -155,10 +167,11 @@ def test_local_schema_bad_manifest_does_not_raise(
 
 
 def test_task_core_and_arena_options_are_those_of_micro_wake_word(
+    config_dir: Path,
     set_core_config: SetCoreConfigCallable,
 ) -> None:
     set_core_config(PlatformFramework.ESP32_IDF)
-    config = CONFIG_SCHEMA({"models": ["okay_nabu"]})
+    config = CONFIG_SCHEMA({"models": [_local_model(config_dir)]})
     assert config["task_core"] == -1
     assert config["prefer_internal_ram"] is False
     assert config["stop_after_detection"] is True
