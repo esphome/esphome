@@ -17,8 +17,7 @@ void CustomAPIDeviceComponent::setup() {
   register_service(&CustomAPIDeviceComponent::on_service_with_arrays, "custom_service_with_arrays",
                    {"bool_array", "int_array", "float_array", "string_array"});
 
-  // Test Home Assistant state subscription using std::string API (custom_api_device.h)
-  // This tests the backward compatibility of the std::string overloads
+  // Home Assistant state subscription through custom_api_device.h (entity id and StringRef state)
   subscribe_homeassistant_state(&CustomAPIDeviceComponent::on_ha_state_changed, std::string("sensor.custom_test"));
 }
 

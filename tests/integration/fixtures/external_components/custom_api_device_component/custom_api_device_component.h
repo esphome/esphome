@@ -22,8 +22,7 @@ class CustomAPIDeviceComponent : public Component, public CustomAPIDevice {
   void on_service_with_arrays(std::vector<bool> bool_array, std::vector<int32_t> int_array,
                               std::vector<float> float_array, std::vector<std::string> string_array);
 
-  // Test Home Assistant state subscription with std::string API
-  // NOLINTNEXTLINE(performance-unnecessary-value-param)
+  // Home Assistant state subscription through custom_api_device.h
   void on_ha_state_changed(const std::string &entity_id, StringRef state);
 };
 
