@@ -3688,6 +3688,8 @@ ESPHOME_LOG_TAG(TAG, "api.service");
         for m in serv.method
         if (request := m.input_type[1:]) in REPLY_OR_CLOSE_REQUESTS
     }
+    if missing := (REPLY_OR_CLOSE_REQUESTS | REPLY_ONLY_REQUESTS) - replies.keys():
+        raise ValueError(f"No rpc reply for {sorted(missing)}")
 
     # APIConnection declares the handlers by including this file inside its class body,
     # so a handler nobody wrote fails to link instead of silently doing nothing

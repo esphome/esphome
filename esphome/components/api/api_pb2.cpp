@@ -4448,7 +4448,7 @@ uint32_t BluetoothSetConnectionParamsResponse::calc_size_msg(const void *self) {
   return size;
 }
 #endif
-#ifdef USE_SENDSPIN
+#if defined(USE_SENDSPIN) && defined(USE_ESP_IDF)
 uint8_t *SendspinPairingTokenResponse::encode_msg(const void *self,
                                                   uint8_t *__restrict__ pos PROTO_ENCODE_DEBUG_PARAM) {
   const auto &msg = *static_cast<const SendspinPairingTokenResponse *>(self);

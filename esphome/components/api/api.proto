@@ -3192,14 +3192,14 @@ enum SendspinPairingTokenStatus {
 message SendspinPairingTokenRequest {
   option (id) = 159;
   option (source) = SOURCE_CLIENT;
-  option (ifdef) = "USE_SENDSPIN";
+  option (ifdef) = "USE_SENDSPIN && USE_ESP_IDF";
   // Empty
 }
 
 message SendspinPairingTokenResponse {
   option (id) = 160;
   option (source) = SOURCE_SERVER;
-  option (ifdef) = "USE_SENDSPIN";
+  option (ifdef) = "USE_SENDSPIN && USE_ESP_IDF";
 
   SendspinPairingTokenStatus status = 1;
   // The pairing token (Sendspin pairing.md "Pairing Token"). Set only when status is OK.
