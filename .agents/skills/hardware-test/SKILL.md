@@ -440,8 +440,10 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
   configs, API capture)
 - `uart_tx_break/` (TX break cycle components for ESP32, ESP8266 and LibreTiny with their configs)
 - `udp/` (datagram recorder, `udp.write` payload checker and case driver)
-- `usb_audio/` (URL player; `idle_p4/` speaker IDLE and drain kit for the ESP32-P4 DEV-KIT host port with uac_host
-  stream op wraps, played-frame and padding logs, phase driver and analyzers)
+- `usb_audio/` (URL player, one-client Sendspin server, API volume hammer, macOS microphone recorder and tone
+  tracer; `i23322/` volume change stall repro with the instrumented speaker, case buttons, runners and summaries;
+  `idle_p4/` speaker IDLE and drain kit for the ESP32-P4 DEV-KIT host port with uac_host stream op wraps, played-frame
+  and padding logs, phase driver and analyzers)
 - `usb_cdc_acm/` (host driver, Zephyr driver probe)
 - `value_range/` (on_value_range sequence with a restart, runner)
 - `vl53l1x/` (speed sensor timeline package, range-to-speed checker)
