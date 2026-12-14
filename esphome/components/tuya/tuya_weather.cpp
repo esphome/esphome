@@ -212,10 +212,7 @@ void TuyaUART::handle_weather_request_() {
   if (answered) {
     if (queued) {
       this->weather_demand_pending_ = true;
-      for (TuyaWeatherFrame &kind : this->weather_frames_) {
-        if (kind == TuyaWeatherFrame::COMPLETE)
-          kind = TuyaWeatherFrame::DEMAND;
-      }
+      std::ranges::replace(this->weather_frames_, TuyaWeatherFrame::COMPLETE, TuyaWeatherFrame::DEMAND);
     } else {
       this->last_weather_demand_ = now;
     }
@@ -423,8 +420,7 @@ bool TuyaUART::collect_weather_(std::vector<uint8_t> &payload) {
     return false;
   bool dropped = false;
   bool built = this->build_weather_payload_(this->pending_weather_values_(), payload, dropped);
-  if (dropped)
-    this->weather_incomplete_ = true;
+  this->weather_incomplete_ |= dropped;
   this->pending_weather_count_ = 0;
   return built;
 }

@@ -310,8 +310,10 @@ void TuyaUART::dump_mcu_config_() {
   }
 #endif
 #ifdef USE_TUYA_WEATHER
-  ESP_LOGCONFIG(TAG, "  Weather service: update interval %" PRIu32 " s (0 = on request only), enabled: %s",
-                this->weather_update_interval_ / 1000, YESNO(this->weather_enabled_));
+  const bool baud = this->parent_->get_baud_rate() != 0;  // unknown: the reply wait is not extended by the frame time
+  ESP_LOGCONFIG(TAG, "  Weather service: update interval %" PRIu32 " s (0 = on request only), enabled: %s%s",
+                this->weather_update_interval_ / 1000, YESNO(this->weather_enabled_),
+                baud ? LOG_STR_LITERAL("") : LOG_STR_LITERAL(", baud rate unknown: frame time not waited for"));
 #endif
 }
 
@@ -906,13 +908,14 @@ void TuyaUART::continue_weather_tx_() {
     this->weather_written_(1);
     const uint8_t header_sum = 0x55 + 0xAA + 0x21 + (uint8_t) (payload.size() >> 8) + (uint8_t) payload.size();
     this->write_byte(sum_bytes(payload.data(), payload.size(), header_sum));
-  } else if (at < payload.size() &&
+  } else if (at < payload.size() && !this->weather_tx_stalled_ &&
              static_cast<int32_t>(millis() - this->weather_tx_end_) > static_cast<int32_t>(RESPONSE_TIMEOUT)) {
-    ESP_LOGW(TAG, "Weather data: the UART takes no bytes, frame given up, the next command may be lost");
-    this->weather_tx_offset_ = payload.size() + 1;  // the MCU parser fills the cut frame from the next one, drops both
+    ESP_LOGW(TAG, "Weather data: the UART takes no bytes, frame given up, its end is written when it takes them");
+    this->weather_tx_stalled_ = true;  // the MCU parser would fill a cut frame from the next command and drop both
+    this->last_command_timestamp_ = millis();
   }
   if (this->weather_tx_offset_ > payload.size() && static_cast<int32_t>(millis() - this->weather_tx_end_) >= 0) {
-    this->weather_tx_active_ = false;
+    this->weather_tx_active_ = this->weather_tx_stalled_ = false;
     this->last_command_timestamp_ = millis();
   }
   this->handling_frame_ = false;
@@ -925,7 +928,7 @@ void TuyaUART::process_command_queue_() {
   if (this->handling_frame_)
     return;
 #ifdef USE_TUYA_WEATHER
-  if (this->weather_tx_active_) {
+  if (this->weather_tx_active_ && !(this->weather_tx_stalled_ && this->parent_->available_for_write() == 0)) {
     this->continue_weather_tx_();
     return;
   }

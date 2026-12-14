@@ -321,6 +321,7 @@ class TuyaUART final : public Tuya, public uart::UARTDevice {
   uint32_t weather_tx_last_ = 0;                  // loop time of its last write
   uint32_t weather_tx_end_ = 0;                   // earliest time all of it has left the UART
   bool weather_tx_active_ = false;                // a 0x21 frame is written in parts, nothing else goes out
+  bool weather_tx_stalled_ = false;               // given up, the queue goes on while the UART takes no bytes
   bool weather_demand_pending_ = false;           // a 0x34/0x03 request waits for the ack of a complete answer
   bool weather_last_complete_ = false;            // the answer acknowledged last had every value
   std::vector<TuyaWeatherFrame> weather_frames_;  // kinds of the queued 0x21 frames, in queue order
