@@ -9,6 +9,7 @@
 #include "esphome/components/rp2/gpio.h"
 
 #include <SPI.h>
+#include <memory>
 #include <lwip/dns.h>
 #include <lwip/netif.h>
 
@@ -42,19 +43,12 @@ void EthernetComponent::setup() {
   }
 #endif
 
-  // Create the Ethernet device instance
-#if defined(USE_ETHERNET_W5500)
-  this->eth_ = new Wiznet5500lwIP(this->cs_pin_, SPI, this->interrupt_pin_);  // NOLINT
-#elif defined(USE_ETHERNET_W5100)
-  this->eth_ = new Wiznet5100lwIP(this->cs_pin_, SPI, this->interrupt_pin_);  // NOLINT
-#elif defined(USE_ETHERNET_W6100)
-  this->eth_ = new Wiznet6100lwIP(this->cs_pin_, SPI, this->interrupt_pin_);  // NOLINT
-#elif defined(USE_ETHERNET_W6300)
-  this->eth_ = new Wiznet6300lwIPFixed(this->cs_pin_, SPI, this->interrupt_pin_);  // NOLINT
-#elif defined(USE_ETHERNET_ENC28J60)
-  this->eth_ = new ENC28J60lwIP(this->cs_pin_, SPI, this->interrupt_pin_);  // NOLINT
-#elif defined(USE_ETHERNET_USB)
-  this->eth_ = new NCMEthernetlwIP();  // NOLINT
+  // arduino-pico 6.5.0 deletes LwipIntfDev's operator new, so the device lives in static storage
+  alignas(Device) static uint8_t storage[sizeof(Device)];
+#ifdef USE_ETHERNET_USB
+  this->eth_ = ::new (storage) Device();
+#else
+  this->eth_ = ::new (storage) Device(this->cs_pin_, SPI, this->interrupt_pin_);
 #endif
 
   // Set hostname before begin() so the LWIP netif gets it
@@ -79,7 +73,7 @@ void EthernetComponent::setup() {
 
   if (!success) {
     ESP_LOGE(TAG, "Failed to initialize Ethernet");
-    delete this->eth_;  // NOLINT(cppcoreguidelines-owning-memory)
+    std::destroy_at(this->eth_);
     this->eth_ = nullptr;
     this->mark_failed();
     return;

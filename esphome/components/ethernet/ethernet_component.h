@@ -351,20 +351,21 @@ class EthernetComponent final : public Component {
   static constexpr uint32_t RESET_DELAY_MS = 10;
 #endif
 #if defined(USE_ETHERNET_W5500)
-  Wiznet5500lwIP *eth_{nullptr};
+  using Device = Wiznet5500lwIP;
 #elif defined(USE_ETHERNET_W5100)
-  Wiznet5100lwIP *eth_{nullptr};
+  using Device = Wiznet5100lwIP;
 #elif defined(USE_ETHERNET_W6100)
-  Wiznet6100lwIP *eth_{nullptr};
+  using Device = Wiznet6100lwIP;
 #elif defined(USE_ETHERNET_W6300)
-  Wiznet6300lwIPFixed *eth_{nullptr};
+  using Device = Wiznet6300lwIPFixed;
 #elif defined(USE_ETHERNET_ENC28J60)
-  ENC28J60lwIP *eth_{nullptr};
+  using Device = ENC28J60lwIP;
 #elif defined(USE_ETHERNET_USB)
-  NCMEthernetlwIP *eth_{nullptr};
+  using Device = NCMEthernetlwIP;
 #else
 #error "Unsupported RP2040 Ethernet type"
 #endif
+  Device *eth_{nullptr};
   uint32_t last_link_check_{0};
   uint8_t clk_pin_;
   uint8_t miso_pin_;
