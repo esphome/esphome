@@ -393,10 +393,12 @@ class APIConnection final : public APIServerConnectionBase {
   // Helper function to handle authentication completion
   void complete_authentication_();
 
-  // For replies the client waits on: a refused send closes the connection
-  template<typename T> void send_or_fatal_(const T &msg) {
-    if (!this->send_message(msg))
-      this->on_fatal_error();
+  // For replies the client waits on: a refused send closes the connection; returns whether it was sent
+  template<typename T> bool send_or_fatal_(const T &msg) {
+    if (this->send_message(msg))
+      return true;
+    this->on_fatal_error();
+    return false;
   }
 
 #ifdef USE_CAMERA

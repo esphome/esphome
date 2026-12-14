@@ -82,9 +82,7 @@ void APIConnection::on_device_wizard_request() {
   DeviceWizardResponse resp;
   resp.data = API_WIZARD_DATA;
   resp.data_len = API_WIZARD_DATA_SIZE;
-  if (!this->send_message(resp)) {
-    this->on_fatal_error();
-  }
+  this->send_or_fatal_(resp);
 }
 
 #ifdef USE_API_WIZARD_INPUTS

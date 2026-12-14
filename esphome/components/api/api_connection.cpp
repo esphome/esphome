@@ -2098,10 +2098,8 @@ void APIConnection::on_crash_report_request() {
     }
     resp.cores_len = report.core_count;
   }
-  if (!this->send_message(resp)) {
-    this->on_fatal_error();
+  if (!this->send_or_fatal_(resp))
     return;
-  }
   if (resp.flags & CRASH_REPORT_FLAG_PRESENT)
     crash_report_clear();
 }
