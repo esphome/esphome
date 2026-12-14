@@ -38,8 +38,7 @@ static bool weather_is_day_zero_of(StringRef candidate, StringRef key) {
 }
 
 static bool weather_has_day_zero(std::span<const TuyaWeatherValue> values, StringRef key) {
-  return std::any_of(values.begin(), values.end(),
-                     [key](const TuyaWeatherValue &v) { return weather_is_day_zero_of(StringRef(v.key), key); });
+  return std::ranges::any_of(values, [key](const auto &v) { return weather_is_day_zero_of(StringRef(v.key), key); });
 }
 
 static size_t weather_entry_size(const TuyaWeatherValue &v, bool forecast) {  // ".0" follows a key of today
@@ -243,20 +242,19 @@ void TuyaUART::update_weather_() {
   if (this->last_weather_sent_ != 0 &&
       App.get_loop_component_start_time() - this->last_weather_sent_ < this->weather_update_interval_ / 2)
     return;
-  if (this->weather_answer_queued_() || this->init_state_ != TuyaInitState::INIT_DONE)
+  if (this->weather_answer_queued_() || this->init_state_ != TuyaInitState::INIT_DONE) {
+    ESP_LOGD(TAG, "Weather update waits for the queue or the initialization");
     return;
+  }
   const bool empty = !this->request_weather_();
   if (empty && !this->weather_update_empty_) {
     ESP_LOGW(TAG, "Weather update: no value to send");
-  } else if (empty) {
-    ESP_LOGD(TAG, "Weather update: still no value to send");
   }
   this->weather_update_empty_ = empty;
 }
 
 bool TuyaUART::weather_answer_queued_() const {
-  return std::any_of(this->weather_frames_.begin(), this->weather_frames_.end(),
-                     [](TuyaWeatherFrame kind) { return kind != TuyaWeatherFrame::VALUES; });
+  return std::ranges::any_of(this->weather_frames_, [](TuyaWeatherFrame k) { return k != TuyaWeatherFrame::VALUES; });
 }
 
 const std::string *TuyaUART::requested_weather_key_(StringRef key) const {
@@ -321,8 +319,10 @@ void TuyaUART::queue_weather_frame_(std::vector<uint8_t> &&payload, TuyaWeatherF
 }
 
 void TuyaUART::handle_weather_ack_() {
-  if (!this->weather_in_flight_ || this->weather_frames_.empty())
+  if (!this->weather_in_flight_ || this->weather_frames_.empty()) {
+    ESP_LOGD(TAG, "Weather ack without a frame that waits for it, ignored");
     return;
+  }
   this->weather_in_flight_ = false;
   TuyaWeatherFrame kind = this->weather_frames_.front();
   this->weather_frames_.erase(this->weather_frames_.begin());
@@ -431,7 +431,7 @@ bool TuyaUART::collect_weather_(std::vector<uint8_t> &payload) {
 
 bool TuyaUART::send_weather(const std::vector<TuyaWeatherValue> &values) {
   if (this->collecting_weather_) {
-    bool fits = true;
+    bool fits = true, added = values.empty();
     const auto day = [](const TuyaWeatherValue &v) { return weather_key_has_day(StringRef(v.key)); };
     const bool any = std::ranges::any_of(this->pending_weather_values_(), day) || std::ranges::any_of(values, day);
     const bool zero = this->weather_forecast_days_ != 0 || (this->weather_keys_.empty() && any);  // as the frame
@@ -451,10 +451,11 @@ bool TuyaUART::send_weather(const std::vector<TuyaWeatherValue> &values) {
         this->weather_rejected_.push_back(v.key);
       } else {
         size += weather_entry_size(v, zero);
+        added = true;
         this->add_pending_weather_(StringRef(v.key), v.is_string, v.value_int, StringRef(v.value_string));
       }
     }
-    return fits && !this->weather_overflow_;
+    return fits && added && !this->weather_overflow_;  // none of the values taken: not sent either
   }
   if (!this->weather_enabled_ || this->init_state_ != TuyaInitState::INIT_DONE) {
     ESP_LOGW(TAG, "Weather data not sent, the MCU is not initialised or has not enabled the weather service");

@@ -340,6 +340,21 @@ TEST_F(TuyaWeatherTest, TooLongValueOfAKeyNotAskedForIsNotReported) {
   EXPECT_TRUE(sent);
 }
 
+// In a request an action with no value of a key the MCU asked for reports that nothing of it is sent
+TEST_F(TuyaWeatherTest, NoRequestedKeyInARequestIsReported) {
+  bool other = true, asked = false;
+  this->sut_.add_on_weather_request_callback([&](const std::vector<std::string> &) {
+    other = this->sut_.send_weather({int_value("w.humidity", 50)});
+    asked = this->sut_.send_weather({int_value("w.temp", 21)});
+  });
+  this->enable_({"w.temp"});
+  Bytes expected{0x01};
+  put_entry(expected, "w.temp", 0x00, {0x00, 0x00, 0x00, 0x15});
+  EXPECT_EQ(this->weather_frame_(), expected);
+  EXPECT_FALSE(other);
+  EXPECT_TRUE(asked);
+}
+
 // The MCU asks for w.sunRise or for w.sunrise: the key goes out as it spelled it, a forecast day too
 TEST_F(TuyaWeatherTest, KeyIsSentInTheSpellingOfTheMcu) {
   this->enable_({"w.sunRise", "w.date.2"});
