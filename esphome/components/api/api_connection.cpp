@@ -390,6 +390,44 @@ void APIConnection::check_keepalive_(uint32_t now) {
   }
 }
 
+#ifdef USE_API_IDLE_LOOP_OFF
+uint32_t APIConnection::idle_ms_(uint32_t now) {
+  // A handshake, a pending close and unsent data get no socket wake
+  if (this->flags_.remove || this->flags_.next_close || this->flags_.may_have_remaining_data ||
+      this->active_iterator_ != ActiveIterator::NONE || !this->is_authenticated() ||
+      !this->helper_->can_write_without_blocking())
+    return 0;
+#ifdef USE_API_HOMEASSISTANT_STATES
+  if (this->state_subs_at_ >= 0)
+    return 0;
+#endif
+#ifdef USE_STORE_YAML
+  if (this->store_yaml_pos_ != STORE_YAML_IDLE)
+    return 0;
+#endif
+  // loop() acts once the elapsed time is past the limit
+  const uint32_t limit = this->flags_.sent_ping ? KEEPALIVE_DISCONNECT_TIMEOUT : KEEPALIVE_TIMEOUT_MS;
+  const uint32_t elapsed = now - this->last_traffic_;
+  if (elapsed >= limit)
+    return 0;
+  uint32_t wait_ms = limit - elapsed + 1;
+  if (this->flags_.batch_scheduled) {
+    // loop() sends the batch once the batch delay has passed
+    const uint32_t batch_elapsed = now - this->deferred_batch_.batch_start_time;
+    const uint32_t batch_delay = this->get_batch_delay_ms_();
+    if (batch_elapsed >= batch_delay)
+      return 0;
+    wait_ms = std::min(wait_ms, batch_delay - batch_elapsed);
+  }
+  return wait_ms;
+}
+
+void APIConnection::wake_server_loop_() {
+  if (this->parent_->is_idle())
+    this->parent_->enable_loop_soon_any_context();
+}
+#endif
+
 void APIConnection::process_active_iterator_() {
   // Caller ensures active_iterator_ != NONE
   if (this->active_iterator_ == ActiveIterator::LIST_ENTITIES) {
@@ -2349,6 +2387,11 @@ bool APIConnection::send_buffer(ProtoWriteBuffer buffer, uint16_t message_type) 
     this->fatal_error_with_log_(LOG_STR("Packet write failed"), err);
     return false;
   }
+#ifdef USE_API_IDLE_LOOP_OFF
+  // What the socket did not take is drained by loop()
+  if (!this->helper_->can_write_without_blocking())
+    this->wake_server_loop_();
+#endif
   // Do not set last_traffic_ on send
   return true;
 }
@@ -2363,6 +2406,9 @@ void APIConnection::on_fatal_error() {
   // Don't close socket here - keep it open so getpeername() works for logging
   // Socket will be closed when client is removed from the list in APIServer::loop()
   this->flags_.remove = true;
+#ifdef USE_API_IDLE_LOOP_OFF
+  this->wake_server_loop_();
+#endif
 }
 
 bool APIConnection::schedule_message_front_(EntityBase *entity, uint16_t message_type, uint8_t estimated_size) {
@@ -2400,6 +2446,9 @@ bool APIConnection::schedule_batch_() {
   if (!this->flags_.batch_scheduled) {
     this->flags_.batch_scheduled = true;
     this->deferred_batch_.batch_start_time = App.get_loop_component_start_time();
+#ifdef USE_API_IDLE_LOOP_OFF
+    this->wake_server_loop_();
+#endif
   }
   return true;
 }

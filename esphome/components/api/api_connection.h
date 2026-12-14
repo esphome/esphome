@@ -475,6 +475,12 @@ class APIConnection final : public APIServerConnectionBase {
   // Send keepalive ping or disconnect unresponsive client.
   // Cold path — extracted from loop() to reduce instruction cache pressure.
   void __attribute__((noinline)) check_keepalive_(uint32_t now);
+#ifdef USE_API_IDLE_LOOP_OFF
+  // Milliseconds until loop() has timed work, 0 while it has work now
+  uint32_t idle_ms_(uint32_t now);
+  // Deferred form: a direct enable_loop() logs, and that log can come back here through a log subscription
+  void wake_server_loop_();
+#endif
 
   // Process active iterator (list_entities/initial_state) during connection setup.
   // Extracted from loop() — only runs during initial handshake, NONE in steady state.

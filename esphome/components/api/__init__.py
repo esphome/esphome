@@ -10,7 +10,13 @@ from esphome import automation
 import esphome.codegen as cg
 from esphome.components.const import CONF_DESCRIPTION, CONF_HOST
 from esphome.components.logger import request_log_listener
-from esphome.components.network import require_ipv4, require_ipv6
+from esphome.components.network import (
+    INTERFACE_ETHERNET,
+    INTERFACE_WIFI_STA,
+    configured_interfaces,
+    require_ipv4,
+    require_ipv6,
+)
 
 # ENCRYPTION_SCHEMA and validate_encryption_key are re-exported for external
 # components and downstream consumers that import them from api
@@ -42,6 +48,7 @@ from esphome.const import (
     CONF_ON_CLIENT_DISCONNECTED,
     CONF_ON_ERROR,
     CONF_ON_SUCCESS,
+    CONF_OPENTHREAD,
     CONF_PASSWORD,
     CONF_PORT,
     CONF_REBOOT_TIMEOUT,
@@ -63,6 +70,7 @@ from esphome.core import (
     core_data_accessor,
     coroutine_with_priority,
 )
+from esphome.core.config import suspend_loop_enabled
 from esphome.cpp_generator import (
     Expression,
     LambdaExpression,
@@ -784,6 +792,31 @@ async def to_code(config: ConfigType) -> None:
         enable_spare_ephemeral()
     else:
         cg.add_define("USE_API_PLAINTEXT")
+
+    # The loop turns off while idle; socket data, queued work and the next timed check turn it back on.
+    # Camera frames and outgoing connections have no wake, so those configs keep it running.
+    # A connect state listener wakes it when the network is lost; the modem has none, so it keeps it running.
+    interfaces = configured_interfaces()
+    if (
+        suspend_loop_enabled()
+        and CORE.is_esp32
+        and CONF_OUTGOING_CONNECTION not in config
+        and "camera" not in CORE.loaded_integrations
+        and "modem" not in CORE.config
+    ):
+        cg.add_build_flag("-DUSE_API_IDLE_LOOP_OFF")
+        if INTERFACE_ETHERNET in interfaces:
+            from esphome.components import ethernet
+
+            await ethernet.register_connect_state_listener(var)
+        if CONF_OPENTHREAD in CORE.config:
+            from esphome.components import openthread
+
+            await openthread.register_connect_state_listener(var)
+        if INTERFACE_WIFI_STA in interfaces:
+            from esphome.components import wifi
+
+            wifi.request_wifi_connect_state_listener()
 
     if (outgoing := config.get(CONF_OUTGOING_CONNECTION)) is not None:
         cg.add_define("USE_API_OUTGOING_CONNECTION")

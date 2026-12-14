@@ -1,0 +1,10 @@
+packages:
+  common: !include common.yaml
+
+# Builds the API loop that turns off while idle
+esphome:
+  suspend_loop: true
+
+wifi:
+  ssid: MySSID
+  password: password1

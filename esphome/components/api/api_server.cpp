@@ -67,6 +67,9 @@ void APIServer::socket_failed_(const LogString *msg) {
 }
 
 void APIServer::setup() {
+#if defined(USE_API_IDLE_LOOP_OFF) && defined(USE_WIFI)
+  wifi::global_wifi_component->add_connect_state_listener(this);
+#endif
 #ifdef USE_API_HOMEASSISTANT_IMPORTS
   if (this->homeassistant_subscribe_publisher_ != nullptr)
     this->homeassistant_subscribe_publisher_();
@@ -210,6 +213,9 @@ void APIServer::loop() {
         App.reboot();
       }
     }
+#ifdef USE_API_IDLE_LOOP_OFF
+    this->idle_loop_off_(App.get_loop_component_start_time());
+#endif
     return;
   }
 
@@ -240,7 +246,51 @@ void APIServer::loop() {
       client_index++;
     }
   }
+#ifdef USE_API_IDLE_LOOP_OFF
+  this->idle_loop_off_(App.get_loop_component_start_time());
+#endif
 }
+
+#ifdef USE_API_IDLE_LOOP_OFF
+// Never a value of next_action_call_id_, which skips 0
+static constexpr uint32_t IDLE_WAKE_TIMEOUT_ID = 0;
+
+void APIServer::idle_loop_off_(uint32_t now) {
+#ifdef USE_LWIP_FAST_SELECT  // the socket wake; lwip_tcp sockets have none
+  if (this->socket_ && this->socket_->ready())
+    return;
+#ifdef USE_API_HOMEASSISTANT_ACTION_RESPONSES
+  if (this->action_response_unsent_)
+    return;
+#endif
+#ifdef USE_NOISE_SPARE_EPHEMERAL
+  if (network::is_connected() && !noise::has_spare_ephemeral())
+    return;
+#endif
+  uint32_t wait_ms = 0;  // 0: no timed check
+  if (this->api_connection_count_ == 0) {
+    // loop() has rebooted once the elapsed time is past the timeout
+    if (this->reboot_timeout_ != 0 && !this->provisioning_pending_())
+      wait_ms = this->reboot_timeout_ - (now - this->last_connected_) + 1;
+  }
+  for (auto &client : this->active_clients()) {
+    const uint32_t client_ms = client->idle_ms_(now);
+    if (client_ms == 0)
+      return;
+    wait_ms = (wait_ms == 0) ? client_ms : std::min(wait_ms, client_ms);
+  }
+  if (wait_ms != 0)
+    this->set_timeout(IDLE_WAKE_TIMEOUT_ID, wait_ms, [this]() { this->enable_loop_soon_any_context(); });
+  this->disable_loop();
+#endif
+}
+
+// Called from the LwIP TCP/IP task when a socket receives data
+extern "C" void esphome_wake_api_component_any_context() {
+  if (global_api_server != nullptr)
+    global_api_server->enable_loop_soon_any_context();
+}
+#endif
 
 #ifdef USE_NOISE_SPARE_EPHEMERAL
 // An OTA handshake is not visible here and just pays the refill it triggered
@@ -502,8 +552,12 @@ bool APIServer::send_homeassistant_action(const HomeassistantActionRequest &call
 void APIServer::register_action_response_callback(uint32_t call_id, bool sent, ActionResponseCallback callback) {
   this->action_response_callbacks_.push_back({call_id, sent, std::move(callback)});
   // Failed on the next loop pass, so an on_error that sends the action again does not recurse
-  if (!sent)
+  if (!sent) {
     this->action_response_unsent_ = true;
+#ifdef USE_API_IDLE_LOOP_OFF
+    this->enable_loop_soon_any_context();
+#endif
+  }
 }
 
 void APIServer::fail_pending_action_responses_(bool sent, StringRef error_message) {
@@ -683,6 +737,9 @@ bool APIServer::update_noise_psk_(const SavedNoisePsk &new_psk, const LogString 
         // Force it: a session from before the key was active must not survive
         c->flags_.next_close = true;
       }
+#ifdef USE_API_IDLE_LOOP_OFF
+      this->enable_loop_soon_any_context();
+#endif
     });
   }
   return true;
