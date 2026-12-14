@@ -27,7 +27,6 @@ struct TaskResult {
   const LogString *error_str{nullptr};  // set on failure, nullptr on success
   bool owns_source_url{false};          // the check holds the buffer until it ends, see begin_check_()
   bool keep_summary{false};             // decided on the main loop, see UpdateEntity::summary_needed()
-  bool summary_dropped{false};          // the manifest has release notes this check did not keep
 };
 
 class HttpRequestUpdate final : public update::UpdateEntity,
@@ -37,9 +36,6 @@ class HttpRequestUpdate final : public update::UpdateEntity,
   void setup() override;
   void update() override;
 
-  bool summary_dropped() const override {
-    return this->summary_dropped_ && this->state_ == update::UPDATE_STATE_AVAILABLE;
-  }
   void perform(bool force) override;
   void check() override { this->update(); }
 #ifdef USE_UPDATE_CLIENT_CHECK
@@ -58,7 +54,9 @@ class HttpRequestUpdate final : public update::UpdateEntity,
   void set_source_url(const std::string &source_url) { this->set_source_url(source_url.data(), source_url.size()); }
   void set_source_url(const char *source_url, size_t len);
   const char *get_source_url() const { return this->source_url_; }
+#ifdef USE_UPDATE_CLIENT_CHECK
   const char *get_manifest_url() const override { return this->get_source_url(); }
+#endif
 
   void set_request_parent(HttpRequestComponent *request_parent) { this->request_parent_ = request_parent; }
   void set_ota_parent(OtaHttpRequestComponent *ota_parent) { this->ota_parent_ = ota_parent; }
@@ -92,7 +90,7 @@ class HttpRequestUpdate final : public update::UpdateEntity,
   /// Main loop: takes the result of a check, then frees it
   void apply_check_(TaskResult *result);
   /// Main loop: publishes the manifest now in update_info_, read by this device or by a client
-  void apply_(bool summary_dropped);
+  void apply_();
   /// Starts the device's own download of the manifest
   void fetch_();
   bool check_running_() const {
@@ -111,7 +109,6 @@ class HttpRequestUpdate final : public update::UpdateEntity,
 #endif
 
   bool source_url_owned_{false};  // source_url_ was copied by a run-time setter; sits in the padding above
-  bool summary_dropped_{false};   // the last check did not keep the manifest's release notes
 #ifdef USE_UPDATE_CLIENT_CHECK
   bool client_check_pending_{false};  // a client was asked to read the manifest and has not answered
 #endif

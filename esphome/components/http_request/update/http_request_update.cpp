@@ -34,15 +34,6 @@ static constexpr uint8_t INITIAL_CHECK_MAX_ATTEMPTS = 6;
 static constexpr uint32_t CLIENT_CHECK_TIMEOUT_MS = 60000;
 #endif
 
-// Keeps the release notes, or returns true when they are dropped; "" counts as none
-static bool take_summary(std::string &dest, const char *summary, size_t len, bool keep) {
-  if (len == 0)
-    return false;
-  if (keep)
-    dest.assign(summary, len);
-  return !keep;
-}
-
 // Completes a manifest's fields: the firmware URL relative to the manifest, and this build's version
 static void finish_info(update::UpdateInfo &info, const char *source_url) {
   if (!info.firmware_url.empty() && info.firmware_url.find("http") == std::string::npos) {
@@ -263,10 +254,8 @@ void HttpRequestUpdate::update_task(void *params) {
             info->md5 = ota[ESPHOME_F("md5")].as<std::string>();
 
             auto summary = ota[ESPHOME_F("summary")];
-            if (summary.is<const char *>()) {
-              const char *text = summary.as<const char *>();
-              result->summary_dropped = take_summary(info->summary, text, strlen(text), result->keep_summary);
-            }
+            if (result->keep_summary && summary.is<const char *>())
+              info->summary = summary.as<const char *>();
             if (ota[ESPHOME_F("release_url")].is<const char *>())
               info->release_url = ota[ESPHOME_F("release_url")].as<std::string>();
 
@@ -311,12 +300,11 @@ void HttpRequestUpdate::apply_check_(TaskResult *result) {
     return;
   }
   this->update_info_ = std::move(result->info);
-  bool summary_dropped = result->summary_dropped;
   delete result;  // Safe: moved-from state is valid for destruction
-  this->apply_(summary_dropped);
+  this->apply_();
 }
 
-void HttpRequestUpdate::apply_(bool summary_dropped) {
+void HttpRequestUpdate::apply_() {
   // Determine new state on main loop (avoids extra lambda captures from task)
   bool trigger_update_available = false;
   update::UpdateState new_state;
@@ -333,7 +321,6 @@ void HttpRequestUpdate::apply_(bool summary_dropped) {
   if (this->update_info_.summary.empty())
     std::string().swap(this->update_info_.summary);  // a move from a short string keeps the old buffer
   this->state_ = new_state;
-  this->summary_dropped_ = summary_dropped;
 
   this->status_clear_error();
   this->publish_state();
@@ -341,9 +328,6 @@ void HttpRequestUpdate::apply_(bool summary_dropped) {
   if (trigger_update_available) {
     this->get_update_available_trigger()->trigger(this->update_info_);
   }
-  // A client that reads the notes from the device connected while this check ran; its own recheck was refused
-  if (this->summary_dropped() && summary_needed())
-    this->update();
 }
 
 #ifdef USE_UPDATE_CLIENT_CHECK
@@ -361,12 +345,15 @@ void HttpRequestUpdate::on_client_check(const update::ClientCheckResult &result)
   info.firmware_url.assign(result.firmware_url.c_str(), result.firmware_url.size());
   info.md5.assign(result.md5.c_str(), result.md5.size());
   info.release_url.assign(result.release_url.c_str(), result.release_url.size());
-  info.summary.clear();
-  bool dropped = take_summary(info.summary, result.summary.c_str(), result.summary.size(), summary_needed());
+  if (summary_needed()) {
+    info.summary.assign(result.summary.c_str(), result.summary.size());
+  } else {
+    info.summary.clear();
+  }
   info.has_progress = false;
   info.progress = 0;
   finish_info(info, this->source_url_);
-  this->apply_(dropped);
+  this->apply_();
 }
 #endif
 

@@ -50,10 +50,10 @@ class UpdateEntity : public EntityBase {
   void perform() { this->perform(false); }
   virtual void perform(bool force) = 0;
   virtual void check() = 0;
-  /// Manifest a client can read the release notes from when update_info.summary is empty, or nullptr
+#ifdef USE_UPDATE_CLIENT_CHECK
+  /// Manifest an API client is asked to check
   virtual const char *get_manifest_url() const { return nullptr; }
-  /// An update is available but its last check did not keep the release notes its manifest has
-  virtual bool summary_dropped() const { return false; }
+#endif
   /// Whether a check must keep the release notes: MQTT, an automation or an API client older than 1.21 reads them.
   /// Main loop only.
 #ifdef USE_UPDATE_SUMMARY

@@ -211,10 +211,6 @@ class APIServer final : public Component
 #ifdef USE_UPDATE
   /// True while a connected client older than 1.21 needs the update release notes from the device
   bool update_summary_needed() const;
-#ifndef USE_UPDATE_SUMMARY
-  /// Checks again each update entity whose last check dropped its release notes, for a client older than 1.21
-  void recheck_dropped_update_summaries();
-#endif
 #endif
 #ifdef USE_UPDATE_CLIENT_CHECK
   /// Asks the first client that checks update manifests and takes the request to check this entity's manifest;
@@ -338,10 +334,6 @@ class APIServer final : public Component
   APIConnection *add_client_(std::unique_ptr<socket::Socket> sock);
   bool at_client_limit_() const { return this->api_connection_count_ >= MAX_API_CONNECTIONS; }
   friend class testing::APITestPeer;
-#if defined(USE_UPDATE) && !defined(USE_UPDATE_SUMMARY)
-  // Action call timeouts use their call id, which is never 0
-  static constexpr uint32_t UPDATE_RECHECK_ID = 0;
-#endif
 #ifdef USE_API_OUTGOING_CONNECTION
   // Returns the new connection, or nullptr (socket dropped) when at the limit
   APIConnection *add_outgoing_client_(std::unique_ptr<socket::Socket> sock);
