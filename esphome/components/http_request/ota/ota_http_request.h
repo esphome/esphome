@@ -38,8 +38,8 @@ class OtaHttpRequestComponent final : public ota::OTAComponent, public Parented<
 
   void flash();
   /// Tells the OTA listeners an update starts, so they free memory before the caller fetches what the flash needs;
-  /// flash() then does not tell them again
-  void begin_flash();
+  /// flash() then does not tell them again. False, telling no one, while another update begun this way has not ended.
+  bool begin_flash();
   /// Ends an update begun with begin_flash() that will not flash
   void abort_flash();
 

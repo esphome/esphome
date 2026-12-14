@@ -54,6 +54,9 @@ static bool missing_field(TaskResult *result) {
   return false;
 }
 
+// One string for an install that failed, or could not start
+static const LogString *install_failed() { return LOG_STR("Failed to install firmware"); }
+
 // This build's version, for comparing with the manifest's
 static void set_current_version(update::UpdateInfo &info) {
 #ifdef ESPHOME_PROJECT_VERSION
@@ -130,7 +133,7 @@ void HttpRequestUpdate::on_ota_global_state(ota::OTAState state, float progress,
   } else if ((state == ota::OTAState::OTA_ABORT || state == ota::OTAState::OTA_ERROR) &&
              this->state_ == update::UPDATE_STATE_INSTALLING) {  // another entity's install on the same OTA
     this->state_ = update::UPDATE_STATE_AVAILABLE;
-    this->status_set_error(LOG_STR("Failed to install firmware"));
+    this->status_set_error(install_failed());
     this->publish_state();
   }
 }
@@ -523,14 +526,17 @@ void HttpRequestUpdate::perform(bool force) {
     return;
   }
 
+  // Listeners first, so BLE stops scanning and frees its memory, then the manifest, fetched on the device whatever
+  // last showed the update, then the flash from it once the fetch ends (apply_check_). While another entity's
+  // install on the same OTA component runs, this one does not start.
+  if (!this->ota_parent_->begin_flash()) {
+    this->status_set_error(install_failed());
+    return;
+  }
   this->install_from_ = this->state_;
   this->state_ = update::UPDATE_STATE_INSTALLING;
   this->publish_state();
-
-  // Listeners first, so BLE stops scanning and frees its memory, then the manifest, fetched on the device whatever
-  // last showed the update, then the flash from it once the fetch ends (apply_check_)
   this->install_ = force ? Install::INSTALL_FORCED : Install::INSTALL_NEWER;
-  this->ota_parent_->begin_flash();
 #ifdef USE_UPDATE_CLIENT_CHECK
   this->end_client_check_();  // an answer would not be installed
 #endif

@@ -977,6 +977,25 @@ TEST_F(HttpRequestUpdateClientCheckTest, RejectedUrlEndsABegunFlash) {
   EXPECT_EQ(ota.states, (std::vector<ota::OTAState>{ota::OTA_STARTED, ota::OTA_ERROR}));
 }
 
+// Two entities on one OTA component: while the first install's fetch runs, a second install does not start, so the
+// listeners hear OTA_STARTED once
+TEST_F(HttpRequestUpdateClientCheckTest, SecondInstallOnTheSameOtaRefused) {
+  this->connect_();
+  this->update_.set_ota_parent(&ota_parent);
+  this->update_.update();
+  this->answer_("2099.1.0");
+  HttpRequestUpdate other;
+  other.set_ota_parent(&ota_parent);
+  auto &ota = ota_parent_states();
+  this->update_.perform(false);  // its fetch fails, but ends on the next loop
+  other.perform(true);
+  EXPECT_EQ(ota.states, std::vector<ota::OTAState>{ota::OTA_STARTED});
+  EXPECT_EQ(other.state, update::UPDATE_STATE_UNKNOWN);
+  EXPECT_TRUE(other.status_has_error());
+  run_scheduler();
+  EXPECT_EQ(ota.states, (std::vector<ota::OTAState>{ota::OTA_STARTED, ota::OTA_ERROR}));
+}
+
 // With update_interval: never a new checker triggers no check
 TEST_F(HttpRequestUpdateClientCheckTest, NoCheckForANewCheckerWhenNeverUpdated) {
   this->update_.set_update_interval(SCHEDULER_DONT_RUN);

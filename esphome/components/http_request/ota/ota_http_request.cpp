@@ -42,11 +42,14 @@ void OtaHttpRequestComponent::set_url(const std::string &url) {
   this->get_request_().url = url;
 }
 
-void OtaHttpRequestComponent::begin_flash() {
+bool OtaHttpRequestComponent::begin_flash() {
 #ifdef USE_OTA_STATE_LISTENER
+  if (this->started_)
+    return false;  // another update began and has not ended
   this->notify_state_(ota::OTA_STARTED, 0.0f, 0);
   this->started_ = true;
 #endif
+  return true;
 }
 
 void OtaHttpRequestComponent::abort_flash() {
