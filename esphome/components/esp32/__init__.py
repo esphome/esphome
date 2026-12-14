@@ -82,6 +82,7 @@ from .const import (
     KEY_FULL_CERT_BUNDLE,
     KEY_IDF_EXTRA_TARGETS,
     KEY_IDF_VERSION,
+    KEY_LWIP_TCPIP_CORE_LOCKING,
     KEY_MBEDTLS_SDKCONFIG,
     KEY_NETWORK_SDKCONFIG,
     KEY_PATH,
@@ -758,6 +759,9 @@ def set_core_data(config):
     CORE.data[KEY_ESP32][KEY_EXECUTE_FROM_PSRAM] = conf[CONF_ADVANCED][
         CONF_EXECUTE_FROM_PSRAM
     ]
+    CORE.data[KEY_ESP32][KEY_LWIP_TCPIP_CORE_LOCKING] = conf[CONF_ADVANCED][
+        CONF_ENABLE_LWIP_TCPIP_CORE_LOCKING
+    ]
 
     return config
 
@@ -951,6 +955,14 @@ def execute_from_psram() -> bool:
     Recorded while the esp32 config is validated, so final validation and code generation can use it.
     """
     return CORE.data[KEY_ESP32][KEY_EXECUTE_FROM_PSRAM]
+
+
+def lwip_tcpip_core_locking_enabled() -> bool:
+    """Return whether enable_lwip_tcpip_core_locking is set.
+
+    Recorded while the esp32 config is validated, so final validation and code generation can use it.
+    """
+    return CORE.data[KEY_ESP32][KEY_LWIP_TCPIP_CORE_LOCKING]
 
 
 def user_sdkconfig_bool(name: str) -> bool | None:
