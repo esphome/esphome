@@ -5,6 +5,8 @@
 # env: TREE (esphome checkout to build from), PY (default $TREE/venv/bin/python)
 R=$(cd "$(dirname "$0")" && pwd); K=$R/${1:?denon|keeloq}; N=${2:?name}; P=${3:?port}; B=${4:?baud}; S=${5:-540}
 set -o pipefail
+# denon/ana.py checks a p build for its transmit_denon cases; the build is the last letter of NAME
+A=(); [ "${K##*/}" = denon ] && case $N in *p) A=(--build p) ;; *d) A=(--build d) ;; esac
 T=${TREE:?set TREE}; export PY=${PY:-$T/venv/bin/python}
 O=$K/out; mkdir -p "$O"; $PY "$K/gen.py" "$O" || exit 1
 "$R/../pio_build.sh" compile "$N" "$O/$N.yaml" || exit 1
@@ -14,5 +16,5 @@ rm -f "$O/$N-serial.txt"
 $PY "$R/../serial_capture.py" "$P" "$S" "$O/$N-serial.txt" --baud "$B" --reset > /dev/null ||
   { echo "capture failed (nothing received on $P)"; exit 1; }
 D=$(grep -a -c -E '\[mark(:[0-9]+)?\]: DONE([^A-Za-z0-9_]|$)' "$O/$N-serial.txt")
-$PY "$K/ana.py" "$O/$N-serial.txt" | tee "$O/$N-ana.txt" || { echo "ana.py failed"; exit 1; }
+$PY "$K/ana.py" "$O/$N-serial.txt" "${A[@]}" | tee "$O/$N-ana.txt" || { echo "ana.py failed"; exit 1; }
 [ "$D" = 1 ] || { echo "INCOMPLETE: $D DONE lines (want 1); raise SECS or look for a reboot"; exit 1; }

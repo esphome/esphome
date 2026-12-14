@@ -193,7 +193,8 @@ raw frames built from the published format, so they also run on a tree without t
 `scripts/remote_base/genrun.sh denon NAME PORT BAUD [SECS]` writes the configs into `denon/out/`, flashes NAME with
 `pio_build.sh`, captures with `serial_capture.py --reset` and runs `ana.py`, which counts decoder lines, triggers and
 binary sensor edges per case and classifies every raw frame (`ana.py SERIAL rep` limits the timing statistics to the
-cases starting with `rep`). `range-check.tmpl` (`@A@`, `@C@`) is the out-of-range config check: fill in a bad address
+cases starting with `rep`; `genrun.sh` passes `--build p` or `d` from the last letter of NAME, so a `p` build without
+`denon aAcC` cases fails). `range-check.tmpl` (`@A@`, `@C@`) is the out-of-range config check: fill in a bad address
 or command and `esphome config` must reject it. Adapt `classify()` and the cases for another protocol.
 
 - Several ESP32 receivers on one pin each print their own `Received X` line: count the protocol's trigger on the

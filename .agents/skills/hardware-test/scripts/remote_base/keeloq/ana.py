@@ -2,7 +2,8 @@
 
 Prints `case sent kq wide all dumper fields`, with every distinct decoded-field combination, and checks for reboots
 (boot banner after the first MARK) and the `[mark]: DONE` line; exits 1 when a reboot is seen, there is not
-exactly one DONE, or hcs_plain or kq_tx (plain frames every build decodes) got no TRIG or `Received Keeloq` line.
+exactly one DONE, hcs_plain or kq_tx (plain frames every build decodes) is missing or got no TRIG or
+`Received Keeloq` line, or any o_* (other protocol) case got a KeeLoq TRIG or `Received Keeloq` line.
 Other-protocol decodes are listed before the fields in any case that has them; o_* cases are also summed
 into one `others` row.
 """
@@ -62,9 +63,12 @@ def main() -> None:
         f"{'case':14} {'sent':>4} {'kq':>4} {'wide':>4} {'all':>4} {'dump':>4}  fields"
     )
     tot = collections.Counter()
+    falsedec = []
     for c in order + (["boot"] if trig.get("boot") else []):
         t = trig[c]
         if c.startswith("o_"):
+            if sum(t.values()) or dumper[c]:
+                falsedec.append(c)
             tot["sent"] += sent[c]
             for k in ("kq", "wide", "all"):
                 tot[k] += t[k]
@@ -80,6 +84,9 @@ def main() -> None:
     print(
         f"{'others':14} {tot['sent']:4} {tot['kq']:4} {tot['wide']:4} {tot['all']:4} {tot['dump']:4}"
     )
+    missing = [c for c in ("hcs_plain", "kq_tx") if not sent[c]]
+    if missing:
+        print(f"FAIL: required case missing (no MARK): {', '.join(missing)}")
     nodec = [
         c
         for c in ("hcs_plain", "kq_tx")
@@ -87,11 +94,13 @@ def main() -> None:
     ]
     if nodec:
         print(f"FAIL: no KeeLoq decode in {', '.join(nodec)}")
+    if falsedec:
+        print(f"FAIL: false KeeLoq decode in {', '.join(falsedec)}")
     if boots or done != 1:
         print(
             f"FAIL: {boots} boot lines after the first MARK, {done} DONE (want 0 and 1)"
         )
-    if boots or done != 1 or nodec:
+    if boots or done != 1 or missing or nodec or falsedec:
         sys.exit(1)
 
 

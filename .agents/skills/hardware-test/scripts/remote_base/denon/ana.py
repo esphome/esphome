@@ -1,10 +1,12 @@
-"""ana.py SERIAL [SEGMENT_PREFIX...]: timing stats only for MARK cases with these prefixes; per MARK case, count decoder lines, triggers and binary sensor edges; check every raw frame.
+"""ana.py SERIAL [--build p|d] [SEGMENT_PREFIX...]: timing stats only for MARK cases with these prefixes; per MARK case, count decoder lines, triggers and binary sensor edges; check every raw frame.
 
 Raw frames come from `Received Raw:` (dump raw) or `RAWT` (on_raw lambda) lines. Each frame is classified as a
 Denon frame (15 bit pairs + stop mark), its 15-bit word (first-sent bit as the top bit) and trailer.
 Exits 1 when the board rebooted (boot banner after the first MARK), no MARK was seen, there is not exactly one
-`[mark]: DONE` line, or any `denon aAcC` case (transmit_denon, p builds only) got no Denon decode or `TRIG denon`
-with its own address A and command C.
+`[mark]: DONE` line, a p build has no `denon aAcC` case, or any `denon aAcC` case (transmit_denon, p builds only)
+got no Denon decode or `TRIG denon` with its own address A and command C. genrun.sh passes --build from the config
+name; without it the build is p when a `denon aAcC` case was seen, else d. Exits 2 when a SEGMENT_PREFIX matches no
+MARK case.
 """
 
 import collections
@@ -45,6 +47,16 @@ def classify(t: list[int]) -> str:
 
 
 def main() -> None:
+    args = sys.argv[1:]
+    build = None
+    if "--build" in args:
+        i = args.index("--build")
+        build = args[i + 1] if i + 1 < len(args) else ""
+        del args[i : i + 2]
+        if build not in ("p", "d"):
+            print(f"usage: --build p|d, got {build!r}")
+            sys.exit(2)
+    prefixes = tuple(args[1:]) or ("",)
     seg = "boot"
     cnt: dict[str, collections.Counter] = collections.defaultdict(collections.Counter)
     frames: dict[str, collections.Counter] = collections.defaultdict(
@@ -57,9 +69,7 @@ def main() -> None:
     boots = 0
     done = 0
     for line in (
-        pathlib.Path(sys.argv[1])
-        .read_text(encoding="utf-8", errors="replace")
-        .splitlines()
+        pathlib.Path(args[0]).read_text(encoding="utf-8", errors="replace").splitlines()
     ):
         if seg != "boot" and (
             "rst:" in line
@@ -96,7 +106,7 @@ def main() -> None:
             gi = [i for i, v in enumerate(t) if v < -20000]
             if len(gi) == 1:
                 g = -t[gi[0]]
-                if seg.startswith(tuple(sys.argv[2:]) or ("",)):
+                if seg.startswith(prefixes):
                     gaps.append(g)
                 pairs[seg][
                     f"{classify(t[: gi[0]])} | gap | {classify(t[gi[0] + 1 :])}"
@@ -113,9 +123,7 @@ def main() -> None:
             t = [int(x) for x in re.findall(r"-?\d+", raw)]
             c = classify(t)
             frames[seg][c] += 1
-            if not c.startswith(("len", "bad")) and seg.startswith(
-                tuple(sys.argv[2:]) or ("",)
-            ):
+            if not c.startswith(("len", "bad")) and seg.startswith(prefixes):
                 tt = t[:31]
                 marks.extend(tt[0::2])
                 for s in tt[1::2]:
@@ -132,9 +140,9 @@ def main() -> None:
                 "   pairs: "
                 + ", ".join(f"[{k}] x{v}" for k, v in sorted(pairs[seg].items()))
             )
-    for p in sys.argv[2:]:
-        if not any(s.startswith(p) for s in cnt):
-            print(f"WARNING: SEGMENT_PREFIX {p!r} matches no MARK case")
+    if bad := [p for p in args[1:] if not any(s.startswith(p) for s in cnt)]:
+        print(f"ERROR: SEGMENT_PREFIX {', '.join(map(repr, bad))} matches no MARK case")
+        sys.exit(2)
     if gaps:
         print(
             f"gap n={len(gaps)} min={min(gaps)} max={max(gaps)} mean={sum(gaps) / len(gaps):.1f}"
@@ -162,16 +170,25 @@ def main() -> None:
         )
     # each `denon aAcC` case needs a decode or trigger of its own address and command
     nodec = []
+    dcases = 0
     for s, c in cnt.items():
         if m := re.fullmatch(r"denon a(\d+)c(\d+)", s):
+            dcases += 1
             ac = f"{m.group(1)}/{m.group(2)}"
             if not c[f"Denon {ac}"] and not c[f"TRIG {ac}"]:
                 nodec.append(s)
+    how = "from --build"
+    if build is None:
+        build, how = ("p" if dcases else "d"), "inferred from the denon aAcC cases"
+    print(f"build={build} ({how}), {dcases} denon aAcC cases")
+    nocase = build == "p" and not dcases
+    if nocase:
+        print("FAIL: p build but no `denon aAcC` case was seen")
     if nodec:
         print(
             f"FAIL: no Denon decode or trigger with the sent address/command in: {', '.join(nodec)}"
         )
-    if boots or seg == "boot" or done != 1 or nodec:
+    if boots or seg == "boot" or done != 1 or nodec or nocase:
         sys.exit(1)
 
 
