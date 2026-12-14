@@ -832,7 +832,7 @@ void TuyaUART::send_raw_command_(TuyaCommand &command) {
 #ifdef USE_TUYA_WEATHER
     case TuyaCommandType::WEATHER_DATA:
       this->expected_response_ = TuyaCommandType::WEATHER_DATA;
-      this->weather_in_flight_ = true;
+      this->weather_in_flight_ = this->weather_tx_active_ = true;  // set before a write: its debug action may send
       this->weather_buffer_.swap(command.payload);  // written from there in loop passes, the queue keeps the entry
       this->send_frame_(command.cmd, this->weather_buffer_.data(), this->weather_buffer_.size());
       return;
@@ -865,7 +865,6 @@ void TuyaUART::send_frame_(TuyaCommandType cmd, const uint8_t *payload, size_t l
   if (cmd == TuyaCommandType::WEATHER_DATA) {
     this->weather_tx_end_ = millis();
     this->weather_written_(6);
-    this->weather_tx_active_ = true;
     this->weather_tx_offset_ = 0;
     this->weather_tx_last_ = App.get_loop_component_start_time();
     this->handling_frame_ = handling_frame;

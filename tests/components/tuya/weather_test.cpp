@@ -615,7 +615,9 @@ TEST_F(TuyaWeatherTest, FrameOnTheWireIsFinishedOnceWhenTheMcuRestarts) {
   this->sut_.add_on_weather_request_callback(
       [this](const std::vector<std::string> &) { this->sut_.send_weather({int_value("w.temp", 21)}); });
   EXPECT_EQ(this->request_(), 0x00);
-  this->pump_(15);
+  for (int i = 0; i < 500 && this->uart_.tx.size() < 6; i++)
+    this->pump_(1);
+  ASSERT_EQ(this->uart_.tx.size(), 6u);  // the header, no payload byte yet
   this->mcu_(HEARTBEAT, {0x00});
   Bytes expected{0x01};
   put_entry(expected, "w.temp", 0x00, {0x00, 0x00, 0x00, 0x15});
@@ -965,6 +967,71 @@ TEST_F(TuyaWeatherTest, NoSourceWithAStateGetsFailureResult) {
   this->sut_.add_weather_source("w.windDir", &dir);
   EXPECT_EQ(this->request_(), 0x01);
   this->expect_nothing_sent_();
+}
+
+// A text sensor state over 99 bytes is left out like a source without a state
+TEST_F(TuyaWeatherTest, TextSensorStateOverTheLimitIsLeftOut) {
+  sensor::Sensor temp;
+  text_sensor::TextSensor tips;
+  this->sut_.init_weather_sources(1, 1);
+  this->sut_.add_weather_source("w.temp", &temp);
+  this->sut_.add_weather_source("w.tips", &tips);
+  temp.publish_state(21.0f);
+  tips.publish_state(std::string(5000, 'a'));
+  EXPECT_EQ(this->request_(), 0x00);
+  Bytes expected{0x01};
+  put_entry(expected, "w.temp", 0x00, {0x00, 0x00, 0x00, 0x15});
+  EXPECT_EQ(this->weather_frame_(), expected);
+  EXPECT_NE(this->empty_sources_(), 0u);
+}
+
+// A tuya.send_weather inside the write of the header does not take the payload of that frame
+TEST_F(TuyaWeatherTest, SendInsideTheHeaderWriteKeepsThePayload) {
+  this->sut_.add_on_weather_request_callback(
+      [this](const std::vector<std::string> &) { this->sut_.send_weather({int_value("w.temp", 21)}); });
+  bool done = false;
+  this->uart_.on_write = [this, &done] {
+    const Bytes &tx = this->uart_.tx;
+    if (done || tx.size() < 6 || tx[tx.size() - 6] != 0x55 || tx[tx.size() - 3] != WEATHER_DATA)
+      return;
+    done = true;
+    EXPECT_TRUE(this->sut_.send_weather({int_value("w.temp", 22)}));
+  };
+  EXPECT_EQ(this->request_(), 0x00);
+  Bytes first{0x01}, second{0x01};
+  put_entry(first, "w.temp", 0x00, {0x00, 0x00, 0x00, 0x15});
+  put_entry(second, "w.temp", 0x00, {0x00, 0x00, 0x00, 0x16});
+  EXPECT_EQ(this->weather_frame_(), first);
+  EXPECT_TRUE(done);
+  EXPECT_EQ(this->weather_frame_(), second);
+  this->uart_.on_write = nullptr;
+}
+
+// An answer acknowledged before a new key list does not answer a request after that list
+TEST_F(TuyaWeatherTest, AnswerAcknowledgedBeforeANewKeyListDoesNotAnswerARequest) {
+  this->sut_.add_on_weather_request_callback(
+      [this](const std::vector<std::string> &) { this->sut_.send_weather({int_value("w.temp", 21)}); });
+  this->enable_({"w.temp"});
+  this->weather_frame_();
+  this->enable_({"w.humidity"});
+  EXPECT_EQ(this->request_(), 0x01);
+  this->expect_nothing_sent_();
+}
+
+// No key list and no forecast key: the frame size is counted without the day
+TEST_F(TuyaWeatherTest, FrameSizeIsCountedWithoutTheDayWithoutAKeyList) {
+  bool sent = false;
+  this->sut_.add_on_weather_request_callback([this, &sent](const std::vector<std::string> &) {
+    sent = this->sut_.send_weather(
+        {string_value("w.conditionNum", std::string(99, 'a')), string_value("w.condition", std::string(99, 'b')),
+         string_value("w.tips", std::string(99, 'c')), string_value("w.windDir", std::string(99, 'd')),
+         string_value("w.sunrise", std::string(99, 'e')), string_value("w.sunset", std::string(99, 'f')),
+         string_value("w.pm25", std::string(99, 'g')), string_value("w.aqi", std::string(99, 'h')),
+         string_value("w.realFeel", std::string(99, 'i')), int_value("w.temp", 21)});
+  });
+  EXPECT_EQ(this->request_(), 0x00);
+  EXPECT_EQ(this->weather_frame_().size(), 1010u);
+  EXPECT_TRUE(sent);
 }
 
 TEST_F(TuyaWeatherTest, SensorOutOfTheInt32RangeIsLeftOut) {

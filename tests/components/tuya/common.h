@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <vector>
 
@@ -18,10 +19,16 @@ class MockUARTComponent : public uart::UARTComponent {
   std::vector<uint8_t> tx;
   // bytes a write takes without blocking
   size_t room{4096};
+  // runs inside a write, as a UART debug action does
+  std::function<void()> on_write;
 
   size_t available_for_write() override { return this->room; }
 
-  void write_array(const uint8_t *data, size_t len) override { this->tx.insert(this->tx.end(), data, data + len); }
+  void write_array(const uint8_t *data, size_t len) override {
+    this->tx.insert(this->tx.end(), data, data + len);
+    if (this->on_write)
+      this->on_write();
+  }
 
   bool read_array(uint8_t *data, size_t len) override {
     if (this->rx.size() < len)
