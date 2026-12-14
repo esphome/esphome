@@ -83,6 +83,11 @@ class HomeAssistantStatesTest : public ::testing::Test {
   }
 
   void TearDown() override {
+#ifdef USE_API_WIZARD_LINKED_INPUTS
+    // Leave the shared buffer empty for later tests, also when an assertion returned early
+    if (this->wizard_buffer_ != nullptr)
+      this->wizard_buffer_[0] = '\0';
+#endif
     this->connection_.reset();
     if (this->peer_fd_ >= 0)
       ::close(this->peer_fd_);
@@ -169,6 +174,20 @@ class HomeAssistantStatesTest : public ::testing::Test {
     return std::vector<SentSubscription>(HOMEASSISTANT_STATE_SUBSCRIPTION_COUNT, {"sensor.counted", "", false});
   }
 
+  // Home Assistant sends the state of a get once for each time it is asked, so each pass takes one state
+  void check_get_once_per_pass_(std::vector<SentSubscription> expected) {
+    std::vector<std::string> seen;
+    this->server_->get_home_assistant_state("number.a", "min", [&](StringRef state) { seen.push_back(state.str()); });
+    expected.push_back({"number.a", "min", true});
+    EXPECT_EQ(this->request_subscriptions_(), expected);
+    this->deliver_("number.a", "min", "1");
+    this->deliver_("number.a", "min", "stale");
+    EXPECT_EQ(this->request_subscriptions_(), expected);
+    this->deliver_("number.a", "min", "2");
+    this->deliver_("number.a", "min", "stale");
+    EXPECT_EQ(seen, (std::vector<std::string>{"1", "2"}));
+  }
+
 #ifdef USE_API_WIZARD_LINKED_INPUTS
   // Set a wizard input as the client does, through the connection
   void set_wizard_input_(uint32_t key, const char *entity_id) {
@@ -178,20 +197,23 @@ class HomeAssistantStatesTest : public ::testing::Test {
     this->connection_->on_wizard_input_set_request(request);
   }
 
-  void check_wizard_resend_(std::vector<SentSubscription> expected) {
-    // A wizard input's entity id lives in a RAM buffer that is empty until the wizard sets it: the single input with
-    // an empty buffer that test_wizard.cpp defines.
+  // A wizard input's entity id lives in a RAM buffer that is empty until the wizard sets it: the single input with
+  // an empty buffer that test_wizard.cpp defines. TearDown empties it again. nullptr if there is none.
+  const WizardInputEntry *empty_wizard_input_() {
     const WizardInputEntry *end = API_WIZARD_INPUTS + API_WIZARD_INPUT_COUNT;
     const WizardInputEntry *found = std::find_if(
         API_WIZARD_INPUTS, end, [](const WizardInputEntry &e) { return e.size == 0 && e.entity_id[0] == '\0'; });
-    ASSERT_NE(found, end);
+    if (found == end)
+      return nullptr;
+    this->wizard_buffer_ = found->entity_id;
+    return found;
+  }
+
+  void check_wizard_resend_(std::vector<SentSubscription> expected) {
+    const WizardInputEntry *found = this->empty_wizard_input_();
+    ASSERT_NE(found, nullptr);
     const WizardInputEntry &input = *found;
     char *buffer = input.entity_id;
-    // Leave the shared buffer empty for later tests, also when an assertion returns early
-    struct ClearBuffer {
-      char *buffer;
-      ~ClearBuffer() { this->buffer[0] = '\0'; }
-    } clear{buffer};
     std::string seen;
     this->server_->subscribe_home_assistant_state(buffer, nullptr, [&](StringRef state) { seen = state.str(); });
     this->server_->subscribe_home_assistant_state("sensor.fixed", nullptr, [](StringRef) {});
@@ -218,6 +240,9 @@ class HomeAssistantStatesTest : public ::testing::Test {
 
   std::unique_ptr<APIServer> server_;
   std::unique_ptr<APIConnection> connection_;
+#ifdef USE_API_WIZARD_LINKED_INPUTS
+  char *wizard_buffer_{nullptr};
+#endif
   int peer_fd_{-1};
 };
 
@@ -308,43 +333,10 @@ TEST_F(HomeAssistantStatesTest, EmptyStateIsDelivered) {
   EXPECT_EQ(seen, (std::vector<std::string>{""}));
 }
 
-TEST_F(HomeAssistantStatesTest, GetIsCalledOncePerPass) {
-  std::vector<std::string> seen;
-  this->server_->get_home_assistant_state("number.a", "min", [&](StringRef state) { seen.push_back(state.str()); });
-  // The std::string overload goes to the heap list
-  this->server_->get_home_assistant_state(
-      std::string("number.a"), optional<std::string>("max"),
-      std::function<void(StringRef)>([&](StringRef state) { seen.push_back("max:" + state.str()); }));
-  this->request_subscriptions_();
-  this->deliver_("number.a", "min", "1");
-  this->deliver_("number.a", "max", "9");
-  this->deliver_("number.a", "min", "2");
-  this->deliver_("number.a", "max", "8");
-  EXPECT_EQ(seen, (std::vector<std::string>{"1", "max:9"}));
-}
+TEST_F(HomeAssistantStatesTest, GetIsCalledOncePerPass) { this->check_get_once_per_pass_({}); }
 
-TEST_F(HomeAssistantStatesTest, GetIsCalledAgainAfterANewPass) {
-  // Home Assistant sends the state of a get once for each time it is asked, so a new connection reads it again
-  std::vector<std::string> seen;
-  this->server_->get_home_assistant_state("number.a", "min", [&](StringRef state) { seen.push_back(state.str()); });
-  const std::vector<SentSubscription> sent{{"number.a", "min", true}};
-  EXPECT_EQ(this->request_subscriptions_(), sent);
-  this->deliver_("number.a", "min", "1");
-  this->deliver_("number.a", "min", "stale");
-  EXPECT_EQ(this->request_subscriptions_(), sent);
-  this->deliver_("number.a", "min", "2");
-  this->deliver_("number.a", "min", "stale");
-  EXPECT_EQ(seen, (std::vector<std::string>{"1", "2"}));
-}
-
-TEST_F(HomeAssistantStatesTest, SubscriptionKeepsBeingCalled) {
-  std::vector<std::string> seen;
-  this->server_->subscribe_home_assistant_state("sensor.a", nullptr,
-                                                [&](StringRef state) { seen.push_back(state.str()); });
-  this->deliver_("sensor.a", "", "1");
-  this->deliver_("sensor.a", "", "2");
-  this->deliver_("sensor.a", "", "3");
-  EXPECT_EQ(seen, (std::vector<std::string>{"1", "2", "3"}));
+TEST_F(HomeAssistantStatesTest, GetPastTheCountIsCalledOncePerPass) {
+  this->check_get_once_per_pass_(this->fill_counted_slots_());
 }
 
 TEST_F(HomeAssistantStatesTest, GetDoesNotStopASubscriptionToTheSameEntity) {
@@ -356,22 +348,6 @@ TEST_F(HomeAssistantStatesTest, GetDoesNotStopASubscriptionToTheSameEntity) {
   this->deliver_("sensor.a", "", "1");
   this->deliver_("sensor.a", "", "2");
   EXPECT_EQ(seen, (std::vector<std::string>{"get:1", "sub:1", "sub:2"}));
-}
-
-TEST_F(HomeAssistantStatesTest, GetThatSubscribesFromItsCallbackIsCalledOnlyOnce) {
-  // Past the count, so the new entries move the heap list while the get's callback runs
-  this->fill_counted_slots_();
-  std::vector<std::string> seen;
-  this->server_->get_home_assistant_state("sensor.a", nullptr, [&](StringRef state) {
-    seen.push_back("get:" + state.str());
-    for (int i = 0; i < 8; i++)
-      this->server_->subscribe_home_assistant_state("sensor.other", nullptr, [](StringRef) {});
-    this->server_->subscribe_home_assistant_state("sensor.a", nullptr,
-                                                  [&](StringRef state) { seen.push_back("late:" + state.str()); });
-  });
-  this->deliver_("sensor.a", "", "1");
-  this->deliver_("sensor.a", "", "2");
-  EXPECT_EQ(seen, (std::vector<std::string>{"get:1", "late:1", "late:2"}));
 }
 
 TEST_F(HomeAssistantStatesTest, StdStringOverloadsCopyTheirStrings) {
@@ -388,13 +364,13 @@ TEST_F(HomeAssistantStatesTest, StdStringOverloadsCopyTheirStrings) {
     entity_id.assign(40, 'x');
     attribute.assign(40, 'y');
   }
+  this->deliver_("sensor.temporary", "unit", "C");
+  this->deliver_("sensor.temporary", "", "5");
+  EXPECT_EQ(seen, (std::vector<std::string>{"sub:C", "get:5"}));
   EXPECT_EQ(this->request_subscriptions_(), (std::vector<SentSubscription>{
                                                 {"sensor.temporary", "unit", false},
                                                 {"sensor.temporary", "", true},
                                             }));
-  this->deliver_("sensor.temporary", "unit", "C");
-  this->deliver_("sensor.temporary", "", "5");
-  EXPECT_EQ(seen, (std::vector<std::string>{"sub:C", "get:5"}));
 }
 
 TEST_F(HomeAssistantStatesTest, LegacyStdStringCallbackGetsACopy) {
@@ -475,18 +451,17 @@ TEST_F(HomeAssistantStatesTest, SubscribingFromACallbackIsSafe) {
   // Past the count, so the new entries grow the heap list while it is being walked
   this->fill_counted_slots_();
   std::vector<std::string> seen;
-  this->server_->subscribe_home_assistant_state("sensor.a", nullptr, [&](StringRef state) {
+  // A get, so it is also marked done while the list moves under it
+  this->server_->get_home_assistant_state("sensor.a", nullptr, [&](StringRef state) {
     seen.push_back("first:" + state.str());
-    if (seen.size() == 1) {
-      for (int i = 0; i < 8; i++)
-        this->server_->subscribe_home_assistant_state("sensor.other", nullptr, [](StringRef) {});
-      this->server_->subscribe_home_assistant_state("sensor.a", nullptr,
-                                                    [&](StringRef state) { seen.push_back("late:" + state.str()); });
-    }
+    for (int i = 0; i < 8; i++)
+      this->server_->subscribe_home_assistant_state("sensor.other", nullptr, [](StringRef) {});
+    this->server_->subscribe_home_assistant_state("sensor.a", nullptr,
+                                                  [&](StringRef state) { seen.push_back("late:" + state.str()); });
   });
   this->deliver_("sensor.a", "", "1");
   this->deliver_("sensor.a", "", "2");
-  EXPECT_EQ(seen, (std::vector<std::string>{"first:1", "late:1", "first:2", "late:2"}));
+  EXPECT_EQ(seen, (std::vector<std::string>{"first:1", "late:1", "late:2"}));
 }
 
 TEST_F(HomeAssistantStatesTest, CustomAPIDeviceSubscribedFirst) {
@@ -536,15 +511,9 @@ TEST_F(HomeAssistantStatesTest, WizardEntityIdPastTheCountIsSentOnceItIsSet) {
 }
 
 TEST_F(HomeAssistantStatesTest, GetOfAWizardInputIsCalledAgainForANewEntityId) {
-  const WizardInputEntry *end = API_WIZARD_INPUTS + API_WIZARD_INPUT_COUNT;
-  const WizardInputEntry *found = std::find_if(
-      API_WIZARD_INPUTS, end, [](const WizardInputEntry &e) { return e.size == 0 && e.entity_id[0] == '\0'; });
-  ASSERT_NE(found, end);
+  const WizardInputEntry *found = this->empty_wizard_input_();
+  ASSERT_NE(found, nullptr);
   char *buffer = found->entity_id;
-  struct ClearBuffer {
-    char *buffer;
-    ~ClearBuffer() { this->buffer[0] = '\0'; }
-  } clear{buffer};
   std::vector<std::string> seen;
   this->server_->get_home_assistant_state(buffer, nullptr, [&](StringRef state) { seen.push_back(state.str()); });
   // Not sent while the input is empty
