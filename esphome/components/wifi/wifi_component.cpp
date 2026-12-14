@@ -702,30 +702,7 @@ void WiFiComponent::setup() {
   }
 #endif
 
-  if (this->enable_on_boot_) {
-#ifdef USE_ESP32
-    this->wifi_lazy_init_();
-#endif
-    this->start();
-  } else {
-    this->state_ = WIFI_COMPONENT_STATE_DISABLED;
-  }
-}
-
-void WiFiComponent::apply_radio_settings_() {
-  if (!std::isnan(this->output_power_) && !this->wifi_apply_output_power_(this->output_power_)) {
-    ESP_LOGV(TAG, "Setting Output Power Option failed");
-  }
-  if (!this->wifi_apply_power_save_()) {
-    ESP_LOGV(TAG, "Setting Power Save Option failed");
-  }
-}
-
-void WiFiComponent::start() {
-  ESP_LOGCONFIG(TAG, "Starting");
-  // The loop's time, not millis(): a wifi.enable from a trigger in this pass must not stamp a time after now
-  this->set_last_connected_(App.get_loop_component_start_time());
-
+  // Here, not in start(): every wifi.enable() runs start(), and each make_preference() call allocates
   uint32_t hash = this->has_sta() ? App.get_config_version_hash() : 88491487UL;
 
   this->pref_ = global_preferences->make_preference<wifi::SavedWifiSettings>(hash, true);
@@ -747,6 +724,36 @@ void WiFiComponent::start() {
   this->lease_cache_pref_ =
       global_preferences->make_preference<wifi::SavedWifiLeaseSettings>(hash + 2, lease_cache_in_flash);
 #endif
+
+  if (this->enable_on_boot_) {
+#ifdef USE_ESP32
+    this->wifi_lazy_init_();
+#endif
+    this->start();
+  } else {
+    this->state_ = WIFI_COMPONENT_STATE_DISABLED;
+  }
+#ifdef USE_WIFI_BAND_MODE_SELECT
+  // An earlier select.set (on_boot) already published its option. Publishing Auto can run on_value actions such as
+  // wifi.enable immediately.
+  if (!this->band_mode_select_->has_state())
+    this->band_mode_select_->publish_state(size_t{0});
+#endif
+}
+
+void WiFiComponent::apply_radio_settings_() {
+  if (!std::isnan(this->output_power_) && !this->wifi_apply_output_power_(this->output_power_)) {
+    ESP_LOGV(TAG, "Setting Output Power Option failed");
+  }
+  if (!this->wifi_apply_power_save_()) {
+    ESP_LOGV(TAG, "Setting Power Save Option failed");
+  }
+}
+
+void WiFiComponent::start() {
+  ESP_LOGCONFIG(TAG, "Starting");
+  // The loop's time, not millis(): a wifi.enable from a trigger in this pass must not stamp a time after now
+  this->set_last_connected_(App.get_loop_component_start_time());
 
   SavedWifiSettings save{};
   if (this->pref_.load(&save)) {
@@ -2846,9 +2853,9 @@ void WiFiComponent::force_roam_check() {
 }
 
 void WiFiComponent::check_roaming_(uint32_t now) {
-  // Guard: not for hidden networks (may not appear in scan)
+  // Guard: not for hidden networks (may not appear in scan) or a network pinned to one BSSID
   const WiFiAP *selected = this->get_selected_sta_();
-  if (selected == nullptr || selected->get_hidden()) {
+  if (selected == nullptr || selected->get_hidden() || selected->has_bssid()) {
     this->roaming_attempts_ = ROAMING_MAX_ATTEMPTS;  // Stop checking forever
     return;
   }

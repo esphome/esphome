@@ -185,7 +185,7 @@ async def to_code(config):
     var = await media_player.new_media_player(config)
     await cg.register_component(var, config)
 
-    ota.request_ota_state_listeners()
+    ota.request_ota_global_state_listener()
     # Home Assistant can serve media over TLS 1.3 only
     esp32.require_mbedtls_tls13()
 

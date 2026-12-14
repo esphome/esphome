@@ -7,7 +7,7 @@ ESPHOME_LOG_TAG(TAG, "number");
 
 void NumberTraits::set_range(const NumberRange *range) {
   if (this->owns_range_) {
-    progmem_memcpy(this->writable_range_(), range, sizeof(NumberRange));
+    *this->writable_range_() = progmem_load(range);
     return;
   }
   this->range_ = range;
@@ -15,8 +15,7 @@ void NumberTraits::set_range(const NumberRange *range) {
 
 NumberRange *NumberTraits::writable_range_() {
   if (!this->owns_range_) {
-    auto *copy = new NumberRange;  // NOLINT(cppcoreguidelines-owning-memory)
-    progmem_memcpy(copy, this->range_, sizeof(NumberRange));
+    auto *copy = new NumberRange(progmem_load(this->range_));  // NOLINT(cppcoreguidelines-owning-memory)
     this->range_ = copy;
     this->owns_range_ = true;
   }

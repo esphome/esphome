@@ -1,5 +1,6 @@
 from collections.abc import Coroutine
 from dataclasses import dataclass, field
+from enum import Enum
 import itertools
 from logging import getLogger
 import math
@@ -108,6 +109,13 @@ NATIVE_UART_CLASSES = (
     str(RP2UartComponent),
     str(LibreTinyUARTComponent),
     str(ZephyrUARTComponent),
+)
+# Native UARTs with a set_tx_break()
+TX_BREAK_UART_CLASSES = (
+    str(IDFUARTComponent),
+    str(ESP8266UartComponent),
+    str(RP2UartComponent),
+    str(LibreTinyUARTComponent),
 )
 
 # Baud rates the nRF UARTE has a BAUDRATE register setting for
@@ -536,6 +544,64 @@ def _libretiny_hardware_uart(config: ConfigType) -> "HardwareUart | None":
     )
 
 
+def libretiny_uses_software_serial(config: ConfigType) -> bool:
+    """True when setup() opens this bus with SoftwareSerial; False for a board without pin data."""
+    from esphome.components.libretiny import get_hardware_uarts, has_software_serial
+
+    return (
+        has_software_serial()
+        and bool(get_hardware_uarts())
+        and _libretiny_hardware_uart(config) is None
+    )
+
+
+def _libretiny_logger_port(selection: str) -> int | None:
+    """Hardware UART a logger with this hardware_uart writes to; None when the board data does not tell."""
+    from esphome.components.libretiny import get_default_uart_port, get_hardware_uarts
+
+    ports = {uart.port for uart in get_hardware_uarts()}
+    # a port the board does not have falls back to the default port
+    if selection.startswith("UART") and (port := int(selection[-1])) in ports:
+        return port
+    return get_default_uart_port()
+
+
+def esp8266_logger_shares_port(config: ConfigType) -> bool:
+    """Whether the logger writes to the hardware UART that ESP8266UartComponent::setup() picks for this bus."""
+    from esphome.components.logger import serial_hardware_uart
+
+    if (selection := serial_hardware_uart()) is None:
+        return False
+    tx_num, rx_num = (
+        config[pin][CONF_NUMBER] if pin in config else None
+        for pin in (CONF_TX_PIN, CONF_RX_PIN)
+    )
+    # setup() skips the UART0 pins that the logger does not use, so only the logger's own pins share
+    pairs = {
+        "UART0": ESP8266_SERIAL_PINS[:1],
+        "UART0_SWAP": ESP8266_SERIAL_PINS[1:],
+        "UART1": ESP8266_SERIAL1_PINS,
+    }.get(selection, ())
+    return esp8266_hardware_uart_pins(tx_num, rx_num, pairs)
+
+
+def libretiny_logger_shares_port(config: ConfigType) -> bool | None:
+    """Whether the logger writes to the hardware UART of this bus; None when it cannot be told."""
+    from esphome.components.libretiny import get_hardware_uarts
+    from esphome.components.logger import serial_hardware_uart
+
+    if (selection := serial_hardware_uart()) is None:
+        return False
+    # without pin data the port of the bus is matched at boot
+    if not get_hardware_uarts():
+        return None
+    if (uart := _libretiny_hardware_uart(config)) is None:
+        return False
+    if (port := _libretiny_logger_port(selection)) is None:
+        return None
+    return uart.port == port
+
+
 def _final_validate(config: ConfigType) -> None:
     _validate_auto_baud_sync_bytes(config)
     if CORE.is_libretiny:
@@ -801,6 +867,8 @@ class UARTData:
     settings_sources: list[tuple[ID, ID]] = field(default_factory=list)
     # UARTs whose received bytes do not keep the timing of a serial line.
     unclocked: list[ID] = field(default_factory=list)
+    # UARTs that serve several clients at once, e.g. a tcp_uart server with max_connections above 1.
+    multi_client: list[ID] = field(default_factory=list)
 
 
 _get_data = core_data_accessor(DOMAIN, UARTData)
@@ -825,6 +893,22 @@ def _settings_source(uart_id: ID) -> ID | None:
     return found
 
 
+def apply_inherited_settings(var: cg.MockObj, uart_id: ID) -> None:
+    """Give var the baud rate, data bits, parity and stop bits of the UART that inherit_settings() named for uart_id.
+
+    inherit_settings() must have been called for uart_id first.
+    """
+    if (source_id := _settings_source(uart_id)) is None:
+        raise ValueError(f"inherit_settings() was not called for UART '{uart_id}'")
+    source = CORE.config.get_config_for_path(
+        CORE.config.get_path_for_id(source_id)[:-1]
+    )
+    cg.add(var.set_baud_rate(source[CONF_BAUD_RATE]))
+    cg.add(var.set_data_bits(source[CONF_DATA_BITS]))
+    cg.add(var.set_stop_bits(source[CONF_STOP_BITS]))
+    cg.add(var.set_parity(source[CONF_PARITY]))
+
+
 def mark_unclocked(uart_id: ID) -> ID:
     """Record that the bytes of uart_id do not arrive with the timing of a serial line, e.g. over TCP or USB.
 
@@ -841,6 +925,29 @@ def is_unclocked(uart_id: ID) -> bool:
     return any(str(uart) == str(uart_id) for uart in _get_data().unclocked)
 
 
+def mark_multi_client(uart_id: ID) -> None:
+    """Record that uart_id serves several clients at once, so a reply cannot be tied to the client that asked."""
+    _get_data().multi_client.append(uart_id)
+
+
+def is_multi_client(uart_id: ID) -> bool:
+    """Return True if uart_id was passed to mark_multi_client().
+
+    Marks are recorded while the marking component's CONFIG_SCHEMA is validated, so call this from
+    FINAL_VALIDATE_SCHEMA, where every mark is in place.
+    """
+    return any(str(uart) == str(uart_id) for uart in _get_data().multi_client)
+
+
+class Framing(Enum):
+    """Data bits, parity and stop bits of a UART, for final_validate_device_schema(framing=...)."""
+
+    F_8N1 = (8, "NONE", 1)
+    F_8E1 = (8, "EVEN", 1)
+    F_8N2 = (8, "NONE", 2)
+    F_7E1 = (7, "EVEN", 1)
+
+
 def final_validate_device_schema(
     name: str,
     *,
@@ -848,10 +955,18 @@ def final_validate_device_schema(
     baud_rate: int | None = None,
     require_tx: bool = False,
     require_rx: bool = False,
+    framing: Framing | None = None,
     data_bits: int | None = None,
     parity: str | None = None,
     stop_bits: int | None = None,
 ):
+    if framing is not None:
+        if (data_bits, parity, stop_bits) != (None, None, None):
+            raise ValueError(
+                "framing cannot be combined with data_bits, parity or stop_bits"
+            )
+        data_bits, parity, stop_bits = framing.value
+
     def validate_baud_rate(value):
         if value != baud_rate:
             raise cv.Invalid(
@@ -969,13 +1084,17 @@ def subtree_references_uart(node: object, uart_id: str, *conf_keys: str) -> bool
 
 
 def claim_exclusive(
-    config: ConfigType, owner: str, conf_key: str = CONF_UART_ID
+    config: ConfigType,
+    owner: str,
+    conf_key: str = CONF_UART_ID,
+    scan_keys: tuple[str, ...] | None = None,
 ) -> None:
     """Claim the UART in config[conf_key] for owner alone; call it from final validation.
 
     Fails on a second owner entry for that UART, on another domain that names it by
-    uart_id or conf_key (skipped in testing mode) and on a dummy_receiver in its debug.
-    owner must be the caller's top-level config key: the scan skips that domain.
+    one of scan_keys (uart_id and conf_key by default; skipped in testing mode) and on a
+    dummy_receiver in its debug. owner must be the caller's top-level config key: the
+    scan skips that domain.
     """
     full_config = fv.full_config.get()
     uart_id = str(config[conf_key])
@@ -988,11 +1107,14 @@ def claim_exclusive(
             [conf_key],
         )
     used.add(uart_id)
+    if scan_keys is None:
+        scan_keys = (CONF_UART_ID, conf_key)
     # Grouped CI builds share buses, like final_validate_device_schema()'s pin check.
-    if not CORE.testing_mode:
+    # An empty scan_keys skips the scan: subtree_references_uart() would fall back to uart_id.
+    if scan_keys and not CORE.testing_mode:
         for domain, domain_conf in full_config.items():
             if domain != owner and subtree_references_uart(
-                domain_conf, uart_id, CONF_UART_ID, conf_key
+                domain_conf, uart_id, *scan_keys
             ):
                 raise cv.Invalid(
                     f"The UART '{uart_id}' is also used by '{domain}'. "
@@ -1049,6 +1171,81 @@ automation.register_apply_action(
 def request_tx_break() -> None:
     """Compile in UARTComponent::set_tx_break() for a component that holds the TX line low."""
     cg.add_define("USE_UART_TX_BREAK")
+
+
+def validate_tx_break(bus: ConfigType, path: list[str], what: str) -> None:
+    """Final validation for a component that holds TX of ``bus`` low: rejects what set_tx_break() refuses.
+
+    ``what`` starts each message, ``path`` is where the errors point.
+    """
+    if str(bus[CONF_ID].type) not in TX_BREAK_UART_CLASSES:
+        raise cv.Invalid(
+            f"{what} requires a UART that can hold {CONF_TX_PIN} low, "
+            f"the UART of this platform cannot",
+            path=path,
+        )
+    if CONF_TX_PIN not in bus:
+        raise cv.Invalid(f"{what} requires a UART bus with a {CONF_TX_PIN}", path=path)
+    if bus[CONF_TX_PIN].get(CONF_INVERTED, False):
+        raise cv.Invalid(
+            f"{what} requires a UART bus with a {CONF_TX_PIN} that is not inverted",
+            path=path,
+        )
+    if CORE.is_libretiny:
+        from esphome.components.libretiny import (
+            get_hardware_uarts,
+            get_libretiny_board,
+            has_software_serial,
+        )
+
+        # pin flags move the bus to SoftwareSerial where the family has it, and that cannot hold TX low
+        if has_software_serial():
+            for pin in (CONF_TX_PIN, CONF_RX_PIN):
+                if pin in bus and any(
+                    bus[pin][CONF_MODE].get(flag)
+                    for flag in (CONF_OPEN_DRAIN, CONF_PULLUP, CONF_PULLDOWN)
+                ):
+                    raise cv.Invalid(
+                        f"{what} requires a hardware UART: remove "
+                        f"{CONF_OPEN_DRAIN}, {CONF_PULLUP} and {CONF_PULLDOWN} from the {pin}",
+                        path=path,
+                    )
+        # so do pins that no hardware UART of the board takes
+        if libretiny_uses_software_serial(bus):
+            raise cv.Invalid(
+                f"{what} requires a hardware UART: the board has none on these pins",
+                path=path,
+            )
+        # a board without pin data is matched to a hardware UART only at boot
+        if has_software_serial() and not get_hardware_uarts():
+            _LOGGER.warning(
+                "%s needs a hardware UART, and board %s has no pin data to check the pins of %s. "
+                "On SoftwareSerial TX cannot be held low and the request is refused at run time.",
+                what,
+                get_libretiny_board(),
+                bus[CONF_ID],
+            )
+        # the break is refused on the port the logger writes to
+        if (shared := libretiny_logger_shares_port(bus)) is None:
+            _LOGGER.warning(
+                "%s needs a UART that the logger does not write to and the port of the logger "
+                "or of %s on board %s cannot be determined. TX cannot be held low on the port of the logger "
+                "and the request is refused at run time.",
+                what,
+                bus[CONF_ID],
+                get_libretiny_board(),
+            )
+    # ESP8266: a logger on UART0 writes while TX is held low
+    elif CORE.is_esp8266:
+        shared = esp8266_logger_shares_port(bus)
+    else:
+        shared = False
+    if shared:
+        raise cv.Invalid(
+            f"{what} requires a UART that the logger does not write to.  "
+            f"Set the logger {CONF_BAUD_RATE} to 0 or move it to another hardware_uart",
+            path=path,
+        )
 
 
 @coroutine_with_priority(CoroPriority.FINAL)

@@ -1,14 +1,10 @@
 import esphome.codegen as cg
 from esphome.components import sensor, uart
-from esphome.const import (
-    DEVICE_CLASS_DISTANCE,
-    ICON_ARROW_EXPAND_VERTICAL,
-    STATE_CLASS_MEASUREMENT,
-    UNIT_METER,
-)
+from esphome.const import DEVICE_CLASS_DISTANCE, ICON_ARROW_EXPAND_VERTICAL
 from esphome.types import ConfigType
 
-CODEOWNERS = ["@MrSuicideParrot"]
+from . import DOMAIN
+
 DEPENDENCIES = ["uart"]
 
 a01nyub_ns = cg.esphome_ns.namespace("a01nyub")
@@ -18,21 +14,17 @@ A01nyubComponent = a01nyub_ns.class_(
 
 CONFIG_SCHEMA = sensor.sensor_schema(
     A01nyubComponent,
-    unit_of_measurement=UNIT_METER,
+    kind=sensor.LENGTH_M,
+    device_class=DEVICE_CLASS_DISTANCE,
     icon=ICON_ARROW_EXPAND_VERTICAL,
     accuracy_decimals=3,
-    state_class=STATE_CLASS_MEASUREMENT,
-    device_class=DEVICE_CLASS_DISTANCE,
 ).extend(uart.UART_DEVICE_SCHEMA)
 
 FINAL_VALIDATE_SCHEMA = uart.final_validate_device_schema(
-    "a01nyub",
+    DOMAIN,
     baud_rate=9600,
-    require_tx=False,
     require_rx=True,
-    data_bits=8,
-    parity=None,
-    stop_bits=1,
+    framing=uart.Framing.F_8N1,
 )
 
 
