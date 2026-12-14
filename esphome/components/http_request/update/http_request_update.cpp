@@ -40,8 +40,8 @@ static constexpr uint32_t CLIENT_CHECK_RETRY_MS = 2000;
 static bool summary_needed() {
 #ifdef USE_UPDATE_CLIENT_CHECK
   return api::global_api_server->update_summary_needed();
-#elif defined(USE_UPDATE_SUMMARY)
-  return true;
+#elif defined(USE_UPDATE_SUMMARY) || defined(USE_API)
+  return true;  // with api but no client checks, as with a custom CA, API clients read the notes from the device
 #else
   return false;
 #endif
