@@ -213,10 +213,9 @@ template<typename T> class DisplayWriter {
   const DisplayWriter &operator*() const { return *this; }
 
  protected:
-  Callback<void(T &)> cb_{};
+  Callback<void(T &)> cb_;
 };
 
-// Type alias for the Display writer
 using display_writer_t = DisplayWriter<Display>;
 
 // Callers usually pass `this`; checking a copy keeps GCC's -Wnonnull-compare quiet.

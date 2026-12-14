@@ -9,8 +9,6 @@
 namespace esphome::display::testing {
 
 namespace {
-int stateless_calls = 0;
-
 class StubDisplay : public Display {
  public:
   void draw_pixel_at(int, int, Color) override {}
@@ -24,13 +22,6 @@ class StubDisplay : public Display {
 static_assert(std::is_trivially_copyable_v<display_writer_t>, "copies must not allocate");
 static_assert(sizeof(display_writer_t) == 2 * sizeof(void *));
 
-struct Counter {
-  int calls{0};
-  display_writer_t writer() {
-    return [this](Display &) { this->calls++; };
-  }
-};
-
 TEST(DisplayWriter, EmptyWriterDoesNothing) {
   StubDisplay display;
   display_writer_t writer;
@@ -40,23 +31,23 @@ TEST(DisplayWriter, EmptyWriterDoesNothing) {
 
 TEST(DisplayWriter, StatelessLambda) {
   StubDisplay display;
-  stateless_calls = 0;
-  display_writer_t writer = [](Display &) { stateless_calls++; };
+  static int calls = 0;
+  display_writer_t writer = [](Display &) { calls++; };
   ASSERT_TRUE(writer.has_value());
   writer(display);
-  EXPECT_EQ(stateless_calls, 1);
+  EXPECT_EQ(calls, 1);
 }
 
-TEST(DisplayWriter, ThisLambdaAndCopies) {
+TEST(DisplayWriter, PointerCaptureAndCopies) {
   StubDisplay display;
-  Counter counter;
-  display_writer_t writer = counter.writer();
+  int calls = 0;
+  display_writer_t writer = [&calls](Display &) { calls++; };
   display_writer_t copy = writer;
   display_writer_t moved = std::move(copy);
   writer(display);
   moved(display);
   (*moved)(display);
-  EXPECT_EQ(counter.calls, 3);
+  EXPECT_EQ(calls, 3);
 }
 
 TEST(DisplayWriter, LargeCaptureAndStdFunction) {
