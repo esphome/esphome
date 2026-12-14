@@ -42,14 +42,10 @@ CONFIG_SCHEMA = cv.All(
 )
 
 
-def _claim_link(config: ConfigType) -> None:
+def _final_validate(config: ConfigType) -> None:
     # A second reader would take the other's replies, and the first reader answers for the wrong unit.
     # Only uart_id is scanned: tcp_uart's own sensor platforms name the link by tcp_uart_id.
     uart.claim_exclusive(config, DOMAIN, CONF_TCP_UART_ID, scan_keys=(CONF_UART_ID,))
-
-
-def _final_validate(config: ConfigType) -> None:
-    _claim_link(config)
     want = config[CONF_ROLE]
     full = fv.full_config.get()
     link = str(config[CONF_TCP_UART_ID])
@@ -65,9 +61,7 @@ def _final_validate(config: ConfigType) -> None:
             [CONF_ROLE],
         )
     # The hub's write is a request in one role and a reply in the other.
-    for role in modbus.hub_roles(full, str(config[CONF_ID])):
-        if role == want:
-            continue
+    if any(role != want for role in modbus.hub_roles(full, str(config[CONF_ID]))):
         raise cv.Invalid(
             f"The modbus hub on this link must use role: {want}. A client link "
             "sends the hub's write as a new request. A server link sends it as "
