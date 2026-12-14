@@ -3,6 +3,7 @@
 import pytest
 from voluptuous import Invalid
 
+from esphome import config
 from esphome.components.wifi import CONFIG_SCHEMA, _validate
 from esphome.const import (
     CONF_HIDDEN,
@@ -12,7 +13,39 @@ from esphome.const import (
     CONF_USE_ADDRESS,
     PlatformFramework,
 )
+from esphome.types import ConfigType
 from tests.component_tests.types import SetCoreConfigCallable
+
+
+@pytest.mark.parametrize(
+    ("variant", "wifi", "error"),
+    [
+        ("esp32c5", {"ssid": "test", "band_mode": "AUTO"}, None),
+        ("esp32c5", {"ap": {}, "dpp": {}}, None),
+        ("esp32c5", {"ap": {}}, "requires a station network or WiFi provisioning"),
+        (
+            "esp32c5",
+            {"ssid": "test", "band_mode": "5GHZ"},
+            "requires wifi.band_mode: AUTO",
+        ),
+        ("esp32c6", {"ssid": "test"}, "only available on ESP32C5"),
+    ],
+)
+def test_band_mode_select(variant: str, wifi: ConfigType, error: str | None) -> None:
+    """The select requires a dual-band chip and wifi.band_mode: AUTO."""
+    result = config.validate_config(
+        {
+            "esphome": {"name": "wifi-test"},
+            "esp32": {"variant": variant},
+            "wifi": wifi,
+            "select": [{"platform": "wifi", "band_mode": {"name": "WiFi Band Mode"}}],
+        },
+        {},
+    )
+    if error is None:
+        assert not result.errors
+    else:
+        assert any(error in str(err) for err in result.errors)
 
 
 def test_hidden_folded_into_networks() -> None:

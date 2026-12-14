@@ -56,7 +56,10 @@ async def to_code(config: ConfigType) -> None:
 
     cg.add(var.set_address(config[CONF_MAC_ADDRESS].as_hex))
 
-    sensors = sensor.sub_sensors(config, hub=var)
-    await sensors.each(CONF_TEMPERATURE, CONF_HUMIDITY, CONF_BATTERY_VOLTAGE)
-    await sensors(CONF_MOISTURE, var.set_soil_moisture_sensor)
-    await sensors(CONF_ILLUMINANCE)
+    await sensor.sub_sensors(config, hub=var).each(
+        CONF_TEMPERATURE,
+        CONF_HUMIDITY,
+        CONF_BATTERY_VOLTAGE,
+        CONF_MOISTURE,
+        CONF_ILLUMINANCE,
+    )
