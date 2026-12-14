@@ -1872,9 +1872,10 @@ void APIConnection::ask_update_checks_() {
   // 0 for a client that reads the release notes from the device: an entity whose notes were dropped asks a checker
   const uint8_t asked = this->is_update_checker() ? this->parent_->update_checker_order(this) + 1 : 0;
   for (auto *update : App.get_updates()) {
-    if (const char *manifest_url = update->begin_client_check(asked))
+    if (const char *manifest_url = update->begin_client_check(asked)) {
       // Unsent, the timeout asks the next checker
       (void) this->send_update_check_request(update, manifest_url, this->parent_->update_summary_needed());
+    }
   }
 }
 
