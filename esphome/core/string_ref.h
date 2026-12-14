@@ -7,7 +7,6 @@
 #include <memory>
 #include <string>
 #include "esphome/core/defines.h"
-#include "esphome/core/progmem.h"
 
 #ifdef USE_JSON
 #include "esphome/components/json/json_util.h"
@@ -290,9 +289,6 @@ class ProgmemStringRef {
  private:
   StringRef ref_;
 };
-
-/// A string literal as a ProgmemStringRef: in flash on ESP8266, a mergeable literal elsewhere
-#define PROGMEM_STRING_REF(s) ::esphome::ProgmemStringRef(ESPHOME_PSTR(s), sizeof(s) - 1)
 
 #ifdef USE_ESP8266
 inline bool operator==(const StringRef &lhs, const ProgmemStringRef &rhs) { return rhs.equals(lhs); }

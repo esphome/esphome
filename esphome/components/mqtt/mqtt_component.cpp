@@ -325,8 +325,8 @@ bool MQTTComponent::send_discovery_() {
         char version_buf[sizeof(ver_fmt) + 8];
         ESPHOME_snprintf_P(version_buf, sizeof(version_buf), ver_fmt, App.get_config_hash());
         device_info[MQTT_DEVICE_SW_VERSION] = version_buf;
-        device_info[MQTT_DEVICE_MODEL] = json::linked(PROGMEM_STRING_REF(ESPHOME_BOARD));
-        device_info[MQTT_DEVICE_MANUFACTURER] = json::linked(PROGMEM_STRING_REF(ESPHOME_MANUFACTURER));
+        device_info[MQTT_DEVICE_MODEL] = ESPHOME_F(ESPHOME_BOARD);
+        device_info[MQTT_DEVICE_MANUFACTURER] = ESPHOME_F(ESPHOME_MANUFACTURER);
 #endif
         if (node_area[0] != '\0') {
           device_info[MQTT_DEVICE_SUGGESTED_AREA] = node_area;
