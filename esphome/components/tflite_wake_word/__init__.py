@@ -302,22 +302,18 @@ def _validate_source_shorthand(value):
     if not isinstance(value, str):
         raise cv.Invalid("Shorthand only for strings")
 
-    try:  # Test for model name
-        return _validate_source_model_name(value)
-    except cv.Invalid:
-        pass
-
-    try:  # Test for local path
-        return MODEL_SOURCE_SCHEMA({CONF_TYPE: TYPE_LOCAL, CONF_PATH: value})
-    except cv.Invalid:
-        pass
-
-    try:  # Test for http url
+    # The shape of the value picks one source, so that the reason it is rejected is reported.
+    if value.startswith(("http://", "https://")):
         return MODEL_SOURCE_SCHEMA({CONF_TYPE: TYPE_HTTP, CONF_URL: value})
-    except cv.Invalid:
-        pass
+    if "://" not in value:
+        if _MODEL_NAME_RE.fullmatch(value) and not value.endswith(".json"):
+            return _validate_source_model_name(value)
+        return MODEL_SOURCE_SCHEMA({CONF_TYPE: TYPE_LOCAL, CONF_PATH: value})
 
-    git_file = git.GitFile.from_shorthand(value)
+    try:
+        git_file = git.GitFile.from_shorthand(value)
+    except ValueError as err:
+        raise cv.Invalid(str(err)) from err
 
     conf = {
         CONF_TYPE: TYPE_GIT,
@@ -326,13 +322,7 @@ def _validate_source_shorthand(value):
     }
     if git_file.ref:
         conf[CONF_REF] = git_file.ref
-
-    try:
-        return MODEL_SOURCE_SCHEMA(conf)
-    except cv.Invalid as e:
-        raise cv.Invalid(
-            f"Could not find file '{git_file.filename}' in the repository. Please make sure it exists."
-        ) from e
+    return MODEL_SOURCE_SCHEMA(conf)
 
 
 MODEL_SOURCE_SCHEMA = cv.Any(
@@ -654,6 +644,8 @@ async def to_code(config):
 
     entries = _model_entries(config)
     cg.add(engine.init_models(len(entries)))
+    # Every entry but the voice activity model is a wake word.
+    cg.add(var.init_wake_word_models(len(entries) - (CONF_VAD in config)))
 
     feature_step_size = 10
     vad_detector = None

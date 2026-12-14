@@ -141,6 +141,7 @@ void TFLiteWakeWord::on_detection_(WakeWordModel *model) {
 
 std::vector<WakeWordModel *> TFLiteWakeWord::get_wake_words() {
   std::vector<WakeWordModel *> external_wake_word_models;
+  external_wake_word_models.reserve(this->wake_word_models_.size());
   for (WakeWordModel *model : this->wake_word_models_) {
     if (!model->get_internal_only())
       external_wake_word_models.push_back(model);

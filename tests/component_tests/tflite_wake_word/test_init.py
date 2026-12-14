@@ -315,3 +315,18 @@ def test_the_inference_interval_reaches_the_model_check(
     tflite_wake_word._models_validate({"models": [{"inference_interval": 2}]})
 
     assert checked == [(Path("m.tflite"), 0, 2)]
+
+
+@pytest.mark.parametrize(
+    ("value", "message"),
+    [
+        ("models/hey_jarvs.json", "hey_jarvs.json"),
+        ("hey_jarvs.json", "hey_jarvs.json"),
+        ("bitbucket://owner/repo/model.json", "Unknown git domain"),
+    ],
+)
+def test_a_wrong_model_shorthand_reports_why(
+    config_dir: Path, value: str, message: str
+) -> None:
+    with pytest.raises(cv.Invalid, match=message):
+        tflite_wake_word.MODEL_SOURCE_SCHEMA(value)

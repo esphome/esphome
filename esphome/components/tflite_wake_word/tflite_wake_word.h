@@ -72,6 +72,8 @@ class TFLiteWakeWord final : public Component {
 
   Trigger<std::string> *get_wake_word_detected_trigger() { return &this->wake_word_detected_trigger_; }
 
+  /// Code generation calls this once, before adding the models.
+  void init_wake_word_models(size_t count) { this->wake_word_models_.init(count); }
   void add_wake_word_model(WakeWordModel *model) { this->wake_word_models_.push_back(model); }
   void set_vad_model(tflite_audio::TFLiteAudio *vad_model) { this->vad_model_ = vad_model; }
 
@@ -84,7 +86,7 @@ class TFLiteWakeWord final : public Component {
   void on_detection_(WakeWordModel *model);
 
   Trigger<std::string> wake_word_detected_trigger_;
-  std::vector<WakeWordModel *> wake_word_models_;
+  FixedVector<WakeWordModel *> wake_word_models_;
   tflite_audio::TFLiteAudio *vad_model_{nullptr};
   bool vad_listening_{false};
 
