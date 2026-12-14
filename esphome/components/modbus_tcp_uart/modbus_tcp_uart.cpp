@@ -98,19 +98,9 @@ void ModbusTcpUart::write_array(const uint8_t *data, size_t len) {
     note(this->drop_log_, LOG_STR("Dropping a held Modbus frame"));
     this->consume_tx_(this->tx_frame_len_);
   }
-  size_t frame_len = 0;
-  if (this->tx_len_ != 0) {
-    // The part goes on in this write when the two together are a frame, even if this write holds a frame by itself.
-    const bool fits = this->tx_len_ + len <= sizeof(this->tx_);
-    bool continues = false;
-    if (fits) {
-      std::memcpy(this->tx_ + this->tx_len_, data, len);
-      continues = take_rtu(this->tx_, this->tx_len_ + len, this->server_, &frame_len) == Take::TAKE_FRAME;
-    }
-    if (!fits || (!continues && take_rtu(data, len, this->server_, &frame_len) == Take::TAKE_FRAME)) {
-      note(this->drop_log_, LOG_STR("Part of a Modbus frame dropped"));
-      this->tx_len_ = 0;
-    }
+  if (this->tx_len_ != 0 && this->tx_len_ + len > sizeof(this->tx_)) {
+    note(this->drop_log_, LOG_STR("Part of a Modbus frame dropped"));
+    this->tx_len_ = 0;
   }
   if (len > sizeof(this->tx_)) {
     note(this->drop_log_, LOG_STR("Not a Modbus frame, dropped"));
@@ -127,20 +117,25 @@ void ModbusTcpUart::send_tx_(size_t held) {
     if (this->tx_frame_len_ == 0) {
       size_t frame_len = 0;
       const Take take = take_rtu(this->tx_, this->tx_len_, this->server_, &frame_len);
-      if (take == Take::TAKE_NEED_MORE) {
-        return;
-      }
-      if (take == Take::TAKE_BAD) {
-        if (held == 0) {
-          note(this->drop_log_, LOG_STR("Not a Modbus frame, dropped"));
-          this->tx_len_ = 0;
+      // The held part goes on in this write when the two together are a frame, even if this write holds a frame by
+      // itself. Else it is dropped when the write cannot continue it, or is a frame alone.
+      if (held != 0 && take != Take::TAKE_FRAME) {
+        if (take == Take::TAKE_NEED_MORE &&
+            take_rtu(this->tx_ + held, this->tx_len_ - held, this->server_, &frame_len) != Take::TAKE_FRAME) {
           return;
         }
-        // Not a frame with the earlier part: try the write alone.
         note(this->drop_log_, LOG_STR("Part of a Modbus frame dropped"));
         this->consume_tx_(held);
         held = 0;
         continue;
+      }
+      if (take == Take::TAKE_NEED_MORE) {
+        return;
+      }
+      if (take == Take::TAKE_BAD) {
+        note(this->drop_log_, LOG_STR("Not a Modbus frame, dropped"));
+        this->tx_len_ = 0;
+        return;
       }
       this->tx_frame_len_ = static_cast<uint16_t>(frame_len);
       held = held > frame_len ? held - frame_len : 0;
