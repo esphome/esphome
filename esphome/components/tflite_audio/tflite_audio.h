@@ -55,6 +55,7 @@ class TFLiteAudio final : public tflite_micro_runtime::TFLiteMicroHelper {
   void set_inference_interval(uint8_t interval) { this->inference_interval_ = interval; }
   void set_preference_key(uint32_t key);
   /// A voice activity model that must hear speech for a detection to count. It gates only while it listens.
+  /// Put it on the same engine as the models it gates: across engines the result depends on task timing.
   void set_gate(TFLiteAudio *gate) { this->gate_ = gate; }
   /// Only track whether the average is above the cutoff, for the models this one gates; never detect.
   void set_gate_only(bool gate_only) { this->gate_only_ = gate_only; }
