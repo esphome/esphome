@@ -36,7 +36,8 @@ static constexpr uint32_t CLIENT_CHECK_TIMEOUT_MS = 60000;
 
 // Completes a manifest's fields: the firmware URL relative to the manifest, and this build's version
 static void finish_info(update::UpdateInfo &info, const char *source_url) {
-  if (!info.firmware_url.empty() && info.firmware_url.find("http") == std::string::npos) {
+  const std::string &url = info.firmware_url;
+  if (!url.empty() && !url.starts_with("http://") && !url.starts_with("https://")) {
     const size_t source_len = strlen(source_url);
     size_t prefix_len;
     if (info.firmware_url[0] == '/') {
@@ -236,22 +237,21 @@ void HttpRequestUpdate::update_task(void *params) {
 
         auto builds_array = root[ESPHOME_F("builds")].as<JsonArray>();
         for (auto build : builds_array) {
-          if (!build[ESPHOME_F("chipFamily")].is<const char *>()) {
-            ESP_LOGE(TAG, "Manifest does not contain required fields");
-            return false;
-          }
+          // A build without a string chipFamily is for another device, as in the client's check
           if (build[ESPHOME_F("chipFamily")] == ESPHOME_VARIANT) {
             if (!build[ESPHOME_F("ota")].is<JsonObject>()) {
               ESP_LOGE(TAG, "Manifest does not contain required fields");
               return false;
             }
             JsonObject ota = build[ESPHOME_F("ota")].as<JsonObject>();
-            if (!ota[ESPHOME_F("path")].is<const char *>() || !ota[ESPHOME_F("md5")].is<const char *>()) {
+            const char *path = ota[ESPHOME_F("path")].as<const char *>();
+            const char *md5 = ota[ESPHOME_F("md5")].as<const char *>();
+            if (path == nullptr || path[0] == '\0' || md5 == nullptr || md5[0] == '\0') {
               ESP_LOGE(TAG, "Manifest does not contain required fields");
               return false;
             }
-            info->firmware_url = ota[ESPHOME_F("path")].as<std::string>();
-            info->md5 = ota[ESPHOME_F("md5")].as<std::string>();
+            info->firmware_url = path;
+            info->md5 = md5;
 
             auto summary = ota[ESPHOME_F("summary")];
             if (result->keep_summary && summary.is<const char *>())
