@@ -530,6 +530,32 @@ TEST_F(ResultLifecycleTest, TheMainTaskGettersDoNotWaitForABusyModel) {
   EXPECT_GT(this->helper.get_model_size_bytes(), 0u);
 }
 
+TEST_F(ResultLifecycleTest, ACallbackReadsItsResultWhileAnotherTaskHoldsTheLock) {
+  std::atomic<bool> held{false};
+  std::atomic<bool> release{false};
+  std::thread worker;
+  bool valid = false;
+  bool has_output = false;
+  this->helper.add_on_result_callback([&]() {
+    // Stands for a worker whose run is being refused while the result is delivered.
+    worker = std::thread([&]() {
+      InferenceSession session(&this->helper);
+      held = true;
+      while (!release)
+        std::this_thread::yield();
+    });
+    while (!held)
+      std::this_thread::yield();
+    valid = this->helper.get_last_result().valid;
+    has_output = this->helper.output_tensor() != nullptr;
+    release = true;
+  });
+  ASSERT_TRUE(this->run());
+  worker.join();
+  EXPECT_TRUE(valid);
+  EXPECT_TRUE(has_output);
+}
+
 TEST_F(ResultLifecycleTest, TheMainTaskDoesNotWaitForAnotherTasksInvocation) {
   std::atomic<bool> held{false};
   std::atomic<bool> release{false};

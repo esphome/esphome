@@ -359,7 +359,7 @@ bool TFLiteMicroHelper::reserve_result_locked_() {
     ESP_LOGD(TAG, "The previous result has not been delivered yet; skipping this inference");
     return false;
   }
-  this->result_reserved_ = true;
+  this->result_reserved_ = 1;
   return true;
 }
 
@@ -377,26 +377,22 @@ void TFLiteMicroHelper::dispatch_result_() {
   // callbacks might be refused, which would deliver the result twice. loop() does it.
   if (InvokeLock::held_by_current_task())
     return;
-  uint32_t epoch = 0;
-  {
-    LockGuard guard(this);
-    if (!guard.locked())
-      return;
-    epoch = this->pending_epoch_.load(std::memory_order_acquire);
-    if (epoch == this->dispatched_epoch_.load(std::memory_order_acquire))
-      return;
-  }
+  // A log callback got here while this task changes the runtime; loop() delivers the result.
+  if (this->lock_owner_.load(std::memory_order_relaxed) == xTaskGetCurrentTaskHandle())
+    return;
+  // No lifecycle lock: the main loop must not wait for one, and the reservation keeps writers out until the
+  // callbacks have returned.
+  const uint32_t epoch = this->pending_epoch_.load(std::memory_order_acquire);
+  if (epoch == this->dispatched_epoch_.load(std::memory_order_acquire))
+    return;
   this->dispatching_.store(1, std::memory_order_release);
   this->result_callback_.call();
-  this->dispatching_.store(0, std::memory_order_release);
-  LockGuard guard(this);
-  if (!guard.locked())
-    return;
   // Only the main task dispatches, so this is the last delivered epoch even when
   // the counter wraps; no ordering comparison is needed.
   this->dispatched_epoch_.store(epoch, std::memory_order_release);
+  this->dispatching_.store(0, std::memory_order_release);
   if (this->pending_epoch_.load(std::memory_order_acquire) == epoch)
-    this->result_reserved_ = false;
+    this->result_reserved_ = 0;
 }
 
 void TFLiteMicroHelper::finish_run_(bool succeeded) {
@@ -411,7 +407,7 @@ void TFLiteMicroHelper::finish_run_(bool succeeded) {
 }
 
 bool TFLiteMicroHelper::run_inference_on_buffer(const uint8_t *src_data, size_t src_size) {
-  LockGuard guard(this);
+  LockGuard guard(this, !this->on_main_task_());
   if (!guard.locked())
     return false;
   if (this->result_blocks_inference_locked_()) {
@@ -441,15 +437,13 @@ bool TFLiteMicroHelper::run_inference_on_buffer_locked_(const uint8_t *src_data,
   }
   if (!this->fill_raw_input_locked_(src_data, src_size))
     return false;
-  if (this->invoke_locked_() != kTfLiteOk) {
-    ESP_LOGE(TAG, "Model invocation failed");
-    return false;
-  }
+  if (this->invoke_locked_() != kTfLiteOk)
+    return false;  // the reason is already logged
   return true;
 }
 
 TfLiteStatus TFLiteMicroHelper::invoke() {
-  LockGuard guard(this);
+  LockGuard guard(this, !this->on_main_task_());
   if (!guard.locked())
     return kTfLiteError;
   if (this->result_blocks_inference_locked_()) {
@@ -467,14 +461,21 @@ TfLiteStatus TFLiteMicroHelper::invoke_locked_() {
   }
   InvokeLock invoke_lock(!this->on_main_task_());
   if (!invoke_lock.acquired()) {
-    // Busy on the main task, which does not wait for another task's inference, or a log emitted by a kernel
-    // ran an automation that invokes another model.
-    ESP_LOGE(TAG, "Cannot invoke a model while another one is being invoked");
+    if (InvokeLock::held_by_current_task()) {
+      // A log emitted by a kernel ran an automation that invokes another model.
+      ESP_LOGE(TAG, "Cannot invoke a model from inside another invocation");
+    } else {
+      ESP_LOGD(TAG, "Another model is being invoked; the main loop does not wait for it");
+    }
     return kTfLiteError;
   }
   // The invocation overwrites the output, so the stored result no longer describes it.
   this->last_result_ = ProcessedOutput{0.0f, 0.0f, false};
-  return this->model_handler_.invoke();
+  const TfLiteStatus status = this->model_handler_.invoke();
+  if (status != kTfLiteOk) {
+    ESP_LOGE(TAG, "Model invocation failed");
+  }
+  return status;
 }
 
 bool TFLiteMicroHelper::decode_outputs_locked_() {
@@ -524,10 +525,8 @@ bool TFLiteMicroHelper::run_locked_(const uint8_t *src_data, size_t src_size) {
     if (!this->fill_raw_input_locked_(src_data, src_size))
       return false;
   }
-  if (this->invoke_locked_() != kTfLiteOk) {
-    ESP_LOGE(TAG, "Model invocation failed");
-    return false;
-  }
+  if (this->invoke_locked_() != kTfLiteOk)
+    return false;  // the reason is already logged
   if (this->output_decoder_ != nullptr)
     return this->decode_outputs_locked_();
   // A raw model has no decoder, so store the processed result for get_last_result().
@@ -553,7 +552,7 @@ bool TFLiteMicroHelper::run_(const uint8_t *src_data, size_t src_size, int frame
     this->dispatch_result_();
   bool succeeded = false;
   {
-    LockGuard guard(this);
+    LockGuard guard(this, !this->on_main_task_());
     if (!guard.locked())
       return false;
     if (!this->reserve_result_locked_())
@@ -572,7 +571,7 @@ bool TFLiteMicroHelper::run_(const uint8_t *src_data, size_t src_size, int frame
     if (succeeded && !this->result_callback_.empty())
       this->pending_epoch_.fetch_add(1, std::memory_order_release);
     else if (!succeeded)
-      this->result_reserved_ = false;
+      this->result_reserved_ = 0;
   }
   this->finish_run_(succeeded);
   return succeeded;
@@ -590,19 +589,19 @@ optional<ProcessedOutput> TFLiteMicroHelper::run_inference(const uint8_t *src_da
     this->dispatch_result_();
   optional<ProcessedOutput> processed;
   {
-    LockGuard guard(this);
+    LockGuard guard(this, !this->on_main_task_());
     if (!guard.locked())
       return nullopt;
     if (!this->reserve_result_locked_())
       return nullopt;
     if (!this->run_inference_on_buffer_locked_(src_data, src_size)) {
-      this->result_reserved_ = false;
+      this->result_reserved_ = 0;
       return nullopt;  // the reason is already logged
     }
     TfLiteTensor *output = this->model_handler_.output_tensor();
     if (output == nullptr) {
       ESP_LOGE(TAG, "Model has no output tensor after a successful invocation");
-      this->result_reserved_ = false;
+      this->result_reserved_ = 0;
       return nullopt;
     }
     // An output type without a classification mapping is still a successful run, with an invalid result.
@@ -611,7 +610,7 @@ optional<ProcessedOutput> TFLiteMicroHelper::run_inference(const uint8_t *src_da
       result = this->model_handler_.process_output(output);
       if (!result.valid) {
         // The reason is already logged by the output processor.
-        this->result_reserved_ = false;
+        this->result_reserved_ = 0;
         return nullopt;
       }
     } else {
@@ -620,7 +619,7 @@ optional<ProcessedOutput> TFLiteMicroHelper::run_inference(const uint8_t *src_da
     // Keep the kind's decoder in step with the result its callback reads; a
     // decoder failure is this inference's failure, not a stale notification.
     if (!this->decode_outputs_locked_()) {
-      this->result_reserved_ = false;
+      this->result_reserved_ = 0;
       return nullopt;
     }
     this->last_result_ = result;
@@ -888,6 +887,9 @@ LoadStats TFLiteMicroHelper::get_last_load_stats() const {
 }
 
 ProcessedOutput TFLiteMicroHelper::get_last_result() const {
+  // Not through the lock: a task whose run is being refused may hold it for a moment.
+  if (this->delivering_on_this_task_())
+    return this->last_result_;
   LockGuard guard(this, !this->on_main_task_());
   return guard.locked() ? this->last_result_ : ProcessedOutput{0.0f, 0.0f, false};
 }
@@ -957,6 +959,8 @@ const TfLiteTensor *TFLiteMicroHelper::input_tensor() const {
 }
 
 TfLiteTensor *TFLiteMicroHelper::output_tensor() {
+  if (this->delivering_on_this_task_())
+    return this->model_handler_.output_tensor();
   LockGuard guard(this, !this->on_main_task_());
   return guard.locked() && this->is_model_loaded() ? this->model_handler_.output_tensor() : nullptr;
 }

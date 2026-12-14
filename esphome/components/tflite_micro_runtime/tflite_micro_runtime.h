@@ -165,6 +165,8 @@ class TFLiteMicroHelper : public Component {
   const TfLiteTensor *input_tensor() const;
   TfLiteTensor *output_tensor();
 
+  /// The calls below, and invoke(), do not wait on the main loop: they are refused while another task uses this
+  /// model or invokes any model.
   bool run_inference_on_buffer(const uint8_t *src_data, size_t src_size);
   /// run_inference_on_buffer() plus output processing; nullopt (logged) on failure. The result is marked
   /// invalid when the output type has no classification mapping.
@@ -252,6 +254,10 @@ class TFLiteMicroHelper : public Component {
   /// Run on the main loop: deliver the pending result, then clear the slot.
   void dispatch_result_();
   bool on_main_task_() const { return xTaskGetCurrentTaskHandle() == this->main_task_; }
+  /// True inside a result callback, where the reserved result is read without the lock.
+  bool delivering_on_this_task_() const {
+    return this->on_main_task_() && this->dispatching_.load(std::memory_order_acquire);
+  }
   bool run_(const uint8_t *src_data, size_t src_size, int frame_width, int frame_height);
   /// Queue the result for delivery and deliver it right away on the main task.
   void finish_run_(bool succeeded);
@@ -334,7 +340,7 @@ class TFLiteMicroHelper : public Component {
   mutable std::atomic<uint8_t> reentry_reported_{0};
   /// True from the start of a run until its callback is delivered, so another
   /// task cannot overwrite the decoder before the callbacks read it.
-  bool result_reserved_{false};
+  std::atomic<uint8_t> result_reserved_{0};
   TfLiteStatus invoke_locked_();
   bool run_inference_on_buffer_locked_(const uint8_t *src_data, size_t src_size);
   bool run_locked_(const uint8_t *src_data, size_t src_size);
