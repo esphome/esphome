@@ -60,6 +60,11 @@ static constexpr size_t MAX_INITIAL_BATCH_SIZE = 34;
 static_assert(MAX_MESSAGES_PER_BATCH >= MAX_INITIAL_BATCH_SIZE,
               "MAX_MESSAGES_PER_BATCH must be >= MAX_INITIAL_BATCH_SIZE");
 
+#ifdef USE_UPDATE_CLIENT_CHECK
+/// HelloRequest.client_features: the client answers UpdateCheckRequest
+static constexpr uint32_t CLIENT_FEATURE_UPDATE_CHECKS = 1 << 0;
+#endif
+
 namespace testing {
 class EmptyMessageBatchTest;
 class APITestPeer;
@@ -254,8 +259,8 @@ class APIConnection final : public APIServerConnectionBase {
 #endif
 #ifdef USE_UPDATE_CLIENT_CHECK
   void on_update_check_result_request(const UpdateCheckResultRequest &msg);
-  /// A client on 1.21 or later that subscribed to states checks update manifests for the device
-  bool is_update_checker() const { return this->flags_.state_subscription && this->client_supports_api_version(1, 21); }
+  /// An authenticated client whose hello set CLIENT_FEATURE_UPDATE_CHECKS checks update manifests for the device
+  bool is_update_checker() const { return this->flags_.update_checks && this->flags_.authenticated; }
   /// Asks this client to check the entity's manifest; false when the message could not be sent
   bool send_update_check_request(update::UpdateEntity *update);
 #endif
@@ -288,9 +293,6 @@ class APIConnection final : public APIServerConnectionBase {
   void on_list_entities_request() { this->begin_iterator_(ActiveIterator::LIST_ENTITIES); }
   void on_subscribe_states_request() {
     this->flags_.state_subscription = true;
-#ifdef USE_UPDATE_CLIENT_CHECK
-    this->ask_update_checks_();
-#endif
     // Start initial state iterator only if no iterator is active
     // If list_entities is running, we'll start initial_state when it completes
     if (this->active_iterator_ == ActiveIterator::NONE
@@ -435,12 +437,12 @@ class APIConnection final : public APIServerConnectionBase {
   size_t store_yaml_pos_{STORE_YAML_IDLE};
 #endif
 
-#ifdef USE_API_HOMEASSISTANT_STATES
-  void process_state_subscriptions_();
 #ifdef USE_UPDATE_CLIENT_CHECK
   /// A new checker: asks it to check each update entity not checked since boot or with an update available
   void ask_update_checks_();
 #endif
+#ifdef USE_API_HOMEASSISTANT_STATES
+  void process_state_subscriptions_();
   bool send_state_subscription_(const char *entity_id, const char *attribute, bool once);
 #endif
 
@@ -618,7 +620,10 @@ class APIConnection final : public APIServerConnectionBase {
 #ifdef USE_SERIAL_PROXY_USB_IDENTITY
     uint8_t serial_proxy_identity_subscription : 1;
 #endif
-  } flags_{};  // 2 bytes; 3 only with all four optional flags above
+#ifdef USE_UPDATE_CLIENT_CHECK
+    uint8_t update_checks : 1;  // Hello set CLIENT_FEATURE_UPDATE_CHECKS
+#endif
+  } flags_{};  // 2 bytes; 3 with four or more of the optional flags above
 
   // 2-byte type immediately after flags_ (one padding byte when flags_ is 3 bytes)
   uint16_t batch_message_type_{0};  // Current message type during batch encoding

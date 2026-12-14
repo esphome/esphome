@@ -1871,9 +1871,10 @@ void APIConnection::on_update_command_request(const UpdateCommandRequest &msg) {
 void APIConnection::ask_update_checks_() {
   if (!this->is_update_checker())
     return;
+  const uint8_t asked = this->parent_->update_checker_order(this) + 1;
   for (auto *update : App.get_updates()) {
-    if (update->begin_client_check())
-      (void) this->send_update_check_request(update);  // unsent, the check's timeout falls back to the device
+    if (update->begin_client_check(asked))
+      (void) this->send_update_check_request(update);  // unsent, the check's timeout asks the next checker
   }
 }
 
@@ -1976,6 +1977,9 @@ bool APIConnection::send_hello_response_(const HelloRequest &msg) {
   }
 #endif
 
+#ifdef USE_UPDATE_CLIENT_CHECK
+  this->flags_.update_checks = (msg.client_features & CLIENT_FEATURE_UPDATE_CHECKS) != 0;
+#endif
   // Auto-authenticate - password auth was removed in ESPHome 2026.1.0
   this->complete_authentication_();
 
@@ -1992,7 +1996,14 @@ bool APIConnection::send_hello_response_(const HelloRequest &msg) {
   }
 #endif
 
+#ifdef USE_UPDATE_CLIENT_CHECK
+  // After the hello reply, which the client reads first
+  const bool sent = this->send_message(resp);
+  this->ask_update_checks_();
+  return sent;
+#else
   return this->send_message(resp);
+#endif
 }
 
 bool APIConnection::send_ping_response_() {

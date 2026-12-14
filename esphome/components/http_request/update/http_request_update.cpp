@@ -116,7 +116,7 @@ void HttpRequestUpdate::set_source_url(const char *source_url, size_t len) {
   this->source_url_owned_ = true;
 #ifdef USE_UPDATE_CLIENT_CHECK
   // An answer would be for the old manifest
-  this->client_check_pending_ = false;
+  this->client_check_asked_ = 0;
   this->cancel_timeout(CLIENT_CHECK_ID);
 #endif
 }
@@ -164,28 +164,36 @@ void HttpRequestUpdate::update() {
 bool HttpRequestUpdate::ask_client_() {
   // A client checks the manifest, which saves this device the memory of an HTTPS download. Its answer goes to the
   // entity by key, which skips internal entities.
-  if (this->is_internal() || !api::global_api_server->request_update_check(this))
+  if (this->is_internal())
     return false;
-  this->fall_back_after_(CLIENT_CHECK_TIMEOUT_MS);
+  this->client_check_asked_ = api::global_api_server->request_update_check(this, 0);
+  if (this->client_check_asked_ == 0)
+    return false;
+  this->wait_for_answer_(CLIENT_CHECK_TIMEOUT_MS);
   return true;
 }
 
-bool HttpRequestUpdate::begin_client_check() {
+bool HttpRequestUpdate::begin_client_check(uint8_t asked) {
   // With an update available the new checker is asked too, so it has the release notes after a restart
   if ((this->checked_ && this->state_ != update::UPDATE_STATE_AVAILABLE) || this->is_internal() ||
       this->check_running_())
     return false;
-  this->fall_back_after_(CLIENT_CHECK_TIMEOUT_MS);
+  this->client_check_asked_ = asked;
+  this->wait_for_answer_(CLIENT_CHECK_TIMEOUT_MS);
   return true;
 }
 
-void HttpRequestUpdate::fall_back_after_(uint32_t delay_ms) {
-  this->client_check_pending_ = true;
-  this->set_timeout(CLIENT_CHECK_ID, delay_ms, [this]() { this->client_check_failed_(); });
+void HttpRequestUpdate::wait_for_answer_(uint32_t delay_ms) {
+  this->set_timeout(CLIENT_CHECK_ID, delay_ms, [this]() { this->client_check_timed_out_(); });
 }
 
-void HttpRequestUpdate::client_check_failed_() {
-  this->client_check_pending_ = false;
+void HttpRequestUpdate::client_check_timed_out_() {
+  // The next checker not asked yet for this check; once all were asked, the device downloads the manifest
+  this->client_check_asked_ = api::global_api_server->request_update_check(this, this->client_check_asked_);
+  if (this->client_check_asked_ != 0) {
+    this->wait_for_answer_(CLIENT_CHECK_TIMEOUT_MS);
+    return;
+  }
   this->fetch_();
 }
 #endif
@@ -365,14 +373,15 @@ void HttpRequestUpdate::apply_() {
 
 #ifdef USE_UPDATE_CLIENT_CHECK
 void HttpRequestUpdate::on_client_check(const update::ClientCheckResult &result) {
-  if (!this->client_check_pending_)
+  if (this->client_check_asked_ == 0)
     return;  // already answered, or never asked
   // The client could not check: the device downloads the manifest, out of the API connection's handler
   if (result.latest_version.empty() || result.firmware_url.empty() || result.md5.empty()) {
-    this->fall_back_after_(0);
+    this->client_check_asked_ = ALL_CHECKERS_ASKED;
+    this->wait_for_answer_(0);
     return;
   }
-  this->client_check_pending_ = false;
+  this->client_check_asked_ = 0;
   this->cancel_timeout(CLIENT_CHECK_ID);
   auto &info = this->update_info_;
   info.latest_version.assign(result.latest_version.c_str(), result.latest_version.size());

@@ -40,7 +40,7 @@ class HttpRequestUpdate final : public update::UpdateEntity,
   void check() override { this->update(); }
 #ifdef USE_UPDATE_CLIENT_CHECK
   void on_client_check(const update::ClientCheckResult &result) override;
-  bool begin_client_check() override;
+  bool begin_client_check(uint8_t asked) override;
 #endif
 
   ~HttpRequestUpdate() { this->release_source_url_(); }
@@ -80,7 +80,8 @@ class HttpRequestUpdate final : public update::UpdateEntity,
   friend class testing::HttpRequestUpdateTest;
   static constexpr uint32_t INITIAL_CHECK_INTERVAL_ID = 0;
 #ifdef USE_UPDATE_CLIENT_CHECK
-  static constexpr uint32_t CLIENT_CHECK_ID = 1;  // no usable answer: download the manifest
+  static constexpr uint32_t CLIENT_CHECK_ID = 1;  // no answer: ask the next checker, then download the manifest
+  static constexpr uint8_t ALL_CHECKERS_ASKED = UINT8_MAX;
 #endif
   void release_source_url_();
   /// One attempt of the initial check, every INITIAL_CHECK_INTERVAL_MS until the network is up
@@ -102,22 +103,22 @@ class HttpRequestUpdate final : public update::UpdateEntity,
     running = this->task_result_ != nullptr;
 #endif
 #ifdef USE_UPDATE_CLIENT_CHECK
-    running = running || this->client_check_pending_;
+    running = running || this->client_check_asked_ != 0;
 #endif
     return running;
   }
 #ifdef USE_UPDATE_CLIENT_CHECK
   /// Asks a client to check the manifest; false when no client checks manifests
   bool ask_client_();
-  /// Waits for a client's answer, and downloads the manifest after the delay unless a usable one comes
-  void fall_back_after_(uint32_t delay_ms);
-  void client_check_failed_();
+  /// Waits for a client's answer; after the delay asks the next checker, or downloads the manifest
+  void wait_for_answer_(uint32_t delay_ms);
+  void client_check_timed_out_();
 #endif
 
   bool source_url_owned_{false};  // source_url_ was copied by a run-time setter; sits in the padding above
 #ifdef USE_UPDATE_CLIENT_CHECK
-  bool client_check_pending_{false};  // a client was asked to check the manifest and has not answered
-  bool checked_{false};               // a check succeeded since boot
+  uint8_t client_check_asked_{0};  // checkers asked for the pending check, 0 when none is pending
+  bool checked_{false};            // a check succeeded since boot
 #endif
   const char *source_url_{nullptr};
 };

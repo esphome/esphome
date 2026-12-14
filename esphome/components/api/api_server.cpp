@@ -913,16 +913,25 @@ void APIServer::send_action_response_json_(uint32_t action_call_id, bool success
 
 #ifdef USE_UPDATE
 #ifdef USE_UPDATE_CLIENT_CHECK
-bool APIServer::request_update_check(update::UpdateEntity *update) {
-  bool checker = false;
+uint8_t APIServer::request_update_check(update::UpdateEntity *update, uint8_t asked) {
+  uint8_t order = 0;
   for (const auto &client : this->active_clients()) {
     if (!client->is_update_checker())
       continue;
-    checker = true;
-    if (client->send_update_check_request(update))
-      break;
+    if (order++ >= asked && client->send_update_check_request(update))
+      return order;
   }
-  return checker;
+  return 0;
+}
+
+uint8_t APIServer::update_checker_order(const APIConnection *conn) const {
+  uint8_t order = 0;
+  for (const auto &client : this->active_clients()) {
+    if (client.get() == conn)
+      break;
+    order += client->is_update_checker();
+  }
+  return order;
 }
 #endif
 

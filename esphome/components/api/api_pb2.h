@@ -442,7 +442,7 @@ class CommandProtoMessage : public ProtoDecodableMessage {
 class HelloRequest final : public ProtoDecodableMessage {
  public:
   static constexpr uint16_t MESSAGE_TYPE = 1;
-  static constexpr uint8_t ESTIMATED_SIZE = 19;
+  static constexpr uint8_t ESTIMATED_SIZE = 23;
 #ifdef HAS_PROTO_MESSAGE_DUMP
   const LogString *message_name() const override { return LOG_STR("hello_request"); }
 #endif
@@ -451,6 +451,9 @@ class HelloRequest final : public ProtoDecodableMessage {
   uint32_t api_version_minor{0};
 #ifdef USE_API_OUTGOING_CONNECTION
   bool outgoing_connection_target{false};
+#endif
+#ifdef USE_UPDATE_CLIENT_CHECK
+  uint32_t client_features{0};
 #endif
   void decode(const uint8_t *buffer, size_t length) {
     ProtoDecodableMessage::decode_fields(this, buffer, length, &decode_field);

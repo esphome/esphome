@@ -988,6 +988,9 @@ const char *HelloRequest::dump_to(DumpBuffer &out) const {
 #ifdef USE_API_OUTGOING_CONNECTION
   dump_field(out, ESPHOME_PSTR("outgoing_connection_target"), this->outgoing_connection_target);
 #endif
+#ifdef USE_UPDATE_CLIENT_CHECK
+  dump_field(out, ESPHOME_PSTR("client_features"), this->client_features);
+#endif
   return out.c_str();
 }
 const char *HelloResponse::dump_to(DumpBuffer &out) const {

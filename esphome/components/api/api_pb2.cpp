@@ -25,6 +25,11 @@ void HelloRequest::decode_field(void *self, uint32_t tag, const uint8_t *data, p
       msg.outgoing_connection_target = value.as_bool();
       break;
 #endif
+#ifdef USE_UPDATE_CLIENT_CHECK
+    case proto_tag(5, WIRE_TYPE_VARINT):
+      msg.client_features = value.as_varint();
+      break;
+#endif
     default:
       break;
   }
