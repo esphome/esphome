@@ -290,6 +290,16 @@ TEST(ModbusTcpUartClient, AResponseTheReaderHasNotStartedIsDroppedAfterADisconne
   EXPECT_EQ(link.available(), 0u);
 }
 
+TEST(ModbusTcpUartClient, AReplyLongerThanItsByteCountIsDropped) {
+  const uint8_t too_long[] = {0x03, 0x02, 0x12, 0x34, 0x56};
+  Pipe pipe;
+  ClientLink link(&pipe);
+  link.arm(1);
+  link.push(1, 1, too_long, sizeof(too_long));
+  EXPECT_EQ(link.available(), 0u);
+  EXPECT_TRUE(link.pending());
+}
+
 }  // namespace
 }  // namespace esphome::modbus_tcp_uart::testing
 

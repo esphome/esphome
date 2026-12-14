@@ -53,6 +53,17 @@ inline Take take_mbap(const uint8_t *buf, size_t len, Mbap *out, size_t *used) {
   return Take::TAKE_FRAME;
 }
 
+/// True when the PDU is as long as its function code says, or the code gives no length. A longer PDU could carry a
+/// second RTU frame behind the first. replies: the PDU is what a server sends; else what a client sends.
+inline bool mbap_pdu_length_matches(const Mbap &frame, bool replies) {
+  if (modbus_base::helpers::is_function_code_unknown_length(frame.pdu[0])) {
+    return true;
+  }
+  const uint16_t want = replies ? modbus_base::helpers::server_pdu_length(frame.pdu, frame.pdu_len)
+                                : modbus_base::helpers::client_pdu_length(frame.pdu, frame.pdu_len);
+  return want == frame.pdu_len;
+}
+
 /// Bytes missing from the MBAP frame started after the whole frames in buf: up to its header while the length is not
 /// in yet, then up to its end. 0 when buf ends where a frame ends, or the started frame has an unusable length.
 inline size_t mbap_missing(const uint8_t *buf, size_t len) {

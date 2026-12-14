@@ -198,6 +198,10 @@ void ModbusTcpUart::read_parent_() {
         break;
       }
       case Take::TAKE_FRAME: {
+        if (!mbap_pdu_length_matches(frame, !this->server_)) {
+          note(this->drop_log_, LOG_STR("PDU length does not match its function code, frame skipped"));
+          break;
+        }
         if (this->server_) {
           // One request at a time, until the last one is answered or overdue. A request the reader has started
           // stays until its tail is read, so the next one never joins its first bytes.

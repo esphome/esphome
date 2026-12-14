@@ -498,6 +498,22 @@ TEST(ModbusTcpUartServer, BadLengthDropsTheConnection) {
   EXPECT_EQ(link.available(), sizeof(PDU) + 3);
 }
 
+TEST(ModbusTcpUartServer, APduLongerThanItsFunctionIsSkipped) {
+  // A register write followed by the CRC and a second write: each RTU frame would check on its own.
+  const uint8_t two_writes[] = {0x06, 0x00, 0x01, 0x00, 0x05, 0x00, 0x00, 0x01, 0x06, 0x00, 0x02, 0x00, 0x07};
+  Pipe pipe;
+  ServerLink link(&pipe);
+  link.push(7, 1, two_writes, sizeof(two_writes));
+  EXPECT_FALSE(link.pending());
+  EXPECT_EQ(link.available(), 0u);
+  EXPECT_EQ(pipe.available(), 0u);
+  EXPECT_TRUE(link.drop_logged());
+
+  link.push(8, 1, two_writes, 5);
+  EXPECT_TRUE(link.pending());
+  EXPECT_EQ(link.available(), 5u + 3);
+}
+
 }  // namespace
 }  // namespace esphome::modbus_tcp_uart::testing
 
