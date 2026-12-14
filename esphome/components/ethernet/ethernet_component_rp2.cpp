@@ -10,6 +10,7 @@
 
 #include <SPI.h>
 #include <memory>
+#include <new>
 #include <lwip/dns.h>
 #include <lwip/netif.h>
 
