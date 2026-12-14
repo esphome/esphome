@@ -1995,7 +1995,8 @@ bool APIConnection::send_hello_response_(const HelloRequest &msg) {
 
   const bool sent = this->send_message(resp);
 #ifdef USE_UPDATE_CLIENT_CHECK
-  this->ask_update_checks_();  // after the hello reply, which the client reads first
+  if (sent)
+    this->ask_update_checks_();  // after the hello reply, which the client reads first
 #endif
   return sent;
 }

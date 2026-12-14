@@ -532,6 +532,7 @@ void HttpRequestUpdate::perform(bool force) {
   // last showed the update, then the flash from it once the fetch ends (apply_check_). While another entity's
   // install on the same OTA component runs, this one does not start.
   if (!this->ota_parent_->begin_flash()) {
+    ESP_LOGW(TAG, "%s", LOG_STR_ARG(install_failed()));  // the status below logs only when it was clear
     this->status_set_error(install_failed());
     return;
   }
