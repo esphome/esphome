@@ -595,19 +595,6 @@ def test_get_edt_ignores_the_shell_environment(
     assert "EXTRA_DTC_OVERLAY_FILE" not in kwargs["env"]
 
 
-def test_get_edt_reruns_when_the_west_config_changes(
-    step: _Step, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    """West reads ~/.westconfig in the step."""
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setenv("USERPROFILE", str(tmp_path))
-    (tmp_path / ".westconfig").write_text("")
-    _get_edt(BOARD)
-    touch(tmp_path / ".westconfig", 10)
-    _second_build()
-    assert len(step.calls) == 2
-
-
 def test_get_edt_saves_no_environment_values(step: _Step) -> None:
     """Only a hash of the environment is written; it may hold secrets."""
     _configured_env().update(SOME_TOKEN="secret-value")

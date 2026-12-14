@@ -28,7 +28,8 @@ _REQUIREMENTS: Path = Path(__file__).parent / "requirements.txt"
 # The SDK versions in use are unknown; a partial download untouched this long has no owner,
 # so a download interrupted more than a day ago starts over
 _STALE_DOWNLOAD_AGE: int = 24 * 60 * 60
-# West reads ~/.westconfig from it; Python takes the home folder from USERPROFILE on Windows
+# The build's tools keep their own settings there; Python takes the home folder from
+# USERPROFILE on Windows
 _HOME_VAR: str = "USERPROFILE" if os.name == "nt" else "HOME"
 # The shell's variables the build keeps. On Windows, Python and sockets need
 # SYSTEMROOT and the compiler writes its temporary files to TEMP or TMP
@@ -104,6 +105,12 @@ def get_build_env(
     # The SDK sits in the esphome cache, off CMake's search path
     env["ZEPHYR_SDK_INSTALL_DIR"] = str(sdk_path)
     env["ZEPHYR_TOOLCHAIN_VARIANT"] = "zephyr"
+    # Files that don't exist: west reads only the workspace's own settings, so the
+    # user's ~/.westconfig and the system's can't change the build unseen
+    for scope in ("GLOBAL", "SYSTEM"):
+        env[f"WEST_CONFIG_{scope}"] = str(
+            framework_path / ".west" / f"no-{scope.lower()}-config"
+        )
     add_ccache_env(env, ccache, ZEPHYR_TOOLS_CACHE)
     return env
 

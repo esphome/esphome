@@ -407,6 +407,28 @@ def test_build_paths_and_env(workspace: Path, monkeypatch: pytest.MonkeyPatch) -
     assert env["CCACHE_DISABLE"] == "1"
 
 
+def test_build_env_keeps_west_off_the_user_and_system_settings(
+    workspace: Path,
+) -> None:
+    """West reads its global and system settings from files that don't exist, whatever
+    esphome.environment_variables says, so only the workspace's own settings count."""
+    CORE.build_path = workspace.parent / "build"
+    CORE.config_path = workspace.parent / "test.yaml"
+    CORE.config = {
+        CONF_ESPHOME: {
+            CONF_ENVIRONMENT_VARIABLES: {"WEST_CONFIG_GLOBAL": "/configured"}
+        }
+    }
+    python, framework_path = framework.get_build_paths(ZEPHYR_MAINLINE, VERSION)
+
+    env = framework.get_build_env(python, framework_path, Path("/sdk"), None)
+
+    for name in ("WEST_CONFIG_GLOBAL", "WEST_CONFIG_SYSTEM"):
+        assert Path(env[name]).parent == workspace / ".west"
+        assert not Path(env[name]).exists()
+    assert env["WEST_CONFIG_GLOBAL"] != env["WEST_CONFIG_SYSTEM"]
+
+
 @pytest.mark.parametrize(
     ("found", "ccache", "roots"),
     [
