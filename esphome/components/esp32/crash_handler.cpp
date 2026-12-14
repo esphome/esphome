@@ -483,7 +483,8 @@ void crash_handler_log() {
   // Build addr2line hints for easy copy-paste. One line per core: the two
   // backtraces are separate stacks, and a combined list decodes as one
   // impossible call chain (and can overflow the buffer, dropping addresses).
-  static const char *const ADDR2LINE_CMD = "addr2line -pfiaC -e firmware.elf";
+  // The ELF is firmware.elf or <name>.elf depending on the toolchain; esphome logs decodes without it
+  static const char *const ADDR2LINE_CMD = "addr2line -pfiaC -e <elf>";
   char hint[256];
   int pos = snprintf(hint, sizeof(hint), "Use: %s 0x%08" PRIX32, ADDR2LINE_CMD, s_raw_crash_data.pc);
   append_addrs_to_hint(hint, sizeof(hint), pos, s_raw_crash_data.backtrace, s_raw_crash_data.backtrace_count,

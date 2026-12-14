@@ -76,10 +76,10 @@ class SEN6XComponent final : public PollingComponent, public sensirion_common::S
 #endif
   SUB_SENSOR(temperature)
   SUB_SENSOR(humidity)
-  SUB_SENSOR(voc)
-  SUB_SENSOR(nox)
+  SUB_SENSOR(voc_index)
+  SUB_SENSOR(nox_index)
   SUB_SENSOR(co2)
-  SUB_SENSOR(hcho)
+  SUB_SENSOR(formaldehyde)
   // Input sensors for compensation
   SUB_SENSOR(ambient_pressure_source)
 

@@ -274,21 +274,22 @@ async def to_code(config: ConfigType) -> None:
 
     cg.add(var.set_type(config[CONF_TYPE]))
 
-    sensors = sensor.sub_sensors(config, hub=var)
-    await sensors.each(
+    await sensor.sub_sensors(config, hub=var).each(
         CONF_PM_1_0_STD,
         CONF_PM_2_5_STD,
         CONF_PM_10_0_STD,
         CONF_PM_1_0,
         CONF_PM_2_5,
         CONF_PM_10_0,
+        CONF_PM_0_3UM,
+        CONF_PM_0_5UM,
+        CONF_PM_1_0UM,
+        CONF_PM_2_5UM,
+        CONF_PM_5_0UM,
+        CONF_PM_10_0UM,
+        CONF_FORMALDEHYDE,
+        CONF_TEMPERATURE,
+        CONF_HUMIDITY,
     )
-    await sensors(CONF_PM_0_3UM, var.set_pm_particles_03um_sensor)
-    await sensors(CONF_PM_0_5UM, var.set_pm_particles_05um_sensor)
-    await sensors(CONF_PM_1_0UM, var.set_pm_particles_10um_sensor)
-    await sensors(CONF_PM_2_5UM, var.set_pm_particles_25um_sensor)
-    await sensors(CONF_PM_5_0UM, var.set_pm_particles_50um_sensor)
-    await sensors(CONF_PM_10_0UM, var.set_pm_particles_100um_sensor)
-    await sensors.each(CONF_FORMALDEHYDE, CONF_TEMPERATURE, CONF_HUMIDITY)
 
     cg.add(var.set_update_interval(config[CONF_UPDATE_INTERVAL]))

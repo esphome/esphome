@@ -18,7 +18,9 @@
 #include "esphome/core/component.h"
 #include "esphome/core/helpers.h"
 
+#include <algorithm>
 #include <cstdint>
+#include <span>
 
 namespace esphome::tcp_uart {
 
@@ -65,8 +67,9 @@ class TcpUart : public uart::UARTComponent, public Component {
 #endif
   }
   /// Ends the turn as soon as the bytes already read from its connection are consumed and no hold is left.
-  /// Before that it reads only the `rest` bytes missing from a request started in them, until turn_timeout of quiet.
-  /// Pass `rest` no later than the loop() that takes the last available byte; each call replaces it.
+  /// Before that it reads only the `rest` bytes missing from a request started in them, until turn_timeout of quiet;
+  /// then the turn ends and its connection closes, so a late rest is never read as a new request. Pass `rest` no
+  /// later than the loop() that takes the last available byte; each call replaces it.
   void release_turn(uint16_t rest = 0) {
     this->held_ = false;
 #ifdef USE_TCP_UART_MAX_CONNECTIONS
@@ -74,6 +77,10 @@ class TcpUart : public uart::UARTComponent, public Component {
     this->rest_ = rest;
 #endif
   }
+
+  /// Drops the unread bytes and closes the connection that has the turn: a client reconnects, a server takes the next
+  /// one. Once the connection is closed, another call does not delay the reconnect.
+  void close_turn();
 
   void setup() override;
   void loop() override;
@@ -85,6 +92,14 @@ class TcpUart : public uart::UARTComponent, public Component {
   bool peek_byte(uint8_t *data) override;
   bool read_array(uint8_t *data, size_t len) override;
   size_t available() override { return static_cast<size_t>(this->rx_end_ - this->rx_start_); }
+  /// The unread bytes in place, for parsing without a copy. Valid until consume() or the next loop().
+  std::span<const uint8_t> unread() const {
+    return {this->rx_ + this->rx_start_, static_cast<size_t>(this->rx_end_ - this->rx_start_)};
+  }
+  /// Marks the first len unread bytes as read, or all of them if there are fewer.
+  void consume(size_t len) {
+    this->rx_start_ += static_cast<uint16_t>(std::min<size_t>(len, this->rx_end_ - this->rx_start_));
+  }
   // Same room write_array() grants, so consumers can apply backpressure.
   size_t available_for_write() override {
     Link *link = this->tx_link_();

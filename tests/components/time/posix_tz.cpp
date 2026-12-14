@@ -104,6 +104,24 @@ static ParsedTimezone make_australia_sydney() {
   return tz;
 }
 
+// Europe/Dublin as tzdata writes it (IST-1GMT0,M10.5.0,M3.5.0/1): summer is standard time, winter is a negative DST
+static ParsedTimezone make_dublin() {
+  ParsedTimezone tz{};
+  tz.std_offset_seconds = -1 * 3600;
+  tz.dst_offset_seconds = 0;
+  tz.dst_start.type = DSTRuleType::MONTH_WEEK_DAY;
+  tz.dst_start.month = 10;
+  tz.dst_start.week = 5;
+  tz.dst_start.day_of_week = 0;
+  tz.dst_start.time_seconds = 2 * 3600;
+  tz.dst_end.type = DSTRuleType::MONTH_WEEK_DAY;
+  tz.dst_end.month = 3;
+  tz.dst_end.week = 5;
+  tz.dst_end.day_of_week = 0;
+  tz.dst_end.time_seconds = 1 * 3600;
+  return tz;
+}
+
 // ============================================================================
 // Helper function tests
 // ============================================================================
@@ -675,6 +693,14 @@ TEST(RecalcTimestampLocal, SpringForwardSkippedHour) {
   libc_result = libc_mktime(2026, 3, 8, 2, 30, 0);
   esp_result = esptime_recalc_local(2026, 3, 8, 2, 30, 0);
   EXPECT_EQ(esp_result, libc_result);
+}
+
+// The skipped hour moves forward in a negative-DST zone too: 01:30 on 2026-03-29 is 02:30 IST, 01:30 UTC.
+// libc varies here (macOS moves it back to 00:30 GMT).
+TEST(RecalcTimestampLocal, NegativeDstSkippedHourMovesForward) {
+  set_global_tz(make_dublin());
+  EXPECT_EQ(esptime_recalc_local(2026, 3, 29, 1, 30, 0), make_utc(2026, 3, 29, 1, 30));
+  set_global_tz(ParsedTimezone{});
 }
 
 TEST(RecalcTimestampLocal, FallBackRepeatedHour) {

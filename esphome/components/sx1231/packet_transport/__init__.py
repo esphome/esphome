@@ -34,7 +34,7 @@ CONFIG_SCHEMA = transport_schema(SX1231Transport).extend(
 )
 
 
-def _final_validate(config: ConfigType) -> ConfigType:
+def _final_validate(config: ConfigType) -> None:
     radio = fv.get_declaring_config(config[CONF_SX1231_ID])
     require_packet_radio(radio, "the transport", "it does not take noise for packets")
     if radio[CONF_PAYLOAD_LENGTH] != 0:
@@ -50,7 +50,6 @@ def _final_validate(config: ConfigType) -> ConfigType:
             "is true",
             path=[CONF_SX1231_ID],
         )
-    return config
 
 
 FINAL_VALIDATE_SCHEMA = _final_validate

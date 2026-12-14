@@ -3,6 +3,8 @@
 #include "helpers.h"
 #include "time_utc.h"
 
+#include <algorithm>
+
 #ifdef USE_TIME_TIMEZONE
 #include "esphome/components/time/posix_tz.h"
 #endif
@@ -364,25 +366,19 @@ void ESPTime::recalc_timestamp_local() {
     return;
   }
 
-  // Try both interpretations to match libc mktime() with tm_isdst=-1
-  // For ambiguous times (fall-back repeated hour), prefer standard time
-  // For invalid times (spring-forward skipped hour), libc normalizes forward
+  // Pick the valid interpretation, like libc mktime() with tm_isdst=-1
   time_t utc_if_dst = this->timestamp + tz.dst_offset_seconds;
   time_t utc_if_std = this->timestamp + tz.std_offset_seconds;
 
-  bool dst_valid = time::is_in_dst(utc_if_dst, tz);
-  bool std_valid = !time::is_in_dst(utc_if_std, tz);
-
-  if (dst_valid && !std_valid) {
-    // Only DST interpretation is valid
+  if (!time::is_in_dst(utc_if_std, tz)) {
+    // Standard time, or the ambiguous fall-back repeated hour: prefer standard time
+    this->timestamp = utc_if_std;
+  } else if (time::is_in_dst(utc_if_dst, tz)) {
     this->timestamp = utc_if_dst;
   } else {
-    // All other cases use standard offset:
-    // - Both valid (ambiguous fall-back repeated hour): prefer standard time
-    // - Only standard valid: straightforward
-    // - Neither valid (spring-forward skipped hour): std offset normalizes
-    //   forward to match libc mktime(), e.g. 02:30 CST -> 03:30 CDT
-    this->timestamp = utc_if_std;
+    // Neither valid (spring-forward skipped hour): the later reading moves it forward like libc mktime(),
+    // e.g. 02:30 CST -> 03:30 CDT, also when DST is negative (Europe/Dublin 01:30 -> 02:30 IST)
+    this->timestamp = std::max(utc_if_std, utc_if_dst);
   }
 #else
   // No timezone support - treat as UTC
