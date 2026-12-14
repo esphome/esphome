@@ -10,10 +10,7 @@ namespace esphome::uart {
 
 ESPHOME_LOG_TAG(TAG, "uart.bridge");
 
-// A frame ends after 3.5 quiet characters (in half characters here), at least 1750 us.
-static constexpr uint32_t FRAME_GAP_HALF_CHARS = 7;
-static constexpr uint32_t MIN_FRAME_GAP_US = 1750;
-// For a UART that hands over bytes in chunks.
+// The frame gap of a UART that hands over bytes in chunks; a line uses UARTComponent::frame_gap_us().
 static constexpr uint32_t CHUNKED_FRAME_GAP_US = 50000;
 static constexpr uint32_t STALL_DROP_US = 1000000;
 // While a frame comes in and its gap ends within this, the loop runs at full speed. A destination that took nothing for
@@ -25,10 +22,6 @@ static constexpr uint32_t CLOSE_PASS_GAP_PARTS = 4;
 static constexpr uint32_t EARLY_RX_GAP_PARTS = 8;
 // A destination without room is tried again once this many characters, or the rest of the block, have room.
 static constexpr size_t ROOM_WAIT_CHARS = 32;
-
-static uint32_t gap_after(uint32_t char_us) {
-  return std::max(MIN_FRAME_GAP_US, (char_us * FRAME_GAP_HALF_CHARS + 1) / 2);
-}
 
 static uint32_t remaining(uint32_t elapsed, uint32_t total) { return elapsed < total ? total - elapsed : 0; }
 
@@ -43,7 +36,7 @@ void UARTBridgePipe::setup() {
     if (this->from_kind_ != EndKind::END_KIND_WIRE || char_us == 0) {
       this->gap_us_ = CHUNKED_FRAME_GAP_US;
     } else {
-      this->gap_us_ = gap_after(char_us);
+      this->gap_us_ = this->from_->frame_gap_us();
       // After a full driver batch, the rest can take up to rx_timeout characters longer to show up.
       const size_t threshold = this->from_->get_rx_full_threshold();
       if (threshold != UARTComponent::RX_FULL_THRESHOLD_UNSET) {
@@ -56,7 +49,7 @@ void UARTBridgePipe::setup() {
   if (this->to_->get_baud_rate() != 0) {
     this->to_char_us_ = this->to_->wire_time_us(1);
     if (this->to_kind_ == EndKind::END_KIND_WIRE) {
-      this->to_gap_us_ = gap_after(this->to_char_us_ + 1);
+      this->to_gap_us_ = this->to_->frame_gap_us();
       this->to_unknown_room_ = this->to_->available_for_write() == SIZE_MAX;
     }
   }

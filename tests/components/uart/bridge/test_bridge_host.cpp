@@ -159,9 +159,9 @@ static std::vector<uint8_t> frame(size_t len, uint8_t first = 0) {
   return out;
 }
 
-// 9600 baud 8N1: one character is 1042 us (rounded up), 3.5 characters 3647 us; 8 characters are on the wire for
+// 9600 baud 8N1: one character is 1042 us (rounded up), 3.5 characters 3646 us; 8 characters are on the wire for
 // 8334 us.
-static constexpr uint32_t GAP_9600_US = 3647;
+static constexpr uint32_t GAP_9600_US = 3646;
 static constexpr uint32_t WIRE_8_AT_9600_US = 8334;
 static constexpr uint32_t MIN_GAP_US = 1750;
 static constexpr uint32_t CHUNKED_GAP_US = 50000;
@@ -438,7 +438,7 @@ struct WakeDelayCase {
 
 TEST(UARTBridge, TimerDelayIsTheWaitRoundedUp) {
   static constexpr WakeDelayCase CASES[] = {
-      // The next frame waits 8 characters plus 3.5 on the 9600 wire from when the first left, 11981 us: at 3647 us
+      // The next frame waits 8 characters plus 3.5 on the 9600 wire from when the first left, 11980 us: at 3646 us
       // it has 8334 us left.
       {"frame gap on the line", 9600, 128, 8, 0, 9},
       {"frame gap on the line, a whole millisecond", 9600, 128, 8, 334, 8},
@@ -942,7 +942,7 @@ TEST(UARTBridge, FramesAtTheModbusGapStayApartWhenBytesComeOneByOne) {
 }
 
 TEST(UARTBridge, FramesAtTheModbusGapStayApartAtTwelveHundredBaud) {
-  // At 1200 baud a character takes 8334 us and the gap is 29169 us, longer than the 16 ms loop. Bytes come one by
+  // At 1200 baud a character takes 8334 us and the gap is 29167 us, longer than the 16 ms loop. Bytes come one by
   // one; the loop passes every 100 us while the pipe asks for it, else every 16 ms. A last byte seen up to 16 ms late
   // would leave the next frame, sent after 3.5 quiet characters, inside the gap and joined to the first.
   static constexpr uint32_t CHAR_1200_US = 8334;
@@ -954,7 +954,7 @@ TEST(UARTBridge, FramesAtTheModbusGapStayApartAtTwelveHundredBaud) {
     const uint8_t before = FastLoopRequests::count();
     Link<> link(1200, 1200, FROM_WIRE | TO_WIRE, UARTBridgePipe::BLOCK_SIZE);
     auto &[a, b, pipe] = link;
-    play(pipe, a, b, {first, second}, line_times({first, second}, offset, 29169, CHAR_1200_US),
+    play(pipe, a, b, {first, second}, line_times({first, second}, offset, 29167, CHAR_1200_US),
          [before] { return FastLoopRequests::count() > before ? PASS_US : SLOW_PASS_US; });
     EXPECT_EQ(sizes(b.writes), (std::vector<size_t>{8, 8}));
     std::vector<uint8_t> both(first);

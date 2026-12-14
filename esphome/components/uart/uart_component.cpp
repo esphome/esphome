@@ -11,6 +11,10 @@ ESPHOME_LOG_TAG(TAG, "uart");
 static constexpr uint32_t MAX_PACE_SPAN_MS = 4000;
 // Up to this many characters of 12 bits, the wire time product fits in 32 bits.
 static constexpr size_t MAX_WIRE_TIME_CHARS_32 = UINT32_MAX / (12 * 1000000);
+// Fixed above 19200 baud.
+static constexpr uint32_t MIN_FRAME_GAP_US = 1750;
+// 3.5 characters, counted here in half characters.
+static constexpr size_t FRAME_GAP_HALF_CHARS = 7;
 
 bool UARTComponent::check_read_timeout_(size_t len) {
   if (this->available() >= len)
@@ -46,6 +50,10 @@ uint32_t UARTComponent::wire_time_us(size_t chars) const {
     return static_cast<uint32_t>(chars) * this->bits_per_char() * 1000000 / baud_rate;
   return static_cast<uint32_t>(
       std::min<uint64_t>(static_cast<uint64_t>(chars) * this->bits_per_char() * 1000000 / baud_rate, UINT32_MAX));
+}
+
+uint32_t UARTComponent::frame_gap_us() const {
+  return std::max(MIN_FRAME_GAP_US, this->wire_time_us(FRAME_GAP_HALF_CHARS) / 2 + 1);
 }
 
 void UARTComponent::set_rx_full_threshold_ms(uint8_t time) {

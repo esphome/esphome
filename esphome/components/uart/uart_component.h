@@ -209,6 +209,9 @@ class UARTComponent {
   // of 0 counts as 1.
   uint32_t wire_time_us(size_t chars) const;
 
+  // The Modbus RTU frame gap: 3.5 characters, at least 1750 us, rounded up so it never ends early.
+  uint32_t frame_gap_us() const;
+
   // Set the baud rate for UART communication.
   // @param baud_rate Baud rate in bits per second.
   void set_baud_rate(uint32_t baud_rate) { baud_rate_ = baud_rate; }
