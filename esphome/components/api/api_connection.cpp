@@ -1635,6 +1635,17 @@ static void send_serial_proxy_ack(APIConnection *conn, uint32_t instance, enums:
   }
 }
 
+// Shared by the device info and device capabilities replies; AppList has exactly SERIAL_PROXY_COUNT entries
+static void fill_serial_proxy_infos(std::array<SerialProxyInfo, SERIAL_PROXY_COUNT> &infos) {
+  size_t index = 0;
+  for (auto const &proxy : App.get_serial_proxies()) {
+    auto &info = infos[index++];
+    info.name = StringRef(proxy->get_name());
+    info.port_type = proxy->get_port_type();
+    info.configured_line_states = proxy->get_configured_modem_pins();
+  }
+}
+
 // Returns the proxy for instance, or nullptr after logging that it is out of range
 static serial_proxy::SerialProxy *find_serial_proxy(uint32_t instance) {
   if (instance < SERIAL_PROXY_COUNT)
@@ -1866,18 +1877,6 @@ void APIConnection::complete_authentication_() {
 #define PROGMEM_STRING_REF(s) ProgmemStringRef(ESPHOME_PSTR(s), sizeof(s) - 1)
 // One flash copy for the hello and device info replies
 static ProgmemStringRef esphome_version_ref() { return PROGMEM_STRING_REF(ESPHOME_VERSION); }
-#ifdef USE_SERIAL_PROXY
-// Shared by the device info and device capabilities replies; AppList has exactly SERIAL_PROXY_COUNT entries
-static void fill_serial_proxy_infos(std::array<SerialProxyInfo, SERIAL_PROXY_COUNT> &infos) {
-  size_t index = 0;
-  for (auto const &proxy : App.get_serial_proxies()) {
-    auto &info = infos[index++];
-    info.name = StringRef(proxy->get_name());
-    info.port_type = proxy->get_port_type();
-    info.configured_line_states = proxy->get_configured_modem_pins();
-  }
-}
-#endif
 
 void APIConnection::on_hello_request(const HelloRequest &msg) {
   // Copy client name with truncation if needed (set_client_name handles truncation)
