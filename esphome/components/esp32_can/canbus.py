@@ -74,7 +74,8 @@ CAN_SPEEDS_ESP32_S2 = {
 
 CAN_SPEEDS_ESP32_S3 = {**CAN_SPEEDS_ESP32_S2}
 CAN_SPEEDS_ESP32_C3 = {**CAN_SPEEDS_ESP32_S2}
-CAN_SPEEDS_ESP32_C5 = {**CAN_SPEEDS_ESP32_S2}
+# As on the ESP32: the legacy timings for 1-12.5 kbit/s need a prescaler above the C5's 255
+CAN_SPEEDS_ESP32_C5 = {**CAN_SPEEDS_ESP32}
 CAN_SPEEDS_ESP32_C6 = {**CAN_SPEEDS_ESP32_S2}
 CAN_SPEEDS_ESP32_C61 = {**CAN_SPEEDS_ESP32_S2}
 CAN_SPEEDS_ESP32_H2 = {**CAN_SPEEDS_ESP32_S2}
@@ -143,7 +144,9 @@ def get_default_tx_enqueue_timeout(bit_rate: str) -> int:
 
 
 async def to_code(config: ConfigType) -> None:
-    # TWAI node driver (esp_twai.h); the legacy driver/twai.h is deprecated and not built for TWAI FD chips
+    # Legacy driver component provides driver/twai.h header
+    include_builtin_idf_component("driver")
+    # Also enable esp_driver_twai for future migration to new API
     include_builtin_idf_component("esp_driver_twai")
     var = cg.new_Pvariable(config[CONF_ID])
     await canbus.register_canbus(var, config, reports_status=True)

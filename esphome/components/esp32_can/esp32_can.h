@@ -5,12 +5,17 @@
 #include "esphome/components/canbus/canbus.h"
 #include "esphome/core/component.h"
 
+#include <soc/soc_caps.h>
+#if SOC_TWAI_FD_SUPPORTED
 #include <atomic>
 #include <memory>
 #include <esp_twai.h>
 #include <esp_twai_onchip.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>
+#else
+#include <driver/twai.h>
+#endif
 
 namespace esphome::esp32_can {
 
@@ -40,6 +45,14 @@ class ESP32Can final : public canbus::Canbus {
   canbus::Error read_message(struct canbus::CanFrame *frame) override;
   void handle_bus_off_recovery_();
 
+  int rx_{-1};
+  int tx_{-1};
+  CanMode mode_{CAN_MODE_NORMAL};
+  bool recovery_pending_{false};
+  TickType_t tx_enqueue_timeout_ticks_{};
+  optional<uint32_t> tx_queue_len_{};
+  optional<uint32_t> rx_queue_len_{};
+#if SOC_TWAI_FD_SUPPORTED
   // A received frame, queued by the RX interrupt for read_message()
   struct RxFrame {
     uint32_t id;
@@ -65,14 +78,10 @@ class ESP32Can final : public canbus::Canbus {
   std::atomic<uint8_t> pending_events_{0};
   std::atomic<uint32_t> tx_failed_count_{0};
   std::atomic<uint32_t> rx_missed_count_{0};
-
-  int rx_{-1};
-  int tx_{-1};
-  CanMode mode_{CAN_MODE_NORMAL};
-  bool recovery_pending_{false};
-  TickType_t tx_enqueue_timeout_ticks_{};
-  optional<uint32_t> tx_queue_len_{};
-  optional<uint32_t> rx_queue_len_{};
+#else
+  bool restart_pending_{false};
+  twai_handle_t twai_handle_{nullptr};
+#endif
 };
 
 }  // namespace esphome::esp32_can
