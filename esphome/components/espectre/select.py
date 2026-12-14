@@ -72,7 +72,6 @@ async def to_code(config: ConfigType) -> None:
     # The hub publishes each option once the runtime has applied it.
     await selects(
         CONF_TRAFFIC_GENERATOR_MODE,
-        hub.set_traffic_mode_select,
         options=supported_traffic_generator_modes(CORE.config[DOMAIN]),
         apply="request_traffic_generator_mode(option)",
     )

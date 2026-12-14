@@ -29,4 +29,3 @@ async def to_code(config: ConfigType) -> None:
     await output.sub_float_outputs(config, parent=hub).create(
         config, None, config[CONF_CHANNEL], apply="write_channel(index, state)"
     )
-    cg.add(hub.register_channel(config[CONF_CHANNEL]))

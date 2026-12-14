@@ -123,8 +123,8 @@ void Wireguard::update() {
 #endif
 
 #ifdef USE_SENSOR
-  if (this->handshake_sensor_ != nullptr && lhs_updated) {
-    this->handshake_sensor_->publish_state((double) this->latest_saved_handshake_);
+  if (this->latest_handshake_sensor_ != nullptr && lhs_updated) {
+    this->latest_handshake_sensor_->publish_state((double) this->latest_saved_handshake_);
   }
 #endif
 }

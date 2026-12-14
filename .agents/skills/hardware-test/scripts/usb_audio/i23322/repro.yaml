@@ -1,0 +1,5 @@
+esphome:
+  name: ua23322
+
+packages:
+  common: !include common.yaml
