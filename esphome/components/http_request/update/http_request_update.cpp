@@ -48,6 +48,12 @@ static bool summary_needed() {
 #endif
 }
 
+// Ends the manifest parse for a field it lacks; one string for every field
+static bool missing_field(TaskResult *result) {
+  result->error_str = LOG_STR("Manifest is missing a required field");
+  return false;
+}
+
 // This build's version, for comparing with the manifest's
 static void set_current_version(update::UpdateInfo &info) {
 #ifdef ESPHOME_PROJECT_VERSION
@@ -121,7 +127,8 @@ void HttpRequestUpdate::on_ota_global_state(ota::OTAState state, float progress,
     this->update_info_.has_progress = true;
     this->update_info_.progress = progress;
     this->publish_state();
-  } else if (state == ota::OTAState::OTA_ABORT || state == ota::OTAState::OTA_ERROR) {
+  } else if ((state == ota::OTAState::OTA_ABORT || state == ota::OTAState::OTA_ERROR) &&
+             this->state_ == update::UPDATE_STATE_INSTALLING) {  // another entity's install on the same OTA
     this->state_ = update::UPDATE_STATE_AVAILABLE;
     this->status_set_error(LOG_STR("Failed to install firmware"));
     this->publish_state();
@@ -360,7 +367,7 @@ void HttpRequestUpdate::update_task(void *params) {
         const char *name = root[ESPHOME_F("name")].as<const char *>();
         const char *version = root[ESPHOME_F("version")].as<const char *>();
         if (name == nullptr || version == nullptr)
-          return false;
+          return missing_field(result);
         info->title = name;
         info->latest_version = version;
 
@@ -372,7 +379,7 @@ void HttpRequestUpdate::update_task(void *params) {
             const char *path = ota[ESPHOME_F("path")].as<const char *>();
             const char *md5 = ota[ESPHOME_F("md5")].as<const char *>();
             if (path == nullptr || path[0] == '\0' || md5 == nullptr || md5[0] == '\0')
-              return false;
+              return missing_field(result);
             info->firmware_url = path;
             info->md5 = md5;
             const char *summary = ota[ESPHOME_F("summary")].as<const char *>();
@@ -383,14 +390,16 @@ void HttpRequestUpdate::update_task(void *params) {
             return true;
           }
         }
-        return false;
+        return missing_field(result);  // no build for this chip
       });
     }
     allocator.deallocate(data, content_length);
 
     if (!valid) {
-      ESP_LOGE(TAG, "Failed to parse JSON from %s", source_url);
-      result->error_str = LOG_STR("Failed to parse manifest JSON");
+      // A missing field, or JSON the parser rejected and logged
+      if (result->error_str == nullptr)
+        result->error_str = LOG_STR("Failed to parse manifest JSON");
+      ESP_LOGE(TAG, "%s: %s", LOG_STR_ARG(result->error_str), source_url);
       goto defer;  // NOLINT(cppcoreguidelines-avoid-goto)
     }
 
@@ -416,6 +425,10 @@ void HttpRequestUpdate::apply_check_(TaskResult *result) {
   this->end_check_(result);
 #endif
   const Install install = std::exchange(this->install_, Install::INSTALL_NONE);
+  if (install == Install::INSTALL_NONE && this->state_ == update::UPDATE_STATE_INSTALLING) {
+    delete result;  // a check that ran while an install started; that install's own fetch decides
+    return;
+  }
   const LogString *error = result->error_str;
   if (error == nullptr)
     this->update_info_ = std::move(result->info);
@@ -432,6 +445,10 @@ void HttpRequestUpdate::apply_check_(TaskResult *result) {
   if (install != Install::INSTALL_NONE)
     this->ota_parent_->abort_flash();
   if (error != nullptr) {
+    if (install != Install::INSTALL_NONE) {
+      this->state_ = this->install_from_;  // the failed fetch found nothing, so the state before the install holds
+      this->publish_state();
+    }
     this->status_set_error(error);
     return;
   }
@@ -504,6 +521,7 @@ void HttpRequestUpdate::perform(bool force) {
     return;
   }
 
+  this->install_from_ = this->state_;
   this->state_ = update::UPDATE_STATE_INSTALLING;
   this->publish_state();
 

@@ -75,6 +75,7 @@ class HttpRequestUpdate final : public update::UpdateEntity,
   // perform() waits for its manifest fetch, then flashes when it offers a newer version, or whatever it offers
   enum class Install : uint8_t { INSTALL_NONE, INSTALL_NEWER, INSTALL_FORCED };
   Install install_{Install::INSTALL_NONE};
+  update::UpdateState install_from_{update::UPDATE_STATE_UNKNOWN};  // the state an install started from
 
  private:
   friend class testing::HttpRequestUpdateTest;
