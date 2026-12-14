@@ -325,17 +325,21 @@ def _validate_source_shorthand(value):
     return MODEL_SOURCE_SCHEMA(conf)
 
 
-MODEL_SOURCE_SCHEMA = cv.Any(
-    _validate_source_shorthand,
-    cv.typed_schema(
-        {
-            TYPE_GIT: GIT_SCHEMA,
-            TYPE_LOCAL: LOCAL_SCHEMA,
-            TYPE_HTTP: HTTP_SCHEMA,
-        }
-    ),
-    msg="Not a valid model name, local path, http(s) url, or github shorthand",
+_TYPED_SOURCE_SCHEMA = cv.typed_schema(
+    {
+        TYPE_GIT: GIT_SCHEMA,
+        TYPE_LOCAL: LOCAL_SCHEMA,
+        TYPE_HTTP: HTTP_SCHEMA,
+    }
 )
+
+
+def MODEL_SOURCE_SCHEMA(value):
+    """A shorthand string or a mapping with a type. Not cv.Any, which would hide why it is rejected."""
+    if isinstance(value, str):
+        return _validate_source_shorthand(value)
+    return _TYPED_SOURCE_SCHEMA(value)
+
 
 _BASE_MODEL_SCHEMA = cv.Schema(
     {
