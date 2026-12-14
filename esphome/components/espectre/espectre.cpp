@@ -102,6 +102,14 @@ void ESPectreComponent::setup() {
 }
 
 void ESPectreComponent::start_runtime_() {
+#if defined(USE_ESP32) && defined(USE_WIFI_BAND_MODE_SELECT)
+  // The SDK reapplies its band policy on startup, including after a runtime fault.
+  const auto mode = wifi::global_wifi_component->get_band_mode();
+  using Band = ::espectre::WifiBandPolicy;
+  this->set_wifi_band_policy(mode == WIFI_BAND_MODE_2G_ONLY   ? Band::BAND_2G
+                             : mode == WIFI_BAND_MODE_5G_ONLY ? Band::BAND_5G
+                                                              : Band::AUTO);
+#endif
 #if defined(USE_ESP32) && defined(USE_WIFI_RUNTIME_ROAMING_SUPPRESSION)
   // A sensor stays in one place, and each roaming scan takes the radio off-channel for
   // seconds, emptying the CSI window. Losing the access point still reconnects normally.

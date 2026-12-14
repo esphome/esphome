@@ -264,7 +264,9 @@ class BluetoothProxy final : public Component {
 #endif
     this->response_.advertisements_len = 0;
   }
+#if ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_VERBOSE
   void log_advertisement_flush_(bool sent);
+#endif
 
 #ifdef USE_BLUETOOTH_PROXY_CONNECTIONS
   BluetoothConnection *get_connection_(uint64_t address, bool reserve);
