@@ -274,6 +274,10 @@ bool ESP32BLETracker::stop_scan_() {
   // Reset timeout state machine when stopping scan
   this->scan_timeout_state_ = ScanTimeoutState::INACTIVE;
   this->set_scanner_state_(ScannerState::STOPPING);
+#ifdef USE_ESP32_BLE_SOFTWARE_COEXISTENCE
+  // A caller such as OTA may block the loop right after stopping
+  this->set_coex_standby_(false);
+#endif
   esp_err_t err = esp_ble_gap_stop_scanning();
   if (err != ESP_OK) {
     ESP_LOGE(TAG, "esp_ble_gap_stop_scanning failed: %d", err);
@@ -669,6 +673,11 @@ void coex_ble_priority_release() {
   if (--coex_ble_priority_holds == 0)
     coex_ble_status_bit(ESP_COEX_BLE_ST_MESH_CONFIG, false);
 #endif
+}
+
+void coex_ble_standby_clear() {
+  if (global_esp32_ble_tracker != nullptr)
+    global_esp32_ble_tracker->set_coex_standby_(false);
 }
 
 void ESP32BLETracker::set_coex_standby_(bool standby) {

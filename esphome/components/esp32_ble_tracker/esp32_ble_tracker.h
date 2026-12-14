@@ -36,6 +36,8 @@ namespace esphome::esp32_ble_tracker {
 /// Counted across clients: every acquire needs exactly one release.
 void coex_ble_priority_acquire();
 void coex_ble_priority_release();
+/// Clear the scan-only MESH_STANDBY bit right away, before a connection opens.
+void coex_ble_standby_clear();
 #endif
 
 using namespace esp32_ble;
@@ -149,6 +151,11 @@ class ESPBTClient : public ESPBTDeviceListener {
   /// should do full processing on the next iteration.
   void set_state_internal_(ClientState st) {
     this->state_ = st;
+#ifdef USE_ESP32_BLE_SOFTWARE_COEXISTENCE
+    // Every connect enters CONNECTING before esp_ble_gattc_open(), ahead of the tracker's next loop pass
+    if (st == ClientState::CONNECTING)
+      coex_ble_standby_clear();
+#endif
     // Notify tracker that state changed (tracker_state_version_ is owned by ESP32BLETracker)
     if (this->tracker_state_version_ != nullptr) {
       (*this->tracker_state_version_)++;
@@ -273,6 +280,7 @@ class ESP32BLETracker final : public Component,
 #ifdef USE_ESP32_BLE_SOFTWARE_COEXISTENCE
   /// Set or clear the BLE MESH_STANDBY coexistence bit, which gives Wi-Fi more airtime.
   void set_coex_standby_(bool standby);
+  friend void coex_ble_standby_clear();
 #endif
   /// Count clients in each state
   ClientStateCounts count_client_states_() const {
