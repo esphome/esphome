@@ -44,10 +44,9 @@ struct ESPNowRecvInfo {
 
 template<typename T> struct IsStdFunction : std::false_type {};
 template<typename S> struct IsStdFunction<std::function<S>> : std::true_type {};
-// Remove before 2027.7.0
-using send_callback_t ESPDEPRECATED("send() takes any callable; pass the lambda directly. Removed in 2027.7.0",
+// Still works; the warnings only point at the allocation on every send
+using send_callback_t ESPDEPRECATED("send() takes any callable; pass the lambda directly",
                                     "2027.1.0") = std::function<void(esp_err_t)>;
-// Warns about the cost only: a std::function still works.
 // Templated on a bool, not the callable: GCC drops the warning when the callable is a std:: type
 template<bool B>
 ESPDEPRECATED("A std::function send callback allocates on every send; pass the lambda directly", "2027.1.0")
