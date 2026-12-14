@@ -40,6 +40,7 @@ struct ClientCheckResult {
   StringRef md5;
   StringRef release_url;
   StringRef summary;
+  uint32_t request_id;
 };
 #endif
 
@@ -53,10 +54,10 @@ class UpdateEntity : public EntityBase {
 #ifdef USE_UPDATE_CLIENT_CHECK
   /// Main loop: an API client's answer to a manifest check; ignored unless this entity waits for one
   virtual void on_client_check(const ClientCheckResult &result) {}
-  /// Main loop: when the entity, not checked since boot or with an update available, now waits for the answer of a
-  /// new checker the caller asks (`asked` checkers in all), the manifest URL to ask about; nullptr otherwise. With
-  /// `asked` 0 a client that reads the notes from the device connected, and the entity asks a checker itself.
-  virtual const char *begin_client_check(uint8_t asked) { return nullptr; }
+  /// Main loop: a client connected. A new checker, the `asked`-th, is asked about an entity not checked since boot or
+  /// with an update available; with `asked` 0 a client that reads the notes from the device connected, and a checker
+  /// is asked for notes a check dropped.
+  virtual void begin_client_check(uint8_t asked) {}
 #endif
 
   const UpdateInfo &update_info = update_info_;

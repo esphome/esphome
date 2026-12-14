@@ -215,7 +215,7 @@ class APIServer final : public Component
   /// Asks the update checker after the first `asked` ones to check this entity's manifest. Returns how many checkers
   /// that makes asked, or 0 when none is left; `sent` is false when its send buffer was full.
   uint8_t request_update_check(update::UpdateEntity *update, const char *manifest_url, uint8_t asked, bool want_summary,
-                               bool &sent);
+                               uint32_t request_id, bool &sent);
   /// How many update checkers come before this connection
   uint8_t update_checker_order(const APIConnection *conn) const;
   /// Changes whenever the order of update checkers in the client list changes

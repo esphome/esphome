@@ -2957,6 +2957,7 @@ const char *UpdateCheckRequest::dump_to(DumpBuffer &out) const {
 #ifdef USE_DEVICES
   dump_field(out, ESPHOME_PSTR("device_id"), this->device_id);
 #endif
+  dump_field(out, ESPHOME_PSTR("request_id"), this->request_id);
   return out.c_str();
 }
 const char *UpdateCheckResultRequest::dump_to(DumpBuffer &out) const {
@@ -2971,6 +2972,7 @@ const char *UpdateCheckResultRequest::dump_to(DumpBuffer &out) const {
 #ifdef USE_DEVICES
   dump_field(out, ESPHOME_PSTR("device_id"), this->device_id);
 #endif
+  dump_field(out, ESPHOME_PSTR("request_id"), this->request_id);
   return out.c_str();
 }
 #endif

@@ -4004,6 +4004,7 @@ uint8_t *UpdateCheckRequest::encode_msg(const void *self, uint8_t *__restrict__ 
 #ifdef USE_DEVICES
   pos = ProtoEncode::encode_uint32(pos PROTO_ENCODE_DEBUG_ARG, 5, msg.device_id);
 #endif
+  pos = ProtoEncode::encode_uint32(pos PROTO_ENCODE_DEBUG_ARG, 6, msg.request_id);
   return pos;
 }
 uint32_t UpdateCheckRequest::calc_size_msg(const void *self) {
@@ -4016,6 +4017,7 @@ uint32_t UpdateCheckRequest::calc_size_msg(const void *self) {
 #ifdef USE_DEVICES
   size += ProtoSize::calc_uint32(1, msg.device_id);
 #endif
+  size += ProtoSize::calc_uint32(1, msg.request_id);
   return size;
 }
 void UpdateCheckResultRequest::decode_field(void *self, uint32_t tag, const uint8_t *data,
@@ -4049,6 +4051,9 @@ void UpdateCheckResultRequest::decode_field(void *self, uint32_t tag, const uint
       msg.device_id = value.as_varint();
       break;
 #endif
+    case proto_tag(9, WIRE_TYPE_VARINT):
+      msg.request_id = value.as_varint();
+      break;
     default:
       break;
   }

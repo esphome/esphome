@@ -2834,6 +2834,8 @@ message UpdateCheckRequest {
   string chip_family = 3 [(progmem) = true];
   bool want_summary = 4;
   uint32 device_id = 5 [(field_ifdef) = "USE_DEVICES"];
+  // Echoed in the answer, which the device takes only for its latest request
+  uint32 request_id = 6;
 }
 
 // The manifest fields of the build for chip_family; firmware_url may be relative. An empty latest_version means
@@ -2853,6 +2855,7 @@ message UpdateCheckResultRequest {
   // ota.summary, only when want_summary was set
   string release_summary = 7;
   uint32 device_id = 8 [(field_ifdef) = "USE_DEVICES"];
+  uint32 request_id = 9;
 }
 
 // ==================== Z-WAVE ====================

@@ -1871,20 +1871,16 @@ void APIConnection::on_update_command_request(const UpdateCommandRequest &msg) {
 void APIConnection::ask_update_checks_() {
   // 0 for a client that reads the release notes from the device: an entity whose notes were dropped asks a checker
   const uint8_t asked = this->is_update_checker() ? this->parent_->update_checker_order(this) + 1 : 0;
-  for (auto *update : App.get_updates()) {
-    if (const char *manifest_url = update->begin_client_check(asked)) {
-      // Unsent, the timeout asks the next checker
-      (void) this->send_update_check_request(update, manifest_url, this->parent_->update_summary_needed());
-    }
-  }
+  for (auto *update : App.get_updates())
+    update->begin_client_check(asked);
 }
 
 void APIConnection::on_update_check_result_request(const UpdateCheckResultRequest &msg) {
   if (!this->is_update_checker())
     return;  // only a client that said it answers update checks is asked
   ENTITY_COMMAND_GET(update::UpdateEntity, update, update)
-  const update::ClientCheckResult result{msg.latest_version, msg.title,          msg.firmware_url, msg.md5,
-                                         msg.release_url,    msg.release_summary};
+  const update::ClientCheckResult result{msg.latest_version, msg.title,           msg.firmware_url, msg.md5,
+                                         msg.release_url,    msg.release_summary, msg.request_id};
   update->on_client_check(result);
 }
 #endif
@@ -1928,13 +1924,14 @@ void APIConnection::complete_authentication_() {
 // A flash string on ESP8266, a mergeable literal elsewhere; #undef after the device info reply
 #define PROGMEM_STRING_REF(s) ProgmemStringRef(ESPHOME_PSTR(s), sizeof(s) - 1)
 #ifdef USE_UPDATE_CLIENT_CHECK
-bool APIConnection::send_update_check_request(update::UpdateEntity *update, const char *manifest_url,
-                                              bool want_summary) {
+bool APIConnection::send_update_check_request(update::UpdateEntity *update, const char *manifest_url, bool want_summary,
+                                              uint32_t request_id) {
   UpdateCheckRequest msg;
   msg.key = update->get_entity_key();
   msg.manifest_url = StringRef(manifest_url);
   msg.chip_family = PROGMEM_STRING_REF(ESPHOME_VARIANT);
   msg.want_summary = want_summary;
+  msg.request_id = request_id;
 #ifdef USE_DEVICES
   msg.device_id = update->get_device_id();
 #endif

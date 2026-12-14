@@ -213,8 +213,9 @@ bool HttpRequestUpdate::ask_checker_(uint8_t asked) {
   if (this->is_internal())
     return false;
   bool sent = false;
-  const uint8_t order = api::global_api_server->request_update_check(
-      this, this->source_url_, asked & CLIENT_CHECK_COUNT, this->keep_client_summary_(), sent);
+  const uint8_t order =
+      api::global_api_server->request_update_check(this, this->source_url_, asked & CLIENT_CHECK_COUNT,
+                                                   this->keep_client_summary_(), ++this->client_check_request_, sent);
   this->client_check_asked_ = 0;
   if (order == 0)
     return false;
@@ -230,21 +231,20 @@ bool HttpRequestUpdate::ask_checker_(uint8_t asked) {
   return true;
 }
 
-const char *HttpRequestUpdate::begin_client_check(uint8_t asked) {
+void HttpRequestUpdate::begin_client_check(uint8_t asked) {
   // Not checked since boot, or an update available, so a restarted client gets the release notes back
   if ((this->state_ != update::UPDATE_STATE_UNKNOWN && this->state_ != update::UPDATE_STATE_AVAILABLE) ||
-      this->get_update_interval() == SCHEDULER_DONT_RUN || this->is_internal() || this->check_running_())
-    return nullptr;
+      this->get_update_interval() == SCHEDULER_DONT_RUN || this->check_running_())
+    return;
   if (asked == 0) {
     // A client that reads the notes from the device connected: a checker brings back notes a check dropped
     if (this->state_ == update::UPDATE_STATE_AVAILABLE && this->update_info_.summary.empty())
       this->ask_checker_(CLIENT_CHECK_NOTES_ONLY);
-    return nullptr;
+    return;
   }
-  // With the state known this only asks for the notes again: no answer is no reason to download
-  this->client_check_asked_ = this->state_ == update::UPDATE_STATE_UNKNOWN ? asked : asked | CLIENT_CHECK_NOTES_ONLY;
-  this->wait_for_answer_(CLIENT_CHECK_TIMEOUT_MS);
-  return this->source_url_;
+  // The new checker, retried like any other when its send buffer is full. With the state known this only asks for
+  // the notes again: no answer is no reason to download.
+  this->ask_checker_((asked - 1) | (this->state_ == update::UPDATE_STATE_UNKNOWN ? 0 : CLIENT_CHECK_NOTES_ONLY));
 }
 
 bool HttpRequestUpdate::keep_client_summary_() const {
@@ -259,9 +259,10 @@ void HttpRequestUpdate::wait_for_answer_(uint32_t delay_ms) {
 void HttpRequestUpdate::client_check_timed_out_() {
   uint8_t asked = this->client_check_asked_;
   const bool installing = this->state_ == update::UPDATE_STATE_INSTALLING;
-  // A checker whose send buffer was full, still connected, is sent the request again until the timeout; one that
-  // left counts as asked
+  // A checker whose send buffer was full, still connected and in its place, is sent the request again until the
+  // timeout; one that left counts as asked
   if ((asked & CLIENT_CHECK_UNSENT) && !installing &&
+      api::global_api_server->update_checkers_moved() == this->client_check_moved_ &&
       ++this->client_check_retries_ < CLIENT_CHECK_TIMEOUT_MS / CLIENT_CHECK_RETRY_MS &&
       this->ask_checker_((asked & ~CLIENT_CHECK_UNSENT) - 1))
     return;
@@ -453,8 +454,8 @@ void HttpRequestUpdate::apply_() {
 
 #ifdef USE_UPDATE_CLIENT_CHECK
 void HttpRequestUpdate::on_client_check(const update::ClientCheckResult &result) {
-  if (this->client_check_asked_ == 0)
-    return;  // already answered, or never asked
+  if (this->client_check_asked_ == 0 || result.request_id != this->client_check_request_)
+    return;  // already answered, never asked, or for an earlier request
   if (this->state_ == update::UPDATE_STATE_INSTALLING) {
     this->client_check_asked_ = 0;  // an answer would undo the install that started
     this->cancel_timeout(CLIENT_CHECK_ID);

@@ -40,7 +40,7 @@ class HttpRequestUpdate final : public update::UpdateEntity,
   void check() override;
 #ifdef USE_UPDATE_CLIENT_CHECK
   void on_client_check(const update::ClientCheckResult &result) override;
-  const char *begin_client_check(uint8_t asked) override;
+  void begin_client_check(uint8_t asked) override;
 #endif
 
   ~HttpRequestUpdate() { this->release_source_url_(); }
@@ -125,6 +125,7 @@ class HttpRequestUpdate final : public update::UpdateEntity,
   uint8_t client_check_asked_{0};    // checkers asked for the pending check, 0 when none is pending
   uint8_t client_check_moved_{0};    // APIServer::update_checkers_moved() when the check asked
   uint8_t client_check_retries_{0};  // sends retried to a checker whose send buffer was full
+  uint8_t client_check_request_{0};  // request_id of the latest request; an answer to another is ignored
 #endif
   const char *source_url_{nullptr};
 };

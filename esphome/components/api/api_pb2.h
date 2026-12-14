@@ -3808,7 +3808,7 @@ class UpdateCommandRequest final : public CommandProtoMessage {
 class UpdateCheckRequest final : public ProtoMessage {
  public:
   static constexpr uint16_t MESSAGE_TYPE = 165;
-  static constexpr uint8_t ESTIMATED_SIZE = 29;
+  static constexpr uint8_t ESTIMATED_SIZE = 33;
 #ifdef HAS_PROTO_MESSAGE_DUMP
   const LogString *message_name() const override { return LOG_STR("update_check_request"); }
 #endif
@@ -3819,6 +3819,7 @@ class UpdateCheckRequest final : public ProtoMessage {
 #ifdef USE_DEVICES
   uint32_t device_id{0};
 #endif
+  uint32_t request_id{0};
   static uint8_t *encode_msg(const void *self, uint8_t *pos PROTO_ENCODE_DEBUG_PARAM);
   uint8_t *encode(ProtoWriteBuffer &buffer PROTO_ENCODE_DEBUG_PARAM) const {
     return encode_msg(this, buffer.get_pos() PROTO_ENCODE_DEBUG_ARG);
@@ -3834,7 +3835,7 @@ class UpdateCheckRequest final : public ProtoMessage {
 class UpdateCheckResultRequest final : public ProtoDecodableMessage {
  public:
   static constexpr uint16_t MESSAGE_TYPE = 166;
-  static constexpr uint8_t ESTIMATED_SIZE = 63;
+  static constexpr uint8_t ESTIMATED_SIZE = 67;
 #ifdef HAS_PROTO_MESSAGE_DUMP
   const LogString *message_name() const override { return LOG_STR("update_check_result_request"); }
 #endif
@@ -3848,6 +3849,7 @@ class UpdateCheckResultRequest final : public ProtoDecodableMessage {
 #ifdef USE_DEVICES
   uint32_t device_id{0};
 #endif
+  uint32_t request_id{0};
   void decode(const uint8_t *buffer, size_t length) {
     ProtoDecodableMessage::decode_fields(this, buffer, length, &decode_field);
   }
