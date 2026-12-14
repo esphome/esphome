@@ -263,7 +263,7 @@ class APIConnection final : public APIServerConnectionBase {
   /// authenticates it
   bool is_update_checker() const { return this->flags_.update_checks; }
   /// Asks this client to check the entity's manifest; false when the message could not be sent
-  bool send_update_check_request(update::UpdateEntity *update, const char *manifest_url);
+  bool send_update_check_request(update::UpdateEntity *update, const char *manifest_url, bool want_summary);
 #endif
 
   void on_disconnect_response();

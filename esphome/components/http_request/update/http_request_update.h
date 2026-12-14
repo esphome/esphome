@@ -108,6 +108,9 @@ class HttpRequestUpdate final : public update::UpdateEntity,
 #ifdef USE_UPDATE_CLIENT_CHECK
   /// Asks the first update checker after the first `asked` ones to check the manifest; false when none took it
   bool ask_checker_(uint8_t asked);
+  /// Whether a client's answer keeps the release notes: something on the device reads them, or without automatic
+  /// checks a client that reconnects could not get them back
+  bool keep_client_summary_() const;
   /// Waits for a client's answer; after the delay asks the next checker, or downloads the manifest
   void wait_for_answer_(uint32_t delay_ms);
   void client_check_timed_out_();
@@ -115,8 +118,8 @@ class HttpRequestUpdate final : public update::UpdateEntity,
 
   bool source_url_owned_{false};  // source_url_ was copied by a run-time setter; sits in the padding above
 #ifdef USE_UPDATE_CLIENT_CHECK
-  uint8_t client_check_asked_{0};    // checkers asked for the pending check, 0 when none is pending
-  uint8_t client_check_removed_{0};  // APIServer::update_clients_removed() when the check asked
+  uint8_t client_check_asked_{0};  // checkers asked for the pending check, 0 when none is pending
+  uint8_t client_check_moved_{0};  // APIServer::update_checkers_moved() when the check asked
 #endif
   const char *source_url_{nullptr};
 };

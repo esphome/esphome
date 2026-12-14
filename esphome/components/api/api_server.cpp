@@ -276,8 +276,11 @@ void APIServer::remove_client_(uint8_t client_index) {
   // Read before the swap-and-reset below destroys the connection
   const bool was_authenticated = client->is_authenticated();
 #ifdef USE_UPDATE_CLIENT_CHECK
-  // The swap below can move checkers in the list, so a pending check asks from the first again
-  this->update_clients_removed_++;
+  // A checker leaving, or the swap below moving one, changes the order of checkers: a pending check asks from the
+  // first again
+  const uint8_t last = this->api_connection_count_ - 1;
+  if (client->flags_.update_checks || (client_index < last && this->clients_[last]->flags_.update_checks))
+    this->update_checkers_moved_++;
 #endif
 #ifdef USE_API_OUTGOING_CONNECTION
   if (client->flags_.outgoing_connection_target) {
@@ -916,12 +919,13 @@ void APIServer::send_action_response_json_(uint32_t action_call_id, bool success
 #endif  // USE_API_USER_DEFINED_ACTION_RESPONSES
 
 #ifdef USE_UPDATE_CLIENT_CHECK
-uint8_t APIServer::request_update_check(update::UpdateEntity *update, const char *manifest_url, uint8_t asked) {
+uint8_t APIServer::request_update_check(update::UpdateEntity *update, const char *manifest_url, uint8_t asked,
+                                        bool want_summary) {
   uint8_t order = 0;
   for (const auto &client : this->active_clients()) {
     if (!client->is_update_checker())
       continue;
-    if (order++ >= asked && client->send_update_check_request(update, manifest_url))
+    if (order++ >= asked && client->send_update_check_request(update, manifest_url, want_summary))
       return order;
   }
   return 0;

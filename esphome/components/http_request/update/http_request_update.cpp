@@ -147,7 +147,13 @@ void HttpRequestUpdate::begin_check_(TaskResult *result) {
   result->update = this;
   result->source_url = this->source_url_;
   result->owns_source_url = this->source_url_owned_;
+#ifdef USE_UPDATE_CLIENT_CHECK
+  // With a checker connected the device downloads only after its check failed, which also cleared that client's
+  // copy of the notes
+  result->keep_summary = true;
+#else
   result->keep_summary = summary_needed();
+#endif
   this->source_url_owned_ = false;
 }
 
@@ -204,7 +210,8 @@ bool HttpRequestUpdate::ask_checker_(uint8_t asked) {
   // entity by key, which skips internal entities.
   if (this->is_internal())
     return false;
-  this->client_check_asked_ = api::global_api_server->request_update_check(this, this->source_url_, asked);
+  this->client_check_asked_ =
+      api::global_api_server->request_update_check(this, this->source_url_, asked, this->keep_client_summary_());
   if (this->client_check_asked_ == 0)
     return false;
   this->wait_for_answer_(CLIENT_CHECK_TIMEOUT_MS);
@@ -228,8 +235,12 @@ const char *HttpRequestUpdate::begin_client_check(uint8_t asked) {
   return this->source_url_;
 }
 
+bool HttpRequestUpdate::keep_client_summary_() const {
+  return this->get_update_interval() == SCHEDULER_DONT_RUN || summary_needed();
+}
+
 void HttpRequestUpdate::wait_for_answer_(uint32_t delay_ms) {
-  this->client_check_removed_ = api::global_api_server->update_clients_removed();
+  this->client_check_moved_ = api::global_api_server->update_checkers_moved();
   this->set_timeout(CLIENT_CHECK_ID, delay_ms, [this]() { this->client_check_timed_out_(); });
 }
 
@@ -239,8 +250,8 @@ void HttpRequestUpdate::client_check_timed_out_() {
     return;
   }
   // The next checker not asked yet for this check; once all were asked, the device downloads the manifest. After a
-  // client left, the checkers may have moved in the list, so the count starts again.
-  if (api::global_api_server->update_clients_removed() != this->client_check_removed_)
+  // checker left or moved in the client list, the count starts again.
+  if (api::global_api_server->update_checkers_moved() != this->client_check_moved_)
     this->client_check_asked_ = 0;
   if (!this->ask_checker_(this->client_check_asked_))
     this->fetch_();
@@ -445,7 +456,7 @@ void HttpRequestUpdate::on_client_check(const update::ClientCheckResult &result)
   info.firmware_url.assign(result.firmware_url.c_str(), result.firmware_url.size());
   info.md5.assign(result.md5.c_str(), result.md5.size());
   info.release_url.assign(result.release_url.c_str(), result.release_url.size());
-  if (summary_needed()) {
+  if (this->keep_client_summary_()) {
     info.summary.assign(result.summary.c_str(), result.summary.size());
   } else {
     info.summary.clear();
