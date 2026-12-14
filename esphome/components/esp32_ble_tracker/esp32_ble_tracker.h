@@ -270,6 +270,10 @@ class ESP32BLETracker final : public Component,
   void try_promote_discovered_clients_();
   /// Log an unexpected scanner state
   void log_unexpected_state_(const char *operation, ScannerState expected_state) const;
+#ifdef USE_ESP32_BLE_SOFTWARE_COEXISTENCE
+  /// Set or clear the BLE MESH_STANDBY coexistence bit, which gives Wi-Fi more airtime.
+  void set_coex_standby_(bool standby);
+#endif
   /// Count clients in each state
   ClientStateCounts count_client_states_() const {
     ClientStateCounts counts;
@@ -364,6 +368,10 @@ class ESP32BLETracker final : public Component,
 #endif
   bool ble_was_disabled_ : 1 {true};
   bool parse_advertisements_ : 1 {false};
+#ifdef USE_ESP32_BLE_SOFTWARE_COEXISTENCE
+  /// MESH_STANDBY was last set by set_coex_standby_(); the coexistence library has no getter.
+  bool coex_standby_ : 1 {false};
+#endif
 #ifdef USE_ESP32_BLE_TRACKER_SHORT_SCAN_WINDOW
   /// Suppress the window-change restart's on_scan_end sweeps (stop and start).
   bool skip_next_scan_end_ : 1 {false};

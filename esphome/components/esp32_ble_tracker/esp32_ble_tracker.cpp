@@ -159,6 +159,10 @@ void ESP32BLETracker::loop() {
              this->client_state_counts_.connecting, this->client_state_counts_.discovered,
              this->client_state_counts_.disconnecting, this->client_state_counts_.active);
   }
+#ifdef USE_ESP32_BLE_SOFTWARE_COEXISTENCE
+  // Only scanning, with no connection in any stage: give Wi-Fi more of the radio
+  this->set_coex_standby_(this->scanner_state_ == ScannerState::RUNNING && counts == ClientStateCounts{});
+#endif
 
   // Scanner failure: reached when set_scanner_state_(FAILED) or scan_set_param_failed_ set
   if (this->scanner_state_ == ScannerState::FAILED ||
@@ -249,6 +253,10 @@ void ESP32BLETracker::ble_before_disabled_event_handler() {
   // A failure latched by the old stack must not be handled against the next.
   this->scan_start_failed_ = ESP_BT_STATUS_SUCCESS;
   this->scan_set_param_failed_ = ESP_BT_STATUS_SUCCESS;
+#ifdef USE_ESP32_BLE_SOFTWARE_COEXISTENCE
+  // loop() returns early while BLE is disabled
+  this->set_coex_standby_(false);
+#endif
   this->ble_was_disabled_ = true;
 }
 
@@ -633,16 +641,20 @@ void ESP32BLETracker::log_unexpected_state_(const char *operation, ScannerState 
 // scheduler reads these BLE status bits instead.
 #ifndef CONFIG_BT_CONTROLLER_DISABLED
 static uint8_t coex_ble_priority_holds = 0;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+static void coex_ble_status_bit(uint32_t bit, bool set) {
+  esp_err_t err =
+      set ? esp_coex_status_bit_set(ESP_COEX_ST_TYPE_BLE, bit) : esp_coex_status_bit_clear(ESP_COEX_ST_TYPE_BLE, bit);
+  if (err != ESP_OK) {
+    ESP_LOGW(TAG, "Updating BLE coexistence bit 0x%02" PRIx32 " failed: %d", bit, err);
+  }
+}
 #endif
 
 void coex_ble_priority_acquire() {
 #ifndef CONFIG_BT_CONTROLLER_DISABLED
-  if (coex_ble_priority_holds++ == 0) {
-    esp_err_t err = esp_coex_status_bit_set(ESP_COEX_ST_TYPE_BLE, ESP_COEX_BLE_ST_MESH_CONFIG);
-    if (err != ESP_OK) {
-      ESP_LOGW(TAG, "Setting BLE coexistence priority failed: %d", err);
-    }
-  }
+  if (coex_ble_priority_holds++ == 0)
+    coex_ble_status_bit(ESP_COEX_BLE_ST_MESH_CONFIG, true);
 #endif
 }
 
@@ -650,13 +662,17 @@ void coex_ble_priority_release() {
 #ifndef CONFIG_BT_CONTROLLER_DISABLED
   if (coex_ble_priority_holds == 0)
     return;
-  coex_ble_priority_holds--;
-  if (coex_ble_priority_holds == 0) {
-    esp_err_t err = esp_coex_status_bit_clear(ESP_COEX_ST_TYPE_BLE, ESP_COEX_BLE_ST_MESH_CONFIG);
-    if (err != ESP_OK) {
-      ESP_LOGW(TAG, "Clearing BLE coexistence priority failed: %d", err);
-    }
-  }
+  if (--coex_ble_priority_holds == 0)
+    coex_ble_status_bit(ESP_COEX_BLE_ST_MESH_CONFIG, false);
+#endif
+}
+
+void ESP32BLETracker::set_coex_standby_(bool standby) {
+#ifndef CONFIG_BT_CONTROLLER_DISABLED
+  if (standby == this->coex_standby_)
+    return;
+  this->coex_standby_ = standby;
+  coex_ble_status_bit(ESP_COEX_BLE_ST_MESH_STANDBY, standby);
 #endif
 }
 #endif
