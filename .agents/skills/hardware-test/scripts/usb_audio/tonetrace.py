@@ -5,11 +5,12 @@ usage: tonetrace.py WAV [--freqs 1000,1500] [--win-ms 100] [--thresh 12] [--csv 
 Power in the FFT bin of each test frequency against the median of nearby off-tone bins (the local noise floor), in
 dB. A window is "tone" when the best test frequency is THRESH dB over its floor, so volume steps do not matter, only
 presence. Prints a summary and every gap (run of no-tone windows) with its epoch start (from WAV.start, written by
-micrec.sh).
+micrec.sh). Exits non-zero when no window was analysed or no window has the tone.
 """
 
 import argparse
 from pathlib import Path
+import sys
 import wave
 
 import numpy as np
@@ -31,6 +32,8 @@ def main() -> None:
     t0 = float(start.read_text(encoding="utf-8")) if start.exists() else 0.0
     win = sr * a.win_ms // 1000
     nw = len(x) // win
+    if not nw:
+        sys.exit(f"{a.wav}: shorter than one {a.win_ms} ms window, nothing analysed")
     windows = x[: nw * win].reshape(nw, win)
     spec = np.abs(np.fft.rfft(windows * np.hanning(win), axis=1)) ** 2
     snrs = []
@@ -69,6 +72,8 @@ def main() -> None:
         Path(a.csv).write_text(
             "t,snr_db,rms\n" + "\n".join(rows) + "\n", encoding="utf-8"
         )
+    if not on.any():
+        sys.exit(f"{a.wav}: no window has the tone")
 
 
 main()

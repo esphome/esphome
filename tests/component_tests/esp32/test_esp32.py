@@ -429,6 +429,32 @@ def test_effective_task_wdt_timeout_ms(
 
 
 @pytest.mark.parametrize(
+    ("advanced", "expected"),
+    [
+        ({}, True),
+        ({"enable_lwip_tcpip_core_locking": True}, True),
+        ({"enable_lwip_tcpip_core_locking": False}, False),
+    ],
+)
+def test_lwip_tcpip_core_locking_enabled(
+    set_core_config: SetCoreConfigCallable,
+    advanced: dict[str, bool],
+    expected: bool,
+) -> None:
+    """The helper reports the option, which is on by default."""
+    set_core_config(PlatformFramework.ESP32_IDF)
+    from esphome.components.esp32 import CONFIG_SCHEMA, lwip_tcpip_core_locking_enabled
+
+    CONFIG_SCHEMA(
+        {
+            "variant": VARIANT_ESP32,
+            "framework": {"type": "esp-idf", "advanced": advanced},
+        }
+    )
+    assert lwip_tcpip_core_locking_enabled() is expected
+
+
+@pytest.mark.parametrize(
     ("watchdog_timeout", "override"),
     [("5s", "5"), ("5s", "30"), ("5s", "60"), ("0s", "3")],
 )
