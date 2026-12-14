@@ -40,14 +40,25 @@ def dbg_samples(texts: Iterable[str]) -> list[dict[str, int]]:
     ]
 
 
+# DBG state fields that only grow until a reboot (ring_max and over_max reset after every dump)
+CUMULATIVE = (
+    "taken",
+    "notaken",
+    "parks",
+    "wr_ok",
+    "wr_fail",
+    "wr_timeout",
+    "over_max_total",
+    "over_events",
+    "over_episodes",
+    "over_longest_us",
+)
+
+
 def counter_resets(spk: list[dict[str, int]]) -> int:
     """DBG samples where a cumulative counter went down: a reboot reset them (0 without DBG lines)."""
     return sum(
-        any(
-            b[k] < a[k]
-            for k in ("taken", "wr_ok", "wr_fail", "parks")
-            if k in a and k in b
-        )
+        any(b[k] < a[k] for k in CUMULATIVE if k in a and k in b)
         for a, b in pairwise(spk)
     )
 
