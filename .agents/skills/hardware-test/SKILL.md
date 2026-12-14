@@ -190,6 +190,8 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
 - `ble_server_stack/` (esp32_ble_server retest configs with runtime service control and service growth inside
   `on_write`, Improv, direct and proxy GATT clients, flow runner)
 - `ble_terminate/` (proxy and peer configs, connect and disconnect driver, peer disconnect matcher, runner)
+- `ble_write_notify/` (logging GATT server peripheral, ble_client central with write, output and notify entities,
+  write_char and find_char_handle helper package, driver, counter and runner)
 - `bluedroid_hex_bench/` (Bluedroid hex parsing bench)
 - `bluedroid_mtu_recursion/` (central and peer configs for the queued MTU and execute write recursion, analyzer,
   ESP-IDF dequeue patch)
