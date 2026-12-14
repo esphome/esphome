@@ -178,7 +178,11 @@ TEST_F(HttpRequestUpdateTest, SummaryKeptOnlyWhenSomethingReadsIt) {
   update.set_source_url_static(LITERAL);
   TaskResult result;
   begin_check(update, result);
-  EXPECT_TRUE(result.keep_summary);  // the next client to connect may read them
+#if defined(USE_UPDATE_CLIENT_CHECK) || defined(USE_UPDATE_SUMMARY)
+  EXPECT_TRUE(result.keep_summary);  // the next API client to connect may read them, or MQTT or an automation does
+#else
+  EXPECT_FALSE(result.keep_summary);  // without api, MQTT or an automation nothing reads them
+#endif
   end_check(update, result);
 }
 
