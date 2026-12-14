@@ -328,6 +328,8 @@ void ModbusTcpUart::send_rtu_as_mbap_() {
     }
     txn = this->txn_;
   } else {
+    // A new request ends the previous one, also while it waits for room.
+    this->txn_pending_ = false;
     txn = this->txn_ == 0xFFFF ? 1 : static_cast<uint16_t>(this->txn_ + 1);
   }
   // The frame comes from take_rtu(): 4 to RTU_MAX_SIZE bytes, so its PDU fits one MBAP frame.

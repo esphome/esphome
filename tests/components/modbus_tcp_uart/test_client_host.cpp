@@ -260,6 +260,22 @@ TEST(ModbusTcpUartClient, NoRoomWhileAWholeFrameWaitsForTheTransport) {
   EXPECT_EQ(link.available_for_write(), 256u);
 }
 
+TEST(ModbusTcpUartClient, LateReplyToTheOldRequestIsDroppedWhileTheNextWaitsForRoom) {
+  Pipe pipe;
+  ClientLink link(&pipe);
+  link.write_array(RTU, sizeof(RTU));
+  ASSERT_TRUE(link.pending());
+  ASSERT_EQ(link.txn(), 1);
+
+  pipe.room_ = 0;
+  link.write_array(RTU, sizeof(RTU));
+  ASSERT_EQ(link.held(), sizeof(RTU));
+
+  link.push(1, 1, RESPONSE_PDU, sizeof(RESPONSE_PDU));
+  EXPECT_EQ(link.available(), 0u);
+  EXPECT_FALSE(link.pending());
+}
+
 TEST(ModbusTcpUartClient, AResponseTheReaderHasStartedIsReadWholeAfterADisconnect) {
   // No hub: the reader takes 3 of the 7 response bytes, then the link drops.
   Pipe pipe;
