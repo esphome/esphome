@@ -8,6 +8,7 @@
 #include "esphome/components/switch/switch.h"
 
 #include <array>
+#include <cstdint>
 #include <span>
 #include <vector>
 
@@ -91,12 +92,18 @@ class SprinklerControllerNumber final : public number::Number, public Component 
 
 class SprinklerControllerSwitch final : public switch_::Switch, public Component {
  public:
+  static constexpr size_t MAIN_SWITCH = SIZE_MAX;
+
   SprinklerControllerSwitch();
 
   void setup() override;
   void dump_config() override;
 
-  void set_state_lambda(std::function<optional<bool>()> &&f);
+  /// Mirror a valve's state (valve_number) or the whole controller's (MAIN_SWITCH) on every loop
+  void set_state_source(Sprinkler *controller, size_t valve_number) {
+    this->controller_ = controller;
+    this->valve_number_ = valve_number;
+  }
   Trigger<> *get_turn_on_trigger() { return &this->turn_on_trigger_; }
   Trigger<> *get_turn_off_trigger() { return &this->turn_off_trigger_; }
   void loop() override;
@@ -106,10 +113,11 @@ class SprinklerControllerSwitch final : public switch_::Switch, public Component
  protected:
   void write_state(bool state) override;
 
-  optional<std::function<optional<bool>()>> f_;
+  Sprinkler *controller_{nullptr};
+  Trigger<> *prev_trigger_{nullptr};
+  size_t valve_number_{0};
   Trigger<> turn_on_trigger_;
   Trigger<> turn_off_trigger_;
-  Trigger<> *prev_trigger_{nullptr};
 };
 
 class SprinklerValveOperator {
@@ -407,6 +415,9 @@ class Sprinkler final : public Component {
 
   /// returns a pointer to a valve's pump switch object
   switch_::Switch *valve_pump_switch_by_pump_index(size_t pump_index);
+
+  /// state shown by a valve's controller switch, or by the main switch for MAIN_SWITCH
+  bool controller_switch_state(size_t valve_number);
 
  protected:
   /// returns true if valve number is enabled

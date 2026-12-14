@@ -4,6 +4,7 @@
 #include "usb/usb_host.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
+#include "esphome/core/progmem.h"
 #include <cinttypes>
 
 namespace esphome::usb_uart {
@@ -48,24 +49,8 @@ static const uint32_t SUPPORTED_BAUD_RATES[] = {
     28800, 38400, 57600, 115200, 230400, 460800, 614400, 921600, 1228800, 2457600, 3000000, 6000000,
 };
 
-static const char *pl2303_type_name(Pl2303ChipType type) {
-  switch (type) {
-    case PL2303_TYPE_H:
-      return "H (legacy)";
-    case PL2303_TYPE_HX:
-      return "HX";
-    case PL2303_TYPE_TA:
-      return "TA";
-    case PL2303_TYPE_TB:
-      return "TB";
-    case PL2303_TYPE_HXD:
-      return "HXD";
-    case PL2303_TYPE_HXN:
-      return "G/HXN (newer)";
-    default:
-      return "unknown";
-  }
-}
+// Indexed by Pl2303ChipType
+PROGMEM_STRING_TABLE(ChipTypeStrings, "H (legacy)", "HX", "TA", "TB", "HXD", "G/HXN (newer)", "unknown");
 
 // The flow control register bits for the mode on each chip type
 static uint8_t pl2303_flow_control_bits(Pl2303ChipType type, uart::UARTFlowControl flow_control) {
@@ -190,8 +175,8 @@ std::vector<CdcEps> USBUartTypePL2303::parse_descriptors(usb_device_handle_t dev
     }
   }
 
-  ESP_LOGI(TAG, "PL2303 chip type: %s (bcdUSB=0x%04X bcdDevice=0x%04X bMaxPkt=%u)", pl2303_type_name(this->chip_type_),
-           bcd_usb, bcd_device, bmax_packet);
+  ESP_LOGI(TAG, "PL2303 chip type: %s (bcdUSB=0x%04X bcdDevice=0x%04X bMaxPkt=%u)",
+           LOG_STR_ARG(ChipTypeStrings::get_log_str(this->chip_type_)), bcd_usb, bcd_device, bmax_packet);
 
   // PL2303 is single-port: find first interface with 2 bulk endpoints
   int conf_offset = 0;

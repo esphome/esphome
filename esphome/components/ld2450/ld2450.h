@@ -133,9 +133,9 @@ struct ZoneSensors {
 class LD2450Component : public Component, public uart::UARTDevice {
 #ifdef USE_BINARY_SENSOR
   SUB_BINARY_SENSOR(connected)
-  SUB_BINARY_SENSOR(moving_target)
-  SUB_BINARY_SENSOR(still_target)
-  SUB_BINARY_SENSOR(target)
+  SUB_BINARY_SENSOR(has_moving_target)
+  SUB_BINARY_SENSOR(has_still_target)
+  SUB_BINARY_SENSOR(has_target)
 #endif
 #ifdef USE_SENSOR
   SUB_SENSOR_WITH_DEDUP(moving_target_count, uint8_t)
@@ -143,7 +143,7 @@ class LD2450Component : public Component, public uart::UARTDevice {
   SUB_SENSOR_WITH_DEDUP(target_count, uint8_t)
 #endif
 #ifdef USE_TEXT_SENSOR
-  SUB_TEXT_SENSOR(mac)
+  SUB_TEXT_SENSOR(mac_address)
   SUB_TEXT_SENSOR(version)
 #endif
 #ifdef USE_NUMBER

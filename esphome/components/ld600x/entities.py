@@ -220,7 +220,7 @@ async def binary_sensor_to_code(config: ConfigType, hub_id_key: str) -> None:
     hub = await cg.get_variable(config[hub_id_key])
 
     sensors = binary_sensor.sub_binary_sensors(config, hub=hub)
-    await sensors(CONF_TARGET, hub.set_presence_binary_sensor)
+    await sensors(CONF_TARGET)
     await sensors.indexed(_TARGET_KEYS, prefix="target_presence")
     await sensors.indexed(_DETECTION_AREA_KEYS, prefix="area_presence")
 
@@ -330,7 +330,6 @@ async def number_to_code(config: ConfigType, hub_id_key: str) -> SubEntities:
     # 0x0205 is a uint32 of ms with no documented maximum; cap it at a minute
     await numbers(
         CONF_LOW_POWER_SLEEP_TIME,
-        hub.set_low_power_sleep_number,
         min_value=0,
         max_value=60000,
         step=100,
@@ -395,7 +394,6 @@ async def select_to_code(
     )
     await selects(
         CONF_INSTALLATION_MODE,
-        hub.set_installation_select,
         options=["top", "side"],
         **SELECT_CONTROL,
     )

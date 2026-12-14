@@ -164,20 +164,23 @@ async def to_code(config: ConfigType) -> None:
     var = await modbus.new_modbus_client_component(config)
 
     sensors = sensor.sub_sensors(config, hub=var)
-    await sensors.each(CONF_FREQUENCY, CONF_ACTIVE_POWER, CONF_REACTIVE_POWER)
-    await sensors(CONF_ENERGY_PRODUCTION_DAY, var.set_today_production_sensor)
     await sensors.each(
+        CONF_FREQUENCY,
+        CONF_ACTIVE_POWER,
+        CONF_REACTIVE_POWER,
+        CONF_ENERGY_PRODUCTION_DAY,
         CONF_TOTAL_ENERGY_PRODUCTION,
         CONF_TOTAL_GENERATION_TIME,
         CONF_TODAY_GENERATION_TIME,
         CONF_INVERTER_MODULE_TEMP,
         CONF_INVERTER_INNER_TEMP,
         CONF_INVERTER_BUS_VOLTAGE,
+        CONF_INSULATION_OF_PV_N_TO_GROUND,
+        CONF_GFCI_VALUE,
+        CONF_DCI_OF_R,
+        CONF_DCI_OF_S,
+        CONF_DCI_OF_T,
     )
-    await sensors(
-        CONF_INSULATION_OF_PV_N_TO_GROUND, var.set_insulation_pv_n_to_ground_sensor
-    )
-    await sensors.each(CONF_GFCI_VALUE, CONF_DCI_OF_R, CONF_DCI_OF_S, CONF_DCI_OF_T)
 
     await sensors.indexed(PHASES, *PHASE_SENSORS)
     # Configured order, so a filter can use a sibling PV sensor written above it
