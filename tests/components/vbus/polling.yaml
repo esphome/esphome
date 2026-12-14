@@ -1,7 +1,7 @@
 vbus:
   id: polling_bus
   transmit:
-    destination: 0x2211
+    grant_source: 0x2211
     transactions:
       polling:
         value_ids: [1, 2, 3]

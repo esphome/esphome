@@ -98,7 +98,7 @@ void VBusTransactions::finish_(TransactionStatus status, uint32_t value) {
 void VBusTransactions::on_datagram_(uint16_t command, uint16_t source, uint16_t destination, uint16_t value_id,
                                     uint32_t value) {
   if (!this->is_busy() || this->phase_ == Phase::PHASE_VERIFY_SEND || command != 0x0100 ||
-      source != this->transmitter_->get_destination() || destination != this->transmitter_->get_source() ||
+      source != this->transmitter_->get_active_grant_source() || destination != this->transmitter_->get_source() ||
       value_id != this->value_id_ || !this->transmitter_->owns_bus(this->grant_id_))
     return;
   const uint32_t elapsed = App.get_loop_component_start_time() - this->phase_at_;
@@ -109,6 +109,7 @@ void VBusTransactions::on_datagram_(uint16_t command, uint16_t source, uint16_t 
   if (elapsed < FRAME_TIME_MS)
     return;
   if (this->phase_ == Phase::PHASE_WRITE_ACK) {
+    // Leave RX before sending the readback. The ACK alone does not confirm the value.
     this->phase_ = Phase::PHASE_VERIFY_SEND;
     this->phase_at_ = App.get_loop_component_start_time();
   } else {
