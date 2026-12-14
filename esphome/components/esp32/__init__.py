@@ -754,12 +754,17 @@ def set_core_data(config):
     core_key_esp32[KEY_SRC_CMAKE] = []
     core_key_esp32[KEY_IDF_EXTRA_TARGETS] = set()
     core_key_esp32[KEY_TASK_WDT_TIMEOUT_MS] = _effective_task_wdt_timeout_ms(config)
-    core_key_esp32[KEY_EXECUTE_FROM_PSRAM] = conf[CONF_ADVANCED][
-        CONF_EXECUTE_FROM_PSRAM
-    ]
-    core_key_esp32[KEY_LWIP_TCPIP_CORE_LOCKING] = conf[CONF_ADVANCED][
-        CONF_ENABLE_LWIP_TCPIP_CORE_LOCKING
-    ]
+    advanced = conf[CONF_ADVANCED]
+    core_key_esp32[KEY_EXECUTE_FROM_PSRAM] = advanced[CONF_EXECUTE_FROM_PSRAM]
+    # A user sdkconfig_options value wins over the advanced option, as in to_code
+    core_locking = _sdkconfig_bool(
+        conf[CONF_SDKCONFIG_OPTIONS], "CONFIG_LWIP_TCPIP_CORE_LOCKING"
+    )
+    core_key_esp32[KEY_LWIP_TCPIP_CORE_LOCKING] = (
+        advanced[CONF_ENABLE_LWIP_TCPIP_CORE_LOCKING]
+        if core_locking is None
+        else core_locking
+    )
 
     return config
 
@@ -969,7 +974,13 @@ def user_sdkconfig_bool(name: str) -> bool | None:
     None when it is unset or not ``y``/``n``, so callers keep the Kconfig default.
     For final validation only, as it reads the full config.
     """
-    options = fv.full_config.get()[DOMAIN][CONF_FRAMEWORK][CONF_SDKCONFIG_OPTIONS]
+    return _sdkconfig_bool(
+        fv.full_config.get()[DOMAIN][CONF_FRAMEWORK][CONF_SDKCONFIG_OPTIONS], name
+    )
+
+
+def _sdkconfig_bool(options: dict[str, str], name: str) -> bool | None:
+    """Return True for ``y``, False for ``n`` in any case, None otherwise."""
     return {"y": True, "n": False}.get(options.get(name, "").lower())
 
 
