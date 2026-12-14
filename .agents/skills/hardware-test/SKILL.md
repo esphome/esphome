@@ -357,6 +357,8 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
   link drop, restart loop with an OMR prefix sensor read over the API, meshcop check)
 - `ota_automations/` (OTA automation package for both OTA platforms, four case runner, repeated web upload runner and
   per case summary)
+- `ota_fault_proxy/` (TCP and UDP relay in front of a device's OTA port that holds replies, drops large datagrams,
+  closes or resets connections, `espota2` client and per upload runner)
 - `ota_relay/` (serial to TCP relay header with frame checks and an AP drop op, host side, fallback AP and network drop
   DUTs, upload runners timed to retries and drops, per drop and per upload summaries)
 - `ota_timing/` (OTA upload timer with deflate, raw and TCP modes, API build check, A/B runner and median summary,
