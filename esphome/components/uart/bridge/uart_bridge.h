@@ -33,19 +33,15 @@ class UARTBridgePipe final : public UARTSink {
   void set_from_kind(EndKind kind) { this->from_kind_ = kind; }
   void set_to_kind(EndKind kind) { this->to_kind_ = kind; }
   void setup();
-  bool poll() {
+  /// One pass; clock() gives the time in microseconds. True while the pipe holds bytes.
+  template<typename Clock> bool poll(Clock clock) {
     if (this->len_ == 0 && !this->cut_ && (this->from_pushes() || this->from_->available() == 0)) {
       this->fast_.stop();
       return false;
     }
-    this->send_(micros());
+    this->send_(clock());
     // Read the clock again: a blocking write can take most of the block's wire time.
-    return this->receive_(micros());
-  }
-  /// Like poll(), with the time given.
-  bool poll(const uint32_t &now_us) {
-    this->send_(now_us);
-    return this->receive_(now_us);
+    return this->receive_(clock());
   }
   bool needs_loop() const { return !this->from_pushes() || this->to_kind_ != EndKind::END_KIND_PUSHED; }
   bool from_pushes() const { return this->from_kind_ == EndKind::END_KIND_PUSHED; }

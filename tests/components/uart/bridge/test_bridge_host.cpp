@@ -98,6 +98,11 @@ struct WakeGuard {
   const UARTBridgePipe *pipe;
 };
 
+// A pass at now_us. It is read again after the send, so a destination whose write moves the clock on is seen.
+static bool poll_at(UARTBridgePipe &pipe, const uint32_t &now_us) {
+  return pipe.poll([&now_us] { return now_us; });
+}
+
 // Whether the pipe has a wake timer armed. It takes the timer away; the pipe arms it again once its deadline changes.
 static bool take_wake(const UARTBridgePipe &pipe) { return App.scheduler.cancel_timeout(&pipe); }
 
@@ -189,15 +194,15 @@ TEST(UARTBridge, BlockLeavesOnlyAfterTheFrameGap) {
     auto &[a, b, pipe] = link;
     EXPECT_EQ(pipe.frame_gap_us(), c.gap_us);
     a.receive(c.first);
-    EXPECT_TRUE(pipe.poll(0));
+    EXPECT_TRUE(poll_at(pipe, 0));
     if (c.second != 0) {
-      pipe.poll(c.pause_us);
+      poll_at(pipe, c.pause_us);
       a.receive(c.second, static_cast<uint8_t>(c.first));
-      pipe.poll(c.pause_us);
+      poll_at(pipe, c.pause_us);
     }
-    EXPECT_TRUE(pipe.poll(c.pause_us + c.gap_us - 1));
+    EXPECT_TRUE(poll_at(pipe, c.pause_us + c.gap_us - 1));
     EXPECT_TRUE(b.writes.empty());
-    EXPECT_FALSE(pipe.poll(c.pause_us + c.gap_us));
+    EXPECT_FALSE(poll_at(pipe, c.pause_us + c.gap_us));
     ASSERT_EQ(b.writes.size(), 1u);
     EXPECT_EQ(b.writes[0], frame(c.first + c.second));
   }
@@ -207,13 +212,13 @@ TEST(UARTBridge, IdlePassOnlyAsksForBytes) {
   const uint8_t before = FastLoopRequests::count();
   Link<> link(9600, 9600, FROM_WIRE);
   auto &[a, b, pipe] = link;
-  EXPECT_FALSE(pipe.poll());
+  EXPECT_FALSE(pipe.poll(micros));
   a.receive(8);
-  EXPECT_TRUE(pipe.poll());
+  EXPECT_TRUE(pipe.poll(micros));
   EXPECT_EQ(a.available(), 0u);
   EXPECT_TRUE(b.writes.empty());
   // After the gap the block leaves and the fast loop is released.
-  EXPECT_FALSE(pipe.poll(micros() + GAP_9600_US));
+  EXPECT_FALSE(poll_at(pipe, micros() + GAP_9600_US));
   EXPECT_EQ(b.joined(), frame(8));
   EXPECT_EQ(FastLoopRequests::count(), before);
 }
@@ -223,11 +228,11 @@ TEST(UARTBridge, FullBlockLeavesWithoutWaiting) {
   auto &[a, b, pipe] = link;
   b.room = 1024;
   a.receive(300);
-  pipe.poll(0);
+  poll_at(pipe, 0);
   ASSERT_EQ(b.writes.size(), 1u);
   EXPECT_EQ(b.writes[0].size(), UARTBridgePipe::BLOCK_SIZE);
-  pipe.poll(1);
-  pipe.poll(1 + GAP_9600_US);
+  poll_at(pipe, 1);
+  poll_at(pipe, 1 + GAP_9600_US);
   ASSERT_EQ(b.writes.size(), 2u);
   EXPECT_EQ(b.writes[1].size(), 300 - UARTBridgePipe::BLOCK_SIZE);
   EXPECT_EQ(b.joined(), frame(300));
@@ -245,11 +250,11 @@ TEST(UARTBridge, FullDriverBatchWaitsForTheRestOfTheFrame) {
   a.receive(8);
   uint32_t t = 0;
   for (; t < 10937; t += 100) {
-    pipe.poll(t);
+    poll_at(pipe, t);
   }
   EXPECT_TRUE(b.writes.empty());
   a.receive(8, 8);
-  while (pipe.poll(t)) {
+  while (poll_at(pipe, t)) {
     t += 100;
   }
   ASSERT_EQ(b.writes.size(), 1u);
@@ -260,14 +265,14 @@ TEST(UARTBridge, DestinationWithoutBaudRateGetsTheWholeBlock) {
   Link<> link(9600, 0, FROM_WIRE | TO_WIRE);
   auto &[a, b, pipe] = link;
   a.receive(20);
-  pipe.poll(0);
-  pipe.poll(GAP_9600_US);
+  poll_at(pipe, 0);
+  poll_at(pipe, GAP_9600_US);
   ASSERT_EQ(b.writes.size(), 1u);
   EXPECT_EQ(b.writes[0], frame(20));
   // Nothing to time on it, so the next block does not wait.
   a.receive(4, 20);
-  pipe.poll(GAP_9600_US + 1);
-  pipe.poll(2 * GAP_9600_US + 1);
+  poll_at(pipe, GAP_9600_US + 1);
+  poll_at(pipe, 2 * GAP_9600_US + 1);
   EXPECT_EQ(b.writes.size(), 2u);
 }
 
@@ -275,8 +280,8 @@ TEST(UARTBridge, UnknownRoomTakesTheWholeBlockInOneWrite) {
   Link<> link(115200, 115200, FROM_WIRE | TO_WIRE);
   auto &[a, b, pipe] = link;
   a.receive(200);
-  pipe.poll(0);
-  EXPECT_FALSE(pipe.poll(MIN_GAP_US));
+  poll_at(pipe, 0);
+  EXPECT_FALSE(poll_at(pipe, MIN_GAP_US));
   ASSERT_EQ(b.writes.size(), 1u);
   EXPECT_EQ(b.writes[0], frame(200));
 }
@@ -287,21 +292,21 @@ TEST(UARTBridge, SmallRoomFeedsTheRestOnLaterPasses) {
   auto &[a, b, pipe] = link;
   b.room = 100;
   a.receive(200);
-  pipe.poll(0);
-  pipe.poll(GAP_9600_US);
+  poll_at(pipe, 0);
+  poll_at(pipe, GAP_9600_US);
   ASSERT_EQ(b.writes.size(), 1u);
   EXPECT_EQ(b.writes[0].size(), 100u);
   // The next frame stays in the source until this one is out.
   a.receive(4, 0xF0);
   b.room = 0;
-  EXPECT_TRUE(pipe.poll(GAP_9600_US + 1));
+  EXPECT_TRUE(poll_at(pipe, GAP_9600_US + 1));
   EXPECT_EQ(a.available(), 4u);
   b.room = 100;
-  pipe.poll(GAP_9600_US + 2);
+  poll_at(pipe, GAP_9600_US + 2);
   EXPECT_EQ(b.joined(), frame(200));
   EXPECT_EQ(a.available(), 0u);
   // The next frame leaves after its own gap and the fast loop is released.
-  EXPECT_FALSE(pipe.poll(GAP_9600_US + 2 + GAP_9600_US));
+  EXPECT_FALSE(poll_at(pipe, GAP_9600_US + 2 + GAP_9600_US));
   EXPECT_EQ(b.writes.back(), frame(4, 0xF0));
   EXPECT_EQ(FastLoopRequests::count(), before);
 }
@@ -317,10 +322,10 @@ TEST(UARTBridge, HardwareDestinationKeepsAFrameGapBetweenBlocks) {
     for (int k = 0; k < 30; k++) {
       t += 100;
       b.clock_us = t;
-      pipe.poll(t);
+      poll_at(pipe, t);
     }
   }
-  while (pipe.poll(t)) {
+  while (poll_at(pipe, t)) {
     t += 100;
     b.clock_us = t;
   }
@@ -341,13 +346,13 @@ TEST(UARTBridge, StreamCutIntoBlocksKeepsUpWithTheLine) {
   for (int k = 0; k < 3; k++) {
     a.receive(UARTBridgePipe::BLOCK_SIZE, static_cast<uint8_t>(k));
     b.clock_us = t;
-    pipe.poll(t);
+    poll_at(pipe, t);
     ASSERT_EQ(b.writes.size(), static_cast<size_t>(k + 1));
     EXPECT_EQ(b.write_us[k], t);
     t += block_us;
   }
   // No fourth block comes: after a frame gap of quiet the stream has ended, and the fast loop is released.
-  pipe.poll(t);
+  poll_at(pipe, t);
   EXPECT_EQ(FastLoopRequests::count(), before);
 }
 
@@ -363,19 +368,19 @@ TEST(UARTBridge, WaitForTheLineArmsATimerInsteadOfTheFastLoop) {
   a.inject_rx(second.data(), second.size());
   b.room = SIZE_MAX;
   const uint32_t start = 1000000;
-  EXPECT_TRUE(pipe.poll(start));
+  EXPECT_TRUE(poll_at(pipe, start));
   ASSERT_EQ(b.writes.size(), 1u);
   // 200 characters are on the wire for 208334 us: the second block waits on a timer, the loop never runs fast.
   const uint32_t hold = 208334 + GAP_9600_US;
   EXPECT_EQ(FastLoopRequests::count(), before);
   EXPECT_TRUE(take_wake(pipe));
   // The deadline has not changed, so later passes leave the timer as it is.
-  EXPECT_TRUE(pipe.poll(start + 1000));
-  EXPECT_TRUE(pipe.poll(start + hold - 1));
+  EXPECT_TRUE(poll_at(pipe, start + 1000));
+  EXPECT_TRUE(poll_at(pipe, start + hold - 1));
   EXPECT_FALSE(take_wake(pipe));
   EXPECT_EQ(FastLoopRequests::count(), before);
   EXPECT_EQ(b.writes.size(), 1u);
-  EXPECT_FALSE(pipe.poll(start + hold));
+  EXPECT_FALSE(poll_at(pipe, start + hold));
   ASSERT_EQ(b.writes.size(), 2u);
   EXPECT_FALSE(take_wake(pipe));
   EXPECT_EQ(FastLoopRequests::count(), before);
@@ -392,8 +397,8 @@ TEST(UARTBridge, TimerWithItsDeadlineOnZeroIsCancelledToo) {
   b.room = SIZE_MAX;
   const uint32_t hold = 208334 + GAP_9600_US;
   const uint32_t start = 0u - hold;
-  EXPECT_TRUE(pipe.poll(start));
-  EXPECT_FALSE(pipe.poll(start + hold));
+  EXPECT_TRUE(poll_at(pipe, start));
+  EXPECT_FALSE(poll_at(pipe, start + hold));
   ASSERT_EQ(b.writes.size(), 2u);
   EXPECT_FALSE(take_wake(pipe));
 }
@@ -402,20 +407,20 @@ TEST(UARTBridge, FastLoopRunsOnlyWhileAFrameComesIn) {
   const uint8_t before = FastLoopRequests::count();
   Link<> link(9600, 9600, FROM_WIRE | TO_WIRE, 128);
   auto &[a, b, pipe] = link;
-  EXPECT_FALSE(pipe.poll(0));
+  EXPECT_FALSE(poll_at(pipe, 0));
   EXPECT_EQ(FastLoopRequests::count(), before);
   a.receive(8);
-  EXPECT_TRUE(pipe.poll(0));
+  EXPECT_TRUE(poll_at(pipe, 0));
   EXPECT_EQ(FastLoopRequests::count(), before + 1);
   EXPECT_FALSE(take_wake(pipe));
-  EXPECT_TRUE(pipe.poll(GAP_9600_US - 1));
+  EXPECT_TRUE(poll_at(pipe, GAP_9600_US - 1));
   EXPECT_EQ(FastLoopRequests::count(), before + 1);
   // The frame is out in one write and nothing waits: no fast loop, no timer.
-  EXPECT_FALSE(pipe.poll(GAP_9600_US));
+  EXPECT_FALSE(poll_at(pipe, GAP_9600_US));
   ASSERT_EQ(b.writes.size(), 1u);
   EXPECT_EQ(FastLoopRequests::count(), before);
   EXPECT_FALSE(take_wake(pipe));
-  EXPECT_FALSE(pipe.poll(GAP_9600_US + 1));
+  EXPECT_FALSE(poll_at(pipe, GAP_9600_US + 1));
   EXPECT_EQ(FastLoopRequests::count(), before);
   EXPECT_FALSE(take_wake(pipe));
 }
@@ -451,18 +456,18 @@ TEST(UARTBridge, TimerDelayIsTheWaitRoundedUp) {
       auto &[a, b, pipe] = link;
       const uint32_t gap_us = pipe.frame_gap_us();
       a.receive(c.first);
-      pipe.poll(0);
+      poll_at(pipe, 0);
       uint32_t t = gap_us;
       if (c.first < c.room) {
-        pipe.poll(t);
+        poll_at(pipe, t);
         ASSERT_EQ(b.writes.size(), 1u);
         a.receive(4, 0x80);
         t += c.second_at_us;
-        pipe.poll(t);
+        poll_at(pipe, t);
         t += gap_us;
       }
       const uint32_t armed_ms = millis();
-      pipe.poll(t);
+      poll_at(pipe, t);
       App.scheduler.process_to_add();
       const auto next = App.scheduler.next_schedule_in(armed_ms);
       const bool same_ms = millis() == armed_ms;
@@ -521,14 +526,14 @@ TEST(UARTBridge, SecondPushIsItsOwnBlockAfterTheGap) {
   a.inject_rx(request.data(), request.size());
   b.room = 128;
   const uint32_t start = 1000000;
-  EXPECT_TRUE(pipe.poll(start));
+  EXPECT_TRUE(poll_at(pipe, start));
   ASSERT_EQ(b.writes.size(), 1u);
   EXPECT_EQ(b.writes[0], broadcast);
   // 13 characters are on the wire for 13542 us.
   const uint32_t hold = 13542 + GAP_9600_US;
-  EXPECT_TRUE(pipe.poll(start + hold - 1));
+  EXPECT_TRUE(poll_at(pipe, start + hold - 1));
   EXPECT_EQ(b.writes.size(), 1u);
-  EXPECT_FALSE(pipe.poll(start + hold));
+  EXPECT_FALSE(poll_at(pipe, start + hold));
   ASSERT_EQ(b.writes.size(), 2u);
   EXPECT_EQ(b.writes[1], request);
 }
@@ -546,7 +551,7 @@ TEST(UARTBridge, PushThatDoesNotFitIsDroppedWhole) {
   // A fourth one while the third waits behind the first.
   a.inject_rx(second.data(), 1);
   b.room = SIZE_MAX;
-  for (uint32_t t = 0; pipe.poll(t); t++) {
+  for (uint32_t t = 0; poll_at(pipe, t); t++) {
   }
   std::vector<uint8_t> want(first);
   want.insert(want.end(), third.begin(), third.end());
@@ -568,7 +573,7 @@ TEST(UARTBridge, PushThatFinishesThePendingBlockStopsTheTimer) {
   const auto second = frame(5, 10);
   a.inject_rx(second.data(), second.size());
   for (int i = 0; i < 5; i++) {
-    pipe.poll();
+    pipe.poll(micros);
   }
   EXPECT_EQ(b.joined(), frame(15));
   EXPECT_EQ(FastLoopRequests::count(), before);
@@ -584,7 +589,7 @@ TEST(UARTBridge, DestinationNotConnectedDropsAndReleasesTheLoop) {
   b.room = 0;
   a.receive(8);
   for (uint32_t t = 0; t < 100000; t += 1000) {
-    pipe.poll(t);
+    poll_at(pipe, t);
   }
   EXPECT_EQ(a.available(), 0u);
   EXPECT_TRUE(b.writes.empty());
@@ -593,8 +598,8 @@ TEST(UARTBridge, DestinationNotConnectedDropsAndReleasesTheLoop) {
   b.connected = true;
   b.room = SIZE_MAX;
   a.receive(4, 0x40);
-  pipe.poll(100000);
-  pipe.poll(100000 + GAP_9600_US);
+  poll_at(pipe, 100000);
+  poll_at(pipe, 100000 + GAP_9600_US);
   EXPECT_EQ(b.joined(), frame(4, 0x40));
 }
 
@@ -605,15 +610,15 @@ TEST(UARTBridge, DropAfterAPartialWriteCountsOnlyTheUnsentBytes) {
     auto &[a, b, pipe] = link;
     b.room = 100;
     a.receive(200);
-    pipe.poll(0);
-    pipe.poll(GAP_9600_US);
+    poll_at(pipe, 0);
+    poll_at(pipe, GAP_9600_US);
     ASSERT_EQ(b.joined().size(), 100u);
     // The rest is dropped: at once for a destination that went away, after a second for one that stays full.
     b.connected = connected;
     b.room = 0;
     const std::string logs = capture_logs([&] {
       for (uint32_t t = GAP_9600_US + 1000; t < GAP_9600_US + 2000000; t += 1000) {
-        pipe.poll(t);
+        poll_at(pipe, t);
       }
     });
     const char *why = connected ? "Destination stalled" : "Destination not connected";
@@ -629,11 +634,11 @@ TEST(UARTBridge, PushForADestinationThatIsNotConnectedIsDropped) {
   b.room = 0;
   const auto request = frame(8);
   a.inject_rx(request.data(), request.size());
-  EXPECT_FALSE(pipe.poll(0));
+  EXPECT_FALSE(poll_at(pipe, 0));
   EXPECT_EQ(FastLoopRequests::count(), before);
   b.connected = true;
   b.room = SIZE_MAX;
-  EXPECT_FALSE(pipe.poll(1));
+  EXPECT_FALSE(poll_at(pipe, 1));
   EXPECT_TRUE(b.writes.empty());
 }
 
@@ -655,7 +660,7 @@ TEST(UARTBridge, HeldBackDropsAreCountedInTheNextWarning) {
   b.connected = false;
   const auto drop = [&](size_t len) {
     a.receive(len);
-    return capture_logs([&] { pipe.poll(0); });
+    return capture_logs([&] { poll_at(pipe, 0); });
   };
   const uint32_t start_ms = App.get_loop_component_start_time();
   at_loop_ms(start_ms, [&] {
@@ -688,7 +693,7 @@ TEST(UARTBridge, FailedSourceReadIsReportedWithoutCountingBytesAsDropped) {
     b.connected = connected;
     a.receive(8);
     a.read_fails = true;
-    const std::string logs = capture_logs([&] { pipe.poll(0); });
+    const std::string logs = capture_logs([&] { poll_at(pipe, 0); });
     EXPECT_NE(logs.find("Source read failed"), std::string::npos) << logs;
     // The bytes are still in the driver, so they are not reported as lost.
     EXPECT_EQ(logs.find("dropped"), std::string::npos) << logs;
@@ -702,10 +707,10 @@ TEST(UARTBridge, SourceReadRecoversAfterFailure) {
   auto &[a, b, pipe] = link;
   a.receive(8);
   a.read_fails = true;
-  pipe.poll(0);
+  poll_at(pipe, 0);
   a.read_fails = false;
-  pipe.poll(1);
-  pipe.poll(1 + GAP_9600_US);
+  poll_at(pipe, 1);
+  poll_at(pipe, 1 + GAP_9600_US);
   EXPECT_EQ(b.joined(), frame(8));
 }
 
@@ -715,10 +720,10 @@ TEST(UARTBridge, SourceIsDrainedAfterFailureWhileDestinationNotConnected) {
   b.connected = false;
   a.receive(8);
   a.read_fails = true;
-  pipe.poll(0);
+  poll_at(pipe, 0);
   EXPECT_EQ(a.rx.size(), 8u);
   a.read_fails = false;
-  pipe.poll(1);
+  poll_at(pipe, 1);
   EXPECT_EQ(a.rx.size(), 0u);
   EXPECT_TRUE(b.writes.empty());
 }
@@ -739,22 +744,22 @@ TEST(UARTBridge, DestinationThatTakesNothingIsDroppedAfterASecond) {
   Link<> link(9600, 9600, FROM_WIRE | TO_WIRE, 0);
   auto &[a, b, pipe] = link;
   a.receive(8);
-  pipe.poll(0);
+  poll_at(pipe, 0);
   // A FIFO that is full for a moment is retried on a timer; after 20 ms without room only the normal passes do.
-  EXPECT_TRUE(pipe.poll(CHUNKED_GAP_US));
+  EXPECT_TRUE(poll_at(pipe, CHUNKED_GAP_US));
   EXPECT_EQ(FastLoopRequests::count(), before);
   EXPECT_TRUE(take_wake(pipe));
-  EXPECT_TRUE(pipe.poll(CHUNKED_GAP_US + 20000));
+  EXPECT_TRUE(poll_at(pipe, CHUNKED_GAP_US + 20000));
   EXPECT_EQ(FastLoopRequests::count(), before);
   EXPECT_FALSE(take_wake(pipe));
   a.receive(4, 0x40);
-  EXPECT_TRUE(pipe.poll(CHUNKED_GAP_US + 999999));
+  EXPECT_TRUE(poll_at(pipe, CHUNKED_GAP_US + 999999));
   EXPECT_EQ(a.available(), 4u);
-  EXPECT_FALSE(pipe.poll(CHUNKED_GAP_US + 1000000));
+  EXPECT_FALSE(poll_at(pipe, CHUNKED_GAP_US + 1000000));
   // The source is read again; the dropped block never goes out.
   b.room = SIZE_MAX;
-  pipe.poll(2000000);
-  pipe.poll(2000000 + CHUNKED_GAP_US);
+  poll_at(pipe, 2000000);
+  poll_at(pipe, 2000000 + CHUNKED_GAP_US);
   EXPECT_EQ(b.joined(), frame(4, 0x40));
 }
 
@@ -782,17 +787,17 @@ TEST(UARTBridge, BytesThatArriveDuringABlockingWriteAreTimedFromItsEnd) {
   a.receive(8);
   b.source = &a;
   b.last_byte = 7;
-  pipe.poll(0);
-  pipe.poll(GAP_9600_US);
+  poll_at(pipe, 0);
+  poll_at(pipe, GAP_9600_US);
   ASSERT_EQ(b.source, nullptr);
   // The write took 6 ms. The three bytes that arrived meanwhile are seen on the next pass and timed from there.
   const uint32_t end = GAP_9600_US + 6000;
-  pipe.poll(end);
-  pipe.poll(end + GAP_9600_US - 1);
+  poll_at(pipe, end);
+  poll_at(pipe, end + GAP_9600_US - 1);
   ASSERT_EQ(b.joined(), frame(8));
   a.receive(5, 0x83);
-  pipe.poll(end + GAP_9600_US - 1);
-  pipe.poll(end + 2 * GAP_9600_US - 1);
+  poll_at(pipe, end + GAP_9600_US - 1);
+  poll_at(pipe, end + 2 * GAP_9600_US - 1);
   EXPECT_EQ(b.writes.back(), frame(8, 0x80));
 }
 
@@ -800,8 +805,8 @@ TEST(UARTBridge, PolledSourceGivesAVirtualDestinationTheWholeBlock) {
   Link<WireUart, VirtualEnd> link(9600, 0, FROM_WIRE);
   auto &[a, b, pipe] = link;
   a.receive(209);
-  pipe.poll(0);
-  pipe.poll(GAP_9600_US);
+  poll_at(pipe, 0);
+  poll_at(pipe, GAP_9600_US);
   ASSERT_EQ(b.writes.size(), 1u);
   EXPECT_EQ(b.writes[0], frame(209));
 }
@@ -860,7 +865,7 @@ static void play(UARTBridgePipe &pipe, WireUart &a, WireUart &b, const std::vect
       a.rx.push_back(bytes[next]);
     }
     b.clock_us = now;
-    pipe.poll(now);
+    poll_at(pipe, now);
   }
 }
 
@@ -953,7 +958,7 @@ TEST(UARTBridge, FramesAtTheModbusGapStayApartAtTwelveHundredBaud) {
         a.rx.push_back(bytes[next]);
       }
       b.clock_us = now;
-      pipe.poll(now);
+      poll_at(pipe, now);
     }
     EXPECT_EQ(sizes(b.writes), (std::vector<size_t>{8, 8}));
     EXPECT_EQ(b.joined(), bytes);
@@ -1048,9 +1053,9 @@ class Rp2040Line : public WireUart {
 
 // One loop pass: both directions are polled as UARTBridge::loop() does, then other components take pass_us.
 static void loop_pass(UARTBridgePipe &ab, UARTBridgePipe *ba, uint32_t &clock_us, uint32_t pass_us = PASS_US) {
-  ab.poll(clock_us);
+  poll_at(ab, clock_us);
   if (ba != nullptr) {
-    ba->poll(clock_us);
+    poll_at(*ba, clock_us);
   }
   clock_us += pass_us;
 }
@@ -1116,7 +1121,7 @@ TEST(UARTBridge, PushedBlockGoesOutWholeToALineThatCannotReportItsRoom) {
   ASSERT_FALSE(b.writes.empty());
   EXPECT_EQ(b.writes[0], first);
   // The second block waits for the line and a frame gap: 256 characters of 87 us, then 1750 us.
-  for (uint32_t t = 1000000; pipe.poll(t) && t < 2000000; t += PASS_US) {
+  for (uint32_t t = 1000000; poll_at(pipe, t) && t < 2000000; t += PASS_US) {
   }
   std::vector<uint8_t> both(first);
   both.insert(both.end(), second.begin(), second.end());

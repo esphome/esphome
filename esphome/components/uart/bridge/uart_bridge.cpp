@@ -185,7 +185,7 @@ void UARTBridgePipe::wake_after_(uint32_t now_us, uint32_t wait_us) {
   // send_() checks the wait again and the next pass arms the rest.
   App.scheduler.set_timeout(this, (wait_us + 999) / 1000, [this]() {
     this->wake_at_us_ = 0;
-    this->poll();
+    this->poll(micros);
   });
 }
 
@@ -344,7 +344,7 @@ void UARTBridge::setup() {
 
 void UARTBridge::loop() {
   for (auto &pipe : this->pipes_) {
-    pipe.poll();
+    pipe.poll(micros);
   }
 }
 
