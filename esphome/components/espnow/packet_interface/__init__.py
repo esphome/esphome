@@ -76,14 +76,13 @@ CONFIG_SCHEMA = cv.All(
 )
 
 
-def _validate_packet_size(config: ConfigType) -> ConfigType:
+def _validate_packet_size(config: ConfigType) -> None:
     payload = fv.full_config.get()[ESPNOW_DOMAIN][CONF_MAX_PAYLOAD_SIZE]
     if config[CONF_MAX_PACKET_SIZE] > payload:
         raise cv.Invalid(
             f"Must not be larger than the espnow {CONF_MAX_PAYLOAD_SIZE} of {payload}",
             path=[CONF_MAX_PACKET_SIZE],
         )
-    return config
 
 
 FINAL_VALIDATE_SCHEMA = _validate_packet_size

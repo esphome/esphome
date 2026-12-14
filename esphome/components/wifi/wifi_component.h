@@ -3,6 +3,9 @@
 #include "esphome/core/defines.h"
 #ifdef USE_WIFI
 #include "esphome/components/network/ip_address.h"
+#ifdef USE_WIFI_BAND_MODE_SELECT
+#include "esphome/components/select/select.h"
+#endif
 #include "esphome/core/automation.h"
 #include "esphome/core/component.h"
 #include "esphome/core/helpers.h"
@@ -563,7 +566,11 @@ class WiFiComponent final : public Component {
   void set_min_auth_mode(WifiMinAuthMode min_auth_mode) { min_auth_mode_ = min_auth_mode; }
   void set_output_power(float output_power) { output_power_ = output_power; }
 #if defined(USE_ESP32) && defined(SOC_WIFI_SUPPORT_5G)
-  void set_band_mode(wifi_band_mode_t band_mode) { this->band_mode_ = band_mode; }
+  void set_band_mode(wifi_band_mode_t band_mode);
+  wifi_band_mode_t get_band_mode() const { return this->band_mode_; }
+#endif
+#ifdef USE_WIFI_BAND_MODE_SELECT
+  SUB_SELECT(band_mode)
 #endif
 #ifdef USE_WIFI_PHY_MODE
   void set_phy_mode(WiFi8266PhyMode phy_mode) { this->phy_mode_ = phy_mode; }

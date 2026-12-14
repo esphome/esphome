@@ -173,7 +173,7 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
 - `atm90e32_sim/` (fake ATM90E32 with per register access counts, three-hub scenario runner with malloc counts, ESP32-S3
   and ESP8266 wrappers, size configs)
 - `att_reorder/` (Read By Type reorder wrapper for the proxy, GATT servers, service reader, table, read and notify
-  check, runner)
+  check, runner, ESP-IDF sort patch)
 - `automation_trace/` (automation marker trace driver and runner)
 - `bk72xx_flash/` (flash readback with retries, per partition diff of two dumps)
 - `ble_adv_triggers/` (advertiser with six raw frames, ESP32 and BK72xx receivers with eleven triggers, runner and
@@ -190,8 +190,11 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
 - `ble_server_stack/` (esp32_ble_server retest configs with runtime service control and service growth inside
   `on_write`, Improv, direct and proxy GATT clients, flow runner)
 - `ble_terminate/` (proxy and peer configs, connect and disconnect driver, peer disconnect matcher, runner)
+- `ble_write_notify/` (logging GATT server peripheral, ble_client central with write, output and notify entities,
+  write_char and find_char_handle helper package, driver, counter and runner)
 - `bluedroid_hex_bench/` (Bluedroid hex parsing bench)
-- `bluedroid_mtu_recursion/` (central and peer configs for the queued MTU and execute write recursion, analyzer)
+- `bluedroid_mtu_recursion/` (central and peer configs for the queued MTU and execute write recursion, analyzer,
+  ESP-IDF dequeue patch)
 - `bluetooth_proxy_half_open/` (held GATT link after a half-open API session)
 - `bmi270_real/` (real BMI270 probe header, variants, runner and summaries)
 - `bmp390/` (config generator, probe and fault injection header, runner and stats)
@@ -199,9 +202,9 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
   on-device self test, burst client and drop counters, reports)
 - `canopen/` (CANopen SDO client suite header, client, server with slow objects and MCP2515 node configs, action paths
   package, bus check, two-board capture with a reset hold; `block_transfer/` SDO block transfer server objects,
-  raw-frame client with fault plans, config generator, two-board runner and result pairing) package, bus check,
-  two-board capture with a reset hold; `od_handlers/` OD handler and profile API test components, two-node configs and a
-  driver that holds node B on each `PHASE hold-b`)
+  raw-frame client with fault plans, config generator, two-board runner and result pairing; `od_handlers/` OD handler
+  and profile API test components, two-node configs and a driver that holds node B on each `PHASE hold-b`;
+  `slow_write/` stalling OD domain, python-canopen-like block download client and two-board runner)
 - `cc1101_long/` (long packet and lambda length driver for two CC1101 radios, begin_tx in packet mode, async serial OOK
   package and driver)
 - `cc1101_sleep/` (register and PATABLE snapshot header, sleep and setter checks)
@@ -210,11 +213,14 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
 - `climate_ir_fuzz/` (climate IR decoder fuzz for the C++ unit tests)
 - `climate_ir_loop/` (climate IR loopback over the API: step driver, frame splitter and comparer, one-pin loopback board
   packages for the ESP32 and the D1 mini, whirlpool per-model runner; `tables/` serial-only code table A/B with injected
-  frames; `fujitsu/` Fujitsu reference encoder, step plan and analyzer)
+  frames; `fujitsu/` Fujitsu reference encoder, step plan and analyzer; `gree/` Gree YAA1FB8 and iFeel reference
+  encoder, step plans, analyzer and host dump test)
 - `cover_triggers/` (cover trigger package generator with re-entry and benchmark covers, API driver, log normaliser and
   cycle summary)
 - `crash_report/` (crash buttons, report fetch over the API)
 - `crash_report/quiet_then_subscribe.py` (drains a crash record, then subscribes to logs only after N quiet reboots)
+- `crc16/` (crc16 and crc16be vector and timing header, modbus package on the USB bridge UART, modbus server
+  simulator with corrupted responses, reference values, published value matcher, load instruction lister)
 - `crc32/` (vector header and package)
 - `cse7766/` (API observer with ping, plug counter package, OTA/observe/reboot phase runner, per-entity summary, load
   wait, simulated chip with tagged cases, parser model and late-line recount)
@@ -235,7 +241,7 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
 - `esp8266_edges/` (GPIO edge logger and 8N1 decoder, `jsn_sr04t` probe and counters, I2C bus sniffer and decoder, SDA
   unstick, VL53L1X register logger)
 - `esp8266_flash_prefs/` (Wi-Fi scan versus flash erase repro, interrupt load during the flash sync, reset and restore
-  driver, API hold, crash, heap and pulse rate summaries)
+  driver, API hold, crash, heap, pulse rate and ping per minute summaries)
 - `esp8266_lock_load/` (DS18B20 search and one-pin IR DUTs with a busy-wait control, UDP and HTTP load, runner)
 - `esp_web_tools/` (esp-web-tools dialog in a real Chrome with a fake Web Serial bridged to a board, in-page dialog
   helpers, Wi-Fi, install and dashboard flows, device configs)
@@ -248,7 +254,11 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
 - `flac_stream_changes/` (speaker media player with no DAC, stream change driver, error and heap summary, frame deltas,
   on-device FLAC decode benchmark with ESP32 and S3 configs, flow runner, hash check and PR against base comparer)
 - `gatt_uuid/` (GATT UUID form server, lister and comparer through a proxy)
+- `genibus_sim/` (GENIBUS BLE pump simulator component with API fault modes, genibus_ble + grundfos_alpha master,
+  fault phase driver, window counts, merged timeline and fault timing from device millis)
 - `gpio_hold/` (ISR pin hold self test with ESP32 and S3 configs)
+- `gps_nmea/` (NMEA feeder writing scenarios into UART0 RX with expected values, GPSListener logging the parser's
+  values, field ages and load counters, epoch and opt-in field analyzers, no-fix SIM7670G recording)
 - `haier_hon/` (hOn air conditioner simulator on the USB bridge UART, config generator with run-time control method
   buttons, preset, airflow, hvac_action and alarm scenario driver and runner)
 - `hdmi_cec_slwf08/` (SLWF-08 base with a send_frame action, address poll and soak, TV-safe send cases, received frame
@@ -268,6 +278,7 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
 - `i2c_isr_fault/` (software INA219 with seeded faults on the master's own pads, bus package, runner and summary)
 - `i2c_recovery/` (wedge planting package with VL53L1X and Qwiic PIR files, ESP-IDF and RP2 recovery probes, scenario
   table)
+- `i2c_sim/drv2605/` (fake DRV2605L register file on a real I2C slave port of the same ESP32-S3, phases over resets)
 - `i2c_sim/pcm1863/` (fake PCM1863 register file with a transaction journal and reboot scenarios, API driver and runner)
 - `i2c_sim/rtc/` (fake DS1307, PCF8563, PCF85063 and BM8563 register files with a scripted check timeline, size A/B
   config)
@@ -315,6 +326,8 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
   codec timing, runner and summary)
 - `manual_ip/` (station and AP manual IP configs, DNS probe and runners)
 - `mcp23017/` (IOCON and INT test component, three interrupt wiring variants, runner)
+- `mcp2515_order/` (MCP2515 send order sender on a Pico with order checker and flood nodes, 10 kbit/s, SDO and TX
+  buffer pairs, three-board capture driver with a reset hold, runner)
 - `mcp251xfd/` (CAN FD loopback stream, queue, TX object, forced mode, chip reset and CS counter harness, package with
   loopback, CLASSIC window and bus-off configs, runner)
 - `mdns/` (unicast mDNS dump, hammer and latency)
@@ -329,6 +342,8 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
   `shutdown/` shutdown message runner and matcher, `disconnect_latency/` LibreTiny on_disconnect delay hook)
 - `mqtt/dns_boot/` (broker lookup at boot by hostname, IP, unresolvable name and no DNS server, broker restart and Wi-Fi
   drop runners, analyzers)
+- `mqtt/rx_queue/` (MQTT receive path monitor component and config for four chip families, PUBLISH-cutting proxy,
+  step driver, forced disconnect driver with its own broker, runner)
 - `mww_reload/` (S3-BOX-3 microWakeWord reload bench with on-device wake word WAVs, stream state peek header, driver,
   runner and per phase summary)
 - `npm1300/` (nPM1300 probe, every-entity and register dump configs, flash and capture runner)
@@ -338,12 +353,17 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
   runner)
 - `nrf_rescue/` (test-only external component that sends a failed nRF52 build back to the Adafruit bootloader and keeps
   a fault, stack and log record in flash, reader build, logger fatal hook patch, serial DFU and capture tools)
+- `nvs_prefs/` (ESP32-C3 NVS preferences config with every restored value size, page and entry accounting header,
+  button driver, restored value summary)
 - `online_image/` (server with prefixed misbehaviour cases, PNG, JPEG, BMP and QOI generators, API drivers, first pass
-  timer)
+  timer; `nonblocking/` URL switch, validator, periodic, heap and soak flows against a server with header and body
+  delays)
 - `openthread_race/` (border router restart race and Wi-Fi drop packages, ESP32-S31 Ethernet border router, PHY power
   link drop, restart loop with an OMR prefix sensor read over the API, meshcop check)
 - `ota_automations/` (OTA automation package for both OTA platforms, four case runner, repeated web upload runner and
   per case summary)
+- `ota_fault_proxy/` (TCP and UDP relay in front of a device's OTA port that holds replies, drops large datagrams,
+  closes or resets connections, `espota2` client and per upload runner)
 - `ota_relay/` (serial to TCP relay header with frame checks and an AP drop op, host side, fallback AP and network drop
   DUTs, upload runners timed to retries and drops, per drop and per upload summaries)
 - `ota_timing/` (OTA upload timer with deflate, raw and TCP modes, API build check, A/B runner and median summary,
@@ -352,11 +372,13 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
 - `pico_i2c_target/` (Pico 2 W BME280/BMP280 I2C target and DUT configs, runner)
 - `pio_probe/` (Pico 2 W PIO self-sampling probe, `color_correct/` colour correction cases, model and analyzer)
 - `prometheus/` (datetime metrics configs and driver)
+- `publish_bench/` (entity publish_state cycle benchmark package without network, per-boot runner and summary)
 - `pulse_counter/` (timer-driven burst, rate and glitch sequencer for pulse_counter and hlw8012 on ESP32, C3 and
   ESP8266, backend symbol check configs, runner)
 - `pwm_capture/` (RMT and PCNT period capture header, C6 config, API client with light transitions, runner and window
   totals)
-- `remote_base/` (loopback runner and API log decoder per sent frame)
+- `remote_base/` (loopback runner and API log decoder per sent frame; `denon/` and `keeloq/` serial-only frame
+  generators and analyzers run by `genrun.sh`)
 - `remote_base/pronto/`, `remote_base/hostharness/` and `remote_base/dumpall/` with `remote_base/ext/` and
   `remote_base/press.py` (Pronto dump A/B, host decode harness, every dumper over a saved corpus)
 - `rmt_budget/` (RMT channel and memory budget case generator, runner, verdict)
@@ -376,7 +398,9 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
 - `rtttl_edge_tap/` (note onset and release tap)
 - `scd30/` (SCD30 package, clock stretch timer, SDA unstick, runner and counts)
 - `sched_cb/` (scheduler callback test component: inline and boxed capture cases, cycle bench, soak with a worker task,
-  destructor-reschedules cases, per-platform configs and a summary)
+  destructor-reschedules cases, idle loop interval check, per-platform configs and a summary)
+- `sched_cb/burst/` (heap low-water monitor that samples inside scheduler callbacks, MQTT burst and worst-case
+  scheduler command driver, broker config, runner and per-step tables)
 - `sendspin_source/` (Sendspin source server with codec choice and client approval, bit-exact S3 loopback tone
   generator, frame checker, stats summary, runner and flasher)
 - `sensor_filters/` (every filter shape with a fixed input sequence, per-board packages and runner)
@@ -384,7 +408,7 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
 - `sigma_delta/` (sigma_delta pin density probe, sequence generator, analyzer, runner)
 - `signed_ota/` (C3 config with `verification_keys`, signing and CRC corruption script, OTA sequence runner)
 - `sim_buses/` (PCF8574 and HD44780, MAX7219, SPI spy, packet_interface and SN74HC165 simulators, status LED probe, fake
-  Home Assistant and wizard drivers)
+  Home Assistant and wizard drivers; `nor_flash_sim/` serial NOR flash chip with boot cases and a write replay)
 - `smp_udp_ota/` (SMP reset fault injector, OTA runner, per mode result check, MCUboot swap limit, running image check
   and slot blanking UF2, Thread device config)
 - `smt100_sim/` (SMT100 model on a virtual_uart with late, cut and malformed answers, loop state sampling, capture
@@ -424,8 +448,10 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
   configs, API capture)
 - `uart_tx_break/` (TX break cycle components for ESP32, ESP8266 and LibreTiny with their configs)
 - `udp/` (datagram recorder, `udp.write` payload checker and case driver)
-- `usb_audio/` (URL player; `idle_p4/` speaker IDLE and drain kit for the ESP32-P4 DEV-KIT host port with uac_host
-  stream op wraps, played-frame and padding logs, phase driver and analyzers)
+- `usb_audio/` (URL player, one-client Sendspin server, API volume hammer, macOS microphone recorder and tone
+  tracer; `i23322/` volume change stall repro with the instrumented speaker, case buttons, runners and summaries;
+  `idle_p4/` speaker IDLE and drain kit for the ESP32-P4 DEV-KIT host port with uac_host stream op wraps, played-frame
+  and padding logs, phase driver and analyzers)
 - `usb_cdc_acm/` (host driver, Zephyr driver probe)
 - `value_range/` (on_value_range sequence with a restart, runner)
 - `vl53l1x/` (speed sensor timeline package, range-to-speed checker)

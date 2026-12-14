@@ -23,7 +23,6 @@ class BedJetClimate final : public climate::Climate, public BedJetClient, public
   /* BedJetClient status update */
   void on_status(const BedjetStatusPacket *data) override;
   void on_bedjet_state(bool is_ready) override;
-  std::string describe() override;
 
   /** Sets the default strategy to use for climate::CLIMATE_MODE_HEAT. */
   void set_heating_mode(BedjetHeatMode mode) { this->heating_mode_ = mode; }

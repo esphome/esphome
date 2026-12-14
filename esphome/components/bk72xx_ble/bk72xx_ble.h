@@ -126,9 +126,11 @@ class BK72xxBLE final : public Component {
   esphome::EventPool<BLEScanReport, MAX_SCAN_REPORT_QUEUE_SIZE - 1> report_pool_;
   // Largest-to-smallest: padding only at the tail, absorbed by future byte fields.
   uint32_t last_advance_ms_{0};
-  uint32_t pending_since_ms_{0};          // bring-up budget anchor; refilled on request change
-  uint32_t teardown_since_ms_{0};         // unfinished teardown episode start; 0 = none
-  uint32_t teardown_stuck_log_ms_{0};     // last stuck-teardown ERROR; re-logged each TEARDOWN_STUCK_ERROR_MS
+  uint32_t pending_since_ms_{0};   // bring-up budget anchor; refilled on request change
+  uint32_t teardown_since_ms_{0};  // unfinished teardown episode start; 0 = none
+  // Stuck-teardown ERROR, re-logged each interval (stop also goes FAILED)
+  static constexpr uint32_t TEARDOWN_STUCK_ERROR_MS = 30000;
+  RateLimiter<TEARDOWN_STUCK_ERROR_MS> teardown_stuck_log_;
   int last_release_err_{0};               // SDK code of the episode's last failed release; 0 = none
   ScanParams requested_{};                // latched by scan_start()
   ScanParams applied_{};                  // last params we commanded; mismatch with requested_ restarts
