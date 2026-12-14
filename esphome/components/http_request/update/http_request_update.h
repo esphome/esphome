@@ -78,8 +78,11 @@ class HttpRequestUpdate final : public update::UpdateEntity,
   static constexpr uint32_t INITIAL_CHECK_INTERVAL_ID = 0;
 #ifdef USE_UPDATE_CLIENT_CHECK
   static constexpr uint32_t CLIENT_CHECK_ID = 1;  // no answer: ask the next checker, then download the manifest
-  static constexpr uint8_t CLIENT_CHECK_NOTES_ONLY = 0x80;  // in client_check_asked_: a timeout asks no one else
-  static constexpr uint8_t ALL_CHECKERS_ASKED = 0x7F;
+  // Flags in client_check_asked_ above the count of checkers asked
+  static constexpr uint8_t CLIENT_CHECK_NOTES_ONLY = 0x80;  // a timeout asks no one else
+  static constexpr uint8_t CLIENT_CHECK_RESTARTED = 0x40;   // the order of checkers was restarted once
+  static constexpr uint8_t CLIENT_CHECK_COUNT = 0x3F;
+  static constexpr uint8_t ALL_CHECKERS_ASKED = CLIENT_CHECK_COUNT;
 #endif
   void release_source_url_();
   /// One attempt of the initial check, every INITIAL_CHECK_INTERVAL_MS until the network is up

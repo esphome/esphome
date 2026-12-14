@@ -245,16 +245,24 @@ void HttpRequestUpdate::wait_for_answer_(uint32_t delay_ms) {
 }
 
 void HttpRequestUpdate::client_check_timed_out_() {
-  if (this->client_check_asked_ & CLIENT_CHECK_NOTES_ONLY) {
+  // A notes-only refresh downloads nothing, and an install that started needs no check
+  if ((this->client_check_asked_ & CLIENT_CHECK_NOTES_ONLY) || this->state_ == update::UPDATE_STATE_INSTALLING) {
     this->client_check_asked_ = 0;
     return;
   }
   // The next checker not asked yet for this check; once all were asked, the device downloads the manifest. After a
-  // checker left or moved in the client list, the count starts again.
-  if (api::global_api_server->update_checkers_moved() != this->client_check_moved_)
+  // checker left or moved in the client list the count starts again, once per check, so churn cannot hold it open.
+  bool restarted = (this->client_check_asked_ & CLIENT_CHECK_RESTARTED) != 0;
+  if (!restarted && api::global_api_server->update_checkers_moved() != this->client_check_moved_) {
     this->client_check_asked_ = 0;
-  if (!this->ask_checker_(this->client_check_asked_))
+    restarted = true;
+  }
+  if (!this->ask_checker_(this->client_check_asked_ & CLIENT_CHECK_COUNT)) {
     this->fetch_();
+    return;
+  }
+  if (restarted)
+    this->client_check_asked_ |= CLIENT_CHECK_RESTARTED;
 }
 #endif
 
