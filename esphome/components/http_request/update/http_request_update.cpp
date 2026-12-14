@@ -441,18 +441,20 @@ void HttpRequestUpdate::apply_check_(TaskResult *result) {
     this->defer([this]() { this->ota_parent_->flash(); });
     return;
   }
-  // A failed fetch, or nothing newer: the listeners resume, then the entity shows the error or its real state
+  // A failed fetch, or nothing newer: the entity shows the error and the state before the install, or its real
+  // state, once
+  if (error != nullptr) {
+    this->status_set_error(error);
+    if (install == Install::INSTALL_NONE)
+      return;
+    this->state_ = this->install_from_;
+    this->publish_state();
+  } else {
+    this->apply_();
+  }
+  // Then the listeners resume; the entity left INSTALLING above, so its own listener changes nothing
   if (install != Install::INSTALL_NONE)
     this->ota_parent_->abort_flash();
-  if (error != nullptr) {
-    if (install != Install::INSTALL_NONE) {
-      this->state_ = this->install_from_;  // the failed fetch found nothing, so the state before the install holds
-      this->publish_state();
-    }
-    this->status_set_error(error);
-    return;
-  }
-  this->apply_();
 }
 
 bool HttpRequestUpdate::update_offered_() const {
