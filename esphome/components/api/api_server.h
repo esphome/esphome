@@ -215,7 +215,8 @@ class APIServer final : public Component
     const char *attribute;  // nullptr means no attribute
     Callback<void(StringRef)> callback;
     bool once;
-    // strlen(entity_id), so a state is matched without measuring every entry; Home Assistant ids are at most 255 bytes
+    // strlen(entity_id), so a state is matched without measuring every entry; Home Assistant ids are at most 255 bytes.
+    // 0 once a get has called its callback: it matches no state and is not sent again
     uint16_t entity_id_len;
   };
   // The extra list is grown with a byte copy
@@ -247,8 +248,8 @@ class APIServer final : public Component
     // Counted subscriptions first, then the extra ones
     bool extra = this->state_sub_list_(false).empty();
     for (;; extra = true) {
-      std::span<const HomeAssistantStateSubscription> subs = this->state_sub_list_(extra);
-      for (const auto *it = subs.data(), *end = it + subs.size(); it != end; ++it) {
+      std::span<HomeAssistantStateSubscription> subs = this->state_sub_list_(extra);
+      for (auto *it = subs.data(), *end = it + subs.size(); it != end; ++it) {
         // A subscription without an attribute only takes states without one
         // The stored length rejects most entries without reading the entity id
         if (msg.entity_id.size() != it->entity_id_len ||
@@ -256,6 +257,9 @@ class APIServer final : public Component
             (it->attribute != nullptr ? msg.attribute != it->attribute : !msg.attribute.empty()))
           continue;
         const size_t pos = it - subs.data();
+        // Marked before the call, which may move the list
+        if (it->once)
+          it->entity_id_len = 0;
         it->callback.call(msg.state);
         // A callback may subscribe, which can move or grow the list
         subs = this->state_sub_list_(extra);
@@ -268,7 +272,7 @@ class APIServer final : public Component
   }
   /// The subscription at index in the order they are sent, or nullptr past the last one.
   /// Adding a subscription can move the list, so do not keep the pointer across one.
-  const HomeAssistantStateSubscription *get_state_sub(size_t index) const;
+  const HomeAssistantStateSubscription *get_state_sub(size_t index);
 #ifdef USE_API_WIZARD_LINKED_INPUTS
   /// Measure again the subscriptions whose entity id is this buffer, after the wizard wrote a new id into it.
   void update_state_subscription_entity_id(const char *entity_id);
@@ -359,7 +363,7 @@ class APIServer final : public Component
                                bool once);
   void add_extra_state_subscription_(const HomeAssistantStateSubscription &sub);
   // The counted subscriptions (none without a count), or the extra ones
-  ESPHOME_ALWAYS_INLINE std::span<const HomeAssistantStateSubscription> state_sub_list_(bool extra) const {
+  ESPHOME_ALWAYS_INLINE std::span<HomeAssistantStateSubscription> state_sub_list_(bool extra) {
     if (extra)
       return {this->extra_state_subs_, this->extra_state_sub_count_};
 #ifdef HOMEASSISTANT_STATE_SUBSCRIPTION_COUNT

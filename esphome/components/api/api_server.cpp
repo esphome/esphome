@@ -620,7 +620,7 @@ void APIServer::get_home_assistant_state(std::string entity_id, optional<std::st
       make_owned_state_subscription(std::move(entity_id), std::move(attribute), std::move(f), true));
 }
 
-const APIServer::HomeAssistantStateSubscription *APIServer::get_state_sub(size_t index) const {
+const APIServer::HomeAssistantStateSubscription *APIServer::get_state_sub(size_t index) {
   std::span<const HomeAssistantStateSubscription> counted = this->state_sub_list_(false);
   if (index < counted.size())
     return &counted[index];

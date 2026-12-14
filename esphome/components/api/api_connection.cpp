@@ -2713,13 +2713,11 @@ void APIConnection::process_state_subscriptions_() {
     this->state_subs_at_ = -1;
     return;
   }
-#ifdef USE_API_WIZARD_LINKED_INPUTS
-  // An entity id that is not set yet (a wizard input) has nothing to subscribe to; it is sent once it is set
-  if (it->entity_id[0] == '\0') {
+  // Skip a get that already ran, and a wizard input's entity id that is not set yet (it is sent once it is set)
+  if (it->entity_id_len == 0) {
     this->state_subs_at_++;
     return;
   }
-#endif
   if (this->send_state_subscription_(it->entity_id, it->attribute, it->once)) {
     this->state_subs_at_++;
   }
