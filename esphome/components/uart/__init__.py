@@ -915,7 +915,11 @@ def mark_multi_client(uart_id: ID) -> None:
 
 
 def is_multi_client(uart_id: ID) -> bool:
-    """Return True if uart_id was passed to mark_multi_client()."""
+    """Return True if uart_id was passed to mark_multi_client().
+
+    Marks are recorded while the marking component's CONFIG_SCHEMA is validated, so call this from
+    FINAL_VALIDATE_SCHEMA, where every mark is in place.
+    """
     return any(str(uart) == str(uart_id) for uart in _get_data().multi_client)
 
 
