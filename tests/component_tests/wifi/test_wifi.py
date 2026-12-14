@@ -95,3 +95,49 @@ def test_ap_trigger_without_ap_rejected(
     set_core_config(PlatformFramework.ESP8266_ARDUINO)
     with pytest.raises(Invalid, match=f"'{key}' requires 'ap'"):
         CONFIG_SCHEMA({CONF_NETWORKS: [{CONF_SSID: "test"}], key: []})
+
+
+@pytest.mark.parametrize(
+    ("wifi", "dpp_channels", "ap_channel", "error"),
+    [
+        ({"ssid": "test", "dpp": {}}, [6], None, None),
+        ({"ssid": "test", "dpp": {"channels": [1, 6, 11]}}, [1, 6, 11], None, None),
+        ({"ap": {}, "dpp": {}}, [6], 6, None),
+        ({"ap": {"channel": 3}, "dpp": {}}, [3], 3, None),
+        ({"ap": {}, "dpp": {"channels": [11]}}, [11], 11, None),
+        ({"ap": {"channel": 11}, "dpp": {"channels": [11]}}, [11], 11, None),
+        (
+            {"ap": {}, "dpp": {"channels": [1, 6]}},
+            None,
+            None,
+            "can only listen on the access point's channel",
+        ),
+        (
+            {"ap": {"channel": 1}, "dpp": {"channels": [6]}},
+            None,
+            None,
+            "can only listen on the access point's channel",
+        ),
+    ],
+)
+def test_dpp_listens_on_the_ap_channel(
+    wifi: ConfigType,
+    dpp_channels: list[int] | None,
+    ap_channel: int | None,
+    error: str | None,
+) -> None:
+    """Next to an access point, DPP listens on the access point's channel only."""
+    result = config.validate_config(
+        {"esphome": {"name": "wifi-test"}, "esp32": {"variant": "esp32"}, "wifi": wifi},
+        {},
+    )
+    if error is not None:
+        assert any(error in str(err) for err in result.errors)
+        return
+    assert not result.errors
+    validated = result["wifi"]
+    assert validated["dpp"]["channels"] == dpp_channels
+    if ap_channel is None:
+        assert "ap" not in validated
+    else:
+        assert validated["ap"]["channel"] == ap_channel
