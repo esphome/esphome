@@ -1,7 +1,7 @@
 vbus:
   id: managed_bus
   transmit:
-    destination: 0x2211
+    grant_source: 0x2211
     transactions:
       response_timeout: 40ms
       on_result:

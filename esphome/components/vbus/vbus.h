@@ -43,6 +43,15 @@ class VBus final : public uart::UARTDevice, public Component {
   void loop() override;
 
   bool can_request_bus() const {
+#ifdef USE_VBUS_POLLING
+    if (this->polling_ != nullptr)
+      return false;
+#endif
+#ifdef USE_VBUS_TRANSACTIONS
+    // The transmitter can time out before the transaction loop reports the result.
+    if (this->transaction_pending_())
+      return false;
+#endif
 #ifdef USE_VBUS_TX
     return this->transmitter_ != nullptr && this->transmitter_->can_request_bus();
 #else
@@ -57,7 +66,9 @@ class VBus final : public uart::UARTDevice, public Component {
 #ifdef USE_VBUS_TX
   void set_transmitter(VBusTransmitter *transmitter) { this->transmitter_ = transmitter; }
 #ifdef USE_VBUS_SEND_ACTION
-  bool request_datagram(uint16_t command, uint16_t value_id, uint32_t value, bool expect_reply = true);
+  bool request_datagram(uint16_t command, uint16_t value_id, uint32_t value, bool expect_reply = true,
+                        std::optional<uint16_t> destination = {}, DatagramResponseHandler response = nullptr,
+                        DatagramErrorHandler error = nullptr);
 #endif
 #endif
 #ifdef USE_VBUS_TRANSACTIONS
@@ -67,12 +78,7 @@ class VBus final : public uart::UARTDevice, public Component {
     return this->manual_tx_allowed_() && this->transactions_ != nullptr &&
            this->transactions_->request_value(0x0300, value_id, 0);
   }
-  bool request_write_value(uint16_t value_id, uint32_t value, uint16_t command = 0x0200) {
-    if (command != 0x0200 && command != 0x0400)
-      return false;
-    return this->manual_tx_allowed_() && this->transactions_ != nullptr &&
-           this->transactions_->request_value(command, value_id, value);
-  }
+  bool request_write_value(uint16_t value_id, uint32_t value, uint16_t command = 0x0200);
 #endif
 #endif
 #ifdef USE_VBUS_POLLING
@@ -85,13 +91,9 @@ class VBus final : public uart::UARTDevice, public Component {
     if (this->polling_ != nullptr)
       this->polling_->resume();
   }
-  bool queue_read(uint16_t value_id) {
-    return this->polling_ != nullptr && this->polling_->accepts_manual_requests() &&
-           this->polling_->queue_read(value_id);
-  }
+  bool queue_read(uint16_t value_id) { return this->manual_queue_allowed_() && this->polling_->queue_read(value_id); }
   bool queue_write(uint16_t value_id, uint32_t value, uint16_t command = 0x0200) {
-    return this->polling_ != nullptr && this->polling_->accepts_manual_requests() &&
-           this->polling_->queue_write(value_id, value, command);
+    return this->manual_queue_allowed_() && this->polling_->queue_write(value_id, value, command);
   }
 #endif
 #ifdef USE_VBUS_DATAGRAM
@@ -109,9 +111,11 @@ class VBus final : public uart::UARTDevice, public Component {
   VBusTransmitter *transmitter_{nullptr};
 #endif
 #ifdef USE_VBUS_TRANSACTIONS
+  bool transaction_pending_() const { return this->transactions_ != nullptr && this->transactions_->is_busy(); }
   VBusTransactions *transactions_{nullptr};
 #endif
 #ifdef USE_VBUS_POLLING
+  bool manual_queue_allowed_() const;
   VBusPolling *polling_{nullptr};
 #endif
   int state_{0};
