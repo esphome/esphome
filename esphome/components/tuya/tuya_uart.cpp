@@ -910,9 +910,8 @@ void TuyaUART::continue_weather_tx_() {
     this->write_byte(sum_bytes(payload.data(), payload.size(), header_sum));
   } else if (at < payload.size() && !this->weather_tx_stalled_ &&
              static_cast<int32_t>(millis() - this->weather_tx_end_) > static_cast<int32_t>(RESPONSE_TIMEOUT)) {
-    ESP_LOGW(TAG, "Weather data: the UART takes no bytes, frame given up, its end is written when it takes them");
+    ESP_LOGW(TAG, "Weather data: the UART takes no bytes, the frame and the commands after it wait");
     this->weather_tx_stalled_ = true;  // the MCU parser would fill a cut frame from the next command and drop both
-    this->last_command_timestamp_ = millis();
   }
   if (this->weather_tx_offset_ > payload.size() && static_cast<int32_t>(millis() - this->weather_tx_end_) >= 0) {
     this->weather_tx_active_ = this->weather_tx_stalled_ = false;
@@ -928,7 +927,7 @@ void TuyaUART::process_command_queue_() {
   if (this->handling_frame_)
     return;
 #ifdef USE_TUYA_WEATHER
-  if (this->weather_tx_active_ && (!this->weather_tx_stalled_ || this->parent_->available_for_write() != 0)) {
+  if (this->weather_tx_active_) {
     this->continue_weather_tx_();
     return;
   }

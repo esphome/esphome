@@ -1144,22 +1144,22 @@ TEST_F(TuyaWeatherTest, KeyGivenTwiceInARequestKeepsTheFirstValue) {
   EXPECT_EQ(this->weather_frame_(), expected);
 }
 
-// A UART that takes no bytes: the frame is given up and the queue goes on. When the UART takes bytes again the
-// frame is written to its end ahead of the next command, so the MCU parser does not fill it from that command
-TEST_F(TuyaWeatherTest, FrameTheUartDoesNotTakeIsGivenUpAndFinishedLater) {
+// A UART that takes no bytes: the frame and a command queued meanwhile wait. When the UART takes bytes again the
+// frame is written to its end ahead of that command, so the MCU parser does not fill it from the command
+TEST_F(TuyaWeatherTest, FrameTheUartDoesNotTakeIsFinishedBeforeTheNextCommand) {
   this->uart_.room = 0;
   this->sut_.add_on_weather_request_callback(
       [this](const std::vector<std::string> &) { this->sut_.send_weather({int_value("w.temp", 21)}); });
   EXPECT_EQ(this->request_(), 0x00);
-  // given up past its time on the wire and the reply wait, then its own reply wait runs out
+  this->mcu_(WIFI_RSSI, {});
+  // past the time on the wire and two reply waits
   this->pump_(3 * PAST_RECEIVE_TIMEOUT_MS);
-  // only the header was written
+  // only the header of the frame was written
   EXPECT_EQ(this->uart_.tx.size(), 6u);
   this->uart_.room = 4096;
-  this->mcu_(WIFI_RSSI, {});
   Bytes expected{0x01};
   put_entry(expected, "w.temp", 0x00, {0x00, 0x00, 0x00, 0x15});
-  EXPECT_EQ(this->sent_(WEATHER_DATA), expected);
+  EXPECT_EQ(this->weather_frame_(), expected);
   EXPECT_EQ(this->sent_(WIFI_RSSI).size(), 1u);
 }
 
