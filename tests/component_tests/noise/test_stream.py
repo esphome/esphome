@@ -297,6 +297,7 @@ def test_a_key_in_yaml_compiles_no_runtime_key(
     defines = {define.name for define in CORE.defines}
     assert "USE_NOISE_STREAM_RUNTIME_KEY" not in defines
 
+
 def test_new_stream_avoids_an_id_of_the_config(
     set_core_config: SetCoreConfigCallable,
 ) -> None:
