@@ -283,7 +283,7 @@ def test_decode_cases_carry_field_number_and_wire_type(
             MESSAGE,
             True,
             "WIRE_TYPE_LENGTH_DELIMITED",
-            "value.decode_to_message(this->value.back());",
+            "value.decode_to_message(this->value.emplace_back());",
         ),
     ],
 )
@@ -295,8 +295,6 @@ def test_repeated_and_message_fields_decode_through_the_same_case_shape(
     lines = case.splitlines()
     assert lines[0] == f"case proto_tag(7, {wire_type}):", case
     assert store in case, case
-    if field_type == MESSAGE and repeated:
-        assert "this->value.emplace_back();" in case, case
     assert lines[-1].strip() == "break;", case
 
 
@@ -358,13 +356,26 @@ def test_fixed_vector_message_keeps_its_own_decode() -> None:
     )
     assert header.count("void decode(const uint8_t *buffer, size_t length);") == 1
     assert "void Sized::decode(const uint8_t *buffer, size_t length) {" in cpp
-    assert "ProtoDecodableMessage::count_repeated_field(buffer, length, 1)" in cpp
     assert (
         cpp.count(
             "ProtoDecodableMessage::decode_fields(this, buffer, length, &decode_field);"
         )
         == 1
     )
+
+
+def test_fixed_vector_fields_are_counted_in_one_pass() -> None:
+    """Every FixedVector field of a message is counted by one scan, then each is sized from its slot."""
+    desc = descriptor_pb2.DescriptorProto(name="Sized")
+    for name, number in (("first", 2), ("second", 5)):
+        field = desc.field.add(name=name, number=number, type=UINT32)
+        field.label = descriptor_pb2.FieldDescriptorProto.LABEL_REPEATED
+        field.options.Extensions[pb.fixed_vector] = True
+    _, cpp, _ = build_message_type(desc, {}, {"Sized": SOURCE_CLIENT})
+    assert cpp.count("count_repeated_fields(") == 1
+    assert "static constexpr uint8_t FIELD_IDS[] PROGMEM = {2, 5};" in cpp
+    assert "this->first.init(counts[0]);" in cpp
+    assert "this->second.init(counts[1]);" in cpp
 
 
 @pytest.mark.parametrize("source", [SOURCE_CLIENT, SOURCE_SERVER, SOURCE_BOTH])

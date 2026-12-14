@@ -2170,8 +2170,7 @@ class RepeatedTypeInfo(TypeInfo):
             return None
         if isinstance(self._ti, MessageType):
             return self.decode_case(
-                f"this->{self.field_name}.emplace_back();\n"
-                f"value.decode_to_message(this->{self.field_name}.back());"
+                f"value.decode_to_message(this->{self.field_name}.emplace_back());"
             )
         return super().decode_content
 
@@ -2745,10 +2744,14 @@ def build_message_type(
     if fixed_vector_fields:
         # Generate the decode() implementation in cpp
         o = f"void {desc.name}::decode(const uint8_t *buffer, size_t length) {{\n"
-        # Count and init each FixedVector field
-        for field_name, field_number in fixed_vector_fields:
-            o += f"  uint32_t count_{field_name} = ProtoDecodableMessage::count_repeated_field(buffer, length, {field_number});\n"
-            o += f"  this->{field_name}.init(count_{field_name});\n"
+        # Count every FixedVector field in one pass, then size each one
+        field_ids = ", ".join(str(number) for _, number in fixed_vector_fields)
+        num_fields = len(fixed_vector_fields)
+        o += f"  static constexpr uint8_t FIELD_IDS[] PROGMEM = {{{field_ids}}};\n"
+        o += f"  uint32_t counts[{num_fields}];\n"
+        o += f"  ProtoDecodableMessage::count_repeated_fields(buffer, length, FIELD_IDS, counts, {num_fields});\n"
+        for i, (field_name, _) in enumerate(fixed_vector_fields):
+            o += f"  this->{field_name}.init(counts[{i}]);\n"
         # Then the shared loop fills them
         o += "  ProtoDecodableMessage::decode_fields(this, buffer, length, &decode_field);\n"
         o += "}\n"

@@ -2380,7 +2380,7 @@ class ListEntitiesMediaPlayerResponse final : public InfoResponseProtoMessage {
 #ifdef HAS_PROTO_MESSAGE_DUMP
   const LogString *message_name() const override { return LOG_STR("list_entities_media_player_response"); }
 #endif
-  std::vector<MediaPlayerSupportedFormat> supported_formats{};
+  FixedVector<MediaPlayerSupportedFormat> supported_formats{};
   uint32_t feature_flags{0};
   static uint8_t *encode_msg(const void *self, uint8_t *pos PROTO_ENCODE_DEBUG_PARAM);
   uint8_t *encode(ProtoWriteBuffer &buffer PROTO_ENCODE_DEBUG_PARAM) const {
@@ -3111,10 +3111,8 @@ class VoiceAssistantEventResponse final : public ProtoDecodableMessage {
   const LogString *message_name() const override { return LOG_STR("voice_assistant_event_response"); }
 #endif
   enums::VoiceAssistantEvent event_type{};
-  std::vector<VoiceAssistantEventData> data{};
-  void decode(const uint8_t *buffer, size_t length) {
-    ProtoDecodableMessage::decode_fields(this, buffer, length, &decode_field);
-  }
+  FixedVector<VoiceAssistantEventData> data{};
+  void decode(const uint8_t *buffer, size_t length);
 #ifdef HAS_PROTO_MESSAGE_DUMP
   const char *dump_to(DumpBuffer &out) const override;
 #endif
@@ -3218,7 +3216,7 @@ class VoiceAssistantWakeWord final : public ProtoMessage {
  public:
   StringRef id{nullptr, 0};         // null until set, encode only
   StringRef wake_word{nullptr, 0};  // null until set, encode only
-  std::vector<std::string> trained_languages{};
+  const std::vector<std::string> *trained_languages{};
   static uint8_t *encode_msg(const void *self, uint8_t *pos PROTO_ENCODE_DEBUG_PARAM);
   uint8_t *encode(ProtoWriteBuffer &buffer PROTO_ENCODE_DEBUG_PARAM) const {
     return encode_msg(this, buffer.get_pos() PROTO_ENCODE_DEBUG_ARG);
@@ -3235,14 +3233,12 @@ class VoiceAssistantExternalWakeWord final : public ProtoDecodableMessage {
  public:
   StringRef id{};
   StringRef wake_word{};
-  std::vector<std::string> trained_languages{};
+  FixedVector<std::string> trained_languages{};
   StringRef model_type{};
   uint32_t model_size{0};
   StringRef model_hash{};
   StringRef url{};
-  void decode(const uint8_t *buffer, size_t length) {
-    ProtoDecodableMessage::decode_fields(this, buffer, length, &decode_field);
-  }
+  void decode(const uint8_t *buffer, size_t length);
 #ifdef HAS_PROTO_MESSAGE_DUMP
   const char *dump_to(DumpBuffer &out) const override;
 #endif
@@ -3257,10 +3253,8 @@ class VoiceAssistantConfigurationRequest final : public ProtoDecodableMessage {
 #ifdef HAS_PROTO_MESSAGE_DUMP
   const LogString *message_name() const override { return LOG_STR("voice_assistant_configuration_request"); }
 #endif
-  std::vector<VoiceAssistantExternalWakeWord> external_wake_words{};
-  void decode(const uint8_t *buffer, size_t length) {
-    ProtoDecodableMessage::decode_fields(this, buffer, length, &decode_field);
-  }
+  FixedVector<VoiceAssistantExternalWakeWord> external_wake_words{};
+  void decode(const uint8_t *buffer, size_t length);
 #ifdef HAS_PROTO_MESSAGE_DUMP
   const char *dump_to(DumpBuffer &out) const override;
 #endif
@@ -3275,7 +3269,7 @@ class VoiceAssistantConfigurationResponse final : public ProtoMessage {
 #ifdef HAS_PROTO_MESSAGE_DUMP
   const LogString *message_name() const override { return LOG_STR("voice_assistant_configuration_response"); }
 #endif
-  std::vector<VoiceAssistantWakeWord> available_wake_words{};
+  FixedVector<VoiceAssistantWakeWord> available_wake_words{};
   const std::vector<std::string> *active_wake_words{};
   uint32_t max_active_wake_words{0};
   static uint8_t *encode_msg(const void *self, uint8_t *pos PROTO_ENCODE_DEBUG_PARAM);
@@ -3297,10 +3291,8 @@ class VoiceAssistantSetConfiguration final : public ProtoDecodableMessage {
 #ifdef HAS_PROTO_MESSAGE_DUMP
   const LogString *message_name() const override { return LOG_STR("voice_assistant_set_configuration"); }
 #endif
-  std::vector<std::string> active_wake_words{};
-  void decode(const uint8_t *buffer, size_t length) {
-    ProtoDecodableMessage::decode_fields(this, buffer, length, &decode_field);
-  }
+  FixedVector<std::string> active_wake_words{};
+  void decode(const uint8_t *buffer, size_t length);
 #ifdef HAS_PROTO_MESSAGE_DUMP
   const char *dump_to(DumpBuffer &out) const override;
 #endif

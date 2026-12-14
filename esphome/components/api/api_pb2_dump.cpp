@@ -2579,7 +2579,7 @@ const char *VoiceAssistantWakeWord::dump_to(DumpBuffer &out) const {
   MessageDumpHelper helper(out, ESPHOME_PSTR("VoiceAssistantWakeWord"));
   dump_field(out, ESPHOME_PSTR("id"), this->id);
   dump_field(out, ESPHOME_PSTR("wake_word"), this->wake_word);
-  for (const auto &it : this->trained_languages) {
+  for (const auto &it : *this->trained_languages) {
     if (out.full())
       break;
     dump_field(out, ESPHOME_PSTR("trained_languages"), it, 4);

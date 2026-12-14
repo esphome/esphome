@@ -1541,14 +1541,13 @@ void ExecuteServiceArgument::decode_field(void *self, uint32_t tag, const uint8_
   }
 }
 void ExecuteServiceArgument::decode(const uint8_t *buffer, size_t length) {
-  uint32_t count_bool_array = ProtoDecodableMessage::count_repeated_field(buffer, length, 6);
-  this->bool_array.init(count_bool_array);
-  uint32_t count_int_array = ProtoDecodableMessage::count_repeated_field(buffer, length, 7);
-  this->int_array.init(count_int_array);
-  uint32_t count_float_array = ProtoDecodableMessage::count_repeated_field(buffer, length, 8);
-  this->float_array.init(count_float_array);
-  uint32_t count_string_array = ProtoDecodableMessage::count_repeated_field(buffer, length, 9);
-  this->string_array.init(count_string_array);
+  static constexpr uint8_t FIELD_IDS[] PROGMEM = {6, 7, 8, 9};
+  uint32_t counts[4];
+  ProtoDecodableMessage::count_repeated_fields(buffer, length, FIELD_IDS, counts, 4);
+  this->bool_array.init(counts[0]);
+  this->int_array.init(counts[1]);
+  this->float_array.init(counts[2]);
+  this->string_array.init(counts[3]);
   ProtoDecodableMessage::decode_fields(this, buffer, length, &decode_field);
 }
 void ExecuteServiceRequest::decode_field(void *self, uint32_t tag, const uint8_t *data, proto_varint_value_t scalar) {
@@ -1559,8 +1558,7 @@ void ExecuteServiceRequest::decode_field(void *self, uint32_t tag, const uint8_t
       msg.key = value.as_fixed32();
       break;
     case proto_tag(2, WIRE_TYPE_LENGTH_DELIMITED):
-      msg.args.emplace_back();
-      value.decode_to_message(msg.args.back());
+      value.decode_to_message(msg.args.emplace_back());
       break;
 #ifdef USE_API_USER_DEFINED_ACTION_RESPONSES
     case proto_tag(3, WIRE_TYPE_VARINT):
@@ -1577,8 +1575,10 @@ void ExecuteServiceRequest::decode_field(void *self, uint32_t tag, const uint8_t
   }
 }
 void ExecuteServiceRequest::decode(const uint8_t *buffer, size_t length) {
-  uint32_t count_args = ProtoDecodableMessage::count_repeated_field(buffer, length, 2);
-  this->args.init(count_args);
+  static constexpr uint8_t FIELD_IDS[] PROGMEM = {2};
+  uint32_t counts[1];
+  ProtoDecodableMessage::count_repeated_fields(buffer, length, FIELD_IDS, counts, 1);
+  this->args.init(counts[0]);
   ProtoDecodableMessage::decode_fields(this, buffer, length, &decode_field);
 }
 #endif
@@ -3151,12 +3151,18 @@ void VoiceAssistantEventResponse::decode_field(void *self, uint32_t tag, const u
       msg.event_type = static_cast<enums::VoiceAssistantEvent>(value.as_varint());
       break;
     case proto_tag(2, WIRE_TYPE_LENGTH_DELIMITED):
-      msg.data.emplace_back();
-      value.decode_to_message(msg.data.back());
+      value.decode_to_message(msg.data.emplace_back());
       break;
     default:
       break;
   }
+}
+void VoiceAssistantEventResponse::decode(const uint8_t *buffer, size_t length) {
+  static constexpr uint8_t FIELD_IDS[] PROGMEM = {2};
+  uint32_t counts[1];
+  ProtoDecodableMessage::count_repeated_fields(buffer, length, FIELD_IDS, counts, 1);
+  this->data.init(counts[0]);
+  ProtoDecodableMessage::decode_fields(this, buffer, length, &decode_field);
 }
 void VoiceAssistantAudio::decode_field(void *self, uint32_t tag, const uint8_t *data, proto_varint_value_t scalar) {
   auto &msg = *static_cast<VoiceAssistantAudio *>(self);
@@ -3256,7 +3262,7 @@ uint8_t *VoiceAssistantWakeWord::encode_msg(const void *self, uint8_t *__restric
   const auto &msg = *static_cast<const VoiceAssistantWakeWord *>(self);
   pos = ProtoEncode::encode_string(pos PROTO_ENCODE_DEBUG_ARG, 1, msg.id);
   pos = ProtoEncode::encode_string(pos PROTO_ENCODE_DEBUG_ARG, 2, msg.wake_word);
-  for (auto &it : msg.trained_languages) {
+  for (const auto &it : *msg.trained_languages) {
     pos = ProtoEncode::encode_string_force(pos PROTO_ENCODE_DEBUG_ARG, 3, it);
   }
   return pos;
@@ -3266,8 +3272,8 @@ uint32_t VoiceAssistantWakeWord::calc_size_msg(const void *self) {
   uint32_t size = 0;
   size += ProtoSize::calc_length(1, msg.id.size());
   size += ProtoSize::calc_length(1, msg.wake_word.size());
-  if (!msg.trained_languages.empty()) {
-    for (const auto &it : msg.trained_languages) {
+  if (!msg.trained_languages->empty()) {
+    for (const auto &it : *msg.trained_languages) {
       size += ProtoSize::calc_length_force(1, it.size());
     }
   }
@@ -3303,18 +3309,31 @@ void VoiceAssistantExternalWakeWord::decode_field(void *self, uint32_t tag, cons
       break;
   }
 }
+void VoiceAssistantExternalWakeWord::decode(const uint8_t *buffer, size_t length) {
+  static constexpr uint8_t FIELD_IDS[] PROGMEM = {3};
+  uint32_t counts[1];
+  ProtoDecodableMessage::count_repeated_fields(buffer, length, FIELD_IDS, counts, 1);
+  this->trained_languages.init(counts[0]);
+  ProtoDecodableMessage::decode_fields(this, buffer, length, &decode_field);
+}
 void VoiceAssistantConfigurationRequest::decode_field(void *self, uint32_t tag, const uint8_t *data,
                                                       proto_varint_value_t scalar) {
   auto &msg = *static_cast<VoiceAssistantConfigurationRequest *>(self);
   const ProtoFieldValue value(data, scalar);
   switch (tag) {
     case proto_tag(1, WIRE_TYPE_LENGTH_DELIMITED):
-      msg.external_wake_words.emplace_back();
-      value.decode_to_message(msg.external_wake_words.back());
+      value.decode_to_message(msg.external_wake_words.emplace_back());
       break;
     default:
       break;
   }
+}
+void VoiceAssistantConfigurationRequest::decode(const uint8_t *buffer, size_t length) {
+  static constexpr uint8_t FIELD_IDS[] PROGMEM = {1};
+  uint32_t counts[1];
+  ProtoDecodableMessage::count_repeated_fields(buffer, length, FIELD_IDS, counts, 1);
+  this->external_wake_words.init(counts[0]);
+  ProtoDecodableMessage::decode_fields(this, buffer, length, &decode_field);
 }
 uint8_t *VoiceAssistantConfigurationResponse::encode_msg(const void *self,
                                                          uint8_t *__restrict__ pos PROTO_ENCODE_DEBUG_PARAM) {
@@ -3355,6 +3374,13 @@ void VoiceAssistantSetConfiguration::decode_field(void *self, uint32_t tag, cons
     default:
       break;
   }
+}
+void VoiceAssistantSetConfiguration::decode(const uint8_t *buffer, size_t length) {
+  static constexpr uint8_t FIELD_IDS[] PROGMEM = {1};
+  uint32_t counts[1];
+  ProtoDecodableMessage::count_repeated_fields(buffer, length, FIELD_IDS, counts, 1);
+  this->active_wake_words.init(counts[0]);
+  ProtoDecodableMessage::decode_fields(this, buffer, length, &decode_field);
 }
 #endif
 #ifdef USE_ALARM_CONTROL_PANEL

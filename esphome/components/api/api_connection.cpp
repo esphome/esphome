@@ -1069,9 +1069,10 @@ uint16_t APIConnection::try_send_media_player_info(EntityBase *entity, APIConnec
   ListEntitiesMediaPlayerResponse msg;
   auto traits = media_player->get_traits();
   msg.feature_flags = traits.get_feature_flags();
-  for (auto &supported_format : traits.get_supported_formats()) {
-    msg.supported_formats.emplace_back();
-    auto &media_format = msg.supported_formats.back();
+  auto &supported_formats = traits.get_supported_formats();
+  msg.supported_formats.init(supported_formats.size());
+  for (auto &supported_format : supported_formats) {
+    auto &media_format = msg.supported_formats.emplace_back();
     media_format.format = StringRef(supported_format.format);
     media_format.sample_rate = supported_format.sample_rate;
     media_format.num_channels = supported_format.num_channels;
@@ -1338,14 +1339,12 @@ void APIConnection::on_voice_assistant_configuration_request(const VoiceAssistan
   }
 
   auto &config = voice_assistant::global_voice_assistant->get_configuration();
+  resp.available_wake_words.init(config.available_wake_words.size());
   for (auto &wake_word : config.available_wake_words) {
-    resp.available_wake_words.emplace_back();
-    auto &resp_wake_word = resp.available_wake_words.back();
+    auto &resp_wake_word = resp.available_wake_words.emplace_back();
     resp_wake_word.id = StringRef(wake_word.id);
     resp_wake_word.wake_word = StringRef(wake_word.wake_word);
-    for (const auto &lang : wake_word.trained_languages) {
-      resp_wake_word.trained_languages.push_back(lang);
-    }
+    resp_wake_word.trained_languages = &wake_word.trained_languages;
   }
 
   resp.active_wake_words = &config.active_wake_words;
