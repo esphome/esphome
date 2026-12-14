@@ -67,7 +67,7 @@ class UpdateTarget {
   bool install(UpdateTargetListener listener, const std::string &url, const std::string &md5) {
     UpdateTargetListener previous = this->listener_;
     this->listener_ = listener;
-    if (this->start_install_(url, md5))
+    if (this->start_install(url, md5))
       return true;
     this->listener_ = previous;
     return false;
@@ -78,7 +78,7 @@ class UpdateTarget {
 
  protected:
   /// Start the install described at install(); a target that cannot start it, or is still busy, returns false.
-  virtual bool start_install_(const std::string &url, const std::string &md5) = 0;
+  virtual bool start_install(const std::string &url, const std::string &md5) = 0;
 
   void report_progress_(float progress) {
     this->report_(UpdateTargetState::UPDATE_TARGET_STATE_PROGRESS, progress, nullptr);

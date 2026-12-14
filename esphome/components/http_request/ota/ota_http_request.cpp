@@ -107,7 +107,7 @@ void OtaHttpRequestComponent::report_state_(ota::OTAState state, float progress,
 }
 
 #ifdef USE_HTTP_REQUEST_UPDATE
-bool OtaHttpRequestComponent::start_install_(const std::string &url, const std::string &md5) {
+bool OtaHttpRequestComponent::start_install(const std::string &url, const std::string &md5) {
   this->set_md5(md5);
   this->set_url(url);
   if (this->request_->url.empty())

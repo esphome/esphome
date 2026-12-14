@@ -58,7 +58,7 @@ class OtaHttpRequestComponent final : public ota::OTAComponent,
 
  protected:
 #ifdef USE_HTTP_REQUEST_UPDATE
-  bool start_install_(const std::string &url, const std::string &md5) override;
+  bool start_install(const std::string &url, const std::string &md5) override;
 #endif
 
   /// Allocated by the first setter, which only runs before a flash, and never freed, so a flash never loses it.

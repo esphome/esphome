@@ -59,7 +59,7 @@ class FakeTarget : public UpdateTarget {
   using UpdateTarget::report_progress_;
 
  protected:
-  bool start_install_(const std::string &url, const std::string &md5) override {
+  bool start_install(const std::string &url, const std::string &md5) override {
     if (!this->accept_install || this->busy)
       return false;
     this->busy = true;
