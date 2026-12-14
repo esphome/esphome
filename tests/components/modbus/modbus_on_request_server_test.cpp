@@ -386,6 +386,17 @@ TEST_F(MonitorServer, ResponseWithAnotherFunctionCodeIsDropped) {
   EXPECT_EQ(this->uart_.written.size(), sizeof(READ_REPLY) + 3);
 }
 
+// An oversized PDU is refused without closing the request, so the right reply still goes out.
+TEST_F(MonitorServer, OversizedResponseKeepsTheRequestOpen) {
+  std::vector<uint8_t> too_long(MAX_PDU_SIZE + 1, 0x00);
+  too_long[0] = READ_REPLY[0];
+  this->receive_(0x05, READ);
+  this->hub_.send_response(0x05, too_long);
+  EXPECT_TRUE(this->uart_.written.empty());
+  this->hub_.send_response(0x05, READ_REPLY);
+  EXPECT_EQ(this->uart_.written.size(), sizeof(READ_REPLY) + 3);
+}
+
 TEST_F(MonitorServer, ResponseForAnotherAddressIsDropped) {
   this->receive_(0x05, READ);
   this->hub_.send_response(0x07, READ_REPLY);

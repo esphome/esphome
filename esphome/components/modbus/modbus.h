@@ -340,7 +340,7 @@ class ModbusServerHub : public Modbus {
 #ifdef USE_MODBUS_SEND_RESPONSE
   /// Answers a request to an address no device here serves, for example one passed on to another bus: sends the
   /// response PDU (function code first) and stops waiting for another device's reply. Dropped unless the hub still
-  /// waits for a reply from this address with this function code.
+  /// waits for a reply from this address with this function code, or the PDU exceeds MAX_PDU_SIZE.
   void send_response(uint8_t address, std::span<const uint8_t> pdu);
 #endif
 

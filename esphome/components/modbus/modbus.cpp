@@ -943,6 +943,11 @@ void ModbusServerHub::send_response(uint8_t address, std::span<const uint8_t> pd
     ESP_LOGW(TAG, "Dropped response to %" PRIu8 ": no open request for this address", address);
     return;
   }
+  // Refuse before closing the request: send_response_ would drop it unsent and the real reply would then be lost.
+  if (pdu.size() > MAX_PDU_SIZE) {
+    ESP_LOGE(TAG, "Dropped response to %" PRIu8 ": PDU of %zu bytes is too large", address, pdu.size());
+    return;
+  }
   if (helpers::pdu_function_code(pdu) != this->peer_function_code_) {
     ESP_LOGW(TAG, "Dropped response to %" PRIu8 ": function code 0x%02X, the open request has 0x%02X", address, pdu[0],
              this->peer_function_code_);
