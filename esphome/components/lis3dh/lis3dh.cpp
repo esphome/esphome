@@ -167,12 +167,6 @@ bool LIS3DHComponent::setup_interrupt_() {
 bool LIS3DHComponent::setup_tap_() {
 #ifdef USE_LIS3DH_TAP
   if (this->tap_axes_cfg_ != 0) {
-    if (this->tap_interrupt_pin_ != nullptr) {
-      this->tap_interrupt_pin_->setup();
-      this->tap_interrupt_pin_->attach_interrupt(
-          &LIS3DHComponent::tap_interrupt_handler, this,
-          this->interrupt_active_high_ ? gpio::INTERRUPT_RISING_EDGE : gpio::INTERRUPT_FALLING_EDGE);
-    }
     // CLICK_THS through TIME_WINDOW in one burst. LIR_Click (CLICK_THS bit 7) stays clear: latching
     // makes a polled CLICK_SRC read reset the double-tap state machine.
     const uint8_t timing[] = {this->tap_threshold_, this->tap_time_limit_, this->tap_latency_, this->tap_window_};
@@ -183,6 +177,13 @@ bool LIS3DHComponent::setup_tap_() {
     // Clear anything detected while the settings were written
     uint8_t src = 0;
     this->read_byte(LIS3DH_REG_CLICK_SRC, &src);
+    // Attached only once the chip is configured, so a failed setup leaves no handler behind
+    if (this->tap_interrupt_pin_ != nullptr) {
+      this->tap_interrupt_pin_->setup();
+      this->tap_interrupt_pin_->attach_interrupt(
+          &LIS3DHComponent::tap_interrupt_handler, this,
+          this->interrupt_active_high_ ? gpio::INTERRUPT_RISING_EDGE : gpio::INTERRUPT_FALLING_EDGE);
+    }
     return true;
   }
 #endif
@@ -194,22 +195,25 @@ bool LIS3DHComponent::setup_tap_() {
 void LIS3DHComponent::set_tap_threshold(float threshold_g) {
   const uint16_t lsb_mg = progmem_read_uint16(&THRESHOLD_LSB_MG[this->range_]);
   const int32_t steps = static_cast<int32_t>(std::lround(threshold_g * 1000.0f / lsb_mg));
-  this->tap_threshold_ = (uint8_t) std::clamp<int32_t>(steps, 1, LIS3DH_CLICK_THS_MAX);
-  if (this->tap_axes_cfg_ == 0 || !this->is_ready())
-    return;
-  if (!this->write_byte(LIS3DH_REG_CLICK_THS, this->tap_threshold_)) {
-    this->status_set_warning(LOG_STR("Failed to set tap threshold"));
+  const uint8_t threshold = (uint8_t) std::clamp<int32_t>(steps, 1, LIS3DH_CLICK_THS_MAX);
+  if (this->tap_axes_cfg_ == 0 || !this->is_ready()) {
+    // Written by setup
+    this->tap_threshold_ = threshold;
     return;
   }
+  // Stored only once the chip has it, so dump_config never reports a value it didn't take
+  if (!this->status_comm_result(this->write_byte(LIS3DH_REG_CLICK_THS, threshold),
+                                LOG_STR("Failed to set tap threshold")))
+    return;
+  this->tap_threshold_ = threshold;
   ESP_LOGD(TAG, "Tap threshold set to %u steps", this->tap_threshold_);
 }
 
 void LIS3DHComponent::read_tap_(uint32_t now) {
   uint8_t src;
-  if (!this->read_byte(LIS3DH_REG_CLICK_SRC, &src)) {
-    this->status_set_warning(LOG_STR("Failed to read tap status"));
+  // Clears the warning on success too, as update_data() may never run (update_interval: never)
+  if (!this->status_comm_result(this->read_byte(LIS3DH_REG_CLICK_SRC, &src), LOG_STR("Failed to read tap status")))
     return;
-  }
   // CLICK_SRC is not latched, so act only on bits that just rose
   const uint8_t rising = src & ~this->last_tap_src_;
   this->last_tap_src_ = src;

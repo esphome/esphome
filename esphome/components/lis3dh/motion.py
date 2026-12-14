@@ -30,9 +30,11 @@ from esphome.const import (
     CONF_INTERRUPT,
     CONF_INTERRUPT_PIN,
     CONF_INVERTED,
+    CONF_NUMBER,
     CONF_PIN,
     CONF_THRESHOLD,
 )
+from esphome.core import CORE
 from esphome.types import ConfigType
 
 from . import LIS3DHComponent, lis3dh_ns
@@ -102,6 +104,8 @@ TIME_LATENCY_MAX_REG = 0xFF
 TIME_WINDOW_MAX_REG = 0xFF
 # A tap lasts a few milliseconds; at lower data rates most taps fall between samples.
 TAP_MIN_RECOMMENDED_ODR_HZ = 400
+# Keep in sync with LIS3DH_TAP_POLL_INTERVAL_MS
+TAP_POLL_INTERVAL_MS = 10
 
 
 def _threshold_register(threshold_g: float, range_key: str) -> int:
@@ -227,6 +231,25 @@ def _validate_tap(config: ConfigType) -> ConfigType:
                 f"'{key}' can be at most {max_ms}ms with 'accelerometer_odr: {odr_key}'",
                 path=[CONF_TAP, key],
             )
+    if CONF_INTERRUPT_PIN not in tap:
+        # CLICK_SRC is not latched: a click shorter than two polls can fall between reads
+        latency_ms = (
+            _duration_register(tap[CONF_LATENCY].total_milliseconds, odr_key)
+            * 1000
+            / ODR_HZ[odr_key]
+        )
+        if latency_ms < 2 * TAP_POLL_INTERVAL_MS:
+            raise cv.Invalid(
+                f"'latency' must be at least {2 * TAP_POLL_INTERVAL_MS}ms without "
+                "'interrupt_pin', or taps can be missed between polls",
+                path=[CONF_TAP, CONF_LATENCY],
+            )
+    elif CORE.is_esp8266 and tap[CONF_INTERRUPT_PIN][CONF_NUMBER] == 16:
+        raise cv.Invalid(
+            "GPIO16 on ESP8266 can't raise interrupts; use another pin or remove "
+            "'interrupt_pin' to poll instead",
+            path=[CONF_TAP, CONF_INTERRUPT_PIN],
+        )
     if CONF_INTERRUPT_PIN in tap and CONF_ON_TAP in tap and CONF_ON_DOUBLE_TAP in tap:
         raise cv.Invalid(
             "'interrupt_pin' can't be used with both 'on_tap' and 'on_double_tap'; "

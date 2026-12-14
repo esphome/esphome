@@ -31,7 +31,9 @@ from esphome.components.lis3dh.motion import (
     _validate_tap,
 )
 import esphome.config_validation as cv
+from esphome.const import PlatformFramework
 from esphome.core import TimePeriod
+from tests.component_tests.types import SetCoreConfigCallable
 
 
 def _interrupt_config(
@@ -233,6 +235,29 @@ def test_latency_is_checked_without_double_tap() -> None:
     """The latency time also sets how long a single click stays asserted."""
     config = _tap_config(latency_ms=700)
     with pytest.raises(cv.Invalid, match="'latency' can be at most 637ms"):
+        _validate_tap(config)
+
+
+def test_short_latency_is_rejected_when_polled() -> None:
+    """CLICK_SRC isn't latched, so a click shorter than two polls can be missed."""
+    config = _tap_config(latency_ms=15)
+    with pytest.raises(cv.Invalid, match="'latency' must be at least 20ms"):
+        _validate_tap(config)
+
+
+def test_short_latency_is_accepted_with_interrupt_pin() -> None:
+    """The pad edge wakes the read, so short clicks are not missed."""
+    config = _tap_config(latency_ms=5, **{CONF_INTERRUPT_PIN: _PIN})
+    assert _validate_tap(config) is config
+
+
+def test_gpio16_interrupt_pin_on_esp8266_is_rejected(
+    set_core_config: SetCoreConfigCallable,
+) -> None:
+    """GPIO16 on ESP8266 can't raise interrupts."""
+    set_core_config(PlatformFramework.ESP8266_ARDUINO)
+    config = _tap_config(**{CONF_INTERRUPT_PIN: {"number": 16, CONF_INVERTED: False}})
+    with pytest.raises(cv.Invalid, match="GPIO16 on ESP8266"):
         _validate_tap(config)
 
 
