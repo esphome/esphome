@@ -86,11 +86,11 @@ class BL0939 final : public PollingComponent, public uart::UARTDevice {
   SUB_SENSOR(current_2)
   // NB This may be negative as the circuits is seemingly able to measure
   // power in both directions
-  SUB_SENSOR(power_1)
-  SUB_SENSOR(power_2)
+  SUB_SENSOR(active_power_1)
+  SUB_SENSOR(active_power_2)
   SUB_SENSOR(energy_1)
   SUB_SENSOR(energy_2)
-  SUB_SENSOR(energy_sum)
+  SUB_SENSOR(energy_total)
   SUB_SENSOR(internal_temperature)
   // Inline so a constant mode from codegen folds down to plain stores.
   void set_mode(BL0939Mode mode) {

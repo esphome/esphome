@@ -2223,6 +2223,22 @@ template<typename... Ts> struct Callback<void(Ts...)> {
   }
 };
 
+/// Single subscriber slot: an instance pointer plus a plain function pointer, two words, trivially copyable.
+/// Built by aggregate init:
+///   InstanceCallback<void(int)> cb{this, [](void *self, int x) { static_cast<MyComponent *>(self)->on_x(x); }};
+/// A slot initialised with {} is unset; callers check is_set() before invoke(). The members have no default
+/// initialisers so that arrays of slots (StaticVector) are not zeroed at construction, so a class member slot
+/// must be declared with {} (`InstanceCallback<void(int)> cb_{};`) or is_set() reads an indeterminate pointer.
+template<typename X> struct InstanceCallback;
+
+template<typename R, typename... Ts> struct InstanceCallback<R(Ts...)> {
+  void *instance;
+  R (*fn)(void *instance, Ts...);
+
+  bool is_set() const { return this->fn != nullptr; }
+  R invoke(Ts... args) const { return this->fn(this->instance, std::forward<Ts>(args)...); }
+};
+
 /// Grow a CallbackManager's backing array to exactly size+1. Defined in helpers.cpp.
 void *callback_manager_grow(void *data, uint16_t size, uint16_t &capacity, size_t elem_size);
 
@@ -2440,6 +2456,30 @@ template<typename T> class Deduplicator {
   bool has_value_{false};
   bool value_unknown_{false};
   T last_value_{};
+};
+
+/// Lets something happen at most once every \p INTERVAL_MS, such as a warning that could repeat on every loop.
+/// The first call passes, unless it lands in the last \p INTERVAL_MS before the 32-bit millis() wrap; it then waits
+/// at most one interval. \p now comes from the caller, usually App.get_loop_component_start_time().
+template<uint32_t INTERVAL_MS> class RateLimiter {
+  static_assert(INTERVAL_MS > 0, "RateLimiter interval must be non-zero");
+
+ public:
+  /// Returns true and starts a new interval if \p INTERVAL_MS has passed since the last one started.
+  bool allow(uint32_t now) {
+    if (!this->ready(now))
+      return false;
+    this->last_ = now;
+    return true;
+  }
+  /// For an action that can fail: check ready() first and call mark() only once it succeeded.
+  bool ready(uint32_t now) const { return now - this->last_ >= INTERVAL_MS; }
+  void mark(uint32_t now) { this->last_ = now; }
+  /// Lets the next call pass, with the same wrap caveat as the first call.
+  void reset() { this->last_ = 0u - INTERVAL_MS; }
+
+ protected:
+  uint32_t last_{0u - INTERVAL_MS};
 };
 
 /// Helper class to easily give an object a parent of type \p T.

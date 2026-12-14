@@ -131,9 +131,6 @@ def _reuse_or_build_edt(board: str) -> Any:
     if aliases := env.get("ZEPHYR_BOARD_ALIASES"):
         # Zephyr's boards.cmake includes it; CMake runs in the workspace
         watched.append(framework_path / aliases)
-    # West's own settings; a gone file has no time to compare
-    if (west_config := Path.home() / ".westconfig").is_file():
-        watched.append(west_config)
     if (
         reason := _rerun_reason(out_dir, app_dir, args_file, run_args, watched)
     ) is None:

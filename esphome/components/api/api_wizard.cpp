@@ -53,9 +53,7 @@ const char *wizard_set_input(const WizardInputSetRequest &msg) {
   const char *value = msg.entity_id.c_str();
   const size_t length = msg.entity_id.size();
   for (size_t i = 0; i < API_WIZARD_INPUT_COUNT; i++) {
-    // The table is in flash, which ESP8266 can only read through progmem_memcpy
-    WizardInputEntry entry;
-    progmem_memcpy(&entry, &API_WIZARD_INPUTS[i], sizeof(entry));
+    const auto &entry = progmem_load(&API_WIZARD_INPUTS[i]);
     if (entry.key != msg.key)
       continue;
 #ifdef USE_API_WIZARD_MULTIPLE_INPUTS
@@ -84,9 +82,7 @@ void APIConnection::on_device_wizard_request() {
   DeviceWizardResponse resp;
   resp.data = API_WIZARD_DATA;
   resp.data_len = API_WIZARD_DATA_SIZE;
-  if (!this->send_message(resp)) {
-    this->on_fatal_error();
-  }
+  this->send_or_fatal_(resp);
 }
 
 #ifdef USE_API_WIZARD_INPUTS
@@ -109,15 +105,17 @@ void APIConnection::on_wizard_input_set_request(const WizardInputSetRequest &msg
 void APIConnection::resend_state_subscriptions(const char *entity_id) {
   if (!this->flags_.home_assistant_states)
     return;
-  const APIServer::HomeAssistantStateSubscription *it;
+  APIServer::HomeAssistantStateSubscription *it;
   for (size_t i = 0; (it = this->parent_->get_state_sub(i)) != nullptr; i++) {
     if (it->entity_id != entity_id)
       continue;
     if (!this->send_state_subscription_(it->entity_id, it->attribute, it->once)) {
       // Could not send now: send every subscription again from the loop
+      this->parent_->disarm_state_gets();
       this->state_subs_at_ = 0;
       return;
     }
+    it->mark_sent();
   }
 }
 #endif

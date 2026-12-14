@@ -4,7 +4,6 @@ from bisect import bisect_right
 from collections import Counter, defaultdict
 from collections.abc import Container, Mapping
 from dataclasses import dataclass, field
-import filecmp
 from functools import cache, cached_property
 import logging
 from pathlib import Path
@@ -1083,23 +1082,11 @@ class MemoryAnalyzer:
     def _map_text(self) -> str | None:
         """The linker map next to the ELF, or None without a usable one."""
         map_path = self.elf_path.with_suffix(".map")
-        if not map_path.exists():
-            # ESP-IDF names the map after the project; firmware.elf is a copy of its ELF
-            map_path = next(
-                (
-                    candidate
-                    for candidate in sorted(self.elf_path.parent.glob("*.map"))
-                    if (elf := candidate.with_suffix(".elf")).is_file()
-                    and filecmp.cmp(elf, self.elf_path, shallow=False)
-                ),
-                map_path,
-            )
         if not map_path.exists() or map_path.stat().st_size < 10000:
             return None
-        # ld writes the map during the link; one much older than its ELF is from an
-        # earlier build. Compare with the linked ELF, since every compile copies it.
-        linked_elf = map_path.with_suffix(".elf")
-        if map_path.stat().st_mtime < linked_elf.stat().st_mtime - 60:
+        # ld writes the map during the link; one much older than the ELF is from an
+        # earlier build
+        if map_path.stat().st_mtime < self.elf_path.stat().st_mtime - 60:
             _LOGGER.warning("Ignoring %s: it is older than the ELF", map_path.name)
             return None
         _LOGGER.info("Parsing linker map file: %s", map_path.name)

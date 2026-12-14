@@ -204,10 +204,9 @@ async def to_code(config):
     cg.add_optional(var.set_supported_presets, config.get(CONF_SUPPORTED_PRESETS))
     climate.set_custom_presets(var, config.get(CONF_CUSTOM_PRESETS, []))
     climate.set_custom_fan_modes(var, config.get(CONF_CUSTOM_FAN_MODES, []))
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_OUTDOOR_TEMPERATURE, var.set_outdoor_temperature_sensor)
-    await sensors(CONF_POWER_USAGE, var.set_power_sensor)
-    await sensors(CONF_HUMIDITY_SETPOINT, var.set_humidity_setpoint_sensor)
+    await sensor.sub_sensors(config, hub=var).each(
+        CONF_OUTDOOR_TEMPERATURE, CONF_POWER_USAGE, CONF_HUMIDITY_SETPOINT
+    )
     # MideaUART uses the Arduino WiFi API for the network-notify frame
     # (WiFi auto-enables Network via dependency mapping). On ESP-IDF the
     # library talks to esp_wifi directly, so no library entry is needed.
