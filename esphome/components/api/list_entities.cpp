@@ -18,8 +18,15 @@ namespace esphome::api {
 #undef API_ENTITY_TYPE_
 #undef API_STATE_ENTITY_TYPE_
 
+bool ListEntitiesIterator::queue_(EntityBase *entity, uint16_t message_type, uint8_t estimated_size) {
+  this->client_->schedule_message_(entity, message_type, estimated_size);
+  return true;
+}
+
 // Special cases that don't follow the pattern
-bool ListEntitiesIterator::on_end() { return this->client_->send_list_info_done(); }
+bool ListEntitiesIterator::on_end() {
+  return this->queue_(nullptr, ListEntitiesDoneResponse::MESSAGE_TYPE, ListEntitiesDoneResponse::ESTIMATED_SIZE);
+}
 
 ListEntitiesIterator::ListEntitiesIterator(APIConnection *client) : client_(client) {}
 
