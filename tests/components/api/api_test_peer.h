@@ -77,6 +77,11 @@ class APITestPeer {
     return raw;
   }
 
+#ifdef USE_UPDATE_CLIENT_CHECK
+  // As when an update checker leaves or moves in the client list
+  static void move_update_checkers(APIServer &server) { server.update_checkers_moved_++; }
+#endif
+
   // Disconnects the client at index, as when its socket closes
   static void remove(APIServer &server, uint8_t index) { server.remove_client_(index); }
 

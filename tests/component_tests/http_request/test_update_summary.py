@@ -17,6 +17,8 @@ from esphome.core import CORE
         ("update_api_ota_password.yaml", False, True, False),
         ("update_api_encrypted_open_ota.yaml", False, True, False),
         ("update_api_ota_encryption.yaml", False, True, False),
+        # The client's download would not enforce the device's own CA
+        ("update_api_custom_ca.yaml", False, False, False),
         ("update_mqtt.yaml", True, False, False),
         ("update_automation.yaml", True, False, False),
     ],

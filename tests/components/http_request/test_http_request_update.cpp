@@ -803,6 +803,35 @@ TEST_F(HttpRequestUpdateClientCheckTest, NeverUpdatedEntityKeepsTheNotes) {
   EXPECT_EQ(this->update_.update_info.summary, "notes");
 }
 
+// The order of checkers restarts once per check, so checkers that keep moving cannot hold a check open
+TEST_F(HttpRequestUpdateClientCheckTest, OrderRestartsOncePerCheck) {
+  this->connect_();  // A
+  this->connect_();  // B
+  this->update_.update();
+  EXPECT_EQ(this->received_(0).first, UPDATE_CHECK_REQUEST_TYPE);
+  api::testing::APITestPeer::move_update_checkers(*this->server_);
+  client_check_timed_out(this->update_);
+  EXPECT_EQ(this->received_(0).first, UPDATE_CHECK_REQUEST_TYPE);  // restarted: A again
+  api::testing::APITestPeer::move_update_checkers(*this->server_);
+  client_check_timed_out(this->update_);
+  EXPECT_EQ(this->received_(1).first, UPDATE_CHECK_REQUEST_TYPE);  // no second restart: B
+  api::testing::APITestPeer::move_update_checkers(*this->server_);
+  client_check_timed_out(this->update_);
+  EXPECT_FALSE(client_check_pending(this->update_));
+  EXPECT_EQ(this->http_.fetches, 1);
+}
+
+// A timeout once an install started neither asks on nor downloads
+TEST_F(HttpRequestUpdateClientCheckTest, TimeoutDuringInstallDoesNothing) {
+  this->connect_();
+  this->update_.set_ota_parent(&ota_parent);
+  this->update_.update();
+  this->update_.on_ota_global_state(ota::OTA_IN_PROGRESS, 10.0f, 0, &ota_parent);
+  client_check_timed_out(this->update_);
+  EXPECT_FALSE(client_check_pending(this->update_));
+  EXPECT_EQ(this->http_.fetches, 0);
+}
+
 // With update_interval: never a new checker triggers no check
 TEST_F(HttpRequestUpdateClientCheckTest, NoCheckForANewCheckerWhenNeverUpdated) {
   this->update_.set_update_interval(SCHEDULER_DONT_RUN);
