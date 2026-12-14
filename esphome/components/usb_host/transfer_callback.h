@@ -51,26 +51,30 @@ template<typename S> struct IsStdFunction<std::function<S>> : std::true_type {};
 
 template<typename F> TransferCallback make_transfer_callback(F &&callback) {
   using DecayF = std::decay_t<F>;
-  // An empty std::function or null pointer stays unset, so the caller skips it
-  // A function passed by name decays to a pointer here but can never be null, so it is not checked
-  if constexpr (std::is_pointer_v<std::remove_reference_t<F>> || IsStdFunction<DecayF>::value) {
-    if (!callback)
-      return {};
-  }
-  if constexpr (TransferCallback::fits_inline<F>()) {
-    return TransferCallback::create(std::forward<F>(callback));
+  if constexpr (std::is_null_pointer_v<DecayF>) {
+    return {};
   } else {
-    boxed_transfer_callback<!std::is_void_v<F>>();
-    struct Boxed : TransferCallbackBox {
-      std::decay_t<F> fn;
-      static void destroy(TransferCallback::Box *b) {
-        delete static_cast<Boxed *>(b);  // NOLINT(cppcoreguidelines-owning-memory)
-      }
-      static void run(TransferCallbackBox *b, const TransferStatus &status) { static_cast<Boxed *>(b)->fn(status); }
-    };
-    auto *box = new Boxed{{{Boxed::destroy}, Boxed::run},
-                          std::forward<F>(callback)};  // NOLINT(cppcoreguidelines-owning-memory)
-    return {invoke_boxed_transfer_callback, static_cast<TransferCallbackBox *>(box)};
+    // An empty std::function or null pointer stays unset, so the caller skips it
+    // A function passed by name decays to a pointer here but can never be null, so it is not checked
+    if constexpr (std::is_pointer_v<std::remove_reference_t<F>> || IsStdFunction<DecayF>::value) {
+      if (!callback)
+        return {};
+    }
+    if constexpr (TransferCallback::fits_inline<F>()) {
+      return TransferCallback::create(std::forward<F>(callback));
+    } else {
+      boxed_transfer_callback<!std::is_void_v<F>>();
+      struct Boxed : TransferCallbackBox {
+        std::decay_t<F> fn;
+        static void destroy(TransferCallback::Box *b) {
+          delete static_cast<Boxed *>(b);  // NOLINT(cppcoreguidelines-owning-memory)
+        }
+        static void run(TransferCallbackBox *b, const TransferStatus &status) { static_cast<Boxed *>(b)->fn(status); }
+      };
+      auto *box = new Boxed{{{Boxed::destroy}, Boxed::run},
+                            std::forward<F>(callback)};  // NOLINT(cppcoreguidelines-owning-memory)
+      return {invoke_boxed_transfer_callback, static_cast<TransferCallbackBox *>(box)};
+    }
   }
 }
 
