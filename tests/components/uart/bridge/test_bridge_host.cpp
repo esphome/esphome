@@ -679,7 +679,7 @@ TEST(UARTBridge, HeldBackDropsAreCountedInTheNextWarning) {
   });
 }
 
-TEST(UARTBridge, FailedSourceReadIsReported) {
+TEST(UARTBridge, FailedSourceReadIsReportedWithoutCountingBytesAsDropped) {
   // Both reads: the one that collects a block, and the one that drains the source for a destination not connected.
   for (bool connected : {true, false}) {
     SCOPED_TRACE(connected);
@@ -689,9 +689,24 @@ TEST(UARTBridge, FailedSourceReadIsReported) {
     a.receive(8);
     a.read_fails = true;
     const std::string logs = capture_logs([&] { pipe.poll(0); });
-    EXPECT_NE(logs.find("Source read failed, dropped 8 bytes"), std::string::npos) << logs;
+    EXPECT_NE(logs.find("Source read failed"), std::string::npos) << logs;
+    // The bytes are still in the driver, so they are not reported as lost.
+    EXPECT_EQ(logs.find("dropped"), std::string::npos) << logs;
     EXPECT_TRUE(b.writes.empty());
+    EXPECT_EQ(a.rx.size(), 8u);
   }
+}
+
+TEST(UARTBridge, SourceReadRecoversAfterFailure) {
+  Link<> link(9600, 9600, FROM_WIRE);
+  auto &[a, b, pipe] = link;
+  a.receive(8);
+  a.read_fails = true;
+  pipe.poll(0);
+  a.read_fails = false;
+  pipe.poll(1);
+  pipe.poll(1 + GAP_9600_US);
+  EXPECT_EQ(b.joined(), frame(8));
 }
 
 TEST(UARTBridge, ConstantOver256BytesIsLoggedWithItsReason) {
