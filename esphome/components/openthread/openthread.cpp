@@ -362,8 +362,13 @@ static constexpr uint32_t RESPONSE_POLL_ID = 0;
 static constexpr uint32_t RESPONSE_POLL_PERIOD_MS = 188;
 // OpenThread's default number of fast polls (DataPollSender::kDefaultFastPolls)
 static constexpr uint8_t RESPONSE_POLL_COUNT = 8;
+static constexpr uint8_t RESPONSE_QUICK_FETCH_NONE = 0xFF;
 
 uint8_t OpenThreadComponent::register_response_quick_fetch(InstanceCallback<bool()> response_fetched) {
+  if (this->response_quick_fetches_.size() >= ESPHOME_OPENTHREAD_RESPONSE_QUICK_FETCH_COUNT) {
+    ESP_LOGE(TAG, "More response quick fetches registered than reserved");
+    return RESPONSE_QUICK_FETCH_NONE;
+  }
   this->response_quick_fetches_.push_back(response_fetched);
   return static_cast<uint8_t>(this->response_quick_fetches_.size() - 1);
 }
@@ -371,7 +376,7 @@ uint8_t OpenThreadComponent::register_response_quick_fetch(InstanceCallback<bool
 // Like OpenThread's RequestFastPolls(): polls go on while any slot waits
 void OpenThreadComponent::start_response_quick_fetch(uint8_t slot) {
   // A sleepy child hears what waits at its parent only when it polls; a short poll period needs no extra polls
-  if (this->poll_period_ <= RESPONSE_POLL_PERIOD_MS)
+  if (slot >= this->response_quick_fetches_.size() || this->poll_period_ <= RESPONSE_POLL_PERIOD_MS)
     return;
   const bool polling = this->response_polls_waiting_ != 0;
   this->response_polls_waiting_ |= 1u << slot;
@@ -386,7 +391,7 @@ void OpenThreadComponent::start_response_quick_fetch(uint8_t slot) {
 }
 
 void OpenThreadComponent::stop_response_quick_fetch(uint8_t slot) {
-  if ((this->response_polls_waiting_ & (1u << slot)) == 0)
+  if (slot >= this->response_quick_fetches_.size() || (this->response_polls_waiting_ & (1u << slot)) == 0)
     return;
   this->response_polls_waiting_ &= ~(1u << slot);
   if (this->response_polls_waiting_ == 0)
