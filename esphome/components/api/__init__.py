@@ -79,6 +79,11 @@ DEPENDENCIES = ["network"]
 CODEOWNERS = ["@esphome/core"]
 
 
+def encryption_configured() -> bool:
+    """True when the api has an encryption block, with a key in YAML or provisioned at run time."""
+    return CONF_ENCRYPTION in (CORE.config.get(DOMAIN) or {})
+
+
 def AUTO_LOAD(config: ConfigType) -> list[str]:
     """Conditionally auto-load noise (encryption) and json (capture_response)."""
     base = ["socket"]

@@ -1,6 +1,7 @@
 import logging
 
 import esphome.codegen as cg
+from esphome.components import api
 from esphome.components.noise import (
     ENCRYPTION_SCHEMA,
     new_psk_progmem,
@@ -357,7 +358,7 @@ FILTER_SOURCE_FILES = filter_source_files_from_defines(
 
 def unprotected_ota_configured() -> bool:
     """True when an esphome OTA accepts firmware with neither a password nor an encryption key."""
-    if CONF_ENCRYPTION in (CORE.config.get(CONF_API) or {}):
+    if api.encryption_configured():
         return False  # the api key also guards OTA uploads
     return any(
         conf.get(CONF_PLATFORM) == DOMAIN
