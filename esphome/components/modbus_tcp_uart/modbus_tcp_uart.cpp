@@ -278,7 +278,7 @@ bool ModbusTcpUart::inject_rtu_(uint8_t unit, const uint8_t *pdu, size_t pdu_len
   return true;
 }
 
-// Sends an exception reply for request. False, and nothing sent, when the transport has no room for it.
+// Sends an exception reply for request. False when the transport has no room for it or the send failed.
 bool ModbusTcpUart::reply_exception_(const Mbap &request, modbus::ExceptionCode code) {
   const uint8_t pdu[] = {static_cast<uint8_t>(request.pdu[0] | modbus::FUNCTION_CODE_EXCEPTION_MASK),
                          static_cast<uint8_t>(code)};
@@ -286,8 +286,7 @@ bool ModbusTcpUart::reply_exception_(const Mbap &request, modbus::ExceptionCode 
   if (this->parent_->available_for_write() < sizeof(frame))
     return false;
   this->parent_->write_array(frame, write_mbap(frame, request.txn, request.unit, pdu, sizeof(pdu)));
-  this->parent_->flush();
-  return true;
+  return this->parent_->flush() != uart::UARTFlushResult::UART_FLUSH_RESULT_FAILED;
 }
 
 void ModbusTcpUart::send_rtu_as_mbap_() {
