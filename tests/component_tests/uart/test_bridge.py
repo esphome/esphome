@@ -149,6 +149,19 @@ def test_a_bridge_end_gets_the_largest_rx_full_threshold_unless_set(
     assert f"{uart_id}->set_rx_full_threshold({threshold});" in main_cpp
 
 
+def test_a_bridge_end_without_rx_timeout_keeps_the_default_threshold(
+    generate_main: Callable[[str | Path], str],
+    component_config_path: Callable[[str], Path],
+) -> None:
+    # Without the RX timeout a short frame leaves the FIFO only once the threshold is reached.
+    main_cpp = generate_main(component_config_path("bridge_rx_timeout_zero.yaml"))
+    assert "no_rx_timeout->set_rx_full_threshold(8);" in main_cpp
+    assert (
+        f"with_rx_timeout->set_rx_full_threshold({uart.MAX_RX_FULL_THRESHOLD});"
+        in main_cpp
+    )
+
+
 _HARDWARE = uart.IDFUARTComponent
 _HOST = uart.HostUartComponent
 _VIRTUAL = uart.uart_ns.class_("TestVirtualUart", uart.VirtualUARTComponent)

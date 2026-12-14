@@ -791,22 +791,23 @@ async def to_code(config):
     cg.add(var.set_rx_buffer_size(config[CONF_RX_BUFFER_SIZE]))
     if CORE.is_esp32:
         if CONF_RX_FULL_THRESHOLD not in config:
-            # A threshold requested with request_rx_full_threshold(), else one of about 10ms
+            # A threshold requested with request_rx_full_threshold(), else one of about 10ms. Without the RX timeout
+            # a short frame leaves the FIFO only at the threshold, so a request is not used then.
             bytelength = config[CONF_DATA_BITS] + config[CONF_STOP_BITS] + 1
             if config[CONF_PARITY] != "NONE":
                 bytelength += 1
-            config[CONF_RX_FULL_THRESHOLD] = _get_data().rx_full_thresholds.get(
-                str(config[CONF_ID]),
-                max(
-                    1,
-                    min(
-                        MAX_RX_FULL_THRESHOLD,
-                        math.floor(
-                            (config[CONF_BAUD_RATE] / (bytelength * 1000 / 10)) - 1
-                        ),
-                    ),
+            threshold = max(
+                1,
+                min(
+                    MAX_RX_FULL_THRESHOLD,
+                    math.floor((config[CONF_BAUD_RATE] / (bytelength * 1000 / 10)) - 1),
                 ),
             )
+            if config[CONF_RX_TIMEOUT] != 0:
+                threshold = _get_data().rx_full_thresholds.get(
+                    str(config[CONF_ID]), threshold
+                )
+            config[CONF_RX_FULL_THRESHOLD] = threshold
         cg.add(var.set_rx_full_threshold(config[CONF_RX_FULL_THRESHOLD]))
         cg.add(var.set_rx_timeout(config[CONF_RX_TIMEOUT]))
         cg.add_optional(var.set_flush_timeout, config.get(CONF_FLUSH_TIMEOUT))
@@ -944,7 +945,8 @@ def mark_multi_client(uart_id: ID) -> None:
 def request_rx_full_threshold(uart_id: ID, threshold: int) -> None:
     """Use threshold as the RX full threshold of uart_id when its config sets none.
 
-    Only ESP32 hardware UARTs have the option; on other UARTs the request does nothing. Call it
+    Only ESP32 hardware UARTs have the option; on other UARTs, and on one with rx_timeout: 0, where a
+    short frame would wait in the FIFO for the threshold, the request does nothing. Call it
     before code generation, e.g. from FINAL_VALIDATE_SCHEMA. The highest request wins.
     """
     thresholds = _get_data().rx_full_thresholds
