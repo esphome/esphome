@@ -20,7 +20,10 @@ done
 wait $MP; MRC=$?
 wait
 tones "$L.wav" --min-gap-ms 1000; TRC=$?
-$PY "$(dirname "$0")/endtimes.py" "$L-dev.txt" || exit 1
-[ "$FAILED" -eq 0 ] || { echo "FAIL: serve failed in $FAILED of $N cycles" >&2; exit 1; }
+$PY "$(dirname "$0")/endtimes.py" "$L-dev.txt" "$N"; ERC=$?
+RC=0
+[ "$FAILED" -eq 0 ] || { echo "FAIL: serve failed in $FAILED of $N cycles" >&2; RC=1; }
 # MIC unset: both are 0
-[ "$MRC" -eq 0 ] && [ "$TRC" -eq 0 ] || { echo "FAIL: mic recording exited $MRC, tonetrace exited $TRC" >&2; exit 1; }
+[ "$MRC" -eq 0 ] && [ "$TRC" -eq 0 ] || { echo "FAIL: mic recording exited $MRC, tonetrace exited $TRC" >&2; RC=1; }
+[ "$ERC" -eq 0 ] || { echo "FAIL: endtimes.py exited $ERC" >&2; RC=1; }
+exit $RC
