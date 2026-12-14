@@ -1,7 +1,7 @@
 #pragma once
 
 #include "esphome/components/modbus/modbus.h"
-#include "esphome/components/modbus/modbus_helpers.h"
+#include "esphome/components/modbus_base/modbus_helpers.h"
 #include "esphome/core/automation.h"
 
 #include <span>

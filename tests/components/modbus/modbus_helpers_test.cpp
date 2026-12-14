@@ -2,7 +2,7 @@
 
 #include <memory>
 
-#include "esphome/components/modbus/modbus_helpers.h"
+#include "esphome/components/modbus_base/modbus_helpers.h"
 
 namespace esphome::modbus::helpers {
 
