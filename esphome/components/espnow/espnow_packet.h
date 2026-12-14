@@ -179,12 +179,11 @@ class ESPNowSendPacket {
   uint8_t data_[ESPNOW_MAX_DATA_LEN]{0};  // Data to send
   uint16_t size_{0};                      // Size of the data to send, must be <= ESPNOW_MAX_DATA_LEN
 
- protected:
+ private:
   // Called when the send operation is complete; runs or frees the callable in callback_storage_
   void (*callback_op_)(void *storage, esp_err_t status, bool destroy){nullptr};
   alignas(void *) uint8_t callback_storage_[8];  // The callable itself, or a pointer to its box
 
- private:
   void init_data_(const uint8_t *peer_address, const uint8_t *payload, size_t size) {
     memcpy(this->address_, peer_address, ESP_NOW_ETH_ALEN);
     if (size > ESPNOW_MAX_DATA_LEN) {
