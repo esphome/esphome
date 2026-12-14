@@ -1,5 +1,6 @@
 #include "bmi270.h"
 #include "bmi270_config.h"
+#include "bmi270_legacy_config.h"
 #include "esphome/core/application.h"
 #include "esphome/core/log.h"
 #include "esphome/core/hal.h"
@@ -9,6 +10,14 @@ namespace esphome::bmi270 {
 
 #ifdef USE_BMI270_BMM150
 using namespace bmm150;  // NOLINT - sole consumer of the BMM150 aux-device definitions
+#endif
+
+#ifdef USE_BMI270_STANDARD_CONFIG
+const BMI270ConfigVariant BMI270_STANDARD_VARIANT PROGMEM{BMI270_STANDARD_CONFIG_FILE,
+                                                          sizeof(BMI270_STANDARD_CONFIG_FILE)};
+#endif
+#ifdef USE_BMI270_LEGACY_CONFIG
+const BMI270ConfigVariant BMI270_LEGACY_VARIANT PROGMEM{BMI270_LEGACY_CONFIG_FILE, sizeof(BMI270_LEGACY_CONFIG_FILE)};
 #endif
 
 ESPHOME_LOG_TAG(TAG, "bmi270");
@@ -30,7 +39,10 @@ bool BMI270Component::load_config_file_() {
   if (!this->write_byte(BMI270_REG_INIT_CTRL, BMI270_INIT_CTRL_LOAD_START))
     return false;
 
-  constexpr size_t cfg_len = sizeof(BMI270_CONFIG_FILE);
+  const auto &variant = progmem_load(this->variant_);
+  const uint8_t *config_file = variant.file;
+  const size_t cfg_len = variant.size;
+
   // The register byte goes first, so each burst is copied once and sent with write()
   uint8_t buf[1 + MAX_I2C_BUFFER_SIZE];
   buf[0] = BMI270_REG_INIT_DATA;
@@ -43,7 +55,7 @@ bool BMI270Component::load_config_file_() {
       return false;
 
     size_t burst = clamp_at_most(cfg_len - index, MAX_I2C_BUFFER_SIZE);
-    progmem_memcpy(buf + 1, BMI270_CONFIG_FILE + index, burst);
+    progmem_memcpy(buf + 1, config_file + index, burst);
     if (this->write(buf, burst + 1) != i2c::ERROR_OK)
       return false;
 
