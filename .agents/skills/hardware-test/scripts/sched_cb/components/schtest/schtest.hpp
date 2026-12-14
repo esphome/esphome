@@ -34,11 +34,17 @@ class SchTest final : public Component {
     this->rx_n_ = rx;
     this->start_ms_ = start_ms;
   }
+  void set_idle(uint32_t loop_ms, uint8_t mode) {
+    this->idle_loop_ms_ = loop_ms;
+    this->idle_mode_ = mode;
+  }
   void setup() override;
   void loop() override;
   void rx_single(char c);
   // body of the worker task (FreeRTOS task, Zephyr thread or std::thread) that defers boxed callbacks
   void task_body();
+  // called from the destructor of a capture: schedules the next 2 s idle timer
+  void idle_resched();
 
  protected:
   void cases_();
@@ -48,6 +54,7 @@ class SchTest final : public Component {
   void rx_step_(uint32_t now);
   void rx_start_(int c);
   void rx_check_(int c);
+  void idle_trigger_();
 
   Cnt t_sent_;
   Cnt t_ran_;
@@ -77,6 +84,10 @@ class SchTest final : public Component {
   uint32_t last_heap_log_{0};
   uint32_t soak_start_{0};
   uint32_t h0_free_{0}, h0_blk_{0};
+  // idle: timers scheduled from a destructor while App.set_loop_interval(idle_loop_ms_) is in effect
+  uint32_t idle_loop_ms_{0}, idle_t_{0};
+  uint8_t idle_mode_{1}, idle_n_{0};
+  bool idle_cancel_pending_{false};
   bool bench_{true};
   bool rx_busy_{false}, rx_single_{false};
 };
