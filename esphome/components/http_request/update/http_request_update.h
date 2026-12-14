@@ -89,6 +89,7 @@ class HttpRequestUpdate final : public update::UpdateEntity,
   static constexpr uint8_t ALL_CHECKERS_ASKED = CLIENT_CHECK_COUNT;
 #endif
   void release_source_url_();
+  void stop_initial_check_();
   /// One attempt of the initial check, every INITIAL_CHECK_INTERVAL_MS until the network is up
   void initial_check_();
   // A check reads the URL it started with until it ends, on the update task or inline through an
@@ -123,6 +124,8 @@ class HttpRequestUpdate final : public update::UpdateEntity,
   /// Waits for a client's answer; after the delay asks the next checker, or downloads the manifest
   void wait_for_answer_(uint32_t delay_ms);
   void client_check_timed_out_();
+  /// Ends the pending check; its timer is left to run out, which then does nothing
+  void end_client_check_();
 #endif
 
   bool source_url_owned_{false};  // source_url_ was copied by a run-time setter; sits in the padding above

@@ -28,6 +28,7 @@ class OtaHttpRequestComponent final : public ota::OTAComponent, public Parented<
 
   void set_md5_url(const std::string &md5_url);
   void set_md5(const std::string &md5) { this->get_request_().md5_expected = md5; }
+  void set_md5(std::string &&md5) { this->get_request_().md5_expected = std::move(md5); }
   void set_password(const std::string &password);
   void set_url(const std::string &url);
   void set_username(const std::string &username);

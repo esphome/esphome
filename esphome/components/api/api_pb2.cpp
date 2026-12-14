@@ -3999,7 +3999,7 @@ uint8_t *UpdateCheckRequest::encode_msg(const void *self, uint8_t *__restrict__ 
   const auto &msg = *static_cast<const UpdateCheckRequest *>(self);
   pos = ProtoEncode::write_tag_and_fixed32(pos PROTO_ENCODE_DEBUG_ARG, 13, msg.key);
   pos = ProtoEncode::encode_string(pos PROTO_ENCODE_DEBUG_ARG, 2, msg.manifest_url);
-  pos = ProtoEncode::encode_progmem_string(pos PROTO_ENCODE_DEBUG_ARG, 3, msg.chip_family);
+  pos = ProtoEncode::encode_short_progmem_string_force(pos PROTO_ENCODE_DEBUG_ARG, 26, msg.chip_family);
   pos = ProtoEncode::encode_bool(pos PROTO_ENCODE_DEBUG_ARG, 4, msg.want_summary);
 #ifdef USE_DEVICES
   pos = ProtoEncode::encode_uint32(pos PROTO_ENCODE_DEBUG_ARG, 5, msg.device_id);
@@ -4012,7 +4012,7 @@ uint32_t UpdateCheckRequest::calc_size_msg(const void *self) {
   uint32_t size = 0;
   size += 5;
   size += ProtoSize::calc_length(1, msg.manifest_url.size());
-  size += ProtoSize::calc_length(1, msg.chip_family.size());
+  size += 2 + msg.chip_family.size();
   size += ProtoSize::calc_bool(1, msg.want_summary);
 #ifdef USE_DEVICES
   size += ProtoSize::calc_uint32(1, msg.device_id);

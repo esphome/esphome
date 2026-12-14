@@ -102,8 +102,7 @@ void HttpRequestUpdate::initial_check_() {
   }
 #ifdef USE_UPDATE_CLIENT_CHECK
   if (this->check_running_() || this->state_ != update::UPDATE_STATE_UNKNOWN || (!last && this->ask_checker_(0))) {
-    this->initial_check_remaining_ = 0;
-    this->cancel_interval(INITIAL_CHECK_INTERVAL_ID);
+    this->stop_initial_check_();
     return;
   }
   // Until the last attempt only a client checks, so Home Assistant has time to connect
@@ -138,10 +137,7 @@ void HttpRequestUpdate::set_source_url(const char *source_url, size_t len) {
   this->source_url_ = copy;
   this->source_url_owned_ = true;
 #ifdef USE_UPDATE_CLIENT_CHECK
-  // An answer would be for the old manifest; the next check starts clean
-  this->client_check_asked_ = 0;
-  this->client_check_retries_ = 0;
-  this->cancel_timeout(CLIENT_CHECK_ID);
+  this->end_client_check_();  // an answer would be for the old manifest
 #endif
 }
 
@@ -178,10 +174,8 @@ void HttpRequestUpdate::update() {
   // The poller's first run, or component.update, comes during the initial check's wait for a client: ask one if one
   // is connected, else leave the first check to the initial check, which downloads at its last attempt
   if (this->initial_check_remaining_ != 0) {
-    if (!this->check_running_() && network::is_connected() && this->ask_checker_(0)) {
-      this->initial_check_remaining_ = 0;
-      this->cancel_interval(INITIAL_CHECK_INTERVAL_ID);
-    }
+    if (!this->check_running_() && network::is_connected() && this->ask_checker_(0))
+      this->stop_initial_check_();
     return;
   }
 #endif
@@ -193,8 +187,7 @@ void HttpRequestUpdate::check() {
     ESP_LOGD(TAG, "Network not connected, skipping update check");
     return;
   }
-  this->initial_check_remaining_ = 0;
-  this->cancel_interval(INITIAL_CHECK_INTERVAL_ID);
+  this->stop_initial_check_();
   if (this->check_running_()) {
 #ifdef USE_UPDATE_CLIENT_CHECK
     // A pending notes-only refresh becomes a full check: without an answer it asks on, then downloads
@@ -226,14 +219,11 @@ bool HttpRequestUpdate::ask_checker_(uint8_t asked) {
   if (order == 0)
     return false;
   // Flags above the count stay; a checker whose send buffer was full is tried again in a moment
-  this->client_check_asked_ = (asked & (CLIENT_CHECK_NOTES_ONLY | CLIENT_CHECK_RESTARTED)) | order;
-  if (sent) {
+  this->client_check_asked_ =
+      (asked & (CLIENT_CHECK_NOTES_ONLY | CLIENT_CHECK_RESTARTED)) | order | (sent ? 0 : CLIENT_CHECK_UNSENT);
+  if (sent)
     this->client_check_retries_ = 0;
-    this->wait_for_answer_(CLIENT_CHECK_TIMEOUT_MS);
-  } else {
-    this->client_check_asked_ |= CLIENT_CHECK_UNSENT;
-    this->wait_for_answer_(CLIENT_CHECK_RETRY_MS);
-  }
+  this->wait_for_answer_(sent ? CLIENT_CHECK_TIMEOUT_MS : CLIENT_CHECK_RETRY_MS);
   return true;
 }
 
@@ -264,28 +254,40 @@ void HttpRequestUpdate::wait_for_answer_(uint32_t delay_ms) {
 
 void HttpRequestUpdate::client_check_timed_out_() {
   uint8_t asked = this->client_check_asked_;
+  if (asked == 0)
+    return;  // the check ended; its timer was left to run out
   const bool installing = this->state_ == update::UPDATE_STATE_INSTALLING;
+  const bool moved = api::global_api_server->update_checkers_moved() != this->client_check_moved_;
   // A checker whose send buffer was full, still connected and in its place, is sent the request again until the
   // timeout; one that left counts as asked
-  if ((asked & CLIENT_CHECK_UNSENT) && !installing &&
-      api::global_api_server->update_checkers_moved() == this->client_check_moved_ &&
+  if ((asked & CLIENT_CHECK_UNSENT) && !installing && !moved &&
       ++this->client_check_retries_ < CLIENT_CHECK_TIMEOUT_MS / CLIENT_CHECK_RETRY_MS &&
       this->ask_checker_((asked & ~CLIENT_CHECK_UNSENT) - 1))
     return;
   this->client_check_retries_ = 0;
   // A notes-only refresh downloads nothing, and an install that started needs no check
   if ((asked & CLIENT_CHECK_NOTES_ONLY) || installing) {
-    this->client_check_asked_ = 0;
+    this->end_client_check_();
     return;
   }
   // The next checker not asked yet for this check; once all were asked, the device downloads the manifest. After a
   // checker left or moved in the client list the count starts again, once per check, so churn cannot hold it open.
-  if (!(asked & CLIENT_CHECK_RESTARTED) && api::global_api_server->update_checkers_moved() != this->client_check_moved_)
+  if (!(asked & CLIENT_CHECK_RESTARTED) && moved)
     asked = CLIENT_CHECK_RESTARTED;
   if (!this->ask_checker_(asked))
     this->fetch_();
 }
+
+void HttpRequestUpdate::end_client_check_() {
+  this->client_check_asked_ = 0;
+  this->client_check_retries_ = 0;
+}
 #endif
+
+void HttpRequestUpdate::stop_initial_check_() {
+  this->initial_check_remaining_ = 0;
+  this->cancel_interval(INITIAL_CHECK_INTERVAL_ID);
+}
 
 void HttpRequestUpdate::fetch_() {
   // Allocated once per check; every path in the task returns via its single defer, which frees it.
@@ -353,40 +355,31 @@ void HttpRequestUpdate::update_task(void *params) {
     {  // Scope to ensure JsonDocument is destroyed before deallocating buffer
       // One pointer, so std::function keeps the lambda inline instead of on the heap
       valid = json::parse_json(data, read_index, [result](JsonObject root) -> bool {
+        // A missing field fails the parse, which the caller logs
         auto *info = &result->info;
-        if (!root[ESPHOME_F("name")].is<const char *>() || !root[ESPHOME_F("version")].is<const char *>() ||
-            !root[ESPHOME_F("builds")].is<JsonArray>()) {
-          ESP_LOGE(TAG, "Manifest does not contain required fields");
+        const char *name = root[ESPHOME_F("name")].as<const char *>();
+        const char *version = root[ESPHOME_F("version")].as<const char *>();
+        if (name == nullptr || version == nullptr)
           return false;
-        }
-        info->title = root[ESPHOME_F("name")].as<std::string>();
-        info->latest_version = root[ESPHOME_F("version")].as<std::string>();
+        info->title = name;
+        info->latest_version = version;
 
-        auto builds_array = root[ESPHOME_F("builds")].as<JsonArray>();
-        for (auto build : builds_array) {
+        for (auto build : root[ESPHOME_F("builds")].as<JsonArray>()) {
           // A build without a string chipFamily is for another device, as in the client's check
           const char *chip_family = build[ESPHOME_F("chipFamily")].as<const char *>();
           if (chip_family != nullptr && strcmp(chip_family, ESPHOME_VARIANT) == 0) {
-            if (!build[ESPHOME_F("ota")].is<JsonObject>()) {
-              ESP_LOGE(TAG, "Manifest does not contain required fields");
-              return false;
-            }
             JsonObject ota = build[ESPHOME_F("ota")].as<JsonObject>();
             const char *path = ota[ESPHOME_F("path")].as<const char *>();
             const char *md5 = ota[ESPHOME_F("md5")].as<const char *>();
-            if (path == nullptr || path[0] == '\0' || md5 == nullptr || md5[0] == '\0') {
-              ESP_LOGE(TAG, "Manifest does not contain required fields");
+            if (path == nullptr || path[0] == '\0' || md5 == nullptr || md5[0] == '\0')
               return false;
-            }
             info->firmware_url = path;
             info->md5 = md5;
-
-            auto summary = ota[ESPHOME_F("summary")];
-            if (result->keep_summary && summary.is<const char *>())
-              info->summary = summary.as<const char *>();
-            if (ota[ESPHOME_F("release_url")].is<const char *>())
-              info->release_url = ota[ESPHOME_F("release_url")].as<std::string>();
-
+            const char *summary = ota[ESPHOME_F("summary")].as<const char *>();
+            if (result->keep_summary && summary != nullptr)
+              info->summary = summary;
+            if (const char *release_url = ota[ESPHOME_F("release_url")].as<const char *>())
+              info->release_url = release_url;
             return true;
           }
         }
@@ -423,24 +416,25 @@ void HttpRequestUpdate::apply_check_(TaskResult *result) {
   this->end_check_(result);
 #endif
   const Install install = std::exchange(this->install_, Install::INSTALL_NONE);
-  if (result->error_str != nullptr) {
-    if (install != Install::INSTALL_NONE)
-      this->ota_parent_->abort_flash();  // listeners resume, and the entity shows the failed install
-    this->status_set_error(result->error_str);
-    delete result;
-    return;
-  }
-  this->update_info_ = std::move(result->info);
+  const LogString *error = result->error_str;
+  if (error == nullptr)
+    this->update_info_ = std::move(result->info);
   delete result;  // Safe: moved-from state is valid for destruction
-  if (install == Install::INSTALL_FORCED || (install == Install::INSTALL_NEWER && this->update_offered_())) {
+  if (error == nullptr &&
+      (install == Install::INSTALL_FORCED || (install == Install::INSTALL_NEWER && this->update_offered_()))) {
     // Flash from the manifest the device just fetched, in the next loop
-    this->ota_parent_->set_md5(this->update_info_.md5);
+    this->ota_parent_->set_md5(std::move(this->update_info_.md5));
     this->ota_parent_->set_url(this->update_info_.firmware_url);
     this->defer([this]() { this->ota_parent_->flash(); });
     return;
   }
+  // A failed fetch, or nothing newer: the listeners resume, then the entity shows the error or its real state
   if (install != Install::INSTALL_NONE)
-    this->ota_parent_->abort_flash();  // nothing newer to install; the state below replaces the failed install
+    this->ota_parent_->abort_flash();
+  if (error != nullptr) {
+    this->status_set_error(error);
+    return;
+  }
   this->apply_();
 }
 
@@ -478,22 +472,17 @@ void HttpRequestUpdate::apply_() {
 void HttpRequestUpdate::on_client_check(const update::ClientCheckResult &result) {
   if (this->client_check_asked_ == 0 || result.request_id != this->client_check_request_)
     return;  // already answered, never asked, or for an earlier request
-  if (this->state_ == update::UPDATE_STATE_INSTALLING) {
-    this->client_check_asked_ = 0;  // an answer would undo the install that started
-    this->cancel_timeout(CLIENT_CHECK_ID);
-    return;
-  }
-  // The client could not check: the device downloads the manifest, out of the API connection's handler, unless
-  // only the notes were asked for and the state is known
+  // The client could not check: the device downloads the manifest, out of the API connection's handler, unless only
+  // the notes were asked for and the state is known. An answer would undo an install that started.
+  const bool installing = this->state_ == update::UPDATE_STATE_INSTALLING;
   const bool failed = result.latest_version.empty();
-  if (failed && !(this->client_check_asked_ & CLIENT_CHECK_NOTES_ONLY)) {
+  if (failed && !installing && !(this->client_check_asked_ & CLIENT_CHECK_NOTES_ONLY)) {
     this->client_check_asked_ = ALL_CHECKERS_ASKED;
     this->wait_for_answer_(0);
     return;
   }
-  this->client_check_asked_ = 0;
-  this->cancel_timeout(CLIENT_CHECK_ID);
-  if (failed)
+  this->end_client_check_();
+  if (failed || installing)
     return;
   auto &info = this->update_info_;
   info.latest_version.assign(result.latest_version.c_str(), result.latest_version.size());
@@ -502,11 +491,7 @@ void HttpRequestUpdate::on_client_check(const update::ClientCheckResult &result)
   info.firmware_url.clear();
   info.md5.clear();
   info.release_url.assign(result.release_url.c_str(), result.release_url.size());
-  if (this->keep_client_summary_()) {
-    info.summary.assign(result.summary.c_str(), result.summary.size());
-  } else {
-    info.summary.clear();
-  }
+  info.summary.assign(result.summary.c_str(), this->keep_client_summary_() ? result.summary.size() : 0);
   info.has_progress = false;
   info.progress = 0;
   set_current_version(info);
@@ -527,8 +512,7 @@ void HttpRequestUpdate::perform(bool force) {
   this->install_ = force ? Install::INSTALL_FORCED : Install::INSTALL_NEWER;
   this->ota_parent_->begin_flash();
 #ifdef USE_UPDATE_CLIENT_CHECK
-  this->client_check_asked_ = 0;  // an answer would not be installed
-  this->cancel_timeout(CLIENT_CHECK_ID);
+  this->end_client_check_();  // an answer would not be installed
 #endif
   if (this->check_running_())
     return;  // the fetch that is running ends the same way

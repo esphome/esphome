@@ -2831,7 +2831,7 @@ message UpdateCheckRequest {
 
   fixed32 key = 1 [(force) = true];
   string manifest_url = 2;
-  string chip_family = 3 [(progmem) = true];
+  string chip_family = 3 [(progmem) = true, (force) = true, (max_data_length) = 15];
   bool want_summary = 4;
   uint32 device_id = 5 [(field_ifdef) = "USE_DEVICES"];
   // Echoed in the answer, which the device takes only for its latest request
