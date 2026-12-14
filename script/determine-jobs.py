@@ -108,7 +108,7 @@ CLANG_TIDY_SPLIT_THRESHOLD = 65
 # bucket, not wall time (calibrated with the conftest compile cap); it
 # sizes the bucket count for small subsets.
 INTEGRATION_TESTS_SPLIT_THRESHOLD = 10
-# ci.yml restores one integration ccache slice per bucket; add a step there too
+# Full-run buckets, each saving one integration ccache slice
 INTEGRATION_TESTS_SPLIT_BUCKETS = 5
 INTEGRATION_TESTS_TARGET_BUCKET_WEIGHT = 360.0
 
@@ -135,23 +135,51 @@ INTEGRATION_TESTS_TRIGGER_FILES = frozenset(
 )
 
 
+def _full_run_layout(
+    files: list[str], weights: dict[str, float], recorded: set[str]
+) -> list[list[str]]:
+    """The full run's buckets; bucket i saves ccache slice i, which a partial run
+    restores for the tests it places there.
+
+    Recorded files are placed first, so a test file a pull request adds does not
+    move the recorded ones to another slice; the rest then fill the lightest
+    bucket in name order.
+    """
+    total = sum(weights[f] for f in files)
+    count = max(
+        1,
+        min(
+            INTEGRATION_TESTS_SPLIT_BUCKETS,
+            math.ceil(total / INTEGRATION_TESTS_TARGET_BUCKET_WEIGHT),
+        ),
+    )
+    parts = lpt_partition([f for f in files if f in recorded], weights, count)
+    totals = [sum(weights[f] for f in part) for part in parts]
+    for f in files:
+        if f not in recorded:
+            lightest = min(range(count), key=totals.__getitem__)
+            parts[lightest].append(f)
+            totals[lightest] += weights[f]
+    return [sorted(part) for part in parts]
+
+
 def _compute_integration_test_buckets(
     integration_run_all: bool,
     integration_test_files: list[str],
 ) -> tuple[bool, list[dict[str, Any]]]:
     """Compute (run_integration, buckets) from the determine_integration_tests result.
 
-    Pure function for unit testing — no I/O beyond `all_integration_test_files`
-    when `integration_run_all` is set.
+    Pure function for unit testing — no I/O beyond reading the integration test
+    files and their recorded durations.
 
-    `buckets` is a list of `{name, tests}` dicts where `tests` is a JSON-friendly
+    `buckets` is a list of `{name, tests, slice}` dicts. `tests` is a JSON-friendly
     list of file paths so the workflow can build a bash array via jq, avoiding
-    shell word-splitting / glob hazards.
+    shell word-splitting / glob hazards. `slice` is the full-run bucket whose
+    ccache slice the job restores: restoring several into one directory keeps only
+    the last one's manifests, so every job restores exactly one.
     """
-    if integration_run_all:
-        files = all_integration_test_files()
-    else:
-        files = sorted(integration_test_files)
+    all_files = all_integration_test_files()
+    files = all_files if integration_run_all else sorted(integration_test_files)
 
     # Empty list (e.g. run_all expansion with no files on disk) would otherwise
     # cause the workflow to invoke pytest with no path argument and collect
@@ -159,28 +187,38 @@ def _compute_integration_test_buckets(
     if not files:
         return False, []
 
-    if len(files) > INTEGRATION_TESTS_SPLIT_THRESHOLD:
-        durations = load_integration_durations()
-        # Unrecorded files weigh the recording's median; with no recording a
-        # file weighs a whole bucket, which keeps the full fan-out
-        default = (
-            statistics.median(durations.values())
-            if durations
-            else INTEGRATION_TESTS_TARGET_BUCKET_WEIGHT
-        )
-        weights = {f: durations.get(f, default) for f in files}
-        count = min(
-            INTEGRATION_TESTS_SPLIT_BUCKETS,
-            math.ceil(sum(weights.values()) / INTEGRATION_TESTS_TARGET_BUCKET_WEIGHT),
-        )
-        # count <= SPLIT_BUCKETS < threshold < len(files): no group is empty
-        parts = [sorted(part) for part in lpt_partition(files, weights, count)]
-        buckets = [
-            {"name": f"{i + 1}/{count}", "tests": part} for i, part in enumerate(parts)
-        ]
+    durations = load_integration_durations()
+    # Unrecorded files weigh the recording's median; with no recording a file
+    # weighs a whole bucket, which keeps the full fan-out
+    default = (
+        statistics.median(durations.values())
+        if durations
+        else INTEGRATION_TESTS_TARGET_BUCKET_WEIGHT
+    )
+    weights = {f: durations.get(f, default) for f in {*all_files, *files}}
+    layout = _full_run_layout(sorted(set(all_files)), weights, set(durations))
+
+    if integration_run_all:
+        groups = list(enumerate(layout))
     else:
-        buckets = [{"name": "1/1", "tests": files}]
-    return True, buckets
+        slice_of = {f: i for i, part in enumerate(layout) for f in part}
+        by_slice: dict[int, list[str]] = {}
+        for f in files:
+            by_slice.setdefault(slice_of.get(f, 0), []).append(f)
+        if len(files) <= INTEGRATION_TESTS_SPLIT_THRESHOLD:
+            # One job, restoring the slice that holds most of its test time
+            heaviest = max(
+                sorted(by_slice),
+                key=lambda i: sum(weights[f] for f in by_slice[i]),
+            )
+            groups = [(heaviest, files)]
+        else:
+            # A subset of a full-run bucket is never heavier than the bucket
+            groups = sorted(by_slice.items())
+    return True, [
+        {"name": f"{n + 1}/{len(groups)}", "tests": tests, "slice": slice_index}
+        for n, (slice_index, tests) in enumerate(groups)
+    ]
 
 
 class Platform(StrEnum):

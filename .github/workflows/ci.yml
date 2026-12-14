@@ -468,44 +468,14 @@ jobs:
         with:
           path: ${{ env.INTEGRATION_LIBRARY_CACHE_PATH }}
           key: integration-libraries-v1-${{ runner.os }}-${{ hashFiles('esphome/components/json/__init__.py', 'esphome/components/noise/__init__.py', 'esphome/components/lvgl/__init__.py', 'esphome/components/improv_base/__init__.py') }}
-      # A full run saves one ccache slice per bucket and restores only its own; a
-      # partial run groups tests differently, so it restores all of them. One step
-      # per slice of INTEGRATION_TESTS_SPLIT_BUCKETS in script/determine-jobs.py.
-      - name: Restore integration ccache (slice 1/5)
-        if: needs.determine-jobs.outputs.integration-run-all != 'true' || strategy.job-index == 0
+      # One slice per job: restoring several into one directory keeps only the
+      # last one's manifests. A partial run groups its tests by full-run bucket.
+      - name: Restore integration ccache slice
         uses: actions/cache/restore@v6.1.0
         with:
           path: ${{ env.INTEGRATION_CCACHE_PATH }}
-          key: integration-ccache-v1-0-${{ github.run_id }}
-          restore-keys: integration-ccache-v1-0-
-      - name: Restore integration ccache (slice 2/5)
-        if: needs.determine-jobs.outputs.integration-run-all != 'true' || strategy.job-index == 1
-        uses: actions/cache/restore@v6.1.0
-        with:
-          path: ${{ env.INTEGRATION_CCACHE_PATH }}
-          key: integration-ccache-v1-1-${{ github.run_id }}
-          restore-keys: integration-ccache-v1-1-
-      - name: Restore integration ccache (slice 3/5)
-        if: needs.determine-jobs.outputs.integration-run-all != 'true' || strategy.job-index == 2
-        uses: actions/cache/restore@v6.1.0
-        with:
-          path: ${{ env.INTEGRATION_CCACHE_PATH }}
-          key: integration-ccache-v1-2-${{ github.run_id }}
-          restore-keys: integration-ccache-v1-2-
-      - name: Restore integration ccache (slice 4/5)
-        if: needs.determine-jobs.outputs.integration-run-all != 'true' || strategy.job-index == 3
-        uses: actions/cache/restore@v6.1.0
-        with:
-          path: ${{ env.INTEGRATION_CCACHE_PATH }}
-          key: integration-ccache-v1-3-${{ github.run_id }}
-          restore-keys: integration-ccache-v1-3-
-      - name: Restore integration ccache (slice 5/5)
-        if: needs.determine-jobs.outputs.integration-run-all != 'true' || strategy.job-index == 4
-        uses: actions/cache/restore@v6.1.0
-        with:
-          path: ${{ env.INTEGRATION_CCACHE_PATH }}
-          key: integration-ccache-v1-4-${{ github.run_id }}
-          restore-keys: integration-ccache-v1-4-
+          key: integration-ccache-v1-${{ matrix.bucket.slice }}-${{ github.run_id }}
+          restore-keys: integration-ccache-v1-${{ matrix.bucket.slice }}-
       - name: Mark the restored ccache as unused
         # A hit refreshes an entry's mtime, so the trim before the save keeps
         # exactly what this run used; the zeroed statistics cover this run only
@@ -622,7 +592,7 @@ jobs:
         uses: actions/cache/save@v6.1.0
         with:
           path: ${{ env.INTEGRATION_CCACHE_PATH }}
-          key: integration-ccache-v1-${{ strategy.job-index }}-${{ github.run_id }}
+          key: integration-ccache-v1-${{ matrix.bucket.slice }}-${{ github.run_id }}
       - name: Save integration library cache
         # Bucket 0 only; the others would race the same immutable key.
         if: success() && (github.ref == 'refs/heads/dev' || contains(github.event.pull_request.labels.*.name, 'ci-cache-write')) && strategy.job-index == 0 && steps.library-cache.outputs.cache-hit != 'true'
