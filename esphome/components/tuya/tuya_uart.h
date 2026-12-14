@@ -1,5 +1,6 @@
 #pragma once
 
+#include <bitset>
 #include <cinttypes>
 #include <memory>
 #include <vector>
@@ -242,12 +243,12 @@ class TuyaUART final : public Tuya, public uart::UARTDevice {
   uint32_t lp_mcu_woken_ms_{0};  // End of the last wake pulse
   uint32_t lp_mcu_heard_ms_{0};  // Last valid frame from the MCU
   uint32_t lp_write_sent_ms_{0};
+  std::bitset<256> lp_unreported_writes_;  // Given up REPORT_TIMEOUT_MS after the last write was sent
   enum class ProductProbe : uint8_t { PRODUCT_PROBE_NONE, PRODUCT_PROBE_QUEUED, PRODUCT_PROBE_DIRECT };
   // A product query waiting for the wake pulse to end.
   ProductProbe lp_probe_pending_{ProductProbe::PRODUCT_PROBE_NONE};
   bool lp_mcu_wake_pulse_active_{false};
   bool low_power_{false};
-  uint8_t lp_write_datapoint_{0};     // Datapoint of the last write sent, until the MCU reports it
   uint8_t lp_mcu_wake_pulse_ms_{50};  // From the product info (mwkpt)
   uint8_t lp_network_status_{0xFF};
   HighFrequencyLoopRequester lp_high_freq_;  // While a wake pulse runs, so it ends on time

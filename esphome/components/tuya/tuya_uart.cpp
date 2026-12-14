@@ -707,10 +707,6 @@ void TuyaUART::handle_command_(uint8_t command, uint8_t version, const uint8_t *
 void TuyaUART::handle_datapoints_(const uint8_t *buffer, size_t len, bool ack) {
   if (this->queried_datapoint_pending_ && report_has_datapoint(buffer, len, this->queried_datapoint_id_))
     this->queried_datapoint_pending_ = false;
-#ifdef USE_TUYA_LOW_POWER
-  if (this->lp_write_datapoint_ != 0 && report_has_datapoint(buffer, len, this->lp_write_datapoint_))
-    this->lp_write_datapoint_ = 0;
-#endif
   if (ack) {
     // own pass: a datapoint that cannot be parsed ends the parsing below, the ones after it are acknowledged too
     const uint8_t *entry = buffer;
@@ -807,7 +803,10 @@ void TuyaUART::handle_datapoints_(const uint8_t *buffer, size_t len, bool ack) {
 
     len -= data_size + 4;
     buffer = data + data_size;
-
+#ifdef USE_TUYA_LOW_POWER
+    // Here, not for the whole report: a listener of an earlier datapoint still sees this write as waiting
+    this->lp_unreported_writes_.reset(datapoint.id);
+#endif
     this->handle_datapoint_(datapoint);
   }
 }
@@ -1155,9 +1154,8 @@ void TuyaUART::send_datapoint_write(uint8_t datapoint_id, TuyaDatapointType data
 
 bool TuyaUART::datapoint_write_waits(uint8_t datapoint_id) const {
 #ifdef USE_TUYA_LOW_POWER
-  // A sent write waits until the MCU reports its datapoint; an MCU may reject a write without a report.
-  if (this->low_power_ && this->lp_write_datapoint_ == datapoint_id &&
-      App.get_loop_component_start_time() - this->lp_write_sent_ms_ < TuyaLowPowerSession::REPORT_TIMEOUT_MS)
+  // A sent write waits for its report (or the timeout); before the MCU's state is known no stored value is current
+  if (this->low_power_ && (!this->lp_session_.synchronized() || this->lp_unreported_writes_.test(datapoint_id)))
     return true;
 #endif
   const TuyaCommandType write = this->datapoint_write_cmd_();

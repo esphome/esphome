@@ -524,13 +524,49 @@ TEST_F(TuyaLowPowerFrames, VersionZeroWriteTheMcuNeverReportsStopsWaiting) {
   this->tuya_.set_boolean_datapoint_value(1, true);
   this->step_(1400);
   ASSERT_EQ(this->uart_.sent().size(), 1u);
+  int published = 0;
+  this->tuya_.register_listener(1, [&published](const TuyaDatapoint &) { published++; });
+  published = 0;  // Registering publishes the known value
   this->receive_(1450, {0x00, 0x09, {}});
-  // The MCU rejected the write without a report: off stays the MCU's value, and setting it again sends nothing
-  this->step_(1400 + 12000);
+  // The write went out at once, at loop time 800
+  this->step_(800 + 12000 - 10);
+  EXPECT_EQ(published, 0);
+  // The MCU rejected the write without a report: its entities get off back, and setting it again sends nothing
+  this->step_(800 + 12000);
+  EXPECT_EQ(published, 1);
   this->uart_.sent();
   this->tuya_.set_boolean_datapoint_value(1, false);
   this->step_(1400 + 12010);
   EXPECT_TRUE(this->uart_.sent().empty());
+}
+
+TEST_F(TuyaLowPowerFrames, VersionZeroReportOfAnotherWriteKeepsAnUnreportedWriteWaiting) {
+  this->handshake_(0);
+  this->uart_.sent();
+  this->receive_(200, {0x00, 0x02, {}});
+  this->receive_(300, {0x00, 0x05, {0x01, 0x01, 0x00, 0x01, 0x00, 0x02, 0x02, 0x00, 0x04, 0x00, 0x00, 0x00, 0x05}});
+  this->step_(800);
+  this->uart_.sent();
+  this->tuya_.set_boolean_datapoint_value(1, true);
+  this->step_(1400);
+  ASSERT_EQ(this->uart_.sent().size(), 1u);
+  this->receive_(1450, {0x00, 0x09, {}});
+  this->tuya_.set_integer_datapoint_value(2, 7);
+  this->step_(1960);
+  this->step_(1970);
+  auto sent = this->uart_.sent();
+  ASSERT_EQ(sent.size(), 1u);
+  EXPECT_EQ(sent[0].payload[0], 0x02);
+  // Only the second write is reported: datapoint 1 still stores off, but its write still waits for a report
+  this->receive_(2000, {0x00, 0x09, {}});
+  this->receive_(2010, {0x00, 0x05, {0x02, 0x02, 0x00, 0x04, 0x00, 0x00, 0x00, 0x07}});
+  this->step_(2520);
+  this->uart_.sent();
+  this->tuya_.set_boolean_datapoint_value(1, false);
+  this->step_(2530);
+  sent = this->uart_.sent();
+  ASSERT_EQ(sent.size(), 1u);
+  EXPECT_EQ(sent[0].payload, (std::vector<uint8_t>{0x01, 0x01, 0x00, 0x01, 0x00}));
 }
 
 TEST_F(TuyaLowPowerFrames, VersionThreeWriteBackDuringTheFallbackStatusQueryGoesOut) {

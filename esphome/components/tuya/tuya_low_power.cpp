@@ -95,6 +95,14 @@ void TuyaUART::loop_low_power_() {
     default:
       break;
   }
+  if (this->lp_unreported_writes_.any() &&
+      App.get_loop_component_start_time() - this->lp_write_sent_ms_ >= TuyaLowPowerSession::REPORT_TIMEOUT_MS) {
+    // Not reported: the MCU may have rejected the writes; their entities go back to the values it reported
+    const auto unreported = std::exchange(this->lp_unreported_writes_, {});
+    for (size_t id = 0; id < unreported.size(); id++)
+      if (unreported.test(id))
+        this->republish_datapoint_(id);
+  }
   this->process_low_power_queue_();
   this->poll_low_power_v3_status_();
 }
@@ -318,7 +326,7 @@ void TuyaUART::process_low_power_queue_() {
   TuyaCommand command = std::move(*next);
   this->command_queue_.erase(next);
   if (is_low_power_write(command)) {
-    this->lp_write_datapoint_ = command.payload[0];
+    this->lp_unreported_writes_.set(command.payload[0]);
     this->lp_write_sent_ms_ = now;
     if (this->lp_v3_)
       command.cmd = static_cast<TuyaCommandType>(0x06);
@@ -328,16 +336,9 @@ void TuyaUART::process_low_power_queue_() {
 
 // Sends one frame right away, outside the queue: ACKs and time replies must not wait behind a write.
 void TuyaUART::send_low_power_direct_(uint8_t command, const uint8_t *data, size_t len) {
-  if (len > 65535)
-    return;
   // A partial frame kept by an idle flush must not merge into the reply
   this->reader_.drop_kept();
-  const uint8_t header[] = {0x55, 0xAA, 0x00, command, static_cast<uint8_t>(len >> 8), static_cast<uint8_t>(len)};
-  const uint8_t checksum = sum_bytes(header, sizeof(header)) + sum_bytes(data, len);
-  this->write_array(header, sizeof(header));
-  if (len != 0)
-    this->write_array(data, len);
-  this->write_byte(checksum);
+  this->send_frame_(static_cast<TuyaCommandType>(command), data, len);
 }
 
 void TuyaUART::send_low_power_network_() {
