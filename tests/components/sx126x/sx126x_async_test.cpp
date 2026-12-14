@@ -4,21 +4,9 @@
 
 namespace esphome::sx126x::testing {
 
-class TransmitListener : public SX126xTransmitListener {
- public:
-  void on_transmit_complete(SX126xError result) override {
-    this->results.push_back(result);
-    if (this->on_complete) {
-      this->on_complete(result);
-    }
-  }
-  std::vector<SX126xError> results;
-  std::function<void(SX126xError)> on_complete;
-};
-
 class ReceiveCallback : public SX126xListener {
  public:
-  void on_packet(const std::vector<uint8_t> &packet, float rssi, float snr) override { this->on_packet_callback(); }
+  void on_packet(std::span<const uint8_t> packet, float rssi, float snr) override { this->on_packet_callback(); }
   std::function<void()> on_packet_callback;
 };
 
@@ -353,8 +341,8 @@ TEST(SX126xAsync, TwoRadiosHaveIndependentOwnersAndCompletion) {
 TEST(SX126xAsync, BackToBackReceiveEchoPreservesBorrowedPacketForAllListeners) {
   class EchoListener : public SX126xListener {
    public:
-    std::function<void(const std::vector<uint8_t> &)> callback;
-    void on_packet(const std::vector<uint8_t> &packet, float rssi, float snr) override { callback(packet); }
+    std::function<void(std::span<const uint8_t>)> callback;
+    void on_packet(std::span<const uint8_t> packet, float rssi, float snr) override { callback(packet); }
   } echo;
   RadioHardware hw;
   TransmitListener tx;
@@ -366,21 +354,23 @@ TEST(SX126xAsync, BackToBackReceiveEchoPreservesBorrowedPacketForAllListeners) {
   const auto first = hw.packet;
   const std::vector<uint8_t> second(200, 0xA5);
   unsigned calls = 0;
-  echo.callback = [&](const std::vector<uint8_t> &packet) {
+  // The borrowed buffer itself, so the checks see anything the nested loop() or the send writes into it
+  echo.callback = [&](std::span<const uint8_t> packet) {
+    const auto as_vector = [&packet] { return std::vector<uint8_t>(packet.begin(), packet.end()); };
     if (++calls == 1) {
       hw.packet = second;  // Larger back-to-back RX could reallocate the driver's packet_.
       hw.irq = IRQ_RX_DONE;
       const auto count = hw.transactions.size();
       hw.radio.loop();  // Explicit loop reentry must not overwrite the borrowed RX buffer either.
       // The send stops in standby and holds the new packet instead of overwriting the FIFO.
-      EXPECT_EQ(hw.radio.start_transmit_async(&tx, packet), SX126xError::SX126X_ERROR_BUSY);
+      EXPECT_EQ(hw.radio.start_transmit_async(&tx, packet.data(), packet.size()), SX126xError::SX126X_ERROR_BUSY);
       ASSERT_EQ(hw.transactions.size(), count + 2);
       EXPECT_EQ(hw.transactions[count][0], RADIO_SET_STANDBY);
       EXPECT_EQ(hw.transactions.back()[0], RADIO_GET_IRQSTATUS);
-      EXPECT_EQ(packet, first);
+      EXPECT_EQ(as_vector(), first);
     } else {
-      EXPECT_EQ(packet, second);
-      EXPECT_EQ(hw.radio.start_transmit_async(&tx, packet), SX126xError::SX126X_ERROR_NONE);
+      EXPECT_EQ(as_vector(), second);
+      EXPECT_EQ(hw.radio.start_transmit_async(&tx, packet.data(), packet.size()), SX126xError::SX126X_ERROR_NONE);
     }
   };
   hw.irq = IRQ_RX_DONE;

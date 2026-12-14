@@ -1,0 +1,49 @@
+#include <gtest/gtest.h>
+
+#include <cmath>
+
+#include "esphome/components/sensor/sensor.h"
+#include "esphome/components/time/real_time_clock.h"
+#include "esphome/components/total_daily_energy/total_daily_energy.h"
+#include "esphome/core/application.h"
+
+namespace esphome::total_daily_energy::testing {
+
+static constexpr uint32_t MS_PER_HOUR = 3600 * 1000;
+
+// No valid time, so setup() schedules no midnight reset.
+class NoTimeClock : public time::RealTimeClock {
+ public:
+  time_t timestamp_now() override { return 0; }
+  void update() override {}
+};
+
+// Sets App.get_loop_component_start_time(); the guard leaves it set when it goes out of scope.
+static void set_loop_time(uint32_t now) { LoopBlockingGuard clock(nullptr, LOG_STR("test"), now); }
+
+// A NaN reading drops the time base: the first valid reading after the gap only restarts it,
+// so the gap adds nothing, and integration carries on from there.
+TEST(TotalDailyEnergy, NaNGapAddsNothing) {
+  sensor::Sensor power;
+  NoTimeClock clock;
+  TotalDailyEnergy energy;
+  energy.set_parent(&power);
+  energy.set_time(&clock);
+  energy.set_method(TOTAL_DAILY_ENERGY_METHOD_TRAPEZOID);
+  energy.set_restore(false);
+  set_loop_time(0);
+  energy.setup();
+
+  power.publish_state(0.0f);
+  set_loop_time(MS_PER_HOUR);
+  power.publish_state(NAN);
+  set_loop_time(9 * MS_PER_HOUR);
+  power.publish_state(1000.0f);  // without the reset: 9 h * (0 + 1000 W) / 2 = 4500 Wh
+  EXPECT_EQ(energy.state, 0.0f);
+
+  set_loop_time(10 * MS_PER_HOUR);
+  power.publish_state(1000.0f);  // 1 h * 1000 W
+  EXPECT_FLOAT_EQ(energy.state, 1000.0f);
+}
+
+}  // namespace esphome::total_daily_energy::testing

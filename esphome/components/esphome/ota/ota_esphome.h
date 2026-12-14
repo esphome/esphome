@@ -339,7 +339,7 @@ class ESPHomeOTAComponent final : public ota::OTAComponent {
   RAMUniquePtr<InflateSession> inflate_;
 #endif
 
-  static constexpr uint8_t MAGIC_BYTES[5] = {0x6C, 0x26, 0xF7, 0x5C, 0x45};
+  static constexpr uint8_t MAGIC_BYTES[5] PROGMEM = {0x6C, 0x26, 0xF7, 0x5C, 0x45};
   // Derived from the feature byte; storing it would pad the trailing bytes
   bool extended_proto_() const;
 #ifdef USE_OTA_PARTITIONS

@@ -330,7 +330,7 @@ bool MiCS5524Component::save_reference_() {
     return false;
   }
   // Once per calibration, so write it out now rather than at the next preferences sync
-  global_preferences->sync();
+  this->reference_pref_.sync();
   ESP_LOGD(TAG, "%s %.4f saved", LOG_STR_ARG(model_strings(this->conversion_).reference), this->reference_);
   return true;
 }

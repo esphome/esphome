@@ -43,8 +43,14 @@ def test_source_file_to_component_known_component() -> None:
         ),
         ("lib/ESP8266WiFi/ESP8266WiFi.cpp.o", "[lib]esp8266wifi"),
         ("core/core_esp8266_main.cpp.o", "arduino_core"),
+        # Native ESP-IDF build, relative to build/esp-idf
+        ("src/CMakeFiles/__idf_src.dir/main.cpp.obj", "[esphome]core"),
+        (
+            "src/CMakeFiles/__idf_src.dir/esphome/components/json/json_util.cpp.obj",
+            "[esphome]json",
+        ),
     ],
 )
 def test_native_library_objects(rel_path: str, component: str) -> None:
-    """Objects of the native ESP8266 build's libraries and core get a component."""
+    """Objects of the native ESP8266 and ESP-IDF builds get a component."""
     assert make_analyzer()._source_file_to_component(rel_path) == component

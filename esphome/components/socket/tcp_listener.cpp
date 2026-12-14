@@ -10,7 +10,7 @@
 
 namespace esphome::socket {
 
-void TcpListener::try_listen_(TcpClientLink &link, uint8_t backlog) {
+void TcpListener::try_listen_(TcpClientLinkBase &link, uint8_t backlog) {
   this->listen_ = socket_ip_loop_monitored(SOCK_STREAM, IPPROTO_TCP);
   int err = errno;
   if (this->listen_ != nullptr) {
@@ -34,7 +34,7 @@ void TcpListener::try_listen_(TcpClientLink &link, uint8_t backlog) {
   link.note_attempt();
 }
 
-std::unique_ptr<Socket> TcpListener::accept(TcpClientLink &link) {
+std::unique_ptr<Socket> TcpListener::accept(TcpClientLinkBase &link) {
   if (this->listen_ == nullptr) {
     return nullptr;
   }
@@ -42,9 +42,10 @@ std::unique_ptr<Socket> TcpListener::accept(TcpClientLink &link) {
   socklen_t peer_len = sizeof(peer);
   auto client = this->listen_->accept_loop_monitored(reinterpret_cast<struct sockaddr *>(&peer), &peer_len);
   if (client == nullptr) {
-    // Out of sockets or memory, or a reset/signal on that connection: try again next loop.
-    if (errno == EAGAIN || errno == EWOULDBLOCK || errno == ECONNABORTED || errno == EINTR || errno == ENFILE ||
-        errno == EMFILE || errno == ENOBUFS || errno == ENOMEM) {
+    // Out of sockets or memory, or a reset/signal on that connection: try again next loop. lwIP reports a
+    // connection reset before it was accepted as ENOTCONN.
+    if (errno == EAGAIN || errno == EWOULDBLOCK || errno == ECONNABORTED || errno == ENOTCONN || errno == EINTR ||
+        errno == ENFILE || errno == EMFILE || errno == ENOBUFS || errno == ENOMEM) {
       return nullptr;
     }
     // Rebuild the listener after the backoff instead of spinning on it.

@@ -128,3 +128,86 @@ Results: https://github.com/esphome/esphome/pull/22398#issuecomment-6716330334
   offers only FFDHE groups, point `OPENSSL_CONF` at a config with `Groups = ffdhe2048`.
 - Classic ESP32 boards on a busy network can lose 0 to 98 % of pings from run to run with either build while C3, C6
   and S3 boards answer every ping; compare builds there only with both runs at the same time on two boards.
+
+## RP2 preference write after a successful OTA (#23179)
+
+Config with a raw `ESPPreferenceObject` in a global (made in `on_boot`), saved plus `global_preferences->sync()` in
+`on_end` (runs in the main loop before `safe_reboot()`), a probe save at the first `on_progress` (`on_begin` fires
+before the backend `begin()`, so it is not blocked yet), and a rewrite in `on_error`. Pico CDC misses the boot lines:
+store the boot values in globals and print them from a 10 s interval with a per-image `-s marker` substitution.
+Staging is LittleFS (1 MB, ends at `_EEPROM_start`, the last 4 KB sector); a 500 KB random `PAD_BLOB` header gives a
+~970 KB image, ~820 KB compressed. Dev: `on_end` sync false every time; PR true. A killed upload on rp2 can wait
+105 s for `No data received` before `on_error`. Result: https://github.com/esphome/esphome/pull/23179#issuecomment-7108892214
+
+## Damaged web_server OTA uploads (#23225)
+
+`scripts/web_ota/shortpost.py HOST IMAGE MODE [CUT] [OFFSET]` sends a curl-shaped multipart POST to `/update`. MODE
+`full`, `close`/`hold` (stop CUT bytes early), `dropmid` (drop CUT bytes at OFFSET, still send the closing boundary,
+which is what a lossy relay produces), `shortcl` (Content-Length matches the short body), `flip` (one bit at OFFSET).
+`runcase.sh LOG HOST IMAGE LABEL MODE...` runs one case while `serial_capture.py` writes LOG, retries uploads that
+Wi-Fi cut before the final chunk, and greps the serial log.
+
+- ESPAsyncWebServer fires `final` on the closing boundary even with bytes missing, so only the backend check stops it.
+  On dev before #23225 an ESP8266 flashes the short image, eboot prints `@cp:B0` `e:3`, and the board is silent until a
+  serial reflash. ESP-IDF rejects the same uploads in `esp_ota_end` (0x1503). A gzip image still skips the ESP8266 check.
+- A close is seen by the device a few seconds late, so wait about 30 s before the next upload or it is refused as busy.
+- `cp.yaml` starts the captive portal on the station network (`global_captive_portal->start()`), so its upload path
+  can be tested without an AP client.
+
+## OTA over a relay with network drops (#23218)
+
+`scripts/ota_relay/` puts the host on a network only a board can reach: `relay.hpp` relays TCP from a serial link
+(USB Serial/JTAG, or UART0 at 921600 with `-DRELAY_UART`) to one address, two channels, and `relay_host.py PORT
+LPORT:TPORT:RATE [SPEC]` serves each channel on `127.0.0.1:LPORT`, paced to RATE bytes per second (8 to 15 KB/s makes
+an upload last about a minute).
+
+- Upload through a fallback AP: `relay-sta.yaml` (classic ESP32) joins the AP of `dut-ap.yaml` (an ESP8266 that never
+  finds its network) and relays to 192.168.4.1. `webrun.sh` starts each upload a few seconds after the DUT's retry
+  line, so the next retry falls due mid upload; `windows.py` counts retry and warning lines per upload.
+- Network drop under an upload: `relay-ap.yaml` (S3) is the open test network and relays to `dut-sta.yaml` (C3,
+  static address, own AP always on). Writing a number of ms to `drop-ms` next to `relay_host.py` renames the AP for
+  that long (stations are kicked and cannot find it, the relay side stays up); `droprun.sh` drops it mid upload,
+  `dropana.py` prints the time from each drop to the upload end, disconnect, first scan and reconnect.
+- On ESP32 a station drop ends an upload at once: the web upload aborts (or after the 5 s receive timeout) and native
+  OTA fails its next write with errno 113, so the OTA is over before Wi-Fi handles the disconnect.
+- A WPA2 test AP with protected management frames delays drop detection by 6 to 11 s (`SA query timeout`); use an
+  open AP for crisp drops.
+- Native OTA blocks the main loop for its whole data phase, so Wi-Fi cannot retry during a native upload either way.
+- The relay once lost a 1 KB frame and the ESP8266 flashed the short image as a good web OTA (boot loader `e:3`,
+  serial reflash), which is the bug #23225 fixes, so every DATA frame now carries a sequence number and checksum and a
+  lost frame closes the upload.
+- Result: https://github.com/esphome/esphome/pull/23218
+
+## OTA client retry transport with injected faults (#24224)
+
+`scripts/ota_fault_proxy/` tests the `espota2` client's UDP data phase and its choice of transport on a retry. The
+device keeps the base firmware; only the client tree changes. `proxy.py` is a TCP and UDP relay on `127.0.0.1` in
+front of the device's native OTA port (8266 on ESP8266, 3232 on ESP32). The client sends its UDP data phase to its TCP
+peer address, so the UDP passes the relay too. Device replies are never dropped.
+
+- `proxy.py --port LPORT --target DEVICE:PORT` faults: `--hold-first-reply 1.0` holds the device's first TCP reply
+  (the client picks UDP above 0.75 s and logs "a handshake reply took 1.xs"; connection 1 only unless `--hold-all`),
+  `--drop-large 200` drops client-to-device datagrams above 200 bytes (the probe passes, the data does not),
+  `--close-conn 2` closes the second TCP connection right after accept (a failure before the data phase), and
+  `--reset-at BYTES` resets both TCP sides once after BYTES client-to-device bytes (a TCP data-phase failure; pick
+  half the compressed size, which the device logs as `OTA begin: ... size=`). It prints HOLD, CLOSE and RESET events,
+  COUNTERS per connection and FINAL plus TOTALS (UDP forwarded, dropped and send errors) on SIGTERM. Options must be
+  spelled in full; `run.sh` reads them to know which faults must fire.
+- `client.py LPORT IMAGE` runs `espota2.run_ota("127.0.0.1", LPORT, None, IMAGE)` from the tree on `PYTHONPATH` with
+  a timestamped DEBUG log and a `RESULT rc= secs=` line; `MAX_REACHED=N` sets `EXTRA_UPLOAD_ATTEMPTS_REACHED` and caps
+  `EXTRA_UPLOAD_ATTEMPTS` at N to limit the retries of a control run.
+- `run.sh LABEL TREE DEVICE:PORT IMAGE SERIAL_LOG [proxy options]` runs one upload with a serial capture already
+  writing SERIAL_LOG, writes `LABEL-client.log`, `-proxy.log` and `-dev.log` in the current directory, prints a
+  summary. It exits 0 only when the upload succeeded, the device logged `Update complete` and then a boot line
+  within 40 s, safe mode counted no failed boot after that `Update complete` (`Unsuccessful boot attempts: 0` is a
+  healthy boot; a reboot from an earlier failed attempt does not count), and every fault option given fired (its
+  TOTALS counter is above 0, and `closed_early` reaches the number of distinct positive connections in
+  `--close-conn`; a fault option set to 0, or `--close-conn 0`, is off); it exits 1 otherwise, also when SERIAL_LOG
+  is unreadable, the proxy cannot bind LPORT, a fault never fired (`FAIL: fault not triggered`) or the proxy logged
+  FATAL or a Traceback (`FAIL: proxy error`). Give each board its own `LPORT` when two chains run at once, and wait
+  about 25 s between runs so the board rejoins Wi-Fi.
+- ESP-IDF needs `CONFIG_LWIP_TCPIP_CORE_LOCKING` (the default) for UDP OTA.
+- On a slow network the handshake replies can take 1 to 10 s, so a clean upload picks UDP by itself (most runs on an
+  ESP8266, about half on a C3); repeat the clean run until the client logs `Link looks clean, staying on TCP`.
+- During a UDP data phase that gets no data the device blocks its main loop for the whole 105 s timeout
+  (`esphome.ota took a long time for an operation`), so a reconnect in that time fails at the version response.

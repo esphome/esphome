@@ -55,7 +55,7 @@ def _get_data(fconf: fv.FinalValidateConfig) -> HttpRequestUpdateData:
     return fconf.data[DOMAIN]
 
 
-def _no_shared_targets(config: ConfigType) -> ConfigType:
+def _no_shared_targets(config: ConfigType) -> None:
     """A target reports its install progress to one entity, so two cannot share it."""
     owners = _get_data(fv.full_config.get()).target_owners
     target_id = str(config[CONF_TARGET_ID])
@@ -66,7 +66,6 @@ def _no_shared_targets(config: ConfigType) -> ConfigType:
             f"be used by one update entity.",
             path=[CONF_TARGET_ID],
         )
-    return config
 
 
 FINAL_VALIDATE_SCHEMA = _no_shared_targets

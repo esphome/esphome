@@ -19,8 +19,18 @@
 
 // Enable only this existing ESP adapter translation unit; the workers remain native pthreads.
 #define USE_ESP32
+#ifndef USE_WIFI
+// Without the real Wi-Fi component in this build, roaming suppression goes to the stand-in in __sdk
+#define AUDIO_HTTP_TEST_WIFI_STAND_IN
+#define USE_WIFI
+#define USE_WIFI_RUNTIME_ROAMING_SUPPRESSION
+#endif
 // NOLINTNEXTLINE(bugprone-suspicious-include): exercise production code with the host SDK boundary.
 #include "esphome/components/audio_http/audio_http_media_source.cpp"
+#ifdef AUDIO_HTTP_TEST_WIFI_STAND_IN
+#undef USE_WIFI_RUNTIME_ROAMING_SUPPRESSION
+#undef USE_WIFI
+#endif
 #undef USE_ESP32
 
 namespace esphome::audio_http::testing {
@@ -198,6 +208,55 @@ TEST_F(HttpRetirement, ExplicitStopPublishesIdleOnceAfterJoiningWorkers) {
   ASSERT_EQ(listener.at_idle.size(), 1u);
   expect_workers_joined(listener.at_idle.front(), 2);
   EXPECT_TRUE(source.is_idle());
+}
+
+// Roaming stays suppressed from the first PLAYING until the stream ends, with one request and one release,
+// whether it ends with a stop or a decoder failure. Another component's request is never released.
+TEST_F(HttpRetirement, RoamingSuppressedWhileStreaming) {
+#ifndef AUDIO_HTTP_TEST_WIFI_STAND_IN
+  GTEST_SKIP() << "The real wifi component is in this build, so the stand-in is not used";
+#else
+  using namespace esphome;
+  using media_source::MediaSourceCommand;
+  using media_source::MediaSourceState;
+  fixture().natural_end.store(false);
+  wifi::WiFiComponent wifi;
+  wifi::global_wifi_component = &wifi;
+  wifi.set_roaming_suppressed(true);  // held by another component, such as sendspin
+  for (bool fail : {false, true}) {
+    SCOPED_TRACE(fail ? "ends in ERROR" : "ends with STOP");
+    wifi.requests = 0;
+    wifi.releases = 0;
+    RetirementListener listener;
+    audio_http::AudioHTTPMediaSource source;
+    source.media_source::MediaSource::set_listener(&listener);
+    source.call();
+    ASSERT_TRUE(source.play_uri("http://fixture.test/stream.flac"));
+    ASSERT_TRUE(pump_until(source, [&] { return source.get_state() == MediaSourceState::PLAYING; }));
+    EXPECT_EQ(wifi.requests, 1u);
+
+    // Pause, resume and a repeated PLAYING report keep the one request
+    source.handle_command(MediaSourceCommand::PAUSE);
+    ASSERT_EQ(source.get_state(), MediaSourceState::PAUSED);
+    source.handle_command(MediaSourceCommand::PLAY);
+    source.on_state_change(micro_decoder::DecoderState::PLAYING);
+    ASSERT_EQ(source.get_state(), MediaSourceState::PLAYING);
+    EXPECT_EQ(wifi.requests, 1u);
+    EXPECT_EQ(wifi.releases, 0u);
+
+    if (fail) {
+      source.on_state_change(micro_decoder::DecoderState::FAILED);
+      ASSERT_EQ(source.get_state(), MediaSourceState::ERROR);
+      EXPECT_EQ(wifi.releases, 1u);
+    }
+    source.handle_command(MediaSourceCommand::STOP);
+    ASSERT_TRUE(pump_until(source, [&] { return source.get_state() == MediaSourceState::IDLE; }));
+    EXPECT_EQ(wifi.requests, 1u);
+    EXPECT_EQ(wifi.releases, 1u);
+    EXPECT_EQ(wifi.count, 1u);
+  }
+  wifi::global_wifi_component = nullptr;
+#endif
 }
 
 }  // namespace esphome::audio_http::testing
