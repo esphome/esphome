@@ -278,6 +278,9 @@ class APIServer final : public Component
   /// The subscription at index in the order they are sent, or nullptr past the last one.
   /// Adding a subscription can move the list, so do not keep the pointer across one.
   HomeAssistantStateSubscription *get_state_sub(size_t index);
+  /// Make every get inactive until it is sent again, when a client starts a pass of sending the subscriptions:
+  /// a get sent on an earlier connection may never have been answered.
+  void disarm_state_gets();
 #ifdef USE_API_WIZARD_LINKED_INPUTS
   /// Measure again the subscriptions whose entity id is this buffer, after the wizard wrote a new id into it.
   void update_state_subscription_entity_id(const char *entity_id);

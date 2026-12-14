@@ -2346,6 +2346,7 @@ void APIConnection::on_subscribe_home_assistant_states_request() {
   // Remember it, as a client that subscribed also gets the subscriptions again when a wizard input is set
   this->flags_.home_assistant_states = true;
 #endif
+  this->parent_->disarm_state_gets();
   state_subs_at_ = 0;
 }
 #endif

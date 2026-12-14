@@ -188,6 +188,27 @@ class HomeAssistantStatesTest : public ::testing::Test {
     EXPECT_EQ(seen, (std::vector<std::string>{"1", "2"}));
   }
 
+  // The reply to a subscription sent earlier in the pass must not call the get before it is sent
+  void check_get_waits_for_its_send_(bool sent_before) {
+    std::vector<std::string> seen;
+    this->server_->subscribe_home_assistant_state("sensor.a", nullptr,
+                                                  [&](StringRef state) { seen.push_back("sub:" + state.str()); });
+    this->server_->get_home_assistant_state("sensor.a", nullptr,
+                                            [&](StringRef state) { seen.push_back("get:" + state.str()); });
+    if (sent_before)
+      EXPECT_EQ(this->request_subscriptions_().size(), 2u);
+    this->connection_->on_subscribe_home_assistant_states_request();
+    this->connection_->loop();
+    EXPECT_EQ(this->read_sent_(), (std::vector<SentSubscription>{{"sensor.a", "", false}}));
+    this->deliver_("sensor.a", "", "1");
+    for (int i = 0; i < 64; i++)
+      this->connection_->loop();
+    EXPECT_EQ(this->read_sent_(), (std::vector<SentSubscription>{{"sensor.a", "", true}}));
+    this->deliver_("sensor.a", "", "2");
+    this->deliver_("sensor.a", "", "3");
+    EXPECT_EQ(seen, (std::vector<std::string>{"sub:1", "sub:2", "get:2", "sub:3"}));
+  }
+
 #ifdef USE_API_WIZARD_LINKED_INPUTS
   // Set a wizard input as the client does, through the connection
   void set_wizard_input_(uint32_t key, const char *entity_id) {
@@ -351,23 +372,11 @@ TEST_F(HomeAssistantStatesTest, GetDoesNotStopASubscriptionToTheSameEntity) {
   EXPECT_EQ(seen, (std::vector<std::string>{"get:1", "sub:1", "sub:2"}));
 }
 
-TEST_F(HomeAssistantStatesTest, GetIgnoresStatesUntilItIsSent) {
-  // The reply to a subscription sent earlier in the pass must not call the get before it is sent
-  std::vector<std::string> seen;
-  this->server_->subscribe_home_assistant_state("sensor.a", nullptr,
-                                                [&](StringRef state) { seen.push_back("sub:" + state.str()); });
-  this->server_->get_home_assistant_state("sensor.a", nullptr,
-                                          [&](StringRef state) { seen.push_back("get:" + state.str()); });
-  this->connection_->on_subscribe_home_assistant_states_request();
-  this->connection_->loop();
-  EXPECT_EQ(this->read_sent_(), (std::vector<SentSubscription>{{"sensor.a", "", false}}));
-  this->deliver_("sensor.a", "", "1");
-  for (int i = 0; i < 64; i++)
-    this->connection_->loop();
-  EXPECT_EQ(this->read_sent_(), (std::vector<SentSubscription>{{"sensor.a", "", true}}));
-  this->deliver_("sensor.a", "", "2");
-  this->deliver_("sensor.a", "", "3");
-  EXPECT_EQ(seen, (std::vector<std::string>{"sub:1", "sub:2", "get:2", "sub:3"}));
+TEST_F(HomeAssistantStatesTest, GetIgnoresStatesUntilItIsSent) { this->check_get_waits_for_its_send_(false); }
+
+TEST_F(HomeAssistantStatesTest, UnansweredGetIgnoresStatesUntilItIsSentAgain) {
+  // Sent on a connection that closed before Home Assistant answered
+  this->check_get_waits_for_its_send_(true);
 }
 
 TEST_F(HomeAssistantStatesTest, StdStringOverloadsCopyTheirStrings) {

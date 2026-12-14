@@ -113,6 +113,7 @@ void APIConnection::resend_state_subscriptions(const char *entity_id) {
       continue;
     if (!this->send_state_subscription_(it->entity_id, it->attribute, it->once)) {
       // Could not send now: send every subscription again from the loop
+      this->parent_->disarm_state_gets();
       this->state_subs_at_ = 0;
       return;
     }

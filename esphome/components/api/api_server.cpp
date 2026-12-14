@@ -630,6 +630,13 @@ APIServer::HomeAssistantStateSubscription *APIServer::get_state_sub(size_t index
   return index < extra.size() ? &extra[index] : nullptr;
 }
 
+void APIServer::disarm_state_gets() {
+  for (bool extra : {false, true}) {
+    for (auto &sub : this->state_sub_list_(extra))
+      sub.entity_id_len |= static_cast<uint16_t>(sub.once) * HomeAssistantStateSubscription::ENTITY_ID_LEN_DONE;
+  }
+}
+
 #ifdef USE_API_WIZARD_LINKED_INPUTS
 void APIServer::update_state_subscription_entity_id(const char *entity_id) {
   const size_t len = strlen(entity_id);
