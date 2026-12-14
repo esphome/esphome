@@ -558,7 +558,6 @@ TEST_F(HttpRequestUpdateClientCheckTest, AnswerApplied) {
   this->update_.update();
   this->answer_("2099.1.0", "notes");
   EXPECT_FALSE(client_check_pending(this->update_));
-  EXPECT_FALSE(client_check_pending(this->update_));
   EXPECT_EQ(this->update_.state, update::UPDATE_STATE_AVAILABLE);
   const auto &info = this->update_.update_info;
   EXPECT_EQ(info.latest_version, "2099.1.0");
@@ -716,7 +715,6 @@ TEST_F(HttpRequestUpdateClientCheckTest, NotesOnlyEmptyAnswerDoesNotDownload) {
   EXPECT_TRUE(client_check_pending(this->update_));
   this->answer_("");
   EXPECT_FALSE(client_check_pending(this->update_));
-  EXPECT_FALSE(client_check_pending(this->update_));
   run_scheduler();
   EXPECT_EQ(this->http_.fetches, 0);
   EXPECT_EQ(this->update_.state, update::UPDATE_STATE_AVAILABLE);
@@ -803,7 +801,6 @@ TEST_F(HttpRequestUpdateClientCheckTest, AnswerDuringInstallDiscarded) {
   this->answer_("2099.1.0");
   EXPECT_EQ(this->update_.state, update::UPDATE_STATE_INSTALLING);
   EXPECT_TRUE(this->update_.update_info.has_progress);
-  EXPECT_FALSE(client_check_pending(this->update_));
   EXPECT_FALSE(client_check_pending(this->update_));
 }
 
