@@ -339,14 +339,17 @@ void USBUartComponent::start_output(USBUartChannelBase *channel) {
 
   const auto *ep = channel->cdc_dev_.out_ep;
   // CALLBACK CONTEXT: This lambda is executed in the USB task via transfer_callback.
-  // It clears the flag and directly restarts output without going through defer()
-  // — eliminating one full main-loop-wakeup cycle of latency.
-  auto callback = [channel](const usb_host::TransferStatus &status) {
+  // It releases the chunk, clears the flag, and directly restarts output without
+  // going through defer() — eliminating one full main-loop-wakeup cycle of latency.
+  // Only the callback releases a sent chunk, so the pool's free list keeps one producer.
+  auto callback = [chunk](const usb_host::TransferStatus &status) {
+    auto *channel = chunk->channel;
     if (!status.success) {
       ESP_LOGW(TAG, "Output transfer failed: status %X", status.error_code);
     } else {
       ESP_LOGV(TAG, "Output Transfer result: length: %u; status %X", status.data_len, status.error_code);
     }
+    channel->output_pool_.release(chunk);
     channel->output_started_.store(false, std::memory_order_release);
     // Restart directly from USB task — safe because output_queue_ is lock-free
     // and transfer_out() uses thread-safe atomic slot allocation.
@@ -354,12 +357,11 @@ void USBUartComponent::start_output(USBUartChannelBase *channel) {
   };
 
   static_assert(usb_host::TransferCallback::fits_inline<decltype(callback)>());
+  chunk->channel = channel;
   const auto len = chunk->length;
-  const bool started = this->transfer_out(ep->bEndpointAddress, callback, chunk->data, len);
-  // transfer_out() copies the data into the transfer, so the chunk is free either way
-  channel->output_pool_.release(chunk);
-  if (!started) {
-    // Release the flag so callers can retry.
+  if (!this->transfer_out(ep->bEndpointAddress, callback, chunk->data, len)) {
+    // Transfer submission failed — return chunk and release flag so callers can retry.
+    channel->output_pool_.release(chunk);
     channel->output_started_.store(false, std::memory_order_release);
     return;
   }

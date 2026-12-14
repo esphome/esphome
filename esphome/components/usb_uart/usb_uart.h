@@ -128,6 +128,8 @@ struct UsbDataChunk {
 // Structure for queuing outgoing USB data chunks (one per USB packet)
 struct UsbOutputChunk {
   static constexpr size_t MAX_CHUNK_SIZE = usb_host::USB_MAX_PACKET_SIZE;
+  // Lets the transfer callback capture only the chunk and still find its channel
+  USBUartChannelBase *channel{nullptr};
   uint8_t data[MAX_CHUNK_SIZE];
   uint16_t length;
 
