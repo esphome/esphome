@@ -139,7 +139,6 @@ FINAL_VALIDATE_SCHEMA = _final_validate
 
 async def configure(var: cg.MockObj, config: ConfigType, model_path: Path) -> None:
     """Create the frame pipeline and the detection decoder for one model."""
-    validate_model_io(model_path, config[CONF_OUTPUT_FORMAT])
     cg.add(var.set_input_pipeline(build_pipeline(config, model_path)))
     max_detections = config[CONF_MAX_DETECTIONS]
     # A YOLO decoder scores every candidate once into a pool of the best ones,
