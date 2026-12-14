@@ -191,3 +191,14 @@ def test_served_units_are_kept_in_flash(
         main_cpp,
     )
     assert "set_reply_timeout(1000)" in main_cpp
+
+
+def test_a_link_without_a_hub_creates_no_hub(
+    generate_main: Callable[[str | Path], str],
+    component_config_path: Callable[[str], Path],
+) -> None:
+    # modbus_base gives the link the frame lengths; loading it must not add a default hub on the link.
+    main_cpp = generate_main(component_config_path("no_hub.yaml"))
+
+    assert "modbus_tcp_uart::ModbusTcpUart" in main_cpp
+    assert "modbus::Modbus" not in main_cpp
