@@ -15,8 +15,7 @@ namespace esphome::event {
 using EventTypes = ConstVector<const char *, true>;
 
 #define LOG_EVENT(prefix, type, obj) \
-  if ((obj) != nullptr) { \
-    ESP_LOGCONFIG(TAG, "%s%s '%s'", prefix, LOG_STR_LITERAL(type), (obj)->get_name().c_str()); \
+  if (log_entity_header(TAG, prefix, LOG_STR_LITERAL(type), (obj))) { \
     LOG_ENTITY_ICON(TAG, prefix, *(obj)); \
     LOG_ENTITY_DEVICE_CLASS(TAG, prefix, *(obj)); \
   }
@@ -82,7 +81,7 @@ class Event : public EntityBase {
  protected:
   void set_event_types_copy_(const char *const *event_types, size_t count);
 
-  LazyCallbackManager<void(StringRef event_type)> event_callback_;
+  EntityCallbackManager<void(StringRef event_type)> event_callback_;
   EventTypes types_;
 
  private:

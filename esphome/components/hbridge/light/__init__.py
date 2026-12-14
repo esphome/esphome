@@ -12,9 +12,8 @@ HBridgeLightOutput = hbridge_ns.class_(
     "HBridgeLightOutput", cg.PollingComponent, light.LightOutput
 )
 
-CONFIG_SCHEMA = light.RGB_LIGHT_SCHEMA.extend(
+CONFIG_SCHEMA = light.light_schema(HBridgeLightOutput, light.LightType.RGB).extend(
     {
-        cv.GenerateID(CONF_OUTPUT_ID): cv.declare_id(HBridgeLightOutput),
         cv.Required(CONF_PIN_A): cv.use_id(output.FloatOutput),
         cv.Required(CONF_PIN_B): cv.use_id(output.FloatOutput),
         cv.Optional(CONF_UPDATE_INTERVAL, default="8ms"): cv.update_interval,
@@ -28,7 +27,5 @@ async def to_code(config: ConfigType) -> None:
     await cg.register_component(var, config)
     await light.register_light(var, config)
 
-    hside = await cg.get_variable(config[CONF_PIN_A])
-    cg.add(var.set_pina_pin(hside))
-    lside = await cg.get_variable(config[CONF_PIN_B])
-    cg.add(var.set_pinb_pin(lside))
+    await cg.add_variable(var.set_pina_pin, config[CONF_PIN_A])
+    await cg.add_variable(var.set_pinb_pin, config[CONF_PIN_B])

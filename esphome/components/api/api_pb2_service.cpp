@@ -3,16 +3,32 @@
 #include "api_pb2_service.h"
 #include "api_connection.h"
 #include "esphome/core/log.h"
+#ifdef USE_LOGGER
+#include "esphome/components/logger/logger.h"
+#endif
 
 namespace esphome::api {
 
 ESPHOME_LOG_TAG(TAG, "api.service");
 
 #ifdef HAS_PROTO_MESSAGE_DUMP
-void APIServerConnectionBase::log_send_message_(const LogString *name, const char *dump) {
-  ESP_LOGVV(TAG, "send_message %s: %s", LOG_STR_ARG(name), dump);
+static bool message_dump_enabled() {
+#ifdef USE_LOGGER
+  return logger::global_logger != nullptr &&
+         logger::global_logger->get_log_level(TAG) >= ESPHOME_LOG_LEVEL_VERY_VERBOSE;
+#else
+  return true;
+#endif
+}
+void APIServerConnectionBase::log_send_message_(const ProtoMessage &msg) {
+  if (!message_dump_enabled())
+    return;
+  DumpBuffer dump_buf;
+  ESP_LOGVV(TAG, "send_message %s: %s", LOG_STR_ARG(msg.message_name()), msg.dump_to(dump_buf));
 }
 void APIServerConnectionBase::log_receive_message_(const LogString *name, const ProtoMessage &msg) {
+  if (!message_dump_enabled())
+    return;
   DumpBuffer dump_buf;
   ESP_LOGVV(TAG, "%s: %s", LOG_STR_ARG(name), msg.dump_to(dump_buf));
 }
@@ -23,16 +39,11 @@ void APIServerConnectionBase::log_receive_message_(const LogString *name) {
 
 #ifdef USE_API
 void APIConnection::read_message_(uint32_t msg_size, uint32_t msg_type, const uint8_t *msg_data) {
-  // Check authentication/connection requirements
+  // Check authentication
   switch (msg_type) {
     case HelloRequest::MESSAGE_TYPE:       // No setup required
     case DisconnectRequest::MESSAGE_TYPE:  // No setup required
     case PingRequest::MESSAGE_TYPE:        // No setup required
-      break;
-    case 9 /* DeviceInfoRequest is empty */:  // Connection setup only
-      if (!this->check_connection_setup_()) {
-        return;
-      }
       break;
     default:
       if (!this->check_authenticated_()) {
@@ -758,6 +769,24 @@ void APIConnection::read_message_(uint32_t msg_size, uint32_t msg_type, const ui
       this->log_receive_message_(LOG_STR("on_sendspin_pairing_token_request"));
 #endif
       this->on_sendspin_pairing_token_request();
+      break;
+    }
+#endif
+#ifdef USE_STORE_YAML
+    case 161 /* GetYamlRequest is empty */: {
+#ifdef HAS_PROTO_MESSAGE_DUMP
+      this->log_receive_message_(LOG_STR("on_get_yaml_request"));
+#endif
+      this->on_get_yaml_request();
+      break;
+    }
+#endif
+#ifdef USE_CRASH_REPORT
+    case 163 /* CrashReportRequest is empty */: {
+#ifdef HAS_PROTO_MESSAGE_DUMP
+      this->log_receive_message_(LOG_STR("on_crash_report_request"));
+#endif
+      this->on_crash_report_request();
       break;
     }
 #endif

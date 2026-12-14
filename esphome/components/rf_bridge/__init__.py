@@ -6,7 +6,6 @@ from esphome.const import (
     CONF_CODE,
     CONF_DURATION,
     CONF_HIGH,
-    CONF_ID,
     CONF_LENGTH,
     CONF_LOW,
     CONF_PROTOCOL,
@@ -63,16 +62,12 @@ FINAL_VALIDATE_SCHEMA = uart.final_validate_device_schema(
     baud_rate=19200,
     require_rx=True,
     require_tx=True,
-    data_bits=8,
-    parity="NONE",
-    stop_bits=1,
+    framing=uart.Framing.F_8N1,
 )
 
 
 async def to_code(config):
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
-    await uart.register_uart_device(var, config)
+    var = await uart.new_uart_component(config)
 
     await automation.build_callback_automations(var, config, _CALLBACK_AUTOMATIONS)
 

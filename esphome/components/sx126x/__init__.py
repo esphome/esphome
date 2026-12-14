@@ -3,12 +3,28 @@ from typing import Any
 from esphome import automation, pins
 import esphome.codegen as cg
 from esphome.components import spi
-from esphome.components.const import CONF_CRC_ENABLE, CONF_ON_PACKET
+from esphome.components.const import (
+    CONF_BANDWIDTH,
+    CONF_BITRATE,
+    CONF_CODING_RATE,
+    CONF_CRC_ENABLE,
+    CONF_DEVIATION,
+    CONF_MODULATION,
+    CONF_ON_PACKET,
+    CONF_PA_POWER,
+    CONF_PA_RAMP,
+    CONF_PAYLOAD_LENGTH,
+    CONF_PREAMBLE_DETECT,
+    CONF_PREAMBLE_SIZE,
+    CONF_RST_PIN,
+    CONF_RX_START,
+    CONF_SHAPING,
+    CONF_SPREADING_FACTOR,
+    CONF_SYNC_VALUE,
+)
 import esphome.config_validation as cv
-from esphome.const import CONF_BUSY_PIN, CONF_DATA, CONF_FREQUENCY, CONF_ID
-from esphome.core import ID, TimePeriod
-from esphome.cpp_generator import MockObj
-from esphome.types import ConfigType, TemplateArgsType
+from esphome.const import CONF_BUSY_PIN, CONF_DATA, CONF_FREQUENCY
+from esphome.types import ConfigType
 
 DOMAIN = "sx126x"
 MULTI_CONF = True
@@ -17,36 +33,21 @@ DEPENDENCIES = ["spi"]
 
 CONF_SX126X_ID = "sx126x_id"
 
-CONF_BANDWIDTH = "bandwidth"
-CONF_BITRATE = "bitrate"
-CONF_CODING_RATE = "coding_rate"
 CONF_COLD = "cold"
 CONF_CRC_INVERTED = "crc_inverted"
 CONF_CRC_SIZE = "crc_size"
 CONF_CRC_POLYNOMIAL = "crc_polynomial"
 CONF_CRC_INITIAL = "crc_initial"
-CONF_DEVIATION = "deviation"
 CONF_DIO1_PIN = "dio1_pin"
 CONF_HW_VERSION = "hw_version"
-CONF_MODULATION = "modulation"
-CONF_PA_POWER = "pa_power"
-CONF_PA_RAMP = "pa_ramp"
-CONF_PAYLOAD_LENGTH = "payload_length"
-CONF_PREAMBLE_DETECT = "preamble_detect"
-CONF_PREAMBLE_SIZE = "preamble_size"
-CONF_RST_PIN = "rst_pin"
-CONF_RX_START = "rx_start"
 CONF_RF_SWITCH = "rf_switch"
-CONF_SHAPING = "shaping"
-CONF_SPREADING_FACTOR = "spreading_factor"
-CONF_SYNC_VALUE = "sync_value"
 CONF_TCXO_VOLTAGE = "tcxo_voltage"
 CONF_TCXO_DELAY = "tcxo_delay"
 CONF_WHITENING_ENABLE = "whitening_enable"
 CONF_WHITENING_INITIAL = "whitening_initial"
 
 sx126x_ns = cg.esphome_ns.namespace("sx126x")
-SX126x = sx126x_ns.class_("SX126x", cg.Component, spi.SPIDevice)
+SX126x = sx126x_ns.class_("SX126x", cg.Component)
 SX126xListener = sx126x_ns.class_("SX126xListener")
 SX126xBw = sx126x_ns.enum("SX126xBw")
 SX126xPacketType = sx126x_ns.enum("SX126xPacketType")
@@ -130,10 +131,6 @@ SHAPING = {
     "NONE": SX126xPulseShape.NO_FILTER,
 }
 
-SendPacketAction = sx126x_ns.class_(
-    "SendPacketAction", automation.Action, cg.Parented.template(SX126x)
-)
-
 
 def validate_raw_data(value: Any) -> bytes | list[int]:
     if isinstance(value, str):
@@ -178,6 +175,9 @@ def validate_config(config: ConfigType) -> ConfigType:
     return config
 
 
+validate_frequency = cv.All(cv.frequency, cv.int_range(min=int(137e6), max=int(1020e6)))
+
+
 CONFIG_SCHEMA = (
     cv.Schema(
         {
@@ -199,9 +199,7 @@ CONFIG_SCHEMA = (
                 cv.frequency, cv.int_range(min=0, max=100000)
             ),
             cv.Required(CONF_DIO1_PIN): pins.gpio_input_pin_schema,
-            cv.Required(CONF_FREQUENCY): cv.All(
-                cv.frequency, cv.int_range(min=int(137e6), max=int(1020e6))
-            ),
+            cv.Required(CONF_FREQUENCY): validate_frequency,
             cv.Required(CONF_HW_VERSION): cv.one_of(
                 "sx1261", "sx1262", "sx1268", "llcc68", lower=True
             ),
@@ -219,11 +217,12 @@ CONFIG_SCHEMA = (
             cv.Required(CONF_RF_SWITCH): cv.boolean,
             cv.Optional(CONF_SHAPING, default="NONE"): cv.enum(SHAPING),
             cv.Optional(CONF_SPREADING_FACTOR, default=7): cv.int_range(min=6, max=12),
-            cv.Optional(CONF_SYNC_VALUE, default=[]): cv.ensure_list(cv.hex_uint8_t),
+            cv.Optional(CONF_SYNC_VALUE, default=[]): cv.All(
+                cv.ensure_list(cv.hex_uint8_t), cv.Length(max=8)
+            ),
             cv.Optional(CONF_TCXO_VOLTAGE, default="NONE"): cv.enum(TCXO_VOLTAGE),
-            cv.Optional(CONF_TCXO_DELAY, default="5ms"): cv.All(
-                cv.positive_time_period_microseconds,
-                cv.Range(max=TimePeriod(microseconds=262144000)),
+            cv.Optional(CONF_TCXO_DELAY, default="5ms"): cv.time_period_range(
+                cv.positive_time_period_microseconds, max="262144000us"
             ),
             cv.Optional(CONF_WHITENING_ENABLE, default=False): cv.boolean,
             cv.Optional(CONF_WHITENING_INITIAL, default=0x0100): cv.All(
@@ -238,29 +237,24 @@ CONFIG_SCHEMA = (
 
 
 async def to_code(config: ConfigType) -> None:
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
-    await spi.register_spi_device(var, config)
+    var = await spi.new_spi_component(config)
     if CONF_ON_PACKET in config:
         await automation.build_automation(
             var.get_packet_trigger(),
             [
-                (cg.std_vector.template(cg.uint8), "x"),
+                (cg.ByteView, "x"),
                 (cg.float_, "rssi"),
                 (cg.float_, "snr"),
             ],
             config[CONF_ON_PACKET],
         )
-    if CONF_DIO1_PIN in config:
-        dio1_pin = await cg.gpio_pin_expression(config[CONF_DIO1_PIN])
-        cg.add(var.set_dio1_pin(dio1_pin))
-    rst_pin = await cg.gpio_pin_expression(config[CONF_RST_PIN])
-    cg.add(var.set_rst_pin(rst_pin))
-    busy_pin = await cg.gpio_pin_expression(config[CONF_BUSY_PIN])
-    cg.add(var.set_busy_pin(busy_pin))
+    await cg.add_pin(var.set_dio1_pin, config.get(CONF_DIO1_PIN))
+    await cg.add_pin(var.set_rst_pin, config[CONF_RST_PIN])
+    await cg.add_pin(var.set_busy_pin, config[CONF_BUSY_PIN])
     cg.add(var.set_bandwidth(config[CONF_BANDWIDTH]))
     cg.add(var.set_frequency(config[CONF_FREQUENCY]))
-    cg.add(var.set_hw_version(config[CONF_HW_VERSION]))
+    if config[CONF_HW_VERSION] == "sx1261":
+        cg.add(var.set_sx1261(True))
     cg.add(var.set_deviation(config[CONF_DEVIATION]))
     cg.add(var.set_modulation(config[CONF_MODULATION]))
     cg.add(var.set_pa_ramp(config[CONF_PA_RAMP]))
@@ -326,25 +320,24 @@ SEND_PACKET_ACTION_SCHEMA = cv.maybe_simple_value(
 )
 
 
-@automation.register_action(
+automation.register_apply_action(
     "sx126x.send_packet",
-    SendPacketAction,
     SEND_PACKET_ACTION_SCHEMA,
-    synchronous=True,
+    automation.ApplyBytes(CONF_DATA, "transmit_packet({})", stack=MAX_PACKET_SIZE),
 )
-async def send_packet_action_to_code(
-    config: ConfigType,
-    action_id: ID,
-    template_arg: cg.TemplateArguments,
-    args: TemplateArgsType,
-) -> MockObj:
-    var = cg.new_Pvariable(action_id, template_arg)
-    await cg.register_parented(var, config[CONF_ID])
-    await automation.templatable_bytes(
-        config[CONF_DATA],
-        args,
-        var.set_data_template,
-        var.set_data_static,
-        "sx126x_data",
-    )
-    return var
+
+
+SET_FREQUENCY_ACTION_SCHEMA = cv.maybe_simple_value(
+    {
+        cv.GenerateID(): cv.use_id(SX126x),
+        cv.Required(CONF_FREQUENCY): cv.templatable(validate_frequency),
+    },
+    key=CONF_FREQUENCY,
+)
+
+
+automation.register_apply_action(
+    "sx126x.set_frequency",
+    SET_FREQUENCY_ACTION_SCHEMA,
+    automation.ApplyField(CONF_FREQUENCY, "retune", cg.uint32),
+)

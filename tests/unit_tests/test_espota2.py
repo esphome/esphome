@@ -204,6 +204,30 @@ def test_receive_exactly_closed_connection_is_network_error(mock_socket: Mock) -
     mock_socket.close.assert_called_once()
 
 
+def test_receive_exactly_closed_mid_read_is_network_error(mock_socket: Mock) -> None:
+    """Test receive_exactly raises OTANetworkError when the device closes mid-message."""
+    mock_socket.recv.side_effect = [b"\x00", b""]
+
+    with pytest.raises(
+        espota2.OTANetworkError,
+        match="receiving test: device closed connection after 1 of 3 bytes",
+    ):
+        espota2.receive_exactly(mock_socket, 3, "test", espota2.RESPONSE_OK)
+
+
+def test_receive_exactly_closed_mid_read_real_socket() -> None:
+    """Test receive_exactly returns instead of spinning on a socket the peer closed."""
+    client, device = socket.socketpair()
+    try:
+        device.sendall(bytes([espota2.RESPONSE_OK]))
+        device.close()
+        client.settimeout(2)
+        with pytest.raises(espota2.OTANetworkError, match="device closed connection"):
+            espota2.receive_exactly(client, 2, "version", espota2.RESPONSE_OK)
+    finally:
+        client.close()
+
+
 @pytest.mark.parametrize(
     ("error_code", "expected_msg"),
     [
@@ -856,9 +880,9 @@ def test_run_ota_impl_network_error_retry_succeeds(
     assert mock_perform_ota.call_count == 2
     mock_sleep.assert_called_once_with(espota2.UPLOAD_RETRY_DELAY)
     # The failure marks the link lossy, so the retry moves the data to UDP
-    assert [c.kwargs["prefer_udp"] for c in mock_perform_ota.call_args_list] == [
-        False,
-        True,
+    assert [c.kwargs["last_failed"] for c in mock_perform_ota.call_args_list] == [
+        None,
+        "tcp",
     ]
 
 
@@ -1558,6 +1582,65 @@ _UPLOAD_TAIL = [
 ]
 
 
+def _uf2_image(family: int, flags: int = 0x2000) -> bytes:
+    header = struct.pack("<8I", 0x0A324655, 0x9E5D5157, flags, 0, 256, 0, 1, family)
+    return header + b"firmware" * 100
+
+
+@pytest.mark.parametrize(
+    ("image", "expected"),
+    [
+        (_uf2_image(0x22E0D6FC), True),
+        (_uf2_image(0xE08F7564), False),
+        (_uf2_image(0x22E0D6FC, flags=0), False),
+        (b"\xe9" + bytes(31), False),
+    ],
+    ids=["rtl8710b", "rtl8720c", "no-family", "esp"],
+)
+def test_is_rtl8710b_image(image: bytes, expected: bool) -> None:
+    assert espota2._is_rtl8710b_image(image) is expected
+
+
+@pytest.mark.usefixtures("mock_time")
+def test_perform_ota_rtl8710b_deflate_with_fixed_firmware(
+    mock_socket: Mock, caplog: pytest.LogCaptureFixture
+) -> None:
+    """An RTL8710B image asks for deflate with the bit only fixed firmware knows."""
+    original_content = _uf2_image(0x22E0D6FC)
+    mock_socket.recv.side_effect = (
+        _no_auth_handshake(
+            espota2.OTA_VERSION_2_0, espota2.SERVER_FEATURE_SUPPORTS_DEFLATE
+        )
+        + _UPLOAD_TAIL
+    )
+
+    espota2.perform_ota(mock_socket, None, io.BytesIO(original_content), "test.uf2")
+
+    sent = [c[0][0] for c in mock_socket.sendall.call_args_list]
+    assert sent[1][0] & espota2.CLIENT_FEATURE_SUPPORTS_DEFLATE_RTL8710B
+    assert not sent[1][0] & espota2.CLIENT_FEATURE_SUPPORTS_DEFLATE
+    assert zlib.decompress(sent[6], -espota2.DEFLATE_WINDOW_BITS) == original_content
+    assert espota2.RTL8710B_DEFLATE_NOTICE not in caplog.text
+
+
+@pytest.mark.usefixtures("mock_time")
+def test_perform_ota_rtl8710b_uncompressed_with_old_firmware(
+    mock_socket: Mock, caplog: pytest.LogCaptureFixture
+) -> None:
+    """2026.10 firmware does not know the RTL8710B bit, so the image goes as it is."""
+    original_content = _uf2_image(0x22E0D6FC)
+    mock_socket.recv.side_effect = (
+        _no_auth_handshake(espota2.OTA_VERSION_2_0, 0) + _UPLOAD_TAIL
+    )
+
+    espota2.perform_ota(mock_socket, None, io.BytesIO(original_content), "test.uf2")
+
+    sent = [c[0][0] for c in mock_socket.sendall.call_args_list]
+    assert not sent[1][0] & espota2.CLIENT_FEATURE_SUPPORTS_DEFLATE
+    assert original_content in sent
+    assert espota2.RTL8710B_DEFLATE_NOTICE in caplog.text
+
+
 @pytest.mark.usefixtures("mock_time")
 @pytest.mark.parametrize(
     "server_features",
@@ -1685,6 +1768,9 @@ def test_udp_channel_delivers_in_order(loss: float) -> None:
         channel.close()
     assert b"".join(device.received) == data
     assert all(len(m) <= espota2.UDP_MAX_PAYLOAD for m in device.received)
+    assert all(
+        espota2.UDP_HEADER_SIZE + len(m) + 8 + 40 <= 1280 for m in device.received
+    )
     assert device.committed
 
 
@@ -1695,45 +1781,54 @@ def test_start_udp_falls_back_when_blocked(mock_socket: Mock) -> None:
         mock_socket.getpeername.return_value = device.sock.getsockname()
         mock_socket.recv.side_effect = [b"\x05", b"\x06\x07\x08"]
         with patch.object(espota2, "UDP_PROBE_TIMEOUT", 0.3):
-            assert espota2._start_udp(mock_socket, mock_socket, True) is None
+            assert espota2._start_udp(mock_socket, mock_socket, "lossy") is None
     assert mock_socket.sendall.call_args_list == [
         call(espota2.UDP_REQUEST),
         call(espota2.UDP_FALLBACK),  # raw on the TCP socket
     ]
 
 
-def test_start_udp_declined(mock_socket: Mock) -> None:
+def test_start_udp_declined(
+    mock_socket: Mock, caplog: pytest.LogCaptureFixture
+) -> None:
     """A zero token means the device could not open UDP; nothing is probed."""
     mock_socket.recv.side_effect = [b"\x00", b"\x00\x00\x00"]
-    assert espota2._start_udp(mock_socket, mock_socket, True) is None
+    with caplog.at_level(logging.INFO, logger=espota2.__name__):
+        assert espota2._start_udp(mock_socket, mock_socket, "lossy") is None
     assert mock_socket.sendall.call_args_list == [call(espota2.UDP_REQUEST)]
+    assert "Link is lossy (lossy), trying UDP" in caplog.text
+    assert "Device declined UDP, using TCP" in caplog.text
 
 
 def test_start_udp_clean_link_stays_on_tcp(mock_socket: Mock) -> None:
     """A clean handshake asks to stay on TCP and opens no UDP socket."""
     mock_socket.recv.side_effect = [b"\x00", b"\x00\x00\x00"]
     with patch.object(espota2.socket, "socket") as udp_socket:
-        assert espota2._start_udp(mock_socket, mock_socket, False) is None
+        assert espota2._start_udp(mock_socket, mock_socket, None) is None
     udp_socket.assert_not_called()
     assert mock_socket.sendall.call_args_list == [call(espota2.UDP_FALLBACK)]
 
 
 @pytest.mark.parametrize(
-    ("slowest", "prefer_udp", "retransmits", "lossy"),
+    ("slowest", "last_failed", "retransmits", "reason"),
     [
-        (0.01, False, 0, False),
-        (0.01, False, None, False),
-        (espota2.UDP_SLOW_EXCHANGE + 0.1, False, 0, True),
-        (0.01, True, 0, True),
-        (0.01, False, 2, True),
+        (0.01, None, 0, None),
+        (0.01, None, None, None),
+        (1.5, None, 0, "a handshake reply took 1.5s"),
+        (0.01, "tcp", 0, "an earlier attempt failed"),
+        (0.01, None, 2, "TCP resent data during the handshake"),
+        (1.5, "udp", 2, None),  # UDP failed last time: TCP even on a lossy link
     ],
 )
-def test_link_lossy(
-    slowest: float, prefer_udp: bool, retransmits: int | None, lossy: bool
+def test_loss_reason(
+    slowest: float,
+    last_failed: str | None,
+    retransmits: int | None,
+    reason: str | None,
 ) -> None:
-    """A slow exchange, a retransmit or an earlier failure means UDP."""
+    """A slow exchange, a retransmit or an earlier TCP failure means UDP, with the reason."""
     with patch.object(espota2, "_tcp_retransmits", return_value=retransmits):
-        assert espota2._link_lossy(Mock(), slowest, prefer_udp) is lossy
+        assert espota2._loss_reason(Mock(), slowest, last_failed) == reason
 
 
 @pytest.mark.parametrize(
@@ -1755,33 +1850,43 @@ def test_tcp_retransmits(platform: str, info: bytes, expected: int | None) -> No
 
 def test_udp_channel_reports_socket_errors() -> None:
     """A closed device port fails fast instead of waiting out the timeout."""
-    gone = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    gone.bind(("127.0.0.1", 0))
-    addr = gone.getsockname()
-    gone.close()
-    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    sock.connect(addr)
-    channel = espota2.UdpChannel(sock, b"\x01\x01\x01\x01")
-    channel.settimeout(10.0)
-    with pytest.raises(espota2.OTANetworkError, match="closed its UDP port"):
-        channel.sendall(bytes(espota2.UDP_MAX_PAYLOAD * 5))
-    # A probe that is refused falls back instead
-    assert not espota2.UdpChannel(sock, b"\x01\x01\x01\x01").probe()
-    channel.close()
+    sock = Mock()
+    # The ICMP port unreachable for each datagram, as recv reports it
+    sock.recv.side_effect = ConnectionRefusedError(61, "Connection refused")
+    # A clock that ticks 1 ms per read, so only a missed refusal reaches the timeout
+    clock = itertools.count(100.0, 0.001)
+    with (
+        patch.object(espota2, "time", Mock(monotonic=lambda: next(clock))),
+        # One refusal per wait, then nothing more to read
+        patch(
+            "select.select",
+            side_effect=itertools.cycle([([sock], [], []), ([], [], [])]),
+        ),
+    ):
+        channel = espota2.UdpChannel(sock, b"\x01\x01\x01\x01")
+        channel.settimeout(10.0)
+        with pytest.raises(espota2.OTANetworkError, match="closed its UDP port"):
+            channel.sendall(bytes(espota2.UDP_MAX_PAYLOAD * 5))
+        # A probe that is refused falls back instead
+        assert not espota2.UdpChannel(sock, b"\x01\x01\x01\x01").probe()
 
 
 def test_udp_channel_no_progress_names_last_error() -> None:
     """Without refusals, the no-progress timeout names the last socket error."""
     sock = Mock()
     sock.send.side_effect = BlockingIOError(35, "full")
-    channel = espota2.UdpChannel(sock, b"\x01\x01\x01\x01")
-    channel.settimeout(0.2)
-    channel.sendall(b"x")
+    # A hand-driven clock, so a slow runner cannot pass the timeout before the first send
+    now = [100.0]
     with (
+        patch.object(espota2, "time", Mock(monotonic=lambda: now[0])),
         patch("select.select", return_value=([], [], [])),
-        pytest.raises(espota2.OTANetworkError, match="no progress.*full"),
     ):
-        while True:
+        channel = espota2.UdpChannel(sock, b"\x01\x01\x01\x01")
+        channel.settimeout(0.2)
+        channel.sendall(b"x")
+        channel._pump()
+        now[0] += 1.0
+        with pytest.raises(espota2.OTANetworkError, match="no progress.*full"):
             channel._pump()
 
 
@@ -1823,17 +1928,40 @@ def test_perform_ota_over_udp(mock_socket: Mock) -> None:
     ]
     with patch.object(espota2, "_start_udp", return_value=udp) as start:
         espota2.perform_ota(
-            mock_socket, None, io.BytesIO(bytes(20000)), "test.bin", prefer_udp=True
+            mock_socket, None, io.BytesIO(bytes(20000)), "test.bin", last_failed="tcp"
         )
-    assert start.call_args.args[2] is True  # an earlier failure means lossy
+    assert start.call_args.args[2] == "an earlier attempt failed"
     assert udp.recv.call_count == 4  # no chunk acks
     udp.flush.assert_called_once()
     udp.close.assert_called_once()
 
 
 @pytest.mark.usefixtures("mock_time")
-def test_perform_ota_over_udp_device_error(mock_socket: Mock) -> None:
-    """A device error mid upload stops the upload and is not retried."""
+@pytest.mark.parametrize(
+    ("size", "replies", "match", "udp_failure"),
+    [
+        (20000, (espota2.RESPONSE_ERROR_WRITING_FLASH,), "Writing OTA data", False),
+        # The device gave up waiting for data: a UDP failure, retried over TCP
+        (20000, (espota2.RESPONSE_ERROR_UNKNOWN,), "data did not arrive", True),
+        # The same after the final block, read as the receive result
+        (100, (espota2.RESPONSE_ERROR_UNKNOWN,), "data did not arrive", True),
+        # Once all data arrived the device failing is final
+        (
+            100,
+            (espota2.RESPONSE_RECEIVE_OK, espota2.RESPONSE_ERROR_UNKNOWN),
+            "update end result",
+            False,
+        ),
+    ],
+)
+def test_perform_ota_over_udp_device_error(
+    mock_socket: Mock,
+    size: int,
+    replies: tuple[int, ...],
+    match: str,
+    udp_failure: bool,
+) -> None:
+    """A device error mid upload stops the upload; only a data timeout is retried."""
     mock_socket.recv.side_effect = _udp_handshake()
     mock_socket.getsockopt.return_value = b""  # no retransmit counter
     udp = Mock()
@@ -1841,14 +1969,15 @@ def test_perform_ota_over_udp_device_error(mock_socket: Mock) -> None:
     udp.recv.side_effect = [
         bytes([espota2.RESPONSE_UPDATE_PREPARE_OK]),
         bytes([espota2.RESPONSE_BIN_MD5_OK]),
-        bytes([espota2.RESPONSE_ERROR_WRITING_FLASH]),
+        *(bytes([reply]) for reply in replies),
     ]
     with (
         patch.object(espota2, "_start_udp", return_value=udp),
-        pytest.raises(espota2.OTAError, match="Writing OTA data") as exc,
+        pytest.raises(espota2.OTAError, match=match) as exc,
     ):
-        espota2.perform_ota(mock_socket, None, io.BytesIO(bytes(20000)), "test.bin")
-    assert not isinstance(exc.value, espota2.OTANetworkError)
+        espota2.perform_ota(mock_socket, None, io.BytesIO(bytes(size)), "test.bin")
+    assert isinstance(exc.value, espota2.OTANetworkError) is udp_failure
+    assert getattr(exc.value, "transport", None) == ("udp" if udp_failure else None)
     udp.close.assert_called()
 
 
@@ -1863,9 +1992,40 @@ def test_perform_ota_udp_declined_stays_on_tcp(mock_socket: Mock) -> None:
     ]
     with patch.object(espota2, "_start_udp", return_value=None):
         espota2.perform_ota(
-            mock_socket, None, io.BytesIO(b"x" * 100), "test.bin", prefer_udp=True
+            mock_socket, None, io.BytesIO(b"x" * 100), "test.bin", last_failed="tcp"
         )
     assert mock_socket.sendall.call_args_list[-1] == call(bytes([espota2.RESPONSE_OK]))
+
+
+@pytest.mark.usefixtures("mock_time")
+@pytest.mark.parametrize(
+    ("reply", "transport"),
+    [
+        # Over TCP the device's generic error is final, not a lost upload
+        (bytes([espota2.RESPONSE_ERROR_UNKNOWN]), None),
+        (TimeoutError("timed out"), "tcp"),
+    ],
+)
+def test_perform_ota_tcp_data_phase_failure(
+    mock_socket: Mock,
+    reply: bytes | Exception,
+    transport: str | None,
+) -> None:
+    """A TCP data phase failure is retried over UDP only when the link failed."""
+    mock_socket.getsockopt.return_value = b""  # no retransmit counter
+    mock_socket.recv.side_effect = [
+        *_udp_handshake(),
+        bytes([espota2.RESPONSE_UPDATE_PREPARE_OK]),
+        bytes([espota2.RESPONSE_BIN_MD5_OK]),
+        reply,
+    ]
+    with (
+        patch.object(espota2, "_start_udp", return_value=None),
+        pytest.raises(espota2.OTAError) as exc,
+    ):
+        espota2.perform_ota(mock_socket, None, io.BytesIO(bytes(20000)), "test.bin")
+    assert isinstance(exc.value, espota2.OTANetworkError) is (transport is not None)
+    assert getattr(exc.value, "transport", None) == transport
 
 
 def test_udp_channel_records_socket_errors() -> None:
@@ -1887,7 +2047,7 @@ def test_start_udp_probe_succeeds(mock_socket: Mock) -> None:
         mock_socket.family = socket.AF_INET
         mock_socket.getpeername.return_value = device.sock.getsockname()
         mock_socket.recv.side_effect = [b"\x05", b"\x06\x07\x09"]
-        channel = espota2._start_udp(mock_socket, mock_socket, True)
+        channel = espota2._start_udp(mock_socket, mock_socket, "lossy")
         assert channel is not None
         channel.close()
     assert mock_socket.sendall.call_args_list == [call(espota2.UDP_REQUEST)]
@@ -1896,23 +2056,28 @@ def test_start_udp_probe_succeeds(mock_socket: Mock) -> None:
 def test_udp_channel_pings_when_all_held() -> None:
     """With every message in flight already held, it asks for responses instead,
     at most once per resend timeout."""
-    device = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    device.bind(("127.0.0.1", 0))
-    device.settimeout(1.0)
-    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    sock.connect(device.getsockname())
-    channel = espota2.UdpChannel(sock, b"\x01\x01\x01\x01")
-    channel.sendall(b"x")
-    channel._queue[0].held = True
-    with patch.object(channel, "_receive"):
+    sock = Mock()
+    # A hand-driven clock, so a slow runner cannot pass the resend timeout between pumps
+    now = [100.0]
+    with (
+        patch.object(espota2, "time", Mock(monotonic=lambda: now[0])),
+        patch("select.select", return_value=([], [], [])),
+    ):
+        channel = espota2.UdpChannel(sock, b"\x01\x01\x01\x01")
+        channel.sendall(b"x")
+        channel._queue[0].held = True
         channel._pump()
         channel._pump()
-    assert device.recv(2048)[0] == espota2.UDP_MSG_PING
-    device.settimeout(0.1)
-    with pytest.raises(TimeoutError):
-        device.recv(2048)
-    channel.close()
-    device.close()
+        pinged_at, rto = now[0], channel._rto()
+        now[0] = pinged_at + rto - 0.01
+        channel._pump()
+        pings_before = [c.args[0][0] for c in sock.send.call_args_list]
+        now[0] = pinged_at + rto
+        channel._pump()
+    assert pings_before == [espota2.UDP_MSG_PING]
+    assert [c.args[0][0] for c in sock.send.call_args_list] == [
+        espota2.UDP_MSG_PING
+    ] * 2
 
 
 def test_udp_channel_ignores_foreign_datagrams() -> None:
@@ -1949,21 +2114,72 @@ def test_tcp_retransmits_unsupported_option() -> None:
         assert espota2._tcp_retransmits(sock) is None
 
 
-@pytest.mark.usefixtures("mock_socket_constructor", "mock_resolve_ip")
-def test_run_ota_impl_handshake_failure_prefers_udp(
-    firmware_file: Path, mock_perform_ota: Mock, mock_sleep: Mock
+@pytest.mark.usefixtures("mock_socket_constructor")
+@pytest.mark.parametrize(
+    ("addresses", "failures", "history"),
+    [
+        # A handshake that dies after reaching the device moves the retry to UDP
+        (
+            [DUAL_STACK_SA4],
+            [espota2.OTAHandshakeNetworkError("noise handshake: timed out")],
+            [None, "tcp"],
+        ),
+        # After a UDP failure the next attempt uses TCP, then UDP again
+        (
+            [DUAL_STACK_SA4],
+            [
+                espota2.OTANetworkError("timed out"),
+                espota2.OTADataNetworkError("no progress over UDP for 160s", "udp"),
+                espota2.OTADataNetworkError("timed out", "tcp"),
+            ],
+            [None, "tcp", "udp", "tcp"],
+        ),
+        # A failure before the data phase keeps TCP next after a UDP failure
+        (
+            [DUAL_STACK_SA4],
+            [
+                espota2.OTADataNetworkError("no progress over UDP", "udp"),
+                espota2.OTANetworkError("receiving features: timed out"),
+                espota2.OTAHandshakeNetworkError("noise handshake: timed out"),
+            ],
+            [None, "udp", "udp", "udp"],
+        ),
+        # Each address alternates its own transport while attempts cycle through them
+        (
+            [DUAL_STACK_SA6, DUAL_STACK_SA4],
+            [
+                espota2.OTADataNetworkError("no progress over UDP", "udp"),  # IPv6
+                espota2.OTADataNetworkError("timed out", "tcp"),  # IPv4 over TCP
+                espota2.OTADataNetworkError("timed out", "tcp"),  # IPv6, now TCP
+            ],
+            [None, None, "udp", "tcp"],  # then IPv4, now over UDP
+        ),
+    ],
+)
+def test_run_ota_impl_retry_transport(
+    firmware_file: Path,
+    mock_resolve_ip: Mock,
+    mock_perform_ota: Mock,
+    mock_sleep: Mock,
+    addresses: list[tuple],
+    failures: list[espota2.OTANetworkError],
+    history: list[str | None],
 ) -> None:
-    """A handshake that dies after reaching the device moves the retry to UDP."""
-    mock_perform_ota.side_effect = [
-        espota2.OTAHandshakeNetworkError("noise handshake: timed out"),
-        None,
+    """Each network failure picks the transport of the next attempt to that address."""
+    mock_resolve_ip.return_value = [
+        (
+            socket.AF_INET6 if len(sa) == 4 else socket.AF_INET,
+            socket.SOCK_STREAM,
+            0,
+            "",
+            sa,
+        )
+        for sa in addresses
     ]
+    mock_perform_ota.side_effect = [*failures, None]
     result_code, _ = espota2.run_ota_impl_("test.local", 3232, None, str(firmware_file))
     assert result_code == 0
-    assert [c.kwargs["prefer_udp"] for c in mock_perform_ota.call_args_list] == [
-        False,
-        True,
-    ]
+    assert [c.kwargs["last_failed"] for c in mock_perform_ota.call_args_list] == history
 
 
 def test_start_udp_socket_error_falls_back(mock_socket: Mock) -> None:
@@ -1971,7 +2187,7 @@ def test_start_udp_socket_error_falls_back(mock_socket: Mock) -> None:
     mock_socket.family = socket.AF_INET
     mock_socket.getpeername.side_effect = OSError("not connected")
     mock_socket.recv.side_effect = [b"\x05", b"\x06\x07\x08"]
-    assert espota2._start_udp(mock_socket, mock_socket, True) is None
+    assert espota2._start_udp(mock_socket, mock_socket, "lossy") is None
     assert mock_socket.sendall.call_args_list == [
         call(espota2.UDP_REQUEST),
         call(espota2.UDP_FALLBACK),
@@ -2035,9 +2251,10 @@ def test_perform_ota_over_udp_send_failure(
         pytest.raises(espota2.OTAError, match=match) as exc,
     ):
         espota2.perform_ota(
-            mock_socket, None, io.BytesIO(bytes(size)), "test.bin", prefer_udp=True
+            mock_socket, None, io.BytesIO(bytes(size)), "test.bin", last_failed="tcp"
         )
     assert isinstance(exc.value, espota2.OTANetworkError) is retryable
+    assert getattr(exc.value, "transport", None) == ("udp" if retryable else None)
 
 
 @pytest.mark.usefixtures("mock_time")
@@ -2050,3 +2267,28 @@ def test_perform_ota_tcp_send_network_error_unchanged(mock_socket: Mock) -> None
     ]
     with pytest.raises(espota2.OTANetworkError, match="sending frame"):
         espota2.perform_ota(mock_socket, None, io.BytesIO(b"x" * 100), "test.bin")
+
+
+@pytest.mark.parametrize(
+    ("dashboard", "expect_device_hint"), [(False, True), (True, False)]
+)
+def test_run_ota_impl_resolve_failure_hint(
+    mock_resolve_ip: Mock,
+    firmware_file: Path,
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+    dashboard: bool,
+    expect_device_hint: bool,
+) -> None:
+    """The --device hint is only useful on the command line, not the dashboard."""
+    from esphome.core import CORE
+
+    monkeypatch.setattr(CORE, "dashboard", dashboard)
+    mock_resolve_ip.side_effect = EsphomeError("no such host")
+
+    with caplog.at_level(logging.ERROR), pytest.raises(espota2.OTAError):
+        espota2.run_ota_impl_("test.local", 3232, None, firmware_file)
+
+    assert "Is it connected to WiFi?" in caplog.text
+    assert ("try --device <IP>" in caplog.text) is expect_device_hint
+    assert "static IP address" in caplog.text

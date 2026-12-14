@@ -9,24 +9,17 @@ void I2CSSD1327::setup() {
   this->init_reset_();
 
   auto err = this->write(nullptr, 0);
-  if (err != i2c::ERROR_OK) {
-    this->error_code_ = COMMUNICATION_FAILED;
-    this->mark_failed();
+  if (!this->setup_check(err == i2c::ERROR_OK))
     return;
-  }
 
   SSD1327::setup();
 }
 void I2CSSD1327::dump_config() {
   LOG_DISPLAY("", "I2C SSD1327", this);
   LOG_I2C_DEVICE(this);
-  ESP_LOGCONFIG(TAG, "  Model: %s", this->model_str_());
+  ESP_LOGCONFIG(TAG, "  Model: %s", LOG_STR_ARG(this->model_str_()));
   LOG_PIN("  Reset Pin: ", this->reset_pin_);
   LOG_UPDATE_INTERVAL(this);
-
-  if (this->error_code_ == COMMUNICATION_FAILED) {
-    ESP_LOGE(TAG, ESP_LOG_MSG_COMM_FAIL);
-  }
 }
 void I2CSSD1327::command(uint8_t value) { this->write_byte(0x00, value); }
 void HOT I2CSSD1327::write_display_data() {

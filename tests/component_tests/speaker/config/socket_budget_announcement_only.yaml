@@ -1,0 +1,6 @@
+packages:
+  socket_budget: !include socket_budget.yaml
+
+media_player:
+  - id: !extend player
+    media_pipeline: !remove

@@ -1,0 +1,27 @@
+# rotary_encoder harness package: the real ISR fed by output pins (jumpered or self-driven), re_harness.hpp runs
+# the cases from a 400 ms interval and reboots once for the restore check.
+esphome:
+  name: ${name}
+  includes:
+    - re_harness.hpp
+logger:
+  level: DEBUG
+  logs:
+    sensor: INFO
+  baud_rate: 115200
+safe_mode:
+  disabled: true
+sensor:
+  - platform: rotary_encoder
+    id: enc
+    name: enc
+    pin_a: ${pin_a}
+    pin_b: ${pin_b}
+    resolution: ${resolution}
+    restore_mode: ${restore_mode}
+    publish_initial_value: true
+interval:
+  - interval: 400ms
+    startup_delay: 3s
+    then:
+      - lambda: reh::tick(id(enc));

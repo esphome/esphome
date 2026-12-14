@@ -13,6 +13,7 @@
 
 #include "ble_device.h"
 #include "esphome/core/defines.h"
+#include "esphome/core/helpers.h"
 
 #include <concepts>
 #include <cstdint>
@@ -32,21 +33,14 @@ struct RawAdvertisement {
 };
 
 /// Subscriber slot for the raw-advertisement stream (the bluetooth_proxy
-/// path). The hub delivers on the ESPHome main loop. Same shape as
-/// logger.h's LogCallback: an instance pointer plus a plain function
-/// pointer — no virtuals, no std::function.
+/// path). The hub delivers on the ESPHome main loop. A slot initialised with
+/// {} is "no subscriber"; hubs must guard on is_set().
 ///
 /// Usage:
 ///   hub->set_raw_advertisement_callback({this, [](void *self, const RawAdvertisement &adv) {
 ///     static_cast<MyComponent *>(self)->on_raw_advertisement(adv);
 ///   }});
-struct RawAdvertisementCallback {
-  void *instance{nullptr};
-  void (*fn)(void *instance, const RawAdvertisement &adv){nullptr};
-  /// A default-constructed slot is "no subscriber"; hubs must guard on this.
-  bool is_set() const { return this->fn != nullptr; }
-  void invoke(const RawAdvertisement &adv) const { this->fn(this->instance, adv); }
-};
+using RawAdvertisementCallback = InstanceCallback<void(const RawAdvertisement &)>;
 
 /// Scanner lifecycle, wire-value aligned with the api enum so consumers cast
 /// directly (pinned by static_asserts at the cast sites).
@@ -59,15 +53,10 @@ enum class ScannerState : uint8_t {
   STOPPED = 5,
 };
 
-/// Subscriber slot for scanner-state transitions; same shape as
-/// RawAdvertisementCallback, delivered on the ESPHome main loop. Only hubs
-/// that push provide the setter; consumers of the rest poll scan_running().
-struct ScannerStateCallback {
-  void *instance{nullptr};
-  void (*fn)(void *instance, ScannerState state){nullptr};
-  bool is_set() const { return this->fn != nullptr; }
-  void invoke(ScannerState state) const { this->fn(this->instance, state); }
-};
+/// Subscriber slot for scanner-state transitions, delivered on the ESPHome
+/// main loop. Only hubs that push provide the setter; consumers of the rest
+/// poll scan_running().
+using ScannerStateCallback = InstanceCallback<void(ScannerState)>;
 
 /// What a tracker's controller/SDK can do — consumers branch on data, not #ifdefs.
 struct HubCapabilities {
@@ -104,19 +93,19 @@ struct HubCapabilities {
 // transition for every accepted or refused mode request - consumers skip
 // their own mode report on push builds.
 template<typename T>
-concept BLEHubContract = requires(T hub, ESPBTDeviceListener *listener, RawAdvertisementCallback raw_callback,
-                                  uint8_t *mac) {
-  hub.register_listener(listener);
-  hub.set_raw_advertisement_callback(raw_callback);
-  { T::get_capabilities() } -> std::same_as<HubCapabilities>;
-  hub.get_adapter_mac(mac);
-  { hub.scan_running() } -> std::same_as<bool>;
-  { hub.scan_active() } -> std::same_as<bool>;
-  { hub.request_scan_mode(true) } -> std::same_as<bool>;
+concept BLEHubContract =
+    requires(T hub, ESPBTDeviceListener *listener, RawAdvertisementCallback raw_callback, uint8_t *mac) {
+      hub.register_listener(listener);
+      hub.set_raw_advertisement_callback(raw_callback);
+      { T::get_capabilities() } -> std::same_as<HubCapabilities>;
+      hub.get_adapter_mac(mac);
+      { hub.scan_running() } -> std::same_as<bool>;
+      { hub.scan_active() } -> std::same_as<bool>;
+      { hub.request_scan_mode(true) } -> std::same_as<bool>;
 #ifdef USE_BLE_SCANNER_STATE_CALLBACK
-  hub.set_scanner_state_callback(ScannerStateCallback{});
-  { hub.get_scanner_state() } -> std::same_as<ScannerState>;
+      hub.set_scanner_state_callback(ScannerStateCallback{});
+      { hub.get_scanner_state() } -> std::same_as<ScannerState>;
 #endif
-};
+    };
 
 }  // namespace esphome::ble_device_base

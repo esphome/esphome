@@ -5,13 +5,17 @@ import esphome.codegen as cg
 from esphome.components import (
     audio,
     audio_file,
+    esp32,
     media_player,
     network,
     ota,
     psram,
+    socket,
     speaker,
 )
 from esphome.components.const import (
+    CONF_ANNOUNCEMENT_VOLUME,
+    CONF_BITRATE,
     CONF_VOLUME_INCREMENT,
     CONF_VOLUME_INITIAL,
     CONF_VOLUME_MAX,
@@ -28,7 +32,9 @@ from esphome.const import (
     CONF_SAMPLE_RATE,
     CONF_SPEAKER,
     CONF_TASK_STACK_IN_PSRAM,
+    CONF_VOLUME,
 )
+from esphome.types import ConfigType
 
 AUTO_LOAD = ["audio"]
 DEPENDENCIES = ["network"]
@@ -75,6 +81,12 @@ _validate_pipeline = media_player.validate_preferred_format(
 )
 
 
+def _consume_reader_sockets(config: ConfigType) -> ConfigType:
+    # The announcement and media readers can hold independent connections.
+    readers = 2 if CONF_MEDIA_PIPELINE in config else 1
+    return socket.consume_sockets(readers, "speaker_media_player")(config)
+
+
 def _validate_repeated_speaker(config):
     if (
         (announcement_config := config.get(CONF_ANNOUNCEMENT_PIPELINE))
@@ -105,6 +117,7 @@ PIPELINE_SCHEMA = cv.Schema(
         cv.Optional(CONF_FORMAT, default="FLAC"): cv.enum(audio.AUDIO_FILE_TYPE_ENUM),
         cv.Optional(CONF_SAMPLE_RATE): cv.int_range(min=1),
         cv.Optional(CONF_NUM_CHANNELS): cv.int_range(1, 2),
+        cv.Optional(CONF_BITRATE): media_player.validate_mp3_bitrate,
     }
 )
 
@@ -140,6 +153,7 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_VOLUME_INITIAL, default=0.5): cv.percentage,
             cv.Optional(CONF_VOLUME_MAX, default=1.0): cv.percentage,
             cv.Optional(CONF_VOLUME_MIN, default=0.0): cv.percentage,
+            cv.Optional(CONF_ANNOUNCEMENT_VOLUME): cv.percentage,
             cv.Optional(CONF_ON_MUTE): automation.validate_automation(single=True),
             cv.Optional(CONF_ON_UNMUTE): automation.validate_automation(single=True),
             cv.Optional(CONF_ON_VOLUME): automation.validate_automation(single=True),
@@ -147,6 +161,7 @@ CONFIG_SCHEMA = cv.All(
     ),
     cv.only_on_esp32,
     _validate_repeated_speaker,
+    _consume_reader_sockets,
     _request_high_performance_networking,
 )
 
@@ -170,7 +185,9 @@ async def to_code(config):
     var = await media_player.new_media_player(config)
     await cg.register_component(var, config)
 
-    ota.request_ota_state_listeners()
+    ota.request_ota_global_state_listener()
+    # Home Assistant can serve media over TLS 1.3 only
+    esp32.require_mbedtls_tls13()
 
     cg.add(var.set_buffer_size(config[CONF_BUFFER_SIZE]))
 
@@ -182,10 +199,12 @@ async def to_code(config):
     cg.add(var.set_volume_initial(config[CONF_VOLUME_INITIAL]))
     cg.add(var.set_volume_max(config[CONF_VOLUME_MAX]))
     cg.add(var.set_volume_min(config[CONF_VOLUME_MIN]))
+    cg.add_optional(var.set_announcement_volume, config.get(CONF_ANNOUNCEMENT_VOLUME))
 
     announcement_pipeline_config = config[CONF_ANNOUNCEMENT_PIPELINE]
-    spkr = await cg.get_variable(announcement_pipeline_config[CONF_SPEAKER])
-    cg.add(var.set_announcement_speaker(spkr))
+    await cg.add_variable(
+        var.set_announcement_speaker, announcement_pipeline_config[CONF_SPEAKER]
+    )
     if announcement_pipeline_config[CONF_FORMAT] != "NONE":
         cg.add(
             var.set_announcement_format(
@@ -196,8 +215,9 @@ async def to_code(config):
         )
 
     if media_pipeline_config := config.get(CONF_MEDIA_PIPELINE):
-        spkr = await cg.get_variable(media_pipeline_config[CONF_SPEAKER])
-        cg.add(var.set_media_speaker(spkr))
+        await cg.add_variable(
+            var.set_media_speaker, media_pipeline_config[CONF_SPEAKER]
+        )
         if media_pipeline_config[CONF_FORMAT] != "NONE":
             cg.add(
                 var.set_media_format(
@@ -255,4 +275,17 @@ automation.register_apply_action(
             (CONF_ENQUEUE, cg.bool_),
         ),
     ),
+)
+
+
+automation.register_apply_action(
+    "media_player.speaker.set_announcement_volume",
+    cv.maybe_simple_value(
+        {
+            cv.GenerateID(): cv.use_id(SpeakerMediaPlayer),
+            cv.Required(CONF_VOLUME): cv.templatable(cv.percentage),
+        },
+        key=CONF_VOLUME,
+    ),
+    automation.ApplyField(CONF_VOLUME, "set_announcement_volume", cg.float_),
 )

@@ -15,59 +15,7 @@ namespace esphome::it8951 {
 
 using namespace display;
 
-// --- Bounded op queue --------------------------------------------------------
-// Fixed-capacity ring buffer used by the loop scheduler. Replaces std::deque
-// to comply with ESPHome's STL container guidelines (std::deque allocates in
-// 512-byte blocks regardless of element size). Size analysis: the deepest
-// observed scenario is UPDATE_REFRESH (10 enqueued ops) + CHECK_LUT_IDLE's
-// 5 push_front rescheduling = 14 simultaneous entries. We use 32 for a
-// comfortable margin while keeping RAM cost low (~192 bytes per instance vs
-// 512+ bytes for std::deque).
-template<typename T, size_t N> class StaticOpQueue {
- public:
-  bool empty() const { return this->count_ == 0; }
-  size_t size() const { return this->count_; }
-  static constexpr size_t capacity() { return N; }
-
-  bool push_back(const T &value) {
-    if (this->count_ >= N)
-      return false;
-    this->data_[(this->head_ + this->count_) % N] = value;
-    ++this->count_;
-    return true;
-  }
-
-  bool push_front(const T &value) {
-    if (this->count_ >= N)
-      return false;
-    this->head_ = (this->head_ + N - 1) % N;
-    this->data_[this->head_] = value;
-    ++this->count_;
-    return true;
-  }
-
-  void pop_front() {
-    if (this->count_ == 0)
-      return;
-    this->head_ = (this->head_ + 1) % N;
-    --this->count_;
-  }
-
-  const T &front() const { return this->data_[this->head_]; }
-  T &front() { return this->data_[this->head_]; }
-
-  void clear() {
-    this->head_ = 0;
-    this->count_ = 0;
-  }
-
- private:
-  T data_[N]{};
-  size_t head_{0};
-  size_t count_{0};
-};
-
-// Op queue capacity. See StaticOpQueue comment for sizing analysis.
+// Deepest observed: UPDATE_REFRESH (10 ops) + 5 CHECK_LUT_IDLE reschedules = 14; 32 for margin
 static constexpr size_t OP_QUEUE_SIZE = 32;
 
 // --- Op queue ---------------------------------------------------------------
@@ -134,6 +82,9 @@ enum class Phase : uint8_t {
   UPDATE_TRANSFER,  // one LD_IMG_AREA, time-sliced row streaming, one LD_IMG_END
   UPDATE_REFRESH,   // wait LUT idle, optionally enable 1bpp, send DPY_BUF_AREA
   UPDATE_SLEEP,     // optional deep sleep
+  // Shutdown flow
+  SHUTDOWN_WAIT,  // wait for the panel refresh to end, then put the controller to sleep
+  SHUTDOWN_DONE,
 };
 
 class IT8951Display : public Display,
@@ -149,7 +100,7 @@ class IT8951Display : public Display,
   void setup() override;
   void loop() override;
   void dump_config() override;
-  void on_safe_shutdown() override;
+  bool teardown() override;
   void on_powerdown() override;
   float get_setup_priority() const override { return setup_priority::PROCESSOR; }
 
@@ -239,6 +190,7 @@ class IT8951Display : public Display,
   void enqueue_(OpType type, uint16_t a = 0, uint16_t b = 0);
   void prepend_(OpType type, uint16_t a = 0, uint16_t b = 0);
   bool is_busy_() const;
+  void run_next_op_();
   void process_op_(const Op &op);
   void advance_phase_();
   void set_phase_(Phase next);
@@ -269,6 +221,7 @@ class IT8951Display : public Display,
   void enqueue_update_transfer_();
   void enqueue_update_refresh_();
   void enqueue_update_sleep_();
+  void enqueue_lut_idle_poll_();
 
   bool prepare_update_region_(UpdateMode &mode);
 
@@ -278,7 +231,7 @@ class IT8951Display : public Display,
   // --- State ---
   static constexpr uint32_t BUSY_TIMEOUT_MS = 5000;
 
-  StaticOpQueue<Op, OP_QUEUE_SIZE> queue_;
+  StaticRingBuffer<Op, OP_QUEUE_SIZE> queue_;
   Phase phase_{Phase::IDLE};
   uint32_t delay_until_{0};
   uint32_t phase_started_at_{0};

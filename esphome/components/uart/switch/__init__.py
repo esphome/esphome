@@ -35,9 +35,8 @@ CONFIG_SCHEMA = (
 
 
 async def to_code(config):
-    var = await switch.new_switch(config)
-    await cg.register_component(var, config)
-    await uart.register_uart_device(var, config)
+    var = await uart.new_uart_component(config)
+    await switch.register_switch(var, config)
 
     data = config[CONF_DATA]
     single_state = not isinstance(data, dict)
@@ -51,5 +50,4 @@ async def to_code(config):
             cg.add(setter(automation.progmem_bytes("uart_data", payload), len(payload)))
     if single_state:
         cg.add(var.set_single_state(True))
-    if CONF_SEND_EVERY in config:
-        cg.add(var.set_send_every(config[CONF_SEND_EVERY]))
+    cg.add_optional(var.set_send_every, config.get(CONF_SEND_EVERY))

@@ -30,11 +30,7 @@ void GDK101Component::update() {
     return;
   }
 
-  if (!this->read_measurement_duration_(data)) {
-    this->status_set_warning(LOG_STR("Failed to read measurement duration"));
-    return;
-  }
-  this->status_clear_warning();
+  this->status_comm_result(this->read_measurement_duration_(data), LOG_STR("Failed to read measurement duration"));
 }
 
 void GDK101Component::setup() {
@@ -83,8 +79,8 @@ void GDK101Component::dump_config() {
   ESP_LOGCONFIG(TAG, "GDK101:");
   LOG_I2C_DEVICE(this);
 #ifdef USE_SENSOR
-  LOG_SENSOR("  ", "Average Radaition Dose per 1 minute", this->rad_1m_sensor_);
-  LOG_SENSOR("  ", "Average Radaition Dose per 10 minutes", this->rad_10m_sensor_);
+  LOG_SENSOR("  ", "Average Radaition Dose per 1 minute", this->radiation_dose_per_1m_sensor_);
+  LOG_SENSOR("  ", "Average Radaition Dose per 10 minutes", this->radiation_dose_per_10m_sensor_);
   LOG_SENSOR("  ", "Status", this->status_sensor_);
   LOG_SENSOR("  ", "Measurement Duration", this->measurement_duration_sensor_);
 #endif  // USE_SENSOR
@@ -118,7 +114,7 @@ bool GDK101Component::reset_sensor_(uint8_t *data) {
 
 bool GDK101Component::read_dose_1m_(uint8_t *data) {
 #ifdef USE_SENSOR
-  if (this->rad_1m_sensor_ != nullptr) {
+  if (this->radiation_dose_per_1m_sensor_ != nullptr) {
     if (!this->read_bytes(GDK101_REG_READ_1MIN_AVG, data, 2)) {
       ESP_LOGE(TAG, "Updating GDK101 failed!");
       return false;
@@ -126,7 +122,7 @@ bool GDK101Component::read_dose_1m_(uint8_t *data) {
 
     const float dose = data[0] + (data[1] / 100.0f);
 
-    this->rad_1m_sensor_->publish_state(dose);
+    this->radiation_dose_per_1m_sensor_->publish_state(dose);
   }
 #endif  // USE_SENSOR
   return true;
@@ -134,7 +130,7 @@ bool GDK101Component::read_dose_1m_(uint8_t *data) {
 
 bool GDK101Component::read_dose_10m_(uint8_t *data) {
 #ifdef USE_SENSOR
-  if (this->rad_10m_sensor_ != nullptr) {
+  if (this->radiation_dose_per_10m_sensor_ != nullptr) {
     if (!this->read_bytes(GDK101_REG_READ_10MIN_AVG, data, 2)) {
       ESP_LOGE(TAG, "Updating GDK101 failed!");
       return false;
@@ -142,7 +138,7 @@ bool GDK101Component::read_dose_10m_(uint8_t *data) {
 
     const float dose = data[0] + (data[1] / 100.0f);
 
-    this->rad_10m_sensor_->publish_state(dose);
+    this->radiation_dose_per_10m_sensor_->publish_state(dose);
   }
 #endif  // USE_SENSOR
   return true;
@@ -155,15 +151,11 @@ bool GDK101Component::read_status_(uint8_t *data) {
   }
 
 #ifdef USE_SENSOR
-  if (this->status_sensor_ != nullptr) {
-    this->status_sensor_->publish_state(data[0]);
-  }
+  PUBLISH_STATE(this->status_sensor_, data[0]);
 #endif  // USE_SENSOR
 
 #ifdef USE_BINARY_SENSOR
-  if (this->vibration_binary_sensor_ != nullptr) {
-    this->vibration_binary_sensor_->publish_state(data[1]);
-  }
+  PUBLISH_STATE(this->vibration_binary_sensor_, data[1]);
 #endif  // USE_BINARY_SENSOR
 
   return true;

@@ -6,7 +6,6 @@ from esphome.const import (
     CONF_COLOR,
     CONF_COUNT,
     CONF_FINGER_ID,
-    CONF_ID,
     CONF_NEW_PASSWORD,
     CONF_NUM_SCANS,
     CONF_ON_ENROLLMENT_DONE,
@@ -135,24 +134,17 @@ _CALLBACK_AUTOMATIONS = (
 
 
 async def to_code(config):
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    var = await uart.new_uart_component(config)
     if CONF_PASSWORD in config:
         password = config[CONF_PASSWORD]
         cg.add(var.set_password(password))
-    await uart.register_uart_device(var, config)
 
     if CONF_NEW_PASSWORD in config:
         new_password = config[CONF_NEW_PASSWORD]
         cg.add(var.set_new_password(new_password))
 
-    if CONF_SENSING_PIN in config:
-        sensing_pin = await cg.gpio_pin_expression(config[CONF_SENSING_PIN])
-        cg.add(var.set_sensing_pin(sensing_pin))
-
-    if CONF_SENSOR_POWER_PIN in config:
-        sensor_power_pin = await cg.gpio_pin_expression(config[CONF_SENSOR_POWER_PIN])
-        cg.add(var.set_sensor_power_pin(sensor_power_pin))
+    await cg.add_pin(var.set_sensing_pin, config.get(CONF_SENSING_PIN))
+    await cg.add_pin(var.set_sensor_power_pin, config.get(CONF_SENSOR_POWER_PIN))
 
     if CONF_IDLE_PERIOD_TO_SLEEP in config:
         idle_period_to_sleep_ms = config[CONF_IDLE_PERIOD_TO_SLEEP]

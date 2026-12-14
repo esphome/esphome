@@ -19,8 +19,8 @@ void WakeOnLanButton::set_macaddr(uint8_t a, uint8_t b, uint8_t c, uint8_t d, ui
 
 void WakeOnLanButton::dump_config() {
   LOG_BUTTON("", "Wake-on-LAN Button", this);
-  ESP_LOGCONFIG(TAG, "  Target MAC address: %02X:%02X:%02X:%02X:%02X:%02X", this->macaddr_[0], this->macaddr_[1],
-                this->macaddr_[2], this->macaddr_[3], this->macaddr_[4], this->macaddr_[5]);
+  char mac_buf[MAC_ADDRESS_PRETTY_BUFFER_SIZE];
+  ESP_LOGCONFIG(TAG, "  Target MAC address: %s", format_mac_addr_upper(this->macaddr_, mac_buf));
 }
 
 void WakeOnLanButton::press_action() {
@@ -33,7 +33,7 @@ void WakeOnLanButton::press_action() {
     return;
   }
   ESP_LOGI(TAG, "Sending Wake-on-LAN Packet");
-  struct sockaddr_storage saddr {};
+  struct sockaddr_storage saddr{};
   auto addr_len =
       socket::set_sockaddr(reinterpret_cast<sockaddr *>(&saddr), sizeof(saddr), "255.255.255.255", this->port_);
   if (addr_len == 0) {

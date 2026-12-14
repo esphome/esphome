@@ -1,17 +1,24 @@
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Coroutine
+from dataclasses import dataclass, field
 import logging
 from typing import Any, Literal, NamedTuple
 
-from esphome import pins
+from esphome import automation, pins
 import esphome.codegen as cg
 from esphome.components import uart
 from esphome.components.const import CONF_ROLE
 import esphome.config_validation as cv
-from esphome.const import CONF_ADDRESS, CONF_CONTINUOUS, CONF_FLOW_CONTROL_PIN, CONF_ID
+from esphome.const import (
+    CONF_ADDRESS,
+    CONF_CONTINUOUS,
+    CONF_FLOW_CONTROL_PIN,
+    CONF_ID,
+    CONF_UART_ID,
+)
+from esphome.core import core_data_accessor
 from esphome.cpp_generator import MockObj
-from esphome.cpp_helpers import gpio_pin_expression
 import esphome.final_validate as fv
 from esphome.types import ConfigType, TemplateArgsType
 
@@ -53,11 +60,53 @@ CONF_TURNAROUND_TIME = "turnaround_time"
 
 MODBUS_ROLES = ["client", "server"]
 
+
+@dataclass
+class ModbusData:
+    # Hub id -> addresses of the server devices on it, recorded by final_validate_modbus_device().
+    server_addresses: dict[str, set[int]] = field(default_factory=dict)
+
+
+_get_data = core_data_accessor(DOMAIN, ModbusData)
+
+
+def _hubs_on_uart(full: ConfigType, uart_id: str) -> list[ConfigType]:
+    return [hub for hub in full.get(DOMAIN) or [] if str(hub[CONF_UART_ID]) == uart_id]
+
+
+def hub_roles(full: ConfigType, uart_id: str) -> list[str]:
+    """Roles of the modbus hubs on this UART."""
+    return [hub[CONF_ROLE] for hub in _hubs_on_uart(full, uart_id)]
+
+
+def server_addresses(full: ConfigType, uart_id: str) -> list[int]:
+    """Sorted addresses of the server devices on the hubs on this UART; for to_code, after final validation."""
+    data = _get_data().server_addresses
+    return sorted(
+        {
+            address
+            for hub in _hubs_on_uart(full, uart_id)
+            for address in data.get(str(hub[CONF_ID]), ())
+        }
+    )
+
+
+def longest_client_wait_ms(full: ConfigType, skip_uart_ids: set[str]) -> int:
+    """turnaround_time plus send_wait_time of the slowest client hub not on skip_uart_ids, 0 without one."""
+    return max(
+        (
+            hub[CONF_TURNAROUND_TIME].total_milliseconds
+            + hub[CONF_SEND_WAIT_TIME].total_milliseconds
+            for hub in full.get(DOMAIN) or []
+            if hub[CONF_ROLE] == "client"
+            and str(hub[CONF_UART_ID]) not in skip_uart_ids
+        ),
+        default=0,
+    )
+
+
 # The client hub takes these times as 16-bit milliseconds; a Modbus timeout is far shorter anyway.
-_HUB_TIME_PERIOD = cv.All(
-    cv.positive_time_period_milliseconds,
-    cv.Range(max=cv.TimePeriod(milliseconds=65535)),
-)
+_HUB_TIME_PERIOD = cv.uint16_milliseconds()
 
 
 # The write (mutating) function codes, matching modbus::helpers::is_function_code_write(). 0x17
@@ -169,6 +218,37 @@ def reject_broadcast_options_for_unicast(
         return config
 
     return validator
+
+
+# Raw PDU; valid only during the automation.
+PDU_SPAN = cg.byte_span
+
+_request_on_request_slot = cg.slot_counter("MODBUS_ON_REQUEST_COUNT")
+
+
+async def register_on_request_automation(hub: MockObj, config: ConfigType) -> None:
+    """Run an automation for every request the hub reads (server) or sends (client)."""
+    _request_on_request_slot(str(hub))
+    await automation.build_callback_automation(
+        hub,
+        "add_on_request_callback",
+        [(cg.uint8, "address"), (PDU_SPAN, "request")],
+        config,
+    )
+
+
+_request_on_response_slot = cg.slot_counter("MODBUS_ON_RESPONSE_COUNT")
+
+
+async def register_on_response_automation(hub: MockObj, config: ConfigType) -> None:
+    """Run an automation for every response the hub gets (client), or sends or sees from another device (server)."""
+    _request_on_response_slot(str(hub))
+    await automation.build_callback_automation(
+        hub,
+        "add_on_response_callback",
+        [(cg.uint8, "address"), (PDU_SPAN, "request"), (PDU_SPAN, "response")],
+        config,
+    )
 
 
 def reject_inapplicable_command_options(
@@ -302,14 +382,9 @@ CONFIG_SCHEMA = cv.typed_schema(
 
 async def to_code(config: ConfigType) -> None:
     cg.add_global(modbus_ns.using)
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    var = await uart.new_uart_component(config)
 
-    await uart.register_uart_device(var, config)
-
-    if CONF_FLOW_CONTROL_PIN in config:
-        pin = await gpio_pin_expression(config[CONF_FLOW_CONTROL_PIN])
-        cg.add(var.set_flow_control_pin(pin))
+    await cg.add_pin(var.set_flow_control_pin, config.get(CONF_FLOW_CONTROL_PIN))
 
     if config[CONF_ROLE] == "client":
         cg.add(var.set_send_wait_time(config[CONF_SEND_WAIT_TIME]))
@@ -364,7 +439,7 @@ def modbus_device_schema(
 
 def final_validate_modbus_device(
     name: str, *, role: Literal["server", "client"] | None = None
-) -> cv.Schema:
+) -> Callable[[ConfigType], ConfigType]:
     def validate_role(value: str) -> str:
         assert role in MODBUS_ROLES
         if value != role:
@@ -378,16 +453,32 @@ def final_validate_modbus_device(
 
         return cv.Schema(hub_schema, extra=cv.ALLOW_EXTRA)(hub_config)
 
-    return cv.Schema(
+    schema = cv.Schema(
         {cv.Required(CONF_MODBUS_ID): fv.id_declaration_match_schema(validate_hub)},
         extra=cv.ALLOW_EXTRA,
     )
+    if role != "server":
+        return schema
+
+    def validate(config: ConfigType) -> ConfigType:
+        hub_id = str(config[CONF_MODBUS_ID])
+        config = schema(config)
+        _get_data().server_addresses.setdefault(hub_id, set()).add(config[CONF_ADDRESS])
+        return config
+
+    return validate
 
 
 async def register_modbus_client_device(var: MockObj, config: ConfigType) -> None:
-    parent = await cg.get_variable(config[CONF_MODBUS_ID])
-    cg.add(var.set_parent(parent))
+    await cg.register_parented(var, config[CONF_MODBUS_ID])
     cg.add(var.set_address(config[CONF_ADDRESS]))
+
+
+def new_modbus_client_component(
+    config: ConfigType, *args: Any
+) -> Coroutine[Any, Any, MockObj]:
+    """Construct, register and attach to the modbus bus; args go to the constructor."""
+    return cg.new_bus_component(register_modbus_client_device, config, *args)
 
 
 async def register_modbus_server_device(var: MockObj, config: ConfigType) -> None:

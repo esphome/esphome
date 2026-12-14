@@ -99,11 +99,7 @@ void PylontechComponent::dump_config() {
   LOG_UPDATE_INTERVAL(this);
 }
 
-void PylontechComponent::setup() {
-  while (this->available() != 0) {
-    this->read();
-  }
-}
+void PylontechComponent::setup() { this->discard_available(); }
 
 void PylontechComponent::update() {
 #ifdef PYLONTECH_CELL_BATTERY_COUNT
@@ -150,12 +146,8 @@ void PylontechComponent::loop() {
       if (line != nullptr) {
         this->process_line_(line);
       } else if (this->line_reader_.overflowed()) {
-        this->line_reader_.log_if_overflowed(TAG);
-        // Tlow.Id sits near the start, so a too long header still sets the column layout
-        const char *partial = this->line_reader_.partial();
-        if (strncmp(partial, "Power", 5) == 0) {
-          this->parse_header_(partial);
-        }
+        // Parsed columns sit near the start, so a too long line is parsed from its start
+        this->process_line_(this->line_reader_.partial(), true);
       }
     }
 #endif
@@ -212,7 +204,7 @@ void PylontechComponent::parse_header_(const char *buffer) {
 }
 
 // Runs while the UART drains: no logging above VERBOSE and no publishing here
-void PylontechComponent::process_line_(const char *buffer) {
+void PylontechComponent::process_line_(const char *buffer, bool truncated) {
 #ifdef PYLONTECH_CELL_BATTERY_COUNT
   if (strcmp(buffer, "$$") == 0) {
     // Every reply ends with "$$"; after the "pwr" reply one "bat N" follows per battery with cell sensors.
@@ -305,6 +297,10 @@ void PylontechComponent::process_line_(const char *buffer) {
   get_token(cursor, token_buf);  // Skip B.V.St
   get_token(cursor, token_buf);  // Skip B.T.St
   PARSE_INT(l.mostempr, "Mostempr");
+  if (truncated && *cursor == '\0') {
+    this->reject_line_();  // the cut may have split the MosTempr number
+    return;
+  }
 
   this->pending_ |= slot_bit;
 }

@@ -1,6 +1,6 @@
 from esphome import automation, final_validate as fv, pins
 import esphome.codegen as cg
-from esphome.components import esp32
+from esphome.components import esp32, logger
 from esphome.components.esp32 import (
     VARIANT_ESP32H4,
     VARIANT_ESP32P4,
@@ -10,9 +10,8 @@ from esphome.components.esp32 import (
     add_idf_component,
     add_idf_sdkconfig_option,
 )
-from esphome.components.logger import DOMAIN as LOGGER_DOMAIN
 import esphome.config_validation as cv
-from esphome.const import CONF_HARDWARE_UART, CONF_ID
+from esphome.const import CONF_ID
 from esphome.types import ConfigType
 
 CODEOWNERS = ["@kbx81"]
@@ -97,8 +96,7 @@ def _final_validate(config: ConfigType) -> None:
     # tinyusb owns the USB OTG peripheral. The logger's USB_CDC backend routes
     # the ROM console through that same peripheral, so the two cannot coexist.
     # (USB_SERIAL_JTAG is a separate peripheral and is fine alongside tinyusb.)
-    logger_config = full_config.get(LOGGER_DOMAIN)
-    if logger_config and logger_config.get(CONF_HARDWARE_UART) == "USB_CDC":
+    if logger.configured_hardware_uart() == logger.USB_CDC:
         raise cv.Invalid(
             "'tinyusb' cannot be used with 'logger.hardware_uart: USB_CDC' "
             "because both share the USB OTG peripheral. Set "
@@ -123,8 +121,7 @@ async def to_code(config: ConfigType) -> None:
     cg.add(var.set_usb_desc_product(config[CONF_USB_PRODUCT_STR]))
     if config[CONF_USB_SERIAL_STR]:
         cg.add(var.set_usb_desc_serial(config[CONF_USB_SERIAL_STR]))
-    if (vbus_pin := config.get(CONF_VBUS_MONITOR_PIN)) is not None:
-        cg.add(var.set_vbus_monitor_pin(vbus_pin))
+    cg.add_optional(var.set_vbus_monitor_pin, config.get(CONF_VBUS_MONITOR_PIN))
 
     await automation.build_callback_automations(var, config, _CALLBACK_AUTOMATIONS)
 

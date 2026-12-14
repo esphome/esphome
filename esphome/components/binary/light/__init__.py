@@ -8,9 +8,8 @@ from .. import binary_ns
 
 BinaryLightOutput = binary_ns.class_("BinaryLightOutput", light.LightOutput)
 
-CONFIG_SCHEMA = light.BINARY_LIGHT_SCHEMA.extend(
+CONFIG_SCHEMA = light.light_schema(BinaryLightOutput, light.LightType.BINARY).extend(
     {
-        cv.GenerateID(CONF_OUTPUT_ID): cv.declare_id(BinaryLightOutput),
         cv.Required(CONF_OUTPUT): cv.use_id(output.BinaryOutput),
     }
 )
@@ -20,5 +19,4 @@ async def to_code(config: ConfigType) -> None:
     var = cg.new_Pvariable(config[CONF_OUTPUT_ID])
     await light.register_light(var, config)
 
-    out = await cg.get_variable(config[CONF_OUTPUT])
-    cg.add(var.set_output(out))
+    await cg.add_variable(var.set_output, config[CONF_OUTPUT])

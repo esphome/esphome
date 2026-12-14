@@ -13,8 +13,7 @@ const extern float VALVE_OPEN;
 const extern float VALVE_CLOSED;
 
 #define LOG_VALVE(prefix, type, obj) \
-  if ((obj) != nullptr) { \
-    ESP_LOGCONFIG(TAG, "%s%s '%s'", prefix, LOG_STR_LITERAL(type), (obj)->get_name().c_str()); \
+  if (log_entity_header(TAG, prefix, LOG_STR_LITERAL(type), (obj))) { \
     auto traits_ = (obj)->get_traits(); \
     if (traits_.get_is_assumed_state()) { \
       ESP_LOGCONFIG(TAG, "%s  Assumed State: YES", prefix); \
@@ -141,7 +140,7 @@ class Valve : public EntityBase {
 
   optional<ValveRestoreState> restore_state_();
 
-  LazyCallbackManager<void()> state_callback_{};
+  EntityCallbackManager<void()> state_callback_{};
 
   ESPPreferenceObject rtc_;
 };

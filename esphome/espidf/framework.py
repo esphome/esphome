@@ -19,7 +19,7 @@ from esphome.build_helpers.ccache import (
 )
 from esphome.build_helpers.pch import ccache_pch_env
 from esphome.build_helpers.tools_cache import IDF_TOOLS_CACHE, tools_cache_path
-from esphome.core import CORE, Version
+from esphome.core import Version, core_data_accessor
 from esphome.framework_helpers import (
     PathType,
     create_venv,
@@ -54,10 +54,7 @@ class _FrameworkCache:
     )
 
 
-def _cache() -> _FrameworkCache:
-    if DOMAIN not in CORE.data:
-        CORE.data[DOMAIN] = _FrameworkCache()
-    return CORE.data[DOMAIN]
+_cache = core_data_accessor(DOMAIN, _FrameworkCache)
 
 
 ESPHOME_STAMP_FILE = ".esphome.stamp.json"
@@ -688,6 +685,7 @@ def _patch_tools_json_for_linux_arm64(framework_path: Path) -> None:
 # gdbinit generation reads ESP_ROM_ELF_DIR during every configure and warns
 # when it is missing.
 _UNUSED_IDF_TOOLS: tuple[str, ...] = (
+    "esp-clangd",
     "esp32ulp-elf",
     "openocd-esp32",
     "riscv32-esp-elf-gdb",
@@ -697,10 +695,12 @@ _UNUSED_IDF_TOOLS: tuple[str, ...] = (
 # tools.json also lists riscv32-esp-elf as supported on the xtensa chips
 # because the S2/S3 ULP coprocessor is a RISC-V core, so installing for an
 # S2/S3 target pulls in the whole riscv compiler (~290MB download, 2GB disk)
-# just for ULP programs — which ESPHome never builds (the IDF ``ulp``
-# component is excluded by default; a user who re-enables it via
+# just for ULP programs. The IDF ``ulp`` component is excluded by default;
+# the ``esp32_ulp`` component re-enables it and requests the RISC-V tools
+# through ``esp32.add_idf_install_target``, so only configs that build a ULP
+# program pay for that download. A user who re-enables ``ulp`` by hand via
 # ``include_builtin_idf_components: [ulp]`` on an S2/S3 and hits a missing
-# riscv compiler can set ESPHOME_IDF_DEFAULT_TARGETS=all to install it).
+# riscv compiler can set ESPHOME_IDF_DEFAULT_TARGETS=all to install it.
 # Removing the xtensa chips from its supported targets keeps it out of
 # xtensa-only installs; building a RISC-V variant still installs it. Add any
 # future Xtensa chip here; a missing entry only costs the download, while a

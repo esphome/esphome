@@ -96,15 +96,12 @@ class LSM6DSComponent final : public motion::MotionComponent, public i2c::I2CDev
  public:
   void setup() override;
   void dump_config() override;
-  float get_setup_priority() const override { return setup_priority::DATA; }
 
   // Configuration setters (called from Python codegen)
   void set_accel_range(LSM6DSAccelRange r) { this->accel_range_ = r; }
   void set_accel_odr(LSM6DSAccelODR o) { this->accel_odr_ = o; }
   void set_gyro_range(LSM6DSGyroRange r) { this->gyro_range_ = r; }
   void set_gyro_odr(LSM6DSGyroODR o) { this->gyro_odr_ = o; }
-
-  template<typename F> void add_temperature_listener(F &&cb) { this->temperature_callback_.add(std::forward<F>(cb)); }
 
  protected:
   const LogString *chip_name_{nullptr};
@@ -115,8 +112,6 @@ class LSM6DSComponent final : public motion::MotionComponent, public i2c::I2CDev
   LSM6DSGyroRange gyro_range_{LSM6DS_GYRO_RANGE_2000};
   LSM6DSGyroODR gyro_odr_{LSM6DS_GYRO_ODR_208};
   uint16_t temperature_sensitivity_{256};  // LSB/°C: 16 on the LSM6DS3, 256 on the others
-
-  LazyCallbackManager<void(float)> temperature_callback_{};
 };
 
 }  // namespace esphome::lsm6ds

@@ -7,6 +7,7 @@
 #include "esphome/core/application.h"
 #include "esphome/components/bytebuffer/bytebuffer.h"
 
+#include <algorithm>
 #include <cinttypes>
 #include <cstring>
 #include <atomic>
@@ -147,14 +148,15 @@ static void usb_client_print_config_descriptor(const usb_config_desc_t *cfg_desc
 #endif
 // bLength (uint8_t, max 255) includes the 2-byte header (bLength and bDescriptorType),
 // so character count = (bLength - 2) / 2.
-bool copy_descriptor_string(const usb_str_desc_t *desc, std::span<char, DESC_STRING_BUF_SIZE> buffer) {
+bool copy_descriptor_string(const usb_str_desc_t *desc, std::span<char> buffer) {
   buffer[0] = '\0';
   if (desc == nullptr || desc->bLength < 2)
     return true;
-  int char_count = (desc->bLength - 2) / 2;
+  const size_t char_count = (desc->bLength - 2) / 2;
+  if (char_count >= buffer.size())
+    return false;
   char *p = buffer.data();
-  char *end = p + buffer.size() - 1;
-  for (int i = 0; i != char_count && p < end; i++) {
+  for (size_t i = 0; i != char_count; i++) {
     auto c = desc->wData[i];
     // TODO: encode non-ASCII code units as UTF-8 if a device with such descriptors turns up
     if (c >= 0x80) {
@@ -167,14 +169,16 @@ bool copy_descriptor_string(const usb_str_desc_t *desc, std::span<char, DESC_STR
   return true;
 }
 
-// Folds UTF-16 to Latin-1 for logging, dropping anything that does not fit
-template<typename T>
-static const char *utf16_to_latin1(const T *data, size_t count, std::span<char, DESC_STRING_BUF_SIZE> buffer) {
+// Folds UTF-16 to Latin-1 for logging, dropping anything that does not fit. Takes an accessor so
+// the packed descriptor's wData is indexed in place, never through an unaligned pointer.
+template<typename F>
+static const char *utf16_to_latin1(F unit_at, size_t count, std::span<char, DESC_STRING_BUF_SIZE> buffer) {
   char *p = buffer.data();
   char *end = p + buffer.size() - 1;
   for (size_t i = 0; i != count && p < end; i++) {
-    if (data[i] < 0x100)
-      *p++ = static_cast<char>(data[i]);
+    const auto c = unit_at(i);
+    if (c < 0x100)
+      *p++ = static_cast<char>(c);
   }
   *p = '\0';
   return buffer.data();
@@ -183,11 +187,11 @@ static const char *utf16_to_latin1(const T *data, size_t count, std::span<char, 
 static const char *get_descriptor_string(const usb_str_desc_t *desc, std::span<char, DESC_STRING_BUF_SIZE> buffer) {
   if (desc == nullptr || desc->bLength < 2)
     return "(unspecified)";
-  return utf16_to_latin1(desc->wData, (desc->bLength - 2) / 2, buffer);
+  return utf16_to_latin1([desc](size_t i) { return desc->wData[i]; }, (desc->bLength - 2) / 2, buffer);
 }
 
 static const char *filter_string(const char16_t *filter, std::span<char, DESC_STRING_BUF_SIZE> buffer) {
-  return utf16_to_latin1(filter, std::char_traits<char16_t>::length(filter), buffer);
+  return utf16_to_latin1([filter](size_t i) { return filter[i]; }, std::char_traits<char16_t>::length(filter), buffer);
 }
 
 // Both sides are UTF-16: the descriptor by specification, the filter because code
@@ -287,9 +291,17 @@ void USBClient::setup() {
   // Pre-allocate USB transfer buffers for all slots at startup
   // This avoids any dynamic allocation during runtime
   for (auto &request : this->requests_) {
-    usb_host_transfer_alloc(USB_MAX_PACKET_SIZE, 0, &request.transfer);
+    if (usb_host_transfer_alloc(USB_MAX_PACKET_SIZE, 0, &request.transfer) != ESP_OK) {
+      this->mark_failed(LOG_STR("Transfer alloc failed"));
+      return;
+    }
     request.client = this;  // Set once, never changes
   }
+  if (usb_host_transfer_alloc(STRING_TRANSFER_SIZE, 0, &this->string_transfer_) != ESP_OK) {
+    this->mark_failed(LOG_STR("Transfer alloc failed"));
+    return;
+  }
+  this->string_transfer_->context = this;
 
   // Create and start USB task
   xTaskCreate(usb_task_fn, "usb_task",
@@ -337,11 +349,28 @@ bool USBClient::process_usb_events_() {
   uint16_t dropped = this->event_queue.get_and_reset_dropped_count();
   if (dropped > 0) {
     ESP_LOGW(TAG, "Dropped %u USB events due to queue overflow", dropped);
+    this->scan_after_ = 0;  // a lost new-device event: try every attached device again
   }
+
+  // The client is free again after declining or losing a device: try the next attached one
+  this->open_next_attached_();
 
   if (this->state_ == USB_CLIENT_OPEN) {
     had_work = true;
     this->handle_open_state_();
+  } else if (this->string_done_.load(std::memory_order_acquire)) {
+    // Acquire: pairs with the release in string_transfer_callback()
+    had_work = true;
+    this->string_done_.store(0);
+    // The device may have gone away while the read was in flight; then nobody is waiting
+    if (this->state_ == USB_CLIENT_GET_DESC) {
+      const usb_str_desc_t *desc = this->string_result_();
+      if (desc != nullptr && descriptor_string_equals(desc, this->interface_filter_))
+        this->matched_interface_ = this->string_interface_;
+      this->handle_get_desc_state_();
+    } else if (this->state_ == USB_CLIENT_CONNECTED) {
+      this->on_interface_string(this->string_interface_, this->string_result_());
+    }
   }
 
   return had_work;
@@ -371,7 +400,9 @@ void USBClient::handle_open_state_() {
     return;
   }
   ESP_LOGD(TAG, "Device descriptor: vid %X pid %X", desc->idVendor, desc->idProduct);
-  if ((this->vid_ != 0 && desc->idVendor != this->vid_) || (this->pid_ != 0 && desc->idProduct != this->pid_)) {
+  // Hubs belong to the host stack and are never a client's device
+  if (desc->bDeviceClass == USB_CLASS_HUB || (this->vid_ != 0 && desc->idVendor != this->vid_) ||
+      (this->pid_ != 0 && desc->idProduct != this->pid_)) {
     ESP_LOGD(TAG, "Not our device, closing");
     this->disconnect();
     return;
@@ -397,7 +428,53 @@ void USBClient::handle_open_state_() {
     this->disconnect();
     return;
   }
+  if (this->interface_filter_ == nullptr) {
+    this->finish_open_();
+    return;
+  }
+  // The interface strings are not cached by the host stack, so the filter reads them itself
+  this->state_ = USB_CLIENT_GET_DESC;
+  this->matched_interface_ = NO_INTERFACE;
+  this->filter_interface_ = 0;
+  this->handle_get_desc_state_();
+}
+
+// The filter pass: reads the iInterface string of each interface in turn until one matches the
+// filter, then finishes opening the device or closes it. Runs on the main
+// loop, from handle_open_state_() first and then after each string.
+void USBClient::handle_get_desc_state_() {
+  const usb_config_desc_t *config_desc;
+  esp_err_t err = usb_host_get_active_config_descriptor(this->device_handle_, &config_desc);
+  if (err != ESP_OK) {
+    ESP_LOGW(TAG, "Config descriptor query failed: %s", esp_err_to_name(err));
+    this->disconnect();
+    return;
+  }
+  while (this->matched_interface_ == NO_INTERFACE && this->filter_interface_ < config_desc->bNumInterfaces) {
+    if (this->read_interface_string_(this->filter_interface_++))
+      return;
+  }
+  if (this->matched_interface_ == NO_INTERFACE) {
+    // Every other filter matched, so this is most likely a typo in interface_description
+    ESP_LOGW(TAG, "No interface matches interface_description, closing");
+    this->disconnect();
+    return;
+  }
+  this->finish_open_();
+}
+
+// The device passed every filter: hand it to the subclass
+void USBClient::finish_open_() {
+  usb_device_info_t dev_info;
+  esp_err_t err = usb_host_device_info(this->device_handle_, &dev_info);
+  if (err != ESP_OK) {
+    ESP_LOGW(TAG, "Device info failed: %s", esp_err_to_name(err));
+    this->disconnect();
+    return;
+  }
   this->state_ = USB_CLIENT_CONNECTED;
+  char buf_manuf[DESC_STRING_BUF_SIZE];
+  char buf_product[DESC_STRING_BUF_SIZE];
   char buf_serial[DESC_STRING_BUF_SIZE];
   ESP_LOGD(TAG, "Device connected: Manuf: %s; Prod: %s; Serial: %s",
            get_descriptor_string(dev_info.str_desc_manufacturer, buf_manuf),
@@ -421,6 +498,61 @@ void USBClient::handle_open_state_() {
   }
 }
 
+bool USBClient::read_interface_string_(uint8_t interface_number) {
+  const usb_config_desc_t *config_desc;
+  const usb_device_desc_t *device_desc;
+  if (usb_host_get_active_config_descriptor(this->device_handle_, &config_desc) != ESP_OK ||
+      usb_host_get_device_descriptor(this->device_handle_, &device_desc) != ESP_OK) {
+    ESP_LOGW(TAG, "Descriptor query failed");
+    return false;
+  }
+  int offset = 0;
+  const usb_intf_desc_t *intf = usb_parse_interface_descriptor(config_desc, interface_number, 0, &offset);
+  if (intf == nullptr || intf->iInterface == 0)
+    return false;
+  usb_transfer_t *xfer = this->string_transfer_;
+  USB_SETUP_PACKET_INIT_GET_STR_DESC(reinterpret_cast<usb_setup_packet_t *>(xfer->data_buffer), intf->iInterface,
+                                     STRING_DESC_LANGID, STRING_DESC_MAX_SIZE);
+  xfer->device_handle = this->device_handle_;
+  xfer->bEndpointAddress = USB_DIR_IN;
+  // The data stage is read in whole packets, as the host stack's own descriptor reads are
+  xfer->num_bytes = SETUP_PACKET_SIZE + usb_round_up_to_mps(STRING_DESC_MAX_SIZE, device_desc->bMaxPacketSize0);
+  xfer->callback = string_transfer_callback;
+  esp_err_t err = usb_host_transfer_submit_control(this->handle_, xfer);
+  if (err != ESP_OK) {
+    ESP_LOGW(TAG, "Interface %u string read failed: %s", interface_number, esp_err_to_name(err));
+    return false;
+  }
+  this->string_interface_ = interface_number;
+  return true;
+}
+
+// The reply to the last read_interface_string_(), when it is a well-formed string descriptor
+const usb_str_desc_t *USBClient::string_result_() const {
+  const usb_transfer_t *xfer = this->string_transfer_;
+  // actual_num_bytes counts the setup packet too
+  const size_t received = xfer->actual_num_bytes > SETUP_PACKET_SIZE ? xfer->actual_num_bytes - SETUP_PACKET_SIZE : 0;
+  const auto *desc = reinterpret_cast<const usb_str_desc_t *>(xfer->data_buffer + SETUP_PACKET_SIZE);
+  if (xfer->status != USB_TRANSFER_STATUS_COMPLETED || received < USB_STR_DESC_SIZE ||
+      desc->bDescriptorType != USB_B_DESCRIPTOR_TYPE_STRING || desc->bLength > received) {
+    ESP_LOGW(TAG, "Interface %u string read failed: status %d, %zu bytes", this->string_interface_, xfer->status,
+             received);
+    return nullptr;
+  }
+  char buf[DESC_STRING_BUF_SIZE];
+  ESP_LOGD(TAG, "Interface %u: %s", this->string_interface_, get_descriptor_string(desc, buf));
+  return desc;
+}
+
+// CALLBACK CONTEXT: USB task (called from usb_host_client_handle_events in USB task)
+void USBClient::string_transfer_callback(usb_transfer_t *xfer) {
+  auto *client = static_cast<USBClient *>(xfer->context);
+  // Release: publishes the transfer result before the loop observes string_done_
+  client->string_done_.store(1, std::memory_order_release);
+  client->enable_loop_soon_any_context();
+  App.wake_loop_threadsafe();
+}
+
 void USBClient::report_connected_() {
   if (this->state_ != USB_CLIENT_CONNECTED || this->connection_reported_) {
     return;
@@ -429,11 +561,27 @@ void USBClient::report_connected_() {
   this->connection_callback_.call(true);
 }
 
-void USBClient::on_opened(uint8_t addr) {
-  if (this->state_ == USB_CLIENT_INIT) {
-    this->device_addr_ = addr;
-    this->state_ = USB_CLIENT_OPEN;
+void USBClient::on_opened(uint8_t addr) { this->scan_after_ = std::min<uint8_t>(this->scan_after_, addr - 1); }
+
+// The only place a device is opened. Devices that are gone again are not in the list, so they are never tried
+void USBClient::open_next_attached_() {
+  if (this->state_ != USB_CLIENT_INIT || this->scan_after_ == SCAN_DONE)
+    return;
+  static constexpr uint8_t MAX_ADDRESSES = 127;  // USB addresses are 1 to 127
+  uint8_t addresses[MAX_ADDRESSES];
+  int count = 0;
+  uint8_t next = SCAN_DONE;
+  if (usb_host_device_addr_list_fill(sizeof(addresses), addresses, &count) == ESP_OK) {
+    for (int i = 0; i < count; i++) {
+      if (addresses[i] > this->scan_after_ && addresses[i] < next)
+        next = addresses[i];
+    }
   }
+  this->scan_after_ = next;
+  if (next == SCAN_DONE)
+    return;
+  this->device_addr_ = next;
+  this->state_ = USB_CLIENT_OPEN;
 }
 void USBClient::on_removed(usb_device_handle_t handle) {
   if (this->device_handle_ == handle) {
@@ -509,6 +657,7 @@ void USBClient::disconnect() {
   this->state_ = USB_CLIENT_INIT;
   this->device_handle_ = nullptr;
   this->device_addr_ = -1;
+  this->string_done_.store(0);
   if (was_reported) {
     this->connection_callback_.call(false);
   }
@@ -661,6 +810,9 @@ void USBClient::dump_config() {
   }
   if (this->product_filter_ != nullptr) {
     ESP_LOGCONFIG(TAG, "  Product %s", filter_string(this->product_filter_, buf));
+  }
+  if (this->interface_filter_ != nullptr) {
+    ESP_LOGCONFIG(TAG, "  Interface %s", filter_string(this->interface_filter_, buf));
   }
 }
 // THREAD CONTEXT: Called from both USB task and main loop threads

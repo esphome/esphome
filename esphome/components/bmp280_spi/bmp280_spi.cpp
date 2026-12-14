@@ -3,6 +3,7 @@
 
 #include "bmp280_spi.h"
 #include <esphome/components/bmp280_base/bmp280_base.h>
+#include "esphome/core/helpers.h"
 
 namespace esphome::bmp280_spi {
 
@@ -28,35 +29,24 @@ void BMP280SPIComponent::setup() {
 // https://www.bosch-sensortec.com/media/boschsensortec/downloads/datasheets/bst-bmp280-ds001.pdf
 
 bool BMP280SPIComponent::bmp_read_byte(uint8_t a_register, uint8_t *data) {
-  this->enable();
-  this->transfer_byte(set_bit(a_register, 7));
-  *data = this->transfer_byte(0);
-  this->disable();
+  *data = this->read_register(set_bit(a_register, 7));
   return true;
 }
 
 bool BMP280SPIComponent::bmp_write_byte(uint8_t a_register, uint8_t data) {
-  this->enable();
-  this->transfer_byte(clear_bit(a_register, 7));
-  this->transfer_byte(data);
-  this->disable();
+  this->write_register(clear_bit(a_register, 7), data);
   return true;
 }
 
 bool BMP280SPIComponent::bmp_read_bytes(uint8_t a_register, uint8_t *data, size_t len) {
-  this->enable();
-  this->transfer_byte(set_bit(a_register, 7));
-  this->read_array(data, len);
-  this->disable();
+  this->read_registers(set_bit(a_register, 7), data, len);
   return true;
 }
 
-bool BMP280SPIComponent::bmp_read_byte_16(uint8_t a_register, uint16_t *data) {
-  this->enable();
-  this->transfer_byte(set_bit(a_register, 7));
-  ((uint8_t *) data)[1] = this->transfer_byte(0);
-  ((uint8_t *) data)[0] = this->transfer_byte(0);
-  this->disable();
+bool BMP280SPIComponent::bmp_read_byte_16_le(uint8_t a_register, uint16_t *data) {
+  uint8_t buf[2]{};
+  this->read_registers(set_bit(a_register, 7), buf, sizeof(buf));
+  *data = encode_uint16(buf[1], buf[0]);
   return true;
 }
 

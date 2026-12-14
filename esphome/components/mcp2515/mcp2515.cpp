@@ -1,4 +1,6 @@
 #include "mcp2515.h"
+
+#include <cstring>
 #include "esphome/core/log.h"
 
 namespace esphome::mcp2515 {
@@ -112,64 +114,28 @@ canbus::Error MCP2515::reset_() {
   return canbus::ERROR_OK;
 }
 
-uint8_t MCP2515::read_register_(const REGISTER reg) {
-  this->enable();
-  this->transfer_byte(INSTRUCTION_READ);
-  this->transfer_byte(reg);
-  uint8_t ret = this->transfer_byte(0x00);
-  this->disable();
+uint8_t MCP2515::read_register_(const REGISTER reg) { return this->read_register({INSTRUCTION_READ, reg}); }
 
-  return ret;
-}
-
+// The address pointer auto-increments
 void MCP2515::read_registers_(const REGISTER reg, uint8_t values[], const uint8_t n) {
-  this->enable();
-  this->transfer_byte(INSTRUCTION_READ);
-  this->transfer_byte(reg);
-  // this->transfer_array(values, n);
-  // mcp2515 has auto - increment of address - pointer
-  for (uint8_t i = 0; i < n; i++) {
-    values[i] = this->transfer_byte(0x00);
-  }
-  this->disable();
+  // Arduino's read_array clocks the buffer out on MOSI; clear it so zeros go out as before
+  memset(values, 0, n);
+  this->read_registers({INSTRUCTION_READ, reg}, values, n);
 }
 
 void MCP2515::set_register_(const REGISTER reg, const uint8_t value) {
-  this->enable();
-  this->transfer_byte(INSTRUCTION_WRITE);
-  this->transfer_byte(reg);
-  this->transfer_byte(value);
-  this->disable();
+  this->write_register({INSTRUCTION_WRITE, reg}, value);
 }
 
 void MCP2515::set_registers_(const REGISTER reg, uint8_t values[], const uint8_t n) {
-  this->enable();
-  this->transfer_byte(INSTRUCTION_WRITE);
-  this->transfer_byte(reg);
-  // this->transfer_array(values, n);
-  for (uint8_t i = 0; i < n; i++) {
-    this->transfer_byte(values[i]);
-  }
-  this->disable();
+  this->write_registers({INSTRUCTION_WRITE, reg}, values, n);
 }
 
 void MCP2515::modify_register_(const REGISTER reg, const uint8_t mask, const uint8_t data) {
-  this->enable();
-  this->transfer_byte(INSTRUCTION_BITMOD);
-  this->transfer_byte(reg);
-  this->transfer_byte(mask);
-  this->transfer_byte(data);
-  this->disable();
+  this->write_register({INSTRUCTION_BITMOD, reg, mask}, data);
 }
 
-uint8_t MCP2515::get_status_() {
-  this->enable();
-  this->transfer_byte(INSTRUCTION_READ_STATUS);
-  uint8_t i = this->transfer_byte(0x00);
-  this->disable();
-
-  return i;
-}
+uint8_t MCP2515::get_status_() { return this->read_register(INSTRUCTION_READ_STATUS); }
 
 canbus::Error MCP2515::set_mode_(const CanctrlReqopMode mode) {
   modify_register_(MCP_CANCTRL, CANCTRL_REQOP, mode);
@@ -306,17 +272,23 @@ canbus::Error MCP2515::send_message(struct canbus::CanFrame *frame) {
   if (frame->can_data_length_code > canbus::CAN_MAX_DATA_LENGTH) {
     return canbus::ERROR_FAILTX;
   }
-  TXBn tx_buffers[N_TXBUFFERS] = {TXB0, TXB1, TXB2};
-
-  for (auto &tx_buffer : tx_buffers) {
-    const struct TxBnRegs *txbuf = &TXB[tx_buffer];
-    uint8_t ctrlval = read_register_(txbuf->CTRL);
-    if ((ctrlval & TXB_TXREQ) == 0) {
-      return send_message_(tx_buffer, frame);
-    }
+  // With equal TXP the chip sends the highest-numbered waiting buffer first (datasheet 3.2), not the oldest: load
+  // from TXB2 down, each frame below the lowest waiting one, so they leave in the order sent. With TXB0 waiting,
+  // refuse until the waiting frames are sent.
+  // This trades buffer depth for order: at most three frames in a row before the buffers must drain, so a sender can
+  // get ERROR_ALLTXBUSY with buffers free. A refused frame is the caller's to resend (canbus.send doesn't retry; the
+  // bus may idle until the next frame is loaded).
+  const uint8_t stat = this->get_status_();
+  if (stat & STAT_TX0REQ) {
+    // canbus only reports the error code, which reads as "all buffers busy" even with buffers free
+    ESP_LOGV(TAG, "TX refused while TXB0 waits (keeps the send order)");
+    return canbus::ERROR_ALLTXBUSY;
   }
-
-  return canbus::ERROR_ALLTXBUSY;
+  if (stat & STAT_TX1REQ)
+    return this->send_message_(TXB0, frame);
+  if (stat & STAT_TX2REQ)
+    return this->send_message_(TXB1, frame);
+  return this->send_message_(TXB2, frame);
 }
 
 canbus::Error MCP2515::read_message_(RXBn rxbn, struct canbus::CanFrame *frame) {

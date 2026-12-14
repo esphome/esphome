@@ -1,0 +1,30 @@
+# Three images (a, b manual; c periodic 5 s, suspended until the `periodic` action) for the func, per, heap3 and soak
+# flows.
+substitutions:
+  name: oi
+  images: id(img_a), id(img_b), id(img_c)
+
+packages:
+  base: !include base.yaml
+  a: !include {file: image.yaml, vars: {i: a, interval: never}}
+  b: !include {file: image.yaml, vars: {i: b, interval: never}}
+  c: !include {file: image.yaml, vars: {i: c, interval: 5s}}
+
+esphome:
+  on_boot:
+    - priority: -100
+      then:
+        - component.suspend: img_c
+
+api:
+  actions:
+    - action: periodic
+      variables: {enable: bool}
+      then:
+        - if:
+            condition:
+              lambda: return enable;
+            then:
+              - component.resume: img_c
+            else:
+              - component.suspend: img_c

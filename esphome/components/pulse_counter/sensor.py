@@ -128,18 +128,17 @@ async def to_code(config: ConfigType) -> None:
     if CORE.is_esp32 and use_pcnt:
         include_builtin_idf_component("esp_driver_pcnt")
 
+    cg.add_define("USE_PULSE_COUNTER_HW" if use_pcnt else "USE_PULSE_COUNTER_BASIC")
     var = await sensor.new_sensor(config, use_pcnt)
     await cg.register_component(var, config)
 
-    pin = await cg.gpio_pin_expression(config[CONF_PIN])
-    cg.add(var.set_pin(pin))
+    await cg.add_pin(var.set_pin, config[CONF_PIN])
     count = config[CONF_COUNT_MODE]
     cg.add(var.set_rising_edge_mode(count[CONF_RISING_EDGE]))
     cg.add(var.set_falling_edge_mode(count[CONF_FALLING_EDGE]))
     cg.add(var.set_filter_us(config[CONF_INTERNAL_FILTER]))
 
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_TOTAL, var.set_total_sensor)
+    await sensor.sub_sensors(config, hub=var)(CONF_TOTAL)
 
 
 automation.register_apply_action(

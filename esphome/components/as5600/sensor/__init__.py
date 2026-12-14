@@ -23,7 +23,6 @@ AS5600Sensor = as5600_ns.class_("AS5600Sensor", sensor.Sensor, cg.PollingCompone
 CONF_RAW_POSITION = "raw_position"
 CONF_SLOW_FILTER = "slow_filter"
 CONF_FAST_FILTER = "fast_filter"
-CONF_PWM_FREQUENCY = "pwm_frequency"
 CONF_BURN_COUNT = "burn_count"
 CONF_START_POSITION = "start_position"
 CONF_END_POSITION = "end_position"
@@ -84,8 +83,6 @@ async def to_code(config: ConfigType) -> None:
     if out_of_range_mode_config := config.get(CONF_OUT_OF_RANGE_MODE):
         cg.add(var.set_out_of_range_mode(out_of_range_mode_config))
 
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_RAW_POSITION, var.set_raw_position_sensor)
-    await sensors(CONF_GAIN, var.set_gain_sensor)
-    await sensors(CONF_MAGNITUDE, var.set_magnitude_sensor)
-    await sensors(CONF_STATUS, var.set_status_sensor)
+    await sensor.sub_sensors(config, hub=var).each(
+        CONF_RAW_POSITION, CONF_GAIN, CONF_MAGNITUDE, CONF_STATUS
+    )

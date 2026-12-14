@@ -113,13 +113,14 @@ bool IrRfEntity::transmit_raw_(const IrRfCallData &call, uint32_t carrier_freque
 
 bool IrRfEntity::on_receive(remote_base::RemoteReceiveData data) {
 #if defined(USE_API) && defined(USE_IR_RF)
-  if (api::global_api_server != nullptr) {
+  // Internal entities are not listed to API clients, and their key may match a listed one
+  if (api::global_api_server != nullptr && !this->is_internal()) {
 #ifdef USE_DEVICES
     uint32_t device_id = this->get_device_id();
 #else
     uint32_t device_id = 0;
 #endif
-    api::global_api_server->send_infrared_rf_receive_event(device_id, this->get_object_id_hash(), &data.get_raw_data());
+    api::global_api_server->send_infrared_rf_receive_event(device_id, this->get_entity_key(), data.get_raw_data());
   }
 #endif
   return false;  // Don't consume the event, allow other listeners to process it
@@ -143,7 +144,7 @@ bool IrRfEntity::expect_api_reply_(api::APIConnection *conn) {
   if (this->api_reply_ == ApiReply::API_REPLY_WAITING)
     this->finish_api_reply_(false);
   if (this->api_reply_ != ApiReply::API_REPLY_NONE && !this->send_api_reply_()) {
-    ESP_LOGW(TAG, "'%s': transmit %s", this->get_name().c_str(), LOG_STR_LITERAL("refused, reply still owed"));
+    ESP_LOGW(TAG, "'%s': transmit %s", LOG_STR_ARG(this->get_log_name()), LOG_STR_LITERAL("refused, reply still owed"));
     this->refuse_api_call_(conn);
     return false;
   }
@@ -159,7 +160,7 @@ void IrRfEntity::refuse_api_call_(api::APIConnection *conn) {
   device_id = this->get_device_id();
 #endif
   // no slot to retry from; a drop here is covered by the client's own timeout
-  if (!conn->send_infrared_rf_transmit_complete(device_id, this->get_object_id_hash(), false)) {
+  if (!conn->send_infrared_rf_transmit_complete(device_id, this->get_entity_key(), false)) {
     API_LOG_MSG_DROPPED(TAG, "IR/RF reply");
   }
 }
@@ -179,7 +180,7 @@ bool IrRfEntity::send_api_reply_() {
 #endif
   // Refused by a full TCP buffer: the reply stays owed and loop() retries it, since a lost
   // reply would stall the client's pacing for good (same shape as bluetooth_proxy)
-  if (!this->api_reply_connection_->send_infrared_rf_transmit_complete(device_id, this->get_object_id_hash(),
+  if (!this->api_reply_connection_->send_infrared_rf_transmit_complete(device_id, this->get_entity_key(),
                                                                        this->api_reply_ == ApiReply::API_REPLY_OWED_OK))
     return false;
   this->clear_api_reply_();
@@ -198,13 +199,14 @@ void IrRfEntity::loop() {
   if (this->api_reply_ != ApiReply::API_REPLY_WAITING) {
     if (this->send_api_reply_() || remaining > 0)
       return;
-    ESP_LOGW(TAG, "'%s': transmit %s", this->get_name().c_str(), LOG_STR_LITERAL("reply dropped, client not reading"));
+    ESP_LOGW(TAG, "'%s': transmit %s", LOG_STR_ARG(this->get_log_name()),
+             LOG_STR_LITERAL("reply dropped, client not reading"));
     this->clear_api_reply_();
     return;
   }
   if (remaining > 0)
     return;
-  ESP_LOGW(TAG, "'%s': transmit %s", this->get_name().c_str(), LOG_STR_LITERAL("never reported completion"));
+  ESP_LOGW(TAG, "'%s': transmit %s", LOG_STR_ARG(this->get_log_name()), LOG_STR_LITERAL("never reported completion"));
   this->finish_api_reply_(false);
 }
 

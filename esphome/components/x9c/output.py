@@ -28,12 +28,8 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_INITIAL_VALUE, default=1.0): cv.float_range(
                 min=0.01, max=1.0
             ),
-            cv.Optional(CONF_STEP_DELAY, default="1us"): cv.All(
-                cv.positive_time_period_microseconds,
-                cv.Range(
-                    min=cv.TimePeriod(microseconds=1),
-                    max=cv.TimePeriod(microseconds=100),
-                ),
+            cv.Optional(CONF_STEP_DELAY, default="1us"): cv.time_period_range(
+                cv.positive_time_period_microseconds, min="1us", max="100us"
             ),
         }
     )
@@ -45,12 +41,9 @@ async def to_code(config: ConfigType) -> None:
     await cg.register_component(var, config)
     await output.register_output(var, config)
 
-    cs_pin = await cg.gpio_pin_expression(config[CONF_CS_PIN])
-    cg.add(var.set_cs_pin(cs_pin))
-    inc_pin = await cg.gpio_pin_expression(config[CONF_INC_PIN])
-    cg.add(var.set_inc_pin(inc_pin))
-    ud_pin = await cg.gpio_pin_expression(config[CONF_UD_PIN])
-    cg.add(var.set_ud_pin(ud_pin))
+    await cg.add_pin(var.set_cs_pin, config[CONF_CS_PIN])
+    await cg.add_pin(var.set_inc_pin, config[CONF_INC_PIN])
+    await cg.add_pin(var.set_ud_pin, config[CONF_UD_PIN])
 
     cg.add(var.set_initial_value(config[CONF_INITIAL_VALUE]))
     cg.add(var.set_step_delay(config[CONF_STEP_DELAY]))

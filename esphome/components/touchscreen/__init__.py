@@ -136,10 +136,9 @@ def touchscreen_schema(
     return cv.Schema(
         {
             cv.GenerateID(CONF_DISPLAY): cv.use_id(display.Display),
-            cv.Optional(CONF_TOUCH_TIMEOUT, default=default_touch_timeout): cv.All(
-                cv.positive_time_period_milliseconds,
-                cv.Range(max=cv.TimePeriod(milliseconds=65535)),
-            ),
+            cv.Optional(
+                CONF_TOUCH_TIMEOUT, default=default_touch_timeout
+            ): cv.uint16_milliseconds(),
             **_transform_schema(defaults),
             **_calibration_schema(defaults, calibration_required),
             cv.Optional(CONF_ON_TOUCH): automation.validate_automation(single=True),
@@ -155,11 +154,9 @@ TOUCHSCREEN_SCHEMA = touchscreen_schema(cv.UNDEFINED)
 async def register_touchscreen(var: MockObj, config: ConfigType) -> None:
     await cg.register_component(var, config)
 
-    disp = await cg.get_variable(config[CONF_DISPLAY])
-    cg.add(var.set_display(disp))
+    await cg.add_variable(var.set_display, config[CONF_DISPLAY])
 
-    if CONF_TOUCH_TIMEOUT in config:
-        cg.add(var.set_touch_timeout(config[CONF_TOUCH_TIMEOUT]))
+    cg.add_optional(var.set_touch_timeout, config.get(CONF_TOUCH_TIMEOUT))
 
     if CONF_TRANSFORM in config:
         transform = config[CONF_TRANSFORM]

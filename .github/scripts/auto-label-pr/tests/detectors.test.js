@@ -1,10 +1,12 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const {
+  detectApiProto,
   detectMergeBranch,
   detectNewPlatforms,
   detectNewComponents,
   detectPRSize,
+  detectPRTemplate,
   detectPRTemplateCheckboxes,
   detectRequirements,
 } = require('../detectors');
@@ -302,6 +304,35 @@ describe('detectPRTemplateCheckboxes', () => {
 });
 
 // ---------------------------------------------------------------------------
+// detectPRTemplate
+// ---------------------------------------------------------------------------
+
+const TEMPLATE_BODY = '# What does this implement/fix?\n\nFixes a thing.\n\n## Types of changes\n\n' + NEW_FEATURE_LINE;
+
+function makeTemplateContext(body, userType = 'User') {
+  return { payload: { pull_request: { body, user: { type: userType } } } };
+}
+
+describe('detectPRTemplate', () => {
+  const cases = [
+    ['template body', TEMPLATE_BODY, 'User', false],
+    ['template body with CRLF line endings', TEMPLATE_BODY.replaceAll('\n', '\r\n'), 'User', false],
+    ['free text body', 'Fixes a thing. No types of changes listed.', 'User', true],
+    ['heading mentioned inside a sentence', 'I removed the ## Types of changes part', 'User', true],
+    ['empty body', '', 'User', true],
+    ['missing body', null, 'User', true],
+    ['free text body from a bot', 'Bumps foo from 1 to 2.', 'Bot', false],
+  ];
+
+  for (const [name, body, userType, expected] of cases) {
+    it(`${name} ${expected ? 'adds' : 'does not add'} needs-pr-template`, async () => {
+      const labels = await detectPRTemplate(makeTemplateContext(body, userType));
+      assert.equal(labels.has('needs-pr-template'), expected);
+    });
+  }
+});
+
+// ---------------------------------------------------------------------------
 // detectRequirements
 // ---------------------------------------------------------------------------
 
@@ -376,6 +407,27 @@ describe('detectRequirements', () => {
 });
 
 // ---------------------------------------------------------------------------
+// detectApiProto
+// ---------------------------------------------------------------------------
+
+describe('detectApiProto', () => {
+  it('labels a PR that changes api.proto', async () => {
+    const labels = await detectApiProto(['esphome/components/api/api.proto', 'esphome/components/api/api_pb2.cpp']);
+    assert.deepEqual(Array.from(labels), ['api.proto']);
+  });
+
+  it('labels a PR that changes only api_options.proto', async () => {
+    const labels = await detectApiProto(['esphome/components/api/api_options.proto']);
+    assert.deepEqual(Array.from(labels), ['api.proto']);
+  });
+
+  it('ignores the generated protocol files and other components', async () => {
+    const labels = await detectApiProto(['esphome/components/api/api_pb2.cpp', 'esphome/components/uart/api.proto']);
+    assert.equal(labels.size, 0);
+  });
+});
+
+// ---------------------------------------------------------------------------
 // MANAGED_LABELS
 // ---------------------------------------------------------------------------
 
@@ -386,6 +438,14 @@ describe('MANAGED_LABELS', () => {
 
   it('includes needs-developer-docs so the workflow syncs it', () => {
     assert.ok(MANAGED_LABELS.includes('needs-developer-docs'));
+  });
+
+  it('includes api.proto so the workflow removes it when the file drops out of the diff', () => {
+    assert.ok(MANAGED_LABELS.includes('api.proto'));
+  });
+
+  it('includes needs-pr-template so the workflow removes it once the description is fixed', () => {
+    assert.ok(MANAGED_LABELS.includes('needs-pr-template'));
   });
 });
 
