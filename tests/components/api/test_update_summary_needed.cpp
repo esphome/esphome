@@ -2,15 +2,9 @@
 #if defined(USE_HOST) && defined(USE_UPDATE)
 #include <gtest/gtest.h>
 
-#include <sys/socket.h>
-#include <unistd.h>
-
 #include <initializer_list>
-#include <memory>
 
-#include "esphome/components/api/api_connection.h"
-#include "esphome/components/api/api_server.h"
-#include "esphome/components/socket/socket.h"
+#include "api_test_peer.h"
 
 namespace esphome::api::testing {
 
@@ -19,44 +13,24 @@ class UpdateSummaryNeededTest : public ::testing::Test {
  protected:
   void TearDown() override { global_api_server = nullptr; }
 
-  // A client of the given API minor version (major 1) on a socket pair, or nullptr if the pair fails
-  static std::unique_ptr<APIConnection> make_client(APIServer &server, uint16_t minor) {
-    int fds[2];
-    if (::socketpair(AF_UNIX, SOCK_STREAM, 0, fds) != 0) {
-      ADD_FAILURE() << "socketpair failed";
-      return nullptr;
-    }
-    ::close(fds[1]);
-    auto conn = std::make_unique<APIConnection>(std::make_unique<socket::Socket>(fds[0]), &server);
-    conn->client_api_version_major_ = 1;
-    conn->client_api_version_minor_ = minor;
-    return conn;
-  }
-
-  static bool summary_needed(std::initializer_list<uint16_t> minors) {
-    if (minors.size() > MAX_API_CONNECTIONS) {
-      ADD_FAILURE() << "more clients than MAX_API_CONNECTIONS";
-      return false;
-    }
+  static bool summary_needed(std::initializer_list<uint8_t> minors) {
     APIServer server;
-    for (uint16_t minor : minors) {
-      auto conn = make_client(server, minor);
-      if (conn == nullptr)
+    for (uint8_t minor : minors) {
+      if (APITestPeer::connect(server, minor) == nullptr)
         return false;
-      server.clients_[server.api_connection_count_++] = std::move(conn);
     }
     return server.update_summary_needed();
   }
 
 #ifndef USE_UPDATE_SUMMARY
   // Authenticates one client of the given API minor version; true if it queued the check of dropped notes
-  static bool authentication_queues_recheck(uint16_t minor) {
+  static bool authentication_queues_recheck(uint8_t minor) {
     APIServer server;
-    auto conn = make_client(server, minor);
+    auto conn = APITestPeer::make(server, minor);
     if (conn == nullptr)
       return false;
-    conn->complete_authentication_();
-    return server.cancel_defer(APIServer::UPDATE_RECHECK_ID);
+    APITestPeer::complete_authentication(*conn);
+    return APITestPeer::cancel_update_recheck(server);
   }
 #endif
 };
