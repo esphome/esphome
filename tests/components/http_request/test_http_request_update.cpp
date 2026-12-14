@@ -170,17 +170,13 @@ TEST(HttpRequestUpdateSourceUrl, ConfigLiteralAfterRuntimeUrlDropsTheCopy) {
   expect_freed(copy);
 }
 
-// A check keeps the release notes only when something on the device reads them
+// A check with no client connected keeps the release notes
 TEST_F(HttpRequestUpdateTest, SummaryKeptOnlyWhenSomethingReadsIt) {
   HttpRequestUpdate update;
   update.set_source_url_static(LITERAL);
   TaskResult result;
   begin_check(update, result);
-#ifdef USE_UPDATE_SUMMARY
-  EXPECT_TRUE(result.keep_summary);  // MQTT or on_update_available reads it
-#else
-  EXPECT_FALSE(result.keep_summary);  // no client that does not check manifests is connected
-#endif
+  EXPECT_TRUE(result.keep_summary);  // the next client to connect may read them
   end_check(update, result);
 }
 

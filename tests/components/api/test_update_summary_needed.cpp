@@ -36,15 +36,17 @@ TEST_P(UpdateSummaryNeededTest, NeededWhileAClientDoesNotCheck) {
 #endif
 }
 
-// A checker gets the notes from its own check; a connection still in its hello reads nothing yet
+// A checker gets the notes from its own check; a connection still in its hello reads nothing yet. With no client
+// connected the device keeps them for whoever connects next.
 INSTANTIATE_TEST_SUITE_P(
     Clients, UpdateSummaryNeededTest,
-    ::testing::Values(SummaryCase{"NoClients", {}, false},
+    ::testing::Values(SummaryCase{"NoClients", {}, true},
                       SummaryCase{"Checkers", {Client::CLIENT_CHECKER, Client::CLIENT_CHECKER}, false},
                       SummaryCase{"Plain", {Client::CLIENT_PLAIN}, true},
                       SummaryCase{"PlainLast", {Client::CLIENT_CHECKER, Client::CLIENT_PLAIN}, true},
                       SummaryCase{"PlainFirst", {Client::CLIENT_PLAIN, Client::CLIENT_CHECKER}, true},
-                      SummaryCase{"Unauthenticated", {Client::CLIENT_UNAUTHENTICATED, Client::CLIENT_CHECKER}, false}),
+                      SummaryCase{"Unauthenticated", {Client::CLIENT_UNAUTHENTICATED, Client::CLIENT_CHECKER}, false},
+                      SummaryCase{"OnlyUnauthenticated", {Client::CLIENT_UNAUTHENTICATED}, true}),
     [](const ::testing::TestParamInfo<SummaryCase> &info) { return info.param.name; });
 
 }  // namespace esphome::api::testing
