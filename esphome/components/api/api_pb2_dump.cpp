@@ -2965,8 +2965,6 @@ const char *UpdateCheckResultRequest::dump_to(DumpBuffer &out) const {
   dump_field(out, ESPHOME_PSTR("key"), this->key);
   dump_field(out, ESPHOME_PSTR("latest_version"), this->latest_version);
   dump_field(out, ESPHOME_PSTR("title"), this->title);
-  dump_field(out, ESPHOME_PSTR("firmware_url"), this->firmware_url);
-  dump_field(out, ESPHOME_PSTR("md5"), this->md5);
   dump_field(out, ESPHOME_PSTR("release_url"), this->release_url);
   dump_field(out, ESPHOME_PSTR("release_summary"), this->release_summary);
 #ifdef USE_DEVICES

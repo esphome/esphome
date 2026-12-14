@@ -49,7 +49,7 @@ async def to_code(config: ConfigType) -> None:
     # CA, which the client's download would not enforce
     if "api" in CORE.loaded_integrations and not custom_ca_configured():
         cg.add_define("USE_UPDATE_CLIENT_CHECK")
-        # A checker supplies the firmware URL; over plaintext that adds nothing an open OTA does not already allow
+        # A checker can hold back an update; over plaintext that adds nothing an open OTA does not already allow
         if unprotected_ota_configured():
             cg.add_define("USE_UPDATE_CLIENT_CHECK_PLAINTEXT")
 

@@ -72,6 +72,9 @@ class HttpRequestUpdate final : public update::UpdateEntity,
   TaskResult *task_result_{nullptr};  // set while a check runs on the update task
 #endif
   uint8_t initial_check_remaining_{0};
+  // perform() waits for its manifest fetch, then flashes when it offers a newer version, or whatever it offers
+  enum class Install : uint8_t { INSTALL_NONE, INSTALL_NEWER, INSTALL_FORCED };
+  Install install_{Install::INSTALL_NONE};
 
  private:
   friend class testing::HttpRequestUpdateTest;
@@ -97,6 +100,8 @@ class HttpRequestUpdate final : public update::UpdateEntity,
   void apply_check_(TaskResult *result);
   /// Main loop: publishes the manifest now in update_info_, read by this device or by a client
   void apply_();
+  /// update_info_ offers a version other than the one running
+  bool update_offered_() const;
   /// Starts the device's own download of the manifest
   void fetch_();
   bool check_running_() const {

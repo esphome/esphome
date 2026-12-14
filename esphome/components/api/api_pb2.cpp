@@ -4035,23 +4035,17 @@ void UpdateCheckResultRequest::decode_field(void *self, uint32_t tag, const uint
       msg.title = StringRef(value.data(), value.size());
       break;
     case proto_tag(4, WIRE_TYPE_LENGTH_DELIMITED):
-      msg.firmware_url = StringRef(value.data(), value.size());
-      break;
-    case proto_tag(5, WIRE_TYPE_LENGTH_DELIMITED):
-      msg.md5 = StringRef(value.data(), value.size());
-      break;
-    case proto_tag(6, WIRE_TYPE_LENGTH_DELIMITED):
       msg.release_url = StringRef(value.data(), value.size());
       break;
-    case proto_tag(7, WIRE_TYPE_LENGTH_DELIMITED):
+    case proto_tag(5, WIRE_TYPE_LENGTH_DELIMITED):
       msg.release_summary = StringRef(value.data(), value.size());
       break;
 #ifdef USE_DEVICES
-    case proto_tag(8, WIRE_TYPE_VARINT):
+    case proto_tag(6, WIRE_TYPE_VARINT):
       msg.device_id = value.as_varint();
       break;
 #endif
-    case proto_tag(9, WIRE_TYPE_VARINT):
+    case proto_tag(7, WIRE_TYPE_VARINT):
       msg.request_id = value.as_varint();
       break;
     default:

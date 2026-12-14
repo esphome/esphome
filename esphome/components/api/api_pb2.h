@@ -3835,15 +3835,13 @@ class UpdateCheckRequest final : public ProtoMessage {
 class UpdateCheckResultRequest final : public ProtoDecodableMessage {
  public:
   static constexpr uint16_t MESSAGE_TYPE = 166;
-  static constexpr uint8_t ESTIMATED_SIZE = 67;
+  static constexpr uint8_t ESTIMATED_SIZE = 49;
 #ifdef HAS_PROTO_MESSAGE_DUMP
   const LogString *message_name() const override { return LOG_STR("update_check_result_request"); }
 #endif
   uint32_t key{0};
   StringRef latest_version{};
   StringRef title{};
-  StringRef firmware_url{};
-  StringRef md5{};
   StringRef release_url{};
   StringRef release_summary{};
 #ifdef USE_DEVICES

@@ -1879,8 +1879,8 @@ void APIConnection::on_update_check_result_request(const UpdateCheckResultReques
   if (!this->is_update_checker())
     return;  // only a client that said it answers update checks is asked
   ENTITY_COMMAND_GET(update::UpdateEntity, update, update)
-  const update::ClientCheckResult result{msg.latest_version, msg.title,           msg.firmware_url, msg.md5,
-                                         msg.release_url,    msg.release_summary, msg.request_id};
+  const update::ClientCheckResult result{msg.latest_version, msg.title, msg.release_url, msg.release_summary,
+                                         msg.request_id};
   update->on_client_check(result);
 }
 #endif
@@ -1979,8 +1979,9 @@ bool APIConnection::send_hello_response_(const HelloRequest &msg) {
 #endif
 
 #ifdef USE_UPDATE_CLIENT_CHECK
-  // A checker supplies the firmware URL: a key-verified connection may be one (with a PSK set only those reach the
-  // hello), and a plaintext one only when an OTA without a password already accepts any firmware
+  // A checker's "no update" answer could hold back an update, so only a client that could install firmware anyway
+  // may be one: a key-verified connection (with a PSK set only those reach the hello), or a plaintext one when an
+  // OTA without a password already accepts any firmware
   bool may_check = true;
 #ifndef USE_UPDATE_CLIENT_CHECK_PLAINTEXT
 #ifdef USE_API_NOISE

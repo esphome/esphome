@@ -36,8 +36,6 @@ const LogString *update_state_to_string(UpdateState state);
 struct ClientCheckResult {
   StringRef latest_version;
   StringRef title;
-  StringRef firmware_url;
-  StringRef md5;
   StringRef release_url;
   StringRef summary;
   uint32_t request_id;

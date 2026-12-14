@@ -1,6 +1,7 @@
 #include "http_request_update.h"
 
 #include <cstring>
+#include <utility>
 
 #include "esphome/core/application.h"
 #include "esphome/core/version.h"
@@ -47,7 +48,16 @@ static bool summary_needed() {
 #endif
 }
 
-// Completes a manifest's fields: the firmware URL relative to the manifest, and this build's version
+// This build's version, for comparing with the manifest's
+static void set_current_version(update::UpdateInfo &info) {
+#ifdef ESPHOME_PROJECT_VERSION
+  info.current_version = ESPHOME_PROJECT_VERSION;
+#else
+  info.current_version = ESPHOME_VERSION;
+#endif
+}
+
+// Completes a downloaded manifest's fields: the firmware URL relative to the manifest, and this build's version
 static void finish_info(update::UpdateInfo &info, const char *source_url) {
   const char *url = info.firmware_url.c_str();
   if (url[0] != '\0' && strncmp(url, "http://", 7) != 0 && strncmp(url, "https://", 8) != 0) {
@@ -64,12 +74,7 @@ static void finish_info(update::UpdateInfo &info, const char *source_url) {
     }
     info.firmware_url.insert(0, source_url, prefix_len);
   }
-
-#ifdef ESPHOME_PROJECT_VERSION
-  info.current_version = ESPHOME_PROJECT_VERSION;
-#else
-  info.current_version = ESPHOME_VERSION;
-#endif
+  set_current_version(info);
 }
 
 void HttpRequestUpdate::setup() {
@@ -417,22 +422,38 @@ void HttpRequestUpdate::apply_check_(TaskResult *result) {
   this->task_result_ = nullptr;
   this->end_check_(result);
 #endif
+  const Install install = std::exchange(this->install_, Install::INSTALL_NONE);
   if (result->error_str != nullptr) {
+    if (install != Install::INSTALL_NONE)
+      this->ota_parent_->abort_flash();  // listeners resume, and the entity shows the failed install
     this->status_set_error(result->error_str);
     delete result;
     return;
   }
   this->update_info_ = std::move(result->info);
   delete result;  // Safe: moved-from state is valid for destruction
+  if (install == Install::INSTALL_FORCED || (install == Install::INSTALL_NEWER && this->update_offered_())) {
+    // Flash from the manifest the device just fetched, in the next loop
+    this->ota_parent_->set_md5(this->update_info_.md5);
+    this->ota_parent_->set_url(this->update_info_.firmware_url);
+    this->defer([this]() { this->ota_parent_->flash(); });
+    return;
+  }
+  if (install != Install::INSTALL_NONE)
+    this->ota_parent_->abort_flash();  // nothing newer to install; the state below replaces the failed install
   this->apply_();
+}
+
+bool HttpRequestUpdate::update_offered_() const {
+  const auto &info = this->update_info_;
+  return !info.latest_version.empty() && info.latest_version != info.current_version;
 }
 
 void HttpRequestUpdate::apply_() {
   // Determine new state on main loop (avoids extra lambda captures from task)
   bool trigger_update_available = false;
   update::UpdateState new_state;
-  const auto &info = this->update_info_;
-  if (info.latest_version.empty() || info.latest_version == info.current_version) {
+  if (!this->update_offered_()) {
     new_state = update::UPDATE_STATE_NO_UPDATE;
   } else {
     new_state = update::UPDATE_STATE_AVAILABLE;
@@ -464,7 +485,7 @@ void HttpRequestUpdate::on_client_check(const update::ClientCheckResult &result)
   }
   // The client could not check: the device downloads the manifest, out of the API connection's handler, unless
   // only the notes were asked for and the state is known
-  const bool failed = result.latest_version.empty() || result.firmware_url.empty() || result.md5.empty();
+  const bool failed = result.latest_version.empty();
   if (failed && !(this->client_check_asked_ & CLIENT_CHECK_NOTES_ONLY)) {
     this->client_check_asked_ = ALL_CHECKERS_ASKED;
     this->wait_for_answer_(0);
@@ -477,8 +498,9 @@ void HttpRequestUpdate::on_client_check(const update::ClientCheckResult &result)
   auto &info = this->update_info_;
   info.latest_version.assign(result.latest_version.c_str(), result.latest_version.size());
   info.title.assign(result.title.c_str(), result.title.size());
-  info.firmware_url.assign(result.firmware_url.c_str(), result.firmware_url.size());
-  info.md5.assign(result.md5.c_str(), result.md5.size());
+  // Only shown: an install fetches the manifest on the device and flashes from that
+  info.firmware_url.clear();
+  info.md5.clear();
   info.release_url.assign(result.release_url.c_str(), result.release_url.size());
   if (this->keep_client_summary_()) {
     info.summary.assign(result.summary.c_str(), result.summary.size());
@@ -487,23 +509,30 @@ void HttpRequestUpdate::on_client_check(const update::ClientCheckResult &result)
   }
   info.has_progress = false;
   info.progress = 0;
-  finish_info(info, this->source_url_);
+  set_current_version(info);
   this->apply_();
 }
 #endif
 
 void HttpRequestUpdate::perform(bool force) {
-  if (this->state_ != update::UPDATE_STATE_AVAILABLE && !force) {
+  if ((this->state_ != update::UPDATE_STATE_AVAILABLE && !force) || this->install_ != Install::INSTALL_NONE) {
     return;
   }
 
   this->state_ = update::UPDATE_STATE_INSTALLING;
   this->publish_state();
 
-  this->ota_parent_->set_md5(this->update_info.md5);
-  this->ota_parent_->set_url(this->update_info.firmware_url);
-  // Flash in the next loop
-  this->defer([this]() { this->ota_parent_->flash(); });
+  // Listeners first, so BLE stops scanning and frees its memory, then the manifest, fetched on the device whatever
+  // last showed the update, then the flash from it once the fetch ends (apply_check_)
+  this->install_ = force ? Install::INSTALL_FORCED : Install::INSTALL_NEWER;
+  this->ota_parent_->begin_flash();
+#ifdef USE_UPDATE_CLIENT_CHECK
+  this->client_check_asked_ = 0;  // an answer would not be installed
+  this->cancel_timeout(CLIENT_CHECK_ID);
+#endif
+  if (this->check_running_())
+    return;  // the fetch that is running ends the same way
+  this->fetch_();
 }
 
 }  // namespace esphome::http_request

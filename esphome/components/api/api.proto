@@ -2838,8 +2838,8 @@ message UpdateCheckRequest {
   uint32 request_id = 6;
 }
 
-// The manifest fields of the build for chip_family; firmware_url may be relative. An empty latest_version means
-// the client could not check.
+// The manifest fields of the build for chip_family, shown as is: an install fetches the manifest on the device.
+// An empty latest_version means the client could not check.
 message UpdateCheckResultRequest {
   option (id) = 166;
   option (source) = SOURCE_CLIENT;
@@ -2849,13 +2849,11 @@ message UpdateCheckResultRequest {
   fixed32 key = 1 [(force) = true];
   string latest_version = 2;
   string title = 3;
-  string firmware_url = 4;
-  string md5 = 5;
-  string release_url = 6;
+  string release_url = 4;
   // ota.summary, only when want_summary was set
-  string release_summary = 7;
-  uint32 device_id = 8 [(field_ifdef) = "USE_DEVICES"];
-  uint32 request_id = 9;
+  string release_summary = 5;
+  uint32 device_id = 6 [(field_ifdef) = "USE_DEVICES"];
+  uint32 request_id = 7;
 }
 
 // ==================== Z-WAVE ====================
