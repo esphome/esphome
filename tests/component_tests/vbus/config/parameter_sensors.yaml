@@ -10,7 +10,6 @@ vbus:
   id: bus
   uart_id: bus_uart
   transmit:
-    destination: 0x2211
     transactions:
       polling:
         id: polled_values

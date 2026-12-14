@@ -105,14 +105,14 @@ class ResolDeltaSolCSPlus final : public PollingComponent, public VBusListener {
   void advance_write_();
   void on_write_result_(uint16_t index, uint32_t value, TransactionStatus status);
   void finish_write_(SettingWriteStatus status);
-  WritePhase write_phase_{WritePhase::IDLE};
-  SettingWriteStatus write_status_{SettingWriteStatus::SETTING_WRITE_STATUS_IDLE};
   uint32_t write_arm_at_{0};
   uint32_t writes_before_{0};
   uint32_t write_started_at_{0};
   uint32_t writes_verified_{0};
   int32_t write_value_{0};
   uint16_t write_index_{0};
+  WritePhase write_phase_{WritePhase::IDLE};
+  SettingWriteStatus write_status_{SettingWriteStatus::SETTING_WRITE_STATUS_IDLE};
   bool require_write_arm_{true};
   bool write_armed_{false};
   bool write_uncertain_{false};
