@@ -472,14 +472,19 @@ TEST_F(HttpRequestUpdateClientCheckTest, DownloadsWhenNoCheckerTakesIt) {
   EXPECT_EQ(this->http_.fetches, 1);
 }
 
-// A checker supplies the firmware URL, so the hello's feature bit counts only on an encrypted connection; this
-// build's connections are plaintext, so the device downloads itself
-TEST_F(HttpRequestUpdateClientCheckTest, HelloFeatureIgnoredWithoutEncryption) {
+// A checker supplies the firmware URL, so on this build's plaintext connections the hello's feature bit counts only
+// when an esphome OTA without a password or key already accepts any firmware
+TEST_F(HttpRequestUpdateClientCheckTest, HelloFeatureOnAPlaintextConnection) {
   auto *client = this->connect(false);
   api::testing::APITestPeer::hello(*client, api::CLIENT_FEATURE_UPDATE_CHECKS);
   this->update_.update();
+#ifdef USE_UPDATE_CLIENT_CHECK_PLAINTEXT
+  EXPECT_TRUE(client_check_pending(this->update_));
+  EXPECT_EQ(this->http_.fetches, 0);
+#else
   EXPECT_FALSE(client_check_pending(this->update_));
   EXPECT_EQ(this->http_.fetches, 1);
+#endif
 }
 
 // A checker that leaves while a check waits moves the ones behind it up, so the timeout asks from the first again

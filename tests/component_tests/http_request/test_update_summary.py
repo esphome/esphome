@@ -1,4 +1,4 @@
-"""Update defines: release notes kept for MQTT and on_update_available, client checks with api."""
+"""Update defines: notes kept for MQTT and on_update_available, client checks with api, plaintext with open OTA."""
 
 from collections.abc import Callable
 from pathlib import Path
@@ -9,12 +9,14 @@ from esphome.core import CORE
 
 
 @pytest.mark.parametrize(
-    ("config", "summary", "client_check"),
+    ("config", "summary", "client_check", "plaintext"),
     [
-        ("update_base.yaml", False, False),
-        ("update_api.yaml", False, True),
-        ("update_mqtt.yaml", True, False),
-        ("update_automation.yaml", True, False),
+        ("update_base.yaml", False, False, False),
+        ("update_api.yaml", False, True, False),
+        ("update_api_open_ota.yaml", False, True, True),
+        ("update_api_ota_password.yaml", False, True, False),
+        ("update_mqtt.yaml", True, False, False),
+        ("update_automation.yaml", True, False, False),
     ],
 )
 def test_update_defines(
@@ -23,8 +25,11 @@ def test_update_defines(
     config: str,
     summary: bool,
     client_check: bool,
+    plaintext: bool,
 ) -> None:
     generate_main(component_config_path(config))
     names = {define.name for define in CORE.defines}
     assert ("USE_UPDATE_SUMMARY" in names) is summary
     assert ("USE_UPDATE_CLIENT_CHECK" in names) is client_check
+    # A plaintext checker only where an OTA without a password already accepts any firmware
+    assert ("USE_UPDATE_CLIENT_CHECK_PLAINTEXT" in names) is plaintext
