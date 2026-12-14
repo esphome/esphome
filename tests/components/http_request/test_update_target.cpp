@@ -8,6 +8,7 @@
 #include "esphome/components/json/json_util.h"
 #include "esphome/core/application.h"
 #include "esphome/core/hal.h"
+#include "fake_http.h"
 
 namespace esphome::http_request::testing {
 
@@ -29,24 +30,43 @@ struct RecordingListener {
   std::vector<Report> reports;
 };
 
-// Exposes the report helpers a real target would call from its own install path.
+// Exposes the report helpers a real target would call from its own install path. Installs
+// asynchronously: it stays busy, and refuses another install, until it reports the end.
 class FakeTarget : public UpdateTarget {
  public:
   bool matches_build(JsonObjectConst build) const override { return build[ESPHOME_F("mcu")].is<const char *>(); }
+  const char *get_manifest_key() const override { return this->manifest_key; }
+  const char *get_current_version() const override { return this->current_version; }
 
-  bool install(const std::string &url, const std::string &md5) override {
-    this->installed_url = url;
-    this->installed_md5 = md5;
-    return this->accept_install;
+  void finish(bool ok) {
+    this->busy = false;
+    if (ok) {
+      this->report_complete_();
+    } else {
+      this->report_failed_(LOG_STR("went wrong"));
+    }
   }
 
   std::string installed_url;
   std::string installed_md5;
+  const char *manifest_key{"ota"};
+  const char *current_version{"1.0.0"};
   bool accept_install{true};
+  bool busy{false};
 
   using UpdateTarget::report_complete_;
   using UpdateTarget::report_failed_;
   using UpdateTarget::report_progress_;
+
+ protected:
+  bool start_install_(const std::string &url, const std::string &md5) override {
+    if (!this->accept_install || this->busy)
+      return false;
+    this->busy = true;
+    this->installed_url = url;
+    this->installed_md5 = md5;
+    return true;
+  }
 };
 
 // Asks @p target about a build entry, parsed the same way the update platform parses a
@@ -88,7 +108,10 @@ class HttpRequestUpdateCheckTest : public ::testing::Test {
     result->info.md5 = "0123456789abcdef0123456789abcdef";
     finish_check(update, result);
   }
-  // perform() defers the install; run it here, while the entity and the target are both alive.
+  // What update() does before handing the check to the task.
+  static void start_check(HttpRequestUpdate &update, TaskResult *result) { update.pending_check_ = result; }
+  // perform() defers the install and a check defers its result; run them here, while the entity
+  // and the target are both alive.
   static void run_deferred() {
     App.scheduler.process_to_add();
     App.scheduler.call(millis());
@@ -120,12 +143,13 @@ TEST(UpdateTargetReports, AreDroppedWithoutAListener) {
   target.report_failed_(LOG_STR("went wrong"));
 }
 
+// The OTA component updates this device, so it keeps the default.
 TEST(UpdateTargetManifest, CurrentVersionDefaultsToThisFirmware) {
-  FakeTarget target;
+  OtaHttpRequestComponent ota;
 #ifdef ESPHOME_PROJECT_VERSION
-  EXPECT_STREQ(target.get_current_version(), ESPHOME_PROJECT_VERSION);
+  EXPECT_STREQ(ota.get_current_version(), ESPHOME_PROJECT_VERSION);
 #else
-  EXPECT_STREQ(target.get_current_version(), ESPHOME_VERSION);
+  EXPECT_STREQ(ota.get_current_version(), ESPHOME_VERSION);
 #endif
 }
 
@@ -170,7 +194,7 @@ TEST_F(OtaHttpRequestTest, InstallRefusesAUrlItCannotFetch) {
   RecordingListener listener;
   ota.set_update_listener(listener.slot());
 
-  EXPECT_FALSE(ota.install("not-a-url", "0123456789abcdef0123456789abcdef"));
+  EXPECT_FALSE(ota.install(listener.slot(), "not-a-url", "0123456789abcdef0123456789abcdef"));
   EXPECT_EQ(ota.md5_expected(), "0123456789abcdef0123456789abcdef");
   EXPECT_TRUE(listener.reports.empty());
 }
@@ -215,21 +239,87 @@ TEST_F(HttpRequestUpdateCheckTest, ResultOfAFinishedCheckBecomesTheEntityState) 
   EXPECT_EQ(update.update_info.latest_version, "2.0.0");
 }
 
-// A target that installs asynchronously is still working when the next check lands; its state
-// and the metadata of the image it is installing have to survive.
-TEST_F(HttpRequestUpdateCheckTest, ResultIsDiscardedWhileATargetIsInstalling) {
+namespace {
+constexpr const char *MANIFEST_URL = "http://example.invalid/dir/manifest.json";
+}  // namespace
+
+// Runs real checks: update() fetches the manifest from a fake server and parses it, and the
+// result is applied when the deferred work runs.
+class HttpRequestUpdateManifestTest : public HttpRequestUpdateCheckTest {
+ protected:
+  void SetUp() override {
+    this->update_.set_request_parent(&this->http_);
+    this->update_.set_target(&this->target_);
+    this->update_.set_source_url_static(MANIFEST_URL);
+    this->target_.manifest_key = "image";
+  }
+  void check(const std::string &manifest) {
+    this->http_.response_body = manifest;
+    this->update_.update();
+    run_deferred();
+  }
+
+  FakeHttpRequest http_;
+  FakeTarget target_;
+  HttpRequestUpdate update_;
+};
+
+// The image comes from the target's own key, and the version it reports is what the manifest is
+// compared with.
+TEST_F(HttpRequestUpdateManifestTest, ImageAndVersionComeFromTheTarget) {
+  this->target_.current_version = "1.5.0";
+  this->check(R"({"name": "MCU", "version": "2.0.0", "builds": [
+    {"mcu": "x", "ota": {"path": "wrong.bin", "md5": "wrong"},
+                 "image": {"path": "mcu.bin", "md5": "0123456789abcdef0123456789abcdef"}}]})");
+
+  EXPECT_EQ(this->update_.state, update::UPDATE_STATE_AVAILABLE);
+  EXPECT_EQ(this->update_.update_info.firmware_url, "http://example.invalid/dir/mcu.bin");
+  EXPECT_EQ(this->update_.update_info.md5, "0123456789abcdef0123456789abcdef");
+  EXPECT_EQ(this->update_.update_info.current_version, "1.5.0");
+  EXPECT_EQ(this->update_.update_info.latest_version, "2.0.0");
+}
+
+// A matching build without an image is skipped, and a later matching build is used.
+TEST_F(HttpRequestUpdateManifestTest, MatchingBuildWithoutAnImageIsSkipped) {
+  this->check(R"({"name": "MCU", "version": "2.0.0", "builds": [
+    {"other": "x", "image": {"path": "not-mine.bin", "md5": "0"}},
+    {"mcu": "x", "image": {"path": "no-md5.bin"}},
+    {"mcu": "x", "image": {"path": "/fw/mcu.bin", "md5": "0123456789abcdef0123456789abcdef"}}]})");
+
+  EXPECT_EQ(this->update_.state, update::UPDATE_STATE_AVAILABLE);
+  EXPECT_EQ(this->update_.update_info.firmware_url, "http://example.invalid/fw/mcu.bin");
+}
+
+TEST_F(HttpRequestUpdateManifestTest, ManifestWithoutAnImageForTheTargetIsAnError) {
+  this->check(R"({"name": "MCU", "version": "2.0.0", "builds": [{"mcu": "x", "image": {"path": "no-md5.bin"}}]})");
+
+  EXPECT_TRUE(this->update_.status_has_error());
+  EXPECT_NE(this->update_.state, update::UPDATE_STATE_AVAILABLE);
+}
+
+// A check that was running when an install started describes the old image. On ESP32 its result
+// can reach the main loop after the install ended; applying it then would offer the installed
+// image again.
+TEST_F(HttpRequestUpdateCheckTest, CheckRunningWhenAnInstallStartsIsDiscarded) {
   HttpRequestUpdate update;
+  FakeTarget target;
+  update.set_target(&target);
   make_available(update);
-  target_state(update, UpdateTargetState::UPDATE_TARGET_STATE_PROGRESS, 10.0f, nullptr);
-  ASSERT_EQ(update.state, update::UPDATE_STATE_INSTALLING);
 
-  auto *late = new TaskResult();
-  late->info.latest_version = "3.0.0";
-  late->info.current_version = "1.0.0";
-  finish_check(update, late);
+  auto *running = new TaskResult();
+  running->info.latest_version = "2.0.0";
+  running->info.current_version = "1.0.0";
+  start_check(update, running);
 
-  EXPECT_EQ(update.state, update::UPDATE_STATE_INSTALLING);
-  EXPECT_EQ(update.update_info.latest_version, "2.0.0");
+  update.perform(false);
+  run_deferred();
+  target.finish(true);
+  ASSERT_EQ(update.state, update::UPDATE_STATE_NO_UPDATE);
+
+  finish_check(update, running);
+
+  EXPECT_EQ(update.state, update::UPDATE_STATE_NO_UPDATE);
+  EXPECT_EQ(update.update_info.current_version, "2.0.0");
 }
 
 // Without the guard this dereferences the unset request parent and crashes.
@@ -258,7 +348,7 @@ TEST_F(HttpRequestUpdateCheckTest, PerformHandsTheResolvedImageToTheTarget) {
   EXPECT_EQ(target.installed_md5, "0123456789abcdef0123456789abcdef");
 
   // The target's reports reach the entity that asked it to install.
-  target.report_complete_();
+  target.finish(true);
   EXPECT_EQ(update.state, update::UPDATE_STATE_NO_UPDATE);
 }
 
@@ -294,6 +384,32 @@ TEST_F(HttpRequestUpdateCheckTest, ReportsGoToTheEntityThatInstalled) {
 
   EXPECT_FLOAT_EQ(first.update_info.progress, 30.0f);
   EXPECT_FALSE(second.update_info.has_progress);
+}
+
+// A target that is busy refuses a second install; the entity already installing keeps the
+// reports, and the one refused is told at once.
+TEST_F(HttpRequestUpdateCheckTest, InstallRefusedByABusyTargetKeepsTheReportsWithTheFirst) {
+  FakeTarget target;
+  HttpRequestUpdate first;
+  HttpRequestUpdate second;
+  first.set_target(&target);
+  second.set_target(&target);
+  make_available(first);
+  make_available(second);
+
+  first.perform(false);
+  run_deferred();
+  second.perform(false);
+  run_deferred();
+
+  EXPECT_EQ(second.state, update::UPDATE_STATE_AVAILABLE);
+  EXPECT_TRUE(second.status_has_error());
+  EXPECT_EQ(first.state, update::UPDATE_STATE_INSTALLING);
+
+  target.finish(true);
+  EXPECT_EQ(first.state, update::UPDATE_STATE_NO_UPDATE);
+  EXPECT_EQ(first.update_info.current_version, "2.0.0");
+  EXPECT_EQ(second.state, update::UPDATE_STATE_AVAILABLE);
 }
 
 }  // namespace esphome::http_request::testing

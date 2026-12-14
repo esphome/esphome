@@ -54,11 +54,13 @@ class OtaHttpRequestComponent final : public ota::OTAComponent,
 #ifdef USE_HTTP_REQUEST_UPDATE
   /// A build entry is for this device when its chip family is the one this firmware was built for.
   bool matches_build(JsonObjectConst build) const override;
-
-  bool install(const std::string &url, const std::string &md5) override;
 #endif
 
  protected:
+#ifdef USE_HTTP_REQUEST_UPDATE
+  bool start_install_(const std::string &url, const std::string &md5) override;
+#endif
+
   /// Allocated by the first setter, which only runs before a flash, and never freed, so a flash never loses it.
   struct Request {
     std::string md5_computed;

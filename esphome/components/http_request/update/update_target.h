@@ -58,17 +58,28 @@ class UpdateTarget {
 #endif
   }
 
-  /** Start installing the image at @p url, which must hash to @p md5.
+  /** Install the image at @p url, which must hash to @p md5, and send the reports to @p listener.
    *
-   * Returns false when the install could not start; nothing is reported then. Once it returns true the
-   * target must end the install with report_complete_() or report_failed_(), from the main loop.
+   * Returns false when the install could not start; nothing is reported then, and the previous listener
+   * keeps receiving the reports of an install still running. Once it returns true the target must end the
+   * install with report_complete_() or report_failed_(), from the main loop.
    */
-  virtual bool install(const std::string &url, const std::string &md5) = 0;
+  bool install(UpdateTargetListener listener, const std::string &url, const std::string &md5) {
+    UpdateTargetListener previous = this->listener_;
+    this->listener_ = listener;
+    if (this->start_install_(url, md5))
+      return true;
+    this->listener_ = previous;
+    return false;
+  }
 
-  /// The update entity installing through this target; the last one to install receives the reports.
+  /// Receives the reports of installs not started through install(), such as from an automation.
   void set_update_listener(UpdateTargetListener listener) { this->listener_ = listener; }
 
  protected:
+  /// Start the install described at install(); a target that cannot start it, or is still busy, returns false.
+  virtual bool start_install_(const std::string &url, const std::string &md5) = 0;
+
   void report_progress_(float progress) {
     this->report_(UpdateTargetState::UPDATE_TARGET_STATE_PROGRESS, progress, nullptr);
   }

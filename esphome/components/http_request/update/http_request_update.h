@@ -28,6 +28,7 @@ struct TaskResult {
   update::UpdateInfo info;
   const LogString *error_str{nullptr};  // set on failure, nullptr on success
   bool owns_source_url{false};          // the check holds the buffer until it ends, see begin_check_()
+  bool discarded{false};                // an install started meanwhile; main loop only
 };
 
 class HttpRequestUpdate final : public update::UpdateEntity, public PollingComponent {
@@ -61,16 +62,15 @@ class HttpRequestUpdate final : public update::UpdateEntity, public PollingCompo
   UpdateTarget *target_;
 
   static void update_task(void *params);
-#ifdef USE_ESP32
-  TaskResult *task_result_{nullptr};  // set while a check runs on the update task
-#endif
+  TaskResult *pending_check_{nullptr};  // set from update() until finish_check_() applies the result
   uint8_t initial_check_remaining_{0};
 
  private:
   friend class testing::HttpRequestUpdateTest;
   friend class testing::HttpRequestUpdateCheckTest;
   void release_source_url_();
-  void listen_to_target_();
+  UpdateTargetListener target_listener_();
+  void discard_pending_check_();
   void on_target_state_(UpdateTargetState state, float progress, const LogString *message);
   // A check reads the URL it started with until it ends, on the update task or inline through an
   // automation it triggers. Ownership of that buffer moves to the check, so a set_source_url in the

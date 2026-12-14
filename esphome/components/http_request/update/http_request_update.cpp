@@ -29,7 +29,8 @@ static constexpr uint32_t INITIAL_CHECK_INTERVAL_MS = 10000;
 static constexpr uint8_t INITIAL_CHECK_MAX_ATTEMPTS = 6;
 
 void HttpRequestUpdate::setup() {
-  this->listen_to_target_();
+  // Also report installs this entity did not start, such as a flash from an automation.
+  this->target_->set_update_listener(this->target_listener_());
 
   // Check periodically until network is ready
   // Only if update interval is > total retry window to avoid redundant checks
@@ -48,14 +49,20 @@ void HttpRequestUpdate::setup() {
   }
 }
 
-void HttpRequestUpdate::listen_to_target_() {
-  this->target_->set_update_listener(
-      {this, [](void *self, UpdateTargetState state, float progress, const LogString *message) {
-         static_cast<HttpRequestUpdate *>(self)->on_target_state_(state, progress, message);
-       }});
+UpdateTargetListener HttpRequestUpdate::target_listener_() {
+  return {this, [](void *self, UpdateTargetState state, float progress, const LogString *message) {
+            static_cast<HttpRequestUpdate *>(self)->on_target_state_(state, progress, message);
+          }};
+}
+
+void HttpRequestUpdate::discard_pending_check_() {
+  if (this->pending_check_ != nullptr)
+    this->pending_check_->discarded = true;
 }
 
 void HttpRequestUpdate::on_target_state_(UpdateTargetState state, float progress, const LogString *message) {
+  // A check that started before this install describes the old image.
+  this->discard_pending_check_();
   switch (state) {
     case UpdateTargetState::UPDATE_TARGET_STATE_PROGRESS:
       this->state_ = update::UPDATE_STATE_INSTALLING;
@@ -120,19 +127,17 @@ void HttpRequestUpdate::update() {
     return;
   }
   this->cancel_interval(INITIAL_CHECK_INTERVAL_ID);
-#ifdef USE_ESP32
-  if (this->task_result_ != nullptr) {
+  if (this->pending_check_ != nullptr) {
     ESP_LOGW(TAG, "Update check already in progress");
     return;
   }
-#endif
   // Allocated once per check; every path in the task returns via its single defer, which frees it.
   auto *result = new TaskResult();
   this->begin_check_(result);
+  this->pending_check_ = result;
 #ifdef USE_ESP32
-  this->task_result_ = result;
   if (xTaskCreate(HttpRequestUpdate::update_task, "update_task", 8192, result, 1, nullptr) != pdPASS) {
-    this->task_result_ = nullptr;
+    this->pending_check_ = nullptr;
     this->end_check_(result);
     delete result;
   }
@@ -227,8 +232,8 @@ void HttpRequestUpdate::update_task(void *params) {
     allocator.deallocate(data, content_length);
 
     if (!valid) {
-      ESP_LOGE(TAG, "Failed to parse JSON from %s", source_url);
-      result->error_str = LOG_STR("Failed to parse manifest JSON");
+      ESP_LOGE(TAG, "Invalid manifest from %s", source_url);
+      result->error_str = LOG_STR("Invalid manifest");
       goto defer;  // NOLINT(cppcoreguidelines-avoid-goto)
     }
 
@@ -266,13 +271,14 @@ defer:
 }
 
 void HttpRequestUpdate::finish_check_(TaskResult *result) {
+  if (this->pending_check_ == result)
+    this->pending_check_ = nullptr;
 #ifdef USE_ESP32
-  this->task_result_ = nullptr;
   this->end_check_(result);
 #endif
   // An install started after this check did, so its state and metadata win.
-  if (this->state_ == update::UPDATE_STATE_INSTALLING) {
-    ESP_LOGD(TAG, "Install in progress, discarding update check result");
+  if (result->discarded) {
+    ESP_LOGD(TAG, "Install started during the update check, discarding its result");
     delete result;
     return;
   }
@@ -311,13 +317,13 @@ void HttpRequestUpdate::perform(bool force) {
     return;
   }
 
+  this->discard_pending_check_();
   this->state_ = update::UPDATE_STATE_INSTALLING;
   this->publish_state();
 
-  // Install in the next loop. Another entity sharing the target may have installed through it since setup().
+  // Install in the next loop; the target hands its reports to this entity only if it starts.
   this->defer([this]() {
-    this->listen_to_target_();
-    if (!this->target_->install(this->update_info_.firmware_url, this->update_info_.md5))
+    if (!this->target_->install(this->target_listener_(), this->update_info_.firmware_url, this->update_info_.md5))
       this->on_target_state_(UpdateTargetState::UPDATE_TARGET_STATE_FAILED, 0.0f, LOG_STR("Failed to start install"));
   });
 }
