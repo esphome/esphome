@@ -239,26 +239,6 @@ void ModbusServerHub::parse_modbus_frames() {
 
 // Scans forward from min_length to find a frame boundary by CRC match for unknown-length function codes.
 // Returns the matched frame length, or 0 if no valid CRC was found within MAX_FRAME_SIZE.
-uint16_t Modbus::find_frame_end_by_crc_(uint16_t min_length) const {
-  const uint8_t *raw = &this->rx_buffer_[0];
-  const size_t size = this->rx_buffer_.size();
-  const auto max_len = static_cast<uint16_t>(std::min(size, size_t(MAX_FRAME_SIZE)));
-  if (min_length > max_len)
-    return 0;
-  // The Modbus CRC (poly 0xa001, refin/refout false) keeps its running state in the returned value,
-  // so we seed once over the first min_length bytes and extend one byte at a time instead of
-  // recomputing the whole prefix for every candidate length.
-  uint16_t crc = crc16(raw, min_length);
-  if (crc == 0)
-    return min_length;
-  for (uint16_t len = min_length; len < max_len; len++) {
-    crc = crc16(&raw[len], 1, crc);
-    if (crc == 0)
-      return len + 1;
-  }
-  return 0;
-}
-
 bool Modbus::parse_modbus_server_frame_() {
   size_t size = this->rx_buffer_.size();
   uint16_t frame_length = helpers::server_frame_length(this->rx_buffer_.data(), this->rx_buffer_.size());
@@ -270,7 +250,7 @@ bool Modbus::parse_modbus_server_frame_() {
   uint8_t function_code = this->rx_buffer_[1];
 
   if (helpers::is_function_code_unknown_length(function_code)) {
-    frame_length = this->find_frame_end_by_crc_(frame_length);
+    frame_length = helpers::find_frame_end_by_crc(this->rx_buffer_.data(), size, frame_length, false);
     if (frame_length == 0)
       return size < MAX_FRAME_SIZE;  // Continue to parse until we hit max size
     ESP_LOGD(TAG, "Unknown-length function %02X found", function_code);
@@ -301,7 +281,7 @@ bool ModbusServerHub::parse_modbus_client_frame_() {
   uint8_t function_code = this->rx_buffer_[1];
 
   if (helpers::is_function_code_unknown_length(function_code)) {
-    frame_length = this->find_frame_end_by_crc_(frame_length);
+    frame_length = helpers::find_frame_end_by_crc(this->rx_buffer_.data(), size, frame_length, false);
     if (frame_length == 0)
       return size < MAX_FRAME_SIZE;  // Continue to parse until we hit max size
     ESP_LOGD(TAG, "Unknown-length function %02X found", function_code);

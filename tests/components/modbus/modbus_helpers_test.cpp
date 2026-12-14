@@ -860,4 +860,27 @@ TEST(ModbusServerPduPayload, ExceptionOfWriteYieldsExceptionCode) {
   EXPECT_EQ(payload[0], 0x03);
 }
 
+// --- find_frame_end_by_crc ------------------------------------------------
+
+TEST(ModbusFindFrameEndByCrc, FirstOrLastMatch) {
+  // 02 49 02 AA BB with CRC D4 8F, then two 0x00 that keep the CRC at 0: it checks after 7, 8 and 9 bytes.
+  const uint8_t frame[] = {0x02, 0x49, 0x02, 0xAA, 0xBB, 0xD4, 0x8F, 0x00, 0x00};
+  struct Row {
+    size_t size;
+    bool last_match;
+    uint16_t length;
+  };
+  const Row rows[] = {
+      {sizeof(frame), false, 7},
+      {sizeof(frame), true, 9},
+      {6, false, 0},  // the CRC is not in yet
+      {6, true, 0},
+      {3, false, 0},  // shorter than the shortest frame
+  };
+  for (const Row &row : rows) {
+    EXPECT_EQ(find_frame_end_by_crc(frame, row.size, MIN_FRAME_SIZE, row.last_match), row.length)
+        << "size " << row.size << " last " << row.last_match;
+  }
+}
+
 }  // namespace esphome::modbus::helpers

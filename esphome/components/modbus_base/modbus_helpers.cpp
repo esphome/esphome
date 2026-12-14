@@ -100,6 +100,22 @@ uint16_t client_pdu_length(const uint8_t *frame, size_t size) {
   }
 }
 
+uint16_t find_frame_end_by_crc(const uint8_t *frame, size_t size, uint16_t min_length, bool last_match) {
+  const auto max_len = static_cast<uint16_t>(std::min(size, size_t(MAX_FRAME_SIZE)));
+  if (min_length > max_len)
+    return 0;
+  // The Modbus CRC keeps its running state in the returned value, so seed once over the first min_length bytes
+  // and extend one byte at a time instead of recomputing the whole prefix for every candidate length.
+  uint16_t crc = crc16(frame, min_length);
+  uint16_t found = crc == 0 ? min_length : 0;
+  for (uint16_t len = min_length; len < max_len && (found == 0 || last_match); len++) {
+    crc = crc16(&frame[len], 1, crc);
+    if (crc == 0)
+      found = len + 1;
+  }
+  return found;
+}
+
 bool is_server_pdu_standard(const uint8_t *pdu, size_t size) {
   if (server_pdu_length(pdu, size) != size)
     return false;
