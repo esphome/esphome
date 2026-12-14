@@ -24,7 +24,7 @@ class FlagGuard {
 
 void ZigbeeNumber::setup() {
   const bool has_state = this->number_->has_state();
-  this->add_attr(0, has_state ? this->number_->state : NAN, &this->value_);
+  this->add_attr(0, has_state ? this->number_->state : NAN, &this->value_, this);
   if (this->force_report_ && has_state) {
     this->report();
   }

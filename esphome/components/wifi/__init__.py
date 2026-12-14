@@ -173,6 +173,7 @@ DEFAULT_REBOOT_TIMEOUT = "15min"
 # Similar to AP timeout, but reduced to allow repetitive enrollment attempts
 # in the case of failure. Does not affect AP or scanning.
 DEFAULT_DPP_TIMEOUT = "1min"
+DEFAULT_DPP_CHANNEL = 6
 
 wifi_ns = cg.esphome_ns.namespace("wifi")
 EAPAuth = wifi_ns.struct("EAPAuth")
@@ -331,9 +332,8 @@ DPP_SCHEMA = cv.Schema(
     {
         cv.Optional(CONF_PRIVATE_KEY): cv.sensitive(_validate_dpp_private_key),
         cv.Optional(CONF_DEVICE_INFO): _validate_dpp_device_info,
-        cv.Optional(CONF_CHANNELS, default=[6]): cv.ensure_list(
-            cv.int_range(min=1, max=14)
-        ),
+        # Default: the AP's channel, else DEFAULT_DPP_CHANNEL
+        cv.Optional(CONF_CHANNELS): cv.ensure_list(cv.int_range(min=1, max=14)),
         cv.Optional(
             CONF_TIMEOUT, default=DEFAULT_DPP_TIMEOUT
         ): cv.positive_time_period_milliseconds,
@@ -594,6 +594,40 @@ FINAL_VALIDATE_SCHEMA = cv.All(
 )
 
 
+def _match_dpp_and_ap_channels(config: ConfigType) -> ConfigType:
+    """Listening for DPP takes the radio off every other channel, so next to an access point
+    it listens on the access point's channel only."""
+    if (dpp := config.get(CONF_DPP)) is None:
+        return config
+    channels = dpp.get(CONF_CHANNELS)
+    if (ap := config.get(CONF_AP)) is None:
+        if channels is not None:
+            return config
+        ap_channel = None
+    else:
+        if str(config.get(CONF_BAND_MODE)) == "5GHZ":
+            # The AP moves to a 5 GHz channel, while DPP listens on 2.4 GHz channels only
+            raise cv.Invalid(
+                "DPP cannot run next to an access point in 5 GHz only mode. Set 'band_mode' to "
+                "'AUTO' or '2.4GHZ', or remove 'ap:' or 'dpp:'",
+                path=[CONF_DPP],
+            )
+        ap_channel = ap.get(CONF_CHANNEL)
+    if channels is None:
+        channels = [ap_channel or DEFAULT_DPP_CHANNEL]
+    elif len(channels) != 1 or ap_channel not in (None, channels[0]):
+        raise cv.Invalid(
+            "With 'ap:', DPP can only listen on the access point's channel. Set 'dpp: channels:' "
+            "to one channel and 'ap: channel:' to the same channel, or remove one of them",
+            path=[CONF_DPP, CONF_CHANNELS],
+        )
+    config = config.copy()
+    config[CONF_DPP] = {**dpp, CONF_CHANNELS: channels}
+    if ap is not None and ap_channel is None:
+        config[CONF_AP] = {**ap, CONF_CHANNEL: channels[0]}
+    return config
+
+
 def _validate(config: ConfigType) -> ConfigType:
     if CONF_SSID in config:
         # Automatically move single network to 'networks' section
@@ -789,6 +823,7 @@ CONFIG_SCHEMA = cv.All(
     _apply_min_auth_mode_default,
     _apply_power_save_mode_default,
     _validate,
+    _match_dpp_and_ap_channels,
     _report_provisioning_credentials,
 )
 

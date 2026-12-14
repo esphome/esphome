@@ -15,6 +15,7 @@ from esphome.components.const import CONF_ON_SCAN_END, CONF_SCAN_PARAMETERS, CON
 from esphome.components.esp32 import (
     add_idf_sdkconfig_option,
     idf_version,
+    picolibc_task_stack_trim,
     request_bluetooth,
     request_software_coexistence,
 )
@@ -275,7 +276,19 @@ CONFIG_SCHEMA = cv.All(
 )
 
 
-FINAL_VALIDATE_SCHEMA = esp32_ble.validate_variant
+def _final_validate(config: ConfigType) -> None:
+    esp32_ble.validate_variant(config)
+    # https://github.com/espressif/esp-idf/issues/4101
+    # https://github.com/espressif/esp-idf/issues/2503
+    # Match arduino CONFIG_BTU_TASK_STACK_SIZE
+    # https://github.com/espressif/arduino-esp32/blob/fd72cf46ad6fc1a6de99c1d83ba8eba17d80a4ee/tools/sdk/esp32/sdkconfig#L1866
+    # Set before esp32's to_code applies sdkconfig_options, so a size set there wins
+    add_idf_sdkconfig_option(
+        "CONFIG_BT_BTU_TASK_STACK_SIZE", 8192 - picolibc_task_stack_trim()
+    )
+
+
+FINAL_VALIDATE_SCHEMA = _final_validate
 
 ESP_BLE_DEVICE_SCHEMA = cv.Schema(
     {
@@ -342,11 +355,6 @@ async def to_code(config: ConfigType) -> None:
     request_bluetooth()
     if config.get(CONF_SOFTWARE_COEXISTENCE):
         request_software_coexistence()
-    # https://github.com/espressif/esp-idf/issues/4101
-    # https://github.com/espressif/esp-idf/issues/2503
-    # Match arduino CONFIG_BTU_TASK_STACK_SIZE
-    # https://github.com/espressif/arduino-esp32/blob/fd72cf46ad6fc1a6de99c1d83ba8eba17d80a4ee/tools/sdk/esp32/sdkconfig#L1866
-    add_idf_sdkconfig_option("CONFIG_BT_BTU_TASK_STACK_SIZE", 8192)
     # Note: CONFIG_BT_ACL_CONNECTIONS and CONFIG_BTDM_CTRL_BLE_MAX_CONN are now
     # configured in esp32_ble component based on max_connections setting
 
