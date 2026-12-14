@@ -110,52 +110,32 @@ void log_dropped_message(const char *tag, int line, const LogString *what) {
 }
 #endif
 #ifdef USE_CAMERA
-static const int CAMERA_STOP_STREAM = 5000;
+static constexpr uint32_t CAMERA_STOP_STREAM_MS = 5000;
 #endif
 
+// Lookup arguments for the entity command macros below: the key, plus the device id when devices are built in
 #ifdef USE_DEVICES
-// Helper macro for entity command handlers - gets entity by key and device_id, returns if not found, and creates call
-// object
+#define ENTITY_COMMAND_KEY_ARGS msg.key, msg.device_id
+#else
+#define ENTITY_COMMAND_KEY_ARGS msg.key
+#endif
+
+// Gets the entity, returns if not found, and creates a call object
 #define ENTITY_COMMAND_MAKE_CALL(entity_type, entity_var, getter_name) \
-  entity_type *entity_var = App.get_##getter_name##_by_key(msg.key, msg.device_id); \
+  entity_type *entity_var = App.get_##getter_name##_by_key(ENTITY_COMMAND_KEY_ARGS); \
   if ((entity_var) == nullptr) \
     return; \
   auto call = (entity_var)->make_call();
 
-// Helper macro for entity command handlers that don't use make_call() - gets entity by key and device_id and returns if
-// not found
+// Gets the entity and returns if not found, for handlers that don't use make_call()
 #define ENTITY_COMMAND_GET(entity_type, entity_var, getter_name) \
-  entity_type *entity_var = App.get_##getter_name##_by_key(msg.key, msg.device_id); \
+  entity_type *entity_var = App.get_##getter_name##_by_key(ENTITY_COMMAND_KEY_ARGS); \
   if ((entity_var) == nullptr) \
     return;
 
-// Helper macro for multi-entity dispatch: looks up an entity by key and device_id without early return or make_call().
-// Use when multiple entity types must be checked in sequence (at most one will match).
+// Looks up the entity without returning, for handlers that try several entity types in turn
 #define ENTITY_COMMAND_LOOKUP(entity_type, entity_var, getter_name) \
-  entity_type *entity_var = App.get_##getter_name##_by_key(msg.key, msg.device_id)
-
-#else  // No device support, use simpler macros
-// Helper macro for entity command handlers - gets entity by key, returns if not found, and creates call
-// object
-#define ENTITY_COMMAND_MAKE_CALL(entity_type, entity_var, getter_name) \
-  entity_type *entity_var = App.get_##getter_name##_by_key(msg.key); \
-  if ((entity_var) == nullptr) \
-    return; \
-  auto call = (entity_var)->make_call();
-
-// Helper macro for entity command handlers that don't use make_call() - gets entity by key and returns if
-// not found
-#define ENTITY_COMMAND_GET(entity_type, entity_var, getter_name) \
-  entity_type *entity_var = App.get_##getter_name##_by_key(msg.key); \
-  if ((entity_var) == nullptr) \
-    return;
-
-// Helper macro for multi-entity dispatch: looks up an entity by key without early return or make_call().
-// Use when multiple entity types must be checked in sequence (at most one will match).
-#define ENTITY_COMMAND_LOOKUP(entity_type, entity_var, getter_name) \
-  entity_type *entity_var = App.get_##getter_name##_by_key(msg.key)
-
-#endif  // USE_DEVICES
+  entity_type *entity_var = App.get_##getter_name##_by_key(ENTITY_COMMAND_KEY_ARGS)
 
 APIConnection::APIConnection(std::unique_ptr<socket::Socket> sock, APIServer *parent) : parent_(parent) {
 #if defined(USE_API_PLAINTEXT) && defined(USE_API_NOISE)
@@ -201,7 +181,7 @@ APIConnection::~APIConnection() {
   }
 #endif
 #ifdef USE_ZWAVE_PROXY
-  if (zwave_proxy::global_zwave_proxy != nullptr && zwave_proxy::global_zwave_proxy->get_api_connection() == this) {
+  if (zwave_proxy::global_zwave_proxy->get_api_connection() == this) {
     zwave_proxy::global_zwave_proxy->zwave_proxy_request(this, enums::ZWAVE_PROXY_REQUEST_TYPE_UNSUBSCRIBE);
   }
 #endif
@@ -476,14 +456,12 @@ void APIConnection::process_iterator_batch_(ComponentIterator &iterator) {
   }
 }
 
-bool APIConnection::send_disconnect_response_() {
-  // remote initiated disconnect_client
-  // don't close yet, we still need to send the disconnect response
-  // close will happen on next loop
+void APIConnection::on_disconnect_request(const DisconnectRequest & /*msg*/) {
+  // The reason is informational; close on the next loop, after the response goes out
   this->log_client_(ESPHOME_LOG_LEVEL_DEBUG, LOG_STR("disconnected"));
   this->flags_.next_close = true;
   DisconnectResponse resp;
-  return this->send_message(resp);
+  this->send_or_fatal_(resp);
 }
 void APIConnection::on_subscribe_logs_request(const SubscribeLogsRequest &msg) {
   this->flags_.log_subscription = msg.level;
@@ -1184,7 +1162,7 @@ void APIConnection::on_camera_image_request(const CameraImageRequest &msg) {
   if (msg.stream) {
     camera::Camera::instance()->start_stream(esphome::camera::API_REQUESTER);
 
-    App.scheduler.set_timeout(this->parent_, "api_camera_stop_stream", CAMERA_STOP_STREAM,
+    App.scheduler.set_timeout(this->parent_, APIServer::CAMERA_STOP_STREAM_ID, CAMERA_STOP_STREAM_MS,
                               []() { camera::Camera::instance()->stop_stream(esphome::camera::API_REQUESTER); });
   }
 }
@@ -1285,14 +1263,8 @@ void APIConnection::on_bluetooth_gatt_notify_request(const BluetoothGATTNotifyRe
   bluetooth_proxy::global_bluetooth_proxy->bluetooth_gatt_notify(msg);
 }
 
-bool APIConnection::send_subscribe_bluetooth_connections_free_response_() {
-  bluetooth_proxy::global_bluetooth_proxy->send_connections_free(this);
-  return true;
-}
 void APIConnection::on_subscribe_bluetooth_connections_free_request() {
-  if (!this->send_subscribe_bluetooth_connections_free_response_()) {
-    this->on_fatal_error();
-  }
+  bluetooth_proxy::global_bluetooth_proxy->send_connections_free(this);
 }
 
 void APIConnection::on_bluetooth_set_connection_params_request(const BluetoothSetConnectionParamsRequest &msg) {
@@ -1308,14 +1280,11 @@ void APIConnection::on_bluetooth_scanner_set_mode_request(const BluetoothScanner
 
 #ifdef USE_VOICE_ASSISTANT
 bool APIConnection::check_voice_assistant_api_connection_() const {
-  return voice_assistant::global_voice_assistant != nullptr &&
-         voice_assistant::global_voice_assistant->get_api_connection() == this;
+  return voice_assistant::global_voice_assistant->get_api_connection() == this;
 }
 
 void APIConnection::on_subscribe_voice_assistant_request(const SubscribeVoiceAssistantRequest &msg) {
-  if (voice_assistant::global_voice_assistant != nullptr) {
-    voice_assistant::global_voice_assistant->client_subscription(this, msg.subscribe, msg.flags);
-  }
+  voice_assistant::global_voice_assistant->client_subscription(this, msg.subscribe, msg.flags);
 }
 void APIConnection::on_voice_assistant_response(const VoiceAssistantResponse &msg) {
   if (!this->check_voice_assistant_api_connection_()) {
@@ -1358,14 +1327,14 @@ void APIConnection::on_voice_assistant_announce_request(const VoiceAssistantAnno
   }
 }
 
-bool APIConnection::send_voice_assistant_get_configuration_response_(
-    const VoiceAssistantConfigurationRequest & /*msg*/) {
+void APIConnection::on_voice_assistant_configuration_request(const VoiceAssistantConfigurationRequest & /*msg*/) {
   VoiceAssistantConfigurationResponse resp;
   if (!this->check_voice_assistant_api_connection_()) {
     // send_message encodes synchronously, so this stack local outlives the encode
     const std::vector<std::string> empty_wake_words;
     resp.active_wake_words = &empty_wake_words;
-    return this->send_message(resp);
+    this->send_or_fatal_(resp);
+    return;
   }
 
   auto &config = voice_assistant::global_voice_assistant->get_configuration();
@@ -1381,12 +1350,7 @@ bool APIConnection::send_voice_assistant_get_configuration_response_(
 
   resp.active_wake_words = &config.active_wake_words;
   resp.max_active_wake_words = config.max_active_wake_words;
-  return this->send_message(resp);
-}
-void APIConnection::on_voice_assistant_configuration_request(const VoiceAssistantConfigurationRequest &msg) {
-  if (!this->send_voice_assistant_get_configuration_response_(msg)) {
-    this->on_fatal_error();
-  }
+  this->send_or_fatal_(resp);
 }
 
 void APIConnection::on_voice_assistant_set_configuration(const VoiceAssistantSetConfiguration &msg) {
@@ -1412,14 +1376,15 @@ void APIConnection::on_z_wave_proxy_request(const ZWaveProxyRequest &msg) {
 #endif
 
 #if defined(USE_SENDSPIN) && defined(USE_ESP_IDF)
-bool APIConnection::send_sendspin_pairing_token_response_() {
+void APIConnection::on_sendspin_pairing_token_request() {
   SendspinPairingTokenResponse resp;
 #ifdef USE_API_NOISE
   // has_psk() stands in for "this session proved the key": with a key active, plaintext and zero-key sessions
   // never reach hello, and activating a key closes every session opened before it.
   if (!this->parent_->get_noise_ctx().has_psk()) {
     resp.status = enums::SENDSPIN_PAIRING_TOKEN_STATUS_ENCRYPTION_REQUIRED;
-    return this->send_message(resp);
+    this->send_or_fatal_(resp);
+    return;
   }
   auto token = sendspin_::global_sendspin_hub->get_pairing_token();
   if (token.has_value()) {
@@ -1435,13 +1400,7 @@ bool APIConnection::send_sendspin_pairing_token_response_() {
 #else
   resp.status = enums::SENDSPIN_PAIRING_TOKEN_STATUS_ENCRYPTION_REQUIRED;
 #endif
-  return this->send_message(resp);
-}
-
-void APIConnection::on_sendspin_pairing_token_request() {
-  if (!this->send_sendspin_pairing_token_response_()) {
-    this->on_fatal_error();
-  }
+  this->send_or_fatal_(resp);
 }
 #endif
 
@@ -1673,17 +1632,40 @@ static void send_serial_proxy_ack(APIConnection *conn, uint32_t instance, enums:
   }
 }
 
-void APIConnection::on_serial_proxy_configure_request(const SerialProxyConfigureRequest &msg) {
-  auto proxies = App.get_serial_proxies();
-  if (msg.instance >= SERIAL_PROXY_COUNT) {
-    ESP_LOGW(TAG, "Serial proxy instance %" PRIu32 " out of range (max %" PRIu32 ")", msg.instance,
-             static_cast<uint32_t>(SERIAL_PROXY_COUNT));
-    send_serial_proxy_ack(this, msg.instance, enums::SERIAL_PROXY_REQUEST_TYPE_CONFIGURE,
-                          enums::SERIAL_PROXY_STATUS_INVALID_ARGUMENT);
-    return;
+// Shared by the device info and device capabilities replies; AppList has exactly SERIAL_PROXY_COUNT entries
+static void fill_serial_proxy_infos(std::array<SerialProxyInfo, SERIAL_PROXY_COUNT> &infos) {
+  size_t index = 0;
+  for (auto const &proxy : App.get_serial_proxies()) {
+    auto &info = infos[index++];
+    info.name = StringRef(proxy->get_name());
+    info.port_type = proxy->get_port_type();
+    info.configured_line_states = proxy->get_configured_modem_pins();
   }
-  proxies[msg.instance]->configure(this, msg.baudrate, msg.flow_control, static_cast<uint8_t>(msg.parity),
-                                   msg.stop_bits, msg.data_size);
+}
+
+// Returns the proxy for instance, or nullptr after logging that it is out of range
+static serial_proxy::SerialProxy *find_serial_proxy(uint32_t instance) {
+  if (instance < SERIAL_PROXY_COUNT)
+    return App.get_serial_proxies()[instance];
+  ESP_LOGW(TAG, "Serial proxy instance %" PRIu32 " out of range", instance);
+  return nullptr;
+}
+
+// As find_serial_proxy(), and answers an out of range instance with INVALID_ARGUMENT
+static serial_proxy::SerialProxy *find_serial_proxy_or_ack(APIConnection *conn, uint32_t instance,
+                                                           enums::SerialProxyRequestType type) {
+  auto *proxy = find_serial_proxy(instance);
+  if (proxy == nullptr)
+    send_serial_proxy_ack(conn, instance, type, enums::SERIAL_PROXY_STATUS_INVALID_ARGUMENT);
+  return proxy;
+}
+
+void APIConnection::on_serial_proxy_configure_request(const SerialProxyConfigureRequest &msg) {
+  auto *proxy = find_serial_proxy_or_ack(this, msg.instance, enums::SERIAL_PROXY_REQUEST_TYPE_CONFIGURE);
+  if (proxy == nullptr)
+    return;
+  proxy->configure(this, msg.baudrate, msg.flow_control, static_cast<uint8_t>(msg.parity), msg.stop_bits,
+                   msg.data_size);
 }
 
 void APIConnection::send_serial_proxy_configure_result(uint32_t instance, serial_proxy::SerialProxyResult result) {
@@ -1692,33 +1674,26 @@ void APIConnection::send_serial_proxy_configure_result(uint32_t instance, serial
 }
 
 void APIConnection::on_serial_proxy_write_request(const SerialProxyWriteRequest &msg) {
-  auto proxies = App.get_serial_proxies();
-  if (msg.instance >= SERIAL_PROXY_COUNT) {
-    ESP_LOGW(TAG, "Serial proxy instance %" PRIu32 " out of range", msg.instance);
+  auto *proxy = find_serial_proxy(msg.instance);
+  if (proxy == nullptr)
     return;
-  }
-  proxies[msg.instance]->write_from_client(this, msg.data, msg.data_len);
+  proxy->write_from_client(this, msg.data, msg.data_len);
 }
 
 void APIConnection::on_serial_proxy_set_modem_pins_request(const SerialProxySetModemPinsRequest &msg) {
-  auto proxies = App.get_serial_proxies();
-  if (msg.instance >= SERIAL_PROXY_COUNT) {
-    ESP_LOGW(TAG, "Serial proxy instance %" PRIu32 " out of range", msg.instance);
-    send_serial_proxy_ack(this, msg.instance, enums::SERIAL_PROXY_REQUEST_TYPE_SET_MODEM_PINS,
-                          enums::SERIAL_PROXY_STATUS_INVALID_ARGUMENT);
+  auto *proxy = find_serial_proxy_or_ack(this, msg.instance, enums::SERIAL_PROXY_REQUEST_TYPE_SET_MODEM_PINS);
+  if (proxy == nullptr)
     return;
-  }
-  serial_proxy::SerialProxyResult result = proxies[msg.instance]->set_modem_pins(this, msg.line_states);
+  serial_proxy::SerialProxyResult result = proxy->set_modem_pins(this, msg.line_states);
   send_serial_proxy_ack(this, msg.instance, enums::SERIAL_PROXY_REQUEST_TYPE_SET_MODEM_PINS,
                         serial_proxy_result_to_status(result));
 }
 
 void APIConnection::on_serial_proxy_get_modem_pins_request(const SerialProxyGetModemPinsRequest &msg) {
-  auto proxies = App.get_serial_proxies();
   SerialProxyGetModemPinsResponse resp{};
   resp.instance = msg.instance;
-  if (msg.instance >= SERIAL_PROXY_COUNT) {
-    ESP_LOGW(TAG, "Serial proxy instance %" PRIu32 " out of range", msg.instance);
+  auto *proxy = find_serial_proxy(msg.instance);
+  if (proxy == nullptr) {
     // Pre-1.16 clients do not read the status field and would take this error
     // for a successful "both pins deasserted" answer; let them time out as before
     if (!this->client_supports_api_version(1, 16)) {
@@ -1726,7 +1701,7 @@ void APIConnection::on_serial_proxy_get_modem_pins_request(const SerialProxyGetM
     }
     resp.status = enums::SERIAL_PROXY_STATUS_INVALID_ARGUMENT;
   } else {
-    resp.line_states = proxies[msg.instance]->get_modem_pins();
+    resp.line_states = proxy->get_modem_pins();
   }
   if (!this->send_message(resp)) {
     API_LOG_MSG_DROPPED(TAG, "Serial proxy response");
@@ -1750,13 +1725,9 @@ void APIConnection::send_serial_proxy_identity(const SerialProxyIdentity &msg) {
 }
 
 void APIConnection::on_serial_proxy_request(const SerialProxyRequest &msg) {
-  auto proxies = App.get_serial_proxies();
-  if (msg.instance >= SERIAL_PROXY_COUNT) {
-    ESP_LOGW(TAG, "Serial proxy instance %" PRIu32 " out of range", msg.instance);
-    send_serial_proxy_ack(this, msg.instance, msg.type, enums::SERIAL_PROXY_STATUS_INVALID_ARGUMENT);
+  auto *proxy = find_serial_proxy_or_ack(this, msg.instance, msg.type);
+  if (proxy == nullptr)
     return;
-  }
-  auto *proxy = proxies[msg.instance];
   enums::SerialProxyStatus status;
   switch (msg.type) {
     case enums::SERIAL_PROXY_REQUEST_TYPE_SUBSCRIBE:
@@ -1782,14 +1753,10 @@ void APIConnection::on_serial_proxy_request(const SerialProxyRequest &msg) {
 }
 
 void APIConnection::on_serial_proxy_set_mode_request(const SerialProxySetModeRequest &msg) {
-  auto proxies = App.get_serial_proxies();
-  if (msg.instance >= SERIAL_PROXY_COUNT) {
-    ESP_LOGW(TAG, "Serial proxy instance %" PRIu32 " out of range", msg.instance);
-    send_serial_proxy_ack(this, msg.instance, enums::SERIAL_PROXY_REQUEST_TYPE_SET_MODE,
-                          enums::SERIAL_PROXY_STATUS_INVALID_ARGUMENT);
+  auto *proxy = find_serial_proxy_or_ack(this, msg.instance, enums::SERIAL_PROXY_REQUEST_TYPE_SET_MODE);
+  if (proxy == nullptr)
     return;
-  }
-  serial_proxy::SerialProxyResult result = proxies[msg.instance]->set_mode_from_client(this, msg.mode);
+  serial_proxy::SerialProxyResult result = proxy->set_mode_from_client(this, msg.mode);
   send_serial_proxy_ack(this, msg.instance, enums::SERIAL_PROXY_REQUEST_TYPE_SET_MODE,
                         serial_proxy_result_to_status(result));
 }
@@ -1868,11 +1835,12 @@ void APIConnection::on_update_command_request(const UpdateCommandRequest &msg) {
 }
 #endif
 
-bool APIConnection::try_send_log_message(int level, const char *tag, const char *line, size_t message_len) {
+void APIConnection::try_send_log_message(int level, const char *line, size_t message_len) {
   SubscribeLogsResponse msg;
   msg.level = static_cast<enums::LogLevel>(level);
   msg.set_message(reinterpret_cast<const uint8_t *>(line), message_len);
-  return this->send_message(msg);
+  // A dropped log line is not logged: that would recurse into this path
+  (void) this->send_message(msg);
 }
 
 void APIConnection::complete_authentication_() {
@@ -1898,9 +1866,7 @@ void APIConnection::complete_authentication_() {
   }
 #endif
 #ifdef USE_ZWAVE_PROXY
-  if (zwave_proxy::global_zwave_proxy != nullptr) {
-    zwave_proxy::global_zwave_proxy->api_connection_authenticated(this);
-  }
+  zwave_proxy::global_zwave_proxy->api_connection_authenticated(this);
 #endif
 }
 
@@ -1909,7 +1875,7 @@ void APIConnection::complete_authentication_() {
 // One flash copy for the hello and device info replies
 static ProgmemStringRef esphome_version_ref() { return PROGMEM_STRING_REF(ESPHOME_VERSION); }
 
-bool APIConnection::send_hello_response_(const HelloRequest &msg) {
+void APIConnection::on_hello_request(const HelloRequest &msg) {
   // Copy client name with truncation if needed (set_client_name handles truncation)
   this->helper_->set_client_name(msg.client_info.c_str(), msg.client_info.size());
   this->client_api_version_major_ =
@@ -1941,7 +1907,8 @@ bool APIConnection::send_hello_response_(const HelloRequest &msg) {
     }
     DisconnectRequest req;
     req.reason = enums::DISCONNECT_REASON_PROVISIONING_CLOSED;
-    return this->send_message(req);
+    this->send_or_fatal_(req);
+    return;
   }
 #endif
 
@@ -1961,15 +1928,15 @@ bool APIConnection::send_hello_response_(const HelloRequest &msg) {
   }
 #endif
 
-  return this->send_message(resp);
+  this->send_or_fatal_(resp);
 }
 
-bool APIConnection::send_ping_response_() {
+void APIConnection::on_ping_request() {
   PingResponse resp;
-  return this->send_message(resp);
+  this->send_or_fatal_(resp);
 }
 
-bool APIConnection::send_device_info_response_() {
+void APIConnection::on_device_info_request() {
   DeviceInfoResponse resp;
   resp.name = StringRef(App.get_name());
   resp.friendly_name = StringRef(App.get_friendly_name());
@@ -2035,15 +2002,7 @@ bool APIConnection::send_device_info_response_() {
   resp.zwave_home_id = zwave_proxy::global_zwave_proxy->get_home_id();
 #endif
 #ifdef USE_SERIAL_PROXY
-  size_t serial_proxy_index = 0;
-  for (auto const &proxy : App.get_serial_proxies()) {
-    if (serial_proxy_index >= SERIAL_PROXY_COUNT)
-      break;
-    auto &info = resp.serial_proxies[serial_proxy_index++];
-    info.name = StringRef(proxy->get_name());
-    info.port_type = proxy->get_port_type();
-    info.configured_line_states = proxy->get_configured_modem_pins();
-  }
+  fill_serial_proxy_infos(resp.serial_proxies);
 #endif
 #ifdef USE_API_NOISE
   resp.api_encryption_supported = true;
@@ -2060,8 +2019,6 @@ bool APIConnection::send_device_info_response_() {
 #ifdef USE_DEVICES
   size_t device_index = 0;
   for (auto const &device : App.get_devices()) {
-    if (device_index >= ESPHOME_DEVICE_COUNT)
-      break;
     auto &device_info = resp.devices[device_index++];
     device_info.device_id = device->get_device_id();
     device_info.name = StringRef(device->get_name());
@@ -2072,19 +2029,17 @@ bool APIConnection::send_device_info_response_() {
 #ifdef USE_AREAS
   size_t area_index = 0;
   for (auto const &area : App.get_areas()) {
-    if (area_index >= ESPHOME_AREA_COUNT)
-      break;
     auto &area_info = resp.areas[area_index++];
     area_info.area_id = area->get_area_id();
     area_info.name = StringRef(area->get_name());
   }
 #endif
 
-  return this->send_message(resp);
+  this->send_or_fatal_(resp);
 }
-bool APIConnection::send_device_capabilities_response_() {
+void APIConnection::on_device_capabilities_request() {
   // These are the same values DeviceInfoResponse still reports for older clients. Keep the blocks
-  // below in sync with send_device_info_response_() until those copies are removed.
+  // below in sync with on_device_info_request() until those copies are removed.
   DeviceCapabilitiesResponse resp;
 #ifdef USE_BLUETOOTH_PROXY
   resp.bluetooth_proxy.feature_flags = bluetooth_proxy::global_bluetooth_proxy->get_feature_flags();
@@ -2100,15 +2055,7 @@ bool APIConnection::send_device_capabilities_response_() {
   resp.zwave_proxy.home_id = zwave_proxy::global_zwave_proxy->get_home_id();
 #endif
 #ifdef USE_SERIAL_PROXY
-  size_t serial_proxy_index = 0;
-  for (auto const &proxy : App.get_serial_proxies()) {
-    if (serial_proxy_index >= SERIAL_PROXY_COUNT)
-      break;
-    auto &info = resp.serial_proxies[serial_proxy_index++];
-    info.name = StringRef(proxy->get_name());
-    info.port_type = proxy->get_port_type();
-    info.configured_line_states = proxy->get_configured_modem_pins();
-  }
+  fill_serial_proxy_infos(resp.serial_proxies);
 #endif
 #ifdef USE_API_WIZARD
   resp.wizard.configured = true;
@@ -2125,33 +2072,7 @@ bool APIConnection::send_device_capabilities_response_() {
   if (crash_report_get(report))
     resp.crash_report.flags = report.flags;
 #endif
-  return this->send_message(resp);
-}
-void APIConnection::on_hello_request(const HelloRequest &msg) {
-  if (!this->send_hello_response_(msg)) {
-    this->on_fatal_error();
-  }
-}
-void APIConnection::on_disconnect_request(const DisconnectRequest & /*msg*/) {
-  // The reason is informational when a client disconnects us; we always ack and close.
-  if (!this->send_disconnect_response_()) {
-    this->on_fatal_error();
-  }
-}
-void APIConnection::on_ping_request() {
-  if (!this->send_ping_response_()) {
-    this->on_fatal_error();
-  }
-}
-void APIConnection::on_device_info_request() {
-  if (!this->send_device_info_response_()) {
-    this->on_fatal_error();
-  }
-}
-void APIConnection::on_device_capabilities_request() {
-  if (!this->send_device_capabilities_response_()) {
-    this->on_fatal_error();
-  }
+  this->send_or_fatal_(resp);
 }
 #ifdef USE_CRASH_REPORT
 void APIConnection::on_crash_report_request() {
@@ -2173,10 +2094,8 @@ void APIConnection::on_crash_report_request() {
     }
     resp.cores_len = report.core_count;
   }
-  if (!this->send_message(resp)) {
-    this->on_fatal_error();
+  if (!this->send_or_fatal_(resp))
     return;
-  }
   if (resp.flags & CRASH_REPORT_FLAG_PRESENT)
     crash_report_clear();
 }
@@ -2289,7 +2208,7 @@ void APIConnection::on_homeassistant_action_response(const HomeassistantActionRe
 }
 #endif
 #ifdef USE_API_NOISE
-bool APIConnection::send_noise_encryption_set_key_response_(const NoiseEncryptionSetKeyRequest &msg) {
+void APIConnection::on_noise_encryption_set_key_request([[maybe_unused]] const NoiseEncryptionSetKeyRequest &msg) {
   NoiseEncryptionSetKeyResponse resp;
   resp.success = false;
 #ifdef USE_API_NOISE_PSK_FROM_YAML
@@ -2301,7 +2220,8 @@ bool APIConnection::send_noise_encryption_set_key_response_(const NoiseEncryptio
   // such connections are already rejected at hello).
   if (provisioning::global_provisioning_manager != nullptr && provisioning::global_provisioning_manager->closed()) {
     ESP_LOGW(TAG, "Provisioning closed; rejecting key set");
-    return this->send_message(resp);
+    this->send_or_fatal_(resp);
+    return;
   }
 #endif
 
@@ -2332,12 +2252,7 @@ bool APIConnection::send_noise_encryption_set_key_response_(const NoiseEncryptio
   }
 #endif  // USE_API_NOISE_PSK_FROM_YAML
 
-  return this->send_message(resp);
-}
-void APIConnection::on_noise_encryption_set_key_request(const NoiseEncryptionSetKeyRequest &msg) {
-  if (!this->send_noise_encryption_set_key_response_(msg)) {
-    this->on_fatal_error();
-  }
+  this->send_or_fatal_(resp);
 }
 #endif
 #ifdef USE_API_HOMEASSISTANT_STATES
@@ -2346,6 +2261,7 @@ void APIConnection::on_subscribe_home_assistant_states_request() {
   // Remember it, as a client that subscribed also gets the subscriptions again when a wizard input is set
   this->flags_.home_assistant_states = true;
 #endif
+  this->parent_->disarm_state_gets();
   state_subs_at_ = 0;
 }
 #endif
@@ -2366,6 +2282,14 @@ bool APIConnection::try_to_clear_buffer_slow_(bool log_out_of_space) {
   }
   return false;
 }
+bool APIConnection::send_message_or_fatal_(uint32_t payload_size, uint16_t message_type, MessageEncodeFn encode_fn,
+                                           const void *msg) {
+  if (this->send_message_(payload_size, message_type, encode_fn, msg))
+    return true;
+  this->on_fatal_error();
+  return false;
+}
+
 bool APIConnection::send_message_(uint32_t payload_size, uint16_t message_type, MessageEncodeFn encode_fn,
                                   const void *msg) {
 #ifdef HAS_PROTO_MESSAGE_DUMP
@@ -2708,7 +2632,7 @@ uint16_t APIConnection::try_send_empty_message(EntityBase *entity, APIConnection
 
 #ifdef USE_API_HOMEASSISTANT_STATES
 void APIConnection::process_state_subscriptions_() {
-  const auto *it = this->parent_->get_state_sub(this->state_subs_at_);
+  auto *it = this->parent_->get_state_sub(this->state_subs_at_);
   if (it == nullptr) {
     this->state_subs_at_ = -1;
     return;
@@ -2721,6 +2645,7 @@ void APIConnection::process_state_subscriptions_() {
   }
 #endif
   if (this->send_state_subscription_(it->entity_id, it->attribute, it->once)) {
+    it->mark_sent();
     this->state_subs_at_++;
   }
 }
