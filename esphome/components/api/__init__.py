@@ -8,6 +8,7 @@ from typing import Any
 from esphome import automation
 import esphome.codegen as cg
 from esphome.components.const import CONF_DESCRIPTION, CONF_HOST
+from esphome.components.esp32 import lwip_tcpip_core_locking_enabled
 from esphome.components.logger import request_log_listener
 from esphome.components.network import require_ipv4, require_ipv6
 
@@ -619,9 +620,16 @@ async def to_code(config: ConfigType) -> None:
     # Request a log listener slot for API log streaming
     request_log_listener()
 
-    # A sleepy Thread child polls its parent for the clients' ACKs. ESP32 only: Zephyr cannot see the ACK yet, so
-    # every write would cost all the polls
-    if CORE.is_esp32 and reserve_response_quick_fetch():
+    # A sleepy Thread child polls its parent for the clients' ACKs. Only where the ACK can be seen (ESP32 with fast
+    # select and core locking; not Zephyr yet), as otherwise every write would cost all the polls
+    from esphome.components import socket
+
+    if (
+        CORE.is_esp32
+        and socket.fast_select_enabled()
+        and lwip_tcpip_core_locking_enabled()
+        and reserve_response_quick_fetch()
+    ):
         cg.add_define("USE_API_RESPONSE_QUICK_FETCH")
 
     # Skip the setters when the config matches the C++ initializers (DEFAULT_*).
