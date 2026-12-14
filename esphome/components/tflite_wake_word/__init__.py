@@ -569,7 +569,11 @@ def _models_validate(config: ConfigType) -> ConfigType:
     for model_parameters in _model_entries(config):
         runtime_config = _runtime_config(model_parameters)
         model_path = Path(runtime_config[CONF_MODEL][CONF_PATH])
-        validate_model_io(model_path, model_parameters.get(CONF_OUTPUT_INDEX, 0))
+        validate_model_io(
+            model_path,
+            model_parameters.get(CONF_OUTPUT_INDEX, 0),
+            model_parameters.get(CONF_INFERENCE_INTERVAL),
+        )
         runtime_final_validate(runtime_config)
     return config
 

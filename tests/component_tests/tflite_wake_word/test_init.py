@@ -7,6 +7,7 @@ from typing import Any
 
 import pytest
 
+from esphome.components import tflite_wake_word
 from esphome.components.tflite_wake_word import (
     CONF_RING_BUFFER_DURATION,
     CONFIG_SCHEMA,
@@ -284,3 +285,20 @@ def test_the_manifest_values_are_the_normalised_ones() -> None:
         {**MANIFEST, "micro": {**MANIFEST["micro"], "probability_cutoff": "90%"}}
     )
     assert manifest["micro"]["probability_cutoff"] == pytest.approx(0.9)
+
+
+def test_the_inference_interval_reaches_the_model_check(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    checked: list[tuple[Path, int, int | None]] = []
+    monkeypatch.setattr(
+        tflite_wake_word, "_runtime_config", lambda _: {"model": {"path": "m.tflite"}}
+    )
+    monkeypatch.setattr(
+        tflite_wake_word, "validate_model_io", lambda *args: checked.append(args)
+    )
+    monkeypatch.setattr(tflite_wake_word, "runtime_final_validate", lambda _: None)
+
+    tflite_wake_word._models_validate({"models": [{"inference_interval": 2}]})
+
+    assert checked == [(Path("m.tflite"), 0, 2)]
