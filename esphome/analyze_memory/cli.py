@@ -835,8 +835,8 @@ def main():
     if len(sys.argv) < 2:
         print("Usage: python -m esphome.analyze_memory <build_directory>")
         print("\nAnalyze memory usage from an ESPHome build directory.")
-        print("The build directory should contain firmware.elf and idedata will be")
-        print("loaded from ~/.esphome/.internal/idedata/<device>.json")
+        print("The build directory must hold a compiled firmware ELF; idedata is read")
+        print("from ~/.esphome/.internal/idedata/<device>.json")
         print("\nExamples:")
         print("  python -m esphome.analyze_memory ~/.esphome/build/my-device")
         print("  python -m esphome.analyze_memory .esphome/build/my-device")

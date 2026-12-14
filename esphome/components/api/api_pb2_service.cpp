@@ -3,16 +3,32 @@
 #include "api_pb2_service.h"
 #include "api_connection.h"
 #include "esphome/core/log.h"
+#ifdef USE_LOGGER
+#include "esphome/components/logger/logger.h"
+#endif
 
 namespace esphome::api {
 
 ESPHOME_LOG_TAG(TAG, "api.service");
 
 #ifdef HAS_PROTO_MESSAGE_DUMP
-void APIServerConnectionBase::log_send_message_(const LogString *name, const char *dump) {
-  ESP_LOGVV(TAG, "send_message %s: %s", LOG_STR_ARG(name), dump);
+static bool message_dump_enabled() {
+#ifdef USE_LOGGER
+  return logger::global_logger != nullptr &&
+         logger::global_logger->get_log_level(TAG) >= ESPHOME_LOG_LEVEL_VERY_VERBOSE;
+#else
+  return true;
+#endif
+}
+void APIServerConnectionBase::log_send_message_(const ProtoMessage &msg) {
+  if (!message_dump_enabled())
+    return;
+  DumpBuffer dump_buf;
+  ESP_LOGVV(TAG, "send_message %s: %s", LOG_STR_ARG(msg.message_name()), msg.dump_to(dump_buf));
 }
 void APIServerConnectionBase::log_receive_message_(const LogString *name, const ProtoMessage &msg) {
+  if (!message_dump_enabled())
+    return;
   DumpBuffer dump_buf;
   ESP_LOGVV(TAG, "%s: %s", LOG_STR_ARG(name), msg.dump_to(dump_buf));
 }

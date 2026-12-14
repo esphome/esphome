@@ -580,7 +580,7 @@ CONFIG_SCHEMA = cv.All(
 )
 
 
-def _final_validate(config: ConfigType) -> ConfigType:
+def _final_validate(config: ConfigType) -> None:
     for other in fv.full_config.get().get(DOMAIN, []):
         # CANopenNode build flags (enable_sdo_block()): one value for the whole firmware
         if (
@@ -624,7 +624,6 @@ def _final_validate(config: ConfigType) -> ConfigType:
                 "per canbus",
                 path=[CONF_CANBUS_ID],
             )
-    return config
 
 
 FINAL_VALIDATE_SCHEMA = _final_validate

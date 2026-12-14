@@ -122,8 +122,21 @@ enum BMI270AuxDevice : uint8_t {
 };
 #endif
 
+/// One of Bosch's feature config files (PROGMEM); code generation picks it from the features configured
+struct BMI270ConfigVariant {
+  const uint8_t *file;  // PROGMEM
+  uint16_t size;
+};
+#ifdef USE_BMI270_STANDARD_CONFIG
+extern const BMI270ConfigVariant BMI270_STANDARD_VARIANT;
+#endif
+#ifdef USE_BMI270_LEGACY_CONFIG
+extern const BMI270ConfigVariant BMI270_LEGACY_VARIANT;
+#endif
+
 class BMI270Component final : public motion::MotionComponent, public i2c::I2CDevice {
  public:
+  explicit BMI270Component(const BMI270ConfigVariant *variant) : variant_(variant) {}
   void setup() override;
   void dump_config() override;
 
@@ -150,6 +163,7 @@ class BMI270Component final : public motion::MotionComponent, public i2c::I2CDev
   bool write_aux_register_(uint8_t reg, uint8_t value);
 #endif
 
+  const BMI270ConfigVariant *variant_;
   BMI270AccelRange accel_range_{BMI270_ACCEL_RANGE_4G};
   BMI270AccelODR accel_odr_{BMI270_ACCEL_ODR_100};
   BMI270GyroRange gyro_range_{BMI270_GYRO_RANGE_2000};

@@ -38,7 +38,7 @@ async def to_code(config: ConfigType) -> None:
 
     cg.add(var.set_source_url_static(config[CONF_SOURCE]))
 
-    ota.request_ota_component_state_listeners()
+    ota.request_ota_global_state_listener()
     # An API client that asks for it reads the manifest instead of the device
     if "api" in CORE.loaded_integrations:
         cg.add_define("USE_UPDATE_CLIENT_CHECK")
