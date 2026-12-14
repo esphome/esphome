@@ -77,6 +77,8 @@ class APIServer final : public Component
 #endif
 #ifdef USE_CAMERA
   void on_camera_image(const std::shared_ptr<camera::CameraImage> &image) override;
+  // Scheduler id for the stream stop timer; action call timers use ids from 1
+  static constexpr uint32_t CAMERA_STOP_STREAM_ID = 0;
 #endif
   void set_port(uint16_t port) { this->port_ = port; }
   void set_reboot_timeout(uint32_t reboot_timeout) { this->reboot_timeout_ = reboot_timeout; }
@@ -103,7 +105,6 @@ class APIServer final : public Component
   void on_outgoing_target_client(APIConnection *conn);
 #endif
 
-  void handle_disconnect(APIConnection *conn);
 // State callbacks (generated from api_entity_types.h)
 // NOLINTBEGIN(bugprone-macro-parentheses)
 #define API_ENTITY_TYPE_(type, name, info)
@@ -229,8 +230,19 @@ class APIServer final : public Component
     const char *attribute;  // nullptr means no attribute
     Callback<void(StringRef)> callback;
     bool once;
-    // strlen(entity_id), so a state is matched without measuring every entry; Home Assistant ids are at most 255 bytes
+    // strlen(entity_id), plus ENTITY_ID_LEN_DONE while a get is inactive, so a state is matched without measuring
+    // every entry; Home Assistant ids are at most 255 bytes
     uint16_t entity_id_len;
+    // A get is inactive from registration, a new entity id, the start of each pass and its callback, until the next
+    // successful send, so a reply to another subscription cannot call it first
+    static constexpr uint16_t ENTITY_ID_LEN_DONE = 1 << 15;
+    static constexpr uint16_t unsent_entity_id_len(size_t len, bool once) {
+      return static_cast<uint16_t>(len) | static_cast<uint16_t>(once) * ENTITY_ID_LEN_DONE;
+    }
+    /// Make a get inactive; no effect on a plain subscription
+    void mark_done() { this->entity_id_len |= static_cast<uint16_t>(this->once) * ENTITY_ID_LEN_DONE; }
+    /// After a successful send: a get takes one state
+    void mark_sent() { this->entity_id_len &= ~ENTITY_ID_LEN_DONE; }
   };
   // The extra list is grown with a byte copy
   static_assert(std::is_trivially_copyable_v<HomeAssistantStateSubscription>);
@@ -261,8 +273,8 @@ class APIServer final : public Component
     // Counted subscriptions first, then the extra ones
     bool extra = this->state_sub_list_(false).empty();
     for (;; extra = true) {
-      std::span<const HomeAssistantStateSubscription> subs = this->state_sub_list_(extra);
-      for (const auto *it = subs.data(), *end = it + subs.size(); it != end; ++it) {
+      std::span<HomeAssistantStateSubscription> subs = this->state_sub_list_(extra);
+      for (auto *it = subs.data(), *end = it + subs.size(); it != end; ++it) {
         // A subscription without an attribute only takes states without one
         // The stored length rejects most entries without reading the entity id
         if (msg.entity_id.size() != it->entity_id_len ||
@@ -270,6 +282,8 @@ class APIServer final : public Component
             (it->attribute != nullptr ? msg.attribute != it->attribute : !msg.attribute.empty()))
           continue;
         const size_t pos = it - subs.data();
+        // Marked before the call, which may move the list
+        it->mark_done();
         it->callback.call(msg.state);
         // A callback may subscribe, which can move or grow the list
         subs = this->state_sub_list_(extra);
@@ -282,7 +296,10 @@ class APIServer final : public Component
   }
   /// The subscription at index in the order they are sent, or nullptr past the last one.
   /// Adding a subscription can move the list, so do not keep the pointer across one.
-  const HomeAssistantStateSubscription *get_state_sub(size_t index) const;
+  HomeAssistantStateSubscription *get_state_sub(size_t index);
+  /// Make every get inactive until it is sent again, when a client starts a pass of sending the subscriptions:
+  /// a get sent on an earlier connection may never have been answered.
+  void disarm_state_gets();
 #ifdef USE_API_WIZARD_LINKED_INPUTS
   /// Measure again the subscriptions whose entity id is this buffer, after the wizard wrote a new id into it.
   void update_state_subscription_entity_id(const char *entity_id);
@@ -374,7 +391,7 @@ class APIServer final : public Component
                                bool once);
   void add_extra_state_subscription_(const HomeAssistantStateSubscription &sub);
   // The counted subscriptions (none without a count), or the extra ones
-  ESPHOME_ALWAYS_INLINE std::span<const HomeAssistantStateSubscription> state_sub_list_(bool extra) const {
+  ESPHOME_ALWAYS_INLINE std::span<HomeAssistantStateSubscription> state_sub_list_(bool extra) {
     if (extra)
       return {this->extra_state_subs_, this->extra_state_sub_count_};
 #ifdef HOMEASSISTANT_STATE_SUBSCRIPTION_COUNT

@@ -101,7 +101,7 @@ class APITestPeer {
 #else
     (void) client_features;
 #endif
-    (void) conn.send_hello_response_(msg);
+    conn.on_hello_request(msg);
   }
 };
 

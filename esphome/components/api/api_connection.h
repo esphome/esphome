@@ -169,7 +169,7 @@ class APIConnection final : public APIServerConnectionBase {
 #ifdef USE_MEDIA_PLAYER
   void on_media_player_command_request(const MediaPlayerCommandRequest &msg);
 #endif
-  bool try_send_log_message(int level, const char *tag, const char *line, size_t message_len);
+  void try_send_log_message(int level, const char *line, size_t message_len);
 #ifdef USE_API_HOMEASSISTANT_SERVICES
   // Returns false when the request could not be queued; the caller checks the subscription.
   bool send_homeassistant_action(const HomeassistantActionRequest &call);
@@ -339,7 +339,7 @@ class APIConnection final : public APIServerConnectionBase {
   uint8_t get_log_subscription_level() const { return this->flags_.log_subscription; }
 
   // Get client API version for feature detection.
-  // Stored versions saturate at 255 (see send_hello_response_), so requesting
+  // Stored versions saturate at 255 (see on_hello_request), so requesting
   // a minimum above that can never match.
   bool client_supports_api_version(uint8_t major, uint8_t minor) const {
     return this->client_api_version_major_ > major ||
@@ -406,24 +406,11 @@ class APIConnection final : public APIServerConnectionBase {
   // Helper function to handle authentication completion
   void complete_authentication_();
 
-  // Pattern B helpers: send response and return success/failure
-  bool send_hello_response_(const HelloRequest &msg);
-  bool send_disconnect_response_();
-  bool send_ping_response_();
-  bool send_device_info_response_();
-  bool send_device_capabilities_response_();
-#ifdef USE_API_NOISE
-  bool send_noise_encryption_set_key_response_(const NoiseEncryptionSetKeyRequest &msg);
-#endif
-#ifdef USE_BLUETOOTH_PROXY_CONNECTIONS
-  bool send_subscribe_bluetooth_connections_free_response_();
-#endif
-#ifdef USE_VOICE_ASSISTANT
-  bool send_voice_assistant_get_configuration_response_(const VoiceAssistantConfigurationRequest &msg);
-#endif
-#if defined(USE_SENDSPIN) && defined(USE_ESP_IDF)
-  bool send_sendspin_pairing_token_response_();
-#endif
+  // For replies the client waits on: a refused send closes the connection; returns whether it was sent
+  template<typename T> bool send_or_fatal_(const T &msg) {
+    return this->send_message_or_fatal_(T::calc_size_msg(&msg), T::MESSAGE_TYPE, &T::encode_msg, &msg);
+  }
+  bool send_message_or_fatal_(uint32_t payload_size, uint16_t message_type, MessageEncodeFn encode_fn, const void *msg);
 
 #ifdef USE_CAMERA
   void try_send_camera_image_();
@@ -628,7 +615,7 @@ class APIConnection final : public APIServerConnectionBase {
   // 2-byte type immediately after flags_ (one padding byte when flags_ is 3 bytes)
   uint16_t batch_message_type_{0};  // Current message type during batch encoding
   // 1-byte types to fill remaining space before next 4-byte boundary
-  // Client API versions are clamped to 255 on receive (see send_hello_response_)
+  // Client API versions are clamped to 255 on receive (see on_hello_request)
   uint8_t client_api_version_major_{0};
   uint8_t client_api_version_minor_{0};
   ActiveIterator active_iterator_{ActiveIterator::NONE};
