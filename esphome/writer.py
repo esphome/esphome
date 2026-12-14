@@ -217,6 +217,7 @@ ENTITY_TYPES_H_TARGET = "esphome/core/entity_types.h"
 # all-headers file: X-macro files and headers main.cpp includes itself.
 ESPHOME_H_EXCLUDE = {
     Path(ENTITY_TYPES_H_TARGET),
+    Path("esphome/components/api/api_entity_types.h"),
     # main.cpp includes it after defining esphome_controllers()
     Path("esphome/core/controller_dispatch.h"),
     # build machinery, not user API

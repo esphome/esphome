@@ -22,7 +22,7 @@
 #include "esphome/core/version.h"
 
 #ifdef USE_ESP32
-#include <sdkconfig.h>  // for CONFIG_ESP_TASK_WDT_TIMEOUT_S (drives WDT_FEED_INTERVAL_MS)
+#include <sdkconfig.h>  // for CONFIG_ESP_TASK_WDT_TIMEOUT_S (checks WDT_FEED_INTERVAL_MS)
 #endif
 
 #ifdef USE_DEVICES
@@ -99,36 +99,31 @@ template<typename T, size_t N> class AppList {
   T *const *list_;
 };
 
+// Defined in the generated main.cpp. Their pointer and length are build-time constants,
+// so they are constant-initialized and live in flash instead of the Application object.
+extern const StringRef APP_NAME;
+extern const StringRef APP_FRIENDLY_NAME;
+
 class Application {
  public:
-#ifdef ESPHOME_NAME_ADD_MAC_SUFFIX
-  // Runs after Logger::pre_setup() (emitted at EARLY_INIT priority), so the app name is not set yet there.
-  /// Pre-setup with MAC suffix: overwrites placeholder in mutable static buffers with actual MAC.
-  void pre_setup(char *name, size_t name_len, char *friendly_name, size_t friendly_name_len) {
+  // Runs after Logger::pre_setup() (emitted at EARLY_INIT priority), so the MAC suffix is not in the name yet there.
+  void pre_setup() {
     arch_init();
-    // MAC address suffix length (last 6 characters of 12-char MAC address string)
-    constexpr size_t mac_address_suffix_len = 6;
+#ifdef ESPHOME_NAME_ADD_MAC_SUFFIX
+    // The names point at mutable char buffers; overwrite their placeholder suffix with the MAC
+    constexpr size_t mac_address_suffix_len = 6;  // last 6 chars of the 12-char MAC string
     char mac_addr[MAC_ADDRESS_BUFFER_SIZE];
     get_mac_address_into_buffer(mac_addr);
-    // Overwrite the placeholder suffix in the mutable static buffers with actual MAC
-    // name is always non-empty (validated by validate_hostname in Python config)
-    memcpy(name + name_len - mac_address_suffix_len, mac_addr + mac_address_suffix_len, mac_address_suffix_len);
-    if (friendly_name_len > 0) {
-      memcpy(friendly_name + friendly_name_len - mac_address_suffix_len, mac_addr + mac_address_suffix_len,
+    const char *suffix = mac_addr + mac_address_suffix_len;
+    memcpy(const_cast<char *>(APP_NAME.c_str()) + APP_NAME.size() - mac_address_suffix_len, suffix,
+           mac_address_suffix_len);
+    // An empty friendly name has no suffix to patch
+    if (!APP_FRIENDLY_NAME.empty()) {
+      memcpy(const_cast<char *>(APP_FRIENDLY_NAME.c_str()) + APP_FRIENDLY_NAME.size() - mac_address_suffix_len, suffix,
              mac_address_suffix_len);
     }
-    this->name_ = StringRef(name, name_len);
-    this->friendly_name_ = StringRef(friendly_name, friendly_name_len);
-  }
-#else
-  // Runs after Logger::pre_setup() (emitted at EARLY_INIT priority), so the app name is not set yet there.
-  /// Pre-setup without MAC suffix: StringRef points directly at const string literals in flash.
-  void pre_setup(const char *name, size_t name_len, const char *friendly_name, size_t friendly_name_len) {
-    arch_init();
-    this->name_ = StringRef(name, name_len);
-    this->friendly_name_ = StringRef(friendly_name, friendly_name_len);
-  }
 #endif
+  }
 
 #ifdef USE_DEVICES
   template<typename D = Device> void register_device(D * /*device*/) {
@@ -169,11 +164,11 @@ class Application {
   /// Make a loop iteration. Call this in your loop() function.
   inline void ESPHOME_ALWAYS_INLINE loop();
 
-  /// Get the name of this Application set by pre_setup().
-  const StringRef &get_name() const { return this->name_; }
+  /// Get the name of this Application.
+  const StringRef &get_name() const { return APP_NAME; }
 
-  /// Get the friendly name of this Application set by pre_setup().
-  const StringRef &get_friendly_name() const { return this->friendly_name_; }
+  /// Get the friendly name of this Application.
+  const StringRef &get_friendly_name() const { return APP_FRIENDLY_NAME; }
 
   /// Get the area of this Application set by pre_setup().
   const char *get_area() const {
@@ -252,53 +247,12 @@ class Application {
 
   void schedule_dump_config() { this->dump_config_at_ = 0; }
 
-  /// Minimum interval between real arch_feed_wdt() calls. Sized so the outer
-  /// feed in Application::loop() is effectively rate-limited across both the
-  /// normal ~62 Hz cadence and worst-case wake-storm scenarios (e.g. external
-  /// stacks like OpenThread posting frequent wake notifications). Component
-  /// loops and scheduler items still feed after every op, so any op exceeding
-  /// this threshold triggers a real feed naturally.
-  /// Safety margins vs. platform watchdog timeouts:
-  ///   - ESP32 task WDT (user-configurable):  ~5x   <-- auto-scaled below
-  ///   - ESP8266 soft WDT (~1.6 s):           ~16x  <-- 100 ms feed (see USE_ESP8266 below)
-  ///   - ESP8266 HW WDT (~6 s):               ~60x
-  ///   - BK72xx HW WDT (10 s):                ~5x   <-- platform override below
-  /// Important: if these are modified align validate_loop_interval in config.py
-#ifdef USE_BK72XX
-  // BDK busy-waits 200us per WDT reload (sctrl_dpll_delay200us). LibreTiny
-  // sets HW WDT to 10s; 2000ms keeps ~5x margin. See wdt_ctrl WCMD_RELOAD_PERIOD:
-  // https://github.com/libretiny-eu/framework-beken-bdk/blob/44800e7451ea30fbcbd3bb6e905315de59349fee/beken378/driver/wdt/wdt.c#L75-L87
-  static constexpr uint32_t WDT_FEED_INTERVAL_MS = 2000;
-#elif defined(USE_ESP32)
+  /// Minimum interval between real arch_feed_wdt() calls in Application::loop(); component loops and scheduler
+  /// items still feed after every op. Set per platform by loop_wdt_limits_ms() in core/config.py.
+  static constexpr uint32_t WDT_FEED_INTERVAL_MS = ESPHOME_WDT_FEED_INTERVAL_MS;
 #ifdef USE_ESP32_TASK_WDT
-  // Auto-scale to 1/5 of the configured ESP32 task WDT timeout so the safety
-  // margin stays constant when the user raises esp32.watchdog_timeout (default
-  // 5 s → 1000 ms feed; 10 s → 2000 ms; 60 s → 12000 ms). The esp32 component
-  // writes CONFIG_ESP_TASK_WDT_TIMEOUT_S into sdkconfig (range is validated
-  // to ≥ 5 s in esp32/__init__.py), giving us the value at compile time.
-  // esp_task_wdt_reset() takes a spinlock and walks the WDT task list, so
-  // each call costs tens of microseconds; longer intervals materially reduce
-  // the main-loop's wdt bucket. Component loops and scheduler items still
-  // feed after every op, so any op exceeding this threshold triggers a real
-  // feed naturally regardless of the rate-limit.
-  static_assert(CONFIG_ESP_TASK_WDT_TIMEOUT_S >= 5,
-                "CONFIG_ESP_TASK_WDT_TIMEOUT_S must be at least 5s for a safe WDT feed interval");
-  static constexpr uint32_t WDT_FEED_INTERVAL_MS = (CONFIG_ESP_TASK_WDT_TIMEOUT_S * 1000U) / 5U;
-#else
-  // No task watchdog to feed; the rate limit never fires.
-  static constexpr uint32_t WDT_FEED_INTERVAL_MS = std::numeric_limits<uint32_t>::max();
-#endif
-#elif defined(USE_ESP8266)
-  // ESP8266 needs a tighter feed cadence than the other targets: the soft WDT
-  // is ~1.6 s and the HW WDT ~6 s, but a single long iteration (mDNS reply,
-  // wifi scan, OTA verify, lwIP TCP retransmit storm) can push the loop past
-  // a few hundred ms without giving the SDK a chance to feed. 100 ms keeps a
-  // ~16x margin to the soft WDT and ~60x to the HW WDT while still avoiding
-  // the per-iteration arch_feed_wdt() cost (this is the rate limit; component
-  // loops and scheduler items still feed after every op).
-  static constexpr uint32_t WDT_FEED_INTERVAL_MS = 100;
-#else
-  static constexpr uint32_t WDT_FEED_INTERVAL_MS = 300;
+  static_assert(WDT_FEED_INTERVAL_MS <= CONFIG_ESP_TASK_WDT_TIMEOUT_S * 1000U / 5U,
+                "WDT_FEED_INTERVAL_MS must be at most a fifth of CONFIG_ESP_TASK_WDT_TIMEOUT_S");
 #endif
 
   /// Feed the task watchdog. Cold entry — callers without a millis()
@@ -575,10 +529,6 @@ class Application {
   //   and active_end_ is incremented
   // - This eliminates branch mispredictions from flag checking in the hot loop
   StaticFixedVector<Component *> looping_components_{};
-
-  // StringRef members (8 bytes each: pointer + size)
-  StringRef name_;
-  StringRef friendly_name_;
 
   // 4-byte members
   uint32_t last_loop_{0};
@@ -893,20 +843,9 @@ inline void ESPHOME_ALWAYS_INLINE Application::loop() {
   // targets it uses task notifications; on ESP8266/RP2040 it uses esp_delay/WFE.
   // Cap the sleep so the WDT feed and status-LED dispatch rate limits still get
   // exercised even when loop_interval is raised or the scheduler and component
-  // phases are gated out for a long sleep. Waking every 2*WDT_FEED_INTERVAL_MS
-  // clears the feed rate limit on every wake, so the WDT is fed at least that
-  // often -- well inside every platform's timeout.
-#if defined(USE_ESP8266)
-  // SDK os_timer_arm() accepts at most 0x68D7A3 ms without system_timer_reinit();
-  // the SDK feeds both watchdogs while the cont task is suspended, so no WDT cap needed.
-  static constexpr uint32_t MAX_SLEEP_BASE = 0x68D7A3;
-#elif defined(USE_HOST) || (defined(USE_ESP32) && !defined(USE_ESP32_TASK_WDT))
-  // No watchdog to feed (host, or ESP32 with watchdog_timeout: 0s), so nothing caps the sleep; with
-  // suspend_loop an ESP32 may sleep until a wake notification arrives.
-  static constexpr uint32_t MAX_SLEEP_BASE = std::numeric_limits<uint32_t>::max();
-#else
-  static constexpr uint32_t MAX_SLEEP_BASE = WDT_FEED_INTERVAL_MS * 2;
-#endif
+  // phases are gated out for a long sleep. The cap comes from loop_wdt_limits_ms()
+  // in core/config.py: twice the feed interval where a watchdog needs feeding.
+  static constexpr uint32_t MAX_SLEEP_BASE = ESPHOME_LOOP_MAX_SLEEP_MS;
   uint32_t max_sleep = MAX_SLEEP_BASE;
 #ifdef USE_STATUS_LED
   if ((this->app_state_ & STATUS_LED_MASK) != 0) {

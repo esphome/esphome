@@ -42,9 +42,7 @@ def final_validate(config: ConfigType) -> None:
     schema = uart.final_validate_device_schema(
         "mk2pvrouter",
         baud_rate=9600,
-        parity="EVEN",
-        data_bits=7,
-        stop_bits=1,
+        framing=uart.Framing.F_7E1,
         require_rx=True,
         require_tx=False,
     )

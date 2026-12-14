@@ -5,38 +5,18 @@ namespace esphome::hlw8012 {
 
 ESPHOME_LOG_TAG(TAG, "hlw8012");
 
-// valid for HLW8012 and CSE7759
-static const uint32_t HLW8012_CLOCK_FREQUENCY = 3579000;
-
 void HLW8012Component::setup() {
-  float reference_voltage = 0;
   setup_output_pin(this->sel_pin_, this->current_mode_);
   this->cf_store_.pulse_counter_setup(this->cf_pin_);
   this->cf1_store_.pulse_counter_setup(this->cf1_pin_);
-
-  // Initialize multipliers
-  if (this->sensor_model_ == HLW8012_SENSOR_MODEL_BL0937) {
-    reference_voltage = 1.218f;
-    this->power_multiplier_ =
-        reference_voltage * reference_voltage * this->voltage_divider_ / this->current_resistor_ / 1721506.0f;
-    this->current_multiplier_ = reference_voltage / this->current_resistor_ / 94638.0f;
-    this->voltage_multiplier_ = reference_voltage * this->voltage_divider_ / 15397.0f;
-  } else {
-    // HLW8012 and CSE7759 have same reference specs
-    reference_voltage = 2.43f;
-    this->power_multiplier_ = reference_voltage * reference_voltage * this->voltage_divider_ / this->current_resistor_ *
-                              64.0f / 24.0f / HLW8012_CLOCK_FREQUENCY;
-    this->current_multiplier_ = reference_voltage / this->current_resistor_ * 512.0f / 24.0f / HLW8012_CLOCK_FREQUENCY;
-    this->voltage_multiplier_ = reference_voltage * this->voltage_divider_ * 256.0f / HLW8012_CLOCK_FREQUENCY;
-  }
 }
 void HLW8012Component::dump_config() {
   ESP_LOGCONFIG(TAG,
                 "HLW8012:\n"
                 "  Change measurement mode every %" PRIu32 "\n"
-                "  Current resistor: %.1f mΩ\n"
-                "  Voltage Divider: %.1f",
-                this->change_mode_every_, this->current_resistor_ * 1000.0f, this->voltage_divider_);
+                "  Multipliers: power %.6g, current %.6g, voltage %.6g",
+                this->change_mode_every_, this->power_multiplier_, this->current_multiplier_,
+                this->voltage_multiplier_);
   LOG_PIN("  SEL Pin: ", this->sel_pin_);
   LOG_PIN("  CF Pin: ", this->cf_pin_);
   LOG_PIN("  CF1 Pin: ", this->cf1_pin_);

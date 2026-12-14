@@ -17,6 +17,7 @@ const uint8_t DAIKIN_MODE_DRY = 0x20;
 const uint8_t DAIKIN_MODE_FAN = 0x60;
 const uint8_t DAIKIN_MODE_OFF = 0x00;
 const uint8_t DAIKIN_MODE_ON = 0x01;
+static constexpr uint8_t DAIKIN_MODE_MARKER = 0x08;  // Always set in the state frame mode byte
 
 // Fan Speed
 const uint8_t DAIKIN_FAN_AUTO = 0xA0;

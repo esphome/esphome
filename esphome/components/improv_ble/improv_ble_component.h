@@ -122,9 +122,6 @@ class ImprovBLEComponent final : public Component, public improv_base::ImprovBas
   void save_connecting_sta_();
   bool check_identify_();
   void advertise_service_data_();
-#if ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_DEBUG
-  const char *state_to_string_(improv::State state);
-#endif
 };
 
 // NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)

@@ -212,8 +212,8 @@ void USBUartComponent::loop() {
     // Invoke the RX callback (if registered) immediately after data lands in the
     // ring buffer.  This lets consumers such as ZigbeeProxy process incoming bytes
     // in the same loop iteration they are delivered, avoiding an extra wakeup cycle.
-    if (channel->rx_callback_) {
-      channel->rx_callback_();
+    if (channel->rx_callback_.fn_ != nullptr) {
+      channel->rx_callback_.call();
     }
   }
 
@@ -448,6 +448,7 @@ void USBUartTypeCdcAcm::on_disconnected() {
   this->string_channel_ = 0;
   for (auto *channel : this->channels_) {
     channel->interface_description_[0] = '\0';
+    channel->settings_applied_ = false;
     // Not set up for this device: it was rejected before on_connected() ran, or it has
     // fewer ports than there are channels. Nothing was claimed for it.
     if (channel->cdc_dev_.in_ep == nullptr)
@@ -576,6 +577,7 @@ void USBUartComponent::enable_channels() {
 }
 
 void USBUartComponent::apply_channel_settings(USBUartChannelBase *channel) {
+  channel->settings_applied_ = false;
   if (this->cfg_active_) {
     // A config sequence is already running. Defer this reload until it finishes to preserve
     // the one-control-transfer-at-a-time guarantee (restarting mid-flight would let an
@@ -714,6 +716,11 @@ bool USBUartComponent::run_config_machine_() {
     channel->input_started_.store(false);
     channel->output_started_.store(false);
     this->start_input(channel);
+  }
+  // A pending reload sends the line settings again, so it reports instead
+  if (channel != nullptr && this->cfg_mode_ != ConfigMode::CONFIG_MODE_MODEM && !channel->reload_pending_) {
+    channel->settings_applied_ = channel->initialised_.load() && this->cfg_ok_;
+    channel->settings_applied_callback_.call(channel->settings_applied_);
   }
 
   // Advance to the next channel (or finish).

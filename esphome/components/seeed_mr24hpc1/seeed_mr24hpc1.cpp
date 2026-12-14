@@ -23,7 +23,7 @@ PROGMEM_STRING_TABLE(KeepAwayStrings, "None", "Close", "Away");
 void MR24HPC1Component::dump_config() {
   ESP_LOGCONFIG(TAG, "MR24HPC1:");
 #ifdef USE_TEXT_SENSOR
-  LOG_TEXT_SENSOR(" ", "Heartbeat Text Sensor", this->heartbeat_state_text_sensor_);
+  LOG_TEXT_SENSOR(" ", "Heartbeat Text Sensor", this->heart_beat_text_sensor_);
   LOG_TEXT_SENSOR(" ", "Product Model Text Sensor", this->product_model_text_sensor_);
   LOG_TEXT_SENSOR(" ", "Product ID Text Sensor", this->product_id_text_sensor_);
   LOG_TEXT_SENSOR(" ", "Hardware Model Text Sensor", this->hardware_model_text_sensor_);
@@ -406,7 +406,7 @@ void MR24HPC1Component::r24_parse_data_frame_(const uint8_t *data, uint8_t len) 
         break;
       }
 #ifdef USE_TEXT_SENSOR
-      PUBLISH_STATE(this->heartbeat_state_text_sensor_,
+      PUBLISH_STATE(this->heart_beat_text_sensor_,
                     data[FRAME_COMMAND_WORD_INDEX] == 0x01 ? "Equipment Normal" : "Equipment Abnormal");
 #endif
     } break;

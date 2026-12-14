@@ -104,60 +104,15 @@ class APIServer final : public Component
 #endif
 
   void handle_disconnect(APIConnection *conn);
-#ifdef USE_BINARY_SENSOR
-  void on_binary_sensor_update(binary_sensor::BinarySensor *obj) { this->on_state_<BinarySensorStateResponse>(obj); }
-#endif
-#ifdef USE_COVER
-  void on_cover_update(cover::Cover *obj) { this->on_state_<CoverStateResponse>(obj); }
-#endif
-#ifdef USE_FAN
-  void on_fan_update(fan::Fan *obj) { this->on_state_<FanStateResponse>(obj); }
-#endif
-#ifdef USE_LIGHT
-  void on_light_update(light::LightState *obj) { this->on_state_<LightStateResponse>(obj); }
-#endif
-#ifdef USE_SENSOR
-  void on_sensor_update(sensor::Sensor *obj) { this->on_state_<SensorStateResponse>(obj); }
-#endif
-#ifdef USE_SWITCH
-  void on_switch_update(switch_::Switch *obj) { this->on_state_<SwitchStateResponse>(obj); }
-#endif
-#ifdef USE_TEXT_SENSOR
-  void on_text_sensor_update(text_sensor::TextSensor *obj) { this->on_state_<TextSensorStateResponse>(obj); }
-#endif
-#ifdef USE_CLIMATE
-  void on_climate_update(climate::Climate *obj) { this->on_state_<ClimateStateResponse>(obj); }
-#endif
-#ifdef USE_NUMBER
-  void on_number_update(number::Number *obj) { this->on_state_<NumberStateResponse>(obj); }
-#endif
-#ifdef USE_DATETIME_DATE
-  void on_date_update(datetime::DateEntity *obj) { this->on_state_<DateStateResponse>(obj); }
-#endif
-#ifdef USE_DATETIME_TIME
-  void on_time_update(datetime::TimeEntity *obj) { this->on_state_<TimeStateResponse>(obj); }
-#endif
-#ifdef USE_DATETIME_DATETIME
-  void on_datetime_update(datetime::DateTimeEntity *obj) { this->on_state_<DateTimeStateResponse>(obj); }
-#endif
-#ifdef USE_TEXT
-  void on_text_update(text::Text *obj) { this->on_state_<TextStateResponse>(obj); }
-#endif
-#ifdef USE_SELECT
-  void on_select_update(select::Select *obj) { this->on_state_<SelectStateResponse>(obj); }
-#endif
-#ifdef USE_LOCK
-  void on_lock_update(lock::Lock *obj) { this->on_state_<LockStateResponse>(obj); }
-#endif
-#ifdef USE_VALVE
-  void on_valve_update(valve::Valve *obj) { this->on_state_<ValveStateResponse>(obj); }
-#endif
-#ifdef USE_MEDIA_PLAYER
-  void on_media_player_update(media_player::MediaPlayer *obj) { this->on_state_<MediaPlayerStateResponse>(obj); }
-#endif
-#ifdef USE_WATER_HEATER
-  void on_water_heater_update(water_heater::WaterHeater *obj) { this->on_state_<WaterHeaterStateResponse>(obj); }
-#endif
+// State callbacks (generated from api_entity_types.h)
+// NOLINTBEGIN(bugprone-macro-parentheses)
+#define API_ENTITY_TYPE_(type, name, info)
+#define API_STATE_ENTITY_TYPE_(type, name, info, state, callback) \
+  void on_##callback(type *obj) { this->on_state_<state>(obj); }
+#include "api_entity_types.h"
+#undef API_ENTITY_TYPE_
+#undef API_STATE_ENTITY_TYPE_
+  // NOLINTEND(bugprone-macro-parentheses)
 #ifdef USE_API_HOMEASSISTANT_SERVICES
   /// Returns false when no subscribed client took the request, so it was dropped.
   bool send_homeassistant_action(const HomeassistantActionRequest &call);
@@ -216,16 +171,8 @@ class APIServer final : public Component
   void request_time();
 #endif
 
-#ifdef USE_ALARM_CONTROL_PANEL
-  void on_alarm_control_panel_update(alarm_control_panel::AlarmControlPanel *obj) {
-    this->on_state_<AlarmControlPanelStateResponse>(obj);
-  }
-#endif
 #ifdef USE_EVENT
   void on_event(event::Event *obj);
-#endif
-#ifdef USE_UPDATE
-  void on_update(update::UpdateEntity *obj) { this->on_state_<UpdateStateResponse>(obj); }
 #endif
 #ifdef USE_ZWAVE_PROXY
   void on_zwave_proxy_request(const ZWaveProxyRequest &msg);
