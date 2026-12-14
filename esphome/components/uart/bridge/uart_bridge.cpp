@@ -47,7 +47,7 @@ void UARTBridgePipe::setup() {
     }
   }
   if (this->to_->get_baud_rate() != 0) {
-    this->to_char_us_ = this->to_->wire_time_us(1);
+    this->to_char_us16_ = this->to_->wire_time_us(16);
     if (this->to_kind_ == EndKind::END_KIND_WIRE) {
       this->to_gap_us_ = this->to_->frame_gap_us();
       this->to_unknown_room_ = this->to_->available_for_write() == SIZE_MAX;
@@ -117,8 +117,8 @@ bool UARTBridgePipe::paced_() const {
 size_t UARTBridgePipe::paced_room_(uint32_t now_us) const {
   const uint32_t span_us = std::min<uint32_t>(now_us - this->last_write_end_us_, App.get_loop_interval() * 1000U);
   // A character time rounded down, so the writes never fall behind the line.
-  const uint32_t char_us = std::max<uint32_t>(1, this->to_char_us_);
-  return std::max<uint32_t>(1, (span_us + char_us - 1) / char_us);
+  const uint32_t char_us16 = std::max<uint32_t>(1, this->to_char_us16_);
+  return std::max<uint32_t>(1, (span_us * 16 + char_us16 - 1) / char_us16);
 }
 
 bool UARTBridgePipe::receive_(uint32_t now_us) {
@@ -152,7 +152,7 @@ bool UARTBridgePipe::receive_(uint32_t now_us) {
     wait_us = this->line_wait_us_(now_us);
     if (wait_us == 0) {
       const size_t chars = this->paced_() ? 1 : std::min<size_t>(this->block_len_ - this->sent_, ROOM_WAIT_CHARS);
-      wait_us = (this->to_char_us_ + 1) * static_cast<uint32_t>(chars);
+      wait_us = this->to_char_us16_ * static_cast<uint32_t>(chars) / 16 + 1;
     }
   }
   this->wake_after_(now_us, wait_us);

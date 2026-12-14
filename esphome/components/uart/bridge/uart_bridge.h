@@ -75,8 +75,8 @@ class UARTBridgePipe final : public UARTSink {
   uint32_t last_pass_us_{0};
   uint32_t gap_us_{0};
   uint32_t batch_us_{0};
-  // Wire time of one destination character, rounded down; 0 when it has no baud rate.
-  uint32_t to_char_us_{0};
+  // Wire time of one destination character in 1/16 us, rounded down; 0 when it has no baud rate.
+  uint32_t to_char_us16_{0};
   // 0 unless the destination is a line.
   uint32_t to_gap_us_{0};
   // The destination line is busy for tx_busy_us_ from tx_start_us_.
