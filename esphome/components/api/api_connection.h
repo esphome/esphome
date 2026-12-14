@@ -12,20 +12,18 @@
 #endif
 #include "api_pb2.h"
 #include "api_pb2_service.h"
-#include "list_entities.h"
-#include "subscribe_state.h"
+#include "entity_iterator.h"
 #include "esphome/core/application.h"
 #include "esphome/core/component.h"
 #include "esphome/core/entity_base.h"
 #include "esphome/core/log.h"
 #include "esphome/core/string_ref.h"
+#ifdef USE_CAMERA
+#include "esphome/components/camera/camera.h"
+#endif
 
 #include <functional>
 #include <vector>
-
-namespace esphome {
-class ComponentIterator;
-}  // namespace esphome
 
 #ifdef USE_SERIAL_PROXY
 namespace esphome::serial_proxy {
@@ -62,6 +60,7 @@ static_assert(MAX_MESSAGES_PER_BATCH >= MAX_INITIAL_BATCH_SIZE,
 
 namespace testing {
 class EmptyMessageBatchTest;
+class EntityIteratorTest;
 }  // namespace testing
 
 #ifdef USE_BENCHMARK
@@ -75,9 +74,9 @@ bool bench_send_sensor_state(APIConnection *conn, EntityBase *sensor);
 class APIConnection final : public APIServerConnectionBase {
  public:
   friend class APIServer;
-  friend class ListEntitiesIterator;
-  friend class InitialStateIterator;
+  friend class EntityIterator;
   friend class testing::EmptyMessageBatchTest;
+  friend class testing::EntityIteratorTest;
 #ifdef USE_BENCHMARK
   friend void bench_enable_immediate_send(APIConnection *conn);
   friend void bench_clear_batch(APIConnection *conn);
@@ -480,9 +479,8 @@ class APIConnection final : public APIServerConnectionBase {
   // Extracted from loop() — only runs during initial handshake, NONE in steady state.
   void __attribute__((noinline)) process_active_iterator_();
 
-  // Helper method to process multiple entities from an iterator in a batch.
-  // Takes ComponentIterator base class reference to avoid duplicate template instantiations.
-  void process_iterator_batch_(ComponentIterator &iterator);
+  // Helper method to process multiple entities from the iterator in a batch.
+  void process_iterator_batch_();
 
 // Message encoders (generated from api_entity_types.h)
 #define API_ENTITY_TYPE_(type, name, info) \
@@ -513,30 +511,23 @@ class APIConnection final : public APIServerConnectionBase {
 #endif
   APIServer *parent_;
 
-  // Group 2: Iterator union (saves ~16 bytes vs separate iterators)
-  // These iterators are never active simultaneously - list_entities runs to completion
-  // before initial_state begins, so we use a union with explicit construction/destruction.
+  // Group 2: Iterator
   enum class ActiveIterator : uint8_t {
     NONE,
     LIST_ENTITIES,
     INITIAL_STATE,
 #ifdef USE_API_CLIENT_SYNCED_TRIGGER
-    // Initial states sent, on_client_synced not fired yet; uses no iterator storage
+    // Initial states sent, on_client_synced not fired yet
     CLIENT_SYNCED_PENDING,
 #endif
   };
 
-  union IteratorUnion {
-    ListEntitiesIterator list_entities;
-    InitialStateIterator initial_state;
-    // Constructor/destructor do nothing - use placement new/explicit destructor
-    IteratorUnion() {}
-    ~IteratorUnion() {}
-  } iterator_storage_;
+  EntityIterator iterator_{this};
 
-  // Helper methods for iterator lifecycle management
-  void destroy_active_iterator_();
-  void begin_iterator_(ActiveIterator type);
+  void begin_iterator_(ActiveIterator type) {
+    this->active_iterator_ = type;
+    this->iterator_.begin(type == ActiveIterator::LIST_ENTITIES);
+  }
   void finalize_iterator_sync_();
 #if defined(USE_API_NOISE) && defined(USE_API_PLAINTEXT)
   // Swap the plaintext helper for a Noise helper after the client opened
