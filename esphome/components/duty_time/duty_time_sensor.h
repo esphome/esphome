@@ -12,7 +12,7 @@
 namespace esphome::duty_time_sensor {
 
 class DutyTimeSensor final : public sensor::Sensor, public PollingComponent {
-  SUB_SENSOR(last_duty_time)
+  SUB_SENSOR(last_time)
 
  public:
   void setup() override;
