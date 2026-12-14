@@ -82,7 +82,11 @@ void OpenThreadComponent::on_state_changed(otChangedFlags flags, void *context) 
     // so we can safely call otThreadGetDeviceRole directly.
     otInstance *instance = self->get_openthread_instance_();
     otDeviceRole role = otThreadGetDeviceRole(instance);
-    self->connected_ = role >= OT_DEVICE_ROLE_CHILD;
+    const bool connected = role >= OT_DEVICE_ROLE_CHILD;
+    if (self->connected_.exchange(connected) != connected) {
+      for (auto *listener : self->connect_state_listeners_)
+        listener->on_openthread_connect_state(connected);
+    }
   }
 }
 

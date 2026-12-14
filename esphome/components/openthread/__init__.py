@@ -104,6 +104,17 @@ DOMAIN = "openthread"
 
 AUTO_LOAD = ["network"]
 
+_register_connect_state_listener = cg.slot_list(
+    "OPENTHREAD_CONNECT_STATE_LISTENER_COUNT", "add_connect_state_listener", DOMAIN
+)
+
+
+async def register_connect_state_listener(listener: cg.MockObj) -> None:
+    """Call listener->on_openthread_connect_state() when is_connected() changes."""
+    ot = await cg.get_variable(CORE.config[DOMAIN][CONF_ID])
+    cg.add(_register_connect_state_listener(ot, listener))
+
+
 IDF_TO_OT_LOG_LEVEL = {
     "NONE": "NONE",
     "ERROR": "CRIT",

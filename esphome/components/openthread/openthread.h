@@ -13,6 +13,7 @@
 #endif
 #include "esphome/core/component.h"
 #include "esphome/core/gpio.h"
+#include "esphome/core/helpers.h"
 
 #include <openthread/srp_client.h>
 #include <openthread/srp_client_buffers.h>
@@ -44,6 +45,13 @@ inline esp_netif_t *backbone_netif() { return wifi::global_wifi_component->get_e
 inline bool backbone_connected() { return wifi::global_wifi_component->is_connected(); }
 #endif
 #endif
+
+/// Called on the OpenThread task when is_connected() changes; do only work that is safe from another task.
+/// Register from Python with register_connect_state_listener().
+class OpenThreadConnectStateListener {
+ public:
+  virtual void on_openthread_connect_state(bool connected) = 0;
+};
 
 #if defined(USE_OPENTHREAD_BORDER_ROUTER) && defined(USE_OPENTHREAD_BACKBONE_ETHERNET)
 class OpenThreadComponent final : public Component, public ethernet::EthernetConnectStateListener {
@@ -80,6 +88,8 @@ class OpenThreadComponent final : public Component {
   }
 
   bool is_connected() const { return this->connected_; }
+  SLOT_LIST(OpenThreadConnectStateListener, connect_state_listeners_, add_connect_state_listener,
+            OPENTHREAD_CONNECT_STATE_LISTENER_COUNT)
   /// Returns true once the OpenThread stack is initialized and the OT lock is usable.
   bool is_lock_initialized() const { return this->lock_initialized_; }
 #ifdef USE_ESP32
