@@ -719,6 +719,8 @@ class DumpBuffer {
 
   const char *c_str() const { return buf_; }
   size_t size() const { return pos_; }
+  /// True once no more text fits; the dump helpers skip formatting then
+  bool full() const { return pos_ >= CAPACITY - 1; }
 
   /// Get writable buffer pointer for use with buf_append_printf
   char *data() { return buf_; }
