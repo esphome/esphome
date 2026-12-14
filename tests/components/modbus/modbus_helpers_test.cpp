@@ -895,8 +895,8 @@ TEST(ModbusTakeRtuFrame, KnownLengthOrCrcScan) {
   const uint8_t unknown[] = {0x02, 0x49, 0x02, 0xAA, 0xBB, 0xD4, 0x8F, 0x00, 0x00};
   // Function 0x41 followed by zeros: the CRC checks at no length up to MAX_FRAME_SIZE.
   uint8_t no_crc[MAX_FRAME_SIZE] = {0x01, 0x41};
-  constexpr auto FIRST = CrcMatch::CRC_MATCH_FIRST;
-  constexpr auto LAST = CrcMatch::CRC_MATCH_LAST;
+  static constexpr auto FIRST = CrcMatch::CRC_MATCH_FIRST;
+  static constexpr auto LAST = CrcMatch::CRC_MATCH_LAST;
   struct Row {
     const uint8_t *bytes;
     size_t size;
