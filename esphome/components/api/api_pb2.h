@@ -389,7 +389,7 @@ enum SerialProxyIdentityFlag : uint32_t {
   SERIAL_PROXY_IDENTITY_FLAG_CONNECTED = 1,
   SERIAL_PROXY_IDENTITY_FLAG_ERROR = 2,
 };
-#if defined(USE_SENDSPIN) && defined(USE_ESP_IDF)
+#ifdef USE_SENDSPIN
 enum SendspinPairingTokenStatus : uint32_t {
   SENDSPIN_PAIRING_TOKEN_STATUS_NOT_READY = 0,
   SENDSPIN_PAIRING_TOKEN_STATUS_OK = 1,
@@ -4283,7 +4283,7 @@ class BluetoothSetConnectionParamsResponse final : public ProtoMessage {
  protected:
 };
 #endif
-#if defined(USE_SENDSPIN) && defined(USE_ESP_IDF)
+#ifdef USE_SENDSPIN
 class SendspinPairingTokenResponse final : public ProtoMessage {
  public:
   static constexpr uint16_t MESSAGE_TYPE = 160;

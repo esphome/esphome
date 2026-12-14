@@ -166,7 +166,7 @@ void on_serial_proxy_set_mode_request(const SerialProxySetModeRequest &msg);
 #ifdef USE_SERIAL_PROXY
 void on_subscribe_serial_proxy_identity_request();
 #endif
-#if defined(USE_SENDSPIN) && defined(USE_ESP_IDF)
+#ifdef USE_SENDSPIN
 void on_sendspin_pairing_token_request();
 #endif
 #ifdef USE_STORE_YAML
