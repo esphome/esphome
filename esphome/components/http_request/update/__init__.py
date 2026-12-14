@@ -6,7 +6,12 @@ from esphome.const import CONF_SOURCE
 from esphome.core import CORE
 from esphome.types import ConfigType
 
-from .. import CONF_HTTP_REQUEST_ID, HttpRequestComponent, http_request_ns
+from .. import (
+    CONF_HTTP_REQUEST_ID,
+    HttpRequestComponent,
+    custom_ca_configured,
+    http_request_ns,
+)
 from ..ota import OtaHttpRequestComponent
 
 AUTO_LOAD = ["json"]
@@ -40,8 +45,9 @@ async def to_code(config: ConfigType) -> None:
     cg.add(var.set_source_url_static(config[CONF_SOURCE]))
 
     ota.request_ota_global_state_listener()
-    # An API client that asks for it reads the manifest instead of the device
-    if "api" in CORE.loaded_integrations:
+    # An API client that asks for it reads the manifest instead of the device, unless the device trusts only its own
+    # CA, which the client's download would not enforce
+    if "api" in CORE.loaded_integrations and not custom_ca_configured():
         cg.add_define("USE_UPDATE_CLIENT_CHECK")
         # A checker supplies the firmware URL; over plaintext that adds nothing an open OTA does not already allow
         if unprotected_ota_configured():
