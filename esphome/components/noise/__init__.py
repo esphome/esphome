@@ -231,7 +231,8 @@ def new_stream(owner_id: ID, key: str | None, initiator: bool, log_tag: str) -> 
     else:
         cg.add_define("USE_NOISE_STREAM_RESPONDER")
         enable_spare_ephemeral()
-    stream_id = ID(f"{owner_id.id}_noise", is_declaration=True, type=NoiseStream)
+    # Unique against the config's own ids, so a user's `<id>_noise` cannot clash
+    stream_id = cg.unique_global_id(f"{owner_id.id}_noise", NoiseStream)
     if key is None:
         cg.add_define("USE_NOISE_STREAM_RUNTIME_KEY")
         # ':' is not in any object id, so no entity's preference hash comes

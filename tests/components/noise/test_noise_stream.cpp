@@ -336,6 +336,18 @@ TEST_F(NoiseStreamTest, TxFreeIsWhatQueueTakes) {
   }
 }
 
+TEST_F(NoiseStreamTest, TxRoomIsWhatQueueTakesAcrossFrames) {
+  ASSERT_TRUE(this->connect_());
+  // An empty 1 KiB buffer takes two full frames and the start of a third
+  EXPECT_EQ(this->client_.tx_room(this->client_link_), 967u);
+  std::vector<uint8_t> data(2000, 0x5A);
+  // With a frame already open, the room is still what queue() takes in one call
+  ASSERT_EQ(this->client_.queue(this->client_link_, data.data(), 100), 100u);
+  size_t room = this->client_.tx_room(this->client_link_);
+  EXPECT_EQ(this->client_.queue(this->client_link_, data.data(), data.size()), room);
+  EXPECT_EQ(this->client_.tx_room(this->client_link_), 0u);
+}
+
 TEST_F(NoiseStreamTest, TamperedFrameClosesTheLink) {
   ASSERT_TRUE(this->connect_());
   const uint8_t data[] = {9, 9, 9};

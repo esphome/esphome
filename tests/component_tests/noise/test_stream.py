@@ -296,3 +296,15 @@ def test_a_key_in_yaml_compiles_no_runtime_key(
     noise.new_stream(ID("link", is_declaration=True), LINK_KEY, True, "my_link")
     defines = {define.name for define in CORE.defines}
     assert "USE_NOISE_STREAM_RUNTIME_KEY" not in defines
+
+def test_new_stream_avoids_an_id_of_the_config(
+    set_core_config: SetCoreConfigCallable,
+) -> None:
+    set_core_config(PlatformFramework.ESP32_IDF)
+    # A user's id that equals the stream's default name
+    CORE.config = {"globals": [{CONF_ID: ID("link_noise")}]}
+    stream = noise.new_stream(
+        ID("link", is_declaration=True), LINK_KEY, True, "my_link"
+    )
+    assert str(stream) != "link_noise"
+    assert str(stream).startswith("link_noise")

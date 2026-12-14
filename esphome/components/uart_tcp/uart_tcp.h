@@ -57,6 +57,8 @@ class UartTcp final : public Component, public uart::UARTDevice {
   float get_setup_priority() const override { return setup_priority::AFTER_WIFI; }
 
  protected:
+  /// Starts a connect attempt, unless a noise hold runs.
+  void poll_client_();
   /// The link is up and, with encryption, its session is secure.
   bool link_up_() {
 #ifdef USE_NOISE_STREAM
