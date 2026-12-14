@@ -6,12 +6,33 @@
 #include "esphome/core/log.h"
 
 #include "usb/usb_helpers.h"
+#ifdef USE_SENSOR
+#include "hal/usb_dwc_ll.h"
+#endif
 
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
 
 namespace esphome::usb_devices {
+
+#ifdef USE_SENSOR
+// The USB controller usb_host runs on: the full-speed one when jtag_port moves it to the connector, else the first
+static usb_dwc_dev_t *host_controller() {
+#ifdef USE_USB_HOST_JTAG_PORT
+  return USB_DWC_LL_GET_HW(1);
+#else
+  return USB_DWC_LL_GET_HW(0);
+#endif
+}
+
+// The USB DWC HAL unmasks a host channel's interrupt in HAINTMSK when it allocates the channel and masks it again
+// when it frees it, so the set bits are the channels in use
+static uint8_t host_channels_in_use(usb_dwc_dev_t *hw) {
+  const uint32_t all = (1UL << usb_dwc_ll_ghwcfg_get_channel_num(hw)) - 1;
+  return static_cast<uint8_t>(__builtin_popcount(hw->haintmsk_reg.val & all));
+}
+#endif
 
 ESPHOME_LOG_TAG(TAG, "usb_devices");
 
@@ -194,7 +215,11 @@ void USBDevices::dump_config() {
   ESP_LOGCONFIG(TAG, "USB Devices:");
   LOG_UPDATE_INTERVAL(this);
 #ifdef USE_SENSOR
+  if (this->client_ != nullptr) {
+    ESP_LOGCONFIG(TAG, "  Host channels: %u", usb_dwc_ll_ghwcfg_get_channel_num(host_controller()));
+  }
   LOG_SENSOR("  ", "Count", this->count_sensor_);
+  LOG_SENSOR("  ", "Host channels", this->host_channels_sensor_);
 #endif
 #ifdef USE_TEXT_SENSOR
   for (auto *sensor : this->device_text_sensors_) {
@@ -259,7 +284,21 @@ void USBDevices::update() {
   this->rescan_();
   if (this->changed_)
     this->publish_();
+#ifdef USE_SENSOR
+  // Class drivers open and close pipes without a device coming or going
+  this->publish_host_channels_();
+#endif
 }
+
+#ifdef USE_SENSOR
+void USBDevices::publish_host_channels_() {
+  if (this->host_channels_sensor_ == nullptr || this->client_ == nullptr)
+    return;
+  const float in_use = host_channels_in_use(host_controller());
+  if (!this->host_channels_sensor_->has_state() || this->host_channels_sensor_->get_raw_state() != in_use)
+    this->host_channels_sensor_->publish_state(in_use);
+}
+#endif
 
 void USBDevices::rescan_() {
   this->rescan_pending_ = false;
@@ -399,6 +438,7 @@ void USBDevices::publish_() {
 #endif
 #ifdef USE_SENSOR
   PUBLISH_STATE(this->count_sensor_, static_cast<float>(this->device_count_));
+  this->publish_host_channels_();
 #endif
 }
 

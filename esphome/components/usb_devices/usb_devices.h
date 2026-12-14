@@ -52,6 +52,7 @@ class USBDevices final : public PollingComponent {
 
 #ifdef USE_SENSOR
   SUB_SENSOR(count)
+  SUB_SENSOR(host_channels)
 #endif
 #ifdef USE_TEXT_SENSOR
   // Device slots, in the order they were configured: devices first, hubs last, each by address
@@ -68,6 +69,9 @@ class USBDevices final : public PollingComponent {
   int find_address_(uint8_t address) const;
   int find_handle_(usb_device_handle_t handle) const;
   void publish_();
+#ifdef USE_SENSOR
+  void publish_host_channels_();
+#endif
 
   usb_host_client_handle_t client_{nullptr};
   // Sorted: devices first, hubs last, each group by address
