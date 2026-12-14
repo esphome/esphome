@@ -113,16 +113,20 @@ static HttpRequestUpdate registered_update;  // NOLINT(cppcoreguidelines-avoid-n
 // Records what the OTA listeners hear from ota_parent; registered once, as the global list keeps it
 struct OtaParentStates : ota::OTAGlobalStateListener {
   void on_ota_global_state(ota::OTAState state, float progress, uint8_t error, ota::OTAComponent *component) override {
-    if (component == &ota_parent)
+    if (component == &ota_parent) {
       this->states.push_back(state);
+      this->errors.push_back(error);
+    }
   }
   std::vector<ota::OTAState> states;
+  std::vector<uint8_t> errors;
 };
 OtaParentStates &ota_parent_states() {
   static OtaParentStates recorder;
   static const bool REGISTERED = (ota::get_global_ota_callback()->add_global_state_listener(&recorder), true);
   (void) REGISTERED;
   recorder.states.clear();
+  recorder.errors.clear();
   return recorder;
 }
 
@@ -913,6 +917,7 @@ TEST_F(HttpRequestUpdateClientCheckTest, InstallFetchFailureAborts) {
   this->update_.perform(false);
   run_scheduler();
   EXPECT_EQ(ota.states, (std::vector<ota::OTAState>{ota::OTA_STARTED, ota::OTA_ERROR}));
+  EXPECT_EQ(ota.errors.back(), ota::OTA_RESPONSE_ERROR_UNKNOWN);  // a failure code for on_error
   EXPECT_EQ(this->http_.fetches, 1);
   EXPECT_TRUE(this->update_.status_has_error());
 }
@@ -977,6 +982,7 @@ TEST_F(HttpRequestUpdateClientCheckTest, RejectedUrlEndsABegunFlash) {
   ota_parent.begin_flash();
   ota_parent.flash();
   EXPECT_EQ(ota.states, (std::vector<ota::OTAState>{ota::OTA_STARTED, ota::OTA_ERROR}));
+  EXPECT_EQ(ota.errors.back(), OTA_BAD_URL);
 }
 
 // Two entities on one OTA component: while the first install's fetch runs, a second install does not start, so the
