@@ -471,7 +471,7 @@ async def _zigbee_add_sdkconfigs(config: ConfigType) -> None:
 
 
 @coroutine_with_priority(CoroPriority.FINAL)
-def _add_zigbee_defines() -> None:
+async def _add_zigbee_defines() -> None:
     zb_data = CORE.data.get(KEY_ZIGBEE, {})
     ep_dict: dict[int, dict] = zb_data.get(KEY_ZIGBEE_EP, {})
     for ep in ep_dict.values():
@@ -493,7 +493,7 @@ def register_report(config: ConfigType, var: cg.Pvariable) -> None:
         "coordinator",
     ):
         cg.add(var.set_report(report))
-        zb_data = CORE.data.get(KEY_ZIGBEE, {})
+        zb_data = CORE.data.setdefault(KEY_ZIGBEE, {})
         zb_data[KEY_ZIGBEE_REPORTS] = zb_data.get(KEY_ZIGBEE_REPORTS, 0) + 1
 
 
