@@ -171,7 +171,9 @@ bool HttpRequestUpdate::ask_client_() {
 }
 
 bool HttpRequestUpdate::begin_client_check() {
-  if (this->checked_ || this->is_internal() || this->check_running_())
+  // With an update available the new checker is asked too, so it has the release notes after a restart
+  if ((this->checked_ && this->state_ != update::UPDATE_STATE_AVAILABLE) || this->is_internal() ||
+      this->check_running_())
     return false;
   this->fall_back_after_(CLIENT_CHECK_TIMEOUT_MS);
   return true;

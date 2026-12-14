@@ -438,7 +438,7 @@ class APIConnection final : public APIServerConnectionBase {
 #ifdef USE_API_HOMEASSISTANT_STATES
   void process_state_subscriptions_();
 #ifdef USE_UPDATE_CLIENT_CHECK
-  /// A new checker: asks it to check each update entity that has not been checked since boot
+  /// A new checker: asks it to check each update entity not checked since boot or with an update available
   void ask_update_checks_();
 #endif
   bool send_state_subscription_(const char *entity_id, const char *attribute, bool once);
