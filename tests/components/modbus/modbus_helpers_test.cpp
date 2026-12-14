@@ -4,7 +4,7 @@
 
 #include "esphome/components/modbus_base/modbus_helpers.h"
 
-namespace esphome::modbus::helpers {
+namespace esphome::modbus_base::helpers {
 
 using FC = FunctionCode;
 
@@ -883,4 +883,4 @@ TEST(ModbusFindFrameEndByCrc, FirstOrLastMatch) {
   }
 }
 
-}  // namespace esphome::modbus::helpers
+}  // namespace esphome::modbus_base::helpers

@@ -9,7 +9,7 @@
 #include "esphome/core/helpers.h"
 #include "esphome/components/modbus_base/modbus_definitions.h"
 
-namespace esphome::modbus::helpers {
+namespace esphome::modbus_base::helpers {
 
 // Pure read codes (0x01-0x04): they only read, so they are idempotent and safe to retry.
 inline bool is_function_code_read_only(uint8_t function_code) {
@@ -698,4 +698,4 @@ inline std::vector<uint16_t> float_to_payload(float value, SensorValueType value
   return data;
 }
 
-}  // namespace esphome::modbus::helpers
+}  // namespace esphome::modbus_base::helpers

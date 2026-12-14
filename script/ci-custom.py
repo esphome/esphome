@@ -1168,11 +1168,6 @@ def lint_relative_py_import(fname: Path, line, col, content):
         "esphome/components/esp32_hosted/esp_now_hosted_rpc.h",
         # C header shared with the vendored decoder
         "esphome/components/esphome/ota/ota_esphome_inflate.h",
-        # The Modbus protocol helpers keep namespace esphome::modbus, which other components use;
-        # the old modbus headers only forward to them.
-        "esphome/components/modbus_base/*",
-        "esphome/components/modbus/modbus_definitions.h",
-        "esphome/components/modbus/modbus_helpers.h",
     ],
 )
 def lint_namespace(fname: Path, content: str) -> str | None:

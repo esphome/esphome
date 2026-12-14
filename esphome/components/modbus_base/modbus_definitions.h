@@ -7,7 +7,7 @@
 #include "esphome/core/component.h"
 #include "esphome/core/helpers.h"
 
-namespace esphome::modbus {
+namespace esphome::modbus_base {
 
 /// Modbus definitions from specs:
 /// https://modbus.org/docs/Modbus_Application_Protocol_V1_1b3.pdf
@@ -201,4 +201,4 @@ class MutablePackedBits {
 };
 
 /// End of Modbus definitions
-}  // namespace esphome::modbus
+}  // namespace esphome::modbus_base

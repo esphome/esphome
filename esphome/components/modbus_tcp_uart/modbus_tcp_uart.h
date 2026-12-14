@@ -18,7 +18,7 @@ static constexpr uint32_t DROP_LOG_INTERVAL_MS = 5000;
 
 /// RTU toward the reader, Modbus TCP on a tcp_uart. Client: a response must match the request's transaction id.
 /// Server: one request at a time; the reply gets its transaction id.
-class ModbusTcpUart : public uart::VirtualUARTComponent<modbus::MAX_FRAME_SIZE>, public Component {
+class ModbusTcpUart : public uart::VirtualUARTComponent<modbus_base::MAX_FRAME_SIZE>, public Component {
  public:
   ModbusTcpUart(tcp_uart::TcpUart *parent, bool server) : parent_(parent), server_(server) {}
 
@@ -53,7 +53,7 @@ class ModbusTcpUart : public uart::VirtualUARTComponent<modbus::MAX_FRAME_SIZE>,
   }
   bool serves_unit_(uint8_t unit) const;
   // Answers the request with an exception PDU, for a request no device on the hub can answer.
-  bool reply_exception_(const Mbap &request, modbus::ExceptionCode code);
+  bool reply_exception_(const Mbap &request, modbus_base::ExceptionCode code);
   bool inject_rtu_(uint8_t unit, const uint8_t *pdu, size_t pdu_len);
 
   tcp_uart::TcpUart *parent_;
@@ -80,7 +80,7 @@ class ModbusTcpUart : public uart::VirtualUARTComponent<modbus::MAX_FRAME_SIZE>,
   bool server_ : 1;
   // Client: a request was sent. Server: a request was delivered.
   bool txn_pending_ : 1 {false};
-  uint8_t tx_[modbus::MAX_FRAME_SIZE]{};
+  uint8_t tx_[modbus_base::MAX_FRAME_SIZE]{};
 };
 
 }  // namespace esphome::modbus_tcp_uart

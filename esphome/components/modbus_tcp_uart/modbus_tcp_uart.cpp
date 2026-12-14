@@ -217,9 +217,10 @@ void ModbusTcpUart::read_parent_() {
           }
           // The hub would wait for another device's reply to it, and none is on this link. A gateway answers at once,
           // so the client need not wait out its timeout.
-          if (frame.unit != modbus::BROADCAST_ADDRESS && this->units_ != nullptr && !this->serves_unit_(frame.unit)) {
+          if (frame.unit != modbus_base::BROADCAST_ADDRESS && this->units_ != nullptr &&
+              !this->serves_unit_(frame.unit)) {
             const bool answered =
-                this->reply_exception_(frame, modbus::ExceptionCode::GATEWAY_TARGET_DEVICE_FAILED_TO_RESPOND);
+                this->reply_exception_(frame, modbus_base::ExceptionCode::GATEWAY_TARGET_DEVICE_FAILED_TO_RESPOND);
             if (answered) {
               if (this->drop_log_.allow(now)) {
                 ESP_LOGW(TAG, "No server for unit %u, answered with a gateway exception", frame.unit);
@@ -231,7 +232,7 @@ void ModbusTcpUart::read_parent_() {
           }
           this->request_ms_ = now;
           // Address 0 is a broadcast. Nothing answers it.
-          if (frame.unit != modbus::BROADCAST_ADDRESS) {
+          if (frame.unit != modbus_base::BROADCAST_ADDRESS) {
             this->txn_ = frame.txn;
             this->unit_ = frame.unit;
             this->function_ = frame.pdu[0];
@@ -286,8 +287,8 @@ bool ModbusTcpUart::inject_rtu_(uint8_t unit, const uint8_t *pdu, size_t pdu_len
 }
 
 // Sends an exception reply for request. False when the transport has no room for it or the send failed.
-bool ModbusTcpUart::reply_exception_(const Mbap &request, modbus::ExceptionCode code) {
-  const uint8_t pdu[] = {static_cast<uint8_t>(request.pdu[0] | modbus::FUNCTION_CODE_EXCEPTION_MASK),
+bool ModbusTcpUart::reply_exception_(const Mbap &request, modbus_base::ExceptionCode code) {
+  const uint8_t pdu[] = {static_cast<uint8_t>(request.pdu[0] | modbus_base::FUNCTION_CODE_EXCEPTION_MASK),
                          static_cast<uint8_t>(code)};
   uint8_t frame[MBAP_HEADER_SIZE + sizeof(pdu)];
   if (this->parent_->available_for_write() < sizeof(frame))
@@ -307,7 +308,7 @@ void ModbusTcpUart::send_rtu_as_mbap_() {
   if (this->server_) {
     // A late reply to an earlier request, or one from another unit, must not take this request's id.
     if (!this->txn_pending_ || this->tx_[0] != this->unit_ ||
-        (this->tx_[1] & modbus::FUNCTION_CODE_MASK) != this->function_) {
+        (this->tx_[1] & modbus_base::FUNCTION_CODE_MASK) != this->function_) {
       note(this->drop_log_, LOG_STR("Reply without a matching request, dropped"));
       this->consume_tx_(this->tx_frame_len_);
       return;
@@ -324,7 +325,7 @@ void ModbusTcpUart::send_rtu_as_mbap_() {
     this->txn_pending_ = false;
     txn = this->txn_ == 0xFFFF ? 1 : static_cast<uint16_t>(this->txn_ + 1);
   }
-  // The frame comes from take_rtu(): 4 to modbus::MAX_FRAME_SIZE bytes, so its PDU fits one MBAP frame.
+  // The frame comes from take_rtu(): 4 to modbus_base::MAX_FRAME_SIZE bytes, so its PDU fits one MBAP frame.
   const size_t pdu_len = this->tx_frame_len_ - 3;
   // Never put a partial MBAP frame on the wire; hold and retry.
   if (this->parent_->available_for_write() < MBAP_HEADER_SIZE + pdu_len) {

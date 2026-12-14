@@ -4,7 +4,7 @@
 
 #include <algorithm>
 
-namespace esphome::modbus::helpers {
+namespace esphome::modbus_base::helpers {
 
 ESPHOME_LOG_TAG(TAG, "modbus_helpers");
 
@@ -656,4 +656,4 @@ PduBuffer create_write_coils_pdu(uint16_t start_address, std::span<const bool> v
 PduBuffer create_write_coils_pdu(uint16_t start_address, const std::vector<bool> &values) {
   return create_write_coils_pdu_from_bools(start_address, values);
 }
-}  // namespace esphome::modbus::helpers
+}  // namespace esphome::modbus_base::helpers
