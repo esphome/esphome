@@ -2223,11 +2223,11 @@ template<typename... Ts> struct Callback<void(Ts...)> {
     return {invoke_boxed, static_cast<Box *>(box)};
   }
 
-  /// Whether this Callback was made by create_boxed() and not freed yet.
+  /// Whether this Callback was made by create_boxed() and not freed by free_if_boxed().
   bool is_boxed() const { return this->fn_ == invoke_boxed; }
 
   /// Free the callable of a Callback made by create_boxed(); the Callback must not be called afterwards.
-  /// Prefer free_if_boxed().
+  /// Leaves is_boxed() true, so prefer free_if_boxed().
   void free_boxed() const {
     auto *box = static_cast<Box *>(this->ctx_);
     box->free(box);
@@ -2236,8 +2236,10 @@ template<typename... Ts> struct Callback<void(Ts...)> {
   /// Free the callable if create_boxed() made it and leave the Callback unset; does nothing otherwise.
   void free_if_boxed() {
     if (this->is_boxed()) {
-      this->free_boxed();
+      // Unset first, so a destructor that reaches this Callback again frees nothing
+      auto *box = static_cast<Box *>(this->ctx_);
       *this = Callback{};
+      box->free(box);
     }
   }
 };
