@@ -20,9 +20,9 @@ namespace esphome::api::testing {
 class APITestPeer {
  public:
   // A client of API version 1.minor over loopback TCP. Its far end goes to peer_fd, or is closed when that is
-  // nullptr. A client that was not started cannot send; a checker subscribed to update checks.
+  // nullptr. A client that was not started cannot send; subscribed marks it subscribed to states.
   static std::unique_ptr<APIConnection> make(APIServer &server, uint8_t minor, bool started = false,
-                                             bool checker = false, int *peer_fd = nullptr) {
+                                             bool subscribed = false, int *peer_fd = nullptr) {
     int listen_fd = ::socket(AF_INET, SOCK_STREAM, 0);
     sockaddr_in addr{};
     addr.sin_family = AF_INET;
@@ -55,21 +55,18 @@ class APITestPeer {
       conn->start();
     conn->client_api_version_major_ = 1;
     conn->client_api_version_minor_ = minor;
-#ifdef USE_UPDATE_CLIENT_CHECK
-    if (checker)
-      conn->on_subscribe_update_checks_request();
-#endif
+    conn->flags_.state_subscription = subscribed;
     return conn;
   }
 
   // As make(), and adds the client to the server's active clients
-  static APIConnection *connect(APIServer &server, uint8_t minor, bool started = false, bool checker = false,
+  static APIConnection *connect(APIServer &server, uint8_t minor, bool started = false, bool subscribed = false,
                                 int *peer_fd = nullptr) {
     if (server.api_connection_count_ >= MAX_API_CONNECTIONS) {
       ADD_FAILURE() << "more clients than MAX_API_CONNECTIONS";
       return nullptr;
     }
-    auto conn = make(server, minor, started, checker, peer_fd);
+    auto conn = make(server, minor, started, subscribed, peer_fd);
     if (conn == nullptr)
       return nullptr;
     auto *raw = conn.get();
@@ -79,12 +76,6 @@ class APITestPeer {
 
   // Disconnects the client at index, as when its socket closes
   static void remove(APIServer &server, uint8_t index) { server.remove_client_(index); }
-
-#if defined(USE_UPDATE) && !defined(USE_UPDATE_SUMMARY)
-  static void complete_authentication(APIConnection &conn) { conn.complete_authentication_(); }
-  // True if the check of dropped release notes was queued, which this cancels
-  static bool cancel_update_recheck(APIServer &server) { return server.cancel_defer(APIServer::UPDATE_RECHECK_ID); }
-#endif
 };
 
 }  // namespace esphome::api::testing
