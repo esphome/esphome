@@ -46,6 +46,7 @@ class TRF7962A final : public PollingComponent,
   uint8_t read_register_(uint8_t reg);
   uint8_t read_irq_status_();
   bool configure_();
+  void fail_(const LogString *message);
   void set_field_(bool on);
   void send_inventory_();
   bool read_response_(uint8_t *rx);

@@ -46,12 +46,13 @@ DATA_RATE_SCHEMA = cv.All(
     cv.Range(max=10e6, msg="The TRF7962A supports an SPI data rate of at most 10MHz"),
 )
 
-# Reads and writes use opposite clock phases in one CS window, so CS and SPI mode are fixed
+# Reads and writes use opposite clock phases in one CS window, so CS and SPI mode are fixed.
+# CS must be a chip GPIO: an SPI expander pin would clock its own frame into the reader's.
 CONFIG_SCHEMA = cv.Schema(
     {
         cv.GenerateID(): cv.declare_id(TRF7962A),
         cv.GenerateID(CONF_SPI_ID): cv.use_id(spi.SPIComponent),
-        cv.Required(CONF_CS_PIN): pins.gpio_output_pin_schema,
+        cv.Required(CONF_CS_PIN): pins.internal_gpio_output_pin_schema,
         cv.Required(CONF_IRQ_PIN): pins.internal_gpio_input_pin_schema,
         cv.Optional(CONF_DATA_RATE, default="2MHz"): DATA_RATE_SCHEMA,
         cv.Optional(CONF_VIN, default="5V"): cv.enum(VIN, upper=True),

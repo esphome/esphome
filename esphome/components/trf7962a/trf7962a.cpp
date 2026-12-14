@@ -74,15 +74,24 @@ void TRF7962A::setup() {
   this->read_client_.set_data_rate(this->data_rate_);
   this->read_client_.spi_setup();
   if (!this->spi_is_ready() || !this->read_client_.spi_is_ready()) {
-    this->mark_failed(LOG_STR("SPI device is not ready"));
+    this->fail_(LOG_STR("SPI device is not ready"));
     return;
   }
 
   if (!this->configure_()) {
-    this->mark_failed(LOG_STR("No response"));
+    this->fail_(LOG_STR("No response"));
     return;
   }
   this->disable_loop();
+}
+
+void TRF7962A::fail_(const LogString *message) {
+  // Free the bus slots this reader holds, so other devices on the host can still register
+  if (this->spi_is_ready())
+    this->spi_teardown();
+  if (this->read_client_.spi_is_ready())
+    this->read_client_.spi_teardown();
+  this->mark_failed(message);
 }
 
 void TRF7962A::dump_config() {
@@ -113,7 +122,8 @@ bool TRF7962A::configure_() {
 }
 
 void TRF7962A::update() {
-  if (this->state_ != State::STATE_IDLE)
+  // A lambda can still call update() after a failed setup, and nothing would turn the field off again
+  if (this->is_failed() || this->state_ != State::STATE_IDLE)
     return;
   this->set_field_(true);
   this->state_ = State::STATE_FIELD_SETTLE;
