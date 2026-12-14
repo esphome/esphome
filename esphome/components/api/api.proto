@@ -122,8 +122,7 @@ message HelloRequest {
   // address as the target to dial when no such client is connected.
   bool outgoing_connection_target = 4 [(field_ifdef) = "USE_API_OUTGOING_CONNECTION"];
 
-  // Bits of what the client can do:
-  // CLIENT_FEATURE_UPDATE_CHECKS = 1 << 0: the client answers UpdateCheckRequest
+  // Bit 0, CLIENT_FEATURE_UPDATE_CHECKS: the client answers UpdateCheckRequest
   uint32 client_features = 5 [(field_ifdef) = "USE_UPDATE_CLIENT_CHECK"];
 }
 
@@ -2821,11 +2820,8 @@ message UpdateCommandRequest {
   uint32 device_id = 3 [(field_ifdef) = "USE_DEVICES"];
 }
 
-// Sent, instead of downloading manifest_url, to a client whose hello set CLIENT_FEATURE_UPDATE_CHECKS. The client
-// answers with an UpdateCheckResultRequest within 60 seconds, read from the build whose chipFamily equals
-// chip_family, with release_summary only when want_summary is set: while MQTT, an automation or a client without
-// CLIENT_FEATURE_UPDATE_CHECKS reads the notes from the device. Without an answer the device asks the next
-// such client, and downloads the manifest once it asked them all.
+// Sent instead of downloading manifest_url to a client whose hello set CLIENT_FEATURE_UPDATE_CHECKS; it answers
+// with UpdateCheckResultRequest, with release_summary only when want_summary is set.
 message UpdateCheckRequest {
   option (id) = 165;
   option (source) = SOURCE_SERVER;
@@ -2840,7 +2836,7 @@ message UpdateCheckRequest {
 }
 
 // The manifest fields of the build for chip_family; firmware_url may be relative. An empty latest_version means
-// the client could not check, and the device downloads the manifest itself.
+// the client could not check.
 message UpdateCheckResultRequest {
   option (id) = 166;
   option (source) = SOURCE_CLIENT;
