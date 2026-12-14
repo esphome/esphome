@@ -94,8 +94,7 @@ bool TFLiteWakeWord::is_running() const {
 // and the engine loads or unloads their models on its task. The loop runs only while detection is wanted.
 void TFLiteWakeWord::loop() {
   this->sync_detectors_();
-  // A detector that failed stopped itself. Every model waits for the voice activity model, so any failure ends this
-  // run, and an explicit start() tries again.
+  // A failed detector stopped itself. All models need the VAD, so any failure ends this run until the next start().
   bool failed = this->vad_model_ != nullptr && this->vad_listening_ && this->vad_model_->has_failed();
   for (const WakeWordModel *model : this->wake_word_models_)
     failed = failed || (model->listening_ && model->get_detector()->has_failed());
@@ -104,7 +103,6 @@ void TFLiteWakeWord::loop() {
     this->stop();
     this->sync_detectors_();
   }
-  // Nothing to follow once the detectors have been told to stop; start() enables it again.
   if (!this->want_running_)
     this->disable_loop();
 }

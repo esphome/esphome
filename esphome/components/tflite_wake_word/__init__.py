@@ -1,11 +1,8 @@
 """Wake word detection on tflite_audio, with micro_wake_word's YAML and manifests.
 
-The schema, model manifests (v1/v2, names, git, http, local), voice activity
-model and actions are those of ESPHome's micro_wake_word, under the
-tflite_wake_word name, with the multi-class and non-streaming models of
-esphome/esphome#23387. Each model runs as a tflite_audio detector on the shared
-tflite_micro_runtime, and one tflite_audio engine captures the audio and
-computes the features for all of them.
+The schema, manifests, voice activity model and actions are those of ESPHome's micro_wake_word, with the
+multi-class and non-streaming models of esphome/esphome#23387. Each model is a tflite_audio detector on the
+shared tflite_micro_runtime, and one tflite_audio engine captures the audio and computes their features.
 """
 
 import hashlib
@@ -230,9 +227,8 @@ def _validate_manifest_version(manifest_data):
 
 HTTP_SCHEMA = cv.Schema(
     {
-        # validate_url only accepts http(s); the shorthand validator relies
-        # on this branch rejecting git shorthands ("github://...") so they
-        # fall through to the git branch.
+        # validate_url only accepts http(s), so git shorthands ("github://...") are
+        # rejected here and fall through to the git branch.
         cv.Required(CONF_URL): validate_url,
     }
 )

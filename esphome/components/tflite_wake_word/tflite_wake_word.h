@@ -16,9 +16,6 @@
 #include <vector>
 
 /// Wake word detection with micro_wake_word's YAML and model manifests, on tflite_audio and the shared runtime.
-///
-/// Each model, and the voice activity model that gates them, is a tflite_audio detector; one tflite_audio engine
-/// captures the audio and computes the features for all of them.
 namespace esphome::tflite_wake_word {
 
 /// One wake word, on top of the detector that runs its model.
