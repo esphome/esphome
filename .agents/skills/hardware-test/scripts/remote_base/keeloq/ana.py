@@ -1,8 +1,8 @@
 """ana.py SERIAL: per MARK case, frames sent and KeeLoq triggers per receiver, with the decoded fields.
 
 Prints `case sent kq wide all dumper fields`, with every distinct decoded-field combination, and checks for reboots
-(boot banner after the first MARK) and the `[mark]: DONE` line; exits 1 when a reboot is seen or there is not
-exactly one DONE.
+(boot banner after the first MARK) and the `[mark]: DONE` line; exits 1 when a reboot is seen, there is not
+exactly one DONE, or hcs_plain or kq_tx (plain frames every build decodes) got no TRIG or `Received Keeloq` line.
 Other-protocol decodes are listed before the fields in any case that has them; o_* cases are also summed
 into one `others` row.
 """
@@ -80,10 +80,18 @@ def main() -> None:
     print(
         f"{'others':14} {tot['sent']:4} {tot['kq']:4} {tot['wide']:4} {tot['all']:4} {tot['dump']:4}"
     )
+    nodec = [
+        c
+        for c in ("hcs_plain", "kq_tx")
+        if sent[c] and not sum(trig[c].values()) and not dumper[c]
+    ]
+    if nodec:
+        print(f"FAIL: no KeeLoq decode in {', '.join(nodec)}")
     if boots or done != 1:
         print(
             f"FAIL: {boots} boot lines after the first MARK, {done} DONE (want 0 and 1)"
         )
+    if boots or done != 1 or nodec:
         sys.exit(1)
 
 

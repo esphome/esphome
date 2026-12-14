@@ -2,8 +2,8 @@
 
 Raw frames come from `Received Raw:` (dump raw) or `RAWT` (on_raw lambda) lines. Each frame is classified as a
 Denon frame (15 bit pairs + stop mark), its 15-bit word (first-sent bit as the top bit) and trailer.
-Exits 1 when the board rebooted (boot banner after the first MARK), no MARK was seen, or there is not exactly one
-`[mark]: DONE` line.
+Exits 1 when the board rebooted (boot banner after the first MARK), no MARK was seen, there is not exactly one
+`[mark]: DONE` line, or the `denon *` cases (transmit_denon, p builds only) got no Denon decode or `TRIG denon`.
 """
 
 import collections
@@ -152,7 +152,11 @@ def main() -> None:
         print(
             f"FAIL: {done} DONE lines (want 1); the capture is truncated or holds two runs"
         )
-    if boots or seg == "boot" or done != 1:
+    den = [c for s, c in cnt.items() if s.startswith("denon ")]
+    nodec = den and not any(k.startswith(("Denon ", "TRIG ")) for c in den for k in c)
+    if nodec:
+        print("FAIL: the denon cases got no Denon decode or trigger")
+    if boots or seg == "boot" or done != 1 or nodec:
         sys.exit(1)
 
 
