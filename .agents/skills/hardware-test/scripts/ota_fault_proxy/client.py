@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import sys
 import time
+import traceback
 
 from esphome import espota2
 
@@ -30,5 +31,6 @@ try:
     r = espota2.run_ota("127.0.0.1", int(sys.argv[1]), None, Path(sys.argv[2]))
     rc = r[0] if isinstance(r, tuple) else r
 except Exception as e:  # noqa: BLE001
+    traceback.print_exc(file=sys.stdout)
     rc, err = 1, f"{type(e).__name__}: {e}"
 print(f"RESULT rc={rc} secs={time.monotonic() - t:.1f} err={err}", flush=True)
