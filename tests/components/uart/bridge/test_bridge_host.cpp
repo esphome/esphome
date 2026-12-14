@@ -818,14 +818,15 @@ static constexpr uint32_t CHAR_115200_US = 87;
 static constexpr uint32_t T35_115200_US = 1750;
 static constexpr uint32_t PASS_US = 100;
 
-// When each byte of `frames` is in at the receiving UART: one per character, each frame `gap_us` after the last.
+// When each byte of `frames` is in at the receiving UART: one per character of `char_us`, each frame `gap_us` after
+// the last.
 static std::vector<uint32_t> line_times(const std::vector<std::vector<uint8_t>> &frames, uint32_t start_us,
-                                        uint32_t gap_us) {
+                                        uint32_t gap_us, uint32_t char_us = CHAR_115200_US) {
   std::vector<uint32_t> at;
   uint32_t t = start_us;
   for (const auto &f : frames) {
     for (size_t i = 0; i < f.size(); i++) {
-      t += CHAR_115200_US;
+      t += char_us;
       at.push_back(t);
     }
     t += gap_us;
@@ -852,15 +853,24 @@ static std::vector<uint32_t> in_bursts(const std::vector<uint32_t> &at, size_t t
 }
 
 // Hands the bytes of `frames` to `a` at the times in `shown` and polls the pipe on every loop pass until all is out.
+// `pass_us` is the time between two passes, or a function that gives it before each.
+template<typename PassUs = uint32_t>
 static void play(UARTBridgePipe &pipe, WireUart &a, WireUart &b, const std::vector<std::vector<uint8_t>> &frames,
-                 const std::vector<uint32_t> &shown, uint32_t pass_us = PASS_US) {
+                 const std::vector<uint32_t> &shown, PassUs pass_us = PASS_US) {
   std::vector<uint8_t> bytes;
   for (const auto &f : frames) {
     bytes.insert(bytes.end(), f.begin(), f.end());
   }
   size_t next = 0;
+  const auto next_pass_us = [&pass_us]() -> uint32_t {
+    if constexpr (std::is_invocable_v<PassUs>) {
+      return pass_us();
+    } else {
+      return pass_us;
+    }
+  };
   // 100 ms after the last byte everything is out.
-  for (uint32_t now = 0; now < shown.back() + 100000; now += pass_us) {
+  for (uint32_t now = 0; now < shown.back() + 100000; now += next_pass_us()) {
     for (; next < bytes.size() && shown[next] <= now; next++) {
       a.rx.push_back(bytes[next]);
     }
@@ -944,24 +954,12 @@ TEST(UARTBridge, FramesAtTheModbusGapStayApartAtTwelveHundredBaud) {
     const uint8_t before = FastLoopRequests::count();
     Link<> link(1200, 1200, FROM_WIRE | TO_WIRE, UARTBridgePipe::BLOCK_SIZE);
     auto &[a, b, pipe] = link;
-    std::vector<uint32_t> at;
-    uint32_t t = offset;
-    for (size_t i = 0; i < first.size() + second.size(); i++) {
-      t += CHAR_1200_US + (i == first.size() ? 29169 : 0);
-      at.push_back(t);
-    }
-    std::vector<uint8_t> bytes(first);
-    bytes.insert(bytes.end(), second.begin(), second.end());
-    size_t next = 0;
-    for (uint32_t now = 0; now<at.back() + 200000; now += FastLoopRequests::count()> before ? PASS_US : SLOW_PASS_US) {
-      for (; next < bytes.size() && at[next] <= now; next++) {
-        a.rx.push_back(bytes[next]);
-      }
-      b.clock_us = now;
-      poll_at(pipe, now);
-    }
+    play(pipe, a, b, {first, second}, line_times({first, second}, offset, 29169, CHAR_1200_US),
+         [before] { return FastLoopRequests::count() > before ? PASS_US : SLOW_PASS_US; });
     EXPECT_EQ(sizes(b.writes), (std::vector<size_t>{8, 8}));
-    EXPECT_EQ(b.joined(), bytes);
+    std::vector<uint8_t> both(first);
+    both.insert(both.end(), second.begin(), second.end());
+    EXPECT_EQ(b.joined(), both);
   }
 }
 
@@ -1164,14 +1162,22 @@ TEST(UARTBridge, BothWaysAtOnceLoseNothingOnLinesThatCannotReportTheirRoom) {
   EXPECT_LE(std::max(a_end, b_end) - std::min(a_end, b_end), a.char_us);
 }
 
-TEST(UARTBridge, TwoVirtualEndsNeedNoLoop) {
+// A bridge between two virtual ends, set up. Each pipe writes a pushed block straight through, so neither has a buffer.
+struct VirtualBridge {
+  VirtualBridge() {
+    this->bridge.set_virtual(0, &this->a);
+    this->bridge.set_virtual(1, &this->b);
+    this->bridge.setup();
+  }
+
   VirtualEnd a;
   VirtualEnd b;
-  // Each pipe writes a pushed block straight through, so neither has a buffer.
-  UARTBridge bridge(&a, &b, nullptr, nullptr);
-  bridge.set_virtual(0, &a);
-  bridge.set_virtual(1, &b);
-  bridge.setup();
+  UARTBridge bridge{&a, &b, nullptr, nullptr};
+};
+
+TEST(UARTBridge, TwoVirtualEndsNeedNoLoop) {
+  VirtualBridge link;
+  auto &[a, b, bridge] = link;
   EXPECT_TRUE(bridge.is_idle());
   const auto request = frame(8);
   a.inject_rx(request.data(), request.size());
@@ -1184,13 +1190,9 @@ TEST(UARTBridge, TwoVirtualEndsNeedNoLoop) {
 }
 
 TEST(UARTBridge, PushForAVirtualDestinationThatIsNotConnectedIsDropped) {
-  VirtualEnd a;
-  VirtualEnd b;
+  VirtualBridge link;
+  auto &[a, b, bridge] = link;
   b.connected = false;
-  UARTBridge bridge(&a, &b, nullptr, nullptr);
-  bridge.set_virtual(0, &a);
-  bridge.set_virtual(1, &b);
-  bridge.setup();
   const auto request = frame(8);
   a.inject_rx(request.data(), request.size());
   EXPECT_TRUE(b.writes.empty());
