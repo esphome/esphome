@@ -47,6 +47,37 @@ TEST(ProtoRepeatedFieldCount, SizesEveryArrayOfAServiceArgument) {
   EXPECT_EQ(arg.string_array[0], "a");
   EXPECT_EQ(arg.string_array[1], "bc");
 }
+
+// A list of sub messages that hold lists of their own: the outer list and every inner list are sized exactly
+TEST(ProtoRepeatedFieldCount, SizesNestedListsOfAServiceRequest) {
+  // key, then two arguments: {bool_array: [true], string_array: ["x", "yz"]} and {int_array: [5, 6, 7]}
+  static const uint8_t REQUEST[] = {0x0D, 0x01, 0x00, 0x00, 0x00,                                    //
+                                    0x12, 0x09, 0x30, 0x01, 0x4A, 0x01, 'x',  0x4A, 0x02, 'y', 'z',  //
+                                    0x12, 0x06, 0x38, 0x0A, 0x38, 0x0C, 0x38, 0x0E};
+  ExecuteServiceRequest req;
+  req.decode(REQUEST, sizeof(REQUEST));
+  EXPECT_EQ(req.key, 1u);
+  ASSERT_EQ(req.args.size(), 2u);
+  EXPECT_EQ(req.args.capacity(), 2u);
+
+  const auto &first = req.args[0];
+  ASSERT_EQ(first.bool_array.size(), 1u);
+  EXPECT_EQ(first.bool_array.capacity(), 1u);
+  EXPECT_TRUE(first.bool_array[0]);
+  ASSERT_EQ(first.string_array.size(), 2u);
+  EXPECT_EQ(first.string_array.capacity(), 2u);
+  EXPECT_EQ(first.string_array[0], "x");
+  EXPECT_EQ(first.string_array[1], "yz");
+  EXPECT_EQ(first.int_array.capacity(), 0u);
+
+  const auto &second = req.args[1];
+  ASSERT_EQ(second.int_array.size(), 3u);
+  EXPECT_EQ(second.int_array.capacity(), 3u);
+  EXPECT_EQ(second.int_array[0], 5);
+  EXPECT_EQ(second.int_array[1], 6);
+  EXPECT_EQ(second.int_array[2], 7);
+  EXPECT_EQ(second.string_array.capacity(), 0u);
+}
 #endif
 
 }  // namespace esphome::api::testing
