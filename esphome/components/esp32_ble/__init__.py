@@ -26,6 +26,7 @@ from esphome.components.esp32 import (
     idf_private_headers_supported,
     idf_version,
     request_bluetooth,
+    set_idf_task_stack_default,
 )
 from esphome.components.esp32.const import VARIANT_ESP32C2
 from esphome.components.esp32_hosted import DOMAIN as ESP32_HOSTED_DOMAIN
@@ -585,6 +586,9 @@ def final_validation(config: ConfigType) -> None:
     # See: https://github.com/espressif/esp-idf/issues/17724
     add_idf_sdkconfig_option("CONFIG_BT_GATTS_ENABLE", has_ble_server or has_ble_client)
     add_idf_sdkconfig_option("CONFIG_BT_GATTC_ENABLE", has_ble_client)
+    # Bluedroid's Kconfig defaults; esp32_ble_tracker raises BTU
+    set_idf_task_stack_default("CONFIG_BT_BTC_TASK_STACK_SIZE", 3072)
+    set_idf_task_stack_default("CONFIG_BT_BTU_TASK_STACK_SIZE", 4352)
 
     # Handle max_connections: check for deprecated location in esp32_ble_tracker
     max_connections = config.get(CONF_MAX_CONNECTIONS, DEFAULT_MAX_CONNECTIONS)

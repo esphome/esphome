@@ -747,6 +747,10 @@ def set_core_data(config):
         )
 
     core_key_esp32[KEY_IDF_VERSION] = idf_ver
+    # Kept here so components can read it before to_code applies sdkconfig_options
+    core_key_esp32[KEY_LIBC_NEWLIB] = (
+        _sdkconfig_bool(conf[CONF_SDKCONFIG_OPTIONS], "CONFIG_LIBC_NEWLIB") is True
+    )
     core_key_esp32[KEY_BOARD] = config[CONF_BOARD]
     core_key_esp32[KEY_FLASH_SIZE] = config[CONF_FLASH_SIZE]
     core_key_esp32[KEY_VARIANT] = variant
@@ -2316,6 +2320,7 @@ KEY_USB_SERIAL_JTAG_SECONDARY_REQUIRED = "usb_serial_jtag_secondary_required"
 KEY_FATFS_REQUIRED = "fatfs_required"
 KEY_ADC_ONESHOT_IRAM_REQUIRED = "adc_oneshot_iram_required"
 KEY_LIBC_PICOLIBC_NEWLIB_COMPAT_REQUIRED = "libc_picolibc_newlib_compat_required"
+KEY_LIBC_NEWLIB = "libc_newlib"
 
 
 def require_vfs_select() -> None:
@@ -2994,6 +2999,40 @@ async def _set_libc_picolibc_newlib_compat() -> None:
         option,
         CORE.data[KEY_ESP32].get(KEY_LIBC_PICOLIBC_NEWLIB_COMPAT_REQUIRED, False),
     )
+
+
+# Kconfig defaults (IDF 6.0 and 6.1) of the system tasks that get TASK_EXTRA_STACK_SIZE
+_EXTRA_STACK_TASK_DEFAULTS = {
+    "CONFIG_ESP_SYSTEM_EVENT_TASK_STACK_SIZE": 2304,
+    "CONFIG_LWIP_TCPIP_TASK_STACK_SIZE": 3072,
+    "CONFIG_ESP_TIMER_TASK_STACK_SIZE": 3584,
+}
+
+
+def picolibc_task_stack_trim() -> int:
+    """Bytes to take off a Kconfig stack size that IDF adds TASK_EXTRA_STACK_SIZE to.
+
+    IDF 6 still adds newlib's 512 B printf allowance (esp_task.h) on picolibc, which
+    needs less; remove once IDF drops it there.
+    """
+    if idf_version() < cv.Version(6, 0, 0) or CORE.data[KEY_ESP32][KEY_LIBC_NEWLIB]:
+        return 0
+    return 512
+
+
+def set_idf_task_stack_default(name: str, kconfig_default: int) -> None:
+    """Default a task stack Kconfig option to its Kconfig default less the picolibc trim."""
+    if trim := picolibc_task_stack_trim():
+        set_idf_sdkconfig_default(name, kconfig_default - trim)
+
+
+def _trim_picolibc_task_stacks() -> None:
+    """Lower the system task stacks by the newlib allowance on picolibc builds."""
+    if picolibc_task_stack_trim():
+        # core.cpp fails the build if the trim no longer matches IDF
+        cg.add_define("USE_ESP32_PICOLIBC_STACK_TRIM")
+        for name, size in _EXTRA_STACK_TASK_DEFAULTS.items():
+            set_idf_task_stack_default(name, size)
 
 
 @coroutine_with_priority(CoroPriority.FINAL)
@@ -4185,6 +4224,7 @@ async def to_code(config):
 
     for name, value in conf[CONF_SDKCONFIG_OPTIONS].items():
         add_idf_sdkconfig_option(name, RawSdkconfigValue(value))
+    _trim_picolibc_task_stacks()
     # A bundle forced on through sdkconfig_options is a request like any other,
     # so it still gets the CMN variant pinned.
     if conf[CONF_SDKCONFIG_OPTIONS].get("CONFIG_MBEDTLS_CERTIFICATE_BUNDLE") == "y":
