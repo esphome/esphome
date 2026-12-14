@@ -74,6 +74,7 @@ from helpers import (
     CPP_FILE_EXTENSIONS,
     ESPHOME_COMPONENTS_PATH,
     ESPHOME_TESTS_COMPONENTS_PATH,
+    INTEGRATION_TEST_DURATIONS_FILE,
     INTEGRATION_TESTS_PATH,
     PYTHON_FILE_EXTENSIONS,
     all_integration_test_files,
@@ -131,6 +132,8 @@ INTEGRATION_TESTS_TRIGGER_FILES = frozenset(
         "esphome/framework_helpers.py",
         "esphome/host/toolchain.py",
         "esphome/platformio/library.py",
+        # Moves tests between ccache slices; the full run saves the new layout
+        INTEGRATION_TEST_DURATIONS_FILE,
     }
 )
 
@@ -141,7 +144,8 @@ def _full_run_layout(
     """The full run's buckets; bucket i saves ccache slice i.
 
     Recorded files go first, so a test file a pull request adds cannot move
-    them to another slice.
+    them to another slice; recorded files a pull request deletes stay in as
+    placeholders for the same reason.
     """
     total = sum(weights[f] for f in files)
     count = max(
@@ -189,8 +193,8 @@ def _compute_integration_test_buckets(
         if durations
         else INTEGRATION_TESTS_TARGET_BUCKET_WEIGHT
     )
-    weights = {f: durations.get(f, default) for f in all_files}
-    layout = _full_run_layout(all_files, weights, set(durations))
+    weights = {f: durations.get(f, default) for f in {*all_files, *durations}}
+    layout = _full_run_layout(sorted(weights), weights, set(durations))
     slice_of = {f: i for i, part in enumerate(layout) for f in part}
     by_slice: dict[int, list[str]] = {}
     for f in files:

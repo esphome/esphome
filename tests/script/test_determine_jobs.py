@@ -748,6 +748,18 @@ def test_compute_integration_test_buckets_new_file_keeps_recorded_slices() -> No
     assert added in after
 
 
+def test_compute_integration_test_buckets_deleted_file_keeps_recorded_slices() -> None:
+    """A recorded test file a pull request deletes stays in the layout as a
+    placeholder, so the remaining files keep their slices; it is not run."""
+    files = [f"tests/integration/test_{i:03d}.py" for i in range(40)]
+    durations = {f: 20.0 + (i % 7) * 15.0 for i, f in enumerate(files)}
+    before = _slices(_buckets(files, durations, True))
+    deleted = files[5]
+    remaining = [f for f in files if f != deleted]
+    after = _slices(_buckets(remaining, durations, True))
+    assert after == {f: before[f] for f in remaining}
+
+
 def test_compute_integration_test_buckets_run_all_with_empty_glob_disables_run() -> (
     None
 ):
