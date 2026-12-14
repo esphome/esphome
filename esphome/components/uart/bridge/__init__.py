@@ -47,10 +47,10 @@ async def to_code(config: ConfigType) -> None:
         await cg.get_variable_with_full_id(config[CONF_PEER_ID]),
     ]
     # A copy of another UART (uart.inherit_settings()) is read like that UART, not pushed.
+    sources = [_settings_source(end_id) for end_id, _ in ends]
     pushed = [
-        _settings_source(end_id) is None
-        and end_id.type.inherits_from(uart.VirtualUARTComponent)
-        for end_id, _ in ends
+        source is None and end_id.type.inherits_from(uart.VirtualUARTComponent)
+        for (end_id, _), source in zip(ends, sources, strict=True)
     ]
     # The pipe from end i to end i ^ 1 writes a pushed block straight to a virtual destination, without a buffer.
     buffers = [
@@ -66,5 +66,5 @@ async def to_code(config: ConfigType) -> None:
         if pushed[end]:
             cg.add_define("USE_UART_RX_SINK")
             cg.add(var.set_virtual(end, end_var))
-        elif not uart.is_unclocked(_settings_source(end_id) or end_id):
+        elif not uart.is_unclocked(sources[end] or end_id):
             cg.add(var.set_wire(end))
