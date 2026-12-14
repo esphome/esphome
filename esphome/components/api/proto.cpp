@@ -59,16 +59,15 @@ ProtoVarIntResult ProtoVarInt::parse_wide(const uint8_t *buffer, uint32_t len, u
 
 namespace {
 struct RepeatedFieldCounts {
-  const uint8_t *field_ids;
+  const uint16_t *tags;
   uint32_t *counts;
   uint8_t num_fields;
 };
 
 void count_field(void *self, uint32_t tag, const uint8_t * /*data*/, proto_varint_value_t /*scalar*/) {
   const auto &state = *static_cast<const RepeatedFieldCounts *>(self);
-  const uint32_t field_id = tag >> 3;
   for (uint8_t i = 0; i < state.num_fields; i++) {
-    if (progmem_read_byte(&state.field_ids[i]) == field_id) {
+    if (progmem_read_uint16(&state.tags[i]) == tag) {
       state.counts[i]++;
       return;
     }
@@ -76,10 +75,10 @@ void count_field(void *self, uint32_t tag, const uint8_t * /*data*/, proto_varin
 }
 }  // namespace
 
-void ProtoDecodableMessage::count_repeated_fields(const uint8_t *buffer, size_t length, const uint8_t *field_ids,
+void ProtoDecodableMessage::count_repeated_fields(const uint8_t *buffer, size_t length, const uint16_t *tags,
                                                   uint32_t *counts, uint8_t num_fields) {
   memset(counts, 0, num_fields * sizeof(uint32_t));
-  RepeatedFieldCounts state{field_ids, counts, num_fields};
+  RepeatedFieldCounts state{tags, counts, num_fields};
   decode_fields(&state, buffer, length, &count_field);
 }
 

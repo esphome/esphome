@@ -1541,9 +1541,11 @@ void ExecuteServiceArgument::decode_field(void *self, uint32_t tag, const uint8_
   }
 }
 void ExecuteServiceArgument::decode(const uint8_t *buffer, size_t length) {
-  static constexpr uint8_t FIELD_IDS[] PROGMEM = {6, 7, 8, 9};
+  static constexpr uint16_t TAGS[] PROGMEM = {proto_tag(6, WIRE_TYPE_VARINT), proto_tag(7, WIRE_TYPE_VARINT),
+                                              proto_tag(8, WIRE_TYPE_FIXED32),
+                                              proto_tag(9, WIRE_TYPE_LENGTH_DELIMITED)};
   uint32_t counts[4];
-  ProtoDecodableMessage::count_repeated_fields(buffer, length, FIELD_IDS, counts, 4);
+  ProtoDecodableMessage::count_repeated_fields(buffer, length, TAGS, counts, 4);
   this->bool_array.init(counts[0]);
   this->int_array.init(counts[1]);
   this->float_array.init(counts[2]);
@@ -1575,9 +1577,9 @@ void ExecuteServiceRequest::decode_field(void *self, uint32_t tag, const uint8_t
   }
 }
 void ExecuteServiceRequest::decode(const uint8_t *buffer, size_t length) {
-  static constexpr uint8_t FIELD_IDS[] PROGMEM = {2};
+  static constexpr uint16_t TAGS[] PROGMEM = {proto_tag(2, WIRE_TYPE_LENGTH_DELIMITED)};
   uint32_t counts[1];
-  ProtoDecodableMessage::count_repeated_fields(buffer, length, FIELD_IDS, counts, 1);
+  ProtoDecodableMessage::count_repeated_fields(buffer, length, TAGS, counts, 1);
   this->args.init(counts[0]);
   ProtoDecodableMessage::decode_fields(this, buffer, length, &decode_field);
 }
@@ -3158,9 +3160,9 @@ void VoiceAssistantEventResponse::decode_field(void *self, uint32_t tag, const u
   }
 }
 void VoiceAssistantEventResponse::decode(const uint8_t *buffer, size_t length) {
-  static constexpr uint8_t FIELD_IDS[] PROGMEM = {2};
+  static constexpr uint16_t TAGS[] PROGMEM = {proto_tag(2, WIRE_TYPE_LENGTH_DELIMITED)};
   uint32_t counts[1];
-  ProtoDecodableMessage::count_repeated_fields(buffer, length, FIELD_IDS, counts, 1);
+  ProtoDecodableMessage::count_repeated_fields(buffer, length, TAGS, counts, 1);
   this->data.init(counts[0]);
   ProtoDecodableMessage::decode_fields(this, buffer, length, &decode_field);
 }
@@ -3310,9 +3312,9 @@ void VoiceAssistantExternalWakeWord::decode_field(void *self, uint32_t tag, cons
   }
 }
 void VoiceAssistantExternalWakeWord::decode(const uint8_t *buffer, size_t length) {
-  static constexpr uint8_t FIELD_IDS[] PROGMEM = {3};
+  static constexpr uint16_t TAGS[] PROGMEM = {proto_tag(3, WIRE_TYPE_LENGTH_DELIMITED)};
   uint32_t counts[1];
-  ProtoDecodableMessage::count_repeated_fields(buffer, length, FIELD_IDS, counts, 1);
+  ProtoDecodableMessage::count_repeated_fields(buffer, length, TAGS, counts, 1);
   this->trained_languages.init(counts[0]);
   ProtoDecodableMessage::decode_fields(this, buffer, length, &decode_field);
 }
@@ -3329,9 +3331,9 @@ void VoiceAssistantConfigurationRequest::decode_field(void *self, uint32_t tag, 
   }
 }
 void VoiceAssistantConfigurationRequest::decode(const uint8_t *buffer, size_t length) {
-  static constexpr uint8_t FIELD_IDS[] PROGMEM = {1};
+  static constexpr uint16_t TAGS[] PROGMEM = {proto_tag(1, WIRE_TYPE_LENGTH_DELIMITED)};
   uint32_t counts[1];
-  ProtoDecodableMessage::count_repeated_fields(buffer, length, FIELD_IDS, counts, 1);
+  ProtoDecodableMessage::count_repeated_fields(buffer, length, TAGS, counts, 1);
   this->external_wake_words.init(counts[0]);
   ProtoDecodableMessage::decode_fields(this, buffer, length, &decode_field);
 }
@@ -3376,9 +3378,9 @@ void VoiceAssistantSetConfiguration::decode_field(void *self, uint32_t tag, cons
   }
 }
 void VoiceAssistantSetConfiguration::decode(const uint8_t *buffer, size_t length) {
-  static constexpr uint8_t FIELD_IDS[] PROGMEM = {1};
+  static constexpr uint16_t TAGS[] PROGMEM = {proto_tag(1, WIRE_TYPE_LENGTH_DELIMITED)};
   uint32_t counts[1];
-  ProtoDecodableMessage::count_repeated_fields(buffer, length, FIELD_IDS, counts, 1);
+  ProtoDecodableMessage::count_repeated_fields(buffer, length, TAGS, counts, 1);
   this->active_wake_words.init(counts[0]);
   ProtoDecodableMessage::decode_fields(this, buffer, length, &decode_field);
 }

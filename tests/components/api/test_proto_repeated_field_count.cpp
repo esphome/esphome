@@ -8,13 +8,14 @@
 namespace esphome::api::testing {
 
 // Field 6 varint, field 9 string, field 8 fixed32, field 6 varint, field 9 string, unknown field 15 varint
-static const uint8_t MIXED[] = {0x30, 0x01, 0x4A, 0x01, 'a',  0x45, 0x00, 0x00, 0x80,
-                                0x3F, 0x30, 0x00, 0x4A, 0x02, 'b',  'c',  0x78, 0x05};
+static constexpr uint8_t MIXED[] = {0x30, 0x01, 0x4A, 0x01, 'a',  0x45, 0x00, 0x00, 0x80,
+                                    0x3F, 0x30, 0x00, 0x4A, 0x02, 'b',  'c',  0x78, 0x05};
 
 TEST(ProtoRepeatedFieldCount, CountsEveryFieldInOnePass) {
-  const uint8_t field_ids[] = {6, 7, 8, 9};
+  static constexpr uint16_t TAGS[] = {proto_tag(6, WIRE_TYPE_VARINT), proto_tag(7, WIRE_TYPE_VARINT),
+                                      proto_tag(8, WIRE_TYPE_FIXED32), proto_tag(9, WIRE_TYPE_LENGTH_DELIMITED)};
   uint32_t counts[4] = {99, 99, 99, 99};
-  ProtoDecodableMessage::count_repeated_fields(MIXED, sizeof(MIXED), field_ids, counts, 4);
+  ProtoDecodableMessage::count_repeated_fields(MIXED, sizeof(MIXED), TAGS, counts, 4);
   EXPECT_EQ(counts[0], 2u);
   EXPECT_EQ(counts[1], 0u);
   EXPECT_EQ(counts[2], 1u);
@@ -23,12 +24,21 @@ TEST(ProtoRepeatedFieldCount, CountsEveryFieldInOnePass) {
 
 TEST(ProtoRepeatedFieldCount, StopsAtTruncatedData) {
   // Field 9 claims 5 bytes but only 1 follows, so only the first field 6 counts
-  const uint8_t truncated[] = {0x30, 0x01, 0x4A, 0x05, 'a'};
-  const uint8_t field_ids[] = {6, 9};
+  static constexpr uint8_t TRUNCATED[] = {0x30, 0x01, 0x4A, 0x05, 'a'};
+  static constexpr uint16_t TAGS[] = {proto_tag(6, WIRE_TYPE_VARINT), proto_tag(9, WIRE_TYPE_LENGTH_DELIMITED)};
   uint32_t counts[2];
-  ProtoDecodableMessage::count_repeated_fields(truncated, sizeof(truncated), field_ids, counts, 2);
+  ProtoDecodableMessage::count_repeated_fields(TRUNCATED, sizeof(TRUNCATED), TAGS, counts, 2);
   EXPECT_EQ(counts[0], 1u);
   EXPECT_EQ(counts[1], 0u);
+}
+
+TEST(ProtoRepeatedFieldCount, SkipsAFieldWithTheWrongWireType) {
+  // Field 1 as a varint three times, then once as a string: only the string matches the decode, so only it counts
+  static constexpr uint8_t WRONG_TYPE[] = {0x08, 0x00, 0x08, 0x00, 0x08, 0x00, 0x0A, 0x01, 'a'};
+  static constexpr uint16_t TAGS[] = {proto_tag(1, WIRE_TYPE_LENGTH_DELIMITED)};
+  uint32_t counts[1];
+  ProtoDecodableMessage::count_repeated_fields(WRONG_TYPE, sizeof(WRONG_TYPE), TAGS, counts, 1);
+  EXPECT_EQ(counts[0], 1u);
 }
 
 #ifdef USE_API_USER_DEFINED_ACTIONS
@@ -51,9 +61,9 @@ TEST(ProtoRepeatedFieldCount, SizesEveryArrayOfAServiceArgument) {
 // A list of sub messages that hold lists of their own: the outer list and every inner list are sized exactly
 TEST(ProtoRepeatedFieldCount, SizesNestedListsOfAServiceRequest) {
   // key, then two arguments: {bool_array: [true], string_array: ["x", "yz"]} and {int_array: [5, 6, 7]}
-  static const uint8_t REQUEST[] = {0x0D, 0x01, 0x00, 0x00, 0x00,                                    //
-                                    0x12, 0x09, 0x30, 0x01, 0x4A, 0x01, 'x',  0x4A, 0x02, 'y', 'z',  //
-                                    0x12, 0x06, 0x38, 0x0A, 0x38, 0x0C, 0x38, 0x0E};
+  static constexpr uint8_t REQUEST[] = {0x0D, 0x01, 0x00, 0x00, 0x00,                                    //
+                                        0x12, 0x09, 0x30, 0x01, 0x4A, 0x01, 'x',  0x4A, 0x02, 'y', 'z',  //
+                                        0x12, 0x06, 0x38, 0x0A, 0x38, 0x0C, 0x38, 0x0E};
   ExecuteServiceRequest req;
   req.decode(REQUEST, sizeof(REQUEST));
   EXPECT_EQ(req.key, 1u);

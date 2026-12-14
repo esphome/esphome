@@ -772,9 +772,9 @@ class ProtoDecodableMessage : public ProtoMessage {
   /// own decode_field, so decodable messages carry no vtable.
   static void decode_fields(void *msg, const uint8_t *buffer, size_t length, DecodeFieldFn field);
 
-  /// Count, in one pass over \p buffer, how often each of the \p num_fields field numbers in \p field_ids appears;
-  /// \p counts[i] gets the count for \p field_ids[i], a PROGMEM table. Used to size FixedVector fields before decoding.
-  static void count_repeated_fields(const uint8_t *buffer, size_t length, const uint8_t *field_ids, uint32_t *counts,
+  /// Count, in one pass over \p buffer, how often each of the \p num_fields tags in the PROGMEM table \p tags
+  /// appears; \p counts[i] gets the count for \p tags[i]. Used to size FixedVector fields before decoding.
+  static void count_repeated_fields(const uint8_t *buffer, size_t length, const uint16_t *tags, uint32_t *counts,
                                     uint8_t num_fields);
   // The destructor stays accessible on purpose: the generated messages are aggregates that brace
   // initialise sub message members, which copies a base temporary. That trades away the compile time

@@ -373,7 +373,10 @@ def test_fixed_vector_fields_are_counted_in_one_pass() -> None:
         field.options.Extensions[pb.fixed_vector] = True
     _, cpp, _ = build_message_type(desc, {}, {"Sized": SOURCE_CLIENT})
     assert cpp.count("count_repeated_fields(") == 1
-    assert "static constexpr uint8_t FIELD_IDS[] PROGMEM = {2, 5};" in cpp
+    assert (
+        "static constexpr uint16_t TAGS[] PROGMEM = {proto_tag(2, WIRE_TYPE_VARINT), proto_tag(5, WIRE_TYPE_VARINT)};"
+        in cpp
+    )
     assert "this->first.init(counts[0]);" in cpp
     assert "this->second.init(counts[1]);" in cpp
 
