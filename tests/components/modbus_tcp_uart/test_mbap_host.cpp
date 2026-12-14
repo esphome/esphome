@@ -1,8 +1,4 @@
-#include <gtest/gtest.h>
-
-#include <cstring>
-
-#include "esphome/components/modbus_tcp_uart/mbap.h"
+#include "common.h"
 
 #ifdef USE_HOST
 

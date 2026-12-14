@@ -2,7 +2,6 @@
 
 #include <gtest/gtest.h>
 
-#include <algorithm>
 #include <cstdint>
 #include <cstring>
 #include <initializer_list>
@@ -16,6 +15,14 @@
 
 // A fake transport and test access to the link, shared by the modbus_tcp_uart host tests.
 namespace esphome::modbus_tcp_uart::testing {
+
+/// Writes unit, PDU and CRC as an RTU frame. dst holds at least pdu_len + 3 bytes. Returns the frame length.
+inline size_t write_rtu(uint8_t *dst, uint8_t unit, const uint8_t *pdu, size_t pdu_len) {
+  dst[0] = unit;
+  std::memcpy(dst + 1, pdu, pdu_len);
+  put_le16(dst + pdu_len + 1, crc16(dst, static_cast<uint16_t>(pdu_len + 1)));
+  return pdu_len + 3;
+}
 
 class Pipe : public tcp_uart::TcpUart {
  public:
@@ -108,9 +115,7 @@ class ServerLink : public TestLink {
   void answer(std::initializer_list<uint8_t> body) {
     uint8_t frame[16];
     ASSERT_LE(body.size() + 2, sizeof(frame));
-    std::copy(body.begin(), body.end(), frame);
-    put_le16(frame + body.size(), crc16(frame, body.size()));
-    this->write_array(frame, body.size() + 2);
+    this->write_array(frame, write_rtu(frame, *body.begin(), body.begin() + 1, body.size() - 1));
   }
 
   void deliver() { this->read_parent_(); }

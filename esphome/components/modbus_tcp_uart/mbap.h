@@ -95,14 +95,6 @@ inline size_t write_mbap(uint8_t *dst, uint16_t txn, uint8_t unit, const uint8_t
   return MBAP_HEADER_SIZE + pdu_len;
 }
 
-/// Writes unit, PDU and CRC as an RTU frame. dst holds at least pdu_len + 3 bytes. Returns the frame length.
-inline size_t write_rtu(uint8_t *dst, uint8_t unit, const uint8_t *pdu, size_t pdu_len) {
-  dst[0] = unit;
-  std::memcpy(dst + 1, pdu, pdu_len);
-  put_le16(dst + pdu_len + 1, crc16(dst, static_cast<uint16_t>(pdu_len + 1)));
-  return pdu_len + 3;
-}
-
 /// Length of the RTU frame at the start of buf as its function code gives it, or 0 for a code without a known length.
 /// replies: buf holds what a server sends. buf holds at least 2 bytes. A link without a modbus hub needs this copy of
 /// the modbus component's server_frame_length() and client_frame_length().

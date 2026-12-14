@@ -88,9 +88,9 @@ class ModbusTcpUartSharedPort : public ::testing::Test {
     return n == sizeof(PDU) + 3 && this->link_.read_array(request, n);
   }
   void hub_answers() {
-    uint8_t reply[] = {0x01, 0x03, 0x02, 0x12, 0x34, 0, 0};
-    put_le16(reply + 5, crc16(reply, 5));
-    this->link_.write_array(reply, sizeof(reply));
+    const uint8_t pdu[] = {0x03, 0x02, 0x12, 0x34};
+    uint8_t reply[sizeof(pdu) + 3];
+    this->link_.write_array(reply, write_rtu(reply, 0x01, pdu, sizeof(pdu)));
     this->passes(1);
   }
   // The transaction id of the reply the client received within 200 ms, or -1.
