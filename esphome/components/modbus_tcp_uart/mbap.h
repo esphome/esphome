@@ -123,7 +123,7 @@ inline Take take_rtu(const uint8_t *buf, size_t len, bool replies, size_t *frame
     *frame_len = want;
     return Take::TAKE_FRAME;
   }
-  *frame_len = modbus_base::helpers::find_frame_end_by_crc(buf, len, modbus_base::MIN_FRAME_SIZE, true);
+  *frame_len = modbus_base::helpers::find_frame_end_by_crc(buf, len, modbus_base::helpers::CrcMatch::CRC_MATCH_LAST);
   if (*frame_len != 0) {
     return Take::TAKE_FRAME;
   }

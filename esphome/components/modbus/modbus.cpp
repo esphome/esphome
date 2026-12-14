@@ -248,7 +248,7 @@ bool Modbus::parse_modbus_server_frame_() {
   uint8_t function_code = this->rx_buffer_[1];
 
   if (helpers::is_function_code_unknown_length(function_code)) {
-    frame_length = helpers::find_frame_end_by_crc(this->rx_buffer_.data(), size, frame_length, false);
+    frame_length = helpers::find_frame_end_by_crc(this->rx_buffer_.data(), size, helpers::CrcMatch::CRC_MATCH_FIRST);
     if (frame_length == 0)
       return size < MAX_FRAME_SIZE;  // Continue to parse until we hit max size
     ESP_LOGD(TAG, "Unknown-length function %02X found", function_code);
@@ -279,7 +279,7 @@ bool ModbusServerHub::parse_modbus_client_frame_() {
   uint8_t function_code = this->rx_buffer_[1];
 
   if (helpers::is_function_code_unknown_length(function_code)) {
-    frame_length = helpers::find_frame_end_by_crc(this->rx_buffer_.data(), size, frame_length, false);
+    frame_length = helpers::find_frame_end_by_crc(this->rx_buffer_.data(), size, helpers::CrcMatch::CRC_MATCH_FIRST);
     if (frame_length == 0)
       return size < MAX_FRAME_SIZE;  // Continue to parse until we hit max size
     ESP_LOGD(TAG, "Unknown-length function %02X found", function_code);

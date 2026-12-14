@@ -867,19 +867,19 @@ TEST(ModbusFindFrameEndByCrc, FirstOrLastMatch) {
   const uint8_t frame[] = {0x02, 0x49, 0x02, 0xAA, 0xBB, 0xD4, 0x8F, 0x00, 0x00};
   struct Row {
     size_t size;
-    bool last_match;
+    CrcMatch match;
     uint16_t length;
   };
   const Row rows[] = {
-      {sizeof(frame), false, 7},
-      {sizeof(frame), true, 9},
-      {6, false, 0},  // the CRC is not in yet
-      {6, true, 0},
-      {3, false, 0},  // shorter than the shortest frame
+      {sizeof(frame), CrcMatch::CRC_MATCH_FIRST, 7},
+      {sizeof(frame), CrcMatch::CRC_MATCH_LAST, 9},
+      {6, CrcMatch::CRC_MATCH_FIRST, 0},  // the CRC is not in yet
+      {6, CrcMatch::CRC_MATCH_LAST, 0},
+      {3, CrcMatch::CRC_MATCH_FIRST, 0},  // shorter than the shortest frame
   };
   for (const Row &row : rows) {
-    EXPECT_EQ(find_frame_end_by_crc(frame, row.size, MIN_FRAME_SIZE, row.last_match), row.length)
-        << "size " << row.size << " last " << row.last_match;
+    EXPECT_EQ(find_frame_end_by_crc(frame, row.size, row.match), row.length)
+        << "size " << row.size << " last " << (row.match == CrcMatch::CRC_MATCH_LAST);
   }
 }
 
