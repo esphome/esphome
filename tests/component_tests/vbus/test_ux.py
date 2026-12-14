@@ -17,16 +17,15 @@ def test_controller_address_defaults_preserve_explicit_addresses(
 ) -> None:
     source = {"transactions": {"controller": {"model": "deltasol_cs_plus"}}}
     if explicit:
-        source.update(destination=8721, source=32)
+        source.update(grant_source=8721, source=32)
     result = vbus.TRANSMIT_SCHEMA(source)
-    assert result["destination"] == 8721
+    assert result["grant_source"] == 8721
     assert result["source"] == 32
 
 
-def test_generic_tx_still_requires_an_explicit_destination() -> None:
-    with pytest.raises(cv.Invalid, match="Set destination for generic TX"):
-        vbus.TRANSMIT_SCHEMA({})
-    assert vbus.TRANSMIT_SCHEMA({"destination": 16913})["destination"] == 16913
+def test_generic_tx_does_not_inherit_the_cs_plus_grant_filter() -> None:
+    assert "grant_source" not in vbus.TRANSMIT_SCHEMA({})
+    assert vbus.TRANSMIT_SCHEMA({"grant_source": 0x4211})["grant_source"] == 0x4211
 
 
 def test_short_and_nested_controller_generate_the_same_operations(
@@ -44,7 +43,7 @@ def test_short_and_nested_controller_generate_the_same_operations(
     CORE.reset()
     after = generate_main(shortened)
     for call in [
-        "set_destination(8721)",
+        "set_grant_source(8721)",
         "set_source(32)",
         "vbus::ResolDeltaSolCSPlus(controller_bus,",
         "add_on_snapshot_callback(",

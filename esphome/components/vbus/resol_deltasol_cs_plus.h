@@ -80,6 +80,7 @@ class ResolDeltaSolCSPlus final : public PollingComponent, public VBusListener {
   Phase phase_{Phase::PHASE_IDLE};
   bool attempted_{false};
   bool profile_ok_{false};
+  bool clock_valid_{false};
   bool has_snapshot_{false};
   bool resumed_{false};
   bool stopped_{false};

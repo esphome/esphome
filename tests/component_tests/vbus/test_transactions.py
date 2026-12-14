@@ -94,7 +94,7 @@ def test_manager_is_not_generated_without_transactions(
     assert "VBusTransactions" not in code
 
 
-@pytest.mark.parametrize("settings", ["", "transmit:\n    destination: 0x2211"])
+@pytest.mark.parametrize("settings", ["", "transmit: {}"])
 def test_value_actions_require_transactions_on_the_referenced_hub(
     settings: str, tmp_path: Path
 ) -> None:
