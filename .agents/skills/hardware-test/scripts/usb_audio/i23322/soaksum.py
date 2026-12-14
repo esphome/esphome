@@ -13,20 +13,19 @@ driver) are printed only.
 
 from itertools import pairwise
 from pathlib import Path
-import re
 import sys
 
 sys.path.insert(0, str(Path(__file__).parent))
-from devlog import lines, session_gaps  # noqa: E402
+from devlog import counter_resets, dbg_samples, lines, session_gaps  # noqa: E402
 
 dev = [text for _, text in lines(sys.argv[1])]
-spk = [
-    {k: int(v) for k, v in re.findall(r"(\w+)=(-?\d+)", t)}
-    for t in dev
-    if "DBG state=" in t
-]
+spk = dbg_samples(dev)
+resets = counter_resets(spk)
+gaps = session_gaps(dev)
 if not spk:
-    sys.exit("no DBG state lines: is this an instrument.py build?")
+    sys.exit(
+        f"no DBG state lines: is this an instrument.py build? (apilogcap reconnect markers {gaps})"
+    )
 print(
     f"samples={len(spk)} buffer={spk[0]['buffer']} max ring_bytes={max(d['ring_bytes'] for d in spk)} "
     f"max ring_max={max(d['ring_max'] for d in spk)}"
@@ -65,7 +64,8 @@ if deltas := sorted(
 last = spk[-1]
 if "wr_timeout" not in last:
     sys.exit(
-        "no wr_timeout in the DBG line: rebuild with the current instrument.py (wr_fail counted timeouts)"
+        "no wr_timeout in the DBG line: rebuild with the current instrument.py (wr_fail counted timeouts); "
+        f"counter resets {resets}, capture gaps {gaps}"
     )
 print(
     f"wr_ok={last['wr_ok']} wr_fail={last['wr_fail']} wr_timeout={last['wr_timeout']} (retried, not a failure) "
@@ -83,12 +83,6 @@ print(
     f"max over_open at a dump: {max(d['over_open_us'] for d in spk) / 1000:.1f} ms; "
     f"seconds with ring_bytes > buffer: {over}"
 )
-# counters are cumulative since boot: one going down means a reboot reset them
-resets = sum(
-    any(b[k] < a[k] for k in ("taken", "wr_ok", "wr_fail", "parks"))
-    for a, b in pairwise(spk)
-)
-gaps = session_gaps(sys.argv[1])
 print(f"counter resets: {resets}, apilogcap reconnect markers: {gaps}")
 if stalled or last["wr_fail"] or over or resets or gaps:
     sys.exit(

@@ -4,8 +4,9 @@ usage: presssum.py DEVLOG (an apilogcap.py capture of an instrument.py build)
 
 START held and applied (ms, loops, finish in batch), START dropped by a later stop, FINISH seen (state), finish
 completed, settle replays, and whether transfers were still being taken 2 to 3 s later (playback resumed).
-Exits non-zero when a press stalled, has no verdict (flowing=?), a Held finish helper task was not created or the
-capture has an apilogcap reconnect marker (presses may be missing).
+Exits non-zero when a press stalled, has no verdict (flowing=?), a Held finish helper task was not created, or the
+capture has an apilogcap reconnect marker or a DBG counter that went down (a gap or reboot: presses may be missing).
+Every failure names the gaps and resets found.
 """
 
 from pathlib import Path
@@ -13,9 +14,10 @@ import re
 import sys
 
 sys.path.insert(0, str(Path(__file__).parent))
-from devlog import lines, session_gaps  # noqa: E402
+from devlog import gap_note, lines  # noqa: E402
 
 L = list(lines(sys.argv[1]))
+gaps, note = gap_note([text for _, text in L])
 rows: dict[str, list[tuple[list[str], bool | None, list[str]]]] = {}
 no_helper = 0
 for i, (t0, text) in enumerate(L):
@@ -52,7 +54,7 @@ for i, (t0, text) in enumerate(L):
     flowing = late[-1] > late[-2] if len(late) >= 2 else None
     rows.setdefault(m[1], []).append((notes, flowing, [s for _, _, s in taken]))
 if not rows:
-    sys.exit("no uacase press markers in the capture")
+    sys.exit(f"no uacase press markers in the capture; {note}")
 stalled = unknown = 0
 for kind, rs in rows.items():
     print(
@@ -70,12 +72,9 @@ fails = [
         (stalled, "presses with playback not flowing 2-3 s later"),
         (unknown, "presses with no verdict (too few DBG samples)"),
         (no_helper, "Held finish presses whose helper task was not created"),
-        (
-            session_gaps(sys.argv[1]),
-            "APILOGCAP SESSION LOST/CONNECT FAILED markers (capture gap)",
-        ),
+        (gaps, "capture gaps or counter resets"),
     )
     if n
 ]
 if fails:
-    sys.exit("; ".join(fails))
+    sys.exit(f"{'; '.join(fails)}; {note}")

@@ -63,6 +63,7 @@ while [ $# -gt 1 ]; do
   shift
 done
 TOT=$(grep -a TOTALS "$LABEL-proxy.log" | tail -1); BAD=0
+[ -n "$TOT" ] || { echo "== $LABEL FAIL: no TOTALS line"; BAD=1; }
 for F in $NEED; do
   K=${F%%:*} N=1; [ "$K" != "$F" ] && N=${F#*:}
   V=$(echo "$TOT" | sed -nE "s/.* $K=([0-9]+).*/\1/p")
@@ -74,7 +75,11 @@ grep -aqE "FATAL|Traceback" "$LABEL-proxy.log" && { echo "== $LABEL FAIL: proxy 
 # Datagrams or connections the relay lost on its own; no fault option causes these.
 for K in udp_send_err udp_d2c_err; do
   V=$(echo "$TOT" | sed -nE "s/.* $K=([0-9]+).*/\1/p")
-  [ "${V:-0}" -gt 0 ] && { echo "== $LABEL FAIL: relay lost data ($K=$V)"; BAD=1; }
+  if [ -z "$V" ]; then
+    [ -n "$TOT" ] && { echo "== $LABEL FAIL: no $K in the TOTALS line"; BAD=1; }
+  elif [ "$V" -gt 0 ]; then
+    echo "== $LABEL FAIL: relay lost data ($K=$V)"; BAD=1
+  fi
 done
 grep -aqE "datagram lost|upstream connect failed|reply reader stopped" "$LABEL-proxy.log" &&
   { echo "== $LABEL FAIL: relay error (datagram lost, upstream connect failed or reply reader stopped)"; BAD=1; }
