@@ -50,13 +50,6 @@ class UpdateEntity : public EntityBase {
   void perform() { this->perform(false); }
   virtual void perform(bool force) = 0;
   virtual void check() = 0;
-  /// Whether a check must keep the release notes: MQTT, an automation or an API client that does not check update
-  /// manifests reads them. Main loop only.
-#ifdef USE_UPDATE_SUMMARY
-  static bool summary_needed() { return true; }
-#else
-  static bool summary_needed();
-#endif
 #ifdef USE_UPDATE_CLIENT_CHECK
   /// Main loop: an API client's answer to a manifest check; ignored unless this entity waits for one
   virtual void on_client_check(const ClientCheckResult &result) {}

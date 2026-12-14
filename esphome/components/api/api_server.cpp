@@ -934,11 +934,15 @@ uint8_t APIServer::update_checker_order(const APIConnection *conn) const {
 }
 
 bool APIServer::update_summary_needed() const {
+#ifdef USE_UPDATE_SUMMARY
+  return true;
+#else
   for (const auto &client : this->active_clients()) {
     if (client->flags_.authenticated && !client->flags_.update_checks)  // a checker gets them from its own check
       return true;
   }
   return false;
+#endif
 }
 #endif
 

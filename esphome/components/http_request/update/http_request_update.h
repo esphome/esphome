@@ -26,7 +26,7 @@ struct TaskResult {
   update::UpdateInfo info;
   const LogString *error_str{nullptr};  // set on failure, nullptr on success
   bool owns_source_url{false};          // the check holds the buffer until it ends, see begin_check_()
-  bool keep_summary{false};             // decided on the main loop, see UpdateEntity::summary_needed()
+  bool keep_summary{false};             // decided on the main loop by summary_needed()
 };
 
 class HttpRequestUpdate final : public update::UpdateEntity,
@@ -78,7 +78,8 @@ class HttpRequestUpdate final : public update::UpdateEntity,
   static constexpr uint32_t INITIAL_CHECK_INTERVAL_ID = 0;
 #ifdef USE_UPDATE_CLIENT_CHECK
   static constexpr uint32_t CLIENT_CHECK_ID = 1;  // no answer: ask the next checker, then download the manifest
-  static constexpr uint8_t ALL_CHECKERS_ASKED = UINT8_MAX;
+  static constexpr uint8_t CLIENT_CHECK_NOTES_ONLY = 0x80;  // in client_check_asked_: a timeout asks no one else
+  static constexpr uint8_t ALL_CHECKERS_ASKED = 0x7F;
 #endif
   void release_source_url_();
   /// One attempt of the initial check, every INITIAL_CHECK_INTERVAL_MS until the network is up
@@ -105,8 +106,8 @@ class HttpRequestUpdate final : public update::UpdateEntity,
     return running;
   }
 #ifdef USE_UPDATE_CLIENT_CHECK
-  /// Asks a client to check the manifest; false when no client checks manifests
-  bool ask_client_();
+  /// Asks the first update checker after the first `asked` ones to check the manifest; false when none took it
+  bool ask_checker_(uint8_t asked);
   /// Waits for a client's answer; after the delay asks the next checker, or downloads the manifest
   void wait_for_answer_(uint32_t delay_ms);
   void client_check_timed_out_();
@@ -115,7 +116,6 @@ class HttpRequestUpdate final : public update::UpdateEntity,
   bool source_url_owned_{false};  // source_url_ was copied by a run-time setter; sits in the padding above
 #ifdef USE_UPDATE_CLIENT_CHECK
   uint8_t client_check_asked_{0};  // checkers asked for the pending check, 0 when none is pending
-  bool checked_{false};            // a check succeeded since boot
 #endif
   const char *source_url_{nullptr};
 };

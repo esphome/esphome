@@ -1930,7 +1930,7 @@ bool APIConnection::send_update_check_request(update::UpdateEntity *update, cons
   msg.key = update->get_entity_key();
   msg.manifest_url = StringRef(manifest_url);
   msg.chip_family = PROGMEM_STRING_REF(ESPHOME_VARIANT);
-  msg.want_summary = update::UpdateEntity::summary_needed();
+  msg.want_summary = this->parent_->update_summary_needed();
 #ifdef USE_DEVICES
   msg.device_id = update->get_device_id();
 #endif
@@ -1996,14 +1996,11 @@ bool APIConnection::send_hello_response_(const HelloRequest &msg) {
   }
 #endif
 
-#ifdef USE_UPDATE_CLIENT_CHECK
-  // After the hello reply, which the client reads first
   const bool sent = this->send_message(resp);
-  this->ask_update_checks_();
-  return sent;
-#else
-  return this->send_message(resp);
+#ifdef USE_UPDATE_CLIENT_CHECK
+  this->ask_update_checks_();  // after the hello reply, which the client reads first
 #endif
+  return sent;
 }
 
 bool APIConnection::send_ping_response_() {

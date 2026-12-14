@@ -259,8 +259,9 @@ class APIConnection final : public APIServerConnectionBase {
 #endif
 #ifdef USE_UPDATE_CLIENT_CHECK
   void on_update_check_result_request(const UpdateCheckResultRequest &msg);
-  /// An authenticated client whose hello set CLIENT_FEATURE_UPDATE_CHECKS checks update manifests for the device
-  bool is_update_checker() const { return this->flags_.update_checks && this->flags_.authenticated; }
+  /// A client whose hello set CLIENT_FEATURE_UPDATE_CHECKS checks update manifests for the device; the hello
+  /// authenticates it
+  bool is_update_checker() const { return this->flags_.update_checks; }
   /// Asks this client to check the entity's manifest; false when the message could not be sent
   bool send_update_check_request(update::UpdateEntity *update, const char *manifest_url);
 #endif

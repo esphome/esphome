@@ -34,6 +34,17 @@ static constexpr uint8_t INITIAL_CHECK_MAX_ATTEMPTS = 6;
 static constexpr uint32_t CLIENT_CHECK_TIMEOUT_MS = 60000;
 #endif
 
+// Whether a check keeps the release notes, see APIServer::update_summary_needed()
+static bool summary_needed() {
+#ifdef USE_UPDATE_CLIENT_CHECK
+  return api::global_api_server->update_summary_needed();
+#elif defined(USE_UPDATE_SUMMARY)
+  return true;
+#else
+  return false;
+#endif
+}
+
 // Completes a manifest's fields: the firmware URL relative to the manifest, and this build's version
 static void finish_info(update::UpdateInfo &info, const char *source_url) {
   const char *url = info.firmware_url.c_str();
@@ -79,7 +90,7 @@ void HttpRequestUpdate::initial_check_() {
     return;
   }
 #ifdef USE_UPDATE_CLIENT_CHECK
-  if (this->check_running_() || this->checked_ || (!last && this->ask_client_())) {
+  if (this->check_running_() || this->state_ != update::UPDATE_STATE_UNKNOWN || (!last && this->ask_checker_(0))) {
     this->cancel_interval(INITIAL_CHECK_INTERVAL_ID);
     return;
   }
@@ -156,19 +167,19 @@ void HttpRequestUpdate::update() {
     return;
   }
 #ifdef USE_UPDATE_CLIENT_CHECK
-  if (this->ask_client_())
+  if (this->ask_checker_(0))
     return;
 #endif
   this->fetch_();
 }
 
 #ifdef USE_UPDATE_CLIENT_CHECK
-bool HttpRequestUpdate::ask_client_() {
+bool HttpRequestUpdate::ask_checker_(uint8_t asked) {
   // A client checks the manifest, which saves this device the memory of an HTTPS download. Its answer goes to the
   // entity by key, which skips internal entities.
   if (this->is_internal())
     return false;
-  this->client_check_asked_ = api::global_api_server->request_update_check(this, this->source_url_, 0);
+  this->client_check_asked_ = api::global_api_server->request_update_check(this, this->source_url_, asked);
   if (this->client_check_asked_ == 0)
     return false;
   this->wait_for_answer_(CLIENT_CHECK_TIMEOUT_MS);
@@ -176,11 +187,12 @@ bool HttpRequestUpdate::ask_client_() {
 }
 
 const char *HttpRequestUpdate::begin_client_check(uint8_t asked) {
-  // With an update available the new checker is asked too, so it has the release notes after a restart
-  if ((this->checked_ && this->state_ != update::UPDATE_STATE_AVAILABLE) || this->is_internal() ||
-      this->check_running_())
+  // Not checked since boot, or an update available, so a restarted client gets the release notes back
+  if ((this->state_ != update::UPDATE_STATE_UNKNOWN && this->state_ != update::UPDATE_STATE_AVAILABLE) ||
+      this->get_update_interval() == SCHEDULER_DONT_RUN || this->is_internal() || this->check_running_())
     return nullptr;
-  this->client_check_asked_ = asked;
+  // With the state known this only asks for the notes again: no answer is no reason to download
+  this->client_check_asked_ = this->state_ == update::UPDATE_STATE_UNKNOWN ? asked : asked | CLIENT_CHECK_NOTES_ONLY;
   this->wait_for_answer_(CLIENT_CHECK_TIMEOUT_MS);
   return this->source_url_;
 }
@@ -190,14 +202,13 @@ void HttpRequestUpdate::wait_for_answer_(uint32_t delay_ms) {
 }
 
 void HttpRequestUpdate::client_check_timed_out_() {
-  // The next checker not asked yet for this check; once all were asked, the device downloads the manifest
-  this->client_check_asked_ =
-      api::global_api_server->request_update_check(this, this->source_url_, this->client_check_asked_);
-  if (this->client_check_asked_ != 0) {
-    this->wait_for_answer_(CLIENT_CHECK_TIMEOUT_MS);
+  if (this->client_check_asked_ & CLIENT_CHECK_NOTES_ONLY) {
+    this->client_check_asked_ = 0;
     return;
   }
-  this->fetch_();
+  // The next checker not asked yet for this check; once all were asked, the device downloads the manifest
+  if (!this->ask_checker_(this->client_check_asked_))
+    this->fetch_();
 }
 #endif
 
@@ -363,9 +374,6 @@ void HttpRequestUpdate::apply_() {
   if (this->update_info_.summary.empty())
     std::string().swap(this->update_info_.summary);  // a move from a short string keeps the old buffer
   this->state_ = new_state;
-#ifdef USE_UPDATE_CLIENT_CHECK
-  this->checked_ = true;
-#endif
 
   this->status_clear_error();
   this->publish_state();

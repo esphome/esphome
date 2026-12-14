@@ -209,7 +209,8 @@ class APIServer final : public Component
     return {this->clients_.data(), this->clients_.data() + this->api_connection_count_};
   }
 #ifdef USE_UPDATE_CLIENT_CHECK
-  /// True while an authenticated client that does not check update manifests needs the release notes from the device
+  /// Whether update checks keep the release notes: MQTT, an automation or an authenticated client that
+  /// does not check update manifests reads them. Main loop only.
   bool update_summary_needed() const;
   /// Asks the first update checker after the first `asked` ones that takes the request to check this entity's
   /// manifest. Returns how many checkers that makes asked, or 0 when none took it.
