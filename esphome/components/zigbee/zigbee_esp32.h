@@ -45,8 +45,8 @@ template<typename T, typename Owner> class ZigbeeOnValueForwarder final : public
  public:
   using Callback = void (Owner::*)(T);
   // only one ZigbeeOnValueForwarder per owner should should set report=true
-  ZigbeeOnValueForwarder(Owner *owner, uint8_t type, Callback callback, bool report)
-      : owner_(owner), type_(type), callback_(callback), report_(report) {}
+  ZigbeeOnValueForwarder(Owner *owner, uint8_t type, Callback callback)
+      : owner_(owner), type_(type), callback_(callback) {}
 
   void on_value(ezb_zcl_attribute_t attribute) override {
     if (attribute.data.value && attribute.data.type == this->type_) {
@@ -54,16 +54,10 @@ template<typename T, typename Owner> class ZigbeeOnValueForwarder final : public
     }
   }
 
-  void report() override {
-    if (this->report_)
-      this->owner_->report();
-  }
-
  protected:
   Owner *owner_;
   uint8_t type_;
   Callback callback_;
-  bool report_;
 };
 
 class ZigbeeComponent final : public Component {

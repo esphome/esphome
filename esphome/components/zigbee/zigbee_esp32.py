@@ -487,7 +487,7 @@ def _add_zigbee_defines() -> None:
         cg.add_define("ZIGBEE_MAX_REPORT", reports)
 
 
-async def register_report(config: ConfigType, var: cg.Pvariable) -> None:
+def register_report(config: ConfigType, var: cg.Pvariable) -> None:
     if (report := config.get(CONF_REPORT, "default")) not in (
         "default",
         "coordinator",

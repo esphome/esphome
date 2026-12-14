@@ -58,8 +58,8 @@ void ZigbeeLight::setup() {
 
   // setup level cluster
   if (level) {
-    this->level_forwarder_ = new ZigbeeOnValueForwarder<uint8_t, ZigbeeLight>(this, EZB_ZCL_ATTR_TYPE_UINT8,
-                                                                              &ZigbeeLight::apply_level_, false);
+    this->level_forwarder_ =
+        new ZigbeeOnValueForwarder<uint8_t, ZigbeeLight>(this, EZB_ZCL_ATTR_TYPE_UINT8, &ZigbeeLight::apply_level_);
     this->zb_->add_cluster(this->endpoint_id_, EZB_ZCL_CLUSTER_ID_LEVEL, EZB_ZCL_CLUSTER_SERVER);
     float brightness = values.get_brightness();
     if (values.get_color_mode() & light::ColorCapability::RGB) {
@@ -98,10 +98,10 @@ void ZigbeeLight::setup() {
                         EZB_ZCL_ATTR_COLOR_CONTROL_COLOR_CAPABILITIES_ID, 0, 0, 0, capa);
 
     if (color) {
-      this->x_forwarder_ = new ZigbeeOnValueForwarder<uint16_t, ZigbeeLight>(this, EZB_ZCL_ATTR_TYPE_UINT16,
-                                                                             &ZigbeeLight::apply_x_, false);
-      this->y_forwarder_ = new ZigbeeOnValueForwarder<uint16_t, ZigbeeLight>(this, EZB_ZCL_ATTR_TYPE_UINT16,
-                                                                             &ZigbeeLight::apply_y_, false);
+      this->x_forwarder_ =
+          new ZigbeeOnValueForwarder<uint16_t, ZigbeeLight>(this, EZB_ZCL_ATTR_TYPE_UINT16, &ZigbeeLight::apply_x_);
+      this->y_forwarder_ =
+          new ZigbeeOnValueForwarder<uint16_t, ZigbeeLight>(this, EZB_ZCL_ATTR_TYPE_UINT16, &ZigbeeLight::apply_y_);
       rgb_to_xy(values.get_red(), values.get_green(), values.get_blue(), this->x_, this->y_);
       this->zb_->add_attr(this->x_forwarder_, this->endpoint_id_, EZB_ZCL_CLUSTER_ID_COLOR_CONTROL,
                           EZB_ZCL_CLUSTER_SERVER, EZB_ZCL_ATTR_COLOR_CONTROL_CURRENT_X_ID, 0, 0, 0, this->x_);
@@ -110,8 +110,8 @@ void ZigbeeLight::setup() {
     }
 
     if (ct) {
-      this->ct_forwarder_ = new ZigbeeOnValueForwarder<uint16_t, ZigbeeLight>(this, EZB_ZCL_ATTR_TYPE_UINT16,
-                                                                              &ZigbeeLight::apply_ct_, false);
+      this->ct_forwarder_ =
+          new ZigbeeOnValueForwarder<uint16_t, ZigbeeLight>(this, EZB_ZCL_ATTR_TYPE_UINT16, &ZigbeeLight::apply_ct_);
       uint16_t colortemp;
       if (traits.supports_color_capability(light::ColorCapability::COLOR_TEMPERATURE)) {
         colortemp = convert_color_temp(values.get_color_temperature());
