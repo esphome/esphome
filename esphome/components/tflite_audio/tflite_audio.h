@@ -34,6 +34,7 @@ using tflite_audio_window::is_probability_quantization;
 class TFLiteAudio final : public tflite_micro_runtime::TFLiteMicroHelper, public tflite_audio_engine::AudioConsumer {
  public:
   void setup() override;
+  bool can_proceed() override;
   void loop() override;
   void dump_config() override;
   float get_setup_priority() const override { return setup_priority::AFTER_CONNECTION; }
@@ -98,20 +99,23 @@ class TFLiteAudio final : public tflite_micro_runtime::TFLiteMicroHelper, public
     STATE_STOPPED,
     STATE_STARTING,
     STATE_DETECTING,
+    STATE_FAILED,  // set by the task; the main loop reports it and stops the model
   };
   enum class Error : uint8_t {
-    ERROR_NONE,
     ERROR_MODEL,
     ERROR_INFERENCE,
   };
 
   bool load_streaming_model_();
+  bool load_stateful_model_();
   bool create_variables_();
   void unload_streaming_model_();
   /// Add one feature slice to the model input and invoke once the input is ready.
   bool invoke_on_(const int8_t *features);
   /// On the task: unload and report why.
   void fail_(Error error);
+  /// On the main loop: report the task's failure and give up until the next start().
+  void apply_failure_();
   void set_enabled_(bool enabled);
   bool should_listen_() const { return this->wanted_ && this->enabled_; }
   /// On the task: whether a model gated by this one may detect. A gate that is not asked to listen lets everything
@@ -130,12 +134,13 @@ class TFLiteAudio final : public tflite_micro_runtime::TFLiteMicroHelper, public
   DetectionWindow window_;
   RAMUniquePtr<uint8_t[]> variable_arena_;
   size_t sliding_window_size_{5};
-  size_t base_arena_size_{0};  // the configured size, which a retry does not change
+  size_t base_arena_size_{0};    // the configured size, which a retry does not change
+  size_t proven_arena_size_{0};  // the size a stateful model last loaded with
   InputAssembler input_;
   ESPPreferenceObject preference_;
   // Written by one side and read by the other.
   std::atomic<State> state_{State::STATE_STOPPED};
-  std::atomic<Error> error_{Error::ERROR_NONE};
+  std::atomic<Error> error_{Error::ERROR_MODEL};
   std::atomic<uint8_t> wanted_{0};
   std::atomic<uint8_t> enabled_{1};
   std::atomic<uint8_t> detected_{0};
@@ -148,6 +153,7 @@ class TFLiteAudio final : public tflite_micro_runtime::TFLiteMicroHelper, public
   uint8_t output_index_{0};
   uint8_t inference_interval_{0};
   bool output_int8_{false};
+  bool setup_done_{false};
   bool gate_only_{false};
   std::atomic<uint8_t> probability_cutoff_{229};  // the main loop may change it while the task reads it
   bool stop_after_detection_{true};

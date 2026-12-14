@@ -11,7 +11,7 @@ import esphome.config_validation as cv
 
 FIXTURE = Path(__file__).parents[2] / "components" / "tflite_audio" / "model.tflite"
 STREAMING_INPUT = TensorSpec(shape=(1, 3, 40), type="int8")
-PROBABILITY = TensorSpec(shape=(1, 1), type="uint8")
+PROBABILITY = TensorSpec(shape=(1, 1), type="uint8", scale=1 / 256)
 
 
 def test_fixture_is_accepted() -> None:
@@ -46,11 +46,32 @@ def test_unsupported_models_are_rejected(
 
 
 @pytest.mark.parametrize(
+    "output",
+    [
+        TensorSpec((1, 1), "uint8"),
+        TensorSpec((1, 1), "uint8", 1 / 256, -128),
+        TensorSpec((1, 1), "int8", 1 / 256, 0),
+        TensorSpec((1, 1), "int8", 1 / 128, -128),
+    ],
+)
+def test_an_output_that_is_not_a_probability_is_rejected(
+    monkeypatch: pytest.MonkeyPatch, output: TensorSpec
+) -> None:
+    monkeypatch.setattr(
+        tflite_audio,
+        "read_model_io",
+        lambda path: ModelIo((STREAMING_INPUT,), (output,)),
+    )
+    with pytest.raises(cv.Invalid, match="a probability needs scale"):
+        tflite_audio.validate_model_io(FIXTURE)
+
+
+@pytest.mark.parametrize(
     ("output", "output_index"),
     [
-        (TensorSpec((1, 1), "int8"), 0),
-        (TensorSpec((1, 4), "uint8"), 3),
-        (TensorSpec((1, 4), "int8"), 1),
+        (TensorSpec((1, 1), "int8", 1 / 256, -128), 0),
+        (TensorSpec((1, 4), "uint8", 1 / 256), 3),
+        (TensorSpec((1, 4), "int8", 1 / 256, -128), 1),
     ],
 )
 def test_models_with_several_classes_are_accepted(
@@ -70,7 +91,9 @@ def test_the_class_must_be_one_the_model_outputs(
     monkeypatch.setattr(
         tflite_audio,
         "read_model_io",
-        lambda path: ModelIo((STREAMING_INPUT,), (TensorSpec((1, 4), "uint8"),)),
+        lambda path: ModelIo(
+            (STREAMING_INPUT,), (TensorSpec((1, 4), "uint8", 1 / 256),)
+        ),
     )
     with pytest.raises(cv.Invalid, match="class 4"):
         tflite_audio.validate_model_io(FIXTURE, 4)
@@ -257,7 +280,7 @@ def test_the_output_class_reaches_the_component(
     generate_main: Callable[[str | Path], str],
     component_config_path: Callable[[str], Path],
 ) -> None:
-    two_classes = ModelIo((STREAMING_INPUT,), (TensorSpec((1, 2), "uint8"),))
+    two_classes = ModelIo((STREAMING_INPUT,), (TensorSpec((1, 2), "uint8", 1 / 256),))
     monkeypatch.setattr(tflite_audio, "read_model_io", lambda path: two_classes)
 
     main_cpp = generate_main(component_config_path("output_index.yaml"))

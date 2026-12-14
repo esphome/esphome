@@ -24,6 +24,18 @@ void TFLiteAudio::setup() {
   this->base_arena_size_ = this->get_tensor_arena_size();
   if (!this->is_failed() && !this->window_.init(this->sliding_window_size_))
     this->mark_failed(LOG_STR("No memory for the detection window"));
+  if (this->is_failed())
+    this->abort();  // also drops a start() from before setup, and keeps a gate closed
+}
+
+// The base setup may finish, and fail, only here.
+bool TFLiteAudio::can_proceed() {
+  if (!TFLiteMicroHelper::can_proceed())
+    return false;
+  this->setup_done_ = true;
+  if (this->is_failed())
+    this->abort();
+  return true;
 }
 
 // Loaded here, not in setup(): on_boot may call enable() or disable() before setup().
@@ -66,17 +78,18 @@ void TFLiteAudio::start() {
     this->failed_ = true;  // a gate must stay closed, and has_failed() tells the caller
     return;
   }
+  if (this->state_ == State::STATE_FAILED)
+    this->apply_failure_();  // an earlier failure must not override this request
   this->failed_ = false;
   this->wanted_ = true;
 }
 
 // The base loop() delivers on_result, which this component does not offer, and then disables itself.
 void TFLiteAudio::loop() {
-  const Error error = this->error_.exchange(Error::ERROR_NONE);
-  if (error != Error::ERROR_NONE) {
-    ESP_LOGE(
-        TAG, "'%s' stopped: %s", this->wake_word_,
-        LOG_STR_ARG(error == Error::ERROR_MODEL ? LOG_STR("could not load the model") : LOG_STR("inference failed")));
+  if (this->state_ == State::STATE_FAILED) {
+    this->apply_failure_();
+  } else if (this->state_ == State::STATE_DETECTING && this->status_has_warning()) {
+    this->status_clear_warning();
   }
 
   if (this->blocked_.exchange(false)) {
@@ -95,19 +108,17 @@ void TFLiteAudio::loop() {
   }
 
   // An engine that failed after start() runs no task for anyone.
-  if (this->engine_->is_failed() && this->wanted_) {
-    this->wanted_ = false;
-    this->failed_ = true;  // as a refused start(), so a gate stays closed
-  }
+  if (this->engine_->is_failed() && this->wanted_)
+    this->abort();  // as a refused start(), so a gate stays closed
 
-  // The engine sees this and brings up its task.
-  if (this->should_listen_() && this->state_ == State::STATE_STOPPED)
+  // The engine sees this and brings up its task. Not before setup is done: a model file may still be awaited.
+  if (this->setup_done_ && this->should_listen_() && this->state_ == State::STATE_STOPPED)
     this->state_ = State::STATE_STARTING;
 }
 
 bool TFLiteAudio::service(bool paused, bool *loaded) {
   const State state = this->state_;
-  if (state == State::STATE_STOPPED)
+  if (state == State::STATE_STOPPED || state == State::STATE_FAILED)
     return false;
   if (!this->should_listen_()) {
     this->unload_streaming_model_();
@@ -155,11 +166,18 @@ void TFLiteAudio::check_detection() {
 
 void TFLiteAudio::fail_(Error error) {
   this->unload_streaming_model_();
-  this->wanted_ = false;  // until the next start()
-  this->failed_ = true;
   this->error_ = error;
-  this->state_ = State::STATE_STOPPED;
+  // The main loop applies it, so that it cannot interleave with a start().
+  this->state_ = State::STATE_FAILED;
   App.wake_loop_threadsafe();
+}
+
+void TFLiteAudio::apply_failure_() {
+  const LogString *reason =
+      this->error_ == Error::ERROR_MODEL ? LOG_STR("could not load the model") : LOG_STR("inference failed");
+  ESP_LOGE(TAG, "'%s' stopped: %s", this->wake_word_, LOG_STR_ARG(reason));
+  this->status_set_warning(reason);
+  this->abort();  // until the next start()
 }
 
 bool TFLiteAudio::create_variables_() {
@@ -175,30 +193,37 @@ bool TFLiteAudio::create_variables_() {
   return variables != nullptr;
 }
 
-bool TFLiteAudio::load_streaming_model_() {
+bool TFLiteAudio::load_stateful_model_() {
   // The runtime takes a stateful model's arena size as it is, so larger sizes are tried before giving up.
   const size_t size = this->base_arena_size_;
-  bool loaded = false;
-  this->unload_streaming_model_();  // retries an unload that was refused
-  if (this->variable_arena_ != nullptr) {
-    ESP_LOGE(TAG, "'%s': the previous session is still loaded", this->wake_word_);
-    return false;
-  }
   for (const size_t arena_size : {size, size + size / 2, size * 2}) {
+    if (arena_size < this->proven_arena_size_)
+      continue;                        // known to be too small
     if (!this->create_variables_()) {  // no tensor arena would help
       ESP_LOGE(TAG, "'%s': could not set up the resource variables", this->wake_word_);
       break;
     }
-    if (arena_size != size) {
+    if (arena_size != size && arena_size != this->proven_arena_size_) {
       ESP_LOGW(TAG, "'%s': load failed, retrying with a tensor arena of %zu bytes", this->wake_word_, arena_size);
     }
     this->set_tensor_arena_size(arena_size);
-    loaded = this->load_model();
-    if (loaded)
-      break;
+    if (this->load_model()) {
+      this->proven_arena_size_ = arena_size;
+      return true;
+    }
     this->unload_streaming_model_();  // the next attempt needs fresh resource variables
   }
-  if (!loaded)
+  return false;
+}
+
+bool TFLiteAudio::load_streaming_model_() {
+  this->unload_streaming_model_();  // retries an unload that was refused
+  if (this->is_model_loaded() || this->variable_arena_ != nullptr) {
+    ESP_LOGE(TAG, "'%s': the previous session is still loaded", this->wake_word_);
+    return false;
+  }
+  // A model run on an interval has no state, so the runtime sizes its arena.
+  if (!(this->inference_interval_ > 0 ? this->load_model() : this->load_stateful_model_()))
     return false;
 
   tflite_micro_runtime::InferenceSession session(this);

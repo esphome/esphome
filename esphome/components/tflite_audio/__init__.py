@@ -229,6 +229,13 @@ def validate_model_io(
             f"Model '{name}' declares the output {output.type} {out_shape}; a wake "
             f"word model needs uint8 or int8 [1, N] with a class {output_index}"
         )
+    # The runtime reads the value as a probability, so no other scale works.
+    zero_point = -128 if output.type == "int8" else 0
+    if abs(output.scale - 1 / 256) >= 1e-6 or output.zero_point != zero_point:
+        raise cv.Invalid(
+            f"Model '{name}' quantizes its output with scale {output.scale} and zero "
+            f"point {output.zero_point}; a probability needs scale 1/256 and zero point {zero_point}"
+        )
 
 
 def _validate_model(config: ConfigType) -> ConfigType:
