@@ -72,22 +72,22 @@ enum class BgCorrectionResult : uint8_t {
 class LD2410Component final : public Component, public uart::UARTDevice {
 #ifdef USE_BINARY_SENSOR
   SUB_BINARY_SENSOR(out_pin_presence_status)
-  SUB_BINARY_SENSOR(moving_target)
-  SUB_BINARY_SENSOR(still_target)
-  SUB_BINARY_SENSOR(target)
+  SUB_BINARY_SENSOR(has_moving_target)
+  SUB_BINARY_SENSOR(has_still_target)
+  SUB_BINARY_SENSOR(has_target)
   SUB_BINARY_SENSOR(calibration)
 #endif
 #ifdef USE_SENSOR
   SUB_SENSOR_WITH_DEDUP(light, uint8_t)
   SUB_SENSOR_WITH_DEDUP(detection_distance, int)
-  SUB_SENSOR_WITH_DEDUP(moving_target_distance, int)
-  SUB_SENSOR_WITH_DEDUP(moving_target_energy, uint8_t)
-  SUB_SENSOR_WITH_DEDUP(still_target_distance, int)
-  SUB_SENSOR_WITH_DEDUP(still_target_energy, uint8_t)
+  SUB_SENSOR_WITH_DEDUP(moving_distance, int)
+  SUB_SENSOR_WITH_DEDUP(moving_energy, uint8_t)
+  SUB_SENSOR_WITH_DEDUP(still_distance, int)
+  SUB_SENSOR_WITH_DEDUP(still_energy, uint8_t)
 #endif
 #ifdef USE_TEXT_SENSOR
   SUB_TEXT_SENSOR(version)
-  SUB_TEXT_SENSOR(mac)
+  SUB_TEXT_SENSOR(mac_address)
   SUB_TEXT_SENSOR(calibration_result)
 #endif
 #ifdef USE_NUMBER
@@ -108,7 +108,7 @@ class LD2410Component final : public Component, public uart::UARTDevice {
 #endif
 #ifdef USE_BUTTON
   SUB_BUTTON(factory_reset)
-  SUB_BUTTON(query)
+  SUB_BUTTON(query_params)
   SUB_BUTTON(restart)
   SUB_BUTTON(background_correction)
 #endif
@@ -125,8 +125,8 @@ class LD2410Component final : public Component, public uart::UARTDevice {
   void set_gate_threshold(number::Number *n);
 #endif
 #ifdef USE_SENSOR
-  void set_gate_move_sensor(uint8_t gate, sensor::Sensor *s);
-  void set_gate_still_sensor(uint8_t gate, sensor::Sensor *s);
+  void set_gate_move_energy_sensor(uint8_t gate, sensor::Sensor *s);
+  void set_gate_still_energy_sensor(uint8_t gate, sensor::Sensor *s);
 #endif
   void set_bluetooth_password(const std::string &password);
   void set_engineering_mode(bool enable);

@@ -9,6 +9,7 @@
 #include "esphome/components/logger/log_buffer.h"
 #include "esphome/components/logger/logger.h"
 #include "esphome/core/log.h"
+#include "esphome/core/wake.h"
 
 namespace esphome::logger::testing {
 
@@ -151,6 +152,28 @@ TEST_F(UnformattedLoggerTest, WorkerThreadLineGoesThroughTaskBuffer) {
     (this->logger_.*drain)();
     ASSERT_EQ(this->lines_.size(), 1u);
     EXPECT_NE(this->lines_[0].message.find("from a worker"), std::string::npos) << this->lines_[0].message;
+  }
+}
+
+TEST_F(UnformattedLoggerTest, LoopDrainsAtMostEightLinesPerCall) {
+  static const char *const texts[] = {"line 0", "line 1", "line 2", "line 3", "line 4",
+                                      "line 5", "line 6", "line 7", "line 8"};
+  // loop() leaves the ninth line for the next call and wakes the loop for it; on_powerdown() prints all nine
+  for (auto drain : {&Logger::loop, &Logger::on_powerdown}) {
+    this->lines_.clear();
+    for (const char *text : texts)
+      this->log_from_worker(text);
+    esphome::wake_request_take();
+    (this->logger_.*drain)();
+    if (drain == &Logger::loop) {
+      ASSERT_EQ(this->lines_.size(), 8u);
+      EXPECT_TRUE(esphome::wake_request_take());
+      this->logger_.loop();
+      EXPECT_FALSE(esphome::wake_request_take());
+    }
+    ASSERT_EQ(this->lines_.size(), 9u);
+    for (size_t i = 0; i < 9; i++)
+      EXPECT_NE(this->lines_[i].message.find(texts[i]), std::string::npos) << this->lines_[i].message;
   }
 }
 

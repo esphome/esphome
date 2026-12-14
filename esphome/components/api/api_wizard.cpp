@@ -53,9 +53,7 @@ const char *wizard_set_input(const WizardInputSetRequest &msg) {
   const char *value = msg.entity_id.c_str();
   const size_t length = msg.entity_id.size();
   for (size_t i = 0; i < API_WIZARD_INPUT_COUNT; i++) {
-    // The table is in flash, which ESP8266 can only read through progmem_memcpy
-    WizardInputEntry entry;
-    progmem_memcpy(&entry, &API_WIZARD_INPUTS[i], sizeof(entry));
+    const auto &entry = progmem_load(&API_WIZARD_INPUTS[i]);
     if (entry.key != msg.key)
       continue;
 #ifdef USE_API_WIZARD_MULTIPLE_INPUTS

@@ -22,5 +22,5 @@ FINAL_VALIDATE_SCHEMA = entities.unique_settings_final_validate(
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_LD6002B_ID])
     switches = switch.sub_switches(config, parent=hub)
-    await switches(CONF_LOW_POWER, hub.set_low_power_switch, **entities.SWITCH_CONTROL)
+    await switches(CONF_LOW_POWER, **entities.SWITCH_CONTROL)
     await entities.switch_to_code(config, CONF_LD6002B_ID)

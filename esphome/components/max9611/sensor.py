@@ -53,8 +53,6 @@ async def to_code(config: ConfigType) -> None:
     var = await i2c.new_i2c_component(config)
     cg.add(var.set_current_resistor(config[CONF_SHUNT_RESISTANCE]))
     cg.add(var.set_gain(config[CONF_GAIN]))
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_VOLTAGE, var.set_voltage_sensor)
-    await sensors(CONF_CURRENT, var.set_current_sensor)
-    await sensors(CONF_POWER, var.set_watt_sensor)
-    await sensors(CONF_TEMPERATURE, var.set_temp_sensor)
+    await sensor.sub_sensors(config, hub=var).each(
+        CONF_VOLTAGE, CONF_CURRENT, CONF_POWER, CONF_TEMPERATURE
+    )
