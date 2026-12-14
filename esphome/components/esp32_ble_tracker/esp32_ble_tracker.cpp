@@ -25,6 +25,7 @@
 
 #ifdef USE_ESP32_BLE_SOFTWARE_COEXISTENCE
 #include <esp_coexist.h>
+#include <private/esp_coexist_internal.h>
 #endif
 
 #if defined(USE_WIFI_AP) && defined(USE_ESP32_BLE_TRACKER_SHORT_SCAN_WINDOW)
@@ -161,6 +162,7 @@ void ESP32BLETracker::loop() {
   }
 #ifdef USE_ESP32_BLE_SOFTWARE_COEXISTENCE
   // Only scanning, with no connection in any stage: give Wi-Fi more of the radio
+  // Connections to our own GATT server (esp32_improv, esp32_ble_server) are not counted here
   this->set_coex_standby_(this->scanner_state_ == ScannerState::RUNNING && counts == ClientStateCounts{});
 #endif
 
@@ -642,11 +644,13 @@ void ESP32BLETracker::log_unexpected_state_(const char *operation, ScannerState 
 #ifndef CONFIG_BT_CONTROLLER_DISABLED
 static uint8_t coex_ble_priority_holds = 0;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
+// Calls the scheduler directly: esp_coex_status_bit_set/clear() only add an argument check whose
+// error strings cost 364 B of DRAM, and the BT controller already links these.
 static void coex_ble_status_bit(uint32_t bit, bool set) {
-  esp_err_t err =
-      set ? esp_coex_status_bit_set(ESP_COEX_ST_TYPE_BLE, bit) : esp_coex_status_bit_clear(ESP_COEX_ST_TYPE_BLE, bit);
-  if (err != ESP_OK) {
-    ESP_LOGW(TAG, "Updating BLE coexistence bit 0x%02" PRIx32 " failed: %d", bit, err);
+  if (set) {
+    coex_schm_status_bit_set(ESP_COEX_ST_TYPE_BLE, bit);
+  } else {
+    coex_schm_status_bit_clear(ESP_COEX_ST_TYPE_BLE, bit);
   }
 }
 #endif
