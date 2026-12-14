@@ -30,6 +30,11 @@ _REQUIREMENTS: Path = Path(__file__).parent / "requirements.txt"
 _STALE_DOWNLOAD_AGE: int = 24 * 60 * 60
 # West reads ~/.westconfig from it; Python takes the home folder from USERPROFILE on Windows
 _HOME_VAR: str = "USERPROFILE" if os.name == "nt" else "HOME"
+# The shell's variables the build keeps. On Windows, Python and sockets need
+# SYSTEMROOT and the compiler writes its temporary files to TEMP or TMP
+_SHELL_VARS: tuple[str, ...] = (
+    (_HOME_VAR, "SYSTEMROOT", "TEMP", "TMP") if os.name == "nt" else (_HOME_VAR,)
+)
 
 
 def get_zephyr_tools_path() -> Path:
@@ -76,17 +81,22 @@ def get_build_paths(manifest: ZephyrManifest, version: str) -> tuple[Path, Path]
 def get_build_env(
     python_executable: Path, framework_path: Path, sdk_path: Path, ccache: str | None
 ) -> dict[str, str]:
-    """The environment west builds in: the home folder, esphome.environment_variables
-    and ESPHome's own variables. Nothing else from the shell, so no shell variable
-    changes the devicetree or the build without ESPHome seeing it."""
-    env = {_HOME_VAR: home} if (home := os.environ.get(_HOME_VAR)) else {}
+    """The environment west builds in: the home folder (on Windows also the system
+    and temporary folders), esphome.environment_variables and ESPHome's own
+    variables. Nothing else from the shell, so no shell variable changes the
+    devicetree or the build without ESPHome seeing it."""
+    env = {name: value for name in _SHELL_VARS if (value := os.environ.get(name))}
     env.update(CORE.config[CONF_ESPHOME][CONF_ENVIRONMENT_VARIABLES])
     env["PATH"] = os.pathsep.join(
         filter(None, (str(python_executable.parent), env.get("PATH")))
     )
     # Zephyr's find_package calls search <PACKAGE>_ROOT, which PATH no longer covers
+    search_path = os.pathsep.join(filter(None, (env["PATH"], os.environ.get("PATH"))))
     for package, program in (("DTC", "dtc"), ("GIT", "git")):
-        if (found := shutil.which(program)) is not None:
+        if (
+            f"{package}_ROOT" not in env
+            and (found := shutil.which(program, path=search_path)) is not None
+        ):
             env[f"{package}_ROOT"] = str(Path(found).parent)
     if ccache is not None:
         env["CCACHE_ROOT"] = str(Path(ccache).parent)

@@ -427,9 +427,81 @@ def test_build_env_points_cmake_at_its_tools(
     CORE.build_path = workspace.parent / "build"
     CORE.config_path = workspace.parent / "test.yaml"
     CORE.config = {CONF_ESPHOME: {CONF_ENVIRONMENT_VARIABLES: {}}}
-    monkeypatch.setattr(framework.shutil, "which", found.get)
+    monkeypatch.setattr(
+        framework.shutil, "which", lambda program, path=None: found.get(program)
+    )
     python, framework_path = framework.get_build_paths(ZEPHYR_MAINLINE, VERSION)
 
     env = framework.get_build_env(python, framework_path, Path("/sdk"), ccache)
 
     assert {k: v for k, v in env.items() if k.endswith("_ROOT")} == roots
+
+
+def test_build_env_keeps_a_configured_tool_root(
+    workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A <Package>_ROOT from esphome.environment_variables wins over a tool found."""
+    CORE.build_path = workspace.parent / "build"
+    CORE.config_path = workspace.parent / "test.yaml"
+    CORE.config = {
+        CONF_ESPHOME: {CONF_ENVIRONMENT_VARIABLES: {"DTC_ROOT": "/configured/dtc"}}
+    }
+    monkeypatch.setattr(
+        framework.shutil, "which", lambda program, path=None: f"/usr/bin/{program}"
+    )
+    python, framework_path = framework.get_build_paths(ZEPHYR_MAINLINE, VERSION)
+
+    env = framework.get_build_env(python, framework_path, Path("/sdk"), None)
+
+    assert env["DTC_ROOT"] == "/configured/dtc"
+    assert env["GIT_ROOT"] == str(Path("/usr/bin"))
+
+
+def test_build_env_searches_the_configured_path_first(
+    workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The tools are looked for where the step looks first, then on the shell's PATH."""
+    CORE.build_path = workspace.parent / "build"
+    CORE.config_path = workspace.parent / "test.yaml"
+    CORE.config = {CONF_ESPHOME: {CONF_ENVIRONMENT_VARIABLES: {"PATH": "/configured"}}}
+    monkeypatch.setenv("PATH", "/usr/bin")
+    searched: list[str | None] = []
+
+    def which(program: str, path: str | None = None) -> None:
+        searched.append(path)
+
+    monkeypatch.setattr(framework.shutil, "which", which)
+    python, framework_path = framework.get_build_paths(ZEPHYR_MAINLINE, VERSION)
+
+    framework.get_build_env(python, framework_path, Path("/sdk"), None)
+
+    assert [path.split(os.pathsep) for path in searched] == [
+        [str(python.parent), "/configured", "/usr/bin"]
+    ] * 2
+
+
+def test_build_env_keeps_the_windows_system_variables(
+    workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Without SYSTEMROOT Python's platform module waits and sockets fail; PATHEXT
+    differs between shells, so it stays out."""
+    CORE.build_path = workspace.parent / "build"
+    CORE.config_path = workspace.parent / "test.yaml"
+    CORE.config = {CONF_ESPHOME: {CONF_ENVIRONMENT_VARIABLES: {}}}
+    monkeypatch.setattr(
+        framework, "_SHELL_VARS", ("USERPROFILE", "SYSTEMROOT", "TEMP", "TMP")
+    )
+    monkeypatch.setenv("USERPROFILE", "C:/Users/user")
+    monkeypatch.setenv("SYSTEMROOT", "C:/Windows")
+    monkeypatch.setenv("TEMP", "C:/Temp")
+    monkeypatch.delenv("TMP", raising=False)
+    monkeypatch.setenv("PATHEXT", ".COM;.EXE")
+    python, framework_path = framework.get_build_paths(ZEPHYR_MAINLINE, VERSION)
+
+    env = framework.get_build_env(python, framework_path, Path("/sdk"), None)
+
+    assert env["USERPROFILE"] == "C:/Users/user"
+    assert env["SYSTEMROOT"] == "C:/Windows"
+    assert env["TEMP"] == "C:/Temp"
+    assert "TMP" not in env
+    assert "PATHEXT" not in env
