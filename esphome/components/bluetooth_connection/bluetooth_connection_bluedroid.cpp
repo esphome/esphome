@@ -42,7 +42,8 @@ using esp32_ble_tracker::ConnectionType;
 
 void BluedroidGattClient::connect() { this->tracker_connect_(); }
 void BluedroidGattClient::disconnect() {
-  // OTA calls this and then blocks the loop, so a still-pending open must not keep BLE priority.
+  // OTA calls this and then blocks the loop; a search started from an early MTU report
+  // can still be running while the close waits for OPEN_EVT.
   this->release_coex_priority_();
   this->gatt_disconnect();
 }
@@ -161,12 +162,6 @@ void BluedroidGattClient::tracker_connect_() {
   uint16_t max_interval = MEDIUM_MAX_CONN_INTERVAL;
   uint16_t timeout = MEDIUM_CONN_TIMEOUT;
   if (this->connection_type_ == ConnectionType::V3_WITHOUT_CACHE) {
-#ifdef USE_ESP32_BLE_SOFTWARE_COEXISTENCE
-    if (!this->coex_held_) {
-      this->coex_held_ = true;
-      esp32_ble_tracker::coex_ble_priority_acquire();
-    }
-#endif
     // FAST for discovery, stepped down at SEARCH_CMPL; MEDIUM when the hub relaxed this peripheral
     if (!this->relaxed_open_) {
       min_interval = FAST_MIN_CONN_INTERVAL;
@@ -285,8 +280,7 @@ int BluedroidGattClient::discover_services() {
     default:
       break;
   }
-  int err = this->check_and_log_error_("esp_ble_gattc_search_service",
-                                       esp_ble_gattc_search_service(this->gattc_if_, this->conn_id_, nullptr));
+  int err = this->start_search_();
   if (err == 0) {
     this->search_state_ = SearchState::CLAIMED;
   }
@@ -383,6 +377,19 @@ void BluedroidGattClient::set_idle_() {
   this->conn_id_ = UNSET_CONN_ID;
   this->search_state_ = SearchState::NONE;
   this->search_status_ = 0;
+}
+
+int BluedroidGattClient::start_search_() {
+  int err = this->check_and_log_error_("esp_ble_gattc_search_service",
+                                       esp_ble_gattc_search_service(this->gattc_if_, this->conn_id_, nullptr));
+#ifdef USE_ESP32_BLE_SOFTWARE_COEXISTENCE
+  // BLE priority while an uncached search runs on the open link, released at SEARCH_CMPL or teardown
+  if (err == 0 && this->connection_type_ == ConnectionType::V3_WITHOUT_CACHE && !this->coex_held_) {
+    this->coex_held_ = true;
+    esp32_ble_tracker::coex_ble_priority_acquire();
+  }
+#endif
+  return err;
 }
 
 void BluedroidGattClient::release_coex_priority_() {
@@ -665,8 +672,7 @@ void BluedroidGattClient::handle_open_evt_(esp_ble_gattc_cb_param_t *param) {
     // Discovery-bound connection: start the search now so it overlaps the
     // MTU exchange. On a refusal fall back to the serialized path - the
     // consumer's own discover_services() call retries the real search.
-    if (this->check_and_log_error_("esp_ble_gattc_search_service",
-                                   esp_ble_gattc_search_service(this->gattc_if_, param->open.conn_id, nullptr)) == 0) {
+    if (this->start_search_() == 0) {
       this->search_state_ = SearchState::PRESTARTED;
     }
     if (this->mtu_failed_ && !this->seen_mtu_) {
