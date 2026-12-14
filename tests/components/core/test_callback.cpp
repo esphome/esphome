@@ -146,6 +146,40 @@ TEST(CallbackCreateBoxed, FreeIfBoxedFreesOnceAndUnsets) {
   EXPECT_EQ(destroyed, 1);
 }
 
+// A capture whose destructor frees the same Callback again, as an owner's cleanup might
+struct ReentrantFree {
+  IntCallback *cb;
+  int *destroyed;
+  bool *unset_on_destroy;
+  ReentrantFree(IntCallback *c, int *d, bool *u) : cb(c), destroyed(d), unset_on_destroy(u) {}
+  ReentrantFree(ReentrantFree &&other) noexcept
+      : cb(other.cb), destroyed(other.destroyed), unset_on_destroy(other.unset_on_destroy) {
+    other.destroyed = nullptr;
+  }
+  ReentrantFree(const ReentrantFree &other) = delete;
+  ReentrantFree &operator=(const ReentrantFree &other) = delete;
+  ReentrantFree &operator=(ReentrantFree &&other) = delete;
+  ~ReentrantFree() {
+    if (this->destroyed == nullptr)
+      return;
+    (*this->destroyed)++;
+    *this->unset_on_destroy = this->cb->fn_ == nullptr;
+    this->cb->free_if_boxed();
+  }
+  void operator()(int) const {}
+};
+
+TEST(CallbackCreateBoxed, FreeIfBoxedIsSafeToReenterFromTheDestructor) {
+  int destroyed = 0;
+  bool unset_on_destroy = false;
+  IntCallback cb{};
+  cb = IntCallback::create_boxed(ReentrantFree(&cb, &destroyed, &unset_on_destroy));
+  cb.free_if_boxed();
+  EXPECT_EQ(destroyed, 1);
+  EXPECT_TRUE(unset_on_destroy);
+  EXPECT_EQ(cb.fn_, nullptr);
+}
+
 TEST(LazyCallbackManager, CallWithoutCallbacksDoesNothing) {
   LazyCallbackManager<void(int)> manager;
   EXPECT_TRUE(manager.empty());
