@@ -456,12 +456,10 @@ void APIConnection::process_iterator_batch_(ComponentIterator &iterator) {
   }
 }
 
-void APIConnection::on_disconnect_request(const DisconnectRequest & /*msg*/) {
+void APIConnection::on_disconnect_request(const DisconnectRequest & /*msg*/, DisconnectResponse & /*resp*/) {
   // The reason is informational; close on the next loop, after the response goes out
   this->log_client_(ESPHOME_LOG_LEVEL_DEBUG, LOG_STR("disconnected"));
   this->flags_.next_close = true;
-  DisconnectResponse resp;
-  this->send_or_fatal_(resp);
 }
 void APIConnection::on_subscribe_logs_request(const SubscribeLogsRequest &msg) {
   this->flags_.log_subscription = msg.level;
@@ -1199,16 +1197,16 @@ void APIConnection::try_send_store_yaml_() {
 #endif
 
 #ifdef USE_HOMEASSISTANT_TIME
-void APIConnection::on_get_time_response(const GetTimeResponse &value) {
+void APIConnection::on_get_time_response(const GetTimeResponse &msg) {
   if (homeassistant::global_homeassistant_time != nullptr) {
-    homeassistant::global_homeassistant_time->set_epoch_time(value.epoch_seconds);
+    homeassistant::global_homeassistant_time->set_epoch_time(msg.epoch_seconds);
 #if defined(USE_HOMEASSISTANT_TIMEZONE) && defined(USE_TIME_TIMEZONE)
     // Apply only if the sender provided pre-parsed timezone data (Home Assistant 2026.3.0
     // and newer); field presence distinguishes a genuine all-zero UTC timezone from an
     // absent field. Older clients send only the deprecated timezone string, which is no
     // longer decoded; for them the device keeps its codegen-configured timezone.
-    if (value.has_parsed_timezone) {
-      const auto &pt = value.parsed_timezone;
+    if (msg.has_parsed_timezone) {
+      const auto &pt = msg.parsed_timezone;
       time::ParsedTimezone tz{};
       tz.std_offset_seconds = pt.std_offset_seconds;
       tz.dst_offset_seconds = pt.dst_offset_seconds;
@@ -1240,35 +1238,8 @@ void APIConnection::on_unsubscribe_bluetooth_le_advertisements_request() {
   bluetooth_proxy::global_bluetooth_proxy->unsubscribe_api_connection(this);
 }
 #ifdef USE_BLUETOOTH_PROXY_CONNECTIONS
-void APIConnection::on_bluetooth_device_request(const BluetoothDeviceRequest &msg) {
-  bluetooth_proxy::global_bluetooth_proxy->bluetooth_device_request(msg);
-}
-void APIConnection::on_bluetooth_gatt_read_request(const BluetoothGATTReadRequest &msg) {
-  bluetooth_proxy::global_bluetooth_proxy->bluetooth_gatt_read(msg);
-}
-void APIConnection::on_bluetooth_gatt_write_request(const BluetoothGATTWriteRequest &msg) {
-  bluetooth_proxy::global_bluetooth_proxy->bluetooth_gatt_write(msg);
-}
-void APIConnection::on_bluetooth_gatt_read_descriptor_request(const BluetoothGATTReadDescriptorRequest &msg) {
-  bluetooth_proxy::global_bluetooth_proxy->bluetooth_gatt_read_descriptor(msg);
-}
-void APIConnection::on_bluetooth_gatt_write_descriptor_request(const BluetoothGATTWriteDescriptorRequest &msg) {
-  bluetooth_proxy::global_bluetooth_proxy->bluetooth_gatt_write_descriptor(msg);
-}
-void APIConnection::on_bluetooth_gatt_get_services_request(const BluetoothGATTGetServicesRequest &msg) {
-  bluetooth_proxy::global_bluetooth_proxy->bluetooth_gatt_send_services(msg);
-}
-
-void APIConnection::on_bluetooth_gatt_notify_request(const BluetoothGATTNotifyRequest &msg) {
-  bluetooth_proxy::global_bluetooth_proxy->bluetooth_gatt_notify(msg);
-}
-
 void APIConnection::on_subscribe_bluetooth_connections_free_request() {
   bluetooth_proxy::global_bluetooth_proxy->send_connections_free(this);
-}
-
-void APIConnection::on_bluetooth_set_connection_params_request(const BluetoothSetConnectionParamsRequest &msg) {
-  bluetooth_proxy::global_bluetooth_proxy->bluetooth_set_connection_params(msg);
 }
 #endif
 
@@ -1931,11 +1902,6 @@ void APIConnection::on_hello_request(const HelloRequest &msg) {
   this->send_or_fatal_(resp);
 }
 
-void APIConnection::on_ping_request() {
-  PingResponse resp;
-  this->send_or_fatal_(resp);
-}
-
 void APIConnection::on_device_info_request() {
   DeviceInfoResponse resp;
   resp.name = StringRef(App.get_name());
@@ -2208,9 +2174,8 @@ void APIConnection::on_homeassistant_action_response(const HomeassistantActionRe
 }
 #endif
 #ifdef USE_API_NOISE
-void APIConnection::on_noise_encryption_set_key_request([[maybe_unused]] const NoiseEncryptionSetKeyRequest &msg) {
-  NoiseEncryptionSetKeyResponse resp;
-  resp.success = false;
+void APIConnection::on_noise_encryption_set_key_request([[maybe_unused]] const NoiseEncryptionSetKeyRequest &msg,
+                                                        [[maybe_unused]] NoiseEncryptionSetKeyResponse &resp) {
 #ifdef USE_API_NOISE_PSK_FROM_YAML
   // A yaml key cannot be changed at runtime, so no decode or save path is built
   ESP_LOGW(TAG, "Key set in YAML");
@@ -2220,7 +2185,6 @@ void APIConnection::on_noise_encryption_set_key_request([[maybe_unused]] const N
   // such connections are already rejected at hello).
   if (provisioning::global_provisioning_manager != nullptr && provisioning::global_provisioning_manager->closed()) {
     ESP_LOGW(TAG, "Provisioning closed; rejecting key set");
-    this->send_or_fatal_(resp);
     return;
   }
 #endif
@@ -2251,8 +2215,6 @@ void APIConnection::on_noise_encryption_set_key_request([[maybe_unused]] const N
 #endif
   }
 #endif  // USE_API_NOISE_PSK_FROM_YAML
-
-  this->send_or_fatal_(resp);
 }
 #endif
 #ifdef USE_API_HOMEASSISTANT_STATES
