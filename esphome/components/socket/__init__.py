@@ -11,7 +11,6 @@ import esphome.config_validation as cv
 from esphome.const import CONF_TIMEOUT
 from esphome.core import CORE, ID
 from esphome.core.config import CONF_LOOP_INTERVAL, get_loop_interval
-import esphome.final_validate as fv
 from esphome.types import ConfigType
 
 _LOGGER = logging.getLogger(__name__)
@@ -32,6 +31,7 @@ IMPLEMENTATION_BSD_SOCKETS = "bsd_sockets"
 KEY_SOCKET_CONSUMERS_TCP = "socket_consumers_tcp"
 KEY_SOCKET_CONSUMERS_UDP = "socket_consumers_udp"
 KEY_SOCKET_CONSUMERS_TCP_LISTEN = "socket_consumers_tcp_listen"
+KEY_SOCKET_FAST_SELECT = "socket_fast_select"
 
 # Recommended minimum socket counts.
 # Platforms should apply these (or their own) on top of get_socket_counts().
@@ -283,32 +283,41 @@ def _has_fast_select(impl: str) -> bool:
 
 
 def fast_select_enabled() -> bool:
-    """Whether the build has the lwip_fast_select helpers; for final validation."""
-    if (socket_config := fv.full_config.get().get(DOMAIN)) is None:
-        return False
-    return _has_fast_select(socket_config[CONF_IMPLEMENTATION])
+    """Whether the build has the lwip_fast_select helpers.
+
+    Recorded while the socket config is validated, so final validation and code generation can use it.
+    """
+    return CORE.data.get(KEY_SOCKET_FAST_SELECT, False)
 
 
-CONFIG_SCHEMA = cv.Schema(
-    {
-        cv.SplitDefault(
-            CONF_IMPLEMENTATION,
-            esp8266=IMPLEMENTATION_LWIP_TCP,
-            esp32=IMPLEMENTATION_BSD_SOCKETS,
-            rp2=IMPLEMENTATION_LWIP_TCP,
-            bk72xx=IMPLEMENTATION_LWIP_SOCKETS,
-            ln882x=IMPLEMENTATION_LWIP_SOCKETS,
-            rtl87xx=IMPLEMENTATION_LWIP_SOCKETS,
-            host=IMPLEMENTATION_BSD_SOCKETS,
-            nrf52=IMPLEMENTATION_BSD_SOCKETS,
-        ): cv.one_of(
-            IMPLEMENTATION_LWIP_TCP,
-            IMPLEMENTATION_LWIP_SOCKETS,
-            IMPLEMENTATION_BSD_SOCKETS,
-            lower=True,
-            space="_",
-        ),
-    }
+def _set_core_data(config: ConfigType) -> ConfigType:
+    CORE.data[KEY_SOCKET_FAST_SELECT] = _has_fast_select(config[CONF_IMPLEMENTATION])
+    return config
+
+
+CONFIG_SCHEMA = cv.All(
+    cv.Schema(
+        {
+            cv.SplitDefault(
+                CONF_IMPLEMENTATION,
+                esp8266=IMPLEMENTATION_LWIP_TCP,
+                esp32=IMPLEMENTATION_BSD_SOCKETS,
+                rp2=IMPLEMENTATION_LWIP_TCP,
+                bk72xx=IMPLEMENTATION_LWIP_SOCKETS,
+                ln882x=IMPLEMENTATION_LWIP_SOCKETS,
+                rtl87xx=IMPLEMENTATION_LWIP_SOCKETS,
+                host=IMPLEMENTATION_BSD_SOCKETS,
+                nrf52=IMPLEMENTATION_BSD_SOCKETS,
+            ): cv.one_of(
+                IMPLEMENTATION_LWIP_TCP,
+                IMPLEMENTATION_LWIP_SOCKETS,
+                IMPLEMENTATION_BSD_SOCKETS,
+                lower=True,
+                space="_",
+            ),
+        }
+    ),
+    _set_core_data,
 )
 
 
@@ -330,7 +339,7 @@ async def to_code(config: ConfigType) -> None:
             zephyr_add_prj_conf(
                 "NET_SOCKETS_POLL_MAX", zephyr_poll_max(get_socket_counts())
             )
-    if _has_fast_select(impl):
+    if fast_select_enabled():
         cg.add_build_flag("-DUSE_LWIP_FAST_SELECT")
 
 

@@ -1,8 +1,10 @@
-"""Tests for socket.fast_select_enabled(), which other components ask in final validation."""
+"""Tests for socket.fast_select_enabled(), which other components ask in final validation and code generation."""
 
 import pytest
 
 from esphome.components import socket
+from esphome.components.esp32 import KEY_VARIANT
+from esphome.components.esp32.const import VARIANT_ESP32
 from esphome.const import PlatformFramework
 from tests.component_tests.types import SetCoreConfigCallable
 
@@ -24,10 +26,14 @@ def test_fast_select_enabled(
     implementation: str,
     expected: bool,
 ) -> None:
-    set_core_config(
-        platform_framework,
-        full_config={socket.DOMAIN: {socket.CONF_IMPLEMENTATION: implementation}},
+    # The schema's ESP32 default reads the variant
+    platform_data = (
+        {KEY_VARIANT: VARIANT_ESP32}
+        if platform_framework == PlatformFramework.ESP32_IDF
+        else None
     )
+    set_core_config(platform_framework, platform_data=platform_data)
+    socket.CONFIG_SCHEMA({socket.CONF_IMPLEMENTATION: implementation})
     assert socket.fast_select_enabled() is expected
 
 
@@ -35,5 +41,5 @@ def test_fast_select_disabled_without_socket(
     set_core_config: SetCoreConfigCallable,
 ) -> None:
     """Without the socket component its to_code never adds the fast select flag."""
-    set_core_config(PlatformFramework.ESP32_IDF, full_config={})
+    set_core_config(PlatformFramework.ESP32_IDF)
     assert socket.fast_select_enabled() is False
