@@ -122,7 +122,8 @@ message HelloRequest {
   // address as the target to dial when no such client is connected.
   bool outgoing_connection_target = 4 [(field_ifdef) = "USE_API_OUTGOING_CONNECTION"];
 
-  // Bit 0, CLIENT_FEATURE_UPDATE_CHECKS: the client answers UpdateCheckRequest
+  // Bit 0, CLIENT_FEATURE_UPDATE_CHECKS: the client answers UpdateCheckRequest; honoured only on an encrypted
+  // connection
   uint32 client_features = 5 [(field_ifdef) = "USE_UPDATE_CLIENT_CHECK"];
 }
 
