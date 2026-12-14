@@ -57,7 +57,9 @@ class VBusTransactions final : public Component {
 
   VBus *receiver_;
   VBusTransmitter *transmitter_;
+  CallbackManager<void(uint32_t, uint16_t, uint16_t, uint32_t, TransactionStatus)> result_callback_;
   uint32_t response_timeout_ms_{100};
+  // Each phase has its own deadline, including the wait to send a verification read.
   uint32_t phase_at_{0};
   uint32_t grant_id_{0};
   uint32_t requested_value_{0};
@@ -68,7 +70,6 @@ class VBusTransactions final : public Component {
 #ifdef USE_VBUS_TRANSACTION_ACTION
   bool release_after_result_{false};
 #endif
-  CallbackManager<void(uint32_t, uint16_t, uint16_t, uint32_t, TransactionStatus)> result_callback_;
 };
 
 }  // namespace esphome::vbus

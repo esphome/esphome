@@ -13,7 +13,7 @@ vbus:
   - id: test_bus
     uart_id: test_uart
     transmit:
-      destination: 0x2211
+      grant_source: 0x2211
       transactions:
         polling:
           value_ids: [1, 2, 3]

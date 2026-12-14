@@ -91,6 +91,8 @@ bool ResolDeltaSolCSPlus::get_value(uint16_t index, int32_t &value) const {
   if (!this->has_fresh_snapshot())
     return false;
   if (index == 2) {
+    if (!this->clock_valid_)
+      return false;
     value = this->clock_minutes_;
     return true;
   }
@@ -120,6 +122,10 @@ void ResolDeltaSolCSPlus::handle_message(std::vector<uint8_t> &message) {
   }
   this->profile_ok_ = message[32] == 111 && message[33] == 0;
   if (!this->profile_ok_) {
+    this->clock_valid_ = false;
+#ifdef USE_VBUS_CS_PLUS_WRITE
+    this->write_armed_ = false;
+#endif
     if (!this->status_has_warning()) {
       ESP_LOGW(TAG, "Unsupported controller firmware %u (expected 111 / 1.11)",
                unsigned(message[32]) | (unsigned(message[33]) << 8));
@@ -134,7 +140,11 @@ void ResolDeltaSolCSPlus::handle_message(std::vector<uint8_t> &message) {
     return;
   }
   this->status_clear_warning();
-  this->clock_minutes_ = message[22] | (uint16_t(message[23]) << 8);
+  const uint16_t clock = message[22] | (uint16_t(message[23]) << 8);
+  if (clock <= 1439) {
+    this->clock_minutes_ = clock;
+    this->clock_valid_ = true;
+  }
   ++this->telemetry_count_;
   this->telemetry_at_ = App.get_loop_component_start_time();
   if (this->phase_ == Phase::PHASE_TELEMETRY &&
@@ -145,6 +155,9 @@ void ResolDeltaSolCSPlus::handle_message(std::vector<uint8_t> &message) {
 
 void ResolDeltaSolCSPlus::update() {
 #ifdef USE_VBUS_CS_PLUS_WRITE
+  // Retire expired authorization so it cannot become valid again after the millisecond counter wraps.
+  if (this->write_armed_ && !this->writes_armed())
+    this->write_armed_ = false;
   if (this->context_refresh_pending_) {
     this->start_scan();
     return;

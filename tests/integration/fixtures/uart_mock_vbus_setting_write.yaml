@@ -80,7 +80,7 @@ vbus:
   id: bus
   uart_id: mock_uart
   transmit:
-    destination: 0x2211
+    grant_source: 0x2211
     transactions:
       controller:
         id: controller

@@ -55,10 +55,10 @@ def test_controller_defaults_and_supported_model() -> None:
         vbus.CONTROLLER_SCHEMA({"model": "deltasol_bs_plus"})
 
 
-@pytest.mark.parametrize("field,value", [("destination", 0x4211), ("source", 0x0021)])
+@pytest.mark.parametrize("field,value", [("grant_source", 0x4211), ("source", 0x0021)])
 def test_controller_uses_only_the_qualified_addresses(field: str, value: int) -> None:
     settings = {
-        "destination": 0x2211,
+        "grant_source": 0x2211,
         "transactions": {"controller": {"model": "deltasol_cs_plus"}},
     }
     settings[field] = value
