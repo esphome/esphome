@@ -184,29 +184,35 @@ template<typename... Ts> class HomeAssistantServiceCallAction final : public Act
         &prepare, this->parent_, false, this->fields_, this->data_count_, this->data_template_count_,
         this->variables_count_, x...);
 
-    auto captured_args = std::make_tuple(x...);
-    this->parent_->register_action_response_callback(
-        call_id, sent, [this, captured_args](const ActionResponse &response) {
-          std::apply(
-              [this, &response](auto &&...args) {
-                if (response.is_success()) {
-#ifdef USE_API_HOMEASSISTANT_ACTION_RESPONSES_JSON
-                  if (this->wants_response_) {
-                    this->success_trigger_with_response_.trigger(response.get_json(), args...);
-                  } else
-#endif
-                  {
-                    this->success_trigger_.trigger(args...);
-                  }
-                } else {
-                  this->error_trigger_.trigger(response.get_error_message(), args...);
-                }
-              },
-              captured_args);
-        });
+    if constexpr (sizeof...(Ts) == 0) {
+      // Fits inline in the stored callback, so no heap
+      this->parent_->register_action_response_callback(
+          call_id, sent, [this](const ActionResponse &response) { this->on_response_(response); });
+    } else {
+      // Each call keeps its own copy of the args until its response
+      this->parent_->register_action_response_callback(
+          call_id, sent, [this, args = std::make_tuple(x...)](const ActionResponse &response) {
+            std::apply([this, &response](const auto &...a) { this->on_response_(response, a...); }, args);
+          });
+    }
   }
 
  protected:
+  void on_response_(const ActionResponse &response, const Ts &...x) {
+    if (response.is_success()) {
+#ifdef USE_API_HOMEASSISTANT_ACTION_RESPONSES_JSON
+      if (this->wants_response_) {
+        this->success_trigger_with_response_.trigger(response.get_json(), x...);
+      } else
+#endif
+      {
+        this->success_trigger_.trigger(x...);
+      }
+    } else {
+      this->error_trigger_.trigger(response.get_error_message(), x...);
+    }
+  }
+
   APIServer *parent_;
   const Field *fields_;
   uint8_t data_count_;
