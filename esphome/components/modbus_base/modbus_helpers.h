@@ -127,6 +127,17 @@ enum class CrcMatch : uint8_t {
 /// first or last match from MIN_FRAME_SIZE up to size (at most MAX_FRAME_SIZE). 0 if none.
 uint16_t find_frame_end_by_crc(const uint8_t *frame, size_t size, CrcMatch match);
 
+enum class Take : uint8_t {
+  TAKE_NEED_MORE,
+  TAKE_BAD,
+  TAKE_FRAME,
+};
+
+/// Finds the RTU frame at the start of frame: by the length its function code gives, else by
+/// find_frame_end_by_crc(). BAD when the CRC fails at the known length, or none checks within MAX_FRAME_SIZE.
+/// replies: frame holds what a server sends; else what a client sends. *frame_length is set for FRAME.
+Take take_rtu_frame(const uint8_t *frame, size_t size, bool replies, CrcMatch match, uint16_t *frame_length);
+
 // Returns true if pdu is a complete transaction whose shape is consistent with its function code.
 // Unlike *_pdu_length(), `size` here is the exact PDU length: a size mismatch is non-conformant.
 // Function codes with nothing variable to cross-check are validated by their fixed length alone: the

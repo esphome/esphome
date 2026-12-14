@@ -113,7 +113,7 @@ void ModbusTcpUart::write_array(const uint8_t *data, size_t len) {
 void ModbusTcpUart::send_tx_(size_t held) {
   while (this->tx_len_ != 0) {
     if (this->tx_frame_len_ == 0) {
-      size_t frame_len = 0;
+      uint16_t frame_len = 0;
       const Take take = take_rtu(this->tx_, this->tx_len_, this->server_, &frame_len);
       // The held part goes on in this write when the two together are a frame, even if this write holds a frame by
       // itself. Else it is dropped when the write cannot continue it, or is a frame alone.
@@ -140,7 +140,7 @@ void ModbusTcpUart::send_tx_(size_t held) {
         }
         return;
       }
-      this->tx_frame_len_ = static_cast<uint16_t>(frame_len);
+      this->tx_frame_len_ = frame_len;
       held = held > frame_len ? held - frame_len : 0;
     }
     this->send_rtu_as_mbap_();

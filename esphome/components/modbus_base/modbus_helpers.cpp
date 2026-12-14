@@ -117,6 +117,25 @@ uint16_t find_frame_end_by_crc(const uint8_t *frame, size_t size, CrcMatch match
   return found;
 }
 
+Take take_rtu_frame(const uint8_t *frame, size_t size, bool replies, CrcMatch match, uint16_t *frame_length) {
+  *frame_length = 0;
+  if (size < 2)
+    return Take::TAKE_NEED_MORE;
+  if (is_function_code_unknown_length(frame[1])) {
+    *frame_length = find_frame_end_by_crc(frame, size, match);
+    if (*frame_length != 0)
+      return Take::TAKE_FRAME;
+    return size < MAX_FRAME_SIZE ? Take::TAKE_NEED_MORE : Take::TAKE_BAD;
+  }
+  const uint16_t length = replies ? server_frame_length(frame, size) : client_frame_length(frame, size);
+  if (size < length)
+    return Take::TAKE_NEED_MORE;
+  if (crc16(frame, length) != 0)
+    return Take::TAKE_BAD;
+  *frame_length = length;
+  return Take::TAKE_FRAME;
+}
+
 bool is_server_pdu_standard(const uint8_t *pdu, size_t size) {
   if (server_pdu_length(pdu, size) != size)
     return false;

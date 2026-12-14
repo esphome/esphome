@@ -883,4 +883,52 @@ TEST(ModbusFindFrameEndByCrc, FirstOrLastMatch) {
   }
 }
 
+// --- take_rtu_frame ---------------------------------------------------------
+
+TEST(ModbusTakeRtuFrame, KnownLengthOrCrcScan) {
+  // 01 03 02 12 34 B5 33: a reply to a one-register read; as a request, function 3 asks for 8 bytes.
+  const uint8_t read_reply[] = {0x01, 0x03, 0x02, 0x12, 0x34, 0xB5, 0x33, 0x01, 0x03};
+  const uint8_t bad_crc[] = {0x01, 0x03, 0x02, 0x12, 0x34, 0xB5, 0x34};
+  // Exception reply 04 83 02 with CRC D0 F0.
+  const uint8_t exception[] = {0x04, 0x83, 0x02, 0xD0, 0xF0};
+  // Function 0x49 has no known length: 02 49 02 AA BB with CRC D4 8F, then two 0x00 that keep the CRC at 0.
+  const uint8_t unknown[] = {0x02, 0x49, 0x02, 0xAA, 0xBB, 0xD4, 0x8F, 0x00, 0x00};
+  // Function 0x41 followed by zeros: the CRC checks at no length up to MAX_FRAME_SIZE.
+  uint8_t no_crc[MAX_FRAME_SIZE] = {0x01, 0x41};
+  constexpr auto FIRST = CrcMatch::CRC_MATCH_FIRST;
+  constexpr auto LAST = CrcMatch::CRC_MATCH_LAST;
+  struct Row {
+    const uint8_t *bytes;
+    size_t size;
+    bool replies;
+    CrcMatch match;
+    Take take;
+    uint16_t frame_length;
+  };
+  const Row rows[] = {
+      {read_reply, 1, true, FIRST, Take::TAKE_NEED_MORE, 0},  // no function code yet
+      {read_reply, 1, false, LAST, Take::TAKE_NEED_MORE, 0},
+      {read_reply, 6, true, FIRST, Take::TAKE_NEED_MORE, 0},
+      {read_reply, 7, true, FIRST, Take::TAKE_FRAME, 7},
+      {read_reply, sizeof(read_reply), true, LAST, Take::TAKE_FRAME, 7},  // a known length ignores the match
+      {read_reply, 7, false, FIRST, Take::TAKE_NEED_MORE, 0},
+      {read_reply, sizeof(read_reply), false, FIRST, Take::TAKE_BAD, 0},  // the CRC fails at 8
+      {bad_crc, sizeof(bad_crc), true, FIRST, Take::TAKE_BAD, 0},
+      {exception, sizeof(exception), true, FIRST, Take::TAKE_FRAME, 5},
+      {unknown, 3, false, FIRST, Take::TAKE_NEED_MORE, 0},  // shorter than the shortest frame
+      {unknown, 6, false, FIRST, Take::TAKE_NEED_MORE, 0},  // the CRC is not in yet
+      {unknown, sizeof(unknown), true, FIRST, Take::TAKE_FRAME, 7},
+      {unknown, sizeof(unknown), false, LAST, Take::TAKE_FRAME, 9},
+      {no_crc, MAX_FRAME_SIZE - 1, false, FIRST, Take::TAKE_NEED_MORE, 0},
+      {no_crc, MAX_FRAME_SIZE, false, FIRST, Take::TAKE_BAD, 0},
+      {no_crc, MAX_FRAME_SIZE, true, LAST, Take::TAKE_BAD, 0},
+  };
+  for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
+    const Row &row = rows[i];
+    uint16_t frame_length = 0xFFFF;
+    EXPECT_EQ(take_rtu_frame(row.bytes, row.size, row.replies, row.match, &frame_length), row.take) << "row " << i;
+    EXPECT_EQ(frame_length, row.frame_length) << "row " << i;
+  }
+}
+
 }  // namespace esphome::modbus_base::helpers
