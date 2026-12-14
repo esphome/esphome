@@ -7,6 +7,62 @@
 #ifdef USE_API
 #include "esphome/components/api/api_server.h"
 #endif
+#ifdef USE_UPDATE_CLIENT_CHECK
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <poll.h>
+#include <sys/socket.h>
+#include <unistd.h>
+
+#include <vector>
+
+#include "esphome/components/api/api_connection.h"
+#include "esphome/components/api/api_pb2.h"
+#include "esphome/components/socket/socket.h"
+#include "esphome/core/application.h"
+#include "esphome/core/version.h"
+
+namespace esphome::api::testing {
+
+// Friend of APIServer and APIConnection: connects clients to a server without the hello exchange
+class UpdateClientCheckPeer {
+ public:
+  // A client over loopback TCP whose far end is peer_fd. A client that was not started cannot send.
+  static APIConnection *connect(APIServer &server, int &peer_fd, bool started, bool checker, uint8_t minor = 22) {
+    peer_fd = -1;
+    int listen_fd = ::socket(AF_INET, SOCK_STREAM, 0);
+    sockaddr_in addr{};
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    socklen_t len = sizeof(addr);
+    if (listen_fd < 0 || ::bind(listen_fd, reinterpret_cast<sockaddr *>(&addr), len) != 0 ||
+        ::listen(listen_fd, 1) != 0 || ::getsockname(listen_fd, reinterpret_cast<sockaddr *>(&addr), &len) != 0) {
+      ADD_FAILURE() << "listen failed";
+      return nullptr;
+    }
+    peer_fd = ::socket(AF_INET, SOCK_STREAM, 0);
+    if (peer_fd < 0 || ::connect(peer_fd, reinterpret_cast<sockaddr *>(&addr), len) != 0) {
+      ADD_FAILURE() << "connect failed";
+      ::close(listen_fd);
+      return nullptr;
+    }
+    int fd = ::accept(listen_fd, nullptr, nullptr);
+    ::close(listen_fd);
+    auto conn = std::make_unique<APIConnection>(std::make_unique<socket::Socket>(fd), &server);
+    if (started)
+      conn->start();
+    conn->client_api_version_major_ = 1;
+    conn->client_api_version_minor_ = minor;
+    if (checker)
+      conn->on_subscribe_update_checks_request();
+    auto *raw = conn.get();
+    server.clients_[server.api_connection_count_++] = std::move(conn);
+    return raw;
+  }
+};
+
+}  // namespace esphome::api::testing
+#endif
 
 #if defined(__SANITIZE_ADDRESS__)
 #define HAS_ASAN
@@ -66,6 +122,15 @@ class HttpRequestUpdateTest : public ::testing::Test {
     result->summary_dropped = summary_dropped;
     update.apply_check_(result);
   }
+#ifdef USE_UPDATE_CLIENT_CHECK
+  static api::APIConnection *client_checker(HttpRequestUpdate &update) { return update.client_checker_; }
+  // True if a client check was waiting for its timeout, which this cancels
+  static bool cancel_client_check(HttpRequestUpdate &update) {
+    return update.cancel_timeout(HttpRequestUpdate::CLIENT_CHECK_ID);
+  }
+  // What the timeout runs
+  static void client_check_timed_out(HttpRequestUpdate &update) { update.fetch_without_client_(); }
+#endif
 };
 
 TEST(HttpRequestUpdateSourceUrl, ConfigLiteralIsKeptByPointer) {
@@ -210,5 +275,218 @@ TEST_F(HttpRequestUpdateTest, SummaryDroppedOnlyWhenACheckDroppedNotes) {
   apply_check(update, "1.0.0", "", true);  // up to date
   EXPECT_FALSE(entity.summary_dropped());
 }
+
+#ifdef USE_UPDATE_CLIENT_CHECK
+// Counts the device's own manifest downloads, each of which fails
+class ManifestFetchCounter : public HttpRequestComponent {
+ public:
+  int fetches{0};
+
+ protected:
+  std::shared_ptr<HttpContainer> perform(const char *url, const char *method, const std::string &body,
+                                         const std::vector<Header> &request_headers,
+                                         const std::vector<std::string> &lower_case_collect_headers,
+                                         uint32_t timeout_ms) override {
+    this->fetches++;
+    return nullptr;
+  }
+};
+
+constexpr uint16_t UPDATE_CHECK_REQUEST_TYPE = 166;
+
+class HttpRequestUpdateClientCheckTest : public HttpRequestUpdateTest {
+ protected:
+  void SetUp() override {
+    HttpRequestUpdateTest::SetUp();
+    this->update_.set_source_url_static("http://example.invalid/firmware/manifest.json");
+    this->update_.set_request_parent(&this->http_);
+  }
+  void TearDown() override {
+    cancel_client_check(this->update_);
+    run_scheduler();
+    for (int fd : this->peer_fds_)
+      ::close(fd);
+    HttpRequestUpdateTest::TearDown();
+  }
+
+  // A connected client; one that is not started fails every send
+  api::APIConnection *connect(bool checker, bool started = true, uint8_t minor = 22) {
+    int fd;
+    auto *conn = api::testing::UpdateClientCheckPeer::connect(*this->server_, fd, started, checker, minor);
+    if (fd >= 0)
+      this->peer_fds_.push_back(fd);
+    return conn;
+  }
+
+  // Runs the deferred fallback and the deferred end of a download
+  static void run_scheduler() {
+    for (int i = 0; i < 3; i++)
+      App.scheduler.call(millis());
+  }
+
+  // Type and payload of the first frame the client at peer_fds_[index] received, or type 0 when none came
+  std::pair<uint16_t, std::string> received(size_t index) {
+    uint8_t buf[512];
+    ssize_t got = 0;
+    pollfd pfd{this->peer_fds_[index], POLLIN, 0};
+    if (::poll(&pfd, 1, 200) > 0)
+      got = ::recv(this->peer_fds_[index], buf, sizeof(buf), MSG_DONTWAIT);
+    // A zero byte, then the payload size and the type as varints
+    size_t pos = 1;
+    auto varint = [&]() {
+      uint32_t value = 0;
+      for (int shift = 0; pos < static_cast<size_t>(got); shift += 7) {
+        uint8_t byte = buf[pos++];
+        value |= static_cast<uint32_t>(byte & 0x7F) << shift;
+        if ((byte & 0x80) == 0)
+          break;
+      }
+      return value;
+    };
+    if (got < 3 || buf[0] != 0)
+      return {0, ""};
+    uint32_t size = varint();
+    uint32_t type = varint();
+    return {static_cast<uint16_t>(type), std::string(reinterpret_cast<char *>(buf + pos), size)};
+  }
+
+  void answer(api::APIConnection *client, const char *latest_version, const char *summary = "") {
+    const update::ClientCheckResult result{StringRef(latest_version),
+                                           StringRef("Firmware"),
+                                           StringRef("firmware.ota.bin"),
+                                           StringRef("0123456789abcdef"),
+                                           StringRef("https://example.invalid/release"),
+                                           StringRef(summary)};
+    this->update_.on_client_check(client, &result);
+  }
+
+  ManifestFetchCounter http_;
+  HttpRequestUpdate update_;
+  std::vector<int> peer_fds_;
+};
+
+// A client that checks manifests is sent the request, and the device downloads nothing
+TEST_F(HttpRequestUpdateClientCheckTest, RequestSentInsteadOfDownload) {
+  auto *client = this->connect(true);
+  this->update_.update();
+  EXPECT_EQ(client_checker(this->update_), client);
+  auto [type, payload] = this->received(0);
+  EXPECT_EQ(type, UPDATE_CHECK_REQUEST_TYPE);
+  EXPECT_NE(payload.find("http://example.invalid/firmware/manifest.json"), std::string::npos);
+  EXPECT_NE(payload.find(ESPHOME_VARIANT), std::string::npos);
+  // A check while one waits for the client neither asks again nor downloads
+  this->update_.update();
+  run_scheduler();
+  EXPECT_EQ(this->received(0).first, 0);
+  EXPECT_EQ(this->http_.fetches, 0);
+  EXPECT_TRUE(cancel_client_check(this->update_));  // the timeout waits
+}
+
+// Without a client that checks manifests the device downloads the manifest as before
+TEST_F(HttpRequestUpdateClientCheckTest, NoCheckerDownloads) {
+  this->connect(false);
+  this->update_.update();
+  EXPECT_EQ(client_checker(this->update_), nullptr);
+  EXPECT_EQ(this->http_.fetches, 1);
+  EXPECT_EQ(this->received(0).first, 0);
+}
+
+// The request goes to the next client when one cannot take it, and to the device when none can
+TEST_F(HttpRequestUpdateClientCheckTest, NextCheckerWhenASendFails) {
+  this->connect(true, false);
+  auto *second = this->connect(true);
+  this->update_.update();
+  EXPECT_EQ(client_checker(this->update_), second);
+  EXPECT_EQ(this->received(1).first, UPDATE_CHECK_REQUEST_TYPE);
+  EXPECT_EQ(this->http_.fetches, 0);
+}
+
+TEST_F(HttpRequestUpdateClientCheckTest, DownloadsWhenNoCheckerTakesIt) {
+  this->connect(true, false);
+  this->update_.update();
+  EXPECT_EQ(client_checker(this->update_), nullptr);
+  EXPECT_EQ(this->http_.fetches, 1);
+}
+
+// The client's answer is applied as the device's own download would be
+TEST_F(HttpRequestUpdateClientCheckTest, AnswerApplied) {
+  auto *client = this->connect(true);
+  this->update_.update();
+  this->answer(client, "2099.1.0", "notes");
+  EXPECT_FALSE(cancel_client_check(this->update_));
+  EXPECT_EQ(client_checker(this->update_), nullptr);
+  EXPECT_EQ(this->update_.state, update::UPDATE_STATE_AVAILABLE);
+  const auto &info = this->update_.update_info;
+  EXPECT_EQ(info.latest_version, "2099.1.0");
+  EXPECT_EQ(info.title, "Firmware");
+  EXPECT_EQ(info.firmware_url, "http://example.invalid/firmware/firmware.ota.bin");
+  EXPECT_EQ(info.md5, "0123456789abcdef");
+  EXPECT_EQ(info.release_url, "https://example.invalid/release");
+#ifdef ESPHOME_PROJECT_VERSION
+  EXPECT_EQ(info.current_version, ESPHOME_PROJECT_VERSION);
+#else
+  EXPECT_EQ(info.current_version, ESPHOME_VERSION);
+#endif
+#ifdef USE_UPDATE_SUMMARY
+  EXPECT_EQ(info.summary, "notes");
+#else
+  // Only 1.22 clients are connected, which read the notes from the manifest
+  EXPECT_TRUE(info.summary.empty());
+  EXPECT_TRUE(this->update_.summary_dropped());
+#endif
+  run_scheduler();
+  EXPECT_EQ(this->http_.fetches, 0);
+}
+
+// An older client reads the notes from the device, so the answer keeps them
+TEST_F(HttpRequestUpdateClientCheckTest, AnswerKeepsNotesForAnOlderClient) {
+  auto *client = this->connect(true);
+  this->connect(false, true, 20);
+  this->update_.update();
+  this->answer(client, "2099.1.0", "notes");
+  EXPECT_EQ(this->update_.update_info.summary, "notes");
+  EXPECT_FALSE(this->update_.summary_dropped());
+}
+
+// A failed check, or a client that closes, leaves the check to the device
+TEST_F(HttpRequestUpdateClientCheckTest, FailureDownloads) {
+  auto *client = this->connect(true);
+  this->update_.update();
+  this->update_.on_client_check(client, nullptr);
+  EXPECT_EQ(client_checker(this->update_), nullptr);
+  EXPECT_EQ(this->http_.fetches, 0);  // deferred out of the API connection
+  run_scheduler();
+  EXPECT_EQ(this->http_.fetches, 1);
+}
+
+// The timeout leaves the check to the device and the late answer is ignored
+TEST_F(HttpRequestUpdateClientCheckTest, TimeoutDownloadsAndIgnoresTheLateAnswer) {
+  auto *client = this->connect(true);
+  this->update_.update();
+  EXPECT_TRUE(cancel_client_check(this->update_));
+  client_check_timed_out(this->update_);
+  EXPECT_EQ(this->http_.fetches, 1);
+  run_scheduler();
+  this->answer(client, "2099.1.0");
+  EXPECT_NE(this->update_.state, update::UPDATE_STATE_AVAILABLE);
+  EXPECT_TRUE(this->update_.update_info.latest_version.empty());
+}
+
+// An answer from a client that was not asked, or with no check waiting, changes nothing
+TEST_F(HttpRequestUpdateClientCheckTest, UnknownAnswerIgnored) {
+  auto *asked = this->connect(true);
+  auto *other = this->connect(true);
+  this->answer(asked, "2099.1.0");  // nothing waits
+  EXPECT_TRUE(this->update_.update_info.latest_version.empty());
+  this->update_.update();
+  EXPECT_EQ(client_checker(this->update_), asked);
+  this->answer(other, "2099.1.0");
+  this->update_.on_client_check(other, nullptr);
+  EXPECT_EQ(client_checker(this->update_), asked);
+  EXPECT_TRUE(this->update_.update_info.latest_version.empty());
+  run_scheduler();
+  EXPECT_EQ(this->http_.fetches, 0);
+}
+#endif
 
 }  // namespace esphome::http_request::testing
