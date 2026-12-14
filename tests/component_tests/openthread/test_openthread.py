@@ -5,6 +5,7 @@ from typing import Any
 
 import pytest
 
+import esphome.codegen as cg
 from esphome.components.const import CONF_BORDER_ROUTER, CONF_DEVICE_TYPE
 from esphome.components.esp32 import (
     VARIANT_ESP32C5,
@@ -27,13 +28,16 @@ from esphome.components.openthread import (
     _RCP_SCHEMA,
     BORDER_ROUTER_SDKCONFIG_OPTIONS,
     CONFIG_SCHEMA,
+    DOMAIN,
     MTD_POLL_PERIOD_OPTIONS,
     POLL_PERIOD_ACTION_SCHEMA,
     RCP_BORDER_ROUTER_VARIANTS,
+    OpenThreadComponent,
     _final_validate,
     _validate,
     _validate_border_router,
     _validate_platform,
+    register_connect_state_listener,
 )
 from esphome.components.openthread.const import (
     CONF_BACKBONE,
@@ -61,7 +65,7 @@ from esphome.const import (
     KEY_FRAMEWORK_VERSION,
     PlatformFramework,
 )
-from esphome.core import CORE
+from esphome.core import CORE, ID
 import esphome.final_validate as fv
 from esphome.types import ConfigType
 from tests.component_tests.helpers import get_define_value
@@ -123,6 +127,23 @@ def _run_final_validation(
         _final_validate(otbr_config)
     finally:
         fv.full_config.reset(token)
+
+
+def test_connect_state_listeners_size_the_list() -> None:
+    ot_id = ID("ot", type=OpenThreadComponent)
+    CORE.config = {DOMAIN: {CONF_ID: ot_id}}
+    CORE.register_variable(ot_id, cg.MockObj("ot"))
+    CORE.add_job(register_connect_state_listener, cg.MockObj("a"))
+    CORE.add_job(register_connect_state_listener, cg.MockObj("b"))
+    CORE.flush_tasks()
+    assert get_define_value("OPENTHREAD_CONNECT_STATE_LISTENER_COUNT") == "2"
+
+
+def test_no_connect_state_listener_emits_zero(
+    generate_main: Callable[[str | Path], str],
+) -> None:
+    generate_main(CONFIG_DIR / "no_custom_header.yaml")
+    assert get_define_value("OPENTHREAD_CONNECT_STATE_LISTENER_COUNT") == "0"
 
 
 def test_plain_openthread_uses_the_srp_client(
