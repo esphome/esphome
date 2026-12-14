@@ -15,6 +15,8 @@ from esphome.core import CORE
         ("update_api.yaml", False, True, False),
         ("update_api_open_ota.yaml", False, True, True),
         ("update_api_ota_password.yaml", False, True, False),
+        ("update_api_encrypted_open_ota.yaml", False, True, False),
+        ("update_api_ota_encryption.yaml", False, True, False),
         ("update_mqtt.yaml", True, False, False),
         ("update_automation.yaml", True, False, False),
     ],

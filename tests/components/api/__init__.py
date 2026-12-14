@@ -41,8 +41,8 @@ def override_manifest(manifest: ComponentManifestOverride) -> None:
             cg.add_define("HAS_PROTO_MESSAGE_DUMP")
         cg.add_define("API_MAX_SEND_QUEUE", 8)
         cg.add_define("API_KEEPALIVE_TIMEOUT_MS", 60000)
-        # Two, so the update summary test can connect an old and a new client together
-        cg.add_define("MAX_API_CONNECTIONS", 2)
+        # Three, so the update check tests can mix plain clients and checkers
+        cg.add_define("MAX_API_CONNECTIONS", 3)
         cg.add_define("USE_SOCKET_IMPL_BSD_SOCKETS")
 
     manifest.to_code = to_code_testing
