@@ -937,6 +937,49 @@ TEST_F(HttpRequestUpdateClientCheckTest, InstallWithNothingNewerShowsTheRealStat
   EXPECT_EQ(this->http_.fetches, 1);
 }
 
+// A forced install from a known state whose fetch fails goes back to that state, not to an available update
+TEST_F(HttpRequestUpdateClientCheckTest, FailedForcedInstallKeepsTheStateItStartedFrom) {
+  this->connect_();
+  this->update_.set_ota_parent(&ota_parent);
+  this->update_.update();
+#ifdef ESPHOME_PROJECT_VERSION
+  this->answer_(ESPHOME_PROJECT_VERSION);
+#else
+  this->answer_(ESPHOME_VERSION);
+#endif
+  ASSERT_EQ(this->update_.state, update::UPDATE_STATE_NO_UPDATE);
+  this->update_.perform(true);
+  run_scheduler();
+  EXPECT_EQ(this->update_.state, update::UPDATE_STATE_NO_UPDATE);
+  EXPECT_TRUE(this->update_.status_has_error());
+}
+
+// An OTA error ends only an install of this entity; one sharing the OTA component that is not installing keeps its
+// state
+TEST_F(HttpRequestUpdateClientCheckTest, OtaErrorIgnoredWhenNotInstalling) {
+  this->update_.set_ota_parent(&ota_parent);
+  this->update_.on_ota_global_state(ota::OTA_ERROR, 0.0f, ota::OTA_RESPONSE_ERROR_UNKNOWN, &ota_parent);
+  EXPECT_EQ(this->update_.state, update::UPDATE_STATE_UNKNOWN);
+  EXPECT_FALSE(this->update_.status_has_error());
+}
+
+// A check that ends while an install runs does not overwrite the install's state
+TEST_F(HttpRequestUpdateClientCheckTest, CheckResultDuringInstallIgnored) {
+  this->update_.set_ota_parent(&ota_parent);
+  this->update_.on_ota_global_state(ota::OTA_IN_PROGRESS, 10.0f, 0, &ota_parent);
+  apply_check(this->update_, "2099.1.0", "");
+  EXPECT_EQ(this->update_.state, update::UPDATE_STATE_INSTALLING);
+}
+
+// A flash begun by begin_flash() whose URL was rejected still ends the update for the listeners
+TEST_F(HttpRequestUpdateClientCheckTest, RejectedUrlEndsABegunFlash) {
+  auto &ota = ota_parent_states();
+  ota_parent.set_url("http://");
+  ota_parent.begin_flash();
+  ota_parent.flash();
+  EXPECT_EQ(ota.states, (std::vector<ota::OTAState>{ota::OTA_STARTED, ota::OTA_ERROR}));
+}
+
 // With update_interval: never a new checker triggers no check
 TEST_F(HttpRequestUpdateClientCheckTest, NoCheckForANewCheckerWhenNeverUpdated) {
   this->update_.set_update_interval(SCHEDULER_DONT_RUN);
