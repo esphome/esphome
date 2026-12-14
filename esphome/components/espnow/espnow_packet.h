@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <cstring>
 #include <functional>
+#include <new>
 #include <type_traits>
 #include <utility>
 
@@ -40,9 +41,6 @@ struct ESPNowRecvInfo {
   uint8_t des_addr[ESP_NOW_ETH_ALEN]; /**< Destination address of ESPNOW packet */
   rx_ctrl_t *rx_ctrl;                 /**< Rx control info of ESPNOW packet */
 };
-
-/// Runs on the main loop once a send has completed or failed
-using SendCallback = Callback<void(esp_err_t)>;
 
 template<typename T> struct IsStdFunction : std::false_type {};
 template<typename S> struct IsStdFunction<std::function<S>> : std::true_type {};
@@ -119,10 +117,9 @@ class ESPNowSendPacket {
 
   /// Called by the pool when the packet is returned; frees a boxed callback exactly once
   void release() {
-    if (this->callback_boxed_)
-      this->callback_.free_boxed();
-    this->callback_boxed_ = false;
-    this->callback_ = {};
+    if (this->callback_op_ != nullptr)
+      this->callback_op_(this->callback_storage_, ESP_OK, true);
+    this->callback_op_ = nullptr;
   }
 
   // Disable copy to prevent double-delete
@@ -133,28 +130,41 @@ class ESPNowSendPacket {
     this->init_data_(peer_address, payload, size);
   }
 
-  /// Store the callback for this send. A callable too large to keep inline is boxed and freed by release().
+  /// Store the callback for this send. A trivially copyable callable of up to 8 bytes, such as [this, x], is kept
+  /// in the packet like std::function kept it; a larger one is boxed and freed by release().
   /// nullptr, a null pointer or an empty std::function sets none.
   template<typename F> void set_callback(F &&callback) {
-    if constexpr (std::is_null_pointer_v<std::decay_t<F>>) {
-      return;
-    } else {
-      if constexpr (std::is_pointer_v<std::remove_reference_t<F>> || IsStdFunction<std::decay_t<F>>::value) {
+    using DecayF = std::decay_t<F>;
+    if constexpr (!std::is_null_pointer_v<DecayF>) {
+      if constexpr (std::is_pointer_v<std::remove_reference_t<F>> || IsStdFunction<DecayF>::value) {
         if (!callback)
           return;
       }
-      if constexpr (SendCallback::fits_inline<F>()) {
-        this->callback_ = SendCallback::create(std::forward<F>(callback));
+      if constexpr (sizeof(DecayF) <= sizeof(this->callback_storage_) && alignof(DecayF) <= alignof(void *) &&
+                    std::is_trivially_copyable_v<DecayF>) {
+        new (this->callback_storage_) DecayF(std::forward<F>(callback));
+        this->callback_op_ = [](void *storage, esp_err_t status, bool destroy) {
+          if (!destroy)
+            (*std::launder(static_cast<DecayF *>(storage)))(status);
+        };
       } else {
-        this->callback_ = SendCallback::create_boxed(std::forward<F>(callback));
-        this->callback_boxed_ = true;
+        // NOLINTNEXTLINE(cppcoreguidelines-owning-memory)
+        new (this->callback_storage_) DecayF *(new DecayF(std::forward<F>(callback)));
+        this->callback_op_ = [](void *storage, esp_err_t status, bool destroy) {
+          DecayF *box = *std::launder(static_cast<DecayF **>(storage));
+          if (destroy) {
+            delete box;  // NOLINT(cppcoreguidelines-owning-memory)
+          } else {
+            (*box)(status);
+          }
+        };
       }
     }
   }
 
-  void call_callback(esp_err_t status) const {
-    if (this->callback_.fn_ != nullptr)
-      this->callback_.call(status);
+  void call_callback(esp_err_t status) {
+    if (this->callback_op_ != nullptr)
+      this->callback_op_(this->callback_storage_, status, false);
   }
 
   uint8_t address_[ESP_NOW_ETH_ALEN]{0};  // MAC address of the peer to send the packet to
@@ -162,8 +172,9 @@ class ESPNowSendPacket {
   uint16_t size_{0};                      // Size of the data to send, must be <= ESPNOW_MAX_DATA_LEN
 
  protected:
-  bool callback_boxed_{false};
-  SendCallback callback_{};  // Called when the send operation is complete
+  // Called when the send operation is complete; runs or frees the callable in callback_storage_
+  void (*callback_op_)(void *storage, esp_err_t status, bool destroy){nullptr};
+  alignas(void *) uint8_t callback_storage_[8];  // The callable itself, or a pointer to its box
 
  private:
   void init_data_(const uint8_t *peer_address, const uint8_t *payload, size_t size) {
