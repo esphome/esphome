@@ -1,4 +1,7 @@
 wifi:
+  # DPP needs a station interface even with the access point built in
+  ap:
+    ssid: DPP Fallback
   dpp:
     channels: [1, 6, 11]
     device_info: ESPHome
