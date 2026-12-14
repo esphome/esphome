@@ -12,11 +12,13 @@ from esphome.core import CORE
     ("config", "summary", "client_check", "plaintext"),
     [
         ("update_base.yaml", False, False, False),
-        ("update_api.yaml", False, True, False),
+        # No client can be a checker on a plaintext api without an open OTA, so the feature is left out
+        ("update_api.yaml", False, False, False),
+        ("update_api_encrypted.yaml", False, True, False),
         ("update_api_open_ota.yaml", False, True, True),
-        ("update_api_ota_password.yaml", False, True, False),
+        ("update_api_ota_password.yaml", False, False, False),
         ("update_api_encrypted_open_ota.yaml", False, True, False),
-        ("update_api_ota_encryption.yaml", False, True, False),
+        ("update_api_ota_encryption.yaml", False, False, False),
         # The client's download would not enforce the device's own CA
         ("update_api_custom_ca.yaml", False, False, False),
         ("update_mqtt.yaml", True, False, False),

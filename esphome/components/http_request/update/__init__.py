@@ -1,5 +1,5 @@
 import esphome.codegen as cg
-from esphome.components import ota, update
+from esphome.components import api, ota, update
 from esphome.components.esphome.ota import unprotected_ota_configured
 import esphome.config_validation as cv
 from esphome.const import CONF_SOURCE
@@ -46,11 +46,14 @@ async def to_code(config: ConfigType) -> None:
 
     ota.request_ota_global_state_listener()
     # An API client that asks for it reads the manifest instead of the device, unless the device trusts only its own
-    # CA, which the client's download would not enforce
+    # CA, which the client's download would not enforce. A checker can hold back an update, so it must be a client
+    # that could install firmware anyway: on an encrypted connection, or on plaintext while an open OTA already
+    # accepts any firmware. Without either no client can be one, and the feature is left out.
     if "api" in CORE.loaded_integrations and not custom_ca_configured():
-        cg.add_define("USE_UPDATE_CLIENT_CHECK")
-        # A checker can hold back an update; over plaintext that adds nothing an open OTA does not already allow
         if unprotected_ota_configured():
+            cg.add_define("USE_UPDATE_CLIENT_CHECK")
             cg.add_define("USE_UPDATE_CLIENT_CHECK_PLAINTEXT")
+        elif api.encryption_configured():
+            cg.add_define("USE_UPDATE_CLIENT_CHECK")
 
     await cg.register_component(var, config)

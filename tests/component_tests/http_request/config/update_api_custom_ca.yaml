@@ -1,5 +1,5 @@
 packages:
-  base: !include update_api.yaml
+  base: !include update_api_encrypted.yaml
 
 http_request:
   verify_ssl: true
