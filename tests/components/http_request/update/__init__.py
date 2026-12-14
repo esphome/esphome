@@ -11,7 +11,8 @@ def override_manifest(manifest: ComponentManifestOverride) -> None:
         # Emitted by ota's final step, which the host build does not run
         # The ota and http_request unit tests each register one global listener
         cg.add_define("ESPHOME_OTA_GLOBAL_LISTENER_COUNT", 2)
-        # The real to_code emits it next to api; the test build adds api after validation
+        # The real to_code checks CORE.loaded_integrations; the test build adds api after validation, so only
+        # CORE.config has it
         if "api" in CORE.config:
             cg.add_define("USE_UPDATE_CLIENT_CHECK")
 

@@ -179,7 +179,7 @@ TEST_F(HttpRequestUpdateTest, SummaryKeptOnlyWhenSomethingReadsIt) {
 #ifdef USE_UPDATE_SUMMARY
   EXPECT_TRUE(result.keep_summary);  // MQTT or on_update_available reads it
 #else
-  EXPECT_FALSE(result.keep_summary);  // no API client older than 1.21 is connected
+  EXPECT_FALSE(result.keep_summary);  // no client that does not check manifests is connected
 #endif
   end_check(update, result);
 }
@@ -299,6 +299,7 @@ class HttpRequestUpdateManifestTest : public HttpRequestUpdateTest {
     HttpRequestUpdateTest::SetUp();
     this->update_.set_source_url_static("http://example.invalid/firmware/manifest.json");
     this->update_.set_request_parent(&this->http_);
+    this->update_.set_update_interval(6 * 60 * 60 * 1000);
   }
   void TearDown() override {
     run_scheduler();
@@ -332,37 +333,38 @@ TEST_F(HttpRequestUpdateManifestTest, EmptyPathOrMd5Rejected) {
 
 // Only http:// and https:// make a firmware URL absolute
 TEST_F(HttpRequestUpdateManifestTest, FirmwareUrlAbsoluteOnlyWithAScheme) {
-  this->download(manifest(host_build("httpdocs/fw.bin", "ff")));
-  EXPECT_EQ(this->update_.update_info.firmware_url, "http://example.invalid/firmware/httpdocs/fw.bin");
-  this->download(manifest(host_build("https://cdn.invalid/fw.bin", "ff")));
-  EXPECT_EQ(this->update_.update_info.firmware_url, "https://cdn.invalid/fw.bin");
-  this->download(manifest(host_build("/root/fw.bin", "ff")));
-  EXPECT_EQ(this->update_.update_info.firmware_url, "http://example.invalid/root/fw.bin");
+  static constexpr struct {
+    const char *path;
+    const char *url;
+  } CASES[] = {
+      {"httpdocs/fw.bin", "http://example.invalid/firmware/httpdocs/fw.bin"},
+      {"https://cdn.invalid/fw.bin", "https://cdn.invalid/fw.bin"},
+      {"http://cdn.invalid/fw.bin", "http://cdn.invalid/fw.bin"},
+      {"/root/fw.bin", "http://example.invalid/root/fw.bin"},
+  };
+  for (const auto &c : CASES) {
+    this->download(manifest(host_build(c.path, "ff")));
+    EXPECT_EQ(this->update_.update_info.firmware_url, c.url) << c.path;
+  }
 }
 
 #ifdef USE_UPDATE_CLIENT_CHECK
 constexpr uint16_t UPDATE_CHECK_REQUEST_TYPE = 165;
 constexpr char WANT_SUMMARY[] = "\x20\x01";  // field 4, varint 1
 
-class HttpRequestUpdateClientCheckTest : public HttpRequestUpdateTest {
+class HttpRequestUpdateClientCheckTest : public HttpRequestUpdateManifestTest {
  protected:
-  void SetUp() override {
-    HttpRequestUpdateTest::SetUp();
-    this->update_.set_source_url_static("http://example.invalid/firmware/manifest.json");
-    this->update_.set_request_parent(&this->http_);
-  }
   void TearDown() override {
     cancel_client_check(this->update_);
-    run_scheduler();
     for (int fd : this->peer_fds_)
       ::close(fd);
-    HttpRequestUpdateTest::TearDown();
+    HttpRequestUpdateManifestTest::TearDown();
   }
 
   // A connected client, by default a checker. One not started fails every send.
-  api::APIConnection *connect(uint8_t minor = 21, bool checker = true, bool started = true) {
+  api::APIConnection *connect(bool checker = true, bool started = true) {
     int fd = -1;
-    auto *conn = api::testing::APITestPeer::connect(*this->server_, minor, started, checker, &fd);
+    auto *conn = api::testing::APITestPeer::connect(*this->server_, started, checker, &fd);
     this->peer_fds_.push_back(fd);
     return conn;
   }
@@ -407,8 +409,6 @@ class HttpRequestUpdateClientCheckTest : public HttpRequestUpdateTest {
     this->update_.on_client_check(result);
   }
 
-  ManifestServer http_;
-  HttpRequestUpdate update_;
   std::vector<int> peer_fds_;
 };
 
@@ -435,7 +435,7 @@ TEST_F(HttpRequestUpdateClientCheckTest, RequestSentInsteadOfDownload) {
 // A client that does not check reads the notes from the device, so the request asks for them
 TEST_F(HttpRequestUpdateClientCheckTest, RequestWantsTheNotesForAClientThatDoesNotCheck) {
   this->connect();
-  this->connect(21, false);
+  this->connect(false);
   this->update_.update();
   EXPECT_NE(this->received(0).second.find(WANT_SUMMARY), std::string::npos);
 }
@@ -443,8 +443,8 @@ TEST_F(HttpRequestUpdateClientCheckTest, RequestWantsTheNotesForAClientThatDoesN
 // Only a client whose hello set the update check feature checks, whatever its version; otherwise the device
 // downloads as before
 TEST_F(HttpRequestUpdateClientCheckTest, NoCheckerDownloads) {
-  this->connect(21, false);
-  this->connect(20, false);
+  this->connect(false);
+  this->connect(false);
   this->update_.update();
   EXPECT_FALSE(client_check_pending(this->update_));
   EXPECT_EQ(this->http_.fetches, 1);
@@ -454,7 +454,7 @@ TEST_F(HttpRequestUpdateClientCheckTest, NoCheckerDownloads) {
 
 // The request goes to the next checker when one cannot take it
 TEST_F(HttpRequestUpdateClientCheckTest, NextCheckerWhenASendFails) {
-  this->connect(21, true, false);
+  this->connect(true, false);
   this->connect();
   this->update_.update();
   EXPECT_TRUE(client_check_pending(this->update_));
@@ -464,7 +464,7 @@ TEST_F(HttpRequestUpdateClientCheckTest, NextCheckerWhenASendFails) {
 
 // A checker that cannot take the request counts as asked: with none left the device downloads
 TEST_F(HttpRequestUpdateClientCheckTest, DownloadsWhenNoCheckerTakesIt) {
-  this->connect(21, true, false);
+  this->connect(true, false);
   this->update_.update();
   EXPECT_FALSE(client_check_pending(this->update_));
   EXPECT_EQ(this->http_.fetches, 1);
@@ -472,12 +472,12 @@ TEST_F(HttpRequestUpdateClientCheckTest, DownloadsWhenNoCheckerTakesIt) {
 
 // The hello's feature bit makes an authenticated checker, whatever the API version
 TEST_F(HttpRequestUpdateClientCheckTest, HelloFeatureMakesAChecker) {
-  auto *plain = this->connect(21, false);
+  auto *plain = this->connect(false);
   api::testing::APITestPeer::hello(*plain, 0);
   this->update_.update();
   EXPECT_EQ(this->http_.fetches, 1);
   run_scheduler();
-  auto *checker = this->connect(20, false);
+  auto *checker = this->connect(false);
   api::testing::APITestPeer::hello(*checker, api::CLIENT_FEATURE_UPDATE_CHECKS);
   this->update_.update();
   EXPECT_TRUE(client_check_pending(this->update_));
@@ -516,7 +516,7 @@ TEST_F(HttpRequestUpdateClientCheckTest, AnswerApplied) {
 // A client that does not check reads the notes from the device, so the answer keeps them
 TEST_F(HttpRequestUpdateClientCheckTest, AnswerKeepsNotesForAClientThatDoesNotCheck) {
   this->connect();
-  this->connect(21, false);
+  this->connect(false);
   this->update_.update();
   this->answer("2099.1.0", "notes");
   EXPECT_EQ(this->update_.update_info.summary, "notes");
@@ -524,10 +524,14 @@ TEST_F(HttpRequestUpdateClientCheckTest, AnswerKeepsNotesForAClientThatDoesNotCh
 
 // An empty or incomplete answer is a check the client could not do: the device downloads on the next loop
 TEST_F(HttpRequestUpdateClientCheckTest, EmptyOrIncompleteAnswerDownloads) {
+  static constexpr struct {
+    const char *latest_version;
+    const char *md5;
+  } CASES[] = {{"", "0123456789abcdef"}, {"2099.1.0", ""}};
   this->connect();
-  for (const char *md5 : {"0123456789abcdef", ""}) {
+  for (const auto &c : CASES) {
     this->update_.update();
-    this->answer(md5[0] != '\0' ? "" : "2099.1.0", "", md5);
+    this->answer(c.latest_version, "", c.md5);
     const int before = this->http_.fetches;
     EXPECT_EQ(this->update_.state, update::UPDATE_STATE_UNKNOWN);
     run_scheduler();  // runs the scheduled fallback itself
@@ -621,6 +625,27 @@ TEST_F(HttpRequestUpdateClientCheckTest, BootAsksAChecker) {
   EXPECT_TRUE(client_check_pending(this->update_));
   EXPECT_EQ(this->received(0).first, UPDATE_CHECK_REQUEST_TYPE);
   EXPECT_EQ(this->http_.fetches, 0);
+}
+
+// A check that only asks for the notes again, the state being known, downloads nothing without an answer
+TEST_F(HttpRequestUpdateClientCheckTest, NotesOnlyTimeoutDoesNotDownload) {
+  this->connect();
+  this->update_.update();
+  this->answer("2099.1.0");
+  this->connect();
+  EXPECT_NE(this->update_.begin_client_check(2), nullptr);
+  client_check_timed_out(this->update_);
+  EXPECT_FALSE(client_check_pending(this->update_));
+  EXPECT_EQ(this->received(0).first, UPDATE_CHECK_REQUEST_TYPE);  // only the first request
+  EXPECT_EQ(this->received(0).first, 0);
+  EXPECT_EQ(this->http_.fetches, 0);
+  EXPECT_EQ(this->update_.state, update::UPDATE_STATE_AVAILABLE);
+}
+
+// With update_interval: never a new checker triggers no check
+TEST_F(HttpRequestUpdateClientCheckTest, NoCheckForANewCheckerWhenNeverUpdated) {
+  this->update_.set_update_interval(SCHEDULER_DONT_RUN);
+  EXPECT_EQ(this->update_.begin_client_check(1), nullptr);
 }
 
 // A new checker is asked about an entity not checked since boot or with an update available
