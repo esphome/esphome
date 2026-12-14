@@ -937,9 +937,13 @@ bool ModbusServerHub::rejected_(uint8_t address, uint8_t function_code, Response
 
 #ifdef USE_MODBUS_SEND_RESPONSE
 void ModbusServerHub::send_response(uint8_t address, std::span<const uint8_t> pdu) {
+  if (pdu.empty()) {
+    ESP_LOGW(TAG, "Dropped response to %" PRIu8 ": empty PDU", address);
+    return;
+  }
   // The request stays open until the next frame on the bus, not for a set time, so a late reply can still answer a
   // newer request with the same address and function code.
-  if (pdu.empty() || address == BROADCAST_ADDRESS || this->expecting_peer_response_ != address) {
+  if (address == BROADCAST_ADDRESS || this->expecting_peer_response_ != address) {
     ESP_LOGW(TAG, "Dropped response to %" PRIu8 ": no open request for this address", address);
     return;
   }
