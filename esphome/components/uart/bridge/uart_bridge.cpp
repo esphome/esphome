@@ -10,7 +10,6 @@ namespace esphome::uart {
 
 ESPHOME_LOG_TAG(TAG, "uart.bridge");
 
-static constexpr uint32_t US_PER_SEC = 1000000;
 // A frame ends after 3.5 quiet characters (in half characters here), at least 1750 us.
 static constexpr uint32_t FRAME_GAP_HALF_CHARS = 7;
 static constexpr uint32_t MIN_FRAME_GAP_US = 1750;
@@ -52,11 +51,11 @@ void UARTBridgePipe::setup() {
       }
     }
   }
-  const uint32_t to_char_us = char_time_us(this->to_);
-  if (this->to_wire_ && to_char_us != 0) {
-    this->to_baud_ = this->to_->get_baud_rate();
-    this->to_bits_ = this->to_->bits_per_char();
-    this->to_gap_us_ = gap_after(to_char_us);
+  if (this->to_->get_baud_rate() != 0) {
+    this->to_char_us_ = this->to_->wire_time_us(1);
+    if (this->to_wire_) {
+      this->to_gap_us_ = gap_after(this->to_char_us_ + 1);
+    }
   }
 }
 
@@ -90,8 +89,9 @@ void UARTBridgePipe::send_(uint32_t now_us) {
     this->tx_start_us_ = now_us;
     this->tx_busy_us_ = 0;
   }
-  if (this->to_baud_ != 0) {
-    this->tx_busy_us_ += (static_cast<uint32_t>(n) * this->to_bits_ * US_PER_SEC + this->to_baud_ - 1) / this->to_baud_;
+  if (this->to_gap_us_ != 0) {
+    // Rounded up.
+    this->tx_busy_us_ += this->to_->wire_time_us(n) + 1;
   }
   this->sent_ += static_cast<uint16_t>(n);
   this->progress_us_ = now_us;
@@ -113,15 +113,16 @@ bool UARTBridgePipe::paced_() {
 #else
   // A line that cannot report its room gets the blocks of a stream, cut at BLOCK_SIZE, at the line rate, so the loop
   // and the other direction run in between. A shorter frame, and every pushed block, keeps its one write.
-  return this->to_baud_ != 0 && (this->cut_ || !this->new_frame_) && this->to_->available_for_write() == SIZE_MAX;
+  return this->to_gap_us_ != 0 && (this->cut_ || !this->new_frame_) && this->to_->available_for_write() == SIZE_MAX;
 #endif
 }
 
 // The bytes the line sent since the last paced write returned, rounded up: at least one, at most one loop interval.
 size_t UARTBridgePipe::paced_room_(uint32_t now_us) const {
-  const uint64_t span_us = std::min<uint64_t>(now_us - this->last_write_end_us_, App.get_loop_interval() * 1000ULL);
-  const uint64_t char_bits_us = static_cast<uint64_t>(this->to_bits_) * US_PER_SEC;
-  return static_cast<size_t>(std::max<uint64_t>(1, (span_us * this->to_baud_ + char_bits_us - 1) / char_bits_us));
+  const uint32_t span_us = std::min<uint32_t>(now_us - this->last_write_end_us_, App.get_loop_interval() * 1000U);
+  // A character time rounded down, so the writes never fall behind the line.
+  const uint32_t char_us = std::max<uint32_t>(1, this->to_char_us_);
+  return std::max<uint32_t>(1, (span_us + char_us - 1) / char_us);
 }
 
 bool UARTBridgePipe::receive_(uint32_t now_us) {
@@ -153,7 +154,7 @@ bool UARTBridgePipe::receive_(uint32_t now_us) {
     // The block waits for the line to be free, else for room for at least one more character.
     wait_us = this->line_wait_us_(now_us);
     if (wait_us == 0) {
-      wait_us = std::max<uint32_t>(1, char_time_us(this->to_));
+      wait_us = this->to_char_us_ + 1;
     }
   }
   this->wake_after_(now_us, wait_us);
