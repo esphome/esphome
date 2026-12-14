@@ -127,7 +127,7 @@ def _option_array(entity_id: ID, values: list[int], labels: list[str]) -> cg.Moc
         cg.StructInitializer(Option, ("value", value), ("text", label))
         for value, label in zip(values, labels, strict=True)
     ]
-    return cg.static_const_array(
+    return cg.progmem_array(
         cg.unique_global_id(f"{entity_id}_options", Option),
         cg.ArrayInitializer(*entries),
     )
@@ -135,7 +135,7 @@ def _option_array(entity_id: ID, values: list[int], labels: list[str]) -> cg.Moc
 
 def _value_array(entity_id: ID, values: list[int]) -> cg.MockObj:
     """Build one flash table of wire values for a select."""
-    return cg.static_const_array(
+    return cg.progmem_array(
         cg.unique_global_id(f"{entity_id}_values", cg.uint8),
         cg.ArrayInitializer(*values),
     )

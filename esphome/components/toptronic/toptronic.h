@@ -43,6 +43,7 @@ static constexpr size_t MAX_SET_VALUE_LEN = 8;
 static constexpr size_t MAX_SET_REQUEST_LEN = GET_REQUEST_LEN + MAX_SET_VALUE_LEN;
 using SetRequest = std::array<uint8_t, MAX_SET_REQUEST_LEN>;
 
+// The option and value tables that codegen passes in are PROGMEM: read them with progmem_load/progmem_read_byte
 struct Option {
   uint8_t value;
   const char *text;  // codegen string literal, valid for the life of the program
@@ -148,16 +149,16 @@ class TopTronic : public Component {
   friend class TopTronicBase;
 
  protected:
-  // Entity registries are fixed at code generation; the fallbacks serve hand-built tests
+  // Entity registries are fixed at code generation; no define means this build has no such entity
 #ifdef TOPTRONIC_SENSOR_COUNT
   static constexpr size_t MAX_SENSORS = TOPTRONIC_SENSOR_COUNT;
 #else
-  static constexpr size_t MAX_SENSORS = 16;
+  static constexpr size_t MAX_SENSORS = 0;
 #endif
 #ifdef TOPTRONIC_INPUT_COUNT
   static constexpr size_t MAX_INPUTS = TOPTRONIC_INPUT_COUNT;
 #else
-  static constexpr size_t MAX_INPUTS = 16;
+  static constexpr size_t MAX_INPUTS = 0;
 #endif
   // The 5-bit frame count field caps a message at 31 frames of up to 7 payload bytes
   static constexpr size_t MAX_FRAMES_PER_MESSAGE = 31;

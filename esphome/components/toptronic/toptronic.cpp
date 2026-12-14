@@ -1,6 +1,7 @@
 #include "toptronic.h"
 
 #include "esphome/core/application.h"
+#include "esphome/core/hal.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 
@@ -200,7 +201,8 @@ const char *TopTronicTextSensor::parse_value(const uint8_t *data, size_t len) co
     }
   }
   const uint8_t raw = data[len - 1];
-  for (const auto &option : this->options_) {
+  for (const auto &entry : this->options_) {
+    const auto &option = progmem_load(&entry);
     if (option.value == raw)
       return option.text;
   }
@@ -213,7 +215,8 @@ void TopTronicSelect::control(size_t index) {
   if (index >= this->values_.size())
     return;
   float encoded;
-  if (this->send_set_(static_cast<float>(this->values_[index]), this->type_, &encoded) && this->optimistic_)
+  if (this->send_set_(static_cast<float>(progmem_read_byte(&this->values_[index])), this->type_, &encoded) &&
+      this->optimistic_)
     this->publish_state(index);
 }
 #endif
