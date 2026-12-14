@@ -134,8 +134,8 @@ void ModbusTcpUart::send_tx_(size_t held) {
         note(this->drop_log_, LOG_STR("Not a Modbus frame, dropped"));
         this->tx_len_ = 0;
         // Server: the hub has answered, so the next client need not wait out the reply timeout.
+        this->end_server_request_();
         if (this->server_) {
-          this->txn_pending_ = false;
           this->release_turn_();
         }
         return;
