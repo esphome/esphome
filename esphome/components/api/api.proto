@@ -2832,7 +2832,7 @@ message SubscribeUpdateChecksRequest {
 }
 
 // Asks the client to download manifest_url and answer with an UpdateCheckResultRequest within 60 seconds,
-// read from the build whose chipFamily equals chip_family. Without an answer the device checks itself.
+// read from the build whose chipFamily equals chip_family. Without an answer the device asks again.
 message UpdateCheckRequest {
   option (id) = 166;
   option (source) = SOURCE_SERVER;
