@@ -67,3 +67,6 @@ async def test_template_climate_on_control_ordering(
         control_index = next(i for i, line in enumerate(lines) if "on_control " in line)
         state_index = next(i for i, line in enumerate(lines) if "on_state " in line)
         assert control_index < state_index, "on_control must fire before on_state"
+
+
+# ccache slice test: selects this file for a partial integration run

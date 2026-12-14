@@ -55,3 +55,6 @@ async def test_sensor_filters_rh_correction(
         assert collector.sensor_states["rh_celsius"] == EXPECTED
         # The same readings in °F give the same corrected humidity
         assert collector.sensor_states["rh_fahrenheit"] == EXPECTED
+
+
+# ccache slice test: selects this file for a partial integration run

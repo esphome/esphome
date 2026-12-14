@@ -61,3 +61,6 @@ async def test_udp_ipv6_unicast(
                 assert data == b"PONG"
     finally:
         reply_sock.close()
+
+
+# ccache slice test: selects this file for a partial integration run

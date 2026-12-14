@@ -89,3 +89,6 @@ async def test_template_climate_custom_modes(
         state = await wait_for_climate_state()
         assert state.custom_fan_mode == "eco"
         assert state.custom_preset == "max"
+
+
+# ccache slice test: selects this file for a partial integration run

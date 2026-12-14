@@ -54,3 +54,6 @@ async def test_api_client_synced(
         ]
         assert switch_states, received
         assert received[switch_states[0]].state is True
+
+
+# ccache slice test: selects this file for a partial integration run

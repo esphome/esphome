@@ -39,3 +39,6 @@ async def test_lock_automations(
         client.lock_command(key=lock.key, command=LockCommand.UNLOCK)
 
         await waiter.wait_for("TRIGGER: on_unlock fired", timeout=5.0)
+
+
+# ccache slice test: selects this file for a partial integration run

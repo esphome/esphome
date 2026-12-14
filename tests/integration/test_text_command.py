@@ -95,3 +95,6 @@ async def test_text_command(
         for i in range(5):
             state = await send_and_wait(test_text.key, f"rapid_{i}")
             assert state.state == f"rapid_{i}"
+
+
+# ccache slice test: selects this file for a partial integration run

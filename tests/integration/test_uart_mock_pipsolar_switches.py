@@ -92,3 +92,6 @@ async def test_uart_mock_pipsolar_switches(
             fresh.subscribe_states(on_snapshot)
             await asyncio.wait_for(done, timeout=5.0)
         assert all(state.missing_state for state in snapshot), snapshot
+
+
+# ccache slice test: selects this file for a partial integration run

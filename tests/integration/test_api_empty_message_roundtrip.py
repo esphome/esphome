@@ -35,3 +35,6 @@ async def test_api_empty_message_roundtrip(
 
         await client.send_message(api_pb2.DisconnectRequest())
         await client.read_until_frame(MESSAGE_TYPE_OF[api_pb2.DisconnectResponse])
+
+
+# ccache slice test: selects this file for a partial integration run

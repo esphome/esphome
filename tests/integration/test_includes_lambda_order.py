@@ -29,3 +29,6 @@ async def test_includes_lambda_order(
         )
         # globals.set stored HEADER_CONSTANT and the header read it back doubled.
         assert state.state == 84.0
+
+
+# ccache slice test: selects this file for a partial integration run

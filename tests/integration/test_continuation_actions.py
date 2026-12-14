@@ -133,3 +133,6 @@ async def test_continuation_actions(
         assert rapid_complete == 5, (
             f"Rapid test expected 5 completions, got {rapid_complete}"
         )
+
+
+# ccache slice test: selects this file for a partial integration run

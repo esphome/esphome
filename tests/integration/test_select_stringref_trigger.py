@@ -70,3 +70,6 @@ async def test_select_stringref_trigger(
             "StringRef operations failed",
             received=lambda: {name: f.done() for name, f in futures.items()},
         )
+
+
+# ccache slice test: selects this file for a partial integration run
