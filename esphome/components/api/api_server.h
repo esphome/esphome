@@ -217,8 +217,8 @@ class APIServer final : public Component
   uint8_t request_update_check(update::UpdateEntity *update, const char *manifest_url, uint8_t asked);
   /// How many update checkers come before this connection
   uint8_t update_checker_order(const APIConnection *conn) const;
-  /// Changes whenever an update checker disconnects
-  uint8_t update_checkers_removed() const { return this->update_checkers_removed_; }
+  /// Changes whenever a client disconnects, which can move the update checkers in the client list
+  uint8_t update_clients_removed() const { return this->update_clients_removed_; }
 #endif
 
 #ifdef USE_API_HOMEASSISTANT_STATES
@@ -462,7 +462,7 @@ class APIServer final : public Component
 #endif
   uint8_t api_connection_count_{0};
 #ifdef USE_UPDATE_CLIENT_CHECK
-  uint8_t update_checkers_removed_{0};
+  uint8_t update_clients_removed_{0};
 #endif
 #ifdef USE_API_OUTGOING_CONNECTION
   // Connected clients whose hello declared them a dial-back target

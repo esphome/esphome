@@ -74,12 +74,16 @@ void HttpRequestUpdate::setup() {
   ota::get_global_ota_callback()->add_global_state_listener(this);
 
   // Check periodically until network is ready
-  // Only if update interval is > total retry window to avoid redundant checks
-  if (this->get_update_interval() != SCHEDULER_DONT_RUN &&
-      this->get_update_interval() > INITIAL_CHECK_INTERVAL_MS * INITIAL_CHECK_MAX_ATTEMPTS) {
-    this->initial_check_remaining_ = INITIAL_CHECK_MAX_ATTEMPTS;
-    this->set_interval(INITIAL_CHECK_INTERVAL_ID, INITIAL_CHECK_INTERVAL_MS, [this]() { this->initial_check_(); });
-  }
+  if (this->get_update_interval() == SCHEDULER_DONT_RUN)
+    return;
+#ifndef USE_UPDATE_CLIENT_CHECK
+  // Only if update interval is > total retry window to avoid redundant checks; with client checks always, so the
+  // first poll waits for a client
+  if (this->get_update_interval() <= INITIAL_CHECK_INTERVAL_MS * INITIAL_CHECK_MAX_ATTEMPTS)
+    return;
+#endif
+  this->initial_check_remaining_ = INITIAL_CHECK_MAX_ATTEMPTS;
+  this->set_interval(INITIAL_CHECK_INTERVAL_ID, INITIAL_CHECK_INTERVAL_MS, [this]() { this->initial_check_(); });
 }
 
 void HttpRequestUpdate::initial_check_() {
@@ -157,9 +161,15 @@ void HttpRequestUpdate::end_check_(TaskResult *result) {
 
 void HttpRequestUpdate::update() {
 #ifdef USE_UPDATE_CLIENT_CHECK
-  // The poller's first run comes within seconds of boot; the initial check waits for a client instead
-  if (this->initial_check_remaining_ != 0)
+  // The poller's first run, or component.update, comes during the initial check's wait for a client: ask one if one
+  // is connected, else leave the first check to the initial check, which downloads at its last attempt
+  if (this->initial_check_remaining_ != 0) {
+    if (!this->check_running_() && network::is_connected() && this->ask_checker_(0)) {
+      this->initial_check_remaining_ = 0;
+      this->cancel_interval(INITIAL_CHECK_INTERVAL_ID);
+    }
     return;
+  }
 #endif
   this->check();
 }
@@ -172,6 +182,10 @@ void HttpRequestUpdate::check() {
   this->initial_check_remaining_ = 0;
   this->cancel_interval(INITIAL_CHECK_INTERVAL_ID);
   if (this->check_running_()) {
+#ifdef USE_UPDATE_CLIENT_CHECK
+    // A pending notes-only refresh becomes a full check: without an answer it asks on, then downloads
+    this->client_check_asked_ &= static_cast<uint8_t>(~CLIENT_CHECK_NOTES_ONLY);
+#endif
 #ifdef USE_ESP32
     ESP_LOGW(TAG, "Update check already in progress");
 #endif
@@ -215,7 +229,7 @@ const char *HttpRequestUpdate::begin_client_check(uint8_t asked) {
 }
 
 void HttpRequestUpdate::wait_for_answer_(uint32_t delay_ms) {
-  this->client_checkers_removed_ = api::global_api_server->update_checkers_removed();
+  this->client_check_removed_ = api::global_api_server->update_clients_removed();
   this->set_timeout(CLIENT_CHECK_ID, delay_ms, [this]() { this->client_check_timed_out_(); });
 }
 
@@ -225,8 +239,8 @@ void HttpRequestUpdate::client_check_timed_out_() {
     return;
   }
   // The next checker not asked yet for this check; once all were asked, the device downloads the manifest. After a
-  // checker left, the ones behind it moved up, so the count starts again.
-  if (api::global_api_server->update_checkers_removed() != this->client_checkers_removed_)
+  // client left, the checkers may have moved in the list, so the count starts again.
+  if (api::global_api_server->update_clients_removed() != this->client_check_removed_)
     this->client_check_asked_ = 0;
   if (!this->ask_checker_(this->client_check_asked_))
     this->fetch_();
