@@ -1,11 +1,14 @@
 #include <gtest/gtest.h>
 
 #include <cmath>
+#include <fcntl.h>
 #include <csignal>
 #include <cstring>
 #include <memory>
+#include <vector>
 #include <sys/socket.h>
 
+#include "common.h"
 #include "esphome/components/binary_sensor/binary_sensor.h"
 #include "esphome/components/sensor/sensor.h"
 #include "esphome/components/tcp_uart/tcp_uart.h"
@@ -45,11 +48,11 @@ class TcpUartNoise : public ::testing::Test {
     this->stranger_.link().close();
   }
   /// Opens TCP between client_ and server; the session is not up yet.
-  void pair_(NoiseUart &server) {
-    int fds[2];
-    ASSERT_EQ(socketpair(AF_UNIX, SOCK_STREAM, 0, fds), 0);
-    this->client_.link().adopt(std::make_unique<socket::Socket>(fds[0]));
-    server.link().adopt(std::make_unique<socket::Socket>(fds[1]));
+  void pair_(NoiseUart &server) { this->pair_(this->client_, server); }
+  void pair_(NoiseUart &client, NoiseUart &server) {
+    int peer_fd;
+    ASSERT_NO_FATAL_FAILURE(adopt_socket_pair(client.link(), &peer_fd));
+    server.link().adopt(std::make_unique<socket::Socket>(peer_fd));
   }
   void loops_(NoiseUart &server, int count) {
     for (int i = 0; i < count; i++) {
@@ -121,6 +124,87 @@ TEST_F(TcpUartNoise, ADropEndsTheSession) {
   EXPECT_FALSE(this->server_.is_connected());
   EXPECT_FALSE(this->server_.connected_.state);
   EXPECT_FLOAT_EQ(this->server_.disconnects_.state, 1);
+}
+
+TEST_F(TcpUartNoise, RoomForWriteCountsEveryFrameTheWriteFills) {
+  ASSERT_TRUE(this->connect_(this->server_));
+  // An empty 1 KiB buffer takes two full frames and the start of a third, not just one frame
+  const size_t room = this->client_.available_for_write();
+  EXPECT_EQ(room, 967u);
+  const std::vector<uint8_t> data(room, 0x5A);
+  this->client_.write_array(data.data(), data.size());
+  EXPECT_EQ(this->client_.available_for_write(), 0u);
+}
+
+TEST_F(TcpUartNoise, ACloseTurnDuringTheHandshakeStartsTheNextClientFresh) {
+  NoiseUart next(KEY, true);
+  this->pair_(this->server_);
+  // The server answered the first client's handshake and waits for its Hello
+  this->client_.loop();
+  this->server_.loop();
+  ASSERT_FALSE(this->server_.is_connected());
+  this->server_.close_turn();
+  // The next client connects before the server's next loop pass
+  this->pair_(next, this->server_);
+  for (int i = 0; i < 5; i++) {
+    next.loop();
+    this->server_.loop();
+  }
+  EXPECT_TRUE(next.is_connected());
+  EXPECT_TRUE(this->server_.is_connected());
+  next.link().close();
+}
+
+// The loop clock sits behind millis(): the handshake's own scope pulls a loop start that is ahead of it back.
+static uint32_t clock_base() {
+  static const uint32_t base = millis() - (1u << 24);
+  return base;
+}
+static void at(uint32_t ms) { set_loop_clock(clock_base() + ms); }
+
+TEST_F(TcpUartNoise, NoConnectionStartsWhileAFailedHandshakeHolds) {
+  uint16_t port = 0;
+  ASSERT_NO_FATAL_FAILURE(find_free_port(&port));
+  int listener = ::socket(AF_INET, SOCK_STREAM, 0);
+  ASSERT_GE(listener, 0);
+  struct sockaddr_in addr = loopback(port);
+  ASSERT_EQ(::bind(listener, reinterpret_cast<struct sockaddr *>(&addr), sizeof(addr)), 0);
+  ASSERT_EQ(::listen(listener, 64), 0);
+  ASSERT_EQ(::fcntl(listener, F_SETFL, O_NONBLOCK), 0);
+  // Shorter than a loop pass: the link would connect in every pass
+  this->client_.set_host("127.0.0.1");
+  this->client_.set_port(port);
+  this->client_.set_reconnect_interval(0);
+
+  // Each failed handshake doubles the hold, from 1 ms
+  uint32_t now = 1000;
+  for (int i = 0; i < 12; i++) {
+    at(now);
+    // The previous connection and its session end before the next one starts
+    this->client_.link().close();
+    this->client_.loop();
+    this->pair_(this->stranger_);
+    this->loops_(this->stranger_, 5);
+    now += 5000;
+  }
+  ASSERT_FALSE(this->client_.link().connected());
+  // The last failure's hold is about 2 s; drop what the passes before it connected
+  at(now - 5000 + 100);
+  int fd;
+  while ((fd = ::accept(listener, nullptr, nullptr)) >= 0) {
+    ::close(fd);
+  }
+  this->client_.link().close();
+  for (int i = 0; i < 20; i++) {
+    this->client_.loop();
+  }
+  int accepted = 0;
+  while ((fd = ::accept(listener, nullptr, nullptr)) >= 0) {
+    ::close(fd);
+    accepted++;
+  }
+  ::close(listener);
+  EXPECT_EQ(accepted, 0);
 }
 
 }  // namespace esphome::tcp_uart::testing

@@ -141,3 +141,16 @@ def test_new_stream_compiles_the_stream(
     assert ("USE_NOISE_STREAM_INITIATOR" in defines) is initiator
     assert ("USE_NOISE_STREAM_RESPONDER" in defines) is not initiator
     assert str(stream) == "link_noise"
+
+
+def test_new_stream_avoids_an_id_of_the_config(
+    set_core_config: SetCoreConfigCallable,
+) -> None:
+    set_core_config(PlatformFramework.ESP32_IDF)
+    # A user's id that equals the stream's default name
+    CORE.config = {"globals": [{CONF_ID: ID("link_noise")}]}
+    stream = noise.new_stream(
+        ID("link", is_declaration=True), LINK_KEY, True, "my_link"
+    )
+    assert str(stream) != "link_noise"
+    assert str(stream).startswith("link_noise")

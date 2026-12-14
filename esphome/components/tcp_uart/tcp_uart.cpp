@@ -128,6 +128,12 @@ void TcpUart::close_turn() {
 #endif
   // Its bytes stay readable after a drop, but the consumer closes because it cannot parse them.
   this->rx_start_ = this->rx_end_ = 0;
+#ifdef USE_NOISE_STREAM
+  if (this->noise_ != nullptr) {
+    // The server may take the next client before up() sees this close.
+    this->noise_->reset();
+  }
+#endif
   if (!this->link_.connected()) {
     // Already closed: another attempt mark would push the reconnect back.
     return;
@@ -179,6 +185,16 @@ size_t TcpUart::read_socket_(Link &link, size_t limit) {
   return static_cast<size_t>(count);
 }
 
+void TcpUart::poll_client_() {
+#ifdef USE_NOISE_STREAM_INITIATOR
+  if (this->noise_ != nullptr && this->noise_->holding()) {
+    // After a failed handshake no connection starts until the hold ends
+    return;
+  }
+#endif
+  this->link_.poll();
+}
+
 void TcpUart::loop() {
 #ifdef USE_TCP_UART_MAX_CONNECTIONS
   if (!this->extra_.empty()) {
@@ -196,10 +212,10 @@ void TcpUart::loop() {
     // so the sensor sees the disconnect and the new session's edge clears RX.
     this->listener_.poll(this->link_, !this->link_was_up_);
   } else {
-    this->link_.poll();
+    this->poll_client_();
   }
 #else
-  this->link_.poll();
+  this->poll_client_();
 #endif
   bool up = this->link_up_();
   if (up != this->link_was_up_) {
