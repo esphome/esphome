@@ -1289,9 +1289,7 @@ WiFiAP WiFiComponent::build_params_for_current_phase_() {
 
     case WiFiRetryPhase::EXPLICIT_HIDDEN:
     case WiFiRetryPhase::RETRY_HIDDEN:
-      // Hidden network mode: clear BSSID/channel to trigger probe request
-      // (both explicit hidden and retry hidden use same behavior)
-      params.clear_bssid();
+      // Probe every channel in case the AP moved, but keep a pinned BSSID
       params.clear_channel();
       break;
 
@@ -2853,9 +2851,9 @@ void WiFiComponent::force_roam_check() {
 }
 
 void WiFiComponent::check_roaming_(uint32_t now) {
-  // Guard: not for hidden networks (may not appear in scan)
+  // Guard: not for hidden networks (may not appear in scan) or a network pinned to one BSSID
   const WiFiAP *selected = this->get_selected_sta_();
-  if (selected == nullptr || selected->get_hidden()) {
+  if (selected == nullptr || selected->get_hidden() || selected->has_bssid()) {
     this->roaming_attempts_ = ROAMING_MAX_ATTEMPTS;  // Stop checking forever
     return;
   }
