@@ -380,7 +380,13 @@ void HttpRequestUpdate::update_task(void *params) {
             info->firmware_url = path;
             info->md5 = md5;
             const char *summary = ota[ESPHOME_F("summary")].as<const char *>();
+#ifdef USE_UPDATE_CLIENT_CHECK
+            // With a checker connected the device downloads only after its check failed, which also cleared that
+            // client's copy of the notes, so it keeps them
+            if (summary != nullptr)
+#else
             if (result->keep_summary && summary != nullptr)
+#endif
               info->summary = summary;
             if (const char *release_url = ota[ESPHOME_F("release_url")].as<const char *>())
               info->release_url = release_url;

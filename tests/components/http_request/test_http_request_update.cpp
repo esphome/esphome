@@ -195,10 +195,12 @@ TEST_F(HttpRequestUpdateTest, SummaryKeptOnlyWhenSomethingReadsIt) {
   update.set_source_url_static(LITERAL);
   TaskResult result;
   begin_check(update, result);
+#ifndef USE_UPDATE_CLIENT_CHECK  // with client checks the device's own download always keeps them
 #if defined(USE_API) || defined(USE_UPDATE_SUMMARY)
   EXPECT_TRUE(result.keep_summary);  // an API client may read them, or MQTT or an automation does
 #else
   EXPECT_FALSE(result.keep_summary);  // without api, MQTT or an automation nothing reads them
+#endif
 #endif
   end_check(update, result);
 }
