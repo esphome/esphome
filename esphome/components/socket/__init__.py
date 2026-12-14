@@ -9,7 +9,7 @@ from esphome.components.const import CONF_ROLE
 from esphome.config_helpers import filter_source_files_from_defines
 import esphome.config_validation as cv
 from esphome.const import CONF_TIMEOUT
-from esphome.core import CORE, ID
+from esphome.core import CORE, ID, core_data_accessor
 from esphome.core.config import CONF_LOOP_INTERVAL, get_loop_interval
 from esphome.types import ConfigType
 
@@ -31,7 +31,6 @@ IMPLEMENTATION_BSD_SOCKETS = "bsd_sockets"
 KEY_SOCKET_CONSUMERS_TCP = "socket_consumers_tcp"
 KEY_SOCKET_CONSUMERS_UDP = "socket_consumers_udp"
 KEY_SOCKET_CONSUMERS_TCP_LISTEN = "socket_consumers_tcp_listen"
-KEY_SOCKET_FAST_SELECT = "socket_fast_select"
 
 # Recommended minimum socket counts.
 # Platforms should apply these (or their own) on top of get_socket_counts().
@@ -282,16 +281,24 @@ def _has_fast_select(impl: str) -> bool:
     return (CORE.is_esp32 or CORE.is_libretiny) and impl != IMPLEMENTATION_LWIP_TCP
 
 
+@dataclass
+class SocketData:
+    fast_select: bool = False
+
+
+_get_data = core_data_accessor(DOMAIN, SocketData)
+
+
 def fast_select_enabled() -> bool:
     """Whether the build has the lwip_fast_select helpers.
 
     Recorded while the socket config is validated, so final validation and code generation can use it.
     """
-    return CORE.data.get(KEY_SOCKET_FAST_SELECT, False)
+    return _get_data().fast_select
 
 
 def _set_core_data(config: ConfigType) -> ConfigType:
-    CORE.data[KEY_SOCKET_FAST_SELECT] = _has_fast_select(config[CONF_IMPLEMENTATION])
+    _get_data().fast_select = _has_fast_select(config[CONF_IMPLEMENTATION])
     return config
 
 
