@@ -2200,16 +2200,19 @@ template<typename... Ts> struct Callback<void(Ts...)> {
     }
   }
 
-  /// Heap home of a callable stored by create_boxed(); the header knows how to call and free it.
+  /// Per-type operations of a callable stored by create_boxed(), one table per callable type.
+  struct BoxOps {
+    void (*invoke)(void *box, Ts... args);
+    void (*free)(void *box);
+  };
+  /// Heap home of a callable stored by create_boxed(); its ops know how to call and free it.
   struct Box {
-    void (*free)(Box *box);
-    void (*invoke)(Box *box, Ts... args);
+    const BoxOps *ops;
   };
 
   /// The fn_ of every boxed Callback of this signature, which is how is_boxed() recognises one.
   static void invoke_boxed(void *ctx, Ts... args) {
-    auto *box = static_cast<Box *>(ctx);
-    box->invoke(box, std::forward<Ts>(args)...);
+    static_cast<Box *>(ctx)->ops->invoke(ctx, std::forward<Ts>(args)...);
   }
 
   /// Store any callable on the heap with a deleter, for an owner that can later free it.
@@ -2217,9 +2220,11 @@ template<typename... Ts> struct Callback<void(Ts...)> {
     struct Boxed : Box {
       std::decay_t<F> fn;
     };
-    auto *box = new Boxed{{[](Box *b) { delete static_cast<Boxed *>(b); },  // NOLINT(cppcoreguidelines-owning-memory)
-                           [](Box *b, Ts... args) { static_cast<Boxed *>(b)->fn(args...); }},
-                          std::forward<F>(callable)};
+    static constexpr BoxOps OPS = {
+        [](void *b, Ts... args) { static_cast<Boxed *>(static_cast<Box *>(b))->fn(args...); },
+        [](void *b) { delete static_cast<Boxed *>(static_cast<Box *>(b)); },  // NOLINT(cppcoreguidelines-owning-memory)
+    };
+    auto *box = new Boxed{{&OPS}, std::forward<F>(callable)};  // NOLINT(cppcoreguidelines-owning-memory)
     return {invoke_boxed, static_cast<Box *>(box)};
   }
 
@@ -2227,17 +2232,14 @@ template<typename... Ts> struct Callback<void(Ts...)> {
   bool is_boxed() const { return this->fn_ == invoke_boxed; }
 
   /// Free the callable of a Callback made by create_boxed(); the Callback must not be called afterwards.
-  void free_boxed() const {
-    auto *box = static_cast<Box *>(this->ctx_);
-    box->free(box);
-  }
+  /// Prefer free_if_boxed().
+  void free_boxed() const { static_cast<Box *>(this->ctx_)->ops->free(this->ctx_); }
 
   /// Free the callable if create_boxed() made it and leave the Callback unset; does nothing otherwise.
   void free_if_boxed() {
     if (this->is_boxed()) {
       this->free_boxed();
-      this->fn_ = nullptr;
-      this->ctx_ = nullptr;
+      *this = Callback{};
     }
   }
 };
