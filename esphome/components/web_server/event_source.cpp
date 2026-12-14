@@ -294,8 +294,8 @@ void AsyncEventSourceResponse::loop() {
   process_deferred_queue_();
   if (this->is_closing())
     return;
-  // One step per loop; refusals retry next pass
-  this->entities_iterator_.try_advance(1);
+  // One step per loop
+  this->entities_iterator_.advance();
 }
 
 #if defined(__GNUC__) && !defined(__clang__) && __GNUC__ >= 14 && defined(__OPTIMIZE_SIZE__)

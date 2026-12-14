@@ -1,172 +1,74 @@
 #include "list_entities.h"
 #ifdef USE_WEBSERVER
 #include "esphome/core/application.h"
-#include "esphome/core/log.h"
-#include "esphome/core/util.h"
+#include "esphome/core/hal.h"
 
 #include "web_server.h"
 
+#include <array>
+
 namespace esphome::web_server {
 
-void ListEntitiesIterator::send_all_(void *source, message_generator_t *generator) {
-  this->session_->deferrable_send_state(source, true, generator);
+namespace {
+
+struct EntityTypeEntry {
+  // Returns the entity as the void * its generator expects, or nullptr when it is internal and skipped
+  void *(*get)(uint16_t index, bool include_internal);
+  message_generator_t *generator;
+  uint16_t count;
+};
+
+template<typename T, T *const *LIST> void *entity_at(uint16_t index, bool include_internal) {
+  T *entity = LIST[index];
+  return include_internal || !entity->is_internal() ? entity : nullptr;
 }
 
-#ifdef USE_BINARY_SENSOR
-bool ListEntitiesIterator::on_binary_sensor(binary_sensor::BinarySensor *obj) {
-  this->send_all_(obj, WebServer::binary_sensor_all_json_generator);
-  return true;
-}
-#endif
-#ifdef USE_COVER
-bool ListEntitiesIterator::on_cover(cover::Cover *obj) {
-  this->send_all_(obj, WebServer::cover_all_json_generator);
-  return true;
-}
-#endif
-#ifdef USE_FAN
-bool ListEntitiesIterator::on_fan(fan::Fan *obj) {
-  this->send_all_(obj, WebServer::fan_all_json_generator);
-  return true;
-}
-#endif
-#ifdef USE_LIGHT
-bool ListEntitiesIterator::on_light(light::LightState *obj) {
-  this->send_all_(obj, WebServer::light_all_json_generator);
-  return true;
-}
-#endif
-#ifdef USE_SENSOR
-bool ListEntitiesIterator::on_sensor(sensor::Sensor *obj) {
-  this->send_all_(obj, WebServer::sensor_all_json_generator);
-  return true;
-}
-#endif
-#ifdef USE_SWITCH
-bool ListEntitiesIterator::on_switch(switch_::Switch *obj) {
-  this->send_all_(obj, WebServer::switch_all_json_generator);
-  return true;
-}
-#endif
-#ifdef USE_BUTTON
-bool ListEntitiesIterator::on_button(button::Button *obj) {
-  this->send_all_(obj, WebServer::button_all_json_generator);
-  return true;
-}
-#endif
-#ifdef USE_TEXT_SENSOR
-bool ListEntitiesIterator::on_text_sensor(text_sensor::TextSensor *obj) {
-  this->send_all_(obj, WebServer::text_sensor_all_json_generator);
-  return true;
-}
-#endif
-#ifdef USE_LOCK
-bool ListEntitiesIterator::on_lock(lock::Lock *obj) {
-  this->send_all_(obj, WebServer::lock_all_json_generator);
-  return true;
-}
-#endif
+// NOLINTBEGIN(bugprone-macro-parentheses)
+constexpr uint8_t NUM_ENTITY_TYPES = 0
+#define ENTITY_TYPE_(type, singular, plural, count, upper) +1
+#define ENTITY_CONTROLLER_TYPE_(type, singular, plural, count, upper, callback) +1
+#include "esphome/core/entity_types.h"
+#undef ENTITY_TYPE_
+#undef ENTITY_CONTROLLER_TYPE_
+    ;
 
-#ifdef USE_VALVE
-bool ListEntitiesIterator::on_valve(valve::Valve *obj) {
-  this->send_all_(obj, WebServer::valve_all_json_generator);
-  return true;
-}
-#endif
+// std::array, as a config with no entities leaves the table empty
+constexpr std::array<EntityTypeEntry, NUM_ENTITY_TYPES> ENTITY_TYPES PROGMEM = {{
+#define ENTITY_TYPE_(type, singular, plural, count, upper) \
+  {&entity_at<type, app_lists::APP_##upper##_LIST>, WebServer::singular##_all_json_generator, count},
+#define ENTITY_CONTROLLER_TYPE_(type, singular, plural, count, upper, callback) \
+  ENTITY_TYPE_(type, singular, plural, count, upper)
+#include "esphome/core/entity_types.h"
+#undef ENTITY_TYPE_
+#undef ENTITY_CONTROLLER_TYPE_
+}};
+// NOLINTEND(bugprone-macro-parentheses)
 
-#ifdef USE_CLIMATE
-bool ListEntitiesIterator::on_climate(climate::Climate *obj) {
-  this->send_all_(obj, WebServer::climate_all_json_generator);
-  return true;
-}
-#endif
+}  // namespace
 
-#ifdef USE_NUMBER
-bool ListEntitiesIterator::on_number(number::Number *obj) {
-  this->send_all_(obj, WebServer::number_all_json_generator);
-  return true;
+void ListEntitiesIterator::begin(bool include_internal) {
+  this->state_ = 0;
+  this->at_ = 0;
+  this->include_internal_ = include_internal;
 }
-#endif
 
-#ifdef USE_DATETIME_DATE
-bool ListEntitiesIterator::on_date(datetime::DateEntity *obj) {
-  this->send_all_(obj, WebServer::date_all_json_generator);
-  return true;
+void ListEntitiesIterator::advance() {
+  if constexpr (NUM_ENTITY_TYPES > 0) {
+    if (this->state_ < NUM_ENTITY_TYPES) {
+      const auto &entry = progmem_load(&ENTITY_TYPES[this->state_]);
+      if (entry.generator == nullptr || this->at_ >= entry.count) {
+        this->state_++;
+        this->at_ = 0;
+        return;
+      }
+      void *source = entry.get(this->at_++, this->include_internal_);
+      if (source != nullptr)
+        this->session_->deferrable_send_state(source, true, entry.generator);
+      return;
+    }
+  }
+  this->state_ = STATE_NONE;
 }
-#endif
-
-#ifdef USE_DATETIME_TIME
-bool ListEntitiesIterator::on_time(datetime::TimeEntity *obj) {
-  this->send_all_(obj, WebServer::time_all_json_generator);
-  return true;
-}
-#endif
-
-#ifdef USE_DATETIME_DATETIME
-bool ListEntitiesIterator::on_datetime(datetime::DateTimeEntity *obj) {
-  this->send_all_(obj, WebServer::datetime_all_json_generator);
-  return true;
-}
-#endif
-
-#ifdef USE_TEXT
-bool ListEntitiesIterator::on_text(text::Text *obj) {
-  this->send_all_(obj, WebServer::text_all_json_generator);
-  return true;
-}
-#endif
-
-#ifdef USE_SELECT
-bool ListEntitiesIterator::on_select(select::Select *obj) {
-  this->send_all_(obj, WebServer::select_all_json_generator);
-  return true;
-}
-#endif
-
-#ifdef USE_ALARM_CONTROL_PANEL
-bool ListEntitiesIterator::on_alarm_control_panel(alarm_control_panel::AlarmControlPanel *obj) {
-  this->send_all_(obj, WebServer::alarm_control_panel_all_json_generator);
-  return true;
-}
-#endif
-
-#ifdef USE_WATER_HEATER
-bool ListEntitiesIterator::on_water_heater(water_heater::WaterHeater *obj) {
-  this->send_all_(obj, WebServer::water_heater_all_json_generator);
-  return true;
-}
-#endif
-
-#ifdef USE_INFRARED
-bool ListEntitiesIterator::on_infrared(infrared::Infrared *obj) {
-  this->send_all_(obj, WebServer::infrared_all_json_generator);
-  return true;
-}
-#endif
-#ifdef USE_RADIO_FREQUENCY
-bool ListEntitiesIterator::on_radio_frequency(radio_frequency::RadioFrequency *obj) {
-  this->send_all_(obj, WebServer::radio_frequency_all_json_generator);
-  return true;
-}
-#endif
-
-#ifdef USE_EVENT
-bool ListEntitiesIterator::on_event(event::Event *obj) {
-  this->send_all_(obj, WebServer::event_all_json_generator);
-  return true;
-}
-#endif
-
-#ifdef USE_UPDATE
-bool ListEntitiesIterator::on_update(update::UpdateEntity *obj) {
-  this->send_all_(obj, WebServer::update_all_json_generator);
-  return true;
-}
-#endif
-
-#ifdef USE_MEDIA_PLAYER
-bool ListEntitiesIterator::on_media_player(media_player::MediaPlayer *obj) { return true; }
-#endif
 
 }  // namespace esphome::web_server
 #endif

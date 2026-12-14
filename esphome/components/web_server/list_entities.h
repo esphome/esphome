@@ -2,38 +2,31 @@
 
 #include "esphome/core/defines.h"
 #if defined(USE_WEBSERVER) && (defined(USE_ESP32) || defined(USE_ARDUINO))
-#include "esphome/core/component.h"
-#include "esphome/core/component_iterator.h"
-namespace esphome::json {
-class JsonBuilder;
-}  // namespace esphome::json
+
+#include <cstdint>
 
 namespace esphome::web_server {
 
 // The /events session the iterator lists entities to
 class AsyncEventSourceResponse;
-class WebServer;
 
-class ListEntitiesIterator final : public ComponentIterator {
+/// Sends the full state of every entity to one /events session, one entity per step, from one table.
+class ListEntitiesIterator final {
  public:
   explicit ListEntitiesIterator(AsyncEventSourceResponse *session) : session_(session) {}
 
-// Entity overrides (generated from entity_types.h).
-// Implementations live in list_entities.cpp.
-// NOLINTBEGIN(bugprone-macro-parentheses)
-#define ENTITY_TYPE_(type, singular, plural, count, upper) bool on_##singular(type *obj) override;
-#define ENTITY_CONTROLLER_TYPE_(type, singular, plural, count, upper, callback) \
-  ENTITY_TYPE_(type, singular, plural, count, upper)
-#include "esphome/core/entity_types.h"
-#undef ENTITY_TYPE_
-#undef ENTITY_CONTROLLER_TYPE_
-  // NOLINTEND(bugprone-macro-parentheses)
+  void begin(bool include_internal);
+  /// Send the next entity, if any; a type change or a skipped internal entity takes a step too.
+  void advance();
+  bool completed() const { return this->state_ == STATE_NONE; }
 
  protected:
-  // Same type as message_generator_t, which this header cannot include
-  void send_all_(void *source, void (*generator)(WebServer *, void *, json::JsonBuilder &));
+  static constexpr uint8_t STATE_NONE = 0xFF;
 
   AsyncEventSourceResponse *session_;
+  uint16_t at_{0};
+  uint8_t state_{STATE_NONE};
+  bool include_internal_{false};
 };
 
 }  // namespace esphome::web_server

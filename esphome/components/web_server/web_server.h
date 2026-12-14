@@ -407,6 +407,9 @@ class WebServer final : public Component, public AsyncWebHandler {
 #ifdef USE_MEDIA_PLAYER
   // Not exposed over HTTP; the stub only satisfies ControllerContract
   void on_media_player_update(media_player::MediaPlayer *) {}
+  // Named like the other generators so the entity list finds it; null skips the type
+  // NOLINTNEXTLINE(readability-identifier-naming)
+  static constexpr message_generator_t *media_player_all_json_generator = nullptr;
 #endif
 
 #ifdef USE_EVENT
