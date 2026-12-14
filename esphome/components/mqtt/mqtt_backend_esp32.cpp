@@ -239,7 +239,7 @@ void MQTTBackendESP32::mqtt_event_handler(void *handler_args, esp_event_base_t b
   if (instance == nullptr)
     return;
   const auto *mqtt_event = static_cast<esp_mqtt_event_t *>(event_data);
-  // Acks are queued only when a callback wants them
+  // Only SUBACKs have a callback; other acks are not queued
   bool listened = true;
   switch (event_id) {
     case MQTT_EVENT_BEFORE_CONNECT:

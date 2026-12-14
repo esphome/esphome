@@ -6,6 +6,7 @@
 
 #include <AsyncMqttClient.h>
 #include <algorithm>
+#include <utility>
 
 namespace esphome::mqtt {
 
