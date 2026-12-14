@@ -2,6 +2,7 @@
 
 #include "esphome/core/helpers.h"
 
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -69,6 +70,11 @@ class InputAssembler {
   size_t since_inference_{0};  // slices added since the model last ran
   uint8_t interval_{0};
 };
+
+/// True when a quantized output counts 256ths of a probability, which is how the detector reads its raw values.
+inline bool is_probability_quantization(bool is_int8, float scale, int zero_point) {
+  return std::fabs(scale - 1.0f / 256.0f) < 1e-6f && zero_point == (is_int8 ? INT8_MIN : 0);
+}
 
 /// The probability, 0-255, of one class of a model output. An int8 output has the same 1/256 scale as a uint8 one,
 /// offset by its zero point of -128.
