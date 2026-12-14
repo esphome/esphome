@@ -83,6 +83,8 @@ class HttpRequestUpdate final : public update::UpdateEntity,
   static constexpr uint32_t CLIENT_CHECK_ID = 1;  // no usable answer: download the manifest
 #endif
   void release_source_url_();
+  /// One attempt of the initial check, every INITIAL_CHECK_INTERVAL_MS until the network is up
+  void initial_check_();
   // A check reads the URL it started with until it ends, on the update task or inline through an
   // automation it triggers. Ownership of that buffer moves to the check, so a set_source_url in the
   // meantime cannot free it; end_check_() hands it back or frees it on the main loop.

@@ -67,25 +67,27 @@ void HttpRequestUpdate::setup() {
   if (this->get_update_interval() != SCHEDULER_DONT_RUN &&
       this->get_update_interval() > INITIAL_CHECK_INTERVAL_MS * INITIAL_CHECK_MAX_ATTEMPTS) {
     this->initial_check_remaining_ = INITIAL_CHECK_MAX_ATTEMPTS;
-    this->set_interval(INITIAL_CHECK_INTERVAL_ID, INITIAL_CHECK_INTERVAL_MS, [this]() {
-      const bool last = --this->initial_check_remaining_ == 0;
-      if (!network::is_connected()) {
-        if (last)
-          this->cancel_interval(INITIAL_CHECK_INTERVAL_ID);
-        return;
-      }
-#ifdef USE_UPDATE_CLIENT_CHECK
-      // Until the last attempt only a client checks, so Home Assistant has time to connect and subscribe
-      if (!last && !this->check_running_() && !this->checked_ && !this->ask_client_())
-        return;
-      if (!last || this->check_running_() || this->checked_) {
-        this->cancel_interval(INITIAL_CHECK_INTERVAL_ID);
-        return;
-      }
-#endif
-      this->update();
-    });
+    this->set_interval(INITIAL_CHECK_INTERVAL_ID, INITIAL_CHECK_INTERVAL_MS, [this]() { this->initial_check_(); });
   }
+}
+
+void HttpRequestUpdate::initial_check_() {
+  const bool last = --this->initial_check_remaining_ == 0;
+  if (!network::is_connected()) {
+    if (last)
+      this->cancel_interval(INITIAL_CHECK_INTERVAL_ID);
+    return;
+  }
+#ifdef USE_UPDATE_CLIENT_CHECK
+  // Until the last attempt only a client checks, so Home Assistant has time to connect and subscribe
+  if (!last && !this->check_running_() && !this->checked_ && !this->ask_client_())
+    return;
+  if (!last || this->check_running_() || this->checked_) {
+    this->cancel_interval(INITIAL_CHECK_INTERVAL_ID);
+    return;
+  }
+#endif
+  this->update();
 }
 
 void HttpRequestUpdate::on_ota_global_state(ota::OTAState state, float progress, uint8_t error,
