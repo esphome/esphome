@@ -5,11 +5,8 @@ from collections.abc import Callable
 import pytest
 
 from esphome import config_validation as cv
-from esphome.components.usb_devices import (
-    sensor as usb_devices_sensor,
-    text_sensor as usb_devices_text_sensor,
-)
-from esphome.const import CONF_DEVICES, CONF_NAME
+from esphome.components.usb_devices import text_sensor as usb_devices_text_sensor
+from esphome.const import CONF_NAME
 from esphome.core import CORE
 
 SLOT_DEFINE = "USB_DEVICES_SLOT_COUNT"
@@ -22,7 +19,7 @@ def _slot_counts() -> list[str]:
 def test_entities_are_registered(generate_main: Callable[[str], str]) -> None:
     main_cpp = generate_main("tests/component_tests/usb_devices/usb_devices.yaml")
     assert "usb_devices_1->set_count_sensor(" in main_cpp
-    assert "usb_devices_1->set_host_channels_sensor(" in main_cpp
+    assert "usb_devices_1->set_host_channels_text_sensor(" in main_cpp
     assert main_cpp.count("usb_devices_1->register_device_text_sensor(") == 3
     assert _slot_counts() == ["3"]
 
@@ -42,7 +39,7 @@ def test_hub_without_entities(generate_main: Callable[[str], str]) -> None:
 )
 def test_device_slot_limits(slots: int, valid: bool) -> None:
     devices = [{CONF_NAME: f"USB Device {i + 1}"} for i in range(slots)]
-    schema = usb_devices_text_sensor.CONFIG_SCHEMA.schema[CONF_DEVICES]
+    schema = usb_devices_text_sensor.DEVICES_SCHEMA
     if valid:
         assert len(schema(devices)) == slots
     else:
@@ -50,6 +47,6 @@ def test_device_slot_limits(slots: int, valid: bool) -> None:
             schema(devices)
 
 
-def test_sensor_needs_an_entity() -> None:
+def test_text_sensor_needs_an_entity() -> None:
     with pytest.raises(cv.Invalid, match="at least one"):
-        usb_devices_sensor.CONFIG_SCHEMA({"usb_devices_id": "usb_devices_1"})
+        usb_devices_text_sensor.CONFIG_SCHEMA({})

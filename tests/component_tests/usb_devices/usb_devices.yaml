@@ -15,11 +15,11 @@ sensor:
   - platform: usb_devices
     count:
       name: USB Device Count
-    host_channels:
-      name: USB Host Channels
 
 text_sensor:
   - platform: usb_devices
+    host_channels:
+      name: USB Host Channels
     devices:
       - name: USB Device 1
       - name: USB Device 2
