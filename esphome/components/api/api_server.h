@@ -77,6 +77,8 @@ class APIServer final : public Component
 #endif
 #ifdef USE_CAMERA
   void on_camera_image(const std::shared_ptr<camera::CameraImage> &image) override;
+  // Scheduler id for the stream stop timer; action call timers use ids from 1
+  static constexpr uint32_t CAMERA_STOP_STREAM_ID = 0;
 #endif
   void set_port(uint16_t port) { this->port_ = port; }
   void set_reboot_timeout(uint32_t reboot_timeout) { this->reboot_timeout_ = reboot_timeout; }
@@ -103,7 +105,6 @@ class APIServer final : public Component
   void on_outgoing_target_client(APIConnection *conn);
 #endif
 
-  void handle_disconnect(APIConnection *conn);
 // State callbacks (generated from api_entity_types.h)
 // NOLINTBEGIN(bugprone-macro-parentheses)
 #define API_ENTITY_TYPE_(type, name, info)
