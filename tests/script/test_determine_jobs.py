@@ -685,11 +685,10 @@ def test_compute_integration_test_buckets_small_run_restores_heaviest_slice() ->
     """A single small job restores the slice holding most of its test time."""
     files = [f"tests/integration/test_{i:02d}.py" for i in range(20)]
     durations = dict.fromkeys(files, 100.0)
-    full = _slices(_buckets(files, durations, True))
     heavy, light = files[0], files[1]
-    assert full[heavy] != full[light]
     durations[heavy] = 300.0
     full = _slices(_buckets(files, durations, True))
+    assert full[heavy] != full[light]
     buckets = _buckets(files, durations, False, [heavy, light])
     assert len(buckets) == 1
     assert buckets[0]["slice"] == full[heavy]
@@ -1451,9 +1450,7 @@ def test_esp_idf_infra_changed(changed_files: list[str], expected: bool) -> None
 
 
 def test_integration_ccache_restores_and_saves_the_bucket_slice() -> None:
-    """ci.yml restores and saves exactly the slice determine-jobs names per job;
-    restoring several slices into one directory keeps only the last one's
-    manifests."""
+    """ci.yml restores and saves exactly the slice determine-jobs names per job."""
     repo_root = Path(__file__).resolve().parents[2]
     workflow = yaml.safe_load((repo_root / ".github/workflows/ci.yml").read_text())
     steps = workflow["jobs"]["integration-tests"]["steps"]

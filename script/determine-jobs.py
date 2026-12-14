@@ -138,12 +138,10 @@ INTEGRATION_TESTS_TRIGGER_FILES = frozenset(
 def _full_run_layout(
     files: list[str], weights: dict[str, float], recorded: set[str]
 ) -> list[list[str]]:
-    """The full run's buckets; bucket i saves ccache slice i, which a partial run
-    restores for the tests it places there.
+    """The full run's buckets; bucket i saves ccache slice i.
 
-    Recorded files are placed first, so a test file a pull request adds does not
-    move the recorded ones to another slice; the rest then fill the lightest
-    bucket in name order.
+    Recorded files go first, so a test file a pull request adds cannot move
+    them to another slice.
     """
     total = sum(weights[f] for f in files)
     count = max(
@@ -154,12 +152,9 @@ def _full_run_layout(
         ),
     )
     parts = lpt_partition([f for f in files if f in recorded], weights, count)
-    totals = [sum(weights[f] for f in part) for part in parts]
-    for f in files:
-        if f not in recorded:
-            lightest = min(range(count), key=totals.__getitem__)
-            parts[lightest].append(f)
-            totals[lightest] += weights[f]
+    parts = lpt_partition(
+        [f for f in files if f not in recorded], weights, count, groups=parts
+    )
     return [sorted(part) for part in parts]
 
 
@@ -175,8 +170,7 @@ def _compute_integration_test_buckets(
     `buckets` is a list of `{name, tests, slice}` dicts. `tests` is a JSON-friendly
     list of file paths so the workflow can build a bash array via jq, avoiding
     shell word-splitting / glob hazards. `slice` is the full-run bucket whose
-    ccache slice the job restores: restoring several into one directory keeps only
-    the last one's manifests, so every job restores exactly one.
+    ccache slice the job restores.
     """
     all_files = all_integration_test_files()
     files = all_files if integration_run_all else sorted(integration_test_files)
@@ -195,26 +189,22 @@ def _compute_integration_test_buckets(
         if durations
         else INTEGRATION_TESTS_TARGET_BUCKET_WEIGHT
     )
-    weights = {f: durations.get(f, default) for f in {*all_files, *files}}
-    layout = _full_run_layout(sorted(set(all_files)), weights, set(durations))
+    weights = {f: durations.get(f, default) for f in all_files}
+    layout = _full_run_layout(all_files, weights, set(durations))
+    slice_of = {f: i for i, part in enumerate(layout) for f in part}
+    by_slice: dict[int, list[str]] = {}
+    for f in files:
+        by_slice.setdefault(slice_of[f], []).append(f)
 
-    if integration_run_all:
-        groups = list(enumerate(layout))
+    if not integration_run_all and len(files) <= INTEGRATION_TESTS_SPLIT_THRESHOLD:
+        # One job, restoring the slice that holds most of its test time
+        heaviest = max(
+            sorted(by_slice), key=lambda i: sum(weights[f] for f in by_slice[i])
+        )
+        groups = [(heaviest, files)]
     else:
-        slice_of = {f: i for i, part in enumerate(layout) for f in part}
-        by_slice: dict[int, list[str]] = {}
-        for f in files:
-            by_slice.setdefault(slice_of.get(f, 0), []).append(f)
-        if len(files) <= INTEGRATION_TESTS_SPLIT_THRESHOLD:
-            # One job, restoring the slice that holds most of its test time
-            heaviest = max(
-                sorted(by_slice),
-                key=lambda i: sum(weights[f] for f in by_slice[i]),
-            )
-            groups = [(heaviest, files)]
-        else:
-            # A subset of a full-run bucket is never heavier than the bucket
-            groups = sorted(by_slice.items())
+        # A subset of a full-run bucket is never heavier than the bucket
+        groups = sorted(by_slice.items())
     return True, [
         {"name": f"{n + 1}/{len(groups)}", "tests": tests, "slice": slice_index}
         for n, (slice_index, tests) in enumerate(groups)

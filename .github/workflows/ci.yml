@@ -481,7 +481,7 @@ jobs:
         # exactly what this run used; the zeroed statistics cover this run only
         run: |
           dir="${INTEGRATION_CCACHE_PATH/#\~/$HOME}"
-          if [ -d "$dir" ]; then
+          if [ "$INTEGRATION_CCACHE_SAVE" = "true" ] && [ -d "$dir" ]; then
             find "$dir" -type f -exec touch -m -d 2000-01-01 {} +
           fi
           echo "CCACHE_DIR=$dir" >> "$GITHUB_ENV"
