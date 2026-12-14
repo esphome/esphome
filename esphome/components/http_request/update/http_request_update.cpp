@@ -294,9 +294,9 @@ void HttpRequestUpdate::fetch_() {
 #ifdef USE_ESP32
   this->task_result_ = result;
   if (xTaskCreate(HttpRequestUpdate::update_task, "update_task", 8192, result, 1, nullptr) != pdPASS) {
-    this->task_result_ = nullptr;
-    this->end_check_(result);
-    delete result;
+    // Ends the check as a failed fetch does, so a pending install resumes the OTA listeners
+    result->error_str = LOG_STR("Failed to fetch manifest");
+    this->apply_check_(result);
   }
 #else
   this->update_task(result);
