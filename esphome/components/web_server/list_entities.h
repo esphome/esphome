@@ -10,23 +10,22 @@ namespace esphome::web_server {
 // The /events session the iterator lists entities to
 class AsyncEventSourceResponse;
 
-/// Sends the full state of every entity to one /events session, one entity per step, from one table.
+/// Sends the full state of every entity to one /events session, one entity per step, from a table in web_server.cpp.
 class ListEntitiesIterator final {
  public:
   explicit ListEntitiesIterator(AsyncEventSourceResponse *session) : session_(session) {}
 
-  void begin(bool include_internal);
+  void begin();
   /// Send the next entity, if any; a type change or a skipped internal entity takes a step too.
-  void advance();
-  bool completed() const { return this->state_ == STATE_NONE; }
+  void advance(bool include_internal);
+  bool completed() const { return this->domain_ == DOMAIN_NONE; }
 
  protected:
-  static constexpr uint8_t STATE_NONE = 0xFF;
+  static constexpr uint8_t DOMAIN_NONE = 0xFF;
 
   AsyncEventSourceResponse *session_;
   uint16_t at_{0};
-  uint8_t state_{STATE_NONE};
-  bool include_internal_{false};
+  uint8_t domain_{DOMAIN_NONE};
 };
 
 }  // namespace esphome::web_server

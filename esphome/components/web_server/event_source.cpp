@@ -155,7 +155,7 @@ void AsyncEventSourceResponse::start_session_main_loop_() {
   }
 #endif
 
-  this->entities_iterator_.begin(ws->include_internal_);
+  this->entities_iterator_.begin();
 }
 // NOLINTEND(clang-analyzer-cplusplus.NewDeleteLeaks)
 
@@ -295,7 +295,7 @@ void AsyncEventSourceResponse::loop() {
   if (this->is_closing())
     return;
   // One step per loop
-  this->entities_iterator_.advance();
+  this->entities_iterator_.advance(this->web_server_->include_internal_);
 }
 
 #if defined(__GNUC__) && !defined(__clang__) && __GNUC__ >= 14 && defined(__OPTIMIZE_SIZE__)
