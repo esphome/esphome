@@ -377,7 +377,8 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
   ESP8266, backend symbol check configs, runner)
 - `pwm_capture/` (RMT and PCNT period capture header, C6 config, API client with light transitions, runner and window
   totals)
-- `remote_base/` (loopback runner and API log decoder per sent frame)
+- `remote_base/` (loopback runner and API log decoder per sent frame; `denon/` and `keeloq/` serial-only frame
+  generators and analyzers run by `genrun.sh`)
 - `remote_base/pronto/`, `remote_base/hostharness/` and `remote_base/dumpall/` with `remote_base/ext/` and
   `remote_base/press.py` (Pronto dump A/B, host decode harness, every dumper over a saved corpus)
 - `rmt_budget/` (RMT channel and memory budget case generator, runner, verdict)
