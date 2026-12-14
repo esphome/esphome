@@ -50,6 +50,7 @@ then run this script with python3 and the files
 
     esphome/components/api/api_pb2_service.h
     esphome/components/api/api_pb2_service.cpp
+    esphome/components/api/api_pb2_handlers.h
     esphome/components/api/api_pb2.h
     esphome/components/api/api_pb2.cpp
 
@@ -2885,6 +2886,33 @@ EMPTY_MESSAGES: set[str] = set()
 # that the compiler compiles but the linker strips away.
 SKIP_CLASS_GENERATION: set[str] = set()
 
+# Requests whose handler only fills in the rpc's reply: the dispatcher sends it and,
+# as the client waits for it, closes the connection when it cannot be sent. The reply
+# must not point into the handler's own stack, and should be small, as it sits in the
+# dispatcher's frame.
+REPLY_OR_CLOSE_REQUESTS: frozenset[str] = frozenset(
+    {
+        "DeviceWizardRequest",
+        "DisconnectRequest",
+        "NoiseEncryptionSetKeyRequest",
+        "PingRequest",
+    }
+)
+# Of those, the ones answered with an empty reply and no handler at all.
+REPLY_ONLY_REQUESTS: frozenset[str] = frozenset({"PingRequest"})
+
+# Requests passed straight to a bluetooth_proxy method, with no APIConnection handler.
+FORWARDED_REQUESTS: dict[str, str] = {
+    "BluetoothDeviceRequest": "bluetooth_device_request",
+    "BluetoothGATTGetServicesRequest": "bluetooth_gatt_send_services",
+    "BluetoothGATTNotifyRequest": "bluetooth_gatt_notify",
+    "BluetoothGATTReadDescriptorRequest": "bluetooth_gatt_read_descriptor",
+    "BluetoothGATTReadRequest": "bluetooth_gatt_read",
+    "BluetoothGATTWriteDescriptorRequest": "bluetooth_gatt_write_descriptor",
+    "BluetoothGATTWriteRequest": "bluetooth_gatt_write",
+    "BluetoothSetConnectionParamsRequest": "bluetooth_set_connection_params",
+}
+
 
 def get_opt(
     desc: descriptor.DescriptorProto,
@@ -3101,8 +3129,12 @@ def generate_base_classes(
 def build_service_message_type(
     mt: descriptor.DescriptorProto,
     message_source_map: dict[str, int],
-) -> tuple[str, str] | None:
-    """Builds the service message type."""
+    replies: dict[str, str],
+) -> str | None:
+    """Build the APIConnection handler declaration and the dispatch case of a received message.
+
+    ``replies`` maps each request the dispatcher answers to the reply its rpc returns.
+    """
     # Skip deprecated messages
     if mt.options.deprecated:
         return None
@@ -3116,52 +3148,52 @@ def build_service_message_type(
 
     ifdef: str | None = get_opt(mt, pb.ifdef)
     log: bool = get_opt(mt, pb.log, True)
-    hout = ""
-    cout = ""
-
     # Store ifdef for later use
     if ifdef is not None:
         ifdefs[str(mt.name)] = ifdef
 
-    if source in (SOURCE_BOTH, SOURCE_SERVER):
-        # Don't generate individual send methods anymore
-        # The generic send_message method will be used instead
-        pass
-    if source in (SOURCE_BOTH, SOURCE_CLIENT):
-        # Only add ifdef when we're actually generating content
-        if ifdef is not None:
-            hout += _make_ifdef_line(ifdef) + "\n"
-        # Generate receive handler and switch case
-        func = f"on_{snake}"
-        has_fields = any(not field.options.deprecated for field in mt.field)
-        is_empty = not has_fields
-        if is_empty:
-            EMPTY_MESSAGES.add(mt.name)
-        hout += f"void {func}({'' if is_empty else f'const {mt.name} &value'}){{}};\n"
-        case = ""
-        if not is_empty:
-            case += f"{mt.name} msg;\n"
-            case += "msg.decode(msg_data, msg_size);\n"
-        if log:
-            case += "#ifdef HAS_PROTO_MESSAGE_DUMP\n"
-            if is_empty:
-                case += f'this->log_receive_message_(LOG_STR("{func}"));\n'
-            else:
-                case += f'this->log_receive_message_(LOG_STR("{func}"), msg);\n'
-            case += "#endif\n"
-        case += f"this->{func}({'msg' if not is_empty else ''});\n"
-        case += "break;"
-        if mt.name in SKIP_CLASS_GENERATION:
-            case_label = f"{id_} /* {mt.name} is empty */"
-        else:
-            case_label = f"{mt.name}::MESSAGE_TYPE"
-        RECEIVE_CASES[id_] = (case, ifdef, case_label)
+    if source not in (SOURCE_BOTH, SOURCE_CLIENT):
+        return None
 
-        # Only close ifdef if we opened it
-        if ifdef is not None:
-            hout += "#endif\n"
+    func = f"on_{snake}"
+    is_empty = not any(not field.options.deprecated for field in mt.field)
+    if is_empty:
+        EMPTY_MESSAGES.add(mt.name)
 
-    return hout, cout
+    params = [] if is_empty else [f"const {mt.name} &msg"]
+    args = [] if is_empty else ["msg"]
+    case = ""
+    if not is_empty:
+        case += f"{mt.name} msg;\n"
+        case += "msg.decode(msg_data, msg_size);\n"
+    if log:
+        case += "#ifdef HAS_PROTO_MESSAGE_DUMP\n"
+        log_args = "" if is_empty else ", msg"
+        case += f'this->log_receive_message_(LOG_STR("{func}"){log_args});\n'
+        case += "#endif\n"
+    reply = replies.get(mt.name)
+    if reply is not None:
+        params.append(f"{reply} &resp")
+        args.append("resp")
+        case += f"{reply} resp;\n"
+    hout = ""
+    if (target := FORWARDED_REQUESTS.get(mt.name)) is not None:
+        case += f"bluetooth_proxy::global_bluetooth_proxy->{target}(msg);\n"
+    elif mt.name not in REPLY_ONLY_REQUESTS:
+        case += f"this->{func}({', '.join(args)});\n"
+        hout = f"void {func}({', '.join(params)});"
+    if reply is not None:
+        case += "this->send_or_fatal_(resp);\n"
+    case += "break;"
+    if mt.name in SKIP_CLASS_GENERATION:
+        case_label = f"{id_} /* {mt.name} is empty */"
+    else:
+        case_label = f"{mt.name}::MESSAGE_TYPE"
+    RECEIVE_CASES[id_] = (case, ifdef, case_label)
+
+    if not hout:
+        return ""
+    return "\n".join(wrap_with_ifdef(hout, ifdef)) + "\n"
 
 
 def main() -> None:
@@ -3599,6 +3631,9 @@ namespace esphome::api {
 #ifdef USE_LOGGER
 #include "esphome/components/logger/logger.h"
 #endif
+#ifdef USE_BLUETOOTH_PROXY
+#include "esphome/components/bluetooth_proxy/bluetooth_proxy.h"
+#endif
 
 namespace esphome::api {
 
@@ -3609,8 +3644,6 @@ ESPHOME_LOG_TAG(TAG, "api.service");
     class_name = "APIServerConnectionBase"
 
     hpp += f"class {class_name} {{\n"
-    hpp += " public:\n"
-
     # Add logging helper method declarations
     hpp += "#ifdef HAS_PROTO_MESSAGE_DUMP\n"
     hpp += " protected:\n"
@@ -3619,11 +3652,7 @@ ESPHOME_LOG_TAG(TAG, "api.service");
         "  void log_receive_message_(const LogString *name, const ProtoMessage &msg);\n"
     )
     hpp += "  void log_receive_message_(const LogString *name);\n"
-    hpp += " public:\n"
-    hpp += "#endif\n\n"
-
-    # send_message is now a template on APIConnection directly
-    # No non-template send_message method needed here
+    hpp += "#endif\n"
 
     # Add logging helper method implementations to cpp
     cpp += "#ifdef HAS_PROTO_MESSAGE_DUMP\n"
@@ -3653,18 +3682,29 @@ ESPHOME_LOG_TAG(TAG, "api.service");
     cpp += "}\n"
     cpp += "#endif\n\n"
 
+    serv = file.service[0]
+    replies: dict[str, str] = {
+        request: m.output_type[1:]
+        for m in serv.method
+        if (request := m.input_type[1:]) in REPLY_OR_CLOSE_REQUESTS
+    }
+    if missing := (REPLY_OR_CLOSE_REQUESTS | REPLY_ONLY_REQUESTS) - replies.keys():
+        raise ValueError(f"No rpc reply for {sorted(missing)}")
+
+    # APIConnection declares the handlers by including this file inside its class body,
+    # so a handler nobody wrote fails to link instead of silently doing nothing
+    handlers = FILE_HEADER
+    handlers += """\
+// Included in a public section of the APIConnection class body, inside namespace esphome::api.
+#pragma once
+
+"""
     for mt in file.message_type:
-        obj = build_service_message_type(mt, message_source_map)
-        if obj is None:
-            continue
-        hout, cout = obj
-        hpp += indent(hout) + "\n"
-        cpp += cout
+        if hout := build_service_message_type(mt, message_source_map, replies):
+            handlers += hout
 
     cases = list(RECEIVE_CASES.items())
     cases.sort()
-
-    serv = file.service[0]
 
     # Ids of received messages that may be handled before the hello exchange completes
     msg_name_to_id: dict[str, int] = {
@@ -3744,6 +3784,9 @@ ESPHOME_LOG_TAG(TAG, "api.service");
     with (root / "api_pb2_service.cpp").open("w", encoding="utf-8") as f:
         f.write(cpp)
 
+    with (root / "api_pb2_handlers.h").open("w", encoding="utf-8") as f:
+        f.write(handlers)
+
     prot_file.unlink()
 
     try:
@@ -3756,6 +3799,7 @@ ESPHOME_LOG_TAG(TAG, "api.service");
             call([clang_format_path, "-i", path])
 
         exec_clang_format(root / "api_pb2_service.h")
+        exec_clang_format(root / "api_pb2_handlers.h")
         exec_clang_format(root / "api_pb2_service.cpp")
         exec_clang_format(root / "api_pb2.h")
         exec_clang_format(root / "api_pb2.cpp")
