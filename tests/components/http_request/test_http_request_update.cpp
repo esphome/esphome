@@ -85,6 +85,7 @@ class HttpRequestUpdateTest : public ::testing::Test {
   }
 #ifdef USE_UPDATE_CLIENT_CHECK
   static bool client_check_pending(HttpRequestUpdate &update) { return update.client_check_asked_ != 0; }
+  static uint32_t latest_request(HttpRequestUpdate &update) { return update.client_check_request_; }
   // True if the fallback of a client check was armed, which this cancels
   static bool cancel_client_check(HttpRequestUpdate &update) {
     return update.cancel_timeout(HttpRequestUpdate::CLIENT_CHECK_ID);
@@ -401,13 +402,17 @@ class HttpRequestUpdateClientCheckTest : public HttpRequestUpdateManifestTest {
     return {static_cast<uint16_t>(type), std::string(reinterpret_cast<char *>(buf + pos), size)};
   }
 
-  void answer_(const char *latest_version, const char *summary = "", const char *md5 = "0123456789abcdef") {
-    const update::ClientCheckResult result{StringRef(latest_version),
-                                           StringRef("Firmware"),
-                                           StringRef("firmware.ota.bin"),
-                                           StringRef(md5),
-                                           StringRef("https://example.invalid/release"),
-                                           StringRef(summary)};
+  // An answer to the latest request, or to the given one
+  void answer_(const char *latest_version, const char *summary = "", const char *md5 = "0123456789abcdef",
+               int request_id = -1) {
+    const update::ClientCheckResult result{
+        StringRef(latest_version),
+        StringRef("Firmware"),
+        StringRef("firmware.ota.bin"),
+        StringRef(md5),
+        StringRef("https://example.invalid/release"),
+        StringRef(summary),
+        request_id < 0 ? latest_request(this->update_) : static_cast<uint32_t>(request_id)};
     this->update_.on_client_check(result);
   }
 
@@ -645,7 +650,9 @@ TEST_F(HttpRequestUpdateClientCheckTest, InternalEntityDownloads) {
   this->update_.set_internal(true);
   this->update_.update();
   EXPECT_EQ(this->http_.fetches, 1);
-  EXPECT_EQ(this->update_.begin_client_check(1), nullptr);
+  run_scheduler();
+  this->update_.begin_client_check(1);
+  EXPECT_FALSE(client_check_pending(this->update_));
 }
 
 // At boot the device waits for a checker until the last initial attempt, then downloads
@@ -671,7 +678,8 @@ TEST_F(HttpRequestUpdateClientCheckTest, NotesOnlyTimeoutDoesNotDownload) {
   this->update_.update();
   this->answer_("2099.1.0");
   this->connect_();
-  EXPECT_NE(this->update_.begin_client_check(2), nullptr);
+  this->update_.begin_client_check(2);
+  EXPECT_TRUE(client_check_pending(this->update_));
   client_check_timed_out(this->update_);
   EXPECT_FALSE(client_check_pending(this->update_));
   EXPECT_EQ(this->received_(0).first, UPDATE_CHECK_REQUEST_TYPE);  // only the first request
@@ -685,7 +693,8 @@ TEST_F(HttpRequestUpdateClientCheckTest, NotesOnlyEmptyAnswerDoesNotDownload) {
   this->connect_();
   this->update_.update();
   this->answer_("2099.1.0");
-  EXPECT_NE(this->update_.begin_client_check(1), nullptr);
+  this->update_.begin_client_check(1);
+  EXPECT_TRUE(client_check_pending(this->update_));
   this->answer_("");
   EXPECT_FALSE(client_check_pending(this->update_));
   EXPECT_FALSE(cancel_client_check(this->update_));
@@ -705,14 +714,14 @@ TEST_F(HttpRequestUpdateClientCheckTest, NotesBroughtBackForAClientThatDoesNotCh
 #endif
   EXPECT_EQ(this->received_(0).first, UPDATE_CHECK_REQUEST_TYPE);
   this->connect_(false);
-  EXPECT_EQ(this->update_.begin_client_check(0), nullptr);  // the entity asks the checker itself
+  this->update_.begin_client_check(0);  // the entity asks the checker
   auto [type, payload] = this->received_(0);
   EXPECT_EQ(type, UPDATE_CHECK_REQUEST_TYPE);
   EXPECT_NE(payload.find(WANT_SUMMARY), std::string::npos);
   this->answer_("2099.1.0", "notes");
   EXPECT_EQ(this->update_.update_info.summary, "notes");
   // With the notes kept, another such client asks nothing
-  EXPECT_EQ(this->update_.begin_client_check(0), nullptr);
+  this->update_.begin_client_check(0);
   EXPECT_FALSE(client_check_pending(this->update_));
   run_scheduler();
   EXPECT_EQ(this->http_.fetches, 0);
@@ -857,23 +866,72 @@ TEST_F(HttpRequestUpdateClientCheckTest, TimeoutDuringInstallDoesNothing) {
 // With update_interval: never a new checker triggers no check
 TEST_F(HttpRequestUpdateClientCheckTest, NoCheckForANewCheckerWhenNeverUpdated) {
   this->update_.set_update_interval(SCHEDULER_DONT_RUN);
-  EXPECT_EQ(this->update_.begin_client_check(1), nullptr);
+  this->connect_();
+  this->update_.begin_client_check(1);
+  EXPECT_FALSE(client_check_pending(this->update_));
 }
 
 // A new checker is asked about an entity not checked since boot or with an update available
 TEST_F(HttpRequestUpdateClientCheckTest, NewCheckerAskedUntilChecked) {
-  EXPECT_STREQ(this->update_.begin_client_check(1), "http://example.invalid/firmware/manifest.json");
-  EXPECT_EQ(this->update_.begin_client_check(1), nullptr);  // already waiting
+  this->connect_();
+  this->update_.begin_client_check(1);
+  EXPECT_TRUE(client_check_pending(this->update_));
+  EXPECT_EQ(this->received_(0).first, UPDATE_CHECK_REQUEST_TYPE);
+  this->update_.begin_client_check(1);  // already waiting
+  EXPECT_EQ(this->received_(0).first, 0);
   this->answer_("2099.1.0");
-  EXPECT_STREQ(this->update_.begin_client_check(1),
-               "http://example.invalid/firmware/manifest.json");  // update available
+  this->update_.begin_client_check(1);  // an update is available: the checker gets its notes back
+  EXPECT_TRUE(client_check_pending(this->update_));
 #ifdef ESPHOME_PROJECT_VERSION
   this->answer_(ESPHOME_PROJECT_VERSION);
 #else
   this->answer_(ESPHOME_VERSION);
 #endif
   EXPECT_EQ(this->update_.state, update::UPDATE_STATE_NO_UPDATE);
-  EXPECT_EQ(this->update_.begin_client_check(1), nullptr);
+  this->update_.begin_client_check(1);
+  EXPECT_FALSE(client_check_pending(this->update_));
+}
+
+// The request to a new checker is retried like any other when its send buffer is full
+TEST_F(HttpRequestUpdateClientCheckTest, NewBusyCheckerIsRetried) {
+  auto *busy = this->connect_(true, false);
+  this->update_.begin_client_check(1);
+  EXPECT_TRUE(client_check_pending(this->update_));
+  api::testing::APITestPeer::start(*busy);
+  client_check_timed_out(this->update_);
+  EXPECT_EQ(this->received_(0).first, UPDATE_CHECK_REQUEST_TYPE);
+  EXPECT_EQ(this->http_.fetches, 0);
+}
+
+// An answer to an earlier request, such as a late one from a checker that timed out, is ignored
+TEST_F(HttpRequestUpdateClientCheckTest, AnswerToAnEarlierRequestIgnored) {
+  this->connect_();
+  this->connect_();
+  this->update_.update();
+  const uint32_t first = latest_request(this->update_);
+  client_check_timed_out(this->update_);  // the second checker is asked
+  this->answer_("", "", "0123456789abcdef", static_cast<int>(first));
+  EXPECT_TRUE(client_check_pending(this->update_));
+  this->answer_("2099.1.0");
+  EXPECT_EQ(this->update_.update_info.latest_version, "2099.1.0");
+  run_scheduler();
+  EXPECT_EQ(this->http_.fetches, 0);
+}
+
+// A busy checker is not retried once the order of checkers changed: the order starts again from the first
+TEST_F(HttpRequestUpdateClientCheckTest, BusyCheckerMovedIsAskedFromTheStart) {
+  this->connect_(false);
+  this->connect_();                       // A
+  auto *b = this->connect_(true, false);  // B, busy
+  this->update_.update();
+  EXPECT_EQ(this->received_(1).first, UPDATE_CHECK_REQUEST_TYPE);
+  client_check_timed_out(this->update_);                 // B's send fails
+  api::testing::APITestPeer::remove(*this->server_, 0);  // B takes the plain client's slot, before A
+  api::testing::APITestPeer::start(*b);
+  client_check_timed_out(this->update_);
+  EXPECT_EQ(this->received_(2).first, UPDATE_CHECK_REQUEST_TYPE);
+  EXPECT_EQ(this->received_(1).first, 0);
+  EXPECT_EQ(this->http_.fetches, 0);
 }
 #endif
 
