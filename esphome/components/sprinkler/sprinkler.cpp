@@ -39,11 +39,8 @@ void SprinklerControllerNumber::dump_config() { LOG_NUMBER("", "Sprinkler Contro
 SprinklerControllerSwitch::SprinklerControllerSwitch() = default;
 
 void SprinklerControllerSwitch::loop() {
-  // Loop is only enabled when f_ has a value (see setup())
-  auto s = (*this->f_)();  // NOLINT(bugprone-unchecked-optional-access)
-  if (s.has_value()) {
-    this->publish_state(*s);
-  }
+  // Loop is only enabled when a state source is set (see setup())
+  this->publish_state(this->controller_->controller_switch_state(this->valve_number_));
 }
 
 void SprinklerControllerSwitch::write_state(bool state) {
@@ -62,13 +59,12 @@ void SprinklerControllerSwitch::write_state(bool state) {
   this->publish_state(state);
 }
 
-void SprinklerControllerSwitch::set_state_lambda(std::function<optional<bool>()> &&f) { this->f_ = f; }
 float SprinklerControllerSwitch::get_setup_priority() const { return setup_priority::HARDWARE; }
 
 void SprinklerControllerSwitch::setup() {
   this->state = this->get_initial_state_with_restore_mode().value_or(false);
-  // Disable loop if no state lambda is set - nothing to poll
-  if (!this->f_.has_value()) {
+  // Disable loop if no state source is set - nothing to poll
+  if (this->controller_ == nullptr) {
     this->disable_loop();
   }
 }
@@ -348,17 +344,7 @@ void Sprinkler::add_valve(SprinklerControllerSwitch *valve_sw, SprinklerControll
     return;
 
   new_valve->controller_switch = valve_sw;
-  new_valve->controller_switch->set_state_lambda([this, new_valve_number]() -> optional<bool> {
-    auto *valve = this->valve_switch(new_valve_number);
-    auto *pump = this->valve_pump_switch(new_valve_number);
-    if (valve == nullptr) {
-      return false;
-    }
-    if (pump != nullptr) {
-      return valve->state && pump->state;
-    }
-    return valve->state;
-  });
+  new_valve->controller_switch->set_state_source(this, new_valve_number);
 
   new_valve->valve_turn_off_automation =
       make_unique<Automation<>>(new_valve->controller_switch->get_turn_off_trigger());
@@ -377,14 +363,7 @@ void Sprinkler::add_valve(SprinklerControllerSwitch *valve_sw, SprinklerControll
 
 void Sprinkler::set_controller_main_switch(SprinklerControllerSwitch *controller_switch) {
   this->controller_sw_ = controller_switch;
-  controller_switch->set_state_lambda([this]() -> optional<bool> {
-    for (size_t valve_number = 0; valve_number < this->number_of_valves(); valve_number++) {
-      if (this->valve_[valve_number].controller_switch->state) {
-        return true;
-      }
-    }
-    return this->active_req_.has_request();
-  });
+  controller_switch->set_state_source(this, SprinklerControllerSwitch::MAIN_SWITCH);
 
   this->sprinkler_turn_off_automation_ = make_unique<Automation<>>(controller_switch->get_turn_off_trigger());
   this->sprinkler_shutdown_action_ = make_unique<sprinkler::ShutdownAction<>>(this);
@@ -1148,6 +1127,26 @@ switch_::Switch *Sprinkler::valve_pump_switch_by_pump_index(size_t pump_index) {
     return this->pump_[pump_index];
   }
   return nullptr;
+}
+
+bool Sprinkler::controller_switch_state(const size_t valve_number) {
+  if (valve_number == SprinklerControllerSwitch::MAIN_SWITCH) {
+    for (size_t valve = 0; valve < this->number_of_valves(); valve++) {
+      if (this->valve_[valve].controller_switch->state) {
+        return true;
+      }
+    }
+    return this->active_req_.has_request();
+  }
+  auto *valve = this->valve_switch(valve_number);
+  auto *pump = this->valve_pump_switch(valve_number);
+  if (valve == nullptr) {
+    return false;
+  }
+  if (pump != nullptr) {
+    return valve->state && pump->state;
+  }
+  return valve->state;
 }
 
 bool Sprinkler::valve_is_enabled_(const size_t valve_number) {
