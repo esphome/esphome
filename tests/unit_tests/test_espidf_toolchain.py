@@ -763,7 +763,7 @@ def test_component_cache_is_per_target_and_drops_missing_component(
         (idf_path / "components" / "lwip").mkdir()
         toolchain.save_cached_builtin_components(["lwip"])
         path = toolchain._builtin_component_cache_path()
-        assert path.parent == idf_path / ".esphome_component_lists"
+        assert path.parent == idf_path / ".esphome_component_lists_v2"
         assert path.name == "esp32.json"
         assert toolchain.load_cached_builtin_components() == ["lwip"]
         with patch.dict(os.environ, {"IDF_PATH": str(idf_path)}):
@@ -789,7 +789,7 @@ def test_component_cache_save_skips_empty_list_or_custom_idf_path(
         toolchain.save_cached_builtin_components([])
         with patch.dict(os.environ, {"IDF_PATH": str(idf_path)}):
             toolchain.save_cached_builtin_components(["lwip"])
-        assert not (idf_path / ".esphome_component_lists").exists()
+        assert not (idf_path / ".esphome_component_lists_v2").exists()
 
 
 def test_component_cache_write_failure_is_logged(
