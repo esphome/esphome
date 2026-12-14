@@ -3,7 +3,8 @@
 Raw frames come from `Received Raw:` (dump raw) or `RAWT` (on_raw lambda) lines. Each frame is classified as a
 Denon frame (15 bit pairs + stop mark), its 15-bit word (first-sent bit as the top bit) and trailer.
 Exits 1 when the board rebooted (boot banner after the first MARK), no MARK was seen, there is not exactly one
-`[mark]: DONE` line, or the `denon *` cases (transmit_denon, p builds only) got no Denon decode or `TRIG denon`.
+`[mark]: DONE` line, or any `denon aAcC` case (transmit_denon, p builds only) got no Denon decode or `TRIG denon`
+with its own address A and command C.
 """
 
 import collections
@@ -131,11 +132,18 @@ def main() -> None:
                 "   pairs: "
                 + ", ".join(f"[{k}] x{v}" for k, v in sorted(pairs[seg].items()))
             )
+    for p in sys.argv[2:]:
+        if not any(s.startswith(p) for s in cnt):
+            print(f"WARNING: SEGMENT_PREFIX {p!r} matches no MARK case")
     if gaps:
         print(
             f"gap n={len(gaps)} min={min(gaps)} max={max(gaps)} mean={sum(gaps) / len(gaps):.1f}"
         )
-    if marks:
+    else:
+        print("gap n=0")
+    if not marks:
+        print("marks n=0")
+    else:
         print(
             f"marks n={len(marks)} min={min(marks)} max={max(marks)} mean={sum(marks) / len(marks):.1f}"
         )
@@ -152,10 +160,17 @@ def main() -> None:
         print(
             f"FAIL: {done} DONE lines (want 1); the capture is truncated or holds two runs"
         )
-    den = [c for s, c in cnt.items() if s.startswith("denon ")]
-    nodec = den and not any(k.startswith(("Denon ", "TRIG ")) for c in den for k in c)
+    # each `denon aAcC` case needs a decode or trigger of its own address and command
+    nodec = []
+    for s, c in cnt.items():
+        if m := re.fullmatch(r"denon a(\d+)c(\d+)", s):
+            ac = f"{m.group(1)}/{m.group(2)}"
+            if not c[f"Denon {ac}"] and not c[f"TRIG {ac}"]:
+                nodec.append(s)
     if nodec:
-        print("FAIL: the denon cases got no Denon decode or trigger")
+        print(
+            f"FAIL: no Denon decode or trigger with the sent address/command in: {', '.join(nodec)}"
+        )
     if boots or seg == "boot" or done != 1 or nodec:
         sys.exit(1)
 
