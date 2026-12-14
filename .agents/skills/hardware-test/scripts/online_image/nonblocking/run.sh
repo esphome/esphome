@@ -2,10 +2,11 @@
 # run.sh NAME FLOW... : serial upload of NAME (heap1.yaml for oih*, main.yaml otherwise), capture serial for the whole
 # run into out-NAME/, run oidrive.py for each FLOW in order, then count resets, boots and panics. Exits 1 if a
 # flow failed (oidrive.py exits 1 on a failed case, a FAIL line, a soak mismatch or error, or a validator leak), on a
-# panic or on a boot after the one from --reset.
+# panic, or when the serial log does not show exactly the one reset and boot from --reset.
 # env: TREE (checkout under test), PORT (serial port), HOST_IP (this machine, serves the images on 8765),
 #      PY (default $TREE/venv/bin/python), MIN (soak minutes, 10), CAPS (capture seconds, default enough for every
-#      flow to run to its timeout: at least 1200 s, or MIN*60+600 s, per flow)
+#      flow to run to its timeout: at least 1200 s, or MIN*60+600 s, per flow), GAP_LIMIT_MS (100; 0 for a dev
+#      baseline, which blocks by design) and HEAP_TOL (2048) go to oidrive.py
 # Needs secrets.yaml (wifi_ssid, wifi_password, api_key) next to base.yaml and www/ from `mkimg.py www`.
 K=$(cd "$(dirname "$0")" && pwd); N=${1:?name}; shift
 T=${TREE:?set TREE}; P=${PORT:?set PORT}; H=${HOST_IP:?set HOST_IP}; PY=${PY:-$T/venv/bin/python}
@@ -35,8 +36,9 @@ done
 kill -0 $CAP 2>/dev/null || { echo "serial capture ended before the flows did; raise CAPS"; RC=1; }
 kill $CAP 2>/dev/null; sleep 1
 PAN=$(grep -a -c -E 'Guru|abort\(\)|Backtrace|Task wdt' "$O/serial.txt")
-BOOTS=$(grep -a -c OIBOOT "$O/serial.txt")
-echo "serial: resets $(grep -a -c 'rst:0x' "$O/serial.txt") boots $BOOTS panics $PAN"
-# serial_capture.py --reset gives the one boot expected; any panic or later boot fails the run
-[ "$PAN" -gt 0 ] || [ "$BOOTS" -gt 1 ] && RC=1
+BOOTS=$(grep -a -c OIBOOT "$O/serial.txt"); RST=$(grep -a -c 'rst:0x' "$O/serial.txt")
+echo "serial: resets $RST boots $BOOTS panics $PAN"
+# serial_capture.py --reset pulses EN once: exactly one rst:0x and one boot. A missed boot, a panic or a later
+# reset or boot fails the run.
+[ "$PAN" = 0 ] && [ "$BOOTS" = 1 ] && [ "$RST" = 1 ] || { echo "FAIL: expected 1 reset and 1 boot, no panic"; RC=1; }
 exit $RC

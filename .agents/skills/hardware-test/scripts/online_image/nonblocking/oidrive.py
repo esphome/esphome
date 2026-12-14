@@ -32,6 +32,10 @@ OUT = Path(f"{LABEL}-{FLOW}.txt").open("w", buffering=1, encoding="utf-8")  # no
 REQ = Path(f"{LABEL}-{FLOW}-req.txt").open("w", buffering=1, encoding="utf-8")  # noqa: SIM115
 T0 = time.monotonic()
 FAILS: list[str] = []
+# longest loop gap a non-blocking case may show; 0 turns the check off (dev blocks on the header wait by design)
+GAP_LIMIT_MS = int(os.environ.get("GAP_LIMIT_MS", "100"))
+# free heap the last heap round may lose against round 1
+HEAP_TOL = int(os.environ.get("HEAP_TOL", "2048"))
 
 
 def now() -> float:
@@ -98,36 +102,38 @@ async def handle(r: asyncio.StreamReader, w: asyncio.StreamWriter) -> None:
         if hdelay:
             await asyncio.sleep(hdelay / 1000)
         fp = WWW / f
-        if f not in COLORS or not fp.is_file():
-            w.write(
-                b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
-            )
-            rec["code"] = 404
-        elif (inm and inm == etag(f)) or (ims and ims == lastmod(f)):
-            w.write(
-                (
-                    f"HTTP/1.1 304 Not Modified\r\nETag: {etag(f)}\r\nLast-Modified: {lastmod(f)}"
-                    "\r\nConnection: close\r\n\r\n"
-                ).encode()
-            )
-            rec["code"] = 304
-        else:
-            data = fp.read_bytes()
-            w.write(
-                f"HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: {len(data)}\r\n"
-                f"ETag: {etag(f)}\r\nLast-Modified: {lastmod(f)}\r\nConnection: close\r\n\r\n".encode()
-            )
-            rec["code"] = 200
-            if body:
-                n = 10
-                step = -(-len(data) // n)
-                for i in range(0, len(data), step):
-                    w.write(data[i : i + step])
-                    await w.drain()
-                    await asyncio.sleep(body / 1000 / n)
+        # a reader that stopped must end as a recorded error, not an open request
+        async with asyncio.timeout(body / 1000 + 10):
+            if f not in COLORS or not fp.is_file():
+                w.write(
+                    b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                )
+                rec["code"] = 404
+            elif (inm and inm == etag(f)) or (ims and ims == lastmod(f)):
+                w.write(
+                    (
+                        f"HTTP/1.1 304 Not Modified\r\nETag: {etag(f)}\r\nLast-Modified: {lastmod(f)}"
+                        "\r\nConnection: close\r\n\r\n"
+                    ).encode()
+                )
+                rec["code"] = 304
             else:
-                w.write(data)
-        await w.drain()
+                data = fp.read_bytes()
+                w.write(
+                    f"HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: {len(data)}\r\n"
+                    f"ETag: {etag(f)}\r\nLast-Modified: {lastmod(f)}\r\nConnection: close\r\n\r\n".encode()
+                )
+                rec["code"] = 200
+                if body:
+                    n = 10
+                    step = -(-len(data) // n)
+                    for i in range(0, len(data), step):
+                        w.write(data[i : i + step])
+                        await w.drain()
+                        await asyncio.sleep(body / 1000 / n)
+                else:
+                    w.write(data)
+            await w.drain()
         rec["state"] = "sent"
     except (ConnectionError, TimeoutError, asyncio.IncompleteReadError) as exc:
         rec["state"] = f"err {type(exc).__name__}"
@@ -205,10 +211,13 @@ async def case(
     quiet: float = 3,
     pre: float = 1.5,
     code: int | None = None,
+    gap: bool = False,
 ) -> dict:
     """Run steps [(delay_before, which, url)], then wait until no request is open and the image is quiet.
     expect="error": ok when an OIE fired and nothing finished; any other case fails on an OIE.
-    code: HTTP code the last request must get. A request that sends another file's validators fails the case."""
+    code: HTTP code the last request must get. A request that sends another file's validators fails the case, and
+    so does one still open when settle ends or one the server timed out on, and any OIS/OIF/OIE of another image.
+    gap: fail when the longest loop gap is over GAP_LIMIT_MS."""
     await asyncio.sleep(pre)
     m, t = D.mark(), now()
     for delay, which, url in steps:
@@ -232,7 +241,15 @@ async def case(
     fins = D.since(m, rf"OIF {L[img]} cached=(\d) px=(\w+) gap=(\d+)")
     errs = D.since(m, rf"OIE {L[img]} gap=(\d+)")
     gaps = [int(x[2].group(3)) for x in fins] + [int(x[2].group(1)) for x in errs]
+    others = [x[1] for x in D.since(m, r"OI[SFE] ([abc])\b") if x[2].group(1) != L[img]]
+    over = gap and GAP_LIMIT_MS > 0 and bool(gaps) and max(gaps) > GAP_LIMIT_MS
     rs = reqs_since(t)
+    # still open at settle end, or the server gave up on a reader that stopped
+    stuck = [
+        f"{r['path']} {r['state']}"
+        for r in rs
+        if r["state"] in ("open", "err TimeoutError")
+    ]
     shown = file_for_px(fins[-1][2].group(2)) if fins else "-"
     res = {
         "case": name,
@@ -255,7 +272,13 @@ async def case(
             else (expect is None or shown == expect) and not errs
         )
         and (code is None or bool(rs) and rs[-1]["code"] == code)
-        and not leaks(rs),
+        and not leaks(rs)
+        and not stuck
+        and not others
+        and not over,
+        "stuck": stuck,
+        "other_images": others,
+        "gap_over_limit": over,
         "max_gap_ms": max(gaps) if gaps else None,
         "gaps": gaps,
         "already": len(D.since(m, r"Image already being updated")),
@@ -278,6 +301,7 @@ async def flow_func() -> None:
             f"headers 1.5 s late #{i + 1}",
             [(0, 0, u(f"h1500/c{i}.png"))],
             expect=f"c{i}.png",
+            gap=True,
         )
     for i in range(3):
         await case(
@@ -290,6 +314,7 @@ async def flow_func() -> None:
         "pending: switch once",
         [(0, 0, u("h1500/c8.png")), (0.3, 0, u("c9.png"))],
         expect="c9.png",
+        gap=True,
     )
     await case(
         "pending: quick triple",
@@ -299,6 +324,7 @@ async def flow_func() -> None:
             (0.2, 0, u("c12.png")),
         ],
         expect="c12.png",
+        gap=True,
     )
     # during the download: wait for the download to start (headers fast, body spread over 2 s)
     for label, seq, exp in (
@@ -320,6 +346,7 @@ async def flow_func() -> None:
             [(0.2 if i else 0, 0, u(p)) for i, p in enumerate(seq[1:])],
             expect=exp,
             pre=0,
+            gap=True,
         )
     # validators: switch mid-download, then update() the new URL twice
     await asyncio.sleep(1.5)
@@ -363,6 +390,7 @@ async def flow_func() -> None:
             (0.2, 0, u("h1500/c20.png")),
         ],
         expect="c20.png",
+        gap=True,
     )
     await case(
         "download: set A, B, back to A",
@@ -372,6 +400,7 @@ async def flow_func() -> None:
             (0.2, 0, u("b2000/c22.png")),
         ],
         expect="c22.png",
+        gap=True,
     )
     # errors
     await case("404", [(0, 0, u("nope.png"))], expect="error", settle=10)
@@ -439,15 +468,21 @@ def longurl(n_total: int, f: str) -> str:
     return f"{B}/{'x' * pad}/{f}"
 
 
-async def heap_after(m: int) -> str:
+async def heap_after(m: int) -> tuple[str, tuple[int, int] | None]:
+    """The first HEAP line after mark m as text, and its (free, big)."""
     got = await D.wait(m, r"HEAP free=(\d+) big=(\d+) min=(\d+)", 8)
-    return got[0][1].split("HEAP ")[1] if got else "-"
+    if not got:
+        return "-", None
+    g = got[0][2]
+    return got[0][1].split("HEAP ")[1], (int(g.group(1)), int(g.group(2)))
 
 
 async def flow_heap(imgs: int, length: int) -> None:
     await asyncio.sleep(10)
     m = D.mark()
-    say(f"before: {await heap_after(m)}")
+    text, before = await heap_after(m)
+    say(f"{'' if before else 'FAIL '}before: {text}")
+    first = last = None
     for rnd_ in range(4):
         m = D.mark()
         for i in range(imgs):
@@ -464,10 +499,18 @@ async def flow_heap(imgs: int, length: int) -> None:
             )
         await asyncio.sleep(4)
         errs = D.since(m, r"OIE ")
-        heap = await heap_after(D.mark())
+        heap, last = await heap_after(D.mark())
+        first = first or last
         bad = ended < imgs or errs or heap == "-"
         say(
             f"{'FAIL ' if bad else ''}round {rnd_ + 1}: ended {ended}/{imgs} errors {len(errs)} heap {heap}"
+        )
+    # rounds 2 to 4 set the same URLs again, so free heap should stay flat after round 1
+    if first and last:
+        drop = first[0] - last[0]
+        say(
+            f"{'FAIL ' if drop > HEAP_TOL else ''}heap round 1 to 4: free {-drop:+d} (tolerance {HEAP_TOL}), "
+            f"largest block {first[1]} -> {last[1]}"
         )
 
 
@@ -565,6 +608,8 @@ async def flow_soak() -> None:
     say(
         f"soak gaps: max {max(allgaps) if allgaps else '-'} over {len(allgaps)} ends; >100 ms {sum(g > 100 for g in allgaps)}"
     )
+    if GAP_LIMIT_MS and allgaps and max(allgaps) > GAP_LIMIT_MS:
+        FAILS.append(f"soak gap {max(allgaps)} ms over {GAP_LIMIT_MS} ms")
 
 
 async def flow_per() -> None:
