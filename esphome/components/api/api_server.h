@@ -125,12 +125,11 @@ class APIServer final : public Component
   /// Keeps the callback until the response comes, or fails it with "Not sent" on the next loop pass when `sent` is
   /// false. A [this] lambda is stored inline; a larger one is boxed and freed once it has run.
   template<typename F> void register_action_response_callback(uint32_t call_id, bool sent, F &&callback) {
-    if constexpr (ActionResponseCallback::fits_inline<F>()) {
-      this->register_action_response_(call_id, sent, ActionResponseCallback::create(std::forward<F>(callback)), false);
-    } else {
-      this->register_action_response_(call_id, sent, ActionResponseCallback::create_boxed(std::forward<F>(callback)),
-                                      true);
-    }
+    constexpr bool boxed = !ActionResponseCallback::fits_inline<F>();
+    this->register_action_response_(call_id, sent,
+                                    boxed ? ActionResponseCallback::create_boxed(std::forward<F>(callback))
+                                          : ActionResponseCallback::create(std::forward<F>(callback)),
+                                    boxed);
   }
 #ifdef USE_API_HOMEASSISTANT_ACTION_RESPONSES_JSON
   void handle_action_response(uint32_t call_id, bool success, StringRef error_message, const uint8_t *response_data,
