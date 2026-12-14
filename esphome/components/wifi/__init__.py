@@ -605,6 +605,13 @@ def _match_dpp_and_ap_channels(config: ConfigType) -> ConfigType:
             return config
         ap_channel = None
     else:
+        if str(config.get(CONF_BAND_MODE)) == "5GHZ":
+            # The AP moves to a 5 GHz channel, while DPP listens on 2.4 GHz channels only
+            raise cv.Invalid(
+                "DPP cannot run next to an access point in 5 GHz only mode. Set 'band_mode' to "
+                "'AUTO' or '2.4GHZ', or remove 'ap:' or 'dpp:'",
+                path=[CONF_DPP],
+            )
         ap_channel = ap.get(CONF_CHANNEL)
     if channels is None:
         channels = [ap_channel or DEFAULT_DPP_CHANNEL]

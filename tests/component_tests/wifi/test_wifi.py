@@ -141,3 +141,27 @@ def test_dpp_listens_on_the_ap_channel(
         assert "ap" not in validated
     else:
         assert validated["ap"]["channel"] == ap_channel
+
+
+@pytest.mark.parametrize(
+    ("band_mode", "error"),
+    [
+        ("5GHZ", "DPP cannot run next to an access point in 5 GHz only mode"),
+        ("2.4GHZ", None),
+        ("AUTO", None),
+    ],
+)
+def test_dpp_next_to_a_5ghz_access_point(band_mode: str, error: str | None) -> None:
+    """In 5 GHz only mode the access point leaves the 2.4 GHz channels DPP listens on."""
+    result = config.validate_config(
+        {
+            "esphome": {"name": "wifi-test"},
+            "esp32": {"variant": "esp32c5"},
+            "wifi": {"band_mode": band_mode, "ap": {}, "dpp": {}},
+        },
+        {},
+    )
+    if error is None:
+        assert not result.errors
+    else:
+        assert any(error in str(err) for err in result.errors)
