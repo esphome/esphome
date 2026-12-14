@@ -160,10 +160,10 @@ void ESP32BLETracker::loop() {
              this->client_state_counts_.connecting, this->client_state_counts_.discovered,
              this->client_state_counts_.disconnecting, this->client_state_counts_.active);
   }
-#ifdef USE_ESP32_BLE_SOFTWARE_COEXISTENCE
+#ifdef USE_ESP32_BLE_COEX_STANDBY
   // Only scanning, with no connection in any stage: give Wi-Fi more of the radio
   // Connections to our own GATT server (esp32_improv, esp32_ble_server) are not counted here
-  this->set_coex_standby_(this->scanner_state_ == ScannerState::RUNNING && counts == ClientStateCounts{});
+  coex_ble_standby_set(this->scanner_state_ == ScannerState::RUNNING && counts == ClientStateCounts{});
 #endif
 
   // Scanner failure: reached when set_scanner_state_(FAILED) or scan_set_param_failed_ set
@@ -255,10 +255,6 @@ void ESP32BLETracker::ble_before_disabled_event_handler() {
   // A failure latched by the old stack must not be handled against the next.
   this->scan_start_failed_ = ESP_BT_STATUS_SUCCESS;
   this->scan_set_param_failed_ = ESP_BT_STATUS_SUCCESS;
-#ifdef USE_ESP32_BLE_SOFTWARE_COEXISTENCE
-  // loop() returns early while BLE is disabled
-  this->set_coex_standby_(false);
-#endif
   this->ble_was_disabled_ = true;
 }
 
@@ -274,10 +270,6 @@ bool ESP32BLETracker::stop_scan_() {
   // Reset timeout state machine when stopping scan
   this->scan_timeout_state_ = ScanTimeoutState::INACTIVE;
   this->set_scanner_state_(ScannerState::STOPPING);
-#ifdef USE_ESP32_BLE_SOFTWARE_COEXISTENCE
-  // A caller such as OTA may block the loop right after stopping
-  this->set_coex_standby_(false);
-#endif
   esp_err_t err = esp_ble_gap_stop_scanning();
   if (err != ESP_OK) {
     ESP_LOGE(TAG, "esp_ble_gap_stop_scanning failed: %d", err);
@@ -460,6 +452,11 @@ void ESP32BLETracker::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_i
 void ESP32BLETracker::set_scanner_state_(ScannerState state) {
   this->scanner_state_ = state;
   this->state_version_++;
+#ifdef USE_ESP32_BLE_COEX_STANDBY
+  // Cleared at once: a caller such as OTA may block the loop right after stopping
+  if (state != ScannerState::RUNNING)
+    coex_ble_standby_set(false);
+#endif
 #ifdef USE_BLE_SCANNER_STATE_CALLBACK
   if (this->scanner_state_callback_.is_set()) {
     this->scanner_state_callback_.invoke(state);
@@ -675,20 +672,18 @@ void coex_ble_priority_release() {
 #endif
 }
 
-void coex_ble_standby_clear() {
-  if (global_esp32_ble_tracker != nullptr)
-    global_esp32_ble_tracker->set_coex_standby_(false);
-}
+#ifdef USE_ESP32_BLE_COEX_STANDBY
+// Last value sent; the coexistence library has no getter.
+static bool coex_ble_standby = false;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
-void ESP32BLETracker::set_coex_standby_(bool standby) {
-#ifndef CONFIG_BT_CONTROLLER_DISABLED
-  if (standby == this->coex_standby_)
+void coex_ble_standby_set(bool standby) {
+  if (standby == coex_ble_standby)
     return;
-  this->coex_standby_ = standby;
+  coex_ble_standby = standby;
   coex_ble_status_bit(ESP_COEX_BLE_ST_MESH_STANDBY, standby);
-#endif
 }
 #endif
+#endif  // USE_ESP32_BLE_SOFTWARE_COEXISTENCE
 
 }  // namespace esphome::esp32_ble_tracker
 

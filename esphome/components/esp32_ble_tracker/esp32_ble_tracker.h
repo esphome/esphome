@@ -29,6 +29,13 @@
 #include "esphome/components/ota/ota_backend.h"
 #endif
 
+// MESH_STANDBY while only scanning, measured: more Wi-Fi on the original ESP32, but the newer
+// chips heard about half the advertisements with it set.
+#if defined(USE_ESP32_BLE_SOFTWARE_COEXISTENCE) && defined(USE_ESP32_VARIANT_ESP32) && \
+    !defined(CONFIG_BT_CONTROLLER_DISABLED)
+#define USE_ESP32_BLE_COEX_STANDBY
+#endif
+
 namespace esphome::esp32_ble_tracker {
 
 #ifdef USE_ESP32_BLE_SOFTWARE_COEXISTENCE
@@ -36,8 +43,10 @@ namespace esphome::esp32_ble_tracker {
 /// Counted across clients: every acquire needs exactly one release.
 void coex_ble_priority_acquire();
 void coex_ble_priority_release();
-/// Clear the scan-only MESH_STANDBY bit right away, before a connection opens.
-void coex_ble_standby_clear();
+#endif
+#ifdef USE_ESP32_BLE_COEX_STANDBY
+/// Set or clear MESH_STANDBY, which gives Wi-Fi more airtime while BLE only scans.
+void coex_ble_standby_set(bool standby);
 #endif
 
 using namespace esp32_ble;
@@ -151,10 +160,10 @@ class ESPBTClient : public ESPBTDeviceListener {
   /// should do full processing on the next iteration.
   void set_state_internal_(ClientState st) {
     this->state_ = st;
-#ifdef USE_ESP32_BLE_SOFTWARE_COEXISTENCE
+#ifdef USE_ESP32_BLE_COEX_STANDBY
     // Every connect enters CONNECTING before esp_ble_gattc_open(), ahead of the tracker's next loop pass
     if (st == ClientState::CONNECTING)
-      coex_ble_standby_clear();
+      coex_ble_standby_set(false);
 #endif
     // Notify tracker that state changed (tracker_state_version_ is owned by ESP32BLETracker)
     if (this->tracker_state_version_ != nullptr) {
@@ -277,11 +286,6 @@ class ESP32BLETracker final : public Component,
   void try_promote_discovered_clients_();
   /// Log an unexpected scanner state
   void log_unexpected_state_(const char *operation, ScannerState expected_state) const;
-#ifdef USE_ESP32_BLE_SOFTWARE_COEXISTENCE
-  /// Set or clear the BLE MESH_STANDBY coexistence bit, which gives Wi-Fi more airtime.
-  void set_coex_standby_(bool standby);
-  friend void coex_ble_standby_clear();
-#endif
   /// Count clients in each state
   ClientStateCounts count_client_states_() const {
     ClientStateCounts counts;
@@ -376,10 +380,6 @@ class ESP32BLETracker final : public Component,
 #endif
   bool ble_was_disabled_ : 1 {true};
   bool parse_advertisements_ : 1 {false};
-#ifdef USE_ESP32_BLE_SOFTWARE_COEXISTENCE
-  /// MESH_STANDBY was last set by set_coex_standby_(); the coexistence library has no getter.
-  bool coex_standby_ : 1 {false};
-#endif
 #ifdef USE_ESP32_BLE_TRACKER_SHORT_SCAN_WINDOW
   /// Suppress the window-change restart's on_scan_end sweeps (stop and start).
   bool skip_next_scan_end_ : 1 {false};
