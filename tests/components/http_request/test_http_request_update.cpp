@@ -454,20 +454,42 @@ TEST_F(HttpRequestUpdateClientCheckTest, NoCheckerDownloads) {
   EXPECT_EQ(this->received_(1).first, 0);
 }
 
-// The request goes to the next checker when one cannot take it
-TEST_F(HttpRequestUpdateClientCheckTest, NextCheckerWhenASendFails) {
-  this->connect_(true, false);
+// A checker whose send buffer is full is tried again, not skipped, and the device downloads nothing
+TEST_F(HttpRequestUpdateClientCheckTest, BusyCheckerIsRetried) {
+  auto *busy = this->connect_(true, false);
   this->connect_();
   this->update_.update();
   EXPECT_TRUE(client_check_pending(this->update_));
-  EXPECT_EQ(this->received_(1).first, UPDATE_CHECK_REQUEST_TYPE);
+  EXPECT_EQ(this->received_(1).first, 0);
+  client_check_timed_out(this->update_);  // still full
+  client_check_timed_out(this->update_);
+  EXPECT_EQ(this->received_(1).first, 0);
+  api::testing::APITestPeer::start(*busy);  // the buffer drained
+  client_check_timed_out(this->update_);
+  EXPECT_EQ(this->received_(0).first, UPDATE_CHECK_REQUEST_TYPE);
+  EXPECT_TRUE(client_check_pending(this->update_));
+  EXPECT_TRUE(cancel_client_check(this->update_));  // now waits for the answer
   EXPECT_EQ(this->http_.fetches, 0);
 }
 
-// A checker that cannot take the request counts as asked: with none left the device downloads
-TEST_F(HttpRequestUpdateClientCheckTest, DownloadsWhenNoCheckerTakesIt) {
+// A checker still busy when the check's time is up counts as asked: with none left the device downloads
+TEST_F(HttpRequestUpdateClientCheckTest, DownloadsWhenTheBusyCheckerNeverTakesIt) {
   this->connect_(true, false);
   this->update_.update();
+  for (int i = 0; i < 29; i++)
+    client_check_timed_out(this->update_);
+  EXPECT_EQ(this->http_.fetches, 0);
+  client_check_timed_out(this->update_);
+  EXPECT_FALSE(client_check_pending(this->update_));
+  EXPECT_EQ(this->http_.fetches, 1);
+}
+
+// A busy checker that leaves counts as asked at once
+TEST_F(HttpRequestUpdateClientCheckTest, BusyCheckerThatLeftCountsAsAsked) {
+  this->connect_(true, false);
+  this->update_.update();
+  api::testing::APITestPeer::remove(*this->server_, 0);
+  client_check_timed_out(this->update_);
   EXPECT_FALSE(client_check_pending(this->update_));
   EXPECT_EQ(this->http_.fetches, 1);
 }

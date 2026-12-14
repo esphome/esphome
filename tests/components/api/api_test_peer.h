@@ -82,6 +82,12 @@ class APITestPeer {
   static void move_update_checkers(APIServer &server) { server.update_checkers_moved_++; }
 #endif
 
+  // Lets a client made without starting it send, as when its full send buffer drains
+  static void start(APIConnection &conn) {
+    conn.flags_.remove = false;  // the failed sends of a client never started mark it for removal
+    conn.start();
+  }
+
   // Disconnects the client at index, as when its socket closes
   static void remove(APIServer &server, uint8_t index) { server.remove_client_(index); }
 
