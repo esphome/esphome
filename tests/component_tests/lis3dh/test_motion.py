@@ -36,6 +36,12 @@ from esphome.core import TimePeriod
 from tests.component_tests.types import SetCoreConfigCallable
 
 
+@pytest.fixture(autouse=True)
+def _esp32_core(set_core_config: SetCoreConfigCallable) -> None:
+    """Validation reads the target platform; tests needing another one set it again."""
+    set_core_config(PlatformFramework.ESP32_IDF)
+
+
 def _interrupt_config(
     range_key: str,
     odr_key: str,
