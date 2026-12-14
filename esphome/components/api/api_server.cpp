@@ -912,12 +912,12 @@ void APIServer::send_action_response_json_(uint32_t action_call_id, bool success
 #endif  // USE_API_USER_DEFINED_ACTION_RESPONSES
 
 #ifdef USE_UPDATE_CLIENT_CHECK
-uint8_t APIServer::request_update_check(update::UpdateEntity *update, uint8_t asked) {
+uint8_t APIServer::request_update_check(update::UpdateEntity *update, const char *manifest_url, uint8_t asked) {
   uint8_t order = 0;
   for (const auto &client : this->active_clients()) {
     if (!client->is_update_checker())
       continue;
-    if (order++ >= asked && client->send_update_check_request(update))
+    if (order++ >= asked && client->send_update_check_request(update, manifest_url))
       return order;
   }
   return 0;

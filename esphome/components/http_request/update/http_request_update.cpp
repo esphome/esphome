@@ -36,8 +36,8 @@ static constexpr uint32_t CLIENT_CHECK_TIMEOUT_MS = 60000;
 
 // Completes a manifest's fields: the firmware URL relative to the manifest, and this build's version
 static void finish_info(update::UpdateInfo &info, const char *source_url) {
-  const std::string &url = info.firmware_url;
-  if (!url.empty() && !url.starts_with("http://") && !url.starts_with("https://")) {
+  const char *url = info.firmware_url.c_str();
+  if (url[0] != '\0' && strncmp(url, "http://", 7) != 0 && strncmp(url, "https://", 8) != 0) {
     const size_t source_len = strlen(source_url);
     size_t prefix_len;
     if (info.firmware_url[0] == '/') {
@@ -79,13 +79,13 @@ void HttpRequestUpdate::initial_check_() {
     return;
   }
 #ifdef USE_UPDATE_CLIENT_CHECK
-  // Until the last attempt only a client checks, so Home Assistant has time to connect and subscribe
-  if (!last && !this->check_running_() && !this->checked_ && !this->ask_client_())
-    return;
-  if (!last || this->check_running_() || this->checked_) {
+  if (this->check_running_() || this->checked_ || (!last && this->ask_client_())) {
     this->cancel_interval(INITIAL_CHECK_INTERVAL_ID);
     return;
   }
+  // Until the last attempt only a client checks, so Home Assistant has time to connect
+  if (!last)
+    return;
 #endif
   this->update();
 }
@@ -150,7 +150,9 @@ void HttpRequestUpdate::update() {
   }
   this->cancel_interval(INITIAL_CHECK_INTERVAL_ID);
   if (this->check_running_()) {
+#ifdef USE_ESP32
     ESP_LOGW(TAG, "Update check already in progress");
+#endif
     return;
   }
 #ifdef USE_UPDATE_CLIENT_CHECK
@@ -166,21 +168,21 @@ bool HttpRequestUpdate::ask_client_() {
   // entity by key, which skips internal entities.
   if (this->is_internal())
     return false;
-  this->client_check_asked_ = api::global_api_server->request_update_check(this, 0);
+  this->client_check_asked_ = api::global_api_server->request_update_check(this, this->source_url_, 0);
   if (this->client_check_asked_ == 0)
     return false;
   this->wait_for_answer_(CLIENT_CHECK_TIMEOUT_MS);
   return true;
 }
 
-bool HttpRequestUpdate::begin_client_check(uint8_t asked) {
+const char *HttpRequestUpdate::begin_client_check(uint8_t asked) {
   // With an update available the new checker is asked too, so it has the release notes after a restart
   if ((this->checked_ && this->state_ != update::UPDATE_STATE_AVAILABLE) || this->is_internal() ||
       this->check_running_())
-    return false;
+    return nullptr;
   this->client_check_asked_ = asked;
   this->wait_for_answer_(CLIENT_CHECK_TIMEOUT_MS);
-  return true;
+  return this->source_url_;
 }
 
 void HttpRequestUpdate::wait_for_answer_(uint32_t delay_ms) {
@@ -189,7 +191,8 @@ void HttpRequestUpdate::wait_for_answer_(uint32_t delay_ms) {
 
 void HttpRequestUpdate::client_check_timed_out_() {
   // The next checker not asked yet for this check; once all were asked, the device downloads the manifest
-  this->client_check_asked_ = api::global_api_server->request_update_check(this, this->client_check_asked_);
+  this->client_check_asked_ =
+      api::global_api_server->request_update_check(this, this->source_url_, this->client_check_asked_);
   if (this->client_check_asked_ != 0) {
     this->wait_for_answer_(CLIENT_CHECK_TIMEOUT_MS);
     return;
@@ -276,7 +279,8 @@ void HttpRequestUpdate::update_task(void *params) {
         auto builds_array = root[ESPHOME_F("builds")].as<JsonArray>();
         for (auto build : builds_array) {
           // A build without a string chipFamily is for another device, as in the client's check
-          if (build[ESPHOME_F("chipFamily")] == ESPHOME_VARIANT) {
+          const char *chip_family = build[ESPHOME_F("chipFamily")].as<const char *>();
+          if (chip_family != nullptr && strcmp(chip_family, ESPHOME_VARIANT) == 0) {
             if (!build[ESPHOME_F("ota")].is<JsonObject>()) {
               ESP_LOGE(TAG, "Manifest does not contain required fields");
               return false;

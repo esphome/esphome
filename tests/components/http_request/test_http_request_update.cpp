@@ -142,16 +142,6 @@ TEST(HttpRequestUpdateSourceUrl, RuntimeStringIsCopied) {
   EXPECT_STREQ(update.get_source_url(), url.c_str());
 }
 
-#ifdef USE_UPDATE_CLIENT_CHECK
-// The API asks a client to check this URL
-TEST(HttpRequestUpdateSourceUrl, ManifestUrlFollowsTheSourceUrl) {
-  HttpRequestUpdate update;
-  const update::UpdateEntity &entity = update;
-  update.set_source_url_static(LITERAL);
-  EXPECT_EQ(entity.get_manifest_url(), LITERAL);
-}
-#endif
-
 // Device firmware passes base_url.c_str() of a local and runs the update after the lambda returned.
 TEST(HttpRequestUpdateSourceUrl, PointerIntoDeadLocalStaysReadable) {
   HttpRequestUpdate update;
@@ -613,7 +603,7 @@ TEST_F(HttpRequestUpdateClientCheckTest, InternalEntityDownloads) {
   this->update_.set_internal(true);
   this->update_.update();
   EXPECT_EQ(this->http_.fetches, 1);
-  EXPECT_FALSE(this->update_.begin_client_check(1));
+  EXPECT_EQ(this->update_.begin_client_check(1), nullptr);
 }
 
 // At boot the device waits for a checker until the last initial attempt, then downloads
@@ -635,17 +625,18 @@ TEST_F(HttpRequestUpdateClientCheckTest, BootAsksAChecker) {
 
 // A new checker is asked about an entity not checked since boot or with an update available
 TEST_F(HttpRequestUpdateClientCheckTest, NewCheckerAskedUntilChecked) {
-  EXPECT_TRUE(this->update_.begin_client_check(1));
-  EXPECT_FALSE(this->update_.begin_client_check(1));  // already waiting
+  EXPECT_STREQ(this->update_.begin_client_check(1), "http://example.invalid/firmware/manifest.json");
+  EXPECT_EQ(this->update_.begin_client_check(1), nullptr);  // already waiting
   this->answer("2099.1.0");
-  EXPECT_TRUE(this->update_.begin_client_check(1));  // an update is available: the checker gets its notes
+  EXPECT_STREQ(this->update_.begin_client_check(1),
+               "http://example.invalid/firmware/manifest.json");  // update available
 #ifdef ESPHOME_PROJECT_VERSION
   this->answer(ESPHOME_PROJECT_VERSION);
 #else
   this->answer(ESPHOME_VERSION);
 #endif
   EXPECT_EQ(this->update_.state, update::UPDATE_STATE_NO_UPDATE);
-  EXPECT_FALSE(this->update_.begin_client_check(1));
+  EXPECT_EQ(this->update_.begin_client_check(1), nullptr);
 }
 #endif
 

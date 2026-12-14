@@ -40,7 +40,7 @@ class HttpRequestUpdate final : public update::UpdateEntity,
   void check() override { this->update(); }
 #ifdef USE_UPDATE_CLIENT_CHECK
   void on_client_check(const update::ClientCheckResult &result) override;
-  bool begin_client_check(uint8_t asked) override;
+  const char *begin_client_check(uint8_t asked) override;
 #endif
 
   ~HttpRequestUpdate() { this->release_source_url_(); }
@@ -55,9 +55,6 @@ class HttpRequestUpdate final : public update::UpdateEntity,
   void set_source_url(const std::string &source_url) { this->set_source_url(source_url.data(), source_url.size()); }
   void set_source_url(const char *source_url, size_t len);
   const char *get_source_url() const { return this->source_url_; }
-#ifdef USE_UPDATE_CLIENT_CHECK
-  const char *get_manifest_url() const override { return this->get_source_url(); }
-#endif
 
   void set_request_parent(HttpRequestComponent *request_parent) { this->request_parent_ = request_parent; }
   void set_ota_parent(OtaHttpRequestComponent *ota_parent) { this->ota_parent_ = ota_parent; }

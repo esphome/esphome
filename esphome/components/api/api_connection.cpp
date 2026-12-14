@@ -1873,8 +1873,8 @@ void APIConnection::ask_update_checks_() {
     return;
   const uint8_t asked = this->parent_->update_checker_order(this) + 1;
   for (auto *update : App.get_updates()) {
-    if (update->begin_client_check(asked))
-      (void) this->send_update_check_request(update);  // unsent, the check's timeout asks the next checker
+    if (const char *manifest_url = update->begin_client_check(asked))
+      (void) this->send_update_check_request(update, manifest_url);  // unsent, the timeout asks the next checker
   }
 }
 
@@ -1925,10 +1925,10 @@ void APIConnection::complete_authentication_() {
 // A flash string on ESP8266, a mergeable literal elsewhere; #undef after the device info reply
 #define PROGMEM_STRING_REF(s) ProgmemStringRef(ESPHOME_PSTR(s), sizeof(s) - 1)
 #ifdef USE_UPDATE_CLIENT_CHECK
-bool APIConnection::send_update_check_request(update::UpdateEntity *update) {
+bool APIConnection::send_update_check_request(update::UpdateEntity *update, const char *manifest_url) {
   UpdateCheckRequest msg;
   msg.key = update->get_entity_key();
-  msg.manifest_url = StringRef(update->get_manifest_url());
+  msg.manifest_url = StringRef(manifest_url);
   msg.chip_family = PROGMEM_STRING_REF(ESPHOME_VARIANT);
   msg.want_summary = update::UpdateEntity::summary_needed();
 #ifdef USE_DEVICES

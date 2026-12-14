@@ -213,7 +213,7 @@ class APIServer final : public Component
   bool update_summary_needed() const;
   /// Asks the first update checker after the first `asked` ones that takes the request to check this entity's
   /// manifest. Returns how many checkers that makes asked, or 0 when none took it.
-  uint8_t request_update_check(update::UpdateEntity *update, uint8_t asked);
+  uint8_t request_update_check(update::UpdateEntity *update, const char *manifest_url, uint8_t asked);
   /// How many update checkers come before this connection
   uint8_t update_checker_order(const APIConnection *conn) const;
 #endif

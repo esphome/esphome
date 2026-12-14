@@ -50,10 +50,6 @@ class UpdateEntity : public EntityBase {
   void perform() { this->perform(false); }
   virtual void perform(bool force) = 0;
   virtual void check() = 0;
-#ifdef USE_UPDATE_CLIENT_CHECK
-  /// Manifest an API client is asked to check
-  virtual const char *get_manifest_url() const { return nullptr; }
-#endif
   /// Whether a check must keep the release notes: MQTT, an automation or an API client that does not check update
   /// manifests reads them. Main loop only.
 #ifdef USE_UPDATE_SUMMARY
@@ -64,9 +60,9 @@ class UpdateEntity : public EntityBase {
 #ifdef USE_UPDATE_CLIENT_CHECK
   /// Main loop: an API client's answer to a manifest check; ignored unless this entity waits for one
   virtual void on_client_check(const ClientCheckResult &result) {}
-  /// Main loop: true when the entity, not checked since boot or with an update available, now waits for the answer
-  /// of a new checker the caller asks, which makes `asked` checkers asked for this check
-  virtual bool begin_client_check(uint8_t asked) { return false; }
+  /// Main loop: when the entity, not checked since boot or with an update available, now waits for the answer of a
+  /// new checker the caller asks (`asked` checkers in all), the manifest URL to ask about; nullptr otherwise
+  virtual const char *begin_client_check(uint8_t asked) { return nullptr; }
 #endif
 
   const UpdateInfo &update_info = update_info_;
