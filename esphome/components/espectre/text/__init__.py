@@ -50,7 +50,6 @@ async def to_code(config: ConfigType) -> None:
     # The hub publishes the new target once the runtime has applied it
     await texts(
         CONF_TRAFFIC_GENERATOR_TARGET_MAC,
-        hub.set_target_mac_text,
         apply="request_traffic_generator_target_mac(value)",
         min_length=TARGET_MAC_MIN_LENGTH,
         max_length=TARGET_MAC_MAX_LENGTH,

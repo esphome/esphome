@@ -306,10 +306,10 @@ CONFIG_SCHEMA = cv.All(
 )
 
 
-def _sensor_reports_in_the_entity_unit(config: ConfigType) -> ConfigType:
+def _sensor_reports_in_the_entity_unit(config: ConfigType) -> None:
     """A sensor's state is copied as is, so a temperature sensor must report in the climate's unit."""
     if (sensor_id := config.get(CONF_SENSOR)) is None:
-        return config
+        return
     unit = entity_temperature_unit(config)
     sensor_unit = resolve_inherited_property(sensor_id, CONF_UNIT_OF_MEASUREMENT)
     if sensor_unit is UNRESOLVED_PROPERTY:
@@ -318,13 +318,12 @@ def _sensor_reports_in_the_entity_unit(config: ConfigType) -> ConfigType:
             sensor_id,
             unit,
         )
-        return config
+        return
     if sensor_unit in TEMPERATURE_UNITS and sensor_unit != unit:
         raise cv.Invalid(
             f"'{CONF_SENSOR}' reports in {sensor_unit} but the climate reports in {unit}",
             path=[CONF_SENSOR],
         )
-    return config
 
 
 FINAL_VALIDATE_SCHEMA = _sensor_reports_in_the_entity_unit

@@ -1,0 +1,21 @@
+# Node B: the python-canopen-like download client against node 0x10. `-s plan N`: 0 full run, 1 quick smoke,
+# 2 withheld segment, fast and segmented steps only.
+substitutions:
+  name: canopen-slow-write-client
+  plan: "0"
+packages:
+  c3: !include c3.yaml
+external_components:
+  - source:
+      type: local
+      path: components
+    components: [pycli]
+canbus:
+  - id: !extend can_bus
+    rx_queue_len: 128
+    tx_queue_len: 128
+pycli:
+  canbus_id: can_bus
+  server: 0x10
+  plan: ${plan}
+  start_delay: 4s

@@ -259,7 +259,8 @@ class EPaperBase : public Display,
 
   uint32_t waiting_for_idle_start_{};
 #if ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_VERBOSE
-  uint32_t waiting_for_idle_last_print_{};
+  static constexpr uint32_t WAITING_FOR_IDLE_LOG_INTERVAL_MS = 1000;
+  RateLimiter<WAITING_FOR_IDLE_LOG_INTERVAL_MS> waiting_for_idle_log_;
 #endif
 #if ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_DEBUG
   uint32_t update_start_time_{};

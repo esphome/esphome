@@ -1,0 +1,28 @@
+esphome:
+  name: test-binary-and-untyped
+
+esp32:
+  board: esp32dev
+  framework:
+    type: esp-idf
+
+external_components:
+  - source:
+      type: local
+      path: ../external_components
+
+output:
+  - platform: gpio
+    id: relay
+    pin: GPIO22
+  - platform: gpio
+    id: relay2
+    pin: GPIO23
+
+light:
+  - platform: binary
+    id: lamp
+    output: relay
+  - platform: untyped_light
+    id: other_lamp
+    output: relay2
