@@ -920,13 +920,13 @@ void APIServer::send_action_response_json_(uint32_t action_call_id, bool success
 
 #ifdef USE_UPDATE_CLIENT_CHECK
 uint8_t APIServer::request_update_check(update::UpdateEntity *update, const char *manifest_url, uint8_t asked,
-                                        bool want_summary) {
+                                        bool want_summary, bool &sent) {
   uint8_t order = 0;
   for (const auto &client : this->active_clients()) {
-    if (!client->is_update_checker())
-      continue;
-    if (order++ >= asked && client->send_update_check_request(update, manifest_url, want_summary))
+    if (client->is_update_checker() && order++ >= asked) {
+      sent = client->send_update_check_request(update, manifest_url, want_summary);
       return order;
+    }
   }
   return 0;
 }

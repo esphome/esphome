@@ -32,6 +32,8 @@ static constexpr uint32_t INITIAL_CHECK_INTERVAL_MS = 10000;
 static constexpr uint8_t INITIAL_CHECK_MAX_ATTEMPTS = 6;
 #ifdef USE_UPDATE_CLIENT_CHECK
 static constexpr uint32_t CLIENT_CHECK_TIMEOUT_MS = 60000;
+// A busy checker's send buffer fills up; the same checker is tried again this often within the timeout
+static constexpr uint32_t CLIENT_CHECK_RETRY_MS = 2000;
 #endif
 
 // Whether a check keeps the release notes, see APIServer::update_summary_needed()
@@ -210,11 +212,21 @@ bool HttpRequestUpdate::ask_checker_(uint8_t asked) {
   // entity by key, which skips internal entities.
   if (this->is_internal())
     return false;
-  this->client_check_asked_ =
-      api::global_api_server->request_update_check(this, this->source_url_, asked, this->keep_client_summary_());
-  if (this->client_check_asked_ == 0)
+  bool sent = false;
+  const uint8_t order = api::global_api_server->request_update_check(
+      this, this->source_url_, asked & CLIENT_CHECK_COUNT, this->keep_client_summary_(), sent);
+  this->client_check_asked_ = 0;
+  if (order == 0)
     return false;
-  this->wait_for_answer_(CLIENT_CHECK_TIMEOUT_MS);
+  // Flags above the count stay; a checker whose send buffer was full is tried again in a moment
+  this->client_check_asked_ = (asked & (CLIENT_CHECK_NOTES_ONLY | CLIENT_CHECK_RESTARTED)) | order;
+  if (sent) {
+    this->client_check_retries_ = 0;
+    this->wait_for_answer_(CLIENT_CHECK_TIMEOUT_MS);
+  } else {
+    this->client_check_asked_ |= CLIENT_CHECK_UNSENT;
+    this->wait_for_answer_(CLIENT_CHECK_RETRY_MS);
+  }
   return true;
 }
 
@@ -225,8 +237,8 @@ const char *HttpRequestUpdate::begin_client_check(uint8_t asked) {
     return nullptr;
   if (asked == 0) {
     // A client that reads the notes from the device connected: a checker brings back notes a check dropped
-    if (this->state_ == update::UPDATE_STATE_AVAILABLE && this->update_info_.summary.empty() && this->ask_checker_(0))
-      this->client_check_asked_ |= CLIENT_CHECK_NOTES_ONLY;
+    if (this->state_ == update::UPDATE_STATE_AVAILABLE && this->update_info_.summary.empty())
+      this->ask_checker_(CLIENT_CHECK_NOTES_ONLY);
     return nullptr;
   }
   // With the state known this only asks for the notes again: no answer is no reason to download
@@ -245,24 +257,26 @@ void HttpRequestUpdate::wait_for_answer_(uint32_t delay_ms) {
 }
 
 void HttpRequestUpdate::client_check_timed_out_() {
+  uint8_t asked = this->client_check_asked_;
+  const bool installing = this->state_ == update::UPDATE_STATE_INSTALLING;
+  // A checker whose send buffer was full, still connected, is sent the request again until the timeout; one that
+  // left counts as asked
+  if ((asked & CLIENT_CHECK_UNSENT) && !installing &&
+      ++this->client_check_retries_ < CLIENT_CHECK_TIMEOUT_MS / CLIENT_CHECK_RETRY_MS &&
+      this->ask_checker_((asked & ~CLIENT_CHECK_UNSENT) - 1))
+    return;
+  this->client_check_retries_ = 0;
   // A notes-only refresh downloads nothing, and an install that started needs no check
-  if ((this->client_check_asked_ & CLIENT_CHECK_NOTES_ONLY) || this->state_ == update::UPDATE_STATE_INSTALLING) {
+  if ((asked & CLIENT_CHECK_NOTES_ONLY) || installing) {
     this->client_check_asked_ = 0;
     return;
   }
   // The next checker not asked yet for this check; once all were asked, the device downloads the manifest. After a
   // checker left or moved in the client list the count starts again, once per check, so churn cannot hold it open.
-  bool restarted = (this->client_check_asked_ & CLIENT_CHECK_RESTARTED) != 0;
-  if (!restarted && api::global_api_server->update_checkers_moved() != this->client_check_moved_) {
-    this->client_check_asked_ = 0;
-    restarted = true;
-  }
-  if (!this->ask_checker_(this->client_check_asked_ & CLIENT_CHECK_COUNT)) {
+  if (!(asked & CLIENT_CHECK_RESTARTED) && api::global_api_server->update_checkers_moved() != this->client_check_moved_)
+    asked = CLIENT_CHECK_RESTARTED;
+  if (!this->ask_checker_(asked))
     this->fetch_();
-    return;
-  }
-  if (restarted)
-    this->client_check_asked_ |= CLIENT_CHECK_RESTARTED;
 }
 #endif
 

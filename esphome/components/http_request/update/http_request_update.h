@@ -81,7 +81,8 @@ class HttpRequestUpdate final : public update::UpdateEntity,
   // Flags in client_check_asked_ above the count of checkers asked
   static constexpr uint8_t CLIENT_CHECK_NOTES_ONLY = 0x80;  // a timeout asks no one else
   static constexpr uint8_t CLIENT_CHECK_RESTARTED = 0x40;   // the order of checkers was restarted once
-  static constexpr uint8_t CLIENT_CHECK_COUNT = 0x3F;
+  static constexpr uint8_t CLIENT_CHECK_UNSENT = 0x20;      // the last checker's send buffer was full
+  static constexpr uint8_t CLIENT_CHECK_COUNT = 0x1F;
   static constexpr uint8_t ALL_CHECKERS_ASKED = CLIENT_CHECK_COUNT;
 #endif
   void release_source_url_();
@@ -121,8 +122,9 @@ class HttpRequestUpdate final : public update::UpdateEntity,
 
   bool source_url_owned_{false};  // source_url_ was copied by a run-time setter; sits in the padding above
 #ifdef USE_UPDATE_CLIENT_CHECK
-  uint8_t client_check_asked_{0};  // checkers asked for the pending check, 0 when none is pending
-  uint8_t client_check_moved_{0};  // APIServer::update_checkers_moved() when the check asked
+  uint8_t client_check_asked_{0};    // checkers asked for the pending check, 0 when none is pending
+  uint8_t client_check_moved_{0};    // APIServer::update_checkers_moved() when the check asked
+  uint8_t client_check_retries_{0};  // sends retried to a checker whose send buffer was full
 #endif
   const char *source_url_{nullptr};
 };

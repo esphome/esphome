@@ -212,10 +212,10 @@ class APIServer final : public Component
   /// Whether update checks keep the release notes: false only while every authenticated client checks update
   /// manifests and neither MQTT nor an automation reads them. Main loop only.
   bool update_summary_needed() const;
-  /// Asks the first update checker after the first `asked` ones that takes the request to check this entity's
-  /// manifest. Returns how many checkers that makes asked, or 0 when none took it.
-  uint8_t request_update_check(update::UpdateEntity *update, const char *manifest_url, uint8_t asked,
-                               bool want_summary);
+  /// Asks the update checker after the first `asked` ones to check this entity's manifest. Returns how many checkers
+  /// that makes asked, or 0 when none is left; `sent` is false when its send buffer was full.
+  uint8_t request_update_check(update::UpdateEntity *update, const char *manifest_url, uint8_t asked, bool want_summary,
+                               bool &sent);
   /// How many update checkers come before this connection
   uint8_t update_checker_order(const APIConnection *conn) const;
   /// Changes whenever the order of update checkers in the client list changes
