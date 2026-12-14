@@ -110,6 +110,22 @@ static OtaHttpRequestComponent ota_parent;   // NOLINT(cppcoreguidelines-avoid-n
 static ota::OTAComponent other_ota;          // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static HttpRequestUpdate registered_update;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
+// Records what the OTA listeners hear from ota_parent; registered once, as the global list keeps it
+struct OtaParentStates : ota::OTAGlobalStateListener {
+  void on_ota_global_state(ota::OTAState state, float progress, uint8_t error, ota::OTAComponent *component) override {
+    if (component == &ota_parent)
+      this->states.push_back(state);
+  }
+  std::vector<ota::OTAState> states;
+};
+OtaParentStates &ota_parent_states() {
+  static OtaParentStates recorder;
+  static const bool REGISTERED = (ota::get_global_ota_callback()->add_global_state_listener(&recorder), true);
+  (void) REGISTERED;
+  recorder.states.clear();
+  return recorder;
+}
+
 // Every OTA component's events reach the global listener; only the configured parent may move the entity
 TEST(HttpRequestUpdateOta, OnlyTheParentOtaChangesTheEntity) {
   registered_update.set_ota_parent(&ota_parent);
@@ -286,8 +302,8 @@ class ManifestServer : public HttpRequestComponent {
 };
 
 // A manifest whose builds are the given JSON array members
-std::string manifest(const std::string &builds) {
-  return R"({"name":"Firmware","version":"2099.1.0","builds":[)" + builds + "]}";
+std::string manifest(const std::string &builds, const char *version = "2099.1.0") {
+  return std::string(R"({"name":"Firmware","version":")") + version + R"(","builds":[)" + builds + "]}";
 }
 
 std::string host_build(const char *path, const char *md5) {
@@ -403,16 +419,10 @@ class HttpRequestUpdateClientCheckTest : public HttpRequestUpdateManifestTest {
   }
 
   // An answer to the latest request, or to the given one
-  void answer_(const char *latest_version, const char *summary = "", const char *md5 = "0123456789abcdef",
-               int request_id = -1) {
+  void answer_(const char *latest_version, const char *summary = "", int request_id = -1) {
     const update::ClientCheckResult result{
-        StringRef(latest_version),
-        StringRef("Firmware"),
-        StringRef("firmware.ota.bin"),
-        StringRef(md5),
-        StringRef("https://example.invalid/release"),
-        StringRef(summary),
-        request_id < 0 ? latest_request(this->update_) : static_cast<uint32_t>(request_id)};
+        StringRef(latest_version), StringRef("Firmware"), StringRef("https://example.invalid/release"),
+        StringRef(summary), request_id < 0 ? latest_request(this->update_) : static_cast<uint32_t>(request_id)};
     this->update_.on_client_check(result);
   }
 
@@ -514,7 +524,7 @@ TEST_F(HttpRequestUpdateClientCheckTest, BusyCheckerThatLeftCountsAsAsked) {
   EXPECT_EQ(this->http_.fetches, 1);
 }
 
-// A checker supplies the firmware URL, so on this build's plaintext connections the hello's feature bit counts only
+// An answer can hold back an update, so on this build's plaintext connections the hello's feature bit counts only
 // when an esphome OTA without a password or key already accepts any firmware
 TEST_F(HttpRequestUpdateClientCheckTest, HelloFeatureOnAPlaintextConnection) {
   auto *client = this->connect_(false);
@@ -553,8 +563,8 @@ TEST_F(HttpRequestUpdateClientCheckTest, AnswerApplied) {
   const auto &info = this->update_.update_info;
   EXPECT_EQ(info.latest_version, "2099.1.0");
   EXPECT_EQ(info.title, "Firmware");
-  EXPECT_EQ(info.firmware_url, "http://example.invalid/firmware/firmware.ota.bin");
-  EXPECT_EQ(info.md5, "0123456789abcdef");
+  EXPECT_TRUE(info.firmware_url.empty());  // only shown; an install fetches the manifest on the device
+  EXPECT_TRUE(info.md5.empty());
   EXPECT_EQ(info.release_url, "https://example.invalid/release");
   EXPECT_FALSE(info.has_progress);
 #ifdef ESPHOME_PROJECT_VERSION
@@ -580,22 +590,16 @@ TEST_F(HttpRequestUpdateClientCheckTest, AnswerKeepsNotesForAClientThatDoesNotCh
   EXPECT_EQ(this->update_.update_info.summary, "notes");
 }
 
-// An empty or incomplete answer is a check the client could not do: the device downloads on the next loop
-TEST_F(HttpRequestUpdateClientCheckTest, EmptyOrIncompleteAnswerDownloads) {
-  static constexpr struct {
-    const char *latest_version;
-    const char *md5;
-  } CASES[] = {{"", "0123456789abcdef"}, {"2099.1.0", ""}};
+// An empty answer is a check the client could not do: the device downloads on the next loop
+TEST_F(HttpRequestUpdateClientCheckTest, EmptyAnswerDownloads) {
   this->connect_();
-  for (const auto &c : CASES) {
-    this->update_.update();
-    this->answer_(c.latest_version, "", c.md5);
-    const int before = this->http_.fetches;
-    EXPECT_EQ(this->update_.state, update::UPDATE_STATE_UNKNOWN);
-    run_scheduler();  // runs the scheduled fallback itself
-    EXPECT_EQ(this->http_.fetches, before + 1);
-    EXPECT_FALSE(client_check_pending(this->update_));
-  }
+  this->update_.update();
+  this->answer_("");
+  EXPECT_EQ(this->update_.state, update::UPDATE_STATE_UNKNOWN);
+  EXPECT_EQ(this->http_.fetches, 0);
+  run_scheduler();  // runs the scheduled fallback itself
+  EXPECT_EQ(this->http_.fetches, 1);
+  EXPECT_FALSE(client_check_pending(this->update_));
 }
 
 // Without an answer the next checker not asked yet is asked; once all were asked, the device downloads
@@ -878,6 +882,61 @@ TEST_F(HttpRequestUpdateClientCheckTest, TimeoutDuringInstallDoesNothing) {
   EXPECT_EQ(this->http_.fetches, 0);
 }
 
+// An install from a client's answer tells the listeners first, then fetches the manifest on the device, then flashes
+// from that manifest, telling the listeners it started only once
+TEST_F(HttpRequestUpdateClientCheckTest, InstallFetchesTheManifestFirst) {
+  this->connect_();
+  this->update_.set_ota_parent(&ota_parent);
+  ota_parent.set_parent(&this->http_);
+  this->update_.update();
+  this->answer_("2099.1.0");
+  auto &ota = ota_parent_states();
+  this->http_.body = manifest(host_build("fw.bin", "ff"));
+  this->update_.perform(false);
+  EXPECT_EQ(ota.states, std::vector<ota::OTAState>{ota::OTA_STARTED});
+  EXPECT_EQ(this->http_.fetches, 1);
+  EXPECT_EQ(this->update_.state, update::UPDATE_STATE_INSTALLING);
+  this->http_.body.clear();  // the firmware download fails, which ends the flash
+  run_scheduler();
+  EXPECT_EQ(this->update_.update_info.firmware_url, "http://example.invalid/firmware/fw.bin");
+  EXPECT_EQ(this->http_.fetches, 2);
+  EXPECT_EQ(ota.states, (std::vector<ota::OTAState>{ota::OTA_STARTED, ota::OTA_ERROR}));
+  ota_parent.set_parent(nullptr);
+}
+
+// A failed manifest fetch ends the install: the listeners resume and nothing is flashed
+TEST_F(HttpRequestUpdateClientCheckTest, InstallFetchFailureAborts) {
+  this->connect_();
+  this->update_.set_ota_parent(&ota_parent);
+  this->update_.update();
+  this->answer_("2099.1.0");
+  auto &ota = ota_parent_states();
+  this->update_.perform(false);
+  run_scheduler();
+  EXPECT_EQ(ota.states, (std::vector<ota::OTAState>{ota::OTA_STARTED, ota::OTA_ERROR}));
+  EXPECT_EQ(this->http_.fetches, 1);
+  EXPECT_TRUE(this->update_.status_has_error());
+}
+
+// A manifest without a newer version ends the install and shows the device's real state
+TEST_F(HttpRequestUpdateClientCheckTest, InstallWithNothingNewerShowsTheRealState) {
+  this->connect_();
+  this->update_.set_ota_parent(&ota_parent);
+  this->update_.update();
+  this->answer_("2099.1.0");
+  auto &ota = ota_parent_states();
+#ifdef ESPHOME_PROJECT_VERSION
+  this->http_.body = manifest(host_build("fw.bin", "ff"), ESPHOME_PROJECT_VERSION);
+#else
+  this->http_.body = manifest(host_build("fw.bin", "ff"), ESPHOME_VERSION);
+#endif
+  this->update_.perform(false);
+  run_scheduler();
+  EXPECT_EQ(ota.states, (std::vector<ota::OTAState>{ota::OTA_STARTED, ota::OTA_ERROR}));
+  EXPECT_EQ(this->update_.state, update::UPDATE_STATE_NO_UPDATE);
+  EXPECT_EQ(this->http_.fetches, 1);
+}
+
 // With update_interval: never a new checker triggers no check
 TEST_F(HttpRequestUpdateClientCheckTest, NoCheckForANewCheckerWhenNeverUpdated) {
   this->update_.set_update_interval(SCHEDULER_DONT_RUN);
@@ -925,7 +984,7 @@ TEST_F(HttpRequestUpdateClientCheckTest, AnswerToAnEarlierRequestIgnored) {
   this->update_.update();
   const uint32_t first = latest_request(this->update_);
   client_check_timed_out(this->update_);  // the second checker is asked
-  this->answer_("", "", "0123456789abcdef", static_cast<int>(first));
+  this->answer_("", "", static_cast<int>(first));
   EXPECT_TRUE(client_check_pending(this->update_));
   this->answer_("2099.1.0");
   EXPECT_EQ(this->update_.update_info.latest_version, "2099.1.0");
