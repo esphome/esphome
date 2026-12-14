@@ -262,9 +262,6 @@ class APIConnection final : public APIServerConnectionBase {
   /// A client whose hello set CLIENT_FEATURE_UPDATE_CHECKS checks update manifests for the device; the hello
   /// authenticates it
   bool is_update_checker() const { return this->flags_.update_checks; }
-  /// Asks this client to check the entity's manifest; false when the message could not be sent
-  bool send_update_check_request(update::UpdateEntity *update, const char *manifest_url, bool want_summary,
-                                 uint32_t request_id);
 #endif
 
   void on_disconnect_response();

@@ -161,11 +161,7 @@ void HttpRequestUpdate::begin_check_(TaskResult *result) {
   result->update = this;
   result->source_url = this->source_url_;
   result->owns_source_url = this->source_url_owned_;
-#ifdef USE_UPDATE_CLIENT_CHECK
-  // With a checker connected the device downloads only after its check failed, which also cleared that client's
-  // copy of the notes
-  result->keep_summary = true;
-#else
+#ifndef USE_UPDATE_CLIENT_CHECK
   result->keep_summary = summary_needed();
 #endif
   this->source_url_owned_ = false;
@@ -221,16 +217,15 @@ bool HttpRequestUpdate::ask_checker_(uint8_t asked) {
   // entity by key, which skips internal entities.
   if (this->is_internal())
     return false;
-  bool sent = false;
-  const uint8_t order =
-      api::global_api_server->request_update_check(this, this->source_url_, asked & CLIENT_CHECK_COUNT,
-                                                   this->keep_client_summary_(), ++this->client_check_request_, sent);
+  const uint8_t order = api::global_api_server->request_update_check(
+      this, this->source_url_, asked & CLIENT_CHECK_COUNT, this->keep_client_summary_(), ++this->client_check_request_);
   this->client_check_asked_ = 0;
   if (order == 0)
     return false;
+  const bool sent = (order & api::APIServer::UPDATE_CHECK_UNSENT) == 0;
   // Flags above the count stay; a checker whose send buffer was full is tried again in a moment
-  this->client_check_asked_ =
-      (asked & (CLIENT_CHECK_NOTES_ONLY | CLIENT_CHECK_RESTARTED)) | order | (sent ? 0 : CLIENT_CHECK_UNSENT);
+  this->client_check_asked_ = (asked & (CLIENT_CHECK_NOTES_ONLY | CLIENT_CHECK_RESTARTED)) |
+                              (order & CLIENT_CHECK_COUNT) | (sent ? 0 : CLIENT_CHECK_UNSENT);
   if (sent)
     this->client_check_retries_ = 0;
   this->wait_for_answer_(sent ? CLIENT_CHECK_TIMEOUT_MS : CLIENT_CHECK_RETRY_MS);
@@ -325,7 +320,6 @@ void HttpRequestUpdate::update_task(void *params) {
   auto container = this_update->request_parent_->get(source_url);
 
   if (container == nullptr || container->status_code != HTTP_STATUS_OK) {
-    ESP_LOGE(TAG, "Failed to fetch manifest from %s", source_url);
     if (container != nullptr)
       container->end();
     result->error_str = LOG_STR("Failed to fetch manifest");
@@ -402,7 +396,6 @@ void HttpRequestUpdate::update_task(void *params) {
       // A missing field, or JSON the parser rejected and logged
       if (result->error_str == nullptr)
         result->error_str = LOG_STR("Failed to parse manifest JSON");
-      ESP_LOGE(TAG, "%s: %s", LOG_STR_ARG(result->error_str), source_url);
       goto defer;  // NOLINT(cppcoreguidelines-avoid-goto)
     }
 
@@ -412,6 +405,9 @@ void HttpRequestUpdate::update_task(void *params) {
 defer:
   // Release container before vTaskDelete (which doesn't call destructors)
   container.reset();
+  if (result->error_str != nullptr) {
+    ESP_LOGE(TAG, "%s: %s", LOG_STR_ARG(result->error_str), source_url);  // one line for every failure
+  }
 
   // Defer to the main loop so all update_info_ and state_ writes happen on the
   // same thread as readers (API, MQTT, web server). This is a single defer for
@@ -428,20 +424,20 @@ void HttpRequestUpdate::apply_check_(TaskResult *result) {
   this->end_check_(result);
 #endif
   const Install install = std::exchange(this->install_, Install::INSTALL_NONE);
-  if (install == Install::INSTALL_NONE && this->state_ == update::UPDATE_STATE_INSTALLING) {
-    delete result;  // a check that ran while an install started; that install's own fetch decides
-    return;
-  }
+  // A check that ran while an install started is dropped; that install's own fetch decides
+  const bool dropped = install == Install::INSTALL_NONE && this->state_ == update::UPDATE_STATE_INSTALLING;
   const LogString *error = result->error_str;
-  if (error == nullptr)
+  if (error == nullptr && !dropped)
     this->update_info_ = std::move(result->info);
   delete result;  // Safe: moved-from state is valid for destruction
+  if (dropped)
+    return;
   if (error == nullptr &&
       (install == Install::INSTALL_FORCED || (install == Install::INSTALL_NEWER && this->update_offered_()))) {
-    // Flash from the manifest the device just fetched, in the next loop
+    // Flash from the manifest the device just fetched
     this->ota_parent_->set_md5(std::move(this->update_info_.md5));
     this->ota_parent_->set_url(this->update_info_.firmware_url);
-    this->defer([this]() { this->ota_parent_->flash(); });
+    this->ota_parent_->flash();
     return;
   }
   // A failed fetch, or nothing newer: the entity shows the error and the state before the install, or its real

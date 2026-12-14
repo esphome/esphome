@@ -39,9 +39,22 @@ class OtaHttpRequestComponent final : public ota::OTAComponent, public Parented<
   void flash();
   /// Tells the OTA listeners an update starts, so they free memory before the caller fetches what the flash needs;
   /// flash() then does not tell them again. False, telling no one, while another update begun this way has not ended.
-  bool begin_flash();
+  bool begin_flash() {
+#ifdef USE_OTA_STATE_LISTENER
+    if (this->started_)
+      return false;  // another update began and has not ended
+    this->notify_state_(ota::OTA_STARTED, 0.0f, 0);
+    this->started_ = true;
+#endif
+    return true;
+  }
   /// Ends an update begun with begin_flash() that will not flash
-  void abort_flash();
+  void abort_flash() {
+#ifdef USE_OTA_STATE_LISTENER
+    this->started_ = false;
+    this->notify_state_(ota::OTA_ERROR, 0.0f, ota::OTA_RESPONSE_ERROR_UNKNOWN);
+#endif
+  }
 
  protected:
   /// Allocated by the first setter, which only runs before a flash, and never freed, so a flash never loses it.

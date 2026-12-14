@@ -26,7 +26,13 @@ struct TaskResult {
   update::UpdateInfo info;
   const LogString *error_str{nullptr};  // set on failure, nullptr on success
   bool owns_source_url{false};          // the check holds the buffer until it ends, see begin_check_()
-  bool keep_summary{false};             // decided on the main loop by summary_needed()
+#ifdef USE_UPDATE_CLIENT_CHECK
+  // With a checker connected the device downloads only after its check failed, which also cleared that client's
+  // copy of the notes
+  static constexpr bool keep_summary = true;
+#else
+  bool keep_summary{false};  // decided on the main loop by summary_needed()
+#endif
 };
 
 class HttpRequestUpdate final : public update::UpdateEntity,

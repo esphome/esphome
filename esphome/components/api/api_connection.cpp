@@ -1923,21 +1923,6 @@ void APIConnection::complete_authentication_() {
 
 // A flash string on ESP8266, a mergeable literal elsewhere; #undef after the device info reply
 #define PROGMEM_STRING_REF(s) ProgmemStringRef(ESPHOME_PSTR(s), sizeof(s) - 1)
-#ifdef USE_UPDATE_CLIENT_CHECK
-bool APIConnection::send_update_check_request(update::UpdateEntity *update, const char *manifest_url, bool want_summary,
-                                              uint32_t request_id) {
-  UpdateCheckRequest msg;
-  msg.key = update->get_entity_key();
-  msg.manifest_url = StringRef(manifest_url);
-  msg.chip_family = PROGMEM_STRING_REF(ESPHOME_VARIANT);
-  msg.want_summary = want_summary;
-  msg.request_id = request_id;
-#ifdef USE_DEVICES
-  msg.device_id = update->get_device_id();
-#endif
-  return this->send_message(msg);
-}
-#endif
 
 // One flash copy for the hello and device info replies
 static ProgmemStringRef esphome_version_ref() { return PROGMEM_STRING_REF(ESPHOME_VERSION); }
