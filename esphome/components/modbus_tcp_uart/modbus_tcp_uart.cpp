@@ -46,14 +46,12 @@ bool ModbusTcpUart::serves_unit_(uint8_t unit) const {
 void ModbusTcpUart::clear_tx_() {
   this->tx_len_ = 0;
   this->tx_frame_len_ = 0;
-  this->tx_hold_logged_ = false;
 }
 
 void ModbusTcpUart::consume_tx_(size_t len) {
   this->tx_len_ = static_cast<uint16_t>(this->tx_len_ - len);
   std::memmove(this->tx_, this->tx_ + len, this->tx_len_);
   this->tx_frame_len_ = 0;
-  this->tx_hold_logged_ = false;
 }
 
 void ModbusTcpUart::loop() {
@@ -330,10 +328,6 @@ void ModbusTcpUart::send_rtu_as_mbap_() {
   const size_t pdu_len = this->tx_frame_len_ - 3;
   // Never put a partial MBAP frame on the wire; hold and retry.
   if (this->parent_->available_for_write() < MBAP_HEADER_SIZE + pdu_len) {
-    if (!this->tx_hold_logged_) {
-      this->tx_hold_logged_ = true;
-      ESP_LOGD(TAG, "TX buffer full, holding the Modbus frame");
-    }
     return;
   }
   uint8_t header[MBAP_HEADER_SIZE];

@@ -74,7 +74,6 @@ class ModbusTcpUart : public uart::VirtualUARTComponent<RTU_MAX_SIZE>, public Co
   bool server_ : 1;
   // Client: a request was sent. Server: a request was delivered.
   bool txn_pending_ : 1 {false};
-  bool tx_hold_logged_ : 1 {false};
   uint8_t tx_[RTU_MAX_SIZE]{};
 };
 
