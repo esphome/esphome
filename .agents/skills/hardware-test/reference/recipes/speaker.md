@@ -125,6 +125,19 @@ flag). The config needs `audio: codecs: flac:`; `buffer_memory: internal|psram` 
   without PSRAM put 32 KB of decoder buffers in IRAM (16-bit stereo 16.2 times real time); 0.3.2 puts them in DRAM
   (34.1 times).
 
+## Media player state triggers, PR against dev (#23354)
+
+Give every trigger (`on_state`, `on_idle`, `on_play`, `on_pause`, `on_announcement`, `on_turn_on`, `on_turn_off`) two
+automations: one with only a lambda, and one with a `delay` or `wait_until`, which goes through the Automation object.
+Count the raw `add_on_state_callback` calls too, and check each run on its own: the trigger lines must match exactly
+what the published states imply.
+
+- The speaker media player's state sequence differs between runs of the same build: after an announcement over music
+  the media sometimes does not resume, and an announcement while idle can outlast the next step. Compare only runs
+  with the same state sequence.
+- The template alarm control panel is a deterministic reference for the same check: its logs were identical across
+  builds and runs on an ESP8266.
+
 ## Speaker IDLE stack, I2S loopback without jumpers (#23634 to #23640)
 
 `scripts/speaker_idle/` runs on any bare ESP32-S3 with PSRAM. `common.yaml` is speaker_source (media and announcement

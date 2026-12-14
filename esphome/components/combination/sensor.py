@@ -229,5 +229,4 @@ async def to_code(config: ConfigType) -> None:
         else:
             cg.add(var.add_source(source))
 
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_STD_DEV, var.set_std_dev_sensor)
+    await sensor.sub_sensors(config, hub=var)(CONF_STD_DEV)
