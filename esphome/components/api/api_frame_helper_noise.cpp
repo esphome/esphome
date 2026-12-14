@@ -141,7 +141,7 @@ APIError APINoiseFrameHelper::try_read_frame_() {
     // no header information yet
     uint8_t to_read = static_cast<uint8_t>(noise::FRAME_HEADER_SIZE) - rx_header_buf_len_;
     ssize_t received = this->socket_->read(&rx_header_buf_[rx_header_buf_len_], to_read);
-    APIError err = handle_socket_result_(received);
+    APIError err = handle_socket_read_result_(received);
     if (err != APIError::OK) {
       return err;
     }
@@ -174,10 +174,9 @@ APIError APINoiseFrameHelper::try_read_frame_() {
   // Null terminator only in DATA state: during the handshake rx_buf_.size() feeds
   // the prologue, so the buffer must be exactly msg_size.
   APIError err = this->read_frame_body_(msg_size, is_data);
-  if (err != APIError::OK)
-    return err;
-  this->rx_header_buf_len_ = 0;
-  return APIError::OK;
+  if (err == APIError::OK)
+    this->rx_header_buf_len_ = 0;
+  return err;
 }
 
 /** To be called from read/write methods.

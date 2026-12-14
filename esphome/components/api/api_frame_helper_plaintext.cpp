@@ -9,6 +9,10 @@
 #include <cstring>
 #include <cinttypes>
 
+#ifdef USE_ESP8266
+#include <pgmspace.h>
+#endif
+
 namespace esphome::api {
 
 ESPHOME_LOG_TAG(TAG, "api.plaintext");
@@ -51,7 +55,7 @@ APIError APIPlaintextFrameHelper::try_read_frame_() {
     // Try to get to at least 3 bytes total (indicator + 2 varint bytes), then read one byte at a time
     ssize_t received =
         this->socket_->read(&rx_header_buf_[rx_header_buf_pos_], rx_header_buf_pos_ < 3 ? 3 - rx_header_buf_pos_ : 1);
-    APIError err = handle_socket_result_(received);
+    APIError err = handle_socket_read_result_(received);
     if (err != APIError::OK) {
       return err;
     }
@@ -140,11 +144,11 @@ APIError APIPlaintextFrameHelper::try_read_frame_() {
   // header reading done
 
   APIError err = this->read_frame_body_(this->rx_header_parsed_len_, true);
-  if (err != APIError::OK)
-    return err;
-  this->rx_header_buf_pos_ = 0;
-  this->rx_header_parsed_ = false;
-  return APIError::OK;
+  if (err == APIError::OK) {
+    this->rx_header_buf_pos_ = 0;
+    this->rx_header_parsed_ = false;
+  }
+  return err;
 }
 
 APIError APIPlaintextFrameHelper::read_packet(ReadPacketBuffer *buffer) {
@@ -166,12 +170,18 @@ APIError APIPlaintextFrameHelper::read_packet(ReadPacketBuffer *buffer) {
       // We must send at least 3 bytes to be read, so we add
       // a message after the indicator byte to ensures its long
       // enough and can aid in debugging.
-      static constexpr char MSG[] PROGMEM = "\x00"
-                                            "Bad indicator byte";
-      static constexpr uint8_t MSG_SIZE = sizeof(MSG) - 1;
-      char msg[MSG_SIZE];
-      progmem_memcpy(msg, MSG, MSG_SIZE);
-      this->write_raw_buf_(msg, MSG_SIZE);
+      static constexpr uint8_t INDICATOR_MSG_SIZE = 19;
+#ifdef USE_ESP8266
+      static const char MSG_PROGMEM[] PROGMEM = "\x00"
+                                                "Bad indicator byte";
+      char msg[INDICATOR_MSG_SIZE];
+      memcpy_P(msg, MSG_PROGMEM, INDICATOR_MSG_SIZE);
+      this->write_raw_buf_(msg, INDICATOR_MSG_SIZE);
+#else
+      static const char MSG[] = "\x00"
+                                "Bad indicator byte";
+      this->write_raw_buf_(MSG, INDICATOR_MSG_SIZE);
+#endif
     }
     return aerr;
   }

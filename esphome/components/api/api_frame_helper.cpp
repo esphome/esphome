@@ -52,9 +52,12 @@ void APIFrameHelper::log_packet_received_() {
 
 APIError APIFrameHelper::drain_overflow_and_handle_errors_() {
   if (this->overflow_buf_.try_drain(this->socket_.get()) == -1) {
-    APIError err = this->handle_socket_result_(WRITE_FAILED, APIError::SOCKET_WRITE_FAILED);
-    if (err != APIError::WOULD_BLOCK)
-      return err;
+    int err = errno;
+    if (err != EWOULDBLOCK && err != EAGAIN) {
+      this->state_ = State::FAILED;
+      HELPER_LOG("Socket write failed with errno %d", err);
+      return APIError::SOCKET_WRITE_FAILED;
+    }
   }
   return APIError::OK;
 }
@@ -95,9 +98,12 @@ APIError APIFrameHelper::write_raw_iov_(const struct iovec *iov, int iovcnt, uin
     }
     // WRITE_FAILED (-1): fast path or retry write returned -1, check errno
     if (sent == WRITE_FAILED) {
-      APIError err = this->handle_socket_result_(WRITE_FAILED, APIError::SOCKET_WRITE_FAILED);
-      if (err != APIError::WOULD_BLOCK)
-        return err;
+      int err = errno;
+      if (err != EWOULDBLOCK && err != EAGAIN) {
+        this->state_ = State::FAILED;
+        HELPER_LOG("Socket write failed with errno %d", err);
+        return APIError::SOCKET_WRITE_FAILED;
+      }
       sent = 0;  // Treat WOULD_BLOCK as zero bytes sent
     }
   }
@@ -146,20 +152,21 @@ APIError APIFrameHelper::init_common_() {
   return APIError::OK;
 }
 
-APIError APIFrameHelper::handle_socket_result_(ssize_t result, APIError fatal_err) {
-  if (result > 0)
-    return APIError::OK;
-  if (result == 0) {
-    this->state_ = State::FAILED;
+APIError APIFrameHelper::handle_socket_read_result_(ssize_t received) {
+  if (received == -1) {
+    const int err = errno;
+    if (err == EWOULDBLOCK || err == EAGAIN) {
+      return APIError::WOULD_BLOCK;
+    }
+    state_ = State::FAILED;
+    HELPER_LOG("Socket read failed with errno %d", err);
+    return APIError::SOCKET_READ_FAILED;
+  } else if (received == 0) {
+    state_ = State::FAILED;
     HELPER_LOG("Connection closed");
     return APIError::CONNECTION_CLOSED;
   }
-  const int err = errno;
-  if (err == EWOULDBLOCK || err == EAGAIN)
-    return APIError::WOULD_BLOCK;
-  this->state_ = State::FAILED;
-  HELPER_LOG("%s: errno %d", LOG_STR_ARG(api_error_to_logstr(fatal_err)), err);
-  return fatal_err;
+  return APIError::OK;
 }
 
 }  // namespace esphome::api

@@ -32,8 +32,9 @@ inline APIError API_FRAME_BODY_INLINE APIFrameHelper::read_frame_body_(uint16_t 
   if (this->rx_buf_len_ < msg_size) {
     uint16_t to_read = msg_size - this->rx_buf_len_;
     ssize_t received = this->socket_->read(&this->rx_buf_[this->rx_buf_len_], to_read);
-    if (received <= 0)
-      return this->handle_socket_result_(received);
+    APIError err = this->handle_socket_read_result_(received);
+    if (err != APIError::OK)
+      return err;
     this->rx_buf_len_ += static_cast<uint16_t>(received);
     if (static_cast<uint16_t>(received) != to_read)
       return APIError::WOULD_BLOCK;
