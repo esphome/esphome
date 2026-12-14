@@ -29,8 +29,8 @@ static bool valid_request(uint16_t command, bool expect_reply) {
 
 #ifdef USE_VBUS_SEND_ACTION
 bool VBusTransmitter::request_datagram(uint16_t command, uint16_t value_id, uint32_t value, bool expect_reply,
-                                       std::optional<uint16_t> destination, DatagramResponse response,
-                                       DatagramError error) {
+                                       std::optional<uint16_t> destination, DatagramResponseHandler response,
+                                       DatagramErrorHandler error) {
   if (!valid_request(command, expect_reply) ||
       (destination && (*destination == 0 || (*destination & 0x8080) || *destination == this->source_))) {
     ESP_LOGW(TAG, "Invalid datagram destination, command or reply mode");
@@ -172,7 +172,7 @@ void VBusTransmitter::on_shutdown() {
 #ifdef USE_VBUS_SEND_ACTION
   this->state_ = State::STATE_IDLE;
   if (this->error_ != nullptr)
-    std::exchange(this->error_, nullptr)("stopped");
+    std::exchange(this->error_, nullptr)(this->error_reason_);
 #endif
 }
 
@@ -220,6 +220,7 @@ void VBusTransmitter::on_header(uint8_t protocol, uint16_t source, uint16_t dest
         this->receiver_->command_ == 0x0600) {
       this->state_ = State::STATE_CHECK_RELEASE_ECHO;
     } else {
+      ESP_LOGW(TAG, "Unexpected local source 0x%04x (possible duplicate address)", source);
       this->stop_();
     }
   }
@@ -300,10 +301,15 @@ void VBusTransmitter::loop() {
   }
   if (this->state_ != State::STATE_CONTEND && this->state_ != State::STATE_OWNED)
     return;
-  if (now - this->granted_at_ >= this->lease_duration_ms_ - FRAME_TIME_MS || now - this->observed_at_ > MAX_RX_AGE_MS) {
-    this->stop_(this->awaiting_reply_ && now - this->granted_at_ >= this->lease_duration_ms_ - FRAME_TIME_MS
-                    ? "reply_timeout"
-                    : "bus_lost");
+  if (now - this->granted_at_ >= this->lease_duration_ms_ - FRAME_TIME_MS) {
+    if (this->release_pending_ && !this->awaiting_reply_) {
+      ESP_LOGW(TAG, "Missed bus release deadline");
+    }
+    this->stop_(this->awaiting_reply_ ? "reply_timeout" : "bus_lost");
+    return;
+  }
+  if (now - this->observed_at_ > MAX_RX_AGE_MS) {
+    this->stop_();
     return;
   }
   if (this->state_ == State::STATE_CONTEND) {

@@ -225,6 +225,20 @@ TEST_F(VBusTransmitTest, RequestErrorsReachOnlyTheirOwnHandlerOnce) {
                                               "second:reply_timeout", "first:stopped"}));
 }
 
+TEST_F(VBusTransmitTest, ShutdownPreservesPendingError) {
+  static unsigned reports;
+  reports = 0;
+  auto report = +[](const char *const &reason) {
+    EXPECT_STREQ(reason, "grant_timeout");
+    ++reports;
+  };
+  ASSERT_TRUE(this->bus_.request_datagram(0x0300, 1, 0, true, {}, nullptr, report));
+  this->advance_(10000);  // The timeout is queued for the next TX loop.
+  ASSERT_EQ(reports, 0u);
+  this->tx_.on_shutdown();
+  EXPECT_EQ(reports, 1u);
+}
+
 TEST_F(VBusTransmitTest, ExpiredRequestCannotTransmitOnALaterGrant) {
   EXPECT_FALSE(this->bus_.request_datagram(0x0600, 2, 1));
   EXPECT_FALSE(this->bus_.request_datagram(0x0200, 2, 1, false));

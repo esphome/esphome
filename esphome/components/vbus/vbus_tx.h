@@ -12,9 +12,9 @@ namespace esphome::vbus {
 class VBus;
 
 #ifdef USE_VBUS_SEND_ACTION
-using DatagramResponse = void (*)(const uint16_t &command, const uint16_t &source, const uint16_t &value_id,
-                                  const uint32_t &value);
-using DatagramError = void (*)(const char *const &reason);
+using DatagramResponseHandler = void (*)(const uint16_t &command, const uint16_t &source, const uint16_t &value_id,
+                                         const uint32_t &value);
+using DatagramErrorHandler = void (*)(const char *const &reason);
 #endif
 
 class VBusTransmitter final : public Component {
@@ -33,8 +33,8 @@ class VBusTransmitter final : public Component {
 
 #ifdef USE_VBUS_SEND_ACTION
   bool request_datagram(uint16_t command, uint16_t value_id, uint32_t value, bool expect_reply,
-                        std::optional<uint16_t> destination = {}, DatagramResponse response = nullptr,
-                        DatagramError error = nullptr);
+                        std::optional<uint16_t> destination = {}, DatagramResponseHandler response = nullptr,
+                        DatagramErrorHandler error = nullptr);
 #endif
   bool can_request_bus() const { return !this->stopped_ && this->state_ == State::STATE_IDLE; }
   bool request_bus();
@@ -64,16 +64,16 @@ class VBusTransmitter final : public Component {
   CallbackManager<void(uint32_t)> grant_callback_;
   size_t rx_unread_{0};
 #ifdef USE_VBUS_SEND_ACTION
-  DatagramResponse response_{nullptr};
-  DatagramError error_{nullptr};
+  DatagramResponseHandler response_{nullptr};
+  DatagramErrorHandler error_{nullptr};
   const char *error_reason_{nullptr};
 #endif
   uint32_t lease_duration_ms_{500};
   uint32_t requested_at_{0};
-  uint32_t granted_at_{0};
-  uint32_t contention_at_{0};
-  uint32_t observed_at_{0};
-  uint32_t packet_at_{0};
+  uint32_t granted_at_{0};     // Count the lease from the RX check before the grant's final byte.
+  uint32_t contention_at_{0};  // Start the quiet period when the grant is decoded.
+  uint32_t observed_at_{0};    // Last UART RX check, even if the buffer was empty.
+  uint32_t packet_at_{0};      // Time the parser saw the sync byte.
   uint32_t sent_at_{0};
   uint32_t grant_id_{0};
   uint32_t frame_value_{0};
@@ -89,11 +89,12 @@ class VBusTransmitter final : public Component {
   enum class PendingSend : uint8_t { NONE, ONE_WAY, EXPECT_REPLY };
   PendingSend pending_send_{PendingSend::NONE};
 #endif
-  bool observed_{false};
+  bool observed_{false};  // At least one RX poll on the current UART connection.
+  // An empty RX poll establishes freshness. A backlog or a gap over MAX_RX_AGE_MS invalidates it.
   bool rx_fresh_{false};
-  bool packet_fresh_{false};
-  bool packet_pending_{false};
-  bool release_echo_expected_{false};
+  bool packet_fresh_{false};           // The sync byte arrived with fresh RX while waiting for a grant.
+  bool packet_pending_{false};         // No valid P2 datagram has completed since the last sync byte.
+  bool release_echo_expected_{false};  // The previous release may echo during the next request.
   bool sent_{false};
   bool release_pending_{false};
   bool awaiting_reply_{false};

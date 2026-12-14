@@ -49,8 +49,8 @@ class VBus final : public uart::UARTDevice, public Component {
   void set_transmitter(VBusTransmitter *transmitter) { this->transmitter_ = transmitter; }
 #ifdef USE_VBUS_SEND_ACTION
   bool request_datagram(uint16_t command, uint16_t value_id, uint32_t value, bool expect_reply = true,
-                        std::optional<uint16_t> destination = {}, DatagramResponse response = nullptr,
-                        DatagramError error = nullptr) {
+                        std::optional<uint16_t> destination = {}, DatagramResponseHandler response = nullptr,
+                        DatagramErrorHandler error = nullptr) {
     return this->transmitter_ != nullptr &&
            this->transmitter_->request_datagram(command, value_id, value, expect_reply, destination, response, error);
   }
