@@ -184,6 +184,9 @@ WIFI_POWER_SAVE_MODES = WiFiPowerSaveMode.options(
     "NONE", "LIGHT", "HIGH", prefix="WIFI_POWER_SAVE_"
 )
 
+# Variants whose soc_caps.h defines SOC_WIFI_SUPPORT_5G
+WIFI_5GHZ_VARIANTS = [const.VARIANT_ESP32C5]
+
 WiFiBandMode = cg.global_ns.enum("wifi_band_mode_t")
 WIFI_BAND_MODES = {
     "AUTO": WiFiBandMode.WIFI_BAND_MODE_AUTO,
@@ -754,7 +757,7 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_BAND_MODE): cv.All(
                 cv.enum(WIFI_BAND_MODES, upper=True),
                 cv.only_on_esp32,
-                only_on_variant(supported=[const.VARIANT_ESP32C5]),
+                only_on_variant(supported=WIFI_5GHZ_VARIANTS),
             ),
             cv.Optional(CONF_PHY_MODE): cv.All(
                 cv.enum(WIFI_8266_PHY_MODES, upper=True),
@@ -1266,6 +1269,17 @@ def force_power_save_off(reason: str) -> None:
     reasons: list[str] = CORE.data.setdefault(POWER_SAVE_OFF_REASONS_KEY, [])
     if reason not in reasons:
         reasons.append(reason)
+
+
+def request_long_range() -> None:
+    """Add Espressif Long Range to the ESP32 station protocols, set before the driver starts."""
+    cg.add_define("USE_WIFI_LONG_RANGE")
+
+
+def station_band_is_2ghz_only() -> bool:
+    """Return whether wifi is configured with band_mode 2.4GHZ; for final validation."""
+    wifi_config = fv.full_config.get().get(DOMAIN)
+    return wifi_config is not None and wifi_config.get(CONF_BAND_MODE) == "2.4GHZ"
 
 
 def enable_runtime_power_save_control():

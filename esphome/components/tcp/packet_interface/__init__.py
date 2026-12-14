@@ -4,6 +4,7 @@ from esphome.components.const import (
     CONF_ALLOWED_IPS,
     CONF_CONNECTED,
     CONF_HOST,
+    CONF_KEEP_ALIVE,
     CONF_RECONNECT_INTERVAL,
     CONF_ROLE,
 )
@@ -17,7 +18,6 @@ from esphome.components.packet_interface.layers import (
     CONF_RELIABILITY,
     CONF_SESSION,
 )
-from esphome.components.packet_interface.layers.basic_session import CONF_KEEP_ALIVE
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_ID,

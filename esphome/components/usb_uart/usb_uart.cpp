@@ -212,8 +212,8 @@ void USBUartComponent::loop() {
     // Invoke the RX callback (if registered) immediately after data lands in the
     // ring buffer.  This lets consumers such as ZigbeeProxy process incoming bytes
     // in the same loop iteration they are delivered, avoiding an extra wakeup cycle.
-    if (channel->rx_callback_) {
-      channel->rx_callback_();
+    if (channel->rx_callback_.fn_ != nullptr) {
+      channel->rx_callback_.call();
     }
   }
 

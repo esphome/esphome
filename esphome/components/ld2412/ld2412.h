@@ -62,20 +62,20 @@ static constexpr uint8_t DISTANCE_RESOLUTIONS[] PROGMEM = {DISTANCE_RESOLUTION_0
 class LD2412Component final : public Component, public uart::UARTDevice {
 #ifdef USE_BINARY_SENSOR
   SUB_BINARY_SENSOR(dynamic_background_correction_status)
-  SUB_BINARY_SENSOR(moving_target)
-  SUB_BINARY_SENSOR(still_target)
-  SUB_BINARY_SENSOR(target)
+  SUB_BINARY_SENSOR(has_moving_target)
+  SUB_BINARY_SENSOR(has_still_target)
+  SUB_BINARY_SENSOR(has_target)
 #endif
 #ifdef USE_SENSOR
   SUB_SENSOR_WITH_DEDUP(light, uint8_t)
   SUB_SENSOR_WITH_DEDUP(detection_distance, int)
-  SUB_SENSOR_WITH_DEDUP(moving_target_distance, int)
-  SUB_SENSOR_WITH_DEDUP(moving_target_energy, uint8_t)
-  SUB_SENSOR_WITH_DEDUP(still_target_distance, int)
-  SUB_SENSOR_WITH_DEDUP(still_target_energy, uint8_t)
+  SUB_SENSOR_WITH_DEDUP(moving_distance, int)
+  SUB_SENSOR_WITH_DEDUP(moving_energy, uint8_t)
+  SUB_SENSOR_WITH_DEDUP(still_distance, int)
+  SUB_SENSOR_WITH_DEDUP(still_energy, uint8_t)
 #endif
 #ifdef USE_TEXT_SENSOR
-  SUB_TEXT_SENSOR(mac)
+  SUB_TEXT_SENSOR(mac_address)
   SUB_TEXT_SENSOR(version)
 #endif
 #ifdef USE_NUMBER
@@ -96,7 +96,7 @@ class LD2412Component final : public Component, public uart::UARTDevice {
 #endif
 #ifdef USE_BUTTON
   SUB_BUTTON(factory_reset)
-  SUB_BUTTON(query)
+  SUB_BUTTON(query_params)
   SUB_BUTTON(restart)
   SUB_BUTTON(start_dynamic_background_correction)
 #endif
