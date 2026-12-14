@@ -16,7 +16,13 @@ from esphome.components.zephyr import (
     zephyr_toolchain_to_code,
 )
 from esphome.components.zephyr.const import KEY_PRJ_CONF
-from esphome.const import CONF_BOARD, CONF_FRAMEWORK, KEY_CORE
+from esphome.const import (
+    CONF_BOARD,
+    CONF_ENVIRONMENT_VARIABLES,
+    CONF_ESPHOME,
+    CONF_FRAMEWORK,
+    KEY_CORE,
+)
 from esphome.core import CORE, EsphomeError
 
 
@@ -63,6 +69,7 @@ def build(tmp_path: Path) -> Iterator[MagicMock]:
     """run_compile with the install, the toolchain and west mocked."""
     CORE.config_path = tmp_path / "test.yaml"
     CORE.build_path = tmp_path / "build"
+    CORE.config = {CONF_ESPHOME: {CONF_ENVIRONMENT_VARIABLES: {}}}
     CORE.name = "test"
     zephyr_data()[CONF_BOARD] = "xiao_stm32c5"
     framework_path = tmp_path / "ws"
