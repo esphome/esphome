@@ -163,10 +163,8 @@ FINAL_VALIDATE_SCHEMA = _final_validate
 
 async def to_code(config: ConfigType) -> None:
     """Create the runtime helper from this entry, then the component and its sensors."""
-    runtime, model_path = await declare_model(
-        {**config, CONF_ID: config[CONF_RUNTIME_ID]}
-    )
-    validate_model_io(model_path)
+    # The model was checked during validation, by _final_validate.
+    runtime, _ = await declare_model({**config, CONF_ID: config[CONF_RUNTIME_ID]})
     var = cg.new_Pvariable(config[CONF_ID])
     await cg.register_component(var, config)
     cg.add(var.set_runtime(runtime))
