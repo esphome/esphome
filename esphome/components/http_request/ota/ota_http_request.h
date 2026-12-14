@@ -42,9 +42,9 @@ class OtaHttpRequestComponent final : public ota::OTAComponent, public Parented<
   bool begin_flash() {
 #ifdef USE_OTA_STATE_LISTENER
     if (this->started_)
-      return false;  // another update began and has not ended
+      return false;         // another update began and has not ended
+    this->started_ = true;  // first, so a listener that begins another update is refused
     this->notify_state_(ota::OTA_STARTED, 0.0f, 0);
-    this->started_ = true;
 #endif
     return true;
   }

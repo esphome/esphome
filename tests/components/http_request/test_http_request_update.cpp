@@ -116,10 +116,13 @@ struct OtaParentStates : ota::OTAGlobalStateListener {
     if (component == &ota_parent) {
       this->states.push_back(state);
       this->errors.push_back(error);
+      if (state == ota::OTA_STARTED && this->perform_on_start != nullptr)
+        this->perform_on_start->perform(true);  // as an on_begin automation could
     }
   }
   std::vector<ota::OTAState> states;
   std::vector<uint8_t> errors;
+  HttpRequestUpdate *perform_on_start{nullptr};
 };
 OtaParentStates &ota_parent_states() {
   static OtaParentStates recorder;
@@ -127,6 +130,7 @@ OtaParentStates &ota_parent_states() {
   (void) REGISTERED;
   recorder.states.clear();
   recorder.errors.clear();
+  recorder.perform_on_start = nullptr;
   return recorder;
 }
 
@@ -1002,6 +1006,23 @@ TEST_F(HttpRequestUpdateClientCheckTest, SecondInstallOnTheSameOtaRefused) {
   EXPECT_TRUE(other.status_has_error());
   run_scheduler();
   EXPECT_EQ(ota.states, (std::vector<ota::OTAState>{ota::OTA_STARTED, ota::OTA_ERROR}));
+}
+
+// An install that an OTA_STARTED listener begins is refused, not begun inside the first one
+TEST_F(HttpRequestUpdateClientCheckTest, InstallFromAnOtaStartedListenerRefused) {
+  this->connect_();
+  this->update_.set_ota_parent(&ota_parent);
+  this->update_.update();
+  this->answer_("2099.1.0");
+  HttpRequestUpdate other;
+  other.set_ota_parent(&ota_parent);
+  auto &ota = ota_parent_states();
+  ota.perform_on_start = &other;
+  this->update_.perform(false);
+  ota.perform_on_start = nullptr;
+  EXPECT_EQ(ota.states, std::vector<ota::OTAState>{ota::OTA_STARTED});
+  EXPECT_TRUE(other.status_has_error());
+  run_scheduler();
 }
 
 // With update_interval: never a new checker triggers no check
