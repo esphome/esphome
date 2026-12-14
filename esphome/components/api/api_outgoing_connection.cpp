@@ -8,6 +8,10 @@
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 
+#ifdef USE_ESP32
+#include "lwip/netif.h"
+#endif
+
 #include <cerrno>
 #include <cinttypes>
 #include <cstdint>
@@ -19,6 +23,12 @@ ESPHOME_LOG_TAG(TAG, "api.outgoing");
 
 #ifndef API_OUTGOING_CONNECTION_HOST
 static constexpr uint32_t OUTGOING_TARGET_PREF_HASH = 629847102UL;
+#endif
+
+#if !defined(API_OUTGOING_CONNECTION_HOST) && defined(USE_ESP32) && USE_NETWORK_IPV6
+// Replaces a link-local scope loaded from flash: lwIP numbers netifs as they
+// start, which can differ between boots, so it is resolved when dialing
+static constexpr uint8_t SCOPE_FROM_FLASH = UINT8_MAX;
 #endif
 
 #ifndef API_OUTGOING_CONNECTION_HOST
@@ -74,6 +84,13 @@ socklen_t OutgoingConnectionManager::target_sockaddr_(struct sockaddr_storage *a
     addr6->sin6_port = htons(API_OUTGOING_CONNECTION_PORT);
     memcpy(&addr6->sin6_addr, this->saved_.addr, sizeof(this->saved_.addr));
     addr6->sin6_scope_id = this->saved_.scope_id;
+#ifdef USE_ESP32
+    if (this->saved_.scope_id == SCOPE_FROM_FLASH) {
+      // A plain pointer read; the netif it names lives until reboot
+      struct netif *netif = netif_default;
+      addr6->sin6_scope_id = netif != nullptr ? netif_get_index(netif) : 0;
+    }
+#endif
     return sizeof(*addr6);
   }
 #endif
@@ -113,6 +130,11 @@ void OutgoingConnectionManager::setup() {
   // dump_config() prints whichever target this leaves in place
   if (this->target_pref_.load(&this->saved_) && this->target_sockaddr_(&addr) != 0) {
     this->host_persisted_ = true;
+#if defined(USE_ESP32) && USE_NETWORK_IPV6
+    if (this->saved_.family == AF_INET6 && this->saved_.scope_id != 0) {
+      this->saved_.scope_id = SCOPE_FROM_FLASH;
+    }
+#endif
   } else {
     // Never saved, failed its size or CRC check, or holds an unknown family
     this->saved_ = {};
