@@ -83,10 +83,14 @@ void OpenThreadComponent::on_state_changed(otChangedFlags flags, void *context) 
     otInstance *instance = self->get_openthread_instance_();
     otDeviceRole role = otThreadGetDeviceRole(instance);
     const bool connected = role >= OT_DEVICE_ROLE_CHILD;
+#ifdef USE_OPENTHREAD_CONNECT_STATE_LISTENERS
     if (self->connected_.exchange(connected) != connected) {
-      for (auto *listener : self->connect_state_listeners_)
-        listener->on_openthread_connect_state(connected);
+      for (auto &cb : self->connect_state_callbacks_)
+        cb.invoke(connected);
     }
+#else
+    self->connected_ = connected;
+#endif
   }
 }
 

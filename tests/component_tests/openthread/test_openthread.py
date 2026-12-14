@@ -5,7 +5,6 @@ from typing import Any
 
 import pytest
 
-import esphome.codegen as cg
 from esphome.components.const import CONF_BORDER_ROUTER, CONF_DEVICE_TYPE
 from esphome.components.esp32 import (
     VARIANT_ESP32C5,
@@ -28,16 +27,14 @@ from esphome.components.openthread import (
     _RCP_SCHEMA,
     BORDER_ROUTER_SDKCONFIG_OPTIONS,
     CONFIG_SCHEMA,
-    DOMAIN,
     MTD_POLL_PERIOD_OPTIONS,
     POLL_PERIOD_ACTION_SCHEMA,
     RCP_BORDER_ROUTER_VARIANTS,
-    OpenThreadComponent,
     _final_validate,
     _validate,
     _validate_border_router,
     _validate_platform,
-    register_connect_state_listener,
+    request_connect_state_listener,
 )
 from esphome.components.openthread.const import (
     CONF_BACKBONE,
@@ -65,7 +62,7 @@ from esphome.const import (
     KEY_FRAMEWORK_VERSION,
     PlatformFramework,
 )
-from esphome.core import CORE, ID
+from esphome.core import CORE
 import esphome.final_validate as fv
 from esphome.types import ConfigType
 from tests.component_tests.helpers import get_define_value
@@ -129,21 +126,21 @@ def _run_final_validation(
         fv.full_config.reset(token)
 
 
-def test_connect_state_listeners_size_the_list() -> None:
-    ot_id = ID("ot", type=OpenThreadComponent)
-    CORE.config = {DOMAIN: {CONF_ID: ot_id}}
-    CORE.register_variable(ot_id, cg.MockObj("ot"))
-    CORE.add_job(register_connect_state_listener, cg.MockObj("a"))
-    CORE.add_job(register_connect_state_listener, cg.MockObj("b"))
+def test_connect_state_listener_slots_are_counted() -> None:
+    request_connect_state_listener()
+    request_connect_state_listener()
     CORE.flush_tasks()
-    assert get_define_value("OPENTHREAD_CONNECT_STATE_LISTENER_COUNT") == "2"
+    assert "USE_OPENTHREAD_CONNECT_STATE_LISTENERS" in {d.name for d in CORE.defines}
+    assert get_define_value("ESPHOME_OPENTHREAD_CONNECT_STATE_MAX_LISTENERS") == "2"
 
 
-def test_no_connect_state_listener_emits_zero(
+def test_no_connect_state_listener_emits_no_defines(
     generate_main: Callable[[str | Path], str],
 ) -> None:
     generate_main(CONFIG_DIR / "no_custom_header.yaml")
-    assert get_define_value("OPENTHREAD_CONNECT_STATE_LISTENER_COUNT") == "0"
+    names = {d.name for d in CORE.defines}
+    assert "USE_OPENTHREAD_CONNECT_STATE_LISTENERS" not in names
+    assert "ESPHOME_OPENTHREAD_CONNECT_STATE_MAX_LISTENERS" not in names
 
 
 def test_plain_openthread_uses_the_srp_client(
