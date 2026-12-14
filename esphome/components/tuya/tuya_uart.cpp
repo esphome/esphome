@@ -928,7 +928,7 @@ void TuyaUART::process_command_queue_() {
   if (this->handling_frame_)
     return;
 #ifdef USE_TUYA_WEATHER
-  if (this->weather_tx_active_ && !(this->weather_tx_stalled_ && this->parent_->available_for_write() == 0)) {
+  if (this->weather_tx_active_ && (!this->weather_tx_stalled_ || this->parent_->available_for_write() != 0)) {
     this->continue_weather_tx_();
     return;
   }
