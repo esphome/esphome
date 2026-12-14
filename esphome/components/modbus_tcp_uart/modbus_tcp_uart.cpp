@@ -12,14 +12,8 @@ namespace esphome::modbus_tcp_uart {
 
 ESPHOME_LOG_TAG(TAG, "modbus_tcp_uart");
 
-void ModbusTcpUart::note_drop_(const LogString *message) {
-  if (this->drop_log_.allow(App.get_loop_component_start_time())) {
-    ESP_LOGW(TAG, "%s", LOG_STR_ARG(message));
-  }
-}
-
-void ModbusTcpUart::note_fault_(const LogString *message) {
-  if (this->fault_log_.allow(App.get_loop_component_start_time())) {
+static void note(RateLimiter<DROP_LOG_INTERVAL_MS> &limit, const LogString *message) {
+  if (limit.allow(App.get_loop_component_start_time())) {
     ESP_LOGW(TAG, "%s", LOG_STR_ARG(message));
   }
 }
@@ -67,7 +61,7 @@ void ModbusTcpUart::loop() {
   // never holds a part of a frame that the next one would join.
   const size_t left = this->available();
   if (this->turn_ != this->parent_->turn() && left != 0 && left == this->rx_last_len_) {
-    this->note_drop_(LOG_STR("Connection changed, dropped an unread Modbus frame"));
+    note(this->drop_log_, LOG_STR("Connection changed, dropped an unread Modbus frame"));
     this->rx_.clear();
     if (this->server_) {
       this->txn_pending_ = false;
@@ -98,12 +92,12 @@ void ModbusTcpUart::write_array(const uint8_t *data, size_t len) {
   this->debug_tx_(data, len);
   // The new request is still buffered, so this write answers the previous one.
   if (this->server_ && this->available() != 0) {
-    this->note_drop_(LOG_STR("Reply to the previous request, dropped"));
+    note(this->drop_log_, LOG_STR("Reply to the previous request, dropped"));
     return;
   }
   // A held frame is replaced by the next write.
   if (this->tx_frame_len_ != 0) {
-    this->note_drop_(LOG_STR("Dropping a held Modbus frame"));
+    note(this->drop_log_, LOG_STR("Dropping a held Modbus frame"));
     this->consume_tx_(this->tx_frame_len_);
   }
   size_t frame_len = 0;
@@ -116,12 +110,12 @@ void ModbusTcpUart::write_array(const uint8_t *data, size_t len) {
       continues = take_rtu(this->tx_, this->tx_len_ + len, this->server_, &frame_len) == Take::TAKE_FRAME;
     }
     if (!fits || (!continues && take_rtu(data, len, this->server_, &frame_len) == Take::TAKE_FRAME)) {
-      this->note_drop_(LOG_STR("Part of a Modbus frame dropped"));
+      note(this->drop_log_, LOG_STR("Part of a Modbus frame dropped"));
       this->tx_len_ = 0;
     }
   }
   if (len > sizeof(this->tx_)) {
-    this->note_drop_(LOG_STR("Not a Modbus frame, dropped"));
+    note(this->drop_log_, LOG_STR("Not a Modbus frame, dropped"));
     return;
   }
   const size_t held = this->tx_len_;
@@ -140,12 +134,12 @@ void ModbusTcpUart::send_tx_(size_t held) {
       }
       if (take == Take::TAKE_BAD) {
         if (held == 0) {
-          this->note_drop_(LOG_STR("Not a Modbus frame, dropped"));
+          note(this->drop_log_, LOG_STR("Not a Modbus frame, dropped"));
           this->tx_len_ = 0;
           return;
         }
         // Not a frame with the earlier part: try the write alone.
-        this->note_drop_(LOG_STR("Part of a Modbus frame dropped"));
+        note(this->drop_log_, LOG_STR("Part of a Modbus frame dropped"));
         this->consume_tx_(held);
         held = 0;
         continue;
@@ -196,14 +190,14 @@ void ModbusTcpUart::read_parent_() {
         // [TCP 4.4.2.2] discards only the bad frame. A usable length says where it ends.
         if (used == 0) {
           // No frame boundary left in the stream, so the connection is closed; the client opens a new one.
-          this->note_fault_(LOG_STR("Invalid MBAP length, closing the connection"));
+          note(this->fault_log_, LOG_STR("Invalid MBAP length, closing the connection"));
           this->parent_->consume(unread.size());
           this->parent_->close_turn();
           return;
         }
         used = used <= left ? used : 0;
         if (used != 0) {
-          this->note_drop_(LOG_STR("Invalid MBAP protocol id, frame skipped"));
+          note(this->drop_log_, LOG_STR("Invalid MBAP protocol id, frame skipped"));
         }
         break;
       }
@@ -220,7 +214,7 @@ void ModbusTcpUart::read_parent_() {
             break;
           }
           if (busy) {
-            this->note_drop_(LOG_STR("Unanswered request replaced"));
+            note(this->drop_log_, LOG_STR("Unanswered request replaced"));
             this->rx_.clear();
             this->clear_tx_();
             this->txn_pending_ = false;
@@ -246,7 +240,7 @@ void ModbusTcpUart::read_parent_() {
           }
           if (!this->inject_rtu_(frame.unit, frame.pdu, frame.pdu_len)) {
             this->txn_pending_ = false;
-            this->note_fault_(LOG_STR("RX buffer full, dropped the request"));
+            note(this->fault_log_, LOG_STR("RX buffer full, dropped the request"));
           } else if (this->txn_pending_) {
             // The reply goes to this connection, so the turn stays with it.
             this->parent_->hold_turn();
@@ -262,7 +256,7 @@ void ModbusTcpUart::read_parent_() {
         // [TCP 4.4.1.3] The client discards the response's unit. The hub expects the address it asked.
         this->txn_pending_ = false;
         if (!this->inject_rtu_(this->unit_, frame.pdu, frame.pdu_len)) {
-          this->note_fault_(LOG_STR("RX buffer full, dropped the response"));
+          note(this->fault_log_, LOG_STR("RX buffer full, dropped the response"));
         }
         break;
       }
@@ -305,7 +299,7 @@ bool ModbusTcpUart::reply_exception_(const Mbap &request, uint8_t code) {
 
 void ModbusTcpUart::send_rtu_as_mbap_() {
   if (!this->is_connected()) {
-    this->note_drop_(LOG_STR("Not connected, dropped the Modbus frame"));
+    note(this->drop_log_, LOG_STR("Not connected, dropped the Modbus frame"));
     this->clear_tx_();
     if (this->server_) {
       this->txn_pending_ = false;
@@ -316,12 +310,12 @@ void ModbusTcpUart::send_rtu_as_mbap_() {
   if (this->server_) {
     // A late reply to an earlier request, or one from another unit, must not take this request's id.
     if (!this->txn_pending_ || this->tx_[0] != this->unit_ || (this->tx_[1] & ~EXCEPTION_FLAG) != this->function_) {
-      this->note_drop_(LOG_STR("Reply without a matching request, dropped"));
+      note(this->drop_log_, LOG_STR("Reply without a matching request, dropped"));
       this->consume_tx_(this->tx_frame_len_);
       return;
     }
     if (this->turn_ != this->parent_->turn()) {
-      this->note_drop_(LOG_STR("Reply to a request from a connection that lost its turn, dropped"));
+      note(this->drop_log_, LOG_STR("Reply to a request from a connection that lost its turn, dropped"));
       this->consume_tx_(this->tx_frame_len_);
       this->txn_pending_ = false;
       return;
@@ -360,7 +354,7 @@ void ModbusTcpUart::send_rtu_as_mbap_() {
   uart::UARTFlushResult sent = this->parent_->flush();
   // TIMEOUT: still queued on a link that is up.
   if (sent == uart::UARTFlushResult::UART_FLUSH_RESULT_FAILED) {
-    this->note_fault_(LOG_STR("Send failed"));
+    note(this->fault_log_, LOG_STR("Send failed"));
     if (!this->server_) {
       this->txn_pending_ = false;
     }

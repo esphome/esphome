@@ -49,13 +49,11 @@ class ModbusTcpUart : public uart::VirtualUARTComponent<RTU_MAX_SIZE>, public Co
   // Answers the request with an exception PDU, for a request no device on the hub can answer.
   bool reply_exception_(const Mbap &request, uint8_t code);
   bool inject_rtu_(uint8_t unit, const uint8_t *pdu, size_t pdu_len);
-  // Expected drops (stale or stray frames) and faults (failed sends, a full buffer, a bad length) have their own rate
-  // limit, so frequent expected drops never hide a fault.
-  void note_drop_(const LogString *message);
-  void note_fault_(const LogString *message);
 
   tcp_uart::TcpUart *parent_;
   const uint8_t *units_{nullptr};
+  // Expected drops (stale or stray frames) and faults (failed sends, a full buffer, a bad length) have their own rate
+  // limit, so frequent expected drops never hide a fault.
   RateLimiter<DROP_LOG_INTERVAL_MS> drop_log_;
   RateLimiter<DROP_LOG_INTERVAL_MS> fault_log_;
   // Server: how long the next request waits for the reply.
