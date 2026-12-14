@@ -45,6 +45,12 @@ class ModbusTcpUart : public uart::VirtualUARTComponent<RTU_MAX_SIZE>, public Co
   void consume_tx_(size_t len);
   void clear_tx_();
   void release_turn_();
+  // Server: the open request gets no reply.
+  void end_server_request_() {
+    if (this->server_) {
+      this->txn_pending_ = false;
+    }
+  }
   bool serves_unit_(uint8_t unit) const;
   // Answers the request with an exception PDU, for a request no device on the hub can answer.
   bool reply_exception_(const Mbap &request, uint8_t code);

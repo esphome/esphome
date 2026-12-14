@@ -61,9 +61,7 @@ void ModbusTcpUart::loop() {
   if (this->turn_ != this->parent_->turn() && left != 0 && left == this->rx_last_len_) {
     note(this->drop_log_, LOG_STR("Connection changed, dropped an unread Modbus frame"));
     this->rx_.clear();
-    if (this->server_) {
-      this->txn_pending_ = false;
-    }
+    this->end_server_request_();
   }
   if (this->tx_frame_len_ != 0) {
     this->send_tx_(0);
@@ -294,9 +292,7 @@ void ModbusTcpUart::send_rtu_as_mbap_() {
   if (!this->is_connected()) {
     note(this->drop_log_, LOG_STR("Not connected, dropped the Modbus frame"));
     this->clear_tx_();
-    if (this->server_) {
-      this->txn_pending_ = false;
-    }
+    this->end_server_request_();
     return;
   }
   uint16_t txn;
