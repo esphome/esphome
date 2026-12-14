@@ -301,8 +301,10 @@ void HttpRequestUpdate::fetch_() {
 #ifdef USE_ESP32
   this->task_result_ = result;
   if (xTaskCreate(HttpRequestUpdate::update_task, "update_task", 8192, result, 1, nullptr) != pdPASS) {
-    // Ends the check as a failed fetch does, so a pending install resumes the OTA listeners
-    result->error_str = LOG_STR("Failed to fetch manifest");
+    // Ends the check as a failed fetch does, so a pending install resumes the OTA listeners. The task's stack is what
+    // could not be allocated.
+    result->error_str = LOG_STR("Failed to allocate memory for manifest");
+    ESP_LOGE(TAG, "%s: %s", LOG_STR_ARG(result->error_str), result->source_url);
     this->apply_check_(result);
   }
 #else
@@ -383,11 +385,12 @@ void HttpRequestUpdate::update_task(void *params) {
 #ifdef USE_UPDATE_CLIENT_CHECK
             // With a checker connected the device downloads only after its check failed, which also cleared that
             // client's copy of the notes, so it keeps them
-            if (summary != nullptr)
+            if (summary != nullptr) {
 #else
-            if (result->keep_summary && summary != nullptr)
+            if (result->keep_summary && summary != nullptr) {
 #endif
               info->summary = summary;
+            }
             if (const char *release_url = ota[ESPHOME_F("release_url")].as<const char *>())
               info->release_url = release_url;
             return true;
@@ -457,9 +460,10 @@ void HttpRequestUpdate::apply_check_(TaskResult *result) {
   } else {
     this->apply_();
   }
-  // Then the listeners resume; the entity left INSTALLING above, so its own listener changes nothing
+  // Then the listeners resume, with OTA_ABORT when nothing newer was found, as no flash failed; the entity left
+  // INSTALLING above, so its own listener changes nothing
   if (install != Install::INSTALL_NONE)
-    this->ota_parent_->abort_flash();
+    this->ota_parent_->abort_flash(error != nullptr ? ota::OTA_ERROR : ota::OTA_ABORT);
 }
 
 bool HttpRequestUpdate::update_offered_() const {

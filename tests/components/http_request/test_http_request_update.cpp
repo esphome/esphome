@@ -926,7 +926,7 @@ TEST_F(HttpRequestUpdateClientCheckTest, InstallFetchFailureAborts) {
   EXPECT_TRUE(this->update_.status_has_error());
 }
 
-// A manifest without a newer version ends the install and shows the device's real state
+// A manifest without a newer version ends the install with OTA_ABORT and shows the device's real state
 TEST_F(HttpRequestUpdateClientCheckTest, InstallWithNothingNewerShowsTheRealState) {
   this->connect_();
   this->update_.set_ota_parent(&ota_parent);
@@ -940,7 +940,7 @@ TEST_F(HttpRequestUpdateClientCheckTest, InstallWithNothingNewerShowsTheRealStat
 #endif
   this->update_.perform(false);
   run_scheduler();
-  EXPECT_EQ(ota.states, (std::vector<ota::OTAState>{ota::OTA_STARTED, ota::OTA_ERROR}));
+  EXPECT_EQ(ota.states, (std::vector<ota::OTAState>{ota::OTA_STARTED, ota::OTA_ABORT}));  // no flash failed
   EXPECT_EQ(this->update_.state, update::UPDATE_STATE_NO_UPDATE);
   EXPECT_EQ(this->http_.fetches, 1);
 }

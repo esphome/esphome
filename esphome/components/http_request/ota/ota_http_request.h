@@ -48,11 +48,12 @@ class OtaHttpRequestComponent final : public ota::OTAComponent, public Parented<
 #endif
     return true;
   }
-  /// Ends an update begun with begin_flash() that will not flash
-  void abort_flash(uint8_t error = ota::OTA_RESPONSE_ERROR_UNKNOWN) {
+  /// Ends an update begun with begin_flash() that will not flash: OTA_ERROR when it failed, OTA_ABORT when there was
+  /// nothing to flash
+  void abort_flash(ota::OTAState state = ota::OTA_ERROR, uint8_t error = ota::OTA_RESPONSE_ERROR_UNKNOWN) {
 #ifdef USE_OTA_STATE_LISTENER
     this->started_ = false;
-    this->notify_state_(ota::OTA_ERROR, 0.0f, error);
+    this->notify_state_(state, 0.0f, error);
 #endif
   }
 
