@@ -260,7 +260,7 @@ class APIServer final : public Component
           continue;
         const size_t pos = it - subs.data();
         // Marked before the call, which may move the list
-        it->entity_id_len |= static_cast<uint16_t>(it->once) << 15;
+        it->entity_id_len |= static_cast<uint16_t>(it->once) * HomeAssistantStateSubscription::ENTITY_ID_LEN_DONE;
         it->callback.call(msg.state);
         // A callback may subscribe, which can move or grow the list
         subs = this->state_sub_list_(extra);
