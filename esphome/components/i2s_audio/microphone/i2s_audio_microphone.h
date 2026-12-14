@@ -39,14 +39,15 @@ class I2SAudioMicrophone final : public I2SAudioIn, public microphone::Microphon
 #ifdef USE_I2S_AUDIO_FULL_DUPLEX
   void build_full_duplex_config(i2s_std_config_t &std_cfg) override;
   void full_duplex_rx_enabling(i2s_chan_handle_t rx_handle, uint32_t dma_desc_num) override;
+  void full_duplex_rx_clock_changed(bool running) override;
 #endif
 
  protected:
   /// @brief Builds the standard (non-PDM) mode configuration from the configured settings.
   void build_std_config_(i2s_std_config_t &std_cfg) const;
 
-  /// @brief Starts the I2S driver. Updates the ``audio_stream_info_`` member variable with the current setttings.
-  /// @return True if succesful, false otherwise
+  /// @brief Starts the I2S driver. Updates the ``audio_stream_info_`` member variable with the current settings.
+  /// @return True if successful, false otherwise
   bool start_driver_();
 
   /// @brief Stops the I2S driver.
@@ -82,6 +83,10 @@ class I2SAudioMicrophone final : public I2SAudioIn, public microphone::Microphon
   portMUX_TYPE dma_lock_ = portMUX_INITIALIZER_UNLOCKED;
   uint32_t dma_bytes_received_{0};
   int64_t dma_receive_time_us_{0};
+#ifdef USE_I2S_AUDIO_FULL_DUPLEX
+  // Under dma_lock_: estimates at or before this point may cross a pause in the shared clocks.
+  int64_t dma_clock_resumed_us_{0};
+#endif
   // Buffers dropped from the driver's full queue since the channel was enabled, wrapping. The interrupt is its only
   // writer, so it needs no lock.
   std::atomic<uint32_t> dma_buffers_dropped_{0};

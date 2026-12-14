@@ -139,3 +139,76 @@ left-alone ones the odd numbers from 3 up; kick.py prints each left-alone connec
 and `judge.py` pairs those with the RESULT lines by time and passes when every one has `got=25/25`. A reset after
 the first connect fails the run. Retained switch commands fire `on_turn_on` only on the first connection, so
 `switches_on` is not judged.
+
+## Broker lookup at boot, no DNS server, broker restart and Wi-Fi drop (#22843, #22871)
+
+`scripts/mqtt/dns_boot/`: `common.yaml` logs `EV WIFI UP/DOWN`, `EV MQTT UP/DOWN reason=` and `EV MSG` (subscribed to
+`<name>/in`) with `millis()`, and drops Wi-Fi for 15 s every 120 s from 60 s. `e32.yaml` (ESP32, ESP-IDF) and
+`d1.yaml` (D1 mini) take the broker on the command line (`-s broker <hostname>`, an IP, or a `.invalid` name that
+never resolves); `nodns.yaml` is a package for a copy of either with a static address and `dns1: 0.0.0.0` (lwIP
+returns -6 at once). `mosq.conf` is the broker on port 18843. `boots.sh NAME YAML PORT BOOTS SECS [noflash|flash]
+[-s ...]` builds and uploads through `pio_build.sh` and takes BOOTS reset captures; `ana.py NAME` prints Wi-Fi up to
+MQTT up and the lookup errors per boot, `cad.py` the lookup cadence, `nan.py` the no DNS retry gaps and
+on_disconnect reasons, `drop.py` the events around each Wi-Fi drop. `rs.sh TAG NAME:PORT...` captures flashed boards,
+publishes to `<name>/in` every 2 s and restarts the broker 35 s in; `rsan.py rs-TAG-drv.txt CAPTURES` counts messages
+per connection.
+- A hostname from the router's DHCP names can move to another machine mid-run. Use a wildcard DNS name such as
+  `<ip-with-dashes>.sslip.io` for a broker hostname: the router forwards it and returns the private address.
+- lwIP caches the answer, so later lookups return at once without a `Resolved` line. Before #22843 every boot stalled
+  20 s on the lookup (`Error resolving -6`, then `Couldn't resolve`, one on_disconnect).
+- For timing in the first seconds after boot use a board that joins fast: a BW15 joins in about 1.1 s with a 64 hex
+  PSK and `fast_connect` (about 4 s with the passphrase); a BK7238 takes 7 to 20 s even then.
+- `interval:` fires once right at boot, so an `interval: 95s` reboot guard boot loops; use `on_boot` plus `delay`.
+- `mqtt:` is not available on RP2040 and RP2350.
+- A run script that stops a shared broker spoils every other run on it; give each concurrent run its own broker port.
+
+## Disconnect to automation latency on LibreTiny (#23104)
+
+`scripts/mqtt/disconnect_latency/latency-common.yaml` with `lat.hpp` adds a second AsyncMqttClient `onDisconnect`
+callback that stores `micros()`, so `on_disconnect` can log how long it waited for the main loop (`lat_us`), and
+the task each automation runs in (`ctx`). Drive disconnects from the broker side (TCP reset, close and
+refuse, close soon after CONNACK) and read the ONDISCONNECT lines; host serial timestamps are too coarse for this
+(pyserial reads with a 0.2 s timeout). On dev the automation runs inside the callback, before the hook, so
+`lat_us` reads 4294967295.
+
+## Receive queue: bursts, cut-off messages, max payload, order and forced disconnects (#23444, #23445, #23458)
+
+`scripts/mqtt/rx_queue/`: `common.yaml` (needs `-s broker <this machine>`; prefix = name) with the `hbm` component
+(heap low-water and largest block sampled inside callbacks, messages per loop pass `wbmax`, sequence check of
+`%08u|...` payloads on `<name>/b` as `sok/sgap/sgapn/sback/srst`, longest loop gap `wgap`; `HBM T` every 5 s and
+`rep`, `win`, `reboot`, `busy MS S`, `inject N`, `mqdis MS` on `<name>/cmd`) subscribes to bursts, retained topics,
+a cut topic, `big` and a copy-free `big2` subscriber, a 50 ms per message `slow` topic and functional cases (payload
+filter, JSON, mqtt_subscribe sensor and text_sensor, wildcard, a topic of the name plus 80 bytes). Board configs for
+the ESP8266, BK7238, BW15 and ESP32-S3 (ESP-IDF).
+Start `mosquitto -c "$PWD/mosq.conf" > mosq.log 2>&1` (port 18853) and `python3 mqproxy.py 0.0.0.0 18854 127.0.0.1 18853
+18855 proxy.log` from the kit directory, then `runmq.sh NAME YAML PORT esp|bk|bw|none STEPS [mq.py options]`.
+`mq.py` steps: `func`, `big`/`big2` (`--big` sizes), `cut2` (the proxy cuts a PUBLISH mid-payload; heap read from
+the periodic `HBM T` lines, which need no message), `seq` (stream and bursts while the loop spins), `burst1` (100 x
+64 B from a fresh boot), `ret` (300 retained on reconnect), `ovr` (201 byte topic, `inject` over max), `flood` (spin
+the loop while a flood arrives so allocations fail in the network context), `slow` (50 ms handlers, loop gap and
+Wi-Fi or MQTT drops).
+`ovr` needs `--inj-max` set to the config's `maxp` (8192 on the ESP8266, 65535 on the others). `mq.py` output and
+errors go to `NAME-mq.log`; it exits 1 when a step stops getting reports or reconnects (`RESULT STEP unresponsive`).
+`drop_logs` counts the queue's `Dropped` warnings (too many waiting, too long or out of memory).
+`dc.py` runs its own broker (`mosq.conf` moved to 18856) and forces disconnects: broker kill, proxy drop, client id
+takeover and `mqdis` (device-side disable), `--burst` with a burst in flight. `runmq.sh` cannot make that build; start
+a second proxy with `python3 mqproxy.py 0.0.0.0 18857 127.0.0.1 18856 18858 proxy-dc.log`, build and upload with
+`../../pio_build.sh compile|upload NAME YAML [PORT] -s broker H -s broker_port 18857`, start `serial_capture.py` into
+`run-NAME.txt`, then run `dc.py H NAME run-NAME.txt dc-NAME.txt N MODES`.
+- On the ESP8266 and BK7238 the out-of-memory resets under bursts came from the automations (the YAML `x` copy,
+  script and delay boxes, scheduler items), not from the receive queue; the queue's own failed allocation logs
+  `Dropped N messages: too many waiting, too long or out of memory`. A 65535 byte message needs about three copies
+  through a YAML on_message lambda taking `x` by value: test the queue with the copy-free subscriber.
+- Before #23444 (a scheduler defer per message) the ESP8266 delivered messages out of order under load (neighbours
+  swapped, `seq` shows `back=` > 0); the queue keeps them in order. LibreTiny was in order on both.
+- ESP8266 after the queue dropped messages for lack of memory: the heap can recover in total but stay fragmented
+  (largest block about 1 KB) and MQTT then never reconnects; dev aborts and recovers instead.
+- LibreTiny holds a cut-off partial message until the next message's first chunk arrives.
+- BW15: usage fault in `async_tcp` (LR `AsyncMqttClient::_onData`) under fast inflow while `loop()` is busy, on dev
+  too (`flood`, `seq`). ESP32-S3 ESP-IDF loses small messages in fast bursts on dev and with the PR alike. BW15
+  `parse_number` returns 0 for `abc`.
+- The ESP8266 AsyncMqttClient refuses topics over 128 bytes at config validation.
+- One proxy serves every board: use `drop PREFIX`, never a bare `drop`, or parallel runs lose their link. Do not edit
+  `runmq.sh` while a run uses it (bash reads the script as it goes); copy it for side runs.
+- The BK7238 flash link fails about one time in three; `runmq.sh` retries. BK7238 builds are
+  `ESPHOME_THREAD_MULTI_NO_ATOMICS`, BW15 `ESPHOME_THREAD_MULTI_ATOMICS`.

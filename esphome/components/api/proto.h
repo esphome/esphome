@@ -719,6 +719,8 @@ class DumpBuffer {
 
   const char *c_str() const { return buf_; }
   size_t size() const { return pos_; }
+  /// True once no more text fits; the dump helpers skip formatting then
+  bool full() const { return pos_ >= CAPACITY - 1; }
 
   /// Get writable buffer pointer for use with buf_append_printf
   char *data() { return buf_; }
@@ -726,11 +728,7 @@ class DumpBuffer {
   size_t pos() const { return pos_; }
   /// Update position after buf_append_printf call
   void set_pos(size_t pos) {
-    if (pos >= CAPACITY) {
-      pos_ = CAPACITY - 1;
-    } else {
-      pos_ = pos;
-    }
+    pos_ = pos >= CAPACITY ? CAPACITY - 1 : pos;
     buf_[pos_] = '\0';
   }
 

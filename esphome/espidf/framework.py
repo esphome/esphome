@@ -19,7 +19,7 @@ from esphome.build_helpers.ccache import (
 )
 from esphome.build_helpers.pch import ccache_pch_env
 from esphome.build_helpers.tools_cache import IDF_TOOLS_CACHE, tools_cache_path
-from esphome.core import CORE, Version
+from esphome.core import Version, core_data_accessor
 from esphome.framework_helpers import (
     PathType,
     create_venv,
@@ -54,10 +54,7 @@ class _FrameworkCache:
     )
 
 
-def _cache() -> _FrameworkCache:
-    if DOMAIN not in CORE.data:
-        CORE.data[DOMAIN] = _FrameworkCache()
-    return CORE.data[DOMAIN]
+_cache = core_data_accessor(DOMAIN, _FrameworkCache)
 
 
 ESPHOME_STAMP_FILE = ".esphome.stamp.json"

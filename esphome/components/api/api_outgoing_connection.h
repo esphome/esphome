@@ -83,7 +83,7 @@ class OutgoingConnectionManager {
 #ifndef API_OUTGOING_CONNECTION_HOST
   // Write saved_ to flash, tracking success in host_persisted_
   bool persist_target_() {
-    this->host_persisted_ = this->target_pref_.save(&this->saved_) && global_preferences->sync();
+    this->host_persisted_ = this->target_pref_.save(&this->saved_) && this->target_pref_.sync();
     return this->host_persisted_;
   }
   /// Format the remembered target for a log line; empty when there is none

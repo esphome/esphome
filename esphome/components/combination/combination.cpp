@@ -3,13 +3,13 @@
 #include "esphome/core/log.h"
 #include "esphome/core/hal.h"
 
+#include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace esphome::combination {
 
 ESPHOME_LOG_TAG(TAG, "combination");
-
-static constexpr uint32_t NEW_VALUE_DEFER_ID = 0;
 
 void CombinationComponent::log_config_(const LogString *combo_type) {
   LOG_SENSOR("", "Combination Sensor:", this);
@@ -17,14 +17,17 @@ void CombinationComponent::log_config_(const LogString *combo_type) {
   this->log_source_sensors();
 }
 
-void CombinationNoParameterComponent::add_source(Sensor *sensor) { this->sensors_.emplace_back(sensor); }
+void CombinationNoParameterComponent::add_source(Sensor *sensor) { this->sensors_.push_back(sensor); }
 
-void CombinationOneParameterComponent::add_source(Sensor *sensor, std::function<float(float)> const &compute) {
-  this->sensor_sources_.push_back({sensor, compute, this});
-}
-
-void CombinationOneParameterComponent::add_source(Sensor *sensor, float value) {
-  this->add_source(sensor, std::function<float(float)>{[value](float x) -> float { return value; }});
+void CombinationNoParameterComponent::finite_min_max_(float &min_value, float &max_value) const {
+  min_value = std::numeric_limits<float>::infinity();
+  max_value = -std::numeric_limits<float>::infinity();
+  for (const auto &sensor : this->sensors_) {
+    if (std::isfinite(sensor->state)) {
+      min_value = std::min(min_value, sensor->state);
+      max_value = std::max(max_value, sensor->state);
+    }
+  }
 }
 
 void CombinationNoParameterComponent::log_source_sensors() {
@@ -42,13 +45,13 @@ void CombinationOneParameterComponent::log_source_sensors() {
 }
 
 void CombinationNoParameterComponent::setup() {
-  for (const auto &sensor : this->sensors_) {
-    // All sensor updates are deferred until the next loop. This avoids publishing the combined sensor's result
-    // repeatedly in the same loop if multiple source senors update.
-    sensor->add_on_state_callback([this](float value) -> void {
-      this->defer(NEW_VALUE_DEFER_ID, [this, value]() { this->handle_new_value(value); });
-    });
-  }
+  for (const auto &sensor : this->sensors_)
+    defer_on_update(this, sensor);
+}
+
+void DeferredOneParameterComponent::setup() {
+  for (const auto &source : this->sensor_sources_)
+    defer_on_update(this, source.sensor);
 }
 
 void KalmanCombinationComponent::dump_config() {
@@ -65,7 +68,7 @@ void KalmanCombinationComponent::setup() {
     // [&source] is safe: source refers to a FixedVector element that never reallocates,
     // so the reference remains valid for the component's lifetime.
     source.sensor->add_on_state_callback([&source](float x) -> void {
-      static_cast<KalmanCombinationComponent *>(source.parent)->correct_(x, source.compute(x));
+      static_cast<KalmanCombinationComponent *>(source.parent)->correct_(x, source.compute.value(x));
     });
   }
 }
@@ -114,16 +117,6 @@ void KalmanCombinationComponent::correct_(float value, float stddev) {
   PUBLISH_STATE(this->std_dev_sensor_, std::sqrt(var));
 }
 
-void LinearCombinationComponent::setup() {
-  for (auto &source : this->sensor_sources_) {
-    // All sensor updates are deferred until the next loop. This avoids publishing the combined sensor's result
-    // repeatedly in the same loop if multiple source senors update.
-    source.sensor->add_on_state_callback([this](float value) -> void {
-      this->defer(NEW_VALUE_DEFER_ID, [this, value]() { this->handle_new_value(value); });
-    });
-  }
-}
-
 void LinearCombinationComponent::handle_new_value(float value) {
   // Multiplies each sensor state by a configured coefficient and then sums
 
@@ -135,25 +128,52 @@ void LinearCombinationComponent::handle_new_value(float value) {
   for (const auto &source : this->sensor_sources_) {
     const float sensor_state = source.sensor->state;
     if (std::isfinite(sensor_state)) {
-      sum += sensor_state * source.compute(sensor_state);
+      sum += sensor_state * source.compute.value(sensor_state);
     }
   }
 
   this->publish_state(sum);
 };
 
+void WeightedMeanCombinationComponent::setup() {
+  DeferredOneParameterComponent::setup();
+  // Reads every source, so sources that published before setup give a value at boot (linear keeps dev's behaviour)
+  for (const auto &source : this->sensor_sources_) {
+    if (std::isfinite(source.sensor->state)) {
+      this->defer(NEW_VALUE_DEFER_ID, [this]() { this->handle_new_value(NAN); });
+      return;
+    }
+  }
+}
+
+void WeightedMeanCombinationComponent::handle_new_value(float) {
+  // Recomputes from every source's state, so a source that became NaN drops out
+  float weighted_sum = 0.0f;
+  float weight_sum = 0.0f;
+
+  for (const auto &source : this->sensor_sources_) {
+    const float sensor_state = source.sensor->state;
+    if (!std::isfinite(sensor_state))
+      continue;
+
+    const float weight = source.compute.value(sensor_state);
+    if (!std::isfinite(weight) || weight <= 0.0f)
+      continue;
+
+    weighted_sum += sensor_state * weight;
+    weight_sum += weight;
+  }
+
+  this->publish_state(weight_sum > 0.0f ? weighted_sum / weight_sum : NAN);
+}
+
 void MaximumCombinationComponent::handle_new_value(float value) {
   if (!std::isfinite(value))
     return;
 
-  float max_value = (-1) * std::numeric_limits<float>::infinity();  // note x = max(x, -infinity)
-
-  for (const auto &sensor : this->sensors_) {
-    if (std::isfinite(sensor->state)) {
-      max_value = std::max(max_value, sensor->state);
-    }
-  }
-
+  float min_value = NAN;
+  float max_value = NAN;
+  this->finite_min_max_(min_value, max_value);
   this->publish_state(max_value);
 }
 
@@ -186,15 +206,16 @@ void MedianCombinationComponent::handle_new_value(float value) {
   if (!std::isfinite(value))
     return;
 
-  std::vector<float> sensor_states;
+  SmallBufferWithHeapFallback<8, float> buffer(this->sensors_.size());
+  float *sensor_states = buffer.get();
+  size_t sensor_states_size = 0;
   for (const auto &sensor : this->sensors_) {
     if (std::isfinite(sensor->state)) {
-      sensor_states.push_back(sensor->state);
+      sensor_states[sensor_states_size++] = sensor->state;
     }
   }
 
-  sort(sensor_states.begin(), sensor_states.end());
-  size_t sensor_states_size = sensor_states.size();
+  std::sort(sensor_states, sensor_states + sensor_states_size);
 
   float median = NAN;
 
@@ -215,41 +236,23 @@ void MinimumCombinationComponent::handle_new_value(float value) {
   if (!std::isfinite(value))
     return;
 
-  float min_value = std::numeric_limits<float>::infinity();  // note x = min(x, infinity)
-
-  for (const auto &sensor : this->sensors_) {
-    if (std::isfinite(sensor->state)) {
-      min_value = std::min(min_value, sensor->state);
-    }
-  }
-
+  float min_value = NAN;
+  float max_value = NAN;
+  this->finite_min_max_(min_value, max_value);
   this->publish_state(min_value);
 }
 
 void MostRecentCombinationComponent::handle_new_value(float value) { this->publish_state(value); }
 
 void RangeCombinationComponent::handle_new_value(float value) {
-  // Sorts sensor states then takes difference between largest and smallest states
-
+  // Difference between the largest and smallest states
   if (!std::isfinite(value))
     return;
 
-  std::vector<float> sensor_states;
-  for (const auto &sensor : this->sensors_) {
-    if (std::isfinite(sensor->state)) {
-      sensor_states.push_back(sensor->state);
-    }
-  }
-
-  if (sensor_states.empty()) {
-    this->publish_state(NAN);
-    return;
-  }
-
-  sort(sensor_states.begin(), sensor_states.end());
-
-  float range = sensor_states.back() - sensor_states.front();
-  this->publish_state(range);
+  float min_value = NAN;
+  float max_value = NAN;
+  this->finite_min_max_(min_value, max_value);
+  this->publish_state(min_value <= max_value ? max_value - min_value : NAN);
 }
 
 void SumCombinationComponent::handle_new_value(float value) {

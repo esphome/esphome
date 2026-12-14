@@ -70,6 +70,7 @@ TEST(StringRefNullEmpty, BehavesAsEmptyString) {
   EXPECT_TRUE(null_empty.empty());
   EXPECT_EQ(null_empty.size(), 0u);
   EXPECT_EQ(null_empty.c_str(), nullptr);
+  EXPECT_EQ(null_empty.data(), nullptr);
   EXPECT_EQ(null_empty.byte(), nullptr);
   EXPECT_TRUE(null_empty == empty);
   EXPECT_FALSE(null_empty < empty);
@@ -192,6 +193,31 @@ TEST(StringRefFind, LiteralMatchesStdStringForEmptyNeedle) {
   const StringRef ref("abc", 3);
   EXPECT_EQ(ref.find("", 3), std::string("abc").find("", 3));
   EXPECT_EQ(ref.find("", 4), std::string::npos);
+}
+
+TEST(StringRefAccessors, DataPointsAtTheViewedBytes) {
+  const char text[] = "hello world";
+  const StringRef ref(text + 6, 5);
+  EXPECT_EQ(ref.data(), text + 6);
+  EXPECT_EQ(ref.data(), ref.c_str());
+  EXPECT_EQ(std::string(ref.data(), ref.size()), "world");
+}
+
+TEST(StringRefAccessors, FrontAndBackStayWithinLength) {
+  // The view ends before the buffer does, so back() must not read past it
+  const StringRef ref("abcdef", 3);
+  EXPECT_EQ(ref.front(), 'a');
+  EXPECT_EQ(ref.back(), 'c');
+  const StringRef single("x", 1);
+  EXPECT_EQ(single.front(), 'x');
+  EXPECT_EQ(single.back(), 'x');
+}
+
+TEST(StringRefAccessors, UsableInConstantExpressions) {
+  static constexpr StringRef REF = StringRef::from_lit("abc");
+  static_assert(REF.data()[1] == 'b');
+  static_assert(REF.front() == 'a');
+  static_assert(REF.back() == 'c');
 }
 
 }  // namespace esphome::core::testing

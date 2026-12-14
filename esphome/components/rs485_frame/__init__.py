@@ -3,6 +3,7 @@ from dataclasses import dataclass, field
 from esphome import automation
 import esphome.codegen as cg
 from esphome.components import uart
+from esphome.components.const import CONF_ON_FRAME
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_DELAY,
@@ -12,7 +13,7 @@ from esphome.const import (
     CONF_PAYLOAD,
     CONF_TYPE,
 )
-from esphome.core import CORE, ID, HexInt, Lambda
+from esphome.core import ID, HexInt, Lambda, core_data_accessor
 from esphome.schema_extractors import SCHEMA_EXTRACT, schema_extractor
 from esphome.types import ConfigType
 
@@ -30,8 +31,7 @@ class RS485FrameData:
     send_frames: list[tuple[ID, int]] = field(default_factory=list)
 
 
-def _data() -> RS485FrameData:
-    return CORE.data.setdefault(DOMAIN, RS485FrameData())
+_data = core_data_accessor(DOMAIN, RS485FrameData)
 
 
 rs485_frame_ns = cg.esphome_ns.namespace("rs485_frame")
@@ -58,7 +58,6 @@ CONF_GATE = "gate"
 CONF_MAX_FRAME_LENGTH = "max_frame_length"
 CONF_MAX_QUEUE_SIZE = "max_queue_size"
 CONF_MIN_SILENCE = "min_silence"
-CONF_ON_FRAME = "on_frame"
 CONF_POSTAMBLE = "postamble"
 CONF_PREAMBLE = "preamble"
 CONF_QUEUE_POLICY = "queue_policy"
@@ -83,7 +82,6 @@ QUEUE_POLICIES = QueuePolicy.options("replace_latest", "fifo", prefix="QUEUE_")
 TX_GATE_MODES = TxGateMode.options(
     "frame_trigger", "idle_gap", "fixed_delay", prefix="TX_GATE_"
 )
-_BYTE_SPAN = cg.std_span.template(cg.uint8.operator("const"))
 
 MAX_COMMAND_VALUES = 8
 # Must agree with MAX_FRAME_TYPE_LEN in rs485_frame.h, which sizes a stack buffer.
@@ -193,9 +191,9 @@ CRC_SCHEMA = cv.Schema(
 
 # Upper bound for every bus timing.
 MAX_BUS_TIME_MS = 10000
-_BUS_TIME = cv.All(
+_BUS_TIME = cv.time_period_range(
     cv.positive_time_period_milliseconds,
-    cv.Range(max=cv.TimePeriod(milliseconds=MAX_BUS_TIME_MS)),
+    max=cv.TimePeriod(milliseconds=MAX_BUS_TIME_MS),
 )
 
 _GATE_DELAY = {cv.Optional(CONF_DELAY, default="0ms"): _BUS_TIME}
@@ -350,9 +348,9 @@ async def to_code(config: ConfigType) -> None:
         await automation.build_callback_automation(
             var,
             "add_on_frame_callback",
-            [(_BYTE_SPAN, "payload")],
+            [(cg.byte_span, "payload")],
             conf,
-            params=[(_BYTE_SPAN, "payload")],
+            params=[(cg.byte_span, "payload")],
             when=" || ".join(checks) or None,
         )
 
@@ -361,7 +359,7 @@ def _progmem_span(config: ConfigType, value: list[int]) -> str:
     if not value:
         return "{}"
     table = automation.progmem_bytes(f"{config[CONF_ID]}_send", value)
-    return str(_BYTE_SPAN(table, len(value)))
+    return str(cg.byte_span(table, len(value)))
 
 
 def _validate_send_frame(config: ConfigType) -> ConfigType:
@@ -371,7 +369,7 @@ def _validate_send_frame(config: ConfigType) -> ConfigType:
     return config
 
 
-def _final_validate(config: ConfigType) -> ConfigType:
+def _final_validate(config: ConfigType) -> None:
     # Each hub needs its UART's RX pin to itself, and its TX pin unless sniffer_only.
     uart.final_validate_device_schema(
         f"rs485_frame {config[CONF_ID].id}",
@@ -383,7 +381,6 @@ def _final_validate(config: ConfigType) -> ConfigType:
             check_frame_length(
                 "rs485_frame.send_frame", length, config[CONF_MAX_FRAME_LENGTH]
             )
-    return config
 
 
 FINAL_VALIDATE_SCHEMA = _final_validate

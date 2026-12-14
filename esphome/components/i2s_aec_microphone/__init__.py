@@ -140,7 +140,10 @@ FINAL_VALIDATE_SCHEMA = cv.All(
 
 
 async def to_code(config: ConfigType) -> None:
-    esp32.add_idf_component(name="espressif/esp-sr", ref="2.5.5")
+    # ESP-SR 2.5.5 still expects the kernel registration script removed in ESP-DL 3.3.16.
+    # ESP-DL 3.3.16 includes the integer types header needed with ESP-IDF 6.1.
+    esp32.add_idf_component(name="espressif/esp-sr", ref="2.5.4")
+    esp32.add_idf_component(name="espressif/esp-dl", ref="3.3.16")
     if config[CONF_FAST_REFERENCE_DECIMATION]:
         esp32.add_idf_component(name="espressif/esp-dsp", ref="~1.8.0")
         cg.add_define("USE_DSP_DECIMATOR")

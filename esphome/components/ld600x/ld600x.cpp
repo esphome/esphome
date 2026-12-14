@@ -99,10 +99,8 @@ static_assert(CMD_AUTO_INTERFERENCE == 1 && CMD_RESET_UNATTENDED == ControlComma
               "ControlCommandNames is indexed by command - 1");
 
 static const LogString *control_command_name(uint32_t command) {
-  // Range checked in 32 bits: get_log_str takes a uint8_t index; command 0 wraps and falls back too
-  const uint32_t idx = command - 1;
-  return ControlCommandNames::get_log_str(idx < ControlCommandNames::COUNT ? idx : ControlCommandNames::LAST_INDEX,
-                                          ControlCommandNames::LAST_INDEX);
+  // Command 0 wraps to a huge index and falls back too
+  return ControlCommandNames::get_log_str(command - 1);
 }
 
 static const LogString *frame_type_name(uint16_t type) {
@@ -193,7 +191,7 @@ void LD600XComponent::setup() {
     }
 #endif
 #ifdef USE_BINARY_SENSOR
-    want_target_stream = want_target_stream || this->presence_binary_sensor_ != nullptr;
+    want_target_stream = want_target_stream || this->target_binary_sensor_ != nullptr;
     if (!want_target_stream) {
       for (auto *sensor : this->target_presence_) {
         if (sensor != nullptr) {
@@ -249,7 +247,7 @@ void LD600XComponent::setup() {
     if (this->trigger_speed_select_ != nullptr) {
       this->send_control_command_(CMD_GET_TRIGGER);
     }
-    if (this->installation_select_ != nullptr) {
+    if (this->installation_mode_select_ != nullptr) {
       this->send_control_command_(CMD_GET_INSTALLATION);
     }
 #endif
@@ -257,7 +255,7 @@ void LD600XComponent::setup() {
     if (this->z_min_number_ != nullptr || this->z_max_number_ != nullptr) {
       this->send_control_command_(CMD_GET_Z_RANGE);
     }
-    if (this->low_power_sleep_number_ != nullptr) {
+    if (this->low_power_sleep_time_number_ != nullptr) {
       this->send_control_command_(CMD_GET_LOW_POWER_SLEEP);
     }
     if (this->hold_delay_number_ != nullptr) {
@@ -350,7 +348,7 @@ void LD600XComponent::dump_config() {
 #endif
 #endif
 #ifdef USE_BINARY_SENSOR
-  LOG_BINARY_SENSOR("  ", "Presence", this->presence_binary_sensor_);
+  LOG_BINARY_SENSOR("  ", "Presence", this->target_binary_sensor_);
   for (uint8_t i = 0; i < LD600X_MAX_TARGETS; i++) {
     LOG_BINARY_SENSOR("  ", "Target Presence", this->target_presence_[i]);
   }
@@ -366,7 +364,7 @@ void LD600XComponent::dump_config() {
   LOG_NUMBER("  ", "Hold Delay", this->hold_delay_number_);
   LOG_NUMBER("  ", "Z Min", this->z_min_number_);
   LOG_NUMBER("  ", "Z Max", this->z_max_number_);
-  LOG_NUMBER("  ", "Low Power Sleep", this->low_power_sleep_number_);
+  LOG_NUMBER("  ", "Low Power Sleep", this->low_power_sleep_time_number_);
   LOG_NUMBER("  ", "Area X Min", this->area_x_min_number_);
   LOG_NUMBER("  ", "Area X Max", this->area_x_max_number_);
   LOG_NUMBER("  ", "Area Y Min", this->area_y_min_number_);
@@ -381,7 +379,7 @@ void LD600XComponent::dump_config() {
 #ifdef USE_SELECT
   LOG_SELECT("  ", "Sensitivity", this->sensitivity_select_);
   LOG_SELECT("  ", "Trigger Speed", this->trigger_speed_select_);
-  LOG_SELECT("  ", "Installation Mode", this->installation_select_);
+  LOG_SELECT("  ", "Installation Mode", this->installation_mode_select_);
   LOG_SELECT("  ", "Area ID", this->area_id_select_);
 #endif
   this->dump_model_config();
@@ -550,7 +548,7 @@ void LD600XComponent::handle_target_report_(const uint8_t *data, uint16_t len) {
   this->target_presence_any_ = (reported > 0);
 #ifdef USE_BINARY_SENSOR
   bool presence = this->target_presence_any_ || this->area_presence_any_;
-  PUBLISH_STATE(this->presence_binary_sensor_, presence);
+  PUBLISH_STATE(this->target_binary_sensor_, presence);
 #endif
   this->on_presence_update();
 
@@ -621,7 +619,7 @@ void LD600XComponent::handle_area_presence_(const uint8_t *data, uint16_t len) {
 
 #ifdef USE_BINARY_SENSOR
   bool presence = this->target_presence_any_ || this->area_presence_any_;
-  PUBLISH_STATE(this->presence_binary_sensor_, presence);
+  PUBLISH_STATE(this->target_binary_sensor_, presence);
 #endif
   this->on_presence_update();
 }
@@ -715,11 +713,11 @@ void LD600XComponent::handle_installation_report_(const uint8_t *data, uint16_t 
   if (len < 1)
     return;
 #ifdef USE_SELECT
-  if (this->installation_select_ == nullptr)
+  if (this->installation_mode_select_ == nullptr)
     return;
   uint8_t value = data[0];
   if (value <= 1) {
-    this->installation_select_->publish_state(value);
+    this->installation_mode_select_->publish_state(value);
   }
 #endif
 }
@@ -729,7 +727,7 @@ void LD600XComponent::handle_low_power_sleep_report_(const uint8_t *data, uint16
     return;
 #ifdef USE_NUMBER
   uint32_t sleep_ms = encode_value_le<uint32_t>(data);
-  this->publish_number_clamped_(this->low_power_sleep_number_, sleep_ms);
+  this->publish_number_clamped_(this->low_power_sleep_time_number_, sleep_ms);
 #endif
 }
 
@@ -1023,7 +1021,7 @@ void LD600XComponent::apply_area_config_() {
 bool LD600XComponent::set_number_value(number::Number *entity, float value) {
   if (entity == this->hold_delay_number_)
     return this->queue_u32_setting_(TYPE_SET_HOLD_DELAY, value);
-  if (entity == this->low_power_sleep_number_)
+  if (entity == this->low_power_sleep_time_number_)
     return this->queue_u32_setting_(TYPE_SET_LOW_POWER_SLEEP, value);
   // The z bounds and the area edits are kept here until both bounds or the apply button write them.
   if (entity == this->z_min_number_ || entity == this->z_max_number_) {
@@ -1065,7 +1063,7 @@ bool LD600XComponent::set_select_value(select::Select *entity, size_t index) {
     return index < 3 && this->send_control_command_(CMD_SENSITIVITY_LOW + index);
   if (entity == this->trigger_speed_select_)
     return index < 3 && this->send_control_command_(CMD_TRIGGER_SLOW + index);
-  if (entity == this->installation_select_)
+  if (entity == this->installation_mode_select_)
     return index < 2 && this->send_control_command_(CMD_INSTALL_TOP + index);
   // Only registered entities call this, so the last one needs no compare
   this->area_id_ = static_cast<uint8_t>(index);
@@ -1337,7 +1335,7 @@ void LD600XComponent::clear_area_presence_() {
     PUBLISH_STATE(this->area_presence_[i], false);
   }
   const bool presence = this->target_presence_any_ || this->area_presence_any_;
-  PUBLISH_STATE(this->presence_binary_sensor_, presence);
+  PUBLISH_STATE(this->target_binary_sensor_, presence);
 #endif
 }
 
@@ -1366,7 +1364,7 @@ void LD600XComponent::clear_target_state_() {
     this->target_presence_any_ = false;
 #ifdef USE_BINARY_SENSOR
     bool presence = this->target_presence_any_ || this->area_presence_any_;
-    PUBLISH_STATE(this->presence_binary_sensor_, presence);
+    PUBLISH_STATE(this->target_binary_sensor_, presence);
 #endif
     this->on_presence_update();
   }

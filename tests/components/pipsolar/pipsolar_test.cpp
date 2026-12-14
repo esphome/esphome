@@ -2,12 +2,14 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <string>
 #include <vector>
 
 #include "esphome/components/pipsolar/pipsolar.h"
 #include "esphome/components/uart/uart_component.h"
+#include "esphome/core/application.h"
 #include "esphome/core/helpers.h"
 
 namespace esphome::pipsolar::testing {
@@ -17,8 +19,9 @@ namespace {
 class MockUARTComponent : public uart::UARTComponent {
  public:
   std::vector<uint8_t> rx;
+  std::vector<uint8_t> tx;
 
-  void write_array(const uint8_t *data, size_t len) override {}
+  void write_array(const uint8_t *data, size_t len) override { this->tx.insert(this->tx.end(), data, data + len); }
   bool read_array(uint8_t *data, size_t len) override {
     if (this->rx.size() < len)
       return false;
@@ -51,8 +54,19 @@ std::vector<uint8_t> frame(const std::string &payload, bool corrupt_crc = false)
   return out;
 }
 
+// A PI17 answer: "^D", the three digit count of what follows the header, the payload, CRC and CR
+std::vector<uint8_t> pi17_frame(const std::string &payload) {
+  char header[6];
+  snprintf(header, sizeof(header), "^D%03u", static_cast<unsigned>(payload.size() + 3));
+  return frame(header + payload);
+}
+
+std::vector<uint8_t> bytes(const std::string &text) { return {text.begin(), text.end()}; }
+
 class PipsolarTest : public ::testing::Test {
  protected:
+  explicit PipsolarTest(Protocol protocol = PROTOCOL_PI30) : sut_(protocol) {}
+
   void SetUp() override { this->sut_.set_uart_parent(&this->uart_); }
 
   // Runs one poll of the single enabled command and decodes the answer
@@ -111,6 +125,54 @@ class PipsolarQpigsTest : public PipsolarTest {
 
   sensor::Sensor offset_;
 };
+
+class PipsolarPi17Test : public PipsolarTest {
+ protected:
+  PipsolarPi17Test() : PipsolarTest(PROTOCOL_PI17) {}
+};
+
+class PipsolarPi17GsTest : public PipsolarPi17Test {
+ protected:
+  void SetUp() override {
+    PipsolarTest::SetUp();
+    this->sut_.set_pv_voltage1(&this->pv_voltage1_);
+    this->sut_.set_pv_current2(&this->pv_current2_);
+    this->sut_.set_grid_frequency(&this->grid_frequency_);
+    this->sut_.set_inverter_heat_sink_temperature(&this->heat_sink_temperature_);
+    this->sut_.set_component_max_temp(&this->component_max_temp_);
+  }
+
+  sensor::Sensor pv_voltage1_;
+  sensor::Sensor pv_current2_;
+  sensor::Sensor grid_frequency_;
+  sensor::Sensor heat_sink_temperature_;
+  sensor::Sensor component_max_temp_;
+};
+
+class PipsolarPi17PsTest : public PipsolarPi17Test {
+ protected:
+  void SetUp() override {
+    PipsolarTest::SetUp();
+    this->sut_.set_pv_power1(&this->pv_power1_);
+    this->sut_.set_ac_input_total_active_power(&this->ac_input_total_active_power_);
+  }
+
+  sensor::Sensor pv_power1_;
+  sensor::Sensor ac_input_total_active_power_;
+};
+
+class PipsolarPi17EtTest : public PipsolarPi17Test {
+ protected:
+  void SetUp() override {
+    PipsolarTest::SetUp();
+    this->sut_.set_total_pv_generated_energy(&this->energy_);
+  }
+
+  sensor::Sensor energy_;
+};
+
+// Fields 1-4 PV, 11 grid frequency, 22 heat sink and 23 component temperature
+constexpr const char *GS_GOOD = "3501,3402,0512,0498,0,0,0,0,0,0,4998,0,0,0,0,0,0,0,0,0,0,0041,0052,000";
 
 class PipsolarQpiwsTest : public PipsolarTest {
  protected:
@@ -176,6 +238,203 @@ TEST_F(PipsolarQpiwsTest, MissingFaultCodePublishesUnknown) {
 TEST_F(PipsolarQpiwsTest, UnparseableFaultCodePublishesUnknown) {
   this->poll_(frame("(0000000000000000000000000000000xx0000"));
   EXPECT_FALSE(this->fault_code_.has_state());
+}
+
+TEST_F(PipsolarPi17GsTest, PollIsSentWithoutCrc) {
+  this->sut_.setup();
+  this->sut_.update();
+  this->sut_.loop();
+  EXPECT_EQ(this->uart_.tx, bytes("^P003GS\r"));
+}
+
+TEST_F(PipsolarPi17GsTest, FieldsPublishScaledValues) {
+  this->poll_(pi17_frame(GS_GOOD));
+  EXPECT_FLOAT_EQ(this->pv_voltage1_.state, 350.1f);
+  EXPECT_FLOAT_EQ(this->pv_current2_.state, 4.98f);
+  EXPECT_FLOAT_EQ(this->grid_frequency_.state, 49.98f);
+  EXPECT_FLOAT_EQ(this->heat_sink_temperature_.state, 41.0f);
+  EXPECT_FLOAT_EQ(this->component_max_temp_.state, 52.0f);
+}
+
+TEST_F(PipsolarPi17GsTest, ShortAnswerPublishesNanForMissingFields) {
+  this->poll_(pi17_frame("3501,3402"));
+  EXPECT_FLOAT_EQ(this->pv_voltage1_.state, 350.1f);
+  EXPECT_THAT(this->pv_current2_.state, ::testing::IsNan());
+  EXPECT_THAT(this->component_max_temp_.state, ::testing::IsNan());
+}
+
+TEST_F(PipsolarPi17GsTest, NakPublishesNan) {
+  this->poll_(frame("^0"));
+  EXPECT_TRUE(this->pv_voltage1_.has_state());
+  EXPECT_THAT(this->pv_voltage1_.state, ::testing::IsNan());
+}
+
+// A refused query waits for the next update
+TEST_F(PipsolarPi17GsTest, NakIsNotRetriedBeforeNextUpdate) {
+  this->poll_(frame("^0"));
+  this->uart_.tx.clear();
+  this->sut_.loop();
+  EXPECT_TRUE(this->uart_.tx.empty());
+  this->sut_.update();
+  this->sut_.loop();
+  EXPECT_EQ(this->uart_.tx, bytes("^P003GS\r"));
+}
+
+// The header promises more bytes than arrived
+TEST_F(PipsolarPi17GsTest, WrongLengthPublishesNan) {
+  this->poll_(frame(std::string("^D099") + GS_GOOD));
+  EXPECT_TRUE(this->pv_voltage1_.has_state());
+  EXPECT_THAT(this->pv_voltage1_.state, ::testing::IsNan());
+}
+
+TEST_F(PipsolarPi17PsTest, FieldsPublishValues) {
+  this->poll_(pi17_frame("01500,01400,,00000,00000,00000,02500,1"));
+  EXPECT_FLOAT_EQ(this->pv_power1_.state, 1500.0f);
+  EXPECT_FLOAT_EQ(this->ac_input_total_active_power_.state, 2500.0f);
+}
+
+// Answers captured from an inverter at night, headers included
+TEST_F(PipsolarPi17GsTest, CapturedAnswerDecodes) {
+  this->poll_(
+      frame("^D1100000,0000,0000,0000,0493,070,+00000,2316,2318,2320,4997,0000,0000,0000,0000,0000,0000,0000,,,,"
+            "032,033,000,0"));
+  EXPECT_FLOAT_EQ(this->pv_voltage1_.state, 0.0f);
+  EXPECT_FLOAT_EQ(this->grid_frequency_.state, 49.97f);
+  EXPECT_FLOAT_EQ(this->heat_sink_temperature_.state, 32.0f);
+  EXPECT_FLOAT_EQ(this->component_max_temp_.state, 33.0f);
+}
+
+// The third field is reserved and arrives empty; the fields after it must not shift
+TEST_F(PipsolarPi17PsTest, EmptyReservedFieldDoesNotShiftLaterFields) {
+  this->poll_(frame("^D10100000,00000,,+00001,+00002,+00003,+00006,0000,0000,0000,00000,0000,0000,0000,00000,000,0,0,0,"
+                    "0,0,0"));
+  EXPECT_FLOAT_EQ(this->pv_power1_.state, 0.0f);
+  EXPECT_FLOAT_EQ(this->ac_input_total_active_power_.state, 6.0f);
+}
+
+TEST_F(PipsolarPi17EtTest, EnergyPublishesWattHours) {
+  this->poll_(pi17_frame("00012345"));
+  EXPECT_FLOAT_EQ(this->energy_.state, 12345000.0f);
+}
+
+// A sleeping inverter answers 0
+TEST_F(PipsolarPi17EtTest, ZeroIsNotPublished) {
+  this->poll_(pi17_frame("00000000"));
+  EXPECT_FALSE(this->energy_.has_state());
+}
+
+TEST_F(PipsolarPi17Test, BmsInfoIsSentWithCrcAndNeedsNoAnswer) {
+  this->sut_.setup();
+  this->sut_.send_bms_info(52.2f, 78.0f, 56.0f, 54.0f, 45.0f, 42.0f, 100.0f, false, true, false);
+  this->sut_.loop();
+  std::string command = "^D054BMS0522,078,0,0000,0,0,0560,0540,0420,1,0,0450,1000";
+  ASSERT_EQ(command.size() + 3, 5u + 54u);
+  EXPECT_EQ(this->uart_.tx, frame(command));
+
+  // no answer is awaited, so the next command goes out on the next loop
+  this->uart_.tx.clear();
+  this->sut_.send_energy_meter_info(250.0f, 10000.0f);
+  this->sut_.loop();
+  EXPECT_EQ(this->uart_.tx, bytes("^S026EMINFO00000,10000,1,00250\r"));
+}
+
+// The raw CRC of this frame is 65 0D: the CR inside it would end the frame early
+TEST_F(PipsolarPi17Test, BmsInfoCrcSkipsReservedBytes) {
+  this->sut_.setup();
+  this->sut_.send_bms_info(52.2f, 18.0f, 56.0f, 54.0f, 45.0f, 42.0f, 100.0f, false, false, false);
+  this->sut_.loop();
+  std::string command = "^D054BMS0522,018,0,0000,0,0,0560,0540,0420,0,0,0450,1000";
+  ASSERT_EQ(crc16be(bytes(command).data(), command.size()), 0x650D);
+  EXPECT_EQ(this->uart_.tx, frame(command));
+}
+
+TEST_F(PipsolarPi17Test, EnergyMeterInfoWaitsForAck) {
+  this->sut_.setup();
+  this->sut_.send_energy_meter_info(-250.4f, 10000.0f);
+  this->sut_.loop();
+  this->sut_.send_energy_meter_info(10.0f, 10000.0f);
+  EXPECT_EQ(this->uart_.tx, bytes("^S026EMINFO00000,10000,0,00250\r"));
+
+  // the second command waits for the answer to the first
+  this->uart_.tx.clear();
+  this->sut_.loop();
+  EXPECT_TRUE(this->uart_.tx.empty());
+  std::vector<uint8_t> ack = frame("^1");
+  this->uart_.rx.insert(this->uart_.rx.end(), ack.begin(), ack.end());
+  this->sut_.loop();  // reads the answer
+  this->sut_.loop();  // checks it
+  this->sut_.loop();  // sends the next command
+  EXPECT_EQ(this->uart_.tx, bytes("^S026EMINFO00000,10000,1,00010\r"));
+}
+
+TEST_F(PipsolarPi17Test, NewEnergyMeterInfoReplacesWaitingOne) {
+  this->sut_.setup();
+  this->sut_.send_energy_meter_info(100.0f, 10000.0f);
+  this->sut_.loop();  // the first one is sent and awaits its answer
+  this->sut_.send_energy_meter_info(200.0f, 10000.0f);
+  this->sut_.send_energy_meter_info(300.0f, 10000.0f);
+  this->uart_.tx.clear();
+  std::vector<uint8_t> ack = frame("^1");
+  this->uart_.rx.insert(this->uart_.rx.end(), ack.begin(), ack.end());
+  this->sut_.loop();  // reads the answer
+  this->sut_.loop();  // checks it
+  this->sut_.loop();  // sends the next command
+  EXPECT_EQ(this->uart_.tx, bytes("^S026EMINFO00000,10000,1,00300\r"));
+
+  // nothing else is left in the queue
+  this->uart_.tx.clear();
+  this->uart_.rx.insert(this->uart_.rx.end(), ack.begin(), ack.end());
+  for (int i = 0; i < 4; i++)
+    this->sut_.loop();
+  EXPECT_TRUE(this->uart_.tx.empty());
+}
+
+TEST_F(PipsolarPi17Test, MissingAckTimesOutQuickly) {
+  this->sut_.setup();
+  this->sut_.send_energy_meter_info(100.0f, 10000.0f);
+  {
+    LoopBlockingGuard clock{nullptr, nullptr, 1000};
+    this->sut_.loop();
+  }
+  this->sut_.send_energy_meter_info(200.0f, 10000.0f);
+  this->uart_.tx.clear();
+  {
+    LoopBlockingGuard clock{nullptr, nullptr, 1900};
+    this->sut_.loop();
+  }
+  EXPECT_TRUE(this->uart_.tx.empty());
+  {
+    LoopBlockingGuard clock{nullptr, nullptr, 2100};
+    this->sut_.loop();  // gives up on the first command
+    this->sut_.loop();  // sends the next one
+  }
+  EXPECT_EQ(this->uart_.tx, bytes("^S026EMINFO00000,10000,1,00200\r"));
+}
+
+TEST_F(PipsolarPi17GsTest, MissingAnswerTimesOutQuickly) {
+  this->sut_.setup();
+  this->sut_.update();
+  {
+    LoopBlockingGuard clock{nullptr, nullptr, 1000};
+    this->sut_.loop();  // sends the poll
+  }
+  {
+    LoopBlockingGuard clock{nullptr, nullptr, 2100};
+    this->sut_.loop();  // gives up on it
+  }
+  EXPECT_TRUE(this->pv_voltage1_.has_state());
+  EXPECT_THAT(this->pv_voltage1_.state, ::testing::IsNan());
+}
+
+TEST_F(PipsolarPi17Test, InvalidValuesAreNotSent) {
+  this->sut_.setup();
+  this->sut_.send_bms_info(52.2f, 78.0f, 56.0f, 54.0f, 45.0f, INFINITY, 100.0f, false, false, false);
+  this->sut_.send_bms_info(52.2f, 78.0f, 56.0f, 54.0f, -45.0f, 42.0f, 100.0f, false, false, false);
+  this->sut_.send_bms_info(NAN, 78.0f, 56.0f, 54.0f, 45.0f, 42.0f, 100.0f, false, false, false);
+  this->sut_.send_energy_meter_info(INFINITY, 10000.0f);
+  this->sut_.send_energy_meter_info(100.0f, -1.0f);
+  this->sut_.loop();
+  EXPECT_TRUE(this->uart_.tx.empty());
 }
 
 }  // namespace esphome::pipsolar::testing

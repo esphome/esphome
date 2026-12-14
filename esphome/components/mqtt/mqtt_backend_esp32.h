@@ -7,6 +7,7 @@
 #include <atomic>
 #include <string>
 #include <cstring>
+#include <utility>
 #include <mqtt_client.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
@@ -176,12 +177,17 @@ class MQTTBackendESP32 final : public MQTTBackend {
   void set_on_publish(std::function<on_publish_user_callback_t> &&callback) final {
     this->on_publish_.add(std::move(callback));
   }
+  // Lambdas pick these over the std::function overrides, so they are stored without a heap box
+  template<typename F> void set_on_connect(F &&callback) { this->on_connect_.add(std::forward<F>(callback)); }
+  template<typename F> void set_on_disconnect(F &&callback) { this->on_disconnect_.add(std::forward<F>(callback)); }
+  template<typename F> void set_on_subscribe(F &&callback) { this->on_subscribe_.add(std::forward<F>(callback)); }
+  template<typename F> void set_on_message(F &&callback) { this->on_message_.add(std::forward<F>(callback)); }
   bool connected() const final { return this->is_connected_; }
 
   void connect() final {
     this->requested_link_state_.store(
         LinkState::LINK_STATE_CONNECTED);  // before start/reconnect, so the MQTT task sees it
-    if (!is_initalized_) {
+    if (!is_initialized_) {
       if (initialize_()) {
         esp_mqtt_client_start(handler_.get());
       }
@@ -196,7 +202,7 @@ class MQTTBackendESP32 final : public MQTTBackend {
     // The MQTT task closes the socket 1 to 20 s later; report it down now so it is never reused
     this->is_connected_ = false;
 
-    if (is_initalized_)
+    if (is_initialized_)
       esp_mqtt_client_disconnect(handler_.get());
   }
 
@@ -288,7 +294,7 @@ class MQTTBackendESP32 final : public MQTTBackend {
   ClientHandler_ handler_;
 
   bool is_connected_{false};
-  bool is_initalized_{false};
+  bool is_initialized_{false};
 #if defined(USE_MQTT_IDF_ENQUEUE)
   // Queued SUBSCRIBEs the task could not send
   std::atomic<uint16_t> subscribes_lost_{0};
@@ -371,8 +377,8 @@ class MQTTBackendESP32 final : public MQTTBackend {
   LockFreeQueue<Event, MQTT_EVENT_QUEUE_LENGTH> mqtt_event_queue_;
 
 #if defined(USE_MQTT_IDF_ENQUEUE)
-  uint32_t last_dropped_log_time_{0};
-  static constexpr uint32_t DROP_LOG_INTERVAL_MS = 10000;  // Log every 10 seconds
+  static constexpr uint32_t DROP_LOG_INTERVAL_MS = 10000;
+  RateLimiter<DROP_LOG_INTERVAL_MS> drop_log_;
 #endif
 };
 

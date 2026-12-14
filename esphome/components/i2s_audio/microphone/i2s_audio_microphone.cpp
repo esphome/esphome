@@ -13,13 +13,12 @@
 
 #include "capture_time.h"
 
-#include <algorithm>
-
 namespace esphome::i2s_audio {
 
 static const UBaseType_t MAX_LISTENERS = 16;
 
-static const uint32_t READ_DURATION_MS = 16;
+// How long the task waits before checking again for a listener
+static constexpr uint32_t IDLE_POLL_MS = 16;
 
 static constexpr uint32_t DMA_BUFFERS_COUNT = 4;
 static constexpr uint32_t DMA_FRAME_NUM = 256;
@@ -136,6 +135,12 @@ void I2SAudioMicrophone::build_full_duplex_config(i2s_std_config_t &std_cfg) { t
 void I2SAudioMicrophone::full_duplex_rx_enabling(i2s_chan_handle_t rx_handle, uint32_t dma_desc_num) {
   // A failure only loses capture times; the speaker may still need RX enabled, so it is not passed on
   this->start_capture_count_(rx_handle, dma_desc_num);
+}
+
+void I2SAudioMicrophone::full_duplex_rx_clock_changed(bool running) {
+  portENTER_CRITICAL(&this->dma_lock_);
+  this->dma_clock_resumed_us_ = running ? esp_timer_get_time() : INT64_MAX;
+  portEXIT_CRITICAL(&this->dma_lock_);
 }
 #endif
 
@@ -324,12 +329,11 @@ void I2SAudioMicrophone::mic_task(void *params) {
       this_microphone->dc_offset_filter_.reset(stream_info.get_sample_rate());
     }
 
-    // Read whole DMA buffers. When its queue is nearly full, the driver discards the unread rest of a buffer it is
-    // partway through without reporting it, which would throw off the capture time count.
+    // Read one whole DMA buffer at a time, so the samples buffer is one DMA buffer. A read must not end partway through
+    // a buffer: when its queue is nearly full, the driver discards the unread rest of that buffer without reporting it,
+    // which would throw off the capture time count.
     const size_t dma_buffer_bytes = this_microphone->dma_buffer_bytes_;
-    const size_t bytes_to_read =
-        std::max<size_t>(1, (stream_info.ms_to_bytes(READ_DURATION_MS) + dma_buffer_bytes / 2) / dma_buffer_bytes) *
-        dma_buffer_bytes;
+    const size_t bytes_to_read = dma_buffer_bytes;
     const uint32_t read_duration_ms =
         (stream_info.bytes_to_frames(bytes_to_read) * 1000 + stream_info.get_sample_rate() - 1) /
         stream_info.get_sample_rate();
@@ -352,11 +356,16 @@ void I2SAudioMicrophone::mic_task(void *params) {
         const uint32_t bytes_received = this_microphone->dma_bytes_received_;
         const uint32_t drops = this_microphone->dma_buffers_dropped_.load(std::memory_order_relaxed);
         const int64_t receive_time_us = this_microphone->dma_receive_time_us_;
+#ifdef USE_I2S_AUDIO_FULL_DUPLEX
+        const int64_t clock_resumed_us = this_microphone->dma_clock_resumed_us_;
+#else
+        const int64_t clock_resumed_us = 0;
+#endif
         portEXIT_CRITICAL(&this_microphone->dma_lock_);
 
         const int64_t capture_time_us = dma_capture_time_us(
             bytes_received, drops, drops_before_read, receive_time_us, this_microphone->dma_bytes_read_, bytes_read,
-            this_microphone->dma_desc_num_, dma_buffer_bytes, stream_info);
+            this_microphone->dma_desc_num_, dma_buffer_bytes, stream_info, clock_resumed_us);
         this_microphone->dma_bytes_read_ += bytes_read;
 
         samples.resize(bytes_read);
@@ -365,7 +374,7 @@ void I2SAudioMicrophone::mic_task(void *params) {
         }
         this_microphone->publish_audio_(samples, stream_info, capture_time_us);
       } else {
-        vTaskDelay(pdMS_TO_TICKS(READ_DURATION_MS));
+        vTaskDelay(pdMS_TO_TICKS(IDLE_POLL_MS));
       }
     }
   }
