@@ -1,6 +1,6 @@
 from esphome import automation, core
 import esphome.codegen as cg
-from esphome.components import media_player, micro_wake_word, microphone, speaker
+from esphome.components import audio, media_player, micro_wake_word, microphone, speaker
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_BUFFER_DURATION,
@@ -38,6 +38,7 @@ CONF_ON_TTS_STREAM_END = "on_tts_stream_end"
 CONF_ON_WAKE_WORD_DETECTED = "on_wake_word_detected"
 CONF_ON_WAKE_WORD_REJECTED = "on_wake_word_rejected"
 
+CONF_LIVE_SESSION = "live_session"
 CONF_SILENCE_DETECTION = "silence_detection"
 CONF_USE_WAKE_WORD = "use_wake_word"
 CONF_VAD_THRESHOLD = "vad_threshold"
@@ -62,6 +63,19 @@ CONF_ON_TIMER_FINISHED = "on_timer_finished"
 CONF_ON_TIMER_TICK = "on_timer_tick"
 
 MAX_MICROPHONE_SOURCES = 2
+
+
+def _validate_live_session(config: ConfigType) -> ConfigType:
+    if not config[CONF_LIVE_SESSION]:
+        return config
+    if CONF_MEDIA_PLAYER not in config:
+        raise cv.Invalid(
+            f"'{CONF_LIVE_SESSION}' requires '{CONF_MEDIA_PLAYER}'",
+            path=[CONF_LIVE_SESSION],
+        )
+    # Compressed silence reaches the decoder late, so Home Assistant sends WAV
+    audio.request_wav_support()
+    return config
 
 
 voice_assistant_ns = cg.esphome_ns.namespace("voice_assistant")
@@ -95,6 +109,7 @@ CONFIG_SCHEMA = cv.All(
             ),
             cv.Exclusive(CONF_SPEAKER, "output"): cv.use_id(speaker.Speaker),
             cv.Optional(CONF_USE_WAKE_WORD, default=False): cv.boolean,
+            cv.Optional(CONF_LIVE_SESSION, default=False): cv.boolean,
             cv.Optional(CONF_MICRO_WAKE_WORD): cv.use_id(micro_wake_word.MicroWakeWord),
             cv.Optional(CONF_WAKE_WORD_AUDIO): cv.Schema(
                 {
@@ -187,6 +202,7 @@ CONFIG_SCHEMA = cv.All(
     cv.key_requires((CONF_ON_TTS_STREAM_START, CONF_ON_TTS_STREAM_END), CONF_SPEAKER),
     cv.key_requires(CONF_WAKE_WORD_AUDIO, CONF_MICRO_WAKE_WORD),
     cv.key_requires(CONF_ON_WAKE_WORD_REJECTED, CONF_WAKE_WORD_AUDIO),
+    _validate_live_session,
 )
 
 FINAL_VALIDATE_SCHEMA = cv.All(
@@ -220,6 +236,8 @@ async def to_code(config: ConfigType) -> None:
     await cg.add_variable(var.set_speaker, config.get(CONF_SPEAKER))
 
     cg.add(var.set_use_wake_word(config[CONF_USE_WAKE_WORD]))
+    if config[CONF_LIVE_SESSION]:
+        cg.add_define("USE_VOICE_ASSISTANT_LIVE_SESSION")
 
     if wake_word_audio := config.get(CONF_WAKE_WORD_AUDIO):
         cg.add_define("USE_VOICE_ASSISTANT_WAKE_WORD_AUDIO")
