@@ -37,8 +37,9 @@ class VBusPolling final : public PollingComponent {
     uint32_t value;
     uint16_t id;
     bool rx_only : 1;
-    bool pending : 1;
-    bool valid : 1;
+    bool pending : 1 {false};
+    bool valid : 1 {false};
+    bool expired : 1 {false};
   };
   struct Request {
     uint32_t value;
@@ -53,8 +54,11 @@ class VBusPolling final : public PollingComponent {
 
   VBusTransactions *transactions_;
   VBusTransmitter *transmitter_;
+  CallbackManager<void(uint16_t, uint32_t)> value_callback_;
+  CallbackManager<void(uint32_t, uint16_t, uint16_t, uint32_t, TransactionStatus)> result_callback_;
   StaticVector<Value, VBUS_POLL_VALUE_COUNT> values_;
-  StaticRingBuffer<Request, 16> writes_;
+  static constexpr size_t WRITE_QUEUE_SIZE = 16;
+  StaticRingBuffer<Request, WRITE_QUEUE_SIZE> writes_;
   Request active_{};
   uint32_t grant_id_{0};
   uint32_t waiting_at_{0};
@@ -65,8 +69,6 @@ class VBusPolling final : public PollingComponent {
   bool waiting_{false};
   bool stopped_{false};
   bool suspended_{false};
-  CallbackManager<void(uint16_t, uint32_t)> value_callback_;
-  CallbackManager<void(uint32_t, uint16_t, uint16_t, uint32_t, TransactionStatus)> result_callback_;
 };
 
 }  // namespace esphome::vbus

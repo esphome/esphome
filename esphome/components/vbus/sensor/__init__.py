@@ -255,17 +255,16 @@ CONFIG_SCHEMA = cv.typed_schema(
 def final_validate(config: ConfigType) -> None:
     if config[CONF_MODEL] != CONF_P2:
         return
-    full = fv.full_config.get()
-    polling = full.get_config_for_path(
-        full.get_path_for_id(config[CONF_POLLING_ID])[:-1]
-    )
+    polling = fv.get_declaring_config(config[CONF_POLLING_ID])
     if config[CONF_VALUE_ID] not in polling[CONF_VALUE_IDS]:
         raise cv.Invalid(
-            "P2 sensor value_id must be registered in this polling component's value_ids"
+            "P2 sensor value_id must be registered in this polling component's value_ids",
+            path=[CONF_VALUE_ID],
         )
     if config[CONF_VALUE_ID] in polling[CONF_RX_VALUE_IDS]:
         raise cv.Invalid(
-            "P2 sensors cannot duplicate values covered by RX telemetry; use the existing RX sensor"
+            "P2 sensors cannot duplicate values covered by RX telemetry; use the existing RX sensor",
+            path=[CONF_VALUE_ID],
         )
 
 

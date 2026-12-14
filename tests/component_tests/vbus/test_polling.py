@@ -42,7 +42,7 @@ def test_polling_lease_must_fit_a_confirmed_write(lease: str) -> None:
     with pytest.raises(cv.Invalid, match="must exceed"):
         vbus.TRANSMIT_SCHEMA(
             {
-                "destination": 0x2211,
+                "grant_source": 0x2211,
                 "lease_duration": lease,
                 "transactions": {"polling": {"value_ids": [1]}},
             }
@@ -104,7 +104,7 @@ def test_queue_actions_require_polling_on_the_referenced_hub(
     path.write_text(
         "esphome:\n  name: queue-validation\nesp8266:\n  board: d1_mini\n"
         "uart:\n  baud_rate: 9600\n  rx_pin: GPIO13\n  tx_pin: GPIO12\n"
-        "vbus:\n  id: bus\n  transmit:\n    destination: 0x2211\n    transactions: {}\n"
+        "vbus:\n  id: bus\n  transmit:\n    grant_source: 0x2211\n    transactions: {}\n"
         "button:\n  - platform: template\n    name: Queued\n    on_press:\n"
         f"      - vbus.{action}:\n          id: null{value_id}{value}\n",
         encoding="utf-8",
@@ -129,7 +129,7 @@ def test_manual_actions_are_rejected_on_scheduler_owned_hub(
     path.write_text(
         "esphome:\n  name: mixed-validation\nesp8266:\n  board: d1_mini\n"
         "uart:\n  baud_rate: 9600\n  rx_pin: GPIO13\n  tx_pin: GPIO12\n"
-        "vbus:\n  id: bus\n  transmit:\n    destination: 0x2211\n    transactions:\n"
+        "vbus:\n  id: bus\n  transmit:\n    grant_source: 0x2211\n    transactions:\n"
         "      polling:\n        value_ids: [1]\n"
         "button:\n  - platform: template\n    name: Manual\n    on_press:\n"
         f"      - vbus.{action}:\n          id: bus{extra}\n",

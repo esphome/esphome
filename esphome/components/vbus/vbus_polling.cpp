@@ -12,7 +12,7 @@ static constexpr uint32_t QUEUE_TIMEOUT_MS = 10000;
 
 void VBusPolling::register_value(uint16_t value_id, bool rx_only) {
   if (this->find_value_(value_id) == nullptr)
-    this->values_.push_back({0, value_id, rx_only, false, false});
+    this->values_.push_back({0, value_id, rx_only});
 }
 
 VBusPolling::Value *VBusPolling::find_value_(uint16_t value_id) {
@@ -141,20 +141,22 @@ void VBusPolling::loop() {
       this->waiting_ = true;
     }
     if (now - this->waiting_at_ >= QUEUE_TIMEOUT_MS) {
-      StaticVector<uint16_t, VBUS_POLL_VALUE_COUNT> expired;
+      // Mark the whole batch before callbacks can requeue a later ID. A bit per entry avoids a
+      // temporary list on the loop stack whose size would depend on the YAML configuration.
+      unsigned expired = 0;
       for (auto &entry : this->values_) {
-        if (entry.pending)
-          expired.push_back(entry.id);
+        entry.expired = entry.pending;
+        expired += entry.pending;
         entry.pending = false;
       }
-      // Clear pending work before callbacks can queue another read of the same value.
       this->waiting_ = false;
       this->transmitter_->release_bus(0);
-      ESP_LOGW(TAG, "Bus grant timeout: %u pending reads", static_cast<unsigned>(expired.size()));
-      for (uint16_t id : expired) {
+      ESP_LOGW(TAG, "Bus grant timeout: %u pending reads", expired);
+      for (const auto &entry : this->values_) {
         if (this->stopped_)
           break;
-        this->result_callback_.call(0, 0x0300, id, 0, TransactionStatus::TRANSACTION_STATUS_TIMEOUT);
+        if (entry.expired)
+          this->result_callback_.call(0, 0x0300, entry.id, 0, TransactionStatus::TRANSACTION_STATUS_TIMEOUT);
       }
       return;
     }
@@ -202,9 +204,14 @@ void VBusPolling::suspend() {
   const bool active = this->in_flight_;
   const auto request = this->active_;
   const uint32_t grant_id = this->grant_id_;
-  StaticVector<Request, 16> cancelled;
+  // Only keep the fields needed to report cancellation, not the queued payloads or timestamps.
+  struct CancelledWrite {
+    uint16_t command;
+    uint16_t id;
+  };
+  StaticVector<CancelledWrite, WRITE_QUEUE_SIZE> cancelled;
   for (const auto &pending : this->writes_)
-    cancelled.push_back(pending);
+    cancelled.push_back({pending.command, pending.id});
   // Clear ownership and pending work before cancellation callbacks can reenter.
   this->suspended_ = true;
   this->in_flight_ = false;

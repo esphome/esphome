@@ -9,6 +9,8 @@ import esphome.config_validation as cv
 from esphome.const import (
     CONF_COMMAND,
     CONF_ID,
+    CONF_ON_ERROR,
+    CONF_ON_RESPONSE,
     CONF_ON_VALUE,
     CONF_SOURCE,
     CONF_UART_ID,
@@ -41,6 +43,7 @@ _request_poll_value_slot = cg.slot_counter("VBUS_POLL_VALUE_COUNT")
 TransactionStatus = vbus_ns.enum("TransactionStatus", is_class=True)
 
 CONF_VBUS_ID = "vbus_id"
+CONF_GRANT_SOURCE = "grant_source"
 CONF_ON_DATAGRAM = "on_datagram"
 CONF_TRANSMIT = "transmit"
 CONF_LEASE_DURATION = "lease_duration"
@@ -80,11 +83,12 @@ def validate_address(value: object) -> int:
 
 
 def validate_transmit(config: ConfigType) -> ConfigType:
-    if config[CONF_SOURCE] == config[CONF_DESTINATION]:
-        raise cv.Invalid("VBus source and controller destination must differ")
+    if config[CONF_SOURCE] == config.get(CONF_GRANT_SOURCE):
+        raise cv.Invalid("VBus source and grant source must differ")
     transactions = config.get(CONF_TRANSACTIONS, {})
     if CONF_POLLING in transactions:
         reply_ms = transactions[CONF_RESPONSE_TIMEOUT].total_milliseconds
+        # Contention (100 ms), release margin (90 ms), both replies and the verification send window.
         minimum_lease_ms = 190 + 2 * reply_ms + min(reply_ms, 50)
         if config[CONF_LEASE_DURATION].total_milliseconds <= minimum_lease_ms:
             raise cv.Invalid(
@@ -151,7 +155,7 @@ TRANSMIT_SCHEMA = cv.All(
         {
             cv.GenerateID(): cv.declare_id(VBusTransmitter),
             cv.Optional(CONF_SOURCE, default=0x0020): validate_address,
-            cv.Required(CONF_DESTINATION): validate_address,
+            cv.Optional(CONF_GRANT_SOURCE): validate_address,
             cv.Optional(CONF_LEASE_DURATION, default="500ms"): cv.All(
                 cv.positive_time_period_milliseconds,
                 cv.Range(
@@ -184,16 +188,16 @@ CONFIG_SCHEMA = uart.UART_DEVICE_SCHEMA.extend(
 
 def final_validate(config: ConfigType) -> None:
     transmit = config.get(CONF_TRANSMIT)
-    if config[CONF_ID] in _get_data().transaction_actions and (
+    data = _get_data()
+    if config[CONF_ID] in data.transaction_actions and (
         transmit is None or CONF_TRANSACTIONS not in transmit
     ):
         raise cv.Invalid("VBus value actions require transmit.transactions on this hub")
-    if transmit is None and config[CONF_ID] in _get_data().tx_actions:
+    if transmit is None and config[CONF_ID] in data.tx_actions:
         raise cv.Invalid("VBus actions require transmit to be configured on this hub")
     polling = transmit is not None and CONF_POLLING in transmit.get(
         CONF_TRANSACTIONS, {}
     )
-    data = _get_data()
     if config[CONF_ID] in data.queue_actions and not polling:
         raise cv.Invalid(
             "VBus queue actions require transmit.transactions.polling on this hub"
@@ -267,13 +271,14 @@ async def to_code(config: ConfigType) -> None:
                 conf,
             )
 
-    if transmit := config.get(CONF_TRANSMIT):
+    if (transmit := config.get(CONF_TRANSMIT)) is not None:
         cg.add_define("USE_VBUS_TX")
         tx = cg.new_Pvariable(transmit[CONF_ID], var)
         await cg.register_component(tx, transmit)
         cg.add(var.set_transmitter(tx))
         cg.add(tx.set_source(transmit[CONF_SOURCE]))
-        cg.add(tx.set_destination(transmit[CONF_DESTINATION]))
+        if CONF_GRANT_SOURCE in transmit:
+            cg.add(tx.set_grant_source(transmit[CONF_GRANT_SOURCE]))
         cg.add(tx.set_lease_duration(transmit[CONF_LEASE_DURATION]))
         if transactions := transmit.get(CONF_TRANSACTIONS):
             cg.add_define("USE_VBUS_TRANSACTIONS")
@@ -304,13 +309,10 @@ async def to_code(config: ConfigType) -> None:
                 await cg.register_component(poller, polling)
                 cg.add(var.set_polling(poller))
                 cg.add(poller.set_batch_size(polling[CONF_BATCH_SIZE]))
+                rx_ids = set(polling[CONF_RX_VALUE_IDS])
                 for value_id in polling[CONF_VALUE_IDS]:
                     _request_poll_value_slot(str(var))
-                    cg.add(
-                        poller.register_value(
-                            value_id, value_id in polling[CONF_RX_VALUE_IDS]
-                        )
-                    )
+                    cg.add(poller.register_value(value_id, value_id in rx_ids))
                 for conf in polling.get(CONF_ON_VALUE, []):
                     await automation.build_callback_automation(
                         poller,
@@ -361,6 +363,9 @@ def validate_send(config: ConfigType) -> ConfigType:
 SEND_SCHEMA = cv.All(
     TX_ID_SCHEMA.extend(
         {
+            cv.Optional(CONF_DESTINATION): cv.templatable(validate_address),
+            cv.Optional(CONF_ON_RESPONSE): automation.validate_automation(single=True),
+            cv.Optional(CONF_ON_ERROR): automation.validate_automation(single=True),
             cv.Required(CONF_COMMAND): cv.templatable(validate_command),
             cv.Optional(CONF_VALUE_ID, default=0): cv.templatable(cv.uint16_t),
             cv.Optional(CONF_VALUE, default=0): cv.templatable(cv.uint32_t),
@@ -371,19 +376,44 @@ SEND_SCHEMA = cv.All(
     validate_tx_action,
 )
 
-automation.register_apply_action(
+_build_send_action = automation.apply_action_builder(
     "vbus.send_datagram",
     SEND_SCHEMA,
     automation.ApplyCall(
-        "request_datagram({}, {}, {}, {})",
+        "request_datagram({}, {}, {}, {}, {}, {}, {})",
         (
             (CONF_COMMAND, cg.uint16),
             (CONF_VALUE_ID, cg.uint16),
             (CONF_VALUE, cg.uint32),
             (CONF_EXPECT_REPLY, cg.bool_),
+            (CONF_DESTINATION, cg.uint16),
+            (CONF_ON_RESPONSE, cg.void),
+            (CONF_ON_ERROR, cg.void),
         ),
     ),
 )
+
+
+@automation.register_action(
+    "vbus.send_datagram", automation.ApplyAction, SEND_SCHEMA, synchronous=True
+)
+async def send_datagram_to_code(config, action_id, template_arg, args):
+    response_args = [
+        (cg.uint16, "command"),
+        (cg.uint16, "source"),
+        (cg.uint16, "value_id"),
+        (cg.uint32, "value"),
+    ]
+    error_args = [(cg.const_char_ptr, "reason")]
+    fields = dict(config)
+    fields.setdefault(CONF_DESTINATION, cg.RawExpression("std::nullopt"))
+    for key, params in ((CONF_ON_RESPONSE, response_args), (CONF_ON_ERROR, error_args)):
+        fields[key] = (
+            await automation.build_trigger_callback(params, config[key], params)
+            if key in config
+            else cg.nullptr
+        )
+    return await _build_send_action(fields, action_id, template_arg, args)
 
 
 def validate_transaction_action(config: ConfigType) -> ConfigType:
