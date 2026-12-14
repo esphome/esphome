@@ -999,6 +999,34 @@ TEST_F(NoiseStreamKeyTest, AStreamWithAKeyFromYamlTakesItsPreferenceSlotToo) {
   EXPECT_TRUE(from_yaml.has_preference());
 }
 
+TEST_F(NoiseStreamKeyTest, TheApiRefusesAKeyThatALinkUses) {
+  NoiseStream from_yaml("yaml", this->other_key_.data(), true);
+  NoiseStream runtime("runtime", KEY_HASH, true);
+  // Only a stream that ran setup() is known to the api
+  EXPECT_FALSE(NoiseStream::uses_key(this->key_));
+  ASSERT_TRUE(from_yaml.load_key());
+  ASSERT_FALSE(runtime.load_key());
+  EXPECT_FALSE(NoiseStream::uses_key(this->key_));
+  EXPECT_TRUE(NoiseStream::uses_key(this->other_key_));
+  // A key the link gets later counts from then on
+  ASSERT_TRUE(runtime.set_key(this->client_link_, KEY_B64));
+  EXPECT_TRUE(NoiseStream::uses_key(this->key_));
+  EXPECT_FALSE(NoiseStream::uses_key(make_psk(3)));
+}
+
+TEST_F(NoiseStreamKeyTest, ADestroyedStreamIsNoLongerAskedAbout) {
+  psk_t kept = make_psk(3);
+  NoiseStream keeper("keeper", kept.data(), true);
+  ASSERT_TRUE(keeper.load_key());
+  {
+    NoiseStream gone("gone", this->key_.data(), true);
+    ASSERT_TRUE(gone.load_key());
+    EXPECT_TRUE(NoiseStream::uses_key(this->key_));
+  }
+  EXPECT_FALSE(NoiseStream::uses_key(this->key_));
+  EXPECT_TRUE(NoiseStream::uses_key(kept));
+}
+
 TEST_F(NoiseStreamKeyTest, AKeyBeforeSetupIsRefused) {
   NoiseStream stream("stream", KEY_HASH, true);
 #ifdef USE_LOG_LISTENERS

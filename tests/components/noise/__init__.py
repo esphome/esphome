@@ -17,6 +17,8 @@ def override_manifest(manifest: ComponentManifestOverride) -> None:
         cg.add_define("USE_NOISE_STREAM_INITIATOR")
         cg.add_define("USE_NOISE_STREAM_RESPONDER")
         cg.add_define("USE_NOISE_STREAM_RUNTIME_KEY")
+        # The api may get its key at runtime, so a stream gtest asks which keys the links use.
+        cg.add_define("USE_API_NOISE")
         # One stream gtest reads the log.
         logger.request_log_listener()
 

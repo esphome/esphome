@@ -33,7 +33,7 @@ void TcpUart::setup() {
     link.set_idle_timeout(this->link_.idle_timeout());
   }
 #endif
-#ifdef USE_NOISE_STREAM_RUNTIME_KEY
+#ifdef USE_NOISE_STREAM
   // Without a key the link stays closed: a client does not dial, a server does not listen
   if (this->noise_ != nullptr && !this->noise_->load_key()) {
     this->disable_loop();

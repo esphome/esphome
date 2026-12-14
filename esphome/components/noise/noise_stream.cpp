@@ -4,6 +4,7 @@
 
 #include "esphome/core/application.h"
 #include "esphome/core/hal.h"
+#include "esphome/core/preferences.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/progmem.h"
 
@@ -268,10 +269,46 @@ void NoiseStream::log_failure_(const LogString *error) {
   ESP_LOGW(this->tag_, "%s", LOG_STR_ARG(error));
 }
 
-#ifdef USE_NOISE_STREAM_RUNTIME_KEY
+#ifdef USE_NOISE_STREAM_KEY_REGISTRY
+static NoiseStream *streams_with_key = nullptr;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+bool NoiseStream::uses_key(const psk_t &psk) {
+  psk_t other;
+  for (const NoiseStream *stream = streams_with_key; stream != nullptr; stream = stream->next_) {
+    stream->ctx_.load_psk(other);
+    // All zeros while the stream has no key, which psk never is
+    if (other == psk) {
+      return true;
+    }
+  }
+  return false;
+}
+#endif
+
+NoiseStream::~NoiseStream() {
+  this->reset();
+#ifdef USE_NOISE_STREAM_KEY_REGISTRY
+  for (NoiseStream **link = &streams_with_key; *link != nullptr; link = &(*link)->next_) {
+    if (*link == this) {
+      *link = this->next_;
+      break;
+    }
+  }
+#endif
+}
+
 bool NoiseStream::load_key() {
+#ifdef USE_NOISE_STREAM_KEY_REGISTRY
+  if (!this->registered_) {
+    this->registered_ = true;
+    this->next_ = streams_with_key;
+    streams_with_key = this;
+  }
+#endif
   // Slot backends place records in creation order, so a stream with a key from yaml takes its slot too, and
-  // changing it to a runtime key leaves the later streams' keys where they are
+  // changing it to a runtime key leaves the later streams' keys where they are. The hash only names the record;
+  // a slot is where it sits.
+#ifdef USE_NOISE_STREAM_RUNTIME_KEY
   this->pref_ = global_preferences->make_preference<psk_t>(this->key_hash_, true);
   if (this->ctx_.has_psk()) {
     return true;
@@ -290,9 +327,13 @@ bool NoiseStream::load_key() {
   }
   this->key_ = saved;
   this->ctx_.set_psk(this->key_.data());
+#else
+  global_preferences->make_preference<psk_t>(0, true);
+#endif
   return true;
 }
 
+#ifdef USE_NOISE_STREAM_RUNTIME_KEY
 bool NoiseStream::save_key_(const std::string &key) {
   if (!this->loaded_) {
     // An on_boot action at or above the owner's setup priority runs before load_key()

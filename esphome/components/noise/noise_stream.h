@@ -13,6 +13,11 @@
 #include "esphome/core/preferences.h"
 #endif
 
+// The api key can change at runtime, so the api asks the streams before it takes one
+#if defined(USE_API_NOISE) && !defined(USE_API_NOISE_PSK_FROM_YAML)
+#define USE_NOISE_STREAM_KEY_REGISTRY
+#endif
+
 #include <sys/types.h>
 #include <algorithm>
 #include <cstddef>
@@ -39,19 +44,24 @@ class NoiseStream {
   NoiseStream(const char *tag, uint32_t key_hash, bool initiator)
       : tag_(tag), key_hash_(key_hash), initiator_(initiator) {}
 #endif
-  ~NoiseStream() { this->reset(); }
+  ~NoiseStream();
   NoiseStream(const NoiseStream &) = delete;
   NoiseStream &operator=(const NoiseStream &) = delete;
   bool ready() const { return this->state_ == State::STATE_READY; }
   /// The encryption line of the owner's dump_config().
   void dump_config() const;
 
+  /// Call once from setup() of every stream, with a key from yaml or not, so the preference slot is taken in both
+  /// modes as the api does. With a runtime key it loads the saved one before set_key(); false without a usable key.
+  bool load_key();
+#ifdef USE_NOISE_STREAM_KEY_REGISTRY
+  /// Whether a stream, once load_key() ran, uses this key; the api refuses a key a link peer already holds.
+  static bool uses_key(const psk_t &psk);
+#endif
 #ifdef USE_NOISE_STREAM_RUNTIME_KEY
   /// The api and ota keys a runtime key must differ from, as the peer holds it; the api's may come at runtime.
   void set_api_context(const NoiseContext &api) { this->api_ctx_ = &api; }
   void set_ota_key(const uint8_t *key) { this->ota_key_ = key; }
-  /// Load the saved key; call once from setup(), before set_key(). False without a usable key.
-  bool load_key();
   bool has_key() const { return this->ctx_.has_psk(); }
   /// Save a base64 key and close the link for the next session; false, with the link kept, when it is not saved.
   template<typename Link> bool set_key(Link &link, const std::string &key) {
@@ -411,6 +421,11 @@ class NoiseStream {
   const NoiseContext *api_ctx_{nullptr};
   const uint8_t *ota_key_{nullptr};
   uint32_t key_hash_{0};
+#endif
+#ifdef USE_NOISE_STREAM_KEY_REGISTRY
+  // The streams after load_key(), as a chain from the newest
+  NoiseStream *next_{nullptr};
+  bool registered_{false};
 #endif
   // rx_ holds the frame being read, then its plaintext at [plain_off_, plain_end_).
   uint16_t rx_have_{0};
