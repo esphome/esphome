@@ -961,7 +961,9 @@ def execute_from_psram() -> bool:
 
 
 def lwip_tcpip_core_locking_enabled() -> bool:
-    """Return whether enable_lwip_tcpip_core_locking is set.
+    """Return whether the firmware is built with CONFIG_LWIP_TCPIP_CORE_LOCKING.
+
+    That is enable_lwip_tcpip_core_locking, unless sdkconfig_options sets the option itself.
 
     Recorded while the esp32 config is validated, so final validation and code generation can use it.
     """
