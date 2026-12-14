@@ -25,17 +25,11 @@
 static constexpr uint32_t CRASH_MAGIC = 0xDEADBEEF;
 static constexpr size_t MAX_BACKTRACE = 16;
 
-// Check if an address is in mask ROM, where the Bluetooth controller and other
-// ROM code run. Always mapped, so safe to read.
-static inline bool IRAM_ATTR is_rom_addr(uint32_t addr) {
-  return addr >= SOC_IROM_MASK_LOW && addr < SOC_IROM_MASK_HIGH;
-}
-
-// Check if an address looks like code (flash-mapped, IRAM or ROM).
-// Must be safe to call from panic context (no flash access needed).
+// Check if an address looks like code (flash-mapped, IRAM or mask ROM, where
+// the Bluetooth controller runs). Must be safe to call from panic context.
 static inline bool IRAM_ATTR is_code_addr(uint32_t addr) {
   return (addr >= SOC_IROM_LOW && addr < SOC_IROM_HIGH) || (addr >= SOC_IRAM_LOW && addr < SOC_IRAM_HIGH) ||
-         is_rom_addr(addr);
+         (addr >= SOC_IROM_MASK_LOW && addr < SOC_IROM_MASK_HIGH);
 }
 
 #if CONFIG_IDF_TARGET_ARCH_RISCV
@@ -43,9 +37,9 @@ static inline bool IRAM_ATTR is_code_addr(uint32_t addr) {
 extern "C" char _instruction_reserved_start;
 extern "C" char _instruction_reserved_end;
 
-// Check that [start, end) lies in this image's flash-mapped code, in IRAM or in ROM.
-// The IROM range is larger than what the MMU maps, and reading an unmapped
-// address faults.
+// Check that [start, end) lies in this image's flash-mapped code, in IRAM or in
+// ROM. IRAM and ROM are always mapped; the IROM range is larger than what the
+// MMU maps, and reading an unmapped address faults.
 static inline bool is_readable_code(uint32_t start, uint32_t end) {
   auto irom_start = reinterpret_cast<uint32_t>(&_instruction_reserved_start);
   auto irom_end = reinterpret_cast<uint32_t>(&_instruction_reserved_end);
