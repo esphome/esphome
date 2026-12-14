@@ -135,6 +135,16 @@ void UartTcp::read_uart_() {
   }
 }
 
+void UartTcp::poll_client_() {
+#ifdef USE_NOISE_STREAM_INITIATOR
+  if (this->noise_ != nullptr && this->noise_->holding()) {
+    // After a failed handshake no connection starts until the hold ends
+    return;
+  }
+#endif
+  this->link_.poll();
+}
+
 void UartTcp::loop() {
 #ifdef USE_SOCKET_TCP_LISTENER
   if (this->server_) {
@@ -142,10 +152,10 @@ void UartTcp::loop() {
     // so the sensor and the stale UART discard always see the disconnect.
     this->listener_.poll(this->link_, !this->link_was_up_);
   } else {
-    this->link_.poll();
+    this->poll_client_();
   }
 #else
-  this->link_.poll();
+  this->poll_client_();
 #endif
   bool up = this->link_up_();
   if (up != this->link_was_up_) {

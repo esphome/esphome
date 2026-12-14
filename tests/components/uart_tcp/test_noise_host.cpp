@@ -43,6 +43,11 @@ class UartTcpNoise : public ::testing::Test {
     ::close(this->listen_fd_);
   }
   void tick(uint32_t elapsed_ms) {
+    // The handshake's scope may have moved the loop start forward by the real time it took
+    const uint32_t current = App.get_loop_component_start_time();
+    if (current - this->now_ < 1000) {
+      this->now_ = current;
+    }
     this->now_ += elapsed_ms;
     LoopBlockingGuard dispatch{nullptr, nullptr, this->now_};
   }
@@ -84,7 +89,8 @@ class UartTcpNoise : public ::testing::Test {
   noise::NoiseStream peer_stream_{"peer", KEY, false};
   socket::TcpClientLink peer_;
   int listen_fd_{-1};
-  uint32_t now_{100000};
+  // Behind millis(): the handshake's scope pulls a loop start that is ahead of it back
+  uint32_t now_{millis() - (1u << 24)};
 };
 
 TEST_F(UartTcpNoise, CopiesBothWaysOverTheSession) {
@@ -113,6 +119,37 @@ TEST_F(UartTcpNoise, BytesFromTheHandshakeAreDropped) {
   EXPECT_TRUE(this->uart_.rx.empty());
   this->uart_.rx.assign({'l', 'i', 'v', 'e'});
   EXPECT_EQ(this->receive(4), "live");
+}
+
+// A peer with another key: every handshake fails. Each failure doubles the hold, from 1 ms,
+// and a reconnect interval of 0 would connect in every pass.
+TEST_F(UartTcpNoise, NoConnectionStartsWhileAFailedHandshakeHolds) {
+  static const uint8_t OTHER_KEY[32] = {9};
+  noise::NoiseStream wrong_peer{"wrong", OTHER_KEY, false};
+  int held_passes = 0;
+  int connects_while_held = 0;
+  for (int i = 0; i < 400; i++) {
+    internal::wakeable_delay(1);
+    this->tick(16);
+    bool held = this->bridge_stream_.holding();
+    this->bridge_.loop();
+    int fd;
+    while ((fd = ::accept(this->listen_fd_, nullptr, nullptr)) >= 0) {
+      if (held)
+        connects_while_held++;
+      if (!this->peer_.connected()) {
+        this->peer_.adopt(std::make_unique<socket::Socket>(fd));
+      } else {
+        ::close(fd);
+      }
+    }
+    held_passes += held ? 1 : 0;
+    wrong_peer.up(this->peer_);
+    wrong_peer.flush(this->peer_);
+  }
+  // The later holds last many passes
+  EXPECT_GT(held_passes, 20);
+  EXPECT_EQ(connects_while_held, 0);
 }
 
 }  // namespace esphome::uart_tcp::testing
