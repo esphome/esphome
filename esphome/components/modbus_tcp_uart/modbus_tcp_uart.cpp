@@ -215,10 +215,12 @@ void ModbusTcpUart::read_parent_() {
           if (frame.unit != modbus::BROADCAST_ADDRESS && this->units_ != nullptr && !this->serves_unit_(frame.unit)) {
             const bool answered =
                 this->reply_exception_(frame, modbus::ExceptionCode::GATEWAY_TARGET_DEVICE_FAILED_TO_RESPOND);
-            if (this->drop_log_.allow(now)) {
-              ESP_LOGW(TAG, "No server for unit %u, %s", frame.unit,
-                       answered ? LOG_STR_LITERAL("answered with a gateway exception")
-                                : LOG_STR_LITERAL("no room to answer, request dropped"));
+            if (answered) {
+              if (this->drop_log_.allow(now)) {
+                ESP_LOGW(TAG, "No server for unit %u, answered with a gateway exception", frame.unit);
+              }
+            } else if (this->fault_log_.allow(now)) {
+              ESP_LOGW(TAG, "No server for unit %u, could not answer, request dropped", frame.unit);
             }
             break;
           }
