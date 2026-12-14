@@ -2200,26 +2200,45 @@ template<typename... Ts> struct Callback<void(Ts...)> {
     }
   }
 
-  /// Heap home of a callable stored by create_boxed(); the header knows how to free it.
+  /// Heap home of a callable stored by create_boxed(); the header knows how to call and free it.
   struct Box {
     void (*free)(Box *box);
+    void (*invoke)(Box *box, Ts... args);
   };
 
-  /// Store any callable on the heap with a deleter, for an owner that can later free_boxed() it.
+  /// The fn_ of every boxed Callback of this signature, which is how is_boxed() recognises one.
+  static void invoke_boxed(void *ctx, Ts... args) {
+    auto *box = static_cast<Box *>(ctx);
+    box->invoke(box, std::forward<Ts>(args)...);
+  }
+
+  /// Store any callable on the heap with a deleter, for an owner that can later free it.
   template<typename F> static Callback create_boxed(F &&callable) {
     struct Boxed : Box {
       std::decay_t<F> fn;
     };
-    auto *box = new Boxed{{[](Box *b) { delete static_cast<Boxed *>(b); }},  // NOLINT(cppcoreguidelines-owning-memory)
+    auto *box = new Boxed{{[](Box *b) { delete static_cast<Boxed *>(b); },  // NOLINT(cppcoreguidelines-owning-memory)
+                           [](Box *b, Ts... args) { static_cast<Boxed *>(b)->fn(args...); }},
                           std::forward<F>(callable)};
-    return {[](void *c, Ts... args) { static_cast<Boxed *>(static_cast<Box *>(c))->fn(args...); },
-            static_cast<Box *>(box)};
+    return {invoke_boxed, static_cast<Box *>(box)};
   }
+
+  /// Whether this Callback was made by create_boxed() and not freed yet.
+  bool is_boxed() const { return this->fn_ == invoke_boxed; }
 
   /// Free the callable of a Callback made by create_boxed(); the Callback must not be called afterwards.
   void free_boxed() const {
     auto *box = static_cast<Box *>(this->ctx_);
     box->free(box);
+  }
+
+  /// Free the callable if create_boxed() made it and leave the Callback unset; does nothing otherwise.
+  void free_if_boxed() {
+    if (this->is_boxed()) {
+      this->free_boxed();
+      this->fn_ = nullptr;
+      this->ctx_ = nullptr;
+    }
   }
 };
 

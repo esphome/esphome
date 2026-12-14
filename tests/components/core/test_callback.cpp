@@ -120,6 +120,39 @@ TEST(CallbackCreateBoxed, FreeDestroysCaptureExactlyOnce) {
   EXPECT_EQ(calls, 2);
 }
 
+TEST(CallbackCreateBoxed, IsBoxedOnlyForCreateBoxed) {
+  int value = 0;
+  auto inline_cb = IntCallback::create([&value](int x) { value = x; });
+  EXPECT_FALSE(inline_cb.is_boxed());
+  IntCallback unset{};
+  EXPECT_FALSE(unset.is_boxed());
+  auto boxed = IntCallback::create_boxed([&value](int x) { value = x; });
+  EXPECT_TRUE(boxed.is_boxed());
+  boxed.call(7);
+  EXPECT_EQ(value, 7);
+  boxed.free_if_boxed();
+}
+
+TEST(CallbackCreateBoxed, FreeIfBoxedFreesOnceAndUnsets) {
+  int destroyed = 0;
+  auto cb = IntCallback::create_boxed([counter = DestroyCounter(&destroyed)](int) {});
+  cb.free_if_boxed();
+  EXPECT_EQ(destroyed, 1);
+  EXPECT_FALSE(cb.is_boxed());
+  EXPECT_EQ(cb.fn_, nullptr);
+  cb.free_if_boxed();
+  EXPECT_EQ(destroyed, 1);
+}
+
+TEST(CallbackCreateBoxed, FreeIfBoxedLeavesInlineCallbacksAlone) {
+  int value = 0;
+  auto cb = IntCallback::create([&value](int x) { value = x; });
+  cb.free_if_boxed();
+  ASSERT_NE(cb.fn_, nullptr);
+  cb.call(3);
+  EXPECT_EQ(value, 3);
+}
+
 TEST(LazyCallbackManager, CallWithoutCallbacksDoesNothing) {
   LazyCallbackManager<void(int)> manager;
   EXPECT_TRUE(manager.empty());
