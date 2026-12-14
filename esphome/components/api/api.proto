@@ -2845,9 +2845,8 @@ message UpdateCheckRequest {
   uint32 device_id = 4 [(field_ifdef) = "USE_DEVICES"];
 }
 
-// The manifest as read for an UpdateCheckRequest, its fields as they are in the manifest: latest_version and title
-// are version and name, the others the matching build's ota fields; a relative firmware_url is fine. With success
-// false, or for no pending request, the device checks itself or ignores it.
+// The manifest fields of the build for chip_family; firmware_url may be relative. An empty latest_version means
+// the client could not check.
 message UpdateCheckResultRequest {
   option (id) = 167;
   option (source) = SOURCE_CLIENT;
@@ -2855,15 +2854,14 @@ message UpdateCheckResultRequest {
   option (no_delay) = true;
 
   fixed32 key = 1 [(force) = true];
-  bool success = 2;
-  string latest_version = 3;
-  string title = 4;
-  string firmware_url = 5;
-  string md5 = 6;
-  string release_url = 7;
+  string latest_version = 2;
+  string title = 3;
+  string firmware_url = 4;
+  string md5 = 5;
+  string release_url = 6;
   // ota.summary; the device keeps it only while something on it reads the notes
-  string release_summary = 8;
-  uint32 device_id = 9 [(field_ifdef) = "USE_DEVICES"];
+  string release_summary = 7;
+  uint32 device_id = 8 [(field_ifdef) = "USE_DEVICES"];
 }
 
 // ==================== Z-WAVE ====================

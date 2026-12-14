@@ -143,17 +143,27 @@ void HttpRequestUpdate::update() {
     return;
   }
 #ifdef USE_UPDATE_CLIENT_CHECK
-  // A client reads the manifest, which saves this device the memory of an HTTPS download. Either way this
-  // replaces a fallback that is still waiting to run.
-  this->client_checker_ = api::global_api_server->request_update_check(this);
-  if (this->client_checker_ != nullptr) {
-    this->fetch_after_(CLIENT_CHECK_TIMEOUT_MS);
+  this->ask_or_fetch_();
+#else
+  this->fetch_();
+#endif
+}
+
+#ifdef USE_UPDATE_CLIENT_CHECK
+void HttpRequestUpdate::ask_or_fetch_() {
+  // A client reads the manifest, which saves this device the memory of an HTTPS download
+  this->client_check_pending_ = api::global_api_server->request_update_check(this);
+  if (!this->client_check_pending_) {
+    this->fetch_();
     return;
   }
-  this->cancel_timeout(CLIENT_CHECK_ID);
-#endif
-  this->fetch_();
+  // No answer, as when the client closed: ask again, a client that reconnected or another one
+  this->set_timeout(CLIENT_CHECK_ID, CLIENT_CHECK_TIMEOUT_MS, [this]() {
+    this->client_check_pending_ = false;
+    this->ask_or_fetch_();
+  });
 }
+#endif
 
 void HttpRequestUpdate::fetch_() {
   // Allocated once per check; every path in the task returns via its single defer, which frees it.
@@ -297,14 +307,17 @@ void HttpRequestUpdate::apply_check_(TaskResult *result) {
     delete result;
     return;
   }
-  this->apply_info_(result->info, result->summary_dropped);
+  this->update_info_ = std::move(result->info);
+  bool summary_dropped = result->summary_dropped;
   delete result;  // Safe: moved-from state is valid for destruction
+  this->apply_(summary_dropped);
 }
 
-void HttpRequestUpdate::apply_info_(update::UpdateInfo &info, bool summary_dropped) {
+void HttpRequestUpdate::apply_(bool summary_dropped) {
   // Determine new state on main loop (avoids extra lambda captures from task)
   bool trigger_update_available = false;
   update::UpdateState new_state;
+  const auto &info = this->update_info_;
   if (info.latest_version.empty() || info.latest_version == info.current_version) {
     new_state = update::UPDATE_STATE_NO_UPDATE;
   } else {
@@ -314,7 +327,6 @@ void HttpRequestUpdate::apply_info_(update::UpdateInfo &info, bool summary_dropp
     }
   }
 
-  this->update_info_ = std::move(info);
   if (this->update_info_.summary.empty())
     std::string().swap(this->update_info_.summary);  // a move from a short string keeps the old buffer
   this->state_ = new_state;
@@ -332,28 +344,26 @@ void HttpRequestUpdate::apply_info_(update::UpdateInfo &info, bool summary_dropp
 }
 
 #ifdef USE_UPDATE_CLIENT_CHECK
-void HttpRequestUpdate::fetch_after_(uint32_t delay_ms) {
-  this->set_timeout(CLIENT_CHECK_ID, delay_ms, [this]() { this->fetch_without_client_(); });
-}
-
-void HttpRequestUpdate::on_client_check(api::APIConnection *client, const update::ClientCheckResult *result) {
-  if (client != this->client_checker_)
-    return;  // after the timeout, or a check this client was not asked for
-  this->client_checker_ = nullptr;
-  if (result == nullptr) {
-    this->fetch_after_(0);  // out of the API connection's handler, which may be removing it
-    return;
-  }
+void HttpRequestUpdate::on_client_check(const update::ClientCheckResult &result) {
+  if (!this->client_check_pending_)
+    return;  // already answered, or never asked
+  this->client_check_pending_ = false;
   this->cancel_timeout(CLIENT_CHECK_ID);
-  update::UpdateInfo info;
-  info.latest_version = result->latest_version.str();
-  info.title = result->title.str();
-  info.firmware_url = result->firmware_url.str();
-  info.md5 = result->md5.str();
-  info.release_url = result->release_url.str();
-  bool dropped = take_summary(info.summary, result->summary.c_str(), result->summary.size(), summary_needed());
+  // The client could not check; the state stays and the next check asks again
+  if (result.latest_version.empty())
+    return;
+  auto &info = this->update_info_;
+  info.latest_version.assign(result.latest_version.c_str(), result.latest_version.size());
+  info.title.assign(result.title.c_str(), result.title.size());
+  info.firmware_url.assign(result.firmware_url.c_str(), result.firmware_url.size());
+  info.md5.assign(result.md5.c_str(), result.md5.size());
+  info.release_url.assign(result.release_url.c_str(), result.release_url.size());
+  info.summary.clear();
+  bool dropped = take_summary(info.summary, result.summary.c_str(), result.summary.size(), summary_needed());
+  info.has_progress = false;
+  info.progress = 0;
   finish_info(info, this->source_url_);
-  this->apply_info_(info, dropped);
+  this->apply_(dropped);
 }
 #endif
 

@@ -1881,7 +1881,7 @@ void APIConnection::on_update_check_result_request(const UpdateCheckResultReques
   ENTITY_COMMAND_GET(update::UpdateEntity, update, update)
   const update::ClientCheckResult result{msg.latest_version, msg.title,          msg.firmware_url, msg.md5,
                                          msg.release_url,    msg.release_summary};
-  update->on_client_check(this, msg.success ? &result : nullptr);
+  update->on_client_check(result);
 }
 #endif
 

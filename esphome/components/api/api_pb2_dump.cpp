@@ -2862,7 +2862,6 @@ const char *UpdateCheckRequest::dump_to(DumpBuffer &out) const {
 const char *UpdateCheckResultRequest::dump_to(DumpBuffer &out) const {
   MessageDumpHelper helper(out, ESPHOME_PSTR("UpdateCheckResultRequest"));
   dump_field(out, ESPHOME_PSTR("key"), this->key);
-  dump_field(out, ESPHOME_PSTR("success"), this->success);
   dump_field(out, ESPHOME_PSTR("latest_version"), this->latest_version);
   dump_field(out, ESPHOME_PSTR("title"), this->title);
   dump_field(out, ESPHOME_PSTR("firmware_url"), this->firmware_url);

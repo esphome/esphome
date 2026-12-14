@@ -275,12 +275,6 @@ void APIServer::remove_client_(uint8_t client_index) {
 
   // Read before the swap-and-reset below destroys the connection
   const bool was_authenticated = client->is_authenticated();
-#ifdef USE_UPDATE_CLIENT_CHECK
-  if (client->flags_.update_checker) {
-    for (auto *update : App.get_updates())
-      update->on_client_check(client.get(), nullptr);  // a check it was asked for falls back to the device
-  }
-#endif
 #ifdef USE_API_OUTGOING_CONNECTION
   if (client->flags_.outgoing_connection_target) {
     this->outgoing_target_count_--;
@@ -932,7 +926,7 @@ void APIServer::recheck_dropped_update_summaries() {
 #endif
 
 #ifdef USE_UPDATE_CLIENT_CHECK
-APIConnection *APIServer::request_update_check(update::UpdateEntity *update) {
+bool APIServer::request_update_check(update::UpdateEntity *update) {
   UpdateCheckRequest msg;
   msg.key = update->get_entity_key();
   msg.manifest_url = StringRef(update->get_manifest_url());
@@ -942,9 +936,9 @@ APIConnection *APIServer::request_update_check(update::UpdateEntity *update) {
 #endif
   for (const auto &client : this->active_clients()) {
     if (client->flags_.update_checker && client->send_message(msg))
-      return client.get();
+      return true;
   }
-  return nullptr;
+  return false;
 }
 #endif
 

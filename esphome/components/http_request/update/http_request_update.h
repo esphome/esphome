@@ -41,7 +41,7 @@ class HttpRequestUpdate final : public update::UpdateEntity, public PollingCompo
   void perform(bool force) override;
   void check() override { this->update(); }
 #ifdef USE_UPDATE_CLIENT_CHECK
-  void on_client_check(api::APIConnection *client, const update::ClientCheckResult *result) override;
+  void on_client_check(const update::ClientCheckResult &result) override;
 #endif
 
   ~HttpRequestUpdate() { this->release_source_url_(); }
@@ -79,7 +79,7 @@ class HttpRequestUpdate final : public update::UpdateEntity, public PollingCompo
   friend class testing::HttpRequestUpdateTest;
   static constexpr uint32_t INITIAL_CHECK_INTERVAL_ID = 0;
 #ifdef USE_UPDATE_CLIENT_CHECK
-  static constexpr uint32_t CLIENT_CHECK_ID = 1;  // a timeout, then the fallback download
+  static constexpr uint32_t CLIENT_CHECK_ID = 1;  // the answer is late: ask again
 #endif
   void release_source_url_();
   // A check reads the URL it started with until it ends, on the update task or inline through an
@@ -89,8 +89,8 @@ class HttpRequestUpdate final : public update::UpdateEntity, public PollingCompo
   void end_check_(TaskResult *result);
   /// Main loop: takes the result of a check, then frees it
   void apply_check_(TaskResult *result);
-  /// Main loop: publishes a manifest that was read, by this device or by a client
-  void apply_info_(update::UpdateInfo &info, bool summary_dropped);
+  /// Main loop: publishes the manifest now in update_info_, read by this device or by a client
+  void apply_(bool summary_dropped);
   /// Starts the device's own download of the manifest
   void fetch_();
   bool check_running_() const {
@@ -99,24 +99,21 @@ class HttpRequestUpdate final : public update::UpdateEntity, public PollingCompo
       return true;
 #endif
 #ifdef USE_UPDATE_CLIENT_CHECK
-    if (this->client_checker_ != nullptr)
+    if (this->client_check_pending_)
       return true;
 #endif
     return false;
   }
 #ifdef USE_UPDATE_CLIENT_CHECK
-  /// After the delay, gives up on the client and downloads the manifest
-  void fetch_after_(uint32_t delay_ms);
-  void fetch_without_client_() {
-    this->client_checker_ = nullptr;
-    this->fetch_();
-  }
-  // The client asked to read the manifest, until it answers, closes or the timeout gives up on it
-  api::APIConnection *client_checker_{nullptr};
+  /// Asks a client to read the manifest, or downloads it when no client checks manifests
+  void ask_or_fetch_();
 #endif
 
   bool source_url_owned_{false};  // source_url_ was copied by a run-time setter; sits in the padding above
   bool summary_dropped_{false};   // the last check did not keep the manifest's release notes
+#ifdef USE_UPDATE_CLIENT_CHECK
+  bool client_check_pending_{false};  // a client was asked to read the manifest and has not answered
+#endif
   const char *source_url_{nullptr};
 };
 

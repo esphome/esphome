@@ -6,10 +6,6 @@
 #include "esphome/core/entity_base.h"
 #ifdef USE_UPDATE_CLIENT_CHECK
 #include "esphome/core/string_ref.h"
-
-namespace esphome::api {
-class APIConnection;
-}  // namespace esphome::api
 #endif
 
 namespace esphome::update {
@@ -66,9 +62,8 @@ class UpdateEntity : public EntityBase {
   static bool summary_needed();
 #endif
 #ifdef USE_UPDATE_CLIENT_CHECK
-  /// Main loop: a client's answer to a manifest check it was asked for, or nullptr when it failed or the client
-  /// closed. Ignored unless this entity waits for that client.
-  virtual void on_client_check(api::APIConnection *client, const ClientCheckResult *result) {}
+  /// Main loop: an API client's answer to a manifest check; ignored unless this entity waits for one
+  virtual void on_client_check(const ClientCheckResult &result) {}
 #endif
 
   const UpdateInfo &update_info = update_info_;

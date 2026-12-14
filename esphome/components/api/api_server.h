@@ -217,9 +217,9 @@ class APIServer final : public Component
 #endif
 #endif
 #ifdef USE_UPDATE_CLIENT_CHECK
-  /// Asks the first client that checks update manifests and takes the request to check this entity's manifest.
-  /// Returns that client, or nullptr when none took it.
-  APIConnection *request_update_check(update::UpdateEntity *update);
+  /// Asks the first client that checks update manifests and takes the request to check this entity's manifest;
+  /// false when none took it
+  bool request_update_check(update::UpdateEntity *update);
 #endif
 
 #ifdef USE_API_HOMEASSISTANT_STATES
@@ -337,8 +337,7 @@ class APIServer final : public Component
   /// checked at_client_limit_() first
   APIConnection *add_client_(std::unique_ptr<socket::Socket> sock);
   bool at_client_limit_() const { return this->api_connection_count_ >= MAX_API_CONNECTIONS; }
-  friend class testing::UpdateSummaryNeededTest;
-  friend class testing::UpdateClientCheckPeer;
+  friend class testing::APITestPeer;
 #if defined(USE_UPDATE) && !defined(USE_UPDATE_SUMMARY)
   // Action call timeouts use their call id, which is never 0
   static constexpr uint32_t UPDATE_RECHECK_ID = 0;

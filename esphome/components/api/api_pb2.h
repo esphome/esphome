@@ -3832,12 +3832,11 @@ class UpdateCheckRequest final : public ProtoMessage {
 class UpdateCheckResultRequest final : public ProtoDecodableMessage {
  public:
   static constexpr uint16_t MESSAGE_TYPE = 167;
-  static constexpr uint8_t ESTIMATED_SIZE = 65;
+  static constexpr uint8_t ESTIMATED_SIZE = 63;
 #ifdef HAS_PROTO_MESSAGE_DUMP
   const LogString *message_name() const override { return LOG_STR("update_check_result_request"); }
 #endif
   uint32_t key{0};
-  bool success{false};
   StringRef latest_version{};
   StringRef title{};
   StringRef firmware_url{};
