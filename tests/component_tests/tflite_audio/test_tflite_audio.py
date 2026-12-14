@@ -93,6 +93,33 @@ def test_an_interval_on_a_model_without_state_is_accepted() -> None:
     tflite_audio.validate_model_io(FIXTURE, inference_interval=2)
 
 
+@pytest.mark.parametrize(
+    ("slices", "stateful", "interval", "warns"),
+    [
+        (3, False, None, True),
+        (3, False, 2, False),
+        (3, True, None, False),
+        (1, False, None, False),
+    ],
+)
+def test_a_model_without_state_and_interval_is_warned_about(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    slices: int,
+    stateful: bool,
+    interval: int | None,
+    warns: bool,
+) -> None:
+    model_io = ModelIo((TensorSpec((1, slices, 40), "int8"),), (PROBABILITY,))
+    operators = frozenset({"VAR_HANDLE"} if stateful else {"FULLY_CONNECTED"})
+    monkeypatch.setattr(tflite_audio, "read_model_io", lambda path: model_io)
+    monkeypatch.setattr(tflite_audio, "read_model_operators", lambda path: operators)
+
+    tflite_audio.validate_model_io(FIXTURE, inference_interval=interval)
+
+    assert ("separate blocks" in caplog.text) == warns
+
+
 def test_unreadable_model_is_rejected(tmp_path: Path) -> None:
     model = tmp_path / "broken.tflite"
     model.write_bytes(b"not a model")

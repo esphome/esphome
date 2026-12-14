@@ -1,5 +1,6 @@
 """Wake word detection with a streaming model, on top of tflite_micro_runtime."""
 
+import logging
 from pathlib import Path
 
 from esphome import automation
@@ -36,6 +37,8 @@ from esphome.const import (
 from esphome.core import CORE
 from esphome.helpers import fnv1a_32bit_hash
 from esphome.types import ConfigType
+
+_LOGGER = logging.getLogger(__name__)
 
 CODEOWNERS = ["@nliaudat"]
 DOMAIN = "tflite_audio"
@@ -206,6 +209,15 @@ def validate_model_io(
         raise cv.Invalid(
             f"Model '{name}' declares the input {spec.type} {shape}; a wake word "
             f"model needs int8 [1, 1-{MAX_SLICES} slices, {FEATURE_COUNT}]"
+        )
+    # Valid, but probably not what was meant: the model never sees overlapping windows.
+    if not stateful and inference_interval is None and shape[1] > 1:
+        _LOGGER.warning(
+            "Model '%s' keeps no history of its own and takes %d slices at once; "
+            "without %s it only sees separate blocks of them",
+            name,
+            shape[1],
+            CONF_INFERENCE_INTERVAL,
         )
     output = model_io.outputs[0]
     out_shape = list(output.shape)
