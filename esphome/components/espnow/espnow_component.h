@@ -152,9 +152,9 @@ class ESPNowComponent final : public Component {
   /// @param peer_address MAC address of the peer to send the packet to
   /// @param payload Data payload to send
   /// @param size Size of the payload in bytes
-  /// @param callback Callback to call when the send operation is complete
+  /// @param callback Callback to call when the send operation is complete. It is stored only if the packet is
+  ///        queued; nullptr, a null pointer or an empty std::function sets none.
   /// @return ESP_OK on success, or an error code on failure
-  /// The callback is stored only if the packet is queued; nullptr, a null pointer or an empty std::function sets none.
   template<typename F = std::nullptr_t>
   esp_err_t send(const uint8_t *peer_address, const uint8_t *payload, size_t size, F &&callback = nullptr) {
     ESPNowSendPacket *packet;
