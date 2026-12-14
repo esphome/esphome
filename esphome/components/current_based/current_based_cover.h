@@ -61,6 +61,7 @@ class CurrentBasedCover final : public cover::Cover, public Component {
   bool is_initial_delay_finished_() const;
 
   void direction_idle_(float new_position = FLT_MAX);
+  void schedule_rollback_();
   void start_direction_(cover::CoverOperation dir);
 
   void recompute_position_();
@@ -84,6 +85,7 @@ class CurrentBasedCover final : public cover::Cover, public Component {
   uint32_t close_duration_{0};
 
   uint32_t max_duration_{UINT32_MAX};
+  bool rollback_done_{false};
   uint32_t start_sensing_delay_{0};
   float obstacle_rollback_{0.0f};
 

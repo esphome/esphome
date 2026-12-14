@@ -3,6 +3,7 @@
 #include <string>
 
 #include "esphome/components/current_based/current_based_cover.h"
+#include "esphome/core/application.h"
 
 namespace esphome::current_based::testing {
 
@@ -44,6 +45,8 @@ std::string run_malfunction(bool opening, bool with_callback) {
     cover.make_call().set_command_close().perform();
     open_sensor.publish_state(1.0f);
   }
+  // The current is only judged after start_sensing_delay (0 here), so the loop runs a moment after the start
+  LoopBlockingGuard clock{nullptr, nullptr, App.get_loop_component_start_time() + 1};
   cover.loop();
   return events;
 }
@@ -74,10 +77,11 @@ TEST(CurrentBasedCoverTest, StopsThePreviousActionBeforeTheNextOne) {
 
   cover.make_call().set_command_open().perform();
   EXPECT_EQ(events, "O");
+  // A change of direction runs the stop action first
   cover.make_call().set_command_close().perform();
-  EXPECT_EQ(events, "O-OC");
+  EXPECT_EQ(events, "O-OS-SC");
   cover.make_call().set_command_stop().perform();
-  EXPECT_EQ(events, "O-OC-CS");
+  EXPECT_EQ(events, "O-OS-SC-CS");
 }
 
 }  // namespace esphome::current_based::testing

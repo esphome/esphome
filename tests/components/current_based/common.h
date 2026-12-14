@@ -1,0 +1,130 @@
+#pragma once
+
+#include <gtest/gtest.h>
+
+#include "esphome/components/current_based/current_based_cover.h"
+#include "esphome/core/application.h"
+#include "esphome/core/automation.h"
+#include "esphome/core/hal.h"
+
+namespace esphome::current_based::testing {
+
+using cover::COVER_CLOSED;
+using cover::COVER_OPEN;
+using cover::COVER_OPERATION_CLOSING;
+using cover::COVER_OPERATION_IDLE;
+using cover::COVER_OPERATION_OPENING;
+using cover::CoverOperation;
+
+// The id the cover uses for its rollback timeout
+static constexpr uint32_t ROLLBACK_TIMEOUT_ID = 0;
+
+// The two motor relays switched by the cover's actions, and what else the actions saw
+struct Relays {
+  bool open{false};
+  bool close{false};
+  bool both_on{false};  // both relays were on at the same time
+  int stops{0};
+  int malfunctions{0};
+};
+
+inline Relays relays;                             // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+inline CurrentBasedCover *stop_closes = nullptr;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+inline void relay_open(TriggerTargetOp op) {
+  if (op == TriggerTargetOp::TRIGGER_TARGET_OP_STOP)
+    return;
+  relays.open = true;
+  relays.both_on |= relays.close;
+}
+
+inline void relay_close(TriggerTargetOp op) {
+  if (op == TriggerTargetOp::TRIGGER_TARGET_OP_STOP)
+    return;
+  relays.close = true;
+  relays.both_on |= relays.open;
+}
+
+// Also sends a close command to the cover if stop_closes is set, as a cover.close in the stop action would
+inline void relay_stop(TriggerTargetOp op) {
+  if (op == TriggerTargetOp::TRIGGER_TARGET_OP_STOP)
+    return;
+  relays.open = false;
+  relays.close = false;
+  relays.stops++;
+  if (stop_closes != nullptr)
+    stop_closes->make_call().set_command_close().perform();
+}
+
+inline void malfunction() { relays.malfunctions++; }
+
+class CurrentBasedCoverRunTest : public ::testing::Test {
+ protected:
+  void SetUp() override {
+    this->cover_.set_open_sensor(&this->open_sensor_);
+    this->cover_.set_close_sensor(&this->close_sensor_);
+    this->cover_.set_open_moving_current_threshold(0.5f);
+    this->cover_.set_close_moving_current_threshold(0.5f);
+    this->cover_.set_open_obstacle_current_threshold(0.8f);
+    this->cover_.set_close_obstacle_current_threshold(0.8f);
+    this->cover_.set_open_duration(10000);
+    this->cover_.set_close_duration(10000);
+    this->cover_.set_start_sensing_delay(500);
+    this->cover_.set_obstacle_rollback(0.1f);
+    relays = {};
+    stop_closes = nullptr;
+    this->cover_.set_open_action(TriggerTarget<>(relay_open));
+    this->cover_.set_close_action(TriggerTarget<>(relay_close));
+    this->cover_.set_stop_action(TriggerTarget<>(relay_stop));
+    this->cover_.set_on_malfunction(malfunction);
+    this->cover_.position = 0.5f;
+    this->set_currents(0.0f, 0.0f);
+    this->tick(0);
+  }
+
+  void TearDown() override { this->cancel_rollback(); }
+
+  void set_currents(float open, float close) {
+    this->open_sensor_.publish_state(open);
+    this->close_sensor_.publish_state(close);
+  }
+
+  // Moves the loop clock on and runs one loop of the cover
+  void tick(uint32_t ms) {
+    this->now_ += ms;
+    LoopBlockingGuard clock{nullptr, nullptr, this->now_};
+    this->cover_.loop();
+  }
+
+  void start(CoverOperation operation) {
+    auto call = this->cover_.make_call();
+    if (operation == COVER_OPERATION_OPENING) {
+      call.set_command_open();
+    } else {
+      call.set_command_close();
+    }
+    call.perform();
+  }
+
+  // The rollback timeout runs on the scheduler, which on the host build reads the real time (USE_NATIVE_64BIT_TIME),
+  // so the test waits for it. The scheduler also sets the loop clock to millis().
+  void run_scheduler(uint32_t ms) {
+    const uint32_t start = millis();
+    while (millis() - start < ms) {
+      App.scheduler.call(millis());
+      delay(5);
+    }
+    this->now_ = millis();
+  }
+
+  // Cancels a pending rollback; returns whether one was pending
+  bool cancel_rollback() { return App.scheduler.cancel_timeout(&this->cover_, ROLLBACK_TIMEOUT_ID); }
+
+  CurrentBasedCover cover_;
+  sensor::Sensor open_sensor_;
+  sensor::Sensor close_sensor_;
+  Relays &relays_ = relays;
+  uint32_t now_{millis()};
+};
+
+}  // namespace esphome::current_based::testing
