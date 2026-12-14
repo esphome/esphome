@@ -24,7 +24,7 @@ class CustomAPIDeviceComponent : public Component, public CustomAPIDevice {
 
   // Test Home Assistant state subscription with std::string API
   // NOLINTNEXTLINE(performance-unnecessary-value-param)
-  void on_ha_state_changed(std::string entity_id, std::string state);
+  void on_ha_state_changed(const std::string &entity_id, StringRef state);
 };
 
 }  // namespace esphome::custom_api_device_component
