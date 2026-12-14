@@ -168,7 +168,7 @@ INSTANTIATE_TEST_SUITE_P(TurnChanges, ModbusTcpUartLateReply,
                                            TurnChange::TURN_CHANGE_OTHER_CONNECTION));
 
 // How the server's hold on the turn ends.
-enum class HoldEnd : uint8_t { HOLD_END_REPLY, HOLD_END_REPLY_TIMEOUT };
+enum class HoldEnd : uint8_t { HOLD_END_REPLY, HOLD_END_BAD_REPLY, HOLD_END_REPLY_TIMEOUT };
 
 class ModbusTcpUartHold : public ::testing::TestWithParam<HoldEnd> {};
 
@@ -184,6 +184,12 @@ TEST_P(ModbusTcpUartHold, ARequestHoldsTheTurnUntilItsReplyOrItsTimeout) {
   EXPECT_TRUE(pipe.held());
   if (GetParam() == HoldEnd::HOLD_END_REPLY) {
     link.answer({0x01, 0x03, 0x02, 0x12, 0x34});
+  } else if (GetParam() == HoldEnd::HOLD_END_BAD_REPLY) {
+    // A reply whose CRC does not check is dropped, and still ends the request.
+    const uint8_t bad[] = {0x01, 0x03, 0x02, 0x12, 0x34, 0xB5, 0x00};
+    link.write_array(bad, sizeof(bad));
+    EXPECT_EQ(pipe.n_, 0u);
+    EXPECT_FALSE(link.pending());
   } else {
     link.expire();
     link.loop();
@@ -192,7 +198,8 @@ TEST_P(ModbusTcpUartHold, ARequestHoldsTheTurnUntilItsReplyOrItsTimeout) {
 }
 
 INSTANTIATE_TEST_SUITE_P(HoldEnds, ModbusTcpUartHold,
-                         ::testing::Values(HoldEnd::HOLD_END_REPLY, HoldEnd::HOLD_END_REPLY_TIMEOUT));
+                         ::testing::Values(HoldEnd::HOLD_END_REPLY, HoldEnd::HOLD_END_BAD_REPLY,
+                                           HoldEnd::HOLD_END_REPLY_TIMEOUT));
 
 TEST(ModbusTcpUartServer, BroadcastTakesNoHold) {
   Pipe pipe;
