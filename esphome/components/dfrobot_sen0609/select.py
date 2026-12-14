@@ -24,7 +24,6 @@ async def to_code(config: ConfigType) -> None:
     # The level the OUT pin has while a target is present; the index is the module's value
     await selects(
         CONF_OUT_PIN_LEVEL,
-        hub.set_out_pin_level_select,
         options=["low", "high"],
         apply="control_out_pin_level(index)",
     )

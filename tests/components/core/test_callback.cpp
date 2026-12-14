@@ -143,6 +143,19 @@ TEST(LazyCallbackManager, CallRunsEveryCallbackInOrder) {
   EXPECT_EQ(seen, (std::vector<int>{1, 2, 20, 3, 30}));
 }
 
+TEST(LazyCallbackManager, GrowingKeepsEveryCallbackInOrder) {
+  LazyCallbackManager<void(int)> manager;
+  std::vector<int> seen;
+  for (int i = 0; i < 6; i++)
+    manager.add([&seen, i](int x) { seen.push_back(x * 10 + i); });
+  // A capture too large to store inline lives on the heap; growing the list must keep it callable
+  std::string tag = "ninechars";
+  manager.add([&seen, tag](int x) { seen.push_back(x * 10 + static_cast<int>(tag.size())); });
+  EXPECT_EQ(manager.size(), 7u);
+  manager.call(1);
+  EXPECT_EQ(seen, (std::vector<int>{10, 11, 12, 13, 14, 15, 19}));
+}
+
 // The callbacks take a mutable reference so clang-tidy does not flag the by-value Callback parameters.
 struct CopyCounter {
   static int copies;

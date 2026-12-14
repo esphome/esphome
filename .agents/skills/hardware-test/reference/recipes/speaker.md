@@ -61,6 +61,27 @@ when the player fails or hangs for 30 s.
   marker's peak. A trial whose phrase peak is under twice `LOUD_LEVEL` fails as too quiet to judge. A steady 1 kHz
   beep never reaches the PE stream (the XMOS processing removes it), so the marker has to be speech.
 
+## S3-BOX-3 wake word reload (#22781)
+
+`scripts/mww_reload/`: `common.yaml` is an S3-BOX-3 voice config that works: one `i2s_audio` bus (LRCLK 45, BCLK 17,
+MCLK 2) with `full_duplex: true` (without it the speaker logs "Parent bus is busy" while the mic runs), ES7210 mic on
+GPIO16 (stereo, channel 0 to microWakeWord), ES8311 speaker on GPIO15 with the amp enable on GPIO46, and a `speaker`
+media player with on-device WAVs (`mkwav.sh`). microWakeWord does not start by itself: `micro_wake_word.start` in
+`on_boot`.
+
+- Stimulus: the BOX plays the WAV on its own speaker (no echo cancellation, so the mic hears it): `okay_nabu` 10/10 at
+  about 1.1 s latency at volume 0.6. Sound from the host computer's speakers never reached the mic (flat -52 dBFS on
+  passive `sound_level` sensors).
+- `mwwpeek.hpp` reads StreamingModel's protected stream state (stride step, pending score, loaded, warm-up) through
+  member pointers formed in a StreamingModel subclass (WakeWordModel is final), logs the step sequence for 250 ms
+  after each enable that reloads the model (an enable of a loaded model only logs `reload=0`) and the state kept after
+  an unload.
+- `drv.py HOST baseline|cycles|silent|warm|switch|startstop ...`, `runall.sh HOST OUT [soak]` and `an.py CAP DRV` (per
+  phase counts, phases split by the driver's PHASE lines on the same clock; a failed phase is marked `FAILED`). The 1 ms poller misses step values when
+  features arrive in a burst or the model loaded before the first sample; such a sample is logged `INCONCLUSIVE`, not `EARLY`, so count partial strides from the
+  step logged after the unload.
+- Results: https://github.com/esphome/esphome/pull/22781#issuecomment-7146284368
+
 ## FLAC stream changes without a DAC (#22878)
 
 `scripts/flac_stream_changes/`: `flac-dut.yaml` is a Waveshare ESP32-S3-ETH `speaker` media player (resampler, mixer
@@ -103,6 +124,19 @@ flag). The config needs `audio: codecs: flac:`; `buffer_memory: internal|psram` 
   few percent per run, so pool about 45 runs per build over alternating boots. On micro-flac 0.3.1 an ESP32
   without PSRAM put 32 KB of decoder buffers in IRAM (16-bit stereo 16.2 times real time); 0.3.2 puts them in DRAM
   (34.1 times).
+
+## Media player state triggers, PR against dev (#23354)
+
+Give every trigger (`on_state`, `on_idle`, `on_play`, `on_pause`, `on_announcement`, `on_turn_on`, `on_turn_off`) two
+automations: one with only a lambda, and one with a `delay` or `wait_until`, which goes through the Automation object.
+Count the raw `add_on_state_callback` calls too, and check each run on its own: the trigger lines must match exactly
+what the published states imply.
+
+- The speaker media player's state sequence differs between runs of the same build: after an announcement over music
+  the media sometimes does not resume, and an announcement while idle can outlast the next step. Compare only runs
+  with the same state sequence.
+- The template alarm control panel is a deterministic reference for the same check: its logs were identical across
+  builds and runs on an ESP8266.
 
 ## Speaker IDLE stack, I2S loopback without jumpers (#23634 to #23640)
 

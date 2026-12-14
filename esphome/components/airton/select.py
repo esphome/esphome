@@ -30,7 +30,6 @@ async def to_code(config: ConfigType) -> None:
     selects = select.sub_selects(config, parent=hub)
     await selects(
         CONF_VERTICAL_DIRECTION,
-        hub.set_vertical_direction_select,
         options=list(VERTICAL_DIRECTIONS),
         # The options are in the order of the enum; the hub publishes the state
         apply=f"control_vertical_direction(static_cast<{VerticalDirection}>(index))",

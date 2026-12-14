@@ -168,7 +168,7 @@ template<class Body, typename... Ts> class RestartMode : public ScriptBase<Body,
 template<class Body, typename... Ts> class QueueingMode : public ScriptBase<Body, Ts...>, public Component {
  public:
   void execute(Ts... x) override {
-    if (this->body_running_() || this->num_queued_ > 0) {
+    if (this->is_running()) {
       // num_queued_ is the number of *queued* instances (waiting, not including currently running)
       // max_runs_ is the maximum *total* instances (running + queued)
       // So we reject when num_queued_ + 1 >= max_runs_ (queued + running >= max)
@@ -202,8 +202,7 @@ template<class Body, typename... Ts> class QueueingMode : public ScriptBase<Body
 
   void stop() override {
 #ifdef USE_SCRIPT_ON_STOP
-    // Queued runs are unfinished work too, even between two runs when nothing is running
-    const bool stopping = this->body_running_() || this->num_queued_ != 0;
+    const bool stopping = this->is_running();
 #endif
     // Clear all queued items to free memory immediately
     // Resetting the array automatically destroys all unique_ptrs and their contents
@@ -237,6 +236,9 @@ template<class Body, typename... Ts> class QueueingMode : public ScriptBase<Body
       this->disable_loop();
     }
   }
+
+  // A queued run starts only on the next loop(); count it so script.wait and is_running see no gap
+  bool is_running() final { return this->body_running_() || this->num_queued_ != 0; }
 
   void set_max_runs(int max_runs) { max_runs_ = max_runs; }
 

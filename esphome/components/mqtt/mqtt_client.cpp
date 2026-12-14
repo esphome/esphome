@@ -104,47 +104,77 @@ void MQTTClientComponent::setup() {
   this->mqtt_backend_.set_on_message(
       [this](const char *topic, const char *payload, size_t len, size_t index, size_t total) {
         // total comes from the broker; reserving it unchecked can exhaust the heap
-        if (total > MQTT_MAX_PAYLOAD_SIZE) {
-          if (index == 0) {
-            ESP_LOGW(TAG, "Dropped %zu byte message on '%s' (max %d)", total, topic, MQTT_MAX_PAYLOAD_SIZE);
-          }
-          return;
+        const bool too_long = total > MQTT_MAX_PAYLOAD_SIZE;
+        if (too_long && index == 0) {
+          ESP_LOGW(TAG, "Dropped %zu byte message on '%s' (max %d)", total, topic, MQTT_MAX_PAYLOAD_SIZE);
         }
+#ifdef MQTT_CLIENT_QUEUES_MESSAGES
         if (index == 0) {
-          this->payload_buffer_.clear();
-          this->payload_buffer_.reserve(total);
+          this->abandon_receiving_();  // one cut off by a disconnect (LibreTiny)
+          if (!too_long)
+            this->receiving_ = this->new_pending_message_(StringRef(topic), total);
         }
-
-        // append new payload, may contain incomplete MQTT message
-        this->payload_buffer_.append(payload, len);
-
-        // MQTT fully received
+        if (this->receiving_ == nullptr)
+          return;  // too long, too many waiting or out of memory: the message is dropped
+        memcpy(this->receiving_->payload() + index, payload, len);
         if (len + index == total) {
-          this->on_message(topic, this->payload_buffer_);
-          this->payload_buffer_.clear();
+          this->queue_message_(this->receiving_);
+          this->receiving_ = nullptr;
         }
+#else
+    if (too_long)
+      return;
+    if (index == 0) {
+      this->payload_buffer_.clear();
+      this->payload_buffer_.reserve(total);
+    }
+
+    // append new payload, may contain incomplete MQTT message
+    this->payload_buffer_.append(payload, len);
+
+    // MQTT fully received
+    if (len + index == total) {
+      this->on_message(StringRef(topic), StringRef(this->payload_buffer_));
+      this->payload_buffer_.clear();
+    }
+#endif
       });
   // AsyncMqttClient calls this from its TCP context; loop() logs it and runs the automations
   this->mqtt_backend_.set_on_disconnect([this](MQTTClientDisconnectReason reason) {
     // State first, so an automation that loop() runs for this reason is not overwritten
     if (this->state_ != MQTT_CLIENT_DISABLED)
       this->state_ = MQTT_CLIENT_DISCONNECTED;
-    this->disconnect_reason_ = static_cast<int8_t>(reason);
+    {
+#ifdef MQTT_CLIENT_QUEUES_MESSAGES
+      LockGuard guard{this->network_lock_};  // ESP32 reports it from the backend's loop(), so needs none
+#endif
+      this->disconnect_reason_ = static_cast<int8_t>(reason);
+    }
+#ifdef USE_ESP8266
+    // A message cut off by the disconnect; this runs in the sys context that fills it. LibreTiny can call this from
+    // the main loop while async_tcp fills it, so there the next message's first chunk frees it instead
+    this->abandon_receiving_();
+#endif
     // Run the on_disconnect automations without waiting for the next loop interval
     App.wake_loop_threadsafe();
   });
   // Always set, so a callback added after setup() still sees whether the session was kept
   this->mqtt_backend_.set_on_connect([this](bool session_present) {
     this->session_present_ = session_present;
-#if defined(USE_MQTT_SESSION_PERSISTENCE) && !defined(USE_ESP32)
+#ifdef MQTT_CLIENT_QUEUES_MESSAGES
     // AsyncMqttClient delivers CONNACK and SUBACK in the same context, so the counter has one writer
     this->subacks_.reset();
 #endif
   });
-#ifdef USE_MQTT_SESSION_PERSISTENCE
-#ifndef USE_ESP32
-  this->mqtt_backend_.set_on_subscribe([this](uint16_t, uint8_t return_code) { this->subacks_.add(return_code); });
+#ifdef MQTT_CLIENT_QUEUES_MESSAGES
+  // Counted for subscribe pacing, and for the session fingerprint when that is on; a SUBACK can let the next
+  // SUBSCRIBE go, so it wakes loop() even under a raised loop_interval
+  this->mqtt_backend_.set_on_subscribe([this](uint16_t, uint8_t return_code) {
+    this->subacks_.add(return_code);
+    App.wake_loop_threadsafe();
+  });
 #endif
+#ifdef USE_MQTT_SESSION_PERSISTENCE
   load_session_fingerprint(&this->session_fingerprint_);
 #endif
 #ifdef USE_LOGGER
@@ -165,8 +195,7 @@ void MQTTClientComponent::setup() {
 
   if (this->is_discovery_ip_enabled()) {
     this->subscribe(
-        static_topic("esphome/discover"),
-        [this](const std::string &topic, const std::string &payload) { this->send_device_info_(); }, 2);
+        static_topic("esphome/discover"), [this](StringRef topic, StringRef payload) { this->send_device_info_(); }, 2);
 
     static_assert(sizeof("esphome/ping/") + ESPHOME_DEVICE_NAME_MAX_LEN <= MQTT_DEFAULT_TOPIC_MAX_LEN);
     MQTTTopicSource ping_topic{[](const void *, std::span<char, MQTT_DEFAULT_TOPIC_MAX_LEN> buf) {
@@ -175,8 +204,7 @@ void MQTTClientComponent::setup() {
                                  return StringRef(buf.data(), len);
                                },
                                nullptr};
-    this->subscribe(
-        ping_topic, [this](const std::string &topic, const std::string &payload) { this->send_device_info_(); }, 2);
+    this->subscribe(ping_topic, [this](StringRef topic, StringRef payload) { this->send_device_info_(); }, 2);
   }
 
   if (this->enable_on_boot_) {
@@ -464,8 +492,10 @@ void MQTTClientComponent::check_connected() {
   // MQTT Client needs some time to be fully set up.
   delay(100);  // NOLINT
 
-#ifdef USE_MQTT_SESSION_PERSISTENCE
+#if defined(USE_MQTT_SESSION_PERSISTENCE) || defined(MQTT_CLIENT_QUEUES_MESSAGES)
   this->subscribes_sent_ = 0;
+#endif
+#ifdef USE_MQTT_SESSION_PERSISTENCE
   const bool resumed =
       session_has_subscriptions(this->session_present_, this->session_fingerprint_, this->subscriptions_fingerprint_());
   this->subacks_settled_ = resumed;
@@ -501,12 +531,18 @@ void MQTTClientComponent::check_connected() {
 void MQTTClientComponent::loop() {
   // Call the backend loop first
   mqtt_backend_.loop();
+#ifdef MQTT_CLIENT_QUEUES_MESSAGES
+  if (this->pending_.has_work())
+    this->dispatch_pending_messages_();
+#endif
 
   if (this->disconnect_reason_ != NO_DISCONNECT) {
     int8_t raw;
     {
+#ifdef MQTT_CLIENT_QUEUES_MESSAGES
       // Read and clear in one step; the backend may report another disconnect from its network task
-      InterruptLock lock;
+      LockGuard guard{this->network_lock_};
+#endif
       raw = this->disconnect_reason_;
       this->disconnect_reason_ = NO_DISCONNECT;
     }
@@ -600,6 +636,17 @@ __attribute__((noinline)) bool MQTTClientComponent::subscribe_topic_(const MQTTT
   return this->subscribe_(topic.build(buf).c_str(), qos);
 }
 
+bool MQTTClientComponent::can_subscribe_() const {
+#ifdef MQTT_CLIENT_QUEUES_MESSAGES
+  // As the ESP32 backend does: room for each unanswered SUBSCRIBE's retained message in the waiting queue.
+  // The SUBACKs are read before the queue size, so retained data queued after a counted SUBACK is seen
+  const uint16_t answered = this->subacks_.received();
+  return subscribe_fits(this->subscribes_sent_, answered, MQTTMessageQueue::MAX_MESSAGES - this->pending_.size());
+#else
+  return this->mqtt_backend_.can_subscribe();
+#endif
+}
+
 void MQTTClientComponent::resubscribe_subscription_(MQTTSubscription *sub) {
   if (sub->subscribed)
     return;
@@ -608,11 +655,11 @@ void MQTTClientComponent::resubscribe_subscription_(MQTTSubscription *sub) {
   bool do_resub = sub->resubscribe_timeout == 0 || now - sub->resubscribe_timeout > 1000;
 
   // Paced so the connect burst fits the backend queue
-  if (do_resub && this->mqtt_backend_.can_subscribe()) {
+  if (do_resub && this->can_subscribe_()) {
     sub->subscribed = this->subscribe_topic_(sub->topic, sub->qos);
     sub->resubscribe_timeout = now;
-#ifdef USE_MQTT_SESSION_PERSISTENCE
-    // Only the subscriptions the fingerprint covers are counted
+#if defined(USE_MQTT_SESSION_PERSISTENCE) || defined(MQTT_CLIENT_QUEUES_MESSAGES)
+    // Counted for the session fingerprint tally and for subscribe pacing
     if (sub->subscribed)
       this->subscribes_sent_++;
 #endif
@@ -671,10 +718,15 @@ void MQTTClientComponent::subscribe_crash_log_() {
     return;
   char topic[ESPHOME_TOPIC_BUFFER_SIZE];
   format_esphome_topic(topic, "logs");
-  this->subscribe_(topic, 0);
+  if (this->subscribe_(topic, 0)) {
+#ifdef MQTT_CLIENT_QUEUES_MESSAGES
+    // Counted for pacing, since its SUBACK is; with session persistence it is sent after the tally settles
+    this->subscribes_sent_++;
+#endif
+  }
 }
 
-void MQTTClientComponent::handle_crash_log_request_(const std::string &topic, const std::string &payload) {
+void MQTTClientComponent::handle_crash_log_request_(StringRef topic, StringRef payload) {
   // Only the CLI's empty request counts: a log_topic pointing at this topic would otherwise replay the crash
   // log for every line it logs
   if (!this->crash_log_offered_ || !payload.empty())
@@ -849,11 +901,90 @@ __attribute__((noinline)) static bool topic_matches(const char *message, const M
   return topic_match(message, topic.build(buf).c_str());
 }
 
-void MQTTClientComponent::on_message(const std::string &topic, const std::string &payload) {
-#if defined(USE_ESP8266) || defined(USE_LIBRETINY)
+inline void ESPHOME_ALWAYS_INLINE MQTTClientComponent::dispatch_message_(StringRef topic, StringRef payload) {
+#ifdef USE_MQTT_CRASH_LOG
+  this->handle_crash_log_request_(topic, payload);
+#endif
+  // Indexed with the count taken up front: a callback may subscribe, which can reallocate the
+  // vector, and the new entry waits for the next message.
+  // Only the outermost dispatch erases what was unsubscribed meanwhile.
+  const bool outermost = !this->dispatching_;
+  {
+    DispatchGuard dispatching(this->dispatching_);
+    const size_t count = this->subscriptions_.size();
+    for (size_t i = 0; i < count; i++) {
+      const auto &subscription = this->subscriptions_[i];
+      if (!subscription.removed && topic_matches(topic.c_str(), subscription.topic))
+        subscription.callback.call(topic, payload);
+    }
+  }
+  if (outermost && this->removed_while_dispatching_) {
+    this->removed_while_dispatching_ = false;
+    this->erase_removed_subscriptions_();
+  }
+}
+
+void MQTTClientComponent::on_message(StringRef topic, StringRef payload) {
+#ifdef MQTT_CLIENT_QUEUES_MESSAGES
+  // The lengths are stored in 16 bits; the receive callback already rejects longer payloads
+  if (topic.size() > UINT16_MAX || payload.size() > MQTT_MAX_PAYLOAD_SIZE) {
+    this->count_drop_();
+    return;
+  }
+  MQTTPendingMessage *message = this->new_pending_message_(topic, payload.size());
+  if (message == nullptr)
+    return;
+  memcpy(message->payload(), payload.c_str(), payload.size());
+  this->queue_message_(message);
+#else
+  this->dispatch_message_(topic, payload);
+#endif
+}
+
+#ifdef MQTT_CLIENT_QUEUES_MESSAGES
+static_assert(MQTT_MAX_PAYLOAD_SIZE <= UINT16_MAX, "MQTTPendingMessage stores the payload length in 16 bits");
+MQTTPendingMessage *MQTTClientComponent::new_pending_message_(StringRef topic, size_t payload_len) {
+  bool reserved;
+  {
+    // Reserved under the lock, so a partial receive and a main-loop on_message() cannot both take the last slot
+    LockGuard guard{this->network_lock_};
+    reserved = this->pending_.reserve();
+  }
+  MQTTPendingMessage *message = reserved ? MQTTPendingMessage::create(topic, payload_len) : nullptr;
+  if (message == nullptr) {
+    if (reserved)
+      this->release_slot_();
+    this->count_drop_();
+  }
+  return message;
+}
+
+void MQTTClientComponent::release_slot_() {
+  LockGuard guard{this->network_lock_};
+  this->pending_.release(1);
+}
+
+void MQTTClientComponent::abandon_receiving_() {
+  if (this->receiving_ == nullptr)
+    return;
+  MQTTPendingMessage::destroy(this->receiving_);
+  this->receiving_ = nullptr;
+  this->release_slot_();
+}
+
+void MQTTClientComponent::count_drop_() {
+  // Counted, not logged: this runs in the network context; loop() reports the count
+  {
+    LockGuard guard{this->network_lock_};
+    this->pending_.count_drop();
+  }
+  App.wake_loop_threadsafe();
+}
+
+void MQTTClientComponent::queue_message_(MQTTPendingMessage *message) {
   // LibreTiny: this runs in the async_tcp task, and a command such as restart would block that task while its
   // teardown waits for the MQTT and API traffic only that task can send, so commands run on the main loop.
-  // IMPORTANT: This defer is REQUIRED to prevent stack overflow crashes on ESP8266.
+  // IMPORTANT: Queuing for the main loop is REQUIRED to prevent stack overflow crashes on ESP8266.
   //
   // On ESP8266, this callback is invoked directly from the lwIP/AsyncTCP network stack
   // which runs in the "sys" context with a very limited stack (~4KB). By the time we
@@ -866,37 +997,42 @@ void MQTTClientComponent::on_message(const std::string &topic, const std::string
   // handshake (if HTTPS) -> request formatting. This easily overflows the remaining
   // system stack space, causing a LoadStoreAlignmentCause exception or silent corruption.
   //
-  // By deferring to the main loop, we ensure callbacks execute with a fresh, full-size
+  // By dispatching from loop(), we ensure callbacks execute with a fresh, full-size
   // stack in the normal application context rather than the constrained network task.
   //
-  // DO NOT REMOVE THIS DEFER without understanding the above. It may appear to work
+  // DO NOT DISPATCH HERE DIRECTLY without understanding the above. It may appear to work
   // in simple tests but will cause crashes with complex automations.
-  this->defer([this, topic, payload]() {
-#endif
-#ifdef USE_MQTT_CRASH_LOG
-    this->handle_crash_log_request_(topic, payload);
-#endif
-    // Indexed with the count taken up front: a callback may subscribe, which can reallocate the
-    // vector, and the new entry waits for the next message.
-    // Only the outermost dispatch erases what was unsubscribed meanwhile.
-    const bool outermost = !this->dispatching_;
-    {
-      DispatchGuard dispatching(this->dispatching_);
-      const size_t count = this->subscriptions_.size();
-      for (size_t i = 0; i < count; i++) {
-        const auto &subscription = this->subscriptions_[i];
-        if (!subscription.removed && topic_matches(topic.c_str(), subscription.topic))
-          subscription.callback.call(topic, payload);
-      }
-    }
-    if (outermost && this->removed_while_dispatching_) {
-      this->removed_while_dispatching_ = false;
-      this->erase_removed_subscriptions_();
-    }
-#if defined(USE_ESP8266) || defined(USE_LIBRETINY)
-  });
-#endif
+  bool was_empty;
+  {
+    LockGuard guard{this->network_lock_};  // the network context appends, the main loop takes the list
+    was_empty = this->pending_.push(message);
+  }
+  if (was_empty)
+    App.wake_loop_threadsafe();  // once per batch: the main loop may be asleep
 }
+
+void MQTTClientComponent::dispatch_pending_messages_() {
+  MQTTPendingMessage *message;
+  uint16_t dropped;
+  {
+    LockGuard guard{this->network_lock_};
+    message = this->pending_.take();
+    dropped = this->pending_.take_drops();
+  }
+  if (dropped != 0) {
+    ESP_LOGW(TAG, "Dropped %u messages: too many waiting, too long or out of memory", dropped);
+  }
+  while (message != nullptr) {
+    MQTTPendingMessage *next = message->next;
+    this->dispatch_message_(StringRef(message->topic(), message->topic_len),
+                            StringRef(message->payload(), message->payload_len));
+    MQTTPendingMessage::destroy(message);
+    this->release_slot_();  // each slot frees as soon as its message does
+    message = next;
+    App.feed_wdt();  // callbacks run back to back here, so a long burst must not trip the watchdog
+  }
+}
+#endif
 
 // Setters
 void MQTTClientComponent::disable_log_message() { this->log_message_.topic = ""; }
@@ -986,9 +1122,10 @@ bool MQTTClientComponent::teardown() {
 
 #ifdef USE_ESP8266
 void MQTTClientComponent::on_powerdown() {
-  // Teardown ran out of time: the restart would leave the socket open, and the broker sends no Last Will when
-  // the next boot takes the session over
-  if (this->mqtt_backend_.link_open()) {
+  // Teardown ran out of time before DISCONNECT: the restart would leave the socket open, and the broker sends no
+  // Last Will when the next boot takes the session over. Once DISCONNECT is sent, connected() is false and the link
+  // is left alone: a reset could make the broker drop a DISCONNECT it has not read yet and publish the Last Will.
+  if (this->mqtt_backend_.connected()) {
     this->mqtt_backend_.close_now();
     delay(100);  // NOLINT: once per reboot or deep sleep, lets the reset leave before the restart
   }

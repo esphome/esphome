@@ -11,8 +11,8 @@ climate:
     sensor: host_thermostat_temperature_sensor
     humidity_sensor: host_thermostat_humidity_sensor
     humidity_hysteresis: 1.0
-    min_cooling_off_time: 20s
-    min_cooling_run_time: 20s
+    min_cooling_off_time: 10s
+    min_cooling_run_time: 1s
     max_cooling_run_time: 30s
     supplemental_cooling_delta: 3.0
     min_heating_off_time: 20s
@@ -20,8 +20,8 @@ climate:
     max_heating_run_time: 30s
     supplemental_heating_delta: 3.0
     min_fanning_off_time: 20s
-    min_fanning_run_time: 20s
-    min_idle_time: 10s
+    min_fanning_run_time: 1s
+    min_idle_time: 1s
     visual:
       min_humidity: 20%
       max_humidity: 70%

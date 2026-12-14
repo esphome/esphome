@@ -3,6 +3,9 @@
 #include "esphome/core/defines.h"
 #ifdef USE_WIFI
 #include "esphome/components/network/ip_address.h"
+#ifdef USE_WIFI_BAND_MODE_SELECT
+#include "esphome/components/select/select.h"
+#endif
 #include "esphome/core/automation.h"
 #include "esphome/core/component.h"
 #include "esphome/core/helpers.h"
@@ -539,6 +542,8 @@ class WiFiComponent final : public Component {
   void check_connecting_finished(uint32_t now);
 
   void retry_connect();
+  /// Connection attempts started since set_sta() last replaced the networks
+  uint8_t get_connect_attempts() const { return this->connect_attempts_; }
 
   void set_reboot_timeout(uint32_t reboot_timeout) { this->reboot_timeout_ = reboot_timeout; }
 
@@ -561,7 +566,11 @@ class WiFiComponent final : public Component {
   void set_min_auth_mode(WifiMinAuthMode min_auth_mode) { min_auth_mode_ = min_auth_mode; }
   void set_output_power(float output_power) { output_power_ = output_power; }
 #if defined(USE_ESP32) && defined(SOC_WIFI_SUPPORT_5G)
-  void set_band_mode(wifi_band_mode_t band_mode) { this->band_mode_ = band_mode; }
+  void set_band_mode(wifi_band_mode_t band_mode);
+  wifi_band_mode_t get_band_mode() const { return this->band_mode_; }
+#endif
+#ifdef USE_WIFI_BAND_MODE_SELECT
+  SUB_SELECT(band_mode)
 #endif
 #ifdef USE_WIFI_PHY_MODE
   void set_phy_mode(WiFi8266PhyMode phy_mode) { this->phy_mode_ = phy_mode; }
@@ -1122,6 +1131,7 @@ class WiFiComponent final : public Component {
   WifiMinAuthMode min_auth_mode_{WIFI_MIN_AUTH_MODE_WPA2};
   WiFiRetryPhase retry_phase_{WiFiRetryPhase::INITIAL_CONNECT};
   uint8_t num_retried_{0};
+  uint8_t connect_attempts_{0};
   // Index into sta_ array for the currently selected AP configuration (-1 = none selected)
   // Used to access password, manual_ip, priority, EAP settings, and hidden flag
   // int8_t limits to 127 APs (enforced in __init__.py via MAX_WIFI_NETWORKS)

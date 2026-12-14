@@ -39,10 +39,10 @@ void TCS34725Component::dump_config() {
   LOG_I2C_DEVICE(this);
   LOG_UPDATE_INTERVAL(this);
 
-  LOG_SENSOR("  ", "Clear Channel", this->clear_sensor_);
-  LOG_SENSOR("  ", "Red Channel", this->red_sensor_);
-  LOG_SENSOR("  ", "Green Channel", this->green_sensor_);
-  LOG_SENSOR("  ", "Blue Channel", this->blue_sensor_);
+  LOG_SENSOR("  ", "Clear Channel", this->clear_channel_sensor_);
+  LOG_SENSOR("  ", "Red Channel", this->red_channel_sensor_);
+  LOG_SENSOR("  ", "Green Channel", this->green_channel_sensor_);
+  LOG_SENSOR("  ", "Blue Channel", this->blue_channel_sensor_);
   LOG_SENSOR("  ", "Illuminance", this->illuminance_sensor_);
   LOG_SENSOR("  ", "Color Temperature", this->color_temperature_sensor_);
 }
@@ -204,10 +204,10 @@ void TCS34725Component::update() {
     channel_c = raw_c / max_count * 100.0f;
   }
 
-  PUBLISH_STATE(this->clear_sensor_, channel_c);
-  PUBLISH_STATE(this->red_sensor_, channel_r);
-  PUBLISH_STATE(this->green_sensor_, channel_g);
-  PUBLISH_STATE(this->blue_sensor_, channel_b);
+  PUBLISH_STATE(this->clear_channel_sensor_, channel_c);
+  PUBLISH_STATE(this->red_channel_sensor_, channel_r);
+  PUBLISH_STATE(this->green_channel_sensor_, channel_g);
+  PUBLISH_STATE(this->blue_channel_sensor_, channel_b);
 
   if (this->illuminance_sensor_ || this->color_temperature_sensor_) {
     calculate_temperature_and_lux_(raw_r, raw_g, raw_b, raw_c);
