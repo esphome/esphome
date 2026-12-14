@@ -1869,9 +1869,8 @@ void APIConnection::on_update_command_request(const UpdateCommandRequest &msg) {
 #endif
 #ifdef USE_UPDATE_CLIENT_CHECK
 void APIConnection::ask_update_checks_() {
-  if (!this->is_update_checker())
-    return;
-  const uint8_t asked = this->parent_->update_checker_order(this) + 1;
+  // 0 for a client that reads the release notes from the device: an entity whose notes were dropped asks a checker
+  const uint8_t asked = this->is_update_checker() ? this->parent_->update_checker_order(this) + 1 : 0;
   for (auto *update : App.get_updates()) {
     if (const char *manifest_url = update->begin_client_check(asked))
       (void) this->send_update_check_request(update, manifest_url);  // unsent, the timeout asks the next checker
@@ -1879,6 +1878,8 @@ void APIConnection::ask_update_checks_() {
 }
 
 void APIConnection::on_update_check_result_request(const UpdateCheckResultRequest &msg) {
+  if (!this->is_update_checker())
+    return;  // only a client that said it answers update checks is asked
   ENTITY_COMMAND_GET(update::UpdateEntity, update, update)
   const update::ClientCheckResult result{msg.latest_version, msg.title,          msg.firmware_url, msg.md5,
                                          msg.release_url,    msg.release_summary};

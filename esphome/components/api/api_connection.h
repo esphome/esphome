@@ -439,7 +439,8 @@ class APIConnection final : public APIServerConnectionBase {
 #endif
 
 #ifdef USE_UPDATE_CLIENT_CHECK
-  /// A new checker: asks it to check each update entity not checked since boot or with an update available
+  /// A new checker is asked about each update entity not checked since boot or with an update available; a new
+  /// client that reads the release notes from the device gets them back where a check dropped them
   void ask_update_checks_();
 #endif
 #ifdef USE_API_HOMEASSISTANT_STATES

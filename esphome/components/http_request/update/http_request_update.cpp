@@ -91,6 +91,7 @@ void HttpRequestUpdate::initial_check_() {
   }
 #ifdef USE_UPDATE_CLIENT_CHECK
   if (this->check_running_() || this->state_ != update::UPDATE_STATE_UNKNOWN || (!last && this->ask_checker_(0))) {
+    this->initial_check_remaining_ = 0;
     this->cancel_interval(INITIAL_CHECK_INTERVAL_ID);
     return;
   }
@@ -98,7 +99,7 @@ void HttpRequestUpdate::initial_check_() {
   if (!last)
     return;
 #endif
-  this->update();
+  this->check();
 }
 
 void HttpRequestUpdate::on_ota_global_state(ota::OTAState state, float progress, uint8_t error,
@@ -155,10 +156,20 @@ void HttpRequestUpdate::end_check_(TaskResult *result) {
 }
 
 void HttpRequestUpdate::update() {
+#ifdef USE_UPDATE_CLIENT_CHECK
+  // The poller's first run comes within seconds of boot; the initial check waits for a client instead
+  if (this->initial_check_remaining_ != 0)
+    return;
+#endif
+  this->check();
+}
+
+void HttpRequestUpdate::check() {
   if (!network::is_connected()) {
     ESP_LOGD(TAG, "Network not connected, skipping update check");
     return;
   }
+  this->initial_check_remaining_ = 0;
   this->cancel_interval(INITIAL_CHECK_INTERVAL_ID);
   if (this->check_running_()) {
 #ifdef USE_ESP32
@@ -191,6 +202,12 @@ const char *HttpRequestUpdate::begin_client_check(uint8_t asked) {
   if ((this->state_ != update::UPDATE_STATE_UNKNOWN && this->state_ != update::UPDATE_STATE_AVAILABLE) ||
       this->get_update_interval() == SCHEDULER_DONT_RUN || this->is_internal() || this->check_running_())
     return nullptr;
+  if (asked == 0) {
+    // A client that reads the notes from the device connected: a checker brings back notes a check dropped
+    if (this->state_ == update::UPDATE_STATE_AVAILABLE && this->update_info_.summary.empty() && this->ask_checker_(0))
+      this->client_check_asked_ |= CLIENT_CHECK_NOTES_ONLY;
+    return nullptr;
+  }
   // With the state known this only asks for the notes again: no answer is no reason to download
   this->client_check_asked_ = this->state_ == update::UPDATE_STATE_UNKNOWN ? asked : asked | CLIENT_CHECK_NOTES_ONLY;
   this->wait_for_answer_(CLIENT_CHECK_TIMEOUT_MS);
@@ -387,6 +404,11 @@ void HttpRequestUpdate::apply_() {
 void HttpRequestUpdate::on_client_check(const update::ClientCheckResult &result) {
   if (this->client_check_asked_ == 0)
     return;  // already answered, or never asked
+  if (this->state_ == update::UPDATE_STATE_INSTALLING) {
+    this->client_check_asked_ = 0;  // an answer would undo the install that started
+    this->cancel_timeout(CLIENT_CHECK_ID);
+    return;
+  }
   // The client could not check: the device downloads the manifest, out of the API connection's handler, unless
   // only the notes were asked for and the state is known
   const bool failed = result.latest_version.empty() || result.firmware_url.empty() || result.md5.empty();

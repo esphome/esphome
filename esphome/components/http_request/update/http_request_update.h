@@ -37,7 +37,7 @@ class HttpRequestUpdate final : public update::UpdateEntity,
   void update() override;
 
   void perform(bool force) override;
-  void check() override { this->update(); }
+  void check() override;
 #ifdef USE_UPDATE_CLIENT_CHECK
   void on_client_check(const update::ClientCheckResult &result) override;
   const char *begin_client_check(uint8_t asked) override;

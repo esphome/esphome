@@ -54,7 +54,8 @@ class UpdateEntity : public EntityBase {
   /// Main loop: an API client's answer to a manifest check; ignored unless this entity waits for one
   virtual void on_client_check(const ClientCheckResult &result) {}
   /// Main loop: when the entity, not checked since boot or with an update available, now waits for the answer of a
-  /// new checker the caller asks (`asked` checkers in all), the manifest URL to ask about; nullptr otherwise
+  /// new checker the caller asks (`asked` checkers in all), the manifest URL to ask about; nullptr otherwise. With
+  /// `asked` 0 a client that reads the notes from the device connected, and the entity asks a checker itself.
   virtual const char *begin_client_check(uint8_t asked) { return nullptr; }
 #endif
 
