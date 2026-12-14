@@ -323,7 +323,6 @@ void ModbusTcpUart::send_rtu_as_mbap_() {
   }
   uint8_t header[MBAP_HEADER_SIZE];
   write_mbap_header(header, txn, this->tx_[0], pdu_len);
-  // Both parts are queued; the flush below sends them together.
   this->parent_->write_array(header, sizeof(header));
   this->parent_->write_array(this->tx_ + 1, pdu_len);
   if (this->server_) {
@@ -335,7 +334,6 @@ void ModbusTcpUart::send_rtu_as_mbap_() {
     this->txn_pending_ = true;
   }
   this->consume_tx_(this->tx_frame_len_);
-  // Send now, not on the next pass.
   uart::UARTFlushResult sent = this->parent_->flush();
   // TIMEOUT: still queued on a link that is up.
   if (sent == uart::UARTFlushResult::UART_FLUSH_RESULT_FAILED) {
