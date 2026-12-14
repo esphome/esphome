@@ -5,10 +5,12 @@
 #include "espnow_err.h"
 #include "espnow_types.h"
 
+#include "esphome/core/helpers.h"
+
 #include <cstdint>
 #include <cstring>
 #include <functional>
-#include <memory>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -40,7 +42,11 @@ struct ESPNowRecvInfo {
   rx_ctrl_t *rx_ctrl;                 /**< Rx control info of ESPNOW packet */
 };
 
-using send_callback_t = std::function<void(esp_err_t)>;
+/// Runs on the main loop once a send has completed or failed
+using SendCallback = Callback<void(esp_err_t)>;
+// Remove before 2027.7.0
+using send_callback_t ESPDEPRECATED("send() takes any callable; pass the lambda directly. Removed in 2027.7.0",
+                                    "2027.1.0") = std::function<void(esp_err_t)>;
 
 class ESPNowPacket {
  public:
@@ -102,10 +108,6 @@ class ESPNowPacket {
 
 class ESPNowSendPacket {
  public:
-  ESPNowSendPacket(const uint8_t *peer_address, const uint8_t *payload, size_t size, const send_callback_t &&callback)
-      : callback_(callback) {
-    this->init_data_(peer_address, payload, size);
-  }
   ESPNowSendPacket(const uint8_t *peer_address, const uint8_t *payload, size_t size) {
     this->init_data_(peer_address, payload, size);
   }
@@ -113,26 +115,45 @@ class ESPNowSendPacket {
   // Default constructor for pre-allocation in pool
   ESPNowSendPacket() {}
 
-  void release() {}
+  /// Called by the pool when the packet is returned; frees a boxed callback exactly once
+  void release() {
+    if (this->callback_boxed_) {
+      this->callback_.free_boxed();
+      this->callback_boxed_ = false;
+    }
+    this->callback_ = {};
+  }
 
   // Disable copy to prevent double-delete
   ESPNowSendPacket(const ESPNowSendPacket &) = delete;
   ESPNowSendPacket &operator=(const ESPNowSendPacket &) = delete;
 
-  void load_data(const uint8_t *peer_address, const uint8_t *payload, size_t size, send_callback_t &&callback) {
-    this->init_data_(peer_address, payload, size);
-    this->callback_ = std::move(callback);
-  }
-
   void load_data(const uint8_t *peer_address, const uint8_t *payload, size_t size) {
     this->init_data_(peer_address, payload, size);
-    this->callback_ = nullptr;  // Reset callback
+  }
+
+  /// Store the callback for this send. A callable too large to keep inline is boxed and freed by release().
+  template<typename F> void set_callback(F &&callback) {
+    if constexpr (SendCallback::fits_inline<F>()) {
+      this->callback_ = SendCallback::create(std::forward<F>(callback));
+    } else {
+      this->callback_ = SendCallback::create_boxed(std::forward<F>(callback));
+      this->callback_boxed_ = true;
+    }
+  }
+
+  void call_callback(esp_err_t status) const {
+    if (this->callback_.fn_ != nullptr)
+      this->callback_.call(status);
   }
 
   uint8_t address_[ESP_NOW_ETH_ALEN]{0};  // MAC address of the peer to send the packet to
   uint8_t data_[ESPNOW_MAX_DATA_LEN]{0};  // Data to send
   uint16_t size_{0};                      // Size of the data to send, must be <= ESPNOW_MAX_DATA_LEN
-  send_callback_t callback_{nullptr};     // Callback to call when the send operation is complete
+
+ protected:
+  bool callback_boxed_{false};
+  SendCallback callback_{};  // Called when the send operation is complete
 
  private:
   void init_data_(const uint8_t *peer_address, const uint8_t *payload, size_t size) {

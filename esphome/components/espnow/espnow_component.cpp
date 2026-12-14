@@ -316,9 +316,7 @@ void ESPNowComponent::loop() {
         ESP_LOGV(TAG, ">>> [%s] %s", addr_buf, LOG_STR_ARG(espnow_error_to_str(packet->packet_.sent.status)));
 #endif
         if (this->current_send_packet_ != nullptr) {
-          if (this->current_send_packet_->callback_ != nullptr) {
-            this->current_send_packet_->callback_(packet->packet_.sent.status);
-          }
+          this->current_send_packet_->call_callback(packet->packet_.sent.status);
           this->send_packet_pool_.release(this->current_send_packet_);
           this->current_send_packet_ = nullptr;  // Reset current packet after sending
         }
@@ -366,8 +364,8 @@ uint8_t ESPNowComponent::get_wifi_channel() {
 
 // Same analyzer false positive as above: the send pool is sized to the send queue's capacity
 // NOLINTBEGIN(clang-analyzer-unix.Malloc)
-esp_err_t ESPNowComponent::send(const uint8_t *peer_address, const uint8_t *payload, size_t size,
-                                send_callback_t callback) {
+esp_err_t ESPNowComponent::prepare_send_(const uint8_t *peer_address, const uint8_t *payload, size_t size,
+                                         ESPNowSendPacket *&packet) {
   if (this->state_ != ESPNOW_STATE_ENABLED) {
     return ESP_ERR_ESPNOW_NOT_INIT;
   } else if (this->is_failed()) {
@@ -389,23 +387,24 @@ esp_err_t ESPNowComponent::send(const uint8_t *peer_address, const uint8_t *payl
     }
   }
   // Allocate a packet from the pool
-  ESPNowSendPacket *packet = this->send_packet_pool_.allocate();
+  packet = this->send_packet_pool_.allocate();
   if (packet == nullptr) {
     this->send_packet_queue_.increment_dropped_count();
     ESP_LOGE(TAG, "Failed to allocate send packet from pool");
     this->status_momentary_warning();
     return ESP_ERR_ESPNOW_NO_MEM;
   }
-  // Load the packet data
-  packet->load_data(peer_address, payload, size, std::move(callback));
-  // Push the packet to the send queue
+  packet->load_data(peer_address, payload, size);
+  return ESP_OK;
+}
+// NOLINTEND(clang-analyzer-unix.Malloc)
+
+void ESPNowComponent::queue_send_(ESPNowSendPacket *packet) {
   this->send_packet_queue_.push(packet);
   // Loop may be disabled while idle; re-enable it to send the packet
   // (any-context variant so callers off the main loop are safe too)
   this->enable_loop_soon_any_context();
-  return ESP_OK;
 }
-// NOLINTEND(clang-analyzer-unix.Malloc)
 
 void ESPNowComponent::send_() {
   ESPNowSendPacket *packet = this->send_packet_queue_.pop();
@@ -419,9 +418,7 @@ void ESPNowComponent::send_() {
     char addr_buf[MAC_ADDRESS_PRETTY_BUFFER_SIZE];
     format_mac_addr_upper(packet->address_, addr_buf);
     ESP_LOGE(TAG, "Failed to send packet to %s - %s", addr_buf, LOG_STR_ARG(espnow_error_to_str(err)));
-    if (packet->callback_ != nullptr) {
-      packet->callback_(err);
-    }
+    packet->call_callback(err);
     this->status_momentary_warning();
     this->send_packet_pool_.release(packet);
     this->current_send_packet_ = nullptr;  // Reset current packet
