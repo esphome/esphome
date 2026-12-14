@@ -415,8 +415,6 @@ void APIServer::dump_config() {
 #endif
 }
 
-void APIServer::handle_disconnect(APIConnection *conn) {}
-
 // The checks stay apart from the loop so a publish with no client builds no stack frame
 void APIServer::on_entity_state_(EntityBase &obj, uint16_t message_type, uint8_t estimated_size) {
   if (!obj.is_internal() && this->api_connection_count_ != 0)
@@ -555,8 +553,9 @@ void APIServer::handle_action_response(uint32_t call_id, bool success, StringRef
 #ifdef USE_API_HOMEASSISTANT_STATES
 void APIServer::add_state_subscription_(const char *entity_id, const char *attribute,
                                         Callback<void(StringRef)> callback, bool once) {
-  const HomeAssistantStateSubscription sub{entity_id, attribute, callback, once,
-                                           static_cast<uint16_t>(strlen(entity_id))};
+  const HomeAssistantStateSubscription sub{
+      entity_id, attribute, callback, once,
+      HomeAssistantStateSubscription::unsent_entity_id_len(strlen(entity_id), once)};
 #ifdef HOMEASSISTANT_STATE_SUBSCRIPTION_COUNT
   static constexpr size_t COUNTED_SLOTS = HOMEASSISTANT_STATE_SUBSCRIPTION_COUNT;
   if (this->state_subs_.size() < COUNTED_SLOTS) {
@@ -591,7 +590,7 @@ static APIServer::HomeAssistantStateSubscription make_owned_state_subscription(s
   return {owned->entity_id.c_str(), attribute.has_value() ? owned->attribute.c_str() : nullptr,
           // A legacy std::string callback gets a copy through StringRef's conversion
           Callback<void(StringRef)>::create([owned](StringRef state) { owned->callback(state); }), once,
-          static_cast<uint16_t>(owned->entity_id.size())};
+          APIServer::HomeAssistantStateSubscription::unsent_entity_id_len(owned->entity_id.size(), once)};
 }
 
 // Not in state_subs_: its slots are counted for the homeassistant entities
@@ -620,22 +619,30 @@ void APIServer::get_home_assistant_state(std::string entity_id, optional<std::st
       make_owned_state_subscription(std::move(entity_id), std::move(attribute), std::move(f), true));
 }
 
-const APIServer::HomeAssistantStateSubscription *APIServer::get_state_sub(size_t index) const {
-  std::span<const HomeAssistantStateSubscription> counted = this->state_sub_list_(false);
+APIServer::HomeAssistantStateSubscription *APIServer::get_state_sub(size_t index) {
+  std::span<HomeAssistantStateSubscription> counted = this->state_sub_list_(false);
   if (index < counted.size())
     return &counted[index];
   index -= counted.size();
-  std::span<const HomeAssistantStateSubscription> extra = this->state_sub_list_(true);
+  std::span<HomeAssistantStateSubscription> extra = this->state_sub_list_(true);
   return index < extra.size() ? &extra[index] : nullptr;
+}
+
+void APIServer::disarm_state_gets() {
+  for (bool extra : {false, true}) {
+    for (auto &sub : this->state_sub_list_(extra))
+      sub.mark_done();
+  }
 }
 
 #ifdef USE_API_WIZARD_LINKED_INPUTS
 void APIServer::update_state_subscription_entity_id(const char *entity_id) {
-  const auto len = static_cast<uint16_t>(strlen(entity_id));
+  const size_t len = strlen(entity_id);
   auto update = [entity_id, len](HomeAssistantStateSubscription *it, HomeAssistantStateSubscription *end) {
     for (; it != end; ++it) {
+      // A get waits for the resend of the new id, like a new subscription
       if (it->entity_id == entity_id)
-        it->entity_id_len = len;
+        it->entity_id_len = HomeAssistantStateSubscription::unsent_entity_id_len(len, it->once);
     }
   };
 #ifdef HOMEASSISTANT_STATE_SUBSCRIPTION_COUNT
@@ -748,7 +755,7 @@ bool APIServer::is_connected_with_state_subscription() const {
 }
 
 #ifdef USE_LOGGER
-void APIServer::on_log(uint8_t level, const char *tag, const char *message, size_t message_len) {
+void APIServer::on_log(uint8_t level, const char * /*tag*/, const char *message, size_t message_len) {
   if (this->shutting_down_) {
     // Don't try to send logs during shutdown
     // as it could result in a recursion and
@@ -757,7 +764,7 @@ void APIServer::on_log(uint8_t level, const char *tag, const char *message, size
   }
   for (auto &c : this->active_clients()) {
     if (!c->flags_.remove && c->get_log_subscription_level() >= level)
-      c->try_send_log_message(level, tag, message, message_len);
+      c->try_send_log_message(level, message, message_len);
   }
 }
 #endif
