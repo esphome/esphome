@@ -47,6 +47,12 @@ template<typename S> struct IsStdFunction<std::function<S>> : std::true_type {};
 // Remove before 2027.7.0
 using send_callback_t ESPDEPRECATED("send() takes any callable; pass the lambda directly. Removed in 2027.7.0",
                                     "2027.1.0") = std::function<void(esp_err_t)>;
+// Remove before 2027.7.0
+// Templated on a bool, not the callable: GCC drops the warning when the callable is a std:: type
+template<bool B>
+ESPDEPRECATED("A std::function send callback allocates on every send; pass the lambda directly. Removed in 2027.7.0",
+              "2027.1.0")
+void std_function_send_callback() {}
 
 class ESPNowPacket {
  public:
@@ -131,7 +137,7 @@ class ESPNowSendPacket {
   }
 
   /// Store the callback for this send. A trivially copyable callable of up to 8 bytes, such as [this, x], is kept
-  /// in the packet like std::function kept it; a larger one is boxed and freed by release().
+  /// in the packet; a larger one is boxed and freed by release().
   /// nullptr, a null pointer or an empty std::function sets none.
   template<typename F> void set_callback(F &&callback) {
     using DecayF = std::decay_t<F>;
@@ -140,6 +146,8 @@ class ESPNowSendPacket {
         if (!callback)
           return;
       }
+      if constexpr (IsStdFunction<DecayF>::value)
+        std_function_send_callback<IsStdFunction<DecayF>::value>();
       if constexpr (sizeof(DecayF) <= sizeof(this->callback_storage_) && alignof(DecayF) <= alignof(void *) &&
                     std::is_trivially_copyable_v<DecayF>) {
         new (this->callback_storage_) DecayF(std::forward<F>(callback));
