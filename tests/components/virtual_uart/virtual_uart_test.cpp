@@ -104,7 +104,7 @@ TEST(VirtualUART, ConstantOver256BytesIsDroppedByTheSinkWithItsReason) {
   const std::string logs = capture_logs([&] { uart.inject_progmem(payload.data(), payload.size()); });
   EXPECT_TRUE(sink.blocks.empty());
   ASSERT_EQ(sink.dropped.size(), 1u);
-  EXPECT_EQ(sink.dropped[0], std::make_pair(size_t{257}, std::string("Constant over 256 bytes")));
+  EXPECT_EQ(sink.dropped[0], std::make_pair(size_t{257}, std::string("Constant longer than a block")));
   EXPECT_EQ(logs.find("No room"), std::string::npos);
   // 256 bytes still go through
   uart.inject_progmem(payload.data(), 256);

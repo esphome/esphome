@@ -734,7 +734,7 @@ TEST(UARTBridge, ConstantOver256BytesIsLoggedWithItsReason) {
   auto &[a, b, pipe] = link;
   const auto payload = frame(257);
   const std::string logs = capture_logs([&] { EXPECT_TRUE(a.inject_rx_progmem(payload.data(), payload.size())); });
-  EXPECT_NE(logs.find("Constant over 256 bytes, dropped 257 bytes"), std::string::npos) << logs;
+  EXPECT_NE(logs.find("Constant longer than a block, dropped 257 bytes"), std::string::npos) << logs;
   EXPECT_TRUE(b.writes.empty());
 }
 

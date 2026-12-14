@@ -285,7 +285,7 @@ void UARTBridgePipe::on_block(const uint8_t *data, size_t len) {
     return;
   }
   if (len > BLOCK_SIZE) {
-    this->drop_(len, LOG_STR("Block over 256 bytes"));
+    this->drop_(len, LOG_STR("Block too long"));
     return;
   }
   if (this->len_ != this->block_len_ || this->len_ + len > BLOCK_SIZE) {

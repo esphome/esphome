@@ -28,7 +28,7 @@ class VirtualUART final : public uart::VirtualUARTComponent<RX_BUFFER_SIZE>, pub
       return;
     }
     this->in_tx_ = true;
-    this->debug_tx_(data, len);
+    this->debug_bytes_(uart::UART_DIRECTION_TX, data, len);
     this->tx_callback_.call(std::span<const uint8_t>(data, len));
     this->in_tx_ = false;
   }

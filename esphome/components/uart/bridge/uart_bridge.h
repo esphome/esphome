@@ -18,7 +18,6 @@ class UARTBridgePipe final : public UARTSink {
  public:
   /// A line, a virtual UART that pushes its blocks to the pipe, or any other UART.
   enum class EndKind : uint8_t { END_KIND_OTHER, END_KIND_WIRE, END_KIND_PUSHED };
-  static constexpr size_t BLOCK_SIZE = 256;
   static constexpr uint32_t DROP_LOG_INTERVAL_MS = 5000;
 
   /// buf holds BLOCK_SIZE bytes; nullptr when both ends are virtual, as on_block() then writes straight through.

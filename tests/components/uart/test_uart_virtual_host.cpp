@@ -14,7 +14,7 @@ template<size_t N> class TestVirtualUART : public VirtualUARTComponent<N> {
  public:
   void write_array(const uint8_t *data, size_t len) override {
     this->writes.emplace_back(data, data + len);
-    this->debug_tx_(data, len);
+    this->debug_bytes_(UART_DIRECTION_TX, data, len);
   }
   UARTFlushResult flush() override { return UARTFlushResult::UART_FLUSH_RESULT_SUCCESS; }
 
