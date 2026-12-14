@@ -17,6 +17,9 @@
 #include "esphome/components/api/entity_iterator.h"
 #include "esphome/components/api/user_services.h"
 #include "esphome/components/binary_sensor/binary_sensor.h"
+#ifdef USE_CAMERA
+#include "esphome/components/camera/camera.h"
+#endif
 #include "esphome/components/sensor/sensor.h"
 #include "esphome/components/socket/socket.h"
 #include "esphome/core/application.h"
@@ -160,9 +163,15 @@ TEST_F(EntityIteratorTest, ListsEachEntityAndSkipsInternalOnes) {
   it.begin(true);
   it.try_advance(BIG_BUDGET);
   EXPECT_TRUE(it.completed());
-  EXPECT_EQ(this->sent_types_(),
-            (std::vector<uint16_t>{ListEntitiesBinarySensorResponse::MESSAGE_TYPE,
-                                   ListEntitiesSensorResponse::MESSAGE_TYPE, ListEntitiesDoneResponse::MESSAGE_TYPE}));
+  std::vector<uint16_t> expected{ListEntitiesBinarySensorResponse::MESSAGE_TYPE,
+                                 ListEntitiesSensorResponse::MESSAGE_TYPE};
+#ifdef USE_CAMERA
+  // The camera test's stub camera outlives its suite when both run in one binary
+  if (const auto *cam = camera::Camera::instance(); cam != nullptr && !cam->is_internal())
+    expected.push_back(ListEntitiesCameraResponse::MESSAGE_TYPE);
+#endif
+  expected.push_back(ListEntitiesDoneResponse::MESSAGE_TYPE);
+  EXPECT_EQ(this->sent_types_(), expected);
 }
 
 TEST_F(EntityIteratorTest, SendsEachStateAndSkipsInternalOnes) {
