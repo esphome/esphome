@@ -1,5 +1,6 @@
 """Tests for the model checks of tflite_audio."""
 
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -73,6 +74,23 @@ def test_the_class_must_be_one_the_model_outputs(
     )
     with pytest.raises(cv.Invalid, match="class 4"):
         tflite_audio.validate_model_io(FIXTURE, 4)
+
+
+def test_an_interval_on_a_streaming_model_is_rejected(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        tflite_audio,
+        "read_model_operators",
+        lambda path: frozenset({"VAR_HANDLE", "FULLY_CONNECTED"}),
+    )
+    tflite_audio.validate_model_io(FIXTURE)
+    with pytest.raises(cv.Invalid, match="streaming model"):
+        tflite_audio.validate_model_io(FIXTURE, inference_interval=2)
+
+
+def test_an_interval_on_a_model_without_state_is_accepted() -> None:
+    tflite_audio.validate_model_io(FIXTURE, inference_interval=2)
 
 
 def test_unreadable_model_is_rejected(tmp_path: Path) -> None:
@@ -190,3 +208,16 @@ def test_different_audio_needs_its_own_engine(option: str, value: object) -> Non
         value
     )
     assert tflite_audio.engine_key(changed) != tflite_audio.engine_key(_entry())
+
+
+def test_the_output_class_reaches_the_component(
+    monkeypatch: pytest.MonkeyPatch,
+    generate_main: Callable[[str | Path], str],
+    component_config_path: Callable[[str], Path],
+) -> None:
+    two_classes = ModelIo((STREAMING_INPUT,), (TensorSpec((1, 2), "uint8"),))
+    monkeypatch.setattr(tflite_audio, "read_model_io", lambda path: two_classes)
+
+    main_cpp = generate_main(component_config_path("output_index.yaml"))
+
+    assert "set_output_index(1);" in main_cpp
