@@ -1,10 +1,11 @@
 """Tests for the ESP32 Zigbee code generation helpers."""
 
-from unittest.mock import patch
+import asyncio
+from unittest.mock import Mock, patch
 
 import pytest
 
-from esphome.components.zigbee.const import KEY_ZIGBEE
+from esphome.components.zigbee.const import CONF_REPORT, KEY_ZIGBEE
 from esphome.components.zigbee.const_esp32 import (
     CONF_CLUSTERS,
     DEVICE_TYPE,
@@ -16,7 +17,7 @@ from esphome.components.zigbee.zigbee_ep_esp32 import (
     add_ep,
     create_ep,
 )
-from esphome.components.zigbee.zigbee_esp32 import _add_zigbee_defines
+from esphome.components.zigbee.zigbee_esp32 import _add_zigbee_defines, register_report
 import esphome.config_validation as cv
 from esphome.const import CONF_ID
 from esphome.core import CORE
@@ -42,12 +43,36 @@ def test_add_zigbee_defines() -> None:
         patch.object(CORE, "data", {KEY_ZIGBEE: {KEY_ZIGBEE_EP: ep_dict}}),
         patch("esphome.components.zigbee.zigbee_esp32.cg.add_define") as add_define,
     ):
-        next(_add_zigbee_defines())
+        asyncio.run(_add_zigbee_defines())
 
     assert {call.args[0] for call in add_define.call_args_list} == {
         "USE_ZB_DEVICE_DOOR_LOCK",
         "USE_ZB_CLUSTER_DOOR_LOCK",
     }
+
+
+def test_add_zigbee_report_define_uses_report_count() -> None:
+    with (
+        patch.object(CORE, "data", {KEY_ZIGBEE: {}}),
+        patch("esphome.components.zigbee.zigbee_esp32.cg.add") as add,
+        patch("esphome.components.zigbee.zigbee_esp32.cg.add_define") as add_define,
+    ):
+        for _ in range(3):
+            register_report({CONF_REPORT: "attribute"}, Mock())
+        asyncio.run(_add_zigbee_defines())
+
+    add_define.assert_called_once_with("ZIGBEE_MAX_REPORTS", 3)
+    assert add.call_count == 3
+
+
+def test_add_zigbee_report_define_is_not_emitted_without_reports() -> None:
+    with (
+        patch.object(CORE, "data", {KEY_ZIGBEE: {}}),
+        patch("esphome.components.zigbee.zigbee_esp32.cg.add_define") as add_define,
+    ):
+        asyncio.run(_add_zigbee_defines())
+
+    add_define.assert_not_called()
 
 
 def test_numeric_standard_cluster_id_normalizes_before_endpoint_merge() -> None:
