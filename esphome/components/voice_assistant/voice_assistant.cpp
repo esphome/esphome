@@ -532,7 +532,9 @@ void VoiceAssistant::loop() {
       if (this->live_session_) {
         if (this->media_player_response_state_ == MediaPlayerResponseState::FINISHED) {
           ESP_LOGD(TAG, "Live session audio stopped");
-          this->request_stop();
+          // Not request_stop(): in continuous mode, the next pipeline starts
+          this->signal_stop_();
+          this->set_state_(State::STOP_MICROPHONE, State::IDLE);
           break;
         }
         // The media player reports no state change when one announcement replaces another, so the audio of the
@@ -1428,6 +1430,8 @@ void VoiceAssistant::on_announce(const api::VoiceAssistantAnnounceRequest &msg) 
       const bool idle = this->state_ == State::IDLE;
       if (idle) {
         this->wake_word_.clear();
+        // The pipeline does not wait for a wake word, as after an announcement that starts a conversation
+        this->continue_conversation_ = true;
         this->request_start(false, true);
       }
       api::VoiceAssistantAnnounceFinished finished;
