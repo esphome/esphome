@@ -215,10 +215,11 @@ class APIServer final : public Component
     const char *attribute;  // nullptr means no attribute
     Callback<void(StringRef)> callback;
     bool once;
-    // strlen(entity_id), so a state is matched without measuring every entry; Home Assistant ids are at most 255 bytes
+    // strlen(entity_id), plus ENTITY_ID_LEN_DONE once a get has called back, so a state is matched without measuring
+    // every entry; Home Assistant ids are at most 255 bytes
     uint16_t entity_id_len;
-    // Set in entity_id_len once a get has called its callback, so it matches no state until it is sent again
-    static constexpr uint16_t ENTITY_ID_LEN_DONE = 0x8000;
+    // Set once a get has called back; cleared when it is sent again
+    static constexpr uint16_t ENTITY_ID_LEN_DONE = 1 << 15;
   };
   // The extra list is grown with a byte copy
   static_assert(std::is_trivially_copyable_v<HomeAssistantStateSubscription>);
@@ -259,8 +260,7 @@ class APIServer final : public Component
           continue;
         const size_t pos = it - subs.data();
         // Marked before the call, which may move the list
-        if (it->once)
-          it->entity_id_len |= HomeAssistantStateSubscription::ENTITY_ID_LEN_DONE;
+        it->entity_id_len |= static_cast<uint16_t>(it->once) << 15;
         it->callback.call(msg.state);
         // A callback may subscribe, which can move or grow the list
         subs = this->state_sub_list_(extra);

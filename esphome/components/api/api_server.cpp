@@ -634,6 +634,7 @@ void APIServer::update_state_subscription_entity_id(const char *entity_id) {
   const auto len = static_cast<uint16_t>(strlen(entity_id));
   auto update = [entity_id, len](HomeAssistantStateSubscription *it, HomeAssistantStateSubscription *end) {
     for (; it != end; ++it) {
+      // Also clears ENTITY_ID_LEN_DONE, so a get is called again for the new id
       if (it->entity_id == entity_id)
         it->entity_id_len = len;
     }
