@@ -62,7 +62,9 @@ class AudioEngine final : public Component
   void run_();
   /// Consume samples until the frontend emits a slice; false when it needs more samples.
   bool generate_features_(const int16_t *samples, size_t count, int8_t *features, size_t *consumed);
-  /// Create the task for the models that are waiting to listen.
+  /// Whether an OTA update asks the task to pause; asked again before each load and inference.
+  bool is_paused_() const;
+  /// Create the task for the models that are waiting to listen, and start the audio.
   void start_task_();
   /// Stop every model, after a failure that none of them can work around.
   void abort_models_();
@@ -75,6 +77,7 @@ class AudioEngine final : public Component
   struct FrontendState frontend_state_{};
   EventGroupHandle_t event_group_{nullptr};
   StaticTask task_;
+  RateLimiter<10000> full_buffer_warning_;
 
   BaseType_t task_core_{tskNO_AFFINITY};
   uint16_t ring_buffer_duration_ms_{120};
