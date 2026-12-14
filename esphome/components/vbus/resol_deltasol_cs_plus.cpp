@@ -139,6 +139,10 @@ void ResolDeltaSolCSPlus::handle_message(std::vector<uint8_t> &message) {
   }
   this->profile_ok_ = message[32] == 111 && message[33] == 0;
   if (!this->profile_ok_) {
+    this->clock_valid_ = false;
+#ifdef USE_VBUS_CS_PLUS_WRITE
+    this->write_armed_ = false;
+#endif
     if (!this->status_has_warning()) {
       ESP_LOGW(TAG, "Unsupported controller firmware %u (expected 111 / 1.11)",
                unsigned(message[32]) | (unsigned(message[33]) << 8));
@@ -175,6 +179,9 @@ void ResolDeltaSolCSPlus::handle_message(std::vector<uint8_t> &message) {
 
 void ResolDeltaSolCSPlus::update() {
 #ifdef USE_VBUS_CS_PLUS_WRITE
+  // Retire expired authorization so it cannot become valid again after the millisecond counter wraps.
+  if (this->write_armed_ && !this->writes_armed())
+    this->write_armed_ = false;
   if (this->context_refresh_pending_) {
     this->start_scan();
     return;
