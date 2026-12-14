@@ -217,6 +217,8 @@ class APIServer final : public Component
   uint8_t request_update_check(update::UpdateEntity *update, const char *manifest_url, uint8_t asked);
   /// How many update checkers come before this connection
   uint8_t update_checker_order(const APIConnection *conn) const;
+  /// Changes whenever an update checker disconnects
+  uint8_t update_checkers_removed() const { return this->update_checkers_removed_; }
 #endif
 
 #ifdef USE_API_HOMEASSISTANT_STATES
@@ -459,6 +461,9 @@ class APIServer final : public Component
   bool action_response_unsent_{false};  // a pending call waits for its "Not sent"
 #endif
   uint8_t api_connection_count_{0};
+#ifdef USE_UPDATE_CLIENT_CHECK
+  uint8_t update_checkers_removed_{0};
+#endif
 #ifdef USE_API_OUTGOING_CONNECTION
   // Connected clients whose hello declared them a dial-back target
   uint8_t outgoing_target_count_{0};

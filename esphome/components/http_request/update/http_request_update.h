@@ -115,7 +115,8 @@ class HttpRequestUpdate final : public update::UpdateEntity,
 
   bool source_url_owned_{false};  // source_url_ was copied by a run-time setter; sits in the padding above
 #ifdef USE_UPDATE_CLIENT_CHECK
-  uint8_t client_check_asked_{0};  // checkers asked for the pending check, 0 when none is pending
+  uint8_t client_check_asked_{0};       // checkers asked for the pending check, 0 when none is pending
+  uint8_t client_checkers_removed_{0};  // APIServer::update_checkers_removed() when the check asked
 #endif
   const char *source_url_{nullptr};
 };

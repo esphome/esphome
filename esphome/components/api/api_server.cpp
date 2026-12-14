@@ -275,6 +275,10 @@ void APIServer::remove_client_(uint8_t client_index) {
 
   // Read before the swap-and-reset below destroys the connection
   const bool was_authenticated = client->is_authenticated();
+#ifdef USE_UPDATE_CLIENT_CHECK
+  // The checkers after it move up, so a pending check asks from the first again
+  this->update_checkers_removed_ += client->flags_.update_checks;
+#endif
 #ifdef USE_API_OUTGOING_CONNECTION
   if (client->flags_.outgoing_connection_target) {
     this->outgoing_target_count_--;

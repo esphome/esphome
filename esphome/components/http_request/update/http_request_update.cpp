@@ -215,6 +215,7 @@ const char *HttpRequestUpdate::begin_client_check(uint8_t asked) {
 }
 
 void HttpRequestUpdate::wait_for_answer_(uint32_t delay_ms) {
+  this->client_checkers_removed_ = api::global_api_server->update_checkers_removed();
   this->set_timeout(CLIENT_CHECK_ID, delay_ms, [this]() { this->client_check_timed_out_(); });
 }
 
@@ -223,7 +224,10 @@ void HttpRequestUpdate::client_check_timed_out_() {
     this->client_check_asked_ = 0;
     return;
   }
-  // The next checker not asked yet for this check; once all were asked, the device downloads the manifest
+  // The next checker not asked yet for this check; once all were asked, the device downloads the manifest. After a
+  // checker left, the ones behind it moved up, so the count starts again.
+  if (api::global_api_server->update_checkers_removed() != this->client_checkers_removed_)
+    this->client_check_asked_ = 0;
   if (!this->ask_checker_(this->client_check_asked_))
     this->fetch_();
 }
