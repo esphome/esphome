@@ -63,6 +63,7 @@ static_assert(MAX_MESSAGES_PER_BATCH >= MAX_INITIAL_BATCH_SIZE,
 namespace testing {
 class EmptyMessageBatchTest;
 class UpdateSummaryNeededTest;
+class UpdateClientCheckPeer;
 }  // namespace testing
 
 #ifdef USE_BENCHMARK
@@ -80,6 +81,7 @@ class APIConnection final : public APIServerConnectionBase {
   friend class InitialStateIterator;
   friend class testing::EmptyMessageBatchTest;
   friend class testing::UpdateSummaryNeededTest;
+  friend class testing::UpdateClientCheckPeer;
 #ifdef USE_BENCHMARK
   friend void bench_enable_immediate_send(APIConnection *conn);
   friend void bench_clear_batch(APIConnection *conn);
@@ -251,6 +253,10 @@ class APIConnection final : public APIServerConnectionBase {
 
 #ifdef USE_UPDATE
   void on_update_command_request(const UpdateCommandRequest &msg);
+#endif
+#ifdef USE_UPDATE_CLIENT_CHECK
+  void on_subscribe_update_checks_request() { this->flags_.update_checker = true; }
+  void on_update_check_result_request(const UpdateCheckResultRequest &msg);
 #endif
 
   void on_disconnect_response();
@@ -604,7 +610,10 @@ class APIConnection final : public APIServerConnectionBase {
 #ifdef USE_SERIAL_PROXY_USB_IDENTITY
     uint8_t serial_proxy_identity_subscription : 1;
 #endif
-  } flags_{};  // 2 bytes; 3 only with all four optional flags above
+#ifdef USE_UPDATE_CLIENT_CHECK
+    uint8_t update_checker : 1;  // Client checks the update manifests for the device
+#endif
+  } flags_{};  // 2 bytes; 3 with four or more of the optional flags above
 
   // 2-byte type immediately after flags_ (one padding byte when flags_ is 3 bytes)
   uint16_t batch_message_type_{0};  // Current message type during batch encoding

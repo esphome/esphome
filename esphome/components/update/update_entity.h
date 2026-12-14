@@ -4,6 +4,13 @@
 #include "esphome/core/automation.h"
 #include "esphome/core/component.h"
 #include "esphome/core/entity_base.h"
+#ifdef USE_UPDATE_CLIENT_CHECK
+#include "esphome/core/string_ref.h"
+
+namespace esphome::api {
+class APIConnection;
+}  // namespace esphome::api
+#endif
 
 namespace esphome::update {
 
@@ -28,6 +35,18 @@ enum UpdateState : uint8_t {
 
 const LogString *update_state_to_string(UpdateState state);
 
+#ifdef USE_UPDATE_CLIENT_CHECK
+/// A manifest an API client read for the device, its fields as the manifest has them
+struct ClientCheckResult {
+  StringRef latest_version;
+  StringRef title;
+  StringRef firmware_url;
+  StringRef md5;
+  StringRef release_url;
+  StringRef summary;
+};
+#endif
+
 class UpdateEntity : public EntityBase {
  public:
   void publish_state();
@@ -45,6 +64,11 @@ class UpdateEntity : public EntityBase {
   static bool summary_needed() { return true; }
 #else
   static bool summary_needed();
+#endif
+#ifdef USE_UPDATE_CLIENT_CHECK
+  /// Main loop: a client's answer to a manifest check it was asked for, or nullptr when it failed or the client
+  /// closed. Ignored unless this entity waits for that client.
+  virtual void on_client_check(api::APIConnection *client, const ClientCheckResult *result) {}
 #endif
 
   const UpdateInfo &update_info = update_info_;

@@ -43,6 +43,8 @@ service APIConnection {
   rpc text_command (TextCommandRequest) returns (void) {}
   rpc time_command (TimeCommandRequest) returns (void) {}
   rpc update_command (UpdateCommandRequest) returns (void) {}
+  rpc subscribe_update_checks (SubscribeUpdateChecksRequest) returns (void) {}
+  rpc update_check_result (UpdateCheckResultRequest) returns (void) {}
   rpc valve_command (ValveCommandRequest) returns (void) {}
   rpc water_heater_command (WaterHeaterCommandRequest) returns (void) {}
 
@@ -2818,6 +2820,50 @@ message UpdateCommandRequest {
   fixed32 key = 1 [(force) = true];
   UpdateCommand command = 2;
   uint32 device_id = 3 [(field_ifdef) = "USE_DEVICES"];
+}
+
+// Sent by a 1.22+ client that checks the update manifests for the device. While one is connected, an http_request
+// update entity sends it an UpdateCheckRequest instead of downloading the manifest itself.
+message SubscribeUpdateChecksRequest {
+  option (id) = 165;
+  option (source) = SOURCE_CLIENT;
+  option (ifdef) = "USE_UPDATE_CLIENT_CHECK";
+  // Empty
+}
+
+// Asks the client to download manifest_url and answer with an UpdateCheckResultRequest within 60 seconds,
+// read from the build whose chipFamily equals chip_family. Without an answer the device checks itself.
+message UpdateCheckRequest {
+  option (id) = 166;
+  option (source) = SOURCE_SERVER;
+  option (ifdef) = "USE_UPDATE_CLIENT_CHECK";
+  option (no_delay) = true;
+
+  fixed32 key = 1 [(force) = true];
+  string manifest_url = 2;
+  string chip_family = 3 [(progmem) = true];
+  uint32 device_id = 4 [(field_ifdef) = "USE_DEVICES"];
+}
+
+// The manifest as read for an UpdateCheckRequest, its fields as they are in the manifest: latest_version and title
+// are version and name, the others the matching build's ota fields; a relative firmware_url is fine. With success
+// false, or for no pending request, the device checks itself or ignores it.
+message UpdateCheckResultRequest {
+  option (id) = 167;
+  option (source) = SOURCE_CLIENT;
+  option (ifdef) = "USE_UPDATE_CLIENT_CHECK";
+  option (no_delay) = true;
+
+  fixed32 key = 1 [(force) = true];
+  bool success = 2;
+  string latest_version = 3;
+  string title = 4;
+  string firmware_url = 5;
+  string md5 = 6;
+  string release_url = 7;
+  // ota.summary; the device keeps it only while something on it reads the notes
+  string release_summary = 8;
+  uint32 device_id = 9 [(field_ifdef) = "USE_DEVICES"];
 }
 
 // ==================== Z-WAVE ====================

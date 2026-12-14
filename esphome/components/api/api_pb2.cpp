@@ -3993,6 +3993,67 @@ void UpdateCommandRequest::decode_field(void *self, uint32_t tag, const uint8_t 
   }
 }
 #endif
+#ifdef USE_UPDATE_CLIENT_CHECK
+uint8_t *UpdateCheckRequest::encode_msg(const void *self, uint8_t *__restrict__ pos PROTO_ENCODE_DEBUG_PARAM) {
+  const auto &msg = *static_cast<const UpdateCheckRequest *>(self);
+  pos = ProtoEncode::write_tag_and_fixed32(pos PROTO_ENCODE_DEBUG_ARG, 13, msg.key);
+  pos = ProtoEncode::encode_string(pos PROTO_ENCODE_DEBUG_ARG, 2, msg.manifest_url);
+  pos = ProtoEncode::encode_progmem_string(pos PROTO_ENCODE_DEBUG_ARG, 3, msg.chip_family);
+#ifdef USE_DEVICES
+  pos = ProtoEncode::encode_uint32(pos PROTO_ENCODE_DEBUG_ARG, 4, msg.device_id);
+#endif
+  return pos;
+}
+uint32_t UpdateCheckRequest::calc_size_msg(const void *self) {
+  const auto &msg = *static_cast<const UpdateCheckRequest *>(self);
+  uint32_t size = 0;
+  size += 5;
+  size += ProtoSize::calc_length(1, msg.manifest_url.size());
+  size += ProtoSize::calc_length(1, msg.chip_family.size());
+#ifdef USE_DEVICES
+  size += ProtoSize::calc_uint32(1, msg.device_id);
+#endif
+  return size;
+}
+void UpdateCheckResultRequest::decode_field(void *self, uint32_t tag, const uint8_t *data,
+                                            proto_varint_value_t scalar) {
+  auto &msg = *static_cast<UpdateCheckResultRequest *>(self);
+  const ProtoFieldValue value(data, scalar);
+  switch (tag) {
+    case proto_tag(1, WIRE_TYPE_FIXED32):
+      msg.key = value.as_fixed32();
+      break;
+    case proto_tag(2, WIRE_TYPE_VARINT):
+      msg.success = value.as_bool();
+      break;
+    case proto_tag(3, WIRE_TYPE_LENGTH_DELIMITED):
+      msg.latest_version = StringRef(value.data(), value.size());
+      break;
+    case proto_tag(4, WIRE_TYPE_LENGTH_DELIMITED):
+      msg.title = StringRef(value.data(), value.size());
+      break;
+    case proto_tag(5, WIRE_TYPE_LENGTH_DELIMITED):
+      msg.firmware_url = StringRef(value.data(), value.size());
+      break;
+    case proto_tag(6, WIRE_TYPE_LENGTH_DELIMITED):
+      msg.md5 = StringRef(value.data(), value.size());
+      break;
+    case proto_tag(7, WIRE_TYPE_LENGTH_DELIMITED):
+      msg.release_url = StringRef(value.data(), value.size());
+      break;
+    case proto_tag(8, WIRE_TYPE_LENGTH_DELIMITED):
+      msg.release_summary = StringRef(value.data(), value.size());
+      break;
+#ifdef USE_DEVICES
+    case proto_tag(9, WIRE_TYPE_VARINT):
+      msg.device_id = value.as_varint();
+      break;
+#endif
+    default:
+      break;
+  }
+}
+#endif
 #ifdef USE_ZWAVE_PROXY
 void ZWaveProxyFrame::decode_field(void *self, uint32_t tag, const uint8_t *data, proto_varint_value_t scalar) {
   auto &msg = *static_cast<ZWaveProxyFrame *>(self);
@@ -4595,6 +4656,9 @@ static_assert(!std::is_polymorphic_v<DateTimeCommandRequest>, "decodable message
 #endif
 #ifdef USE_UPDATE
 static_assert(!std::is_polymorphic_v<UpdateCommandRequest>, "decodable messages carry no vtable");
+#endif
+#ifdef USE_UPDATE_CLIENT_CHECK
+static_assert(!std::is_polymorphic_v<UpdateCheckResultRequest>, "decodable messages carry no vtable");
 #endif
 #ifdef USE_ZWAVE_PROXY
 static_assert(!std::is_polymorphic_v<ZWaveProxyFrame>, "decodable messages carry no vtable");

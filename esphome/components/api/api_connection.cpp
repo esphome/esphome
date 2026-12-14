@@ -1876,6 +1876,14 @@ void APIConnection::on_update_command_request(const UpdateCommandRequest &msg) {
   }
 }
 #endif
+#ifdef USE_UPDATE_CLIENT_CHECK
+void APIConnection::on_update_check_result_request(const UpdateCheckResultRequest &msg) {
+  ENTITY_COMMAND_GET(update::UpdateEntity, update, update)
+  const update::ClientCheckResult result{msg.latest_version, msg.title,          msg.firmware_url, msg.md5,
+                                         msg.release_url,    msg.release_summary};
+  update->on_client_check(this, msg.success ? &result : nullptr);
+}
+#endif
 
 bool APIConnection::try_send_log_message(int level, const char *tag, const char *line, size_t message_len) {
   SubscribeLogsResponse msg;
@@ -1933,7 +1941,7 @@ bool APIConnection::send_hello_response_(const HelloRequest &msg) {
 
   HelloResponse resp;
   resp.api_version_major = 1;
-  resp.api_version_minor = 21;
+  resp.api_version_minor = 22;
   // Send only the version string - the client only logs this for debugging and doesn't use it otherwise
   resp.server_info = esphome_version_ref();
   resp.name = StringRef(App.get_name());

@@ -2848,6 +2848,33 @@ const char *UpdateCommandRequest::dump_to(DumpBuffer &out) const {
   return out.c_str();
 }
 #endif
+#ifdef USE_UPDATE_CLIENT_CHECK
+const char *UpdateCheckRequest::dump_to(DumpBuffer &out) const {
+  MessageDumpHelper helper(out, ESPHOME_PSTR("UpdateCheckRequest"));
+  dump_field(out, ESPHOME_PSTR("key"), this->key);
+  dump_field(out, ESPHOME_PSTR("manifest_url"), this->manifest_url);
+  dump_progmem_string_field(out, ESPHOME_PSTR("chip_family"), this->chip_family);
+#ifdef USE_DEVICES
+  dump_field(out, ESPHOME_PSTR("device_id"), this->device_id);
+#endif
+  return out.c_str();
+}
+const char *UpdateCheckResultRequest::dump_to(DumpBuffer &out) const {
+  MessageDumpHelper helper(out, ESPHOME_PSTR("UpdateCheckResultRequest"));
+  dump_field(out, ESPHOME_PSTR("key"), this->key);
+  dump_field(out, ESPHOME_PSTR("success"), this->success);
+  dump_field(out, ESPHOME_PSTR("latest_version"), this->latest_version);
+  dump_field(out, ESPHOME_PSTR("title"), this->title);
+  dump_field(out, ESPHOME_PSTR("firmware_url"), this->firmware_url);
+  dump_field(out, ESPHOME_PSTR("md5"), this->md5);
+  dump_field(out, ESPHOME_PSTR("release_url"), this->release_url);
+  dump_field(out, ESPHOME_PSTR("release_summary"), this->release_summary);
+#ifdef USE_DEVICES
+  dump_field(out, ESPHOME_PSTR("device_id"), this->device_id);
+#endif
+  return out.c_str();
+}
+#endif
 #ifdef USE_ZWAVE_PROXY
 const char *ZWaveProxyFrame::dump_to(DumpBuffer &out) const {
   MessageDumpHelper helper(out, ESPHOME_PSTR("ZWaveProxyFrame"));
