@@ -14,7 +14,10 @@ from esphome.components.tflite_micro_runtime import (
     final_validate,
 )
 from esphome.components.tflite_micro_runtime.schema import TENSOR_ARENA_SIZE_SCHEMA
-from esphome.components.tflite_model_io.model_reader import read_model_io
+from esphome.components.tflite_model_io.model_reader import (
+    read_model_io,
+    read_model_operators,
+)
 from esphome.components.tflite_model_source import (
     resolve_model_manifest,
     resolve_model_source,
@@ -170,13 +173,23 @@ CONFIG_SCHEMA = cv.All(
 )
 
 
-def validate_model_io(model_path: Path, output_index: int = 0) -> None:
+def validate_model_io(
+    model_path: Path, output_index: int = 0, inference_interval: int | None = None
+) -> None:
     """Reject a model the detector cannot fill or read."""
     try:
         model_io = read_model_io(model_path)
+        # A streaming model keeps its history in variables, which this operator creates.
+        stateful = "VAR_HANDLE" in read_model_operators(model_path)
     except ValueError as err:
         raise cv.Invalid(str(err)) from err
     name = Path(str(model_path)).name
+    if stateful and inference_interval is not None:
+        raise cv.Invalid(
+            f"Model '{name}' is a streaming model, which keeps its own history; "
+            f"{CONF_INFERENCE_INTERVAL} would feed it slices it has already seen. "
+            f"Remove {CONF_INFERENCE_INTERVAL}"
+        )
     if len(model_io.inputs) != 1 or len(model_io.outputs) != 1:
         raise cv.Invalid(
             f"Model '{name}' declares {len(model_io.inputs)} inputs and "
@@ -231,7 +244,9 @@ def validate_task_core(config: ConfigType, domain: str = DOMAIN) -> ConfigType:
 def _validate_model(config: ConfigType) -> ConfigType:
     final_validate(config)
     model_path, _ = resolve_model_source(config)
-    validate_model_io(model_path, config[CONF_OUTPUT_INDEX])
+    validate_model_io(
+        model_path, config[CONF_OUTPUT_INDEX], config.get(CONF_INFERENCE_INTERVAL)
+    )
     return config
 
 
