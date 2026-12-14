@@ -233,7 +233,6 @@ void VBusP2Sensor::setup() {
                                            : static_cast<float>(value));
     }
   });
-  this->disable_loop();
 }
 
 void VBusP2Sensor::dump_config() {

@@ -9,7 +9,7 @@ uart:
 vbus:
   id: select_bus
   transmit:
-    destination: 8721
+    grant_source: 0x2211
     transactions:
       controller:
         id: select_controller
