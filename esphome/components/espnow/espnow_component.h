@@ -16,11 +16,9 @@
 #endif
 
 #include <array>
-#include <functional>
 #include <map>
 #include <memory>
 #include <string>
-#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -152,39 +150,22 @@ class ESPNowComponent final : public Component {
   /// the previous one has been acknowledged or failed.
   /// @param peer_address MAC address of the peer to send the packet to
   /// @param payload Data payload to send
+  /// @param size Size of the payload in bytes
   /// @param callback Callback to call when the send operation is complete
   /// @return ESP_OK on success, or an error code on failure
-  esp_err_t send(const uint8_t *peer_address, const uint8_t *payload, size_t size) {
+  /// The callback is stored only if the packet is queued; nullptr, a null pointer or an empty std::function sets none.
+  template<typename F = std::nullptr_t>
+  esp_err_t send(const uint8_t *peer_address, const uint8_t *payload, size_t size, F &&callback = nullptr) {
     ESPNowSendPacket *packet;
     esp_err_t err = this->prepare_send_(peer_address, payload, size, packet);
-    if (err == ESP_OK)
-      this->queue_send_(packet);
-    return err;
+    if (err != ESP_OK)
+      return err;
+    packet->set_callback(std::forward<F>(callback));
+    this->queue_send_(packet);
+    return ESP_OK;
   }
-  /// The callback may be any callable taking an esp_err_t; nullptr, a null pointer or an empty std::function sets none.
-  /// It is stored only when the packet is queued, so on an error return the caller still owns it.
-  template<typename F> esp_err_t send(const uint8_t *peer_address, const uint8_t *payload, size_t size, F &&callback) {
-    using DecayF = std::decay_t<F>;
-    if constexpr (std::is_null_pointer_v<DecayF>) {
-      return this->send(peer_address, payload, size);
-    } else {
-      if constexpr (std::is_pointer_v<DecayF> || IsStdFunction<DecayF>::value) {
-        if (!callback)
-          return this->send(peer_address, payload, size);
-      }
-      ESPNowSendPacket *packet;
-      esp_err_t err = this->prepare_send_(peer_address, payload, size, packet);
-      if (err != ESP_OK)
-        return err;
-      packet->set_callback(std::forward<F>(callback));
-      this->queue_send_(packet);
-      return ESP_OK;
-    }
-  }
-  esp_err_t send(const uint8_t *peer_address, const std::vector<uint8_t> &payload) {
-    return this->send(peer_address, payload.data(), payload.size());
-  }
-  template<typename F> esp_err_t send(const uint8_t *peer_address, const std::vector<uint8_t> &payload, F &&callback) {
+  template<typename F = std::nullptr_t>
+  esp_err_t send(const uint8_t *peer_address, const std::vector<uint8_t> &payload, F &&callback = nullptr) {
     return this->send(peer_address, payload.data(), payload.size(), std::forward<F>(callback));
   }
   /// How many more packets send() can queue now; they share one pool.
@@ -205,9 +186,6 @@ class ESPNowComponent final : public Component {
   void send_reported(const uint8_t *mac_addr, esp_now_send_status_t status);
 
  protected:
-  template<typename T> struct IsStdFunction : std::false_type {};
-  template<typename S> struct IsStdFunction<std::function<S>> : std::true_type {};
-
   void enable_();
   void send_();
   /// Check the send and load a pool packet with the data; packet is set only on ESP_OK

@@ -12,7 +12,6 @@
 #include <functional>
 #include <type_traits>
 #include <utility>
-#include <vector>
 
 namespace esphome::espnow {
 
@@ -44,6 +43,9 @@ struct ESPNowRecvInfo {
 
 /// Runs on the main loop once a send has completed or failed
 using SendCallback = Callback<void(esp_err_t)>;
+
+template<typename T> struct IsStdFunction : std::false_type {};
+template<typename S> struct IsStdFunction<std::function<S>> : std::true_type {};
 // Remove before 2027.7.0
 using send_callback_t ESPDEPRECATED("send() takes any callable; pass the lambda directly. Removed in 2027.7.0",
                                     "2027.1.0") = std::function<void(esp_err_t)>;
@@ -117,10 +119,9 @@ class ESPNowSendPacket {
 
   /// Called by the pool when the packet is returned; frees a boxed callback exactly once
   void release() {
-    if (this->callback_boxed_) {
+    if (this->callback_boxed_)
       this->callback_.free_boxed();
-      this->callback_boxed_ = false;
-    }
+    this->callback_boxed_ = false;
     this->callback_ = {};
   }
 
@@ -133,12 +134,21 @@ class ESPNowSendPacket {
   }
 
   /// Store the callback for this send. A callable too large to keep inline is boxed and freed by release().
+  /// nullptr, a null pointer or an empty std::function sets none.
   template<typename F> void set_callback(F &&callback) {
-    if constexpr (SendCallback::fits_inline<F>()) {
-      this->callback_ = SendCallback::create(std::forward<F>(callback));
+    if constexpr (std::is_null_pointer_v<std::decay_t<F>>) {
+      return;
     } else {
-      this->callback_ = SendCallback::create_boxed(std::forward<F>(callback));
-      this->callback_boxed_ = true;
+      if constexpr (std::is_pointer_v<std::remove_reference_t<F>> || IsStdFunction<std::decay_t<F>>::value) {
+        if (!callback)
+          return;
+      }
+      if constexpr (SendCallback::fits_inline<F>()) {
+        this->callback_ = SendCallback::create(std::forward<F>(callback));
+      } else {
+        this->callback_ = SendCallback::create_boxed(std::forward<F>(callback));
+        this->callback_boxed_ = true;
+      }
     }
   }
 
