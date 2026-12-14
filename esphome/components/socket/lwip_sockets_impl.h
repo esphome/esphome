@@ -81,6 +81,8 @@ class LwIPSocketImpl {
   /// Check if the socket has buffered data ready to read.
   /// See the ready() contract in socket.h — callers must drain or track remaining data.
   bool ready() const;
+  /// See all_sent_acked() in socket.h.
+  bool all_sent_acked() const;
 
   int get_fd() const { return this->fd_; }
 

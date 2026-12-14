@@ -1,0 +1,7 @@
+# anova climate against the peripheral's 0xFFE0/0xFFE1 responder (#23903 converted it to the helpers)
+climate:
+  - platform: anova
+    ble_client_id: peri
+    name: Anova
+    update_interval: 15s
+    unit_of_measurement: c

@@ -612,16 +612,16 @@ LVGL_TOP_LEVEL_SCHEMA = (
     cv.polling_component_schema("1s")
     .extend(
         {
-            **{
-                cv.Optional(event): validate_automation(
+            **cv.indexed_keys(
+                df.LV_SCREEN_EVENT_TRIGGERS + df.LV_DISPLAY_EVENT_TRIGGERS,
+                validate_automation(
                     {
                         cv.GenerateID(CONF_TRIGGER_ID): cv.declare_id(
                             Trigger.template(lv_obj_t_ptr, lv_event_t_ptr)
                         ),
                     }
-                )
-                for event in df.LV_SCREEN_EVENT_TRIGGERS + df.LV_DISPLAY_EVENT_TRIGGERS
-            },
+                ),
+            ),
             cv.GenerateID(CONF_ID): cv.declare_id(LvglComponent),
             cv.GenerateID(CONF_ALIGN_TO_LAMBDA_ID): cv.declare_id(lv_lambda_t),
             cv.GenerateID(df.CONF_DISPLAYS): display_schema,
@@ -654,15 +654,15 @@ LVGL_TOP_LEVEL_SCHEMA = (
                 }
             ),
             cv.Optional(CONF_PAGES): cv.ensure_list(container_schema(page_spec)),
-            **{
-                cv.Optional(x): validate_automation(
+            **cv.indexed_keys(
+                SIMPLE_TRIGGERS,
+                validate_automation(
                     {
                         cv.GenerateID(CONF_TRIGGER_ID): cv.declare_id(PlainTrigger),
                     },
                     single=True,
-                )
-                for x in SIMPLE_TRIGGERS
-            },
+                ),
+            ),
             cv.Optional(df.CONF_MSGBOXES): cv.ensure_list(MSGBOX_SCHEMA),
             cv.Optional(df.CONF_ANIMATIONS): cv.ensure_list(ANIMATION_SCHEMA),
             cv.Optional(df.CONF_PAGE_WRAP, default=True): lv_bool,
