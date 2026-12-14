@@ -6,7 +6,7 @@
 #include "esphome/core/log.h"
 #include "esphome/core/progmem.h"
 #include "proto.h"
-#if defined(ESPHOME_OPENTHREAD_RESPONSE_QUICK_FETCH_COUNT) && defined(USE_ESP32)
+#ifdef USE_API_RESPONSE_QUICK_FETCH
 #include "api_server.h"
 #endif
 #include <cstring>
@@ -80,7 +80,7 @@ void APIFrameHelper::log_packet_sending_(const void *data, uint16_t len) {
 #endif
 
 APIError APIFrameHelper::drain_overflow_and_handle_errors_() {
-#if defined(ESPHOME_OPENTHREAD_RESPONSE_QUICK_FETCH_COUNT) && defined(USE_ESP32)
+#ifdef USE_API_RESPONSE_QUICK_FETCH
   const uint32_t drain_mark = this->overflow_buf_.drain_mark();
 #endif
   if (this->overflow_buf_.try_drain(this->socket_.get()) == -1) {
@@ -91,7 +91,7 @@ APIError APIFrameHelper::drain_overflow_and_handle_errors_() {
       return APIError::SOCKET_WRITE_FAILED;
     }
   }
-#if defined(ESPHOME_OPENTHREAD_RESPONSE_QUICK_FETCH_COUNT) && defined(USE_ESP32)
+#ifdef USE_API_RESPONSE_QUICK_FETCH
   // The rest of a message written now needs its ACK too. A drain that wrote nothing does not, so a peer that stopped
   // acknowledging does not keep the polls going.
   if (this->overflow_buf_.drain_mark() != drain_mark)

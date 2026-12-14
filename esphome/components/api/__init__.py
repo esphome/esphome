@@ -621,8 +621,8 @@ async def to_code(config: ConfigType) -> None:
 
     # A sleepy Thread child polls its parent for the clients' ACKs. ESP32 only: Zephyr cannot see the ACK yet, so
     # every write would cost all the polls
-    if CORE.is_esp32:
-        reserve_response_quick_fetch()
+    if CORE.is_esp32 and reserve_response_quick_fetch():
+        cg.add_define("USE_API_RESPONSE_QUICK_FETCH")
 
     # Skip the setters when the config matches the C++ initializers (DEFAULT_*).
     if (port := config[CONF_PORT]) != DEFAULT_PORT:

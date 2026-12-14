@@ -15,7 +15,7 @@
 #ifdef USE_API_HOMEASSISTANT_SERVICES
 #include "homeassistant_service.h"
 #endif
-#if defined(ESPHOME_OPENTHREAD_RESPONSE_QUICK_FETCH_COUNT) && defined(USE_ESP32)
+#ifdef USE_API_RESPONSE_QUICK_FETCH
 #include "esphome/components/openthread/openthread.h"
 #endif
 
@@ -86,7 +86,7 @@ void APIServer::setup() {
 #endif
 #endif
 
-#if defined(ESPHOME_OPENTHREAD_RESPONSE_QUICK_FETCH_COUNT) && defined(USE_ESP32)
+#ifdef USE_API_RESPONSE_QUICK_FETCH
   this->response_quick_fetch_slot_ = openthread::global_openthread_component->register_response_quick_fetch(
       {this, [](void *self) { return static_cast<APIServer *>(self)->all_clients_acked_(); }});
 #endif
@@ -804,7 +804,7 @@ void APIConnection::send_shutdown_disconnect_() {
   }
 }
 
-#if defined(ESPHOME_OPENTHREAD_RESPONSE_QUICK_FETCH_COUNT) && defined(USE_ESP32)
+#ifdef USE_API_RESPONSE_QUICK_FETCH
 void APIServer::start_response_quick_fetch() {
   // Cleared while OpenThread tears down, which can come before the API's last writes
   if (openthread::global_openthread_component != nullptr)

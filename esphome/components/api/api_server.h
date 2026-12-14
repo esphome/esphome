@@ -72,7 +72,7 @@ class APIServer final : public Component
   void dump_config() override;
   void on_shutdown() override;
   bool teardown() override;
-#if defined(ESPHOME_OPENTHREAD_RESPONSE_QUICK_FETCH_COUNT) && defined(USE_ESP32)
+#ifdef USE_API_RESPONSE_QUICK_FETCH
   /// After a write: a sleepy Thread child polls its parent until every client has acknowledged what was sent,
   /// instead of leaving the ACK at the parent until its next poll
   void start_response_quick_fetch();
@@ -312,7 +312,7 @@ class APIServer final : public Component
 #endif
 
  protected:
-#if defined(ESPHOME_OPENTHREAD_RESPONSE_QUICK_FETCH_COUNT) && defined(USE_ESP32)
+#ifdef USE_API_RESPONSE_QUICK_FETCH
   bool all_clients_acked_() const;
 #endif
   /// Sends an entity's state to every client subscribed to states; shared by all on_*_update() callbacks
@@ -452,7 +452,7 @@ class APIServer final : public Component
   uint16_t batch_delay_{100};  // Keep in sync with DEFAULT_BATCH_DELAY in __init__.py
   uint8_t listen_backlog_{4};  // Keep in sync with DEFAULT_LISTEN_BACKLOG in __init__.py
   bool shutting_down_ = false;
-#if defined(ESPHOME_OPENTHREAD_RESPONSE_QUICK_FETCH_COUNT) && defined(USE_ESP32)
+#ifdef USE_API_RESPONSE_QUICK_FETCH
   uint8_t response_quick_fetch_slot_{0};
 #endif
 #ifdef USE_API_HOMEASSISTANT_ACTION_RESPONSES
