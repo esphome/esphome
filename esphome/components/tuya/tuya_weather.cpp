@@ -56,7 +56,7 @@ void TuyaUART::reset_weather_() {
   this->weather_update_empty_ = this->weather_demand_pending_ = false;
   this->weather_last_complete_ = this->weather_in_flight_ = false;
   if (!this->weather_frames_.empty()) {
-    ESP_LOGW(TAG, "Weather service reset, %u queued weather frames dropped", (unsigned) this->weather_frames_.size());
+    ESP_LOGW(TAG, "Weather reset: %u queued frames dropped, not sent again", (unsigned) this->weather_frames_.size());
   }
   this->weather_frames_.clear();
   if (this->expected_response_ == TuyaCommandType::WEATHER_DATA)
