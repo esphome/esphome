@@ -1070,6 +1070,9 @@ class MbedtlsSdkconfigData:
     tls13_required: bool = False  # offer TLS 1.3 next to TLS 1.2
     pkcs7_required: bool = False  # PKCS#7 parsing
     sha512_required: bool = False  # SHA-384/SHA-512
+    curve25519_required: bool = False  # X25519 key exchange without TLS (Zigbee)
+    psa_persistent_key_slots: int = 0  # PSA keys stored in NVS
+    reconciled: bool = False  # the flags were written; later requests would be lost
     # esp32 advanced disable_mbedtls_* options
     disable_tls: bool = True
     disable_tls_server: bool = True
@@ -2384,6 +2387,26 @@ def require_mbedtls_ecp() -> None:
     _mbedtls_sdkconfig().ecp_required = True
 
 
+def request_psa_persistent_key_slots(count: int) -> None:
+    """Keep PSA persistent key storage, with room for `count` more keys in its RAM cache.
+
+    For components that create PSA keys with a persistent lifetime. Without any
+    request, ESP-IDF 6 builds drop the storage layer and keep one cache slot.
+    Call it from to_code; a request after the mbedTLS flags were written raises.
+    """
+    data = _mbedtls_sdkconfig()
+    if count < 1:
+        raise ValueError(
+            f"request_psa_persistent_key_slots() needs a count of at least 1, got {count}"
+        )
+    if data.reconciled:
+        raise ValueError(
+            "request_psa_persistent_key_slots() called after the mbedTLS flags were "
+            "written; call it from to_code"
+        )
+    data.psa_persistent_key_slots += count
+
+
 def require_mbedtls_peer_cert() -> None:
     """Keep the peer certificate after the TLS handshake (CONFIG_MBEDTLS_SSL_KEEP_PEER_CERTIFICATE).
 
@@ -2433,6 +2456,17 @@ def require_mbedtls_tls_extras(options: Iterable[str] | None = None) -> None:
 def require_mbedtls_sha512() -> None:
     """Keep mbedTLS SHA-384/SHA-512 (CONFIG_MBEDTLS_SHA384_C / CONFIG_MBEDTLS_SHA512_C)."""
     _mbedtls_sdkconfig().sha512_required = True
+
+
+def require_mbedtls_curve25519() -> None:
+    """Keep the Curve25519 curve (CONFIG_MBEDTLS_ECP_DP_CURVE25519_ENABLED) and elliptic curve support.
+
+    ESP-IDF 6 builds without TLS drop every curve but P-256. Call this from components that
+    do an X25519 key exchange outside TLS (Zigbee's dynamic link keys). A user sdkconfig_options
+    value takes precedence.
+    """
+    require_mbedtls_ecp()
+    _mbedtls_sdkconfig().curve25519_required = True
 
 
 def idf_version() -> cv.Version:
@@ -3256,6 +3290,7 @@ async def _reconcile_mbedtls_sdkconfig() -> None:
     win; a user-chosen TLS role leaves the whole choice alone.
     """
     data = _mbedtls_sdkconfig()
+    data.reconciled = True
     version = idf_version()
     idf6 = version >= cv.Version(6, 0, 0)
     opts = CORE.data[KEY_ESP32][KEY_SDKCONFIG_OPTIONS]
@@ -3287,6 +3322,11 @@ async def _reconcile_mbedtls_sdkconfig() -> None:
             # larger than the hardware supports need the software MPI.
             set_idf_sdkconfig_default("CONFIG_MBEDTLS_PEM_PARSE_C", False)
             set_idf_sdkconfig_default("CONFIG_MBEDTLS_LARGE_KEY_SOFTWARE_MPI", False)
+            # Set first, so the trim below leaves it alone
+            if data.curve25519_required:
+                set_idf_sdkconfig_default(
+                    "CONFIG_MBEDTLS_ECP_DP_CURVE25519_ENABLED", True
+                )
             _trim_mbedtls_options(MBEDTLS_NON_P256_CURVE_OPTIONS)
             # Without TLS only Wi-Fi (WPA), websocket handshakes and PPP use
             # SHA-1, yet the hardware SHA driver links it whenever it is on.
@@ -3367,6 +3407,8 @@ async def _reconcile_mbedtls_sdkconfig() -> None:
         # Shared by every project on the machine, so publish it atomically.
         write_file_if_changed(header, PSA_USER_CONFIG_SOURCE.read_text())
         cg.add_build_flag(path_define_flag("MBEDTLS_USER_CONFIG_FILE", header))
+        if slots := data.psa_persistent_key_slots:
+            cg.add_build_flag(f"-DESPHOME_PSA_PERSISTENT_KEY_SLOTS={slots}")
 
     # Arduino's libraries call mbedTLS directly, so its builds keep every mode.
     if idf6 and not CORE.using_arduino:
