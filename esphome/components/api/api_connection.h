@@ -502,9 +502,8 @@ class APIConnection final : public APIServerConnectionBase {
                            uint8_t aux_data_index = DeferredBatch::AUX_DATA_UNUSED);
 
   // Helper function to schedule a deferred message with known message type
-  // noinline: one shared copy for send_message_smart_, send_event and EntityIterator
-  void __attribute__((noinline)) schedule_message_(EntityBase *entity, uint16_t message_type, uint8_t estimated_size,
-                                                   uint8_t aux_data_index = DeferredBatch::AUX_DATA_UNUSED) {
+  void schedule_message_(EntityBase *entity, uint16_t message_type, uint8_t estimated_size,
+                         uint8_t aux_data_index = DeferredBatch::AUX_DATA_UNUSED) {
     this->start_batch_timer_if_empty_();
     this->deferred_batch_.add_item(entity, message_type, estimated_size, aux_data_index);
   }
