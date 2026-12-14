@@ -28,6 +28,7 @@ class NoiseStream {
   NoiseStream(const char *tag, const uint8_t *psk, bool initiator) : tag_(tag), initiator_(initiator) {
     this->ctx_.set_psk(psk);
   }
+  ~NoiseStream() { this->reset(); }
   NoiseStream(const NoiseStream &) = delete;
   NoiseStream &operator=(const NoiseStream &) = delete;
   bool ready() const { return this->state_ == State::STATE_READY; }
@@ -116,6 +117,29 @@ class NoiseStream {
     return free > FRAME_OVERHEAD ? std::min(MAX_PLAIN, free - FRAME_OVERHEAD) : 0;
   }
 
+  /// The plaintext room across the frames queue() fills in one call: the open frame, then whole frames.
+  template<typename Link> size_t tx_room(const Link &link) const {
+    if (this->state_ != State::STATE_READY) {
+      return 0;
+    }
+    size_t free = link.tx_free();
+    size_t room = 0;
+    if (this->open_len_ != 0) {
+      if (free <= MAC_SIZE) {
+        return 0;
+      }
+      size_t count = std::min(MAX_PLAIN - this->open_len_, free - MAC_SIZE);
+      room = count;
+      free -= count + MAC_SIZE;
+    }
+    while (free > FRAME_OVERHEAD) {
+      size_t count = std::min(MAX_PLAIN, free - FRAME_OVERHEAD);
+      room += count;
+      free -= count + FRAME_OVERHEAD;
+    }
+    return room;
+  }
+
   /// Seal the open frame and send; true once the link's buffer is empty. False before the session is up.
   template<typename Link> ESPHOME_ALWAYS_INLINE bool flush(Link &link) {
     if (this->open_len_ != 0) {
@@ -128,6 +152,12 @@ class NoiseStream {
   /// Forget the session. up() does this when it finds the link closed, flush() under an open frame; an owner
   /// calls it only when it closes the link and may reopen it before the next up().
   void reset();
+
+#ifdef USE_NOISE_STREAM_INITIATOR
+  /// An initiator's hold after a failed handshake has not run out. The owner starts no connection meanwhile:
+  /// the link's own interval can be shorter than a loop pass, and up() closes a connection made in the hold.
+  bool holding() const { return this->is_initiator_() && this->holding_(); }
+#endif
 
  protected:
   enum class State : uint8_t {
@@ -311,7 +341,6 @@ class NoiseStream {
   /// retry wait. interval is the link's own wait, part of the hold and the shortest one.
   void abort_(uint32_t interval);
 #ifdef USE_NOISE_STREAM_INITIATOR
-  /// An initiator's hold after a failed handshake has not run out.
   bool holding_() const;
   /// The wait after one more failed handshake: the backoff with +/-20% jitter, then the backoff doubles.
   uint32_t next_retry_wait_(uint32_t interval);

@@ -106,7 +106,7 @@ class TcpUart : public uart::UARTComponent, public Component {
 #ifdef USE_NOISE_STREAM
     if (this->noise_ != nullptr && link != nullptr) {
       auto &&noise_link = this->noise_link_(*link);
-      return this->noise_->tx_free(noise_link);
+      return this->noise_->tx_room(noise_link);
     }
 #endif
     return link != nullptr ? link->tx_free() : 0;
@@ -156,6 +156,8 @@ class TcpUart : public uart::UARTComponent, public Component {
   Link &noise_link_(Link &link) { return link; }
 #endif
 #endif
+  /// Starts a connect attempt, unless a noise hold runs.
+  void poll_client_();
   /// The link is up and, with encryption, its session is secure. Encryption runs on link_ alone.
   bool link_up_() {
 #ifdef USE_NOISE_STREAM
