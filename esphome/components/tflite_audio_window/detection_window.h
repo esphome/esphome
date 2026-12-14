@@ -1,8 +1,9 @@
 #pragma once
 
+#include "esphome/core/helpers.h"
+
 #include <cstddef>
 #include <cstdint>
-#include <memory>
 
 namespace esphome::tflite_audio_window {
 
@@ -15,11 +16,14 @@ class DetectionWindow {
   /// Feature slices with a low probability needed after a reset before the next detection.
   static constexpr int16_t COOL_OFF_FEATURES = 100;
 
-  /// Allocate the window; call once, with a size of at least 1.
-  void init(size_t size) {
-    this->probabilities_ = std::make_unique<uint8_t[]>(size);
+  /// Allocate the window; call once, with a size of at least 1. False when there is no memory for it.
+  bool init(size_t size) {
+    this->probabilities_ = RAMAllocator<uint8_t>().make_unique_array_for_overwrite(size);
+    if (this->probabilities_ == nullptr)
+      return false;
     this->size_ = size;
     this->reset();
+    return true;
   }
   void reset() {
     for (size_t i = 0; i < this->size_; i++)
@@ -65,7 +69,7 @@ class DetectionWindow {
     return sum;
   }
 
-  std::unique_ptr<uint8_t[]> probabilities_;
+  RAMUniquePtr<uint8_t[]> probabilities_;
   size_t size_{0};
   size_t last_{0};
   int16_t cool_off_{COOL_OFF_FEATURES};
