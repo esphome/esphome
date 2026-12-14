@@ -1,5 +1,6 @@
 import esphome.codegen as cg
 from esphome.components import ota, update
+from esphome.components.esphome.ota import unprotected_ota_configured
 import esphome.config_validation as cv
 from esphome.const import CONF_SOURCE
 from esphome.core import CORE
@@ -42,5 +43,8 @@ async def to_code(config: ConfigType) -> None:
     # An API client that asks for it reads the manifest instead of the device
     if "api" in CORE.loaded_integrations:
         cg.add_define("USE_UPDATE_CLIENT_CHECK")
+        # A checker supplies the firmware URL; over plaintext that adds nothing an open OTA does not already allow
+        if unprotected_ota_configured():
+            cg.add_define("USE_UPDATE_CLIENT_CHECK_PLAINTEXT")
 
     await cg.register_component(var, config)

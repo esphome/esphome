@@ -355,6 +355,18 @@ FILTER_SOURCE_FILES = filter_source_files_from_defines(
 )
 
 
+def unprotected_ota_configured() -> bool:
+    """True when an esphome OTA accepts firmware with neither a password nor an encryption key."""
+    if CONF_ENCRYPTION in (CORE.config.get(CONF_API) or {}):
+        return False  # the api key also guards OTA uploads
+    return any(
+        conf.get(CONF_PLATFORM) == DOMAIN
+        and CONF_PASSWORD not in conf
+        and CONF_ENCRYPTION not in conf
+        for conf in CORE.config.get(OTA_DOMAIN) or []
+    )
+
+
 def enable_deflate() -> None:
     """Compile the on-the-fly inflater for compressed uploads."""
     cg.add_define("USE_OTA_DEFLATE")

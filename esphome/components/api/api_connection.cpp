@@ -1978,11 +1978,18 @@ bool APIConnection::send_hello_response_(const HelloRequest &msg) {
   }
 #endif
 
-#if defined(USE_UPDATE_CLIENT_CHECK) && defined(USE_API_NOISE)
-  // A checker supplies the firmware URL, so only a key-verified connection may be one: with a PSK set only those
-  // reach the hello. Without encryption the device downloads the manifest itself.
-  this->flags_.update_checks =
-      (msg.client_features & CLIENT_FEATURE_UPDATE_CHECKS) != 0 && this->parent_->get_noise_ctx().has_psk();
+#ifdef USE_UPDATE_CLIENT_CHECK
+  // A checker supplies the firmware URL: a key-verified connection may be one (with a PSK set only those reach the
+  // hello), and a plaintext one only when an OTA without a password already accepts any firmware
+  bool may_check = true;
+#ifndef USE_UPDATE_CLIENT_CHECK_PLAINTEXT
+#ifdef USE_API_NOISE
+  may_check = this->parent_->get_noise_ctx().has_psk();
+#else
+  may_check = false;
+#endif
+#endif
+  this->flags_.update_checks = may_check && (msg.client_features & CLIENT_FEATURE_UPDATE_CHECKS) != 0;
 #endif
   // Auto-authenticate - password auth was removed in ESPHome 2026.1.0
   this->complete_authentication_();
