@@ -99,6 +99,8 @@ class HttpRequestUpdateTest : public ::testing::Test {
     update.initial_check_remaining_ = remaining;
     update.initial_check_();
   }
+  // As setup() does when the initial check waits for the network or a client
+  static void start_initial_check(HttpRequestUpdate &update) { update.initial_check_remaining_ = 6; }
 #endif
 };
 
@@ -651,6 +653,66 @@ TEST_F(HttpRequestUpdateClientCheckTest, NotesOnlyEmptyAnswerDoesNotDownload) {
   EXPECT_EQ(this->http_.fetches, 0);
   EXPECT_EQ(this->update_.state, update::UPDATE_STATE_AVAILABLE);
   EXPECT_EQ(this->update_.update_info.latest_version, "2099.1.0");
+}
+
+// A client that reads the notes from the device connects after a check dropped them: a checker brings them back
+TEST_F(HttpRequestUpdateClientCheckTest, NotesBroughtBackForAClientThatDoesNotCheck) {
+  this->connect();
+  this->update_.update();
+  this->answer("2099.1.0", "notes");
+#ifndef USE_UPDATE_SUMMARY
+  EXPECT_TRUE(this->update_.update_info.summary.empty());
+#endif
+  EXPECT_EQ(this->received(0).first, UPDATE_CHECK_REQUEST_TYPE);
+  this->connect(false);
+  EXPECT_EQ(this->update_.begin_client_check(0), nullptr);  // the entity asks the checker itself
+  auto [type, payload] = this->received(0);
+  EXPECT_EQ(type, UPDATE_CHECK_REQUEST_TYPE);
+  EXPECT_NE(payload.find(WANT_SUMMARY), std::string::npos);
+  this->answer("2099.1.0", "notes");
+  EXPECT_EQ(this->update_.update_info.summary, "notes");
+  // With the notes kept, another such client asks nothing
+  EXPECT_EQ(this->update_.begin_client_check(0), nullptr);
+  EXPECT_FALSE(client_check_pending(this->update_));
+  run_scheduler();
+  EXPECT_EQ(this->http_.fetches, 0);
+}
+
+// That refresh only asks for the notes: without an answer the device downloads nothing
+TEST_F(HttpRequestUpdateClientCheckTest, NotesRefreshTimeoutDoesNotDownload) {
+  this->connect();
+  this->update_.update();
+  this->answer("2099.1.0");
+  this->connect(false);
+  this->update_.begin_client_check(0);
+  EXPECT_TRUE(client_check_pending(this->update_));
+  client_check_timed_out(this->update_);
+  EXPECT_FALSE(client_check_pending(this->update_));
+  EXPECT_EQ(this->http_.fetches, 0);
+}
+
+// An answer that arrives once an install started is dropped, so it cannot undo the install
+TEST_F(HttpRequestUpdateClientCheckTest, AnswerDuringInstallDiscarded) {
+  this->connect();
+  this->update_.set_ota_parent(&ota_parent);
+  this->update_.update();
+  this->update_.on_ota_global_state(ota::OTA_IN_PROGRESS, 10.0f, 0, &ota_parent);
+  this->answer("2099.1.0");
+  EXPECT_EQ(this->update_.state, update::UPDATE_STATE_INSTALLING);
+  EXPECT_TRUE(this->update_.update_info.has_progress);
+  EXPECT_FALSE(client_check_pending(this->update_));
+  EXPECT_FALSE(cancel_client_check(this->update_));
+}
+
+// The poller's first run, seconds after boot, leaves the first check to the initial check; check() does not wait
+TEST_F(HttpRequestUpdateClientCheckTest, PollerWaitsForTheInitialCheck) {
+  start_initial_check(this->update_);
+  this->update_.update();
+  EXPECT_EQ(this->http_.fetches, 0);
+  this->update_.check();
+  EXPECT_EQ(this->http_.fetches, 1);
+  this->update_.update();  // the explicit check ended the wait
+  EXPECT_EQ(this->http_.fetches, 2);
 }
 
 // With update_interval: never a new checker triggers no check
