@@ -174,11 +174,11 @@ def _validate_config(value: ConfigType | AutoLoad) -> ConfigType | AutoLoad | cv
 CONFIG_SCHEMA = _validate_config
 
 
-def _final_validate(config: ConfigType | AutoLoad) -> ConfigType | AutoLoad:
+def _final_validate(config: ConfigType | AutoLoad) -> None:
     if isinstance(config, AutoLoad):
-        return config
+        return
     if config.get(CONF_MCU_WATCHDOG, {}).get(CONF_ACTION) != ACTION_RESET:
-        return config
+        return
     path = [CONF_MCU_WATCHDOG, CONF_ACTION]
     bus = fv.get_declaring_config(config[CONF_UART_ID])
     if str(bus[CONF_ID].type) not in uart.NATIVE_UART_CLASSES:
@@ -193,7 +193,6 @@ def _final_validate(config: ConfigType | AutoLoad) -> ConfigType | AutoLoad:
             path=path,
         )
     uart.validate_tx_break(bus, path, f"{CONF_ACTION}: {ACTION_RESET}")
-    return config
 
 
 FINAL_VALIDATE_SCHEMA = _final_validate
