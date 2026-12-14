@@ -446,6 +446,8 @@ TEST(UARTBridge, TimerDelayIsTheWaitRoundedUp) {
       {"room for 32 characters", 115200, 100, 200, 0, 3},
       // 100 of 110 bytes fit; the rest waits for room for its 10 characters, 870 us.
       {"room for the rest of the block", 115200, 100, 110, 0, 1},
+      // A 16-byte FIFO takes 16 of 64 bytes; the rest waits for 8 of them to go out, 696 us, before they all drain.
+      {"room for half of what the last write queued", 115200, 16, 64, 0, 1},
   };
   const uint8_t before = FastLoopRequests::count();
   for (const auto &c : CASES) {

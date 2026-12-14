@@ -20,8 +20,6 @@ static constexpr uint32_t FAST_WAIT_US = 20000;
 // previous pass: a frame ends after more than 3/4 of the gap less one character (over 1.5 characters).
 static constexpr uint32_t CLOSE_PASS_GAP_PARTS = 4;
 static constexpr uint32_t EARLY_RX_GAP_PARTS = 8;
-// A destination without room is tried again once this many characters, or the rest of the block, have room.
-static constexpr size_t ROOM_WAIT_CHARS = 32;
 
 static uint32_t remaining(uint32_t elapsed, uint32_t total) { return elapsed < total ? total - elapsed : 0; }
 
@@ -81,6 +79,7 @@ void UARTBridgePipe::send_(uint32_t now_us) {
   }
   this->to_->write_array(this->buf_ + this->sent_, n);
   this->paced_write_ = paced;
+  this->room_wait_chars_ = static_cast<uint8_t>(std::clamp<size_t>(n / 2, 1, MAX_ROOM_WAIT_CHARS));
   if (now_us - this->tx_start_us_ >= this->tx_busy_us_) {
     this->tx_start_us_ = now_us;
     this->tx_busy_us_ = 0;
@@ -151,7 +150,8 @@ bool UARTBridgePipe::receive_(uint32_t now_us) {
     // so it waits one character.
     wait_us = this->line_wait_us_(now_us);
     if (wait_us == 0) {
-      const size_t chars = this->paced_() ? 1 : std::min<size_t>(this->block_len_ - this->sent_, ROOM_WAIT_CHARS);
+      const size_t chars =
+          this->paced_() ? 1 : std::min<size_t>(this->block_len_ - this->sent_, this->room_wait_chars_);
       wait_us = this->to_char_us16_ * static_cast<uint32_t>(chars) / 16 + 1;
     }
   }

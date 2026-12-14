@@ -19,6 +19,9 @@ class UARTBridgePipe final : public UARTSink {
   /// A line, a virtual UART that pushes its blocks to the pipe, or any other UART.
   enum class EndKind : uint8_t { END_KIND_OTHER, END_KIND_WIRE, END_KIND_PUSHED };
   static constexpr uint32_t DROP_LOG_INTERVAL_MS = 5000;
+  // A destination without room is tried again once half of what the last write queued, at most this many characters,
+  // or the rest of the block, has gone out. A small FIFO (16 bytes on the ESP32 LP UART) never empties before that.
+  static constexpr uint8_t MAX_ROOM_WAIT_CHARS = 32;
 
   /// buf holds BLOCK_SIZE bytes; nullptr when both ends are virtual, as on_block() then writes straight through.
   UARTBridgePipe(UARTComponent *from, UARTComponent *to, uint8_t *buf) : from_(from), to_(to), buf_(buf) {}
@@ -99,6 +102,8 @@ class UARTBridgePipe final : public UARTSink {
   HighFrequencyLoopRequester fast_;
   EndKind from_kind_{EndKind::END_KIND_OTHER};
   EndKind to_kind_{EndKind::END_KIND_OTHER};
+  // Characters a send without room waits for, from the last write.
+  uint8_t room_wait_chars_{MAX_ROOM_WAIT_CHARS};
   // The destination is a line that cannot report its room.
   bool to_unknown_room_{false};
   // The last read was a full driver batch; more may still be in the FIFO.
