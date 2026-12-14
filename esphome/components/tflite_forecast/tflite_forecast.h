@@ -73,6 +73,7 @@ class TFLiteForecast final : public Component {
   sensor::Sensor *solar_{nullptr};
   sensor::Sensor *history_hours_{nullptr};
   FixedVector<Output> outputs_;
+  const LogString *last_reason_{nullptr};  // why there was no forecast last time
   ForecastHistory history_;
   float features_[FEATURE_COUNT]{};
   uint8_t samples_{0};
