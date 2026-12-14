@@ -225,10 +225,12 @@ void ModbusTcpUart::read_parent_() {
             this->clear_tx_();
             this->txn_pending_ = false;
           }
-          // The hub would wait for another device's reply to it, and none is on this link.
+          // The hub would wait for another device's reply to it, and none is on this link. A gateway answers at once,
+          // so the client need not wait out its timeout.
           if (frame.unit != 0 && this->units_ != nullptr && !this->serves_unit_(frame.unit)) {
+            this->reply_exception_(frame, EXCEPTION_GATEWAY_TARGET_FAILED);
             if (this->drop_log_.allow(now)) {
-              ESP_LOGW(TAG, "No server for unit %u, request dropped", frame.unit);
+              ESP_LOGW(TAG, "No server for unit %u, answered with a gateway exception", frame.unit);
             }
             break;
           }
@@ -289,6 +291,15 @@ bool ModbusTcpUart::inject_rtu_(uint8_t unit, const uint8_t *pdu, size_t pdu_len
 }
 
 // Sends the whole frame at the front of tx_, or keeps it there while the transport has no room.
+void ModbusTcpUart::reply_exception_(const Mbap &request, uint8_t code) {
+  const uint8_t pdu[] = {static_cast<uint8_t>(request.pdu[0] | EXCEPTION_FLAG), code};
+  uint8_t frame[MBAP_HEADER_SIZE + sizeof(pdu)];
+  if (this->parent_->available_for_write() < sizeof(frame))
+    return;
+  this->parent_->write_array(frame, write_mbap(frame, request.txn, request.unit, pdu, sizeof(pdu)));
+  this->parent_->flush();
+}
+
 void ModbusTcpUart::send_rtu_as_mbap_() {
   if (!this->is_connected()) {
     this->note_drop_(LOG_STR("Not connected, dropped the Modbus frame"));

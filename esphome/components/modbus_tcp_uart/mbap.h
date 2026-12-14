@@ -16,6 +16,8 @@ static constexpr size_t MBAP_MAX_LENGTH = 254;
 static constexpr size_t RTU_MAX_SIZE = MBAP_MAX_LENGTH + 2;
 // An exception reply sets this bit in its function code.
 static constexpr uint8_t EXCEPTION_FLAG = 0x80;
+// [App 7] Gateway Target Device Failed to Respond.
+static constexpr uint8_t EXCEPTION_GATEWAY_TARGET_FAILED = 0x0B;
 
 struct Mbap {
   const uint8_t *pdu;

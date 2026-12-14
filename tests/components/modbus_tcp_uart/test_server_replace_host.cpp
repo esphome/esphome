@@ -396,7 +396,7 @@ TEST(ModbusTcpUartServer, BroadcastIsNotAnswered) {
   EXPECT_FALSE(link.pending());
 }
 
-TEST(ModbusTcpUartServer, RequestToAUnitNoServerAnswersIsDropped) {
+TEST(ModbusTcpUartServer, RequestToAUnitNoServerAnswersGetsAGatewayException) {
   static const uint8_t UNITS[] = {1};
   const uint8_t write[] = {0x06, 0x00, 0x01, 0x00, 0x55};
   Pipe pipe;
@@ -407,10 +407,15 @@ TEST(ModbusTcpUartServer, RequestToAUnitNoServerAnswersIsDropped) {
   uint8_t taken[16];
   ASSERT_TRUE(link.read_array(taken, link.available()));
   EXPECT_FALSE(link.drop_logged());
+  EXPECT_EQ(pipe.n_, 0u);
   link.push(4, 5, PDU, sizeof(PDU));
   EXPECT_EQ(link.available(), 0u);
   EXPECT_FALSE(link.pending());
   EXPECT_TRUE(link.drop_logged());
+  // Transaction 4, protocol 0, length 3, unit 5, then function 0x03 | 0x80 and exception 0x0B.
+  const uint8_t exception[] = {0x00, 0x04, 0x00, 0x00, 0x00, 0x03, 0x05, 0x83, 0x0B};
+  ASSERT_EQ(pipe.n_, sizeof(exception));
+  EXPECT_TRUE(std::equal(exception, exception + sizeof(exception), pipe.buf_));
   link.push(5, 1, write, sizeof(write));
   EXPECT_EQ(link.txn(), 5);
   EXPECT_EQ(link.available(), sizeof(write) + 3);
