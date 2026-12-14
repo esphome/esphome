@@ -2346,6 +2346,7 @@ void APIConnection::on_subscribe_home_assistant_states_request() {
   // Remember it, as a client that subscribed also gets the subscriptions again when a wizard input is set
   this->flags_.home_assistant_states = true;
 #endif
+  this->parent_->disarm_state_gets();
   state_subs_at_ = 0;
 }
 #endif
@@ -2708,7 +2709,7 @@ uint16_t APIConnection::try_send_empty_message(EntityBase *entity, APIConnection
 
 #ifdef USE_API_HOMEASSISTANT_STATES
 void APIConnection::process_state_subscriptions_() {
-  const auto *it = this->parent_->get_state_sub(this->state_subs_at_);
+  auto *it = this->parent_->get_state_sub(this->state_subs_at_);
   if (it == nullptr) {
     this->state_subs_at_ = -1;
     return;
@@ -2721,6 +2722,7 @@ void APIConnection::process_state_subscriptions_() {
   }
 #endif
   if (this->send_state_subscription_(it->entity_id, it->attribute, it->once)) {
+    it->mark_sent();
     this->state_subs_at_++;
   }
 }
