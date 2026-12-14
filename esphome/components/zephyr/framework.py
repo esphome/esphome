@@ -5,6 +5,7 @@ from pathlib import Path
 import time
 
 from esphome.build_helpers.tools_cache import ZEPHYR_TOOLS_CACHE, tools_cache_path
+from esphome.const import CONF_ENVIRONMENT_VARIABLES, CONF_ESPHOME
 from esphome.core import CORE, EsphomeError
 from esphome.framework_helpers import get_python_env_executable_path, install_lock
 
@@ -26,6 +27,8 @@ _REQUIREMENTS: Path = Path(__file__).parent / "requirements.txt"
 # The SDK versions in use are unknown; a partial download untouched this long has no owner,
 # so a download interrupted more than a day ago starts over
 _STALE_DOWNLOAD_AGE: int = 24 * 60 * 60
+# West reads ~/.westconfig from it; Python takes the home folder from USERPROFILE on Windows
+_HOME_VAR: str = "USERPROFILE" if os.name == "nt" else "HOME"
 
 
 def get_zephyr_tools_path() -> Path:
@@ -72,9 +75,14 @@ def get_build_paths(manifest: ZephyrManifest, version: str) -> tuple[Path, Path]
 def get_build_env(
     python_executable: Path, framework_path: Path, sdk_path: Path, ccache: str | None
 ) -> dict[str, str]:
-    """The environment west builds in, as on nrf52."""
-    env = os.environ.copy()
-    env["PATH"] = str(python_executable.parent) + os.pathsep + env.get("PATH", "")
+    """The environment west builds in: the home folder, esphome.environment_variables
+    and ESPHome's own variables. Nothing else from the shell, so no shell variable
+    changes the devicetree or the build without ESPHome seeing it."""
+    env = {_HOME_VAR: home} if (home := os.environ.get(_HOME_VAR)) else {}
+    env.update(CORE.config[CONF_ESPHOME][CONF_ENVIRONMENT_VARIABLES])
+    env["PATH"] = os.pathsep.join(
+        filter(None, (str(python_executable.parent), env.get("PATH")))
+    )
     env["ZEPHYR_BASE"] = str(framework_path / "zephyr")
     # The SDK sits in the esphome cache, off CMake's search path
     env["ZEPHYR_SDK_INSTALL_DIR"] = str(sdk_path)

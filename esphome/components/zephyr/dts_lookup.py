@@ -6,7 +6,6 @@ import hashlib
 import importlib
 import json
 import logging
-import os
 from pathlib import Path
 import pickle
 import re
@@ -17,7 +16,6 @@ from typing import Any
 
 import yaml
 
-from esphome.const import CONF_ENVIRONMENT_VARIABLES, CONF_ESPHOME
 from esphome.core import CORE, EsphomeError
 from esphome.helpers import write_file
 
@@ -52,30 +50,6 @@ _BUILD_INFO = "build_info.yml"
 _BOARD_CMAKE = ("revision.cmake", "pre_dt_board.cmake")
 # Writes edt.pickle; Zephyr's build reruns the step when it changes too
 _GEN_EDT = Path("scripts") / "dts" / "gen_edt.py"
-# Variables that change between sessions, folders or ways of starting ESPHome, and
-# that nothing in Zephyr's devicetree step reads: left out of the environment hash
-_ENV_NOT_HASHED = frozenset(
-    {
-        "PWD",
-        "OLDPWD",
-        "HOSTNAME",
-        "SHLVL",
-        "_",
-        # macOS; names are case-sensitive there
-        "TERM_SESSION_ID",
-        "ITERM_SESSION_ID",
-        "SECURITYSESSIONID",
-        "XPC_SERVICE_NAME",
-        "LaunchInstanceID",
-        # Windows; Python upper-cases names there
-        "WT_SESSION",
-        "SESSIONNAME",
-        "CLIENTNAME",
-    }
-)
-# EFC_<number>_<number>: set by Windows 11's Explorer, with names that change
-# between sign-ins
-_ENV_PREFIXES_NOT_HASHED = ("SSH_", "VSCODE_", "WSL_", "EFC_")
 # The arguments of the last run that finished; written last, so its presence means
 # edt.pickle is complete
 _RUN_ARGS = "esphome_dts_args.json"
@@ -138,18 +112,10 @@ def _reuse_or_build_edt(board: str) -> Any:
         "-P",
         str(zephyr_base / _PACKAGE_HELPER),
     ]
-    # Core sets these in os.environ only after the lookups; set them now, so ESPHome's
-    # own build variables go on top of them as in the build
-    os.environ.update(CORE.config[CONF_ESPHOME][CONF_ENVIRONMENT_VARIABLES])
     env = get_build_env(python, framework_path, sdk_path, None)
     # Zephyr reads many of its settings from the environment; a hash, since it
     # may hold secrets
-    hashed = sorted(
-        (name, value)
-        for name, value in env.items()
-        if name not in _ENV_NOT_HASHED and not name.startswith(_ENV_PREFIXES_NOT_HASHED)
-    )
-    env_hash = hashlib.sha256(json.dumps(hashed).encode()).hexdigest()
+    env_hash = hashlib.sha256(json.dumps(sorted(env.items())).encode()).hexdigest()
     run_args = {"cmd": cmd, "env": env_hash}
     out_dir = build_dir / "zephyr"
     edt_pickle = out_dir / "edt.pickle"
@@ -165,6 +131,9 @@ def _reuse_or_build_edt(board: str) -> Any:
     if aliases := env.get("ZEPHYR_BOARD_ALIASES"):
         # Zephyr's boards.cmake includes it; CMake runs in the workspace
         watched.append(framework_path / aliases)
+    # West's own settings; a gone file has no time to compare
+    if (west_config := Path.home() / ".westconfig").is_file():
+        watched.append(west_config)
     if (
         reason := _rerun_reason(out_dir, app_dir, args_file, run_args, watched)
     ) is None:
