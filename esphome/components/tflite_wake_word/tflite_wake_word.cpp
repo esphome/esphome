@@ -49,7 +49,8 @@ void TFLiteWakeWord::dump_config() {
                   "      Probability cutoff: %.2f\n"
                   "      Enabled: %s%s",
                   model->get_wake_word().c_str(), model->get_id().c_str(), model->get_probability_cutoff() / 255.0f,
-                  YESNO(model->is_enabled()), model->get_internal_only() ? " (internal)" : "");
+                  YESNO(model->is_enabled()),
+                  model->get_internal_only() ? LOG_STR_LITERAL(" (internal)") : LOG_STR_LITERAL(""));
   }
   if (this->vad_model_ != nullptr) {
     ESP_LOGCONFIG(TAG,

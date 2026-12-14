@@ -15,36 +15,6 @@ from urllib.parse import urljoin
 from esphome import automation, external_files, git
 from esphome.bundle import add_bundle_file
 import esphome.codegen as cg
-from esphome.components import esp32, microphone, ota, psram
-from esphome.components.const import CONF_ON_WAKE_WORD_DETECTED
-from esphome.components.http_request import validate_url
-from esphome.components.tflite_audio import (
-    CONF_ENGINE_ID,
-    CONF_INFERENCE_INTERVAL,
-    CONF_OUTPUT_INDEX,
-    CONF_PREFER_INTERNAL_RAM,
-    CONF_PROBABILITY_CUTOFF,
-    CONF_RING_BUFFER_DURATION,
-    CONF_SLIDING_WINDOW_SIZE,
-    CONF_STOP_AFTER_DETECTION,
-    CONF_TASK_CORE,
-    FEATURES_STEP_RANGE,
-    RING_BUFFER_DURATION_SCHEMA,
-    SLIDING_WINDOW_RANGE,
-    AudioEngine,
-    TFLiteAudio,
-    validate_model_io,
-    validate_task_core,
-)
-from esphome.components.tflite_micro_runtime import (
-    CONF_TENSOR_ARENA_SIZE,
-    declare_model,
-    final_validate as runtime_final_validate,
-)
-from esphome.components.tflite_micro_runtime.schema import (
-    CONF_COMPRESSED,
-    TENSOR_ARENA_SIZE_SCHEMA,
-)
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_DEBUG,
@@ -67,6 +37,37 @@ from esphome.const import (
 )
 from esphome.core import CORE
 from esphome.types import ConfigType
+
+from .. import microphone, psram
+from ..const import CONF_ON_WAKE_WORD_DETECTED
+from ..http_request import validate_url
+from ..tflite_audio import (
+    CONF_INFERENCE_INTERVAL,
+    CONF_OUTPUT_INDEX,
+    CONF_PREFER_INTERNAL_RAM,
+    CONF_PROBABILITY_CUTOFF,
+    CONF_SLIDING_WINDOW_SIZE,
+    CONF_STOP_AFTER_DETECTION,
+    SLIDING_WINDOW_RANGE,
+    TFLiteAudio,
+    validate_model_io,
+)
+from ..tflite_audio_engine import (
+    CONF_ENGINE_ID,
+    CONF_RING_BUFFER_DURATION,
+    CONF_TASK_CORE,
+    FEATURES_STEP_RANGE,
+    RING_BUFFER_DURATION_SCHEMA,
+    AudioEngine,
+    setup_engine,
+    validate_task_core,
+)
+from ..tflite_micro_runtime import (
+    CONF_TENSOR_ARENA_SIZE,
+    declare_model,
+    final_validate as runtime_final_validate,
+)
+from ..tflite_micro_runtime.schema import CONF_COMPRESSED, TENSOR_ARENA_SIZE_SCHEMA
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -649,20 +650,7 @@ async def to_code(config):
     await cg.register_component(var, config)
 
     engine = cg.new_Pvariable(config[CONF_ENGINE_ID])
-    await cg.register_component(engine, {})
-    mic_source = await microphone.microphone_source_to_code(config[CONF_MICROPHONE])
-    cg.add(engine.set_microphone_source(mic_source))
-    if config[CONF_TASK_CORE] != -1:
-        cg.add(engine.set_task_core(config[CONF_TASK_CORE]))
-    if (ring_buffer_duration := config.get(CONF_RING_BUFFER_DURATION)) is not None:
-        cg.add(
-            engine.set_ring_buffer_duration_ms(ring_buffer_duration.total_milliseconds)
-        )
-    if config.get(CONF_TASK_STACK_IN_PSRAM):
-        cg.add(engine.set_task_stack_in_psram(True))
-        psram.request_external_task_stack()
-    ota.request_ota_state_listeners()
-    esp32.add_idf_component(name="esphome/esp-micro-speech-features", ref="1.2.3")
+    await setup_engine(engine, config, config.get(CONF_TASK_STACK_IN_PSRAM, False))
 
     entries = _model_entries(config)
     cg.add(engine.init_models(len(entries)))
