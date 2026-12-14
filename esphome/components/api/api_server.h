@@ -215,9 +215,10 @@ class APIServer final : public Component
     const char *attribute;  // nullptr means no attribute
     Callback<void(StringRef)> callback;
     bool once;
-    // strlen(entity_id), so a state is matched without measuring every entry; Home Assistant ids are at most 255 bytes.
-    // 0 once a get has called its callback: it matches no state and is not sent again
+    // strlen(entity_id), so a state is matched without measuring every entry; Home Assistant ids are at most 255 bytes
     uint16_t entity_id_len;
+    // Set in entity_id_len once a get has called its callback, so it matches no state until it is sent again
+    static constexpr uint16_t ENTITY_ID_LEN_DONE = 0x8000;
   };
   // The extra list is grown with a byte copy
   static_assert(std::is_trivially_copyable_v<HomeAssistantStateSubscription>);
@@ -259,7 +260,7 @@ class APIServer final : public Component
         const size_t pos = it - subs.data();
         // Marked before the call, which may move the list
         if (it->once)
-          it->entity_id_len = 0;
+          it->entity_id_len |= HomeAssistantStateSubscription::ENTITY_ID_LEN_DONE;
         it->callback.call(msg.state);
         // A callback may subscribe, which can move or grow the list
         subs = this->state_sub_list_(extra);
@@ -272,7 +273,7 @@ class APIServer final : public Component
   }
   /// The subscription at index in the order they are sent, or nullptr past the last one.
   /// Adding a subscription can move the list, so do not keep the pointer across one.
-  const HomeAssistantStateSubscription *get_state_sub(size_t index);
+  HomeAssistantStateSubscription *get_state_sub(size_t index);
 #ifdef USE_API_WIZARD_LINKED_INPUTS
   /// Measure again the subscriptions whose entity id is this buffer, after the wizard wrote a new id into it.
   void update_state_subscription_entity_id(const char *entity_id);

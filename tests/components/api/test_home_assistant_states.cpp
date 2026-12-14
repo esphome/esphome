@@ -308,18 +308,33 @@ TEST_F(HomeAssistantStatesTest, EmptyStateIsDelivered) {
   EXPECT_EQ(seen, (std::vector<std::string>{""}));
 }
 
-TEST_F(HomeAssistantStatesTest, GetIsCalledOnlyOnce) {
+TEST_F(HomeAssistantStatesTest, GetIsCalledOncePerPass) {
   std::vector<std::string> seen;
   this->server_->get_home_assistant_state("number.a", "min", [&](StringRef state) { seen.push_back(state.str()); });
   // The std::string overload goes to the heap list
   this->server_->get_home_assistant_state(
       std::string("number.a"), optional<std::string>("max"),
       std::function<void(StringRef)>([&](StringRef state) { seen.push_back("max:" + state.str()); }));
+  this->request_subscriptions_();
   this->deliver_("number.a", "min", "1");
   this->deliver_("number.a", "max", "9");
   this->deliver_("number.a", "min", "2");
   this->deliver_("number.a", "max", "8");
   EXPECT_EQ(seen, (std::vector<std::string>{"1", "max:9"}));
+}
+
+TEST_F(HomeAssistantStatesTest, GetIsCalledAgainAfterANewPass) {
+  // Home Assistant sends the state of a get once for each time it is asked, so a new connection reads it again
+  std::vector<std::string> seen;
+  this->server_->get_home_assistant_state("number.a", "min", [&](StringRef state) { seen.push_back(state.str()); });
+  const std::vector<SentSubscription> sent{{"number.a", "min", true}};
+  EXPECT_EQ(this->request_subscriptions_(), sent);
+  this->deliver_("number.a", "min", "1");
+  this->deliver_("number.a", "min", "stale");
+  EXPECT_EQ(this->request_subscriptions_(), sent);
+  this->deliver_("number.a", "min", "2");
+  this->deliver_("number.a", "min", "stale");
+  EXPECT_EQ(seen, (std::vector<std::string>{"1", "2"}));
 }
 
 TEST_F(HomeAssistantStatesTest, SubscriptionKeepsBeingCalled) {
@@ -357,17 +372,6 @@ TEST_F(HomeAssistantStatesTest, GetThatSubscribesFromItsCallbackIsCalledOnlyOnce
   this->deliver_("sensor.a", "", "1");
   this->deliver_("sensor.a", "", "2");
   EXPECT_EQ(seen, (std::vector<std::string>{"get:1", "late:1", "late:2"}));
-}
-
-TEST_F(HomeAssistantStatesTest, GetIsSentUntilItHasBeenCalled) {
-  this->server_->get_home_assistant_state("number.a", "min", [](StringRef) {});
-  this->server_->subscribe_home_assistant_state("number.a", nullptr, [](StringRef) {});
-  const std::vector<SentSubscription> both{{"number.a", "min", true}, {"number.a", "", false}};
-  EXPECT_EQ(this->request_subscriptions_(), both);
-  // A new connection asks again before the state came
-  EXPECT_EQ(this->request_subscriptions_(), both);
-  this->deliver_("number.a", "min", "1");
-  EXPECT_EQ(this->request_subscriptions_(), (std::vector<SentSubscription>{{"number.a", "", false}}));
 }
 
 TEST_F(HomeAssistantStatesTest, StdStringOverloadsCopyTheirStrings) {
@@ -529,6 +533,35 @@ TEST_F(HomeAssistantStatesTest, WizardEntityIdIsSentOnceItIsSet) { this->check_w
 
 TEST_F(HomeAssistantStatesTest, WizardEntityIdPastTheCountIsSentOnceItIsSet) {
   this->check_wizard_resend_(this->fill_counted_slots_());
+}
+
+TEST_F(HomeAssistantStatesTest, GetOfAWizardInputIsCalledAgainForANewEntityId) {
+  const WizardInputEntry *end = API_WIZARD_INPUTS + API_WIZARD_INPUT_COUNT;
+  const WizardInputEntry *found = std::find_if(
+      API_WIZARD_INPUTS, end, [](const WizardInputEntry &e) { return e.size == 0 && e.entity_id[0] == '\0'; });
+  ASSERT_NE(found, end);
+  char *buffer = found->entity_id;
+  struct ClearBuffer {
+    char *buffer;
+    ~ClearBuffer() { this->buffer[0] = '\0'; }
+  } clear{buffer};
+  std::vector<std::string> seen;
+  this->server_->get_home_assistant_state(buffer, nullptr, [&](StringRef state) { seen.push_back(state.str()); });
+  // Not sent while the input is empty
+  EXPECT_TRUE(this->request_subscriptions_().empty());
+
+  this->set_wizard_input_(found->key, "sensor.chosen");
+  this->connection_->resend_state_subscriptions(buffer);
+  EXPECT_EQ(this->read_sent_(), (std::vector<SentSubscription>{{"sensor.chosen", "", true}}));
+  this->deliver_("sensor.chosen", "", "1");
+  this->deliver_("sensor.chosen", "", "stale");
+
+  this->set_wizard_input_(found->key, "light.x");
+  this->connection_->resend_state_subscriptions(buffer);
+  EXPECT_EQ(this->read_sent_(), (std::vector<SentSubscription>{{"light.x", "", true}}));
+  this->deliver_("light.x", "", "2");
+  this->deliver_("light.x", "", "stale");
+  EXPECT_EQ(seen, (std::vector<std::string>{"1", "2"}));
 }
 #endif
 

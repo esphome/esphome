@@ -2708,17 +2708,21 @@ uint16_t APIConnection::try_send_empty_message(EntityBase *entity, APIConnection
 
 #ifdef USE_API_HOMEASSISTANT_STATES
 void APIConnection::process_state_subscriptions_() {
-  const auto *it = this->parent_->get_state_sub(this->state_subs_at_);
+  auto *it = this->parent_->get_state_sub(this->state_subs_at_);
   if (it == nullptr) {
     this->state_subs_at_ = -1;
     return;
   }
-  // Skip a get that already ran, and a wizard input's entity id that is not set yet (it is sent once it is set)
-  if (it->entity_id_len == 0) {
+#ifdef USE_API_WIZARD_LINKED_INPUTS
+  // An entity id that is not set yet (a wizard input) has nothing to subscribe to; it is sent once it is set
+  if (it->entity_id[0] == '\0') {
     this->state_subs_at_++;
     return;
   }
+#endif
   if (this->send_state_subscription_(it->entity_id, it->attribute, it->once)) {
+    // A get takes one state for each time it is sent
+    it->entity_id_len &= ~APIServer::HomeAssistantStateSubscription::ENTITY_ID_LEN_DONE;
     this->state_subs_at_++;
   }
 }
