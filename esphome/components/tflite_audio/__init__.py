@@ -70,9 +70,8 @@ CONF_WAKE_WORD = "wake_word"
 
 # The capture buffer holds at least one feature window and at most a second of audio
 DEFAULT_RING_BUFFER_DURATION = cv.TimePeriod(milliseconds=120)
-RING_BUFFER_DURATION_SCHEMA = cv.All(
-    cv.positive_time_period_milliseconds,
-    cv.Range(min=DEFAULT_RING_BUFFER_DURATION, max=cv.TimePeriod(seconds=1)),
+RING_BUFFER_DURATION_SCHEMA = cv.time_period_range(
+    cv.positive_time_period_milliseconds, min=DEFAULT_RING_BUFFER_DURATION, max="1s"
 )
 
 TUNING_DEFAULTS = {
