@@ -143,9 +143,7 @@ def get_default_tx_enqueue_timeout(bit_rate: str) -> int:
 
 
 async def to_code(config: ConfigType) -> None:
-    # Legacy driver component provides driver/twai.h header
-    include_builtin_idf_component("driver")
-    # Also enable esp_driver_twai for future migration to new API
+    # TWAI node driver (esp_twai.h); the legacy driver/twai.h is deprecated and not built for TWAI FD chips
     include_builtin_idf_component("esp_driver_twai")
     var = cg.new_Pvariable(config[CONF_ID])
     await canbus.register_canbus(var, config, reports_status=True)
