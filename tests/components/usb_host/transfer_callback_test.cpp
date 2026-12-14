@@ -69,7 +69,7 @@ TEST(UsbHostTransferCallback, StdFunctionIsBoxed) {
   EXPECT_EQ(cb.fn_, nullptr);
 }
 
-// An empty callback was skipped before the switch from std::function; it stays unset so callers skip it
+// An empty callback stays unset, so callers skip it
 TEST(UsbHostTransferCallback, EmptyCallbacksStayUnset) {
   std::function<void(const TransferStatus &)> empty;
   auto from_function = make_transfer_callback(empty);
@@ -78,7 +78,7 @@ TEST(UsbHostTransferCallback, EmptyCallbacksStayUnset) {
   void (*null_fn)(const TransferStatus &) = nullptr;
   auto from_pointer = make_transfer_callback(null_fn);
   EXPECT_EQ(from_pointer.fn_, nullptr);
-  // Any std::function signature that accepted a TransferStatus converted to an empty transfer_cb_t before
+  // An empty std::function of any signature that accepts a TransferStatus stays unset too
   std::function<void(TransferStatus)> other_signature;
   auto from_other = make_transfer_callback(other_signature);
   EXPECT_EQ(from_other.fn_, nullptr);
