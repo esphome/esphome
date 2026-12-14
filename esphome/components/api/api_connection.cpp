@@ -113,29 +113,27 @@ void log_dropped_message(const char *tag, int line, const LogString *what) {
 static constexpr uint32_t CAMERA_STOP_STREAM_MS = 5000;
 #endif
 
+// Lookup arguments for the entity command macros below: the key, plus the device id when devices are built in
 #ifdef USE_DEVICES
 #define ENTITY_COMMAND_KEY_ARGS msg.key, msg.device_id
 #else
 #define ENTITY_COMMAND_KEY_ARGS msg.key
 #endif
 
-// Helper macro for entity command handlers - gets entity by key (and device_id), returns if not found, and creates
-// call object
+// Gets the entity, returns if not found, and creates a call object
 #define ENTITY_COMMAND_MAKE_CALL(entity_type, entity_var, getter_name) \
   entity_type *entity_var = App.get_##getter_name##_by_key(ENTITY_COMMAND_KEY_ARGS); \
   if ((entity_var) == nullptr) \
     return; \
   auto call = (entity_var)->make_call();
 
-// Helper macro for entity command handlers that don't use make_call() - gets entity by key (and device_id) and
-// returns if not found
+// Gets the entity and returns if not found, for handlers that don't use make_call()
 #define ENTITY_COMMAND_GET(entity_type, entity_var, getter_name) \
   entity_type *entity_var = App.get_##getter_name##_by_key(ENTITY_COMMAND_KEY_ARGS); \
   if ((entity_var) == nullptr) \
     return;
 
-// Helper macro for multi-entity dispatch: looks up an entity by key (and device_id) without early return or
-// make_call(). Use when multiple entity types must be checked in sequence (at most one will match).
+// Looks up the entity without returning, for handlers that try several entity types in turn
 #define ENTITY_COMMAND_LOOKUP(entity_type, entity_var, getter_name) \
   entity_type *entity_var = App.get_##getter_name##_by_key(ENTITY_COMMAND_KEY_ARGS)
 
@@ -459,8 +457,7 @@ void APIConnection::process_iterator_batch_(ComponentIterator &iterator) {
 }
 
 void APIConnection::on_disconnect_request(const DisconnectRequest & /*msg*/) {
-  // The reason is informational when a client disconnects us; we always ack and close.
-  // Don't close yet: the disconnect response still has to go out, so close on the next loop
+  // The reason is informational; close on the next loop, after the response goes out
   this->log_client_(ESPHOME_LOG_LEVEL_DEBUG, LOG_STR("disconnected"));
   this->flags_.next_close = true;
   DisconnectResponse resp;
