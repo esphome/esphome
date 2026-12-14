@@ -42,7 +42,24 @@ void OtaHttpRequestComponent::set_url(const std::string &url) {
   this->get_request_().url = url;
 }
 
+void OtaHttpRequestComponent::begin_flash() {
+#ifdef USE_OTA_STATE_LISTENER
+  this->notify_state_(ota::OTA_STARTED, 0.0f, 0);
+  this->started_ = true;
+#endif
+}
+
+void OtaHttpRequestComponent::abort_flash() {
+#ifdef USE_OTA_STATE_LISTENER
+  this->started_ = false;
+  this->notify_state_(ota::OTA_ERROR, 0.0f, 0);
+#endif
+}
+
 void OtaHttpRequestComponent::flash() {
+#ifdef USE_OTA_STATE_LISTENER
+  const bool started = std::exchange(this->started_, false);
+#endif
   if (this->request_ == nullptr || this->request_->url.empty()) {
     ESP_LOGE(TAG, "URL not set; cannot start update");
     return;
@@ -50,7 +67,8 @@ void OtaHttpRequestComponent::flash() {
 
   ESP_LOGI(TAG, "Starting update");
 #ifdef USE_OTA_STATE_LISTENER
-  this->notify_state_(ota::OTA_STARTED, 0.0f, 0);
+  if (!started)
+    this->notify_state_(ota::OTA_STARTED, 0.0f, 0);
 #endif
 
   auto ota_status = this->do_ota_();

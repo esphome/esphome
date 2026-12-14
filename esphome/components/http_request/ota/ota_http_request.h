@@ -36,6 +36,11 @@ class OtaHttpRequestComponent final : public ota::OTAComponent, public Parented<
   std::string md5_expected() { return this->request_ != nullptr ? this->request_->md5_expected : std::string(); }
 
   void flash();
+  /// Tells the OTA listeners an update starts, so they free memory before the caller fetches what the flash needs;
+  /// flash() then does not tell them again
+  void begin_flash();
+  /// Ends an update begun with begin_flash() that will not flash
+  void abort_flash();
 
  protected:
   /// Allocated by the first setter, which only runs before a flash, and never freed, so a flash never loses it.
@@ -58,6 +63,9 @@ class OtaHttpRequestComponent final : public ota::OTAComponent, public Parented<
 
   std::unique_ptr<Request> request_;
   int status_ = -1;
+#ifdef USE_OTA_STATE_LISTENER
+  bool started_{false};  // begin_flash() told the listeners
+#endif
   static const uint16_t HTTP_RECV_BUFFER = 256;  // the firmware GET chunk size
 };
 
