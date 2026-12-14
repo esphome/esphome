@@ -75,8 +75,7 @@ _OUTPUT_SENSOR_SCHEMA = sensor.sensor_schema(
 )
 
 
-def _output_schema(config: object) -> ConfigType:
-    config = _OUTPUT_SENSOR_SCHEMA(config)
+def _default_device_class(config: ConfigType) -> ConfigType:
     # A change is a difference of temperatures, which Home Assistant would convert
     # to other units as if it were a temperature.
     if config[CONF_VALUE] == VALUE_TEMPERATURE and CONF_DEVICE_CLASS not in config:
@@ -84,6 +83,10 @@ def _output_schema(config: object) -> ConfigType:
             DEVICE_CLASS_TEMPERATURE
         )
     return config
+
+
+# cv.All keeps the sensor schema visible to script/build_language_schema.py.
+_OUTPUT_SCHEMA = cv.All(_OUTPUT_SENSOR_SCHEMA, _default_device_class)
 
 
 def _unique_outputs(outputs: list[ConfigType]) -> list[ConfigType]:
@@ -108,7 +111,7 @@ CONFIG_SCHEMA = cv.All(
             cv.Required(CONF_OUTDOOR): cv.use_id(sensor.Sensor),
             cv.Required(CONF_SOLAR): cv.use_id(sensor.Sensor),
             cv.Required(CONF_OUTPUTS): cv.All(
-                cv.ensure_list(_output_schema), cv.Length(min=1), _unique_outputs
+                cv.ensure_list(_OUTPUT_SCHEMA), cv.Length(min=1), _unique_outputs
             ),
             cv.Optional(CONF_HISTORY_HOURS): sensor.sensor_schema(
                 unit_of_measurement=UNIT_HOUR,

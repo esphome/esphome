@@ -6,6 +6,7 @@
 
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 
 namespace esphome::tflite_forecast {
 
@@ -27,17 +28,19 @@ enum class FeatureStatus {
   FEATURE_STATUS_OK,
   FEATURE_STATUS_SHORT_HISTORY,    // less than 48 hours are recorded
   FEATURE_STATUS_MISSING_READING,  // a signal is missing now
-  FEATURE_STATUS_HISTORY_GAP,      // a past value is missing, or a window is under 80 %
+  FEATURE_STATUS_HISTORY_GAP,      // a past value is missing, or a window has under 80 % of its readings
 };
 
 /// @brief 48 hours of 15 minute averages of the four signals.
 class ForecastHistory {
  public:
   static constexpr int STEPS_PER_HOUR = 4;
+  /// Readings expected in one step, one a minute.
+  static constexpr int SAMPLES_PER_STEP = 15;
   /// 48 hours, plus the step just closed.
   static constexpr int STEPS = 48 * STEPS_PER_HOUR + 1;
 
-  /// Call about once a minute. A missing value is left out of the average.
+  /// Call once a minute, SAMPLES_PER_STEP times a step. A missing value is left out of the average.
   void add(const Readings &readings) {
     const float values[SIGNALS] = {readings.room, readings.target, readings.outdoor, readings.solar};
     for (int i = 0; i < SIGNALS; i++) {
@@ -54,6 +57,7 @@ class ForecastHistory {
     this->head_ = (this->head_ + 1) % STEPS;
     for (int i = 0; i < SIGNALS; i++) {
       this->data_[this->head_][i] = this->count_[i] != 0 ? this->sum_[i] / this->count_[i] : NAN;
+      this->samples_[this->head_][i] = this->count_[i];
       this->sum_[i] = 0.0f;
       this->count_[i] = 0;
     }
@@ -113,26 +117,29 @@ class ForecastHistory {
   static constexpr float SOLAR_SCALE = 500.0f;  // W/m^2
 
   /// The average stored @p steps steps before the newest one.
-  float ago_(int steps, int signal) const { return this->data_[(this->head_ - steps + STEPS) % STEPS][signal]; }
+  float ago_(int steps, int signal) const { return this->data_[this->slot_(steps)][signal]; }
+  int slot_(int steps) const { return (this->head_ - steps + STEPS) % STEPS; }
 
-  /// The average over the steps [near, far) ago; NaN if less than 80 % of them are known.
+  /// The average of the readings in the steps [near, far) ago; NaN if less than 80 % of them are known.
   float mean_(int near, int far, int signal) const {
     float sum = 0.0f;
     int count = 0;
     for (int i = near; i < far; i++) {
-      const float value = this->ago_(i, signal);
-      if (!std::isnan(value)) {
-        sum += value;
-        count++;
+      const int slot = this->slot_(i);
+      const int samples = this->samples_[slot][signal];
+      if (samples != 0) {
+        sum += this->data_[slot][signal] * samples;
+        count += samples;
       }
     }
-    return count * 5 >= (far - near) * 4 ? sum / count : NAN;
+    return count * 5 >= (far - near) * SAMPLES_PER_STEP * 4 ? sum / count : NAN;
   }
 
   float data_[STEPS][SIGNALS]{};
   float now_[SIGNALS]{NAN, NAN, NAN, NAN};
   float sum_[SIGNALS]{};
-  int count_[SIGNALS]{};
+  uint8_t samples_[STEPS][SIGNALS]{};  // readings behind each average in data_
+  uint8_t count_[SIGNALS]{};
   int head_{0};
   int filled_{0};
 };

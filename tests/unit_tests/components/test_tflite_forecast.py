@@ -66,12 +66,12 @@ def test_a_temperature_and_a_change_of_one_horizon_are_two_outputs() -> None:
 @pytest.mark.parametrize("hours", [0, 2, 49])
 def test_an_hour_the_model_does_not_forecast_is_rejected(hours: int) -> None:
     with pytest.raises(cv.Invalid):
-        tflite_forecast._output_schema({"hours": hours, "name": "Forecast"})
+        tflite_forecast._OUTPUT_SCHEMA({"hours": hours, "name": "Forecast"})
 
 
 def test_only_a_temperature_gets_the_temperature_device_class() -> None:
-    temperature = tflite_forecast._output_schema({"hours": 1, "name": "A"})
-    change = tflite_forecast._output_schema(
+    temperature = tflite_forecast._OUTPUT_SCHEMA({"hours": 1, "name": "A"})
+    change = tflite_forecast._OUTPUT_SCHEMA(
         {"hours": 1, "name": "B", "value": "change"}
     )
     assert temperature["device_class"] == "temperature"

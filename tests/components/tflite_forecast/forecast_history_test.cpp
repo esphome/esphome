@@ -115,4 +115,37 @@ TEST(ForecastHistory, AWindowNeedsEightyPercentOfItsSteps) {
   EXPECT_EQ(status(history), Status::FEATURE_STATUS_HISTORY_GAP);  // 9 of them
 }
 
+// One step with @p valid readings of one signal set, the rest missing.
+static void sparse_step(ForecastHistory &history, const Readings &readings, int valid) {
+  for (int i = 0; i < ForecastHistory::SAMPLES_PER_STEP; i++)
+    history.add(i < valid ? readings : NOTHING);
+  history.close_step();
+}
+
+TEST(ForecastHistory, AWindowNeedsEightyPercentOfItsReadings) {
+  ForecastHistory history;
+  for (int i = 0; i < ForecastHistory::STEPS; i++)
+    sparse_step(history, CONSTANT, 1);  // every step has a value, but 1 reading in 15
+  history.add(CONSTANT);
+  EXPECT_EQ(status(history), Status::FEATURE_STATUS_HISTORY_GAP);
+
+  for (int i = 0; i < ForecastHistory::STEPS; i++)
+    sparse_step(history, CONSTANT, 12);  // exactly 80 %
+  history.add(CONSTANT);
+  EXPECT_EQ(status(history), Status::FEATURE_STATUS_OK);
+}
+
+TEST(ForecastHistory, AWindowMeanWeighsStepsByTheirReadings) {
+  ForecastHistory history;
+  for (int i = 0; i < ForecastHistory::STEPS; i++)
+    step(history, CONSTANT);
+  Readings warm = CONSTANT;
+  warm.room += 1.0f;
+  sparse_step(history, warm, 3);  // newest step: 3 readings, against 15 in each of the other 11
+  history.add(CONSTANT);
+  float out[FEATURE_COUNT];
+  ASSERT_EQ(history.features(12.0f, 15, out), Status::FEATURE_STATUS_OK);
+  EXPECT_NEAR(out[10], 3.0f / (11 * 15 + 3), 1e-4f);  // mean room of the last 3 h minus room now
+}
+
 }  // namespace esphome::tflite_forecast::testing

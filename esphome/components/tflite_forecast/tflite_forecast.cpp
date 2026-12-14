@@ -13,7 +13,6 @@ ESPHOME_LOG_TAG(TAG, "tflite_forecast");
 
 // The model was trained on 15 minute averages of one reading a minute, so neither is configurable.
 static constexpr uint32_t SAMPLE_INTERVAL_MS = 60 * 1000;
-static constexpr uint8_t SAMPLES_PER_STEP = 15;
 
 bool ForecastDecoder::decode(TfLiteTensor *const *outputs, size_t count) {
   if (count != 1 || tflite_output_processor::tensor_element_count(outputs[0]) != HORIZON_COUNT) {
@@ -59,7 +58,7 @@ void TFLiteForecast::sample_() {
   }
 #endif
   this->history_.add(readings);
-  if (++this->samples_ < SAMPLES_PER_STEP)
+  if (++this->samples_ < ForecastHistory::SAMPLES_PER_STEP)
     return;
   this->samples_ = 0;
   this->history_.close_step();
