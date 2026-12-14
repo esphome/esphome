@@ -19,7 +19,7 @@ void ZigbeeEntityBase::set_report(ZigbeeReportT report) {
     return;
   }
 #if ZIGBEE_MAX_REPORTS
-  this->zb_->report_list_.push_back(this);
+  this->zb_->add_report_entity(this);
 #endif
   this->report_enabled = true;
   this->zb_->add_on_join_callback([this](bool) {

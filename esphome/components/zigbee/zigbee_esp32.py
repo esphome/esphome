@@ -484,7 +484,7 @@ def _add_zigbee_defines() -> None:
             ):
                 cg.add_define(f"USE_ZB_CLUSTER_{cluster_id}")
     if reports := zb_data.get(KEY_ZIGBEE_REPORTS):
-        cg.add_define("ZIGBEE_MAX_REPORT", reports)
+        cg.add_define("ZIGBEE_MAX_REPORTS", reports)
 
 
 def register_report(config: ConfigType, var: cg.Pvariable) -> None:
