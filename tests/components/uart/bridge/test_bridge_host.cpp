@@ -709,6 +709,20 @@ TEST(UARTBridge, SourceReadRecoversAfterFailure) {
   EXPECT_EQ(b.joined(), frame(8));
 }
 
+TEST(UARTBridge, SourceIsDrainedAfterFailureWhileDestinationNotConnected) {
+  Link<> link(9600, 9600, FROM_WIRE);
+  auto &[a, b, pipe] = link;
+  b.connected = false;
+  a.receive(8);
+  a.read_fails = true;
+  pipe.poll(0);
+  EXPECT_EQ(a.rx.size(), 8u);
+  a.read_fails = false;
+  pipe.poll(1);
+  EXPECT_EQ(a.rx.size(), 0u);
+  EXPECT_TRUE(b.writes.empty());
+}
+
 TEST(UARTBridge, ConstantOver256BytesIsLoggedWithItsReason) {
   // On ESP8266 a constant payload is copied to the stack for the sink, 256 bytes at most.
   Link<VirtualEnd, WireUart> link(0, 9600, TO_WIRE);

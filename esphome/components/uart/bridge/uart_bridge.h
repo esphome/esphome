@@ -91,6 +91,7 @@ class UARTBridgePipe final : public UARTSink {
   // When the armed wake timer runs the pending send; 0 while none is armed.
   uint32_t wake_at_us_{0};
   RateLimiter<DROP_LOG_INTERVAL_MS> drop_log_;
+  // Holds back the warning for a failed source read; those bytes are not counted as dropped.
   RateLimiter<DROP_LOG_INTERVAL_MS> read_log_;
   // Bytes dropped while drop_log_ held the warning back.
   uint32_t unlogged_drops_{0};
