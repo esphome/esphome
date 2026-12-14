@@ -396,7 +396,8 @@ void HttpRequestUpdate::update_task(void *params) {
             return true;
           }
         }
-        return missing_field(result);  // no build for this chip
+        result->error_str = LOG_STR("Manifest has no build for this chip");
+        return false;
       });
     }
     allocator.deallocate(data, content_length);
@@ -458,6 +459,9 @@ void HttpRequestUpdate::apply_check_(TaskResult *result) {
     this->state_ = this->install_from_;
     this->publish_state();
   } else {
+    if (install != Install::INSTALL_NONE) {
+      ESP_LOGW(TAG, "Manifest offers no newer version; install skipped");  // explains the OTA_ERROR below
+    }
     this->apply_();
   }
   // Then the listeners resume, with OTA_ERROR also when nothing newer was found: the wake word and media player
