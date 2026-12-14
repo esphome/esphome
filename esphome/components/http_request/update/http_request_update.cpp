@@ -29,7 +29,7 @@ static constexpr uint32_t INITIAL_CHECK_INTERVAL_MS = 10000;
 static constexpr uint8_t INITIAL_CHECK_MAX_ATTEMPTS = 6;
 
 void HttpRequestUpdate::setup() {
-  this->target_->set_update_listener(this);
+  this->listen_to_target_();
 
   // Check periodically until network is ready
   // Only if update interval is > total retry window to avoid redundant checks
@@ -48,7 +48,14 @@ void HttpRequestUpdate::setup() {
   }
 }
 
-void HttpRequestUpdate::on_target_state(UpdateTargetState state, float progress, const LogString *message) {
+void HttpRequestUpdate::listen_to_target_() {
+  this->target_->set_update_listener(
+      {this, [](void *self, UpdateTargetState state, float progress, const LogString *message) {
+         static_cast<HttpRequestUpdate *>(self)->on_target_state_(state, progress, message);
+       }});
+}
+
+void HttpRequestUpdate::on_target_state_(UpdateTargetState state, float progress, const LogString *message) {
   switch (state) {
     case UpdateTargetState::UPDATE_TARGET_STATE_PROGRESS:
       this->state_ = update::UPDATE_STATE_INSTALLING;
@@ -200,8 +207,8 @@ void HttpRequestUpdate::update_task(void *params) {
           JsonVariantConst image = build[target->get_manifest_key()];
           if (!image.is<JsonObjectConst>() || !image[ESPHOME_F("path")].is<const char *>() ||
               !image[ESPHOME_F("md5")].is<const char *>()) {
-            ESP_LOGE(TAG, "Manifest does not contain required fields");
-            return false;
+            ESP_LOGW(TAG, "Skipping matching build without '%s' path and md5", target->get_manifest_key());
+            continue;
           }
           info->firmware_url = image[ESPHOME_F("path")].as<std::string>();
           info->md5 = image[ESPHOME_F("md5")].as<std::string>();
@@ -307,8 +314,12 @@ void HttpRequestUpdate::perform(bool force) {
   this->state_ = update::UPDATE_STATE_INSTALLING;
   this->publish_state();
 
-  // Install in the next loop
-  this->defer([this]() { this->target_->install(this->update_info_.firmware_url, this->update_info_.md5); });
+  // Install in the next loop. Another entity sharing the target may have installed through it since setup().
+  this->defer([this]() {
+    this->listen_to_target_();
+    if (!this->target_->install(this->update_info_.firmware_url, this->update_info_.md5))
+      this->on_target_state_(UpdateTargetState::UPDATE_TARGET_STATE_FAILED, 0.0f, LOG_STR("Failed to start install"));
+  });
 }
 
 }  // namespace esphome::http_request

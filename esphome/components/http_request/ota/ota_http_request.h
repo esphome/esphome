@@ -55,11 +55,7 @@ class OtaHttpRequestComponent final : public ota::OTAComponent,
   /// A build entry is for this device when its chip family is the one this firmware was built for.
   bool matches_build(JsonObjectConst build) const override;
 
-  void install(const std::string &url, const std::string &md5) override {
-    this->set_md5(md5);
-    this->set_url(url);
-    this->flash();
-  }
+  bool install(const std::string &url, const std::string &md5) override;
 #endif
 
  protected:

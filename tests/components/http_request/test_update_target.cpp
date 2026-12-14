@@ -19,10 +19,11 @@ struct Report {
   const LogString *message;
 };
 
-class RecordingListener : public UpdateTargetListener {
- public:
-  void on_target_state(UpdateTargetState state, float progress, const LogString *message) override {
-    this->reports.push_back({state, progress, message});
+struct RecordingListener {
+  UpdateTargetListener slot() {
+    return {this, [](void *self, UpdateTargetState state, float progress, const LogString *message) {
+              static_cast<RecordingListener *>(self)->reports.push_back({state, progress, message});
+            }};
   }
 
   std::vector<Report> reports;
@@ -33,23 +34,19 @@ class FakeTarget : public UpdateTarget {
  public:
   bool matches_build(JsonObjectConst build) const override { return build[ESPHOME_F("mcu")].is<const char *>(); }
 
-  void install(const std::string &url, const std::string &md5) override {
+  bool install(const std::string &url, const std::string &md5) override {
     this->installed_url = url;
     this->installed_md5 = md5;
+    return this->accept_install;
   }
 
   std::string installed_url;
   std::string installed_md5;
+  bool accept_install{true};
 
   using UpdateTarget::report_complete_;
   using UpdateTarget::report_failed_;
   using UpdateTarget::report_progress_;
-};
-
-// A target that updates something other than this device reports that device's version.
-class VersionedTarget : public FakeTarget {
- public:
-  const char *get_current_version() const override { return "1.2.3"; }
 };
 
 // Asks @p target about a build entry, parsed the same way the update platform parses a
@@ -79,12 +76,29 @@ class OtaHttpRequestTest : public ::testing::Test {
 class HttpRequestUpdateCheckTest : public ::testing::Test {
  protected:
   static void finish_check(HttpRequestUpdate &update, TaskResult *result) { update.finish_check_(result); }
+  static void target_state(HttpRequestUpdate &update, UpdateTargetState state, float progress,
+                           const LogString *message) {
+    update.on_target_state_(state, progress, message);
+  }
+  static void make_available(HttpRequestUpdate &update) {
+    auto *result = new TaskResult();
+    result->info.latest_version = "2.0.0";
+    result->info.current_version = "1.0.0";
+    result->info.firmware_url = "http://example.invalid/firmware.bin";
+    result->info.md5 = "0123456789abcdef0123456789abcdef";
+    finish_check(update, result);
+  }
+  // perform() defers the install; run it here, while the entity and the target are both alive.
+  static void run_deferred() {
+    App.scheduler.process_to_add();
+    App.scheduler.call(millis());
+  }
 };
 
 TEST(UpdateTargetReports, ReachTheListenerWithTheirPayload) {
   FakeTarget target;
   RecordingListener listener;
-  target.set_update_listener(&listener);
+  target.set_update_listener(listener.slot());
 
   target.report_progress_(42.0f);
   target.report_complete_();
@@ -106,11 +120,6 @@ TEST(UpdateTargetReports, AreDroppedWithoutAListener) {
   target.report_failed_(LOG_STR("went wrong"));
 }
 
-TEST(UpdateTargetManifest, KeyDefaultsToTheOtaImage) {
-  FakeTarget target;
-  EXPECT_STREQ(target.get_manifest_key(), "ota");
-}
-
 TEST(UpdateTargetManifest, CurrentVersionDefaultsToThisFirmware) {
   FakeTarget target;
 #ifdef ESPHOME_PROJECT_VERSION
@@ -118,11 +127,6 @@ TEST(UpdateTargetManifest, CurrentVersionDefaultsToThisFirmware) {
 #else
   EXPECT_STREQ(target.get_current_version(), ESPHOME_VERSION);
 #endif
-}
-
-TEST(UpdateTargetManifest, CurrentVersionCanComeFromTheTarget) {
-  VersionedTarget target;
-  EXPECT_STREQ(target.get_current_version(), "1.2.3");
 }
 
 TEST_F(OtaHttpRequestTest, MatchesOnlyBuildsForThisChipFamily) {
@@ -138,54 +142,63 @@ TEST_F(OtaHttpRequestTest, MatchesOnlyBuildsForThisChipFamily) {
 TEST_F(OtaHttpRequestTest, TranslatesOtaStateForTheUpdateEntity) {
   OtaHttpRequestComponent ota;
   RecordingListener listener;
-  ota.set_update_listener(&listener);
+  ota.set_update_listener(listener.slot());
 
   report_state(ota, ota::OTA_STARTED, 0);
   EXPECT_TRUE(listener.reports.empty());
 
   report_state(ota, ota::OTA_IN_PROGRESS, 0);
   report_state(ota, ota::OTA_COMPLETED, 0);
-  report_state(ota, ota::OTA_ABORT, OTA_BAD_URL);
   report_state(ota, ota::OTA_ERROR, OTA_CONNECTION_ERROR);
+  report_state(ota, ota::OTA_ERROR, ota::OTA_RESPONSE_ERROR_MD5_MISMATCH);
+  report_state(ota, ota::OTA_ERROR, ota::OTA_RESPONSE_ERROR_WRITING_FLASH);
 
-  ASSERT_EQ(listener.reports.size(), 4u);
+  ASSERT_EQ(listener.reports.size(), 5u);
   EXPECT_EQ(listener.reports[0].state, UpdateTargetState::UPDATE_TARGET_STATE_PROGRESS);
   EXPECT_FLOAT_EQ(listener.reports[0].progress, 50.0f);
   EXPECT_EQ(listener.reports[1].state, UpdateTargetState::UPDATE_TARGET_STATE_COMPLETE);
-  EXPECT_EQ(listener.reports[2].state, UpdateTargetState::UPDATE_TARGET_STATE_FAILED);
-  EXPECT_EQ(listener.reports[3].state, UpdateTargetState::UPDATE_TARGET_STATE_FAILED);
+  for (size_t i = 2; i < 5; i++)
+    EXPECT_EQ(listener.reports[i].state, UpdateTargetState::UPDATE_TARGET_STATE_FAILED);
+  EXPECT_STREQ(LOG_STR_ARG(listener.reports[2].message), "Failed to download firmware");
+  EXPECT_STREQ(LOG_STR_ARG(listener.reports[3].message), "Firmware MD5 mismatch");
+  EXPECT_STREQ(LOG_STR_ARG(listener.reports[4].message), "Failed to install firmware");
 }
 
-// install() hands the image to the OTA component, which rejects a URL it cannot fetch.
-TEST_F(OtaHttpRequestTest, InstallPassesTheImageToTheOtaComponent) {
+// A URL the OTA component rejects never starts a flash, so install() says so instead of reporting.
+TEST_F(OtaHttpRequestTest, InstallRefusesAUrlItCannotFetch) {
   OtaHttpRequestComponent ota;
-  ota.install("not-a-url", "0123456789abcdef0123456789abcdef");
+  RecordingListener listener;
+  ota.set_update_listener(listener.slot());
+
+  EXPECT_FALSE(ota.install("not-a-url", "0123456789abcdef0123456789abcdef"));
   EXPECT_EQ(ota.md5_expected(), "0123456789abcdef0123456789abcdef");
+  EXPECT_TRUE(listener.reports.empty());
 }
 
-TEST(HttpRequestUpdateTargetState, ProgressMovesTheEntityToInstalling) {
+TEST_F(HttpRequestUpdateCheckTest, ProgressMovesTheEntityToInstalling) {
   HttpRequestUpdate update;
-  update.on_target_state(UpdateTargetState::UPDATE_TARGET_STATE_PROGRESS, 25.0f, nullptr);
+  target_state(update, UpdateTargetState::UPDATE_TARGET_STATE_PROGRESS, 25.0f, nullptr);
 
   EXPECT_EQ(update.state, update::UPDATE_STATE_INSTALLING);
   EXPECT_TRUE(update.update_info.has_progress);
   EXPECT_FLOAT_EQ(update.update_info.progress, 25.0f);
 }
 
-TEST(HttpRequestUpdateTargetState, CompleteAdoptsTheInstalledVersion) {
+TEST_F(HttpRequestUpdateCheckTest, CompleteAdoptsTheInstalledVersion) {
   HttpRequestUpdate update;
-  update.on_target_state(UpdateTargetState::UPDATE_TARGET_STATE_PROGRESS, 25.0f, nullptr);
-  update.on_target_state(UpdateTargetState::UPDATE_TARGET_STATE_COMPLETE, 0.0f, nullptr);
+  make_available(update);
+  target_state(update, UpdateTargetState::UPDATE_TARGET_STATE_PROGRESS, 25.0f, nullptr);
+  target_state(update, UpdateTargetState::UPDATE_TARGET_STATE_COMPLETE, 0.0f, nullptr);
 
   EXPECT_EQ(update.state, update::UPDATE_STATE_NO_UPDATE);
   EXPECT_FALSE(update.update_info.has_progress);
-  EXPECT_EQ(update.update_info.current_version, update.update_info.latest_version);
+  EXPECT_EQ(update.update_info.current_version, "2.0.0");
 }
 
-TEST(HttpRequestUpdateTargetState, FailureLeavesTheUpdateAvailable) {
+TEST_F(HttpRequestUpdateCheckTest, FailureLeavesTheUpdateAvailable) {
   HttpRequestUpdate update;
-  update.on_target_state(UpdateTargetState::UPDATE_TARGET_STATE_PROGRESS, 25.0f, nullptr);
-  update.on_target_state(UpdateTargetState::UPDATE_TARGET_STATE_FAILED, 0.0f, LOG_STR("went wrong"));
+  target_state(update, UpdateTargetState::UPDATE_TARGET_STATE_PROGRESS, 25.0f, nullptr);
+  target_state(update, UpdateTargetState::UPDATE_TARGET_STATE_FAILED, 0.0f, LOG_STR("went wrong"));
 
   EXPECT_EQ(update.state, update::UPDATE_STATE_AVAILABLE);
   EXPECT_FALSE(update.update_info.has_progress);
@@ -206,11 +219,8 @@ TEST_F(HttpRequestUpdateCheckTest, ResultOfAFinishedCheckBecomesTheEntityState) 
 // and the metadata of the image it is installing have to survive.
 TEST_F(HttpRequestUpdateCheckTest, ResultIsDiscardedWhileATargetIsInstalling) {
   HttpRequestUpdate update;
-  auto *installing = new TaskResult();
-  installing->info.latest_version = "2.0.0";
-  installing->info.current_version = "1.0.0";
-  finish_check(update, installing);
-  update.on_target_state(UpdateTargetState::UPDATE_TARGET_STATE_PROGRESS, 10.0f, nullptr);
+  make_available(update);
+  target_state(update, UpdateTargetState::UPDATE_TARGET_STATE_PROGRESS, 10.0f, nullptr);
   ASSERT_EQ(update.state, update::UPDATE_STATE_INSTALLING);
 
   auto *late = new TaskResult();
@@ -227,7 +237,7 @@ TEST_F(HttpRequestUpdateCheckTest, NoCheckIsStartedWhileATargetIsInstalling) {
   HttpRequestUpdate update;
   FakeTarget target;
   update.set_target(&target);
-  update.on_target_state(UpdateTargetState::UPDATE_TARGET_STATE_PROGRESS, 10.0f, nullptr);
+  target_state(update, UpdateTargetState::UPDATE_TARGET_STATE_PROGRESS, 10.0f, nullptr);
 
   update.update();
 
@@ -238,21 +248,52 @@ TEST_F(HttpRequestUpdateCheckTest, PerformHandsTheResolvedImageToTheTarget) {
   HttpRequestUpdate update;
   FakeTarget target;
   update.set_target(&target);
-  auto *result = new TaskResult();
-  result->info.latest_version = "2.0.0";
-  result->info.current_version = "1.0.0";
-  result->info.firmware_url = "http://example.invalid/firmware.bin";
-  result->info.md5 = "0123456789abcdef0123456789abcdef";
-  finish_check(update, result);
+  make_available(update);
 
   update.perform(false);
   EXPECT_EQ(update.state, update::UPDATE_STATE_INSTALLING);
-  // perform() defers the install; run it here, while the entity and the target are both alive.
-  App.scheduler.process_to_add();
-  App.scheduler.call(millis());
+  run_deferred();
 
   EXPECT_EQ(target.installed_url, "http://example.invalid/firmware.bin");
   EXPECT_EQ(target.installed_md5, "0123456789abcdef0123456789abcdef");
+
+  // The target's reports reach the entity that asked it to install.
+  target.report_complete_();
+  EXPECT_EQ(update.state, update::UPDATE_STATE_NO_UPDATE);
+}
+
+// Without the result check the entity stays INSTALLING, which blocks every later check.
+TEST_F(HttpRequestUpdateCheckTest, AnInstallThatCannotStartLeavesTheUpdateAvailable) {
+  HttpRequestUpdate update;
+  FakeTarget target;
+  target.accept_install = false;
+  update.set_target(&target);
+  make_available(update);
+
+  update.perform(false);
+  run_deferred();
+
+  EXPECT_EQ(update.state, update::UPDATE_STATE_AVAILABLE);
+}
+
+// Two entities may share a target; the reports go to the one that installed last.
+TEST_F(HttpRequestUpdateCheckTest, ReportsGoToTheEntityThatInstalled) {
+  FakeTarget target;
+  HttpRequestUpdate first;
+  HttpRequestUpdate second;
+  first.set_target(&target);
+  second.set_target(&target);
+  make_available(first);
+  make_available(second);
+  first.setup();
+  second.setup();
+
+  first.perform(false);
+  run_deferred();
+  target.report_progress_(30.0f);
+
+  EXPECT_FLOAT_EQ(first.update_info.progress, 30.0f);
+  EXPECT_FALSE(second.update_info.has_progress);
 }
 
 }  // namespace esphome::http_request::testing

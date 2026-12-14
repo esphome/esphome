@@ -68,6 +68,23 @@ void OtaHttpRequestComponent::flash() {
   }
 }
 
+#ifdef USE_HTTP_REQUEST_UPDATE
+static const LogString *install_error_message(uint8_t error) {
+  switch (error) {
+    case OTA_MD5_INVALID:
+      return LOG_STR("Failed to fetch firmware MD5");
+    case OTA_BAD_URL:
+      return LOG_STR("Invalid firmware URL");
+    case OTA_CONNECTION_ERROR:
+      return LOG_STR("Failed to download firmware");
+    case ota::OTA_RESPONSE_ERROR_MD5_MISMATCH:
+      return LOG_STR("Firmware MD5 mismatch");
+    default:
+      return LOG_STR("Failed to install firmware");
+  }
+}
+#endif
+
 void OtaHttpRequestComponent::report_state_(ota::OTAState state, float progress, uint8_t error) {
 #ifdef USE_OTA_STATE_LISTENER
   this->notify_state_(state, progress, error);
@@ -80,9 +97,8 @@ void OtaHttpRequestComponent::report_state_(ota::OTAState state, float progress,
     case ota::OTA_COMPLETED:
       this->report_complete_();
       break;
-    case ota::OTA_ABORT:
     case ota::OTA_ERROR:
-      this->report_failed_(LOG_STR("Failed to install firmware"));
+      this->report_failed_(install_error_message(error));
       break;
     default:
       break;
@@ -91,6 +107,15 @@ void OtaHttpRequestComponent::report_state_(ota::OTAState state, float progress,
 }
 
 #ifdef USE_HTTP_REQUEST_UPDATE
+bool OtaHttpRequestComponent::install(const std::string &url, const std::string &md5) {
+  this->set_md5(md5);
+  this->set_url(url);
+  if (this->request_->url.empty())
+    return false;  // set_url() rejected it and logged why
+  this->flash();
+  return true;
+}
+
 bool OtaHttpRequestComponent::matches_build(JsonObjectConst build) const {
   JsonVariantConst chip_family = build[ESPHOME_F("chipFamily")];
   return chip_family.is<const char *>() && chip_family == ESPHOME_VARIANT;

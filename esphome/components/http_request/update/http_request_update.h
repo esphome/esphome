@@ -30,7 +30,7 @@ struct TaskResult {
   bool owns_source_url{false};          // the check holds the buffer until it ends, see begin_check_()
 };
 
-class HttpRequestUpdate final : public update::UpdateEntity, public PollingComponent, public UpdateTargetListener {
+class HttpRequestUpdate final : public update::UpdateEntity, public PollingComponent {
  public:
   void setup() override;
   void update() override;
@@ -56,8 +56,6 @@ class HttpRequestUpdate final : public update::UpdateEntity, public PollingCompo
 
   float get_setup_priority() const override { return setup_priority::AFTER_WIFI; }
 
-  void on_target_state(UpdateTargetState state, float progress, const LogString *message) override;
-
  protected:
   HttpRequestComponent *request_parent_;
   UpdateTarget *target_;
@@ -72,6 +70,8 @@ class HttpRequestUpdate final : public update::UpdateEntity, public PollingCompo
   friend class testing::HttpRequestUpdateTest;
   friend class testing::HttpRequestUpdateCheckTest;
   void release_source_url_();
+  void listen_to_target_();
+  void on_target_state_(UpdateTargetState state, float progress, const LogString *message);
   // A check reads the URL it started with until it ends, on the update task or inline through an
   // automation it triggers. Ownership of that buffer moves to the check, so a set_source_url in the
   // meantime cannot free it; end_check_() hands it back or frees it on the main loop.

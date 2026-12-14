@@ -1,6 +1,7 @@
 #pragma once
 
 #include "esphome/core/defines.h"
+#include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 #include "esphome/core/version.h"
 
@@ -18,16 +19,8 @@ enum class UpdateTargetState : uint8_t {
   UPDATE_TARGET_STATE_FAILED,
 };
 
-/** Receives install progress from an UpdateTarget.
- *
- * Implemented by the http_request update platform. Targets reach it through
- * UpdateTarget's report_* helpers, always from the main loop.
- */
-class UpdateTargetListener {
- public:
-  /// @p progress is meaningful for PROGRESS, @p message only for FAILED.
-  virtual void on_target_state(UpdateTargetState state, float progress, const LogString *message) = 0;
-};
+/// Receives install progress; @p progress is meaningful for PROGRESS, @p message only for FAILED.
+using UpdateTargetListener = InstanceCallback<void(UpdateTargetState state, float progress, const LogString *message)>;
 
 /** Installs an image announced by an update manifest.
  *
@@ -65,10 +58,15 @@ class UpdateTarget {
 #endif
   }
 
-  /// Start installing the image at @p url, which must hash to @p md5.
-  virtual void install(const std::string &url, const std::string &md5) = 0;
+  /** Start installing the image at @p url, which must hash to @p md5.
+   *
+   * Returns false when the install could not start; nothing is reported then. Once it returns true the
+   * target must end the install with report_complete_() or report_failed_(), from the main loop.
+   */
+  virtual bool install(const std::string &url, const std::string &md5) = 0;
 
-  void set_update_listener(UpdateTargetListener *listener) { this->listener_ = listener; }
+  /// The update entity installing through this target; the last one to install receives the reports.
+  void set_update_listener(UpdateTargetListener listener) { this->listener_ = listener; }
 
  protected:
   void report_progress_(float progress) {
@@ -80,11 +78,11 @@ class UpdateTarget {
   }
 
   void report_(UpdateTargetState state, float progress, const LogString *message) {
-    if (this->listener_ != nullptr)
-      this->listener_->on_target_state(state, progress, message);
+    if (this->listener_.is_set())
+      this->listener_.invoke(state, progress, message);
   }
 
-  UpdateTargetListener *listener_{nullptr};
+  UpdateTargetListener listener_{};
 };
 
 }  // namespace esphome::http_request
