@@ -343,17 +343,17 @@ void USBUartComponent::start_output(USBUartChannelBase *channel) {
   // going through defer() — eliminating one full main-loop-wakeup cycle of latency.
   // Only the callback releases a sent chunk, so the pool's free list keeps one producer.
   auto callback = [chunk](const usb_host::TransferStatus &status) {
-    auto *channel = chunk->channel;
+    auto *owner = chunk->channel;
     if (!status.success) {
       ESP_LOGW(TAG, "Output transfer failed: status %X", status.error_code);
     } else {
       ESP_LOGV(TAG, "Output Transfer result: length: %u; status %X", status.data_len, status.error_code);
     }
-    channel->output_pool_.release(chunk);
-    channel->output_started_.store(false, std::memory_order_release);
+    owner->output_pool_.release(chunk);
+    owner->output_started_.store(false, std::memory_order_release);
     // Restart directly from USB task — safe because output_queue_ is lock-free
     // and transfer_out() uses thread-safe atomic slot allocation.
-    channel->get_parent()->start_output(channel);
+    owner->get_parent()->start_output(owner);
   };
 
   static_assert(usb_host::TransferCallback::fits_inline<decltype(callback)>());
