@@ -417,10 +417,12 @@ void OpenThreadComponent::send_response_poll_() {
   for (size_t slot = 0; slot < this->response_quick_fetches_.size(); slot++) {
     const auto &fetched = this->response_quick_fetches_[slot];
     if ((this->response_polls_waiting_ & (1u << slot)) != 0 && fetched.is_set() && fetched.invoke())
-      this->stop_response_quick_fetch(static_cast<uint8_t>(slot));
+      this->response_polls_waiting_ &= ~(1u << slot);
   }
-  if (this->response_polls_waiting_ == 0)
+  if (this->response_polls_waiting_ == 0) {
+    this->stop_response_polls_();
     return;
+  }
   // A failure is logged by OpenThread, and the next poll or the poll period covers it. A busy lock skips this
   // poll, but it still counts, so polling always ends.
   if (auto lock = InstanceLock::try_acquire(0))
