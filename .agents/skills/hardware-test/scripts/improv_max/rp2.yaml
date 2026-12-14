@@ -1,0 +1,22 @@
+substitutions:
+  name: improvmax-rp2
+packages:
+  common: !include common.yaml
+rp2040:
+  board: rpipico2w
+logger:
+  hardware_uart: UART0
+esphome:
+  on_boot:
+    - priority: 800
+      then:
+        # Forget the network every boot so each round starts unprovisioned
+        - lambda: 'global_preferences->reset();'
+interval:
+  - interval: 1s
+    then:
+      - lambda: |-
+          static uint32_t up = 0;
+          if (wifi::global_wifi_component->is_connected()) {
+            if (++up == 20) { ESP_LOGW("round", "connected 20 s, rebooting for the next round"); App.safe_reboot(); }
+          } else up = 0;

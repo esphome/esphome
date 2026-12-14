@@ -262,6 +262,8 @@ class TypeInfo(ABC):
     }
     # Fixed32 value expression for the shared tag+fixed32 writer; None for other wire types
     fixed32_value_template: str | None = None
+    # Repeated elements write the tag byte and the RAW_ENCODE_MAP value encoder when the tag is one byte
+    raw_repeated_element: bool = False
 
     def _encode_with_precomputed_tag(self, value_expr: str) -> str | None:
         """Try to emit a precomputed-tag encode for a field.
@@ -346,6 +348,15 @@ class TypeInfo(ABC):
 
     def encode_element(self, number: int, element: str) -> str:
         """Encode one element of a repeated field; elements are always written."""
+        tag = (number << 3) | (self.wire_type & 0b111)
+        if self.raw_repeated_element and tag < 128:
+            func, arg = self.RAW_ENCODE_MAP[self.encode_func]
+            return "\n  ".join(
+                (
+                    _encode_call("write_raw_byte", str(tag)),
+                    _encode_call(func, arg.format(value=element)),
+                )
+            )
         return _encode_call(self.encode_func, str(number), element, force=True)
 
     encode_func = None
@@ -823,7 +834,7 @@ class BoolType(VarintTypeMixin, TypeInfo):
     wire_type = WireType.VARINT  # Uses wire type 0
 
     def dump(self, name: str) -> str:
-        return f"out.append(YESNO({name}));"
+        return f"out.append_p(YESNO({name}));"
 
     def get_size_calculation(self, name: str, force: bool = False) -> str:
         return self._get_simple_size_calculation(name, force, "bool")
@@ -1672,6 +1683,9 @@ class SInt32Type(VarintTypeMixin, TypeInfo):
     decode_expr = "decode_zigzag32(static_cast<uint32_t>(value.as_varint()))"
     encode_func = "encode_sint32"
     wire_type = WireType.VARINT  # Uses wire type 0
+    # The short varint path writes 2-byte values inline; repeated sint32 values (such as infrared timings)
+    # are mostly 2 or 3 bytes, which the general varint path sends to its loop
+    raw_repeated_element = True
 
     def dump(self, name: str) -> str:
         o = f'snprintf(buffer, sizeof(buffer), "%" PRId32, {name});\n'
@@ -1718,6 +1732,7 @@ def _generate_array_dump_content(
     Shared helper to avoid code duplication between RepeatedTypeInfo and FixedArrayRepeatedType.
     """
     o = f"for (const auto {'' if is_bool else '&'}it : {field_name}) {{\n"
+    o += "  if (out.full())\n    break;\n"
     # Check if underlying type can use dump_field
     if is_const_char_ptr:
         # Special case for const char* - use it directly
@@ -2039,6 +2054,7 @@ class FixedArrayWithLengthRepeatedType(FixedArrayRepeatedType):
     def dump_content(self) -> str:
         # Dump only the active elements
         o = f"for (uint16_t i = 0; i < this->{self.field_name}_len; i++) {{\n"
+        o += "  if (out.full())\n    break;\n"
         # Check if underlying type can use dump_field
         if self._ti.can_use_dump_field():
             o += f'  dump_field(out, ESPHOME_PSTR("{self.name}"), {self._ti.dump_field_value(f"this->{self.field_name}[i]")}, 4);\n'
@@ -2711,6 +2727,8 @@ def build_message_type(
         o += "  const ProtoFieldValue value(data, scalar);\n"
         o += "  switch (tag) {\n"
         o += indent("\n".join(decode), "    ").replace("this->", "msg.") + "\n"
+        o += "    default:\n"
+        o += "      break;\n"
         o += "  }\n"
         o += "}\n"
         cpp += o
@@ -3293,7 +3311,8 @@ static inline void append_field_prefix(DumpBuffer &out, const char *field_name, 
 }
 
 static inline void append_uint(DumpBuffer &out, uint32_t value) {
-  out.set_pos(buf_append_printf(out.data(), DumpBuffer::CAPACITY, out.pos(), "%" PRIu32, value));
+  char buf[UINT32_MAX_STR_SIZE];
+  out.append(buf, uint32_to_str(buf, value));
 }
 
 // RAII helper for message dump formatting
@@ -3317,27 +3336,34 @@ class MessageDumpHelper {
 #pragma GCC diagnostic ignored "-Wunused-function"
 static void dump_field(DumpBuffer &out, const char *field_name, int32_t value, int indent = 2) {
   append_field_prefix(out, field_name, indent);
-  out.set_pos(buf_append_printf(out.data(), DumpBuffer::CAPACITY, out.pos(), "%" PRId32 "\\n", value));
+  if (value < 0)
+    out.append("-");
+  append_uint(out, value < 0 ? 0u - static_cast<uint32_t>(value) : static_cast<uint32_t>(value));
+  out.append("\\n");
 }
 
 static void dump_field(DumpBuffer &out, const char *field_name, uint32_t value, int indent = 2) {
   append_field_prefix(out, field_name, indent);
-  out.set_pos(buf_append_printf(out.data(), DumpBuffer::CAPACITY, out.pos(), "%" PRIu32 "\\n", value));
+  append_uint(out, value);
+  out.append("\\n");
 }
 
+// The printf-based helpers skip formatting once the buffer is full
 static void dump_field(DumpBuffer &out, const char *field_name, float value, int indent = 2) {
   append_field_prefix(out, field_name, indent);
-  out.set_pos(buf_append_printf(out.data(), DumpBuffer::CAPACITY, out.pos(), "%g\\n", value));
+  if (!out.full())
+    out.set_pos(buf_append_printf(out.data(), DumpBuffer::CAPACITY, out.pos(), "%g\\n", value));
 }
 
 static void dump_field(DumpBuffer &out, const char *field_name, uint64_t value, int indent = 2) {
   append_field_prefix(out, field_name, indent);
-  out.set_pos(buf_append_printf(out.data(), DumpBuffer::CAPACITY, out.pos(), "%" PRIu64 "\\n", value));
+  if (!out.full())
+    out.set_pos(buf_append_printf(out.data(), DumpBuffer::CAPACITY, out.pos(), "%" PRIu64 "\\n", value));
 }
 
 static void dump_field(DumpBuffer &out, const char *field_name, bool value, int indent = 2) {
   append_field_prefix(out, field_name, indent);
-  out.append(YESNO(value));
+  out.append_p(YESNO(value));
   out.append("\\n");
 }
 
@@ -3369,13 +3395,15 @@ template<typename T> static void dump_field(DumpBuffer &out, const char *field_n
 // Bytes shown by a bytes field dump: 160 bytes is 480 chars with separators, to fit a typical log buffer
 static constexpr size_t DUMP_BYTES_MAX = 160;
 
-// Helper for bytes fields - uses stack buffer to avoid heap allocation
+// Helper for bytes fields: writes the hex straight into the free space, so bytes that do not fit are skipped
 // field_name is a PROGMEM pointer (flash on ESP8266, regular pointer on other platforms)
 static void dump_bytes_field(DumpBuffer &out, const char *field_name, const uint8_t *data, size_t len, int indent = 2) {
-  char hex_buf[format_hex_pretty_size(DUMP_BYTES_MAX)];
   append_field_prefix(out, field_name, indent);
-  format_hex_pretty_to(hex_buf, data, len);
-  out.append(hex_buf).append("\\n");
+  const size_t pos = out.pos();
+  char *hex = out.data() + pos;
+  format_hex_pretty_to(hex, DumpBuffer::CAPACITY - pos, data, std::min(len, DUMP_BYTES_MAX));
+  out.set_pos(pos + strlen(hex));
+  out.append("\\n");
 }
 
 // Helper for bytes fields in flash: copies the shown bytes out with progmem_memcpy first
@@ -3568,6 +3596,9 @@ namespace esphome::api {
 #include "api_pb2_service.h"
 #include "api_connection.h"
 #include "esphome/core/log.h"
+#ifdef USE_LOGGER
+#include "esphome/components/logger/logger.h"
+#endif
 
 namespace esphome::api {
 
@@ -3583,7 +3614,7 @@ ESPHOME_LOG_TAG(TAG, "api.service");
     # Add logging helper method declarations
     hpp += "#ifdef HAS_PROTO_MESSAGE_DUMP\n"
     hpp += " protected:\n"
-    hpp += "  void log_send_message_(const LogString *name, const char *dump);\n"
+    hpp += "  void log_send_message_(const ProtoMessage &msg);\n"
     hpp += (
         "  void log_receive_message_(const LogString *name, const ProtoMessage &msg);\n"
     )
@@ -3596,10 +3627,24 @@ ESPHOME_LOG_TAG(TAG, "api.service");
 
     # Add logging helper method implementations to cpp
     cpp += "#ifdef HAS_PROTO_MESSAGE_DUMP\n"
-    cpp += f"void {class_name}::log_send_message_(const LogString *name, const char *dump) {{\n"
-    cpp += '  ESP_LOGVV(TAG, "send_message %s: %s", LOG_STR_ARG(name), dump);\n'
+    # The dump buffer lives here, not in the callers' frames, and is only filled when the line is logged
+    cpp += "static bool message_dump_enabled() {\n"
+    cpp += "#ifdef USE_LOGGER\n"
+    cpp += "  return logger::global_logger != nullptr &&\n"
+    cpp += "         logger::global_logger->get_log_level(TAG) >= ESPHOME_LOG_LEVEL_VERY_VERBOSE;\n"
+    cpp += "#else\n"
+    cpp += "  return true;\n"
+    cpp += "#endif\n"
+    cpp += "}\n"
+    cpp += f"void {class_name}::log_send_message_(const ProtoMessage &msg) {{\n"
+    cpp += "  if (!message_dump_enabled())\n"
+    cpp += "    return;\n"
+    cpp += "  DumpBuffer dump_buf;\n"
+    cpp += '  ESP_LOGVV(TAG, "send_message %s: %s", LOG_STR_ARG(msg.message_name()), msg.dump_to(dump_buf));\n'
     cpp += "}\n"
     cpp += f"void {class_name}::log_receive_message_(const LogString *name, const ProtoMessage &msg) {{\n"
+    cpp += "  if (!message_dump_enabled())\n"
+    cpp += "    return;\n"
     cpp += "  DumpBuffer dump_buf;\n"
     cpp += '  ESP_LOGVV(TAG, "%s: %s", LOG_STR_ARG(name), msg.dump_to(dump_buf));\n'
     cpp += "}\n"
@@ -3621,52 +3666,19 @@ ESPHOME_LOG_TAG(TAG, "api.service");
 
     serv = file.service[0]
 
-    # Build a mapping of message input types to their authentication requirements
-    message_auth_map: dict[str, bool] = {}
-    message_conn_map: dict[str, bool] = {}
-
-    for m in serv.method:
-        inp = m.input_type[1:]
-        needs_conn = get_opt(m, pb.needs_setup_connection, True)
-        needs_auth = get_opt(m, pb.needs_authentication, True)
-
-        # Store authentication requirements for message types
-        message_auth_map[inp] = needs_auth
-        message_conn_map[inp] = needs_conn
-
-    # Categorize messages by their authentication requirements
-    no_conn_ids: set[int] = set()
-    conn_only_ids: set[int] = set()
-
-    # Build a reverse lookup from message id to message name for auth lookups
-    id_to_msg_name: dict[int, str] = {}
-    for mt in file.message_type:
-        id_ = get_opt(mt, pb.id)
-        if id_ is not None and not mt.options.deprecated:
-            id_to_msg_name[id_] = mt.name
-
-    for id_, (_, _, _case_label) in cases:
-        msg_name = id_to_msg_name.get(id_, "")
-        if msg_name in message_auth_map:
-            needs_auth = message_auth_map[msg_name]
-            needs_conn = message_conn_map[msg_name]
-
-            if not needs_conn:
-                no_conn_ids.add(id_)
-            elif not needs_auth:
-                conn_only_ids.add(id_)
-
-    # Helper to generate case statements with ifdefs
-    def generate_cases(ids: set[int], comment: str) -> str:
-        result = ""
-        for id_ in sorted(ids):
-            _, ifdef, case_label = RECEIVE_CASES[id_]
-            if ifdef:
-                result += _make_ifdef_line(ifdef) + "\n"
-            result += f"    case {case_label}:  {comment}\n"
-            if ifdef:
-                result += "#endif\n"
-        return result
+    # Ids of received messages that may be handled before the hello exchange completes
+    msg_name_to_id: dict[str, int] = {
+        mt.name: id_
+        for mt in file.message_type
+        if (id_ := get_opt(mt, pb.id)) is not None and not mt.options.deprecated
+    }
+    no_conn_ids: list[int] = sorted(
+        id_
+        for m in serv.method
+        if not get_opt(m, pb.needs_setup_connection, True)
+        and (id_ := msg_name_to_id.get(m.input_type[1:])) in RECEIVE_CASES
+    )
+    assert no_conn_ids, "hello must be allowed before authentication"
 
     # Generate read_message_ as APIConnection method (not base class) so the compiler
     # can devirtualize and inline the on_* handler calls within the same class.
@@ -3680,31 +3692,22 @@ ESPHOME_LOG_TAG(TAG, "api.service");
     out += "void APIConnection::read_message_(uint32_t msg_size, uint32_t msg_type, const uint8_t *msg_data) {\n"
 
     # Auth check block before dispatch switch
-    out += "  // Check authentication/connection requirements\n"
-    if no_conn_ids or conn_only_ids:
-        out += "  switch (msg_type) {\n"
-
-        if no_conn_ids:
-            out += generate_cases(no_conn_ids, "// No setup required")
-            out += "      break;\n"
-
-        if conn_only_ids:
-            out += generate_cases(conn_only_ids, "// Connection setup only")
-            out += "      if (!this->check_connection_setup_()) {\n"
-            out += "        return;\n"
-            out += "      }\n"
-            out += "      break;\n"
-
-        out += "    default:\n"
-        out += "      if (!this->check_authenticated_()) {\n"
-        out += "        return;\n"
-        out += "      }\n"
-        out += "      break;\n"
-        out += "  }\n"
-    else:
-        out += "  if (!this->check_authenticated_()) {\n"
-        out += "    return;\n"
-        out += "  }\n"
+    out += "  // Check authentication\n"
+    out += "  switch (msg_type) {\n"
+    for id_ in no_conn_ids:
+        _, ifdef, case_label = RECEIVE_CASES[id_]
+        if ifdef:
+            out += _make_ifdef_line(ifdef) + "\n"
+        out += f"    case {case_label}:  // No setup required\n"
+        if ifdef:
+            out += "#endif\n"
+    out += "      break;\n"
+    out += "    default:\n"
+    out += "      if (!this->check_authenticated_()) {\n"
+    out += "        return;\n"
+    out += "      }\n"
+    out += "      break;\n"
+    out += "  }\n"
 
     # Dispatch switch
     out += "  switch (msg_type) {\n"

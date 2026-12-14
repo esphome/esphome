@@ -5,13 +5,12 @@ Tests the supports_response modes: none, status, optional, only.
 
 from __future__ import annotations
 
-import asyncio
 import json
-import re
 
 from aioesphomeapi import SupportsResponseType, UserServiceArgType
 import pytest
 
+from .log_utils import LineWaiter
 from .state_utils import assert_device_name, require_service
 from .types import APIClientConnectedFactory, RunCompiledFunction
 
@@ -23,50 +22,11 @@ async def test_api_action_responses(
     api_client_connected: APIClientConnectedFactory,
 ) -> None:
     """Test API action response modes work correctly."""
-    loop = asyncio.get_running_loop()
-
-    # Track log messages for each action type
-    no_response_future = loop.create_future()
-    status_success_future = loop.create_future()
-    status_error_future = loop.create_future()
-    optional_response_future = loop.create_future()
-    only_response_future = loop.create_future()
-    nested_json_future = loop.create_future()
-
-    # Patterns to match in logs
-    no_response_pattern = re.compile(r"ACTION_NO_RESPONSE called with: test_message")
-    status_success_pattern = re.compile(
-        r"ACTION_STATUS_RESPONSE success \(call_id=\d+\)"
-    )
-    status_error_pattern = re.compile(r"ACTION_STATUS_RESPONSE error \(call_id=\d+\)")
-    optional_response_pattern = re.compile(
-        r"ACTION_OPTIONAL_RESPONSE \(call_id=\d+, return_response=\d+, value=42\)"
-    )
-    only_response_pattern = re.compile(
-        r"ACTION_ONLY_RESPONSE \(call_id=\d+, name=World\)"
-    )
-    nested_json_pattern = re.compile(r"ACTION_NESTED_JSON \(call_id=\d+\)")
-
-    def check_output(line: str) -> None:
-        """Check log output for expected messages."""
-        if not no_response_future.done() and no_response_pattern.search(line):
-            no_response_future.set_result(True)
-        elif not status_success_future.done() and status_success_pattern.search(line):
-            status_success_future.set_result(True)
-        elif not status_error_future.done() and status_error_pattern.search(line):
-            status_error_future.set_result(True)
-        elif not optional_response_future.done() and optional_response_pattern.search(
-            line
-        ):
-            optional_response_future.set_result(True)
-        elif not only_response_future.done() and only_response_pattern.search(line):
-            only_response_future.set_result(True)
-        elif not nested_json_future.done() and nested_json_pattern.search(line):
-            nested_json_future.set_result(True)
+    waiter = LineWaiter()
 
     # Run with log monitoring
     async with (
-        run_compiled(yaml_config, line_callback=check_output),
+        run_compiled(yaml_config, line_callback=waiter.callback),
         api_client_connected() as client,
     ):
         # Verify device info
@@ -75,8 +35,7 @@ async def test_api_action_responses(
         # List services
         _, services = await client.list_entities_services()
 
-        # Should have 5 services
-        assert len(services) == 5, f"Expected 5 services, found {len(services)}"
+        assert len(services) == 6, f"Expected 6 services, found {len(services)}"
 
         # Find our services
         action_no_response = require_service(services, "action_no_response")
@@ -146,7 +105,9 @@ async def test_api_action_responses(
             action_no_response, {"message": "test_message"}
         )
         assert response is None, "action_no_response should not return a response"
-        await asyncio.wait_for(no_response_future, timeout=5.0)
+        await waiter.wait_for(
+            "ACTION_NO_RESPONSE called with: test_message", timeout=5.0
+        )
 
         # Test action_status_response with success (supports_response: status)
         response = await client.execute_service(
@@ -154,7 +115,7 @@ async def test_api_action_responses(
             {"should_succeed": True},
             return_response=True,
         )
-        await asyncio.wait_for(status_success_future, timeout=5.0)
+        await waiter.wait_for("ACTION_STATUS_RESPONSE success (call_id=", timeout=5.0)
         assert response is not None, "Expected response for status action"
         assert response.success is True, (
             f"Expected success=True, got {response.success}"
@@ -169,7 +130,7 @@ async def test_api_action_responses(
             {"should_succeed": False},
             return_response=True,
         )
-        await asyncio.wait_for(status_error_future, timeout=5.0)
+        await waiter.wait_for("ACTION_STATUS_RESPONSE error (call_id=", timeout=5.0)
         assert response is not None, "Expected response for status action"
         assert response.success is False, (
             f"Expected success=False, got {response.success}"
@@ -185,7 +146,9 @@ async def test_api_action_responses(
             {"value": 42},
             return_response=True,
         )
-        await asyncio.wait_for(optional_response_future, timeout=5.0)
+        await waiter.wait_for(
+            "ACTION_OPTIONAL_RESPONSE (call_id=", "value=42)", timeout=5.0
+        )
         assert response is not None, "Expected response for optional action"
         assert response.success is True, (
             f"Expected success=True, got {response.success}"
@@ -199,13 +162,32 @@ async def test_api_action_responses(
             f"Expected doubled=84, got {response_json.get('doubled')}"
         )
 
+        # Optional without return_response: the device answers with the status only
+        response = await client.execute_service(
+            action_optional_response,
+            {"value": 7},
+            return_response=False,
+        )
+        await waiter.wait_for(
+            "ACTION_OPTIONAL_RESPONSE (call_id=",
+            "return_response=0, value=7)",
+            timeout=5.0,
+        )
+        assert response is not None, "Expected a status response for optional action"
+        assert response.success is True
+        assert not response.response_data, (
+            f"Expected no response data, got {response.response_data!r}"
+        )
+
         # Test action_only_response (supports_response: only)
         response = await client.execute_service(
             action_only_response,
             {"name": "World"},
             return_response=True,
         )
-        await asyncio.wait_for(only_response_future, timeout=5.0)
+        await waiter.wait_for(
+            "ACTION_ONLY_RESPONSE (call_id=", "name=World)", timeout=5.0
+        )
         assert response is not None, "Expected response for only action"
         assert response.success is True, (
             f"Expected success=True, got {response.success}"
@@ -224,7 +206,7 @@ async def test_api_action_responses(
             {},
             return_response=True,
         )
-        await asyncio.wait_for(nested_json_future, timeout=5.0)
+        await waiter.wait_for("ACTION_NESTED_JSON (call_id=", timeout=5.0)
         assert response is not None, "Expected response for nested json action"
         assert response.success is True, (
             f"Expected success=True, got {response.success}"
@@ -235,3 +217,27 @@ async def test_api_action_responses(
         assert response_json["config"]["api"]["port"] == 6053
         assert response_json["items"][0] == "first"
         assert response_json["items"][1] == "second"
+
+        # Responds after a delay, with lambdas for the status, the error text and the data
+        action_delayed_response = require_service(services, "action_delayed_response")
+        response = await client.execute_service(
+            action_delayed_response, {"name": "late"}, return_response=True
+        )
+        await waiter.wait_for(
+            "ACTION_DELAYED_RESPONSE (call_id=",
+            "return_response=1, name=late)",
+            timeout=5.0,
+        )
+        assert response is not None and response.success is True
+        assert response.error_message == ""
+        assert json.loads(response.response_data.decode("utf-8")) == {
+            "name": "late",
+            "after_delay": True,
+        }
+
+        response = await client.execute_service(
+            action_delayed_response, {"name": "fail"}, return_response=False
+        )
+        assert response is not None and response.success is False
+        assert response.error_message == "failed: fail"
+        assert not response.response_data

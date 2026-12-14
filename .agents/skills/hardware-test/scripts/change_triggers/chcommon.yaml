@@ -1,0 +1,211 @@
+# Package for esphome#23285: template fan, two lights, template cover; every trigger logs a TRIG line with its counter.
+# Raw callbacks registered at boot keep independent "expected" counters (EXP) for the soak.
+esphome:
+  name: ${name}
+  includes:
+    - chhelp.hpp
+  on_boot:
+    - priority: 900
+      then:
+        - lambda: 'ch_register_raw(id(f), id(mono), id(bin), id(blind));'
+    - priority: -100
+      then:
+        - lambda: 'ESP_LOGI("trig", "BOOTDONE");'
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  power_save_mode: none
+api:
+  reboot_timeout: 0s
+  actions:
+    - action: mark
+      variables:
+        s: string
+      then:
+        - lambda: 'ESP_LOGI("trig", "STEP %s t=%u", s.c_str(), (unsigned) millis());'
+logger:
+  level: DEBUG
+  logs:
+    fan: INFO
+    template.fan: INFO
+    light: INFO
+    cover: INFO
+    template.cover: INFO
+    api: INFO
+    api.connection: INFO
+    sensor: INFO
+    component: INFO
+    scheduler: INFO
+globals:
+  - id: target
+    type: float
+    initial_value: '0.0'
+button:
+  - platform: restart
+    name: Restart
+  - platform: template
+    name: Republish3
+    on_press:
+      - lambda: 'for (int i = 0; i < 3; i++) { id(f).publish_state(); id(blind).publish_state(); }'
+  - platform: template
+    name: JumpClosed
+    on_press:
+      - lambda: |-
+          id(blind).position = 0.0f; id(blind).current_operation = cover::COVER_OPERATION_IDLE; id(target) = 0.0f;
+          id(blind).publish_state();
+  - platform: template
+    name: RepublishFirst
+    on_press:
+      - lambda: |-
+          ESP_LOGI("trig", "FIRST republish publish open idle");
+          id(republish).position = 1.0f; id(republish).current_operation = cover::COVER_OPERATION_IDLE;
+          id(republish).publish_state(false);
+  - platform: template
+    name: Report
+    on_press:
+      - lambda: 'ch_report();'
+interval:
+  - interval: 100ms
+    then:
+      - lambda: |-
+          auto *c = id(blind);
+          if (c->current_operation == cover::COVER_OPERATION_IDLE) return;
+          float d = id(target) - c->position;
+          if (fabsf(d) <= ${step}) {
+            c->position = id(target);
+            c->current_operation = cover::COVER_OPERATION_IDLE;
+          } else {
+            c->position += d > 0 ? ${step} : -${step};
+          }
+          c->publish_state();
+output:
+  - platform: template
+    id: out_bin
+    type: binary
+    write_action:
+      - lambda: ''
+fan:
+  - platform: template
+    id: f
+    name: Fan
+    speed_count: 5
+    has_direction: true
+    has_oscillating: true
+    preset_modes: [eco, boost]
+    restore_mode: RESTORE_DEFAULT_OFF
+    on_turn_on:
+      - lambda: 'ESP_LOGI("trig", "TRIG fan on n=%u st=%d", (unsigned) ++ch_cnt[0], (int) id(f).state);'
+    on_turn_off:
+      - lambda: 'ESP_LOGI("trig", "TRIG fan off n=%u st=%d", (unsigned) ++ch_cnt[1], (int) id(f).state);'
+    on_direction_set:
+      - lambda: 'ESP_LOGI("trig", "TRIG fan dir n=%u x=%d", (unsigned) ++ch_cnt[2], (int) x);'
+    on_oscillating_set:
+      - lambda: 'ESP_LOGI("trig", "TRIG fan osc n=%u x=%d", (unsigned) ++ch_cnt[3], (int) x);'
+    on_speed_set:
+      - then:
+          - lambda: 'ESP_LOGI("trig", "TRIG fan speedA n=%u x=%d", (unsigned) ++ch_cnt[4], x);'
+      - then:
+          - lambda: 'ESP_LOGI("trig", "TRIG fan speedB n=%u x=%d", (unsigned) ++ch_cnt[5], x);'
+      - then:
+          - lambda: |-
+              if (x == 2) {
+                ESP_LOGI("trig", "CHAIN speedC sets speed 3");
+                id(f).make_call().set_speed(3).perform();
+              }
+          - lambda: 'ESP_LOGI("trig", "TRIG fan speedC x=%d now=%d", x, id(f).speed);'
+      - automation_id: fan_speed_d
+        then:
+          - delay: 200ms
+          - lambda: 'ESP_LOGI("trig", "TRIG fan speedD delayed x=%d now=%d", x, id(f).speed);'
+    on_preset_set:
+      - lambda: |-
+          ESP_LOGI("trig", "TRIG fan preset n=%u x='%s' speedD_running=%d", (unsigned) ++ch_cnt[6], x.c_str(),
+                   (int) id(fan_speed_d)->is_running());
+light:
+  - platform: ${mono_platform}
+    id: mono
+    name: Mono
+    output: out_mono
+    restore_mode: RESTORE_DEFAULT_OFF
+    default_transition_length: 0s
+    on_turn_on:
+      - then:
+          - lambda: 'ESP_LOGI("trig", "TRIG mono on1 n=%u b=%.2f", (unsigned) ++ch_cnt[7], id(mono).remote_values.get_brightness());'
+      - then:
+          - lambda: 'ESP_LOGI("trig", "TRIG mono on2 n=%u", (unsigned) ++ch_cnt[8]);'
+    on_turn_off:
+      - then:
+          - lambda: 'ESP_LOGI("trig", "TRIG mono off1 n=%u t=%u cur=%d", (unsigned) ++ch_cnt[9], (unsigned) millis(), (int) id(mono).current_values.is_on());'
+      - automation_id: mono_off_delay
+        then:
+          - lambda: 'ESP_LOGI("trig", "TRIG mono off2 n=%u", (unsigned) ++ch_cnt[10]);'
+          - delay: 500ms
+          - lambda: 'ESP_LOGI("trig", "TRIG mono off2 delayed");'
+    on_state:
+      - lambda: |-
+          ESP_LOGI("trig", "TRIG mono state n=%u on=%d b=%.2f off2_running=%d", (unsigned) ++ch_cnt[11],
+                   (int) id(mono).remote_values.is_on(), id(mono).remote_values.get_brightness(),
+                   (int) id(mono_off_delay)->is_running());
+  - platform: binary
+    id: bin
+    name: Bin
+    output: out_bin
+    restore_mode: ALWAYS_OFF
+    on_turn_on:
+      - lambda: 'ESP_LOGI("trig", "TRIG bin on n=%u", (unsigned) ++ch_cnt[12]);'
+    on_turn_off:
+      - lambda: 'ESP_LOGI("trig", "TRIG bin off n=%u", (unsigned) ++ch_cnt[13]);'
+    on_state:
+      - lambda: 'ESP_LOGI("trig", "TRIG bin state n=%u on=%d", (unsigned) ++ch_cnt[14], (int) id(bin).remote_values.is_on());'
+cover:
+  - platform: template
+    id: blind
+    name: Blind
+    has_position: true
+    optimistic: false
+    restore_mode: RESTORE
+    open_action:
+      - lambda: |-
+          id(target) = 1.0f;
+          if (id(blind).position != 1.0f) id(blind).current_operation = cover::COVER_OPERATION_OPENING;
+    close_action:
+      - lambda: |-
+          id(target) = 0.0f;
+          if (id(blind).position != 0.0f) id(blind).current_operation = cover::COVER_OPERATION_CLOSING;
+    stop_action:
+      - lambda: |-
+          id(target) = id(blind).position;
+          id(blind).current_operation = cover::COVER_OPERATION_IDLE;
+    position_action:
+      - lambda: |-
+          id(target) = pos;
+          if (pos > id(blind).position) id(blind).current_operation = cover::COVER_OPERATION_OPENING;
+          else if (pos < id(blind).position) id(blind).current_operation = cover::COVER_OPERATION_CLOSING;
+    on_opened:
+      - automation_id: blind_opened
+        then:
+          - lambda: 'ESP_LOGI("trig", "TRIG blind opened n=%u", (unsigned) ++ch_cnt[15]);'
+          - delay: 300ms
+          - lambda: 'ESP_LOGI("trig", "TRIG blind opened delayed");'
+    on_closed:
+      - lambda: 'ESP_LOGI("trig", "TRIG blind closed n=%u", (unsigned) ++ch_cnt[16]);'
+    on_opening:
+      - lambda: 'ESP_LOGI("trig", "TRIG blind opening n=%u", (unsigned) ++ch_cnt[17]);'
+    on_closing:
+      - lambda: 'ESP_LOGI("trig", "TRIG blind closing n=%u", (unsigned) ++ch_cnt[18]);'
+    on_idle:
+      - lambda: |-
+          ESP_LOGI("trig", "TRIG blind idle n=%u pos=%.2f opened_running=%d", (unsigned) ++ch_cnt[19],
+                   id(blind).position, (int) id(blind_opened)->is_running());
+  - platform: template
+    id: republish
+    name: Republish
+    has_position: true
+    optimistic: false
+    restore_mode: NO_RESTORE
+    on_opened:
+      - lambda: 'ESP_LOGI("trig", "TRIG republish opened n=%u", (unsigned) ++ch_cnt[20]);'
+    on_closed:
+      - lambda: 'ESP_LOGI("trig", "TRIG republish closed n=%u", (unsigned) ++ch_cnt[21]);'
+    on_idle:
+      - lambda: 'ESP_LOGI("trig", "TRIG republish idle n=%u", (unsigned) ++ch_cnt[22]);'

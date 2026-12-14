@@ -27,6 +27,16 @@ std::string progmem_string(ProgmemStr str) {
   memcpy_P(result.data(), src, result.size());
   return result;
 }
+
+// Out of line: progmem_copy_str() is forced inline, and this has many callers
+size_t buf_append_str_p(char *buf, size_t size, size_t pos, PGM_P str) {
+  if (pos >= size) {
+    return size;
+  }
+  char *end = progmem_copy_str(buf + pos, buf + size - 1, str);  // reserve space for null terminator
+  *end = '\0';
+  return end - buf;
+}
 #endif
 
 ESPHOME_LOG_TAG(TAG, "helpers");
@@ -44,23 +54,48 @@ __attribute__((noinline, cold)) void *callback_manager_grow(void *data, uint16_t
   return new_data;
 }
 
-static const uint16_t CRC16_A001_LE_LUT_L[] = {0x0000, 0xc0c1, 0xc181, 0x0140, 0xc301, 0x03c0, 0x0280, 0xc241,
-                                               0xc601, 0x06c0, 0x0780, 0xc741, 0x0500, 0xc5c1, 0xc481, 0x0440};
-static const uint16_t CRC16_A001_LE_LUT_H[] = {0x0000, 0xcc01, 0xd801, 0x1400, 0xf001, 0x3c00, 0x2800, 0xe401,
-                                               0xa001, 0x6c00, 0x7800, 0xb401, 0x5000, 0x9c01, 0x8801, 0x4400};
+__attribute__((noinline, cold)) void callback_block_append(CallbackBlockHeader *&block, const void *entry,
+                                                           size_t elem_size) {
+  const uint16_t size = block ? block->size : 0;
+  ESPHOME_DEBUG_ASSERT(size < UINT16_MAX);
+  auto *grown =
+      static_cast<CallbackBlockHeader *>(::operator new(sizeof(CallbackBlockHeader) + (size + 1) * elem_size));
+  auto *entries = reinterpret_cast<uint8_t *>(grown + 1);
+  if (block) {
+    __builtin_memcpy(entries, block + 1, size * elem_size);
+    ::operator delete(block);
+  }
+  __builtin_memcpy(entries + size * elem_size, entry, elem_size);
+  grown->size = size + 1;
+  block = grown;
+}
+
+static const uint16_t CRC16_A001_LE_LUT_L[] PROGMEM = {0x0000, 0xc0c1, 0xc181, 0x0140, 0xc301, 0x03c0, 0x0280, 0xc241,
+                                                       0xc601, 0x06c0, 0x0780, 0xc741, 0x0500, 0xc5c1, 0xc481, 0x0440};
+static const uint16_t CRC16_A001_LE_LUT_H[] PROGMEM = {0x0000, 0xcc01, 0xd801, 0x1400, 0xf001, 0x3c00, 0x2800, 0xe401,
+                                                       0xa001, 0x6c00, 0x7800, 0xb401, 0x5000, 0x9c01, 0x8801, 0x4400};
 
 #ifndef USE_ESP32
-static const uint16_t CRC16_8408_LE_LUT_L[] = {0x0000, 0x1189, 0x2312, 0x329b, 0x4624, 0x57ad, 0x6536, 0x74bf,
-                                               0x8c48, 0x9dc1, 0xaf5a, 0xbed3, 0xca6c, 0xdbe5, 0xe97e, 0xf8f7};
-static const uint16_t CRC16_8408_LE_LUT_H[] = {0x0000, 0x1081, 0x2102, 0x3183, 0x4204, 0x5285, 0x6306, 0x7387,
-                                               0x8408, 0x9489, 0xa50a, 0xb58b, 0xc60c, 0xd68d, 0xe70e, 0xf78f};
+static const uint16_t CRC16_8408_LE_LUT_L[] PROGMEM = {0x0000, 0x1189, 0x2312, 0x329b, 0x4624, 0x57ad, 0x6536, 0x74bf,
+                                                       0x8c48, 0x9dc1, 0xaf5a, 0xbed3, 0xca6c, 0xdbe5, 0xe97e, 0xf8f7};
+static const uint16_t CRC16_8408_LE_LUT_H[] PROGMEM = {0x0000, 0x1081, 0x2102, 0x3183, 0x4204, 0x5285, 0x6306, 0x7387,
+                                                       0x8408, 0x9489, 0xa50a, 0xb58b, 0xc60c, 0xd68d, 0xe70e, 0xf78f};
 #endif
 
 #ifndef USE_ESP32
-static const uint16_t CRC16_1021_BE_LUT_L[] = {0x0000, 0x1021, 0x2042, 0x3063, 0x4084, 0x50a5, 0x60c6, 0x70e7,
-                                               0x8108, 0x9129, 0xa14a, 0xb16b, 0xc18c, 0xd1ad, 0xe1ce, 0xf1ef};
-static const uint16_t CRC16_1021_BE_LUT_H[] = {0x0000, 0x1231, 0x2462, 0x3653, 0x48c4, 0x5af5, 0x6ca6, 0x7e97,
-                                               0x9188, 0x83b9, 0xb5ea, 0xa7db, 0xd94c, 0xcb7d, 0xfd2e, 0xef1f};
+static const uint16_t CRC16_1021_BE_LUT_L[] PROGMEM = {0x0000, 0x1021, 0x2042, 0x3063, 0x4084, 0x50a5, 0x60c6, 0x70e7,
+                                                       0x8108, 0x9129, 0xa14a, 0xb16b, 0xc18c, 0xd1ad, 0xe1ce, 0xf1ef};
+static const uint16_t CRC16_1021_BE_LUT_H[] PROGMEM = {0x0000, 0x1231, 0x2462, 0x3653, 0x48c4, 0x5af5, 0x6ca6, 0x7e97,
+                                                       0x9188, 0x83b9, 0xb5ea, 0xa7db, 0xd94c, 0xcb7d, 0xfd2e, 0xef1f};
+#endif
+
+#if !defined(USE_ESP32) && !defined(USE_LIBRETINY)
+// Nybble-at-a-time CRC-32: 64 bytes of table instead of the usual 1 KiB, at
+// roughly half the byte-table speed. PROGMEM keeps it out of RAM on ESP8266.
+static const uint32_t CRC32_NYBBLE_TABLE[16] PROGMEM = {
+    0x00000000, 0x1DB71064, 0x3B6E20C8, 0x26D930AC, 0x76DC4190, 0x6B6B51F4, 0x4DB26158, 0x5005713C,
+    0xEDB88320, 0xF00F9344, 0xD6D6A3E8, 0xCB61B38C, 0x9B64C2B0, 0x86D3D2D4, 0xA00AE278, 0xBDBDF21C,
+};
 #endif
 
 // Mathematics
@@ -106,7 +141,8 @@ uint16_t crc16(const uint8_t *data, uint16_t len, uint16_t crc, uint16_t reverse
   if (reverse_poly == 0x8408) {
     while (len--) {
       uint8_t combo = crc ^ (uint8_t) *data++;
-      crc = (crc >> 8) ^ CRC16_8408_LE_LUT_L[combo & 0x0F] ^ CRC16_8408_LE_LUT_H[combo >> 4];
+      crc = (crc >> 8) ^ progmem_read_uint16(&CRC16_8408_LE_LUT_L[combo & 0x0F]) ^
+            progmem_read_uint16(&CRC16_8408_LE_LUT_H[combo >> 4]);
     }
   } else
 #endif
@@ -114,7 +150,8 @@ uint16_t crc16(const uint8_t *data, uint16_t len, uint16_t crc, uint16_t reverse
     if (reverse_poly == 0xa001) {
       while (len--) {
         uint8_t combo = crc ^ (uint8_t) *data++;
-        crc = (crc >> 8) ^ CRC16_A001_LE_LUT_L[combo & 0x0F] ^ CRC16_A001_LE_LUT_H[combo >> 4];
+        crc = (crc >> 8) ^ progmem_read_uint16(&CRC16_A001_LE_LUT_L[combo & 0x0F]) ^
+              progmem_read_uint16(&CRC16_A001_LE_LUT_H[combo >> 4]);
       }
     } else {
       while (len--) {
@@ -146,7 +183,8 @@ uint16_t crc16be(const uint8_t *data, uint16_t len, uint16_t crc, uint16_t poly,
   if (poly == 0x1021) {
     while (len--) {
       uint8_t combo = (crc >> 8) ^ *data++;
-      crc = (crc << 8) ^ CRC16_1021_BE_LUT_L[combo & 0x0F] ^ CRC16_1021_BE_LUT_H[combo >> 4];
+      crc = (crc << 8) ^ progmem_read_uint16(&CRC16_1021_BE_LUT_L[combo & 0x0F]) ^
+            progmem_read_uint16(&CRC16_1021_BE_LUT_H[combo >> 4]);
     }
   } else
 #endif
@@ -164,6 +202,18 @@ uint16_t crc16be(const uint8_t *data, uint16_t len, uint16_t crc, uint16_t poly,
   }
   return refout ? (crc ^ 0xffff) : crc;
 }
+
+#if !defined(USE_ESP32) && !defined(USE_LIBRETINY)
+uint32_t crc32(uint32_t crc, const uint8_t *data, size_t len) {
+  crc = ~crc;
+  while (len--) {
+    crc ^= *data++;
+    crc = (crc >> 4) ^ CRC32_NYBBLE_TABLE[crc & 0x0F];
+    crc = (crc >> 4) ^ CRC32_NYBBLE_TABLE[crc & 0x0F];
+  }
+  return ~crc;
+}
+#endif
 
 // FNV-1 hash - deprecated, use fnv1a_hash() for new code
 uint32_t fnv1_hash(const char *str) {
@@ -635,7 +685,8 @@ size_t value_accuracy_to_buf(std::span<char, VALUE_ACCURACY_MAX_LEN> buf, float 
   }
 
   // Fallback for NaN/Inf/high accuracy/out-of-range
-  int len = snprintf(buf.data(), buf.size(), "%.*f", accuracy_decimals, static_cast<double>(value));
+  int len =
+      ESPHOME_snprintf_P(buf.data(), buf.size(), ESPHOME_PSTR("%.*f"), accuracy_decimals, static_cast<double>(value));
   if (len < 0)
     return 0;
   return static_cast<size_t>(len) >= buf.size() ? buf.size() - 1 : static_cast<size_t>(len);
@@ -782,11 +833,7 @@ void rgb_to_hsv(float red, float green, float blue, int &hue, float &saturation,
     hue = int(fmodf((60.0f * ((red - green) / delta)) + 240.0f, 360.0f));
   }
 
-  if (max_color_value == 0) {
-    saturation = 0;
-  } else {
-    saturation = delta / max_color_value;
-  }
+  saturation = max_color_value == 0 ? 0 : delta / max_color_value;
 
   value = max_color_value;
 }
@@ -832,17 +879,11 @@ void hsv_to_rgb(int hue, float saturation, float value, float &red, float &green
 }
 
 uint8_t HighFrequencyLoopRequester::num_requests = 0;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
-void HighFrequencyLoopRequester::start() {
-  if (this->started_)
+void HighFrequencyLoopRequester::set(bool active) {
+  if (this->started_ == active)
     return;
-  num_requests++;
-  this->started_ = true;
-}
-void HighFrequencyLoopRequester::stop() {
-  if (!this->started_)
-    return;
-  num_requests--;
-  this->started_ = false;
+  this->started_ = active;
+  num_requests += active ? 1 : -1;
 }
 
 void get_mac_address_into_buffer(std::span<char, MAC_ADDRESS_BUFFER_SIZE> buf) {

@@ -1,4 +1,5 @@
 #include "modbus_helpers.h"
+#include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 
 #include <algorithm>
@@ -52,8 +53,8 @@ uint16_t server_pdu_length(const uint8_t *frame, size_t size) {
       // function(1) + byte count(1) + data
       return 2 + (size > 1 ? std::min(frame[1], uint8_t(MAX_NUM_OF_REGISTERS_TO_READ * 2)) : 0);
     case FunctionCode::READ_FIFO_QUEUE:
-      // function(1) + fifo address(2)
-      return 3;
+      // function(1) + byte count(2) + FIFO count(2) + at most 31 values(2 each)
+      return 3 + (size > 2 ? std::min<uint16_t>(encode_uint16(frame[1], frame[2]), 2 + MAX_NUM_OF_FIFO_VALUES * 2) : 0);
     default:
       return MIN_PDU_SIZE;  // unknown length
   }
@@ -471,7 +472,7 @@ PduBuffer create_client_pdu(FunctionCode function_code, uint16_t start_address, 
                values[1]);
       return pdu;
     }
-    append_pdu_header(pdu, function_code, start_address, uint16_t((values[0] << 8) | values[1]));
+    append_pdu_header(pdu, function_code, start_address, encode_uint16(values[0], values[1]));
     return pdu;
   }
   // The quantity is spec-bounded above, so the data length just has to agree with it exactly

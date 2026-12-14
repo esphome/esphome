@@ -1,6 +1,6 @@
 from esphome import automation
 import esphome.codegen as cg
-from esphome.components.const import CONF_ROWS
+from esphome.components.const import CONF_BUTTONS, CONF_ROWS
 from esphome.components.key_provider import KeyProvider
 import esphome.config_validation as cv
 from esphome.const import CONF_ID, CONF_ITEMS, CONF_TEXT, CONF_WIDTH
@@ -10,7 +10,6 @@ from esphome.types import Expression
 from ..automation import action_to_code
 from ..defines import (
     BUTTONMATRIX_CTRLS,
-    CONF_BUTTONS,
     CONF_CONTROL,
     CONF_KEY_CODE,
     CONF_MAIN,
@@ -29,7 +28,6 @@ from ..types import (
     LvBoolean,
     LvCompound,
     LvType,
-    ObjUpdateAction,
     char_ptr,
     lv_pseudo_button_t,
 )
@@ -43,6 +41,7 @@ LvButtonMatrixButton = LvBoolean(
     str(cg.uint16),
     parents=(lv_pseudo_button_t,),
 )
+_CTRL_KEYS = tuple(k.lower() for k in BUTTONMATRIX_CTRLS.choices)
 BUTTONMATRIX_BUTTON_SCHEMA = cv.Schema(
     {
         cv.Optional(CONF_TEXT): cv.string,
@@ -50,9 +49,7 @@ BUTTONMATRIX_BUTTON_SCHEMA = cv.Schema(
         cv.GenerateID(): cv.declare_id(LvButtonMatrixButton),
         cv.Optional(CONF_WIDTH, default=1): cv.positive_int,
         cv.Optional(CONF_CONTROL): cv.ensure_list(
-            cv.Schema(
-                {cv.Optional(k.lower()): cv.boolean for k in BUTTONMATRIX_CTRLS.choices}
-            )
+            cv.Schema(cv.indexed_keys(_CTRL_KEYS, cv.boolean))
         ),
     }
 ).extend(automation_schema(lv_button_t))
@@ -221,17 +218,12 @@ buttonmatrix_spec = ButtonMatrixType()
 
 @automation.register_action(
     "lvgl.matrix.button.update",
-    ObjUpdateAction,
+    automation.ApplyAction,
     cv.Schema(
         {
             cv.Optional(CONF_WIDTH): cv.positive_int,
             cv.Optional(CONF_CONTROL): cv.ensure_list(
-                cv.Schema(
-                    {
-                        cv.Optional(k.lower()): cv.boolean
-                        for k in BUTTONMATRIX_CTRLS.choices
-                    }
-                ),
+                cv.Schema(cv.indexed_keys(_CTRL_KEYS, cv.boolean)),
             ),
             cv.Required(CONF_ID): cv.ensure_list(
                 cv.maybe_simple_value(

@@ -41,7 +41,15 @@ const StringRef &EntityBase::get_name() const {
 }
 #endif
 
-void EntityBase::configure_entity_(const char *name, uint32_t object_id_hash, uint32_t entity_fields) {
+namespace {
+// Reads name byte i; the name is in flash on ESP8266, and progmem_read_byte() also reads the RAM fallback name
+auto name_reader(const ProgmemStringRef &name) {
+  const auto *p = reinterpret_cast<const uint8_t *>(name.progmem_ptr());
+  return [p](size_t i) { return static_cast<char>(progmem_read_byte(p + i)); };
+}
+}  // namespace
+
+void EntityBase::configure_entity_(const char *name, uint32_t entity_key, uint32_t entity_fields) {
   this->name_ = ProgmemStringRef(name, ESPHOME_strlen_P(name));
   if (this->name_.empty()) {
     StringRef fallback;
@@ -55,7 +63,7 @@ void EntityBase::configure_entity_(const char *name, uint32_t object_id_hash, ui
       // - With MAC suffix: OLD code used App.get_friendly_name() directly (no fallback)
       // - Without MAC suffix: OLD code used pre-computed object_id with fallback to device name
       const auto &friendly = App.get_friendly_name();
-      if (App.is_name_add_mac_suffix_enabled()) {
+      if constexpr (Application::is_name_add_mac_suffix_enabled()) {
         // MAC suffix enabled - use friendly_name directly (even if empty) for compatibility
         fallback = friendly;
       } else {
@@ -65,20 +73,14 @@ void EntityBase::configure_entity_(const char *name, uint32_t object_id_hash, ui
     }
     this->name_ = ProgmemStringRef(fallback);
     this->flags_.has_own_name = false;
-    // Dynamic name in RAM - hash it at runtime
-    this->object_id_hash_ = fnv1_hash_object_id(fallback.c_str(), fallback.size());
   } else {
     this->flags_.has_own_name = true;
-    // Static name - codegen precomputes the hash; external register_* callers may pass 0
-    if (object_id_hash == 0) {
-      // The name is in flash on ESP8266, so read it byte by byte through progmem_read_byte()
-      const char *name_p = this->name_.progmem_ptr();
-      object_id_hash = fnv1_hash_object_id(this->name_.size(), [name_p](size_t i) {
-        return static_cast<char>(progmem_read_byte(reinterpret_cast<const uint8_t *>(name_p + i)));
-      });
-    }
-    this->object_id_hash_ = object_id_hash;
   }
+  // Codegen precomputes the key of a static name; a fallback name, or a caller that sets up an entity
+  // by hand and passes 0, is hashed at runtime
+  if (!this->flags_.has_own_name || entity_key == 0)
+    entity_key = fnv1_hash_bytes(this->name_.size(), name_reader(this->name_));
+  this->entity_key_ = entity_key;
   // Unpack entity string table indices and flags from entity_fields.
 #ifdef USE_ENTITY_DEVICE_CLASS
   this->device_class_idx_ = (entity_fields >> ENTITY_FIELD_DC_SHIFT) & 0xFF;
@@ -108,22 +110,22 @@ __attribute__((weak)) const char *entity_device_class_lookup(uint8_t) { return "
 __attribute__((weak)) const char *entity_uom_lookup(uint8_t) { return ""; }
 __attribute__((weak)) const char *entity_icon_lookup(uint8_t) { return ""; }
 
-// Entity device class — buffer-based API for PROGMEM safety on ESP8266
-const char *EntityBase::get_device_class_to([[maybe_unused]] std::span<char, MAX_DEVICE_CLASS_LENGTH> buffer) const {
+static ProgmemStringRef table_ref(const char *s) { return {s, ESPHOME_strlen_P(s)}; }
+
+ProgmemStringRef EntityBase::get_device_class_progmem() const {
 #ifdef USE_ENTITY_DEVICE_CLASS
-  const uint8_t idx = this->device_class_idx_;
+  return table_ref(entity_device_class_lookup(this->device_class_idx_));
 #else
-  const uint8_t idx = 0;
+  return {};
 #endif
+}
+
+const char *EntityBase::get_device_class_to([[maybe_unused]] std::span<char, MAX_DEVICE_CLASS_LENGTH> buffer) const {
 #ifdef USE_ESP8266
-  if (idx == 0)
-    return "";
-  const char *dc = entity_device_class_lookup(idx);
-  ESPHOME_strncpy_P(buffer.data(), dc, buffer.size() - 1);
-  buffer[buffer.size() - 1] = '\0';
+  this->get_device_class_progmem().write_to(buffer.data(), buffer.size());
   return buffer.data();
 #else
-  return entity_device_class_lookup(idx);
+  return this->get_device_class_progmem().progmem_ptr();
 #endif
 }
 
@@ -135,22 +137,20 @@ StringRef EntityBase::get_unit_of_measurement_ref() const {
   return StringRef(entity_uom_lookup(0));
 #endif
 }
-// Entity icon — buffer-based API for PROGMEM safety on ESP8266
-const char *EntityBase::get_icon_to([[maybe_unused]] std::span<char, MAX_ICON_LENGTH> buffer) const {
+ProgmemStringRef EntityBase::get_icon_progmem() const {
 #ifdef USE_ENTITY_ICON
-  const uint8_t idx = this->icon_idx_;
+  return table_ref(entity_icon_lookup(this->icon_idx_));
 #else
-  const uint8_t idx = 0;
+  return {};
 #endif
+}
+
+const char *EntityBase::get_icon_to([[maybe_unused]] std::span<char, MAX_ICON_LENGTH> buffer) const {
 #ifdef USE_ESP8266
-  if (idx == 0)
-    return "";
-  const char *icon = entity_icon_lookup(idx);
-  ESPHOME_strncpy_P(buffer.data(), icon, buffer.size() - 1);
-  buffer[buffer.size() - 1] = '\0';
+  this->get_icon_progmem().write_to(buffer.data(), buffer.size());
   return buffer.data();
 #else
-  return entity_icon_lookup(idx);
+  return this->get_icon_progmem().progmem_ptr();
 #endif
 }
 
@@ -167,24 +167,37 @@ StringRef EntityBase::get_object_id_to(std::span<char, OBJECT_ID_MAX_LEN> buf) c
   return StringRef(buf.data(), len);
 }
 
-uint32_t EntityBase::entity_preference_key_(uint32_t version) {
-  // The key hashes the sanitized object_id, so multiple entity names can collide on one
-  // key and overwrite each other's stored preferences ("Living Room" and "living_room",
-  // or two UTF-8 names that both sanitize to underscores). Keys hashed from the raw name
-  // fix this, but they change the entity key API clients track, which the Home Assistant
-  // esphome integration cannot handle yet. See: https://github.com/esphome/backlog/issues/85
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
-  return this->get_preference_hash() ^ version;
-#pragma GCC diagnostic pop
+// Named entities historically got this hash from Python codegen, which sanitized per UTF-8 code
+// point; entities without their own name hashed their fallback name per byte at runtime.
+uint32_t EntityBase::calc_old_object_id_hash_() const {
+  return fnv1_hash_object_id(this->name_.size(), name_reader(this->name_), this->flags_.has_own_name);
+}
+
+void EntityBase::migrate_entity_preference_([[maybe_unused]] ESPPreferenceObject &pref, [[maybe_unused]] size_t size,
+                                            [[maybe_unused]] uint32_t version) const {
+#ifdef USE_PREFERENCE_KEY_LOOKUP
+  // Sized for the largest in-tree entity preference (the 94 byte ld2450 Polygon), so migration never hits the heap
+  SmallBufferWithHeapFallback<96> buffer(size);
+  migrate_preference(pref, buffer.get(), size, this->old_preference_key_base_() ^ version,
+                     this->entity_preference_key_(version));
+#endif
 }
 
 ESPPreferenceObject EntityBase::make_entity_preference_(size_t size, uint32_t version) {
-  return global_preferences->make_preference(size, this->entity_preference_key_(version));
+  auto pref = global_preferences->make_preference(size, this->entity_preference_key_(version));
+  this->migrate_entity_preference_(pref, size, version);
+  return pref;
 }
 
 ESPPreferenceObject EntityBase::make_entity_preference_(size_t size, uint32_t version, bool in_flash) {
-  return global_preferences->make_preference(size, this->entity_preference_key_(version), in_flash);
+  auto pref = global_preferences->make_preference(size, this->entity_preference_key_(version), in_flash);
+#if defined(USE_ESP32_RTC_PREFERENCES) || defined(USE_LIBRETINY_RTC_PREFERENCES)
+  // RTC storage is empty after every power loss, so migrating would restore the legacy flash copy on each cold boot
+  if (!in_flash)
+    return pref;
+#endif
+  this->migrate_entity_preference_(pref, size, version);
+  return pref;
 }
 
 bool log_entity_header(const char *tag, const char *prefix, const char *type, const EntityBase *obj) {
@@ -196,19 +209,17 @@ bool log_entity_header(const char *tag, const char *prefix, const char *type, co
 
 #ifdef USE_ENTITY_ICON
 void log_entity_icon(const char *tag, const char *prefix, const EntityBase &obj) {
-  char icon_buf[MAX_ICON_LENGTH];
-  const char *icon = obj.get_icon_to(icon_buf);
-  if (icon[0] != '\0') {
-    ESP_LOGCONFIG(tag, "%s  Icon: '%s'", prefix, icon);
+  ProgmemStringRef icon = obj.get_icon_progmem();
+  if (!icon.empty()) {
+    ESP_LOGCONFIG(tag, "%s  Icon: '%s'", prefix, icon.progmem_ptr());
   }
 }
 #endif
 
 void log_entity_device_class(const char *tag, const char *prefix, const EntityBase &obj) {
-  char dc_buf[MAX_DEVICE_CLASS_LENGTH];
-  const char *dc = obj.get_device_class_to(dc_buf);
-  if (dc[0] != '\0') {
-    ESP_LOGCONFIG(tag, "%s  Device Class: '%s'", prefix, dc);
+  ProgmemStringRef dc = obj.get_device_class_progmem();
+  if (!dc.empty()) {
+    ESP_LOGCONFIG(tag, "%s  Device Class: '%s'", prefix, dc.progmem_ptr());
   }
 }
 

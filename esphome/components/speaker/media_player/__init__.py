@@ -10,10 +10,12 @@ from esphome.components import (
     network,
     ota,
     psram,
+    socket,
     speaker,
 )
 from esphome.components.const import (
     CONF_ANNOUNCEMENT_VOLUME,
+    CONF_BITRATE,
     CONF_VOLUME_INCREMENT,
     CONF_VOLUME_INITIAL,
     CONF_VOLUME_MAX,
@@ -83,6 +85,12 @@ _validate_pipeline = media_player.validate_preferred_format(
 )
 
 
+def _consume_reader_sockets(config: ConfigType) -> ConfigType:
+    # The announcement and media readers can hold independent connections.
+    readers = 2 if CONF_MEDIA_PIPELINE in config else 1
+    return socket.consume_sockets(readers, "speaker_media_player")(config)
+
+
 def _validate_repeated_speaker(config):
     if (
         (announcement_config := config.get(CONF_ANNOUNCEMENT_PIPELINE))
@@ -134,6 +142,7 @@ PIPELINE_SCHEMA = cv.Schema(
         cv.Optional(CONF_FORMAT, default="FLAC"): cv.enum(audio.AUDIO_FILE_TYPE_ENUM),
         cv.Optional(CONF_SAMPLE_RATE): cv.int_range(min=1),
         cv.Optional(CONF_NUM_CHANNELS): cv.int_range(1, 2),
+        cv.Optional(CONF_BITRATE): media_player.validate_mp3_bitrate,
     }
 )
 
@@ -178,6 +187,7 @@ CONFIG_SCHEMA = cv.All(
     ),
     cv.only_on_esp32,
     _validate_repeated_speaker,
+    _consume_reader_sockets,
     _request_high_performance_networking,
 )
 
@@ -202,7 +212,9 @@ async def to_code(config):
     var = await media_player.new_media_player(config)
     await cg.register_component(var, config)
 
-    ota.request_ota_state_listeners()
+    ota.request_ota_global_state_listener()
+    # Home Assistant can serve media over TLS 1.3 only
+    esp32.require_mbedtls_tls13()
 
     cg.add(var.set_buffer_size(config[CONF_BUFFER_SIZE]))
 

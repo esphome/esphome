@@ -4,6 +4,7 @@ from esphome import pins
 import esphome.codegen as cg
 from esphome.components.esp32 import (
     add_idf_sdkconfig_option,
+    execute_from_psram,
     get_esp32_variant,
     include_builtin_idf_component,
 )
@@ -26,11 +27,10 @@ from esphome.const import (
     CONF_BITS_PER_SAMPLE,
     CONF_CHANNEL,
     CONF_ID,
-    CONF_PLATFORM,
     CONF_SAMPLE_RATE,
     CONF_SPEAKER,
 )
-from esphome.core import CORE
+from esphome.core import ID, core_data_accessor
 from esphome.cpp_generator import MockObj, MockObjClass
 import esphome.final_validate as fv
 from esphome.types import ConfigType
@@ -238,12 +238,12 @@ class I2SAudioData:
 
     port_map: dict[str, int] = field(default_factory=dict)
     full_duplex_buses: set[str] = field(default_factory=set)
+    # Buses a speaker must release for another user
+    shared_buses: set[str] = field(default_factory=set)
+    speaker_dma_defines_added: bool = False
 
 
-def _get_data() -> I2SAudioData:
-    if DOMAIN not in CORE.data:
-        CORE.data[DOMAIN] = I2SAudioData()
-    return CORE.data[DOMAIN]
+_get_data = core_data_accessor(DOMAIN, I2SAudioData)
 
 
 def _assign_ports() -> None:
@@ -284,19 +284,13 @@ def _assign_ports() -> None:
             next_port += 1
 
 
-def _bus_devices(full_config: ConfigType, domain: str, bus_id: str) -> list[ConfigType]:
-    return [
-        device
-        for device in full_config.get(domain, [])
-        if device.get(CONF_PLATFORM) == DOMAIN
-        and str(device[CONF_I2S_AUDIO_ID]) == bus_id
-    ]
-
-
-def _validate_full_duplex(full_config: ConfigType, bus_id: str) -> None:
+def _validate_full_duplex(bus_id: ID) -> None:
     """Check that a full duplex bus has one microphone and speakers that can share its clocks and TX channel."""
-    microphones = _bus_devices(full_config, MICROPHONE_DOMAIN, bus_id)
-    speakers = _bus_devices(full_config, CONF_SPEAKER, bus_id)
+    on_bus = {CONF_I2S_AUDIO_ID: bus_id}
+    microphones = fv.platform_entries(
+        domain=MICROPHONE_DOMAIN, platform=DOMAIN, match=on_bus
+    )
+    speakers = fv.platform_entries(domain=CONF_SPEAKER, platform=DOMAIN, match=on_bus)
     if len(microphones) != 1 or not speakers:
         raise cv.Invalid(
             f"'{CONF_FULL_DUPLEX}' requires exactly one i2s_audio microphone and at least one "
@@ -331,6 +325,27 @@ def _validate_full_duplex(full_config: ConfigType, bus_id: str) -> None:
                 )
 
 
+def bus_is_shared(bus_id: ID) -> bool:
+    """Whether a speaker on this bus must release it for another user."""
+    return str(bus_id) in _get_data().shared_buses
+
+
+def add_speaker_dma_defines() -> None:
+    """Set the speakers' DMA queue sizes, once per build; every speaker's to_code calls it.
+
+    A flash erase (an NVS page rollover, say) stalls code run from flash for 20 to 70 ms, so the queue covers most of
+    that. Code run from PSRAM keeps going, so a 24 ms queue only has to cover scheduling delays.
+    """
+    data = _get_data()
+    if data.speaker_dma_defines_added:
+        return
+    data.speaker_dma_defines_added = True
+    from_psram = execute_from_psram()
+    cg.add_define("I2S_AUDIO_SPEAKER_DMA_BUFFER_DURATION_MS", 8 if from_psram else 10)
+    cg.add_define("I2S_AUDIO_SPEAKER_DMA_BUFFERS_COUNT", 3 if from_psram else 5)
+    cg.add_define("I2S_AUDIO_SPDIF_DMA_BUFFERS_COUNT", 6 if from_psram else 15)
+
+
 def _final_validate(_: ConfigType) -> None:
     full_config = fv.full_config.get()
     i2s_audio_configs = full_config[DOMAIN]
@@ -345,10 +360,23 @@ def _final_validate(_: ConfigType) -> None:
 
     data = _get_data()
     for config in i2s_audio_configs:
+        bus_id = config[CONF_ID]
         if config[CONF_FULL_DUPLEX]:
-            bus_id = str(config[CONF_ID])
-            _validate_full_duplex(full_config, bus_id)
-            data.full_duplex_buses.add(bus_id)
+            _validate_full_duplex(bus_id)
+            data.full_duplex_buses.add(str(bus_id))
+        on_bus = {CONF_I2S_AUDIO_ID: bus_id}
+        users = len(
+            fv.platform_entries(domain=CONF_SPEAKER, platform=DOMAIN, match=on_bus)
+        )
+        if not config[CONF_FULL_DUPLEX]:
+            # A full duplex microphone does not take turns with the speakers
+            users += len(
+                fv.platform_entries(
+                    domain=MICROPHONE_DOMAIN, platform=DOMAIN, match=on_bus
+                )
+            )
+        if users > 1:
+            data.shared_buses.add(str(bus_id))
 
 
 FINAL_VALIDATE_SCHEMA = _final_validate

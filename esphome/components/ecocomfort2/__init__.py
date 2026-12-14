@@ -40,13 +40,13 @@ ECOCOMFORT2_CLIENT_SCHEMA = cv.Schema(
     }
 )
 
-_request_child_slot = cg.slot_counter("ECOCOMFORT2_CHILD_COUNT")
+_register_child = cg.slot_list("ECOCOMFORT2_CHILD_COUNT", "register_child", DOMAIN)
 
 
 async def register_ecocomfort2_child(var: MockObj, config: ConfigType) -> None:
     parent = await cg.get_variable(config[CONF_ECOCOMFORT2_ID])
-    _request_child_slot(str(parent))
-    cg.add(parent.register_child(var))
+    await cg.register_parented(var, parent)
+    cg.add(_register_child(parent, var))
 
 
 async def to_code(config: ConfigType) -> None:
@@ -54,7 +54,7 @@ async def to_code(config: ConfigType) -> None:
     await cg.add_variable(var.set_time, config.get(CONF_TIME_ID))
 
 
-def _final_validate(config: ConfigType) -> ConfigType:
+def _final_validate(config: ConfigType) -> None:
     # The unit only talks over an encrypted, bonded link
     ble_conf = fv.full_config.get()[esp32_ble.DOMAIN]
     if (
@@ -66,7 +66,6 @@ def _final_validate(config: ConfigType) -> ConfigType:
             "ecocomfort2 needs esp32_ble configured with io_capability: none, "
             "auth_req_mode: sc_bond and max_key_size: 16"
         )
-    return config
 
 
 FINAL_VALIDATE_SCHEMA = _final_validate

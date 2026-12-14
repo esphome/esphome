@@ -14,7 +14,7 @@ def test_constant_packets_share_progmem_tables(
     generate_main: Callable[[str | Path], str],
     component_config_path: Callable[[str], Path],
 ) -> None:
-    """Equal constant packets share one table; lambdas stay templates."""
+    """Equal constant packets share one table; a lambda is sent from its vector."""
     main_cpp = generate_main(component_config_path("packet_tables.yaml"))
 
     tables = dict(
@@ -26,8 +26,10 @@ def test_constant_packets_share_progmem_tables(
         ["{0xC5, 0x51, 0x78, 0x82}", "{0x68, 0x69}"]
     )
     shared = next(k for k, v in tables.items() if v == "{0xC5, 0x51, 0x78, 0x82}")
-    assert main_cpp.count(f"set_data_static({shared}, 4);") == 2
-    assert "set_data_template(" in main_cpp
+    assert main_cpp.count(f"->transmit_packet(::{shared}, 4);") == 2
+    assert (
+        "->transmit_packet(esphome__bytes.data(), esphome__bytes.size());" in main_cpp
+    )
 
 
 def test_packet_data_length_limit() -> None:
@@ -42,10 +44,10 @@ def test_packet_data_length_limit() -> None:
 
 
 def test_payload_length_limit() -> None:
-    """payload_length goes into an 8 bit register, so 256 is rejected."""
+    """payload_length allows up to 1024; LoRa's 255 limit is in validate_config()."""
     validator = next(
         v for k, v in CONFIG_SCHEMA.schema.items() if str(k) == "payload_length"
     )
-    assert validator(255) == 255
+    assert validator(1024) == 1024
     with pytest.raises(cv.Invalid):
-        validator(256)
+        validator(1025)

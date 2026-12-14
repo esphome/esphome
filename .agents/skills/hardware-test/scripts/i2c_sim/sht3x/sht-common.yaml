@@ -1,0 +1,50 @@
+esphome:
+  name: ${name}
+  includes:
+    - shtfake.hpp
+  on_boot:
+    priority: 700
+    then:
+      - lambda: |-
+          id(sht44)->set_i2c_bus(&shtfake::bus);
+          id(sht45)->set_i2c_bus(&shtfake::bus);
+          shtfake::bus.devs[0].comp = id(sht44);
+          shtfake::bus.devs[1].comp = id(sht45);
+esp32:
+  board: esp32-s3-devkitc-1
+  framework:
+    type: esp-idf
+logger:
+  level: DEBUG
+  hardware_uart: USB_SERIAL_JTAG
+i2c:
+  sda: GPIO8
+  scl: GPIO9
+  scan: false
+interval:
+  - interval: 100ms
+    then:
+      - lambda: shtfake::tick(millis());
+sensor:
+  - platform: sht3xd
+    id: sht44
+    address: 0x44
+    heater_enabled: false
+    update_interval: 2s
+    temperature:
+      name: T44
+      on_value:
+        - lambda: shtfake::on_temp(0, x);
+    humidity:
+      name: H44
+  - platform: sht3xd
+    id: sht45
+    address: 0x45
+    heater_enabled: true
+    update_interval: 2s
+    temperature:
+      name: T45
+      on_value:
+        - lambda: shtfake::on_temp(1, x);
+    humidity:
+      name: H45
