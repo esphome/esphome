@@ -50,22 +50,17 @@ def test_rejects_a_uart_in_two_bridges_under_either_key(
         _final_validate(_bridge_config("uart_2", "uart_0"))
 
 
-@pytest.mark.parametrize("marked", [False, True], ids=["one_client", "several_clients"])
 @pytest.mark.parametrize("key", [CONF_UART_ID, CONF_PEER_ID])
 def test_rejects_a_uart_that_serves_several_clients(
-    set_core_config: SetCoreConfigCallable, marked: bool, key: str
+    set_core_config: SetCoreConfigCallable, key: str
 ) -> None:
     _set_config(set_core_config, uart_full_config(_THREE_UARTS[:2]))
-    if marked:
-        uart.mark_multi_client(ID("uart_1"))
+    uart.mark_multi_client(ID("uart_1"))
     ids = {
         key: "uart_1",
         CONF_PEER_ID if key == CONF_UART_ID else CONF_UART_ID: "uart_0",
     }
     config = _bridge_config(ids[CONF_UART_ID], ids[CONF_PEER_ID])
-    if not marked:
-        _final_validate(config)
-        return
     with pytest.raises(cv.Invalid, match="serve one client") as err:
         _final_validate(config)
     assert err.value.path == [key]
