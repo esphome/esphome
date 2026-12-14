@@ -437,8 +437,10 @@ TEST(UARTBridge, TimerDelayIsTheWaitRoundedUp) {
       // it has 8334 us left.
       {"frame gap on the line", 9600, 128, 8, 0, 9},
       {"frame gap on the line, a whole millisecond", 9600, 128, 8, 334, 8},
-      // 100 of 200 bytes fit; the rest waits for room for one character of 87 us.
-      {"room for one character", 115200, 100, 200, 0, 1},
+      // 100 of 200 bytes fit; the rest waits for room for 32 characters of 87 us, 2784 us.
+      {"room for 32 characters", 115200, 100, 200, 0, 3},
+      // 100 of 110 bytes fit; the rest waits for room for its 10 characters, 870 us.
+      {"room for the rest of the block", 115200, 100, 110, 0, 1},
   };
   const uint8_t before = FastLoopRequests::count();
   for (const auto &c : CASES) {
