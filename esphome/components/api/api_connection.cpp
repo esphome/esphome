@@ -2379,9 +2379,7 @@ bool APIConnection::send_message_(uint32_t payload_size, uint16_t message_type, 
       && message_type != GetYamlResponse::MESSAGE_TYPE
 #endif
   ) {
-    auto *proto_msg = static_cast<const ProtoMessage *>(msg);
-    DumpBuffer dump_buf;
-    this->log_send_message_(proto_msg->message_name(), proto_msg->dump_to(dump_buf));
+    this->log_send_message_(*static_cast<const ProtoMessage *>(msg));
   }
 #endif
   if (!this->prepare_first_message_buffer(payload_size)) [[unlikely]] {
