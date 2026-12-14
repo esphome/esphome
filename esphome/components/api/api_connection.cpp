@@ -169,7 +169,6 @@ void APIConnection::start() {
 }
 
 APIConnection::~APIConnection() {
-  this->destroy_active_iterator_();
 #ifdef USE_BLUETOOTH_PROXY
   if (bluetooth_proxy::global_bluetooth_proxy->get_api_connection() == this) {
     bluetooth_proxy::global_bluetooth_proxy->unsubscribe_api_connection(this);
@@ -227,35 +226,6 @@ void APIConnection::upgrade_helper_to_noise_() {
   }
 }
 #endif  // USE_API_NOISE && USE_API_PLAINTEXT
-
-void APIConnection::destroy_active_iterator_() {
-  switch (this->active_iterator_) {
-    case ActiveIterator::LIST_ENTITIES:
-      this->iterator_storage_.list_entities.~ListEntitiesIterator();
-      break;
-    case ActiveIterator::INITIAL_STATE:
-      this->iterator_storage_.initial_state.~InitialStateIterator();
-      break;
-    case ActiveIterator::NONE:
-#ifdef USE_API_CLIENT_SYNCED_TRIGGER
-    case ActiveIterator::CLIENT_SYNCED_PENDING:
-#endif
-      break;
-  }
-  this->active_iterator_ = ActiveIterator::NONE;
-}
-
-void APIConnection::begin_iterator_(ActiveIterator type) {
-  this->destroy_active_iterator_();
-  this->active_iterator_ = type;
-  if (type == ActiveIterator::LIST_ENTITIES) {
-    new (&this->iterator_storage_.list_entities) ListEntitiesIterator(this);
-    this->iterator_storage_.list_entities.begin();
-  } else {
-    new (&this->iterator_storage_.initial_state) InitialStateIterator(this);
-    this->iterator_storage_.initial_state.begin();
-  }
-}
 
 void APIConnection::loop() {
   if (this->flags_.next_close) {
@@ -393,15 +363,15 @@ void APIConnection::check_keepalive_(uint32_t now) {
 void APIConnection::process_active_iterator_() {
   // Caller ensures active_iterator_ != NONE
   if (this->active_iterator_ == ActiveIterator::LIST_ENTITIES) {
-    if (this->iterator_storage_.list_entities.completed()) {
-      this->destroy_active_iterator_();
+    if (this->iterator_.completed()) {
       if (this->flags_.state_subscription) {
         this->begin_iterator_(ActiveIterator::INITIAL_STATE);
       } else {
+        this->active_iterator_ = ActiveIterator::NONE;
         this->finalize_iterator_sync_();
       }
     } else {
-      this->process_iterator_batch_(this->iterator_storage_.list_entities);
+      this->process_iterator_batch_();
     }
 #ifdef USE_API_CLIENT_SYNCED_TRIGGER
   } else if (this->active_iterator_ == ActiveIterator::CLIENT_SYNCED_PENDING) {
@@ -416,14 +386,14 @@ void APIConnection::process_active_iterator_() {
     }
 #endif
   } else {  // INITIAL_STATE
-    if (this->iterator_storage_.initial_state.completed()) {
-      this->destroy_active_iterator_();
+    if (this->iterator_.completed()) {
+      this->active_iterator_ = ActiveIterator::NONE;
       this->finalize_iterator_sync_();
 #ifdef USE_API_CLIENT_SYNCED_TRIGGER
       this->active_iterator_ = ActiveIterator::CLIENT_SYNCED_PENDING;
 #endif
     } else {
-      this->process_iterator_batch_(this->iterator_storage_.initial_state);
+      this->process_iterator_batch_();
     }
   }
 }
@@ -442,12 +412,12 @@ void APIConnection::finalize_iterator_sync_() {
   this->helper_->release_buffers();
 }
 
-void APIConnection::process_iterator_batch_(ComponentIterator &iterator) {
+void APIConnection::process_iterator_batch_() {
   // Budget by remaining batch capacity so a pass cannot overfill the batch;
   // stops early on a refused send and resumes next loop pass
   size_t batch_size = this->deferred_batch_.size();
   if (batch_size < MAX_INITIAL_BATCH_SIZE)
-    iterator.try_advance(MAX_INITIAL_BATCH_SIZE - batch_size);
+    this->iterator_.try_advance(MAX_INITIAL_BATCH_SIZE - batch_size);
 
   // Flush immediately once enough is queued (not guaranteed every pass);
   // partial batches go out via the batch timer or finalize_iterator_sync_()
