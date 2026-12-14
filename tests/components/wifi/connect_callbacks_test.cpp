@@ -56,7 +56,7 @@ class WiFiConnectCallbacksTest : public ::testing::TestWithParam<CallbackCase> {
     this->wifi_.start_scanning();
     this->wifi_.check_scanning_finished();
     ASSERT_EQ(host_hooks.connects, 1);
-    host_hooks.sta_status = WiFiSTAConnectStatus::CONNECTED;
+    host_hooks.connect_status = WiFiSTAConnectStatus::CONNECTED;
     this->loop_();
     ASSERT_TRUE(this->wifi_.is_connected());
   }
@@ -78,7 +78,7 @@ TEST_P(WiFiConnectCallbacksTest, ConnectFiresOnceWhileConnected) {
 TEST_P(WiFiConnectCallbacksTest, DisconnectFiresOnceWhileDisconnected) {
   this->connect_();
 
-  host_hooks.sta_status = WiFiSTAConnectStatus::IDLE;
+  host_hooks.connect_status = WiFiSTAConnectStatus::IDLE;
   host_hooks.events_processed = true;
   this->loop_();
   ASSERT_FALSE(this->wifi_.is_connected());
