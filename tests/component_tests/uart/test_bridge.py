@@ -1,5 +1,6 @@
 """Tests for the bridge uart platform's final validation and code generation."""
 
+from collections.abc import Callable
 from pathlib import Path
 from unittest import mock
 
@@ -125,6 +126,27 @@ def test_rejects_a_cdc_acm_interface_in_bridges_of_both_platforms(
     CORE.config_path.write_text(_CDC_ACM_YAML + entries)
     assert read_config({}) is None
     assert "'cdc_0' is already used by another 'bridge'" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("uart_id", "threshold"),
+    [
+        # Unset on a bridge end: the largest batch, so few frames end on one.
+        ("bridged_default", uart.MAX_RX_FULL_THRESHOLD),
+        # Set by the user: kept.
+        ("bridged_set", 20),
+        # Not a bridge end: about 10 ms at 9600 baud.
+        ("not_bridged", 8),
+    ],
+)
+def test_a_bridge_end_gets_the_largest_rx_full_threshold_unless_set(
+    generate_main: Callable[[str | Path], str],
+    component_config_path: Callable[[str], Path],
+    uart_id: str,
+    threshold: int,
+) -> None:
+    main_cpp = generate_main(component_config_path("bridge_rx_full_threshold.yaml"))
+    assert f"{uart_id}->set_rx_full_threshold({threshold});" in main_cpp
 
 
 _HARDWARE = uart.IDFUARTComponent

@@ -29,6 +29,9 @@ def _final_validate(config: ConfigType) -> None:
         raise cv.Invalid("The two ends are the same UART.", [CONF_PEER_ID])
     for key in (CONF_UART_ID, CONF_PEER_ID):
         uart.claim_exclusive(config, BRIDGE_DOMAIN, key)
+        # A frame that ends right on a full driver batch comes without an RX timeout, so the bridge waits for its
+        # longer batch gap and joins it to the next frame. The largest batch makes that rare.
+        uart.request_rx_full_threshold(config[key], uart.MAX_RX_FULL_THRESHOLD)
         # The bridge does not read the protocol, so a reply could go to another client than the one that asked.
         # A UART that passes on another one's bytes serves the clients of that one.
         if uart.is_multi_client(_settings_source(config[key]) or config[key]):
