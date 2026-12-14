@@ -768,6 +768,41 @@ TEST_F(HttpRequestUpdateClientCheckTest, PollerWaitsForTheInitialCheck) {
   EXPECT_EQ(this->http_.fetches, 2);
 }
 
+// A plain client leaving the last slot moves no checker, so the timeout asks the next one
+TEST_F(HttpRequestUpdateClientCheckTest, TimeoutAfterTheLastPlainClientLeftAsksTheNext) {
+  this->connect_();  // A
+  this->connect_();  // B
+  this->connect_(false);
+  this->update_.update();
+  EXPECT_EQ(this->received_(0).first, UPDATE_CHECK_REQUEST_TYPE);
+  api::testing::APITestPeer::remove(*this->server_, 2);
+  client_check_timed_out(this->update_);
+  EXPECT_EQ(this->received_(1).first, UPDATE_CHECK_REQUEST_TYPE);
+  EXPECT_EQ(this->received_(0).first, 0);
+}
+
+// The device's own download after a failed check keeps the notes: the client dropped its copy with that check
+TEST_F(HttpRequestUpdateClientCheckTest, DownloadAfterAFailedCheckKeepsTheNotes) {
+  this->connect_();
+  this->update_.update();
+  this->http_.body = manifest(std::string(R"({"chipFamily":")") + ESPHOME_VARIANT +
+                              R"(","ota":{"path":"fw.bin","md5":"ff","summary":"notes"}})");
+  this->answer_("");
+  run_scheduler();
+  EXPECT_EQ(this->http_.fetches, 1);
+  EXPECT_EQ(this->update_.update_info.summary, "notes");
+}
+
+// Without automatic checks a reconnected client could not get the notes back, so a check asks for and keeps them
+TEST_F(HttpRequestUpdateClientCheckTest, NeverUpdatedEntityKeepsTheNotes) {
+  this->update_.set_update_interval(SCHEDULER_DONT_RUN);
+  this->connect_();
+  this->update_.check();
+  EXPECT_NE(this->received_(0).second.find(WANT_SUMMARY), std::string::npos);
+  this->answer_("2099.1.0", "notes");
+  EXPECT_EQ(this->update_.update_info.summary, "notes");
+}
+
 // With update_interval: never a new checker triggers no check
 TEST_F(HttpRequestUpdateClientCheckTest, NoCheckForANewCheckerWhenNeverUpdated) {
   this->update_.set_update_interval(SCHEDULER_DONT_RUN);
