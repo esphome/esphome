@@ -62,8 +62,10 @@ void VBusSettingSelect::on_setting_snapshot() {
 }
 
 void VBusSettingSelect::control(size_t index) {
-  if (index >= this->size())
+  if (index >= this->size()) {
+    ESP_LOGW(TAG, "Setting %u option index is out of range", this->index_);
     return;
+  }
   const auto label = StringRef(this->option_at(index));
   for (size_t i = 0; i < this->labels_.size(); ++i) {
     if (label == this->labels_[i]) {
@@ -71,6 +73,7 @@ void VBusSettingSelect::control(size_t index) {
       return;
     }
   }
+  ESP_LOGW(TAG, "Setting %u option has no matching controller value", this->index_);
 }
 
 }  // namespace esphome::vbus
