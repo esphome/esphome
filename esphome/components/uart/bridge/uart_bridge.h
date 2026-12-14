@@ -16,6 +16,8 @@ namespace esphome::uart {
 /// poll() until it has been quiet for a frame gap or a block is full.
 class UARTBridgePipe final : public UARTSink {
  public:
+  /// A line, a virtual UART that pushes its blocks to the pipe, or any other UART.
+  enum class EndKind : uint8_t { END_KIND_OTHER, END_KIND_WIRE, END_KIND_PUSHED };
   static constexpr size_t BLOCK_SIZE = 256;
   static constexpr uint32_t DROP_LOG_INTERVAL_MS = 5000;
 
@@ -25,15 +27,14 @@ class UARTBridgePipe final : public UARTSink {
 #ifdef USE_UART_RX_SINK
   template<size_t N> void set_from_virtual(VirtualUARTComponent<N> *from) {
     from->set_rx_sink(this);
-    this->from_pushes_ = true;
+    this->from_kind_ = EndKind::END_KIND_PUSHED;
   }
 #endif
-  void set_to_virtual() { this->to_virtual_ = true; }
-  void set_from_wire() { this->from_wire_ = true; }
-  void set_to_wire() { this->to_wire_ = true; }
+  void set_from_kind(EndKind kind) { this->from_kind_ = kind; }
+  void set_to_kind(EndKind kind) { this->to_kind_ = kind; }
   void setup();
   bool poll() {
-    if (this->len_ == 0 && !this->cut_ && (this->from_pushes_ || this->from_->available() == 0)) {
+    if (this->len_ == 0 && !this->cut_ && (this->from_pushes() || this->from_->available() == 0)) {
       this->fast_.stop();
       return false;
     }
@@ -46,8 +47,8 @@ class UARTBridgePipe final : public UARTSink {
     this->send_(now_us);
     return this->receive_(now_us);
   }
-  bool needs_loop() const { return !this->from_pushes_ || !this->to_virtual_; }
-  bool from_pushes() const { return this->from_pushes_; }
+  bool needs_loop() const { return !this->from_pushes() || this->to_kind_ != EndKind::END_KIND_PUSHED; }
+  bool from_pushes() const { return this->from_kind_ == EndKind::END_KIND_PUSHED; }
   uint32_t frame_gap_us() const { return this->gap_us_; }
 
   void on_block(const uint8_t *data, size_t len) override;
@@ -55,7 +56,7 @@ class UARTBridgePipe final : public UARTSink {
 
  protected:
   void send_(uint32_t now_us);
-  bool paced_();
+  bool paced_() const;
   size_t paced_room_(uint32_t now_us) const;
   bool receive_(uint32_t now_us);
   // How long the source must stay quiet after the newest byte for the frame to end.
@@ -101,10 +102,10 @@ class UARTBridgePipe final : public UARTSink {
   uint16_t sent_{0};
   uint16_t batch_bytes_{0};
   HighFrequencyLoopRequester fast_;
-  bool from_pushes_{false};
-  bool to_virtual_{false};
-  bool from_wire_{false};
-  bool to_wire_{false};
+  EndKind from_kind_{EndKind::END_KIND_OTHER};
+  EndKind to_kind_{EndKind::END_KIND_OTHER};
+  // The destination is a line that cannot report its room.
+  bool to_unknown_room_{false};
   // The last read was a full driver batch; more may still be in the FIFO.
   bool batched_{false};
   // The last read stopped at the end of the block with more of its batch still in the driver.
@@ -130,12 +131,12 @@ class UARTBridge final : public Component {
 #ifdef USE_UART_RX_SINK
   template<size_t N> void set_virtual(uint8_t end, VirtualUARTComponent<N> *uart) {
     this->pipes_[end].set_from_virtual(uart);
-    this->pipes_[end ^ 1].set_to_virtual();
+    this->pipes_[end ^ 1].set_to_kind(UARTBridgePipe::EndKind::END_KIND_PUSHED);
   }
 #endif
   void set_wire(uint8_t end) {
-    this->pipes_[end].set_from_wire();
-    this->pipes_[end ^ 1].set_to_wire();
+    this->pipes_[end].set_from_kind(UARTBridgePipe::EndKind::END_KIND_WIRE);
+    this->pipes_[end ^ 1].set_to_kind(UARTBridgePipe::EndKind::END_KIND_WIRE);
   }
 
   void setup() override;

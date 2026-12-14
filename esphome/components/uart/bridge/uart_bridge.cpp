@@ -36,9 +36,9 @@ static uint32_t char_time_us(const UARTComponent *uart) {
 }
 
 void UARTBridgePipe::setup() {
-  if (!this->from_pushes_) {
+  if (!this->from_pushes()) {
     const uint32_t char_us = char_time_us(this->from_);
-    if (!this->from_wire_ || char_us == 0) {
+    if (this->from_kind_ != EndKind::END_KIND_WIRE || char_us == 0) {
       this->gap_us_ = CHUNKED_FRAME_GAP_US;
     } else {
       this->gap_us_ = gap_after(char_us);
@@ -53,8 +53,9 @@ void UARTBridgePipe::setup() {
   }
   if (this->to_->get_baud_rate() != 0) {
     this->to_char_us_ = this->to_->wire_time_us(1);
-    if (this->to_wire_) {
+    if (this->to_kind_ == EndKind::END_KIND_WIRE) {
       this->to_gap_us_ = gap_after(this->to_char_us_ + 1);
+      this->to_unknown_room_ = this->to_->available_for_write() == SIZE_MAX;
     }
   }
 }
@@ -75,7 +76,7 @@ void UARTBridgePipe::send_(uint32_t now_us) {
   const bool paced = this->paced_();
   if (paced) {
     n = std::min(n, this->paced_room_(now_us));
-  } else if (!this->to_virtual_) {
+  } else if (this->to_kind_ != EndKind::END_KIND_PUSHED) {
     // A UART that cannot report its room (SIZE_MAX) takes the whole block in one blocking write.
     n = std::min(n, this->to_->available_for_write());
   }
@@ -105,7 +106,7 @@ void UARTBridgePipe::send_(uint32_t now_us) {
   this->sent_ = 0;
 }
 
-bool UARTBridgePipe::paced_() {
+bool UARTBridgePipe::paced_() const {
 #ifdef USE_ESP8266
   // There the only UART that cannot report its room is software serial. It has no TX FIFO, so a pause between two
   // writes would be one on the line.
@@ -113,7 +114,7 @@ bool UARTBridgePipe::paced_() {
 #else
   // A line that cannot report its room gets the blocks of a stream, cut at BLOCK_SIZE, at the line rate, so the loop
   // and the other direction run in between. A shorter frame, and every pushed block, keeps its one write.
-  return this->to_gap_us_ != 0 && (this->cut_ || !this->new_frame_) && this->to_->available_for_write() == SIZE_MAX;
+  return this->to_unknown_room_ && (this->cut_ || !this->new_frame_);
 #endif
 }
 
@@ -134,7 +135,7 @@ bool UARTBridgePipe::receive_(uint32_t now_us) {
   if (this->cut_ && this->len_ == this->block_len_) {
     this->watch_after_cut_(now_us);
   }
-  if (!this->from_pushes_ && this->block_len_ == 0) {
+  if (!this->from_pushes() && this->block_len_ == 0) {
     this->collect_(now_us);
   }
   if (this->stalled_ && now_us - this->progress_us_ >= STALL_DROP_US) {
@@ -146,7 +147,7 @@ bool UARTBridgePipe::receive_(uint32_t now_us) {
   // Bytes off a wire that came by themselves, not as a full driver batch, are watched for the whole gap: below about
   // 1750 baud it is longer than the slow loop, which would see the last byte too late to find the next frame's start.
   const bool fast = (this->cut_ || (busy && this->block_len_ == 0)) && !this->stalled_ &&
-                    ((this->from_wire_ && !this->batched_) ||
+                    ((this->from_kind_ == EndKind::END_KIND_WIRE && !this->batched_) ||
                      remaining(now_us - this->last_rx_us_, this->rx_gap_us_()) < FAST_WAIT_US);
   this->fast_.set(fast);
   uint32_t wait_us = 0;
@@ -271,7 +272,7 @@ void UARTBridgePipe::collect_(uint32_t now_us) {
 }
 
 void UARTBridgePipe::on_block(const uint8_t *data, size_t len) {
-  if (this->to_virtual_) {
+  if (this->to_kind_ == EndKind::END_KIND_PUSHED) {
     if (!this->to_->is_connected()) {
       this->drop_(len, LOG_STR("Destination not connected"));
       return;
