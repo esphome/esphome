@@ -746,6 +746,10 @@ def set_core_data(config):
         )
 
     CORE.data[KEY_ESP32][KEY_IDF_VERSION] = idf_ver
+    # Kept here so components can read it before to_code applies sdkconfig_options
+    CORE.data[KEY_ESP32][KEY_LIBC_NEWLIB] = (
+        conf[CONF_SDKCONFIG_OPTIONS].get("CONFIG_LIBC_NEWLIB", "").lower() == "y"
+    )
     CORE.data[KEY_ESP32][KEY_BOARD] = config[CONF_BOARD]
     CORE.data[KEY_ESP32][KEY_FLASH_SIZE] = config[CONF_FLASH_SIZE]
     CORE.data[KEY_ESP32][KEY_VARIANT] = variant
@@ -1062,6 +1066,9 @@ class MbedtlsSdkconfigData:
     tls13_required: bool = False  # offer TLS 1.3 next to TLS 1.2
     pkcs7_required: bool = False  # PKCS#7 parsing
     sha512_required: bool = False  # SHA-384/SHA-512
+    curve25519_required: bool = False  # X25519 key exchange without TLS (Zigbee)
+    psa_persistent_key_slots: int = 0  # PSA keys stored in NVS
+    reconciled: bool = False  # the flags were written; later requests would be lost
     # esp32 advanced disable_mbedtls_* options
     disable_tls: bool = True
     disable_tls_server: bool = True
@@ -2290,6 +2297,7 @@ KEY_USB_SERIAL_JTAG_SECONDARY_REQUIRED = "usb_serial_jtag_secondary_required"
 KEY_FATFS_REQUIRED = "fatfs_required"
 KEY_ADC_ONESHOT_IRAM_REQUIRED = "adc_oneshot_iram_required"
 KEY_LIBC_PICOLIBC_NEWLIB_COMPAT_REQUIRED = "libc_picolibc_newlib_compat_required"
+KEY_LIBC_NEWLIB = "libc_newlib"
 
 
 def require_vfs_select() -> None:
@@ -2375,6 +2383,26 @@ def require_mbedtls_ecp() -> None:
     _mbedtls_sdkconfig().ecp_required = True
 
 
+def request_psa_persistent_key_slots(count: int) -> None:
+    """Keep PSA persistent key storage, with room for `count` more keys in its RAM cache.
+
+    For components that create PSA keys with a persistent lifetime. Without any
+    request, ESP-IDF 6 builds drop the storage layer and keep one cache slot.
+    Call it from to_code; a request after the mbedTLS flags were written raises.
+    """
+    data = _mbedtls_sdkconfig()
+    if count < 1:
+        raise ValueError(
+            f"request_psa_persistent_key_slots() needs a count of at least 1, got {count}"
+        )
+    if data.reconciled:
+        raise ValueError(
+            "request_psa_persistent_key_slots() called after the mbedTLS flags were "
+            "written; call it from to_code"
+        )
+    data.psa_persistent_key_slots += count
+
+
 def require_mbedtls_peer_cert() -> None:
     """Keep the peer certificate after the TLS handshake (CONFIG_MBEDTLS_SSL_KEEP_PEER_CERTIFICATE).
 
@@ -2424,6 +2452,17 @@ def require_mbedtls_tls_extras(options: Iterable[str] | None = None) -> None:
 def require_mbedtls_sha512() -> None:
     """Keep mbedTLS SHA-384/SHA-512 (CONFIG_MBEDTLS_SHA384_C / CONFIG_MBEDTLS_SHA512_C)."""
     _mbedtls_sdkconfig().sha512_required = True
+
+
+def require_mbedtls_curve25519() -> None:
+    """Keep the Curve25519 curve (CONFIG_MBEDTLS_ECP_DP_CURVE25519_ENABLED) and elliptic curve support.
+
+    ESP-IDF 6 builds without TLS drop every curve but P-256. Call this from components that
+    do an X25519 key exchange outside TLS (Zigbee's dynamic link keys). A user sdkconfig_options
+    value takes precedence.
+    """
+    require_mbedtls_ecp()
+    _mbedtls_sdkconfig().curve25519_required = True
 
 
 def idf_version() -> cv.Version:
@@ -2939,6 +2978,40 @@ async def _set_libc_picolibc_newlib_compat() -> None:
     )
 
 
+# Kconfig defaults (IDF 6.0 and 6.1) of the system tasks that get TASK_EXTRA_STACK_SIZE
+_EXTRA_STACK_TASK_DEFAULTS = {
+    "CONFIG_ESP_SYSTEM_EVENT_TASK_STACK_SIZE": 2304,
+    "CONFIG_LWIP_TCPIP_TASK_STACK_SIZE": 3072,
+    "CONFIG_ESP_TIMER_TASK_STACK_SIZE": 3584,
+}
+
+
+def picolibc_task_stack_trim() -> int:
+    """Bytes to take off a Kconfig stack size that IDF adds TASK_EXTRA_STACK_SIZE to.
+
+    IDF 6 still adds newlib's 512 B printf allowance (esp_task.h) on picolibc, which
+    needs less; remove once IDF drops it there.
+    """
+    if idf_version() < cv.Version(6, 0, 0) or CORE.data[KEY_ESP32][KEY_LIBC_NEWLIB]:
+        return 0
+    return 512
+
+
+def set_idf_task_stack_default(name: str, kconfig_default: int) -> None:
+    """Default a task stack Kconfig option to its Kconfig default less the picolibc trim."""
+    if trim := picolibc_task_stack_trim():
+        set_idf_sdkconfig_default(name, kconfig_default - trim)
+
+
+def _trim_picolibc_task_stacks() -> None:
+    """Lower the system task stacks by the newlib allowance on picolibc builds."""
+    if picolibc_task_stack_trim():
+        # core.cpp fails the build if the trim no longer matches IDF
+        cg.add_define("USE_ESP32_PICOLIBC_STACK_TRIM")
+        for name, size in _EXTRA_STACK_TASK_DEFAULTS.items():
+            set_idf_task_stack_default(name, size)
+
+
 @coroutine_with_priority(CoroPriority.FINAL)
 async def _apply_nvs_cache_in_psram(explicit: bool) -> None:
     """Keep the NVS cache in PSRAM unless NVS encryption is on, however it was enabled."""
@@ -3207,6 +3280,7 @@ async def _reconcile_mbedtls_sdkconfig() -> None:
     win; a user-chosen TLS role leaves the whole choice alone.
     """
     data = _mbedtls_sdkconfig()
+    data.reconciled = True
     version = idf_version()
     idf6 = version >= cv.Version(6, 0, 0)
     opts = CORE.data[KEY_ESP32][KEY_SDKCONFIG_OPTIONS]
@@ -3238,6 +3312,11 @@ async def _reconcile_mbedtls_sdkconfig() -> None:
             # larger than the hardware supports need the software MPI.
             set_idf_sdkconfig_default("CONFIG_MBEDTLS_PEM_PARSE_C", False)
             set_idf_sdkconfig_default("CONFIG_MBEDTLS_LARGE_KEY_SOFTWARE_MPI", False)
+            # Set first, so the trim below leaves it alone
+            if data.curve25519_required:
+                set_idf_sdkconfig_default(
+                    "CONFIG_MBEDTLS_ECP_DP_CURVE25519_ENABLED", True
+                )
             _trim_mbedtls_options(MBEDTLS_NON_P256_CURVE_OPTIONS)
             # Without TLS only Wi-Fi (WPA), websocket handshakes and PPP use
             # SHA-1, yet the hardware SHA driver links it whenever it is on.
@@ -3318,6 +3397,8 @@ async def _reconcile_mbedtls_sdkconfig() -> None:
         # Shared by every project on the machine, so publish it atomically.
         write_file_if_changed(header, PSA_USER_CONFIG_SOURCE.read_text())
         cg.add_build_flag(path_define_flag("MBEDTLS_USER_CONFIG_FILE", header))
+        if slots := data.psa_persistent_key_slots:
+            cg.add_build_flag(f"-DESPHOME_PSA_PERSISTENT_KEY_SLOTS={slots}")
 
     # Arduino's libraries call mbedTLS directly, so its builds keep every mode.
     if idf6 and not CORE.using_arduino:
@@ -4120,6 +4201,7 @@ async def to_code(config):
 
     for name, value in conf[CONF_SDKCONFIG_OPTIONS].items():
         add_idf_sdkconfig_option(name, RawSdkconfigValue(value))
+    _trim_picolibc_task_stacks()
     # A bundle forced on through sdkconfig_options is a request like any other,
     # so it still gets the CMN variant pinned.
     if conf[CONF_SDKCONFIG_OPTIONS].get("CONFIG_MBEDTLS_CERTIFICATE_BUNDLE") == "y":

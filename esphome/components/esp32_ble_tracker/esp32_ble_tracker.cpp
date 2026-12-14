@@ -108,17 +108,18 @@ void ESP32BLETracker::loop() {
         // Robust time comparison that handles rollover correctly
         // This works because unsigned arithmetic wraps around predictably
         if ((App.get_loop_component_start_time() - this->scan_start_time_) > this->scan_timeout_ms_) {
-          // First time we've seen the timeout exceeded - wait one more loop iteration
-          // This ensures all components have had a chance to process pending events
-          // This is because esp32_ble may not have run yet and called
-          // gap_scan_event_handler yet when the loop unblocks
+          // esp32_ble handles a bounded number of events per pass, so a queued
+          // scan completion can take FULL_QUEUE_DRAIN_PASSES passes to reach us
           ESP_LOGW(TAG, "Scan timeout exceeded");
           this->scan_timeout_state_ = ScanTimeoutState::EXCEEDED_WAIT;
+          this->scan_timeout_grace_passes_ = esp32_ble::FULL_QUEUE_DRAIN_PASSES;
         }
         break;
       }
       case ScanTimeoutState::EXCEEDED_WAIT:
-        // We've waited at least one full loop iteration, and scan is still running
+        if (--this->scan_timeout_grace_passes_ != 0)
+          break;
+        // esp32_ble has had enough passes to drain its queue, and scan is still running
         ESP_LOGE(TAG, "Scan never terminated, rebooting");
         App.reboot();
         break;
@@ -381,12 +382,13 @@ void ESP32BLETracker::gap_event_handler(esp_gap_ble_cb_event_t event, esp_ble_ga
 void ESP32BLETracker::gap_scan_event_handler(const BLEScanResult &scan_result) {
   // Note: This handler is called from the main loop context via esp32_ble's event queue.
   // We process advertisements immediately instead of buffering them.
-  ESP_LOGVV(TAG, "gap_scan_result - event %d", scan_result.search_evt);
-
   if (scan_result.search_evt == ESP_GAP_SEARCH_INQ_RES_EVT) {
-    // Process the scan result immediately
+    // Not logged: one line per advertisement is more than the UART can carry
     this->process_scan_result_(scan_result);
-  } else if (scan_result.search_evt == ESP_GAP_SEARCH_INQ_CMPL_EVT) {
+    return;
+  }
+  ESP_LOGVV(TAG, "gap_scan_result - event %d", scan_result.search_evt);
+  if (scan_result.search_evt == ESP_GAP_SEARCH_INQ_CMPL_EVT) {
     // Scan finished on its own
     if (this->scanner_state_ != ScannerState::RUNNING) {
       this->log_unexpected_state_("scan complete", ScannerState::RUNNING);

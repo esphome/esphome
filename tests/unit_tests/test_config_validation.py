@@ -401,9 +401,10 @@ def test_icon__valid(value):
     assert actual == value
 
 
-def test_icon__invalid():
+@pytest.mark.parametrize("value", ["foo", "mdi:home\n"])
+def test_icon__invalid(value: str) -> None:
     with pytest.raises(Invalid, match="Icons must match the format "):
-        cv.icon("foo")
+        cv.icon(value)
 
 
 def test_icon__max_length():
@@ -1706,6 +1707,12 @@ def test_int_float_fractional() -> None:
         cv.int_(5.5)
 
 
+@pytest.mark.parametrize("value", (float("nan"), float("inf"), float("-inf")))
+def test_int_non_finite(value: float) -> None:
+    with pytest.raises(Invalid, match="not a finite number"):
+        cv.int_(value)
+
+
 def test_int_hex_string() -> None:
     assert cv.int_("0xFF") == 255
 
@@ -2039,6 +2046,17 @@ def test_time_period_str_colon_hh_mm_ss() -> None:
 def test_time_period_str_colon_too_many_parts() -> None:
     with pytest.raises(Invalid):
         cv.time_period_str_colon("1:2:3:4")
+
+
+@pytest.mark.parametrize(
+    "value", ("25:99", "0:99", "1:30:99", "0:-5", "1:-30", "1:-30:00", "1:30:-1")
+)
+def test_time_period_str_colon_out_of_range_minute_second(value: str) -> None:
+    # a minute/second value of 99 silently carried into the next unit
+    # ("0:99" was 1h39) and a negative one was borrowed from it ("1:-30" was
+    # 30min), while the sibling date_time range-checks every field
+    with pytest.raises(Invalid, match="between 0 and 59"):
+        cv.time_period_str_colon(value)
 
 
 def test_time_period_str_unit_int() -> None:
@@ -2533,13 +2551,26 @@ def test_validate_bytes_negative_exponent() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_hostname_valid() -> None:
-    assert cv.hostname("my-host01") == "my-host01"
+@pytest.mark.parametrize("value", ["my-host01", "My-Device-01"])
+def test_hostname_valid(value: str) -> None:
+    assert cv.hostname(value) == value
 
 
-def test_hostname_invalid() -> None:
+@pytest.mark.parametrize(
+    "value",
+    [
+        "invalid_host!",
+        "",
+        "a" * 64,
+        "my_device",
+        "my.device",
+        "my device",
+        "my-device\n",
+    ],
+)
+def test_hostname_invalid(value: str) -> None:
     with pytest.raises(Invalid, match="Invalid hostname"):
-        cv.hostname("invalid_host!")
+        cv.hostname(value)
 
 
 def test_domain_valid_name() -> None:
@@ -2739,6 +2770,16 @@ def test_mqtt_qos_not_int() -> None:
 def test_mqtt_qos_out_of_range() -> None:
     with pytest.raises(Invalid):
         cv.mqtt_qos(5)
+
+
+@pytest.mark.parametrize(
+    "value", (2.9, 1.2, True, False, float("nan"), float("inf"), float("-inf"))
+)
+def test_mqtt_qos_rejects_fractions_and_booleans(value: float | bool) -> None:
+    # a float silently truncated to the QoS below it, and bool is an int
+    # subclass so `qos: yes` silently selected 1
+    with pytest.raises(Invalid, match="must be integer"):
+        cv.mqtt_qos(value)
 
 
 # ---------------------------------------------------------------------------
