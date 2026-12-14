@@ -1956,25 +1956,8 @@ void APIConnection::on_device_info_request() {
   App.get_build_time_string(build_time_str);
   resp.compilation_time = StringRef(build_time_str);
 
-#if defined(USE_ESP8266) || defined(USE_ESP32)
-#define ESPHOME_MANUFACTURER "Espressif"
-#elif defined(USE_RP2)
-#define ESPHOME_MANUFACTURER "Raspberry Pi"
-#elif defined(USE_BK72XX)
-#define ESPHOME_MANUFACTURER "Beken"
-#elif defined(USE_LN882X)
-#define ESPHOME_MANUFACTURER "Lightning"
-#elif defined(USE_NRF52)
-#define ESPHOME_MANUFACTURER "Nordic Semiconductor"
-#elif defined(USE_RTL87XX)
-#define ESPHOME_MANUFACTURER "Realtek"
-#elif defined(USE_HOST)
-#define ESPHOME_MANUFACTURER "Host"
-#endif
-
   resp.manufacturer = PROGMEM_STRING_REF(ESPHOME_MANUFACTURER);
   static_assert(sizeof(ESPHOME_MANUFACTURER) - 1 <= 20, "Update max_data_length for manufacturer in api.proto");
-#undef ESPHOME_MANUFACTURER
 
   resp.model = PROGMEM_STRING_REF(ESPHOME_BOARD);
 #ifdef USE_DEEP_SLEEP
