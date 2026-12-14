@@ -1,8 +1,3 @@
-#include <gtest/gtest.h>
-
-#include <cstdint>
-#include <cstring>
-
 #include "common.h"
 
 #ifdef USE_HOST
@@ -14,37 +9,23 @@ const uint8_t RESPONSE_PDU[] = {0x03, 0x02, 0x12, 0x34};
 // 01 03 00 00 00 01 84 0A
 const uint8_t RTU[] = {0x01, 0x03, 0x00, 0x00, 0x00, 0x01, 0x84, 0x0A};
 
-TEST(ModbusTcpUartClient, MatchingResponseBecomesRtu) {
-  Pipe pipe;
-  ClientLink link(&pipe);
-  link.write_array(RTU, sizeof(RTU));
-  link.push(1, 1, RESPONSE_PDU, sizeof(RESPONSE_PDU));
-
-  uint8_t taken[16];
-  size_t n = link.available();
-  ASSERT_EQ(n, sizeof(RESPONSE_PDU) + 3);
-  ASSERT_TRUE(link.read_array(taken, n));
-  EXPECT_EQ(crc16(taken, n), 0);
-  EXPECT_EQ(taken[0], 1);
-  EXPECT_EQ(taken[1], 0x03);
-  EXPECT_EQ(taken[2], 0x02);
-  EXPECT_EQ(taken[3], 0x12);
-  EXPECT_EQ(taken[4], 0x34);
-  EXPECT_FALSE(link.pending());
-}
-
-TEST(ModbusTcpUartClient, ResponseKeepsTheRequestUnit) {
-  Pipe pipe;
-  ClientLink link(&pipe);
-  link.write_array(RTU, sizeof(RTU));
+TEST(ModbusTcpUartClient, MatchingResponseBecomesRtuWithTheRequestUnit) {
   // A device addressed directly may answer with unit 0xFF.
-  link.push(1, 0xFF, RESPONSE_PDU, sizeof(RESPONSE_PDU));
-  uint8_t taken[16];
-  size_t n = link.available();
-  ASSERT_EQ(n, sizeof(RESPONSE_PDU) + 3);
-  ASSERT_TRUE(link.read_array(taken, n));
-  EXPECT_EQ(taken[0], 1);
-  EXPECT_EQ(crc16(taken, n), 0);
+  for (const uint8_t unit : {0x01, 0xFF}) {
+    Pipe pipe;
+    ClientLink link(&pipe);
+    link.write_array(RTU, sizeof(RTU));
+    link.push(1, unit, RESPONSE_PDU, sizeof(RESPONSE_PDU));
+
+    uint8_t taken[16];
+    const size_t n = link.available();
+    ASSERT_EQ(n, sizeof(RESPONSE_PDU) + 3) << "unit " << +unit;
+    ASSERT_TRUE(link.read_array(taken, n));
+    EXPECT_EQ(crc16(taken, n), 0) << "unit " << +unit;
+    EXPECT_EQ(taken[0], 1) << "unit " << +unit;
+    EXPECT_EQ(std::memcmp(taken + 1, RESPONSE_PDU, sizeof(RESPONSE_PDU)), 0) << "unit " << +unit;
+    EXPECT_FALSE(link.pending()) << "unit " << +unit;
+  }
 }
 
 TEST(ModbusTcpUartClient, StaleTransactionIsDropped) {
@@ -96,22 +77,27 @@ TEST(ModbusTcpUartClient, FlushTimeoutKeepsTheTransaction) {
   EXPECT_GT(link.available(), 0u);
 }
 
-TEST(ModbusTcpUartClient, FlushReportsTimeoutWhileWrittenBytesAreHeld) {
-  Pipe pipe;
-  ClientLink link(&pipe);
-  link.write_array(RTU, 5);
-  ASSERT_EQ(link.held(), 5u);
-  EXPECT_EQ(link.flush(), uart::UARTFlushResult::UART_FLUSH_RESULT_TIMEOUT);
-  EXPECT_EQ(pipe.n_, 0u);
-}
-
-TEST(ModbusTcpUartClient, FlushReportsFailedWhileAPartIsHeldOnADownLink) {
-  Pipe pipe;
-  pipe.set_up(false);
-  ClientLink link(&pipe);
-  link.write_array(RTU, 5);
-  ASSERT_EQ(link.held(), 5u);
-  EXPECT_EQ(link.flush(), uart::UARTFlushResult::UART_FLUSH_RESULT_FAILED);
+TEST(ModbusTcpUartClient, FlushReportsAHeldPart) {
+  // Still queued on a link that is up; a down link reports FAILED.
+  struct Row {
+    bool up;
+    uart::UARTFlushResult result;
+  };
+  const Row rows[] = {
+      {true, uart::UARTFlushResult::UART_FLUSH_RESULT_TIMEOUT},
+      {false, uart::UARTFlushResult::UART_FLUSH_RESULT_FAILED},
+  };
+  for (const Row &row : rows) {
+    Pipe pipe;
+    if (!row.up) {
+      pipe.set_up(false);
+    }
+    ClientLink link(&pipe);
+    link.write_array(RTU, 5);
+    ASSERT_EQ(link.held(), 5u) << "up " << row.up;
+    EXPECT_EQ(link.flush(), row.result) << "up " << row.up;
+    EXPECT_EQ(pipe.n_, 0u) << "up " << row.up;
+  }
 }
 
 TEST(ModbusTcpUartClient, FlushReportsTimeoutWhileAFrameWaitsForRoom) {

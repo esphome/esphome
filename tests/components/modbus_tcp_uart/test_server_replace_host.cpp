@@ -1,8 +1,4 @@
-#include <gtest/gtest.h>
-
 #include <algorithm>
-#include <cstdint>
-#include <cstring>
 
 #include "common.h"
 

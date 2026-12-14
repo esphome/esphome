@@ -1,8 +1,5 @@
-#include <gtest/gtest.h>
-
 #include <chrono>
 #include <csignal>
-#include <cstdint>
 #include <memory>
 #include <thread>
 #include <vector>

@@ -1,6 +1,7 @@
 """Tests for the modbus_tcp_uart schema and code generation."""
 
 from collections.abc import Callable
+from contextlib import nullcontext
 from pathlib import Path
 import re
 
@@ -89,11 +90,8 @@ def test_the_hub_on_the_link_uses_the_link_role(
         CONF_TCP_UART_ID: ID("link"),
         CONF_ROLE: link_role,
     }
-    if error is None:
+    with nullcontext() if error is None else pytest.raises(cv.Invalid, match=error):
         modbus_tcp_uart.FINAL_VALIDATE_SCHEMA(config)
-    else:
-        with pytest.raises(cv.Invalid, match=error):
-            modbus_tcp_uart.FINAL_VALIDATE_SCHEMA(config)
 
 
 @pytest.mark.parametrize(
@@ -114,11 +112,8 @@ def test_a_client_link_needs_a_tcp_uart_with_one_connection(
         set_core_config,
         tcp_uart=[{CONF_ID: ID("link"), CONF_MAX_CONNECTIONS: connections}],
     )
-    if error is None:
+    with nullcontext() if error is None else pytest.raises(cv.Invalid, match=error):
         modbus_tcp_uart.FINAL_VALIDATE_SCHEMA(_adapter("first", link_role))
-    else:
-        with pytest.raises(cv.Invalid, match=error):
-            modbus_tcp_uart.FINAL_VALIDATE_SCHEMA(_adapter("first", link_role))
 
 
 @pytest.mark.parametrize(
