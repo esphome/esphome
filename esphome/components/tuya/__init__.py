@@ -6,11 +6,15 @@ import esphome.config_validation as cv
 from esphome.const import (
     CONF_ACTION,
     CONF_HEARTBEAT,
+    CONF_ID,
+    CONF_RX_PIN,
     CONF_SENSOR_DATAPOINT,
     CONF_TIME_ID,
+    CONF_UART_ID,
 )
 from esphome.core import CORE, AutoLoad, CoroPriority, coroutine_with_priority
 from esphome.cpp_generator import MockObj
+import esphome.final_validate as fv
 from esphome.schema_extractors import SCHEMA_EXTRACT, schema_extractor
 from esphome.types import ConfigType
 
@@ -33,9 +37,11 @@ CONF_STATUS_PIN = "status_pin"
 CONF_FORCE_TIME_SYNC = "force_time_sync"
 CONF_MCU_WATCHDOG = "mcu_watchdog"
 CONF_MISSED_HEARTBEATS = "missed_heartbeats"
+CONF_RESET_TIME = "reset_time"
 CONF_DATAPOINT_ACK = "datapoint_ack"
 
 ACTION_REBOOT = "reboot"
+ACTION_RESET = "reset"
 
 tuya_ns = cg.esphome_ns.namespace("tuya")
 TuyaDatapointType = tuya_ns.enum("TuyaDatapointType", is_class=True)
@@ -101,13 +107,20 @@ def _validate_heartbeat(config: ConfigType) -> ConfigType:
     return config
 
 
+_MISSED_HEARTBEATS_SCHEMA = cv.Schema(
+    {
+        cv.Optional(CONF_MISSED_HEARTBEATS, default=6): cv.int_range(min=1, max=20),
+    }
+)
+
 # each action accepts only the options it uses
 MCU_WATCHDOG_SCHEMA = cv.typed_schema(
     {
-        ACTION_REBOOT: cv.Schema(
+        ACTION_REBOOT: _MISSED_HEARTBEATS_SCHEMA,
+        ACTION_RESET: _MISSED_HEARTBEATS_SCHEMA.extend(
             {
-                cv.Optional(CONF_MISSED_HEARTBEATS, default=6): cv.int_range(
-                    min=1, max=20
+                cv.Optional(CONF_RESET_TIME, default="500ms"): cv.time_period_range(
+                    cv.positive_time_period_milliseconds, min="50ms", max="5s"
                 ),
             }
         ),
@@ -161,6 +174,31 @@ def _validate_config(value: ConfigType | AutoLoad) -> ConfigType | AutoLoad | cv
 CONFIG_SCHEMA = _validate_config
 
 
+def _final_validate(config: ConfigType | AutoLoad) -> ConfigType | AutoLoad:
+    if isinstance(config, AutoLoad):
+        return config
+    if config.get(CONF_MCU_WATCHDOG, {}).get(CONF_ACTION) != ACTION_RESET:
+        return config
+    path = [CONF_MCU_WATCHDOG, CONF_ACTION]
+    bus = fv.get_declaring_config(config[CONF_UART_ID])
+    if str(bus[CONF_ID].type) not in uart.NATIVE_UART_CLASSES:
+        raise cv.Invalid(
+            f"{CONF_ACTION}: {ACTION_RESET} requires a UART bus of the microcontroller itself",
+            path=path,
+        )
+    uart.claim_exclusive(config, DOMAIN)
+    if CONF_RX_PIN not in bus:
+        raise cv.Invalid(
+            f"{CONF_ACTION}: {ACTION_RESET} requires a UART bus with a {CONF_RX_PIN}",
+            path=path,
+        )
+    uart.validate_tx_break(bus, path, f"{CONF_ACTION}: {ACTION_RESET}")
+    return config
+
+
+FINAL_VALIDATE_SCHEMA = _final_validate
+
+
 async def setup_tuya(var: MockObj, config: ConfigType) -> None:
     """Apply the base-class options; called from a transport's to_code()."""
     for dp in config.get(CONF_IGNORE_MCU_UPDATE_ON_DATAPOINTS, []):
@@ -193,6 +231,12 @@ async def to_code(config: ConfigType | AutoLoad) -> None:
     if watchdog := config.get(CONF_MCU_WATCHDOG):
         cg.add_define("USE_TUYA_MCU_WATCHDOG")
         cg.add(var.set_mcu_watchdog(watchdog[CONF_MISSED_HEARTBEATS]))
+        if watchdog[CONF_ACTION] == ACTION_RESET:
+            cg.add_define("USE_TUYA_MCU_WATCHDOG_RESET")
+            uart.request_tx_break()
+            cg.add(
+                var.set_mcu_watchdog_reset(watchdog[CONF_RESET_TIME].total_milliseconds)
+            )
     await setup_tuya(var, config)
 
 
