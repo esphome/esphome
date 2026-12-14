@@ -80,16 +80,17 @@ CONFIG_SCHEMA = cv.Schema(
 async def to_code(config: ConfigType) -> None:
     var = await ble_device_base.new_ble_device(config, config[CONF_MAC_ADDRESS].as_hex)
 
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_CO2, var.set_co2_sensor)
-    await sensors(CONF_TEMPERATURE, var.set_temperature_sensor)
-    await sensors(CONF_HUMIDITY, var.set_humidity_sensor)
-    await sensors(CONF_PRESSURE, var.set_pressure_sensor)
-    await sensors(CONF_BATTERY_LEVEL, var.set_battery_level_sensor)
-    await sensors(CONF_MEASUREMENT_INTERVAL, var.set_measurement_interval_sensor)
-    await sensors(CONF_MEASUREMENT_AGE, var.set_measurement_age_sensor)
-    await sensors(CONF_SIGNAL_STRENGTH, var.set_signal_strength_sensor)
-    await sensors(CONF_RADON, var.set_radon_sensor)
-    await sensors(CONF_RADIATION_RATE, var.set_radiation_rate_sensor)
-    await sensors(CONF_RADIATION_TOTAL, var.set_radiation_total_sensor)
-    await sensors(CONF_RADIATION_DURATION, var.set_radiation_duration_sensor)
+    await sensor.sub_sensors(config, hub=var).each(
+        CONF_CO2,
+        CONF_TEMPERATURE,
+        CONF_HUMIDITY,
+        CONF_PRESSURE,
+        CONF_BATTERY_LEVEL,
+        CONF_MEASUREMENT_INTERVAL,
+        CONF_MEASUREMENT_AGE,
+        CONF_SIGNAL_STRENGTH,
+        CONF_RADON,
+        CONF_RADIATION_RATE,
+        CONF_RADIATION_TOTAL,
+        CONF_RADIATION_DURATION,
+    )

@@ -3514,12 +3514,12 @@ def test_main_board_lists_output(
 # find_elf_path knows how to locate. The analysis fails the job when it cannot
 # find one, so a platform with an unknown layout would turn a clean build red.
 _MEMORY_IMPACT_ELF_LAYOUTS = {
-    # Native ESP-IDF toolchain (the esp32 default): <build>/build/firmware.elf
-    "esp32-c6-idf": "build/firmware.elf",
-    "esp32-idf": "build/firmware.elf",
-    "esp32-c3-idf": "build/firmware.elf",
-    "esp32-s2-idf": "build/firmware.elf",
-    "esp32-s3-idf": "build/firmware.elf",
+    # Native ESP-IDF toolchain (the esp32 default): <build>/build/<name>.elf
+    "esp32-c6-idf": "build/{name}.elf",
+    "esp32-idf": "build/{name}.elf",
+    "esp32-c3-idf": "build/{name}.elf",
+    "esp32-s2-idf": "build/{name}.elf",
+    "esp32-s3-idf": "build/{name}.elf",
     # PlatformIO: <build>/.pioenvs/<name>/firmware.elf
     "esp8266-ard": ".pioenvs/{name}/firmware.elf",
     "rp2040-ard": ".pioenvs/{name}/firmware.elf",
