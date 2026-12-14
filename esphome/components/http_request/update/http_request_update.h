@@ -94,15 +94,14 @@ class HttpRequestUpdate final : public update::UpdateEntity, public PollingCompo
   /// Starts the device's own download of the manifest
   void fetch_();
   bool check_running_() const {
+    bool running = false;
 #ifdef USE_ESP32
-    if (this->task_result_ != nullptr)
-      return true;
+    running = this->task_result_ != nullptr;
 #endif
 #ifdef USE_UPDATE_CLIENT_CHECK
-    if (this->client_check_pending_)
-      return true;
+    running = running || this->client_check_pending_;
 #endif
-    return false;
+    return running;
   }
 #ifdef USE_UPDATE_CLIENT_CHECK
   /// Asks a client to read the manifest, or downloads it when no client checks manifests
