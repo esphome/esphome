@@ -557,7 +557,7 @@ TEST_F(HttpRequestUpdateClientCheckTest, AnswerApplied) {
   this->connect_();
   this->update_.update();
   this->answer_("2099.1.0", "notes");
-  EXPECT_FALSE(cancel_client_check(this->update_));
+  EXPECT_FALSE(client_check_pending(this->update_));
   EXPECT_FALSE(client_check_pending(this->update_));
   EXPECT_EQ(this->update_.state, update::UPDATE_STATE_AVAILABLE);
   const auto &info = this->update_.update_info;
@@ -660,7 +660,7 @@ TEST_F(HttpRequestUpdateClientCheckTest, AnswerIgnoredAfterTheUrlChanged) {
   this->update_.set_source_url("http://example.invalid/beta/manifest.json");
   this->answer_("2099.1.0");
   EXPECT_TRUE(this->update_.update_info.latest_version.empty());
-  EXPECT_FALSE(cancel_client_check(this->update_));
+  EXPECT_FALSE(client_check_pending(this->update_));
 }
 
 // An internal entity's answer could not reach it, so it downloads itself
@@ -716,7 +716,7 @@ TEST_F(HttpRequestUpdateClientCheckTest, NotesOnlyEmptyAnswerDoesNotDownload) {
   EXPECT_TRUE(client_check_pending(this->update_));
   this->answer_("");
   EXPECT_FALSE(client_check_pending(this->update_));
-  EXPECT_FALSE(cancel_client_check(this->update_));
+  EXPECT_FALSE(client_check_pending(this->update_));
   run_scheduler();
   EXPECT_EQ(this->http_.fetches, 0);
   EXPECT_EQ(this->update_.state, update::UPDATE_STATE_AVAILABLE);
@@ -804,7 +804,7 @@ TEST_F(HttpRequestUpdateClientCheckTest, AnswerDuringInstallDiscarded) {
   EXPECT_EQ(this->update_.state, update::UPDATE_STATE_INSTALLING);
   EXPECT_TRUE(this->update_.update_info.has_progress);
   EXPECT_FALSE(client_check_pending(this->update_));
-  EXPECT_FALSE(cancel_client_check(this->update_));
+  EXPECT_FALSE(client_check_pending(this->update_));
 }
 
 // The poller's first run, seconds after boot, leaves the first check to the initial check; check() does not wait
