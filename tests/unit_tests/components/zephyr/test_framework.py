@@ -405,3 +405,31 @@ def test_build_paths_and_env(workspace: Path, monkeypatch: pytest.MonkeyPatch) -
     assert env["ZEPHYR_SDK_INSTALL_DIR"] == str(Path("/sdk"))
     assert env["ZEPHYR_TOOLCHAIN_VARIANT"] == "zephyr"
     assert env["CCACHE_DISABLE"] == "1"
+
+
+@pytest.mark.parametrize(
+    ("found", "ccache", "roots"),
+    [
+        ({}, None, {}),
+        ({"dtc": "/opt/dtc/bin/dtc"}, None, {"DTC_ROOT": str(Path("/opt/dtc/bin"))}),
+        ({"git": "/opt/git/bin/git"}, None, {"GIT_ROOT": str(Path("/opt/git/bin"))}),
+        ({}, "/opt/cc/ccache", {"CCACHE_ROOT": str(Path("/opt/cc"))}),
+    ],
+)
+def test_build_env_points_cmake_at_its_tools(
+    workspace: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    found: dict[str, str],
+    ccache: str | None,
+    roots: dict[str, str],
+) -> None:
+    """Set only for a tool that is there; Zephyr finds it through <Package>_ROOT."""
+    CORE.build_path = workspace.parent / "build"
+    CORE.config_path = workspace.parent / "test.yaml"
+    CORE.config = {CONF_ESPHOME: {CONF_ENVIRONMENT_VARIABLES: {}}}
+    monkeypatch.setattr(framework.shutil, "which", found.get)
+    python, framework_path = framework.get_build_paths(ZEPHYR_MAINLINE, VERSION)
+
+    env = framework.get_build_env(python, framework_path, Path("/sdk"), ccache)
+
+    assert {k: v for k, v in env.items() if k.endswith("_ROOT")} == roots

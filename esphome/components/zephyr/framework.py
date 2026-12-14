@@ -2,6 +2,7 @@
 
 import os
 from pathlib import Path
+import shutil
 import time
 
 from esphome.build_helpers.tools_cache import ZEPHYR_TOOLS_CACHE, tools_cache_path
@@ -83,6 +84,12 @@ def get_build_env(
     env["PATH"] = os.pathsep.join(
         filter(None, (str(python_executable.parent), env.get("PATH")))
     )
+    # Zephyr's find_package calls search <PACKAGE>_ROOT, which PATH no longer covers
+    for package, program in (("DTC", "dtc"), ("GIT", "git")):
+        if (found := shutil.which(program)) is not None:
+            env[f"{package}_ROOT"] = str(Path(found).parent)
+    if ccache is not None:
+        env["CCACHE_ROOT"] = str(Path(ccache).parent)
     env["ZEPHYR_BASE"] = str(framework_path / "zephyr")
     # The SDK sits in the esphome cache, off CMake's search path
     env["ZEPHYR_SDK_INSTALL_DIR"] = str(sdk_path)
