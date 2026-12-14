@@ -76,6 +76,9 @@ TEST(UsbHostTransferCallback, EmptyCallbacksStayUnset) {
   EXPECT_EQ(from_function.fn_, nullptr);
   free_if_boxed(from_function);  // the analyzer cannot see that the empty check returned before boxing
   EXPECT_EQ(make_transfer_callback(nullptr).fn_, nullptr);
+  // Mirrors transfer_in()/transfer_out()/control_transfer(): F defaults to nullptr_t, so `{}` deduces
+  auto wrap = []<typename F = std::nullptr_t>(F &&cb) { return make_transfer_callback(std::forward<F>(cb)); };
+  EXPECT_EQ(wrap({}).fn_, nullptr);
   void (*null_fn)(const TransferStatus &) = nullptr;
   auto from_pointer = make_transfer_callback(null_fn);
   EXPECT_EQ(from_pointer.fn_, nullptr);

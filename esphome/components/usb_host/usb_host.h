@@ -157,13 +157,15 @@ class USBClient : public Component {
   void on_removed(usb_device_handle_t handle);
   /// The callback runs on the USB task. A lambda that captures at most one pointer, such as `this`, is
   /// stored in the transfer slot; anything larger is deprecated and allocates on every transfer.
-  template<typename F> bool transfer_in(uint8_t ep_address, F &&callback, uint16_t length) {
+  /// `nullptr` or `{}` means no callback.
+  template<typename F = std::nullptr_t> bool transfer_in(uint8_t ep_address, F &&callback, uint16_t length) {
     return this->transfer_in_(ep_address, internal::make_transfer_callback(std::forward<F>(callback)), length);
   }
-  template<typename F> bool transfer_out(uint8_t ep_address, F &&callback, const uint8_t *data, uint16_t length) {
+  template<typename F = std::nullptr_t>
+  bool transfer_out(uint8_t ep_address, F &&callback, const uint8_t *data, uint16_t length) {
     return this->transfer_out_(ep_address, internal::make_transfer_callback(std::forward<F>(callback)), data, length);
   }
-  template<typename F>
+  template<typename F = std::nullptr_t>
   bool control_transfer(uint8_t type, uint8_t request, uint16_t value, uint16_t index, F &&callback,
                         const std::vector<uint8_t> &data = {}) {
     return this->control_transfer_(type, request, value, index,
