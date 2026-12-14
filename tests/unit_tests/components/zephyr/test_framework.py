@@ -19,7 +19,13 @@ from esphome.components.zephyr.variants import (
     set_variant_core_data,
 )
 import esphome.config_validation as cv
-from esphome.const import CONF_BOARD, KEY_CORE, KEY_FRAMEWORK_VERSION
+from esphome.const import (
+    CONF_BOARD,
+    CONF_ENVIRONMENT_VARIABLES,
+    CONF_ESPHOME,
+    KEY_CORE,
+    KEY_FRAMEWORK_VERSION,
+)
 from esphome.core import CORE, EsphomeError
 
 TOOLCHAIN: str = "riscv64-zephyr-elf"
@@ -383,14 +389,18 @@ def test_build_paths_and_env(workspace: Path, monkeypatch: pytest.MonkeyPatch) -
     """West runs from the workspace with the venv first on PATH and the SDK named."""
     CORE.build_path = workspace.parent / "build"
     CORE.config_path = workspace.parent / "test.yaml"
+    CORE.config = {CONF_ESPHOME: {CONF_ENVIRONMENT_VARIABLES: {"PATH": "/configured"}}}
     monkeypatch.setenv("PATH", "/usr/bin")
-    monkeypatch.delenv("CCACHE_DISABLE", raising=False)
+    monkeypatch.setenv("SHELL_ONLY", "1")
+    monkeypatch.setenv(framework._HOME_VAR, "/home/user")
     python, framework_path = framework.get_build_paths(ZEPHYR_MAINLINE, VERSION)
     assert framework_path == workspace
 
     env = framework.get_build_env(python, framework_path, Path("/sdk"), None)
 
-    assert env["PATH"].split(os.pathsep) == [str(python.parent), "/usr/bin"]
+    assert env["PATH"].split(os.pathsep) == [str(python.parent), "/configured"]
+    assert "SHELL_ONLY" not in env
+    assert env[framework._HOME_VAR] == "/home/user"
     assert env["ZEPHYR_BASE"] == str(workspace / "zephyr")
     assert env["ZEPHYR_SDK_INSTALL_DIR"] == str(Path("/sdk"))
     assert env["ZEPHYR_TOOLCHAIN_VARIANT"] == "zephyr"
