@@ -133,6 +133,9 @@ TEST(MbapTest, FrameLengthAddsTheByteCount) {
   // Read/write that writes two registers: both addresses, both quantities and byte count 4 first, so 13 + 4 bytes.
   const uint8_t read_write_request[] = {0x01, 0x17, 0x00, 0x00, 0x00, 0x02, 0x00, 0x10, 0x00, 0x02, 0x04};
   EXPECT_EQ(rtu_frame_length(read_write_request, sizeof(read_write_request), false), 17u);
+  // A FIFO reply's byte count has 2 bytes: 0x0100 is capped at 64, so 6 + 64 bytes.
+  const uint8_t fifo_reply[] = {0x01, 0x18, 0x01, 0x00};
+  EXPECT_EQ(rtu_frame_length(fifo_reply, sizeof(fifo_reply), true), 70u);
 }
 
 TEST(MbapTest, TakeRtuUsesTheLengthOfTheFunctionCode) {

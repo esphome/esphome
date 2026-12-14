@@ -138,7 +138,10 @@ inline size_t rtu_frame_length(const uint8_t *buf, size_t len, bool replies) {
     case 0x17:  // read/write multiple: two addresses and quantities, byte count and data; the reply as a read
       return replies ? 5 + count(2, MAX_READ_BYTES) : 13 + count(10, MAX_READ_WRITE_BYTES);
     case 0x18:  // read FIFO queue: the request has its pointer address; the reply has a 2-byte byte count, at most 64
-      return replies ? 6 + count(3, MAX_FIFO_BYTES) : 6;
+      if (!replies) {
+        return 6;
+      }
+      return 6 + (len > 3 ? std::min<size_t>(encode_uint16(buf[2], buf[3]), MAX_FIFO_BYTES) : 0);
     default:
       return 0;
   }
