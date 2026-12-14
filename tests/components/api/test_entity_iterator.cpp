@@ -17,9 +17,6 @@
 #include "esphome/components/api/entity_iterator.h"
 #include "esphome/components/api/user_services.h"
 #include "esphome/components/binary_sensor/binary_sensor.h"
-#ifdef USE_CAMERA
-#include "esphome/components/camera/camera.h"
-#endif
 #include "esphome/components/sensor/sensor.h"
 #include "esphome/components/socket/socket.h"
 #include "esphome/core/application.h"
@@ -30,6 +27,18 @@ namespace esphome::api::testing {
 
 // Far above the number of steps any test here needs
 static constexpr size_t BIG_BUDGET = 1000;
+// Keys of this suite's entities; other tests in the same binary add entities to the App lists too
+static constexpr uint32_t BINARY_SENSOR_KEY = 0x1001;
+static constexpr uint32_t SENSOR_KEY = 0x1002;
+static constexpr uint32_t INTERNAL_SENSOR_KEY = 0x1003;
+
+class EntityIdentity : public EntityBase {
+ public:
+  static void configure(EntityBase *entity, const char *name, uint32_t key) {
+    auto configure = &EntityIdentity::configure_entity_;
+    (entity->*configure)(name, key, 0);
+  }
+};
 
 // Records the order the iterator offers services in
 class StubService final : public UserServiceDescriptor {
@@ -65,13 +74,15 @@ class EntityIteratorTest : public ::testing::Test {
   }
   // The entities the test __init__.py adds to the App lists, constructed in place once, as setup() never runs
   static void SetUpTestSuite() {
-    new (app_lists::APP_BINARY_SENSOR_LIST[0]) binary_sensor::BinarySensor();
-    new (app_lists::APP_SENSOR_LIST[0]) sensor::Sensor();
-    new (app_lists::APP_SENSOR_LIST[1]) sensor::Sensor();
+    EntityIdentity::configure(new (app_lists::APP_BINARY_SENSOR_LIST[0]) binary_sensor::BinarySensor(), "Door",
+                              BINARY_SENSOR_KEY);
+    EntityIdentity::configure(new (app_lists::APP_SENSOR_LIST[0]) sensor::Sensor(), "Temperature", SENSOR_KEY);
+    EntityIdentity::configure(new (app_lists::APP_SENSOR_LIST[1]) sensor::Sensor(), "Hidden", INTERNAL_SENSOR_KEY);
     app_lists::APP_SENSOR_LIST[1]->set_internal(true);
   }
 
-  // Flushes the batch and returns the type of each plaintext frame the client receives
+  // Flushes the batch and returns the type of each plaintext frame the client receives for this suite's
+  // entities, and the done message. An entity frame's key is its first fixed32 field.
   std::vector<uint16_t> sent_types_() {
     this->conn_->process_batch_();
     std::vector<uint8_t> data;
@@ -98,8 +109,23 @@ class EntityIteratorTest : public ::testing::Test {
     while (pos < data.size()) {
       EXPECT_EQ(data[pos++], 0);
       uint32_t size = varint();
-      types.push_back(static_cast<uint16_t>(varint()));
-      pos += size;
+      auto type = static_cast<uint16_t>(varint());
+      size_t end = pos + size;
+      EXPECT_LE(end, data.size());
+      if (end > data.size())
+        break;
+      uint32_t key = 0;
+      ProtoDecodableMessage::decode_fields(
+          &key, data.data() + pos, size,
+          [](void *out, uint32_t tag, const uint8_t * /*data*/, proto_varint_value_t scalar) {
+            auto *first = static_cast<uint32_t *>(out);
+            if ((tag & WIRE_TYPE_MASK) == WIRE_TYPE_FIXED32 && *first == 0)
+              *first = static_cast<uint32_t>(scalar);
+          });
+      pos = end;
+      if (type == ListEntitiesDoneResponse::MESSAGE_TYPE || key == BINARY_SENSOR_KEY || key == SENSOR_KEY ||
+          key == INTERNAL_SENSOR_KEY)
+        types.push_back(type);
     }
     return types;
   }
@@ -163,15 +189,9 @@ TEST_F(EntityIteratorTest, ListsEachEntityAndSkipsInternalOnes) {
   it.begin(true);
   it.try_advance(BIG_BUDGET);
   EXPECT_TRUE(it.completed());
-  std::vector<uint16_t> expected{ListEntitiesBinarySensorResponse::MESSAGE_TYPE,
-                                 ListEntitiesSensorResponse::MESSAGE_TYPE};
-#ifdef USE_CAMERA
-  // The camera test's stub camera outlives its suite when both run in one binary
-  if (const auto *cam = camera::Camera::instance(); cam != nullptr && !cam->is_internal())
-    expected.push_back(ListEntitiesCameraResponse::MESSAGE_TYPE);
-#endif
-  expected.push_back(ListEntitiesDoneResponse::MESSAGE_TYPE);
-  EXPECT_EQ(this->sent_types_(), expected);
+  EXPECT_EQ(this->sent_types_(),
+            (std::vector<uint16_t>{ListEntitiesBinarySensorResponse::MESSAGE_TYPE,
+                                   ListEntitiesSensorResponse::MESSAGE_TYPE, ListEntitiesDoneResponse::MESSAGE_TYPE}));
 }
 
 TEST_F(EntityIteratorTest, SendsEachStateAndSkipsInternalOnes) {
