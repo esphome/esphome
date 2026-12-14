@@ -415,8 +415,6 @@ void APIServer::dump_config() {
 #endif
 }
 
-void APIServer::handle_disconnect(APIConnection *conn) {}
-
 // The checks stay apart from the loop so a publish with no client builds no stack frame
 void APIServer::on_entity_state_(EntityBase &obj, uint16_t message_type, uint8_t estimated_size) {
   if (!obj.is_internal() && this->api_connection_count_ != 0)
@@ -748,7 +746,7 @@ bool APIServer::is_connected_with_state_subscription() const {
 }
 
 #ifdef USE_LOGGER
-void APIServer::on_log(uint8_t level, const char *tag, const char *message, size_t message_len) {
+void APIServer::on_log(uint8_t level, const char * /*tag*/, const char *message, size_t message_len) {
   if (this->shutting_down_) {
     // Don't try to send logs during shutdown
     // as it could result in a recursion and
@@ -757,7 +755,7 @@ void APIServer::on_log(uint8_t level, const char *tag, const char *message, size
   }
   for (auto &c : this->active_clients()) {
     if (!c->flags_.remove && c->get_log_subscription_level() >= level)
-      c->try_send_log_message(level, tag, message, message_len);
+      c->try_send_log_message(level, message, message_len);
   }
 }
 #endif
