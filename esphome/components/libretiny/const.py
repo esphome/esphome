@@ -108,4 +108,4 @@ FAMILY_COMPONENT = {
 # FAMILIES - end
 
 libretiny_ns = cg.esphome_ns.namespace("libretiny")
-LTComponent = libretiny_ns.class_("LTComponent", cg.PollingComponent)
+LTComponent = libretiny_ns.class_("LTComponent", cg.Component)

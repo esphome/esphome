@@ -33,5 +33,5 @@ async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_PIONEER_WT_ID])
     switches = switch.sub_switches(config, parent=hub)
     # No publish: the switch state follows what the AC reports back.
-    await switches(CONF_DISPLAY, hub.set_display_switch, apply="set_display_on(state)")
-    await switches(CONF_BEEPER, hub.set_beeper_switch, apply="set_beeper_on(state)")
+    await switches(CONF_DISPLAY, apply="set_display_on(state)")
+    await switches(CONF_BEEPER, apply="set_beeper_on(state)")

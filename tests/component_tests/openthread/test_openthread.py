@@ -19,6 +19,7 @@ from esphome.components.esp32.const import (
     KEY_BOARD,
     KEY_ESP32,
     KEY_IDF_VERSION,
+    KEY_MBEDTLS_SDKCONFIG,
     KEY_SDKCONFIG_OPTIONS,
     KEY_VARIANT,
 )
@@ -136,6 +137,15 @@ def test_plain_openthread_uses_the_srp_client(
         CORE.data[KEY_ESP32][KEY_SDKCONFIG_OPTIONS]["CONFIG_OPENTHREAD_SRP_CLIENT"]
         is True
     )
+
+
+def test_openthread_requests_psa_persistent_key_slots(
+    generate_main: Callable[[str | Path], str],
+) -> None:
+    """OpenThread stores its network keys as persistent PSA keys, so it keeps PSA storage."""
+    generate_main(CONFIG_DIR / "no_custom_header.yaml")
+
+    assert CORE.data[KEY_ESP32][KEY_MBEDTLS_SDKCONFIG].psa_persistent_key_slots == 7
 
 
 def test_border_router_codegen(

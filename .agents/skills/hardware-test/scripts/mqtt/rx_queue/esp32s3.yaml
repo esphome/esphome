@@ -1,0 +1,12 @@
+# ESP32-S3, ESP-IDF
+substitutions:
+  maxp: "65535"
+esp32:
+  variant: esp32s3
+  framework:
+    type: esp-idf
+logger:
+  level: INFO
+  baud_rate: 115200
+packages:
+  common: !include common.yaml

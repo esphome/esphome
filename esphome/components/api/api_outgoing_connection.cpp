@@ -28,24 +28,20 @@ static bool peer_to_target(APIConnection *conn, SavedOutgoingTarget &target) {
   // Zeroed because the raw lwIP getpeername() leaves sin6_scope_id untouched
   struct sockaddr_storage peer = {};
   socklen_t peer_len = sizeof(peer);
-  if (conn->getpeername((struct sockaddr *) &peer, &peer_len) != 0) {
+  auto *peer_addr = reinterpret_cast<struct sockaddr *>(&peer);
+  if (conn->getpeername(peer_addr, &peer_len) != 0) {
     return false;
   }
-  const sa_family_t family = ((struct sockaddr *) &peer)->sa_family;
+  // Also unwraps ::ffff:a.b.c.d, how a dual-stack listener reports an IPv4 peer
+  uint32_t ipv4;
+  if (socket::sockaddr_to_ipv4(peer_addr, &ipv4)) {
+    target.family = AF_INET;
+    memcpy(target.addr, &ipv4, sizeof(ipv4));
+    return true;
+  }
 #if USE_NETWORK_IPV6
-  if (family == AF_INET6) {
+  if (peer_addr->sa_family == AF_INET6) {
     const auto *addr6 = reinterpret_cast<const struct sockaddr_in6 *>(&peer);
-    const auto *bytes = reinterpret_cast<const uint8_t *>(&addr6->sin6_addr);
-    uint32_t prefix[3];
-    memcpy(prefix, bytes, sizeof(prefix));
-#if USE_NETWORK_IPV4
-    // A dual-stack listener reports an IPv4 peer as ::ffff:a.b.c.d
-    if (prefix[0] == 0 && prefix[1] == 0 && prefix[2] == htonl(0xFFFFUL)) {
-      target.family = AF_INET;
-      memcpy(target.addr, bytes + sizeof(prefix), sizeof(struct in_addr));
-      return true;
-    }
-#endif
     // A link-local target is only reachable through the interface it came in
     // on. Device platforms number interfaces from one; a host build can hand
     // out an index too large to store, and a truncated one dials the wrong
@@ -54,22 +50,12 @@ static bool peer_to_target(APIConnection *conn, SavedOutgoingTarget &target) {
       return false;
     }
     target.family = AF_INET6;
-    memcpy(target.addr, bytes, sizeof(target.addr));
+    memcpy(target.addr, &addr6->sin6_addr, sizeof(target.addr));
     target.scope_id = static_cast<uint8_t>(addr6->sin6_scope_id);
     return true;
   }
 #endif
-#if USE_NETWORK_IPV4
-  if (family != AF_INET) {
-    return false;
-  }
-  const auto *addr4 = reinterpret_cast<const struct sockaddr_in *>(&peer);
-  target.family = AF_INET;
-  memcpy(target.addr, &addr4->sin_addr, sizeof(addr4->sin_addr));
-  return true;
-#else
   return false;
-#endif
 }
 #endif
 

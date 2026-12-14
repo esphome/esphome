@@ -22,10 +22,10 @@ enum class AdcGain : uint8_t {
 };
 
 class BH1745Component : public PollingComponent, public i2c::I2CDevice {
-  SUB_SENSOR(red_counts)
-  SUB_SENSOR(green_counts)
-  SUB_SENSOR(blue_counts)
-  SUB_SENSOR(clear_counts)
+  SUB_SENSOR(red_channel)
+  SUB_SENSOR(green_channel)
+  SUB_SENSOR(blue_channel)
+  SUB_SENSOR(clear_channel)
   SUB_SENSOR(illuminance)
   SUB_SENSOR(color_temperature)
 
