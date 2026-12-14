@@ -143,9 +143,10 @@ bool ESP32Can::setup_internal() {
     this->mark_failed();
     return false;
   }
-  for (uint8_t i = 0; i < tx_len; i++) {
+  for (uint32_t i = 0; i < tx_len; i++) {
     this->tx_slots_[i].frame.buffer = this->tx_slots_[i].data;
-    xQueueSend(this->tx_free_, &i, 0);
+    const uint8_t index = i;  // tx_len is at most 255
+    xQueueSend(this->tx_free_, &index, 0);
   }
 
   twai_node_handle_t node;
