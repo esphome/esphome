@@ -53,6 +53,39 @@ TEST_F(WiFiRetryPhaseTest, NetworkMissingFromScanIsTriedAsHidden) {
   EXPECT_FALSE(host_hooks.last_connect.has_bssid());
 }
 
+TEST_F(WiFiRetryPhaseTest, HiddenRetryKeepsThePinnedBssidOnAnyChannel) {
+  WiFiAP ap = make_ap("home");
+  ap.set_bssid(BSSID_A);
+  ap.set_channel(6);
+  this->add_network_(ap);
+
+  // The SSID is not in the scan at all, so the retry probes for it as a hidden network
+  this->scan_({make_result("neighbour", BSSID_B)});
+
+  ASSERT_EQ(host_hooks.connects, 1);
+  EXPECT_EQ(host_hooks.last_connect.get_ssid(), "home");
+  ASSERT_TRUE(host_hooks.last_connect.has_bssid());
+  EXPECT_EQ(host_hooks.last_connect.get_bssid(), BSSID_A);
+  // The channel is dropped so a moved AP is still found
+  EXPECT_FALSE(host_hooks.last_connect.has_channel());
+}
+
+TEST_F(WiFiRetryPhaseTest, ExplicitHiddenNetworkKeepsThePinnedBssidOnAnyChannel) {
+  WiFiAP ap = make_ap("home");
+  ap.set_hidden(true);
+  ap.set_bssid(BSSID_A);
+  ap.set_channel(6);
+  this->add_network_(ap);
+
+  this->wifi_.start();
+
+  ASSERT_EQ(host_hooks.connects, 1);
+  ASSERT_TRUE(host_hooks.last_connect.has_bssid());
+  EXPECT_EQ(host_hooks.last_connect.get_bssid(), BSSID_A);
+  // The channel is dropped so a moved AP is still found
+  EXPECT_FALSE(host_hooks.last_connect.has_channel());
+}
+
 TEST_F(WiFiRetryPhaseTest, PinnedBssidMissingFromScanRestartsAtOnce) {
   WiFiAP ap = make_ap("home");
   ap.set_bssid(BSSID_A);
