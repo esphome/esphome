@@ -78,4 +78,4 @@ def test_sensor_cannot_bind_to_a_hub_id_instead_of_a_polling_id(
     )
     CORE.config_path = path
     result = config.validate_config(yaml_util.load_yaml(path), {})
-    assert result.errors
+    assert any("vbus::VBusPolling" in str(err) for err in result.errors), result.errors
