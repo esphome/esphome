@@ -88,6 +88,8 @@ void TFLiteForecast::predict_() {
   }
   if (!this->runtime_->is_model_loaded() ||
       !this->runtime_->run(reinterpret_cast<const uint8_t *>(this->features_), sizeof(this->features_))) {
+    // A fault, unlike the warm-up and the gaps above, so it is not left at DEBUG.
+    ESP_LOGW(TAG, "The model could not be run");
     this->withdraw_(LOG_STR("the model did not run"));
     return;
   }
