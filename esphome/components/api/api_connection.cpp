@@ -2722,8 +2722,7 @@ void APIConnection::process_state_subscriptions_() {
   }
 #endif
   if (this->send_state_subscription_(it->entity_id, it->attribute, it->once)) {
-    // A get takes one state for each time it is sent
-    it->entity_id_len &= ~APIServer::HomeAssistantStateSubscription::ENTITY_ID_LEN_DONE;
+    it->mark_sent();
     this->state_subs_at_++;
   }
 }

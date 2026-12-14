@@ -117,7 +117,7 @@ void APIConnection::resend_state_subscriptions(const char *entity_id) {
       this->state_subs_at_ = 0;
       return;
     }
-    it->entity_id_len &= ~APIServer::HomeAssistantStateSubscription::ENTITY_ID_LEN_DONE;
+    it->mark_sent();
   }
 }
 #endif

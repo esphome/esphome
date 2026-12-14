@@ -215,15 +215,19 @@ class APIServer final : public Component
     const char *attribute;  // nullptr means no attribute
     Callback<void(StringRef)> callback;
     bool once;
-    // strlen(entity_id), plus ENTITY_ID_LEN_DONE once a get has called back, so a state is matched without measuring
+    // strlen(entity_id), plus ENTITY_ID_LEN_DONE while a get is inactive, so a state is matched without measuring
     // every entry; Home Assistant ids are at most 255 bytes
     uint16_t entity_id_len;
-    // Set once a get has called back, and until it is first sent; cleared when it is sent
+    // A get is inactive from registration, a new entity id, the start of each pass and its callback, until the next
+    // successful send, so a reply to another subscription cannot call it first
     static constexpr uint16_t ENTITY_ID_LEN_DONE = 1 << 15;
-    // A get stays inactive until it is sent, so a reply to another subscription cannot call it first
     static constexpr uint16_t unsent_entity_id_len(size_t len, bool once) {
       return static_cast<uint16_t>(len) | static_cast<uint16_t>(once) * ENTITY_ID_LEN_DONE;
     }
+    /// Make a get inactive; no effect on a plain subscription
+    void mark_done() { this->entity_id_len |= static_cast<uint16_t>(this->once) * ENTITY_ID_LEN_DONE; }
+    /// After a successful send: a get takes one state
+    void mark_sent() { this->entity_id_len &= ~ENTITY_ID_LEN_DONE; }
   };
   // The extra list is grown with a byte copy
   static_assert(std::is_trivially_copyable_v<HomeAssistantStateSubscription>);
@@ -264,7 +268,7 @@ class APIServer final : public Component
           continue;
         const size_t pos = it - subs.data();
         // Marked before the call, which may move the list
-        it->entity_id_len |= static_cast<uint16_t>(it->once) * HomeAssistantStateSubscription::ENTITY_ID_LEN_DONE;
+        it->mark_done();
         it->callback.call(msg.state);
         // A callback may subscribe, which can move or grow the list
         subs = this->state_sub_list_(extra);

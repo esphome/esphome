@@ -633,7 +633,7 @@ APIServer::HomeAssistantStateSubscription *APIServer::get_state_sub(size_t index
 void APIServer::disarm_state_gets() {
   for (bool extra : {false, true}) {
     for (auto &sub : this->state_sub_list_(extra))
-      sub.entity_id_len |= static_cast<uint16_t>(sub.once) * HomeAssistantStateSubscription::ENTITY_ID_LEN_DONE;
+      sub.mark_done();
   }
 }
 
