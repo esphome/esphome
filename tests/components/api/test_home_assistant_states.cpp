@@ -345,9 +345,29 @@ TEST_F(HomeAssistantStatesTest, GetDoesNotStopASubscriptionToTheSameEntity) {
                                           [&](StringRef state) { seen.push_back("get:" + state.str()); });
   this->server_->subscribe_home_assistant_state("sensor.a", nullptr,
                                                 [&](StringRef state) { seen.push_back("sub:" + state.str()); });
+  this->request_subscriptions_();
   this->deliver_("sensor.a", "", "1");
   this->deliver_("sensor.a", "", "2");
   EXPECT_EQ(seen, (std::vector<std::string>{"get:1", "sub:1", "sub:2"}));
+}
+
+TEST_F(HomeAssistantStatesTest, GetIgnoresStatesUntilItIsSent) {
+  // The reply to a subscription sent earlier in the pass must not call the get before it is sent
+  std::vector<std::string> seen;
+  this->server_->subscribe_home_assistant_state("sensor.a", nullptr,
+                                                [&](StringRef state) { seen.push_back("sub:" + state.str()); });
+  this->server_->get_home_assistant_state("sensor.a", nullptr,
+                                          [&](StringRef state) { seen.push_back("get:" + state.str()); });
+  this->connection_->on_subscribe_home_assistant_states_request();
+  this->connection_->loop();
+  EXPECT_EQ(this->read_sent_(), (std::vector<SentSubscription>{{"sensor.a", "", false}}));
+  this->deliver_("sensor.a", "", "1");
+  for (int i = 0; i < 64; i++)
+    this->connection_->loop();
+  EXPECT_EQ(this->read_sent_(), (std::vector<SentSubscription>{{"sensor.a", "", true}}));
+  this->deliver_("sensor.a", "", "2");
+  this->deliver_("sensor.a", "", "3");
+  EXPECT_EQ(seen, (std::vector<std::string>{"sub:1", "sub:2", "get:2", "sub:3"}));
 }
 
 TEST_F(HomeAssistantStatesTest, StdStringOverloadsCopyTheirStrings) {
@@ -364,13 +384,13 @@ TEST_F(HomeAssistantStatesTest, StdStringOverloadsCopyTheirStrings) {
     entity_id.assign(40, 'x');
     attribute.assign(40, 'y');
   }
-  this->deliver_("sensor.temporary", "unit", "C");
-  this->deliver_("sensor.temporary", "", "5");
-  EXPECT_EQ(seen, (std::vector<std::string>{"sub:C", "get:5"}));
   EXPECT_EQ(this->request_subscriptions_(), (std::vector<SentSubscription>{
                                                 {"sensor.temporary", "unit", false},
                                                 {"sensor.temporary", "", true},
                                             }));
+  this->deliver_("sensor.temporary", "unit", "C");
+  this->deliver_("sensor.temporary", "", "5");
+  EXPECT_EQ(seen, (std::vector<std::string>{"sub:C", "get:5"}));
 }
 
 TEST_F(HomeAssistantStatesTest, LegacyStdStringCallbackGetsACopy) {
@@ -459,6 +479,7 @@ TEST_F(HomeAssistantStatesTest, SubscribingFromACallbackIsSafe) {
     this->server_->subscribe_home_assistant_state("sensor.a", nullptr,
                                                   [&](StringRef state) { seen.push_back("late:" + state.str()); });
   });
+  this->request_subscriptions_();
   this->deliver_("sensor.a", "", "1");
   this->deliver_("sensor.a", "", "2");
   EXPECT_EQ(seen, (std::vector<std::string>{"first:1", "late:1", "late:2"}));

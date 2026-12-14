@@ -555,8 +555,9 @@ void APIServer::handle_action_response(uint32_t call_id, bool success, StringRef
 #ifdef USE_API_HOMEASSISTANT_STATES
 void APIServer::add_state_subscription_(const char *entity_id, const char *attribute,
                                         Callback<void(StringRef)> callback, bool once) {
-  const HomeAssistantStateSubscription sub{entity_id, attribute, callback, once,
-                                           static_cast<uint16_t>(strlen(entity_id))};
+  const HomeAssistantStateSubscription sub{
+      entity_id, attribute, callback, once,
+      HomeAssistantStateSubscription::unsent_entity_id_len(strlen(entity_id), once)};
 #ifdef HOMEASSISTANT_STATE_SUBSCRIPTION_COUNT
   static constexpr size_t COUNTED_SLOTS = HOMEASSISTANT_STATE_SUBSCRIPTION_COUNT;
   if (this->state_subs_.size() < COUNTED_SLOTS) {
@@ -591,7 +592,7 @@ static APIServer::HomeAssistantStateSubscription make_owned_state_subscription(s
   return {owned->entity_id.c_str(), attribute.has_value() ? owned->attribute.c_str() : nullptr,
           // A legacy std::string callback gets a copy through StringRef's conversion
           Callback<void(StringRef)>::create([owned](StringRef state) { owned->callback(state); }), once,
-          static_cast<uint16_t>(owned->entity_id.size())};
+          APIServer::HomeAssistantStateSubscription::unsent_entity_id_len(owned->entity_id.size(), once)};
 }
 
 // Not in state_subs_: its slots are counted for the homeassistant entities
@@ -631,12 +632,12 @@ APIServer::HomeAssistantStateSubscription *APIServer::get_state_sub(size_t index
 
 #ifdef USE_API_WIZARD_LINKED_INPUTS
 void APIServer::update_state_subscription_entity_id(const char *entity_id) {
-  const auto len = static_cast<uint16_t>(strlen(entity_id));
+  const size_t len = strlen(entity_id);
   auto update = [entity_id, len](HomeAssistantStateSubscription *it, HomeAssistantStateSubscription *end) {
     for (; it != end; ++it) {
-      // Also clears ENTITY_ID_LEN_DONE, so a get is called again for the new id
+      // A get waits for the resend of the new id, like a new subscription
       if (it->entity_id == entity_id)
-        it->entity_id_len = len;
+        it->entity_id_len = HomeAssistantStateSubscription::unsent_entity_id_len(len, it->once);
     }
   };
 #ifdef HOMEASSISTANT_STATE_SUBSCRIPTION_COUNT

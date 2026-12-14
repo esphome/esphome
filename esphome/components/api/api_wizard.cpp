@@ -107,7 +107,7 @@ void APIConnection::on_wizard_input_set_request(const WizardInputSetRequest &msg
 void APIConnection::resend_state_subscriptions(const char *entity_id) {
   if (!this->flags_.home_assistant_states)
     return;
-  const APIServer::HomeAssistantStateSubscription *it;
+  APIServer::HomeAssistantStateSubscription *it;
   for (size_t i = 0; (it = this->parent_->get_state_sub(i)) != nullptr; i++) {
     if (it->entity_id != entity_id)
       continue;
@@ -116,6 +116,7 @@ void APIConnection::resend_state_subscriptions(const char *entity_id) {
       this->state_subs_at_ = 0;
       return;
     }
+    it->entity_id_len &= ~APIServer::HomeAssistantStateSubscription::ENTITY_ID_LEN_DONE;
   }
 }
 #endif

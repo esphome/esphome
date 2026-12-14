@@ -218,8 +218,12 @@ class APIServer final : public Component
     // strlen(entity_id), plus ENTITY_ID_LEN_DONE once a get has called back, so a state is matched without measuring
     // every entry; Home Assistant ids are at most 255 bytes
     uint16_t entity_id_len;
-    // Set once a get has called back; cleared when it is sent again
+    // Set once a get has called back, and until it is first sent; cleared when it is sent
     static constexpr uint16_t ENTITY_ID_LEN_DONE = 1 << 15;
+    // A get stays inactive until it is sent, so a reply to another subscription cannot call it first
+    static constexpr uint16_t unsent_entity_id_len(size_t len, bool once) {
+      return static_cast<uint16_t>(len) | static_cast<uint16_t>(once) * ENTITY_ID_LEN_DONE;
+    }
   };
   // The extra list is grown with a byte copy
   static_assert(std::is_trivially_copyable_v<HomeAssistantStateSubscription>);
