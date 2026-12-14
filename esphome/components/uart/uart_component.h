@@ -36,13 +36,11 @@ enum UARTFlowControl : uint8_t {
   UART_FLOW_CONTROL_XON_XOFF,
 };
 
-#ifdef USE_UART_DEBUGGER
 enum UARTDirection : uint8_t {
   UART_DIRECTION_RX,
   UART_DIRECTION_TX,
   UART_DIRECTION_BOTH,
 };
-#endif
 
 const LogString *parity_to_str(UARTParityOptions parity);
 
