@@ -395,11 +395,9 @@ class APIConnection final : public APIServerConnectionBase {
 
   // For replies the client waits on: a refused send closes the connection; returns whether it was sent
   template<typename T> bool send_or_fatal_(const T &msg) {
-    if (this->send_message(msg))
-      return true;
-    this->on_fatal_error();
-    return false;
+    return this->send_message_or_fatal_(T::calc_size_msg(&msg), T::MESSAGE_TYPE, &T::encode_msg, &msg);
   }
+  bool send_message_or_fatal_(uint32_t payload_size, uint16_t message_type, MessageEncodeFn encode_fn, const void *msg);
 
 #ifdef USE_CAMERA
   void try_send_camera_image_();

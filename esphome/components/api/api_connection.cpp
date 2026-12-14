@@ -2281,6 +2281,14 @@ bool APIConnection::try_to_clear_buffer_slow_(bool log_out_of_space) {
   }
   return false;
 }
+bool APIConnection::send_message_or_fatal_(uint32_t payload_size, uint16_t message_type, MessageEncodeFn encode_fn,
+                                           const void *msg) {
+  if (this->send_message_(payload_size, message_type, encode_fn, msg))
+    return true;
+  this->on_fatal_error();
+  return false;
+}
+
 bool APIConnection::send_message_(uint32_t payload_size, uint16_t message_type, MessageEncodeFn encode_fn,
                                   const void *msg) {
 #ifdef HAS_PROTO_MESSAGE_DUMP
