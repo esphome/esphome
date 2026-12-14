@@ -59,6 +59,10 @@ const LogString *NoiseStream::start_() {
   if (!this->ctx_.has_psk()) {
     return LOG_STR("No encryption key");
   }
+  // The api may have got the key after load_key() checked it: later in the setup order, or at runtime
+  if (this->loaded_ && this->key_in_use_(this->key_)) {
+    return LOG_STR("Encryption key equals the api or ota key");
+  }
 #endif
   uint8_t prologue[PROLOGUE_LEN];
   progmem_memcpy(prologue, PROLOGUE, PROLOGUE_LEN);
@@ -266,10 +270,12 @@ void NoiseStream::log_failure_(const LogString *error) {
 
 #ifdef USE_NOISE_STREAM_RUNTIME_KEY
 bool NoiseStream::load_key() {
+  // Slot backends place records in creation order, so a stream with a key from yaml takes its slot too, and
+  // changing it to a runtime key leaves the later streams' keys where they are
+  this->pref_ = global_preferences->make_preference<psk_t>(this->key_hash_, true);
   if (this->ctx_.has_psk()) {
     return true;
   }
-  this->pref_ = global_preferences->make_preference<psk_t>(this->key_hash_, true);
   this->loaded_ = true;
   psk_t saved;
   // A missing record, or the reserved all-zeros key, is no key
@@ -317,8 +323,8 @@ bool NoiseStream::save_key_(const std::string &key) {
     ESP_LOGW(this->tag_, "Failed to save encryption key, the preference storage may be full");
     return false;
   }
-  // A later sync may still write the pending record, so the key is used either way
-  if (!global_preferences->sync()) {
+  // A failed write stays queued for a later sync, so the key is used either way
+  if (!this->pref_.sync()) {
     ESP_LOGW(this->tag_, "Encryption key not yet written to flash");
   }
   this->key_ = psk;

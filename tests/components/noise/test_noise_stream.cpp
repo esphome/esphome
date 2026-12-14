@@ -131,6 +131,10 @@ class StreamProbe : public NoiseStream {
   /// When the hold set by the last failed handshake runs out.
   uint32_t hold_end() const { return this->started_ms_ + this->hold_ms_; }
   uint32_t hold() const { return this->hold_ms_; }
+#ifdef USE_NOISE_STREAM_RUNTIME_KEY
+  /// Whether load_key() made a preference, which takes a slot on the backends that place records in order.
+  bool has_preference() { return this->pref_.sync(); }
+#endif
 };
 
 #ifdef USE_LOG_LISTENERS
@@ -966,6 +970,33 @@ TEST_F(NoiseStreamKeyTest, ASavedApiOrOtaKeyIsNotUsed) {
   this->client_link_.reconnect();
   EXPECT_TRUE(with_ota.set_key(this->client_link_, THIRD_KEY_B64));
   EXPECT_TRUE(with_ota.has_key());
+}
+
+TEST_F(NoiseStreamKeyTest, AnApiKeyThatArrivesAfterTheLoadStopsTheHandshake) {
+  {
+    NoiseStream before("before", KEY_HASH, true);
+    ASSERT_FALSE(before.load_key());
+    ASSERT_TRUE(before.set_key(this->client_link_, KEY_B64));
+  }
+  // The stream loads first, while the api still holds no key, so the load check passes
+  NoiseContext api;
+  NoiseStream stream("stream", KEY_HASH, true);
+  stream.set_api_context(api);
+  ASSERT_TRUE(stream.load_key());
+  // Then the api restores or is given the same key
+  api.set_psk(this->key_.data());
+  this->client_link_.reconnect();
+  this->pump_(stream, this->server_);
+  EXPECT_FALSE(stream.ready());
+  EXPECT_FALSE(this->client_link_.connected());
+  EXPECT_TRUE(this->client_link_.sent_.empty());
+}
+
+TEST_F(NoiseStreamKeyTest, AStreamWithAKeyFromYamlTakesItsPreferenceSlotToo) {
+  // Slot backends place records in creation order, so a yaml key must not shift the streams after it
+  StreamProbe from_yaml("yaml", this->key_.data(), true);
+  ASSERT_TRUE(from_yaml.load_key());
+  EXPECT_TRUE(from_yaml.has_preference());
 }
 
 TEST_F(NoiseStreamKeyTest, AKeyBeforeSetupIsRefused) {
