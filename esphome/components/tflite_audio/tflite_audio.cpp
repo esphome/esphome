@@ -22,8 +22,8 @@ static constexpr int MAX_SLICES = UINT8_MAX;
 void TFLiteAudio::setup() {
   TFLiteMicroHelper::setup();  // checks the model data; the load is left to the task
   this->base_arena_size_ = this->get_tensor_arena_size();
-  if (!this->is_failed())
-    this->window_.init(this->sliding_window_size_);
+  if (!this->is_failed() && !this->window_.init(this->sliding_window_size_))
+    this->mark_failed(LOG_STR("No memory for the detection window"));
 }
 
 // Loaded here, not in setup(): on_boot may call enable() or disable() before setup().
@@ -95,8 +95,10 @@ void TFLiteAudio::loop() {
   }
 
   // An engine that failed after start() runs no task for anyone.
-  if (this->engine_->is_failed())
+  if (this->engine_->is_failed() && this->wanted_) {
     this->wanted_ = false;
+    this->failed_ = true;  // as a refused start(), so a gate stays closed
+  }
 
   // The engine sees this and brings up its task.
   if (this->should_listen_() && this->state_ == State::STATE_STOPPED)
