@@ -208,7 +208,7 @@ class APIConnection final : public APIServerConnectionBase {
   void on_z_wave_proxy_request(const ZWaveProxyRequest &msg);
 #endif
 
-#if defined(USE_SENDSPIN) && defined(USE_ESP_IDF)
+#ifdef USE_SENDSPIN
   void on_sendspin_pairing_token_request();
 #endif
 
