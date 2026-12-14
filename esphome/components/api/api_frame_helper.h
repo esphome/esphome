@@ -62,36 +62,34 @@ struct MessageInfo {
       : offset(off), payload_size(size), message_type(type), header_size(hdr) {}
 };
 
+// Values index the name table in api_frame_helper.cpp; keep both in the same order.
 enum class APIError : uint16_t {
   OK = 0,
-  WOULD_BLOCK = 1001,
-  BAD_INDICATOR = 1003,
-  BAD_DATA_PACKET = 1004,
-  TCP_NODELAY_FAILED = 1005,
-  TCP_NONBLOCKING_FAILED = 1006,
-  CLOSE_FAILED = 1007,
-  SHUTDOWN_FAILED = 1008,
-  BAD_STATE = 1009,
-  BAD_ARG = 1010,
-  SOCKET_READ_FAILED = 1011,
-  SOCKET_WRITE_FAILED = 1012,
-  OUT_OF_MEMORY = 1018,
-  CONNECTION_CLOSED = 1022,
+  WOULD_BLOCK,
+  BAD_INDICATOR,
+  BAD_DATA_PACKET,
+  TCP_NODELAY_FAILED,
+  TCP_NONBLOCKING_FAILED,
+  BAD_STATE,
+  SOCKET_READ_FAILED,
+  SOCKET_WRITE_FAILED,
+  OUT_OF_MEMORY,
+  CONNECTION_CLOSED,
 #ifdef USE_API_NOISE
-  BAD_HANDSHAKE_PACKET_LEN = 1002,
-  HANDSHAKESTATE_READ_FAILED = 1013,
-  HANDSHAKESTATE_WRITE_FAILED = 1014,
-  HANDSHAKESTATE_BAD_STATE = 1015,
-  CIPHERSTATE_DECRYPT_FAILED = 1016,
-  CIPHERSTATE_ENCRYPT_FAILED = 1017,
-  HANDSHAKESTATE_SETUP_FAILED = 1019,
-  HANDSHAKESTATE_SPLIT_FAILED = 1020,
-  BAD_HANDSHAKE_ERROR_BYTE = 1021,
+  BAD_HANDSHAKE_PACKET_LEN,
+  HANDSHAKESTATE_READ_FAILED,
+  HANDSHAKESTATE_WRITE_FAILED,
+  HANDSHAKESTATE_BAD_STATE,
+  CIPHERSTATE_DECRYPT_FAILED,
+  CIPHERSTATE_ENCRYPT_FAILED,
+  HANDSHAKESTATE_SETUP_FAILED,
+  HANDSHAKESTATE_SPLIT_FAILED,
+  BAD_HANDSHAKE_ERROR_BYTE,
 #endif
 #if defined(USE_API_NOISE) && defined(USE_API_PLAINTEXT)
   // Not an error: an unprovisioned device received a Noise client hello on a
   // plaintext connection; the caller must hand the socket off to a Noise helper.
-  PROTOCOL_SWITCH_TO_NOISE = 1023,
+  PROTOCOL_SWITCH_TO_NOISE,
 #endif
 };
 
@@ -119,23 +117,11 @@ class APIFrameHelper {
   virtual APIError read_packet(ReadPacketBuffer *buffer) = 0;
   bool can_write_without_blocking() { return this->state_ == State::DATA && this->overflow_buf_.empty(); }
   int getpeername(struct sockaddr *addr, socklen_t *addrlen) { return socket_->getpeername(addr, addrlen); }
-  APIError close() {
-    if (state_ == State::CLOSED)
-      return APIError::OK;  // Already closed
-    state_ = State::CLOSED;
-    int err = this->socket_->close();
-    if (err == -1)
-      return APIError::CLOSE_FAILED;
-    return APIError::OK;
-  }
-  APIError shutdown(int how) {
-    int err = this->socket_->shutdown(how);
-    if (err == -1)
-      return APIError::SHUTDOWN_FAILED;
-    if (how == SHUT_RDWR) {
-      state_ = State::CLOSED;
-    }
-    return APIError::OK;
+  void close() {
+    if (this->state_ == State::CLOSED)
+      return;
+    this->state_ = State::CLOSED;
+    this->socket_->close();
   }
   // Manage TCP_NODELAY (Nagle's algorithm) based on message type.
   //

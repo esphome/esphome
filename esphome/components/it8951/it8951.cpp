@@ -37,7 +37,26 @@ bool IT8951Display::is_busy_() const {
   return !this->busy_pin_->digital_read();
 }
 
-void IT8951Display::loop() {
+void IT8951Display::loop() { this->run_next_op_(); }
+
+bool IT8951Display::teardown() {
+  // Power is cut after teardown, so finish a queued update and let the panel
+  // refresh end first; a refresh cut short leaves a faded image.
+  if (this->is_failed() || (!this->initialised_ && !this->update_pending_))
+    return true;
+  if (this->phase_ == Phase::IDLE && !this->update_pending_) {
+    this->set_phase_(Phase::SHUTDOWN_WAIT);
+    if (!this->asleep_) {
+      this->enqueue_lut_idle_poll_();
+      this->enqueue_(OpType::CMD, TCON_SLEEP);
+      this->asleep_ = true;
+    }
+  }
+  this->run_next_op_();
+  return this->phase_ == Phase::SHUTDOWN_DONE;
+}
+
+void IT8951Display::run_next_op_() {
   const uint32_t now = millis();
   if (static_cast<int32_t>(now - this->delay_until_) < 0)
     return;
@@ -159,13 +178,8 @@ void IT8951Display::set_phase_(Phase next) {
   // and restore phases (register polls, 1bpp enable/restore, DPY) would dominate
   // a partial update's latency. The LUT-idle polls are DELAY_MS-paced, so this
   // doesn't hammer SPI — it only spends a little extra CPU during the (short,
-  // infrequent) update instead of sleeping between ops. start()/stop() are
-  // idempotent, so driving them off the transition is safe.
-  if (next == Phase::IDLE) {
-    this->high_freq_.stop();
-  } else {
-    this->high_freq_.start();
-  }
+  // infrequent) update instead of sleeping between ops.
+  this->high_freq_.set(next != Phase::IDLE && next != Phase::SHUTDOWN_DONE);
   this->phase_ = next;
   this->phase_started_at_ = millis();
 }
@@ -293,6 +307,14 @@ void IT8951Display::advance_phase_() {
       this->set_phase_(Phase::IDLE);
       this->advance_phase_();
       break;
+
+    case Phase::SHUTDOWN_WAIT:
+      this->set_phase_(Phase::SHUTDOWN_DONE);
+      break;
+
+    case Phase::SHUTDOWN_DONE:
+      this->disable_loop();
+      break;
   }
 }
 
@@ -306,14 +328,10 @@ void IT8951Display::setup() {
 
   // Power on the panel before reset and the init handshake.
   for (auto *pin : this->enable_pins_) {
-    pin->setup();
-    pin->digital_write(true);
+    setup_output_pin(pin, true);
   }
 
-  if (this->reset_pin_ != nullptr) {
-    this->reset_pin_->setup();
-    this->reset_pin_->digital_write(true);
-  }
+  setup_output_pin(this->reset_pin_, true);
   if (this->busy_pin_ != nullptr) {
     this->busy_pin_->setup();
   }
@@ -342,11 +360,6 @@ void IT8951Display::setup() {
   this->set_phase_(Phase::INIT_RESET);
   this->enqueue_init_reset_();
   this->enable_loop();
-}
-
-void IT8951Display::on_safe_shutdown() {
-  // Best-effort synchronous sleep — runs during shutdown so we don't queue.
-  this->spi_cmd_(TCON_SLEEP);
 }
 
 void IT8951Display::on_powerdown() {
@@ -431,11 +444,7 @@ void IT8951Display::enqueue_update_transfer_() {
 
 void IT8951Display::enqueue_update_refresh_() {
   ESP_LOGV(TAG, "Enqueueing refresh ops: grayscale=%u", this->grayscale_);
-  // Poll LUT idle: CMD(REG_RD) → WRITE_W(LUTAFSR) → READ_WORD → CHECK_LUT_IDLE
-  this->enqueue_(OpType::CMD, TCON_REG_RD);
-  this->enqueue_(OpType::WRITE_W, LUTAFSR);
-  this->enqueue_(OpType::READ_WORD);
-  this->enqueue_(OpType::CHECK_LUT_IDLE);
+  this->enqueue_lut_idle_poll_();
   if (!this->grayscale_) {
     // Read UP1SR+2: CMD(REG_RD) → WRITE_W(UP1SR+2) → READ_WORD → SET_1BPP
     this->enqueue_(OpType::CMD, TCON_REG_RD);
@@ -449,11 +458,21 @@ void IT8951Display::enqueue_update_refresh_() {
 
 void IT8951Display::enqueue_update_sleep_() {
   if (this->sleep_when_done_) {
+    // The panel supply may be cut once the controller is asleep, so let the refresh end first.
+    this->enqueue_lut_idle_poll_();
     this->enqueue_(OpType::CMD, TCON_SLEEP);
     // Remember that the controller is now asleep so the next update wakes it
     // (see enqueue_update_transfer_) before polling any register.
     this->asleep_ = true;
   }
+}
+
+void IT8951Display::enqueue_lut_idle_poll_() {
+  // Read LUTAFSR; CHECK_LUT_IDLE repeats the read until the LUT engine is idle
+  this->enqueue_(OpType::CMD, TCON_REG_RD);
+  this->enqueue_(OpType::WRITE_W, LUTAFSR);
+  this->enqueue_(OpType::READ_WORD);
+  this->enqueue_(OpType::CHECK_LUT_IDLE);
 }
 
 // --- SPI primitives ----------------------------------------------------------
@@ -873,9 +892,10 @@ bool IT8951Display::rotate_coordinates_(int &x, int &y) {
 
 // --- Color / drawing ---------------------------------------------------------
 
+// Map an 8-bit grey (0-255) to the nearest of the panel's 16 levels (0-15).
+// The levels are at 0, 17, ..., 255; the multiply and shift is round(value / 17) without a division.
 static uint8_t quantize_8bit_to_nibble(uint8_t value) {
-  uint8_t nibble = static_cast<uint8_t>((static_cast<uint16_t>(value) + 8) >> 4);
-  return nibble > 0x0F ? 0x0F : nibble;
+  return static_cast<uint8_t>((static_cast<uint32_t>(value) * 241u + 2048u) >> 12);
 }
 
 static uint8_t color_to_nibble(const Color &color) {
@@ -1043,11 +1063,7 @@ void IT8951Display::set_mono_pixel_(uint16_t x, uint16_t y, bool value) const {
 void IT8951Display::set_gray_pixel_(uint16_t x, uint16_t y, uint8_t nibble) const {
   const uint32_t index = static_cast<uint32_t>(y) * this->row_width_ + (static_cast<uint32_t>(x) >> 1);
   uint8_t buf = this->buffer_[index];
-  if (x & 0x1) {
-    buf = (buf & 0xF0) | nibble;
-  } else {
-    buf = (buf & 0x0F) | static_cast<uint8_t>(nibble << 4);
-  }
+  buf = x & 0x1 ? (buf & 0xF0) | nibble : (buf & 0x0F) | static_cast<uint8_t>(nibble << 4);
   this->buffer_[index] = buf;
 }
 

@@ -1,0 +1,21 @@
+esphome:
+  name: e788old
+  on_boot:
+    - priority: 800
+      then:
+        - lambda: |-
+            global_preferences->reset();
+            ESP_LOGW("ewt", "prefs wiped");
+esp32:
+  variant: ESP32C3
+  board: esp32-c3-devkitm-1
+  framework: {type: esp-idf}
+logger: {hardware_uart: USB_SERIAL_JTAG}
+wifi:
+  power_save_mode: none
+improv_serial:
+  next_url: https://example.com/?device_name={{device_name}}&ip_address={{ip_address}}
+interval:
+  - interval: 5s
+    then:
+      - logger.log: "ALIVE"

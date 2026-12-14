@@ -28,7 +28,9 @@ struct TaskResult {
   bool owns_source_url{false};          // the check holds the buffer until it ends, see begin_check_()
 };
 
-class HttpRequestUpdate final : public update::UpdateEntity, public PollingComponent, public ota::OTAStateListener {
+class HttpRequestUpdate final : public update::UpdateEntity,
+                                public PollingComponent,
+                                public ota::OTAGlobalStateListener {
  public:
   void setup() override;
   void update() override;
@@ -36,7 +38,7 @@ class HttpRequestUpdate final : public update::UpdateEntity, public PollingCompo
   void perform(bool force) override;
   void check() override { this->update(); }
 
-  ~HttpRequestUpdate() override { this->release_source_url_(); }
+  ~HttpRequestUpdate() { this->release_source_url_(); }
 
   /// Codegen only: the config literal lives in flash for the life of the program, so it is kept by pointer.
   void set_source_url_static(const char *source_url) {
@@ -54,7 +56,7 @@ class HttpRequestUpdate final : public update::UpdateEntity, public PollingCompo
 
   float get_setup_priority() const override { return setup_priority::AFTER_WIFI; }
 
-  void on_ota_state(ota::OTAState state, float progress, uint8_t error) override;
+  void on_ota_global_state(ota::OTAState state, float progress, uint8_t error, ota::OTAComponent *component) override;
 
  protected:
   HttpRequestComponent *request_parent_;

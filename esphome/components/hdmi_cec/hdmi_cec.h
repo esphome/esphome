@@ -6,9 +6,11 @@
 #include <span>
 
 #include "esphome/core/component.h"
+#include "esphome/core/hal.h"
 #include "esphome/core/defines.h"
 #include "esphome/core/gpio.h"
 #include "esphome/core/helpers.h"
+#include "esphome/core/log.h"
 
 #ifdef USE_ESP32
 #include "driver/gptimer.h"
@@ -17,7 +19,97 @@
 #include <hardware/timer.h>
 #endif
 
+#ifdef USE_HDMI_CEC_UART
+namespace esphome::uart {
+class UARTComponent;
+}
+#endif
+
 namespace esphome::hdmi_cec {
+
+// Generated from the configuration, in flash
+#ifdef HDMI_CEC_OSD_NAME_LENGTH
+// The <Set OSD Name> reply: its opcode 0x47 ('G'), then the name
+extern const char OSD_NAME_REPLY[] PROGMEM;
+#endif
+#ifdef HDMI_CEC_CLAIMED_OPCODE_COUNT
+extern const uint8_t CLAIMED_OPCODES[] PROGMEM;
+#endif
+
+// Opcode values of cec messages, according to HDMI CEC specification
+enum Opcode : uint8_t {
+  OPCODE_FEATURE_ABORT = 0x00,
+  OPCODE_IMAGE_VIEW_ON = 0x04,
+  OPCODE_TUNER_STEP_INCREMENT = 0x05,
+  OPCODE_TUNER_STEP_DECREMENT = 0x06,
+  OPCODE_TUNER_DEVICE_STATUS = 0x07,
+  OPCODE_GIVE_TUNER_DEVICE_STATUS = 0x08,
+  OPCODE_RECORD_ON = 0x09,
+  OPCODE_RECORD_STATUS = 0x0A,
+  OPCODE_RECORD_OFF = 0x0B,
+  OPCODE_TEXT_VIEW_ON = 0x0D,
+  OPCODE_RECORD_TV_SCREEN = 0x0F,
+  OPCODE_GIVE_DECK_STATUS = 0x1A,
+  OPCODE_DECK_STATUS = 0x1B,
+  OPCODE_SET_MENU_LANGUAGE = 0x32,
+  OPCODE_CLEAR_ANALOG_TIMER = 0x33,
+  OPCODE_SET_ANALOG_TIMER = 0x34,
+  OPCODE_TIMER_STATUS = 0x35,
+  OPCODE_STANDBY = 0x36,
+  OPCODE_PLAY = 0x41,
+  OPCODE_DECK_CONTROL = 0x42,
+  OPCODE_TIMER_CLEARED_STATUS = 0x43,
+  OPCODE_USER_CONTROL_PRESSED = 0x44,
+  OPCODE_USER_CONTROL_RELEASED = 0x45,
+  OPCODE_GIVE_OSD_NAME = 0x46,
+  OPCODE_SET_OSD_NAME = 0x47,
+  OPCODE_SET_OSD_STRING = 0x64,
+  OPCODE_SET_TIMER_PROGRAM_TITLE = 0x67,
+  OPCODE_SYSTEM_AUDIO_MODE_REQUEST = 0x70,
+  OPCODE_GIVE_AUDIO_STATUS = 0x71,
+  OPCODE_SET_SYSTEM_AUDIO_MODE = 0x72,
+  OPCODE_REPORT_AUDIO_STATUS = 0x7A,
+  OPCODE_GIVE_SYSTEM_AUDIO_MODE_STATUS = 0x7D,
+  OPCODE_SYSTEM_AUDIO_MODE_STATUS = 0x7E,
+  OPCODE_ROUTING_CHANGE = 0x80,
+  OPCODE_ROUTING_INFORMATION = 0x81,
+  OPCODE_ACTIVE_SOURCE = 0x82,
+  OPCODE_GIVE_PHYSICAL_ADDRESS = 0x83,
+  OPCODE_REPORT_PHYSICAL_ADDRESS = 0x84,
+  OPCODE_REQUEST_ACTIVE_SOURCE = 0x85,
+  OPCODE_SET_STREAM_PATH = 0x86,
+  OPCODE_DEVICE_VENDOR_ID = 0x87,
+  OPCODE_VENDOR_COMMAND = 0x89,
+  OPCODE_VENDOR_REMOTE_BUTTON_DOWN = 0x8A,
+  OPCODE_VENDOR_REMOTE_BUTTON_UP = 0x8B,
+  OPCODE_GIVE_DEVICE_VENDOR_ID = 0x8C,
+  OPCODE_MENU_REQUEST = 0x8D,
+  OPCODE_MENU_STATUS = 0x8E,
+  OPCODE_GIVE_DEVICE_POWER_STATUS = 0x8F,
+  OPCODE_REPORT_POWER_STATUS = 0x90,
+  OPCODE_GET_MENU_LANGUAGE = 0x91,
+  OPCODE_SELECT_ANALOGUE_SERVICE = 0x92,
+  OPCODE_SELECT_DIGITAL_SERVICE = 0x93,
+  OPCODE_SET_DIGITAL_TIMER = 0x97,
+  OPCODE_CLEAR_DIGITAL_TIMER = 0x99,
+  OPCODE_SET_AUDIO_RATE = 0x9A,
+  OPCODE_INACTIVE_SOURCE = 0x9D,
+  OPCODE_CEC_VERSION = 0x9E,
+  OPCODE_GET_CEC_VERSION = 0x9F,
+  OPCODE_VENDOR_COMMAND_WITH_ID = 0xA0,
+  OPCODE_CLEAR_EXTERNAL_TIMER = 0xA1,
+  OPCODE_SET_EXTERNAL_TIMER = 0xA2,
+  OPCODE_REPORT_SHORT_AUDIO_DESCRIPTOR = 0xA3,
+  OPCODE_REQUEST_SHORT_AUDIO_DESCRIPTOR = 0xA4,
+  OPCODE_INITIATE_ARC = 0xC0,
+  OPCODE_REPORT_ARC_INITIATED = 0xC1,
+  OPCODE_REPORT_ARC_TERMINATED = 0xC2,
+  OPCODE_REQUEST_ARC_INITIATION = 0xC3,
+  OPCODE_REQUEST_ARC_TERMINATION = 0xC4,
+  OPCODE_TERMINATE_ARC = 0xC5,
+  OPCODE_CDC_MESSAGE = 0xF8,
+  OPCODE_ABORT = 0xFF
+};
 
 // Release/acquire store and load. The read-modify-write forms of std::atomic are not available on
 // every target (the ESP8266 has none), so a writer computes the new value itself; that is safe here
@@ -36,15 +128,30 @@ class Frame {
  public:
   static constexpr size_t MAX_LENGTH = 16;  // HDMI-CEC 1.4
   static constexpr size_t MAX_PAYLOAD_LENGTH = MAX_LENGTH - 1;
+  static constexpr uint8_t BROADCAST_ADDRESS = 0xF;  // also the address of an unregistered device
 
   Frame() = default;
-  /// The payload is at most MAX_PAYLOAD_LENGTH bytes; send() checks that
+  /// The payload, in RAM or flash, is at most MAX_PAYLOAD_LENGTH bytes; send() checks that
   Frame(uint8_t initiator_addr, uint8_t destination_addr, std::span<const uint8_t> payload);
 
+#ifdef ESPHOME_LOG_HAS_DEBUG
+#ifdef USE_HDMI_CEC_DECODER
+  /// The longest decoded text, which cec_decoder.cpp checks against its tables
+  static constexpr size_t DECODED_TEXT_LENGTH = 279;
+  /// The bytes in hex, a space, then the decoded text in quotes
+  static constexpr size_t TEXT_SIZE = format_hex_pretty_size(MAX_LENGTH) + 3 + DECODED_TEXT_LENGTH;
+#else
+  static constexpr size_t TEXT_SIZE = format_hex_pretty_size(MAX_LENGTH);
+#endif
+  /// The frame as text for the debug log
+  void to_text(char (&line)[TEXT_SIZE]) const;
+#endif
   ESPHOME_ALWAYS_INLINE uint8_t initiator_addr() const { return this->data_[0] >> 4; }
   ESPHOME_ALWAYS_INLINE uint8_t destination_addr() const { return this->data_[0] & 0xf; }
-  ESPHOME_ALWAYS_INLINE bool is_broadcast() const { return this->destination_addr() == 0xf; }
+  ESPHOME_ALWAYS_INLINE bool is_broadcast() const { return this->destination_addr() == BROADCAST_ADDRESS; }
   ESPHOME_ALWAYS_INLINE size_t size() const { return this->size_; }
+  // No size check: a frame without an opcode is a poll, acknowledged in the interrupt and never handled
+  ESPHOME_ALWAYS_INLINE uint8_t opcode() const { return this->data_[1]; }
   std::span<const uint8_t> bytes() const { return {this->data_.data(), this->size_}; }
   /// The bytes after the header, starting with the opcode
   std::span<const uint8_t> payload() const { return this->bytes().subspan(1); }
@@ -62,6 +169,13 @@ class Frame {
   std::array<uint8_t, MAX_LENGTH> data_{};
   uint8_t size_{0};
 };
+
+/// The most UART bytes encode_uart_body() writes: ten CEC bits per frame byte, two per UART byte,
+/// minus the initiator address
+static constexpr size_t MAX_UART_BODY_LENGTH = Frame::MAX_LENGTH * 5 - 2;
+/// The UART bytes that send a frame after its initiator address bits, at 2083 baud; returns how
+/// many it wrote to out
+size_t encode_uart_body(const Frame &frame, uint8_t *out);
 
 /// A queue of frames between one producer and one consumer, for instance the receive interrupt and
 /// loop(). The indices run freely and each is written by one side only, so no lock is needed.
@@ -96,13 +210,24 @@ template<size_t SIZE> class FrameRingBuffer {
 /// on_message automations and transmits queued frames, one blocking bit-banged attempt per pass.
 class HDMICEC : public Component {
  public:
-  HDMICEC(InternalGPIOPin *pin, uint8_t address) : pin_(pin), address_(address) {}
+  /// device_type: the CEC device type of the logical address, for <Report Physical Address>
+  HDMICEC(InternalGPIOPin *pin, uint8_t address, uint8_t device_type)
+      : pin_(pin), address_(address), device_type_(device_type) {}
   void setup() override;
   void dump_config() override;
   void loop() override;
 
   void set_promiscuous_mode(bool promiscuous) { this->promiscuous_mode_ = promiscuous; }
   void set_monitor_mode(bool monitor_mode) { this->monitor_mode_ = monitor_mode; }
+  /// Answer "Give Physical Address" with this address and the device type of the logical address.
+  /// A lambda may change it at run time, for instance after reading it from the HDMI sink's EDID
+  void set_physical_address(uint16_t physical_address) { this->physical_address_ = physical_address; }
+  uint16_t get_physical_address() const { return this->physical_address_; }
+  uint8_t get_address() const { return this->address_; }
+#ifdef USE_HDMI_CEC_UART
+  /// Send the frame body from this UART (its TX pin on the line through a diode) instead of bit-banging it
+  void set_uart(uart::UARTComponent *uart) { this->uart_ = uart; }
+#endif
 #ifdef HDMI_CEC_MESSAGE_CALLBACK_COUNT
   /// Called with the initiator, the destination and the payload (opcode first) of every received
   /// frame; the payload is only valid during the call
@@ -119,6 +244,9 @@ class HDMICEC : public Component {
   /// For lambdas: id(cec).send(0x0, {0x44, 0x41});
   bool send(uint8_t destination, std::initializer_list<uint8_t> payload) {
     return this->send(destination, std::span<const uint8_t>(payload.begin(), payload.size()));
+  }
+  bool send(uint8_t source, uint8_t destination, std::initializer_list<uint8_t> payload) {
+    return this->send(source, destination, std::span<const uint8_t>(payload.begin(), payload.size()));
   }
 
  protected:
@@ -150,6 +278,9 @@ class HDMICEC : public Component {
   static void ack_timer_isr_s(uint alarm_num);
 #endif
 
+  /// The built-in replies to a frame directed at us that no automation claims
+  void reply_builtin_(const Frame *frame);
+
   // Transmit side, in loop()
   void transmit_message_();
   /// Keep the frame for another attempt, or drop it once the attempts are used up
@@ -159,11 +290,15 @@ class HDMICEC : public Component {
   bool send_start_bit_();
   /// Send one bit; false when a logical 1 found the line held low by another initiator
   bool send_bit_(bool bit_value);
+  /// Drive the frame after the initiator address: bit-banged, or from the UART, five UART bits
+  /// per CEC bit, while loop() goes on
+  void transmit_body_(const Frame *frame);
   ESPHOME_ALWAYS_INLINE void set_pin_input_high_() { this->isr_pin_.pin_mode(gpio::FLAG_INPUT | gpio::FLAG_PULLUP); }
   ESPHOME_ALWAYS_INLINE void set_pin_output_low_() {
     this->isr_pin_.pin_mode(gpio::FLAG_OUTPUT | gpio::FLAG_OPEN_DRAIN);
     this->isr_pin_.digital_write(false);
   }
+  void handle_received_message_(const Frame *frame);
 
   static constexpr size_t QUEUE_SIZE = 4;
   // Each queue is 70 bytes, so two single-byte fields follow each to fill the alignment gap
@@ -179,6 +314,9 @@ class HDMICEC : public Component {
 #endif
   InternalGPIOPin *pin_;
   ISRInternalGPIOPin isr_pin_;
+#ifdef USE_HDMI_CEC_UART
+  uart::UARTComponent *uart_{nullptr};
+#endif
 #ifdef USE_ESP32
   gptimer_handle_t ack_timer_{nullptr};
 #endif
@@ -192,6 +330,7 @@ class HDMICEC : public Component {
   uint32_t last_falling_edge_us_{0};       // interrupt only
   uint32_t last_attempt_us_{0};            // loop() only; a refused start bit drives no edge, so it is timed here
   uint16_t required_idle_period_{0};       // loop() only
+  uint16_t physical_address_{UNSET_PHYSICAL_ADDRESS};
 
   // Shared with the interrupt. The tally of our own frame is written by the interrupt while
   // transmitting_ is set and no end of message has passed yet; loop() reads it once eom_received_
@@ -210,9 +349,12 @@ class HDMICEC : public Component {
   bool recv_ack_queued_{false};
   bool prev_pin_level_{true};
 
-  uint8_t address_;  // logical address, 0xf when only listening
+  uint8_t address_;  // logical address, Frame::BROADCAST_ADDRESS when only listening
+  uint8_t device_type_;
   bool promiscuous_mode_{false};
   bool monitor_mode_{false};
+
+  static constexpr uint16_t UNSET_PHYSICAL_ADDRESS = 0xFFFF;  // the bus reserves this value
 };
 
 }  // namespace esphome::hdmi_cec

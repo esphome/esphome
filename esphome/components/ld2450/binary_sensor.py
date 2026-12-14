@@ -12,6 +12,7 @@ from esphome.const import (
     DEVICE_CLASS_MOTION,
     DEVICE_CLASS_OCCUPANCY,
     ENTITY_CATEGORY_DIAGNOSTIC,
+    ICON_MOTION_SENSOR,
 )
 from esphome.types import ConfigType
 
@@ -22,7 +23,6 @@ DEPENDENCIES = ["ld2450"]
 
 ICON_MEDITATION = "mdi:meditation"
 ICON_SHIELD_ACCOUNT = "mdi:shield-account"
-ICON_TARGET_ACCOUNT = "mdi:target-account"
 
 
 def _reject_filters(config: ConfigType) -> ConfigType:
@@ -47,7 +47,7 @@ CONFIG_SCHEMA = {
     cv.Optional(CONF_HAS_MOVING_TARGET): binary_sensor.binary_sensor_schema(
         device_class=DEVICE_CLASS_MOTION,
         filters=[{"settle": cv.TimePeriod(milliseconds=1000)}],
-        icon=ICON_TARGET_ACCOUNT,
+        icon=ICON_MOTION_SENSOR,
     ),
     cv.Optional(CONF_HAS_STILL_TARGET): binary_sensor.binary_sensor_schema(
         device_class=DEVICE_CLASS_OCCUPANCY,
@@ -73,11 +73,9 @@ CONFIG_SCHEMA = {
 
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_LD2450_ID])
-    binary_sensors = binary_sensor.sub_binary_sensors(config)
-    await binary_sensors(CONF_CONNECTED, hub.set_connected_binary_sensor)
-    await binary_sensors(CONF_HAS_TARGET, hub.set_target_binary_sensor)
-    await binary_sensors(CONF_HAS_MOVING_TARGET, hub.set_moving_target_binary_sensor)
-    await binary_sensors(CONF_HAS_STILL_TARGET, hub.set_still_target_binary_sensor)
+    await binary_sensor.sub_binary_sensors(config, hub=hub).each(
+        CONF_CONNECTED, CONF_HAS_TARGET, CONF_HAS_MOVING_TARGET, CONF_HAS_STILL_TARGET
+    )
     for presence_conf in config.get(CONF_POLYGON_ZONES, []):
         presence = await binary_sensor.new_binary_sensor(presence_conf)
         zone = await cg.get_variable(presence_conf[CONF_POLYGON_ZONE_ID])
