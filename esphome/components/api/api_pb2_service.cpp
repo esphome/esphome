@@ -6,6 +6,9 @@
 #ifdef USE_LOGGER
 #include "esphome/components/logger/logger.h"
 #endif
+#ifdef USE_BLUETOOTH_PROXY
+#include "esphome/components/bluetooth_proxy/bluetooth_proxy.h"
+#endif
 
 namespace esphome::api {
 
@@ -67,7 +70,9 @@ void APIConnection::read_message_(uint32_t msg_size, uint32_t msg_type, const ui
 #ifdef HAS_PROTO_MESSAGE_DUMP
       this->log_receive_message_(LOG_STR("on_disconnect_request"), msg);
 #endif
-      this->on_disconnect_request(msg);
+      DisconnectResponse resp;
+      this->on_disconnect_request(msg, resp);
+      this->send_or_fatal_(resp);
       break;
     }
     case DisconnectResponse::MESSAGE_TYPE: {
@@ -81,7 +86,8 @@ void APIConnection::read_message_(uint32_t msg_size, uint32_t msg_type, const ui
 #ifdef HAS_PROTO_MESSAGE_DUMP
       this->log_receive_message_(LOG_STR("on_ping_request"));
 #endif
-      this->on_ping_request();
+      PingResponse resp;
+      this->send_or_fatal_(resp);
       break;
     }
     case PingResponse::MESSAGE_TYPE: {
@@ -320,7 +326,7 @@ void APIConnection::read_message_(uint32_t msg_size, uint32_t msg_type, const ui
 #ifdef HAS_PROTO_MESSAGE_DUMP
       this->log_receive_message_(LOG_STR("on_bluetooth_device_request"), msg);
 #endif
-      this->on_bluetooth_device_request(msg);
+      bluetooth_proxy::global_bluetooth_proxy->bluetooth_device_request(msg);
       break;
     }
 #endif
@@ -331,7 +337,7 @@ void APIConnection::read_message_(uint32_t msg_size, uint32_t msg_type, const ui
 #ifdef HAS_PROTO_MESSAGE_DUMP
       this->log_receive_message_(LOG_STR("on_bluetooth_gatt_get_services_request"), msg);
 #endif
-      this->on_bluetooth_gatt_get_services_request(msg);
+      bluetooth_proxy::global_bluetooth_proxy->bluetooth_gatt_send_services(msg);
       break;
     }
 #endif
@@ -342,7 +348,7 @@ void APIConnection::read_message_(uint32_t msg_size, uint32_t msg_type, const ui
 #ifdef HAS_PROTO_MESSAGE_DUMP
       this->log_receive_message_(LOG_STR("on_bluetooth_gatt_read_request"), msg);
 #endif
-      this->on_bluetooth_gatt_read_request(msg);
+      bluetooth_proxy::global_bluetooth_proxy->bluetooth_gatt_read(msg);
       break;
     }
 #endif
@@ -353,7 +359,7 @@ void APIConnection::read_message_(uint32_t msg_size, uint32_t msg_type, const ui
 #ifdef HAS_PROTO_MESSAGE_DUMP
       this->log_receive_message_(LOG_STR("on_bluetooth_gatt_write_request"), msg);
 #endif
-      this->on_bluetooth_gatt_write_request(msg);
+      bluetooth_proxy::global_bluetooth_proxy->bluetooth_gatt_write(msg);
       break;
     }
 #endif
@@ -364,7 +370,7 @@ void APIConnection::read_message_(uint32_t msg_size, uint32_t msg_type, const ui
 #ifdef HAS_PROTO_MESSAGE_DUMP
       this->log_receive_message_(LOG_STR("on_bluetooth_gatt_read_descriptor_request"), msg);
 #endif
-      this->on_bluetooth_gatt_read_descriptor_request(msg);
+      bluetooth_proxy::global_bluetooth_proxy->bluetooth_gatt_read_descriptor(msg);
       break;
     }
 #endif
@@ -375,7 +381,7 @@ void APIConnection::read_message_(uint32_t msg_size, uint32_t msg_type, const ui
 #ifdef HAS_PROTO_MESSAGE_DUMP
       this->log_receive_message_(LOG_STR("on_bluetooth_gatt_write_descriptor_request"), msg);
 #endif
-      this->on_bluetooth_gatt_write_descriptor_request(msg);
+      bluetooth_proxy::global_bluetooth_proxy->bluetooth_gatt_write_descriptor(msg);
       break;
     }
 #endif
@@ -386,7 +392,7 @@ void APIConnection::read_message_(uint32_t msg_size, uint32_t msg_type, const ui
 #ifdef HAS_PROTO_MESSAGE_DUMP
       this->log_receive_message_(LOG_STR("on_bluetooth_gatt_notify_request"), msg);
 #endif
-      this->on_bluetooth_gatt_notify_request(msg);
+      bluetooth_proxy::global_bluetooth_proxy->bluetooth_gatt_notify(msg);
       break;
     }
 #endif
@@ -580,7 +586,9 @@ void APIConnection::read_message_(uint32_t msg_size, uint32_t msg_type, const ui
 #ifdef HAS_PROTO_MESSAGE_DUMP
       this->log_receive_message_(LOG_STR("on_noise_encryption_set_key_request"), msg);
 #endif
-      this->on_noise_encryption_set_key_request(msg);
+      NoiseEncryptionSetKeyResponse resp;
+      this->on_noise_encryption_set_key_request(msg, resp);
+      this->send_or_fatal_(resp);
       break;
     }
 #endif
@@ -712,7 +720,7 @@ void APIConnection::read_message_(uint32_t msg_size, uint32_t msg_type, const ui
 #ifdef HAS_PROTO_MESSAGE_DUMP
       this->log_receive_message_(LOG_STR("on_bluetooth_set_connection_params_request"), msg);
 #endif
-      this->on_bluetooth_set_connection_params_request(msg);
+      bluetooth_proxy::global_bluetooth_proxy->bluetooth_set_connection_params(msg);
       break;
     }
 #endif
@@ -748,7 +756,9 @@ void APIConnection::read_message_(uint32_t msg_size, uint32_t msg_type, const ui
 #ifdef HAS_PROTO_MESSAGE_DUMP
       this->log_receive_message_(LOG_STR("on_device_wizard_request"));
 #endif
-      this->on_device_wizard_request();
+      DeviceWizardResponse resp;
+      this->on_device_wizard_request(resp);
+      this->send_or_fatal_(resp);
       break;
     }
 #endif
