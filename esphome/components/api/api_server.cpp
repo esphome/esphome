@@ -784,7 +784,7 @@ void APIConnection::send_shutdown_disconnect_() {
   // Queued states first: Home Assistant mishandles states after DisconnectRequest (#22610).
   // Not with deep sleep: its entities stay available, and the disconnect must not wait on a slow link
   this->flags_.state_subscription = false;
-  this->destroy_active_iterator_();
+  this->active_iterator_ = ActiveIterator::NONE;
   // process_batch_ first flushes any overflow without blocking; stop once the queue stops shrinking
   for (size_t left = this->deferred_batch_.size(); left != 0;) {
     this->process_batch_();
