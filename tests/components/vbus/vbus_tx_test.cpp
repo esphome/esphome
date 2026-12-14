@@ -124,7 +124,7 @@ class VBusTransmitTest : public ::testing::Test {
   void SetUp() override {
     this->bus_.set_uart_parent(&this->uart_);
     this->bus_.set_transmitter(&this->tx_);
-    this->tx_.set_destination(0x2211);
+    this->tx_.set_grant_source(0x2211);
     this->tx_.add_on_bus_grant_callback([this](uint32_t grant_id) {
       ++this->grants_;
       this->grant_id_ = grant_id;
@@ -171,7 +171,7 @@ TEST_F(VBusTransmitTest, SingleRequestKeepsItsPayloadUntilItsOwnGrant) {
   VBusTransmitter other_tx(&other_bus);
   other_bus.set_uart_parent(&other_uart);
   other_bus.set_transmitter(&other_tx);
-  other_tx.set_destination(0x2211);
+  other_tx.set_grant_source(0x2211);
   auto cycle_both = [this, &other_bus, &other_tx] {
     this->cycle_();
     LoopBlockingGuard guard{nullptr, nullptr, this->now_};
@@ -210,6 +210,75 @@ TEST_F(VBusTransmitTest, SingleRequestKeepsItsPayloadUntilItsOwnGrant) {
   EXPECT_EQ(this->uart_.writes.size(), 2u);
   EXPECT_TRUE(this->bus_.can_request_bus());
   EXPECT_TRUE(other_bus.can_request_bus());
+}
+
+TEST_F(VBusTransmitTest, ExplicitPeerRepliesButGrantReturnsToItsOwner) {
+  static unsigned responses;
+  responses = 0;
+  auto reply = +[](const uint16_t &command, const uint16_t &source, const uint16_t &id, const uint32_t &value) {
+    ++responses;
+    EXPECT_EQ(command, 0x0100);
+    EXPECT_EQ(source, 0x3311);
+    EXPECT_EQ(id, 2);
+    EXPECT_EQ(value, 123u);
+  };
+  this->tx_.set_grant_source(0);
+  ASSERT_TRUE(this->bus_.request_datagram(0x0300, 2, 0, true, 0x3311, reply));
+  this->feed_(wire_datagram());
+  this->advance_(100);
+  auto request = wire_datagram(0x0300, 0x0020, 0x3311, 2);
+  ASSERT_EQ(this->uart_.writes.size(), 1u);
+  EXPECT_EQ(this->uart_.writes.front(), request);
+  this->feed_(request);
+  this->advance_(25);
+  this->feed_(wire_datagram(0x0100, 0x3311, 0x0020, 3, 123));
+  EXPECT_EQ(responses, 0u);
+  this->feed_(wire_datagram(0x0100, 0x3311, 0x0020, 2, 123));
+  EXPECT_EQ(responses, 1u);
+  auto release = wire_datagram(0x0600, 0x0020, 0x2211);
+  ASSERT_EQ(this->uart_.writes, (std::vector{request, release}));
+  ASSERT_TRUE(this->bus_.request_datagram(0x0300, 7, 0));
+  this->feed_(release);
+  this->advance_(25);
+  this->feed_(wire_datagram(0x0500, 0x4411));
+  this->advance_(100);
+  ASSERT_EQ(this->uart_.writes.size(), 3u);
+  EXPECT_EQ(this->uart_.writes.back(), wire_datagram(0x0300, 0x0020, 0x4411, 7));
+}
+
+TEST_F(VBusTransmitTest, RequestErrorsReachOnlyTheirOwnHandlerOnce) {
+  static std::vector<std::string> errors;
+  errors.clear();
+  auto first = +[](const char *const &why) { errors.emplace_back(std::string("first:") + why); };
+  auto second = +[](const char *const &why) { errors.emplace_back(std::string("second:") + why); };
+  ASSERT_TRUE(this->bus_.request_datagram(0x0300, 1, 0, true, {}, nullptr, first));
+  EXPECT_FALSE(this->bus_.request_datagram(0x0300, 2, 0, true, {}, nullptr, second));
+  this->advance_(10010);
+  EXPECT_FALSE(this->bus_.request_datagram(0x0300, 2, 0, true, 0, nullptr, second));
+  ASSERT_TRUE(this->bus_.request_datagram(0x0300, 2, 0, true, {}, nullptr, second));
+  this->feed_(wire_datagram());
+  this->advance_(505);
+  this->feed_(wire_datagram(0x0100, 0x2211, 0x0020, 2, 123));
+  ASSERT_TRUE(this->bus_.request_datagram(0x0300, 1, 0, true, {}, nullptr, first));
+  this->tx_.on_shutdown();
+  this->cycle_();
+  this->tx_.on_shutdown();
+  EXPECT_EQ(errors, (std::vector<std::string>{"second:busy", "first:grant_timeout", "second:invalid_request",
+                                              "second:reply_timeout", "first:stopped"}));
+}
+
+TEST_F(VBusTransmitTest, ShutdownPreservesPendingError) {
+  static unsigned reports;
+  reports = 0;
+  auto report = +[](const char *const &reason) {
+    EXPECT_STREQ(reason, "grant_timeout");
+    ++reports;
+  };
+  ASSERT_TRUE(this->bus_.request_datagram(0x0300, 1, 0, true, {}, nullptr, report));
+  this->advance_(10000);  // The timeout is queued for the next TX loop.
+  ASSERT_EQ(reports, 0u);
+  this->tx_.on_shutdown();
+  EXPECT_EQ(reports, 1u);
 }
 
 TEST_F(VBusTransmitTest, ExpiredRequestCannotTransmitOnALaterGrant) {
@@ -845,8 +914,17 @@ TEST_F(VBusTransactionTest, ExpiredStandaloneRequestCannotBeReplacedBeforeItsRes
   ASSERT_TRUE(this->bus_.request_read_value(2));
   EXPECT_FALSE(this->bus_.request_write_value(3, 123));
   this->advance_(10010);  // Drive the transport before the transaction component gets its next loop.
-  EXPECT_FALSE(this->bus_.request_datagram(0x0300, 4, 0));
+  EXPECT_FALSE(this->bus_.can_request_bus());
+  static unsigned errors;
+  errors = 0;
+  auto on_error = +[](const char *const &reason) {
+    EXPECT_STREQ(reason, "busy");
+    ++errors;
+  };
+  EXPECT_FALSE(this->bus_.request_datagram(0x0300, 4, 0, true, {}, nullptr, on_error));
   this->step_();
+  EXPECT_EQ(errors, 1u);
+  EXPECT_TRUE(this->bus_.can_request_bus());
   ASSERT_EQ(this->results_.size(), 1u);
   EXPECT_EQ(this->results_[0].status, TransactionStatus::TRANSACTION_STATUS_BUS_LOST);
   EXPECT_EQ(this->results_[0].value_id, 2);
@@ -1085,7 +1163,7 @@ TEST_F(VBusTransactionTest, RawDatagramRejectionWarnsWithoutDisturbingAnActiveTr
   ASSERT_TRUE(this->transactions_.read_value(this->grant_id_, 2));
   const size_t sent = this->uart_.writes.size();
   EXPECT_FALSE(this->bus_.request_datagram(0x0300, 3, 0));
-  EXPECT_EQ(logs.count("Datagram not sent: transaction in progress"), 1u);
+  EXPECT_EQ(logs.count("Manual request rejected: transaction in progress"), 1u);
   EXPECT_EQ(this->uart_.writes.size(), sent);
   EXPECT_TRUE(this->transactions_.is_busy());
   EXPECT_TRUE(this->results_.empty());
@@ -1099,6 +1177,7 @@ TEST_F(VBusTransactionTest, RawDatagramRejectionWarnsWithoutDisturbingAnActiveTr
 #endif
 
 TEST_F(VBusTransactionTest, RejectedRequestsDoNotAllocateAnOperationOrPublishAResult) {
+  EXPECT_FALSE(this->bus_.request_write_value(2, 123, 0x0300));  // A templated command must still be a write.
   EXPECT_FALSE(this->transactions_.read_value(0, 2));
   this->acquire_();
   EXPECT_FALSE(this->transactions_.read_value(this->grant_id_ + 1, 2));
@@ -1155,7 +1234,7 @@ TEST_F(VBusTransactionTest, TwoManagersDoNotSharePendingRequestsOrResults) {
   other_bus.set_uart_parent(&other_uart);
   other_bus.set_transmitter(&other_tx);
   other_bus.set_transactions(&other_manager);
-  other_tx.set_destination(0x2211);
+  other_tx.set_grant_source(0x2211);
   other_manager.setup();
   this->acquire_();
   ASSERT_TRUE(this->transactions_.read_value(this->grant_id_, 2));
@@ -1187,10 +1266,14 @@ TEST_F(VBusTransactionTest, TimeoutsAndSuccessfulRepliesWorkAcrossClockRollover)
 }
 
 TEST_F(VBusTransactionTest, FragmentedReplyPreservesThePendingRead) {
-  this->acquire_();
-  ASSERT_TRUE(this->transactions_.read_value(this->grant_id_, 2));
-  this->step_(25);
-  const auto reply = wire_datagram(0x0100, 0x2211, 0x0020, 2, 0x89abcdef);
+  this->tx_.set_grant_source(0);  // With no filter, the controller that granted the bus must reply.
+  this->transactions_.enable_standalone();
+  ASSERT_TRUE(this->bus_.request_read_value(2));
+  this->receive_(wire_datagram(0x0500, 0x3311));
+  this->step_(125);
+  ASSERT_EQ(this->uart_.writes.size(), 1u);
+  EXPECT_EQ(this->uart_.writes[0], wire_datagram(0x0300, 0x0020, 0x3311, 2));
+  const auto reply = wire_datagram(0x0100, 0x3311, 0x0020, 2, 0x89abcdef);
   this->receive_({reply.begin(), reply.begin() + 7});
   EXPECT_TRUE(this->results_.empty());
   this->step_(10);
@@ -1339,6 +1422,7 @@ TEST_F(VBusPollingTest, GrantTimeoutCallbacksCanRequeueReadsAndWrites) {
       [this](uint32_t, uint16_t command, uint16_t id, uint32_t, TransactionStatus status) {
         if (command == 0x0300 && id == 1 && status == TransactionStatus::TRANSACTION_STATUS_TIMEOUT) {
           EXPECT_TRUE(this->bus_.queue_read(1));
+          EXPECT_TRUE(this->bus_.queue_read(2));  // Also requeue a value whose old timeout has yet to be delivered.
           EXPECT_TRUE(this->bus_.queue_write(9, 99));
         }
       });
@@ -1350,7 +1434,9 @@ TEST_F(VBusPollingTest, GrantTimeoutCallbacksCanRequeueReadsAndWrites) {
   this->answer_(9, 99);
   EXPECT_EQ(this->last_(), wire_datagram(0x0300, 0x0020, 0x2211, 1));
   this->answer_(1, 10);
-  EXPECT_EQ(this->queue_results_.size(), 6u);
+  EXPECT_EQ(this->last_(), wire_datagram(0x0300, 0x0020, 0x2211, 2));
+  this->answer_(2, 20);
+  EXPECT_EQ(this->queue_results_.size(), 7u);
   EXPECT_EQ(this->values_.size(), 2u);
 }
 
@@ -1533,6 +1619,8 @@ TEST_F(VBusPollingTest, RawCallbacksAndRxOnlyHubRemainAvailableButManualTxIsReje
 #endif
   unsigned raw = 0;
   this->bus_.add_on_datagram_callback([&raw](uint16_t, uint16_t, uint16_t, uint16_t, uint32_t) { ++raw; });
+  EXPECT_TRUE(this->tx_.can_request_bus());
+  EXPECT_FALSE(this->bus_.can_request_bus());  // The queue owns this hub even between grants.
   EXPECT_FALSE(this->bus_.request_read_value(1));
   EXPECT_FALSE(this->bus_.request_write_value(1, 1));
   EXPECT_FALSE(this->bus_.request_datagram(0x0300, 1, 0));
@@ -2211,6 +2299,15 @@ TEST_F(CSPlusOfflineTest, IntentionalSuspensionRateLimitingAndShutdownDoNotSetOf
 #endif
 
 TEST_F(CSPlusControllerTest, ControlledPollerDoesNotStartGenericInitialOrResumeRefreshes) {
+#ifdef USE_LOGGER
+  VBusLogCapture logs;
+#endif
+  EXPECT_FALSE(this->bus_.can_request_bus());
+  EXPECT_FALSE(this->bus_.queue_read(48));
+  EXPECT_FALSE(this->bus_.queue_write(48, 60));
+#ifdef USE_LOGGER
+  EXPECT_EQ(logs.count("Queue action requires a hub with generic polling"), 2u);
+#endif
   this->owned_polling_.update();
   this->tick_(1000);
   EXPECT_TRUE(this->uart_.writes.empty());
@@ -2259,6 +2356,12 @@ TEST_F(CSPlusControllerTest, ReadsAuthoritativeContextBeforeFlagsAndWaitsForResu
   EXPECT_EQ(value, 0);
   ASSERT_TRUE(this->controller_.get_value(2, value));
   EXPECT_EQ(value, 62);
+  std::vector<uint8_t> invalid_clock(40);
+  invalid_clock[32] = 111;
+  invalid_clock[22] = invalid_clock[23] = 0xff;
+  this->controller_.on_message(0x0100, 0x2211, 0x0010, invalid_clock);
+  ASSERT_TRUE(this->controller_.get_value(2, value));
+  EXPECT_EQ(value, 62);  // An invalid broadcast must not replace the last valid clock.
   EXPECT_EQ(this->snapshots_, 1u);
 }
 
@@ -2751,6 +2854,12 @@ TEST_F(CSPlusSettingWriteTest, ExplicitArmingExpiresAndIsConsumedByOnlyOneAccept
   this->tick_(60000);
   this->message_();
   EXPECT_FALSE(this->controller_.writes_armed());
+  this->controller_.update();
+  this->now_ -= 60000;  // A full clock wrap brings the original arming timestamp back into range.
+  this->tick_();
+  EXPECT_FALSE(this->controller_.writes_armed());
+  this->now_ += 60000;
+  this->tick_();
   EXPECT_FALSE(this->controller_.request_setting(48, 60));
   this->controller_.arm_writes(true);
   EXPECT_TRUE(this->controller_.request_setting(48, 60));
@@ -3230,6 +3339,16 @@ TEST_F(CSPlusSelectTest, InvalidPublicIndexAndUnknownLabelCannotReachTheWriteCon
   auto bad_label = this->language_.make_call();
   bad_label.set_option("Unknown language");
   bad_label.perform();
+  // An option advertised by the API must still map to a controller value.
+  static constexpr const char *OPTIONS[] = {"German", "Unmapped"};
+  this->language_.traits.set_options_static(OPTIONS, 2);
+#ifdef USE_LOGGER
+  VBusLogCapture logs;
+#endif
+  this->language_.make_call().set_index(1).perform();
+#ifdef USE_LOGGER
+  EXPECT_EQ(logs.count("Setting 55 option has no matching controller value"), 1u);
+#endif
   this->flush_();
   EXPECT_EQ(this->language_.current_option(), "German");
   EXPECT_EQ(this->language_updates_, 1u);

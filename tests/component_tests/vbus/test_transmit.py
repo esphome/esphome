@@ -46,13 +46,13 @@ def test_one_way_datagram_can_disable_reply_waiting() -> None:
 
 def test_transmit_requires_distinct_addresses() -> None:
     with pytest.raises(cv.Invalid, match="must differ"):
-        vbus.TRANSMIT_SCHEMA({"source": 0x20, "destination": 0x20})
+        vbus.TRANSMIT_SCHEMA({"source": 0x20, "grant_source": 0x20})
 
 
 @pytest.mark.parametrize("duration", ["0ms", "199ms", "1001ms"])
 def test_invalid_lease_duration(duration: str) -> None:
     with pytest.raises(cv.Invalid):
-        vbus.TRANSMIT_SCHEMA({"destination": 0x2211, "lease_duration": duration})
+        vbus.TRANSMIT_SCHEMA({"lease_duration": duration})
 
 
 def test_transmit_codegen(
@@ -84,30 +84,30 @@ def test_rx_only_does_not_generate_transmit(
     [
         (
             "rx_pin: GPIO13\n  tx_pin: GPIO12\n  debug: {dummy_receiver: false}",
-            "transmit:\n    destination: 0x2211",
+            "transmit: {}",
             None,
         ),
         (
             "rx_pin: GPIO13\n  tx_pin: GPIO12\n  debug: {dummy_receiver: true}",
-            "transmit:\n    destination: 0x2211",
+            "transmit: {}",
             "dummy_receiver",
         ),
-        ("rx_pin: GPIO13", "transmit:\n    destination: 0x2211", "declare a tx_pin"),
-        ("tx_pin: GPIO12", "transmit:\n    destination: 0x2211", "declare a rx_pin"),
+        ("rx_pin: GPIO13", "transmit: {}", "declare a tx_pin"),
+        ("tx_pin: GPIO12", "transmit: {}", "declare a rx_pin"),
         ("rx_pin: GPIO13", "", "require transmit"),
         (
             "rx_pin: GPIO13\n  tx_pin: GPIO12\n  parity: EVEN",
-            "transmit:\n    destination: 0x2211",
+            "transmit: {}",
             "requires parity NONE",
         ),
         (
             "rx_pin: GPIO13\n  tx_pin: GPIO12\n  stop_bits: 2",
-            "transmit:\n    destination: 0x2211",
+            "transmit: {}",
             "requires 1 stop bits",
         ),
         (
             "rx_pin: GPIO13\n  tx_pin: GPIO12\n  data_bits: 7",
-            "transmit:\n    destination: 0x2211",
+            "transmit: {}",
             "requires 8 data bits",
         ),
     ],
@@ -181,7 +181,7 @@ def test_transmit_timing(
         "uart:\n  id: wire\n  rx_pin: GPIO16\n  tx_pin: GPIO17\n  baud_rate: 9600\n"
         + (f"  rx_full_threshold: {threshold}\n" if threshold else "")
         + f"vbus:\n  uart_id: {uart_id}\n"
-        + ("  transmit:\n    destination: 0x2211\n" if transmit else ""),
+        + ("  transmit: {}\n" if transmit else ""),
         encoding="utf-8",
     )
     CORE.config_path = path
@@ -217,8 +217,7 @@ def test_transmit_uart_ownership(
         "esphome:\n  name: vbus-ownership\nesp8266:\n  board: d1_mini\n"
         f"logger:\n  baud_rate: {logger_baud}\n"
         "uart:\n  id: wire\n  baud_rate: 9600\n  tx_pin: GPIO1\n  rx_pin: GPIO3\n"
-        "vbus:\n  - id: bus\n    uart_id: wire\n    transmit: {destination: 0x2211}\n"
-        + extra,
+        "vbus:\n  - id: bus\n    uart_id: wire\n    transmit: {}\n" + extra,
         encoding="utf-8",
     )
     CORE.config_path = path

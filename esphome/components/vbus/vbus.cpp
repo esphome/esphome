@@ -20,16 +20,27 @@ void VBus::dump_config() {
 }
 
 #ifdef USE_VBUS_SEND_ACTION
-bool VBus::request_datagram(uint16_t command, uint16_t value_id, uint32_t value, bool expect_reply) {
-  if (!this->manual_tx_allowed_())
-    return false;
-#ifdef USE_VBUS_TRANSACTIONS
-  if (this->transactions_ != nullptr && this->transactions_->is_busy()) {
-    ESP_LOGW(TAG, "Datagram not sent: transaction in progress");
+bool VBus::request_datagram(uint16_t command, uint16_t value_id, uint32_t value, bool expect_reply,
+                            std::optional<uint16_t> destination, DatagramResponseHandler response,
+                            DatagramErrorHandler error) {
+  if (!this->manual_tx_allowed_()) {
+    if (error != nullptr)
+      error("busy");
     return false;
   }
+  return this->transmitter_ != nullptr &&
+         this->transmitter_->request_datagram(command, value_id, value, expect_reply, destination, response, error);
+}
 #endif
-  return this->transmitter_ != nullptr && this->transmitter_->request_datagram(command, value_id, value, expect_reply);
+
+#ifdef USE_VBUS_TRANSACTION_ACTION
+bool VBus::request_write_value(uint16_t value_id, uint32_t value, uint16_t command) {
+  if (command != 0x0200 && command != 0x0400) {
+    ESP_LOGW(TAG, "Transaction rejected: unsupported write command");
+    return false;
+  }
+  return this->manual_tx_allowed_() && this->transactions_ != nullptr &&
+         this->transactions_->request_value(command, value_id, value);
 }
 #endif
 
@@ -41,6 +52,22 @@ bool VBus::manual_tx_allowed_() const {
     return false;
   }
 #endif
+#ifdef USE_VBUS_TRANSACTIONS
+  if (this->transaction_pending_()) {
+    ESP_LOGW(TAG, "Manual request rejected: transaction in progress");
+    return false;
+  }
+#endif
+  return true;
+}
+#endif
+
+#ifdef USE_VBUS_POLLING
+bool VBus::manual_queue_allowed_() const {
+  if (this->polling_ == nullptr || !this->polling_->accepts_manual_requests()) {
+    ESP_LOGW(TAG, "Queue action requires a hub with generic polling");
+    return false;
+  }
   return true;
 }
 #endif

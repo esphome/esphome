@@ -1,6 +1,6 @@
+from esphome import loader
 import esphome.codegen as cg
 from esphome.components.logger import request_log_listener
-from esphome.loader import FileResource
 from esphome.types import ConfigType
 from tests.testing_helpers import ComponentManifestOverride
 
@@ -38,16 +38,17 @@ def override_manifest(manifest: ComponentManifestOverride) -> None:
         "text_sensor",
         "datetime",
     ]
+    package = "esphome.components.vbus"
     manifest.add_resources(
-        FileResource("esphome.components.vbus", "binary_sensor/vbus_binary_sensor.h"),
-        FileResource("esphome.components.vbus", "binary_sensor/vbus_binary_sensor.cpp"),
-        FileResource("esphome.components.vbus", "text_sensor/vbus_text_sensor.h"),
-        FileResource("esphome.components.vbus", "sensor/vbus_sensor.h"),
-        FileResource("esphome.components.vbus", "sensor/vbus_sensor.cpp"),
-        FileResource("esphome.components.vbus", "number/vbus_number.h"),
-        FileResource("esphome.components.vbus", "number/vbus_number.cpp"),
-        FileResource("esphome.components.vbus", "select/vbus_select.h"),
-        FileResource("esphome.components.vbus", "select/vbus_select.cpp"),
-        FileResource("esphome.components.vbus", "datetime/vbus_time.h"),
-        FileResource("esphome.components.vbus", "datetime/vbus_time.cpp"),
+        loader.FileResource(package, "binary_sensor/vbus_binary_sensor.h"),
+        loader.FileResource(package, "binary_sensor/vbus_binary_sensor.cpp"),
+        loader.FileResource(package, "text_sensor/vbus_text_sensor.h"),
+        loader.FileResource(package, "sensor/vbus_sensor.h"),
+        loader.FileResource(package, "sensor/vbus_sensor.cpp"),
+        loader.FileResource(package, "number/vbus_number.h"),
+        loader.FileResource(package, "number/vbus_number.cpp"),
+        loader.FileResource(package, "select/vbus_select.h"),
+        loader.FileResource(package, "select/vbus_select.cpp"),
+        loader.FileResource(package, "datetime/vbus_time.h"),
+        loader.FileResource(package, "datetime/vbus_time.cpp"),
     )
