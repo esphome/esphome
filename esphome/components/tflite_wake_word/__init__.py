@@ -19,8 +19,8 @@ from esphome import automation, external_files, git
 from esphome.bundle import add_bundle_file
 import esphome.codegen as cg
 from esphome.components import esp32, microphone, ota, psram
+from esphome.components.const import CONF_ON_WAKE_WORD_DETECTED
 from esphome.components.http_request import validate_url
-from esphome.components.micro_wake_word import CONF_ON_WAKE_WORD_DETECTED
 from esphome.components.tflite_audio import (
     CONF_ENGINE_ID,
     CONF_INFERENCE_INTERVAL,

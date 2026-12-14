@@ -70,6 +70,7 @@ void TFLiteWakeWord::start() {
   }
   ESP_LOGD(TAG, "Starting wake word detection");
   this->want_running_ = true;
+  this->enable_loop();
 }
 
 void TFLiteWakeWord::stop() {
@@ -90,7 +91,7 @@ bool TFLiteWakeWord::is_running() const {
 }
 
 // Enabling, disabling, start() and stop() only record what is wanted. The detectors follow here, on the main loop,
-// and the engine loads or unloads their models on its task.
+// and the engine loads or unloads their models on its task. The loop runs only while detection is wanted.
 void TFLiteWakeWord::loop() {
   this->sync_detectors_();
   // A detector that failed stopped itself. Every model waits for the voice activity model, so any failure ends this
@@ -103,6 +104,9 @@ void TFLiteWakeWord::loop() {
     this->stop();
     this->sync_detectors_();
   }
+  // Nothing to follow once the detectors have been told to stop; start() enables it again.
+  if (!this->want_running_)
+    this->disable_loop();
 }
 
 void TFLiteWakeWord::sync_detectors_() {
