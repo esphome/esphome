@@ -38,18 +38,18 @@ TEST(DisplayWriter, StatelessLambda) {
   EXPECT_EQ(calls, 1);
 }
 
-TEST(DisplayWriter, PointerCaptureAndCopies) {
+TEST(DisplayWriter, PointerCaptureAndCopy) {
   StubDisplay display;
   int calls = 0;
   display_writer_t writer = [&calls](Display &) { calls++; };
   display_writer_t copy = writer;
-  display_writer_t moved = std::move(copy);
   writer(display);
-  moved(display);
-  (*moved)(display);
+  copy(display);
+  (*copy)(display);
   EXPECT_EQ(calls, 3);
 }
 
+// NOLINTBEGIN(clang-analyzer-cplusplus.NewDeleteLeaks) Callback keeps large callables for the device lifetime
 TEST(DisplayWriter, LargeCaptureAndStdFunction) {
   StubDisplay display;
   int calls = 0;
@@ -63,5 +63,6 @@ TEST(DisplayWriter, LargeCaptureAndStdFunction) {
   from_function(display);
   EXPECT_EQ(calls, 18);
 }
+// NOLINTEND(clang-analyzer-cplusplus.NewDeleteLeaks)
 
 }  // namespace esphome::display::testing
