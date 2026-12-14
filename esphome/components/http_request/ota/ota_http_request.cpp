@@ -50,7 +50,7 @@ void OtaHttpRequestComponent::flash() {
     ESP_LOGE(TAG, "URL not set; cannot start update");
 #ifdef USE_OTA_STATE_LISTENER
     if (started)
-      this->abort_flash(ota::OTA_ERROR, OTA_BAD_URL);  // begin_flash() stopped the listeners
+      this->abort_flash(OTA_BAD_URL);  // begin_flash() stopped the listeners
 #endif
     return;
   }
