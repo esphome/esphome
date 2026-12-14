@@ -911,7 +911,6 @@ void APIServer::send_action_response_json_(uint32_t action_call_id, bool success
 #endif  // USE_API_USER_DEFINED_ACTION_RESPONSES_JSON
 #endif  // USE_API_USER_DEFINED_ACTION_RESPONSES
 
-#ifdef USE_UPDATE
 #ifdef USE_UPDATE_CLIENT_CHECK
 uint8_t APIServer::request_update_check(update::UpdateEntity *update, uint8_t asked) {
   uint8_t order = 0;
@@ -933,12 +932,10 @@ uint8_t APIServer::update_checker_order(const APIConnection *conn) const {
   }
   return order;
 }
-#endif
 
-// Remove in 2027.7.0, when only MQTT and automations keep the notes
 bool APIServer::update_summary_needed() const {
   for (const auto &client : this->active_clients()) {
-    if (!client->client_supports_api_version(1, 21))  // 1.21 clients get the notes from their own check
+    if (client->flags_.authenticated && !client->flags_.update_checks)  // a checker gets them from its own check
       return true;
   }
   return false;

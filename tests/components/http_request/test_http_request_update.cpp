@@ -442,10 +442,10 @@ TEST_F(HttpRequestUpdateClientCheckTest, RequestSentInsteadOfDownload) {
   EXPECT_TRUE(cancel_client_check(this->update_));  // the fallback waits
 }
 
-// An older client reads the notes from the device, so the request asks for them
-TEST_F(HttpRequestUpdateClientCheckTest, RequestWantsTheNotesForAnOlderClient) {
+// A client that does not check reads the notes from the device, so the request asks for them
+TEST_F(HttpRequestUpdateClientCheckTest, RequestWantsTheNotesForAClientThatDoesNotCheck) {
   this->connect();
-  this->connect(20, false);
+  this->connect(21, false);
   this->update_.update();
   EXPECT_NE(this->received(0).second.find(WANT_SUMMARY), std::string::npos);
 }
@@ -523,10 +523,10 @@ TEST_F(HttpRequestUpdateClientCheckTest, AnswerApplied) {
   EXPECT_EQ(this->http_.fetches, 0);
 }
 
-// An older client reads the notes from the device, so the answer keeps them
-TEST_F(HttpRequestUpdateClientCheckTest, AnswerKeepsNotesForAnOlderClient) {
+// A client that does not check reads the notes from the device, so the answer keeps them
+TEST_F(HttpRequestUpdateClientCheckTest, AnswerKeepsNotesForAClientThatDoesNotCheck) {
   this->connect();
-  this->connect(20, false);
+  this->connect(21, false);
   this->update_.update();
   this->answer("2099.1.0", "notes");
   EXPECT_EQ(this->update_.update_info.summary, "notes");

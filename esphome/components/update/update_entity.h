@@ -54,8 +54,8 @@ class UpdateEntity : public EntityBase {
   /// Manifest an API client is asked to check
   virtual const char *get_manifest_url() const { return nullptr; }
 #endif
-  /// Whether a check must keep the release notes: MQTT, an automation or an API client older than 1.21 reads them.
-  /// Main loop only.
+  /// Whether a check must keep the release notes: MQTT, an automation or an API client that does not check update
+  /// manifests reads them. Main loop only.
 #ifdef USE_UPDATE_SUMMARY
   static bool summary_needed() { return true; }
 #else

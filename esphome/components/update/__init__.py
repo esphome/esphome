@@ -91,7 +91,7 @@ def update_schema(
 async def setup_update_core_(var: MockObj, config: ConfigType) -> None:
     setup_device_class(config)
 
-    # API clients from 1.21 get the release notes from their own check; MQTT and automations read the copy
+    # API clients that check manifests get the release notes themselves; MQTT and automations read the copy
     on_update_available = config.get(CONF_ON_UPDATE_AVAILABLE)
     if on_update_available or "mqtt" in CORE.loaded_integrations:
         cg.add_define("USE_UPDATE_SUMMARY")

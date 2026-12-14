@@ -2823,7 +2823,8 @@ message UpdateCommandRequest {
 
 // Sent, instead of downloading manifest_url, to a client whose hello set CLIENT_FEATURE_UPDATE_CHECKS. The client
 // answers with an UpdateCheckResultRequest within 60 seconds, read from the build whose chipFamily equals
-// chip_family, with release_summary only when want_summary is set. Without an answer the device asks the next
+// chip_family, with release_summary only when want_summary is set: while MQTT, an automation or a client without
+// CLIENT_FEATURE_UPDATE_CHECKS reads the notes from the device. Without an answer the device asks the next
 // such client, and downloads the manifest once it asked them all.
 message UpdateCheckRequest {
   option (id) = 165;

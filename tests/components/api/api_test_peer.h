@@ -20,10 +20,9 @@ namespace esphome::api::testing {
 class APITestPeer {
  public:
   // A client of API version 1.minor over loopback TCP. Its far end goes to peer_fd, or is closed when that is
-  // nullptr. A client that was not started cannot send. A checker is authenticated and set
-  // CLIENT_FEATURE_UPDATE_CHECKS in its hello.
+  // nullptr. A client that was not started cannot send. A checker set CLIENT_FEATURE_UPDATE_CHECKS in its hello.
   static std::unique_ptr<APIConnection> make(APIServer &server, uint8_t minor, bool started = false,
-                                             bool checker = false, int *peer_fd = nullptr) {
+                                             bool checker = false, int *peer_fd = nullptr, bool authenticated = true) {
     int listen_fd = ::socket(AF_INET, SOCK_STREAM, 0);
     sockaddr_in addr{};
     addr.sin_family = AF_INET;
@@ -56,9 +55,9 @@ class APITestPeer {
       conn->start();
     conn->client_api_version_major_ = 1;
     conn->client_api_version_minor_ = minor;
+    conn->flags_.authenticated = authenticated;
 #ifdef USE_UPDATE_CLIENT_CHECK
     conn->flags_.update_checks = checker;
-    conn->flags_.authenticated = checker;
 #else
     (void) checker;
 #endif
@@ -67,12 +66,12 @@ class APITestPeer {
 
   // As make(), and adds the client to the server's active clients
   static APIConnection *connect(APIServer &server, uint8_t minor, bool started = false, bool checker = false,
-                                int *peer_fd = nullptr) {
+                                int *peer_fd = nullptr, bool authenticated = true) {
     if (server.api_connection_count_ >= MAX_API_CONNECTIONS) {
       ADD_FAILURE() << "more clients than MAX_API_CONNECTIONS";
       return nullptr;
     }
-    auto conn = make(server, minor, started, checker, peer_fd);
+    auto conn = make(server, minor, started, checker, peer_fd, authenticated);
     if (conn == nullptr)
       return nullptr;
     auto *raw = conn.get();

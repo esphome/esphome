@@ -208,11 +208,9 @@ class APIServer final : public Component
   ESPHOME_ALWAYS_INLINE ActiveClientsView active_clients() const {
     return {this->clients_.data(), this->clients_.data() + this->api_connection_count_};
   }
-#ifdef USE_UPDATE
-  /// True while a connected client older than 1.21 needs the update release notes from the device
-  bool update_summary_needed() const;
-#endif
 #ifdef USE_UPDATE_CLIENT_CHECK
+  /// True while an authenticated client that does not check update manifests needs the release notes from the device
+  bool update_summary_needed() const;
   /// Asks the first update checker after the first `asked` ones that takes the request to check this entity's
   /// manifest. Returns how many checkers that makes asked, or 0 when none took it.
   uint8_t request_update_check(update::UpdateEntity *update, uint8_t asked);
