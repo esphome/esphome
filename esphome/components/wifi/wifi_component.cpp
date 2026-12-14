@@ -2853,9 +2853,9 @@ void WiFiComponent::force_roam_check() {
 }
 
 void WiFiComponent::check_roaming_(uint32_t now) {
-  // Guard: not for hidden networks (may not appear in scan)
+  // Guard: not for hidden networks (may not appear in scan) or a network pinned to one BSSID
   const WiFiAP *selected = this->get_selected_sta_();
-  if (selected == nullptr || selected->get_hidden()) {
+  if (selected == nullptr || selected->get_hidden() || selected->has_bssid()) {
     this->roaming_attempts_ = ROAMING_MAX_ATTEMPTS;  // Stop checking forever
     return;
   }
