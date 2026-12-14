@@ -472,18 +472,27 @@ TEST_F(HttpRequestUpdateClientCheckTest, DownloadsWhenNoCheckerTakesIt) {
   EXPECT_EQ(this->http_.fetches, 1);
 }
 
-// The hello's feature bit makes an authenticated checker, whatever the API version
-TEST_F(HttpRequestUpdateClientCheckTest, HelloFeatureMakesAChecker) {
-  auto *plain = this->connect(false);
-  api::testing::APITestPeer::hello(*plain, 0);
+// A checker supplies the firmware URL, so the hello's feature bit counts only on an encrypted connection; this
+// build's connections are plaintext, so the device downloads itself
+TEST_F(HttpRequestUpdateClientCheckTest, HelloFeatureIgnoredWithoutEncryption) {
+  auto *client = this->connect(false);
+  api::testing::APITestPeer::hello(*client, api::CLIENT_FEATURE_UPDATE_CHECKS);
   this->update_.update();
+  EXPECT_FALSE(client_check_pending(this->update_));
   EXPECT_EQ(this->http_.fetches, 1);
-  run_scheduler();
-  auto *checker = this->connect(false);
-  api::testing::APITestPeer::hello(*checker, api::CLIENT_FEATURE_UPDATE_CHECKS);
+}
+
+// A checker that leaves while a check waits moves the ones behind it up, so the timeout asks from the first again
+TEST_F(HttpRequestUpdateClientCheckTest, TimeoutAfterACheckerLeftAsksTheRest) {
+  this->connect();
+  this->connect();
   this->update_.update();
+  EXPECT_EQ(this->received(0).first, UPDATE_CHECK_REQUEST_TYPE);
+  api::testing::APITestPeer::remove(*this->server_, 0);
+  client_check_timed_out(this->update_);
+  EXPECT_EQ(this->received(1).first, UPDATE_CHECK_REQUEST_TYPE);
   EXPECT_TRUE(client_check_pending(this->update_));
-  EXPECT_EQ(this->http_.fetches, 1);
+  EXPECT_EQ(this->http_.fetches, 0);
 }
 
 // The client's answer is applied as the device's own download would be
