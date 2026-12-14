@@ -18,12 +18,15 @@ from tests.component_tests.types import SetCoreConfigCallable
         (PlatformFramework.BK72XX_ARDUINO, socket.IMPLEMENTATION_LWIP_SOCKETS, True),
         (PlatformFramework.ESP8266_ARDUINO, socket.IMPLEMENTATION_LWIP_TCP, False),
         (PlatformFramework.HOST_NATIVE, socket.IMPLEMENTATION_BSD_SOCKETS, False),
+        # None: the platform's default implementation, as when socket is auto-loaded
+        (PlatformFramework.ESP32_IDF, None, True),
+        (PlatformFramework.ESP8266_ARDUINO, None, False),
     ],
 )
 def test_fast_select_enabled(
     set_core_config: SetCoreConfigCallable,
     platform_framework: PlatformFramework,
-    implementation: str,
+    implementation: str | None,
     expected: bool,
 ) -> None:
     # The schema's ESP32 default reads the variant
@@ -33,7 +36,9 @@ def test_fast_select_enabled(
         else None
     )
     set_core_config(platform_framework, platform_data=platform_data)
-    socket.CONFIG_SCHEMA({socket.CONF_IMPLEMENTATION: implementation})
+    socket.CONFIG_SCHEMA(
+        {} if implementation is None else {socket.CONF_IMPLEMENTATION: implementation}
+    )
     assert socket.fast_select_enabled() is expected
 
 
