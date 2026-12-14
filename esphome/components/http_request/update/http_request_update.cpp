@@ -7,6 +7,9 @@
 
 #include "esphome/components/json/json_util.h"
 #include "esphome/components/network/util.h"
+#ifdef USE_UPDATE_CLIENT_CHECK
+#include "esphome/components/api/api_server.h"
+#endif
 
 namespace esphome::http_request {
 
@@ -25,9 +28,44 @@ namespace esphome::http_request {
 ESPHOME_LOG_TAG(TAG, "http_request.update");
 
 static const size_t MAX_READ_SIZE = 256;
-static constexpr uint32_t INITIAL_CHECK_INTERVAL_ID = 0;
 static constexpr uint32_t INITIAL_CHECK_INTERVAL_MS = 10000;
 static constexpr uint8_t INITIAL_CHECK_MAX_ATTEMPTS = 6;
+#ifdef USE_UPDATE_CLIENT_CHECK
+static constexpr uint32_t CLIENT_CHECK_TIMEOUT_MS = 60000;
+#endif
+
+// Keeps the release notes, or returns true when they are dropped; "" counts as none
+static bool take_summary(std::string &dest, const char *summary, size_t len, bool keep) {
+  if (len == 0)
+    return false;
+  if (keep)
+    dest.assign(summary, len);
+  return !keep;
+}
+
+// Completes a manifest's fields: the firmware URL relative to the manifest, and this build's version
+static void finish_info(update::UpdateInfo &info, const char *source_url) {
+  if (!info.firmware_url.empty() && info.firmware_url.find("http") == std::string::npos) {
+    const size_t source_len = strlen(source_url);
+    size_t prefix_len;
+    if (info.firmware_url[0] == '/') {
+      // scheme and host, up to the first slash after "https://"
+      const char *host_end = source_len > 8 ? strchr(source_url + 8, '/') : nullptr;
+      prefix_len = host_end != nullptr ? host_end - source_url : source_len;
+    } else {
+      // directory of the manifest, up to and including its last slash
+      const char *dir_end = strrchr(source_url, '/');
+      prefix_len = dir_end != nullptr ? dir_end - source_url + 1 : 0;
+    }
+    info.firmware_url.insert(0, source_url, prefix_len);
+  }
+
+#ifdef ESPHOME_PROJECT_VERSION
+  info.current_version = ESPHOME_PROJECT_VERSION;
+#else
+  info.current_version = ESPHOME_VERSION;
+#endif
+}
 
 void HttpRequestUpdate::setup() {
   this->ota_parent_->add_state_listener(this);
@@ -100,12 +138,24 @@ void HttpRequestUpdate::update() {
     return;
   }
   this->cancel_interval(INITIAL_CHECK_INTERVAL_ID);
-#ifdef USE_ESP32
-  if (this->task_result_ != nullptr) {
+  if (this->check_running_()) {
     ESP_LOGW(TAG, "Update check already in progress");
     return;
   }
+#ifdef USE_UPDATE_CLIENT_CHECK
+  // A client reads the manifest, which saves this device the memory of an HTTPS download. Either way this
+  // replaces a fallback that is still waiting to run.
+  this->client_checker_ = api::global_api_server->request_update_check(this);
+  if (this->client_checker_ != nullptr) {
+    this->fetch_after_(CLIENT_CHECK_TIMEOUT_MS);
+    return;
+  }
+  this->cancel_timeout(CLIENT_CHECK_ID);
 #endif
+  this->fetch_();
+}
+
+void HttpRequestUpdate::fetch_() {
   // Allocated once per check; every path in the task returns via its single defer, which frees it.
   auto *result = new TaskResult();
   this->begin_check_(result);
@@ -200,12 +250,9 @@ void HttpRequestUpdate::update_task(void *params) {
             info->md5 = ota[ESPHOME_F("md5")].as<std::string>();
 
             auto summary = ota[ESPHOME_F("summary")];
-            if (summary.is<const char *>() && summary.as<const char *>()[0] != '\0') {  // "" counts as none
-              if (result->keep_summary) {
-                info->summary = summary.as<const char *>();
-              } else {
-                result->summary_dropped = true;
-              }
+            if (summary.is<const char *>()) {
+              const char *text = summary.as<const char *>();
+              result->summary_dropped = take_summary(info->summary, text, strlen(text), result->keep_summary);
             }
             if (ota[ESPHOME_F("release_url")].is<const char *>())
               info->release_url = ota[ESPHOME_F("release_url")].as<std::string>();
@@ -224,28 +271,7 @@ void HttpRequestUpdate::update_task(void *params) {
       goto defer;  // NOLINT(cppcoreguidelines-avoid-goto)
     }
 
-    // Merge source_url_ and firmware_url
-    if (!info->firmware_url.empty() && info->firmware_url.find("http") == std::string::npos) {
-      const char *source = source_url;
-      const size_t source_len = strlen(source);
-      size_t prefix_len;
-      if (info->firmware_url[0] == '/') {
-        // scheme and host, up to the first slash after "https://"
-        const char *host_end = source_len > 8 ? strchr(source + 8, '/') : nullptr;
-        prefix_len = host_end != nullptr ? host_end - source : source_len;
-      } else {
-        // directory of the manifest, up to and including its last slash
-        const char *dir_end = strrchr(source, '/');
-        prefix_len = dir_end != nullptr ? dir_end - source + 1 : 0;
-      }
-      info->firmware_url.insert(0, source, prefix_len);
-    }
-
-#ifdef ESPHOME_PROJECT_VERSION
-    info->current_version = ESPHOME_PROJECT_VERSION;
-#else
-    info->current_version = ESPHOME_VERSION;
-#endif
+    finish_info(*info, source_url);
   }
 
 defer:
@@ -271,11 +297,15 @@ void HttpRequestUpdate::apply_check_(TaskResult *result) {
     delete result;
     return;
   }
+  this->apply_info_(result->info, result->summary_dropped);
+  delete result;  // Safe: moved-from state is valid for destruction
+}
 
+void HttpRequestUpdate::apply_info_(update::UpdateInfo &info, bool summary_dropped) {
   // Determine new state on main loop (avoids extra lambda captures from task)
   bool trigger_update_available = false;
   update::UpdateState new_state;
-  if (result->info.latest_version.empty() || result->info.latest_version == result->info.current_version) {
+  if (info.latest_version.empty() || info.latest_version == info.current_version) {
     new_state = update::UPDATE_STATE_NO_UPDATE;
   } else {
     new_state = update::UPDATE_STATE_AVAILABLE;
@@ -284,12 +314,11 @@ void HttpRequestUpdate::apply_check_(TaskResult *result) {
     }
   }
 
-  this->update_info_ = std::move(result->info);
+  this->update_info_ = std::move(info);
   if (this->update_info_.summary.empty())
     std::string().swap(this->update_info_.summary);  // a move from a short string keeps the old buffer
   this->state_ = new_state;
-  this->summary_dropped_ = result->summary_dropped;
-  delete result;  // Safe: moved-from state is valid for destruction
+  this->summary_dropped_ = summary_dropped;
 
   this->status_clear_error();
   this->publish_state();
@@ -301,6 +330,32 @@ void HttpRequestUpdate::apply_check_(TaskResult *result) {
   if (this->summary_dropped() && summary_needed())
     this->update();
 }
+
+#ifdef USE_UPDATE_CLIENT_CHECK
+void HttpRequestUpdate::fetch_after_(uint32_t delay_ms) {
+  this->set_timeout(CLIENT_CHECK_ID, delay_ms, [this]() { this->fetch_without_client_(); });
+}
+
+void HttpRequestUpdate::on_client_check(api::APIConnection *client, const update::ClientCheckResult *result) {
+  if (client != this->client_checker_)
+    return;  // after the timeout, or a check this client was not asked for
+  this->client_checker_ = nullptr;
+  if (result == nullptr) {
+    this->fetch_after_(0);  // out of the API connection's handler, which may be removing it
+    return;
+  }
+  this->cancel_timeout(CLIENT_CHECK_ID);
+  update::UpdateInfo info;
+  info.latest_version = result->latest_version.str();
+  info.title = result->title.str();
+  info.firmware_url = result->firmware_url.str();
+  info.md5 = result->md5.str();
+  info.release_url = result->release_url.str();
+  bool dropped = take_summary(info.summary, result->summary.c_str(), result->summary.size(), summary_needed());
+  finish_info(info, this->source_url_);
+  this->apply_info_(info, dropped);
+}
+#endif
 
 void HttpRequestUpdate::perform(bool force) {
   if (this->state_ != update::UPDATE_STATE_AVAILABLE && !force) {
