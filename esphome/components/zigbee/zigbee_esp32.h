@@ -57,6 +57,9 @@ class ZigbeeComponent final : public Component {
   void add_cluster(uint8_t endpoint_id, uint16_t cluster_id, uint8_t role);
   void create_default_cluster(uint8_t endpoint_id, uint16_t device_id);
   bool register_device();
+#if ZIGBEE_MAX_REPORTS
+  void add_report_entity(ZigbeeReportInterface *e) { this->report_list_.push_back(e); }
+#endif
 
   template<typename T>
   void add_attr(ZigbeeAttributeInterface *attr, uint8_t endpoint_id, uint16_t cluster_id, uint8_t role,
