@@ -7,8 +7,6 @@
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 
-#include <cmath>
-
 #include "tensorflow/lite/micro/micro_allocator.h"
 #include "tensorflow/lite/micro/micro_resource_variable.h"
 
@@ -20,12 +18,6 @@ static constexpr size_t VARIABLE_ARENA_SIZE = 1024;
 static constexpr int MAX_RESOURCE_VARIABLES = 20;
 // The slices of one input are counted in 8 bits, as by micro_wake_word.
 static constexpr int MAX_SLICES = UINT8_MAX;
-
-/// Whether an 8-bit output is quantized as a probability: the raw value, offset by the lowest one of its type,
-/// counts 256ths. The softmax and sigmoid kernels produce this.
-static bool is_probability_quantization(bool is_int8, float scale, int zero_point) {
-  return std::fabs(scale - 1.0f / 256.0f) < 1e-6f && zero_point == (is_int8 ? INT8_MIN : 0);
-}
 
 void TFLiteAudio::setup() {
   TFLiteMicroHelper::setup();  // checks the model data; the load is left to the task
@@ -196,8 +188,9 @@ bool TFLiteAudio::load_streaming_model_() {
   }
   this->output_int8_ = output->type == kTfLiteInt8;
   if (!is_probability_quantization(this->output_int8_, output->params.scale, output->params.zero_point)) {
-    ESP_LOGW(TAG, "The output is not quantized as a probability (scale %f, zero point %d), so detection is unreliable",
-             output->params.scale, static_cast<int>(output->params.zero_point));
+    ESP_LOGE(TAG, "The output is not quantized as a probability (scale %f, zero point %d)", output->params.scale,
+             static_cast<int>(output->params.zero_point));
+    return false;
   }
   if (!this->input_.init(input->dims->data[1], FEATURE_COUNT, this->inference_interval_)) {
     ESP_LOGE(TAG, "Could not allocate the model's input window");

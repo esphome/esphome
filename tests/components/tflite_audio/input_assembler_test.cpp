@@ -130,4 +130,13 @@ TEST(ClassProbabilityTest, OnlyTheSelectedClassIsRead) {
   EXPECT_EQ(class_probability(unsigned_output.data(), 2), 30);
 }
 
+TEST(ProbabilityQuantizationTest, OnlyA256thScaleAtTheTypesLowestValueCounts) {
+  EXPECT_TRUE(is_probability_quantization(false, 1.0f / 256.0f, 0));
+  EXPECT_TRUE(is_probability_quantization(true, 1.0f / 256.0f, -128));
+  EXPECT_FALSE(is_probability_quantization(true, 1.0f / 256.0f, 0));
+  EXPECT_FALSE(is_probability_quantization(false, 1.0f / 256.0f, -128));
+  EXPECT_FALSE(is_probability_quantization(false, 1.0f / 255.0f, 0));
+  EXPECT_FALSE(is_probability_quantization(false, 0.0f, 0));
+}
+
 }  // namespace esphome::tflite_audio::testing
