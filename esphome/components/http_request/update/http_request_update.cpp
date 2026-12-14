@@ -387,14 +387,18 @@ void HttpRequestUpdate::apply_() {
 void HttpRequestUpdate::on_client_check(const update::ClientCheckResult &result) {
   if (this->client_check_asked_ == 0)
     return;  // already answered, or never asked
-  // The client could not check: the device downloads the manifest, out of the API connection's handler
-  if (result.latest_version.empty() || result.firmware_url.empty() || result.md5.empty()) {
+  // The client could not check: the device downloads the manifest, out of the API connection's handler, unless
+  // only the notes were asked for and the state is known
+  const bool failed = result.latest_version.empty() || result.firmware_url.empty() || result.md5.empty();
+  if (failed && !(this->client_check_asked_ & CLIENT_CHECK_NOTES_ONLY)) {
     this->client_check_asked_ = ALL_CHECKERS_ASKED;
     this->wait_for_answer_(0);
     return;
   }
   this->client_check_asked_ = 0;
   this->cancel_timeout(CLIENT_CHECK_ID);
+  if (failed)
+    return;
   auto &info = this->update_info_;
   info.latest_version.assign(result.latest_version.c_str(), result.latest_version.size());
   info.title.assign(result.title.c_str(), result.title.size());

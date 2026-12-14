@@ -642,6 +642,21 @@ TEST_F(HttpRequestUpdateClientCheckTest, NotesOnlyTimeoutDoesNotDownload) {
   EXPECT_EQ(this->update_.state, update::UPDATE_STATE_AVAILABLE);
 }
 
+// Nor does an empty answer to it: the state stays as it was
+TEST_F(HttpRequestUpdateClientCheckTest, NotesOnlyEmptyAnswerDoesNotDownload) {
+  this->connect();
+  this->update_.update();
+  this->answer("2099.1.0");
+  EXPECT_NE(this->update_.begin_client_check(1), nullptr);
+  this->answer("");
+  EXPECT_FALSE(client_check_pending(this->update_));
+  EXPECT_FALSE(cancel_client_check(this->update_));
+  run_scheduler();
+  EXPECT_EQ(this->http_.fetches, 0);
+  EXPECT_EQ(this->update_.state, update::UPDATE_STATE_AVAILABLE);
+  EXPECT_EQ(this->update_.update_info.latest_version, "2099.1.0");
+}
+
 // With update_interval: never a new checker triggers no check
 TEST_F(HttpRequestUpdateClientCheckTest, NoCheckForANewCheckerWhenNeverUpdated) {
   this->update_.set_update_interval(SCHEDULER_DONT_RUN);
