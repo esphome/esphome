@@ -3804,14 +3804,15 @@ class UpdateCommandRequest final : public CommandProtoMessage {
 #ifdef USE_UPDATE_CLIENT_CHECK
 class UpdateCheckRequest final : public ProtoMessage {
  public:
-  static constexpr uint16_t MESSAGE_TYPE = 166;
-  static constexpr uint8_t ESTIMATED_SIZE = 27;
+  static constexpr uint16_t MESSAGE_TYPE = 165;
+  static constexpr uint8_t ESTIMATED_SIZE = 29;
 #ifdef HAS_PROTO_MESSAGE_DUMP
   const LogString *message_name() const override { return LOG_STR("update_check_request"); }
 #endif
   uint32_t key{0};
   StringRef manifest_url{nullptr, 0};  // null until set, encode only
   ProgmemStringRef chip_family{};
+  bool want_summary{false};
 #ifdef USE_DEVICES
   uint32_t device_id{0};
 #endif
@@ -3829,7 +3830,7 @@ class UpdateCheckRequest final : public ProtoMessage {
 };
 class UpdateCheckResultRequest final : public ProtoDecodableMessage {
  public:
-  static constexpr uint16_t MESSAGE_TYPE = 167;
+  static constexpr uint16_t MESSAGE_TYPE = 166;
   static constexpr uint8_t ESTIMATED_SIZE = 63;
 #ifdef HAS_PROTO_MESSAGE_DUMP
   const LogString *message_name() const override { return LOG_STR("update_check_result_request"); }

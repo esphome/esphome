@@ -213,8 +213,8 @@ class APIServer final : public Component
   bool update_summary_needed() const;
 #endif
 #ifdef USE_UPDATE_CLIENT_CHECK
-  /// Asks the first client that checks update manifests and takes the request to check this entity's manifest;
-  /// false when none took it
+  /// Asks the first update checker that takes the request to check this entity's manifest. True while a checker
+  /// is connected, even when no send went through: the check's timeout then falls back to the device.
   bool request_update_check(update::UpdateEntity *update);
 #endif
 

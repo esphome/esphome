@@ -1868,6 +1868,15 @@ void APIConnection::on_update_command_request(const UpdateCommandRequest &msg) {
 }
 #endif
 #ifdef USE_UPDATE_CLIENT_CHECK
+void APIConnection::ask_update_checks_() {
+  if (!this->is_update_checker())
+    return;
+  for (auto *update : App.get_updates()) {
+    if (update->begin_client_check())
+      (void) this->send_update_check_request(update);  // unsent, the check's timeout falls back to the device
+  }
+}
+
 void APIConnection::on_update_check_result_request(const UpdateCheckResultRequest &msg) {
   ENTITY_COMMAND_GET(update::UpdateEntity, update, update)
   const update::ClientCheckResult result{msg.latest_version, msg.title,          msg.firmware_url, msg.md5,
@@ -1914,6 +1923,20 @@ void APIConnection::complete_authentication_() {
 
 // A flash string on ESP8266, a mergeable literal elsewhere; #undef after the device info reply
 #define PROGMEM_STRING_REF(s) ProgmemStringRef(ESPHOME_PSTR(s), sizeof(s) - 1)
+#ifdef USE_UPDATE_CLIENT_CHECK
+bool APIConnection::send_update_check_request(update::UpdateEntity *update) {
+  UpdateCheckRequest msg;
+  msg.key = update->get_entity_key();
+  msg.manifest_url = StringRef(update->get_manifest_url());
+  msg.chip_family = PROGMEM_STRING_REF(ESPHOME_VARIANT);
+  msg.want_summary = update::UpdateEntity::summary_needed();
+#ifdef USE_DEVICES
+  msg.device_id = update->get_device_id();
+#endif
+  return this->send_message(msg);
+}
+#endif
+
 // One flash copy for the hello and device info replies
 static ProgmemStringRef esphome_version_ref() { return PROGMEM_STRING_REF(ESPHOME_VERSION); }
 

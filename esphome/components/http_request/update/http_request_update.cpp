@@ -68,13 +68,22 @@ void HttpRequestUpdate::setup() {
       this->get_update_interval() > INITIAL_CHECK_INTERVAL_MS * INITIAL_CHECK_MAX_ATTEMPTS) {
     this->initial_check_remaining_ = INITIAL_CHECK_MAX_ATTEMPTS;
     this->set_interval(INITIAL_CHECK_INTERVAL_ID, INITIAL_CHECK_INTERVAL_MS, [this]() {
-      bool connected = network::is_connected();
-      if (--this->initial_check_remaining_ == 0 || connected) {
-        this->cancel_interval(INITIAL_CHECK_INTERVAL_ID);
-        if (connected) {
-          this->update();
-        }
+      const bool last = --this->initial_check_remaining_ == 0;
+      if (!network::is_connected()) {
+        if (last)
+          this->cancel_interval(INITIAL_CHECK_INTERVAL_ID);
+        return;
       }
+#ifdef USE_UPDATE_CLIENT_CHECK
+      // Until the last attempt only a client checks, so Home Assistant has time to connect and subscribe
+      if (!last && !this->check_running_() && !this->checked_ && !this->ask_client_())
+        return;
+      if (!last || this->check_running_() || this->checked_) {
+        this->cancel_interval(INITIAL_CHECK_INTERVAL_ID);
+        return;
+      }
+#endif
+      this->update();
     });
   }
 }
@@ -103,6 +112,11 @@ void HttpRequestUpdate::set_source_url(const char *source_url, size_t len) {
   this->release_source_url_();
   this->source_url_ = copy;
   this->source_url_owned_ = true;
+#ifdef USE_UPDATE_CLIENT_CHECK
+  // An answer would be for the old manifest
+  this->client_check_pending_ = false;
+  this->cancel_timeout(CLIENT_CHECK_ID);
+#endif
 }
 
 void HttpRequestUpdate::release_source_url_() {
@@ -138,25 +152,37 @@ void HttpRequestUpdate::update() {
     return;
   }
 #ifdef USE_UPDATE_CLIENT_CHECK
-  this->ask_or_fetch_();
-#else
-  this->fetch_();
+  if (this->ask_client_())
+    return;
 #endif
+  this->fetch_();
 }
 
 #ifdef USE_UPDATE_CLIENT_CHECK
-void HttpRequestUpdate::ask_or_fetch_() {
-  // A client reads the manifest, which saves this device the memory of an HTTPS download
-  this->client_check_pending_ = api::global_api_server->request_update_check(this);
-  if (!this->client_check_pending_) {
-    this->fetch_();
-    return;
-  }
-  // No answer, as when the client closed: ask again, a client that reconnected or another one
-  this->set_timeout(CLIENT_CHECK_ID, CLIENT_CHECK_TIMEOUT_MS, [this]() {
-    this->client_check_pending_ = false;
-    this->ask_or_fetch_();
-  });
+bool HttpRequestUpdate::ask_client_() {
+  // A client checks the manifest, which saves this device the memory of an HTTPS download. Its answer goes to the
+  // entity by key, which skips internal entities.
+  if (this->is_internal() || !api::global_api_server->request_update_check(this))
+    return false;
+  this->fall_back_after_(CLIENT_CHECK_TIMEOUT_MS);
+  return true;
+}
+
+bool HttpRequestUpdate::begin_client_check() {
+  if (this->checked_ || this->is_internal() || this->check_running_())
+    return false;
+  this->fall_back_after_(CLIENT_CHECK_TIMEOUT_MS);
+  return true;
+}
+
+void HttpRequestUpdate::fall_back_after_(uint32_t delay_ms) {
+  this->client_check_pending_ = true;
+  this->set_timeout(CLIENT_CHECK_ID, delay_ms, [this]() { this->client_check_failed_(); });
+}
+
+void HttpRequestUpdate::client_check_failed_() {
+  this->client_check_pending_ = false;
+  this->fetch_();
 }
 #endif
 
@@ -321,6 +347,9 @@ void HttpRequestUpdate::apply_() {
   if (this->update_info_.summary.empty())
     std::string().swap(this->update_info_.summary);  // a move from a short string keeps the old buffer
   this->state_ = new_state;
+#ifdef USE_UPDATE_CLIENT_CHECK
+  this->checked_ = true;
+#endif
 
   this->status_clear_error();
   this->publish_state();
@@ -334,11 +363,13 @@ void HttpRequestUpdate::apply_() {
 void HttpRequestUpdate::on_client_check(const update::ClientCheckResult &result) {
   if (!this->client_check_pending_)
     return;  // already answered, or never asked
+  // The client could not check: the device downloads the manifest, out of the API connection's handler
+  if (result.latest_version.empty() || result.firmware_url.empty() || result.md5.empty()) {
+    this->fall_back_after_(0);
+    return;
+  }
   this->client_check_pending_ = false;
   this->cancel_timeout(CLIENT_CHECK_ID);
-  // The client could not check; the state stays and the next check asks again
-  if (result.latest_version.empty())
-    return;
   auto &info = this->update_info_;
   info.latest_version.assign(result.latest_version.c_str(), result.latest_version.size());
   info.title.assign(result.title.c_str(), result.title.size());

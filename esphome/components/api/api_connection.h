@@ -253,8 +253,11 @@ class APIConnection final : public APIServerConnectionBase {
   void on_update_command_request(const UpdateCommandRequest &msg);
 #endif
 #ifdef USE_UPDATE_CLIENT_CHECK
-  void on_subscribe_update_checks_request() { this->flags_.update_checker = true; }
   void on_update_check_result_request(const UpdateCheckResultRequest &msg);
+  /// A client on 1.21 or later that subscribed to states checks update manifests for the device
+  bool is_update_checker() const { return this->flags_.state_subscription && this->client_supports_api_version(1, 21); }
+  /// Asks this client to check the entity's manifest; false when the message could not be sent
+  bool send_update_check_request(update::UpdateEntity *update);
 #endif
 
   void on_disconnect_response();
@@ -285,6 +288,9 @@ class APIConnection final : public APIServerConnectionBase {
   void on_list_entities_request() { this->begin_iterator_(ActiveIterator::LIST_ENTITIES); }
   void on_subscribe_states_request() {
     this->flags_.state_subscription = true;
+#ifdef USE_UPDATE_CLIENT_CHECK
+    this->ask_update_checks_();
+#endif
     // Start initial state iterator only if no iterator is active
     // If list_entities is running, we'll start initial_state when it completes
     if (this->active_iterator_ == ActiveIterator::NONE
@@ -431,6 +437,10 @@ class APIConnection final : public APIServerConnectionBase {
 
 #ifdef USE_API_HOMEASSISTANT_STATES
   void process_state_subscriptions_();
+#ifdef USE_UPDATE_CLIENT_CHECK
+  /// A new checker: asks it to check each update entity that has not been checked since boot
+  void ask_update_checks_();
+#endif
   bool send_state_subscription_(const char *entity_id, const char *attribute, bool once);
 #endif
 
@@ -608,10 +618,7 @@ class APIConnection final : public APIServerConnectionBase {
 #ifdef USE_SERIAL_PROXY_USB_IDENTITY
     uint8_t serial_proxy_identity_subscription : 1;
 #endif
-#ifdef USE_UPDATE_CLIENT_CHECK
-    uint8_t update_checker : 1;  // Client checks the update manifests for the device
-#endif
-  } flags_{};  // 2 bytes; 3 with four or more of the optional flags above
+  } flags_{};  // 2 bytes; 3 only with all four optional flags above
 
   // 2-byte type immediately after flags_ (one padding byte when flags_ is 3 bytes)
   uint16_t batch_message_type_{0};  // Current message type during batch encoding

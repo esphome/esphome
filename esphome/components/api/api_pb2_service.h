@@ -216,9 +216,6 @@ class APIServerConnectionBase {
 #ifdef USE_UPDATE
   void on_update_command_request(const UpdateCommandRequest &value) {};
 #endif
-#ifdef USE_UPDATE_CLIENT_CHECK
-  void on_subscribe_update_checks_request() {};
-#endif
 
 #ifdef USE_UPDATE_CLIENT_CHECK
   void on_update_check_result_request(const UpdateCheckResultRequest &value) {};

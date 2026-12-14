@@ -40,6 +40,7 @@ class HttpRequestUpdate final : public update::UpdateEntity,
   void check() override { this->update(); }
 #ifdef USE_UPDATE_CLIENT_CHECK
   void on_client_check(const update::ClientCheckResult &result) override;
+  bool begin_client_check() override;
 #endif
 
   ~HttpRequestUpdate() { this->release_source_url_(); }
@@ -79,7 +80,7 @@ class HttpRequestUpdate final : public update::UpdateEntity,
   friend class testing::HttpRequestUpdateTest;
   static constexpr uint32_t INITIAL_CHECK_INTERVAL_ID = 0;
 #ifdef USE_UPDATE_CLIENT_CHECK
-  static constexpr uint32_t CLIENT_CHECK_ID = 1;  // the answer is late: ask again
+  static constexpr uint32_t CLIENT_CHECK_ID = 1;  // no usable answer: download the manifest
 #endif
   void release_source_url_();
   // A check reads the URL it started with until it ends, on the update task or inline through an
@@ -104,13 +105,17 @@ class HttpRequestUpdate final : public update::UpdateEntity,
     return running;
   }
 #ifdef USE_UPDATE_CLIENT_CHECK
-  /// Asks a client to read the manifest, or downloads it when no client checks manifests
-  void ask_or_fetch_();
+  /// Asks a client to check the manifest; false when no client checks manifests
+  bool ask_client_();
+  /// Waits for a client's answer, and downloads the manifest after the delay unless a usable one comes
+  void fall_back_after_(uint32_t delay_ms);
+  void client_check_failed_();
 #endif
 
   bool source_url_owned_{false};  // source_url_ was copied by a run-time setter; sits in the padding above
 #ifdef USE_UPDATE_CLIENT_CHECK
-  bool client_check_pending_{false};  // a client was asked to read the manifest and has not answered
+  bool client_check_pending_{false};  // a client was asked to check the manifest and has not answered
+  bool checked_{false};               // a check succeeded since boot
 #endif
   const char *source_url_{nullptr};
 };

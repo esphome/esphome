@@ -2950,6 +2950,7 @@ const char *UpdateCheckRequest::dump_to(DumpBuffer &out) const {
   dump_field(out, ESPHOME_PSTR("key"), this->key);
   dump_field(out, ESPHOME_PSTR("manifest_url"), this->manifest_url);
   dump_progmem_string_field(out, ESPHOME_PSTR("chip_family"), this->chip_family);
+  dump_field(out, ESPHOME_PSTR("want_summary"), this->want_summary);
 #ifdef USE_DEVICES
   dump_field(out, ESPHOME_PSTR("device_id"), this->device_id);
 #endif

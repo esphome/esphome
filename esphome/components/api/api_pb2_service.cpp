@@ -791,15 +791,6 @@ void APIConnection::read_message_(uint32_t msg_size, uint32_t msg_type, const ui
     }
 #endif
 #ifdef USE_UPDATE_CLIENT_CHECK
-    case 165 /* SubscribeUpdateChecksRequest is empty */: {
-#ifdef HAS_PROTO_MESSAGE_DUMP
-      this->log_receive_message_(LOG_STR("on_subscribe_update_checks_request"));
-#endif
-      this->on_subscribe_update_checks_request();
-      break;
-    }
-#endif
-#ifdef USE_UPDATE_CLIENT_CHECK
     case UpdateCheckResultRequest::MESSAGE_TYPE: {
       UpdateCheckResultRequest msg;
       msg.decode(msg_data, msg_size);
