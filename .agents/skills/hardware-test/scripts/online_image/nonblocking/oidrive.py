@@ -192,6 +192,15 @@ def reqs_since(t: float) -> list[dict]:
     return [r for r in requests if r["t"] >= t]
 
 
+def stuck_reqs(rs: list[dict]) -> list[str]:
+    """Requests still open, or ones the server timed out on because the reader stopped."""
+    return [
+        f"{r['path']} {r['state']}"
+        for r in rs
+        if r["state"] in ("open", "err TimeoutError")
+    ]
+
+
 def leaks(rs: list[dict]) -> list[str]:
     out = []
     for r in rs:
@@ -244,12 +253,7 @@ async def case(
     others = [x[1] for x in D.since(m, r"OI[SFE] ([abc])\b") if x[2].group(1) != L[img]]
     over = gap and GAP_LIMIT_MS > 0 and bool(gaps) and max(gaps) > GAP_LIMIT_MS
     rs = reqs_since(t)
-    # still open at settle end, or the server gave up on a reader that stopped
-    stuck = [
-        f"{r['path']} {r['state']}"
-        for r in rs
-        if r["state"] in ("open", "err TimeoutError")
-    ]
+    stuck = stuck_reqs(rs)
     shown = file_for_px(fins[-1][2].group(2)) if fins else "-"
     res = {
         "case": name,
@@ -574,6 +578,10 @@ async def flow_soak() -> None:
     ):
         await asyncio.sleep(0.5)
     await asyncio.sleep(5)
+    # give the server's own body timeout time to end any request still open
+    end = time.monotonic() + 15
+    while time.monotonic() < end and any(r["state"] == "open" for r in reqs_since(t0)):
+        await asyncio.sleep(0.5)
     rs = reqs_since(t0)
     heaps = [int(x[2].group(1)) for x in D.since(m0, r"HEAP free=(\d+)")]
     bigs = [int(x[2].group(1)) for x in D.since(m0, r"HEAP free=\d+ big=(\d+)")]
@@ -595,9 +603,11 @@ async def flow_soak() -> None:
             FAILS.append(f"soak image {n}: {foreign} errors not on big.png")
     if leaks(rs):
         FAILS.append(f"soak leaks {len(leaks(rs))}")
+    if stuck := stuck_reqs(rs):
+        FAILS.append(f"soak stuck requests {len(stuck)}")
     say(
         f"soak totals: requests {len(rs)} codes { {c: sum(1 for r in rs if r['code'] == c) for c in {r['code'] for r in rs}} } "
-        f"aborted {sum(1 for r in rs if r['state'] != 'sent')} "
+        f"aborted {sum(1 for r in rs if r['state'] != 'sent') - len(stuck)} stuck {stuck} "
         f"already-being-updated {len(D.since(m0, r'Image already being updated'))} "
         f"fetching-it-next {len(D.since(m0, r'URL changed during an update'))} "
         f"download-failed {len(D.since(m0, r'OIE '))} "
