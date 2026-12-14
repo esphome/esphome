@@ -52,7 +52,7 @@ void OtaHttpRequestComponent::begin_flash() {
 void OtaHttpRequestComponent::abort_flash() {
 #ifdef USE_OTA_STATE_LISTENER
   this->started_ = false;
-  this->notify_state_(ota::OTA_ERROR, 0.0f, 0);
+  this->notify_state_(ota::OTA_ERROR, 0.0f, ota::OTA_RESPONSE_ERROR_UNKNOWN);
 #endif
 }
 
@@ -62,6 +62,10 @@ void OtaHttpRequestComponent::flash() {
 #endif
   if (this->request_ == nullptr || this->request_->url.empty()) {
     ESP_LOGE(TAG, "URL not set; cannot start update");
+#ifdef USE_OTA_STATE_LISTENER
+    if (started)
+      this->notify_state_(ota::OTA_ERROR, 0.0f, OTA_BAD_URL);  // begin_flash() stopped the listeners
+#endif
     return;
   }
 
