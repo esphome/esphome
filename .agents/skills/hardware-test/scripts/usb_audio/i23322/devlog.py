@@ -20,3 +20,11 @@ def lines(path: str) -> Iterator[tuple[datetime, str]]:
                 t += timedelta(days=1)
             prev = t
             yield t, m[2]
+
+
+def session_gaps(path: str) -> int:
+    """apilogcap.py reconnect markers: a lost session or failed connect means a log gap, maybe a reboot."""
+    return sum(
+        "APILOGCAP SESSION LOST" in text or "APILOGCAP CONNECT FAILED" in text
+        for _, text in lines(path)
+    )

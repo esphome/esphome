@@ -4,7 +4,8 @@ usage: presssum.py DEVLOG (an apilogcap.py capture of an instrument.py build)
 
 START held and applied (ms, loops, finish in batch), START dropped by a later stop, FINISH seen (state), finish
 completed, settle replays, and whether transfers were still being taken 2 to 3 s later (playback resumed).
-Exits non-zero when a press stalled, has no verdict (flowing=?) or a Held finish helper task was not created.
+Exits non-zero when a press stalled, has no verdict (flowing=?), a Held finish helper task was not created or the
+capture has an apilogcap reconnect marker (presses may be missing).
 """
 
 from pathlib import Path
@@ -12,7 +13,7 @@ import re
 import sys
 
 sys.path.insert(0, str(Path(__file__).parent))
-from devlog import lines  # noqa: E402
+from devlog import lines, session_gaps  # noqa: E402
 
 L = list(lines(sys.argv[1]))
 rows: dict[str, list[tuple[list[str], bool | None, list[str]]]] = {}
@@ -69,6 +70,10 @@ fails = [
         (stalled, "presses with playback not flowing 2-3 s later"),
         (unknown, "presses with no verdict (too few DBG samples)"),
         (no_helper, "Held finish presses whose helper task was not created"),
+        (
+            session_gaps(sys.argv[1]),
+            "APILOGCAP SESSION LOST/CONNECT FAILED markers (capture gap)",
+        ),
     )
     if n
 ]

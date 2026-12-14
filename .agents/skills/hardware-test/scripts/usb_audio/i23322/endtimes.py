@@ -1,16 +1,17 @@
 """Per stream end: time from sendspin "Stream ended" (or speaker_source IDLE) to "speaker_mixer: Stopped".
 
-usage: endtimes.py DEVLOG (an apilogcap.py capture). Settle and deferred START DBG lines are printed in between.
+usage: endtimes.py DEVLOG [N] (an apilogcap.py capture). Settle and deferred START DBG lines are printed in between.
+Fails on a capture gap (apilogcap reconnect markers), an end without Stopped, or fewer than N ends reaching Stopped.
 """
 
 from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).parent))
-from devlog import lines  # noqa: E402
+from devlog import lines, session_gaps  # noqa: E402
 
 start = None
-ends = nostop = 0
+ends = nostop = stopped = 0
 for t, text in lines(sys.argv[1]):
     if "Stream ended" in text or (
         "speaker_source_media_player" in text and "IDLE" in text
@@ -28,6 +29,7 @@ for t, text in lines(sys.argv[1]):
             f"{start:%H:%M:%S.%f} end -> mixer Stopped in {(t - start).total_seconds() * 1000:.0f} ms"
         )
         start = None
+        stopped += 1
     elif "DBG settle" in text or "deferred START" in text:
         print("   ", text[:150])
 if start is not None:
@@ -39,3 +41,9 @@ if not ends:
     sys.exit("no stream end in the capture")
 if nostop:
     sys.exit(f"{nostop} stream ends without speaker_mixer Stopped")
+if len(sys.argv) > 2 and stopped < (want := int(sys.argv[2])):
+    sys.exit(f"only {stopped} of {want} stream ends reached speaker_mixer Stopped")
+if gaps := session_gaps(sys.argv[1]):
+    sys.exit(
+        f"{gaps} APILOGCAP SESSION LOST/CONNECT FAILED markers: stream ends may be missing"
+    )
