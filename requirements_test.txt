@@ -22,4 +22,3 @@ pytest-codspeed==5.1.0
 
 # Used by the import-time regression check (.github/workflows/ci.yml → import-time job)
 importtime-waterfall==1.0.0
-# ccache slice test: triggers a full integration run
