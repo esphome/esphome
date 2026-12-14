@@ -32,12 +32,6 @@ class Sm10BitBase : public Component {
   std::array<uint16_t, 5> pwm_amounts_{};
   const uint8_t max_power_color_channels_;
   const uint8_t max_power_white_channels_;
-#ifdef USE_LIBRETINY
-  // Repeat-session progress: one frame per loop() call until the session is
-  // complete (see the comment in sm10bit_base.cpp).
-  uint8_t session_pos_{0};
-  uint8_t session_len_{0};
-#endif
 };
 
 }  // namespace esphome::sm10bit_base
