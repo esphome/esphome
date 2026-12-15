@@ -744,14 +744,14 @@ class _FakeNode:
         status: str = "okay",
         path: str = "/soc/serial@40004400",
         aliases: list[str] | None = None,
-        binding_path: str | None = None,
+        matching_compat: str | None = None,
     ) -> None:
         self.labels = labels
         self.buses = buses
         self.status = status
         self.path = path
         self.aliases = aliases or []
-        self.binding_path = binding_path
+        self.matching_compat = matching_compat
 
 
 class _FakeEdt:
@@ -778,9 +778,17 @@ def board_edt(monkeypatch: pytest.MonkeyPatch) -> Callable[..., _FakeEdt]:
         CORE.data[KEY_ZEPHYR] = {}
         edt = _FakeEdt(nodes, chosen_nodes or {})
         monkeypatch.setattr(dts_lookup, "_get_edt", lambda board: edt)
+        monkeypatch.setattr(
+            dts_lookup,
+            "zephyr_variant",
+            lambda: SimpleNamespace(compatible_watchdogs=(_WDT_COMPAT,)),
+        )
         return edt
 
     return _set
+
+
+_WDT_COMPAT: str = "st,stm32-watchdog"
 
 
 def _uart(label: str, status: str = "okay") -> _FakeNode:
@@ -849,50 +857,56 @@ def test_bus_nodes_without_a_label_warn_once(
     assert edt.scans == 1
 
 
-_WDT_BINDING: str = "/zephyr/dts/bindings/watchdog/st,stm32-window-watchdog.yaml"
-
-
 @pytest.mark.parametrize(
     ("nodes", "expected"),
     [
         # The board already aliases watchdog0 to an enabled node
-        ([_FakeNode(["wdt0"], [], aliases=["watchdog0"])], ("wdt0", True)),
-        ([_FakeNode([], [], aliases=["watchdog0"])], (None, True)),
-        # STM32 shape: a watchdog node exists, found by its binding, but nothing
-        # aliases it
         (
             [
                 _FakeNode(
-                    ["uart0"], [], binding_path="/zephyr/dts/bindings/serial/x.yaml"
-                ),
-                _FakeNode([], [], binding_path=_WDT_BINDING),
-                _FakeNode(["wwdg"], [], status="disabled", binding_path=_WDT_BINDING),
+                    ["wdt0"], [], aliases=["watchdog0"], matching_compat=_WDT_COMPAT
+                )
             ],
-            ("wwdg", False),
+            ("wdt0", True),
+        ),
+        (
+            [_FakeNode([], [], aliases=["watchdog0"], matching_compat=_WDT_COMPAT)],
+            (None, True),
+        ),
+        # A watchdog node exists, but nothing aliases it
+        (
+            [
+                _FakeNode(["uart0"], [], matching_compat="st,stm32-uart"),
+                _FakeNode([], [], matching_compat=_WDT_COMPAT),
+                _FakeNode(["iwdg"], [], status="disabled", matching_compat=_WDT_COMPAT),
+            ],
+            ("iwdg", False),
         ),
         # An alias on a disabled node doesn't count as working
         (
             [
                 _FakeNode(
-                    ["wwdg"],
+                    ["iwdg"],
                     [],
                     status="disabled",
                     aliases=["watchdog0"],
-                    binding_path=_WDT_BINDING,
+                    matching_compat=_WDT_COMPAT,
                 )
             ],
-            ("wwdg", False),
+            ("iwdg", False),
         ),
         # The board's alias wins over a guess even when its node is disabled
         (
             [
-                _FakeNode(["wdt30"], [], status="disabled", binding_path=_WDT_BINDING),
+                _FakeNode(
+                    ["wdt30"], [], status="disabled", matching_compat=_WDT_COMPAT
+                ),
                 _FakeNode(
                     ["wdt31"],
                     [],
                     status="disabled",
                     aliases=["watchdog0"],
-                    binding_path=_WDT_BINDING,
+                    matching_compat=_WDT_COMPAT,
                 ),
             ],
             ("wdt31", False),
@@ -900,8 +914,8 @@ _WDT_BINDING: str = "/zephyr/dts/bindings/watchdog/st,stm32-window-watchdog.yaml
         # Without an alias, an enabled watchdog before a disabled one listed first
         (
             [
-                _FakeNode(["wwdg"], [], status="disabled", binding_path=_WDT_BINDING),
-                _FakeNode(["iwdg"], [], binding_path=_WDT_BINDING),
+                _FakeNode(["wdt0"], [], status="disabled", matching_compat=_WDT_COMPAT),
+                _FakeNode(["iwdg"], [], matching_compat=_WDT_COMPAT),
             ],
             ("iwdg", False),
         ),
@@ -924,7 +938,7 @@ def test_watchdog_node_label(
 @pytest.mark.parametrize(
     ("others", "expected", "instead"),
     [
-        ([_FakeNode(["iwdg"], [], binding_path=_WDT_BINDING)], "iwdg", "iwdg"),
+        ([_FakeNode(["iwdg"], [], matching_compat=_WDT_COMPAT)], "iwdg", "iwdg"),
         ([], None, "no watchdog"),
     ],
 )
@@ -941,7 +955,7 @@ def test_watchdog_node_label_unlabeled_alias(
         [],
         status="disabled",
         aliases=["watchdog0"],
-        binding_path=_WDT_BINDING,
+        matching_compat=_WDT_COMPAT,
         path="/soc/watchdog@40003000",
     )
     board_edt([aliased, *others])
@@ -954,3 +968,58 @@ def test_watchdog_node_label_unlabeled_alias(
         f"which is disabled and has no label to enable it by; using {instead} instead"
     )
     assert [r.getMessage() for r in caplog.records] == [message]
+
+
+@pytest.mark.parametrize(
+    ("wwdg", "iwdg", "expected", "warnings"),
+    [
+        # The fallback skips the unlisted one
+        (("disabled", []), ("disabled", []), ("iwdg", False), []),
+        # An alias to an unlisted one counts as no alias (nucleo_f401re)
+        (
+            ("okay", ["watchdog0"]),
+            ("disabled", []),
+            ("iwdg", False),
+            [
+                (
+                    "Board 'nucleo_c5a3zg': its watchdog0 alias names "
+                    "/soc/watchdog@40002c00, which is st,stm32-window-watchdog, not "
+                    "in the variant's compatible_watchdogs; using iwdg instead"
+                )
+            ],
+        ),
+        # An alias to a listed one (nucleo_c5a3zg)
+        (("okay", []), ("okay", ["watchdog0"]), ("iwdg", True), []),
+    ],
+)
+def test_watchdog_node_label_variant_compatibles(
+    board_edt: Callable[..., _FakeEdt],
+    caplog: pytest.LogCaptureFixture,
+    wwdg: tuple[str, list[str]],
+    iwdg: tuple[str, list[str]],
+    expected: tuple[str | None, bool],
+    warnings: list[str],
+) -> None:
+    """A watchdog whose compatible the variant doesn't list is never picked."""
+    board_edt(
+        [
+            _FakeNode(
+                ["wwdg"],
+                [],
+                status=wwdg[0],
+                path="/soc/watchdog@40002c00",
+                aliases=wwdg[1],
+                matching_compat="st,stm32-window-watchdog",
+            ),
+            _FakeNode(
+                ["iwdg"],
+                [],
+                status=iwdg[0],
+                aliases=iwdg[1],
+                matching_compat=_WDT_COMPAT,
+            ),
+        ]
+    )
+    with caplog.at_level(logging.WARNING, logger=dts_lookup.__name__):
+        assert get_watchdog_node_label("nucleo_c5a3zg") == expected
+    assert [r.getMessage() for r in caplog.records] == warnings
