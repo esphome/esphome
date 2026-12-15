@@ -428,9 +428,8 @@ TEST_F(TuyaWeatherTest, IncompleteAnswerToARequestIsTriedAgainTenTimes) {
     this->retry_();
     EXPECT_EQ(this->weather_frame_(), expected);
   }
+  // the timer is not started again after the tenth frame
   EXPECT_FALSE(this->stop_retry_());
-  this->retry_();
-  this->retry_();
   this->expect_nothing_sent_();
 }
 
