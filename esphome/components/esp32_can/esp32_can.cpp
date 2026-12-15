@@ -5,6 +5,7 @@
 #ifdef ESP32_CAN_USE_TWAI_NODE
 #include <driver/gpio.h>
 #include <esp_clk_tree.h>
+#include "esphome/core/application.h"
 #include "esphome/core/hal.h"
 #include <algorithm>
 #include <cstring>
@@ -117,6 +118,8 @@ bool IRAM_ATTR ESP32Can::on_rx_done(twai_node_handle_t handle, const twai_rx_don
     self->rx_missed_count_.fetch_add(1, std::memory_order_relaxed);
     self->pending_events_.fetch_or(PENDING_RX_QUEUE_FULL, std::memory_order_relaxed);
   }
+  // The queue can fill up within one loop interval
+  App.wake_loop_isrsafe(&woken);
   return woken == pdTRUE;
 }
 
