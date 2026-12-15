@@ -17,6 +17,10 @@ IDLE_FLAG = "-DUSE_API_IDLE_LOOP_OFF"
         ("idle_loop_off_no_suspend.yaml", False),
         # Without lwIP fast select no socket data wakes the loop
         ("idle_loop_off_lwip_tcp.yaml", False),
+        # Camera frames and outgoing connections have no wake, the modem no connect state listener
+        ("idle_loop_off_camera.yaml", False),
+        ("idle_loop_off_outgoing.yaml", False),
+        ("idle_loop_off_modem.yaml", False),
     ],
 )
 def test_idle_loop_off_flag(
@@ -25,6 +29,6 @@ def test_idle_loop_off_flag(
     config_file: str,
     enabled: bool,
 ) -> None:
-    """The flag is set only with suspend_loop and lwIP fast select."""
+    """The flag is set only with suspend_loop and lwIP fast select, and without anything that has no wake."""
     generate_main(component_config_path(config_file))
     assert (IDLE_FLAG in CORE.build_flags) is enabled
