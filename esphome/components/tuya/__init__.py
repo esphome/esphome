@@ -243,7 +243,6 @@ async def to_code(config: ConfigType | AutoLoad) -> None:
 
     var = await uart.new_uart_component(config)
     if config[CONF_PROTOCOL] == PROTOCOL_LOW_POWER:
-        # Standard Tuya builds must not carry the low-power driver code or state.
         cg.add_define("USE_TUYA_LOW_POWER")
         await cg.add_pin(var.set_mcu_wake_pin, config.get(CONF_MCU_WAKE_PIN))
     if (time_id := config.get(CONF_TIME_ID)) is not None:

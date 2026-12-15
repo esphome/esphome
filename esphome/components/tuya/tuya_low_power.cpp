@@ -420,7 +420,6 @@ void TuyaLowPowerUART::dump_mcu_config_() {
   ESP_LOGCONFIG(TAG, "  Product: '%s'", this->product_ ? this->product_.get() : LOG_STR_LITERAL(""));
 }
 
-// Low-power MCUs frame with version 0 or 3
 bool TuyaLowPowerUART::accepts_frame_version_(uint8_t version) const {
   if (version == 0 || version == 3)
     return true;

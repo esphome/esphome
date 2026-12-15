@@ -36,8 +36,7 @@ class TuyaLowPowerUART final : public TuyaUARTTransport {
   void handle_command_(uint8_t command, uint8_t version, const uint8_t *buffer, size_t len) override;
   void datapoint_reported_(uint8_t datapoint_id) override;
   bool accepts_frame_version_(uint8_t version) const override;
-  // A command leaves the queue when it is sent, so none waits on the wire
-  bool head_on_wire_() const override { return false; }
+  bool head_on_wire_() const override { return false; }  // A command leaves the queue when it is sent
   void process_command_queue_() override;
   bool datapoint_write_waits(uint8_t datapoint_id) const override;
   void handle_low_power_command_(uint8_t command, uint8_t version, const uint8_t *data, size_t len);
@@ -72,17 +71,14 @@ class TuyaLowPowerUART final : public TuyaUARTTransport {
   uint32_t lp_write_sent_ms_{0};
   std::bitset<256> lp_unreported_writes_;  // Given up REPORT_TIMEOUT_MS after the last write was sent
   enum class ProductProbe : uint8_t { PRODUCT_PROBE_NONE, PRODUCT_PROBE_QUEUED, PRODUCT_PROBE_DIRECT };
-  // A product query waiting for the wake pulse to end.
-  ProductProbe lp_probe_pending_{ProductProbe::PRODUCT_PROBE_NONE};
-  uint8_t lp_product_retries_{0};     // Fast CMD01 retries left before the slow ones
-  uint8_t lp_mcu_wake_pulse_ms_{50};  // From the product info (mwkpt)
+  ProductProbe lp_probe_pending_{ProductProbe::PRODUCT_PROBE_NONE};  // A product query waiting for the wake pulse
+  uint8_t lp_product_retries_{0};                                    // Fast CMD01 retries left before the slow ones
+  uint8_t lp_mcu_wake_pulse_ms_{50};                                 // From the product info (mwkpt)
   uint8_t lp_network_status_{0xFF};
   bool lp_product_retry_active_{false};
-  // The MCU frames with protocol version 3: status via CMD08/CMD07, writes via CMD06.
-  bool lp_v3_{false};
+  bool lp_v3_{false};  // Frame version 3: status via CMD08/CMD07, writes via CMD06
   bool lp_v3_mode_acked_{false};
-  // The MCU sent a report nobody asked for: it pushes changes, so the status poll is not needed.
-  bool lp_v3_pushes_{false};
+  bool lp_v3_pushes_{false};      // The MCU sent a report nobody asked for, so the status poll is not needed
   bool lp_v3_late_reply_{false};  // A CMD06/CMD08 was given up on: the next CMD07 may be its late answer
   bool lp_mcu_wake_pulse_active_{false};
   HighFrequencyLoopRequester lp_high_freq_;  // While a wake pulse runs, so it ends on time
