@@ -1454,6 +1454,12 @@ void VoiceAssistant::on_announce(const api::VoiceAssistantAnnounceRequest &msg) 
     this->tts_start_trigger_.trigger(msg.text);
 
     this->media_player_response_state_ = MediaPlayerResponseState::URL_SENT;
+#ifdef USE_VOICE_ASSISTANT_LIVE_SESSION
+    if (live_session && (this->media_player_->state == media_player::MEDIA_PLAYER_STATE_ANNOUNCING)) {
+      // The media player goes from the session audio to the announcement without a state change
+      this->media_player_response_state_ = MediaPlayerResponseState::PLAYING;
+    }
+#endif
 
     if (!msg.preannounce_media_id.empty()) {
       this->media_player_->make_call().set_media_url(msg.preannounce_media_id).set_announcement(true).perform();
