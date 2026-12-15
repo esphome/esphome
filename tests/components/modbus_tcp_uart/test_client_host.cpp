@@ -44,8 +44,9 @@ TEST(ModbusTcpUartClient, HeldFrameIsReplaced) {
   ClientLink link(&pipe);
   link.preload(RTU, sizeof(RTU));
 
-  uint8_t next[8] = {0x01, 0x03, 0x00, 0x01, 0x00, 0x02};
-  put_le16(next + 6, crc16(next, 6));
+  const uint8_t pdu[] = {0x03, 0x00, 0x01, 0x00, 0x02};
+  uint8_t next[8];
+  ASSERT_EQ(write_rtu(next, 0x01, pdu, sizeof(pdu)), sizeof(next));
   link.write_array(next, sizeof(next));
 
   EXPECT_EQ(link.held(), sizeof(next));

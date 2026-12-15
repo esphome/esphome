@@ -17,7 +17,6 @@ from esphome.const import (
     CONF_PORT,
     CONF_TIMEOUT,
 )
-from esphome.core import ID
 from esphome.types import ConfigType
 
 CODEOWNERS = ["@Bascht74"]
@@ -49,19 +48,6 @@ BASE_SCHEMA = cv.Schema(
         cv.Optional(CONF_TIMEOUT, default="0s"): cv.positive_time_period_milliseconds,
     }
 ).extend(cv.COMPONENT_SCHEMA)
-
-
-def max_connections(full: ConfigType, link_id: ID | str) -> int:
-    """Connections the tcp_uart link_id serves at once, 1 for a client; for final validation."""
-    link = str(link_id)
-    return next(
-        (
-            conf.get(CONF_MAX_CONNECTIONS, 1)
-            for conf in full.get(DOMAIN) or []
-            if str(conf[CONF_ID]) == link
-        ),
-        1,
-    )
 
 
 def _consume_replacement_socket(config: ConfigType) -> ConfigType:

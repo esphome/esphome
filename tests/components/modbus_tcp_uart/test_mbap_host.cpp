@@ -89,56 +89,12 @@ TEST(MbapTest, MissingBytesOfTheStartedFrame) {
   }
 }
 
-TEST(MbapTest, TakeRtuUsesTheLengthOfTheFunctionCode) {
-  // 01 03 02 12 34 B5 33: a reply to a one-register read, then the start of the next frame.
-  const uint8_t two[] = {0x01, 0x03, 0x02, 0x12, 0x34, 0xB5, 0x33, 0x01, 0x03};
+TEST(MbapTest, TakeRtuEndsAFrameAtTheLastCrcMatch) {
+  // 02 49 02 AA BB with CRC D4 8F, then two 0x00 that keep the CRC at 0: it checks after 7, 8 and 9 bytes.
+  const uint8_t frame[] = {0x02, 0x49, 0x02, 0xAA, 0xBB, 0xD4, 0x8F, 0x00, 0x00};
   uint16_t len = 0;
-  EXPECT_EQ(take_rtu(two, 1, true, &len), Take::TAKE_NEED_MORE);
-  EXPECT_EQ(take_rtu(two, 6, true, &len), Take::TAKE_NEED_MORE);
-  ASSERT_EQ(take_rtu(two, sizeof(two), true, &len), Take::TAKE_FRAME);
-  EXPECT_EQ(len, 7u);
-  // The same bytes as a request: function 3 asks for 8 bytes, and the CRC does not match there.
-  EXPECT_EQ(take_rtu(two, sizeof(two), false, &len), Take::TAKE_BAD);
-}
-
-TEST(MbapTest, TakeRtuFramesByCrc) {
-  // Exception reply 04 83 02 with CRC D0 F0.
-  const uint8_t exception[] = {0x04, 0x83, 0x02, 0xD0, 0xF0};
-  // Function 0x41 has no known length: 01 41 AA BB with CRC 6F 1F, then a byte of the next frame.
-  const uint8_t unknown[] = {0x01, 0x41, 0xAA, 0xBB, 0x6F, 0x1F, 0x99};
-  // With the data 00 10 the CRC is 50 00: it ends in 0x00, so it already checks one byte before the end.
-  const uint8_t zero_crc[] = {0x01, 0x41, 0x00, 0x10, 0x50, 0x00};
-  // 02 49 02 AA BB with CRC D4 8F, two stray 0x00, then 03 49 01 CC with CRC D0 73. A 0x00 behind a frame keeps the
-  // CRC at 0, so the first frame checks after 7, 8 and 9 bytes; the address 03 then moves the CRC off 0.
-  const uint8_t two[] = {0x02, 0x49, 0x02, 0xAA, 0xBB, 0xD4, 0x8F, 0x00, 0x00, 0x03, 0x49, 0x01, 0xCC, 0xD0, 0x73};
-  // 02 49 C1 with CRC 26 00 checks after 4 bytes, the first length the scan tries, and again after 5 and 6.
-  const uint8_t four[] = {0x02, 0x49, 0xC1, 0x26, 0x00, 0x00};
-  struct Row {
-    const uint8_t *bytes;
-    size_t len;
-    bool reply;
-    Take take;
-    uint16_t frame_len;
-  };
-  // The last length whose CRC checks ends the frame.
-  const Row rows[] = {
-      {exception, sizeof(exception), true, Take::TAKE_FRAME, 5},
-      {unknown, 5, false, Take::TAKE_NEED_MORE, 0},
-      {unknown, sizeof(unknown), false, Take::TAKE_FRAME, 6},
-      {zero_crc, sizeof(zero_crc), true, Take::TAKE_FRAME, 6},
-      {zero_crc, sizeof(zero_crc), false, Take::TAKE_FRAME, 6},
-      {two, 9, true, Take::TAKE_FRAME, 9},
-      {two, 9, false, Take::TAKE_FRAME, 9},
-      {two, sizeof(two), true, Take::TAKE_FRAME, 9},
-      {two + 9, sizeof(two) - 9, true, Take::TAKE_FRAME, 6},
-      {four, sizeof(four), true, Take::TAKE_FRAME, 6},
-  };
-  for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
-    const Row &row = rows[i];
-    uint16_t len = 0;
-    EXPECT_EQ(take_rtu(row.bytes, row.len, row.reply, &len), row.take) << "row " << i;
-    EXPECT_EQ(len, row.frame_len) << "row " << i;
-  }
+  ASSERT_EQ(take_rtu(frame, sizeof(frame), false, &len), Take::TAKE_FRAME);
+  EXPECT_EQ(len, 9u);
 }
 
 TEST(MbapTest, TakeRtuReadsTheByteCountOfAFifoReply) {

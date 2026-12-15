@@ -134,8 +134,8 @@ void ModbusTcpUart::send_tx_(size_t held) {
         note(this->drop_log_, LOG_STR("Not a Modbus frame, dropped"));
         this->tx_len_ = 0;
         // Server: the hub has answered, so the next client need not wait out the reply timeout.
-        this->end_server_request_();
         if (this->server_) {
+          this->txn_pending_ = false;
           this->release_turn_();
         }
         return;
@@ -191,8 +191,9 @@ void ModbusTcpUart::read_parent_() {
           this->parent_->close_turn();
           return;
         }
-        used = used <= left ? used : 0;
-        if (used != 0) {
+        if (used > left) {
+          used = 0;
+        } else {
           note(this->drop_log_, LOG_STR("Invalid MBAP protocol id, frame skipped"));
         }
         break;
@@ -352,9 +353,7 @@ void ModbusTcpUart::send_rtu_as_mbap_() {
   // TIMEOUT: still queued on a link that is up.
   if (sent == uart::UARTFlushResult::UART_FLUSH_RESULT_FAILED) {
     note(this->fault_log_, LOG_STR("Send failed"));
-    if (!this->server_) {
-      this->txn_pending_ = false;
-    }
+    this->txn_pending_ = false;
   }
 }
 

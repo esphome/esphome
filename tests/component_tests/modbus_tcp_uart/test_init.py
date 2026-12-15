@@ -8,10 +8,10 @@ import re
 import pytest
 
 from esphome import config_validation as cv
-from esphome.components import modbus_tcp_uart, tcp_uart, uart
+from esphome.components import modbus_tcp_uart, uart
 from esphome.components.const import CONF_ROLE
 from esphome.components.tcp_uart import CONF_TCP_UART_ID
-from esphome.const import CONF_ID, CONF_MAX_CONNECTIONS, CONF_UART_ID, PlatformFramework
+from esphome.const import CONF_ID, CONF_UART_ID, PlatformFramework
 from esphome.core import ID, TimePeriod
 from esphome.types import ConfigType
 from tests.component_tests.helpers import uart_full_config
@@ -108,34 +108,11 @@ def test_a_client_link_needs_a_tcp_uart_with_one_connection(
     connections: int,
     error: str | None,
 ) -> None:
-    _set(
-        set_core_config,
-        tcp_uart=[{CONF_ID: ID("link"), CONF_MAX_CONNECTIONS: connections}],
-    )
+    _set(set_core_config)
+    if connections > 1:
+        uart.mark_multi_client(ID("link"))
     with nullcontext() if error is None else pytest.raises(cv.Invalid, match=error):
         modbus_tcp_uart.FINAL_VALIDATE_SCHEMA(_adapter("first", link_role))
-
-
-@pytest.mark.parametrize(
-    ("link_id", "expected"),
-    [
-        ("pool", 3),
-        (ID("pool"), 3),
-        # A server without the key, a client and an unknown id: one connection.
-        ("single", 1),
-        ("outbound", 1),
-        ("missing", 1),
-    ],
-)
-def test_tcp_uart_max_connections(link_id: ID | str, expected: int) -> None:
-    full = {
-        "tcp_uart": [
-            {CONF_ID: ID("pool"), CONF_ROLE: "server", CONF_MAX_CONNECTIONS: 3},
-            {CONF_ID: ID("single"), CONF_ROLE: "server"},
-            {CONF_ID: ID("outbound"), CONF_ROLE: "client"},
-        ]
-    }
-    assert tcp_uart.max_connections(full, link_id) == expected
 
 
 def _client_hub(hub_id: str, uart_id: str) -> ConfigType:

@@ -49,10 +49,7 @@ def _final_validate(config: ConfigType) -> None:
     uart.claim_exclusive(config, DOMAIN, CONF_TCP_UART_ID, scan_keys=(CONF_UART_ID,))
     want = config[CONF_ROLE]
     full = fv.full_config.get()
-    if (
-        want == "client"
-        and tcp_uart.max_connections(full, config[CONF_TCP_UART_ID]) > 1
-    ):
+    if want == "client" and uart.is_multi_client(config[CONF_TCP_UART_ID]):
         raise cv.Invalid(
             "A client link needs a tcp_uart with one connection. With several, "
             "a request would go to the connection that has the turn, not to the "
