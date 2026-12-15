@@ -8,7 +8,6 @@
 #include <array>
 #include <cinttypes>
 #include <cstring>
-#include <span>
 
 #include "esphome/components/ble_device_base/ble_aes_ccm.h"
 
@@ -22,20 +21,6 @@ static constexpr size_t BTHOME_COUNTER_SIZE = 4;
 // If no frame with a higher counter has been accepted for this long, a lower
 // counter is accepted again (the sensor rebooted, e.g. after a battery swap).
 static constexpr uint32_t BTHOME_REPLAY_RESYNC_MS = 10 * 60 * 1000;
-
-// Both callers are log macros (LOGCONFIG / LOGVV); below CONFIG level they
-// compile away and an ungated helper trips -Wunused-function.
-#if ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_CONFIG
-static const char *format_mac_address(std::span<char, MAC_ADDRESS_PRETTY_BUFFER_SIZE> buffer, uint64_t address) {
-  std::array<uint8_t, MAC_ADDRESS_SIZE> mac{};
-  for (size_t i = 0; i < MAC_ADDRESS_SIZE; i++) {
-    mac[i] = (address >> ((MAC_ADDRESS_SIZE - 1 - i) * 8)) & 0xFF;
-  }
-
-  format_mac_addr_upper(mac.data(), buffer.data());
-  return buffer.data();
-}
-#endif  // ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_CONFIG
 
 static bool get_bthome_value_length(uint8_t obj_type, size_t &value_length) {
   switch (obj_type) {
@@ -143,7 +128,7 @@ static bool get_bthome_value_length(uint8_t obj_type, size_t &value_length) {
 void BTHomeMiThermometer::dump_child_config() {
   char addr_buf[MAC_ADDRESS_PRETTY_BUFFER_SIZE];
   ESP_LOGCONFIG(TAG, "BTHome MiThermometer");
-  ESP_LOGCONFIG(TAG, "  MAC Address: %s", format_mac_address(addr_buf, this->address_));
+  ESP_LOGCONFIG(TAG, "  MAC Address: %s", ble_device_base::format_address_to(addr_buf, this->address_));
   if (this->has_bindkey_) {
     char bindkey_hex[format_hex_pretty_size(BTHOME_BINDKEY_SIZE)];
     ESP_LOGCONFIG(TAG, "  Bindkey: %s", format_hex_pretty_to(bindkey_hex, this->bindkey_, BTHOME_BINDKEY_SIZE, '.'));
@@ -190,13 +175,8 @@ bool BTHomeMiThermometer::decrypt_bthome_payload_(const std::vector<uint8_t> &da
   const size_t ciphertext_size = data.size() - 1 - BTHOME_COUNTER_SIZE - BTHOME_MIC_SIZE;
   payload.resize(ciphertext_size);
 
-  std::array<uint8_t, MAC_ADDRESS_SIZE> mac{};
-  for (size_t i = 0; i < MAC_ADDRESS_SIZE; i++) {
-    mac[i] = (source_address >> ((MAC_ADDRESS_SIZE - 1 - i) * 8)) & 0xFF;
-  }
-
   std::array<uint8_t, BTHOME_NONCE_SIZE> nonce{};
-  memcpy(nonce.data(), mac.data(), mac.size());
+  ble_device_base::uint64_to_mac_msb_first(source_address, nonce.data());
   nonce[6] = 0xD2;
   nonce[7] = 0xFC;
   nonce[8] = data[0];
@@ -329,7 +309,8 @@ bool BTHomeMiThermometer::handle_service_data_(const ble_device_base::ServiceDat
 
   char addr_buf[MAC_ADDRESS_PRETTY_BUFFER_SIZE];
   if (source_address != this->address_) {
-    ESP_LOGVV(TAG, "BTHome frame from unexpected device %s", format_mac_address(addr_buf, source_address));
+    ESP_LOGVV(TAG, "BTHome frame from unexpected device %s",
+              ble_device_base::format_address_to(addr_buf, source_address));
     return false;
   }
 

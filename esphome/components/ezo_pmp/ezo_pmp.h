@@ -80,7 +80,7 @@ class EzoPMP final : public PollingComponent, public i2c::I2CDevice {
 #endif
 
 #ifdef USE_BINARY_SENSOR
-  SUB_BINARY_SENSOR(is_dosing)
+  SUB_BINARY_SENSOR(pump_state)
   SUB_BINARY_SENSOR(is_paused)
  protected:
 #endif

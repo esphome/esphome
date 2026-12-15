@@ -42,16 +42,15 @@ CONFIG_SCHEMA = cv.Schema(
 ).extend(cv.polling_component_schema("60s"))
 
 
-def _final_validate(config: ConfigType) -> ConfigType:
-    if CONF_ACTUAL_CURRENT not in config:
-        return config
-    if fv.get_declaring_config(config[CONF_TMC2209_ID]).get(CONF_ANALOG_CURRENT_SCALE):
+def _final_validate(config: ConfigType) -> None:
+    if CONF_ACTUAL_CURRENT in config and fv.get_declaring_config(
+        config[CONF_TMC2209_ID]
+    ).get(CONF_ANALOG_CURRENT_SCALE):
         raise cv.Invalid(
             f"'{CONF_ACTUAL_CURRENT}' can't be used with '{CONF_ANALOG_CURRENT_SCALE}', "
             "the current then depends on VREF",
             path=[CONF_ACTUAL_CURRENT],
         )
-    return config
 
 
 FINAL_VALIDATE_SCHEMA = _final_validate
@@ -61,11 +60,12 @@ async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_TMC2209_ID])
     var = cg.new_Pvariable(config[CONF_ID], hub)
     await cg.register_component(var, config)
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_ACTUAL_CURRENT, var.set_actual_current_sensor)
-    await sensors(CONF_STALLGUARD_RESULT, var.set_stallguard_result_sensor)
-    await sensors(CONF_MOTOR_LOAD, var.set_motor_load_sensor)
-    await sensors(CONF_PWM_SCALE_SUM, var.set_pwm_scale_sum_sensor)
-    await sensors(CONF_PWM_SCALE_AUTO, var.set_pwm_scale_auto_sensor)
-    await sensors(CONF_PWM_OFS_AUTO, var.set_pwm_ofs_auto_sensor)
-    await sensors(CONF_PWM_GRAD_AUTO, var.set_pwm_grad_auto_sensor)
+    await sensor.sub_sensors(config, hub=var).each(
+        CONF_ACTUAL_CURRENT,
+        CONF_STALLGUARD_RESULT,
+        CONF_MOTOR_LOAD,
+        CONF_PWM_SCALE_SUM,
+        CONF_PWM_SCALE_AUTO,
+        CONF_PWM_OFS_AUTO,
+        CONF_PWM_GRAD_AUTO,
+    )

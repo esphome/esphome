@@ -33,6 +33,4 @@ async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_MODEM_ID])
     request_polling(hub)
     cg.add_define("USE_MODEM_SIGNAL")
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_RSSI, hub.set_rssi_sensor)
-    await sensors(CONF_BER, hub.set_ber_sensor)
+    await sensor.sub_sensors(config, hub=hub).each(CONF_RSSI, CONF_BER)
