@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <string>
 #include <vector>
 
 #include "esphome/core/helpers.h"
@@ -119,6 +120,80 @@ TEST(CallbackCreateBoxed, FreeDestroysCaptureExactlyOnce) {
   EXPECT_EQ(calls, 2);
 }
 
+using BoolCallback = Callback<bool(int)>;
+using IntResultCallback = Callback<int(int)>;
+
+TEST(CallbackReturn, InlineCallableReturnsBool) {
+  int threshold = 5;
+  auto above = [&threshold](int x) { return x > threshold; };
+  static_assert(BoolCallback::fits_inline<decltype(above)>());
+  auto cb = BoolCallback::create(above);
+  EXPECT_TRUE(cb.call(6));
+  EXPECT_FALSE(cb.call(5));
+  threshold = 0;
+  EXPECT_TRUE(cb.call(1));
+}
+
+TEST(CallbackReturn, InlineCallableReturnsInt) {
+  int offset = 40;
+  auto cb = IntResultCallback::create([&offset](int x) { return x + offset; });
+  EXPECT_EQ(cb.call(2), 42);
+}
+
+TEST(CallbackReturn, HeapCallableReturnsInt) {
+  int scale = 3;
+  int offset = 4;
+  auto affine = [scale, offset, pad = std::string("x")](int x) { return x * scale + offset; };
+  static_assert(!IntResultCallback::fits_inline<decltype(affine)>());
+  // create() never frees its heap path; held for the whole run like a callback registered in setup().
+  static auto cb = IntResultCallback::create(affine);
+  EXPECT_EQ(cb.call(2), 10);
+}
+
+TEST(CallbackReturn, MutableCallableReturnsBool) {
+  // create() never frees its heap path; held for the whole run like a callback registered in setup().
+  static auto cb = BoolCallback::create([on = false](int) mutable { return on = !on; });
+  EXPECT_TRUE(cb.call(0));
+  EXPECT_FALSE(cb.call(0));
+}
+
+TEST(CallbackReturn, BoxedCallableReturnsBoolAndInt) {
+  auto is_even = BoolCallback::create_boxed([pad = std::string("even")](int x) { return x % 2 == 0; });
+  EXPECT_TRUE(is_even.call(4));
+  EXPECT_FALSE(is_even.call(3));
+  is_even.free_boxed();
+
+  auto sum = IntResultCallback::create_boxed([total = 0](int x) mutable { return total += x; });
+  EXPECT_EQ(sum.call(1), 1);
+  EXPECT_EQ(sum.call(2), 3);
+  sum.free_boxed();
+}
+
+int discarded_seen = 0;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+TEST(CallbackReturn, VoidSlotDropsTheResult) {
+  int seen = 0;
+  auto inline_cb = IntCallback::create([&seen](int x) {
+    seen = x;
+    return x * 2;
+  });
+  inline_cb.call(7);
+  EXPECT_EQ(seen, 7);
+
+  auto boxed_cb = IntCallback::create_boxed([&seen](int x) { return seen = x + 1; });
+  boxed_cb.call(7);
+  EXPECT_EQ(seen, 8);
+  boxed_cb.free_boxed();
+
+  // create() never frees its heap path; held for the whole run like a callback registered in setup().
+  static auto heap_cb = IntCallback::create([pad = std::string("heap")](int x) {
+    discarded_seen = x;
+    return pad.size();
+  });
+  heap_cb.call(9);
+  EXPECT_EQ(discarded_seen, 9);
+}
+
 TEST(LazyCallbackManager, CallWithoutCallbacksDoesNothing) {
   LazyCallbackManager<void(int)> manager;
   EXPECT_TRUE(manager.empty());
@@ -142,7 +217,19 @@ TEST(LazyCallbackManager, CallRunsEveryCallbackInOrder) {
   EXPECT_EQ(seen, (std::vector<int>{1, 2, 20, 3, 30}));
 }
 
-// Not trivially copyable, so LazyCallbackManager borrows it instead of copying it into call_all().
+TEST(LazyCallbackManager, GrowingKeepsEveryCallbackInOrder) {
+  LazyCallbackManager<void(int)> manager;
+  std::vector<int> seen;
+  for (int i = 0; i < 6; i++)
+    manager.add([&seen, i](int x) { seen.push_back(x * 10 + i); });
+  // A capture too large to store inline lives on the heap; growing the list must keep it callable
+  std::string tag = "ninechars";
+  manager.add([&seen, tag](int x) { seen.push_back(x * 10 + static_cast<int>(tag.size())); });
+  EXPECT_EQ(manager.size(), 7u);
+  manager.call(1);
+  EXPECT_EQ(seen, (std::vector<int>{10, 11, 12, 13, 14, 15, 19}));
+}
+
 // The callbacks take a mutable reference so clang-tidy does not flag the by-value Callback parameters.
 struct CopyCounter {
   static int copies;
@@ -152,20 +239,22 @@ struct CopyCounter {
 };
 int CopyCounter::copies = 0;
 
-TEST(LazyCallbackManager, NonTrivialArgumentIsNotCopiedMoreThanCallbackManager) {
+// Both lists borrow the caller's argument; only the listener's own by-value parameter copies it.
+template<typename Manager> static void expect_one_copy_per_listener() {
   CopyCounter arg;
-  CallbackManager<void(CopyCounter)> plain;
-  plain.add([](CopyCounter & /*c*/) {});
+  Manager callbacks;
+  callbacks.add([](CopyCounter & /*c*/) {});
   CopyCounter::copies = 0;
-  plain.call(arg);
-  const int plain_copies = CopyCounter::copies;
+  callbacks.call(arg);
+  EXPECT_EQ(CopyCounter::copies, 1);
+}
 
-  LazyCallbackManager<void(CopyCounter)> lazy;
-  lazy.add([](CopyCounter & /*c*/) {});
-  CopyCounter::copies = 0;
-  lazy.call(arg);
-  // The one extra copy is the by-value parameter of call(), as before call_all() existed.
-  EXPECT_EQ(CopyCounter::copies, plain_copies + 1);
+TEST(LazyCallbackManager, NonTrivialArgumentIsCopiedOncePerListener) {
+  expect_one_copy_per_listener<LazyCallbackManager<void(CopyCounter)>>();
+}
+
+TEST(CallbackManager, NonTrivialArgumentIsCopiedOncePerListener) {
+  expect_one_copy_per_listener<CallbackManager<void(CopyCounter)>>();
 }
 
 // A copy from a mutable source marks that source, so a listener only sees a clean value if it was
@@ -180,13 +269,42 @@ struct SourceMarker {
   SourceMarker(SourceMarker &&) noexcept = default;
 };
 
-TEST(LazyCallbackManager, EveryListenerCopiesFromConstSource) {
-  LazyCallbackManager<void(SourceMarker)> lazy;
+template<typename Manager> static void expect_every_listener_copies_from_const_source() {
+  Manager callbacks;
   std::vector<bool> seen;
-  lazy.add([&seen](SourceMarker &m) { seen.push_back(m.marked); });
-  lazy.add([&seen](SourceMarker &m) { seen.push_back(m.marked); });
-  lazy.call(SourceMarker{});
+  callbacks.add([&seen](SourceMarker &m) { seen.push_back(m.marked); });
+  callbacks.add([&seen](SourceMarker &m) { seen.push_back(m.marked); });
+  callbacks.call(SourceMarker{});
   EXPECT_EQ(seen, (std::vector<bool>{false, false}));
+}
+
+TEST(LazyCallbackManager, EveryListenerCopiesFromConstSource) {
+  expect_every_listener_copies_from_const_source<LazyCallbackManager<void(SourceMarker)>>();
+}
+
+TEST(CallbackManager, EveryListenerCopiesFromConstSource) {
+  expect_every_listener_copies_from_const_source<CallbackManager<void(SourceMarker)>>();
+}
+
+// A small trivially copyable argument is copied when the lazy list dispatches, so a listener that
+// changes the caller's value does not change what later listeners see, as before.
+TEST(LazyCallbackManager, SmallArgumentIsCopiedForTheDispatch) {
+  float state = 1.0f;
+  float seen = 0.0f;
+  LazyCallbackManager<void(float)> callbacks;
+  callbacks.add([&state](float) { state = 2.0f; });
+  callbacks.add([&seen](float value) { seen = value; });
+  callbacks.call(state);
+  EXPECT_EQ(seen, 1.0f);
+}
+
+TEST(LazyCallbackManager, ReferenceArgumentsPassThrough) {
+  std::string state = "a";
+  const std::string *seen = nullptr;
+  LazyCallbackManager<void(const std::string &)> callbacks;
+  callbacks.add([&seen](const std::string &value) { seen = &value; });
+  callbacks.call(state);
+  EXPECT_EQ(seen, &state);
 }
 
 // The argument type may still be incomplete where the manager is declared; it is only checked by call().
@@ -207,6 +325,20 @@ TEST(LazyCallbackManager, ArgumentTypeMayBeIncompleteAtDeclaration) {
   source.callbacks.add([&seen](LateEvent e) { seen = e.value; });
   source.callbacks.call(LateEvent{7});
   EXPECT_EQ(seen, 7);
+}
+
+struct Ready {
+  bool ready;
+  bool is_ready() const { return this->ready; }
+};
+
+TEST(CallbackReturn, MemberFunctionPointer) {
+  // Two words on most ABIs, so create() puts it on the heap; held for the whole run.
+  static auto cb = Callback<bool(const Ready *)>::create(&Ready::is_ready);
+  Ready yes{true};
+  Ready no{false};
+  EXPECT_TRUE(cb.call(&yes));
+  EXPECT_FALSE(cb.call(&no));
 }
 
 }  // namespace esphome::core::testing

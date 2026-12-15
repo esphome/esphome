@@ -94,12 +94,12 @@ button:
           id: mock_uart
           data: "1     49000  0      17000\r\n"
       - delay: 100ms
-      # Phase 4: line over the 199 character limit; dropped with a warning
+      # Phase 4: unknown line over the 255 character limit; its start is skipped like any unknown line
       - uart_mock.inject_rx:
           id: mock_uart
-          data: "XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX\r\n"
+          data: "XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX\r\n"
       - delay: 100ms
-      # Phase 5 (recovery): newer firmware header, also over the limit, then its data lines
+      # Phase 5 (recovery): newer firmware header and a battery line, both over 200 characters
       - uart_mock.inject_rx:
           id: mock_uart
-          data: "Power Volt Curr Tempr Tlow Tlow.Id Thigh Thigh.Id Vlow Vlow.Id Vhigh Vhigh.Id Base.St Volt.St Curr.St Temp.St Coulomb Time                B.V.St B.T.St MosTempr M.T.St SysAlarm.St                                        Extra.St\r\n1     49405 0   17600 13700 8      14500 0        3293 2       3294   0       Idle    Normal  Normal  Normal  60%     2025-12-05 00:53:41 Normal Normal 16600    Normal Normal\r\n2     48100 -2500 16900 13200 3      14100 1        3201 4       3215   9       Dischg  Normal  Normal  Normal  42%     2025-12-05 00:53:41 Normal Normal 15800    Normal Normal\r\n$$\r\n"
+          data: "Power Volt Curr Tempr Tlow Tlow.Id Thigh Thigh.Id Vlow Vlow.Id Vhigh Vhigh.Id Base.St Volt.St Curr.St Temp.St Coulomb Time                B.V.St B.T.St MosTempr M.T.St SysAlarm.St                                        Extra.St\r\n1     49405 0   17600 13700 8      14500 0        3293 2       3294   0       Idle    Normal  Normal  Normal  60%     2025-12-05 00:53:41 Normal Normal                                                            16600    Normal Normal\r\n2     48100 -2500 16900 13200 3      14100 1        3201 4       3215   9       Dischg  Normal  Normal  Normal  42%     2025-12-05 00:53:41 Normal Normal 15800    Normal Normal\r\n$$\r\n"

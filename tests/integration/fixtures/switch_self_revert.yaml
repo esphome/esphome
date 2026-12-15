@@ -1,0 +1,37 @@
+esphome:
+  name: switch-self-revert
+
+host:
+api:  # Port will be automatically injected
+logger:
+  level: DEBUG
+
+switch:
+  # Turns itself back off from its own on_turn_on, like an overheat guard
+  - platform: template
+    id: guard_switch
+    name: "Guard Switch"
+    optimistic: true
+    on_turn_on:
+      - logger.log: "GUARD on_turn_on"
+      - switch.turn_off: guard_switch
+    on_turn_off:
+      - logger.log: "GUARD on_turn_off"
+  # Turns itself back on from its own on_turn_off; as the last trigger it checks symmetry, the C++ test guards it
+  - platform: template
+    id: keep_on_switch
+    name: "Keep On Switch"
+    optimistic: true
+    restore_mode: ALWAYS_ON
+    on_turn_off:
+      - logger.log: "KEEP on_turn_off"
+      - switch.turn_on: keep_on_switch
+    on_turn_on:
+      - logger.log: "KEEP on_turn_on"
+
+button:
+  - platform: template
+    id: sync_button
+    name: "Sync"
+    on_press:
+      - logger.log: "SYNC MARKER"

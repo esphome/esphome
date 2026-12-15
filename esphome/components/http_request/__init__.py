@@ -102,13 +102,14 @@ def default_watchdog_timeout(config: ConfigType) -> None:
     """Arm the request watchdog on ESP32 when the user did not set it.
 
     The default never goes below the platform task watchdog, so a user who
-    widened `esp32.watchdog_timeout` keeps that window during requests.
+    widened `esp32.watchdog_timeout` or overrode it in sdkconfig_options keeps
+    that window during requests.
     When the task watchdog is disabled, the request watchdog cannot be set.
     """
     if not CORE.is_esp32:
         return
     esp32.validate_task_wdt_enabled(config, CONF_WATCHDOG_TIMEOUT)
-    platform_ms = esp32.task_wdt_timeout_ms()
+    platform_ms = esp32.effective_task_wdt_timeout_ms()
     if platform_ms == 0 or CONF_WATCHDOG_TIMEOUT in config:
         return
     derived_ms = (

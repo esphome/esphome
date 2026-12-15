@@ -18,6 +18,7 @@
 #include "esphome/components/json/json_util.h"
 #endif
 #include "esphome/core/component.h"
+#include "esphome/core/entity_base.h"
 #include "esphome/core/entity_includes.h"
 #include "esphome/core/log.h"
 #include "esphome/core/string_ref.h"
@@ -76,6 +77,8 @@ class APIServer final : public Component
 #endif
 #ifdef USE_CAMERA
   void on_camera_image(const std::shared_ptr<camera::CameraImage> &image) override;
+  // Scheduler id for the stream stop timer; action call timers use ids from 1
+  static constexpr uint32_t CAMERA_STOP_STREAM_ID = 0;
 #endif
   void set_port(uint16_t port) { this->port_ = port; }
   void set_reboot_timeout(uint32_t reboot_timeout) { this->reboot_timeout_ = reboot_timeout; }
@@ -102,72 +105,32 @@ class APIServer final : public Component
   void on_outgoing_target_client(APIConnection *conn);
 #endif
 
-  void handle_disconnect(APIConnection *conn);
-#ifdef USE_BINARY_SENSOR
-  void on_binary_sensor_update(binary_sensor::BinarySensor *obj);
-#endif
-#ifdef USE_COVER
-  void on_cover_update(cover::Cover *obj);
-#endif
-#ifdef USE_FAN
-  void on_fan_update(fan::Fan *obj);
-#endif
-#ifdef USE_LIGHT
-  void on_light_update(light::LightState *obj);
-#endif
-#ifdef USE_SENSOR
-  void on_sensor_update(sensor::Sensor *obj);
-#endif
-#ifdef USE_SWITCH
-  void on_switch_update(switch_::Switch *obj);
-#endif
-#ifdef USE_TEXT_SENSOR
-  void on_text_sensor_update(text_sensor::TextSensor *obj);
-#endif
-#ifdef USE_CLIMATE
-  void on_climate_update(climate::Climate *obj);
-#endif
-#ifdef USE_NUMBER
-  void on_number_update(number::Number *obj);
-#endif
-#ifdef USE_DATETIME_DATE
-  void on_date_update(datetime::DateEntity *obj);
-#endif
-#ifdef USE_DATETIME_TIME
-  void on_time_update(datetime::TimeEntity *obj);
-#endif
-#ifdef USE_DATETIME_DATETIME
-  void on_datetime_update(datetime::DateTimeEntity *obj);
-#endif
-#ifdef USE_TEXT
-  void on_text_update(text::Text *obj);
-#endif
-#ifdef USE_SELECT
-  void on_select_update(select::Select *obj);
-#endif
-#ifdef USE_LOCK
-  void on_lock_update(lock::Lock *obj);
-#endif
-#ifdef USE_VALVE
-  void on_valve_update(valve::Valve *obj);
-#endif
-#ifdef USE_MEDIA_PLAYER
-  void on_media_player_update(media_player::MediaPlayer *obj);
-#endif
-#ifdef USE_WATER_HEATER
-  void on_water_heater_update(water_heater::WaterHeater *obj);
-#endif
+// State callbacks (generated from api_entity_types.h)
+// NOLINTBEGIN(bugprone-macro-parentheses)
+#define API_ENTITY_TYPE_(type, name, info)
+#define API_STATE_ENTITY_TYPE_(type, name, info, state, callback) \
+  void on_##callback(type *obj) { this->on_state_<state>(obj); }
+#include "api_entity_types.h"
+#undef API_ENTITY_TYPE_
+#undef API_STATE_ENTITY_TYPE_
+  // NOLINTEND(bugprone-macro-parentheses)
 #ifdef USE_API_HOMEASSISTANT_SERVICES
-  void send_homeassistant_action(const HomeassistantActionRequest &call);
+  /// Returns false when no subscribed client took the request, so it was dropped.
+  bool send_homeassistant_action(const HomeassistantActionRequest &call);
 
 #ifdef USE_API_HOMEASSISTANT_ACTION_RESPONSES
   // Action response handling
   using ActionResponseCallback = std::function<void(const class ActionResponse &)>;
-  void register_action_response_callback(uint32_t call_id, ActionResponseCallback callback);
-  void handle_action_response(uint32_t call_id, bool success, StringRef error_message);
+  /// Call ids shared by every action that waits for a response, starting at 1.
+  uint32_t next_action_response_call_id() { return ++this->action_response_call_id_; }
+  /// Keeps the callback until the response comes, or fails it with "Not sent" on the next loop pass when `sent` is
+  /// false.
+  void register_action_response_callback(uint32_t call_id, bool sent, ActionResponseCallback callback);
 #ifdef USE_API_HOMEASSISTANT_ACTION_RESPONSES_JSON
   void handle_action_response(uint32_t call_id, bool success, StringRef error_message, const uint8_t *response_data,
                               size_t response_data_len);
+#else
+  void handle_action_response(uint32_t call_id, bool success, StringRef error_message);
 #endif  // USE_API_HOMEASSISTANT_ACTION_RESPONSES_JSON
 #endif  // USE_API_HOMEASSISTANT_ACTION_RESPONSES
 #endif  // USE_API_HOMEASSISTANT_SERVICES
@@ -186,10 +149,9 @@ class APIServer final : public Component
   void unregister_active_action_call(uint32_t action_call_id);
   void unregister_active_action_calls_for_connection(APIConnection *conn);
   // Send response for a specific action call (uses action_call_id, sends client_call_id in response)
-  void send_action_response(uint32_t action_call_id, bool success, StringRef error_message);
 #ifdef USE_API_USER_DEFINED_ACTION_RESPONSES_JSON
   void send_action_response(uint32_t action_call_id, bool success, StringRef error_message,
-                            const uint8_t *response_data, size_t response_data_len);
+                            const uint8_t *response_data = nullptr, size_t response_data_len = 0);
   /// Send a response whose data `build` writes into a JSON root; with `with_data` false (an optional response the
   /// client did not ask for), only the status. api.respond passes its data: lambda; the template only forwards it
   /// to one shared out-of-line body.
@@ -201,6 +163,8 @@ class APIServer final : public Component
         [](void *ctx, JsonObject root) { (*static_cast<std::remove_reference_t<F> *>(ctx))(root); },
         const_cast<void *>(static_cast<const void *>(std::addressof(build))), with_data);
   }
+#else
+  void send_action_response(uint32_t action_call_id, bool success, StringRef error_message);
 #endif  // USE_API_USER_DEFINED_ACTION_RESPONSES_JSON
 #endif  // USE_API_USER_DEFINED_ACTION_RESPONSES
 #endif
@@ -208,14 +172,8 @@ class APIServer final : public Component
   void request_time();
 #endif
 
-#ifdef USE_ALARM_CONTROL_PANEL
-  void on_alarm_control_panel_update(alarm_control_panel::AlarmControlPanel *obj);
-#endif
 #ifdef USE_EVENT
   void on_event(event::Event *obj);
-#endif
-#ifdef USE_UPDATE
-  void on_update(update::UpdateEntity *obj);
 #endif
 #ifdef USE_ZWAVE_PROXY
   void on_zwave_proxy_request(const ZWaveProxyRequest &msg);
@@ -248,7 +206,7 @@ class APIServer final : public Component
     const APIConnectionPtr *begin() const { return this->begin_; }
     const APIConnectionPtr *end() const { return this->end_; }
   };
-  ActiveClientsView active_clients() const {
+  ESPHOME_ALWAYS_INLINE ActiveClientsView active_clients() const {
     return {this->clients_.data(), this->clients_.data() + this->api_connection_count_};
   }
 
@@ -258,8 +216,19 @@ class APIServer final : public Component
     const char *attribute;  // nullptr means no attribute
     Callback<void(StringRef)> callback;
     bool once;
-    // strlen(entity_id), so a state is matched without measuring every entry; Home Assistant ids are at most 255 bytes
+    // strlen(entity_id), plus ENTITY_ID_LEN_DONE while a get is inactive, so a state is matched without measuring
+    // every entry; Home Assistant ids are at most 255 bytes
     uint16_t entity_id_len;
+    // A get is inactive from registration, a new entity id, the start of each pass and its callback, until the next
+    // successful send, so a reply to another subscription cannot call it first
+    static constexpr uint16_t ENTITY_ID_LEN_DONE = 1 << 15;
+    static constexpr uint16_t unsent_entity_id_len(size_t len, bool once) {
+      return static_cast<uint16_t>(len) | static_cast<uint16_t>(once) * ENTITY_ID_LEN_DONE;
+    }
+    /// Make a get inactive; no effect on a plain subscription
+    void mark_done() { this->entity_id_len |= static_cast<uint16_t>(this->once) * ENTITY_ID_LEN_DONE; }
+    /// After a successful send: a get takes one state
+    void mark_sent() { this->entity_id_len &= ~ENTITY_ID_LEN_DONE; }
   };
   // The extra list is grown with a byte copy
   static_assert(std::is_trivially_copyable_v<HomeAssistantStateSubscription>);
@@ -290,8 +259,8 @@ class APIServer final : public Component
     // Counted subscriptions first, then the extra ones
     bool extra = this->state_sub_list_(false).empty();
     for (;; extra = true) {
-      std::span<const HomeAssistantStateSubscription> subs = this->state_sub_list_(extra);
-      for (const auto *it = subs.data(), *end = it + subs.size(); it != end; ++it) {
+      std::span<HomeAssistantStateSubscription> subs = this->state_sub_list_(extra);
+      for (auto *it = subs.data(), *end = it + subs.size(); it != end; ++it) {
         // A subscription without an attribute only takes states without one
         // The stored length rejects most entries without reading the entity id
         if (msg.entity_id.size() != it->entity_id_len ||
@@ -299,6 +268,8 @@ class APIServer final : public Component
             (it->attribute != nullptr ? msg.attribute != it->attribute : !msg.attribute.empty()))
           continue;
         const size_t pos = it - subs.data();
+        // Marked before the call, which may move the list
+        it->mark_done();
         it->callback.call(msg.state);
         // A callback may subscribe, which can move or grow the list
         subs = this->state_sub_list_(extra);
@@ -311,7 +282,10 @@ class APIServer final : public Component
   }
   /// The subscription at index in the order they are sent, or nullptr past the last one.
   /// Adding a subscription can move the list, so do not keep the pointer across one.
-  const HomeAssistantStateSubscription *get_state_sub(size_t index) const;
+  HomeAssistantStateSubscription *get_state_sub(size_t index);
+  /// Make every get inactive until it is sent again, when a client starts a pass of sending the subscriptions:
+  /// a get sent on an earlier connection may never have been answered.
+  void disarm_state_gets();
 #ifdef USE_API_WIZARD_LINKED_INPUTS
   /// Measure again the subscriptions whose entity id is this buffer, after the wizard wrote a new id into it.
   void update_state_subscription_entity_id(const char *entity_id);
@@ -350,6 +324,13 @@ class APIServer final : public Component
 #endif
 
  protected:
+  /// Sends an entity's state to every client subscribed to states; shared by all on_*_update() callbacks
+  void on_entity_state_(EntityBase &obj, uint16_t message_type, uint8_t estimated_size);
+  void send_entity_state_(EntityBase &obj, uint16_t message_type, uint8_t estimated_size);
+  // A reference, so the cast to EntityBase needs no null check at each call site
+  template<typename R, typename T> void on_state_(T *obj) {
+    this->on_entity_state_(*obj, R::MESSAGE_TYPE, R::ESTIMATED_SIZE);
+  }
 #ifdef USE_API_USER_DEFINED_ACTION_RESPONSES_JSON
   void send_action_response_json_(uint32_t action_call_id, bool success, StringRef error_message,
                                   void (*build)(void *ctx, JsonObject root), void *ctx, bool with_data);
@@ -395,7 +376,7 @@ class APIServer final : public Component
                                bool once);
   void add_extra_state_subscription_(const HomeAssistantStateSubscription &sub);
   // The counted subscriptions (none without a count), or the extra ones
-  ESPHOME_ALWAYS_INLINE std::span<const HomeAssistantStateSubscription> state_sub_list_(bool extra) const {
+  ESPHOME_ALWAYS_INLINE std::span<HomeAssistantStateSubscription> state_sub_list_(bool extra) {
     if (extra)
       return {this->extra_state_subs_, this->extra_state_sub_count_};
 #ifdef HOMEASSISTANT_STATE_SUBSCRIPTION_COUNT
@@ -405,17 +386,12 @@ class APIServer final : public Component
 #endif
   }
 #endif  // USE_API_HOMEASSISTANT_STATES
-  // No explicit close() needed — listen sockets have no active connections on
-  // failure/shutdown. Destructor handles fd cleanup (close or abort per platform).
-  inline void destroy_socket_() {
-    delete this->socket_;
-    this->socket_ = nullptr;
-  }
   /// Log the failure, drop the listen socket, and mark the component failed
   /// unless this build can still dial out
   void socket_failed_(const LogString *msg);
-  // Pointers and pointer-like types first (4 bytes each)
-  socket::ListenSocket *socket_{nullptr};
+  // Pointer and int sized fields first; closed until setup() opens it
+  socket::ListenSocket socket_;
+  // Callbacks (two pointers each)
 #ifdef USE_API_CLIENT_CONNECTED_TRIGGER
   ClientCallback client_connected_callback_;
 #endif
@@ -465,9 +441,14 @@ class APIServer final : public Component
 #ifdef USE_API_HOMEASSISTANT_ACTION_RESPONSES
   struct PendingActionResponse {
     uint32_t call_id;
+    bool sent;  // false: failed with "Not sent" by loop()
     ActionResponseCallback callback;
   };
+  void fail_action_response_(uint32_t call_id, StringRef error_message);
+  /// Fails the pending calls whose `sent` matches, in the order they were made.
+  void fail_pending_action_responses_(bool sent, StringRef error_message);
   std::vector<PendingActionResponse> action_response_callbacks_;
+  uint32_t action_response_call_id_{0};
 #endif
 
   // Group smaller types together
@@ -475,6 +456,9 @@ class APIServer final : public Component
   uint16_t batch_delay_{100};  // Keep in sync with DEFAULT_BATCH_DELAY in __init__.py
   uint8_t listen_backlog_{4};  // Keep in sync with DEFAULT_LISTEN_BACKLOG in __init__.py
   bool shutting_down_ = false;
+#ifdef USE_API_HOMEASSISTANT_ACTION_RESPONSES
+  bool action_response_unsent_{false};  // a pending call waits for its "Not sent"
+#endif
   uint8_t api_connection_count_{0};
 #ifdef USE_API_OUTGOING_CONNECTION
   // Connected clients whose hello declared them a dial-back target

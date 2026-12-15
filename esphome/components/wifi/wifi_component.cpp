@@ -6,11 +6,7 @@
 #include <type_traits>
 
 #ifdef USE_ESP32
-#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 1, 0)
 #include <esp_eap_client.h>
-#else
-#include <esp_wpa2.h>
-#endif
 #endif
 
 #if defined(USE_ESP32)
@@ -706,30 +702,7 @@ void WiFiComponent::setup() {
   }
 #endif
 
-  if (this->enable_on_boot_) {
-#ifdef USE_ESP32
-    this->wifi_lazy_init_();
-#endif
-    this->start();
-  } else {
-    this->state_ = WIFI_COMPONENT_STATE_DISABLED;
-  }
-}
-
-void WiFiComponent::apply_radio_settings_() {
-  if (!std::isnan(this->output_power_) && !this->wifi_apply_output_power_(this->output_power_)) {
-    ESP_LOGV(TAG, "Setting Output Power Option failed");
-  }
-  if (!this->wifi_apply_power_save_()) {
-    ESP_LOGV(TAG, "Setting Power Save Option failed");
-  }
-}
-
-void WiFiComponent::start() {
-  ESP_LOGCONFIG(TAG, "Starting");
-  // The loop's time, not millis(): a wifi.enable from a trigger in this pass must not stamp a time after now
-  this->set_last_connected_(App.get_loop_component_start_time());
-
+  // Here, not in start(): every wifi.enable() runs start(), and each make_preference() call allocates
   uint32_t hash = this->has_sta() ? App.get_config_version_hash() : 88491487UL;
 
   this->pref_ = global_preferences->make_preference<wifi::SavedWifiSettings>(hash, true);
@@ -751,6 +724,36 @@ void WiFiComponent::start() {
   this->lease_cache_pref_ =
       global_preferences->make_preference<wifi::SavedWifiLeaseSettings>(hash + 2, lease_cache_in_flash);
 #endif
+
+  if (this->enable_on_boot_) {
+#ifdef USE_ESP32
+    this->wifi_lazy_init_();
+#endif
+    this->start();
+  } else {
+    this->state_ = WIFI_COMPONENT_STATE_DISABLED;
+  }
+#ifdef USE_WIFI_BAND_MODE_SELECT
+  // An earlier select.set (on_boot) already published its option. Publishing Auto can run on_value actions such as
+  // wifi.enable immediately.
+  if (!this->band_mode_select_->has_state())
+    this->band_mode_select_->publish_state(size_t{0});
+#endif
+}
+
+void WiFiComponent::apply_radio_settings_() {
+  if (!std::isnan(this->output_power_) && !this->wifi_apply_output_power_(this->output_power_)) {
+    ESP_LOGV(TAG, "Setting Output Power Option failed");
+  }
+  if (!this->wifi_apply_power_save_()) {
+    ESP_LOGV(TAG, "Setting Power Save Option failed");
+  }
+}
+
+void WiFiComponent::start() {
+  ESP_LOGCONFIG(TAG, "Starting");
+  // The loop's time, not millis(): a wifi.enable from a trigger in this pass must not stamp a time after now
+  this->set_last_connected_(App.get_loop_component_start_time());
 
   SavedWifiSettings save{};
   if (this->pref_.load(&save)) {
@@ -1152,7 +1155,7 @@ void WiFiComponent::setup_ap_config_() {
     } else {
       char ssid_buf[AP_SSID_MAX_LEN + 1];
       truncate_name_to(ssid_buf, sizeof(ssid_buf), app_name.c_str(), app_name.length(),
-                       App.is_name_add_mac_suffix_enabled() ? MAC_ADDRESS_SUFFIX_WITH_SEPARATOR_LEN : 0);
+                       Application::is_name_add_mac_suffix_enabled() ? MAC_ADDRESS_SUFFIX_WITH_SEPARATOR_LEN : 0);
       this->ap_.set_ssid(ssid_buf);
     }
   }
@@ -1246,11 +1249,16 @@ void WiFiComponent::clear_sta() {
     ap = WiFiAP{};
   this->sta_.clear();
   this->selected_sta_index_ = -1;
+  // Held scan results stay for listing, but none belongs to a configured network now
+  ScanResultsLock lock(this);
+  for (auto &res : this->scan_result_)
+    res.set_matches(false);
 }
 void WiFiComponent::set_sta(const WiFiAP &ap) {
   this->clear_sta();  // Also clears roaming state
   this->add_sta(ap);
   this->selected_sta_index_ = 0;
+  this->connect_attempts_ = 0;
   // New credentials end the next cooldown early; start_connecting() clears this once they are tried
   this->skip_cooldown_next_cycle_ = true;
 #ifdef USE_WIFI_LEASE_CACHE
@@ -1281,9 +1289,7 @@ WiFiAP WiFiComponent::build_params_for_current_phase_() {
 
     case WiFiRetryPhase::EXPLICIT_HIDDEN:
     case WiFiRetryPhase::RETRY_HIDDEN:
-      // Hidden network mode: clear BSSID/channel to trigger probe request
-      // (both explicit hidden and retry hidden use same behavior)
-      params.clear_bssid();
+      // Probe every channel in case the AP moved, but keep a pinned BSSID
       params.clear_channel();
       break;
 
@@ -1313,9 +1319,9 @@ void WiFiComponent::save_wifi_sta(const char *ssid, const char *password) {
   SavedWifiSettings save{};  // zero-initialized - all bytes set to \0, guaranteeing null termination
   strncpy(save.ssid, ssid, sizeof(save.ssid) - 1);              // max 32 chars, byte 32 remains \0
   strncpy(save.password, password, sizeof(save.password) - 1);  // max 64 chars, byte 64 remains \0
-  this->pref_.save(&save);
   // ensure it's written immediately
-  global_preferences->sync();
+  if (this->pref_.save(&save))
+    this->pref_.sync();
 
   WiFiAP sta{};
   sta.set_ssid(ssid);
@@ -1419,7 +1425,7 @@ void WiFiComponent::start_connecting(const WiFiAP &ap) {
   // This is the canonical location for clearing the flag since all connection
   // attempts go through start_connecting(). restart_adapter() also clears it, as it
   // enters COOLDOWN without calling start_connecting(), and ESP8266 clears it again
-  // after wifi_station_connect(), whose callbacks fire synchronously.
+  // after wifi_station_connect(), as the attempt it replaces reports its failure before then.
   this->error_from_callback_ = false;
   // Every attempt passes through here, so the credentials set_sta() flagged are tried now
   this->skip_cooldown_next_cycle_ = false;
@@ -1432,7 +1438,12 @@ void WiFiComponent::start_connecting(const WiFiAP &ap) {
     return;
   }
   this->state_ = WIFI_COMPONENT_STATE_STA_CONNECTING;
+  // The previous connection is given up now; its disconnect event, which also does this, can come later
+  this->update_connected_state_();
   this->action_started_ = millis();
+  // Not counted when the join fails to start: a connected Realtek device refuses the first one at once
+  if (this->connect_attempts_ != UINT8_MAX)
+    this->connect_attempts_++;
 }
 
 void WiFiComponent::start_cooldown_() {
@@ -2176,9 +2187,11 @@ bool WiFiComponent::transition_to_phase_(WiFiRetryPhase new_phase) {
         ESP_LOGI(TAG, "Fast connect exhausted, falling back to scan");
       }
 #endif
-      // Trigger scan if we don't have scan results OR if transitioning from phases that need fresh scan
-      if (this->scan_result_.empty() || old_phase == WiFiRetryPhase::EXPLICIT_HIDDEN ||
-          old_phase == WiFiRetryPhase::RETRY_HIDDEN || old_phase == WiFiRetryPhase::RESTARTING_ADAPTER) {
+      // Trigger scan if we have no scan result for a configured network OR if transitioning from phases that
+      // need fresh scan
+      if (this->scan_result_.empty() || !this->scan_result_[0].get_matches() ||
+          old_phase == WiFiRetryPhase::EXPLICIT_HIDDEN || old_phase == WiFiRetryPhase::RETRY_HIDDEN ||
+          old_phase == WiFiRetryPhase::RESTARTING_ADAPTER) {
         this->selected_sta_index_ = -1;  // Will be set after scan completes
         this->start_scanning();
         return true;  // Started scan, wait for completion
@@ -2838,9 +2851,9 @@ void WiFiComponent::force_roam_check() {
 }
 
 void WiFiComponent::check_roaming_(uint32_t now) {
-  // Guard: not for hidden networks (may not appear in scan)
+  // Guard: not for hidden networks (may not appear in scan) or a network pinned to one BSSID
   const WiFiAP *selected = this->get_selected_sta_();
-  if (selected == nullptr || selected->get_hidden()) {
+  if (selected == nullptr || selected->get_hidden() || selected->has_bssid()) {
     this->roaming_attempts_ = ROAMING_MAX_ATTEMPTS;  // Stop checking forever
     return;
   }

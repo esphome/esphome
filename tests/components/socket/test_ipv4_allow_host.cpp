@@ -26,9 +26,9 @@ static bool allows_peer(const Ipv4Allow &list, const char *ip) {
   return list.allows(reinterpret_cast<const struct sockaddr *>(&peer));
 }
 
-// Exposes the reject-log timestamp, the only trace the throttle leaves besides the log line.
+// Exposes the reject-log limiter, the only trace the throttle leaves besides the log line.
 struct ThrottledAllow : public Ipv4Allow {
-  using Ipv4Allow::last_reject_log_ms_;
+  using Ipv4Allow::reject_log_;
 };
 
 // admit() with the same production parser.
@@ -44,21 +44,24 @@ TEST(Ipv4Allow, AdmitLogsARejectAtMostOncePerInterval) {
   list.set(ENTRIES, std::size(ENTRIES));
   EXPECT_TRUE(admits_peer(list, "192.168.175.66", 1000));
   EXPECT_TRUE(admits_peer(list, "::ffff:192.168.175.20", 1000));
-  EXPECT_EQ(list.last_reject_log_ms_, 0u);
+  // Admitted peers log nothing, so the first reject still logs.
+  EXPECT_TRUE(list.reject_log_.ready(1000));
 
   EXPECT_FALSE(admits_peer(list, "10.0.0.1", 1000));
-  EXPECT_EQ(list.last_reject_log_ms_, 1000u);
+  EXPECT_FALSE(list.reject_log_.ready(1000));
   // Inside the interval the peer is still refused, but the log line is skipped.
   EXPECT_FALSE(admits_peer(list, "10.0.0.2", 1001));
-  EXPECT_EQ(list.last_reject_log_ms_, 1000u);
   EXPECT_FALSE(admits_peer(list, "10.0.0.3", 5999));
-  EXPECT_EQ(list.last_reject_log_ms_, 1000u);
+  EXPECT_FALSE(list.reject_log_.ready(5999));
+  EXPECT_TRUE(list.reject_log_.ready(6000));
   // Exactly one interval later it logs again.
   EXPECT_FALSE(admits_peer(list, "10.0.0.4", 6000));
-  EXPECT_EQ(list.last_reject_log_ms_, 6000u);
+  EXPECT_FALSE(list.reject_log_.ready(10999));
+  EXPECT_TRUE(list.reject_log_.ready(11000));
   // An admitted peer leaves the throttle alone.
   EXPECT_TRUE(admits_peer(list, "192.168.175.1", 6001));
-  EXPECT_EQ(list.last_reject_log_ms_, 6000u);
+  EXPECT_FALSE(list.reject_log_.ready(10999));
+  EXPECT_TRUE(list.reject_log_.ready(11000));
   list.dump_config("test");
 }
 
