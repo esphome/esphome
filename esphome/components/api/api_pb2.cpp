@@ -3795,7 +3795,7 @@ uint32_t ListEntitiesHumidifierResponse::calc_size_msg(const void *self) {
 uint8_t *HumidifierStateResponse::encode_msg(const void *self, uint8_t *__restrict__ pos PROTO_ENCODE_DEBUG_PARAM) {
   const auto &msg = *static_cast<const HumidifierStateResponse *>(self);
   pos = ProtoEncode::write_tag_and_fixed32(pos PROTO_ENCODE_DEBUG_ARG, 13, msg.key);
-  pos = ProtoEncode::encode_bool(pos PROTO_ENCODE_DEBUG_ARG, 2, msg.on);
+  pos = ProtoEncode::encode_bool(pos PROTO_ENCODE_DEBUG_ARG, 2, msg.state);
   if (uint32_t raw = float_to_raw(msg.current_humidity); raw != 0) [[likely]] {
     pos = ProtoEncode::write_tag_and_fixed32(pos PROTO_ENCODE_DEBUG_ARG, 29, raw);
   }
@@ -3814,7 +3814,7 @@ uint32_t HumidifierStateResponse::calc_size_msg(const void *self) {
   const auto &msg = *static_cast<const HumidifierStateResponse *>(self);
   uint32_t size = 0;
   size += 5;
-  size += ProtoSize::calc_bool(1, msg.on);
+  size += ProtoSize::calc_bool(1, msg.state);
   size += ProtoSize::calc_float(1, msg.current_humidity);
   size += ProtoSize::calc_float(1, msg.target_humidity);
   size += ProtoSize::calc_length(1, msg.mode.size());
@@ -3834,10 +3834,10 @@ void HumidifierCommandRequest::decode_field(void *self, uint32_t tag, const uint
       msg.key = value.as_fixed32();
       break;
     case proto_tag(2, WIRE_TYPE_VARINT):
-      msg.has_on = value.as_bool();
+      msg.has_state = value.as_bool();
       break;
     case proto_tag(3, WIRE_TYPE_VARINT):
-      msg.on = value.as_bool();
+      msg.state = value.as_bool();
       break;
     case proto_tag(4, WIRE_TYPE_VARINT):
       msg.has_target_humidity = value.as_bool();

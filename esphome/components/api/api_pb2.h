@@ -3639,7 +3639,7 @@ class HumidifierStateResponse final : public StateResponseProtoMessage {
 #ifdef HAS_PROTO_MESSAGE_DUMP
   const LogString *message_name() const override { return LOG_STR("humidifier_state_response"); }
 #endif
-  bool on{false};
+  bool state{false};
   float current_humidity{0.0f};
   float target_humidity{0.0f};
   StringRef mode{nullptr, 0};  // null until set, encode only
@@ -3664,8 +3664,8 @@ class HumidifierCommandRequest final : public CommandProtoMessage {
 #ifdef HAS_PROTO_MESSAGE_DUMP
   const LogString *message_name() const override { return LOG_STR("humidifier_command_request"); }
 #endif
-  bool has_on{false};
-  bool on{false};
+  bool has_state{false};
+  bool state{false};
   bool has_target_humidity{false};
   float target_humidity{0.0f};
   bool has_mode{false};

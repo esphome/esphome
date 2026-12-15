@@ -2852,7 +2852,7 @@ const char *ListEntitiesHumidifierResponse::dump_to(DumpBuffer &out) const {
 const char *HumidifierStateResponse::dump_to(DumpBuffer &out) const {
   MessageDumpHelper helper(out, ESPHOME_PSTR("HumidifierStateResponse"));
   dump_field(out, ESPHOME_PSTR("key"), this->key);
-  dump_field(out, ESPHOME_PSTR("on"), this->on);
+  dump_field(out, ESPHOME_PSTR("state"), this->state);
   dump_field(out, ESPHOME_PSTR("current_humidity"), this->current_humidity);
   dump_field(out, ESPHOME_PSTR("target_humidity"), this->target_humidity);
   dump_field(out, ESPHOME_PSTR("mode"), this->mode);
@@ -2866,8 +2866,8 @@ const char *HumidifierStateResponse::dump_to(DumpBuffer &out) const {
 const char *HumidifierCommandRequest::dump_to(DumpBuffer &out) const {
   MessageDumpHelper helper(out, ESPHOME_PSTR("HumidifierCommandRequest"));
   dump_field(out, ESPHOME_PSTR("key"), this->key);
-  dump_field(out, ESPHOME_PSTR("has_on"), this->has_on);
-  dump_field(out, ESPHOME_PSTR("on"), this->on);
+  dump_field(out, ESPHOME_PSTR("has_state"), this->has_state);
+  dump_field(out, ESPHOME_PSTR("state"), this->state);
   dump_field(out, ESPHOME_PSTR("has_target_humidity"), this->has_target_humidity);
   dump_field(out, ESPHOME_PSTR("target_humidity"), this->target_humidity);
   dump_field(out, ESPHOME_PSTR("has_mode"), this->has_mode);

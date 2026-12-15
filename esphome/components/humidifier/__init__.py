@@ -2,7 +2,6 @@ import math
 from typing import cast
 
 import esphome.codegen as cg
-from esphome.components.const import CONF_MAX_HUMIDITY, CONF_MIN_HUMIDITY
 import esphome.config_validation as cv
 from esphome.const import CONF_DEVICE_CLASS, CONF_ID
 from esphome.core import CORE, entity_helpers
@@ -18,6 +17,8 @@ CODEOWNERS = ["@ChriSoftIO"]
 IS_PLATFORM_COMPONENT = True
 humidifier_ns = cg.esphome_ns.namespace("humidifier")
 Humidifier = humidifier_ns.class_("Humidifier", cg.EntityBase)
+CONF_MIN_HUMIDITY = "min_humidity"
+CONF_MAX_HUMIDITY = "max_humidity"
 CONF_HUMIDITY_STEP = "humidity_step"
 
 
@@ -106,10 +107,9 @@ _SCHEMA.add_extra(entity_duplicate_validator(DOMAIN))
 
 # Validate the completed range after linked platforms inherit their source traits.
 # FINAL_VALIDATE_SCHEMA receives the whole domain list, not one entry at a time.
-def final_validate(config: list[ConfigType]) -> list[ConfigType]:
+def final_validate(config: list[ConfigType]) -> None:
     for index, entry in enumerate(config):
         validate_range(entry, path=[index])
-    return config
 
 
 FINAL_VALIDATE_SCHEMA = final_validate

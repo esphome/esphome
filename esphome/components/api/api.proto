@@ -2673,7 +2673,6 @@ message ListEntitiesHumidifierResponse {
   string object_id = 1 [deprecated=true];
   fixed32 key = 2 [(force) = true];
   string name = 3 [(max_data_length) = 120, (force) = true, (progmem) = true];
-  reserved 4;
   string icon = 5 [(field_ifdef) = "USE_ENTITY_ICON", (max_data_length) = 63, (progmem) = true];
   bool disabled_by_default = 6;
   EntityCategory entity_category = 7;
@@ -2691,7 +2690,7 @@ message HumidifierStateResponse {
   option (ifdef) = "USE_HUMIDIFIER";
   option (no_delay) = true;
   fixed32 key = 1 [(force) = true];
-  bool on = 2;
+  bool state = 2;
   float current_humidity = 3;
   float target_humidity = 4;
   string mode = 5;
@@ -2706,8 +2705,8 @@ message HumidifierCommandRequest {
   option (ifdef) = "USE_HUMIDIFIER";
   option (no_delay) = true;
   fixed32 key = 1 [(force) = true];
-  bool has_on = 2;
-  bool on = 3;
+  bool has_state = 2;
+  bool state = 3;
   bool has_target_humidity = 4;
   float target_humidity = 5;
   bool has_mode = 6;
