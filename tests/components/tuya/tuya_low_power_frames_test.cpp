@@ -215,6 +215,16 @@ TEST_F(TuyaLowPowerFrames, VersionZeroRecoversAfterAckTimeout) {
   EXPECT_EQ(this->ready_count_, 1);
 }
 
+// A frame of another version is rejected, so a real frame inside it is still found
+TEST_F(TuyaLowPowerFrames, FrameOfAnotherVersionIsSearchedForFrames) {
+  this->uart_.sent();
+  this->receive_(100, {0x01, 0x05, encode({0x00, 0x01, bytes(R"({"p":"abcdefgh","v":"1.0.0"})")})});
+  this->step_(110);
+  const auto sent = this->uart_.sent();
+  ASSERT_EQ(sent.size(), 1u);
+  EXPECT_EQ(sent[0].command, 0x02);
+}
+
 TEST_F(TuyaLowPowerFrames, VersionZeroAcksOnlyValidReports) {
   this->handshake_(0);
   this->uart_.sent();

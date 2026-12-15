@@ -125,11 +125,6 @@ void TuyaLowPowerUART::poll_low_power_v3_status_() {
 }
 
 void TuyaLowPowerUART::handle_command_(uint8_t command, uint8_t version, const uint8_t *buffer, size_t len) {
-  // Low-power MCUs frame with version 0 or 3
-  if (version != 0 && version != 3) {
-    ESP_LOGW(LP_TAG, "Invalid low-power MCU frame version: %u", version);
-    return;
-  }
   // Only a valid frame shows that the MCU is awake; noise on the line of a sleeping MCU does not
   this->lp_mcu_heard_ms_ = millis();
   // A malformed report confirms nothing and leaves an overdue write to its fallback status query
@@ -423,6 +418,14 @@ void TuyaLowPowerUART::dump_mcu_config_() {
   }
   this->dump_datapoints_();
   ESP_LOGCONFIG(TAG, "  Product: '%s'", this->product_ ? this->product_.get() : LOG_STR_LITERAL(""));
+}
+
+// Low-power MCUs frame with version 0 or 3
+bool TuyaLowPowerUART::accepts_frame_version_(uint8_t version) const {
+  if (version == 0 || version == 3)
+    return true;
+  ESP_LOGW(TAG, "Invalid low-power MCU frame version: %u", version);
+  return false;
 }
 
 void TuyaLowPowerUART::datapoint_reported_(uint8_t datapoint_id) {

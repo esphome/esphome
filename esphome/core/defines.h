@@ -494,6 +494,7 @@
 #define USE_TTP229_BSF_CHANNELS_PUBLISHER
 #define USE_TTP229_LSF_CHANNELS_PUBLISHER
 #define USE_TUYA_DUMP_PUBLISHER
+#define USE_TUYA_LOW_POWER
 #define USE_TUYA_MCU_WATCHDOG
 #define USE_TUYA_MCU_WATCHDOG_RESET
 #define USE_UART_AUTO_BAUD
@@ -605,8 +606,6 @@
 #define USE_WIFI_WPA2_EAP
 // Kept in the Arduino block so clang-tidy sees both scan storage paths
 #define USE_WIFI_MULTI_SSID
-// Likewise, so clang-tidy sees both the standard and the low_power Tuya protocol
-#define USE_TUYA_LOW_POWER
 #endif
 
 // Platforms with native 64-bit time sources (no rollover tracking needed)

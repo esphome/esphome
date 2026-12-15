@@ -333,6 +333,8 @@ bool TuyaUARTTransport::handle_frame_(const uint8_t *frame, size_t len) {
     return false;
   }
   const uint8_t version = frame[2];
+  if (!this->accepts_frame_version_(version))
+    return false;
   const uint8_t command = frame[3];
   const uint8_t *message_data = frame + TuyaLength::PAYLOAD_AT;
   const size_t length = len - TuyaLength::PAYLOAD_AT - 1;

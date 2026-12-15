@@ -35,6 +35,7 @@ class TuyaLowPowerUART final : public TuyaUARTTransport {
   void dump_mcu_config_();
   void handle_command_(uint8_t command, uint8_t version, const uint8_t *buffer, size_t len) override;
   void datapoint_reported_(uint8_t datapoint_id) override;
+  bool accepts_frame_version_(uint8_t version) const override;
   // A command leaves the queue when it is sent, so none waits on the wire
   bool head_on_wire_() const override { return false; }
   void process_command_queue_() override;
