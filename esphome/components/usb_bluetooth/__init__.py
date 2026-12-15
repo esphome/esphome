@@ -63,7 +63,7 @@ CONFIG_SCHEMA = cv.All(
 )
 
 
-def _final_validate(config: ConfigType) -> ConfigType:
+def _final_validate(config: ConfigType) -> None:
     full = fv.full_config.get()
     instances = full.get(DOMAIN) or []
     # Checked once, for the first entry: two entries that could match the same device would race for it.
@@ -79,7 +79,6 @@ def _final_validate(config: ConfigType) -> ConfigType:
         raise cv.Invalid(
             f"usb_bluetooth needs usb_host {CONF_MAX_TRANSFER_REQUESTS} of {MIN_TRANSFER_REQUESTS} or more"
         )
-    return config
 
 
 FINAL_VALIDATE_SCHEMA = _final_validate
