@@ -37,6 +37,12 @@ def test_finds_a_nested_uart_id() -> None:
     assert subtree_references_uart(config, "bus")
 
 
+def test_finds_a_uart_id_in_a_list() -> None:
+    config = {"proxy": {"uart_id": [ID("other"), ID("bus")]}}
+    assert subtree_references_uart(config, "bus")
+    assert not subtree_references_uart(config, "missing")
+
+
 def test_ignores_other_uarts_and_other_keys() -> None:
     config = {"modbus": [{"uart_id": ID("other")}], "sensor": [{"id": ID("bus")}]}
     assert not subtree_references_uart(config, "bus")
@@ -143,3 +149,22 @@ def test_accepts_debug_without_dummy_receiver(
     uart_conf = {CONF_ID: ID("uart_0"), CONF_DEBUG: {CONF_DUMMY_RECEIVER: False}}
     _set(set_core_config, uarts=[uart_conf])
     claim_exclusive(_entry("uart_0"), "owner")
+
+
+def test_scan_keys_limit_the_keys_checked(
+    set_core_config: SetCoreConfigCallable,
+) -> None:
+    _set(set_core_config, sensor=[{"link_id": ID("uart_0")}])
+    claim_exclusive(_entry("uart_0", "link_id"), "owner", "link_id", (CONF_UART_ID,))
+    _set(set_core_config, sensor=[{CONF_UART_ID: ID("uart_0")}])
+    with pytest.raises(cv.Invalid, match="also used by 'sensor'"):
+        claim_exclusive(
+            _entry("uart_0", "link_id"), "owner", "link_id", (CONF_UART_ID,)
+        )
+
+
+def test_empty_scan_keys_skip_the_scan(
+    set_core_config: SetCoreConfigCallable,
+) -> None:
+    _set(set_core_config, sensor=[{CONF_UART_ID: ID("uart_0")}])
+    claim_exclusive(_entry("uart_0", "link_id"), "owner", "link_id", ())

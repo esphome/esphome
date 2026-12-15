@@ -20,12 +20,12 @@ void AdE7953Spi::dump_config() {
   ade7953_base::ADE7953::dump_config();
 }
 
+static constexpr uint8_t ADE_SPI_READ = 0x80;
+static constexpr uint8_t ADE_SPI_WRITE = 0x00;
+
 bool AdE7953Spi::ade_write_8(uint16_t reg, uint8_t value) {
-  this->enable();
-  this->write_byte16(reg);
-  this->transfer_byte(0);
-  this->transfer_byte(value);
-  this->disable();
+  const uint8_t header[]{static_cast<uint8_t>(reg >> 8), static_cast<uint8_t>(reg), ADE_SPI_WRITE};
+  this->write_register(header, value);
   return false;
 }
 
@@ -42,43 +42,32 @@ bool AdE7953Spi::ade_write_16(uint16_t reg, uint16_t value) {
 }
 
 bool AdE7953Spi::ade_write_32(uint16_t reg, uint32_t value) {
-  this->enable();
-  this->write_byte16(reg);
-  this->transfer_byte(0);
-  this->write_byte16(value >> 16);
-  this->write_byte16(value & 0xFFFF);
-  this->disable();
+  const uint8_t header[]{static_cast<uint8_t>(reg >> 8), static_cast<uint8_t>(reg), ADE_SPI_WRITE};
+  uint8_t data[4];
+  put_be32(data, value);
+  this->write_registers(header, data, sizeof(data));
   return false;
 }
 
 bool AdE7953Spi::ade_read_8(uint16_t reg, uint8_t *value) {
-  this->enable();
-  this->write_byte16(reg);
-  this->transfer_byte(0x80);
-  *value = this->read_byte();
-  this->disable();
+  const uint8_t header[]{static_cast<uint8_t>(reg >> 8), static_cast<uint8_t>(reg), ADE_SPI_READ};
+  *value = this->read_register(header);
   return false;
 }
 
 bool AdE7953Spi::ade_read_16(uint16_t reg, uint16_t *value) {
-  this->enable();
-  this->write_byte16(reg);
-  this->transfer_byte(0x80);
+  const uint8_t header[]{static_cast<uint8_t>(reg >> 8), static_cast<uint8_t>(reg), ADE_SPI_READ};
   uint8_t recv[2];
-  this->read_array(recv, 2);
+  this->read_registers(header, recv, sizeof(recv));
   *value = encode_uint16(recv[0], recv[1]);
-  this->disable();
   return false;
 }
 
 bool AdE7953Spi::ade_read_32(uint16_t reg, uint32_t *value) {
-  this->enable();
-  this->write_byte16(reg);
-  this->transfer_byte(0x80);
+  const uint8_t header[]{static_cast<uint8_t>(reg >> 8), static_cast<uint8_t>(reg), ADE_SPI_READ};
   uint8_t recv[4];
-  this->read_array(recv, 4);
+  this->read_registers(header, recv, sizeof(recv));
   *value = encode_uint32(recv[0], recv[1], recv[2], recv[3]);
-  this->disable();
   return false;
 }
 

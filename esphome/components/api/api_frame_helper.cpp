@@ -1,9 +1,11 @@
 #include "api_frame_helper.h"
 #ifdef USE_API
+#include "api_frame_helper_impl.h"
 #include "esphome/core/application.h"
 #include "esphome/core/hal.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
+#include "esphome/core/progmem.h"
 #include "proto.h"
 #include <cstring>
 #include <cinttypes>
@@ -12,99 +14,39 @@ namespace esphome::api {
 
 ESPHOME_LOG_TAG(TAG, "api.frame_helper");
 
+#define API_ERROR_NAMES_BASE \
+  "OK", "WOULD_BLOCK", "BAD_INDICATOR", "BAD_DATA_PACKET", "TCP_NODELAY_FAILED", "TCP_NONBLOCKING_FAILED", \
+      "BAD_STATE", "SOCKET_READ_FAILED", "SOCKET_WRITE_FAILED", "OUT_OF_MEMORY", "CONNECTION_CLOSED"
+#ifdef USE_API_NOISE
+#define API_ERROR_NAMES_NOISE \
+  , "BAD_HANDSHAKE_PACKET_LEN", "HANDSHAKESTATE_READ_FAILED", "HANDSHAKESTATE_WRITE_FAILED", \
+      "HANDSHAKESTATE_BAD_STATE", "CIPHERSTATE_DECRYPT_FAILED", "CIPHERSTATE_ENCRYPT_FAILED", \
+      "HANDSHAKESTATE_SETUP_FAILED", "HANDSHAKESTATE_SPLIT_FAILED", "BAD_HANDSHAKE_ERROR_BYTE"
+static constexpr APIError LAST_NAMED_API_ERROR = APIError::BAD_HANDSHAKE_ERROR_BYTE;
+#else
+#define API_ERROR_NAMES_NOISE
+static constexpr APIError LAST_NAMED_API_ERROR = APIError::CONNECTION_CLOSED;
+#endif
+PROGMEM_STRING_TABLE(APIErrorStrings, API_ERROR_NAMES_BASE API_ERROR_NAMES_NOISE, "UNKNOWN");
+#undef API_ERROR_NAMES_BASE
+#undef API_ERROR_NAMES_NOISE
+
+// Checks the name count only: each APIError up to the last named one needs a name, then UNKNOWN.
+static_assert(static_cast<size_t>(LAST_NAMED_API_ERROR) + 1 == APIErrorStrings::LAST_INDEX,
+              "APIError and APIErrorStrings are out of sync");
+
+// PROTOCOL_SWITCH_TO_NOISE is intercepted in APIConnection::loop() before any logging, so it maps to UNKNOWN.
+const LogString *api_error_to_logstr(APIError err) { return APIErrorStrings::get_log_str(err); }
+
+#ifdef HELPER_LOG_PACKETS
 // Maximum bytes to log in hex format (168 * 3 = 504, under TX buffer size of 512)
 static constexpr size_t API_MAX_LOG_BYTES = 168;
 
-#if ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_VERY_VERBOSE
-#define HELPER_LOG(msg, ...) \
-  do { \
-    char peername_buf[socket::SOCKADDR_STR_LEN]; \
-    this->get_peername_to(peername_buf); \
-    ESP_LOGVV(TAG, "%s (%s): " msg, this->client_name_, peername_buf, ##__VA_ARGS__); \
-  } while (0)
-#else
-#define HELPER_LOG(msg, ...) ((void) 0)
-#endif
-
-#ifdef HELPER_LOG_PACKETS
-#define LOG_PACKET_RECEIVED(buffer) \
-  do { \
-    char hex_buf_[format_hex_pretty_size(API_MAX_LOG_BYTES)]; \
-    ESP_LOGVV(TAG, "Received frame: %s", \
-              format_hex_pretty_to(hex_buf_, (buffer).data(), \
-                                   (buffer).size() < API_MAX_LOG_BYTES ? (buffer).size() : API_MAX_LOG_BYTES)); \
-  } while (0)
-#define LOG_PACKET_SENDING(data, len) \
-  do { \
-    char hex_buf_[format_hex_pretty_size(API_MAX_LOG_BYTES)]; \
-    ESP_LOGVV(TAG, "Sending raw: %s", \
-              format_hex_pretty_to(hex_buf_, data, (len) < API_MAX_LOG_BYTES ? (len) : API_MAX_LOG_BYTES)); \
-  } while (0)
-#else
-#define LOG_PACKET_RECEIVED(buffer) ((void) 0)
-#define LOG_PACKET_SENDING(data, len) ((void) 0)
-#endif
-
-const LogString *api_error_to_logstr(APIError err) {
-  // not using switch to ensure compiler doesn't try to build a big table out of it
-  if (err == APIError::OK) {
-    return LOG_STR("OK");
-  } else if (err == APIError::WOULD_BLOCK) {
-    return LOG_STR("WOULD_BLOCK");
-  } else if (err == APIError::BAD_INDICATOR) {
-    return LOG_STR("BAD_INDICATOR");
-  } else if (err == APIError::BAD_DATA_PACKET) {
-    return LOG_STR("BAD_DATA_PACKET");
-  } else if (err == APIError::TCP_NODELAY_FAILED) {
-    return LOG_STR("TCP_NODELAY_FAILED");
-  } else if (err == APIError::TCP_NONBLOCKING_FAILED) {
-    return LOG_STR("TCP_NONBLOCKING_FAILED");
-  } else if (err == APIError::CLOSE_FAILED) {
-    return LOG_STR("CLOSE_FAILED");
-  } else if (err == APIError::SHUTDOWN_FAILED) {
-    return LOG_STR("SHUTDOWN_FAILED");
-  } else if (err == APIError::BAD_STATE) {
-    return LOG_STR("BAD_STATE");
-  } else if (err == APIError::BAD_ARG) {
-    return LOG_STR("BAD_ARG");
-  } else if (err == APIError::SOCKET_READ_FAILED) {
-    return LOG_STR("SOCKET_READ_FAILED");
-  } else if (err == APIError::SOCKET_WRITE_FAILED) {
-    return LOG_STR("SOCKET_WRITE_FAILED");
-  } else if (err == APIError::OUT_OF_MEMORY) {
-    return LOG_STR("OUT_OF_MEMORY");
-  } else if (err == APIError::CONNECTION_CLOSED) {
-    return LOG_STR("CONNECTION_CLOSED");
-  }
-#ifdef USE_API_NOISE
-  else if (err == APIError::BAD_HANDSHAKE_PACKET_LEN) {
-    return LOG_STR("BAD_HANDSHAKE_PACKET_LEN");
-  } else if (err == APIError::HANDSHAKESTATE_READ_FAILED) {
-    return LOG_STR("HANDSHAKESTATE_READ_FAILED");
-  } else if (err == APIError::HANDSHAKESTATE_WRITE_FAILED) {
-    return LOG_STR("HANDSHAKESTATE_WRITE_FAILED");
-  } else if (err == APIError::HANDSHAKESTATE_BAD_STATE) {
-    return LOG_STR("HANDSHAKESTATE_BAD_STATE");
-  } else if (err == APIError::CIPHERSTATE_DECRYPT_FAILED) {
-    return LOG_STR("CIPHERSTATE_DECRYPT_FAILED");
-  } else if (err == APIError::CIPHERSTATE_ENCRYPT_FAILED) {
-    return LOG_STR("CIPHERSTATE_ENCRYPT_FAILED");
-  } else if (err == APIError::HANDSHAKESTATE_SETUP_FAILED) {
-    return LOG_STR("HANDSHAKESTATE_SETUP_FAILED");
-  } else if (err == APIError::HANDSHAKESTATE_SPLIT_FAILED) {
-    return LOG_STR("HANDSHAKESTATE_SPLIT_FAILED");
-  } else if (err == APIError::BAD_HANDSHAKE_ERROR_BYTE) {
-    return LOG_STR("BAD_HANDSHAKE_ERROR_BYTE");
-  }
-#endif
-  // PROTOCOL_SWITCH_TO_NOISE is intercepted in APIConnection::loop() before
-  // any logging can happen, so it intentionally has no entry here.
-  return LOG_STR("UNKNOWN");
-}
-
-#ifdef HELPER_LOG_PACKETS
 void APIFrameHelper::log_packet_sending_(const void *data, uint16_t len) {
-  LOG_PACKET_SENDING(reinterpret_cast<const uint8_t *>(data), len);
+  ESP_LOGVV_HEX(TAG, reinterpret_cast<const uint8_t *>(data), len, API_MAX_LOG_BYTES, "Sending raw: %s");
+}
+void APIFrameHelper::log_packet_received_() {
+  ESP_LOGVV_HEX(TAG, this->rx_buf_.data(), this->rx_buf_.size(), API_MAX_LOG_BYTES, "Received frame: %s");
 }
 #endif
 
@@ -127,7 +69,7 @@ APIError APIFrameHelper::write_raw_buf_(const void *data, uint16_t len, ssize_t 
 #ifdef HELPER_LOG_PACKETS
   // Log after write/enqueue so re-entrant log sends can't corrupt data before it's sent
   if (err == APIError::OK)
-    LOG_PACKET_SENDING(reinterpret_cast<const uint8_t *>(data), len);
+    this->log_packet_sending_(data, len);
 #endif
   return err;
 }

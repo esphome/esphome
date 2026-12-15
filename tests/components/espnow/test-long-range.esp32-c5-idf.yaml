@@ -1,0 +1,5 @@
+packages:
+  espnow: !include common-long-range.yaml
+
+wifi:
+  band_mode: 2.4GHZ

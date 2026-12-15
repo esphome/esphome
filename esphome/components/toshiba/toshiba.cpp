@@ -1,4 +1,5 @@
 #include "toshiba.h"
+#include "esphome/components/climate_ir/climate_ir.h"
 #include "esphome/components/remote_base/toshiba_ac_protocol.h"
 #include "esphome/core/hal.h"
 #include "esphome/core/helpers.h"
@@ -25,6 +26,24 @@ const uint8_t TOSHIBA_MODE_DRY = 0x02;
 const uint8_t TOSHIBA_MODE_HEAT = 0x03;
 const uint8_t TOSHIBA_MODE_FAN_ONLY = 0x04;
 const uint8_t TOSHIBA_MODE_OFF = 0x07;
+
+using climate_ir::from_ir_code;
+using climate_ir::IRCode;
+using climate_ir::to_ir_code;
+
+// Generic frame codes, shared by every model that uses the F2 0D frame
+static constexpr IRCode MODES[] PROGMEM = {
+    {climate::CLIMATE_MODE_OFF, TOSHIBA_MODE_OFF},   {climate::CLIMATE_MODE_HEAT_COOL, TOSHIBA_MODE_AUTO},
+    {climate::CLIMATE_MODE_COOL, TOSHIBA_MODE_COOL}, {climate::CLIMATE_MODE_DRY, TOSHIBA_MODE_DRY},
+    {climate::CLIMATE_MODE_HEAT, TOSHIBA_MODE_HEAT}, {climate::CLIMATE_MODE_FAN_ONLY, TOSHIBA_MODE_FAN_ONLY},
+};
+// Speeds 2 and 4 are not exposed and are only received, as the nearest mode
+static constexpr IRCode FANS[] PROGMEM = {
+    {climate::CLIMATE_FAN_AUTO, TOSHIBA_FAN_SPEED_AUTO}, {climate::CLIMATE_FAN_QUIET, TOSHIBA_FAN_SPEED_QUIET},
+    {climate::CLIMATE_FAN_LOW, TOSHIBA_FAN_SPEED_1},     {climate::CLIMATE_FAN_MEDIUM, TOSHIBA_FAN_SPEED_3},
+    {climate::CLIMATE_FAN_HIGH, TOSHIBA_FAN_SPEED_5},    {climate::CLIMATE_FAN_MEDIUM, TOSHIBA_FAN_SPEED_2},
+    {climate::CLIMATE_FAN_HIGH, TOSHIBA_FAN_SPEED_4},
+};
 
 // RAC-PT1411HWRU temperature code flag bits
 const uint8_t RAC_PT1411HWRU_FLAG_FAH = 0x01;
@@ -162,21 +181,16 @@ static const ToshibaTimings SEIYA_TIMINGS PROGMEM = {4630, 4450, 625, 490, 1570,
 // The RAS-B13 remote family does not accept the generic timings; these are IRremoteESP8266's TOSHIBA_AC values
 static const ToshibaTimings RAS_B10N3KV2_TIMINGS PROGMEM = {4400, 4300, 580, 490, 1600, 7400, true};
 
-static ToshibaTimings timings_for(Model model) {
-  const ToshibaTimings *source = &TOSHIBA_TIMINGS;
+// Points into flash: read the entry with progmem_load()
+static const ToshibaTimings *flash_timings_for(Model model) {
   switch (model) {
     case MODEL_SEIYA:
-      source = &SEIYA_TIMINGS;
-      break;
+      return &SEIYA_TIMINGS;
     case MODEL_RAS_B10N3KV2:
-      source = &RAS_B10N3KV2_TIMINGS;
-      break;
+      return &RAS_B10N3KV2_TIMINGS;
     default:
-      break;
+      return &TOSHIBA_TIMINGS;
   }
-  ToshibaTimings timings;
-  progmem_memcpy(&timings, source, sizeof(timings));
-  return timings;
 }
 
 // Seiya is the generic frame plus two bytes: a feature marker and a one-shot swing command
@@ -516,38 +530,10 @@ void ToshibaClimate::transmit_generic_() {
   transmit.perform();
 }
 
-uint8_t ToshibaClimate::encode_mode_() const {
-  switch (this->mode) {
-    case climate::CLIMATE_MODE_OFF:
-      return TOSHIBA_MODE_OFF;
-    case climate::CLIMATE_MODE_HEAT:
-      return TOSHIBA_MODE_HEAT;
-    case climate::CLIMATE_MODE_COOL:
-      return TOSHIBA_MODE_COOL;
-    case climate::CLIMATE_MODE_DRY:
-      return TOSHIBA_MODE_DRY;
-    case climate::CLIMATE_MODE_FAN_ONLY:
-      return TOSHIBA_MODE_FAN_ONLY;
-    case climate::CLIMATE_MODE_HEAT_COOL:
-    default:
-      return TOSHIBA_MODE_AUTO;
-  }
-}
+uint8_t ToshibaClimate::encode_mode_() const { return to_ir_code(MODES, this->mode, TOSHIBA_MODE_AUTO); }
 
 uint8_t ToshibaClimate::encode_fan_() const {
-  switch (this->fan_mode.value_or(climate::CLIMATE_FAN_ON)) {
-    case climate::CLIMATE_FAN_QUIET:
-      return TOSHIBA_FAN_SPEED_QUIET;
-    case climate::CLIMATE_FAN_LOW:
-      return TOSHIBA_FAN_SPEED_1;
-    case climate::CLIMATE_FAN_MEDIUM:
-      return TOSHIBA_FAN_SPEED_3;
-    case climate::CLIMATE_FAN_HIGH:
-      return TOSHIBA_FAN_SPEED_5;
-    case climate::CLIMATE_FAN_AUTO:
-    default:
-      return TOSHIBA_FAN_SPEED_AUTO;
-  }
+  return to_ir_code(FANS, this->fan_mode.value_or(climate::CLIMATE_FAN_AUTO), TOSHIBA_FAN_SPEED_AUTO);
 }
 
 uint8_t ToshibaClimate::seiya_swing_code_() const {
@@ -1097,7 +1083,7 @@ bool ToshibaClimate::on_receive(remote_base::RemoteReceiveData data) {
   uint8_t message_length = TOSHIBA_HEADER_LENGTH, temperature_code = 0;
 
   // Validate header
-  const ToshibaTimings timings = timings_for(this->model_);
+  const auto &timings = progmem_load(flash_timings_for(this->model_));
   if (!data.expect_item(timings.header_mark, timings.header_space)) {
     return false;
   }
@@ -1292,7 +1278,7 @@ void ToshibaClimate::finalize_frame(uint8_t *message, uint8_t length) {
 
 void ToshibaClimate::encode_(remote_base::RemoteTransmitData *data, const uint8_t *message, const uint8_t nbytes,
                              const uint8_t repeat) {
-  const ToshibaTimings timings = timings_for(this->model_);
+  const auto &timings = progmem_load(flash_timings_for(this->model_));
   data->set_carrier_frequency(TOSHIBA_CARRIER_FREQUENCY);
 
   for (uint8_t copy = 0; copy <= repeat; copy++) {
@@ -1316,7 +1302,7 @@ void ToshibaClimate::encode_(remote_base::RemoteTransmitData *data, const uint8_
 }
 
 bool ToshibaClimate::decode_(remote_base::RemoteReceiveData *data, uint8_t *message, const uint8_t nbytes) {
-  const ToshibaTimings timings = timings_for(this->model_);
+  const auto &timings = progmem_load(flash_timings_for(this->model_));
   for (uint8_t byte = 0; byte < nbytes; byte++) {
     for (uint8_t bit = 0; bit < 8; bit++) {
       if (data->expect_item(timings.bit_mark, timings.one_space)) {
@@ -1338,50 +1324,11 @@ void ToshibaClimate::decode_mode_fan_temperature_(const uint8_t *message) {
 }
 
 void ToshibaClimate::decode_mode_(const uint8_t *message) {
-  switch (message[6] & 0x0F) {
-    case TOSHIBA_MODE_OFF:
-      this->mode = climate::CLIMATE_MODE_OFF;
-      break;
-
-    case TOSHIBA_MODE_COOL:
-      this->mode = climate::CLIMATE_MODE_COOL;
-      break;
-
-    case TOSHIBA_MODE_DRY:
-      this->mode = climate::CLIMATE_MODE_DRY;
-      break;
-
-    case TOSHIBA_MODE_FAN_ONLY:
-      this->mode = climate::CLIMATE_MODE_FAN_ONLY;
-      break;
-
-    case TOSHIBA_MODE_HEAT:
-      this->mode = climate::CLIMATE_MODE_HEAT;
-      break;
-
-    case TOSHIBA_MODE_AUTO:
-    default:
-      this->mode = climate::CLIMATE_MODE_HEAT_COOL;
-  }
+  this->mode = from_ir_code(MODES, message[6] & 0x0F, climate::CLIMATE_MODE_HEAT_COOL);
 }
 
 climate::ClimateFanMode ToshibaClimate::decode_fan(uint8_t code) {
-  // Speeds 2 and 4 are not exposed; report the nearest mode
-  switch (code) {
-    case TOSHIBA_FAN_SPEED_QUIET:
-      return climate::CLIMATE_FAN_QUIET;
-    case TOSHIBA_FAN_SPEED_1:
-      return climate::CLIMATE_FAN_LOW;
-    case TOSHIBA_FAN_SPEED_2:
-    case TOSHIBA_FAN_SPEED_3:
-      return climate::CLIMATE_FAN_MEDIUM;
-    case TOSHIBA_FAN_SPEED_4:
-    case TOSHIBA_FAN_SPEED_5:
-      return climate::CLIMATE_FAN_HIGH;
-    case TOSHIBA_FAN_SPEED_AUTO:
-    default:
-      return climate::CLIMATE_FAN_AUTO;
-  }
+  return from_ir_code(FANS, code, climate::CLIMATE_FAN_AUTO);
 }
 
 void ToshibaClimate::seiya_decode_swing_(uint8_t code) {

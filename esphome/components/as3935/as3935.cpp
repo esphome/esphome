@@ -36,7 +36,7 @@ void AS3935Component::dump_config() {
 #endif
 #ifdef USE_SENSOR
   LOG_SENSOR("  ", "Distance", this->distance_sensor_);
-  LOG_SENSOR("  ", "Lightning energy", this->energy_sensor_);
+  LOG_SENSOR("  ", "Lightning energy", this->lightning_energy_sensor_);
 #endif
 }
 
@@ -62,7 +62,7 @@ void AS3935Component::loop() {
     PUBLISH_STATE(this->distance_sensor_, distance);
 
     uint32_t energy = this->get_lightning_energy_();
-    PUBLISH_STATE(this->energy_sensor_, energy);
+    PUBLISH_STATE(this->lightning_energy_sensor_, energy);
 #endif
   }
 }

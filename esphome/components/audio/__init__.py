@@ -16,7 +16,7 @@ from esphome.const import (
     CONF_SAMPLE_RATE,
     CONF_SIZE,
 )
-from esphome.core import CORE
+from esphome.core import core_data_accessor
 import esphome.final_validate as fv
 from esphome.types import ConfigType
 
@@ -28,6 +28,9 @@ audio_ns = cg.esphome_ns.namespace("audio")
 AudioFile = audio_ns.struct("AudioFile")
 AudioFileType = audio_ns.enum("AudioFileType", is_class=True)
 AUDIO_FILE_TYPE_ENUM = AudioFileType.options("NONE", "WAV", "MP3", "FLAC", "OPUS")
+
+MICRO_DECODER_VERSION = "0.4.0"
+MICRO_FLAC_VERSION = "0.3.2"
 
 MEMORY_PSRAM = "psram"
 MEMORY_INTERNAL = "internal"
@@ -70,10 +73,7 @@ class AudioData:
     opus: OpusOptions = field(default_factory=OpusOptions)
 
 
-def _get_data() -> AudioData:
-    if DOMAIN not in CORE.data:
-        CORE.data[DOMAIN] = AudioData()
-    return CORE.data[DOMAIN]
+_get_data = core_data_accessor(DOMAIN, AudioData)
 
 
 def request_flac_support() -> None:
@@ -367,7 +367,7 @@ async def to_code(config: ConfigType) -> None:
             data.wav_support = True
 
     if data.micro_decoder_support:
-        add_idf_component(name="esphome/micro-decoder", ref="0.4.0")
+        add_idf_component(name="esphome/micro-decoder", ref=MICRO_DECODER_VERSION)
 
         # All codecs are enabled by default in micro-decoder, so disable the ones that aren't requested to save flash
         if not data.flac_support:
@@ -385,7 +385,7 @@ async def to_code(config: ConfigType) -> None:
     # Adds a define and IDF component for legacy `audio_decoder.cpp`.
     if data.flac_support:
         cg.add_define("USE_AUDIO_FLAC_SUPPORT")
-        add_idf_component(name="esphome/micro-flac", ref="0.3.1")
+        add_idf_component(name="esphome/micro-flac", ref=MICRO_FLAC_VERSION)
         _emit_memory_pair(
             data.flac.buffer_memory,
             "CONFIG_MICRO_FLAC_PREFER_PSRAM",

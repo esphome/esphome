@@ -1,0 +1,41 @@
+# Per-run file for a monitor or a second bench node on the wire; never press "Wake TV" with a household TV attached.
+substitutions:
+  name: cec-slwf08
+packages:
+  common: !include common.yaml
+hdmi_cec:
+  id: cec
+  pin: GPIO14
+  address: 0x4
+  physical_address: 0x1000
+  osd_name: "SLWF08 Test"
+  promiscuous_mode: true
+  on_message:
+    - opcode: 0x8F  # Give Device Power Status
+      destination: 0x4
+      then:
+        - hdmi_cec.send:
+            destination: !lambda return source;
+            data: [0x90, 0x00]  # Report Power Status: on
+button:
+  - platform: template
+    name: "Send as 8"
+    on_press:
+      - hdmi_cec.send_as:
+          source: 0x8
+          destination: 0x0
+          data: [0x8F]
+  - platform: template
+    name: "Send as B bcast"
+    on_press:
+      - hdmi_cec.send_as:
+          source: 0xB
+          destination: 0xF
+          data: [0x87, 0x00, 0x09, 0xB0]
+  - platform: template
+    name: "Wake TV"
+    on_press:
+      - lambda: |-
+          id(cec).send(0x0, {0x04});  // Image View On
+          id(cec).send(0xF, {0x84, 0x10, 0x00, 0x04});  // Report Physical Address 1.0.0.0, playback
+          id(cec).send(0xF, {0x82, 0x10, 0x00});  // Active Source
