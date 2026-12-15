@@ -1,0 +1,115 @@
+m5stack_8encoder:
+  id: m5stack_8encoder_hub
+  i2c_id: i2c_bus
+
+sensor:
+  - platform: m5stack_8encoder
+    m5stack_8encoder_id: m5stack_8encoder_hub
+    channel: 1
+    name: 8Encoder Channel 1
+    min_value: 0
+    max_value: 100
+    initial_value: 50
+    publish_initial_value: true
+  - platform: m5stack_8encoder
+    m5stack_8encoder_id: m5stack_8encoder_hub
+    channel: 2
+    name: 8Encoder Channel 2
+    min_value: 0
+    max_value: 100
+    initial_value: 50
+    publish_initial_value: true
+  - platform: m5stack_8encoder
+    m5stack_8encoder_id: m5stack_8encoder_hub
+    channel: 3
+    name: 8Encoder Channel 3
+    min_value: 0
+    max_value: 100
+    initial_value: 50
+    publish_initial_value: true
+  - platform: m5stack_8encoder
+    m5stack_8encoder_id: m5stack_8encoder_hub
+    channel: 4
+    name: 8Encoder Channel 4
+    min_value: 0
+    max_value: 100
+    initial_value: 50
+    publish_initial_value: true
+  - platform: m5stack_8encoder
+    m5stack_8encoder_id: m5stack_8encoder_hub
+    channel: 5
+    name: 8Encoder Channel 5
+    min_value: 0
+    max_value: 100
+    initial_value: 50
+    publish_initial_value: true
+  - platform: m5stack_8encoder
+    m5stack_8encoder_id: m5stack_8encoder_hub
+    channel: 6
+    name: 8Encoder Channel 6
+    min_value: 0
+    max_value: 100
+    initial_value: 50
+    publish_initial_value: true
+  - platform: m5stack_8encoder
+    m5stack_8encoder_id: m5stack_8encoder_hub
+    channel: 7
+    name: 8Encoder Channel 7
+    min_value: 0
+    max_value: 100
+    initial_value: 50
+    publish_initial_value: true
+  - platform: m5stack_8encoder
+    m5stack_8encoder_id: m5stack_8encoder_hub
+    channel: 8
+    name: 8Encoder Channel 8
+    min_value: 0
+    max_value: 100
+    initial_value: 50
+    publish_initial_value: true
+
+binary_sensor:
+  - platform: m5stack_8encoder
+    m5stack_8encoder_id: m5stack_8encoder_hub
+    type: button
+    channel: 1
+    name: 8Encoder Button 1
+  - platform: m5stack_8encoder
+    m5stack_8encoder_id: m5stack_8encoder_hub
+    type: button
+    channel: 2
+    name: 8Encoder Button 2
+  - platform: m5stack_8encoder
+    m5stack_8encoder_id: m5stack_8encoder_hub
+    type: button
+    channel: 3
+    name: 8Encoder Button 3
+  - platform: m5stack_8encoder
+    m5stack_8encoder_id: m5stack_8encoder_hub
+    type: button
+    channel: 4
+    name: 8Encoder Button 4
+  - platform: m5stack_8encoder
+    m5stack_8encoder_id: m5stack_8encoder_hub
+    type: button
+    channel: 5
+    name: 8Encoder Button 5
+  - platform: m5stack_8encoder
+    m5stack_8encoder_id: m5stack_8encoder_hub
+    type: button
+    channel: 6
+    name: 8Encoder Button 6
+  - platform: m5stack_8encoder
+    m5stack_8encoder_id: m5stack_8encoder_hub
+    type: button
+    channel: 7
+    name: 8Encoder Button 7
+  - platform: m5stack_8encoder
+    m5stack_8encoder_id: m5stack_8encoder_hub
+    type: button
+    channel: 8
+    name: 8Encoder Button 8
+  - platform: m5stack_8encoder
+    m5stack_8encoder_id: m5stack_8encoder_hub
+    type: switch
+    name: 8Encoder Switch
