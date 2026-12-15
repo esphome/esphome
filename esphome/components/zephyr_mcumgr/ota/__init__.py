@@ -3,7 +3,10 @@ import logging
 from esphome import pins
 import esphome.codegen as cg
 from esphome.components import network
-from esphome.components.nrf52.boards import MCUMGR_OTA_BOOTLOADERS
+from esphome.components.nrf52.boards import (
+    BOARDS_WITHOUT_RESERVED_PARTITION_0,
+    MCUMGR_OTA_BOOTLOADERS,
+)
 from esphome.components.nrf52.const import (
     CONF_TRANSPORT,
     CONF_UDP,
@@ -23,6 +26,7 @@ from esphome.components.zephyr import (
 )
 from esphome.components.zephyr.const import (
     BOOTLOADER_MCUBOOT,
+    KEY_BOARD,
     KEY_BOOTLOADER,
     KEY_PM_STATIC,
     KEY_SYSBUILD,
@@ -268,6 +272,12 @@ async def to_code(config: ConfigType) -> None:
         slot_size = (top - slot0_start) // 2 // FLASH_SECTOR_SIZE * FLASH_SECTOR_SIZE
         slot1_start = slot0_start + slot_size
 
+        delete_reserved = (
+            ""
+            if zephyr_data()[KEY_BOARD] in BOARDS_WITHOUT_RESERVED_PARTITION_0
+            else "/delete-node/ &reserved_partition_0;"
+        )
+
         def _mcuboot_partition_overlay() -> str:
             def part(name: str, start: int, size: int) -> str:
                 return f"""
@@ -279,7 +289,7 @@ async def to_code(config: ConfigType) -> None:
                 /delete-node/ &boot_partition;
                 /delete-node/ &storage_partition;
                 /delete-node/ &code_partition;
-                /delete-node/ &reserved_partition_0;
+                {delete_reserved}
 
                 &flash0 {{
                     partitions {{
