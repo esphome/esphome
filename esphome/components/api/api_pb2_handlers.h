@@ -82,7 +82,7 @@ void on_media_player_command_request(const MediaPlayerCommandRequest &msg);
 #ifdef USE_BLUETOOTH_PROXY
 void on_subscribe_bluetooth_le_advertisements_request(const SubscribeBluetoothLEAdvertisementsRequest &msg);
 #endif
-#ifdef USE_BLUETOOTH_PROXY_CONNECTIONS
+#if defined(USE_BLUETOOTH_PROXY) && defined(USE_BLUETOOTH_PROXY_CONNECTIONS)
 void on_subscribe_bluetooth_connections_free_request();
 #endif
 #ifdef USE_BLUETOOTH_PROXY
