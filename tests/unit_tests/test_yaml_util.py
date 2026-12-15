@@ -2942,6 +2942,24 @@ def test_dump_distinct_secret_names_for_shared_value(
     assert "password: !secret 'remote_shell_password'" in dumped
 
 
+def test_construct_secret_handles_unwrappable_value(
+    tmp_path: Path, yaml_util_module: ModuleType
+) -> None:
+    """A secret whose value cannot be wrapped still loads.
+
+    make_data_base() cannot wrap a bool (add_class_to_obj() raises TypeError),
+    so the value stays a plain bool and no secret_name is recorded on it.
+    """
+    (tmp_path / "secrets.yaml").write_text("feature_enabled: true\n")
+    config = tmp_path / "device.yaml"
+    config.write_text("feature:\n  enabled: !secret feature_enabled\n")
+
+    with patch.object(core.CORE, "config_path", config):
+        data = yaml_util_module.load_yaml(config)
+
+    assert data["feature"]["enabled"] is True
+
+
 def test_sensitive_rewrap_keeps_secret_name(
     tmp_path: Path, yaml_util_module: ModuleType
 ) -> None:
