@@ -96,7 +96,7 @@ class TuyaUARTTransport : public Tuya, public uart::UARTDevice {
   void parse_datapoints_(const uint8_t *buffer, size_t len);
   void send_frame_(TuyaCommandType cmd, const uint8_t *payload, size_t len);
   /// Whether the first queued command is written and waits for its reply
-  virtual bool head_on_wire_() const { return this->expected_response_.has_value(); }
+  virtual bool head_on_wire_() const = 0;
   virtual void process_command_queue_() = 0;
   void send_command_(TuyaCommand command);
   void send_empty_command_(TuyaCommandType command);
