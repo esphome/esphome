@@ -1441,6 +1441,15 @@ void VoiceAssistant::on_announce(const api::VoiceAssistantAnnounceRequest &msg) 
       }
       return;
     }
+    const bool live_session = this->live_session_;
+    if (live_session) {
+      // An announcement ends a live session
+      ESP_LOGD(TAG, "Announcement ends the live session");
+      if (this->state_ == State::STREAMING_MICROPHONE) {
+        this->signal_stop_();
+      }
+      this->end_live_session_();
+    }
 #endif
     this->tts_start_trigger_.trigger(msg.text);
 
@@ -1460,7 +1469,11 @@ void VoiceAssistant::on_announce(const api::VoiceAssistantAnnounceRequest &msg) 
     // Waiting for playback to start here too, not for it to finish.
     this->start_playback_timeout_(this->tts_playback_start_timeout_);
 
-    if (this->continuous_) {
+    bool stop_microphone = this->continuous_;
+#ifdef USE_VOICE_ASSISTANT_LIVE_SESSION
+    stop_microphone = stop_microphone || live_session;
+#endif
+    if (stop_microphone) {
       this->set_state_(State::STOP_MICROPHONE, State::STREAMING_RESPONSE);
     } else {
       this->set_state_(State::STREAMING_RESPONSE, State::STREAMING_RESPONSE);
