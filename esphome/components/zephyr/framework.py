@@ -48,7 +48,8 @@ def validate_environment_variables(config: ConfigType) -> None:
     """Final validation: each of these makes Zephyr skip the prj.conf or app.overlay
     ESPHome writes."""
     env_vars = fv.full_config.get()[CONF_ESPHOME][CONF_ENVIRONMENT_VARIABLES]
-    if banned := sorted(_REPLACING_VARS & env_vars.keys()):
+    # Windows matches variable names in any case
+    if banned := sorted(name for name in env_vars if name.upper() in _REPLACING_VARS):
         raise cv.Invalid(
             f"esphome: environment_variables: must not set {', '.join(banned)}"
         )

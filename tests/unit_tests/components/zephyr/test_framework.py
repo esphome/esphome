@@ -486,6 +486,7 @@ def test_build_env_keeps_a_configured_tool_root(
         ({"APPLICATION_CONFIG_DIR": "mine"}, "APPLICATION_CONFIG_DIR"),
         ({"CONF_FILE": "mine"}, "CONF_FILE"),
         ({"DTC_OVERLAY_FILE": "mine"}, "DTC_OVERLAY_FILE"),
+        ({"conf_file": "mine"}, "conf_file"),
         ({"EXTRA_DTC_OVERLAY_FILE": "mine"}, None),
     ],
 )
