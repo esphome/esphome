@@ -466,7 +466,7 @@ bool TuyaUART::send_weather(const std::vector<TuyaWeatherValue> &values, std::fu
     this->keep_weather_buffer_(payload);
     return false;
   }
-  this->weather_values_lost_ = std::move(lost);
+  this->weather_values_lost_ = dropped ? std::function<void()>([] {}) : std::move(lost);  // dropped: reported now
   this->queue_weather_frame_(std::move(payload), TuyaWeatherFrame::VALUES);
   return !dropped;  // the values that fit are sent
 }

@@ -40,7 +40,10 @@ template<typename... Ts> class TuyaSendWeatherAction final : public Action<Ts...
         value.value_string = e.string_value.value(x...);
       }
     }
-    if (!this->parent_->send_weather(this->values_, [this, x...]() { this->error_trigger_.trigger(x...); }))
+    std::function<void()> lost = [] {};
+    if (!this->parent_->collecting_weather())
+      lost = [this, x...]() { this->error_trigger_.trigger(x...); };
+    if (!this->parent_->send_weather(this->values_, std::move(lost)))
       this->error_trigger_.trigger(x...);
   }
 

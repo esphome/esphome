@@ -1193,11 +1193,28 @@ TEST_F(TuyaWeatherTest, ValuesWithoutAnAckRunTheLostCallback) {
   this->lose_frame_();
   App.scheduler.call(millis());
   EXPECT_EQ(*lost, 1);
-  // the next values are taken, their ack runs no callback
-  EXPECT_TRUE(this->sut_.send_weather({int_value("w.temp", 22)}, [lost] { (*lost)++; }));
+}
+
+// An acknowledged frame of values runs no callback
+TEST_F(TuyaWeatherTest, AcknowledgedValuesDoNotRunTheLostCallback) {
+  auto lost = std::make_shared<int>(0);
+  this->enable_({});
+  EXPECT_TRUE(this->sut_.send_weather({int_value("w.temp", 21)}, [lost] { (*lost)++; }));
   this->weather_frame_();
+  this->mcu_(HEARTBEAT, {0x00});
   App.scheduler.call(millis());
-  EXPECT_EQ(*lost, 1);
+  EXPECT_EQ(*lost, 0);
+}
+
+// A call that left a value out has reported its error when it returned: the loss of its frame reports none
+TEST_F(TuyaWeatherTest, ValuesLeftOutDoNotRunTheLostCallback) {
+  auto lost = std::make_shared<int>(0);
+  this->enable_({});
+  const std::vector<TuyaWeatherValue> values{int_value("w.temp", 21), string_value("w.tips", std::string(100, 'x'))};
+  EXPECT_FALSE(this->sut_.send_weather(values, [lost] { (*lost)++; }));
+  this->mcu_(HEARTBEAT, {0x00});
+  App.scheduler.call(millis());
+  EXPECT_EQ(*lost, 0);
 }
 
 // Values dropped by a restart of the MCU run the lost callback; a restart with no values queued does not

@@ -75,7 +75,7 @@ def test_weather_request_automation_alone() -> None:
 
 
 def test_weather_update_interval_minimum() -> None:
-    with pytest.raises(cv.Invalid, match="at least 1min"):
+    with pytest.raises(cv.Invalid, match="below 1min"):
         CONFIG_SCHEMA(
             {CONF_WEATHER: {"temperature": "temp_id", CONF_UPDATE_INTERVAL: "30s"}}
         )
@@ -148,7 +148,7 @@ def test_weather_forecast_is_validated(forecast: list[dict], error: str) -> None
 
 
 def test_weather_request_rejects_script_execute() -> None:
-    with pytest.raises(cv.Invalid, match="script.execute is not allowed here"):
+    with pytest.raises(cv.Invalid, match="script.execute not allowed here"):
         CONFIG_SCHEMA(
             {
                 CONF_WEATHER: {

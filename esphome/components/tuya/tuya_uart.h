@@ -166,6 +166,7 @@ class TuyaUART final : public Tuya, public uart::UARTDevice {
     this->weather_request_callback_.add(std::forward<F>(callback));
   }
   bool send_weather(const std::vector<TuyaWeatherValue> &values, std::function<void()> &&lost = []{});
+  bool collecting_weather() const { return this->collecting_weather_; }  // inside a request: lost is not used
 #endif
 
  protected:
