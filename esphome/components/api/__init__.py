@@ -812,7 +812,7 @@ async def to_code(config: ConfigType) -> None:
         if CONF_OPENTHREAD in CORE.config:
             from esphome.components import openthread
 
-            await openthread.register_connect_state_listener(var)
+            openthread.request_connect_state_listener()
         if INTERFACE_WIFI_STA in interfaces:
             from esphome.components import wifi
 

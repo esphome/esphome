@@ -70,6 +70,10 @@ void APIServer::setup() {
 #if defined(USE_API_IDLE_LOOP_OFF) && defined(USE_WIFI)
   wifi::global_wifi_component->add_connect_state_listener(this);
 #endif
+#if defined(USE_API_IDLE_LOOP_OFF) && defined(USE_OPENTHREAD)
+  openthread::global_openthread_component->add_connect_state_callback(
+      this, [](void *self, bool /*connected*/) { static_cast<APIServer *>(self)->enable_loop_soon_any_context(); });
+#endif
 #ifdef USE_API_HOMEASSISTANT_IMPORTS
   if (this->homeassistant_subscribe_publisher_ != nullptr)
     this->homeassistant_subscribe_publisher_();

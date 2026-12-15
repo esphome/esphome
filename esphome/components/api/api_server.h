@@ -79,10 +79,6 @@ class APIServer final : public Component
     ,
                         public ethernet::EthernetConnectStateListener
 #endif
-#if defined(USE_API_IDLE_LOOP_OFF) && defined(USE_OPENTHREAD)
-    ,
-                        public openthread::OpenThreadConnectStateListener
-#endif
 {
  public:
   APIServer();
@@ -102,9 +98,6 @@ class APIServer final : public Component
 #endif
 #ifdef USE_ETHERNET
   void on_ethernet_connect_state(bool /*connected*/) override { this->enable_loop_soon_any_context(); }
-#endif
-#ifdef USE_OPENTHREAD
-  void on_openthread_connect_state(bool /*connected*/) override { this->enable_loop_soon_any_context(); }
 #endif
 #endif
 #ifdef USE_LOGGER
