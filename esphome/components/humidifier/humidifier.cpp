@@ -18,10 +18,12 @@ static void log_rejected(const char *kind, const HumidifierCommand &command) {
   }
 }
 
-void Humidifier::set_humidity_range(float min, float max, float step) {
+bool Humidifier::set_humidity_range(float min, float max, float step) {
   if (!this->model_.set_humidity_range(min, max, step)) {
     ESP_LOGW(TAG, "Ignoring invalid humidity range: min=%.1f max=%.1f step=%.1f", min, max, step);
+    return false;
   }
+  return true;
 }
 
 bool Humidifier::set_current_humidity(float value) {
@@ -80,6 +82,7 @@ bool Humidifier::publish_confirmed_state(const HumidifierCommand &state) {
   }
 
   if (!applied && !rejected) {
+    ESP_LOGW(TAG, "Ignoring empty confirmed state");
     return false;
   }
   // Only a confirmed on/off value makes the power state known; humidity-only updates must not

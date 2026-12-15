@@ -28,6 +28,10 @@ class HumidifierModel {
         step <= 0 || step > max - min) {
       return false;
     }
+    float steps = (max - min) / step;
+    if (std::fabs(steps - std::round(steps)) > 1e-4f) {
+      return false;
+    }
     this->min_ = min;
     this->max_ = max;
     this->step_ = step;

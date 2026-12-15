@@ -107,6 +107,21 @@ TEST(HumidifierWrapper, InvalidOnlyConfirmedStatePublishesUnknownTarget) {
   EXPECT_TRUE(std::isnan(humidifier.target_humidity()));
 }
 
+TEST(HumidifierWrapper, InvalidRangeIsRejectedWithoutChangingTheRange) {
+  TestHumidifier humidifier;
+  EXPECT_TRUE(humidifier.set_humidity_range(0, 100, 5));
+  EXPECT_FALSE(humidifier.set_humidity_range(0, 100, 7));
+  EXPECT_EQ(humidifier.min_humidity(), 0);
+  EXPECT_EQ(humidifier.max_humidity(), 100);
+  EXPECT_EQ(humidifier.humidity_step(), 5);
+}
+
+TEST(HumidifierWrapper, EmptyConfirmedStateIsIgnored) {
+  TestHumidifier humidifier;
+  EXPECT_FALSE(humidifier.publish_confirmed_state({}));
+  EXPECT_FALSE(humidifier.has_state());
+}
+
 TEST(HumidifierWrapper, HumidityOnlyUpdateDoesNotMakePowerKnown) {
   TestHumidifier humidifier;
 

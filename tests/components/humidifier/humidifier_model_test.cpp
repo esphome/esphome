@@ -86,6 +86,8 @@ TEST(HumidifierModel, InvalidRangeKeepsTheConfiguredRange) {
   EXPECT_FALSE(model.set_humidity_range(0, 100, 101.0f));
   EXPECT_FALSE(model.set_humidity_range(-1, 50, 1.0f));
   EXPECT_FALSE(model.set_humidity_range(0, 101, 1.0f));
+  EXPECT_FALSE(model.set_humidity_range(0, 100, 7.0f));
+  EXPECT_FALSE(model.set_humidity_range(30, 70, 3.0f));
   EXPECT_FALSE(model.set_humidity_range(0, 100, std::numeric_limits<float>::quiet_NaN()));
 
   EXPECT_EQ(model.min_humidity(), 30);

@@ -28,60 +28,19 @@ def _range_path(path: list[int | str] | None, key: str) -> list[int | str]:
 def validate_range(
     config: ConfigType, path: list[int | str] | None = None
 ) -> ConfigType:
-    low, high, step = (
-        float(cast(float, config[CONF_MIN_HUMIDITY])),
-        float(cast(float, config[CONF_MAX_HUMIDITY])),
-        float(cast(float, config[CONF_HUMIDITY_STEP])),
-    )
-    if not math.isfinite(low):
-        raise cv.Invalid(
-            "min_humidity must be a finite number",
-            path=_range_path(path, CONF_MIN_HUMIDITY),
-        )
-    if not math.isfinite(high):
-        raise cv.Invalid(
-            "max_humidity must be a finite number",
-            path=_range_path(path, CONF_MAX_HUMIDITY),
-        )
-    if not math.isfinite(step):
-        raise cv.Invalid(
-            "humidity_step must be a finite number",
-            path=_range_path(path, CONF_HUMIDITY_STEP),
-        )
-    if low < 0:
-        raise cv.Invalid(
-            "min_humidity must be at least 0", path=_range_path(path, CONF_MIN_HUMIDITY)
-        )
-    if high > 100:
-        raise cv.Invalid(
-            "max_humidity must be at most 100",
-            path=_range_path(path, CONF_MAX_HUMIDITY),
-        )
+    low = int(cast(int, config[CONF_MIN_HUMIDITY]))
+    high = int(cast(int, config[CONF_MAX_HUMIDITY]))
+    step = int(cast(int, config[CONF_HUMIDITY_STEP]))
     if low >= high:
         raise cv.Invalid(
             "min_humidity must be lower than max_humidity",
             path=_range_path(path, CONF_MIN_HUMIDITY),
-        )
-    if step <= 0:
-        raise cv.Invalid(
-            "humidity_step must be greater than 0",
-            path=_range_path(path, CONF_HUMIDITY_STEP),
         )
     if step > high - low:
         raise cv.Invalid(
             "humidity_step must not exceed max_humidity - min_humidity",
             path=_range_path(path, CONF_HUMIDITY_STEP),
         )
-    for key, value in (
-        (CONF_MIN_HUMIDITY, low),
-        (CONF_MAX_HUMIDITY, high),
-        (CONF_HUMIDITY_STEP, step),
-    ):
-        if not float(value).is_integer():
-            raise cv.Invalid(
-                f"{key} must be an integer for Home Assistant compatibility",
-                path=_range_path(path, key),
-            )
     steps = (high - low) / step
     if not math.isclose(steps, round(steps), rel_tol=0, abs_tol=1e-5):
         raise cv.Invalid(
@@ -96,9 +55,9 @@ _SCHEMA = cv.ENTITY_BASE_SCHEMA.extend(
         cv.Optional(CONF_DEVICE_CLASS): cv.one_of(
             "humidifier", "dehumidifier", lower=True
         ),
-        cv.Optional(CONF_MIN_HUMIDITY, default=0): cv.float_,
-        cv.Optional(CONF_MAX_HUMIDITY, default=100): cv.float_,
-        cv.Optional(CONF_HUMIDITY_STEP, default=1): cv.float_,
+        cv.Optional(CONF_MIN_HUMIDITY, default=0): cv.int_range(min=0, max=100),
+        cv.Optional(CONF_MAX_HUMIDITY, default=100): cv.int_range(min=0, max=100),
+        cv.Optional(CONF_HUMIDITY_STEP, default=1): cv.int_range(min=1, max=100),
     }
 )
 _SCHEMA.add_extra(entity_duplicate_validator(DOMAIN))
