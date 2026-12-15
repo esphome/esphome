@@ -104,7 +104,7 @@ class BluedroidGattClient final : public esp32_ble_tracker::ESPBTClient, public 
   void cancel_pending_open_();
   void set_idle_();
   void set_disconnecting_();
-  int start_search_();
+  void hold_coex_priority_();
   void release_coex_priority_();
   esp_err_t update_conn_params_(uint16_t min_interval, uint16_t max_interval, uint16_t latency, uint16_t timeout,
                                 const char *param_type);
@@ -142,7 +142,8 @@ class BluedroidGattClient final : public esp32_ble_tracker::ESPBTClient, public 
   // esp_ble_gattc_cancel_open() was accepted; CANCEL_OPEN_EVT or OPEN_EVT ends
   // the attempt, so the scheduled teardown can no longer be cancelled.
   bool cancel_open_sent_ : 1 {false};
-  // Holds a coex_ble_priority_acquire() from a search start until it completes or the link closes.
+  // Holds a coex_ble_priority_acquire() from an uncached open, and during any accepted search,
+  // until discovery ends or the link closes.
   bool coex_held_ : 1 {false};
   // Search issued at OPEN_EVT overlaps the MTU exchange; discover_services()
   // completes from it. Reset by set_idle_().
