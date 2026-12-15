@@ -96,11 +96,19 @@ bool TFLiteWakeWord::is_running() const {
 void TFLiteWakeWord::loop() {
   this->sync_detectors_();
   // A failed detector stopped itself. All models need the VAD, so any failure ends this run until the next start().
-  bool failed = this->vad_model_ != nullptr && this->vad_listening_ && this->vad_model_->has_failed();
-  for (const WakeWordModel *model : this->wake_word_models_)
-    failed = failed || (model->listening_ && model->get_detector()->has_failed());
+  bool failed = false;
+  if (this->vad_model_ != nullptr && this->vad_listening_ && this->vad_model_->has_failed()) {
+    ESP_LOGE(TAG, "The VAD model failed");
+    failed = true;
+  }
+  for (const WakeWordModel *model : this->wake_word_models_) {
+    if (model->listening_ && model->get_detector()->has_failed()) {
+      ESP_LOGE(TAG, "The model for '%s' failed", model->get_detector()->get_wake_word());
+      failed = true;
+    }
+  }
   if (failed) {
-    ESP_LOGE(TAG, "A model failed, stopping detection");
+    ESP_LOGE(TAG, "Stopping detection");
     this->stop();
     this->sync_detectors_();
   }
