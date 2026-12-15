@@ -28,10 +28,19 @@ def test_define(
     assert defines["MQTT_MAX_PAYLOAD_SIZE"] == str(expected)
 
 
-@pytest.mark.parametrize("value", [0, 511, 1048577])
+@pytest.mark.parametrize("value", [0, 511, 65536])
 def test_out_of_range_rejected(
     set_core_config: SetCoreConfigCallable, value: int
 ) -> None:
     set_core_config(PlatformFramework.ESP8266_ARDUINO)
     with pytest.raises(cv.Invalid, match=CONF_MAX_PAYLOAD_SIZE):
         CONFIG_SCHEMA({CONF_BROKER: "192.168.1.2", CONF_MAX_PAYLOAD_SIZE: value})
+
+
+@pytest.mark.parametrize("value", [512, 65535])
+def test_range_limits_accepted(
+    set_core_config: SetCoreConfigCallable, value: int
+) -> None:
+    set_core_config(PlatformFramework.ESP8266_ARDUINO)
+    config = CONFIG_SCHEMA({CONF_BROKER: "192.168.1.2", CONF_MAX_PAYLOAD_SIZE: value})
+    assert config[CONF_MAX_PAYLOAD_SIZE] == value

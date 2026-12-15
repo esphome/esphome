@@ -8,6 +8,7 @@
 
 #include <gtest/gtest.h>
 #include <cstdlib>
+#include <cstring>
 #include <ctime>
 #include <limits>
 #include <string>
@@ -100,6 +101,24 @@ static ParsedTimezone make_australia_sydney() {
   tz.dst_end.week = 1;
   tz.dst_end.day_of_week = 0;
   tz.dst_end.time_seconds = 3 * 3600;
+  return tz;
+}
+
+// Europe/Dublin as tzdata writes it (IST-1GMT0,M10.5.0,M3.5.0/1): summer is standard time, winter is a negative DST
+static ParsedTimezone make_dublin() {
+  ParsedTimezone tz{};
+  tz.std_offset_seconds = -1 * 3600;
+  tz.dst_offset_seconds = 0;
+  tz.dst_start.type = DSTRuleType::MONTH_WEEK_DAY;
+  tz.dst_start.month = 10;
+  tz.dst_start.week = 5;
+  tz.dst_start.day_of_week = 0;
+  tz.dst_start.time_seconds = 2 * 3600;
+  tz.dst_end.type = DSTRuleType::MONTH_WEEK_DAY;
+  tz.dst_end.month = 3;
+  tz.dst_end.week = 5;
+  tz.dst_end.day_of_week = 0;
+  tz.dst_end.time_seconds = 1 * 3600;
   return tz;
 }
 
@@ -561,6 +580,30 @@ TEST(ESPTimeStrptime, WrongSeparatorFails) {
   EXPECT_FALSE(ESPTime::strptime("2026/03/15", 10, t));
 }
 
+// Malformed time parts, after a date and on their own
+TEST(ESPTimeStrptime, MalformedTimePartsFail) {
+  static constexpr const char *INPUTS[] = {
+      "14:30:45x",
+      "14:30x",
+      "14:30:",
+      "14:30:4",
+      "14:3",
+      "14-30",
+      "1430:",
+      "2026-03-15x",
+      "2026-03-15 14:30:",
+      "2026-03-15 14:30:4",
+      "2026-03-15 14-30",
+      "2026-03-15T14:30",
+      "2026-03-15 14:30x",
+      "2026-03-15 1:30",
+  };
+  for (const char *input : INPUTS) {
+    ESPTime t{};
+    EXPECT_FALSE(ESPTime::strptime(input, strlen(input), t)) << input;
+  }
+}
+
 TEST(ESPTimeStrptime, LeadingZeroTime) {
   ESPTime t{};
   ASSERT_TRUE(ESPTime::strptime("01:05:09", 8, t));
@@ -650,6 +693,14 @@ TEST(RecalcTimestampLocal, SpringForwardSkippedHour) {
   libc_result = libc_mktime(2026, 3, 8, 2, 30, 0);
   esp_result = esptime_recalc_local(2026, 3, 8, 2, 30, 0);
   EXPECT_EQ(esp_result, libc_result);
+}
+
+// The skipped hour moves forward in a negative-DST zone too: 01:30 on 2026-03-29 is 02:30 IST, 01:30 UTC.
+// libc varies here (macOS moves it back to 00:30 GMT).
+TEST(RecalcTimestampLocal, NegativeDstSkippedHourMovesForward) {
+  set_global_tz(make_dublin());
+  EXPECT_EQ(esptime_recalc_local(2026, 3, 29, 1, 30, 0), make_utc(2026, 3, 29, 1, 30));
+  set_global_tz(ParsedTimezone{});
 }
 
 TEST(RecalcTimestampLocal, FallBackRepeatedHour) {

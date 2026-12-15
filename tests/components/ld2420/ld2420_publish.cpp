@@ -7,8 +7,8 @@ namespace esphome::ld2420::testing {
 class LD2420PublishTest : public ::testing::Test {
  protected:
   void SetUp() override {
-    this->ld2420_.set_distance_sensor(&this->distance_);
-    this->ld2420_.set_presence_binary_sensor(&this->presence_);
+    this->ld2420_.set_moving_distance_sensor(&this->distance_);
+    this->ld2420_.set_has_target_binary_sensor(&this->presence_);
     this->distance_.add_on_state_callback([this](float value) { this->distances_.push_back(value); });
     this->presence_.add_on_state_callback([this](bool value) { this->presences_.push_back(value); });
 #ifdef USE_BINARY_SENSOR_RAW_CALLBACK

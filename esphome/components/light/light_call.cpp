@@ -129,6 +129,7 @@ void LightCall::perform() {
     }
 
     this->parent_->start_flash_(v, this->flash_length_, publish);
+#ifdef USE_LIGHT_BRIGHTNESS
   } else if (this->has_transition_()) {
     // TRANSITION
     if (publish) {
@@ -144,7 +145,7 @@ void LightCall::perform() {
     }
 
     this->parent_->start_transition_(v, this->transition_length_, publish);
-
+#endif
   } else if (this->has_effect_()) {
     // EFFECT
     StringRef effect_s;
@@ -204,6 +205,7 @@ LightColorValues LightCall::validate_() {
     this->clear_flag_(FLAG_HAS_COLOR_MODE);
   }
 
+#ifdef USE_LIGHT_BRIGHTNESS
   // Ensure there is always a color mode set
   if (!this->has_color_mode()) {
     this->color_mode_ = this->compute_color_mode_(traits);
@@ -213,6 +215,12 @@ LightColorValues LightCall::validate_() {
 
   // Transform calls that use non-native parameters for the current mode.
   this->transform_parameters_(traits);
+#else
+  // Every light in this build is on/off only, so the checks below that need more fold away
+  this->color_mode_ = ColorMode::ON_OFF;
+  this->set_flag_(FLAG_HAS_COLOR_MODE);
+  constexpr ColorMode color_mode = ColorMode::ON_OFF;
+#endif
 
   // Business logic adjustments before validation
   // Flag whether an explicit turn off was requested, in which case we'll also stop the effect.
