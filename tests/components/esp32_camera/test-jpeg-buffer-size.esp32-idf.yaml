@@ -1,0 +1,8 @@
+# Custom JPEG frame buffer size
+packages:
+  i2c_camera: !include ../../test_build_components/common/i2c_camera/esp32-idf.yaml
+  esp32_camera: !include common.yaml
+
+esp32_camera:
+  resolution: SVGA
+  jpeg_buffer_size: 128kB
