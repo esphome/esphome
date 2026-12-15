@@ -304,7 +304,8 @@ def zephyr_add_overlay(content: str, image: str = "") -> None:
 
 def zephyr_entropy_to_code(rng_compat: str | None, advice: str = "") -> None:
     """Give random_bytes() an entropy source: the board's zephyr,entropy choice, else
-    the SoC's first `rng_compat` node, enabled; else Zephyr's insecure test generator.
+    the SoC's first `rng_compat` node, enabled and chosen; else Zephyr's insecure test
+    generator.
     `rng_compat` None: the chip has no hardware source to use. `advice` ends the
     warning the test generator gets."""
     # deferred: dts_lookup imports this module
@@ -313,7 +314,11 @@ def zephyr_entropy_to_code(rng_compat: str | None, advice: str = "") -> None:
     board = zephyr_data()[KEY_BOARD]
     if rng_compat is not None and (label := get_rng_node_label(board, rng_compat)):
         zephyr_add_prj_conf("ENTROPY_GENERATOR", True)
-        zephyr_add_overlay(f'&{label} {{ status = "okay"; }};')
+        # Zephyr reads only the chosen node; without it sys_rand_get() uses the cycle counter
+        zephyr_add_overlay(
+            f'&{label} {{ status = "okay"; }};\n'
+            f"/ {{ chosen {{ zephyr,entropy = &{label}; }}; }};"
+        )
         return
     zephyr_add_prj_conf("TEST_RANDOM_GENERATOR", True)
     _LOGGER.warning(
