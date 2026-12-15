@@ -80,7 +80,7 @@ jobs:
                 const action = await determineLabelAction(
                   github, owner, repo, pr_number, rules.get(base), 'code-owner-approved'
                 );
-                if (action !== LabelAction.NONE) changes.push({ number: pr_number, base });
+                if (action !== LabelAction.NONE) changes.push(pr_number);
               } catch (error) {
                 core.warning(`#${pr_number}: ${error.message}`);
                 failed.push(pr_number);
@@ -89,8 +89,9 @@ jobs:
             core.setOutput('prs', JSON.stringify(changes));
             if (failed.length) core.setFailed(`Could not check ${failed.map((n) => `#${n}`).join(', ')}`);
 
+      # Runs after a failed check too, so the PRs that were checked still get their labels.
       - name: Generate a token
-        if: steps.check.outputs.prs != '[]'
+        if: ${{ !cancelled() && steps.check.outputs.prs != '' && steps.check.outputs.prs != '[]' }}
         id: generate-token
         uses: actions/create-github-app-token@v3.4.0
         with:
@@ -102,7 +103,7 @@ jobs:
 
       # Checks each pull request again with the writing token before writing.
       - name: Update label
-        if: steps.check.outputs.prs != '[]'
+        if: ${{ !cancelled() && steps.generate-token.outcome == 'success' }}
         uses: actions/github-script@v9.0.0
         env:
           PRS: ${{ steps.check.outputs.prs }}
@@ -115,8 +116,11 @@ jobs:
             const LABEL_NAME = 'code-owner-approved';
             const rules = new Map();  // base SHA -> CODEOWNERS patterns
             const failed = [];
-            for (const { number: pr_number, base } of JSON.parse(process.env.PRS)) {
+            for (const pr_number of JSON.parse(process.env.PRS)) {
               try {
+                const { data: pr } = await github.rest.pulls.get({ owner, repo, pull_number: pr_number });
+                if (pr.state !== 'open' || ['release', 'beta'].includes(pr.base.ref)) continue;
+                const base = pr.base.sha;
                 if (!rules.has(base)) rules.set(base, await fetchCodeowners(github, owner, repo, base));
                 const action = await determineLabelAction(
                   github, owner, repo, pr_number, rules.get(base), LABEL_NAME
@@ -127,12 +131,15 @@ jobs:
                   });
                   console.log(`Added '${LABEL_NAME}' label to #${pr_number}`);
                 } else if (action === LabelAction.REMOVE) {
-                  await github.rest.issues.removeLabel({
-                    owner, repo, issue_number: pr_number, name: LABEL_NAME
-                  }).catch((error) => {
+                  try {
+                    await github.rest.issues.removeLabel({
+                      owner, repo, issue_number: pr_number, name: LABEL_NAME
+                    });
+                    console.log(`Removed '${LABEL_NAME}' label from #${pr_number}`);
+                  } catch (error) {
                     if (error.status !== 404) throw error;
-                  });
-                  console.log(`Removed '${LABEL_NAME}' label from #${pr_number}`);
+                    console.log(`Label '${LABEL_NAME}' not on #${pr_number}, nothing to remove`);
+                  }
                 }
               } catch (error) {
                 core.warning(`#${pr_number}: ${error.message}`);
