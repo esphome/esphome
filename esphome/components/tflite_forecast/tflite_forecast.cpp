@@ -3,6 +3,7 @@
 #ifdef USE_TFLITE_MICRO_HELPER
 
 #include "esphome/core/log.h"
+#include <cmath>
 #ifdef USE_API
 #include "esphome/components/api/api_server.h"
 #endif
@@ -22,6 +23,11 @@ bool ForecastDecoder::decode(TfLiteTensor *const *outputs, size_t count) {
   for (size_t i = 0; i < HORIZON_COUNT; i++) {
     if (!tflite_output_processor::read_tensor_value(outputs[0], i, &this->changes_[i])) {
       ESP_LOGE(TAG, "Cannot read output %zu", i);
+      return false;
+    }
+    // A NaN or infinite change would be published as a forecast, so it counts as a model that did not run.
+    if (!std::isfinite(this->changes_[i])) {
+      ESP_LOGE(TAG, "Output %zu is not a finite number", i);
       return false;
     }
   }
@@ -52,9 +58,11 @@ void TFLiteForecast::dump_config() {
 void TFLiteForecast::sample_() {
   Readings readings{this->room_->state, this->target_->state, this->outdoor_->state, this->solar_->state};
 #ifdef USE_API
+  this->api_missing_ = false;
   if (this->require_api_connection_ &&
       (api::global_api_server == nullptr || !api::global_api_server->is_connected(true))) {
     readings = {NAN, NAN, NAN, NAN};
+    this->api_missing_ = true;
   }
 #endif
   this->history_.add(readings);
@@ -73,6 +81,13 @@ void TFLiteForecast::predict_() {
     this->withdraw_(LOG_STR("the time is not set"));
     return;
   }
+  // Checked before the history, which takes two days to fill, so a model that did not load shows at once.
+  if (!this->runtime_->is_model_loaded()) {
+    ESP_LOGW(TAG, "The model is not loaded");
+    this->status_set_warning();
+    this->withdraw_(LOG_STR("the model is not loaded"));
+    return;
+  }
   switch (this->history_.features(now.hour + now.minute / 60.0f, now.day_of_year, this->features_)) {
     case FeatureStatus::FEATURE_STATUS_OK:
       break;
@@ -80,14 +95,13 @@ void TFLiteForecast::predict_() {
       this->withdraw_(LOG_STR("less than 48 hours are recorded"));
       return;
     case FeatureStatus::FEATURE_STATUS_MISSING_READING:
-      this->withdraw_(LOG_STR("a signal is missing"));
+      this->withdraw_(this->api_missing_ ? LOG_STR("no API client is connected") : LOG_STR("a signal is missing"));
       return;
     case FeatureStatus::FEATURE_STATUS_HISTORY_GAP:
       this->withdraw_(LOG_STR("the history has a gap"));
       return;
   }
-  if (!this->runtime_->is_model_loaded() ||
-      !this->runtime_->run(reinterpret_cast<const uint8_t *>(this->features_), sizeof(this->features_))) {
+  if (!this->runtime_->run(reinterpret_cast<const uint8_t *>(this->features_), sizeof(this->features_))) {
     // A fault, unlike the warm-up and the gaps above, so it is not left at DEBUG.
     ESP_LOGW(TAG, "The model could not be run");
     this->status_set_warning();

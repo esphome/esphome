@@ -78,6 +78,7 @@ class TFLiteForecast final : public Component {
   float features_[FEATURE_COUNT]{};
   uint8_t samples_{0};
   bool published_{false};
+  bool api_missing_{false};  // the last sample was replaced by NaN because no API client was connected
 #ifdef USE_API
   bool require_api_connection_{false};
 #endif
