@@ -3,7 +3,8 @@
 # One OTA upload through proxy.py with espota2 from TREE. Writes LABEL-client.log, LABEL-proxy.log and
 # LABEL-dev.log (the lines a running serial capture added to SERIAL_LOG, waiting up to 40 s for the reboot after a
 # success) in the cwd, then prints a summary; exits 1 unless every fault option given fired (its TOTALS counter is
-# above 0), the proxy logged no FATAL or Traceback, the upload succeeded and the device booted the new image (a boot
+# above 0), the proxy logged no FATAL, Traceback or relay loss (udp_send_err or udp_d2c_err above 0, datagram lost,
+# upstream connect failed, reply reader stopped), the upload succeeded and the device booted the new image (a boot
 # line within 40 s after the device's last "Update complete", and no nonzero "Unsuccessful boot attempts" after it).
 # A fault option set to 0 is off and needs no counter; --close-conn needs closed_early to reach the count of distinct
 # positive connection numbers. env: MAX_REACHED (client override), LPORT (default 18266), PY (python).
@@ -62,6 +63,7 @@ while [ $# -gt 1 ]; do
   shift
 done
 TOT=$(grep -a TOTALS "$LABEL-proxy.log" | tail -1); BAD=0
+[ -n "$TOT" ] || { echo "== $LABEL FAIL: no TOTALS line"; BAD=1; }
 for F in $NEED; do
   K=${F%%:*} N=1; [ "$K" != "$F" ] && N=${F#*:}
   V=$(echo "$TOT" | sed -nE "s/.* $K=([0-9]+).*/\1/p")
@@ -70,6 +72,17 @@ for F in $NEED; do
   fi
 done
 grep -aqE "FATAL|Traceback" "$LABEL-proxy.log" && { echo "== $LABEL FAIL: proxy error"; BAD=1; }
+# Datagrams or connections the relay lost on its own; no fault option causes these.
+for K in udp_send_err udp_d2c_err; do
+  V=$(echo "$TOT" | sed -nE "s/.* $K=([0-9]+).*/\1/p")
+  if [ -z "$V" ]; then
+    [ -n "$TOT" ] && { echo "== $LABEL FAIL: no $K in the TOTALS line"; BAD=1; }
+  elif [ "$V" -gt 0 ]; then
+    echo "== $LABEL FAIL: relay lost data ($K=$V)"; BAD=1
+  fi
+done
+grep -aqE "datagram lost|upstream connect failed|reply reader stopped" "$LABEL-proxy.log" &&
+  { echo "== $LABEL FAIL: relay error (datagram lost, upstream connect failed or reply reader stopped)"; BAD=1; }
 if ! grep -aq "RESULT rc=0" "$LABEL-client.log"; then
   echo "== $LABEL FAILED client exit $CRC$([ $CRC = 124 ] && echo ' (TIMEOUT)')"
   grep -a -A3 Traceback "$LABEL-client.log" | tail -4; BAD=1

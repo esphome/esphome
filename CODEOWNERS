@@ -250,6 +250,7 @@ esphome/components/fatfs/* @clydebarrow
 esphome/components/feedback/* @ianchi
 esphome/components/file/* @esphome/core
 esphome/components/filesystem/* @clydebarrow
+esphome/components/filesystem/image/* @clydebarrow
 esphome/components/filter_lifetime/* @tuct
 esphome/components/fingerprint_grow/* @alexborro @loongyh @OnFreund
 esphome/components/font/* @clydebarrow @esphome/core
@@ -489,6 +490,7 @@ esphome/components/nextion/text_sensor/* @senexcrenshaw
 esphome/components/nfc/* @jesserockz @kbx81
 esphome/components/noblex/* @AGalfra
 esphome/components/noise/* @esphome/core
+esphome/components/nor_flash/* @clydebarrow
 esphome/components/npi19/* @bakerkj
 esphome/components/npm1300/* @tomaszduda23
 esphome/components/nrf52/* @tomaszduda23
@@ -514,6 +516,7 @@ esphome/components/pcf8563/* @KoenBreeman
 esphome/components/pcm1863/* @anabolyc
 esphome/components/pcm5122/* @remcom
 esphome/components/pd_pioneer_ir/* @martinsah
+esphome/components/period_delta/* @clydebarrow
 esphome/components/pi4ioe5v6408/* @jesserockz
 esphome/components/pid/* @OttoWinter
 esphome/components/pioneer_wt/* @martinsah

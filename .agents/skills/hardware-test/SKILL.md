@@ -356,7 +356,8 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
 - `nvs_prefs/` (ESP32-C3 NVS preferences config with every restored value size, page and entry accounting header,
   button driver, restored value summary)
 - `online_image/` (server with prefixed misbehaviour cases, PNG, JPEG, BMP and QOI generators, API drivers, first pass
-  timer)
+  timer; `nonblocking/` URL switch, validator, periodic, heap and soak flows against a server with header and body
+  delays)
 - `openthread_race/` (border router restart race and Wi-Fi drop packages, ESP32-S31 Ethernet border router, PHY power
   link drop, restart loop with an OMR prefix sensor read over the API, meshcop check)
 - `ota_automations/` (OTA automation package for both OTA platforms, four case runner, repeated web upload runner and
@@ -376,7 +377,8 @@ Per-topic scripts, each described in the matching `reference/recipes/<component>
   ESP8266, backend symbol check configs, runner)
 - `pwm_capture/` (RMT and PCNT period capture header, C6 config, API client with light transitions, runner and window
   totals)
-- `remote_base/` (loopback runner and API log decoder per sent frame)
+- `remote_base/` (loopback runner and API log decoder per sent frame; `denon/` and `keeloq/` serial-only frame
+  generators and analyzers run by `genrun.sh`)
 - `remote_base/pronto/`, `remote_base/hostharness/` and `remote_base/dumpall/` with `remote_base/ext/` and
   `remote_base/press.py` (Pronto dump A/B, host decode harness, every dumper over a saved corpus)
 - `rmt_budget/` (RMT channel and memory budget case generator, runner, verdict)
