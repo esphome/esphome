@@ -1,7 +1,6 @@
 substitutions:
   device_name: dial-8encoder
   friendly_name: Dial 8Encoder
-  ap_password: "dial8encoder"
 
 packages:
   dial_8encoder:

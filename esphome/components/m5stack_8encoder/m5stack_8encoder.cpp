@@ -94,6 +94,13 @@ void M5Stack8Encoder::update() {
       success = false;
       continue;
     }
+    if (channel == 4) {
+      static uint16_t last_raw = 256;
+      if (last_raw != data) {
+        ESP_LOGD(TAG, "CH5 button register 0x54: raw=%u (0=pressed)", data);
+        last_raw = data;
+      }
+    }
     if (this->button_initialized_[channel]) {
       button->publish_state(data == 0);
     } else {

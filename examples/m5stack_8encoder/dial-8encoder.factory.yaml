@@ -3,7 +3,6 @@
 substitutions:
   device_name: dial-8encoder
   friendly_name: Dial 8Encoder
-  ap_password: "dial8encoder"
 
 esphome:
   name: ${device_name}
@@ -26,7 +25,6 @@ logger:
 wifi:
   ap:
     ssid: "Dial-8Encoder Setup"
-    password: ${ap_password}
     ap_timeout: 15s
   reboot_timeout: 0s
 
@@ -498,11 +496,13 @@ binary_sensor:
     filters:
       - delayed_on_off: 30ms
     on_press:
+      - logger.log: "CH5 press accepted"
       - if:
           condition:
             lambda: return id(master).has_state() && id(master).state && id(master_applied);
           then:
             - light.toggle: ch5
+            - logger.log: "CH5 light toggled"
   - platform: m5stack_8encoder
     m5stack_8encoder_id: encoders
     type: button

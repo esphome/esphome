@@ -2,7 +2,7 @@
 
 Paste builder.yaml into ESPHome Builder (2026.11.3 or newer) and flash by USB.
 Connect Unit 8Encoder to Dial V1.1 PORT.A. Connect your phone to Dial-8Encoder Setup,
-password dial8encoder, and open http://192.168.4.1 to configure Wi-Fi.
+no password required, and open http://192.168.4.1 to configure Wi-Fi.
 No API key or Home Assistant action permission is needed.
 
 The device exposes eight dimmable light entities named CH1 through CH8 through its native API.
@@ -14,3 +14,6 @@ Turning a knob while its channel is off turns it on at the adjusted brightness.
 Home Assistant brightness changes are used as the starting point for the next knob movement.
 Turning a light on from HA while SW=0 is immediately reverted to off.
 The API is unencrypted and OTA has no password in this onboarding example.
+
+CH5 diagnostics: raw register 0x54 should change from 1 to 0 on press, then back to 1.
+A stable press should log "CH5 press accepted" and, with SW enabled, "CH5 light toggled".
