@@ -430,6 +430,8 @@ class VoiceAssistant final : public Component {
   bool udp_socket_running_{false};
 #ifdef USE_VOICE_ASSISTANT_LIVE_SESSION
   bool live_session_{false};
+  // on_start ran for the pipeline, so the audio of the session can follow the sounds that it plays
+  bool live_start_triggered_{false};
 #endif
 #ifdef USE_VOICE_ASSISTANT_WAKE_WORD_AUDIO
   bool wake_word_audio_requested_{false};

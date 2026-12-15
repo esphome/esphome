@@ -538,8 +538,8 @@ void VoiceAssistant::loop() {
           break;
         }
         // The media player reports no state change when one announcement replaces another, so the audio of the
-        // session starts after a sound that still plays
-        if (!this->tts_response_url_.empty() &&
+        // session starts after a sound that still plays, and after on_start
+        if (!this->tts_response_url_.empty() && this->live_start_triggered_ &&
             (this->media_player_->state != media_player::MEDIA_PLAYER_STATE_ANNOUNCING)
 #ifdef USE_VOICE_ASSISTANT_WAKE_WORD_AUDIO
             // A wake word that is rejected plays nothing
@@ -1022,8 +1022,21 @@ void VoiceAssistant::cancel_response_() {
 #ifdef USE_VOICE_ASSISTANT_LIVE_SESSION
 void VoiceAssistant::start_live_playback_() {
   this->media_player_response_state_ = MediaPlayerResponseState::URL_SENT;
-  this->media_player_->make_call().set_media_url(this->tts_response_url_).set_announcement(true).perform();
+  // Enqueue: a sound that on_start plays can still wait in the media player and must not be replaced
+  this->media_player_->make_call()
+      .set_command(media_player::MEDIA_PLAYER_COMMAND_ENQUEUE)
+      .set_media_url(this->tts_response_url_)
+      .set_announcement(true)
+      .perform();
   this->tts_response_url_.clear();
+  this->set_timeout(PLAYBACK_TIMEOUT_ID, this->tts_playback_start_timeout_, [this]() {
+    if (this->media_player_response_state_ == MediaPlayerResponseState::PLAYING) {
+      return;
+    }
+    ESP_LOGW(TAG, "Live session audio did not start");
+    this->request_stop();
+    this->error_trigger_.trigger("live-playback-failed", "The audio of the live session did not start");
+  });
 }
 
 void VoiceAssistant::end_live_session_() {
@@ -1095,18 +1108,16 @@ void VoiceAssistant::on_event(const api::VoiceAssistantEventResponse &msg) {
 #ifdef USE_VOICE_ASSISTANT_LIVE_SESSION
       if (this->live_session_) {
         this->continue_conversation_ = false;
-        // loop() starts the audio of the session
-        this->set_timeout(PLAYBACK_TIMEOUT_ID, this->tts_playback_start_timeout_, [this]() {
-          if (this->media_player_response_state_ == MediaPlayerResponseState::PLAYING) {
-            return;
-          }
-          ESP_LOGW(TAG, "Live session audio did not start");
-          this->request_stop();
-          this->error_trigger_.trigger("live-playback-failed", "The audio of the live session did not start");
-        });
+        // loop() starts the audio of the session after on_start
+        this->live_start_triggered_ = false;
       }
 #endif
-      this->defer([this]() { this->start_trigger_.trigger(); });
+      this->defer([this]() {
+        this->start_trigger_.trigger();
+#ifdef USE_VOICE_ASSISTANT_LIVE_SESSION
+        this->live_start_triggered_ = true;
+#endif
+      });
       break;
     case api::enums::VOICE_ASSISTANT_WAKE_WORD_START:
       break;
