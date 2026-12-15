@@ -27,6 +27,9 @@ static constexpr uint8_t HOST_CONTROLLERS[] = {
 // Name of each controller in the text when there is more than one; only the ESP32-P4 has two
 static constexpr const char *CONTROLLER_NAMES[] = {"HS", "FS"};
 
+// Registers of a controller; on chips with one controller the macro ignores the index
+static usb_dwc_dev_t *controller_hw([[maybe_unused]] uint8_t index) { return USB_DWC_LL_GET_HW(index); }
+
 // The USB DWC HAL unmasks a host channel's interrupt in HAINTMSK when it allocates the channel and masks it again
 // when it frees it, so the set bits are the channels in use
 static uint8_t host_channels_in_use(usb_dwc_dev_t *hw) {
@@ -217,7 +220,7 @@ void USBDevices::dump_config() {
   if (this->client_ != nullptr) {
     for (uint8_t index : HOST_CONTROLLERS) {
       ESP_LOGCONFIG(TAG, "  Host channels of controller %u: %u", index,
-                    usb_dwc_ll_ghwcfg_get_channel_num(USB_DWC_LL_GET_HW(index)));
+                    usb_dwc_ll_ghwcfg_get_channel_num(controller_hw(index)));
     }
   }
 #ifdef USE_SENSOR
@@ -302,7 +305,7 @@ void USBDevices::publish_host_channels_() {
   char text[24];
   size_t pos = 0;
   for (uint8_t index : HOST_CONTROLLERS) {
-    usb_dwc_dev_t *hw = USB_DWC_LL_GET_HW(index);
+    usb_dwc_dev_t *hw = controller_hw(index);
     pos += snprintf(text + pos, sizeof(text) - pos, "%s%s%s%u/%u", pos > 0 ? ", " : "",
                     std::size(HOST_CONTROLLERS) > 1 ? CONTROLLER_NAMES[index] : "",
                     std::size(HOST_CONTROLLERS) > 1 ? " " : "", host_channels_in_use(hw),
