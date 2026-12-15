@@ -2,14 +2,6 @@ substitutions:
   device_name: dial-8encoder
   friendly_name: Dial 8Encoder
   ap_password: "dial8encoder"
-  ch1_entity: light.ch1
-  ch2_entity: light.ch2
-  ch3_entity: light.ch3
-  ch4_entity: light.ch4
-  ch5_entity: light.ch5
-  ch6_entity: light.ch6
-  ch7_entity: light.ch7
-  ch8_entity: light.ch8
 
 packages:
   dial_8encoder:

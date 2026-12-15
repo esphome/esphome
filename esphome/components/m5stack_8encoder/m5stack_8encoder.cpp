@@ -54,6 +54,20 @@ void M5Stack8Encoder::update() {
     this->firmware_known_ = this->read_register_(REG_FIRMWARE, &this->firmware_version_, 1);
     success = this->firmware_known_;
   }
+#ifdef USE_BINARY_SENSOR
+  if (this->switch_ != nullptr) {
+    uint8_t data;
+    if (this->read_register_(REG_SWITCH, &data, 1)) {
+      if (this->switch_initialized_)
+        this->switch_->publish_state(data != 0);
+      else
+        this->switch_->publish_initial_state(data != 0);
+      this->switch_initialized_ = true;
+    } else {
+      success = false;
+    }
+  }
+#endif
 #ifdef USE_SENSOR
   for (uint8_t channel = 0; channel < 8; channel++) {
     auto *encoder = this->encoders_[channel];
@@ -87,18 +101,7 @@ void M5Stack8Encoder::update() {
       this->button_initialized_[channel] = true;
     }
   }
-  if (this->switch_ != nullptr) {
-    uint8_t data;
-    if (this->read_register_(REG_SWITCH, &data, 1)) {
-      if (this->switch_initialized_)
-        this->switch_->publish_state(data != 0);
-      else
-        this->switch_->publish_initial_state(data != 0);
-      this->switch_initialized_ = true;
-    } else {
-      success = false;
-    }
-  }
+
 #endif
   if (success)
     this->status_clear_warning();

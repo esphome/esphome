@@ -1,12 +1,16 @@
-# ESPHome Builder quick start
+# Dial 8Encoder virtual lights
 
-Paste builder.yaml into a new ESPHome Builder device and change the eight light entity IDs.
-Use ESPHome 2026.11.3 or newer. Connect Unit 8Encoder to Dial V1.1 PORT.A.
-Flash by USB the first time. Connect your phone to "Dial-8Encoder Setup" (password "dial8encoder",
-or the ap_password you selected). Open http://192.168.4.1 if the captive portal does not appear.
-Select your 2.4 GHz Wi-Fi and save its password. The device stores the credentials across restarts.
+Paste builder.yaml into ESPHome Builder (2026.11.3 or newer) and flash by USB.
+Connect Unit 8Encoder to Dial V1.1 PORT.A. Connect your phone to Dial-8Encoder Setup,
+password dial8encoder, and open http://192.168.4.1 to configure Wi-Fi.
+No API key or Home Assistant action permission is needed.
 
-The native API has no encryption key in this example, and ESPHome OTA has no password.
-Home Assistant can add the device without an API key. Enable "Allow the device to perform Home Assistant actions"
-in the ESPHome integration options to control the existing light.ch1 through light.ch8 entities.
-The device creates no virtual lights or dashboard. Brightness starts at 50 percent; SW controls all channels.
+The device exposes eight dimmable light entities named CH1 through CH8 through its native API.
+These are virtual lights; the Unit's physical RGB LEDs are not driven.
+SW=0 forces all lights off and ignores rotary/button input, including brightness changes.
+SW=1 turns all eight on at their remembered brightness (50% for a zero/uninitialized brightness).
+Each encoder changes its channel by one percent per hardware count; pressing toggles that channel.
+Turning a knob while its channel is off turns it on at the adjusted brightness.
+Home Assistant brightness changes are used as the starting point for the next knob movement.
+Turning a light on from HA while SW=0 is immediately reverted to off.
+The API is unencrypted and OTA has no password in this onboarding example.
