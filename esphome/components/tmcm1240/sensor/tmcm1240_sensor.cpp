@@ -9,7 +9,7 @@ void TMCM1240Sensor::update() {
   if (this->pending_)
     return;
   this->pending_ = true;
-  this->parent_->read_sdo(this->index_, 0, on_result, this);
+  this->parent_->get_canopen()->read_sdo(this->parent_->get_node_id(), this->index_, 0, 0, on_result, this);
 }
 
 void TMCM1240Sensor::on_result(void *context, const canopen::SDOReply &reply) {

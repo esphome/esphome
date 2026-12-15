@@ -2,7 +2,7 @@
 #include <map>
 #include "esphome/components/tmcm1240/tmcm1240.h"
 #include "esphome/core/application.h"
-#include "../canopen/test_helpers.h"
+#include "../canopen/fake_canbus.h"
 
 namespace esphome::tmcm1240::testing {
 
@@ -10,10 +10,6 @@ class ProbeMotor : public TMCM1240 {
  public:
   using TMCM1240::TMCM1240;
   void ready() {
-    this->heartbeat_seen_ = true;
-    this->last_heartbeat_ms_ = millis();
-    this->nmt_state_ = 5;
-    this->set_heartbeat_timeout(600000);
     this->set_run_current(0.385f);
     this->set_standby_current(0.1925f);
     this->set_stallguard_threshold(8);
@@ -28,13 +24,19 @@ class ProbeMotor : public TMCM1240 {
 
 class MotorTest : public ::testing::Test {
  public:
-  canopen::testing::MockCANbus bus;
-  canopen::testing::ProbeClient client{&bus};
+  canopen::testing::FakeCanbus bus;
+  canopen::testing::TestHub client{&bus};
   ProbeMotor motor{&client, 32};
   std::map<uint16_t, uint32_t> objects{{0x6041, 0x27}, {0x6064, 10000}, {0x606C, 0}};
   std::vector<cia402::DriveResult> results;
   size_t processed{0};
   void SetUp() override {
+    client.monitor_node(32, 1500);
+    client.setup();
+    ASSERT_FALSE(client.is_failed());
+    client.loop();
+    client.frame(0x720, {5});
+    bus.sent.clear();
     motor.ready();
     motor.add_on_result_callback([this](cia402::DriveResult result) { results.push_back(result); });
   }
@@ -55,8 +57,8 @@ class MotorTest : public ::testing::Test {
     const uint8_t size =
         index == 0x6041 ? 2 : (index == 0x6061 || index == 0x2102 || index == 0x209E || index == 0x20A7 ? 1 : 4);
     const uint8_t command = read ? 0x43 | ((4 - size) << 2) : 0x60;
-    client.on_frame_(
-        0x5A0, false, false,
+    client.frame(
+        0x5A0,
         {command, frame.data[1], frame.data[2], frame.data[3], static_cast<uint8_t>(value),
          static_cast<uint8_t>(value >> 8), static_cast<uint8_t>(value >> 16), static_cast<uint8_t>(value >> 24)});
   }

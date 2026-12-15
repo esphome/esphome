@@ -1,0 +1,4 @@
+substitutions:
+  name: voice-fake-ha
+packages:
+  common: !include common.yaml

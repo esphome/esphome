@@ -1,6 +1,7 @@
 canopen:
   - id: tmcm1240_test_hub
     canbus_id: tmcm1240_test_bus
+    node_id: 1
 tmcm1240:
   canopen_id: tmcm1240_test_hub
   id: tmcm1240_test_drive

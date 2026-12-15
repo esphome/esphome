@@ -72,19 +72,16 @@ async def to_code(config: ConfigType) -> None:
     # The hub publishes each option once the runtime has applied it.
     await selects(
         CONF_TRAFFIC_GENERATOR_MODE,
-        hub.set_traffic_mode_select,
         options=supported_traffic_generator_modes(CORE.config[DOMAIN]),
         apply="request_traffic_generator_mode(option)",
     )
     await selects(
         CONF_DETECTION_ALGORITHM,
-        hub.set_detection_algorithm_select,
         options=list(DETECTION_ALGORITHMS),
         apply="request_detection_algorithm(option)",
     )
     await selects(
         CONF_CSI_SAMPLE_SPACING,
-        hub.set_csi_sample_spacing_select,
         options=list(CSI_SAMPLE_SPACINGS),
         apply="request_csi_sample_spacing(option)",
     )

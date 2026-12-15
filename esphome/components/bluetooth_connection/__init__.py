@@ -16,7 +16,7 @@ from esphome.config_helpers import (
 )
 import esphome.config_validation as cv
 from esphome.const import PLATFORM_ESP32, PLATFORM_RP2, PlatformFramework
-from esphome.core import CORE
+from esphome.core import CORE, core_data_accessor
 from esphome.types import ConfigType
 
 
@@ -65,10 +65,7 @@ class _ConnectionData:
     rp2_backend_count: int = 0
 
 
-def _get_data() -> _ConnectionData:
-    if DOMAIN not in CORE.data:
-        CORE.data[DOMAIN] = _ConnectionData()
-    return CORE.data[DOMAIN]
+_get_data = core_data_accessor(DOMAIN, _ConnectionData)
 
 
 def _esp32_schema_fragment() -> cv.Schema:
@@ -95,7 +92,7 @@ async def _rp2_register(backend: cg.MockObj, config: ConfigType) -> None:
     from esphome.components import ota
 
     # The backend drops its link when an OTA starts (esp32 tracker parity).
-    ota.request_ota_state_listeners()
+    ota.request_ota_global_state_listener()
     # More than one backend outgrows the prebuilt BTstack pools: swap them for
     # the ESPHOME_BLE_GATT_CLIENT_COUNT-sized ones in rp2040_ble's
     # btstack_memory.cpp. Keyed to backend registrations (the same event that

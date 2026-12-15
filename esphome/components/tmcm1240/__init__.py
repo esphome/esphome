@@ -3,7 +3,11 @@ import math
 from esphome import automation
 import esphome.codegen as cg
 from esphome.components import cia402
-from esphome.components.canopen import CONF_CANOPEN_ID, CONF_NODE_ID
+from esphome.components.canopen import (
+    CONF_CANOPEN_ID,
+    CONF_NODE_ID,
+    final_validate_canopen_node,
+)
 import esphome.config_validation as cv
 from esphome.const import CONF_ID
 from esphome.types import ConfigType
@@ -53,7 +57,9 @@ def validate_node_owner(config: ConfigType) -> ConfigType:
     return cia402.validate_node_owner(config, ("cia402", "tmcm1240"))
 
 
-FINAL_VALIDATE_SCHEMA = validate_node_owner
+def FINAL_VALIDATE_SCHEMA(config: ConfigType) -> None:
+    final_validate_canopen_node(config)
+    validate_node_owner(config)
 
 
 async def to_code(config: ConfigType) -> None:

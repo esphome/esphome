@@ -1,20 +1,15 @@
 #include <gtest/gtest.h>
 #include "esphome/core/application.h"
 #include "esphome/components/cia402/cia402.h"
-#include "../canopen/test_helpers.h"
+#include "../canopen/fake_canbus.h"
 
 namespace esphome::cia402::testing {
-using canopen::testing::MockCANbus;
-using canopen::testing::ProbeClient;
+
+using canopen::testing::TestHub;
 
 class ProbeDrive : public CiA402Drive {
  public:
   using CiA402Drive::CiA402Drive;
-  void ready() {
-    this->heartbeat_seen_ = true;
-    this->last_heartbeat_ms_ = millis();
-    this->nmt_state_ = 5;
-  }
   void tick() {
     LoopBlockingGuard guard(nullptr, nullptr, millis());
     this->last_request_ms_ -= 50;
@@ -25,12 +20,30 @@ class ProbeDrive : public CiA402Drive {
 
 class DriveTest : public ::testing::Test {
  public:
-  MockCANbus bus;
-  ProbeClient client{&bus};
+  class MockCANbus : public canbus::Canbus {
+   public:
+    std::vector<canbus::CanFrame> sent;
+    canbus::Error result{canbus::ERROR_OK};
+
+   protected:
+    bool setup_internal() override { return true; }
+    canbus::Error send_message(canbus::CanFrame *frame) override {
+      this->sent.push_back(*frame);
+      return this->result;
+    }
+    canbus::Error read_message(canbus::CanFrame *) override { return canbus::ERROR_NOMSG; }
+  } bus;
+  TestHub client{&bus};
   ProbeDrive drive{&client, 32};
   std::vector<DriveResult> results;
   void SetUp() override {
-    drive.ready();
+    client.monitor_node(32, 1500);
+    client.monitor_node(33, 1500);
+    client.setup();
+    ASSERT_FALSE(client.is_failed());
+    client.loop();
+    client.frame(0x720, {5});
+    bus.sent.clear();
     drive.add_on_result_callback([this](DriveResult result) { results.push_back(result); });
   }
   canbus::CanFrame next() {
@@ -41,10 +54,9 @@ class DriveTest : public ::testing::Test {
   void reply(uint32_t value = 0, uint8_t size = 2) {
     auto frame = bus.sent.back();
     const uint8_t command = frame.data[0] == 0x40 ? (0x43 | ((4 - size) << 2)) : 0x60;
-    client.on_frame_(
-        0x5A0, false, false,
-        {command, frame.data[1], frame.data[2], frame.data[3], static_cast<uint8_t>(value),
-         static_cast<uint8_t>(value >> 8), static_cast<uint8_t>(value >> 16), static_cast<uint8_t>(value >> 24)});
+    client.frame(0x5A0, {command, frame.data[1], frame.data[2], frame.data[3], static_cast<uint8_t>(value),
+                         static_cast<uint8_t>(value >> 8), static_cast<uint8_t>(value >> 16),
+                         static_cast<uint8_t>(value >> 24)});
   }
   static uint16_t index(const canbus::CanFrame &frame) { return frame.data[1] | (frame.data[2] << 8); }
 };
@@ -91,24 +103,114 @@ TEST_F(DriveTest, StopDrainsOutstandingReplyWithoutContinuingEnable) {
   EXPECT_FALSE(drive.busy());
 }
 
+TEST_F(DriveTest, EnablingAnEnabledDriveDoesNotWriteControlword) {
+  ASSERT_TRUE(drive.enable());
+  EXPECT_EQ(index(next()), 0x6041);
+  reply(0x27);
+  drive.tick();
+  EXPECT_EQ(bus.sent.size(), 1);
+  ASSERT_EQ(results.size(), 1);
+  EXPECT_EQ(results[0], DriveResult::DRIVE_RESULT_SUCCESS);
+}
+
+TEST_F(DriveTest, QuickStopRecoveryFirstDisablesVoltage) {
+  ASSERT_TRUE(drive.enable());
+  next();
+  reply(0x07);
+  const auto frame = next();
+  EXPECT_EQ(index(frame), 0x6040);
+  EXPECT_EQ(frame.data[4], 0);
+  reply();
+  EXPECT_EQ(index(next()), 0x6041);
+  reply(0x40);
+  EXPECT_EQ(next().data[4], 6);
+}
+
+TEST_F(DriveTest, HaltNeverEnablesASwitchedOnDrive) {
+  ASSERT_TRUE(drive.enable());
+  next();
+  reply(0x21);
+  EXPECT_EQ(next().data[4], 7);
+  ASSERT_TRUE(drive.halt());
+  reply();
+  EXPECT_EQ(index(next()), 0x6041);
+  reply(0x23);
+  const auto stop = next();
+  EXPECT_EQ(index(stop), 0x6040);
+  EXPECT_EQ(stop.data[4], 0);
+  EXPECT_EQ(stop.data[5], 0);
+}
+
+TEST_F(DriveTest, TimedOutEnableDisablesIfEnableOperationWasSubmitted) {
+  ASSERT_TRUE(drive.enable());
+  next();
+  reply(0x23);
+  EXPECT_EQ(next().data[4], 15);
+  drive.expire();
+  drive.tick();
+  reply();
+  const auto stop = next();
+  EXPECT_EQ(index(stop), 0x6040);
+  EXPECT_EQ(stop.data[4], 0);
+}
+
+TEST_F(DriveTest, LatePreflightReplyCannotAdvanceReplacementOperation) {
+  ASSERT_TRUE(drive.move_to(100));
+  EXPECT_EQ(index(next()), 0x6041);
+  drive.expire();
+  drive.tick();
+  ASSERT_TRUE(drive.move_to(200));
+  reply(0x27);
+  EXPECT_EQ(index(next()), 0x6041);
+  reply(0x40);
+  ASSERT_EQ(results.size(), 2);
+  EXPECT_EQ(results[0], DriveResult::DRIVE_RESULT_TIMEOUT);
+  EXPECT_EQ(results[1], DriveResult::DRIVE_RESULT_REJECTED);
+}
+
+TEST_F(DriveTest, FirstOperationalHeartbeatUpdatesNodeBeforeHubAutomation) {
+  ProbeDrive cold_drive(&client, 33);
+  bool accepted = false;
+  client.add_on_heartbeat_callback([&](uint8_t, canopen::NMTState) { accepted = cold_drive.enable(); });
+  cold_drive.setup();
+  client.frame(0x721, {5});
+  EXPECT_TRUE(accepted);
+}
+
+TEST_F(DriveTest, OfflinePollingWaitsForOperationalHeartbeat) {
+  ProbeDrive cold_drive(&client, 33);
+  cold_drive.setup();
+  cold_drive.tick();
+  client.loop();
+  EXPECT_TRUE(bus.sent.empty());
+  client.frame(0x721, {5});
+  cold_drive.tick();
+  client.loop();
+  ASSERT_EQ(bus.sent.size(), 1);
+  EXPECT_EQ(index(bus.sent.back()), 0x6041);
+}
+
 TEST_F(DriveTest, WrongWidthStopsSequence) {
   ASSERT_TRUE(drive.enable());
   next();
   reply(0x40, 1);
   ASSERT_EQ(results.size(), 1);
   EXPECT_EQ(results[0], DriveResult::DRIVE_RESULT_INVALID_RESPONSE);
-  EXPECT_EQ(next().data[4], 2);
-  reply();
-  EXPECT_EQ(results.size(), 1);  // Automatic recovery is not command success.
+  drive.tick();
+  client.loop();
+  EXPECT_EQ(bus.sent.size(), 1);
+  EXPECT_FALSE(drive.busy());
 }
 
-TEST_F(DriveTest, TimeoutDoesNotRetryMotion) {
+TEST_F(DriveTest, PreflightTimeoutDoesNotStopDrive) {
   ASSERT_TRUE(drive.move_to(100));
   next();
   reply(0x27);
   drive.expire();
-  EXPECT_EQ(next().data[4], 2);
-  reply();
+  drive.tick();
+  client.loop();
+  EXPECT_EQ(bus.sent.size(), 1);
+  EXPECT_FALSE(drive.busy());
   ASSERT_EQ(results.size(), 1);
   EXPECT_EQ(results[0], DriveResult::DRIVE_RESULT_TIMEOUT);
 }
@@ -119,7 +221,10 @@ TEST_F(DriveTest, FaultNeverAutomaticallyResets) {
   reply(8);
   ASSERT_EQ(results.size(), 1);
   EXPECT_EQ(results[0], DriveResult::DRIVE_RESULT_FAULT);
-  EXPECT_EQ(next().data[4], 2);
+  drive.tick();
+  client.loop();
+  EXPECT_EQ(bus.sent.size(), 1);
+  EXPECT_FALSE(drive.busy());
 }
 
 TEST_F(DriveTest, FaultResetLeavesDriveDisabled) {
@@ -150,19 +255,57 @@ TEST_F(DriveTest, RequiresOperationalHeartbeat) {
   EXPECT_TRUE(bus.sent.empty());
 }
 
+TEST_F(DriveTest, HeartbeatTimeoutPreventsMotion) {
+  canopen::testing::advance_loop_clock(1501);
+  client.loop();
+  ASSERT_FALSE(client.is_node_online(32));
+  EXPECT_FALSE(drive.move_to(100));
+  EXPECT_TRUE(bus.sent.empty());
+}
+
+TEST_F(DriveTest, PollWarningClearsOnlyAfterACompleteSuccessfulCycle) {
+  drive.update();
+  EXPECT_EQ(index(next()), 0x6041);
+  reply(0x27, 1);
+  EXPECT_EQ(index(next()), 0x6061);
+  reply(1, 1);
+  EXPECT_EQ(index(next()), 0x6064);
+  reply(0, 4);
+  EXPECT_EQ(index(next()), 0x606C);
+  reply(0, 4);
+  EXPECT_TRUE(drive.status_has_warning());
+
+  drive.update();
+  EXPECT_EQ(index(next()), 0x6041);
+  reply(0x27);
+  EXPECT_EQ(index(next()), 0x6061);
+  reply(1, 1);
+  EXPECT_EQ(index(next()), 0x6064);
+  reply(0, 4);
+  EXPECT_TRUE(drive.status_has_warning());
+  EXPECT_EQ(index(next()), 0x606C);
+  reply(0, 4);
+  EXPECT_FALSE(drive.status_has_warning());
+}
+
 TEST_F(DriveTest, SdoAbortCancelsSequence) {
   ASSERT_TRUE(drive.enable());
   auto frame = next();
-  client.on_frame_(0x5A0, false, false, {0x80, frame.data[1], frame.data[2], 0, 0, 0, 2, 6});
+  client.frame(0x5A0, {0x80, frame.data[1], frame.data[2], 0, 0, 0, 2, 6});
   ASSERT_EQ(results.size(), 1);
   EXPECT_EQ(results[0], DriveResult::DRIVE_RESULT_COMMUNICATION_ERROR);
-  EXPECT_EQ(next().data[4], 2);
+  drive.tick();
+  client.loop();
+  EXPECT_EQ(bus.sent.size(), 1);
+  EXPECT_FALSE(drive.busy());
 }
 
 TEST_F(DriveTest, NewDisableIsNotLostWhileQuickStopAcknowledgementIsPending) {
   drive.quick_stop();
   next();
   drive.disable();
+  ASSERT_EQ(results.size(), 1);
+  EXPECT_EQ(results[0], DriveResult::DRIVE_RESULT_CANCELLED);
   reply();
   EXPECT_TRUE(drive.busy());
   const auto frame = next();
@@ -195,6 +338,11 @@ TEST_F(DriveTest, RelativeOverflowNeverWritesTarget) {
   }
   ASSERT_EQ(results.size(), 1);
   EXPECT_EQ(results[0], DriveResult::DRIVE_RESULT_REJECTED);
+  const auto sent = bus.sent.size();
+  drive.tick();
+  client.loop();
+  EXPECT_EQ(bus.sent.size(), sent);
+  EXPECT_FALSE(drive.busy());
 }
 
 TEST_F(DriveTest, ProfilePositionCompletesAcknowledgementHandshake) {
@@ -216,7 +364,8 @@ TEST_F(DriveTest, ProfilePositionCompletesAcknowledgementHandshake) {
         status = 0x1027;
       }
       if (object == 0x6040 && frame.data[4] == 15) {
-        status = started ? 0x427 : 0x27;
+        EXPECT_TRUE(started);
+        status = 0x427;
       }
       reply();
     } else if (object == 0x6041) {
@@ -225,6 +374,8 @@ TEST_F(DriveTest, ProfilePositionCompletesAcknowledgementHandshake) {
       reply(1, 1);
     } else if (object == 0x6064) {
       reply(static_cast<uint32_t>(-100), 4);
+    } else if (object == 0x606C) {
+      reply(started ? 1 : UINT32_MAX, 4);
     } else {
       reply(0, 4);
     }
@@ -233,6 +384,71 @@ TEST_F(DriveTest, ProfilePositionCompletesAcknowledgementHandshake) {
   EXPECT_TRUE(started);
   ASSERT_EQ(results.size(), 1);
   EXPECT_EQ(results[0], DriveResult::DRIVE_RESULT_SUCCESS);
+}
+
+TEST_F(DriveTest, CancelledMoveDropsQueuedStartBeforeStopping) {
+  ASSERT_TRUE(drive.move_to(100));
+  bool target_loaded = false;
+  for (unsigned i = 0; i < 20 && !target_loaded; i++) {
+    const auto frame = next();
+    const auto object = index(frame);
+    if (frame.data[0] != 0x40) {
+      target_loaded = object == 0x607A;
+      reply();
+    } else if (object == 0x6041) {
+      reply(0x27);
+    } else if (object == 0x6061) {
+      reply(1, 1);
+    } else {
+      reply(0, 4);
+    }
+  }
+  ASSERT_TRUE(target_loaded);
+  ASSERT_TRUE(client.read_sdo(33, 0x6041, 0, 2, nullptr, nullptr));
+  client.loop();
+  ASSERT_EQ(bus.sent.back().can_id, 0x621);
+  drive.tick();  // The start SDO is queued behind node 33.
+  ASSERT_TRUE(drive.quick_stop());
+  client.frame(0x5A1, {0x4B, 0x41, 0x60, 0, 0x27, 0, 0, 0});
+  const auto stop = next();
+  EXPECT_EQ(index(stop), 0x6040);
+  EXPECT_EQ(stop.data[4], 2);
+  reply();
+  ASSERT_EQ(results.size(), 2);
+  EXPECT_EQ(results[0], DriveResult::DRIVE_RESULT_CANCELLED);
+  EXPECT_EQ(results[1], DriveResult::DRIVE_RESULT_SUCCESS);
+}
+
+TEST_F(DriveTest, TimeoutAfterSubmittingMoveSendsQuickStop) {
+  ASSERT_TRUE(drive.move_to(100));
+  bool submitted = false;
+  for (unsigned i = 0; i < 20 && !submitted; i++) {
+    const auto frame = next();
+    const auto object = index(frame);
+    if (frame.data[0] != 0x40) {
+      submitted = object == 0x6040 && frame.data[4] == 0x3F;
+      if (!submitted) {
+        reply();
+      }
+    } else if (object == 0x6041) {
+      reply(0x27);
+    } else if (object == 0x6061) {
+      reply(1, 1);
+    } else {
+      reply(0, 4);
+    }
+  }
+  ASSERT_TRUE(submitted);
+  drive.expire();
+  drive.tick();
+  ASSERT_EQ(results.size(), 1);
+  EXPECT_EQ(results[0], DriveResult::DRIVE_RESULT_TIMEOUT);
+  reply();
+  const auto stop = next();
+  EXPECT_EQ(index(stop), 0x6040);
+  EXPECT_EQ(stop.data[4], 2);
+  reply();
+  EXPECT_FALSE(drive.busy());
 }
 
 TEST_F(DriveTest, AbsoluteLimitRejectionSendsNoTraffic) {
@@ -265,6 +481,11 @@ TEST_F(DriveTest, RelativeLimitRejectionNeverWritesTarget) {
   }
   ASSERT_EQ(results.size(), 1);
   EXPECT_EQ(results[0], DriveResult::DRIVE_RESULT_REJECTED);
+  const auto sent = bus.sent.size();
+  drive.tick();
+  client.loop();
+  EXPECT_EQ(bus.sent.size(), sent);
+  EXPECT_FALSE(drive.busy());
 }
 
 TEST_F(DriveTest, ConfigurationUsesIndependentQuickStopAndSignedLimits) {
@@ -300,7 +521,10 @@ TEST_F(DriveTest, ConfigurationIsRejectedWhileMoving) {
   reply(10, 4);
   ASSERT_EQ(results.size(), 1);
   EXPECT_EQ(results[0], DriveResult::DRIVE_RESULT_REJECTED);
-  EXPECT_EQ(index(next()), 0x6040);  // Quick stop, never write profile settings.
+  drive.tick();
+  client.loop();
+  EXPECT_EQ(bus.sent.size(), 2);
+  EXPECT_FALSE(drive.busy());
 }
 
 TEST(DriveStateTest, IgnoresUnrelatedStatuswordBits) {

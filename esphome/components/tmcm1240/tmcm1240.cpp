@@ -9,7 +9,7 @@ namespace esphome::tmcm1240 {
 ESPHOME_LOG_TAG(TAG, "tmcm1240");
 
 void TMCM1240::dump_config() {
-  ESP_LOGCONFIG(TAG, "TMCM-1240 node %u", this->node_);
+  ESP_LOGCONFIG(TAG, "TMCM-1240 node %u", this->get_node_id());
   ESP_LOGCONFIG(TAG, "  Run/standby current registers: %u/%u", this->run_current_, this->standby_current_);
   LOG_UPDATE_INTERVAL(this);
 }

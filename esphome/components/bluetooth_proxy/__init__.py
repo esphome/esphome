@@ -66,6 +66,8 @@ CONF_CONNECTION_SLOTS = "connection_slots"
 CONF_CACHE_SERVICES = "cache_services"
 CONF_CONNECTIONS = "connections"
 DEFAULT_CONNECTION_SLOTS = 3
+# Advertisements per API message; see to_code
+ADVERTISEMENT_BATCH_SIZE = 16
 
 bluetooth_proxy_ns = cg.esphome_ns.namespace("bluetooth_proxy")
 
@@ -94,7 +96,12 @@ def _esp32_config_schema() -> cv.All:
     CONNECTION_SCHEMA = bluetooth_connection.hub_connection_schema(PLATFORM_ESP32)
 
     def validate_connections(config: ConfigType) -> ConfigType:
-        if CONF_CONNECTIONS in config or not config[CONF_ACTIVE]:
+        if not config[CONF_ACTIVE]:
+            return config
+        if (connections := config.get(CONF_CONNECTIONS)) is not None:
+            esp32_ble.consume_connection_slots(len(connections), "bluetooth_proxy")(
+                config
+            )
             return config
         connection_slots: int = config[CONF_CONNECTION_SLOTS]
         esp32_ble.consume_connection_slots(connection_slots, "bluetooth_proxy")(config)
@@ -406,6 +413,9 @@ async def to_code(config: ConfigType) -> None:
     # Each advertisement is up to 80 bytes when packaged (including protocol overhead)
     # 16 advertisements × 80 bytes (worst case) = 1280 bytes out of ~1320 bytes usable payload
     # This achieves ~97% WiFi MTU utilization while staying under the limit
-    cg.add_define("BLUETOOTH_PROXY_ADVERTISEMENT_BATCH_SIZE", 16)
+    cg.add_define("BLUETOOTH_PROXY_ADVERTISEMENT_BATCH_SIZE", ADVERTISEMENT_BATCH_SIZE)
+    if CORE.is_esp32:
+        # Wake the loop as soon as a full batch of advertisements is queued
+        cg.add_define("ESPHOME_ESP32_BLE_SCAN_WAKE_THRESHOLD", ADVERTISEMENT_BATCH_SIZE)
 
     cg.add_define("USE_BLUETOOTH_PROXY")

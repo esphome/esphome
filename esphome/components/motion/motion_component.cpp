@@ -49,7 +49,7 @@ bool MotionComponent::save_calibration() {
   CalibrationPref pref{this->base_hash_, {}};
   memcpy(pref.matrix, this->matrix_, sizeof(pref.matrix));
   if (this->pref_.save(&pref)) {
-    global_preferences->sync();
+    this->pref_.sync();
     ESP_LOGI(TAG, "Saved calibration to NVS");
     return true;
   }

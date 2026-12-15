@@ -1,6 +1,7 @@
 canopen:
   - canbus_id: cia402_test_bus
     id: cia402_test_hub
+    node_id: 1
 
 cia402:
   canopen_id: cia402_test_hub
