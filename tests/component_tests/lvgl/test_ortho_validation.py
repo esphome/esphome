@@ -84,7 +84,7 @@ def test_idf_boundaries(monkeypatch, ortho_config, version, native, error):
     config["native_dsi"] = native
     monkeypatch.setattr(lvgl_ortho, "idf_version", lambda: Version(*version))
     with pytest.raises(Invalid, match=error) if error else nullcontext():
-        assert _final_validate(config) is config
+        _final_validate(config)
 
 
 @pytest.mark.parametrize(
@@ -100,7 +100,7 @@ def test_native_optimized_profile(ortho_config, native, ppa, cores, valid):
     config, _, _ = ortho_config
     config.update(native_optimized=True, native_dsi=native, ppa=ppa, cores=cores)
     with nullcontext() if valid else pytest.raises(Invalid, match="native_optimized"):
-        assert _final_validate(config) is config
+        _final_validate(config)
 
 
 @pytest.mark.parametrize(

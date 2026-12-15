@@ -86,7 +86,7 @@ def _validate_lvgl_options(value, in_lvgl=False):
             _validate_lvgl_options(child, in_lvgl)
 
 
-def _final_validate(config):
+def _final_validate(config) -> None:
     version = idf_version()
     if not cv.Version(5, 5, 0) <= version < cv.Version(6, 2, 0):
         raise cv.Invalid("lvgl_ortho requires ESP-IDF >=5.5 and <6.2")
@@ -136,7 +136,6 @@ def _final_validate(config):
                 raise cv.Invalid("native_dsi requires a native RGB565 panel")
         if "lambda" in panel_config or "pages" in panel_config:
             raise cv.Invalid("native_dsi requires exclusive LVGL display ownership")
-    return config
 
 
 FINAL_VALIDATE_SCHEMA = _final_validate
