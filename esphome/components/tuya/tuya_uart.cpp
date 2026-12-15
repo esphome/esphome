@@ -147,7 +147,7 @@ void TuyaUART::loop() {
     this->queried_datapoint_pending_ = false;
     this->republish_datapoint_(this->queried_datapoint_id_);
   }
-  process_command_queue_();
+  this->process_command_queue_();
 }
 
 void TuyaUARTTransport::read_frames_() {
@@ -1071,12 +1071,12 @@ void TuyaUART::end_tx_break_() {
 #endif  // USE_TUYA_MCU_WATCHDOG
 
 void TuyaUARTTransport::send_command_(TuyaCommand command) {
-  command_queue_.push_back(std::move(command));
-  process_command_queue_();
+  this->command_queue_.push_back(std::move(command));
+  this->process_command_queue_();
 }
 
 void TuyaUARTTransport::send_empty_command_(TuyaCommandType command) {
-  send_command_(TuyaCommand{.cmd = command, .payload = std::vector<uint8_t>{}});
+  this->send_command_(TuyaCommand{.cmd = command, .payload = std::vector<uint8_t>{}});
 }
 
 void TuyaUARTTransport::send_datapoint_command(uint8_t datapoint_id, TuyaDatapointType datapoint_type,
