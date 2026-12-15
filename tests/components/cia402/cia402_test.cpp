@@ -51,7 +51,17 @@ class DriveTest : public ::testing::Test {
     client.setup();
     ASSERT_FALSE(client.is_failed());
     client.loop();
+    // The first operational heartbeat schedules a status poll. Complete it before
+    // testing command frames so idle telemetry is outside the assertions.
     client.frame(0x720, {5});
+    for (const uint8_t width : {2, 1, 4, 4}) {
+      const auto sent = bus.sent.size();
+      drive.tick();
+      client.loop();
+      ASSERT_EQ(bus.sent.size(), sent + 1);
+      ASSERT_EQ(bus.sent.back().data[0], 0x40);
+      reply(0, width);
+    }
     bus.sent.clear();
     drive.add_on_result_callback([this](DriveResult result) { results.push_back(result); });
   }
