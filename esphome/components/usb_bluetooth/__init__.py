@@ -50,7 +50,7 @@ RealtekSetup = usb_bluetooth_ns.class_("RealtekSetup")
 RealtekImage = RealtekSetup.class_("Image")
 
 
-def _read_realtek_firmware(config: ConfigType) -> tuple[dict[int, bytes], int]:
+def _read_realtek_firmware(config: ConfigType) -> tuple[dict[int, bytes], int, int]:
     fw = config[CONF_FIRMWARE].read_bytes()
     cfg = (
         config[CONF_FIRMWARE_CONFIG].read_bytes()
@@ -136,8 +136,8 @@ FINAL_VALIDATE_SCHEMA = _final_validate
 
 async def _realtek_to_code(config: ConfigType, var: cg.MockObj) -> None:
     cg.add_define("USE_USB_BLUETOOTH_REALTEK")
-    setup = cg.new_Pvariable(config[CONF_ID])
-    images, lmp_subversion = _read_realtek_firmware(config)
+    images, lmp_subversion, hci_revision = _read_realtek_firmware(config)
+    setup = cg.new_Pvariable(config[CONF_ID], hci_revision)
     storage = cg.static_storage(config[CONF_ID], RealtekImage, len(images))
     cg.add(setup.set_firmware_storage(storage))
     for rom, data in sorted(images.items()):

@@ -33,7 +33,7 @@ class FakeSender final : public HciCommandSender {
 
 // A RealtekSetup with one image of this size, for ROM version 1
 struct Fixture {
-  explicit Fixture(size_t size) : data(size) {
+  explicit Fixture(size_t size, uint16_t hci_revision = 0) : data(size), setup(hci_revision) {
     for (size_t i = 0; i < size; i++)
       this->data[i] = static_cast<uint8_t>(i * 7);
     this->setup.set_firmware_storage({reinterpret_cast<RealtekSetup::Image *>(this->storage), 1});
@@ -95,13 +95,38 @@ TEST(RealtekSetup, SkipsOtherManufacturers) {
   EXPECT_TRUE(f.sender.commands.empty());
 }
 
-TEST(RealtekSetup, SkipsAnotherLmpSubversion) {
-  // Firmware for another chip, or a controller that already runs this firmware
+TEST(RealtekSetup, SkipsTheRomOfAnotherChip) {
+  // Firmware for another chip
   Fixture f(100);
   HciVersion version = ROM_VERSION;
   version.lmp_subversion = 0x8822;
   EXPECT_EQ(f.setup.start(f.sender, version), Result::RESULT_SKIPPED);
   EXPECT_TRUE(f.sender.commands.empty());
+}
+
+TEST(RealtekSetup, SkipsAControllerThatRunsFirmware) {
+  // A controller that kept power across a restart reports the subversion of its firmware
+  Fixture f(100);
+  HciVersion version = ROM_VERSION;
+  version.lmp_subversion = 0xDFC6;
+  EXPECT_EQ(f.setup.start(f.sender, version), Result::RESULT_SKIPPED);
+  EXPECT_TRUE(f.sender.commands.empty());
+}
+
+TEST(RealtekSetup, SkipsAnotherChipOfTheFamily) {
+  // RTL8761B firmware (HCI revision 0x000B) on an RTL8761A, which has the same LMP subversion
+  Fixture f(100, 0x000B);
+  HciVersion version = ROM_VERSION;
+  version.hci_revision = 0x000A;
+  EXPECT_EQ(f.setup.start(f.sender, version), Result::RESULT_SKIPPED);
+  EXPECT_TRUE(f.sender.commands.empty());
+}
+
+TEST(RealtekSetup, DownloadsWhenTheHciRevisionMatches) {
+  Fixture f(100, 0x000B);
+  EXPECT_EQ(f.setup.start(f.sender, ROM_VERSION), Result::RESULT_PENDING);
+  ASSERT_EQ(f.sender.commands.size(), 1u);
+  EXPECT_EQ(f.sender.commands[0].opcode, OP_READ_ROM_VERSION);
 }
 
 TEST(RealtekSetup, FailsWithoutAPatchForTheRomVersion) {

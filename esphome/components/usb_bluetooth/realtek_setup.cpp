@@ -14,6 +14,18 @@ ESPHOME_LOG_TAG(TAG, "usb_bluetooth.realtek");
 static constexpr uint16_t OP_DOWNLOAD = 0xFC20;
 static constexpr uint16_t OP_READ_ROM_VERSION = 0xFC6D;
 static constexpr size_t FRAGMENT_SIZE = 252;
+// LMP subversions Realtek controllers report on their ROM (RTL_ROM_LMP_* in btrtl.c). A patched
+// controller reports the subversion of its firmware instead, which is none of these.
+static constexpr uint16_t ROM_LMP_SUBVERSIONS[] = {0x1200, 0x8703, 0x8723, 0x8761, 0x8821,
+                                                   0x8822, 0x8851, 0x8852, 0x8922};
+
+static bool is_rom_lmp_subversion(uint16_t lmp_subversion) {
+  for (uint16_t rom : ROM_LMP_SUBVERSIONS) {
+    if (rom == lmp_subversion)
+      return true;
+  }
+  return false;
+}
 
 VendorSetup::Result RealtekSetup::start(HciCommandSender &sender, const HciVersion &version) {
   this->image_ = nullptr;
@@ -26,11 +38,23 @@ VendorSetup::Result RealtekSetup::start(HciCommandSender &sender, const HciVersi
   bool for_chip = false;
   for (const auto &image : this->images_)
     for_chip |= image.lmp_subversion == version.lmp_subversion;
+  const uint16_t file_lmp_subversion = this->images_.empty() ? 0 : this->images_[0].lmp_subversion;
   if (!for_chip) {
+    if (is_rom_lmp_subversion(version.lmp_subversion)) {
+      ESP_LOGW(TAG, "Controller runs the ROM of chip 0x%04X, the firmware is for 0x%04X: not downloaded",
+               version.lmp_subversion, file_lmp_subversion);
+    } else {
+      // It kept power across a restart and still runs firmware; Linux btrtl also downloads nothing then
+      ESP_LOGI(TAG, "Controller already runs firmware (LMP subversion 0x%04X): not downloaded", version.lmp_subversion);
+    }
+    return Result::RESULT_SKIPPED;
+  }
+  // Chips of one family share their ROM LMP subversion and differ in HCI revision
+  if (this->hci_revision_ != 0 && version.hci_revision != this->hci_revision_) {
     ESP_LOGW(TAG,
-             "Controller reports LMP subversion 0x%04X, the firmware is for 0x%04X: not downloaded. Expected if it "
-             "already runs this firmware, otherwise the file is for another chip",
-             version.lmp_subversion, this->images_.empty() ? 0 : this->images_[0].lmp_subversion);
+             "Controller has HCI revision 0x%04X, the firmware is for HCI revision 0x%04X (another chip of family "
+             "0x%04X): not downloaded",
+             version.hci_revision, this->hci_revision_, file_lmp_subversion);
     return Result::RESULT_SKIPPED;
   }
   this->rom_lmp_subversion_ = version.lmp_subversion;

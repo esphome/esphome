@@ -51,8 +51,11 @@ def make_config(payload: bytes = b"\x01\x02\x03") -> bytes:
 
 
 def test_v1_patch_per_rom_version() -> None:
-    images, lmp = realtek.images(make_v1([(1, b"AAAA0000"), (2, b"BBBB1111")]), None)
+    images, lmp, hci_rev = realtek.images(
+        make_v1([(1, b"AAAA0000"), (2, b"BBBB1111")]), None
+    )
     assert lmp == 0x8761
+    assert hci_rev == 0xB  # project 14, RTL8761B
     # Chip id N is for ROM version N - 1, and the last four bytes become the firmware version
     assert images == {
         0: b"AAAA" + struct.pack("<I", 0x12345678),
@@ -62,7 +65,7 @@ def test_v1_patch_per_rom_version() -> None:
 
 def test_v1_config_is_appended() -> None:
     config = make_config()
-    images, _ = realtek.images(make_v1([(1, b"AAAA0000")]), config)
+    images, _, _ = realtek.images(make_v1([(1, b"AAAA0000")]), config)
     assert images[0].endswith(config)
 
 
@@ -73,7 +76,7 @@ def test_v1_rejects_chip_id_out_of_range(chip_id: int) -> None:
 
 
 def test_v1_first_patch_for_a_chip_id_wins() -> None:
-    images, _ = realtek.images(make_v1([(1, b"AAAA0000"), (1, b"BBBB0000")]), None)
+    images, _, _ = realtek.images(make_v1([(1, b"AAAA0000"), (1, b"BBBB0000")]), None)
     assert images[0].startswith(b"AAAA")
 
 
@@ -127,8 +130,9 @@ def test_v2_subsections_in_prio_order() -> None:
             (realtek.PATCH_DUMMY_HEADER, [(3, 0, b"other")]),
         ]
     )
-    images, lmp = realtek.images(fw, None)
+    images, lmp, hci_rev = realtek.images(fw, None)
     assert lmp == 0x8761
+    assert hci_rev == 0xB  # project 14, RTL8761B
     assert images == {1: b"earlylate", 2: b"other"}
 
 
@@ -156,7 +160,7 @@ def test_v2_rejects_security_headers() -> None:
 def test_v2_config_is_appended_to_every_patch() -> None:
     config = make_config()
     fw = make_v2([(realtek.PATCH_SNIPPETS, [(1, 0, b"one"), (2, 0, b"two")])])
-    images, _ = realtek.images(fw, config)
+    images, _, _ = realtek.images(fw, config)
     assert images == {0: b"one" + config, 1: b"two" + config}
 
 
@@ -168,7 +172,7 @@ def test_v2_skips_unknown_sections_and_empty_security_headers() -> None:
             (realtek.PATCH_SNIPPETS, [(1, 0, b"patch")]),
         ]
     )
-    images, _ = realtek.images(fw, None)
+    images, _, _ = realtek.images(fw, None)
     assert images == {0: b"patch"}
 
 
@@ -255,8 +259,9 @@ def test_instructions_before_the_project_id_are_skipped() -> None:
     fw = make_v1([(1, b"AAAA0000")])[: -len(_tail())]
     # Read backwards: first a two byte instruction, then the project id
     tail = bytes((PROJECT_8761, 1, 0)) + bytes((0xAA, 0xBB)) + bytes((0, 2, 5))
-    images, lmp = realtek.images(fw + tail + realtek.EXTENSION_SIG, None)
+    images, lmp, hci_rev = realtek.images(fw + tail + realtek.EXTENSION_SIG, None)
     assert lmp == 0x8761
+    assert hci_rev == 0xB  # project 14, RTL8761B
     assert images[0].startswith(b"AAAA")
 
 
@@ -283,3 +288,7 @@ def test_rejects_empty_config() -> None:
 def test_rejects_bad_config(config: bytes) -> None:
     with pytest.raises(realtek.NotFirmware, match="not a Realtek config file"):
         realtek.images(make_v1([(1, b"AAAA0000")]), config)
+
+
+def test_every_checked_project_has_a_lmp_subversion() -> None:
+    assert set(realtek.PROJECT_ID_HCI_REV) <= set(realtek.PROJECT_ID_LMP)

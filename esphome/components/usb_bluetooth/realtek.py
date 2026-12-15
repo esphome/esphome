@@ -45,6 +45,30 @@ PROJECT_ID_LMP = {
 }
 
 
+# project id -> HCI revision a controller of that chip reports on its ROM, from the ic_id_table in btrtl.c
+# (lmp_subver and hci_rev of the entry whose firmware is for that chip). Chips of one family share their
+# lmp_subver, so this tells them apart. Project 7 (8703B, the 8723CS variants) is told apart there by other
+# means and is not checked.
+PROJECT_ID_HCI_REV = {
+    0: 0xB,  # 8723A
+    1: 0xB,  # 8723B
+    2: 0xA,  # 8821A
+    3: 0xA,  # 8761A
+    8: 0xB,  # 8822B
+    9: 0xD,  # 8723D
+    10: 0xC,  # 8821C
+    13: 0xC,  # 8822C
+    14: 0xB,  # 8761B
+    18: 0xA,  # 8852A
+    20: 0xB,  # 8852B
+    25: 0xC,  # 8852C
+    36: 0xB,  # 8851B
+    44: 0xA,  # 8922A
+    47: 0x87,  # 8852BT
+    51: 0xE,  # 8761C
+}
+
+
 class NotFirmware(Exception):
     """Not a Realtek epatch file this can read."""
 
@@ -126,8 +150,10 @@ def _images_v2(fw: bytes) -> dict[int, bytes]:
     return out
 
 
-def images(fw: bytes, config: bytes | None) -> tuple[dict[int, bytes], int]:
-    """{ROM version: bytes to download} and the lmp_subver of the chip the file is for.
+def images(fw: bytes, config: bytes | None) -> tuple[dict[int, bytes], int, int]:
+    """{ROM version: bytes to download}, and the lmp_subver and ROM HCI revision of the chip the file is for.
+
+    The HCI revision is 0 when it is not known for the chip.
 
     config is None without a config file; an empty file given as one is rejected.
     """
@@ -158,9 +184,11 @@ def images(fw: bytes, config: bytes | None) -> tuple[dict[int, bytes], int]:
             raise NotFirmware("not a Realtek config file")
 
     if header_len == EPATCH_V2_HEADER_LEN:
-        return {
-            rom: patch + config for rom, patch in _images_v2(fw).items()
-        }, PROJECT_ID_LMP[project]
+        return (
+            {rom: patch + config for rom, patch in _images_v2(fw).items()},
+            PROJECT_ID_LMP[project],
+            PROJECT_ID_HCI_REV.get(project, 0),
+        )
 
     fw_version, count = struct.unpack_from("<IH", fw, 8)
     if count == 0:
@@ -190,4 +218,4 @@ def images(fw: bytes, config: bytes | None) -> tuple[dict[int, bytes], int]:
         image[length - 4 : length] = struct.pack("<I", fw_version)
         # A controller reporting ROM version N takes the patch with chip id N + 1.
         out[chip_id - 1] = bytes(image) + config
-    return out, PROJECT_ID_LMP[project]
+    return out, PROJECT_ID_LMP[project], PROJECT_ID_HCI_REV.get(project, 0)
