@@ -351,7 +351,8 @@ void TuyaUART::handle_command_(uint8_t command, uint8_t version, const uint8_t *
       ESP_LOGW(TAG, "Weather ack before the end of the frame, dropped");
       return;
     }
-    this->weather_tx_active_ = false;  // all of it is with the UART: the ack ends the wait by the baud estimate
+    this->weather_tx_active_ = this->weather_tx_stalled_ = false;  // the ack ends the wait by the baud estimate
+    this->clear_warning_();
   }
 #endif
   // a datapoint command is answered by either kind of report

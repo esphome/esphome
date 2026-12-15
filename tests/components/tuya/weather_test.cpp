@@ -1161,8 +1161,9 @@ TEST_F(TuyaWeatherTest, FrameTheUartDoesNotTakeIsFinishedBeforeTheNextCommand) {
   Bytes expected{0x01};
   put_entry(expected, "w.temp", 0x00, {0x00, 0x00, 0x00, 0x15});
   EXPECT_EQ(this->weather_frame_(), expected);
-  EXPECT_EQ(this->sent_(WIFI_RSSI).size(), 1u);
+  // the ack ends the stall, also before the end of the frame by the baud estimate
   EXPECT_FALSE(this->sut_.status_has_warning());
+  EXPECT_EQ(this->sent_(WIFI_RSSI).size(), 1u);
 }
 
 // A restart of the MCU clears the status warning; a frame the UART still does not take sets it again
