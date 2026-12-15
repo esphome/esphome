@@ -27,6 +27,7 @@ from esphome.const import (
     KEY_FRAMEWORK_VERSION,
 )
 from esphome.core import CORE, EsphomeError
+import esphome.final_validate as fv
 
 TOOLCHAIN: str = "riscv64-zephyr-elf"
 
@@ -480,17 +481,27 @@ def test_build_env_keeps_a_configured_tool_root(
 
 
 @pytest.mark.parametrize(
-    "name", ["APPLICATION_CONFIG_DIR", "CONF_FILE", "DTC_OVERLAY_FILE"]
+    ("env_vars", "banned"),
+    [
+        ({"APPLICATION_CONFIG_DIR": "mine"}, "APPLICATION_CONFIG_DIR"),
+        ({"CONF_FILE": "mine"}, "CONF_FILE"),
+        ({"DTC_OVERLAY_FILE": "mine"}, "DTC_OVERLAY_FILE"),
+        ({"EXTRA_DTC_OVERLAY_FILE": "mine"}, None),
+    ],
 )
-def test_build_env_rejects_replacing_vars(workspace: Path, name: str) -> None:
-    """Each would make Zephyr skip the prj.conf or app.overlay ESPHome writes."""
-    CORE.build_path = workspace.parent / "build"
-    CORE.config_path = workspace.parent / "test.yaml"
-    CORE.config = {CONF_ESPHOME: {CONF_ENVIRONMENT_VARIABLES: {name: "mine"}}}
-    python, framework_path = framework.get_build_paths(ZEPHYR_MAINLINE, VERSION)
-
-    with pytest.raises(EsphomeError, match=f"must not set {name}$"):
-        framework.get_build_env(python, framework_path, Path("/sdk"), None)
+def test_validate_environment_variables(
+    env_vars: dict[str, str], banned: str | None
+) -> None:
+    """Each banned name would make Zephyr skip the prj.conf or app.overlay ESPHome writes."""
+    token = fv.full_config.set({CONF_ESPHOME: {CONF_ENVIRONMENT_VARIABLES: env_vars}})
+    try:
+        if banned is None:
+            framework.validate_environment_variables({})
+        else:
+            with pytest.raises(cv.Invalid, match=f"must not set {banned}$"):
+                framework.validate_environment_variables({})
+    finally:
+        fv.full_config.reset(token)
 
 
 def test_build_env_searches_the_configured_path_first(

@@ -6,9 +6,12 @@ import shutil
 import time
 
 from esphome.build_helpers.tools_cache import ZEPHYR_TOOLS_CACHE, tools_cache_path
+import esphome.config_validation as cv
 from esphome.const import CONF_ENVIRONMENT_VARIABLES, CONF_ESPHOME
 from esphome.core import CORE, EsphomeError
+import esphome.final_validate as fv
 from esphome.framework_helpers import get_python_env_executable_path, install_lock
+from esphome.types import ConfigType
 
 from . import zephyr_additional_framework_projects, zephyr_manifest, zephyr_variant
 from .build_zephyr import add_ccache_env
@@ -39,6 +42,16 @@ _SHELL_VARS: tuple[str, ...] = (
 _REPLACING_VARS: frozenset[str] = frozenset(
     {"APPLICATION_CONFIG_DIR", "CONF_FILE", "DTC_OVERLAY_FILE"}
 )
+
+
+def validate_environment_variables(config: ConfigType) -> None:
+    """Final validation: each of these makes Zephyr skip the prj.conf or app.overlay
+    ESPHome writes."""
+    env_vars = fv.full_config.get()[CONF_ESPHOME][CONF_ENVIRONMENT_VARIABLES]
+    if banned := sorted(_REPLACING_VARS & env_vars.keys()):
+        raise cv.Invalid(
+            f"esphome: environment_variables: must not set {', '.join(banned)}"
+        )
 
 
 def get_zephyr_tools_path() -> Path:
@@ -90,13 +103,7 @@ def get_build_env(
     variables. Nothing else from the shell, so no shell variable changes the
     devicetree or the build without ESPHome seeing it."""
     env = {name: value for name in _SHELL_VARS if (value := os.environ.get(name))}
-    env_vars = CORE.config[CONF_ESPHOME][CONF_ENVIRONMENT_VARIABLES]
-    # Each makes Zephyr skip the prj.conf or app.overlay ESPHome writes
-    if banned := sorted(_REPLACING_VARS & env_vars.keys()):
-        raise EsphomeError(
-            f"esphome: environment_variables: must not set {', '.join(banned)}"
-        )
-    env.update(env_vars)
+    env.update(CORE.config[CONF_ESPHOME][CONF_ENVIRONMENT_VARIABLES])
     env["PATH"] = os.pathsep.join(
         filter(None, (str(python_executable.parent), env.get("PATH")))
     )
