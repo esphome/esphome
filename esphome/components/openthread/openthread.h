@@ -46,12 +46,16 @@ inline bool backbone_connected() { return wifi::global_wifi_component->is_connec
 #endif
 #endif
 
-/// Called on the OpenThread task when is_connected() changes; do only work that is safe from another task.
-/// Register from Python with register_connect_state_listener().
-class OpenThreadConnectStateListener {
- public:
-  virtual void on_openthread_connect_state(bool connected) = 0;
-};
+/** Called on the OpenThread task when is_connected() changes; do only work that is safe from another task.
+ *
+ * Usage:
+ *   // In Python to_code: openthread.request_connect_state_listener()
+ *   // In your component's setup():
+ *   openthread::global_openthread_component->add_connect_state_callback(this, [](void *self, bool connected) {
+ *     static_cast<MyComponent *>(self)->on_openthread_connect_state(connected);
+ *   });
+ */
+using ConnectStateCallback = InstanceCallback<void(bool)>;
 
 #if defined(USE_OPENTHREAD_BORDER_ROUTER) && defined(USE_OPENTHREAD_BACKBONE_ETHERNET)
 class OpenThreadComponent final : public Component, public ethernet::EthernetConnectStateListener {
@@ -88,8 +92,15 @@ class OpenThreadComponent final : public Component {
   }
 
   bool is_connected() const { return this->connected_; }
-  SLOT_LIST(OpenThreadConnectStateListener, connect_state_listeners_, add_connect_state_listener,
-            OPENTHREAD_CONNECT_STATE_LISTENER_COUNT)
+#ifdef USE_OPENTHREAD_CONNECT_STATE_LISTENERS
+  /// Register a callback for is_connected() changes
+  void add_connect_state_callback(void *instance, void (*fn)(void *, bool)) {
+    this->connect_state_callbacks_.push_back(ConnectStateCallback{instance, fn});
+  }
+#else
+  /// No-op when connect state listeners are disabled
+  void add_connect_state_callback(void *instance, void (*fn)(void *, bool)) {}
+#endif
   /// Returns true once the OpenThread stack is initialized and the OT lock is usable.
   bool is_lock_initialized() const { return this->lock_initialized_; }
 #ifdef USE_ESP32
@@ -151,6 +162,9 @@ class OpenThreadComponent final : public Component {
   int openthread_stop_();
 #ifdef USE_OPENTHREAD_SRP
   void (*factory_reset_external_callback_)(){nullptr};
+#endif
+#ifdef USE_OPENTHREAD_CONNECT_STATE_LISTENERS
+  StaticVector<ConnectStateCallback, ESPHOME_OPENTHREAD_CONNECT_STATE_MAX_LISTENERS> connect_state_callbacks_;
 #endif
 #if CONFIG_OPENTHREAD_MTD
   uint32_t poll_period_{0};

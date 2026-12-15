@@ -104,15 +104,15 @@ DOMAIN = "openthread"
 
 AUTO_LOAD = ["network"]
 
-_register_connect_state_listener = cg.slot_list(
-    "OPENTHREAD_CONNECT_STATE_LISTENER_COUNT", "add_connect_state_listener", DOMAIN
+_request_connect_state_listener_slot = cg.slot_counter(
+    "ESPHOME_OPENTHREAD_CONNECT_STATE_MAX_LISTENERS"
 )
 
 
-async def register_connect_state_listener(listener: cg.MockObj) -> None:
-    """Call listener->on_openthread_connect_state() when is_connected() changes."""
-    ot = await cg.get_variable(CORE.config[DOMAIN][CONF_ID])
-    cg.add(_register_connect_state_listener(ot, listener))
+def request_connect_state_listener() -> None:
+    """Reserve a connect state listener slot; call once per listener from to_code."""
+    cg.add_define("USE_OPENTHREAD_CONNECT_STATE_LISTENERS")
+    _request_connect_state_listener_slot()
 
 
 IDF_TO_OT_LOG_LEVEL = {
