@@ -1,0 +1,13 @@
+substitutions:
+  name: drverm
+  soak_ms: "30000"
+  soak_wait: 36s
+packages:
+  c: !include drv-common.yaml
+drv2605:
+  - id: hap
+    i2c_id: bus
+    actuator: ERM
+    library: B
+    overdrive_voltage: 3.3V
+    auto_calibrate: false
