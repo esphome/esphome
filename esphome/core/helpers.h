@@ -2150,17 +2150,29 @@ constexpr float celsius_to(float value, TemperatureUnit unit) {
 /// ones whose state must survive between calls, are heap-allocated.
 template<typename... X> struct Callback;
 
-template<typename... Ts> struct Callback<void(Ts...)> {
+template<typename R, typename... Ts> struct Callback<R(Ts...)> {
   // The inline storage path stores callable bytes in ctx_ via memcpy and reads them back through a union.
   // sizeof equality with uintptr_t ensures void* can round-trip arbitrary bit patterns,
   // which combined with flat address spaces on all ESPHome targets means no trap representations.
   static_assert(sizeof(void *) == sizeof(std::uintptr_t), "void* must be the same size as uintptr_t");
+  // The inline path calls a copy of the callable, so a returned reference could point into it.
+  // The same holds for a pointer into the callable's own captures; return values, not addresses of captures.
+  static_assert(!std::is_reference_v<R>, "Callback cannot return a reference");
 
-  void (*fn_)(void *, Ts...){nullptr};
+  R (*fn_)(void *, Ts...){nullptr};
   void *ctx_{nullptr};
 
   /// Invoke the callback. Only valid on Callbacks created via create(), never on default-constructed instances.
-  void call(Ts... args) const { this->fn_(this->ctx_, std::forward<Ts>(args)...); }
+  R call(Ts... args) const { return this->fn_(this->ctx_, std::forward<Ts>(args)...); }
+
+  /// Call fn; a void Callback drops any result, others convert it implicitly as std::function did.
+  template<typename Fn> static R invoke_target(Fn &fn, Ts &...args) {
+    if constexpr (std::is_void_v<R>) {
+      std::invoke(fn, args...);
+    } else {
+      return std::invoke(fn, args...);
+    }
+  }
 
   /// Whether create() stores F inline in the ctx pointer. The inline path invokes a copy, so a
   /// callable that mutates its captures (a mutable lambda) is kept whole on the heap instead.
@@ -2170,6 +2182,8 @@ template<typename... Ts> struct Callback<void(Ts...)> {
            std::is_invocable_v<const DecayF &, Ts...>;
   }
 
+  // The thunks take Ts by value like the declared signature, so a target taking T & gets its own copy.
+  // NOLINTBEGIN(performance-unnecessary-value-param)
   /// Create from any callable. Small trivially-copyable callables (like [this] lambdas)
   /// are stored inline in the ctx pointer without heap allocation.
   template<typename F> static Callback create(F &&callable) {
@@ -2181,14 +2195,14 @@ template<typename... Ts> struct Callback<void(Ts...)> {
       // (e.g. void(&)(int)), &callable would point at machine code, not a pointer variable.
       DecayF decayed = std::forward<F>(callable);
       __builtin_memcpy(&cb.ctx_, &decayed, sizeof(DecayF));
-      cb.fn_ = [](void *c, Ts... args) {
+      cb.fn_ = [](void *c, Ts... args) -> R {
         // Union read (defined by GCC and Clang) instead of a byte buffer: a local array costs a stack
         // slot and, with -fstack-protector-strong, a canary. std::bit_cast rejects smaller captures.
         union {
           void *ptr;
           DecayF fn;
         } stored{c};
-        stored.fn(args...);
+        return invoke_target(stored.fn, args...);
       };
       return cb;
     } else {
@@ -2196,7 +2210,8 @@ template<typename... Ts> struct Callback<void(Ts...)> {
       // Intentionally never freed: callbacks in ESPHome are registered during setup()
       // and live for device lifetime. Same lifetime as the previous std::function approach.
       auto *stored = new DecayF(std::forward<F>(callable));
-      return {[](void *c, Ts... args) { (*static_cast<DecayF *>(c))(args...); }, static_cast<void *>(stored)};
+      return {[](void *c, Ts... args) -> R { return invoke_target(*static_cast<DecayF *>(c), args...); },
+              static_cast<void *>(stored)};
     }
   }
 
@@ -2212,9 +2227,13 @@ template<typename... Ts> struct Callback<void(Ts...)> {
     };
     auto *box = new Boxed{{[](Box *b) { delete static_cast<Boxed *>(b); }},  // NOLINT(cppcoreguidelines-owning-memory)
                           std::forward<F>(callable)};
-    return {[](void *c, Ts... args) { static_cast<Boxed *>(static_cast<Box *>(c))->fn(args...); },
+    return {[](void *c, Ts... args) -> R {
+              return invoke_target(static_cast<Boxed *>(static_cast<Box *>(c))->fn, args...);
+            },
             static_cast<Box *>(box)};
   }
+
+  // NOLINTEND(performance-unnecessary-value-param)
 
   /// Free the callable of a Callback made by create_boxed(); the Callback must not be called afterwards.
   void free_boxed() const {
