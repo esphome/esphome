@@ -11,10 +11,11 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 from esphome import codegen as cg, const, cpp_helpers as ch, cpp_types as ct
-from esphome.core import CoroPriority, coroutine_with_priority
+from esphome.core import ID, CoroPriority, coroutine_with_priority
 from esphome.coroutine import FakeAwaitable
 from esphome.cpp_generator import MockObj
 from esphome.cpp_helpers import ComponentSourcePool, register_component_source
+from esphome.types import ConfigType
 from tests.testing_helpers import get_define_value
 
 
@@ -36,7 +37,7 @@ async def test_register_component(monkeypatch):
     app_mock = Mock(register_component_=Mock(return_value=var))
     monkeypatch.setattr(ch, "App", app_mock)
 
-    core_mock = Mock(component_ids=["foo.bar"], data={})
+    core_mock = Mock(component_ids=["foo.bar"])
     monkeypatch.setattr(ch, "CORE", core_mock)
 
     add_mock = Mock()
@@ -73,7 +74,7 @@ async def test_register_component__with_setup_priority(monkeypatch):
     app_mock = Mock(register_component_=Mock(return_value=var))
     monkeypatch.setattr(ch, "App", app_mock)
 
-    core_mock = Mock(component_ids=["foo.bar"], data={})
+    core_mock = Mock(component_ids=["foo.bar"])
     monkeypatch.setattr(ch, "CORE", core_mock)
 
     add_mock = Mock()
@@ -95,15 +96,14 @@ async def test_register_component__with_setup_priority(monkeypatch):
     assert core_mock.component_ids == []
 
 
-def test_register_component_source_empty_name(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(ch, "CORE", Mock(data={}))
+def test_register_component_source_empty_name() -> None:
     assert register_component_source("") == 0
 
 
 def test_register_component_source_deduplicates(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(ch, "CORE", Mock(data={}))
+    monkeypatch.setattr(ch, "CORE", Mock())  # swallows the table job
     idx1 = register_component_source("wifi")
     idx2 = register_component_source("api")
     idx3 = register_component_source("wifi")
@@ -138,7 +138,6 @@ async def test_generate_component_source_table_empty_pool(
     """Test that _generate_component_source_table does nothing with an empty pool."""
     from esphome.cpp_helpers import _generate_component_source_table
 
-    monkeypatch.setattr(ch, "CORE", Mock(data={}))
     add_global_mock = Mock()
     monkeypatch.setattr(ch, "add_global", add_global_mock)
     await _generate_component_source_table()
@@ -153,9 +152,8 @@ def test_register_component_source_overflow_warns(
         sources={f"comp_{i}": i + 1 for i in range(0xFF)},
         table_registered=True,
     )
-    monkeypatch.setattr(
-        ch, "CORE", Mock(data={ch._COMPONENT_SOURCE_DOMAIN: pool}, testing_mode=False)
-    )
+    ch.CORE.data[ch._COMPONENT_SOURCE_DOMAIN] = pool
+    monkeypatch.setattr(ch.CORE, "testing_mode", False)
     with caplog.at_level(logging.WARNING):
         idx = register_component_source("overflow_component")
     assert idx == 0
@@ -171,9 +169,8 @@ def test_register_component_source_overflow_suppressed_in_testing_mode(
         sources={f"comp_{i}": i + 1 for i in range(0xFF)},
         table_registered=True,
     )
-    monkeypatch.setattr(
-        ch, "CORE", Mock(data={ch._COMPONENT_SOURCE_DOMAIN: pool}, testing_mode=True)
-    )
+    ch.CORE.data[ch._COMPONENT_SOURCE_DOMAIN] = pool
+    monkeypatch.setattr(ch.CORE, "testing_mode", True)
     with caplog.at_level(logging.WARNING):
         idx = register_component_source("overflow_component")
     assert idx == 0
@@ -370,21 +367,26 @@ def _load_module(
         # register_component looks for the source; an async one is still on the stack.
         ("def new_component(config):\n    return ", "fake_dev"),
         ("async def new_component(config):\n    return await ", "fake_bus"),
+        # No bus: the device calls cg.new_component itself.
+        (None, "fake_dev"),
     ],
 )
 @pytest.mark.asyncio
-async def test_new_bus_component_source_is_the_caller(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, wrapper: str, expected: str
+async def test_new_component_source_is_the_caller(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, wrapper: str | None, expected: str
 ) -> None:
-    bus = _load_module(
-        monkeypatch,
-        "esphome.components.fake_bus",
-        tmp_path / "fake_bus.py",
-        "from esphome import cpp_helpers as ch\n"
-        "async def register_device(var, config):\n"
-        "    pass\n"
-        f"{wrapper}ch.new_bus_component(register_device, config)\n",
-    )
+    if wrapper is None:
+        new_component = cg.new_component
+    else:
+        new_component = _load_module(
+            monkeypatch,
+            "esphome.components.fake_bus",
+            tmp_path / "fake_bus.py",
+            "from esphome import cpp_helpers as ch\n"
+            "async def register_device(var, config):\n"
+            "    pass\n"
+            f"{wrapper}ch.new_bus_component(register_device, config)\n",
+        ).new_component
     dev = _load_module(
         monkeypatch,
         "esphome.components.fake_dev",
@@ -392,18 +394,36 @@ async def test_new_bus_component_source_is_the_caller(
         "async def to_code(new_component, config):\n"
         "    return await new_component(config)\n",
     )
-    base = Mock()
-    base.__str__ = lambda self: "foo.bar"
-    var = Mock(base=base)
+    var = _component_var("foo.bar")
     monkeypatch.setattr(ch, "new_Pvariable", Mock(return_value=var))
-    monkeypatch.setattr(ch, "CORE", Mock(component_ids=["foo.bar"], data={}))
+    monkeypatch.setattr(ch, "CORE", Mock(component_ids=["foo.bar"]))
     monkeypatch.setattr(ch, "add", Mock())
     monkeypatch.setattr(ch, "App", Mock())
     source = Mock(return_value=1)
     monkeypatch.setattr(ch, "register_component_source", source)
-    result = await dev.to_code(bus.new_component, {const.CONF_ID: "foo.bar"})
+    result = await dev.to_code(new_component, {const.CONF_ID: "foo.bar"})
     assert result is var
     source.assert_called_once_with(expected)
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "used_key"),
+    [({}, const.CONF_ID), ({"id_key": const.CONF_OUTPUT_ID}, const.CONF_OUTPUT_ID)],
+)
+@pytest.mark.asyncio
+async def test_new_component_id_key(
+    monkeypatch: pytest.MonkeyPatch, kwargs: dict[str, str], used_key: str
+) -> None:
+    config = {const.CONF_ID: "light.state", const.CONF_OUTPUT_ID: "light.output"}
+    var = _component_var(config[used_key])
+    new_pvariable = Mock(return_value=var)
+    monkeypatch.setattr(ch, "new_Pvariable", new_pvariable)
+    register = AsyncMock(return_value=var)
+    monkeypatch.setattr(ch, "register_component", register)
+    result = await ch.new_component(config, 1, 2, **kwargs)
+    assert result is var
+    new_pvariable.assert_called_once_with(config[used_key], 1, 2)
+    register.assert_awaited_once_with(var, config)
 
 
 @pytest.mark.asyncio
@@ -473,7 +493,7 @@ def _register_component_mocks(monkeypatch: pytest.MonkeyPatch) -> tuple[Mock, Mo
     var = Mock(base=base)
     app_mock = Mock(register_component_=Mock(return_value=var))
     monkeypatch.setattr(ch, "App", app_mock)
-    monkeypatch.setattr(ch, "CORE", Mock(component_ids=["foo.bar"], data={}))
+    monkeypatch.setattr(ch, "CORE", Mock(component_ids=["foo.bar"]))
     monkeypatch.setattr(ch, "add", Mock())
     return var, app_mock
 
@@ -853,3 +873,41 @@ async def test_publish_children_publishes_only_configured_children() -> None:
             "  ::bs_a->publish_state(esphome__arg_status[0]);\n}"
         )
     ]
+
+
+async def _emit_component(
+    create: Callable[[ConfigType], Awaitable[MockObj]], *args: Any
+) -> tuple[MockObj, list[str]]:
+    """Run ``create`` on a fresh CORE and return the var and the statements it added."""
+    ch.CORE.reset()
+    id_ = ID("comp", is_declaration=True, type=ct.Component)
+    ch.CORE.component_ids.add("comp")
+    var = await create({const.CONF_ID: id_, const.CONF_SETUP_PRIORITY: 800.0}, *args)
+    statements = [str(s) for s in ch.CORE.main_statements]
+    ch.CORE.flush_tasks()  # run the source table job register_component queued
+    return var, statements
+
+
+async def _two_line_form(config: ConfigType, *args: Any) -> MockObj:
+    var = cg.new_Pvariable(config[const.CONF_ID], *args)
+    await cg.register_component(var, config)
+    return var
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "args",
+    [
+        (),
+        (42, cg.RawExpression("&foo")),
+        (cg.TemplateArguments(cg.uint8),),
+    ],
+    ids=["no-args", "ctor-args", "template-args"],
+)
+async def test_new_component_matches_two_line_form(args: tuple[Any, ...]) -> None:
+    expected_var, expected = await _emit_component(_two_line_form, *args)
+    var, statements = await _emit_component(cg.new_component, *args)
+    assert statements == expected
+    assert str(var) == str(expected_var)
+    assert str(var.base.type) == str(expected_var.base.type)
+    assert any("App.register_component_(comp" in s for s in statements)

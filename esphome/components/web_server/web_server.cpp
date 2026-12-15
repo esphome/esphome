@@ -72,9 +72,7 @@ template<typename Call, size_t N>
 static bool run_action(const UrlMatch &match, Call &call, const ActionEntry<Call> (&table)[N]) {
   for (const auto &entry : table) {
     if (match.method_equals(reinterpret_cast<ProgmemStr>(entry.name))) {
-      Call &(Call::*action)();
-      progmem_memcpy(&action, &entry.action, sizeof(action));
-      (call.*action)();
+      (call.*progmem_load(&entry.action))();
       return true;
     }
   }
@@ -259,31 +257,28 @@ void WebServer::setup() {
   // arbitrary URLs and must get the redirect without credentials.
   this->base_->get_server()->onNotFound([this](AsyncWebServerRequest *request) { this->handle_not_found_(request); });
 #endif
+}
 
-  // OTA is now handled by the web_server OTA platform
-
-  // doesn't need defer functionality - if the queue is full, the client JS knows it's alive because it's clearly
-  // getting a lot of events
-  this->set_interval(10000, [this]() {
-    if (this->events_.empty())
-      return;
-    char buf[32];
-    auto uptime = uptime_seconds();
-    size_t len = buf_append_printf(buf, sizeof(buf), 0, "{\"uptime\":%" PRIu32 "}", uptime);
-    this->events_.try_send_nodefer(buf, len, "ping", millis(), 30000);
-  });
+// No defer: if the queue is full, the client already knows the device is alive from the other events
+void WebServer::send_ping_(uint32_t now) {
+  char buf[32];
+  size_t len = buf_append_printf(buf, sizeof(buf), 0, "{\"uptime\":%" PRIu32 "}", uptime_seconds());
+  this->events_.try_send_nodefer(buf, len, "ping", now, 30000);
 }
 void WebServer::loop() {
   bool keep_looping = this->events_.loop();
+  const uint32_t now = App.get_loop_component_start_time();
+  if (!this->events_.empty() && this->ping_.allow(now))
+    this->send_ping_(now);
 #ifdef USE_WEBSERVER_CAPTIVE
   this->dns_.loop();
   keep_looping |= this->dns_.is_running();
 #endif
   // No SSE clients connected (and no captive DNS to serve); stop looping until a new client connects via
   // enable_loop_soon_any_context(). This is safe because:
-  // - set_interval/set_timeout/defer run via the Scheduler, independent of loop()
+  // - set_timeout/defer run via the Scheduler, independent of loop()
   // - deferrable_send_state early-outs when no clients are connected
-  // - try_send_nodefer (log, ping) iterates sessions which are empty
+  // - try_send_nodefer (log) iterates sessions which are empty
   // - REST API handlers use defer() which runs via the Scheduler
   if (!keep_looping)
     this->disable_loop();
@@ -1130,17 +1125,20 @@ void WebServer::handle_datetime_request(AsyncWebServerRequest *request, const Ur
       return;
     }
 
-    auto call = obj->make_call();
-
     const auto &value = request->arg(ESPHOME_F("value"));
     // Arduino String has isEmpty() not empty(), use length() for cross-platform compatibility
     if (value.length() == 0) {  // NOLINT(readability-container-size-empty)
       request->send(409);
       return;
     }
-    call.set_datetime(value.c_str(), value.length());
-
-    DEFER_ACTION(call, call.perform());
+    ESPTime t{};
+    if (ESPTime::strptime(value.c_str(), value.length(), t)) {
+      // A DateTimeCall is too big for the scheduler's inline slot; defer the packed fields and build it there
+      datetime::DateTimeEntityRestoreState v{t.year, t.month, t.day_of_month, t.hour, t.minute, t.second};
+      this->defer([obj, v]() mutable { v.to_call(obj).perform(); });
+    } else {
+      ESP_LOGE(TAG, "Could not convert the time string to an ESPTime object");
+    }
     request->send(200);
     return;
   }

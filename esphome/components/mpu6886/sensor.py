@@ -61,11 +61,12 @@ CONFIG_SCHEMA = (
 async def to_code(config: ConfigType) -> None:
     var = await i2c.new_i2c_component(config)
 
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_ACCEL_X, var.set_accel_x_sensor)
-    await sensors(CONF_GYRO_X, var.set_gyro_x_sensor)
-    await sensors(CONF_ACCEL_Y, var.set_accel_y_sensor)
-    await sensors(CONF_GYRO_Y, var.set_gyro_y_sensor)
-    await sensors(CONF_ACCEL_Z, var.set_accel_z_sensor)
-    await sensors(CONF_GYRO_Z, var.set_gyro_z_sensor)
-    await sensors(CONF_TEMPERATURE, var.set_temperature_sensor)
+    await sensor.sub_sensors(config, hub=var).each(
+        CONF_ACCEL_X,
+        CONF_GYRO_X,
+        CONF_ACCEL_Y,
+        CONF_GYRO_Y,
+        CONF_ACCEL_Z,
+        CONF_GYRO_Z,
+        CONF_TEMPERATURE,
+    )

@@ -1,0 +1,11 @@
+# Copy and set the name. Any classic ESP32 whose USB bridge drives UART0.
+substitutions:
+  name: gps-esp32
+esphome:
+  name: ${name}
+esp32:
+  board: esp32dev
+  framework:
+    type: esp-idf
+packages:
+  common: !include common.yaml

@@ -4,18 +4,6 @@
 
 namespace esphome::sx126x::testing {
 
-class TransmitListener : public SX126xTransmitListener {
- public:
-  void on_transmit_complete(SX126xError result) override {
-    this->results.push_back(result);
-    if (this->on_complete) {
-      this->on_complete(result);
-    }
-  }
-  std::vector<SX126xError> results;
-  std::function<void(SX126xError)> on_complete;
-};
-
 class ReceiveCallback : public SX126xListener {
  public:
   void on_packet(std::span<const uint8_t> packet, float rssi, float snr) override { this->on_packet_callback(); }

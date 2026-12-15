@@ -298,4 +298,31 @@ TEST(SX127xLongPacket, ModeSetFromTheDiscardWarningIsKept) {
   EXPECT_EQ(hw.mode(), MODE_STDBY);
 }
 
+class SX127xLongPacketRetune : public ::testing::TestWithParam<size_t> {};
+
+// Parameter: bytes drained before the rest of the packet arrives
+TEST_P(SX127xLongPacketRetune, IgnoredUntilThePacketIsRead) {
+  RadioHardware hw;
+  PacketListener packets;
+  hw.radio.register_listener(&packets);
+  configure_long(hw, 100);
+  const std::vector<uint8_t> packet = make_packet(100);
+  const size_t drained = GetParam();
+  if (drained > 0) {
+    hw.feed({packet.begin(), packet.begin() + drained});
+    hw.radio.loop();
+  }
+  hw.feed({packet.begin() + drained, packet.end()});
+  hw.radio.retune(434500000);
+  EXPECT_EQ(hw.frf(), DEFAULT_FRF);
+  hw.radio.loop();
+  ASSERT_EQ(packets.packets.size(), 1u);
+  EXPECT_EQ(packets.packets[0], packet);
+  hw.radio.retune(434500000);
+  EXPECT_NE(hw.frf(), DEFAULT_FRF);
+  EXPECT_TRUE(hw.receiving());
+}
+
+INSTANTIATE_TEST_SUITE_P(Drained, SX127xLongPacketRetune, ::testing::Values(0, 40));
+
 }  // namespace esphome::sx127x::testing

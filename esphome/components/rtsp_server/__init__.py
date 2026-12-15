@@ -1,11 +1,11 @@
 import esphome.codegen as cg
 from esphome.components import microphone, network, socket
-from esphome.components.const import CONF_ALLOWED_IPS, CONF_PIXEL_FORMAT
-from esphome.components.esp32_camera import (
+from esphome.components.const import (
+    CONF_ALLOWED_IPS,
     CONF_JPEG_QUALITY,
-    DOMAIN as ESP32_CAMERA_DOMAIN,
-    FRAME_SIZES,
+    CONF_PIXEL_FORMAT,
 )
+from esphome.components.esp32_camera import DOMAIN as ESP32_CAMERA_DOMAIN, FRAME_SIZES
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_ID,

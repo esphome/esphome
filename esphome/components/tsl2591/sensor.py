@@ -122,12 +122,13 @@ CONFIG_SCHEMA = (
 async def to_code(config: ConfigType) -> None:
     var = await i2c.new_i2c_component(config)
 
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_FULL_SPECTRUM, var.set_full_spectrum_sensor)
-    await sensors(CONF_INFRARED, var.set_infrared_sensor)
-    await sensors(CONF_VISIBLE, var.set_visible_sensor)
-    await sensors(CONF_CALCULATED_LUX, var.set_calculated_lux_sensor)
-    await sensors(CONF_ACTUAL_GAIN, var.set_actual_gain_sensor)
+    await sensor.sub_sensors(config, hub=var).each(
+        CONF_FULL_SPECTRUM,
+        CONF_INFRARED,
+        CONF_VISIBLE,
+        CONF_CALCULATED_LUX,
+        CONF_ACTUAL_GAIN,
+    )
 
     cg.add(var.set_name(config[CONF_NAME]))
     cg.add(var.set_power_save_mode(config[CONF_POWER_SAVE_MODE]))

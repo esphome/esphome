@@ -55,6 +55,8 @@ class HttpContainerIDF : public HttpContainer {
   std::vector<std::string> collect_headers_;
   // Request body for begin(), released once sent
   std::string body_;
+  // body_, or perform()'s caller's body, which outlives the send
+  const std::string *send_body_{&body_};
   size_t body_sent_{0};
   uint32_t timeout_ms_{0};
   // Time of the last step forward, for the request timeout of begin()
@@ -88,7 +90,7 @@ class HttpRequestIDF final : public HttpRequestComponent {
 
  protected:
   /// A container that poll() takes from the connect through to the response headers
-  std::shared_ptr<HttpContainerIDF> start_container_(const char *url, const char *method, std::string &&body,
+  std::shared_ptr<HttpContainerIDF> start_container_(const char *url, const char *method,
                                                      const std::vector<Header> &request_headers,
                                                      const std::vector<std::string> &lower_case_collect_headers,
                                                      uint32_t timeout_ms, bool async);
