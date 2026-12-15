@@ -315,12 +315,13 @@ void OpenThreadComponent::ot_main_() {
 void OpenThreadComponent::mark_task_failed_(const LogString *reason) {
   this->defer([this, reason]() {
     ESP_LOGE(TAG, "OpenThread task failed: %s", LOG_STR_ARG(reason));
+    // Failed first, so a listener that calls back in gets the failure, not a lock on an exited task
+    this->mark_failed();
 #ifdef USE_OPENTHREAD_CONNECT_STATE_LISTENERS
     // loop() stops once the component is failed, so the listeners hear that Thread is gone here
     this->connected_ = false;
     this->deliver_connect_state_();
 #endif
-    this->mark_failed();
   });
 }
 
