@@ -336,6 +336,8 @@ class TFLiteMicroHelper : public Component {
   std::atomic<uint8_t> dispatching_{0};
   /// Mirrors is_failed() for other tasks, which must not read the component state the main loop changes.
   std::atomic<uint8_t> setup_failed_{0};
+  /// Limits the warning about a failed setup, which every frame of a consumer can reach. Used under the lifecycle lock.
+  RateLimiter<60000> setup_failed_warning_;
   /// Set once per re-entry so the nested error log cannot recurse forever.
   mutable std::atomic<uint8_t> reentry_reported_{0};
   /// True from the start of a run until its callback is delivered, so another
