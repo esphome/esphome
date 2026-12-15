@@ -58,10 +58,11 @@ class InvokeLock {
   explicit InvokeLock(bool wait = true) : acquired_(!held_by_current_task()) {
     if (!this->acquired_)
       return;
-    if (wait)
+    if (wait) {
       internal::invoke_mutex().lock();
-    else if (!internal::invoke_mutex().try_lock())
+    } else if (!internal::invoke_mutex().try_lock()) {
       this->acquired_ = false;
+    }
     if (this->acquired_)
       internal::holds_invoke_mutex() = true;
   }
