@@ -1,0 +1,15 @@
+speaker:
+  - platform: i2s_audio
+    id: loopback_i2s_speaker_id
+    i2s_audio_id: i2s_audio_bus
+    dac_type: external
+    i2s_dout_pin: ${dout_pin}
+    sample_rate: 48000
+    bits_per_sample: 16bit
+    channel: stereo
+  - platform: loopback
+    id: loopback_speaker_id
+    output_speaker: loopback_i2s_speaker_id
+    sample_rate: 48000
+    microphone:
+      id: loopback_microphone_id

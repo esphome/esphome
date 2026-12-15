@@ -4,7 +4,7 @@
 
 namespace esphome::loopback {
 
-static const char *const TAG = "loopback";
+ESPHOME_LOG_TAG(TAG, "loopback");
 static constexpr size_t MAX_BLOCK_FRAMES = 480;
 static constexpr int64_t BLOCK_US = 10000;
 // Allow time for the DMA completion to reach the speaker task before publishing silence.
@@ -35,8 +35,9 @@ void LoopbackSpeaker::sync_stream_() {
   this->channels_ = this->audio_stream_info_.get_channels();
   this->rate_matches_ = this->audio_stream_info_.get_sample_rate() == this->rate_ && this->channels_ >= 1 &&
                         this->channels_ <= 2 && this->width_ >= 1 && this->width_ <= 4;
-  if (!this->rate_matches_)
+  if (!this->rate_matches_) {
     ESP_LOGW(TAG, "Unsupported playback reference format");
+  }
   this->stream_started_ = true;
 }
 
@@ -102,8 +103,9 @@ void LoopbackSpeaker::loop() {
       this->partial_writes_ = this->zero_writes_ = this->max_lead_ = 0;
     }
   }
-  if (auto lost = this->lost_.exchange(0))
+  if (auto lost = this->lost_.exchange(0)) {
     ESP_LOGW(TAG, "Missed %" PRIu32 " playback reference blocks", lost);
+  }
 }
 
 void LoopbackSpeaker::microphone_task_(void *arg) {

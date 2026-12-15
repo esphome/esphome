@@ -9,6 +9,7 @@ from esphome import automation, external_files, git
 from esphome.bundle import add_bundle_file
 import esphome.codegen as cg
 from esphome.components import esp32, microphone, ota, psram
+from esphome.components.const import CONF_WINDOW
 from esphome.components.http_request import validate_url
 import esphome.config_validation as cv
 from esphome.const import (
@@ -47,7 +48,6 @@ CONF_FEATURE_STEP_SIZE = "feature_step_size"
 CONF_MODELS = "models"
 CONF_RING_BUFFER_DURATION = "ring_buffer_duration"
 CONF_PLAYBACK_REJECTION = "playback_rejection"
-CONF_WINDOW = "window"
 CONF_ON_WAKE_WORD_DETECTED = "on_wake_word_detected"
 CONF_PREFER_INTERNAL_RAM = "prefer_internal_ram"
 CONF_PROBABILITY_CUTOFF = "probability_cutoff"

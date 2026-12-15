@@ -7,6 +7,8 @@
 
 namespace esphome::micro_wake_word {
 
+ESPHOME_LOG_TAG(TAG, "micro_wake_word");
+
 void MicroWakeWord::set_playback_rejection(microphone::MicrophoneSource *source, WakeWordModel *target,
                                            WakeWordModel *reference, uint32_t window_ms) {
   this->playback_source_ = source;
@@ -79,7 +81,7 @@ void MicroWakeWord::process_playback_(uint32_t microphone_ms) {
       if (!ready)
         continue;
       if (!this->playback_model_->perform_streaming_inference(features)) {
-        ESP_LOGE("micro_wake_word", "Playback inference failed");
+        ESP_LOGE(TAG, "Playback inference failed");
         this->playback_matched_ = false;
         this->playback_failed_ = true;
         break;
@@ -93,7 +95,7 @@ void MicroWakeWord::process_playback_(uint32_t microphone_ms) {
         this->matched_ms_ = block.time_ms;
         this->playback_matched_ = true;
         if (!this->playback_above_) {
-          ESP_LOGD("micro_wake_word", "Matched '%s' in playback", this->playback_model_->get_wake_word().c_str());
+          ESP_LOGD(TAG, "Matched '%s' in playback", this->playback_model_->get_wake_word().c_str());
         }
       }
       this->playback_above_ = above;

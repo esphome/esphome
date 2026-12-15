@@ -13,6 +13,7 @@ from esphome.const import (
 from esphome.core.entity_helpers import inherit_property_from
 
 AUTO_LOAD = ["microphone"]
+CODEOWNERS = ["@synesthesiam"]
 loopback_ns = cg.esphome_ns.namespace("loopback")
 LoopbackSpeaker = loopback_ns.class_("LoopbackSpeaker", cg.Component, speaker.Speaker)
 LoopbackMicrophone = loopback_ns.class_("LoopbackMicrophone", microphone.Microphone)
