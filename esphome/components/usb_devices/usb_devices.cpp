@@ -11,17 +11,21 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <iterator>
 
 namespace esphome::usb_devices {
 
-// The USB controller usb_host runs on: the full-speed one when jtag_port moves it to the connector, else the first
-static usb_dwc_dev_t *host_controller() {
+// The USB controllers usb_host runs on, by index: the first, or the full-speed one when jtag_port moves it to the
+// connector. A second entry for a host on both controllers of the ESP32-P4 goes here.
+static constexpr uint8_t HOST_CONTROLLERS[] = {
 #ifdef USE_USB_HOST_JTAG_PORT
-  return USB_DWC_LL_GET_HW(1);
+    1,
 #else
-  return USB_DWC_LL_GET_HW(0);
+    0,
 #endif
-}
+};
+// Name of each controller in the text when there is more than one; only the ESP32-P4 has two
+static constexpr const char *CONTROLLER_NAMES[] = {"HS", "FS"};
 
 // The USB DWC HAL unmasks a host channel's interrupt in HAINTMSK when it allocates the channel and masks it again
 // when it frees it, so the set bits are the channels in use
@@ -211,7 +215,10 @@ void USBDevices::dump_config() {
   ESP_LOGCONFIG(TAG, "USB Devices:");
   LOG_UPDATE_INTERVAL(this);
   if (this->client_ != nullptr) {
-    ESP_LOGCONFIG(TAG, "  Host channels: %u", usb_dwc_ll_ghwcfg_get_channel_num(host_controller()));
+    for (uint8_t index : HOST_CONTROLLERS) {
+      ESP_LOGCONFIG(TAG, "  Host channels of controller %u: %u", index,
+                    usb_dwc_ll_ghwcfg_get_channel_num(USB_DWC_LL_GET_HW(index)));
+    }
   }
 #ifdef USE_SENSOR
   LOG_SENSOR("  ", "Count", this->count_sensor_);
@@ -291,9 +298,16 @@ void USBDevices::publish_host_channels_() {
   auto *sensor = this->host_channels_text_sensor_;
   if (sensor == nullptr || this->client_ == nullptr)
     return;
-  usb_dwc_dev_t *hw = host_controller();
-  char text[8];
-  snprintf(text, sizeof(text), "%u/%u", host_channels_in_use(hw), usb_dwc_ll_ghwcfg_get_channel_num(hw));
+  // "15/16" for one controller, "HS 15/16, FS 2/8" for two
+  char text[24];
+  size_t pos = 0;
+  for (uint8_t index : HOST_CONTROLLERS) {
+    usb_dwc_dev_t *hw = USB_DWC_LL_GET_HW(index);
+    pos += snprintf(text + pos, sizeof(text) - pos, "%s%s%s%u/%u", pos > 0 ? ", " : "",
+                    std::size(HOST_CONTROLLERS) > 1 ? CONTROLLER_NAMES[index] : "",
+                    std::size(HOST_CONTROLLERS) > 1 ? " " : "", host_channels_in_use(hw),
+                    usb_dwc_ll_ghwcfg_get_channel_num(hw));
+  }
   if (!sensor->has_state() || sensor->get_raw_state() != text)
     sensor->publish_state(text);
 }
