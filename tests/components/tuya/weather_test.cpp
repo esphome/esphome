@@ -1165,4 +1165,22 @@ TEST_F(TuyaWeatherTest, FrameTheUartDoesNotTakeIsFinishedBeforeTheNextCommand) {
   EXPECT_FALSE(this->sut_.status_has_warning());
 }
 
+// A restart of the MCU clears the status warning; a frame the UART still does not take sets it again
+TEST_F(TuyaWeatherTest, StalledFrameKeepsTheWarningWhenTheMcuRestarts) {
+  this->uart_.room = 0;
+  this->sut_.add_on_weather_request_callback(
+      [this](const std::vector<std::string> &) { this->sut_.send_weather({int_value("w.temp", 21)}); });
+  EXPECT_EQ(this->request_(), 0x00);
+  this->pump_(3 * PAST_RECEIVE_TIMEOUT_MS);
+  ASSERT_TRUE(this->sut_.status_has_warning());
+  this->mcu_(HEARTBEAT, {0x00});
+  this->pump_(20);
+  EXPECT_TRUE(this->sut_.status_has_warning());
+  EXPECT_EQ(this->uart_.tx.size(), 6u);
+  this->uart_.room = 4096;
+  Bytes expected{0x01};
+  put_entry(expected, "w.temp", 0x00, {0x00, 0x00, 0x00, 0x15});
+  EXPECT_EQ(this->sent_(WEATHER_DATA), expected);
+}
+
 }  // namespace esphome::tuya::testing

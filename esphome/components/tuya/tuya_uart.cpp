@@ -310,10 +310,9 @@ void TuyaUART::dump_mcu_config_() {
   }
 #endif
 #ifdef USE_TUYA_WEATHER
-  const bool baud = this->parent_->get_baud_rate() != 0;  // unknown: the reply wait is not extended by the frame time
   ESP_LOGCONFIG(TAG, "  Weather service: update interval %" PRIu32 " s (0 = on request only), enabled: %s%s",
                 this->weather_update_interval_ / 1000, YESNO(this->weather_enabled_),
-                baud ? LOG_STR_LITERAL("") : LOG_STR_LITERAL(", baud rate unknown: frame time not waited for"));
+                this->parent_->get_baud_rate() != 0 ? LOG_STR_LITERAL("") : LOG_STR_LITERAL(", baud rate unknown"));
 #endif
 }
 
@@ -885,9 +884,8 @@ bool TuyaUART::head_on_wire_() const { return this->expected_response_.has_value
 
 #ifdef USE_TUYA_WEATHER
 void TuyaUART::weather_written_(size_t bytes) {
-  const uint32_t now = millis(), baud = this->parent_->get_baud_rate();
-  const uint32_t from = static_cast<int32_t>(now - this->weather_tx_end_) > 0 ? now : this->weather_tx_end_;
-  this->weather_tx_end_ = from + (baud == 0 ? 0 : bytes * 10000 / baud);
+  const uint32_t now = millis(), baud = this->parent_->get_baud_rate(), end = this->weather_tx_end_;
+  this->weather_tx_end_ = (static_cast<int32_t>(now - end) > 0 ? now : end) + (baud == 0 ? 0 : bytes * 10000 / baud);
 }
 
 void TuyaUART::continue_weather_tx_() {
@@ -907,10 +905,12 @@ void TuyaUART::continue_weather_tx_() {
     this->weather_written_(1);
     const uint8_t header_sum = 0x55 + 0xAA + 0x21 + (uint8_t) (payload.size() >> 8) + (uint8_t) payload.size();
     this->write_byte(sum_bytes(payload.data(), payload.size(), header_sum));
-  } else if (at < payload.size() && !this->weather_tx_stalled_ &&
+  } else if (at < payload.size() &&
              static_cast<int32_t>(millis() - this->weather_tx_end_) > static_cast<int32_t>(RESPONSE_TIMEOUT)) {
-    ESP_LOGW(TAG, "Weather data: the UART takes no bytes, the frame and the commands after it wait");
-    this->status_set_warning(LOG_STR("UART takes no bytes"));
+    if (!this->weather_tx_stalled_) {
+      ESP_LOGW(TAG, "Weather data: the UART takes no bytes, the frame and the commands after it wait");
+    }
+    this->status_set_warning(LOG_STR("UART takes no bytes"));  // again when a restart of the MCU cleared it
     this->weather_tx_stalled_ = true;  // the MCU parser would fill a cut frame from the next command and drop both
   }
   if (this->weather_tx_offset_ > payload.size() && static_cast<int32_t>(millis() - this->weather_tx_end_) >= 0) {
