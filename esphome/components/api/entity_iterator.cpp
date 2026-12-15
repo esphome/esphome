@@ -94,11 +94,11 @@ EntityIterator::StepResult EntityIterator::advance_step_() {
       }
       EntityBase *entity = entry.get(this->at_);
       if (entity != nullptr && !entity->is_internal()) {
-        const bool sent = this->list_entities_
-                              ? this->client_->schedule_message_(entity, message_type, entry.info_size)
-                              : this->client_->send_message_smart_(entity, message_type, entry.state_size);
-        if (!sent)
+        if (this->list_entities_) {
+          this->client_->schedule_message_(entity, message_type, entry.info_size);
+        } else if (!this->client_->send_message_smart_(entity, message_type, entry.state_size)) {
           return StepResult::STEP_RESULT_BLOCKED;
+        }
       }
       this->at_++;
       return StepResult::STEP_RESULT_NEXT;
@@ -119,8 +119,10 @@ EntityIterator::StepResult EntityIterator::advance_step_() {
   }
 #endif
   // End: list mode closes with ListEntitiesDoneResponse
-  if (this->list_entities_ && !this->client_->send_list_info_done())
-    return StepResult::STEP_RESULT_BLOCKED;
+  if (this->list_entities_) {
+    this->client_->schedule_message_(nullptr, ListEntitiesDoneResponse::MESSAGE_TYPE,
+                                     ListEntitiesDoneResponse::ESTIMATED_SIZE);
+  }
   this->state_ = STATE_NONE;
   return StepResult::STEP_RESULT_NEXT;
 }

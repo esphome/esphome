@@ -3,8 +3,6 @@
 #include "helpers.h"
 #include "time_utc.h"
 
-#include <algorithm>
-
 #ifdef USE_TIME_TIMEZONE
 #include "esphome/components/time/posix_tz.h"
 #endif
@@ -329,22 +327,11 @@ bool ESPTime::recalc_timestamp_utc_(bool use_day_of_year) {
     return false;
   }
 
+  const int day = use_day_of_year ? this->day_of_year - 1
+                                  : internal::days_before_month(this->year, this->month) + this->day_of_month - 1;
   // 64-bit, so a 32-bit time_t near its minimum does not overflow before the seconds are added
-  int64_t res = internal::days_to_year_start(this->year);
-
-  if (use_day_of_year) {
-    res += this->day_of_year - 1;
-  } else {
-    res += internal::days_before_month(this->year, this->month) + this->day_of_month - 1;
-  }
-
-  res *= 24;
-  res += this->hour;
-  res *= 60;
-  res += this->minute;
-  res *= 60;
-  res += this->second;
-  this->timestamp = static_cast<time_t>(res);
+  this->timestamp =
+      static_cast<time_t>(internal::date_to_seconds(this->year, day, this->hour, this->minute, this->second));
   return true;
 }
 
@@ -356,30 +343,7 @@ void ESPTime::recalc_timestamp_local() {
     return;
   }
 
-  // Now convert from local to UTC by adding the offset
-  // POSIX: local = utc - offset, so utc = local + offset
-  const auto &tz = time::get_global_tz();
-
-  if (!tz.has_dst()) {
-    // No DST - just apply standard offset
-    this->timestamp += tz.std_offset_seconds;
-    return;
-  }
-
-  // Pick the valid interpretation, like libc mktime() with tm_isdst=-1
-  time_t utc_if_dst = this->timestamp + tz.dst_offset_seconds;
-  time_t utc_if_std = this->timestamp + tz.std_offset_seconds;
-
-  if (!time::is_in_dst(utc_if_std, tz)) {
-    // Standard time, or the ambiguous fall-back repeated hour: prefer standard time
-    this->timestamp = utc_if_std;
-  } else if (time::is_in_dst(utc_if_dst, tz)) {
-    this->timestamp = utc_if_dst;
-  } else {
-    // Neither valid (spring-forward skipped hour): the later reading moves it forward like libc mktime(),
-    // e.g. 02:30 CST -> 03:30 CDT, also when DST is negative (Europe/Dublin 01:30 -> 02:30 IST)
-    this->timestamp = std::max(utc_if_std, utc_if_dst);
-  }
+  this->timestamp = time::local_to_utc(this->timestamp, time::get_global_tz());
 #else
   // No timezone support - treat as UTC
   this->recalc_timestamp_utc(false);

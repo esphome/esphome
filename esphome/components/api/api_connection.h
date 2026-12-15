@@ -105,10 +105,6 @@ class APIConnection final : public APIServerConnectionBase {
   }
 
  public:
-  bool send_list_info_done() {
-    return this->schedule_message_(nullptr, ListEntitiesDoneResponse::MESSAGE_TYPE,
-                                   ListEntitiesDoneResponse::ESTIMATED_SIZE);
-  }
   // One handler per received message, generated from api.proto
 #include "api_pb2_handlers.h"
 #ifdef USE_CAMERA
@@ -409,7 +405,6 @@ class APIConnection final : public APIServerConnectionBase {
 
     uint8_t service_call_subscription : 1;
     uint8_t next_close : 1;
-    uint8_t batch_scheduled : 1;
     uint8_t batch_first_message : 1;          // For batch buffer allocation
     uint8_t should_try_send_immediately : 1;  // True after initial states are sent
     uint8_t may_have_remaining_data : 1;      // Read loop hit limit, retry without ready check
@@ -425,9 +420,9 @@ class APIConnection final : public APIServerConnectionBase {
 #ifdef USE_SERIAL_PROXY_USB_IDENTITY
     uint8_t serial_proxy_identity_subscription : 1;
 #endif
-  } flags_{};  // 2 bytes; 3 only with all four optional flags above
+  } flags_{};  // 2 bytes, even with all four optional flags above
 
-  // 2-byte type immediately after flags_ (one padding byte when flags_ is 3 bytes)
+  // 2-byte type immediately after flags_
   uint16_t batch_message_type_{0};  // Current message type during batch encoding
   // 1-byte types to fill remaining space before next 4-byte boundary
   // Client API versions are clamped to 255 on receive (see on_hello_request)
@@ -456,18 +451,19 @@ class APIConnection final : public APIServerConnectionBase {
   // This is to avoid fragmentation of the packet.
   static constexpr size_t MAX_BATCH_PACKET_SIZE = 1390;  // MTU
 
-  bool schedule_batch_();
+  // Starts the batch_delay timer when the first item is queued; call before adding the item
+  void start_batch_timer_if_empty_() {
+    if (this->deferred_batch_.empty())
+      this->deferred_batch_.batch_start_time = App.get_loop_component_start_time();
+  }
   // Sends the batch on the next loop, so a queued event does not wait for batch_delay; queued states go with it
   void make_batch_due_now_() {
     this->deferred_batch_.batch_start_time = App.get_loop_component_start_time() - this->get_batch_delay_ms_();
   }
+  // Only called with a non-empty batch
   void process_batch_();
   void process_batch_multi_(APIBuffer &shared_buf, size_t num_items, uint8_t header_padding, uint8_t footer_size)
       __attribute__((noinline));
-  void clear_batch_() {
-    this->deferred_batch_.clear();
-    this->flags_.batch_scheduled = false;
-  }
 
   // Dispatch message encoding based on message_type - replaces function pointer storage
   // Switch assigns pointer, single call site for smaller code size
@@ -506,15 +502,15 @@ class APIConnection final : public APIServerConnectionBase {
                            uint8_t aux_data_index = DeferredBatch::AUX_DATA_UNUSED);
 
   // Helper function to schedule a deferred message with known message type
-  bool schedule_message_(EntityBase *entity, uint16_t message_type, uint8_t estimated_size,
+  void schedule_message_(EntityBase *entity, uint16_t message_type, uint8_t estimated_size,
                          uint8_t aux_data_index = DeferredBatch::AUX_DATA_UNUSED) {
+    this->start_batch_timer_if_empty_();
     this->deferred_batch_.add_item(entity, message_type, estimated_size, aux_data_index);
-    return this->schedule_batch_();
   }
 
   // Helper function to schedule a high priority message at the front of the batch
   // Out-of-line: callers (send_shutdown_disconnect_, check_keepalive_) are cold paths
-  bool schedule_message_front_(EntityBase *entity, uint16_t message_type, uint8_t estimated_size);
+  void schedule_message_front_(EntityBase *entity, uint16_t message_type, uint8_t estimated_size);
   void send_shutdown_disconnect_();
 
   // Helper function to log client messages with name and peername
