@@ -28,12 +28,21 @@ class DriveTest : public ::testing::Test {
    protected:
     bool setup_internal() override { return true; }
     canbus::Error send_message(canbus::CanFrame *frame) override {
-      this->sent.push_back(*frame);
+      // Record SDO requests to the fixture nodes, excluding hub heartbeat and EMCY traffic.
+      if (frame->can_id == 0x620 || frame->can_id == 0x621)
+        this->sent.push_back(*frame);
       return this->result;
     }
     canbus::Error read_message(canbus::CanFrame *) override { return canbus::ERROR_NOMSG; }
   } bus;
-  TestHub client{&bus};
+  class TimedHub : public TestHub {
+   public:
+    using TestHub::TestHub;
+    void expire_heartbeats() {
+      this->last_us_ -= 1501000;
+      this->loop();
+    }
+  } client{&bus};
   ProbeDrive drive{&client, 32};
   std::vector<DriveResult> results;
   void SetUp() override {
@@ -168,10 +177,14 @@ TEST_F(DriveTest, LatePreflightReplyCannotAdvanceReplacementOperation) {
   EXPECT_EQ(results[1], DriveResult::DRIVE_RESULT_REJECTED);
 }
 
-TEST_F(DriveTest, FirstOperationalHeartbeatUpdatesNodeBeforeHubAutomation) {
+TEST_F(DriveTest, FirstOperationalHeartbeatUpdatesNodeBeforeNodeEvent) {
   ProbeDrive cold_drive(&client, 33);
   bool accepted = false;
-  client.add_on_heartbeat_callback([&](uint8_t, canopen::NMTState) { accepted = cold_drive.enable(); });
+  client.add_on_node_event_callback([&](uint8_t node_id, canopen::NodeEvent event, canopen::NMTState state) {
+    if (node_id == 33 && event == canopen::NodeEvent::NODE_EVENT_ONLINE &&
+        state == canopen::NMTState::NMT_STATE_OPERATIONAL)
+      accepted = cold_drive.enable();
+  });
   cold_drive.setup();
   client.frame(0x721, {5});
   EXPECT_TRUE(accepted);
@@ -256,8 +269,8 @@ TEST_F(DriveTest, RequiresOperationalHeartbeat) {
 }
 
 TEST_F(DriveTest, HeartbeatTimeoutPreventsMotion) {
-  canopen::testing::advance_loop_clock(1501);
-  client.loop();
+  ASSERT_TRUE(client.is_node_online(32));
+  client.expire_heartbeats();
   ASSERT_FALSE(client.is_node_online(32));
   EXPECT_FALSE(drive.move_to(100));
   EXPECT_TRUE(bus.sent.empty());

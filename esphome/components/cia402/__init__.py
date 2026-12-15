@@ -28,7 +28,6 @@ MULTI_CONF = True
 MULTI_CONF_NO_DEFAULT = True
 
 CONF_OPERATION_TIMEOUT = "operation_timeout"
-CONF_HEARTBEAT_TIMEOUT = "heartbeat_timeout"
 CONF_PROFILE_VELOCITY = "profile_velocity"
 CONF_ON_RESULT = "on_result"
 CONF_QUICK_STOP_DECELERATION = "quick_stop_deceleration"
@@ -46,7 +45,7 @@ TIMEOUT = cv.All(
 DRIVE_SCHEMA = CANOPEN_NODE_SCHEMA.extend(
     {
         cv.Optional(CONF_OPERATION_TIMEOUT, default="30s"): TIMEOUT,
-        cv.Optional(CONF_HEARTBEAT_TIMEOUT, default="1500ms"): UINT16_MS,
+        cv.Optional("heartbeat_timeout", default="1500ms"): UINT16_MS,
         cv.Required(CONF_PROFILE_VELOCITY): cv.int_range(min=1, max=0x7FFFFFFF),
         cv.Required(CONF_ACCELERATION): cv.int_range(min=1, max=0x7FFFFFFF),
         cv.Required(CONF_DECELERATION): cv.int_range(min=1, max=0x7FFFFFFF),
@@ -101,7 +100,7 @@ async def register_drive(var: MockObj, config: ConfigType) -> None:
         config,
         sdo=True,
         nmt=True,
-        heartbeat_timeout=config[CONF_HEARTBEAT_TIMEOUT],
+        heartbeat_timeout=config["heartbeat_timeout"],
     )
     cg.add(var.set_profile_velocity(config[CONF_PROFILE_VELOCITY]))
     cg.add(var.set_acceleration(config[CONF_ACCELERATION]))
