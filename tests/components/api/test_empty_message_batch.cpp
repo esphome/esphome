@@ -1,8 +1,6 @@
 #ifdef USE_HOST
 #include <gtest/gtest.h>
 
-#include <arpa/inet.h>
-#include <netinet/in.h>
 #include <poll.h>
 #include <sys/socket.h>
 #include <sys/types.h>
@@ -19,6 +17,8 @@
 #include "esphome/components/api/api_server.h"
 #include "esphome/components/socket/socket.h"
 
+#include "common.h"
+
 namespace esphome::api::testing {
 
 // Batches the three empty control messages and stores the {type, payload size} of each plaintext frame sent
@@ -27,25 +27,12 @@ class EmptyMessageBatchTest : public ::testing::TestWithParam<std::vector<uint16
   // Also after a setup ASSERT returns early, when the server is already gone
   void TearDown() override { global_api_server = nullptr; }
 
-  // void so the setup checks can ASSERT: a failed connect would otherwise block in accept()
+  // void so the setup checks can ASSERT
   void send_batch_(const std::vector<uint16_t> &types, std::vector<std::pair<uint16_t, size_t>> &frames) {
     APIServer server;
     // Loopback TCP, as the frame helper sets TCP options on its socket
-    int listen_fd = ::socket(AF_INET, SOCK_STREAM, 0);
-    ASSERT_GE(listen_fd, 0);
-    sockaddr_in addr{};
-    addr.sin_family = AF_INET;
-    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    socklen_t len = sizeof(addr);
-    ASSERT_EQ(::bind(listen_fd, reinterpret_cast<sockaddr *>(&addr), len), 0);
-    ASSERT_EQ(::listen(listen_fd, 1), 0);
-    ASSERT_EQ(::getsockname(listen_fd, reinterpret_cast<sockaddr *>(&addr), &len), 0);
-    int fds[2] = {-1, ::socket(AF_INET, SOCK_STREAM, 0)};
-    ASSERT_GE(fds[1], 0);
-    ASSERT_EQ(::connect(fds[1], reinterpret_cast<sockaddr *>(&addr), len), 0);
-    fds[0] = ::accept(listen_fd, nullptr, nullptr);
-    ASSERT_GE(fds[0], 0);
-    ::close(listen_fd);
+    int fds[2] = {-1, -1};
+    ASSERT_NO_FATAL_FAILURE(open_loopback_pair(fds[0], fds[1]));
     APIConnection conn(std::make_unique<socket::Socket>(fds[0]), &server);
     conn.start();
     for (auto it = types.rbegin(); it != types.rend(); ++it)

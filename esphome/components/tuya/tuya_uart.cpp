@@ -109,12 +109,6 @@ static bool network_is_connected() {
 }
 
 void TuyaUART::setup() {
-#ifdef USE_TUYA_LOW_POWER
-  if (this->low_power_) {
-    this->setup_low_power_();
-    return;
-  }
-#endif
   if (this->heartbeat_) {
     this->schedule_heartbeat_(0);
   } else {
@@ -146,6 +140,17 @@ void TuyaUART::loop() {
   }
 #endif
   // the break starts from the reply waits, which end after the read: the UART is not read while TX is low
+  this->read_frames_();
+  // the reply to the query after a dropped write came without its datapoint: back to the last value from the MCU
+  if (this->queried_datapoint_pending_ && this->queried_datapoint_answered_ &&
+      App.get_loop_component_start_time() - this->queried_datapoint_answer_time_ >= RESPONSE_TIMEOUT) {
+    this->queried_datapoint_pending_ = false;
+    this->republish_datapoint_(this->queried_datapoint_id_);
+  }
+  process_command_queue_();
+}
+
+void TuyaUARTTransport::read_frames_() {
   auto handler = [this](const uint8_t *frame, size_t len) { return this->handle_frame_(frame, len); };
   // Holds commands back for the whole read, the idle search and its log lines included
   this->handling_frame_ = true;
@@ -154,19 +159,6 @@ void TuyaUART::loop() {
   // a partial frame idle for the frame timeout is not completed by later bytes
   this->reader_.drop_kept();
   this->handling_frame_ = false;
-#ifdef USE_TUYA_LOW_POWER
-  if (this->low_power_) {
-    this->loop_low_power_();
-    return;
-  }
-#endif
-  // the reply to the query after a dropped write came without its datapoint: back to the last value from the MCU
-  if (this->queried_datapoint_pending_ && this->queried_datapoint_answered_ &&
-      App.get_loop_component_start_time() - this->queried_datapoint_answer_time_ >= RESPONSE_TIMEOUT) {
-    this->queried_datapoint_pending_ = false;
-    this->republish_datapoint_(this->queried_datapoint_id_);
-  }
-  process_command_queue_();
 }
 
 // A timeout that sets itself again: a change of the interval keeps the time of the last heartbeat
@@ -274,11 +266,6 @@ void TuyaUART::dump_config() {
 // Also logged again once the MCU reports its datapoints
 void TuyaUART::dump_mcu_config_() {
   ESP_LOGCONFIG(TAG, "Tuya:");
-#ifdef USE_TUYA_LOW_POWER
-  if (this->low_power_) {
-    ESP_LOGCONFIG(TAG, "  Protocol: low_power");
-  }
-#endif
   if (!this->heartbeat_ || this->datapoint_ack_) {
     ESP_LOGCONFIG(TAG, "  Heartbeat: %s, Datapoint Ack: %s", YESNO(this->heartbeat_), YESNO(this->datapoint_ack_));
     if (!this->heartbeat_) {
@@ -337,7 +324,7 @@ void warn_too_long(size_t len) {
            static_cast<unsigned>(MAX_FRAME_SIZE));
 }
 
-bool TuyaUART::handle_frame_(const uint8_t *frame, size_t len) {
+bool TuyaUARTTransport::handle_frame_(const uint8_t *frame, size_t len) {
   // Last byte: sum of all bytes before it, header included, modulo 256
   const uint8_t rx_checksum = frame[len - 1];
   const uint8_t calc_checksum = sum_bytes(frame, len - 1);
@@ -347,13 +334,6 @@ bool TuyaUART::handle_frame_(const uint8_t *frame, size_t len) {
   }
   const uint8_t version = frame[2];
   const uint8_t command = frame[3];
-#ifdef USE_TUYA_LOW_POWER
-  // Low-power MCUs frame with version 0 or 3
-  if (this->low_power_ && version != 0 && version != 3) {
-    ESP_LOGW(TAG, "Invalid low-power MCU frame version: %u", version);
-    return false;
-  }
-#endif
   const uint8_t *message_data = frame + TuyaLength::PAYLOAD_AT;
   const size_t length = len - TuyaLength::PAYLOAD_AT - 1;
 #if ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_VERBOSE
@@ -366,12 +346,6 @@ bool TuyaUART::handle_frame_(const uint8_t *frame, size_t len) {
 }
 
 void TuyaUART::handle_command_(uint8_t command, uint8_t version, const uint8_t *buffer, size_t len) {
-#ifdef USE_TUYA_LOW_POWER
-  if (this->low_power_) {
-    this->handle_low_power_frame_(command, version, buffer, len);
-    return;
-  }
-#endif
   TuyaCommandType command_type = (TuyaCommandType) command;
 
   // a datapoint command is answered by either kind of report
@@ -726,6 +700,10 @@ void TuyaUART::handle_datapoints_(const uint8_t *buffer, size_t len, bool ack) {
       rest -= entry_size;
     }
   }
+  this->parse_datapoints_(buffer, len);
+}
+
+void TuyaUARTTransport::parse_datapoints_(const uint8_t *buffer, size_t len) {
   while (len >= 4) {
     TuyaDatapoint datapoint{};
     datapoint.id = buffer[0];
@@ -803,10 +781,7 @@ void TuyaUART::handle_datapoints_(const uint8_t *buffer, size_t len, bool ack) {
 
     len -= data_size + 4;
     buffer = data + data_size;
-#ifdef USE_TUYA_LOW_POWER
-    // Here, not for the whole report: a listener of an earlier datapoint still sees this write as waiting
-    this->lp_unreported_writes_.reset(datapoint.id);
-#endif
+    this->datapoint_reported_(datapoint.id);
     this->handle_datapoint_(datapoint);
   }
 }
@@ -833,7 +808,7 @@ void TuyaUART::send_raw_command_(const TuyaCommand &command) {
   this->send_frame_(command.cmd, command.payload.data(), command.payload.size());
 }
 
-void TuyaUART::send_frame_(TuyaCommandType cmd, const uint8_t *payload, size_t len) {
+void TuyaUARTTransport::send_frame_(TuyaCommandType cmd, const uint8_t *payload, size_t len) {
   uint8_t len_hi = (uint8_t) (len >> 8);
   uint8_t len_lo = (uint8_t) (len & 0xFF);
   uint8_t version = 0;
@@ -862,12 +837,6 @@ void TuyaUART::send_frame_(TuyaCommandType cmd, const uint8_t *payload, size_t l
 bool TuyaUART::head_on_wire_() const { return this->expected_response_.has_value() || this->resent_; }
 
 void TuyaUART::process_command_queue_() {
-#ifdef USE_TUYA_LOW_POWER
-  if (this->low_power_) {
-    this->process_low_power_queue_();
-    return;
-  }
-#endif
   // A frame handler only queues: the reply waits end and the commands go out after the whole read,
   // so a reply still in the UART buffer is not counted as missing
   if (this->handling_frame_)
@@ -1099,23 +1068,22 @@ void TuyaUART::end_tx_break_() {
 #endif  // USE_TUYA_MCU_WATCHDOG_RESET
 #endif  // USE_TUYA_MCU_WATCHDOG
 
-void TuyaUART::send_command_(TuyaCommand command) {
+void TuyaUARTTransport::send_command_(TuyaCommand command) {
   command_queue_.push_back(std::move(command));
   process_command_queue_();
 }
 
-void TuyaUART::send_empty_command_(TuyaCommandType command) {
+void TuyaUARTTransport::send_empty_command_(TuyaCommandType command) {
   send_command_(TuyaCommand{.cmd = command, .payload = std::vector<uint8_t>{}});
 }
 
-void TuyaUART::send_datapoint_command(uint8_t datapoint_id, TuyaDatapointType datapoint_type, const uint8_t *data,
-                                      size_t len) {
+void TuyaUARTTransport::send_datapoint_command(uint8_t datapoint_id, TuyaDatapointType datapoint_type,
+                                               const uint8_t *data, size_t len) {
   this->send_datapoint_write(datapoint_id, datapoint_type, data, len, false);
 }
 
-void TuyaUART::send_datapoint_write(uint8_t datapoint_id, TuyaDatapointType datapoint_type, const uint8_t *data,
-                                    size_t len, bool forced) {
-  const TuyaCommandType write = this->datapoint_write_cmd_();
+void TuyaUARTTransport::send_datapoint_write(uint8_t datapoint_id, TuyaDatapointType datapoint_type,
+                                             const uint8_t *data, size_t len, bool forced) {
   std::vector<uint8_t> buffer;
   buffer.reserve(4 + len);
   buffer.push_back(datapoint_id);
@@ -1128,11 +1096,10 @@ void TuyaUART::send_datapoint_write(uint8_t datapoint_id, TuyaDatapointType data
   // writes that wait stay at one per datapoint, and a full queue does not drop it. Raw and string values and forced
   // writes can be commands (a cover gets STOP, then OPEN): each of them is sent, in its order
   if (!forced && datapoint_type != TuyaDatapointType::RAW && datapoint_type != TuyaDatapointType::STRING) {
-    // low_power takes a command off the queue when it sends it
-    const size_t first = write == TuyaCommandType::DATAPOINT_DELIVER && this->head_on_wire_() ? 1 : 0;
+    const size_t first = this->head_on_wire_() ? 1 : 0;
     for (size_t i = this->command_queue_.size(); i-- > first;) {
       TuyaCommand &waiting = this->command_queue_[i];
-      if (waiting.cmd != write || waiting.payload.size() < 2 || waiting.payload[0] != datapoint_id)
+      if (waiting.cmd != this->write_cmd_ || waiting.payload.size() < 2 || waiting.payload[0] != datapoint_id)
         continue;
       // the last write of the datapoint only: ahead of a forced, raw or string one the order would change
       const auto waiting_type = static_cast<TuyaDatapointType>(waiting.payload[1]);
@@ -1149,23 +1116,17 @@ void TuyaUART::send_datapoint_write(uint8_t datapoint_id, TuyaDatapointType data
     this->defer([this, datapoint_id]() { this->republish_datapoint_(datapoint_id); });
     return;
   }
-  this->send_command_(TuyaCommand{.cmd = write, .payload = std::move(buffer), .forced = forced});
+  this->send_command_(TuyaCommand{.cmd = this->write_cmd_, .payload = std::move(buffer), .forced = forced});
 }
 
-bool TuyaUART::datapoint_write_waits(uint8_t datapoint_id) const {
-#ifdef USE_TUYA_LOW_POWER
-  // A sent write waits for its report (or the timeout); before the MCU's state is known no stored value is current
-  if (this->low_power_ && (!this->lp_session_.synchronized() || this->lp_unreported_writes_.test(datapoint_id)))
-    return true;
-#endif
-  const TuyaCommandType write = this->datapoint_write_cmd_();
+bool TuyaUARTTransport::datapoint_write_waits(uint8_t datapoint_id) const {
   return std::any_of(this->command_queue_.begin(), this->command_queue_.end(),
-                     [datapoint_id, write](const TuyaCommand &c) {
-                       return c.cmd == write && !c.payload.empty() && c.payload[0] == datapoint_id;
+                     [this, datapoint_id](const TuyaCommand &c) {
+                       return c.cmd == this->write_cmd_ && !c.payload.empty() && c.payload[0] == datapoint_id;
                      });
 }
 
-void TuyaUART::republish_datapoint_(uint8_t datapoint_id) {
+void TuyaUARTTransport::republish_datapoint_(uint8_t datapoint_id) {
   // a newer write of the datapoint waits: the entities keep its value until the MCU answers it
   if (this->datapoint_write_waits(datapoint_id))
     return;
@@ -1296,7 +1257,5 @@ void TuyaUART::send_gmt_time_() {
   this->send_command_(TuyaCommand{.cmd = TuyaCommandType::GMT_TIME_QUERY, .payload = payload});
 }
 #endif
-
-TuyaInitState TuyaUART::get_init_state() { return this->init_state_; }
 
 }  // namespace esphome::tuya

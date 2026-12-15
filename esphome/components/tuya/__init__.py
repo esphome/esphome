@@ -49,7 +49,9 @@ ACTION_RESET = "reset"
 tuya_ns = cg.esphome_ns.namespace("tuya")
 TuyaDatapointType = tuya_ns.enum("TuyaDatapointType", is_class=True)
 Tuya = tuya_ns.class_("Tuya", cg.Component)
-TuyaUART = tuya_ns.class_("TuyaUART", Tuya, uart.UARTDevice)
+TuyaUARTTransport = tuya_ns.class_("TuyaUARTTransport", Tuya, uart.UARTDevice)
+TuyaUART = tuya_ns.class_("TuyaUART", TuyaUARTTransport)
+TuyaLowPowerUART = tuya_ns.class_("TuyaLowPowerUART", TuyaUARTTransport)
 
 TuyaDatapoint = tuya_ns.struct("TuyaDatapoint")
 
@@ -99,20 +101,6 @@ def _validate_time_options(config: ConfigType) -> ConfigType:
             f"{CONF_FORCE_TIME_SYNC} requires {CONF_TIME_ID}",
             path=[CONF_FORCE_TIME_SYNC],
         )
-    if config[CONF_PROTOCOL] == PROTOCOL_LOW_POWER:
-        # The MCU starts each exchange: the module asks for nothing and acknowledges reports itself
-        for key, default in (
-            (CONF_FORCE_TIME_SYNC, False),
-            (CONF_STATUS_PIN, None),
-            (CONF_HEARTBEAT, True),
-            (CONF_DATAPOINT_ACK, False),
-            (CONF_MCU_WATCHDOG, None),
-        ):
-            if config.get(key, default) != default:
-                raise cv.Invalid(f"{key} is unsupported for low_power", path=[key])
-    for key in (CONF_MCU_WAKE_PIN, CONF_ON_MCU_READY):
-        if key in config and config[CONF_PROTOCOL] != PROTOCOL_LOW_POWER:
-            raise cv.Invalid(f"{key} requires protocol: low_power", path=[key])
     return config
 
 
@@ -162,25 +150,38 @@ TUYA_SCHEMA = cv.Schema(
     }
 ).extend(cv.COMPONENT_SCHEMA)
 
-UART_SCHEMA = cv.All(
-    TUYA_SCHEMA.extend(
-        {
-            cv.GenerateID(): cv.declare_id(TuyaUART),
-            cv.Optional(CONF_PROTOCOL, default="standard"): cv.one_of(
-                "standard", PROTOCOL_LOW_POWER, lower=True
+UART_BASE_SCHEMA = TUYA_SCHEMA.extend(
+    {cv.Optional(CONF_TIME_ID): cv.use_id(time.RealTimeClock)}
+).extend(uart.UART_DEVICE_SCHEMA)
+
+UART_SCHEMA = cv.typed_schema(
+    {
+        "standard": cv.All(
+            UART_BASE_SCHEMA.extend(
+                {
+                    cv.GenerateID(): cv.declare_id(TuyaUART),
+                    cv.Optional(CONF_FORCE_TIME_SYNC, default=False): cv.boolean,
+                    cv.Optional(CONF_STATUS_PIN): pins.gpio_output_pin_schema,
+                    cv.Optional(CONF_HEARTBEAT, default=True): cv.boolean,
+                    cv.Optional(CONF_DATAPOINT_ACK, default=False): cv.boolean,
+                    cv.Optional(CONF_MCU_WATCHDOG): MCU_WATCHDOG_SCHEMA,
+                }
             ),
-            cv.Optional(CONF_MCU_WAKE_PIN): pins.gpio_output_pin_schema,
-            cv.Optional(CONF_ON_MCU_READY): automation.validate_automation({}),
-            cv.Optional(CONF_TIME_ID): cv.use_id(time.RealTimeClock),
-            cv.Optional(CONF_FORCE_TIME_SYNC, default=False): cv.boolean,
-            cv.Optional(CONF_STATUS_PIN): pins.gpio_output_pin_schema,
-            cv.Optional(CONF_HEARTBEAT, default=True): cv.boolean,
-            cv.Optional(CONF_DATAPOINT_ACK, default=False): cv.boolean,
-            cv.Optional(CONF_MCU_WATCHDOG): MCU_WATCHDOG_SCHEMA,
-        }
-    ).extend(uart.UART_DEVICE_SCHEMA),
-    _validate_time_options,
-    _validate_heartbeat,
+            _validate_time_options,
+            _validate_heartbeat,
+        ),
+        # The MCU starts each exchange: the module asks for nothing and acknowledges reports itself
+        PROTOCOL_LOW_POWER: UART_BASE_SCHEMA.extend(
+            {
+                cv.GenerateID(): cv.declare_id(TuyaLowPowerUART),
+                cv.Optional(CONF_MCU_WAKE_PIN): pins.gpio_output_pin_schema,
+                cv.Optional(CONF_ON_MCU_READY): automation.validate_automation({}),
+            }
+        ),
+    },
+    key=CONF_PROTOCOL,
+    default_type="standard",
+    lower=True,
 )
 
 
@@ -244,16 +245,15 @@ async def to_code(config: ConfigType | AutoLoad) -> None:
     if config[CONF_PROTOCOL] == PROTOCOL_LOW_POWER:
         # Standard Tuya builds must not carry the low-power driver code or state.
         cg.add_define("USE_TUYA_LOW_POWER")
-        cg.add(var.set_low_power())
         await cg.add_pin(var.set_mcu_wake_pin, config.get(CONF_MCU_WAKE_PIN))
     if (time_id := config.get(CONF_TIME_ID)) is not None:
         await cg.add_variable(var.set_time_id, time_id)
-        if config[CONF_FORCE_TIME_SYNC]:
+        if config.get(CONF_FORCE_TIME_SYNC):
             cg.add(var.set_force_time_sync(True))
     await cg.add_pin(var.set_status_pin, config.get(CONF_STATUS_PIN))
-    if not config[CONF_HEARTBEAT]:
+    if not config.get(CONF_HEARTBEAT, True):
         cg.add(var.set_heartbeat(False))
-    if config[CONF_DATAPOINT_ACK]:
+    if config.get(CONF_DATAPOINT_ACK):
         cg.add(var.set_datapoint_ack(True))
     if watchdog := config.get(CONF_MCU_WATCHDOG):
         cg.add_define("USE_TUYA_MCU_WATCHDOG")

@@ -73,28 +73,28 @@ def test_low_power_accepts_its_options(set_core_config: SetCoreConfigCallable) -
     [
         (
             {"protocol": "low_power", CONF_FORCE_TIME_SYNC: True, CONF_TIME_ID: "t"},
-            "force_time_sync is unsupported for low_power",
+            "extra keys not allowed",
         ),
         (
             {"protocol": "low_power", "status_pin": 14},
-            "status_pin is unsupported for low_power",
+            "extra keys not allowed",
         ),
         (
             {"protocol": "low_power", CONF_HEARTBEAT: False},
-            "heartbeat is unsupported for low_power",
+            "extra keys not allowed",
         ),
         (
             {"protocol": "low_power", CONF_DATAPOINT_ACK: True},
-            "datapoint_ack is unsupported for low_power",
+            "extra keys not allowed",
         ),
         (
             {"protocol": "low_power", CONF_MCU_WATCHDOG: {CONF_ACTION: "reboot"}},
-            "mcu_watchdog is unsupported for low_power",
+            "extra keys not allowed",
         ),
-        ({"mcu_wake_pin": 12}, "mcu_wake_pin requires protocol: low_power"),
+        ({"mcu_wake_pin": 12}, "extra keys not allowed"),
         (
             {"on_mcu_ready": [{"delay": "1s"}]},
-            "on_mcu_ready requires protocol: low_power",
+            "extra keys not allowed",
         ),
     ],
 )

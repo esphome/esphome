@@ -12,14 +12,14 @@
 #include <thread>
 #include <vector>
 
-#include "esphome/components/tuya/tuya_uart.h"
+#include "esphome/components/tuya/tuya_low_power_uart.h"
 #include "esphome/components/uart/uart_component.h"
 #include "esphome/core/application.h"
 #include "esphome/core/gpio.h"
 #include "esphome/core/hal.h"
 #include "esphome/core/helpers.h"
 
-// Drives whole frames through TuyaUART with the low_power protocol: handshake, write queue and recovery.
+// Drives whole frames through TuyaLowPowerUART with the low_power protocol: handshake, write queue and recovery.
 namespace esphome::tuya::testing {
 
 namespace {
@@ -93,15 +93,14 @@ class TuyaLowPowerFrames : public ::testing::Test {
  protected:
   void SetUp() override {
     this->tuya_.set_uart_parent(&this->uart_);
-    this->tuya_.set_low_power();
     this->tuya_.add_on_mcu_ready_callback([this]() { this->ready_count_++; });
     this->step_(0);
     this->tuya_.setup();
   }
 
-  // The network status interval (id 1) must not outlive this TuyaUART into a later test
+  // The network status interval (id 0) must not outlive this TuyaLowPowerUART into a later test
   void TearDown() override {
-    App.scheduler.cancel_interval(&this->tuya_, uint32_t{1});
+    App.scheduler.cancel_interval(&this->tuya_, uint32_t{0});
     App.scheduler.call(millis());
   }
 
@@ -139,7 +138,7 @@ class TuyaLowPowerFrames : public ::testing::Test {
   }
 
   MockUART uart_;
-  TuyaUART tuya_;
+  TuyaLowPowerUART tuya_;
   int ready_count_{0};
 };
 
