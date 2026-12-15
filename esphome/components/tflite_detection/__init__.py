@@ -5,6 +5,7 @@ The frame preprocessing is the image pipeline from tflite_image; this kind adds 
 detection keys and the decoder.
 """
 
+import math
 from pathlib import Path
 
 import esphome.codegen as cg
@@ -77,11 +78,25 @@ def validate_model_io(model_path: Path) -> None:
             f"Model '{name}' declares the boxes tensor {list(boxes)}; the decoder "
             f"needs [1, N, 4] with N above zero"
         )
+    # The decoder reads the classes and the scores by box index, in this order.
+    for index, label in ((1, "classes"), (2, "scores")):
+        shape = model_io.outputs[index].shape
+        if tuple(shape) != (1, boxes[1]):
+            raise cv.Invalid(
+                f"Model '{name}' declares the {label} tensor {list(shape)} as "
+                f"output {index}; the decoder needs [1, {boxes[1]}], one value "
+                f"per box, with the boxes, classes, scores and count in this order"
+            )
     detection_count = model_io.outputs[3].shape
     if not detection_count or any(dim <= 0 for dim in detection_count):
         raise cv.Invalid(
             f"Model '{name}' declares the detection count tensor "
             f"{list(detection_count)}; the decoder needs at least one value"
+        )
+    if math.prod(detection_count) != 1:
+        raise cv.Invalid(
+            f"Model '{name}' declares the detection count tensor "
+            f"{list(detection_count)}; the decoder needs a single value"
         )
 
 

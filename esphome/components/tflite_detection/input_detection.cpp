@@ -58,8 +58,12 @@ bool DetectionDecoder::decode(TfLiteTensor *const *outputs, size_t count) {
   size_t available = 0;
   if (total > 0.0f)
     available = total >= static_cast<float>(candidates) ? candidates : static_cast<size_t>(total);
-  // Each per-box tensor must hold at least as many entries as the boxes it describes.
-  available = std::min({available, tensor_element_count(outputs[1]), tensor_element_count(outputs[2])});
+  // Each per-box tensor must hold at least as many entries as the boxes it describes. A shorter one is a malformed
+  // model, not an empty scene.
+  if (tensor_element_count(outputs[1]) < available || tensor_element_count(outputs[2]) < available) {
+    ESP_LOGE(TAG, "The classes or scores tensor holds fewer values than the %zu detections reported", available);
+    return false;
+  }
   bool readable = true;
   auto get = [&](size_t index, Detection &detection) {
     float class_id = 0.0f;

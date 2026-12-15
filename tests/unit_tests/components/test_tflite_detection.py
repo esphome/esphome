@@ -21,13 +21,15 @@ def outputs(
     boxes: tuple[int, ...] = (1, 10, 4),
     count: tuple[int, ...] = (1,),
     types: tuple[str, ...] = ("float32",) * 4,
+    classes: tuple[int, ...] = (1, 10),
+    scores: tuple[int, ...] = (1, 10),
 ) -> ModelIo:
     return ModelIo(
         inputs=(TensorSpec((1, 96, 96, 3), "uint8"),),
         outputs=(
             TensorSpec(boxes, types[0]),
-            TensorSpec((1, 10), types[1]),
-            TensorSpec((1, 10), types[2]),
+            TensorSpec(classes, types[1]),
+            TensorSpec(scores, types[2]),
             TensorSpec(count, types[3]),
         ),
     )
@@ -62,3 +64,31 @@ def test_a_boxes_tensor_other_than_one_batch_is_rejected(
 def test_an_empty_count_tensor_is_rejected(count: tuple[int, ...]) -> None:
     with pytest.raises(cv.Invalid, match="detection count tensor"):
         validate(outputs(count=count))
+
+
+@pytest.mark.parametrize("shape", [(1, 9), (1, 11), (10,), (2, 10)])
+def test_a_classes_tensor_that_does_not_match_the_boxes_is_rejected(
+    shape: tuple[int, ...],
+) -> None:
+    with pytest.raises(cv.Invalid, match="classes tensor"):
+        validate(outputs(classes=shape))
+
+
+@pytest.mark.parametrize("shape", [(1, 9), (1, 11), (10,), (2, 10)])
+def test_a_scores_tensor_that_does_not_match_the_boxes_is_rejected(
+    shape: tuple[int, ...],
+) -> None:
+    with pytest.raises(cv.Invalid, match="scores tensor"):
+        validate(outputs(scores=shape))
+
+
+@pytest.mark.parametrize("count", [(2,), (1, 2)])
+def test_a_count_tensor_with_several_values_is_rejected(
+    count: tuple[int, ...],
+) -> None:
+    with pytest.raises(cv.Invalid, match="needs a single value"):
+        validate(outputs(count=count))
+
+
+def test_a_count_tensor_of_one_value_in_any_shape_is_accepted() -> None:
+    validate(outputs(count=(1, 1)))
