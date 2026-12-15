@@ -2,6 +2,7 @@ import math
 from typing import cast
 
 import esphome.codegen as cg
+from esphome.components.const import CONF_MAX_HUMIDITY, CONF_MIN_HUMIDITY
 import esphome.config_validation as cv
 from esphome.const import CONF_DEVICE_CLASS, CONF_ID
 from esphome.core import CORE, entity_helpers
@@ -17,8 +18,6 @@ CODEOWNERS = ["@ChriSoftIO"]
 IS_PLATFORM_COMPONENT = True
 humidifier_ns = cg.esphome_ns.namespace("humidifier")
 Humidifier = humidifier_ns.class_("Humidifier", cg.EntityBase)
-CONF_MIN_HUMIDITY = "min_humidity"
-CONF_MAX_HUMIDITY = "max_humidity"
 CONF_HUMIDITY_STEP = "humidity_step"
 
 
