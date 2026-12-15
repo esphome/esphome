@@ -413,6 +413,27 @@ TEST_F(TuyaWeatherTest, IncompleteAnswerDoesNotCoverARequestRightAfterIt) {
   EXPECT_EQ(this->weather_frame_(), expected);
 }
 
+// A request served by an incomplete answer stays pending: the answer is built again on the retry timer, ten times
+TEST_F(TuyaWeatherTest, IncompleteAnswerToARequestIsTriedAgainTenTimes) {
+  this->sut_.add_on_weather_request_callback([this](const std::vector<std::string> &) {
+    this->sut_.send_weather({string_value("w.conditionNum", std::string(100, 'a')), int_value("w.temp", 21)});
+  });
+  Bytes expected{0x01};
+  put_entry(expected, "w.temp", 0x00, {0x00, 0x00, 0x00, 0x15});
+  EXPECT_EQ(this->request_(), 0x00);
+  EXPECT_EQ(this->weather_frame_(), expected);
+  for (int i = 0; i < MAX_RETRIES; i++) {
+    // the timer runs first after a short offset: that tick does nothing
+    this->retry_();
+    this->retry_();
+    EXPECT_EQ(this->weather_frame_(), expected);
+  }
+  EXPECT_FALSE(this->stop_retry_());
+  this->retry_();
+  this->retry_();
+  this->expect_nothing_sent_();
+}
+
 TEST_F(TuyaWeatherTest, SecondRequestIsRefusedUntilTheMcuRestarts) {
   this->sut_.add_on_weather_request_callback(
       [this](const std::vector<std::string> &) { this->sut_.send_weather({int_value("w.temp", 21)}); });

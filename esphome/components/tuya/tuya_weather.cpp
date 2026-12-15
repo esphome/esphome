@@ -158,10 +158,8 @@ void TuyaUART::retry_weather_() {
     this->skip_weather_retry_ = false;
     return;
   }
-  if (this->weather_answer_queued_() || this->init_state_ != TuyaInitState::INIT_DONE) {
-    ESP_LOGD(TAG, "Weather retry waits for the queue or the initialization");
+  if (this->weather_answer_queued_() || this->init_state_ != TuyaInitState::INIT_DONE)
     return;
-  }
   this->weather_retries_++;
   if (this->request_weather_())
     return;
@@ -238,10 +236,8 @@ void TuyaUART::update_weather_() {
   if (this->last_weather_sent_ != 0 &&
       App.get_loop_component_start_time() - this->last_weather_sent_ < this->weather_update_interval_ / 2)
     return;
-  if (this->weather_answer_queued_() || this->init_state_ != TuyaInitState::INIT_DONE) {
-    ESP_LOGD(TAG, "Weather update waits for the queue or the initialization");
+  if (this->weather_answer_queued_() || this->init_state_ != TuyaInitState::INIT_DONE)
     return;
-  }
   const bool empty = !this->request_weather_();
   if (empty && !this->weather_update_empty_) {
     ESP_LOGW(TAG, "Weather update: no value to send");
@@ -324,10 +320,13 @@ void TuyaUART::handle_weather_ack_() {
   this->weather_frames_.erase(this->weather_frames_.begin());
   if (kind == TuyaWeatherFrame::VALUES)
     return;
-  this->weather_retries_ = 0;
   this->last_weather_sent_ = App.get_loop_component_start_time();
   this->weather_last_complete_ = kind != TuyaWeatherFrame::ANSWER;
-  this->weather_demand_pending_ = false;  // also after an incomplete answer: the MCU's next request is taken
+  const bool again = kind == TuyaWeatherFrame::ANSWER && this->weather_retries_ < WEATHER_MAX_RETRIES;
+  this->weather_demand_pending_ = this->weather_demand_pending_ && again;  // the request is served by a retry
+  this->weather_retries_ = this->weather_demand_pending_ ? this->weather_retries_ : 0;
+  if (this->weather_demand_pending_)
+    this->start_weather_retry_();
   if (kind == TuyaWeatherFrame::DEMAND)
     this->last_weather_demand_ = this->last_weather_sent_;
 }
