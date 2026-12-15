@@ -2,8 +2,7 @@
 #include "esp32_can.h"
 #include "esphome/core/log.h"
 
-#include <soc/soc_caps.h>
-#if SOC_TWAI_FD_SUPPORTED
+#ifdef ESP32_CAN_USE_TWAI_NODE
 #include <driver/gpio.h>
 #include <esp_clk_tree.h>
 #include "esphome/core/hal.h"
@@ -39,6 +38,10 @@ static bool get_bitrate(canbus::CanSpeed bitrate, twai_timing_config_t *t_config
     case canbus::CAN_12K5BPS:
       *t_config = (twai_timing_config_t) TWAI_TIMING_CONFIG_12_5KBITS();
       return true;
+#endif
+#if defined(USE_ESP32_VARIANT_ESP32C3) || defined(USE_ESP32_VARIANT_ESP32C6) || defined(USE_ESP32_VARIANT_ESP32C61) || \
+    defined(USE_ESP32_VARIANT_ESP32H2) || defined(USE_ESP32_VARIANT_ESP32P4) || defined(USE_ESP32_VARIANT_ESP32S2) || \
+    defined(USE_ESP32_VARIANT_ESP32S3) || defined(USE_ESP32_VARIANT_ESP32C5)
     case canbus::CAN_16KBPS:
       *t_config = (twai_timing_config_t) TWAI_TIMING_CONFIG_16KBITS();
       return true;
@@ -80,7 +83,7 @@ static bool get_bitrate(canbus::CanSpeed bitrate, twai_timing_config_t *t_config
   }
 }
 
-#if SOC_TWAI_FD_SUPPORTED
+#ifdef ESP32_CAN_USE_TWAI_NODE
 // The legacy driver is not built for TWAI-FD controllers: use the TWAI node driver
 
 // The legacy driver's defaults
@@ -93,7 +96,7 @@ static constexpr uint8_t PENDING_ACTIVE = 1 << 1;
 static constexpr uint8_t PENDING_BUS_OFF = 1 << 2;
 static constexpr uint8_t PENDING_RX_QUEUE_FULL = 1 << 3;
 
-bool ESP32Can::on_rx_done(twai_node_handle_t handle, const twai_rx_done_event_data_t *edata, void *user_ctx) {
+bool IRAM_ATTR ESP32Can::on_rx_done(twai_node_handle_t handle, const twai_rx_done_event_data_t *edata, void *user_ctx) {
   auto *self = static_cast<ESP32Can *>(user_ctx);
   RxFrame rx{};
   twai_frame_t frame{};
@@ -101,6 +104,9 @@ bool ESP32Can::on_rx_done(twai_node_handle_t handle, const twai_rx_done_event_da
   frame.buffer_len = sizeof(rx.data);
   if (twai_node_receive_from_isr(handle, &frame) != ESP_OK) {
     return false;
+  }
+  if (frame.header.fdf) {
+    return false;  // only classic frames are supported
   }
   rx.id = frame.header.id;
   rx.dlc = frame.header.dlc;
@@ -114,7 +120,7 @@ bool ESP32Can::on_rx_done(twai_node_handle_t handle, const twai_rx_done_event_da
   return woken == pdTRUE;
 }
 
-bool ESP32Can::on_tx_done(twai_node_handle_t handle, const twai_tx_done_event_data_t *edata, void *user_ctx) {
+bool IRAM_ATTR ESP32Can::on_tx_done(twai_node_handle_t handle, const twai_tx_done_event_data_t *edata, void *user_ctx) {
   auto *self = static_cast<ESP32Can *>(user_ctx);
   if (!edata->is_tx_success) {
     self->tx_failed_count_.fetch_add(1, std::memory_order_relaxed);
@@ -126,10 +132,12 @@ bool ESP32Can::on_tx_done(twai_node_handle_t handle, const twai_tx_done_event_da
   return woken == pdTRUE;
 }
 
-bool ESP32Can::on_state_change(twai_node_handle_t handle, const twai_state_change_event_data_t *edata, void *user_ctx) {
+bool IRAM_ATTR ESP32Can::on_state_change(twai_node_handle_t handle, const twai_state_change_event_data_t *edata,
+                                         void *user_ctx) {
   auto *self = static_cast<ESP32Can *>(user_ctx);
   switch (edata->new_sta) {
     case TWAI_ERROR_ACTIVE:
+    case TWAI_ERROR_WARNING:  // still error active, with an error counter at 96 or more
       // Only a way back, as the legacy driver's alert: enabling the node also reports error active
       if (edata->old_sta == TWAI_ERROR_PASSIVE || edata->old_sta == TWAI_ERROR_BUS_OFF) {
         self->pending_events_.fetch_or(PENDING_ACTIVE, std::memory_order_relaxed);
@@ -169,8 +177,8 @@ bool ESP32Can::setup_internal() {
       static_cast<uint32_t>((1ULL + t_config.tseg_1 + t_config.tseg_2) * 1000000000ULL / t_config.quanta_resolution_hz);
   const uint32_t tx_len = this->tx_queue_len_.value_or(DEFAULT_QUEUE_LEN);
   const uint32_t rx_len = this->rx_queue_len_.value_or(DEFAULT_QUEUE_LEN);
-  if (tx_len == 0 || tx_len > UINT8_MAX) {
-    ESP_LOGE(TAG, "tx_queue_len must be 1-255");
+  if (tx_len > UINT8_MAX) {
+    ESP_LOGE(TAG, "tx_queue_len must be at most 255");
     this->mark_failed();
     return false;
   }
@@ -183,8 +191,8 @@ bool ESP32Can::setup_internal() {
   config.clk_src = t_config.clk_src;
   // Required to create the node; replaced by the legacy timing below
   config.bit_timing.bitrate = t_config.quanta_resolution_hz / (1 + t_config.tseg_1 + t_config.tseg_2);
-  config.fail_retry_cnt = -1;  // retransmit until sent, as the legacy driver does
-  config.tx_queue_depth = tx_len;
+  config.fail_retry_cnt = -1;                             // retransmit until sent, as the legacy driver does
+  config.tx_queue_depth = std::max<uint32_t>(tx_len, 1);  // 0: the single slot below limits it to the frame being sent
   if (this->mode_ == CAN_MODE_LISTEN_ONLY) {
     config.flags.enable_listen_only = true;
     ESP_LOGI(TAG, "CAN bus configured in LISTEN_ONLY mode (passive, no ACKs)");
@@ -237,9 +245,11 @@ bool ESP32Can::setup_internal() {
 }
 
 bool ESP32Can::bus_idle_() {
-  // The controller joins the bus after 11 recessive bits; look for them on the RX pin within ~300 bit times
+  // The controller joins the bus after 11 recessive bits. Back-to-back frames are exactly that far apart, too short to
+  // be sure to see with polling, so look for 8 on the RX pin within ~300 bit times: more than bit stuffing allows
+  // inside a frame, so the bus is not held dominant and the controller finds its 11.
   const auto rx = static_cast<gpio_num_t>(this->rx_);
-  const uint32_t idle_us = (11 * this->bit_ns_ + 999) / 1000;
+  const uint32_t idle_us = (8 * this->bit_ns_ + 999) / 1000;
   const uint32_t window_us = std::max<uint32_t>(1000, 300 * this->bit_ns_ / 1000);
   const uint32_t start = micros();
   uint32_t recessive_since = start;
@@ -335,7 +345,7 @@ canbus::CanStatus ESP32Can::get_status() {
   twai_node_status_t node_status;
   twai_node_record_t record;
   if (this->node_ != nullptr && twai_node_get_info(this->node_, &node_status, &record) == ESP_OK) {
-    status.bus_off = node_status.state == TWAI_ERROR_BUS_OFF;
+    status.bus_off = this->started_ && node_status.state == TWAI_ERROR_BUS_OFF;
     status.rx_error_counter = std::min<uint16_t>(node_status.rx_error_count, UINT8_MAX);
     status.tx_error_counter = std::min<uint16_t>(node_status.tx_error_count, UINT8_MAX);
     status.tx_failed_count = this->tx_failed_count_.load(std::memory_order_relaxed);
@@ -392,9 +402,7 @@ canbus::Error ESP32Can::read_message(struct canbus::CanFrame *frame) {
   frame->use_extended_id = rx.extended;
   frame->remote_transmission_request = rx.rtr;
   frame->can_data_length_code = rx.dlc;
-  if (!rx.rtr) {
-    memcpy(frame->data, rx.data, std::min<uint8_t>(rx.dlc, canbus::CAN_MAX_DATA_LENGTH));
-  }
+  memcpy(frame->data, rx.data, sizeof(rx.data));
   return canbus::ERROR_OK;
 }
 
@@ -602,7 +610,7 @@ canbus::Error ESP32Can::read_message(struct canbus::CanFrame *frame) {
   return canbus::ERROR_OK;
 }
 
-#endif  // SOC_TWAI_FD_SUPPORTED
+#endif  // ESP32_CAN_USE_TWAI_NODE
 
 }  // namespace esphome::esp32_can
 

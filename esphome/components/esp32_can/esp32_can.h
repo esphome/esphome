@@ -6,7 +6,11 @@
 #include "esphome/core/component.h"
 
 #include <soc/soc_caps.h>
-#if SOC_TWAI_FD_SUPPORTED
+// IDF 6 renamed SOC_TWAI_SUPPORT_FD
+#if SOC_TWAI_FD_SUPPORTED || SOC_TWAI_SUPPORT_FD
+#define ESP32_CAN_USE_TWAI_NODE
+#endif
+#ifdef ESP32_CAN_USE_TWAI_NODE
 #include <atomic>
 #include <memory>
 #include <esp_twai.h>
@@ -52,7 +56,7 @@ class ESP32Can final : public canbus::Canbus {
   TickType_t tx_enqueue_timeout_ticks_{};
   optional<uint32_t> tx_queue_len_{};
   optional<uint32_t> rx_queue_len_{};
-#if SOC_TWAI_FD_SUPPORTED
+#ifdef ESP32_CAN_USE_TWAI_NODE
   // A received frame, queued by the RX interrupt for read_message()
   struct RxFrame {
     uint32_t id;

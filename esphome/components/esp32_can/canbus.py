@@ -74,8 +74,11 @@ CAN_SPEEDS_ESP32_S2 = {
 
 CAN_SPEEDS_ESP32_S3 = {**CAN_SPEEDS_ESP32_S2}
 CAN_SPEEDS_ESP32_C3 = {**CAN_SPEEDS_ESP32_S2}
-# As on the ESP32: the legacy timings for 1-12.5 kbit/s need a prescaler above the C5's 255
-CAN_SPEEDS_ESP32_C5 = {**CAN_SPEEDS_ESP32}
+# The legacy timings for 1-12.5 kbit/s need a prescaler above the C5's 255
+CAN_SPEEDS_ESP32_C5 = {
+    **CanSpeed.options("16KBPS", prefix="CAN_"),
+    **CAN_SPEEDS_ESP32,
+}
 CAN_SPEEDS_ESP32_C6 = {**CAN_SPEEDS_ESP32_S2}
 CAN_SPEEDS_ESP32_C61 = {**CAN_SPEEDS_ESP32_S2}
 CAN_SPEEDS_ESP32_H2 = {**CAN_SPEEDS_ESP32_S2}
@@ -111,7 +114,7 @@ CONFIG_SCHEMA = canbus.CANBUS_SCHEMA.extend(
         cv.Required(CONF_RX_PIN): pins.internal_gpio_input_pin_number,
         cv.Required(CONF_TX_PIN): pins.internal_gpio_output_pin_number,
         cv.Optional(CONF_MODE, default="NORMAL"): cv.enum(CAN_MODES, upper=True),
-        cv.Optional(CONF_RX_QUEUE_LEN): cv.uint32_t,
+        cv.Optional(CONF_RX_QUEUE_LEN): cv.All(cv.uint32_t, cv.Range(min=1)),
         cv.Optional(CONF_TX_QUEUE_LEN): cv.uint32_t,
         cv.Optional(CONF_TX_ENQUEUE_TIMEOUT): cv.positive_time_period_milliseconds,
     }
