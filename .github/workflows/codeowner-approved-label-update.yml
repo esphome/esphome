@@ -33,7 +33,7 @@ jobs:
       contents: read  # check out codeowners.js; repos.getContent for each PR's CODEOWNERS
       pull-requests: read  # pulls.list, pulls.get, pulls.listFiles, pulls.listReviews, listLabelsOnIssue
     steps:
-      # CODEOWNERS itself is read from each PR's base commit through the API.
+      # CODEOWNERS itself is read from each PR's base branch through the API.
       - name: Checkout the codeowners helper
         uses: actions/checkout@v7.0.1
         with:
@@ -61,7 +61,7 @@ jobs:
             const { determinePrLabelAction, LabelAction } = require('./.github/scripts/codeowners.js');
 
             const { owner, repo } = context.repo;
-            const rules = new Map();  // base SHA -> CODEOWNERS patterns
+            const rules = new Map();  // base branch -> CODEOWNERS patterns
             // A run from a branch of this repository names its PR; only a fork's run
             // needs the finder, which lists every open PR.
             const named = context.payload.workflow_run?.pull_requests ?? [];
@@ -109,7 +109,7 @@ jobs:
 
             const { owner, repo } = context.repo;
             const LABEL_NAME = 'code-owner-approved';
-            const rules = new Map();  // base SHA -> CODEOWNERS patterns
+            const rules = new Map();  // base branch -> CODEOWNERS patterns
             const failed = [];
             for (const pr_number of JSON.parse(process.env.PRS)) {
               try {

@@ -216,7 +216,7 @@ async function determineLabelAction(github, owner, repo, pr_number, codeownersPa
 }
 
 /**
- * Determine the label action for a PR, reading CODEOWNERS from its current base commit.
+ * Determine the label action for a PR, reading CODEOWNERS from the tip of its base branch.
  *
  * Fetches the PR fresh on every call; closed PRs and PRs to a skipped base branch get NONE.
  *
@@ -225,7 +225,7 @@ async function determineLabelAction(github, owner, repo, pr_number, codeownersPa
  * @param {string} repo         - repo name
  * @param {number} pr_number    - pull request number
  * @param {string} labelName    - label to manage
- * @param {Map}    rules        - base SHA -> CODEOWNERS patterns, shared across calls
+ * @param {Map}    rules        - base branch -> CODEOWNERS patterns, shared across calls
  * @param {string[]} [skipBases] - base branches whose PRs are left alone
  * @returns {Promise<LabelAction>}
  */
@@ -233,7 +233,7 @@ async function determinePrLabelAction(github, owner, repo, pr_number, labelName,
   const { data: pr } = await github.rest.pulls.get({ owner, repo, pull_number: pr_number });
   if (pr.state !== 'open' || skipBases.includes(pr.base.ref)) return LabelAction.NONE;
   console.log(`Processing PR #${pr_number} for codeowner approval label`);
-  const base = pr.base.sha;
+  const base = pr.base.ref;  // the branch tip, as GitHub applies it; pr.base.sha can be stale
   if (!rules.has(base)) rules.set(base, await fetchCodeowners(github, owner, repo, base));
   return determineLabelAction(github, owner, repo, pr_number, rules.get(base), labelName);
 }
