@@ -260,7 +260,6 @@ void APIServer::loop() {
 static constexpr uint32_t IDLE_WAKE_TIMEOUT_ID = 0;
 
 void APIServer::idle_loop_off_(uint32_t now) {
-#ifdef USE_LWIP_FAST_SELECT  // the socket wake; lwip_tcp sockets have none
   if (this->socket_.is_open() && this->socket_.ready())
     return;
 #ifdef USE_API_HOMEASSISTANT_ACTION_RESPONSES
@@ -286,7 +285,6 @@ void APIServer::idle_loop_off_(uint32_t now) {
   if (wait_ms != 0)
     this->set_timeout(IDLE_WAKE_TIMEOUT_ID, wait_ms, [this]() { this->enable_loop_soon_any_context(); });
   this->disable_loop();
-#endif
 }
 
 // Called from the LwIP TCP/IP task when a socket receives data

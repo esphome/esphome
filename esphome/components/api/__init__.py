@@ -796,10 +796,14 @@ async def to_code(config: ConfigType) -> None:
     # The loop turns off while idle; socket data, queued work and the next timed check turn it back on.
     # Camera frames and outgoing connections have no wake, so those configs keep it running.
     # A connect state listener wakes it when the network is lost; the modem has none, so it keeps it running.
+    from esphome.components import socket
+
+    # Socket data wakes it only through lwIP fast select
+    socket_wake = CORE.is_esp32 and socket.fast_select_enabled()
     interfaces = configured_interfaces()
     if (
         suspend_loop_enabled()
-        and CORE.is_esp32
+        and socket_wake
         and CONF_OUTGOING_CONNECTION not in config
         and "camera" not in CORE.loaded_integrations
         and "modem" not in CORE.config
