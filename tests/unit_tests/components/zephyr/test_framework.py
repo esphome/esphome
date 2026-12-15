@@ -479,6 +479,20 @@ def test_build_env_keeps_a_configured_tool_root(
     assert env["GIT_ROOT"] == str(Path("/usr/bin"))
 
 
+@pytest.mark.parametrize(
+    "name", ["APPLICATION_CONFIG_DIR", "CONF_FILE", "DTC_OVERLAY_FILE"]
+)
+def test_build_env_rejects_replacing_vars(workspace: Path, name: str) -> None:
+    """Each would make Zephyr skip the prj.conf or app.overlay ESPHome writes."""
+    CORE.build_path = workspace.parent / "build"
+    CORE.config_path = workspace.parent / "test.yaml"
+    CORE.config = {CONF_ESPHOME: {CONF_ENVIRONMENT_VARIABLES: {name: "mine"}}}
+    python, framework_path = framework.get_build_paths(ZEPHYR_MAINLINE, VERSION)
+
+    with pytest.raises(EsphomeError, match=f"must not set {name}$"):
+        framework.get_build_env(python, framework_path, Path("/sdk"), None)
+
+
 def test_build_env_searches_the_configured_path_first(
     workspace: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

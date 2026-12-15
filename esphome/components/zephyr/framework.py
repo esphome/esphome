@@ -36,6 +36,9 @@ _HOME_VAR: str = "USERPROFILE" if os.name == "nt" else "HOME"
 _SHELL_VARS: tuple[str, ...] = (
     (_HOME_VAR, "SYSTEMROOT", "TEMP", "TMP") if os.name == "nt" else (_HOME_VAR,)
 )
+_REPLACING_VARS: frozenset[str] = frozenset(
+    {"APPLICATION_CONFIG_DIR", "CONF_FILE", "DTC_OVERLAY_FILE"}
+)
 
 
 def get_zephyr_tools_path() -> Path:
@@ -87,7 +90,13 @@ def get_build_env(
     variables. Nothing else from the shell, so no shell variable changes the
     devicetree or the build without ESPHome seeing it."""
     env = {name: value for name in _SHELL_VARS if (value := os.environ.get(name))}
-    env.update(CORE.config[CONF_ESPHOME][CONF_ENVIRONMENT_VARIABLES])
+    env_vars = CORE.config[CONF_ESPHOME][CONF_ENVIRONMENT_VARIABLES]
+    # Each makes Zephyr skip the prj.conf or app.overlay ESPHome writes
+    if banned := sorted(_REPLACING_VARS & env_vars.keys()):
+        raise EsphomeError(
+            f"esphome: environment_variables: must not set {', '.join(banned)}"
+        )
+    env.update(env_vars)
     env["PATH"] = os.pathsep.join(
         filter(None, (str(python_executable.parent), env.get("PATH")))
     )
