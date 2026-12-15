@@ -39,7 +39,7 @@ jobs:
           private-key: ${{ secrets.ESPHOME_GITHUB_APP_PRIVATE_KEY }}
           # Scope the minted App token to the minimum needed by the github-script step below.
           permission-issues: write        # listLabelsOnIssue, addLabels, removeLabel
-          permission-pull-requests: read  # pulls.listFiles, pulls.listReviews
+          permission-pull-requests: write  # pulls.listFiles, pulls.listReviews; labeling a PR needs write
 
       - name: Check codeowner approval and update label
         uses: actions/github-script@v9.0.0
