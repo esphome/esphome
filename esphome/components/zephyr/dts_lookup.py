@@ -378,7 +378,7 @@ def _scan_bus_node_labels(board: str, bus: str) -> list[str]:
 
 
 def get_console_uart_label(board: str) -> str | None:
-    """The label of the board's ``zephyr,console`` UART, which is UART0, or None."""
+    """The label of the board's ``zephyr,console`` UART, or None."""
     node = _get_edt(board).chosen_node("zephyr,console")
     if node is None or not node.labels:
         return None
@@ -391,28 +391,32 @@ def get_uart_controller_labels(board: str) -> list[str]:
 
 
 def _discover_uart_node_labels(board: str) -> dict[str, str]:
-    """UART0, UART1, ... mapped to the board's labels: the console first, if it has
-    one, then the others by label, enabled ones first. These are not the hardware
-    numbers and can shift when a board file enables another UART."""
+    """The board's UART labels by ESPHome name, the label in upper case. USB_CDC is
+    also the first CDC ACM UART, enabled ones first."""
 
     def build() -> dict[str, str]:
         labels = get_uart_controller_labels(board)
-        if (console := get_console_uart_label(board)) is not None:
-            labels = [console] + [label for label in labels if label != console]
-        return {f"UART{i}": label for i, label in enumerate(labels)}
+        cdc_acm = {
+            node.labels[0]
+            for node in _get_edt(board).compat2nodes.get("zephyr,cdc-acm-uart", [])
+            if node.labels
+        }
+        mapping = {label.upper(): label for label in labels}
+        if (usb_cdc := next((x for x in labels if x in cdc_acm), None)) is not None:
+            mapping = {"USB_CDC": usb_cdc, **mapping}
+        return mapping
 
     return _cached_for_board(board, "uart_map", build)
 
 
 def resolve_uart_node_label(board: str, hw_uart: str) -> str:
-    """The devicetree label of ``hw_uart`` ("UART0", "UART1", ...) on ``board``.
+    """The devicetree label of ``hw_uart`` ("USART2", "LPUART1", ...) on ``board``.
     Runs during code generation, so it raises EsphomeError."""
     mapping = _discover_uart_node_labels(board)
-    if (label := mapping.get(hw_uart)) is None:
+    if (label := mapping.get(hw_uart.upper())) is None:
         raise EsphomeError(
             f"Board '{board}' has no '{hw_uart}': its devicetree has "
-            f"{len(mapping)} UART(s): "
-            f"{', '.join(f'{k}={v}' for k, v in mapping.items()) or 'none'}"
+            f"{len(set(mapping.values()))} UART(s): {', '.join(mapping) or 'none'}"
         )
-    _LOGGER.info("%s on board '%s' is %s", hw_uart, board, label)
+    _LOGGER.debug("%s on board '%s' is %s", hw_uart, board, label)
     return label
