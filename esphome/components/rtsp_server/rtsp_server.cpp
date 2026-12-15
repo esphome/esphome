@@ -39,8 +39,7 @@ static constexpr int64_t DELIVERY_JUMP_US = 500000;
 #endif
 
 void RTSPServer::setup() {
-  this->socket_ = socket::socket_ip_listen_tcp(this->port_, 4, TAG).release();
-  if (this->socket_ == nullptr) {
+  if (!socket::socket_ip_listen_tcp(this->socket_, this->port_, 4, TAG)) {
     this->mark_failed(LOG_STR("listen socket failed"));
     return;
   }
@@ -233,7 +232,7 @@ void RTSPServer::read_audio_() {
 
 void RTSPServer::loop() {
   const uint32_t now = App.get_loop_component_start_time();
-  if (this->socket_ != nullptr && this->socket_->ready()) {
+  if (this->socket_.is_open() && this->socket_.ready()) {
     this->accept_new_connections_(now);
   }
 
@@ -312,7 +311,7 @@ void RTSPServer::accept_new_connections_(uint32_t now) {
     struct sockaddr_storage source_addr;
     socklen_t addr_len = sizeof(source_addr);
 
-    auto sock = this->socket_->accept_loop_monitored((struct sockaddr *) &source_addr, &addr_len);
+    auto sock = this->socket_.accept_loop_monitored((struct sockaddr *) &source_addr, &addr_len);
     if (!sock)
       break;
 #ifdef USE_SOCKET_IPV4_ALLOW

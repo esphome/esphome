@@ -103,7 +103,7 @@ class Scheduler {
   // Move items from to_add_ into the main heap.
   // IMPORTANT: This method should only be called from the main thread (loop task).
   // Inlined: the fast path (nothing to add) is just an atomic load / empty check.
-  // The lock-free fast path uses to_add_count_ (atomic) or to_add_.empty()
+  // The lock-free fast path uses to_add_count_ or to_add_.empty()
   // (single-threaded). This is safe because the main loop is the only thread
   // that reads to_add_ without holding lock_; other threads may read it only
   // while holding the mutex (e.g. cancel_item_locked_).
@@ -292,7 +292,7 @@ class Scheduler {
   // iterate items_ and mark items removed under lock_, but never change the
   // vector's size or data pointer.
   inline bool ESPHOME_ALWAYS_INLINE HOT cleanup_() {
-    if (this->to_remove_empty_())
+    if (this->to_remove_.empty())
       return !this->items_.empty();
     return this->cleanup_slow_path_();
   }
@@ -374,9 +374,22 @@ class Scheduler {
   // IMPORTANT: Must not be inlined - called only for intervals, keeping it out of the hot path saves flash.
   uint32_t __attribute__((noinline)) calculate_interval_offset_(uint32_t delay);
 
+  // Logs recycles after the lock is released (defined in scheduler.cpp)
+  struct RecycleLog;
+
 #ifdef ESPHOME_DEBUG_SCHEDULER
-  // Helper for debug logging in set_timer_common_ - extracted to reduce code size
-  void debug_log_timer_(const SchedulerItem *item, uint32_t delay, uint64_t now);
+  // What set_timer_common_ records under the lock and logs once it is released (RP2's lock masks interrupts)
+  struct DebugTimerLog {
+    const LogString *source;  // nullptr for a defer() queue item, which gets no set_ line
+    uintptr_t static_name;    // the name's address for a STATIC_STRING name, else 0
+    size_t pool_size;         // before taking the item; 0 means a new one was allocated
+    char name[48];  // formatted under the lock: a name only has to outlive the item, which may be recycled by then
+  };
+  void debug_log_timer_(const DebugTimerLog &log, SchedulerItem::Type type, uint32_t delay, uint32_t offset);
+  // Logs the recycles recorded under the lock; call only after releasing it
+  void debug_log_recycled_();
+#else
+  void debug_log_recycled_() {}
 #endif /* ESPHOME_DEBUG_SCHEDULER */
 
 #ifndef ESPHOME_THREAD_SINGLE
@@ -386,7 +399,7 @@ class Scheduler {
   inline void ESPHOME_ALWAYS_INLINE HOT process_defer_queue_(uint32_t &now) {
     // Fast path: nothing to process, avoid lock entirely.
     // Worst case is a one-loop-iteration delay before newly deferred items are processed.
-    if (this->defer_empty_())
+    if (this->defer_count_.empty())
       return;
     this->process_defer_queue_slow_path_(now);
   }
@@ -492,56 +505,44 @@ class Scheduler {
   std::vector<SchedulerItem *> items_;
   std::vector<SchedulerItem *> to_add_;
 
-#ifndef ESPHOME_THREAD_SINGLE
-  // Fast-path counter for process_to_add() to skip taking the lock when there
-  // is nothing to add. std::atomic on ATOMICS; plain uint32_t on NO_ATOMICS
-  // (BK72xx — ARMv5TE single-core, lacks LDREX/STREX so std::atomic RMW would
-  // require libatomic). Reads use __atomic_load_n(__ATOMIC_RELAXED) on
-  // NO_ATOMICS — compiles to a plain LDR (aligned 32-bit load is naturally
-  // atomic on ARMv5TE) but expresses the concurrent-access intent in the C++
-  // memory model. Writes live behind *_locked_ helpers and must hold lock_.
-#ifdef ESPHOME_THREAD_MULTI_ATOMICS
-  std::atomic<uint32_t> to_add_count_{0};
+  /// Fast-path counter: read without the lock, written only while holding lock_. Since writers are
+  /// serialised by the lock, a relaxed load and store is enough on every platform, and needs no
+  /// read-modify-write instruction (BK72xx's ARMv5TE has none).
+  class LockedCounter {
+   public:
+    inline uint32_t ESPHOME_ALWAYS_INLINE load() const {
+#ifdef ESPHOME_THREAD_SINGLE
+      return this->value_;
 #else
-  uint32_t to_add_count_{0};
+      return __atomic_load_n(&this->value_, __ATOMIC_RELAXED);
 #endif
-#endif /* ESPHOME_THREAD_SINGLE */
+    }
+    inline bool ESPHOME_ALWAYS_INLINE empty() const { return this->load() == 0; }
+    inline void ESPHOME_ALWAYS_INLINE add_locked(uint32_t n) { this->store_(this->load() + n); }
+    inline void ESPHOME_ALWAYS_INLINE sub_locked(uint32_t n) { this->store_(this->load() - n); }
+    inline void ESPHOME_ALWAYS_INLINE clear_locked() { this->store_(0); }
 
-  // Fast-path helper for process_to_add() to decide if it can skip the lock.
+   protected:
+    inline void ESPHOME_ALWAYS_INLINE store_(uint32_t v) {
+#ifdef ESPHOME_THREAD_SINGLE
+      this->value_ = v;
+#else
+      __atomic_store_n(&this->value_, v, __ATOMIC_RELAXED);
+#endif
+    }
+    uint32_t value_{0};
+  };
+
+#ifndef ESPHOME_THREAD_SINGLE
+  // Lets process_to_add() skip the lock when nothing was added; single-threaded builds check to_add_ itself
+  LockedCounter to_add_count_;
+#endif
+
   bool to_add_empty_() const {
 #ifdef ESPHOME_THREAD_SINGLE
     return this->to_add_.empty();
-#elif defined(ESPHOME_THREAD_MULTI_ATOMICS)
-    return this->to_add_count_.load(std::memory_order_relaxed) == 0;
 #else
-  return __atomic_load_n(&this->to_add_count_, __ATOMIC_RELAXED) == 0;
-#endif
-  }
-
-  // Increment to_add_count_ (no-op on single-threaded platforms).
-  // On NO_ATOMICS the caller must hold lock_; both load and store go through
-  // __atomic_*_n with __ATOMIC_RELAXED to keep every access to the counter
-  // explicitly atomic in the C++ memory model (same ARMv5TE codegen as
-  // plain LDR+STR).
-  void to_add_count_increment_locked_() {
-#if defined(ESPHOME_THREAD_SINGLE)
-    // No counter needed — to_add_empty_() checks the vector directly
-#elif defined(ESPHOME_THREAD_MULTI_ATOMICS)
-    this->to_add_count_.fetch_add(1, std::memory_order_relaxed);
-#else
-  uint32_t v = __atomic_load_n(&this->to_add_count_, __ATOMIC_RELAXED);
-  __atomic_store_n(&this->to_add_count_, v + 1, __ATOMIC_RELAXED);
-#endif
-  }
-
-  // Reset to_add_count_ (no-op on single-threaded platforms)
-  void to_add_count_clear_locked_() {
-#if defined(ESPHOME_THREAD_SINGLE)
-    // No counter needed — to_add_empty_() checks the vector directly
-#elif defined(ESPHOME_THREAD_MULTI_ATOMICS)
-    this->to_add_count_.store(0, std::memory_order_relaxed);
-#else
-  __atomic_store_n(&this->to_add_count_, 0, __ATOMIC_RELAXED);
+    return this->to_add_count_.empty();
 #endif
   }
 
@@ -550,104 +551,11 @@ class Scheduler {
   // Using std::vector instead of std::deque avoids 512-byte chunked allocations
   // Drained by index each loop, so the processed items are erased at once
   std::vector<SchedulerItem *> defer_queue_;  // FIFO queue for defer() calls
+  LockedCounter defer_count_;                 // lets process_defer_queue_() skip the lock when empty
+#endif                                        /* ESPHOME_THREAD_SINGLE */
 
-  // Fast-path counter for process_defer_queue_() to skip lock when nothing to
-  // process. See to_add_count_ above for the NO_ATOMICS rationale.
-#ifdef ESPHOME_THREAD_MULTI_ATOMICS
-  std::atomic<uint32_t> defer_count_{0};
-#else
-  uint32_t defer_count_{0};
-#endif
-
-  bool defer_empty_() const {
-    // defer_queue_ only exists on multi-threaded platforms, so no ESPHOME_THREAD_SINGLE path
-#ifdef ESPHOME_THREAD_MULTI_ATOMICS
-    return this->defer_count_.load(std::memory_order_relaxed) == 0;
-#else
-    return __atomic_load_n(&this->defer_count_, __ATOMIC_RELAXED) == 0;
-#endif
-  }
-
-  void defer_count_increment_locked_() {
-#ifdef ESPHOME_THREAD_MULTI_ATOMICS
-    this->defer_count_.fetch_add(1, std::memory_order_relaxed);
-#else
-    uint32_t v = __atomic_load_n(&this->defer_count_, __ATOMIC_RELAXED);
-    __atomic_store_n(&this->defer_count_, v + 1, __ATOMIC_RELAXED);
-#endif
-  }
-
-  void defer_count_clear_locked_() {
-#ifdef ESPHOME_THREAD_MULTI_ATOMICS
-    this->defer_count_.store(0, std::memory_order_relaxed);
-#else
-    __atomic_store_n(&this->defer_count_, 0, __ATOMIC_RELAXED);
-#endif
-  }
-
-#endif /* ESPHOME_THREAD_SINGLE */
-
-  // Counter for items marked for removal. Incremented cross-thread in
-  // cancel_item_locked_(). See to_add_count_ above for the NO_ATOMICS
-  // rationale.
-#ifdef ESPHOME_THREAD_MULTI_ATOMICS
-  std::atomic<uint32_t> to_remove_{0};
-#else
-  uint32_t to_remove_{0};
-#endif
-
-  // Lock-free check if there are items to remove (for fast-path in cleanup_)
-  bool to_remove_empty_() const {
-#if defined(ESPHOME_THREAD_MULTI_ATOMICS)
-    return this->to_remove_.load(std::memory_order_relaxed) == 0;
-#elif defined(ESPHOME_THREAD_MULTI_NO_ATOMICS)
-    return __atomic_load_n(&this->to_remove_, __ATOMIC_RELAXED) == 0;
-#else
-  return this->to_remove_ == 0;
-#endif
-  }
-
-  void to_remove_add_locked_(uint32_t count) {
-#if defined(ESPHOME_THREAD_MULTI_ATOMICS)
-    this->to_remove_.fetch_add(count, std::memory_order_relaxed);
-#elif defined(ESPHOME_THREAD_MULTI_NO_ATOMICS)
-    uint32_t v = __atomic_load_n(&this->to_remove_, __ATOMIC_RELAXED);
-    __atomic_store_n(&this->to_remove_, v + count, __ATOMIC_RELAXED);
-#else
-  this->to_remove_ += count;
-#endif
-  }
-
-  void to_remove_decrement_locked_() {
-#if defined(ESPHOME_THREAD_MULTI_ATOMICS)
-    this->to_remove_.fetch_sub(1, std::memory_order_relaxed);
-#elif defined(ESPHOME_THREAD_MULTI_NO_ATOMICS)
-    uint32_t v = __atomic_load_n(&this->to_remove_, __ATOMIC_RELAXED);
-    __atomic_store_n(&this->to_remove_, v - 1, __ATOMIC_RELAXED);
-#else
-  this->to_remove_--;
-#endif
-  }
-
-  void to_remove_clear_locked_() {
-#if defined(ESPHOME_THREAD_MULTI_ATOMICS)
-    this->to_remove_.store(0, std::memory_order_relaxed);
-#elif defined(ESPHOME_THREAD_MULTI_NO_ATOMICS)
-    __atomic_store_n(&this->to_remove_, 0, __ATOMIC_RELAXED);
-#else
-  this->to_remove_ = 0;
-#endif
-  }
-
-  uint32_t to_remove_count_() const {
-#if defined(ESPHOME_THREAD_MULTI_ATOMICS)
-    return this->to_remove_.load(std::memory_order_relaxed);
-#elif defined(ESPHOME_THREAD_MULTI_NO_ATOMICS)
-    return __atomic_load_n(&this->to_remove_, __ATOMIC_RELAXED);
-#else
-  return this->to_remove_;
-#endif
-  }
+  // Items marked for removal; incremented cross-thread in cancel_item_locked_()
+  LockedCounter to_remove_;
 
   // Intrusive freelist threaded through SchedulerItem::next_free. Unbounded so it quiesces at the
   // app's concurrent-timer high-water mark; the previous fixed cap caused steady-state new/delete
@@ -656,10 +564,26 @@ class Scheduler {
 
 #ifdef ESPHOME_DEBUG_SCHEDULER
   size_t scheduler_item_pool_size_{0};
+  // Recycles not yet logged and the pool size after the last one. Only the main loop recycles, and it logs them
+  // after each locked region, so the pool grew by exactly the pending count.
+  size_t debug_recycled_pool_size_{0};
+  size_t debug_recycled_pending_{0};
   // Leak detection: tracks total live SchedulerItem allocations.
   // Invariant: debug_live_items_ == items_.size() + to_add_.size() + defer_queue_.size() + scheduler_item_pool_size_
   // Verified periodically in call() to catch leaks early.
   size_t debug_live_items_{0};
+
+  // Snapshot of items_ taken under the lock by the periodic dump in call(), logged after the lock is released
+  struct DumpEntry {
+    uint64_t next_execution;
+    uintptr_t name_key;
+    const LogString *type_str;
+    const LogString *source;
+    uint32_t interval;
+    NameType name_type;
+    bool cancelled;
+  };
+  std::vector<DumpEntry> debug_dump_entries_;
 
   // Verify the scheduler memory invariant: all allocated items are accounted for.
   // Returns true if no leak detected. Logs an error and asserts on failure.

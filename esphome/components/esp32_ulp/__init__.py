@@ -153,12 +153,10 @@ CONFIG_SCHEMA = cv.All(
                 cv.Length(min=1),
                 _validate_sources,
             ),
-            cv.Optional(CONF_WAKEUP_PERIOD): cv.All(
+            cv.Optional(CONF_WAKEUP_PERIOD): cv.time_period_range(
                 cv.positive_time_period_microseconds,
-                cv.Range(
-                    min=cv.TimePeriod(microseconds=1),
-                    max=cv.TimePeriod(microseconds=WAKEUP_PERIOD_MAX_US),
-                ),
+                min="1us",
+                max=cv.TimePeriod(microseconds=WAKEUP_PERIOD_MAX_US),
             ),
             cv.Optional(CONF_WAKEUP_SOURCES): cv.ensure_list(
                 cv.one_of(*WAKEUP_SOURCES, lower=True)
@@ -178,12 +176,11 @@ CONFIG_SCHEMA = cv.All(
 )
 
 
-def _final_validate(config: ConfigType) -> ConfigType:
+def _final_validate(config: ConfigType) -> None:
     if not CORE.using_toolchain_esp_idf:
         raise cv.Invalid("esp32_ulp requires the native ESP-IDF build")
     if get_backend() == BACKEND_RISCV:
         add_idf_install_target(RISCV_TOOLCHAIN_TARGET)
-    return config
 
 
 FINAL_VALIDATE_SCHEMA = _final_validate

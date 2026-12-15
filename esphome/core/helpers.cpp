@@ -54,6 +54,22 @@ __attribute__((noinline, cold)) void *callback_manager_grow(void *data, uint16_t
   return new_data;
 }
 
+__attribute__((noinline, cold)) void callback_block_append(CallbackBlockHeader *&block, const void *entry,
+                                                           size_t elem_size) {
+  const uint16_t size = block ? block->size : 0;
+  ESPHOME_DEBUG_ASSERT(size < UINT16_MAX);
+  auto *grown =
+      static_cast<CallbackBlockHeader *>(::operator new(sizeof(CallbackBlockHeader) + (size + 1) * elem_size));
+  auto *entries = reinterpret_cast<uint8_t *>(grown + 1);
+  if (block) {
+    __builtin_memcpy(entries, block + 1, size * elem_size);
+    ::operator delete(block);
+  }
+  __builtin_memcpy(entries + size * elem_size, entry, elem_size);
+  grown->size = size + 1;
+  block = grown;
+}
+
 static const uint16_t CRC16_A001_LE_LUT_L[] PROGMEM = {0x0000, 0xc0c1, 0xc181, 0x0140, 0xc301, 0x03c0, 0x0280, 0xc241,
                                                        0xc601, 0x06c0, 0x0780, 0xc741, 0x0500, 0xc5c1, 0xc481, 0x0440};
 static const uint16_t CRC16_A001_LE_LUT_H[] PROGMEM = {0x0000, 0xcc01, 0xd801, 0x1400, 0xf001, 0x3c00, 0x2800, 0xe401,

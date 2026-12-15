@@ -9,9 +9,6 @@ namespace esphome::a02yyuw {
 
 class A02yyuwComponent final : public sensor::Sensor, public Component, public uart::UARTDevice {
  public:
-  // Nothing really public.
-
-  // ========== INTERNAL METHODS ==========
   void loop() override;
   void dump_config() override;
 

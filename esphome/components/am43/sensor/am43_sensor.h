@@ -1,6 +1,7 @@
 #pragma once
 
 #include "esphome/core/component.h"
+#include "esphome/core/helpers.h"
 #include "esphome/components/ble_client/ble_client.h"
 #include "esphome/components/esp32_ble_tracker/esp32_ble_tracker.h"
 #include "esphome/components/sensor/sensor.h"
@@ -15,7 +16,7 @@ namespace esphome::am43 {
 namespace espbt = esphome::esp32_ble_tracker;
 
 class Am43 final : public esphome::ble_client::BLEClientNode, public PollingComponent {
-  SUB_SENSOR(battery)
+  SUB_SENSOR(battery_level)
   SUB_SENSOR(illuminance)
 
  public:
@@ -29,7 +30,8 @@ class Am43 final : public esphome::ble_client::BLEClientNode, public PollingComp
   void write_packet_(const Am43Packet &packet);
   // The AM43 often gets into a state where it spams loads of battery update
   // notifications. Here we will limit to no more than every 10s.
-  uint32_t last_battery_update_{0};
+  static constexpr uint32_t BATTERY_UPDATE_INTERVAL_MS = 10000;
+  RateLimiter<BATTERY_UPDATE_INTERVAL_MS> battery_update_;
   uint16_t char_handle_{0};
   uint8_t current_sensor_{0};
 };

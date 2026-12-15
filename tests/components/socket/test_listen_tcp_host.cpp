@@ -28,14 +28,14 @@ static uint16_t local_port(ListenSocket &sock) {
                                           : reinterpret_cast<struct sockaddr_in *>(&addr)->sin_port);
 }
 
-TEST(SocketIpListenTcp, ReturnsANonBlockingListener) {
-  auto sock = socket_ip_listen_tcp(0, 1, TAG);
-  ASSERT_NE(sock, nullptr);
-  EXPECT_NE(::fcntl(sock->get_fd(), F_GETFL, 0) & O_NONBLOCK, 0);
+TEST(SocketIpListenTcp, OpensANonBlockingListener) {
+  ListenSocket sock;
+  ASSERT_TRUE(socket_ip_listen_tcp(sock, 0, 1, TAG));
+  EXPECT_NE(::fcntl(sock.get_fd(), F_GETFL, 0) & O_NONBLOCK, 0);
   // macOS cannot read SO_ACCEPTCONN, so prove it listens with a loopback connect.
   struct sockaddr_storage addr{};
   socklen_t len = sizeof(addr);
-  ASSERT_EQ(sock->getsockname(reinterpret_cast<struct sockaddr *>(&addr), &len), 0);
+  ASSERT_EQ(sock.getsockname(reinterpret_cast<struct sockaddr *>(&addr), &len), 0);
   if (addr.ss_family == AF_INET6) {
     reinterpret_cast<struct sockaddr_in6 *>(&addr)->sin6_addr = in6addr_loopback;
   } else {
@@ -47,20 +47,21 @@ TEST(SocketIpListenTcp, ReturnsANonBlockingListener) {
   ::close(client);
 }
 
-TEST(SocketIpListenTcp, PortInUseFailsWithoutLeakingAndRetrySucceeds) {
-  auto first = socket_ip_listen_tcp(0, 1, TAG);
-  ASSERT_NE(first, nullptr);
-  const uint16_t port = local_port(*first);
+TEST(SocketIpListenTcp, PortInUseFailsClosedAndRetrySucceeds) {
+  ListenSocket first;
+  ASSERT_TRUE(socket_ip_listen_tcp(first, 0, 1, TAG));
+  const uint16_t port = local_port(first);
   const int free_fd = lowest_free_fd();
+  ListenSocket second;
   for (int i = 0; i < 5; i++) {
-    EXPECT_EQ(socket_ip_listen_tcp(port, 1, TAG), nullptr);
+    EXPECT_FALSE(socket_ip_listen_tcp(second, port, 1, TAG));
     // The failed socket is closed, which also drops its loop registration.
+    EXPECT_FALSE(second.is_open());
     EXPECT_EQ(lowest_free_fd(), free_fd);
   }
-  first.reset();
-  auto retry = socket_ip_listen_tcp(port, 1, TAG);
-  ASSERT_NE(retry, nullptr);
-  EXPECT_EQ(local_port(*retry), port);
+  first.close();
+  ASSERT_TRUE(socket_ip_listen_tcp(second, port, 1, TAG));
+  EXPECT_EQ(local_port(second), port);
 }
 
 }  // namespace esphome::socket::testing

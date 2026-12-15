@@ -59,7 +59,7 @@ class RTSPServer : public Component, public camera::CameraListener {
   void read_audio_();
 #endif
 
-  socket::ListenSocket *socket_{nullptr};
+  socket::ListenSocket socket_;  // closed until setup() opens it
   std::array<RTSPSession, MAX_RTSP_CONNECTIONS> sessions_{};
   FrameLaggards laggards_;
 #ifdef USE_SOCKET_IPV4_ALLOW

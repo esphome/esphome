@@ -8,6 +8,7 @@
 #include <string>
 #include "esphome/core/log.h"
 #include "esphome/core/application.h"
+#include "esphome/core/hal.h"
 #include "esphome/core/helpers.h"
 #ifdef USE_HOST
 #include "esphome/core/wake.h"
@@ -98,9 +99,11 @@ bool sockaddr_to_ipv4(const struct sockaddr *addr, uint32_t *out) {
 #if USE_NETWORK_IPV6
   if (addr->sa_family == AF_INET6) {
     // ::ffff:a.b.c.d; s6_addr is the portable byte view on every stack.
-    static constexpr uint8_t V4_MAPPED_PREFIX[12] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xFF};
+    static constexpr uint8_t V4_MAPPED_PREFIX[12] PROGMEM = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xFF};
     const uint8_t *bytes = reinterpret_cast<const struct sockaddr_in6 *>(addr)->sin6_addr.s6_addr;
-    if (memcmp(bytes, V4_MAPPED_PREFIX, sizeof(V4_MAPPED_PREFIX)) == 0) {
+    uint8_t prefix[sizeof(V4_MAPPED_PREFIX)];
+    progmem_memcpy(prefix, V4_MAPPED_PREFIX, sizeof(prefix));
+    if (memcmp(bytes, prefix, sizeof(prefix)) == 0) {
       memcpy(out, bytes + sizeof(V4_MAPPED_PREFIX), sizeof(*out));
       return true;
     }
@@ -493,33 +496,33 @@ socklen_t set_sockaddr_any(struct sockaddr *addr, socklen_t addrlen, uint16_t po
 #endif /* USE_NETWORK_IPV6 */
 }
 
-std::unique_ptr<ListenSocket> socket_ip_listen_tcp(uint16_t port, int backlog, const char *tag) {
-  auto sock = socket_ip_loop_monitored(SOCK_STREAM, 0);
-  if (sock == nullptr) {
-    ESP_LOGW(tag, "Socket %s, port %u: errno %d", LOG_STR_LITERAL("creation"), port, errno);
-    return nullptr;
-  }
-  int enable = 1;
-  if (sock->setsockopt(SOL_SOCKET, SO_REUSEADDR, &enable, sizeof(int)) != 0) {
-    ESP_LOGW(tag, "Socket %s, port %u: errno %d", LOG_STR_LITERAL("reuseaddr"), port, errno);  // not fatal
-  }
-  struct sockaddr_storage server;
-  const socklen_t sl = set_sockaddr_any((struct sockaddr *) &server, sizeof(server), port);
+bool socket_ip_listen_tcp(ListenSocket &sock, uint16_t port, int backlog, const char *tag) {
   const char *step;
-  if (sock->setblocking(false) != 0) {
-    step = LOG_STR_LITERAL("nonblocking");
-  } else if (sl == 0) {
-    step = LOG_STR_LITERAL("set sockaddr");
-  } else if (sock->bind((struct sockaddr *) &server, sl) != 0) {
-    step = LOG_STR_LITERAL("bind");
-  } else if (sock->listen(backlog) != 0) {
-    step = LOG_STR_LITERAL("listen");
+  if (!sock.open(IP_DOMAIN, SOCK_STREAM, 0, true)) {
+    step = LOG_STR_LITERAL("creation");
   } else {
-    return sock;
+    int enable = 1;
+    if (sock.setsockopt(SOL_SOCKET, SO_REUSEADDR, &enable, sizeof(int)) != 0) {
+      ESP_LOGW(tag, "Socket %s, port %u: errno %d", LOG_STR_LITERAL("reuseaddr"), port, errno);  // not fatal
+    }
+    struct sockaddr_storage server;
+    const socklen_t sl = set_sockaddr_any((struct sockaddr *) &server, sizeof(server), port);
+    if (sock.setblocking(false) != 0) {
+      step = LOG_STR_LITERAL("nonblocking");
+    } else if (sl == 0) {
+      step = LOG_STR_LITERAL("set sockaddr");
+    } else if (sock.bind((struct sockaddr *) &server, sl) != 0) {
+      step = LOG_STR_LITERAL("bind");
+    } else if (sock.listen(backlog) != 0) {
+      step = LOG_STR_LITERAL("listen");
+    } else {
+      return true;
+    }
   }
-  // Logged before the socket closes, which can overwrite errno
+  // Logged before close(), which can overwrite errno
   ESP_LOGW(tag, "Socket %s, port %u: errno %d", step, port, errno);
-  return nullptr;
+  sock.close();
+  return false;
 }
 }  // namespace esphome::socket
 #endif

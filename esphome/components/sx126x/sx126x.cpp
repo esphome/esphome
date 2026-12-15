@@ -75,7 +75,10 @@ void SX126x::apply_(const RadioEffects &effects) {
     for (auto *listener : this->listeners_) {
       listener->on_packet(packet, effects.rssi, effects.snr);
     }
-    this->packet_trigger_.trigger(packet, effects.rssi, effects.snr);
+#ifdef USE_SX126X_PACKET_TRIGGER
+    if (this->on_packet_ != nullptr)
+      this->on_packet_(packet, effects.rssi, effects.snr);
+#endif
     this->rx_dispatching_ = false;
   }
 }
@@ -169,7 +172,10 @@ SX126xError SX126x::transmit_packet(const uint8_t *data, size_t len) {
       App.feed_wdt();
     }
   }
-  if (result != SX126xError::SX126X_ERROR_NONE) {
+  // BUSY: another packet, being sent or waiting to be read, has the radio; not a fault
+  if (result == SX126xError::SX126X_ERROR_BUSY) {
+    ESP_LOGD(TAG, "Packet send failed: %s", LOG_STR_ARG(SX126xErrorStrings::get_log_str(result)));
+  } else if (result != SX126xError::SX126X_ERROR_NONE) {
     ESP_LOGW(TAG, "Packet send failed: %s", LOG_STR_ARG(SX126xErrorStrings::get_log_str(result)));
   }
   return result;
@@ -208,6 +214,8 @@ void SX126x::loop() {
   }
   this->apply_(this->radio_.poll(App.get_loop_component_start_time(), this->packet_));
 }
+
+float SX126x::get_rssi_instant() { return this->radio_.read_rssi_instant(App.get_loop_component_start_time()); }
 
 void SX126x::dump_config() {
   ESP_LOGCONFIG(TAG, "SX126x:\n  Ready for operation: %s",

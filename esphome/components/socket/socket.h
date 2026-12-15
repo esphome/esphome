@@ -110,6 +110,20 @@ inline bool Socket::ready() const {
   return socket_ready_fd(this->fd_, this->loop_monitored_);
 #endif
 }
+
+/// Whether the peer has acknowledged everything written to the socket. Also true when nothing on the socket can still
+/// be acknowledged (not TCP, listening, or the connection is gone), so true is not proof of delivery. False when it
+/// cannot be checked (no fast select or core locking, or the socket is not loop monitored), so a caller polling for it
+/// stops at its own limit.
+inline bool Socket::all_sent_acked() const {
+#if defined(USE_LWIP_FAST_SELECT) && defined(CONFIG_LWIP_TCPIP_CORE_LOCKING)
+  if (this->cached_sock_ != nullptr) {
+    LwIPLock lock;
+    return esphome_lwip_tcp_all_acked(this->cached_sock_);
+  }
+#endif
+  return false;
+}
 #endif
 
 /// Create a socket of the given domain, type and protocol.
@@ -176,9 +190,9 @@ inline std::unique_ptr<ListenSocket> socket_ip_loop_monitored(int type, int prot
   return socket_listen_loop_monitored(IP_DOMAIN, type, protocol);
 }
 
-/// Opens a non-blocking, loop-monitored TCP listener on the any address and port.
-/// A failed step is logged as "Socket <step>, port <port>: errno <n>" with tag, and nullptr is returned.
-std::unique_ptr<ListenSocket> socket_ip_listen_tcp(uint16_t port, int backlog, const char *tag);
+/// Opens sock as a non-blocking, loop-monitored TCP listener on the any address and port.
+/// A failed step is logged as "Socket <step>, port <port>: errno <n>" with tag; sock is closed and false returned.
+bool socket_ip_listen_tcp(ListenSocket &sock, uint16_t port, int backlog, const char *tag);
 
 /// Set a sockaddr to the specified address and port for the IP version used by socket_ip().
 /// @param addr Destination sockaddr structure

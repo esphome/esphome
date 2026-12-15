@@ -77,8 +77,7 @@ void ESPHomeOTAComponent::setup() {
     }
   }
 #endif
-  this->server_ = socket::socket_ip_listen_tcp(this->port_, 1, TAG).release();  // Only one client at a time
-  if (this->server_ == nullptr) {
+  if (!socket::socket_ip_listen_tcp(this->server_, this->port_, 1, TAG)) {  // Only one client at a time
     this->mark_failed(LOG_STR("listen socket failed"));
     return;
   }
@@ -88,7 +87,7 @@ void ESPHomeOTAComponent::setup() {
 #ifdef USE_LWIP_FAST_SELECT
   // Filter fast-select wakes to this listener only. If the sock lookup returns nullptr,
   // no wakes fire and loop() falls back to the self-disable safety net.
-  esphome_fast_select_set_ota_listener_sock(esphome_lwip_get_sock(this->server_->get_fd()));
+  esphome_fast_select_set_ota_listener_sock(esphome_lwip_get_sock(this->server_.get_fd()));
 #endif
 
 #ifdef USE_OTA_PARTITIONS
@@ -157,7 +156,7 @@ void ESPHomeOTAComponent::dump_config() {
 void ESPHomeOTAComponent::loop() {
   // Self-disable idle loop where a wake path re-enables on listener readiness
   // (fast-select, raw-TCP accept_fn_). Host BSD select doesn't, so stay enabled.
-  if (this->client_ == nullptr && !this->server_->ready()) {
+  if (this->client_ == nullptr && !this->server_.ready()) {
 #ifndef USE_HOST
     this->disable_loop();
 #endif
@@ -215,12 +214,12 @@ void ESPHomeOTAComponent::handle_handshake_() {
   /// negotiation, and authentication before entering the blocking data transfer phase.
 
   if (this->client_ == nullptr) {
-    // We already checked server_->ready() in loop(), so we can accept directly
+    // We already checked server_.ready() in loop(), so we can accept directly
     struct sockaddr_storage source_addr;
     socklen_t addr_len = sizeof(source_addr);
     int enable = 1;
 
-    this->client_ = this->server_->accept_loop_monitored((struct sockaddr *) &source_addr, &addr_len);
+    this->client_ = this->server_.accept_loop_monitored((struct sockaddr *) &source_addr, &addr_len);
     if (this->client_ == nullptr)
       return;
     int err = this->client_->setsockopt(IPPROTO_TCP, TCP_NODELAY, &enable, sizeof(int));
@@ -249,7 +248,7 @@ void ESPHomeOTAComponent::handle_handshake_() {
     return;
   }
   // Only unauthenticated handshakes reach here; the data phase blocks inside handle_data_
-  if (now - this->client_connect_time_ > OTA_HANDSHAKE_PREEMPT && this->server_->ready()) {
+  if (now - this->client_connect_time_ > OTA_HANDSHAKE_PREEMPT && this->server_.ready()) {
     ESP_LOGD(TAG, "Newer connection waiting");
     this->cleanup_connection_();
     return;
@@ -263,7 +262,9 @@ void ESPHomeOTAComponent::handle_handshake_() {
       }
 
       // Validate magic bytes
-      if (memcmp(this->handshake_buf_, MAGIC_BYTES, sizeof(MAGIC_BYTES)) != 0) {
+      uint8_t magic[sizeof(MAGIC_BYTES)];
+      progmem_memcpy(magic, MAGIC_BYTES, sizeof(MAGIC_BYTES));
+      if (memcmp(this->handshake_buf_, magic, sizeof(magic)) != 0) {
 #if ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_WARN
         char hex_buf[format_hex_pretty_size(HANDSHAKE_BUF_SIZE)];
         ESP_LOGW(TAG, "Magic bytes mismatch! %s",

@@ -259,6 +259,11 @@ class RadioHardware {
     if (addr == REG_FIFO_ADDR_PTR) {
       this->rx_pos_ = 0;
     }
+    // Its flags clear when 1 is written to them
+    if (addr == REG_IRQ_FLAGS_1) {
+      this->regs[addr] &= ~value;
+      return;
+    }
     // Writing FifoOverrun clears the flag and the FIFO
     if (addr == REG_IRQ_FLAGS2 && (value & FIFO_OVERRUN) != 0 && !this->lora()) {
       this->overrun = false;

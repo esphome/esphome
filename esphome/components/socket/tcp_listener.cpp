@@ -11,8 +11,7 @@
 namespace esphome::socket {
 
 void TcpListener::try_listen_(TcpClientLinkBase &link, uint8_t backlog) {
-  this->listen_ = socket_ip_listen_tcp(link.port(), backlog, this->tag_);
-  if (this->listen_ != nullptr) {
+  if (socket_ip_listen_tcp(this->listen_, link.port(), backlog, this->tag_)) {
     ESP_LOGI(this->tag_, "Listening on %u", link.port());
     return;
   }
@@ -20,12 +19,12 @@ void TcpListener::try_listen_(TcpClientLinkBase &link, uint8_t backlog) {
 }
 
 std::unique_ptr<Socket> TcpListener::accept(TcpClientLinkBase &link) {
-  if (this->listen_ == nullptr) {
+  if (!this->listen_.is_open()) {
     return nullptr;
   }
   struct sockaddr_storage peer{};
   socklen_t peer_len = sizeof(peer);
-  auto client = this->listen_->accept_loop_monitored(reinterpret_cast<struct sockaddr *>(&peer), &peer_len);
+  auto client = this->listen_.accept_loop_monitored(reinterpret_cast<struct sockaddr *>(&peer), &peer_len);
   if (client == nullptr) {
     // Out of sockets or memory, or a reset/signal on that connection: try again next loop. lwIP reports a
     // connection reset before it was accepted as ENOTCONN.
@@ -35,7 +34,7 @@ std::unique_ptr<Socket> TcpListener::accept(TcpClientLinkBase &link) {
     }
     // Rebuild the listener after the backoff instead of spinning on it.
     int err = errno;
-    this->listen_.reset();
+    this->listen_.close();
     ESP_LOGW(this->tag_, "Accept failed: %d", err);
     link.note_attempt();
     return nullptr;

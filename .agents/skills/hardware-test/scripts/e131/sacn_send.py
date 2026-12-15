@@ -13,8 +13,9 @@ SPEC is comma-separated key=value pairs (colour uses r:g:b):
   preview=1     set Preview_Data on every packet
   seq=0         first sequence number
   oos=N         after every N packets send one packet with sequence-5 in blue (out of sequence)
-  bad=count0|over   send malformed packets (blue): property count 0, or a count of 1+3*px
-                with only the start code and one pixel in the datagram
+  bad=count0|over|acn|acnlast   send malformed packets (blue): property count 0, or a count of 1+3*px
+                with only the start code and one pixel in the datagram; acn/acnlast: a full packet whose
+                12-byte ACN packet identifier has its first / last byte changed
   onoff=S       send for S seconds, pause S seconds, repeat
   vary=1        lower each full channel by frame % 32, so every frame changes the pixels (frame age on the device)
 Every source runs in its own thread; events are logged with wall-clock milliseconds.
@@ -30,15 +31,16 @@ import time
 
 PORT = 5568
 ACN_ID = b"ASC-E1.17\x00\x00\x00"
+BAD_ACN_IDS = {"acn": b"BSC-E1.17\x00\x00\x00", "acnlast": b"ASC-E1.17\x00\x00\x01"}
 
 
-def build(cid, name, prio, seq, options, uni, slots, count=None):
+def build(cid, name, prio, seq, options, uni, slots, count=None, acn=ACN_ID):
     """slots: DMX values after the start code. count: override property value count."""
     data = b"\x00" + bytes(slots)
     pcount = len(data) if count is None else count
     total = 125 + len(data)
     p = bytearray()
-    p += struct.pack(">HH", 0x0010, 0x0000) + ACN_ID
+    p += struct.pack(">HH", 0x0010, 0x0000) + acn
     p += struct.pack(">HI", 0x7000 | (total - 16), 4) + cid
     p += struct.pack(">HI", 0x7000 | (total - 38), 2) + name.encode()[:63].ljust(
         64, b"\x00"
@@ -76,7 +78,7 @@ def parse(spec, duration):
         "vary": d.get("vary", "0") == "1",
         "termgap": float(d.get("termgap", 0.005)),
     }
-    if d.keys() - r.keys() or r["bad"] not in (None, "count0", "over"):
+    if d.keys() - r.keys() or r["bad"] not in (None, "count0", "over", *BAD_ACN_IDS):
         sys.exit(f"bad SPEC {spec}")
     return r
 
@@ -148,6 +150,10 @@ def run_source(sock, host, s, t0, log, stats, done):
         elif s["bad"] == "over":
             pkt = build(
                 s["cid"], nm, prio, seq, opts, s["uni"], blue[:3], count=1 + 3 * s["px"]
+            )
+        elif s["bad"] in BAD_ACN_IDS:
+            pkt = build(
+                s["cid"], nm, prio, seq, opts, s["uni"], blue, acn=BAD_ACN_IDS[s["bad"]]
             )
         else:
             if s["vary"]:
