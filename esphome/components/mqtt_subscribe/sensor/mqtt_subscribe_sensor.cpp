@@ -11,8 +11,8 @@ ESPHOME_LOG_TAG(TAG, "mqtt_subscribe.sensor");
 void MQTTSubscribeSensor::setup() {
   mqtt::global_mqtt_client->subscribe(
       this->topic_,
-      [this](const std::string &topic, const std::string &payload) {
-        auto val = parse_number<float>(payload);
+      [this](StringRef topic, StringRef payload) {
+        auto val = parse_number<float>(payload.c_str());
         if (!val.has_value()) {
           ESP_LOGW(TAG, "Can't convert '%s' to number!", payload.c_str());
           this->publish_state(NAN);

@@ -1,0 +1,218 @@
+# ESP32-S3-BOX-3 voice config for fakeha.py: every voice_assistant trigger and running edge logged with millis,
+# start/stop/count buttons, idle_restarts number, an API socket send-side cut (vacut.hpp). Needs api_key_va in secrets.
+esphome:
+  name: ${name}
+  includes:
+    - vacut.hpp
+  on_boot:
+    - priority: -100
+      then:
+        - lambda: ESP_LOGI("vat", "BOOTMARK name=${name}");
+esp32:
+  board: esp32s3box
+  flash_size: 16MB
+  cpu_frequency: 240MHz
+  framework:
+    type: esp-idf
+psram:
+  mode: octal
+  speed: 80MHz
+logger:
+  hardware_uart: USB_SERIAL_JTAG
+  level: DEBUG
+  logs:
+    sensor: INFO
+    number: INFO
+    switch: INFO
+    button: INFO
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  power_save_mode: none
+api:
+  reboot_timeout: 0s
+  encryption:
+    key: !secret api_key_va
+ota:
+  - platform: esphome
+
+i2c:
+  - id: bsp_bus
+    scl: GPIO18
+    sda: GPIO8
+i2s_audio:
+  - id: i2s_audio_bus
+    i2s_lrclk_pin: GPIO45
+    i2s_bclk_pin: GPIO17
+    i2s_mclk_pin: GPIO2
+    full_duplex: true
+audio_adc:
+  - platform: es7210
+    id: es7210_adc
+    i2c_id: bsp_bus
+    bits_per_sample: 16bit
+    sample_rate: 16000
+audio_dac:
+  - platform: es8311
+    id: es8311_dac
+    i2c_id: bsp_bus
+    bits_per_sample: 16bit
+    sample_rate: 16000
+microphone:
+  - platform: i2s_audio
+    id: box_mic
+    i2s_audio_id: i2s_audio_bus
+    sample_rate: 16000
+    i2s_din_pin: GPIO16
+    bits_per_sample: 16bit
+    adc_type: external
+speaker:
+  - platform: i2s_audio
+    id: box_speaker
+    i2s_audio_id: i2s_audio_bus
+    i2s_dout_pin: GPIO15
+    dac_type: external
+    sample_rate: 16000
+    bits_per_sample: 16bit
+    channel: mono
+    audio_dac: es8311_dac
+    buffer_duration: 100ms
+switch:
+  - platform: gpio
+    pin: GPIO46
+    id: speaker_pa
+    name: Speaker PA
+    restore_mode: ALWAYS_ON
+
+media_source:
+  - platform: audio_http
+    id: ann_http
+    buffer_size: 50000
+media_player:
+  - platform: speaker_source
+    id: box_player
+    name: Player
+    volume_initial: 0.3
+    volume_max: 0.4
+    announcement_pipeline:
+      speaker: box_speaker
+      format: FLAC
+      num_channels: 1
+      sample_rate: 16000
+      sources:
+        - ann_http
+    on_state:
+      - lambda: |-
+          ESP_LOGI("vat", "MP state=%d t=%u", (int) id(box_player).state, (unsigned) millis());
+
+globals:
+  - id: idle_restarts
+    type: int
+    initial_value: "0"
+  - id: n_idle
+    type: int
+    initial_value: "0"
+  - id: n_error
+    type: int
+    initial_value: "0"
+  - id: n_end
+    type: int
+    initial_value: "0"
+  - id: n_start
+    type: int
+    initial_value: "0"
+  - id: was_running
+    type: bool
+    initial_value: "false"
+
+voice_assistant:
+  id: va
+  microphone: box_mic
+  media_player: box_player
+  noise_suppression_level: 0
+  auto_gain: 0dBFS
+  on_listening:
+    - lambda: ESP_LOGI("vat", "EV on_listening t=%u", (unsigned) millis());
+  on_start:
+    - lambda: |-
+        id(n_start)++;
+        ESP_LOGI("vat", "EV on_start n=%d t=%u", id(n_start), (unsigned) millis());
+  on_end:
+    - lambda: |-
+        id(n_end)++;
+        ESP_LOGI("vat", "EV on_end n=%d t=%u", id(n_end), (unsigned) millis());
+  on_error:
+    - lambda: |-
+        id(n_error)++;
+        ESP_LOGI("vat", "EV on_error n=%d code=%s t=%u", id(n_error), code.c_str(), (unsigned) millis());
+  on_tts_end:
+    - lambda: ESP_LOGI("vat", "EV on_tts_end t=%u", (unsigned) millis());
+  on_client_connected:
+    - lambda: ESP_LOGI("vat", "EV client_connected t=%u", (unsigned) millis());
+  on_client_disconnected:
+    - lambda: ESP_LOGI("vat", "EV client_disconnected t=%u", (unsigned) millis());
+  on_idle:
+    - lambda: |-
+        id(n_idle)++;
+        ESP_LOGI("vat", "EV on_idle n=%d restarts_left=%d cont=%d t=%u", id(n_idle), id(idle_restarts),
+                 (int) id(va).is_continuous(), (unsigned) millis());
+    - if:
+        condition:
+          lambda: return id(idle_restarts) > 0;
+        then:
+          - lambda: |-
+              id(idle_restarts)--;
+              ESP_LOGI("vat", "EV idle_restart left=%d t=%u", id(idle_restarts), (unsigned) millis());
+          - voice_assistant.start:
+
+interval:
+  - interval: 16ms
+    then:
+      - lambda: |-
+          bool r = id(va).is_running();
+          if (r != id(was_running)) {
+            id(was_running) = r;
+            ESP_LOGI("vat", "EDGE running=%d t=%u", (int) r, (unsigned) millis());
+          }
+
+button:
+  - platform: template
+    name: va_start
+    on_press:
+      - lambda: ESP_LOGI("vat", "CMD start t=%u", (unsigned) millis());
+      - voice_assistant.start:
+  - platform: template
+    name: va_start_cont
+    on_press:
+      - lambda: ESP_LOGI("vat", "CMD start_cont t=%u", (unsigned) millis());
+      - voice_assistant.start_continuous:
+  - platform: template
+    name: va_stop
+    on_press:
+      - lambda: ESP_LOGI("vat", "CMD stop t=%u", (unsigned) millis());
+      - voice_assistant.stop:
+  - platform: template
+    name: va_start_cut
+    on_press:
+      - lambda: ESP_LOGI("vat", "CMD start_cut t=%u", (unsigned) millis());
+      - voice_assistant.start:
+      - lambda: |-
+          if (vacut::cut_api_send() == 0)
+            ESP_LOGE("vat", "CUT shut down no API socket");
+  - platform: template
+    name: va_counts
+    on_press:
+      - lambda: |-
+          ESP_LOGI("vat", "COUNTS idle=%d error=%d end=%d start=%d restarts_left=%d running=%d t=%u", id(n_idle),
+                   id(n_error), id(n_end), id(n_start), id(idle_restarts), (int) id(va).is_running(),
+                   (unsigned) millis());
+number:
+  - platform: template
+    name: idle_restarts
+    min_value: 0
+    max_value: 10
+    step: 1
+    optimistic: true
+    initial_value: 0
+    on_value:
+      - lambda: id(idle_restarts) = (int) x;

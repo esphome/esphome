@@ -2,6 +2,7 @@
 #include "cdc_acm_uart_bridge.h"
 #include "esphome/core/application.h"
 #include "esphome/core/hal.h"
+#include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 
 #include <algorithm>
@@ -22,16 +23,8 @@ static constexpr uint32_t UART_RELOAD_SETTLE_MS = 20;
 // Above the default priority but below the USB/Wi-Fi system tasks.
 static constexpr UBaseType_t TASK_PRIORITY = 4;
 
-static bool should_log_now(uint32_t *last_ms, uint32_t interval_ms) {
-  uint32_t now = millis();
-  if ((now - *last_ms) >= interval_ms) {
-    *last_ms = now;
-    return true;
-  }
-  return false;
-}
-
-static bool ringbuf_send_with_retry(RingbufHandle_t ringbuf, const uint8_t *data, size_t len, uint32_t *log_ms) {
+static bool ringbuf_send_with_retry(RingbufHandle_t ringbuf, const uint8_t *data, size_t len,
+                                    RateLimiter<LOG_THROTTLE_MS> *tx_full_log) {
   if (len == 0) {
     return true;
   }
@@ -44,7 +37,7 @@ static bool ringbuf_send_with_retry(RingbufHandle_t ringbuf, const uint8_t *data
   while (offset < len) {
     size_t chunk = std::min(RINGBUF_RETRY_CHUNK_SIZE, len - offset);
     if (xRingbufferSend(ringbuf, data + offset, chunk, pdMS_TO_TICKS(1)) != pdTRUE) {
-      if (should_log_now(log_ms, LOG_THROTTLE_MS)) {
+      if (tx_full_log->allow(millis())) {
         ESP_LOGW(TAG, "USB TX buffer full; some data is lost");
       }
       return false;
@@ -342,9 +335,8 @@ void CDCACMUARTBridge::uart_rx_task_() {
   TaskHandle_t usb_tx_handle = this->usb_cdc_parent_->get_tx_task_handle();
   RingbufHandle_t usb_tx_ringbuf = this->usb_cdc_parent_->get_tx_ringbuf();
   uart_port_t uart_num = static_cast<uart_port_t>(this->uart_parent_->get_hw_serial_number());
-  // Back-dated so a problem within the first LOG_THROTTLE_MS of uptime still logs.
-  uint32_t tx_full_log_ms = millis() - LOG_THROTTLE_MS;
-  uint32_t err_log_ms = millis() - LOG_THROTTLE_MS;
+  RateLimiter<LOG_THROTTLE_MS> tx_full_log;
+  RateLimiter<LOG_THROTTLE_MS> err_log;
 
   uint8_t *data = this->uart_rx_buffer_.data();
   const size_t buf_size = this->uart_rx_buffer_.size();
@@ -365,7 +357,7 @@ void CDCACMUARTBridge::uart_rx_task_() {
     // Block until at least one byte is available from UART.
     int total_rx_size = uart_read_bytes(uart_num, data, 1, pdMS_TO_TICKS(UART_RX_WAIT_MS));
     if (total_rx_size < 0) {
-      if (should_log_now(&err_log_ms, LOG_THROTTLE_MS)) {
+      if (err_log.allow(millis())) {
         ESP_LOGE(TAG, "UART read failed: %d", total_rx_size);
       }
       vTaskDelay(pdMS_TO_TICKS(10));
@@ -383,7 +375,7 @@ void CDCACMUARTBridge::uart_rx_task_() {
     while (true) {
       int rx_data_size = uart_read_bytes(uart_num, data + total_rx_size, buf_size - total_rx_size, 0);
       if (rx_data_size < 0) {
-        if (should_log_now(&err_log_ms, LOG_THROTTLE_MS)) {
+        if (err_log.allow(millis())) {
           ESP_LOGE(TAG, "UART read failed: %d", rx_data_size);
         }
         break;
@@ -398,7 +390,7 @@ void CDCACMUARTBridge::uart_rx_task_() {
       }
     }
 
-    ringbuf_send_with_retry(usb_tx_ringbuf, data, total_rx_size, &tx_full_log_ms);
+    ringbuf_send_with_retry(usb_tx_ringbuf, data, total_rx_size, &tx_full_log);
 
     ESP_LOGV(TAG, "UART RX: waking up USB TX task");
     xTaskNotifyGive(usb_tx_handle);
@@ -411,9 +403,8 @@ void CDCACMUARTBridge::uart_tx_task_() {
   uint8_t *data_to_uart = this->uart_tx_buffer_.data();
   const size_t buf_size = this->uart_tx_buffer_.size();
   size_t rx_size;
-  // Back-dated so a problem within the first LOG_THROTTLE_MS of uptime still logs.
-  uint32_t err_log_ms = millis() - LOG_THROTTLE_MS;
-  uint32_t drop_log_ms = millis() - LOG_THROTTLE_MS;
+  RateLimiter<LOG_THROTTLE_MS> err_log;
+  RateLimiter<LOG_THROTTLE_MS> drop_log;
 
   // Released by setup() once both tasks exist.
   ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
@@ -423,7 +414,7 @@ void CDCACMUARTBridge::uart_tx_task_() {
     esp_err_t ret = usb_cdc_acm::ringbuf_read_bytes(usb_rx_ringbuf, data_to_uart, buf_size, &rx_size, portMAX_DELAY);
 
     if (ret != ESP_OK) {
-      if (should_log_now(&err_log_ms, LOG_THROTTLE_MS)) {
+      if (err_log.allow(millis())) {
         ESP_LOGE(TAG, "USB RX RingBuf read failed");
       }
       // Yield: this task runs above the main loop, so a persistent failure must not
@@ -437,7 +428,7 @@ void CDCACMUARTBridge::uart_tx_task_() {
     this->tx_busy_ = 1;
     if (this->paused_ != 0) {
       this->tx_busy_ = 0;
-      if (should_log_now(&drop_log_ms, LOG_THROTTLE_MS)) {
+      if (drop_log.allow(millis())) {
         ESP_LOGW(TAG, "Paused; dropping %zu bytes from host", rx_size);
       }
       continue;
@@ -449,7 +440,7 @@ void CDCACMUARTBridge::uart_tx_task_() {
     this->tx_busy_ = 0;
 
     if (xfer_size < 0) {
-      if (should_log_now(&err_log_ms, LOG_THROTTLE_MS)) {
+      if (err_log.allow(millis())) {
         ESP_LOGE(TAG, "UART write failed: %d", xfer_size);
       }
     } else if (static_cast<size_t>(xfer_size) != rx_size) {

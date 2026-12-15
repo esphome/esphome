@@ -63,13 +63,14 @@ void BLEService::do_create(BLEServer *server) {
 void BLEService::do_delete() {
   if (this->state_ == DELETING || this->state_ == DELETED)
     return;
-  this->state_ = DELETING;
   this->created_characteristic_count_ = 0;
   this->last_created_characteristic_ = nullptr;
   // Call all characteristics to delete
   for (auto *characteristic : this->characteristics_)
     characteristic->do_delete();
   this->stop_();
+  // After stop_(), which sets STOPPING: a second do_delete() must not call the stack again, which fails once BLE is off
+  this->state_ = DELETING;
   esp_err_t err = esp_ble_gatts_delete_service(this->handle_);
   if (err != ESP_OK) {
     ESP_LOGE(TAG, "esp_ble_gatts_delete_service failed: %d", err);
@@ -159,7 +160,8 @@ void BLEService::gatts_event_handler(esp_gatts_cb_event_t event, esp_gatt_if_t g
       break;
     }
     case ESP_GATTS_STOP_EVT: {
-      if (param->stop.service_handle == this->handle_) {
+      // A stop event that follows do_delete() must not undo DELETING
+      if (param->stop.service_handle == this->handle_ && this->state_ != DELETING) {
         this->state_ = STOPPED;
       }
       break;

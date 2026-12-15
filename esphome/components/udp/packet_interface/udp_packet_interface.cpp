@@ -45,12 +45,8 @@ bool UdpPacketInterface::accepts_from_(const sockaddr *source) const {
 }
 
 void UdpPacketInterface::warn_dropped_(const sockaddr *source) {
-  static constexpr uint32_t WARNING_INTERVAL_MS = 60000;
-  uint32_t now = App.get_loop_component_start_time();
-  if (this->drop_warned_ && now - this->last_drop_warning_ms_ < WARNING_INTERVAL_MS)
+  if (!this->drop_warning_.allow(App.get_loop_component_start_time()))
     return;
-  this->drop_warned_ = true;
-  this->last_drop_warning_ms_ = now;
   char from[socket::SOCKADDR_STR_LEN];
   socket::format_sockaddr_to(source, sizeof(sockaddr_storage), from);
   ESP_LOGW(TAG,

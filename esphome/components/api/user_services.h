@@ -19,13 +19,17 @@ class UserServiceDescriptor {
   /// Build the list-entities message; its strings may point into flash (PROGMEM).
   virtual ListEntitiesServicesResponse encode_list_service_response() = 0;
 
-  virtual bool execute_service(const ExecuteServiceRequest &req) = 0;
-#ifdef USE_API_USER_DEFINED_ACTION_RESPONSES
-  // Overload that accepts server-generated action_call_id (avoids client call_id collisions)
-  virtual bool execute_service(const ExecuteServiceRequest &req, uint32_t action_call_id) = 0;
-#endif
+  /// Caller has matched req.key. action_call_id is the server-generated id (avoids client call_id
+  /// collisions); it and return_response are 0/false without responses.
+  virtual bool execute_service(const ExecuteServiceRequest &req, uint32_t action_call_id, bool return_response) = 0;
 
+  uint32_t get_key() const { return this->key_; }
   bool is_internal() { return false; }
+
+ protected:
+  explicit UserServiceDescriptor(uint32_t key) : key_(key) {}
+
+  uint32_t key_;
 };
 
 template<typename T> T get_execute_arg_value(const ExecuteServiceArgument &arg);
@@ -55,7 +59,7 @@ class UserServiceStatic : public UserServiceDescriptor {
  public:
   UserServiceStatic(const char *const *strings, uint32_t key,
                     enums::SupportsResponseType supports_response = enums::SUPPORTS_RESPONSE_NONE)
-      : strings_(strings), key_(key), supports_response_(supports_response) {}
+      : UserServiceDescriptor(key), strings_(strings), supports_response_(supports_response) {}
 
  protected:
   ListEntitiesServicesResponse encode_list_service_response_(std::span<const enums::ServiceArgType> arg_types) const;
@@ -63,7 +67,6 @@ class UserServiceStatic : public UserServiceDescriptor {
   ProgmemStringRef str_(size_t idx) const;
 
   const char *const *strings_;  // PROGMEM pointer table, read with progmem_read_ptr()
-  uint32_t key_;
   enums::SupportsResponseType supports_response_;
 };
 
@@ -76,29 +79,12 @@ template<typename... Ts> class UserServiceBase : public UserServiceStatic {
     return this->encode_list_service_response_(arg_types);
   }
 
-  bool execute_service(const ExecuteServiceRequest &req) override {
-    if (req.key != this->key_)
-      return false;
+  bool execute_service(const ExecuteServiceRequest &req, uint32_t action_call_id, bool return_response) override {
     if (req.args.size() != sizeof...(Ts))
       return false;
-#ifdef USE_API_USER_DEFINED_ACTION_RESPONSES
-    this->execute_(req.args, req.call_id, req.return_response, std::make_index_sequence<sizeof...(Ts)>{});
-#else
-    this->execute_(req.args, 0, false, std::make_index_sequence<sizeof...(Ts)>{});
-#endif
+    this->execute_(req.args, action_call_id, return_response, std::make_index_sequence<sizeof...(Ts)>{});
     return true;
   }
-
-#ifdef USE_API_USER_DEFINED_ACTION_RESPONSES
-  bool execute_service(const ExecuteServiceRequest &req, uint32_t action_call_id) override {
-    if (req.key != this->key_)
-      return false;
-    if (req.args.size() != sizeof...(Ts))
-      return false;
-    this->execute_(req.args, action_call_id, req.return_response, std::make_index_sequence<sizeof...(Ts)>{});
-    return true;
-  }
-#endif
 
  protected:
   virtual void execute(uint32_t call_id, bool return_response, Ts... x) = 0;
@@ -113,9 +99,7 @@ template<typename... Ts> class UserServiceBase : public UserServiceStatic {
 template<typename... Ts> class UserServiceDynamic : public UserServiceDescriptor {
  public:
   UserServiceDynamic(std::string name, const std::array<std::string, sizeof...(Ts)> &arg_names)
-      : name_(std::move(name)), arg_names_(arg_names) {
-    this->key_ = fnv1_hash(this->name_.c_str());
-  }
+      : UserServiceDescriptor(fnv1_hash(name.c_str())), name_(std::move(name)), arg_names_(arg_names) {}
 
   ListEntitiesServicesResponse encode_list_service_response() override {
     ListEntitiesServicesResponse msg;
@@ -132,30 +116,12 @@ template<typename... Ts> class UserServiceDynamic : public UserServiceDescriptor
     return msg;
   }
 
-  bool execute_service(const ExecuteServiceRequest &req) override {
-    if (req.key != this->key_)
-      return false;
+  bool execute_service(const ExecuteServiceRequest &req, uint32_t action_call_id, bool return_response) override {
     if (req.args.size() != sizeof...(Ts))
       return false;
-#ifdef USE_API_USER_DEFINED_ACTION_RESPONSES
-    this->execute_(req.args, req.call_id, req.return_response, std::make_index_sequence<sizeof...(Ts)>{});
-#else
-    this->execute_(req.args, 0, false, std::make_index_sequence<sizeof...(Ts)>{});
-#endif
+    this->execute_(req.args, action_call_id, return_response, std::make_index_sequence<sizeof...(Ts)>{});
     return true;
   }
-
-#ifdef USE_API_USER_DEFINED_ACTION_RESPONSES
-  // Dynamic services don't support responses yet, but need to implement the interface
-  bool execute_service(const ExecuteServiceRequest &req, uint32_t action_call_id) override {
-    if (req.key != this->key_)
-      return false;
-    if (req.args.size() != sizeof...(Ts))
-      return false;
-    this->execute_(req.args, action_call_id, req.return_response, std::make_index_sequence<sizeof...(Ts)>{});
-    return true;
-  }
-#endif
 
  protected:
   virtual void execute(uint32_t call_id, bool return_response, Ts... x) = 0;
@@ -167,7 +133,6 @@ template<typename... Ts> class UserServiceDynamic : public UserServiceDescriptor
   // Heap-allocated strings for runtime-generated names
   std::string name_;
   std::array<std::string, sizeof...(Ts)> arg_names_;
-  uint32_t key_{0};
 };
 
 /// A YAML-defined action that calls the generated function Fn. Fn takes the call id first unless

@@ -45,9 +45,10 @@ async def to_code(config: ConfigType) -> None:
     var = cg.new_Pvariable(config[CONF_ID])
     await setup_bthome_mithermometer(var, config)
 
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_TEMPERATURE, var.set_temperature_sensor)
-    await sensors(CONF_HUMIDITY, var.set_humidity_sensor)
-    await sensors(CONF_BATTERY_LEVEL, var.set_battery_level_sensor)
-    await sensors(CONF_BATTERY_VOLTAGE, var.set_battery_voltage_sensor)
-    await sensors(CONF_SIGNAL_STRENGTH, var.set_signal_strength_sensor)
+    await sensor.sub_sensors(config, hub=var).each(
+        CONF_TEMPERATURE,
+        CONF_HUMIDITY,
+        CONF_BATTERY_LEVEL,
+        CONF_BATTERY_VOLTAGE,
+        CONF_SIGNAL_STRENGTH,
+    )

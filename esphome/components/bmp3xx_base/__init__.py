@@ -134,8 +134,8 @@ async def to_code_base(config: ConfigType) -> MockObj:
 
     cg.add(var.set_iir_filter_config(config[CONF_IIR_FILTER]))
     cg.add_optional(var.set_output_data_rate_config, config.get(CONF_DATA_RATE))
-    sensors = sensor.sub_sensors(config)
-    if await sensors(CONF_TEMPERATURE, var.set_temperature_sensor):
+    sensors = sensor.sub_sensors(config, hub=var)
+    if await sensors(CONF_TEMPERATURE):
         temperature_config = config[CONF_TEMPERATURE]
         cg.add(
             var.set_temperature_oversampling_config(
@@ -143,7 +143,7 @@ async def to_code_base(config: ConfigType) -> MockObj:
             )
         )
 
-    if await sensors(CONF_PRESSURE, var.set_pressure_sensor):
+    if await sensors(CONF_PRESSURE):
         pressure_config = config[CONF_PRESSURE]
         cg.add(var.set_pressure_oversampling_config(pressure_config[CONF_OVERSAMPLING]))
 

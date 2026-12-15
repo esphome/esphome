@@ -1,3 +1,4 @@
+from dataclasses import dataclass
 from ipaddress import IPv4Address
 import logging
 import math
@@ -75,6 +76,7 @@ from esphome.core import (
     CoroPriority,
     EsphomeError,
     HexInt,
+    core_data_accessor,
     coroutine_with_priority,
 )
 import esphome.final_validate as fv
@@ -171,6 +173,7 @@ DEFAULT_REBOOT_TIMEOUT = "15min"
 # Similar to AP timeout, but reduced to allow repetitive enrollment attempts
 # in the case of failure. Does not affect AP or scanning.
 DEFAULT_DPP_TIMEOUT = "1min"
+DEFAULT_DPP_CHANNEL = 6
 
 wifi_ns = cg.esphome_ns.namespace("wifi")
 EAPAuth = wifi_ns.struct("EAPAuth")
@@ -181,6 +184,9 @@ WiFiPowerSaveMode = wifi_ns.enum("WiFiPowerSaveMode")
 WIFI_POWER_SAVE_MODES = WiFiPowerSaveMode.options(
     "NONE", "LIGHT", "HIGH", prefix="WIFI_POWER_SAVE_"
 )
+
+# Variants whose soc_caps.h defines SOC_WIFI_SUPPORT_5G
+WIFI_5GHZ_VARIANTS = [const.VARIANT_ESP32C5]
 
 WiFiBandMode = cg.global_ns.enum("wifi_band_mode_t")
 WIFI_BAND_MODES = {
@@ -326,9 +332,8 @@ DPP_SCHEMA = cv.Schema(
     {
         cv.Optional(CONF_PRIVATE_KEY): cv.sensitive(_validate_dpp_private_key),
         cv.Optional(CONF_DEVICE_INFO): _validate_dpp_device_info,
-        cv.Optional(CONF_CHANNELS, default=[6]): cv.ensure_list(
-            cv.int_range(min=1, max=14)
-        ),
+        # Default: the AP's channel, else DEFAULT_DPP_CHANNEL
+        cv.Optional(CONF_CHANNELS): cv.ensure_list(cv.int_range(min=1, max=14)),
         cv.Optional(
             CONF_TIMEOUT, default=DEFAULT_DPP_TIMEOUT
         ): cv.positive_time_period_milliseconds,
@@ -427,6 +432,27 @@ def _validate_min_auth_mode(value: str) -> str:
     if value == "WPA3" and CORE.is_esp8266:
         raise cv.Invalid("ESP8266 does not support WPA3; use WPA or WPA2 instead")
     return value
+
+
+_VALIDATE_POWER_SAVE_MODE = cv.enum(WIFI_POWER_SAVE_MODES, upper=True)
+_POWER_SAVE_MODE_DEFAULTS = {
+    Platform.ESP8266: "none",
+    Platform.ESP32: "light",
+    Platform.RP2: "light",
+    Platform.BK72XX: "none",
+    Platform.RTL87XX: "none",
+    Platform.LN882X: "none",
+}
+
+
+def _apply_power_save_mode_default(config: ConfigType) -> ConfigType:
+    """Apply the platform default for power_save_mode, noting whether the user set it."""
+    _get_data().power_save_mode_set = CONF_POWER_SAVE_MODE in config
+    if CONF_POWER_SAVE_MODE not in config and (
+        default := _POWER_SAVE_MODE_DEFAULTS.get(CORE.target_platform)
+    ):
+        config[CONF_POWER_SAVE_MODE] = _VALIDATE_POWER_SAVE_MODE(default)
+    return config
 
 
 def _apply_min_auth_mode_default(config):
@@ -568,6 +594,40 @@ FINAL_VALIDATE_SCHEMA = cv.All(
 )
 
 
+def _match_dpp_and_ap_channels(config: ConfigType) -> ConfigType:
+    """Listening for DPP takes the radio off every other channel, so next to an access point
+    it listens on the access point's channel only."""
+    if (dpp := config.get(CONF_DPP)) is None:
+        return config
+    channels = dpp.get(CONF_CHANNELS)
+    if (ap := config.get(CONF_AP)) is None:
+        if channels is not None:
+            return config
+        ap_channel = None
+    else:
+        if str(config.get(CONF_BAND_MODE)) == "5GHZ":
+            # The AP moves to a 5 GHz channel, while DPP listens on 2.4 GHz channels only
+            raise cv.Invalid(
+                "DPP cannot run next to an access point in 5 GHz only mode. Set 'band_mode' to "
+                "'AUTO' or '2.4GHZ', or remove 'ap:' or 'dpp:'",
+                path=[CONF_DPP],
+            )
+        ap_channel = ap.get(CONF_CHANNEL)
+    if channels is None:
+        channels = [ap_channel or DEFAULT_DPP_CHANNEL]
+    elif len(channels) != 1 or ap_channel not in (None, channels[0]):
+        raise cv.Invalid(
+            "With 'ap:', DPP can only listen on the access point's channel. Set 'dpp: channels:' "
+            "to one channel and 'ap: channel:' to the same channel, or remove one of them",
+            path=[CONF_DPP, CONF_CHANNELS],
+        )
+    config = config.copy()
+    config[CONF_DPP] = {**dpp, CONF_CHANNELS: channels}
+    if ap is not None and ap_channel is None:
+        config[CONF_AP] = {**ap, CONF_CHANNEL: channels[0]}
+    return config
+
+
 def _validate(config: ConfigType) -> ConfigType:
     if CONF_SSID in config:
         # Automatically move single network to 'networks' section
@@ -706,15 +766,7 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(
                 CONF_REBOOT_TIMEOUT, default=DEFAULT_REBOOT_TIMEOUT
             ): cv.positive_time_period_milliseconds,
-            cv.SplitDefault(
-                CONF_POWER_SAVE_MODE,
-                esp8266="none",
-                esp32="light",
-                rp2="light",
-                bk72xx="none",
-                rtl87xx="none",
-                ln882x="none",
-            ): cv.enum(WIFI_POWER_SAVE_MODES, upper=True),
+            cv.Optional(CONF_POWER_SAVE_MODE): _VALIDATE_POWER_SAVE_MODE,
             cv.Optional(CONF_FAST_CONNECT, default=False): _fast_connect_schema,
             cv.Optional(CONF_LEASE_CACHE, default=False): _lease_cache_schema,
             cv.Optional(CONF_USE_ADDRESS): cv.string_strict,
@@ -739,7 +791,7 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_BAND_MODE): cv.All(
                 cv.enum(WIFI_BAND_MODES, upper=True),
                 cv.only_on_esp32,
-                only_on_variant(supported=[const.VARIANT_ESP32C5]),
+                only_on_variant(supported=WIFI_5GHZ_VARIANTS),
             ),
             cv.Optional(CONF_PHY_MODE): cv.All(
                 cv.enum(WIFI_8266_PHY_MODES, upper=True),
@@ -769,7 +821,9 @@ CONFIG_SCHEMA = cv.All(
         hint="With 'networks', put 'hidden' inside the network entry",
     ),
     _apply_min_auth_mode_default,
+    _apply_power_save_mode_default,
     _validate,
+    _match_dpp_and_ap_channels,
     _report_provisioning_credentials,
 )
 
@@ -980,11 +1034,13 @@ async def to_code(config):
         cg.add(var.set_reboot_timeout(reboot_timeout))
     if (power_save_mode := config[CONF_POWER_SAVE_MODE]) != "NONE":
         if reasons := CORE.data.get(POWER_SAVE_OFF_REASONS_KEY):
-            _LOGGER.warning(
-                "power_save_mode %s is not applied: %s",
-                power_save_mode,
-                "; ".join(reasons),
-            )
+            # The platform default is dropped silently; only a mode the user chose warns
+            if _get_data().power_save_mode_set:
+                _LOGGER.warning(
+                    "power_save_mode %s is not applied: %s",
+                    power_save_mode,
+                    "; ".join(reasons),
+                )
         else:
             cg.add(var.set_power_save_mode(power_save_mode))
     # From here on force_power_save_off() can no longer take effect
@@ -1182,6 +1238,16 @@ RUNTIME_POWER_SAVE_KEY = "wifi_runtime_power_save"
 POWER_SAVE_OFF_REASONS_KEY = "wifi_power_save_off_reasons"
 POWER_SAVE_APPLIED_KEY = "wifi_power_save_applied"
 RUNTIME_ROAMING_SUPPRESSION_KEY = "wifi_runtime_roaming_suppression"
+
+
+@dataclass
+class WifiData:
+    power_save_mode_set: bool = False
+
+
+_get_data = core_data_accessor(DOMAIN, WifiData)
+
+
 # Keys for listener counts
 IP_STATE_LISTENERS_KEY = "wifi_ip_state_listeners"
 SCAN_RESULTS_LISTENERS_KEY = "wifi_scan_results_listeners"
@@ -1240,6 +1306,17 @@ def force_power_save_off(reason: str) -> None:
         reasons.append(reason)
 
 
+def request_long_range() -> None:
+    """Add Espressif Long Range to the ESP32 station protocols, set before the driver starts."""
+    cg.add_define("USE_WIFI_LONG_RANGE")
+
+
+def station_band_is_2ghz_only() -> bool:
+    """Return whether wifi is configured with band_mode 2.4GHZ; for final validation."""
+    wifi_config = fv.full_config.get().get(DOMAIN)
+    return wifi_config is not None and wifi_config.get(CONF_BAND_MODE) == "2.4GHZ"
+
+
 def enable_runtime_power_save_control():
     """Enable runtime WiFi power save control.
 
@@ -1258,8 +1335,8 @@ def enable_runtime_roaming_suppression() -> None:
 
     Components that are disrupted by the radio briefly going off-channel during a
     roaming scan (e.g., audio playback) should call this function during their code
-    generation. This enables the request_roaming_suppression() and
-    release_roaming_suppression() APIs, which pause periodic roaming scans while active.
+    generation. This enables set_roaming_suppressed() and its request_roaming_suppression()
+    and release_roaming_suppression() wrappers, which pause periodic roaming scans while active.
 
     Only supported on ESP32.
     """

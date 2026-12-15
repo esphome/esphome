@@ -7,27 +7,10 @@
 #ifdef USE_ESP8266
 #include <pgmspace.h>
 #endif
-#ifdef USE_ESP32
-#include <esp_chip_info.h>
-#include <esp_ota_ops.h>
-#include <esp_bootloader_desc.h>
-#include <esp_flash.h>
-#if __has_include(<esp_flash_chips/spi_flash_chip_generic.h>)
-#include <esp_flash_chips/spi_flash_chip_generic.h>  // ESP-IDF 6
-#include <esp_flash_chips/spi_flash_chip_mxic.h>
-#else
-#include <spi_flash_chip_generic.h>
-#include <spi_flash_chip_mxic.h>
-#endif
-// Vendor flash drivers linked next to the generic one; sdkconfig defines each as 1 or not at all
-#define ESPHOME_FLASH_VENDOR_DRIVERS \
-  (CONFIG_SPI_FLASH_SUPPORT_ISSI_CHIP + CONFIG_SPI_FLASH_SUPPORT_MXIC_CHIP + CONFIG_SPI_FLASH_SUPPORT_GD_CHIP + \
-   CONFIG_SPI_FLASH_SUPPORT_WINBOND_CHIP + CONFIG_SPI_FLASH_SUPPORT_BOYA_CHIP + CONFIG_SPI_FLASH_SUPPORT_TH_CHIP + \
-   CONFIG_SPI_FLASH_SUPPORT_MXIC_OPI_CHIP)
-#endif
 #include "esphome/core/version.h"
 #include "esphome/core/hal.h"
 #include <algorithm>
+#include <bitset>
 #include <ranges>
 
 #ifdef USE_STATUS_LED
@@ -140,14 +123,7 @@ void Application::setup() {
   clear_setup_priority_overrides();
 #endif
 
-#if defined(USE_ESP32) || defined(USE_LIBRETINY)
-  // Save main loop task handle for wake_loop_*() / fast select FreeRTOS notifications.
-  esphome_main_task_handle = xTaskGetCurrentTaskHandle();
-#endif
-#ifdef USE_HOST
-  // Set up wake socket for waking main loop from tasks (host platform select() loop).
   wake_setup();
-#endif
 
   // Ensure all active looping components are in LOOP state.
   // Components after the last blocking component only got one call() during setup
@@ -168,70 +144,8 @@ void Application::process_dump_config_() {
     ESP_LOGI(TAG, "Project " ESPHOME_PROJECT_NAME " version " ESPHOME_PROJECT_VERSION);
 #endif
 #ifdef USE_ESP32
-    esp_chip_info_t chip_info;
-    esp_chip_info(&chip_info);
-    ESP_LOGI(TAG, "ESP32 Chip: %s rev%d.%d, %d core(s)", ESPHOME_VARIANT, chip_info.revision / 100,
-             chip_info.revision % 100, chip_info.cores);
-    [[maybe_unused]] static const char *const ESP32_ADVANCED_PATH = "under esp32 > framework > advanced";
-#if ESPHOME_FLASH_VENDOR_DRIVERS > 0
-    {
-      // Only the driver in use earns its IRAM; with several linked at least one is idle
-      const spi_flash_chip_t *flash_driver = esp_flash_default_chip->chip_drv;
-#if ESPHOME_FLASH_VENDOR_DRIVERS > 1
-      constexpr bool idle_driver = true;
-#else
-      const bool idle_driver = flash_driver == &esp_flash_chip_generic;
+    esp32::log_boot_hints();
 #endif
-      if (idle_driver) {
-        const char *value = flash_driver->name;
-#ifdef CONFIG_SPI_FLASH_SUPPORT_MXIC_OPI_CHIP
-        if (flash_driver == &esp_flash_chip_mxic_opi)
-          value = "mxic_opi";
-#endif
-        ESP_LOGW(TAG, "Set flash_chip: %s %s to save IRAM", value, ESP32_ADVANCED_PATH);
-      }
-    }
-#endif
-#if defined(USE_ESP32_VARIANT_ESP32) && !defined(USE_ESP32_MIN_CHIP_REVISION_SET)
-    {
-      // Suggest optimization for chips that don't need the PSRAM cache workaround
-      if (chip_info.revision >= 300) {
-#ifdef USE_PSRAM
-        ESP_LOGW(TAG, "Chip rev >= 3.0 detected. Set minimum_chip_revision: \"%d.%d\" %s to save ~10KB IRAM",
-                 chip_info.revision / 100, chip_info.revision % 100, ESP32_ADVANCED_PATH);
-#else
-        ESP_LOGW(TAG, "Chip rev >= 3.0 detected. Set minimum_chip_revision: \"%d.%d\" %s to reduce binary size",
-                 chip_info.revision / 100, chip_info.revision % 100, ESP32_ADVANCED_PATH);
-#endif
-      }
-    }
-#endif
-    {
-      // esp_bootloader_desc_t is available in ESP-IDF >= 5.2; if readable the bootloader is modern.
-      //
-      // Design decision: We intentionally do NOT mention sram1_as_iram when the bootloader is too old.
-      // Enabling sram1_as_iram with an old bootloader causes a hard brick (device fails to boot,
-      // requires USB reflash to recover). Users don't always read warnings carefully, so we only
-      // suggest the option once we've confirmed the bootloader can handle it. In practice this
-      // means a user with an old bootloader may need to flash twice: once via USB to update the
-      // bootloader (they'll see the suggestion on next boot), then OTA with sram1_as_iram: true.
-      // Two flashes is a better outcome than a bricked device.
-      esp_bootloader_desc_t boot_desc;
-      if (esp_ota_get_bootloader_description(nullptr, &boot_desc) != ESP_OK) {
-#ifdef USE_ESP32_VARIANT_ESP32
-        ESP_LOGW(TAG, "Bootloader too old for OTA rollback and SRAM1 as IRAM (+40KB). "
-                      "Flash via USB once to update the bootloader");
-#else
-        ESP_LOGW(TAG, "Bootloader too old for OTA rollback. Flash via USB once to update the bootloader");
-#endif
-      }
-#if defined(USE_ESP32_VARIANT_ESP32) && !defined(USE_ESP32_SRAM1_AS_IRAM)
-      else {
-        ESP_LOGW(TAG, "Bootloader supports SRAM1 as IRAM (+40KB). Set sram1_as_iram: true %s", ESP32_ADVANCED_PATH);
-      }
-#endif
-    }
-#endif  // USE_ESP32
   }
 
   this->components_[this->dump_config_at_]->call_dump_config_();
@@ -345,94 +259,51 @@ void Application::run_powerdown_hooks() {
 }
 
 void Application::teardown_components(uint32_t timeout_ms) {
-  uint32_t start_time = MillisInternal::get();
+  const uint32_t start_time = MillisInternal::get();
+  const size_t num_components = this->components_.size();
 
-  // Use a StaticVector instead of std::vector to avoid heap allocation
-  // since we know the actual size at compile time
-  StaticVector<Component *, ESPHOME_COMPONENT_COUNT> pending_components;
-
-  // Copy all components in reverse order
-  // Reverse order matches the behavior of run_safe_shutdown_hooks() above and ensures
-  // components are torn down in the opposite order of their setup_priority (which is
-  // used to sort components during Application::setup())
-  size_t num_components = this->components_.size();
-  for (size_t i = 0; i < num_components; ++i) {
-    pending_components[i] = this->components_[num_components - 1 - i];
-  }
+  // Teardown algorithm
+  // ==================
+  // Each pass calls teardown() on every pending component, in reverse setup order (the opposite of the
+  // setup_priority order Application::setup() sorted them into), matching run_safe_shutdown_hooks() above.
+  // A component that returns true is done and its bit is cleared, so later passes skip it; one that returns
+  // false is called again on the next pass, after a 1 ms delay for its I/O. Passes repeat until every
+  // component is done or timeout_ms runs out.
+  //
+  // components_ does not change after setup, so one bit per component index tracks what is pending. This
+  // keeps the stack small while the teardown() callbacks run on top of it: a copy of the pointer list
+  // would cost 4 bytes per component.
+  //
+  // Example with 4 components A, B, C, D in setup order (each pass goes D, C, B, A):
+  //   Pass 1: D needs more time, C done, B needs more time, A done   pending: B, D
+  //   Pass 2: D done, B needs more time                              pending: B
+  //   Pass 3: B done                                                 pending: none
+  std::bitset<ESPHOME_COMPONENT_COUNT> pending;
+  pending.set();
 
   uint32_t now = start_time;
   size_t pending_count = num_components;
-
-  // Teardown Algorithm
-  // ==================
-  // We iterate through pending components, calling teardown() on each.
-  // Components that return false (need more time) are copied forward
-  // in the array. Components that return true (finished) are skipped.
-  //
-  // The compaction happens in-place during iteration:
-  //   - still_pending tracks the write position (where to put next pending component)
-  //   - i tracks the read position (which component we're testing)
-  //   - When teardown() returns false, we copy component[i] to component[still_pending]
-  //   - When teardown() returns true, we just skip it (don't increment still_pending)
-  //
-  // Example with 4 components where B can teardown immediately:
-  //
-  // Start:
-  //   pending_components: [A, B, C, D]
-  //   pending_count: 4    ^----------^
-  //
-  // Iteration 1:
-  //   i=0: A needs more time → keep at pos 0 (no copy needed)
-  //   i=1: B finished → skip
-  //   i=2: C needs more time → copy to pos 1
-  //   i=3: D needs more time → copy to pos 2
-  //
-  // After iteration 1:
-  //   pending_components: [A, C, D | D]
-  //   pending_count: 3    ^--------^
-  //
-  // Iteration 2:
-  //   i=0: A finished → skip
-  //   i=1: C needs more time → copy to pos 0
-  //   i=2: D finished → skip
-  //
-  // After iteration 2:
-  //   pending_components: [C | C, D, D]  (positions 1-3 have old values)
-  //   pending_count: 1    ^--^
-
   while (pending_count > 0 && (now - start_time) < timeout_ms) {
-    // Feed watchdog during teardown to prevent triggering
     this->feed_wdt_with_time(now);
 
-    // Process components and compact the array, keeping only those still pending
-    size_t still_pending = 0;
-    for (size_t i = 0; i < pending_count; ++i) {
-      if (!pending_components[i]->teardown()) {
-        // Component still needs time, copy it forward
-        if (still_pending != i) {
-          pending_components[still_pending] = pending_components[i];
-        }
-        ++still_pending;
+    for (size_t i = num_components; i-- > 0;) {
+      if (pending[i] && this->components_[i]->teardown()) {
+        pending[i] = false;
+        --pending_count;
       }
-      // Component finished teardown, skip it (don't increment still_pending)
     }
-    pending_count = still_pending;
 
-    // Give some time for I/O operations if components are still pending
     if (pending_count > 0) {
       esphome::internal::wakeable_delay(1);
     }
-
-    // Update time for next iteration
     now = MillisInternal::get();
   }
 
-  if (pending_count > 0) {
-    // Note: At this point, connections are either disconnected or in a bad state,
-    // so this warning will only appear via serial rather than being transmitted to clients
-    for (size_t i = 0; i < pending_count; ++i) {
+  // Connections are down by now, so these warnings only reach the serial log.
+  for (size_t i = num_components; i-- > 0;) {
+    if (pending[i]) {
       ESP_LOGW(TAG, "%s did not complete teardown within %" PRIu32 " ms",
-               LOG_STR_ARG(pending_components[i]->get_component_log_str()), timeout_ms);
+               LOG_STR_ARG(this->components_[i]->get_component_log_str()), timeout_ms);
     }
   }
 }

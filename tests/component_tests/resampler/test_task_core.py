@@ -21,7 +21,8 @@ def test_invalid_task_core(core: int, set_core_config: SetCoreConfigCallable) ->
 
 @pytest.mark.parametrize("core", [-1, 0, 1])
 @pytest.mark.parametrize(
-    ("variant", "unicore"), [("ESP32S3", "n"), ("ESP32S3", "y"), ("ESP32C3", "n")]
+    ("variant", "unicore"),
+    [("ESP32S3", "n"), ("ESP32S3", "y"), ("ESP32S3", "Y"), ("ESP32C3", "n")],
 )
 def test_task_core_final_validation(
     core: int,
@@ -49,7 +50,7 @@ def test_task_core_final_validation(
         lambda *args, **kwargs: lambda config: config,
     )
     config = resampler.CONFIG_SCHEMA({"output_speaker": "output", "task_core": core})
-    if core == 1 and (variant == "ESP32C3" or unicore == "y"):
+    if core == 1 and (variant == "ESP32C3" or unicore.lower() == "y"):
         with pytest.raises(cv.Invalid, match="only available|dual-core"):
             resampler.FINAL_VALIDATE_SCHEMA(config)
     else:

@@ -113,7 +113,7 @@ namespace {
 struct CapturedFrame {
   const char *label;
   uint8_t bytes[16];
-  uint8_t temperature;
+  float temperature;
   bool turn_on;
   climate::ClimateMode mode;
   climate::ClimateFanMode fan_mode;
@@ -240,13 +240,12 @@ constexpr CapturedFrame CAPTURED_FRAMES[] = {
 TEST(FujitsuGeneralCaptureTest, DecodesEveryCapturedFrame) {
   for (const auto &frame : CAPTURED_FRAMES) {
     SCOPED_TRACE(frame.label);
-    // Read through the component's own nibble helper and field indices, so this also fails if the
-    // frame layout the header records ever stops matching what on_receive() reads.
-    EXPECT_EQ(get_nibble(frame.bytes, FUJITSU_GENERAL_TEMPERATURE_NIBBLE) + FUJITSU_GENERAL_TEMP_MIN,
-              frame.temperature);
+    // Read through the component's own field accessors, so this also fails if the frame layout the
+    // header records ever stops matching what on_receive() reads.
+    EXPECT_EQ(decode_temperature(get_model(frame.bytes), get_temperature_field(frame.bytes)), frame.temperature);
     // The turn on flag is only written by transmit_state(), so this pins the frame layout rather
     // than a decode path.
-    EXPECT_EQ(get_nibble(frame.bytes, FUJITSU_GENERAL_POWER_ON_NIBBLE) != 0, frame.turn_on);
+    EXPECT_EQ((frame.bytes[FUJITSU_GENERAL_TEMPERATURE_BYTE] & FUJITSU_GENERAL_POWER_ON_BIT) != 0, frame.turn_on);
     EXPECT_EQ(decode_mode(get_nibble(frame.bytes, FUJITSU_GENERAL_MODE_NIBBLE), climate::CLIMATE_MODE_OFF), frame.mode);
     EXPECT_EQ(decode_fan_mode(get_nibble(frame.bytes, FUJITSU_GENERAL_FAN_NIBBLE), climate::CLIMATE_FAN_ON),
               frame.fan_mode);
@@ -367,6 +366,137 @@ TEST(FujitsuGeneralTransmitTest, SendsEveryCapturedStateFrame) {
         .set_swing_mode(frame.swing_mode)
         .perform();
     EXPECT_EQ(f.sent(), std::vector<uint8_t>(std::begin(frame.bytes), std::end(frame.bytes)));
+  }
+}
+
+TEST(FujitsuGeneralTemperatureTest, EncodesPerModel) {
+  // The two encodings only agree at 24 degrees, so everything here uses another temperature.
+  EXPECT_EQ(encode_temperature(MODEL_ARRAH2E, 22), 24);  // (22 - 16) * 4
+  EXPECT_EQ(encode_temperature(MODEL_ARREW4E, 22), 28);  // (22 - 8) * 2
+  EXPECT_EQ(encode_temperature(MODEL_ARREW4E, 23.5), 31);
+  EXPECT_EQ(encode_temperature(MODEL_ARRAH2E, 30), 56);
+  EXPECT_EQ(encode_temperature(MODEL_ARREW4E, 30), 44);
+  // Out of range targets clamp rather than overflow the six bit field.
+  EXPECT_EQ(encode_temperature(MODEL_ARRAH2E, 55), 56);
+  EXPECT_EQ(encode_temperature(MODEL_ARREW4E, 5), 16);
+  // ARRAH2E advertises whole degrees, so a fractional target rounds before scaling instead of
+  // becoming a quarter degree value the old nibble encoding could not send.
+  EXPECT_EQ(encode_temperature(MODEL_ARRAH2E, 23.5), 32);
+  EXPECT_EQ(encode_temperature(MODEL_ARRAH2E, 23.4), 28);
+  EXPECT_EQ(encode_temperature(MODEL_ARRAH2E, 22.4), 24);
+}
+
+TEST(FujitsuGeneralTemperatureTest, DecodesPerModel) {
+  EXPECT_FLOAT_EQ(decode_temperature(MODEL_ARRAH2E, 24), 22.0f);
+  EXPECT_FLOAT_EQ(decode_temperature(MODEL_ARRAH2E, 56), 30.0f);
+  EXPECT_FLOAT_EQ(decode_temperature(MODEL_ARRAH2E, 26), 22.0f);  // not a whole step
+  EXPECT_FLOAT_EQ(decode_temperature(MODEL_ARREW4E, 28), 22.0f);
+  EXPECT_FLOAT_EQ(decode_temperature(MODEL_ARREW4E, 31), 23.5f);
+  EXPECT_FLOAT_EQ(decode_temperature(MODEL_ARREW4E, 44), 30.0f);
+  // Both models read 24 degrees out of the same field value, which is why a difference confined to
+  // the protocol byte looked like the whole story.
+  EXPECT_FLOAT_EQ(decode_temperature(MODEL_ARRAH2E, 32), 24.0f);
+  EXPECT_FLOAT_EQ(decode_temperature(MODEL_ARREW4E, 32), 24.0f);
+}
+
+TEST(FujitsuGeneralTemperatureTest, RoundTripsEveryStep) {
+  // Integer counters: clang-tidy rejects floating point loop induction variables.
+  for (int step = 0; step <= 14; step++) {
+    const float temperature = 16.0f + step;
+    SCOPED_TRACE(temperature);
+    EXPECT_FLOAT_EQ(decode_temperature(MODEL_ARRAH2E, encode_temperature(MODEL_ARRAH2E, temperature)), temperature);
+  }
+  for (int half_step = 0; half_step <= 28; half_step++) {
+    const float temperature = 16.0f + half_step * 0.5f;
+    SCOPED_TRACE(temperature);
+    EXPECT_FLOAT_EQ(decode_temperature(MODEL_ARREW4E, encode_temperature(MODEL_ARREW4E, temperature)), temperature);
+  }
+}
+
+TEST(FujitsuGeneralTransmitTest, SendsTheModelProtocolByteAndTemperatureEncoding) {
+  const std::vector<uint8_t> arrah2e_22 = {0x14, 0x63, 0x00, 0x10, 0x10, 0xFE, 0x09, 0x30,
+                                           0x61, 0x01, 0x00, 0x00, 0x00, 0x00, 0x20, 0x4E};
+  const std::vector<uint8_t> arrew4e_22 = {0x14, 0x63, 0x00, 0x10, 0x10, 0xFE, 0x09, 0x31,
+                                           0x71, 0x01, 0x00, 0x00, 0x00, 0x00, 0x20, 0x3D};
+  const std::vector<uint8_t> arrew4e_23_5 = {0x14, 0x63, 0x00, 0x10, 0x10, 0xFE, 0x09, 0x31,
+                                             0x7D, 0x01, 0x00, 0x00, 0x00, 0x00, 0x20, 0x31};
+  // The frame ARRAH2E produced for a fractional target before the model option existed
+  const std::vector<uint8_t> arrah2e_23_5 = {0x14, 0x63, 0x00, 0x10, 0x10, 0xFE, 0x09, 0x30,
+                                             0x81, 0x01, 0x00, 0x00, 0x00, 0x00, 0x20, 0x2E};
+
+  Fixture arrah2e;
+  arrah2e.sut.make_call().set_mode(climate::CLIMATE_MODE_COOL).set_target_temperature(22).perform();
+  EXPECT_EQ(arrah2e.sent(), arrah2e_22);
+
+  // A fractional target still sends whole degrees on this model, as it did before the model option
+  Fixture arrah2e_fractional;
+  arrah2e_fractional.sut.make_call().set_mode(climate::CLIMATE_MODE_COOL).set_target_temperature(23.5f).perform();
+  EXPECT_EQ(arrah2e_fractional.sent(), arrah2e_23_5);
+
+  Fixture arrew4e;
+  arrew4e.sut.set_model(MODEL_ARREW4E);
+  arrew4e.sut.make_call().set_mode(climate::CLIMATE_MODE_COOL).set_target_temperature(22).perform();
+  EXPECT_EQ(arrew4e.sent(), arrew4e_22);
+
+  // The ARREW4E encoding carries half degrees, which the ARRAH2E one cannot express.
+  Fixture half_degree;
+  half_degree.sut.set_model(MODEL_ARREW4E);
+  half_degree.sut.make_call().set_mode(climate::CLIMATE_MODE_COOL).set_target_temperature(23.5f).perform();
+  EXPECT_EQ(half_degree.sent(), arrew4e_23_5);
+}
+
+namespace {
+
+// The timings a handset sends for these bytes, least significant bit first
+remote_base::RawTimings timings_of(const std::vector<uint8_t> &bytes) {
+  remote_base::RawTimings timings{3300, -1600};
+  for (const uint8_t byte : bytes) {
+    for (uint8_t bit = 0; bit < 8; bit++) {
+      timings.push_back(420);
+      timings.push_back((byte >> bit) & 1 ? -1200 : -420);
+    }
+  }
+  timings.push_back(420);
+  timings.push_back(-8000);
+  return timings;
+}
+
+struct ReceivedFrame {
+  const char *label;
+  Model configured;
+  std::vector<uint8_t> bytes;
+  float temperature;
+};
+
+}  // namespace
+
+// The frame's own protocol byte picks the temperature encoding, whichever model the entity is set to
+TEST(FujitsuGeneralReceiveTest, DecodesTheTemperatureBySenderProtocol) {
+  const ReceivedFrame frames[] = {
+      {"ARREW4E handset 24 on ARREW4E",
+       MODEL_ARREW4E,
+       {0x14, 0x63, 0x00, 0x10, 0x10, 0xFE, 0x09, 0x31, 0x81, 0x00, 0x00, 0x00, 0x00, 0x00, 0x20, 0x2E},
+       24.0f},
+      {"ARREW4E handset 24.5 on ARREW4E",
+       MODEL_ARREW4E,
+       {0x14, 0x63, 0x00, 0x10, 0x10, 0xFE, 0x09, 0x31, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00, 0x20, 0x2B},
+       24.5f},
+      {"ARREW4E handset 24.5 on ARRAH2E",
+       MODEL_ARRAH2E,
+       {0x14, 0x63, 0x00, 0x10, 0x10, 0xFE, 0x09, 0x31, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00, 0x20, 0x2B},
+       24.5f},
+      {"ARRAH2E 18 on ARREW4E", MODEL_ARREW4E, captured("auto auto 18"), 18.0f},
+  };
+  for (const auto &frame : frames) {
+    SCOPED_TRACE(frame.label);
+    Fixture f;
+    f.sut.set_model(frame.configured);
+    const remote_base::RawTimings timings = timings_of(frame.bytes);
+    // Through the listener interface the receiver calls
+    remote_base::RemoteReceiverListener &listener = f.sut;
+    ASSERT_TRUE(
+        listener.on_receive(remote_base::RemoteReceiveData(timings, 25, remote_base::TOLERANCE_MODE_PERCENTAGE)));
+    EXPECT_FLOAT_EQ(f.sut.target_temperature, frame.temperature);
   }
 }
 

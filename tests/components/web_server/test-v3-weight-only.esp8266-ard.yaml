@@ -1,0 +1,13 @@
+# Sorting weights without sorting groups: the group table is empty
+packages:
+  device_base: !include common.yaml
+
+web_server:
+  version: 3
+
+switch:
+  - platform: template
+    name: "Weight only switch"
+    optimistic: true
+    web_server:
+      sorting_weight: -10
