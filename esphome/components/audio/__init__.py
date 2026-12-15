@@ -29,7 +29,11 @@ AudioFile = audio_ns.struct("AudioFile")
 AudioFileType = audio_ns.enum("AudioFileType", is_class=True)
 AUDIO_FILE_TYPE_ENUM = AudioFileType.options("NONE", "WAV", "MP3", "FLAC", "OPUS")
 
-MICRO_DECODER_VERSION = "0.4.0"
+MICRO_DECODER_VERSION = "0.5.1"
+# microDecoder needs ESP-IDF 5.5.4; Arduino 3.3.8 is the first release built on it
+validate_micro_decoder_framework = cv.require_framework_version(
+    esp_idf=cv.Version(5, 5, 4), esp32_arduino=cv.Version(3, 3, 8)
+)
 MICRO_FLAC_VERSION = "0.3.2"
 
 MEMORY_PSRAM = "psram"
