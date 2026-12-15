@@ -12,11 +12,8 @@ ESPHOME_LOG_TAG(TAG, "remote_transmitter");
 // Holding interrupts off about 1 ms makes the ESP8266 Wi-Fi SDK hang until a watchdog resets the chip, so a frame
 // is not locked whole there: interrupts are on until EDGE_LOCK_US before each edge. Elsewhere micros() can jump
 // when interrupts come back on, so the whole frame stays locked.
-#ifdef USE_ESP8266
-static constexpr bool LOCK_PER_EDGE = true;
-#else
+// TEST ONLY (esphome#24367): lock the whole frame on ESP8266 too, as before #22453
 static constexpr bool LOCK_PER_EDGE = false;
-#endif
 static constexpr int32_t EDGE_LOCK_US = 50;
 
 void RemoteTransmitterComponent::setup() {
