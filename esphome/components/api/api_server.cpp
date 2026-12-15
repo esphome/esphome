@@ -72,7 +72,7 @@ void APIServer::setup() {
 #endif
 #if defined(USE_API_IDLE_LOOP_OFF) && defined(USE_OPENTHREAD)
   openthread::global_openthread_component->add_connect_state_callback(
-      this, [](void *self, bool /*connected*/) { static_cast<APIServer *>(self)->enable_loop_soon_any_context(); });
+      [this](bool /*connected*/) { this->enable_loop(); });
 #endif
 #ifdef USE_API_HOMEASSISTANT_IMPORTS
   if (this->homeassistant_subscribe_publisher_ != nullptr)
