@@ -6,6 +6,13 @@
 
 namespace esphome::humidifier {
 
+enum class HumidifierPublishResult : uint8_t {
+  NONE,      // No recognized state fields.
+  PARTIAL,   // Some fields applied, some rejected.
+  APPLIED,   // Every recognized field applied.
+  REJECTED,  // Recognized fields were present but none applied.
+};
+
 class Humidifier : public EntityBase {
  public:
   void set_modes(const char *const *modes, size_t count) { this->model_.set_modes(modes, count); }
@@ -30,7 +37,7 @@ class Humidifier : public EntityBase {
   // True means the command was valid and dispatched, not that hardware accepted it.
   bool apply(const HumidifierCommand &command);
   // Publish only state observed from the device, or explicitly assumed by an optimistic platform.
-  bool publish_confirmed_state(const HumidifierCommand &state);
+  HumidifierPublishResult publish_confirmed_state(const HumidifierCommand &state);
   void publish_state();
 
  protected:

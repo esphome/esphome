@@ -58,7 +58,7 @@ TEST(HumidifierWrapper, ConfirmedStatePublishesAndMarksPowerKnown) {
   state.target_humidity = 55;
   state.mode = 0;
 
-  EXPECT_TRUE(humidifier.publish_confirmed_state(state));
+  EXPECT_EQ(humidifier.publish_confirmed_state(state), HumidifierPublishResult::APPLIED);
   EXPECT_TRUE(humidifier.is_on());
   EXPECT_TRUE(humidifier.has_state());
 }
@@ -74,7 +74,7 @@ TEST(HumidifierWrapper, PartialConfirmedStateKeepsValidFields) {
   state.target_humidity = 33;  // Invalid on a 5% grid, but the on/off and mode are valid.
   state.mode = 0;
 
-  EXPECT_FALSE(humidifier.publish_confirmed_state(state));
+  EXPECT_EQ(humidifier.publish_confirmed_state(state), HumidifierPublishResult::PARTIAL);
   EXPECT_TRUE(humidifier.is_on());
   EXPECT_TRUE(humidifier.has_state());
   EXPECT_TRUE(std::isnan(humidifier.target_humidity()));
@@ -87,12 +87,12 @@ TEST(HumidifierWrapper, RejectedTargetDoesNotKeepTheOldSetpoint) {
 
   HumidifierCommand valid;
   valid.target_humidity = 55;
-  EXPECT_TRUE(humidifier.publish_confirmed_state(valid));
+  EXPECT_EQ(humidifier.publish_confirmed_state(valid), HumidifierPublishResult::APPLIED);
   EXPECT_EQ(humidifier.target_humidity(), 55);
 
   HumidifierCommand invalid;
   invalid.target_humidity = 33;
-  EXPECT_FALSE(humidifier.publish_confirmed_state(invalid));
+  EXPECT_EQ(humidifier.publish_confirmed_state(invalid), HumidifierPublishResult::REJECTED);
   EXPECT_TRUE(std::isnan(humidifier.target_humidity()));
 }
 
@@ -103,7 +103,7 @@ TEST(HumidifierWrapper, InvalidOnlyConfirmedStatePublishesUnknownTarget) {
   HumidifierCommand state;
   state.target_humidity = 33;
 
-  EXPECT_FALSE(humidifier.publish_confirmed_state(state));
+  EXPECT_EQ(humidifier.publish_confirmed_state(state), HumidifierPublishResult::REJECTED);
   EXPECT_TRUE(std::isnan(humidifier.target_humidity()));
 }
 
@@ -118,7 +118,7 @@ TEST(HumidifierWrapper, InvalidRangeIsRejectedWithoutChangingTheRange) {
 
 TEST(HumidifierWrapper, EmptyConfirmedStateIsIgnored) {
   TestHumidifier humidifier;
-  EXPECT_FALSE(humidifier.publish_confirmed_state({}));
+  EXPECT_EQ(humidifier.publish_confirmed_state({}), HumidifierPublishResult::NONE);
   EXPECT_FALSE(humidifier.has_state());
 }
 

@@ -8,7 +8,7 @@ esphome:
            public:
             esphome::humidifier::HumidifierCommand pending;
             int requests = 0;
-            void confirm() { CHECK(publish_confirmed_state(pending)); }
+            void confirm() { CHECK(publish_confirmed_state(pending) == esphome::humidifier::HumidifierPublishResult::APPLIED); }
            protected:
             void control(const esphome::humidifier::HumidifierCommand &command) override {
               pending = command;
