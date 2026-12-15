@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cstdint>
+
 #include "esphome/core/entity_base.h"
 #include "esphome/core/helpers.h"
 #include "humidifier_model.h"
