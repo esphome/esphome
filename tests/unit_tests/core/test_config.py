@@ -53,6 +53,7 @@ from esphome.core.config import (
     validate_friendly_name_with_suffix,
     validate_hostname,
 )
+from esphome.cpp_generator import ExternTableDefinitionExpression
 import esphome.final_validate as fv
 
 from .common import load_config_from_fixture, load_config_from_yaml
@@ -1706,6 +1707,15 @@ def test_make_app_name_cpp_mac_suffix_space_sep() -> None:
     assert byte_len == len("My Device XXXXXX")
 
 
+def _app_name_refs(mock_cg: MagicMock) -> dict[str, tuple[str, int]]:
+    """Map each emitted app name StringRef definition to its (pointer, length) arguments."""
+    return {
+        c.args[0].name: c.args[0].rhs
+        for c in mock_cg.add_global.call_args_list
+        if isinstance(c.args[0], ExternTableDefinitionExpression)
+    }
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("separator_line", "expected"),
@@ -1730,12 +1740,17 @@ async def test_friendly_name_separator(
 
     with patch("esphome.core.config.cg") as mock_cg:
         mock_cg.RawStatement.side_effect = lambda *args, **kwargs: MagicMock()
-        mock_cg.RawExpression.side_effect = lambda *args, **kwargs: MagicMock()
+        mock_cg.RawExpression.side_effect = lambda text: text
+        mock_cg.StringRef.side_effect = lambda *args: args
         await config.to_code(result[CONF_ESPHOME])
 
     statements = [c.args[0] for c in mock_cg.RawStatement.call_args_list]
     assert f'static char esphome_app_friendly_name_buf[] = "{expected}";' in statements
     assert 'static char esphome_app_name_buf[] = "my-device-XXXXXX";' in statements
+    assert _app_name_refs(mock_cg) == {
+        "esphome::APP_NAME": ("esphome_app_name_buf", 16),
+        "esphome::APP_FRIENDLY_NAME": ("esphome_app_friendly_name_buf", len(expected)),
+    }
 
 
 @pytest.mark.asyncio
@@ -1757,7 +1772,8 @@ async def test_friendly_name_separator_without_mac_suffix(
 
     with patch("esphome.core.config.cg") as mock_cg:
         mock_cg.RawStatement.side_effect = lambda *args, **kwargs: MagicMock()
-        mock_cg.RawExpression.side_effect = lambda *args, **kwargs: MagicMock()
+        mock_cg.RawExpression.side_effect = lambda text: text
+        mock_cg.StringRef.side_effect = lambda *args: args
         await config.to_code(result[CONF_ESPHOME])
 
     assert not [
@@ -1765,7 +1781,10 @@ async def test_friendly_name_separator_without_mac_suffix(
         for c in mock_cg.RawStatement.call_args_list
         if "esphome_app_friendly_name_buf" in c.args[0]
     ]
-    assert '"my device"' in [c.args[0] for c in mock_cg.RawExpression.call_args_list]
+    assert _app_name_refs(mock_cg) == {
+        "esphome::APP_NAME": ('"my-device"', 9),
+        "esphome::APP_FRIENDLY_NAME": ('"my device"', 9),
+    }
 
 
 def test_make_app_name_cpp_non_ascii_utf8_length() -> None:

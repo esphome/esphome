@@ -41,6 +41,6 @@ async def to_code(config: ConfigType) -> None:
     var = cg.new_Pvariable(config[CONF_ID])
     await cg.register_component(var, config)
     await cg.register_parented(var, config[CONF_MT6701_SPI_ID])
-    binary_sensors = binary_sensor.sub_binary_sensors(config)
-    await binary_sensors(CONF_PUSH_BUTTON, var.set_push_button_binary_sensor)
-    await binary_sensors(CONF_TRACK_LOSS, var.set_track_loss_binary_sensor)
+    await binary_sensor.sub_binary_sensors(config, hub=var).each(
+        CONF_PUSH_BUTTON, CONF_TRACK_LOSS
+    )

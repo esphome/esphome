@@ -371,10 +371,15 @@ APPLY_ENTITY = ApplyEntity(
 
 
 def sub_numbers(
-    config: ConfigType, *, parent: MockObj | ID | None = None
+    config: ConfigType,
+    *,
+    parent: MockObj | ID | None = None,
+    hub: MockObj | ID | None = None,
 ) -> SubEntities:
     """Return a SubEntities bound to new_number; ``apply`` statements can use ``entity`` and ``value``."""
-    return SubEntities(new_number, config, parent, APPLY_ENTITY)
+    return SubEntities(
+        new_number, config, parent, APPLY_ENTITY, hub=hub, domain="number"
+    )
 
 
 NUMBER_IN_RANGE_CONDITION_SCHEMA = cv.All(

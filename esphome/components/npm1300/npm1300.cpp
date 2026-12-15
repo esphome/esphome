@@ -146,12 +146,6 @@ void publish_charger_status(text_sensor::TextSensor *sensor, uint8_t &last, cons
 }
 #endif
 
-NPM1300Config NPM1300Component::load_config_() const {
-  NPM1300Config config;
-  progmem_memcpy(&config, this->config_, sizeof(config));
-  return config;
-}
-
 void NPM1300Component::setup() {
   uint8_t status;
   if (!this->setup_check(this->read_byte_reg16(REG_BCHG_CHARGE_STATUS, &status)))
@@ -164,7 +158,7 @@ void NPM1300Component::setup() {
                          this->apply_vbus_current_limit_()))
     return;
 
-  const NPM1300Config config = this->load_config_();
+  const auto &config = progmem_load(this->config_);
   if (config.thermistor != NPM1300_UNSET &&
       !this->setup_check(this->write_byte_reg16(REG_ADC_NTC_R_SEL, config.thermistor)))
     return;
@@ -430,7 +424,7 @@ void NPM1300Component::dump_config() {
     // 100 mA per step of the code
     ESP_LOGCONFIG(TAG, "  VBUS current limit: %u mA", this->vbus_current_limit_ * 100u);
   }
-  const NPM1300Config config = this->load_config_();
+  const auto &config = progmem_load(this->config_);
   if (config.charger_configured) {
     const NPM1300ChargerConfig &charger = config.charger;
     ESP_LOGCONFIG(TAG,

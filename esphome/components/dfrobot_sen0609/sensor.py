@@ -58,7 +58,6 @@ FINAL_VALIDATE_SCHEMA = final_validate_mode(
 
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_DFROBOT_SEN0609_ID])
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_TARGET_DISTANCE, hub.set_target_distance_sensor)
-    await sensors(CONF_TARGET_SPEED, hub.set_target_speed_sensor)
-    await sensors(CONF_TARGET_ENERGY, hub.set_target_energy_sensor)
+    await sensor.sub_sensors(config, hub=hub).each(
+        CONF_TARGET_DISTANCE, CONF_TARGET_SPEED, CONF_TARGET_ENERGY
+    )

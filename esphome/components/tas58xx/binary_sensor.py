@@ -49,16 +49,16 @@ CONFIG_SCHEMA = cv.Schema(
     {
         cv.GenerateID(CONF_TAS58XX_ID): cv.use_id(TAS58xx),
         cv.Optional(CONF_HAVE_FAULT): _FAULT_SCHEMA,
-        **{cv.Optional(key): _FAULT_SCHEMA for key in FAULT_SENSORS},
+        **cv.indexed_keys(FAULT_SENSORS, _FAULT_SCHEMA),
     }
 )
 
 
-def _final_validate(config: ConfigType) -> ConfigType:
+def _final_validate(config: ConfigType) -> None:
     hub_conf = fv.get_declaring_config(config[CONF_TAS58XX_ID])
 
     if hub_conf[CONF_MODEL] == DAC_TAS5825M:
-        return config
+        return
 
     unsupported = sorted(frozenset(TAS5825M_ONLY_FAULT_SENSORS).intersection(config))
     if unsupported:
@@ -66,7 +66,6 @@ def _final_validate(config: ConfigType) -> ConfigType:
             f"binary_sensor platform tas58xx: '{', '.join(unsupported)}' is only available for 'model: {DAC_TAS5825M}' "
             f"- Remove from YAML for 'model: {hub_conf[CONF_MODEL]}'"
         )
-    return config
 
 
 FINAL_VALIDATE_SCHEMA = _final_validate
@@ -74,8 +73,7 @@ FINAL_VALIDATE_SCHEMA = _final_validate
 
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_TAS58XX_ID])
-    binary_sensors = binary_sensor.sub_binary_sensors(config)
-    await binary_sensors(CONF_HAVE_FAULT, hub.set_have_fault_binary_sensor)
+    await binary_sensor.sub_binary_sensors(config, hub=hub)(CONF_HAVE_FAULT)
     for key in FAULT_SENSORS:
         if sensor_config := config.get(key):
             sens = await binary_sensor.new_binary_sensor(sensor_config)

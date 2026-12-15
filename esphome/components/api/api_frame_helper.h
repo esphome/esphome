@@ -250,6 +250,7 @@ class APIFrameHelper {
                           ssize_t sent = WRITE_NOT_ATTEMPTED);
 #ifdef HELPER_LOG_PACKETS
   void log_packet_sending_(const void *data, uint16_t len);
+  void log_packet_received_();
 #endif
 
   // Socket ownership (4 bytes on 32-bit, 8 bytes on 64-bit)
@@ -321,6 +322,10 @@ class APIFrameHelper {
 
   // Helper method to handle socket read results
   APIError handle_socket_read_result_(ssize_t received);
+  // Read the msg_size byte frame body into rx_buf_, resuming at rx_buf_len_, with one
+  // spare byte when null_terminate is set. Returns OK once it is all in and resets rx_buf_len_.
+  // Defined in api_frame_helper_impl.h.
+  APIError read_frame_body_(uint16_t msg_size, bool null_terminate);
 };
 
 }  // namespace esphome::api
