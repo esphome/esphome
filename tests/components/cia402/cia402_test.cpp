@@ -54,10 +54,9 @@ class DriveTest : public ::testing::Test {
   void reply(uint32_t value = 0, uint8_t size = 2) {
     auto frame = bus.sent.back();
     const uint8_t command = frame.data[0] == 0x40 ? (0x43 | ((4 - size) << 2)) : 0x60;
-    client.frame(
-        0x5A0,
-        {command, frame.data[1], frame.data[2], frame.data[3], static_cast<uint8_t>(value),
-         static_cast<uint8_t>(value >> 8), static_cast<uint8_t>(value >> 16), static_cast<uint8_t>(value >> 24)});
+    client.frame(0x5A0, {command, frame.data[1], frame.data[2], frame.data[3], static_cast<uint8_t>(value),
+                         static_cast<uint8_t>(value >> 8), static_cast<uint8_t>(value >> 16),
+                         static_cast<uint8_t>(value >> 24)});
   }
   static uint16_t index(const canbus::CanFrame &frame) { return frame.data[1] | (frame.data[2] << 8); }
 };

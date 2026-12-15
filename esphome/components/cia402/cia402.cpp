@@ -345,7 +345,8 @@ void CiA402Drive::send_step_(const Step &step) {
       if (this->enabling_ && step.value == 15)
         this->enable_requested_ = true;
     }
-    this->get_canopen()->write_sdo(this->get_node_id(), step.index, step.subindex, step.value, step.size, on_result, this);
+    this->get_canopen()->write_sdo(this->get_node_id(), step.index, step.subindex, step.value, step.size, on_result,
+                                   this);
   } else {
     this->get_canopen()->read_sdo(this->get_node_id(), step.index, step.subindex, 0, on_result, this);
   }

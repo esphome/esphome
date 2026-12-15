@@ -1,9 +1,9 @@
 from esphome import automation
 import esphome.codegen as cg
 from esphome.components.canopen import (
+    CANOPEN_NODE_SCHEMA,
     CONF_CANOPEN_ID,
     CONF_NODE_ID,
-    CANOPEN_NODE_SCHEMA,
     UINT16_MS,
     CANopenNode,
     final_validate_canopen_node,
@@ -97,7 +97,11 @@ async def register_drive(var: MockObj, config: ConfigType) -> None:
     await cg.register_component(var, config)
     cg.add(var.set_operation_timeout(config[CONF_OPERATION_TIMEOUT].total_milliseconds))
     await register_node(
-        var, config, sdo=True, nmt=True, heartbeat_timeout=config[CONF_HEARTBEAT_TIMEOUT]
+        var,
+        config,
+        sdo=True,
+        nmt=True,
+        heartbeat_timeout=config[CONF_HEARTBEAT_TIMEOUT],
     )
     cg.add(var.set_profile_velocity(config[CONF_PROFILE_VELOCITY]))
     cg.add(var.set_acceleration(config[CONF_ACCELERATION]))
