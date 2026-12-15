@@ -325,18 +325,8 @@ bool MQTTComponent::send_discovery_() {
         char version_buf[sizeof(ver_fmt) + 8];
         ESPHOME_snprintf_P(version_buf, sizeof(version_buf), ver_fmt, App.get_config_hash());
         device_info[MQTT_DEVICE_SW_VERSION] = version_buf;
-        device_info[MQTT_DEVICE_MODEL] = ESPHOME_BOARD;
-#if defined(USE_ESP8266) || defined(USE_ESP32)
-        device_info[MQTT_DEVICE_MANUFACTURER] = "Espressif";
-#elif defined(USE_RP2)
-        device_info[MQTT_DEVICE_MANUFACTURER] = "Raspberry Pi";
-#elif defined(USE_BK72XX)
-        device_info[MQTT_DEVICE_MANUFACTURER] = "Beken";
-#elif defined(USE_RTL87XX)
-        device_info[MQTT_DEVICE_MANUFACTURER] = "Realtek";
-#elif defined(USE_HOST)
-        device_info[MQTT_DEVICE_MANUFACTURER] = "Host";
-#endif
+        device_info[MQTT_DEVICE_MODEL] = ESPHOME_F(ESPHOME_BOARD);
+        device_info[MQTT_DEVICE_MANUFACTURER] = ESPHOME_F(ESPHOME_MANUFACTURER);
 #endif
         if (node_area[0] != '\0') {
           device_info[MQTT_DEVICE_SUGGESTED_AREA] = node_area;

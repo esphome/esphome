@@ -9,5 +9,6 @@ def override_manifest(manifest: ComponentManifestOverride) -> None:
         cg.add_define("HDMI_CEC_OSD_NAME_LENGTH", 7)
         cg.add_define("HDMI_CEC_CLAIMED_OPCODE_COUNT", 1)
         cg.add_define("USE_HDMI_CEC_FEATURE_ABORT")
+        cg.add_define("USE_HDMI_CEC_DECODER")
 
     manifest.to_code = to_code_testing
