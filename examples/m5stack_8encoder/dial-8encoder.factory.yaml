@@ -1,0 +1,489 @@
+# Connect Unit 8Encoder to Dial V1.1 PORT.A (SDA=13, SCL=15).
+# Replace the HA entity IDs below with your existing simulated lights.
+substitutions:
+  device_name: dial-8encoder
+  friendly_name: Dial 8Encoder
+  ap_password: "dial8encoder"
+  ch1_entity: light.ch1
+  ch2_entity: light.ch2
+  ch3_entity: light.ch3
+  ch4_entity: light.ch4
+  ch5_entity: light.ch5
+  ch6_entity: light.ch6
+  ch7_entity: light.ch7
+  ch8_entity: light.ch8
+
+esphome:
+  name: ${device_name}
+  friendly_name: ${friendly_name}
+  on_boot:
+    priority: 800
+    then:
+      - output.turn_on: power_hold
+
+esp32:
+  variant: esp32s3
+  flash_size: 8MB
+  framework:
+    type: esp-idf
+    version: 5.5.6
+
+logger:
+  hardware_uart: USB_SERIAL_JTAG
+
+wifi:
+  ap:
+    ssid: "Dial-8Encoder Setup"
+    password: ${ap_password}
+    ap_timeout: 15s
+  reboot_timeout: 0s
+
+captive_portal:
+
+api:
+  reboot_timeout: 0s
+  on_client_connected:
+    - if:
+        condition:
+          lambda: return client_info.find("Home Assistant") != std::string::npos;
+        then:
+          - delay: 1s
+          - script.execute: sync_master
+
+ota:
+  - platform: esphome
+
+external_components:
+  - source: github://allen1279960730/esphome@m5stack_8encoder_lights
+    refresh: 0s
+    components: [m5stack_8encoder]
+
+i2c:
+  id: port_a
+  sda: GPIO13
+  scl: GPIO15
+  frequency: 100kHz
+  scan: true
+
+output:
+  - platform: gpio
+    id: power_hold
+    pin: GPIO46
+
+m5stack_8encoder:
+  id: encoders
+  i2c_id: port_a
+  address: 0x41
+  update_interval: 20ms
+
+# On HA API connection, apply the physical switch and current brightness.
+script:
+  - id: sync_master
+    mode: restart
+    then:
+      - if:
+          condition:
+            lambda: return id(master).has_state() && id(ch1_brightness).has_state() && id(ch2_brightness).has_state() && id(ch3_brightness).has_state() && id(ch4_brightness).has_state() && id(ch5_brightness).has_state() && id(ch6_brightness).has_state() && id(ch7_brightness).has_state() && id(ch8_brightness).has_state();
+          then:
+            - if:
+                condition:
+                  binary_sensor.is_on: master
+                then:
+                  - homeassistant.action:
+                      action: light.turn_on
+                      data:
+                        entity_id: ${ch1_entity}
+                        brightness_pct: !lambda return int(id(ch1_brightness).state);
+                  - homeassistant.action:
+                      action: light.turn_on
+                      data:
+                        entity_id: ${ch2_entity}
+                        brightness_pct: !lambda return int(id(ch2_brightness).state);
+                  - homeassistant.action:
+                      action: light.turn_on
+                      data:
+                        entity_id: ${ch3_entity}
+                        brightness_pct: !lambda return int(id(ch3_brightness).state);
+                  - homeassistant.action:
+                      action: light.turn_on
+                      data:
+                        entity_id: ${ch4_entity}
+                        brightness_pct: !lambda return int(id(ch4_brightness).state);
+                  - homeassistant.action:
+                      action: light.turn_on
+                      data:
+                        entity_id: ${ch5_entity}
+                        brightness_pct: !lambda return int(id(ch5_brightness).state);
+                  - homeassistant.action:
+                      action: light.turn_on
+                      data:
+                        entity_id: ${ch6_entity}
+                        brightness_pct: !lambda return int(id(ch6_brightness).state);
+                  - homeassistant.action:
+                      action: light.turn_on
+                      data:
+                        entity_id: ${ch7_entity}
+                        brightness_pct: !lambda return int(id(ch7_brightness).state);
+                  - homeassistant.action:
+                      action: light.turn_on
+                      data:
+                        entity_id: ${ch8_entity}
+                        brightness_pct: !lambda return int(id(ch8_brightness).state);
+                else:
+                  - homeassistant.action:
+                      action: light.turn_off
+                      data:
+                        entity_id: "${ch1_entity},${ch2_entity},${ch3_entity},${ch4_entity},${ch5_entity},${ch6_entity},${ch7_entity},${ch8_entity}"
+
+sensor:
+  - platform: m5stack_8encoder
+    m5stack_8encoder_id: encoders
+    channel: 1
+    id: ch1_brightness
+    name: CH1 Brightness
+    unit_of_measurement: "%"
+    min_value: 0
+    max_value: 100
+    initial_value: 50
+    publish_initial_value: true
+    on_value:
+      - if:
+          condition:
+            and:
+              - api.connected:
+                  state_subscription_only: true
+              - binary_sensor.is_on: master
+          then:
+            - homeassistant.action:
+                action: light.turn_on
+                data:
+                  entity_id: ${ch1_entity}
+                  brightness_pct: !lambda return int(x);
+  - platform: m5stack_8encoder
+    m5stack_8encoder_id: encoders
+    channel: 2
+    id: ch2_brightness
+    name: CH2 Brightness
+    unit_of_measurement: "%"
+    min_value: 0
+    max_value: 100
+    initial_value: 50
+    publish_initial_value: true
+    on_value:
+      - if:
+          condition:
+            and:
+              - api.connected:
+                  state_subscription_only: true
+              - binary_sensor.is_on: master
+          then:
+            - homeassistant.action:
+                action: light.turn_on
+                data:
+                  entity_id: ${ch2_entity}
+                  brightness_pct: !lambda return int(x);
+  - platform: m5stack_8encoder
+    m5stack_8encoder_id: encoders
+    channel: 3
+    id: ch3_brightness
+    name: CH3 Brightness
+    unit_of_measurement: "%"
+    min_value: 0
+    max_value: 100
+    initial_value: 50
+    publish_initial_value: true
+    on_value:
+      - if:
+          condition:
+            and:
+              - api.connected:
+                  state_subscription_only: true
+              - binary_sensor.is_on: master
+          then:
+            - homeassistant.action:
+                action: light.turn_on
+                data:
+                  entity_id: ${ch3_entity}
+                  brightness_pct: !lambda return int(x);
+  - platform: m5stack_8encoder
+    m5stack_8encoder_id: encoders
+    channel: 4
+    id: ch4_brightness
+    name: CH4 Brightness
+    unit_of_measurement: "%"
+    min_value: 0
+    max_value: 100
+    initial_value: 50
+    publish_initial_value: true
+    on_value:
+      - if:
+          condition:
+            and:
+              - api.connected:
+                  state_subscription_only: true
+              - binary_sensor.is_on: master
+          then:
+            - homeassistant.action:
+                action: light.turn_on
+                data:
+                  entity_id: ${ch4_entity}
+                  brightness_pct: !lambda return int(x);
+  - platform: m5stack_8encoder
+    m5stack_8encoder_id: encoders
+    channel: 5
+    id: ch5_brightness
+    name: CH5 Brightness
+    unit_of_measurement: "%"
+    min_value: 0
+    max_value: 100
+    initial_value: 50
+    publish_initial_value: true
+    on_value:
+      - if:
+          condition:
+            and:
+              - api.connected:
+                  state_subscription_only: true
+              - binary_sensor.is_on: master
+          then:
+            - homeassistant.action:
+                action: light.turn_on
+                data:
+                  entity_id: ${ch5_entity}
+                  brightness_pct: !lambda return int(x);
+  - platform: m5stack_8encoder
+    m5stack_8encoder_id: encoders
+    channel: 6
+    id: ch6_brightness
+    name: CH6 Brightness
+    unit_of_measurement: "%"
+    min_value: 0
+    max_value: 100
+    initial_value: 50
+    publish_initial_value: true
+    on_value:
+      - if:
+          condition:
+            and:
+              - api.connected:
+                  state_subscription_only: true
+              - binary_sensor.is_on: master
+          then:
+            - homeassistant.action:
+                action: light.turn_on
+                data:
+                  entity_id: ${ch6_entity}
+                  brightness_pct: !lambda return int(x);
+  - platform: m5stack_8encoder
+    m5stack_8encoder_id: encoders
+    channel: 7
+    id: ch7_brightness
+    name: CH7 Brightness
+    unit_of_measurement: "%"
+    min_value: 0
+    max_value: 100
+    initial_value: 50
+    publish_initial_value: true
+    on_value:
+      - if:
+          condition:
+            and:
+              - api.connected:
+                  state_subscription_only: true
+              - binary_sensor.is_on: master
+          then:
+            - homeassistant.action:
+                action: light.turn_on
+                data:
+                  entity_id: ${ch7_entity}
+                  brightness_pct: !lambda return int(x);
+  - platform: m5stack_8encoder
+    m5stack_8encoder_id: encoders
+    channel: 8
+    id: ch8_brightness
+    name: CH8 Brightness
+    unit_of_measurement: "%"
+    min_value: 0
+    max_value: 100
+    initial_value: 50
+    publish_initial_value: true
+    on_value:
+      - if:
+          condition:
+            and:
+              - api.connected:
+                  state_subscription_only: true
+              - binary_sensor.is_on: master
+          then:
+            - homeassistant.action:
+                action: light.turn_on
+                data:
+                  entity_id: ${ch8_entity}
+                  brightness_pct: !lambda return int(x);
+
+binary_sensor:
+  - platform: m5stack_8encoder
+    m5stack_8encoder_id: encoders
+    type: switch
+    id: master
+    name: Master Switch
+    filters:
+      - delayed_on_off: 30ms
+    on_state:
+      - if:
+          condition:
+            api.connected:
+          then:
+            - script.execute: sync_master
+  - platform: m5stack_8encoder
+    m5stack_8encoder_id: encoders
+    type: button
+    channel: 1
+    name: CH1 Button
+    filters:
+      - delayed_on_off: 30ms
+    on_press:
+      - if:
+          condition:
+            and:
+              - api.connected:
+                  state_subscription_only: true
+              - binary_sensor.is_on: master
+          then:
+            - homeassistant.action:
+                action: light.toggle
+                data:
+                  entity_id: ${ch1_entity}
+  - platform: m5stack_8encoder
+    m5stack_8encoder_id: encoders
+    type: button
+    channel: 2
+    name: CH2 Button
+    filters:
+      - delayed_on_off: 30ms
+    on_press:
+      - if:
+          condition:
+            and:
+              - api.connected:
+                  state_subscription_only: true
+              - binary_sensor.is_on: master
+          then:
+            - homeassistant.action:
+                action: light.toggle
+                data:
+                  entity_id: ${ch2_entity}
+  - platform: m5stack_8encoder
+    m5stack_8encoder_id: encoders
+    type: button
+    channel: 3
+    name: CH3 Button
+    filters:
+      - delayed_on_off: 30ms
+    on_press:
+      - if:
+          condition:
+            and:
+              - api.connected:
+                  state_subscription_only: true
+              - binary_sensor.is_on: master
+          then:
+            - homeassistant.action:
+                action: light.toggle
+                data:
+                  entity_id: ${ch3_entity}
+  - platform: m5stack_8encoder
+    m5stack_8encoder_id: encoders
+    type: button
+    channel: 4
+    name: CH4 Button
+    filters:
+      - delayed_on_off: 30ms
+    on_press:
+      - if:
+          condition:
+            and:
+              - api.connected:
+                  state_subscription_only: true
+              - binary_sensor.is_on: master
+          then:
+            - homeassistant.action:
+                action: light.toggle
+                data:
+                  entity_id: ${ch4_entity}
+  - platform: m5stack_8encoder
+    m5stack_8encoder_id: encoders
+    type: button
+    channel: 5
+    name: CH5 Button
+    filters:
+      - delayed_on_off: 30ms
+    on_press:
+      - if:
+          condition:
+            and:
+              - api.connected:
+                  state_subscription_only: true
+              - binary_sensor.is_on: master
+          then:
+            - homeassistant.action:
+                action: light.toggle
+                data:
+                  entity_id: ${ch5_entity}
+  - platform: m5stack_8encoder
+    m5stack_8encoder_id: encoders
+    type: button
+    channel: 6
+    name: CH6 Button
+    filters:
+      - delayed_on_off: 30ms
+    on_press:
+      - if:
+          condition:
+            and:
+              - api.connected:
+                  state_subscription_only: true
+              - binary_sensor.is_on: master
+          then:
+            - homeassistant.action:
+                action: light.toggle
+                data:
+                  entity_id: ${ch6_entity}
+  - platform: m5stack_8encoder
+    m5stack_8encoder_id: encoders
+    type: button
+    channel: 7
+    name: CH7 Button
+    filters:
+      - delayed_on_off: 30ms
+    on_press:
+      - if:
+          condition:
+            and:
+              - api.connected:
+                  state_subscription_only: true
+              - binary_sensor.is_on: master
+          then:
+            - homeassistant.action:
+                action: light.toggle
+                data:
+                  entity_id: ${ch7_entity}
+  - platform: m5stack_8encoder
+    m5stack_8encoder_id: encoders
+    type: button
+    channel: 8
+    name: CH8 Button
+    filters:
+      - delayed_on_off: 30ms
+    on_press:
+      - if:
+          condition:
+            and:
+              - api.connected:
+                  state_subscription_only: true
+              - binary_sensor.is_on: master
+          then:
+            - homeassistant.action:
+                action: light.toggle
+                data:
+                  entity_id: ${ch8_entity}
