@@ -1,0 +1,75 @@
+esphome:
+  name: ${name}
+  includes:
+    - tonegen.hpp
+  on_loop:
+    - lambda: tg::loop_tick();
+  on_boot:
+    priority: -100
+    then:
+      - lambda: |-
+          tg::start(id(bus_mic)->get_port());
+          id(mic).add_data_callback([](const microphone::AudioCapture &c) { tg::mic_bytes += c.data.size(); });
+
+esp32:
+  board: esp32-s3-devkitc-1
+  framework:
+    type: esp-idf
+    sdkconfig_options:
+      CONFIG_FREERTOS_USE_TRACE_FACILITY: y
+      CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS: y
+
+psram:
+  mode: octal
+  speed: 80MHz
+
+logger:
+  hardware_uart: USB_SERIAL_JTAG
+  level: DEBUG
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  power_save_mode: none
+
+api:
+  reboot_timeout: 0s
+
+i2s_audio:
+  - id: bus_mic
+    i2s_bclk_pin: GPIO15
+    i2s_lrclk_pin: GPIO16
+
+microphone:
+  - platform: i2s_audio
+    id: mic
+    i2s_audio_id: bus_mic
+    i2s_din_pin: GPIO17
+    adc_type: external
+    pdm: false
+    i2s_mode: secondary
+    sample_rate: 48000
+    bits_per_sample: 16bit
+    channel: stereo
+
+sendspin:
+  id: hub
+  task_stack_in_psram: false
+  unpaired_access: true
+  source:
+    microphone:
+      microphone: mic
+      channels: [0, 1]
+      bits_per_sample: 16
+    on_streaming_started:
+      then:
+        - logger.log: "SRC streaming started"
+    on_streaming_stopped:
+      then:
+        - logger.log: "SRC streaming stopped"
+
+interval:
+  - interval: 5s
+    then:
+      - lambda: |-
+          tg::stats(id(hub).is_source_streaming() ? "on" : "off");

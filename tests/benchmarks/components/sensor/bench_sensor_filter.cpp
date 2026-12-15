@@ -6,7 +6,6 @@
 #include "esphome/core/hal.h"
 
 #include <iterator>
-#include <limits>
 
 namespace esphome::sensor::benchmarks {
 
@@ -14,7 +13,6 @@ static constexpr int kInnerIterations = 2000;
 // Long enough that interval filters never fire during a run
 static constexpr uint32_t NEVER_FIRE_MS = 3600000;
 
-static constexpr float NO_MAX_DELTA = std::numeric_limits<float>::infinity();
 static constexpr uint32_t LOOP_TICK_MS = 16;
 
 static inline void advance_ramp(float &value) {
@@ -78,13 +76,17 @@ static void SensorFilter_ExponentialMovingAvg(benchmark::State &state) {
 }
 BENCHMARK(SensorFilter_ExponentialMovingAvg);
 
+// Mirror the code generated for `offset: 1` and `multiply: 2`
+static optional<float> offset_1(float x) { return x + 1.0f; }
+static optional<float> multiply_2(float x) { return x * 2.0f; }
+
 // Benchmark: sensor publish through a chain of 3 filters (offset + multiply + sliding window)
 static void SensorFilter_Chain3(benchmark::State &state) {
   Sensor sensor;
 
   sensor.add_filters({
-      new OffsetFilter([]() -> float { return 1.0f; }),
-      new MultiplyFilter([]() -> float { return 2.0f; }),
+      new ApplyFilter<offset_1>(),
+      new ApplyFilter<multiply_2>(),
       new SlidingWindowMovingAverageFilter(5, 1, 1),
   });
 
@@ -100,10 +102,13 @@ static void SensorFilter_Throttle(benchmark::State &state) {
 }
 BENCHMARK(SensorFilter_Throttle);
 
+// Same shape as the function codegen emits for `delta: 0.5`
+static bool delta_0_5(float x, float value) { return delta_passes(value, x, 0.5f); }
+
 // Benchmark: delta 0.5 on a 0.1 ramp (1 in 5 passes)
 static void SensorFilter_Delta(benchmark::State &state) {
   Sensor sensor;
-  sensor.add_filter(new DeltaFilter(0.5f, 0.0f, NO_MAX_DELTA, 0.0f));
+  sensor.add_filter(new DeltaFilter(delta_0_5));
   publish_ramp(state, sensor);
 }
 BENCHMARK(SensorFilter_Delta);
@@ -176,7 +181,7 @@ BENCHMARK(SensorFilter_Round);
 // Benchmark: throttle 60s or delta 0.5 ("on change or every minute"), one publish per tick
 static void SensorFilter_Or(benchmark::State &state) {
   Sensor sensor;
-  sensor.add_filter(new OrFilter<2>(new ThrottleFilter(60000), new DeltaFilter(0.5f, 0.0f, NO_MAX_DELTA, 0.0f)));
+  sensor.add_filter(new OrFilter<2>(new ThrottleFilter(60000), new DeltaFilter(delta_0_5)));
   publish_ramp_ticked(state, sensor);
 }
 BENCHMARK(SensorFilter_Or);

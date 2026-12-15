@@ -36,32 +36,27 @@ DriveState CiA402Drive::state_from_statusword(uint16_t value) {
   }
 }
 
-void CiA402Drive::setup() {
-  this->setup_canopen();
-  this->add_on_heartbeat_callback([this](uint8_t state) {
-    if (state == 5 && this->poll_suspended_) {
-      this->poll_suspended_ = false;
-      this->update();
-    }
-  });
-  this->add_on_emcy_callback([this](const canopen::Emergency &emergency) {
-    if (emergency.error_code != 0 && this->running_)
-      this->fail_(DriveResult::DRIVE_RESULT_FAULT);
-  });
-  this->update();
+void CiA402Drive::setup() { this->update(); }
+
+void CiA402Drive::on_node_nmt_changed(canopen::NMTState state) {
+  if (state == canopen::NMTState::NMT_STATE_OPERATIONAL && this->poll_suspended_) {
+    this->poll_suspended_ = false;
+    this->update();
+  }
+}
+
+void CiA402Drive::on_node_emcy(const canopen::Emergency &emergency) {
+  if (emergency.error_code != 0 && this->running_)
+    this->fail_(DriveResult::DRIVE_RESULT_FAULT);
 }
 
 void CiA402Drive::dump_config() {
-  ESP_LOGCONFIG(TAG, "CiA 402 node %u", this->node_);
+  ESP_LOGCONFIG(TAG, "CiA 402 node %u", this->get_node_id());
   LOG_UPDATE_INTERVAL(this);
 }
 
-bool CiA402Drive::operational_(uint32_t now) const {
-  return this->is_online(now, this->heartbeat_timeout_ms_) && this->get_nmt_state() == 5;
-}
-
 bool CiA402Drive::begin_() {
-  if (this->busy() || !this->operational_(millis()) || this->is_failed()) {
+  if (this->busy() || !this->is_operational() || this->is_failed()) {
     this->result_callback_.call(DriveResult::DRIVE_RESULT_REJECTED);
     return false;
   }
@@ -212,7 +207,7 @@ bool CiA402Drive::request_stop_(uint16_t controlword) {
   const bool interrupted = this->running_;
   this->stop_superseded_ = this->pending_stop_;
   if (this->pending_stop_ && this->pending_step_.kind == StepKind::STEP_KIND_WRITE &&
-      this->parent_->cancel_unsent_write(on_result, this)) {
+      this->get_canopen()->cancel_unsent_write(on_result, this)) {
     this->pending_ = false;
     this->pending_stop_ = false;
     this->stop_superseded_ = false;
@@ -232,7 +227,7 @@ bool CiA402Drive::request_stop_(uint16_t controlword) {
 
 void CiA402Drive::cancel_unsent_controlword_() {
   if (this->pending_sequence_ && this->pending_step_.kind == StepKind::STEP_KIND_WRITE &&
-      this->pending_step_.index == 0x6040 && this->parent_->cancel_unsent_write(on_result, this)) {
+      this->pending_step_.index == 0x6040 && this->get_canopen()->cancel_unsent_write(on_result, this)) {
     this->pending_ = false;
     if (this->pending_step_.value == START_PROFILE_POSITION)
       this->motion_requested_ = false;
@@ -271,7 +266,7 @@ void CiA402Drive::fail_(DriveResult result) {
   this->clear_sequence_();
   this->command_warning_ = true;
   this->status_set_warning();
-  ESP_LOGW(TAG, "Node %u sequence failed: %u", this->node_, static_cast<unsigned>(result));
+  ESP_LOGW(TAG, "Node %u sequence failed: %u", this->get_node_id(), static_cast<unsigned>(result));
   this->result_callback_.call(result);
 }
 
@@ -282,7 +277,7 @@ void CiA402Drive::update() {
 
 void CiA402Drive::loop() {
   const uint32_t now = App.get_loop_component_start_time();
-  const bool online = this->operational_(now);
+  const bool online = this->is_operational();
   if (!online) {
     this->pending_poll_ = false;
     this->poll_due_ = false;
@@ -350,9 +345,9 @@ void CiA402Drive::send_step_(const Step &step) {
       if (this->enabling_ && step.value == 15)
         this->enable_requested_ = true;
     }
-    this->write_sdo(step.index, step.subindex, step.value, step.size, on_result, this);
+    this->get_canopen()->write_sdo(this->get_node_id(), step.index, step.subindex, step.value, step.size, on_result, this);
   } else {
-    this->read_sdo(step.index, step.subindex, on_result, this);
+    this->get_canopen()->read_sdo(this->get_node_id(), step.index, step.subindex, 0, on_result, this);
   }
 }
 
@@ -405,7 +400,7 @@ void CiA402Drive::process_result_(canopen::SDOResult result, uint32_t value, uin
     if (!success) {
       this->command_warning_ = true;
       this->status_set_warning();
-      ESP_LOGW(TAG, "Node %u stop 0x%04X failed: %s", this->node_, static_cast<unsigned>(step.value),
+      ESP_LOGW(TAG, "Node %u stop 0x%04X failed: %s", this->get_node_id(), static_cast<unsigned>(step.value),
                LOG_STR_ARG(canopen::sdo_result_to_string(result)));
     }
     if (notify) {

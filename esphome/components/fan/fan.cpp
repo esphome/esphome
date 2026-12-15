@@ -48,6 +48,14 @@ FanCall &FanCall::set_preset_mode(const char *preset_mode, size_t len) {
   return *this;
 }
 
+bool FanCall::parse_oscillating(const char *str, const char *on, const char *off) {
+  auto val = parse_on_off(str, on, off);
+  if (val == PARSE_NONE)
+    return false;
+  this->oscillating_ = val == PARSE_TOGGLE ? !this->parent_.oscillating : val == PARSE_ON;
+  return true;
+}
+
 void FanCall::perform() {
   ESP_LOGV(TAG, "'%s' - Setting:", LOG_STR_ARG(this->parent_.get_log_name()));
   this->validate_();

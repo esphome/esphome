@@ -1,4 +1,4 @@
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 import io
 import math
 from pathlib import Path
@@ -21,6 +21,7 @@ from esphome.const import (
 from esphome.core import CORE, ID, LINE_DIRECTIVE_RESET, DocumentLocation, EsphomeError
 from esphome.types import ConfigType
 from esphome.yaml_util import parse_yaml
+from tests.testing_helpers import get_define_value
 
 
 class TestExpressions:
@@ -978,6 +979,20 @@ class TestSharedProgmemArray:
                 constexpr=False,
             )
 
+    def test_constexpr_false_accepts_nullptr(self) -> None:
+        CORE.config = {}
+        static = cg.new_Pvariable(ID("static_obj", is_declaration=True, type=ct.uint8))
+        cg.shared_progmem_array(
+            "table",
+            ct.uint8.operator("ptr"),
+            cg.ArrayInitializer(static, ct.nullptr),
+            constexpr=False,
+        )
+        assert any(
+            str(st).endswith("PROGMEM = {static_obj, nullptr};")
+            for st in CORE.global_statements_after_includes
+        ), [str(st) for st in CORE.global_statements_after_includes]
+
     def test_constexpr_false_emits_a_const_array(self) -> None:
         CORE.config = {}
         cg.shared_progmem_array("table", ct.uint8, [1], constexpr=False)
@@ -1172,6 +1187,76 @@ def test_extern_progmem_array_is_an_externally_linked_global() -> None:
     ]
 
 
+class TestExternProgmemTable:
+    @pytest.mark.parametrize(
+        ("name", "items", "rhs"),
+        [
+            ("esphome::ns::LIST", [1, 2], "{1, 2}"),
+            # Never read, but an unsized array needs an element
+            ("LIST", [], "{nullptr}"),
+        ],
+    )
+    def test_unsized_table(self, name: str, items: list[int], rhs: str) -> None:
+        table = cg.extern_progmem_table(
+            name, items, count_define="NS_COUNT", reason="why"
+        )
+        assert str(table) == name
+        assert get_define_value("NS_COUNT") == str(len(items))
+        assert [str(st) for st in CORE.global_statements] == [
+            f"decltype({name}) {name} PROGMEM = {rhs};",
+            f'static_assert(NS_COUNT == {len(items)}, "NS_COUNT must match {name}");',
+        ]
+        assert not CORE.global_statements_after_includes
+
+    @pytest.mark.parametrize(
+        ("items", "rhs"), [([], "{{}}"), ([cg.ArrayInitializer(1, 2)], "{{{1, 2}}}")]
+    )
+    def test_std_array(self, items: list[cg.Expression], rhs: str) -> None:
+        cg.extern_progmem_table(
+            "TABLE", items, count_define="NS_COUNT", reason="why", std_array=True
+        )
+        assert not CORE.global_statements
+        assert [str(st) for st in CORE.global_statements_after_includes] == [
+            f"ESPHOME_FLASH_CONSTINIT decltype(TABLE) TABLE PROGMEM = {rhs};",
+            f'static_assert(NS_COUNT == {len(items)}, "NS_COUNT must match TABLE");',
+        ]
+
+    @pytest.mark.parametrize(
+        "override",
+        [
+            lambda: cg.add_define("NS_COUNT", 32),
+            lambda: CORE.build_flags.add("-DNS_COUNT=32"),
+            lambda: CORE.build_flags.add("-D NS_COUNT=32"),
+            lambda: cg.extern_progmem_table(
+                "OTHER", [0] * 32, count_define="NS_COUNT", reason="why"
+            ),
+        ],
+        ids=["add_define", "build_flag", "spaced_build_flag", "earlier_table"],
+    )
+    def test_count_defined_elsewhere_is_rejected(
+        self, override: Callable[[], object]
+    ) -> None:
+        override()
+        with pytest.raises(
+            EsphomeError, match="NS_COUNT is defined as 32 elsewhere.*; the reason."
+        ):
+            cg.extern_progmem_table(
+                "LIST", [1], count_define="NS_COUNT", reason="the reason"
+            )
+
+    def test_same_count_elsewhere_is_accepted(self) -> None:
+        CORE.build_flags.add("-DNS_COUNT=1")
+        cg.extern_progmem_table("LIST", [1], count_define="NS_COUNT", reason="why")
+        assert get_define_value("NS_COUNT") == "1"
+
+    def test_malformed_flag_warns_once(self, caplog: pytest.LogCaptureFixture) -> None:
+        cg._lex_define_flags.cache_clear()
+        CORE.build_flags.add("-D")
+        cg.extern_progmem_table("A", [], count_define="A_COUNT", reason="why")
+        cg.extern_progmem_table("B", [], count_define="B_COUNT", reason="why")
+        assert caplog.text.count("Ignoring trailing '-D'") == 1
+
+
 def test_static_function_declares_early_and_defines_after_includes() -> None:
     fn = cg.static_function("esphome__act__fn", ct.void, [(ct.int32, "x")], ["return;"])
     assert str(fn) == "esphome__act__fn"
@@ -1322,3 +1407,90 @@ class TestEnumOptions:
         mode = cg.MockObj("esphome::foo", "::").enum("Mode")
         with pytest.raises(ValueError, match="distinct enumerators"):
             mode.options(*names)
+
+
+def test_progmem_lookup_table_empty() -> None:
+    assert cg.progmem_lookup_table("TBL", "lookup", {}) == ""
+
+
+def test_progmem_lookup_table_inline_strings() -> None:
+    assert cg.progmem_lookup_table("TBL", "lookup", {"b": 2, "a": 1}) == (
+        'static const char *const TBL[] PROGMEM = {"a", "b"};\n'
+        "const char *lookup(uint8_t index) {\n"
+        '  if (index == 0 || index > 2) return "";\n'
+        "  return progmem_read_ptr(&TBL[index - 1]);\n"
+        "}\n"
+    )
+
+
+def test_progmem_lookup_table_progmem_strings() -> None:
+    assert cg.progmem_lookup_table("TBL", "lookup", {"a": 1}, progmem_strings=True) == (
+        'static const char TBL_STR_0[] PROGMEM = "a";\n'
+        'static const char TBL_EMPTY[] PROGMEM = "";\n'
+        "static const char *const TBL[] PROGMEM = {TBL_STR_0};\n"
+        "const char *lookup(uint8_t index) {\n"
+        "  if (index == 0 || index > 1) return TBL_EMPTY;\n"
+        "  return progmem_read_ptr(&TBL[index - 1]);\n"
+        "}\n"
+    )
+
+
+def test_progmem_lookup_table_log_string() -> None:
+    assert cg.progmem_lookup_table(
+        "TBL",
+        "lookup",
+        {"wifi": 1},
+        return_type="const LogString *",
+        fallback='LOG_STR("<unknown>")',
+        progmem_strings=True,
+    ) == (
+        'static const char TBL_STR_0[] PROGMEM = "wifi";\n'
+        "static const char *const TBL[] PROGMEM = {TBL_STR_0};\n"
+        "const LogString *lookup(uint8_t index) {\n"
+        '  if (index == 0 || index > 1) return LOG_STR("<unknown>");\n'
+        "  return reinterpret_cast<const LogString *>(\n"
+        "    progmem_read_ptr(&TBL[index - 1]));\n"
+        "}\n"
+    )
+
+
+def test_progmem_lookup_table_full_table_skips_upper_bound() -> None:
+    code = cg.progmem_lookup_table(
+        "TBL", "lookup", {f"s{i}": i + 1 for i in range(255)}
+    )
+    assert "  if (index == 0) return" in code
+    assert "index > " not in code
+
+
+def test_register_indexed_string() -> None:
+    table: dict[str, int] = {}
+    assert cg.register_indexed_string("", table, 2, "icon") == 0
+    assert cg.register_indexed_string("a", table, 2, "icon") == 1
+    assert cg.register_indexed_string("b", table, 2, "icon") == 2
+    assert cg.register_indexed_string("a", table, 2, "icon") == 1
+    assert table == {"a": 1, "b": 2}
+
+
+def test_register_indexed_string_overflow_raises() -> None:
+    table = {"a": 1}
+    with pytest.raises(ValueError, match="Too many unique icon values"):
+        cg.register_indexed_string("b", table, 1, "icon")
+    assert table == {"a": 1}
+
+
+def test_register_indexed_string_overflow_handler() -> None:
+    table = {"a": 1}
+    seen: list[str] = []
+
+    def overflow(value: str) -> int:
+        seen.append(value)
+        return 0
+
+    assert cg.register_indexed_string("b", table, 1, "icon", overflow=overflow) == 0
+    assert seen == ["b"]
+    assert table == {"a": 1}
+
+
+def test_register_indexed_string_too_long() -> None:
+    with pytest.raises(ValueError, match="Device class string too long"):
+        cg.register_indexed_string("abc", {}, 5, "device_class", max_len=2)

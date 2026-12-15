@@ -148,15 +148,11 @@ void MQTTBackendESP32::loop() {
   // Instead, we accumulate the count and log a summary periodically.
   // IMPORTANT: Don't move this to the scheduler - if drops are due to memory
   // pressure, the scheduler's heap allocations would make things worse.
-  uint32_t now = App.get_loop_component_start_time();
-  // Handle rollover: (now - last_time) works correctly with unsigned arithmetic
-  // even when now < last_time due to rollover
-  if ((now - this->last_dropped_log_time_) >= DROP_LOG_INTERVAL_MS) {
+  if (this->drop_log_.allow(App.get_loop_component_start_time())) {
     uint16_t dropped = this->mqtt_queue_.get_and_reset_dropped_count();
     if (dropped > 0) {
       ESP_LOGW(TAG, "Dropped %u messages (%" PRIu32 "s)", dropped, DROP_LOG_INTERVAL_MS / 1000);
     }
-    this->last_dropped_log_time_ = now;
   }
 #endif
 }
@@ -180,7 +176,7 @@ void MQTTBackendESP32::mqtt_event_handler_(const Event &event) {
       this->subscribes_sent_ = 0;
 #if defined(USE_MQTT_IDF_ENQUEUE)
       this->subscribes_lost_at_connect_ = this->subscribes_lost_.load(std::memory_order_relaxed);
-      this->last_dropped_log_time_ = 0;
+      this->drop_log_.reset();
       xTaskNotifyGive(this->task_handle_);
 #endif
       this->on_connect_.call(event.session_present);
@@ -196,14 +192,6 @@ void MQTTBackendESP32::mqtt_event_handler_(const Event &event) {
       // One topic per SUBSCRIBE, so data[0] is its return code
       this->on_subscribe_.call((int) event.msg_id,
                                event.data.empty() ? SUBACK_FAILURE : static_cast<uint8_t>(event.data[0]));
-      break;
-    case MQTT_EVENT_UNSUBSCRIBED:
-      ESP_LOGV(TAG, "MQTT_EVENT_UNSUBSCRIBED, msg_id=%d", event.msg_id);
-      this->on_unsubscribe_.call((int) event.msg_id);
-      break;
-    case MQTT_EVENT_PUBLISHED:
-      ESP_LOGV(TAG, "MQTT_EVENT_PUBLISHED, msg_id=%d", event.msg_id);
-      this->on_publish_.call((int) event.msg_id);
       break;
     case MQTT_EVENT_DATA: {
       if (!event.topic.empty()) {
@@ -238,7 +226,7 @@ void MQTTBackendESP32::mqtt_event_handler_(const Event &event) {
 void MQTTBackendESP32::handle_disconnected_() {
   this->is_connected_ = false;
 #if defined(USE_MQTT_IDF_ENQUEUE)
-  this->last_dropped_log_time_ = 0;
+  this->drop_log_.reset();
   xTaskNotifyGive(this->task_handle_);
 #endif
   this->on_disconnect_.call(MQTTClientDisconnectReason::TCP_DISCONNECTED);
@@ -251,7 +239,7 @@ void MQTTBackendESP32::mqtt_event_handler(void *handler_args, esp_event_base_t b
   if (instance == nullptr)
     return;
   const auto *mqtt_event = static_cast<esp_mqtt_event_t *>(event_data);
-  // Acks are queued only when a callback wants them
+  // Only SUBACKs have a callback; other acks are not queued
   bool listened = true;
   switch (event_id) {
     case MQTT_EVENT_BEFORE_CONNECT:
@@ -267,7 +255,7 @@ void MQTTBackendESP32::mqtt_event_handler(void *handler_args, esp_event_base_t b
       listened = instance->on_subscribe_.size() != 0;
       break;
     case MQTT_EVENT_UNSUBSCRIBED:
-      listened = instance->on_unsubscribe_.size() != 0;
+      listened = false;
       break;
     case MQTT_EVENT_PUBLISHED: {
       // Also seen by teardown without dispatching
@@ -275,7 +263,7 @@ void MQTTBackendESP32::mqtt_event_handler(void *handler_args, esp_event_base_t b
       instance->acked_msg_id_.store(msg_id);
       if (msg_id == instance->tracked_msg_id_.load())
         instance->tracked_acked_.store(1);
-      listened = instance->on_publish_.size() != 0;
+      listened = false;
       break;
     }
     case MQTT_EVENT_DATA:

@@ -43,9 +43,9 @@ CONFIG_SCHEMA = (
 async def to_code(config: ConfigType) -> None:
     var = await i2c.new_i2c_component(config)
 
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_BATTERY_VOLTAGE, var.set_voltage_sensor)
-    await sensors(CONF_BATTERY_LEVEL, var.set_battery_remaining_sensor)
+    await sensor.sub_sensors(config, hub=var).each(
+        CONF_BATTERY_VOLTAGE, CONF_BATTERY_LEVEL
+    )
 
 
 MAX17043_ACTION_SCHEMA = maybe_simple_id(

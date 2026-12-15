@@ -18,7 +18,10 @@ from . import stm32_family
 _DEFAULT_BOARD = "nucleo_c5a3zg"
 
 VARIANT: ZephyrVariant = ZephyrVariant(
-    name=VARIANT_STM32C5, family_module=stm32_family, manifest=ZEPHYR_MAINLINE
+    name=VARIANT_STM32C5,
+    family_module=stm32_family,
+    manifest=ZEPHYR_MAINLINE,
+    toolchain="arm-zephyr-eabi",
 )
 
 
@@ -31,6 +34,7 @@ def config_schema(config: ConfigType) -> ConfigType:
 
 def to_code(config: ConfigType) -> None:
     cg.add_define("ESPHOME_BOARD", config[CONF_BOARD])
+    cg.add_define("ESPHOME_MANUFACTURER", "STMicroelectronics")
     cg.add_define("ESPHOME_VARIANT", VARIANT.name)
     cg.add_define(ThreadModel.MULTI_ATOMICS)
     zephyr_setup_preferences()

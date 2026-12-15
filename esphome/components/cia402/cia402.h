@@ -33,6 +33,8 @@ class CiA402Drive : public PollingComponent, public canopen::CANopenNode {
  public:
   CiA402Drive(canopen::CANopenComponent *parent, uint8_t node) : CANopenNode(parent, node) {}
   void setup() override;
+  void on_node_nmt_changed(canopen::NMTState state) override;
+  void on_node_emcy(const canopen::Emergency &emergency) override;
   void loop() override;
   void update() override;
   void dump_config() override;
@@ -54,7 +56,6 @@ class CiA402Drive : public PollingComponent, public canopen::CANopenNode {
   int32_t get_velocity() const { return this->velocity_; }
   int8_t get_mode() const { return this->mode_; }
   void set_operation_timeout(uint32_t value) { this->operation_timeout_ms_ = value; }
-  void set_heartbeat_timeout(uint32_t value) { this->heartbeat_timeout_ms_ = value; }
   void set_profile_velocity(uint32_t value) { this->profile_velocity_ = value; }
   void set_acceleration(uint32_t value) { this->acceleration_ = value; }
   void set_deceleration(uint32_t value) { this->deceleration_ = value; }
@@ -105,7 +106,6 @@ class CiA402Drive : public PollingComponent, public canopen::CANopenNode {
   static void on_result(void *context, const canopen::SDOReply &reply);
   void process_result_(canopen::SDOResult result, uint32_t value, uint8_t size);
   void send_step_(const Step &step);
-  bool operational_(uint32_t now) const;
 
   static constexpr size_t MAX_STEPS = 32;
   std::array<Step, MAX_STEPS> steps_{};
@@ -113,7 +113,6 @@ class CiA402Drive : public PollingComponent, public canopen::CANopenNode {
   LazyCallbackManager<void(uint16_t, uint32_t)> value_callback_;
   Step pending_step_{};
   uint32_t operation_timeout_ms_{30000};
-  uint32_t heartbeat_timeout_ms_{1500};
   uint32_t profile_velocity_{1000};
   uint32_t acceleration_{1000};
   uint32_t deceleration_{1000};

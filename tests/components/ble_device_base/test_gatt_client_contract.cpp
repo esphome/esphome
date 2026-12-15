@@ -52,6 +52,7 @@ class MinimalConnection {
   GattServiceTable get_service_table() { return {}; }
   void release_services() {}
   void set_connection_type(ConnectionType ct) {}
+  void set_relaxed_open(bool relaxed) {}
 
  protected:
   GattClientListener *listener_{nullptr};

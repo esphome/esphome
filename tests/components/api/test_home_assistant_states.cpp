@@ -1,8 +1,6 @@
 #ifdef USE_HOST
 #include <gtest/gtest.h>
 
-#include <arpa/inet.h>
-#include <netinet/in.h>
 #include <poll.h>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -21,6 +19,8 @@
 #include "esphome/components/api/api_wizard.h"
 #include "esphome/components/api/custom_api_device.h"
 #include "esphome/components/socket/socket.h"
+
+#include "common.h"
 
 namespace esphome::api::testing {
 
@@ -83,6 +83,11 @@ class HomeAssistantStatesTest : public ::testing::Test {
   }
 
   void TearDown() override {
+#ifdef USE_API_WIZARD_LINKED_INPUTS
+    // Leave the shared buffer empty for later tests, also when an assertion returned early
+    if (this->wizard_buffer_ != nullptr)
+      this->wizard_buffer_[0] = '\0';
+#endif
     this->connection_.reset();
     if (this->peer_fd_ >= 0)
       ::close(this->peer_fd_);
@@ -92,21 +97,8 @@ class HomeAssistantStatesTest : public ::testing::Test {
 
   // A plaintext connection over loopback TCP; the test reads what it sends from peer_fd_
   void connect_() {
-    int listen_fd = ::socket(AF_INET, SOCK_STREAM, 0);
-    ASSERT_GE(listen_fd, 0);
-    sockaddr_in addr{};
-    addr.sin_family = AF_INET;
-    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    socklen_t len = sizeof(addr);
-    ASSERT_EQ(::bind(listen_fd, reinterpret_cast<sockaddr *>(&addr), len), 0);
-    ASSERT_EQ(::listen(listen_fd, 1), 0);
-    ASSERT_EQ(::getsockname(listen_fd, reinterpret_cast<sockaddr *>(&addr), &len), 0);
-    this->peer_fd_ = ::socket(AF_INET, SOCK_STREAM, 0);
-    ASSERT_GE(this->peer_fd_, 0);
-    ASSERT_EQ(::connect(this->peer_fd_, reinterpret_cast<sockaddr *>(&addr), len), 0);
-    int device_fd = ::accept(listen_fd, nullptr, nullptr);
-    ::close(listen_fd);
-    ASSERT_GE(device_fd, 0);
+    int device_fd = -1;
+    ASSERT_NO_FATAL_FAILURE(open_loopback_pair(device_fd, this->peer_fd_));
     this->connection_ =
         std::make_unique<APIConnection>(std::make_unique<socket::Socket>(device_fd), this->server_.get());
     this->connection_->start();
@@ -169,6 +161,41 @@ class HomeAssistantStatesTest : public ::testing::Test {
     return std::vector<SentSubscription>(HOMEASSISTANT_STATE_SUBSCRIPTION_COUNT, {"sensor.counted", "", false});
   }
 
+  // Home Assistant sends the state of a get once for each time it is asked, so each pass takes one state
+  void check_get_once_per_pass_(std::vector<SentSubscription> expected) {
+    std::vector<std::string> seen;
+    this->server_->get_home_assistant_state("number.a", "min", [&](StringRef state) { seen.push_back(state.str()); });
+    expected.push_back({"number.a", "min", true});
+    EXPECT_EQ(this->request_subscriptions_(), expected);
+    this->deliver_("number.a", "min", "1");
+    this->deliver_("number.a", "min", "stale");
+    EXPECT_EQ(this->request_subscriptions_(), expected);
+    this->deliver_("number.a", "min", "2");
+    this->deliver_("number.a", "min", "stale");
+    EXPECT_EQ(seen, (std::vector<std::string>{"1", "2"}));
+  }
+
+  // The reply to a subscription sent earlier in the pass must not call the get before it is sent
+  void check_get_waits_for_its_send_(bool sent_before) {
+    std::vector<std::string> seen;
+    this->server_->subscribe_home_assistant_state("sensor.a", nullptr,
+                                                  [&](StringRef state) { seen.push_back("sub:" + state.str()); });
+    this->server_->get_home_assistant_state("sensor.a", nullptr,
+                                            [&](StringRef state) { seen.push_back("get:" + state.str()); });
+    if (sent_before)
+      EXPECT_EQ(this->request_subscriptions_().size(), 2u);
+    this->connection_->on_subscribe_home_assistant_states_request();
+    this->connection_->loop();
+    EXPECT_EQ(this->read_sent_(), (std::vector<SentSubscription>{{"sensor.a", "", false}}));
+    this->deliver_("sensor.a", "", "1");
+    for (int i = 0; i < 64; i++)
+      this->connection_->loop();
+    EXPECT_EQ(this->read_sent_(), (std::vector<SentSubscription>{{"sensor.a", "", true}}));
+    this->deliver_("sensor.a", "", "2");
+    this->deliver_("sensor.a", "", "3");
+    EXPECT_EQ(seen, (std::vector<std::string>{"sub:1", "sub:2", "get:2", "sub:3"}));
+  }
+
 #ifdef USE_API_WIZARD_LINKED_INPUTS
   // Set a wizard input as the client does, through the connection
   void set_wizard_input_(uint32_t key, const char *entity_id) {
@@ -178,20 +205,23 @@ class HomeAssistantStatesTest : public ::testing::Test {
     this->connection_->on_wizard_input_set_request(request);
   }
 
-  void check_wizard_resend_(std::vector<SentSubscription> expected) {
-    // A wizard input's entity id lives in a RAM buffer that is empty until the wizard sets it: the single input with
-    // an empty buffer that test_wizard.cpp defines.
+  // A wizard input's entity id lives in a RAM buffer that is empty until the wizard sets it: the single input with
+  // an empty buffer that test_wizard.cpp defines. TearDown empties it again. nullptr if there is none.
+  const WizardInputEntry *empty_wizard_input_() {
     const WizardInputEntry *end = API_WIZARD_INPUTS + API_WIZARD_INPUT_COUNT;
     const WizardInputEntry *found = std::find_if(
         API_WIZARD_INPUTS, end, [](const WizardInputEntry &e) { return e.size == 0 && e.entity_id[0] == '\0'; });
-    ASSERT_NE(found, end);
+    if (found == end)
+      return nullptr;
+    this->wizard_buffer_ = found->entity_id;
+    return found;
+  }
+
+  void check_wizard_resend_(std::vector<SentSubscription> expected) {
+    const WizardInputEntry *found = this->empty_wizard_input_();
+    ASSERT_NE(found, nullptr);
     const WizardInputEntry &input = *found;
     char *buffer = input.entity_id;
-    // Leave the shared buffer empty for later tests, also when an assertion returns early
-    struct ClearBuffer {
-      char *buffer;
-      ~ClearBuffer() { this->buffer[0] = '\0'; }
-    } clear{buffer};
     std::string seen;
     this->server_->subscribe_home_assistant_state(buffer, nullptr, [&](StringRef state) { seen = state.str(); });
     this->server_->subscribe_home_assistant_state("sensor.fixed", nullptr, [](StringRef) {});
@@ -218,6 +248,9 @@ class HomeAssistantStatesTest : public ::testing::Test {
 
   std::unique_ptr<APIServer> server_;
   std::unique_ptr<APIConnection> connection_;
+#ifdef USE_API_WIZARD_LINKED_INPUTS
+  char *wizard_buffer_{nullptr};
+#endif
   int peer_fd_{-1};
 };
 
@@ -308,14 +341,29 @@ TEST_F(HomeAssistantStatesTest, EmptyStateIsDelivered) {
   EXPECT_EQ(seen, (std::vector<std::string>{""}));
 }
 
-TEST_F(HomeAssistantStatesTest, GetIsCalledForEveryMatchingState) {
-  // once only asks Home Assistant to send the state a single time; the device keeps the subscription
+TEST_F(HomeAssistantStatesTest, GetIsCalledOncePerPass) { this->check_get_once_per_pass_({}); }
+
+TEST_F(HomeAssistantStatesTest, GetPastTheCountIsCalledOncePerPass) {
+  this->check_get_once_per_pass_(this->fill_counted_slots_());
+}
+
+TEST_F(HomeAssistantStatesTest, GetDoesNotStopASubscriptionToTheSameEntity) {
   std::vector<std::string> seen;
-  this->server_->get_home_assistant_state("number.a", "min", [&](StringRef state) { seen.push_back(state.str()); });
-  this->deliver_("number.a", "min", "1");
-  this->deliver_("number.a", "min", "2");
-  EXPECT_EQ(seen, (std::vector<std::string>{"1", "2"}));
-  EXPECT_EQ(this->request_subscriptions_(), (std::vector<SentSubscription>{{"number.a", "min", true}}));
+  this->server_->get_home_assistant_state("sensor.a", nullptr,
+                                          [&](StringRef state) { seen.push_back("get:" + state.str()); });
+  this->server_->subscribe_home_assistant_state("sensor.a", nullptr,
+                                                [&](StringRef state) { seen.push_back("sub:" + state.str()); });
+  this->request_subscriptions_();
+  this->deliver_("sensor.a", "", "1");
+  this->deliver_("sensor.a", "", "2");
+  EXPECT_EQ(seen, (std::vector<std::string>{"get:1", "sub:1", "sub:2"}));
+}
+
+TEST_F(HomeAssistantStatesTest, GetIgnoresStatesUntilItIsSent) { this->check_get_waits_for_its_send_(false); }
+
+TEST_F(HomeAssistantStatesTest, UnansweredGetIgnoresStatesUntilItIsSentAgain) {
+  // Sent on a connection that closed before Home Assistant answered
+  this->check_get_waits_for_its_send_(true);
 }
 
 TEST_F(HomeAssistantStatesTest, StdStringOverloadsCopyTheirStrings) {
@@ -332,13 +380,13 @@ TEST_F(HomeAssistantStatesTest, StdStringOverloadsCopyTheirStrings) {
     entity_id.assign(40, 'x');
     attribute.assign(40, 'y');
   }
-  this->deliver_("sensor.temporary", "unit", "C");
-  this->deliver_("sensor.temporary", "", "5");
-  EXPECT_EQ(seen, (std::vector<std::string>{"sub:C", "get:5"}));
   EXPECT_EQ(this->request_subscriptions_(), (std::vector<SentSubscription>{
                                                 {"sensor.temporary", "unit", false},
                                                 {"sensor.temporary", "", true},
                                             }));
+  this->deliver_("sensor.temporary", "unit", "C");
+  this->deliver_("sensor.temporary", "", "5");
+  EXPECT_EQ(seen, (std::vector<std::string>{"sub:C", "get:5"}));
 }
 
 TEST_F(HomeAssistantStatesTest, LegacyStdStringCallbackGetsACopy) {
@@ -419,18 +467,18 @@ TEST_F(HomeAssistantStatesTest, SubscribingFromACallbackIsSafe) {
   // Past the count, so the new entries grow the heap list while it is being walked
   this->fill_counted_slots_();
   std::vector<std::string> seen;
-  this->server_->subscribe_home_assistant_state("sensor.a", nullptr, [&](StringRef state) {
+  // A get, so it is also marked done while the list moves under it
+  this->server_->get_home_assistant_state("sensor.a", nullptr, [&](StringRef state) {
     seen.push_back("first:" + state.str());
-    if (seen.size() == 1) {
-      for (int i = 0; i < 8; i++)
-        this->server_->subscribe_home_assistant_state("sensor.other", nullptr, [](StringRef) {});
-      this->server_->subscribe_home_assistant_state("sensor.a", nullptr,
-                                                    [&](StringRef state) { seen.push_back("late:" + state.str()); });
-    }
+    for (int i = 0; i < 8; i++)
+      this->server_->subscribe_home_assistant_state("sensor.other", nullptr, [](StringRef) {});
+    this->server_->subscribe_home_assistant_state("sensor.a", nullptr,
+                                                  [&](StringRef state) { seen.push_back("late:" + state.str()); });
   });
+  this->request_subscriptions_();
   this->deliver_("sensor.a", "", "1");
   this->deliver_("sensor.a", "", "2");
-  EXPECT_EQ(seen, (std::vector<std::string>{"first:1", "late:1", "first:2", "late:2"}));
+  EXPECT_EQ(seen, (std::vector<std::string>{"first:1", "late:1", "late:2"}));
 }
 
 TEST_F(HomeAssistantStatesTest, CustomAPIDeviceSubscribedFirst) {
@@ -477,6 +525,29 @@ TEST_F(HomeAssistantStatesTest, WizardEntityIdIsSentOnceItIsSet) { this->check_w
 
 TEST_F(HomeAssistantStatesTest, WizardEntityIdPastTheCountIsSentOnceItIsSet) {
   this->check_wizard_resend_(this->fill_counted_slots_());
+}
+
+TEST_F(HomeAssistantStatesTest, GetOfAWizardInputIsCalledAgainForANewEntityId) {
+  const WizardInputEntry *found = this->empty_wizard_input_();
+  ASSERT_NE(found, nullptr);
+  char *buffer = found->entity_id;
+  std::vector<std::string> seen;
+  this->server_->get_home_assistant_state(buffer, nullptr, [&](StringRef state) { seen.push_back(state.str()); });
+  // Not sent while the input is empty
+  EXPECT_TRUE(this->request_subscriptions_().empty());
+
+  this->set_wizard_input_(found->key, "sensor.chosen");
+  this->connection_->resend_state_subscriptions(buffer);
+  EXPECT_EQ(this->read_sent_(), (std::vector<SentSubscription>{{"sensor.chosen", "", true}}));
+  this->deliver_("sensor.chosen", "", "1");
+  this->deliver_("sensor.chosen", "", "stale");
+
+  this->set_wizard_input_(found->key, "light.x");
+  this->connection_->resend_state_subscriptions(buffer);
+  EXPECT_EQ(this->read_sent_(), (std::vector<SentSubscription>{{"light.x", "", true}}));
+  this->deliver_("light.x", "", "2");
+  this->deliver_("light.x", "", "stale");
+  EXPECT_EQ(seen, (std::vector<std::string>{"1", "2"}));
 }
 #endif
 

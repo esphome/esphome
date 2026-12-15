@@ -1,37 +1,49 @@
 #include <gtest/gtest.h>
 #include "esphome/core/application.h"
 #include "esphome/components/cia402/cia402.h"
-#include "../fixtures/canopen_test_helpers.h"
+#include "../canopen/fake_canbus.h"
 
 namespace esphome::cia402::testing {
-using canopen::testing::MockCANbus;
-using canopen::testing::ProbeClient;
+
+using canopen::testing::TestHub;
 
 class ProbeDrive : public CiA402Drive {
  public:
   using CiA402Drive::CiA402Drive;
-  void ready() {
-    this->heartbeat_seen_ = true;
-    this->last_heartbeat_ms_ = millis();
-    this->nmt_state_ = 5;
-  }
   void tick() {
     LoopBlockingGuard guard(nullptr, nullptr, millis());
     this->last_request_ms_ -= 50;
     this->loop();
   }
   void expire() { this->started_ms_ -= this->operation_timeout_ms_; }
-  void age_heartbeat(uint32_t age) { this->last_heartbeat_ms_ = millis() - age; }
 };
 
 class DriveTest : public ::testing::Test {
  public:
-  MockCANbus bus;
-  ProbeClient client{&bus};
+  class MockCANbus : public canbus::Canbus {
+   public:
+    std::vector<canbus::CanFrame> sent;
+    canbus::Error result{canbus::ERROR_OK};
+
+   protected:
+    bool setup_internal() override { return true; }
+    canbus::Error send_message(canbus::CanFrame *frame) override {
+      this->sent.push_back(*frame);
+      return this->result;
+    }
+    canbus::Error read_message(canbus::CanFrame *) override { return canbus::ERROR_NOMSG; }
+  } bus;
+  TestHub client{&bus};
   ProbeDrive drive{&client, 32};
   std::vector<DriveResult> results;
   void SetUp() override {
-    drive.ready();
+    client.monitor_node(32, 1500);
+    client.monitor_node(33, 1500);
+    client.setup();
+    ASSERT_FALSE(client.is_failed());
+    client.loop();
+    client.frame(0x720, {5});
+    bus.sent.clear();
     drive.add_on_result_callback([this](DriveResult result) { results.push_back(result); });
   }
   canbus::CanFrame next() {
@@ -42,8 +54,8 @@ class DriveTest : public ::testing::Test {
   void reply(uint32_t value = 0, uint8_t size = 2) {
     auto frame = bus.sent.back();
     const uint8_t command = frame.data[0] == 0x40 ? (0x43 | ((4 - size) << 2)) : 0x60;
-    client.on_frame_(
-        0x5A0, false, false,
+    client.frame(
+        0x5A0,
         {command, frame.data[1], frame.data[2], frame.data[3], static_cast<uint8_t>(value),
          static_cast<uint8_t>(value >> 8), static_cast<uint8_t>(value >> 16), static_cast<uint8_t>(value >> 24)});
   }
@@ -160,9 +172,9 @@ TEST_F(DriveTest, LatePreflightReplyCannotAdvanceReplacementOperation) {
 TEST_F(DriveTest, FirstOperationalHeartbeatUpdatesNodeBeforeHubAutomation) {
   ProbeDrive cold_drive(&client, 33);
   bool accepted = false;
-  client.add_on_heartbeat_callback([&](uint8_t, uint8_t) { accepted = cold_drive.enable(); });
+  client.add_on_heartbeat_callback([&](uint8_t, canopen::NMTState) { accepted = cold_drive.enable(); });
   cold_drive.setup();
-  client.on_frame_(0x721, false, false, {5});
+  client.frame(0x721, {5});
   EXPECT_TRUE(accepted);
 }
 
@@ -172,7 +184,7 @@ TEST_F(DriveTest, OfflinePollingWaitsForOperationalHeartbeat) {
   cold_drive.tick();
   client.loop();
   EXPECT_TRUE(bus.sent.empty());
-  client.on_frame_(0x721, false, false, {5});
+  client.frame(0x721, {5});
   cold_drive.tick();
   client.loop();
   ASSERT_EQ(bus.sent.size(), 1);
@@ -244,8 +256,10 @@ TEST_F(DriveTest, RequiresOperationalHeartbeat) {
   EXPECT_TRUE(bus.sent.empty());
 }
 
-TEST_F(DriveTest, HeartbeatOlderThanSignedRangeCannotAuthorizeMotion) {
-  drive.age_heartbeat(0x80000001);
+TEST_F(DriveTest, HeartbeatTimeoutPreventsMotion) {
+  canopen::testing::advance_loop_clock(1501);
+  client.loop();
+  ASSERT_FALSE(client.is_node_online(32));
   EXPECT_FALSE(drive.move_to(100));
   EXPECT_TRUE(bus.sent.empty());
 }
@@ -278,7 +292,7 @@ TEST_F(DriveTest, PollWarningClearsOnlyAfterACompleteSuccessfulCycle) {
 TEST_F(DriveTest, SdoAbortCancelsSequence) {
   ASSERT_TRUE(drive.enable());
   auto frame = next();
-  client.on_frame_(0x5A0, false, false, {0x80, frame.data[1], frame.data[2], 0, 0, 0, 2, 6});
+  client.frame(0x5A0, {0x80, frame.data[1], frame.data[2], 0, 0, 0, 2, 6});
   ASSERT_EQ(results.size(), 1);
   EXPECT_EQ(results[0], DriveResult::DRIVE_RESULT_COMMUNICATION_ERROR);
   drive.tick();
@@ -396,7 +410,7 @@ TEST_F(DriveTest, CancelledMoveDropsQueuedStartBeforeStopping) {
   ASSERT_EQ(bus.sent.back().can_id, 0x621);
   drive.tick();  // The start SDO is queued behind node 33.
   ASSERT_TRUE(drive.quick_stop());
-  client.on_frame_(0x5A1, false, false, {0x4B, 0x41, 0x60, 0, 0x27, 0, 0, 0});
+  client.frame(0x5A1, {0x4B, 0x41, 0x60, 0, 0x27, 0, 0, 0});
   const auto stop = next();
   EXPECT_EQ(index(stop), 0x6040);
   EXPECT_EQ(stop.data[4], 2);

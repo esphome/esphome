@@ -6,7 +6,7 @@ from esphome.components import esp32, light
 from esphome.components.const import CONF_CHANNEL_COLORS
 import esphome.config_validation as cv
 from esphome.const import CONF_NUM_LEDS, CONF_OUTPUT_ID, CONF_PIN
-from esphome.core import CORE
+from esphome.core import core_data_accessor
 from esphome.types import ConfigType
 
 from . import DOMAIN
@@ -36,14 +36,15 @@ CONFIG_SCHEMA = cv.All(
         supported=list(I2S_TDM_PORTS.keys()),
         msg_prefix="I2S Clockless LED Strip",
     ),
-    light.ADDRESSABLE_LIGHT_SCHEMA.extend(
+    light.light_schema(I2SClocklessLedStrip, light.LightType.ADDRESSABLE)
+    .extend(
         {
-            cv.GenerateID(CONF_OUTPUT_ID): cv.declare_id(I2SClocklessLedStrip),
             cv.Required(CONF_PIN): pins.internal_gpio_output_pin_number,
             cv.Required(CONF_NUM_LEDS): cv.positive_not_null_int,
             cv.Required(CONF_CHANNEL_COLORS): light.validate_channel_colors,
         }
-    ).extend(cv.COMPONENT_SCHEMA),
+    )
+    .extend(cv.COMPONENT_SCHEMA),
 )
 
 
@@ -52,10 +53,7 @@ class I2SClocklessLedStripData:
     num_ports: int = 0
 
 
-def _get_data() -> I2SClocklessLedStripData:
-    if DOMAIN not in CORE.data:
-        CORE.data[DOMAIN] = I2SClocklessLedStripData()
-    return CORE.data[DOMAIN]
+_get_data = core_data_accessor(DOMAIN, I2SClocklessLedStripData)
 
 
 def _final_validate(_: ConfigType) -> None:

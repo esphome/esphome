@@ -3,8 +3,11 @@ import esphome.codegen as cg
 from esphome.components.canopen import (
     CONF_CANOPEN_ID,
     CONF_NODE_ID,
-    CANopenComponent,
+    CANOPEN_NODE_SCHEMA,
+    UINT16_MS,
     CANopenNode,
+    final_validate_canopen_node,
+    register_node,
 )
 import esphome.config_validation as cv
 from esphome.const import (
@@ -40,12 +43,10 @@ TIMEOUT = cv.All(
     cv.positive_time_period_milliseconds,
     cv.Range(min=cv.TimePeriod(milliseconds=1), max=cv.TimePeriod(minutes=10)),
 )
-DRIVE_SCHEMA = cv.Schema(
+DRIVE_SCHEMA = CANOPEN_NODE_SCHEMA.extend(
     {
-        cv.GenerateID(CONF_CANOPEN_ID): cv.use_id(CANopenComponent),
-        cv.Required(CONF_NODE_ID): cv.int_range(min=1, max=127),
         cv.Optional(CONF_OPERATION_TIMEOUT, default="30s"): TIMEOUT,
-        cv.Optional(CONF_HEARTBEAT_TIMEOUT, default="1500ms"): TIMEOUT,
+        cv.Optional(CONF_HEARTBEAT_TIMEOUT, default="1500ms"): UINT16_MS,
         cv.Required(CONF_PROFILE_VELOCITY): cv.int_range(min=1, max=0x7FFFFFFF),
         cv.Required(CONF_ACCELERATION): cv.int_range(min=1, max=0x7FFFFFFF),
         cv.Required(CONF_DECELERATION): cv.int_range(min=1, max=0x7FFFFFFF),
@@ -87,13 +88,17 @@ def validate_node_owner(
     return config
 
 
-FINAL_VALIDATE_SCHEMA = validate_node_owner
+def FINAL_VALIDATE_SCHEMA(config: ConfigType) -> None:
+    final_validate_canopen_node(config)
+    validate_node_owner(config)
 
 
 async def register_drive(var: MockObj, config: ConfigType) -> None:
     await cg.register_component(var, config)
     cg.add(var.set_operation_timeout(config[CONF_OPERATION_TIMEOUT].total_milliseconds))
-    cg.add(var.set_heartbeat_timeout(config[CONF_HEARTBEAT_TIMEOUT].total_milliseconds))
+    await register_node(
+        var, config, sdo=True, nmt=True, heartbeat_timeout=config[CONF_HEARTBEAT_TIMEOUT]
+    )
     cg.add(var.set_profile_velocity(config[CONF_PROFILE_VELOCITY]))
     cg.add(var.set_acceleration(config[CONF_ACCELERATION]))
     cg.add(var.set_deceleration(config[CONF_DECELERATION]))

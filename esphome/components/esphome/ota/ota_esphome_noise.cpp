@@ -55,7 +55,7 @@ bool ESPHomeOTAComponent::noise_start_session_(uint8_t server_feature_flags) {
   progmem_memcpy(prologue, OTA_NOISE_PROLOGUE_INIT, OTA_NOISE_PROLOGUE_INIT_LEN);
   uint8_t *p = prologue + OTA_NOISE_PROLOGUE_INIT_LEN;
   // Magic bytes, already validated in MAGIC_READ
-  std::memcpy(p, MAGIC_BYTES, sizeof(MAGIC_BYTES));
+  progmem_memcpy(p, MAGIC_BYTES, sizeof(MAGIC_BYTES));
   p += sizeof(MAGIC_BYTES);
   // Our magic ack
   *p++ = ota::OTA_RESPONSE_OK;

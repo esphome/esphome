@@ -420,6 +420,7 @@ async def to_code(config: ConfigType) -> None:
     cg.add_build_flag("-DUSE_ESP8266")
     cg.set_cpp_standard("gnu++20")
     cg.add_define("ESPHOME_BOARD", config[CONF_BOARD])
+    cg.add_define("ESPHOME_MANUFACTURER", "Espressif")
     cg.add_define("ESPHOME_VARIANT", "ESP8266")
     cg.add_define(ThreadModel.SINGLE)
     cg.add_define("USE_ESP8266_CRASH_HANDLER")
@@ -519,6 +520,10 @@ async def to_code(config: ConfigType) -> None:
     # See lwip_glue_stubs.cpp for implementation.
     for symbol in ("dhcp_cleanup", "dhcp_release"):
         cg.add_build_flag(f"-Wl,--wrap={symbol}")
+
+    # Wrap the core's BearSSL stack-smash handler so the linker can drop its message
+    # string from DRAM (44 bytes). See stack_thunk_stubs.cpp for implementation.
+    cg.add_build_flag("-Wl,--wrap=stack_thunk_fatal_smashing")
 
     # Wrap Arduino's millis() so all callers (including Arduino libraries and ISR
     # handlers) use our fast accumulator instead of the expensive 4x 64-bit multiply
