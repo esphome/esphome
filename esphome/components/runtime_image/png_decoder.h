@@ -28,10 +28,15 @@ class PngDecoder : public ImageDecoder {
       pngle_reset(this->pngle_);
     }
     this->pixels_decoded_ = 0;
+    this->done_ = false;
   }
 
   int prepare(size_t expected_size) override;
   int HOT decode(uint8_t *buffer, size_t size) override;
+  /// Finished once the IEND chunk is read, so a file cut short is never taken as complete
+  bool is_finished() const override { return this->done_; }
+  bool knows_end() const override { return true; }
+  void set_done() { this->done_ = true; }
 
   void increment_pixels_decoded(uint32_t count) { this->pixels_decoded_ += count; }
   uint32_t get_pixels_decoded() const { return this->pixels_decoded_; }
@@ -39,6 +44,7 @@ class PngDecoder : public ImageDecoder {
  protected:
   pngle_t *pngle_{nullptr};
   uint32_t pixels_decoded_{0};
+  bool done_{false};
 };
 
 }  // namespace esphome::runtime_image

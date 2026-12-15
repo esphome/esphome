@@ -320,6 +320,8 @@ leave alone.
   (`component-tests` skill).
 - No `#ifdef USE_HOST` test hooks in production headers, and an `__init__.py` in every new
   `tests/component_tests/<c>/`.
+- Python tests pass on Linux, macOS and Windows: expected paths built with `Path`, not typed with `/`, and no
+  mix of resolved and unresolved paths (`component-tests` skill).
 - A change to device behaviour (a driver, a bus, a platform, a fix for a fault
   seen on a device) needs a hardware test report on a head that includes the
   last change to device code. Either form is fine:

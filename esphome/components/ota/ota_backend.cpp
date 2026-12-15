@@ -130,9 +130,11 @@ void OTAComponent::notify_state_(OTAState state, float progress, uint8_t error) 
 #ifdef OTA_STATE_CALLBACK_COUNT
   state_callbacks.call(state, progress, error, this);
 #endif
+#ifdef USE_OTA_COMPONENT_STATE_LISTENER
   for (auto *listener : this->state_listeners_) {
     listener->on_ota_state(state, progress, error);
   }
+#endif
   get_global_ota_callback()->notify_ota_state(state, progress, error, this);
 }
 #endif

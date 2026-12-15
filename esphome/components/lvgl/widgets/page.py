@@ -1,7 +1,7 @@
 from esphome import automation, codegen as cg
-from esphome.automation import ApplyAction, Trigger
+from esphome.automation import ApplyAction
 import esphome.config_validation as cv
-from esphome.const import CONF_ID, CONF_PAGES, CONF_TIME, CONF_TRIGGER_ID
+from esphome.const import CONF_AUTOMATION_ID, CONF_ID, CONF_PAGES, CONF_TIME
 from esphome.core import ID
 from esphome.cpp_generator import MockObj
 from esphome.types import ConfigType, Expression, TemplateArgsType
@@ -34,16 +34,8 @@ CONF_ON_UNLOAD = "on_unload"
 PAGE_SCHEMA = cv.Schema(
     {
         cv.Optional(CONF_SKIP, default=False): lv_bool,
-        cv.Optional(CONF_ON_LOAD): automation.validate_automation(
-            {
-                cv.GenerateID(CONF_TRIGGER_ID): cv.declare_id(Trigger.template()),
-            }
-        ),
-        cv.Optional(CONF_ON_UNLOAD): automation.validate_automation(
-            {
-                cv.GenerateID(CONF_TRIGGER_ID): cv.declare_id(Trigger.template()),
-            }
-        ),
+        cv.Optional(CONF_ON_LOAD): automation.validate_automation(),
+        cv.Optional(CONF_ON_UNLOAD): automation.validate_automation(),
     }
 )
 
@@ -157,10 +149,11 @@ async def generate_page_triggers(config):
         page = (await get_widgets(pconf))[0]
         for ev in (CONF_ON_LOAD, CONF_ON_UNLOAD):
             for loaded in pconf.get(ev, ()):
-                trigger = cg.new_Pvariable(loaded[CONF_TRIGGER_ID])
-                await automation.build_automation(trigger, [], loaded)
-                async with LambdaContext(EVENT_ARG, where=id) as context:
-                    lv_add(trigger.trigger())
+                fire = MockObj(await automation.build_trigger_callback([], loaded, []))
+                async with LambdaContext(
+                    EVENT_ARG, where=loaded[CONF_AUTOMATION_ID]
+                ) as context:
+                    lv_add(fire())
                 lv_add(
                     lvgl_static.add_event_cb(
                         page.obj,
