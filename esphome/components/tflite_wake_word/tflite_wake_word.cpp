@@ -70,6 +70,11 @@ void TFLiteWakeWord::start() {
     return;
   }
   ESP_LOGD(TAG, "Starting wake word detection");
+  bool any_enabled = false;
+  for (const WakeWordModel *model : this->wake_word_models_)
+    any_enabled = any_enabled || model->is_enabled();
+  if (!any_enabled)
+    ESP_LOGW(TAG, "All wake word models are disabled, so nothing will be detected until one is enabled");
   this->want_running_ = true;
   this->enable_loop();
 }
