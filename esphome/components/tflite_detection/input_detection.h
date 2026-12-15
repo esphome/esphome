@@ -4,6 +4,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 
 #ifdef USE_TFLITE_MICRO_HELPER
 #include "esphome/components/tflite_output_processor/output_processor.h"
@@ -43,8 +44,9 @@ bool yolo_candidate(Value &&value, size_t classes, bool has_objectness, float sc
     return false;
   const size_t first_class = has_objectness ? 5 : 4;
   size_t best = 0;
-  float best_score = value(first_class);
-  for (size_t index = 1; index < classes; index++) {
+  // Not the first class score, so that a NaN there cannot hide the others: no comparison with NaN holds.
+  float best_score = -std::numeric_limits<float>::infinity();
+  for (size_t index = 0; index < classes; index++) {
     const float score = value(first_class + index);
     if (score > best_score) {
       best = index;

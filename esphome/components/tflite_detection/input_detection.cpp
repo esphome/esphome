@@ -102,6 +102,10 @@ bool DetectionDecoder::decode(TfLiteTensor *const *outputs, size_t count) {
 }
 
 bool DetectionDecoder::decode_yolo_(const TfLiteTensor *tensor) {
+  if (this->pool_ == nullptr || this->pool_capacity_ == 0) {
+    ESP_LOGE(TAG, "A YOLO decoder needs a candidate pool");
+    return false;
+  }
   if (!decode_yolo_tensor(tensor, TENSOR_TYPES, this->format_, this->score_threshold_, this->iou_threshold_,
                           this->detections_, this->max_detections_, this->pool_, this->pool_capacity_,
                           this->detection_count_)) {

@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <limits>
 #include <vector>
 
 #include "esphome/components/tflite_detection/input_detection.h"
@@ -100,6 +101,22 @@ TEST(YoloCandidateTest, WithoutObjectnessTheClassesFollowTheBox) {
   ASSERT_TRUE(yolo_candidate([&](size_t field) { return fields[field]; }, 2, false, 0.5f, detection));
   EXPECT_EQ(detection.class_id, 1);
   EXPECT_FLOAT_EQ(detection.score, 0.7f);
+}
+
+TEST(YoloCandidateTest, ANanClassScoreDoesNotHideTheOthers) {
+  const float nan = std::numeric_limits<float>::quiet_NaN();
+  const std::vector<float> fields{0.5f, 0.5f, 1.0f, 1.0f, nan, 0.8f};
+  Detection detection;
+  ASSERT_TRUE(yolo_candidate([&](size_t field) { return fields[field]; }, 2, false, 0.5f, detection));
+  EXPECT_EQ(detection.class_id, 1);
+  EXPECT_FLOAT_EQ(detection.score, 0.8f);
+}
+
+TEST(YoloCandidateTest, OnlyNanClassScoresAreSkipped) {
+  const float nan = std::numeric_limits<float>::quiet_NaN();
+  const std::vector<float> fields{0.5f, 0.5f, 1.0f, 1.0f, nan, nan};
+  Detection detection;
+  EXPECT_FALSE(yolo_candidate([&](size_t field) { return fields[field]; }, 2, false, 0.5f, detection));
 }
 
 TEST(YoloCandidateTest, ALowScoreIsSkipped) {
