@@ -34,16 +34,12 @@ template<typename T> void Aggregator<T>::add_sample(T value) {
   }
 }
 
-template<typename T> T Aggregator<T>::aggregate() {
-  if (this->mode_ == SamplingMode::AVG) {
-    if (this->samples_ == 0) {
-      return this->aggr_;
-    }
-
-    return (this->aggr_ + (this->samples_ >> 1)) / this->samples_;  // NOLINT(clang-analyzer-core.DivideZero)
+template<typename T> float Aggregator<T>::aggregate() {
+  if (this->mode_ == SamplingMode::AVG && this->samples_ != 0) {
+    return static_cast<float>(this->aggr_) / this->samples_;
   }
 
-  return this->aggr_;
+  return static_cast<float>(this->aggr_);
 }
 
 #ifdef USE_ZEPHYR

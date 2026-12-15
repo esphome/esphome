@@ -33,7 +33,8 @@ template<typename T> class Aggregator {
  public:
   Aggregator(SamplingMode mode);
   void add_sample(T value);
-  T aggregate();
+  /// The average keeps its fraction, so averaging resolves finer than one count.
+  float aggregate();
 
  protected:
   T aggr_{0};
