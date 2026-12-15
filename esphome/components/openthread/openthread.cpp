@@ -82,17 +82,30 @@ void OpenThreadComponent::on_state_changed(otChangedFlags flags, void *context) 
     // so we can safely call otThreadGetDeviceRole directly.
     otInstance *instance = self->get_openthread_instance_();
     otDeviceRole role = otThreadGetDeviceRole(instance);
-    const bool connected = role >= OT_DEVICE_ROLE_CHILD;
+    self->connected_ = role >= OT_DEVICE_ROLE_CHILD;
 #ifdef USE_OPENTHREAD_CONNECT_STATE_LISTENERS
-    if (self->connected_.exchange(connected) != connected) {
-      for (auto &cb : self->connect_state_callbacks_)
-        cb.invoke(connected);
-    }
-#else
-    self->connected_ = connected;
+    // The listeners are called from loop(), on the main loop
+    self->enable_loop_soon_any_context();
 #endif
   }
 }
+
+#ifdef USE_OPENTHREAD_CONNECT_STATE_LISTENERS
+void OpenThreadComponent::deliver_connect_state_() {
+  const bool connected = this->connected_;
+  if (connected != this->delivered_connected_) {
+    this->delivered_connected_ = connected;
+    this->connect_state_callbacks_.call(connected);
+  }
+}
+
+#ifndef USE_OPENTHREAD_BORDER_ROUTER
+void OpenThreadComponent::loop() {
+  this->deliver_connect_state_();
+  this->disable_loop();
+}
+#endif
+#endif
 
 // Gets the off-mesh routable address
 std::optional<otIp6Address> OpenThreadComponent::get_omr_address() {

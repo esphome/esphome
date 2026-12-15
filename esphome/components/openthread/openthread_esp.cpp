@@ -380,6 +380,9 @@ static constexpr uint32_t BORDER_ROUTER_RETRY_MS = 10000;
 static constexpr uint32_t BORDER_ROUTER_RETRY_ID = 0;
 
 void OpenThreadComponent::loop() {
+#ifdef USE_OPENTHREAD_CONNECT_STATE_LISTENERS
+  this->deliver_connect_state_();
+#endif
   // Border routing pauses when the backbone goes and is recreated when it returns: the port's infra
   // interface keeps the old socket. The backbone's connect state listener enables the loop
   if (!this->has_border_router_flag_(MAINLOOP_RUNNING)) {
