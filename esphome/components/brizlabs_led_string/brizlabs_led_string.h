@@ -15,16 +15,16 @@ static constexpr int NUM_ZONES = BRIZLABS_LED_STRING_ZONE_COUNT;
 
 // Two-wire LED string: color frames are pulse-coded power dips, shaped by SPI MOSI (encoder.h)
 // One addressable "pixel" per zone, with each zone comprising one or more actual LED modules
-class BrizLabsLEDString final : public light::AddressableLight {
+class BrizLabsLEDString final : public light::BufferedAddressableLight {
  public:
-  explicit BrizLabsLEDString(int pin) : pin_(pin) {}
+  explicit BrizLabsLEDString(int pin) : BufferedAddressableLight({0, 1, 2}, NUM_ZONES), pin_(pin) {
+    this->internal_accessor_.color_data = this->buf_;
+    this->internal_accessor_.effect_data = this->effect_data_;
+  }
   void setup() override;
   void dump_config() override;
   float get_setup_priority() const override { return setup_priority::HARDWARE; }
-  int32_t size() const override { return NUM_ZONES; }
-  light::LightTraits get_traits() override { return this->internal_accessor_.channel_colors.traits(); }
   void write_state(light::LightState *state) override;
-  void clear_effect_data() override { this->internal_accessor_.clear_effect_data(NUM_ZONES); }
 
  protected:
   bool queue_frame_(uint8_t zone, uint8_t r, uint8_t g, uint8_t b);  // zone 0 = whole string
@@ -38,7 +38,6 @@ class BrizLabsLEDString final : public light::AddressableLight {
   uint8_t in_flight_{0};
   uint8_t buf_[NUM_ZONES * 3]{};
   uint8_t effect_data_[NUM_ZONES]{};
-  light::CorrectedBufferColorAccessor internal_accessor_{this->buf_, this->effect_data_, {0, 1, 2}, &this->correction_};
 };
 
 }  // namespace esphome::brizlabs_led_string

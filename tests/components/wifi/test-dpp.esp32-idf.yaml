@@ -1,6 +1,9 @@
 wifi:
+  # DPP needs a station interface even with the access point built in, and the AP takes its channel
+  ap:
+    ssid: DPP Fallback
   dpp:
-    channels: [1, 6, 11]
+    channels: [11]
     device_info: ESPHome
     private_key: 00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff
     timeout: 30s

@@ -37,50 +37,16 @@ void DateEntity::publish_state() {
 #endif
 }
 
-void DateCall::validate_() {
-  if (this->year_.has_value() && (this->year_ < 1970 || this->year_ > 3000)) {
-    ESP_LOGE(TAG, "Year must be between 1970 and 3000");
-    this->year_.reset();
-    this->month_.reset();
-    this->day_.reset();
-  }
-  if (this->month_.has_value() && (this->month_ < 1 || this->month_ > 12)) {
-    ESP_LOGE(TAG, "Month must be between 1 and 12");
-    this->month_.reset();
-    this->day_.reset();
-  }
-  if (this->day_.has_value()) {
-    uint16_t year = 0;
-    uint8_t month = 0;
-    if (this->month_.has_value()) {
-      month = *this->month_;
-    } else {
-      if (this->parent_->month != 0) {
-        month = this->parent_->month;
-      } else {
-        ESP_LOGE(TAG, "Month must be set to validate day");
-        this->day_.reset();
-      }
-    }
-    if (this->year_.has_value()) {
-      year = *this->year_;
-    } else {
-      if (this->parent_->year != 0) {
-        year = this->parent_->year;
-      } else {
-        ESP_LOGE(TAG, "Year must be set to validate day");
-        this->day_.reset();
-      }
-    }
-    if (this->day_.has_value() && *this->day_ > days_in_month(month, year)) {
-      ESP_LOGE(TAG, "Day must be between 1 and %d for month %d", days_in_month(month, year), month);
-      this->day_.reset();
-    }
-  }
+bool DateCall::validate_() {
+  // Nothing set, for example a string that did not parse
+  if (!this->year_.has_value() && !this->month_.has_value() && !this->day_.has_value())
+    return false;
+  return validate_date(this->year_, this->month_, this->day_, this->parent_->year, this->parent_->month);
 }
 
 void DateCall::perform() {
-  this->validate_();
+  if (!this->validate_())
+    return;
   ESP_LOGV(TAG, "'%s' - Setting", LOG_STR_ARG(this->parent_->get_log_name()));
 
   if (this->year_.has_value()) {

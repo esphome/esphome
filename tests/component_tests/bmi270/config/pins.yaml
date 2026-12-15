@@ -1,0 +1,22 @@
+esphome:
+  name: test
+
+esp8266:
+  board: d1_mini
+
+i2c:
+  sda: GPIO4
+  scl: GPIO5
+
+motion:
+  - platform: bmi270
+    id: imu
+    pin1:
+      active_high: true
+      open_drain: true
+      output_enabled: true
+    pin2:
+      output_enabled: true
+      input_enabled: true
+    power_save_enabled: true
+    fifo_self_wakeup: false

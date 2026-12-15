@@ -1,12 +1,15 @@
 #include "jsn_sr04t.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
+#include "esphome/core/progmem.h"
 
 // Very basic support for JSN_SR04T V3.0 distance sensor in mode 2
 
 namespace esphome::jsn_sr04t {
 
 ESPHOME_LOG_TAG(TAG, "jsn_sr04t.sensor");
+
+PROGMEM_STRING_TABLE(ModelStrings, "jsn_sr04t", "aj_sr04m");
 
 void Jsnsr04tComponent::update() {
   this->write_byte((this->model_ == AJ_SR04M) ? 0x01 : 0x55);
@@ -40,14 +43,7 @@ void Jsnsr04tComponent::check_frame_(const uint8_t *frame) {
 
 void Jsnsr04tComponent::dump_config() {
   LOG_SENSOR("", "JST_SR04T Sensor", this);
-  switch (this->model_) {
-    case JSN_SR04T:
-      ESP_LOGCONFIG(TAG, "  sensor model: jsn_sr04t");
-      break;
-    case AJ_SR04M:
-      ESP_LOGCONFIG(TAG, "  sensor model: aj_sr04m");
-      break;
-  }
+  ESP_LOGCONFIG(TAG, "  sensor model: %s", LOG_STR_ARG(ModelStrings::get_log_str(this->model_)));
   LOG_UPDATE_INTERVAL(this);
 }
 

@@ -46,9 +46,8 @@ constexpr uint32_t I2S_BUFFER_DURATION_US_ACTUAL = num_i2s_samples_to_duration_u
 
 I2SClocklessLedStrip::I2SClocklessLedStrip(uint8_t *buffer, uint8_t pin, uint16_t num_leds,
                                            light::ChannelColors channel_colors)
-    : internal_accessor_{nullptr, nullptr, channel_colors, &this->correction_},
+    : BufferedAddressableLight(channel_colors, num_leds),
       color_data_bytes_(num_leds * channel_colors.bytes_per_led()),
-      num_leds_(num_leds),
       pin_(pin) {
   this->internal_accessor_.set_buffer(buffer, num_leds);
   this->i2s_data_ = buffer + i2s_data_offset(num_leds, channel_colors.bytes_per_led());

@@ -86,7 +86,7 @@ class DateCall {
   optional<uint8_t> get_day() const { return this->day_; }
 
  protected:
-  void validate_();
+  bool validate_();
 
   DateEntity *parent_;
 

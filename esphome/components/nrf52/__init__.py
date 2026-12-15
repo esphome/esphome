@@ -297,6 +297,22 @@ BOOTLOADERS = [*SERIAL_DFU_BOOTLOADERS, BOOTLOADER_MCUBOOT]
 
 
 _validate_toolchain = cv.toolchain_enum(_TOOLCHAINS)
+_PRE_SCHEMA = cv.Schema(
+    {
+        cv.Optional(CONF_BOARD): cv.string_strict,
+        cv.Optional(KEY_BOOTLOADER): cv.one_of(*BOOTLOADERS, lower=True),
+    },
+    extra=cv.ALLOW_EXTRA,
+)
+
+
+def _validate_shape(config: ConfigType) -> ConfigType:
+    """Check the keys read by the validators that run before the schema.
+
+    A function, not a bare schema in CONFIG_SCHEMA, so schema extraction does not pick up
+    these keys a second time.
+    """
+    return _PRE_SCHEMA(config)
 
 
 def _resolve_board_alias(config: ConfigType) -> ConfigType:
@@ -381,6 +397,7 @@ def _dfu_schema(value: bool | ConfigType) -> ConfigType:
 
 
 CONFIG_SCHEMA = cv.All(
+    _validate_shape,
     _resolve_board_alias,
     _detect_bootloader,
     set_core_data,
@@ -546,6 +563,7 @@ async def to_code(config: ConfigType) -> None:
     """Convert the configuration to code."""
     cg.add_build_flag("-DUSE_NRF52")
     cg.add_define("ESPHOME_BOARD", config[CONF_BOARD])
+    cg.add_define("ESPHOME_MANUFACTURER", "Nordic Semiconductor")
     variant = get_nrf52_variant()
     cg.add_define("ESPHOME_VARIANT", variant)
     cg.add_build_flag(f"-DUSE_NRF52_VARIANT_{variant}")

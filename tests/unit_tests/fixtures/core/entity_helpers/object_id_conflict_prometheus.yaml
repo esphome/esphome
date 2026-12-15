@@ -1,0 +1,21 @@
+esphome:
+  name: test-object-id-prom
+
+esp32:
+  board: esp32dev
+
+wifi:
+  ssid: MySSID
+  password: password1
+
+prometheus:
+
+sensor:
+  # Distinct raw names are fine in general, but both sanitize to the same
+  # object_id, which Prometheus still uses for metric labels - should fail
+  - platform: template
+    name: "Датчик открытия"
+    lambda: return 21.0;
+  - platform: template
+    name: "Датчик закрытия"
+    lambda: return 22.0;
