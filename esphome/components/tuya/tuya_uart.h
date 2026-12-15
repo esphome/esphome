@@ -165,7 +165,7 @@ class TuyaUART final : public Tuya, public uart::UARTDevice {
   template<typename F> void add_on_weather_request_callback(F &&callback) {
     this->weather_request_callback_.add(std::forward<F>(callback));
   }
-  bool send_weather(const std::vector<TuyaWeatherValue> &values);
+  bool send_weather(const std::vector<TuyaWeatherValue> &values, std::function<void()> &&lost = []{});
 #endif
 
  protected:
@@ -325,6 +325,7 @@ class TuyaUART final : public Tuya, public uart::UARTDevice {
   bool weather_demand_pending_ = false;           // a 0x34/0x03 request waits for the ack of a complete answer
   bool weather_last_complete_ = false;            // the answer acknowledged last had every value
   std::vector<TuyaWeatherFrame> weather_frames_;  // kinds of the queued 0x21 frames, in queue order
+  std::function<void()> weather_values_lost_;     // runs when the queued VALUES frame (at most one) is lost
   bool weather_in_flight_ = false;                // the first of them is written and waits for its ack
   bool skip_weather_retry_ = false;               // the retry timer has not run yet
   bool skip_weather_update_ = false;              // the update_interval timer has not run yet

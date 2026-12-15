@@ -1183,4 +1183,34 @@ TEST_F(TuyaWeatherTest, StalledFrameKeepsTheWarningWhenTheMcuRestarts) {
   EXPECT_EQ(this->sent_(WEATHER_DATA), expected);
 }
 
+// The lost callback of send_weather() (on_error of tuya.send_weather) runs once for values the MCU does not ack
+TEST_F(TuyaWeatherTest, ValuesWithoutAnAckRunTheLostCallback) {
+  auto lost = std::make_shared<int>(0);
+  this->enable_({});
+  EXPECT_TRUE(this->sut_.send_weather({int_value("w.temp", 21)}, [lost] { (*lost)++; }));
+  this->sent_(WEATHER_DATA);
+  EXPECT_EQ(*lost, 0);
+  this->lose_frame_();
+  App.scheduler.call(millis());
+  EXPECT_EQ(*lost, 1);
+  // the next values are taken, their ack runs no callback
+  EXPECT_TRUE(this->sut_.send_weather({int_value("w.temp", 22)}, [lost] { (*lost)++; }));
+  this->weather_frame_();
+  App.scheduler.call(millis());
+  EXPECT_EQ(*lost, 1);
+}
+
+// Values dropped by a restart of the MCU run the lost callback; a restart with no values queued does not
+TEST_F(TuyaWeatherTest, ValuesDroppedByARestartRunTheLostCallback) {
+  auto lost = std::make_shared<int>(0);
+  this->enable_({});
+  EXPECT_TRUE(this->sut_.send_weather({int_value("w.temp", 21)}, [lost] { (*lost)++; }));
+  this->mcu_(HEARTBEAT, {0x00});
+  App.scheduler.call(millis());
+  EXPECT_EQ(*lost, 1);
+  this->mcu_(HEARTBEAT, {0x00});
+  App.scheduler.call(millis());
+  EXPECT_EQ(*lost, 1);
+}
+
 }  // namespace esphome::tuya::testing

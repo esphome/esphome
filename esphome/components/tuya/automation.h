@@ -40,7 +40,7 @@ template<typename... Ts> class TuyaSendWeatherAction final : public Action<Ts...
         value.value_string = e.string_value.value(x...);
       }
     }
-    if (!this->parent_->send_weather(this->values_))
+    if (!this->parent_->send_weather(this->values_, [this, x...]() { this->error_trigger_.trigger(x...); }))
       this->error_trigger_.trigger(x...);
   }
 
