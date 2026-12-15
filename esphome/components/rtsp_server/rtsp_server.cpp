@@ -232,7 +232,7 @@ void RTSPServer::read_audio_() {
 
 void RTSPServer::loop() {
   const uint32_t now = App.get_loop_component_start_time();
-  if (this->socket_.is_open() && this->socket_.ready()) {
+  if (this->socket_.ready()) {
     this->accept_new_connections_(now);
   }
 

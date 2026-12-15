@@ -6,6 +6,7 @@
 #include <unistd.h>
 
 #include "esphome/components/socket/socket.h"
+#include "esphome/core/wake.h"
 
 #ifdef USE_HOST
 
@@ -32,6 +33,9 @@ TEST(SocketIpListenTcp, OpensANonBlockingListener) {
   ListenSocket sock;
   ASSERT_TRUE(socket_ip_listen_tcp(sock, 0, 1, TAG));
   EXPECT_NE(::fcntl(sock.get_fd(), F_GETFL, 0) & O_NONBLOCK, 0);
+  // An unmonitored socket always reports ready, so not ready while idle proves it is in the wake loop
+  internal::wakeable_delay(5);
+  EXPECT_FALSE(sock.ready());
   // macOS cannot read SO_ACCEPTCONN, so prove it listens with a loopback connect.
   struct sockaddr_storage addr{};
   socklen_t len = sizeof(addr);
@@ -44,6 +48,8 @@ TEST(SocketIpListenTcp, OpensANonBlockingListener) {
   int client = ::socket(addr.ss_family, SOCK_STREAM, 0);
   ASSERT_GE(client, 0);
   EXPECT_EQ(::connect(client, reinterpret_cast<struct sockaddr *>(&addr), len), 0);
+  internal::wakeable_delay(50);
+  EXPECT_TRUE(sock.ready());
   ::close(client);
 }
 
