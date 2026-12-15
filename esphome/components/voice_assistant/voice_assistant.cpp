@@ -1274,7 +1274,8 @@ void VoiceAssistant::on_event(const api::VoiceAssistantEventResponse &msg) {
         if (this->live_session_) {
           // RESPONSE_FINISHED waits for the end of the audio stream
           this->set_state_(State::STOP_MICROPHONE, State::RESPONSE_FINISHED);
-          this->set_timeout(PLAYBACK_TIMEOUT_ID, LIVE_PLAYBACK_END_TIMEOUT_MS, [this]() { this->request_stop(); });
+          // Not request_stop(): in continuous mode, the next pipeline starts
+          this->set_timeout(PLAYBACK_TIMEOUT_ID, LIVE_PLAYBACK_END_TIMEOUT_MS, [this]() { this->end_live_session_(); });
         } else
 #endif
         {
