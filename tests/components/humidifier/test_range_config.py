@@ -3,10 +3,10 @@
 import pytest
 
 from esphome.components.humidifier import (
+    _SCHEMA,
     CONF_HUMIDITY_STEP,
     CONF_MAX_HUMIDITY,
     CONF_MIN_HUMIDITY,
-    _SCHEMA,
     final_validate,
     validate_range,
 )
