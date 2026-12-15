@@ -107,7 +107,7 @@ CONFIG_SCHEMA = cv.All(
 )
 
 
-def _final_validate(config: ConfigType) -> ConfigType:
+def _final_validate(config: ConfigType) -> None:
     if CONF_REALTEK in config and get_max_packet_size() < REALTEK_MIN_PACKET_SIZE:
         raise cv.Invalid(
             f"Downloading Realtek firmware sends HCI commands of 256 bytes in one control "
@@ -128,7 +128,6 @@ def _final_validate(config: ConfigType) -> ConfigType:
         raise cv.Invalid(
             f"usb_bluetooth needs usb_host {CONF_MAX_TRANSFER_REQUESTS} of {MIN_TRANSFER_REQUESTS} or more"
         )
-    return config
 
 
 FINAL_VALIDATE_SCHEMA = _final_validate

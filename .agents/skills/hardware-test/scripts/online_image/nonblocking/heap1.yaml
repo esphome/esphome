@@ -1,0 +1,8 @@
+# One image only, for the heap1 flow (heap after each round of a long URL).
+substitutions:
+  name: oih
+  images: id(img_a)
+
+packages:
+  base: !include base.yaml
+  a: !include {file: image.yaml, vars: {i: a, interval: never}}

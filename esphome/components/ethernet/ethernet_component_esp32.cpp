@@ -11,6 +11,7 @@
 #include <lwip/dns.h>
 #include <cinttypes>
 #include "esp_event.h"
+#include <esp_task.h>
 #if USE_NETWORK_IPV6
 #include <esp_netif_net_stack.h>
 #include <lwip/netif.h>
@@ -390,6 +391,10 @@ void EthernetComponent::ethernet_lazy_init_() {
   // Init MAC and PHY configs to default
   eth_phy_config_t phy_config = ETH_PHY_DEFAULT_CONFIG();
   eth_mac_config_t mac_config = ETH_MAC_DEFAULT_CONFIG();
+#ifdef USE_ESP32_PICOLIBC_STACK_TRIM
+  // IDF's literal 4096 B default is sized for newlib's printf; picolibc needs about 1 KB less per log call
+  mac_config.rx_task_stack_size -= TASK_EXTRA_STACK_SIZE;
+#endif
 
 #ifdef USE_ETHERNET_SPI  // Configure SPI interface and Ethernet driver for specific SPI module
   spi_device_interface_config_t devcfg = {
