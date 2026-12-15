@@ -1156,11 +1156,13 @@ TEST_F(TuyaWeatherTest, FrameTheUartDoesNotTakeIsFinishedBeforeTheNextCommand) {
   this->pump_(3 * PAST_RECEIVE_TIMEOUT_MS);
   // only the header of the frame was written
   EXPECT_EQ(this->uart_.tx.size(), 6u);
+  EXPECT_TRUE(this->sut_.status_has_warning());
   this->uart_.room = 4096;
   Bytes expected{0x01};
   put_entry(expected, "w.temp", 0x00, {0x00, 0x00, 0x00, 0x15});
   EXPECT_EQ(this->weather_frame_(), expected);
   EXPECT_EQ(this->sent_(WIFI_RSSI).size(), 1u);
+  EXPECT_FALSE(this->sut_.status_has_warning());
 }
 
 }  // namespace esphome::tuya::testing
