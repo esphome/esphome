@@ -75,9 +75,58 @@ class TuyaResetTest;
 }  // namespace testing
 #endif
 
-/// Tuya MCU controller connected over UART (the standard Tuya serial protocol).
-class TuyaUART final : public Tuya, public uart::UARTDevice {
+/// The part of a Tuya MCU controller over UART that all its protocols share: reading frames and datapoint reports,
+/// sending frames, the command queue and the datapoint writes that wait in it.
+class TuyaUARTTransport : public Tuya, public uart::UARTDevice {
  public:
+  TuyaInitState get_init_state() { return this->init_state_; }
+#ifdef USE_TIME
+  void set_time_id(time::RealTimeClock *time_id) { this->time_id_ = time_id; }
+#endif
+
+ protected:
+  /// write_cmd: the command of a datapoint write in the queue
+  explicit TuyaUARTTransport(TuyaCommandType write_cmd) : write_cmd_(write_cmd) {}
+  /// Reads the received bytes and hands each valid frame to handle_command_()
+  void read_frames_();
+  /// Returns false for a frame that fails the checksum
+  bool handle_frame_(const uint8_t *frame, size_t len);
+  virtual void handle_command_(uint8_t command, uint8_t version, const uint8_t *buffer, size_t len) = 0;
+  /// Publishes the datapoints of a report, up to the first one that cannot be parsed
+  void parse_datapoints_(const uint8_t *buffer, size_t len);
+  void send_frame_(TuyaCommandType cmd, const uint8_t *payload, size_t len);
+  /// Whether the first queued command is written and waits for its reply
+  virtual bool head_on_wire_() const { return this->expected_response_.has_value(); }
+  virtual void process_command_queue_() = 0;
+  void send_command_(TuyaCommand command);
+  void send_empty_command_(TuyaCommandType command);
+  void send_datapoint_command(uint8_t datapoint_id, TuyaDatapointType datapoint_type, const uint8_t *data,
+                              size_t len) override;
+  void send_datapoint_write(uint8_t datapoint_id, TuyaDatapointType datapoint_type, const uint8_t *data, size_t len,
+                            bool forced) override;
+  bool datapoint_write_waits(uint8_t datapoint_id) const override;
+  /// Sends the last value the MCU reported for this datapoint to its listeners again
+  void republish_datapoint_(uint8_t datapoint_id);
+
+#ifdef USE_TIME
+  time::RealTimeClock *time_id_{nullptr};
+#endif
+  uint32_t last_command_timestamp_ = 0;
+  uint32_t last_rx_char_timestamp_ = 0;
+  std::unique_ptr<char[]> product_;
+  std::vector<TuyaCommand> command_queue_;
+  optional<TuyaCommandType> expected_response_{};
+  TuyaInitState init_state_ = TuyaInitState::INIT_HEARTBEAT;
+  const TuyaCommandType write_cmd_;
+  // Holds commands back while a received frame is handled
+  bool handling_frame_{false};
+  LengthFrameReader<MAX_FRAME_SIZE, TuyaFrame> reader_;
+};
+
+/// Tuya MCU controller connected over UART (the standard Tuya serial protocol).
+class TuyaUART final : public TuyaUARTTransport {
+ public:
+  TuyaUART() : TuyaUARTTransport(TuyaCommandType::DATAPOINT_DELIVER) {}
   void setup() override;
   void loop() override;
   void dump_config() override;
@@ -91,33 +140,19 @@ class TuyaUART final : public Tuya, public uart::UARTDevice {
   /// Time TX is held low to reset the MCU instead of a reboot.
   void set_mcu_watchdog_reset(uint32_t reset_time) { this->watchdog_reset_time_ = reset_time; }
 #endif
-  TuyaInitState get_init_state();
 #ifdef USE_TIME
-  void set_time_id(time::RealTimeClock *time_id) { this->time_id_ = time_id; }
   void set_force_time_sync(bool force_time_sync) { this->force_time_sync_ = force_time_sync; }
 #endif
 
  protected:
   void dump_mcu_config_();
-  /// Returns false for a frame that fails the checksum
-  bool handle_frame_(const uint8_t *frame, size_t len);
   void handle_datapoints_(const uint8_t *buffer, size_t len, bool ack);
 
-  void handle_command_(uint8_t command, uint8_t version, const uint8_t *buffer, size_t len);
+  void handle_command_(uint8_t command, uint8_t version, const uint8_t *buffer, size_t len) override;
   void send_raw_command_(const TuyaCommand &command);
-  void send_frame_(TuyaCommandType cmd, const uint8_t *payload, size_t len);
-  /// Whether the first queued command is written and waits for its reply or its second send
-  bool head_on_wire_() const;
-  void process_command_queue_();
-  void send_command_(TuyaCommand command);
-  void send_empty_command_(TuyaCommandType command);
-  void send_datapoint_command(uint8_t datapoint_id, TuyaDatapointType datapoint_type, const uint8_t *data,
-                              size_t len) override;
-  void send_datapoint_write(uint8_t datapoint_id, TuyaDatapointType datapoint_type, const uint8_t *data, size_t len,
-                            bool forced) override;
-  bool datapoint_write_waits(uint8_t datapoint_id) const override;
-  /// Sends the last value the MCU reported for this datapoint to its listeners again
-  void republish_datapoint_(uint8_t datapoint_id);
+  /// Also while the command waits for its second send
+  bool head_on_wire_() const override;
+  void process_command_queue_() override;
   void set_status_pin_();
   void schedule_heartbeat_(uint32_t delay);
   void set_heartbeat_interval_(uint32_t interval);
@@ -161,13 +196,11 @@ class TuyaUART final : public Tuya, public uart::UARTDevice {
   void check_force_time_sync_();
   void send_local_time_(bool periodic = false);
   void send_gmt_time_();
-  time::RealTimeClock *time_id_{nullptr};
   bool force_time_sync_{false};
   uint8_t last_force_time_sync_minute_{0xFF};  // 0xFF: no minute seen yet
   bool time_sync_callback_registered_{false};
   bool gmt_time_sync_callback_registered_{false};
 #endif
-  TuyaInitState init_state_ = TuyaInitState::INIT_HEARTBEAT;
   bool init_failed_{false};
   bool init_failure_logged_{false};
   uint8_t datapoint_query_misses_{0};                                // unanswered datapoint queries since the MCU start
@@ -182,24 +215,16 @@ class TuyaUART final : public Tuya, public uart::UARTDevice {
   InternalGPIOPin *status_pin_{nullptr};
   int status_pin_reported_ = -1;
   int reset_pin_reported_ = -1;
-  uint32_t last_command_timestamp_ = 0;
-  uint32_t last_rx_char_timestamp_ = 0;
   uint32_t last_heartbeat_timestamp_ = 0;
-  std::unique_ptr<char[]> product_;
-  std::vector<TuyaCommand> command_queue_;
   // datapoint ids of the reports to acknowledge; keeps its memory, an acknowledgement allocates nothing
   std::vector<uint8_t> pending_acks_;
   bool ack_drop_logged_{false};
-  optional<TuyaCommandType> expected_response_{};
   uint8_t wifi_status_ = -1;
   bool product_invalid_{false};
-  // Holds commands back while a received frame is handled
-  bool handling_frame_{false};
   bool working_mode_received_{false};
   bool resent_{false};
   bool heartbeat_{true};
   bool datapoint_ack_{false};
-  LengthFrameReader<MAX_FRAME_SIZE, TuyaFrame> reader_;
 };
 
 }  // namespace esphome::tuya
