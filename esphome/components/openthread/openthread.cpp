@@ -109,10 +109,13 @@ void OpenThreadComponent::loop() {
 
 // Gets the off-mesh routable address
 std::optional<otIp6Address> OpenThreadComponent::get_omr_address() {
-  // A failed setup never creates the lock, and acquire() would abort waiting for it
   if (this->is_failed())
     return {};
-  InstanceLock lock = InstanceLock::acquire();
+  // Not acquire(): a caller on the main loop can run while a failed task cleans up, before the deferred
+  // mark_failed(), and acquire() aborts once the task has exited
+  InstanceLock lock = InstanceLock::try_acquire(100);
+  if (!lock)
+    return {};
   return this->get_omr_address_(lock);
 }
 
