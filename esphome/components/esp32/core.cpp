@@ -6,6 +6,14 @@
 #include "preferences.h"
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
+#include <esp_task.h>
+#include <sdkconfig.h>
+
+// esp32/__init__.py takes IDF's 512 B newlib printf allowance back off the task stacks on picolibc;
+// fail if this build uses newlib or IDF no longer adds it, so the trim is removed
+#if defined(USE_ESP32_PICOLIBC_STACK_TRIM) && (!defined(CONFIG_LIBC_PICOLIBC) || TASK_EXTRA_STACK_SIZE != 512)
+#error "Task stacks were lowered by IDF's 512 B newlib allowance, which this build does not add"
+#endif
 
 void setup();  // NOLINT(readability-redundant-declaration)
 
