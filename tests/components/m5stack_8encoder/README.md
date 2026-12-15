@@ -1,9 +1,13 @@
 # M5Stack Unit 8Encoder tests
 
 `test.esp32-idf.yaml` builds all eight encoder sensors, all eight buttons, and the slide switch.
-`test_config.py` checks channel limits, count limits, initial values, and button/switch configuration.
+`test_config.py` checks channel limits, count limits, initial values, and duplicate inputs per hub.
 `test_encoder.cpp` covers saturation, reverse movement, rollover, and recovery baselines.
+It belongs directly in the component test directory so the C++ test runner discovers it.
 
-Hardware acceptance is still required before proposing the component upstream. Connect the unit to an I2C bus,
-check address 0x41, rotate all channels, test press/release and both switch positions, and disconnect/reconnect
-the unit while observing logs and entities. Test the Home Assistant actions with existing dimmable light entities.
+The user verified normal operation on a replacement Unit 8Encoder; the original CH5 button fault was hardware-related.
+The subsequent standards-review changes have been compiled and tested in software, but not reflashed on that hardware.
+Before proposing the component upstream, test this revision on a real board: rotate and press all eight channels,
+check both switch positions, restart with the switch in each position, and disconnect/reconnect the I2C device.
+For the factory example, verify all eight local virtual lights in Home Assistant, including switch-off priority.
+A failed switch read retains the last state; this example is not a safety interlock.

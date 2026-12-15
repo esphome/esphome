@@ -52,46 +52,6 @@ output:
   - platform: gpio
     id: power_hold
     pin: GPIO46
-  - platform: template
-    id: virtual_output_1
-    type: float
-    write_action:
-      - lambda: return;
-  - platform: template
-    id: virtual_output_2
-    type: float
-    write_action:
-      - lambda: return;
-  - platform: template
-    id: virtual_output_3
-    type: float
-    write_action:
-      - lambda: return;
-  - platform: template
-    id: virtual_output_4
-    type: float
-    write_action:
-      - lambda: return;
-  - platform: template
-    id: virtual_output_5
-    type: float
-    write_action:
-      - lambda: return;
-  - platform: template
-    id: virtual_output_6
-    type: float
-    write_action:
-      - lambda: return;
-  - platform: template
-    id: virtual_output_7
-    type: float
-    write_action:
-      - lambda: return;
-  - platform: template
-    id: virtual_output_8
-    type: float
-    write_action:
-      - lambda: return;
 
 m5stack_8encoder:
   id: encoders
@@ -102,10 +62,10 @@ m5stack_8encoder:
 globals:
   - id: master_applied
     type: bool
-    initial_value: 'false'
+    initial_value: "false"
   - id: master_initialized
     type: bool
-    initial_value: 'false'
+    initial_value: "false"
 
 # Includes the initial SW state, which the input driver publishes without an event.
 interval:
@@ -116,314 +76,16 @@ interval:
           if (id(master_initialized) && enabled == id(master_applied)) return;
           id(master_initialized) = true;
           id(master_applied) = enabled;
-          {
-            auto call = id(ch1).make_call();
+          light::LightState *channels[] = {
+            id(ch1), id(ch2), id(ch3), id(ch4), id(ch5), id(ch6), id(ch7), id(ch8)
+          };
+          for (auto *channel : channels) {
+            auto call = channel->make_call();
             call.set_state(enabled);
-            if (enabled && id(ch1).remote_values.get_brightness() <= 0.0f)
+            if (enabled && channel->remote_values.get_brightness() <= 0.0f)
               call.set_brightness(0.5f);
             call.perform();
           }
-          {
-            auto call = id(ch2).make_call();
-            call.set_state(enabled);
-            if (enabled && id(ch2).remote_values.get_brightness() <= 0.0f)
-              call.set_brightness(0.5f);
-            call.perform();
-          }
-          {
-            auto call = id(ch3).make_call();
-            call.set_state(enabled);
-            if (enabled && id(ch3).remote_values.get_brightness() <= 0.0f)
-              call.set_brightness(0.5f);
-            call.perform();
-          }
-          {
-            auto call = id(ch4).make_call();
-            call.set_state(enabled);
-            if (enabled && id(ch4).remote_values.get_brightness() <= 0.0f)
-              call.set_brightness(0.5f);
-            call.perform();
-          }
-          {
-            auto call = id(ch5).make_call();
-            call.set_state(enabled);
-            if (enabled && id(ch5).remote_values.get_brightness() <= 0.0f)
-              call.set_brightness(0.5f);
-            call.perform();
-          }
-          {
-            auto call = id(ch6).make_call();
-            call.set_state(enabled);
-            if (enabled && id(ch6).remote_values.get_brightness() <= 0.0f)
-              call.set_brightness(0.5f);
-            call.perform();
-          }
-          {
-            auto call = id(ch7).make_call();
-            call.set_state(enabled);
-            if (enabled && id(ch7).remote_values.get_brightness() <= 0.0f)
-              call.set_brightness(0.5f);
-            call.perform();
-          }
-          {
-            auto call = id(ch8).make_call();
-            call.set_state(enabled);
-            if (enabled && id(ch8).remote_values.get_brightness() <= 0.0f)
-              call.set_brightness(0.5f);
-            call.perform();
-          }
-
-light:
-  - platform: monochromatic
-    id: ch1
-    name: CH1
-    output: virtual_output_1
-    gamma_correct: 1.0
-    default_transition_length: 0s
-    restore_mode: ALWAYS_OFF
-    on_turn_on:
-      - if:
-          condition:
-            lambda: return !id(master).has_state() || !id(master).state;
-          then:
-            - light.turn_off: ch1
-  - platform: monochromatic
-    id: ch2
-    name: CH2
-    output: virtual_output_2
-    gamma_correct: 1.0
-    default_transition_length: 0s
-    restore_mode: ALWAYS_OFF
-    on_turn_on:
-      - if:
-          condition:
-            lambda: return !id(master).has_state() || !id(master).state;
-          then:
-            - light.turn_off: ch2
-  - platform: monochromatic
-    id: ch3
-    name: CH3
-    output: virtual_output_3
-    gamma_correct: 1.0
-    default_transition_length: 0s
-    restore_mode: ALWAYS_OFF
-    on_turn_on:
-      - if:
-          condition:
-            lambda: return !id(master).has_state() || !id(master).state;
-          then:
-            - light.turn_off: ch3
-  - platform: monochromatic
-    id: ch4
-    name: CH4
-    output: virtual_output_4
-    gamma_correct: 1.0
-    default_transition_length: 0s
-    restore_mode: ALWAYS_OFF
-    on_turn_on:
-      - if:
-          condition:
-            lambda: return !id(master).has_state() || !id(master).state;
-          then:
-            - light.turn_off: ch4
-  - platform: monochromatic
-    id: ch5
-    name: CH5
-    output: virtual_output_5
-    gamma_correct: 1.0
-    default_transition_length: 0s
-    restore_mode: ALWAYS_OFF
-    on_turn_on:
-      - if:
-          condition:
-            lambda: return !id(master).has_state() || !id(master).state;
-          then:
-            - light.turn_off: ch5
-  - platform: monochromatic
-    id: ch6
-    name: CH6
-    output: virtual_output_6
-    gamma_correct: 1.0
-    default_transition_length: 0s
-    restore_mode: ALWAYS_OFF
-    on_turn_on:
-      - if:
-          condition:
-            lambda: return !id(master).has_state() || !id(master).state;
-          then:
-            - light.turn_off: ch6
-  - platform: monochromatic
-    id: ch7
-    name: CH7
-    output: virtual_output_7
-    gamma_correct: 1.0
-    default_transition_length: 0s
-    restore_mode: ALWAYS_OFF
-    on_turn_on:
-      - if:
-          condition:
-            lambda: return !id(master).has_state() || !id(master).state;
-          then:
-            - light.turn_off: ch7
-  - platform: monochromatic
-    id: ch8
-    name: CH8
-    output: virtual_output_8
-    gamma_correct: 1.0
-    default_transition_length: 0s
-    restore_mode: ALWAYS_OFF
-    on_turn_on:
-      - if:
-          condition:
-            lambda: return !id(master).has_state() || !id(master).state;
-          then:
-            - light.turn_off: ch8
-
-sensor:
-  - platform: m5stack_8encoder
-    m5stack_8encoder_id: encoders
-    channel: 1
-    id: encoder_1
-    internal: true
-    publish_initial_value: true
-    on_value:
-      - lambda: |-
-          static float previous = 0.0f;
-          const float delta = x - previous;
-          previous = x;
-          if (!id(master).has_state() || !id(master).state || !id(master_applied)) return;
-          const float current = id(ch1).remote_values.get_brightness();
-          const float next = std::clamp(current + delta / 100.0f, 0.0f, 1.0f);
-          auto call = id(ch1).make_call();
-          call.set_brightness(next);
-          call.set_state(next > 0.0f);
-          call.perform();
-  - platform: m5stack_8encoder
-    m5stack_8encoder_id: encoders
-    channel: 2
-    id: encoder_2
-    internal: true
-    publish_initial_value: true
-    on_value:
-      - lambda: |-
-          static float previous = 0.0f;
-          const float delta = x - previous;
-          previous = x;
-          if (!id(master).has_state() || !id(master).state || !id(master_applied)) return;
-          const float current = id(ch2).remote_values.get_brightness();
-          const float next = std::clamp(current + delta / 100.0f, 0.0f, 1.0f);
-          auto call = id(ch2).make_call();
-          call.set_brightness(next);
-          call.set_state(next > 0.0f);
-          call.perform();
-  - platform: m5stack_8encoder
-    m5stack_8encoder_id: encoders
-    channel: 3
-    id: encoder_3
-    internal: true
-    publish_initial_value: true
-    on_value:
-      - lambda: |-
-          static float previous = 0.0f;
-          const float delta = x - previous;
-          previous = x;
-          if (!id(master).has_state() || !id(master).state || !id(master_applied)) return;
-          const float current = id(ch3).remote_values.get_brightness();
-          const float next = std::clamp(current + delta / 100.0f, 0.0f, 1.0f);
-          auto call = id(ch3).make_call();
-          call.set_brightness(next);
-          call.set_state(next > 0.0f);
-          call.perform();
-  - platform: m5stack_8encoder
-    m5stack_8encoder_id: encoders
-    channel: 4
-    id: encoder_4
-    internal: true
-    publish_initial_value: true
-    on_value:
-      - lambda: |-
-          static float previous = 0.0f;
-          const float delta = x - previous;
-          previous = x;
-          if (!id(master).has_state() || !id(master).state || !id(master_applied)) return;
-          const float current = id(ch4).remote_values.get_brightness();
-          const float next = std::clamp(current + delta / 100.0f, 0.0f, 1.0f);
-          auto call = id(ch4).make_call();
-          call.set_brightness(next);
-          call.set_state(next > 0.0f);
-          call.perform();
-  - platform: m5stack_8encoder
-    m5stack_8encoder_id: encoders
-    channel: 5
-    id: encoder_5
-    internal: true
-    publish_initial_value: true
-    on_value:
-      - lambda: |-
-          static float previous = 0.0f;
-          const float delta = x - previous;
-          previous = x;
-          if (!id(master).has_state() || !id(master).state || !id(master_applied)) return;
-          const float current = id(ch5).remote_values.get_brightness();
-          const float next = std::clamp(current + delta / 100.0f, 0.0f, 1.0f);
-          auto call = id(ch5).make_call();
-          call.set_brightness(next);
-          call.set_state(next > 0.0f);
-          call.perform();
-  - platform: m5stack_8encoder
-    m5stack_8encoder_id: encoders
-    channel: 6
-    id: encoder_6
-    internal: true
-    publish_initial_value: true
-    on_value:
-      - lambda: |-
-          static float previous = 0.0f;
-          const float delta = x - previous;
-          previous = x;
-          if (!id(master).has_state() || !id(master).state || !id(master_applied)) return;
-          const float current = id(ch6).remote_values.get_brightness();
-          const float next = std::clamp(current + delta / 100.0f, 0.0f, 1.0f);
-          auto call = id(ch6).make_call();
-          call.set_brightness(next);
-          call.set_state(next > 0.0f);
-          call.perform();
-  - platform: m5stack_8encoder
-    m5stack_8encoder_id: encoders
-    channel: 7
-    id: encoder_7
-    internal: true
-    publish_initial_value: true
-    on_value:
-      - lambda: |-
-          static float previous = 0.0f;
-          const float delta = x - previous;
-          previous = x;
-          if (!id(master).has_state() || !id(master).state || !id(master_applied)) return;
-          const float current = id(ch7).remote_values.get_brightness();
-          const float next = std::clamp(current + delta / 100.0f, 0.0f, 1.0f);
-          auto call = id(ch7).make_call();
-          call.set_brightness(next);
-          call.set_state(next > 0.0f);
-          call.perform();
-  - platform: m5stack_8encoder
-    m5stack_8encoder_id: encoders
-    channel: 8
-    id: encoder_8
-    internal: true
-    publish_initial_value: true
-    on_value:
-      - lambda: |-
-          static float previous = 0.0f;
-          const float delta = x - previous;
-          previous = x;
-          if (!id(master).has_state() || !id(master).state || !id(master_applied)) return;
-          const float current = id(ch8).remote_values.get_brightness();
-          const float next = std::clamp(current + delta / 100.0f, 0.0f, 1.0f);
-          auto call = id(ch8).make_call();
-          call.set_brightness(next);
-          call.set_state(next > 0.0f);
-          call.perform();
 
 binary_sensor:
   - platform: m5stack_8encoder
@@ -431,117 +93,37 @@ binary_sensor:
     type: switch
     id: master
     name: Master Switch
-  - platform: m5stack_8encoder
-    m5stack_8encoder_id: encoders
-    type: button
-    id: button_1
-    channel: 1
-    internal: true
-    filters:
-      - delayed_on_off: 30ms
-    on_press:
-      - if:
-          condition:
-            lambda: return id(master).has_state() && id(master).state && id(master_applied);
-          then:
-            - light.toggle: ch1
-  - platform: m5stack_8encoder
-    m5stack_8encoder_id: encoders
-    type: button
-    id: button_2
-    channel: 2
-    internal: true
-    filters:
-      - delayed_on_off: 30ms
-    on_press:
-      - if:
-          condition:
-            lambda: return id(master).has_state() && id(master).state && id(master_applied);
-          then:
-            - light.toggle: ch2
-  - platform: m5stack_8encoder
-    m5stack_8encoder_id: encoders
-    type: button
-    id: button_3
-    channel: 3
-    internal: true
-    filters:
-      - delayed_on_off: 30ms
-    on_press:
-      - if:
-          condition:
-            lambda: return id(master).has_state() && id(master).state && id(master_applied);
-          then:
-            - light.toggle: ch3
-  - platform: m5stack_8encoder
-    m5stack_8encoder_id: encoders
-    type: button
-    id: button_4
-    channel: 4
-    internal: true
-    filters:
-      - delayed_on_off: 30ms
-    on_press:
-      - if:
-          condition:
-            lambda: return id(master).has_state() && id(master).state && id(master_applied);
-          then:
-            - light.toggle: ch4
-  - platform: m5stack_8encoder
-    m5stack_8encoder_id: encoders
-    type: button
-    id: button_5
-    channel: 5
-    internal: true
-    filters:
-      - delayed_on_off: 30ms
-    on_press:
-      - logger.log: "CH5 press accepted"
-      - if:
-          condition:
-            lambda: return id(master).has_state() && id(master).state && id(master_applied);
-          then:
-            - light.toggle: ch5
-            - logger.log: "CH5 light toggled"
-  - platform: m5stack_8encoder
-    m5stack_8encoder_id: encoders
-    type: button
-    id: button_6
-    channel: 6
-    internal: true
-    filters:
-      - delayed_on_off: 30ms
-    on_press:
-      - if:
-          condition:
-            lambda: return id(master).has_state() && id(master).state && id(master_applied);
-          then:
-            - light.toggle: ch6
-  - platform: m5stack_8encoder
-    m5stack_8encoder_id: encoders
-    type: button
-    id: button_7
-    channel: 7
-    internal: true
-    filters:
-      - delayed_on_off: 30ms
-    on_press:
-      - if:
-          condition:
-            lambda: return id(master).has_state() && id(master).state && id(master_applied);
-          then:
-            - light.toggle: ch7
-  - platform: m5stack_8encoder
-    m5stack_8encoder_id: encoders
-    type: button
-    id: button_8
-    channel: 8
-    internal: true
-    filters:
-      - delayed_on_off: 30ms
-    on_press:
-      - if:
-          condition:
-            lambda: return id(master).has_state() && id(master).state && id(master_applied);
-          then:
-            - light.toggle: ch8
+
+packages:
+  channel_1: !include
+    file: channel.yaml
+    vars:
+      channel: 1
+  channel_2: !include
+    file: channel.yaml
+    vars:
+      channel: 2
+  channel_3: !include
+    file: channel.yaml
+    vars:
+      channel: 3
+  channel_4: !include
+    file: channel.yaml
+    vars:
+      channel: 4
+  channel_5: !include
+    file: channel.yaml
+    vars:
+      channel: 5
+  channel_6: !include
+    file: channel.yaml
+    vars:
+      channel: 6
+  channel_7: !include
+    file: channel.yaml
+    vars:
+      channel: 7
+  channel_8: !include
+    file: channel.yaml
+    vars:
+      channel: 8

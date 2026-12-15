@@ -15,5 +15,6 @@ Home Assistant brightness changes are used as the starting point for the next kn
 Turning a light on from HA while SW=0 is immediately reverted to off.
 The API is unencrypted and OTA has no password in this onboarding example.
 
-CH5 diagnostics: raw register 0x54 should change from 1 to 0 on press, then back to 1.
-A stable press should log "CH5 press accepted" and, with SW enabled, "CH5 light toggled".
+The shared channel.yaml package defines each channel once; the factory configuration instantiates it eight times.
+The switch is sampled before the encoder and button inputs in each driver pass. A failed read sets a communication
+warning and leaves the last state unchanged. This virtual-light example is not a safety interlock.

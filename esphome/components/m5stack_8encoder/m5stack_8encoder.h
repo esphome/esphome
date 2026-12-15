@@ -11,6 +11,7 @@
 #include <array>
 #include <cstdint>
 #include <climits>
+#include <cstddef>
 
 namespace esphome::m5stack_8encoder {
 
@@ -47,7 +48,7 @@ class M5Stack8Encoder final : public Component, public i2c::I2CDevice {
 #endif
 #ifdef USE_BINARY_SENSOR
   void set_button(uint8_t channel, binary_sensor::BinarySensor *button) { this->buttons_[channel] = button; }
-  void set_switch(binary_sensor::BinarySensor *sw) { this->switch_ = sw; }
+  SUB_BINARY_SENSOR(switch)
 #endif
 
  protected:
@@ -59,7 +60,6 @@ class M5Stack8Encoder final : public Component, public i2c::I2CDevice {
 #ifdef USE_BINARY_SENSOR
   std::array<binary_sensor::BinarySensor *, 8> buttons_{};
   std::array<bool, 8> button_initialized_{};
-  binary_sensor::BinarySensor *switch_{nullptr};
   bool switch_initialized_{false};
 #endif
   uint32_t update_interval_{20};

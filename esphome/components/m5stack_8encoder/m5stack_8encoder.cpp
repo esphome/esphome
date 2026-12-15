@@ -7,6 +7,7 @@
 namespace esphome::m5stack_8encoder {
 
 ESPHOME_LOG_TAG(TAG, "m5stack_8encoder");
+// Protocol: https://github.com/m5stack/M5Unit-8Encoder-Internal-FW
 static constexpr uint8_t REG_ENCODER = 0x00;
 static constexpr uint8_t REG_BUTTON = 0x50;
 static constexpr uint8_t REG_SWITCH = 0x60;
@@ -55,13 +56,14 @@ void M5Stack8Encoder::update() {
     success = this->firmware_known_;
   }
 #ifdef USE_BINARY_SENSOR
-  if (this->switch_ != nullptr) {
+  if (this->switch_binary_sensor_ != nullptr) {
     uint8_t data;
-    if (this->read_register_(REG_SWITCH, &data, 1)) {
-      if (this->switch_initialized_)
-        this->switch_->publish_state(data != 0);
-      else
-        this->switch_->publish_initial_state(data != 0);
+    if (this->read_register_(REG_SWITCH, &data, 1) && data <= 1) {
+      if (this->switch_initialized_) {
+        this->switch_binary_sensor_->publish_state(data != 0);
+      } else {
+        this->switch_binary_sensor_->publish_initial_state(data != 0);
+      }
       this->switch_initialized_ = true;
     } else {
       success = false;
@@ -89,17 +91,10 @@ void M5Stack8Encoder::update() {
     if (button == nullptr)
       continue;
     uint8_t data;
-    if (!this->read_register_(REG_BUTTON + channel, &data, 1)) {
+    if (!this->read_register_(REG_BUTTON + channel, &data, 1) || data > 1) {
       this->button_initialized_[channel] = false;
       success = false;
       continue;
-    }
-    if (channel == 4) {
-      static uint16_t last_raw = 256;
-      if (last_raw != data) {
-        ESP_LOGD(TAG, "CH5 button register 0x54: raw=%u (0=pressed)", data);
-        last_raw = data;
-      }
     }
     if (this->button_initialized_[channel]) {
       button->publish_state(data == 0);
@@ -110,18 +105,15 @@ void M5Stack8Encoder::update() {
   }
 
 #endif
-  if (success)
-    this->status_clear_warning();
-  else
-    this->status_set_warning();
+  this->status_comm_result(success);
 }
 
 void M5Stack8Encoder::dump_config() {
-  ESP_LOGCONFIG(TAG, "M5Stack 8Encoder:");
+  ESP_LOGCONFIG(TAG, "M5Stack 8Encoder:\n  Update interval: %u ms", (unsigned) this->update_interval_);
   LOG_I2C_DEVICE(this);
-  ESP_LOGCONFIG(TAG, "  Update interval: %u ms", (unsigned) this->update_interval_);
-  if (this->firmware_known_)
+  if (this->firmware_known_) {
     ESP_LOGCONFIG(TAG, "  Firmware version: %u", this->firmware_version_);
+  }
 #ifdef USE_SENSOR
   for (auto *encoder : this->encoders_)
     LOG_SENSOR("  ", "Encoder", encoder);
@@ -129,7 +121,7 @@ void M5Stack8Encoder::dump_config() {
 #ifdef USE_BINARY_SENSOR
   for (auto *button : this->buttons_)
     LOG_BINARY_SENSOR("  ", "Button", button);
-  LOG_BINARY_SENSOR("  ", "Switch", this->switch_);
+  LOG_BINARY_SENSOR("  ", "Switch", this->switch_binary_sensor_);
 #endif
 }
 

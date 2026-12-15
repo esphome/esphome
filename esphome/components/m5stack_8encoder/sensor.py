@@ -10,9 +10,10 @@ from esphome.const import (
     STATE_CLASS_MEASUREMENT,
     UNIT_STEPS,
 )
+import esphome.final_validate as fv
 from esphome.types import ConfigType
 
-from . import CONF_M5STACK_8ENCODER_ID, M5Stack8Encoder, m5stack_8encoder_ns
+from . import CONF_M5STACK_8ENCODER_ID, DOMAIN, M5Stack8Encoder, m5stack_8encoder_ns
 
 DEPENDENCIES = ["m5stack_8encoder"]
 CONF_PUBLISH_INITIAL_VALUE = "publish_initial_value"
@@ -68,3 +69,11 @@ async def to_code(config: ConfigType) -> None:
     cg.add(var.set_initial_value(config[CONF_INITIAL_VALUE]))
     cg.add(var.set_publish_initial_value(config[CONF_PUBLISH_INITIAL_VALUE]))
     cg.add(parent.set_encoder(config[CONF_CHANNEL] - 1, var))
+
+
+FINAL_VALIDATE_SCHEMA = fv.unique_platform_key(
+    domain="sensor",
+    platform=DOMAIN,
+    keys=(CONF_M5STACK_8ENCODER_ID, CONF_CHANNEL),
+    message="Each 8Encoder channel can only be configured once per hub",
+)

@@ -70,3 +70,34 @@ def test_invalid_binary(config: dict) -> None:
 )
 def test_valid_binary(config: dict) -> None:
     assert BINARY_SCHEMA({"name": "Input", **config})["type"] == config["type"]
+
+
+@pytest.mark.parametrize(
+    ("domain", "platform_config"),
+    [
+        ("sensor", {"channel": 5}),
+        ("binary_sensor", {"type": "button", "channel": 5}),
+        ("binary_sensor", {"type": "switch"}),
+    ],
+)
+@pytest.mark.parametrize("same_hub", [True, False])
+def test_duplicate_channels(domain: str, platform_config: dict, same_hub: bool) -> None:
+    from esphome.components.m5stack_8encoder import binary_sensor, sensor
+    import esphome.final_validate as fv
+
+    validator = (sensor if domain == "sensor" else binary_sensor).FINAL_VALIDATE_SCHEMA
+    first = {
+        "platform": "m5stack_8encoder",
+        "m5stack_8encoder_id": "hub1",
+        **platform_config,
+    }
+    second = {**first, "m5stack_8encoder_id": "hub1" if same_hub else "hub2"}
+    token = fv.full_config.set({domain: [first, second]})
+    try:
+        if same_hub:
+            with pytest.raises(cv.Invalid, match="only be configured once"):
+                validator(first)
+        else:
+            assert validator(first) == first
+    finally:
+        fv.full_config.reset(token)
