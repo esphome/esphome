@@ -49,7 +49,7 @@ bool FileModel::read(const char *path, size_t model_size) {
     length += got;
     if (got != chunk)
       break;
-    App.feed_wdt();
+    App.feed_wdt_if_watched();  // this may run on a worker, which must not feed the main loop's watchdog
   }
   fclose(file);
   if (length != model_size) {
