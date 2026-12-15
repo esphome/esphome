@@ -1802,6 +1802,7 @@ def lint_log_direct_call_format_in_flash(
     "ESP_LOG",
     include=["*.h", "*.tcc"],
     exclude=[
+        "esphome/components/api/api_frame_helper_impl.h",
         "esphome/components/binary_sensor/binary_sensor.h",
         "esphome/components/button/button.h",
         "esphome/components/climate/climate.h",

@@ -12,20 +12,18 @@
 #endif
 #include "api_pb2.h"
 #include "api_pb2_service.h"
-#include "list_entities.h"
-#include "subscribe_state.h"
+#include "entity_iterator.h"
 #include "esphome/core/application.h"
 #include "esphome/core/component.h"
 #include "esphome/core/entity_base.h"
 #include "esphome/core/log.h"
 #include "esphome/core/string_ref.h"
+#ifdef USE_CAMERA
+#include "esphome/components/camera/camera.h"
+#endif
 
 #include <functional>
 #include <vector>
-
-namespace esphome {
-class ComponentIterator;
-}  // namespace esphome
 
 #ifdef USE_SERIAL_PROXY
 namespace esphome::serial_proxy {
@@ -62,6 +60,7 @@ static_assert(MAX_MESSAGES_PER_BATCH >= MAX_INITIAL_BATCH_SIZE,
 
 namespace testing {
 class EmptyMessageBatchTest;
+class EntityIteratorTest;
 }  // namespace testing
 
 #ifdef USE_BENCHMARK
@@ -75,9 +74,9 @@ bool bench_send_sensor_state(APIConnection *conn, EntityBase *sensor);
 class APIConnection final : public APIServerConnectionBase {
  public:
   friend class APIServer;
-  friend class ListEntitiesIterator;
-  friend class InitialStateIterator;
+  friend class EntityIterator;
   friend class testing::EmptyMessageBatchTest;
+  friend class testing::EntityIteratorTest;
 #ifdef USE_BENCHMARK
   friend void bench_enable_immediate_send(APIConnection *conn);
   friend void bench_clear_batch(APIConnection *conn);
@@ -110,118 +109,21 @@ class APIConnection final : public APIServerConnectionBase {
     return this->schedule_message_(nullptr, ListEntitiesDoneResponse::MESSAGE_TYPE,
                                    ListEntitiesDoneResponse::ESTIMATED_SIZE);
   }
-#ifdef USE_COVER
-  void on_cover_command_request(const CoverCommandRequest &msg);
-#endif
-#ifdef USE_FAN
-  void on_fan_command_request(const FanCommandRequest &msg);
-#endif
-#ifdef USE_LIGHT
-  void on_light_command_request(const LightCommandRequest &msg);
-#endif
-#ifdef USE_SWITCH
-  void on_switch_command_request(const SwitchCommandRequest &msg);
-#endif
+  // One handler per received message, generated from api.proto
+#include "api_pb2_handlers.h"
 #ifdef USE_CAMERA
   void set_camera_state(std::shared_ptr<camera::CameraImage> image);
-  void on_camera_image_request(const CameraImageRequest &msg);
-#endif
-#ifdef USE_STORE_YAML
-  void on_get_yaml_request();
-#endif
-#ifdef USE_CLIMATE
-  void on_climate_command_request(const ClimateCommandRequest &msg);
-#endif
-#ifdef USE_NUMBER
-  void on_number_command_request(const NumberCommandRequest &msg);
-#endif
-#ifdef USE_DATETIME_DATE
-  void on_date_command_request(const DateCommandRequest &msg);
-#endif
-#ifdef USE_DATETIME_TIME
-  void on_time_command_request(const TimeCommandRequest &msg);
-#endif
-#ifdef USE_DATETIME_DATETIME
-  void on_date_time_command_request(const DateTimeCommandRequest &msg);
-#endif
-#ifdef USE_TEXT
-  void on_text_command_request(const TextCommandRequest &msg);
-#endif
-#ifdef USE_SELECT
-  void on_select_command_request(const SelectCommandRequest &msg);
-#endif
-#ifdef USE_BUTTON
-  void on_button_command_request(const ButtonCommandRequest &msg);
-#endif
-#ifdef USE_LOCK
-  void on_lock_command_request(const LockCommandRequest &msg);
-#endif
-#ifdef USE_VALVE
-  void on_valve_command_request(const ValveCommandRequest &msg);
-#endif
-#ifdef USE_MEDIA_PLAYER
-  void on_media_player_command_request(const MediaPlayerCommandRequest &msg);
 #endif
   void try_send_log_message(int level, const char *line, size_t message_len);
 #ifdef USE_API_HOMEASSISTANT_SERVICES
   // Returns false when the request could not be queued; the caller checks the subscription.
   bool send_homeassistant_action(const HomeassistantActionRequest &call);
-#ifdef USE_API_HOMEASSISTANT_ACTION_RESPONSES
-  void on_homeassistant_action_response(const HomeassistantActionResponse &msg);
-#endif  // USE_API_HOMEASSISTANT_ACTION_RESPONSES
 #endif  // USE_API_HOMEASSISTANT_SERVICES
-#ifdef USE_BLUETOOTH_PROXY
-  void on_subscribe_bluetooth_le_advertisements_request(const SubscribeBluetoothLEAdvertisementsRequest &msg);
-  void on_unsubscribe_bluetooth_le_advertisements_request();
-
-#ifdef USE_BLUETOOTH_PROXY_CONNECTIONS
-  void on_bluetooth_device_request(const BluetoothDeviceRequest &msg);
-  void on_bluetooth_gatt_read_request(const BluetoothGATTReadRequest &msg);
-  void on_bluetooth_gatt_write_request(const BluetoothGATTWriteRequest &msg);
-  void on_bluetooth_gatt_read_descriptor_request(const BluetoothGATTReadDescriptorRequest &msg);
-  void on_bluetooth_gatt_write_descriptor_request(const BluetoothGATTWriteDescriptorRequest &msg);
-  void on_bluetooth_gatt_get_services_request(const BluetoothGATTGetServicesRequest &msg);
-  void on_bluetooth_gatt_notify_request(const BluetoothGATTNotifyRequest &msg);
-  void on_subscribe_bluetooth_connections_free_request();
-  void on_bluetooth_set_connection_params_request(const BluetoothSetConnectionParamsRequest &msg);
-#endif
-  void on_bluetooth_scanner_set_mode_request(const BluetoothScannerSetModeRequest &msg);
-
-#endif
 #ifdef USE_HOMEASSISTANT_TIME
   void send_time_request();
 #endif
 
-#ifdef USE_VOICE_ASSISTANT
-  void on_subscribe_voice_assistant_request(const SubscribeVoiceAssistantRequest &msg);
-  void on_voice_assistant_response(const VoiceAssistantResponse &msg);
-  void on_voice_assistant_event_response(const VoiceAssistantEventResponse &msg);
-  void on_voice_assistant_audio(const VoiceAssistantAudio &msg);
-  void on_voice_assistant_timer_event_response(const VoiceAssistantTimerEventResponse &msg);
-  void on_voice_assistant_announce_request(const VoiceAssistantAnnounceRequest &msg);
-  void on_voice_assistant_configuration_request(const VoiceAssistantConfigurationRequest &msg);
-  void on_voice_assistant_set_configuration(const VoiceAssistantSetConfiguration &msg);
-#endif
-
-#ifdef USE_ZWAVE_PROXY
-  void on_z_wave_proxy_frame(const ZWaveProxyFrame &msg);
-  void on_z_wave_proxy_request(const ZWaveProxyRequest &msg);
-#endif
-
-#if defined(USE_SENDSPIN) && defined(USE_ESP_IDF)
-  void on_sendspin_pairing_token_request();
-#endif
-
-#ifdef USE_ALARM_CONTROL_PANEL
-  void on_alarm_control_panel_command_request(const AlarmControlPanelCommandRequest &msg);
-#endif
-
-#ifdef USE_WATER_HEATER
-  void on_water_heater_command_request(const WaterHeaterCommandRequest &msg);
-#endif
-
 #ifdef USE_IR_RF
-  void on_infrared_rf_transmit_raw_timings_request(const InfraredRFTransmitRawTimingsRequest &msg);
   void send_infrared_rf_receive_event(const InfraredRFReceiveEvent &msg);
   // Reply to an InfraredRFTransmitRawTimingsRequest (API 1.18+); false when the TCP buffer is
   // full, the entity that owns the reply retries it then
@@ -229,15 +131,8 @@ class APIConnection final : public APIServerConnectionBase {
 #endif
 
 #ifdef USE_SERIAL_PROXY
-  void on_serial_proxy_configure_request(const SerialProxyConfigureRequest &msg);
-  void on_serial_proxy_write_request(const SerialProxyWriteRequest &msg);
-  void on_serial_proxy_set_modem_pins_request(const SerialProxySetModemPinsRequest &msg);
-  void on_serial_proxy_get_modem_pins_request(const SerialProxyGetModemPinsRequest &msg);
-  void on_subscribe_serial_proxy_identity_request();
   /// Send a port identity to this client
   void send_serial_proxy_identity(const SerialProxyIdentity &msg);
-  void on_serial_proxy_request(const SerialProxyRequest &msg);
-  void on_serial_proxy_set_mode_request(const SerialProxySetModeRequest &msg);
   void send_serial_proxy_data(const SerialProxyDataReceived &msg);
   /// Answer a configure request; the proxy sends it, since the settings may apply later
   void send_serial_proxy_configure_result(uint32_t instance, serial_proxy::SerialProxyResult result);
@@ -247,61 +142,13 @@ class APIConnection final : public APIServerConnectionBase {
   void send_event(event::Event *event);
 #endif
 
-#ifdef USE_UPDATE
-  void on_update_command_request(const UpdateCommandRequest &msg);
-#endif
-
-  void on_disconnect_response();
-  void on_ping_response() {
-    // we initiated ping
-    this->flags_.sent_ping = false;
-  }
 #ifdef USE_API_HOMEASSISTANT_STATES
-  void on_home_assistant_state_response(const HomeAssistantStateResponse &msg);
-#endif
-#ifdef USE_HOMEASSISTANT_TIME
-  void on_get_time_response(const GetTimeResponse &value);
-#endif
-  void on_hello_request(const HelloRequest &msg);
-  void on_disconnect_request(const DisconnectRequest &msg);
-  void on_ping_request();
-  void on_device_info_request();
-  void on_device_capabilities_request();
-#ifdef USE_API_WIZARD
-  void on_device_wizard_request();
-#endif
-#ifdef USE_CRASH_REPORT
-  void on_crash_report_request();
-#endif
-#ifdef USE_API_WIZARD_INPUTS
-  void on_wizard_input_set_request(const WizardInputSetRequest &msg);
-#endif
-  void on_list_entities_request() { this->begin_iterator_(ActiveIterator::LIST_ENTITIES); }
-  void on_subscribe_states_request() {
-    this->flags_.state_subscription = true;
-    // Start initial state iterator only if no iterator is active
-    // If list_entities is running, we'll start initial_state when it completes
-    if (this->active_iterator_ == ActiveIterator::NONE
-#ifdef USE_API_CLIENT_SYNCED_TRIGGER
-        || this->active_iterator_ == ActiveIterator::CLIENT_SYNCED_PENDING
-#endif
-    ) {
-      this->begin_iterator_(ActiveIterator::INITIAL_STATE);
-    }
-  }
-  void on_subscribe_logs_request(const SubscribeLogsRequest &msg);
-#ifdef USE_API_HOMEASSISTANT_SERVICES
-  void on_subscribe_homeassistant_services_request() { this->flags_.service_call_subscription = true; }
-#endif
-#ifdef USE_API_HOMEASSISTANT_STATES
-  void on_subscribe_home_assistant_states_request();
 #ifdef USE_API_WIZARD_LINKED_INPUTS
   /// Tell this client about the subscriptions whose entity id is stored in the given buffer, as the buffer changed
   void resend_state_subscriptions(const char *entity_id);
 #endif
 #endif
 #ifdef USE_API_USER_DEFINED_ACTIONS
-  void on_execute_service_request(const ExecuteServiceRequest &msg);
 #ifdef USE_API_USER_DEFINED_ACTION_RESPONSES
 #ifdef USE_API_USER_DEFINED_ACTION_RESPONSES_JSON
   void send_execute_service_response(uint32_t call_id, bool success, StringRef error_message,
@@ -310,9 +157,6 @@ class APIConnection final : public APIServerConnectionBase {
   void send_execute_service_response(uint32_t call_id, bool success, StringRef error_message);
 #endif  // USE_API_USER_DEFINED_ACTION_RESPONSES_JSON
 #endif  // USE_API_USER_DEFINED_ACTION_RESPONSES
-#endif
-#ifdef USE_API_NOISE
-  void on_noise_encryption_set_key_request(const NoiseEncryptionSetKeyRequest &msg);
 #endif
 
   // How long a new connection holds off the spare ephemeral refill
@@ -480,9 +324,8 @@ class APIConnection final : public APIServerConnectionBase {
   // Extracted from loop() — only runs during initial handshake, NONE in steady state.
   void __attribute__((noinline)) process_active_iterator_();
 
-  // Helper method to process multiple entities from an iterator in a batch.
-  // Takes ComponentIterator base class reference to avoid duplicate template instantiations.
-  void process_iterator_batch_(ComponentIterator &iterator);
+  // Helper method to process multiple entities from the iterator in a batch.
+  void process_iterator_batch_();
 
 // Message encoders (generated from api_entity_types.h)
 #define API_ENTITY_TYPE_(type, name, info) \
@@ -513,30 +356,23 @@ class APIConnection final : public APIServerConnectionBase {
 #endif
   APIServer *parent_;
 
-  // Group 2: Iterator union (saves ~16 bytes vs separate iterators)
-  // These iterators are never active simultaneously - list_entities runs to completion
-  // before initial_state begins, so we use a union with explicit construction/destruction.
+  // Group 2: Iterator
   enum class ActiveIterator : uint8_t {
     NONE,
     LIST_ENTITIES,
     INITIAL_STATE,
 #ifdef USE_API_CLIENT_SYNCED_TRIGGER
-    // Initial states sent, on_client_synced not fired yet; uses no iterator storage
+    // Initial states sent, on_client_synced not fired yet
     CLIENT_SYNCED_PENDING,
 #endif
   };
 
-  union IteratorUnion {
-    ListEntitiesIterator list_entities;
-    InitialStateIterator initial_state;
-    // Constructor/destructor do nothing - use placement new/explicit destructor
-    IteratorUnion() {}
-    ~IteratorUnion() {}
-  } iterator_storage_;
+  EntityIterator iterator_{this};
 
-  // Helper methods for iterator lifecycle management
-  void destroy_active_iterator_();
-  void begin_iterator_(ActiveIterator type);
+  void begin_iterator_(ActiveIterator type) {
+    this->active_iterator_ = type;
+    this->iterator_.begin(type == ActiveIterator::LIST_ENTITIES);
+  }
   void finalize_iterator_sync_();
 #if defined(USE_API_NOISE) && defined(USE_API_PLAINTEXT)
   // Swap the plaintext helper for a Noise helper after the client opened
@@ -694,6 +530,34 @@ class APIConnection final : public APIServerConnectionBase {
   // OOM handling out of the hot send paths
   void __attribute__((noinline)) fatal_out_of_memory_();
 };
+
+// Handlers short enough to inline into read_message_()
+inline void APIConnection::on_ping_response() {
+  // we initiated ping
+  this->flags_.sent_ping = false;
+}
+inline void APIConnection::on_list_entities_request() { this->begin_iterator_(ActiveIterator::LIST_ENTITIES); }
+inline void APIConnection::on_subscribe_states_request() {
+  this->flags_.state_subscription = true;
+  // Start initial state iterator only if no iterator is active
+  // If list_entities is running, we'll start initial_state when it completes
+  if (this->active_iterator_ == ActiveIterator::NONE
+#ifdef USE_API_CLIENT_SYNCED_TRIGGER
+      || this->active_iterator_ == ActiveIterator::CLIENT_SYNCED_PENDING
+#endif
+  ) {
+    this->begin_iterator_(ActiveIterator::INITIAL_STATE);
+  }
+}
+#ifndef USE_HOMEASSISTANT_TIME
+// Only a homeassistant time asks for the time
+inline void APIConnection::on_get_time_response(const GetTimeResponse & /*msg*/) {}
+#endif
+#ifdef USE_API_HOMEASSISTANT_SERVICES
+inline void APIConnection::on_subscribe_homeassistant_services_request() {
+  this->flags_.service_call_subscription = true;
+}
+#endif
 
 }  // namespace esphome::api
 #endif
