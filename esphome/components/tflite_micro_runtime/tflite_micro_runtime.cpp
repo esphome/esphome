@@ -65,13 +65,10 @@ TFLiteMicroHelper::LockGuard::LockGuard(const TFLiteMicroHelper *helper, bool wa
     }
     return;
   }
-#ifdef USE_TFLITE_MODEL_FILESYSTEM
-  // A log callback on the main task can run while that task holds a filesystem's mutex, and the owner of this
-  // lock may be reading a model file from it. That happens only while a model is not loaded, when there is
-  // nothing to use, so the main task does not wait then. The source is not read here: the lock guards it.
-  if (!this->helper_->is_model_loaded() && this->helper_->on_main_task_())
+  // The main task never waits: a worker may hold the lock for a long session or sweep, and a log callback on the
+  // main task may run while it holds a filesystem's mutex that the lock owner is reading a model file from.
+  if (this->helper_->on_main_task_())
     wait = false;
-#endif
   // A task inside invoke() holds the invoke lock, and the owner of this lock may
   // be waiting for that one: a log callback reaching another model must not block
   // here.

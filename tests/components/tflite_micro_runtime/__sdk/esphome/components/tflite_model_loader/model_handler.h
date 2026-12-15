@@ -42,7 +42,7 @@ class ModelHandler {
     return tflite_runtime_testing::engine.load_succeeds;
   }
   void unload() { ++tflite_runtime_testing::engine.unloads; }
-  void debug_test_parameters(const std::vector<std::vector<uint8_t>> &) {
+  void debug_test_parameters(const std::vector<std::vector<uint8_t> > &) {
     if (tflite_runtime_testing::engine.during_invoke)
       tflite_runtime_testing::engine.during_invoke();
   }
@@ -68,7 +68,11 @@ class ModelHandler {
   int get_input_width() const { return 4; }
   int get_input_height() const { return 1; }
   int get_input_channels() const { return 1; }
-  size_t get_arena_used_bytes() const { return 128; }
+  size_t get_arena_used_bytes() const {
+    if (tflite_runtime_testing::engine.during_arena_query)
+      tflite_runtime_testing::engine.during_arena_query();
+    return 128;
+  }
 
  protected:
   ModelConfig config_;

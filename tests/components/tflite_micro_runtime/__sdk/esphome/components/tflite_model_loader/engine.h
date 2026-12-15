@@ -19,6 +19,7 @@ struct Engine {
   unsigned invocations{0};
   unsigned unloads{0};
   std::function<void()> during_invoke;
+  std::function<void()> during_arena_query;
 };
 inline Engine engine;
 }  // namespace esphome::tflite_runtime_testing

@@ -533,17 +533,17 @@ TEST_F(ResultLifecycleTest, TheMainTaskGettersDoNotWaitForABusyModel) {
 TEST_F(ResultLifecycleTest, ACallbackReadsItsResultWhileAnotherTaskHoldsTheLock) {
   std::atomic<bool> held{false};
   std::atomic<bool> release{false};
+  // Stands for a worker that is reading the arena statistics, with the lock held, as the result is delivered.
+  engine.during_arena_query = [&]() {
+    held = true;
+    while (!release)
+      std::this_thread::yield();
+  };
   std::thread worker;
   bool valid = false;
   bool has_output = false;
   this->helper.add_on_result_callback([&]() {
-    // Stands for a worker whose run is being refused while the result is delivered.
-    worker = std::thread([&]() {
-      InferenceSession session(&this->helper);
-      held = true;
-      while (!release)
-        std::this_thread::yield();
-    });
+    worker = std::thread([&]() { this->helper.get_arena_used_bytes(); });
     while (!held)
       std::this_thread::yield();
     valid = this->helper.get_last_result().valid;
@@ -554,6 +554,24 @@ TEST_F(ResultLifecycleTest, ACallbackReadsItsResultWhileAnotherTaskHoldsTheLock)
   worker.join();
   EXPECT_TRUE(valid);
   EXPECT_TRUE(has_output);
+}
+
+TEST_F(ResultLifecycleTest, TheMainTaskDoesNotWaitToLoadOrUnloadForABusyModel) {
+  std::atomic<bool> held{false};
+  std::atomic<bool> release{false};
+  std::thread worker([&]() {
+    InferenceSession session(&this->helper);
+    held = true;
+    while (!release)
+      std::this_thread::yield();
+  });
+  while (!held)
+    std::this_thread::yield();
+  EXPECT_FALSE(this->helper.unload_model());  // returns instead of waiting
+  EXPECT_FALSE(this->helper.load_model());
+  release = true;
+  worker.join();
+  EXPECT_TRUE(this->helper.is_model_loaded());
 }
 
 TEST_F(ResultLifecycleTest, TheMainTaskDoesNotWaitForAnotherTasksInvocation) {
