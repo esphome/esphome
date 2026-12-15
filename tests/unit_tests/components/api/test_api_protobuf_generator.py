@@ -559,3 +559,19 @@ def test_server_only_message_has_no_handler() -> None:
         is None
     )
     assert 9001 not in RECEIVE_CASES
+
+
+def test_proxy_connection_handlers_also_need_the_proxy() -> None:
+    """Proxy connection handlers also need USE_BLUETOOTH_PROXY."""
+    name = "SubscribeBluetoothConnectionsFreeRequest"
+    desc = _received(name, 9002)
+    desc.options.Extensions[pb.ifdef] = "USE_BLUETOOTH_PROXY_CONNECTIONS"
+    hout = build_service_message_type(desc, {name: SOURCE_CLIENT}, {})
+    assert RECEIVE_CASES.pop(9002)[1] == (
+        "USE_BLUETOOTH_PROXY && USE_BLUETOOTH_PROXY_CONNECTIONS"
+    )
+    assert hout == (
+        "#if defined(USE_BLUETOOTH_PROXY) && defined(USE_BLUETOOTH_PROXY_CONNECTIONS)\n"
+        f"void on_subscribe_bluetooth_connections_free_request(const {name} &msg);\n"
+        "#endif\n"
+    )
