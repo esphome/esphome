@@ -14,12 +14,19 @@
 #include <thread>
 #include <vector>
 #include "esp_idf_version.h"
+
+// Grouped host tests can also supply the speaker_source FreeRTOS queue double.
+#if __has_include(<freertos/queue.h>)
+#include <freertos/queue.h>
+#else
+static constexpr int pdFALSE = 0, pdTRUE = 1;
+#endif
+
 using esp_err_t = int;
 static constexpr int ESP_OK = 0, ESP_FAIL = -1, ESP_ERR_INVALID_ARG = 0x102;
 inline const char *esp_err_to_name(esp_err_t) { return "test SDK error"; }
 using BaseType_t = int;
 using TickType_t = uint32_t;
-static constexpr int pdFALSE = 0, pdTRUE = 1;
 static constexpr TickType_t portMAX_DELAY = UINT32_MAX;
 struct TestSemaphore {
   std::mutex mutex;
