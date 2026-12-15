@@ -2901,6 +2901,13 @@ REPLY_OR_CLOSE_REQUESTS: frozenset[str] = frozenset(
 # Of those, the ones answered with an empty reply and no handler at all.
 REPLY_ONLY_REQUESTS: frozenset[str] = frozenset({"PingRequest"})
 
+# Received messages whose handling needs another define as well. The host test binary
+# builds the bluetooth proxy connection messages without the proxy (#19271), but their
+# handlers call bluetooth_proxy, which needs USE_BLUETOOTH_PROXY.
+HANDLER_IFDEFS: dict[str, str] = {
+    "USE_BLUETOOTH_PROXY_CONNECTIONS": "USE_BLUETOOTH_PROXY && USE_BLUETOOTH_PROXY_CONNECTIONS",
+}
+
 # Requests passed straight to a bluetooth_proxy method, with no APIConnection handler.
 FORWARDED_REQUESTS: dict[str, str] = {
     "BluetoothDeviceRequest": "bluetooth_device_request",
@@ -3189,11 +3196,12 @@ def build_service_message_type(
         case_label = f"{id_} /* {mt.name} is empty */"
     else:
         case_label = f"{mt.name}::MESSAGE_TYPE"
-    RECEIVE_CASES[id_] = (case, ifdef, case_label)
+    handler_ifdef = HANDLER_IFDEFS.get(ifdef, ifdef)
+    RECEIVE_CASES[id_] = (case, handler_ifdef, case_label)
 
     if not hout:
         return ""
-    return "\n".join(wrap_with_ifdef(hout, ifdef)) + "\n"
+    return "\n".join(wrap_with_ifdef(hout, handler_ifdef)) + "\n"
 
 
 def main() -> None:
