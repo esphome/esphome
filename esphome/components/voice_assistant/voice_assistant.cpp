@@ -377,7 +377,12 @@ void VoiceAssistant::loop() {
     case State::IDLE: {
       if (this->continuous_ && this->desired_state_ == State::IDLE) {
         this->fire_event_(VoiceAssistantEvent::VOICE_ASSISTANT_EVENT_IDLE);
-        this->set_state_(State::START_MICROPHONE, State::START_PIPELINE);
+        // A disconnect during microphone shutdown skips the cleanup above. on_idle can also stop the cycle.
+        if (this->api_client_ == nullptr) {
+          this->continuous_ = false;
+        } else if (this->continuous_) {
+          this->set_state_(State::START_MICROPHONE, State::START_PIPELINE);
+        }
 #ifdef USE_VOICE_ASSISTANT_WAKE_WORD_AUDIO
       } else if (this->wake_word_audio_buffering_) {
         // Only microWakeWord detections use the buffered audio, so the microphone idles while it is stopped
