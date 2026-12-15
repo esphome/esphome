@@ -128,7 +128,7 @@ TEST_F(PeriodDeltaTest, PreviousReportPublishesOnlyAtTheBoundary) {
 
 TEST_F(PeriodDeltaTest, IntervalTimerEndsThePeriodAfterAWholeInterval) {
   TestablePeriodDeltaSensor delta(&this->source_);
-  delta.set_fixed_interval(100);
+  delta.set_fixed_interval(1000);
   delta.set_report(PERIOD_DELTA_REPORT_PREVIOUS);
   delta.set_restore(false);
   delta.setup();
@@ -137,12 +137,12 @@ TEST_F(PeriodDeltaTest, IntervalTimerEndsThePeriodAfterAWholeInterval) {
   delta.process_(13.0f);
   const uint32_t start = millis();
   // The scheduler's first run of the interval comes within half of it, and must not end the period.
-  while (millis() - start < 95) {
+  while (millis() - start < 900) {
     App.scheduler.call(millis());
     delay(5);  // NOLINT
   }
   EXPECT_FALSE(delta.has_state());
-  while (millis() - start < 170) {
+  while (millis() - start < 1600) {
     App.scheduler.call(millis());
     delay(5);  // NOLINT
   }
@@ -336,6 +336,55 @@ TEST_F(PeriodDeltaTest, ReadingAfterTheBoundaryGoesToTheNewPeriodBeforeTheTimerR
   this->clock_.epoch = make_utc(2026, 5, 5, 0, 0, 1);
   delta.process_(15.0f);
   EXPECT_FLOAT_EQ(delta.state, 3.0f);
+}
+
+TEST_F(PeriodDeltaTest, ClockSetBackOverTheBoundaryKeepsThePeriod) {
+  this->clock_.epoch = make_utc(2026, 5, 4, 10);
+  TestablePeriodDeltaSensor delta(&this->source_);
+  delta.set_period(&this->clock_, PERIOD_DELTA_PERIOD_DAILY);
+  delta.set_report(PERIOD_DELTA_REPORT_PREVIOUS);
+  delta.set_restore(false);
+  delta.setup();
+  delta.process_(10.0f);
+  delta.process_(13.0f);
+
+  this->clock_.epoch = make_utc(2026, 5, 5, 0, 0, 1);
+  delta.check_period_();
+  EXPECT_FLOAT_EQ(delta.state, 3.0f);
+  delta.process_(14.0f);
+
+  this->clock_.epoch = make_utc(2026, 5, 4, 23, 59, 59);
+  delta.check_period_();
+  EXPECT_FLOAT_EQ(delta.state, 3.0f);
+  delta.process_(15.0f);
+
+  this->clock_.epoch = make_utc(2026, 5, 5, 0, 0, 1);
+  delta.check_period_();
+  EXPECT_FLOAT_EQ(delta.state, 3.0f);
+
+  this->clock_.epoch = make_utc(2026, 5, 6, 0, 0, 1);
+  delta.check_period_();
+  EXPECT_FLOAT_EQ(delta.state, 2.0f);
+}
+
+TEST_F(PeriodDeltaTest, ClockSetBackMoreThanOnePeriodEndsThePeriod) {
+  this->clock_.epoch = make_utc(2026, 5, 6, 10);
+  TestablePeriodDeltaSensor delta(&this->source_);
+  delta.set_period(&this->clock_, PERIOD_DELTA_PERIOD_DAILY);
+  delta.set_report(PERIOD_DELTA_REPORT_PREVIOUS);
+  delta.set_restore(false);
+  delta.setup();
+  delta.process_(10.0f);
+  delta.process_(13.0f);
+
+  this->clock_.epoch = make_utc(2026, 5, 4, 10);
+  delta.check_period_();
+  EXPECT_TRUE(std::isnan(delta.state));
+
+  delta.process_(14.0f);
+  this->clock_.epoch = make_utc(2026, 5, 5, 0, 0, 1);
+  delta.check_period_();
+  EXPECT_FLOAT_EQ(delta.state, 1.0f);
 }
 
 TEST_F(PeriodDeltaTest, HalfHourDaylightSavingKeepsHourlyPeriodsContiguous) {

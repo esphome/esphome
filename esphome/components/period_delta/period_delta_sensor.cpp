@@ -204,7 +204,10 @@ void PeriodDeltaSensor::check_period_() {
   // A change of daylight saving time can move the next start, but not past the stored start's next period.
   const bool contiguous = stored_start != 0 && static_cast<uint32_t>(start) > stored_start &&
                           start <= next_period_start(stored_start, this->period_);
-  if (!same_period) {
+  // A clock set back over the boundary that started the stored period does not end that period.
+  const bool stepped_back = stored_start != 0 && static_cast<uint32_t>(start) < stored_start &&
+                            next_period_start(start, this->period_) == static_cast<time_t>(stored_start);
+  if (!same_period && !stepped_back) {
     this->period_state_.start = start;
     if (stored_start == 0) {
       // The first valid time: what was counted since boot belongs to this period.
@@ -214,7 +217,7 @@ void PeriodDeltaSensor::check_period_() {
     }
   }
   if (this->restored_pending_)
-    this->settle_boot_change_(same_period, contiguous);
+    this->settle_boot_change_(same_period || stepped_back, contiguous);
   const time_t next = next_period_start(start, this->period_);
   this->next_start_ = next;
   const uint32_t wait_seconds = std::clamp<time_t>(next - now.timestamp, 1, MAX_WAIT_SECONDS);
