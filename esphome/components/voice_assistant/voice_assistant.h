@@ -189,7 +189,7 @@ class VoiceAssistant final : public Component {
   void on_event(const api::VoiceAssistantEventResponse &msg);
   void on_audio(const api::VoiceAssistantAudio &msg);
   void on_timer_event(const api::VoiceAssistantTimerEventResponse &msg);
-  void on_announce(const api::VoiceAssistantAnnounceRequest &msg);
+  void on_announce(api::APIConnection *client, const api::VoiceAssistantAnnounceRequest &msg);
   void on_set_configuration(const std::vector<std::string> &active_wake_words);
   const Configuration &get_configuration();
 
@@ -251,6 +251,8 @@ class VoiceAssistant final : public Component {
 
   void client_subscription(api::APIConnection *client, bool subscribe, uint32_t flags = 0);
   api::APIConnection *get_api_connection() const { return this->api_client_; }
+  // The subscribed client, also while another client borrows the device for an announcement
+  api::APIConnection *get_subscriber() const { return this->lender_ != nullptr ? this->lender_ : this->api_client_; }
 
   void set_wake_word(const std::string &wake_word) { this->wake_word_ = wake_word; }
 
@@ -282,6 +284,8 @@ class VoiceAssistant final : public Component {
   void end_session_();
   /// Mark Home Assistant's run as over and drop the RUN_END fallback timer
   void end_run_();
+  /// Put the subscribed client back after another client borrowed the device for an announcement
+  void end_loan_();
   /// Stop a playing or queued response and tell Home Assistant when the TTS stream is still open
   void cancel_response_();
   bool start_udp_socket_();
@@ -323,6 +327,10 @@ class VoiceAssistant final : public Component {
   Trigger<> client_disconnected_trigger_;
 
   api::APIConnection *api_client_{nullptr};
+  // Set while api_client_ is a client that borrows the device: the subscribed client, which gets it back
+  api::APIConnection *lender_{nullptr};
+  // The subscribed client's conversation ID during a loan
+  std::string lender_conversation_id_;
 
   std::vector<Timer> timers_;
   void timer_tick_();
