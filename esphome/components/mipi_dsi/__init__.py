@@ -1,7 +1,7 @@
 from dataclasses import dataclass, field
 
 import esphome.codegen as cg
-from esphome.core import CORE, ID
+from esphome.core import ID, core_data_accessor
 
 CODEOWNERS = ["@clydebarrow"]
 DOMAIN = "mipi_dsi"
@@ -16,10 +16,7 @@ class MipiDsiData:
     requested_transform_ids: list[ID] = field(default_factory=list)
 
 
-def get_data() -> MipiDsiData:
-    if DOMAIN not in CORE.data:
-        CORE.data[DOMAIN] = MipiDsiData()
-    return CORE.data[DOMAIN]
+get_data = core_data_accessor(DOMAIN, MipiDsiData)
 
 
 def register_display_capabilities(

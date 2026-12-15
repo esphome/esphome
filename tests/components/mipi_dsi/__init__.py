@@ -19,8 +19,10 @@ def override_manifest(manifest: ComponentManifestOverride) -> None:
             cg.add_define("USE_MIPI_DSI_RGB565_OWNED_TRANSFORM")
         cg.add_build_flag("-DCONFIG_CACHE_L2_CACHE_LINE_SIZE=64")
         major = os.environ.get("MIPI_TEST_IDF_MAJOR", "5")
+        minor = os.environ.get("MIPI_TEST_IDF_MINOR", "0" if major == "6" else "5")
         patch = os.environ.get("MIPI_TEST_IDF_PATCH", "3" if major == "6" else "6")
         cg.add_build_flag(f"-DMIPI_TEST_IDF_MAJOR={major}")
+        cg.add_build_flag(f"-DMIPI_TEST_IDF_MINOR={minor}")
         cg.add_build_flag(f"-DMIPI_TEST_IDF_PATCH={patch}")
         cg.add_build_flag(f"-I{CORE.relative_src_path('mipi_dsi', '__sdk')}")
 

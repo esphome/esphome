@@ -1,6 +1,8 @@
 packages:
   display_config: !include owned.yaml
 
+lvgl: !remove
+
 external_components:
   - source:
       type: local

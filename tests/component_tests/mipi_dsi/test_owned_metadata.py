@@ -72,6 +72,8 @@ def test_consumer_requests_only_its_selected_display(
     component_config_path: Callable[[str], Path],
 ) -> None:
     main = generate_main(component_config_path("consumer.yaml"))
+    assert "panel->show_test_card();" not in main
+    assert "other->show_test_card();" in main
     assert "panel->set_rgb565_transform_enabled();" in main
     assert "other->set_rgb565_transform_enabled();" not in main
     assert "USE_MIPI_DSI_RGB565_OWNED_TRANSFORM" in {d.name for d in CORE.defines}

@@ -62,6 +62,7 @@ struct esp_lcd_dpi_panel_config_t {
 struct TestDpiPanel {
   size_t width{}, height{}, bytes_per_pixel{}, size{};
   alignas(64) std::array<uint8_t, 512> memory{}, cache{};
+  size_t capacity() const { return (this->size + 63) & ~size_t{63}; }
   esp_lcd_dpi_panel_event_callbacks_t callbacks{};
   void *user_ctx{};
 };
@@ -123,7 +124,7 @@ inline std::vector<TestDpiPanel *> panels;
 inline unsigned get_calls{}, cache_calls{}, draw_calls{}, wait_calls{}, blocking_takes{}, try_takes{}, io_waits{},
     ppa_calls{}, ppa_register_calls{}, no_copy_calls{}, from_isr_gives{}, task_gives{};
 inline esp_err_t get_error{}, cache_error{}, draw_error{}, ppa_error{}, ppa_register_error{};
-inline bool null_frame{}, callback_isr{};
+inline bool null_frame{}, callback_isr{}, flash_encryption{};
 inline thread_local bool inside_isr{};
 inline std::function<void()> on_submit, on_ppa;
 struct Observed {
@@ -162,12 +163,19 @@ inline void reset_calls() {
   get_calls = cache_calls = draw_calls = wait_calls = blocking_takes = try_takes = io_waits = ppa_calls =
       ppa_register_calls = no_copy_calls = from_isr_gives = task_gives = 0;
   get_error = cache_error = draw_error = ppa_error = ppa_register_error = ESP_OK;
-  null_frame = callback_isr = inside_isr = false;
+  null_frame = callback_isr = inside_isr = flash_encryption = false;
   on_submit = {};
   on_ppa = {};
   observed = {};
 }
 }  // namespace mipi_test_sdk
+using TaskHandle_t = std::thread::id;
+inline TaskHandle_t xTaskGetCurrentTaskHandle() { return std::this_thread::get_id(); }
+#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 0, 1)
+inline bool esp_efuse_is_flash_encryption_enabled() { return mipi_test_sdk::flash_encryption; }
+#else
+inline bool esp_flash_encryption_enabled() { return mipi_test_sdk::flash_encryption; }
+#endif
 inline bool xPortInIsrContext() { return mipi_test_sdk::inside_isr; }
 inline SemaphoreHandle_t xSemaphoreCreateBinaryStatic(StaticSemaphore_t *s) {
   s->available = false;
@@ -295,7 +303,7 @@ inline esp_err_t esp_cache_msync(void *address, size_t size, int flags) {
   if (mipi_test_sdk::cache_error != ESP_OK)
     return mipi_test_sdk::cache_error;
   for (auto *p : mipi_test_sdk::panels)
-    if (address == p->cache.data() && size == p->size) {
+    if (address == p->cache.data() && size == p->capacity()) {
       std::memcpy(p->cache.data(), p->memory.data(), size);
       return ESP_OK;
     }
@@ -312,6 +320,8 @@ inline esp_err_t ppa_register_client(const ppa_client_config_t *c, ppa_client_ha
 inline esp_err_t ppa_do_scale_rotate_mirror(ppa_client_handle_t client, const ppa_srm_oper_config_t *c) {
   ++mipi_test_sdk::ppa_calls;
   auto *p = client->panel;
+  if (c->out.buffer_size != p->capacity())
+    return ESP_ERR_INVALID_ARG;
   mipi_test_sdk::observed = {c->in.pic_w,
                              c->in.pic_h,
                              c->in.block_w,

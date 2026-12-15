@@ -22,6 +22,7 @@
 #include "esp_lcd_mipi_dsi.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
+#include "freertos/task.h"
 
 #include <utility>
 
@@ -118,6 +119,7 @@ class MipiDsi final : public display::Display {
   void write_to_display_(int x_start, int y_start, int w, int h, const uint8_t *ptr, int x_offset, int y_offset,
                          int x_pad);
   bool check_buffer_();
+  bool sync_frame_buffer_();
   bool check_context_() const;
   bool submit_bitmap_(int x_start, int y_start, int x_end, int y_end, const uint8_t *ptr);
   bool submit_bitmap_inner_(int x_start, int y_start, int x_end, int y_end, const uint8_t *ptr);
@@ -183,15 +185,16 @@ class MipiDsi final : public display::Display {
   esp_lcd_panel_io_handle_t io_handle_{};
   SemaphoreHandle_t io_lock_{};
   StaticSemaphore_t io_lock_storage_{};
-  bool operation_busy_{false};
+  TaskHandle_t owner_task_{};
   uint8_t *frame_buffer_{nullptr};
-  size_t frame_buffer_size_{0};
-#ifdef USE_MIPI_DSI_RGB565_OWNED_TRANSFORM
-  bool transform_enabled_{false};
-  ppa_client_handle_t transform_client_{nullptr};
-#endif
-
+  size_t frame_buffer_capacity_{0};
   uint8_t *buffer_{nullptr};
+  RateLimiter<1000> canvas_retry_;
+#ifdef USE_MIPI_DSI_RGB565_OWNED_TRANSFORM
+  ppa_client_handle_t transform_client_{nullptr};
+  bool transform_enabled_{false};
+#endif
+  bool operation_busy_{false};
   uint16_t x_low_{1};
   uint16_t y_low_{1};
   uint16_t x_high_{0};

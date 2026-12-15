@@ -1,3 +1,4 @@
+#include "esphome/core/defines.h"
 #if defined(USE_HOST) && defined(MIPI_TEST_IDF_MAJOR) && defined(USE_MIPI_DSI_RGB565_OWNED_TRANSFORM)
 #define MIPI_DSI_HOST_TEST
 // Keep the target capability local to this test translation unit.
@@ -16,8 +17,8 @@ struct OwnedRig {
   MipiDsi *driver;
   TestDpiPanel *panel;
 };
-OwnedRig new_owned() {
-  auto *driver = new MipiDsi(8, 4, display::COLOR_BITNESS_565, 16);
+OwnedRig new_owned(size_t width = 8, size_t height = 4) {
+  auto *driver = new MipiDsi(width, height, display::COLOR_BITNESS_565, 16);
   driver->set_rgb565_transform_enabled();
   driver->set_auto_clear(false);
   driver->set_writer([](display::Display &) {});
@@ -50,6 +51,17 @@ TEST_P(MipiOwnedRotation, LogicalOnePassMatchesThePublicScalarDisplay) {
   const uint16_t pixels[]{0xf800, 0x07e0, 0x001f, 0xffff, 0, 0xf81f};
   auto c = request(pixels);
   mipi_test_sdk::reset_calls();
+#if (MIPI_TEST_IDF_MAJOR == 5 && MIPI_TEST_IDF_PATCH < 7) || \
+    (MIPI_TEST_IDF_MAJOR == 6 && (MIPI_TEST_IDF_MINOR == 0 || (MIPI_TEST_IDF_MINOR == 1 && MIPI_TEST_IDF_PATCH == 0)))
+  if (GetParam() == display::DISPLAY_ROTATION_90_DEGREES || GetParam() == display::DISPLAY_ROTATION_270_DEGREES) {
+    EXPECT_FALSE(actual.driver->supports_rgb565_transform());
+    EXPECT_FALSE(actual.driver->draw_rgb565_transformed(c, sizeof(pixels), 1, 1, 3, 2));
+    EXPECT_EQ(mipi_test_sdk::ppa_calls, 0u);
+    actual.driver->set_rotation(display::DISPLAY_ROTATION_0_DEGREES);
+    EXPECT_TRUE(actual.driver->supports_rgb565_transform());
+    return;
+  }
+#endif
   ASSERT_TRUE(actual.driver->supports_rgb565_transform());
   ASSERT_TRUE(actual.driver->draw_rgb565_transformed(c, sizeof(pixels), 1, 1, 3, 2));
   ASSERT_EQ(mipi_test_sdk::ppa_calls, 1u);
@@ -89,10 +101,14 @@ TEST_F(MipiOwned, GenericYuvInputStaysOnePassAndUsesItsActualByteDepth) {
   EXPECT_EQ(mipi_test_sdk::observed.input_cm, PPA_SRM_COLOR_MODE_YUV420);
   EXPECT_EQ(mipi_test_sdk::observed.output_cm, PPA_SRM_COLOR_MODE_RGB565);
 }
-TEST_F(MipiOwned, OrdinaryDrawingAndScreenshotsWorkWhenTheAcceleratorIsUnavailable) {
-  mipi_test_sdk::ppa_register_error = ESP_FAIL;
+class MipiUnavailable : public MipiOwned, public ::testing::WithParamInterface<bool> {};
+TEST_P(MipiUnavailable, OrdinaryDrawingAndScreenshotsWorkWhenTheAcceleratorIsUnavailable) {
+  mipi_test_sdk::flash_encryption = GetParam();
+  if (!GetParam())
+    mipi_test_sdk::ppa_register_error = ESP_FAIL;
   auto rig = new_owned();
   EXPECT_FALSE(rig.driver->supports_rgb565_transform());
+  EXPECT_EQ(mipi_test_sdk::ppa_register_calls, GetParam() ? 0u : 1u);
   uint16_t pixels[]{0xf800, 0x07e0};
   EXPECT_FALSE(rig.driver->draw_rgb565_transformed(request(pixels, 2, 1), sizeof(pixels), 0, 0, 2, 1));
   rig.driver->draw_pixels_at(0, 0, 2, 1, reinterpret_cast<uint8_t *>(pixels), display::COLOR_BITNESS_565, false);
@@ -101,6 +117,17 @@ TEST_F(MipiOwned, OrdinaryDrawingAndScreenshotsWorkWhenTheAcceleratorIsUnavailab
   EXPECT_EQ(mipi_test_sdk::ppa_calls, 0u);
   EXPECT_EQ(copy[0], pixels[0]);
   EXPECT_EQ(copy[1], pixels[1]);
+}
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
+INSTANTIATE_TEST_SUITE_P(EncryptedOrRegistrationFailed, MipiUnavailable, ::testing::Bool());
+
+TEST_F(MipiOwned, TransformUsesPaddedDpiCapacity) {
+  auto rig = new_owned(6, 6);
+  const uint16_t pixels[]{0xf800, 0x07e0, 0x001f, 0xffff, 0, 0xf81f};
+  ASSERT_TRUE(rig.driver->supports_rgb565_transform());
+  ASSERT_TRUE(rig.driver->draw_rgb565_transformed(request(pixels), sizeof(pixels), 3, 4, 3, 2));
+  EXPECT_EQ(rig.panel->memory[70], 0x1f);
+  EXPECT_EQ(rig.panel->memory[71], 0xf8);
 }
 TEST_F(MipiOwned, InvalidRequestsCannotMutateOrRotateTwice) {
   auto rig = new_owned();
@@ -150,10 +177,14 @@ TEST_F(MipiOwned, CompletionWorksFromTaskAndIsrAndErrorsNeverWaitForMissingCallb
     auto c = request(pixels);
     mipi_test_sdk::reset_calls();
     mipi_test_sdk::callback_isr = isr;
-    ASSERT_TRUE(rig.driver->draw_rgb565_transformed(c, sizeof(pixels), 0, 0, 3, 2));
+    if (isr)
+      rig.driver->draw_pixels_at(0, 0, 3, 2, reinterpret_cast<uint8_t *>(pixels), display::COLOR_BITNESS_565, false);
+    else
+      ASSERT_TRUE(rig.driver->draw_rgb565_transformed(c, sizeof(pixels), 0, 0, 3, 2));
     EXPECT_EQ(mipi_test_sdk::from_isr_gives, isr ? 1u : 0u);
     EXPECT_EQ(mipi_test_sdk::task_gives, isr ? 0u : 1u);
-    EXPECT_EQ(mipi_test_sdk::ppa_calls, 1u);
+    EXPECT_EQ(mipi_test_sdk::ppa_calls, isr ? 0u : 1u);
+    EXPECT_EQ(mipi_test_sdk::no_copy_calls, isr ? 0u : 1u);
   }
   auto rig = new_owned();
   uint16_t pixels[6]{};

@@ -9,6 +9,11 @@
 #include "esp_idf_version.h"
 #include <algorithm>
 #ifdef USE_MIPI_DSI_RGB565_OWNED_TRANSFORM
+#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 0, 1)
+#include "esp_efuse.h"
+#else
+#include "esp_flash_encrypt.h"
+#endif
 #include <cmath>
 #endif
 #include <cstring>
@@ -44,6 +49,19 @@ void MipiDsi::smark_failed(const LogString *message, esp_err_t err) {
   ESP_LOGE(TAG, "%s: %s", LOG_STR_ARG(message), esp_err_to_name(err));
   this->mark_failed(message);
 }
+
+#ifdef USE_MIPI_DSI_RGB565_OWNED_TRANSFORM
+// The DPI buffer is in PSRAM. SRM cannot satisfy strict MSPI alignment there.
+static bool psram_requires_strict_alignment() {
+#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 1, 1) && CONFIG_SPIRAM_ECC_ENABLE
+  return true;
+#elif ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 0, 1)
+  return esp_efuse_is_flash_encryption_enabled();
+#else
+  return esp_flash_encryption_enabled();
+#endif
+}
+#endif
 
 void MipiDsi::setup() {
   ESP_LOGCONFIG(TAG, "Running Setup");
@@ -196,7 +214,10 @@ void MipiDsi::setup() {
     return;
   }
   this->frame_buffer_ = static_cast<uint8_t *>(frame_buffer);
-  this->frame_buffer_size_ = this->width_ * this->height_ * (3 - this->color_depth_);
+  // IDF rounds the DMA allocation up to a cache line. Only the pixel bytes belong in a copy.
+  static constexpr size_t CACHE_LINE = CONFIG_CACHE_L2_CACHE_LINE_SIZE;
+  const size_t bytes = this->width_ * this->height_ * (3 - this->color_depth_);
+  this->frame_buffer_capacity_ = (bytes + CACHE_LINE - 1) / CACHE_LINE * CACHE_LINE;
   this->io_lock_ = xSemaphoreCreateBinaryStatic(&this->io_lock_storage_);
   if (this->io_lock_ == nullptr) {
     this->mark_failed(LOG_STR("Failed to create display transfer locks"));
@@ -220,10 +241,9 @@ void MipiDsi::setup() {
 
 #ifdef USE_MIPI_DSI_RGB565_OWNED_TRANSFORM
   if (this->transform_enabled_ && this->color_depth_ == display::COLOR_BITNESS_565 && !this->big_endian_) {
-    // DPI allocates this buffer; never export it or borrow a producer's output.
-    const size_t line = CONFIG_CACHE_L2_CACHE_LINE_SIZE;
-    if (line != 0 && reinterpret_cast<uintptr_t>(this->frame_buffer_) % line == 0 &&
-        this->frame_buffer_size_ % line == 0) {
+    if (psram_requires_strict_alignment() || reinterpret_cast<uintptr_t>(this->frame_buffer_) % CACHE_LINE != 0) {
+      ESP_LOGW(TAG, "PPA cannot transform this PSRAM framebuffer");
+    } else {
       ppa_client_config_t config{};
       config.oper_type = PPA_OPERATION_SRM;
       config.max_pending_trans_num = 1;
@@ -234,11 +254,20 @@ void MipiDsi::setup() {
     }
   }
 #endif
+  // The shared ESP32 loop handle is not set until all components have finished setup.
+  this->owner_task_ = xTaskGetCurrentTaskHandle();
   ESP_LOGCONFIG(TAG, "MIPI DSI setup complete");
 }
 
 bool MipiDsi::supports_rgb565_transform() const {
 #ifdef USE_MIPI_DSI_RGB565_OWNED_TRANSFORM
+#if ESP_IDF_VERSION < ESP_IDF_VERSION_VAL(5, 5, 7) || \
+    (ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 0, 0) && ESP_IDF_VERSION < ESP_IDF_VERSION_VAL(6, 1, 1))
+  // A quarter turn can leave a blocking PPA operation waiting forever (espressif/esp-idf#19023).
+  if (this->rotation_ == display::DISPLAY_ROTATION_90_DEGREES ||
+      this->rotation_ == display::DISPLAY_ROTATION_270_DEGREES)
+    return false;
+#endif
   return !this->is_failed() && this->transform_client_ != nullptr;
 #else
   return false;
@@ -260,7 +289,7 @@ void MipiDsi::mirror_native_rgb565_(int x, int y, int width, int height, const u
 bool MipiDsi::check_context_() const {
   if (xPortInIsrContext())
     return false;
-  if (!is_main_loop_thread()) {
+  if (xTaskGetCurrentTaskHandle() != this->owner_task_) {
     ESP_LOGW(TAG, "Display access requires the main loop");
     return false;
   }
@@ -294,6 +323,10 @@ bool MipiDsi::submit_bitmap_inner_(int x_start, int y_start, int x_end, int y_en
   return true;
 }
 
+bool MipiDsi::sync_frame_buffer_() {
+  return esp_cache_msync(this->frame_buffer_, this->frame_buffer_capacity_, ESP_CACHE_MSYNC_FLAG_DIR_M2C) == ESP_OK;
+}
+
 bool MipiDsi::copy_frame_buffer_rgb565(uint8_t *target, size_t capacity, display::DisplayRotation rotation) {
   if (!this->check_context_() || this->operation_busy_ || this->updating_ ||
       (this->buffer_ != nullptr && this->x_low_ <= this->x_high_ && this->y_low_ <= this->y_high_))
@@ -301,11 +334,11 @@ bool MipiDsi::copy_frame_buffer_rgb565(uint8_t *target, size_t capacity, display
   const size_t required = this->width_ * this->height_ * sizeof(uint16_t);
   if (this->is_failed() || this->color_depth_ != display::COLOR_BITNESS_565 || target == nullptr ||
       reinterpret_cast<uintptr_t>(target) % alignof(uint16_t) != 0 || capacity < required ||
-      this->frame_buffer_ == nullptr || this->frame_buffer_size_ != required)
+      this->frame_buffer_ == nullptr)
     return false;
   const uintptr_t source_address = reinterpret_cast<uintptr_t>(this->frame_buffer_);
   const uintptr_t target_address = reinterpret_cast<uintptr_t>(target);
-  if ((target_address >= source_address && target_address - source_address < required) ||
+  if ((target_address >= source_address && target_address - source_address < this->frame_buffer_capacity_) ||
       (source_address > target_address && source_address - target_address < required)) {
     return false;
   }
@@ -313,7 +346,7 @@ bool MipiDsi::copy_frame_buffer_rgb565(uint8_t *target, size_t capacity, display
   // Main-loop writers wait for their DMA before returning.
   // Reading after M2C synchronization sees the final composed panel buffer,
   // including direct video, without exposing or borrowing a live pointer.
-  const bool synced = esp_cache_msync(this->frame_buffer_, required, ESP_CACHE_MSYNC_FLAG_DIR_M2C) == ESP_OK;
+  const bool synced = this->sync_frame_buffer_();
   if (synced) {
     const auto *source = reinterpret_cast<const uint16_t *>(this->frame_buffer_);
     auto *output = reinterpret_cast<uint16_t *>(target);
@@ -419,7 +452,7 @@ bool MipiDsi::draw_rgb565_transformed(const ppa_srm_oper_config_t &operation, si
   const uintptr_t source = reinterpret_cast<uintptr_t>(input.buffer);
   const uintptr_t target = reinterpret_cast<uintptr_t>(this->frame_buffer_);
   if (input_bytes > UINTPTR_MAX - source ||
-      (source < target + this->frame_buffer_size_ && target < source + input_bytes))
+      (source < target + this->frame_buffer_capacity_ && target < source + input_bytes))
     return false;
 
   int native_x = logical_x, native_y = logical_y, output_width = logical_width, output_height = logical_height;
@@ -447,7 +480,7 @@ bool MipiDsi::draw_rgb565_transformed(const ppa_srm_oper_config_t &operation, si
   }
   config.out = {};
   config.out.buffer = this->frame_buffer_;
-  config.out.buffer_size = this->frame_buffer_size_;
+  config.out.buffer_size = this->frame_buffer_capacity_;
   config.out.pic_w = this->width_;
   config.out.pic_h = this->height_;
   config.out.block_offset_x = native_x;
@@ -598,19 +631,18 @@ bool MipiDsi::check_buffer_() {
     return false;
   if (this->buffer_ != nullptr)
     return true;
-  // this is dependent on the enum values.
-  auto bytes_per_pixel = 3 - this->color_depth_;
+  // A single draw can call this once per pixel while allocation or cache sync is failing.
+  if (!this->canvas_retry_.allow(App.get_loop_component_start_time()))
+    return false;
   RAMAllocator<uint8_t> allocator;
-  const size_t bytes = this->height_ * this->width_ * bytes_per_pixel;
+  const size_t bytes = this->height_ * this->width_ * (3 - this->color_depth_);
   auto *buffer = allocator.allocate(bytes);
   if (buffer == nullptr) {
     ESP_LOGW(TAG, "Could not allocate display compatibility canvas");
     return false;
   }
-  // Keep the previous composed image when seeding fails; retry the next draw.
   this->operation_busy_ = true;
-  const bool synced = this->frame_buffer_ != nullptr && this->frame_buffer_size_ == bytes &&
-                      esp_cache_msync(this->frame_buffer_, bytes, ESP_CACHE_MSYNC_FLAG_DIR_M2C) == ESP_OK;
+  const bool synced = this->sync_frame_buffer_();
   if (synced)
     std::memcpy(buffer, this->frame_buffer_, bytes);
   this->operation_busy_ = false;

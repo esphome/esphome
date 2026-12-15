@@ -192,17 +192,47 @@ TEST_F(MipiReadback, WriterReentryAndBackgroundCallAreRejected) {
   mipi_test_sdk::inside_isr = false;
   expect_unchanged(target);
 }
-TEST_F(MipiReadback, FailedCanvasSeedPreservesCompositionAndRetriesOnTheNextDraw) {
+TEST_F(MipiReadback, SetupTaskCanDrawBeforeTheMainLoopStarts) {
+  // On ESP32 the shared loop handle is still unset while other components run setup().
+  main_loop_thread() = {};
+  auto rig = make_rig(false);
+  rig.display->fill(Color(255, 0, 0));
+  rig.display->update();
+  std::array<uint16_t, 32> pixels{};
+  EXPECT_TRUE(rig.display->copy_frame_buffer_rgb565(reinterpret_cast<uint8_t *>(pixels.data()), sizeof(pixels)));
+  arch_init();
+  EXPECT_TRUE(std::all_of(pixels.begin(), pixels.end(), [](uint16_t pixel) { return pixel == 0xf800; }));
+}
+
+TEST_F(MipiReadback, OnlyTheDpiAllocationIncludesCacheLinePadding) {
+  MipiDsi panel(6, 6, display::COLOR_BITNESS_565, 16);
+  panel.set_auto_clear(false);
+  panel.set_writer([](display::Display &) {});
+  panel.setup();
+  panel.fill(Color(255, 0, 0));
+  panel.update();
+  std::array<uint16_t, 36> pixels{};
+  auto *target = reinterpret_cast<uint8_t *>(pixels.data());
+  EXPECT_FALSE(panel.copy_frame_buffer_rgb565(target, sizeof(pixels) - 1));
+  ASSERT_TRUE(panel.copy_frame_buffer_rgb565(target, sizeof(pixels)));
+  EXPECT_TRUE(std::all_of(pixels.begin(), pixels.end(), [](uint16_t pixel) { return pixel == 0xf800; }));
+}
+
+TEST_F(MipiReadback, FailedCanvasSeedPreservesCompositionAndBoundsRetries) {
   auto rig = make_rig(false);
   auto source = pattern(8);
   rig.display->draw_pixels_at(0, 0, 8, 4, source.data(), display::COLOR_BITNESS_565, false);
   const auto before = rig.panel->memory;
   mipi_test_sdk::cache_error = ESP_FAIL;
-  rig.display->draw_pixel_at(0, 0, Color(255, 255, 255));
+  LoopBlockingGuard{nullptr, nullptr, 1000};
+  for (int x = 0; x < 8; x++)
+    rig.display->draw_pixel_at(x, 0, Color(255, 255, 255));
   rig.display->update();
+  EXPECT_EQ(mipi_test_sdk::cache_calls, 1u);
   EXPECT_FALSE(rig.display->is_failed());
   EXPECT_EQ(rig.panel->memory, before);
   mipi_test_sdk::cache_error = ESP_OK;
+  LoopBlockingGuard{nullptr, nullptr, 2000};
   rig.display->draw_pixel_at(0, 0, Color(255, 255, 255));
   rig.display->draw_pixel_at(7, 3, Color(255, 255, 255));
   rig.display->update();

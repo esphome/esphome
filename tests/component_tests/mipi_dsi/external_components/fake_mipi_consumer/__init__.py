@@ -8,7 +8,16 @@ from esphome.types import ConfigType
 DEPENDENCIES = ["display"]
 DOMAIN = "fake_mipi_consumer"
 
-CONFIG_SCHEMA = cv.Schema({cv.Required(CONF_DISPLAY_ID): cv.use_id(display.Display)})
+
+def _register_writer(config: ConfigType) -> ConfigType:
+    display.register_external_writer(config[CONF_DISPLAY_ID], DOMAIN)
+    return config
+
+
+CONFIG_SCHEMA = cv.All(
+    cv.Schema({cv.Required(CONF_DISPLAY_ID): cv.use_id(display.Display)}),
+    _register_writer,
+)
 
 
 def _final_validate(config: ConfigType) -> ConfigType:
