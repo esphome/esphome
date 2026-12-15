@@ -191,7 +191,8 @@ peer address, so the UDP passes the relay too. Device replies are never dropped.
   `--close-conn 2` closes the second TCP connection right after accept (a failure before the data phase), and
   `--reset-at BYTES` resets both TCP sides once after BYTES client-to-device bytes (a TCP data-phase failure; pick
   half the compressed size, which the device logs as `OTA begin: ... size=`). It prints HOLD, CLOSE and RESET events,
-  COUNTERS per connection and FINAL plus TOTALS (UDP forwarded, dropped and send errors) on SIGTERM. Options must be
+  COUNTERS per connection and FINAL plus TOTALS (UDP forwarded and dropped, `udp_send_err` for datagrams it could
+  not send to the device, `udp_d2c_err` for replies it could not send to the client) on SIGTERM. Options must be
   spelled in full; `run.sh` reads them to know which faults must fire.
 - `client.py LPORT IMAGE` runs `espota2.run_ota("127.0.0.1", LPORT, None, IMAGE)` from the tree on `PYTHONPATH` with
   a timestamped DEBUG log and a `RESULT rc= secs=` line; `MAX_REACHED=N` sets `EXTRA_UPLOAD_ATTEMPTS_REACHED` and caps
@@ -204,8 +205,10 @@ peer address, so the UDP passes the relay too. Device replies are never dropped.
   TOTALS counter is above 0, and `closed_early` reaches the number of distinct positive connections in
   `--close-conn`; a fault option set to 0, or `--close-conn 0`, is off); it exits 1 otherwise, also when SERIAL_LOG
   is unreadable, the proxy cannot bind LPORT, a fault never fired (`FAIL: fault not triggered`) or the proxy logged
-  FATAL or a Traceback (`FAIL: proxy error`). Give each board its own `LPORT` when two chains run at once, and wait
-  about 25 s between runs so the board rejoins Wi-Fi.
+  FATAL or a Traceback (`FAIL: proxy error`), or the relay lost data on its own: `udp_send_err` or `udp_d2c_err`
+  above 0 (`FAIL: relay lost data`), or a `datagram lost`, `upstream connect failed` or `reply reader stopped` line
+  (`FAIL: relay error`). No fault option causes these, so they fail fault runs too. Give each board its own `LPORT`
+  when two chains run at once, and wait about 25 s between runs so the board rejoins Wi-Fi.
 - ESP-IDF needs `CONFIG_LWIP_TCPIP_CORE_LOCKING` (the default) for UDP OTA.
 - On a slow network the handshake replies can take 1 to 10 s, so a clean upload picks UDP by itself (most runs on an
   ESP8266, about half on a C3); repeat the clean run until the client logs `Link looks clean, staying on TCP`.

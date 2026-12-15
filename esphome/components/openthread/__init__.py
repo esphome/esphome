@@ -104,6 +104,17 @@ DOMAIN = "openthread"
 
 AUTO_LOAD = ["network"]
 
+_request_connect_state_listener_slot = cg.slot_counter(
+    "ESPHOME_OPENTHREAD_CONNECT_STATE_MAX_LISTENERS"
+)
+
+
+def request_connect_state_listener() -> None:
+    """Reserve a connect state listener slot; call once per listener from to_code."""
+    cg.add_define("USE_OPENTHREAD_CONNECT_STATE_LISTENERS")
+    _request_connect_state_listener_slot()
+
+
 IDF_TO_OT_LOG_LEVEL = {
     "NONE": "NONE",
     "ERROR": "CRIT",

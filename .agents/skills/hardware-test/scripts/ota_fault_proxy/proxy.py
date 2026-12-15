@@ -43,9 +43,26 @@ tot = {
     "udp_c2d_bytes": 0,
     "udp_dropped": 0,
     "udp_d2c": 0,
+    "udp_d2c_err": 0,
     "udp_send_err": 0,
 }
+tot_lock = threading.Lock()
 states: dict[int, dict] = {}
+
+
+def count(k: str, n: int = 1) -> int:
+    with tot_lock:
+        tot[k] += n
+        return tot[k]
+
+
+def take_reset() -> bool:
+    # One reset per run: the check and the increment are one step.
+    with tot_lock:
+        if tot["resets"]:
+            return False
+        tot["resets"] = 1
+        return True
 
 
 def log(m: str) -> None:
@@ -70,7 +87,7 @@ def rst(s: socket.socket) -> None:
 
 def handle(n: int, c: socket.socket) -> None:
     if n in CLOSE:
-        tot["closed_early"] += 1
+        count("closed_early")
         log(f"tcp#{n} CLOSE right after accept")
         c.close()
         return
@@ -99,7 +116,7 @@ def handle(n: int, c: socket.socket) -> None:
                         dst.shutdown(socket.SHUT_WR)
                     return
                 if key == "d2c" and hold:
-                    tot["held"] += 1
+                    count("held")
                     log(f"tcp#{n} HOLD device's first reply ({len(b)} B) {hold:.1f}s")
                     time.sleep(hold)
                     hold = 0.0
@@ -108,10 +125,9 @@ def handle(n: int, c: socket.socket) -> None:
                 if (
                     key == "c2d"
                     and a.reset_at
-                    and not tot["resets"]
                     and st["c2d"] >= a.reset_at
+                    and take_reset()
                 ):
-                    tot["resets"] += 1
                     st["end"] = f"RESET both sides at c2d={st['c2d']}"
                     log(f"tcp#{n} {st['end']}")
                     dead.set()
@@ -143,8 +159,7 @@ def handle(n: int, c: socket.socket) -> None:
 def tcp_server(srv: socket.socket) -> None:
     while True:
         c, _ = srv.accept()
-        tot["conns"] += 1
-        threading.Thread(target=handle, args=(tot["conns"], c), daemon=True).start()
+        threading.Thread(target=handle, args=(count("conns"), c), daemon=True).start()
 
 
 def udp_server(u: socket.socket) -> None:
@@ -154,8 +169,6 @@ def udp_server(u: socket.socket) -> None:
         while True:
             try:
                 b = up.recv(4096)
-                tot["udp_d2c"] += 1
-                u.sendto(b, client)
             except ConnectionRefusedError:
                 # ICMP port unreachable: the device's UDP socket is not open (yet); keep the flow
                 log(f"udp flow {client[1]} device port unreachable")
@@ -167,6 +180,13 @@ def udp_server(u: socket.socket) -> None:
                     del ups[client]
                 up.close()
                 return
+            try:
+                u.sendto(b, client)
+            except OSError as e:
+                count("udp_d2c_err")
+                log(f"udp flow {client[1]} reply to client err {e}")
+                continue
+            count("udp_d2c")
 
     while True:
         b, client = u.recvfrom(65535)
@@ -181,22 +201,28 @@ def udp_server(u: socket.socket) -> None:
             threading.Thread(target=back, args=(client, up), daemon=True).start()
             log(f"udp new client flow {client[1]}")
         if a.drop_large and len(b) > a.drop_large:
-            tot["udp_dropped"] += 1
+            count("udp_dropped")
             continue
         try:
-            up.send(b)
+            try:
+                up.send(b)
+            except ConnectionRefusedError:
+                # An ICMP error left by an earlier datagram fails this send once; it was not sent.
+                up.send(b)
         except OSError as e:
-            tot["udp_send_err"] += 1
+            count("udp_send_err")
             log(f"udp send err {e}")
             continue
-        tot["udp_c2d"] += 1
-        tot["udp_c2d_bytes"] += len(b)
+        count("udp_c2d")
+        count("udp_c2d_bytes", len(b))
 
 
 def totals(*_) -> None:
     for n, st in list(states.items()):
         log(f"FINAL tcp#{n} c2d={st['c2d']} d2c={st['d2c']} end={st['end']}")
-    log("TOTALS " + " ".join(f"{k}={v}" for k, v in tot.items()))
+    with tot_lock:
+        line = " ".join(f"{k}={v}" for k, v in tot.items())
+    log("TOTALS " + line)
     sys.exit(0)
 
 

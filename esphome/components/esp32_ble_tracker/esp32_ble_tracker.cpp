@@ -73,8 +73,9 @@ void ESP32BLETracker::on_ota_global_state(ota::OTAState state, float progress, u
   } else if ((state == ota::OTA_ERROR || state == ota::OTA_ABORT) && this->scan_continuous_before_ota_) {
     this->scan_continuous_before_ota_ = false;
     this->scan_continuous_ = true;
-    // Do not restart scanning immediately here; allow loop() to
-    // safely restart scanning once the scanner and all clients are idle.
+    // loop() restarts the scan once the scanner and clients are idle; wake it,
+    // since the OTA's scan stop may have finished passes ago.
+    this->state_version_++;
   }
 }
 #endif
@@ -143,6 +144,7 @@ void ESP32BLETracker::loop() {
   //   (which changes scanner state via set_scanner_state_()),
   //   counts.active/disconnecting only change on client state changes, and
   //   ap_active_ changes bump state_version_ at the top of loop()
+  // - OTA error/abort restoring scan_continuous_ bumps state_version_
   //
   // All conditions that affect the logic below are tied to state changes that increment
   // state_version_, so the fast path is safe.

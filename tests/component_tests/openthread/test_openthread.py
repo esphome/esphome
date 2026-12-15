@@ -34,6 +34,7 @@ from esphome.components.openthread import (
     _validate,
     _validate_border_router,
     _validate_platform,
+    request_connect_state_listener,
     reserve_response_quick_fetch,
 )
 from esphome.components.openthread.const import (
@@ -125,6 +126,23 @@ def _run_final_validation(
         _final_validate(otbr_config)
     finally:
         fv.full_config.reset(token)
+
+
+def test_connect_state_listener_slots_are_counted() -> None:
+    request_connect_state_listener()
+    request_connect_state_listener()
+    CORE.flush_tasks()
+    assert "USE_OPENTHREAD_CONNECT_STATE_LISTENERS" in {d.name for d in CORE.defines}
+    assert get_define_value("ESPHOME_OPENTHREAD_CONNECT_STATE_MAX_LISTENERS") == "2"
+
+
+def test_no_connect_state_listener_emits_no_defines(
+    generate_main: Callable[[str | Path], str],
+) -> None:
+    generate_main(CONFIG_DIR / "no_custom_header.yaml")
+    names = {d.name for d in CORE.defines}
+    assert "USE_OPENTHREAD_CONNECT_STATE_LISTENERS" not in names
+    assert "ESPHOME_OPENTHREAD_CONNECT_STATE_MAX_LISTENERS" not in names
 
 
 def test_plain_openthread_uses_the_srp_client(
