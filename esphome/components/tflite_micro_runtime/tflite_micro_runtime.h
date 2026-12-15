@@ -124,7 +124,8 @@ class TFLiteMicroHelper : public Component {
   void loop() override;
   void dump_config() override;
 
-  void set_tensor_arena_size(size_t size);
+  /// False when another task holds the model, which the main task does not wait for.
+  bool set_tensor_arena_size(size_t size);
   /// Point the helper at the model data in flash and its checksum, in one step.
   /// False while a model is loaded or loading. The build-wide resolver capacity is
   /// fixed from the configured models, so a replacement must not need more slots.

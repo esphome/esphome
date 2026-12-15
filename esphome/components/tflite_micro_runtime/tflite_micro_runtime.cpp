@@ -106,6 +106,7 @@ static bool can_open(const char *path) {
 #endif
 
 void TFLiteMicroHelper::setup() {
+  this->setup_failed_.store(0, std::memory_order_release);  // a setup after reset_to_construction_state()
   this->setup_start_ = millis();
   this->setup_pending_ = true;
   this->can_proceed();  // finishes the setup now, unless the model is busy or its file is not there yet
@@ -141,12 +142,13 @@ bool TFLiteMicroHelper::can_proceed() {
         }
       }
     }
+    // Still under the lock, so a worker cannot reserve a result between the failure and its publication.
+    if (reason != nullptr)
+      this->setup_failed_.store(1, std::memory_order_release);
   }
   this->setup_pending_ = false;
-  if (reason != nullptr) {
-    this->setup_failed_.store(1, std::memory_order_release);
+  if (reason != nullptr)
     this->mark_failed(reason);
-  }
   return true;
 }
 
@@ -200,13 +202,14 @@ void TFLiteMicroHelper::dump_config() {
                 this->tensor_arena_size_effective_, this->model_handler_.get_arena_used_bytes());
 }
 
-void TFLiteMicroHelper::set_tensor_arena_size(size_t size) {
+bool TFLiteMicroHelper::set_tensor_arena_size(size_t size) {
   LockGuard guard(this);
   if (!guard.locked())
-    return;
+    return false;
   this->tensor_arena_size_requested_ = size;
   // A different seed needs a fresh probe; the proven size no longer applies.
   this->arena_size_probed_ = 0;
+  return true;
 }
 
 bool TFLiteMicroHelper::set_model(const uint8_t *model_data, size_t model_size, uint32_t expected_crc32) {
@@ -363,6 +366,9 @@ bool TFLiteMicroHelper::reserve_result_locked_() {
 }
 
 bool TFLiteMicroHelper::result_blocks_inference_locked_() const {
+  // A failed component runs no loop, so a result reserved before the failure can never be delivered.
+  if (this->setup_failed_.load(std::memory_order_acquire))
+    return false;
   return !this->result_callback_.empty() &&
          (this->result_reserved_ || this->dispatching_.load(std::memory_order_acquire));
 }

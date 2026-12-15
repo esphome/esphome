@@ -67,6 +67,29 @@ class Pipeline : public InputPipeline {
   unsigned calls{0};
 };
 
+class GeometryPipeline : public InputPipeline {
+ public:
+  bool fill(TfLiteTensor *, const uint8_t *, size_t) override {
+    this->seen_width = this->width;
+    this->seen_height = this->height;
+    return this->succeeds;
+  }
+  void set_frame_geometry(int new_width, int new_height) override {
+    this->width = new_width;
+    this->height = new_height;
+  }
+  void get_frame_geometry(int *out_width, int *out_height) const override {
+    *out_width = this->width;
+    *out_height = this->height;
+  }
+  const char *name() const override { return "geometry"; }
+  int width{3};
+  int height{4};
+  int seen_width{0};
+  int seen_height{0};
+  bool succeeds{true};
+};
+
 class ResultLifecycleTest : public ::testing::Test {
  protected:
   void SetUp() override {
@@ -244,6 +267,60 @@ TEST_F(ResultLifecycleTest, AComponentThatFailedToBootRefusesNotifiedRuns) {
   EXPECT_FALSE(failed.run(this->input, sizeof(this->input)));
   EXPECT_FALSE(failed.run_inference(this->input, sizeof(this->input)).has_value());
   EXPECT_TRUE(failed.unload_model());
+}
+
+TEST_F(ResultLifecycleTest, ASetupAfterAFailedOneClearsTheFailure) {
+  TFLiteMicroHelper recovering;
+  ASSERT_TRUE(recovering.set_model(MODEL_DATA, sizeof(MODEL_DATA), 0));
+  engine.load_succeeds = false;
+  recovering.setup();
+  ASSERT_TRUE(recovering.is_failed());
+  engine.load_succeeds = true;
+  recovering.reset_to_construction_state();
+  recovering.setup();
+  ASSERT_FALSE(recovering.is_failed());
+  recovering.add_on_result_callback([]() {});
+  EXPECT_TRUE(recovering.run(this->input, sizeof(this->input)));
+}
+
+TEST_F(ResultLifecycleTest, AFrameSizeAppliesToOneRunAndIsRestoredAfterIt) {
+  GeometryPipeline pipeline;
+  this->helper.set_input_pipeline(&pipeline);
+  ASSERT_TRUE(this->helper.run(this->input, sizeof(this->input), 10, 20));
+  EXPECT_EQ(pipeline.seen_width, 10);
+  EXPECT_EQ(pipeline.seen_height, 20);
+  EXPECT_EQ(pipeline.width, 3);
+  EXPECT_EQ(pipeline.height, 4);
+  ASSERT_TRUE(this->run());
+  EXPECT_EQ(pipeline.seen_width, 3);
+  EXPECT_EQ(pipeline.seen_height, 4);
+}
+
+TEST_F(ResultLifecycleTest, AFrameSizeIsRestoredAfterAFailedRun) {
+  GeometryPipeline pipeline;
+  pipeline.succeeds = false;
+  this->helper.set_input_pipeline(&pipeline);
+  EXPECT_FALSE(this->helper.run(this->input, sizeof(this->input), 10, 20));
+  EXPECT_EQ(pipeline.seen_width, 10);
+  EXPECT_EQ(pipeline.width, 3);
+  EXPECT_EQ(pipeline.height, 4);
+}
+
+TEST_F(ResultLifecycleTest, TheMainTaskIsToldWhenTheArenaSizeCannotBeSet) {
+  std::atomic<bool> held{false};
+  std::atomic<bool> release{false};
+  std::thread worker([&]() {
+    InferenceSession session(&this->helper);
+    held = true;
+    while (!release)
+      std::this_thread::yield();
+  });
+  while (!held)
+    std::this_thread::yield();
+  EXPECT_FALSE(this->helper.set_tensor_arena_size(1024));
+  release = true;
+  worker.join();
+  EXPECT_TRUE(this->helper.set_tensor_arena_size(1024));
 }
 
 TEST_F(ResultLifecycleTest, AParameterSweepHoldsTheSharedLock) {
