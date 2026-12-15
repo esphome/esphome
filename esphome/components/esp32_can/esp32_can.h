@@ -78,6 +78,12 @@ class ESP32Can final : public canbus::Canbus {
   std::atomic<uint8_t> pending_events_{0};
   std::atomic<uint32_t> tx_failed_count_{0};
   std::atomic<uint32_t> rx_missed_count_{0};
+  uint32_t bus_errors_before_recovery_{0};  // twai_node_recover() clears the driver's count
+  uint32_t bit_ns_{0};
+  uint32_t start_retry_ms_{0};
+  bool started_{false};  // twai_node_enable() succeeded
+  bool bus_idle_();
+  bool start_node_();
 #else
   bool restart_pending_{false};
   twai_handle_t twai_handle_{nullptr};

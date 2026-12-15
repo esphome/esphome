@@ -4,7 +4,9 @@
 
 #include <soc/soc_caps.h>
 #if SOC_TWAI_FD_SUPPORTED
+#include <driver/gpio.h>
 #include <esp_clk_tree.h>
+#include "esphome/core/hal.h"
 #include <algorithm>
 #include <cstring>
 #else
@@ -83,6 +85,8 @@ static bool get_bitrate(canbus::CanSpeed bitrate, twai_timing_config_t *t_config
 
 // The legacy driver's defaults
 static constexpr uint32_t DEFAULT_QUEUE_LEN = 5;
+// How often get_events() tries again to start a node whose bus was held dominant
+static constexpr uint32_t START_RETRY_MS = 1000;
 
 static constexpr uint8_t PENDING_PASSIVE = 1 << 0;
 static constexpr uint8_t PENDING_ACTIVE = 1 << 1;
@@ -161,6 +165,8 @@ bool ESP32Can::setup_internal() {
       .sjw = t_config.sjw,
       .ssp_offset = 0,
   };
+  this->bit_ns_ =
+      static_cast<uint32_t>((1ULL + t_config.tseg_1 + t_config.tseg_2) * 1000000000ULL / t_config.quanta_resolution_hz);
   const uint32_t tx_len = this->tx_queue_len_.value_or(DEFAULT_QUEUE_LEN);
   const uint32_t rx_len = this->rx_queue_len_.value_or(DEFAULT_QUEUE_LEN);
   if (tx_len == 0 || tx_len > UINT8_MAX) {
@@ -188,15 +194,18 @@ bool ESP32Can::setup_internal() {
   }
 
   this->rx_queue_ = xQueueCreate(rx_len, sizeof(RxFrame));
-  this->tx_free_ = xQueueCreate(tx_len, sizeof(uint8_t));
-  this->tx_slots_ = std::make_unique<TxSlot[]>(tx_len);
+  // One slot more than the driver queue holds: the frame in the controller is out of the queue, as with the
+  // legacy driver, so tx_queue_len frames can wait behind it
+  const uint32_t slots = tx_len + 1;
+  this->tx_free_ = xQueueCreate(slots, sizeof(uint8_t));
+  this->tx_slots_ = std::make_unique<TxSlot[]>(slots);
   if (this->rx_queue_ == nullptr || this->tx_free_ == nullptr) {
     this->mark_failed();
     return false;
   }
-  for (uint32_t i = 0; i < tx_len; i++) {
+  for (uint32_t i = 0; i < slots; i++) {
     this->tx_slots_[i].frame.buffer = this->tx_slots_[i].data;
-    const uint8_t index = i;  // tx_len is at most 255
+    const uint8_t index = i;  // slots is at most 256
     xQueueSend(this->tx_free_, &index, 0);
   }
 
@@ -214,18 +223,70 @@ bool ESP32Can::setup_internal() {
       .on_error = nullptr,
   };
   if (twai_node_reconfig_timing(node, &timing, nullptr) != ESP_OK ||
-      twai_node_register_event_callbacks(node, &callbacks, this) != ESP_OK || twai_node_enable(node) != ESP_OK) {
+      twai_node_register_event_callbacks(node, &callbacks, this) != ESP_OK) {
     twai_node_delete(node);
     this->mark_failed();
     return false;
   }
   this->node_ = node;
+  if (!this->start_node_() && !this->is_failed()) {
+    ESP_LOGW(TAG, "The bus is held dominant, the node starts once it is idle");
+    this->status_set_warning(LOG_STR("Bus held dominant"));
+  }
+  return !this->is_failed();
+}
+
+bool ESP32Can::bus_idle_() {
+  // The controller joins the bus after 11 recessive bits; look for them on the RX pin within ~300 bit times
+  const auto rx = static_cast<gpio_num_t>(this->rx_);
+  const uint32_t idle_us = (11 * this->bit_ns_ + 999) / 1000;
+  const uint32_t window_us = std::max<uint32_t>(1000, 300 * this->bit_ns_ / 1000);
+  const uint32_t start = micros();
+  uint32_t recessive_since = start;
+  bool recessive = false;
+  for (uint32_t now = start; now - start < window_us; now = micros()) {
+    if (gpio_get_level(rx) == 0) {
+      recessive = false;
+    } else if (!recessive) {
+      recessive = true;
+      recessive_since = now;
+    } else if (now - recessive_since >= idle_us) {
+      return true;
+    }
+  }
+  return false;
+}
+
+bool ESP32Can::start_node_() {
+  // twai_node_enable() waits without a timeout for the controller to join the bus: on a bus held dominant
+  // (e.g. a transceiver whose TX input floats) the task watchdog would reset the chip, so start only on an idle bus
+  if (!this->bus_idle_()) {
+    return false;
+  }
+  const esp_err_t err = twai_node_enable(this->node_);
+  if (err != ESP_OK) {
+    ESP_LOGE(TAG, "Starting the TWAI node failed: %s", esp_err_to_name(err));
+    this->mark_failed();
+    return false;
+  }
+  this->started_ = true;
+  this->status_clear_warning();
   return true;
 }
 
 canbus::CanEventFlags ESP32Can::get_events() {
   if (this->node_ == nullptr) {
     return {};  // not set up yet, or setup failed
+  }
+  if (!this->started_) {
+    const uint32_t now = millis();
+    if (now - this->start_retry_ms_ >= START_RETRY_MS) {
+      this->start_retry_ms_ = now;
+      if (this->start_node_()) {
+        ESP_LOGI(TAG, "The bus is idle, node started");
+      }
+    }
+    return {};
   }
   const uint8_t pending = this->pending_events_.exchange(0, std::memory_order_relaxed);
   uint8_t events = 0;
@@ -257,10 +318,14 @@ void ESP32Can::handle_bus_off_recovery_() {
     this->status_clear_error();
     return;
   }
+  // twai_node_recover() clears the bus error count; keep it running, as the legacy driver does
+  twai_node_record_t record{};
+  twai_node_get_info(this->node_, nullptr, &record);
   if (twai_node_recover(this->node_) != ESP_OK) {
     this->status_set_error(LOG_STR("Recovery after bus off failed"));
     return;
   }
+  this->bus_errors_before_recovery_ += record.bus_err_num;
   this->recovery_pending_ = false;
   this->status_clear_error();
 }
@@ -275,7 +340,7 @@ canbus::CanStatus ESP32Can::get_status() {
     status.tx_error_counter = std::min<uint16_t>(node_status.tx_error_count, UINT8_MAX);
     status.tx_failed_count = this->tx_failed_count_.load(std::memory_order_relaxed);
     status.rx_missed_count = this->rx_missed_count_.load(std::memory_order_relaxed);
-    status.bus_error_count = record.bus_err_num;
+    status.bus_error_count = this->bus_errors_before_recovery_ + record.bus_err_num;
   } else {
     ESP_LOGD(TAG, "failed to get CAN status");
   }
@@ -287,8 +352,8 @@ canbus::Error ESP32Can::send_message(struct canbus::CanFrame *frame) {
     ESP_LOGW(TAG, "Cannot send messages in LISTEN_ONLY mode");
     return canbus::ERROR_FAIL;
   }
-  if (this->node_ == nullptr) {
-    return canbus::ERROR_FAIL;  // not set up yet, or setup failed
+  if (!this->started_) {
+    return canbus::ERROR_FAIL;  // not set up yet, setup failed, or waiting for an idle bus
   }
   if (frame->can_data_length_code > canbus::CAN_MAX_DATA_LENGTH) {
     return canbus::ERROR_FAILTX;
@@ -307,7 +372,7 @@ canbus::Error ESP32Can::send_message(struct canbus::CanFrame *frame) {
   slot.frame.buffer_len = frame->remote_transmission_request ? 0 : frame->can_data_length_code;
   memcpy(slot.data, frame->data, slot.frame.buffer_len);
 
-  // The driver queue holds as many frames as there are slots, so a free slot always finds room
+  // The driver queue and the controller hold as many frames as there are slots, so a free slot always finds room
   if (twai_node_transmit(this->node_, &slot.frame, 0) != ESP_OK) {
     xQueueSend(this->tx_free_, &index, 0);
     return canbus::ERROR_FAILTX;
