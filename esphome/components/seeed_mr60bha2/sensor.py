@@ -52,8 +52,6 @@ CONFIG_SCHEMA = cv.Schema(
 
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_MR60BHA2_ID])
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_BREATH_RATE, hub.set_breath_rate_sensor)
-    await sensors(CONF_HEART_RATE, hub.set_heart_rate_sensor)
-    await sensors(CONF_DISTANCE, hub.set_distance_sensor)
-    await sensors(CONF_NUM_TARGETS, hub.set_num_targets_sensor)
+    await sensor.sub_sensors(config, hub=hub).each(
+        CONF_BREATH_RATE, CONF_HEART_RATE, CONF_DISTANCE, CONF_NUM_TARGETS
+    )

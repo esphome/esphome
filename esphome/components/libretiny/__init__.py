@@ -27,6 +27,7 @@ from esphome.const import (
 )
 from esphome.core import CORE, EsphomeCore
 from esphome.core.config import BOARD_MAX_LENGTH
+import esphome.final_validate as fv
 from esphome.helpers import copy_file_if_changed, write_file
 from esphome.platformio.toolchain import copy_ccache_script
 from esphome.storage_json import StorageJSON
@@ -68,6 +69,7 @@ BK_TRAP_HANDLERS = ("bk_trap_udef", "bk_trap_pabt", "bk_trap_dabt")
 TIME_WRAPS = {
     FAMILY_RTL8710B: ("millis", "micros", "delay", "delayMicroseconds"),
     FAMILY_RTL8720C: ("micros", "delayMicroseconds"),
+    FAMILY_LN882H: ("micros", "delayMicroseconds", "vApplicationTickHook"),
 }
 
 
@@ -247,6 +249,44 @@ def get_hardware_uarts() -> list[HardwareUart]:
 def has_software_serial() -> bool:
     """True when the family's Arduino core has SoftwareSerial (LT_ARD_HAS_SOFTSERIAL)."""
     return get_libretiny_family() == FAMILY_RTL8710B
+
+
+# LT_UART_DEFAULT_PORT of lt_family.h: the first of these ports the board has
+_DEFAULT_UART_PORTS = {
+    "bk72xx": (2, 1),
+    "ln882x": (1, 0, 2),
+    "rtl87xx": (2, 0, 1),
+}
+
+
+def default_uart_port_option(framework: dict):
+    """Configured LT_UART_DEFAULT_PORT: the option goes over uart_port; None when neither is set."""
+    return framework.get(CONF_OPTIONS, {}).get(
+        "LT_UART_DEFAULT_PORT", framework.get(CONF_UART_PORT)
+    )
+
+
+def get_default_uart_port() -> int | None:
+    """Hardware UART of a logger without a port of its own, for final validation.
+
+    None when the board data does not tell.
+    """
+    framework = fv.full_config.get()[CORE.target_platform].get(CONF_FRAMEWORK, {})
+    if (default := default_uart_port_option(framework)) is not None:
+        # decimal, hex or octal; an option can be an expression of the SDK
+        try:
+            return int(str(default), 0)
+        except ValueError:
+            return None
+    ports = {uart.port for uart in get_hardware_uarts()}
+    return next(
+        (
+            port
+            for port in _DEFAULT_UART_PORTS.get(CORE.target_platform, ())
+            if port in ports
+        ),
+        None,
+    )
 
 
 def can_choose_uart_pins() -> bool:
@@ -593,8 +633,9 @@ async def component_to_code(config):
     cg.add_build_flag(f"-DUSE_LIBRETINY_VARIANT_{config[CONF_FAMILY]}")
     cg.add_define("ESPHOME_BOARD", config[CONF_BOARD])
     cg.add_define("ESPHOME_VARIANT", FAMILY_FRIENDLY[config[CONF_FAMILY]])
-    # Set threading model based on chip architecture
     component: LibreTinyComponent = CORE.data[KEY_LIBRETINY][KEY_COMPONENT_DATA]
+    cg.add_define("ESPHOME_MANUFACTURER", component.manufacturer)
+    # Set threading model based on chip architecture
     if component.supports_atomics:
         # RTL87xx (Cortex-M4) and LN882x (Cortex-M4F) have LDREX/STREX
         cg.add_define(ThreadModel.MULTI_ATOMICS)
@@ -724,7 +765,7 @@ async def component_to_code(config):
         lt_options["LT_UART_SILENT_ENABLED"] = 0
         lt_options["LT_UART_SILENT_ALL"] = 0
     # set default UART port
-    if (uart_port := framework.get(CONF_UART_PORT, None)) is not None:
+    if (uart_port := default_uart_port_option(framework)) is not None:
         lt_options["LT_UART_DEFAULT_PORT"] = uart_port
     # add custom options
     lt_options.update(framework[CONF_OPTIONS])

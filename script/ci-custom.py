@@ -84,6 +84,7 @@ ignore_types = (
     ".webp",
     ".bin",
     ".wav",
+    ".tflite",
 )
 
 LINT_FILE_CHECKS = []
@@ -328,6 +329,8 @@ def highlight(s):
         # Shared C wire header (byte-identical with the co-processor firmware);
         # these are protocol constants and constexpr is C++-only.
         "esphome/components/esp32_hosted/esp_now_hosted_rpc.h",
+        # mbedTLS user config: its settings are preprocessor macros.
+        "esphome/espidf/psa_user_config.h",
     ],
 )
 def lint_no_defines(fname, match):
@@ -1016,6 +1019,60 @@ def lint_component_domain(fname: Path, content: str) -> str | None:
     )
 
 
+def _returned_values(func: ast.FunctionDef) -> list[ast.Return]:
+    """The `return <value>` statements of func, leaving out nested functions and classes."""
+    found = []
+    stack = list(func.body)
+    while stack:
+        node = stack.pop()
+        if isinstance(
+            node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)
+        ):
+            continue
+        if (
+            isinstance(node, ast.Return)
+            and node.value is not None
+            and not (isinstance(node.value, ast.Constant) and node.value.value is None)
+        ):
+            found.append(node)
+        stack.extend(ast.iter_child_nodes(node))
+    return found
+
+
+@lint_content_check(include=["esphome/components/*.py", "esphome/components/**/*.py"])
+def lint_final_validate_returns_nothing(fname: Path, content: str) -> list:
+    """A function assigned to FINAL_VALIDATE_SCHEMA has its return value ignored."""
+    if "FINAL_VALIDATE_SCHEMA" not in content:
+        return []
+    try:
+        tree = ast.parse(content, filename=str(fname))
+    except SyntaxError:
+        # Reported by the Python linters; nothing useful to add here.
+        return []
+    funcs = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
+    errs = []
+    for node in tree.body:
+        if not (
+            isinstance(node, ast.Assign)
+            and any(
+                isinstance(t, ast.Name) and t.id == "FINAL_VALIDATE_SCHEMA"
+                for t in node.targets
+            )
+            and isinstance(node.value, ast.Name)
+            and (func := funcs.get(node.value.id)) is not None
+        ):
+            continue
+        msg = (
+            "FINAL_VALIDATE_SCHEMA validators return nothing; their return value is "
+            f"ignored. In {highlight(func.name)}, keep a returned validation call as a "
+            "plain statement, use a bare return to exit, and annotate it -> None."
+        )
+        errs.extend(
+            (ret.lineno, ret.col_offset + 1, msg) for ret in _returned_values(func)
+        )
+    return errs
+
+
 def relative_cpp_search_text(fname: Path, content) -> str:
     parts = fname.parts
     integration = parts[2]
@@ -1140,6 +1197,7 @@ def lint_esphome_h(fname, line, col, content):
     include=["*.h"],
     exclude=[
         "esphome/core/entity_types.h",
+        "esphome/components/api/api_entity_types.h",
         # Shared C wire header; uses a classic #ifndef guard for portability
         # across the co-processor firmware repo it stays byte-identical with.
         "esphome/components/esp32_hosted/esp_now_hosted_rpc.h",
@@ -1428,9 +1486,8 @@ def lint_no_std_bind(fname, match):
 )
 def lint_no_std_nothrow(fname, match):
     return (
-        f"{highlight('new (std::nothrow)')} aborts on ESP-IDF when the allocation fails, exceptions are disabled "
-        f"there, so it never returns nullptr.\n"
-        f"Please use {highlight('RAMAllocator')} from esphome/core/helpers.h, which does.\n"
+        f"Use {highlight('RAMAllocator')} from esphome/core/helpers.h instead of {highlight('new (std::nothrow)')}; "
+        f"it returns nullptr on failure on every platform and can choose PSRAM or internal RAM.\n"
         f"  Before: {highlight('auto *buf = new (std::nothrow) uint8_t[n];')}\n"
         f"  After:  {highlight('auto buf = RAMAllocator<uint8_t>().make_unique_array_for_overwrite(n);')}\n"
         f"For one object use {highlight('RAMAllocator<T>().make_unique(args...)')}; both return empty on failure.\n"
@@ -1744,6 +1801,7 @@ def lint_log_direct_call_format_in_flash(
     "ESP_LOG",
     include=["*.h", "*.tcc"],
     exclude=[
+        "esphome/components/api/api_frame_helper_impl.h",
         "esphome/components/binary_sensor/binary_sensor.h",
         "esphome/components/button/button.h",
         "esphome/components/climate/climate.h",

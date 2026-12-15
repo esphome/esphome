@@ -1,0 +1,51 @@
+# MCP2515 TX buffers (esphome#23479) on the Pico: acked bursts, an RTR and an extended frame, then "PHASE hold-b" so
+# drive.py holds node B (the only other node on the bus) in reset for unacked bursts, then recovery bursts.
+substitutions:
+  name: mcp-txbuf-pico
+packages:
+  pico: !include pico-mcp.yaml
+esphome:
+  includes:
+    - mt.hpp
+  on_boot:
+    - priority: -100
+      then:
+        - delay: 6s
+        - lambda: mt::status(id(can_bus), "start");
+        - lambda: mt::burst(id(can_bus), "acked-3", 3);
+        - delay: 200ms
+        - lambda: mt::burst(id(can_bus), "acked-6", 6);
+        - delay: 200ms
+        - lambda: |-
+            uint8_t d[1] = {0};
+            auto rtr = id(can_bus)->send_data(0x123, false, true, d, 0);
+            auto ext = id(can_bus)->send_data(0x124, true, false, d, 1);
+            ESP_LOGI("mt", "RTR/EXT res=%d/%d", (int) rtr, (int) ext);
+        - delay: 500ms
+        - lambda: mt::status(id(can_bus), "after-acked");
+        - lambda: ESP_LOGI("mt", "PHASE hold-b t=%u", (unsigned) millis());
+        - delay: 1200ms
+        - lambda: mt::burst(id(can_bus), "no-ack-1", 6);
+        - delay: 500ms
+        - lambda: |-
+            mt::burst(id(can_bus), "no-ack-2", 6);
+            mt::status(id(can_bus), "no-ack");
+        - delay: 1000ms
+        - lambda: mt::status(id(can_bus), "no-ack+1s");
+        - delay: 3500ms
+        - lambda: mt::status(id(can_bus), "released");
+        - lambda: mt::burst(id(can_bus), "recovered", 3);
+        - delay: 500ms
+        - lambda: mt::burst(id(can_bus), "recovered-2", 3);
+        - delay: 2s
+        - lambda: |-
+            mt::status(id(can_bus), "end");
+            ESP_LOGI("mt", "PHASE done t=%u", (unsigned) millis());
+logger:
+  level: DEBUG
+canbus:
+  - id: !extend can_bus
+    on_frame:
+      - can_id: 0x321
+        then:
+          - lambda: mt::on_rx(can_id, x);

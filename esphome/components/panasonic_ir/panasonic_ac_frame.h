@@ -112,8 +112,7 @@ inline uint8_t calc_checksum(const uint8_t *state, size_t len) { return sum_byte
 /// Encodes `p` as is: the temperature is not clamped, except that fan only mode always sends 27 C.
 inline void encode_frame(const FrameParams &p, uint8_t *state) {
   fill_template(state);
-  ModelBytes model;
-  progmem_memcpy(&model, &MODEL_BYTES[static_cast<uint8_t>(p.model)], sizeof(model));
+  const auto &model = progmem_load(&MODEL_BYTES[static_cast<uint8_t>(p.model)]);
   state[13] = model.b13_or | (p.power ? 0x01 : 0x00) | ((static_cast<uint8_t>(p.mode) & 0x07) << 4);
   const uint8_t temp = p.mode == Mode::FAN ? TEMP_FAN_MODE : p.temperature;
   state[14] = (temp & 0x1F) << 1;
