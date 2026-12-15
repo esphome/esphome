@@ -256,9 +256,6 @@ void APIServer::loop() {
 }
 
 #ifdef USE_API_IDLE_LOOP_OFF
-// Never a value of next_action_call_id_, which skips 0
-static constexpr uint32_t IDLE_WAKE_TIMEOUT_ID = 0;
-
 void APIServer::idle_loop_off_(uint32_t now) {
   if (this->socket_.is_open() && this->socket_.ready())
     return;
@@ -282,8 +279,9 @@ void APIServer::idle_loop_off_(uint32_t now) {
       return;
     wait_ms = (wait_ms == 0) ? client_ms : std::min(wait_ms, client_ms);
   }
+  // Self-keyed: every numeric id may be taken by an action call or the camera stream timer
   if (wait_ms != 0)
-    this->set_timeout(IDLE_WAKE_TIMEOUT_ID, wait_ms, [this]() { this->enable_loop_soon_any_context(); });
+    App.scheduler.set_timeout(this, wait_ms, [this]() { this->enable_loop_soon_any_context(); });
   this->disable_loop();
 }
 
