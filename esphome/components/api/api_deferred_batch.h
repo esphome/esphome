@@ -25,7 +25,7 @@ struct DeferredBatch {
   };
 
   std::vector<BatchItem> items;
-  uint32_t batch_start_time{0};
+  uint32_t batch_start_time{0};  // Start of the batch_delay window
 
   // No pre-allocation - log connections never use batching, and for
   // connections that do, buffers are released after initial sync anyway
@@ -60,11 +60,7 @@ struct DeferredBatch {
     this->items.front() = {entity, message_type, estimated_size, AUX_DATA_UNUSED};
   }
 
-  // Clear all items
-  void clear() {
-    items.clear();
-    batch_start_time = 0;
-  }
+  void clear() { items.clear(); }
 
   // Remove processed items from the front — noinline to keep memmove out of warm callers
   void remove_front(size_t count) __attribute__((noinline)) { items.erase(items.begin(), items.begin() + count); }
