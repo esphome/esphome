@@ -197,17 +197,14 @@ bool HT16K33CharDisplay::write_frames_(uint8_t length) {
         }
 
         else if (layout.wiring_type == 1) {
-          // Sparkfun wiring
+          // Sparkfun wiring (Sparkfun only makes wide devices)
           // ESP_LOGD("ht16k33_dev", "Sparkfun wiring");
           // ESP_LOGD("ht16k33_dev", "character %c: %d at digit %u", (char)codepoint, segments, digit);
           const uint8_t at = layout.digits[digit];
           for (uint8_t i = 0; i < 7; i++) {
             // i counts through the com positions
             ram[i * 2] |= ((segments >> i) & 0x01) << (at);
-#ifdef USE_HT16K33_CHAR_WIDE_FONT
-            if (layout.wide)
-              ram[i * 2] |= ((segments >> (i + 7)) & 0x01) << (at + 4);
-#endif
+            ram[i * 2] |= ((segments >> (i + 7)) & 0x01) << (at + 4);
           }
           digit = digit + 1;
         }
