@@ -505,7 +505,9 @@ void IRAM_ATTR ISRInternalGPIOPin::pin_mode(gpio::Flags flags) {
     rtcio_hal_function_select(rtc_io - 1, RTCIO_LL_FUNC_DIGITAL);
 #if SOC_RTCIO_INPUT_OUTPUT_SUPPORTED
     // Disable any configuration of the RTC IO that may affect the GPIO behavior
-    rtcio_hal_set_direction(rtc_io - 1, RTC_GPIO_MODE_DISABLED);
+    rtcio_ll_output_mode_set(rtc_io - 1, RTCIO_LL_OUTPUT_NORMAL);
+    rtcio_hal_output_disable(rtc_io - 1);
+    rtcio_hal_input_disable(rtc_io - 1);
 #endif
     // Note: ext1 wakeup enables the RTC/LP IO clock without registering it, but we
     // cannot disable it here from ISR context. Any other caller of rtc_gpio_deinit
