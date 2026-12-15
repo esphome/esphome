@@ -215,6 +215,29 @@ async function determineLabelAction(github, owner, repo, pr_number, codeownersPa
   return LabelAction.NONE;
 }
 
+/**
+ * Determine the label action for a PR, reading CODEOWNERS from its current base commit.
+ *
+ * Fetches the PR fresh on every call; closed PRs and PRs to a skipped base branch get NONE.
+ *
+ * @param {object} github       - octokit instance from actions/github-script
+ * @param {string} owner        - repo owner
+ * @param {string} repo         - repo name
+ * @param {number} pr_number    - pull request number
+ * @param {string} labelName    - label to manage
+ * @param {Map}    rules        - base SHA -> CODEOWNERS patterns, shared across calls
+ * @param {string[]} [skipBases] - base branches whose PRs are left alone
+ * @returns {Promise<LabelAction>}
+ */
+async function determinePrLabelAction(github, owner, repo, pr_number, labelName, rules, skipBases = ['release', 'beta']) {
+  const { data: pr } = await github.rest.pulls.get({ owner, repo, pull_number: pr_number });
+  if (pr.state !== 'open' || skipBases.includes(pr.base.ref)) return LabelAction.NONE;
+  console.log(`Processing PR #${pr_number} for codeowner approval label`);
+  const base = pr.base.sha;
+  if (!rules.has(base)) rules.set(base, await fetchCodeowners(github, owner, repo, base));
+  return determineLabelAction(github, owner, repo, pr_number, rules.get(base), labelName);
+}
+
 module.exports = {
   globToRegex,
   parseCodeowners,
@@ -223,5 +246,6 @@ module.exports = {
   classifyOwners,
   getEffectiveOwners,
   LabelAction,
-  determineLabelAction
+  determineLabelAction,
+  determinePrLabelAction
 };

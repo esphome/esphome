@@ -58,7 +58,7 @@ jobs:
         with:
           script: |
             const { findPullRequests } = require('./.esphome-workflows/scripts/find-pull-requests/find-pull-requests.cjs');
-            const { fetchCodeowners, determineLabelAction, LabelAction } = require('./.github/scripts/codeowners.js');
+            const { determinePrLabelAction, LabelAction } = require('./.github/scripts/codeowners.js');
 
             const { owner, repo } = context.repo;
             const rules = new Map();  // base SHA -> CODEOWNERS patterns
@@ -72,13 +72,8 @@ jobs:
             const failed = [];
             for (const pr_number of numbers) {
               try {
-                const { data: pr } = await github.rest.pulls.get({ owner, repo, pull_number: pr_number });
-                if (pr.state !== 'open' || ['release', 'beta'].includes(pr.base.ref)) continue;
-                console.log(`Processing PR #${pr_number} for codeowner approval label`);
-                const base = pr.base.sha;
-                if (!rules.has(base)) rules.set(base, await fetchCodeowners(github, owner, repo, base));
-                const action = await determineLabelAction(
-                  github, owner, repo, pr_number, rules.get(base), 'code-owner-approved'
+                const action = await determinePrLabelAction(
+                  github, owner, repo, pr_number, 'code-owner-approved', rules
                 );
                 if (action !== LabelAction.NONE) changes.push(pr_number);
               } catch (error) {
@@ -110,7 +105,7 @@ jobs:
         with:
           github-token: ${{ steps.generate-token.outputs.token }}
           script: |
-            const { fetchCodeowners, determineLabelAction, LabelAction } = require('./.github/scripts/codeowners.js');
+            const { determinePrLabelAction, LabelAction } = require('./.github/scripts/codeowners.js');
 
             const { owner, repo } = context.repo;
             const LABEL_NAME = 'code-owner-approved';
@@ -118,12 +113,8 @@ jobs:
             const failed = [];
             for (const pr_number of JSON.parse(process.env.PRS)) {
               try {
-                const { data: pr } = await github.rest.pulls.get({ owner, repo, pull_number: pr_number });
-                if (pr.state !== 'open' || ['release', 'beta'].includes(pr.base.ref)) continue;
-                const base = pr.base.sha;
-                if (!rules.has(base)) rules.set(base, await fetchCodeowners(github, owner, repo, base));
-                const action = await determineLabelAction(
-                  github, owner, repo, pr_number, rules.get(base), LABEL_NAME
+                const action = await determinePrLabelAction(
+                  github, owner, repo, pr_number, LABEL_NAME, rules
                 );
                 if (action === LabelAction.ADD) {
                   await github.rest.issues.addLabels({
