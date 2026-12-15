@@ -9,10 +9,10 @@
 namespace esphome::humidifier {
 
 enum class HumidifierPublishResult : uint8_t {
-  NONE,      // No recognized state fields.
-  PARTIAL,   // Some fields applied, some rejected.
-  APPLIED,   // Every recognized field applied.
-  REJECTED,  // Recognized fields were present but none applied.
+  HUMIDIFIER_PUBLISH_RESULT_NONE,      // No recognized state fields.
+  HUMIDIFIER_PUBLISH_RESULT_PARTIAL,   // Some fields applied, some rejected.
+  HUMIDIFIER_PUBLISH_RESULT_APPLIED,   // Every recognized field applied.
+  HUMIDIFIER_PUBLISH_RESULT_REJECTED,  // Recognized fields were present but none applied.
 };
 
 class Humidifier : public EntityBase {

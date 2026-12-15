@@ -3,7 +3,7 @@ esphome:
 external_components:
   - source:
       type: local
-      path: ../../fixtures/humidifier/fixture_components
+      path: ../../integration/fixtures/external_components
 host:
 logger:
 api:

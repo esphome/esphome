@@ -1,6 +1,3 @@
-import math
-from typing import cast
-
 import esphome.codegen as cg
 from esphome.components.const import CONF_MAX_HUMIDITY, CONF_MIN_HUMIDITY
 import esphome.config_validation as cv
@@ -28,9 +25,9 @@ def _range_path(path: list[int | str] | None, key: str) -> list[int | str]:
 def validate_range(
     config: ConfigType, path: list[int | str] | None = None
 ) -> ConfigType:
-    low = int(cast(int, config[CONF_MIN_HUMIDITY]))
-    high = int(cast(int, config[CONF_MAX_HUMIDITY]))
-    step = int(cast(int, config[CONF_HUMIDITY_STEP]))
+    low = config[CONF_MIN_HUMIDITY]
+    high = config[CONF_MAX_HUMIDITY]
+    step = config[CONF_HUMIDITY_STEP]
     if low >= high:
         raise cv.Invalid(
             "min_humidity must be lower than max_humidity",
@@ -41,8 +38,7 @@ def validate_range(
             "humidity_step must not exceed max_humidity - min_humidity",
             path=_range_path(path, CONF_HUMIDITY_STEP),
         )
-    steps = (high - low) / step
-    if not math.isclose(steps, round(steps), rel_tol=0, abs_tol=1e-5):
+    if (high - low) % step != 0:
         raise cv.Invalid(
             "max_humidity - min_humidity must be divisible by humidity_step",
             path=_range_path(path, CONF_HUMIDITY_STEP),

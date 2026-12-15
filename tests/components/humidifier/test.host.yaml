@@ -8,7 +8,7 @@ esphome:
            public:
             esphome::humidifier::HumidifierCommand pending;
             int requests = 0;
-            void confirm() { CHECK(publish_confirmed_state(pending) == esphome::humidifier::HumidifierPublishResult::APPLIED); }
+            void confirm() { CHECK(publish_confirmed_state(pending) == esphome::humidifier::HumidifierPublishResult::HUMIDIFIER_PUBLISH_RESULT_APPLIED); }
            protected:
             void control(const esphome::humidifier::HumidifierCommand &command) override {
               pending = command;
@@ -55,7 +55,7 @@ esphome:
 external_components:
   - source:
       type: local
-      path: ../../fixtures/humidifier/fixture_components
+      path: ../../integration/fixtures/external_components
 host:
 logger:
 humidifier:

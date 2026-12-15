@@ -7,17 +7,20 @@ import subprocess
 
 import pytest
 
-from .conftest import REPO_ROOT
-from .types import CompileFunction
+from .types import CompileFunction, ConfigWriter
 
-HOST_TEST_YAML = REPO_ROOT / "tests/components/humidifier/test.host.yaml"
 SUCCESS_MARKER = "HOST_ASSERTIONS_PASSED"
 
 
 @pytest.mark.asyncio
-async def test_humidifier_host_assertions(compile_esphome: CompileFunction) -> None:
+async def test_humidifier_host(
+    yaml_config: str,
+    write_yaml_config: ConfigWriter,
+    compile_esphome: CompileFunction,
+) -> None:
     """Compile and run the standalone host fixture; its on_boot assertions must pass."""
-    binary_path = await compile_esphome(HOST_TEST_YAML)
+    config_path = await write_yaml_config(yaml_config)
+    binary_path = await compile_esphome(config_path)
 
     result = await asyncio.to_thread(
         subprocess.run,

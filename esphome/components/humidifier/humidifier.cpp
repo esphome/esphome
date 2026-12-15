@@ -83,7 +83,7 @@ HumidifierPublishResult Humidifier::publish_confirmed_state(const HumidifierComm
 
   if (!applied && !rejected) {
     ESP_LOGW(TAG, "Ignoring empty confirmed state");
-    return HumidifierPublishResult::NONE;
+    return HumidifierPublishResult::HUMIDIFIER_PUBLISH_RESULT_NONE;
   }
   // Only a confirmed on/off value makes the power state known; humidity-only updates must not
   // report an unknown humidifier as off to API clients.
@@ -92,9 +92,10 @@ HumidifierPublishResult Humidifier::publish_confirmed_state(const HumidifierComm
   }
   this->publish_state();
   if (rejected) {
-    return applied ? HumidifierPublishResult::PARTIAL : HumidifierPublishResult::REJECTED;
+    return applied ? HumidifierPublishResult::HUMIDIFIER_PUBLISH_RESULT_PARTIAL
+                   : HumidifierPublishResult::HUMIDIFIER_PUBLISH_RESULT_REJECTED;
   }
-  return HumidifierPublishResult::APPLIED;
+  return HumidifierPublishResult::HUMIDIFIER_PUBLISH_RESULT_APPLIED;
 }
 
 void Humidifier::publish_state() {
