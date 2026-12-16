@@ -272,6 +272,7 @@ class ESP32Camera final : public camera::Camera {
 
 #ifdef USE_ESP32_CAMERA_WINDOW
   void apply_window_();
+  void restore_dcw_(sensor_t *sensor) const;
   void dump_window_config_(sensor_t *sensor);
   sensor_t *window_sensor_() const;
 
