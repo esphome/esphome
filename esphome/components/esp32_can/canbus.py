@@ -74,9 +74,9 @@ CAN_SPEEDS_ESP32_S2 = {
 
 CAN_SPEEDS_ESP32_S3 = {**CAN_SPEEDS_ESP32_S2}
 CAN_SPEEDS_ESP32_C3 = {**CAN_SPEEDS_ESP32_S2}
-# The legacy timings for 1-12.5 kbit/s need a prescaler above the C5's 255
+# 1 kbit/s needs a prescaler above the C5's 255
 CAN_SPEEDS_ESP32_C5 = {
-    **CanSpeed.options("16KBPS", prefix="CAN_"),
+    **CanSpeed.options("5KBPS", "10KBPS", "12K5BPS", "16KBPS", prefix="CAN_"),
     **CAN_SPEEDS_ESP32,
 }
 CAN_SPEEDS_ESP32_C6 = {**CAN_SPEEDS_ESP32_S2}
@@ -115,7 +115,7 @@ CONFIG_SCHEMA = canbus.CANBUS_SCHEMA.extend(
         cv.Required(CONF_TX_PIN): pins.internal_gpio_output_pin_number,
         cv.Optional(CONF_MODE, default="NORMAL"): cv.enum(CAN_MODES, upper=True),
         cv.Optional(CONF_RX_QUEUE_LEN): cv.All(cv.uint32_t, cv.Range(min=1)),
-        cv.Optional(CONF_TX_QUEUE_LEN): cv.uint32_t,
+        cv.Optional(CONF_TX_QUEUE_LEN): cv.int_range(min=1, max=255),
         cv.Optional(CONF_TX_ENQUEUE_TIMEOUT): cv.positive_time_period_milliseconds,
     }
 )
@@ -147,9 +147,6 @@ def get_default_tx_enqueue_timeout(bit_rate: str) -> int:
 
 
 async def to_code(config: ConfigType) -> None:
-    # Legacy driver component provides driver/twai.h header
-    include_builtin_idf_component("driver")
-    # Also enable esp_driver_twai for future migration to new API
     include_builtin_idf_component("esp_driver_twai")
     var = cg.new_Pvariable(config[CONF_ID])
     await canbus.register_canbus(var, config, reports_status=True)
@@ -157,6 +154,7 @@ async def to_code(config: ConfigType) -> None:
     cg.add(var.set_rx(config[CONF_RX_PIN]))
     cg.add(var.set_tx(config[CONF_TX_PIN]))
     cg.add(var.set_mode(config[CONF_MODE]))
+    cg.add(var.set_bit_rate_hz(canbus.get_rate(config[CONF_BIT_RATE])))
     cg.add_optional(var.set_rx_queue_len, config.get(CONF_RX_QUEUE_LEN))
     cg.add_optional(var.set_tx_queue_len, config.get(CONF_TX_QUEUE_LEN))
 
