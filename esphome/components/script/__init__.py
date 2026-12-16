@@ -7,7 +7,7 @@ import esphome.codegen as cg
 from esphome.components.const import CONF_ON_STOP
 import esphome.config_validation as cv
 from esphome.const import CONF_ID, CONF_MODE, CONF_PARAMETERS, CONF_RESTART
-from esphome.core import CORE, EsphomeError
+from esphome.core import CORE, EsphomeError, core_data_accessor
 from esphome.cpp_generator import AssignmentExpression, call_lambda
 from esphome.types import ConfigType
 
@@ -55,8 +55,7 @@ class ScriptData:
     bases: dict[str, cg.MockObj] = field(default_factory=dict)
 
 
-def _data() -> ScriptData:
-    return CORE.data.setdefault(DOMAIN, ScriptData())
+_data = core_data_accessor(DOMAIN, ScriptData)
 
 
 PARAMETER_TYPE_TRANSLATIONS = {
