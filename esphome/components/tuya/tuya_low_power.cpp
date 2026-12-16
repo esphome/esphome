@@ -396,10 +396,11 @@ void TuyaLowPowerUART::send_low_power_time_(uint8_t command) {
     }
   }
 #endif
-  if (payload[0] == 0)
+  if (payload[0] == 0) {
     ESP_LOGW(LP_TAG, "MCU asked for the time before it was known");
-  else
+  } else {
     ESP_LOGD(LP_TAG, "Sending local time to the MCU (CMD%02X)", command);
+  }
   this->send_low_power_direct_(command, payload.data(), payload.size());
 }
 
