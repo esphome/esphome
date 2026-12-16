@@ -87,8 +87,10 @@ class ClientLink : public TestLink {
  public:
   explicit ClientLink(Pipe *pipe) : TestLink(pipe, false) {}
 
-  void arm(uint16_t txn) {
+  // A request for function was sent with transaction txn.
+  void arm(uint16_t txn, uint8_t function = 0x03) {
     this->txn_ = txn;
+    this->function_ = function;
     this->txn_pending_ = true;
   }
 

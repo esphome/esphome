@@ -514,6 +514,25 @@ TEST(ModbusTcpUartServer, APduLongerThanItsFunctionIsSkipped) {
   EXPECT_EQ(link.available(), 5u + 3);
 }
 
+TEST(ModbusTcpUartServer, AnUnknownFunctionWithACrcInsideIsSkipped) {
+  // A custom request with its CRC, then a register write to unit 2: the hub would read two frames.
+  const uint8_t custom[] = {0x41, 0xAA, 0xBB};
+  const uint8_t write[] = {0x06, 0x00, 0x01, 0x00, 0x05};
+  uint8_t rtu[sizeof(custom) + sizeof(write) + 6];
+  const size_t first = write_rtu(rtu, 1, custom, sizeof(custom));
+  write_rtu(rtu + first, 2, write, sizeof(write));
+  Pipe pipe;
+  ServerLink link(&pipe);
+  link.push(7, 1, rtu + 1, sizeof(rtu) - 1);
+  EXPECT_FALSE(link.pending());
+  EXPECT_EQ(link.available(), 0u);
+  EXPECT_TRUE(link.drop_logged());
+
+  link.push(8, 1, custom, sizeof(custom));
+  EXPECT_TRUE(link.pending());
+  EXPECT_EQ(link.available(), sizeof(custom) + 3);
+}
+
 }  // namespace
 }  // namespace esphome::modbus_tcp_uart::testing
 

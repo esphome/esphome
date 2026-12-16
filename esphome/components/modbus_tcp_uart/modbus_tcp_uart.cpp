@@ -85,6 +85,10 @@ void ModbusTcpUart::release_turn_() {
 }
 
 void ModbusTcpUart::write_array(const uint8_t *data, size_t len) {
+  // Nothing to add, and a held frame stays.
+  if (len == 0) {
+    return;
+  }
   this->debug_tx_(data, len);
   // The new request is still buffered, so this write answers the previous one.
   if (this->server_ && this->available() != 0) {
@@ -199,7 +203,7 @@ void ModbusTcpUart::read_parent_() {
         break;
       }
       case Take::TAKE_FRAME: {
-        if (!mbap_pdu_length_matches(frame, !this->server_)) {
+        if (!mbap_pdu_length_matches(frame, this->server_ ? frame.unit : this->unit_, !this->server_)) {
           note(this->drop_log_, LOG_STR("PDU length does not match its function code, frame skipped"));
           break;
         }
@@ -256,6 +260,11 @@ void ModbusTcpUart::read_parent_() {
           if (this->drop_log_.allow(App.get_loop_component_start_time())) {
             ESP_LOGW(TAG, "Dropped transaction %u, expected %u", frame.txn, this->txn_);
           }
+          break;
+        }
+        // An exception reply sets the top bit of the request's function code.
+        if ((frame.pdu[0] & modbus_base::FUNCTION_CODE_MASK) != this->function_) {
+          note(this->drop_log_, LOG_STR("Response for another function, dropped"));
           break;
         }
         // [TCP 4.4.1.3] The client discards the response's unit. The hub expects the address it asked.
@@ -346,6 +355,7 @@ void ModbusTcpUart::send_rtu_as_mbap_() {
   } else {
     this->txn_ = txn;
     this->unit_ = this->tx_[0];
+    this->function_ = this->tx_[1];
     this->txn_pending_ = true;
   }
   this->consume_tx_(this->tx_frame_len_);

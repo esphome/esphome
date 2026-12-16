@@ -291,6 +291,32 @@ TEST(ModbusTcpUartClient, AResponseTheReaderHasNotStartedIsDroppedAfterADisconne
   EXPECT_EQ(link.available(), 0u);
 }
 
+TEST(ModbusTcpUartClient, AnEmptyWriteKeepsTheFrameThatWaitsForRoom) {
+  Pipe pipe;
+  pipe.room_ = 0;
+  ClientLink link(&pipe);
+  link.preload(RTU, sizeof(RTU));
+  link.write_array(RTU, 0);
+  EXPECT_EQ(link.held(), sizeof(RTU));
+}
+
+TEST(ModbusTcpUartClient, AResponseForAnotherFunctionIsDropped) {
+  // The request reads holding registers (0x03).
+  Pipe pipe;
+  ClientLink link(&pipe);
+  link.write_array(RTU, sizeof(RTU));
+
+  const uint8_t input_registers[] = {0x04, 0x02, 0x12, 0x34};
+  link.push(1, 1, input_registers, sizeof(input_registers));
+  EXPECT_EQ(link.available(), 0u);
+  EXPECT_TRUE(link.pending());
+
+  const uint8_t exception[] = {0x83, 0x02};
+  link.push(1, 1, exception, sizeof(exception));
+  EXPECT_EQ(link.available(), sizeof(exception) + 3);
+  EXPECT_FALSE(link.pending());
+}
+
 TEST(ModbusTcpUartClient, AReplyLongerThanItsByteCountIsDropped) {
   const uint8_t too_long[] = {0x03, 0x02, 0x12, 0x34, 0x56};
   Pipe pipe;

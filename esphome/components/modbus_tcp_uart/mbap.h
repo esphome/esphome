@@ -53,11 +53,26 @@ inline Take take_mbap(const uint8_t *buf, size_t len, Mbap *out, size_t *used) {
   return Take::TAKE_FRAME;
 }
 
-/// True when the PDU is as long as its function code says, or the code gives no length. A longer PDU could carry a
-/// second RTU frame behind the first. replies: the PDU is what a server sends; else what a client sends.
-inline bool mbap_pdu_length_matches(const Mbap &frame, bool replies) {
+/// True when the RTU frame of unit and pdu checks its CRC only at its end. The hub ends a frame whose function code
+/// gives no length at the first CRC that checks, so an earlier one would split it in two.
+inline bool rtu_crc_checks_only_at_end(uint8_t unit, const uint8_t *pdu, size_t pdu_len) {
+  uint16_t crc = crc16(&unit, 1);
+  for (size_t i = 0; i < pdu_len; i++) {
+    crc = crc16(pdu + i, 1, crc);
+    if (i + 2 >= modbus_base::MIN_FRAME_SIZE && crc == 0) {
+      return false;
+    }
+  }
+  const uint8_t crc_low = crc & 0xFF;
+  return crc16(&crc_low, 1, crc) != 0;
+}
+
+/// True when the PDU is as long as its function code says, or, for a code that gives no length, holds no CRC that
+/// checks before its end. Else it could carry a second RTU frame behind the first. unit: the address the hub gets.
+/// replies: the PDU is what a server sends; else what a client sends.
+inline bool mbap_pdu_length_matches(const Mbap &frame, uint8_t unit, bool replies) {
   if (modbus_base::helpers::is_function_code_unknown_length(frame.pdu[0])) {
-    return true;
+    return rtu_crc_checks_only_at_end(unit, frame.pdu, frame.pdu_len);
   }
   const uint16_t want = replies ? modbus_base::helpers::server_pdu_length(frame.pdu, frame.pdu_len)
                                 : modbus_base::helpers::client_pdu_length(frame.pdu, frame.pdu_len);
