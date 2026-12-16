@@ -32,8 +32,10 @@ RGB_SCHEMA = cv.All(
 
 
 AngleLight = m5stack_8angle_ns.class_("AngleLight", light.LightOutput)
+VirtualLightState = m5stack_8angle_ns.class_("VirtualLightState", light.LightState)
 VIRTUAL_SCHEMA = light.light_schema(AngleLight, light.LightType.BRIGHTNESS_ONLY).extend(
     {
+        cv.GenerateID(CONF_ID): cv.declare_id(VirtualLightState),
         cv.GenerateID(CONF_M5STACK_8ANGLE_ID): cv.use_id(M5Stack8AngleComponent),
         cv.Required(CONF_CHANNEL): cv.int_range(min=1, max=8),
     }

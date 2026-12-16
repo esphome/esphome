@@ -50,10 +50,10 @@ TEST(VirtualLights, TransactionsSwitchPriorityAndRecovery) {
   std::array<AngleLight, 8> outputs{AngleLight(&controller), AngleLight(&controller), AngleLight(&controller),
                                     AngleLight(&controller), AngleLight(&controller), AngleLight(&controller),
                                     AngleLight(&controller), AngleLight(&controller)};
-  std::array<light::LightState, 8> states{light::LightState(&outputs[0]), light::LightState(&outputs[1]),
-                                          light::LightState(&outputs[2]), light::LightState(&outputs[3]),
-                                          light::LightState(&outputs[4]), light::LightState(&outputs[5]),
-                                          light::LightState(&outputs[6]), light::LightState(&outputs[7])};
+  std::array<VirtualLightState, 8> states{VirtualLightState(&outputs[0]), VirtualLightState(&outputs[1]),
+                                          VirtualLightState(&outputs[2]), VirtualLightState(&outputs[3]),
+                                          VirtualLightState(&outputs[4]), VirtualLightState(&outputs[5]),
+                                          VirtualLightState(&outputs[6]), VirtualLightState(&outputs[7])};
   for (size_t i = 0; i < states.size(); i++) {
     outputs[i].setup_state(&states[i]);
     states[i].set_default_transition_length(0);
@@ -105,11 +105,29 @@ TEST(VirtualLights, TransactionsSwitchPriorityAndRecovery) {
   run();
   for (auto &state : states)
     EXPECT_FALSE(state.remote_values.is_on());
-  auto on = states[0].turn_on();
-  on.set_save(false);
-  on.perform();
-  outputs[0].write_state(&states[0]);
+  bool published_on = false;
+  bool target_callback_saw_on = false;
+  states[0].add_remote_values_callback([&]() { published_on |= states[0].remote_values.is_on(); });
+  states[0].add_target_state_reached_callback([&]() { target_callback_saw_on |= states[0].remote_values.is_on(); });
+  for (uint32_t transition : {0, 1000}) {
+    auto on = states[0].turn_on();
+    on.set_transition_length(transition);
+    on.set_save(false);
+    on.perform();
+    // No manual write_state()/loop(): rejected calls must never notify an on state.
+    EXPECT_FALSE(states[0].remote_values.is_on());
+    EXPECT_FALSE(states[0].current_values.is_on());
+    EXPECT_FALSE(published_on);
+    EXPECT_FALSE(target_callback_saw_on);
+    EXPECT_FALSE(states[0].is_transitioning());
+  }
+  auto flash = states[0].turn_on();
+  flash.set_flash_length(1000);
+  flash.set_save(false);
+  flash.perform();
   EXPECT_FALSE(states[0].remote_values.is_on());
+  EXPECT_FALSE(published_on);
+  EXPECT_FALSE(target_callback_saw_on);
   raw(0, 2048);
   run();
   EXPECT_FALSE(states[0].remote_values.is_on());

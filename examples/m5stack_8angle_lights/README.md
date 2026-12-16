@@ -22,4 +22,4 @@ Home Assistant stores light brightness on its native 0–255 scale and displays 
 owned by Home Assistant and are not created automatically by the firmware.
 
 This branch is for evaluation. Compilation and software tests do not replace testing the physical Dial and Unit.
-No upstream pull request has been opened.
+Upstream review: esphome/esphome#24382 and esphome/esphome.io#8480.

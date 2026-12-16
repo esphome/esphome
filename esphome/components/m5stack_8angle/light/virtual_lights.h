@@ -27,6 +27,20 @@ class AngleLight final : public light::LightOutput {
   light::LightState *state_{nullptr};
 };
 
+// Install the interlock before codegen attaches automations or other listeners.
+class VirtualLightState final : public light::LightState,
+                                public light::LightRemoteValuesListener,
+                                public light::LightTargetStateReachedListener {
+ public:
+  explicit VirtualLightState(AngleLight *output) : light::LightState(output) {
+    output->setup_state(this);
+    this->add_remote_values_listener(this);
+    this->add_target_state_reached_listener(this);
+  }
+  void on_light_remote_values_update() override { this->output_->write_state(this); }
+  void on_light_target_state_reached() override { this->output_->write_state(this); }
+};
+
 class VirtualLights final : public Component {
  public:
   explicit VirtualLights(M5Stack8AngleComponent *parent) : parent_(parent) {}
