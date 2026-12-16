@@ -29,16 +29,21 @@ async def test_feedback_cover_action_stops_itself(
         cover = require_entity(entities, "test_cover", CoverInfo)
 
         async def check(
-            command: Callable[[], None], obstacle: str, stop_line: str, rest_line: str
+            command: Callable[[], None],
+            obstacle: str,
+            commanded_line: str,
+            rest_line: str,
         ) -> None:
+            """With ``obstacle`` on, the action commands the cover itself; ``commanded_line`` is
+            logged by the action that command runs, and ``rest_line`` must not follow."""
             obstacle_key = require_entity(entities, obstacle, SwitchInfo).key
             rest = waiter.count(rest_line)
             command()
             await waiter.wait_count(rest_line, rest + 1)
-            stopped = waiter.count(stop_line)
+            commanded = waiter.count(commanded_line)
             client.switch_command(obstacle_key, True)
             command()
-            await waiter.wait_count(stop_line, stopped + 1)
+            await waiter.wait_count(commanded_line, commanded + 1)
             off = waiter.count("OBSTACLE OFF")
             client.switch_command(obstacle_key, False)
             await waiter.wait_count("OBSTACLE OFF", off + 1)
