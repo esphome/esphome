@@ -404,7 +404,7 @@ class HttpRequestUpdateClientCheckTest : public HttpRequestUpdateManifestTest {
     ssize_t got = 0;
     pollfd pfd{this->peer_fds_[index], POLLIN, 0};
     if (::poll(&pfd, 1, 200) > 0)
-      got = ::recv(this->peer_fds_[index], buf, sizeof(buf), MSG_DONTWAIT);
+      got = ::recv(this->peer_fds_[index], buf, sizeof(buf), MSG_PEEK | MSG_DONTWAIT);
     // A zero byte, then the payload size and the type as varints
     size_t pos = 1;
     auto varint = [&]() {
@@ -425,6 +425,8 @@ class HttpRequestUpdateClientCheckTest : public HttpRequestUpdateManifestTest {
       ADD_FAILURE() << "partial frame";
       return {0, ""};
     }
+    // Takes this frame only, so a later call sees the next one
+    EXPECT_EQ(::recv(this->peer_fds_[index], buf, pos + size, MSG_DONTWAIT), static_cast<ssize_t>(pos + size));
     return {static_cast<uint16_t>(type), std::string(reinterpret_cast<char *>(buf + pos), size)};
   }
 
