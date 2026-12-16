@@ -2,7 +2,7 @@
 
 #include "esphome/core/defines.h"
 
-#if defined(USE_ESP32) && defined(USE_SWITCH)
+#if defined(USE_ESP32) && defined(USE_ESP32_CAMERA) && defined(USE_SWITCH)
 
 #include "esphome/components/esp32_camera/esp32_camera.h"
 #include "esphome/components/switch/switch.h"
@@ -34,4 +34,4 @@ class ESP32CameraSwitch final : public switch_::Switch, public Component, public
 
 }  // namespace esphome::esp32_camera
 
-#endif  // USE_ESP32 && USE_SWITCH
+#endif  // USE_ESP32 && USE_ESP32_CAMERA && USE_SWITCH

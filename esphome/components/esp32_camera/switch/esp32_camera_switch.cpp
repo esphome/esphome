@@ -1,6 +1,6 @@
 #include "esp32_camera_switch.h"
 
-#if defined(USE_ESP32) && defined(USE_SWITCH)
+#if defined(USE_ESP32) && defined(USE_ESP32_CAMERA) && defined(USE_SWITCH)
 
 #include "esphome/core/log.h"
 
@@ -54,4 +54,4 @@ void ESP32CameraSwitch::write_state(bool state) {
 
 }  // namespace esphome::esp32_camera
 
-#endif  // USE_ESP32 && USE_SWITCH
+#endif  // USE_ESP32 && USE_ESP32_CAMERA && USE_SWITCH
