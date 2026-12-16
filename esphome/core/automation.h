@@ -834,7 +834,7 @@ static_assert(std::is_trivially_copyable_v<TriggerOnFalseForwarder>);
 enum class TriggerTargetOp {
   TRIGGER_TARGET_OP_TRIGGER,
   TRIGGER_TARGET_OP_STOP,
-  TRIGGER_TARGET_OP_TRIGGER_IF_IDLE,  // an inline run treats it as TRIGGER, as it is never still running
+  TRIGGER_TARGET_OP_TRIGGER_IF_IDLE,  // a kept Automation skips it while running; an inline run treats it as TRIGGER
 };
 
 /// Runs or stops a kept Automation; one copy per argument list, which trigger_target_automation() calls.
