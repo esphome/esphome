@@ -65,7 +65,9 @@ void TemplateDate::control(const datetime::DateCall &call) {
   if (has_day)
     value.day_of_month = *opt_day;
 
-  this->set_trigger_.trigger(value);
+#ifdef USE_TEMPLATE_DATE_SET_ACTION
+  this->set_action_(value);
+#endif
 
   if (this->optimistic_) {
     if (has_year)
