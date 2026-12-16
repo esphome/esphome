@@ -1,5 +1,6 @@
 #include "daikin_arc.h"
 
+#include <algorithm>
 #include <cmath>
 
 #include "esphome/components/remote_base/remote_base.h"
@@ -112,7 +113,7 @@ void DaikinArcClimate::transmit_state() {
   uint8_t remote_state[sizeof(REMOTE_STATE_TEMPLATE)];
   progmem_memcpy(remote_state, REMOTE_STATE_TEMPLATE, sizeof(remote_state));
 
-  remote_state[5] = to_ir_code(MODES, this->mode, DAIKIN_MODE_OFF) | 0x08;
+  remote_state[5] = to_ir_code(MODES, this->mode, DAIKIN_MODE_OFF) | DAIKIN_MODE_MARKER;
   remote_state[6] = this->temperature_();
   remote_state[7] = this->humidity_();
   if (remote_state[7] != this->last_humidity_ && this->mode != climate::CLIMATE_MODE_OFF) {
@@ -222,12 +223,7 @@ bool DaikinArcClimate::parse_state_frame_(const uint8_t frame[]) {
     return false;
   }
 
-  char buf[DAIKIN_STATE_FRAME_SIZE * 3 + 1] = {0};
-  size_t pos = 0;
-  for (size_t i = 0; i < DAIKIN_STATE_FRAME_SIZE; i++) {
-    pos = buf_append_printf(buf, sizeof(buf), pos, "%02x ", frame[i]);
-  }
-  ESP_LOGD(TAG, "FRAME %s", buf);
+  ESP_LOGD_HEX(TAG, frame, DAIKIN_STATE_FRAME_SIZE, DAIKIN_STATE_FRAME_SIZE, "FRAME %s");
 
   uint8_t mode = frame[5];
   if (!(mode & DAIKIN_MODE_ON)) {
@@ -284,10 +280,8 @@ bool DaikinArcClimate::on_receive(remote_base::RemoteReceiveData data) {
   if (data.expect_item(DAIKIN_HEADER_MARK, DAIKIN_HEADER_SPACE)) {
     valid_daikin_frame = true;
     size_t bytes_count = data.size() / 2 / 8;
-    // Header (20) + state (19) = 39 bytes max; truncates gracefully via buf_append_printf
-    char buf[40 * 3 + 1] = {};
-    constexpr size_t buf_size = sizeof(buf);
-    size_t buf_pos = 0;
+    // Header (20) + state (19) = 39 bytes max; longer frames are cut off in the log
+    uint8_t frame_bytes[40];
     for (size_t i = 0; i < bytes_count; i++) {
       uint8_t byte = 0;
       for (int8_t bit = 0; bit < 8; bit++) {
@@ -298,9 +292,11 @@ bool DaikinArcClimate::on_receive(remote_base::RemoteReceiveData data) {
           break;
         }
       }
-      buf_pos = buf_append_printf(buf, buf_size, buf_pos, "%02x ", byte);
+      if (i < sizeof(frame_bytes))
+        frame_bytes[i] = byte;
     }
-    ESP_LOGD(TAG, "WHOLE FRAME %s  size: %d", buf, data.size());
+    ESP_LOGD_HEX(TAG, frame_bytes, std::min(bytes_count, sizeof(frame_bytes)), sizeof(frame_bytes),
+                 "WHOLE FRAME size: %d  %s", data.size());
   }
   if (!valid_daikin_frame) {
     char sbuf[16 * 10 + 1] = {0};
@@ -405,7 +401,7 @@ bool DaikinArcClimate::on_receive(remote_base::RemoteReceiveData data) {
         // this->current_temperature = state_frame[6]; // Outside temperature
         this->publish_state();
         return true;
-      } else if ((byte & 0x40) != 0x40) {
+      } else if (!(byte & DAIKIN_MODE_MARKER)) {
         ESP_LOGI(TAG, "non daikin_arc expect pos: %d header: %02x", pos, byte);
         return false;
       }

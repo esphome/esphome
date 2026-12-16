@@ -31,13 +31,11 @@ XiaomiBodyScale::XiaomiBodyScale(uint64_t address, const char *bindkey) : addres
 }
 
 void XiaomiBodyScale::dump_config() {
-  uint8_t mac[MAC_ADDRESS_SIZE];
-  ble_device_base::uint64_to_mac_msb_first(this->address_, mac);
   char mac_buf[MAC_ADDRESS_PRETTY_BUFFER_SIZE];
   ESP_LOGCONFIG(TAG,
                 "Xiaomi Body Scale\n"
                 "  MAC Address: %s",
-                format_mac_addr_upper(mac, mac_buf));
+                ble_device_base::format_address_to(mac_buf, this->address_));
   LOG_SENSOR("  ", "Weight", this->weight_sensor_);
   LOG_SENSOR("  ", "Impedance Low (50 kHz)", this->impedance_low_sensor_);
   LOG_SENSOR("  ", "Impedance High (250 kHz)", this->impedance_high_sensor_);
