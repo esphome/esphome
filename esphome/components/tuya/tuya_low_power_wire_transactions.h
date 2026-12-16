@@ -1,8 +1,7 @@
 #pragma once
 
-// The one MCU command (CMD01, CMD02, CMD06, CMD08 or CMD09) waiting for its answer. The protocol has no sequence
-// numbers, so a late answer cannot be matched to the command it belongs to: after a timeout no command is sent until
-// the MCU answered a product query again.
+// The one MCU command (CMD01, CMD02, CMD06, CMD08 or CMD09) waiting for its answer. Without sequence numbers a late
+// answer cannot be matched, so after a timeout no command is sent until the MCU answers a product query again.
 #include <cstddef>
 #include <cstdint>
 
@@ -25,15 +24,15 @@ class TuyaLowPowerWireTransactions {
     return true;
   }
 
-  /// Whether this frame answers the waiting command: the product info, an empty CMD09 ACK, a CMD02 answer
-  /// (empty, or the two pin bytes of a version-3 MCU), or the CMD07 report that answers a version-3 status query
-  /// (CMD08) or write (CMD06), which must report the written datapoint.
+  /// Whether this frame answers the waiting command: the product info, an empty CMD09 ACK, a CMD02 answer (empty, or
+  /// two pin bytes on version 3), or a CMD07 answering CMD08, or CMD06 if it reports the written datapoint.
   bool accepts(uint8_t command, const uint8_t *data, size_t len, bool v3) const {
     if (!this->active_)
       return false;
-    if (this->command_ == 0x06 || this->command_ == 0x08)
+    if (this->command_ == 0x06 || this->command_ == 0x08) {
       return command == 0x07 && len >= 4 &&
              (this->command_ == 0x08 || report_has_datapoint(data, len, this->datapoint_));
+    }
     if (command == 0x02)
       return this->command_ == 0x02 && (len == 0 || (v3 && len == 2));
     return command == this->command_ && (command == 0x01) == (len != 0);

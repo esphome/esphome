@@ -17,8 +17,7 @@ namespace esphome::tuya {
 // A low_power datapoint write while it waits in the queue; a version-3 MCU gets it as CMD06
 constexpr auto LP_WRITE_CMD = static_cast<TuyaCommandType>(0x09);
 
-/// Tuya MCU controller for battery devices whose MCU wakes the module, reports and asks it to sleep again (the
-/// low-power protocol, frame version 0 or 3).
+/// Tuya MCU controller for battery devices whose MCU wakes the module, reports and asks it to sleep (frame version 0/3)
 class TuyaLowPowerUART final : public TuyaUARTTransport {
  public:
   TuyaLowPowerUART() : TuyaUARTTransport(LP_WRITE_CMD) {}
@@ -33,11 +32,11 @@ class TuyaLowPowerUART final : public TuyaUARTTransport {
 
  protected:
   void dump_mcu_config_();
-  void handle_command_(uint8_t command, uint8_t version, const uint8_t *buffer, size_t len) override;
-  void datapoint_reported_(uint8_t datapoint_id) override;
-  bool accepts_frame_version_(uint8_t version) const override;
-  bool head_on_wire_() const override { return false; }  // A command leaves the queue when it is sent
-  void process_command_queue_() override;
+  void handle_command(uint8_t command, uint8_t version, const uint8_t *buffer, size_t len) override;
+  void datapoint_reported(uint8_t datapoint_id) override;
+  bool accepts_frame_version(uint8_t version) const override;
+  bool head_on_wire() const override { return false; }  // A command leaves the queue when it is sent
+  void process_command_queue() override;
   bool datapoint_write_waits(uint8_t datapoint_id) const override;
   void handle_low_power_command_(uint8_t command, uint8_t version, const uint8_t *data, size_t len);
   void send_low_power_raw_command_(const TuyaCommand &command);

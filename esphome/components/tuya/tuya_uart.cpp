@@ -333,7 +333,7 @@ bool TuyaUARTTransport::handle_frame_(const uint8_t *frame, size_t len) {
     return false;
   }
   const uint8_t version = frame[2];
-  if (!this->accepts_frame_version_(version))
+  if (!this->accepts_frame_version(version))
     return false;
   const uint8_t command = frame[3];
   const uint8_t *message_data = frame + TuyaLength::PAYLOAD_AT;
@@ -783,7 +783,7 @@ void TuyaUARTTransport::parse_datapoints_(const uint8_t *buffer, size_t len) {
 
     len -= data_size + 4;
     buffer = data + data_size;
-    this->datapoint_reported_(datapoint.id);
+    this->datapoint_reported(datapoint.id);
     this->handle_datapoint_(datapoint);
   }
 }
