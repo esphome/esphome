@@ -753,7 +753,7 @@ def set_core_data(config):
     core_key_esp32[KEY_IDF_VERSION] = idf_ver
     # Kept here so components can read it before to_code applies sdkconfig_options
     core_key_esp32[KEY_LIBC_NEWLIB] = (
-        conf[CONF_SDKCONFIG_OPTIONS].get("CONFIG_LIBC_NEWLIB", "").lower() == "y"
+        _sdkconfig_bool(conf[CONF_SDKCONFIG_OPTIONS], "CONFIG_LIBC_NEWLIB") is True
     )
     core_key_esp32[KEY_BOARD] = config[CONF_BOARD]
     core_key_esp32[KEY_FLASH_SIZE] = config[CONF_FLASH_SIZE]

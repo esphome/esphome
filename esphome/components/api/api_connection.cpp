@@ -1849,6 +1849,7 @@ void APIConnection::on_hello_request(const HelloRequest &msg) {
     DisconnectRequest req;
     req.reason = enums::DISCONNECT_REASON_PROVISIONING_CLOSED;
     this->send_or_fatal_(req);
+    this->flags_.next_close = true;
     return;
   }
 #endif
