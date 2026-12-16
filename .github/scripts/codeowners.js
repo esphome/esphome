@@ -231,7 +231,10 @@ async function determineLabelAction(github, owner, repo, pr_number, codeownersPa
  */
 async function determinePrLabelAction(github, owner, repo, pr_number, labelName, rules, skipBases = ['release', 'beta']) {
   const { data: pr } = await github.rest.pulls.get({ owner, repo, pull_number: pr_number });
-  if (pr.state !== 'open' || skipBases.includes(pr.base.ref)) return LabelAction.NONE;
+  if (pr.state !== 'open' || skipBases.includes(pr.base.ref)) {
+    console.log(`Skipping PR #${pr_number}: ${pr.state}, base ${pr.base.ref}`);
+    return LabelAction.NONE;
+  }
   console.log(`Processing PR #${pr_number} for codeowner approval label`);
   const base = pr.base.ref;  // the branch tip, as GitHub applies it; pr.base.sha can be stale
   if (!rules.has(base)) rules.set(base, await fetchCodeowners(github, owner, repo, base));
