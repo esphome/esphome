@@ -81,6 +81,10 @@ real device uses, decode an Android HCI snoop: a Read By Type response lists its
   descriptor range runs over FFF2's declaration, value and CCCD, so FFF2 has no CCCD (#22576).
 - `bluetooth_gatt_start_notify` only registers the notify on the proxy; the client writes the CCCD itself, as Home
   Assistant does. Without that write no notification arrives.
+- Upstream fix: `esp-idf-19574.patch` (espressif/esp-idf#19574) sorts the records of a discovery response by handle
+  before the parsers check them. Test it as a framework patch the way `bluedroid_gattc_queue.md` describes, with
+  ESPHome's handle order wrap (`USE_ESP32_BLE_GATTC_HANDLE_ORDER` block in `esp32_ble/__init__.py`) forced off.
+  `attswap`'s swap of the FFF1 and FFF2 records gives the handle order 0x0109, 0x0107, 0x010B.
 - Give the proxy an `api` encryption key (`API_KEY` for the scripts). A Home Assistant on the same network connected to
   a plaintext test proxy and took over its Bluetooth subscription (`Subscription from Home Assistant ... replaces
   aioesphomeapi`), dropping the test client's connection mid-run.
