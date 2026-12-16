@@ -4,21 +4,9 @@
 #include "esphome/components/ota/ota_backend.h"
 #include "esphome/core/application.h"
 #include "esphome/core/component.h"
-#include "esphome/core/defines.h"
+#include "esphome/core/helpers.h"
 
 namespace esphome::canopen {
-
-// CRC-32 (IEEE, the same as Python's zlib.crc32), a running value starting at 0. Bitwise: the data arrives at CAN
-// speed, so a table isn't worth its flash.
-inline uint32_t crc32_update(uint32_t crc, const uint8_t *data, size_t len) {
-  crc = ~crc;
-  while (len-- > 0) {
-    crc ^= *data++;
-    for (uint8_t bit = 0; bit < 8; bit++)
-      crc = (crc >> 1) ^ (0xEDB88320u & (0u - (crc & 1u)));
-  }
-  return ~crc;
-}
 
 // Firmware download on the program download objects of CiA 302-3 (one program). The OTA backend is behind
 // backend_*_(): canopen_ota.h has the component with the platform's backend, the unit tests a fake one.
@@ -54,6 +42,8 @@ class ProgramDownload : public ota::OTAComponent, public OdObject {
 
   static constexpr uint32_t SESSION_TIMEOUT_MS = 60000;
   static constexpr uint32_t PROGRESS_INTERVAL_MS = 1000;
+  // end() after the reply to "start" has left, the reboot after end()
+  static constexpr uint32_t COMMIT_DELAY_MS = 1000;
 
   // adds the OD objects (from codegen, before the hub's setup)
   void set_canopen(CANopenComponent *hub);
@@ -90,28 +80,27 @@ class ProgramDownload : public ota::OTAComponent, public OdObject {
   OdResult start_();
   OdResult clear_();
   OdResult data_write_(OdStream stream, const uint8_t *data, size_t count, size_t *done);
-  bool finishing_() const { return this->phase_ == PHASE_END_WAIT || this->phase_ == PHASE_REBOOT_WAIT; }
+  bool finishing_() const { return this->phase_ >= PHASE_END_WAIT; }
+  // aborts the backend and goes back to idle; the caller sets 0x1F57 and notifies
+  void end_session_();
   void set_error_(uint8_t status, ota::OTAResponseTypes response);
-  // aborts the session; notify: false for a session that never started (another OTA holds the backend)
-  void fail_(ota::OTAResponseTypes error, bool notify = true);
+  void fail_(ota::OTAResponseTypes error);
   // the state listeners and automations run synchronously: od_write() refuses writes from them (notifying_)
   void notify_(ota::OTAState state, uint8_t error = 0);
 
-  // end() after the reply to "start" has left, the reboot after end()
-  uint32_t delay_ms_{1000};
-  uint32_t phase_start_ms_{0};
-  uint32_t last_write_ms_{0};  // the last accepted write to 0x1F50 / 0x1F51 during a session
-  uint32_t last_progress_ms_{0};
   size_t received_{0};
+  // during a session the last accepted write to 0x1F50 / 0x1F51, once finishing the last phase change
+  uint32_t phase_ms_{0};
+  RateLimiter<PROGRESS_INTERVAL_MS> progress_;
   uint32_t crc_{0};
-  Phase phase_{PHASE_IDLE};
-  bool notifying_{false};
-
   // OD storage
   uint32_t program_id_{0};
   uint32_t flash_status_{0};
   uint8_t programs_{1};
   uint8_t control_{CONTROL_START};
+
+  Phase phase_{PHASE_IDLE};
+  bool notifying_{false};
 };
 
 }  // namespace esphome::canopen

@@ -18,14 +18,11 @@ class CANopenOTAComponent final : public ProgramDownload {
       this->backend_.reset();  // nothing to abort (and when busy, the lock is another session's)
     return ret;
   }
+  // write() and end() only run between a successful begin() and the abort or commit that releases backend_
   ota::OTAResponseTypes backend_write(const uint8_t *data, size_t len) override {
-    if (!this->backend_)
-      return ota::OTA_RESPONSE_ERROR_UNKNOWN;
     return this->backend_->write(const_cast<uint8_t *>(data), len);
   }
   ota::OTAResponseTypes backend_end() override {
-    if (!this->backend_)
-      return ota::OTA_RESPONSE_ERROR_UNKNOWN;
     ota::OTAResponseTypes ret = this->backend_->end();
     if (ret == ota::OTA_RESPONSE_OK)
       this->backend_.reset();  // committed: a backend keeps its lock until the reboot

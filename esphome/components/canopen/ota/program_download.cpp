@@ -2,7 +2,7 @@
 
 #include <cinttypes>
 
-#include "esphome/core/application.h"
+#include "esphome/core/defines.h"
 #include "esphome/core/log.h"
 
 namespace esphome::canopen {
@@ -21,16 +21,17 @@ void ProgramDownload::set_canopen(CANopenComponent *hub) {
 }
 
 void ProgramDownload::loop() {
+  // the loop only runs during a session and while finishing
   const uint32_t now = App.get_loop_component_start_time();
-  if (this->phase_ == PHASE_CLEARED || this->phase_ == PHASE_RECEIVING || this->phase_ == PHASE_DOWNLOADED) {
-    if (now - this->last_write_ms_ >= SESSION_TIMEOUT_MS) {
+  if (!this->finishing_()) {
+    if (now - this->phase_ms_ >= SESSION_TIMEOUT_MS) {
       ESP_LOGW(TAG, "Update abandoned: no write for %" PRIu32 " s", SESSION_TIMEOUT_MS / 1000);
       this->set_error_(FLASH_UNSPECIFIED, ota::OTA_RESPONSE_OK);
       this->stop_();
     }
     return;
   }
-  if (now - this->phase_start_ms_ < this->delay_ms_)
+  if (now - this->phase_ms_ < COMMIT_DELAY_MS)
     return;
   if (this->phase_ == PHASE_END_WAIT) {
     ota::OTAResponseTypes ret = this->backend_end();
@@ -40,9 +41,9 @@ void ProgramDownload::loop() {
     }
     ESP_LOGI(TAG, "Update finished");
     this->phase_ = PHASE_REBOOT_WAIT;
-    this->phase_start_ms_ = App.get_loop_component_start_time();
+    this->phase_ms_ = now;
     this->notify_(ota::OTA_COMPLETED);
-  } else if (this->phase_ == PHASE_REBOOT_WAIT) {
+  } else {
     this->phase_ = PHASE_IDLE;
     this->disable_loop();
     ESP_LOGI(TAG, "Rebooting");
@@ -64,7 +65,7 @@ OdResult ProgramDownload::od_write(OdStream stream, const void *buf, size_t coun
                      : this->data_write_(stream, static_cast<const uint8_t *>(buf), count, done);
   // refused writes don't keep a session alive
   if (ret == OdResult::OD_RESULT_OK || ret == OdResult::OD_RESULT_PARTIAL)
-    this->last_write_ms_ = App.get_loop_component_start_time();
+    this->phase_ms_ = App.get_loop_component_start_time();
   return ret;
 }
 
@@ -88,33 +89,31 @@ OdResult ProgramDownload::control_write_(OdStream stream, const void *buf, size_
 OdResult ProgramDownload::stop_() {
   if (this->finishing_())
     return OdResult::OD_RESULT_NO_DATA;
-  bool active = this->phase_ != PHASE_IDLE;
-  if (active) {
-    ESP_LOGW(TAG, "Update stopped");
-    this->backend_abort();
+  if (this->phase_ == PHASE_IDLE) {
+    // no session: nothing to abort, the loop is already off
+    this->control_ = CONTROL_STOP;
+    this->program_id_ = 0;
+    return OdResult::OD_RESULT_OK;
   }
-  this->phase_ = PHASE_IDLE;
-  this->control_ = CONTROL_STOP;
-  this->program_id_ = 0;
+  ESP_LOGW(TAG, "Update stopped");
+  this->end_session_();
   this->flash_status_ &= ~FLASH_IN_PROGRESS;
-  this->disable_loop();
-  if (active)
-    this->notify_(ota::OTA_ABORT);
+  this->notify_(ota::OTA_ABORT);
   return OdResult::OD_RESULT_OK;
 }
 
 OdResult ProgramDownload::start_() {
-  if (this->finishing_() || this->phase_ == PHASE_CLEARED || this->phase_ == PHASE_RECEIVING)
+  if (this->phase_ != PHASE_IDLE && this->phase_ != PHASE_DOWNLOADED)
     return OdResult::OD_RESULT_NO_DATA;
   // the session ended without an image (timeout, failed write): nothing to start, which success would hide
-  if (this->phase_ == PHASE_IDLE && (this->flash_status_ & ~FLASH_IN_PROGRESS) != 0)
+  if (this->phase_ == PHASE_IDLE && this->flash_status_ != 0)
     return OdResult::OD_RESULT_NO_DATA;
   this->control_ = CONTROL_START;
   // without a new image: just back to running. With one: end() deferred, the reply to this write goes out first
   // (on some platforms the backend reboots right away).
   if (this->phase_ == PHASE_DOWNLOADED) {
     this->phase_ = PHASE_END_WAIT;
-    this->phase_start_ms_ = App.get_loop_component_start_time();
+    this->phase_ms_ = App.get_loop_component_start_time();
     this->enable_loop();
   }
   return OdResult::OD_RESULT_OK;
@@ -125,8 +124,7 @@ OdResult ProgramDownload::clear_() {
     return OdResult::OD_RESULT_NO_DATA;
   if (this->phase_ != PHASE_IDLE) {
     // a clear replaces the session: end the previous one for the state listeners first
-    this->backend_abort();
-    this->phase_ = PHASE_IDLE;
+    this->end_session_();
     this->notify_(ota::OTA_ABORT);
   }
   this->program_id_ = 0;
@@ -135,13 +133,13 @@ OdResult ProgramDownload::clear_() {
   this->received_ = 0;
   ota::OTAResponseTypes ret = this->backend_begin();
   if (ret != ota::OTA_RESPONSE_OK) {
-    // busy: another OTA's session, which the state listeners must not see ending
-    this->fail_(ret, ret != ota::OTA_RESPONSE_ERROR_UPDATE_BUSY);
+    this->fail_(ret);
     return OdResult::OD_RESULT_HARDWARE;
   }
   this->phase_ = PHASE_CLEARED;
   this->control_ = CONTROL_CLEAR;
-  this->last_progress_ms_ = App.get_loop_component_start_time();
+  // the first progress report one interval after the clear
+  this->progress_.mark(App.get_loop_component_start_time());
   this->enable_loop();
   ESP_LOGI(TAG, "Update started");
   this->notify_(ota::OTA_STARTED);
@@ -178,12 +176,10 @@ OdResult ProgramDownload::data_write_(OdStream stream, const uint8_t *data, size
       this->fail_(ret);
       return OdResult::OD_RESULT_HARDWARE;
     }
-    this->crc_ = crc32_update(this->crc_, data, count);
+    this->crc_ = crc32(this->crc_, data, count);
     this->received_ += count;
     stream.set_offset(offset + count);
-    const uint32_t now = App.get_loop_component_start_time();
-    if (now - this->last_progress_ms_ >= PROGRESS_INTERVAL_MS) {
-      this->last_progress_ms_ = now;
+    if (this->progress_.allow(App.get_loop_component_start_time())) {
       ESP_LOGD(TAG, "Received %u kB", unsigned(this->received_ >> 10));
       // no percentage: the node doesn't know the image size
       this->notify_(ota::OTA_IN_PROGRESS);
@@ -210,12 +206,17 @@ void ProgramDownload::set_error_(uint8_t status, ota::OTAResponseTypes response)
   this->flash_status_ = (uint32_t(status) << 1) | (uint32_t(response) << 16);
 }
 
-void ProgramDownload::fail_(ota::OTAResponseTypes error, bool notify) {
-  ESP_LOGE(TAG, "Update failed: %d", static_cast<int>(error));
+void ProgramDownload::end_session_() {
   this->backend_abort();
   this->phase_ = PHASE_IDLE;
   this->control_ = CONTROL_STOP;
   this->program_id_ = 0;
+  this->disable_loop();
+}
+
+void ProgramDownload::fail_(ota::OTAResponseTypes error) {
+  ESP_LOGE(TAG, "Update failed: %d", static_cast<int>(error));
+  this->end_session_();
   uint8_t status = FLASH_UNSPECIFIED;
   if (error == ota::OTA_RESPONSE_ERROR_MAGIC) {
     status = FLASH_FORMAT_UNKNOWN;
@@ -223,8 +224,8 @@ void ProgramDownload::fail_(ota::OTAResponseTypes error, bool notify) {
     status = FLASH_WRITE_ERROR;
   }
   this->set_error_(status, error);
-  this->disable_loop();
-  if (notify)
+  // busy: the begin of another OTA's session, which the state listeners must not see ending
+  if (error != ota::OTA_RESPONSE_ERROR_UPDATE_BUSY)
     this->notify_(ota::OTA_ERROR, static_cast<uint8_t>(error));
 }
 
