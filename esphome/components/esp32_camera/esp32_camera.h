@@ -197,6 +197,14 @@ class ESP32Camera final : public camera::Camera {
     this->capture_callback_.add(std::forward<F>(callback));
   }
 #endif  // USE_ESP32_CAMERA_CAPTURE
+#ifdef USE_ESP32_CAMERA_SENSOR_REGISTERS
+  /// Write to a sensor register after every driver start, for options the component does not model
+  void add_sensor_register(uint16_t address, uint8_t mask, uint8_t value) {
+    this->sensor_registers_.push_back({address, mask, value});
+  }
+  /// Write the bits of value selected by mask to a sensor register now; false when the write fails.
+  bool set_sensor_register(int address, int mask, int value);
+#endif
 
   /* public API (derivated) */
   void setup() override;
@@ -296,6 +304,14 @@ class ESP32Camera final : public camera::Camera {
   uint32_t max_update_interval_{1000};
   uint32_t idle_update_interval_{15000};
 
+#ifdef USE_ESP32_CAMERA_SENSOR_REGISTERS
+  struct SensorRegister {
+    uint16_t address;
+    uint8_t mask;
+    uint8_t value;
+  };
+  std::vector<SensorRegister> sensor_registers_;
+#endif
   esp_err_t init_error_{ESP_OK};
   bool driver_restart_pending_{false};
   std::atomic<FramebufferTaskState> task_state_{FramebufferTaskState::FRAMEBUFFER_TASK_STATE_STOPPED};

@@ -541,6 +541,10 @@ void ESP32Camera::update_camera_parameters() {
   s->set_wb_mode(s, (int) this->wb_mode_);  // 0 to 4
   /* update test pattern */
   s->set_colorbar(s, this->test_pattern_);
+#ifdef USE_ESP32_CAMERA_SENSOR_REGISTERS
+  for (const auto &reg : this->sensor_registers_)
+    this->set_sensor_register(reg.address, reg.mask, reg.value);
+#endif
 #ifdef USE_ESP32_CAMERA_WINDOW
   // The window's readout address depends on mirror and flip
   this->apply_window_();
@@ -564,6 +568,18 @@ bool ESP32Camera::start_driver_(bool restart) {
     this->config_.frame_size = s->status.framesize;
   return true;
 }
+#ifdef USE_ESP32_CAMERA_SENSOR_REGISTERS
+bool ESP32Camera::set_sensor_register(int address, int mask, int value) {
+  sensor_t *s = esp_camera_sensor_get();
+  if (s == nullptr || s->set_reg == nullptr || this->driver_restart_pending_)
+    return false;
+  if (s->set_reg(s, address, mask, value) < 0) {
+    ESP_LOGW(TAG, "Writing sensor register 0x%04X failed", address);
+    return false;
+  }
+  return true;
+}
+#endif
 bool ESP32Camera::start_framebuffer_task_() {
   this->task_state_.store(FramebufferTaskState::FRAMEBUFFER_TASK_STATE_RUNNING);
   if (xTaskCreatePinnedToCore(&ESP32Camera::framebuffer_task,
