@@ -121,6 +121,14 @@ class ProgramDownloadTest : public ::testing::Test {
     EXPECT_EQ(io.read(&io.stream, &value, sizeof(value), &n), ODR_OK);
     return value;
   }
+  // a transfer that ends without a byte: the last write carries a size but no data
+  OdResult empty_transfer_() {
+    OD_IO_t io;
+    EXPECT_EQ(OD_getSub(this->hub_.get_od().find(Ota::OD_PROGRAM_DATA), 1, &io, false), ODR_OK);
+    io.stream.dataLength = 4;
+    OD_size_t written = 0;
+    return static_cast<OdResult>(io.write(&io.stream, nullptr, 0, &written));
+  }
   uint8_t status_() { return this->read_<uint8_t>(Ota::OD_PROGRAM_CONTROL); }
   uint32_t crc_() { return this->read_<uint32_t>(Ota::OD_PROGRAM_ID); }
   uint32_t flash_() { return this->read_<uint32_t>(Ota::OD_FLASH_STATUS); }
@@ -508,6 +516,12 @@ TEST_F(ProgramDownloadTest, FailureIsInFlashStatus) {
          return t->chunks_({0x1F, 0x8B, 0x08, 0x00}, 1);
        },
        Ota::FLASH_FORMAT_UNKNOWN, ota::OTA_RESPONSE_ERROR_MAGIC},
+      {"empty image",
+       [](Self *t) {
+         t->prepare_();
+         return t->empty_transfer_();
+       },
+       Ota::FLASH_NO_VALID_PROGRAM, ota::OTA_RESPONSE_ERROR_UPDATE_END},
   };
   for (const Case &c : CASES) {
     SCOPED_TRACE(c.name);
@@ -519,6 +533,15 @@ TEST_F(ProgramDownloadTest, FailureIsInFlashStatus) {
     EXPECT_EQ(this->error_(), c.error);
     EXPECT_EQ(this->response_(), uint32_t(c.response));
   }
+}
+
+TEST_F(ProgramDownloadTest, EmptyImageEndsTheSession) {
+  this->prepare_();
+  EXPECT_EQ(this->empty_transfer_(), OdResult::OD_RESULT_HARDWARE);
+  EXPECT_EQ(this->ota_.backend().aborts, 1);
+  ASSERT_FALSE(this->log_.states.empty());
+  EXPECT_EQ(this->log_.states.back(), ota::OTA_ERROR);
+  EXPECT_EQ(this->control_(Ota::CONTROL_START), OdResult::OD_RESULT_NO_DATA);
 }
 
 // another OTA holds the backend: refused, without telling the listeners a session ended (theirs is still running)
