@@ -11,7 +11,7 @@ from pathlib import Path
 import secrets
 import socket
 import time
-from typing import Any
+from typing import Any, Literal
 
 from esphome.const import (
     CONF_ESPHOME,
@@ -447,6 +447,18 @@ class _EncryptionAttempt:
         self.plaintext_fallback = False
 
 
+class OTAUnknownDeviceError(OTAError):
+    """The device's generic error; during a UDP upload it most likely got no data."""
+
+
+class OTADataNetworkError(OTANetworkError):
+    """A network failure in the data phase; the next attempt switches transport."""
+
+    def __init__(self, message: str, transport: Literal["tcp", "udp"]) -> None:
+        super().__init__(message)
+        self.transport = transport
+
+
 # Remove before 2027.3.0: only the fallback decision needs this distinction
 class OTAHandshakeNetworkError(OTANetworkError):
     """A transport failure inside the noise handshake; retrying encrypted may succeed."""
@@ -547,6 +559,8 @@ def check_error(data: list[int] | bytes, expect: int | list[int] | None) -> None
         )
     dat = data[0]
     error_msg = _ERROR_MESSAGES.get(dat)
+    if dat == RESPONSE_ERROR_UNKNOWN:
+        raise OTAUnknownDeviceError(error_msg)
     if error_msg is not None:
         raise OTAError(error_msg)
     if expect is None:
@@ -974,11 +988,33 @@ def _tcp_retransmits(sock: socket.socket) -> int | None:
     return struct.unpack_from(fmt, info, offset)[0]
 
 
+def _record_network_failure(
+    last_failed: dict[Any, Literal["tcp", "udp"]], sa: Any, err: OTANetworkError
+) -> None:
+    """Note the transport that failed, so the next attempt to sa uses the other."""
+    if isinstance(err, OTADataNetworkError):
+        last_failed[sa] = err.transport
+    else:
+        # Before the data phase only the link looks lossy; a UDP failure
+        # already recorded still means TCP comes next
+        last_failed.setdefault(sa, "tcp")
+
+
 def _loss_reason(
-    tcp_sock: socket.socket, slowest_exchange: float, prefer_udp: bool
+    tcp_sock: socket.socket,
+    slowest_exchange: float,
+    last_failed: Literal["tcp", "udp"] | None,
 ) -> str | None:
-    """Why the link looks lossy, so the data phase should use UDP; None if clean."""
-    if prefer_udp:
+    """Why the data phase should use UDP; None keeps it on TCP.
+
+    After a failed attempt the next one switches transport; the first attempt
+    (last_failed None) measures the link instead.
+    """
+    if last_failed == "udp":
+        # The probe can pass on a link that drops full size datagrams
+        _LOGGER.info("UDP failed on the last attempt, trying TCP")
+        return None
+    if last_failed == "tcp":
         return "an earlier attempt failed"
     if slowest_exchange > UDP_SLOW_EXCHANGE:
         return f"a handshake reply took {slowest_exchange:.1f}s"
@@ -999,7 +1035,7 @@ def _start_udp(
     )
     token = receive_exactly(sock, 4, "UDP token", None, decode=False)
     if loss_reason is None:
-        _LOGGER.debug("Link looks clean, staying on TCP")
+        _LOGGER.debug("Staying on TCP")
         return None
     _LOGGER.info("Link is lossy (%s), trying UDP", loss_reason)
     if token == bytes(4):
@@ -1138,7 +1174,7 @@ def perform_ota(
     plaintext_fallback: bool = False,
     allow_plaintext_upload: bool = False,
     on_upload_start: Callable[[], None] | None = None,
-    prefer_udp: bool = False,
+    last_failed: Literal["tcp", "udp"] | None = None,
 ) -> None:
     # Validate up front; an out-of-range value would only surface as a
     # ValueError deep inside send_check, bypassing OTAError handling
@@ -1262,7 +1298,7 @@ def perform_ota(
     # Still under SETUP_TIMEOUT, which the device's commit wait is sized for
     if extended_proto and features & SERVER_FEATURE_SUPPORTS_UDP:
         udp = _start_udp(
-            sock, tcp_sock, _loss_reason(tcp_sock, slowest_exchange, prefer_udp)
+            sock, tcp_sock, _loss_reason(tcp_sock, slowest_exchange, last_failed)
         )
         if udp is not None:
             # The device drops TCP once it hears the committed channel
@@ -1374,7 +1410,11 @@ def perform_ota(
         commit_start = time.perf_counter()
         try:
             receive_exactly(sock, 1, "update receive result", RESPONSE_RECEIVE_OK)
-            receive_exactly(sock, 1, "update end result", RESPONSE_UPDATE_END_OK)
+            try:
+                receive_exactly(sock, 1, "update end result", RESPONSE_UPDATE_END_OK)
+            except OTAUnknownDeviceError as err:
+                # All data arrived, so this is the device failing, not the link
+                raise OTAError(str(err)) from err
         except OTANetworkError as err:
             raise _committed_error(err) from err
         commit_duration = time.perf_counter() - commit_start
@@ -1402,6 +1442,16 @@ def perform_ota(
             # Our end acknowledgement also tells the device we have its
             # responses, ending its wait before it reboots
             udp.flush(2.0)
+    except OTANetworkError as err:
+        raise OTADataNetworkError(str(err), "tcp" if udp is None else "udp") from err
+    except OTAUnknownDeviceError as err:
+        if udp is None:
+            raise
+        # The device answers a read that failed or timed out, or a broken
+        # compressed stream, with this error; over UDP most likely no data arrived
+        raise OTADataNetworkError(
+            f"{err} during a UDP upload (most likely the data did not arrive)", "udp"
+        ) from err
     finally:
         if udp is not None:
             udp.close()
@@ -1601,8 +1651,10 @@ def run_ota_impl_(
             on_upload_start()
             on_upload_start = None  # once per upload, whatever the retries do
 
-    # A network failure means a lossy link, so later attempts send data over UDP
-    prefer_udp = False
+    # A network failure means a lossy link, so the next attempt to that address
+    # sends data over UDP; after a failure over UDP it tries TCP, alternating while
+    # either may work. Kept per address, since attempts also cycle through them
+    last_failed: dict[Any, Literal["tcp", "udp"]] = {}
     while attempt < total_attempts:
         af, socktype, _, _, sa = res[attempt % len(res)]
         if not reconnect and (reached_device or attempt >= len(res)):
@@ -1643,7 +1695,7 @@ def run_ota_impl_(
                     encryption.plaintext_fallback,
                     allow_plaintext_upload=allow_plaintext_upload,
                     on_upload_start=upload_started,
-                    prefer_udp=prefer_udp,
+                    last_failed=last_failed.get(sa),
                 )
             except OTAKeyRejected as err:
                 # The device sent a reject and closed on its own, so reconnect
@@ -1663,7 +1715,7 @@ def run_ota_impl_(
                 raise
             except OTAHandshakeNetworkError as err:
                 last_error = str(err)
-                prefer_udp = True
+                _record_network_failure(last_failed, sa, err)
                 if encryption.handshake_fault_falls_back():
                     encryption.downgrade(last_error)
                     continue
@@ -1673,7 +1725,7 @@ def run_ota_impl_(
             except OTANetworkError as err:
                 # Transient network failure; retry
                 last_error = str(err)
-                prefer_udp = True
+                _record_network_failure(last_failed, sa, err)
                 _LOGGER.warning("%s", last_error)
                 attempt += 1
                 continue

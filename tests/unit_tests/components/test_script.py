@@ -99,7 +99,7 @@ def test_bare_script_stop_in_single_script_mapping() -> None:
 
 
 @pytest.mark.asyncio
-async def test_on_stop_builds_stop_trigger_automation() -> None:
+async def test_on_stop_sets_stop_callback() -> None:
     stop_conf = {CONF_THEN: []}
     config = [
         {
@@ -118,11 +118,16 @@ async def test_on_stop_builds_stop_trigger_automation() -> None:
     ]
     with (
         patch("esphome.codegen.new_Pvariable") as new_pvariable,
-        patch("esphome.codegen.add"),
+        patch("esphome.codegen.add") as add,
         patch("esphome.codegen.add_define") as add_define,
         patch(
             "esphome.automation.build_automation", new_callable=AsyncMock
         ) as build_automation,
+        patch(
+            "esphome.automation.build_trigger_callback",
+            new_callable=AsyncMock,
+            return_value=MockObj("stop_fn"),
+        ) as build_trigger_callback,
     ):
         new_pvariable.side_effect = lambda id_, *args: MockObj(id_.id, "->")
         await to_code(config)
@@ -133,8 +138,11 @@ async def test_on_stop_builds_stop_trigger_automation() -> None:
         (str(c.args[0]), *c.args[1:]) for c in build_automation.await_args_list
     ] == [
         ("my_script", [], config[0]),
-        ("my_script->get_stop_trigger()", [], stop_conf),
         ("other_script", [], config[1]),
+    ]
+    build_trigger_callback.assert_awaited_once_with([], stop_conf, params=[])
+    assert "my_script->set_on_stop(stop_fn)" in [
+        str(c.args[0]) for c in add.call_args_list
     ]
 
 

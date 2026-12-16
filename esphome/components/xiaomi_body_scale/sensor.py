@@ -71,11 +71,11 @@ async def to_code(config: ConfigType) -> None:
         config, config[CONF_MAC_ADDRESS].as_hex, config[CONF_BINDKEY]
     )
 
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_WEIGHT, var.set_weight_sensor)
-    await sensors(CONF_IMPEDANCE_LOW, var.set_impedance_low_sensor)
-    await sensors(CONF_IMPEDANCE_HIGH, var.set_impedance_high_sensor)
-    await sensors(CONF_HEART_RATE, var.set_heart_rate_sensor)
-    await sensors(CONF_PROFILE_ID, var.set_profile_id_sensor)
-    binary_sensors = binary_sensor.sub_binary_sensors(config)
-    await binary_sensors(CONF_STABILIZED, var.set_stabilized_binary_sensor)
+    await sensor.sub_sensors(config, hub=var).each(
+        CONF_WEIGHT,
+        CONF_IMPEDANCE_LOW,
+        CONF_IMPEDANCE_HIGH,
+        CONF_HEART_RATE,
+        CONF_PROFILE_ID,
+    )
+    await binary_sensor.sub_binary_sensors(config, hub=var)(CONF_STABILIZED)
