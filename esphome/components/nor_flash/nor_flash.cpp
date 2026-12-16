@@ -24,7 +24,7 @@ static constexpr uint8_t STATUS_BUSY = 0x01;
 static constexpr uint8_t STATUS_PROTECT_MASK = 0x3C;
 
 static constexpr uint32_t SECTOR_SIZE = 4096;
-static constexpr uint32_t PAGE_SIZE = 256;
+static constexpr uint32_t PROGRAM_PAGE_SIZE = 256;
 // Three address bytes reach 16 MiB
 static constexpr uint8_t MAX_CAPACITY_CODE = 24;
 static constexpr uint8_t MIN_CAPACITY_CODE = 16;
@@ -176,7 +176,7 @@ storage::StorageError NorFlash::device_program(uint32_t block, uint32_t offset, 
     if (auto err = this->finish_write_(); err != storage::StorageError::STORAGE_ERROR_NONE)
       return err;
     // A page program wraps at the end of its page
-    const uint32_t chunk = std::min(len, PAGE_SIZE - address % PAGE_SIZE);
+    const uint32_t chunk = std::min(len, PROGRAM_PAGE_SIZE - address % PROGRAM_PAGE_SIZE);
     this->command_(CMD_WRITE_ENABLE);
     this->enable();
     this->command_addr_(CMD_PAGE_PROGRAM, address);
