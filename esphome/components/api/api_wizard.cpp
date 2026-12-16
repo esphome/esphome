@@ -78,11 +78,9 @@ const char *wizard_set_input(const WizardInputSetRequest &msg) {
 }
 #endif  // USE_API_WIZARD_INPUTS
 
-void APIConnection::on_device_wizard_request() {
-  DeviceWizardResponse resp;
+void APIConnection::on_device_wizard_request(DeviceWizardResponse &resp) {
   resp.data = API_WIZARD_DATA;
   resp.data_len = API_WIZARD_DATA_SIZE;
-  this->send_or_fatal_(resp);
 }
 
 #ifdef USE_API_WIZARD_INPUTS

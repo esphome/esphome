@@ -1,8 +1,6 @@
 #ifdef USE_HOST
 #include <gtest/gtest.h>
 
-#include <arpa/inet.h>
-#include <netinet/in.h>
 #include <poll.h>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -21,6 +19,8 @@
 #include "esphome/components/api/api_wizard.h"
 #include "esphome/components/api/custom_api_device.h"
 #include "esphome/components/socket/socket.h"
+
+#include "common.h"
 
 namespace esphome::api::testing {
 
@@ -97,21 +97,8 @@ class HomeAssistantStatesTest : public ::testing::Test {
 
   // A plaintext connection over loopback TCP; the test reads what it sends from peer_fd_
   void connect_() {
-    int listen_fd = ::socket(AF_INET, SOCK_STREAM, 0);
-    ASSERT_GE(listen_fd, 0);
-    sockaddr_in addr{};
-    addr.sin_family = AF_INET;
-    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    socklen_t len = sizeof(addr);
-    ASSERT_EQ(::bind(listen_fd, reinterpret_cast<sockaddr *>(&addr), len), 0);
-    ASSERT_EQ(::listen(listen_fd, 1), 0);
-    ASSERT_EQ(::getsockname(listen_fd, reinterpret_cast<sockaddr *>(&addr), &len), 0);
-    this->peer_fd_ = ::socket(AF_INET, SOCK_STREAM, 0);
-    ASSERT_GE(this->peer_fd_, 0);
-    ASSERT_EQ(::connect(this->peer_fd_, reinterpret_cast<sockaddr *>(&addr), len), 0);
-    int device_fd = ::accept(listen_fd, nullptr, nullptr);
-    ::close(listen_fd);
-    ASSERT_GE(device_fd, 0);
+    int device_fd = -1;
+    ASSERT_NO_FATAL_FAILURE(open_loopback_pair(device_fd, this->peer_fd_));
     this->connection_ =
         std::make_unique<APIConnection>(std::make_unique<socket::Socket>(device_fd), this->server_.get());
     this->connection_->start();

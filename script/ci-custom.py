@@ -1486,9 +1486,8 @@ def lint_no_std_bind(fname, match):
 )
 def lint_no_std_nothrow(fname, match):
     return (
-        f"{highlight('new (std::nothrow)')} aborts on ESP-IDF when the allocation fails, exceptions are disabled "
-        f"there, so it never returns nullptr.\n"
-        f"Please use {highlight('RAMAllocator')} from esphome/core/helpers.h, which does.\n"
+        f"Use {highlight('RAMAllocator')} from esphome/core/helpers.h instead of {highlight('new (std::nothrow)')}; "
+        f"it returns nullptr on failure on every platform and can choose PSRAM or internal RAM.\n"
         f"  Before: {highlight('auto *buf = new (std::nothrow) uint8_t[n];')}\n"
         f"  After:  {highlight('auto buf = RAMAllocator<uint8_t>().make_unique_array_for_overwrite(n);')}\n"
         f"For one object use {highlight('RAMAllocator<T>().make_unique(args...)')}; both return empty on failure.\n"
@@ -1802,6 +1801,7 @@ def lint_log_direct_call_format_in_flash(
     "ESP_LOG",
     include=["*.h", "*.tcc"],
     exclude=[
+        "esphome/components/api/api_frame_helper_impl.h",
         "esphome/components/binary_sensor/binary_sensor.h",
         "esphome/components/button/button.h",
         "esphome/components/climate/climate.h",
