@@ -21,7 +21,6 @@ class TuyaLowPowerSession {
   bool synchronized() const { return this->synced_; }
   bool faulted() const { return this->fault_; }
   bool busy() const { return this->status_pending_ || this->write_pending_; }
-  bool write_pending() const { return this->write_pending_; }
   bool ready() const { return this->product_ && this->synced_ && !this->fault_ && !this->busy(); }
   /// No report within QUIET_MS: a report series the MCU started on its own is over.
   bool quiet(uint32_t now) const { return now - this->last_report_ms_ >= QUIET_MS; }
@@ -88,10 +87,8 @@ class TuyaLowPowerSession {
 
   /// No answer to a command: the state is unknown until the next full status.
   void command_timeout() {
-    this->synced_ = false;
+    this->reset_status();
     this->fault_ = true;
-    this->status_pending_ = false;
-    this->write_pending_ = false;
   }
 
  protected:

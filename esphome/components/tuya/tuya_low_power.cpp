@@ -396,11 +396,10 @@ void TuyaLowPowerUART::send_low_power_time_(uint8_t command) {
     }
   }
 #endif
-  if (payload[0] == 0) {
+  if (payload[0] == 0)
     ESP_LOGW(LP_TAG, "MCU asked for the time before it was known");
-  } else {
+  else
     ESP_LOGD(LP_TAG, "Sending local time to the MCU (CMD%02X)", command);
-  }
   this->send_low_power_direct_(command, payload.data(), payload.size());
 }
 
@@ -555,13 +554,10 @@ void TuyaLowPowerUART::handle_low_power_command_(uint8_t command, uint8_t versio
       this->parse_datapoints_(data, len);
       return;
     }
-    case 0x06:  // Local time query
-      if (len == 0)
-        this->send_low_power_time_(0x06);
-      return;
-    case 0x1C:  // Local time query of a version-3 MCU
-      if (this->lp_v3_ && len == 0)
-        this->send_low_power_time_(0x1C);
+    case 0x06:  // Local time query (version 3: CMD1C)
+    case 0x1C:
+      if (len == 0 && (command == 0x06 || this->lp_v3_))
+        this->send_low_power_time_(command);
       return;
     case 0x09:  // Write ACK; the new value is only confirmed by the following report.
       if (len == 0)
