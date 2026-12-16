@@ -76,6 +76,13 @@ ESPHOME_LOG_TAG(TAG, "web_server_idf");
 static constexpr size_t RECV_CHUNK_SIZE = 1460;
 static constexpr size_t YIELD_INTERVAL_BYTES = 16 * 1024;  // Yield every 16KB to prevent watchdog
 
+// Answers a failed httpd_req_recv(): 408 on a timeout, 400 on a closed connection or socket error.
+static esp_err_t send_recv_error(httpd_req_t *r, int recv_len) {
+  const bool timeout = recv_len == HTTPD_SOCK_ERR_TIMEOUT;
+  httpd_resp_send_err(r, timeout ? HTTPD_408_REQ_TIMEOUT : HTTPD_400_BAD_REQUEST, nullptr);
+  return timeout ? ESP_ERR_TIMEOUT : ESP_FAIL;
+}
+
 // Global instance to avoid guard variable (saves 8 bytes)
 // This is initialized at program startup before any threads
 namespace {
@@ -421,14 +428,12 @@ esp_err_t AsyncWebServer::request_post_handler(httpd_req_t *r) {
   std::string post_query;
   if (r->content_len > 0) {
     post_query.resize(r->content_len);
-    const int ret = httpd_req_recv(r, &post_query[0], r->content_len + 1);
-    if (ret <= 0) {  // 0 return value indicates connection closed
-      if (ret == HTTPD_SOCK_ERR_TIMEOUT) {
-        httpd_resp_send_err(r, HTTPD_408_REQ_TIMEOUT, nullptr);
-        return ESP_ERR_TIMEOUT;
-      }
-      httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, nullptr);
-      return ESP_FAIL;
+    // A successful read may return only part of the form.
+    for (size_t offset = 0; offset < post_query.size();) {
+      const int recv_len = httpd_req_recv(r, post_query.data() + offset, post_query.size() - offset);
+      if (recv_len <= 0)
+        return send_recv_error(r, recv_len);
+      offset += recv_len;
     }
   }
 
@@ -484,11 +489,8 @@ esp_err_t AsyncWebServer::handle_raw_body_(httpd_req_t *r, const char *content_t
     for (size_t index = 0; index < total;) {
       int recv_len = httpd_req_recv(r, buffer.get(), std::min(total - index, RECV_CHUNK_SIZE));
 
-      if (recv_len <= 0) {
-        httpd_resp_send_err(r, recv_len == HTTPD_SOCK_ERR_TIMEOUT ? HTTPD_408_REQ_TIMEOUT : HTTPD_400_BAD_REQUEST,
-                            nullptr);
-        return recv_len == HTTPD_SOCK_ERR_TIMEOUT ? ESP_ERR_TIMEOUT : ESP_FAIL;
-      }
+      if (recv_len <= 0)
+        return send_recv_error(r, recv_len);
 
       handler->handleBody(&req, reinterpret_cast<uint8_t *>(buffer.get()), recv_len, index, total);
       index += recv_len;
@@ -1200,11 +1202,8 @@ esp_err_t AsyncWebServer::handle_multipart_upload_(httpd_req_t *r, const char *c
   for (size_t remaining = r->content_len; remaining > 0;) {
     int recv_len = httpd_req_recv(r, buffer.get(), std::min(remaining, RECV_CHUNK_SIZE));
 
-    if (recv_len <= 0) {
-      httpd_resp_send_err(r, recv_len == HTTPD_SOCK_ERR_TIMEOUT ? HTTPD_408_REQ_TIMEOUT : HTTPD_400_BAD_REQUEST,
-                          nullptr);
-      return recv_len == HTTPD_SOCK_ERR_TIMEOUT ? ESP_ERR_TIMEOUT : ESP_FAIL;
-    }
+    if (recv_len <= 0)
+      return send_recv_error(r, recv_len);
 
     if (reader->parse(buffer.get(), recv_len) != static_cast<size_t>(recv_len)) {
       ESP_LOGW(TAG, "Multipart parser error");
