@@ -39,6 +39,7 @@ class AppSetupState : public Application {
     components.clear();
     components.push_back(&component);
     App.setup();
+    App.scheduler.cancel_timeout(&App);  // the freelist trim setup() schedules, so other tests see an idle scheduler
     components = saved;
   }
   static void clear() {
@@ -533,6 +534,28 @@ TEST_P(WordRecords, KeepTheFormatOfOlderFirmware) {
   EXPECT_TRUE(storage.save(relay, uint32_t{7}));
   const std::array<uint32_t, 2> expected{7, RELAY ^ ((UINT32_C(7) * UINT32_C(2654435769)) >> 1)};
   EXPECT_EQ(memcmp(storage.live() + relay.offset, expected.data(), sizeof(expected)), 0);
+}
+
+TEST_P(WordRecords, OverlappingMoveRetiresTheOldRecord) {
+  // A record moved from 8 to 0 overlaps its old slot; the old check past the new record must be retired, or a
+  // later layout that puts the value back at 8 loads the stale record left in the old slot
+  using Pair = std::array<uint32_t, 2>;
+  const Slot first{0x3303, 8, 8};
+  const Slot moved{0x3303, 0, 8};
+  Storage storage(GetParam());
+  storage.finish_setup();
+  storage.save(first, Pair{0, 216727862});
+  storage.sync();
+  storage.reboot();
+  Pair value{};
+  EXPECT_TRUE(storage.load(moved, &value));
+  EXPECT_EQ(value, (Pair{0, 216727862}));
+  storage.finish_setup();
+  storage.save(moved, Pair{216727862, 0});
+  storage.sync();
+  storage.reboot();
+  EXPECT_TRUE(storage.load(first, &value));
+  EXPECT_EQ(value, (Pair{216727862, 0}));
 }
 
 INSTANTIATE_TEST_SUITE_P(Storage, WordRecords, ::testing::Values(Kind::RTC, Kind::FLASH, Kind::ESP8266_RTC));

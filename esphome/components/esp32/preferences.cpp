@@ -142,10 +142,11 @@ struct RtcStore {
   static constexpr size_t STEP = 4;
   static constexpr size_t MAX_RECORD = sizeof(s_rtc_storage);
   size_t size() const { return sizeof(s_rtc_storage); }
-  // No search after a power-on or brownout (garbage) or a deep sleep wake (same firmware)
+  // No search after a power-on or brownout (garbage). A deep sleep wake keeps RTC memory and can run new firmware
+  // (ota.on_end can enter deep sleep), so it is searched like a reset.
   bool kept() const {
     const esp_reset_reason_t reason = esp_reset_reason();
-    return reason != ESP_RST_POWERON && reason != ESP_RST_BROWNOUT && reason != ESP_RST_DEEPSLEEP;
+    return reason != ESP_RST_POWERON && reason != ESP_RST_BROWNOUT;
   }
   bool read(size_t at, uint8_t *dest, size_t n) const {
     memcpy(dest, reinterpret_cast<const uint8_t *>(s_rtc_storage) + at, n);

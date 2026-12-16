@@ -130,8 +130,9 @@ static bool load_from_rtc(size_t offset, uint32_t *data, size_t len) {
 static constexpr size_t PREF_MAX_BUFFER_WORDS =
     ESP8266_FLASH_STORAGE_SIZE > RTC_NORMAL_REGION_WORDS ? ESP8266_FLASH_STORAGE_SIZE : RTC_NORMAL_REGION_WORDS;
 
-// No search after a power-on (garbage) or a deep sleep wake (same firmware)
-static bool rtc_kept() { return resetInfo.reason != REASON_DEFAULT_RST && resetInfo.reason != REASON_DEEP_SLEEP_AWAKE; }
+// No search after a power-on (garbage). A deep sleep wake keeps RTC memory and can run new firmware (ota.on_end can
+// enter deep sleep), so it is searched like a reset.
+static bool rtc_kept() { return resetInfo.reason != REASON_DEFAULT_RST; }
 
 // The snapshot holds the flash sector, then RTC memory when kept
 static constexpr size_t FLASH_BYTES = ESP8266_FLASH_STORAGE_SIZE * 4;

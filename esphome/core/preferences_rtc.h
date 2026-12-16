@@ -134,14 +134,14 @@ bool rtc_pref_load(const Store &store, size_t own, uint32_t seed, size_t size, u
         continue;
       if (rtc_pref_safe_mode())
         return true;
-      // Retire the old copy unless the slots overlap or another value has written there
+      // Retire the old copy unless its check lies inside the new record or another value has written there
       uint32_t check;
       memcpy(&check, record + size, sizeof(check));
       uint32_t live;
       // `own` missed, so the move replaces something else
       if (!App.is_setup_complete())
         store.snapshot(true);
-      if (store.write(own, record, total) && (at + total <= own || own + total <= at) &&
+      if (store.write(own, record, total) && (at + total <= own || at + size >= own + total) &&
           store.read(at + size, reinterpret_cast<uint8_t *>(&live), sizeof(live)) && live == check) {
         check = ~check;
         store.write(at + size, reinterpret_cast<const uint8_t *>(&check), sizeof(check));
