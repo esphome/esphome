@@ -714,6 +714,44 @@ void SchTest::soak_step_() {
   }
 }
 
+// idle_mode 1: the destructor runs when the timer that held the capture has run and is recycled;
+// idle_mode 2: when the timer is cancelled from loop(). Either way it schedules a 2 s timer and logs its lateness.
+struct IdleResched {
+  explicit IdleResched(SchTest *c) : comp(c) {}
+  ~IdleResched() { this->comp->idle_resched(); }
+  SchTest *comp;
+};
+
+void SchTest::idle_resched() {
+  const uint32_t t = millis();
+  if (this->idle_mode_ == 2) {
+    ESP_LOGI(TAG, "IDLE destructor ran %u ms after the cancel", (unsigned) (t - this->idle_t_));
+  }
+  this->idle_t_ = t;
+  this->set_timeout("idle2s", 2000, [this]() {
+    ESP_LOGI(TAG, "IDLE mode=%u n=%u late_ms=%d", (unsigned) this->idle_mode_, (unsigned) this->idle_n_,
+             (int) (millis() - this->idle_t_) - 2000);
+    if (++this->idle_n_ < 10) {
+      this->idle_trigger_();
+    } else {
+      ESP_LOGI(TAG, "IDLEDONE");
+    }
+  });
+}
+
+void SchTest::idle_trigger_() {
+  if (this->idle_mode_ == 2) {
+    this->set_timeout("idletrig", 700, [this]() {
+      // longer than the loop interval, so loop() cancels it before it can run
+      this->set_timeout("idlecv", this->idle_loop_ms_ + 10000,
+                        [this, sp = std::make_shared<IdleResched>(this)]() { this->case_bad_++; });
+      this->idle_cancel_pending_ = true;  // cancelled from loop(), outside the scheduler pass
+    });
+    return;
+  }
+  this->set_timeout("idletrig", 700, [sp = std::make_shared<IdleResched>(this)]() {});
+}
+
 void SchTest::loop() {
   const uint32_t now = App.get_loop_component_start_time();
   this->loops_++;
@@ -721,10 +759,25 @@ void SchTest::loop() {
     this->rx_check_(this->rx_case_);
     this->rx_busy_ = false;
   }
+  if (this->idle_cancel_pending_) {
+    this->idle_cancel_pending_ = false;
+    this->idle_t_ = millis();
+    this->cancel_timeout("idlecv");
+  }
   // host millis() counts from the machine's boot, so time from setup()
   const uint32_t up = now - this->setup_ms_;
   switch (this->phase_) {
     case 0:
+      if (this->idle_loop_ms_ != 0) {
+        if (up >= 8000) {
+          ESP_LOGI(TAG, "IDLE start loop_interval=%u mode=%u", (unsigned) this->idle_loop_ms_,
+                   (unsigned) this->idle_mode_);
+          App.set_loop_interval(this->idle_loop_ms_);
+          this->idle_trigger_();
+          this->phase_ = 99;  // no phase runs after this
+        }
+        break;
+      }
       if (up + 3000 >= this->start_ms_) {
         for (int i = 0; i < 12; i++)
           App.scheduler.set_timeout(this, static_cast<const char *>(nullptr), 1, [this]() { this->bench_cnt_++; });

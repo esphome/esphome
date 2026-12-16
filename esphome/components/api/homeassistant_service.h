@@ -152,12 +152,17 @@ template<typename... Ts> class HomeAssistantServiceCallAction final : public Act
 #ifdef USE_API_HOMEASSISTANT_ACTION_RESPONSES_JSON
   template<typename T> void set_response_template(T response_template) { this->response_template_ = response_template; }
 
-  void set_wants_response() { this->wants_response_ = true; }
-
-  Trigger<JsonObjectConst, Ts...> *get_success_trigger_with_response() { return &this->success_trigger_with_response_; }
+  /// Also asks Home Assistant for the response data
+  void set_on_success_with_response(void (*callback)(const JsonObjectConst &, const Ts &...)) {
+    this->on_success_with_response_ = callback;
+  }
 #endif
-  Trigger<Ts...> *get_success_trigger() { return &this->success_trigger_; }
-  Trigger<std::string, Ts...> *get_error_trigger() { return &this->error_trigger_; }
+#ifdef USE_API_HOMEASSISTANT_ACTION_RESPONSES_SUCCESS
+  void set_on_success(void (*callback)(const Ts &...)) { this->on_success_ = callback; }
+#endif
+#ifdef USE_API_HOMEASSISTANT_ACTION_RESPONSES_ERRORS
+  void set_on_error(void (*callback)(const std::string &, const Ts &...)) { this->on_error_ = callback; }
+#endif
 
   void play(const Ts &...x) override {
 #ifdef USE_API_HOMEASSISTANT_ACTION_RESPONSES_JSON
@@ -168,7 +173,7 @@ template<typename... Ts> class HomeAssistantServiceCallAction final : public Act
     auto prepare = [&](HomeassistantActionRequest &resp) {
       resp.call_id = call_id;
 #ifdef USE_API_HOMEASSISTANT_ACTION_RESPONSES_JSON
-      if (this->wants_response_) {
+      if (this->on_success_with_response_ != nullptr) {
         resp.wants_response = true;
         // Set response template if provided
         if (this->response_template_.has_value()) {
@@ -191,16 +196,21 @@ template<typename... Ts> class HomeAssistantServiceCallAction final : public Act
               [this, &response](auto &&...args) {
                 if (response.is_success()) {
 #ifdef USE_API_HOMEASSISTANT_ACTION_RESPONSES_JSON
-                  if (this->wants_response_) {
-                    this->success_trigger_with_response_.trigger(response.get_json(), args...);
-                  } else
-#endif
-                  {
-                    this->success_trigger_.trigger(args...);
+                  if (this->on_success_with_response_ != nullptr) {
+                    this->on_success_with_response_(response.get_json(), args...);
+                    return;
                   }
-                } else {
-                  this->error_trigger_.trigger(response.get_error_message(), args...);
+#endif
+#ifdef USE_API_HOMEASSISTANT_ACTION_RESPONSES_SUCCESS
+                  if (this->on_success_ != nullptr)
+                    this->on_success_(args...);
+#endif
+                  return;
                 }
+#ifdef USE_API_HOMEASSISTANT_ACTION_RESPONSES_ERRORS
+                if (this->on_error_ != nullptr)
+                  this->on_error_(response.get_error_message(), args...);
+#endif
               },
               captured_args);
         });
@@ -213,12 +223,15 @@ template<typename... Ts> class HomeAssistantServiceCallAction final : public Act
   uint8_t data_template_count_;
   uint8_t variables_count_;
 #ifdef USE_API_HOMEASSISTANT_ACTION_RESPONSES_JSON
-  bool wants_response_{false};
   TemplatableValue<std::string, Ts...> response_template_{};
-  Trigger<JsonObjectConst, Ts...> success_trigger_with_response_;
+  void (*on_success_with_response_)(const JsonObjectConst &, const Ts &...){nullptr};
 #endif  // USE_API_HOMEASSISTANT_ACTION_RESPONSES_JSON
-  Trigger<Ts...> success_trigger_;
-  Trigger<std::string, Ts...> error_trigger_;
+#ifdef USE_API_HOMEASSISTANT_ACTION_RESPONSES_SUCCESS
+  void (*on_success_)(const Ts &...){nullptr};
+#endif
+#ifdef USE_API_HOMEASSISTANT_ACTION_RESPONSES_ERRORS
+  void (*on_error_)(const std::string &, const Ts &...){nullptr};
+#endif
 };
 #endif  // USE_API_HOMEASSISTANT_ACTION_RESPONSES
 
