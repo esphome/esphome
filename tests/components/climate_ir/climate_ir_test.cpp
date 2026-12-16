@@ -89,30 +89,30 @@ class ClimateIRFanModeTest : public ::testing::Test {
   void SetUp() override {
     if (global_preferences != nullptr)
       global_preferences->reset();
-    this->climate.set_supported_custom_fan_modes({TURBO});
-    static_cast<Component &>(this->climate).setup();
+    this->climate_.set_supported_custom_fan_modes({TURBO});
+    static_cast<Component &>(this->climate_).setup();
   }
 
-  TestClimateIR climate{false, false, {climate::CLIMATE_FAN_LOW, climate::CLIMATE_FAN_HIGH}};
+  TestClimateIR climate_{false, false, {climate::CLIMATE_FAN_LOW, climate::CLIMATE_FAN_HIGH}};
 };
 
 TEST_F(ClimateIRFanModeTest, CustomFanModeIsStored) {
-  this->climate.make_call().set_fan_mode(TURBO).perform();
-  EXPECT_EQ(this->climate.get_custom_fan_mode(), TURBO);
-  EXPECT_FALSE(this->climate.fan_mode.has_value());
+  this->climate_.make_call().set_fan_mode(TURBO).perform();
+  EXPECT_EQ(this->climate_.get_custom_fan_mode(), TURBO);
+  EXPECT_FALSE(this->climate_.fan_mode.has_value());
 }
 
 TEST_F(ClimateIRFanModeTest, StandardFanModeClearsCustomFanMode) {
-  this->climate.make_call().set_fan_mode(TURBO).perform();
-  this->climate.make_call().set_fan_mode(climate::CLIMATE_FAN_LOW).perform();
-  EXPECT_FALSE(this->climate.has_custom_fan_mode());
-  EXPECT_EQ(this->climate.fan_mode, climate::CLIMATE_FAN_LOW);
+  this->climate_.make_call().set_fan_mode(TURBO).perform();
+  this->climate_.make_call().set_fan_mode(climate::CLIMATE_FAN_LOW).perform();
+  EXPECT_FALSE(this->climate_.has_custom_fan_mode());
+  EXPECT_EQ(this->climate_.fan_mode, climate::CLIMATE_FAN_LOW);
 }
 
 TEST_F(ClimateIRFanModeTest, CallWithoutFanModeKeepsCustomFanMode) {
-  this->climate.make_call().set_fan_mode(TURBO).perform();
-  this->climate.make_call().set_mode(climate::CLIMATE_MODE_COOL).perform();
-  EXPECT_EQ(this->climate.get_custom_fan_mode(), TURBO);
+  this->climate_.make_call().set_fan_mode(TURBO).perform();
+  this->climate_.make_call().set_mode(climate::CLIMATE_MODE_COOL).perform();
+  EXPECT_EQ(this->climate_.get_custom_fan_mode(), TURBO);
 }
 
 }  // namespace esphome::climate_ir::testing
