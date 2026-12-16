@@ -414,13 +414,21 @@ def _defines() -> set[str]:
 
 @pytest.mark.parametrize(
     ("platform", "valid"),
-    [("esp32", True), ("esp8266", True), ("nrf52", False), ("ln882x", False)],
+    [
+        ("esp32", True),
+        ("esp8266", True),
+        ("rp2", True),
+        ("nrf52", False),
+        ("ln882x", False),
+        ("bk72xx", False),
+        ("rtl87xx", False),
+    ],
 )
 def test_ota_platforms(
     platform: str, valid: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Only where the OTA backend factory has a backend (nRF52 / Zephyr: none, the firmware wouldn't link), and not
-    where a reset installs an unchecked image (LN882x)."""
+    where a reset installs an unchecked image (the LibreTiny platforms)."""
     from esphome.components.canopen import ota as canopen_ota
 
     monkeypatch.setattr(type(CORE), "target_platform", property(lambda _: platform))
