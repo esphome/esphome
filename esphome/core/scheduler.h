@@ -374,9 +374,22 @@ class Scheduler {
   // IMPORTANT: Must not be inlined - called only for intervals, keeping it out of the hot path saves flash.
   uint32_t __attribute__((noinline)) calculate_interval_offset_(uint32_t delay);
 
+  // Logs recycles after the lock is released (defined in scheduler.cpp)
+  struct RecycleLog;
+
 #ifdef ESPHOME_DEBUG_SCHEDULER
-  // Helper for debug logging in set_timer_common_ - extracted to reduce code size
-  void debug_log_timer_(const SchedulerItem *item, uint32_t delay, uint64_t now);
+  // What set_timer_common_ records under the lock and logs once it is released (RP2's lock masks interrupts)
+  struct DebugTimerLog {
+    const LogString *source;  // nullptr for a defer() queue item, which gets no set_ line
+    uintptr_t static_name;    // the name's address for a STATIC_STRING name, else 0
+    size_t pool_size;         // before taking the item; 0 means a new one was allocated
+    char name[48];  // formatted under the lock: a name only has to outlive the item, which may be recycled by then
+  };
+  void debug_log_timer_(const DebugTimerLog &log, SchedulerItem::Type type, uint32_t delay, uint32_t offset);
+  // Logs the recycles recorded under the lock; call only after releasing it
+  void debug_log_recycled_();
+#else
+  void debug_log_recycled_() {}
 #endif /* ESPHOME_DEBUG_SCHEDULER */
 
 #ifndef ESPHOME_THREAD_SINGLE
@@ -551,10 +564,26 @@ class Scheduler {
 
 #ifdef ESPHOME_DEBUG_SCHEDULER
   size_t scheduler_item_pool_size_{0};
+  // Recycles not yet logged and the pool size after the last one. Only the main loop recycles, and it logs them
+  // after each locked region, so the pool grew by exactly the pending count.
+  size_t debug_recycled_pool_size_{0};
+  size_t debug_recycled_pending_{0};
   // Leak detection: tracks total live SchedulerItem allocations.
   // Invariant: debug_live_items_ == items_.size() + to_add_.size() + defer_queue_.size() + scheduler_item_pool_size_
   // Verified periodically in call() to catch leaks early.
   size_t debug_live_items_{0};
+
+  // Snapshot of items_ taken under the lock by the periodic dump in call(), logged after the lock is released
+  struct DumpEntry {
+    uint64_t next_execution;
+    uintptr_t name_key;
+    const LogString *type_str;
+    const LogString *source;
+    uint32_t interval;
+    NameType name_type;
+    bool cancelled;
+  };
+  std::vector<DumpEntry> debug_dump_entries_;
 
   // Verify the scheduler memory invariant: all allocated items are accounted for.
   // Returns true if no leak detected. Logs an error and asserts on failure.

@@ -10,6 +10,7 @@ import pytest
 from esphome.automation import (
     _COLLECTED_ACTION,
     ACTION_REGISTRY,
+    CONDITION_REGISTRY,
     CONF_CHOICE_ID,
     CONF_CHOOSE,
     IN_RANGE_CHECK,
@@ -58,6 +59,7 @@ from esphome.automation import (
     build_parent_callback_automation,
     build_trigger_automations,
     build_trigger_callback,
+    build_trigger_target,
     build_value_range_automation,
     call_user_lambda,
     choose_action_to_code,
@@ -2280,7 +2282,7 @@ def test_shadow_iteration_picks_first_unused_suffix() -> None:
 def _repeat_conf(id_: str, then: list[ConfigType]) -> ConfigType:
     return {
         "repeat": {CONF_COUNT: 2, CONF_THEN: then},
-        CONF_TYPE_ID: ID(id_, is_declaration=True, type=RepeatAction),
+        CONF_TYPE_ID: ID(id_, is_declaration=True, type=RepeatAction, is_manual=False),
     }
 
 
@@ -3223,6 +3225,129 @@ async def test_inline_while_checks_condition_and_stops() -> None:
     assert text.count("if (!esphome__running)") == 2
 
 
+@pytest.fixture
+def apply_condition_registry(apply_actions: None) -> Generator[None]:
+    """Register the apply conditions ``my.ready`` and ``my.level`` beside the built-in ones."""
+    conditions = Registry()
+    conditions.update(CONDITION_REGISTRY)
+    with patch("esphome.automation.CONDITION_REGISTRY", conditions):
+        register_apply_condition(
+            "my.ready", {cv.Required(CONF_ID): cv.use_id(cg.Component)}, "is_ready()"
+        )
+        register_apply_condition(
+            "my.level",
+            {
+                cv.Required(CONF_ID): cv.use_id(cg.Component),
+                cv.Required("level"): cv.templatable(cv.int_),
+            },
+            ApplyCall("level() == {}", (("level", cg.int_),)),
+        )
+        yield
+
+
+def _ready_condition(id_: str) -> ConfigType:
+    return {
+        "my.ready": {CONF_ID: COMPONENT_ID},
+        CONF_TYPE_ID: ID(
+            id_, is_declaration=True, type=ApplyCondition, is_manual=False
+        ),
+    }
+
+
+def _condition_group(type_: MockObj, *items: ConfigType) -> ConfigType:
+    key = "not" if type_ is NotCondition else "and"
+    return {
+        key: items[0] if type_ is NotCondition else list(items),
+        CONF_TYPE_ID: ID("grp", is_declaration=True, type=type_, is_manual=False),
+    }
+
+
+def _while_action(condition: ConfigType) -> ConfigType:
+    return {
+        "while": {CONF_CONDITION: condition, CONF_THEN: [_action("my.a", "act_a")]},
+        CONF_TYPE_ID: ID(
+            "act_w", is_declaration=True, type=WhileAction, is_manual=False
+        ),
+    }
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("apply_condition_registry")
+@pytest.mark.parametrize(
+    ("condition", "can_stop"),
+    [
+        pytest.param(lambda: _ready_condition("rdy"), False, id="apply"),
+        pytest.param(
+            lambda: _condition_group(
+                AndCondition, _ready_condition("rdy1"), _ready_condition("rdy2")
+            ),
+            False,
+            id="and_of_apply",
+        ),
+        pytest.param(
+            lambda: _condition_group(NotCondition, _ready_condition("rdy")),
+            False,
+            id="not_apply",
+        ),
+        pytest.param(_inline_condition, True, id="lambda"),
+        pytest.param(
+            lambda: {
+                "my.level": {CONF_ID: COMPONENT_ID, "level": Lambda("return 3;")},
+                CONF_TYPE_ID: ID(
+                    "lvl", is_declaration=True, type=ApplyCondition, is_manual=False
+                ),
+            },
+            True,
+            id="apply_with_lambda_value",
+        ),
+        pytest.param(
+            lambda: _condition_group(
+                AndCondition, _ready_condition("rdy"), _inline_condition()
+            ),
+            True,
+            id="and_with_lambda",
+        ),
+        pytest.param(
+            lambda: _condition_group(NotCondition, _inline_condition()),
+            True,
+            id="not_lambda",
+        ),
+    ],
+)
+@pytest.mark.parametrize(
+    ("build", "check_end"),
+    [
+        # The stop check between the two outer actions stays
+        pytest.param(
+            lambda c: [
+                _action("my.c", "act_c"),
+                _if_action(_action("my.a", "act_a"), condition=c),
+            ],
+            "if (esphome__condition) {",
+            id="if",
+        ),
+        # The stop check at the end of each pass stays
+        pytest.param(
+            lambda c: [_while_action(c)], "if (!esphome__condition)", id="while"
+        ),
+    ],
+)
+async def test_inline_stop_check_only_after_user_code(
+    condition: Callable[[], ConfigType],
+    can_stop: bool,
+    build: Callable[[ConfigType], list[ConfigType]],
+    check_end: str,
+) -> None:
+    """Only a condition that can run user code can stop the automation while it is checked."""
+    await build_action_list(build(condition()), TEMPLATE_ARG, [])
+
+    assert "Condition" not in CORE.cpp_main_section
+    text = CORE.cpp_global_section
+    after = text[text.index("const bool esphome__condition = ") :]
+    assert ("if (!esphome__running)" in after.split(check_end)[0]) is can_stop
+    assert text.count("if (!esphome__running)") == 1 + can_stop
+
+
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("apply_actions")
 async def test_inline_while_with_empty_body_keeps_its_object() -> None:
@@ -3635,6 +3760,93 @@ async def test_trigger_callback_unchanged_params_returns_action_function() -> No
 
     assert str(callback) == "esphome__act_a__fn"
     assert "esphome__auto__fn" not in CORE.cpp_global_section
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("apply_actions")
+@pytest.mark.parametrize(
+    "arg_type", [cg.bool_, cg.const_char_ptr], ids=["value", "pointer"]
+)
+async def test_trigger_target_all_inline_is_a_function(arg_type: MockObj) -> None:
+    """A target nothing stops is one plain function under ``trigger_target_call``, with no stop checks."""
+    conf = _automation_conf(_action("my.a", "act_a"), _action("my.b", "act_b"))
+
+    target = await build_trigger_target([(arg_type, "x")], conf)
+
+    assert (
+        str(target)
+        == f"TriggerTarget<{arg_type}>(trigger_target_call<esphome__act_a__fn, {arg_type}>)"
+    )
+    assert "Automation" not in CORE.cpp_main_section
+    assert "Action" not in CORE.cpp_main_section
+    assert (
+        f"static void esphome__act_a__fn(const std::remove_cvref_t<{arg_type}> & x) {{ "
+        "{ ::comp->do_a(); } { ::comp->do_b(); } }" in _squash(CORE.cpp_global_section)
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("apply_actions")
+@pytest.mark.parametrize(
+    ("then", "is_manual"),
+    [
+        ([_action("my.a", "act_a"), _delay("act_d")], False),
+        ([_action("my.a", "act_a")], True),
+    ],
+    ids=["delay", "manual_id"],
+)
+async def test_trigger_target_keeps_automation(
+    then: list[ConfigType], is_manual: bool
+) -> None:
+    """A deferring action or a hand-set id keeps the Automation, reached through ``trigger_target_automation``."""
+    conf = _automation_conf(*then, is_manual=is_manual)
+
+    target = await build_trigger_target([(cg.float_, "x")], conf)
+
+    assert (
+        str(target) == "TriggerTarget<float>(trigger_target_automation<(&auto), float>)"
+    )
+    assert "new(auto) Automation<float>();" in CORE.cpp_main_section
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("apply_actions")
+@pytest.mark.parametrize(
+    ("then", "adapter"),
+    [
+        (
+            [_action("my.a", "act_a"), _action("my.b", "act_b")],
+            "trigger_target_stoppable",
+        ),
+        ([_if_action(_action("my.a", "act_a"))], "trigger_target_stoppable"),
+        ([_while_action(_inline_condition())], "trigger_target_stoppable"),
+        (
+            [_repeat_conf("act_r", [_action("my.a", "act_a")])],
+            "trigger_target_stoppable",
+        ),
+        ([_action("my.a", "act_a")], "trigger_target_call"),
+        ([_action("my.a", "act_a"), _delay("act_d")], "trigger_target_automation"),
+    ],
+    ids=[
+        "two_steps",
+        "nested_if",
+        "nested_while",
+        "nested_repeat",
+        "single_step",
+        "delay",
+    ],
+)
+async def test_trigger_target_stoppable_stop_checks(
+    then: list[ConfigType], adapter: str
+) -> None:
+    """Only a run with a stop check takes the running reference; nested checks return from the body."""
+    target = await build_trigger_target([], _automation_conf(*then), stoppable=True)
+
+    assert str(target).startswith(f"TriggerTarget<>({adapter}<")
+    text = _squash(CORE.cpp_global_section)
+    stoppable = adapter == "trigger_target_stoppable"
+    assert ("(const uint8_t & esphome__running) {" in text) is stoppable
+    assert ("if (!esphome__running) return;" in text) is stoppable
 
 
 @pytest.fixture

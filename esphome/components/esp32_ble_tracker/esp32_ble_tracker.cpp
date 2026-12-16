@@ -6,6 +6,7 @@
 #include "esphome/core/hal.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
+#include "esphome/core/progmem.h"
 
 #ifndef CONFIG_BT_CONTROLLER_DISABLED
 #include <esp_bt.h>
@@ -23,7 +24,7 @@
 #endif
 
 #ifdef USE_ESP32_BLE_SOFTWARE_COEXISTENCE
-#include <esp_coexist.h>
+#include <private/esp_coexist_internal.h>
 #endif
 
 #if defined(USE_WIFI_AP) && defined(USE_ESP32_BLE_TRACKER_SHORT_SCAN_WINDOW)
@@ -36,6 +37,9 @@
 namespace esphome::esp32_ble_tracker {
 
 ESPHOME_LOG_TAG(TAG, "esp32_ble_tracker");
+
+// Indexed by ScannerState; STOPPED prints UNKNOWN
+PROGMEM_STRING_TABLE(ScannerStateStrings, "IDLE", "STARTING", "RUNNING", "FAILED", "STOPPING", "UNKNOWN");
 
 ESP32BLETracker *global_esp32_ble_tracker = nullptr;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
@@ -69,8 +73,9 @@ void ESP32BLETracker::on_ota_global_state(ota::OTAState state, float progress, u
   } else if ((state == ota::OTA_ERROR || state == ota::OTA_ABORT) && this->scan_continuous_before_ota_) {
     this->scan_continuous_before_ota_ = false;
     this->scan_continuous_ = true;
-    // Do not restart scanning immediately here; allow loop() to
-    // safely restart scanning once the scanner and all clients are idle.
+    // loop() restarts the scan once the scanner and clients are idle; wake it,
+    // since the OTA's scan stop may have finished passes ago.
+    this->state_version_++;
   }
 }
 #endif
@@ -104,17 +109,18 @@ void ESP32BLETracker::loop() {
         // Robust time comparison that handles rollover correctly
         // This works because unsigned arithmetic wraps around predictably
         if ((App.get_loop_component_start_time() - this->scan_start_time_) > this->scan_timeout_ms_) {
-          // First time we've seen the timeout exceeded - wait one more loop iteration
-          // This ensures all components have had a chance to process pending events
-          // This is because esp32_ble may not have run yet and called
-          // gap_scan_event_handler yet when the loop unblocks
+          // esp32_ble handles a bounded number of events per pass, so a queued
+          // scan completion can take FULL_QUEUE_DRAIN_PASSES passes to reach us
           ESP_LOGW(TAG, "Scan timeout exceeded");
           this->scan_timeout_state_ = ScanTimeoutState::EXCEEDED_WAIT;
+          this->scan_timeout_grace_passes_ = esp32_ble::FULL_QUEUE_DRAIN_PASSES;
         }
         break;
       }
       case ScanTimeoutState::EXCEEDED_WAIT:
-        // We've waited at least one full loop iteration, and scan is still running
+        if (--this->scan_timeout_grace_passes_ != 0)
+          break;
+        // esp32_ble has had enough passes to drain its queue, and scan is still running
         ESP_LOGE(TAG, "Scan never terminated, rebooting");
         App.reboot();
         break;
@@ -138,6 +144,7 @@ void ESP32BLETracker::loop() {
   //   (which changes scanner state via set_scanner_state_()),
   //   counts.active/disconnecting only change on client state changes, and
   //   ap_active_ changes bump state_version_ at the top of loop()
+  // - OTA error/abort restoring scan_continuous_ bumps state_version_
   //
   // All conditions that affect the logic below are tied to state changes that increment
   // state_version_, so the fast path is safe.
@@ -252,7 +259,7 @@ bool ESP32BLETracker::stop_scan_() {
     // IDLE means there is nothing to stop; STOPPING means a stop is already in
     // flight and will finish on its own. Neither is an error.
     if (this->scanner_state_ != ScannerState::IDLE && this->scanner_state_ != ScannerState::STOPPING) {
-      ESP_LOGE(TAG, "Cannot stop scan: %s", this->scanner_state_to_string_(this->scanner_state_));
+      ESP_LOGE(TAG, "Cannot stop scan: %s", LOG_STR_ARG(ScannerStateStrings::get_log_str(this->scanner_state_)));
     }
     return false;
   }
@@ -377,12 +384,13 @@ void ESP32BLETracker::gap_event_handler(esp_gap_ble_cb_event_t event, esp_ble_ga
 void ESP32BLETracker::gap_scan_event_handler(const BLEScanResult &scan_result) {
   // Note: This handler is called from the main loop context via esp32_ble's event queue.
   // We process advertisements immediately instead of buffering them.
-  ESP_LOGVV(TAG, "gap_scan_result - event %d", scan_result.search_evt);
-
   if (scan_result.search_evt == ESP_GAP_SEARCH_INQ_RES_EVT) {
-    // Process the scan result immediately
+    // Not logged: one line per advertisement is more than the UART can carry
     this->process_scan_result_(scan_result);
-  } else if (scan_result.search_evt == ESP_GAP_SEARCH_INQ_CMPL_EVT) {
+    return;
+  }
+  ESP_LOGVV(TAG, "gap_scan_result - event %d", scan_result.search_evt);
+  if (scan_result.search_evt == ESP_GAP_SEARCH_INQ_CMPL_EVT) {
     // Scan finished on its own
     if (this->scanner_state_ != ScannerState::RUNNING) {
       this->log_unexpected_state_("scan complete", ScannerState::RUNNING);
@@ -465,9 +473,9 @@ void ESP32BLETracker::dump_config() {
   ESP_LOGCONFIG(TAG,
                 "  Scanner State: %s\n"
                 "  Connecting: %d, discovered: %d, disconnecting: %d, active: %d",
-                this->scanner_state_to_string_(this->scanner_state_), this->client_state_counts_.connecting,
-                this->client_state_counts_.discovered, this->client_state_counts_.disconnecting,
-                this->client_state_counts_.active);
+                LOG_STR_ARG(ScannerStateStrings::get_log_str(this->scanner_state_)),
+                this->client_state_counts_.connecting, this->client_state_counts_.discovered,
+                this->client_state_counts_.disconnecting, this->client_state_counts_.active);
   if (this->scan_start_fail_count_) {
     ESP_LOGCONFIG(TAG, "  Scan Start Fail Count: %d", this->scan_start_fail_count_);
   }
@@ -616,26 +624,10 @@ void ESP32BLETracker::try_promote_discovered_clients_() {
 #endif
 }
 
-const char *ESP32BLETracker::scanner_state_to_string_(ScannerState state) const {
-  switch (state) {
-    case ScannerState::IDLE:
-      return "IDLE";
-    case ScannerState::STARTING:
-      return "STARTING";
-    case ScannerState::RUNNING:
-      return "RUNNING";
-    case ScannerState::STOPPING:
-      return "STOPPING";
-    case ScannerState::FAILED:
-      return "FAILED";
-    default:
-      return "UNKNOWN";
-  }
-}
-
 void ESP32BLETracker::log_unexpected_state_(const char *operation, ScannerState expected_state) const {
-  ESP_LOGE(TAG, "Unexpected state: %s on %s, expected: %s", this->scanner_state_to_string_(this->scanner_state_),
-           operation, this->scanner_state_to_string_(expected_state));
+  ESP_LOGE(TAG, "Unexpected state: %s on %s, expected: %s",
+           LOG_STR_ARG(ScannerStateStrings::get_log_str(this->scanner_state_)), operation,
+           LOG_STR_ARG(ScannerStateStrings::get_log_str(expected_state)));
 }
 
 #ifdef USE_ESP32_BLE_SOFTWARE_COEXISTENCE
@@ -645,14 +637,13 @@ void ESP32BLETracker::log_unexpected_state_(const char *operation, ScannerState 
 static uint8_t coex_ble_priority_holds = 0;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 #endif
 
+// Calls the scheduler from IDF's private/esp_coexist_internal.h directly, as IDF's own BT controllers do;
+// esp_coex_status_bit_set/clear() only add an argument check, with error strings in DRAM. If IDF renames
+// these, the build fails and the public wrappers are the fallback.
 void coex_ble_priority_acquire() {
 #ifndef CONFIG_BT_CONTROLLER_DISABLED
-  if (coex_ble_priority_holds++ == 0) {
-    esp_err_t err = esp_coex_status_bit_set(ESP_COEX_ST_TYPE_BLE, ESP_COEX_BLE_ST_MESH_CONFIG);
-    if (err != ESP_OK) {
-      ESP_LOGW(TAG, "Setting BLE coexistence priority failed: %d", err);
-    }
-  }
+  if (coex_ble_priority_holds++ == 0)
+    coex_schm_status_bit_set(ESP_COEX_ST_TYPE_BLE, ESP_COEX_BLE_ST_MESH_CONFIG);
 #endif
 }
 
@@ -660,13 +651,8 @@ void coex_ble_priority_release() {
 #ifndef CONFIG_BT_CONTROLLER_DISABLED
   if (coex_ble_priority_holds == 0)
     return;
-  coex_ble_priority_holds--;
-  if (coex_ble_priority_holds == 0) {
-    esp_err_t err = esp_coex_status_bit_clear(ESP_COEX_ST_TYPE_BLE, ESP_COEX_BLE_ST_MESH_CONFIG);
-    if (err != ESP_OK) {
-      ESP_LOGW(TAG, "Clearing BLE coexistence priority failed: %d", err);
-    }
-  }
+  if (--coex_ble_priority_holds == 0)
+    coex_schm_status_bit_clear(ESP_COEX_ST_TYPE_BLE, ESP_COEX_BLE_ST_MESH_CONFIG);
 #endif
 }
 #endif

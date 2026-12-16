@@ -1,0 +1,36 @@
+# CANopen node 0x20 on the Pico: 64 B read object 0x2020 and 64 B read/write object 0x2021 for coc.yaml, so SDO
+# segments leave the MCP2515 in order. components/odreq declares the two entries the on_boot lambda adds.
+substitutions:
+  name: mcp-order-sdo-pico
+packages:
+  pico: !include pico-mcp.yaml
+esphome:
+  on_boot:
+    priority: 900
+    then:
+      - lambda: |-
+          using namespace esphome::canopen;
+          auto &od = id(node_p).get_od();
+          static uint8_t ro[64], rw[64];
+          for (int i = 0; i < 64; i++) { ro[i] = i * 7 + 3; rw[i] = 0; }
+          od.add_var(0x2020, OD_READ, ro, sizeof(ro));
+          od.add_var(0x2021, OD_READ_WRITE, rw, sizeof(rw));
+external_components:
+  - source:
+      type: local
+      path: components
+    components: [odreq]
+odreq:
+  - canopen_id: node_p
+    vars: 2
+canopen:
+  - id: node_p
+    canbus_id: can_bus
+    node_id: 0x20
+    heartbeat_interval: 1s
+interval:
+  - interval: 20s
+    then:
+      - lambda: |-
+          auto s = id(can_bus)->get_status();
+          ESP_LOGI("cop", "STATUS bus_off=%d tec=%u rec=%u up=%us", s.bus_off, s.tx_error_counter, s.rx_error_counter, (unsigned) (millis() / 1000));

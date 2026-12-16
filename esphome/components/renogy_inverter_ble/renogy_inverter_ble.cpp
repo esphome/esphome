@@ -63,11 +63,7 @@ void RenogyInverterBle::read_register_(uint16_t start_register, uint16_t word_co
   put_le16(req.data() + 6, crc16(req.data(), 6));  // Modbus sends the CRC low byte first
 
   this->frame_len_ = 0;
-  const esp_err_t status =
-      esp_ble_gattc_write_char(this->parent_->get_gattc_if(), this->parent_->get_conn_id(), this->write_handle_,
-                               req.size(), req.data(), ESP_GATT_WRITE_TYPE_NO_RSP, ESP_GATT_AUTH_REQ_NONE);
-  if (status != ESP_OK) {
-    ESP_LOGW(TAG, "write_char (reg %u) failed, status=%d", start_register, status);
+  if (!this->parent_->write_char(this->write_handle_, req.data(), req.size())) {
     this->abort_cycle_();
   }
 }
@@ -159,25 +155,17 @@ void RenogyInverterBle::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt
       break;
     }
     case ESP_GATTC_SEARCH_CMPL_EVT: {
-      auto *notify_chr = this->parent_->get_characteristic(espbt::ESPBTUUID::from_uint16(SERVICE_NOTIFY_UUID),
-                                                           espbt::ESPBTUUID::from_uint16(CHAR_NOTIFY_UUID));
-      auto *write_chr = this->parent_->get_characteristic(espbt::ESPBTUUID::from_uint16(SERVICE_WRITE_UUID),
-                                                          espbt::ESPBTUUID::from_uint16(CHAR_WRITE_UUID));
-      auto *init_chr = this->parent_->get_characteristic(espbt::ESPBTUUID::from_uint16(SERVICE_WRITE_UUID),
-                                                         espbt::ESPBTUUID::from_uint16(CHAR_INIT_UUID));
-      if (notify_chr == nullptr || write_chr == nullptr) {
+      this->write_handle_ = this->parent_->find_char_handle(SERVICE_WRITE_UUID, CHAR_WRITE_UUID);
+      this->notify_handle_ =
+          this->write_handle_ == 0 ? 0 : this->parent_->find_char_handle(SERVICE_NOTIFY_UUID, CHAR_NOTIFY_UUID, true);
+      if (this->notify_handle_ == 0) {
         ESP_LOGE(TAG, "Required characteristics not found; not a Renogy inverter?");
         break;
       }
-      this->notify_handle_ = notify_chr->handle;
-      this->write_handle_ = write_chr->handle;
+      auto *init_chr = this->parent_->get_characteristic(SERVICE_WRITE_UUID, CHAR_INIT_UUID);
       this->init_handle_ = (init_chr != nullptr) ? init_chr->handle : 0;
       ESP_LOGI(TAG, "handles: notify=%u write=%u init=%u", this->notify_handle_, this->write_handle_,
                this->init_handle_);
-      const esp_err_t status = this->parent_->register_for_notify(this->notify_handle_);
-      if (status != ESP_OK) {
-        ESP_LOGW(TAG, "register_for_notify failed, status=%d", status);
-      }
       break;
     }
     case ESP_GATTC_REG_FOR_NOTIFY_EVT: {

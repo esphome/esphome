@@ -29,6 +29,4 @@ CONFIG_SCHEMA = {
 
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_M5STACK_UNIT_BLDC_ID])
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_RPM, hub.set_rpm_sensor)
-    await sensors(CONF_FREQUENCY, hub.set_frequency_sensor)
+    await sensor.sub_sensors(config, hub=hub).each(CONF_RPM, CONF_FREQUENCY)

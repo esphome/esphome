@@ -17,6 +17,7 @@ from esphome.components.ble_device_base import (  # noqa: F401  # pylint: disabl
 from esphome.components.const import CONF_USE_PSRAM
 from esphome.components.esp32 import (
     ROM_SSCANF_VARIANTS,
+    XTENSA_VARIANTS,
     add_idf_sdkconfig_option,
     add_src_cmake,
     ble_feature_sets,
@@ -25,7 +26,11 @@ from esphome.components.esp32 import (
     idf_private_headers_cmake,
     idf_private_headers_supported,
     idf_version,
+    picolibc_task_stack_trim,
     request_bluetooth,
+    set_idf_sdkconfig_default,
+    set_idf_task_stack_default,
+    uses_picolibc,
 )
 from esphome.components.esp32.const import VARIANT_ESP32C2
 from esphome.components.esp32_hosted import DOMAIN as ESP32_HOSTED_DOMAIN
@@ -40,7 +45,7 @@ from esphome.const import (
     CONF_NAME,
     CONF_NAME_ADD_MAC_SUFFIX,
 )
-from esphome.core import CORE, TimePeriod, core_data_accessor
+from esphome.core import CORE, core_data_accessor
 import esphome.final_validate as fv
 from esphome.types import ConfigType
 
@@ -286,6 +291,29 @@ CONF_MAX_DISCOVERED_CHARACTERISTICS = "max_discovered_characteristics"
 DEFAULT_MAX_CONNECTIONS = 3
 IDF_MAX_CONNECTIONS = 9
 
+# Bluedroid task stacks. RISC-V: measured picolibc peak + at least 50 %, rounded up to 256 B;
+# the Xtensa sizes leave KB unused there
+BTC_TASK_STACK_SIZE = 3072  # Bluedroid's Kconfig default
+RISCV_BTC_TASK_STACK_SIZE = 2816  # peak 1,824 B
+TRACKER_BTU_TASK_STACK_SIZE = 8192  # Matches arduino CONFIG_BTU_TASK_STACK_SIZE
+RISCV_TRACKER_BTU_TASK_STACK_SIZE = 4864  # peak 3,148 B
+
+
+def _riscv_picolibc() -> bool:
+    """RISC-V picolibc builds, where the RISC-V sizes were measured."""
+    return uses_picolibc() and get_esp32_variant() not in XTENSA_VARIANTS
+
+
+def tracker_btu_task_stack_kconfig() -> int:
+    """CONFIG_BT_BTU_TASK_STACK_SIZE for scanning builds, less IDF's picolibc allowance."""
+    size = (
+        RISCV_TRACKER_BTU_TASK_STACK_SIZE
+        if _riscv_picolibc()
+        else TRACKER_BTU_TASK_STACK_SIZE
+    )
+    return size - picolibc_task_stack_trim()
+
+
 # Connection slot tracking keys
 KEY_ESP32_BLE = DOMAIN
 KEY_USED_CONNECTION_SLOTS = "used_connection_slots"
@@ -378,9 +406,8 @@ CONFIG_SCHEMA = cv.Schema(
             CONF_ADVERTISING_CYCLE_TIME, default="10s"
         ): cv.positive_time_period_milliseconds,
         cv.Optional(CONF_DISABLE_BT_LOGS, default=True): cv.boolean,
-        cv.Optional(CONF_CONNECTION_TIMEOUT, default="20s"): cv.All(
-            cv.positive_time_period_seconds,
-            cv.Range(min=TimePeriod(seconds=10), max=TimePeriod(seconds=180)),
+        cv.Optional(CONF_CONNECTION_TIMEOUT, default="20s"): cv.time_period_range(
+            cv.positive_time_period_seconds, min="10s", max="180s"
         ),
         cv.Optional(CONF_MAX_NOTIFICATIONS, default=12): cv.All(
             cv.positive_int,
@@ -586,6 +613,15 @@ def final_validation(config: ConfigType) -> None:
     # See: https://github.com/espressif/esp-idf/issues/17724
     add_idf_sdkconfig_option("CONFIG_BT_GATTS_ENABLE", has_ble_server or has_ble_client)
     add_idf_sdkconfig_option("CONFIG_BT_GATTC_ENABLE", has_ble_client)
+    # Bluedroid's Kconfig defaults, RISC-V BTC set outright; esp32_ble_tracker raises BTU
+    if _riscv_picolibc():
+        set_idf_sdkconfig_default(
+            "CONFIG_BT_BTC_TASK_STACK_SIZE",
+            RISCV_BTC_TASK_STACK_SIZE - picolibc_task_stack_trim(),
+        )
+    else:
+        set_idf_task_stack_default("CONFIG_BT_BTC_TASK_STACK_SIZE", BTC_TASK_STACK_SIZE)
+    set_idf_task_stack_default("CONFIG_BT_BTU_TASK_STACK_SIZE", 4352)
 
     # Handle max_connections: check for deprecated location in esp32_ble_tracker
     max_connections = config.get(CONF_MAX_CONNECTIONS, DEFAULT_MAX_CONNECTIONS)
@@ -672,6 +708,12 @@ async def to_code(config: ConfigType) -> None:
     if _has_gatt_client(CORE.config) and _has_strict_handle_order(idf_version()):
         cg.add_define("USE_ESP32_BLE_GATTC_HANDLE_ORDER")
         _wrap_bluedroid_symbols("gatt_client_handle_server_rsp")
+
+    # Bluedroid ends the link whose handle a failed LE connection reports, which can be a live link
+    # (see bluedroid_conn_fail_handle.cpp); every ESP-IDF release so far. It needs no Bluedroid headers.
+    if _has_gatt_client(CORE.config):
+        cg.add_define("USE_ESP32_BLE_BLUEDROID_CONN_FAIL_HANDLE")
+        _wrap_bluedroid_symbols("btm_ble_conn_complete")
 
     # When PSRAM and BT are used together, Bluedroid should prefer SPIRAM for
     # heap allocations and use dynamic (heap-based) environment memory tables
@@ -778,5 +820,6 @@ FILTER_SOURCE_FILES = filter_source_files_from_defines(
         "bluedroid_bond_keys.c": "USE_ESP32_BLE_BLUEDROID_BOND_KEYS",
         "bluedroid_gattc_queue.c": "USE_ESP32_BLE_BLUEDROID_GATTC_QUEUE",
         "bluedroid_gattc_order.cpp": "USE_ESP32_BLE_GATTC_HANDLE_ORDER",
+        "bluedroid_conn_fail_handle.cpp": "USE_ESP32_BLE_BLUEDROID_CONN_FAIL_HANDLE",
     }
 )
