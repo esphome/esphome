@@ -69,16 +69,13 @@ RESTORE_MODES = {
     "RESTORE_INVERTED_DEFAULT_ON": SwitchRestoreMode.SWITCH_RESTORE_INVERTED_DEFAULT_ON,
     "DISABLED": SwitchRestoreMode.SWITCH_RESTORE_DISABLED,
 }
-# The modes with RESTORE_MODE_PERSISTENT_MASK set, by name and as the C++ enum some platforms pass
+# The modes with RESTORE_MODE_PERSISTENT_MASK set (the RESTORE_* ones), by name and as the C++ enum
+# some platforms pass
 _PERSISTENT_RESTORE_MODES = frozenset(
     text
-    for name in (
-        "RESTORE_DEFAULT_OFF",
-        "RESTORE_DEFAULT_ON",
-        "RESTORE_INVERTED_DEFAULT_OFF",
-        "RESTORE_INVERTED_DEFAULT_ON",
-    )
-    for text in (name, str(RESTORE_MODES[name]))
+    for name, mode in RESTORE_MODES.items()
+    if name.startswith("RESTORE_")
+    for text in (name, str(mode))
 )
 
 

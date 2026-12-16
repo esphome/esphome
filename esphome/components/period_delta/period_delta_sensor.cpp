@@ -10,9 +10,11 @@ namespace esphome::period_delta {
 ESPHOME_LOG_TAG(TAG, "period_delta");
 
 static constexpr uint32_t PERIOD_TIMER_ID = 0;
+#ifdef USE_PERIOD_DELTA_PREFERENCES
 // Preference versions, so these records do not share a key with the sensor's own (on_value_range uses version 0)
 static constexpr uint32_t RUNNING_PREF_VERSION = 0x50445231;  // "PDR1"
 static constexpr uint32_t PERIOD_PREF_VERSION = 0x50445031;   // "PDP1"
+#endif
 static constexpr time_t SECONDS_PER_HOUR = 60 * 60;
 static constexpr time_t SECONDS_PER_DAY = 24 * SECONDS_PER_HOUR;
 // Caps each wait so it fits a 32 bit millisecond timeout and clock drift is corrected at least daily.
