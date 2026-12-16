@@ -6,7 +6,15 @@ from esphome.components.api import wizard
 from esphome.components.const import CONF_ENABLED
 from esphome.components.switch import DOMAIN as SWITCH_DOMAIN
 import esphome.config_validation as cv
-from esphome.const import CONF_ID, CONF_TYPE, ENTITY_CATEGORY_CONFIG
+from esphome.const import (
+    CONF_ID,
+    CONF_INITIAL_STATE,
+    CONF_RESTORE_MODE,
+    CONF_RESTORE_STATE,
+    CONF_TYPE,
+    ENTITY_CATEGORY_CONFIG,
+)
+from esphome.core import CORE
 import esphome.final_validate as fv
 from esphome.types import ConfigType
 
@@ -16,7 +24,9 @@ from .. import (
     CONF_UNPAIRED_ACCESS,
     DOMAIN,
     SendspinHub,
+    _get_data,
     _has_pairing_method,
+    default_unpaired_access,
     request_switch,
     sendspin_ns,
 )
@@ -40,6 +50,18 @@ def _switch_schema(class_: cg.MockObjClass) -> cv.Schema:
     ).extend({cv.GenerateID(CONF_SENDSPIN_ID): cv.use_id(SendspinHub)})
 
 
+def _note_default_restore(config: ConfigType) -> ConfigType:
+    """Record whether the switch leaves its restore option to the hub's default.
+
+    switch_schema() fills in a restore mode, so this runs on the config as written.
+    """
+    _get_data().unpaired_access_switch_uses_default = not any(
+        key in config
+        for key in (CONF_RESTORE_MODE, CONF_RESTORE_STATE, CONF_INITIAL_STATE)
+    )
+    return config
+
+
 def _request_switch(config: ConfigType) -> ConfigType:
     """Tell the hub to wait for this switch before the client's first start.
 
@@ -54,8 +76,11 @@ CONFIG_SCHEMA = cv.All(
     cv.typed_schema(
         {
             CONF_ENABLED: _switch_schema(switch.ApplySwitch),
-            CONF_UNPAIRED_ACCESS: _switch_schema(SendspinUnpairedAccessSwitch).extend(
-                cv.COMPONENT_SCHEMA
+            CONF_UNPAIRED_ACCESS: cv.All(
+                _note_default_restore,
+                _switch_schema(SendspinUnpairedAccessSwitch).extend(
+                    cv.COMPONENT_SCHEMA
+                ),
             ),
         },
         key=CONF_TYPE,
@@ -106,6 +131,11 @@ async def to_code(config: ConfigType) -> None:
         )
         cg.add_define("USE_SENDSPIN_ENABLED_SWITCH", True)
         return
+    if _get_data().unpaired_access_switch_uses_default and not default_unpaired_access(
+        CORE.config[DOMAIN]
+    ):
+        # With a source, unpaired access starts off
+        config[CONF_RESTORE_MODE] = switch.validate_restore_mode("RESTORE_DEFAULT_OFF")
     var = await switch.new_switch(config)
     await cg.register_component(var, config)
     await cg.register_parented(var, config[CONF_SENDSPIN_ID])
