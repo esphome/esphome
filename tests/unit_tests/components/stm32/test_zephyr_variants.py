@@ -102,7 +102,12 @@ _NO_RNG_WARNING = (
 @pytest.mark.parametrize(
     ("label", "prj_conf", "overlay", "warnings"),
     [
-        ("rng", "ENTROPY_GENERATOR", '&rng { status = "okay"; };', []),
+        (
+            "rng",
+            "ENTROPY_GENERATOR",
+            '&rng { status = "okay"; };\n/ { chosen { zephyr,entropy = &rng; }; };',
+            [],
+        ),
         (
             None,
             "TEST_RANDOM_GENERATOR",

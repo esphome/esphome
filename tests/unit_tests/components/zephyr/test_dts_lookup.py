@@ -916,8 +916,11 @@ def test_rng_node_label(
     [
         # Zephyr's own choice, whatever its compatible
         (_FakeNode(["trng"], [], compats=["nxp,els-trng"]), "trng"),
-        # One without a label can't be referenced: the compatible's node
-        (_FakeNode([], [], compats=["st,stm32-rng"]), "rng"),
+        # One without a label, by its path
+        (
+            _FakeNode([], [], path="/soc/rng@420c0800", compats=["st,stm32-rng"]),
+            "{/soc/rng@420c0800}",
+        ),
     ],
 )
 def test_rng_node_label_from_zephyr_entropy(
