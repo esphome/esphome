@@ -1,3 +1,4 @@
+from dataclasses import dataclass, field
 import logging
 
 import esphome.codegen as cg
@@ -38,7 +39,7 @@ from esphome.const import (
     PLATFORM_RP2,
     PLATFORM_RTL87XX,
 )
-from esphome.core import CORE, coroutine_with_priority
+from esphome.core import CORE, core_data_accessor, coroutine_with_priority
 from esphome.coroutine import CoroPriority
 from esphome.espota2 import CONF_ALLOW_PLAINTEXT_UPLOAD, CONF_OLD_KEY, DEFAULT_OTA_PORTS
 import esphome.final_validate as fv
@@ -70,6 +71,14 @@ def AUTO_LOAD(config: ConfigType) -> list[str]:
         base.append("noise")
     return base
 
+
+@dataclass
+class _OTAWarnings:
+    # Final validation runs once per original entry, after same-port entries were merged into one
+    password_ports: set[int] = field(default_factory=set)
+
+
+_get_warnings = core_data_accessor("esphome_ota", _OTAWarnings)
 
 esphome = cg.esphome_ns.namespace("esphome")
 ESPHomeOTAComponent = esphome.class_("ESPHomeOTAComponent", OTAComponent)
@@ -158,6 +167,10 @@ def ota_esphome_final_validate(config: ConfigType) -> None:
         # An empty password still compiles the check, for set_auth_password() in a lambda
         if CONF_PASSWORD not in ota_conf:
             continue
+        warned = _get_warnings().password_ports
+        if ota_conf[CONF_PORT] in warned:
+            continue
+        warned.add(ota_conf[CONF_PORT])
         # Remove before 2027.7.0: the password becomes an error, except next to allow_plaintext_upload
         if static_encryption_key(api_conf) is not None:
             hint = f" (a bare '{CONF_ENCRYPTION}:' block reuses the '{CONF_API}' key)"

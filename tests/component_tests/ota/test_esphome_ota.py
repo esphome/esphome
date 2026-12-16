@@ -83,6 +83,26 @@ def test_same_port_configs_merge(caplog: pytest.LogCaptureFixture) -> None:
         fv.full_config.reset(token)
 
 
+def test_merged_port_warns_once(caplog: pytest.LogCaptureFixture) -> None:
+    """Final validation runs once per original entry; the merged port's password warning is logged once."""
+    full_conf = {
+        CONF_OTA: [
+            _make_ota_config(port=3232, **{CONF_PASSWORD: "pw"}),
+            _make_ota_config(port=3232),
+        ]
+    }
+    entries = list(full_conf[CONF_OTA])
+    token = fv.full_config.set(full_conf)
+    try:
+        with caplog.at_level(logging.WARNING):
+            for entry in entries:
+                ota_esphome_final_validate(entry)
+        deprecations = [r for r in caplog.records if "is deprecated" in r.message]
+        assert len(deprecations) == 1
+    finally:
+        fv.full_config.reset(token)
+
+
 def test_multiple_ports_rejected() -> None:
     """Two ESPHome OTA configs on different ports raise cv.Invalid."""
     full_conf = {
