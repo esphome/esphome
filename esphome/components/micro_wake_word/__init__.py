@@ -556,7 +556,7 @@ async def to_code(config):
     )
     if config[CONF_PREFER_INTERNAL_RAM]:
         cg.add_define("USE_MICRO_WAKE_WORD_INTERNAL_RAM")
-    ota.request_ota_state_listeners()
+    ota.request_ota_global_state_listener()
 
     if config.get(CONF_TASK_STACK_IN_PSRAM):
         cg.add(var.set_task_stack_in_psram(True))

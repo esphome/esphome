@@ -922,7 +922,7 @@ void Display::test_card() {
   this->stop_poller();
 }
 
-DisplayPage::DisplayPage(display_writer_t writer) : writer_(std::move(writer)) {}
+DisplayPage::DisplayPage(display_writer_t writer) : writer_(writer) {}
 
 void DisplayPage::show() { this->parent_->show_page(this); }
 

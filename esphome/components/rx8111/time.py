@@ -92,7 +92,7 @@ def _validate_alarm_config(config: ConfigType) -> ConfigType:
     return config
 
 
-def _final_validate(config: ConfigType) -> ConfigType:
+def _final_validate(config: ConfigType) -> None:
     if (
         any(k in config for k in _EVIN_KEYS)
         and not config.get(CONF_EVENT_ENABLED)
@@ -105,7 +105,6 @@ def _final_validate(config: ConfigType) -> ConfigType:
         raise cv.Invalid(
             "EVIN settings require event_enabled: true or an RX8111 text sensor"
         )
-    return config
 
 
 FINAL_VALIDATE_SCHEMA = _final_validate

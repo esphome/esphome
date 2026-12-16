@@ -1,0 +1,14 @@
+substitutions:
+  name: drvlra
+  soak_ms: "240000"
+  soak_wait: 246s
+packages:
+  c: !include drv-common.yaml
+drv2605:
+  - id: hap
+    i2c_id: bus
+    enable_pin: GPIO10
+    actuator: LRA
+    rated_voltage: 2.0V
+    overdrive_voltage: 2.5V
+    resonant_frequency: 170Hz
