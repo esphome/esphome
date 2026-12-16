@@ -310,10 +310,7 @@ class WeikaiChannel final : public uart::UARTComponent {
 
 #if defined(USE_ESP8266) || defined(USE_ESP32) || defined(USE_ZEPHYR) || defined(USE_LIBRETINY)
   /// @brief Re-apply the current line settings (baud, parity, etc) to the channel.
-  void load_settings(bool dump_config) override {
-    this->set_line_param_();
-    this->set_baudrate_();
-  }
+  void load_settings(bool dump_config) override;
   using UARTComponent::load_settings;  // also bring in the no-arg overload for convenience
 #endif
 

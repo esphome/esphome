@@ -292,6 +292,17 @@ void WeikaiChannel::set_line_param_() {
            this->stop_bits_, p2s(this->parity_), format_bin_to(bin_buf, lcr));
 }
 
+#if defined(USE_ESP8266) || defined(USE_ESP32) || defined(USE_ZEPHYR) || defined(USE_LIBRETINY)
+void WeikaiChannel::load_settings(bool dump_config) {
+  if (this->baud_rate_ == 0) {  // set_baudrate_() divides by it
+    ESP_LOGW(TAG, "Baud rate 0 is not valid; settings not changed");
+    return;
+  }
+  this->set_line_param_();
+  this->set_baudrate_();
+}
+#endif
+
 void WeikaiChannel::set_baudrate_() {
   if (this->baud_rate_ > this->parent_->crystal_ / 16) {
     baud_rate_ = this->parent_->crystal_ / 16;
