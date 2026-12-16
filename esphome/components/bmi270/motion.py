@@ -64,8 +64,8 @@ CONF_PIN1 = "pin1"
 CONF_PIN2 = "pin2"
 CONF_OUTPUT_ENABLED = "output_enabled"
 CONF_INPUT_ENABLED = "input_enabled"
-CONF_MAX_DELAY_BETWEEN_TAPS = "max_delay_between_taps"
-CONF_MIN_DELAY_BETWEEN_TAPS = "min_delay_between_taps"
+CONF_MAX_GESTURE_DURATION = "max_gesture_duration"
+CONF_QUIET_TIME_AFTER_GESTURE = "quiet_time_after_gesture"
 CONF_MULTI_TAP_DEBOUNCE = "multi_tap_debounce"
 
 # Binary sensor types, configured in binary_sensor.py
@@ -136,8 +136,8 @@ def _validate_tap(config: ConfigType) -> ConfigType:
             path=[CONF_THRESHOLD],
         )
     for key, low, high in (
-        (CONF_MAX_DELAY_BETWEEN_TAPS, 250, 1000),
-        (CONF_MIN_DELAY_BETWEEN_TAPS, 250, 500),
+        (CONF_MAX_GESTURE_DURATION, 250, 1000),
+        (CONF_QUIET_TIME_AFTER_GESTURE, 250, 500),
     ):
         if not low <= config[key].total_milliseconds <= high:
             _LOGGER.warning(
@@ -159,8 +159,9 @@ TAP_SCHEMA = cv.All(
                 validate_axes,
                 cv.Length(max=1, msg="The BMI270 detects taps on one axis"),
             ),
-            cv.Optional(CONF_MAX_DELAY_BETWEEN_TAPS, default="650ms"): TAP_DELAY,
-            cv.Optional(CONF_MIN_DELAY_BETWEEN_TAPS, default="400ms"): TAP_DELAY,
+            # TAP_3: the window for the whole tap sequence; TAP_4: the quiet time after it
+            cv.Optional(CONF_MAX_GESTURE_DURATION, default="650ms"): TAP_DELAY,
+            cv.Optional(CONF_QUIET_TIME_AFTER_GESTURE, default="400ms"): TAP_DELAY,
             cv.Optional(CONF_MULTI_TAP_DEBOUNCE, default=False): cv.boolean,
         },
         require_trigger=False,
@@ -175,8 +176,8 @@ def _tap_rows(tap: ConfigType, tap_enable: int) -> list[tuple[int, int, int]]:
     words = (
         TAP_1_BASE | tap_enable,
         _tap_threshold_steps(tap[CONF_THRESHOLD]),
-        tap[CONF_MAX_DELAY_BETWEEN_TAPS].total_milliseconds // TAP_DELAY_STEP_MS,
-        tap[CONF_MIN_DELAY_BETWEEN_TAPS].total_milliseconds // TAP_DELAY_STEP_MS,
+        tap[CONF_MAX_GESTURE_DURATION].total_milliseconds // TAP_DELAY_STEP_MS,
+        tap[CONF_QUIET_TIME_AFTER_GESTURE].total_milliseconds // TAP_DELAY_STEP_MS,
         int(tap[CONF_MULTI_TAP_DEBOUNCE]),
         AXES.index(tap[CONF_AXES][0]),
     )

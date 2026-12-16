@@ -121,8 +121,8 @@ motion:
     tap:
       threshold: 0.7g
       axes: z
-      max_delay_between_taps: 650ms
-      min_delay_between_taps: 400ms
+      max_gesture_duration: 650ms
+      quiet_time_after_gesture: 400ms
       multi_tap_debounce: true
       on_tap:
         - logger.log: Tap
