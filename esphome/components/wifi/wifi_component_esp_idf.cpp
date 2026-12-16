@@ -301,6 +301,16 @@ void WiFiComponent::wifi_lazy_init_() {
 
 #ifdef USE_WIFI_DPP
 void WiFiComponent::wifi_dpp_init_() {
+  // The supplicant needs a station interface; esp_wifi_init() leaves none when SoftAP is built in
+  wifi_mode_t mode = WIFI_MODE_NULL;
+  esp_wifi_get_mode(&mode);
+  if (mode == WIFI_MODE_NULL || mode == WIFI_MODE_AP) {
+    esp_err_t err = esp_wifi_set_mode(mode == WIFI_MODE_AP ? WIFI_MODE_APSTA : WIFI_MODE_STA);
+    if (err != ESP_OK) {
+      ESP_LOGW(TAG, "%s failed: %s", LOG_STR_LITERAL("esp_wifi_set_mode"), esp_err_to_name(err));
+      return;
+    }
+  }
   // With no callback the supplicant posts WIFI_EVENT_DPP_* events, handled with the other events
 #if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 0, 0)
   esp_err_t err = esp_supp_dpp_init();
