@@ -429,6 +429,11 @@ static constexpr uint32_t WIFI_COOLDOWN_WITH_AP_ACTIVE_MS = 30000;
 /// Normal scans complete via callback; this only triggers if something goes wrong.
 static constexpr uint32_t WIFI_SCAN_TIMEOUT_MS = 31000;
 
+/// How often a scan the driver refused to start is asked for again, within WIFI_SCAN_TIMEOUT_MS.
+/// A driver refuses a scan while it is joining a network. ESP-Hosted co-processor firmware older than 2.12.0
+/// joins the network it has stored by itself at every start, so the first scan after a boot is refused there.
+static constexpr uint32_t WIFI_SCAN_RETRY_INTERVAL_MS = 500;
+
 /// Timeout for WiFi connection attempts
 /// This is a fallback in case we don't receive connection success/failure callbacks.
 /// Some platforms (especially LibreTiny/Beken) can take 30-60 seconds to connect,
@@ -1587,7 +1592,7 @@ void WiFiComponent::disable() {
 void WiFiComponent::start_scanning() {
   this->action_started_ = millis();
   ESP_LOGD(TAG, "Starting scan");
-  this->wifi_scan_start_(this->passive_scan_);
+  this->scan_refusals_ = this->wifi_scan_start_(this->passive_scan_) ? 0 : 1;
   this->state_ = WIFI_COMPONENT_STATE_STA_SCANNING;
 }
 
@@ -1729,9 +1734,19 @@ __attribute__((noinline)) static void log_scan_result(const WiFiScanResult &res)
 
 void WiFiComponent::check_scanning_finished() {
   if (!this->scan_done_) {
-    if (millis() - this->action_started_ > WIFI_SCAN_TIMEOUT_MS) {
+    const uint32_t elapsed = millis() - this->action_started_;
+    if (elapsed > WIFI_SCAN_TIMEOUT_MS) {
       ESP_LOGE(TAG, "Scan timeout");
       this->retry_connect();
+    } else if (this->scan_refusals_ != 0 && elapsed > this->scan_refusals_ * WIFI_SCAN_RETRY_INTERVAL_MS &&
+               !this->ota_hold_()) {
+      if (this->wifi_scan_start_(this->passive_scan_)) {
+        ESP_LOGD(TAG, "Scan started after %u refused", this->scan_refusals_);
+        this->scan_refusals_ = 0;
+        this->action_started_ = millis();  // the scan gets its whole timeout
+      } else {
+        this->scan_refusals_++;
+      }
     }
     return;
   }

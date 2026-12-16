@@ -1203,6 +1203,8 @@ class WiFiComponent final : public Component {
   bool handled_ap_state_{false};
 #endif
   bool scan_done_{false};
+  // Times the driver refused to start the current scan; 0 once it runs
+  uint8_t scan_refusals_{0};
   bool ap_setup_{false};
   bool ap_started_{false};
 #ifdef USE_WIFI_DPP
