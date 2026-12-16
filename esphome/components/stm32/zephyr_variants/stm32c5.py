@@ -26,6 +26,8 @@ VARIANT: ZephyrVariant = ZephyrVariant(
     family_module=stm32_family,
     manifest=ZEPHYR_MAINLINE,
     toolchain="arm-zephyr-eabi",
+    # Not st,stm32-window-watchdog: it can't hold the timeouts hal.cpp asks for
+    compatible_watchdogs=("st,stm32-watchdog",),
 )
 
 
