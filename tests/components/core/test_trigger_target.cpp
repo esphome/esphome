@@ -166,7 +166,7 @@ TEST(TriggerTargetTest, FromInsideAStoppableTarget) {
 }
 
 TEST(TriggerTargetTest, PointerArgumentReachesTheFunction) {
-  static const char *const TEXT = "on";
+  static constexpr const char *TEXT = "on";
   str_value = nullptr;
   TriggerTarget<const char *> target(trigger_target_call<str_body, const char *>);
 
@@ -195,6 +195,13 @@ TEST(TriggerTargetTest, AutomationRunsAndStops) {
   copy.trigger(6);
   EXPECT_TRUE(automation.is_running());
   copy.stop_action();
+  EXPECT_FALSE(automation.is_running());
+
+  // Runs again after a stop, as heat, idle, heat does
+  target.trigger(8);
+  EXPECT_EQ(hold_action.value, 8);
+  EXPECT_TRUE(automation.is_running());
+  target.stop_action();
   EXPECT_FALSE(automation.is_running());
   hold_automation = nullptr;
 }

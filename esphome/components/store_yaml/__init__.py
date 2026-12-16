@@ -94,11 +94,11 @@ CONFIG_SCHEMA = cv.Schema(
 )
 
 
-def _final_validate(config: ConfigType) -> ConfigType:
+def _final_validate(config: ConfigType) -> None:
     """Require an API encryption key unless ``allow_unencrypted`` is set."""
     full = fv.full_config.get()
     if noise.static_encryption_key(full.get(CONF_API, {})) is not None:
-        return config
+        return
     if config.get(CONF_ALLOW_UNENCRYPTED):
         _LOGGER.warning(
             "store_yaml is enabled without API encryption; any client that can "
@@ -107,7 +107,7 @@ def _final_validate(config: ConfigType) -> ConfigType:
             if config.get(CONF_INCLUDE_SECRETS)
             else "",
         )
-        return config
+        return
     raise cv.Invalid(
         "store_yaml requires API encryption (`api.encryption.key`), or any client "
         "that reaches the device can read the embedded YAML. Set "
