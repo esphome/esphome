@@ -436,9 +436,10 @@ def _final_validate(config: ConfigType) -> None:
     ):
         _LOGGER.warning(
             "'%s' is off by default with a '%s', so unpaired servers cannot start it, and "
-            "there is no pairing method (%s or a dynamic pairing code), so no new server "
-            "can pair with this device. Add a pairing method, or set '%s: true' to let any "
-            "server on the network use the device without pairing",
+            "there is no pairing code (%s or a dynamic pairing code), so a new server can "
+            "only pair through the native API when it uses an encryption key. Add a pairing "
+            "code, or set '%s: true' to let any server on the network use the device "
+            "without pairing",
             CONF_UNPAIRED_ACCESS,
             CONF_SOURCE,
             CONF_STATIC_PAIRING_CODE,

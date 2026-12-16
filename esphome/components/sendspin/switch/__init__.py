@@ -14,7 +14,6 @@ from esphome.const import (
     CONF_TYPE,
     ENTITY_CATEGORY_CONFIG,
 )
-from esphome.core import CORE
 import esphome.final_validate as fv
 from esphome.types import ConfigType
 
@@ -109,6 +108,12 @@ def _final_validate(config: ConfigType) -> None:
             f"'{DOMAIN}: {CONF_UNPAIRED_ACCESS}' cannot be set together with an "
             f"{CONF_UNPAIRED_ACCESS} switch; set the switch's restore_mode instead"
         )
+    if _get_data().unpaired_access_switch_uses_default and not default_unpaired_access(
+        hub_config
+    ):
+        # With a source, unpaired access starts off. Set here, not in to_code, so the
+        # validated config shows it and compiling that output keeps it.
+        config[CONF_RESTORE_MODE] = switch.validate_restore_mode("RESTORE_DEFAULT_OFF")
     if not _has_pairing_method(hub_config):
         _LOGGER.warning(
             "The %s switch has no pairing method (%s or a dynamic pairing code), so "
@@ -131,11 +136,6 @@ async def to_code(config: ConfigType) -> None:
         )
         cg.add_define("USE_SENDSPIN_ENABLED_SWITCH", True)
         return
-    if _get_data().unpaired_access_switch_uses_default and not default_unpaired_access(
-        CORE.config[DOMAIN]
-    ):
-        # With a source, unpaired access starts off
-        config[CONF_RESTORE_MODE] = switch.validate_restore_mode("RESTORE_DEFAULT_OFF")
     var = await switch.new_switch(config)
     await cg.register_component(var, config)
     await cg.register_parented(var, config[CONF_SENDSPIN_ID])

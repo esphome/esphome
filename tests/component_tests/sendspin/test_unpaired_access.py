@@ -117,6 +117,25 @@ def test_switch_without_hub_key_accepted(
     SWITCH_FINAL_VALIDATE_SCHEMA(config)
 
 
+@pytest.mark.parametrize(
+    ("hub_config", "restore_mode"),
+    [
+        ({"id": HUB_ID}, "RESTORE_DEFAULT_ON"),
+        ({"id": HUB_ID, "source": {}}, "RESTORE_DEFAULT_OFF"),
+    ],
+)
+def test_switch_default_in_validated_config(
+    set_core_config: SetCoreConfigCallable, hub_config: ConfigType, restore_mode: str
+) -> None:
+    """The validated config shows the default, so compiling that output keeps it."""
+    set_core_config(PlatformFramework.ESP32_IDF, full_config={DOMAIN: hub_config})
+    config = _switch_config(CONF_UNPAIRED_ACCESS)
+
+    SWITCH_FINAL_VALIDATE_SCHEMA(config)
+
+    assert str(config["restore_mode"]) == restore_mode
+
+
 def test_switch_without_pairing_method_warns(
     set_core_config: SetCoreConfigCallable, caplog: pytest.LogCaptureFixture
 ) -> None:

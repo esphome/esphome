@@ -57,7 +57,10 @@ def test_switch_default(
     assert f"sendspin_unpaired->set_restore_mode(switch_::{restore_mode});" in main_cpp
 
 
-def test_source_default_without_pairing_method_warns(
+SOURCE_WARNING = "can only pair through the native API"
+
+
+def test_source_default_without_pairing_code_warns(
     generate_main: GenerateMain,
     component_config_path: ConfigPath,
     caplog: pytest.LogCaptureFixture,
@@ -66,5 +69,28 @@ def test_source_default_without_pairing_method_warns(
     with caplog.at_level(logging.WARNING):
         generate_main(component_config_path("source_defaults.yaml"))
 
-    assert "no new server can pair with this device" in caplog.text
+    assert SOURCE_WARNING in caplog.text
     assert "'unpaired_access: true'" in caplog.text
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        # A pairing code lets new servers pair
+        "source_pairing_code.yaml",
+        # The switch warns on its own
+        "source_switch_unpaired_access.yaml",
+        # Unpaired access is on
+        "source_unpaired_access_on.yaml",
+    ],
+)
+def test_source_default_warning_skipped(
+    generate_main: GenerateMain,
+    component_config_path: ConfigPath,
+    caplog: pytest.LogCaptureFixture,
+    config: str,
+) -> None:
+    with caplog.at_level(logging.WARNING):
+        generate_main(component_config_path(config))
+
+    assert SOURCE_WARNING not in caplog.text
