@@ -18,13 +18,23 @@ static const uint8_t MAX_NO_OUTPUT_ITERATIONS = 32;
 static const uint32_t MAX_POTENTIALLY_FAILED_COUNT = 10;
 
 // Codecs that can hold audio back when the input ends and output it on calls with no input. microMP3 takes such a
-// call as the end of the stream, so the decoder makes it only once no more input is coming.
+// call as the end of the stream unless output is pending, so otherwise the decoder makes it only once no more input
+// is coming.
 static bool drains_at_end([[maybe_unused]] AudioFileType type) {
 #ifdef USE_AUDIO_MP3_SUPPORT
   return type == AudioFileType::MP3;
 #else
   return false;
 #endif
+}
+
+bool AudioDecoder::has_pending_output_() const {
+#ifdef USE_AUDIO_MP3_SUPPORT
+  if (this->audio_file_type_ == AudioFileType::MP3) {
+    return this->mp3_decoder_->get_pending_samples() > 0;
+  }
+#endif
+  return false;
 }
 
 AudioDecoder::AudioDecoder(size_t input_buffer_size, size_t output_buffer_size)
@@ -198,7 +208,8 @@ AudioDecoderState AudioDecoder::decode(bool stop_gracefully) {
 
     // Expose the next chunk of file data. Every decoder buffers internally and consumes only what it
     // processed, so the source does not need to accumulate or stitch chunks across fill() calls.
-    this->input_buffer_->fill(pdMS_TO_TICKS(READ_WRITE_TIMEOUT_MS));
+    const bool pending = this->has_pending_output_();
+    this->input_buffer_->fill(pending ? 0 : pdMS_TO_TICKS(READ_WRITE_TIMEOUT_MS));
 
     const size_t available_before_decode = this->input_buffer_->available();
 
@@ -207,7 +218,7 @@ AudioDecoderState AudioDecoder::decode(bool stop_gracefully) {
     const bool drain = available_before_decode == 0 && stop_gracefully && !this->input_buffer_->has_buffered_data() &&
                        drains_at_end(this->audio_file_type_);
 
-    if (available_before_decode == 0 && !drain) {
+    if (available_before_decode == 0 && !drain && !pending) {
       // No data to decode, attempt to get more data next time
       state = FileDecoderState::IDLE;
     } else {
@@ -326,7 +337,8 @@ FileDecoderState AudioDecoder::decode_mp3_() {
 
   if (input_length == 0 && samples_decoded == 0 &&
       (result == micro_mp3::MP3_OK || result == micro_mp3::MP3_NEED_MORE_DATA)) {
-    // A call with no input (made only once the input has ended) that outputs nothing: microMP3 holds no more audio
+    // A call with no input that outputs nothing: microMP3 holds no more audio. Before the input ends, calls with no
+    // input are only made while output is pending, and they output some.
     return FileDecoderState::END_OF_FILE;
   }
 
