@@ -11,6 +11,7 @@ from esphome.const import (
     CONF_INITIAL_STATE,
     CONF_RESTORE_MODE,
     CONF_RESTORE_STATE,
+    CONF_SOURCE,
     CONF_TYPE,
     ENTITY_CATEGORY_CONFIG,
 )
@@ -108,18 +109,26 @@ def _final_validate(config: ConfigType) -> None:
             f"'{DOMAIN}: {CONF_UNPAIRED_ACCESS}' cannot be set together with an "
             f"{CONF_UNPAIRED_ACCESS} switch; set the switch's restore_mode instead"
         )
-    if _get_data().unpaired_access_switch_uses_default and not default_unpaired_access(
-        hub_config
-    ):
+    starts_off = _get_data().unpaired_access_switch_uses_default and (
+        not default_unpaired_access(hub_config)
+    )
+    if starts_off:
         # With a source, unpaired access starts off. Set here, not in to_code, so the
         # validated config shows it and compiling that output keeps it.
         config[CONF_RESTORE_MODE] = switch.validate_restore_mode("RESTORE_DEFAULT_OFF")
     if not _has_pairing_method(hub_config):
         _LOGGER.warning(
-            "The %s switch has no pairing method (%s or a dynamic pairing code), so "
-            "while it is off no new server can pair with this device",
+            "The %s switch has no pairing code (%s or a dynamic pairing code), so while "
+            "it is off a new server can only pair through the native API when it uses an "
+            "encryption key%s",
             CONF_UNPAIRED_ACCESS,
             CONF_STATIC_PAIRING_CODE,
+            (
+                f". It starts off because the hub has a '{CONF_SOURCE}'; set "
+                "'restore_mode: RESTORE_DEFAULT_ON' to start it on"
+            )
+            if starts_off
+            else "",
         )
 
 

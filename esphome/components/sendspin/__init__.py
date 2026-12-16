@@ -424,8 +424,9 @@ def _final_validate(config: ConfigType) -> None:
     if CONF_UNPAIRED_ACCESS in config:
         if not config[CONF_UNPAIRED_ACCESS] and not _has_pairing_method(config):
             _LOGGER.warning(
-                "'%s' is off but there is no pairing method (%s or a dynamic pairing code), "
-                "so no new server can pair with this device",
+                "'%s' is off but there is no pairing code (%s or a dynamic pairing code), so "
+                "a new server can only pair through the native API when it uses an "
+                "encryption key",
                 CONF_UNPAIRED_ACCESS,
                 CONF_STATIC_PAIRING_CODE,
             )

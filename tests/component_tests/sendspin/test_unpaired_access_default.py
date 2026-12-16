@@ -61,7 +61,7 @@ def test_switch_default(
     assert f"sendspin_unpaired->set_restore_mode(switch_::{restore_mode});" in main_cpp
 
 
-SOURCE_WARNING = "can only pair through the native API"
+SOURCE_WARNING = "is off by default with a 'source'"
 
 
 def test_source_default_without_pairing_code_warns(

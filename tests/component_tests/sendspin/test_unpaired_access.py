@@ -26,7 +26,8 @@ from esphome.types import ConfigType
 from tests.component_tests.types import SetCoreConfigCallable
 
 HUB_ID = "sendspin_hub_id"
-NO_PAIRING_WARNING = "no new server can pair with this device"
+NO_PAIRING_WARNING = "can only pair through the native API"
+STARTS_OFF_HINT = "restore_mode: RESTORE_DEFAULT_ON"
 
 
 def _switch_config(switch_type: str) -> ConfigType:
@@ -147,6 +148,27 @@ def test_switch_without_pairing_method_warns(
         SWITCH_FINAL_VALIDATE_SCHEMA(config)
 
     assert NO_PAIRING_WARNING in caplog.text
+
+
+@pytest.mark.parametrize(("source", "hint"), [(False, False), (True, True)])
+def test_switch_warning_hint_with_source(
+    set_core_config: SetCoreConfigCallable,
+    caplog: pytest.LogCaptureFixture,
+    source: bool,
+    hint: bool,
+) -> None:
+    """With a source the switch starts off, so the warning says how to start it on."""
+    hub_config: ConfigType = {"id": HUB_ID}
+    if source:
+        hub_config["source"] = {}
+    set_core_config(PlatformFramework.ESP32_IDF, full_config={DOMAIN: hub_config})
+    config = _switch_config(CONF_UNPAIRED_ACCESS)
+
+    with caplog.at_level(logging.WARNING):
+        SWITCH_FINAL_VALIDATE_SCHEMA(config)
+
+    assert NO_PAIRING_WARNING in caplog.text
+    assert (STARTS_OFF_HINT in caplog.text) is hint
 
 
 def test_switch_with_pairing_method_does_not_warn(
