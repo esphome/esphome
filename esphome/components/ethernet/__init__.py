@@ -702,23 +702,18 @@ async def to_code(config: ConfigType) -> None:
 
     cg.add_define("USE_ETHERNET")
 
-    if on_connect_config := config.get(CONF_ON_CONNECT):
-        cg.add_define("USE_ETHERNET_CONNECT_TRIGGER")
-        await automation.build_automation(
-            var.get_connect_trigger(), [], on_connect_config
-        )
-
-    if on_disconnect_config := config.get(CONF_ON_DISCONNECT):
-        cg.add_define("USE_ETHERNET_DISCONNECT_TRIGGER")
-        await automation.build_automation(
-            var.get_disconnect_trigger(), [], on_disconnect_config
-        )
-
-    if on_link_detected_config := config.get(CONF_ON_LINK_DETECTED):
-        cg.add_define("USE_ETHERNET_LINK_DETECT_TRIGGER")
-        await automation.build_automation(
-            var.get_link_detect_trigger(), [], on_link_detected_config
-        )
+    for conf_key, define, setter in (
+        (CONF_ON_CONNECT, "USE_ETHERNET_CONNECT_TRIGGER", var.set_on_connect),
+        (CONF_ON_DISCONNECT, "USE_ETHERNET_DISCONNECT_TRIGGER", var.set_on_disconnect),
+        (
+            CONF_ON_LINK_DETECTED,
+            "USE_ETHERNET_LINK_DETECT_TRIGGER",
+            var.set_on_link_detected,
+        ),
+    ):
+        if (conf := config.get(conf_key)) is not None:
+            cg.add_define(define)
+            cg.add(setter(await automation.build_trigger_callback([], conf, params=[])))
 
     CORE.add_job(final_step)
 

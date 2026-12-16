@@ -364,6 +364,10 @@ class VoiceAssistant final : public Component {
   /// unchanged when a send is refused, for loop() to retry.
   void signal_audio_end_();
   void start_playback_timeout_(uint32_t timeout_ms);
+#ifdef USE_MEDIA_PLAYER
+  /// Track the response that the media player is about to get, from its start to its end
+  void expect_media_player_response_();
+#endif
 
   // Drains the exposed microphone audio and sends it to Home Assistant over the API in one loop() pass.
   // Returns false if a send was refused, leaving audio to send on the next pass. With end_of_audio, also sends
@@ -471,6 +475,7 @@ class VoiceAssistant final : public Component {
   bool end_pending_{false};
   // Set on RUN_START; cleared by RUN_END, the next start or an unsubscribe
   bool run_active_{false};
+  // Set by each local start; a conversation that Home Assistant starts first uses the default
   bool silence_detection_{true};
   bool continue_conversation_{false};
   bool udp_socket_running_{false};
