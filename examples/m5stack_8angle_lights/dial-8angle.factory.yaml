@@ -1,0 +1,140 @@
+substitutions:
+  name: m5dial-8angle
+  friendly_name: M5Dial 8Angle
+
+esphome:
+  min_version: 2026.11.3
+  name: ${name}
+  friendly_name: ${friendly_name}
+  on_boot:
+    priority: 1050
+    then:
+      - output.turn_on: power_hold
+      # Synchronous boot-only wait: an automation delay would not pause bus setup.
+      - lambda: |-
+          ESP_LOGI("dial_power", "GPIO46 enabled; waiting 300 ms before I2C setup");
+          delay(300);
+
+esp32:
+  variant: esp32s3
+  flash_size: 8MB
+  framework:
+    type: esp-idf
+
+logger:
+  hardware_uart: USB_SERIAL_JTAG
+
+api:
+  batch_delay: 0ms
+  reboot_timeout: 0s
+
+ota:
+  - platform: esphome
+
+wifi:
+  reboot_timeout: 0s
+  ap:
+    ssid: "8Angle Setup"
+
+captive_portal:
+
+output:
+  - platform: gpio
+    id: power_hold
+    setup_priority: 1100
+    pin: GPIO46
+
+i2c:
+  sda: GPIO13
+  scl: GPIO15
+  frequency: 100kHz
+  # Allow the Unit MCU to stretch SCL while preparing register data.
+  timeout: 13ms
+
+external_components:
+  - source:
+      type: git
+      url: https://github.com/allen1279960730/esphome
+      ref: m5stack_8angle_lights
+    components: [m5stack_8angle]
+    refresh: 0s
+
+m5stack_8angle:
+  id: angle8
+  address: 0x43
+  virtual_lights:
+    update_interval: 16ms
+
+light:
+  - platform: m5stack_8angle
+    type: virtual
+    m5stack_8angle_id: angle8
+    channel: 1
+    id: ch1
+    name: CH1
+    default_transition_length: 0s
+    gamma_correct: 1.0
+    restore_mode: ALWAYS_OFF
+  - platform: m5stack_8angle
+    type: virtual
+    m5stack_8angle_id: angle8
+    channel: 2
+    id: ch2
+    name: CH2
+    default_transition_length: 0s
+    gamma_correct: 1.0
+    restore_mode: ALWAYS_OFF
+  - platform: m5stack_8angle
+    type: virtual
+    m5stack_8angle_id: angle8
+    channel: 3
+    id: ch3
+    name: CH3
+    default_transition_length: 0s
+    gamma_correct: 1.0
+    restore_mode: ALWAYS_OFF
+  - platform: m5stack_8angle
+    type: virtual
+    m5stack_8angle_id: angle8
+    channel: 4
+    id: ch4
+    name: CH4
+    default_transition_length: 0s
+    gamma_correct: 1.0
+    restore_mode: ALWAYS_OFF
+  - platform: m5stack_8angle
+    type: virtual
+    m5stack_8angle_id: angle8
+    channel: 5
+    id: ch5
+    name: CH5
+    default_transition_length: 0s
+    gamma_correct: 1.0
+    restore_mode: ALWAYS_OFF
+  - platform: m5stack_8angle
+    type: virtual
+    m5stack_8angle_id: angle8
+    channel: 6
+    id: ch6
+    name: CH6
+    default_transition_length: 0s
+    gamma_correct: 1.0
+    restore_mode: ALWAYS_OFF
+  - platform: m5stack_8angle
+    type: virtual
+    m5stack_8angle_id: angle8
+    channel: 7
+    id: ch7
+    name: CH7
+    default_transition_length: 0s
+    gamma_correct: 1.0
+    restore_mode: ALWAYS_OFF
+  - platform: m5stack_8angle
+    type: virtual
+    m5stack_8angle_id: angle8
+    channel: 8
+    id: ch8
+    name: CH8
+    default_transition_length: 0s
+    gamma_correct: 1.0
+    restore_mode: ALWAYS_OFF

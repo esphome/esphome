@@ -5,6 +5,8 @@
 
 #include "../m5stack_8angle.h"
 
+#ifdef USE_M5STACK_8ANGLE_RGB
+
 namespace esphome::m5stack_8angle {
 
 static const uint8_t M5STACK_8ANGLE_NUM_LEDS = 9;
@@ -28,3 +30,5 @@ class M5Stack8AngleLightOutput final : public light::BufferedAddressableLight, p
 };
 
 }  // namespace esphome::m5stack_8angle
+
+#endif

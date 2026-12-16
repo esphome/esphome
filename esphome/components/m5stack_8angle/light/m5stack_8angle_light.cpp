@@ -2,6 +2,8 @@
 
 #include "esphome/core/log.h"
 
+#ifdef USE_M5STACK_8ANGLE_RGB
+
 namespace esphome::m5stack_8angle {
 
 ESPHOME_LOG_TAG(TAG, "m5stack_8angle.light");
@@ -16,3 +18,5 @@ void M5Stack8AngleLightOutput::write_state(light::LightState *state) {
 }
 
 }  // namespace esphome::m5stack_8angle
+
+#endif

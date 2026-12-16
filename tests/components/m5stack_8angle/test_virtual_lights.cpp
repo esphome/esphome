@@ -1,0 +1,154 @@
+#include <gtest/gtest.h>
+#include "esphome/components/m5stack_8angle/light/virtual_lights.h"
+#include "esphome/core/application.h"
+
+namespace esphome::m5stack_8angle::testing {
+
+class InputBus final : public i2c::I2CBus {
+ public:
+  std::array<uint8_t, 256> data{};
+  std::vector<uint8_t> registers;
+  int fail_register{-1};
+  bool fail_read{false};
+  bool pending{false};
+  uint8_t selected{0};
+  uint32_t selected_at{0};
+
+  i2c::ErrorCode write_readv(uint8_t address, const uint8_t *write_buffer, size_t write_count, uint8_t *read_buffer,
+                             size_t read_count) override {
+    EXPECT_EQ(address, 0x43);
+    if (write_count != 0) {
+      EXPECT_EQ(write_count, 1);
+      EXPECT_EQ(read_count, 0);  // A combined repeated-START read must fail this test.
+      EXPECT_FALSE(this->pending);
+      this->selected = write_buffer[0];
+      this->selected_at = App.get_loop_component_start_time();
+      if (this->selected == this->fail_register && !this->fail_read)
+        return i2c::ERROR_TIMEOUT;
+      this->pending = true;
+      return i2c::ERROR_OK;
+    }
+    EXPECT_TRUE(this->pending);
+    EXPECT_EQ(App.get_loop_component_start_time(), this->selected_at);
+    EXPECT_EQ(read_count, this->selected == 0x20 ? 1 : 2);
+    this->pending = false;
+    if (this->selected == this->fail_register && this->fail_read)
+      return i2c::ERROR_TIMEOUT;
+    this->registers.push_back(this->selected);
+    for (size_t i = 0; i < read_count; i++)
+      read_buffer[i] = this->data[this->selected + i];
+    return i2c::ERROR_OK;
+  }
+};
+
+TEST(VirtualLights, TransactionsSwitchPriorityAndRecovery) {
+  InputBus bus;
+  M5Stack8AngleComponent device;
+  device.set_i2c_bus(&bus);
+  device.set_i2c_address(0x43);
+  VirtualLights controller(&device);
+  std::array<AngleLight, 8> outputs{AngleLight(&controller), AngleLight(&controller), AngleLight(&controller),
+                                    AngleLight(&controller), AngleLight(&controller), AngleLight(&controller),
+                                    AngleLight(&controller), AngleLight(&controller)};
+  std::array<light::LightState, 8> states{light::LightState(&outputs[0]), light::LightState(&outputs[1]),
+                                          light::LightState(&outputs[2]), light::LightState(&outputs[3]),
+                                          light::LightState(&outputs[4]), light::LightState(&outputs[5]),
+                                          light::LightState(&outputs[6]), light::LightState(&outputs[7])};
+  for (size_t i = 0; i < states.size(); i++) {
+    outputs[i].setup_state(&states[i]);
+    states[i].set_default_transition_length(0);
+    controller.set_channel(i, &outputs[i]);
+  }
+  controller.set_update_interval(16);
+  controller.setup();
+  uint32_t now = millis();
+  auto tick = [&]() {
+    now += 16;
+    LoopBlockingGuard guard{nullptr, nullptr, now};
+    controller.loop();
+  };
+  auto run = [&]() {
+    for (int i = 0; i < 400; i++)
+      tick();
+  };
+  auto raw = [&](uint8_t channel, uint16_t value) {
+    bus.data[channel * 2] = value;
+    bus.data[channel * 2 + 1] = value >> 8;
+  };
+  tick();
+  EXPECT_TRUE(bus.registers.empty());
+  run();
+  EXPECT_FALSE(controller.enabled());
+  bus.data[0x20] = 1;
+  run();
+  for (auto &state : states) {
+    EXPECT_TRUE(state.remote_values.is_on());
+    EXPECT_FLOAT_EQ(state.remote_values.get_brightness(), 1.0f);
+  }
+  for (int adc : {4095, 3071, 2048, 1024, 0}) {
+    raw(3, adc);
+    run();
+    EXPECT_NEAR(states[3].remote_values.get_brightness(), (100 - (adc * 100 + 2047) / 4095) / 100.0f, 0.001f);
+    EXPECT_EQ(states[3].remote_values.is_on(), adc != 4095);
+  }
+  // A remote brightness survives unchanged physical input.
+  auto call = states[3].make_call();
+  call.set_brightness(0.37f);
+  call.set_transition_length(0);
+  call.set_save(false);
+  call.perform();
+  run();
+  EXPECT_FLOAT_EQ(states[3].remote_values.get_brightness(), 0.37f);
+  bus.data[0x20] = 0;
+  run();
+  for (auto &state : states)
+    EXPECT_FALSE(state.remote_values.is_on());
+  auto on = states[0].turn_on();
+  on.set_save(false);
+  on.perform();
+  outputs[0].write_state(&states[0]);
+  EXPECT_FALSE(states[0].remote_values.is_on());
+  raw(0, 2048);
+  run();
+  EXPECT_FALSE(states[0].remote_values.is_on());
+  bus.data[0x20] = 1;
+  run();
+  EXPECT_FLOAT_EQ(states[0].remote_values.get_brightness(), 0.5f);
+  for (bool read_error : {false, true}) {
+    for (int reg : {0x20, 0}) {
+      bus.fail_read = read_error;
+      bus.fail_register = reg;
+      run();
+      EXPECT_TRUE(controller.status_has_warning());
+      EXPECT_FALSE(controller.enabled());
+      for (auto &state : states)
+        EXPECT_FALSE(state.remote_values.is_on());
+      bus.fail_register = -1;
+      run();
+      EXPECT_FALSE(controller.status_has_warning());
+      EXPECT_TRUE(controller.enabled());
+    }
+  }
+  bus.data[0x20] = 2;
+  run();
+  EXPECT_TRUE(controller.status_has_warning());
+  bus.data[0x20] = 1;
+  raw(7, 4096);
+  run();
+  EXPECT_TRUE(controller.status_has_warning());
+  raw(7, 4095);
+  run();
+  EXPECT_FALSE(controller.status_has_warning());
+  EXPECT_TRUE(controller.enabled());
+  // Turn off after the first switch read but before the final switch check.
+  while (bus.registers.back() != 0x20)
+    tick();
+  bus.data[0x20] = 0;
+  for (int i = 0; i < 10; i++)
+    tick();
+  EXPECT_FALSE(controller.enabled());
+  for (auto &state : states)
+    EXPECT_FALSE(state.remote_values.is_on());
+}
+
+}  // namespace esphome::m5stack_8angle::testing
