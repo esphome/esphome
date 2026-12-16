@@ -1,6 +1,6 @@
 #include "esp32_camera_number.h"
 
-#ifdef USE_ESP32
+#if defined(USE_ESP32) && defined(USE_NUMBER)
 
 #include "esphome/core/log.h"
 
@@ -72,4 +72,4 @@ void ESP32CameraNumber::control(float value) {
 
 }  // namespace esphome::esp32_camera
 
-#endif
+#endif  // USE_ESP32 && USE_NUMBER

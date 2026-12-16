@@ -1,6 +1,6 @@
 #include "esp32_camera_switch.h"
 
-#ifdef USE_ESP32
+#if defined(USE_ESP32) && defined(USE_SWITCH)
 
 #include "esphome/core/log.h"
 
@@ -9,7 +9,7 @@ namespace esphome::esp32_camera {
 ESPHOME_LOG_TAG(TAG, "esp32_camera.switch");
 
 void ESP32CameraSwitch::setup() {
-  if (const auto restored = this->get_initial_state_with_restore_mode(); restored.has_value()) {
+  if (const auto restored = this->get_initial_write_state(); restored.has_value()) {
     this->write_state(*restored);
     return;
   }
@@ -54,4 +54,4 @@ void ESP32CameraSwitch::write_state(bool state) {
 
 }  // namespace esphome::esp32_camera
 
-#endif
+#endif  // USE_ESP32 && USE_SWITCH

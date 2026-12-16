@@ -1,6 +1,8 @@
 #pragma once
 
-#ifdef USE_ESP32
+#include "esphome/core/defines.h"
+
+#if defined(USE_ESP32) && defined(USE_NUMBER)
 
 #include "esphome/components/esp32_camera/esp32_camera.h"
 #include "esphome/components/number/number.h"
@@ -35,4 +37,4 @@ class ESP32CameraNumber final : public number::Number, public Component, public 
 
 }  // namespace esphome::esp32_camera
 
-#endif
+#endif  // USE_ESP32 && USE_NUMBER

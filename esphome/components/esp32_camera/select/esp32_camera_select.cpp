@@ -1,6 +1,6 @@
 #include "esp32_camera_select.h"
 
-#ifdef USE_ESP32
+#if defined(USE_ESP32) && defined(USE_SELECT)
 
 #include "esphome/core/log.h"
 
@@ -62,4 +62,4 @@ void ESP32CameraSelect::control(size_t index) {
 
 }  // namespace esphome::esp32_camera
 
-#endif
+#endif  // USE_ESP32 && USE_SELECT

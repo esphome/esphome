@@ -1,8 +1,9 @@
 import esphome.codegen as cg
 from esphome.components import number
-from esphome.components.const import CONF_JPEG_QUALITY
+from esphome.components.const import CONF_JPEG_QUALITY, CONF_PIXEL_FORMAT
 import esphome.config_validation as cv
 from esphome.const import CONF_BRIGHTNESS, CONF_CONTRAST, ENTITY_CATEGORY_CONFIG
+import esphome.final_validate as fv
 
 from .. import (
     CONF_AE_LEVEL,
@@ -10,6 +11,7 @@ from .. import (
     CONF_AGC_VALUE,
     CONF_ESP32_CAMERA_ID,
     CONF_SATURATION,
+    DOMAIN,
     ESP32Camera,
     esp32_camera_ns,
 )
@@ -45,6 +47,22 @@ CONFIG_SCHEMA = cv.Schema(
         },
     }
 )
+
+
+def _final_validate(config):
+    if CONF_JPEG_QUALITY not in config:
+        return
+    camera = fv.full_config.get()[DOMAIN]
+    # A converted format with jpeg_quality 0 is built without the JPEG encoder
+    if camera[CONF_PIXEL_FORMAT] != "JPEG" and camera[CONF_JPEG_QUALITY] == 0:
+        raise cv.Invalid(
+            f"'{CONF_JPEG_QUALITY}' has no effect on a pixel format that is not converted to JPEG, "
+            f"set '{CONF_JPEG_QUALITY}' on '{DOMAIN}'",
+            path=[CONF_JPEG_QUALITY],
+        )
+
+
+FINAL_VALIDATE_SCHEMA = _final_validate
 
 
 async def to_code(config):
