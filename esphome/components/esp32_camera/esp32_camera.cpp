@@ -7,6 +7,8 @@
 
 #include <freertos/task.h>
 
+#include <algorithm>
+
 namespace esphome::esp32_camera {
 
 ESPHOME_LOG_TAG(TAG, "esp32_camera");
@@ -188,6 +190,10 @@ void ESP32Camera::dump_config() {
   // ESP_LOGCONFIG(TAG, "  Lens Correction: %u", st.lenc);
   // ESP_LOGCONFIG(TAG, "  DCW: %u", st.dcw);
   ESP_LOGCONFIG(TAG, "  Test Pattern: %s", YESNO(st.colorbar));
+#ifdef USE_ESP32_CAMERA_AUTOFOCUS
+  ESP_LOGCONFIG(TAG, "  Autofocus: %s (%s)", this->af_ready_ ? "ready" : "not available",
+                this->af_mode_ == ESP32_AF_MODE_MANUAL ? "manual" : "auto");
+#endif
 #ifdef USE_ESP32_CAMERA_WINDOW
   this->dump_window_config_(s);
 #endif
@@ -562,8 +568,53 @@ bool ESP32Camera::start_driver_(bool restart) {
   this->init_error_ = ESP_OK;
   if (sensor_t *s = esp_camera_sensor_get(); s != nullptr)
     this->config_.frame_size = s->status.framesize;
+#ifdef USE_ESP32_CAMERA_AUTOFOCUS
+  this->init_autofocus_();
+#endif
   return true;
 }
+#ifdef USE_ESP32_CAMERA_AUTOFOCUS
+void ESP32Camera::init_autofocus_() {
+  this->af_ready_ = false;
+  sensor_t *s = esp_camera_sensor_get();
+  if (!esp_camera_af_is_supported(s)) {
+    ESP_LOGW(TAG, "Sensor has no autofocus");
+    return;
+  }
+  esp_camera_af_config_t af_config{};
+  af_config.mode = this->af_mode_ == ESP32_AF_MODE_MANUAL ? ESP_CAMERA_AF_MODE_MANUAL : ESP_CAMERA_AF_MODE_AUTO;
+  af_config.timeout_ms = this->af_timeout_ms_;
+  const esp_err_t err = esp_camera_af_init(s, &af_config);
+  if (err != ESP_OK) {
+    ESP_LOGW(TAG, "Autofocus init failed: %s", esp_err_to_name(err));
+    return;
+  }
+  this->af_ready_ = true;
+}
+bool ESP32Camera::trigger_focus() {
+  if (!this->af_ready_ || this->driver_restart_pending_)
+    return false;
+  const esp_err_t err = esp_camera_af_trigger(esp_camera_sensor_get());
+  if (err != ESP_OK) {
+    ESP_LOGW(TAG, "Autofocus trigger failed: %s", esp_err_to_name(err));
+  }
+  return err == ESP_OK;
+}
+bool ESP32Camera::set_focus_position(int position) {
+  if (!this->af_ready_ || this->driver_restart_pending_)
+    return false;
+  sensor_t *s = esp_camera_sensor_get();
+  // The lens only takes a position while the automatic focus is off
+  esp_err_t err = esp_camera_af_set_mode(s, ESP_CAMERA_AF_MODE_MANUAL);
+  if (err == ESP_OK)
+    err = esp_camera_af_set_manual_position(s, (uint16_t) std::clamp(position, 0, 1023));
+  if (err != ESP_OK) {
+    ESP_LOGW(TAG, "Setting the focus position failed: %s", esp_err_to_name(err));
+  }
+  return err == ESP_OK;
+}
+#endif  // USE_ESP32_CAMERA_AUTOFOCUS
+
 bool ESP32Camera::start_framebuffer_task_() {
   this->task_state_.store(FramebufferTaskState::FRAMEBUFFER_TASK_STATE_RUNNING);
   if (xTaskCreatePinnedToCore(&ESP32Camera::framebuffer_task,
