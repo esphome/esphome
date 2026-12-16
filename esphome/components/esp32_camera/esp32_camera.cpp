@@ -101,6 +101,25 @@ void ESP32Camera::setup() {
   }
 #endif
 
+#ifdef USE_ESP32_CAMERA_JPEG_CONVERSION
+  // The encoder keeps these in global state, only touch them when configured
+  if (this->jpeg_chroma_.has_value()) {
+    switch (*this->jpeg_chroma_) {
+      case ESP32_JPEG_CHROMA_444:
+        jpgSetChroma(CHROMA_444);
+        break;
+      case ESP32_JPEG_CHROMA_422:
+        jpgSetChroma(CHROMA_422);
+        break;
+      case ESP32_JPEG_CHROMA_420:
+        jpgSetChroma(CHROMA_420);
+        break;
+    }
+  }
+  if (this->rgb565_big_endian_.has_value())
+    jpgSetRgb565BE(*this->rgb565_big_endian_);
+#endif
+
   /* initialize time to now */
   this->last_update_ = millis();
 
