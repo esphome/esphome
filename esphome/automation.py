@@ -1214,8 +1214,6 @@ RunningTriggerTarget = cg.esphome_ns.class_("RunningTriggerTarget")
 _trigger_target_call = cg.esphome_ns.trigger_target_call
 _trigger_target_stoppable = cg.esphome_ns.trigger_target_stoppable
 _trigger_target_automation = cg.esphome_ns.trigger_target_automation
-_trigger_target_inline_running = cg.esphome_ns.trigger_target_inline_running
-_trigger_target_automation_running = cg.esphome_ns.trigger_target_automation_running
 
 LambdaCondition = cg.esphome_ns.class_("LambdaCondition", Condition)
 StatelessLambdaCondition = cg.esphome_ns.class_("StatelessLambdaCondition", Condition)
@@ -2360,7 +2358,7 @@ async def build_trigger_callback(
 
 
 async def _trigger_target_function(
-    args: TemplateArgsType, config: ConfigType, stoppable: bool, checks_running: bool
+    args: TemplateArgsType, config: ConfigType, stoppable: bool
 ) -> MockObj:
     """The ``TriggerTarget`` function for ``config``: one of the adapters in ``automation.h``."""
     plan = await _build_automation_plan(args, config)
@@ -2371,20 +2369,13 @@ async def _trigger_target_function(
         and _STOP_CHECK in (statements := _run_statements(plan[0]))
     ):
         body = _run_function(plan[0][0].id_, cg.uint8, args, statements)
-        adapter = _trigger_target_stoppable.template(body, *types)
-    elif (body := _direct_function(plan, args, config)) is not None:
-        adapter = _trigger_target_call.template(body, *types)
-    else:
-        automation = _automation_from_plan(plan, args, config)
-        template = (
-            _trigger_target_automation_running
-            if checks_running
-            else _trigger_target_automation
-        )
-        return template.template(UnaryOpExpression("&", automation), *types)
-    if checks_running:
-        return _trigger_target_inline_running.template(adapter, *types)
-    return adapter
+        return _trigger_target_stoppable.template(body, *types)
+    if (body := _direct_function(plan, args, config)) is not None:
+        return _trigger_target_call.template(body, *types)
+    automation = _automation_from_plan(plan, args, config)
+    return _trigger_target_automation.template(
+        UnaryOpExpression("&", automation), *types
+    )
 
 
 async def build_trigger_target(
@@ -2399,9 +2390,9 @@ async def build_trigger_target(
     Pass it to a setter, not the parent's constructor:
     ``cg.add(var.set_turn_on_action(await build_trigger_target([], conf)))``.
     ``stoppable``: an action may stop it from inside, so an inline run ends early (one byte of RAM).
-    ``checks_running``: a ``RunningTriggerTarget``, for a parent that calls ``is_action_running()``.
+    ``checks_running``: a ``RunningTriggerTarget``, for a parent that calls ``trigger_if_idle()``.
     """
-    target = await _trigger_target_function(args, config, stoppable, checks_running)
+    target = await _trigger_target_function(args, config, stoppable)
     target_class = RunningTriggerTarget if checks_running else TriggerTarget
     return target_class.template(_args_templ(args))(target)
 

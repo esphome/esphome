@@ -3862,23 +3862,17 @@ async def test_trigger_target_stoppable_stop_checks(
         (
             [_delay("act_d")],
             True,
-            "RunningTriggerTarget<>(trigger_target_automation_running<(&auto)>)",
+            "RunningTriggerTarget<>(trigger_target_automation<(&auto)>)",
         ),
         (
             [_action("my.a", "act_a"), _action("my.b", "act_b")],
             True,
-            (
-                "RunningTriggerTarget<>(trigger_target_inline_running<"
-                "trigger_target_stoppable<esphome__act_a__fn>>)"
-            ),
+            "RunningTriggerTarget<>(trigger_target_stoppable<esphome__act_a__fn>)",
         ),
         (
             [_action("my.a", "act_a")],
             True,
-            (
-                "RunningTriggerTarget<>(trigger_target_inline_running<"
-                "trigger_target_call<esphome__act_a__fn>>)"
-            ),
+            "RunningTriggerTarget<>(trigger_target_call<esphome__act_a__fn>)",
         ),
     ],
     ids=["not_requested", "requested", "stoppable_inline", "inline"],
@@ -3886,7 +3880,7 @@ async def test_trigger_target_stoppable_stop_checks(
 async def test_trigger_target_running_check(
     then: list[ConfigType], checks_running: bool, target: str
 ) -> None:
-    """Only a RunningTriggerTarget wraps its adapter in one that answers the running check."""
+    """``checks_running`` only picks RunningTriggerTarget; the adapters are the usual ones."""
     built = await build_trigger_target(
         [], _automation_conf(*then), checks_running=checks_running, stoppable=True
     )
