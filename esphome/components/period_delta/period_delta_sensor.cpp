@@ -79,12 +79,14 @@ time_t next_period_start(time_t start, PeriodDeltaPeriod period) {
 }
 
 void PeriodDeltaSensor::setup() {
+#ifdef USE_PERIOD_DELTA_PREFERENCES
   if (this->restore_) {
     this->running_pref_ = this->make_entity_preference<PeriodDeltaRunning>(RUNNING_PREF_VERSION);
     this->running_pref_.load(&this->running_);
     this->period_pref_ = this->make_entity_preference<PeriodDeltaPeriodState>(PERIOD_PREF_VERSION);
     this->period_pref_.load(&this->period_state_);
   }
+#endif
 
 #ifdef USE_TIME
   if (this->clock_ != nullptr) {
@@ -246,13 +248,17 @@ void PeriodDeltaSensor::settle_boot_change_(bool same_period, bool contiguous) {
 #endif
 
 void PeriodDeltaSensor::save_running_() {
+#ifdef USE_PERIOD_DELTA_PREFERENCES
   if (this->restore_)
     this->running_pref_.save(&this->running_);
+#endif
 }
 
 void PeriodDeltaSensor::save_period_() {
+#ifdef USE_PERIOD_DELTA_PREFERENCES
   if (this->restore_)
     this->period_pref_.save(&this->period_state_);
+#endif
 }
 
 }  // namespace esphome::period_delta

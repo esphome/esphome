@@ -470,6 +470,7 @@
 #define USE_PACKET_INTERFACE_XXTEA_PREFERENCES
 #define USE_PCA9554_PCAL
 #define USE_PCM1863_SELECT
+#define USE_PERIOD_DELTA_PREFERENCES
 #define USE_PIPSOLAR_PI17
 #define USE_POWER_SUPPLY
 // Only defined by key-lookup preference backends; the slot-based platforms
