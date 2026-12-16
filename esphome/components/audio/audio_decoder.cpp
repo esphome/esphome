@@ -257,9 +257,10 @@ AudioDecoderState AudioDecoder::decode(bool stop_gracefully) {
 
     if (state == FileDecoderState::POTENTIALLY_FAILED) {
       // An error that consumed input skipped past bad data, which is progress; resyncing through a corrupt
-      // stretch can take an error every few bytes
+      // stretch can take an error every few bytes. Keep looping so the no-output bound above still yields.
       if (this->input_buffer_->available() < available_before_decode) {
         this->potentially_failed_count_ = 0;
+        state = FileDecoderState::MORE_TO_PROCESS;
       } else {
         ++this->potentially_failed_count_;
       }
