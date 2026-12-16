@@ -1206,11 +1206,11 @@ void VoiceAssistant::on_event(const api::VoiceAssistantEventResponse &msg) {
           (this->state_ == State::STREAMING_MICROPHONE)) {
         // Microphone is running, stop it
         this->set_state_(State::STOP_MICROPHONE, State::IDLE);
-      } else if (this->state_ == State::AWAITING_RESPONSE) {
-        // No TTS start event ("nevermind")
-        this->set_state_(State::IDLE, State::IDLE);
-      } else if (this->desired_state_ == State::AWAITING_RESPONSE) {
-        // No TTS start event while the microphone is still stopping
+      } else if ((this->state_ == State::AWAITING_RESPONSE) || (this->desired_state_ == State::AWAITING_RESPONSE)) {
+        // No TTS start event ("nevermind"), possibly while the microphone is still stopping.
+        // No response will start the follow-up. Only continuous mode asks for the next pipeline now.
+        if (!this->continuous_)
+          this->continue_conversation_ = false;
         this->set_state_after_mic_stop_(State::IDLE);
       }
       this->end_session_();

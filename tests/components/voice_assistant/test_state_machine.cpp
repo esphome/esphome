@@ -485,6 +485,28 @@ TEST_F(VoiceAssistantStateMachine, StreamedResponseThatStopsEarlyEndsThePipeline
   EXPECT_TRUE(this->streams_microphone());
 }
 
+class FollowUpWithoutResponse : public VoiceAssistantStateMachine, public ::testing::WithParamInterface<bool> {};
+
+TEST_P(FollowUpWithoutResponse, OnlyContinuousModeStartsIt) {
+  const bool continuous = GetParam();
+  this->start_pipeline(continuous);
+  this->hear_command();
+  this->event(VoiceAssistantEvent::VOICE_ASSISTANT_INTENT_END,
+              {{"conversation_id", "abc"}, {"continue_conversation", "1"}});
+  this->event(VoiceAssistantEvent::VOICE_ASSISTANT_RUN_END);
+
+  // Continuous mode asks for the next pipeline by itself, and that pipeline is the follow-up
+  if (!continuous) {
+    EXPECT_FALSE(this->va_.is_running());
+    this->va_.request_start(false, true);
+    this->run_loop();
+  }
+  ASSERT_EQ(this->pipelines(), 2);
+  EXPECT_EQ(this->last_pipeline_waits_for_wake_word(), !continuous);
+}
+
+INSTANTIATE_TEST_SUITE_P(VoiceAssistantStateMachine, FollowUpWithoutResponse, ::testing::Bool());
+
 class UnansweredFollowUp : public VoiceAssistantStateMachine, public ::testing::WithParamInterface<bool> {};
 
 TEST_P(UnansweredFollowUp, NextPipelineWaitsForTheWakeWord) {
