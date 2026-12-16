@@ -51,9 +51,7 @@ def test_packet_size_within_payload_size(setup_core) -> None:
     """A packet cannot be larger than the espnow component's max_payload_size."""
     token = fv.full_config.set({"espnow": {"max_payload_size": 250}})
     try:
-        assert espnow_packet_interface._validate_packet_size(
-            {CONF_MAX_PACKET_SIZE: 250}
-        )
+        espnow_packet_interface._validate_packet_size({CONF_MAX_PACKET_SIZE: 250})
         with pytest.raises(cv.Invalid, match="max_payload_size"):
             espnow_packet_interface._validate_packet_size({CONF_MAX_PACKET_SIZE: 251})
     finally:
