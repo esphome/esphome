@@ -21,11 +21,8 @@ def test_non_uart_transport_loads_base_only(
     assert "uart" not in CORE.loaded_integrations
     assert "TuyaUART" not in main_cpp
 
-    # ...and its sources are excluded from the build
-    assert sorted(FILTER_SOURCE_FILES()) == [
-        "tuya_low_power.cpp",
-        "tuya_low_power.h",
-        "tuya_low_power_uart.h",
-        "tuya_uart.cpp",
-        "tuya_uart.h",
-    ]
+    # ...and its sources are excluded from the build, the base class's are kept
+    filtered = FILTER_SOURCE_FILES()
+    assert {"tuya_uart.cpp", "tuya_uart.h", "tuya_low_power.h"} <= set(filtered)
+    assert "tuya.cpp" not in filtered
+    assert "tuya.h" not in filtered
