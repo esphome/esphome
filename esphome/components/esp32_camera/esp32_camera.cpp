@@ -370,6 +370,7 @@ void ESP32Camera::set_i2c_id(i2c::InternalI2CBus *i2c_bus) {
 
 /* set image parameters */
 void ESP32Camera::set_frame_size(ESP32CameraFrameSize size) {
+  this->requested_frame_size_ = size;
   switch (size) {
     case ESP32_CAMERA_SIZE_160X120:
       this->config_.frame_size = FRAMESIZE_QQVGA;

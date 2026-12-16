@@ -1,0 +1,48 @@
+# Runtime camera settings as switch, number and select entities
+packages:
+  i2c_camera: !include ../../test_build_components/common/i2c_camera/esp32-idf.yaml
+  esp32_camera: !include common.yaml
+
+switch:
+  - platform: esp32_camera
+    vertical_flip:
+      name: Camera vertical flip
+      restore_mode: RESTORE_DEFAULT_ON
+    horizontal_mirror:
+      name: Camera horizontal mirror
+    aec2:
+      name: Camera aec2
+    test_pattern:
+      name: Camera test pattern
+
+number:
+  - platform: esp32_camera
+    contrast:
+      name: Camera contrast
+    brightness:
+      name: Camera brightness
+    saturation:
+      name: Camera saturation
+    ae_level:
+      name: Camera ae level
+    aec_value:
+      name: Camera aec value
+    agc_value:
+      name: Camera agc value
+    jpeg_quality:
+      name: Camera jpeg quality
+
+select:
+  - platform: esp32_camera
+    special_effect:
+      name: Camera special effect
+    wb_mode:
+      name: Camera wb mode
+    aec_mode:
+      name: Camera aec mode
+    agc_mode:
+      name: Camera agc mode
+    agc_gain_ceiling:
+      name: Camera agc gain ceiling
+    resolution:
+      name: Camera resolution

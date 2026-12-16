@@ -144,6 +144,7 @@ ENUM_FB_LOCATION = {
 }
 
 # pin assignment
+CONF_ESP32_CAMERA_ID = "esp32_camera_id"
 CONF_HREF_PIN = "href_pin"
 CONF_PIXEL_CLOCK_PIN = "pixel_clock_pin"
 CONF_EXTERNAL_CLOCK = "external_clock"
