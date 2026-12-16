@@ -1,7 +1,7 @@
 from esphome.automation import parent_ref
 import esphome.codegen as cg
 from esphome.components import binary_sensor
-from esphome.components.const import CONF_TAP
+from esphome.components.const import CONF_DOUBLE_TAP, CONF_TAP
 from esphome.components.motion import ACCELERATION_G
 import esphome.config_validation as cv
 from esphome.const import (
@@ -24,7 +24,6 @@ from . import (
 )
 from .motion import (
     CONF_ANY_MOTION,
-    CONF_DOUBLE_TAP,
     CONF_NO_MOTION,
     CONF_SIGNIFICANT_MOTION,
     CONF_SINGLE_TAP,

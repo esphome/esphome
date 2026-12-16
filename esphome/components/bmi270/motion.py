@@ -9,6 +9,7 @@ from esphome.components.const import (
     CONF_ACCELEROMETER_ODR,
     CONF_ACCELEROMETER_RANGE,
     CONF_ACTIVE_HIGH,
+    CONF_DOUBLE_TAP,
     CONF_GYROSCOPE_ODR,
     CONF_GYROSCOPE_RANGE,
     CONF_ON_DOUBLE_TAP,
@@ -72,7 +73,6 @@ CONF_ANY_MOTION = "any_motion"
 CONF_NO_MOTION = "no_motion"
 CONF_SIGNIFICANT_MOTION = "significant_motion"
 CONF_SINGLE_TAP = "single_tap"
-CONF_DOUBLE_TAP = "double_tap"
 CONF_TRIPLE_TAP = "triple_tap"
 
 # Bits of INT_STATUS_0 and INTx_MAP_FEAT; only the legacy config file has tap detection
