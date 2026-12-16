@@ -24,6 +24,7 @@ from esphome.components.esp32 import (
     get_esp32_variant,
     include_builtin_idf_component,
     only_on_variant,
+    request_psa_persistent_key_slots,
     request_software_coexistence,
     require_mbedtls_ecp,
     require_mbedtls_tls,
@@ -102,6 +103,17 @@ CODEOWNERS = ["@mrene"]
 DOMAIN = "openthread"
 
 AUTO_LOAD = ["network"]
+
+_request_connect_state_listener_slot = cg.slot_counter(
+    "ESPHOME_OPENTHREAD_CONNECT_STATE_MAX_LISTENERS"
+)
+
+
+def request_connect_state_listener() -> None:
+    """Reserve a connect state listener slot; call once per listener from to_code."""
+    cg.add_define("USE_OPENTHREAD_CONNECT_STATE_LISTENERS")
+    _request_connect_state_listener_slot()
+
 
 IDF_TO_OT_LOG_LEVEL = {
     "NONE": "NONE",
@@ -216,6 +228,8 @@ def set_sdkconfig_options(config: ConfigType) -> None:
     add_idf_sdkconfig_option("CONFIG_OPENTHREAD_DIAG", False)
 
     add_idf_sdkconfig_option("CONFIG_OPENTHREAD_ENABLED", True)
+    # Network key, PSKc, their active and pending dataset copies, and the ECDSA key
+    request_psa_persistent_key_slots(7)
 
     # OpenThread's SRP and border-router code uses these mbedTLS crypto features directly.
     require_mbedtls_tls_extras(
@@ -533,7 +547,7 @@ CONFIG_SCHEMA = cv.All(
 )
 
 
-def _final_validate(config: ConfigType) -> ConfigType:
+def _final_validate(config: ConfigType) -> None:
     full_config = fv.full_config.get()
 
     wifi_config = full_config.get(CONF_WIFI)
@@ -589,8 +603,6 @@ def _final_validate(config: ConfigType) -> ConfigType:
         add_idf_sdkconfig_option("CONFIG_OPENTHREAD_LOG_LEVEL_DYNAMIC", False)
         ot_log_level = IDF_TO_OT_LOG_LEVEL.get(log_level, log_level)
         add_idf_sdkconfig_option(f"CONFIG_OPENTHREAD_LOG_LEVEL_{ot_log_level}", True)
-
-    return config
 
 
 FINAL_VALIDATE_SCHEMA = _final_validate

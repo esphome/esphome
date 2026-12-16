@@ -100,6 +100,15 @@ TAPS = {
 TAP_ACTIVITY_SHIFT = 5
 # TAP_1 bits 7 to 4 are read-only and read 0x4; data_reg_en (bit 3) stays off for 200 Hz unfiltered data
 TAP_1_BASE = 0x0040
+# Where the legacy config file places TAP_1 to TAP_6: (page, register)
+TAP_REGS = (
+    (0x05, 0x30),
+    (0x05, 0x34),
+    (0x05, 0x36),
+    (0x05, 0x3E),
+    (0x06, 0x30),
+    (0x06, 0x34),
+)
 # Bosch's BMI270 legacy application note: TAP_2 steps of 78.125 mg, recommended 0 to 15;
 # TAP_3 and TAP_4 in 5 ms steps
 TAP_THRESHOLD_STEP_G = 0.078125
@@ -161,14 +170,18 @@ TAP_SCHEMA = cv.All(
 )
 
 
-def _tap_words(tap: ConfigType) -> list[int]:
-    """TAP_2 to TAP_6; TAP_1 depends on the taps in use."""
-    return [
+def _tap_rows(tap: ConfigType, tap_enable: int) -> list[tuple[int, int, int]]:
+    """The page, register and word of TAP_1 to TAP_6."""
+    words = (
+        TAP_1_BASE | tap_enable,
         _tap_threshold_steps(tap[CONF_THRESHOLD]),
         tap[CONF_MAX_DELAY_BETWEEN_TAPS].total_milliseconds // TAP_DELAY_STEP_MS,
         tap[CONF_MIN_DELAY_BETWEEN_TAPS].total_milliseconds // TAP_DELAY_STEP_MS,
         int(tap[CONF_MULTI_TAP_DEBOUNCE]),
         AXES.index(tap[CONF_AXES][0]),
+    )
+    return [
+        (page, reg, word) for (page, reg), word in zip(TAP_REGS, words, strict=True)
     ]
 
 
@@ -190,20 +203,26 @@ PWR_CONF_FIFO_SELF_WAKEUP = 0x02
 
 # The two words of each motion feature: word 1 holds the duration in 20 ms steps and these
 # flags; word 2 holds the threshold, the enable bit and, at the shift, which bit of
-# INT_STATUS_0 the output goes to. Significant motion has no threshold.
+# INT_STATUS_0 the output goes to. Significant motion has no threshold. standard and legacy
+# are where each config file places the two words: (page, word 1 register, word 2 register).
 @dataclass(frozen=True)
 class MotionFeature:
     word1_flags: int
     enable: int
     output_shift: int
+    standard: tuple[int, int, int]
+    legacy: tuple[int, int, int]
 
 
-_ANY_OR_NO_MOTION = MotionFeature(word1_flags=0xE000, enable=0x8000, output_shift=11)
 MOTION_FEATURES = {
-    CONF_ANY_MOTION: _ANY_OR_NO_MOTION,
-    CONF_NO_MOTION: _ANY_OR_NO_MOTION,
+    CONF_ANY_MOTION: MotionFeature(
+        0xE000, 0x8000, 11, (0x01, 0x3C, 0x3E), (0x01, 0x36, 0x38)
+    ),
+    CONF_NO_MOTION: MotionFeature(
+        0xE000, 0x8000, 11, (0x02, 0x30, 0x32), (0x01, 0x3A, 0x3C)
+    ),
     CONF_SIGNIFICANT_MOTION: MotionFeature(
-        word1_flags=0, enable=0x0001, output_shift=1
+        0x0000, 0x0001, 1, (0x02, 0x34, 0x3E), (0x03, 0x34, 0x3E)
     ),
 }
 
@@ -213,27 +232,36 @@ MOTION_DURATION_STEP_MS = 20
 MOTION_THRESHOLD_STEPS = 2047
 
 
-def _feature_words(sensor: ConfigType) -> tuple[int, int]:
-    """The two register words that turn a motion binary sensor's feature on."""
+def _feature_rows(sensor: ConfigType, legacy: bool) -> list[tuple[int, int, int]]:
+    """The page, register and word of the two words that turn a motion binary sensor's feature on."""
     sensor_type = sensor[CONF_TYPE]
     feature = MOTION_FEATURES[sensor_type]
+    page, word1_reg, word2_reg = feature.legacy if legacy else feature.standard
     threshold = math.floor(sensor.get(CONF_THRESHOLD, 0) * MOTION_THRESHOLD_STEPS + 0.5)
     output = INTERRUPTS[sensor_type].bit_length()
-    return (
-        sensor[CONF_DURATION].total_milliseconds // MOTION_DURATION_STEP_MS
-        | feature.word1_flags,
-        threshold | feature.enable | output << feature.output_shift,
-    )
+    return [
+        (
+            page,
+            word1_reg,
+            sensor[CONF_DURATION].total_milliseconds // MOTION_DURATION_STEP_MS
+            | feature.word1_flags,
+        ),
+        (
+            page,
+            word2_reg,
+            threshold | feature.enable | output << feature.output_shift,
+        ),
+    ]
 
 
 @dataclass(frozen=True)
 class BMI270Features:
     """What a hub's binary sensors and tap block turn on, worked out in final validation."""
 
-    feature_words: list[tuple[int, int]]
-    # TAP_1 enable bits; any tap loads the legacy config file
-    tap_enable: int
+    feature_rows: list[tuple[int, int, int]]
     int_map: list[int]
+    # Any tap loads the legacy config file
+    taps: bool
 
 
 @dataclass
@@ -247,6 +275,7 @@ _get_data = core_data_accessor(DOMAIN, BMI270Data)
 #  Enum proxies (must match the C++ enum values exactly)
 BMI270AuxDevice = bmi270_ns.enum("BMI270AuxDevice")
 BMI270Settings = bmi270_ns.struct("BMI270Settings")
+BMI270FeatureRow = bmi270_ns.struct("BMI270FeatureRow")
 # Each config file's variant and the define that compiles it in, by whether taps are on
 VARIANTS = {
     False: (bmi270_ns.BMI270_STANDARD_VARIANT, "USE_BMI270_STANDARD_CONFIG"),
@@ -353,7 +382,7 @@ def _final_validate(config: ConfigType) -> None:
             "or a tap binary sensor on this bmi270",
             path=[CONF_TAP],
         )
-    for key in config[CONF_INTERRUPTS]:
+    for key, pins in config[CONF_INTERRUPTS].items():
         if key == CONF_TAP:
             if not tap_enable:
                 raise cv.Invalid(
@@ -366,7 +395,6 @@ def _final_validate(config: ConfigType) -> None:
                 f"The '{key}' interrupt needs a '{key}' binary sensor on this bmi270",
                 path=[CONF_INTERRUPTS, key],
             )
-    for key, pins in config[CONF_INTERRUPTS].items():
         for pin in pins:
             if not config[pin][CONF_OUTPUT_ENABLED]:
                 raise cv.Invalid(
@@ -406,15 +434,19 @@ def _final_validate(config: ConfigType) -> None:
         )
         for pin in PINS
     ]
-    words = {
-        sensor[CONF_TYPE]: _feature_words(sensor)
+    legacy = bool(tap_enable)
+    rows = [
+        row
         for sensor in sensors
         if sensor[CONF_TYPE] in MOTION_FEATURES
-    }
+        for row in _feature_rows(sensor, legacy)
+    ]
+    if tap_enable:
+        # Tap binary sensors without a tap block use its defaults
+        rows += _tap_rows(config.get(CONF_TAP) or TAP_SCHEMA({}), tap_enable)
+    # Sorted by page, so setup() writes FEAT_PAGE once per page
     _get_data().hubs[str(config[CONF_ID])] = BMI270Features(
-        feature_words=[words.get(key, (0, 0)) for key in MOTION_FEATURES],
-        tap_enable=tap_enable,
-        int_map=int_map,
+        feature_rows=sorted(rows), int_map=int_map, taps=legacy
     )
 
 
@@ -427,26 +459,31 @@ def _hex_array(values: list[int]) -> cg.ArrayInitializer:
 
 async def to_code(config: ConfigType) -> None:
     features = _get_data().hubs[str(config[CONF_ID])]
-    variant, define = VARIANTS[bool(features.tap_enable)]
+    variant, define = VARIANTS[features.taps]
     cg.add_define(define)
-    # Tap binary sensors without a tap block use its defaults
     tap = config.get(CONF_TAP)
-    tap_words = None
-    if features.tap_enable:
-        tap_words = _hex_array(
-            [
-                TAP_1_BASE | features.tap_enable,
-                *_tap_words(tap if tap is not None else TAP_SCHEMA({})),
-            ]
+    feature_rows = cg.nullptr
+    if features.feature_rows:
+        feature_rows = cg.shared_progmem_array(
+            f"{config[CONF_ID].id}_feature_rows",
+            BMI270FeatureRow,
+            cg.ArrayInitializer(
+                *(
+                    cg.StructInitializer(
+                        BMI270FeatureRow,
+                        ("page", HexInt(page)),
+                        ("reg", HexInt(reg)),
+                        ("word", HexInt(word)),
+                    )
+                    for page, reg, word in features.feature_rows
+                )
+            ),
         )
     settings = cg.StructInitializer(
         BMI270Settings,
         ("variant", UnaryOpExpression("&", variant)),
-        (
-            "feature_words",
-            cg.ArrayInitializer(*(_hex_array(w) for w in features.feature_words)),
-        ),
-        ("tap_words", tap_words),
+        ("feature_rows", feature_rows),
+        ("feature_row_count", len(features.feature_rows)),
         ("int_map", _hex_array(features.int_map)),
         (
             "io_ctrl",
@@ -464,6 +501,8 @@ async def to_code(config: ConfigType) -> None:
                 | (PWR_CONF_FIFO_SELF_WAKEUP if config[CONF_FIFO_SELF_WAKEUP] else 0)
             ),
         ),
+        # The axis report_taps_() reports, only compiled with a tap block
+        *([("tap_axis", AXES.index(tap[CONF_AXES][0]))] if tap is not None else []),
     )
     # A one-element PROGMEM array at file scope, whose name is the pointer the constructor takes
     settings_array = cg.shared_progmem_array(

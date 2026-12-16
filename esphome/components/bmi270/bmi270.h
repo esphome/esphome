@@ -127,22 +127,17 @@ enum BMI270AuxDevice : uint8_t {
 };
 #endif
 
-// Any motion, no motion and significant motion, in the order of BMI270Settings::feature_words
-static constexpr uint8_t BMI270_MOTION_FEATURES = 3;
-
-/// Where a config file places a feature: its FEAT_PAGE, then the registers of its two words
-struct BMI270FeatureRegs {
+/// One feature register word to write: its FEAT_PAGE, register and value
+struct BMI270FeatureRow {
   uint8_t page;
-  uint8_t word1;
-  uint8_t word2;
+  uint8_t reg;
+  uint16_t word;
 };
 
-/// One of Bosch's feature config files (PROGMEM) and where it places the motion features;
-/// code generation picks it from the features configured
+/// One of Bosch's feature config files (PROGMEM); code generation picks it from the features configured
 struct BMI270ConfigVariant {
   const uint8_t *file;  // PROGMEM
   uint16_t size;
-  BMI270FeatureRegs features[BMI270_MOTION_FEATURES];
 };
 #ifdef USE_BMI270_STANDARD_CONFIG
 extern const BMI270ConfigVariant BMI270_STANDARD_VARIANT;
@@ -152,10 +147,9 @@ extern const BMI270ConfigVariant BMI270_LEGACY_VARIANT;
 #endif
 
 #ifdef USE_BMI270_LEGACY_CONFIG
-// Tap detection, in the legacy file only: TAP_1 to TAP_6
-static constexpr uint8_t BMI270_TAP_WORDS = 6;
-static constexpr uint8_t BMI270_TAP_2 = 1;                // threshold, in steps of 78.125 mg
-static constexpr uint8_t BMI270_TAP_6 = 5;                // the axis the chip watches
+// Tap detection, in the legacy file only; TAP_2 holds the threshold in steps of 78.125 mg
+static constexpr uint8_t BMI270_TAP_2_PAGE = 0x05;
+static constexpr uint8_t BMI270_REG_TAP_2 = 0x34;
 static constexpr uint16_t BMI270_TAP_THRESHOLD_MAX = 15;  // Bosch's recommended maximum
 static constexpr float BMI270_TAP_STEPS_PER_G = 1000.0f / 78.125f;
 static constexpr uint8_t BMI270_INT_STATUS_TAP = 0x08;
@@ -168,15 +162,15 @@ static constexpr uint8_t BMI270_TRIPLE_TAP = 0x80;
 /// What setup() writes, worked out by code generation and kept in flash (PROGMEM)
 struct BMI270Settings {
   const BMI270ConfigVariant *variant;
-  // The two words of each motion feature; a zero second word leaves the feature off
-  uint16_t feature_words[BMI270_MOTION_FEATURES][2];
-#ifdef USE_BMI270_LEGACY_CONFIG
-  // A zero TAP_1 leaves tap detection off
-  uint16_t tap_words[BMI270_TAP_WORDS];
-#endif
+  // The words of the features that are on, sorted by page (PROGMEM); none when the count is 0
+  const BMI270FeatureRow *feature_rows;
+  uint8_t feature_row_count;
   uint8_t int_map[2];  // INT1_MAP_FEAT, INT2_MAP_FEAT
   uint8_t io_ctrl[2];  // INT1_IO_CTRL, INT2_IO_CTRL
   uint8_t pwr_conf;
+#if defined(USE_MOTION_TAP) && defined(USE_BMI270_LEGACY_CONFIG)
+  uint8_t tap_axis;  // The one axis the chip watches, from the tap block
+#endif
 };
 
 class BMI270Component final : public motion::MotionComponent, public i2c::I2CDevice {
@@ -205,7 +199,7 @@ class BMI270Component final : public motion::MotionComponent, public i2c::I2CDev
  protected:
   bool update_data(motion::MotionData &data) override;
   bool load_config_file_(const BMI270ConfigVariant &variant);
-  bool setup_features_(const BMI270Settings &settings, const BMI270ConfigVariant &variant);
+  bool setup_features_(const BMI270Settings &settings);
 #if defined(USE_MOTION_TAP) && defined(USE_BMI270_LEGACY_CONFIG)
   void report_taps_(uint8_t activity);
 #endif

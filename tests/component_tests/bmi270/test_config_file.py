@@ -13,26 +13,44 @@ def _hex(values: Sequence[int]) -> str:
     return "{" + ", ".join(str(HexInt(v)) for v in values) + "}"
 
 
+def _rows(hub: str, rows: Sequence[tuple[int, int, int]]) -> str:
+    """The feature row array code generation emits for a hub."""
+    entries = ", ".join(
+        "bmi270::BMI270FeatureRow{\n"
+        f"  .page = {HexInt(page)},\n"
+        f"  .reg = {HexInt(reg)},\n"
+        f"  .word = {HexInt(word)},\n"
+        "}"
+        for page, reg, word in rows
+    )
+    return (
+        f"static constexpr bmi270::BMI270FeatureRow {hub}_feature_rows[] PROGMEM = "
+        f"{{{entries}}};"
+    )
+
+
 def _settings(
     hub: str,
-    features: Sequence[tuple[int, int]] = ((0, 0), (0, 0), (0, 0)),
+    rows: Sequence[tuple[int, int, int]] = (),
     int_map: tuple[int, int] = (0, 0),
     io_ctrl: tuple[int, int] = (0, 0),
     pwr_conf: int = 0x02,
-    taps: Sequence[int] | None = None,
+    legacy: bool = False,
+    tap_axis: int | None = None,
 ) -> str:
     """The settings array code generation emits for a hub."""
-    variant = "STANDARD" if taps is None else "LEGACY"
-    tap_line = "" if taps is None else f"  .tap_words = {_hex(taps)},\n"
+    variant = "LEGACY" if legacy else "STANDARD"
+    tap_line = "" if tap_axis is None else f"  .tap_axis = {tap_axis},\n"
     return (
         f"static constexpr bmi270::BMI270Settings {hub}_settings[] PROGMEM = "
         "{bmi270::BMI270Settings{\n"
         f"  .variant = (&bmi270::BMI270_{variant}_VARIANT),\n"
-        f"  .feature_words = {{{', '.join(_hex(w) for w in features)}}},\n"
-        f"{tap_line}"
+        f"  .feature_rows = {f'{hub}_feature_rows' if rows else 'nullptr'},\n"
+        f"  .feature_row_count = {len(rows)},\n"
         f"  .int_map = {_hex(int_map)},\n"
         f"  .io_ctrl = {_hex(io_ctrl)},\n"
         f"  .pwr_conf = {HexInt(pwr_conf)},\n"
+        f"{tap_line}"
         "}};"
     )
 
@@ -56,13 +74,15 @@ def test_motion_features_and_interrupt_map(
     # Any motion: 200 ms in 20 ms steps on all axes, 0.1 g, output on bit 6.
     # Significant motion: Bosch's 5 s block, output on bit 0, on pin 1;
     # any motion, not listed, goes to pin 2, whose output is off
+    rows = (
+        (0x01, 0x3C, 0xE00A),
+        (0x01, 0x3E, 0xB8CD),
+        (0x02, 0x34, 0x00FA),
+        (0x02, 0x3E, 0x0003),
+    )
+    assert _rows("imu", rows) in main_cpp
     assert (
-        _settings(
-            "imu",
-            features=((0xE00A, 0xB8CD), (0x0000, 0x0000), (0x00FA, 0x0003)),
-            int_map=(0x01, 0x40),
-            io_ctrl=(0x08, 0x00),
-        )
+        _settings("imu", rows=rows, int_map=(0x01, 0x40), io_ctrl=(0x08, 0x00))
         in main_cpp
     )
 
@@ -73,50 +93,44 @@ def test_only_used_features_are_mapped(
 ) -> None:
     main_cpp = generate_main(component_config_path("mixed.yaml"))
     # No motion: 100 ms in 20 ms steps on all axes, 70 mg, output on bit 5, on pin 2 only
+    still_rows = ((0x02, 0x30, 0xE005), (0x02, 0x32, 0xB08F))
+    assert _rows("still_imu", still_rows) in main_cpp
     assert (
         _settings(
-            "still_imu",
-            features=((0x0000, 0x0000), (0xE005, 0xB08F), (0x0000, 0x0000)),
-            int_map=(0x00, 0x20),
-            io_ctrl=(0x00, 0x08),
+            "still_imu", rows=still_rows, int_map=(0x00, 0x20), io_ctrl=(0x00, 0x08)
         )
         in main_cpp
     )
-    # Triple tap with the default tap settings loads the legacy file
-    assert (
-        _settings(
-            "tap_imu",
-            int_map=(0x00, 0x08),
-            taps=(0x0044, 0x0009, 0x0082, 0x0050, 0x0000, 0x0002),
-        )
-        in main_cpp
-    )
+    # Any motion: 100 ms on all axes, 83 mg, output on bit 6; not listed, so it goes to
+    # pin 2, whose output is off
+    moving_rows = ((0x01, 0x3C, 0xE005), (0x01, 0x3E, 0xB8AA))
+    assert _rows("moving_imu", moving_rows) in main_cpp
+    assert _settings("moving_imu", rows=moving_rows, int_map=(0x00, 0x40)) in main_cpp
 
 
-def test_tap_sensors_use_the_defaults(
+def test_tap_sensors_load_the_legacy_file(
     generate_main: Callable[[str | Path], str],
     component_config_path: Callable[[str], Path],
 ) -> None:
     main_cpp = generate_main(component_config_path("tap_sensors.yaml"))
-    # Single and double tap on the z axis at 9 steps of 78.125 mg, 650 ms and 400 ms
-    assert (
-        _settings(
-            "imu",
-            int_map=(0x00, 0x08),
-            taps=(0x0043, 0x0009, 0x0082, 0x0050, 0x0000, 0x0002),
-        )
-        in main_cpp
+    # The legacy file places any motion on page 1 and significant motion on page 3.
+    # Single and double tap with the tap block defaults: 9 steps of 78.125 mg, 650 ms and
+    # 400 ms in 5 ms steps, no debounce, z axis. Nothing listed, so all go to pin 2.
+    rows = (
+        (0x01, 0x36, 0xE005),
+        (0x01, 0x38, 0xB8AA),
+        (0x03, 0x34, 0x00FA),
+        (0x03, 0x3E, 0x0003),
+        (0x05, 0x30, 0x0043),
+        (0x05, 0x34, 0x0009),
+        (0x05, 0x36, 0x0082),
+        (0x05, 0x3E, 0x0050),
+        (0x06, 0x30, 0x0000),
+        (0x06, 0x34, 0x0002),
     )
+    assert _rows("imu", rows) in main_cpp
+    assert _settings("imu", rows=rows, int_map=(0x00, 0x49), legacy=True) in main_cpp
     assert "set_tap_threshold" not in main_cpp
-
-
-def test_unlisted_feature_avoids_an_output_pin(
-    generate_main: Callable[[str | Path], str],
-    component_config_path: Callable[[str], Path],
-) -> None:
-    main_cpp = generate_main(component_config_path("unlisted_pin2_output.yaml"))
-    # pin2 drives its output, so the unlisted any motion goes to pin 1
-    assert "  .int_map = {0x40, 0x00},\n" in main_cpp
 
 
 def test_tap_block(
@@ -126,17 +140,37 @@ def test_tap_block(
     main_cpp = generate_main(component_config_path("tap_block.yaml"))
     # on_tap and on_triple_tap: 1 g is 13 steps, 500 ms and 300 ms in 5 ms steps,
     # debounce on, x axis; the tap interrupt on pin 2 only
+    rows = (
+        (0x05, 0x30, 0x0045),
+        (0x05, 0x34, 0x000D),
+        (0x05, 0x36, 0x0064),
+        (0x05, 0x3E, 0x003C),
+        (0x06, 0x30, 0x0001),
+        (0x06, 0x34, 0x0000),
+    )
+    assert _rows("imu", rows) in main_cpp
     assert (
         _settings(
             "imu",
+            rows=rows,
             int_map=(0x00, 0x08),
             io_ctrl=(0x00, 0x08),
-            taps=(0x0045, 0x000D, 0x0064, 0x003C, 0x0001, 0x0000),
+            legacy=True,
+            tap_axis=0,
         )
         in main_cpp
     )
     assert "imu->set_tap_threshold(1.0f);" in main_cpp
     assert "imu->add_on_triple_tap_callback(" in main_cpp
+
+
+def test_unlisted_feature_avoids_an_output_pin(
+    generate_main: Callable[[str | Path], str],
+    component_config_path: Callable[[str], Path],
+) -> None:
+    main_cpp = generate_main(component_config_path("unlisted_pin2_output.yaml"))
+    # pin2 drives its output, so the unlisted any motion goes to pin 1
+    assert "  .int_map = {0x40, 0x00},\n" in main_cpp
 
 
 def test_pins_and_power(

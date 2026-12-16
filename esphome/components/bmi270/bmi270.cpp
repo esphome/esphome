@@ -19,15 +19,12 @@ using namespace bmm150;  // NOLINT - sole consumer of the BMM150 aux-device defi
 const BMI270ConfigVariant BMI270_STANDARD_VARIANT PROGMEM{
     .file = BMI270_STANDARD_CONFIG_FILE,
     .size = sizeof(BMI270_STANDARD_CONFIG_FILE),
-    // Any motion, no motion, significant motion
-    .features = {{0x01, 0x3C, 0x3E}, {0x02, 0x30, 0x32}, {0x02, 0x34, 0x3E}},
 };
 #endif
 #ifdef USE_BMI270_LEGACY_CONFIG
 const BMI270ConfigVariant BMI270_LEGACY_VARIANT PROGMEM{
     .file = BMI270_LEGACY_CONFIG_FILE,
     .size = sizeof(BMI270_LEGACY_CONFIG_FILE),
-    .features = {{0x01, 0x36, 0x38}, {0x01, 0x3A, 0x3C}, {0x03, 0x34, 0x3E}},
 };
 #endif
 
@@ -133,49 +130,22 @@ void BMI270Component::setup() {
 
   // The features only start once the accelerometer is on; advanced power save goes last,
   // so the feature writes run with it off
-  if (!this->setup_check(this->setup_features_(settings, variant) &&
-                         this->write_byte(BMI270_REG_PWR_CONF, settings.pwr_conf)))
+  if (!this->setup_check(this->setup_features_(settings) && this->write_byte(BMI270_REG_PWR_CONF, settings.pwr_conf)))
     return;
 }
 
-#ifdef USE_BMI270_LEGACY_CONFIG
-// Where the legacy file places TAP_1 to TAP_6
-struct TapReg {
-  uint8_t page;
-  uint8_t reg;
-};
-static constexpr TapReg TAP_REGS[BMI270_TAP_WORDS] PROGMEM = {
-    {0x05, 0x30}, {0x05, 0x34}, {0x05, 0x36}, {0x05, 0x3E}, {0x06, 0x30}, {0x06, 0x34},
-};
-#endif
-
-bool BMI270Component::setup_features_(const BMI270Settings &settings, const BMI270ConfigVariant &variant) {
-  uint8_t page = 0;  // No feature is on page 0, so the first word written sets FEAT_PAGE
-  auto write_word = [this, &page](uint8_t word_page, uint8_t reg, uint16_t word) {
-    if (word_page != page) {
-      if (!this->write_byte(BMI270_REG_FEAT_PAGE, word_page))
+bool BMI270Component::setup_features_(const BMI270Settings &settings) {
+  uint8_t page = 0;  // No feature is on page 0, so the first row sets FEAT_PAGE
+  for (uint8_t i = 0; i < settings.feature_row_count; i++) {
+    const auto &row = progmem_load(&settings.feature_rows[i]);
+    if (row.page != page) {
+      if (!this->write_byte(BMI270_REG_FEAT_PAGE, row.page))
         return false;
-      page = word_page;
+      page = row.page;
     }
-    return this->write_byte_16_le(reg, word);
-  };
-  for (uint8_t i = 0; i < BMI270_MOTION_FEATURES; i++) {
-    const uint16_t *words = settings.feature_words[i];
-    if (words[1] == 0)
-      continue;
-    const auto &regs = variant.features[i];
-    if (!(write_word(regs.page, regs.word1, words[0]) && write_word(regs.page, regs.word2, words[1])))
+    if (!this->write_byte_16_le(row.reg, row.word))
       return false;
   }
-#ifdef USE_BMI270_LEGACY_CONFIG
-  if (settings.tap_words[0] != 0) {
-    for (uint8_t i = 0; i < BMI270_TAP_WORDS; i++) {
-      const auto &reg = progmem_load(&TAP_REGS[i]);
-      if (!write_word(reg.page, reg.reg, settings.tap_words[i]))
-        return false;
-    }
-  }
-#endif
 
   // Feature interrupts to INT_STATUS_0 and the pins. The soft reset leaves these registers, and
   // INT_MAP_DATA with the data ready interrupts, at zero, so only the ones set need a write.
@@ -366,8 +336,8 @@ bool BMI270Component::update_data(motion::MotionData &data) {
 
 #if defined(USE_MOTION_TAP) && defined(USE_BMI270_LEGACY_CONFIG)
 void BMI270Component::report_taps_(uint8_t activity) {
-  // The chip watches the one axis in TAP_6 and does not report the side
-  const uint8_t axis = progmem_read_uint16(&this->settings_->tap_words[BMI270_TAP_6]);
+  // The chip does not report the side of a tap
+  const uint8_t axis = progmem_read_byte(&this->settings_->tap_axis);
   if ((activity & BMI270_SINGLE_TAP) != 0)
     this->report_tap_(axis, false);
   if ((activity & BMI270_DOUBLE_TAP) != 0)
@@ -378,7 +348,7 @@ void BMI270Component::report_taps_(uint8_t activity) {
 
 void BMI270Component::set_tap_threshold(float threshold_g) {
   // Before setup() the settings already hold the configured threshold
-  if (!this->is_ready() || progmem_read_uint16(&this->settings_->tap_words[0]) == 0)
+  if (!this->is_ready())
     return;
   const long requested = std::lround(threshold_g * BMI270_TAP_STEPS_PER_G);
   const auto steps = static_cast<uint16_t>(std::clamp<long>(requested, 0, BMI270_TAP_THRESHOLD_MAX));
@@ -389,8 +359,8 @@ void BMI270Component::set_tap_threshold(float threshold_g) {
   // Feature registers are written with advanced power save off, as in setup()
   bool ok = this->write_byte(BMI270_REG_PWR_CONF, pwr_conf & ~BMI270_PWR_CONF_ADV_POWER_SAVE);
   delay(1);
-  const auto &tap_2 = progmem_load(&TAP_REGS[BMI270_TAP_2]);
-  ok = ok && this->write_byte(BMI270_REG_FEAT_PAGE, tap_2.page) && this->write_byte_16_le(tap_2.reg, steps);
+  ok = ok && this->write_byte(BMI270_REG_FEAT_PAGE, BMI270_TAP_2_PAGE) &&
+       this->write_byte_16_le(BMI270_REG_TAP_2, steps);
   // Restore power save even when the threshold write failed
   ok = this->write_byte(BMI270_REG_PWR_CONF, pwr_conf) && ok;
   if (!this->status_comm_result(ok, LOG_STR("Failed to set tap threshold")))

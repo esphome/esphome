@@ -19,3 +19,9 @@ binary_sensor:
   - platform: bmi270
     type: double_tap
     name: Double tap
+  - platform: bmi270
+    type: any_motion
+    name: Moving
+  - platform: bmi270
+    type: significant_motion
+    name: Significant motion

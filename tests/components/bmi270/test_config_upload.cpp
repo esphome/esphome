@@ -90,16 +90,18 @@ TEST(BMI270ConfigUpload, UploadsTheWholeConfigFileInOrder) {
   }
 }
 
-// Any motion, no motion and significant motion, as in the component test config
-static constexpr uint16_t ANY_MOTION_1 = 0xE00A, ANY_MOTION_2 = 0xB8CD;
-static constexpr uint16_t NO_MOTION_1 = 0xE005, NO_MOTION_2 = 0xB08F;
-static constexpr uint16_t SIG_MOTION_1 = 0x00FA, SIG_MOTION_2 = 0x0003;
+// Rows on several pages, as code generation emits them: sorted by page
+static constexpr BMI270FeatureRow ROWS[] = {
+    {0x01, 0x3C, 0xE00A}, {0x01, 0x3E, 0xB8CD}, {0x02, 0x30, 0xE005},
+    {0x02, 0x32, 0xB08F}, {0x02, 0x34, 0x00FA}, {0x03, 0x3E, 0x0003},
+};
 
 TEST(BMI270ConfigUpload, WritesTheSettings) {
   Bmi270Bus bus;
   const BMI270Settings settings{
       .variant = &BMI270_STANDARD_VARIANT,
-      .feature_words = {{ANY_MOTION_1, ANY_MOTION_2}, {NO_MOTION_1, NO_MOTION_2}, {SIG_MOTION_1, SIG_MOTION_2}},
+      .feature_rows = ROWS,
+      .feature_row_count = sizeof(ROWS) / sizeof(ROWS[0]),
       .int_map = {0x00, 0x20},
       .io_ctrl = {0x0E, 0x18},
       .pwr_conf = 0x01,
@@ -110,13 +112,8 @@ TEST(BMI270ConfigUpload, WritesTheSettings) {
   imu.setup();
 
   EXPECT_FALSE(imu.is_failed());
-  // The standard file: any motion on page 1, no motion and significant motion on page 2
-  EXPECT_EQ(bus.feature_word(1, 0x3C), ANY_MOTION_1);
-  EXPECT_EQ(bus.feature_word(1, 0x3E), ANY_MOTION_2);
-  EXPECT_EQ(bus.feature_word(2, 0x30), NO_MOTION_1);
-  EXPECT_EQ(bus.feature_word(2, 0x32), NO_MOTION_2);
-  EXPECT_EQ(bus.feature_word(2, 0x34), SIG_MOTION_1);
-  EXPECT_EQ(bus.feature_word(2, 0x3E), SIG_MOTION_2);
+  for (const auto &row : ROWS)
+    EXPECT_EQ(bus.feature_word(row.page, row.reg), row.word) << "page " << +row.page << " reg " << +row.reg;
   EXPECT_EQ(bus.regs[BMI270_REG_INT1_MAP_FEAT], 0x00);
   EXPECT_EQ(bus.regs[BMI270_REG_INT1_MAP_FEAT + 1], 0x20);
   EXPECT_EQ(bus.regs[BMI270_REG_INT1_IO_CTRL], 0x0E);
@@ -124,33 +121,88 @@ TEST(BMI270ConfigUpload, WritesTheSettings) {
   EXPECT_EQ(bus.regs[BMI270_REG_PWR_CONF], 0x01);
 }
 
-TEST(BMI270ConfigUpload, WritesTheLegacySettingsAndTapWords) {
+static uint8_t s_feature_status;
+static uint8_t s_feature_activity;
+static unsigned s_feature_status_calls;
+static void record_feature_status(uint8_t status, uint8_t activity) {
+  s_feature_status = status;
+  s_feature_activity = activity;
+  ++s_feature_status_calls;
+}
+static void ignore_magnetometer(const bmm150::BMM150Data & /*data*/) {}
+
+TEST(BMI270Update, PublishesIntStatus0AndFeatureActivityWithAndWithoutTheMagnetometerBurst) {
+  for (const bool with_mag : {false, true}) {
+    SCOPED_TRACE(with_mag ? "with BMM150" : "without BMM150");
+    Bmi270Bus bus;
+    // AUX_X_LSB answers the BMM150 chip ID read during setup
+    bus.regs[BMI270_REG_AUX_X_LSB] = bmm150::BMM150_CHIP_ID_VALUE;
+    const BMI270Settings settings{.variant = &BMI270_STANDARD_VARIANT};
+    BMI270Component imu(&settings);
+    imu.set_i2c_bus(&bus);
+    imu.set_i2c_address(0x68);
+    if (with_mag) {
+      imu.set_aux_device(BMI270_AUX_DEVICE_BMM150);
+      imu.set_magnetometer_publisher(ignore_magnetometer);
+    }
+    imu.set_feature_status_publisher(record_feature_status);
+    imu.setup();
+    ASSERT_FALSE(imu.is_failed());
+
+    // Neighbouring registers differ, so a wrong offset publishes another value
+    bus.regs[BMI270_REG_INT_STATUS_0 - 1] = 0x11;
+    bus.regs[BMI270_REG_INT_STATUS_0] = 0x44;
+    bus.regs[BMI270_REG_INT_STATUS_0 + 1] = 0x22;
+    bus.regs[BMI270_REG_FEAT_ACT - 1] = 0x33;
+    bus.regs[BMI270_REG_FEAT_ACT] = 0x55;
+    bus.regs[BMI270_REG_FEAT_ACT + 1] = 0x66;
+    s_feature_status_calls = 0;
+    imu.update();
+    EXPECT_EQ(s_feature_status_calls, 1u);
+    EXPECT_EQ(s_feature_status, 0x44);
+    EXPECT_EQ(s_feature_activity, 0x55);
+  }
+}
+
+TEST(BMI270Update, ReportsTapsOnTheConfiguredAxis) {
   Bmi270Bus bus;
-  const BMI270Settings settings{
-      .variant = &BMI270_LEGACY_VARIANT,
-      .feature_words = {{ANY_MOTION_1, ANY_MOTION_2}, {NO_MOTION_1, NO_MOTION_2}, {SIG_MOTION_1, SIG_MOTION_2}},
-      .tap_words = {0x0043, 0x0009, 0x0082, 0x0050, 0x0001, 0x0002},
-  };
+  const BMI270Settings settings{.variant = &BMI270_LEGACY_VARIANT, .tap_axis = 1};
   BMI270Component imu(&settings);
   imu.set_i2c_bus(&bus);
   imu.set_i2c_address(0x68);
+  std::array<unsigned, 3> calls{};
+  std::array<uint8_t, 3> axes{};
+  imu.add_on_tap_callback([&](uint8_t axis, bool negative) {
+    ++calls[0];
+    axes[0] = axis;
+    EXPECT_FALSE(negative);
+  });
+  imu.add_on_double_tap_callback([&](uint8_t axis, bool /*negative*/) {
+    ++calls[1];
+    axes[1] = axis;
+  });
+  imu.add_on_triple_tap_callback([&](uint8_t axis, bool /*negative*/) {
+    ++calls[2];
+    axes[2] = axis;
+  });
   imu.setup();
+  ASSERT_FALSE(imu.is_failed());
 
-  EXPECT_FALSE(imu.is_failed());
-  // The legacy file: any motion and no motion on page 1, significant motion on page 3
-  EXPECT_EQ(bus.feature_word(1, 0x36), ANY_MOTION_1);
-  EXPECT_EQ(bus.feature_word(1, 0x38), ANY_MOTION_2);
-  EXPECT_EQ(bus.feature_word(1, 0x3A), NO_MOTION_1);
-  EXPECT_EQ(bus.feature_word(1, 0x3C), NO_MOTION_2);
-  EXPECT_EQ(bus.feature_word(3, 0x34), SIG_MOTION_1);
-  EXPECT_EQ(bus.feature_word(3, 0x3E), SIG_MOTION_2);
-  // TAP_1 to TAP_4 on page 5, TAP_5 and TAP_6 on page 6
-  EXPECT_EQ(bus.feature_word(5, 0x30), 0x0043);
-  EXPECT_EQ(bus.feature_word(5, 0x34), 0x0009);
-  EXPECT_EQ(bus.feature_word(5, 0x36), 0x0082);
-  EXPECT_EQ(bus.feature_word(5, 0x3E), 0x0050);
-  EXPECT_EQ(bus.feature_word(6, 0x30), 0x0001);
-  EXPECT_EQ(bus.feature_word(6, 0x34), 0x0002);
+  // ORIENT_ACT holds a single and a triple tap, but INT_STATUS_0 has no tap yet
+  bus.regs[BMI270_REG_FEAT_ACT] = BMI270_SINGLE_TAP | BMI270_TRIPLE_TAP;
+  imu.update();
+  EXPECT_EQ(calls, (std::array<unsigned, 3>{0, 0, 0}));
+
+  bus.regs[BMI270_REG_INT_STATUS_0] = BMI270_INT_STATUS_TAP;
+  imu.update();
+  EXPECT_EQ(calls, (std::array<unsigned, 3>{1, 0, 1}));
+  EXPECT_EQ(axes[0], 1);
+  EXPECT_EQ(axes[2], 1);
+
+  bus.regs[BMI270_REG_FEAT_ACT] = BMI270_DOUBLE_TAP;
+  imu.update();
+  EXPECT_EQ(calls, (std::array<unsigned, 3>{1, 1, 1}));
+  EXPECT_EQ(axes[1], 1);
 }
 
 }  // namespace esphome::bmi270::testing
