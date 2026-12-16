@@ -1210,7 +1210,6 @@ TriggerForwarder = cg.esphome_ns.class_("TriggerForwarder")
 TriggerOnTrueForwarder = cg.esphome_ns.class_("TriggerOnTrueForwarder")
 TriggerOnFalseForwarder = cg.esphome_ns.class_("TriggerOnFalseForwarder")
 TriggerTarget = cg.esphome_ns.class_("TriggerTarget")
-RunningTriggerTarget = cg.esphome_ns.class_("RunningTriggerTarget")
 _trigger_target_call = cg.esphome_ns.trigger_target_call
 _trigger_target_stoppable = cg.esphome_ns.trigger_target_stoppable
 _trigger_target_automation = cg.esphome_ns.trigger_target_automation
@@ -2383,18 +2382,15 @@ async def build_trigger_target(
     config: ConfigType,
     *,
     stoppable: bool = False,
-    checks_running: bool = False,
 ) -> MockObj:
     """Build ``config`` into a ``TriggerTarget<args>``, in place of a ``Trigger`` member.
 
     Pass it to a setter, not the parent's constructor:
     ``cg.add(var.set_turn_on_action(await build_trigger_target([], conf)))``.
     ``stoppable``: an action may stop it from inside, so an inline run ends early (one byte of RAM).
-    ``checks_running``: a ``RunningTriggerTarget``, for a parent that calls ``trigger_if_idle()``.
     """
     target = await _trigger_target_function(args, config, stoppable)
-    target_class = RunningTriggerTarget if checks_running else TriggerTarget
-    return target_class.template(_args_templ(args))(target)
+    return TriggerTarget.template(_args_templ(args))(target)
 
 
 async def _trigger_callback(

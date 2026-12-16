@@ -834,7 +834,7 @@ static_assert(std::is_trivially_copyable_v<TriggerOnFalseForwarder>);
 enum class TriggerTargetOp {
   TRIGGER_TARGET_OP_TRIGGER,
   TRIGGER_TARGET_OP_STOP,
-  TRIGGER_TARGET_OP_TRIGGER_IF_IDLE,  // RunningTriggerTarget only; an inline run treats it as TRIGGER
+  TRIGGER_TARGET_OP_TRIGGER_IF_IDLE,  // an inline run treats it as TRIGGER, as it is never still running
 };
 
 /// Runs or stops a kept Automation; one copy per argument list, which trigger_target_automation() calls.
@@ -895,6 +895,11 @@ template<typename R, typename... Ts> class BasicTriggerTarget {
     if (this->fn_ != nullptr)
       this->fn_(TriggerTargetOp::TRIGGER_TARGET_OP_TRIGGER, &x...);
   }
+  /// Runs the automation unless a kept Automation is still running from an earlier trigger.
+  void trigger_if_idle(const Ts &...x) const {
+    if (this->fn_ != nullptr)
+      this->fn_(TriggerTargetOp::TRIGGER_TARGET_OP_TRIGGER_IF_IDLE, &x...);
+  }
   void stop_action() const {
     if (this->fn_ != nullptr)
       this->fn_(TriggerTargetOp::TRIGGER_TARGET_OP_STOP, static_cast<const Ts *>(nullptr)...);
@@ -908,23 +913,8 @@ template<typename R, typename... Ts> class BasicTriggerTarget {
 
 template<typename... Ts> using TriggerTarget = BasicTriggerTarget<void, Ts...>;
 
-/// A TriggerTarget that can also run only when idle, built with checks_running=True; an inline run is never still
-/// running, so trigger_if_idle() always runs it.
-template<typename... Ts> class RunningTriggerTarget : public BasicTriggerTarget<void, Ts...> {
- public:
-  using BasicTriggerTarget<void, Ts...>::BasicTriggerTarget;
-
-  /// Runs the automation unless a kept Automation is still running from an earlier trigger.
-  void trigger_if_idle(const Ts &...x) const {
-    if (this->fn_ != nullptr)
-      this->fn_(TriggerTargetOp::TRIGGER_TARGET_OP_TRIGGER_IF_IDLE, &x...);
-  }
-};
-
 static_assert(sizeof(TriggerTarget<>) == sizeof(void *));
 static_assert(std::is_trivially_copyable_v<TriggerTarget<>>);
-static_assert(sizeof(RunningTriggerTarget<>) == sizeof(void *));
-static_assert(std::is_trivially_copyable_v<RunningTriggerTarget<>>);
 
 /// Component whose own logic decides when to run its automation: it calls fire(), which FireCallback implements.
 /// Ts is the automation's argument list; derive from FiringComponent<Ts...> instead of Component.
