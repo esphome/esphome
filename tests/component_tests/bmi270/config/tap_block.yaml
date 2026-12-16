@@ -22,7 +22,7 @@ motion:
       axes: x
       max_gesture_duration: 500ms
       quiet_time_after_gesture: 300ms
-      multi_tap_debounce: true
+      wait_for_gesture_end: true
       on_tap:
         - logger.log: tap
       on_triple_tap:

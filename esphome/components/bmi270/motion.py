@@ -66,7 +66,7 @@ CONF_OUTPUT_ENABLED = "output_enabled"
 CONF_INPUT_ENABLED = "input_enabled"
 CONF_MAX_GESTURE_DURATION = "max_gesture_duration"
 CONF_QUIET_TIME_AFTER_GESTURE = "quiet_time_after_gesture"
-CONF_MULTI_TAP_DEBOUNCE = "multi_tap_debounce"
+CONF_WAIT_FOR_GESTURE_END = "wait_for_gesture_end"
 
 # Binary sensor types, configured in binary_sensor.py
 CONF_ANY_MOTION = "any_motion"
@@ -162,7 +162,7 @@ TAP_SCHEMA = cv.All(
             # TAP_3: the window for the whole tap sequence; TAP_4: the quiet time after it
             cv.Optional(CONF_MAX_GESTURE_DURATION, default="650ms"): TAP_DELAY,
             cv.Optional(CONF_QUIET_TIME_AFTER_GESTURE, default="400ms"): TAP_DELAY,
-            cv.Optional(CONF_MULTI_TAP_DEBOUNCE, default=False): cv.boolean,
+            cv.Optional(CONF_WAIT_FOR_GESTURE_END, default=False): cv.boolean,
         },
         require_trigger=False,
         triple_tap=True,
@@ -178,7 +178,7 @@ def _tap_rows(tap: ConfigType, tap_enable: int) -> list[tuple[int, int, int]]:
         _tap_threshold_steps(tap[CONF_THRESHOLD]),
         tap[CONF_MAX_GESTURE_DURATION].total_milliseconds // TAP_DELAY_STEP_MS,
         tap[CONF_QUIET_TIME_AFTER_GESTURE].total_milliseconds // TAP_DELAY_STEP_MS,
-        int(tap[CONF_MULTI_TAP_DEBOUNCE]),
+        int(tap[CONF_WAIT_FOR_GESTURE_END]),
         AXES.index(tap[CONF_AXES][0]),
     )
     return [
