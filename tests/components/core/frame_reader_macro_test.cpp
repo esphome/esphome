@@ -13,7 +13,7 @@
   if (!(n)) \
     return false;
 #define WARN(n) static_assert(false, "WARN macro expanded")
-#define MAX(a, b) ((a) > (b) ? (a) : (b))
+#define MAX "MAX macro expanded"  // object-like, as the old MAX template parameter was never called
 // NOLINTEND(cppcoreguidelines-macro-usage)
 #include "esphome/core/frame_reader.h"
 #undef CHECK
