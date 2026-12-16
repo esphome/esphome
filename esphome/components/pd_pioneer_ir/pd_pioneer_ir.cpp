@@ -34,9 +34,10 @@ void PDPioneerIR::control(const climate::ClimateCall &call) {
 }
 
 FanStep PDPioneerIR::current_fan_step_() const {
-  // The base class only stores custom fan mode pointers taken from FAN_STEP_NAMES, so the lookup always finds it
-  if (this->has_custom_fan_mode())
-    return *ControlData::fan_step_from_name(this->get_custom_fan_mode().c_str());
+  if (this->has_custom_fan_mode()) {
+    if (auto step = ControlData::fan_step_from_name(this->get_custom_fan_mode().c_str()))
+      return *step;
+  }
   return ControlData::fan_step_for(this->fan_mode.value_or(climate::CLIMATE_FAN_AUTO));
 }
 
