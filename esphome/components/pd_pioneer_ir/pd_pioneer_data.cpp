@@ -113,10 +113,6 @@ optional<ClimateFanMode> ControlData::fan_mode_for(FanStep step) {
   return static_cast<ClimateFanMode>(entry->value);
 }
 
-const char *ControlData::fan_step_name(FanStep step) {
-  return progmem_read_ptr(&FAN_STEP_NAMES[static_cast<size_t>(step)]);
-}
-
 optional<FanStep> ControlData::fan_step_from_name(StringRef name) {
   for (size_t idx = 0; idx < FAN_STEP_COUNT; idx++) {
     if (name == progmem_read_ptr(&FAN_STEP_NAMES[idx]))

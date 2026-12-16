@@ -2,6 +2,7 @@
 
 #include "esphome/components/remote_base/pd_pioneer_protocol.h"
 #include "esphome/components/climate/climate_mode.h"
+#include "esphome/core/hal.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/string_ref.h"
 
@@ -68,7 +69,9 @@ class ControlData {
   /// The standard fan mode that sends exactly this step, if there is one
   static optional<ClimateFanMode> fan_mode_for(FanStep step);
   static optional<FanStep> fan_step_from_name(StringRef name);
-  static const char *fan_step_name(FanStep step);
+  static const char *fan_step_name(FanStep step) {
+    return progmem_read_ptr(&FAN_STEP_NAMES[static_cast<size_t>(step)]);
+  }
   /// Empty when the odd burst's fan bytes are not one of the remote's steps
   static optional<FanStep> get_odd_fan_step(const PDPioneerData &odd);
   /// The even burst alone tells Strong and the fan group; a matching odd burst adds the exact speed.
