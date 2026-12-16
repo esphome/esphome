@@ -1,5 +1,6 @@
 #include "adc_sensor.h"
 #include "esphome/core/log.h"
+#include <cmath>
 
 namespace esphome::adc {
 
@@ -35,8 +36,14 @@ template<typename T> void Aggregator<T>::add_sample(T value) {
 }
 
 template<typename T> float Aggregator<T>::aggregate() {
-  if (this->mode_ == SamplingMode::AVG && this->samples_ != 0) {
-    return static_cast<float>(this->aggr_) / this->samples_;
+  if (this->samples_ == 0) {
+    return NAN;
+  }
+
+  if (this->mode_ == SamplingMode::AVG) {
+    // Whole and fractional parts apart: a 17-bit sum can be too large for a float to hold exactly
+    return static_cast<float>(this->aggr_ / this->samples_) +
+           static_cast<float>(this->aggr_ % this->samples_) / this->samples_;
   }
 
   return static_cast<float>(this->aggr_);

@@ -34,6 +34,7 @@ template<typename T> class Aggregator {
   Aggregator(SamplingMode mode);
   void add_sample(T value);
   /// The average keeps its fraction, so averaging resolves finer than one count.
+  /// NAN when no sample was added.
   float aggregate();
 
  protected:

@@ -5,6 +5,7 @@
 #include "esphome/core/progmem.h"
 #include "soc/soc_caps.h"
 #include <cinttypes>
+#include <cmath>
 
 namespace esphome::adc {
 
@@ -181,7 +182,8 @@ float ADCSensor::sample_fixed_attenuation_() {
 
   float final_value = aggr.aggregate();
 
-  if (this->output_raw_) {
+  // NAN when every read failed; it must not reach the calibration
+  if (this->output_raw_ || std::isnan(final_value)) {
     return final_value;
   }
 

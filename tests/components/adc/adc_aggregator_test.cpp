@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include <cmath>
 #include <vector>
 
 #include "esphome/components/adc/adc_sensor.h"
@@ -28,19 +29,26 @@ TEST_P(AggregatorTest, Aggregates) {
   Aggregator<uint32_t> aggr(c.mode);
   for (uint32_t sample : c.samples)
     aggr.add_sample(sample);
-  EXPECT_FLOAT_EQ(aggr.aggregate(), c.expected);
+  const float result = aggr.aggregate();
+  if (std::isnan(c.expected)) {
+    EXPECT_TRUE(std::isnan(result));
+  } else {
+    EXPECT_EQ(result, c.expected);  // exact: an average one ULP above every reading must fail
+  }
 }
 
 INSTANTIATE_TEST_SUITE_P(
     ADC, AggregatorTest,
-    ::testing::Values(AggregatorCase{"AverageKeepsHalf", SamplingMode::AVG, {100, 101}, 100.5f},
-                      AggregatorCase{"AverageKeepsThird", SamplingMode::AVG, {100, 100, 101}, 100.0f + 1.0f / 3.0f},
-                      // 255 readings of the largest 12-bit code: the sum is still exact in a float
-                      AggregatorCase{"AverageOfMaxSamples", SamplingMode::AVG, std::vector<uint32_t>(255, 4095),
-                                     4095.0f},
-                      AggregatorCase{"AverageOfNoSamples", SamplingMode::AVG, {}, 0.0f},
-                      AggregatorCase{"Minimum", SamplingMode::MIN, {7, 3, 9}, 3.0f},
-                      AggregatorCase{"Maximum", SamplingMode::MAX, {7, 3, 9}, 9.0f}),
+    ::testing::Values(
+        AggregatorCase{"AverageKeepsHalf", SamplingMode::AVG, {100, 101}, 100.5f},
+        AggregatorCase{"AverageKeepsThird", SamplingMode::AVG, {100, 100, 101}, 100.0f + 1.0f / 3.0f},
+        AggregatorCase{"AverageOfMaxSamples", SamplingMode::AVG, std::vector<uint32_t>(255, 4095), 4095.0f},
+        // ESP32-S31: the 17-bit sum is past 2^24, which a float cannot hold exactly
+        AggregatorCase{"AverageOf17BitSamples", SamplingMode::AVG, std::vector<uint32_t>(129, 131071), 131071.0f},
+        AggregatorCase{"AverageOfNoSamples", SamplingMode::AVG, {}, NAN},
+        AggregatorCase{"Minimum", SamplingMode::MIN, {7, 3, 9}, 3.0f},
+        AggregatorCase{"MinimumOfNoSamples", SamplingMode::MIN, {}, NAN},
+        AggregatorCase{"Maximum", SamplingMode::MAX, {7, 3, 9}, 9.0f}),
     [](const ::testing::TestParamInfo<AggregatorCase> &info) { return info.param.name; });
 
 }  // namespace esphome::adc::testing
