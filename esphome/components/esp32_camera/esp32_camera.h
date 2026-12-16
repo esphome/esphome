@@ -262,6 +262,9 @@ class ESP32Camera final : public camera::Camera {
   bool start_framebuffer_task_();
   void release_current_image_(bool return_frame);
   void restart_driver_step_();
+#ifdef USE_ESP32_CAMERA_JPEG_CONVERSION
+  void set_jpeg_encoder_options_(bool configured);
+#endif
 #ifdef USE_ESP32_CAMERA_CAPTURE
   void cancel_capture_();
   bool advance_capture_(uint32_t now, uint8_t requesters);

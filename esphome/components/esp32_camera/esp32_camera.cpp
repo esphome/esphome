@@ -101,25 +101,6 @@ void ESP32Camera::setup() {
   }
 #endif
 
-#ifdef USE_ESP32_CAMERA_JPEG_CONVERSION
-  // The encoder keeps these in global state, only touch them when configured
-  if (this->jpeg_chroma_.has_value()) {
-    switch (*this->jpeg_chroma_) {
-      case ESP32_JPEG_CHROMA_444:
-        jpgSetChroma(CHROMA_444);
-        break;
-      case ESP32_JPEG_CHROMA_422:
-        jpgSetChroma(CHROMA_422);
-        break;
-      case ESP32_JPEG_CHROMA_420:
-        jpgSetChroma(CHROMA_420);
-        break;
-    }
-  }
-  if (this->rgb565_big_endian_.has_value())
-    jpgSetRgb565BE(*this->rgb565_big_endian_);
-#endif
-
   /* initialize time to now */
   this->last_update_ = millis();
 
@@ -284,7 +265,11 @@ void ESP32Camera::loop() {
     size_t width = fb->width;
     size_t height = fb->height;
     struct timeval timestamp = fb->timestamp;
+    // The encoder keeps these settings for the whole library, camera_encoder included, so they are only
+    // changed around this conversion and put back to the library defaults
+    this->set_jpeg_encoder_options_(true);
     bool ok = frame2jpg(fb, 100 - this->config_.jpeg_quality, &jpg_buf, &jpg_buf_len);
+    this->set_jpeg_encoder_options_(false);
     // return the original frame buffer to the queue
     xQueueSend(this->framebuffer_return_queue_, &fb, portMAX_DELAY);
     if (!ok) {
@@ -583,6 +568,21 @@ bool ESP32Camera::start_driver_(bool restart) {
     this->config_.frame_size = s->status.framesize;
   return true;
 }
+#ifdef USE_ESP32_CAMERA_JPEG_CONVERSION
+void ESP32Camera::set_jpeg_encoder_options_(bool configured) {
+  if (this->jpeg_chroma_.has_value()) {
+    chroma_t chroma = CHROMA_420;
+    if (configured && *this->jpeg_chroma_ == ESP32_JPEG_CHROMA_444) {
+      chroma = CHROMA_444;
+    } else if (configured && *this->jpeg_chroma_ == ESP32_JPEG_CHROMA_422) {
+      chroma = CHROMA_422;
+    }
+    jpgSetChroma(chroma);
+  }
+  if (this->rgb565_big_endian_.has_value())
+    jpgSetRgb565BE(!configured || *this->rgb565_big_endian_);
+}
+#endif
 bool ESP32Camera::start_framebuffer_task_() {
   this->task_state_.store(FramebufferTaskState::FRAMEBUFFER_TASK_STATE_RUNNING);
   if (xTaskCreatePinnedToCore(&ESP32Camera::framebuffer_task,
