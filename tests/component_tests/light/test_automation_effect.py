@@ -18,13 +18,13 @@ def main_cpp(
 
 
 def _target(main_cpp: str, effect_name: str) -> str:
-    """What the effect called ``effect_name`` is given as its RunningTriggerTarget function."""
+    """What the effect called ``effect_name`` is given as its TriggerTarget function."""
     effect = re.search(
         rf'new\((\w+)\) light::AutomationLightEffect\("{effect_name}"\);', main_cpp
     )
     assert effect is not None, effect_name
     target = re.search(
-        rf"\b{effect.group(1)}->set_sequence\(RunningTriggerTarget<>\((.+?)\)\);",
+        rf"\b{effect.group(1)}->set_sequence\(TriggerTarget<>\((.+?)\)\);",
         main_cpp,
     )
     assert target is not None, effect_name

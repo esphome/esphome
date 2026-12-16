@@ -212,7 +212,7 @@ async def automation_effect_to_code(config, effect_id):
         var.set_sequence(
             # Changing the effect from inside the sequence stops it, which ends the rest
             await automation.build_trigger_target(
-                [], config[CONF_SEQUENCE], checks_running=True, stoppable=True
+                [], config[CONF_SEQUENCE], stoppable=True
             )
         )
     )
