@@ -38,6 +38,26 @@ static Frame finalized(Frame frame) {
   return frame;
 }
 
+/// Every fan step: its custom name, the bytes it is sent as, and the standard fan mode that sends it, if any
+struct FanStepCase {
+  const char *name;
+  uint8_t odd5;
+  uint8_t odd6;
+  uint8_t even8;
+  uint8_t even6;
+  optional<climate::ClimateFanMode> standard;
+};
+static constexpr FanStepCase FAN_STEP_CASES[] = {
+    {"Oscillate", 0x40, 0x20, 0x00, 0x03, climate::CLIMATE_FAN_AUTO},
+    {"Speed 1", 0x60, 0x40, 0x02, 0x03, climate::CLIMATE_FAN_LOW},
+    {"Speed 2", 0x40, 0x40, 0x02, 0x03, nullopt},
+    {"Speed 3", 0x40, 0x60, 0x03, 0x03, climate::CLIMATE_FAN_MEDIUM},
+    {"Speed 4", 0x40, 0x80, 0x03, 0x03, nullopt},
+    {"Speed 5", 0x40, 0xA0, 0x05, 0x03, nullopt},
+    {"Speed 6", 0x40, 0xC0, 0x05, 0x03, climate::CLIMATE_FAN_HIGH},
+    {"Strong", 0x40, 0xC0, 0x05, 0x43, nullopt},
+};
+
 static Frame odd_frame(uint8_t fan5, uint8_t fan6, uint8_t swing) {
   return finalized({0x23, 0xCB, 0x26, 0x02, 0x00, fan5, fan6, swing, 0xC3, 0x00, 0x00, 0x00, 0x00, 0x00});
 }
@@ -99,7 +119,9 @@ struct Fixture {
     static_cast<Component &>(this->climate).setup();
   }
 
-  void command(climate::ClimateMode mode, float temperature, climate::ClimateFanMode fan,
+  /// fan is a climate::ClimateFanMode or a custom fan mode name
+  template<typename Fan>
+  void command(climate::ClimateMode mode, float temperature, Fan fan,
                climate::ClimateSwingMode swing = climate::CLIMATE_SWING_OFF,
                climate::ClimatePreset preset = climate::CLIMATE_PRESET_NONE) {
     auto call = this->climate.make_call();
@@ -108,14 +130,6 @@ struct Fixture {
     call.set_fan_mode(fan);
     call.set_swing_mode(swing);
     call.set_preset(preset);
-    call.perform();
-  }
-
-  void command_custom_fan(climate::ClimateMode mode, float temperature, const char *fan) {
-    auto call = this->climate.make_call();
-    call.set_mode(mode);
-    call.set_target_temperature(temperature);
-    call.set_fan_mode(fan);
     call.perform();
   }
 
@@ -195,22 +209,12 @@ TEST(PDPioneerIR, EncodesOff) {
 }
 
 TEST(PDPioneerIR, EncodesFanModes) {
-  struct Case {
-    climate::ClimateFanMode fan;
-    uint8_t odd5;
-    uint8_t odd6;
-    uint8_t even8;
-  };
-  static constexpr Case CASES[] = {
-      {climate::CLIMATE_FAN_AUTO, 0x40, 0x20, 0x00},
-      {climate::CLIMATE_FAN_LOW, 0x60, 0x40, 0x02},
-      {climate::CLIMATE_FAN_MEDIUM, 0x40, 0x60, 0x03},
-      {climate::CLIMATE_FAN_HIGH, 0x40, 0xC0, 0x05},
-  };
-  for (const auto &c : CASES) {
-    SCOPED_TRACE(static_cast<int>(c.fan));
+  for (const auto &c : FAN_STEP_CASES) {
+    if (!c.standard.has_value())
+      continue;
+    SCOPED_TRACE(static_cast<int>(*c.standard));
     Fixture f;
-    f.command(climate::CLIMATE_MODE_COOL, 24.0f, c.fan);
+    f.command(climate::CLIMATE_MODE_COOL, 24.0f, *c.standard);
     const auto [odd, even] = f.last_pair();
     EXPECT_EQ(odd, odd_frame(c.odd5, c.odd6, 0x00));
     EXPECT_EQ(even, even_frame(0x24, 0x03, 0x07, c.even8, 0x80));
@@ -218,22 +222,10 @@ TEST(PDPioneerIR, EncodesFanModes) {
 }
 
 TEST(PDPioneerIR, EncodesEveryCustomFanMode) {
-  struct Case {
-    const char *name;
-    uint8_t odd5;
-    uint8_t odd6;
-    uint8_t even8;
-    uint8_t even6;
-  };
-  static constexpr Case CASES[] = {
-      {"Oscillate", 0x40, 0x20, 0x00, 0x03}, {"Speed 1", 0x60, 0x40, 0x02, 0x03}, {"Speed 2", 0x40, 0x40, 0x02, 0x03},
-      {"Speed 3", 0x40, 0x60, 0x03, 0x03},   {"Speed 4", 0x40, 0x80, 0x03, 0x03}, {"Speed 5", 0x40, 0xA0, 0x05, 0x03},
-      {"Speed 6", 0x40, 0xC0, 0x05, 0x03},   {"Strong", 0x40, 0xC0, 0x05, 0x43},
-  };
-  for (const auto &c : CASES) {
+  for (const auto &c : FAN_STEP_CASES) {
     SCOPED_TRACE(c.name);
     Fixture f;
-    f.command_custom_fan(climate::CLIMATE_MODE_COOL, 24.0f, c.name);
+    f.command(climate::CLIMATE_MODE_COOL, 24.0f, c.name);
     EXPECT_EQ(f.climate.get_custom_fan_mode(), c.name);
     EXPECT_FALSE(f.climate.fan_mode.has_value());
     const auto [odd, even] = f.last_pair();
@@ -246,17 +238,17 @@ TEST(PDPioneerIR, StrongIsSentInEveryModeButOff) {
   for (const auto mode : {climate::CLIMATE_MODE_HEAT, climate::CLIMATE_MODE_DRY, climate::CLIMATE_MODE_FAN_ONLY}) {
     SCOPED_TRACE(static_cast<int>(mode));
     Fixture f;
-    f.command_custom_fan(mode, 24.0f, "Strong");
+    f.command(mode, 24.0f, "Strong");
     EXPECT_NE(f.last_pair().second[6] & 0x40, 0);
   }
   Fixture off;
-  off.command_custom_fan(climate::CLIMATE_MODE_OFF, 24.0f, "Strong");
+  off.command(climate::CLIMATE_MODE_OFF, 24.0f, "Strong");
   EXPECT_EQ(off.last_pair().second[6], 0x01);
 }
 
 TEST(PDPioneerIR, StandardFanModeReplacesCustomOne) {
   Fixture f;
-  f.command_custom_fan(climate::CLIMATE_MODE_COOL, 24.0f, "Speed 4");
+  f.command(climate::CLIMATE_MODE_COOL, 24.0f, "Speed 4");
   EXPECT_TRUE(f.climate.has_custom_fan_mode());
   f.command(climate::CLIMATE_MODE_COOL, 24.0f, climate::CLIMATE_FAN_MEDIUM);
   EXPECT_FALSE(f.climate.has_custom_fan_mode());
@@ -265,36 +257,19 @@ TEST(PDPioneerIR, StandardFanModeReplacesCustomOne) {
 }
 
 TEST(PDPioneerIR, ReceivesEachFanStepFromTheRemote) {
-  struct Case {
-    uint8_t odd5;
-    uint8_t odd6;
-    uint8_t even8;
-    uint8_t even6;
-    optional<climate::ClimateFanMode> standard;  // empty when a custom fan mode shows the step
-    const char *custom;
-  };
-  static const Case CASES[] = {
-      {0x40, 0x20, 0x00, 0x03, climate::CLIMATE_FAN_AUTO, nullptr},
-      {0x60, 0x40, 0x02, 0x03, climate::CLIMATE_FAN_LOW, nullptr},
-      {0x40, 0x40, 0x02, 0x03, {}, "Speed 2"},
-      {0x40, 0x60, 0x03, 0x03, climate::CLIMATE_FAN_MEDIUM, nullptr},
-      {0x40, 0x80, 0x03, 0x03, {}, "Speed 4"},
-      {0x40, 0xA0, 0x05, 0x03, {}, "Speed 5"},
-      {0x40, 0xC0, 0x05, 0x03, climate::CLIMATE_FAN_HIGH, nullptr},
-      {0x40, 0xC0, 0x05, 0x43, {}, "Strong"},
-  };
-  for (const auto &c : CASES) {
-    SCOPED_TRACE(c.odd6 + (c.even6 << 8));
+  for (const auto &c : FAN_STEP_CASES) {
+    SCOPED_TRACE(c.name);
     Fixture f;
     EXPECT_FALSE(f.receive(odd_frame(c.odd5, c.odd6, 0x00)));
     EXPECT_TRUE(f.receive(even_frame(0x24, c.even6, 0x07, c.even8, 0x80)));
     // A Strong frame keeps its mode, which the flag in the mode byte used to hide
     EXPECT_EQ(f.climate.mode, climate::CLIMATE_MODE_COOL);
     EXPECT_EQ(f.climate.fan_mode, c.standard);
-    if (c.custom == nullptr) {
+    // A step without a standard fan mode is shown as a custom one
+    if (c.standard.has_value()) {
       EXPECT_FALSE(f.climate.has_custom_fan_mode());
     } else {
-      EXPECT_EQ(f.climate.get_custom_fan_mode(), c.custom);
+      EXPECT_EQ(f.climate.get_custom_fan_mode(), c.name);
     }
   }
 }
@@ -336,7 +311,7 @@ TEST(PDPioneerIR, OddBurstWhoseEvenBurstWasLostIsNotApplied) {
 
 TEST(PDPioneerIR, ReceivedFanStepKeepsTheNameAlreadyShown) {
   Fixture f;
-  f.command_custom_fan(climate::CLIMATE_MODE_COOL, 24.0f, "Speed 3");
+  f.command(climate::CLIMATE_MODE_COOL, 24.0f, "Speed 3");
   EXPECT_FALSE(f.receive(odd_frame(0x40, 0x60, 0x00)));
   EXPECT_TRUE(f.receive(even_frame(0x24, 0x03, 0x07, 0x03, 0x80)));
   EXPECT_EQ(f.climate.get_custom_fan_mode(), "Speed 3");
@@ -366,7 +341,7 @@ TEST(PDPioneerIR, ReceivedCustomStepReplacesTheStandardMode) {
 
 TEST(PDPioneerIR, CustomFanModeIsReceivedBack) {
   Fixture sender;
-  sender.command_custom_fan(climate::CLIMATE_MODE_HEAT, 22.0f, "Strong");
+  sender.command(climate::CLIMATE_MODE_HEAT, 22.0f, "Strong");
   Fixture receiver;
   const size_t n = sender.transmitter.frames.size();
   EXPECT_FALSE(receiver.receive(sender.transmitter.frames[n - 2]));

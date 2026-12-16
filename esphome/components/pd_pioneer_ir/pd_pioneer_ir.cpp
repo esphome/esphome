@@ -34,10 +34,9 @@ void PDPioneerIR::control(const climate::ClimateCall &call) {
 }
 
 FanStep PDPioneerIR::current_fan_step_() const {
-  if (this->has_custom_fan_mode()) {
-    if (auto step = ControlData::fan_step_from_name(this->get_custom_fan_mode()))
-      return *step;
-  }
+  // The base class only stores custom fan mode pointers taken from FAN_STEP_NAMES, so the lookup always finds it
+  if (this->has_custom_fan_mode())
+    return *ControlData::fan_step_from_name(this->get_custom_fan_mode().c_str());
   return ControlData::fan_step_for(this->fan_mode.value_or(climate::CLIMATE_FAN_AUTO));
 }
 
@@ -86,14 +85,12 @@ bool PDPioneerIR::on_receive(remote_base::RemoteReceiveData data) {
     this->rx_horizontal_swing_ = ControlData::get_horizontal_swing(*frame);
     return false;
   }
-  if (now - this->rx_odd_time_ > ODD_BURST_MAX_AGE_MS) {
-    this->rx_fan_step_.reset();
-    this->rx_horizontal_swing_ = false;
-  }
   // decode() only returns odd or even bursts; a mode byte this remote never sends is another device's frame
   const optional<climate::ClimateMode> decoded = ControlData::get_mode(*frame);
   if (!decoded.has_value())
     return false;
+  // An older odd burst lost its even burst, so it does not belong to this one
+  const bool fresh = now - this->rx_odd_time_ <= ODD_BURST_MAX_AGE_MS;
   // An auto-mode frame from the remote must not publish HEAT_COOL when the traits leave it out
   if (this->get_traits().supports_mode(*decoded)) {
     this->mode = *decoded;
@@ -104,8 +101,8 @@ bool PDPioneerIR::on_receive(remote_base::RemoteReceiveData data) {
   // Off and fan-only bursts carry no target temperature
   if (*decoded != climate::CLIMATE_MODE_OFF && *decoded != climate::CLIMATE_MODE_FAN_ONLY)
     this->target_temperature = ControlData::get_temp(*frame);
-  this->show_fan_step_(ControlData::get_fan_step(*frame, this->rx_fan_step_));
-  this->swing_mode = ControlData::get_swing_mode(*frame, this->rx_horizontal_swing_);
+  this->show_fan_step_(ControlData::get_fan_step(*frame, fresh ? this->rx_fan_step_ : nullopt));
+  this->swing_mode = ControlData::get_swing_mode(*frame, fresh && this->rx_horizontal_swing_);
   // A missed odd burst must not carry this command's fan step or horizontal swing into the next one
   this->rx_fan_step_.reset();
   this->rx_horizontal_swing_ = false;

@@ -4,7 +4,6 @@
 #include "esphome/components/climate/climate_mode.h"
 #include "esphome/core/hal.h"
 #include "esphome/core/helpers.h"
-#include "esphome/core/string_ref.h"
 
 namespace esphome::pd_pioneer_ir {
 
@@ -26,7 +25,7 @@ enum class FanStep : uint8_t {
   FAN_STEP_SPEED_6,
   FAN_STEP_STRONG,  // speed 6 with a flag in the even burst
 };
-static constexpr size_t FAN_STEP_COUNT = 8;
+static constexpr size_t FAN_STEP_COUNT = static_cast<size_t>(FanStep::FAN_STEP_STRONG) + 1;
 
 /// Custom fan mode names, indexed by FanStep
 extern const char *const FAN_STEP_NAMES[FAN_STEP_COUNT];
@@ -62,13 +61,15 @@ class ControlData {
   }
   /// Empty for a mode byte this remote does not use
   static optional<ClimateMode> get_mode(const PDPioneerData &even);
+  static bool is_off(const PDPioneerData &even) { return (even[5] & ~DISPLAY_OFF) == PWR_OFF; }
   static bool get_eco(const PDPioneerData &even) { return (even[5] & ~DISPLAY_OFF) == PWR_ECO; }
   static bool get_display(const PDPioneerData &even) { return (even[5] & DISPLAY_OFF) == 0; }
   /// The step a standard fan mode is sent as
   static FanStep fan_step_for(ClimateFanMode mode);
   /// The standard fan mode that sends exactly this step, if there is one
   static optional<ClimateFanMode> fan_mode_for(FanStep step);
-  static optional<FanStep> fan_step_from_name(StringRef name);
+  /// Compares pointers, so name must be an entry of FAN_STEP_NAMES
+  static optional<FanStep> fan_step_from_name(const char *name);
   static const char *fan_step_name(FanStep step) {
     return progmem_read_ptr(&FAN_STEP_NAMES[static_cast<size_t>(step)]);
   }

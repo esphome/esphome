@@ -69,7 +69,7 @@ void ControlData::set_mode(ClimateMode mode) {
 }
 
 optional<ClimateMode> ControlData::get_mode(const PDPioneerData &even) {
-  if ((even[5] & ~DISPLAY_OFF) == PWR_OFF)
+  if (is_off(even))
     return ClimateMode::CLIMATE_MODE_OFF;
   switch (even[6] & ~FAN_STRONG) {
     case MODE_COOL:
@@ -95,7 +95,7 @@ void ControlData::finalize() {
   this->even_[8] = static_cast<uint8_t>(progmem_read_byte(&FAN_CODES[idx][2]) |
                                         ((this->swing_ & SWING_VERTICAL) ? SWING_VERTICAL_EVEN_MASK : 0));
   // An off command carries no fan flag
-  if (this->fan_ == FanStep::FAN_STEP_STRONG && (this->even_[5] & ~DISPLAY_OFF) != PWR_OFF)
+  if (this->fan_ == FanStep::FAN_STEP_STRONG && !is_off(this->even_))
     this->even_[6] |= FAN_STRONG;
   this->odd_.finalize();
   this->even_.finalize();
@@ -113,7 +113,7 @@ optional<ClimateFanMode> ControlData::fan_mode_for(FanStep step) {
   return static_cast<ClimateFanMode>(entry->value);
 }
 
-optional<FanStep> ControlData::fan_step_from_name(StringRef name) {
+optional<FanStep> ControlData::fan_step_from_name(const char *name) {
   for (size_t idx = 0; idx < FAN_STEP_COUNT; idx++) {
     if (name == progmem_read_ptr(&FAN_STEP_NAMES[idx]))
       return static_cast<FanStep>(idx);
@@ -122,8 +122,8 @@ optional<FanStep> ControlData::fan_step_from_name(StringRef name) {
 }
 
 optional<FanStep> ControlData::get_odd_fan_step(const PDPioneerData &odd) {
-  // Strong shares speed 6's odd bytes, so the odd burst never reports it
-  for (size_t idx = 0; idx < FAN_STEP_COUNT - 1; idx++) {
+  // The first match wins: Strong shares the odd bytes of Speed 6, which comes before it
+  for (size_t idx = 0; idx < FAN_STEP_COUNT; idx++) {
     if (progmem_read_byte(&FAN_CODES[idx][0]) == odd[5] && progmem_read_byte(&FAN_CODES[idx][1]) == odd[6])
       return static_cast<FanStep>(idx);
   }
