@@ -99,6 +99,10 @@ class TuyaUARTTransport : public Tuya, public uart::UARTDevice {
   void parse_datapoints_(const uint8_t *buffer, size_t len);
   /// Called for each datapoint of a report right before its listeners
   virtual void datapoint_reported(uint8_t datapoint_id) {}
+  /// A write the full queue dropped; its entities go back to the last value from the MCU
+  virtual void write_dropped(uint8_t datapoint_id) {
+    this->defer([this, datapoint_id]() { this->republish_datapoint_(datapoint_id); });
+  }
   virtual bool accepts_frame_version(uint8_t version) const { return true; }  // Else searched for frames inside
   void send_frame_(TuyaCommandType cmd, const uint8_t *payload, size_t len);
   /// Whether the first queued command is written and waits for its reply

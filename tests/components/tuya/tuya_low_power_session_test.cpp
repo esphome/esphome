@@ -140,4 +140,14 @@ TEST(TuyaLowPowerProductInfo, Parse) {
   EXPECT_STREQ(info.pid.data(), "");
 }
 
+TEST(TuyaLowPowerSession, UnansweredPollKeepsTheKnownState) {
+  TuyaLowPowerSession s;
+  s.product_received();
+  synchronize(s);
+  s.begin_full_status(1000, true);
+  EXPECT_TRUE(s.synchronized() && s.busy());
+  EXPECT_EQ(s.update(1000 + TuyaLowPowerSession::REPORT_TIMEOUT_MS), Event::EVENT_NONE);
+  EXPECT_TRUE(s.ready());
+}
+
 }  // namespace esphome::tuya::testing

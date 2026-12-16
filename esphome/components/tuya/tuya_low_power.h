@@ -16,9 +16,7 @@ class TuyaLowPowerSession {
  public:
   static constexpr uint32_t QUIET_MS = 500;
   static constexpr uint32_t REPORT_TIMEOUT_MS = 12000;
-
   enum class Event : uint8_t { EVENT_NONE, EVENT_SYNCHRONIZED, EVENT_TIMED_OUT };
-
   void product_received() { this->product_ = true; }
   bool has_product() const { return this->product_; }
   bool synchronized() const { return this->synced_; }
@@ -36,8 +34,8 @@ class TuyaLowPowerSession {
   }
 
   /// The module asked for the full state (version 0: online status, version 3: CMD08); its report series follows.
-  void begin_full_status(uint32_t now) {
-    this->synced_ = false;
+  void begin_full_status(uint32_t now, bool keep_synced = false) {  // keep_synced: a poll keeps the known state
+    this->synced_ = this->synced_ && keep_synced;
     this->status_pending_ = true;
     this->reported_ = false;
     this->started_ms_ = now;
@@ -72,8 +70,11 @@ class TuyaLowPowerSession {
         return Event::EVENT_SYNCHRONIZED;
       }
       if (now - this->started_ms_ >= REPORT_TIMEOUT_MS) {
-        this->command_timeout();
-        return Event::EVENT_TIMED_OUT;
+        this->status_pending_ = false;  // An unanswered poll of a synchronized MCU keeps its known state
+        if (!this->synced_) {
+          this->command_timeout();
+          return Event::EVENT_TIMED_OUT;
+        }
       }
     }
     if (this->write_pending_) {
@@ -110,7 +111,6 @@ class TuyaLowPowerSession {
 class TuyaLowPowerWireTransactions {
  public:
   static constexpr uint32_t ACK_TIMEOUT_MS = 1500;
-
   bool begin(uint8_t command, uint32_t now, uint8_t datapoint = 0) {
     if (this->active_ || this->faulted_ ||
         (command != 0x01 && command != 0x02 && command != 0x06 && command != 0x08 && command != 0x09))
@@ -121,7 +121,6 @@ class TuyaLowPowerWireTransactions {
     this->started_ms_ = now;
     return true;
   }
-
   /// Whether this frame answers the waiting command: the product info, an empty CMD09 ACK, a CMD02 answer (empty, or
   /// two pin bytes on version 3), or a CMD07 answering CMD08, or CMD06 if it reports the written datapoint.
   bool accepts(uint8_t command, const uint8_t *data, size_t len, bool v3) const {
@@ -142,14 +141,12 @@ class TuyaLowPowerWireTransactions {
     return true;
   }
   bool overdue(uint32_t now) const { return this->active_ && now - this->started_ms_ >= ACK_TIMEOUT_MS; }
-
   bool expire(uint32_t now) {
     if (!this->overdue(now))
       return false;
     this->transport_fault();
     return true;
   }
-
   /// A version-3 write or query without its CMD07 report: a late report carries its own values, so no quarantine.
   bool abandon_report(uint32_t now) {
     if (!this->overdue(now) || (this->command_ != 0x06 && this->command_ != 0x08))
@@ -187,9 +184,7 @@ struct TuyaLowPowerProductInfo {
 
   std::array<char, FIELD_SIZE> pid{};
   std::array<char, FIELD_SIZE> version{};
-  // mwkpt: length of the wake pulse to the MCU. The original module firmware uses 50 ms when the MCU
-  // does not report it and limits a reported value to 5..200 ms.
-  uint8_t mcu_wake_pulse_ms{50};
+  uint8_t mcu_wake_pulse_ms{50};  // mwkpt; like the original module firmware 50 ms if missing, else 5..200 ms
 
   /// Index of the value after `"key":` in s[0..len), or len if the key is missing or malformed.
   static size_t find_key(const char *s, size_t len, const char *key) {

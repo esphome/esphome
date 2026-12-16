@@ -1114,8 +1114,7 @@ void TuyaUARTTransport::send_datapoint_write(uint8_t datapoint_id, TuyaDatapoint
   if (this->command_queue_.size() >= MAX_QUEUED_COMMANDS) {
     ESP_LOGW(TAG, "Datapoint %u command dropped: %u commands wait for the MCU", datapoint_id,
              static_cast<unsigned>(this->command_queue_.size()));
-    // The entity published the new value after this call: it goes back to the last value from the MCU
-    this->defer([this, datapoint_id]() { this->republish_datapoint_(datapoint_id); });
+    this->write_dropped(datapoint_id);  // The entity published the new value after this call
     return;
   }
   this->send_command_(TuyaCommand{.cmd = this->write_cmd_, .payload = std::move(buffer), .forced = forced});

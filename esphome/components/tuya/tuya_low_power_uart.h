@@ -36,6 +36,13 @@ class TuyaLowPowerUART final : public TuyaUARTTransport {
   bool head_on_wire() const override { return false; }  // A command leaves the queue when it is sent
   void process_command_queue() override;
   bool datapoint_write_waits(uint8_t datapoint_id) const override;
+  void write_dropped(uint8_t datapoint_id) override {
+    if (this->lp_session_.synchronized()) {
+      TuyaUARTTransport::write_dropped(datapoint_id);
+    } else {
+      this->lp_unreported_writes_.set(datapoint_id);  // Restored when the resync does not report it
+    }
+  }
   void handle_low_power_command_(uint8_t command, uint8_t version, const uint8_t *data, size_t len);
   void send_low_power_raw_command_(const TuyaCommand &command);
   void send_low_power_direct_(uint8_t command, const uint8_t *data, size_t len);
@@ -61,7 +68,8 @@ class TuyaLowPowerUART final : public TuyaUARTTransport {
   CallbackManager<void()> mcu_ready_callback_{};
   uint32_t lp_product_retry_at_{0};
   uint32_t lp_product_probe_ms_{0};  // Last product query of a recovery
-  uint32_t lp_v3_last_poll_ms_{0};
+  uint32_t lp_v3_last_poll_ms_{0};   // Last full status query (CMD08)
+  uint32_t lp_v3_last_query_ms_{0};  // Last CMD06/CMD08 or wake pulse: the CMD07 after it is a reply
   uint32_t lp_mcu_wake_pulse_until_{0};
   uint32_t lp_mcu_woken_ms_{0};  // End of the last wake pulse
   uint32_t lp_mcu_heard_ms_{0};  // Last valid frame from the MCU
@@ -78,6 +86,7 @@ class TuyaLowPowerUART final : public TuyaUARTTransport {
   bool lp_v3_pushes_{false};      // The MCU sent a report nobody asked for, so the status poll is not needed
   bool lp_v3_late_reply_{false};  // A CMD06/CMD08 was given up on: the next CMD07 may be its late answer
   bool lp_mcu_wake_pulse_active_{false};
+  bool lp_mcu_ready_{false};                 // on_mcu_ready ran
   HighFrequencyLoopRequester lp_high_freq_;  // While a wake pulse runs, so it ends on time
 };
 

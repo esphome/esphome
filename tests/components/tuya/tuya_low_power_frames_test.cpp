@@ -63,6 +63,8 @@ class MockUART : public uart::UARTComponent {
     return true;
   }
   uart::UARTFlushResult flush() override { return uart::UARTFlushResult::UART_FLUSH_RESULT_SUCCESS; }
+  bool is_connected() override { return this->connected; }
+  bool connected{true};
   void check_logger_conflict() override {}
 #if defined(USE_ESP8266) || defined(USE_ESP32) || defined(USE_LIBRETINY)
   void load_settings(bool dump_config) override {}
@@ -130,6 +132,17 @@ class TuyaLowPowerFrames : public ::testing::Test {
     this->step_(800);
     this->uart_.sent();
     ASSERT_EQ(this->ready_count_, 1);
+  }
+
+  // A synchronized version-3 MCU restarts at 1000 and sends its full status again (only datapoint 2) at 1200
+  void restart_v3_() {
+    this->receive_(1000, {0x03, 0x00, {0x00}});
+    this->step_(1010);
+    this->uart_.sent();
+    this->receive_(1100, {0x03, 0x02, {}});
+    this->receive_(1200, {0x03, 0x07, {0x02, 0x02, 0x00, 0x04, 0x00, 0x00, 0x00, 0x05}});
+    this->step_(1700);
+    this->uart_.sent();
   }
 
   MockUART uart_;
@@ -758,6 +771,111 @@ TEST_F(TuyaLowPowerWakeFrames, ReportsAnsweringAWakePulseKeepTheStatusPolls) {
   const auto sent = this->uart_.sent();
   ASSERT_EQ(sent.size(), 1u);
   EXPECT_EQ(sent[0].command, 0x08);
+}
+
+TEST_F(TuyaLowPowerFrames, VersionThreeWriteWaitsForTheWholeStatusPoll) {
+  this->synchronize_v3_();
+  this->step_(200 + 60000);
+  this->step_(200 + 60010);
+  auto sent = this->uart_.sent();
+  ASSERT_EQ(sent.size(), 1u);
+  EXPECT_EQ(sent[0].command, 0x08);
+  this->tuya_.set_integer_datapoint_value(2, 7);
+  // The poll is answered in two frames: the write waits until they have been quiet for 500 ms
+  this->receive_(60300, {0x03, 0x07, {0x01, 0x01, 0x00, 0x01, 0x00}});
+  this->step_(60400);
+  EXPECT_TRUE(this->uart_.sent().empty());
+  this->receive_(60500, {0x03, 0x07, {0x02, 0x02, 0x00, 0x04, 0x00, 0x00, 0x00, 0x05}});
+  this->step_(60990);
+  EXPECT_TRUE(this->uart_.sent().empty());
+  this->step_(61000);
+  this->step_(61010);
+  sent = this->uart_.sent();
+  ASSERT_EQ(sent.size(), 1u);
+  EXPECT_EQ(sent[0].command, 0x06);
+}
+
+TEST_F(TuyaLowPowerFrames, UnhealthyUartSetsAWarning) {
+  this->synchronize_v3_();
+  EXPECT_FALSE(this->tuya_.status_has_warning());
+  this->uart_.connected = false;
+  this->step_(1000);
+  EXPECT_TRUE(this->tuya_.status_has_warning());
+}
+
+TEST_F(TuyaLowPowerFrames, StatusIsNotCompleteWhileAReportIsReceived) {
+  this->handshake_(3);
+  this->uart_.sent();
+  this->receive_(200, {0x03, 0x02, {}});
+  this->receive_(300, {0x03, 0x07, {0x01, 0x01, 0x00, 0x01, 0x00}});
+  // The next report starts before the status is quiet for 500 ms and ends after that
+  const auto raw = encode({0x03, 0x07, {0x02, 0x02, 0x00, 0x04, 0x00, 0x00, 0x00, 0x05}});
+  this->uart_.rx.insert(this->uart_.rx.end(), raw.begin(), raw.begin() + 4);
+  this->step_(790);
+  this->step_(810);
+  EXPECT_EQ(this->ready_count_, 0);
+  this->uart_.rx.insert(this->uart_.rx.end(), raw.begin() + 4, raw.end());
+  this->step_(820);
+  this->step_(1319);
+  EXPECT_EQ(this->ready_count_, 0);
+  this->step_(1320);
+  EXPECT_EQ(this->ready_count_, 1);
+}
+
+TEST_F(TuyaLowPowerFrames, VersionThreeWritesDoNotHoldBackTheStatusPoll) {
+  this->synchronize_v3_();
+  // A write every 30 s: its replies do not count as the full status
+  for (uint32_t at : {30000u, 50000u}) {
+    this->step_(at);
+    this->tuya_.set_boolean_datapoint_value(1, at == 30000u);
+    this->step_(at + 10);
+    ASSERT_EQ(this->uart_.sent().size(), 1u);
+    this->receive_(at + 100, {0x03, 0x07, {0x01, 0x01, 0x00, 0x01, static_cast<uint8_t>(at == 30000u)}});
+    this->step_(at + 700);
+    this->uart_.sent();
+  }
+  this->step_(200 + 60000);
+  this->step_(200 + 60010);
+  const auto sent = this->uart_.sent();
+  ASSERT_EQ(sent.size(), 1u);
+  EXPECT_EQ(sent[0].command, 0x08);
+}
+
+TEST_F(TuyaLowPowerFrames, VersionThreeRestartSetsUpTheChildrenAgain) {
+  int initialized = 0;
+  this->tuya_.add_on_initialized_callback([&initialized]() { initialized++; });
+  this->synchronize_v3_();
+  EXPECT_EQ(initialized, 1);
+  this->restart_v3_();
+  EXPECT_EQ(initialized, 2);
+  EXPECT_EQ(this->ready_count_, 1);  // on_mcu_ready runs once after boot
+}
+
+TEST_F(TuyaLowPowerFrames, WriteDroppedOutOfSyncIsRestoredAfterTheResync) {
+  this->synchronize_v3_();
+  int published = 0;
+  this->tuya_.register_listener(1, [&published](const TuyaDatapoint &) { published++; });
+  published = 0;  // Registering publishes the known value
+  this->receive_(1000, {0x03, 0x00, {0x00}});
+  this->step_(1010);
+  // Out of sync, nothing is sent: 32 forced writes fill the queue and the next one is dropped
+  for (uint32_t value = 0; value < 32; value++)
+    this->tuya_.force_set_integer_datapoint_value(2, value);
+  this->tuya_.set_boolean_datapoint_value(1, true);
+  App.scheduler.call(millis());
+  EXPECT_EQ(published, 0);
+  this->uart_.sent();
+  this->receive_(1100, {0x03, 0x02, {}});
+  this->receive_(1200, {0x03, 0x07, {0x02, 0x02, 0x00, 0x04, 0x00, 0x00, 0x00, 0x05}});
+  // The status has no report of datapoint 1; its entities go back to the MCU's value once the writes are done
+  uint32_t now = 1700;
+  for (uint8_t value = 0; value < 32; value++, now += 600) {
+    this->step_(now);
+    this->receive_(now + 50, {0x03, 0x07, {0x02, 0x02, 0x00, 0x04, 0x00, 0x00, 0x00, value}});
+  }
+  EXPECT_EQ(published, 0);
+  this->step_(now + TuyaLowPowerSession::REPORT_TIMEOUT_MS);
+  EXPECT_EQ(published, 1);
 }
 
 }  // namespace esphome::tuya::testing
