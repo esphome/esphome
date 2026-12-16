@@ -42,6 +42,7 @@ class PDPioneerIR : public climate_ir::ClimateIR {
   void show_fan_step_(FanStep step);
 
   // Fan step and horizontal swing from the odd burst, applied to the even burst that follows it
+  uint32_t rx_odd_time_{0};
   optional<FanStep> rx_fan_step_;
   bool rx_horizontal_swing_{false};
   bool display_on_{true};

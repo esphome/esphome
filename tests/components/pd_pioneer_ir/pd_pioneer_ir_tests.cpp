@@ -313,6 +313,27 @@ TEST(PDPioneerIR, ReceivedFanStepWithoutItsOddBurstShowsTheGroup) {
   EXPECT_EQ(f.climate.fan_mode, climate::CLIMATE_FAN_MEDIUM);
 }
 
+TEST(PDPioneerIR, OddBurstWhoseEvenBurstWasLostIsNotApplied) {
+  // Sets the loop clock the component reads through App.get_loop_component_start_time()
+  const auto set_loop_time = [](uint32_t now) { LoopBlockingGuard clock(nullptr, LOG_STR("test"), now); };
+  Fixture f;
+  // Speed 2 with horizontal swing, whose even burst is lost
+  set_loop_time(1000);
+  EXPECT_FALSE(f.receive(odd_frame(0x40, 0x40, 0x90)));
+  // Speed 1's even burst, whose odd burst is lost, is in the same group but shows Low with no horizontal swing
+  set_loop_time(4000);
+  EXPECT_TRUE(f.receive(even_frame(0x24, 0x03, 0x07, 0x02, 0x80)));
+  EXPECT_EQ(f.climate.fan_mode, climate::CLIMATE_FAN_LOW);
+  EXPECT_FALSE(f.climate.has_custom_fan_mode());
+  EXPECT_EQ(f.climate.swing_mode, climate::CLIMATE_SWING_OFF);
+  // A pair the receiver hears in full is still combined
+  EXPECT_FALSE(f.receive(odd_frame(0x40, 0x40, 0x90)));
+  set_loop_time(4200);
+  EXPECT_TRUE(f.receive(even_frame(0x24, 0x03, 0x07, 0x02, 0x80)));
+  EXPECT_EQ(f.climate.get_custom_fan_mode(), "Speed 2");
+  EXPECT_EQ(f.climate.swing_mode, climate::CLIMATE_SWING_HORIZONTAL);
+}
+
 TEST(PDPioneerIR, ReceivedFanStepKeepsTheNameAlreadyShown) {
   Fixture f;
   f.command_custom_fan(climate::CLIMATE_MODE_COOL, 24.0f, "Speed 3");

@@ -1,9 +1,13 @@
 #include "pd_pioneer_ir.h"
+#include "esphome/core/application.h"
 #include "esphome/core/log.h"
 
 namespace esphome::pd_pioneer_ir {
 
 ESPHOME_LOG_TAG(TAG, "pd_pioneer_ir");
+
+// The even burst follows its odd burst within about 200 ms; an older odd burst lost its even burst
+static constexpr uint32_t ODD_BURST_MAX_AGE_MS = 500;
 
 void PDPioneerIR::setup() {
 #ifdef USE_SWITCH
@@ -75,10 +79,16 @@ bool PDPioneerIR::on_receive(remote_base::RemoteReceiveData data) {
   auto frame = remote_base::PDPioneerProtocol().decode(data);
   if (!frame.has_value())
     return false;
+  const uint32_t now = App.get_loop_component_start_time();
   if (frame->is_odd_burst()) {
+    this->rx_odd_time_ = now;
     this->rx_fan_step_ = ControlData::get_odd_fan_step(*frame);
     this->rx_horizontal_swing_ = ControlData::get_horizontal_swing(*frame);
     return false;
+  }
+  if (now - this->rx_odd_time_ > ODD_BURST_MAX_AGE_MS) {
+    this->rx_fan_step_.reset();
+    this->rx_horizontal_swing_ = false;
   }
   // decode() only returns odd or even bursts; a mode byte this remote never sends is another device's frame
   const optional<climate::ClimateMode> decoded = ControlData::get_mode(*frame);
