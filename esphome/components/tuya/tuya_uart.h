@@ -66,10 +66,8 @@ struct TuyaCommand {
   bool forced{false};  // a datapoint write that no newer write replaces
 };
 
-// Size of the datapoint entry at the start of a report, 0 for one that parse_datapoints_ stops at
-size_t report_entry_size(const uint8_t *buffer, size_t len);
-// Whether parse_datapoints_ publishes the datapoint from this report
-bool report_has_datapoint(const uint8_t *buffer, size_t len, uint8_t id);
+size_t report_entry_size(const uint8_t *buffer, size_t len);  // Size of the first entry, 0 if parse_datapoints_ stops
+bool report_has_datapoint(const uint8_t *buffer, size_t len, uint8_t id);  // Published by parse_datapoints_
 
 #ifdef USE_TUYA_MCU_WATCHDOG
 namespace testing {
