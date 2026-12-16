@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <array>
 #include <cstring>
+#include <utility>
 
 #include "esphome/core/application.h"
 #include "esphome/core/log.h"
@@ -62,12 +63,10 @@ void TuyaLowPowerUART::loop() {
   if (!this->parent_->is_connected()) {
     this->mcu_wake_pulse_running_();  // A running wake pulse still ends on time
     this->expected_response_.reset();
-    if (!this->lp_session_.faulted()) {
-      this->lp_session_.command_timeout();
-      this->lp_wire_.transport_fault();
-      this->lp_network_status_ = 0xFF;
-      this->status_set_warning(LOG_STR("MCU UART unhealthy"));
-    }
+    this->lp_session_.command_timeout();
+    this->lp_wire_.transport_fault();
+    this->lp_network_status_ = 0xFF;
+    this->status_set_warning(LOG_STR("MCU UART unhealthy"));
     // Once the UART is back, the product query restores the MCU link.
     this->begin_low_power_product_retry_(App.get_loop_component_start_time());
     return;
@@ -236,7 +235,7 @@ void TuyaLowPowerUART::begin_low_power_product_retry_(uint32_t now) {
   if (this->lp_product_retry_active_)
     return;
   this->lp_product_retry_active_ = true;
-  this->lp_product_retries_ = LP_PRODUCT_RETRIES;
+  this->lp_product_retries_ = LP_PRODUCT_RETRIES + 1;  // The last one starts the slow retries
   this->lp_product_retry_at_ = now + LP_PRODUCT_RETRY_MS;
 }
 
@@ -249,14 +248,13 @@ void TuyaLowPowerUART::poll_low_power_product_recovery_() {
                     !this->reader_.receiving();
   if (static_cast<int32_t>(now - this->lp_product_retry_at_) < 0 || !idle)
     return;
-  if (this->lp_product_retries_ > 0) {
+  if (this->lp_product_retries_ > 1) {
     --this->lp_product_retries_;
     this->lp_product_retry_at_ = now + LP_PRODUCT_RETRY_MS;
   } else {
     // The MCU may sleep without a wake line, or be gone: keep asking, more slowly, and keep listening.
-    if (!this->status_has_warning()) {
-      ESP_LOGW(LP_TAG, "MCU does not answer the product query; asking every %u s",
-               static_cast<unsigned>(LP_PRODUCT_SLOW_RETRY_MS / 1000));
+    if (std::exchange(this->lp_product_retries_, 0) != 0) {
+      ESP_LOGW(LP_TAG, "MCU does not answer CMD01; asking every %" PRIu32 " s", LP_PRODUCT_SLOW_RETRY_MS / 1000);
     }
     this->status_set_warning(LOG_STR("MCU does not answer"));
     this->lp_product_retry_at_ = now + LP_PRODUCT_SLOW_RETRY_MS;
@@ -469,9 +467,9 @@ void TuyaLowPowerUART::handle_low_power_command_(uint8_t command, uint8_t versio
         ESP_LOGW(LP_TAG, "Malformed product info; asking again");
         return;
       }
-      // Shown by dump_config like the product info of the standard protocol
-      this->product_ = std::make_unique<char[]>(len + 1);
-      std::memcpy(this->product_.get(), data, len);
+      if (!this->product_)  // For dump_config; kept for the next product info, so a recovery does not allocate
+        this->product_ = std::make_unique<char[]>(MAX_FRAME_SIZE + 1);
+      static_cast<char *>(std::memcpy(this->product_.get(), data, len))[len] = '\0';
       const bool had_product = this->lp_session_.has_product();
       this->lp_mcu_wake_pulse_ms_ = incoming.mcu_wake_pulse_ms;
       this->lp_v3_mode_acked_ = false;

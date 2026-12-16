@@ -803,6 +803,30 @@ TEST_F(TuyaLowPowerFrames, UnhealthyUartSetsAWarning) {
   EXPECT_TRUE(this->tuya_.status_has_warning());
 }
 
+TEST_F(TuyaLowPowerFrames, UnhealthyUartAfterAMalformedProductInfoSetsAWarning) {
+  this->uart_.sent();
+  this->receive_(100, {0x03, 0x01, bytes("{}")});
+  EXPECT_FALSE(this->tuya_.status_has_warning());
+  this->uart_.connected = false;
+  this->step_(200);
+  EXPECT_TRUE(this->tuya_.status_has_warning());
+}
+
+TEST_F(TuyaLowPowerFrames, UnansweredPollDoesNotHoldWritesBack) {
+  this->synchronize_v3_();
+  this->step_(200 + 60000);
+  this->step_(200 + 60010);
+  ASSERT_EQ(this->uart_.sent().size(), 1u);  // CMD08
+  this->tuya_.set_integer_datapoint_value(2, 7);
+  this->step_(60300);
+  this->step_(61700);
+  EXPECT_TRUE(this->uart_.sent().empty());
+  this->step_(61800);
+  const auto sent = this->uart_.sent();
+  ASSERT_EQ(sent.size(), 1u);
+  EXPECT_EQ(sent[0].command, 0x06);
+}
+
 TEST_F(TuyaLowPowerFrames, StatusIsNotCompleteWhileAReportIsReceived) {
   this->handshake_(3);
   this->uart_.sent();

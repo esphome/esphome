@@ -16,6 +16,7 @@ class TuyaLowPowerSession {
  public:
   static constexpr uint32_t QUIET_MS = 500;
   static constexpr uint32_t REPORT_TIMEOUT_MS = 12000;
+  static constexpr uint32_t ACK_TIMEOUT_MS = 1500;
   enum class Event : uint8_t { EVENT_NONE, EVENT_SYNCHRONIZED, EVENT_TIMED_OUT };
   void product_received() { this->product_ = true; }
   bool has_product() const { return this->product_; }
@@ -69,8 +70,8 @@ class TuyaLowPowerSession {
         this->fault_ = false;
         return Event::EVENT_SYNCHRONIZED;
       }
-      if (now - this->started_ms_ >= REPORT_TIMEOUT_MS) {
-        this->status_pending_ = false;  // An unanswered poll of a synchronized MCU keeps its known state
+      if (now - this->started_ms_ >= (this->synced_ && !this->reported_ ? ACK_TIMEOUT_MS : REPORT_TIMEOUT_MS)) {
+        this->status_pending_ = false;  // An unanswered poll of a synchronized MCU keeps its state, writes go on
         if (!this->synced_) {
           this->command_timeout();
           return Event::EVENT_TIMED_OUT;
@@ -110,7 +111,7 @@ class TuyaLowPowerSession {
 // answer cannot be matched, so after a timeout no command is sent until the MCU answers a product query again.
 class TuyaLowPowerWireTransactions {
  public:
-  static constexpr uint32_t ACK_TIMEOUT_MS = 1500;
+  static constexpr uint32_t ACK_TIMEOUT_MS = TuyaLowPowerSession::ACK_TIMEOUT_MS;
   bool begin(uint8_t command, uint32_t now, uint8_t datapoint = 0) {
     if (this->active_ || this->faulted_ ||
         (command != 0x01 && command != 0x02 && command != 0x06 && command != 0x08 && command != 0x09))
@@ -242,13 +243,13 @@ struct TuyaLowPowerProductInfo {
     if (s[0] != '{' || s[len - 1] != '}')
       return false;
     // Like the original module firmware, only p and v are required; MCU firmware versions differ in the rest.
-    if (!get_string(s, len, "p", pid) || !get_string(s, len, "v", version)) {
+    if (!get_string(s, len, "p", this->pid) || !get_string(s, len, "v", this->version)) {
       *this = {};
       return false;
     }
     int pulse_ms = 0;
     if (get_integer(s, len, "mwkpt", pulse_ms))
-      mcu_wake_pulse_ms = pulse_ms < 5 ? 5 : (pulse_ms > 200 ? 200 : static_cast<uint8_t>(pulse_ms));
+      this->mcu_wake_pulse_ms = pulse_ms < 5 ? 5 : (pulse_ms > 200 ? 200 : static_cast<uint8_t>(pulse_ms));
     return true;
   }
 };
