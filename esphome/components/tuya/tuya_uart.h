@@ -90,11 +90,11 @@ class TuyaUARTTransport : public Tuya, public uart::UARTDevice {
  protected:
   /// write_cmd: the command of a datapoint write in the queue
   explicit TuyaUARTTransport(TuyaCommandType write_cmd) : write_cmd_(write_cmd) {}
-  /// Reads the received bytes and hands each valid frame to handle_command_()
+  /// Reads the received bytes and hands each valid frame to handle_command()
   void read_frames_();
   /// Returns false for a frame that fails the checksum
   bool handle_frame_(const uint8_t *frame, size_t len);
-  virtual void handle_command_(uint8_t command, uint8_t version, const uint8_t *buffer, size_t len) = 0;
+  virtual void handle_command(uint8_t command, uint8_t version, const uint8_t *buffer, size_t len) = 0;
   /// Publishes the datapoints of a report, up to the first one that cannot be parsed
   void parse_datapoints_(const uint8_t *buffer, size_t len);
   /// Called for each datapoint of a report right before its listeners
@@ -102,8 +102,8 @@ class TuyaUARTTransport : public Tuya, public uart::UARTDevice {
   virtual bool accepts_frame_version_(uint8_t version) const { return true; }  // Else searched for frames inside
   void send_frame_(TuyaCommandType cmd, const uint8_t *payload, size_t len);
   /// Whether the first queued command is written and waits for its reply
-  virtual bool head_on_wire_() const = 0;
-  virtual void process_command_queue_() = 0;
+  virtual bool head_on_wire() const = 0;
+  virtual void process_command_queue() = 0;
   void send_command_(TuyaCommand command);
   void send_empty_command_(TuyaCommandType command);
   void send_datapoint_command(uint8_t datapoint_id, TuyaDatapointType datapoint_type, const uint8_t *data,
@@ -154,11 +154,11 @@ class TuyaUART final : public TuyaUARTTransport {
   void dump_mcu_config_();
   void handle_datapoints_(const uint8_t *buffer, size_t len, bool ack);
 
-  void handle_command_(uint8_t command, uint8_t version, const uint8_t *buffer, size_t len) override;
+  void handle_command(uint8_t command, uint8_t version, const uint8_t *buffer, size_t len) override;
   void send_raw_command_(const TuyaCommand &command);
   /// Also while the command waits for its second send
-  bool head_on_wire_() const override;
-  void process_command_queue_() override;
+  bool head_on_wire() const override;
+  void process_command_queue() override;
   void set_status_pin_();
   void schedule_heartbeat_(uint32_t delay);
   void set_heartbeat_interval_(uint32_t interval);

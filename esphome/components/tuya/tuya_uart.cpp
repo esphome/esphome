@@ -147,7 +147,7 @@ void TuyaUART::loop() {
     this->queried_datapoint_pending_ = false;
     this->republish_datapoint_(this->queried_datapoint_id_);
   }
-  this->process_command_queue_();
+  this->process_command_queue();
 }
 
 void TuyaUARTTransport::read_frames_() {
@@ -180,14 +180,14 @@ void TuyaUART::send_heartbeat_() {
   if (this->tx_break_active_)
     return;
 #endif
-  const size_t first = std::min<size_t>(this->head_on_wire_() ? 1 : 0, this->command_queue_.size());
+  const size_t first = std::min<size_t>(this->head_on_wire() ? 1 : 0, this->command_queue_.size());
   // one heartbeat waits at most: they do not pile up behind a reply wait longer than the interval
   if (std::none_of(this->command_queue_.begin() + first, this->command_queue_.end(),
                    [](const TuyaCommand &c) { return c.cmd == TuyaCommandType::HEARTBEAT; })) {
     this->command_queue_.insert(this->command_queue_.begin() + first,
                                 TuyaCommand{.cmd = TuyaCommandType::HEARTBEAT, .payload = std::vector<uint8_t>{}});
   }
-  this->process_command_queue_();
+  this->process_command_queue();
 }
 
 void TuyaUART::retry_init_() {
@@ -343,11 +343,11 @@ bool TuyaUARTTransport::handle_frame_(const uint8_t *frame, size_t len) {
   ESP_LOGV(TAG, "Received Tuya: CMD=0x%02X VERSION=%u DATA=[%s] INIT_STATE=%u", command, version,
            format_hex_pretty_to(hex_buf, message_data, length), static_cast<uint8_t>(this->init_state_));
 #endif
-  this->handle_command_(command, version, message_data, length);
+  this->handle_command(command, version, message_data, length);
   return true;
 }
 
-void TuyaUART::handle_command_(uint8_t command, uint8_t version, const uint8_t *buffer, size_t len) {
+void TuyaUART::handle_command(uint8_t command, uint8_t version, const uint8_t *buffer, size_t len) {
   TuyaCommandType command_type = (TuyaCommandType) command;
 
   // a datapoint command is answered by either kind of report
@@ -836,9 +836,9 @@ void TuyaUARTTransport::send_frame_(TuyaCommandType cmd, const uint8_t *payload,
   this->handling_frame_ = handling_frame;
 }
 
-bool TuyaUART::head_on_wire_() const { return this->expected_response_.has_value() || this->resent_; }
+bool TuyaUART::head_on_wire() const { return this->expected_response_.has_value() || this->resent_; }
 
-void TuyaUART::process_command_queue_() {
+void TuyaUART::process_command_queue() {
   // A frame handler only queues: the reply waits end and the commands go out after the whole read,
   // so a reply still in the UART buffer is not counted as missing
   if (this->handling_frame_)
@@ -1065,14 +1065,14 @@ void TuyaUART::end_tx_break_() {
   std::erase_if(this->command_queue_, [](const TuyaCommand &c) { return c.cmd == TuyaCommandType::DATAPOINT_QUERY; });
   this->command_queue_.insert(this->command_queue_.begin(),
                               TuyaCommand{.cmd = TuyaCommandType::DATAPOINT_QUERY, .payload = std::vector<uint8_t>{}});
-  this->process_command_queue_();
+  this->process_command_queue();
 }
 #endif  // USE_TUYA_MCU_WATCHDOG_RESET
 #endif  // USE_TUYA_MCU_WATCHDOG
 
 void TuyaUARTTransport::send_command_(TuyaCommand command) {
   this->command_queue_.push_back(std::move(command));
-  this->process_command_queue_();
+  this->process_command_queue();
 }
 
 void TuyaUARTTransport::send_empty_command_(TuyaCommandType command) {
@@ -1098,7 +1098,7 @@ void TuyaUARTTransport::send_datapoint_write(uint8_t datapoint_id, TuyaDatapoint
   // writes that wait stay at one per datapoint, and a full queue does not drop it. Raw and string values and forced
   // writes can be commands (a cover gets STOP, then OPEN): each of them is sent, in its order
   if (!forced && datapoint_type != TuyaDatapointType::RAW && datapoint_type != TuyaDatapointType::STRING) {
-    const size_t first = this->head_on_wire_() ? 1 : 0;
+    const size_t first = this->head_on_wire() ? 1 : 0;
     for (size_t i = this->command_queue_.size(); i-- > first;) {
       TuyaCommand &waiting = this->command_queue_[i];
       if (waiting.cmd != this->write_cmd_ || waiting.payload.size() < 2 || waiting.payload[0] != datapoint_id)
