@@ -1,0 +1,8 @@
+substitutions:
+  cs_pin: P0.20
+  wp_pin: P0.23
+  hold_pin: P1.00
+
+packages:
+  spi: !include ../../test_build_components/common/spi/nrf52.yaml
+  nor_flash: !include common.yaml
