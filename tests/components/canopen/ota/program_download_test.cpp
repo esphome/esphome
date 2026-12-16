@@ -559,6 +559,10 @@ TEST_F(ProgramDownloadTest, WriteFailureAbortsUntilClear) {
   EXPECT_EQ(this->chunks_(this->image_, 4), OdResult::OD_RESULT_HARDWARE);
   EXPECT_EQ(this->ota_.backend().aborts, 1);
   EXPECT_EQ(this->log_.states, (std::vector<ota::OTAState>{ota::OTA_STARTED, ota::OTA_ERROR}));
+  // a retried write is refused without replacing the recorded failure
+  EXPECT_EQ(this->chunks_(this->image_, 4), OdResult::OD_RESULT_HARDWARE);
+  EXPECT_EQ(this->error_(), Ota::FLASH_WRITE_ERROR);
+  EXPECT_EQ(this->response_(), uint32_t(ota::OTA_RESPONSE_ERROR_WRITING_FLASH));
   // a stop keeps the error readable, a clear resets it
   EXPECT_EQ(this->control_(Ota::CONTROL_STOP), OdResult::OD_RESULT_OK);
   EXPECT_EQ(this->error_(), Ota::FLASH_WRITE_ERROR);

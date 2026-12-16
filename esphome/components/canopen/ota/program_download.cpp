@@ -152,8 +152,8 @@ OdResult ProgramDownload::data_write_(OdStream stream, const uint8_t *data, size
   // a new transfer after a part of an image (the previous one was aborted) needs stop and clear
   bool resumes = this->phase_ == PHASE_RECEIVING && offset == this->received_;
   if (!first && !resumes) {
-    // during a session or a commit 0x1F57 keeps describing it
-    if (this->phase_ == PHASE_IDLE)
+    // during a session or a commit 0x1F57 keeps describing it, and an earlier failure stays until clear
+    if (this->phase_ == PHASE_IDLE && this->flash_status_ == 0)
       this->set_error_(FLASH_NOT_CLEARED, ota::OTA_RESPONSE_OK);
     return OdResult::OD_RESULT_HARDWARE;
   }
