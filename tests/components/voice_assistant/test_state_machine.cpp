@@ -644,6 +644,26 @@ TEST_F(VoiceAssistantStateMachine, ErrorDuringResponseEndsTheResponse) {
   EXPECT_EQ(this->pipelines(), 2);
 }
 
+TEST_F(VoiceAssistantStateMachine, ErrorAfterTheEndOfTextToSpeechIsIgnored) {
+  this->start_pipeline();
+  this->hear_command();
+  this->event(VoiceAssistantEvent::VOICE_ASSISTANT_INTENT_END,
+              {{"conversation_id", "abc"}, {"continue_conversation", "1"}});
+  this->event(VoiceAssistantEvent::VOICE_ASSISTANT_TTS_START, {{"text", "Which room?"}});
+  // The error arrives in the same batch, before the device sends the response to the media player
+  this->send(VoiceAssistantEvent::VOICE_ASSISTANT_TTS_END, {{"url", "http://tts/response"}});
+  this->send(VoiceAssistantEvent::VOICE_ASSISTANT_ERROR, {{"code", "unexpected"}, {"message", "Failed"}});
+  this->event(VoiceAssistantEvent::VOICE_ASSISTANT_RUN_END);
+  EXPECT_EQ(this->player_.urls, std::vector<std::string>{"http://tts/response"});
+  EXPECT_TRUE(this->va_.is_running());
+
+  // The device has the whole response: it plays it and starts the follow-up
+  this->start_playback();
+  this->finish_playback();
+  ASSERT_EQ(this->pipelines(), 2);
+  EXPECT_FALSE(this->last_pipeline_waits_for_wake_word());
+}
+
 TEST_F(VoiceAssistantStateMachine, DisconnectDuringResponseEndsTheConversation) {
   this->start_pipeline();
   this->respond(true);

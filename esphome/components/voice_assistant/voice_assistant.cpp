@@ -1235,6 +1235,14 @@ void VoiceAssistant::on_event(const api::VoiceAssistantEventResponse &msg) {
         this->defer_error_(std::move(code), std::move(message));
         return;
       }
+#ifdef USE_MEDIA_PLAYER
+      // The media player has the whole response, so the device finishes it without Home Assistant
+      if ((this->media_player_ != nullptr) && !this->started_streaming_tts_ &&
+          ((this->state_ == State::STREAMING_RESPONSE) || (this->desired_state_ == State::STREAMING_RESPONSE))) {
+        ESP_LOGW(TAG, "Ignored error during the response: %s - %s", code.c_str(), message.c_str());
+        return;
+      }
+#endif
       ESP_LOGE(TAG, "Error: %s - %s", code.c_str(), message.c_str());
 #ifdef USE_VOICE_ASSISTANT_WAKE_WORD_AUDIO
       this->clear_wake_word_verdict_();
