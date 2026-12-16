@@ -42,6 +42,10 @@ def test_hub_default(
         ("source_switch_unpaired_access.yaml", "SWITCH_RESTORE_DEFAULT_OFF"),
         ("source_switch_unpaired_access_restore.yaml", "SWITCH_RESTORE_DEFAULT_ON"),
         ("source_switch_unpaired_access_initial.yaml", "SWITCH_RESTORE_DEFAULT_ON"),
+        (
+            "source_switch_unpaired_access_restore_state.yaml",
+            "SWITCH_RESTORE_INVERTED_DEFAULT_OFF",
+        ),
     ],
 )
 def test_switch_default(
