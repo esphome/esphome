@@ -102,6 +102,11 @@ bool UpdateLock::any_held() {
 #endif
 }
 
+#ifdef OTA_PARTITION_TABLE_CALLBACK_COUNT
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
+StaticCallbackManager<OTA_PARTITION_TABLE_CALLBACK_COUNT, void()> partition_table_callbacks;
+#endif
+
 #ifdef USE_OTA_STATE_LISTENER
 #ifdef OTA_STATE_CALLBACK_COUNT
 // NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
@@ -130,9 +135,11 @@ void OTAComponent::notify_state_(OTAState state, float progress, uint8_t error) 
 #ifdef OTA_STATE_CALLBACK_COUNT
   state_callbacks.call(state, progress, error, this);
 #endif
+#ifdef USE_OTA_COMPONENT_STATE_LISTENER
   for (auto *listener : this->state_listeners_) {
     listener->on_ota_state(state, progress, error);
   }
+#endif
   get_global_ota_callback()->notify_ota_state(state, progress, error, this);
 }
 #endif
