@@ -8,7 +8,7 @@
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 
-#ifdef USE_ESP32
+#if !defined(API_OUTGOING_CONNECTION_HOST) && defined(USE_ESP32) && USE_NETWORK_IPV6
 #include "lwip/netif.h"
 #endif
 
