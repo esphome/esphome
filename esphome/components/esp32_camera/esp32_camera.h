@@ -262,11 +262,14 @@ class ESP32Camera final : public camera::Camera {
 
 #ifdef USE_ESP32_CAMERA_WINDOW
   void apply_window_();
+  void restore_ov3640_crop_(sensor_t *sensor);
   void dump_window_config_(sensor_t *sensor);
   sensor_t *window_sensor_() const;
 
   // The window in effect (before setup() the configured one); a width of 0 means none
   Window window_{};
+  // The OV3640 crop from before the first window (a width of 0 means not read yet)
+  Window ov3640_crop_{};
 #endif  // USE_ESP32_CAMERA_WINDOW
 
   /* attributes */
