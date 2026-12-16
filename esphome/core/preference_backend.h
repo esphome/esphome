@@ -84,7 +84,8 @@ class ESPPreferenceObject {
   bool sync() { return this->backend_.sync(); }
 
  protected:
-  // Held by value, so making a preference allocates nothing; copies share the stored data.
+  // Held by value, so this object allocates nothing (Zephyr's make_preference() still allocates a backend per new key);
+  // copies share the stored data.
   PreferenceBackend backend_{};
 };
 
