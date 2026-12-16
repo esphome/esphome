@@ -12,7 +12,7 @@ dependencies:
   esphome/micro-decoder:
     version: 0.5.1
   esphome/micro-flac:
-    version: 0.3.2
+    version: 0.5.0
   esphome/micro-mp3:
     version: 0.6.0
   esphome/micro-opus:
