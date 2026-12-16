@@ -95,7 +95,11 @@ void OtaHttpRequestComponent::cleanup_(ota::OTABackendPtr backend, const std::sh
   container->end();
 };
 
+#ifdef USE_OTA_DELTA
 uint8_t OtaHttpRequestComponent::do_ota_(bool delta) {
+#else
+uint8_t OtaHttpRequestComponent::do_ota_() {
+#endif
   uint8_t buf[OtaHttpRequestComponent::HTTP_RECV_BUFFER + 1];
   static constexpr uint32_t PROGRESS_LOG_INTERVAL_MS = 1000;
   RateLimiter<PROGRESS_LOG_INTERVAL_MS> progress_log;
@@ -109,11 +113,16 @@ uint8_t OtaHttpRequestComponent::do_ota_(bool delta) {
 
   ESP_LOGD(TAG, "MD5 expected: %s", this->request_->md5_expected.c_str());
 
+#ifdef USE_OTA_DELTA
   const std::string &url = delta ? this->request_->delta_url : this->request_->url;
   const std::string &download_md5 = delta ? this->request_->delta_md5 : this->request_->md5_expected;
   if (delta && (download_md5.size() != MD5_SIZE || this->request_->md5_expected.size() != MD5_SIZE)) {
     return OTA_MD5_INVALID;
   }
+#else
+  const std::string &url = this->request_->url;
+  const std::string &download_md5 = this->request_->md5_expected;
+#endif
   auto url_with_auth = this->get_url_with_auth_(url);
   if (url_with_auth.empty()) {
     return OTA_BAD_URL;
@@ -217,7 +226,11 @@ uint8_t OtaHttpRequestComponent::do_ota_(bool delta) {
     this->cleanup_(std::move(backend), container, /*abort_backend=*/true);
     return ota::OTA_RESPONSE_ERROR_MD5_MISMATCH;
   } else {
+#ifdef USE_OTA_DELTA
     backend->set_update_md5(delta ? this->request_->md5_expected.c_str() : md5_receive_str);
+#else
+    backend->set_update_md5(md5_receive_str);
+#endif
   }
 
   container->end();
