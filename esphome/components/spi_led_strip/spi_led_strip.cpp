@@ -55,6 +55,49 @@ static inline uint8_t frame_level_8(const uint8_t *frame, uint8_t channel) {
   return std::max<uint32_t>((level * uint32_t(frame[0] & GLOBAL_BRIGHTNESS_MAX) + 15) / 31, 1);
 }
 
+/// Write a colour into one LED's frame. Below the lowest step every channel rounds to 0, and the 16-bit levels are
+/// too coarse to tell which channels are the strongest: light the ones the 8-bit correction keeps lit for a dark pixel.
+static void write_color(const light::ESPColorCorrection *correction, uint8_t *frame, Color color) {
+  const uint16_t red = correction->color_correct_channel_16(COLOR_CHANNEL_R, color.red);
+  const uint16_t green = correction->color_correct_channel_16(COLOR_CHANNEL_G, color.green);
+  const uint16_t blue = correction->color_correct_channel_16(COLOR_CHANNEL_B, color.blue);
+  const uint32_t peak = std::max({red, green, blue});
+  if (peak != 0 && below_lowest_step(peak)) {
+    color.white = 0;
+    const Color dark = correction->color_correct(color);
+    frame[0] = FRAME_START | 1;
+    frame[frame_offset(COLOR_CHANNEL_R)] = dark.red;
+    frame[frame_offset(COLOR_CHANNEL_G)] = dark.green;
+    frame[frame_offset(COLOR_CHANNEL_B)] = dark.blue;
+    return;
+  }
+  encode_global_brightness(frame, red, green, blue);
+}
+
+/// Whether a colour writes exactly this frame
+static bool writes_frame(const light::ESPColorCorrection *correction, const uint8_t *frame, Color color) {
+  uint8_t written[4];
+  write_color(correction, written, color);
+  return std::equal(written, written + 4, frame);
+}
+
+/// The smallest value that lights a channel at all, or 0 if none does
+static uint8_t lowest_lit_value(const light::ESPColorCorrection *correction, uint8_t channel) {
+  if (correction->color_correct_channel_16(channel, 255) == 0)
+    return 0;
+  uint32_t lo = 1;
+  uint32_t hi = 255;
+  while (lo < hi) {
+    const uint32_t mid = (lo + hi) / 2;
+    if (correction->color_correct_channel_16(channel, mid) != 0) {
+      hi = mid;
+    } else {
+      lo = mid + 1;
+    }
+  }
+  return lo;
+}
+
 /// Whether a frame is at the lowest step, where every lit channel shows the same level
 static inline bool at_lowest_step(const uint8_t *frame) {
   return (frame[0] & GLOBAL_BRIGHTNESS_MAX) == 1 && std::max({frame[1], frame[2], frame[3]}) == 1;
@@ -66,23 +109,43 @@ Color GlobalBrightnessColorAccessor::get(int32_t index) const {
   Color color(correction->color_uncorrect_channel_16(COLOR_CHANNEL_R, frame_level_16(frame, COLOR_CHANNEL_R)),
               correction->color_uncorrect_channel_16(COLOR_CHANNEL_G, frame_level_16(frame, COLOR_CHANNEL_G)),
               correction->color_uncorrect_channel_16(COLOR_CHANNEL_B, frame_level_16(frame, COLOR_CHANNEL_B)), 0);
-  if (!at_lowest_step(frame))
+  if (!at_lowest_step(frame) || writes_frame(correction, frame, color))
     return color;
-  // Decoded one at a time, the lit channels can come back at different strengths (value * max brightness), as a
-  // channel with a lower max brightness clamps at 255 first, and set() then lights only the strongest. Give them
-  // all the strength of the weakest, which every one of them can reach, so set() lights the same channels again.
+  // At the lowest step every lit channel shows the same level, and set() picks them by strength (value * max
+  // brightness), so channels decoded one at a time can come back too weak to light, or at strengths that light a
+  // different set. Try the lit channels at a few common strengths and keep the first that writes the same frame.
   const Color &max_brightness = correction->get_max_brightness();
-  uint32_t strength = UINT32_MAX;
-  for (uint8_t channel = COLOR_CHANNEL_R; channel <= COLOR_CHANNEL_B; channel++) {
-    if (color[channel] != 0)
-      strength = std::min<uint32_t>(strength, color[channel] * uint32_t(max_brightness[channel]));
-  }
-  if (strength == UINT32_MAX)
-    return color;
+  // The weakest and strongest decoded channel, and the lowest and highest strength that lights a channel
+  uint32_t weakest = UINT32_MAX;
+  uint32_t strongest = 0;
+  uint32_t lowest_lit = UINT32_MAX;
+  uint32_t highest_lit = 0;
   for (uint8_t channel = COLOR_CHANNEL_R; channel <= COLOR_CHANNEL_B; channel++) {
     const uint32_t max = max_brightness[channel];
-    if (frame[frame_offset(channel)] != 0 && max != 0)
-      color[channel] = (strength + max - 1) / max;
+    if (frame[frame_offset(channel)] == 0 || max == 0)
+      continue;
+    if (color[channel] != 0) {
+      weakest = std::min(weakest, color[channel] * max);
+      strongest = std::max(strongest, color[channel] * max);
+    }
+    const uint8_t lit = lowest_lit_value(correction, channel);
+    if (lit != 0) {
+      lowest_lit = std::min(lowest_lit, lit * max);
+      highest_lit = std::max(highest_lit, lit * max);
+    }
+  }
+  const uint32_t strengths[4] = {weakest, strongest, lowest_lit, highest_lit};
+  for (const uint32_t strength : strengths) {
+    if (strength == 0 || strength == UINT32_MAX)
+      continue;
+    Color candidate(0, 0, 0, 0);
+    for (uint8_t channel = COLOR_CHANNEL_R; channel <= COLOR_CHANNEL_B; channel++) {
+      const uint32_t max = max_brightness[channel];
+      if (frame[frame_offset(channel)] != 0 && max != 0)
+        candidate[channel] = std::min<uint32_t>((strength + max - 1) / max, 255);
+    }
+    if (writes_frame(correction, frame, candidate))
+      return candidate;
   }
   return color;
 }
@@ -109,24 +172,7 @@ uint8_t GlobalBrightnessColorAccessor::get_channel_raw(int32_t index, uint8_t ch
 }
 
 void GlobalBrightnessColorAccessor::set(int32_t index, Color color) {
-  const auto *correction = this->color_correction_;
-  const uint16_t red = correction->color_correct_channel_16(COLOR_CHANNEL_R, color.red);
-  const uint16_t green = correction->color_correct_channel_16(COLOR_CHANNEL_G, color.green);
-  const uint16_t blue = correction->color_correct_channel_16(COLOR_CHANNEL_B, color.blue);
-  uint8_t *frame = this->frame_(index);
-  const uint32_t peak = std::max({red, green, blue});
-  // Below the lowest step every channel rounds to 0, and the 16-bit levels are too coarse to tell which
-  // channels are the strongest: light the ones the 8-bit correction keeps lit for a dark pixel
-  if (peak != 0 && below_lowest_step(peak)) {
-    color.white = 0;
-    const Color dark = correction->color_correct(color);
-    frame[0] = FRAME_START | 1;
-    frame[frame_offset(COLOR_CHANNEL_R)] = dark.red;
-    frame[frame_offset(COLOR_CHANNEL_G)] = dark.green;
-    frame[frame_offset(COLOR_CHANNEL_B)] = dark.blue;
-    return;
-  }
-  encode_global_brightness(frame, red, green, blue);
+  write_color(this->color_correction_, this->frame_(index), color);
 }
 
 void GlobalBrightnessColorAccessor::set_channel(int32_t index, uint8_t channel, uint8_t value) {

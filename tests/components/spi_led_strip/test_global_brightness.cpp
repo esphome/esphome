@@ -223,6 +223,56 @@ TEST(GlobalBrightnessAccessor, DarkPixelsReadBackStable) {
   EXPECT_EQ(failures, 0);
 }
 
+// A copy must not turn a dim pixel black: the lit channels need values that still light one of them
+TEST(GlobalBrightnessAccessor, CopyKeepsADimPixelLit) {
+  StripFixture strip(2.8);
+  strip.correction.set_max_brightness(Color(128, 127, 255));
+  strip.correction.set_local_brightness(1);
+  strip.accessor.set(0, Color(74, 239, 139));
+  ASSERT_EQ(strip.frame(0), (Frame{0xE1, 1, 1, 0}));
+  strip.accessor.set(0, strip.accessor.get(0));
+  EXPECT_EQ(strip.frame(0), (Frame{0xE1, 1, 1, 0}));
+}
+
+// Pixels near the lowest step read back stable across gammas and colour corrections, with random colours
+TEST(GlobalBrightnessAccessor, DimPixelsReadBackStableAcrossCorrections) {
+  int failures = 0;
+  uint32_t seed = 1;
+  const auto next = [&seed]() {
+    seed = seed * 1664525 + 1013904223;
+    return static_cast<uint8_t>(seed >> 24);
+  };
+  for (const double gamma : {1.8, 2.0, 2.2, 2.5, 2.8}) {
+    StripFixture strip(gamma);
+    for (const Color max_brightness : {Color(255, 255, 255), Color(204, 153, 255), Color(128, 127, 255),
+                                       Color(255, 64, 32), Color(100, 200, 150), Color(1, 255, 2)}) {
+      strip.correction.set_max_brightness(max_brightness);
+      for (const int brightness : {1, 2, 3, 4, 6, 8, 12, 16, 32, 64}) {
+        strip.correction.set_local_brightness(brightness);
+        for (int i = 0; i < 3000; i++) {
+          // Low values more often at higher brightness, where only they fall below the lowest step
+          const uint8_t mask = brightness <= 8 ? 0xFF : 0x3F;
+          const Color color(next() & mask, next() & mask, next() & mask);
+          strip.accessor.set(0, color);
+          const Frame written = strip.frame(0);
+          strip.accessor.set(0, strip.accessor.get(0));
+          bool ok = strip.frame(0) == written;
+          for (uint8_t channel = COLOR_CHANNEL_R; ok && channel <= COLOR_CHANNEL_B; channel++) {
+            strip.accessor.set_channel(0, channel, strip.accessor.get_channel(0, channel));
+            ok = strip.frame(0) == written;
+          }
+          if (!ok && failures++ < 10) {
+            ADD_FAILURE() << "gamma=" << gamma << " max=" << int(max_brightness.r) << "," << int(max_brightness.g)
+                          << "," << int(max_brightness.b) << " brightness=" << brightness << " color=" << int(color.r)
+                          << "," << int(color.g) << "," << int(color.b);
+          }
+        }
+      }
+    }
+  }
+  EXPECT_EQ(failures, 0);
+}
+
 // Below the lowest step the strongest channel stays lit and a weaker one does not, as the 8-bit path does it
 TEST(GlobalBrightnessAccessor, KeepsTheStrongestChannelBelowTheLowestStep) {
   StripFixture strip(2.8);
