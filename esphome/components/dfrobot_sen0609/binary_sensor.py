@@ -20,5 +20,4 @@ CONFIG_SCHEMA = {
 
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_DFROBOT_SEN0609_ID])
-    binary_sensors = binary_sensor.sub_binary_sensors(config)
-    await binary_sensors(CONF_HAS_TARGET, hub.set_has_target_binary_sensor)
+    await binary_sensor.sub_binary_sensors(config, hub=hub)(CONF_HAS_TARGET)

@@ -95,9 +95,6 @@ struct Fixture {
     // A second fixture in the same test would otherwise restore what the first saved
     if (global_preferences != nullptr)
       global_preferences->reset();
-    static char name[] = "test_pd_pioneer_ir";
-    static char friendly_name[] = "";
-    App.pre_setup(name, sizeof(name) - 1, friendly_name, 0);
     this->climate.set_transmitter(&this->transmitter);
     static_cast<Component &>(this->climate).setup();
   }

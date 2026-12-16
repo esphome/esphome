@@ -149,20 +149,12 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_MOTION_OFF_HITS): cv.int_range(
                 min=MOTION_HITS_MIN, max=MOTION_HITS_MAX
             ),
-            cv.Optional(CONF_WINDOW_SIZE): cv.All(
-                cv.positive_time_period_milliseconds,
-                cv.Range(
-                    min=cv.TimePeriod(milliseconds=1000),
-                    max=cv.TimePeriod(milliseconds=2000),
-                ),
+            cv.Optional(CONF_WINDOW_SIZE): cv.time_period_range(
+                cv.positive_time_period_milliseconds, min="1000ms", max="2000ms"
             ),
             cv.Optional(CONF_CSI_TARGET_PPS): cv.int_range(min=1, max=500),
-            cv.Optional(CONF_EVALUATION_INTERVAL): cv.All(
-                cv.positive_time_period_milliseconds,
-                cv.Range(
-                    min=cv.TimePeriod(milliseconds=10),
-                    max=cv.TimePeriod(milliseconds=10000),
-                ),
+            cv.Optional(CONF_EVALUATION_INTERVAL): cv.time_period_range(
+                cv.positive_time_period_milliseconds, min="10ms", max="10000ms"
             ),
             cv.Optional(CONF_LOWPASS_FILTER): cv.Schema(
                 {

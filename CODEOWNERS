@@ -230,6 +230,7 @@ esphome/components/esp32_power_management/* @rwrozelle
 esphome/components/esp32_rmt/* @jesserockz
 esphome/components/esp32_rmt_led_strip/* @jesserockz
 esphome/components/esp32_ulp/* @swoboda1337
+esphome/components/esp32_wifi/* @esphome/core
 esphome/components/esp8266/* @esphome/core
 esphome/components/esp_ldo/* @clydebarrow
 esphome/components/espectre/* @francescopace
@@ -246,9 +247,11 @@ esphome/components/ezo_pmp/* @carlos-sarmiento
 esphome/components/ezsp_proxy_tap/* @kbx81 @puddly
 esphome/components/factory_reset/* @anatoly-savchenkov
 esphome/components/fastled_base/* @OttoWinter
+esphome/components/fatfs/* @clydebarrow
 esphome/components/feedback/* @ianchi
 esphome/components/file/* @esphome/core
 esphome/components/filesystem/* @clydebarrow
+esphome/components/filesystem/image/* @clydebarrow
 esphome/components/filter_lifetime/* @tuct
 esphome/components/fingerprint_grow/* @alexborro @loongyh @OnFreund
 esphome/components/font/* @clydebarrow @esphome/core
@@ -343,6 +346,7 @@ esphome/components/infrared/* @kbx81
 esphome/components/inkbird_ibsth1_mini/* @fkirill
 esphome/components/inkplate/* @jesserockz @JosipKuci
 esphome/components/integration/* @OttoWinter
+esphome/components/internal_flash/* @clydebarrow
 esphome/components/internal_temperature/* @Mat931
 esphome/components/interval/* @esphome/core
 esphome/components/ir_rf_base/* @bdraco @kbx81
@@ -360,7 +364,7 @@ esphome/components/lcd_menu/* @numo68
 esphome/components/ld2410/* @regevbr @sebcaps
 esphome/components/ld2410s/* @NovakIrs
 esphome/components/ld2412/* @Rihan9
-esphome/components/ld2420/* @descipher
+esphome/components/ld2420/* @descipher @GelidusResearch
 esphome/components/ld2450/* @hareeshmu
 esphome/components/ld2451/* @poolski
 esphome/components/ld2460/* @jesusvallejo
@@ -378,6 +382,7 @@ esphome/components/lis2dw12/* @latonita
 esphome/components/lis2dw12_i2c/* @latonita
 esphome/components/lis2dw12_spi/* @latonita
 esphome/components/lis3dh/* @zebble
+esphome/components/littlefs/* @clydebarrow
 esphome/components/lm75b/* @beormund
 esphome/components/ln882h_ble/* @Bl00d-B0b
 esphome/components/ln882h_ble_tracker/* @Bl00d-B0b
@@ -388,6 +393,8 @@ esphome/components/logger/* @esphome/core
 esphome/components/logger/select/* @clydebarrow
 esphome/components/lp5562/* @DennisGaida
 esphome/components/lps22/* @nagisa
+esphome/components/lr2021/* @clydebarrow
+esphome/components/lr2021/packet_interface/* @clydebarrow
 esphome/components/lsm6ds/* @clydebarrow
 esphome/components/ltr390/* @latonita @sjtrny
 esphome/components/ltr501/* @latonita
@@ -397,6 +404,7 @@ esphome/components/lzss/* @clydebarrow
 esphome/components/m5stack_4relay/* @KoenBreeman
 esphome/components/m5stack_8angle/* @rnauber
 esphome/components/m5stack_unit_bldc/* @lboue
+esphome/components/magnetic_variation/* @clydebarrow
 esphome/components/mapping/* @clydebarrow
 esphome/components/matrix_keypad/* @ssieb
 esphome/components/max17043/* @blacknell
@@ -482,6 +490,7 @@ esphome/components/nextion/text_sensor/* @senexcrenshaw
 esphome/components/nfc/* @jesserockz @kbx81
 esphome/components/noblex/* @AGalfra
 esphome/components/noise/* @esphome/core
+esphome/components/nor_flash/* @clydebarrow
 esphome/components/npi19/* @bakerkj
 esphome/components/npm1300/* @tomaszduda23
 esphome/components/nrf52/* @tomaszduda23
@@ -507,10 +516,11 @@ esphome/components/pcf8563/* @KoenBreeman
 esphome/components/pcm1863/* @anabolyc
 esphome/components/pcm5122/* @remcom
 esphome/components/pd_pioneer_ir/* @martinsah
+esphome/components/period_delta/* @clydebarrow
 esphome/components/pi4ioe5v6408/* @jesserockz
 esphome/components/pid/* @OttoWinter
 esphome/components/pioneer_wt/* @martinsah
-esphome/components/pipsolar/* @andreashergert1984
+esphome/components/pipsolar/* @andreashergert1984 @rene-dev
 esphome/components/pixoo/* @jesserockz
 esphome/components/pm1006/* @habbie
 esphome/components/pm2005/* @andrewjswan
@@ -575,6 +585,7 @@ esphome/components/safe_mode/* @jsuanet @kbx81 @paulmonigatti
 esphome/components/samsung/* @jorofi
 esphome/components/scd4x/* @martgras @sjtrny
 esphome/components/script/* @esphome/core
+esphome/components/sd_spi/* @clydebarrow
 esphome/components/sdl/* @bdm310 @clydebarrow
 esphome/components/sdm_meter/* @jesserockz @polyfaces
 esphome/components/sdp3x/* @Azimath

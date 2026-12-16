@@ -273,4 +273,58 @@ TEST(StringContainsIgnoreCaseTest, FallbackMatchesLibc) {
   EXPECT_EQ(str_contains_ignore_case_fallback("ab", "abc"), str_contains_ignore_case("ab", "abc"));
 }
 
+TEST(RateLimiterTest, FirstCallPasses) {
+  RateLimiter<1000> limiter;
+  EXPECT_TRUE(limiter.allow(0));
+  RateLimiter<1000> later;
+  EXPECT_TRUE(later.allow(123456));
+}
+
+TEST(RateLimiterTest, FirstCallBeforeWrapWaitsAtMostOneInterval) {
+  RateLimiter<1000> limiter;
+  EXPECT_FALSE(limiter.allow(UINT32_MAX));
+  EXPECT_TRUE(limiter.allow(0));
+}
+
+TEST(RateLimiterTest, BlocksWithinInterval) {
+  RateLimiter<1000> limiter;
+  EXPECT_TRUE(limiter.allow(5000));
+  EXPECT_FALSE(limiter.allow(5000));
+  EXPECT_FALSE(limiter.allow(5999));
+  EXPECT_TRUE(limiter.allow(6000));
+  EXPECT_FALSE(limiter.allow(6999));
+  EXPECT_TRUE(limiter.allow(8500));
+  EXPECT_FALSE(limiter.allow(9499));
+}
+
+TEST(RateLimiterTest, Wraparound) {
+  RateLimiter<1000> limiter;
+  limiter.mark(UINT32_MAX - 499);
+  EXPECT_FALSE(limiter.allow(UINT32_MAX));
+  EXPECT_FALSE(limiter.allow(499));
+  EXPECT_TRUE(limiter.allow(500));
+  EXPECT_FALSE(limiter.allow(1499));
+}
+
+TEST(RateLimiterTest, ReadyAndMark) {
+  RateLimiter<1000> limiter;
+  EXPECT_TRUE(limiter.ready(100));
+  // ready() alone does not start an interval
+  EXPECT_TRUE(limiter.ready(100));
+  limiter.mark(100);
+  EXPECT_FALSE(limiter.ready(1099));
+  EXPECT_TRUE(limiter.ready(1100));
+}
+
+TEST(RateLimiterTest, Reset) {
+  RateLimiter<1000> limiter;
+  EXPECT_TRUE(limiter.allow(5000));
+  EXPECT_FALSE(limiter.allow(5001));
+  limiter.reset();
+  EXPECT_TRUE(limiter.allow(5002));
+  EXPECT_FALSE(limiter.allow(5003));
+}
+
+TEST(RateLimiterTest, Size) { EXPECT_EQ(sizeof(RateLimiter<60000>), sizeof(uint32_t)); }
+
 }  // namespace esphome

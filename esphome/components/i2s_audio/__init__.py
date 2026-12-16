@@ -4,6 +4,7 @@ from esphome import pins
 import esphome.codegen as cg
 from esphome.components.esp32 import (
     add_idf_sdkconfig_option,
+    execute_from_psram,
     get_esp32_variant,
     include_builtin_idf_component,
 )
@@ -239,6 +240,7 @@ class I2SAudioData:
     full_duplex_buses: set[str] = field(default_factory=set)
     # Buses a speaker must release for another user
     shared_buses: set[str] = field(default_factory=set)
+    speaker_dma_defines_added: bool = False
 
 
 _get_data = core_data_accessor(DOMAIN, I2SAudioData)
@@ -326,6 +328,22 @@ def _validate_full_duplex(bus_id: ID) -> None:
 def bus_is_shared(bus_id: ID) -> bool:
     """Whether a speaker on this bus must release it for another user."""
     return str(bus_id) in _get_data().shared_buses
+
+
+def add_speaker_dma_defines() -> None:
+    """Set the speakers' DMA queue sizes, once per build; every speaker's to_code calls it.
+
+    A flash erase (an NVS page rollover, say) stalls code run from flash for 20 to 70 ms, so the queue covers most of
+    that. Code run from PSRAM keeps going, so a 24 ms queue only has to cover scheduling delays.
+    """
+    data = _get_data()
+    if data.speaker_dma_defines_added:
+        return
+    data.speaker_dma_defines_added = True
+    from_psram = execute_from_psram()
+    cg.add_define("I2S_AUDIO_SPEAKER_DMA_BUFFER_DURATION_MS", 8 if from_psram else 10)
+    cg.add_define("I2S_AUDIO_SPEAKER_DMA_BUFFERS_COUNT", 3 if from_psram else 5)
+    cg.add_define("I2S_AUDIO_SPDIF_DMA_BUFFERS_COUNT", 6 if from_psram else 15)
 
 
 def _final_validate(_: ConfigType) -> None:
