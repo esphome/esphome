@@ -352,6 +352,15 @@ size_t USBCDCACMInstance::available() {
   return waiting + (this->has_peek_ ? 1 : 0);
 }
 
+size_t USBCDCACMInstance::available_for_write() {
+  // A byte ring buffer has no item headers, so a send of the free size fits. write_array() is
+  // the only writer, so the space can only grow before it runs.
+  if (this->usb_tx_ringbuf_ == nullptr) {
+    return 0;
+  }
+  return xRingbufferGetCurFreeSize(this->usb_tx_ringbuf_);
+}
+
 // True while TX bytes have not yet reached TinyUSB's FIFO: still counted in the ring
 // buffer, or held by the TX task (usb_tx_busy_) between pulling them from the ring
 // buffer and handing them to TinyUSB -- there they are in neither the ring buffer
