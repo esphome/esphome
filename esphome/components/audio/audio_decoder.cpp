@@ -21,11 +21,10 @@ static const uint32_t MAX_POTENTIALLY_FAILED_COUNT = 10;
 // call as the end of the stream, so the decoder makes it only once no more input is coming.
 static bool drains_at_end([[maybe_unused]] AudioFileType type) {
 #ifdef USE_AUDIO_MP3_SUPPORT
-  if (type == AudioFileType::MP3) {
-    return true;
-  }
-#endif
+  return type == AudioFileType::MP3;
+#else
   return false;
+#endif
 }
 
 AudioDecoder::AudioDecoder(size_t input_buffer_size, size_t output_buffer_size)
