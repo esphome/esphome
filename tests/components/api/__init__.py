@@ -38,6 +38,9 @@ def override_manifest(manifest: ComponentManifestOverride) -> None:
                 cg.add_define(define)
             cg.add_define("API_WIZARD_DATA_SIZE", 200)
             cg.add_define("API_WIZARD_INPUT_COUNT", 3)
+            # test_update_summary_needed.cpp, which http_request's update platform enables in a real build
+            cg.add_define(app_lists.use_define("update"))
+            cg.add_define("USE_UPDATE_CLIENT_CHECK")
             # The tests build at DEBUG, so turn the message dumps on for test_proto_dump.cpp
             cg.add_define("HAS_PROTO_MESSAGE_DUMP")
             # test_entity_iterator.cpp lists user services and these entities; the test
@@ -60,4 +63,9 @@ def override_manifest(manifest: ComponentManifestOverride) -> None:
         cg.add_define("USE_SOCKET_IMPL_BSD_SOCKETS")
 
     manifest.to_code = to_code_testing
-    manifest.dependencies = [*manifest.dependencies, "binary_sensor", "sensor"]
+    manifest.dependencies = [
+        *manifest.dependencies,
+        "binary_sensor",
+        "sensor",
+        "update",
+    ]
