@@ -218,6 +218,8 @@ class APIServer final : public Component
   uint8_t request_update_check(update::UpdateEntity *update, const char *manifest_url, uint8_t asked, bool want_summary,
                                uint32_t request_id);
   static constexpr uint8_t UPDATE_CHECK_UNSENT = 0x80;
+  /// Makes the connection an update checker or not, from its hello
+  void set_update_checker(APIConnection *conn, bool checker);
   /// How many update checkers come before this connection
   uint8_t update_checker_order(const APIConnection *conn) const;
   /// Changes whenever the order of update checkers in the client list changes

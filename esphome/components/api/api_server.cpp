@@ -946,6 +946,21 @@ uint8_t APIServer::request_update_check(update::UpdateEntity *update, const char
   return 0;
 }
 
+void APIServer::set_update_checker(APIConnection *conn, bool checker) {
+  if (conn->flags_.update_checks == checker)
+    return;
+  conn->flags_.update_checks = checker;
+  // The checkers behind it change place: a pending check asks from the first again
+  bool behind = false;
+  for (const auto &client : this->active_clients()) {
+    if (behind && client->flags_.update_checks) {
+      this->update_checkers_moved_++;
+      return;
+    }
+    behind = behind || client.get() == conn;
+  }
+}
+
 uint8_t APIServer::update_checker_order(const APIConnection *conn) const {
   uint8_t order = 0;
   for (const auto &client : this->active_clients()) {

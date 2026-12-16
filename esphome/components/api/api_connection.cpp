@@ -1883,7 +1883,7 @@ void APIConnection::on_hello_request(const HelloRequest &msg) {
   may_check = false;
 #endif
 #endif
-  this->flags_.update_checks = may_check;
+  this->parent_->set_update_checker(this, may_check);
 #endif
   // Auto-authenticate - password auth was removed in ESPHome 2026.1.0
   this->complete_authentication_();

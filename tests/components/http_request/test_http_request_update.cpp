@@ -564,6 +564,20 @@ TEST_F(HttpRequestUpdateClientCheckTest, TimeoutAfterACheckerLeftAsksTheRest) {
   EXPECT_EQ(this->http_.fetches, 0);
 }
 
+// A client ahead of the asked checker that becomes one moves it back, so the timeout asks from the first again
+TEST_F(HttpRequestUpdateClientCheckTest, TimeoutAfterAnEarlierClientBecameACheckerAsksIt) {
+  auto *first = this->connect_(false);
+  this->connect_();
+  this->update_.update();
+  EXPECT_EQ(this->received_(1).first, UPDATE_CHECK_REQUEST_TYPE);
+  this->server_->set_update_checker(first, true);  // its hello came after the other's
+  client_check_timed_out(this->update_);
+  EXPECT_EQ(this->received_(0).first, UPDATE_CHECK_REQUEST_TYPE);
+  EXPECT_EQ(this->received_(1).first, 0);
+  EXPECT_TRUE(client_check_pending(this->update_));
+  EXPECT_EQ(this->http_.fetches, 0);
+}
+
 // The client's answer is applied as the device's own download would be
 TEST_F(HttpRequestUpdateClientCheckTest, AnswerApplied) {
   this->connect_();
