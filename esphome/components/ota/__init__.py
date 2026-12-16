@@ -114,6 +114,9 @@ async def ota_to_code(var: MockObj, config: ConfigType) -> None:
 
 
 GLOBAL_LISTENER_COUNT_DEFINE = "ESPHOME_OTA_GLOBAL_LISTENER_COUNT"
+_request_partition_table_callback_slot = cg.slot_counter(
+    "OTA_PARTITION_TABLE_CALLBACK_COUNT"
+)
 _request_global_listener_slot = cg.slot_counter(GLOBAL_LISTENER_COUNT_DEFINE)
 
 
@@ -134,6 +137,15 @@ def request_ota_state_listeners() -> None:
     """
     request_ota_component_state_listeners()
     request_ota_global_state_listener()
+
+
+def request_partition_table_callback() -> None:
+    """Reserve one slot for ota::add_partition_table_callback().
+
+    A component that keeps an esp_partition_t calls this once per callback it registers, so it can stop
+    using the descriptor before an OTA update replaces the partition table.
+    """
+    _request_partition_table_callback_slot()
 
 
 @coroutine_with_priority(CoroPriority.FINAL)
