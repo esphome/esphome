@@ -222,7 +222,7 @@ class ESP32Camera final : public camera::Camera {
 
   /// Read out the given rectangle of the frame, replacing any previous window.
   ///
-  /// Only the OV2640, OV3660, OV5640, SC101IOT and SC030IOT take a window. The window is clamped
+  /// Only the OV2640, OV3640, OV3660, OV5640, SC101IOT and SC030IOT take a window. The window is clamped
   /// to the frame. Returns false when the sensor takes no window or rejects the settings.
   bool set_window(int offset_x, int offset_y, int width, int height);
 

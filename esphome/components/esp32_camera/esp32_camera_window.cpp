@@ -34,6 +34,18 @@ static constexpr int OV_REG_OFFSET = 0x3810;  // X_OFFSET, Y_OFFSET
 static constexpr int OV_REG_PAIR_STEP = 2;
 static constexpr int OV_REG_MASK = 0xFFFF;
 
+// OV3640 crop window: 16-bit registers holding the start and size of the area read out of the array.
+static constexpr int OV3640_REG_WIN_X = 0x3020;
+static constexpr int OV3640_REG_WIN_Y = 0x3022;
+static constexpr int OV3640_REG_WIN_WIDTH = 0x3024;
+static constexpr int OV3640_REG_WIN_HEIGHT = 0x3026;
+// OV3640 zoom sizes: a register with the high bits of both, then the low bytes of width and height.
+static constexpr int OV3640_REG_SIZE_IN = 0x335F;
+static constexpr int OV3640_REG_SIZE_OUT = 0x3362;
+// The zoom output stays this much above the frame size, as the driver sets it.
+static constexpr int OV3640_SCALE_MARGIN_X = 8;
+static constexpr int OV3640_SCALE_MARGIN_Y = 4;
+
 // Paged SC window registers; set_reg() selects the page. Each axis has start, end and high bits.
 static constexpr int SC_REG_H_START = 0x0170;  // H start, H end, high bits of both
 static constexpr int SC_REG_V_START = 0x0173;  // V start, V end, high bits of both
@@ -52,10 +64,11 @@ using Window = ESP32Camera::Window;
 /// Rounds down to a multiple of step, but no lower than step itself.
 static int round_down_at_least(int value, int step) { return std::max(value - value % step, step); }
 
-/// The five sensors that take a window; every other one is read out through registers of its own.
+/// The six sensors that take a window; every other one is read out through registers of its own.
 static bool is_window_supported(sensor_t *sensor) {
   switch (sensor->id.PID) {
     case OV2640_PID:
+    case OV3640_PID:
     case OV3660_PID:
     case OV5640_PID:
     case SC101IOT_PID:
@@ -213,6 +226,74 @@ static bool set_ov_window(sensor_t *sensor, const Window &window, int frame_widt
   return true;
 }
 
+/// Writes the input or output size of the OV3640 zoom.
+static bool write_ov3640_size(sensor_t *sensor, int reg, int width, int height) {
+  const int values[] = {((height >> 4) & 0x70) | ((width >> 8) & 0x0F), width & 0xFF, height & 0xFF};
+  for (int offset = 0; offset < 3; offset++) {
+    if (sensor->set_reg(sensor, reg + offset, 0xFF, values[offset]) != 0)
+      return false;
+  }
+  return true;
+}
+
+/// Reads out a window on an OV3640. It has none of the OV3660's window registers, so the driver's
+/// set_res_raw() has no effect on it: the crop and the zoom input are written instead.
+static bool set_ov3640_window(sensor_t *sensor, const Window &window, int frame_width, int frame_height) {
+  const Window frame_window = clamp_window(window, frame_width, frame_height);
+  // A full-frame window is the full readout.
+  if (frame_window.width == frame_width && frame_window.height == frame_height)
+    return restore_full_readout(sensor);
+
+  // Start from the full readout, or the new window would nest inside the previous one.
+  if (!restore_full_readout(sensor))
+    return false;
+  const int start_x = sensor->get_reg(sensor, OV3640_REG_WIN_X, OV_REG_MASK);
+  const int start_y = sensor->get_reg(sensor, OV3640_REG_WIN_Y, OV_REG_MASK);
+  const int full_width = sensor->get_reg(sensor, OV3640_REG_WIN_WIDTH, OV_REG_MASK);
+  const int full_height = sensor->get_reg(sensor, OV3640_REG_WIN_HEIGHT, OV_REG_MASK);
+  if (start_x < 0 || start_y < 0 || full_width <= 0 || full_height <= 0) {
+    ESP_LOGW(TAG, "The crop registers of the OV3640 could not be read");
+    return false;
+  }
+
+  Window crop = scale_window(frame_window, frame_width, frame_height, full_width, full_height);
+  // Keep the colour filter pattern in place: start and size move in steps of two pixels
+  crop.offset_x -= crop.offset_x % 2;
+  crop.offset_y -= crop.offset_y % 2;
+  crop.width -= crop.width % 2;
+  crop.height -= crop.height % 2;
+  // Mirror and flip reverse the readout, so the window is counted from the far edge of the sensor
+  if (sensor->status.hmirror)
+    crop.offset_x = full_width - crop.offset_x - crop.width;
+  if (sensor->status.vflip)
+    crop.offset_y = full_height - crop.offset_y - crop.height;
+
+  // The zoom only scales down, so a crop smaller than the frame cannot fill it.
+  if (crop.width < frame_width || crop.height < frame_height) {
+    ESP_LOGE(TAG, "A %dx%d window leaves %dx%d pixels to fill the %dx%d frame; this sensor only scales down",
+             frame_window.width, frame_window.height, crop.width, crop.height, frame_width, frame_height);
+    return false;
+  }
+
+  // The zoom output has to stay smaller than its input
+  const int scale_width = std::min(frame_width + OV3640_SCALE_MARGIN_X, crop.width - 1);
+  const int scale_height = std::min(frame_height + OV3640_SCALE_MARGIN_Y, crop.height - 1);
+  if (sensor->set_reg(sensor, OV3640_REG_WIN_X, OV_REG_MASK, start_x + crop.offset_x) != 0 ||
+      sensor->set_reg(sensor, OV3640_REG_WIN_Y, OV_REG_MASK, start_y + crop.offset_y) != 0 ||
+      sensor->set_reg(sensor, OV3640_REG_WIN_WIDTH, OV_REG_MASK, crop.width) != 0 ||
+      sensor->set_reg(sensor, OV3640_REG_WIN_HEIGHT, OV_REG_MASK, crop.height) != 0 ||
+      !write_ov3640_size(sensor, OV3640_REG_SIZE_IN, crop.width, crop.height) ||
+      !write_ov3640_size(sensor, OV3640_REG_SIZE_OUT, scale_width, scale_height)) {
+    ESP_LOGE(TAG, "Writing the crop registers of the OV3640 failed");
+    return false;
+  }
+
+  ESP_LOGI(TAG, "Window at %d,%d of %dx%d reads out %dx%d at %d,%d and fills the %dx%d frame", frame_window.offset_x,
+           frame_window.offset_y, frame_window.width, frame_window.height, crop.width, crop.height,
+           start_x + crop.offset_x, start_y + crop.offset_y, frame_width, frame_height);
+  return true;
+}
+
 /// Reads the OV2640's full crop, in readout pixels, back; the caller restores the frame size first.
 static bool read_ov2640_crop(sensor_t *sensor, Window *crop) {
   const int hsize = sensor->get_reg(sensor, OV2640_REG_HSIZE, 0xFF);
@@ -358,6 +439,8 @@ static bool apply_window(sensor_t *sensor, const Window &window, const resolutio
   switch (sensor->id.PID) {
     case OV2640_PID:
       return set_ov2640_window(sensor, window, frame.width, frame.height);
+    case OV3640_PID:
+      return set_ov3640_window(sensor, window, frame.width, frame.height);
     case OV3660_PID:
     case OV5640_PID:
       return set_ov_window(sensor, window, frame.width, frame.height);
