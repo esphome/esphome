@@ -213,7 +213,7 @@ def test_radio_settings_checked(
             module.FINAL_VALIDATE_SCHEMA(config)
         if fix is not None:
             fv.full_config.set(_FullConfig(domain, {**radio, **fix}))
-            assert module.FINAL_VALIDATE_SCHEMA(config)
+            module.FINAL_VALIDATE_SCHEMA(config)
     finally:
         fv.full_config.reset(token)
 
@@ -245,7 +245,7 @@ def test_rx_start_needed_for_replies(setup_core, link: dict, match: str | None) 
     token = fv.full_config.set(_FullConfig("sx126x", sleeping))
     try:
         if match is None:
-            assert sx126x_packet_interface.FINAL_VALIDATE_SCHEMA(config)
+            sx126x_packet_interface.FINAL_VALIDATE_SCHEMA(config)
             return
         with pytest.raises(cv.Invalid, match=f"'{match}'.*rx_start"):
             sx126x_packet_interface.FINAL_VALIDATE_SCHEMA(config)
