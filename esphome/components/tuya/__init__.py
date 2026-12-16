@@ -1,3 +1,5 @@
+from pathlib import Path
+
 from esphome import automation, pins
 from esphome.automation import parent_ref
 import esphome.codegen as cg
@@ -271,7 +273,7 @@ async def to_code(config: ConfigType | AutoLoad) -> None:
 
 
 def FILTER_SOURCE_FILES() -> list[str]:
-    # When only auto-loaded as a base class, the UART implementation is unused
+    # When only auto-loaded as a base class, the UART transports are unused
     if isinstance(CORE.config.get(DOMAIN), AutoLoad):
-        return ["tuya_uart.cpp", "tuya_uart.h"]
+        return [p.name for p in Path(__file__).parent.glob("tuya_*.[ch]*")]
     return []

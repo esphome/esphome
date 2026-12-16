@@ -22,4 +22,10 @@ def test_non_uart_transport_loads_base_only(
     assert "TuyaUART" not in main_cpp
 
     # ...and its sources are excluded from the build
-    assert sorted(FILTER_SOURCE_FILES()) == ["tuya_uart.cpp", "tuya_uart.h"]
+    assert sorted(FILTER_SOURCE_FILES()) == [
+        "tuya_low_power.cpp",
+        "tuya_low_power.h",
+        "tuya_low_power_uart.h",
+        "tuya_uart.cpp",
+        "tuya_uart.h",
+    ]
