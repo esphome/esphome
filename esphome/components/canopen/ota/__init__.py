@@ -85,10 +85,10 @@ _validate_one_per_hub = fv.unique_platform_key(
 )
 
 
-def _final_validate(config: ConfigType) -> ConfigType:
+def _final_validate(config: ConfigType) -> None:
     # the program download objects are in the node's OD
     canopen.require_node_id(config[canopen.CONF_CANOPEN_ID], "ota canopen")
-    return _validate_one_per_hub(config)
+    _validate_one_per_hub(config)
 
 
 FINAL_VALIDATE_SCHEMA = _final_validate
