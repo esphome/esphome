@@ -119,6 +119,8 @@ void APIServer::setup() {
         if (!c->send_message(req)) {
           API_LOG_MSG_DROPPED(TAG, "Disconnect request");
         }
+        // Close it even if the client ignores the request
+        c->flags_.next_close = true;
       }
     });
   }
