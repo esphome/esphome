@@ -766,6 +766,10 @@ class _FakeEdt:
         self._nodes = nodes
         self.chosen_nodes = chosen_nodes
         self.scans = 0
+        self.compat2nodes: dict[str, list[_FakeNode]] = {}
+        for node in nodes:
+            for compat in node.compats:
+                self.compat2nodes.setdefault(compat, []).append(node)
 
     @property
     def nodes(self) -> list[_FakeNode]:
@@ -793,6 +797,10 @@ def board_edt(monkeypatch: pytest.MonkeyPatch) -> Callable[..., _FakeEdt]:
 
 def _uart(label: str, status: str = "okay") -> _FakeNode:
     return _FakeNode([label], ["uart"], status)
+
+
+def _cdc_acm(label: str, status: str = "okay") -> _FakeNode:
+    return _FakeNode([label], ["uart"], status, compats=["zephyr,cdc-acm-uart"])
 
 
 def test_bus_node_labels_enabled_first(board_edt: Callable[..., _FakeEdt]) -> None:
@@ -1039,46 +1047,70 @@ def test_console_uart_label(
 
 
 @pytest.mark.parametrize(
-    ("console", "labels"),
-    [
-        # UART0 is the console whatever its name
-        (_uart("usart2"), ["usart2", "lpuart1", "usart1"]),
-        # No console, or one without a label: every UART from UART0
-        (None, ["lpuart1", "usart2", "usart1"]),
-        (_FakeNode([], []), ["lpuart1", "usart2", "usart1"]),
-    ],
+    ("name", "label"),
+    [("USART1", "usart1"), ("usart2", "usart2"), ("LPUART1", "lpuart1")],
 )
 def test_resolve_uart_node_label(
-    board_edt: Callable[..., _FakeEdt], console: _FakeNode | None, labels: list[str]
+    board_edt: Callable[..., _FakeEdt], name: str, label: str
 ) -> None:
-    """After the console, the UARTs by label, enabled ones first."""
+    """The name is the label in any case, enabled or not, and the console doesn't
+    change it."""
+    console = _uart("usart2")
     edt = board_edt(
-        [_uart("usart1", "disabled"), _uart("usart2"), _uart("lpuart1")],
+        [_uart("usart1", "disabled"), console, _uart("lpuart1")],
         _console(console),
     )
     for _ in range(2):
-        assert [
-            resolve_uart_node_label("nucleo_c5a3zg", f"UART{i}") for i in range(3)
-        ] == labels
+        assert resolve_uart_node_label("nucleo_c5a3zg", name) == label
     # The UART map is worked out once
     assert edt.scans == 1
 
 
+@pytest.mark.parametrize(
+    ("nodes", "label"),
+    [
+        # Enabled before disabled
+        (
+            [_cdc_acm("cdc_acm_uart0", "disabled"), _cdc_acm("cdc_acm_uart1")],
+            "cdc_acm_uart1",
+        ),
+        # Then by label
+        ([_cdc_acm("cdc_acm_uart10"), _cdc_acm("cdc_acm_uart2")], "cdc_acm_uart2"),
+    ],
+)
+def test_resolve_uart_node_label_usb_cdc(
+    board_edt: Callable[..., _FakeEdt], nodes: list[_FakeNode], label: str
+) -> None:
+    board_edt([_uart("usart1"), *nodes])
+    assert resolve_uart_node_label("xiao_stm32c5", "USB_CDC") == label
+    # Its own name still works
+    assert resolve_uart_node_label("xiao_stm32c5", label.upper()) == label
+
+
+@pytest.mark.parametrize(
+    ("nodes", "name", "error"),
+    [
+        (
+            [_uart("usart2"), _uart("lpuart1")],
+            "UART0",
+            r"no 'UART0': its devicetree has 2 UART\(s\): LPUART1, USART2$",
+        ),
+        ([_uart("usart1")], "USB_CDC", r"no 'USB_CDC': .* 1 UART\(s\): USART1$"),
+        ([], "USART1", r"0 UART\(s\): none$"),
+        # USB_CDC is a second name, not a second UART
+        (
+            [_cdc_acm("cdc_acm_uart0")],
+            "UART0",
+            r"1 UART\(s\): USB_CDC, CDC_ACM_UART0$",
+        ),
+    ],
+)
 def test_resolve_uart_node_label_rejects_a_missing_uart(
     board_edt: Callable[..., _FakeEdt],
+    nodes: list[_FakeNode],
+    name: str,
+    error: str,
 ) -> None:
-    console = _uart("usart2")
-    board_edt([console, _uart("lpuart1")], _console(console))
-    with pytest.raises(
-        EsphomeError,
-        match=r"no 'UART2': its devicetree has 2 UART\(s\): UART0=usart2, UART1=lpuart1$",
-    ):
-        resolve_uart_node_label("nucleo_c5a3zg", "UART2")
-
-
-def test_resolve_uart_node_label_on_a_board_without_uarts(
-    board_edt: Callable[..., _FakeEdt],
-) -> None:
-    board_edt([])
-    with pytest.raises(EsphomeError, match=r"0 UART\(s\): none$"):
-        resolve_uart_node_label("nucleo_c5a3zg", "UART0")
+    board_edt(nodes)
+    with pytest.raises(EsphomeError, match=error):
+        resolve_uart_node_label("nucleo_c5a3zg", name)
