@@ -27,6 +27,11 @@ esp_err_t del_peer(const uint8_t *mac);
 // Move the registered peers to the radio's current channel; only the NONOS SDK binds peers to a channel
 void rebind_peers();
 
+#ifdef USE_ESPNOW_DATA_RATE
+// Set the PHY rate of frames sent to an already added peer
+esp_err_t set_peer_rate(const uint8_t *mac, ESPNowDataRate rate);
+#endif
+
 esp_err_t send(const uint8_t *mac, const uint8_t *data, uint16_t size);
 
 }  // namespace esphome::espnow::platform

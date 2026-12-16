@@ -239,13 +239,13 @@ class EthernetComponent final : public Component {
             ESPHOME_ETHERNET_CONNECT_STATE_LISTENERS)
 
 #ifdef USE_ETHERNET_CONNECT_TRIGGER
-  Trigger<> *get_connect_trigger() { return &this->connect_trigger_; }
+  void set_on_connect(void (*callback)()) { this->on_connect_ = callback; }
 #endif
 #ifdef USE_ETHERNET_DISCONNECT_TRIGGER
-  Trigger<> *get_disconnect_trigger() { return &this->disconnect_trigger_; }
+  void set_on_disconnect(void (*callback)()) { this->on_disconnect_ = callback; }
 #endif
 #ifdef USE_ETHERNET_LINK_DETECT_TRIGGER
-  Trigger<> *get_link_detect_trigger() { return &this->link_detect_trigger_; }
+  void set_on_link_detected(void (*callback)()) { this->on_link_detected_ = callback; }
 #endif
 
  protected:
@@ -419,13 +419,13 @@ class EthernetComponent final : public Component {
 #endif
 
 #ifdef USE_ETHERNET_CONNECT_TRIGGER
-  Trigger<> connect_trigger_;
+  void (*on_connect_)(){nullptr};
 #endif
 #ifdef USE_ETHERNET_DISCONNECT_TRIGGER
-  Trigger<> disconnect_trigger_;
+  void (*on_disconnect_)(){nullptr};
 #endif
 #ifdef USE_ETHERNET_LINK_DETECT_TRIGGER
-  Trigger<> link_detect_trigger_;
+  void (*on_link_detected_)(){nullptr};
 #endif
  private:
   // Stores a pointer to a string literal (static storage duration).
