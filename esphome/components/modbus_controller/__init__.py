@@ -19,7 +19,7 @@ from esphome.const import (
     CONF_NAME,
     CONF_OFFSET,
 )
-from esphome.core import CORE
+from esphome.core import core_data_accessor
 from esphome.cpp_helpers import logging
 import esphome.final_validate as fv
 from esphome.types import ConfigType
@@ -77,10 +77,7 @@ class ModbusControllerData:
     skip_updates_warned: bool = False
 
 
-def _get_data() -> ModbusControllerData:
-    if DOMAIN not in CORE.data:
-        CORE.data[DOMAIN] = ModbusControllerData()
-    return CORE.data[DOMAIN]
+_get_data = core_data_accessor(DOMAIN, ModbusControllerData)
 
 
 # Remove before 2027.2.0
@@ -454,7 +451,7 @@ async def add_modbus_base_properties(
             [
                 (sensor_type.operator("ptr"), "item"),
                 (lambda_param_type, "x"),
-                (cg.std_span.template(cg.uint8.operator("const")), "data"),
+                (cg.byte_span, "data"),
             ],
             return_type=cg.optional.template(lambda_return_type),
         )

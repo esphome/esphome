@@ -3,9 +3,13 @@
 #ifdef USE_ESP32
 
 #include "esphome/core/application.h"
+#include "esphome/core/entity_base.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 #include "esphome/core/preferences.h"
+#ifdef USE_ESP32_BLE_SWITCH
+#include "esphome/components/switch/switch.h"
+#endif
 
 #include "esphome/components/watchdog/watchdog.h"
 #ifndef CONFIG_BT_CONTROLLER_DISABLED
@@ -49,6 +53,9 @@ uint8_t *r_lld_con_cntl_pkt_info_get();
 namespace esphome::esp32_ble {
 
 ESPHOME_LOG_TAG(TAG, "esp32_ble");
+
+// Scan results stop here, about to overflow, so scan complete, connection and GATT events still fit
+static constexpr uint8_t SCAN_RESULT_QUEUE_LIMIT = MAX_BLE_QUEUE_SIZE - 1 - 4;
 
 #ifdef USE_ESP32_BLE_TERMINATE_PATCH
 // The controller ends its terminate procedure after 6 connection events without an acknowledgement and reports
@@ -154,6 +161,13 @@ void ESP32BLE::setup() {
   }
 
   this->state_ = BLE_COMPONENT_STATE_DISABLED;
+#ifdef USE_ESP32_BLE_SWITCH
+  if (this->enabled_switch_ != nullptr) {
+    // The switch's restore mode decides the boot state; enable_on_boot only applies to restore_mode: DISABLED
+    this->enabled_switch_->restore(this->enable_on_boot_);
+    return;
+  }
+#endif
   if (this->enable_on_boot_) {
     this->enable();
   }
@@ -161,7 +175,7 @@ void ESP32BLE::setup() {
 
 // Queue the transition for loop(). A pending transition the other way is
 // cancelled instead, since nothing was torn down or brought up yet; any other
-// state is already there or on its way.
+// state is already there or on its way. The enabled switch, if any, is published with the requested state.
 void ESP32BLE::request_state_(bool enable) {
   if (enable) {
     if (this->state_ == BLE_COMPONENT_STATE_DISABLED) {
@@ -176,6 +190,9 @@ void ESP32BLE::request_state_(bool enable) {
       this->state_ = BLE_COMPONENT_STATE_DISABLED;
     }
   }
+#ifdef USE_ESP32_BLE_SWITCH
+  PUBLISH_STATE(this->enabled_switch_, enable);
+#endif
 }
 
 #ifdef USE_ESP32_BLE_ADVERTISING
@@ -522,6 +539,8 @@ void ESP32BLE::loop() {
     return;
   }
 
+  // Bound the pass so loop() returns; the rest waits for the next pass and a full queue counts drops
+  uint8_t budget = MAX_EVENTS_PER_LOOP;
   do {
     switch (ble_event->type_) {
 #if defined(USE_ESP32_BLE_SERVER) && defined(ESPHOME_ESP32_BLE_GATTS_EVENT_HANDLER_COUNT)
@@ -615,15 +634,25 @@ void ESP32BLE::loop() {
     }
     // Return the event to the pool
     this->ble_event_pool_.release(ble_event);
-  } while ((ble_event = this->ble_events_.pop()) != nullptr);
+  } while (--budget != 0 && (ble_event = this->ble_events_.pop()) != nullptr);
+  // Stopped by the budget: run the next pass now, not after loop_interval
+  if (budget == 0)
+    App.wake_loop_threadsafe();
 
   // Log dropped events - only reachable when events were processed.
-  // Drops only occur when the queue is full, and only this loop drains it,
-  // so if pop() returned nullptr above we can skip this check (saves a memw).
+  // Drops only occur when the queue is (nearly) full, and only this loop drains it,
+  // so if the first pop() returned nullptr above we can skip this check (saves a memw).
   uint16_t dropped = this->ble_events_.get_and_reset_dropped_count();
   if (dropped > 0) {
     ESP_LOGW(TAG, "Dropped %u BLE events due to buffer overflow", dropped);
   }
+#ifdef USE_ESP32_BLE_ADVERTISING
+  // A budget-cut pass can leave queued connection events that cancel a pending advertising start; wait
+  // until the events queued when it was requested have drained, but no longer, so a flood cannot starve it
+  if (budget == 0 && this->advertising_start_pending_() &&
+      this->advertising_deferred_passes_++ < FULL_QUEUE_DRAIN_PASSES)
+    return;
+#endif
   // After the events, so refreshes they trigger go out in this pass
   this->advertising_loop_();
 }
@@ -685,12 +714,14 @@ void load_ble_event(BLEEvent *event, esp_gatts_cb_event_t e, esp_gatt_if_t i, es
 }
 #endif
 
+void ESP32BLE::count_dropped_event() { global_ble->ble_events_.increment_dropped_count(); }
+
 template<typename... Args> void enqueue_ble_event(Args... args) {
   // Allocate an event from the pool
   BLEEvent *event = global_ble->ble_event_pool_.allocate();
   if (event == nullptr) {
     // No events available - queue is full or we're out of memory
-    global_ble->ble_events_.increment_dropped_count();
+    ESP32BLE::count_dropped_event();
     return;
   }
 
@@ -716,7 +747,25 @@ void ESP32BLE::gap_event_handler(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_pa
   switch (event) {
     // Queue GAP events that components need to handle
     // Scanning events - used by esp32_ble_tracker
-    case ESP_GAP_BLE_SCAN_RESULT_EVT:
+    case ESP_GAP_BLE_SCAN_RESULT_EVT: {
+      // Scan completion arrives here too (INQ_CMPL); only advertisements give way
+      if (param->scan_rst.search_evt != ESP_GAP_SEARCH_INQ_RES_EVT) {
+        enqueue_ble_event(event, param);
+        return;
+      }
+      const size_t queued = global_ble->ble_events_.size();
+      if (queued >= SCAN_RESULT_QUEUE_LIMIT) {
+        ESP32BLE::count_dropped_event();
+        return;
+      }
+      enqueue_ble_event(event, param);
+#ifdef ESPHOME_ESP32_BLE_SCAN_WAKE_THRESHOLD
+      // A consumer's batch is full: wake the loop instead of waiting out its sleep
+      if (queued + 1 == ESPHOME_ESP32_BLE_SCAN_WAKE_THRESHOLD)
+        App.wake_loop_threadsafe();
+#endif
+      return;
+    }
     GAP_SCAN_COMPLETE_EVENTS:
     // Advertising events - used by esp32_ble_beacon and esp32_ble server
     GAP_ADV_COMPLETE_EVENTS:
@@ -771,6 +820,7 @@ void ESP32BLE::gap_event_handler(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_pa
     case ESP_GAP_BLE_CHANNEL_SELECT_ALGORITHM_EVT:  // BLE 5.0 channel selection algorithm
     case ESP_GAP_BLE_LOCAL_IR_EVT:                  // Local identity root key generated at security init
     case ESP_GAP_BLE_LOCAL_ER_EVT:                  // Local encryption root key generated at security init
+    case ESP_GAP_BLE_SET_RPA_TIMEOUT_COMPLETE_EVT:  // Private address timeout set by Bluedroid on every enable
       return;
 
     default:
@@ -909,6 +959,9 @@ void ESP32BLE::dump_config() {
   } else {
     ESP_LOGCONFIG(TAG, "Bluetooth stack is not enabled");
   }
+#ifdef USE_ESP32_BLE_SWITCH
+  LOG_SWITCH("  ", "Enabled switch", this->enabled_switch_);
+#endif
 }
 
 ESP32BLE *global_ble = nullptr;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)

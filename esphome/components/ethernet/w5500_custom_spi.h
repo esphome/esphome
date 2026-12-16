@@ -4,6 +4,7 @@
 
 #if defined(USE_ESP32) && defined(USE_ETHERNET_W5500)
 
+#include <driver/spi_master.h>
 #include <esp_idf_version.h>
 // IDF 6.0 moved the per-chip SPI MAC drivers to the Espressif Component Registry; eth_w5500_config_t
 // is no longer reachable through esp_eth.h and needs the explicit header.
@@ -29,6 +30,16 @@ namespace esphome::ethernet {
 // out of `config` in its init() callback, so `config` (and the spi_devcfg it points at) must stay
 // alive until esp_eth_mac_new_w5500() returns.
 void install_w5500_async_spi(eth_w5500_config_t &config);
+
+#ifdef USE_ETHERNET_LINK_DETECT_TRIGGER
+// Link probe for a W5500 whose driver is not installed: reads the PHY link bit through an SPI
+// device of its own, so a cable can be detected without paying for the driver, netif and RX task.
+// The probe must be stopped before the driver is installed, as both use the same CS pin.
+bool w5500_link_probe_start(spi_host_device_t host, int cs_pin, int clock_speed_hz);
+void w5500_link_probe_stop();
+// Returns false when the read fails; `link_up` is only written on success.
+bool w5500_link_probe_read(bool &link_up);
+#endif
 
 }  // namespace esphome::ethernet
 

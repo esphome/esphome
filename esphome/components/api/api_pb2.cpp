@@ -35,6 +35,9 @@ uint8_t *HelloResponse::encode_msg(const void *self, uint8_t *__restrict__ pos P
   pos = ProtoEncode::encode_uint32(pos PROTO_ENCODE_DEBUG_ARG, 2, msg.api_version_minor);
   pos = ProtoEncode::encode_short_progmem_string_force(pos PROTO_ENCODE_DEBUG_ARG, 26, msg.server_info);
   pos = ProtoEncode::encode_short_string_force(pos PROTO_ENCODE_DEBUG_ARG, 34, msg.name);
+#ifdef USE_API_KEEPALIVE_INTERVAL
+  pos = ProtoEncode::encode_uint32(pos PROTO_ENCODE_DEBUG_ARG, 5, msg.keepalive_interval);
+#endif
   return pos;
 }
 uint32_t HelloResponse::calc_size_msg(const void *self) {
@@ -44,6 +47,9 @@ uint32_t HelloResponse::calc_size_msg(const void *self) {
   size += ProtoSize::calc_uint32(1, msg.api_version_minor);
   size += 2 + msg.server_info.size();
   size += 2 + msg.name.size();
+#ifdef USE_API_KEEPALIVE_INTERVAL
+  size += ProtoSize::calc_uint32(1, msg.keepalive_interval);
+#endif
   return size;
 }
 void DisconnectRequest::decode_field(void *self, uint32_t tag, const uint8_t *data, proto_varint_value_t scalar) {
@@ -299,6 +305,19 @@ uint32_t ZWaveProxyCapabilities::calc_size_msg(const void *self) {
   return size;
 }
 #endif
+#ifdef USE_STORE_YAML
+uint8_t *StoreYamlCapabilities::encode_msg(const void *self, uint8_t *__restrict__ pos PROTO_ENCODE_DEBUG_PARAM) {
+  const auto &msg = *static_cast<const StoreYamlCapabilities *>(self);
+  pos = ProtoEncode::encode_bool(pos PROTO_ENCODE_DEBUG_ARG, 1, msg.supported);
+  return pos;
+}
+uint32_t StoreYamlCapabilities::calc_size_msg(const void *self) {
+  const auto &msg = *static_cast<const StoreYamlCapabilities *>(self);
+  uint32_t size = 0;
+  size += ProtoSize::calc_bool(1, msg.supported);
+  return size;
+}
+#endif
 #ifdef USE_API_WIZARD
 uint8_t *WizardCapabilities::encode_msg(const void *self, uint8_t *__restrict__ pos PROTO_ENCODE_DEBUG_PARAM) {
   const auto &msg = *static_cast<const WizardCapabilities *>(self);
@@ -327,6 +346,19 @@ uint32_t SendspinCapabilities::calc_size_msg(const void *self) {
   return size;
 }
 #endif
+#ifdef USE_CRASH_REPORT
+uint8_t *CrashReportCapabilities::encode_msg(const void *self, uint8_t *__restrict__ pos PROTO_ENCODE_DEBUG_PARAM) {
+  const auto &msg = *static_cast<const CrashReportCapabilities *>(self);
+  pos = ProtoEncode::encode_uint32(pos PROTO_ENCODE_DEBUG_ARG, 1, msg.flags);
+  return pos;
+}
+uint32_t CrashReportCapabilities::calc_size_msg(const void *self) {
+  const auto &msg = *static_cast<const CrashReportCapabilities *>(self);
+  uint32_t size = 0;
+  size += ProtoSize::calc_uint32(1, msg.flags);
+  return size;
+}
+#endif
 uint8_t *DeviceCapabilitiesResponse::encode_msg(const void *self, uint8_t *__restrict__ pos PROTO_ENCODE_DEBUG_PARAM) {
   const auto &msg = *static_cast<const DeviceCapabilitiesResponse *>(self);
 #ifdef USE_BLUETOOTH_PROXY
@@ -348,6 +380,12 @@ uint8_t *DeviceCapabilitiesResponse::encode_msg(const void *self, uint8_t *__res
 #endif
 #ifdef USE_SENDSPIN
   pos = ProtoEncode::encode_optional_sub_message(pos PROTO_ENCODE_DEBUG_ARG, 6, msg.sendspin);
+#endif
+#ifdef USE_STORE_YAML
+  pos = ProtoEncode::encode_optional_sub_message(pos PROTO_ENCODE_DEBUG_ARG, 7, msg.store_yaml);
+#endif
+#ifdef USE_CRASH_REPORT
+  pos = ProtoEncode::encode_optional_sub_message(pos PROTO_ENCODE_DEBUG_ARG, 8, msg.crash_report);
 #endif
   return pos;
 }
@@ -373,6 +411,12 @@ uint32_t DeviceCapabilitiesResponse::calc_size_msg(const void *self) {
 #endif
 #ifdef USE_SENDSPIN
   size += ProtoSize::calc_message(1, msg.sendspin.calculate_size());
+#endif
+#ifdef USE_STORE_YAML
+  size += ProtoSize::calc_message(1, msg.store_yaml.calculate_size());
+#endif
+#ifdef USE_CRASH_REPORT
+  size += ProtoSize::calc_message(1, msg.crash_report.calculate_size());
 #endif
   return size;
 }
@@ -405,11 +449,58 @@ void WizardInputSetRequest::decode_field(void *self, uint32_t tag, const uint8_t
   }
 }
 #endif
+#ifdef USE_CRASH_REPORT
+uint8_t *CrashReportCore::encode_msg(const void *self, uint8_t *__restrict__ pos PROTO_ENCODE_DEBUG_PARAM) {
+  const auto &msg = *static_cast<const CrashReportCore *>(self);
+  pos = ProtoEncode::encode_uint32(pos PROTO_ENCODE_DEBUG_ARG, 1, msg.core);
+  for (uint16_t i = 0; i < msg.backtrace_len; i++) {
+    pos = ProtoEncode::encode_uint32_force(pos PROTO_ENCODE_DEBUG_ARG, 2, msg.backtrace[i]);
+  }
+  return pos;
+}
+uint32_t CrashReportCore::calc_size_msg(const void *self) {
+  const auto &msg = *static_cast<const CrashReportCore *>(self);
+  uint32_t size = 0;
+  size += ProtoSize::calc_uint32(1, msg.core);
+  for (uint16_t i = 0; i < msg.backtrace_len; i++) {
+    size += ProtoSize::calc_uint32_force(1, msg.backtrace[i]);
+  }
+  return size;
+}
+uint8_t *CrashReportResponse::encode_msg(const void *self, uint8_t *__restrict__ pos PROTO_ENCODE_DEBUG_PARAM) {
+  const auto &msg = *static_cast<const CrashReportResponse *>(self);
+  pos = ProtoEncode::encode_uint32(pos PROTO_ENCODE_DEBUG_ARG, 1, msg.flags);
+  pos = ProtoEncode::encode_uint32(pos PROTO_ENCODE_DEBUG_ARG, 2, msg.reason);
+  pos = ProtoEncode::encode_uint32(pos PROTO_ENCODE_DEBUG_ARG, 3, msg.pc);
+  pos = ProtoEncode::encode_uint32(pos PROTO_ENCODE_DEBUG_ARG, 4, msg.cause);
+  pos = ProtoEncode::encode_uint32(pos PROTO_ENCODE_DEBUG_ARG, 5, msg.fault_address);
+  pos = ProtoEncode::encode_uint32(pos PROTO_ENCODE_DEBUG_ARG, 6, msg.build_time);
+  pos = ProtoEncode::encode_uint32(pos PROTO_ENCODE_DEBUG_ARG, 7, msg.crashed_core);
+  for (uint16_t i = 0; i < msg.cores_len; i++) {
+    pos = ProtoEncode::encode_sub_message(pos PROTO_ENCODE_DEBUG_ARG, 8, msg.cores[i]);
+  }
+  return pos;
+}
+uint32_t CrashReportResponse::calc_size_msg(const void *self) {
+  const auto &msg = *static_cast<const CrashReportResponse *>(self);
+  uint32_t size = 0;
+  size += ProtoSize::calc_uint32(1, msg.flags);
+  size += ProtoSize::calc_uint32(1, msg.reason);
+  size += ProtoSize::calc_uint32(1, msg.pc);
+  size += ProtoSize::calc_uint32(1, msg.cause);
+  size += ProtoSize::calc_uint32(1, msg.fault_address);
+  size += ProtoSize::calc_uint32(1, msg.build_time);
+  size += ProtoSize::calc_uint32(1, msg.crashed_core);
+  for (uint16_t i = 0; i < msg.cores_len; i++) {
+    size += ProtoSize::calc_message_force(1, msg.cores[i].calculate_size());
+  }
+  return size;
+}
+#endif
 #ifdef USE_BINARY_SENSOR
 uint8_t *ListEntitiesBinarySensorResponse::encode_msg(const void *self,
                                                       uint8_t *__restrict__ pos PROTO_ENCODE_DEBUG_PARAM) {
   const auto &msg = *static_cast<const ListEntitiesBinarySensorResponse *>(self);
-  pos = ProtoEncode::encode_short_string_force(pos PROTO_ENCODE_DEBUG_ARG, 10, msg.object_id);
   pos = ProtoEncode::write_tag_and_fixed32(pos PROTO_ENCODE_DEBUG_ARG, 21, msg.key);
   pos = ProtoEncode::encode_short_progmem_string_force(pos PROTO_ENCODE_DEBUG_ARG, 26, msg.name);
   pos = ProtoEncode::encode_progmem_string(pos PROTO_ENCODE_DEBUG_ARG, 5, msg.device_class);
@@ -427,7 +518,6 @@ uint8_t *ListEntitiesBinarySensorResponse::encode_msg(const void *self,
 uint32_t ListEntitiesBinarySensorResponse::calc_size_msg(const void *self) {
   const auto &msg = *static_cast<const ListEntitiesBinarySensorResponse *>(self);
   uint32_t size = 0;
-  size += 2 + msg.object_id.size();
   size += 5;
   size += 2 + msg.name.size();
   size += !msg.device_class.empty() ? 2 + msg.device_class.size() : 0;
@@ -467,7 +557,6 @@ uint32_t BinarySensorStateResponse::calc_size_msg(const void *self) {
 #ifdef USE_COVER
 uint8_t *ListEntitiesCoverResponse::encode_msg(const void *self, uint8_t *__restrict__ pos PROTO_ENCODE_DEBUG_PARAM) {
   const auto &msg = *static_cast<const ListEntitiesCoverResponse *>(self);
-  pos = ProtoEncode::encode_short_string_force(pos PROTO_ENCODE_DEBUG_ARG, 10, msg.object_id);
   pos = ProtoEncode::write_tag_and_fixed32(pos PROTO_ENCODE_DEBUG_ARG, 21, msg.key);
   pos = ProtoEncode::encode_short_progmem_string_force(pos PROTO_ENCODE_DEBUG_ARG, 26, msg.name);
   pos = ProtoEncode::encode_bool(pos PROTO_ENCODE_DEBUG_ARG, 5, msg.assumed_state);
@@ -490,7 +579,6 @@ uint8_t *ListEntitiesCoverResponse::encode_msg(const void *self, uint8_t *__rest
 uint32_t ListEntitiesCoverResponse::calc_size_msg(const void *self) {
   const auto &msg = *static_cast<const ListEntitiesCoverResponse *>(self);
   uint32_t size = 0;
-  size += 2 + msg.object_id.size();
   size += 5;
   size += 2 + msg.name.size();
   size += ProtoSize::calc_bool(1, msg.assumed_state);
@@ -578,7 +666,6 @@ void CoverCommandRequest::decode_field(void *self, uint32_t tag, const uint8_t *
 #ifdef USE_FAN
 uint8_t *ListEntitiesFanResponse::encode_msg(const void *self, uint8_t *__restrict__ pos PROTO_ENCODE_DEBUG_PARAM) {
   const auto &msg = *static_cast<const ListEntitiesFanResponse *>(self);
-  pos = ProtoEncode::encode_short_string_force(pos PROTO_ENCODE_DEBUG_ARG, 10, msg.object_id);
   pos = ProtoEncode::write_tag_and_fixed32(pos PROTO_ENCODE_DEBUG_ARG, 21, msg.key);
   pos = ProtoEncode::encode_short_progmem_string_force(pos PROTO_ENCODE_DEBUG_ARG, 26, msg.name);
   pos = ProtoEncode::encode_bool(pos PROTO_ENCODE_DEBUG_ARG, 5, msg.supports_oscillation);
@@ -601,7 +688,6 @@ uint8_t *ListEntitiesFanResponse::encode_msg(const void *self, uint8_t *__restri
 uint32_t ListEntitiesFanResponse::calc_size_msg(const void *self) {
   const auto &msg = *static_cast<const ListEntitiesFanResponse *>(self);
   uint32_t size = 0;
-  size += 2 + msg.object_id.size();
   size += 5;
   size += 2 + msg.name.size();
   size += ProtoSize::calc_bool(1, msg.supports_oscillation);
@@ -700,7 +786,6 @@ void FanCommandRequest::decode_field(void *self, uint32_t tag, const uint8_t *da
 #ifdef USE_LIGHT
 uint8_t *ListEntitiesLightResponse::encode_msg(const void *self, uint8_t *__restrict__ pos PROTO_ENCODE_DEBUG_PARAM) {
   const auto &msg = *static_cast<const ListEntitiesLightResponse *>(self);
-  pos = ProtoEncode::encode_short_string_force(pos PROTO_ENCODE_DEBUG_ARG, 10, msg.object_id);
   pos = ProtoEncode::write_tag_and_fixed32(pos PROTO_ENCODE_DEBUG_ARG, 21, msg.key);
   pos = ProtoEncode::encode_short_progmem_string_force(pos PROTO_ENCODE_DEBUG_ARG, 26, msg.name);
   for (const auto &it : *msg.supported_color_modes) {
@@ -728,7 +813,6 @@ uint8_t *ListEntitiesLightResponse::encode_msg(const void *self, uint8_t *__rest
 uint32_t ListEntitiesLightResponse::calc_size_msg(const void *self) {
   const auto &msg = *static_cast<const ListEntitiesLightResponse *>(self);
   uint32_t size = 0;
-  size += 2 + msg.object_id.size();
   size += 5;
   size += 2 + msg.name.size();
   if (!msg.supported_color_modes->empty()) {
@@ -908,7 +992,6 @@ void LightCommandRequest::decode_field(void *self, uint32_t tag, const uint8_t *
 #ifdef USE_SENSOR
 uint8_t *ListEntitiesSensorResponse::encode_msg(const void *self, uint8_t *__restrict__ pos PROTO_ENCODE_DEBUG_PARAM) {
   const auto &msg = *static_cast<const ListEntitiesSensorResponse *>(self);
-  pos = ProtoEncode::encode_short_string_force(pos PROTO_ENCODE_DEBUG_ARG, 10, msg.object_id);
   pos = ProtoEncode::write_tag_and_fixed32(pos PROTO_ENCODE_DEBUG_ARG, 21, msg.key);
   pos = ProtoEncode::encode_short_progmem_string_force(pos PROTO_ENCODE_DEBUG_ARG, 26, msg.name);
 #ifdef USE_ENTITY_ICON
@@ -929,7 +1012,6 @@ uint8_t *ListEntitiesSensorResponse::encode_msg(const void *self, uint8_t *__res
 uint32_t ListEntitiesSensorResponse::calc_size_msg(const void *self) {
   const auto &msg = *static_cast<const ListEntitiesSensorResponse *>(self);
   uint32_t size = 0;
-  size += 2 + msg.object_id.size();
   size += 5;
   size += 2 + msg.name.size();
 #ifdef USE_ENTITY_ICON
@@ -976,7 +1058,6 @@ uint32_t SensorStateResponse::calc_size_msg(const void *self) {
 #ifdef USE_SWITCH
 uint8_t *ListEntitiesSwitchResponse::encode_msg(const void *self, uint8_t *__restrict__ pos PROTO_ENCODE_DEBUG_PARAM) {
   const auto &msg = *static_cast<const ListEntitiesSwitchResponse *>(self);
-  pos = ProtoEncode::encode_short_string_force(pos PROTO_ENCODE_DEBUG_ARG, 10, msg.object_id);
   pos = ProtoEncode::write_tag_and_fixed32(pos PROTO_ENCODE_DEBUG_ARG, 21, msg.key);
   pos = ProtoEncode::encode_short_progmem_string_force(pos PROTO_ENCODE_DEBUG_ARG, 26, msg.name);
 #ifdef USE_ENTITY_ICON
@@ -994,7 +1075,6 @@ uint8_t *ListEntitiesSwitchResponse::encode_msg(const void *self, uint8_t *__res
 uint32_t ListEntitiesSwitchResponse::calc_size_msg(const void *self) {
   const auto &msg = *static_cast<const ListEntitiesSwitchResponse *>(self);
   uint32_t size = 0;
-  size += 2 + msg.object_id.size();
   size += 5;
   size += 2 + msg.name.size();
 #ifdef USE_ENTITY_ICON
@@ -1054,7 +1134,6 @@ void SwitchCommandRequest::decode_field(void *self, uint32_t tag, const uint8_t 
 uint8_t *ListEntitiesTextSensorResponse::encode_msg(const void *self,
                                                     uint8_t *__restrict__ pos PROTO_ENCODE_DEBUG_PARAM) {
   const auto &msg = *static_cast<const ListEntitiesTextSensorResponse *>(self);
-  pos = ProtoEncode::encode_short_string_force(pos PROTO_ENCODE_DEBUG_ARG, 10, msg.object_id);
   pos = ProtoEncode::write_tag_and_fixed32(pos PROTO_ENCODE_DEBUG_ARG, 21, msg.key);
   pos = ProtoEncode::encode_short_progmem_string_force(pos PROTO_ENCODE_DEBUG_ARG, 26, msg.name);
 #ifdef USE_ENTITY_ICON
@@ -1071,7 +1150,6 @@ uint8_t *ListEntitiesTextSensorResponse::encode_msg(const void *self,
 uint32_t ListEntitiesTextSensorResponse::calc_size_msg(const void *self) {
   const auto &msg = *static_cast<const ListEntitiesTextSensorResponse *>(self);
   uint32_t size = 0;
-  size += 2 + msg.object_id.size();
   size += 5;
   size += 2 + msg.name.size();
 #ifdef USE_ENTITY_ICON
@@ -1530,7 +1608,6 @@ uint32_t ExecuteServiceResponse::calc_size_msg(const void *self) {
 #ifdef USE_CAMERA
 uint8_t *ListEntitiesCameraResponse::encode_msg(const void *self, uint8_t *__restrict__ pos PROTO_ENCODE_DEBUG_PARAM) {
   const auto &msg = *static_cast<const ListEntitiesCameraResponse *>(self);
-  pos = ProtoEncode::encode_short_string_force(pos PROTO_ENCODE_DEBUG_ARG, 10, msg.object_id);
   pos = ProtoEncode::write_tag_and_fixed32(pos PROTO_ENCODE_DEBUG_ARG, 21, msg.key);
   pos = ProtoEncode::encode_short_progmem_string_force(pos PROTO_ENCODE_DEBUG_ARG, 26, msg.name);
   pos = ProtoEncode::encode_bool(pos PROTO_ENCODE_DEBUG_ARG, 5, msg.disabled_by_default);
@@ -1546,7 +1623,6 @@ uint8_t *ListEntitiesCameraResponse::encode_msg(const void *self, uint8_t *__res
 uint32_t ListEntitiesCameraResponse::calc_size_msg(const void *self) {
   const auto &msg = *static_cast<const ListEntitiesCameraResponse *>(self);
   uint32_t size = 0;
-  size += 2 + msg.object_id.size();
   size += 5;
   size += 2 + msg.name.size();
   size += ProtoSize::calc_bool(1, msg.disabled_by_default);
@@ -1598,7 +1674,6 @@ void CameraImageRequest::decode_field(void *self, uint32_t tag, const uint8_t *d
 #ifdef USE_CLIMATE
 uint8_t *ListEntitiesClimateResponse::encode_msg(const void *self, uint8_t *__restrict__ pos PROTO_ENCODE_DEBUG_PARAM) {
   const auto &msg = *static_cast<const ListEntitiesClimateResponse *>(self);
-  pos = ProtoEncode::encode_short_string_force(pos PROTO_ENCODE_DEBUG_ARG, 10, msg.object_id);
   pos = ProtoEncode::write_tag_and_fixed32(pos PROTO_ENCODE_DEBUG_ARG, 21, msg.key);
   pos = ProtoEncode::encode_short_progmem_string_force(pos PROTO_ENCODE_DEBUG_ARG, 26, msg.name);
   pos = ProtoEncode::encode_bool(pos PROTO_ENCODE_DEBUG_ARG, 5, msg.supports_current_temperature);
@@ -1651,7 +1726,6 @@ uint8_t *ListEntitiesClimateResponse::encode_msg(const void *self, uint8_t *__re
 uint32_t ListEntitiesClimateResponse::calc_size_msg(const void *self) {
   const auto &msg = *static_cast<const ListEntitiesClimateResponse *>(self);
   uint32_t size = 0;
-  size += 2 + msg.object_id.size();
   size += 5;
   size += 2 + msg.name.size();
   size += ProtoSize::calc_bool(1, msg.supports_current_temperature);
@@ -1837,7 +1911,6 @@ void ClimateCommandRequest::decode_field(void *self, uint32_t tag, const uint8_t
 uint8_t *ListEntitiesWaterHeaterResponse::encode_msg(const void *self,
                                                      uint8_t *__restrict__ pos PROTO_ENCODE_DEBUG_PARAM) {
   const auto &msg = *static_cast<const ListEntitiesWaterHeaterResponse *>(self);
-  pos = ProtoEncode::encode_short_string_force(pos PROTO_ENCODE_DEBUG_ARG, 10, msg.object_id);
   pos = ProtoEncode::write_tag_and_fixed32(pos PROTO_ENCODE_DEBUG_ARG, 21, msg.key);
   pos = ProtoEncode::encode_short_progmem_string_force(pos PROTO_ENCODE_DEBUG_ARG, 26, msg.name);
 #ifdef USE_ENTITY_ICON
@@ -1867,7 +1940,6 @@ uint8_t *ListEntitiesWaterHeaterResponse::encode_msg(const void *self,
 uint32_t ListEntitiesWaterHeaterResponse::calc_size_msg(const void *self) {
   const auto &msg = *static_cast<const ListEntitiesWaterHeaterResponse *>(self);
   uint32_t size = 0;
-  size += 2 + msg.object_id.size();
   size += 5;
   size += 2 + msg.name.size();
 #ifdef USE_ENTITY_ICON
@@ -1966,7 +2038,6 @@ void WaterHeaterCommandRequest::decode_field(void *self, uint32_t tag, const uin
 #ifdef USE_NUMBER
 uint8_t *ListEntitiesNumberResponse::encode_msg(const void *self, uint8_t *__restrict__ pos PROTO_ENCODE_DEBUG_PARAM) {
   const auto &msg = *static_cast<const ListEntitiesNumberResponse *>(self);
-  pos = ProtoEncode::encode_short_string_force(pos PROTO_ENCODE_DEBUG_ARG, 10, msg.object_id);
   pos = ProtoEncode::write_tag_and_fixed32(pos PROTO_ENCODE_DEBUG_ARG, 21, msg.key);
   pos = ProtoEncode::encode_short_progmem_string_force(pos PROTO_ENCODE_DEBUG_ARG, 26, msg.name);
 #ifdef USE_ENTITY_ICON
@@ -1994,7 +2065,6 @@ uint8_t *ListEntitiesNumberResponse::encode_msg(const void *self, uint8_t *__res
 uint32_t ListEntitiesNumberResponse::calc_size_msg(const void *self) {
   const auto &msg = *static_cast<const ListEntitiesNumberResponse *>(self);
   uint32_t size = 0;
-  size += 2 + msg.object_id.size();
   size += 5;
   size += 2 + msg.name.size();
 #ifdef USE_ENTITY_ICON
@@ -2059,7 +2129,6 @@ void NumberCommandRequest::decode_field(void *self, uint32_t tag, const uint8_t 
 #ifdef USE_SELECT
 uint8_t *ListEntitiesSelectResponse::encode_msg(const void *self, uint8_t *__restrict__ pos PROTO_ENCODE_DEBUG_PARAM) {
   const auto &msg = *static_cast<const ListEntitiesSelectResponse *>(self);
-  pos = ProtoEncode::encode_short_string_force(pos PROTO_ENCODE_DEBUG_ARG, 10, msg.object_id);
   pos = ProtoEncode::write_tag_and_fixed32(pos PROTO_ENCODE_DEBUG_ARG, 21, msg.key);
   pos = ProtoEncode::encode_short_progmem_string_force(pos PROTO_ENCODE_DEBUG_ARG, 26, msg.name);
 #ifdef USE_ENTITY_ICON
@@ -2078,7 +2147,6 @@ uint8_t *ListEntitiesSelectResponse::encode_msg(const void *self, uint8_t *__res
 uint32_t ListEntitiesSelectResponse::calc_size_msg(const void *self) {
   const auto &msg = *static_cast<const ListEntitiesSelectResponse *>(self);
   uint32_t size = 0;
-  size += 2 + msg.object_id.size();
   size += 5;
   size += 2 + msg.name.size();
 #ifdef USE_ENTITY_ICON
@@ -2140,7 +2208,6 @@ void SelectCommandRequest::decode_field(void *self, uint32_t tag, const uint8_t 
 #ifdef USE_SIREN
 uint8_t *ListEntitiesSirenResponse::encode_msg(const void *self, uint8_t *__restrict__ pos PROTO_ENCODE_DEBUG_PARAM) {
   const auto &msg = *static_cast<const ListEntitiesSirenResponse *>(self);
-  pos = ProtoEncode::encode_short_string_force(pos PROTO_ENCODE_DEBUG_ARG, 10, msg.object_id);
   pos = ProtoEncode::write_tag_and_fixed32(pos PROTO_ENCODE_DEBUG_ARG, 21, msg.key);
   pos = ProtoEncode::encode_short_progmem_string_force(pos PROTO_ENCODE_DEBUG_ARG, 26, msg.name);
 #ifdef USE_ENTITY_ICON
@@ -2161,7 +2228,6 @@ uint8_t *ListEntitiesSirenResponse::encode_msg(const void *self, uint8_t *__rest
 uint32_t ListEntitiesSirenResponse::calc_size_msg(const void *self) {
   const auto &msg = *static_cast<const ListEntitiesSirenResponse *>(self);
   uint32_t size = 0;
-  size += 2 + msg.object_id.size();
   size += 5;
   size += 2 + msg.name.size();
 #ifdef USE_ENTITY_ICON
@@ -2244,7 +2310,6 @@ void SirenCommandRequest::decode_field(void *self, uint32_t tag, const uint8_t *
 #ifdef USE_LOCK
 uint8_t *ListEntitiesLockResponse::encode_msg(const void *self, uint8_t *__restrict__ pos PROTO_ENCODE_DEBUG_PARAM) {
   const auto &msg = *static_cast<const ListEntitiesLockResponse *>(self);
-  pos = ProtoEncode::encode_short_string_force(pos PROTO_ENCODE_DEBUG_ARG, 10, msg.object_id);
   pos = ProtoEncode::write_tag_and_fixed32(pos PROTO_ENCODE_DEBUG_ARG, 21, msg.key);
   pos = ProtoEncode::encode_short_progmem_string_force(pos PROTO_ENCODE_DEBUG_ARG, 26, msg.name);
 #ifdef USE_ENTITY_ICON
@@ -2264,7 +2329,6 @@ uint8_t *ListEntitiesLockResponse::encode_msg(const void *self, uint8_t *__restr
 uint32_t ListEntitiesLockResponse::calc_size_msg(const void *self) {
   const auto &msg = *static_cast<const ListEntitiesLockResponse *>(self);
   uint32_t size = 0;
-  size += 2 + msg.object_id.size();
   size += 5;
   size += 2 + msg.name.size();
 #ifdef USE_ENTITY_ICON
@@ -2329,7 +2393,6 @@ void LockCommandRequest::decode_field(void *self, uint32_t tag, const uint8_t *d
 #ifdef USE_BUTTON
 uint8_t *ListEntitiesButtonResponse::encode_msg(const void *self, uint8_t *__restrict__ pos PROTO_ENCODE_DEBUG_PARAM) {
   const auto &msg = *static_cast<const ListEntitiesButtonResponse *>(self);
-  pos = ProtoEncode::encode_short_string_force(pos PROTO_ENCODE_DEBUG_ARG, 10, msg.object_id);
   pos = ProtoEncode::write_tag_and_fixed32(pos PROTO_ENCODE_DEBUG_ARG, 21, msg.key);
   pos = ProtoEncode::encode_short_progmem_string_force(pos PROTO_ENCODE_DEBUG_ARG, 26, msg.name);
 #ifdef USE_ENTITY_ICON
@@ -2346,7 +2409,6 @@ uint8_t *ListEntitiesButtonResponse::encode_msg(const void *self, uint8_t *__res
 uint32_t ListEntitiesButtonResponse::calc_size_msg(const void *self) {
   const auto &msg = *static_cast<const ListEntitiesButtonResponse *>(self);
   uint32_t size = 0;
-  size += 2 + msg.object_id.size();
   size += 5;
   size += 2 + msg.name.size();
 #ifdef USE_ENTITY_ICON
@@ -2402,7 +2464,6 @@ uint32_t MediaPlayerSupportedFormat::calc_size_msg(const void *self) {
 uint8_t *ListEntitiesMediaPlayerResponse::encode_msg(const void *self,
                                                      uint8_t *__restrict__ pos PROTO_ENCODE_DEBUG_PARAM) {
   const auto &msg = *static_cast<const ListEntitiesMediaPlayerResponse *>(self);
-  pos = ProtoEncode::encode_short_string_force(pos PROTO_ENCODE_DEBUG_ARG, 10, msg.object_id);
   pos = ProtoEncode::write_tag_and_fixed32(pos PROTO_ENCODE_DEBUG_ARG, 21, msg.key);
   pos = ProtoEncode::encode_short_progmem_string_force(pos PROTO_ENCODE_DEBUG_ARG, 26, msg.name);
 #ifdef USE_ENTITY_ICON
@@ -2422,7 +2483,6 @@ uint8_t *ListEntitiesMediaPlayerResponse::encode_msg(const void *self,
 uint32_t ListEntitiesMediaPlayerResponse::calc_size_msg(const void *self) {
   const auto &msg = *static_cast<const ListEntitiesMediaPlayerResponse *>(self);
   uint32_t size = 0;
-  size += 2 + msg.object_id.size();
   size += 5;
   size += 2 + msg.name.size();
 #ifdef USE_ENTITY_ICON
@@ -3028,6 +3088,15 @@ uint8_t *VoiceAssistantRequest::encode_msg(const void *self, uint8_t *__restrict
   pos = ProtoEncode::encode_uint32(pos PROTO_ENCODE_DEBUG_ARG, 3, msg.flags);
   pos = ProtoEncode::encode_optional_sub_message(pos PROTO_ENCODE_DEBUG_ARG, 4, msg.audio_settings);
   pos = ProtoEncode::encode_string(pos PROTO_ENCODE_DEBUG_ARG, 5, msg.wake_word_phrase);
+  pos = ProtoEncode::encode_string(pos PROTO_ENCODE_DEBUG_ARG, 6, msg.wake_word_id);
+  pos = ProtoEncode::encode_uint32(pos PROTO_ENCODE_DEBUG_ARG, 7, msg.wake_word_audio_bytes);
+  if (uint32_t raw = float_to_raw(msg.wake_word_probability); raw != 0) [[likely]] {
+    pos = ProtoEncode::write_tag_and_fixed32(pos PROTO_ENCODE_DEBUG_ARG, 69, raw);
+  }
+  if (uint32_t raw = float_to_raw(msg.wake_word_probability_cutoff); raw != 0) [[likely]] {
+    pos = ProtoEncode::write_tag_and_fixed32(pos PROTO_ENCODE_DEBUG_ARG, 77, raw);
+  }
+  pos = ProtoEncode::encode_uint32(pos PROTO_ENCODE_DEBUG_ARG, 10, msg.wake_word_audio_bytes2);
   return pos;
 }
 uint32_t VoiceAssistantRequest::calc_size_msg(const void *self) {
@@ -3038,6 +3107,11 @@ uint32_t VoiceAssistantRequest::calc_size_msg(const void *self) {
   size += ProtoSize::calc_uint32(1, msg.flags);
   size += ProtoSize::calc_message(1, msg.audio_settings.calculate_size());
   size += ProtoSize::calc_length(1, msg.wake_word_phrase.size());
+  size += ProtoSize::calc_length(1, msg.wake_word_id.size());
+  size += ProtoSize::calc_uint32(1, msg.wake_word_audio_bytes);
+  size += ProtoSize::calc_float(1, msg.wake_word_probability);
+  size += ProtoSize::calc_float(1, msg.wake_word_probability_cutoff);
+  size += ProtoSize::calc_uint32(1, msg.wake_word_audio_bytes2);
   return size;
 }
 void VoiceAssistantResponse::decode_field(void *self, uint32_t tag, const uint8_t *data, proto_varint_value_t scalar) {
@@ -3287,7 +3361,6 @@ void VoiceAssistantSetConfiguration::decode_field(void *self, uint32_t tag, cons
 uint8_t *ListEntitiesAlarmControlPanelResponse::encode_msg(const void *self,
                                                            uint8_t *__restrict__ pos PROTO_ENCODE_DEBUG_PARAM) {
   const auto &msg = *static_cast<const ListEntitiesAlarmControlPanelResponse *>(self);
-  pos = ProtoEncode::encode_short_string_force(pos PROTO_ENCODE_DEBUG_ARG, 10, msg.object_id);
   pos = ProtoEncode::write_tag_and_fixed32(pos PROTO_ENCODE_DEBUG_ARG, 21, msg.key);
   pos = ProtoEncode::encode_short_progmem_string_force(pos PROTO_ENCODE_DEBUG_ARG, 26, msg.name);
 #ifdef USE_ENTITY_ICON
@@ -3306,7 +3379,6 @@ uint8_t *ListEntitiesAlarmControlPanelResponse::encode_msg(const void *self,
 uint32_t ListEntitiesAlarmControlPanelResponse::calc_size_msg(const void *self) {
   const auto &msg = *static_cast<const ListEntitiesAlarmControlPanelResponse *>(self);
   uint32_t size = 0;
-  size += 2 + msg.object_id.size();
   size += 5;
   size += 2 + msg.name.size();
 #ifdef USE_ENTITY_ICON
@@ -3369,7 +3441,6 @@ void AlarmControlPanelCommandRequest::decode_field(void *self, uint32_t tag, con
 #ifdef USE_TEXT
 uint8_t *ListEntitiesTextResponse::encode_msg(const void *self, uint8_t *__restrict__ pos PROTO_ENCODE_DEBUG_PARAM) {
   const auto &msg = *static_cast<const ListEntitiesTextResponse *>(self);
-  pos = ProtoEncode::encode_short_string_force(pos PROTO_ENCODE_DEBUG_ARG, 10, msg.object_id);
   pos = ProtoEncode::write_tag_and_fixed32(pos PROTO_ENCODE_DEBUG_ARG, 21, msg.key);
   pos = ProtoEncode::encode_short_progmem_string_force(pos PROTO_ENCODE_DEBUG_ARG, 26, msg.name);
 #ifdef USE_ENTITY_ICON
@@ -3389,7 +3460,6 @@ uint8_t *ListEntitiesTextResponse::encode_msg(const void *self, uint8_t *__restr
 uint32_t ListEntitiesTextResponse::calc_size_msg(const void *self) {
   const auto &msg = *static_cast<const ListEntitiesTextResponse *>(self);
   uint32_t size = 0;
-  size += 2 + msg.object_id.size();
   size += 5;
   size += 2 + msg.name.size();
 #ifdef USE_ENTITY_ICON
@@ -3450,7 +3520,6 @@ void TextCommandRequest::decode_field(void *self, uint32_t tag, const uint8_t *d
 #ifdef USE_DATETIME_DATE
 uint8_t *ListEntitiesDateResponse::encode_msg(const void *self, uint8_t *__restrict__ pos PROTO_ENCODE_DEBUG_PARAM) {
   const auto &msg = *static_cast<const ListEntitiesDateResponse *>(self);
-  pos = ProtoEncode::encode_short_string_force(pos PROTO_ENCODE_DEBUG_ARG, 10, msg.object_id);
   pos = ProtoEncode::write_tag_and_fixed32(pos PROTO_ENCODE_DEBUG_ARG, 21, msg.key);
   pos = ProtoEncode::encode_short_progmem_string_force(pos PROTO_ENCODE_DEBUG_ARG, 26, msg.name);
 #ifdef USE_ENTITY_ICON
@@ -3466,7 +3535,6 @@ uint8_t *ListEntitiesDateResponse::encode_msg(const void *self, uint8_t *__restr
 uint32_t ListEntitiesDateResponse::calc_size_msg(const void *self) {
   const auto &msg = *static_cast<const ListEntitiesDateResponse *>(self);
   uint32_t size = 0;
-  size += 2 + msg.object_id.size();
   size += 5;
   size += 2 + msg.name.size();
 #ifdef USE_ENTITY_ICON
@@ -3533,7 +3601,6 @@ void DateCommandRequest::decode_field(void *self, uint32_t tag, const uint8_t *d
 #ifdef USE_DATETIME_TIME
 uint8_t *ListEntitiesTimeResponse::encode_msg(const void *self, uint8_t *__restrict__ pos PROTO_ENCODE_DEBUG_PARAM) {
   const auto &msg = *static_cast<const ListEntitiesTimeResponse *>(self);
-  pos = ProtoEncode::encode_short_string_force(pos PROTO_ENCODE_DEBUG_ARG, 10, msg.object_id);
   pos = ProtoEncode::write_tag_and_fixed32(pos PROTO_ENCODE_DEBUG_ARG, 21, msg.key);
   pos = ProtoEncode::encode_short_progmem_string_force(pos PROTO_ENCODE_DEBUG_ARG, 26, msg.name);
 #ifdef USE_ENTITY_ICON
@@ -3549,7 +3616,6 @@ uint8_t *ListEntitiesTimeResponse::encode_msg(const void *self, uint8_t *__restr
 uint32_t ListEntitiesTimeResponse::calc_size_msg(const void *self) {
   const auto &msg = *static_cast<const ListEntitiesTimeResponse *>(self);
   uint32_t size = 0;
-  size += 2 + msg.object_id.size();
   size += 5;
   size += 2 + msg.name.size();
 #ifdef USE_ENTITY_ICON
@@ -3616,7 +3682,6 @@ void TimeCommandRequest::decode_field(void *self, uint32_t tag, const uint8_t *d
 #ifdef USE_EVENT
 uint8_t *ListEntitiesEventResponse::encode_msg(const void *self, uint8_t *__restrict__ pos PROTO_ENCODE_DEBUG_PARAM) {
   const auto &msg = *static_cast<const ListEntitiesEventResponse *>(self);
-  pos = ProtoEncode::encode_short_string_force(pos PROTO_ENCODE_DEBUG_ARG, 10, msg.object_id);
   pos = ProtoEncode::write_tag_and_fixed32(pos PROTO_ENCODE_DEBUG_ARG, 21, msg.key);
   pos = ProtoEncode::encode_short_progmem_string_force(pos PROTO_ENCODE_DEBUG_ARG, 26, msg.name);
 #ifdef USE_ENTITY_ICON
@@ -3636,7 +3701,6 @@ uint8_t *ListEntitiesEventResponse::encode_msg(const void *self, uint8_t *__rest
 uint32_t ListEntitiesEventResponse::calc_size_msg(const void *self) {
   const auto &msg = *static_cast<const ListEntitiesEventResponse *>(self);
   uint32_t size = 0;
-  size += 2 + msg.object_id.size();
   size += 5;
   size += 2 + msg.name.size();
 #ifdef USE_ENTITY_ICON
@@ -3678,7 +3742,6 @@ uint32_t EventResponse::calc_size_msg(const void *self) {
 #ifdef USE_VALVE
 uint8_t *ListEntitiesValveResponse::encode_msg(const void *self, uint8_t *__restrict__ pos PROTO_ENCODE_DEBUG_PARAM) {
   const auto &msg = *static_cast<const ListEntitiesValveResponse *>(self);
-  pos = ProtoEncode::encode_short_string_force(pos PROTO_ENCODE_DEBUG_ARG, 10, msg.object_id);
   pos = ProtoEncode::write_tag_and_fixed32(pos PROTO_ENCODE_DEBUG_ARG, 21, msg.key);
   pos = ProtoEncode::encode_short_progmem_string_force(pos PROTO_ENCODE_DEBUG_ARG, 26, msg.name);
 #ifdef USE_ENTITY_ICON
@@ -3698,7 +3761,6 @@ uint8_t *ListEntitiesValveResponse::encode_msg(const void *self, uint8_t *__rest
 uint32_t ListEntitiesValveResponse::calc_size_msg(const void *self) {
   const auto &msg = *static_cast<const ListEntitiesValveResponse *>(self);
   uint32_t size = 0;
-  size += 2 + msg.object_id.size();
   size += 5;
   size += 2 + msg.name.size();
 #ifdef USE_ENTITY_ICON
@@ -3768,7 +3830,6 @@ void ValveCommandRequest::decode_field(void *self, uint32_t tag, const uint8_t *
 uint8_t *ListEntitiesDateTimeResponse::encode_msg(const void *self,
                                                   uint8_t *__restrict__ pos PROTO_ENCODE_DEBUG_PARAM) {
   const auto &msg = *static_cast<const ListEntitiesDateTimeResponse *>(self);
-  pos = ProtoEncode::encode_short_string_force(pos PROTO_ENCODE_DEBUG_ARG, 10, msg.object_id);
   pos = ProtoEncode::write_tag_and_fixed32(pos PROTO_ENCODE_DEBUG_ARG, 21, msg.key);
   pos = ProtoEncode::encode_short_progmem_string_force(pos PROTO_ENCODE_DEBUG_ARG, 26, msg.name);
 #ifdef USE_ENTITY_ICON
@@ -3784,7 +3845,6 @@ uint8_t *ListEntitiesDateTimeResponse::encode_msg(const void *self,
 uint32_t ListEntitiesDateTimeResponse::calc_size_msg(const void *self) {
   const auto &msg = *static_cast<const ListEntitiesDateTimeResponse *>(self);
   uint32_t size = 0;
-  size += 2 + msg.object_id.size();
   size += 5;
   size += 2 + msg.name.size();
 #ifdef USE_ENTITY_ICON
@@ -3843,7 +3903,6 @@ void DateTimeCommandRequest::decode_field(void *self, uint32_t tag, const uint8_
 #ifdef USE_UPDATE
 uint8_t *ListEntitiesUpdateResponse::encode_msg(const void *self, uint8_t *__restrict__ pos PROTO_ENCODE_DEBUG_PARAM) {
   const auto &msg = *static_cast<const ListEntitiesUpdateResponse *>(self);
-  pos = ProtoEncode::encode_short_string_force(pos PROTO_ENCODE_DEBUG_ARG, 10, msg.object_id);
   pos = ProtoEncode::write_tag_and_fixed32(pos PROTO_ENCODE_DEBUG_ARG, 21, msg.key);
   pos = ProtoEncode::encode_short_progmem_string_force(pos PROTO_ENCODE_DEBUG_ARG, 26, msg.name);
 #ifdef USE_ENTITY_ICON
@@ -3860,7 +3919,6 @@ uint8_t *ListEntitiesUpdateResponse::encode_msg(const void *self, uint8_t *__res
 uint32_t ListEntitiesUpdateResponse::calc_size_msg(const void *self) {
   const auto &msg = *static_cast<const ListEntitiesUpdateResponse *>(self);
   uint32_t size = 0;
-  size += 2 + msg.object_id.size();
   size += 5;
   size += 2 + msg.name.size();
 #ifdef USE_ENTITY_ICON
@@ -4003,7 +4061,6 @@ uint32_t ZWaveProxyRequestResponse::calc_size_msg(const void *self) {
 uint8_t *ListEntitiesInfraredResponse::encode_msg(const void *self,
                                                   uint8_t *__restrict__ pos PROTO_ENCODE_DEBUG_PARAM) {
   const auto &msg = *static_cast<const ListEntitiesInfraredResponse *>(self);
-  pos = ProtoEncode::encode_short_string_force(pos PROTO_ENCODE_DEBUG_ARG, 10, msg.object_id);
   pos = ProtoEncode::write_tag_and_fixed32(pos PROTO_ENCODE_DEBUG_ARG, 21, msg.key);
   pos = ProtoEncode::encode_short_progmem_string_force(pos PROTO_ENCODE_DEBUG_ARG, 26, msg.name);
 #ifdef USE_ENTITY_ICON
@@ -4021,7 +4078,6 @@ uint8_t *ListEntitiesInfraredResponse::encode_msg(const void *self,
 uint32_t ListEntitiesInfraredResponse::calc_size_msg(const void *self) {
   const auto &msg = *static_cast<const ListEntitiesInfraredResponse *>(self);
   uint32_t size = 0;
-  size += 2 + msg.object_id.size();
   size += 5;
   size += 2 + msg.name.size();
 #ifdef USE_ENTITY_ICON
@@ -4077,7 +4133,8 @@ uint8_t *InfraredRFReceiveEvent::encode_msg(const void *self, uint8_t *__restric
 #endif
   pos = ProtoEncode::write_tag_and_fixed32(pos PROTO_ENCODE_DEBUG_ARG, 21, msg.key);
   for (const auto &it : *msg.timings) {
-    pos = ProtoEncode::encode_sint32_force(pos PROTO_ENCODE_DEBUG_ARG, 3, it);
+    pos = ProtoEncode::write_raw_byte(pos PROTO_ENCODE_DEBUG_ARG, 24);
+    pos = ProtoEncode::encode_varint_raw_short(pos PROTO_ENCODE_DEBUG_ARG, encode_zigzag32(it));
   }
   return pos;
 }
@@ -4121,7 +4178,6 @@ uint32_t InfraredRFTransmitCompleteResponse::calc_size_msg(const void *self) {
 uint8_t *ListEntitiesRadioFrequencyResponse::encode_msg(const void *self,
                                                         uint8_t *__restrict__ pos PROTO_ENCODE_DEBUG_PARAM) {
   const auto &msg = *static_cast<const ListEntitiesRadioFrequencyResponse *>(self);
-  pos = ProtoEncode::encode_short_string_force(pos PROTO_ENCODE_DEBUG_ARG, 10, msg.object_id);
   pos = ProtoEncode::write_tag_and_fixed32(pos PROTO_ENCODE_DEBUG_ARG, 21, msg.key);
   pos = ProtoEncode::encode_short_progmem_string_force(pos PROTO_ENCODE_DEBUG_ARG, 26, msg.name);
 #ifdef USE_ENTITY_ICON
@@ -4141,7 +4197,6 @@ uint8_t *ListEntitiesRadioFrequencyResponse::encode_msg(const void *self,
 uint32_t ListEntitiesRadioFrequencyResponse::calc_size_msg(const void *self) {
   const auto &msg = *static_cast<const ListEntitiesRadioFrequencyResponse *>(self);
   uint32_t size = 0;
-  size += 2 + msg.object_id.size();
   size += 5;
   size += 2 + msg.name.size();
 #ifdef USE_ENTITY_ICON
@@ -4314,6 +4369,7 @@ uint8_t *UsbDeviceDescriptor::encode_msg(const void *self, uint8_t *__restrict__
   pos = ProtoEncode::encode_uint32(pos PROTO_ENCODE_DEBUG_ARG, 4, msg.interface_number);
   pos = ProtoEncode::encode_uint32(pos PROTO_ENCODE_DEBUG_ARG, 5, msg.interface_class);
   pos = ProtoEncode::encode_uint32(pos PROTO_ENCODE_DEBUG_ARG, 6, msg.port_number);
+  pos = ProtoEncode::encode_string(pos PROTO_ENCODE_DEBUG_ARG, 7, msg.interface_description);
   return pos;
 }
 uint32_t UsbDeviceDescriptor::calc_size_msg(const void *self) {
@@ -4325,6 +4381,7 @@ uint32_t UsbDeviceDescriptor::calc_size_msg(const void *self) {
   size += ProtoSize::calc_uint32(1, msg.interface_number);
   size += ProtoSize::calc_uint32(1, msg.interface_class);
   size += ProtoSize::calc_uint32(1, msg.port_number);
+  size += ProtoSize::calc_length(1, msg.interface_description.size());
   return size;
 }
 uint8_t *SerialProxyIdentity::encode_msg(const void *self, uint8_t *__restrict__ pos PROTO_ENCODE_DEBUG_PARAM) {
@@ -4404,6 +4461,24 @@ uint32_t SendspinPairingTokenResponse::calc_size_msg(const void *self) {
   uint32_t size = 0;
   size += msg.status ? 2 : 0;
   size += !msg.token.empty() ? 2 + msg.token.size() : 0;
+  return size;
+}
+#endif
+#ifdef USE_STORE_YAML
+uint8_t *GetYamlResponse::encode_msg(const void *self, uint8_t *__restrict__ pos PROTO_ENCODE_DEBUG_PARAM) {
+  const auto &msg = *static_cast<const GetYamlResponse *>(self);
+  pos = ProtoEncode::encode_progmem_bytes_force(pos PROTO_ENCODE_DEBUG_ARG, 1, msg.data, msg.data_len);
+  pos = ProtoEncode::write_raw_byte(pos PROTO_ENCODE_DEBUG_ARG, 16);
+  pos = ProtoEncode::write_raw_byte(pos PROTO_ENCODE_DEBUG_ARG, msg.done ? 0x01 : 0x00);
+  pos = ProtoEncode::encode_uint32(pos PROTO_ENCODE_DEBUG_ARG, 3, msg.total_size);
+  return pos;
+}
+uint32_t GetYamlResponse::calc_size_msg(const void *self) {
+  const auto &msg = *static_cast<const GetYamlResponse *>(self);
+  uint32_t size = 0;
+  size += ProtoSize::calc_length_force(1, msg.data_len);
+  size += ProtoSize::calc_bool_force(1);
+  size += ProtoSize::calc_uint32(1, msg.total_size);
   return size;
 }
 #endif

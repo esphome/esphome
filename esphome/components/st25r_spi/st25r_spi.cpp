@@ -15,25 +15,24 @@ void ST25RSpi::dump_config() {
   LOG_PIN("  CS Pin: ", this->cs_);
 }
 
+static constexpr uint8_t SPACE_B_PREFIX = 0xFB;
+
+// This class's own read_register/write_register hide the SPIDevice helpers
 uint8_t ST25RSpi::read_register(uint8_t reg) {
-  this->enable();
+  const uint8_t address = 0x40 | (reg & 0x3F);
   if (reg & 0x40) {
-    this->write_byte(0xFB);  // Space B prefix
+    return SPIDevice::read_register({SPACE_B_PREFIX, address});
   }
-  this->write_byte(0x40 | (reg & 0x3F));
-  uint8_t value = this->read_byte();
-  this->disable();
-  return value;
+  return SPIDevice::read_register(address);
 }
 
 void ST25RSpi::write_register(uint8_t reg, uint8_t value) {
-  this->enable();
+  const uint8_t address = reg & 0x3F;
   if (reg & 0x40) {
-    this->write_byte(0xFB);  // Space B prefix
+    SPIDevice::write_register({SPACE_B_PREFIX, address}, value);
+  } else {
+    SPIDevice::write_register(address, value);
   }
-  this->write_byte(reg & 0x3F);
-  this->write_byte(value);
-  this->disable();
 }
 
 void ST25RSpi::write_command(uint8_t command) {
@@ -42,18 +41,8 @@ void ST25RSpi::write_command(uint8_t command) {
   this->disable();
 }
 
-void ST25RSpi::write_fifo(const uint8_t *data, size_t len) {
-  this->enable();
-  this->write_byte(0x80);
-  this->write_array(data, len);
-  this->disable();
-}
+void ST25RSpi::write_fifo(const uint8_t *data, size_t len) { this->write_registers(0x80, data, len); }
 
-void ST25RSpi::read_fifo(uint8_t *data, size_t len) {
-  this->enable();
-  this->write_byte(0x9F);
-  this->read_array(data, len);
-  this->disable();
-}
+void ST25RSpi::read_fifo(uint8_t *data, size_t len) { this->read_registers(0x9F, data, len); }
 
 }  // namespace esphome::st25r_spi

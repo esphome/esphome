@@ -169,6 +169,35 @@ TEST_F(HostPreferencesTest, LoadNonExistentKeyReturnsFalse) {
   EXPECT_FALSE(prefs.load(0x9999, reinterpret_cast<uint8_t *>(&loaded), sizeof(loaded)));
 }
 
+TEST_F(HostPreferencesTest, ObjectSyncWritesToFile) {
+  ScopedEnvVar prefdir_guard("ESPHOME_PREFDIR");
+
+  auto prefdir = this->temp_dir_ / "objectsync";
+  setenv("ESPHOME_PREFDIR", prefdir.c_str(), 1);
+
+  HostPreferences *saved = host_preferences;
+  {
+    HostPreferences prefs;
+    host_preferences = &prefs;
+    HostPreferenceBackend backend(0x5A5A);
+    ESPPreferenceObject pref(&backend);
+    uint32_t value = 0xCAFEF00D;
+    EXPECT_TRUE(pref.save(&value));
+    EXPECT_TRUE(pref.sync());
+  }
+  host_preferences = saved;
+
+  HostPreferences prefs;
+  uint32_t loaded = 0;
+  EXPECT_TRUE(prefs.load(0x5A5A, reinterpret_cast<uint8_t *>(&loaded), sizeof(loaded)));
+  EXPECT_EQ(loaded, 0xCAFEF00Du);
+}
+
+TEST_F(HostPreferencesTest, ObjectSyncWithoutBackendFails) {
+  ESPPreferenceObject pref;
+  EXPECT_FALSE(pref.sync());
+}
+
 }  // namespace esphome::host::testing
 
 #endif

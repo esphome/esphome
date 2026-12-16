@@ -2,6 +2,8 @@
 
 #include <array>
 #include <atomic>
+#include <optional>
+#include <tuple>
 #include <type_traits>
 
 #include "esphome/components/atm90e32/atm90e32.h"
@@ -37,13 +39,24 @@ static constexpr ExpectedThresholds CLAMPED_THRESHOLDS{65535, 65535, 65535};
 class ThresholdRegisterDelegate : public spi::SPIDelegate {
  public:
   std::array<uint16_t, 1024> registers{};
+  std::array<unsigned, 2> status_reads{};
 
-  void begin_transaction() override {}
-  void end_transaction() override {}
+  void begin_transaction() override {
+    EXPECT_FALSE(this->registers_transferred_.has_value());
+    this->registers_transferred_ = 0;
+  }
+  void end_transaction() override {
+    EXPECT_EQ(this->registers_transferred_, 1);
+    this->registers_transferred_.reset();
+  }
   uint8_t transfer(uint8_t data) override { return 0; }
   void transfer(uint8_t *data, size_t length) override {
+    ASSERT_EQ(this->registers_transferred_, 0);
     ASSERT_EQ(length, 4);
+    this->registers_transferred_ = 1;
     const auto address = ((data[0] & 0x03) << 8) | data[1];
+    if (address == ATM90E32_REGISTER_EMMSTATE0 || address == ATM90E32_REGISTER_EMMSTATE1)
+      this->status_reads[address - ATM90E32_REGISTER_EMMSTATE0]++;
     const uint16_t value = this->registers[address];
     data[2] = value >> 8;
     data[3] = value & 0xFF;
@@ -51,12 +64,17 @@ class ThresholdRegisterDelegate : public spi::SPIDelegate {
       this->registers[ATM90E32_REGISTER_LASTSPIDATA] = value;
   }
   void write_array(const uint8_t *data, size_t length) override {
+    ASSERT_EQ(this->registers_transferred_, 0);
     ASSERT_EQ(length, 4);
+    this->registers_transferred_ = 1;
     const auto address = (data[0] << 8) | data[1];
     const uint16_t value = (data[2] << 8) | data[3];
     this->registers[address] = value;
     this->registers[ATM90E32_REGISTER_LASTSPIDATA] = value;
   }
+
+ protected:
+  std::optional<int> registers_transferred_;
 };
 
 class ATM90E32ThresholdRegisters : public ::testing::Test {
@@ -124,6 +142,57 @@ TEST_F(ATM90E32ThresholdRegisters, RefreshesThresholdsWhenCalibratedGainsAreWrit
 
   this->expect_thresholds_(CALIBRATED_GAIN_THRESHOLDS);
 }
+
+class ATM90E32StatusPolling : public ATM90E32ThresholdRegisters,
+                              public ::testing::WithParamInterface<std::tuple<bool, bool>> {};
+
+TEST_P(ATM90E32StatusPolling, ReadsOnlyTheRegistersNeededByConfiguredSensors) {
+  const auto [phase_enabled, frequency_enabled] = GetParam();
+  text_sensor::TextSensor phase_status, frequency_status;
+  if (phase_enabled)
+    this->component_.set_phase_status_text_sensor(0, &phase_status);
+  if (frequency_enabled)
+    this->component_.set_freq_status_text_sensor(&frequency_status);
+
+  this->delegate_.registers[ATM90E32_REGISTER_METEREN] = 1;
+  this->delegate_.registers[ATM90E32_REGISTER_URMS] = 12000;
+  this->delegate_.registers[ATM90E32_REGISTER_EMMSTATE1] =
+      ATM90E32_STATUS_S1_PHASELOSSAST | ATM90E32_STATUS_S1_FREQHIST;
+  this->component_.update();
+
+  EXPECT_EQ(this->delegate_.status_reads[0], phase_enabled ? 1U : 0U);
+  EXPECT_EQ(this->delegate_.status_reads[1], (phase_enabled || frequency_enabled) ? 1U : 0U);
+  if (phase_enabled)
+    EXPECT_EQ(phase_status.state, "Phase Loss");
+  if (frequency_enabled)
+    EXPECT_EQ(frequency_status.state, "HIGH");
+}
+
+INSTANTIATE_TEST_SUITE_P(StatusSensors, ATM90E32StatusPolling,
+                         ::testing::Combine(::testing::Bool(), ::testing::Bool()));
+
+struct FreqStatusCase {
+  uint16_t emmstate1;
+  const char *expected;
+};
+
+class ATM90E32FreqStatus : public ATM90E32ThresholdRegisters, public ::testing::WithParamInterface<FreqStatusCase> {};
+
+TEST_P(ATM90E32FreqStatus, PublishesTheFrequencyStatus) {
+  text_sensor::TextSensor frequency_status;
+  this->component_.set_freq_status_text_sensor(&frequency_status);
+  this->delegate_.registers[ATM90E32_REGISTER_METEREN] = 1;
+  this->delegate_.registers[ATM90E32_REGISTER_EMMSTATE1] = GetParam().emmstate1;
+  this->component_.update();
+  EXPECT_EQ(frequency_status.state, GetParam().expected);
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    FreqStatus, ATM90E32FreqStatus,
+    ::testing::Values(FreqStatusCase{0, "Normal"}, FreqStatusCase{ATM90E32_STATUS_S1_FREQLOST, "LOW"},
+                      FreqStatusCase{ATM90E32_STATUS_S1_FREQHIST, "HIGH"},
+                      // HIGH wins when both bits are set
+                      FreqStatusCase{ATM90E32_STATUS_S1_FREQHIST | ATM90E32_STATUS_S1_FREQLOST, "HIGH"}));
 
 TEST_F(ATM90E32ThresholdRegisters, UsesNativeVoltageLimitsForDifferentCalibratedGains) {
   text_sensor::TextSensor status_a, status_b;
@@ -212,9 +281,11 @@ TEST_F(ATM90E32ThresholdRegisters, RefreshesThresholdsAfterRestoringAndClearingS
 }
 #endif  // USE_HOST
 
+static optional<float> double_value(float value) { return value * 2.0f; }
+
 TEST_F(ATM90E32ThresholdRegisters, CombinesNativeCurrentWithOtherPhaseAlarms) {
   sensor::Sensor current;
-  sensor::MultiplyFilter multiply([]() { return 2.0f; });
+  sensor::ApplyFilter<double_value> multiply;
   current.add_filter(&multiply);
   current.publish_state(6.0f);
   ASSERT_FLOAT_EQ(current.state, 12.0f);

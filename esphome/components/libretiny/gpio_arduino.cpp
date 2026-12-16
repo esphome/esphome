@@ -31,11 +31,8 @@ static int IRAM_ATTR flags_to_mode(gpio::Flags flags) {
   }
 }
 
-// The ISR copy is the pin itself, so both share the stored mode and level. Pins are never freed.
-ISRInternalGPIOPin ArduinoInternalGPIOPin::to_isr() const {
-  return ISRInternalGPIOPin(
-      const_cast<ArduinoInternalGPIOPin *>(this));  // NOLINT(cppcoreguidelines-pro-type-const-cast)
-}
+// The ISR copy is the pin itself, so both share the stored mode and level.
+ISRInternalGPIOPin ArduinoInternalGPIOPin::to_isr() const { return ISRInternalGPIOPin(this); }
 
 #if defined(USE_LIBRETINY_VARIANT_RTL8710B) && !defined(CLANG_TIDY)
 // RTL8710B GPIO interrupts on one edge only and LibreTiny maps CHANGE to rising, so flip the edge on every interrupt.

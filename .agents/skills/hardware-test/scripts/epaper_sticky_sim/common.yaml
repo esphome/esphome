@@ -1,0 +1,65 @@
+# package: needs substitutions name, model, modes, version_expr, full_every
+esphome:
+  name: ${name}
+  includes:
+    - stsim.hpp
+  on_boot:
+    - priority: 1001
+      then:
+        - lambda: |-
+            stsim::install(id(spibus), id(disp), 11, "${modes}");
+            stsim::R.modes = "${modes}";
+            stsim::R.update = []() { id(disp).update(); };
+            stsim::R.full = []() { id(disp).request_full_update(); };
+            stsim::R.updating = []() { return id(disp).is_updating(); };
+            stsim::R.idle_comp = []() { return id(disp).is_idle(); };
+            stsim::R.version = []() { return (int) (${version_expr}); };
+
+esp32:
+  variant: esp32s3
+  flash_size: 16MB
+  framework:
+    type: esp-idf
+
+psram:
+  mode: octal
+  speed: 80MHz
+
+logger:
+  hardware_uart: USB_SERIAL_JTAG
+  level: VERBOSE
+  logs:
+    epaper_spi: VERBOSE
+    epaper_spi.sticky: VERBOSE
+    epaper_spi.ssd2677: VERBOSE
+    epaper_spi.mono: DEBUG
+    epaper_spi.ssd1677_gray4: DEBUG
+    stsim: INFO
+    component: DEBUG
+    scheduler: DEBUG
+    esp32.preferences: DEBUG
+
+spi:
+  id: spibus
+  interface: software
+  clk_pin: GPIO13
+  mosi_pin: GPIO14
+
+interval:
+  - interval: 20ms
+    then:
+      - lambda: stsim::poll();
+
+display:
+  - platform: epaper_spi
+    id: disp
+    model: ${model}
+    busy_pin: GPIO11
+    update_interval: never
+    full_update_every: ${full_every}
+    lambda: |-
+      int c = stsim::R.counter;
+      it.filled_rectangle((c * 53) % 700, 40 + (c * 31) % 300, 60, 60, COLOR_OFF);
+      it.filled_rectangle(400, 380, 120, 60, Color(0x80, 0x80, 0x80));
+      it.rectangle(10, 10, 100 + c, 50, COLOR_OFF);
+      it.line(0, 0, 799, 479, COLOR_OFF);
