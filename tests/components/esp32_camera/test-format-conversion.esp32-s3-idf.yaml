@@ -2,11 +2,8 @@
 psram:
   mode: quad
 
-i2c:
-  - id: i2c_camera_bus
-    sda: 8
-    scl: 9
-    frequency: 400kHz
+packages:
+  i2c: !include ../../test_build_components/common/i2c/esp32-s3-idf.yaml
 
 esp32_camera:
   id: test_camera
@@ -26,7 +23,7 @@ esp32_camera:
   external_clock:
     pin: 4
     frequency: 20MHz
-  i2c_id: i2c_camera_bus
+  i2c_id: i2c_bus
   pixel_format: YUV422
   format_conversion: YUV422_TO_RGB565
   jpeg_quality: 20
