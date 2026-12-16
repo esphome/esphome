@@ -324,9 +324,13 @@ bool UDPComponent::send_packet(const uint8_t *data, size_t size) {
     socket::UDPSendSocket *sock = this->send_socket_v6_.get();
     socklen_t sockaddr_size = sizeof(sockaddr_in6);
 #endif
-#else
+#elif USE_NETWORK_IPV4
     socket::UDPSendSocket *sock = this->broadcast_socket_.get();
     socklen_t sockaddr_size = sizeof(sockaddr_in);
+#else
+    // IPv4 off without IPv6 sending: validation leaves no address to send to
+    socket::UDPSendSocket *sock = nullptr;
+    socklen_t sockaddr_size = 0;
 #endif
     if (sock == nullptr) {
       ESP_LOGW(TAG, "Broadcast socket not initialized");
