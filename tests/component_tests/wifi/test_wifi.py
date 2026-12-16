@@ -12,6 +12,7 @@ from esphome.const import (
     CONF_USE_ADDRESS,
     PlatformFramework,
 )
+from esphome.types import ConfigType
 from tests.component_tests.types import SetCoreConfigCallable
 
 
