@@ -152,6 +152,7 @@ class AudioDecoder {
   size_t free_buffer_required_{0};
 
   uint32_t potentially_failed_count_{0};
+  RateLimiter<10000> resync_warning_;  // Corrupt data can take an error every few bytes; warn at most every 10 s
   uint32_t accumulated_frames_written_{0};
   uint32_t playback_ms_{0};
 

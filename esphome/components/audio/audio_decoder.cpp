@@ -266,6 +266,9 @@ AudioDecoderState AudioDecoder::decode(bool stop_gracefully) {
       if (this->input_buffer_->available() < available_before_decode) {
         this->potentially_failed_count_ = 0;
         state = FileDecoderState::MORE_TO_PROCESS;
+        if (this->resync_warning_.allow(millis())) {
+          ESP_LOGW(TAG, "Skipping corrupt audio data");
+        }
       } else {
         ++this->potentially_failed_count_;
       }
