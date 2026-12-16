@@ -7,8 +7,6 @@
 
 #include <freertos/task.h>
 
-#include <algorithm>
-
 namespace esphome::esp32_camera {
 
 ESPHOME_LOG_TAG(TAG, "esp32_camera");
@@ -581,10 +579,18 @@ void ESP32Camera::init_autofocus_() {
     ESP_LOGW(TAG, "Sensor has no autofocus");
     return;
   }
+  // Loading the firmware and starting the continuous focus both block, so they are separate steps with
+  // the watchdog fed in between
+  App.feed_wdt();
   esp_camera_af_config_t af_config{};
-  af_config.mode = this->af_mode_ == ESP32_AF_MODE_MANUAL ? ESP_CAMERA_AF_MODE_MANUAL : ESP_CAMERA_AF_MODE_AUTO;
+  af_config.mode = ESP_CAMERA_AF_MODE_MANUAL;
   af_config.timeout_ms = this->af_timeout_ms_;
-  const esp_err_t err = esp_camera_af_init(s, &af_config);
+  esp_err_t err = esp_camera_af_init(s, &af_config);
+  App.feed_wdt();
+  if (err == ESP_OK && this->af_mode_ == ESP32_AF_MODE_AUTO) {
+    err = esp_camera_af_set_mode(s, ESP_CAMERA_AF_MODE_AUTO);
+    App.feed_wdt();
+  }
   if (err != ESP_OK) {
     ESP_LOGW(TAG, "Autofocus init failed: %s", esp_err_to_name(err));
     return;
@@ -594,22 +600,12 @@ void ESP32Camera::init_autofocus_() {
 bool ESP32Camera::trigger_focus() {
   if (!this->af_ready_ || this->driver_restart_pending_)
     return false;
+  // The driver waits up to 2 s twice for the sensor to acknowledge
+  App.feed_wdt();
   const esp_err_t err = esp_camera_af_trigger(esp_camera_sensor_get());
+  App.feed_wdt();
   if (err != ESP_OK) {
     ESP_LOGW(TAG, "Autofocus trigger failed: %s", esp_err_to_name(err));
-  }
-  return err == ESP_OK;
-}
-bool ESP32Camera::set_focus_position(int position) {
-  if (!this->af_ready_ || this->driver_restart_pending_)
-    return false;
-  sensor_t *s = esp_camera_sensor_get();
-  // The lens only takes a position while the automatic focus is off
-  esp_err_t err = esp_camera_af_set_mode(s, ESP_CAMERA_AF_MODE_MANUAL);
-  if (err == ESP_OK)
-    err = esp_camera_af_set_manual_position(s, (uint16_t) std::clamp(position, 0, 1023));
-  if (err != ESP_OK) {
-    ESP_LOGW(TAG, "Setting the focus position failed: %s", esp_err_to_name(err));
   }
   return err == ESP_OK;
 }

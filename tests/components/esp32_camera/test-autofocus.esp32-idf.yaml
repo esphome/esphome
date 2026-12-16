@@ -5,13 +5,10 @@ packages:
 esp32_camera:
   autofocus:
     mode: MANUAL
-    timeout: 3s
+    timeout: 1s
 
 esphome:
   on_boot:
     - priority: -100
       then:
-        - esp32_camera.set_focus_position:
-            id: test_camera
-            position: 512
         - esp32_camera.trigger_focus: test_camera

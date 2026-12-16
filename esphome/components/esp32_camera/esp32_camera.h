@@ -90,7 +90,7 @@ enum ESP32SpecialEffect {
 
 enum ESP32AutofocusMode {
   ESP32_AF_MODE_AUTO = 0,    // the sensor keeps the image in focus
-  ESP32_AF_MODE_MANUAL = 1,  // focus on trigger_focus() or set_focus_position()
+  ESP32_AF_MODE_MANUAL = 1,  // focus on trigger_focus()
 };
 
 enum class FramebufferTaskState : uint8_t {
@@ -204,14 +204,13 @@ class ESP32Camera final : public camera::Camera {
   }
 #endif  // USE_ESP32_CAMERA_CAPTURE
 #ifdef USE_ESP32_CAMERA_AUTOFOCUS
+  /// timeout_ms bounds the wait for the autofocus firmware only, the driver fixes the other waits
   void set_autofocus(ESP32AutofocusMode mode, uint32_t timeout_ms) {
     this->af_mode_ = mode;
     this->af_timeout_ms_ = timeout_ms;
   }
   /// Run one autofocus cycle (OV5640 only); false when the sensor has no autofocus.
   bool trigger_focus();
-  /// Move the lens to a position from 0 to 1023 and stop the automatic focus.
-  bool set_focus_position(int position);
   /// True when the sensor has autofocus and it started; meant for lambdas.
   bool supports_autofocus() const { return this->af_ready_; }
 #endif  // USE_ESP32_CAMERA_AUTOFOCUS

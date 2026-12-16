@@ -22,7 +22,6 @@ from esphome.const import (
     CONF_OFFSET_X,
     CONF_OFFSET_Y,
     CONF_PIN,
-    CONF_POSITION,
     CONF_RESET_PIN,
     CONF_RESOLUTION,
     CONF_SCL,
@@ -153,7 +152,8 @@ AUTOFOCUS_SCHEMA = cv.Schema(
         ),
         cv.Optional(CONF_TIMEOUT, default="2s"): cv.All(
             cv.positive_time_period_milliseconds,
-            cv.Range(min=TimePeriod(milliseconds=100), max=TimePeriod(seconds=20)),
+            # The driver blocks the main loop for this long, stay below the watchdog
+            cv.Range(min=TimePeriod(milliseconds=100), max=TimePeriod(seconds=2)),
         ),
     }
 )
@@ -578,21 +578,10 @@ def _enable_autofocus() -> None:
 FOCUS_ID_SCHEMA = automation.maybe_simple_id(
     {cv.Required(CONF_ID): cv.use_id(ESP32Camera)}
 )
-SET_FOCUS_POSITION_SCHEMA = cv.Schema(
-    {
-        cv.Required(CONF_ID): cv.use_id(ESP32Camera),
-        cv.Required(CONF_POSITION): cv.templatable(cv.int_range(min=0, max=1023)),
-    }
-)
 _trigger_focus_builder = automation.apply_action_builder(
     f"{DOMAIN}.trigger_focus",
     FOCUS_ID_SCHEMA,
     automation.ApplyCall("trigger_focus()"),
-)
-_set_focus_position_builder = automation.apply_action_builder(
-    f"{DOMAIN}.set_focus_position",
-    SET_FOCUS_POSITION_SCHEMA,
-    automation.ApplyCall("set_focus_position({})", ((CONF_POSITION, cg.int_),)),
 )
 
 
@@ -610,22 +599,6 @@ async def trigger_focus_to_code(
 ) -> MockObj:
     _enable_autofocus()
     return await _trigger_focus_builder(config, action_id, template_arg, args)
-
-
-@automation.register_action(
-    f"{DOMAIN}.set_focus_position",
-    automation.ApplyAction,
-    SET_FOCUS_POSITION_SCHEMA,
-    synchronous=True,
-)
-async def set_focus_position_to_code(
-    config: ConfigType,
-    action_id: ID,
-    template_arg: cg.TemplateArguments,
-    args: TemplateArgsType,
-) -> MockObj:
-    _enable_autofocus()
-    return await _set_focus_position_builder(config, action_id, template_arg, args)
 
 
 FILTER_SOURCE_FILES = filter_source_files_from_defines(
