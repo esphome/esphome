@@ -90,7 +90,7 @@ size_t report_entry_size(const uint8_t *buffer, size_t len) {
 }
 
 // Whether handle_datapoints_ publishes the datapoint from this report: entries after one it cannot parse are not read
-static bool report_has_datapoint(const uint8_t *buffer, size_t len, uint8_t id) {
+bool report_has_datapoint(const uint8_t *buffer, size_t len, uint8_t id) {
   while (const size_t entry_size = report_entry_size(buffer, len)) {
     if (buffer[0] == id)
       return true;

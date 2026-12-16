@@ -133,7 +133,8 @@ void TuyaLowPowerUART::handle_command_(uint8_t command, uint8_t version, const u
     return;
   }
   // A late answer to an expired command must not complete a newer one.
-  if (this->lp_wire_.overdue(App.get_loop_component_start_time()) && this->lp_wire_.accepts(command, len)) {
+  if (this->lp_wire_.overdue(App.get_loop_component_start_time()) &&
+      this->lp_wire_.accepts(command, buffer, len, this->lp_v3_)) {
     // A late CMD07 confirms nothing, but its values are still taken
     if (!this->lp_wire_.abandon_report(App.get_loop_component_start_time())) {
       ESP_LOGW(LP_TAG, "Discarding overdue MCU ACK CMD 0x%02X; recovery required", command);
@@ -143,7 +144,7 @@ void TuyaLowPowerUART::handle_command_(uint8_t command, uint8_t version, const u
     this->expected_response_.reset();
   }
   // The answer may be another command than the request: CMD07 confirms a version-3 write (CMD06).
-  const bool answered = this->lp_wire_.complete(command, len);
+  const bool answered = this->lp_wire_.complete(command, buffer, len, this->lp_v3_);
   if (answered)
     this->expected_response_.reset();
   // A CMD02 nobody asked for must not advance the version-3 working-mode handshake
@@ -166,7 +167,7 @@ void TuyaLowPowerUART::send_low_power_raw_command_(const TuyaCommand &command) {
   const auto cmd = static_cast<uint8_t>(command.cmd);
   const uint32_t now = App.get_loop_component_start_time();
   if (cmd == 0x01 || cmd == 0x02 || cmd == 0x06 || cmd == 0x08 || cmd == 0x09) {
-    if (!this->lp_wire_.begin(cmd, now)) {
+    if (!this->lp_wire_.begin(cmd, now, command.payload.empty() ? 0 : command.payload[0])) {
       ESP_LOGE(LP_TAG, "Refusing an overlapping MCU transaction");
       this->lp_session_.command_timeout();
       this->lp_wire_.transport_fault();
@@ -297,6 +298,7 @@ void TuyaLowPowerUART::process_command_queue_() {
     // Recover with the direct CMD01 probe; a queued one would wait behind the quarantined queue.
     this->begin_low_power_product_retry_(now);
     ESP_LOGW(LP_TAG, "MCU command ACK timeout (product=%s); writes wait for a full resync", YESNO(product_query));
+    this->status_set_warning(LOG_STR("MCU command ACK timeout"));
     // Unsent writes wait for the full resync, which no late ACK can reach; queued handshake commands are stale.
     auto &queue = this->command_queue_;
     queue.erase(std::remove_if(queue.begin(), queue.end(), [](const TuyaCommand &c) { return !is_low_power_write(c); }),
@@ -346,11 +348,11 @@ void TuyaLowPowerUART::send_low_power_network_() {
   // Not during a write or status series, nor in quarantine: the 1 s interval and the next product info resend it
   if (!this->lp_session_.has_product() || this->lp_session_.busy() || this->lp_wire_.faulted())
     return;
-  // The MCU reports only to a module "connected to the cloud" (0x04): sent whenever the network is up.
-  uint8_t status = 0x02;
+  // The MCU reports only to a module "connected to the cloud" (0x04); a build without network always is one.
+  uint8_t status = 0x04;
 #ifdef USE_NETWORK
-  if (network::is_connected())
-    status = 0x04;
+  if (!network::is_connected())
+    status = 0x02;
 #endif
   if (status == this->lp_network_status_)
     return;
@@ -490,7 +492,6 @@ void TuyaLowPowerUART::handle_low_power_command_(uint8_t command, uint8_t versio
                  this->lp_v3_ ? LOG_STR_LITERAL("CMD06") : LOG_STR_LITERAL("CMD09"));
       }
       this->lp_product_retry_active_ = false;
-      this->status_clear_warning();
       if (had_product) {
         // A repeated product info does not prove that the known state is still current.
         this->lp_session_.reset_status();

@@ -187,6 +187,7 @@ TEST_F(TuyaLowPowerFrames, VersionZeroRecoversAfterAckTimeout) {
   // No ACK: after the timeout the module asks for the product info directly, 500 ms later
   this->step_(110 + 1500);
   EXPECT_TRUE(this->uart_.sent().empty());
+  EXPECT_TRUE(this->tuya_.status_has_warning());
   this->step_(110 + 1500 + 500);
   sent = this->uart_.sent();
   ASSERT_EQ(sent.size(), 1u);
@@ -200,6 +201,7 @@ TEST_F(TuyaLowPowerFrames, VersionZeroRecoversAfterAckTimeout) {
   EXPECT_EQ(sent[0].command, 0x02);
   this->receive_(2300, {0x00, 0x02, {}});
   EXPECT_TRUE(this->uart_.sent().empty());
+  EXPECT_TRUE(this->tuya_.status_has_warning());  // Until the full status is in
 
   // The full status follows as CMD05 reports; the MCU is ready once they have been quiet for 500 ms
   this->receive_(2400, {0x00, 0x05, {0x01, 0x01, 0x00, 0x01, 0x01}});
@@ -208,6 +210,27 @@ TEST_F(TuyaLowPowerFrames, VersionZeroRecoversAfterAckTimeout) {
   EXPECT_EQ(this->ready_count_, 0);
   this->step_(2900);
   EXPECT_EQ(this->ready_count_, 1);
+  EXPECT_FALSE(this->tuya_.status_has_warning());
+}
+
+TEST_F(TuyaLowPowerFrames, VersionThreeWriteIsAnsweredOnlyByAReportOfItsDatapoint) {
+  this->synchronize_v3_();
+  this->tuya_.set_boolean_datapoint_value(1, true);
+  this->step_(900);
+  auto sent = this->uart_.sent();
+  ASSERT_EQ(sent.size(), 1u);
+  EXPECT_EQ(sent[0].command, 0x06);
+  this->tuya_.set_integer_datapoint_value(2, 7);
+  // The MCU pushes a change of another datapoint: the write still waits for its answer, so the next one waits too
+  this->receive_(950, {0x03, 0x07, {0x02, 0x02, 0x00, 0x04, 0x00, 0x00, 0x00, 0x09}});
+  this->step_(1500);
+  EXPECT_TRUE(this->uart_.sent().empty());
+  this->receive_(1600, {0x03, 0x07, {0x01, 0x01, 0x00, 0x01, 0x01}});
+  this->step_(2200);
+  sent = this->uart_.sent();
+  ASSERT_EQ(sent.size(), 1u);
+  EXPECT_EQ(sent[0].command, 0x06);
+  EXPECT_EQ(sent[0].payload[0], 0x02);
 }
 
 // A frame of another version is rejected, so a real frame inside it is still found
@@ -557,11 +580,11 @@ TEST_F(TuyaLowPowerFrames, VersionZeroUnreportedWriteOfAnMcuOutOfSyncWaitsForThe
   int published = 0;
   this->tuya_.register_listener(1, [&published](const TuyaDatapoint &) { published++; });
   published = 0;  // Registering publishes the known value
-  // No ACK: the module is out of sync when the report time of the write is over
+  // The write went out at loop time 800. No ACK: the module is out of sync when its report time is over
   for (uint32_t now = 2000; now <= 800 + 12000; now += 1000)
     this->step_(now);
   EXPECT_EQ(published, 0);
-  // The MCU is back, and its status has no report of the write: the entities get off back
+  // The MCU is back, and its status has no report of the write: the entities go back to off
   this->uart_.sent();
   this->receive_(13000, {0x00, 0x01, bytes(R"({"p":"abcdefgh","v":"1.0.0"})")});
   this->step_(13010);

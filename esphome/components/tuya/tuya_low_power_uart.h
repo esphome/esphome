@@ -69,7 +69,7 @@ class TuyaLowPowerUART final : public TuyaUARTTransport {
   uint32_t lp_mcu_woken_ms_{0};  // End of the last wake pulse
   uint32_t lp_mcu_heard_ms_{0};  // Last valid frame from the MCU
   uint32_t lp_write_sent_ms_{0};
-  std::bitset<256> lp_unreported_writes_;  // Given up REPORT_TIMEOUT_MS after the last write was sent
+  std::bitset<256> lp_unreported_writes_;  // Given up REPORT_TIMEOUT_MS after the last write was sent, once in sync
   enum class ProductProbe : uint8_t { PRODUCT_PROBE_NONE, PRODUCT_PROBE_QUEUED, PRODUCT_PROBE_DIRECT };
   ProductProbe lp_probe_pending_{ProductProbe::PRODUCT_PROBE_NONE};  // A product query waiting for the wake pulse
   uint8_t lp_product_retries_{0};                                    // Fast CMD01 retries left before the slow ones

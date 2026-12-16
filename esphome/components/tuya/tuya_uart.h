@@ -68,6 +68,8 @@ struct TuyaCommand {
 
 // Size of the datapoint entry at the start of a report, 0 for one that parse_datapoints_ stops at
 size_t report_entry_size(const uint8_t *buffer, size_t len);
+// Whether parse_datapoints_ publishes the datapoint from this report
+bool report_has_datapoint(const uint8_t *buffer, size_t len, uint8_t id);
 
 #ifdef USE_TUYA_MCU_WATCHDOG
 namespace testing {
