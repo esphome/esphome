@@ -11,6 +11,7 @@ from esphome.components.esp32 import (
     add_idf_sdkconfig_option,
     const,
     get_esp32_variant,
+    idf_version,
     only_on_variant,
     request_wifi,
     require_idf_version,
@@ -1114,6 +1115,10 @@ async def to_code(config):
         set_idf_sdkconfig_default(
             "CONFIG_ESP_WIFI_ENABLE_SAE_PK", config[CONF_ENABLE_SAE_PK]
         )
+        if idf_version() >= cv.Version(6, 0, 0):
+            # A station in WPA3 compatible mode is refused by an access point that only
+            # has an RSNE Override 2 element. ESP-IDF 5 has no such mode.
+            set_idf_sdkconfig_default("CONFIG_ESP_WIFI_WPA3_COMPATIBLE_SUPPORT", False)
         cg.add_optional(var.set_band_mode, config.get(CONF_BAND_MODE))
 
     if config.get(CONF_USE_PSRAM):
