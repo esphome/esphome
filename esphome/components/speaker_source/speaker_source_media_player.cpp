@@ -298,7 +298,9 @@ void SpeakerSourceMediaPlayer::loop() {
       // Announcement source is idle, fall through to media pipeline
       this->state = this->get_source_state_(media_ps.active_source, media_playlist_active, old_state);
     }
-  } else if (announcement_playlist_active && old_state == media_player::MEDIA_PLAYER_STATE_ANNOUNCING) {
+  } else if (old_state == media_player::MEDIA_PLAYER_STATE_ANNOUNCING &&
+             (announcement_playlist_active || !ann_ps.speaker_played_out())) {
+    // Between playlist items, and while the speaker still plays the buffered end of the announcement
     this->state = media_player::MEDIA_PLAYER_STATE_ANNOUNCING;
   } else {
     // No active announcement, check media pipeline

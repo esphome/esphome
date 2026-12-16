@@ -64,10 +64,11 @@ class FakeSpeaker : public speaker::Speaker {
       this->state_ = speaker::STATE_IDLE;
     }
   }
-  bool has_buffered_data() const override { return false; }
+  bool has_buffered_data() const override { return this->buffered; }
 
   int stops{0};
   bool supports_idle{false};
+  bool buffered{false};
 };
 
 class SpeakerSourceStop : public ::testing::Test {
@@ -276,6 +277,22 @@ TEST_F(SpeakerSourceAnnouncement, VolumeReturnsWhenTheAnnouncementSpeakerGoesIdl
   this->report_announcement(MediaSourceState::IDLE);
   ASSERT_TRUE(this->ann_speaker_.is_played_out());
   EXPECT_FLOAT_EQ(this->ann_speaker_.get_volume(), media_volume);
+}
+
+TEST_F(SpeakerSourceAnnouncement, StateStaysAnnouncingUntilTheSpeakerPlayedOut) {
+  this->announce("http://ann");
+  this->report_announcement(MediaSourceState::PLAYING);
+  this->ann_speaker_.start();
+  ASSERT_EQ(this->player_.state, media_player::MEDIA_PLAYER_STATE_ANNOUNCING);
+
+  // The source is done, but the end of the announcement is still in the speaker's buffer
+  this->ann_speaker_.buffered = true;
+  this->report_announcement(MediaSourceState::IDLE);
+  EXPECT_EQ(this->player_.state, media_player::MEDIA_PLAYER_STATE_ANNOUNCING);
+
+  this->ann_speaker_.buffered = false;
+  this->run_loop();
+  EXPECT_EQ(this->player_.state, media_player::MEDIA_PLAYER_STATE_IDLE);
 }
 
 TEST_F(SpeakerSourceAnnouncement, IdleMediaSpeakerDoesNotCountAsPlaying) {
