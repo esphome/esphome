@@ -11,7 +11,7 @@ from esphome.const import (
 )
 from esphome.types import ConfigType
 
-from . import CONF_LD2450_ID, LD2450Component
+from . import CONF_LD2450_ID, ZONE_KEYS, LD2450Component
 
 CONF_PRESENCE_TIMEOUT = "presence_timeout"
 CONF_X1 = "x1"
@@ -22,7 +22,6 @@ ICON_ARROW_BOTTOM_RIGHT = "mdi:arrow-bottom-right"
 ICON_ARROW_BOTTOM_RIGHT_BOLD_BOX_OUTLINE = "mdi:arrow-bottom-right-bold-box-outline"
 ICON_ARROW_TOP_LEFT = "mdi:arrow-top-left"
 ICON_ARROW_TOP_LEFT_BOLD_BOX_OUTLINE = "mdi:arrow-top-left-bold-box-outline"
-MAX_ZONES = 3
 
 
 CONFIG_SCHEMA = cv.Schema(
@@ -39,8 +38,9 @@ CONFIG_SCHEMA = cv.Schema(
 )
 
 CONFIG_SCHEMA = CONFIG_SCHEMA.extend(
-    {
-        cv.Optional(f"zone_{n + 1}"): cv.Schema(
+    cv.indexed_keys(
+        ZONE_KEYS,
+        cv.Schema(
             {
                 cv.Required(CONF_X1): number.number_schema(
                     number.ApplyNumber,
@@ -71,9 +71,8 @@ CONFIG_SCHEMA = CONFIG_SCHEMA.extend(
                     icon=ICON_ARROW_BOTTOM_RIGHT,
                 ),
             }
-        )
-        for n in range(MAX_ZONES)
-    }
+        ),
+    )
 )
 
 
@@ -82,15 +81,14 @@ async def to_code(config: ConfigType) -> None:
     numbers = number.sub_numbers(config, parent=hub)
     await numbers(
         CONF_PRESENCE_TIMEOUT,
-        hub.set_presence_timeout_number,
         min_value=0,
         max_value=3600,
         step=1,
         apply="set_presence_timeout()",
         publish="before",
     )
-    for zone_num in range(MAX_ZONES):
-        if zone_conf := config.get(f"zone_{zone_num + 1}"):
+    for zone_num, zone in enumerate(ZONE_KEYS):
+        if zone_conf := config.get(zone):
             x1, y1, x2, y2 = [
                 await numbers.create(
                     zone_conf[key],

@@ -1,0 +1,8 @@
+substitutions:
+  name: th66p
+  sda: GPIO4
+  scl: GPIO5
+esp8266:
+  board: huzzah
+packages:
+  common: !include th-common.yaml

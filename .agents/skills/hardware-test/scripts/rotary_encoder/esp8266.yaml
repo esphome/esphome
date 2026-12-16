@@ -1,0 +1,11 @@
+# NodeMCU: jumpers GPIO12 -> GPIO14 (A) and GPIO13 -> GPIO4 (B)
+substitutions:
+  name: re-esp8266
+  pin_a: GPIO14
+  pin_b: GPIO4
+  resolution: "2"
+  restore_mode: RESTORE_DEFAULT_ZERO
+esp8266:
+  board: nodemcuv2
+packages:
+  common: !include common.yaml

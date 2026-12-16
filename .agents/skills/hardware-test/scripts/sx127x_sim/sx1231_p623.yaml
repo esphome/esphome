@@ -1,0 +1,85 @@
+esphome:
+  name: sx1231-rec
+  includes: [spibits.hpp, sxair.hpp, sx1231_sprec.hpp, sx1231_p623.hpp]
+  on_boot:
+    - priority: 1100
+      then:
+        - lambda: |-
+            sxair::install_sx1231(id(bus_a), id(radio_a), &sp::MA, &sp::PA, &sp::RSTA, "A", 4);
+            sxair::install_sx1231(id(bus_b), id(radio_b), &sp::MB, &sp::PB, &sp::RSTB, "B", 22);
+            sp::C.ra = id(radio_a); sp::C.rb = id(radio_b);
+            sp::MA.start(); sp::MB.start();
+    - priority: 300
+      then:
+        - lambda: sxair::late_pins();
+esp32:
+  board: pico32
+  framework:
+    type: esp-idf
+logger:
+  level: DEBUG
+  tx_buffer_size: 1024
+  baud_rate: 460800
+spi:
+  - id: bus_a
+    interface: software
+    clk_pin: {number: GPIO18, allow_other_uses: true}
+    mosi_pin: {number: GPIO23, allow_other_uses: true}
+    miso_pin: {number: GPIO19, allow_other_uses: true}
+  - id: bus_b
+    interface: software
+    clk_pin: {number: GPIO18, allow_other_uses: true}
+    mosi_pin: {number: GPIO23, allow_other_uses: true}
+    miso_pin: {number: GPIO19, allow_other_uses: true}
+sx1231:
+  - id: radio_a
+    spi_id: bus_a
+    cs_pin: {number: GPIO5, allow_other_uses: true}
+    rst_pin: {number: GPIO21, allow_other_uses: true}
+    dio0_pin:
+      number: GPIO4
+      mode: {input: true, pulldown: true}
+    frequency: 917MHz
+    modulation: FSK
+    bitrate: 50000
+    deviation: 25kHz
+    bandwidth: 100_0kHz
+    bitsync: true
+    packet_mode: true
+    sync_value: [0x2D, 0xD4]
+    preamble_size: 4
+    crc_enable: true
+    rx_start: true
+    rx_floor: -100
+    on_packet:
+      then:
+        - lambda: 'p6::seen(0, x.data(), x.size(), rssi, snr);'
+  - id: radio_b
+    spi_id: bus_b
+    cs_pin: {number: GPIO5, allow_other_uses: true}
+    rst_pin: {number: GPIO21, allow_other_uses: true}
+    dio0_pin:
+      number: GPIO22
+      mode: {input: true, pulldown: true}
+    frequency: 917MHz
+    modulation: FSK
+    bitrate: 50000
+    deviation: 25kHz
+    bandwidth: 100_0kHz
+    bitsync: true
+    packet_mode: true
+    sync_value: [0x2D, 0xD4]
+    preamble_size: 4
+    crc_enable: true
+    rx_start: true
+    rx_floor: -100
+    on_packet:
+      then:
+        - lambda: 'p6::seen(1, x.data(), x.size(), rssi, snr);'
+        - logger.log:
+            format: "P6 LOGACTION on_B len=%u rssi=%.1f"
+            args: ['x.size()', 'rssi']
+interval:
+  - interval: 20ms
+    then:
+      - lambda: 'p6::run();'

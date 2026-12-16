@@ -251,7 +251,7 @@ void OnlineImage::loop() {
         // The response has ended, so data left in the buffer can never be completed
         size_t unread = this->download_buffer_.unread();
         if (unread == 0 && this->downloader_->get_bytes_read() > 0) {
-          // A decoder that counts pixels knows the image was cut off; PNG cannot tell, so it passes
+          // A decoder that knows where its image ends can tell it was cut off
           if (this->is_decode_finished() || !this->decoder_knows_end()) {
             this->finish_download_();
             return;
@@ -422,8 +422,10 @@ void OnlineImage::finish_download_() {
     this->last_modified_.clear();
   }
 
-  this->download_finished_callback_.call(false);
+  // Close the connection first, like every other path: an update() started from on_download_finished must not be
+  // cancelled by it, nor leave this connection open
   this->end_connection_();
+  this->download_finished_callback_.call(false);
 }
 
 void OnlineImage::end_connection_() {

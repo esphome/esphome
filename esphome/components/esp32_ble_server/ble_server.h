@@ -114,12 +114,6 @@ class BLEServer final : public Component, public Parented<ESP32BLE> {
     std::function<void(uint16_t)> callback;
   };
 
-  struct ServiceEntry {
-    ESPBTUUID uuid;
-    uint8_t inst_id;
-    BLEService *service;
-  };
-
   void restart_advertising_();
   void request_advertising_();
   void release_advertising_();
@@ -162,7 +156,7 @@ class BLEServer final : public Component, public Parented<ESP32BLE> {
 #endif
   uint8_t client_count_{0};
   uint8_t max_clients_{1};
-  std::vector<ServiceEntry> services_{};
+  std::vector<BLEService *> services_{};
   BLEService *device_information_service_{};
 
   enum State : uint8_t {

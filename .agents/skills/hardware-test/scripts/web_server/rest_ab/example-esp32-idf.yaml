@@ -1,0 +1,30 @@
+substitutions:
+  name: rest-ab-esp32
+esphome:
+  name: ${name}
+esp32:
+  board: esp32dev
+  framework:
+    type: esp-idf
+logger:
+  level: DEBUG
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  power_save_mode: none
+ota:
+  - platform: esphome
+  - platform: http_request
+    id: ota_http
+http_request:
+  verify_ssl: false
+update:
+  - platform: http_request
+    name: "Firmware"
+    ota_id: ota_http
+    source: http://127.0.0.1:9/manifest.json
+    update_interval: 24h
+web_server:
+  version: 3
+packages:
+  ents: !include ents.yaml

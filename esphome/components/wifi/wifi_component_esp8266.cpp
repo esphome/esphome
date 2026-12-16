@@ -270,6 +270,9 @@ bool WiFiComponent::wifi_sta_connect_(const WiFiAP &ap) {
     return false;
 
   this->wifi_disconnect_();
+  // The SDK queues a disconnect event for the attempt or connection that ended. Let it arrive now, before the
+  // reset below, or it arrives after the new attempt starts and fails it.
+  yield();
 
   struct station_config conf{};
   memset(&conf, 0, sizeof(conf));
@@ -384,7 +387,7 @@ bool WiFiComponent::wifi_sta_connect_(const WiFiAP &ap) {
     this->sta_state_ = static_cast<uint8_t>(ESP8266WiFiSTAState::ERROR_FAILED);
     return false;
   }
-  // Reset after, not before: wifi_station_connect() synchronously reports the attempt it replaces as failed
+  // Reset after, not before: the failure of the attempt this one replaces is reported during the yield above
   this->sta_state_ = static_cast<uint8_t>(ESP8266WiFiSTAState::CONNECTING);
   this->error_from_callback_ = false;
 

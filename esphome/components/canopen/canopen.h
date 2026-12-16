@@ -41,8 +41,8 @@ void discard_pending_tx(CO_CANmodule_t *mod, CO_CANtx_t *buf);
 inline NMTState to_nmt_state(CO_NMT_internalState_t state) { return static_cast<NMTState>(state); }
 
 // Other components configure the node in two phases:
-// - Build time (Python codegen): enable_sdo_client(), enable_nmt_master(), request_pdos() and node monitoring
-//   (heartbeat_clients, register_node(heartbeat_timeout=...)). These set defines and build flags.
+// - Build time (Python codegen): enable_sdo_client(), enable_nmt_master(), request_pdos(), enable_sdo_block() and
+//   node monitoring (heartbeat_clients, register_node(heartbeat_timeout=...)). These set defines and build flags.
 // - Before the hub's setup(): OD entries and handlers (get_od(), declared with canopen.request_od()),
 //   configure_tpdo() / configure_rpdo() (declared with canopen.request_pdos()), identity and
 //   device information, from codegen setters or a setup() with priority above the hub's
@@ -291,6 +291,22 @@ class CANopenComponent : public Component {
   bool idle_() const;
   // CO_process() and our node's own processing: per received frame and in loop()
   void process_node_();
+#ifdef CANOPEN_SDO_BLOCK_SIZE
+  // the rest of an upload block, from loop(): while the bus takes the frames and the other local nodes have room, for
+  // at most UPLOAD_BURST_US
+  static constexpr uint32_t UPLOAD_BURST_US = 10000;
+  void send_upload_block_();
+#ifdef USE_CANOPEN_NODE
+  // keeps the time CO_process() spent before a block acknowledgement off the next sub-block's timer (see canopen.cpp)
+  void compensate_sdo_block_timer_(uint32_t pass_start_us);
+  uint32_t sdo_block_timeout_us_{0};    // CANopenNode's sub-block timeout (70% of the SDO server timeout)
+  uint32_t sdo_block_extension_us_{0};  // added to it for the next pass, then taken off the timer
+#endif
+#ifdef USE_CANOPEN_LOCAL_NODES
+  // another local node's queue is at least half full
+  bool local_queues_busy_() const;
+#endif
+#endif
 #ifdef USE_CANOPEN_NODE
   // CANopenNode keeps one NMT command for us until CO_process(), where a received NMT frame or another local command
   // would replace it: our own commands are applied right away (not from inside the processing: there it waits for the

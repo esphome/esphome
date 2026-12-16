@@ -30,3 +30,7 @@ media_player:
 voice_assistant:
   microphone: va_media_microphone
   media_player: va_media_player
+  on_tts_start:
+    - voice_assistant.stop:
+  on_tts_end:
+    - logger.log: Response ended

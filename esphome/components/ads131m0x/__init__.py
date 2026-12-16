@@ -190,7 +190,7 @@ _FINAL_VALIDATE_SPI_PINS = spi.final_validate_device_schema(
 )
 
 
-def _final_validate(config: ConfigType) -> ConfigType:
+def _final_validate(config: ConfigType) -> None:
     _FINAL_VALIDATE_SPI_PINS(config)
     # The sampling task shares the bus with the main loop. Only the hardware SPI driver locks the bus for each
     # transaction; a software bus could interleave this chip's frames with another device's transfer.
@@ -200,7 +200,6 @@ def _final_validate(config: ConfigType) -> ConfigType:
             "ads131m0x needs a hardware SPI bus; set 'interface: hardware' on the spi bus",
             [CONF_SPI_ID],
         )
-    return config
 
 
 FINAL_VALIDATE_SCHEMA = _final_validate
@@ -211,11 +210,8 @@ async def to_code(config: ConfigType) -> None:
 
     cg.add(var.set_num_channels(MODELS[config[CONF_MODEL]]))
 
-    drdy = await cg.gpio_pin_expression(config[CONF_DRDY_PIN])
-    cg.add(var.set_drdy_pin(drdy))
-    if (reset_pin := config.get(CONF_RESET_PIN)) is not None:
-        reset = await cg.gpio_pin_expression(reset_pin)
-        cg.add(var.set_reset_pin(reset))
+    await cg.add_pin(var.set_drdy_pin, config[CONF_DRDY_PIN])
+    await cg.add_pin(var.set_reset_pin, config.get(CONF_RESET_PIN))
 
     clock_hz = config[CONF_CLOCK_FREQUENCY]
     osr_code = _osr_code(clock_hz, config[CONF_SAMPLE_RATE])

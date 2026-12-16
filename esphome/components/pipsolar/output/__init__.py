@@ -5,7 +5,12 @@ import esphome.config_validation as cv
 from esphome.const import CONF_ID, CONF_VALUE
 from esphome.types import ConfigType
 
-from .. import CONF_PIPSOLAR_ID, PIPSOLAR_COMPONENT_SCHEMA, pipsolar_ns
+from .. import (
+    CONF_PIPSOLAR_ID,
+    PIPSOLAR_COMPONENT_SCHEMA,
+    pipsolar_ns,
+    validate_protocol,
+)
 
 DEPENDENCIES = ["pipsolar"]
 
@@ -73,6 +78,8 @@ CONFIG_SCHEMA = PIPSOLAR_COMPONENT_SCHEMA.extend(
         for type, (values, _) in TYPES.items()
     }
 )
+
+FINAL_VALIDATE_SCHEMA = validate_protocol(TYPES)
 
 
 async def to_code(config: ConfigType) -> None:

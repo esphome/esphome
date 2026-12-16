@@ -1,0 +1,12 @@
+# UART transmit path: the CEC line driven by a diode-coupled UART TX (not wired on the SLWF-08)
+uart:
+  - id: uart_bus
+    tx_pin: GPIO2
+    baud_rate: 2083
+    debug:
+      direction: TX
+      dummy_receiver: false
+      after:
+        timeout: 30ms
+hdmi_cec:
+  uart_id: uart_bus
