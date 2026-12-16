@@ -143,12 +143,8 @@ class AutomationLightEffect final : public LightEffect {
   explicit AutomationLightEffect(const char *name) : LightEffect(name) {}
   void set_sequence(RunningTriggerTarget<> sequence) { this->sequence_ = sequence; }
   void stop() override { this->sequence_.stop_action(); }
-  // An all inline sequence never reports running, so it runs again on every apply()
-  void apply() override {
-    if (!this->sequence_.is_action_running()) {
-      this->sequence_.trigger();
-    }
-  }
+  // An all inline sequence is never still running, so it runs again on every apply()
+  void apply() override { this->sequence_.trigger_if_idle(); }
 
   /// Get the current effect index for use in automations.
   /// Useful for automations that need to know which effect is running.
