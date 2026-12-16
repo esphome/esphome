@@ -76,7 +76,7 @@ class ConstValueAction : public Action<const int> {
 
 // Only a target built with checks_running=True can be asked, so forgetting it does not compile
 template<typename T>
-concept ChecksRunning = requires(const T &target) { target.is_action_running(); };
+concept ChecksRunning = requires(const T &target, int x) { target.trigger_if_idle(x); };
 static_assert(!ChecksRunning<TriggerTarget<int>>);
 static_assert(ChecksRunning<RunningTriggerTarget<int>>);
 static_assert(!std::is_convertible_v<TriggerTarget<int>, RunningTriggerTarget<int>>);
@@ -206,31 +206,33 @@ TEST(TriggerTargetTest, AutomationRunsAndStops) {
   hold_automation = nullptr;
 }
 
-TEST(TriggerTargetTest, RunningTargetReportsOnlyAKeptAutomation) {
-  EXPECT_FALSE(RunningTriggerTarget<int>().is_action_running());
+TEST(TriggerTargetTest, TriggerIfIdleSkipsOnlyARunningAutomation) {
+  RunningTriggerTarget<int>().trigger_if_idle(1);  // empty does nothing
 
+  // An inline run is never still running, so it runs every time
   fn_calls = 0;
-  RunningTriggerTarget<int> inline_target(trigger_target_inline_running<trigger_target_call<direct_body, int>, int>);
-  inline_target.trigger(1);
-  EXPECT_FALSE(inline_target.is_action_running());
-  // The question reaches neither adapter, so it runs and stops nothing
-  RunningTriggerTarget<int> stoppable_target(
-      trigger_target_inline_running<trigger_target_stoppable<stoppable_body, int>, int>);
-  EXPECT_FALSE(stoppable_target.is_action_running());
-  EXPECT_EQ(fn_calls, 1);
-  stoppable_target.trigger(2);
+  RunningTriggerTarget<int> inline_target(trigger_target_call<direct_body, int>);
+  inline_target.trigger_if_idle(1);
+  inline_target.trigger_if_idle(2);
   EXPECT_EQ(fn_calls, 2);
+  RunningTriggerTarget<int> stoppable_target(trigger_target_stoppable<stoppable_body, int>);
+  stoppable_target.trigger_if_idle(3);
+  EXPECT_EQ(fn_calls, 3);
 
   HoldAction hold_action;
   Automation<int> automation;
   automation.add_action(&hold_action);
   hold_automation = &automation;
-  RunningTriggerTarget<int> target(trigger_target_automation_running<&hold_automation, int>);
+  RunningTriggerTarget<int> target(trigger_target_automation<&hold_automation, int>);
 
-  target.trigger(5);
-  EXPECT_TRUE(target.is_action_running());
+  target.trigger_if_idle(5);
+  EXPECT_TRUE(automation.is_running());
+  target.trigger_if_idle(6);
+  EXPECT_EQ(hold_action.value, 5);
   target.stop_action();
-  EXPECT_FALSE(target.is_action_running());
+  target.trigger_if_idle(7);
+  EXPECT_EQ(hold_action.value, 7);
+  target.stop_action();
   hold_automation = nullptr;
 }
 

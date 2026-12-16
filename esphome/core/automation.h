@@ -834,11 +834,10 @@ static_assert(std::is_trivially_copyable_v<TriggerOnFalseForwarder>);
 enum class TriggerTargetOp {
   TRIGGER_TARGET_OP_TRIGGER,
   TRIGGER_TARGET_OP_STOP,
-  TRIGGER_TARGET_OP_IS_RUNNING,  // RunningTriggerTarget only; its functions answer it before the adapters
+  TRIGGER_TARGET_OP_TRIGGER_IF_IDLE,  // RunningTriggerTarget only; an inline run treats it as TRIGGER
 };
 
-/// Runs or stops a kept Automation; one copy per argument list, shared by trigger_target_automation() and
-/// trigger_target_automation_running().
+/// Runs or stops a kept Automation; one copy per argument list, which trigger_target_automation() calls.
 /// `x` is not deduced, so Automation<const int> matches.
 template<typename... Ts>
 void trigger_target_run_automation(Automation<Ts...> *automation, TriggerTargetOp op,
@@ -847,6 +846,8 @@ void trigger_target_run_automation(Automation<Ts...> *automation, TriggerTargetO
     automation->stop();
     return;
   }
+  if (op == TriggerTargetOp::TRIGGER_TARGET_OP_TRIGGER_IF_IDLE && automation->is_running())
+    return;
   automation->trigger(*x...);
 }
 
@@ -907,29 +908,16 @@ template<typename R, typename... Ts> class BasicTriggerTarget {
 
 template<typename... Ts> using TriggerTarget = BasicTriggerTarget<void, Ts...>;
 
-/// A RunningTriggerTarget function around an inline adapter; an inline automation never reports running.
-template<auto Adapter, typename... Ts> bool trigger_target_inline_running(TriggerTargetOp op, const Ts *...x) {
-  if (op != TriggerTargetOp::TRIGGER_TARGET_OP_IS_RUNNING)
-    Adapter(op, x...);
-  return false;
-}
-
-/// A RunningTriggerTarget function for a kept Automation; A is the address of its pointer.
-template<auto *A, typename... Ts> bool trigger_target_automation_running(TriggerTargetOp op, const Ts *...x) {
-  if (op == TriggerTargetOp::TRIGGER_TARGET_OP_IS_RUNNING)
-    return (*A)->is_running();
-  trigger_target_run_automation(*A, op, x...);
-  return false;
-}
-
-/// A TriggerTarget the parent may also ask whether it runs, built with checks_running=True.
-template<typename... Ts> class RunningTriggerTarget : public BasicTriggerTarget<bool, Ts...> {
+/// A TriggerTarget that can also run only when idle, built with checks_running=True; an inline run is never still
+/// running, so trigger_if_idle() always runs it.
+template<typename... Ts> class RunningTriggerTarget : public BasicTriggerTarget<void, Ts...> {
  public:
-  using BasicTriggerTarget<bool, Ts...>::BasicTriggerTarget;
+  using BasicTriggerTarget<void, Ts...>::BasicTriggerTarget;
 
-  bool is_action_running() const {
-    return this->fn_ != nullptr &&
-           this->fn_(TriggerTargetOp::TRIGGER_TARGET_OP_IS_RUNNING, static_cast<const Ts *>(nullptr)...);
+  /// Runs the automation unless a kept Automation is still running from an earlier trigger.
+  void trigger_if_idle(const Ts &...x) const {
+    if (this->fn_ != nullptr)
+      this->fn_(TriggerTargetOp::TRIGGER_TARGET_OP_TRIGGER_IF_IDLE, &x...);
   }
 };
 
