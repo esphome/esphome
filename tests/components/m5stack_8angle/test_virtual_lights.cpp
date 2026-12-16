@@ -85,11 +85,13 @@ TEST(VirtualLights, TransactionsSwitchPriorityAndRecovery) {
     EXPECT_TRUE(state.remote_values.is_on());
     EXPECT_FLOAT_EQ(state.remote_values.get_brightness(), 1.0f);
   }
+  uint8_t expected_percent = 0;
   for (int adc : {4095, 3071, 2048, 1024, 0}) {
     raw(3, adc);
     run();
-    EXPECT_NEAR(states[3].remote_values.get_brightness(), (100 - (adc * 100 + 2047) / 4095) / 100.0f, 0.001f);
-    EXPECT_EQ(states[3].remote_values.is_on(), adc != 4095);
+    EXPECT_NEAR(states[3].remote_values.get_brightness(), expected_percent / 100.0f, 0.001f);
+    EXPECT_EQ(states[3].remote_values.is_on(), expected_percent != 0);
+    expected_percent += 25;
   }
   // A remote brightness survives unchanged physical input.
   auto call = states[3].make_call();
