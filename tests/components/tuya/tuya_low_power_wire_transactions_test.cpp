@@ -1,6 +1,6 @@
 #include <gtest/gtest.h>
 #include <cstdint>
-#include "esphome/components/tuya/tuya_low_power_wire_transactions.h"
+#include "esphome/components/tuya/tuya_low_power.h"
 
 namespace esphome::tuya::testing {
 

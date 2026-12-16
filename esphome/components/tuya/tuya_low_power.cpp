@@ -121,8 +121,7 @@ void TuyaLowPowerUART::poll_low_power_v3_status_() {
     return;
   this->lp_v3_last_poll_ms_ = now;
   ESP_LOGV(LP_TAG, "Polling MCU status with CMD08");
-  // Queued, so a sleeping MCU is woken first
-  this->send_empty_command_(static_cast<TuyaCommandType>(0x08));
+  this->send_empty_command_(static_cast<TuyaCommandType>(0x08));  // Queued, so a sleeping MCU is woken first
 }
 
 void TuyaLowPowerUART::handle_command(uint8_t command, uint8_t version, const uint8_t *buffer, size_t len) {
@@ -148,8 +147,7 @@ void TuyaLowPowerUART::handle_command(uint8_t command, uint8_t version, const ui
   const bool answered = this->lp_wire_.complete(command, buffer, len, this->lp_v3_);
   if (answered)
     this->expected_response_.reset();
-  // A CMD02 nobody asked for must not advance the version-3 working-mode handshake
-  if (command == 0x02 && !answered)
+  if (command == 0x02 && !answered)  // A CMD02 nobody asked for must not advance the version-3 working-mode handshake
     return;
   this->handle_low_power_command_(command, version, buffer, len);
   // During a recovery a frame shows that the MCU is awake: ask for the product info now, not at the next retry.
@@ -340,8 +338,7 @@ void TuyaLowPowerUART::process_command_queue() {
 
 // Sends one frame right away, outside the queue: ACKs and time replies must not wait behind a write.
 void TuyaLowPowerUART::send_low_power_direct_(uint8_t command, const uint8_t *data, size_t len) {
-  // A partial frame kept by an idle flush must not merge into the reply
-  this->reader_.drop_kept();
+  this->reader_.drop_kept();  // A partial frame kept by an idle flush must not merge into the reply
   this->send_frame_(static_cast<TuyaCommandType>(command), data, len);
 }
 
@@ -380,8 +377,7 @@ void TuyaLowPowerUART::send_low_power_network_() {
 }
 
 void TuyaLowPowerUART::send_low_power_time_(uint8_t command) {
-  // Local calendar time (version 0: CMD06, version 3: CMD1C).
-  std::array<uint8_t, 8> payload{};
+  std::array<uint8_t, 8> payload{};  // Local calendar time (version 0: CMD06, version 3: CMD1C).
 #ifdef USE_TIME
   if (this->time_id_ != nullptr) {
     const auto now = this->time_id_->now();
@@ -411,8 +407,7 @@ void TuyaLowPowerUART::dump_config() {
   Tuya::dump_config();
 }
 
-// Also logged again once the MCU's state is known
-void TuyaLowPowerUART::dump_mcu_config_() {
+void TuyaLowPowerUART::dump_mcu_config_() {  // Also logged again once the MCU's state is known
   ESP_LOGCONFIG(TAG, "Tuya:\n"
                      "  Protocol: low_power");
   LOG_PIN("  MCU Wake Pin: ", this->mcu_wake_pin_);

@@ -8,8 +8,6 @@
 #include <initializer_list>
 
 #include "tuya_low_power.h"
-#include "tuya_low_power_product.h"
-#include "tuya_low_power_wire_transactions.h"
 #include "tuya_uart.h"
 
 namespace esphome::tuya {

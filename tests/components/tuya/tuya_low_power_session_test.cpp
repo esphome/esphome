@@ -3,7 +3,6 @@
 #include <cstring>
 #include <string>
 #include "esphome/components/tuya/tuya_low_power.h"
-#include "esphome/components/tuya/tuya_low_power_product.h"
 
 namespace esphome::tuya::testing {
 
