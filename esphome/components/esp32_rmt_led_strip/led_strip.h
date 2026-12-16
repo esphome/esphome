@@ -11,11 +11,11 @@
 
 #include <driver/gpio.h>
 #include <esp_err.h>
-#include <esp_idf_version.h>
 #include <driver/rmt_tx.h>
 
 namespace esphome::esp32_rmt_led_strip {
 
+// A copy of the color data
 struct LedParams {
   rmt_symbol_word_t bit0;
   rmt_symbol_word_t bit1;
@@ -25,6 +25,7 @@ struct LedParams {
 class ESP32RMTLEDStripLightOutput final : public light::AddressableLight {
  public:
   void setup() override;
+  void loop() override;
   void write_state(light::LightState *state) override;
   float get_setup_priority() const override;
 
@@ -38,7 +39,9 @@ class ESP32RMTLEDStripLightOutput final : public light::AddressableLight {
     this->internal_accessor_.channel_colors = channel_colors;
   }
   void set_use_dma(bool use_dma) { this->use_dma_ = use_dma; }
-  void set_use_psram(bool use_psram) { this->use_psram_ = use_psram; }
+  /// Buffers from cg.static_buffer(..., psram=...), nullptr if a PSRAM allocation failed. Call after
+  /// set_num_leds() and set_channel_colors().
+  void set_buffers(uint8_t *led_data, uint8_t *rmt_buf);
 
   /// Set a maximum refresh rate in µs as some lights do not like being updated too often.
   void set_max_refresh_rate(uint32_t interval_us) { this->max_refresh_rate_ = interval_us; }
@@ -59,16 +62,13 @@ class ESP32RMTLEDStripLightOutput final : public light::AddressableLight {
   uint16_t num_leds_;
   uint8_t pin_;
   bool use_dma_{false};
-  bool use_psram_{false};
   bool invert_out_{false};
+  // An enabled channel holds a power management lock, so it is disabled while the strip is idle
+  bool channel_enabled_{false};
   light::CorrectedBufferColorAccessor internal_accessor_{nullptr, nullptr, {0, 1, 2}, &this->correction_};
   rmt_channel_handle_t channel_{nullptr};
   rmt_encoder_handle_t encoder_{nullptr};
-#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 3, 0)
   uint8_t *rmt_buf_{nullptr};
-#else
-  rmt_symbol_word_t *rmt_buf_{nullptr};
-#endif
   LedParams params_;
   uint32_t rmt_symbols_{48};
   uint32_t last_refresh_{0};

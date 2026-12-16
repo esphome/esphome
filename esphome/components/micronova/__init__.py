@@ -4,7 +4,7 @@ from esphome import pins
 import esphome.codegen as cg
 from esphome.components import uart
 import esphome.config_validation as cv
-from esphome.core import CORE, coroutine_with_priority
+from esphome.core import CORE, core_data_accessor, coroutine_with_priority
 from esphome.coroutine import CoroPriority
 from esphome.cpp_generator import MockObj
 from esphome.types import ConfigType
@@ -24,13 +24,10 @@ class MicronovaData:
     has_writer: bool = False
 
 
-def _get_data() -> MicronovaData:
-    if DOMAIN not in CORE.data:
-        CORE.data[DOMAIN] = MicronovaData()
-    return CORE.data[DOMAIN]
+_get_data = core_data_accessor(DOMAIN, MicronovaData)
 
 
-CONF_MICRONOVA_ID = f"{DOMAIN}_id"
+CONF_MICRONOVA_ID = "micronova_id"
 CONF_ENABLE_RX_PIN = "enable_rx_pin"
 CONF_MEMORY_LOCATION = "memory_location"
 CONF_MEMORY_ADDRESS = "memory_address"

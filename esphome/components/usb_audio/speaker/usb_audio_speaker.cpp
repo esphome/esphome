@@ -86,7 +86,10 @@ void USBAudioSpeaker::loop() {
   }
 
   if (commands & COMMAND_FINISH) {
-    if (this->state_ == speaker::STATE_RUNNING) {
+    if (this->is_played_out()) {
+      // Nothing left to pad or wait for.
+      this->stop_();
+    } else if (this->is_running()) {
       this->begin_finishing_();
     } else if (this->state_ == speaker::STATE_STARTING) {
       // The stream is still starting; on_stream_state() finishes it once it runs.
@@ -107,7 +110,20 @@ void USBAudioSpeaker::loop() {
       this->stop_();
     }
   }
-  if (!this->finishing_ && !this->flush_tail_() && !settling) {
+  if (this->is_running()) {
+    // A finishing speaker stops instead of going idle.
+    const speaker::State next =
+        (this->finishing_ || this->has_unplayed_audio()) ? speaker::STATE_RUNNING : speaker::STATE_IDLE;
+    if (next != this->state_) {
+      ESP_LOGV(TAG, "%s", next == speaker::STATE_IDLE ? LOG_STR_LITERAL("Idle") : LOG_STR_LITERAL("Playing"));
+      this->state_ = next;
+    }
+  }
+  // Once the caller's audio has left the ring, the loop watches the last transfers play so the speaker can go idle.
+  // Before that, the take that empties the ring queues a report, which wakes it.
+  const bool playing_out = this->state_ == speaker::STATE_RUNNING && this->writes_in_flight_ == 0 &&
+                           this->ring_bytes_ <= this->ring_padding_;
+  if (!this->finishing_ && !this->flush_tail_() && !settling && !playing_out) {
     this->disable_loop();
   }
 }
@@ -137,7 +153,7 @@ uint32_t USBAudioSpeaker::next_transfer_bytes_(uint32_t &accum) const {
 uint32_t USBAudioSpeaker::audio_tail_bytes_() {
   // No transfer is larger than transfer_bytes_, so a full transfer in the ring rules a tail out without the lock.
   const uint32_t ring = this->ring_bytes_;
-  if (this->state_ != speaker::STATE_RUNNING || ring >= this->transfer_bytes_ || ring <= this->ring_padding_) {
+  if (!this->is_running() || ring >= this->transfer_bytes_ || ring <= this->ring_padding_) {
     return 0;
   }
   portENTER_CRITICAL(&this->taken_lock_);
@@ -153,7 +169,7 @@ uint32_t USBAudioSpeaker::audio_tail_bytes_() {
 bool USBAudioSpeaker::settle_stale_count_() {
   // Relaxed outside the lock: a stale read only delays the check under it, and play() wakes loop() after counting.
   constexpr auto relaxed = std::memory_order_relaxed;
-  if (this->state_ != speaker::STATE_RUNNING || this->ring_bytes_.load(relaxed) == 0) {
+  if (!this->is_running() || this->ring_bytes_.load(relaxed) == 0) {
     return false;
   }
   if (this->bus_busy_<relaxed>()) {
@@ -189,17 +205,31 @@ bool USBAudioSpeaker::settle_stale_count_() {
 // reported; a caller that stops mid-transfer (the mixer at the end of a stream) would otherwise wait for them forever.
 // Returns true while a tail is still pending, so loop() keeps running.
 bool USBAudioSpeaker::flush_tail_() {
+  // After a drain no more audio is coming, so the tail is padded behind the transfers in flight, without a gap.
+  const auto tail_waits = [this]() { return this->within_in_flight_(this->last_taken_us_) && !this->drain_requested_; };
+  // Padding behind transfers in flight waits for the driver to take it. Writes stay held until then, so the padding
+  // stays at the end of the ring; with no take for the in-flight time, nothing will take it.
+  const auto padding_waits = [this]() {
+    return this->ring_padding_ != 0 && this->within_in_flight_(this->last_taken_us_);
+  };
+  if (this->flushing_ && this->pad_remaining_ == 0) {
+    if (padding_waits()) {
+      return true;
+    }
+    this->flushing_ = false;
+  }
   if (this->audio_tail_bytes_() == 0) {
     return false;
-  }
-  if (this->within_in_flight_(this->last_taken_us_)) {
-    return true;
   }
   // Padding must sit at the end of the ring, so no caller write may interleave with it: the flag is raised before the
   // in-flight count is read and play_internal_() reads it after raising the count, so one side always sees the other.
   if (!this->flushing_) {
+    if (tail_waits()) {
+      return true;
+    }
     this->flushing_ = true;
-    if (this->writes_in_flight_ > 0) {
+    // Checked again with writes held: a write that finished meanwhile cancelled the drain.
+    if (this->writes_in_flight_ > 0 || tail_waits()) {
       this->flushing_ = false;
       return true;
     }
@@ -207,10 +237,10 @@ bool USBAudioSpeaker::flush_tail_() {
   }
   // A busy driver can cut the padding short; the hold stays until the rest is written on a later pass.
   this->pad_with_silence_();
-  if (this->pad_remaining_ > 0) {
+  if (this->pad_remaining_ > 0 || padding_waits()) {
     return true;
   }
-  // The ring now holds exactly the next transfer (or nothing, if the driver took it meanwhile): no tail is left.
+  // The driver took the padded transfer: no tail is left.
   this->flushing_ = false;
   return false;
 }
@@ -232,7 +262,7 @@ bool USBAudioSpeaker::update_commands_(uint8_t set, uint8_t clear, uint8_t unles
 }
 
 void USBAudioSpeaker::start() {
-  if (this->state_ == speaker::STATE_STARTING || this->state_ == speaker::STATE_RUNNING) {
+  if (this->state_ == speaker::STATE_STARTING || this->is_running()) {
     return;
   }
   this->request_(COMMAND_START, COMMAND_STOP);
@@ -241,6 +271,11 @@ void USBAudioSpeaker::start() {
 void USBAudioSpeaker::stop() { this->request_(COMMAND_STOP, COMMAND_START | COMMAND_FINISH); }
 
 void USBAudioSpeaker::finish() { this->request_(COMMAND_FINISH, 0); }
+
+void USBAudioSpeaker::drain() {
+  this->drain_requested_ = true;
+  this->enable_loop_soon_any_context();
+}
 
 void USBAudioSpeaker::begin_finishing_() {
   if (this->finishing_) {
@@ -288,6 +323,8 @@ void USBAudioSpeaker::on_stream_state(StreamEvent event) {
         this->finish_after_start_ = false;
         this->begin_finishing_();
       }
+      // loop() moves to idle if nothing is written.
+      this->enable_loop();
     }
     return;
   }
@@ -324,7 +361,7 @@ size_t USBAudioSpeaker::play_internal_(const uint8_t *data, size_t length, uint3
   }
   this->format_mismatch_ = false;
 
-  if (this->state_ != speaker::STATE_RUNNING) {
+  if (!this->is_running()) {
     this->start();
     // Wait out the budget so a pipeline task retrying play() does not spin.
     if (budget_ms > 0) {
@@ -335,6 +372,9 @@ size_t USBAudioSpeaker::play_internal_(const uint8_t *data, size_t length, uint3
 
   // Counted before the hub's handle is read, so the hub never closes the device under this call.
   this->writes_in_flight_.fetch_add(1);
+  // This audio cancels an earlier drain, so its tail waits for the bus to run dry again. Cleared after the in-flight
+  // count rises, so a drain loop() already saw is checked again; a drain() during this write comes after this audio.
+  this->drain_requested_ = false;
 
   // Runs on the caller's task, so the cached loop time does not apply.
   const uint32_t start_ms = millis();
@@ -375,8 +415,8 @@ size_t USBAudioSpeaker::play_internal_(const uint8_t *data, size_t length, uint3
     }
   }
   this->writes_in_flight_.fetch_sub(1);
-  // For settle_stale_count_() and the tail flush; a write that stored nothing changed neither.
-  if (written != 0 && this->ring_bytes_ != 0) {
+  // For settle_stale_count_(), the tail flush and leaving idle; a write that stored nothing changed none of them.
+  if (written != 0 && (this->ring_bytes_ != 0 || this->state_ == speaker::STATE_IDLE)) {
     this->enable_loop_soon_any_context();
   }
   return written;
@@ -426,7 +466,7 @@ void USBAudioSpeaker::count_(uint32_t length, bool padding) {
 }
 
 void USBAudioSpeaker::pad_with_silence_() {
-  if (this->state_ != speaker::STATE_RUNNING) {
+  if (!this->is_running()) {
     this->pad_remaining_ = 0;
     return;
   }
@@ -520,11 +560,25 @@ bool USBAudioSpeaker::within_in_flight_(uint32_t since_us) const { return micros
 bool USBAudioSpeaker::has_buffered_data_() const {
   // The driver still holds a whole transfer to take, or one it took has not finished playing. Less than a transfer
   // stays in the ring buffer until the next write.
-  return this->state_ == speaker::STATE_RUNNING &&
+  return this->is_running() &&
          (this->ring_bytes_ >= this->transfer_bytes_ || this->within_in_flight_(this->last_taken_us_));
 }
 
 bool USBAudioSpeaker::has_buffered_data() const { return this->has_buffered_data_(); }
+
+bool USBAudioSpeaker::has_unplayed_audio() const {
+  // A write in flight may have stored audio it has not counted yet. Read before the counts: a write counts its bytes
+  // before its in-flight count drops.
+  if (this->writes_in_flight_ != 0) {
+    return true;
+  }
+  // Unlike has_buffered_data_(), counts a tail shorter than a transfer. Under the lock, a transfer is either still
+  // counted in the ring or its finish time is in, and padding never shows in one count without the other.
+  portENTER_CRITICAL(&this->taken_lock_);
+  const bool unplayed = this->ring_bytes_ > this->ring_padding_ || esp_timer_get_time() < this->last_finish_us_;
+  portEXIT_CRITICAL(&this->taken_lock_);
+  return unplayed;
+}
 
 // The hub's worker sends volume and mute to the device.
 void USBAudioSpeaker::set_volume(float volume) {

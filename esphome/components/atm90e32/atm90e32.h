@@ -52,7 +52,7 @@ class ATM90E32Component final : public PollingComponent,
   static const uint8_t PHASEB = 1;
   static const uint8_t PHASEC = 2;
   const char *phase_labels[3] = {"A", "B", "C"};
-  // these registers are not sucessive, so we can't just do 'base + phase'
+  // these registers are not successive, so we can't just do 'base + phase'
   const uint16_t voltage_gain_registers[3] = {ATM90E32_REGISTER_UGAINA, ATM90E32_REGISTER_UGAINB,
                                               ATM90E32_REGISTER_UGAINC};
   const uint16_t current_gain_registers[3] = {ATM90E32_REGISTER_IGAINA, ATM90E32_REGISTER_IGAINB,
@@ -172,6 +172,11 @@ class ATM90E32Component final : public PollingComponent,
 
  protected:
   friend class ATM90E32ThresholdRegisters;
+#ifdef USE_TEXT_SENSOR
+  void check_status_(bool check_phase, bool check_frequency);
+  void publish_phase_status_(uint16_t state0, uint16_t state1);
+  void publish_freq_status_(uint16_t state1);
+#endif
 #ifdef USE_NUMBER
   number::Number *ref_voltages_[3]{nullptr, nullptr, nullptr};
   number::Number *ref_currents_[3]{nullptr, nullptr, nullptr};

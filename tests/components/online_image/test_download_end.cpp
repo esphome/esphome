@@ -613,6 +613,31 @@ TEST_F(OnlineImageDownloadEnd, CompleteImageIsCached) {
   EXPECT_TRUE(this->http_.sent_header("if-modified-since"));
 }
 
+// on_download_finished runs once the connection is closed, so an update() started from it downloads the image
+// instead of being cancelled when the download that called it ends.
+TEST_F(OnlineImageDownloadEnd, UpdateFromFinishedCallbackDownloads) {
+  std::vector<uint8_t> bmp = make_bmp();
+  auto first = std::make_shared<FakeContainer>(bmp, bmp.size(), false);
+  auto second = std::make_shared<FakeContainer>(bmp, bmp.size(), false);
+  auto image = this->make_image_(runtime_image::BMP);
+  OnlineImage *img = image.get();
+  int calls = 0;
+  image->add_on_finished_callback([this, img, &second, &calls](bool) {
+    if (calls++ == 0) {
+      this->http_.next = second;
+      img->update();
+    }
+  });
+  this->start_(*image, first);
+
+  for (int i = 0; i < 8 && this->finished_ + this->errors_ < 2; i++)
+    image->loop();
+  EXPECT_EQ(this->finished_, 2);
+  EXPECT_EQ(this->errors_, 0);
+  EXPECT_EQ(this->http_.next, nullptr);
+  EXPECT_EQ(second->get_bytes_read(), bmp.size());
+}
+
 // ESP-IDF keeps returning 0 after the server closes the connection early.
 TEST_F(OnlineImageDownloadEnd, NoDataForTimeoutReportsError) {
   this->http_.set_timeout(100);

@@ -29,6 +29,7 @@ from esphome.const import (
 )
 from esphome.core import CORE, EsphomeError
 from esphome.espidf import toolchain
+from esphome.util import RedirectText
 
 
 def test_get_framework_source_override_no_config():
@@ -826,6 +827,55 @@ def test_warn_if_app_archive_mapped_warns(
     assert "maps the app archive" in caplog.text
 
 
+@pytest.mark.parametrize("quote", ['"', ""])
+def test_warn_if_app_archive_mapped_fragments_list_file(
+    setup_core: Path, tmp_path: Path, caplog: pytest.LogCaptureFixture, quote: str
+) -> None:
+    """Newer ESP-IDF names the fragments in a file, one path per line."""
+    _setup_build(setup_core)
+    frag = tmp_path / "linker.lf"
+    frag.write_text("[mapping:evil]\narchive: libsrc.a\nentries:\n")
+    build_dir = CORE.relative_build_path("build")
+    build_dir.mkdir(parents=True, exist_ok=True)
+    fragments_file = tmp_path / "ldgen_fragments"
+    fragments_file.write_text(f"{tmp_path / 'other.lf'}\n{frag}")
+    (build_dir / "build.ninja").write_text(
+        "  COMMAND = python ldgen.py --fragments-list-file "
+        f"{quote}{fragments_file}{quote} --input x\n"
+    )
+    toolchain._warn_if_app_archive_mapped()
+    assert "maps the app archive" in caplog.text
+
+
+def test_warn_if_app_archive_mapped_strict_unreadable_fragments_list_file(
+    setup_core: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Under strict, a fragments file that cannot be read fails the check."""
+    monkeypatch.setenv("ESPHOME_LDGEN_STRICT", "1")
+    _setup_build(setup_core)
+    build_dir = CORE.relative_build_path("build")
+    build_dir.mkdir(parents=True, exist_ok=True)
+    (build_dir / "build.ninja").write_text(
+        f"  COMMAND = python ldgen.py --fragments-list-file {tmp_path / 'gone'}\n"
+    )
+    with pytest.raises(EsphomeError, match="could not read"):
+        toolchain._warn_if_app_archive_mapped()
+
+
+def test_warn_if_app_archive_mapped_unreadable_fragments_list_file(
+    setup_core: Path, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A fragments file that cannot be read is a quiet no-op."""
+    _setup_build(setup_core)
+    build_dir = CORE.relative_build_path("build")
+    build_dir.mkdir(parents=True, exist_ok=True)
+    (build_dir / "build.ninja").write_text(
+        f"  COMMAND = python ldgen.py --fragments-list-file {tmp_path / 'gone'}\n"
+    )
+    toolchain._warn_if_app_archive_mapped()
+    assert "maps the app archive" not in caplog.text
+
+
 def test_warn_if_app_archive_mapped_scans_past_unreadable(
     setup_core: Path, tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -1074,6 +1124,7 @@ def test_run_reconfigure_cmake_argv_matches_idf_py(setup_core: Path) -> None:
     assert kwargs["cwd"].is_dir()
     assert kwargs["env"]["CLICOLOR_FORCE"] == "1"
     assert kwargs["filter_lines"] is toolchain.FILTER_IDF_LINES
+    assert kwargs["filter_blocks"] is toolchain.FILTER_IDF_BLOCKS
 
 
 @pytest.mark.parametrize(("ccache", "expected"), [("1", "True"), ("0", "False")])
@@ -1116,6 +1167,7 @@ def test_run_reconfigure_without_sdkconfig_or_filter(setup_core: Path) -> None:
     assert cmd[-3] == "-DCCACHE_ENABLE=0"
     assert cmd[-2] == "-DESPHOME_SKIP_BOOTLOADER=0"
     assert mock_run.call_args.kwargs["filter_lines"] is None
+    assert mock_run.call_args.kwargs["filter_blocks"] is None
 
 
 def test_run_reconfigure_failure_removes_cmakecache(
@@ -1242,6 +1294,7 @@ def test_run_ninja_matches_idf_py_run_target(setup_core: Path) -> None:
     assert kwargs["env"]["A"] == "b"
     # -v shows every line as it comes, as idf.py does
     assert kwargs["filter_lines"] is None
+    assert kwargs["filter_blocks"] is None
     assert kwargs["progress"] is False
 
 
@@ -1263,6 +1316,7 @@ def test_run_ninja_filters_and_reports_failure(
     mock_hints.assert_called_once_with(log_path)
     assert mock_run.call_args.args[0] == ["/tools/ninja", "all", "size"]
     assert mock_run.call_args.kwargs["filter_lines"] is toolchain.FILTER_IDF_LINES
+    assert mock_run.call_args.kwargs["filter_blocks"] is toolchain.FILTER_IDF_BLOCKS
     assert mock_run.call_args.kwargs["progress"] is True
     assert "ninja all size failed with exit code 1" in caplog.text
 
@@ -1826,3 +1880,24 @@ def test_run_compile_cleans_foreign_target_tree_first(setup_core: Path) -> None:
         assert toolchain.run_compile({CONF_ESPHOME: {}}, verbose=False) == 0
 
     assert calls == ["clean", "check"]
+
+
+@pytest.mark.parametrize(
+    ("line", "filtered"),
+    [
+        (
+            (
+                "NOTE: /root/.cache/esphome/idf/frameworks/6.1.1/components/bootloader/"
+                "Kconfig.projbuild:383: Deprecation notice: hex literal '0' without '0x' "
+                "prefix detected. In the next major version, hex literals will be required "
+                "to have a '0x' prefix."
+            ),
+            True,
+        ),
+        ("NOTE: something else from the build", False),
+    ],
+)
+def test_filter_idf_lines_kconfig_hex_notice(line: str, filtered: bool) -> None:
+    """IDF's Kconfig hex prefix deprecation notes are hidden, other notes are not."""
+    redirect = RedirectText(MagicMock(), filter_lines=toolchain.FILTER_IDF_LINES)
+    assert redirect._is_filtered(line) is filtered

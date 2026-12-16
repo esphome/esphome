@@ -32,6 +32,8 @@ from .. import (
     CONF_STEREO,
     CONF_USE_APLL,
     I2SAudioOut,
+    add_speaker_dma_defines,
+    bus_is_shared,
     i2s_audio_component_schema,
     i2s_audio_ns,
     register_i2s_audio_component,
@@ -281,8 +283,13 @@ async def to_code(config: ConfigType) -> None:
             fmt = I2SCommFmt.PCM
         cg.add(var.set_i2s_comm_fmt(fmt))
 
+    add_speaker_dma_defines()
+
     if config[CONF_TIMEOUT] != CONF_NEVER:
         cg.add(var.set_timeout(config[CONF_TIMEOUT]))
+    elif not bus_is_shared(config[CONF_I2S_AUDIO_ID]):
+        # Stays running between streams unless the bus is shared
+        cg.add(var.set_drain_keeps_running(True))
     cg.add(var.set_buffer_duration(config[CONF_BUFFER_DURATION]))
     if config[CONF_KEEP_ALIVE]:
         cg.add(var.set_keep_alive(True))

@@ -12,6 +12,10 @@
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 
+#if defined(ESPHOME_LOG_HAS_VERY_VERBOSE) && defined(USE_LOGGER)
+#include "esphome/components/logger/logger.h"
+#endif
+
 #include <cstring>
 
 namespace esphome::ble_device_base {
@@ -26,21 +30,21 @@ static constexpr size_t BLE_ADV_MAX_LOG_BYTES = 62;
 // ESPBTUUID
 // ---------------------------------------------------------------------------
 
-ESPBTUUID ESPBTUUID::from_uint16(uint16_t uuid) {
+ESPBTUUID ESPBTUUID::from_uint16_runtime(uint16_t uuid) {
   ESPBTUUID ret;
   ret.type_ = Type::UUID16;
   ret.uuid_.uuid16 = uuid;
   return ret;
 }
 
-ESPBTUUID ESPBTUUID::from_uint32(uint32_t uuid) {
+ESPBTUUID ESPBTUUID::from_uint32_runtime(uint32_t uuid) {
   ESPBTUUID ret;
   ret.type_ = Type::UUID32;
   ret.uuid_.uuid32 = uuid;
   return ret;
 }
 
-ESPBTUUID ESPBTUUID::from_raw(const uint8_t *data) {
+ESPBTUUID ESPBTUUID::from_raw_runtime(const uint8_t *data) {
   ESPBTUUID ret;
   ret.type_ = Type::UUID128;
   memcpy(ret.uuid_.uuid128, data, 16);
@@ -234,6 +238,14 @@ void ESPBTUUID::to_128bit_(uint8_t out[16]) const {
     out[12 + i] = (value >> (i * 8)) & 0xFF;
 }
 
+const adv_data_t *find_adv_data(const std::vector<ServiceData> &datas, const ESPBTUUID &uuid) {
+  for (const auto &entry : datas) {
+    if (entry.uuid == uuid)
+      return &entry.data;
+  }
+  return nullptr;
+}
+
 bool ESPBTUUID::operator==(const ESPBTUUID &other) const {
   if (this->type_ == other.type_) {
     switch (this->type_) {
@@ -360,6 +372,17 @@ void ESPBTDevice::from_scan_result(const uint8_t *mac, int rssi, uint8_t addr_ty
   this->parse_adv_(data, data_len);
 
 #ifdef ESPHOME_LOG_HAS_VERY_VERBOSE
+  // Runs for every advertisement, so skip the formatting when very verbose is lowered at run time
+#ifdef USE_LOGGER
+  if (logger::global_logger != nullptr && logger::global_logger->get_log_level(TAG) < ESPHOME_LOG_LEVEL_VERY_VERBOSE)
+    return;
+#endif
+  this->dump_parse_result_(data, data_len);
+#endif
+}
+
+#ifdef ESPHOME_LOG_HAS_VERY_VERBOSE
+void ESPBTDevice::dump_parse_result_(const uint8_t *data, uint16_t data_len) const {
   char addr_buf[MAC_ADDRESS_PRETTY_BUFFER_SIZE];
   ESP_LOGVV(TAG,
             "Parse Result:\n"
@@ -406,8 +429,8 @@ void ESPBTDevice::from_scan_result(const uint8_t *mac, int rssi, uint8_t addr_ty
               format_hex_pretty_to(hex_buf, svc_data.data.data(), svc_data.data.size()));
   }
   ESP_LOGVV(TAG, "  Adv data: %s", format_hex_pretty_to(hex_buf, data, data_len));
-#endif  // ESPHOME_LOG_HAS_VERY_VERBOSE
 }
+#endif  // ESPHOME_LOG_HAS_VERY_VERBOSE
 
 // Remove before 2027.2.0
 std::string ESPBTDevice::address_str() const {

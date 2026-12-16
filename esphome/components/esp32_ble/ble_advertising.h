@@ -38,6 +38,7 @@ class BLEAdvertising {
   /// Send from the next loop(): a burst of refreshes becomes one send instead of flooding the Bluetooth task queue.
   void request_start() { this->start_pending_ = true; }
   void cancel_start() { this->start_pending_ = false; }
+  bool is_start_pending() const { return this->start_pending_; }
 
  protected:
   // An element longer than this never fits in a 31 byte packet

@@ -36,6 +36,8 @@ class USBAudioSpeaker : public speaker::Speaker,
   void start() override;
   void stop() override;
   void finish() override;
+  /// @brief Keeps the stream open; the speaker goes idle once the audio has played. Safe from any task.
+  void drain() override;
 
   size_t play(const uint8_t *data, size_t length, TickType_t ticks_to_wait) override;
   size_t play(const uint8_t *data, size_t length) override;
@@ -50,6 +52,8 @@ class USBAudioSpeaker : public speaker::Speaker,
   void on_transfer_taken() override;
 
  protected:
+  bool has_unplayed_audio() const override;
+
   static constexpr uint8_t COMMAND_START = 1 << 0;
   static constexpr uint8_t COMMAND_STOP = 1 << 1;
   static constexpr uint8_t COMMAND_FINISH = 1 << 2;
@@ -108,7 +112,7 @@ class USBAudioSpeaker : public speaker::Speaker,
   std::atomic<uint32_t> last_event_us_{0};
   // on_transfer_taken() runs on the USB driver's task, which must not block, and inside writes, so its state is
   // guarded by a spinlock and the reports it collects are delivered from loop(). Reset while the stream is stopped.
-  portMUX_TYPE taken_lock_ = portMUX_INITIALIZER_UNLOCKED;
+  mutable portMUX_TYPE taken_lock_ = portMUX_INITIALIZER_UNLOCKED;
   uint32_t packet_frac_accum_{0};
   uint32_t unreported_frames_{0};
   uint32_t report_frames_pending_{0};
@@ -124,6 +128,8 @@ class USBAudioSpeaker : public speaker::Speaker,
   std::atomic<uint8_t> writes_in_flight_{0};
   // Set by loop() while it pads a tail; play_internal_() waits instead of writing after the padding.
   std::atomic<bool> flushing_{false};
+  // Set by drain() and cleared by the next write: a tail is padded at once instead of after the bus runs dry.
+  std::atomic<bool> drain_requested_{false};
   // Set while play() rejects audio in a format other than usb_stream_info_, so the error is logged once.
   std::atomic<bool> format_mismatch_{false};
   bool finishing_{false};

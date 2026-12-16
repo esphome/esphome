@@ -19,8 +19,11 @@ from esphome.const import (
 from esphome.cpp_generator import MockObj
 from esphome.types import ConfigType
 
+CONF_FIELD_AGE = "field_age"
+CONF_GEOID_SEPARATION = "geoid_separation"
 CONF_GPS_ID = "gps_id"
 CONF_HDOP = "hdop"
+CONF_MILLISECOND = "millisecond"
 
 ICON_ALTIMETER = "mdi:altimeter"
 ICON_COMPASS = "mdi:compass"
@@ -42,13 +45,27 @@ GPSListener = gps_ns.class_("GPSListener")
 
 MULTI_CONF = True
 
-_request_listener_slot = cg.slot_counter("GPS_LISTENER_COUNT")
+_register_listener = cg.slot_list("GPS_LISTENER_COUNT", "register_listener", DOMAIN)
+
+
+def request_field_age() -> None:
+    """Compile in GPS::get_age(), which costs 4 bytes of RAM per field."""
+    cg.add_define("USE_GPS_FIELD_AGE")
+
+
+def request_millisecond() -> None:
+    """Compile in GPSData::millisecond, parsed from the fraction of the time."""
+    cg.add_define("USE_GPS_MILLISECOND")
+
+
+def request_geoid_separation() -> None:
+    """Compile in GPSData::geoid_separation_e3, parsed from GGA sentences."""
+    cg.add_define("USE_GPS_GEOID_SEPARATION")
 
 
 async def register_listener(hub: MockObj, var: MockObj) -> None:
-    """Register a listener with its GPS and count it for the compile-time list size."""
-    _request_listener_slot(str(hub))
-    cg.add(hub.register_listener(var))
+    """Register a listener with its GPS."""
+    cg.add(_register_listener(hub, var))
 
 
 CONFIG_SCHEMA = cv.All(
@@ -98,6 +115,10 @@ CONFIG_SCHEMA = cv.All(
                 accuracy_decimals=3,
                 state_class=STATE_CLASS_MEASUREMENT,
             ),
+            # For lambdas; components that need these request them
+            cv.Optional(CONF_FIELD_AGE, default=False): cv.boolean,
+            cv.Optional(CONF_MILLISECOND, default=False): cv.boolean,
+            cv.Optional(CONF_GEOID_SEPARATION, default=False): cv.boolean,
         }
     )
     .extend(cv.polling_component_schema("20s"))
@@ -108,6 +129,12 @@ FINAL_VALIDATE_SCHEMA = uart.final_validate_device_schema("gps", require_rx=True
 
 async def to_code(config: ConfigType) -> None:
     var = await uart.new_uart_component(config)
+    if config[CONF_FIELD_AGE]:
+        request_field_age()
+    if config[CONF_MILLISECOND]:
+        request_millisecond()
+    if config[CONF_GEOID_SEPARATION]:
+        request_geoid_separation()
 
     # Pre-create all sensor variables so automations that reference
     # sibling sensors don't deadlock waiting for unregistered IDs.
@@ -128,11 +155,3 @@ async def to_code(config: ConfigType) -> None:
     for sens, conf, setter in sensors:
         await sensor.register_sensor(sens, conf)
         cg.add(getattr(var, setter)(sens))
-
-    # https://platformio.org/lib/show/1655/TinyGPSPlus
-    # Using fork of TinyGPSPlus patched to build on ESP-IDF
-    cg.add_library(
-        "TinyGPSPlus",
-        None,
-        "https://github.com/esphome/TinyGPSPlus.git#v1.1.0",
-    )
