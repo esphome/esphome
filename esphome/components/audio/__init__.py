@@ -8,6 +8,7 @@ from esphome.components.esp32 import (
     add_idf_sdkconfig_option,
     request_http_client,
     require_certificate_bundle,
+    require_idf_version,
 )
 import esphome.config_validation as cv
 from esphome.const import (
@@ -30,9 +31,8 @@ AudioFileType = audio_ns.enum("AudioFileType", is_class=True)
 AUDIO_FILE_TYPE_ENUM = AudioFileType.options("NONE", "WAV", "MP3", "FLAC", "OPUS")
 
 MICRO_DECODER_VERSION = "0.5.1"
-# microDecoder needs ESP-IDF 5.5.4; Arduino 3.3.8 is the first release built on it
-validate_micro_decoder_framework = cv.require_framework_version(
-    esp_idf=cv.Version(5, 5, 4), esp32_arduino=cv.Version(3, 3, 8)
+validate_micro_decoder_framework = require_idf_version(
+    cv.Version(5, 5, 4), "microDecoder"
 )
 MICRO_FLAC_VERSION = "0.3.2"
 
