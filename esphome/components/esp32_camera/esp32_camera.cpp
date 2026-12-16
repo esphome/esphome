@@ -68,6 +68,13 @@ static const char *frame_size_to_str(framesize_t size) {
   }
 }
 
+// Applies an option that was configured; sensors that lack the feature leave the function pointer unset
+template<typename T>
+static void apply_sensor_option(sensor_t *s, int (*setter)(sensor_t *, int), const optional<T> &value) {
+  if (value.has_value() && setter != nullptr)
+    setter(s, (int) *value);
+}
+
 static const char *pixel_format_to_str(pixformat_t format) {
   switch (format) {
     case PIXFORMAT_RGB565:
@@ -171,8 +178,6 @@ void ESP32Camera::dump_config() {
                 "  White Balance Mode: %u",
                 quality, conf.fb_count, this->config_.fb_location == CAMERA_FB_IN_PSRAM ? "PSRAM" : "DRAM", st.contrast,
                 st.brightness, st.saturation, ONOFF(st.vflip), ONOFF(st.hmirror), st.special_effect, st.wb_mode);
-  // ESP_LOGCONFIG(TAG, "  Auto White Balance: %u", st.awb);
-  // ESP_LOGCONFIG(TAG, "  Auto White Balance Gain: %u", st.awb_gain);
   ESP_LOGCONFIG(TAG,
                 "  Auto Exposure Control: %u\n"
                 "  Auto Exposure Control 2: %u\n"
@@ -182,11 +187,17 @@ void ESP32Camera::dump_config() {
                 "  AGC Gain: %u\n"
                 "  Gain Ceiling: %u",
                 st.aec, st.aec2, st.ae_level, st.aec_value, st.agc, st.agc_gain, st.gainceiling);
-  // ESP_LOGCONFIG(TAG, "  BPC: %u", st.bpc);
-  // ESP_LOGCONFIG(TAG, "  WPC: %u", st.wpc);
-  // ESP_LOGCONFIG(TAG, "  RAW_GMA: %u", st.raw_gma);
-  // ESP_LOGCONFIG(TAG, "  Lens Correction: %u", st.lenc);
-  // ESP_LOGCONFIG(TAG, "  DCW: %u", st.dcw);
+  ESP_LOGCONFIG(TAG,
+                "  Auto White Balance: %u\n"
+                "  Auto White Balance Gain: %u\n"
+                "  Sharpness: %d\n"
+                "  Denoise: %d\n"
+                "  Lens Correction: %u\n"
+                "  BPC: %u\n"
+                "  WPC: %u\n"
+                "  DCW: %u\n"
+                "  Raw Gamma: %u",
+                st.awb, st.awb_gain, st.sharpness, st.denoise, st.lenc, st.bpc, st.wpc, st.dcw, st.raw_gma);
   ESP_LOGCONFIG(TAG, "  Test Pattern: %s", YESNO(st.colorbar));
 #ifdef USE_ESP32_CAMERA_WINDOW
   this->dump_window_config_(s);
@@ -539,6 +550,16 @@ void ESP32Camera::update_camera_parameters() {
   s->set_gainceiling(s, (gainceiling_t) this->agc_gain_ceiling_);
   /* update white balance mode */
   s->set_wb_mode(s, (int) this->wb_mode_);  // 0 to 4
+  apply_sensor_option(s, s->set_whitebal, this->awb_);
+  apply_sensor_option(s, s->set_awb_gain, this->awb_gain_);
+  /* update image processing, a sensor without the feature leaves the function pointer unset */
+  apply_sensor_option(s, s->set_sharpness, this->sharpness_);
+  apply_sensor_option(s, s->set_denoise, this->denoise_);
+  apply_sensor_option(s, s->set_lenc, this->lenc_);
+  apply_sensor_option(s, s->set_bpc, this->bpc_);
+  apply_sensor_option(s, s->set_wpc, this->wpc_);
+  apply_sensor_option(s, s->set_dcw, this->dcw_);
+  apply_sensor_option(s, s->set_raw_gma, this->raw_gamma_);
   /* update test pattern */
   s->set_colorbar(s, this->test_pattern_);
 #ifdef USE_ESP32_CAMERA_WINDOW
