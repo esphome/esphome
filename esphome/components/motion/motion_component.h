@@ -107,6 +107,9 @@ class MotionComponent : public PollingComponent {
   // Callback args: (axis after axis_map, negative side)
   template<typename F> void add_on_tap_callback(F &&cb) { this->tap_callback_.add(std::forward<F>(cb)); }
   template<typename F> void add_on_double_tap_callback(F &&cb) { this->double_tap_callback_.add(std::forward<F>(cb)); }
+#ifdef USE_MOTION_TRIPLE_TAP
+  template<typename F> void add_on_triple_tap_callback(F &&cb) { this->triple_tap_callback_.add(std::forward<F>(cb)); }
+#endif
 #endif
 
  protected:
@@ -118,6 +121,8 @@ class MotionComponent : public PollingComponent {
   void report_tap_(uint8_t chip_axis, bool chip_negative);
   // Also drops a single tap held by hold_tap_()
   void report_double_tap_(uint8_t chip_axis, bool chip_negative);
+  // Called by chips that detect triple taps; a no-op unless on_triple_tap is configured
+  void report_triple_tap_(uint8_t chip_axis, bool chip_negative);
   // For chips that report the first tap of a double as a single: hold it for tap_hold_ms_
   void hold_tap_(uint8_t chip_axis, bool chip_negative, uint32_t now);
   // Reports a held single tap once tap_hold_ms_ has passed with no double tap
@@ -151,6 +156,9 @@ class MotionComponent : public PollingComponent {
 
   LazyCallbackManager<void(uint8_t, bool)> tap_callback_{};
   LazyCallbackManager<void(uint8_t, bool)> double_tap_callback_{};
+#ifdef USE_MOTION_TRIPLE_TAP
+  LazyCallbackManager<void(uint8_t, bool)> triple_tap_callback_{};
+#endif
   uint32_t tap_hold_ms_{0};
   uint32_t tap_held_since_{0};
   uint8_t tap_held_axis_{0};
