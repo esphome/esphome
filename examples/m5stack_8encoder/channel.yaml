@@ -17,8 +17,9 @@ light:
     output: virtual_output_${channel}
     gamma_correct: 1.0
     default_transition_length: 0s
-    restore_mode: ALWAYS_OFF
+    restore_state: none
     initial_state:
+      state: false
       brightness: 50%
     on_turn_on:
       - if:

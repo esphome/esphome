@@ -8,7 +8,8 @@ esphome:
   name: ${device_name}
   friendly_name: ${friendly_name}
   on_boot:
-    priority: 800
+    # GPIO outputs initialize at 800; assert the latch immediately afterward.
+    priority: 799
     then:
       - output.turn_on: power_hold
 
@@ -93,6 +94,8 @@ binary_sensor:
     type: switch
     id: master
     name: Master Switch
+    filters:
+      - delayed_on_off: 30ms
 
 packages:
   channel_1: !include
