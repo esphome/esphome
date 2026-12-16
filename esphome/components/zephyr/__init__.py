@@ -1,3 +1,4 @@
+from argparse import Namespace
 from collections.abc import Callable, Hashable
 import logging
 from pathlib import Path
@@ -659,7 +660,7 @@ async def zephyr_toolchain_to_code(
     variant_module.to_code(config)
 
 
-def run_compile(args: object, config: ConfigType) -> bool:
+def run_compile(args: Namespace, config: ConfigType) -> bool:
     """Build a platform's Zephyr variant with west."""
     # deferred: the variants module imports this one
     from esphome.build_helpers.ccache import resolve_ccache_path

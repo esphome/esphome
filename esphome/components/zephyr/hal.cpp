@@ -46,7 +46,8 @@ uint32_t arch_get_cpu_cycle_count() { return k_cycle_get_32() * cpu_cycles_per_u
 #elif defined(USE_ZEPHYR_DWT_MICROS)
 uint32_t arch_get_cpu_cycle_count() { return DWT->CYCCNT; }
 #else
-// No cycle counter here (Cortex-M0 nRF51, non-nRF families), so both use the kernel clock to stay in the same unit.
+// No cycle counter (Cortex-M0 nRF51) or none used (non-nRF families), so both use the kernel clock to stay in the
+// same unit.
 uint32_t arch_get_cpu_cycle_count() { return k_cycle_get_32(); }
 uint32_t arch_get_cpu_freq_hz() { return sys_clock_hw_cycles_per_sec(); }
 #endif
