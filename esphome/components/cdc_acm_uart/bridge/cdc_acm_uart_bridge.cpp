@@ -426,6 +426,7 @@ void CDCACMUARTBridge::uart_tx_task_() {
     // Another component owns the UART; host bytes must not interleave with its traffic.
     // tx_busy_ goes up before the check so is_paused() cannot miss a write in flight.
     this->tx_busy_ = 1;
+    this->usb_cdc_parent_->refill_rx();
     if (this->paused_ != 0) {
       this->tx_busy_ = 0;
       if (drop_log.allow(millis())) {

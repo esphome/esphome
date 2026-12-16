@@ -57,6 +57,7 @@ from esphome.core import CORE, EsphomeError, HexInt
 from esphome.core.config import BOARD_MAX_LENGTH
 from esphome.coroutine import CoroPriority, coroutine_with_priority
 from esphome.espidf.component import IDFComponent, generate_idf_components
+from esphome.espidf.framework import XTENSA_TARGETS
 import esphome.final_validate as fv
 from esphome.helpers import (
     copy_file_if_changed,
@@ -222,6 +223,9 @@ ROM_VSNPRINTF_WITHOUT_VASPRINTF_VARIANTS = {VARIANT_ESP32C6}
 # (esp32c6.rom.newlib-normal.ld). The ESP32-C2 ROM only has it in the nano
 # format, which ESPHome turns off.
 ROM_SSCANF_VARIANTS = {VARIANT_ESP32C6}
+
+# Variants with Xtensa cores; every other variant is RISC-V
+XTENSA_VARIANTS = {v for v in VARIANTS if v.lower() in XTENSA_TARGETS}
 
 # NVS encryption (HMAC peripheral scheme) is only available on variants that
 # expose the HMAC peripheral (SOC_HMAC_SUPPORTED in soc_caps.h). The original
@@ -3009,15 +3013,21 @@ _EXTRA_STACK_TASK_DEFAULTS = {
 }
 
 
+def uses_picolibc() -> bool:
+    """Whether the build links picolibc, IDF 6's default C library."""
+    return (
+        idf_version() >= cv.Version(6, 0, 0)
+        and not CORE.data[KEY_ESP32][KEY_LIBC_NEWLIB]
+    )
+
+
 def picolibc_task_stack_trim() -> int:
     """Bytes to take off a Kconfig stack size that IDF adds TASK_EXTRA_STACK_SIZE to.
 
     IDF 6 still adds newlib's 512 B printf allowance (esp_task.h) on picolibc, which
     needs less; remove once IDF drops it there.
     """
-    if idf_version() < cv.Version(6, 0, 0) or CORE.data[KEY_ESP32][KEY_LIBC_NEWLIB]:
-        return 0
-    return 512
+    return 512 if uses_picolibc() else 0
 
 
 def set_idf_task_stack_default(name: str, kconfig_default: int) -> None:
@@ -3668,6 +3678,7 @@ async def to_code(config):
     # Deferred so KEY_COMPONENTS is fully populated -- see the coroutine.
     CORE.add_job(_finalize_arduino_aware_flags)
     cg.add_define("ESPHOME_BOARD", config[CONF_BOARD])
+    cg.add_define("ESPHOME_MANUFACTURER", "Espressif")
     variant = config[CONF_VARIANT]
     cg.add_build_flag(f"-DUSE_ESP32_VARIANT_{variant}")
     cg.add_define("ESPHOME_VARIANT", VARIANT_FRIENDLY[variant])
@@ -3716,6 +3727,9 @@ async def to_code(config):
             "_ZSt25__throw_bad_function_callv",
         ]:
             cg.add_build_flag(f"-Wl,--wrap={mangled}")
+        # Replace operator new so nothrow new returns nullptr. See operator_new.cpp.
+        # --undefined pulls it from libsrc.a before libstdc++ (_Znwj: 32 bit size_t on every ESP32).
+        cg.add_build_flag("-Wl,--undefined=_Znwj")
 
         # Wrap FILE*-based printf functions to eliminate newlib's _vfprintf_r
         # (~11 KB). See printf_stubs.cpp for implementation.
