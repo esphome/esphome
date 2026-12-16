@@ -111,6 +111,14 @@ struct Fixture {
     call.perform();
   }
 
+  void command_custom_fan(climate::ClimateMode mode, float temperature, const char *fan) {
+    auto call = this->climate.make_call();
+    call.set_mode(mode);
+    call.set_target_temperature(temperature);
+    call.set_fan_mode(fan);
+    call.perform();
+  }
+
   /// The odd and even bursts of the last command, decoded by the protocol
   std::pair<Frame, Frame> last_pair() const {
     EXPECT_GE(this->transmitter.frames.size(), 2u);
@@ -207,6 +215,143 @@ TEST(PDPioneerIR, EncodesFanModes) {
     EXPECT_EQ(odd, odd_frame(c.odd5, c.odd6, 0x00));
     EXPECT_EQ(even, even_frame(0x24, 0x03, 0x07, c.even8, 0x80));
   }
+}
+
+TEST(PDPioneerIR, EncodesEveryCustomFanMode) {
+  struct Case {
+    const char *name;
+    uint8_t odd5;
+    uint8_t odd6;
+    uint8_t even8;
+    uint8_t even6;
+  };
+  static constexpr Case CASES[] = {
+      {"Oscillate", 0x40, 0x20, 0x00, 0x03}, {"Speed 1", 0x60, 0x40, 0x02, 0x03}, {"Speed 2", 0x40, 0x40, 0x02, 0x03},
+      {"Speed 3", 0x40, 0x60, 0x03, 0x03},   {"Speed 4", 0x40, 0x80, 0x03, 0x03}, {"Speed 5", 0x40, 0xA0, 0x05, 0x03},
+      {"Speed 6", 0x40, 0xC0, 0x05, 0x03},   {"Strong", 0x40, 0xC0, 0x05, 0x43},
+  };
+  for (const auto &c : CASES) {
+    SCOPED_TRACE(c.name);
+    Fixture f;
+    f.command_custom_fan(climate::CLIMATE_MODE_COOL, 24.0f, c.name);
+    EXPECT_EQ(f.climate.get_custom_fan_mode(), c.name);
+    EXPECT_FALSE(f.climate.fan_mode.has_value());
+    const auto [odd, even] = f.last_pair();
+    EXPECT_EQ(odd, odd_frame(c.odd5, c.odd6, 0x00));
+    EXPECT_EQ(even, even_frame(0x24, c.even6, 0x07, c.even8, 0x80));
+  }
+}
+
+TEST(PDPioneerIR, StrongIsSentInEveryModeButOff) {
+  for (const auto mode : {climate::CLIMATE_MODE_HEAT, climate::CLIMATE_MODE_DRY, climate::CLIMATE_MODE_FAN_ONLY}) {
+    SCOPED_TRACE(static_cast<int>(mode));
+    Fixture f;
+    f.command_custom_fan(mode, 24.0f, "Strong");
+    EXPECT_NE(f.last_pair().second[6] & 0x40, 0);
+  }
+  Fixture off;
+  off.command_custom_fan(climate::CLIMATE_MODE_OFF, 24.0f, "Strong");
+  EXPECT_EQ(off.last_pair().second[6], 0x01);
+}
+
+TEST(PDPioneerIR, StandardFanModeReplacesCustomOne) {
+  Fixture f;
+  f.command_custom_fan(climate::CLIMATE_MODE_COOL, 24.0f, "Speed 4");
+  EXPECT_TRUE(f.climate.has_custom_fan_mode());
+  f.command(climate::CLIMATE_MODE_COOL, 24.0f, climate::CLIMATE_FAN_MEDIUM);
+  EXPECT_FALSE(f.climate.has_custom_fan_mode());
+  EXPECT_EQ(f.climate.fan_mode, climate::CLIMATE_FAN_MEDIUM);
+  EXPECT_EQ(f.last_pair().first, odd_frame(0x40, 0x60, 0x00));
+}
+
+TEST(PDPioneerIR, ReceivesEachFanStepFromTheRemote) {
+  struct Case {
+    uint8_t odd5;
+    uint8_t odd6;
+    uint8_t even8;
+    uint8_t even6;
+    optional<climate::ClimateFanMode> standard;  // empty when a custom fan mode shows the step
+    const char *custom;
+  };
+  static const Case CASES[] = {
+      {0x40, 0x20, 0x00, 0x03, climate::CLIMATE_FAN_AUTO, nullptr},
+      {0x60, 0x40, 0x02, 0x03, climate::CLIMATE_FAN_LOW, nullptr},
+      {0x40, 0x40, 0x02, 0x03, {}, "Speed 2"},
+      {0x40, 0x60, 0x03, 0x03, climate::CLIMATE_FAN_MEDIUM, nullptr},
+      {0x40, 0x80, 0x03, 0x03, {}, "Speed 4"},
+      {0x40, 0xA0, 0x05, 0x03, {}, "Speed 5"},
+      {0x40, 0xC0, 0x05, 0x03, climate::CLIMATE_FAN_HIGH, nullptr},
+      {0x40, 0xC0, 0x05, 0x43, {}, "Strong"},
+  };
+  for (const auto &c : CASES) {
+    SCOPED_TRACE(c.odd6 + (c.even6 << 8));
+    Fixture f;
+    EXPECT_FALSE(f.receive(odd_frame(c.odd5, c.odd6, 0x00)));
+    EXPECT_TRUE(f.receive(even_frame(0x24, c.even6, 0x07, c.even8, 0x80)));
+    // A Strong frame keeps its mode, which the flag in the mode byte used to hide
+    EXPECT_EQ(f.climate.mode, climate::CLIMATE_MODE_COOL);
+    EXPECT_EQ(f.climate.fan_mode, c.standard);
+    if (c.custom == nullptr) {
+      EXPECT_FALSE(f.climate.has_custom_fan_mode());
+    } else {
+      EXPECT_EQ(f.climate.get_custom_fan_mode(), c.custom);
+    }
+  }
+}
+
+TEST(PDPioneerIR, ReceivedFanStepWithoutItsOddBurstShowsTheGroup) {
+  Fixture f;
+  // Position 8 of 0x05 is speeds 5 and 6, shown as the standard high mode
+  EXPECT_TRUE(f.receive(even_frame(0x24, 0x03, 0x07, 0x05, 0x80)));
+  EXPECT_EQ(f.climate.fan_mode, climate::CLIMATE_FAN_HIGH);
+  // Strong is carried by the even burst alone
+  EXPECT_TRUE(f.receive(even_frame(0x24, 0x43, 0x07, 0x05, 0x80)));
+  EXPECT_EQ(f.climate.get_custom_fan_mode(), "Strong");
+  // An odd burst from another group does not override the even burst
+  EXPECT_FALSE(f.receive(odd_frame(0x60, 0x40, 0x00)));
+  EXPECT_TRUE(f.receive(even_frame(0x24, 0x03, 0x07, 0x03, 0x80)));
+  EXPECT_EQ(f.climate.fan_mode, climate::CLIMATE_FAN_MEDIUM);
+}
+
+TEST(PDPioneerIR, ReceivedFanStepKeepsTheNameAlreadyShown) {
+  Fixture f;
+  f.command_custom_fan(climate::CLIMATE_MODE_COOL, 24.0f, "Speed 3");
+  EXPECT_FALSE(f.receive(odd_frame(0x40, 0x60, 0x00)));
+  EXPECT_TRUE(f.receive(even_frame(0x24, 0x03, 0x07, 0x03, 0x80)));
+  EXPECT_EQ(f.climate.get_custom_fan_mode(), "Speed 3");
+  EXPECT_FALSE(f.climate.fan_mode.has_value());
+  // A different step replaces it
+  EXPECT_FALSE(f.receive(odd_frame(0x40, 0x80, 0x00)));
+  EXPECT_TRUE(f.receive(even_frame(0x24, 0x03, 0x07, 0x03, 0x80)));
+  EXPECT_EQ(f.climate.get_custom_fan_mode(), "Speed 4");
+}
+
+TEST(PDPioneerIR, ReceivedCustomStepReplacesTheStandardMode) {
+  Fixture f;
+  EXPECT_FALSE(f.receive(odd_frame(0x60, 0x40, 0x00)));
+  EXPECT_TRUE(f.receive(even_frame(0x24, 0x03, 0x07, 0x02, 0x80)));
+  EXPECT_EQ(f.climate.fan_mode, climate::CLIMATE_FAN_LOW);
+  EXPECT_FALSE(f.climate.has_custom_fan_mode());
+  EXPECT_FALSE(f.receive(odd_frame(0x40, 0x40, 0x00)));
+  EXPECT_TRUE(f.receive(even_frame(0x24, 0x03, 0x07, 0x02, 0x80)));
+  EXPECT_FALSE(f.climate.fan_mode.has_value());
+  EXPECT_EQ(f.climate.get_custom_fan_mode(), "Speed 2");
+  // And back to a standard mode
+  EXPECT_FALSE(f.receive(odd_frame(0x40, 0x60, 0x00)));
+  EXPECT_TRUE(f.receive(even_frame(0x24, 0x03, 0x07, 0x03, 0x80)));
+  EXPECT_EQ(f.climate.fan_mode, climate::CLIMATE_FAN_MEDIUM);
+  EXPECT_FALSE(f.climate.has_custom_fan_mode());
+}
+
+TEST(PDPioneerIR, CustomFanModeIsReceivedBack) {
+  Fixture sender;
+  sender.command_custom_fan(climate::CLIMATE_MODE_HEAT, 22.0f, "Strong");
+  Fixture receiver;
+  const size_t n = sender.transmitter.frames.size();
+  EXPECT_FALSE(receiver.receive(sender.transmitter.frames[n - 2]));
+  EXPECT_TRUE(receiver.receive(sender.transmitter.frames[n - 1]));
+  EXPECT_EQ(receiver.climate.mode, climate::CLIMATE_MODE_HEAT);
+  EXPECT_EQ(receiver.climate.get_custom_fan_mode(), "Strong");
 }
 
 TEST(PDPioneerIR, EncodesSwing) {

@@ -19,12 +19,41 @@ void PDPioneerIR::setup() {
   this->publish_state();
 }
 
+void PDPioneerIR::control(const climate::ClimateCall &call) {
+  // The base class only knows about the standard fan modes
+  if (call.has_custom_fan_mode()) {
+    this->set_custom_fan_mode_(call.get_custom_fan_mode());
+  } else if (call.get_fan_mode().has_value()) {
+    this->clear_custom_fan_mode_();
+  }
+  climate_ir::ClimateIR::control(call);
+}
+
+FanStep PDPioneerIR::current_fan_step_() const {
+  if (this->has_custom_fan_mode()) {
+    if (auto step = ControlData::fan_step_from_name(this->get_custom_fan_mode()))
+      return *step;
+  }
+  return ControlData::fan_step_for(this->fan_mode.value_or(climate::CLIMATE_FAN_AUTO));
+}
+
+void PDPioneerIR::show_fan_step_(FanStep step) {
+  // Keep the name the entity already shows for this step, so "Low" does not flip to "Speed 1"
+  if (this->current_fan_step_() == step && (this->fan_mode.has_value() || this->has_custom_fan_mode()))
+    return;
+  if (auto mode = ControlData::fan_mode_for(step)) {
+    this->set_fan_mode_(*mode);
+  } else {
+    this->set_custom_fan_mode_(ControlData::fan_step_name(step));
+  }
+}
+
 void PDPioneerIR::transmit_state() {
   ControlData data;
   data.set_mode(this->mode);
   if (this->mode != climate::CLIMATE_MODE_OFF && this->mode != climate::CLIMATE_MODE_FAN_ONLY)
     data.set_temp(this->target_temperature);
-  data.set_fan_mode(this->fan_mode.value_or(climate::CLIMATE_FAN_AUTO));
+  data.set_fan_step(this->current_fan_step_());
   data.set_swing_mode(this->swing_mode);
   // ECO shares the power byte, so it must not undo an off command
   data.set_eco(this->mode != climate::CLIMATE_MODE_OFF && this->preset == climate::CLIMATE_PRESET_ECO);
@@ -47,6 +76,7 @@ bool PDPioneerIR::on_receive(remote_base::RemoteReceiveData data) {
   if (!frame.has_value())
     return false;
   if (frame->is_odd_burst()) {
+    this->rx_fan_step_ = ControlData::get_odd_fan_step(*frame);
     this->rx_horizontal_swing_ = ControlData::get_horizontal_swing(*frame);
     return false;
   }
@@ -64,9 +94,10 @@ bool PDPioneerIR::on_receive(remote_base::RemoteReceiveData data) {
   // Off and fan-only bursts carry no target temperature
   if (*decoded != climate::CLIMATE_MODE_OFF && *decoded != climate::CLIMATE_MODE_FAN_ONLY)
     this->target_temperature = ControlData::get_temp(*frame);
-  this->fan_mode = ControlData::get_fan_mode(*frame);
+  this->show_fan_step_(ControlData::get_fan_step(*frame, this->rx_fan_step_));
   this->swing_mode = ControlData::get_swing_mode(*frame, this->rx_horizontal_swing_);
-  // A missed odd burst must not carry this command's horizontal swing into the next one
+  // A missed odd burst must not carry this command's fan step or horizontal swing into the next one
+  this->rx_fan_step_.reset();
   this->rx_horizontal_swing_ = false;
   this->preset = ControlData::get_eco(*frame) ? climate::CLIMATE_PRESET_ECO : climate::CLIMATE_PRESET_NONE;
   if (*decoded != climate::CLIMATE_MODE_OFF) {
