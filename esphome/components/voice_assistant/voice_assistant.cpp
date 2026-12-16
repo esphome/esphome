@@ -1123,9 +1123,16 @@ void VoiceAssistant::on_event(const api::VoiceAssistantEventResponse &msg) {
     case api::enums::VOICE_ASSISTANT_WAKE_WORD_END: {
       ESP_LOGD(TAG, "Wake word detected");
 #ifdef USE_VOICE_ASSISTANT_WAKE_WORD_AUDIO
-      this->clear_wake_word_verdict_();
-#endif
+      this->cancel_timeout(WAKE_WORD_VERDICT_TIMEOUT_ID);
+      // The verdict stays pending until on_wake_word_detected ran, so a sound that it plays comes before the
+      // audio of a live session and does not replace it
+      this->defer([this]() {
+        this->fire_event_(VoiceAssistantEvent::VOICE_ASSISTANT_EVENT_WAKE_WORD_DETECTED);
+        this->wake_word_verdict_pending_ = false;
+      });
+#else
       this->defer_event_(VoiceAssistantEvent::VOICE_ASSISTANT_EVENT_WAKE_WORD_DETECTED);
+#endif
       break;
     }
 #ifdef USE_VOICE_ASSISTANT_WAKE_WORD_AUDIO
