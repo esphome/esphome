@@ -360,6 +360,14 @@ TEST_F(HttpRequestUpdateManifestTest, EmptyPathOrMd5Rejected) {
   EXPECT_TRUE(this->update_.status_has_error());
 }
 
+TEST_F(HttpRequestUpdateManifestTest, MissingBuildsRejected) {
+  this->download_(R"({"name":"Firmware","version":"2099.1.0"})");
+  this->download_(R"({"name":"Firmware","version":"2099.1.0","builds":{}})");
+  EXPECT_EQ(this->update_.state, update::UPDATE_STATE_UNKNOWN);
+  EXPECT_TRUE(this->update_.update_info.latest_version.empty());
+  EXPECT_TRUE(this->update_.status_has_error());
+}
+
 // Only http:// and https:// make a firmware URL absolute
 TEST_F(HttpRequestUpdateManifestTest, FirmwareUrlAbsoluteOnlyWithAScheme) {
   static constexpr struct {

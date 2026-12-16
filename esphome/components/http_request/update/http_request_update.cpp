@@ -365,12 +365,13 @@ void HttpRequestUpdate::update_task(void *params) {
         auto *info = &result->info;
         const char *name = root[ESPHOME_F("name")].as<const char *>();
         const char *version = root[ESPHOME_F("version")].as<const char *>();
-        if (name == nullptr || version == nullptr)
+        JsonArray builds = root[ESPHOME_F("builds")].as<JsonArray>();
+        if (name == nullptr || version == nullptr || builds.isNull())
           return missing_field(result);
         info->title = name;
         info->latest_version = version;
 
-        for (auto build : root[ESPHOME_F("builds")].as<JsonArray>()) {
+        for (auto build : builds) {
           // A build without a string chipFamily is for another device, as in the client's check
           const char *chip_family = build[ESPHOME_F("chipFamily")].as<const char *>();
           if (chip_family != nullptr && strcmp(chip_family, ESPHOME_VARIANT) == 0) {
