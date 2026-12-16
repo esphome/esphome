@@ -265,6 +265,10 @@ AudioDecoderState AudioDecoder::decode(bool stop_gracefully) {
         ++this->potentially_failed_count_;
       }
     } else if (state == FileDecoderState::END_OF_FILE) {
+      if (!this->audio_stream_info_.has_value()) {
+        // The input ended before a header or any audio: it held no stream
+        return AudioDecoderState::FAILED;
+      }
       this->end_of_file_ = true;
     } else if (state == FileDecoderState::FAILED) {
       return AudioDecoderState::FAILED;
