@@ -26,7 +26,7 @@ binary_sensor:
     id: right_button
   # Published from the text's on_value and the widget's on_focus
   - platform: template
-    id: text_sensor
+    id: text_binary_sensor
     trigger_on_initial_state: true
     on_press:
       - logger.log: "TEXT BINARY on_press"
@@ -66,7 +66,7 @@ text:
     on_value:
       - button.press: text_button
       - binary_sensor.template.publish:
-          id: text_sensor
+          id: text_binary_sensor
           state: true
 
 lvgl:
