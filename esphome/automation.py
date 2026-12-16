@@ -40,6 +40,7 @@ from esphome.cpp_generator import (
     MockObjClass,
     Statement,
     TemplateArgsType,
+    UnaryOpExpression,
     call_lambda,
 )
 from esphome.schema_extractors import SCHEMA_EXTRACT, schema_extractor
@@ -1215,6 +1216,10 @@ Automation = cg.esphome_ns.class_("Automation")
 TriggerForwarder = cg.esphome_ns.class_("TriggerForwarder")
 TriggerOnTrueForwarder = cg.esphome_ns.class_("TriggerOnTrueForwarder")
 TriggerOnFalseForwarder = cg.esphome_ns.class_("TriggerOnFalseForwarder")
+TriggerTarget = cg.esphome_ns.class_("TriggerTarget")
+_trigger_target_call = cg.esphome_ns.trigger_target_call
+_trigger_target_stoppable = cg.esphome_ns.trigger_target_stoppable
+_trigger_target_automation = cg.esphome_ns.trigger_target_automation
 
 LambdaCondition = cg.esphome_ns.class_("LambdaCondition", Condition)
 StatelessLambdaCondition = cg.esphome_ns.class_("StatelessLambdaCondition", Condition)
@@ -1980,6 +1985,28 @@ async def _build_condition_or_inline(
     return _InlineCondition(expression, collected.emit, collected.can_stop)
 
 
+def _run_function(
+    id_: ID,
+    running_type: MockObj,
+    args: TemplateArgsType,
+    statements: list[str],
+    add_global_: Callable[[Statement], object] | None = None,
+) -> MockObj:
+    """``void fn(const running_type &esphome__running, args...)``, which returns at a stop check once it reads 0.
+
+    ``add_global_`` places its declaration."""
+    return cg.new_static_function(
+        _apply_function_name(id_),
+        cg.void,
+        [
+            (running_type.operator("const").operator("ref"), _RUNNING_PARAM),
+            *_apply_params(args),
+        ],
+        statements,
+        add_global_,
+    )
+
+
 def _emit_inline_run(
     run: list[_InlineAction],
     template_arg: cg.TemplateArguments,
@@ -1994,29 +2021,8 @@ def _emit_inline_run(
         return run[0].emit()
     id_ = run[0].id_.copy()
     id_.type = ApplyRunAction
-    return cg.new_Pvariable(
-        id_, cg.TemplateArguments(_run_function(id_, run, args), *template_arg)
-    )
-
-
-def _run_function(
-    id_: ID,
-    run: list[_InlineAction],
-    args: TemplateArgsType,
-    stop_checks: bool = True,
-    add_global_: Callable[[Statement], object] | None = None,
-) -> MockObj:
-    """Emit the function that runs ``run``. With ``stop_checks`` it takes the run count first and
-    returns as soon as a stop clears it. ``add_global_`` places its declaration."""
-    params = _apply_params(args)
-    if stop_checks:
-        params = [(cg.RawExpression("const int &"), _RUNNING_PARAM), *params]
-        statements = _run_statements(run)
-    else:
-        statements = _statements_without_stop_checks(run)
-    return cg.new_static_function(
-        _apply_function_name(id_), cg.void, params, statements, add_global_
-    )
+    fn = _run_function(id_, cg.int_, args, _run_statements(run))
+    return cg.new_Pvariable(id_, cg.TemplateArguments(fn, *template_arg))
 
 
 async def _build_action_plan(
@@ -2205,8 +2211,7 @@ def _automation_from_plan(
 def _is_direct(plan: list[MockObj | list[_InlineAction]], config: ConfigType) -> bool:
     """Whether an automation is all inline actions without a manual id, so it needs no objects.
 
-    Without a Trigger or a manual id nothing can reach such an automation to stop it, so a
-    caller that creates no Trigger needs no stop checks either.
+    Callbacks drop its stop checks; a stoppable target keeps them.
     """
     return (
         not config[CONF_AUTOMATION_ID].is_manual
@@ -2229,9 +2234,11 @@ def _direct_function(
     config: ConfigType,
 ) -> MockObj | None:
     """The function that runs ``plan`` if it is direct, named after its first action."""
-    if not _is_direct(plan, config):
+    if (statements := _direct_statements(plan, config)) is None:
         return None
-    return _run_function(plan[0][0].id_, plan[0], args, stop_checks=False)
+    return apply_static_function(
+        plan[0][0].id_, cg.void, _apply_params(args), statements
+    )
 
 
 def _call_target(
@@ -2293,7 +2300,11 @@ class AutomationPlan:
                 "run_function() needs a direct plan; use build() for this one"
             )
         return _run_function(
-            trigger.base, self.actions[0], self.args, add_global_=add_global_
+            trigger.base,
+            cg.int_,
+            self.args,
+            _run_statements(self.actions[0]),
+            add_global_,
         )
 
     def build(self, trigger: MockObj) -> MockObj:
@@ -2398,6 +2409,43 @@ async def build_trigger_callback(
     call = _when_call(when, parent)
     plan = await _build_automation_plan(args, config)
     return await _trigger_callback(plan, args, config, params, forward, call, parent)
+
+
+async def _trigger_target_function(
+    args: TemplateArgsType, config: ConfigType, stoppable: bool
+) -> MockObj:
+    """The ``TriggerTarget`` function for ``config``: one of the adapters in ``automation.h``."""
+    plan = await _build_automation_plan(args, config)
+    types = _args_templ(args)
+    if (
+        stoppable
+        and _is_direct(plan, config)
+        and _STOP_CHECK in (statements := _run_statements(plan[0]))
+    ):
+        body = _run_function(plan[0][0].id_, cg.uint8, args, statements)
+        return _trigger_target_stoppable.template(body, *types)
+    if (body := _direct_function(plan, args, config)) is not None:
+        return _trigger_target_call.template(body, *types)
+    automation = _automation_from_plan(plan, args, config)
+    return _trigger_target_automation.template(
+        UnaryOpExpression("&", automation), *types
+    )
+
+
+async def build_trigger_target(
+    args: TemplateArgsType,
+    config: ConfigType,
+    *,
+    stoppable: bool = False,
+) -> MockObj:
+    """Build ``config`` into a ``TriggerTarget<args>``, in place of a ``Trigger`` member.
+
+    Pass it to a setter, not the parent's constructor:
+    ``cg.add(var.set_turn_on_action(await build_trigger_target([], conf)))``.
+    ``stoppable``: an action may stop it from inside, so an inline run ends early (one byte of RAM).
+    """
+    target = await _trigger_target_function(args, config, stoppable)
+    return TriggerTarget.template(_args_templ(args))(target)
 
 
 async def _trigger_callback(
