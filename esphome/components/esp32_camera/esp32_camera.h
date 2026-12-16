@@ -311,6 +311,8 @@ class ESP32Camera final : public camera::Camera {
     uint8_t value;
   };
   std::vector<SensorRegister> sensor_registers_;
+  // Set when the driver starts, a live parameter change must not undo later set_sensor_register() writes
+  bool sensor_registers_pending_{false};
 #endif
   esp_err_t init_error_{ESP_OK};
   bool driver_restart_pending_{false};
