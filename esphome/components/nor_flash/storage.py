@@ -121,8 +121,7 @@ FINAL_VALIDATE_SCHEMA = spi.final_validate_device_schema(
 
 
 async def to_code(config: ConfigType) -> None:
-    var = await cg.new_component(config)
-    await spi.register_spi_device(var, config)
+    var = await spi.new_spi_component(config)
     await cg.add_pin(var.set_wp_pin, config.get(CONF_WP_PIN))
     await cg.add_pin(var.set_hold_pin, config.get(CONF_HOLD_PIN))
     for partition in config.get(CONF_PARTITIONS, ()):
