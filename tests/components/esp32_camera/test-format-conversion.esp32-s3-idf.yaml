@@ -1,0 +1,32 @@
+# Hardware YUV422 to RGB565 conversion of the ESP32-S3 camera interface
+psram:
+  mode: quad
+
+i2c:
+  - id: i2c_camera_bus
+    sda: 8
+    scl: 9
+    frequency: 400kHz
+
+esp32_camera:
+  id: test_camera
+  name: ESP32 Camera
+  data_pins:
+    - number: 11
+    - number: 12
+    - number: 13
+    - number: 14
+    - number: 15
+    - number: 16
+    - number: 17
+    - number: 18
+  vsync_pin: 6
+  href_pin: 7
+  pixel_clock_pin: 5
+  external_clock:
+    pin: 4
+    frequency: 20MHz
+  i2c_id: i2c_camera_bus
+  pixel_format: YUV422
+  format_conversion: YUV422_TO_RGB565
+  jpeg_quality: 20
