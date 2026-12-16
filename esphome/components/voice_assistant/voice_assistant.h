@@ -362,6 +362,10 @@ class VoiceAssistant final : public Component {
   bool start_udp_socket_();
   void signal_stop_();
   void start_playback_timeout_(uint32_t timeout_ms);
+#ifdef USE_MEDIA_PLAYER
+  /// Track the response that the media player is about to get, from its start to its end
+  void expect_media_player_response_();
+#endif
 
   // Drains the exposed microphone audio and sends it to Home Assistant over the API in one loop() pass.
   void stream_api_audio_();
@@ -471,7 +475,8 @@ class VoiceAssistant final : public Component {
   // on_idle waits for Home Assistant's run to end
   bool idle_pending_{false};
 #endif
-  bool silence_detection_;
+  // Set by each local start; a conversation that Home Assistant starts first uses the default
+  bool silence_detection_{true};
   bool continue_conversation_{false};
   bool udp_socket_running_{false};
 #ifdef USE_VOICE_ASSISTANT_WAKE_WORD_AUDIO
