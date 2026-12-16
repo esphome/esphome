@@ -1941,6 +1941,7 @@ bool APIConnection::send_hello_response_(const HelloRequest &msg) {
     }
     DisconnectRequest req;
     req.reason = enums::DISCONNECT_REASON_PROVISIONING_CLOSED;
+    this->flags_.next_close = true;
     return this->send_message(req);
   }
 #endif
