@@ -18,6 +18,8 @@ static constexpr bool LOCK_PER_EDGE = true;
 static constexpr bool LOCK_PER_EDGE = false;
 #endif
 static constexpr int32_t EDGE_LOCK_US = 50;
+// The first carrier periods of each mark are sent under one lock, so they come out regular; well under the 1 ms limit
+static constexpr uint32_t MARK_START_LOCK_US = 100;
 
 void RemoteTransmitterComponent::setup() {
   this->pin_->setup();
@@ -70,9 +72,17 @@ void RemoteTransmitterComponent::write_at_target_(bool value) {
 }
 
 void RemoteTransmitterComponent::mark_(uint32_t on_time, uint32_t off_time, uint32_t usec) {
+  std::optional<InterruptLock> start_lock;
+  if (LOCK_PER_EDGE) {
+    // Locked only from EDGE_LOCK_US before the mark, never across the space before it
+    if (this->target_time_ != 0)
+      this->await_target_time_(EDGE_LOCK_US);
+    start_lock.emplace();
+  }
   this->write_at_target_(true);
 
   const uint32_t target = this->target_time_ + usec;
+  const uint32_t unlock_at = this->target_time_ + MARK_START_LOCK_US;
   if (this->carrier_duty_percent_ < 100 && (on_time > 0 || off_time > 0)) {
     while (true) {  // Modulate with carrier frequency
       // When an interrupt made the falling edge late by a whole period or more, skip the periods it used up
@@ -93,6 +103,8 @@ void RemoteTransmitterComponent::mark_(uint32_t on_time, uint32_t off_time, uint
       this->target_time_ += off_time;
       if ((int32_t) (this->target_time_ - target) >= 0)
         break;
+      if (start_lock.has_value() && (int32_t) (this->target_time_ - unlock_at) >= 0)
+        start_lock.reset();
       this->write_at_target_(true);
     }
   }
