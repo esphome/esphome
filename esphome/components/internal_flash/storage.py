@@ -1,5 +1,5 @@
 import esphome.codegen as cg
-from esphome.components import esp32, storage
+from esphome.components import esp32, ota, storage
 import esphome.config_validation as cv
 from esphome.const import CONF_SIZE
 from esphome.core import CORE, EsphomeError
@@ -87,6 +87,8 @@ async def _check_partition_exists(label: str) -> None:
 
 async def to_code(config: ConfigType) -> None:
     await cg.new_component(config, config[CONF_PARTITION])
+    if ota.DOMAIN in CORE.loaded_integrations:
+        ota.request_partition_table_callback()
     if (size := config.get(CONF_SIZE)) is not None:
         try:
             esp32.add_partition(config[CONF_PARTITION], "data", "undefined", size)

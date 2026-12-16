@@ -64,7 +64,9 @@ template<typename... Ts> class SendAction final : public Action<Ts...>, public P
         x...);
     if (err != ESP_OK) {
       send_callback(err);
-    } else if (!this->flags_.wait_for_sent) {
+    }
+    // Without wait_for_sent, continue even when the send is refused
+    if (!this->flags_.wait_for_sent) {
       this->play_next_(x...);
     }
   }

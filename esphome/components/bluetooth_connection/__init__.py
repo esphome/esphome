@@ -92,7 +92,7 @@ async def _rp2_register(backend: cg.MockObj, config: ConfigType) -> None:
     from esphome.components import ota
 
     # The backend drops its link when an OTA starts (esp32 tracker parity).
-    ota.request_ota_state_listeners()
+    ota.request_ota_global_state_listener()
     # More than one backend outgrows the prebuilt BTstack pools: swap them for
     # the ESPHOME_BLE_GATT_CLIENT_COUNT-sized ones in rp2040_ble's
     # btstack_memory.cpp. Keyed to backend registrations (the same event that

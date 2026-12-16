@@ -175,12 +175,11 @@ CONFIG_SCHEMA = cv.All(
 )
 
 
-def _final_validate(config: ConfigType) -> ConfigType:
+def _final_validate(config: ConfigType) -> None:
     if not CORE.using_toolchain_esp_idf:
         raise cv.Invalid("esp32_ulp requires the native ESP-IDF build")
     if get_backend() == BACKEND_RISCV:
         add_idf_install_target(RISCV_TOOLCHAIN_TARGET)
-    return config
 
 
 FINAL_VALIDATE_SCHEMA = _final_validate
