@@ -1,4 +1,4 @@
-"""Update defines: notes kept for MQTT and on_update_available, client checks with api, plaintext with open OTA."""
+"""Update defines: notes kept for MQTT, the web server and on_update_available, client checks with api, plaintext with open OTA."""
 
 from collections.abc import Callable
 from pathlib import Path
@@ -22,6 +22,7 @@ from esphome.core import CORE
         # The client's download would not enforce the device's own CA
         ("update_api_custom_ca.yaml", False, False, False),
         ("update_mqtt.yaml", True, False, False),
+        ("update_web_server.yaml", True, False, False),
         ("update_automation.yaml", True, False, False),
     ],
 )
