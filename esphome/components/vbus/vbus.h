@@ -2,6 +2,15 @@
 
 #include "esphome/core/component.h"
 #include "esphome/components/uart/uart.h"
+#ifdef USE_VBUS_TX
+#include "vbus_tx.h"
+#endif
+#ifdef USE_VBUS_TRANSACTIONS
+#include "vbus_transactions.h"
+#endif
+#ifdef USE_VBUS_POLLING
+#include "vbus_polling.h"
+#endif
 #ifdef USE_VBUS_DATAGRAM
 #include "esphome/core/helpers.h"
 #endif
@@ -33,7 +42,57 @@ class VBus final : public uart::UARTDevice, public Component {
   void dump_config() override;
   void loop() override;
 
+  bool can_request_bus() const {
+#ifdef USE_VBUS_POLLING
+    if (this->polling_ != nullptr)
+      return false;
+#endif
+#ifdef USE_VBUS_TRANSACTIONS
+    // The transmitter can time out before the transaction loop reports the result.
+    if (this->transaction_pending_())
+      return false;
+#endif
+#ifdef USE_VBUS_TX
+    return this->transmitter_ != nullptr && this->transmitter_->can_request_bus();
+#else
+    return false;
+#endif
+  }
+
   void register_listener(VBusListener *listener) { this->listeners_.push_back(listener); }
+#ifdef USE_VBUS_TX
+  void set_transmitter(VBusTransmitter *transmitter) { this->transmitter_ = transmitter; }
+#ifdef USE_VBUS_SEND_ACTION
+  bool request_datagram(uint16_t command, uint16_t value_id, uint32_t value, bool expect_reply = true,
+                        std::optional<uint16_t> destination = {}, DatagramResponseHandler response = nullptr,
+                        DatagramErrorHandler error = nullptr);
+#endif
+#endif
+#ifdef USE_VBUS_TRANSACTIONS
+  void set_transactions(VBusTransactions *transactions) { this->transactions_ = transactions; }
+#ifdef USE_VBUS_TRANSACTION_ACTION
+  bool request_read_value(uint16_t value_id) {
+    return this->manual_tx_allowed_() && this->transactions_ != nullptr &&
+           this->transactions_->request_value(0x0300, value_id, 0);
+  }
+  bool request_write_value(uint16_t value_id, uint32_t value, uint16_t command = 0x0200);
+#endif
+#endif
+#ifdef USE_VBUS_POLLING
+  void set_polling(VBusPolling *polling) { this->polling_ = polling; }
+  void suspend_polling() {
+    if (this->polling_ != nullptr)
+      this->polling_->suspend();
+  }
+  void resume_polling() {
+    if (this->polling_ != nullptr)
+      this->polling_->resume();
+  }
+  bool queue_read(uint16_t value_id) { return this->polling_ != nullptr && this->polling_->queue_read(value_id); }
+  bool queue_write(uint16_t value_id, uint32_t value, uint16_t command = 0x0200) {
+    return this->polling_ != nullptr && this->polling_->queue_write(value_id, value, command);
+  }
+#endif
 #ifdef USE_VBUS_DATAGRAM
   template<typename F> void add_on_datagram_callback(F &&callback) {
     this->datagram_callback_.add(std::forward<F>(callback));
@@ -41,6 +100,20 @@ class VBus final : public uart::UARTDevice, public Component {
 #endif
 
  protected:
+#if defined(USE_VBUS_SEND_ACTION) || defined(USE_VBUS_TRANSACTION_ACTION)
+  bool manual_tx_allowed_() const;
+#endif
+#ifdef USE_VBUS_TX
+  friend class VBusTransmitter;
+  VBusTransmitter *transmitter_{nullptr};
+#endif
+#ifdef USE_VBUS_TRANSACTIONS
+  bool transaction_pending_() const { return this->transactions_ != nullptr && this->transactions_->is_busy(); }
+  VBusTransactions *transactions_{nullptr};
+#endif
+#ifdef USE_VBUS_POLLING
+  VBusPolling *polling_{nullptr};
+#endif
   int state_{0};
   uint32_t last_rx_ms_{0};
   std::vector<uint8_t> buffer_;
