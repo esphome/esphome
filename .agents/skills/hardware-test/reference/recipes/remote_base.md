@@ -184,6 +184,46 @@ or no raw frames, or on a frame or sequence difference.
   such as the M5Stack Atom Lite only work at 115200: esptool reads fail at 230400 and up, and logs at 460800 or 921600
   arrive as garbage, so `esp32.yaml` logs at 115200.
 
+## New protocol loopback, serial only (#23368, Denon)
+
+`scripts/remote_base/denon/gen.py OUTDIR` writes `dn32p`/`dn32d` (ESP32, GPIO27) and `dn66p`/`dn66d` (D1 mini,
+GPIO12) one-pin loopback configs with no Wi-Fi: an `on_boot` sequence logs `MARK <case>` before each press and `DONE`
+at the end. The `p` builds use `transmit_denon`, `on_denon` and a binary sensor; the `d` builds send only Pronto and
+raw frames built from the published format, so they also run on a tree without the protocol.
+`scripts/remote_base/genrun.sh denon NAME PORT BAUD [SECS]` writes the configs into `denon/out/`, flashes NAME with
+`pio_build.sh`, captures with `serial_capture.py --reset` and runs `ana.py`, which counts decoder lines, triggers and
+binary sensor edges per case and classifies every raw frame (`ana.py SERIAL rep` limits the timing statistics to the
+cases starting with `rep`; `genrun.sh` passes `--build p` or `d` from the last letter of NAME, so a `p` build without
+`denon aAcC` cases fails). `range-check.tmpl` (`@A@`, `@C@`) is the out-of-range config check: fill in a bad address
+or command and `esphome config` must reject it. Adapt `classify()` and the cases for another protocol.
+
+- Several ESP32 receivers on one pin each print their own `Received X` line: count the protocol's trigger on the
+  `dump: [proto]` receiver to get one number per press.
+- A gap between frames longer than the 10 ms idle: an extra ESP32 receiver with `idle: 50ms`,
+  `clock_resolution: 500000` (the classic ESP32 idle limit is 32767 ticks) and an `on_raw` lambda gets both frames and
+  the gap in one buffer. On the ESP8266 the trailing space of the first frame in `on_raw` is the gap.
+- ESP32 RMT misses a frame that starts 10 ms after the previous one ends (default idle 10 ms; the next receive is
+  armed from the main loop), with `transmit_raw` on dev too. The D1 mini catches it.
+- `transmit_pronto` rounds the Pronto unit down to whole µs (26 µs at 0x6D), so published codes go out about 1 % short.
+- rc_switch's dumper prints `RCSwitch Raw` for frames with long runs of short spaces (Denon 0/0, 0/255), on dev too.
+
+## KeeLoq / Jarolift frames from the protocol, serial only (#20928)
+
+`scripts/remote_base/keeloq/gen.py OUTDIR` writes `kq32p`/`kq32d` (M5Stack Atom Lite, GPIO25, three receivers:
+`dump: [keeloq]` at the default tolerance, 40 % tolerance, `dump: all`) and `kq66p`/`kq66d` (Adafruit HUZZAH ESP8266,
+GPIO13 one-pin loopback, one `dump: all` receiver), plus `frames.txt`. Frames are built from the HCS301 and Jarolift
+timings, not with the component's encoder (except the `transmit_keeloq` cases), and other protocols are sent after
+them to catch false KeeLoq decodes. `genrun.sh keeloq NAME PORT BAUD [SECS]` runs it like the Denon kit (the Atom
+logs at 115200); `ana.py` prints frames sent and `TRIG <rx>` lines per case with the decoded fields.
+
+- Boards with an FTDI USB bridge such as the Atom Lite only work at 115200 (see above).
+- A percentage tolerance of 1/3 or more makes the 380 and 760 µs windows overlap; at 55 % every 1 bit (380 µs mark)
+  matches the 2-TE test first and nothing decodes. 40 % still decodes and gives a 456 to 532 µs band where a mark is
+  both a preamble pulse and a leading burst (the case the PR's `!peek_mark` guard is for).
+- The burst skip is only considered when the capture has 158+ items; a plain 66-bit HCS frame has 156, so a guard
+  test needs a longer frame (the 72-bit Jarolift word at HCS timing, `tdef380_lead500`).
+- Jarolift frames have 13 preamble marks, so skipping one still leaves a valid preamble.
+
 ## Fujitsu reference encoder A/B (#23423)
 
 `scripts/climate_ir_loop/fujitsu/`: TX-only and RX climates per model on the D1 mini one-pin loopback
