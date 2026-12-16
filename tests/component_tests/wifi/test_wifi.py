@@ -3,6 +3,7 @@
 import pytest
 from voluptuous import Invalid
 
+from esphome import config
 from esphome.components.wifi import CONFIG_SCHEMA, _validate
 from esphome.const import (
     CONF_HIDDEN,
