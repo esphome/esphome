@@ -475,10 +475,13 @@ TEST_F(VoiceAssistantStateMachine, StreamedResponseThatStopsEarlyEndsThePipeline
   this->finish_playback();
   EXPECT_FALSE(this->va_.is_running());
 
-  this->finish_streamed_response(false);
+  this->finish_streamed_response(true);
   EXPECT_FALSE(this->va_.is_running());
+
+  // No response is left that can start the follow-up
   this->start_pipeline();
-  EXPECT_EQ(this->pipelines(), 2);
+  ASSERT_EQ(this->pipelines(), 2);
+  EXPECT_TRUE(this->last_pipeline_waits_for_wake_word());
   EXPECT_TRUE(this->streams_microphone());
 }
 

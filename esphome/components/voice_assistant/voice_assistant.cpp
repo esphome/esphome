@@ -1185,9 +1185,13 @@ void VoiceAssistant::on_event(const api::VoiceAssistantEventResponse &msg) {
         this->fire_text_event_(VoiceAssistantEvent::VOICE_ASSISTANT_EVENT_TTS_END, url);
       });
 #ifdef USE_MEDIA_PLAYER
-      // The intent progress stage started this response, and its playback can be over already
-      if (this->started_streaming_tts_)
+      // The intent progress stage started this response
+      if (this->started_streaming_tts_) {
+        // Its playback can be over already. Then nothing is left that can start the follow-up.
+        if (this->state_ == State::IDLE)
+          this->continue_conversation_ = false;
         break;
+      }
 #endif
       this->set_state_after_mic_stop_(this->local_output_ ? State::STREAMING_RESPONSE : State::IDLE);
       break;

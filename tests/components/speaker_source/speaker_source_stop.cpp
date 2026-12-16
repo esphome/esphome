@@ -295,6 +295,21 @@ TEST_F(SpeakerSourceAnnouncement, StateStaysAnnouncingUntilTheSpeakerPlayedOut) 
   EXPECT_EQ(this->player_.state, media_player::MEDIA_PLAYER_STATE_IDLE);
 }
 
+TEST_F(SpeakerSourceAnnouncement, StateStaysAnnouncingWhenTheNextAnnouncementIsQueued) {
+  this->announce("http://a");
+  this->report_announcement(MediaSourceState::PLAYING);
+  ASSERT_EQ(this->player_.state, media_player::MEDIA_PLAYER_STATE_ANNOUNCING);
+  int state_changes = 0;
+  this->player_.add_on_state_callback([&state_changes](media_player::MediaPlayerState /*state*/) { state_changes++; });
+
+  // The announcement ends, and the next one arrives before the player's loop runs
+  this->ann_source_.report(MediaSourceState::IDLE);
+  this->announce("http://b");
+  EXPECT_EQ(state_changes, 0);
+  EXPECT_EQ(this->player_.state, media_player::MEDIA_PLAYER_STATE_ANNOUNCING);
+  EXPECT_EQ(this->ann_source_.played, (std::vector<std::string>{"http://a", "http://b"}));
+}
+
 TEST_F(SpeakerSourceAnnouncement, IdleMediaSpeakerDoesNotCountAsPlaying) {
   this->play("http://a");
   this->report(MediaSourceState::PLAYING);
