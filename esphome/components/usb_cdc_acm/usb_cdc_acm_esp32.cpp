@@ -353,8 +353,9 @@ size_t USBCDCACMInstance::available() {
 }
 
 size_t USBCDCACMInstance::available_for_write() {
-  // A byte ring buffer has no item headers, so a send of the free size fits. write_array() is
-  // the only writer, so the space can only grow before it runs.
+  // A byte ring buffer has no item headers, so a send of the free size fits. The space only
+  // grows until the caller's write_array(): the cdc_acm_uart bridge, the other writer of this
+  // ring, claims the port, so no other component writes to it.
   if (this->usb_tx_ringbuf_ == nullptr) {
     return 0;
   }
