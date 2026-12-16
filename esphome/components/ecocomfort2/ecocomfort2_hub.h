@@ -93,7 +93,7 @@ class Ecocomfort2Hub : public esphome::ble_client::BLEClientNode, public Polling
   SUB_BINARY_SENSOR(boost)
 #endif
 #ifdef USE_TEXT_SENSOR
-  SUB_TEXT_SENSOR(firmware)
+  SUB_TEXT_SENSOR(version)
 #endif
 
  public:
@@ -106,9 +106,7 @@ class Ecocomfort2Hub : public esphome::ble_client::BLEClientNode, public Polling
                            esp_ble_gattc_cb_param_t *param) override;
   void gap_event_handler(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_param_t *param) override;
 
-#ifdef ECOCOMFORT2_CHILD_COUNT
-  void register_child(Ecocomfort2Client *obj);
-#endif
+  SLOT_LIST(Ecocomfort2Client, children_, register_child, ECOCOMFORT2_CHILD_COUNT)
 #ifdef USE_TIME
   /// Keeps the unit's clock in step with this time source while connected.
   void set_time(time::RealTimeClock *time) { this->time_ = time; }
@@ -159,7 +157,6 @@ class Ecocomfort2Hub : public esphome::ble_client::BLEClientNode, public Polling
   void set_connected_(bool connected);
   void publish_unknown_();
   bool read_char_(uint16_t handle);
-  bool write_char_(uint16_t handle, uint8_t *data, uint16_t len);
   bool read_ok_(const esp_ble_gattc_cb_param_t *param);
   void on_oper_(const uint8_t *data, uint16_t len);
   void on_state_(const uint8_t *data, uint16_t len);
@@ -182,9 +179,6 @@ class Ecocomfort2Hub : public esphome::ble_client::BLEClientNode, public Polling
   void publish_offsets_();
 #endif
 
-#ifdef ECOCOMFORT2_CHILD_COUNT
-  StaticVector<Ecocomfort2Client *, ECOCOMFORT2_CHILD_COUNT> children_;
-#endif
 #ifdef USE_TIME
   time::RealTimeClock *time_{nullptr};
 #endif

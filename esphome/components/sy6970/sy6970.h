@@ -2,7 +2,9 @@
 
 #include "esphome/components/i2c/i2c.h"
 #include "esphome/core/component.h"
-#include <vector>
+#include "esphome/core/defines.h"
+#include "esphome/core/helpers.h"
+#include "esphome/core/progmem.h"
 
 namespace esphome::sy6970 {
 
@@ -20,8 +22,9 @@ static const uint8_t SY6970_REG_FORCE_DPDM = 0x09;              // Force DPDM de
 static const uint8_t SY6970_REG_BOOST_CONTROL = 0x0A;           // Boost mode voltage/current
 static const uint8_t SY6970_REG_STATUS = 0x0B;                  // System status (bus, charge status)
 static const uint8_t SY6970_REG_FAULT = 0x0C;                   // Fault status (NTC)
-static const uint8_t SY6970_REG_VINDPM_STATUS = 0x0D;           // Input voltage limit status (also sys voltage)
+static const uint8_t SY6970_REG_VINDPM_STATUS = 0x0D;           // Absolute input voltage limit
 static const uint8_t SY6970_REG_BATV = 0x0E;                    // Battery voltage
+static const uint8_t SY6970_REG_SYSV = 0x0F;                    // System voltage
 static const uint8_t SY6970_REG_VBUS_VOLTAGE = 0x11;            // VBUS voltage
 static const uint8_t SY6970_REG_CHARGE_CURRENT_MONITOR = 0x12;  // Charge current
 static const uint8_t SY6970_REG_INPUT_VOLTAGE_LIMIT = 0x13;     // Input voltage limit
@@ -73,14 +76,23 @@ enum I2CWatchdogTimeout {
 
 // Structure to hold all register data read in one transaction
 struct SY6970Data {
-  uint8_t registers[21];  // Registers 0x00-0x14 (includes unused 0x0F, 0x10)
+  uint8_t registers[21];  // Registers 0x00-0x14
 };
 
-// Listener interface for components that want to receive SY6970 data updates
-class SY6970Listener {
- public:
-  virtual void on_data(const SY6970Data &data) = 0;
-};
+/// VBUS voltage in mV from REG11; 0 while VBUS_GD (bit 7) shows no input, as the ADC then reads its 2.6 V offset
+inline uint16_t vbus_voltage_mv(uint8_t reg) {
+  return (reg & 0x80) != 0 ? VBUS_BASE_MV + (reg & 0x7F) * VBUS_STEP_MV : 0;
+}
+
+inline bool is_charging(uint8_t charge_status) {
+  return charge_status == CHARGE_STATUS_PRE_CHARGE || charge_status == CHARGE_STATUS_FAST_CHARGE;
+}
+
+// Indexed by status value; every value of the masked field has a string
+PROGMEM_STRING_TABLE(BusStatusStrings, "No Input", "USB SDP", "USB CDP", "USB DCP", "HVDCP", "Adapter",
+                     "Non-Standard Adapter", "OTG");
+PROGMEM_STRING_TABLE(ChargeStatusStrings, "Not Charging", "Pre-charge", "Fast Charge", "Charge Done");
+PROGMEM_STRING_TABLE(NtcStatusStrings, "Normal", "Unknown", "Warm", "Cool", "Unknown", "Cold", "Hot", "Unknown");
 
 class SY6970Component final : public PollingComponent, public i2c::I2CDevice {
  public:
@@ -99,8 +111,9 @@ class SY6970Component final : public PollingComponent, public i2c::I2CDevice {
   void dump_config() override;
   void update() override;
 
-  // Listener registration
-  void add_listener(SY6970Listener *listener) { this->listeners_.push_back(listener); }
+#ifdef USE_SY6970_DATA_PUBLISHER
+  HUB_PUBLISHER(data, const SY6970Data &)
+#endif
 
   // Configuration methods to be called from lambdas
   void set_input_current_limit(uint16_t milliamps);
@@ -121,7 +134,6 @@ class SY6970Component final : public PollingComponent, public i2c::I2CDevice {
   bool update_register_(uint8_t reg, uint8_t mask, uint8_t value);
 
   SY6970Data data_{};
-  std::vector<SY6970Listener *> listeners_;
 
   // Configuration values to set during setup()
   bool led_enabled_;

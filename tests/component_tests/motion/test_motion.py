@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import ANY, AsyncMock, MagicMock, patch
 
 import pytest
 from voluptuous import Invalid, MultipleInvalid
@@ -700,15 +700,19 @@ def mock_codegen():
             "esphome.components.motion.cg.new_Pvariable",
             return_value=mock_var,
         ) as mock_new_pvar,
+        patch("esphome.components.motion.cg.add"),
+        patch("esphome.components.motion.cg.add_define") as mock_add_define,
         patch(
-            "esphome.components.motion.automation.build_automation",
+            "esphome.components.motion.automation.build_trigger_callback",
             new_callable=AsyncMock,
-        ) as mock_build_auto,
+            side_effect=lambda args, conf, params: f"callback_{conf}",
+        ) as mock_build_callback,
     ):
         yield {
             "get_variable": mock_get_var,
             "new_Pvariable": mock_new_pvar,
-            "build_automation": mock_build_auto,
+            "add_define": mock_add_define,
+            "build_trigger_callback": mock_build_callback,
             "var": mock_var,
             "parent": mock_parent,
         }
@@ -716,7 +720,7 @@ def mock_codegen():
 
 @pytest.mark.asyncio
 async def test_build_calibrate_action_no_triggers(mock_codegen):
-    """Without on_success/on_error, build_automation should not be called."""
+    """Without on_success/on_error, no callback or define is generated."""
     config = {CONF_ID: MagicMock()}
     action_id = MagicMock()
     template_arg = MagicMock()
@@ -727,62 +731,43 @@ async def test_build_calibrate_action_no_triggers(mock_codegen):
     mock_codegen["new_Pvariable"].assert_called_once_with(
         action_id, template_arg, mock_codegen["parent"]
     )
-    mock_codegen["build_automation"].assert_not_called()
+    mock_codegen["build_trigger_callback"].assert_not_called()
+    mock_codegen["add_define"].assert_not_called()
 
 
 @pytest.mark.asyncio
-async def test_build_calibrate_action_with_on_success(mock_codegen):
-    """on_success should wire build_automation to get_success_trigger()."""
-    on_success_config = MagicMock()
-    config = {CONF_ID: MagicMock(), CONF_ON_SUCCESS: on_success_config}
+@pytest.mark.parametrize(
+    ("keys", "setters", "defines"),
+    [
+        ((CONF_ON_SUCCESS,), ("set_on_success",), ("USE_MOTION_CALIBRATE_ON_SUCCESS",)),
+        ((CONF_ON_ERROR,), ("set_on_error",), ("USE_MOTION_CALIBRATE_ON_ERROR",)),
+        (
+            (CONF_ON_SUCCESS, CONF_ON_ERROR),
+            ("set_on_success", "set_on_error"),
+            ("USE_MOTION_CALIBRATE_ON_SUCCESS", "USE_MOTION_CALIBRATE_ON_ERROR"),
+        ),
+    ],
+)
+async def test_build_calibrate_action_callbacks(
+    mock_codegen,
+    keys: tuple[str, ...],
+    setters: tuple[str, ...],
+    defines: tuple[str, ...],
+) -> None:
+    """Each configured key sets its define and its function pointer."""
+    config = {CONF_ID: MagicMock(), **{key: key for key in keys}}
 
     await _build_calibrate_action(config, MagicMock(), MagicMock(), [])
 
-    mock_codegen["build_automation"].assert_called_once_with(
-        mock_codegen["var"].get_success_trigger(), [], on_success_config
+    assert [c.args for c in mock_codegen["build_trigger_callback"].call_args_list] == [
+        ([], key) for key in keys
+    ]
+    assert [c.args[0] for c in mock_codegen["add_define"].call_args_list] == list(
+        defines
     )
-
-
-@pytest.mark.asyncio
-async def test_build_calibrate_action_with_on_error(mock_codegen):
-    """on_error should wire build_automation to get_error_trigger()."""
-    on_error_config = MagicMock()
-    config = {CONF_ID: MagicMock(), CONF_ON_ERROR: on_error_config}
-
-    await _build_calibrate_action(config, MagicMock(), MagicMock(), [])
-
-    mock_codegen["build_automation"].assert_called_once_with(
-        mock_codegen["var"].get_error_trigger(), [], on_error_config
-    )
-
-
-@pytest.mark.asyncio
-async def test_build_calibrate_action_with_both_triggers(mock_codegen):
-    """Both on_success and on_error should each produce a build_automation call."""
-    on_success_config = MagicMock()
-    on_error_config = MagicMock()
-    config = {
-        CONF_ID: MagicMock(),
-        CONF_ON_SUCCESS: on_success_config,
-        CONF_ON_ERROR: on_error_config,
-    }
-
-    await _build_calibrate_action(config, MagicMock(), MagicMock(), [])
-
-    assert mock_codegen["build_automation"].call_count == 2
-    calls = mock_codegen["build_automation"].call_args_list
-    # First call: on_success
-    assert calls[0].args == (
-        mock_codegen["var"].get_success_trigger(),
-        [],
-        on_success_config,
-    )
-    # Second call: on_error
-    assert calls[1].args == (
-        mock_codegen["var"].get_error_trigger(),
-        [],
-        on_error_config,
-    )
+    var = mock_codegen["var"]
+    for key, setter in zip(keys, setters, strict=True):
+        getattr(var, setter).assert_called_once_with(f"callback_{key}")
 
 
 # --- Clear calibration action ---
@@ -965,8 +950,12 @@ def mock_binary_sensor_codegen():
         ) as mock_reg_comp,
         patch("esphome.components.motion.binary_sensor.cg.add", mock_add),
         patch("esphome.cpp_helpers.add", mock_add),
+        patch(
+            "esphome.components.motion.binary_sensor.DATA_PUBLISHER"
+        ) as mock_publisher,
     ):
         yield {
+            "publisher": mock_publisher,
             "get_variable": mock_get_var,
             "new_Pvariable": mock_new_pvar,
             "register_binary_sensor": mock_reg_bin,
@@ -992,6 +981,9 @@ async def test_binary_sensor_to_code(mock_binary_sensor_codegen):
         "my_motion_component"
     )
     mock_binary_sensor_codegen["new_Pvariable"].assert_called_once()
+    mock_binary_sensor_codegen["publisher"].add.assert_called_once_with(
+        mock_binary_sensor_codegen["parent"], ANY
+    )
     mock_binary_sensor_codegen["register_binary_sensor"].assert_called_once_with(
         mock_binary_sensor_codegen["var"], config
     )
@@ -1051,8 +1043,10 @@ def mock_event_codegen():
         patch(
             "esphome.components.motion.event.cg.add",
         ) as mock_add,
+        patch("esphome.components.motion.event.DATA_PUBLISHER") as mock_publisher,
     ):
         yield {
+            "publisher": mock_publisher,
             "get_variable": mock_get_var,
             "new_Pvariable": mock_new_pvar,
             "register_event": mock_reg_event,
@@ -1075,8 +1069,9 @@ async def test_event_to_code(mock_event_codegen):
     }
     await event_to_code(config)
     mock_event_codegen["get_variable"].assert_called_once_with("my_motion_component")
-    mock_event_codegen["new_Pvariable"].assert_called_once_with(
-        "my_event_id", mock_event_codegen["parent"]
+    mock_event_codegen["new_Pvariable"].assert_called_once_with("my_event_id")
+    mock_event_codegen["publisher"].add.assert_called_once_with(
+        mock_event_codegen["parent"], ANY
     )
     mock_event_codegen["register_event"].assert_called_once_with(
         mock_event_codegen["var"], config, event_types=["shake"]

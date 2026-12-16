@@ -1,5 +1,6 @@
 import esphome.codegen as cg
 from esphome.components import sensor
+from esphome.components.const import CONF_DISCONNECTS
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_ID,
@@ -11,8 +12,6 @@ from esphome.types import ConfigType
 from . import CONF_UART_TCP_ID, UartTcp
 
 DEPENDENCIES = ["uart_tcp"]
-
-CONF_DISCONNECTS = "disconnects"
 
 CONFIG_SCHEMA = {
     cv.GenerateID(CONF_ID): cv.declare_id(cg.EntityBase),
@@ -27,5 +26,4 @@ CONFIG_SCHEMA = {
 
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_UART_TCP_ID])
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_DISCONNECTS, hub.set_disconnects_sensor)
+    await sensor.sub_sensors(config, hub=hub)(CONF_DISCONNECTS)

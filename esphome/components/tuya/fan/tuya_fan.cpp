@@ -1,3 +1,4 @@
+#include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 #include "tuya_fan.h"
 
@@ -8,7 +9,10 @@ ESPHOME_LOG_TAG(TAG, "tuya.fan");
 void TuyaFan::setup() {
   auto speed_id = this->speed_id_;
   if (speed_id.has_value()) {
-    this->parent_->register_listener(*speed_id, [this](const TuyaDatapoint &datapoint) {
+    this->parent_->register_listener(*speed_id, this->optimistic_, [this](const TuyaDatapoint &datapoint) {
+      // Record the type first: publish_state() runs automations which may
+      // write the speed back, and that write uses speed_type_
+      this->speed_type_ = datapoint.type;
       if (datapoint.type == TuyaDatapointType::ENUM) {
         ESP_LOGV(TAG, "MCU reported speed of: %d", datapoint.value_enum);
         if (datapoint.value_enum >= this->speed_count_) {
@@ -21,13 +25,24 @@ void TuyaFan::setup() {
         ESP_LOGV(TAG, "MCU reported speed of: %d", datapoint.value_int);
         this->speed = datapoint.value_int;
         this->publish_state();
+      } else if (datapoint.type == TuyaDatapointType::STRING) {
+        // parse_number() stops at an embedded NUL, so "2\0junk" would
+        // otherwise be accepted as 2
+        bool has_nul = datapoint.value_string.find('\0') != std::string::npos;
+        auto speed = parse_number<int>(datapoint.value_string);
+        if (has_nul || !speed.has_value() || *speed < 0 || *speed > this->speed_count_) {
+          ESP_LOGE(TAG, "Speed has invalid value '%s'", datapoint.value_string.c_str());
+        } else {
+          ESP_LOGV(TAG, "MCU reported speed of: %d", *speed);
+          this->speed = *speed;
+          this->publish_state();
+        }
       }
-      this->speed_type_ = datapoint.type;
     });
   }
   auto switch_id = this->switch_id_;
   if (switch_id.has_value()) {
-    this->parent_->register_listener(*switch_id, [this](const TuyaDatapoint &datapoint) {
+    this->parent_->register_listener(*switch_id, this->optimistic_, [this](const TuyaDatapoint &datapoint) {
       ESP_LOGV(TAG, "MCU reported switch is: %s", ONOFF(datapoint.value_bool));
       this->state = datapoint.value_bool;
       this->publish_state();
@@ -35,7 +50,7 @@ void TuyaFan::setup() {
   }
   auto oscillation_id = this->oscillation_id_;
   if (oscillation_id.has_value()) {
-    this->parent_->register_listener(*oscillation_id, [this](const TuyaDatapoint &datapoint) {
+    this->parent_->register_listener(*oscillation_id, this->optimistic_, [this](const TuyaDatapoint &datapoint) {
       // Whether data type is BOOL or ENUM, it will still be a 1 or a 0, so the functions below are valid in both
       // scenarios
       ESP_LOGV(TAG, "MCU reported oscillation is: %s", ONOFF(datapoint.value_bool));
@@ -47,7 +62,7 @@ void TuyaFan::setup() {
   }
   auto direction_id = this->direction_id_;
   if (direction_id.has_value()) {
-    this->parent_->register_listener(*direction_id, [this](const TuyaDatapoint &datapoint) {
+    this->parent_->register_listener(*direction_id, this->optimistic_, [this](const TuyaDatapoint &datapoint) {
       ESP_LOGD(TAG, "MCU reported reverse direction is: %s", ONOFF(datapoint.value_bool));
       this->direction = datapoint.value_bool ? fan::FanDirection::REVERSE : fan::FanDirection::FORWARD;
       this->publish_state();
@@ -112,6 +127,14 @@ void TuyaFan::set_integer_(uint8_t datapoint_id, uint32_t value) {
   }
 }
 
+void TuyaFan::set_string_(uint8_t datapoint_id, const char *value) {
+  if (this->optimistic_) {
+    this->parent_->force_set_string_datapoint_value(datapoint_id, value);
+  } else {
+    this->parent_->set_string_datapoint_value(datapoint_id, value);
+  }
+}
+
 void TuyaFan::control(const fan::FanCall &call) {
   auto switch_id = this->switch_id_;
   if (switch_id.has_value()) {
@@ -146,6 +169,10 @@ void TuyaFan::control(const fan::FanCall &call) {
     if (speed.has_value()) {
       if (this->speed_type_ == TuyaDatapointType::ENUM) {
         this->set_enum_(*spd_id, *speed - 1);
+      } else if (this->speed_type_ == TuyaDatapointType::STRING) {
+        char buf[UINT32_MAX_STR_SIZE];
+        uint32_to_str(buf, *speed);
+        this->set_string_(*spd_id, buf);
       } else if (this->speed_type_ == TuyaDatapointType::INTEGER || this->optimistic_) {
         // Until the MCU reports the type, optimistic mode assumes an integer datapoint
         this->set_integer_(*spd_id, *speed);

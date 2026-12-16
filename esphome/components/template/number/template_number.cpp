@@ -15,11 +15,7 @@ void TemplateNumber::setup() {
   } else {
     this->pref_ = this->make_entity_preference<float>();
     if (!this->pref_.load(&value)) {
-      if (!std::isnan(this->initial_value_)) {
-        value = this->initial_value_;
-      } else {
-        value = this->traits.get_min_value();
-      }
+      value = !std::isnan(this->initial_value_) ? this->initial_value_ : this->traits.get_min_value();
     }
   }
   this->publish_state(value);
@@ -36,7 +32,9 @@ void TemplateNumber::update() {
 }
 
 void TemplateNumber::control(float value) {
-  this->set_trigger_.trigger(value);
+#ifdef USE_TEMPLATE_NUMBER_SET_ACTION
+  this->set_action_(value);
+#endif
 
   if (this->optimistic_)
     this->publish_state(value);

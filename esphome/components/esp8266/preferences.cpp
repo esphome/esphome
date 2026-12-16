@@ -7,6 +7,7 @@ extern "C" {
 
 #include "preferences.h"
 #include "rtc_layout.h"
+#include "esphome/core/hal.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 #include "esphome/core/preferences_rtc.h"
@@ -207,13 +208,12 @@ bool ESP8266Preferences::sync() {
     return false;
 
   ESP_LOGD(TAG, "Saving");
-  SpiFlashOpResult erase_res, write_res = SPI_FLASH_RESULT_OK;
-  {
-    InterruptLock lock;
-    erase_res = spi_flash_erase_sector(get_esp8266_flash_sector());
-    if (erase_res == SPI_FLASH_RESULT_OK) {
-      write_res = spi_flash_write(get_esp8266_flash_address(), s_flash_storage, ESP8266_FLASH_STORAGE_SIZE * 4);
-    }
+  // Interrupts stay enabled: masking them for a whole sector erase drains the WiFi SDK heap
+  SoftWdtPause pause;
+  SpiFlashOpResult erase_res = spi_flash_erase_sector(get_esp8266_flash_sector());
+  SpiFlashOpResult write_res = SPI_FLASH_RESULT_OK;
+  if (erase_res == SPI_FLASH_RESULT_OK) {
+    write_res = spi_flash_write(get_esp8266_flash_address(), s_flash_storage, ESP8266_FLASH_STORAGE_SIZE * 4);
   }
   if (erase_res != SPI_FLASH_RESULT_OK) {
     ESP_LOGE(TAG, "Erasing failed");
@@ -230,11 +230,8 @@ bool ESP8266Preferences::sync() {
 
 bool ESP8266Preferences::reset() {
   ESP_LOGD(TAG, "Erasing storage");
-  SpiFlashOpResult erase_res;
-  {
-    InterruptLock lock;
-    erase_res = spi_flash_erase_sector(get_esp8266_flash_sector());
-  }
+  SoftWdtPause pause;
+  SpiFlashOpResult erase_res = spi_flash_erase_sector(get_esp8266_flash_sector());
   if (erase_res != SPI_FLASH_RESULT_OK) {
     ESP_LOGE(TAG, "Erasing failed");
     return false;
@@ -246,6 +243,9 @@ bool ESP8266Preferences::reset() {
 }
 
 static ESP8266Preferences s_preferences;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+// RTC memory does not survive a power loss
+bool ESP8266PreferenceBackend::sync() { return this->in_flash && get_preferences()->sync(); }
 
 ESP8266Preferences *get_preferences() { return &s_preferences; }
 

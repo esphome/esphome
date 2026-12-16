@@ -30,8 +30,8 @@ namespace esphome::speaker {
 //    - The pipelines internal state needs to be processed by regularly calling ``process_state``.
 //  - Generic media player commands are received by the ``control`` function. The commands are added to the
 //    ``media_control_command_queue_`` to be processed in the component's loop
-//    - Local file play back is initiatied with ``play_file`` and adds it to the ``media_control_command_queue_``
-//    - Starting a stream intializes the appropriate pipeline or stops it if it is already running
+//    - Local file play back is initiated with ``play_file`` and adds it to the ``media_control_command_queue_``
+//    - Starting a stream initializes the appropriate pipeline or stops it if it is already running
 //    - Volume and mute commands are achieved by the ``mute``, ``unmute``, ``set_volume`` functions.
 //      - Volume commands are ignored if the media control queue is full to avoid crashing with rapid volume
 //        increases/decreases.
@@ -528,11 +528,7 @@ void SpeakerMediaPlayer::play_file(const audio::AudioFile *media_file, bool anno
 
   media_command.file = media_file;
   media_command.is_announcement = announcement;
-  if (this->single_pipeline_() || announcement) {
-    media_command.announce = true;
-  } else {
-    media_command.announce = false;
-  }
+  media_command.announce = this->single_pipeline_() || announcement;
   media_command.enqueue = enqueue;
   xQueueSend(this->media_control_command_queue_, &media_command, portMAX_DELAY);
 }
@@ -547,11 +543,7 @@ void SpeakerMediaPlayer::control(const media_player::MediaPlayerCall &call) {
 
   auto ann = call.get_announcement();
   media_command.is_announcement = ann.has_value() && *ann;
-  if (this->single_pipeline_() || media_command.is_announcement) {
-    media_command.announce = true;
-  } else {
-    media_command.announce = false;
-  }
+  media_command.announce = this->single_pipeline_() || media_command.is_announcement;
 
   const auto &media_url = call.get_media_url();
   if (media_url.has_value()) {
@@ -629,18 +621,14 @@ void SpeakerMediaPlayer::set_mute_state_(bool mute_state) {
     this->announcement_speaker_->set_mute_state(mute_state);
   }
 
-  bool old_mute_state = this->is_muted_;
-  this->is_muted_ = mute_state;
-
-  this->save_volume_restore_state_();
-
-  if (old_mute_state != mute_state) {
-    if (mute_state) {
-      this->defer([this]() { this->mute_trigger_.trigger(); });
-    } else {
-      this->defer([this]() { this->unmute_trigger_.trigger(); });
-    }
+#ifdef USE_SPEAKER_MEDIA_PLAYER_MUTE_CALLBACK
+  if (this->is_muted_ != mute_state && !this->mute_callback_.empty()) {
+    this->defer([this, mute_state]() { this->mute_callback_.call(mute_state); });
   }
+#endif
+
+  this->is_muted_ = mute_state;
+  this->save_volume_restore_state_();
 }
 
 void SpeakerMediaPlayer::set_volume_(float volume, bool publish) {
@@ -653,7 +641,11 @@ void SpeakerMediaPlayer::set_volume_(float volume, bool publish) {
     this->save_volume_restore_state_();
   }
 
-  this->defer([this, volume]() { this->volume_trigger_.trigger(volume); });
+#ifdef USE_SPEAKER_MEDIA_PLAYER_VOLUME_CALLBACK
+  if (!this->volume_callback_.empty()) {
+    this->defer([this, volume]() { this->volume_callback_.call(volume); });
+  }
+#endif
 }
 
 void SpeakerMediaPlayer::apply_speaker_volume_(float volume) {

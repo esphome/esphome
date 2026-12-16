@@ -3,6 +3,7 @@ import esphome.codegen as cg
 from esphome.components import media_player, micro_wake_word, microphone, speaker
 import esphome.config_validation as cv
 from esphome.const import (
+    CONF_BUFFER_DURATION,
     CONF_ID,
     CONF_MEDIA_PLAYER,
     CONF_MICROPHONE,
@@ -12,6 +13,7 @@ from esphome.const import (
     CONF_ON_IDLE,
     CONF_ON_START,
     CONF_SPEAKER,
+    CONF_TIMEOUT,
 )
 from esphome.types import ConfigType
 
@@ -34,6 +36,7 @@ CONF_ON_TTS_START = "on_tts_start"
 CONF_ON_TTS_STREAM_START = "on_tts_stream_start"
 CONF_ON_TTS_STREAM_END = "on_tts_stream_end"
 CONF_ON_WAKE_WORD_DETECTED = "on_wake_word_detected"
+CONF_ON_WAKE_WORD_REJECTED = "on_wake_word_rejected"
 
 CONF_SILENCE_DETECTION = "silence_detection"
 CONF_USE_WAKE_WORD = "use_wake_word"
@@ -45,6 +48,7 @@ CONF_VOLUME_MULTIPLIER = "volume_multiplier"
 
 CONF_MICRO_WAKE_WORD = "micro_wake_word"
 CONF_WAKE_WORD = "wake_word"
+CONF_WAKE_WORD_AUDIO = "wake_word_audio"
 
 CONF_CONVERSATION_TIMEOUT = "conversation_timeout"
 CONF_TTS_PLAYBACK_START_TIMEOUT = "tts_playback_start_timeout"
@@ -56,6 +60,12 @@ CONF_ON_TIMER_UPDATED = "on_timer_updated"
 CONF_ON_TIMER_CANCELLED = "on_timer_cancelled"
 CONF_ON_TIMER_FINISHED = "on_timer_finished"
 CONF_ON_TIMER_TICK = "on_timer_tick"
+TIMER_EVENT_KEYS = (
+    CONF_ON_TIMER_STARTED,
+    CONF_ON_TIMER_UPDATED,
+    CONF_ON_TIMER_CANCELLED,
+    CONF_ON_TIMER_FINISHED,
+)
 
 MAX_MICROPHONE_SOURCES = 2
 
@@ -65,6 +75,7 @@ VoiceAssistant = voice_assistant_ns.class_("VoiceAssistant", cg.Component)
 
 
 Timer = voice_assistant_ns.struct("Timer")
+VoiceAssistantEvent = voice_assistant_ns.enum("VoiceAssistantEvent", True)
 
 
 CONFIG_SCHEMA = cv.All(
@@ -92,6 +103,18 @@ CONFIG_SCHEMA = cv.All(
             cv.Exclusive(CONF_SPEAKER, "output"): cv.use_id(speaker.Speaker),
             cv.Optional(CONF_USE_WAKE_WORD, default=False): cv.boolean,
             cv.Optional(CONF_MICRO_WAKE_WORD): cv.use_id(micro_wake_word.MicroWakeWord),
+            cv.Optional(CONF_WAKE_WORD_AUDIO): cv.Schema(
+                {
+                    cv.Optional(
+                        CONF_BUFFER_DURATION, default="1500ms"
+                    ): cv.time_period_range(
+                        cv.positive_time_period_milliseconds, min="100ms", max="5s"
+                    ),
+                    cv.Optional(CONF_TIMEOUT, default="2s"): cv.time_period_range(
+                        cv.positive_time_period_milliseconds, min="1ms"
+                    ),
+                }
+            ),
             cv.Optional(CONF_VAD_THRESHOLD): cv.invalid(
                 "VAD threshold is no longer supported, as it requires the deprecated esp_adf external component. Use an i2s_audio microphone/speaker instead. Additionally, you may need to configure the audio_adc and audio_dac components depending on your hardware."
             ),
@@ -106,16 +129,16 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(
                 CONF_TTS_PLAYBACK_START_TIMEOUT,
                 default=TTS_PLAYBACK_START_TIMEOUT_DEFAULT,
-            ): cv.All(
-                cv.positive_time_period_milliseconds,
-                cv.Range(min=core.TimePeriod(milliseconds=1)),
-            ),
+            ): cv.time_period_range(cv.positive_time_period_milliseconds, min="1ms"),
             cv.Optional(CONF_VOLUME_MULTIPLIER, default=1.0): cv.float_range(
                 min=0.0, min_included=False
             ),
             cv.Optional(CONF_ON_LISTENING): automation.validate_automation(single=True),
             cv.Optional(CONF_ON_START): automation.validate_automation(single=True),
             cv.Optional(CONF_ON_WAKE_WORD_DETECTED): automation.validate_automation(
+                single=True
+            ),
+            cv.Optional(CONF_ON_WAKE_WORD_REJECTED): automation.validate_automation(
                 single=True
             ),
             cv.Optional(CONF_ON_STT_END): automation.validate_automation(single=True),
@@ -169,6 +192,8 @@ CONFIG_SCHEMA = cv.All(
         }
     ).extend(cv.COMPONENT_SCHEMA),
     cv.key_requires((CONF_ON_TTS_STREAM_START, CONF_ON_TTS_STREAM_END), CONF_SPEAKER),
+    cv.key_requires(CONF_WAKE_WORD_AUDIO, CONF_MICRO_WAKE_WORD),
+    cv.key_requires(CONF_ON_WAKE_WORD_REJECTED, CONF_WAKE_WORD_AUDIO),
 )
 
 FINAL_VALIDATE_SCHEMA = cv.All(
@@ -203,6 +228,14 @@ async def to_code(config: ConfigType) -> None:
 
     cg.add(var.set_use_wake_word(config[CONF_USE_WAKE_WORD]))
 
+    if wake_word_audio := config.get(CONF_WAKE_WORD_AUDIO):
+        cg.add_define("USE_VOICE_ASSISTANT_WAKE_WORD_AUDIO")
+        cg.add(
+            var.set_wake_word_audio(
+                wake_word_audio[CONF_BUFFER_DURATION], wake_word_audio[CONF_TIMEOUT]
+            )
+        )
+
     cg.add_optional(var.set_vad_threshold, config.get(CONF_VAD_THRESHOLD))
 
     cg.add(var.set_noise_suppression_level(config[CONF_NOISE_SUPPRESSION_LEVEL]))
@@ -214,168 +247,89 @@ async def to_code(config: ConfigType) -> None:
     ) != TTS_PLAYBACK_START_TIMEOUT_DEFAULT:
         cg.add(var.set_tts_playback_start_timeout(timeout))
 
-    if CONF_ON_LISTENING in config:
-        await automation.build_automation(
-            var.get_listening_trigger(), [], config[CONF_ON_LISTENING]
-        )
-
-    if CONF_ON_START in config:
-        await automation.build_automation(
-            var.get_start_trigger(), [], config[CONF_ON_START]
-        )
-
-    if CONF_ON_WAKE_WORD_DETECTED in config:
-        await automation.build_automation(
-            var.get_wake_word_detected_trigger(),
+    # Each group shares one callback; an automation runs only for its own event.
+    for method, define, extra_args, keys in (
+        (
+            "add_on_event_callback",
+            "USE_VOICE_ASSISTANT_EVENT_CALLBACK",
             [],
-            config[CONF_ON_WAKE_WORD_DETECTED],
-        )
-
-    if CONF_ON_STT_END in config:
-        await automation.build_automation(
-            var.get_stt_end_trigger(), [(cg.std_string, "x")], config[CONF_ON_STT_END]
-        )
-
-    if CONF_ON_TTS_START in config:
-        await automation.build_automation(
-            var.get_tts_start_trigger(),
+            (
+                CONF_ON_LISTENING,
+                CONF_ON_START,
+                CONF_ON_WAKE_WORD_DETECTED,
+                CONF_ON_WAKE_WORD_REJECTED,
+                CONF_ON_END,
+                CONF_ON_CLIENT_CONNECTED,
+                CONF_ON_CLIENT_DISCONNECTED,
+                CONF_ON_INTENT_START,
+                CONF_ON_INTENT_END,
+                CONF_ON_STT_VAD_START,
+                CONF_ON_STT_VAD_END,
+                CONF_ON_TTS_STREAM_START,
+                CONF_ON_TTS_STREAM_END,
+                CONF_ON_IDLE,
+            ),
+        ),
+        (
+            "add_on_text_event_callback",
+            "USE_VOICE_ASSISTANT_TEXT_EVENT_CALLBACK",
             [(cg.std_string, "x")],
-            config[CONF_ON_TTS_START],
-        )
+            (
+                CONF_ON_STT_END,
+                CONF_ON_TTS_START,
+                CONF_ON_TTS_END,
+                CONF_ON_INTENT_PROGRESS,
+            ),
+        ),
+        (
+            "add_on_timer_event_callback",
+            "USE_VOICE_ASSISTANT_TIMER_EVENT_CALLBACK",
+            [(Timer, "timer")],
+            TIMER_EVENT_KEYS,
+        ),
+    ):
+        for conf_key in keys:
+            if (conf := config.get(conf_key)) is None:
+                continue
+            cg.add_define(define)
+            event = getattr(
+                VoiceAssistantEvent,
+                f"VOICE_ASSISTANT_EVENT_{conf_key.removeprefix('on_').upper()}",
+            )
+            await automation.build_callback_automation(
+                var,
+                method,
+                extra_args,
+                conf,
+                params=[(VoiceAssistantEvent, "event"), *extra_args],
+                forward=[name for _, name in extra_args],
+                when=f"event == {event}",
+            )
 
-    if CONF_ON_TTS_END in config:
-        await automation.build_automation(
-            var.get_tts_end_trigger(), [(cg.std_string, "x")], config[CONF_ON_TTS_END]
-        )
-
-    if CONF_ON_END in config:
-        await automation.build_automation(
-            var.get_end_trigger(), [], config[CONF_ON_END]
-        )
-
-    if CONF_ON_ERROR in config:
-        await automation.build_automation(
-            var.get_error_trigger(),
+    if (conf := config.get(CONF_ON_ERROR)) is not None:
+        cg.add_define("USE_VOICE_ASSISTANT_ERROR_CALLBACK")
+        await automation.build_callback_automation(
+            var,
+            "add_on_error_callback",
             [(cg.std_string, "code"), (cg.std_string, "message")],
-            config[CONF_ON_ERROR],
+            conf,
         )
 
-    if CONF_ON_CLIENT_CONNECTED in config:
-        await automation.build_automation(
-            var.get_client_connected_trigger(),
-            [],
-            config[CONF_ON_CLIENT_CONNECTED],
-        )
-
-    if CONF_ON_CLIENT_DISCONNECTED in config:
-        await automation.build_automation(
-            var.get_client_disconnected_trigger(),
-            [],
-            config[CONF_ON_CLIENT_DISCONNECTED],
-        )
-
-    if CONF_ON_INTENT_START in config:
-        await automation.build_automation(
-            var.get_intent_start_trigger(),
-            [],
-            config[CONF_ON_INTENT_START],
-        )
-
-    if CONF_ON_INTENT_PROGRESS in config:
-        await automation.build_automation(
-            var.get_intent_progress_trigger(),
-            [(cg.std_string, "x")],
-            config[CONF_ON_INTENT_PROGRESS],
-        )
-
-    if CONF_ON_INTENT_END in config:
-        await automation.build_automation(
-            var.get_intent_end_trigger(),
-            [],
-            config[CONF_ON_INTENT_END],
-        )
-
-    if CONF_ON_STT_VAD_START in config:
-        await automation.build_automation(
-            var.get_stt_vad_start_trigger(),
-            [],
-            config[CONF_ON_STT_VAD_START],
-        )
-
-    if CONF_ON_STT_VAD_END in config:
-        await automation.build_automation(
-            var.get_stt_vad_end_trigger(),
-            [],
-            config[CONF_ON_STT_VAD_END],
-        )
-
-    if CONF_ON_TTS_STREAM_START in config:
-        await automation.build_automation(
-            var.get_tts_stream_start_trigger(),
-            [],
-            config[CONF_ON_TTS_STREAM_START],
-        )
-
-    if CONF_ON_TTS_STREAM_END in config:
-        await automation.build_automation(
-            var.get_tts_stream_end_trigger(),
-            [],
-            config[CONF_ON_TTS_STREAM_END],
-        )
-
-    if CONF_ON_IDLE in config:
-        await automation.build_automation(
-            var.get_idle_trigger(),
-            [],
-            config[CONF_ON_IDLE],
-        )
-
-    has_timers = False
-    if on_timer_started := config.get(CONF_ON_TIMER_STARTED):
-        await automation.build_automation(
-            var.get_timer_started_trigger(),
-            [(Timer, "timer")],
-            on_timer_started,
-        )
-        has_timers = True
-
-    if on_timer_updated := config.get(CONF_ON_TIMER_UPDATED):
-        await automation.build_automation(
-            var.get_timer_updated_trigger(),
-            [(Timer, "timer")],
-            on_timer_updated,
-        )
-        has_timers = True
-
-    if on_timer_cancelled := config.get(CONF_ON_TIMER_CANCELLED):
-        await automation.build_automation(
-            var.get_timer_cancelled_trigger(),
-            [(Timer, "timer")],
-            on_timer_cancelled,
-        )
-        has_timers = True
-
-    if on_timer_finished := config.get(CONF_ON_TIMER_FINISHED):
-        await automation.build_automation(
-            var.get_timer_finished_trigger(),
-            [(Timer, "timer")],
-            on_timer_finished,
-        )
-        has_timers = True
-
-    if on_timer_tick := config.get(CONF_ON_TIMER_TICK):
-        await automation.build_automation(
-            var.get_timer_tick_trigger(),
+    if (conf := config.get(CONF_ON_TIMER_TICK)) is not None:
+        cg.add_define("USE_VOICE_ASSISTANT_TIMER_TICK_CALLBACK")
+        await automation.build_callback_automation(
+            var,
+            "add_on_timer_tick_callback",
             [
                 (
                     cg.std_vector.template(Timer).operator("const").operator("ref"),
                     "timers",
                 )
             ],
-            on_timer_tick,
+            conf,
         )
-        has_timers = True
 
+    has_timers = any(k in config for k in (*TIMER_EVENT_KEYS, CONF_ON_TIMER_TICK))
     cg.add(var.set_has_timers(has_timers))
 
     cg.add_define("USE_VOICE_ASSISTANT")

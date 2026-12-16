@@ -23,7 +23,7 @@ class HT16K33CharDisplay final : public PollingComponent, public i2c::I2CDevice 
   void dump_config() override;
   float get_setup_priority() const override { return setup_priority::PROCESSOR; }
 
-  void set_writer(ht16k33_char_writer_t &&writer) { this->writer_ = std::move(writer); }
+  void set_writer(ht16k33_char_writer_t &&writer) { this->writer_ = writer; }
   /// 0 (dimmest) to 15, clamped
   void set_intensity(uint8_t intensity);
 #ifdef HT16K33_CHAR_SECONDARY_COUNT
@@ -52,7 +52,8 @@ class HT16K33CharDisplay final : public PollingComponent, public i2c::I2CDevice 
 
   /// 0 steady, 1 at 2 Hz, 2 at 1 Hz, 3 at 0.5 Hz; before setup only the value is kept
   void set_blink(uint8_t blink);
-  void display_off(bool turn_off);
+  /// Turn the display on or off
+  void display_power(bool power_status);
   /// Stop the oscillator, the lowest power state; before setup only the value is kept
   void display_standby(bool standby);
   /// Clear the display memory; the next update redraws the message

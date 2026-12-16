@@ -1,4 +1,3 @@
-import esphome.codegen as cg
 from esphome.components import climate, uart
 import esphome.config_validation as cv
 from esphome.types import ConfigType
@@ -18,13 +17,10 @@ FINAL_VALIDATE_SCHEMA = uart.final_validate_device_schema(
     baud_rate=9600,
     require_rx=True,
     require_tx=True,
-    data_bits=8,
-    parity="NONE",
-    stop_bits=1,
+    framing=uart.Framing.F_8N1,
 )
 
 
 async def to_code(config: ConfigType) -> None:
-    var = await climate.new_climate(config)
-    await cg.register_component(var, config)
-    await uart.register_uart_device(var, config)
+    var = await uart.new_uart_component(config)
+    await climate.register_climate(var, config)

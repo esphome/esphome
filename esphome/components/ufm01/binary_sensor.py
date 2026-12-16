@@ -36,12 +36,9 @@ CONFIG_SCHEMA = {
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_UFM01_ID])
 
-    binary_sensors = binary_sensor.sub_binary_sensors(config)
-    await binary_sensors(CONF_UFC_CHIP_ERROR, hub.set_ufc_chip_error_binary_sensor)
-    await binary_sensors(
-        CONF_FLOW_DIRECTION_WRONG, hub.set_flow_direction_wrong_binary_sensor
-    )
-    await binary_sensors(CONF_EMPTY_TUBE, hub.set_empty_tube_binary_sensor)
-    await binary_sensors(
-        CONF_FLOW_RATE_OUT_OF_RANGE, hub.set_flow_rate_out_of_range_binary_sensor
+    await binary_sensor.sub_binary_sensors(config, hub=hub).each(
+        CONF_UFC_CHIP_ERROR,
+        CONF_FLOW_DIRECTION_WRONG,
+        CONF_EMPTY_TUBE,
+        CONF_FLOW_RATE_OUT_OF_RANGE,
     )

@@ -112,7 +112,7 @@ void CCS811Component::update() {
 
   ESP_LOGD(TAG, "Got co2=%u ppm, tvoc=%u ppb, baseline=0x%04X", co2, tvoc, baseline);
 
-  PUBLISH_STATE(this->co2_sensor_, co2);
+  PUBLISH_STATE(this->eco2_sensor_, co2);
   PUBLISH_STATE(this->tvoc_sensor_, tvoc);
 
   this->status_clear_warning();
@@ -123,15 +123,11 @@ void CCS811Component::send_env_data_() {
   if (this->humidity_sensor_ == nullptr && this->temperature_sensor_ == nullptr)
     return;
 
-  float humidity = NAN;
-  if (this->humidity_sensor_ != nullptr)
-    humidity = this->humidity_sensor_->state;
-  if (std::isnan(humidity) || humidity < 0 || humidity > 100)
+  float humidity = sensor::source_value(this->humidity_sensor_, 0.0f, 100.0f);
+  if (std::isnan(humidity))
     humidity = 50;
-  float temperature = NAN;
-  if (this->temperature_sensor_ != nullptr)
-    temperature = this->temperature_sensor_->state;
-  if (std::isnan(temperature) || temperature < -25 || temperature > 50)
+  float temperature = sensor::source_value(this->temperature_sensor_, -25.0f, 50.0f);
+  if (std::isnan(temperature))
     temperature = 25;
   // temperature has a 25° offset to allow negative temperatures
   temperature += 25;
@@ -150,7 +146,7 @@ void CCS811Component::dump_config() {
   ESP_LOGCONFIG(TAG, "CCS811");
   LOG_I2C_DEVICE(this)
   LOG_UPDATE_INTERVAL(this);
-  LOG_SENSOR("  ", "CO2 Sensor", this->co2_sensor_);
+  LOG_SENSOR("  ", "CO2 Sensor", this->eco2_sensor_);
   LOG_SENSOR("  ", "TVOC Sensor", this->tvoc_sensor_);
   LOG_TEXT_SENSOR("  ", "Firmware Version Sensor", this->version_text_sensor_);
   if (this->baseline_) {

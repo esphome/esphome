@@ -3,14 +3,18 @@
 #ifdef USE_ESP32
 
 #include "esphome/core/application.h"
+#include "esphome/core/entity_base.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 #include "esphome/core/preferences.h"
+#ifdef USE_ESP32_BLE_SWITCH
+#include "esphome/components/switch/switch.h"
+#endif
 
+#include "esphome/components/watchdog/watchdog.h"
 #ifndef CONFIG_BT_CONTROLLER_DISABLED
 #include <esp_bt.h>
 #else
-#include "esphome/components/watchdog/watchdog.h"
 #include <cinttypes>
 extern "C" {
 #include <esp_hosted.h>
@@ -49,6 +53,9 @@ uint8_t *r_lld_con_cntl_pkt_info_get();
 namespace esphome::esp32_ble {
 
 ESPHOME_LOG_TAG(TAG, "esp32_ble");
+
+// Scan results stop here, about to overflow, so scan complete, connection and GATT events still fit
+static constexpr uint8_t SCAN_RESULT_QUEUE_LIMIT = MAX_BLE_QUEUE_SIZE - 1 - 4;
 
 #ifdef USE_ESP32_BLE_TERMINATE_PATCH
 // The controller ends its terminate procedure after 6 connection events without an acknowledgement and reports
@@ -117,6 +124,10 @@ static void patch_terminate_until_acked() {
 // (5s of 5s RPCs), controller enable (5s) and the bluedroid host bring-up
 // over the hosted HCI transport.
 static constexpr uint32_t HOSTED_BT_WDT_TIMEOUT_MS = 60000;
+#else
+// With a link still open, esp_bluedroid_disable() blocks for 5 s while Bluedroid waits for it to close, then up
+// to 1.5 s more after it forces the link down; the default task watchdog is 5 s.
+static constexpr uint32_t DISMANTLE_WDT_TIMEOUT_MS = 10000;
 #endif
 
 // GAP event groups for deduplication across gap_event_handler and dispatch_gap_event_
@@ -150,6 +161,13 @@ void ESP32BLE::setup() {
   }
 
   this->state_ = BLE_COMPONENT_STATE_DISABLED;
+#ifdef USE_ESP32_BLE_SWITCH
+  if (this->enabled_switch_ != nullptr) {
+    // The switch's restore mode decides the boot state; enable_on_boot only applies to restore_mode: DISABLED
+    this->enabled_switch_->restore(this->enable_on_boot_);
+    return;
+  }
+#endif
   if (this->enable_on_boot_) {
     this->enable();
   }
@@ -157,7 +175,7 @@ void ESP32BLE::setup() {
 
 // Queue the transition for loop(). A pending transition the other way is
 // cancelled instead, since nothing was torn down or brought up yet; any other
-// state is already there or on its way.
+// state is already there or on its way. The enabled switch, if any, is published with the requested state.
 void ESP32BLE::request_state_(bool enable) {
   if (enable) {
     if (this->state_ == BLE_COMPONENT_STATE_DISABLED) {
@@ -172,6 +190,9 @@ void ESP32BLE::request_state_(bool enable) {
       this->state_ = BLE_COMPONENT_STATE_DISABLED;
     }
   }
+#ifdef USE_ESP32_BLE_SWITCH
+  PUBLISH_STATE(this->enabled_switch_, enable);
+#endif
 }
 
 #ifdef USE_ESP32_BLE_ADVERTISING
@@ -195,7 +216,8 @@ void ESP32BLE::advertising_refresh() {
   if (this->advertising_ref_count_ == 0) {
     this->advertising_->stop();
   } else {
-    this->advertising_->start();
+    this->advertising_->request_start();
+    App.wake_loop_threadsafe();
   }
 }
 
@@ -244,6 +266,16 @@ void ESP32BLE::advertising_add_service_uuid(ESPBTUUID uuid) {
   this->advertising_refresh();
 }
 
+void ESP32BLE::advertising_set_priority_uuid(ESPBTUUID uuid) {
+  this->advertising_init_();
+  this->advertising_->set_priority_uuid(uuid);
+}
+
+void ESP32BLE::advertising_clear_priority_uuid() {
+  if (this->advertising_ != nullptr)
+    this->advertising_->clear_priority_uuid();
+}
+
 void ESP32BLE::advertising_remove_service_uuid(ESPBTUUID uuid) {
   this->advertising_init_();
   this->advertising_->remove_service_uuid(uuid);
@@ -257,11 +289,27 @@ void ESP32BLE::advertising_init_() {
     return;
   this->advertising_ = new BLEAdvertising(this->advertising_cycle_time_);  // NOLINT(cppcoreguidelines-owning-memory)
 
-  this->advertising_->set_scan_response(true);
-  this->advertising_->set_min_preferred_interval(0x06);
   this->advertising_->set_appearance(this->appearance_);
 }
 #endif
+
+const char *ESP32BLE::device_name(char *buffer) const {
+  if (this->name_ != nullptr) {
+    if (!Application::is_name_add_mac_suffix_enabled())
+      return this->name_;
+    // Last 6 characters of the 12 character MAC address string
+    constexpr size_t mac_address_suffix_len = 6;
+    char mac_addr[MAC_ADDRESS_BUFFER_SIZE];
+    get_mac_address_into_buffer(mac_addr);
+    make_name_with_suffix_to(buffer, DEVICE_NAME_BUFFER_SIZE, this->name_, strlen(this->name_), '-',
+                             mac_addr + mac_address_suffix_len, mac_address_suffix_len);
+    return buffer;
+  }
+  const auto &app_name = App.get_name();
+  truncate_name_to(buffer, DEVICE_NAME_BUFFER_SIZE, app_name.c_str(), app_name.length(),
+                   Application::is_name_add_mac_suffix_enabled() ? MAC_ADDRESS_SUFFIX_WITH_SEPARATOR_LEN : 0);
+  return buffer;
+}
 
 bool ESP32BLE::ble_setup_() {
   esp_err_t err;
@@ -373,32 +421,8 @@ bool ESP32BLE::ble_setup_() {
   }
 #endif
 
-  // BLE device names are limited to 20 characters
-  // Buffer: 20 chars + null terminator
-  constexpr size_t ble_name_max_len = 21;
-  char name_buffer[ble_name_max_len];
-  const char *device_name;
-
-  if (this->name_ != nullptr) {
-    if (App.is_name_add_mac_suffix_enabled()) {
-      // MAC address suffix length (last 6 characters of 12-char MAC address string)
-      constexpr size_t mac_address_suffix_len = 6;
-      char mac_addr[MAC_ADDRESS_BUFFER_SIZE];
-      get_mac_address_into_buffer(mac_addr);
-      const char *mac_suffix_ptr = mac_addr + mac_address_suffix_len;
-      make_name_with_suffix_to(name_buffer, sizeof(name_buffer), this->name_, strlen(this->name_), '-', mac_suffix_ptr,
-                               mac_address_suffix_len);
-      device_name = name_buffer;
-    } else {
-      device_name = this->name_;
-    }
-  } else {
-    const auto &app_name = App.get_name();
-    truncate_name_to(name_buffer, sizeof(name_buffer), app_name.c_str(), app_name.length(),
-                     App.is_name_add_mac_suffix_enabled() ? MAC_ADDRESS_SUFFIX_WITH_SEPARATOR_LEN : 0);
-    device_name = name_buffer;
-  }
-
+  char name_buffer[DEVICE_NAME_BUFFER_SIZE];
+  const char *device_name = this->device_name(name_buffer);
   err = esp_ble_gap_set_device_name(device_name);
   if (err != ESP_OK) {
     ESP_LOGE(TAG, "esp_ble_gap_set_device_name failed: %d", err);
@@ -448,6 +472,8 @@ bool ESP32BLE::ble_dismantle_() {
 #ifdef CONFIG_BT_CONTROLLER_DISABLED
   // Same 5 second RPCs as the bring-up path; see HOSTED_BT_WDT_TIMEOUT_MS
   watchdog::WatchdogManager wdt(HOSTED_BT_WDT_TIMEOUT_MS);
+#else
+  watchdog::WatchdogManager wdt(DISMANTLE_WDT_TIMEOUT_MS);
 #endif
   esp_err_t err = esp_bluedroid_disable();
   if (err != ESP_OK) {
@@ -507,16 +533,14 @@ void ESP32BLE::loop() {
     return;
   }
 
-#ifdef USE_ESP32_BLE_ADVERTISING
-  if (this->advertising_ != nullptr) {
-    this->advertising_->loop();
-  }
-#endif
-
   BLEEvent *ble_event = this->ble_events_.pop();
-  if (ble_event == nullptr)
+  if (ble_event == nullptr) {
+    this->advertising_loop_();
     return;
+  }
 
+  // Bound the pass so loop() returns; the rest waits for the next pass and a full queue counts drops
+  uint8_t budget = MAX_EVENTS_PER_LOOP;
   do {
     switch (ble_event->type_) {
 #if defined(USE_ESP32_BLE_SERVER) && defined(ESPHOME_ESP32_BLE_GATTS_EVENT_HANDLER_COUNT)
@@ -525,6 +549,11 @@ void ESP32BLE::loop() {
         esp_gatt_if_t gatts_if = ble_event->event_.gatts.gatts_if;
         esp_ble_gatts_cb_param_t *param = &ble_event->event_.gatts.gatts_param;
         ESP_LOGV(TAG, "gatts_event [esp_gatt_if: %d] - %d", gatts_if, event);
+#ifdef USE_ESP32_BLE_ADVERTISING
+        // A peripheral connect stops advertising, so drop a queued send; a handler that wants more refreshes again
+        if (event == ESP_GATTS_CONNECT_EVT && param->connect.link_role == 1)
+          this->advertising_cancel_start_();
+#endif
         this->gatts_event_callbacks_.call(event, gatts_if, param);
         break;
       }
@@ -605,15 +634,27 @@ void ESP32BLE::loop() {
     }
     // Return the event to the pool
     this->ble_event_pool_.release(ble_event);
-  } while ((ble_event = this->ble_events_.pop()) != nullptr);
+  } while (--budget != 0 && (ble_event = this->ble_events_.pop()) != nullptr);
+  // Stopped by the budget: run the next pass now, not after loop_interval
+  if (budget == 0)
+    App.wake_loop_threadsafe();
 
   // Log dropped events - only reachable when events were processed.
-  // Drops only occur when the queue is full, and only this loop drains it,
-  // so if pop() returned nullptr above we can skip this check (saves a memw).
+  // Drops only occur when the queue is (nearly) full, and only this loop drains it,
+  // so if the first pop() returned nullptr above we can skip this check (saves a memw).
   uint16_t dropped = this->ble_events_.get_and_reset_dropped_count();
   if (dropped > 0) {
     ESP_LOGW(TAG, "Dropped %u BLE events due to buffer overflow", dropped);
   }
+#ifdef USE_ESP32_BLE_ADVERTISING
+  // A budget-cut pass can leave queued connection events that cancel a pending advertising start; wait
+  // until the events queued when it was requested have drained, but no longer, so a flood cannot starve it
+  if (budget == 0 && this->advertising_start_pending_() &&
+      this->advertising_deferred_passes_++ < FULL_QUEUE_DRAIN_PASSES)
+    return;
+#endif
+  // After the events, so refreshes they trigger go out in this pass
+  this->advertising_loop_();
 }
 
 void ESP32BLE::loop_handle_state_transition_not_active_() {
@@ -631,6 +672,9 @@ void ESP32BLE::loop_handle_state_transition_not_active_() {
       return;
     }
     this->drain_ble_events_();
+#ifdef USE_ESP32_BLE_ADVERTISING
+    this->advertising_cancel_start_();
+#endif
     // A status callback may have asked for BLE back; the stack is down now, so
     // that request becomes a bring-up.
     this->state_ =
@@ -670,12 +714,14 @@ void load_ble_event(BLEEvent *event, esp_gatts_cb_event_t e, esp_gatt_if_t i, es
 }
 #endif
 
+void ESP32BLE::count_dropped_event() { global_ble->ble_events_.increment_dropped_count(); }
+
 template<typename... Args> void enqueue_ble_event(Args... args) {
   // Allocate an event from the pool
   BLEEvent *event = global_ble->ble_event_pool_.allocate();
   if (event == nullptr) {
     // No events available - queue is full or we're out of memory
-    global_ble->ble_events_.increment_dropped_count();
+    ESP32BLE::count_dropped_event();
     return;
   }
 
@@ -701,7 +747,25 @@ void ESP32BLE::gap_event_handler(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_pa
   switch (event) {
     // Queue GAP events that components need to handle
     // Scanning events - used by esp32_ble_tracker
-    case ESP_GAP_BLE_SCAN_RESULT_EVT:
+    case ESP_GAP_BLE_SCAN_RESULT_EVT: {
+      // Scan completion arrives here too (INQ_CMPL); only advertisements give way
+      if (param->scan_rst.search_evt != ESP_GAP_SEARCH_INQ_RES_EVT) {
+        enqueue_ble_event(event, param);
+        return;
+      }
+      const size_t queued = global_ble->ble_events_.size();
+      if (queued >= SCAN_RESULT_QUEUE_LIMIT) {
+        ESP32BLE::count_dropped_event();
+        return;
+      }
+      enqueue_ble_event(event, param);
+#ifdef ESPHOME_ESP32_BLE_SCAN_WAKE_THRESHOLD
+      // A consumer's batch is full: wake the loop instead of waiting out its sleep
+      if (queued + 1 == ESPHOME_ESP32_BLE_SCAN_WAKE_THRESHOLD)
+        App.wake_loop_threadsafe();
+#endif
+      return;
+    }
     GAP_SCAN_COMPLETE_EVENTS:
     // Advertising events - used by esp32_ble_beacon and esp32_ble server
     GAP_ADV_COMPLETE_EVENTS:
@@ -756,6 +820,7 @@ void ESP32BLE::gap_event_handler(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_pa
     case ESP_GAP_BLE_CHANNEL_SELECT_ALGORITHM_EVT:  // BLE 5.0 channel selection algorithm
     case ESP_GAP_BLE_LOCAL_IR_EVT:                  // Local identity root key generated at security init
     case ESP_GAP_BLE_LOCAL_ER_EVT:                  // Local encryption root key generated at security init
+    case ESP_GAP_BLE_SET_RPA_TIMEOUT_COMPLETE_EVT:  // Private address timeout set by Bluedroid on every enable
       return;
 
     default:
@@ -894,6 +959,9 @@ void ESP32BLE::dump_config() {
   } else {
     ESP_LOGCONFIG(TAG, "Bluetooth stack is not enabled");
   }
+#ifdef USE_ESP32_BLE_SWITCH
+  LOG_SWITCH("  ", "Enabled switch", this->enabled_switch_);
+#endif
 }
 
 ESP32BLE *global_ble = nullptr;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
