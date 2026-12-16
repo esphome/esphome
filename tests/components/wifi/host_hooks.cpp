@@ -31,7 +31,7 @@ bool WiFiComponent::wifi_apply_power_save_() {
 }
 bool WiFiComponent::wifi_apply_hostname_() { return true; }
 void WiFiComponent::wifi_pre_setup_() {}
-bool WiFiComponent::wifi_loop_() { return false; }
+bool WiFiComponent::wifi_loop_() { return host_hooks.events_processed; }
 
 bool WiFiComponent::wifi_sta_connect_(const WiFiAP &ap) {
   host_hooks.connects++;
@@ -58,9 +58,12 @@ network::IPAddress WiFiComponent::wifi_soft_ap_ip() { return {}; }
 
 network::IPAddresses WiFiComponent::wifi_sta_ip_addresses() { return {}; }
 const char *WiFiComponent::wifi_ssid_to(std::span<char, SSID_BUFFER_SIZE> buffer) {
-  // Report the network the component last asked to join
+  // Report the network the component last asked to join, once the station is connected
+  buffer[0] = '\0';
   const StringRef ssid = host_hooks.last_connect.get_ssid();
-  snprintf(buffer.data(), buffer.size(), "%.*s", static_cast<int>(ssid.size()), ssid.data());
+  if (host_hooks.connect_status == WiFiSTAConnectStatus::CONNECTED) {
+    snprintf(buffer.data(), buffer.size(), "%.*s", static_cast<int>(ssid.size()), ssid.data());
+  }
   return buffer.data();
 }
 bssid_t WiFiComponent::wifi_bssid() { return {}; }
