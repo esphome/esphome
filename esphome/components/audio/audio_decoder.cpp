@@ -34,6 +34,11 @@ static bool drains_at_end([[maybe_unused]] AudioFileType type) {
 }
 
 bool AudioDecoder::has_pending_output_() const {
+#ifdef USE_AUDIO_FLAC_SUPPORT
+  if (this->audio_file_type_ == AudioFileType::FLAC) {
+    return this->flac_decoder_->get_pending_samples() > 0;
+  }
+#endif
 #ifdef USE_AUDIO_MP3_SUPPORT
   if (this->audio_file_type_ == AudioFileType::MP3) {
     return this->mp3_decoder_->get_pending_samples() > 0;
@@ -302,7 +307,8 @@ FileDecoderState AudioDecoder::decode_flac_() {
 
   if (input_length == 0 && samples_decoded == 0 &&
       (result == micro_flac::FLAC_DECODER_SUCCESS || result == micro_flac::FLAC_DECODER_NEED_MORE_DATA)) {
-    // A call with no input (made only once the input has ended) that outputs nothing: microFLAC holds no more audio
+    // A call with no input that outputs nothing: microFLAC holds no more audio. Before the input ends, calls with no
+    // input are only made while output is pending, and they output some.
     return FileDecoderState::END_OF_FILE;
   }
 
