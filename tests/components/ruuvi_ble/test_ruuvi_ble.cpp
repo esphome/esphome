@@ -2,6 +2,7 @@
 
 #include <gtest/gtest.h>
 
+#include <cmath>
 #include <vector>
 
 namespace esphome::ruuvi_ble::testing {
@@ -26,13 +27,13 @@ static const std::vector<uint8_t> RAWV2 = {0x99, 0x04, 0x05, 0x12, 0xFC, 0x53, 0
 TEST(RuuviBLETest, RAWv2) {
   auto res = parse_ruuvi(device_from(RAWV2));
   ASSERT_TRUE(res.has_value());
-  EXPECT_FLOAT_EQ(*res->temperature, 24.3f);
-  EXPECT_FLOAT_EQ(*res->humidity, 53.49f);
-  EXPECT_FLOAT_EQ(*res->pressure, 1000.44f);
-  EXPECT_FLOAT_EQ(*res->battery_voltage, 2.977f);
-  EXPECT_FLOAT_EQ(*res->tx_power, 4.0f);
-  EXPECT_FLOAT_EQ(*res->movement_counter, 66.0f);
-  EXPECT_FLOAT_EQ(*res->measurement_sequence_number, 205.0f);
+  EXPECT_FLOAT_EQ(res->temperature.value_or(NAN), 24.3f);
+  EXPECT_FLOAT_EQ(res->humidity.value_or(NAN), 53.49f);
+  EXPECT_FLOAT_EQ(res->pressure.value_or(NAN), 1000.44f);
+  EXPECT_FLOAT_EQ(res->battery_voltage.value_or(NAN), 2.977f);
+  EXPECT_FLOAT_EQ(res->tx_power.value_or(NAN), 4.0f);
+  EXPECT_FLOAT_EQ(res->movement_counter.value_or(NAN), 66.0f);
+  EXPECT_FLOAT_EQ(res->measurement_sequence_number.value_or(NAN), 205.0f);
 }
 
 // Records with the Ruuvi company ID but too short to hold a frame are ignored, without reading past them
