@@ -482,6 +482,15 @@ def _has_upstream(config: ConfigType, full_config: ConfigType) -> bool:
 _PROVISIONERS = ("captive_portal", "improv_ble", "improv_serial")
 
 
+def coprocessor_lacks_5ghz(config: ConfigType, full_config: ConfigType) -> bool:
+    """Return whether wifi runs on a co-processor without 5 GHz; for final validation."""
+    return (
+        config.get(CONF_USE_COPROCESSOR, False)
+        and full_config.get("esp32_hosted", {}).get(CONF_VARIANT)
+        not in WIFI_5GHZ_VARIANTS
+    )
+
+
 def wifi_stays_ap_only(config: ConfigType, full_config: ConfigType) -> bool:
     """Whether no station can appear at run time: no networks, no DPP, no provisioner."""
     return not (
@@ -590,10 +599,7 @@ def final_validate(config):
                     path=[CONF_USE_COPROCESSOR],
                 )
         # band_mode is set on the co-processor; only an ESP32-C5 one has 5 GHz
-        if (
-            CONF_BAND_MODE in config
-            and full_config["esp32_hosted"].get(CONF_VARIANT) != const.VARIANT_ESP32C5
-        ):
+        if CONF_BAND_MODE in config and coprocessor_lacks_5ghz(config, full_config):
             raise cv.Invalid(
                 "band_mode with use_coprocessor needs an ESP32-C5 co-processor",
                 path=[CONF_BAND_MODE],
