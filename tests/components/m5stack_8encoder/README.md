@@ -1,7 +1,7 @@
 # M5Stack Unit 8Encoder tests
 
 `test.esp32-idf.yaml` builds all eight encoder sensors, all eight buttons, and the slide switch.
-`test_config.py` checks channel limits, count limits, initial values, and duplicate inputs per hub.
+`test_m5stack_8encoder_config.py` checks channel limits, count limits, initial values, and duplicate inputs per hub.
 `test_encoder.cpp` covers saturation, reverse movement, rollover, and recovery baselines.
 It belongs directly in the component test directory so the C++ test runner discovers it.
 
