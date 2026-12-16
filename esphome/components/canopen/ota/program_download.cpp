@@ -25,6 +25,7 @@ void ProgramDownload::loop() {
   if (this->phase_ == PHASE_CLEARED || this->phase_ == PHASE_RECEIVING || this->phase_ == PHASE_DOWNLOADED) {
     if (now - this->last_write_ms_ >= SESSION_TIMEOUT_MS) {
       ESP_LOGW(TAG, "Update abandoned: no write for %" PRIu32 " s", SESSION_TIMEOUT_MS / 1000);
+      this->set_error_(FLASH_UNSPECIFIED, ota::OTA_RESPONSE_OK);
       this->stop_();
     }
     return;
@@ -58,10 +59,13 @@ OdResult ProgramDownload::od_write(OdStream stream, const void *buf, size_t coun
   // a write from a state callback would change the session under the notification in progress
   if (this->notifying_)
     return OdResult::OD_RESULT_NO_DATA;
-  this->last_write_ms_ = App.get_loop_component_start_time();
-  if (stream.index() == OD_PROGRAM_CONTROL)
-    return this->control_write_(stream, buf, count, done);
-  return this->data_write_(stream, static_cast<const uint8_t *>(buf), count, done);
+  OdResult ret = stream.index() == OD_PROGRAM_CONTROL
+                     ? this->control_write_(stream, buf, count, done)
+                     : this->data_write_(stream, static_cast<const uint8_t *>(buf), count, done);
+  // refused writes don't keep a session alive
+  if (ret == OdResult::OD_RESULT_OK || ret == OdResult::OD_RESULT_PARTIAL)
+    this->last_write_ms_ = App.get_loop_component_start_time();
+  return ret;
 }
 
 OdResult ProgramDownload::control_write_(OdStream stream, const void *buf, size_t count, size_t *done) {
@@ -102,6 +106,9 @@ OdResult ProgramDownload::stop_() {
 OdResult ProgramDownload::start_() {
   if (this->finishing_() || this->phase_ == PHASE_CLEARED || this->phase_ == PHASE_RECEIVING)
     return OdResult::OD_RESULT_NO_DATA;
+  // the session ended without an image (timeout, failed write): nothing to start, which success would hide
+  if (this->phase_ == PHASE_IDLE && (this->flash_status_ & ~FLASH_IN_PROGRESS) != 0)
+    return OdResult::OD_RESULT_NO_DATA;
   this->control_ = CONTROL_START;
   // without a new image: just back to running. With one: end() deferred, the reply to this write goes out first
   // (on some platforms the backend reboots right away).
@@ -134,6 +141,7 @@ OdResult ProgramDownload::clear_() {
   }
   this->phase_ = PHASE_CLEARED;
   this->control_ = CONTROL_CLEAR;
+  this->last_progress_ms_ = App.get_loop_component_start_time();
   this->enable_loop();
   ESP_LOGI(TAG, "Update started");
   this->notify_(ota::OTA_STARTED);
@@ -146,7 +154,9 @@ OdResult ProgramDownload::data_write_(OdStream stream, const uint8_t *data, size
   // a new transfer after a part of an image (the previous one was aborted) needs stop and clear
   bool resumes = this->phase_ == PHASE_RECEIVING && offset == this->received_;
   if (!first && !resumes) {
-    this->set_error_(FLASH_NOT_CLEARED, ota::OTA_RESPONSE_OK);
+    // during a session or a commit 0x1F57 keeps describing it
+    if (this->phase_ == PHASE_IDLE)
+      this->set_error_(FLASH_NOT_CLEARED, ota::OTA_RESPONSE_OK);
     return OdResult::OD_RESULT_HARDWARE;
   }
   if (first) {
@@ -169,11 +179,12 @@ OdResult ProgramDownload::data_write_(OdStream stream, const uint8_t *data, size
       return OdResult::OD_RESULT_HARDWARE;
     }
     this->crc_ = crc32_update(this->crc_, data, count);
-    size_t prev = this->received_;
     this->received_ += count;
     stream.set_offset(offset + count);
-    if ((prev ^ this->received_) & ~size_t(1023)) {
-      ESP_LOGI(TAG, "Received %u kB", unsigned(this->received_ >> 10));
+    const uint32_t now = App.get_loop_component_start_time();
+    if (now - this->last_progress_ms_ >= PROGRESS_INTERVAL_MS) {
+      this->last_progress_ms_ = now;
+      ESP_LOGD(TAG, "Received %u kB", unsigned(this->received_ >> 10));
       // no percentage: the node doesn't know the image size
       this->notify_(ota::OTA_IN_PROGRESS);
     }

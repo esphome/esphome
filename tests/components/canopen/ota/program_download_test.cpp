@@ -1,5 +1,8 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <string>
+#include <type_traits>
 #include <vector>
 
 #include "esphome/components/canopen/ota/program_download.h"
@@ -223,12 +226,151 @@ TEST_F(ProgramDownloadTest, StopDuringDownload) {
   EXPECT_EQ(this->chunks_(this->image_, 4), OdResult::OD_RESULT_HARDWARE);
 }
 
-TEST_F(ProgramDownloadTest, NewTransferAfterPartOfAnImageIsRefused) {
+// a new SDO transfer (offset 0 again) during a session or a commit is refused; 0x1F57 keeps describing the session,
+// which goes on
+struct RefusedWriteCase {
+  const char *name;
+  bool finish;  // the whole image before the refused write
+  bool start;
+  uint8_t control;
+  uint32_t flash;
+  uint32_t crc;
+};
+
+class RefusedWriteTest : public ProgramDownloadTest, public ::testing::WithParamInterface<RefusedWriteCase> {};
+
+TEST_P(RefusedWriteTest, KeepsTheSession) {
+  const RefusedWriteCase &c = GetParam();
   this->prepare_();
-  EXPECT_EQ(this->chunks_(this->image_, 4, false), OdResult::OD_RESULT_PARTIAL);
-  // a new SDO transfer: offset 0 again
+  EXPECT_EQ(this->chunks_(this->image_, 4, c.finish), c.finish ? OdResult::OD_RESULT_OK : OdResult::OD_RESULT_PARTIAL);
+  if (c.start)
+    EXPECT_EQ(this->control_(Ota::CONTROL_START), OdResult::OD_RESULT_OK);
   EXPECT_EQ(this->chunks_(this->image_, 4), OdResult::OD_RESULT_HARDWARE);
   EXPECT_EQ(this->ota_.backend().written, this->image_);
+  EXPECT_EQ(this->ota_.backend().aborts, 0);
+  EXPECT_EQ(this->status_(), c.control);
+  EXPECT_EQ(this->flash_(), c.flash);
+  EXPECT_EQ(this->crc_(), c.crc);
+  if (c.finish) {
+    // the downloaded image is still committed
+    if (!c.start)
+      EXPECT_EQ(this->control_(Ota::CONTROL_START), OdResult::OD_RESULT_OK);
+    this->ota_.loop();
+    EXPECT_EQ(this->ota_.backend().ends, 1);
+    EXPECT_EQ(this->flash_(), 0u);
+  }
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    ProgramDownload, RefusedWriteTest,
+    ::testing::Values(RefusedWriteCase{"Receiving", false, false, Ota::CONTROL_CLEAR, Ota::FLASH_IN_PROGRESS, 0u},
+                      RefusedWriteCase{"Downloaded", true, false, Ota::CONTROL_STOP, 0u, 0xCBF43926u},
+                      RefusedWriteCase{"Committing", true, true, Ota::CONTROL_START, 0u, 0xCBF43926u}),
+    [](const ::testing::TestParamInfo<RefusedWriteCase> &info) { return std::string(info.param.name); });
+
+// a session that ended on its own leaves nothing to start: start fails instead of looking like a commit
+TEST_F(ProgramDownloadTest, StartAfterSessionEndedFails) {
+  using Self = std::remove_pointer_t<decltype(this)>;
+  struct Case {
+    const char *name;
+    void (*end)(Self *t);
+  };
+  static constexpr Case CASES[] = {
+      {"timeout",
+       [](Self *t) {
+         EXPECT_EQ(t->chunks_(t->image_, 4, false), OdResult::OD_RESULT_PARTIAL);
+         advance_loop_clock(Ota::SESSION_TIMEOUT_MS);
+         t->ota_.loop();
+       }},
+      {"downloaded image timeout",
+       [](Self *t) {
+         EXPECT_EQ(t->chunks_(t->image_, 4), OdResult::OD_RESULT_OK);
+         advance_loop_clock(Ota::SESSION_TIMEOUT_MS);
+         t->ota_.loop();
+       }},
+      {"write failure",
+       [](Self *t) {
+         t->ota_.backend().write_ret = ota::OTA_RESPONSE_ERROR_WRITING_FLASH;
+         EXPECT_EQ(t->chunks_(t->image_, 4), OdResult::OD_RESULT_HARDWARE);
+         t->ota_.backend().write_ret = ota::OTA_RESPONSE_OK;
+       }},
+      {"compressed image", [](Self *t) { EXPECT_EQ(t->chunks_({0x1F, 0x8B}, 1), OdResult::OD_RESULT_HARDWARE); }},
+  };
+  for (const Case &c : CASES) {
+    SCOPED_TRACE(c.name);
+    this->prepare_();
+    c.end(this);
+    EXPECT_EQ(this->status_(), Ota::CONTROL_STOP);
+    EXPECT_EQ(this->control_(Ota::CONTROL_START), OdResult::OD_RESULT_NO_DATA);
+    EXPECT_EQ(this->status_(), Ota::CONTROL_STOP);
+    // a stop keeps the error, a clear resets it
+    EXPECT_EQ(this->control_(Ota::CONTROL_STOP), OdResult::OD_RESULT_OK);
+    EXPECT_EQ(this->control_(Ota::CONTROL_START), OdResult::OD_RESULT_NO_DATA);
+    this->ota_.loop();
+    EXPECT_EQ(this->ota_.backend().ends, 0);
+  }
+  this->prepare_();
+  EXPECT_EQ(this->control_(Ota::CONTROL_STOP), OdResult::OD_RESULT_OK);
+  EXPECT_EQ(this->control_(Ota::CONTROL_START), OdResult::OD_RESULT_OK);
+}
+
+// refused writes don't keep a session alive: a host retrying them still loses it after SESSION_TIMEOUT_MS
+TEST_F(ProgramDownloadTest, RefusedWritesDontExtendTheSession) {
+  using Self = std::remove_pointer_t<decltype(this)>;
+  struct Case {
+    const char *name;
+    OdResult (*write)(Self *t);
+    OdResult result;
+  };
+  static constexpr Case CASES[] = {
+      {"new transfer", [](Self *t) { return t->chunks_(t->image_, 4); }, OdResult::OD_RESULT_HARDWARE},
+      {"start", [](Self *t) { return t->control_(Ota::CONTROL_START); }, OdResult::OD_RESULT_NO_DATA},
+      {"clear", [](Self *t) { return t->control_(Ota::CONTROL_CLEAR); }, OdResult::OD_RESULT_NO_DATA},
+      {"invalid control", [](Self *t) { return t->control_(2); }, OdResult::OD_RESULT_INVALID_VALUE},
+  };
+  for (const Case &c : CASES) {
+    SCOPED_TRACE(c.name);
+    this->prepare_();
+    EXPECT_EQ(this->chunks_(this->image_, 4, false), OdResult::OD_RESULT_PARTIAL);
+    int aborts = this->ota_.backend().aborts;
+    advance_loop_clock(Ota::SESSION_TIMEOUT_MS - 1000);
+    EXPECT_EQ(c.write(this), c.result);
+    advance_loop_clock(2000);
+    this->ota_.loop();
+    EXPECT_EQ(this->ota_.backend().aborts, aborts + 1);
+    EXPECT_EQ(this->status_(), Ota::CONTROL_STOP);
+  }
+}
+
+// progress is reported at most once per PROGRESS_INTERVAL_MS, however many chunks arrive
+TEST_F(ProgramDownloadTest, ProgressIsRateLimited) {
+  this->prepare_();
+  OD_IO_t io;
+  ASSERT_EQ(OD_getSub(this->hub_.get_od().find(Ota::OD_PROGRAM_DATA), 1, &io, false), ODR_OK);
+  io.stream.dataLength = 0;
+  const std::vector<uint8_t> chunk(1024, 0x5A);
+  auto write = [&]() {
+    OD_size_t written = 0;
+    EXPECT_EQ(io.write(&io.stream, chunk.data(), chunk.size(), &written), ODR_PARTIAL);
+  };
+  auto progress = [&]() {
+    return std::count(this->log_.states.begin(), this->log_.states.end(), ota::OTA_IN_PROGRESS);
+  };
+  for (int i = 0; i < 20; i++)
+    write();
+  EXPECT_EQ(progress(), 0);
+  advance_loop_clock(Ota::PROGRESS_INTERVAL_MS - 1);
+  write();
+  EXPECT_EQ(progress(), 0);
+  advance_loop_clock(1);
+  write();
+  write();
+  EXPECT_EQ(progress(), 1);
+  advance_loop_clock(Ota::PROGRESS_INTERVAL_MS);
+  write();
+  write();
+  EXPECT_EQ(progress(), 2);
+  EXPECT_EQ(this->ota_.backend().written.size(), 25u * 1024u);
 }
 
 // a host that went away after clear or during the download: the session ends after SESSION_TIMEOUT_MS without writes,
@@ -244,7 +386,7 @@ TEST_F(ProgramDownloadTest, AbandonedSessionTimesOut) {
   this->ota_.loop();
   EXPECT_EQ(this->ota_.backend().aborts, 1);
   EXPECT_EQ(this->status_(), Ota::CONTROL_STOP);
-  EXPECT_EQ(this->flash_(), 0u);
+  EXPECT_EQ(this->flash_(), uint32_t(Ota::FLASH_UNSPECIFIED) << 1);
   EXPECT_EQ(this->log_.states, (std::vector<ota::OTAState>{ota::OTA_STARTED, ota::OTA_ABORT}));
   // a new session works
   EXPECT_EQ(this->control_(Ota::CONTROL_CLEAR), OdResult::OD_RESULT_OK);
@@ -317,7 +459,7 @@ TEST_F(ProgramDownloadTest, StopFromProgressCallbackIsRefused) {
   ControlWriter writer(&this->hub_, ota::OTA_IN_PROGRESS, Ota::CONTROL_STOP);
   this->ota_.add_state_listener(&writer);
   this->prepare_();
-  // the last chunk crosses 1 kB
+  advance_loop_clock(Ota::PROGRESS_INTERVAL_MS);
   std::vector<uint8_t> image(1024, 0x5A);
   EXPECT_EQ(this->chunks_(image, 600), OdResult::OD_RESULT_OK);
   EXPECT_EQ(writer.results, (std::vector<OdResult>{OdResult::OD_RESULT_NO_DATA}));

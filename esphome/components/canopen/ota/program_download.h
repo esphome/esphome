@@ -28,8 +28,12 @@ inline uint32_t crc32_update(uint32_t crc, const uint8_t *data, size_t len) {
 //   0x1F57:1 flash status: bit 0 in progress, bits 1-7 error, bits 16-23 the backend's OTAResponseTypes.
 // The host writes stop, clear, the image, checks 0x1F57 and 0x1F56 (the node isn't told the expected CRC, so the check
 // is the host's), then writes start. On failure it writes stop. The application keeps running throughout: "stopped"
-// only describes the download, and no NMT state is required. A session (clear .. start / stop) without a write to
-// 0x1F50 / 0x1F51 for SESSION_TIMEOUT_MS is aborted: a host that went away doesn't keep the backend busy.
+// only describes the download, and no NMT state is required. A session (clear .. start / stop) without an accepted
+// write to 0x1F50 / 0x1F51 for SESSION_TIMEOUT_MS is aborted with an error in 0x1F57: a host that went away doesn't
+// keep the backend busy. While 0x1F57 holds an error, start is refused until the next clear, so a session that ended
+// on its own isn't taken for a commit. The reply to start only accepts the image: the backend checks it after the
+// reply has left, so the host reads 0x1F57 / 0x1F51 afterwards (or waits for the bootup message) to learn the result.
+// A refused write during a session or a commit leaves 0x1F57 as it is: it describes the session, which goes on.
 class ProgramDownload : public ota::OTAComponent, public OdObject {
  public:
   static constexpr uint16_t OD_PROGRAM_DATA = 0x1F50;
@@ -49,6 +53,7 @@ class ProgramDownload : public ota::OTAComponent, public OdObject {
   static constexpr uint8_t FLASH_UNSPECIFIED = 63;
 
   static constexpr uint32_t SESSION_TIMEOUT_MS = 60000;
+  static constexpr uint32_t PROGRESS_INTERVAL_MS = 1000;
 
   // adds the OD objects (from codegen, before the hub's setup)
   void set_canopen(CANopenComponent *hub);
@@ -95,7 +100,8 @@ class ProgramDownload : public ota::OTAComponent, public OdObject {
   // end() after the reply to "start" has left, the reboot after end()
   uint32_t delay_ms_{1000};
   uint32_t phase_start_ms_{0};
-  uint32_t last_write_ms_{0};  // the last write to 0x1F50 / 0x1F51 during a session
+  uint32_t last_write_ms_{0};  // the last accepted write to 0x1F50 / 0x1F51 during a session
+  uint32_t last_progress_ms_{0};
   size_t received_{0};
   uint32_t crc_{0};
   Phase phase_{PHASE_IDLE};
