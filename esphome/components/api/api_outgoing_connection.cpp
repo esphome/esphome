@@ -86,7 +86,7 @@ socklen_t OutgoingConnectionManager::target_sockaddr_(struct sockaddr_storage *a
     addr6->sin6_scope_id = this->saved_.scope_id;
 #ifdef USE_ESP32
     if (this->saved_.scope_id == SCOPE_FROM_FLASH) {
-      // A plain pointer read; the netif it names lives until reboot
+      LwIPLock lock;  // the TCP/IP task can replace netif_default
       struct netif *netif = netif_default;
       addr6->sin6_scope_id = netif != nullptr ? netif_get_index(netif) : 0;
     }
