@@ -29,7 +29,7 @@ struct OcrResult {
 /// Reads the digits of a seven-segment display out of a grayscale image.
 ///
 /// The image is thresholded in place, split into digit runs by a column
-/// projection, and each run is sampled at the seven segment positions. A run
+/// projection, joining a digit's separated strokes, and each run is sampled at the seven segment positions. A run
 /// whose lit segments match a digit contributes that digit to the result.
 /// Digits must be bright on a dark background and upright: correct the skew of slanted
 /// displays before calling recognize(). A run narrower than a third of the image height is

@@ -20,6 +20,7 @@ struct Metrics {
   int top;
   int middle;
   int bottom;
+  int bar_inset{0};  // how far the horizontal strokes stop short of the digit's sides
 };
 
 constexpr Metrics NORMAL{60, 90, 7, 3, 56, 13, 45, 76};
@@ -44,7 +45,8 @@ void draw_segment(uint8_t *image, int width, int x0, int segment, const Metrics 
   const int half = metrics.stroke / 2;
   switch (segment) {
     case 0:  // A: top
-      fill_rect(image, width, metrics, x0, metrics.top - half, x0 + metrics.width - 1, metrics.top + half);
+      fill_rect(image, width, metrics, x0 + metrics.bar_inset, metrics.top - half,
+                x0 + metrics.width - 1 - metrics.bar_inset, metrics.top + half);
       break;
     case 1:  // B: top right
       fill_rect(image, width, metrics, x0 + metrics.right - half, metrics.top + 2, x0 + metrics.right + half,
@@ -55,7 +57,8 @@ void draw_segment(uint8_t *image, int width, int x0, int segment, const Metrics 
                 metrics.bottom - 2);
       break;
     case 3:  // D: bottom
-      fill_rect(image, width, metrics, x0, metrics.bottom - half, x0 + metrics.width - 1, metrics.bottom + half);
+      fill_rect(image, width, metrics, x0 + metrics.bar_inset, metrics.bottom - half,
+                x0 + metrics.width - 1 - metrics.bar_inset, metrics.bottom + half);
       break;
     case 4:  // E: bottom left
       fill_rect(image, width, metrics, x0 + metrics.left - half, metrics.middle + 2, x0 + metrics.left + half,
@@ -66,7 +69,8 @@ void draw_segment(uint8_t *image, int width, int x0, int segment, const Metrics 
                 metrics.middle - 2);
       break;
     case 6:  // G: middle
-      fill_rect(image, width, metrics, x0, metrics.middle - half, x0 + metrics.width - 1, metrics.middle + half);
+      fill_rect(image, width, metrics, x0 + metrics.bar_inset, metrics.middle - half,
+                x0 + metrics.width - 1 - metrics.bar_inset, metrics.middle + half);
       break;
     default:
       break;
@@ -117,6 +121,30 @@ TEST(SevenSegmentOcr, ReadsEveryDigit) {
       }
     }
   }
+}
+
+TEST(SevenSegmentOcr, ReadsDigitsWithSeparatedStrokes) {
+  Metrics separated = NORMAL;
+  separated.bar_inset = 11;  // four dark columns between the horizontal and the vertical strokes
+  Image image = render("1234567890", separated);
+  SevenSegmentOCR ocr;
+  ASSERT_TRUE(ocr.reserve(image.width));
+  const OcrResult result = ocr.recognize(image.pixels.data(), image.width, NORMAL.height, 10);
+  EXPECT_TRUE(result.complete());
+  EXPECT_EQ(result.digits, 10);
+  EXPECT_EQ(result.value, 1234567890u);
+}
+
+TEST(SevenSegmentOcr, ReadsTightlyCroppedDigits) {
+  Metrics tight = NORMAL;
+  tight.top = 3;
+  tight.bottom = 86;
+  Image image = render("1234567890", tight);
+  SevenSegmentOCR ocr;
+  ASSERT_TRUE(ocr.reserve(image.width));
+  const OcrResult result = ocr.recognize(image.pixels.data(), image.width, NORMAL.height, 10);
+  EXPECT_TRUE(result.complete());
+  EXPECT_EQ(result.value, 1234567890u);
 }
 
 TEST(SevenSegmentOcr, ReadsSeveralDigits) {

@@ -12,10 +12,11 @@ namespace esphome::seven_segment_ocr {
 namespace {
 
 // Segment order: A top, B top right, C bottom right, D bottom, E bottom left, F top left, G middle.
-// Only the vertical probe position is fixed; the horizontal one is read from the stroke columns.
+// The probes are placed from the digit itself: vertically between its first and last lit row, horizontally on
+// its stroke columns, so a crop may be tight or loose.
 constexpr uint8_t SEGMENT_COUNT = 7;
-constexpr uint8_t PROBE_Y[SEGMENT_COUNT] PROGMEM = {38, 77, 179, 217, 179, 77, 128};
-// PROBE_Y positions are scaled from 0..PROBE_SCALE to the image height.
+constexpr uint8_t PROBE_Y[SEGMENT_COUNT] PROGMEM = {8, 69, 186, 247, 186, 69, 128};
+// PROBE_Y positions are scaled from 0..PROBE_SCALE to the lit rows of the digit.
 constexpr int PROBE_SCALE = 255;
 
 constexpr uint8_t PIXEL_LIT = 255;
@@ -29,6 +30,14 @@ constexpr int MIN_PEAK_DIVISOR = 3;
 constexpr int MIN_WIDTH_DIVISOR = 30;
 constexpr int MIN_WIDTH_FLOOR = 2;
 constexpr int NARROW_DIVISOR = 3;
+// The segments of one digit may not touch. A run too low to be a digit but at least 1/5 of the height wide is a
+// horizontal stroke, and joins a neighbour that is at most 1/12 of the height away. A digit spans at least half
+// the height.
+constexpr int BAR_WIDTH_DIVISOR = 5;
+constexpr int STROKE_GAP_DIVISOR = 12;
+constexpr int MIN_EXTENT_DIVISOR = 2;
+// A row belongs to the digit when this many of its pixels are lit, so a single speck does not.
+constexpr int MIN_ROW_PIXELS = 2;
 
 // Segment mask of each digit; bit i is set when segment i is lit.
 constexpr uint8_t DIGIT_MASKS[10] PROGMEM = {63, 6, 91, 79, 102, 109, 125, 7, 127, 111};
@@ -84,50 +93,73 @@ OcrResult SevenSegmentOCR::recognize(uint8_t *image, int width, int height, uint
   const uint16_t min_signal = std::max<uint16_t>(1, static_cast<uint16_t>(height / MIN_SIGNAL_DIVISOR));
   const uint16_t min_peak = static_cast<uint16_t>(height / MIN_PEAK_DIVISOR);
   const int min_width = std::max(MIN_WIDTH_FLOOR, height / MIN_WIDTH_DIVISOR);
+  const int max_stroke_gap = height / STROKE_GAP_DIVISOR;
   float confidence_sum = 0.0f;
   uint8_t recognised = 0;
+
+  // The digit being assembled from one or more runs of columns.
+  int digit_x = -1;
+  int digit_end = 0;
+  uint16_t digit_peak = 0;
+  bool joined = false;
+  bool last_bar = false;
+  const auto read_digit = [&]() {
+    // A decimal point or a short mark can pass the column threshold, but no digit is this short.
+    if (digit_x < 0 || (!joined && digit_peak < min_peak))
+      return;
+    // Count every digit so complete() can tell an aligned crop from one with extra digits.
+    if (result.digits < UINT8_MAX)
+      result.digits++;
+    if (result.digits > expected_digits)
+      return;
+
+    const int digit_width = digit_end - digit_x;
+    float confidence = 0.0f;
+    const bool narrow = digit_width * NARROW_DIVISOR < height;
+    const int image_stride = width;
+    const int8_t digit = narrow ? recognize_narrow(image + digit_x, digit_width, height, image_stride, confidence)
+                                : recognize_digit(image + digit_x, this->column_sums_.get() + digit_x, digit_width,
+                                                  height, image_stride, confidence);
+    if (digit < 0) {
+      result.unknown++;
+    } else if (result.overflow || result.value > (UINT32_MAX - static_cast<uint32_t>(digit)) / 10u) {
+      result.overflow = true;
+    } else {
+      result.value = result.value * 10 + static_cast<uint32_t>(digit);
+      confidence_sum += confidence;
+      recognised++;
+    }
+  };
+
   int run_start = -1;
   for (int x = 0; x <= width; x++) {
     const bool signal = (x < width) && (this->column_sums_[x] > min_signal);
     if (signal && run_start < 0) {
       run_start = x;
     } else if (!signal && run_start >= 0) {
-      const int digit_x = run_start;
-      const int digit_width = x - digit_x;
+      const int start = run_start;
       run_start = -1;
-      if (digit_width < min_width)
+      if (x - start < min_width)
         continue;
 
-      // A decimal point or a short mark can pass the column threshold, but no digit is this short.
       uint16_t peak = 0;
-      for (int column = digit_x; column < x; column++)
+      for (int column = start; column < x; column++)
         peak = std::max(peak, this->column_sums_[column]);
-      if (peak < min_peak)
-        continue;
-
-      // Count every run so complete() can tell an aligned crop from one with extra digits.
-      if (result.digits < UINT8_MAX)
-        result.digits++;
-      if (result.digits > expected_digits)
-        continue;
-
-      float confidence = 0.0f;
-      const bool narrow = digit_width * NARROW_DIVISOR < height;
-      const int image_stride = width;
-      const int8_t digit = narrow ? recognize_narrow(image + digit_x, digit_width, height, image_stride, confidence)
-                                  : recognize_digit(image + digit_x, this->column_sums_.get() + digit_x, digit_width,
-                                                    height, image_stride, confidence);
-      if (digit < 0) {
-        result.unknown++;
-      } else if (result.overflow || result.value > (UINT32_MAX - static_cast<uint32_t>(digit)) / 10u) {
-        result.overflow = true;
+      const bool bar = peak < min_peak && (x - start) * BAR_WIDTH_DIVISOR >= height;
+      if (digit_x >= 0 && (bar || last_bar) && start - digit_end <= max_stroke_gap) {
+        joined = true;
+        digit_peak = std::max(digit_peak, peak);
       } else {
-        result.value = result.value * 10 + static_cast<uint32_t>(digit);
-        confidence_sum += confidence;
-        recognised++;
+        read_digit();
+        digit_x = start;
+        digit_peak = peak;
+        joined = false;
       }
+      digit_end = x;
+      last_bar = bar;
     }
   }
+  read_digit();
 
   if (recognised > 0)
     result.confidence = confidence_sum / recognised;
@@ -184,10 +216,24 @@ int8_t SevenSegmentOCR::recognize_digit(const uint8_t *image, const uint16_t *co
   const int left_x = left_sum / left_columns;
   const int right_x = right_sum / right_columns;
 
+  int top = -1;
+  int bottom = -1;
+  for (int y = 0; y < height; y++) {
+    const uint8_t *row = image + static_cast<size_t>(y) * image_stride;
+    if (std::count(row, row + digit_width, PIXEL_LIT) < MIN_ROW_PIXELS)
+      continue;
+    if (top < 0)
+      top = y;
+    bottom = y;
+  }
+  if (top < 0 || (bottom - top + 1) * MIN_EXTENT_DIVISOR < height)
+    return -1;
+
   uint8_t mask = 0;
   float margin = 0.0f;
   for (uint8_t i = 0; i < SEGMENT_COUNT; i++) {
-    const int probe_y = static_cast<int>(progmem_read_byte(&PROBE_Y[i])) * height / PROBE_SCALE;
+    const int offset = static_cast<int>(progmem_read_byte(&PROBE_Y[i])) * (bottom - top);
+    const int probe_y = top + (offset + PROBE_SCALE / 2) / PROBE_SCALE;
     const int probe_x = (i == 1 || i == 2) ? right_x : ((i == 4 || i == 5) ? left_x : digit_width / 2);
     const float ratio = probe_ratio(image, digit_width, height, image_stride, probe_x, probe_y);
     margin += std::abs(ratio - LIT_RATIO) * 2.0f;
