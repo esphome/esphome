@@ -430,8 +430,8 @@ static constexpr uint32_t WIFI_COOLDOWN_WITH_AP_ACTIVE_MS = 30000;
 static constexpr uint32_t WIFI_SCAN_TIMEOUT_MS = 31000;
 
 /// How often a scan the driver refused to start is asked for again, within WIFI_SCAN_TIMEOUT_MS.
-/// A driver refuses a scan while it is joining a network. ESP-Hosted co-processor firmware older than 2.12.0
-/// joins the network it has stored by itself at every start, so the first scan after a boot is refused there.
+/// A driver refuses a scan while it is joining a network, which ESP-Hosted co-processor firmware older than
+/// 2.12.0 does by itself after every boot.
 static constexpr uint32_t WIFI_SCAN_RETRY_INTERVAL_MS = 500;
 
 /// Timeout for WiFi connection attempts
