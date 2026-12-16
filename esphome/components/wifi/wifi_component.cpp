@@ -1592,7 +1592,8 @@ void WiFiComponent::disable() {
 void WiFiComponent::start_scanning() {
   this->action_started_ = millis();
   ESP_LOGD(TAG, "Starting scan");
-  this->scan_refusals_ = this->wifi_scan_start_(this->passive_scan_) ? 0 : 1;
+  this->scan_asked_at_ = this->action_started_;
+  this->scan_refused_ = !this->wifi_scan_start_(this->passive_scan_);
   this->state_ = WIFI_COMPONENT_STATE_STA_SCANNING;
 }
 
@@ -1732,20 +1733,19 @@ __attribute__((noinline)) static void log_scan_result(const WiFiScanResult &res)
 #endif
 }
 
-void WiFiComponent::check_scanning_finished() {
+void WiFiComponent::check_scanning_finished() { this->check_scanning_finished(millis()); }
+
+void WiFiComponent::check_scanning_finished(uint32_t now) {
   if (!this->scan_done_) {
-    const uint32_t elapsed = millis() - this->action_started_;
-    if (elapsed > WIFI_SCAN_TIMEOUT_MS) {
+    if (now - this->action_started_ > WIFI_SCAN_TIMEOUT_MS) {
       ESP_LOGE(TAG, "Scan timeout");
       this->retry_connect();
-    } else if (this->scan_refusals_ != 0 && elapsed > this->scan_refusals_ * WIFI_SCAN_RETRY_INTERVAL_MS &&
-               !this->ota_hold_()) {
-      if (this->wifi_scan_start_(this->passive_scan_)) {
-        ESP_LOGD(TAG, "Scan started after %u refused", this->scan_refusals_);
-        this->scan_refusals_ = 0;
-        this->action_started_ = millis();  // the scan gets its whole timeout
-      } else {
-        this->scan_refusals_++;
+    } else if (this->scan_refused_ && now - this->scan_asked_at_ >= WIFI_SCAN_RETRY_INTERVAL_MS && !this->ota_hold_()) {
+      this->scan_asked_at_ = now;
+      this->scan_refused_ = !this->wifi_scan_start_(this->passive_scan_);
+      if (!this->scan_refused_) {
+        ESP_LOGD(TAG, "Scan started, refused for %" PRIu32 " ms", now - this->action_started_);
+        this->action_started_ = now;  // the scan gets its whole timeout
       }
     }
     return;

@@ -14,6 +14,8 @@ struct HostHooks {
   int scans{0};
   /// What the next scan start returns.
   bool scan_start_ok{true};
+  /// Whether a scan that starts also finishes at once.
+  bool scan_finishes{true};
   int connects{0};
   WiFiAP last_connect{};
   /// What the next join start returns.

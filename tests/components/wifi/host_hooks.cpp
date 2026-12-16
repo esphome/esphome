@@ -40,7 +40,7 @@ bool WiFiComponent::wifi_sta_connect_(const WiFiAP &ap) {
 }
 
 WiFiSTAConnectStatus WiFiComponent::wifi_sta_connect_status_() const { return host_hooks.connect_status; }
-// Completes at once with the results the test set, as a platform scan-done callback would
+// Completes at once with the results the test set, as a platform scan-done callback would, unless it must not finish
 bool WiFiComponent::wifi_scan_start_(bool passive) {
   host_hooks.scans++;
   if (!host_hooks.scan_start_ok)
@@ -48,7 +48,7 @@ bool WiFiComponent::wifi_scan_start_(bool passive) {
   this->scan_result_.init(host_hooks.scan_results.size());
   for (const auto &res : host_hooks.scan_results)
     this->scan_result_.push_back(res);
-  this->scan_done_ = true;
+  this->scan_done_ = host_hooks.scan_finishes;
   return true;
 }
 bool WiFiComponent::wifi_disconnect_() { return true; }
