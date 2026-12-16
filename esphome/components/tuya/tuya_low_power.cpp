@@ -96,9 +96,9 @@ void TuyaLowPowerUART::loop() {
     default:
       break;
   }
-  if (this->lp_unreported_writes_.any() &&
+  if (this->lp_unreported_writes_.any() && this->lp_session_.synchronized() &&
       App.get_loop_component_start_time() - this->lp_write_sent_ms_ >= TuyaLowPowerSession::REPORT_TIMEOUT_MS) {
-    // Not reported: the MCU may have rejected the writes; their entities go back to the values it reported
+    // Not reported, also not in the status after a resync: their entities go back to the values the MCU reported
     const auto unreported = std::exchange(this->lp_unreported_writes_, {});
     for (size_t id = 0; id < unreported.size(); id++)
       if (unreported.test(id))

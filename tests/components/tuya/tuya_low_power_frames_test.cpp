@@ -1,8 +1,3 @@
-// The frame tests need the low_power protocol, also in clang-tidy builds whose defines.h leaves it out
-#ifndef USE_TUYA_LOW_POWER
-#define USE_TUYA_LOW_POWER
-#endif
-
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
@@ -547,6 +542,34 @@ TEST_F(TuyaLowPowerFrames, VersionZeroWriteTheMcuNeverReportsStopsWaiting) {
   this->tuya_.set_boolean_datapoint_value(1, false);
   this->step_(1400 + 12010);
   EXPECT_TRUE(this->uart_.sent().empty());
+}
+
+TEST_F(TuyaLowPowerFrames, VersionZeroUnreportedWriteOfAnMcuOutOfSyncWaitsForTheResync) {
+  this->handshake_(0);
+  this->uart_.sent();
+  this->receive_(200, {0x00, 0x02, {}});
+  this->receive_(300, {0x00, 0x05, {0x01, 0x01, 0x00, 0x01, 0x00}});
+  this->step_(800);
+  this->uart_.sent();
+  this->tuya_.set_boolean_datapoint_value(1, true);
+  this->step_(1400);
+  ASSERT_EQ(this->uart_.sent().size(), 1u);
+  int published = 0;
+  this->tuya_.register_listener(1, [&published](const TuyaDatapoint &) { published++; });
+  published = 0;  // Registering publishes the known value
+  // No ACK: the module is out of sync when the report time of the write is over
+  for (uint32_t now = 2000; now <= 800 + 12000; now += 1000)
+    this->step_(now);
+  EXPECT_EQ(published, 0);
+  // The MCU is back, and its status has no report of the write: the entities get off back
+  this->uart_.sent();
+  this->receive_(13000, {0x00, 0x01, bytes(R"({"p":"abcdefgh","v":"1.0.0"})")});
+  this->step_(13010);
+  this->receive_(13100, {0x00, 0x02, {}});
+  this->receive_(13200, {0x00, 0x05, {0x02, 0x02, 0x00, 0x04, 0x00, 0x00, 0x00, 0x05}});
+  this->step_(13700);
+  this->step_(13710);
+  EXPECT_EQ(published, 1);
 }
 
 TEST_F(TuyaLowPowerFrames, VersionZeroReportOfAnotherWriteKeepsAnUnreportedWriteWaiting) {
