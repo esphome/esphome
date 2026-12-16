@@ -6,10 +6,13 @@
 #include "esphome/core/component.h"
 #include "esphome/core/helpers.h"
 
+#include <memory>
+
 namespace esphome::canopen {
 
-// Firmware download on the program download objects of CiA 302-3 (one program). The OTA backend is behind
-// backend_*_(): canopen_ota.h has the component with the platform's backend, the unit tests a fake one.
+// Firmware download on the program download objects of CiA 302-3 (one program), into a Backend that MAKE_BACKEND
+// creates for each session (clear .. start / stop): canopen_ota.h has the component with the platform's backend, the
+// unit tests a fake one. A stopped or failed download releases the backend, as the other OTA platforms do.
 //   0x1F50:1 program data, the image as the platform's OTA backend takes it. A domain.
 //   0x1F51:1 program control. Write: 0 stop, 1 start, 3 clear. Read: 0 stopped, 1 running, 3 cleared.
 //   0x1F56:1 program identification: CRC-32 of the received image, 0 until the download has finished.
@@ -22,6 +25,7 @@ namespace esphome::canopen {
 // on its own isn't taken for a commit. The reply to start only accepts the image: the backend checks it after the
 // reply has left, so the host reads 0x1F57 / 0x1F51 afterwards (or waits for the bootup message) to learn the result.
 // A refused write during a session or a commit leaves 0x1F57 as it is: it describes the session, which goes on.
+template<ota::OTABackendContract Backend, std::unique_ptr<Backend> (*MAKE_BACKEND)()>
 class ProgramDownload : public ota::OTAComponent, public OdObject {
  public:
   static constexpr uint16_t OD_PROGRAM_DATA = 0x1F50;
@@ -69,10 +73,6 @@ class ProgramDownload : public ota::OTAComponent, public OdObject {
     PHASE_REBOOT_WAIT,
   };
 
-  virtual ota::OTAResponseTypes backend_begin() = 0;
-  virtual ota::OTAResponseTypes backend_write(const uint8_t *data, size_t len) = 0;
-  virtual ota::OTAResponseTypes backend_end() = 0;
-  virtual void backend_abort() = 0;
   virtual void reboot() { App.safe_reboot(); }
 
   OdResult control_write_(OdStream stream, const void *buf, size_t count, size_t *done);
@@ -88,6 +88,8 @@ class ProgramDownload : public ota::OTAComponent, public OdObject {
   // the state listeners and automations run synchronously: od_write() refuses writes from them (notifying_)
   void notify_(ota::OTAState state, uint8_t error = 0);
 
+  // only set between a successful begin() and the abort or commit that releases it
+  std::unique_ptr<Backend> backend_;
   size_t received_{0};
   // during a session the last accepted write to 0x1F50 / 0x1F51, once finishing the last phase change
   uint32_t phase_ms_{0};

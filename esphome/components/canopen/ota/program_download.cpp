@@ -1,3 +1,5 @@
+// The member definitions of ProgramDownload: canopen_ota.cpp instantiates them for the platform's backend, the unit
+// tests for a fake one. Compiled on its own this file has nothing to instantiate.
 #include "program_download.h"
 
 #include <cinttypes>
@@ -9,7 +11,8 @@ namespace esphome::canopen {
 
 ESPHOME_LOG_TAG(TAG, "canopen.ota");
 
-void ProgramDownload::set_canopen(CANopenComponent *hub) {
+template<ota::OTABackendContract Backend, std::unique_ptr<Backend> (*MAKE_BACKEND)()>
+void ProgramDownload<Backend, MAKE_BACKEND>::set_canopen(CANopenComponent *hub) {
   auto &od = hub->get_od();
   // a domain without storage: the handler takes it in chunks
   od.add_record(OD_PROGRAM_DATA, {{0, OD_READ, &this->programs_, 1}, {1, OD_WRITE, nullptr, 0}});
@@ -20,7 +23,8 @@ void ProgramDownload::set_canopen(CANopenComponent *hub) {
   od.add_record(OD_FLASH_STATUS, {{0, OD_READ, &this->programs_, 1}, {1, OD_READ, &this->flash_status_, 4}});
 }
 
-void ProgramDownload::loop() {
+template<ota::OTABackendContract Backend, std::unique_ptr<Backend> (*MAKE_BACKEND)()>
+void ProgramDownload<Backend, MAKE_BACKEND>::loop() {
   // the loop only runs during a session and while finishing
   const uint32_t now = App.get_loop_component_start_time();
   if (!this->finishing_()) {
@@ -34,11 +38,12 @@ void ProgramDownload::loop() {
   if (now - this->phase_ms_ < COMMIT_DELAY_MS)
     return;
   if (this->phase_ == PHASE_END_WAIT) {
-    ota::OTAResponseTypes ret = this->backend_end();
+    ota::OTAResponseTypes ret = this->backend_->end();
     if (ret != ota::OTA_RESPONSE_OK) {
-      this->fail_(ret);
+      this->fail_(ret);  // aborts it
       return;
     }
+    this->backend_.reset();  // committed: a backend keeps its lock until the reboot
     ESP_LOGI(TAG, "Update finished");
     this->phase_ = PHASE_REBOOT_WAIT;
     this->phase_ms_ = now;
@@ -51,12 +56,15 @@ void ProgramDownload::loop() {
   }
 }
 
-void ProgramDownload::dump_config() {
+template<ota::OTABackendContract Backend, std::unique_ptr<Backend> (*MAKE_BACKEND)()>
+void ProgramDownload<Backend, MAKE_BACKEND>::dump_config() {
   ESP_LOGCONFIG(TAG, "CANopen OTA (OD 0x%04x, 0x%04x, 0x%04x, 0x%04x)", OD_PROGRAM_DATA, OD_PROGRAM_CONTROL,
                 OD_PROGRAM_ID, OD_FLASH_STATUS);
 }
 
-OdResult ProgramDownload::od_write(OdStream stream, const void *buf, size_t count, size_t *done) {
+template<ota::OTABackendContract Backend, std::unique_ptr<Backend> (*MAKE_BACKEND)()>
+OdResult ProgramDownload<Backend, MAKE_BACKEND>::od_write(OdStream stream, const void *buf, size_t count,
+                                                          size_t *done) {
   // a write from a state callback would change the session under the notification in progress
   if (this->notifying_)
     return OdResult::OD_RESULT_NO_DATA;
@@ -69,7 +77,9 @@ OdResult ProgramDownload::od_write(OdStream stream, const void *buf, size_t coun
   return ret;
 }
 
-OdResult ProgramDownload::control_write_(OdStream stream, const void *buf, size_t count, size_t *done) {
+template<ota::OTABackendContract Backend, std::unique_ptr<Backend> (*MAKE_BACKEND)()>
+OdResult ProgramDownload<Backend, MAKE_BACKEND>::control_write_(OdStream stream, const void *buf, size_t count,
+                                                                size_t *done) {
   if (count != 1)
     return OdResult::OD_RESULT_TYPE_MISMATCH;
   *done = count;
@@ -86,7 +96,8 @@ OdResult ProgramDownload::control_write_(OdStream stream, const void *buf, size_
 }
 
 // Ends any session. The error stays readable in 0x1F57 until the next clear.
-OdResult ProgramDownload::stop_() {
+template<ota::OTABackendContract Backend, std::unique_ptr<Backend> (*MAKE_BACKEND)()>
+OdResult ProgramDownload<Backend, MAKE_BACKEND>::stop_() {
   if (this->finishing_())
     return OdResult::OD_RESULT_NO_DATA;
   if (this->phase_ == PHASE_IDLE) {
@@ -102,7 +113,8 @@ OdResult ProgramDownload::stop_() {
   return OdResult::OD_RESULT_OK;
 }
 
-OdResult ProgramDownload::start_() {
+template<ota::OTABackendContract Backend, std::unique_ptr<Backend> (*MAKE_BACKEND)()>
+OdResult ProgramDownload<Backend, MAKE_BACKEND>::start_() {
   if (this->phase_ != PHASE_IDLE && this->phase_ != PHASE_DOWNLOADED)
     return OdResult::OD_RESULT_NO_DATA;
   // the session ended without an image (timeout, failed write): nothing to start, which success would hide
@@ -119,7 +131,8 @@ OdResult ProgramDownload::start_() {
   return OdResult::OD_RESULT_OK;
 }
 
-OdResult ProgramDownload::clear_() {
+template<ota::OTABackendContract Backend, std::unique_ptr<Backend> (*MAKE_BACKEND)()>
+OdResult ProgramDownload<Backend, MAKE_BACKEND>::clear_() {
   if (this->control_ != CONTROL_STOP || this->finishing_())
     return OdResult::OD_RESULT_NO_DATA;
   if (this->phase_ != PHASE_IDLE) {
@@ -131,8 +144,12 @@ OdResult ProgramDownload::clear_() {
   this->flash_status_ = 0;
   this->crc_ = 0;
   this->received_ = 0;
-  ota::OTAResponseTypes ret = this->backend_begin();
+  // one backend per session, as the other OTA platforms do. Size 0: unknown, CANopenNode doesn't pass on the size the
+  // client indicates. All backends accept it, and none erases here: the reply to the clear isn't held up.
+  this->backend_ = MAKE_BACKEND();
+  ota::OTAResponseTypes ret = this->backend_->begin(0);
   if (ret != ota::OTA_RESPONSE_OK) {
+    this->backend_.reset();  // nothing to abort (and when busy, the lock is another session's)
     this->fail_(ret);
     return OdResult::OD_RESULT_HARDWARE;
   }
@@ -146,7 +163,9 @@ OdResult ProgramDownload::clear_() {
   return OdResult::OD_RESULT_OK;
 }
 
-OdResult ProgramDownload::data_write_(OdStream stream, const uint8_t *data, size_t count, size_t *done) {
+template<ota::OTABackendContract Backend, std::unique_ptr<Backend> (*MAKE_BACKEND)()>
+OdResult ProgramDownload<Backend, MAKE_BACKEND>::data_write_(OdStream stream, const uint8_t *data, size_t count,
+                                                             size_t *done) {
   size_t offset = stream.offset();
   bool first = this->phase_ == PHASE_CLEARED;
   // a new transfer after a part of an image (the previous one was aborted) needs stop and clear
@@ -171,7 +190,7 @@ OdResult ProgramDownload::data_write_(OdStream stream, const uint8_t *data, size
       this->fail_(ota::OTA_RESPONSE_ERROR_MAGIC);
       return OdResult::OD_RESULT_HARDWARE;
     }
-    ota::OTAResponseTypes ret = this->backend_write(data, count);
+    ota::OTAResponseTypes ret = this->backend_->write(const_cast<uint8_t *>(data), count);
     if (ret != ota::OTA_RESPONSE_OK) {
       this->fail_(ret);
       return OdResult::OD_RESULT_HARDWARE;
@@ -202,19 +221,25 @@ OdResult ProgramDownload::data_write_(OdStream stream, const uint8_t *data, size
   return OdResult::OD_RESULT_OK;
 }
 
-void ProgramDownload::set_error_(uint8_t status, ota::OTAResponseTypes response) {
+template<ota::OTABackendContract Backend, std::unique_ptr<Backend> (*MAKE_BACKEND)()>
+void ProgramDownload<Backend, MAKE_BACKEND>::set_error_(uint8_t status, ota::OTAResponseTypes response) {
   this->flash_status_ = (uint32_t(status) << 1) | (uint32_t(response) << 16);
 }
 
-void ProgramDownload::end_session_() {
-  this->backend_abort();
+template<ota::OTABackendContract Backend, std::unique_ptr<Backend> (*MAKE_BACKEND)()>
+void ProgramDownload<Backend, MAKE_BACKEND>::end_session_() {
+  if (this->backend_) {
+    this->backend_->abort();
+    this->backend_.reset();
+  }
   this->phase_ = PHASE_IDLE;
   this->control_ = CONTROL_STOP;
   this->program_id_ = 0;
   this->disable_loop();
 }
 
-void ProgramDownload::fail_(ota::OTAResponseTypes error) {
+template<ota::OTABackendContract Backend, std::unique_ptr<Backend> (*MAKE_BACKEND)()>
+void ProgramDownload<Backend, MAKE_BACKEND>::fail_(ota::OTAResponseTypes error) {
   ESP_LOGE(TAG, "Update failed: %d", static_cast<int>(error));
   this->end_session_();
   uint8_t status = FLASH_UNSPECIFIED;
@@ -229,7 +254,8 @@ void ProgramDownload::fail_(ota::OTAResponseTypes error) {
     this->notify_(ota::OTA_ERROR, static_cast<uint8_t>(error));
 }
 
-void ProgramDownload::notify_(ota::OTAState state, uint8_t error) {
+template<ota::OTABackendContract Backend, std::unique_ptr<Backend> (*MAKE_BACKEND)()>
+void ProgramDownload<Backend, MAKE_BACKEND>::notify_(ota::OTAState state, uint8_t error) {
 #ifdef USE_OTA_STATE_LISTENER
   this->notifying_ = true;
   this->notify_state_(state, state == ota::OTA_COMPLETED ? 100.0f : 0.0f, error);

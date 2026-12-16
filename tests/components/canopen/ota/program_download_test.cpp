@@ -1,16 +1,19 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <memory>
 #include <string>
 #include <type_traits>
 #include <vector>
 
-#include "esphome/components/canopen/ota/program_download.h"
+// the member definitions, instantiated here for the fake backend
+#include "esphome/components/canopen/ota/program_download.cpp"  // NOLINT(bugprone-suspicious-include)
 #include "../fake_canbus.h"
 
 namespace esphome::canopen::testing {
 
-struct FakeBackend {
+// what the fake backends of a test did, and what they answer: each session creates a new backend
+struct FakeBackendLog {
   std::vector<uint8_t> written;
   int begins{0};
   int aborts{0};
@@ -19,26 +22,34 @@ struct FakeBackend {
   ota::OTAResponseTypes begin_ret{ota::OTA_RESPONSE_OK};
   ota::OTAResponseTypes write_ret{ota::OTA_RESPONSE_OK};
   ota::OTAResponseTypes end_ret{ota::OTA_RESPONSE_OK};
+};
+FakeBackendLog fake_backend_log;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+struct FakeBackend {
+  FakeBackendLog &log = fake_backend_log;
 
   ota::OTAResponseTypes begin(size_t size, ota::OTAType = ota::OTA_TYPE_UPDATE_APP) {
-    this->begins++;
-    this->begin_size = size;
-    return this->begin_ret;
+    this->log.begins++;
+    this->log.begin_size = size;
+    return this->log.begin_ret;
   }
   void set_update_md5(const char *) { ADD_FAILURE() << "the hub OTA has no MD5"; }
   ota::OTAResponseTypes write(uint8_t *data, size_t len) {
-    if (this->write_ret == ota::OTA_RESPONSE_OK)
-      this->written.insert(this->written.end(), data, data + len);
-    return this->write_ret;
+    if (this->log.write_ret == ota::OTA_RESPONSE_OK)
+      this->log.written.insert(this->log.written.end(), data, data + len);
+    return this->log.write_ret;
   }
   ota::OTAResponseTypes end() {
-    this->ends++;
-    return this->end_ret;
+    this->log.ends++;
+    return this->log.end_ret;
   }
-  void abort() { this->aborts++; }
+  void abort() { this->log.aborts++; }
   static constexpr bool supports_compression() { return false; }
 };
-static_assert(ota::OTABackendContract<FakeBackend>);
+
+std::unique_ptr<FakeBackend> make_fake_backend() { return std::make_unique<FakeBackend>(); }
+
+using Ota = ProgramDownload<FakeBackend, make_fake_backend>;
 
 // the state notifications, as global OTA listeners (BLE trackers, media players) get them
 struct StateLog : ota::OTAStateListener {
@@ -55,32 +66,23 @@ struct ControlWriter : ota::OTAStateListener {
   ControlWriter(TestHub *hub, ota::OTAState on, uint8_t value) : hub(hub), on(on), value(value) {}
   void on_ota_state(ota::OTAState state, float, uint8_t) override {
     if (state == this->on)
-      this->results.push_back(this->hub->get_od().write(ProgramDownload::OD_PROGRAM_CONTROL, 1, &this->value, 1));
+      this->results.push_back(this->hub->get_od().write(Ota::OD_PROGRAM_CONTROL, 1, &this->value, 1));
   }
 };
 
-class TestOta : public ProgramDownload {
+class TestOta : public Ota {
  public:
-  FakeBackend &backend() { return this->fake_; }
+  FakeBackendLog &backend() { return fake_backend_log; }
   int reboots{0};
 
  protected:
-  ota::OTAResponseTypes backend_begin() override { return this->fake_.begin(0); }
-  ota::OTAResponseTypes backend_write(const uint8_t *data, size_t len) override {
-    return this->fake_.write(const_cast<uint8_t *>(data), len);
-  }
-  ota::OTAResponseTypes backend_end() override { return this->fake_.end(); }
-  void backend_abort() override { this->fake_.abort(); }
   void reboot() override { this->reboots++; }
-
-  FakeBackend fake_;
 };
-
-using Ota = ProgramDownload;
 
 class ProgramDownloadTest : public ::testing::Test {
  protected:
   void SetUp() override {
+    fake_backend_log = {};
     this->ota_.set_canopen(&this->hub_);
     this->listen_(&this->log_);
     this->hub_.setup();
@@ -525,7 +527,7 @@ TEST_F(ProgramDownloadTest, FailureIsInFlashStatus) {
   };
   for (const Case &c : CASES) {
     SCOPED_TRACE(c.name);
-    this->ota_.backend() = FakeBackend{};
+    this->ota_.backend() = FakeBackendLog{};
     EXPECT_EQ(c.fail(this), OdResult::OD_RESULT_HARDWARE);
     EXPECT_TRUE(this->ota_.backend().written.empty());
     EXPECT_EQ(this->status_(), Ota::CONTROL_STOP);
@@ -550,6 +552,8 @@ TEST_F(ProgramDownloadTest, BusyBackendNotifiesNothing) {
   EXPECT_EQ(this->control_(Ota::CONTROL_STOP), OdResult::OD_RESULT_OK);
   EXPECT_EQ(this->control_(Ota::CONTROL_CLEAR), OdResult::OD_RESULT_HARDWARE);
   EXPECT_EQ(this->response_(), uint32_t(ota::OTA_RESPONSE_ERROR_UPDATE_BUSY));
+  // the lock is another session's: not aborted
+  EXPECT_EQ(this->ota_.backend().aborts, 0);
   EXPECT_TRUE(this->log_.states.empty());
 }
 
