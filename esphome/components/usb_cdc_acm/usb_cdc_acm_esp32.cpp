@@ -6,6 +6,7 @@
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 
+#include <algorithm>
 #include <cstring>
 #include <sys/param.h>
 #include "freertos/FreeRTOS.h"
@@ -30,6 +31,9 @@ static constexpr size_t USB_TX_TASK_STACK_SIZE_VV = 8192;
 // the final TinyUSB flush share this budget.
 static constexpr uint32_t FLUSH_TIMEOUT_MS = 100;
 
+static constexpr size_t RX_REFILL_CHUNK_SIZE = 64;
+static constexpr uint32_t RX_REFILL_LOCK_TIMEOUT_MS = 100;
+
 static USBCDCACMInstance *get_instance_by_itf(int itf) {
   if (global_usb_cdc_component == nullptr) {
     return nullptr;
@@ -44,26 +48,7 @@ static void tinyusb_cdc_rx_callback(int itf, cdcacm_event_t *event) {
     return;
   }
 
-  size_t rx_size = 0;
-  static uint8_t rx_buf[CONFIG_TINYUSB_CDC_RX_BUFSIZE] = {0};
-
-  // read from USB
-  esp_err_t ret =
-      tinyusb_cdcacm_read(static_cast<tinyusb_cdcacm_itf_t>(itf), rx_buf, CONFIG_TINYUSB_CDC_RX_BUFSIZE, &rx_size);
-  ESP_LOGV(TAG, "tinyusb_cdc_rx_callback itf=%d (size: %u)", itf, rx_size);
-  ESP_LOGVV_HEX(TAG, rx_buf, rx_size, USB_CDC_MAX_LOG_BYTES, "rx_buf = %s");
-
-  if (ret == ESP_OK && rx_size > 0) {
-    RingbufHandle_t rx_ringbuf = instance->get_rx_ringbuf();
-    if (rx_ringbuf != nullptr) {
-      BaseType_t send_res = xRingbufferSend(rx_ringbuf, rx_buf, rx_size, 0);
-      if (send_res != pdTRUE) {
-        ESP_LOGE(TAG, "USB RX itf=%d: buffer full, %u bytes lost", itf, rx_size);
-      } else {
-        ESP_LOGV(TAG, "USB RX itf=%d: queued %u bytes", itf, rx_size);
-      }
-    }
-  }
+  instance->refill_rx();
 }
 
 static void tinyusb_cdc_line_state_changed_callback(int itf, cdcacm_event_t *event) {
@@ -115,6 +100,12 @@ void USBCDCACMInstance::setup() {
   if (this->usb_rx_ringbuf_ == nullptr) {
     ESP_LOGE(TAG, "USB RX buffer creation error for itf %d", this->itf_);
     this->parent_->mark_failed();
+    return;
+  }
+
+  this->rx_refill_mutex_ = xSemaphoreCreateMutex();
+  if (this->rx_refill_mutex_ == nullptr) {
+    this->parent_->mark_failed(LOG_STR("USB RX mutex creation failed"));
     return;
   }
 
@@ -277,6 +268,38 @@ void USBCDCACMInstance::write_array(const uint8_t *data, size_t len) {
   this->report_tx_debug_(data, len);
 }
 
+void USBCDCACMInstance::refill_rx() {
+  // One USB packet at a time, so the buffer fits on the stack of any caller
+  uint8_t chunk[RX_REFILL_CHUNK_SIZE];
+  while (this->rx_refill_mutex_ != nullptr && tud_cdc_n_available(this->itf_) != 0) {
+    // Bounded: a reader task suspended at shutdown while it holds the mutex must not stall the TinyUSB task
+    if (xSemaphoreTake(this->rx_refill_mutex_, pdMS_TO_TICKS(RX_REFILL_LOCK_TIMEOUT_MS)) != pdTRUE) {
+      return;
+    }
+    size_t rx_size = 0;
+    bool queued = true;
+    // Take only what fits: the rest stays in TinyUSB's FIFO, and a full FIFO makes the host wait
+    const size_t free = xRingbufferGetCurFreeSize(this->usb_rx_ringbuf_);
+    if (free > 0 &&
+        tinyusb_cdcacm_read(static_cast<tinyusb_cdcacm_itf_t>(this->itf_), chunk, std::min(free, sizeof(chunk)),
+                            &rx_size) == ESP_OK &&
+        rx_size > 0) {
+      queued = xRingbufferSend(this->usb_rx_ringbuf_, chunk, rx_size, 0) == pdTRUE;
+    }
+    xSemaphoreGive(this->rx_refill_mutex_);
+    if (rx_size == 0) {
+      return;
+    }
+    // Logged after unlocking: a log listener may read this interface, which refills it again
+    if (!queued) {
+      ESP_LOGE(TAG, "USB RX itf=%d: %u bytes lost", this->itf_, rx_size);
+      return;
+    }
+    ESP_LOGV(TAG, "USB RX itf=%d: queued %u bytes", this->itf_, rx_size);
+    ESP_LOGVV_HEX(TAG, chunk, rx_size, USB_CDC_MAX_LOG_BYTES, "rx_buf = %s");
+  }
+}
+
 bool USBCDCACMInstance::read_array(uint8_t *data, size_t len) {
   if (len == 0) {
     return true;
@@ -297,6 +320,7 @@ bool USBCDCACMInstance::read_array(uint8_t *data, size_t len) {
 
   memcpy(data, buf, rx_size);
   vRingbufferReturnItem(this->usb_rx_ringbuf_, (void *) buf);
+  this->refill_rx();
   this->report_rx_debug_(data, rx_size);
   bytes_read += rx_size;
   data += rx_size;
@@ -313,6 +337,7 @@ bool USBCDCACMInstance::read_array(uint8_t *data, size_t len) {
 
   memcpy(data, buf, rx_size);
   vRingbufferReturnItem(this->usb_rx_ringbuf_, (void *) buf);
+  this->refill_rx();
   this->report_rx_debug_(data, rx_size);
   bytes_read += rx_size;
 
