@@ -11,6 +11,7 @@ extern struct rst_info resetInfo;
 
 #include "preferences.h"
 #include "rtc_layout.h"
+#include "esphome/core/hal.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 #include "esphome/core/preferences_rtc.h"
@@ -230,6 +231,7 @@ bool ESP8266Preferences::sync() {
 
   ESP_LOGD(TAG, "Saving");
   // Interrupts stay enabled: masking them for a whole sector erase drains the WiFi SDK heap
+  SoftWdtPause pause;
   SpiFlashOpResult erase_res = spi_flash_erase_sector(get_esp8266_flash_sector());
   SpiFlashOpResult write_res = SPI_FLASH_RESULT_OK;
   if (erase_res == SPI_FLASH_RESULT_OK) {
@@ -250,6 +252,7 @@ bool ESP8266Preferences::sync() {
 
 bool ESP8266Preferences::reset() {
   ESP_LOGD(TAG, "Erasing storage");
+  SoftWdtPause pause;
   SpiFlashOpResult erase_res = spi_flash_erase_sector(get_esp8266_flash_sector());
   if (erase_res != SPI_FLASH_RESULT_OK) {
     ESP_LOGE(TAG, "Erasing failed");

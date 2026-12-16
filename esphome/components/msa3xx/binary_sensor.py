@@ -1,6 +1,6 @@
 import esphome.codegen as cg
 from esphome.components import binary_sensor
-from esphome.components.const import CONF_TAP
+from esphome.components.const import CONF_DOUBLE_TAP, CONF_TAP
 import esphome.config_validation as cv
 from esphome.const import CONF_ACTIVE, CONF_NAME, DEVICE_CLASS_VIBRATION, ICON_VIBRATE
 from esphome.types import ConfigType
@@ -10,7 +10,6 @@ from . import CONF_MSA3XX_ID, MSA_SENSOR_SCHEMA
 CODEOWNERS = ["@latonita"]
 DEPENDENCIES = ["msa3xx"]
 
-CONF_DOUBLE_TAP = "double_tap"
 
 ICON_TAP = "mdi:gesture-tap"
 ICON_DOUBLE_TAP = "mdi:gesture-double-tap"
@@ -34,8 +33,4 @@ CONFIG_SCHEMA = MSA_SENSOR_SCHEMA.extend(
 
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_MSA3XX_ID])
-
-    for sensor in EVENT_SENSORS:
-        if sensor in config:
-            sens = await binary_sensor.new_binary_sensor(config[sensor])
-            cg.add(getattr(hub, f"set_{sensor}_binary_sensor")(sens))
+    await binary_sensor.sub_binary_sensors(config, hub=hub).each(*EVENT_SENSORS)

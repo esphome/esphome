@@ -12,7 +12,6 @@
 #include "esphome/core/log.h"
 #include <array>
 #include <atomic>
-#include <functional>
 
 namespace esphome::usb_uart {
 
@@ -156,7 +155,8 @@ class USBUartChannelBase : public uart::UARTComponent, public Parented<USBUartCo
   bool peek_byte(uint8_t *data) override;
   bool read_array(uint8_t *data, size_t len) override;
   size_t available() override { return this->input_buffer_.size(); }
-  bool is_connected() override { return this->initialised_.load(); }
+  /// True once every channel of the device has been set up
+  bool is_connected() override;
   uart::UARTFlushResult flush() override;
   // Re-apply the current line settings (baud, parity, etc) to this already-open channel.
   void load_settings(bool dump_config) override;
@@ -170,7 +170,12 @@ class USBUartChannelBase : public uart::UARTComponent, public Parented<USBUartCo
   /// Called from USBUartComponent::loop() in the main loop context.
   /// Allows consumers (e.g. ZigbeeProxy) to process bytes in the same loop iteration
   /// they arrive, eliminating one full main-loop-wakeup cycle of latency.
-  void set_rx_callback(std::function<void()> cb) { this->rx_callback_ = std::move(cb); }
+  template<typename F> void set_rx_callback(F &&callback) {
+    static_assert(
+        Callback<void()>::fits_inline<F>(),
+        "pass a non-mutable lambda capturing at most one pointer, such as [this]; keep other state in members");
+    this->rx_callback_ = Callback<void()>::create(std::forward<F>(callback));
+  }
 
   /// Register a callback for the end of each run that sends this channel's line settings:
   /// a load_settings() call, or the setup of a newly connected device. The argument is false
@@ -227,7 +232,7 @@ class USBUartChannelBase : public uart::UARTComponent, public Parented<USBUartCo
   // buffer that holds N-1 elements. This guarantees allocate() returns nullptr
   // before push() can fail, preventing a pool slot leak.
   EventPool<UsbOutputChunk, USB_OUTPUT_CHUNK_COUNT - 1> output_pool_;
-  std::function<void()> rx_callback_{};
+  Callback<void()> rx_callback_{};
   LazyCallbackManager<void(bool)> settings_applied_callback_;
   CdcEps cdc_dev_{};
   StringRef debug_prefix_{};

@@ -1,0 +1,66 @@
+# Package for nmea_feed.py: the gps UART listens on GPIO3 (UART0 RX) next to the logger on UART0 at the same baud,
+# so the host writes NMEA into the USB bridge and reads the log on one port. D lines (DEBUG) come from gpsdump, S lines
+# from the gps sensors, T from the gps time source. Set `logger: level: INFO` for the load scenario (L lines only).
+external_components:
+  - source:
+      type: local
+      path: components
+    components: [gpsdump]
+
+logger:
+  level: DEBUG
+  baud_rate: 115200
+
+uart:
+  id: gps_uart
+  rx_pin: GPIO3
+  baud_rate: 115200
+  rx_buffer_size: 1024
+
+gps:
+  id: gps_hub
+  uart_id: gps_uart
+  update_interval: 1s
+  latitude:
+    name: lat
+    on_value:
+      - lambda: ESP_LOGI("S", "lat %.9g", x);
+  longitude:
+    name: lon
+    on_value:
+      - lambda: ESP_LOGI("S", "lon %.9g", x);
+  altitude:
+    name: alt
+    on_value:
+      - lambda: ESP_LOGI("S", "alt %.9g", x);
+  speed:
+    name: spd
+    on_value:
+      - lambda: ESP_LOGI("S", "spd %.9g", x);
+  course:
+    name: crs
+    on_value:
+      - lambda: ESP_LOGI("S", "crs %.9g", x);
+  satellites:
+    name: sat
+    on_value:
+      - lambda: ESP_LOGI("S", "sat %.9g", x);
+  hdop:
+    name: hdop
+    on_value:
+      - lambda: ESP_LOGI("S", "hdop %.9g", x);
+
+time:
+  - platform: gps
+    id: gps_time
+    gps_id: gps_hub
+    update_interval: 1s  # default 5min syncs once per run
+    on_time_sync:
+      - lambda: |-
+          auto t = id(gps_time).now();
+          ESP_LOGI("T", "sync %04u-%02u-%02u %02u:%02u:%02u", t.year, t.month, t.day_of_month, t.hour, t.minute,
+                   t.second);
+
+gpsdump:
+  gps_id: gps_hub
+  # opt: true  # field ages (A lines), milliseconds and geoid separation, for analyze_opt.py

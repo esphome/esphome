@@ -1,0 +1,84 @@
+# Package for every hbm build: the per-run file sets ${name} (build name) and ${tp} (MQTT topic prefix).
+# secrets.yaml needs wifi_ssid, wifi_password and mqtt_broker (the address of the broker started from mosquitto.conf).
+external_components:
+  - source:
+      type: local
+      path: components
+    components: [hbm]
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  power_save_mode: none
+
+hbm:
+  id: mon
+
+mqtt:
+  id: mq
+  broker: !secret mqtt_broker
+  port: 18849
+  discovery: false
+  reboot_timeout: 0s
+  log_topic: null
+  topic_prefix: ${tp}
+  on_connect:
+    - logger.log: {format: "HBMEV CONNECTED", level: INFO}
+  on_disconnect:
+    - logger.log: {format: "HBMEV DISCONNECTED", level: INFO}
+  on_message:
+    # Three boxed paths per burst message: a delay in on_message, a parallel script with a string arg, a boxed timeout
+    - topic: ${tp}/b
+      then:
+        - lambda: |-
+            id(sp).execute(x);
+            id(mon).on_msg(0);
+        - delay: 50ms
+        - lambda: id(mon).on_msg(1);
+        - delay: 20ms
+        - lambda: id(mon).on_msg(2);
+    - topic: ${tp}/cmd
+      then:
+        - lambda: id(mon).cmd(x);
+
+script:
+  - id: sp
+    mode: parallel
+    max_runs: 0
+    parameters:
+      msg: string
+    then:
+      - delay: 20ms
+      - lambda: id(mon).sample();
+      - delay: 30ms
+      - lambda: |-
+          id(mon).sample();
+          id(mon).chain_done_++;
+  - id: sq
+    mode: queued
+    max_runs: 100
+    parameters:
+      msg: string
+    then:
+      - delay: 5ms
+      - lambda: id(mon).sample();
+      - delay: 5ms
+      - delay: 5ms
+      - lambda: |-
+          id(mon).sample();
+          id(mon).chain_done_++;
+
+esphome:
+  name: ${name}
+  on_boot:
+    - lambda: |-
+        id(mon).set_chain_targets([](std::string s) { id(sp).execute(s); }, [](std::string s) { id(sq).execute(s); });
+
+interval:
+  - interval: 50ms
+    then:
+      - delay: 10ms
+      - lambda: id(mon).sample();
+      - delay: 10ms
+      - delay: 10ms
+      - lambda: id(mon).sample();
