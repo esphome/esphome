@@ -27,13 +27,13 @@ CONF_ACCELERATION_WAIT_TIME = "acceleration_wait_time"
 CONF_OVERSHOOT_DURATION = "overshoot_duration"
 CONF_OBSTACLE_ROLLBACK = "obstacle_rollback"
 
-endstop_ns = cg.esphome_ns.namespace("feedback")
-FeedbackCover = endstop_ns.class_("FeedbackCover", cover.Cover, cg.Component)
+feedback_ns = cg.esphome_ns.namespace("feedback")
+FeedbackCover = feedback_ns.class_("FeedbackCover", cover.Cover, cg.Component)
 
 
 def validate_infer_endstop(config: ConfigType) -> ConfigType:
-    if config[CONF_INFER_ENDSTOP_FROM_MOVEMENT] is True:
-        if config[CONF_HAS_BUILT_IN_ENDSTOP] is False:
+    if config[CONF_INFER_ENDSTOP_FROM_MOVEMENT]:
+        if not config[CONF_HAS_BUILT_IN_ENDSTOP]:
             raise cv.Invalid(
                 f"{CONF_INFER_ENDSTOP_FROM_MOVEMENT} can only be set if {CONF_HAS_BUILT_IN_ENDSTOP} is also set"
             )
@@ -115,73 +115,76 @@ CONFIG_SCHEMA = cv.All(
 )
 
 
-# (key, setter, listener method) of each direction's binary sensors
-_OPEN_SENSORS = (
-    (CONF_OPEN_ENDSTOP, "set_open_endstop", "on_open_endstop"),
-    (CONF_OPEN_SENSOR, "set_open_sensor", "on_open_feedback"),
-    (CONF_OPEN_OBSTACLE_SENSOR, "set_open_obstacle_sensor", "on_open_obstacle"),
-)
-_CLOSE_SENSORS = (
-    (CONF_CLOSE_ENDSTOP, "set_close_endstop", "on_close_endstop"),
-    (CONF_CLOSE_SENSOR, "set_close_sensor", "on_close_feedback"),
-    (CONF_CLOSE_OBSTACLE_SENSOR, "set_close_obstacle_sensor", "on_close_obstacle"),
-)
-
-
-async def _add_sensors(
-    var: cg.MockObj, config: ConfigType, sensors: tuple[tuple[str, str, str], ...]
+async def _add_sensor(
+    var: cg.MockObj, setter: str, sensor_id: object, method: str
 ) -> None:
-    for key, setter, method in sensors:
-        if (
-            sensor := await cg.add_variable(getattr(var, setter), config.get(key))
-        ) is not None:
-            binary_sensor.register_state_listener(
-                sensor, method=(var, FeedbackCover, method)
-            )
+    """Set the binary sensor if configured and send its state to the cover's ``method``."""
+    if (sensor := await cg.add_variable(getattr(var, setter), sensor_id)) is not None:
+        binary_sensor.register_state_listener(
+            sensor, method=(var, FeedbackCover, method)
+        )
 
 
 async def to_code(config: ConfigType) -> None:
     var = await cover.new_cover(config)
     await cg.register_component(var, config)
 
-    # STOP
     await automation.build_automation(
         var.get_stop_trigger(), [], config[CONF_STOP_ACTION]
     )
-
-    # OPEN
     await automation.build_automation(
         var.get_open_trigger(), [], config[CONF_OPEN_ACTION]
     )
-    cg.add(var.set_open_duration(config[CONF_OPEN_DURATION]))
-    await _add_sensors(var, config, _OPEN_SENSORS)
-
-    # CLOSE
     await automation.build_automation(
         var.get_close_trigger(), [], config[CONF_CLOSE_ACTION]
     )
+    cg.add(var.set_open_duration(config[CONF_OPEN_DURATION]))
     cg.add(var.set_close_duration(config[CONF_CLOSE_DURATION]))
-    await _add_sensors(var, config, _CLOSE_SENSORS)
 
-    # OTHER
-    cg.add_optional(var.set_max_duration, config.get(CONF_MAX_DURATION))
-
-    cg.add(var.set_has_built_in_endstop(config[CONF_HAS_BUILT_IN_ENDSTOP]))
-
-    if CONF_ASSUMED_STATE in config:
-        cg.add(var.set_assumed_state(config[CONF_ASSUMED_STATE]))
-    else:
-        cg.add(
-            var.set_assumed_state(
-                not (
-                    (CONF_CLOSE_ENDSTOP in config and CONF_OPEN_ENDSTOP in config)
-                    or config[CONF_INFER_ENDSTOP_FROM_MOVEMENT]
-                )
-            )
+    if CONF_OPEN_ENDSTOP in config or CONF_CLOSE_ENDSTOP in config:
+        cg.add_define("USE_FEEDBACK_COVER_ENDSTOP")
+        await _add_sensor(
+            var, "set_open_endstop", config.get(CONF_OPEN_ENDSTOP), "on_open_endstop"
         )
+        await _add_sensor(
+            var, "set_close_endstop", config.get(CONF_CLOSE_ENDSTOP), "on_close_endstop"
+        )
+    # validation requires both movement sensors or neither
+    if CONF_OPEN_SENSOR in config:
+        cg.add_define("USE_FEEDBACK_COVER_MOVEMENT")
+        await _add_sensor(
+            var, "set_open_sensor", config[CONF_OPEN_SENSOR], "on_open_feedback"
+        )
+        await _add_sensor(
+            var, "set_close_sensor", config[CONF_CLOSE_SENSOR], "on_close_feedback"
+        )
+        cg.add(var.set_infer_endstop(config[CONF_INFER_ENDSTOP_FROM_MOVEMENT]))
+    if CONF_OPEN_OBSTACLE_SENSOR in config or CONF_CLOSE_OBSTACLE_SENSOR in config:
+        cg.add_define("USE_FEEDBACK_COVER_OBSTACLE")
+        await _add_sensor(
+            var,
+            "set_open_obstacle_sensor",
+            config.get(CONF_OPEN_OBSTACLE_SENSOR),
+            "on_open_obstacle",
+        )
+        await _add_sensor(
+            var,
+            "set_close_obstacle_sensor",
+            config.get(CONF_CLOSE_OBSTACLE_SENSOR),
+            "on_close_obstacle",
+        )
+        cg.add(var.set_obstacle_rollback(config[CONF_OBSTACLE_ROLLBACK]))
 
+    cg.add_optional(var.set_max_duration, config.get(CONF_MAX_DURATION))
+    cg.add(var.set_has_built_in_endstop(config[CONF_HAS_BUILT_IN_ENDSTOP]))
+    assumed_state = config.get(CONF_ASSUMED_STATE)
+    if assumed_state is None:
+        assumed_state = not (
+            (CONF_CLOSE_ENDSTOP in config and CONF_OPEN_ENDSTOP in config)
+            or config[CONF_INFER_ENDSTOP_FROM_MOVEMENT]
+        )
+    cg.add(var.set_assumed_state(assumed_state))
     cg.add(var.set_update_interval(config[CONF_UPDATE_INTERVAL]))
-    cg.add(var.set_infer_endstop(config[CONF_INFER_ENDSTOP_FROM_MOVEMENT]))
     cg.add_optional(
         var.set_direction_change_waittime, config.get(CONF_DIRECTION_CHANGE_WAIT_TIME)
     )
@@ -189,4 +192,3 @@ async def to_code(config: ConfigType) -> None:
     if (overshoot := config[CONF_OVERSHOOT_DURATION]).total_milliseconds:
         cg.add_define("USE_FEEDBACK_COVER_OVERSHOOT")
         cg.add(var.set_overshoot_duration(overshoot))
-    cg.add(var.set_obstacle_rollback(config[CONF_OBSTACLE_ROLLBACK]))

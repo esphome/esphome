@@ -40,7 +40,7 @@ template<typename... Ts> class Script : public ScriptLogger, public Trigger<Ts..
       this->stop_running_();
   }
 
-  Trigger<> *get_stop_trigger() { return &this->stop_trigger_; }
+  void set_on_stop(void (*callback)()) { this->on_stop_ = callback; }
 #else
   /// Stop all instances of this script.
   virtual void stop() { this->stop_action(); }
@@ -62,13 +62,14 @@ template<typename... Ts> class Script : public ScriptLogger, public Trigger<Ts..
   void stop_running_() {
     this->stop_action();
 #ifdef USE_SCRIPT_ON_STOP
-    this->stop_trigger_.trigger();
+    if (this->on_stop_ != nullptr)
+      this->on_stop_();
 #endif
   }
 
   const LogString *name_{nullptr};
 #ifdef USE_SCRIPT_ON_STOP
-  Trigger<> stop_trigger_;
+  void (*on_stop_)(){nullptr};
 #endif
 };
 
@@ -129,7 +130,7 @@ template<typename... Ts> class RestartScript : public Script<Ts...> {
 template<typename... Ts> class QueueingScript : public Script<Ts...>, public Component {
  public:
   void execute(Ts... x) override {
-    if (this->is_action_running() || this->num_queued_ > 0) {
+    if (this->is_running()) {
       // num_queued_ is the number of *queued* instances (waiting, not including currently running)
       // max_runs_ is the maximum *total* instances (running + queued)
       // So we reject when num_queued_ + 1 >= max_runs_ (queued + running >= max)
@@ -163,8 +164,7 @@ template<typename... Ts> class QueueingScript : public Script<Ts...>, public Com
 
   void stop() override {
 #ifdef USE_SCRIPT_ON_STOP
-    // Queued runs are unfinished work too, even between two runs when nothing is running
-    const bool stopping = this->is_action_running() || this->num_queued_ != 0;
+    const bool stopping = this->is_running();
 #endif
     // Clear all queued items to free memory immediately
     // Resetting the array automatically destroys all unique_ptrs and their contents
@@ -198,6 +198,9 @@ template<typename... Ts> class QueueingScript : public Script<Ts...>, public Com
       this->disable_loop();
     }
   }
+
+  // A queued run starts only on the next loop(); count it so script.wait and is_running see no gap
+  bool is_running() final { return this->is_action_running() || this->num_queued_ != 0; }
 
   void set_max_runs(int max_runs) { max_runs_ = max_runs; }
 

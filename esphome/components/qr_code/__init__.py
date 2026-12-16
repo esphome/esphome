@@ -3,7 +3,6 @@ import esphome.config_validation as cv
 from esphome.const import CONF_ID, CONF_VALUE
 from esphome.types import ConfigType
 
-CONF_SCALE = "scale"
 CONF_ECC = "ecc"
 
 CODEOWNERS = ["@wjtje"]
