@@ -37,7 +37,7 @@ template<typename... Ts> class Script : public ScriptLogger {
   virtual void stop() = 0;
 
 #ifdef USE_SCRIPT_ON_STOP
-  Trigger<> *get_stop_trigger() { return &this->stop_trigger_; }
+  void set_on_stop(void (*callback)()) { this->on_stop_ = callback; }
 #endif
 
   // Internal function to give scripts readable names.
@@ -46,7 +46,7 @@ template<typename... Ts> class Script : public ScriptLogger {
  protected:
   const LogString *name_{nullptr};
 #ifdef USE_SCRIPT_ON_STOP
-  Trigger<> stop_trigger_;
+  void (*on_stop_)(){nullptr};
 #endif
 };
 
@@ -106,7 +106,8 @@ template<class Body, typename... Ts> class ScriptBase : public Body {
   void stop_running_() {
     this->stop_body_();
 #ifdef USE_SCRIPT_ON_STOP
-    this->stop_trigger_.trigger();
+    if (this->on_stop_ != nullptr)
+      this->on_stop_();
 #endif
   }
 };

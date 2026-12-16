@@ -23,6 +23,12 @@ def _automation(main_cpp: str, trigger: str) -> str:
     return match.group(1)
 
 
+def _on_stop_body(main_cpp: str, script: str) -> str:
+    match = re.search(rf"\b{script}->set_on_stop\((\w+)\);", main_cpp)
+    assert match is not None, script
+    return function_body(main_cpp, match.group(1))
+
+
 def _actions_of(main_cpp: str, automation: str) -> list[str]:
     return re.findall(rf"\b{automation}->add_action\((\w+)\);", main_cpp)
 
@@ -102,12 +108,14 @@ def test_modes(generate_main: GenerateMain) -> None:
 
 
 def test_restart_executes_itself(generate_main: GenerateMain) -> None:
-    """A script can execute itself; on_stop keeps its own Automation."""
+    """A script can execute itself; its hand-named on_stop Automation runs from the on_stop callback."""
     main_cpp = generate_main(CONFIG)
     body = _script_body(main_cpp, "inline_restart")
     assert "::inline_restart->execute();" in body
-    stop = _automation(main_cpp, r"inline_restart->get_stop_trigger\(\)")
-    (action,) = _actions_of(main_cpp, stop)
+    assert "::restart_stop_auto->trigger();" in _on_stop_body(
+        main_cpp, "inline_restart"
+    )
+    (action,) = _actions_of(main_cpp, "restart_stop_auto")
     assert '"RESTART stopped"' in constructed(main_cpp, action)
 
 
@@ -237,6 +245,6 @@ def test_later_script_reaches_hand_named_automations(
     body = _script_body(main_cpp, "reaches_named")
     assert "manual_automation_id->stop();" in body
     assert "restart_stop_auto->stop();" in body
-    assert _automation(main_cpp, r"inline_restart->get_stop_trigger\(\)") == (
-        "restart_stop_auto"
+    assert "::restart_stop_auto->trigger();" in _on_stop_body(
+        main_cpp, "inline_restart"
     )

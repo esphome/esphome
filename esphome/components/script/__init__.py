@@ -273,9 +273,8 @@ async def to_code(config):
             needs_automation.add((conf[CONF_MODE], str(template)))
             define(late, template, conf, plan, direct=False)
         if (stop_conf := conf.get(CONF_ON_STOP)) is not None:
-            await automation.build_automation(
-                late.var.get_stop_trigger(), [], stop_conf
-            )
+            callback = await automation.build_trigger_callback([], stop_conf, params=[])
+            cg.add(late.var.set_on_stop(callback))
     for late, template, conf, plan in pending:
         define(
             late,
