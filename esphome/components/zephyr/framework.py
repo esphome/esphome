@@ -9,7 +9,7 @@ from esphome.build_helpers.tools_cache import ZEPHYR_TOOLS_CACHE, tools_cache_pa
 import esphome.config_validation as cv
 from esphome.const import CONF_ENVIRONMENT_VARIABLES, CONF_ESPHOME
 from esphome.core import CORE, EsphomeError
-import esphome.final_validate as fv
+from esphome.core.config import environment_variables
 from esphome.framework_helpers import get_python_env_executable_path, install_lock
 from esphome.types import ConfigType
 
@@ -47,7 +47,7 @@ _REPLACING_VARS: frozenset[str] = frozenset(
 def validate_environment_variables(config: ConfigType) -> None:
     """Final validation: each of these makes Zephyr skip the prj.conf or app.overlay
     ESPHome writes."""
-    env_vars = fv.full_config.get()[CONF_ESPHOME][CONF_ENVIRONMENT_VARIABLES]
+    env_vars = environment_variables()
     # Windows matches variable names in any case
     if banned := sorted(name for name in env_vars if name.upper() in _REPLACING_VARS):
         raise cv.Invalid(
