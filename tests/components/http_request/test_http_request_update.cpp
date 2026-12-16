@@ -368,6 +368,16 @@ TEST_F(HttpRequestUpdateManifestTest, MissingBuildsRejected) {
   EXPECT_TRUE(this->update_.status_has_error());
 }
 
+// A check that ends during an install started elsewhere leaves the entity installing, but still reports its error
+TEST_F(HttpRequestUpdateManifestTest, FailedCheckDuringAnotherInstallSetsTheError) {
+  this->update_.set_ota_parent(&ota_parent);
+  this->update_.update();  // no body: the fetch fails
+  this->update_.on_ota_global_state(ota::OTA_IN_PROGRESS, 10.0f, 0, &ota_parent);
+  run_scheduler();
+  EXPECT_EQ(this->update_.state, update::UPDATE_STATE_INSTALLING);
+  EXPECT_TRUE(this->update_.status_has_error());
+}
+
 // Only http:// and https:// make a firmware URL absolute
 TEST_F(HttpRequestUpdateManifestTest, FirmwareUrlAbsoluteOnlyWithAScheme) {
   static constexpr struct {

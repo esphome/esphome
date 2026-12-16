@@ -441,6 +441,8 @@ void HttpRequestUpdate::apply_check_(TaskResult *result) {
   if (error == nullptr && !dropped)
     this->update_info_ = std::move(result->info);
   delete result;  // Safe: moved-from state is valid for destruction
+  if (error != nullptr)
+    this->status_set_error(error);
   if (dropped)
     return;
   if (error == nullptr &&
@@ -454,7 +456,6 @@ void HttpRequestUpdate::apply_check_(TaskResult *result) {
   // A failed fetch, or nothing newer: the entity shows the error and the state before the install, or its real
   // state, once
   if (error != nullptr) {
-    this->status_set_error(error);
     if (install == Install::INSTALL_NONE)
       return;
     this->state_ = this->install_from_;
