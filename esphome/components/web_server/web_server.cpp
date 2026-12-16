@@ -554,6 +554,9 @@ static void set_json_icon_state_value(JsonObject root, EntityBase *obj, ProgmemS
   root[ESPHOME_F("state")] = state;
 }
 
+// "ON" or "OFF" from the shared flash copies in log.h; linked() reads them out of flash on ESP8266
+static auto on_off_json(bool on) { return linked(reinterpret_cast<const LogString *>(on ? LOG_STR_ON : LOG_STR_OFF)); }
+
 // Helper to get request detail parameter
 static JsonDetail get_request_detail(AsyncWebServerRequest *request) {
   return request->arg(ESPHOME_F("detail")) == "all" ? DETAIL_ALL : DETAIL_STATE;
@@ -698,7 +701,7 @@ void WebServer::switch_all_json_generator(WebServer *web_server, void *source, j
 void WebServer::switch_json_(switch_::Switch *obj, JsonDetail start_config, json::JsonBuilder &builder) {
   JsonObject root = builder.root();
 
-  set_json_icon_state_value(root, obj, ESPHOME_F("switch"), ONOFF(obj->state), obj->state, start_config);
+  set_json_icon_state_value(root, obj, ESPHOME_F("switch"), on_off_json(obj->state), obj->state, start_config);
   if (start_config == DETAIL_ALL) {
     root[ESPHOME_F("assumed_state")] = obj->assumed_state();
     this->add_sorting_info_(root, obj);
@@ -750,7 +753,7 @@ void WebServer::binary_sensor_json_(binary_sensor::BinarySensor *obj, JsonDetail
                                     json::JsonBuilder &builder) {
   JsonObject root = builder.root();
 
-  set_json_icon_state_value(root, obj, ESPHOME_F("binary_sensor"), ONOFF(obj->state), obj->state, start_config);
+  set_json_icon_state_value(root, obj, ESPHOME_F("binary_sensor"), on_off_json(obj->state), obj->state, start_config);
   if (start_config == DETAIL_ALL) {
     this->add_sorting_info_(root, obj);
   }
@@ -796,7 +799,7 @@ void WebServer::fan_all_json_generator(WebServer *web_server, void *source, json
 void WebServer::fan_json_(fan::Fan *obj, JsonDetail start_config, json::JsonBuilder &builder) {
   JsonObject root = builder.root();
 
-  set_json_icon_state_value(root, obj, ESPHOME_F("fan"), ONOFF(obj->state), obj->state, start_config);
+  set_json_icon_state_value(root, obj, ESPHOME_F("fan"), on_off_json(obj->state), obj->state, start_config);
   const auto traits = obj->get_traits();
   if (traits.supports_speed()) {
     root[ESPHOME_F("speed_level")] = obj->speed;
@@ -857,7 +860,7 @@ void WebServer::light_all_json_generator(WebServer *web_server, void *source, js
 void WebServer::light_json_(light::LightState *obj, JsonDetail start_config, json::JsonBuilder &builder) {
   JsonObject root = builder.root();
 
-  set_json_value(root, obj, ESPHOME_F("light"), ONOFF(obj->get_reported_values().is_on()), start_config);
+  set_json_value(root, obj, ESPHOME_F("light"), on_off_json(obj->get_reported_values().is_on()), start_config);
 
   light::LightJSONSchema::dump_json(*obj, root);
   if (start_config == DETAIL_ALL) {
