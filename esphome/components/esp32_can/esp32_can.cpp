@@ -45,7 +45,7 @@ bool IRAM_ATTR ESP32Can::on_rx_done(twai_node_handle_t handle, const twai_rx_don
     self->pending_events_.fetch_or(PENDING_RX_QUEUE_FULL, std::memory_order_relaxed);
   }
   // The queue can fill up within one loop interval
-  App.wake_loop_isrsafe(&woken);
+  Application::wake_loop_isrsafe(&woken);
   return woken == pdTRUE;
 }
 
@@ -218,7 +218,7 @@ void ESP32Can::stop_node_() {
   // After bus off a new node replaces the old one, as twai_node_recover() has two problems:
   // - the driver does not report the frame that was being sent as done, so its slot would never be free again
   // - the ESP32 can stay in bus off for good, as its receive error counter still counts (errata TWAI-3.13.1) and the
-  //   driver has no workaround
+  //   driver does not freeze it with listen-only mode as the legacy one did
   // The frames in the old node are lost.
   this->started_ = false;
   this->tx_failed_count_.fetch_add(uxQueueSpacesAvailable(this->tx_free_), std::memory_order_relaxed);
