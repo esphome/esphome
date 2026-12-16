@@ -28,6 +28,7 @@ class Bmi270Bus final : public i2c::I2CBus {
   std::array<std::array<uint8_t, FEATURE_REGS>, FEATURE_PAGES> feature_pages{};
   std::array<uint8_t, std::max(sizeof(BMI270_LEGACY_CONFIG_FILE), sizeof(BMI270_STANDARD_CONFIG_FILE))> config_memory{};
   unsigned upload_writes{0};
+  int fail_write_reg{-1};  // A register whose writes fail, or -1
 
   Bmi270Bus() {
     this->regs[BMI270_REG_CHIP_ID] = BMI270_CHIP_ID_VALUE;
@@ -52,6 +53,8 @@ class Bmi270Bus final : public i2c::I2CBus {
     if (size == 0)
       return i2c::ERROR_INVALID_ARGUMENT;
     uint8_t reg = data[0];
+    if (size > 1 && reg == this->fail_write_reg)
+      return i2c::ERROR_NOT_ACKNOWLEDGED;
     if (size > 1) {
       if (reg == BMI270_REG_INIT_ADDR_0 || reg == BMI270_REG_INIT_ADDR_0 + 1 || reg == BMI270_REG_INIT_DATA)
         ++this->upload_writes;
@@ -203,6 +206,40 @@ TEST(BMI270Update, ReportsTapsOnTheConfiguredAxis) {
   imu.update();
   EXPECT_EQ(calls, (std::array<unsigned, 3>{1, 1, 1}));
   EXPECT_EQ(axes[1], 1);
+}
+
+TEST(BMI270Update, SetsTheTapThresholdAndRestoresPowerSave) {
+  Bmi270Bus bus;
+  // Advanced power save and FIFO self wakeup on
+  const BMI270Settings settings{.variant = &BMI270_LEGACY_VARIANT, .pwr_conf = 0x03};
+  BMI270Component imu(&settings);
+  imu.set_i2c_bus(&bus);
+  imu.set_i2c_address(0x68);
+  imu.call();
+  ASSERT_TRUE(imu.is_ready());
+
+  // 1 g is 12.8 steps of 78.125 mg, rounded to 13
+  imu.set_tap_threshold(1.0f);
+  EXPECT_EQ(bus.feature_word(BMI270_TAP_2_PAGE, BMI270_REG_TAP_2), 13);
+  EXPECT_EQ(bus.regs[BMI270_REG_PWR_CONF], 0x03);
+  EXPECT_FALSE(imu.status_has_warning());
+
+  // Clamped to Bosch's recommended maximum
+  imu.set_tap_threshold(5.0f);
+  EXPECT_EQ(bus.feature_word(BMI270_TAP_2_PAGE, BMI270_REG_TAP_2), BMI270_TAP_THRESHOLD_MAX);
+
+  // A failed write keeps the old threshold, restores power save and sets a warning
+  bus.fail_write_reg = BMI270_REG_TAP_2;
+  imu.set_tap_threshold(0.3f);
+  EXPECT_EQ(bus.feature_word(BMI270_TAP_2_PAGE, BMI270_REG_TAP_2), BMI270_TAP_THRESHOLD_MAX);
+  EXPECT_EQ(bus.regs[BMI270_REG_PWR_CONF], 0x03);
+  EXPECT_TRUE(imu.status_has_warning());
+
+  // The next successful change clears it
+  bus.fail_write_reg = -1;
+  imu.set_tap_threshold(0.3f);
+  EXPECT_EQ(bus.feature_word(BMI270_TAP_2_PAGE, BMI270_REG_TAP_2), 4);
+  EXPECT_FALSE(imu.status_has_warning());
 }
 
 }  // namespace esphome::bmi270::testing
