@@ -650,18 +650,23 @@ StringRef digest_param(StringRef params, const char *key) {
   return StringRef();
 }
 
-// Verify an RFC 2617 Digest response. Stateless (the nonce we issued is not tracked), which
-// matches the ESPAsyncWebServer backend used on the Arduino platforms.
-bool check_digest_auth(const char *username, const char *password, const std::string &header, const char *method) {
+// Verify an RFC 2617 Digest response. Stateless (the nonce we issued is not tracked).
+// The signed uri must equal the request target (path and query), so a captured header
+// cannot be replayed on another endpoint.
+bool check_digest_auth(const char *username, const char *password, const std::string &header, const char *method,
+                       const char *target) {
   const size_t prefix_len = sizeof("Digest ") - 1;
   StringRef params(header.c_str() + prefix_len, header.size() - prefix_len);
 
   if (digest_param(params, "username") != username)
     return false;
 
+  StringRef uri = digest_param(params, "uri");
+  if (uri != target)
+    return false;
+
   StringRef realm = digest_param(params, "realm");
   StringRef nonce = digest_param(params, "nonce");
-  StringRef uri = digest_param(params, "uri");
   StringRef qop = digest_param(params, "qop");
   StringRef nc = digest_param(params, "nc");
   StringRef cnonce = digest_param(params, "cnonce");
@@ -685,7 +690,7 @@ bool check_digest_auth(const char *username, const char *password, const std::st
   esp_rom_md5_final(digest, &ctx);
   format_hex_to(ha1, digest, sizeof(digest));
 
-  // HA2 = MD5(method:uri) -- uses the uri the client echoed back.
+  // HA2 = MD5(method:uri), with uri checked against the request target above.
   char ha2[33];
   esp_rom_md5_init(&ctx);
   esp_rom_md5_update(&ctx, method, strlen(method));
@@ -739,7 +744,7 @@ bool AsyncWebServerRequest::authenticate(const char *username, const char *passw
     ESP_LOGW(TAG, "Only Digest authorization supported");
     return false;
   }
-  return check_digest_auth(username, password, auth.value(), http_method_str(this->method()));
+  return check_digest_auth(username, password, auth.value(), http_method_str(this->method()), this->req_->uri);
 #else
   const auto auth_prefix_len = sizeof("Basic ") - 1;
   if (strncmp("Basic ", auth_str, auth_prefix_len) != 0) {
