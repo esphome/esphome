@@ -45,7 +45,7 @@ def test_sensor_final_validate(
     set_core_config(PlatformFramework.ESP32_IDF, full_config=full)
     config = {"lr2021_id": ID(RADIO_ID, is_declaration=False, type="lr2021")}
     if message is None:
-        assert lr2021_sensor.FINAL_VALIDATE_SCHEMA(config) is config
+        lr2021_sensor.FINAL_VALIDATE_SCHEMA(config)
         return
     with pytest.raises(cv.Invalid, match=message):
         lr2021_sensor.FINAL_VALIDATE_SCHEMA(config)

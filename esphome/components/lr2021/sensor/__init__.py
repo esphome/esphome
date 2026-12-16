@@ -73,7 +73,7 @@ CONFIG_SCHEMA = cv.All(
 )
 
 
-def _final_validate(config: ConfigType) -> ConfigType:
+def _final_validate(config: ConfigType) -> None:
     radio = fv.get_declaring_config(config[CONF_LR2021_ID])
     if radio[CONF_MODULATION] != "LORA" and not radio[CONF_SYNC_VALUE]:
         raise cv.Invalid(
@@ -87,7 +87,6 @@ def _final_validate(config: ConfigType) -> ConfigType:
             "does not count a packet's preamble as noise",
             path=[CONF_LR2021_ID],
         )
-    return config
 
 
 FINAL_VALIDATE_SCHEMA = _final_validate
