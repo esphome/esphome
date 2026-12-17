@@ -21,6 +21,9 @@ ESPHOME_LOG_TAG(TAG, "emontx.update");
 constexpr uint32_t INITIAL_CHECK_INTERVAL_ID = 0;
 // Connect, TLS, the redirects of a GitHub release download and each stalled read
 constexpr uint32_t HTTP_TIMEOUT_MS = 30000;
+// The download shares the processor with the main loop; the SAM-BA exchange then runs ahead of it
+constexpr UBaseType_t DOWNLOAD_TASK_PRIORITY = 1;
+constexpr UBaseType_t FLASH_TASK_PRIORITY = 5;
 
 void EmonTxUpdate::set_emontx(EmonTx *emontx) {
   this->emontx_ = emontx;
@@ -149,7 +152,7 @@ bool EmonTxUpdate::start_flash(const std::string &url, const uint8_t *expected_s
   }
 
   // The download and the flash take about 70 s; a task keeps the main loop and the API running meanwhile
-  if (xTaskCreate(flash_task_fn, "emontx_flash", 32768, this, 5, nullptr) != pdPASS) {
+  if (xTaskCreate(flash_task_fn, "emontx_flash", 32768, this, DOWNLOAD_TASK_PRIORITY, nullptr) != pdPASS) {
     ESP_LOGE(TAG, "Failed to create flash task - aborting");
     this->release_update_lock_();
     this->status_set_error(LOG_STR("Failed to start flash task"));
@@ -182,6 +185,7 @@ void EmonTxUpdate::flash_task_fn(void *param) {
   self->post_flash_event_(FlashEvent::KIND_PROGRESS, 15);
   // Stop the emontx parser from eating the SAM-BA replies
   self->emontx_->set_paused(true);
+  vTaskPrioritySet(nullptr, FLASH_TASK_PRIORITY);
 
   self->enter_bootloader_();
   bool ok = self->do_flash_();
