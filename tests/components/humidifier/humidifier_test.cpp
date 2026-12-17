@@ -48,6 +48,12 @@ TEST(HumidifierWrapper, InvalidCommandDoesNotDispatch) {
   EXPECT_EQ(humidifier.requests, 0);
 }
 
+TEST(HumidifierWrapper, EmptyCommandDoesNotDispatch) {
+  TestHumidifier humidifier;
+  EXPECT_FALSE(humidifier.apply(HumidifierCommand{}));
+  EXPECT_EQ(humidifier.requests, 0);
+}
+
 TEST(HumidifierWrapper, ConfirmedStatePublishesAndMarksPowerKnown) {
   TestHumidifier humidifier;
   static const char *const MODES[] = {"Silent"};
