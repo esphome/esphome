@@ -53,14 +53,14 @@ namespace esphome::logger {
 /// Log level names, indexed by log level (0-7); packed into flash on ESP8266
 PROGMEM_STRING_TABLE(LogLevelStrings, "NONE", "ERROR", "WARN", "INFO", "CONFIG", "DEBUG", "VERBOSE", "VERY_VERBOSE");
 
-/** Lightweight callback for receiving log messages without virtual dispatch overhead.
+/** Callback for receiving log messages; request a slot with logger.request_log_listener() in to_code.
  *
  * Usage:
  *   // In your component's setup():
  *   if (logger::global_logger != nullptr)
  *     logger::global_logger->add_log_callback(
- *         this, [](void *self, uint8_t level, const char *tag, const char *message, size_t message_len) {
- *           static_cast<MyComponent *>(self)->on_log(level, tag, message, message_len);
+ *         [this](uint8_t level, const char *tag, const char *message, size_t message_len) {
+ *           this->on_log(level, tag, message, message_len);
  *         });
  */
 using LogCallback = InstanceCallback<void(uint8_t, const char *, const char *, size_t)>;
@@ -239,15 +239,22 @@ class Logger final : public Component {
   void dump_config() override;
 
   inline uint8_t level_for(const char *tag);
+  /// Register a log callback; a [this] lambda is stored in the slot's two words without the heap.
+  /// Slots stay InstanceCallback: no zeroing at construction, and the same layout as the deprecated form.
+  template<typename F> void add_log_callback([[maybe_unused]] F &&callback) {
 #ifdef USE_LOG_LISTENERS
-  /// Register a log callback to receive log messages
-  void add_log_callback(void *instance, void (*fn)(void *, uint8_t, const char *, const char *, size_t)) {
-    this->log_callbacks_.push_back(LogCallback{instance, fn});
-  }
-#else
-  /// No-op when log listeners are disabled
-  void add_log_callback(void *instance, void (*fn)(void *, uint8_t, const char *, const char *, size_t)) {}
+    auto cb = Callback<void(uint8_t, const char *, const char *, size_t)>::create(std::forward<F>(callback));
+    // An empty callable (an on_message forwarder) needs no instance word
+    this->log_callbacks_.push_back(LogCallback{std::is_empty_v<std::decay_t<F>> ? nullptr : cb.ctx_, cb.fn_});
 #endif
+  }
+  ESPDEPRECATED("Pass a [this] lambda to add_log_callback(callback) instead. Removed in 2027.7.0.", "2027.1.0")
+  void add_log_callback([[maybe_unused]] void *instance,
+                        [[maybe_unused]] void (*fn)(void *, uint8_t, const char *, const char *, size_t)) {
+#ifdef USE_LOG_LISTENERS
+    this->log_callbacks_.push_back(LogCallback{instance, fn});
+#endif
+  }
 
 #ifdef USE_LOGGER_LEVEL_LISTENERS
   /// Register a listener for log level changes
@@ -564,30 +571,30 @@ class Logger final : public Component {
 extern Logger *global_logger;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 /// Log callback of an on_message automation: calls FN(level, tag, message) for lines at LEVEL or more severe.
-template<uint8_t LEVEL, auto FN>
-void on_message_callback(void * /*instance*/, uint8_t level, const char *tag, const char *message,
-                         size_t /*message_len*/) {
-  if (level > LEVEL)
-    return;
+template<uint8_t LEVEL, auto FN> struct OnMessageForwarder {
+  void operator()(uint8_t level, const char *tag, const char *message, size_t /*message_len*/) const {
+    if (level > LEVEL)
+      return;
 #ifdef ESPHOME_DEBUG_SCHEDULER
-  // The scheduler (and time_64's rollover line) log these with a lock held: an automation that schedules would
-  // re-enter it, and its own timers would log again and trigger it forever. Their errors are skipped too.
-  if (tag == SCHEDULER_LOG_TAG)
-    return;
+    // The scheduler (and time_64's rollover line) log these with a lock held: an automation that schedules would
+    // re-enter it, and its own timers would log again and trigger it forever. Their errors are skipped too.
+    if (tag == SCHEDULER_LOG_TAG)
+      return;
 #ifndef USE_NATIVE_64BIT_TIME
-  if (tag == TIME_64_LOG_TAG)
-    return;
+    if (tag == TIME_64_LOG_TAG)
+      return;
 #endif
 #endif
 #ifdef USE_ESP8266
-  // User lambdas may strcmp the tag, which may be in PROGMEM. Each automation has its own copy so one
-  // that suspends (delay) still sees a valid tag.
-  static char ram_tag[MAX_TAG_LENGTH + 1];
-  buf_append_str_p(ram_tag, sizeof(ram_tag), 0, tag);
-  tag = ram_tag;
+    // User lambdas may strcmp the tag, which may be in PROGMEM. Each automation has its own copy so one
+    // that suspends (delay) still sees a valid tag.
+    static char ram_tag[MAX_TAG_LENGTH + 1];
+    buf_append_str_p(ram_tag, sizeof(ram_tag), 0, tag);
+    tag = ram_tag;
 #endif
-  FN(level, tag, message);
-}
+    FN(level, tag, message);
+  }
+};
 
 #ifdef USE_CRASH_HANDLER
 /// Whether a crash record from before this boot is waiting to be reported
