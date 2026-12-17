@@ -3,7 +3,7 @@ vbus:
   transmit:
     grant_source: 0x2211
     transactions:
-      response_timeout: 40ms
+      response_timeout: 50ms
       on_result:
         - lambda: |-
             ESP_LOGI("vbus.result", "%" PRIu32 " %u %u %" PRIu32 " %u",
