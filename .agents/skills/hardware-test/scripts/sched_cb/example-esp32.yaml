@@ -12,3 +12,5 @@ packages:
 schtest:
   id: sch
   # rx: 70  # destructor-reschedules cases instead of the soak; bench: false skips the cycle bench
+  # idle_loop_ms: 5000  # idle check instead of everything else; idle_mode: 2 cancels the timer from loop()
+# interval: !remove  # with idle_loop_ms: the common.yaml intervals wake the loop and hide late timers
