@@ -114,8 +114,8 @@ void LwTx::lwtx_send(const std::vector<uint8_t> &msg) {
   if (this->tx_translate) {
     for (uint8_t i = 0; i < TX_MSGLEN; i++) {
       this->tx_buf[i] = TX_NIBBLE[msg[i] & 0xF];
-      ESP_LOGD("lightwaverf.sensor", "%x ", msg[i]);
     }
+    ESP_LOGD_HEX("lightwaverf.sensor", msg.data(), TX_MSGLEN, TX_MSGLEN, "Sending %s");
   } else {
     // memcpy(tx_buf, msg, tx_msglen);
   }

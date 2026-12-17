@@ -276,16 +276,30 @@ async def new_motion_component(config: dict) -> MockObj:
 # --- Tap detection ---
 
 _TAP_ARGS = [(cg.uint8, "axis"), (bool, "negative")]
+CONF_ON_TRIPLE_TAP = "on_triple_tap"
 _TAP_CALLBACK_AUTOMATIONS = (
     automation.CallbackAutomation(CONF_ON_TAP, "add_on_tap_callback", _TAP_ARGS),
     automation.CallbackAutomation(
         CONF_ON_DOUBLE_TAP, "add_on_double_tap_callback", _TAP_ARGS
     ),
+    automation.CallbackAutomation(
+        CONF_ON_TRIPLE_TAP, "add_on_triple_tap_callback", _TAP_ARGS
+    ),
 )
 
 
-def tap_schema(default_threshold: str, extra: dict | None = None) -> cv.All:
-    """The `tap:` block for a platform; `extra` adds the chip's timing and pin options."""
+def tap_schema(
+    default_threshold: str,
+    extra: dict | None = None,
+    require_trigger: bool = True,
+    triple_tap: bool = False,
+) -> cv.Schema | cv.All:
+    """The `tap:` block for a platform; `extra` adds the chip's timing and pin options.
+
+    A platform that also reports taps another way (such as tap binary sensors) passes
+    `require_trigger=False`, so the block can set the tap options without an `on_*` trigger.
+    A chip that detects triple taps passes `triple_tap=True` to accept `on_triple_tap`.
+    """
     schema = cv.Schema(
         {
             cv.Optional(CONF_THRESHOLD, default=default_threshold): ACCELERATION_G,
@@ -294,14 +308,24 @@ def tap_schema(default_threshold: str, extra: dict | None = None) -> cv.All:
             cv.Optional(CONF_ON_DOUBLE_TAP): automation.validate_automation({}),
         }
     )
+    triggers = [CONF_ON_TAP, CONF_ON_DOUBLE_TAP]
+    if triple_tap:
+        schema = schema.extend(
+            {cv.Optional(CONF_ON_TRIPLE_TAP): automation.validate_automation({})}
+        )
+        triggers.append(CONF_ON_TRIPLE_TAP)
     if extra:
         schema = schema.extend(extra)
-    return cv.All(schema, cv.has_at_least_one_key(CONF_ON_TAP, CONF_ON_DOUBLE_TAP))
+    if not require_trigger:
+        return schema
+    return cv.All(schema, cv.has_at_least_one_key(*triggers))
 
 
 async def setup_tap(var: MockObj, tap: ConfigType) -> None:
     """Generate the shared part of a validated `tap:` block."""
     cg.add_define("USE_MOTION_TAP")
+    if CONF_ON_TRIPLE_TAP in tap:
+        cg.add_define("USE_MOTION_TRIPLE_TAP")
     cg.add(var.set_tap_threshold(tap[CONF_THRESHOLD]))
     await automation.build_callback_automations(var, tap, _TAP_CALLBACK_AUTOMATIONS)
 
@@ -338,10 +362,13 @@ async def _build_calibrate_action(config, action_id, template_arg, args):
     var = cg.new_Pvariable(action_id, template_arg, parent)
     if config.get(CONF_SAVE):
         cg.add(var.set_save(True))
-    if on_success := config.get(CONF_ON_SUCCESS):
-        await automation.build_automation(var.get_success_trigger(), [], on_success)
-    if on_error := config.get(CONF_ON_ERROR):
-        await automation.build_automation(var.get_error_trigger(), [], on_error)
+    for key, define, setter in (
+        (CONF_ON_SUCCESS, "USE_MOTION_CALIBRATE_ON_SUCCESS", var.set_on_success),
+        (CONF_ON_ERROR, "USE_MOTION_CALIBRATE_ON_ERROR", var.set_on_error),
+    ):
+        if (conf := config.get(key)) is not None:
+            cg.add_define(define)
+            cg.add(setter(await automation.build_trigger_callback([], conf, params=[])))
     return var
 
 
