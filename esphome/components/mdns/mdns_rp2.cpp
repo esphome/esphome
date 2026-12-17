@@ -84,7 +84,7 @@ void MDNSComponent::setup() {
   }
 #endif
 #ifdef USE_MDNS_ETHERNET_LISTENER
-  ethernet::global_eth_component->add_ip_state_listener(this);
+  ethernet::global_eth_component->add_ip_state_callback(bind_method<&MDNSComponent::on_ip_state_>(this));
   if (ethernet::global_eth_component->is_connected()) {
     const auto ips = ethernet::global_eth_component->get_ip_addresses();
     if (ips[0].is_set()) {

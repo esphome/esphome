@@ -7,7 +7,6 @@ import pytest
 from voluptuous import Invalid
 
 from esphome import config_validation as cv
-import esphome.codegen as cg
 from esphome.components.esp32 import (
     KEY_BOARD,
     KEY_IDF_VERSION,
@@ -19,20 +18,12 @@ from esphome.components.esp32 import (
 from esphome.components.ethernet import (
     CONF_CLOCK_SPEED,
     CONFIG_SCHEMA,
-    DOMAIN,
-    EthernetComponent,
     _final_validate_wifi,
-    register_connect_state_listener,
+    request_ethernet_connect_state_listener,
 )
 from esphome.components.network import _validate_priority_list
-from esphome.const import (
-    CONF_AP,
-    CONF_ID,
-    CONF_NETWORKS,
-    CONF_PRIORITY,
-    PlatformFramework,
-)
-from esphome.core import CORE, ID
+from esphome.const import CONF_AP, CONF_NETWORKS, CONF_PRIORITY, PlatformFramework
+from esphome.core import CORE
 import esphome.final_validate as fv
 
 from ..helpers import get_define_value
@@ -188,18 +179,17 @@ def test_rmii_requires_clk(set_core_config: SetCoreConfigCallable) -> None:
 
 
 def test_connect_state_listeners_size_the_list() -> None:
-    eth_id = ID("eth", type=EthernetComponent)
-    CORE.config = {DOMAIN: {CONF_ID: eth_id}}
-    CORE.register_variable(eth_id, cg.MockObj("eth"))
-    CORE.add_job(register_connect_state_listener, cg.MockObj("a"))
-    CORE.add_job(register_connect_state_listener, cg.MockObj("b"))
+    request_ethernet_connect_state_listener()
+    request_ethernet_connect_state_listener()
     CORE.flush_tasks()
+    assert "USE_ETHERNET_CONNECT_STATE_LISTENERS" in {d.name for d in CORE.defines}
     assert get_define_value("ESPHOME_ETHERNET_CONNECT_STATE_LISTENERS") == "2"
 
 
-def test_no_connect_state_listener_emits_zero(
+def test_no_connect_state_listener_emits_nothing(
     generate_main: Callable[[str | Path], str],
     component_config_path: Callable[[str], Path],
 ) -> None:
     generate_main(component_config_path("rmii_defaults.yaml"))
-    assert get_define_value("ESPHOME_ETHERNET_CONNECT_STATE_LISTENERS") == "0"
+    assert "USE_ETHERNET_CONNECT_STATE_LISTENERS" not in {d.name for d in CORE.defines}
+    assert get_define_value("ESPHOME_ETHERNET_CONNECT_STATE_LISTENERS") is None
