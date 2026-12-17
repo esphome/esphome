@@ -282,8 +282,9 @@ file does, and it is the authority when they disagree. The most useful starting 
         subscriber registers `[this](Args... args) { this->on_x_(args...); }`; `Callback` stores a `[this]` lambda
         inline, two words with no heap. Do not add listener interfaces (a base class with a virtual `on_*` method)
         or new subscribers through existing ones: each adds a vtable, and a subscriber that listens only in some
-        builds ends up with base classes inside `#if` blocks, commas included. Hand-written `InstanceCallback` slots
-        with a `void *` thunk are the older form of the same two words.
+        builds ends up with base classes inside `#if` blocks, commas included. A slot that holds exactly one
+        subscriber (a filter, a raw data stream) stays an `InstanceCallback<R(Args...)>`: plain data that never
+        allocates, passes through layers by value and has `is_set()`; declare the member with `{}`.
     *   **Fast loop on a condition:** `this->high_freq_.set(condition)` on a `HighFrequencyLoopRequester`, not an
         `if` that picks `start()` or `stop()`.
     *   **At most once per interval** (a warning that could repeat every loop): a `RateLimiter<INTERVAL_MS>` member
