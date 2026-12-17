@@ -82,7 +82,7 @@ async def test_reject_incompatible_configuration(extra: dict, message: str) -> N
 @pytest.mark.asyncio
 async def test_reject_multiple_providers() -> None:
     """Two consumers cannot silently replace each other's addressing source."""
-    CORE.config = {"ethernet": {}}
+    CORE.config = {"ethernet": {}, "network": {"enable_ipv4": True}}
     eth_id = ID("eth", is_declaration=True, type=ethernet.EthernetComponent)
     cg.new_Pvariable(eth_id)
     await register_ip_config_provider(cg.MockObj("first"), eth_id)

@@ -7,6 +7,7 @@ from esphome.components.network import (
     add_use_address,
     get_network_priority,
     get_priority_interfaces_from_full_config,
+    ipv4_enabled,
     require_ipv4,
 )
 from esphome.config_helpers import (
@@ -282,7 +283,7 @@ async def register_ip_config_provider(
         raise cv.Invalid(
             "An Ethernet IP configuration provider cannot be combined with ethernet.manual_ip"
         )
-    if not CORE.config.get("network", {}).get("enable_ipv4", True):
+    if not ipv4_enabled():
         raise cv.Invalid("An Ethernet IP configuration provider requires IPv4")
     data = CORE.data.setdefault(DOMAIN, {}).setdefault(
         "ip_config_provider", IPConfigProviderData()
