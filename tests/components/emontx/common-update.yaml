@@ -13,6 +13,8 @@ update:
     id: test_emontx_firmware
     name: emonTx firmware
     emontx_id: test_emontx
+    source: https://github.com/openenergymonitor/emon32-fw/releases/latest/download/manifest.json
+    update_interval: 12h
     bootloader_timeout: 5s
     on_update_available:
       then:
@@ -26,10 +28,12 @@ api:
     - action: flash_emontx
       variables:
         url: string
+        firmware_sha256: string
       then:
         - emontx.flash_firmware:
             id: test_emontx_firmware
             url: !lambda return url;
+            sha256: !lambda return firmware_sha256;
 
 button:
   - platform: template

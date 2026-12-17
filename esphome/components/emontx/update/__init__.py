@@ -6,8 +6,11 @@ from esphome.components import update
 from esphome.components.const import CONF_SHA256
 from esphome.components.http_request import (
     CONF_BUFFER_SIZE_TX,
+    CONF_FOLLOW_REDIRECTS,
     CONF_HTTP_REQUEST_ID,
+    CONF_REDIRECT_LIMIT,
     DOMAIN as HTTP_REQUEST_DOMAIN,
+    HttpRequestComponent,
 )
 import esphome.config_validation as cv
 from esphome.const import CONF_ID, CONF_SOURCE, CONF_URL
@@ -27,9 +30,9 @@ DEFAULT_SOURCE = "https://github.com/openenergymonitor/emon32-fw/releases/latest
 
 # GitHub's redirect URL for a release download does not fit in a smaller transmit buffer
 MINIMUM_HTTP_BUFFER_SIZE_TX = 2048
+# A GitHub release download redirects twice
+MINIMUM_HTTP_REDIRECT_LIMIT = 2
 
-http_request_ns = cg.esphome_ns.namespace("http_request")
-HttpRequestComponent = http_request_ns.class_("HttpRequestComponent", cg.Component)
 EmonTxUpdate = emontx_ns.class_(
     "EmonTxUpdate", update.UpdateEntity, cg.PollingComponent
 )
@@ -61,6 +64,22 @@ def final_validate(config: ConfigType) -> None:
             f"(currently set to {current_buffer_size} bytes): GitHub's redirect URL "
             f"for a release download does not fit in a smaller transmit buffer. "
             f"Please add 'buffer_size_tx: {MINIMUM_HTTP_BUFFER_SIZE_TX}' to your http_request configuration.",
+            path=[CONF_HTTP_REQUEST_ID],
+        )
+    if not http_request_conf[CONF_FOLLOW_REDIRECTS]:
+        raise cv.Invalid(
+            "Platform emontx of update requires http_request to have "
+            "follow_redirects enabled: a GitHub release download redirects twice. "
+            "Please add 'follow_redirects: true' to your http_request configuration.",
+            path=[CONF_HTTP_REQUEST_ID],
+        )
+    current_redirect_limit = http_request_conf[CONF_REDIRECT_LIMIT]
+    if current_redirect_limit < MINIMUM_HTTP_REDIRECT_LIMIT:
+        raise cv.Invalid(
+            f"Platform emontx of update requires http_request to have "
+            f"redirect_limit of at least {MINIMUM_HTTP_REDIRECT_LIMIT} "
+            f"(currently set to {current_redirect_limit}): a GitHub release download redirects twice. "
+            f"Please add 'redirect_limit: {MINIMUM_HTTP_REDIRECT_LIMIT}' to your http_request configuration.",
             path=[CONF_HTTP_REQUEST_ID],
         )
 
