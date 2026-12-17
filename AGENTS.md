@@ -275,12 +275,14 @@ file does, and it is the authority when they disagree. The most useful starting 
         `size()`, `get_traits()`, `clear_effect_data()`, `num_leds_` and `internal_accessor_`; code generation passes
         the LED count and channel colors to the constructor, and `setup()` points `accessor_` at `internal_accessor_`
         once the buffer is ready.
-    *   **Subscriber slots:** a component that calls back other objects (listeners, a filter) stores one
-        `InstanceCallback<R(Args...)>` (`esphome/core/helpers.h`) per subscriber, or a `SLOT_LIST` of them; each is
-        two words, the instance and a plain function pointer. The subscriber registers `{this, [](void *self, ...) { static_cast<Me *>(self)->on_x_(...); }}`.
-        Prefer it over making the subscriber inherit a listener interface, which adds a vtable and wraps the base
-        class in `#ifdef` (`#ifdef USE_OTA_STATE_LISTENER public ota::OTAGlobalStateListener`). A slot written `{}` is
-        unset; check `is_set()` before `invoke()`.
+    *   **Subscriber slots:** a component that calls back other objects (listeners, a filter) keeps them in a
+        `StaticCallbackManager<N, void(Args...)>` (`esphome/core/helpers.h`) sized by a `cg.slot_counter()` that each
+        subscriber's `to_code` requests, behind a `template<typename F> void add_x_callback(F &&callback)`. The
+        subscriber registers `[this](Args... args) { this->on_x_(args...); }`; `Callback` stores a `[this]` lambda
+        inline, two words with no heap. Prefer it over making the subscriber inherit a listener interface, which adds
+        a vtable and wraps the base class in `#ifdef` (`#ifdef USE_OTA_STATE_LISTENER public
+        ota::OTAGlobalStateListener`), and over hand-written `InstanceCallback` slots with a `void *` thunk, the older
+        form of the same two words.
     *   **Fast loop on a condition:** `this->high_freq_.set(condition)` on a `HighFrequencyLoopRequester`, not an
         `if` that picks `start()` or `stop()`.
     *   **At most once per interval** (a warning that could repeat every loop): a `RateLimiter<INTERVAL_MS>` member

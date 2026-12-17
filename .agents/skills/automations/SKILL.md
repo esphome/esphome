@@ -85,12 +85,12 @@ automation.CallbackAutomation(
 )
 ```
 
-**C++: no trigger class needed.** The callback registration method must be templatized to accept both
-`std::function` and lightweight forwarder structs (which avoid heap allocation):
+**C++: no trigger class needed.** The callback registration method must be templatized, so lambdas and
+lightweight forwarder structs are stored without a heap allocation:
 ```cpp
 class MyComponent : public Component {
  public:
-  // Must be a template -- accepts both std::function and pointer-sized forwarder structs
+  // Must be a template -- a [this] lambda or a pointer-sized forwarder struct is stored inline
   template<typename F> void add_on_state_callback(F &&callback) {
     this->state_callback_.add(std::forward<F>(callback));
   }
@@ -116,11 +116,12 @@ void add_on_state_callback(std::function<void(bool)> &&callback) {
 |------|----------------------|-------------|
 | `CallbackManager<void(Ts...)>` | 12 bytes (empty `std::vector`) | Callbacks are always or almost always registered |
 | `LazyCallbackManager<void(Ts...)>` | 4 bytes (`nullptr`) | Callbacks are often not registered (common case) |
+| `StaticCallbackManager<N, void(Ts...)>` | 8 bytes per slot, N from `cg.slot_counter()` | The number of callbacks is known at build time, e.g. other components' listeners that each request a slot in `to_code` |
 | `AutomationList<N, Ts...>` + `build_automation_lists` | 4 bytes per automation + count, none when unused | A hub fires its own `on_*` automations with no filter (4 B per automation vs 8 B per `Callback`) |
 | `automation.new_automation(args, conf)` + the parent's own fixed table | the table entry (pointer plus its own data) | Like `AutomationList`, but each automation needs a stored value of its own, e.g. a threshold the parent compares against |
 
-Both live in `esphome/core/helpers.h` and accept `std::function`, lambdas and forwarder structs through
-their templatized `add()` method. `LazyCallbackManager` is a drop-in replacement for `CallbackManager` that defers allocation until the first
+All three live in `esphome/core/helpers.h` and take any callable through their templatized `add()` method; a
+`[this]` lambda or a pointer-sized forwarder struct is stored inline, a larger callable on the heap. `LazyCallbackManager` is a drop-in replacement for `CallbackManager` that defers allocation until the first
 callback is added. Prefer it for entity-level callbacks where most instances have no subscribers.
 
 A filter that keeps state between calls (timing, edges) still needs no Trigger class: give each automation a
