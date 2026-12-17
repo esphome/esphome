@@ -1,0 +1,78 @@
+# online_image non-blocking request kit (#23629): shared part. Build with `-s url_base http://<host ip>:8765`; the
+# images start with update_interval never and the driver sets every URL, so url_base only has to be reachable.
+substitutions:
+  url_base: http://192.0.2.10:8765
+
+esphome:
+  name: ${name}
+  on_boot:
+    - priority: -100
+      then:
+        - lambda: 'ESP_LOGI("oi", "OIBOOT");'
+
+esp32:
+  board: esp32dev
+  framework:
+    type: esp-idf
+
+logger:
+  level: DEBUG
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  power_save_mode: none
+
+api:
+  encryption:
+    key: !secret api_key
+  reboot_timeout: 0s
+  actions:
+    # `which` picks an entry of ${images}; set_url then update, or update only (keeps the cache validators)
+    - action: seturl
+      variables: {which: int, url: string}
+      then:
+        - lambda: |-
+            online_image::OnlineImage *ims[] = {${images}};
+            ESP_LOGI("oi", "OISET %d %s", which, url.c_str());
+            ims[which]->set_url(url);
+            ims[which]->update();
+    - action: upd
+      variables: {which: int}
+      then:
+        - lambda: |-
+            online_image::OnlineImage *ims[] = {${images}};
+            ESP_LOGI("oi", "OIUPD %d", which);
+            ims[which]->update();
+
+http_request:
+  timeout: 4.5s
+
+globals:
+  # longest main loop gap since the last download ended, reported on each OIF/OIE line; gap_at = last sample time
+  - id: gap
+    type: uint32_t
+    initial_value: "0"
+  - id: gap_at
+    type: uint32_t
+    initial_value: "0"
+
+interval:
+  - interval: 1ms
+    then:
+      - lambda: |-
+          uint32_t now = millis();
+          if (id(gap_at) != 0 && now - id(gap_at) > id(gap)) id(gap) = now - id(gap_at);
+          id(gap_at) = now;
+  - interval: 3s
+    then:
+      - lambda: |-
+          ESP_LOGI("hp", "HEAP free=%u big=%u min=%u", (unsigned) heap_caps_get_free_size(MALLOC_CAP_8BIT),
+                   (unsigned) heap_caps_get_largest_free_block(MALLOC_CAP_8BIT),
+                   (unsigned) heap_caps_get_minimum_free_size(MALLOC_CAP_8BIT));
+
+button:
+  - platform: restart
+    name: reboot
+
+display: []

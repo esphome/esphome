@@ -246,3 +246,5 @@ automation.register_apply_condition(
 )
 ```
 `cover.is_open`, `rtttl.is_playing` and `component.is_idle` are in-tree examples.
+The expression must only read state, never run user code or fire callbacks: a merged script skips its
+stop check after such a condition. A condition that can do more needs its own class.

@@ -9,11 +9,11 @@ vbus:
         rx_value_ids: [3]
         on_value:
           - delay: 10ms
-          - lambda: ESP_LOGI("value", "%u %u", value_id, value);
+          - lambda: ESP_LOGI("value", "%u %" PRIu32, value_id, value);
         on_result:
           - lambda: |-
-              ESP_LOGI("queue", "%u %u %u %u %u", grant_id, command, value_id, value,
-                       static_cast<unsigned>(status));
+              ESP_LOGI("queue", "%" PRIu32 " %u %u %" PRIu32 " %u",
+                       grant_id, command, value_id, value, static_cast<unsigned>(status));
 button:
   - platform: template
     name: Queued read

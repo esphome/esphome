@@ -73,6 +73,26 @@ void HLW8032Component::parse_data_(uint8_t state_reg, const uint8_t *frame) {
     return;
   }
 
+  const bool state_overflow =
+      (state_reg & STATE_REG_CORRECTION_MASK) == STATE_REG_CORRECTION_MASK && (state_reg & STATE_REG_OVERFLOW_MASK);
+  // Log each change of the overflow state once; 0 means no overflow
+  const uint8_t overflow_state_reg = state_overflow ? state_reg : 0;
+  if (overflow_state_reg != this->overflow_state_reg_) {
+    if (state_overflow) {
+      ESP_LOGW(TAG,
+               "State REG overflow (0x%02X):\n"
+               "  Voltage REG overflows: %s\n"
+               "  Current REG overflows: %s\n"
+               "  Power REG overflows: %s\n"
+               "  Voltage/Current/Power Parameter REGs not usable: %s\n",
+               state_reg, YESNO(state_reg & VOLTAGE_OVERFLOW_BIT), YESNO(state_reg & CURRENT_OVERFLOW_BIT),
+               YESNO(state_reg & POWER_OVERFLOW_BIT), YESNO(state_reg & PARAM_REG_USABLE_BIT));
+    } else {
+      ESP_LOGD(TAG, "State REG overflow cleared (0x%02X)", state_reg);
+    }
+    this->overflow_state_reg_ = overflow_state_reg;
+  }
+
   // Parse data frame
   uint32_t voltage_parameter = read_uint24(frame, VOLTAGE_PARAM_OFFSET);
   uint32_t voltage_reg = read_uint24(frame, VOLTAGE_REG_OFFSET);
@@ -86,38 +106,20 @@ void HLW8032Component::parse_data_(uint8_t state_reg, const uint8_t *frame) {
   bool have_current = data_update_register & HAVE_CURRENT_BIT;
   bool have_voltage = data_update_register & HAVE_VOLTAGE_BIT;
 
-  bool power_cycle_exceeds_range = false;
-  bool parameter_regs_usable = true;
-
-  if ((state_reg & STATE_REG_CORRECTION_MASK) == STATE_REG_CORRECTION_MASK) {
-    if (state_reg & STATE_REG_OVERFLOW_MASK) {
-      if (state_reg & VOLTAGE_OVERFLOW_BIT) {
-        have_voltage = false;
-      }
-      if (state_reg & CURRENT_OVERFLOW_BIT) {
-        have_current = false;
-      }
-      if (state_reg & POWER_OVERFLOW_BIT) {
-        have_power = false;
-      }
-      if (state_reg & PARAM_REG_USABLE_BIT) {
-        parameter_regs_usable = false;
-      }
-
-      ESP_LOGW(TAG,
-               "Reports: (0x%02X)\n"
-               "  Voltage REG overflows: %s\n"
-               "  Current REG overflows: %s\n"
-               "  Power REG overflows: %s\n"
-               "  Voltage/Current/Power Parameter REGs not usable: %s\n",
-               state_reg, YESNO(!have_voltage), YESNO(!have_current), YESNO(!have_power),
-               YESNO(!parameter_regs_usable));
-
-      if (!parameter_regs_usable) {
-        return;
-      }
+  if (state_overflow) {
+    if (state_reg & VOLTAGE_OVERFLOW_BIT) {
+      have_voltage = false;
     }
-    power_cycle_exceeds_range = have_power;
+    if (state_reg & CURRENT_OVERFLOW_BIT) {
+      have_current = false;
+    }
+    if (state_reg & POWER_OVERFLOW_BIT) {
+      have_power = false;
+    }
+
+    if (state_reg & PARAM_REG_USABLE_BIT) {
+      return;
+    }
   }
 
   ESP_LOGVV(TAG,
@@ -129,8 +131,6 @@ void HLW8032Component::parse_data_(uint8_t state_reg, const uint8_t *frame) {
             voltage_parameter, voltage_reg, current_parameter, current_reg, power_parameter, power_reg,
             data_update_register);
 
-  const float current_multiplier = 1 / (this->current_resistor_ * 1000);
-
   float voltage = 0.0f;
   if (have_voltage && voltage_reg) {
     voltage = float(voltage_parameter) * this->voltage_divider_ / float(voltage_reg);
@@ -138,35 +138,43 @@ void HLW8032Component::parse_data_(uint8_t state_reg, const uint8_t *frame) {
   PUBLISH_STATE(this->voltage_sensor_, voltage);
 
   float power = 0.0f;
-  if (have_power && power_reg && !power_cycle_exceeds_range) {
-    power = (float(power_parameter) / float(power_reg)) * this->voltage_divider_ * current_multiplier;
+  if (have_power && power_reg) {
+    power = (float(power_parameter) / float(power_reg)) * this->voltage_divider_ * this->current_multiplier_;
   }
   PUBLISH_STATE(this->power_sensor_, power);
 
   // Below 50 mA the current register reads noise; gated on power like cse7766, so a low-PF load reads 0 A
   const bool current_measurable = have_power && voltage > 1.0f && power > MIN_CURRENT_A * voltage;
+  const bool current_available = have_current && current_reg && current_measurable;
   float current = 0.0f;
-  if (have_current && current_reg && current_measurable) {
-    current = float(current_parameter) * current_multiplier / float(current_reg);
+  if (current_available) {
+    current = float(current_parameter) * this->current_multiplier_ / float(current_reg);
   }
   PUBLISH_STATE(this->current_sensor_, current);
 
-  float pf = NAN;
   const float apparent_power = voltage * current;
-  if (have_voltage && have_current && have_power) {
-    if (apparent_power > 0) {
-      pf = power / apparent_power;
-      if (pf > 1) {
-        // Noise near the resolution limit pushes PF past 1 on most resistive-load frames
-        ESP_LOGV(TAG, "Power factor %.4f above 1, clamped", pf);
-        pf = 1.0f;
-      }
-    } else if (power == 0) {
-      // No load, report ideal power factor
+  PUBLISH_STATE(this->apparent_power_sensor_, apparent_power);
+
+  if (!current_available) {
+    // Kept through the gap: when the load returns, the register still holds the old reading until it refreshes
+    this->last_current_reg_ = current_reg;
+    // No load reads as an ideal power factor
+    PUBLISH_STATE(this->power_factor_sensor_, have_power && power == 0 ? 1.0f : NAN);
+    return;
+  }
+  // Power refreshes on every pulse but current only every ~2 s: pair them only when the current register changes
+  if (current_reg == this->last_current_reg_)
+    return;
+  this->last_current_reg_ = current_reg;
+  float pf = NAN;
+  if (apparent_power > 0) {
+    pf = power / apparent_power;
+    if (pf > 1) {
+      // Noise near the resolution limit pushes PF past 1 on most resistive-load frames
+      ESP_LOGV(TAG, "Power factor %.4f above 1, clamped", pf);
       pf = 1.0f;
     }
   }
-  PUBLISH_STATE(this->apparent_power_sensor_, apparent_power);
   PUBLISH_STATE(this->power_factor_sensor_, pf);
 }
 
@@ -175,7 +183,7 @@ void HLW8032Component::dump_config() {
                 "Configuration:\n"
                 "  Current resistor: %.1f mΩ\n"
                 "  Voltage Divider: %.3f",
-                this->current_resistor_ * 1000.0f, this->voltage_divider_);
+                1.0f / this->current_multiplier_, this->voltage_divider_);
   LOG_SENSOR("  ", "Voltage", this->voltage_sensor_);
   LOG_SENSOR("  ", "Current", this->current_sensor_);
   LOG_SENSOR("  ", "Power", this->power_sensor_);

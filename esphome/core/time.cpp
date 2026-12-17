@@ -327,22 +327,11 @@ bool ESPTime::recalc_timestamp_utc_(bool use_day_of_year) {
     return false;
   }
 
+  const int day = use_day_of_year ? this->day_of_year - 1
+                                  : internal::days_before_month(this->year, this->month) + this->day_of_month - 1;
   // 64-bit, so a 32-bit time_t near its minimum does not overflow before the seconds are added
-  int64_t res = internal::days_to_year_start(this->year);
-
-  if (use_day_of_year) {
-    res += this->day_of_year - 1;
-  } else {
-    res += internal::days_before_month(this->year, this->month) + this->day_of_month - 1;
-  }
-
-  res *= 24;
-  res += this->hour;
-  res *= 60;
-  res += this->minute;
-  res *= 60;
-  res += this->second;
-  this->timestamp = static_cast<time_t>(res);
+  this->timestamp =
+      static_cast<time_t>(internal::date_to_seconds(this->year, day, this->hour, this->minute, this->second));
   return true;
 }
 
@@ -354,36 +343,7 @@ void ESPTime::recalc_timestamp_local() {
     return;
   }
 
-  // Now convert from local to UTC by adding the offset
-  // POSIX: local = utc - offset, so utc = local + offset
-  const auto &tz = time::get_global_tz();
-
-  if (!tz.has_dst()) {
-    // No DST - just apply standard offset
-    this->timestamp += tz.std_offset_seconds;
-    return;
-  }
-
-  // Try both interpretations to match libc mktime() with tm_isdst=-1
-  // For ambiguous times (fall-back repeated hour), prefer standard time
-  // For invalid times (spring-forward skipped hour), libc normalizes forward
-  time_t utc_if_dst = this->timestamp + tz.dst_offset_seconds;
-  time_t utc_if_std = this->timestamp + tz.std_offset_seconds;
-
-  bool dst_valid = time::is_in_dst(utc_if_dst, tz);
-  bool std_valid = !time::is_in_dst(utc_if_std, tz);
-
-  if (dst_valid && !std_valid) {
-    // Only DST interpretation is valid
-    this->timestamp = utc_if_dst;
-  } else {
-    // All other cases use standard offset:
-    // - Both valid (ambiguous fall-back repeated hour): prefer standard time
-    // - Only standard valid: straightforward
-    // - Neither valid (spring-forward skipped hour): std offset normalizes
-    //   forward to match libc mktime(), e.g. 02:30 CST -> 03:30 CDT
-    this->timestamp = utc_if_std;
-  }
+  this->timestamp = time::local_to_utc(this->timestamp, time::get_global_tz());
 #else
   // No timezone support - treat as UTC
   this->recalc_timestamp_utc(false);

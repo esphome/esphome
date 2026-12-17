@@ -13,15 +13,6 @@ void SigmaDeltaOutput::setup() {
 void SigmaDeltaOutput::dump_config() {
   ESP_LOGCONFIG(TAG, "Sigma Delta Output:");
   LOG_PIN("  Pin: ", this->pin_);
-  if (this->state_change_trigger_) {
-    ESP_LOGCONFIG(TAG, "  State change automation configured");
-  }
-  if (this->turn_on_trigger_) {
-    ESP_LOGCONFIG(TAG, "  Turn on automation configured");
-  }
-  if (this->turn_off_trigger_) {
-    ESP_LOGCONFIG(TAG, "  Turn off automation configured");
-  }
   LOG_UPDATE_INTERVAL(this);
   LOG_FLOAT_OUTPUT(this);
 }
@@ -39,16 +30,9 @@ void SigmaDeltaOutput::update() {
     if (this->pin_) {
       this->pin_->digital_write(next_value);
     }
-
-    if (this->state_change_trigger_) {
-      this->state_change_trigger_->trigger(next_value);
-    }
-
-    if (next_value && this->turn_on_trigger_) {
-      this->turn_on_trigger_->trigger();
-    } else if (!next_value && this->turn_off_trigger_) {
-      this->turn_off_trigger_->trigger();
-    }
+#ifdef USE_SIGMA_DELTA_OUTPUT_STATE_CALLBACK
+    this->state_callback_.call(next_value);
+#endif
   }
 }
 

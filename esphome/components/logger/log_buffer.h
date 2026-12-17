@@ -8,11 +8,17 @@
 namespace esphome::logger {
 
 // Space write_header() needs free. Without the tag the header takes at most 68 bytes (20 fixed, 48 for a thread name
-// of up to MAX_TAG_LENGTH); the tag gets the rest of the line's room minus that budget, so at least MAX_TAG_LENGTH
-// (on ESP8266 exactly MAX_TAG_LENGTH)
+// of up to MAX_THREAD_NAME_LENGTH); the tag gets the rest of the line's room minus that budget, so at least
+// MAX_TAG_LENGTH (on ESP8266 exactly MAX_TAG_LENGTH)
 static constexpr uint16_t MAX_HEADER_SIZE = 128;
-// Longest thread name in the header, and the shortest tag it always keeps
+// Shortest tag the header always keeps
 static constexpr size_t MAX_TAG_LENGTH = 32;
+// Longest thread name in the header; FreeRTOS task names fit in 16 bytes, the size of TaskLogMessage::thread_name
+#if defined(USE_ESP32) || defined(USE_LIBRETINY)
+static constexpr size_t MAX_THREAD_NAME_LENGTH = 16;
+#else
+static constexpr size_t MAX_THREAD_NAME_LENGTH = MAX_TAG_LENGTH;
+#endif
 
 // ANSI color code last digit (30-38 range, store only last digit to save RAM on ESP8266)
 static const char LOG_LEVEL_COLOR_DIGIT[] PROGMEM = {
@@ -94,7 +100,7 @@ struct LogBuffer {
     if (thread_name != nullptr) {
       p = write_ansi_color(p, 1);  // Bold red for thread name
       *p++ = '[';
-      p = copy_string(p, thread_name, MAX_TAG_LENGTH);
+      p = copy_string(p, thread_name, MAX_THREAD_NAME_LENGTH);
       *p++ = ']';
       p = write_ansi_color(p, level);  // Restore original color
     }

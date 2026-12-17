@@ -21,7 +21,9 @@ namespace esphome::socket {
 
 class BSDSocketImpl {
  public:
-  BSDSocketImpl(int fd, bool monitor_loop = false);
+  /// A closed socket, for storage the owner keeps (a member) instead of the heap; open() fills it.
+  BSDSocketImpl() = default;
+  BSDSocketImpl(int fd, bool monitor_loop = false) { this->attach_(fd, monitor_loop); }
   ~BSDSocketImpl();
   BSDSocketImpl(const BSDSocketImpl &) = delete;
   BSDSocketImpl &operator=(const BSDSocketImpl &) = delete;
@@ -41,6 +43,9 @@ class BSDSocketImpl {
   }
 
   int bind(const struct sockaddr *addr, socklen_t addrlen) { return ::bind(this->fd_, addr, addrlen); }
+  /// Opens a new socket in this object, closing any socket it holds; false with errno set on failure.
+  bool open(int domain, int type, int protocol, bool monitor_loop);
+  bool is_open() const { return this->fd_ >= 0; }
   int close();
   int shutdown(int how) { return ::shutdown(this->fd_, how); }
 
@@ -141,6 +146,8 @@ class BSDSocketImpl {
   /// Check if the socket has buffered data ready to read.
   /// See the ready() contract in socket.h — callers must drain or track remaining data.
   bool ready() const;
+  /// See all_sent_acked() in socket.h.
+  bool all_sent_acked() const;
 
   int get_fd() const { return this->fd_; }
 
@@ -148,6 +155,8 @@ class BSDSocketImpl {
   uint16_t get_rx_dropped() const { return 0; }
 
  protected:
+  void attach_(int fd, bool monitor_loop);
+
   // fd_ < 0 means "not open" — used both pre-open (initial state) and post-close. This
   // replaces a separate closed_ flag: close() sets fd_ = -1 after ::close(), and the
   // destructor / double-close path just check fd_ < 0.

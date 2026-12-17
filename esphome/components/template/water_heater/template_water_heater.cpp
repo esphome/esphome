@@ -138,7 +138,9 @@ void TemplateWaterHeater::control(const water_heater::WaterHeaterCall &call) {
     }
   }
 
-  this->set_trigger_.trigger();
+#ifdef USE_TEMPLATE_WATER_HEATER_SET_ACTION
+  this->set_action_();
+#endif
 
   if (this->optimistic_) {
     this->publish_state();

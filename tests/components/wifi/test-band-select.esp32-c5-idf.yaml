@@ -1,0 +1,8 @@
+wifi:
+  ssid: MySSID
+  password: password1
+
+select:
+  - platform: wifi
+    band_mode:
+      name: WiFi Band Mode

@@ -506,7 +506,8 @@ void ThermostatClimate::switch_to_action_(climate::ClimateAction action, bool pu
     case climate::CLIMATE_ACTION_IDLE:
       if (this->idle_action_ready_()) {
         this->start_timer_(thermostat::THERMOSTAT_TIMER_IDLE_ON);
-        if (this->action == climate::CLIMATE_ACTION_COOLING) {
+        // Drying runs the compressor too, so it also starts the cooling off time
+        if (this->action == climate::CLIMATE_ACTION_COOLING || this->action == climate::CLIMATE_ACTION_DRYING) {
           this->start_timer_(thermostat::THERMOSTAT_TIMER_COOLING_OFF);
           this->cancel_timer_(thermostat::THERMOSTAT_TIMER_COOLING_MAX_RUN_TIME);
         }

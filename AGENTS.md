@@ -62,7 +62,8 @@ file does, and it is the authority when they disagree. The most useful starting 
     *   `config-validation`: schemas, validators, `CONF_` constants, and keeping schema extraction working.
     *   `automations`: triggers, actions, conditions and callback registration.
     *   `embedded-memory`: container and string choices that avoid heap use after `setup()`.
-    *   `component-tests`: YAML build tests, bus packages and CI grouping, C++ unit tests, integration tests.
+    *   `component-tests`: YAML build tests, bus packages and CI grouping, C++ unit tests, integration tests,
+        Python tests on every CI platform.
     *   `breaking-changes`: what is public API, deprecation patterns and migration notes.
     *   `pr-workflow`, `code-review`, `hardware-test`, `display-test`: creating PRs, reviewing them, and testing
         on real boards and panels.

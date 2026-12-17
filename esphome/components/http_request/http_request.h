@@ -623,13 +623,19 @@ template<typename... Ts> class HttpRequestSendAction final : public Action<Ts...
   void set_json(json_func_t json_func) { this->json_func_ = json_func; }
 
 #ifdef USE_HTTP_REQUEST_RESPONSE
-  Trigger<std::shared_ptr<HttpContainer>, std::string &, Ts...> *get_success_trigger_with_response() {
-    return &this->success_trigger_with_response_;
+  void set_on_response_with_body(void (*callback)(const std::shared_ptr<HttpContainer> &, std::string &,
+                                                  const Ts &...)) {
+    this->on_response_with_body_ = callback;
   }
 #endif
-  Trigger<std::shared_ptr<HttpContainer>, Ts...> *get_success_trigger() { return &this->success_trigger_; }
-
-  Trigger<Ts...> *get_error_trigger() { return &this->error_trigger_; }
+#ifdef USE_HTTP_REQUEST_ON_RESPONSE
+  void set_on_response(void (*callback)(const std::shared_ptr<HttpContainer> &, const Ts &...)) {
+    this->on_response_ = callback;
+  }
+#endif
+#ifdef USE_HTTP_REQUEST_ON_ERROR
+  void set_on_error(void (*callback)(const Ts &...)) { this->on_error_ = callback; }
+#endif
 
   void set_max_response_buffer_size(size_t max_response_buffer_size) {
     this->max_response_buffer_size_ = max_response_buffer_size;
@@ -710,7 +716,10 @@ template<typename... Ts> class HttpRequestSendAction final : public Action<Ts...
   void finish_(Request &request) {
     auto &container = request.container;
     if (request.failed) {
-      std::apply([this](auto &...args) { this->error_trigger_.trigger(args...); }, request.args);
+#ifdef USE_HTTP_REQUEST_ON_ERROR
+      if (this->on_error_ != nullptr)
+        std::apply(this->on_error_, request.args);
+#endif
     }
 #ifdef USE_HTTP_REQUEST_RESPONSE
     else if (request.capture) {
@@ -718,17 +727,18 @@ template<typename... Ts> class HttpRequestSendAction final : public Action<Ts...
       if (request.buf != nullptr)
         response_body.assign(reinterpret_cast<char *>(request.buf), request.read_index);
       request.free_buffer();
-      std::apply(
-          [this, &container, &response_body](auto &...args) {
-            this->success_trigger_with_response_.trigger(container, response_body, args...);
-          },
-          request.args);
+      if (this->on_response_with_body_ != nullptr) {
+        std::apply([this, &container,
+                    &response_body](auto &...args) { this->on_response_with_body_(container, response_body, args...); },
+                   request.args);
+      }
     }
 #endif
-    else {
-      std::apply([this, &container](auto &...args) { this->success_trigger_.trigger(container, args...); },
-                 request.args);
+#ifdef USE_HTTP_REQUEST_ON_RESPONSE
+    else if (this->on_response_ != nullptr) {
+      std::apply([this, &container](auto &...args) { this->on_response_(container, args...); }, request.args);
     }
+#endif
     // End it before the chain can start another request, so that one client is held at a time
     if (container != nullptr) {
       container->end();
@@ -745,10 +755,14 @@ template<typename... Ts> class HttpRequestSendAction final : public Action<Ts...
   StaticFixedVector<JsonEntry> json_;
   json_func_t json_func_{nullptr};
 #ifdef USE_HTTP_REQUEST_RESPONSE
-  Trigger<std::shared_ptr<HttpContainer>, std::string &, Ts...> success_trigger_with_response_;
+  void (*on_response_with_body_)(const std::shared_ptr<HttpContainer> &, std::string &, const Ts &...){nullptr};
 #endif
-  Trigger<std::shared_ptr<HttpContainer>, Ts...> success_trigger_;
-  Trigger<Ts...> error_trigger_;
+#ifdef USE_HTTP_REQUEST_ON_RESPONSE
+  void (*on_response_)(const std::shared_ptr<HttpContainer> &, const Ts &...){nullptr};
+#endif
+#ifdef USE_HTTP_REQUEST_ON_ERROR
+  void (*on_error_)(const Ts &...){nullptr};
+#endif
 
   size_t max_response_buffer_size_{SIZE_MAX};
 };
