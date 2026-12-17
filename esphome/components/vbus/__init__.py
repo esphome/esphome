@@ -355,7 +355,7 @@ async def new_listener(config: ConfigType, *args: cg.Expression) -> cg.MockObj:
 
 def payload_size(fields: dict[str, Field]) -> int:
     """The payload size needed to read every field of a model."""
-    return max(field.offset + field.size for field in fields.values())
+    return max(entry.offset + entry.size for entry in fields.values())
 
 
 async def new_model_listener(
@@ -373,9 +373,9 @@ async def new_model_listener(
         len(configured),
     )
     for key in configured:
-        field = fields[key]
+        entry = fields[key]
         entity = await new_entity(config[key])
-        cg.add(var.add_field(entity, field.offset, field.format))
+        cg.add(var.add_field(entity, entry.offset, entry.format))
 
 
 async def add_custom_entities(
