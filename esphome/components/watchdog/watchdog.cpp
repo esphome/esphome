@@ -20,6 +20,7 @@ ESPHOME_LOG_TAG(TAG, "http_request.watchdog");
 
 #ifdef USE_ESP32_TASK_WDT
 // The timeout in effect, so a scope that ends inside another restores the outer one
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
 static uint32_t current_timeout_ms = (uint32_t) CONFIG_ESP_TASK_WDT_TIMEOUT_S * 1000;
 #endif
 
