@@ -326,8 +326,8 @@ TEST(StaticCallbackManager, InlineHeapAndEmptyCallablesRunInOrder) {
   MutableEmptyForwarder::last_self = nullptr;
   // Static because the heap path is never freed, like a callback registered in setup()
   static StaticCallbackManager<4, void(int)> callbacks;
-  const uint64_t big = 100;
-  const uint64_t offset = 0;
+  uint64_t big = 100;
+  uint64_t offset = 0;
   auto heap_lambda = [big, offset](int x) { empty_seen.push_back(static_cast<int>(big + offset) + x); };
   static_assert(!IntCallback::fits_inline<decltype(heap_lambda)>());
   callbacks.add([](int x) { empty_seen.push_back(-x); });
