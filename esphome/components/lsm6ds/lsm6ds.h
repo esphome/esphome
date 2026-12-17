@@ -9,9 +9,11 @@ namespace esphome::lsm6ds {
 
 // ── Register map (datasheet DocID030071 Rev 3, Table 19) ────────────────────
 static const uint8_t LSM6DS_REG_WHO_AM_I = 0x0F;
-// WHO_AM_I values; the LSM6DS3 (DocID026899) and LSM6DSO (DS12140) use the same registers as the TR-C here
+// WHO_AM_I values; the LSM6DS3 (DocID026899), LSM6DSR (DS11976) and LSM6DSO (DS12140) use the same registers as
+// the TR-C here
 static constexpr uint8_t LSM6DS_WHO_AM_I_LSM6DS3 = 0x69;
 static constexpr uint8_t LSM6DS_WHO_AM_I_LSM6DS3TR_C = 0x6A;
+static constexpr uint8_t LSM6DS_WHO_AM_I_LSM6DSR = 0x6B;  // also has a ±4000 dps gyro range (unsupported)
 static constexpr uint8_t LSM6DS_WHO_AM_I_LSM6DSO = 0x6C;  // also the LSM6DSO32, whose accel ranges differ (unsupported)
 static const uint8_t LSM6DS_REG_CTRL1_XL = 0x10;          // Accel ODR + FS
 static const uint8_t LSM6DS_REG_CTRL2_G = 0x11;           // Gyro ODR + FS

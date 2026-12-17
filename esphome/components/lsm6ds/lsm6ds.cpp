@@ -34,6 +34,8 @@ const LogString *chip_name_from_who_am_i(uint8_t who_am_i) {
       return LOG_STR("LSM6DS3");
     case LSM6DS_WHO_AM_I_LSM6DS3TR_C:
       return LOG_STR("LSM6DS3TR-C");
+    case LSM6DS_WHO_AM_I_LSM6DSR:
+      return LOG_STR("LSM6DSR");
     case LSM6DS_WHO_AM_I_LSM6DSO:
       return LOG_STR("LSM6DSO");
     default:
