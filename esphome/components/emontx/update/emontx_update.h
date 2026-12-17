@@ -23,7 +23,7 @@ namespace esphome::emontx {
 
 /// Posted by the flash task, handled in loop(). Copied by value through the queue.
 struct FlashEvent {
-  enum Kind : uint8_t { PROGRESS, SUCCEEDED, FAILED } kind;
+  enum Kind : uint8_t { KIND_PROGRESS, KIND_SUCCEEDED, KIND_FAILED } kind;
   uint8_t progress;
 };
 

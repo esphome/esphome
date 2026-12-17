@@ -71,13 +71,13 @@ void EmonTxUpdate::loop() {
   FlashEvent event;
   while (xQueueReceive(this->flash_events_, &event, 0) == pdTRUE) {
     this->update_info_.progress = event.progress;
-    if (event.kind == FlashEvent::PROGRESS) {
+    if (event.kind == FlashEvent::KIND_PROGRESS) {
       this->publish_state();
       continue;
     }
     this->release_update_lock_();
     this->emontx_->set_paused(false);
-    if (event.kind == FlashEvent::SUCCEEDED) {
+    if (event.kind == FlashEvent::KIND_SUCCEEDED) {
       this->status_clear_error();
       this->end_flash_(update::UPDATE_STATE_NO_UPDATE);
     } else {
@@ -183,10 +183,10 @@ void EmonTxUpdate::flash_task_fn(void *param) {
 
   if (ok) {
     ESP_LOGI(TAG, "Firmware flash complete — emonTx6 rebooting into new firmware");
-    self->post_flash_event_(FlashEvent::SUCCEEDED, 100);
+    self->post_flash_event_(FlashEvent::KIND_SUCCEEDED, 100);
   } else {
     ESP_LOGE(TAG, "Firmware flash FAILED. Power-cycle the emonTx6 to recover.");
-    self->post_flash_event_(FlashEvent::FAILED, 0);
+    self->post_flash_event_(FlashEvent::KIND_FAILED, 0);
   }
 
   vTaskDelete(nullptr);
@@ -201,7 +201,7 @@ void EmonTxUpdate::release_update_lock_() {
 void EmonTxUpdate::post_flash_event_(FlashEvent::Kind kind, uint8_t progress) {
   const FlashEvent event{kind, progress};
   // Drop a progress event rather than block when the queue is full; the outcome must reach loop()
-  const TickType_t wait = kind == FlashEvent::PROGRESS ? 0 : portMAX_DELAY;
+  const TickType_t wait = kind == FlashEvent::KIND_PROGRESS ? 0 : portMAX_DELAY;
   if (xQueueSend(this->flash_events_, &event, wait) == pdTRUE)
     this->enable_loop_soon_any_context();
 }

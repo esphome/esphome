@@ -10,7 +10,8 @@ bool parse_manifest(const uint8_t *data, size_t len, ManifestOffer &offer) {
     if (!root["version"].is<const char *>() || !root["builds"].is<JsonArray>()) {
       return false;
     }
-    for (JsonObject build : root["builds"].as<JsonArray>()) {
+    JsonArray builds = root["builds"];
+    for (JsonObject build : builds) {
       if (build["chipFamily"].as<std::string>() != "SAMD21") {
         continue;
       }

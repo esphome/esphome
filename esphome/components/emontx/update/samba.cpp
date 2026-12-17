@@ -89,7 +89,7 @@ bool EmonTxUpdate::do_flash_() {
     return false;
   }
   ESP_LOGI(TAG, "SAM-BA version: %s", ver);
-  this->post_flash_event_(FlashEvent::PROGRESS, 20);
+  this->post_flash_event_(FlashEvent::KIND_PROGRESS, 20);
 
   // Disable the NVM cache and enable manual page write, once for all pages
   uint32_t ctrlb = 0;
@@ -99,7 +99,7 @@ bool EmonTxUpdate::do_flash_() {
   }
   this->samba_write_word_(NVM_BASE + NVM_REG_CTRLB, ctrlb | NVM_CTRLB_CACHE_BIT | NVM_CTRLB_MANW_BIT);
 
-  this->post_flash_event_(FlashEvent::PROGRESS, 25);
+  this->post_flash_event_(FlashEvent::KIND_PROGRESS, 25);
   uint8_t page_data[SAMD21_PAGE_SIZE];
   for (uint32_t page = 0; page < pages_needed; page++) {
     if (page % SAMD21_PAGES_PER_ROW == 0) {
@@ -130,13 +130,13 @@ bool EmonTxUpdate::do_flash_() {
     }
 
     if (page % 64 == 0) {
-      this->post_flash_event_(FlashEvent::PROGRESS, static_cast<uint8_t>(25 + page * 70u / pages_needed));
+      this->post_flash_event_(FlashEvent::KIND_PROGRESS, static_cast<uint8_t>(25 + page * 70u / pages_needed));
       ESP_LOGI(TAG, "Progress: %" PRIu32 "/%" PRIu32 " pages", page, pages_needed);
     }
   }
 
   ESP_LOGI(TAG, "All pages written — resetting SAMD21");
-  this->post_flash_event_(FlashEvent::PROGRESS, 95);
+  this->post_flash_event_(FlashEvent::KIND_PROGRESS, 95);
   this->samba_write_word_(ARM_AIRCR_ADDR, ARM_AIRCR_RESET);
   return true;
 }
