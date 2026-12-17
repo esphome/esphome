@@ -41,6 +41,7 @@ class JpegBuffer final : public camera::Buffer {
 /// software, because the library's decoder has no one-channel output format.
 /// The published buffer is 1 byte per pixel, but the allocation is still sized
 /// for RGB888, so peak RAM is 3x the grayscale frame size.
+/// Baseline JPEG only: esp_new_jpeg does not decode progressive images.
 class ESP32CameraJPEGDecoder final : public camera::Decoder {
  public:
   /// A non-zero `preallocate` reserves the output buffer at construction, so no frame up to that size allocates.

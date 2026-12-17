@@ -135,7 +135,7 @@ camera::DecoderError ESP32CameraJPEGDecoder::decode(const uint8_t *data, size_t 
 
   jpeg_dec_header_info_t header{};
   if (jpeg_dec_parse_header(this->decoder_, &io, &header) != JPEG_ERR_OK) {
-    ESP_LOGE(TAG, "Failed to parse the JPEG header");
+    ESP_LOGE(TAG, "Failed to parse the JPEG header; only baseline JPEG is supported");
     return camera::DECODER_ERROR_FAILED;
   }
   // esp_new_jpeg rotates only when both dimensions are multiples of 8. Report
