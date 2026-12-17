@@ -337,6 +337,7 @@ class BoundTarget {
   }
   bool is_positive(int x) const { return x > 0; }
   void on_ref_public(const int &x) { this->on_ref_(x); }
+  void bump(int &x) { this->total += ++x; }
 
  protected:
   void on_add_(int x) { this->total += x; }
@@ -378,6 +379,20 @@ TEST(BindMethod, SlotForwardsReferencesAndDropsAResultForVoid) {
   EXPECT_EQ(target.last_ref, &value);
   const InstanceCallback<void(int)> void_slot = bind_method<&BoundTarget::is_positive>(&target);
   void_slot.invoke(1);
+}
+
+TEST(BindMethod, ConstObjectFillsASlot) {
+  const BoundTarget target;
+  const InstanceCallback<bool(int)> slot = bind_method<&BoundTarget::is_positive>(&target);
+  EXPECT_TRUE(slot.invoke(3));
+}
+
+TEST(BindMethod, LvalueReferenceHandlerTakesTheListArgument) {
+  BoundTarget target;
+  StaticCallbackManager<1, void(int)> list;
+  list.add(bind_method<&BoundTarget::bump>(&target));
+  list.call(4);
+  EXPECT_EQ(target.total, 5);
 }
 
 TEST(BindMethod, ReturnValueIsPassedBack) {
