@@ -25,3 +25,17 @@ light:
     method: esp8266_uart
     num_leds: 5
     pin: 2
+  - platform: neopixelbus
+    name: Neopixelbus DMA Light
+    type: GRB
+    variant: WS2812X
+    method: esp8266_dma
+    num_leds: 5
+    pin: 3
+  - platform: neopixelbus
+    name: Neopixelbus Bit Bang Light
+    type: GRB
+    variant: WS2812X
+    method: bit_bang
+    num_leds: 5
+    pin: 4
