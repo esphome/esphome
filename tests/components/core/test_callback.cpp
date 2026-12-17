@@ -334,10 +334,13 @@ TEST(StaticCallbackManager, InlineHeapAndEmptyCallablesRunInOrder) {
   MutableEmptyForwarder::last_self = nullptr;
   // Static because the heap path is never freed, like a callback registered in setup()
   static StaticCallbackManager<4, void(int)> callbacks;
-  const uint64_t big = 100;  // too large to store inline
+  const uint64_t big = 100;
+  const uint64_t offset = 0;
+  auto heap_lambda = [big, offset](int x) { empty_seen.push_back(static_cast<int>(big + offset) + x); };
+  static_assert(!IntCallback::fits_inline<decltype(heap_lambda)>());
   callbacks.add([](int x) { empty_seen.push_back(-x); });
   callbacks.add(EmptyForwarder{});
-  callbacks.add([big](int x) { empty_seen.push_back(static_cast<int>(big) + x); });
+  callbacks.add(heap_lambda);
   callbacks.add(MutableEmptyForwarder{});
   callbacks.call(1);
   EXPECT_EQ(empty_seen, (std::vector<int>{-1, 1, 101, 1}));
@@ -416,6 +419,7 @@ class BoundTarget {
     list.add(bind_method<&BoundTarget::on_ref_>(this));
   }
   bool is_positive(int x) const { return x > 0; }
+  void on_ref_public(const int &x) { this->on_ref_(x); }
 
  protected:
   void on_add_(int x) { this->total += x; }
@@ -447,6 +451,16 @@ TEST(BindMethod, FillsASingleSubscriberSlot) {
   EXPECT_EQ(slot.instance, &target);
   EXPECT_TRUE(slot.invoke(1));
   EXPECT_FALSE(slot.invoke(0));
+}
+
+TEST(BindMethod, SlotForwardsReferencesAndDropsAResultForVoid) {
+  BoundTarget target;
+  const InstanceCallback<void(const int &)> ref_slot = bind_method<&BoundTarget::on_ref_public>(&target);
+  const int value = 5;
+  ref_slot.invoke(value);
+  EXPECT_EQ(target.last_ref, &value);
+  const InstanceCallback<void(int)> void_slot = bind_method<&BoundTarget::is_positive>(&target);
+  void_slot.invoke(1);
 }
 
 TEST(BindMethod, ReturnValueIsPassedBack) {
