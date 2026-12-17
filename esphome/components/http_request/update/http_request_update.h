@@ -84,12 +84,12 @@ class HttpRequestUpdate final : public update::UpdateEntity,
   static constexpr uint32_t INITIAL_CHECK_INTERVAL_ID = 0;
 #ifdef USE_UPDATE_CLIENT_CHECK
   static constexpr uint32_t CLIENT_CHECK_ID = 1;  // no answer: ask the next checker, then download the manifest
-  // Flags in client_check_asked_ above the count of checkers asked
-  static constexpr uint8_t CLIENT_CHECK_NOTES_ONLY = 0x80;  // a timeout asks no one else
-  static constexpr uint8_t CLIENT_CHECK_RESTARTED = 0x40;   // the order of checkers was restarted once
-  static constexpr uint8_t CLIENT_CHECK_UNSENT = 0x20;      // the last checker's send buffer was full
-  static constexpr uint8_t CLIENT_CHECK_COUNT = 0x1F;
-  static constexpr uint8_t ALL_CHECKERS_ASKED = CLIENT_CHECK_COUNT;
+  enum class ClientCheck : uint8_t {
+    CLIENT_CHECK_IDLE,        // no check waits for a client
+    CLIENT_CHECK_FULL,        // without an answer the next checker is asked, then the device downloads
+    CLIENT_CHECK_NOTES_ONLY,  // only the notes are asked for again; without an answer the check just ends
+    CLIENT_CHECK_FAILED,      // a checker could not check; the device downloads next, out of the API handler
+  };
 #endif
   void release_source_url_();
   void stop_initial_check_();
@@ -114,13 +114,14 @@ class HttpRequestUpdate final : public update::UpdateEntity,
     running = this->task_result_ != nullptr;
 #endif
 #ifdef USE_UPDATE_CLIENT_CHECK
-    running = running || this->client_check_asked_ != 0;
+    running = running || this->client_check_ != ClientCheck::CLIENT_CHECK_IDLE;
 #endif
     return running;
   }
 #ifdef USE_UPDATE_CLIENT_CHECK
-  /// Asks the first update checker after the first `asked` ones to check the manifest; false when none took it
-  bool ask_checker_(uint8_t asked);
+  /// Asks the first update checker after the first `asked` ones to check the manifest, as the given kind of check;
+  /// false, with the state unchanged, when none took it
+  bool ask_checker_(ClientCheck check, uint8_t asked);
   /// Whether a client's answer keeps the release notes: something on the device reads them, or without automatic
   /// checks a client that reconnects could not get them back
   bool keep_client_summary_() const;
@@ -133,10 +134,14 @@ class HttpRequestUpdate final : public update::UpdateEntity,
 
   bool source_url_owned_{false};  // source_url_ was copied by a run-time setter; sits in the padding above
 #ifdef USE_UPDATE_CLIENT_CHECK
-  uint8_t client_check_asked_{0};    // checkers asked for the pending check, 0 when none is pending
-  uint8_t client_check_moved_{0};    // APIServer::update_checkers_moved() when the check asked
-  uint8_t client_check_retries_{0};  // sends retried to a checker whose send buffer was full
-  uint8_t client_check_request_{0};  // request_id of the latest request; an answer to another is ignored
+  // The pending check and how far it got; the flags are meaningful only while it is not idle
+  ClientCheck client_check_ : 2 {ClientCheck::CLIENT_CHECK_IDLE};
+  uint8_t client_check_asked_ : 5 {0};       // checkers asked, at most MAX_API_CONNECTIONS
+  bool client_check_restarted_ : 1 {false};  // the order of checkers was restarted, which happens once per check
+  uint8_t client_check_retries_ : 5 {0};     // sends retried to a checker whose send buffer was full
+  bool client_check_unsent_ : 1 {false};     // that checker's send buffer was full; it is sent again shortly
+  uint8_t client_check_moved_{0};            // APIServer::update_checkers_moved() when the check asked
+  uint8_t client_check_request_{0};          // request_id of the latest request; an answer to another is ignored
 #endif
   const char *source_url_{nullptr};
 };

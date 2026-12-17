@@ -84,7 +84,9 @@ class HttpRequestUpdateTest : public ::testing::Test {
       App.scheduler.call(millis());
   }
 #ifdef USE_UPDATE_CLIENT_CHECK
-  static bool client_check_pending(HttpRequestUpdate &update) { return update.client_check_asked_ != 0; }
+  static bool client_check_pending(HttpRequestUpdate &update) {
+    return update.client_check_ != HttpRequestUpdate::ClientCheck::CLIENT_CHECK_IDLE;
+  }
   static uint32_t latest_request(HttpRequestUpdate &update) { return update.client_check_request_; }
   // True if the fallback of a client check was armed, which this cancels
   static bool cancel_client_check(HttpRequestUpdate &update) {
@@ -642,6 +644,18 @@ TEST_F(HttpRequestUpdateClientCheckTest, EmptyAnswerDownloads) {
   EXPECT_EQ(this->http_.fetches, 0);
   run_scheduler();  // runs the scheduled fallback itself
   EXPECT_EQ(this->http_.fetches, 1);
+  EXPECT_FALSE(client_check_pending(this->update_));
+}
+
+// An install that starts before the download an empty answer scheduled stops it; the install fetches the manifest
+TEST_F(HttpRequestUpdateClientCheckTest, EmptyAnswerThenInstallDoesNotDownload) {
+  this->connect_();
+  this->update_.set_ota_parent(&ota_parent);
+  this->update_.update();
+  this->answer_("");
+  this->update_.on_ota_global_state(ota::OTA_IN_PROGRESS, 10.0f, 0, &ota_parent);
+  run_scheduler();
+  EXPECT_EQ(this->http_.fetches, 0);
   EXPECT_FALSE(client_check_pending(this->update_));
 }
 

@@ -35,6 +35,8 @@ static constexpr uint8_t INITIAL_CHECK_MAX_ATTEMPTS = 6;
 static constexpr uint32_t CLIENT_CHECK_TIMEOUT_MS = 60000;
 // A busy checker's send buffer fills up; the same checker is tried again this often within the timeout
 static constexpr uint32_t CLIENT_CHECK_RETRY_MS = 2000;
+static constexpr uint8_t CLIENT_CHECK_MAX_RETRIES = CLIENT_CHECK_TIMEOUT_MS / CLIENT_CHECK_RETRY_MS;
+static_assert(CLIENT_CHECK_MAX_RETRIES < 32 && MAX_API_CONNECTIONS < 32, "client check counts are 5 bit fields");
 #endif
 
 // Whether a check keeps the release notes, see APIServer::update_summary_needed()
@@ -110,7 +112,8 @@ void HttpRequestUpdate::initial_check_() {
     return;
   }
 #ifdef USE_UPDATE_CLIENT_CHECK
-  if (this->check_running_() || this->state_ != update::UPDATE_STATE_UNKNOWN || (!last && this->ask_checker_(0))) {
+  if (this->check_running_() || this->state_ != update::UPDATE_STATE_UNKNOWN ||
+      (!last && this->ask_checker_(ClientCheck::CLIENT_CHECK_FULL, 0))) {
     this->stop_initial_check_();
     return;
   }
@@ -180,7 +183,7 @@ void HttpRequestUpdate::update() {
   // The poller's first run, or component.update, comes during the initial check's wait for a client: ask one if one
   // is connected, else leave the first check to the initial check, which downloads at its last attempt
   if (this->initial_check_remaining_ != 0) {
-    if (!this->check_running_() && network::is_connected() && this->ask_checker_(0))
+    if (!this->check_running_() && network::is_connected() && this->ask_checker_(ClientCheck::CLIENT_CHECK_FULL, 0))
       this->stop_initial_check_();
     return;
   }
@@ -197,7 +200,8 @@ void HttpRequestUpdate::check() {
   if (this->check_running_()) {
 #ifdef USE_UPDATE_CLIENT_CHECK
     // A pending notes-only refresh becomes a full check: without an answer it asks on, then downloads
-    this->client_check_asked_ &= static_cast<uint8_t>(~CLIENT_CHECK_NOTES_ONLY);
+    if (this->client_check_ == ClientCheck::CLIENT_CHECK_NOTES_ONLY)
+      this->client_check_ = ClientCheck::CLIENT_CHECK_FULL;
 #endif
 #ifdef USE_ESP32
     ESP_LOGW(TAG, "Update check already in progress");
@@ -205,27 +209,27 @@ void HttpRequestUpdate::check() {
     return;
   }
 #ifdef USE_UPDATE_CLIENT_CHECK
-  if (this->ask_checker_(0))
+  if (this->ask_checker_(ClientCheck::CLIENT_CHECK_FULL, 0))
     return;
 #endif
   this->fetch_();
 }
 
 #ifdef USE_UPDATE_CLIENT_CHECK
-bool HttpRequestUpdate::ask_checker_(uint8_t asked) {
+bool HttpRequestUpdate::ask_checker_(ClientCheck check, uint8_t asked) {
   // A client checks the manifest, which saves this device the memory of an HTTPS download. Its answer goes to the
   // entity by key, which skips internal entities.
   if (this->is_internal())
     return false;
   const uint8_t order = api::global_api_server->request_update_check(
-      this, this->source_url_, asked & CLIENT_CHECK_COUNT, this->keep_client_summary_(), ++this->client_check_request_);
-  this->client_check_asked_ = 0;
+      this, this->source_url_, asked, this->keep_client_summary_(), ++this->client_check_request_);
   if (order == 0)
     return false;
   const bool sent = (order & api::APIServer::UPDATE_CHECK_UNSENT) == 0;
-  // Flags above the count stay; a checker whose send buffer was full is tried again in a moment
-  this->client_check_asked_ = (asked & (CLIENT_CHECK_NOTES_ONLY | CLIENT_CHECK_RESTARTED)) |
-                              (order & CLIENT_CHECK_COUNT) | (sent ? 0 : CLIENT_CHECK_UNSENT);
+  this->client_check_ = check;
+  this->client_check_asked_ = order & ~api::APIServer::UPDATE_CHECK_UNSENT;  // at most MAX_API_CONNECTIONS
+  // A checker whose send buffer was full is tried again in a moment
+  this->client_check_unsent_ = !sent;
   if (sent)
     this->client_check_retries_ = 0;
   this->wait_for_answer_(sent ? CLIENT_CHECK_TIMEOUT_MS : CLIENT_CHECK_RETRY_MS);
@@ -240,12 +244,14 @@ void HttpRequestUpdate::begin_client_check(uint8_t asked) {
   if (asked == 0) {
     // A client that reads the notes from the device connected: a checker brings back notes a check dropped
     if (this->state_ == update::UPDATE_STATE_AVAILABLE && this->update_info_.summary.empty())
-      this->ask_checker_(CLIENT_CHECK_NOTES_ONLY);
+      this->ask_checker_(ClientCheck::CLIENT_CHECK_NOTES_ONLY, 0);
     return;
   }
   // The new checker, retried like any other when its send buffer is full. With the state known this only asks for
   // the notes again: no answer is no reason to download.
-  this->ask_checker_((asked - 1) | (this->state_ == update::UPDATE_STATE_UNKNOWN ? 0 : CLIENT_CHECK_NOTES_ONLY));
+  this->ask_checker_(this->state_ == update::UPDATE_STATE_UNKNOWN ? ClientCheck::CLIENT_CHECK_FULL
+                                                                  : ClientCheck::CLIENT_CHECK_NOTES_ONLY,
+                     asked - 1);
 }
 
 bool HttpRequestUpdate::keep_client_summary_() const {
@@ -258,33 +264,39 @@ void HttpRequestUpdate::wait_for_answer_(uint32_t delay_ms) {
 }
 
 void HttpRequestUpdate::client_check_timed_out_() {
-  uint8_t asked = this->client_check_asked_;
-  if (asked == 0)
+  const ClientCheck check = this->client_check_;
+  if (check == ClientCheck::CLIENT_CHECK_IDLE)
     return;  // the check ended; its timer was left to run out
   const bool installing = this->state_ == update::UPDATE_STATE_INSTALLING;
   const bool moved = api::global_api_server->update_checkers_moved() != this->client_check_moved_;
   // A checker whose send buffer was full, still connected and in its place, is sent the request again until the
   // timeout; one that left counts as asked
-  if ((asked & CLIENT_CHECK_UNSENT) && !installing && !moved &&
-      ++this->client_check_retries_ < CLIENT_CHECK_TIMEOUT_MS / CLIENT_CHECK_RETRY_MS &&
-      this->ask_checker_((asked & ~CLIENT_CHECK_UNSENT) - 1))
+  if (this->client_check_unsent_ && !installing && !moved && ++this->client_check_retries_ < CLIENT_CHECK_MAX_RETRIES &&
+      this->ask_checker_(check, this->client_check_asked_ - 1))
     return;
   this->client_check_retries_ = 0;
   // A notes-only refresh downloads nothing, and an install that started needs no check
-  if ((asked & CLIENT_CHECK_NOTES_ONLY) || installing) {
+  if (check == ClientCheck::CLIENT_CHECK_NOTES_ONLY || installing) {
     this->end_client_check_();
     return;
   }
-  // The next checker not asked yet for this check; once all were asked, the device downloads the manifest. After a
-  // checker left or moved in the client list the count starts again, once per check, so churn cannot hold it open.
-  if (!(asked & CLIENT_CHECK_RESTARTED) && moved)
-    asked = CLIENT_CHECK_RESTARTED;
-  if (!this->ask_checker_(asked))
+  // The next checker not asked yet for this check; once all were asked, or one could not check, the device downloads
+  // the manifest. After a checker left or moved in the client list the count starts again, once per check, so churn
+  // cannot hold it open.
+  uint8_t asked = this->client_check_asked_;
+  if (!this->client_check_restarted_ && moved) {
+    this->client_check_restarted_ = true;
+    asked = 0;
+  }
+  if (check == ClientCheck::CLIENT_CHECK_FAILED || !this->ask_checker_(ClientCheck::CLIENT_CHECK_FULL, asked)) {
+    this->end_client_check_();
     this->fetch_();
+  }
 }
 
 void HttpRequestUpdate::end_client_check_() {
-  this->client_check_asked_ = 0;
+  this->client_check_ = ClientCheck::CLIENT_CHECK_IDLE;
+  this->client_check_restarted_ = false;
   this->client_check_retries_ = 0;
 }
 #endif
@@ -504,14 +516,15 @@ void HttpRequestUpdate::apply_() {
 
 #ifdef USE_UPDATE_CLIENT_CHECK
 void HttpRequestUpdate::on_client_check(const update::ClientCheckResult &result) {
-  if (this->client_check_asked_ == 0 || result.request_id != this->client_check_request_)
+  if (this->client_check_ == ClientCheck::CLIENT_CHECK_IDLE || result.request_id != this->client_check_request_)
     return;  // already answered, never asked, or for an earlier request
   // The client could not check: the device downloads the manifest, out of the API connection's handler, unless only
   // the notes were asked for and the state is known. An answer would undo an install that started.
   const bool installing = this->state_ == update::UPDATE_STATE_INSTALLING;
   const bool failed = result.latest_version.empty();
-  if (failed && !installing && !(this->client_check_asked_ & CLIENT_CHECK_NOTES_ONLY)) {
-    this->client_check_asked_ = ALL_CHECKERS_ASKED;
+  if (failed && !installing && this->client_check_ != ClientCheck::CLIENT_CHECK_NOTES_ONLY) {
+    this->client_check_ = ClientCheck::CLIENT_CHECK_FAILED;
+    this->client_check_unsent_ = false;
     this->wait_for_answer_(0);
     return;
   }
