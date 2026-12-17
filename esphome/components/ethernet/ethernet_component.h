@@ -8,6 +8,7 @@
 #include "esphome/components/network/ip_address.h"
 
 #include <atomic>
+#include <utility>
 
 #ifdef USE_ETHERNET
 

@@ -1,4 +1,5 @@
 #include "ethernet_info_text_sensor.h"
+#include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 
 #ifdef USE_ETHERNET
