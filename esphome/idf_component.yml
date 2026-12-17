@@ -24,9 +24,9 @@ dependencies:
   espressif/esp-dsp:
     version: "1.8.2"
   espressif/esp-tflite-micro:
-    version: 1.4.1
+    version: 1.4.4
   espressif/esp-nn:
-    version: 1.5.0
+    version: 1.6.0
   espressif/esp32-camera:
     version: 2.2.0
   espressif/esp_modem:
