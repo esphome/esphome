@@ -31,8 +31,8 @@ mqtt:
 @pytest.mark.parametrize(
     ("watchdog", "sdkconfig_wdt", "send_async", "timeout", "wdt_s", "warns"),
     [
-        # One stalled call is 17 s and the loop feeds every fifth of the watchdog
-        ("5s", None, "false", "5000", 22, False),
+        # One stalled call is 17 s, and a call can start two fifths of the watchdog late
+        ("5s", None, "false", "5000", 29, False),
         ("30s", None, "false", "5000", 30, False),
         ("0s", None, "false", "5000", None, False),
         ("5s", None, "true", None, 5, False),

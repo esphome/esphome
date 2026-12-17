@@ -129,9 +129,10 @@ SYNC_NETWORK_TIMEOUT_MS = 5000
 # client lock), then make two writes (WebSocket sends header and payload apart),
 # plus a margin
 SYNC_CALL_BLOCK_MS = 3 * SYNC_NETWORK_TIMEOUT_MS + 2000
-# The loop feeds the watchdog every fifth of its timeout, so a call can start that
-# late; the watchdog must still outlast it
-SYNC_CALL_TASK_WDT_MS = SYNC_CALL_BLOCK_MS * 5 // 4
+# The loop may sleep for two fifths of the watchdog timeout and runs scheduler
+# callbacks before it feeds, so a call can start that late; the watchdog must
+# still outlast it (loop_wdt_limits_ms)
+SYNC_CALL_TASK_WDT_MS = -(-SYNC_CALL_BLOCK_MS * 5 // 3)
 
 MQTT_TRANSPORT_TCP = "tcp"
 MQTT_TRANSPORT_WS = "ws"
@@ -1003,7 +1004,7 @@ async def to_code(config):
     if CONF_IDF_SEND_ASYNC in config and config[CONF_IDF_SEND_ASYNC]:
         cg.add_define("USE_MQTT_IDF_ENQUEUE")
     elif CORE.is_esp32:
-        # The main loop makes the writes, so a stalled link gives up well before the old 10 s
+        # The main loop makes the writes, so a stalled link must give up within the raised watchdog
         cg.add_define("USE_MQTT_SYNC_NETWORK_TIMEOUT_MS", SYNC_NETWORK_TIMEOUT_MS)
     # end esp-idf
 
