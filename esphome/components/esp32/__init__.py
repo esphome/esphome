@@ -1005,6 +1005,7 @@ def raise_task_wdt_timeout_ms(min_ms: int) -> None:
     For a component that can block the main loop for a known worst case. Call it during final
     validation, so code generation sees the raised value. A watchdog that is off, already long enough
     or set through sdkconfig_options is left as it is; check effective_task_wdt_timeout_ms() after.
+    A final validator that ran earlier may have read the old value, so only to_code sees the result.
     """
     data = CORE.data[KEY_ESP32]
     current_ms = data[KEY_TASK_WDT_TIMEOUT_MS]
