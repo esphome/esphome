@@ -2,6 +2,9 @@
 
 #include "esphome/core/component.h"
 #include "esphome/components/uart/uart.h"
+#ifdef USE_VBUS_TX
+#include "vbus_tx.h"
+#endif
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 
@@ -42,7 +45,26 @@ class VBus final : public uart::UARTDevice, public Component {
   void dump_config() override;
   void loop() override;
 
+  bool can_request_bus() const {
+#ifdef USE_VBUS_TX
+    return this->transmitter_ != nullptr && this->transmitter_->can_request_bus();
+#else
+    return false;
+#endif
+  }
+
   SLOT_LIST(VBusListener, listeners_, register_listener, VBUS_LISTENER_COUNT)
+#ifdef USE_VBUS_TX
+  void set_transmitter(VBusTransmitter *transmitter) { this->transmitter_ = transmitter; }
+#ifdef USE_VBUS_SEND_ACTION
+  bool request_datagram(uint16_t command, uint16_t value_id, uint32_t value, bool expect_reply = true,
+                        std::optional<uint16_t> destination = {}, DatagramResponseHandler response = nullptr,
+                        DatagramErrorHandler error = nullptr) {
+    return this->transmitter_ != nullptr &&
+           this->transmitter_->request_datagram(command, value_id, value, expect_reply, destination, response, error);
+  }
+#endif
+#endif
 #ifdef USE_VBUS_DATAGRAM
   template<typename F> void add_on_datagram_callback(F &&callback) {
     this->datagram_callback_.add(std::forward<F>(callback));
@@ -54,6 +76,12 @@ class VBus final : public uart::UARTDevice, public Component {
   // so a byte with bit 7 set that is not the sync byte always aborts the telegram in progress.
   enum class ParseState : uint8_t { PARSE_STATE_IDLE, PARSE_STATE_HEADER, PARSE_STATE_FRAMES };
 
+#ifdef USE_VBUS_TX
+  friend class VBusTransmitter;
+  // No telegram is being parsed.
+  bool rx_idle_() const { return this->state_ == ParseState::PARSE_STATE_IDLE; }
+  VBusTransmitter *transmitter_{nullptr};
+#endif
   uint32_t last_rx_ms_{0};
   std::vector<uint8_t> buffer_;
 #ifdef USE_VBUS_DATAGRAM
