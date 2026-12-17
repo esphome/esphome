@@ -9,8 +9,13 @@ from pathlib import Path
 from esphome.core import CORE
 
 
+def get_build_dir() -> Path:
+    return CORE.relative_build_path(".west_build")
+
+
 def _app_build_dir() -> Path:
-    return CORE.relative_build_path(".west_build", "zephyr")
+    """Sysbuild builds the app in its own zephyr/ folder."""
+    return get_build_dir() / "zephyr"
 
 
 def _cmake_tool(key: str) -> Path:

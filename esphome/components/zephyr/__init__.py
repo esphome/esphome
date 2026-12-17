@@ -672,32 +672,20 @@ def run_compile(args: Namespace, config: ConfigType) -> bool:
         generate_cmake_lists,
         west_build_command,
     )
-    from .framework import (
-        build_workspace,
-        check_and_install,
-        get_build_env,
-        get_build_paths,
-        install_toolchain,
-    )
-    from .toolchain import get_idedata
+    from .framework import get_build_env, install_workspace_and_toolchain
+    from .toolchain import get_build_dir, get_idedata
 
-    variant = zephyr_variant()
-    manifest, version = build_workspace()
-    # Again, for projects components asked for after code generation
-    check_and_install(manifest, version, zephyr_additional_framework_projects())
-    python_executable, framework_path = get_build_paths(manifest, version)
+    # Again: components may ask for more projects after code generation
+    python_executable, framework_path, sdk_path = install_workspace_and_toolchain()
     env = get_build_env(
-        python_executable,
-        framework_path,
-        install_toolchain(framework_path, variant.toolchain),
-        resolve_ccache_path(),
+        python_executable, framework_path, sdk_path, resolve_ccache_path()
     )
 
-    build_dir = CORE.relative_build_path(".west_build")
+    build_dir = get_build_dir()
     clean_changed_build(build_dir, generate_cmake_lists("Zephyr", False))
     west_cmd = west_build_command(
         python_executable,
-        zephyr_data()["board"],
+        zephyr_data()[KEY_BOARD],
         build_dir,
         CORE.relative_build_path("zephyr"),
         # Off by default on mainline; the image paths assume its layout
