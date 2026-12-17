@@ -55,10 +55,10 @@ class VBusTransmitter final : public Component {
   bool has_time(uint32_t grant_id, uint32_t duration) const;
   bool ready_to_send(uint32_t grant_id) { return grant_id == this->grant_id_ && this->has_bus() && this->can_send_(); }
   bool send_datagram(uint32_t grant_id, uint16_t command, uint16_t value_id, uint32_t value, bool expect_reply = true);
-  void release_bus(uint32_t grant_id);
+  void release_bus(uint32_t grant_id, bool timed_out = false);
   void cancel_bus() {
     // Suspending polling deliberately discards the reply.
-    this->awaiting_reply_ = false;
+    this->reply_state_ = ReplyState::NONE;
     this->stop_();
   }
 
@@ -122,7 +122,9 @@ class VBusTransmitter final : public Component {
   bool release_echo_expected_{false};  // The previous release may echo during the next request.
   bool sent_{false};
   bool release_pending_{false};
-  bool awaiting_reply_{false};
+  // An expired transaction still needs to drain a possible reply before releasing the bus.
+  enum class ReplyState : uint8_t { NONE, PENDING, TIMED_OUT };
+  ReplyState reply_state_{ReplyState::NONE};
   bool stopped_{false};
 };
 
