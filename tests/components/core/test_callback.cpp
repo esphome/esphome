@@ -281,6 +281,10 @@ TEST(CallbackManager, NonTrivialArgumentIsCopiedOncePerListener) {
   expect_one_copy_per_listener<CallbackManager<void(CopyCounter)>>();
 }
 
+TEST(StaticCallbackManager, NonTrivialArgumentIsCopiedOncePerListener) {
+  expect_one_copy_per_listener<StaticCallbackManager<1, void(CopyCounter)>>();
+}
+
 // A copy from a mutable source marks that source, so a listener only sees a clean value if it was
 // copied from a const one. Listeners take a mutable reference for the same clang-tidy reason as above.
 struct SourceMarker {
@@ -308,6 +312,10 @@ TEST(LazyCallbackManager, EveryListenerCopiesFromConstSource) {
 
 TEST(CallbackManager, EveryListenerCopiesFromConstSource) {
   expect_every_listener_copies_from_const_source<CallbackManager<void(SourceMarker)>>();
+}
+
+TEST(StaticCallbackManager, EveryListenerCopiesFromConstSource) {
+  expect_every_listener_copies_from_const_source<StaticCallbackManager<2, void(SourceMarker)>>();
 }
 
 TEST(StaticCallbackManager, PrebuiltInstanceSlotIsCalledWithItsInstance) {

@@ -2361,14 +2361,14 @@ template<size_t N, typename... Ts> class StaticCallbackManager<N, void(Ts...)> {
   void add(InstanceCallback<void(Ts...)> cb) { this->add_(cb); }
 
   /// Call all callbacks in this manager.
-  void call(Ts... args) {
+  void call(const Ts &...args) {
     for (auto &cb : this->callbacks_)
       cb.invoke(args...);
   }
   size_t size() const { return this->callbacks_.size(); }
 
   /// Call all callbacks in this manager.
-  void operator()(Ts... args) { call(args...); }
+  void operator()(const Ts &...args) { this->call(args...); }
 
  protected:
   /// Non-template core to avoid code duplication per lambda type.
