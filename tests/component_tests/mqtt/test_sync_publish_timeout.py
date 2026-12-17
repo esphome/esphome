@@ -1,4 +1,4 @@
-"""Tests for the network timeout and task watchdog of the synchronous ESP32 publish."""
+"""Tests for the task watchdog of the synchronous ESP32 publish."""
 
 from collections.abc import Callable
 from pathlib import Path
@@ -29,18 +29,20 @@ mqtt:
 
 
 @pytest.mark.parametrize(
-    ("watchdog", "sdkconfig_wdt", "loop", "send_async", "timeout", "wdt_s", "warns"),
+    ("watchdog", "sdkconfig_wdt", "loop", "send_async", "wdt_s", "warns"),
     [
-        # One stalled call is 17 s; with the 16 ms loop it can start a feed interval late
-        ("5s", None, None, "false", "5000", 22, False),
-        ("30s", None, None, "false", "5000", 30, False),
+        # One stalled call is 32 s; with the 16 ms loop it can start a feed interval late
+        ("5s", None, None, "false", 41, False),
+        ("30s", None, None, "false", 41, False),
+        ("50s", None, None, "false", 50, False),
         # A long loop interval sleeps up to two more feed intervals before the next feed
-        ("5s", None, "20s", "false", "5000", 43, False),
-        ("30s", None, "20s", "false", "5000", 43, False),
-        ("0s", None, None, "false", "5000", None, False),
-        ("5s", None, None, "true", None, 5, False),
+        ("5s", None, "10s", "false", 53, False),
+        # Past 16 s even the 60 s maximum is too short
+        ("5s", None, "20s", "false", 60, True),
+        ("0s", None, None, "false", None, False),
+        ("5s", None, None, "true", 5, False),
         # A timeout set through sdkconfig_options is kept, with a warning
-        ("5s", "10", None, "false", "5000", "10", True),
+        ("5s", "10", None, "false", "10", True),
     ],
 )
 def test_sync_publish_task_wdt(
@@ -51,7 +53,6 @@ def test_sync_publish_task_wdt(
     sdkconfig_wdt: str | None,
     loop: str | None,
     send_async: str,
-    timeout: str | None,
     wdt_s: int | str | None,
     warns: bool,
 ) -> None:
@@ -71,8 +72,6 @@ def test_sync_publish_task_wdt(
         )
     )
     generate_main(path)
-    defines = {d.name: str(d.value) for d in CORE.defines}
-    assert defines.get("USE_MQTT_SYNC_NETWORK_TIMEOUT_MS") == timeout
     wdt = CORE.data[KEY_ESP32][KEY_SDKCONFIG_OPTIONS].get(
         "CONFIG_ESP_TASK_WDT_TIMEOUT_S"
     )
