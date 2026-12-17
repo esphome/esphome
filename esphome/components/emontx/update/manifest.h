@@ -19,7 +19,11 @@ struct ManifestOffer {
   std::array<uint8_t, 32> sha256;  // ota.sha256
 };
 
-/// False, leaving `offer` untouched, unless version, ota.path and a 64 hex character ota.sha256 are present.
+/// False, leaving `out` untouched, unless `hex` is exactly 64 hexadecimal characters.
+bool parse_sha256(const char *hex, size_t len, std::array<uint8_t, 32> &out);
+
+/// False, leaving `offer` untouched, unless a non-empty version, ota.path and a 64 hex character ota.sha256 are
+/// present.
 bool parse_manifest(const uint8_t *data, size_t len, ManifestOffer &offer);
 
 /// AVAILABLE when `latest` is not empty, `current` is not empty and they differ; else NO_UPDATE.

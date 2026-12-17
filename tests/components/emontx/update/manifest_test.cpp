@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <array>
 #include <string>
 
 #include "esphome/components/emontx/update/manifest.h"
@@ -62,7 +63,51 @@ TEST(EmonTxManifest, RejectedManifestLeavesOfferUntouched) {
   EXPECT_FALSE(parse(replaced(VALID, "638645", "63864z"), offer));        // bad hex
   EXPECT_FALSE(parse(replaced(VALID, "7c7206\"", "7c720600\""), offer));  // checksum too long
   EXPECT_FALSE(parse(NO_VERSION, offer));
+  EXPECT_FALSE(parse(replaced(VALID, "\"version\":\"v1.2.0\"", "\"version\":\"\""), offer));   // empty version
+  EXPECT_FALSE(parse(replaced(VALID, "\"path\":", "\"paths\":"), offer));                      // no ota.path
+  EXPECT_FALSE(parse(R"({"name":"emon32 firmware","version":"v1.2.0","builds":[]})", offer));  // no builds
   EXPECT_EQ(offer.version, "v1.1.1");
+}
+
+TEST(EmonTxManifest, Samd21BuildIsUsedAfterAnotherChip) {
+  const std::string esp32_first =
+      replaced(VALID, "[{",
+               R"([{"chipFamily":"ESP32","ota":{"path":"https://example.com/esp32.bin","sha256":")"
+               R"(0000000000000000000000000000000000000000000000000000000000000000"}},{)");
+  ManifestOffer offer;
+  ASSERT_TRUE(parse(esp32_first, offer));
+  EXPECT_EQ(offer.firmware_url,
+            "https://github.com/openenergymonitor/emon32-fw/releases/download/v1.2.0/emon32-v1.2.0-062c777.bin");
+  EXPECT_EQ(offer.sha256[0], 0x63);
+}
+
+TEST(EmonTxManifest, NameAbsentAndSummaryPresent) {
+  std::string manifest = replaced(VALID, "\"name\":\"emon32 firmware\",", "");
+  manifest = replaced(manifest, "\"size\":62616,", "\"size\":62616,\"summary\":\"Fixes the pulse count\",");
+  ManifestOffer offer;
+  ASSERT_TRUE(parse(manifest, offer));
+  EXPECT_EQ(offer.title, "");
+  EXPECT_EQ(offer.summary, "Fixes the pulse count");
+}
+
+TEST(EmonTxManifest, ParseSha256) {
+  const std::string valid = "638645862096fecf6817738cbb0c694559fcc2506a833845a7a1921c267c7206";
+  std::array<uint8_t, 32> out;
+  ASSERT_TRUE(parse_sha256(valid.data(), valid.size(), out));
+  EXPECT_EQ(out[0], 0x63);
+  EXPECT_EQ(out[31], 0x06);
+
+  std::array<uint8_t, 32> untouched;
+  untouched.fill(0xAA);
+  out = untouched;
+  const std::string short_hex = valid.substr(0, 62);
+  const std::string long_hex = valid + "00";
+  const std::string bad_hex = replaced(valid, "638645", "63864z");
+  EXPECT_FALSE(parse_sha256(short_hex.data(), short_hex.size(), out));
+  EXPECT_FALSE(parse_sha256(long_hex.data(), long_hex.size(), out));
+  EXPECT_FALSE(parse_sha256(bad_hex.data(), bad_hex.size(), out));
+  EXPECT_FALSE(parse_sha256("", 0, out));
+  EXPECT_EQ(out, untouched);
 }
 
 TEST(EmonTxManifest, OfferState) {

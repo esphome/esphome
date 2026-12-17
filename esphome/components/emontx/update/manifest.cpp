@@ -1,13 +1,25 @@
 #include "manifest.h"
 
+#include <cstring>
+
 #include "esphome/components/json/json_util.h"
 #include "esphome/core/helpers.h"
 
 namespace esphome::emontx {
 
+bool parse_sha256(const char *hex, size_t len, std::array<uint8_t, 32> &out) {
+  std::array<uint8_t, 32> parsed;
+  if (len != 2 * parsed.size() || parse_hex(hex, len, parsed.data(), parsed.size()) != len) {
+    return false;
+  }
+  out = parsed;
+  return true;
+}
+
 bool parse_manifest(const uint8_t *data, size_t len, ManifestOffer &offer) {
   return json::parse_json(data, len, [&offer](JsonObject root) -> bool {
-    if (!root["version"].is<const char *>() || !root["builds"].is<JsonArray>()) {
+    const char *version = root["version"];
+    if (version == nullptr || *version == '\0' || !root["builds"].is<JsonArray>()) {
       return false;
     }
     JsonArray builds = root["builds"];
@@ -20,12 +32,12 @@ bool parse_manifest(const uint8_t *data, size_t len, ManifestOffer &offer) {
         return false;
       }
       std::array<uint8_t, 32> sha256;
-      const std::string sha256_hex = ota["sha256"].as<std::string>();
-      if (sha256_hex.size() != 2 * sha256.size() || !parse_hex(sha256_hex, sha256.data(), sha256.size())) {
+      const char *sha256_hex = ota["sha256"];
+      if (!parse_sha256(sha256_hex, strlen(sha256_hex), sha256)) {
         return false;
       }
       offer.title = root["name"] | "";
-      offer.version = root["version"].as<std::string>();
+      offer.version = version;
       offer.firmware_url = ota["path"].as<std::string>();
       offer.release_url = ota["release_url"] | "";
       offer.summary = ota["summary"] | "";
