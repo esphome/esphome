@@ -83,6 +83,7 @@ from .const import (
     KEY_FULL_CERT_BUNDLE,
     KEY_IDF_EXTRA_TARGETS,
     KEY_IDF_VERSION,
+    KEY_LWIP_TCPIP_CORE_LOCKING,
     KEY_MBEDTLS_SDKCONFIG,
     KEY_NETWORK_SDKCONFIG,
     KEY_PATH,
@@ -705,7 +706,7 @@ def set_core_data(config):
             "Consider using 360MHz instead. See https://github.com/esphome/esphome/issues/13425"
         )
 
-    CORE.data[KEY_ESP32] = {}
+    core_key_esp32 = CORE.data[KEY_ESP32] = {}
     CORE.data[KEY_CORE][KEY_TARGET_PLATFORM] = PLATFORM_ESP32
     conf = config[CONF_FRAMEWORK]
     if conf[CONF_TYPE] == FRAMEWORK_ESP_IDF:
@@ -717,17 +718,17 @@ def set_core_data(config):
                 f"ESPHome does not support using the Arduino framework for the {variant}. Please use the ESP-IDF framework instead.",
                 path=[CONF_FRAMEWORK, CONF_TYPE],
             )
-    CORE.data[KEY_ESP32][KEY_SDKCONFIG_OPTIONS] = {}
-    CORE.data[KEY_ESP32][KEY_COMPONENTS] = {}
+    core_key_esp32[KEY_SDKCONFIG_OPTIONS] = {}
+    core_key_esp32[KEY_COMPONENTS] = {}
     # Initialize with default exclusions - components can call include_builtin_idf_component()
     # to re-enable any they need
     excluded = set(DEFAULT_EXCLUDED_IDF_COMPONENTS)
     # Add Arduino-specific managed component exclusions when using Arduino framework
     if conf[CONF_TYPE] == FRAMEWORK_ARDUINO:
         excluded.update(ARDUINO_EXCLUDED_IDF_COMPONENTS)
-    CORE.data[KEY_ESP32][KEY_EXCLUDE_COMPONENTS] = excluded
+    core_key_esp32[KEY_EXCLUDE_COMPONENTS] = excluded
     # Initialize Arduino library tracking - cg.add_library() auto-enables libraries
-    CORE.data[KEY_ESP32][KEY_ARDUINO_LIBRARIES] = set()
+    core_key_esp32[KEY_ARDUINO_LIBRARIES] = set()
     framework_ver = cv.Version.parse(config[CONF_FRAMEWORK][CONF_VERSION])
     CORE.data[KEY_CORE][KEY_FRAMEWORK_VERSION] = framework_ver
 
@@ -749,23 +750,29 @@ def set_core_data(config):
             path=[CONF_FRAMEWORK, CONF_VERSION],
         )
 
-    CORE.data[KEY_ESP32][KEY_IDF_VERSION] = idf_ver
+    core_key_esp32[KEY_IDF_VERSION] = idf_ver
     # Kept here so components can read it before to_code applies sdkconfig_options
-    CORE.data[KEY_ESP32][KEY_LIBC_NEWLIB] = (
-        conf[CONF_SDKCONFIG_OPTIONS].get("CONFIG_LIBC_NEWLIB", "").lower() == "y"
+    core_key_esp32[KEY_LIBC_NEWLIB] = (
+        _sdkconfig_bool(conf[CONF_SDKCONFIG_OPTIONS], "CONFIG_LIBC_NEWLIB") is True
     )
-    CORE.data[KEY_ESP32][KEY_BOARD] = config[CONF_BOARD]
-    CORE.data[KEY_ESP32][KEY_FLASH_SIZE] = config[CONF_FLASH_SIZE]
-    CORE.data[KEY_ESP32][KEY_VARIANT] = variant
-    CORE.data[KEY_ESP32][KEY_EXTRA_BUILD_FILES] = {}
-    CORE.data[KEY_ESP32][KEY_SRC_CMAKE] = []
-    CORE.data[KEY_ESP32][KEY_IDF_EXTRA_TARGETS] = set()
-    CORE.data[KEY_ESP32][KEY_TASK_WDT_TIMEOUT_MS] = _effective_task_wdt_timeout_ms(
-        config
+    core_key_esp32[KEY_BOARD] = config[CONF_BOARD]
+    core_key_esp32[KEY_FLASH_SIZE] = config[CONF_FLASH_SIZE]
+    core_key_esp32[KEY_VARIANT] = variant
+    core_key_esp32[KEY_EXTRA_BUILD_FILES] = {}
+    core_key_esp32[KEY_SRC_CMAKE] = []
+    core_key_esp32[KEY_IDF_EXTRA_TARGETS] = set()
+    core_key_esp32[KEY_TASK_WDT_TIMEOUT_MS] = _effective_task_wdt_timeout_ms(config)
+    advanced = conf[CONF_ADVANCED]
+    core_key_esp32[KEY_EXECUTE_FROM_PSRAM] = advanced[CONF_EXECUTE_FROM_PSRAM]
+    # A user sdkconfig_options value wins over the advanced option, as in to_code
+    core_locking = _sdkconfig_bool(
+        conf[CONF_SDKCONFIG_OPTIONS], "CONFIG_LWIP_TCPIP_CORE_LOCKING"
     )
-    CORE.data[KEY_ESP32][KEY_EXECUTE_FROM_PSRAM] = conf[CONF_ADVANCED][
-        CONF_EXECUTE_FROM_PSRAM
-    ]
+    core_key_esp32[KEY_LWIP_TCPIP_CORE_LOCKING] = (
+        advanced[CONF_ENABLE_LWIP_TCPIP_CORE_LOCKING]
+        if core_locking is None
+        else core_locking
+    )
 
     return config
 
@@ -961,13 +968,29 @@ def execute_from_psram() -> bool:
     return CORE.data[KEY_ESP32][KEY_EXECUTE_FROM_PSRAM]
 
 
+def lwip_tcpip_core_locking_enabled() -> bool:
+    """Return whether the firmware is built with CONFIG_LWIP_TCPIP_CORE_LOCKING.
+
+    That is enable_lwip_tcpip_core_locking, unless sdkconfig_options sets the option itself.
+
+    Recorded while the esp32 config is validated, so final validation and code generation can use it.
+    """
+    return CORE.data[KEY_ESP32][KEY_LWIP_TCPIP_CORE_LOCKING]
+
+
 def user_sdkconfig_bool(name: str) -> bool | None:
     """Return a bool option from the user's sdkconfig_options: True for ``y``, False for ``n``, in any case.
 
     None when it is unset or not ``y``/``n``, so callers keep the Kconfig default.
     For final validation only, as it reads the full config.
     """
-    options = fv.full_config.get()[DOMAIN][CONF_FRAMEWORK][CONF_SDKCONFIG_OPTIONS]
+    return _sdkconfig_bool(
+        fv.full_config.get()[DOMAIN][CONF_FRAMEWORK][CONF_SDKCONFIG_OPTIONS], name
+    )
+
+
+def _sdkconfig_bool(options: dict[str, str], name: str) -> bool | None:
+    """Return True for ``y``, False for ``n`` in any case, None otherwise."""
     return {"y": True, "n": False}.get(options.get(name, "").lower())
 
 
