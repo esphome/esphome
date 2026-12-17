@@ -421,30 +421,27 @@ def _final_validate(config: ConfigType) -> None:
             "one pairing code method can be offered",
             path=[CONF_STATIC_PAIRING_CODE],
         )
-    if CONF_UNPAIRED_ACCESS in config:
-        if not config[CONF_UNPAIRED_ACCESS] and not _has_pairing_method(config):
-            _LOGGER.warning(
-                "'%s' is off but there is no pairing code (%s or a dynamic pairing code), so "
-                "a new server can only pair through the native API when it uses an "
-                "encryption key",
-                CONF_UNPAIRED_ACCESS,
-                CONF_STATIC_PAIRING_CODE,
-            )
-    elif (
-        CONF_UNPAIRED_ACCESS not in _get_data().switch_types
-        and not default_unpaired_access(config)
+    # An unpaired access switch drives the setting and warns on its own
+    explicit = CONF_UNPAIRED_ACCESS in config
+    unpaired_access = config.get(CONF_UNPAIRED_ACCESS, default_unpaired_access(config))
+    if (
+        not unpaired_access
+        and CONF_UNPAIRED_ACCESS not in _get_data().switch_types
         and not _has_pairing_method(config)
     ):
         _LOGGER.warning(
-            "'%s' is off by default with a '%s', so unpaired servers cannot start it, and "
-            "there is no pairing code (%s or a dynamic pairing code), so a new server can "
-            "only pair through the native API when it uses an encryption key. Add a pairing "
-            "code, or set '%s: true' to let any server on the network use the device "
-            "without pairing",
+            "'%s' is off and there is no pairing code (%s or a dynamic pairing code), so a "
+            "new server can only pair through the native API when it uses an encryption "
+            "key%s",
             CONF_UNPAIRED_ACCESS,
-            CONF_SOURCE,
             CONF_STATIC_PAIRING_CODE,
-            CONF_UNPAIRED_ACCESS,
+            ""
+            if explicit
+            else (
+                f". It is off by default with a '{CONF_SOURCE}'; add a pairing code, or set "
+                f"'{CONF_UNPAIRED_ACCESS}: true' to let any server on the network use the "
+                "device without pairing"
+            ),
         )
     _final_validate_source(config)
 

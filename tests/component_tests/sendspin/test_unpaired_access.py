@@ -63,6 +63,8 @@ def test_off_without_pairing_method_warns(
         HUB_FINAL_VALIDATE_SCHEMA(config)
 
     assert NO_PAIRING_WARNING in caplog.text
+    # The source default hint is only for an unset key
+    assert "off by default" not in caplog.text
 
 
 @pytest.mark.parametrize("method", ["static_pairing_code", "pairing_code"])
