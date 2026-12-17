@@ -211,8 +211,8 @@ class ESP32Camera final : public camera::Camera {
   }
   /// Run one autofocus cycle (OV5640 only); false when the sensor has no autofocus.
   bool trigger_focus();
-  /// True when the sensor has autofocus and it started; meant for lambdas.
-  bool supports_autofocus() const { return this->af_ready_; }
+  /// True when the sensor has autofocus and loading it has not failed; meant for lambdas.
+  bool supports_autofocus() const { return this->af_supported_; }
 #endif  // USE_ESP32_CAMERA_AUTOFOCUS
 
   /* public API (derivated) */
@@ -269,6 +269,8 @@ class ESP32Camera final : public camera::Camera {
   void restart_driver_step_();
 #ifdef USE_ESP32_CAMERA_AUTOFOCUS
   void init_autofocus_();
+  /// Upload the autofocus firmware, which blocks for a few seconds.
+  bool load_autofocus_();
 #endif
 #ifdef USE_ESP32_CAMERA_CAPTURE
   void cancel_capture_();
@@ -317,10 +319,12 @@ class ESP32Camera final : public camera::Camera {
   uint32_t idle_update_interval_{15000};
 
 #ifdef USE_ESP32_CAMERA_AUTOFOCUS
-  ESP32AutofocusMode af_mode_{ESP32_AF_MODE_AUTO};
+  // Manual unless an autofocus: block says otherwise, so a trigger_focus action alone starts nothing at boot
+  ESP32AutofocusMode af_mode_{ESP32_AF_MODE_MANUAL};
   uint32_t af_timeout_ms_{2000};
-  // The sensor loses the autofocus firmware whenever the driver starts, init_autofocus_() loads it again
-  bool af_ready_{false};
+  bool af_supported_{false};
+  // The sensor loses the autofocus firmware whenever the driver starts
+  bool af_loaded_{false};
 #endif
   esp_err_t init_error_{ESP_OK};
   bool driver_restart_pending_{false};

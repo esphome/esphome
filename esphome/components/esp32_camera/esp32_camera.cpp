@@ -189,7 +189,7 @@ void ESP32Camera::dump_config() {
   // ESP_LOGCONFIG(TAG, "  DCW: %u", st.dcw);
   ESP_LOGCONFIG(TAG, "  Test Pattern: %s", YESNO(st.colorbar));
 #ifdef USE_ESP32_CAMERA_AUTOFOCUS
-  ESP_LOGCONFIG(TAG, "  Autofocus: %s (%s)", this->af_ready_ ? "ready" : "not available",
+  ESP_LOGCONFIG(TAG, "  Autofocus: %s (%s)", this->af_supported_ ? "available" : "not available",
                 this->af_mode_ == ESP32_AF_MODE_MANUAL ? "manual" : "auto");
 #endif
 #ifdef USE_ESP32_CAMERA_WINDOW
@@ -573,12 +573,19 @@ bool ESP32Camera::start_driver_(bool restart) {
 }
 #ifdef USE_ESP32_CAMERA_AUTOFOCUS
 void ESP32Camera::init_autofocus_() {
-  this->af_ready_ = false;
-  sensor_t *s = esp_camera_sensor_get();
-  if (!esp_camera_af_is_supported(s)) {
+  // The sensor lost the firmware with the driver restart
+  this->af_loaded_ = false;
+  this->af_supported_ = esp_camera_af_is_supported(esp_camera_sensor_get());
+  if (!this->af_supported_) {
     ESP_LOGW(TAG, "Sensor has no autofocus");
     return;
   }
+  // Loading blocks for seconds, so manual mode leaves it to the first trigger_focus()
+  if (this->af_mode_ == ESP32_AF_MODE_AUTO)
+    this->load_autofocus_();
+}
+bool ESP32Camera::load_autofocus_() {
+  sensor_t *s = esp_camera_sensor_get();
   // Loading the firmware and starting the continuous focus both block, so they are separate steps with
   // the watchdog fed in between
   App.feed_wdt();
@@ -593,12 +600,16 @@ void ESP32Camera::init_autofocus_() {
   }
   if (err != ESP_OK) {
     ESP_LOGW(TAG, "Autofocus init failed: %s", esp_err_to_name(err));
-    return;
+    this->af_supported_ = false;  // until the driver restarts
+    return false;
   }
-  this->af_ready_ = true;
+  this->af_loaded_ = true;
+  return true;
 }
 bool ESP32Camera::trigger_focus() {
-  if (!this->af_ready_ || this->driver_restart_pending_)
+  if (!this->af_supported_ || this->driver_restart_pending_)
+    return false;
+  if (!this->af_loaded_ && !this->load_autofocus_())
     return false;
   // The driver waits up to 2 s twice for the sensor to acknowledge
   App.feed_wdt();
