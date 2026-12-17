@@ -838,7 +838,7 @@ def _sync_call_task_wdt_ms() -> int | None:
     so a call can start that long after the last feed (loop_wdt_limits_ms).
     """
     loop_ms = get_loop_interval().total_milliseconds
-    for wdt_s in range(1, 61):
+    for wdt_s in range(1, _TASK_WDT_MAX_MS // 1000 + 1):
         feed_ms = wdt_s * 1000 // 5
         if wdt_s * 1000 - feed_ms - min(loop_ms, 2 * feed_ms) >= SYNC_CALL_BLOCK_MS:
             return wdt_s * 1000
