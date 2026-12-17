@@ -579,6 +579,16 @@ TEST_F(HttpRequestUpdateClientCheckTest, NoDownloadAfterTheLastClientLeft) {
   EXPECT_EQ(this->http_.fetches, 1);
 }
 
+// A requested check handed to a checker that leaves still downloads, unlike a poll
+TEST_F(HttpRequestUpdateClientCheckTest, RequestedCheckDownloadsAfterTheCheckerLeft) {
+  this->connect_();
+  this->update_.check();
+  EXPECT_TRUE(client_check_pending(this->update_));
+  api::testing::APITestPeer::remove(*this->server_, 0);
+  client_check_timed_out(this->update_);
+  EXPECT_EQ(this->http_.fetches, 1);
+}
+
 // A client that cannot check is the first to show the result: its connect starts the device's own check, unless the
 // boot wait is still running, which downloads at its last attempt
 TEST_F(HttpRequestUpdateClientCheckTest, PlainClientConnectStartsTheCheck) {
@@ -646,7 +656,6 @@ TEST_F(HttpRequestUpdateClientCheckTest, AnswerApplied) {
   const auto &info = this->update_.update_info;
   EXPECT_EQ(info.latest_version, "2099.1.0");
   EXPECT_EQ(info.title, "Firmware");
-  // Resolved as the device's own download does; only shown, as an install fetches the manifest on the device
   EXPECT_EQ(info.firmware_url, "http://example.invalid/firmware/fw.bin");
   EXPECT_TRUE(info.md5.empty());
   EXPECT_EQ(info.release_url, "https://example.invalid/release");

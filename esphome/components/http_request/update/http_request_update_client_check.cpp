@@ -42,7 +42,7 @@ void HttpRequestUpdate::begin_client_check(uint8_t asked) {
     if (this->state_ == update::UPDATE_STATE_UNKNOWN) {
 #ifndef USE_UPDATE_SUMMARY  // with other readers the polls download on their own
       if (this->initial_check_remaining_ == 0)
-        this->check();
+        this->check_(false);
 #endif
     } else if (this->update_info_.summary.empty()) {
       this->ask_checker_(ClientCheck::CLIENT_CHECK_NOTES_ONLY, 0);
@@ -100,8 +100,9 @@ void HttpRequestUpdate::client_check_timed_out_() {
     asked = 0;
   }
   if (check == ClientCheck::CLIENT_CHECK_FAILED || !this->ask_checker_(ClientCheck::CLIENT_CHECK_FULL, asked)) {
+    const bool requested = this->client_check_requested_;
     this->end_client_check_();
-    if (this->own_check_wanted_())
+    if (requested || this->own_check_wanted_())
       this->fetch_();
   }
 }

@@ -70,7 +70,12 @@ static void finish_info(update::UpdateInfo &info, const char *source_url) {
     }
     info.firmware_url.insert(0, source_url, prefix_len);
   }
-  set_current_version(info);
+  // This build's version, for comparing with the manifest's
+#ifdef ESPHOME_PROJECT_VERSION
+  info.current_version = ESPHOME_PROJECT_VERSION;
+#else
+  info.current_version = ESPHOME_VERSION;
+#endif
 }
 
 void HttpRequestUpdate::setup() {
@@ -199,6 +204,7 @@ void HttpRequestUpdate::check_(bool requested) {
   }
 #ifdef USE_UPDATE_CLIENT_CHECK
   // A poll with no client to show the result downloads nothing; a requested check (update.check) always gets one
+  this->client_check_requested_ = requested;
   if (this->ask_checker_(ClientCheck::CLIENT_CHECK_FULL, 0) || (!requested && !this->own_check_wanted_()))
     return;
 #endif
@@ -438,8 +444,7 @@ void HttpRequestUpdate::on_client_check(const update::ClientCheckResult &result)
   auto &info = this->update_info_;
   info.latest_version.assign(result.latest_version.c_str(), result.latest_version.size());
   info.title.assign(result.title.c_str(), result.title.size());
-  // Only shown, as automations read it to see which manifest arrived: an install fetches the manifest on the device
-  // and flashes from that
+  // Only shown: an install fetches the manifest on the device and flashes from that
   info.firmware_url.assign(result.firmware_path.c_str(), result.firmware_path.size());
   info.md5.clear();
   info.release_url.assign(result.release_url.c_str(), result.release_url.size());

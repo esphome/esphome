@@ -20,15 +20,6 @@ class HttpRequestUpdateTest;
 
 class HttpRequestUpdate;
 
-// This build's version, for comparing with the manifest's
-inline void set_current_version(update::UpdateInfo &info) {
-#ifdef ESPHOME_PROJECT_VERSION
-  info.current_version = ESPHOME_PROJECT_VERSION;
-#else
-  info.current_version = ESPHOME_VERSION;
-#endif
-}
-
 // One manifest check: handed from update() to the task and back to the main loop.
 struct TaskResult {
   HttpRequestUpdate *update{nullptr};
@@ -103,7 +94,6 @@ class HttpRequestUpdate final : public update::UpdateEntity,
 #endif
   void release_source_url_();
   void stop_initial_check_();
-  /// A check; requested is false for automatic polls, which with client checks need a client to show the result
   void check_(bool requested);
   /// One attempt of the initial check, every INITIAL_CHECK_INTERVAL_MS until the network is up; with client checks,
   /// attempts count only once it is up
@@ -147,6 +137,7 @@ class HttpRequestUpdate final : public update::UpdateEntity,
   void end_client_check_() {
     this->client_check_ = ClientCheck::CLIENT_CHECK_IDLE;
     this->client_check_restarted_ = false;
+    this->client_check_requested_ = false;
     this->client_check_retries_ = 0;
   }
 #endif
@@ -159,6 +150,7 @@ class HttpRequestUpdate final : public update::UpdateEntity,
   bool client_check_restarted_ : 1 {false};  // the order of checkers was restarted, which happens once per check
   uint8_t client_check_retries_ : 5 {0};     // sends retried to a checker whose send buffer was full
   bool client_check_unsent_ : 1 {false};     // that checker's send buffer was full; it is sent again shortly
+  bool client_check_requested_ : 1 {false};  // update.check, which downloads when no checker answers
   uint8_t client_check_moved_{0};            // APIServer::update_checkers_moved() when the check asked
   uint8_t client_check_request_{0};          // request_id of the latest request; an answer to another is ignored
 #endif
