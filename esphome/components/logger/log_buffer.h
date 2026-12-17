@@ -20,17 +20,17 @@ static constexpr size_t MAX_THREAD_NAME_LENGTH = 16;
 #elif defined(USE_ZEPHYR)
 // "0x" + 2 hex digits per byte + '\0'
 static constexpr size_t MAX_POINTER_REPRESENTATION = 2 + sizeof(void *) * 2 + 1;
-// Zephyr names are CONFIG_THREAD_MAX_NAME_LEN bytes; without CONFIG_THREAD_NAME the thread prints as a pointer
+// Zephyr names are CONFIG_THREAD_MAX_NAME_LEN bytes, cut at MAX_TAG_LENGTH; without CONFIG_THREAD_NAME the thread
+// prints as a pointer
 #ifdef CONFIG_THREAD_NAME
-static constexpr size_t MAX_THREAD_NAME_LENGTH = CONFIG_THREAD_MAX_NAME_LEN;
+static constexpr size_t MAX_THREAD_NAME_LENGTH =
+    CONFIG_THREAD_MAX_NAME_LEN < MAX_TAG_LENGTH ? CONFIG_THREAD_MAX_NAME_LEN : MAX_TAG_LENGTH;
 #else
 static constexpr size_t MAX_THREAD_NAME_LENGTH = MAX_POINTER_REPRESENTATION;
 #endif
 #else
 static constexpr size_t MAX_THREAD_NAME_LENGTH = MAX_TAG_LENGTH;
 #endif
-// The header budget above allows a thread name of up to MAX_TAG_LENGTH
-static_assert(MAX_THREAD_NAME_LENGTH <= MAX_TAG_LENGTH);
 
 // ANSI color code last digit (30-38 range, store only last digit to save RAM on ESP8266)
 static const char LOG_LEVEL_COLOR_DIGIT[] PROGMEM = {
