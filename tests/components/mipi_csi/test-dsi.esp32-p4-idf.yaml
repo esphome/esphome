@@ -1,0 +1,15 @@
+# Camera with a MIPI-DSI display: supported when the firmware runs from PSRAM, which then needs
+# neither the DSI nor the CSI interrupt to be cache safe
+packages:
+  i2c: !include ../../test_build_components/common/i2c/esp32-p4-idf.yaml
+  mipi_csi: !include common.yaml
+  ldo: !include common-ldo.yaml
+
+esp32:
+  framework:
+    advanced:
+      execute_from_psram: true
+
+display:
+  - platform: mipi_dsi
+    model: WAVESHARE-P4-NANO-10.1

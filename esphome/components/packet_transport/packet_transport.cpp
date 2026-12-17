@@ -3,6 +3,7 @@
 #include "esphome/core/helpers.h"
 #include "packet_transport.h"
 
+#include <algorithm>
 #include <ranges>
 
 #include "esphome/components/xxtea/xxtea.h"
@@ -171,13 +172,7 @@ class PacketDecoder {
     return true;
   }
 
-  bool decrypt(const uint32_t *key) const {
-    if (this->get_remaining_size() % 4 != 0) {
-      return false;
-    }
-    xxtea::decrypt((uint32_t *) (this->buffer_ + this->position_), this->get_remaining_size() / 4, key);
-    return true;
-  }
+  const uint8_t *remaining() const { return this->buffer_ + this->position_; }
 
  protected:
   const uint8_t *buffer_;
@@ -199,6 +194,17 @@ static void add(std::vector<uint8_t> &vec, const char *str) {
   }
 }
 
+bool PacketTransport::init_decrypt_buffer_() {
+  if (std::ranges::none_of(this->providers_, [](const auto &entry) { return !entry.second.encryption_key.empty(); }))
+    return true;
+  const uint16_t words = round4(this->get_max_receive_size()) / 4;
+  this->decrypt_buffer_ = RAMAllocator<uint32_t>().make_unique_array_for_overwrite(words);
+  if (this->decrypt_buffer_ == nullptr)
+    return false;
+  this->decrypt_words_ = words;
+  return true;
+}
+
 void PacketTransport::setup() {
   this->name_ = App.get_name().c_str();
   if (strlen(this->name_) > 255) {
@@ -207,14 +213,16 @@ void PacketTransport::setup() {
     return;
   }
   this->resend_ping_key_ = this->ping_pong_enable_;
+  if (!this->setup_check(this->init_decrypt_buffer_(), LOG_STR("Not enough memory for the decrypt buffer")))
+    return;
   this->pref_ = global_preferences->make_preference<uint32_t>(PREF_HASH, true);
   if (this->rolling_code_enable_) {
     // restore the upper 32 bits of the rolling code, increment and save.
     this->pref_.load(&this->rolling_code_[1]);
     this->rolling_code_[1]++;
-    this->pref_.save(&this->rolling_code_[1]);
     // must make sure it's saved immediately
-    global_preferences->sync();
+    if (this->pref_.save(&this->rolling_code_[1]))
+      this->pref_.sync();
     this->ping_key_ = random_uint32();
     ESP_LOGV(TAG, "Rolling code incremented, upper part now %u", (unsigned) this->rolling_code_[1]);
   }
@@ -418,6 +426,9 @@ static bool process_rolling_code(Provider &provider, PacketDecoder &decoder) {
  * Process a received packet
  */
 void PacketTransport::process_(std::span<const uint8_t> data) {
+  // In-tree transports skip registering after a failed setup(); external subclasses may not
+  if (this->is_failed())
+    return;
   auto ping_key_seen = !this->ping_pong_enable_;
   PacketDecoder decoder(data.data(), data.size());
   char namebuf[256]{};
@@ -481,7 +492,15 @@ void PacketTransport::process_(std::span<const uint8_t> data) {
     ping_key_seen = true;
 
   if (!provider.encryption_key.empty()) {
-    decoder.decrypt((const uint32_t *) provider.encryption_key.data());
+    if (len > this->decrypt_words_ * 4u) {
+      ESP_LOGW(TAG, "Bad payload length %zu", len);
+      return;
+    }
+    memcpy(this->decrypt_buffer_.get(), decoder.remaining(), len);
+    xxtea::decrypt(this->decrypt_buffer_.get(), len / 4, (const uint32_t *) provider.encryption_key.data());
+    // From here on data is the decrypted payload, so the unknown-key dump below shows plaintext
+    data = {reinterpret_cast<const uint8_t *>(this->decrypt_buffer_.get()), len};
+    decoder = PacketDecoder(data.data(), data.size());
   }
   if (decoder.get(byte) != DECODE_OK) {
     ESP_LOGV(TAG, "No key byte");
@@ -587,9 +606,9 @@ void PacketTransport::increment_code_() {
   if (this->rolling_code_enable_) {
     if (++this->rolling_code_[0] == 0) {
       this->rolling_code_[1]++;
-      this->pref_.save(&this->rolling_code_[1]);
       // must make sure it's saved immediately
-      global_preferences->sync();
+      if (this->pref_.save(&this->rolling_code_[1]))
+        this->pref_.sync();
     }
   }
 }

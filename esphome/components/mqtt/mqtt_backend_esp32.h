@@ -7,6 +7,7 @@
 #include <atomic>
 #include <string>
 #include <cstring>
+#include <utility>
 #include <mqtt_client.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
@@ -158,24 +159,10 @@ class MQTTBackendESP32 final : public MQTTBackend {
     this->host_ = host;
     this->port_ = port;
   }
-  void set_on_connect(std::function<on_connect_callback_t> &&callback) final {
-    this->on_connect_.add(std::move(callback));
-  }
-  void set_on_disconnect(std::function<on_disconnect_callback_t> &&callback) final {
-    this->on_disconnect_.add(std::move(callback));
-  }
-  void set_on_subscribe(std::function<on_subscribe_callback_t> &&callback) final {
-    this->on_subscribe_.add(std::move(callback));
-  }
-  void set_on_unsubscribe(std::function<on_unsubscribe_callback_t> &&callback) final {
-    this->on_unsubscribe_.add(std::move(callback));
-  }
-  void set_on_message(std::function<on_message_callback_t> &&callback) final {
-    this->on_message_.add(std::move(callback));
-  }
-  void set_on_publish(std::function<on_publish_user_callback_t> &&callback) final {
-    this->on_publish_.add(std::move(callback));
-  }
+  template<typename F> void set_on_connect(F &&callback) { this->on_connect_.add(std::forward<F>(callback)); }
+  template<typename F> void set_on_disconnect(F &&callback) { this->on_disconnect_.add(std::forward<F>(callback)); }
+  template<typename F> void set_on_subscribe(F &&callback) { this->on_subscribe_.add(std::forward<F>(callback)); }
+  template<typename F> void set_on_message(F &&callback) { this->on_message_.add(std::forward<F>(callback)); }
   bool connected() const final { return this->is_connected_; }
 
   void connect() final {
@@ -351,9 +338,7 @@ class MQTTBackendESP32 final : public MQTTBackend {
   CallbackManager<on_connect_callback_t> on_connect_;
   CallbackManager<on_disconnect_callback_t> on_disconnect_;
   CallbackManager<on_subscribe_callback_t> on_subscribe_;
-  CallbackManager<on_unsubscribe_callback_t> on_unsubscribe_;
   CallbackManager<on_message_callback_t> on_message_;
-  CallbackManager<on_publish_user_callback_t> on_publish_;
   std::string cached_topic_;
   // Set by the ESP-IDF MQTT task, which runs at a higher priority; publish_tracked() checks the last
   // confirmed id in case the confirmation beat its store. Packet ids are never 0.
@@ -371,8 +356,8 @@ class MQTTBackendESP32 final : public MQTTBackend {
   LockFreeQueue<Event, MQTT_EVENT_QUEUE_LENGTH> mqtt_event_queue_;
 
 #if defined(USE_MQTT_IDF_ENQUEUE)
-  uint32_t last_dropped_log_time_{0};
-  static constexpr uint32_t DROP_LOG_INTERVAL_MS = 10000;  // Log every 10 seconds
+  static constexpr uint32_t DROP_LOG_INTERVAL_MS = 10000;
+  RateLimiter<DROP_LOG_INTERVAL_MS> drop_log_;
 #endif
 };
 

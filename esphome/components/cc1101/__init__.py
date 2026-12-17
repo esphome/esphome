@@ -4,7 +4,7 @@ from esphome import automation, pins
 from esphome.automation import maybe_simple_id
 import esphome.codegen as cg
 from esphome.components import spi
-from esphome.components.const import CONF_CRC_ENABLE, CONF_ON_PACKET
+from esphome.components.const import CONF_CRC_ENABLE, CONF_ON_PACKET, CONF_PACKET_MODE
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_CHANNEL,
@@ -65,7 +65,6 @@ CONF_BS_POST_KI = "bs_post_ki"
 CONF_BS_POST_KP = "bs_post_kp"
 
 # Packet mode config keys
-CONF_PACKET_MODE = "packet_mode"
 CONF_PACKET_LENGTH = "packet_length"
 CONF_WHITENING = "whitening"
 CONF_GDO0_PIN = "gdo0_pin"
@@ -300,8 +299,7 @@ async def to_code(config):
 
     for opt in CONFIG_MAP:
         key = opt.schema
-        if key in config:
-            cg.add(getattr(var, f"set_{key}")(config[key]))
+        cg.add_optional(getattr(var, f"set_{key}"), config.get(key))
 
     await cg.add_pin(var.set_gdo0_pin, config.get(CONF_GDO0_PIN))
     if (packet_length := config.get(CONF_PACKET_LENGTH)) is not None:
@@ -317,16 +315,18 @@ async def to_code(config):
             cg.add(var.set_packet_length_lambda(lambda_))
         else:
             cg.add(var.set_packet_length(packet_length))
-    if CONF_ON_PACKET in config:
-        await automation.build_automation(
-            var.get_packet_trigger(),
-            [
-                (PACKET_TYPE, "x"),
-                (cg.float_, "freq_offset"),
-                (cg.float_, "rssi"),
-                (cg.uint8, "lqi"),
-            ],
-            config[CONF_ON_PACKET],
+    if (on_packet := config.get(CONF_ON_PACKET)) is not None:
+        cg.add_define("USE_CC1101_PACKET_TRIGGER")
+        args = [
+            (PACKET_TYPE, "x"),
+            (cg.float_, "freq_offset"),
+            (cg.float_, "rssi"),
+            (cg.uint8, "lqi"),
+        ]
+        cg.add(
+            var.set_on_packet(
+                await automation.build_trigger_callback(args, on_packet, params=args)
+            )
         )
 
 

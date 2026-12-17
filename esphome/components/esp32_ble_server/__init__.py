@@ -40,7 +40,7 @@ from esphome.const import (
     CONF_VALUE,
     __version__ as ESPHOME_VERSION,
 )
-from esphome.core import CORE, ID, MACAddress
+from esphome.core import CORE, ID, MACAddress, core_data_accessor
 from esphome.cpp_generator import MockObj, StaticCastExpression
 import esphome.final_validate as fv
 from esphome.schema_extractors import SCHEMA_EXTRACT
@@ -113,10 +113,7 @@ class _BLEServerData:
     security_action_used: bool = False
 
 
-def _get_data() -> _BLEServerData:
-    if DOMAIN not in CORE.data:
-        CORE.data[DOMAIN] = _BLEServerData()
-    return CORE.data[DOMAIN]
+_get_data = core_data_accessor(DOMAIN, _BLEServerData)
 
 
 esp32_ble_server_ns = cg.esphome_ns.namespace("esp32_ble_server")
@@ -810,15 +807,14 @@ async def to_code(config):
     # Only advertise for the server itself when the configuration gives clients something to
     # find. A server that is auto-loaded purely to host a runtime service (improv_ble) stays
     # silent until that service asks for advertising.
-    cg.add(
-        var.set_advertising_required(
-            CONF_MANUFACTURER_DATA in config
-            or any(
-                not uuid_is(service_config[CONF_UUID], DEVICE_INFORMATION_SERVICE_UUID)
-                for service_config in config[CONF_SERVICES]
-            )
-        )
+    advertising_required = CONF_MANUFACTURER_DATA in config or any(
+        not uuid_is(service_config[CONF_UUID], DEVICE_INFORMATION_SERVICE_UUID)
+        for service_config in config[CONF_SERVICES]
     )
+    cg.add(var.set_advertising_required(advertising_required))
+    if advertising_required:
+        # Keeps the connectable standard advertisement in the esp32_ble advertising cycle
+        cg.add_define("USE_ESP32_BLE_SERVER_ADVERTISING")
     cg.add_optional(var.set_manufacturer_data, config.get(CONF_MANUFACTURER_DATA))
     for service_config in config[CONF_SERVICES]:
         # Calculate the optimal number of handles based on the number of characteristics and descriptors

@@ -2,7 +2,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from esphome.core import CORE
+from esphome.core import core_data_accessor
 
 CODEOWNERS = ["@esphome/core"]
 DOMAIN = "epaper_spi"
@@ -16,10 +16,7 @@ class EpaperSpiData:
     needed_sources: set[str] = field(default_factory=set)
 
 
-def _get_data() -> EpaperSpiData:
-    if DOMAIN not in CORE.data:
-        CORE.data[DOMAIN] = EpaperSpiData()
-    return CORE.data[DOMAIN]
+_get_data = core_data_accessor(DOMAIN, EpaperSpiData)
 
 
 def register_sources(sources: Iterable[str]) -> None:

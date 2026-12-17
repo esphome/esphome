@@ -1,0 +1,14 @@
+substitutions:
+  name: ssec2
+esp32:
+  variant: esp32c2
+  board: esp32-c2-devkitm-1
+  framework:
+    type: esp-idf
+    sdkconfig_options:
+      CONFIG_XTAL_FREQ_26: y
+      CONFIG_HEAP_USE_HOOKS: y
+web_server:
+  version: 3
+packages:
+  common: !include sse-common.yaml

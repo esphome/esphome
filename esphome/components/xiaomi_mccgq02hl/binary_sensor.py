@@ -6,12 +6,9 @@ from esphome.const import (
     CONF_BINDKEY,
     CONF_LIGHT,
     CONF_MAC_ADDRESS,
-    DEVICE_CLASS_BATTERY,
     DEVICE_CLASS_LIGHT,
     DEVICE_CLASS_OPENING,
     ENTITY_CATEGORY_DIAGNOSTIC,
-    STATE_CLASS_MEASUREMENT,
-    UNIT_PERCENT,
 )
 from esphome.types import ConfigType
 
@@ -37,11 +34,7 @@ CONFIG_SCHEMA = cv.All(
                 device_class=DEVICE_CLASS_LIGHT
             ),
             cv.Optional(CONF_BATTERY_LEVEL): sensor.sensor_schema(
-                unit_of_measurement=UNIT_PERCENT,
-                accuracy_decimals=0,
-                device_class=DEVICE_CLASS_BATTERY,
-                state_class=STATE_CLASS_MEASUREMENT,
-                entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
+                kind=sensor.BATTERY, entity_category=ENTITY_CATEGORY_DIAGNOSTIC
             ),
         }
     )
@@ -56,7 +49,5 @@ async def to_code(config: ConfigType) -> None:
     cg.add(var.set_address(config[CONF_MAC_ADDRESS].as_hex))
     cg.add(var.set_bindkey(config[CONF_BINDKEY]))
 
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_BATTERY_LEVEL, var.set_battery_level_sensor)
-    binary_sensors = binary_sensor.sub_binary_sensors(config)
-    await binary_sensors(CONF_LIGHT, var.set_light_binary_sensor)
+    await sensor.sub_sensors(config, hub=var)(CONF_BATTERY_LEVEL)
+    await binary_sensor.sub_binary_sensors(config, hub=var)(CONF_LIGHT)

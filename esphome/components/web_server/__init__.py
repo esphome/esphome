@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 import base64
+from dataclasses import dataclass, field
 import gzip
 import logging
 import re
 from typing import Any
 
 import esphome.codegen as cg
-from esphome.components import web_server_base
+from esphome.components import web_server_base, web_server_idf
 from esphome.components.json import enable_arena
 from esphome.components.logger import request_log_listener
 from esphome.components.web_server_base import (
@@ -45,7 +46,6 @@ from esphome.const import (  # noqa: F401
     CONF_USERNAME,
     CONF_VERSION,
     CONF_WEB_SERVER,
-    CONF_WEB_SERVER_ID,
     CONF_WIFI,
     PLATFORM_BK72XX,
     PLATFORM_ESP32,
@@ -54,9 +54,16 @@ from esphome.const import (  # noqa: F401
     PLATFORM_RP2,
     PLATFORM_RTL87XX,
 )
-from esphome.core import CORE, CoroPriority, coroutine_with_priority
+from esphome.core import (
+    CORE,
+    ID,
+    CoroPriority,
+    EsphomeError,
+    core_data_accessor,
+    coroutine_with_priority,
+)
 from esphome.core.entity_helpers import WEBSERVER_SORTING_SCHEMA  # noqa: F401
-from esphome.cpp_generator import MockObj
+from esphome.cpp_generator import MockObj, UnaryOpExpression
 import esphome.final_validate as fv
 from esphome.types import ConfigType
 
@@ -92,36 +99,48 @@ DEFAULT_PORT = 80
 
 web_server_ns = cg.esphome_ns.namespace("web_server")
 WebServer = web_server_ns.class_("WebServer", cg.Component)
+ProgmemStringRef = cg.esphome_ns.class_("ProgmemStringRef")
 
-sorting_groups = {}
+DEFAULT_SORTING_WEIGHT = 50.0
 
 
-# (css_url, js_url) filled in for each version when the config leaves them out.
-DEFAULT_URLS = {
-    1: (
-        "https://oi.esphome.io/v1/webserver-v1.min.css",
-        "https://oi.esphome.io/v1/webserver-v1.min.js",
-    ),
-    2: ("", "https://oi.esphome.io/v2/www.js"),
-    3: ("", "https://oi.esphome.io/v3/www.js"),
+@dataclass
+class SortingEntry:
+    address: cg.RawExpression
+    group_id: ID | None
+    weight: float
+
+
+@dataclass
+class WebServerData:
+    sorting_entities: list[SortingEntry] = field(default_factory=list)
+    emitted: bool = False
+
+
+_get_data = core_data_accessor(DOMAIN, WebServerData)
+
+
+# js_url filled in for each version when the config leaves it out; css_url defaults to "".
+DEFAULT_JS_URLS = {
+    2: "https://oi.esphome.io/v2/www.js",
+    3: "https://oi.esphome.io/v3/www.js",
 }
 
 
 def default_url(config: ConfigType) -> ConfigType:
     config = config.copy()
-    css_url, js_url = DEFAULT_URLS[config[CONF_VERSION]]
-    config.setdefault(CONF_CSS_URL, css_url)
-    config.setdefault(CONF_JS_URL, js_url)
+    config.setdefault(CONF_CSS_URL, "")
+    config.setdefault(CONF_JS_URL, DEFAULT_JS_URLS[config[CONF_VERSION]])
     return config
 
 
-def validate_version_deprecated(config: ConfigType) -> ConfigType:
-    if config[CONF_VERSION] == 1:
-        _LOGGER.warning(
-            "Version 1 of 'web_server' is deprecated and will be removed in "
-            "2027.1.0. Please migrate to version 2 (the default) or version 3."
+def validate_version_removed(value: int) -> int:
+    if value == 1:
+        raise cv.Invalid(
+            "Version 1 of 'web_server' was removed in 2027.1.0. "
+            "Use version 2 (the default) or version 3."
         )
-    return config
+    return value
 
 
 def validate_auth_type_deprecated(auth: ConfigType) -> ConfigType:
@@ -234,6 +253,8 @@ def _consume_web_server_sockets(config: ConfigType) -> ConfigType:
     # (browser opens connections for page resources, SSE event stream, and POST
     # requests for entity control which may linger before closing)
     web_server_base.add_httpd_clients(5, DOMAIN)
+    # Event streams send from the main loop straight to the socket, which would bypass TLS.
+    web_server_idf.require_plain_http(DOMAIN)
     return config
 
 
@@ -248,7 +269,9 @@ CONFIG_SCHEMA = cv.All(
         {
             cv.GenerateID(): cv.declare_id(WebServer),
             cv.Optional(CONF_PORT, default=DEFAULT_PORT): cv.port,
-            cv.Optional(CONF_VERSION, default=2): cv.one_of(1, 2, 3, int=True),
+            cv.Optional(CONF_VERSION, default=2): cv.All(
+                cv.int_, validate_version_removed, cv.one_of(2, 3)
+            ),
             cv.Optional(CONF_CSS_URL): cv.string,
             cv.Optional(CONF_CSS_INCLUDE): cv.file_,
             cv.Optional(CONF_JS_URL): cv.string,
@@ -295,8 +318,6 @@ CONFIG_SCHEMA = cv.All(
         ]
     ),
     default_url,
-    validate_version_deprecated,
-    cv.only_when(CONF_LOCAL, CONF_VERSION, 1, negate=True),
     cv.only_when(CONF_SORTING_GROUPS, CONF_VERSION, 3),
     validate_ota,
     validate_private_network_access,
@@ -304,29 +325,63 @@ CONFIG_SCHEMA = cv.All(
 )
 
 
-def add_sorting_groups(web_server_var: MockObj, config: list[ConfigType]) -> None:
-    for group in config:
-        sorting_groups[group[CONF_ID]] = group[CONF_NAME]
-        group_sorting_weight = group.get(CONF_SORTING_WEIGHT, 50)
-        cg.add(
-            web_server_var.add_sorting_group(
-                hash(group[CONF_ID]), group[CONF_NAME], group_sorting_weight
-            )
-        )
-
-
 async def add_entity_config(entity: MockObj, config: ConfigType) -> None:
-    web_server = await cg.get_variable(config[CONF_WEB_SERVER_ID])
-    sorting_weight = config.get(CONF_SORTING_WEIGHT, 50)
-    sorting_group_hash = hash(config.get(CONF_SORTING_GROUP_ID))
-
-    cg.add_define("USE_WEBSERVER_SORTING")
-    cg.add(
-        web_server.add_entity_config(
-            entity,
-            sorting_weight,
-            sorting_group_hash,
+    if (data := _get_data()).emitted:
+        raise EsphomeError(
+            f"{entity} was sorted after the web_server sorting tables were emitted; "
+            "do it from to_code, not a FINAL job"
         )
+    address = cg.require_static_address(entity, "to be sorted in web_server")
+    data.sorting_entities.append(
+        SortingEntry(
+            cg.RawExpression(address),
+            config.get(CONF_SORTING_GROUP_ID),
+            config.get(CONF_SORTING_WEIGHT, DEFAULT_SORTING_WEIGHT),
+        )
+    )
+
+
+@coroutine_with_priority(CoroPriority.FINAL)
+async def _emit_sorting_tables(sorting_groups: list[ConfigType]) -> None:
+    """Emit the group and entity sorting tables once every entity has been added."""
+    data = _get_data()
+    data.emitted = True
+    if not sorting_groups and not data.sorting_entities:
+        return
+    cg.add_define("USE_WEBSERVER_SORTING")
+    reason = "entities cannot be added at run time"
+    groups = cg.extern_progmem_table(
+        "web_server::SORTING_GROUPS",
+        [
+            cg.ArrayInitializer(
+                ProgmemStringRef.static_("from_lit")(
+                    cg.shared_progmem_string(group[CONF_NAME])
+                ),
+                group.get(CONF_SORTING_WEIGHT, DEFAULT_SORTING_WEIGHT),
+            )
+            for group in sorting_groups
+        ],
+        count_define="WEBSERVER_SORTING_GROUP_COUNT",
+        reason=reason,
+        std_array=True,
+    )
+    group_index = {group[CONF_ID]: i for i, group in enumerate(sorting_groups)}
+    cg.extern_progmem_table(
+        "web_server::SORTING_ENTITIES",
+        [
+            cg.ArrayInitializer(
+                entry.address,
+                # sorting_group_id is any int id, so one that is not a group gets none, as before
+                cg.nullptr
+                if (index := group_index.get(entry.group_id)) is None
+                else UnaryOpExpression("&", groups[index]),
+                entry.weight,
+            )
+            for entry in data.sorting_entities
+        ],
+        count_define="WEBSERVER_SORTING_ENTITY_COUNT",
+        reason=reason,
+        std_array=True,
     )
 
 
@@ -343,34 +398,28 @@ def wifi_is_ap_only(wifi_config: ConfigType | None) -> bool:
 def custom_frontend(config: ConfigType) -> bool:
     """The config loads its own interface: a URL other than the default. Includes alone
     still depend on the default hosted script, so they do not count."""
-    css_url, js_url = DEFAULT_URLS[config[CONF_VERSION]]
+    js_url = DEFAULT_JS_URLS[config[CONF_VERSION]]
     return (
-        config.get(CONF_CSS_URL, css_url) != css_url
-        or config.get(CONF_JS_URL, js_url) != js_url
+        config.get(CONF_CSS_URL, "") != "" or config.get(CONF_JS_URL, js_url) != js_url
     )
 
 
 def loads_remote_assets(config: ConfigType) -> bool:
     """The hosted page fetches a URL from another host; empty, relative and data URLs
     are served by the device or inline."""
-    css_url, js_url = DEFAULT_URLS[config[CONF_VERSION]]
+    js_url = DEFAULT_JS_URLS[config[CONF_VERSION]]
     return any(
         url.lower().startswith(("http://", "https://", "//"))
-        for url in (config.get(CONF_CSS_URL, css_url), config.get(CONF_JS_URL, js_url))
+        for url in (config.get(CONF_CSS_URL, ""), config.get(CONF_JS_URL, js_url))
     )
 
 
 def serve_local(config: ConfigType, wifi_config: ConfigType | None) -> bool:
     """Embed the interface for AP only WiFi, which has no internet for the hosted page,
-    unless ``local:`` is set or the config brings its own interface. Version 1 has no
-    local mode."""
+    unless ``local:`` is set or the config brings its own interface."""
     if (local := config.get(CONF_LOCAL)) is not None:
         return local
-    return (
-        config[CONF_VERSION] != 1
-        and wifi_is_ap_only(wifi_config)
-        and not custom_frontend(config)
-    )
+    return wifi_is_ap_only(wifi_config) and not custom_frontend(config)
 
 
 def _captive_portal_configured(full_config: ConfigType) -> bool:
@@ -450,11 +499,7 @@ def _final_validate_ap_mode(config: ConfigType) -> None:
             "'local: true' (which replaces the custom js_url/css_url with the "
             "built-in interface)"
         )
-        if config[CONF_VERSION] == 1:
-            hint = "Migrate to version 2 or 3"
-            if custom_frontend(config):
-                hint += f" and set {local_true}"
-        elif custom_frontend(config):
+        if custom_frontend(config):
             hint = f"Set {local_true}"
         else:
             hint = "Remove 'local: false'"
@@ -519,23 +564,18 @@ async def to_code(config: ConfigType) -> None:
 
     CORE.register_controller(var)
 
-    version = config[CONF_VERSION]
-
     # Skip the setter when the config matches the C++ initializer (DEFAULT_PORT).
     if (port := config[CONF_PORT]) != DEFAULT_PORT:
         cg.add(paren.set_port(port))
     cg.add_define("USE_WEBSERVER")
     cg.add_define("USE_WEBSERVER_PORT", port)
-    if CORE.is_esp32:
-        # The ESP-IDF event source builds state documents in a stack arena
+    if CORE.is_esp32 or CORE.is_libretiny:
+        # The event source builds state documents in a 2 KB stack arena; LibreTiny's main task has 8 KB,
+        # ESP8266 and RP2040 only 4 KB
         enable_arena()
-    cg.add_define("USE_WEBSERVER_VERSION", version)
-    if version >= 2:
-        # Don't compress the index HTML as the data sizes are almost the same.
-        add_resource_as_progmem("INDEX_HTML", build_index_html(config), compress=False)
-    else:
-        cg.add(var.set_css_url(config[CONF_CSS_URL]))
-        cg.add(var.set_js_url(config[CONF_JS_URL]))
+    cg.add_define("USE_WEBSERVER_VERSION", config[CONF_VERSION])
+    # Don't compress the index HTML as the data sizes are almost the same.
+    add_resource_as_progmem("INDEX_HTML", build_index_html(config), compress=False)
     # OTA is now handled by the web_server OTA platform
     # The CONF_OTA option is kept to allow explicitly disabling OTA for web_server
     # IMPORTANT: This ONLY affects the web_server component, NOT captive_portal
@@ -608,18 +648,12 @@ async def to_code(config: ConfigType) -> None:
     if config[CONF_COMPRESSION] == "gzip":
         cg.add_define("USE_WEBSERVER_GZIP")
 
-    if (sorting_group_config := config.get(CONF_SORTING_GROUPS)) is not None:
-        cg.add_define("USE_WEBSERVER_SORTING")
-        add_sorting_groups(var, sorting_group_config)
+    CORE.add_job(_emit_sorting_tables, config.get(CONF_SORTING_GROUPS, []))
 
 
 def FILTER_SOURCE_FILES() -> list[str]:
-    """Filter out web_server_v1.cpp when version is not 1."""
-    files_to_filter: list[str] = []
-
-    # web_server_v1.cpp is only needed when version is 1
-    config = CORE.config.get(DOMAIN, {})
-    if config.get(CONF_VERSION, 2) != 1:
-        files_to_filter.append("web_server_v1.cpp")
-
-    return files_to_filter
+    """Filter out the server on host."""
+    # The host has no web server; it builds only sse_chunk.cpp, for its unit tests
+    if CORE.is_host:
+        return ["event_source.cpp", "list_entities.cpp", "web_server.cpp"]
+    return []

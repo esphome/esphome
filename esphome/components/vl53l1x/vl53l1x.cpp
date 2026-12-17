@@ -195,7 +195,7 @@ static bool find_timing_budget(DistanceMode mode, uint16_t budget_ms, TimingBudg
     count = std::size(MEDIUM_TIMING_BUDGETS);
   }
   for (size_t i = 0; i < count; i++) {
-    progmem_memcpy(out, &table[i], sizeof(TimingBudgetConfig));
+    *out = progmem_load(&table[i]);
     if (out->budget_ms == budget_ms)
       return true;
   }
@@ -214,10 +214,7 @@ void VL53L1XSensor::setup() {
   // comes back at the default address only when its own setup() releases it.
   if (VL53L1XSensor::first_sensor != nullptr) {
     for (auto *other = VL53L1XSensor::first_sensor; other != nullptr; other = other->next_) {
-      if (other->enable_pin_ != nullptr) {
-        other->enable_pin_->setup();
-        other->enable_pin_->digital_write(false);
-      }
+      setup_output_pin(other->enable_pin_, false);
     }
     VL53L1XSensor::first_sensor = nullptr;
   }
@@ -286,8 +283,7 @@ bool VL53L1XSensor::configure_() {
     ESP_LOGE(TAG, "Unsupported timing budget %u ms", this->budget_ms_);
     return false;
   }
-  DistanceModeConfig mode;
-  progmem_memcpy(&mode, &DISTANCE_MODE_CONFIGS[this->distance_mode_], sizeof(mode));
+  const auto &mode = progmem_load(&DISTANCE_MODE_CONFIGS[this->distance_mode_]);
 
   uint8_t config[sizeof(DEFAULT_CONFIG)];
   progmem_memcpy(config, DEFAULT_CONFIG, sizeof(config));
@@ -400,8 +396,8 @@ void VL53L1XSensor::dump_config() {
                 "  Timing Budget: %u ms\n"
                 "  ROI: %ux%u\n"
                 "  Offset: %d mm",
-                LOG_STR_ARG(DistanceModeStrings::get_log_str(this->distance_mode_, DistanceModeStrings::LAST_INDEX)),
-                this->budget_ms_, this->roi_width_, this->roi_height_, this->offset_mm_);
+                LOG_STR_ARG(DistanceModeStrings::get_log_str(this->distance_mode_)), this->budget_ms_, this->roi_width_,
+                this->roi_height_, this->offset_mm_);
   if (this->roi_center_ != 0) {
     ESP_LOGCONFIG(TAG, "  ROI Center: %u", this->roi_center_);
   }

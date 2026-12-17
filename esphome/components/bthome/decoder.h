@@ -7,7 +7,7 @@
 namespace esphome::bthome {
 
 struct BTHomeObject {
-  BTHomeObjectType type = BTHomeObjectType::PACKET_ID;
+  BTHomeObjectType type = BTHomeObjectType::BTHOME_OBJECT_TYPE_PACKET_ID;
   const uint8_t *data = nullptr;
   size_t length = 0;
   float scaling_factor() const;
