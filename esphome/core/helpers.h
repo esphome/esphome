@@ -2263,12 +2263,14 @@ template<typename R, typename... Ts> struct InstanceCallback<R(Ts...)> {
 /// Built by bind_method(); one pointer, so Callback stores it inline.
 template<auto Method, typename T> struct BoundMethod {
   T *self;
-  template<typename... Args> decltype(auto) operator()(Args &&...args) const {
+  template<typename... Args>
+    requires std::is_invocable_v<decltype(Method), T *, Args...>
+  decltype(auto) operator()(Args &&...args) const {
     return (this->self->*Method)(std::forward<Args>(args)...);
   }
   /// Also fills a single subscriber slot.
   template<typename R, typename... Ts> operator InstanceCallback<R(Ts...)>() const {
-    return {this->self, [](void *self, Ts... args) -> R {
+    return {const_cast<std::remove_cv_t<T> *>(this->self), [](void *self, Ts... args) -> R {
               if constexpr (std::is_void_v<R>) {
                 (static_cast<T *>(self)->*Method)(std::forward<Ts>(args)...);
               } else {
