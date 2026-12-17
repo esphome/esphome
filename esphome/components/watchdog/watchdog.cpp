@@ -1,6 +1,7 @@
 #include "watchdog.h"
 
 #include "esphome/core/application.h"
+#include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 
 #include <cinttypes>
@@ -18,28 +19,46 @@ namespace esphome::watchdog {
 
 ESPHOME_LOG_TAG(TAG, "http_request.watchdog");
 
-#ifdef USE_ESP32_TASK_WDT
-// The timeout in effect, so a scope that ends inside another restores the outer one
-// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
-static uint32_t current_timeout_ms = (uint32_t) CONFIG_ESP_TASK_WDT_TIMEOUT_S * 1000;
-#endif
+// Scopes can overlap, nested on one task or on different tasks, so the timeout stays at the longest
+// active one and goes back to the configured value only when the last scope ends
+static Mutex &scope_lock() {
+  static Mutex lock;
+  return lock;
+}
+// NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables)
+static uint8_t active_scopes = 0;
+static uint32_t active_timeout_ms = 0;
+// NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
 
 WatchdogManager::WatchdogManager(uint32_t timeout_ms) {
-  const uint32_t current_ms = this->get_timeout_();
-  // A scope never shortens the timeout an outer scope set
-  if (timeout_ms == 0 || timeout_ms <= current_ms) {
+  const uint32_t configured_ms = this->get_timeout_();
+  // Nothing to raise when the watchdog is off
+  if (timeout_ms == 0 || configured_ms == 0) {
     return;
   }
   this->timeout_ms_ = timeout_ms;
-  this->saved_timeout_ms_ = current_ms;
-  this->set_timeout_(timeout_ms);
+  LockGuard guard(scope_lock());
+  if (active_scopes++ == 0) {
+    active_timeout_ms = configured_ms;
+  }
+  if (timeout_ms > active_timeout_ms) {
+    active_timeout_ms = timeout_ms;
+    this->set_timeout_(timeout_ms);
+  }
 }
 
 WatchdogManager::~WatchdogManager() {
   if (this->timeout_ms_ == 0) {
     return;
   }
-  this->set_timeout_(this->saved_timeout_ms_);
+  LockGuard guard(scope_lock());
+  if (--active_scopes != 0) {
+    return;
+  }
+  const uint32_t configured_ms = this->get_timeout_();
+  if (active_timeout_ms != configured_ms) {
+    this->set_timeout_(configured_ms);
+  }
 }
 
 void WatchdogManager::set_timeout_(uint32_t timeout_ms) {
@@ -60,7 +79,6 @@ void WatchdogManager::set_timeout_(uint32_t timeout_ms) {
   wdt_config.trigger_panic = true;
 #endif
   esp_task_wdt_reconfigure(&wdt_config);
-  current_timeout_ms = timeout_ms;
 #endif  // USE_ESP32_TASK_WDT
 
 #ifdef USE_RP2
@@ -72,11 +90,12 @@ uint32_t WatchdogManager::get_timeout_() {
   uint32_t timeout_ms = 0;
 
 #ifdef USE_ESP32_TASK_WDT
-  timeout_ms = current_timeout_ms;
+  timeout_ms = (uint32_t) CONFIG_ESP_TASK_WDT_TIMEOUT_S * 1000;
 #endif  // USE_ESP32_TASK_WDT
 
 #ifdef USE_RP2
-  timeout_ms = watchdog_get_count() / 1000;
+  // The reload value set at boot; watchdog_get_count() is the time left on RP2350
+  timeout_ms = USE_RP2_WATCHDOG_TIMEOUT;
 #endif
 
   ESP_LOGVV(TAG, "get_timeout: %" PRIu32 "ms", timeout_ms);
