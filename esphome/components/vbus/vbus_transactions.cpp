@@ -67,6 +67,11 @@ bool VBusTransactions::start_(uint32_t grant_id, uint16_t command, uint16_t valu
     ESP_LOGW(TAG, "Transaction rejected: pending request or stopped");
     return false;
   }
+  // Reserve time for the ACK, verification request and reply before the write can change the setting.
+  if (command != 0x0300 && !this->transmitter_->has_time(grant_id, this->write_budget())) {
+    ESP_LOGW(TAG, "Not enough time to verify write to value ID %u", value_id);
+    return false;
+  }
   if (!this->transmitter_->send_datagram(grant_id, command, value_id, value))
     return false;
   this->grant_id_ = grant_id;
@@ -80,13 +85,17 @@ bool VBusTransactions::start_(uint32_t grant_id, uint16_t command, uint16_t valu
 }
 
 void VBusTransactions::finish_(TransactionStatus status, uint32_t value) {
+  const bool timed_out = status == TransactionStatus::TRANSACTION_STATUS_TIMEOUT;
+  if (timed_out) {
+    ESP_LOGW(TAG, "Transaction timeout for command 0x%04x, value ID %u", this->command_, this->value_id_);
+  }
   bool release = status != TransactionStatus::TRANSACTION_STATUS_SUCCESS;
 #ifdef USE_VBUS_TRANSACTION_ACTION
   release |= this->release_after_result_;
   this->release_after_result_ = false;
 #endif
   if (release && this->grant_id_ != 0)
-    this->transmitter_->release_bus(this->grant_id_);
+    this->transmitter_->release_bus(this->grant_id_, timed_out);
   this->phase_ = Phase::PHASE_IDLE;
   // Copy the result before a callback can start the next transaction.
   const uint32_t grant_id = this->grant_id_;

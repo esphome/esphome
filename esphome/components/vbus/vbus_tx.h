@@ -47,9 +47,10 @@ class VBusTransmitter final : public Component {
   }
   // A reply can still arrive after the window for sending another request has closed.
   bool owns_bus(uint32_t grant_id) const;
+  bool has_time(uint32_t grant_id, uint32_t duration) const;
   bool ready_to_send(uint32_t grant_id) { return grant_id == this->grant_id_ && this->has_bus() && this->can_send_(); }
   bool send_datagram(uint32_t grant_id, uint16_t command, uint16_t value_id, uint32_t value, bool expect_reply = true);
-  void release_bus(uint32_t grant_id);
+  void release_bus(uint32_t grant_id, bool timed_out = false);
 
   void observe_rx(size_t available);
   void observe_byte(uint8_t byte);
@@ -106,7 +107,9 @@ class VBusTransmitter final : public Component {
   bool release_echo_expected_{false};  // The previous release may echo during the next request.
   bool sent_{false};
   bool release_pending_{false};
-  bool awaiting_reply_{false};
+  // An expired transaction still needs to drain a possible reply before releasing the bus.
+  enum class ReplyState : uint8_t { NONE, PENDING, TIMED_OUT };
+  ReplyState reply_state_{ReplyState::NONE};
   bool stopped_{false};
 };
 

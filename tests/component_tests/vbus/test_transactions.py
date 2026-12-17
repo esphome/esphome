@@ -62,6 +62,36 @@ def test_defaults_and_full_raw_value_range() -> None:
     assert vbus.TRANSACTIONS_SCHEMA({})["response_timeout"].total_milliseconds == 100
 
 
+@pytest.mark.parametrize(
+    ("timeout", "lease", "write", "error"),
+    [
+        (49, 500, False, "at least 50ms"),
+        (50, 200, False, None),
+        (100, 440, True, "must exceed 440ms"),
+    ],
+)
+def test_transaction_timing(
+    timeout: int,
+    lease: int,
+    write: bool,
+    error: str | None,
+    component_config_path: Callable[[str], Path],
+) -> None:
+    path = component_config_path("transactions.yaml")
+    CORE.config_path = path
+    settings = yaml_util.load_yaml(path)
+    if not write:
+        settings["button"].pop()
+    transmit = settings["vbus"][0]["transmit"]
+    transmit["lease_duration"] = f"{lease}ms"
+    transmit["transactions"]["response_timeout"] = f"{timeout}ms"
+    errors = config.validate_config(settings, {}).errors
+    if error:
+        assert any(error in str(err) for err in errors), errors
+    else:
+        assert not errors
+
+
 def test_transactions_codegen(
     generate_main: Callable[[str | Path], str],
     component_config_path: Callable[[str], Path],

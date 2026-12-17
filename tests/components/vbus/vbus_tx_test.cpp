@@ -988,6 +988,9 @@ TEST_F(VBusTransactionTest, ReportsTheActualValueWhenVerificationDoesNotMatch) {
 }
 
 TEST_F(VBusTransactionTest, TimeoutRetiresTheLeaseAndIgnoresLateReplies) {
+#ifdef USE_LOGGER
+  VBusLogCapture logs;
+#endif
   this->acquire_();
   ASSERT_TRUE(this->transactions_.read_value(this->grant_id_, 2));
   this->step_(100);
@@ -998,6 +1001,9 @@ TEST_F(VBusTransactionTest, TimeoutRetiresTheLeaseAndIgnoresLateReplies) {
   this->step_(500);
   EXPECT_EQ(this->results_.size(), 1u);
   EXPECT_EQ(this->uart_.writes.size(), 2u);  // A late valid reply permits only release.
+#ifdef USE_LOGGER
+  EXPECT_EQ(logs.count("Transaction timeout"), 1u);
+#endif
   this->acquire_();
   ASSERT_TRUE(this->transactions_.read_value(this->grant_id_, 3));
   this->step_(25);
@@ -1009,6 +1015,9 @@ TEST_F(VBusTransactionTest, TimeoutRetiresTheLeaseAndIgnoresLateReplies) {
 }
 
 TEST_F(VBusTransactionTest, NeitherWriteNorVerificationReadsAreRetried) {
+#ifdef USE_LOGGER
+  VBusLogCapture logs;
+#endif
   this->acquire_();
   ASSERT_TRUE(this->transactions_.write_value(this->grant_id_, 2, 123));
   this->step_(500);
@@ -1023,6 +1032,10 @@ TEST_F(VBusTransactionTest, NeitherWriteNorVerificationReadsAreRetried) {
   ASSERT_EQ(this->results_.size(), 2u);
   EXPECT_EQ(this->results_[1].status, TransactionStatus::TRANSACTION_STATUS_TIMEOUT);
   EXPECT_EQ(this->uart_.writes.size(), 3u);
+#ifdef USE_LOGGER
+  EXPECT_EQ(logs.count("Transaction timeout"), 2u);
+  EXPECT_EQ(logs.count("No reply"), 0u);
+#endif
 }
 
 TEST_F(VBusTransactionTest, VerificationWaitsForUartCapacityWithoutRepeatingTheWrite) {
@@ -1129,16 +1142,17 @@ TEST_F(VBusTransactionTest, AReadCanFinishInTheReservedReleaseWindow) {
   EXPECT_EQ(this->results_[0].status, TransactionStatus::TRANSACTION_STATUS_SUCCESS);
 }
 
-TEST_F(VBusTransactionTest, ALateWriteAckCannotStartVerificationOutsideTheSendWindow) {
-  this->acquire_();
-  this->step_(290);
-  ASSERT_TRUE(this->transactions_.write_value(this->grant_id_, 2, 123));
-  this->step_(25);
-  this->reply_(123);
+TEST_F(VBusTransactionTest, ADelayedGrantCannotStartAnUnverifiableWrite) {
+  this->tx_.set_lease_duration(441);
+  this->transactions_.enable_standalone();
+  ASSERT_TRUE(this->bus_.request_write_value(2, 123));
+  ++this->now_;  // One millisecond in the RX buffer consumes the remaining slack.
+  this->receive_(wire_datagram());
+  this->step_(100);
   ASSERT_EQ(this->results_.size(), 1u);
   EXPECT_EQ(this->results_[0].status, TransactionStatus::TRANSACTION_STATUS_BUS_LOST);
-  ASSERT_EQ(this->uart_.writes.size(), 2u);
-  EXPECT_EQ(this->uart_.writes[1], wire_datagram(0x0600, 0x0020, 0x2211));
+  ASSERT_EQ(this->uart_.writes.size(), 1u);
+  EXPECT_EQ(this->uart_.writes[0], wire_datagram(0x0600, 0x0020, 0x2211));
 }
 
 TEST_F(VBusTransactionTest, WrongPeerAbortsWithoutAcceptingItsValue) {
