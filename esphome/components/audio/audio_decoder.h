@@ -138,6 +138,10 @@ class AudioDecoder {
   std::unique_ptr<micro_wav::WAVDecoder> wav_decoder_;
 #endif
 
+  /// @brief Whether the codec holds the rest of a frame that didn't fit in the output buffer. It comes out on the
+  /// next calls, which read no input, so the decoder doesn't wait for input while it is pending.
+  bool has_pending_output_() const;
+
   std::unique_ptr<AudioReadableBuffer> input_buffer_;
   std::unique_ptr<AudioSinkTransferBuffer> output_transfer_buffer_;
 
