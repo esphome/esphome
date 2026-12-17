@@ -35,9 +35,9 @@ COLOR_TYPES = TuyaColorType.options("RGB", "HSV", "RGBHSV")
 TuyaLight = tuya_ns.class_("TuyaLight", light.LightOutput, cg.Component)
 
 CONFIG_SCHEMA = cv.All(
-    light.BRIGHTNESS_ONLY_LIGHT_SCHEMA.extend(
+    light.light_schema(TuyaLight, light.LightType.BRIGHTNESS_ONLY)
+    .extend(
         {
-            cv.GenerateID(CONF_OUTPUT_ID): cv.declare_id(TuyaLight),
             cv.GenerateID(CONF_TUYA_ID): cv.use_id(Tuya),
             cv.Optional(CONF_DIMMER_DATAPOINT): cv.uint8_t,
             cv.Optional(CONF_MIN_VALUE_DATAPOINT): cv.uint8_t,
@@ -66,7 +66,8 @@ CONFIG_SCHEMA = cv.All(
                 CONF_DEFAULT_TRANSITION_LENGTH, default="0s"
             ): cv.positive_time_period_milliseconds,
         }
-    ).extend(cv.COMPONENT_SCHEMA),
+    )
+    .extend(cv.COMPONENT_SCHEMA),
     cv.has_at_least_one_key(
         CONF_DIMMER_DATAPOINT,
         CONF_SWITCH_DATAPOINT,

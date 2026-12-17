@@ -17,7 +17,9 @@ class PDPioneerIR : public climate_ir::ClimateIR {
                                climate::CLIMATE_FAN_HIGH},
                               {climate::CLIMATE_SWING_OFF, climate::CLIMATE_SWING_VERTICAL,
                                climate::CLIMATE_SWING_HORIZONTAL, climate::CLIMATE_SWING_BOTH},
-                              {climate::CLIMATE_PRESET_NONE, climate::CLIMATE_PRESET_ECO}) {}
+                              {climate::CLIMATE_PRESET_NONE, climate::CLIMATE_PRESET_ECO}) {
+    this->set_supported_custom_fan_modes_static(FAN_STEP_NAMES, FAN_STEP_COUNT);
+  }
 
   void setup() override;
 
@@ -30,10 +32,18 @@ class PDPioneerIR : public climate_ir::ClimateIR {
 #endif
 
  protected:
+  void control(const climate::ClimateCall &call) override;
   void transmit_state() override;
   bool on_receive(remote_base::RemoteReceiveData data) override;
 
-  // Horizontal swing from the odd burst, applied to the even burst that follows it
+  /// The fan step the entity currently shows, whether it is a standard or a custom fan mode
+  FanStep current_fan_step_() const;
+  /// Shows a fan step received from the remote
+  void show_fan_step_(FanStep step);
+
+  // Fan step and horizontal swing from the odd burst, applied to the even burst that follows it
+  uint32_t rx_odd_time_{0};
+  optional<FanStep> rx_fan_step_;
   bool rx_horizontal_swing_{false};
   bool display_on_{true};
 };

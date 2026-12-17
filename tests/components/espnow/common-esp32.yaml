@@ -1,5 +1,6 @@
 espnow:
   max_payload_size: 1470
+  long_range: true
   on_broadcast:
     - logger.log:
         format: "Broadcast from: %s = '%s'  RSSI: %d"

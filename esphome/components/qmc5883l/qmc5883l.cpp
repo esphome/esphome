@@ -35,12 +35,7 @@ void QMC5883LComponent::setup() {
     this->stop_poller();
   }
 
-  uint8_t control_1 = 0;
-  control_1 |= 0b01 << 0;  // MODE (Mode) -> 0b00=standby, 0b01=continuous
-  control_1 |= this->datarate_ << 2;
-  control_1 |= this->range_ << 4;
-  control_1 |= this->oversampling_ << 6;
-  if (!this->setup_check(this->write_byte(QMC5883L_REGISTER_CONTROL_1, control_1)))
+  if (!this->setup_check(this->write_byte(QMC5883L_REGISTER_CONTROL_1, this->control_1_)))
     return;
 
   uint8_t control_2 = 0;
@@ -124,22 +119,9 @@ void QMC5883LComponent::read_sensor_() {
   if (!this->status_comm_check(this->read_bytes_16_le_(start, &raw[dest], 3 - dest) == i2c::ERROR_OK))
     return;
 
-  float mg_per_bit;
-  switch (this->range_) {
-    case QMC5883L_RANGE_200_UT:
-      mg_per_bit = 0.0833f;
-      break;
-    case QMC5883L_RANGE_800_UT:
-      mg_per_bit = 0.333f;
-      break;
-    default:
-      mg_per_bit = NAN;
-  }
-
-  // in µT
-  const float x = int16_t(raw[0]) * mg_per_bit * 0.1f;
-  const float y = int16_t(raw[1]) * mg_per_bit * 0.1f;
-  const float z = int16_t(raw[2]) * mg_per_bit * 0.1f;
+  const float x = int16_t(raw[0]) * this->ut_per_lsb_;
+  const float y = int16_t(raw[1]) * this->ut_per_lsb_;
+  const float z = int16_t(raw[2]) * this->ut_per_lsb_;
 
   float heading = atan2f(0.0f - x, y) * 180.0f / std::numbers::pi_v<float>;
 

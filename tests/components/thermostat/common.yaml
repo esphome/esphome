@@ -37,6 +37,9 @@ climate:
       - logger.log: supplemental_cooling_action
     heat_action:
       - logger.log: heat_action
+      # Stopped when the action changes
+      - delay: 5s
+      - logger.log: heat_action_delayed
     supplemental_heating_action:
       - logger.log: supplemental_heating_action
     dry_action:
@@ -88,6 +91,12 @@ climate:
       - logger.log: humidity_control_humidify_action
     humidity_control_off_action:
       - logger.log: humidity_control_off_action
+    target_humidity_change_action:
+      - logger.log: target_humidity_change_action
+    target_temperature_change_action:
+      - logger.log: target_temperature_change_action
+    preset_change:
+      - logger.log: preset_change
     humidity_hysteresis: 1.0
     startup_delay: true
     supplemental_cooling_delta: 2.0

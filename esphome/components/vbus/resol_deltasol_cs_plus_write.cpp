@@ -3,6 +3,7 @@
 #ifdef USE_VBUS_CS_PLUS_WRITE
 #include "esphome/core/application.h"
 #include "esphome/core/log.h"
+#include "esphome/core/progmem.h"
 #include <cmath>
 #include <cinttypes>
 #include <cstdio>
@@ -191,35 +192,27 @@ void ResolDeltaSolCSPlus::publish_write_result_(uint16_t index, SettingWriteStat
                                                 int32_t raw_value) {
   if (this->last_write_result_text_sensor_ == nullptr)
     return;
-  if (reason == nullptr) {
-    switch (status) {
-      case SettingWriteStatus::SETTING_WRITE_STATUS_SUCCESS:
-        reason = LOG_STR("verified");
-        break;
-      case SettingWriteStatus::SETTING_WRITE_STATUS_UNCHANGED:
-        reason = LOG_STR("already set; no write needed");
-        break;
-      case SettingWriteStatus::SETTING_WRITE_STATUS_UNCERTAIN:
-        reason = LOG_STR("unconfirmed; settings refresh required");
-        break;
-      default:
-        reason = LOG_STR("failed; no automatic retry");
-        break;
-    }
-  }
-  char detail[112];
-  ESPHOME_strncpy_P(detail, LOG_STR_ARG(reason), sizeof(detail) - 1);
-  detail[sizeof(detail) - 1] = '\0';
   char result[144];
   if (status == SettingWriteStatus::SETTING_WRITE_STATUS_SUCCESS ||
       status == SettingWriteStatus::SETTING_WRITE_STATUS_UNCHANGED) {
+    const char *detail =
+        status == SettingWriteStatus::SETTING_WRITE_STATUS_SUCCESS ? "verified" : "already set; no write needed";
     const auto spec = cs_plus::find_setting(index);
     const float scale = spec.has_value() ? spec->scale : 1.0f;
     char scaled[VALUE_ACCURACY_MAX_LEN];
     value_accuracy_to_buf(scaled, raw_value * scale, step_to_accuracy_decimals(scale));
-    snprintf(result, sizeof(result), "Setting %u: %s (value %s, raw %" PRId32 ")", index, detail, scaled, raw_value);
+    ESPHOME_snprintf_P(result, sizeof(result), ESPHOME_PSTR("Setting %u: %s (value %s, raw %" PRId32 ")"), index,
+                       detail, scaled, raw_value);
   } else {
-    snprintf(result, sizeof(result), "Setting %u: %s", index, detail);
+    if (reason == nullptr) {
+      reason = status == SettingWriteStatus::SETTING_WRITE_STATUS_UNCERTAIN
+                   ? LOG_STR("unconfirmed; settings refresh required")
+                   : LOG_STR("failed; no automatic retry");
+    }
+    char detail[112];
+    ESPHOME_strncpy_P(detail, LOG_STR_ARG(reason), sizeof(detail) - 1);
+    detail[sizeof(detail) - 1] = '\0';
+    ESPHOME_snprintf_P(result, sizeof(result), ESPHOME_PSTR("Setting %u: %s"), index, detail);
   }
   if (this->last_write_result_text_sensor_->get_raw_state() != result)
     this->last_write_result_text_sensor_->publish_state(result);

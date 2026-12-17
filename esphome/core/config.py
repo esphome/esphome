@@ -238,6 +238,11 @@ def debug_scheduler_enabled() -> bool:
     return CORE.config[CONF_ESPHOME][CONF_DEBUG_SCHEDULER]
 
 
+def suspend_loop_enabled() -> bool:
+    """Whether the configuration turns on suspend_loop; for code generation."""
+    return CORE.config[CONF_ESPHOME][CONF_SUSPEND_LOOP]
+
+
 # A watchdog feed interval or loop sleep with no limit
 NO_LIMIT_MS = 0xFFFFFFFF
 
