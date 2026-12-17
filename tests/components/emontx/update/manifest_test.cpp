@@ -117,4 +117,26 @@ TEST(EmonTxManifest, OfferState) {
   EXPECT_EQ(offer_state("", "v1.2.0"), update::UPDATE_STATE_NO_UPDATE);
 }
 
+TEST(EmonTxManifest, OfferStateOnlyForANewerVersion) {
+  EXPECT_EQ(offer_state("v1.1.1", "v1.2.0"), update::UPDATE_STATE_NO_UPDATE);
+  EXPECT_EQ(offer_state("v1.10.0", "v1.9.3"), update::UPDATE_STATE_AVAILABLE);
+  EXPECT_EQ(offer_state("v1.9.3", "v1.10.0"), update::UPDATE_STATE_NO_UPDATE);
+  EXPECT_EQ(offer_state("v2.0.0", "v1.99.99"), update::UPDATE_STATE_AVAILABLE);
+  EXPECT_EQ(offer_state("1.2.1", "v1.2.0"), update::UPDATE_STATE_AVAILABLE);
+  EXPECT_EQ(offer_state("v1.2", "v1.2.0"), update::UPDATE_STATE_NO_UPDATE);
+}
+
+TEST(EmonTxManifest, OfferStateReleaseReplacesPreRelease) {
+  EXPECT_EQ(offer_state("v1.2.1", "v1.2.1-test"), update::UPDATE_STATE_AVAILABLE);
+  EXPECT_EQ(offer_state("v1.2.1-test", "v1.2.1"), update::UPDATE_STATE_NO_UPDATE);
+  EXPECT_EQ(offer_state("v1.2.0-manifest-test", "v1.2.0"), update::UPDATE_STATE_NO_UPDATE);
+  EXPECT_EQ(offer_state("v1.2.1-test", "v1.2.0"), update::UPDATE_STATE_AVAILABLE);
+  EXPECT_EQ(offer_state("v1.2.1-rc2", "v1.2.1-rc1"), update::UPDATE_STATE_NO_UPDATE);
+}
+
+TEST(EmonTxManifest, OfferStateUnorderedVersionsThatDiffer) {
+  EXPECT_EQ(offer_state("nightly", "v1.2.0"), update::UPDATE_STATE_AVAILABLE);
+  EXPECT_EQ(offer_state("v1.2.0", "3638275"), update::UPDATE_STATE_AVAILABLE);
+}
+
 }  // namespace esphome::emontx::testing

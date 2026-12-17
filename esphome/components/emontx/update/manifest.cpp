@@ -48,9 +48,59 @@ bool parse_manifest(const uint8_t *data, size_t len, ManifestOffer &offer) {
   });
 }
 
+namespace {
+
+struct Version {
+  uint32_t numbers[3]{};  // major, minor, patch
+  bool pre_release{false};
+};
+
+// "v1.2.1", "1.2" and "v1.2.1-rc1" parse; anything after the numbers marks a pre-release
+bool parse_version(const std::string &text, Version &version) {
+  const char *ptr = text.c_str();
+  if (*ptr == 'v' || *ptr == 'V') {
+    ptr++;
+  }
+  for (size_t i = 0; i < 3; i++) {
+    if (*ptr < '0' || *ptr > '9') {
+      return false;
+    }
+    while (*ptr >= '0' && *ptr <= '9') {
+      version.numbers[i] = version.numbers[i] * 10 + (*ptr++ - '0');
+    }
+    if (*ptr != '.') {
+      if (i == 0) {
+        return false;
+      }
+      break;
+    }
+    if (i < 2) {
+      ptr++;
+    }
+  }
+  version.pre_release = *ptr != '\0';
+  return true;
+}
+
+}  // namespace
+
 update::UpdateState offer_state(const std::string &latest, const std::string &current) {
-  return !latest.empty() && !current.empty() && latest != current ? update::UPDATE_STATE_AVAILABLE
-                                                                  : update::UPDATE_STATE_NO_UPDATE;
+  if (latest.empty() || current.empty() || latest == current) {
+    return update::UPDATE_STATE_NO_UPDATE;
+  }
+  Version latest_version, current_version;
+  if (!parse_version(latest, latest_version) || !parse_version(current, current_version)) {
+    return update::UPDATE_STATE_AVAILABLE;
+  }
+  for (size_t i = 0; i < 3; i++) {
+    if (latest_version.numbers[i] != current_version.numbers[i]) {
+      return latest_version.numbers[i] > current_version.numbers[i] ? update::UPDATE_STATE_AVAILABLE
+                                                                    : update::UPDATE_STATE_NO_UPDATE;
+    }
+  }
+  // Same numbers: only a release replaces a pre-release
+  return current_version.pre_release && !latest_version.pre_release ? update::UPDATE_STATE_AVAILABLE
+                                                                    : update::UPDATE_STATE_NO_UPDATE;
 }
 
 }  // namespace esphome::emontx

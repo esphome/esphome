@@ -93,11 +93,12 @@ void EmonTxUpdate::loop() {
   this->disable_loop();
 }
 
-// Home Assistant offers the install whenever the two versions differ, an unknown installed version included
+// Home Assistant also offers the install while the installed version is unknown
 void EmonTxUpdate::perform(bool force) {
   const update::UpdateInfo &info = this->update_info_;
   if (info.firmware_url.empty() ||
-      (!force && !info.current_version.empty() && info.current_version == info.latest_version)) {
+      (!force && !info.current_version.empty() &&
+       offer_state(info.latest_version, info.current_version) != update::UPDATE_STATE_AVAILABLE)) {
     ESP_LOGW(TAG, "Update not available");
     return;
   }
