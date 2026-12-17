@@ -1280,11 +1280,20 @@ def validate_automation(extra_schema=None, extra_validators=None, single=False):
     if isinstance(extra_schema, cv.Schema):
         extra_schema = extra_schema.schema
     schema = AUTOMATION_SCHEMA.extend(extra_schema)
+    has_required_extra = any(
+        isinstance(k, vol.Required) and k != CONF_THEN and k.default is vol.UNDEFINED
+        for k in schema.schema
+    )
 
     def validator_(value):
         if isinstance(value, list):
-            # List of items, there are two possible options here, either a sequence of
-            # actions (no then:) or a list of automations.
+            # List of items: either a sequence of actions (no then:) or a list of automations.
+            # If the schema requires extra keys beyond then: (e.g. script's id:) or any item
+            # defines then:, it can only be a list of automations, not a shorthand action list.
+            if has_required_extra or any(
+                isinstance(item, dict) and CONF_THEN in item for item in value
+            ):
+                return cv.Schema([schema])(value)
             try:
                 # First try as a sequence of actions
                 # If that succeeds, return immediately
@@ -1301,7 +1310,7 @@ def validate_automation(extra_schema=None, extra_validators=None, single=False):
                         raise err2 from None
                     raise cv.MultipleInvalid([err, err2]) from None
         elif isinstance(value, dict):
-            if CONF_THEN in value:
+            if CONF_THEN in value or has_required_extra:
                 return [schema(value)]
             with cv.remove_prepend_path([CONF_THEN]):
                 return [schema({CONF_THEN: value})]
