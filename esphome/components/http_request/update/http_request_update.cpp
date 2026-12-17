@@ -362,11 +362,15 @@ defer:
 
 void HttpRequestUpdate::apply_check_(TaskResult *result) {
 #ifdef USE_ESP32
-#ifdef USE_UPDATE_CLIENT_CHECK
-  const bool old_source = this->source_url_ != result->source_url;  // set_source_url ran during the fetch
-#endif
+  const bool old_source = this->source_url_ != result->source_url;
   this->task_result_ = nullptr;
   this->end_check_(result);
+  if (old_source) {
+    // set_source_url ran during the fetch: its result, and any install waiting on it, is for the old manifest
+    delete result;
+    this->fetch_();
+    return;
+  }
 #endif
   const Install install = std::exchange(this->install_, Install::INSTALL_NONE);
   // A check that ran while an install started is dropped; that install's own fetch decides
@@ -399,9 +403,6 @@ void HttpRequestUpdate::apply_check_(TaskResult *result) {
       ESP_LOGW(TAG, "Manifest offers no newer version; install skipped");  // explains the OTA_ERROR below
     }
     this->apply_();
-#if defined(USE_ESP32) && defined(USE_UPDATE_CLIENT_CHECK)
-    this->result_stale_ = old_source;
-#endif
   }
   // Then the listeners resume, with OTA_ERROR also when nothing newer was found: the wake word and media player
   // listeners resume only on it. The entity left INSTALLING above, so its own listener changes nothing.
