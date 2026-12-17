@@ -15,11 +15,11 @@ class BTHomeTextSensorTest : public ::testing::Test {
 };
 
 TEST_F(BTHomeTextSensorTest, ProcessObjectWithMatchingTypeText) {
-  text_sensor_.set_object_type(BTHomeObjectType::TEXT);
+  text_sensor_.set_object_type(BTHomeObjectType::BTHOME_OBJECT_TYPE_TEXT);
 
   const char *content = "hello";
   BTHomeObject obj{
-      .type = BTHomeObjectType::TEXT,
+      .type = BTHomeObjectType::BTHOME_OBJECT_TYPE_TEXT,
       .data = reinterpret_cast<const uint8_t *>(content),
       .length = 5,
   };
@@ -31,11 +31,11 @@ TEST_F(BTHomeTextSensorTest, ProcessObjectWithMatchingTypeText) {
 }
 
 TEST_F(BTHomeTextSensorTest, ProcessObjectWithMatchingTypeRaw) {
-  text_sensor_.set_object_type(BTHomeObjectType::RAW);
+  text_sensor_.set_object_type(BTHomeObjectType::BTHOME_OBJECT_TYPE_RAW);
 
   const uint8_t data[] = {0xDE, 0xAD, 0xBE, 0xEF};
   BTHomeObject obj{
-      .type = BTHomeObjectType::RAW,
+      .type = BTHomeObjectType::BTHOME_OBJECT_TYPE_RAW,
       .data = data,
       .length = sizeof(data),
   };
@@ -48,14 +48,14 @@ TEST_F(BTHomeTextSensorTest, ProcessObjectWithMatchingTypeRaw) {
 }
 
 TEST_F(BTHomeTextSensorTest, RawDataCallbackGetsOriginalBytes) {
-  text_sensor_.set_object_type(BTHomeObjectType::RAW);
+  text_sensor_.set_object_type(BTHomeObjectType::BTHOME_OBJECT_TYPE_RAW);
   std::vector<uint8_t> received;
   text_sensor_.add_on_raw_data_callback(
       [&received](std::span<const uint8_t> bytes) { received.assign(bytes.begin(), bytes.end()); });
 
   const uint8_t data[] = {0x00, 0xFF, 0x10};
   BTHomeObject obj{
-      .type = BTHomeObjectType::RAW,
+      .type = BTHomeObjectType::BTHOME_OBJECT_TYPE_RAW,
       .data = data,
       .length = sizeof(data),
   };
@@ -67,7 +67,7 @@ TEST_F(BTHomeTextSensorTest, RawDataCallbackGetsOriginalBytes) {
 
 static bool process_text(BTHomeTextSensor &sensor, const std::vector<uint8_t> &bytes) {
   BTHomeObject obj{
-      .type = BTHomeObjectType::TEXT,
+      .type = BTHomeObjectType::BTHOME_OBJECT_TYPE_TEXT,
       .data = bytes.data(),
       .length = bytes.size(),
   };
@@ -75,7 +75,7 @@ static bool process_text(BTHomeTextSensor &sensor, const std::vector<uint8_t> &b
 }
 
 TEST_F(BTHomeTextSensorTest, MultiByteUtf8TextIsPublished) {
-  text_sensor_.set_object_type(BTHomeObjectType::TEXT);
+  text_sensor_.set_object_type(BTHomeObjectType::BTHOME_OBJECT_TYPE_TEXT);
   const std::string text = "Gr\xC3\xBC\xC3\x9F"
                            "e \xE2\x82\xAC \xF0\x9F\x8C\xA1";  // "Grüße € 🌡"
 
@@ -84,7 +84,7 @@ TEST_F(BTHomeTextSensorTest, MultiByteUtf8TextIsPublished) {
 }
 
 TEST_F(BTHomeTextSensorTest, InvalidUtf8TextIsIgnored) {
-  text_sensor_.set_object_type(BTHomeObjectType::TEXT);
+  text_sensor_.set_object_type(BTHomeObjectType::BTHOME_OBJECT_TYPE_TEXT);
   const std::vector<std::vector<uint8_t>> invalid = {
       {0xDE, 0xAD, 0xBE, 0xEF},  // stray continuation and lead bytes
       {0xC3, 0x28},              // lead byte followed by a non-continuation byte
@@ -100,11 +100,11 @@ TEST_F(BTHomeTextSensorTest, InvalidUtf8TextIsIgnored) {
 }
 
 TEST_F(BTHomeTextSensorTest, ProcessObjectWithNonMatchingType) {
-  text_sensor_.set_object_type(BTHomeObjectType::TEXT);
+  text_sensor_.set_object_type(BTHomeObjectType::BTHOME_OBJECT_TYPE_TEXT);
 
   const char *content = "hi";
   BTHomeObject obj{
-      .type = BTHomeObjectType::RAW,
+      .type = BTHomeObjectType::BTHOME_OBJECT_TYPE_RAW,
       .data = reinterpret_cast<const uint8_t *>(content),
       .length = 2,
   };
@@ -117,10 +117,10 @@ TEST_F(BTHomeTextSensorTest, ProcessObjectWithNonMatchingType) {
 }
 
 TEST_F(BTHomeTextSensorTest, ProcessObjectEmptyString) {
-  text_sensor_.set_object_type(BTHomeObjectType::TEXT);
+  text_sensor_.set_object_type(BTHomeObjectType::BTHOME_OBJECT_TYPE_TEXT);
 
   BTHomeObject obj{
-      .type = BTHomeObjectType::TEXT,
+      .type = BTHomeObjectType::BTHOME_OBJECT_TYPE_TEXT,
       .data = nullptr,
       .length = 0,
   };
@@ -132,11 +132,11 @@ TEST_F(BTHomeTextSensorTest, ProcessObjectEmptyString) {
 }
 
 TEST_F(BTHomeTextSensorTest, ProcessObjectUpdatesStateWithNewValue) {
-  text_sensor_.set_object_type(BTHomeObjectType::TEXT);
+  text_sensor_.set_object_type(BTHomeObjectType::BTHOME_OBJECT_TYPE_TEXT);
 
   const char *content1 = "first";
   BTHomeObject obj1{
-      .type = BTHomeObjectType::TEXT,
+      .type = BTHomeObjectType::BTHOME_OBJECT_TYPE_TEXT,
       .data = reinterpret_cast<const uint8_t *>(content1),
       .length = 5,
   };
@@ -147,7 +147,7 @@ TEST_F(BTHomeTextSensorTest, ProcessObjectUpdatesStateWithNewValue) {
 
   const char *content2 = "second";
   BTHomeObject obj2{
-      .type = BTHomeObjectType::TEXT,
+      .type = BTHomeObjectType::BTHOME_OBJECT_TYPE_TEXT,
       .data = reinterpret_cast<const uint8_t *>(content2),
       .length = 6,
   };

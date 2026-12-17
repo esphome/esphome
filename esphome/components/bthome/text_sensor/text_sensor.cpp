@@ -71,7 +71,7 @@ bool BTHomeTextSensor::process_object(const BTHomeObject &object) {
   if (object.type != this->object_type_)
     return false;
 
-  if (object.type == BTHomeObjectType::RAW) {
+  if (object.type == BTHomeObjectType::BTHOME_OBJECT_TYPE_RAW) {
     // Text sensor states must be valid UTF-8, so RAW bytes are published as lowercase hex.
     this->raw_data_callback_.call(std::span<const uint8_t>(object.data, object.length));
     char hex[MAX_VARIABLE_LENGTH * HEX_DIGITS_PER_BYTE + 1];
