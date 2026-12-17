@@ -227,8 +227,10 @@ def _esp8266_dma_to_code(config, chip: str, inverted: bool):
         False: neo_ns.NeoEsp8266DmaNormalPattern,
         True: neo_ns.NeoEsp8266DmaInvertedPattern,
     }[inverted != pattern_inverted]
+    # Not the library's default 3 step encoder: in 2.8.4 it writes past the end
+    # of the DMA buffer when the pixel data size is a multiple of 4 bytes
     return neo_ns.NeoEsp8266DmaMethodBase.template(
-        neo_ns.NeoEsp8266I2sCadence.template(pattern), speed
+        neo_ns.NeoEsp8266Dma4StepEncode.template(pattern), speed
     )
 
 
