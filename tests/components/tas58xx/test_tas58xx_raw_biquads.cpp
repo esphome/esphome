@@ -502,6 +502,53 @@ TEST(TAS58xxRawBiquads, UpdateBetweenCallsDoesNotDisturbTheRun) {
   EXPECT_FALSE(amp.bus.chip_muted());
 }
 
+// I2C acknowledged every write, but the DSP rejected one: the output stays muted, update() clears the fault and
+// writes everything again
+TEST(TAS58xxRawBiquads, BiquadWriteErrorKeepsTheHoldAndWritesEverythingAgain) {
+  Amp amp(&TAS5805M_MODEL);
+  amp.amp.add_raw_biquad(0, NO_BQ, WORDS_A);
+  amp.amp.add_raw_biquad(1, NO_BQ, WORDS_B);
+  amp.setup();
+  amp.bus.bq_wr_errors = 1;
+  start_audio(amp);
+  amp.loop_until_idle();
+  EXPECT_TRUE(amp.amp.eq_pending());
+  EXPECT_TRUE(amp.amp.status_has_warning());
+  EXPECT_TRUE(amp.bus.chip_muted());
+
+  amp.bus.writes.clear();
+  amp.amp.update();
+  EXPECT_EQ(amp.bus.at(0, 0, GLOBAL_FAULT1), 0);  // cleared before the retry
+  amp.loop_until_idle();
+  EXPECT_EQ(amp.bus.eq_writes(), 2u);
+  EXPECT_FALSE(amp.amp.eq_pending());
+  EXPECT_FALSE(amp.amp.status_has_warning());
+  EXPECT_FALSE(amp.bus.chip_muted());
+}
+
+// update() between calls sees and clears the fault, so it restarts the run; after the run the fault is only reported
+TEST(TAS58xxRawBiquads, BiquadWriteErrorSeenByUpdateDuringTheRunRestartsIt) {
+  Amp amp(&TAS5805M_MODEL);
+  for (uint8_t bq = 0; bq < 3; bq++)
+    amp.amp.add_raw_biquad(bq, NO_BQ, WORDS_A);
+  amp.setup();
+  amp.bus.bq_wr_errors = 1;
+  start_audio(amp);
+  amp.loop();
+  amp.loop();  // the EQ control, then the first biquad, rejected
+  amp.amp.update();
+  EXPECT_EQ(amp.bus.at(0, 0, GLOBAL_FAULT1), 0);
+  amp.loop_until_idle();
+  EXPECT_EQ(amp.bus.eq_writes(), 4u);  // the first biquad, then all three again
+  EXPECT_FALSE(amp.amp.eq_pending());
+  EXPECT_FALSE(amp.bus.chip_muted());
+
+  amp.bus.memory[{0, 0, GLOBAL_FAULT1}] = BQ_WR_ERROR;
+  amp.amp.update();
+  EXPECT_FALSE(amp.amp.eq_pending());
+  EXPECT_FALSE(amp.bus.chip_muted());
+}
+
 TEST(TAS58xxRawBiquads, DacWithoutRawBiquadsWritesNoEq) {
   Amp amp(&TAS5825M_MODEL);
   amp.setup();

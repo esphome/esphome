@@ -41,6 +41,8 @@ static constexpr uint8_t TAS58XX_GPIO_SEL_FAULTZ = 0x0B;  // pin function: FAULT
 static constexpr uint8_t TAS58XX_POWER_STATE = 0x68;
 static constexpr uint8_t TAS58XX_CHAN_FAULT = 0x70;  // GLOBAL_FAULT1, GLOBAL_FAULT2 and OT_WARNING follow
 static constexpr uint8_t TAS58XX_FAULT_REGISTER_COUNT = 4;
+static constexpr uint8_t TAS58XX_GLOBAL_FAULT1 = 0x71;
+static constexpr uint8_t TAS58XX_BQ_WR_ERROR = 0x40;  // GLOBAL_FAULT1: the DSP rejected a biquad write
 static constexpr uint8_t TAS58XX_FAULT_CLEAR = 0x78;
 static constexpr uint8_t TAS58XX_FAULT_CLEAR_ANALOG = 0x80;
 
@@ -285,6 +287,11 @@ bool TAS58xx::read_faults_() {
              this->address_);
   }
   this->logged_faults_ = active;
+#ifdef USE_TAS58XX_RAW_BIQUADS
+  // Set during the EQ upload: written again after the clear below
+  if ((fault_registers[TAS58XX_GLOBAL_FAULT1 - TAS58XX_CHAN_FAULT] & TAS58XX_BQ_WR_ERROR) && this->eq_force_mute_)
+    this->mark_eq_pending_();
+#endif
 
 #ifdef USE_BINARY_SENSOR
   PUBLISH_STATE(this->have_fault_binary_sensor_, (active & model.fault_error_mask) != 0);
@@ -489,6 +496,13 @@ void TAS58xx::loop() {
       ESP_LOGD(TAG, "[0x%02X] DSP left Play: EQ written again when it returns", this->address_);
       this->mark_eq_pending_();
       this->stop_eq_loop_();
+      return;
+    }
+    // The DSP can reject a biquad write that I2C acknowledged; update() clears the fault before the retry
+    uint8_t global_fault1;
+    if (!this->read_byte(TAS58XX_GLOBAL_FAULT1, &global_fault1) || (global_fault1 & TAS58XX_BQ_WR_ERROR)) {
+      this->mark_eq_pending_();
+      this->eq_write_failed_();
       return;
     }
     ESP_LOGD(TAG, "[0x%02X] EQ written: %u left, %u right biquads", this->address_, this->raw_biquads_left_,

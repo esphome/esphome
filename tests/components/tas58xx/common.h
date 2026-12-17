@@ -18,6 +18,9 @@ static constexpr uint8_t DEVICE_CTRL_2_MUTE = 0x08;
 static constexpr uint8_t POWER_STATE = 0x68;
 static constexpr uint8_t PLAY = 0x03;
 static constexpr uint8_t HIZ = 0x02;
+static constexpr uint8_t GLOBAL_FAULT1 = 0x71;
+static constexpr uint8_t BQ_WR_ERROR = 0x40;
+static constexpr uint8_t FAULT_CLEAR = 0x78;
 
 // The chip's books and pages: register 0x00 selects the page in every book, 0x7F on page 0 selects the book. The
 // register pointer moves on after every byte. Writes can be made to fail or to take time.
@@ -71,6 +74,15 @@ class DspBus final : public i2c::I2CBus {
         this->memory[{this->book, this->page, reg}] = data[i];
       }
     }
+    // The DSP rejects the next EQ data writes; the fault clear resets the fault registers
+    if (size > 1 && this->book == EQ_BOOK && data[0] != 0x00 && this->bq_wr_errors > 0) {
+      this->bq_wr_errors--;
+      this->memory[{0, 0, GLOBAL_FAULT1}] |= BQ_WR_ERROR;
+    }
+    if (size > 1 && this->book == 0 && this->page == 0 && data[0] == FAULT_CLEAR && (data[1] & 0x80)) {
+      for (uint8_t fault_reg = 0x70; fault_reg <= 0x73; fault_reg++)
+        this->memory[{0, 0, fault_reg}] = 0;
+    }
     for (size_t i = 0; i < out_size; i++, reg++)
       out[i] = reg == POWER_STATE && this->book == 0 && this->page == 0 ? this->power_state
                                                                         : this->at(this->book, this->page, reg);
@@ -100,6 +112,7 @@ class DspBus final : public i2c::I2CBus {
   bool fail_control_select{false};  // The next select of the control book fails once
   int reads_left{-1};               // Reads that succeed before the rest fail; -1 for all
   bool fail_reads{false};
+  int bq_wr_errors{0};  // EQ data writes that set BQ_WR_ERROR
 
  protected:
   bool fails_(uint8_t reg) {
