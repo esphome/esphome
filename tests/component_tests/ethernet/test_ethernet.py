@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 from voluptuous import Invalid
 
-from esphome import config_validation as cv
+from esphome import codegen as cg, config_validation as cv
 from esphome.components.esp32 import (
     KEY_BOARD,
     KEY_IDF_VERSION,
@@ -18,12 +18,21 @@ from esphome.components.esp32 import (
 from esphome.components.ethernet import (
     CONF_CLOCK_SPEED,
     CONFIG_SCHEMA,
+    DOMAIN,
+    EthernetComponent,
     _final_validate_wifi,
+    register_connect_state_listener,
     request_ethernet_connect_state_listener,
 )
 from esphome.components.network import _validate_priority_list
-from esphome.const import CONF_AP, CONF_NETWORKS, CONF_PRIORITY, PlatformFramework
-from esphome.core import CORE
+from esphome.const import (
+    CONF_AP,
+    CONF_ID,
+    CONF_NETWORKS,
+    CONF_PRIORITY,
+    PlatformFramework,
+)
+from esphome.core import CORE, ID
 import esphome.final_validate as fv
 
 from ..helpers import get_define_value
@@ -184,6 +193,17 @@ def test_connect_state_listeners_size_the_list() -> None:
     CORE.flush_tasks()
     assert "USE_ETHERNET_CONNECT_STATE_LISTENERS" in {d.name for d in CORE.defines}
     assert get_define_value("ESPHOME_ETHERNET_CONNECT_STATE_LISTENERS") == "2"
+
+
+def test_deprecated_register_connect_state_listener_still_registers() -> None:
+    eth_id = ID("eth", type=EthernetComponent)
+    CORE.config = {DOMAIN: {CONF_ID: eth_id}}
+    CORE.register_variable(eth_id, cg.MockObj("eth"))
+    CORE.add_job(register_connect_state_listener, cg.MockObj("a"))
+    CORE.flush_tasks()
+    assert "USE_ETHERNET_CONNECT_STATE_LISTENERS" in {d.name for d in CORE.defines}
+    assert get_define_value("ESPHOME_ETHERNET_CONNECT_STATE_LISTENERS") == "1"
+    assert "eth.add_connect_state_listener(a)" in CORE.cpp_main_section
 
 
 def test_no_connect_state_listener_emits_nothing(
