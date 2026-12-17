@@ -34,6 +34,7 @@ def config_schema(config: ConfigType) -> ConfigType:
 
 def to_code(config: ConfigType) -> None:
     cg.add_define("ESPHOME_BOARD", config[CONF_BOARD])
+    cg.add_define("ESPHOME_MANUFACTURER", "STMicroelectronics")
     cg.add_define("ESPHOME_VARIANT", VARIANT.name)
     cg.add_define(ThreadModel.MULTI_ATOMICS)
     zephyr_setup_preferences()

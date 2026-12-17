@@ -369,7 +369,10 @@ SX127xError SX127x::transmit_packet(const uint8_t *data, size_t len) {
       App.feed_wdt();
     }
   }
-  if (result != SX127xError::SX127X_ERROR_NONE) {
+  // BUSY: another packet, being sent or waiting to be read, has the radio; not a fault
+  if (result == SX127xError::SX127X_ERROR_BUSY) {
+    ESP_LOGD(TAG, "Packet send failed: %s", LOG_STR_ARG(SX127xErrorStrings::get_log_str(result)));
+  } else if (result != SX127xError::SX127X_ERROR_NONE) {
     ESP_LOGW(TAG, "Packet send failed: %s", LOG_STR_ARG(SX127xErrorStrings::get_log_str(result)));
   }
   return result;
@@ -597,7 +600,10 @@ void SX127x::call_listeners_(std::span<const uint8_t> packet, float rssi, float 
   for (auto &listener : this->listeners_) {
     listener->on_packet(packet, rssi, snr);
   }
-  this->packet_trigger_.trigger(ByteView(packet.data(), packet.size()), rssi, snr);
+#ifdef USE_SX127X_PACKET_TRIGGER
+  if (this->on_packet_ != nullptr)
+    this->on_packet_(ByteView(packet.data(), packet.size()), rssi, snr);
+#endif
 }
 
 #ifdef USE_SX127X_LONG_PACKET

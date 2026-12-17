@@ -19,6 +19,11 @@ def override_manifest(manifest: ComponentManifestOverride) -> None:
             cg.add_define("WIFI_NETWORK_COUNT", 4)
             # AP plus OTA: Wi-Fi holds its retries while an upload runs
             cg.add_define("USE_OTA")
+            # loop() fires the connect and AP callbacks only with these
+            cg.add_define("USE_WIFI_CONNECT_TRIGGER")
+            cg.add_define("USE_WIFI_DISCONNECT_TRIGGER")
+            cg.add_define("USE_WIFI_AP_START_TRIGGER")
+            cg.add_define("USE_WIFI_AP_STOP_TRIGGER")
 
     manifest.to_code = to_code_testing
     # UpdateLock lives in ota_backend.cpp

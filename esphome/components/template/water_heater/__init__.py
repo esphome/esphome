@@ -20,6 +20,8 @@ from esphome.types import ConfigType
 
 from .. import template_ns
 
+# The root package holds the shared set_action.h header.
+AUTO_LOAD = ["template"]
 CONF_IS_ON = "is_on"
 
 TemplateWaterHeater = template_ns.class_(
@@ -67,9 +69,12 @@ async def to_code(config: ConfigType) -> None:
 
     cg.add(var.set_optimistic(config[CONF_OPTIMISTIC]))
 
-    if CONF_SET_ACTION in config:
-        await automation.build_automation(
-            var.get_set_trigger(), [], config[CONF_SET_ACTION]
+    if (set_action := config.get(CONF_SET_ACTION)) is not None:
+        cg.add_define("USE_TEMPLATE_WATER_HEATER_SET_ACTION")
+        cg.add(
+            var.set_set_action(
+                await automation.build_trigger_callback([], set_action, [])
+            )
         )
 
     cg.add(var.set_restore_mode(config[CONF_RESTORE_MODE]))

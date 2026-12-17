@@ -127,6 +127,9 @@ class ESPNowComponent final : public Component {
 
   void set_auto_add_peer(bool value) { this->auto_add_peer_ = value; }
   bool get_auto_add_peer() const { return this->auto_add_peer_; }
+#ifdef USE_ESPNOW_DATA_RATE
+  void set_data_rate(ESPNowDataRate rate) { this->data_rate_ = rate; }
+#endif
 
 #if defined(USE_WIFI) && defined(USE_WIFI_CONNECT_STATE_LISTENERS)
   // WiFiConnectStateListener interface: refresh the cached channel after each (re)connect
@@ -196,6 +199,9 @@ class ESPNowComponent final : public Component {
 
   bool auto_add_peer_{false};
   bool enable_on_boot_{true};
+#ifdef USE_ESPNOW_DATA_RATE
+  ESPNowDataRate data_rate_{ESPNowDataRate::ESPNOW_DATA_RATE_1M};
+#endif
 };
 
 extern ESPNowComponent *global_esp_now;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)

@@ -175,26 +175,27 @@ async def register_touchscreen(var: MockObj, config: ConfigType) -> None:
             )
         )
 
-    if CONF_ON_TOUCH in config:
-        await automation.build_automation(
-            var.get_touch_trigger(),
-            [(TouchPoint, "touch"), (TouchPoints_t_const_ref, "touches")],
-            config[CONF_ON_TOUCH],
-        )
-
-    if CONF_ON_UPDATE in config:
-        await automation.build_automation(
-            var.get_update_trigger(),
-            [(TouchPoints_t_const_ref, "touches")],
-            config[CONF_ON_UPDATE],
-        )
-
-    if CONF_ON_RELEASE in config:
-        await automation.build_automation(
-            var.get_release_trigger(),
-            [],
-            config[CONF_ON_RELEASE],
-        )
+    touches = (TouchPoints_t_const_ref, "touches")
+    for conf_key, define, setter, args in (
+        (
+            CONF_ON_TOUCH,
+            "USE_TOUCHSCREEN_TOUCH_TRIGGER",
+            var.set_on_touch,
+            [(TouchPoint, "touch"), touches],
+        ),
+        (
+            CONF_ON_UPDATE,
+            "USE_TOUCHSCREEN_UPDATE_TRIGGER",
+            var.set_on_update,
+            [touches],
+        ),
+        (CONF_ON_RELEASE, "USE_TOUCHSCREEN_RELEASE_TRIGGER", var.set_on_release, []),
+    ):
+        if (conf := config.get(conf_key)) is not None:
+            cg.add_define(define)
+            cg.add(
+                setter(await automation.build_trigger_callback(args, conf, params=args))
+            )
 
 
 @coroutine_with_priority(CoroPriority.CORE)

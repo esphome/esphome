@@ -3,6 +3,7 @@
 #if defined(USE_ESP32) || defined(USE_ESP8266)
 
 #include "esphome/core/application.h"
+#include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 
 #include <span>
@@ -24,9 +25,8 @@ void ESPNowTransport::setup() {
     return;
   }
 
-  ESP_LOGI(TAG, "Registering ESP-NOW handlers, peer: %02X:%02X:%02X:%02X:%02X:%02X", this->peer_address_[0],
-           this->peer_address_[1], this->peer_address_[2], this->peer_address_[3], this->peer_address_[4],
-           this->peer_address_[5]);
+  char peer_buf[MAC_ADDRESS_PRETTY_BUFFER_SIZE];
+  ESP_LOGI(TAG, "Registering ESP-NOW handlers, peer: %s", format_mac_addr_upper(this->peer_address_.data(), peer_buf));
 
   // Register received handler
   this->parent_->register_receive_handler(this);
@@ -60,8 +60,8 @@ void ESPNowTransport::send_packet(const std::vector<uint8_t> &buf) const {
 }
 
 bool ESPNowTransport::on_receive(const ESPNowRecvInfo &info, const uint8_t *data, uint16_t size) {
-  ESP_LOGV(TAG, "Received packet of size %u from %02X:%02X:%02X:%02X:%02X:%02X", (unsigned) size, info.src_addr[0],
-           info.src_addr[1], info.src_addr[2], info.src_addr[3], info.src_addr[4], info.src_addr[5]);
+  ESP_LOGV_HEX(TAG, info.src_addr, MAC_ADDRESS_SIZE, MAC_ADDRESS_SIZE, "Received packet of size %u from %s",
+               (unsigned) size);
 
   if (data == nullptr || size == 0) {
     ESP_LOGW(TAG, "Received empty or null packet");
@@ -73,8 +73,8 @@ bool ESPNowTransport::on_receive(const ESPNowRecvInfo &info, const uint8_t *data
 }
 
 bool ESPNowTransport::on_broadcast(const ESPNowRecvInfo &info, const uint8_t *data, uint16_t size) {
-  ESP_LOGV(TAG, "Received broadcast packet of size %u from %02X:%02X:%02X:%02X:%02X:%02X", (unsigned) size,
-           info.src_addr[0], info.src_addr[1], info.src_addr[2], info.src_addr[3], info.src_addr[4], info.src_addr[5]);
+  ESP_LOGV_HEX(TAG, info.src_addr, MAC_ADDRESS_SIZE, MAC_ADDRESS_SIZE, "Received broadcast packet of size %u from %s",
+               (unsigned) size);
 
   if (data == nullptr || size == 0) {
     ESP_LOGW(TAG, "Received empty or null broadcast packet");

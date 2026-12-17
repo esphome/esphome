@@ -233,6 +233,15 @@ uart::UARTFlushResult USBCDCACMInstance::flush() {
   }
 }
 
+size_t USBCDCACMInstance::available_for_write() {
+  // write_array() drops everything while the device is not ready
+  if (!device_is_ready(this->uart_dev_)) {
+    return 0;
+  }
+  // write_array() is the only writer, so the space can only grow before it runs
+  return ring_buf_space_get(&this->tx_ringbuf_);
+}
+
 void USBCDCACMInstance::write_array(const uint8_t *data, size_t len) {
   if (!device_is_ready(this->uart_dev_)) {
     return;

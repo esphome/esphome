@@ -77,8 +77,12 @@ class RemoteTransmitterComponent final : public remote_base::RemoteTransmitterBa
   static void advance_active_isr();
 #endif
 
-  Trigger<> *get_transmit_trigger() { return &this->transmit_trigger_; }
-  Trigger<> *get_complete_trigger() { return &this->complete_trigger_; }
+#ifdef USE_REMOTE_TRANSMITTER_TRANSMIT_TRIGGER
+  void set_on_transmit(void (*callback)()) { this->on_transmit_ = callback; }
+#endif
+#ifdef USE_REMOTE_TRANSMITTER_COMPLETE_TRIGGER
+  void set_on_complete(void (*callback)()) { this->on_complete_ = callback; }
+#endif
 
  protected:
   void send_internal(uint32_t send_times, uint32_t send_wait) override;
@@ -86,7 +90,16 @@ class RemoteTransmitterComponent final : public remote_base::RemoteTransmitterBa
   // bail-out that never put the frame on the wire, on_complete fires either way
   void fire_complete_(bool sent = true) {
     this->notify_complete_(sent);
-    this->complete_trigger_.trigger();
+#ifdef USE_REMOTE_TRANSMITTER_COMPLETE_TRIGGER
+    if (this->on_complete_ != nullptr)
+      this->on_complete_();
+#endif
+  }
+  void fire_transmit_() {
+#ifdef USE_REMOTE_TRANSMITTER_TRANSMIT_TRIGGER
+    if (this->on_transmit_ != nullptr)
+      this->on_transmit_();
+#endif
   }
 #if (defined(USE_ESP32) && SOC_RMT_SUPPORTED) || defined(USE_LIBRETINY_VARIANT_RTL8720C) || \
     defined(REMOTE_TRANSMITTER_BK_PWM)
@@ -174,8 +187,12 @@ class RemoteTransmitterComponent final : public remote_base::RemoteTransmitterBa
 #endif
   uint8_t carrier_duty_percent_{50};
 
-  Trigger<> transmit_trigger_;
-  Trigger<> complete_trigger_;
+#ifdef USE_REMOTE_TRANSMITTER_TRANSMIT_TRIGGER
+  void (*on_transmit_)(){nullptr};
+#endif
+#ifdef USE_REMOTE_TRANSMITTER_COMPLETE_TRIGGER
+  void (*on_complete_)(){nullptr};
+#endif
 };
 
 }  // namespace esphome::remote_transmitter
