@@ -51,6 +51,12 @@ class EmonTx final : public Component, public uart::UARTDevice {
 
   template<typename F> void add_on_data_callback(F &&callback) { this->data_callbacks_.add(std::forward<F>(callback)); }
 
+#ifdef USE_EMONTX_VERSION_CALLBACK
+  template<typename F> void add_on_version_callback(F &&callback) {
+    this->version_callbacks_.add(std::forward<F>(callback));
+  }
+#endif
+
   // Send command to emonTx via UART
   void send_command(const char *command);
   void send_command(const std::string &command) { this->send_command(command.c_str()); }
@@ -80,6 +86,10 @@ class EmonTx final : public Component, public uart::UARTDevice {
     if (this->version_text_sensor_ != nullptr)
       return true;
 #endif
+#ifdef USE_EMONTX_VERSION_CALLBACK
+    if (!this->version_callbacks_.empty())
+      return true;
+#endif
     return this->lock_on_reboot_ == LockOnReboot::LOCK_ON_REBOOT_AUTO;
   }
   void request_version_();
@@ -90,6 +100,9 @@ class EmonTx final : public Component, public uart::UARTDevice {
 
   LazyCallbackManager<void(JsonObject, StringRef)> json_callbacks_;
   LazyCallbackManager<void(StringRef)> data_callbacks_;
+#ifdef USE_EMONTX_VERSION_CALLBACK
+  LazyCallbackManager<void(StringRef)> version_callbacks_;
+#endif
   std::atomic<bool> paused_{false};
   bool was_paused_{false};
   LockOnReboot lock_on_reboot_{LockOnReboot::LOCK_ON_REBOOT_NEVER};
