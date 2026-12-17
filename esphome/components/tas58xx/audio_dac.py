@@ -45,7 +45,6 @@ CONF_FAULT_OUTPUT = "fault_output"
 CONF_IGNORE_ENABLE_PIN_WARNING = "ignore_enable_pin_warning"
 CONF_IGNORE_EQ_PROTECTION_CHECKS = "ignore_eq_protection_checks"
 CONF_MIXER_MODE = "mixer_mode"
-CONF_RAW_BIQUADS = "raw_biquads"
 CONF_TAS58XX_ID = "tas58xx_id"
 CONF_WORDS = "words"
 
@@ -173,10 +172,10 @@ RAW_BIQUAD_SCHEMA = cv.All(
 
 DSP_FILTERS_SCHEMA: cv.Schema = cv.Schema(
     {
-        cv.Optional(CONF_RAW_BIQUADS): cv.ensure_list(RAW_BIQUAD_SCHEMA),
+        cv.Optional(CONF_ALWAYS_ON): cv.ensure_list(RAW_BIQUAD_SCHEMA),
     }
 )
-RAW_BIQUADS_PATH: tuple[str, str] = (CONF_DSP_FILTERS, CONF_RAW_BIQUADS)
+ALWAYS_ON_PATH: tuple[str, str] = (CONF_DSP_FILTERS, CONF_ALWAYS_ON)
 
 
 def pack_coefficient(value: float) -> int:
@@ -387,14 +386,14 @@ def raw_biquad_counts(bqs: list[tuple[int, int]]) -> tuple[int, int]:
 
 def raw_biquads(config: ConfigType) -> list[ConfigType]:
     """The raw biquad entries under dsp_filters, in YAML order"""
-    return config.get(CONF_DSP_FILTERS, {}).get(CONF_RAW_BIQUADS, [])
+    return config.get(CONF_DSP_FILTERS, {}).get(CONF_ALWAYS_ON, [])
 
 
 def validate_raw_biquads(config: ConfigType) -> None:
     biquads = raw_biquads(config)
     pbtl = config[CONF_DAC_MODE] == "pbtl"
     for index, entry in enumerate(biquads):
-        path = [*RAW_BIQUADS_PATH, index]
+        path = [*ALWAYS_ON_PATH, index]
         _validate_raw_biquad(entry, index + 1, path, pbtl)
         if pbtl and entry[CONF_CHANNEL] == CHANNEL_RIGHT:
             raise cv.Invalid(
@@ -409,7 +408,7 @@ def validate_raw_biquads(config: ConfigType) -> None:
         if count > BIQUADS_PER_CHANNEL:
             raise cv.Invalid(
                 f"{channel} channel has {count} raw biquads; the maximum is {BIQUADS_PER_CHANNEL}",
-                [*RAW_BIQUADS_PATH],
+                [*ALWAYS_ON_PATH],
             )
 
 

@@ -11,7 +11,7 @@ audio_dac:
     analog_gain: -3.5dB
     fault_output: none
     dsp_filters:
-      raw_biquads:
+      always_on:
         - coefficients: [1.00563275, -1.97418004, 0.97022009, 1.97418004, -0.97585284]
           channel: both
 
