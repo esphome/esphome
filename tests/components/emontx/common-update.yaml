@@ -3,6 +3,7 @@ wifi:
   password: password1
 
 http_request:
+  buffer_size_tx: 2048
 
 emontx:
   id: test_emontx

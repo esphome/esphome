@@ -1,9 +1,19 @@
 #ifdef USE_ESP32
 
 #include "emontx_update.h"
+#include "samba.h"
+
+#include <algorithm>
+#include <cinttypes>
+
+#include "freertos/task.h"
+
 #include "esphome/components/network/util.h"
 #include "esphome/core/application.h"
+#include "esphome/core/hal.h"
 #include "esphome/core/log.h"
+#include "esp_image_format.h"
+#include "esp_ota_ops.h"
 
 namespace esphome::emontx {
 
@@ -23,6 +33,8 @@ void EmonTxUpdate::set_emontx(EmonTx *emontx) {
 }
 
 void EmonTxUpdate::setup() {
+  this->flash_events_ = xQueueCreateStatic(FLASH_EVENT_QUEUE_LENGTH, sizeof(FlashEvent),
+                                           this->flash_events_storage_.data(), &this->flash_events_struct_);
   this->update_info_.title = "emonTx firmware";
 
   // Check every 10 s until the network is up, at most 6 times
@@ -49,9 +61,258 @@ void EmonTxUpdate::dump_config() {
                 "  Bootloader Timeout: %" PRIu32 " ms",
                 this->update_info_.current_version.c_str(), this->update_info_.latest_version.c_str(),
                 this->source_url_, this->bootloader_timeout_);
+  ESP_LOGCONFIG(TAG, "  IMPORTANT: OTA flash requires the UART SAM-BA bootloader on the emonTx6.\n"
+                     "  If this is the first OTA flash, install it once via USB:\n"
+                     "  copy change-bootloader-uart.uf2 from the emon32-fw release onto the EMONBOOT drive.");
 }
 
-void EmonTxUpdate::perform(bool force) {}
+// Handles the events posted by the flash task, on the main loop where publishing is safe
+void EmonTxUpdate::loop() {
+  FlashEvent event;
+  while (xQueueReceive(this->flash_events_, &event, 0) == pdTRUE) {
+    this->update_info_.progress = event.progress;
+    if (event.kind == FlashEvent::PROGRESS) {
+      this->publish_state();
+      continue;
+    }
+    this->release_update_lock_();
+    this->emontx_->set_paused(false);
+    if (event.kind == FlashEvent::SUCCEEDED) {
+      this->status_clear_error();
+      this->end_flash_(update::UPDATE_STATE_NO_UPDATE);
+    } else {
+      this->status_set_error(LOG_STR("Firmware flash failed"));
+      this->end_flash_(this->state_before_flash_);
+    }
+  }
+  this->disable_loop();
+}
+
+void EmonTxUpdate::perform(bool force) {
+  if (!this->has_offer_ || (this->state_ != update::UPDATE_STATE_AVAILABLE && !force)) {
+    ESP_LOGW(TAG, "Update not available");
+    return;
+  }
+  this->start_flash(this->offer_.firmware_url, this->offer_.sha256.data());
+}
+
+bool EmonTxUpdate::start_flash(const std::string &url, const uint8_t *expected_sha256) {
+  if (this->flashing_) {
+    ESP_LOGW(TAG, "Flash already in progress — ignoring new request");
+    return false;
+  }
+  if (this->emontx_->is_paused()) {
+    ESP_LOGW(TAG, "emonTx is paused by another component — ignoring flash request");
+    return false;
+  }
+
+  ESP_LOGI(TAG, "Flash request received for URL: %s", url.c_str());
+#ifdef USE_OTA
+  if (!this->update_lock_.try_acquire()) {
+    ESP_LOGW(TAG, "An ESPHome OTA update is in progress — ignoring flash request");
+    return false;
+  }
+#endif
+
+  this->state_before_flash_ = this->state_;
+  this->flashing_ = true;
+  this->state_ = update::UPDATE_STATE_INSTALLING;
+  this->update_info_.has_progress = true;
+  this->update_info_.progress = 0.0f;
+  this->publish_state();
+
+  sha256::SHA256 hasher;
+  hasher.init();
+  if (!this->download_firmware_(url, hasher)) {
+    this->release_update_lock_();
+    ESP_LOGE(TAG, "Firmware download failed — aborting");
+    this->status_set_error(LOG_STR("Firmware download failed"));
+    this->end_flash_(this->state_before_flash_);
+    return false;
+  }
+  ESP_LOGI(TAG, "Downloaded %zu bytes", this->staged_size_);
+
+  if (expected_sha256 != nullptr) {
+    hasher.calculate();
+    if (!hasher.equals_bytes(expected_sha256)) {
+      this->release_update_lock_();
+      ESP_LOGE(TAG, "Firmware SHA256 mismatch — aborting before bootloader entry");
+      this->status_set_error(LOG_STR("SHA256 verification failed"));
+      this->end_flash_(this->state_before_flash_);
+      return false;
+    }
+  }
+
+  // Last point where aborting leaves the emonTx untouched
+  if (!this->validate_firmware_()) {
+    this->release_update_lock_();
+    ESP_LOGE(TAG, "Firmware validation failed — aborting before bootloader entry");
+    this->status_set_error(LOG_STR("Firmware validation failed"));
+    this->end_flash_(this->state_before_flash_);
+    return false;
+  }
+  this->update_info_.progress = 15.0f;
+  this->publish_state();
+
+  // Stop the emontx parser from eating the SAM-BA replies
+  this->emontx_->set_paused(true);
+  // The flash takes about 60 s; a task keeps the main loop and the API running meanwhile
+  if (xTaskCreate(flash_task_fn, "emontx_flash", 32768, this, 5, nullptr) != pdPASS) {
+    ESP_LOGE(TAG, "Failed to create flash task — aborting");
+    this->release_update_lock_();
+    this->emontx_->set_paused(false);
+    this->status_set_error(LOG_STR("Failed to start flash task"));
+    this->end_flash_(this->state_before_flash_);
+    return false;
+  }
+  return true;
+}
+
+void EmonTxUpdate::end_flash_(update::UpdateState state) {
+  this->flashing_ = false;
+  this->state_ = state;
+  this->update_info_.has_progress = false;
+  this->publish_state();
+}
+
+void EmonTxUpdate::flash_task_fn(void *param) {
+  auto *self = static_cast<EmonTxUpdate *>(param);
+
+  self->enter_bootloader_();
+  bool ok = self->do_flash_();
+
+  if (ok) {
+    ESP_LOGI(TAG, "Firmware flash complete — emonTx6 rebooting into new firmware");
+    self->post_flash_event_(FlashEvent::SUCCEEDED, 100);
+  } else {
+    ESP_LOGE(TAG, "Firmware flash FAILED. Power-cycle the emonTx6 to recover.");
+    self->post_flash_event_(FlashEvent::FAILED, 0);
+  }
+
+  vTaskDelete(nullptr);
+}
+
+void EmonTxUpdate::release_update_lock_() {
+#ifdef USE_OTA
+  this->update_lock_.release();
+#endif
+}
+
+void EmonTxUpdate::post_flash_event_(FlashEvent::Kind kind, uint8_t progress) {
+  const FlashEvent event{kind, progress};
+  // Drop a progress event rather than block when the queue is full; the outcome must reach loop()
+  const TickType_t wait = kind == FlashEvent::PROGRESS ? 0 : portMAX_DELAY;
+  if (xQueueSend(this->flash_events_, &event, wait) == pdTRUE)
+    this->enable_loop_soon_any_context();
+}
+
+bool EmonTxUpdate::download_firmware_(const std::string &url, sha256::SHA256 &hasher) {
+  ESP_LOGI(TAG, "Download request for URL: %s", url.c_str());
+
+  auto container = this->http_request_parent_->get(url);
+  if (container == nullptr) {
+    ESP_LOGE(TAG, "HTTP GET failed");
+    return false;
+  }
+  if (container->status_code != 200) {
+    ESP_LOGE(TAG, "HTTP GET returned status %d", container->status_code);
+    container->end();
+    return false;
+  }
+  if (container->content_length == 0) {
+    ESP_LOGE(TAG, "Content-Length is 0 or missing");
+    container->end();
+    return false;
+  }
+  bool ok = this->stage_firmware_(container.get(), container->content_length, hasher);
+  container->end();
+  return ok;
+}
+
+bool EmonTxUpdate::stage_firmware_(http_request::HttpContainer *container, size_t total, sha256::SHA256 &hasher) {
+  if (total > FW_MAX_SIZE) {
+    ESP_LOGE(TAG, "Firmware too large (%zu bytes, max %zu)", total, FW_MAX_SIZE);
+    return false;
+  }
+
+  // Stage the image at the end of the spare OTA slot rather than in RAM: a 120 KB contiguous
+  // buffer is often unavailable on a fragmented heap. The app image at the start stays for rollback.
+  const esp_partition_t *part = esp_ota_get_next_update_partition(nullptr);
+  if (part == nullptr) {
+    ESP_LOGE(TAG, "No spare OTA partition to stage the firmware");
+    return false;
+  }
+  const size_t sector = part->erase_size;
+  size_t image_end = 0;
+  esp_image_metadata_t meta = {};
+  const esp_partition_pos_t pos = {.offset = part->address, .size = part->size};
+  App.feed_wdt();
+  if (esp_image_verify(ESP_IMAGE_VERIFY_SILENT, &pos, &meta) == ESP_OK)
+    image_end = meta.image_len;
+  const size_t offset = total <= part->size ? (part->size - total) / sector * sector : 0;
+  if (total > part->size || offset < image_end) {
+    ESP_LOGE(TAG, "Not enough room after the app image in partition '%s' (image %zu, slot %" PRIu32 " bytes)",
+             part->label, image_end, part->size);
+    return false;
+  }
+  ESP_LOGI(TAG, "Staging firmware in partition '%s' at 0x%zx", part->label, offset);
+
+  for (size_t off = offset; off < offset + total; off += sector) {
+    esp_err_t err = esp_partition_erase_range(part, off, sector);
+    if (err != ESP_OK) {
+      ESP_LOGE(TAG, "Partition erase failed at 0x%zx: %s", off, esp_err_to_name(err));
+      return false;
+    }
+    App.feed_wdt();
+  }
+
+  // NOTE: HttpContainer::read() has non-BSD socket semantics - see http_request.h
+  uint8_t buf[512];
+  size_t received = 0;
+  uint32_t last_data_time = millis();
+  const uint32_t read_timeout = this->http_request_parent_->get_timeout();
+  while (received < total) {
+    const size_t want = std::min(sizeof(buf), total - received);
+    int len = container->read(buf, want);
+    App.feed_wdt();
+    yield();
+    auto result = http_request::http_read_loop_result(len, last_data_time, read_timeout, container->is_read_complete());
+    if (result == http_request::HttpReadLoopResult::RETRY)
+      continue;
+    if (result == http_request::HttpReadLoopResult::TIMEOUT) {
+      ESP_LOGE(TAG, "HTTP read timeout at byte %zu", received);
+      return false;
+    }
+    if (result == http_request::HttpReadLoopResult::ERROR) {
+      ESP_LOGE(TAG, "HTTP read error at byte %zu", received);
+      return false;
+    }
+    if (result != http_request::HttpReadLoopResult::DATA)
+      break;  // COMPLETE
+    hasher.add(buf, len);
+    esp_err_t err = esp_partition_write(part, offset + received, buf, len);
+    if (err != ESP_OK) {
+      ESP_LOGE(TAG, "Partition write failed at byte %zu: %s", received, esp_err_to_name(err));
+      return false;
+    }
+    received += len;
+    // The download is the first 10 % of the install
+    const float progress = static_cast<float>(received * 10u / total);
+    if (progress != this->update_info_.progress) {
+      this->update_info_.progress = progress;
+      this->publish_state();
+    }
+  }
+  if (received != total) {
+    ESP_LOGE(TAG, "HTTP read incomplete: %zu / %zu bytes", received, total);
+    return false;
+  }
+
+  this->staging_partition_ = part;
+  this->staging_offset_ = offset;
+  this->staged_size_ = total;
+  return true;
+}
 
 void EmonTxUpdate::check() {
   if (this->flashing_) {
@@ -85,6 +346,9 @@ bool EmonTxUpdate::fetch_manifest_() {
 
   auto container = this->http_request_parent_->get(this->source_url_);
   if (container == nullptr || container->status_code != 200) {
+    if (container != nullptr) {
+      container->end();
+    }
     ESP_LOGE(TAG, "Failed to fetch manifest from %s", this->source_url_);
     this->status_set_error(LOG_STR("Failed to fetch manifest"));
     return false;
