@@ -28,7 +28,7 @@ dependencies:
   espressif/esp-nn:
     version: 1.5.0
   espressif/esp32-camera:
-    version: 2.1.7
+    version: 2.2.0
   espressif/esp_modem:
     version: 2.1.0
   espressif/mdns:
