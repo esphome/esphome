@@ -277,7 +277,8 @@ file does, and it is the authority when they disagree. The most useful starting 
         once the buffer is ready.
     *   **Callbacks to other components:** keep the subscribers in a `StaticCallbackManager` sized by
         `cg.slot_counter()`, and register them with a templated method. Each subscriber's `to_code` requests one
-        slot, and its `setup()` registers a `[this]` lambda, which is stored in two words without the heap.
+        slot (an `add()` past the last slot is dropped silently), and its `setup()` registers a `[this]` lambda,
+        which is stored in two words without the heap.
         ```cpp
         template<typename F> void add_level_callback(F &&cb) { this->level_callbacks_.add(std::forward<F>(cb)); }
         StaticCallbackManager<ESPHOME_LEVEL_CALLBACK_COUNT, void(uint8_t)> level_callbacks_;
