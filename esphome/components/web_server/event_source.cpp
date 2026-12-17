@@ -32,12 +32,35 @@ void AsyncEventSource::handle_request(AsyncWebServerRequest *request, WebServer 
 void AsyncEventSource::push_pending_(AsyncEventSourceResponse *rsp) {
   // Read first: once published, the main loop may free the session
   WebServer *ws = rsp->web_server_;
-  {
-    web_server_base::StreamIntakeGuard guard{this->pending_mutex_};
-    rsp->next_ = this->pending_sessions_.load(std::memory_order_relaxed);
-    this->pending_sessions_.store(rsp, std::memory_order_release);
-  }
+  this->link_pending_(rsp);
   ws->enable_loop_soon_any_context();
+}
+
+inline void AsyncEventSource::link_pending_(AsyncEventSourceResponse *rsp) {
+#ifdef ESPHOME_THREAD_MULTI_ATOMICS
+  // Lock-free push; the main loop only ever takes the whole list, so there is no ABA problem
+  AsyncEventSourceResponse *head = this->pending_sessions_.load(std::memory_order_relaxed);
+  do {
+    rsp->next_ = head;
+  } while (
+      !this->pending_sessions_.compare_exchange_weak(head, rsp, std::memory_order_release, std::memory_order_relaxed));
+#else
+  // No atomic read-modify-write here (ESP8266, RP2040, BK72xx): plain load and store under the guard
+  web_server_base::StreamIntakeGuard guard{this->pending_mutex_};
+  rsp->next_ = this->pending_sessions_.load(std::memory_order_relaxed);
+  this->pending_sessions_.store(rsp, std::memory_order_release);
+#endif
+}
+
+inline AsyncEventSourceResponse *AsyncEventSource::take_pending_() {
+#ifdef ESPHOME_THREAD_MULTI_ATOMICS
+  return this->pending_sessions_.exchange(nullptr, std::memory_order_acquire);
+#else
+  web_server_base::StreamIntakeGuard guard{this->pending_mutex_};
+  AsyncEventSourceResponse *head = this->pending_sessions_.load(std::memory_order_acquire);
+  this->pending_sessions_.store(nullptr, std::memory_order_relaxed);
+  return head;
+#endif
 }
 
 // clang-analyzer traces a false-positive leak path from loop() through
@@ -66,13 +89,7 @@ bool AsyncEventSource::loop() {
 }
 
 void AsyncEventSource::adopt_pending_sessions_main_loop_() {
-  AsyncEventSourceResponse *incoming;
-  {
-    web_server_base::StreamIntakeGuard guard{this->pending_mutex_};
-    // Plain load and store under the guard: RP2040 has no atomic read-modify-write
-    incoming = this->pending_sessions_.load(std::memory_order_acquire);
-    this->pending_sessions_.store(nullptr, std::memory_order_relaxed);
-  }
+  AsyncEventSourceResponse *incoming = this->take_pending_();
   while (incoming != nullptr) {
     auto *rsp = incoming;
     incoming = rsp->next_;
@@ -83,9 +100,7 @@ void AsyncEventSource::adopt_pending_sessions_main_loop_() {
     }
     // The server attaches a stream after the creating handler returns (or frees it), so it stays pending until then
     if (!rsp->is_attached()) {
-      web_server_base::StreamIntakeGuard guard{this->pending_mutex_};
-      rsp->next_ = this->pending_sessions_.load(std::memory_order_relaxed);
-      this->pending_sessions_.store(rsp, std::memory_order_release);
+      this->link_pending_(rsp);
       continue;
     }
     rsp->next_ = this->sessions_;

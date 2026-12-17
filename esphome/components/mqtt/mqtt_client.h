@@ -54,10 +54,17 @@ extern const uint8_t SSL_FINGERPRINT[] PROGMEM;
 static constexpr size_t MQTT_COMPONENT_TYPE_MAX_LEN = 20;
 static constexpr size_t MQTT_SUFFIX_MAX_LEN = 32;
 static constexpr size_t MQTT_TOPIC_PREFIX_MAX_LEN = 64;  // Validated in Python: cv.Length(max=64)
+#ifdef USE_MQTT_SUB_DEVICE_TOPICS
+// Longest sub-device name in the config (set by codegen) plus its separator
+static constexpr size_t MQTT_SUB_DEVICE_SEGMENT_MAX_LEN = MQTT_SUB_DEVICE_NAME_MAX_LEN + 1;
+#else
+static constexpr size_t MQTT_SUB_DEVICE_SEGMENT_MAX_LEN = 0;
+#endif
 // Stack buffer size - safe because all inputs are length-validated at config time
-// Format: prefix + "/" + type + "/" + object_id + "/" + suffix + null
-static constexpr size_t MQTT_DEFAULT_TOPIC_MAX_LEN =
-    MQTT_TOPIC_PREFIX_MAX_LEN + 1 + MQTT_COMPONENT_TYPE_MAX_LEN + 1 + OBJECT_ID_MAX_LEN + 1 + MQTT_SUFFIX_MAX_LEN + 1;
+// Format: prefix + "/" + [sub_device + "/"] + type + "/" + object_id + "/" + suffix + null
+static constexpr size_t MQTT_DEFAULT_TOPIC_MAX_LEN = MQTT_TOPIC_PREFIX_MAX_LEN + 1 + MQTT_SUB_DEVICE_SEGMENT_MAX_LEN +
+                                                     MQTT_COMPONENT_TYPE_MAX_LEN + 1 + OBJECT_ID_MAX_LEN + 1 +
+                                                     MQTT_SUFFIX_MAX_LEN + 1;
 
 /// Stored callback of an MQTT subscription: the topic, then the payload. Both views end in '\0' and are valid
 /// only during the call.

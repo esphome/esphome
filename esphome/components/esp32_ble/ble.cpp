@@ -34,7 +34,9 @@ extern "C" {
 #ifdef USE_ARDUINO
 // Prevent Arduino from releasing BT memory at startup (esp32-hal-misc.c).
 // Without this, esp_bt_controller_init() fails with ESP_ERR_INVALID_STATE.
-extern "C" bool btInUse() { return true; }  // NOLINT(readability-identifier-naming)
+// Arduino 3.x checks btInUse(); Arduino 4 only checks bleInUse().
+extern "C" bool btInUse() { return true; }   // NOLINT(readability-identifier-naming)
+extern "C" bool bleInUse() { return true; }  // NOLINT(readability-identifier-naming)
 #endif
 
 #if !defined(CONFIG_BT_CONTROLLER_DISABLED) && \
@@ -53,6 +55,9 @@ uint8_t *r_lld_con_cntl_pkt_info_get();
 namespace esphome::esp32_ble {
 
 ESPHOME_LOG_TAG(TAG, "esp32_ble");
+
+// Scan results stop here, about to overflow, so scan complete, connection and GATT events still fit
+static constexpr uint8_t SCAN_RESULT_QUEUE_LIMIT = MAX_BLE_QUEUE_SIZE - 1 - 4;
 
 #ifdef USE_ESP32_BLE_TERMINATE_PATCH
 // The controller ends its terminate procedure after 6 connection events without an acknowledgement and reports
@@ -536,6 +541,8 @@ void ESP32BLE::loop() {
     return;
   }
 
+  // Bound the pass so loop() returns; the rest waits for the next pass and a full queue counts drops
+  uint8_t budget = MAX_EVENTS_PER_LOOP;
   do {
     switch (ble_event->type_) {
 #if defined(USE_ESP32_BLE_SERVER) && defined(ESPHOME_ESP32_BLE_GATTS_EVENT_HANDLER_COUNT)
@@ -629,15 +636,25 @@ void ESP32BLE::loop() {
     }
     // Return the event to the pool
     this->ble_event_pool_.release(ble_event);
-  } while ((ble_event = this->ble_events_.pop()) != nullptr);
+  } while (--budget != 0 && (ble_event = this->ble_events_.pop()) != nullptr);
+  // Stopped by the budget: run the next pass now, not after loop_interval
+  if (budget == 0)
+    App.wake_loop_threadsafe();
 
   // Log dropped events - only reachable when events were processed.
-  // Drops only occur when the queue is full, and only this loop drains it,
-  // so if pop() returned nullptr above we can skip this check (saves a memw).
+  // Drops only occur when the queue is (nearly) full, and only this loop drains it,
+  // so if the first pop() returned nullptr above we can skip this check (saves a memw).
   uint16_t dropped = this->ble_events_.get_and_reset_dropped_count();
   if (dropped > 0) {
     ESP_LOGW(TAG, "Dropped %u BLE events due to buffer overflow", dropped);
   }
+#ifdef USE_ESP32_BLE_ADVERTISING
+  // A budget-cut pass can leave queued connection events that cancel a pending advertising start; wait
+  // until the events queued when it was requested have drained, but no longer, so a flood cannot starve it
+  if (budget == 0 && this->advertising_start_pending_() &&
+      this->advertising_deferred_passes_++ < FULL_QUEUE_DRAIN_PASSES)
+    return;
+#endif
   // After the events, so refreshes they trigger go out in this pass
   this->advertising_loop_();
 }
@@ -699,12 +716,14 @@ void load_ble_event(BLEEvent *event, esp_gatts_cb_event_t e, esp_gatt_if_t i, es
 }
 #endif
 
+void ESP32BLE::count_dropped_event() { global_ble->ble_events_.increment_dropped_count(); }
+
 template<typename... Args> void enqueue_ble_event(Args... args) {
   // Allocate an event from the pool
   BLEEvent *event = global_ble->ble_event_pool_.allocate();
   if (event == nullptr) {
     // No events available - queue is full or we're out of memory
-    global_ble->ble_events_.increment_dropped_count();
+    ESP32BLE::count_dropped_event();
     return;
   }
 
@@ -730,7 +749,25 @@ void ESP32BLE::gap_event_handler(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_pa
   switch (event) {
     // Queue GAP events that components need to handle
     // Scanning events - used by esp32_ble_tracker
-    case ESP_GAP_BLE_SCAN_RESULT_EVT:
+    case ESP_GAP_BLE_SCAN_RESULT_EVT: {
+      // Scan completion arrives here too (INQ_CMPL); only advertisements give way
+      if (param->scan_rst.search_evt != ESP_GAP_SEARCH_INQ_RES_EVT) {
+        enqueue_ble_event(event, param);
+        return;
+      }
+      const size_t queued = global_ble->ble_events_.size();
+      if (queued >= SCAN_RESULT_QUEUE_LIMIT) {
+        ESP32BLE::count_dropped_event();
+        return;
+      }
+      enqueue_ble_event(event, param);
+#ifdef ESPHOME_ESP32_BLE_SCAN_WAKE_THRESHOLD
+      // A consumer's batch is full: wake the loop instead of waiting out its sleep
+      if (queued + 1 == ESPHOME_ESP32_BLE_SCAN_WAKE_THRESHOLD)
+        App.wake_loop_threadsafe();
+#endif
+      return;
+    }
     GAP_SCAN_COMPLETE_EVENTS:
     // Advertising events - used by esp32_ble_beacon and esp32_ble server
     GAP_ADV_COMPLETE_EVENTS:

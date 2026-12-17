@@ -62,36 +62,27 @@ CONFIG_SCHEMA = (
 async def to_code(config):
     var = await valve.new_valve(config)
     await cg.register_component(var, config)
+    for key, args in (
+        (CONF_OPEN_ACTION, []),
+        (CONF_CLOSE_ACTION, []),
+        (CONF_STOP_ACTION, []),
+        (CONF_TOGGLE_ACTION, []),
+        (CONF_POSITION_ACTION, [(float, "pos")]),
+    ):
+        if (conf := config.get(key)) is not None:
+            target = await automation.build_trigger_target(args, conf)
+            cg.add(getattr(var, f"set_{key}")(target))
+    # After the actions, so the lambda may name an action's automation id
     if lambda_config := config.get(CONF_LAMBDA):
         template_ = await cg.process_lambda(
             lambda_config, [], return_type=cg.optional.template(float)
         )
         cg.add(var.set_state_lambda(template_))
-    if open_action_config := config.get(CONF_OPEN_ACTION):
-        await automation.build_automation(
-            var.get_open_trigger(), [], open_action_config
+    cg.add(
+        var.set_has_position(
+            CONF_POSITION_ACTION in config or config[CONF_HAS_POSITION]
         )
-    if close_action_config := config.get(CONF_CLOSE_ACTION):
-        await automation.build_automation(
-            var.get_close_trigger(), [], close_action_config
-        )
-    if stop_action_config := config.get(CONF_STOP_ACTION):
-        await automation.build_automation(
-            var.get_stop_trigger(), [], stop_action_config
-        )
-        cg.add(var.set_has_stop(True))
-    if toggle_action_config := config.get(CONF_TOGGLE_ACTION):
-        await automation.build_automation(
-            var.get_toggle_trigger(), [], toggle_action_config
-        )
-        cg.add(var.set_has_toggle(True))
-    if position_action_config := config.get(CONF_POSITION_ACTION):
-        await automation.build_automation(
-            var.get_position_trigger(), [(float, "pos")], position_action_config
-        )
-        cg.add(var.set_has_position(True))
-    else:
-        cg.add(var.set_has_position(config[CONF_HAS_POSITION]))
+    )
     cg.add(var.set_optimistic(config[CONF_OPTIMISTIC]))
     cg.add(var.set_assumed_state(config[CONF_ASSUMED_STATE]))
     cg.add(var.set_restore_mode(config[CONF_RESTORE_MODE]))

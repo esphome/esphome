@@ -22,6 +22,46 @@ static constexpr IRCode FANS[] PROGMEM = {
     {climate::CLIMATE_FAN_HIGH, HAIER_FAN_HIGH},
 };
 
+#ifdef USE_HAIER_TUNDRA_SWITCH
+static optional<bool> initial_write_state(switch_::Switch *sw) {
+  return sw != nullptr ? sw->get_initial_write_state() : optional<bool>{};
+}
+
+void HaierTundra::restore_switches(uint8_t switch_mask) {
+  // Stored without the Cool/Heat check or a transmit; the next frame carries them, or clears Quiet and
+  // Turbo outside Cool and Heat. The last one restored ON wins and the other is published off, as the
+  // setters do.
+  uint8_t publish_mask = switch_mask;
+  if (auto level = initial_write_state(switch_mask & 1 ? this->health_mode_switch_ : nullptr))
+    this->health_mode_ = *level;
+  if (auto level = initial_write_state(switch_mask & 2 ? this->quiet_mode_switch_ : nullptr)) {
+    this->quiet_mode_ = *level;
+    if (*level) {
+      this->turbo_mode_ = false;
+      publish_mask |= 4;
+    }
+  }
+  if (auto level = initial_write_state(switch_mask & 4 ? this->turbo_mode_switch_ : nullptr)) {
+    this->turbo_mode_ = *level;
+    if (*level) {
+      this->quiet_mode_ = false;
+      publish_mask |= 2;
+    }
+  }
+  // Only this block's switches, so a later block's switches are not published before they are restored
+  this->publish_switches_(publish_mask);
+}
+
+void HaierTundra::publish_switches_(uint8_t switch_mask) {
+  if (switch_mask & 1)
+    PUBLISH_STATE(this->health_mode_switch_, this->health_mode_);
+  if (switch_mask & 2)
+    PUBLISH_STATE(this->quiet_mode_switch_, this->quiet_mode_);
+  if (switch_mask & 4)
+    PUBLISH_STATE(this->turbo_mode_switch_, this->turbo_mode_);
+}
+#endif
+
 void HaierTundra::transmit_state() {
   // Button value does not seem to matter too much except
   // when toggling light, as it has no bit flag of its own
@@ -31,8 +71,8 @@ void HaierTundra::transmit_state() {
 
 void HaierTundra::transmit_(uint8_t button) {
   // Force Quiet and Turbo off if we're not in Cool or Heat mode
-  if (this->mode != climate::CLIMATE_MODE_COOL && this->mode != climate::CLIMATE_MODE_HEAT) {
-#ifdef USE_SWITCH
+  if (!this->quiet_turbo_allowed_()) {
+#ifdef USE_HAIER_TUNDRA_SWITCH
     PUBLISH_STATE(this->quiet_mode_switch_, false);
     PUBLISH_STATE(this->turbo_mode_switch_, false);
 #endif
@@ -123,10 +163,8 @@ bool HaierTundra::on_haier_(const remote_base::HaierData &haier) {
   this->quiet_mode_ = haier.data[6] & 0x80;
   this->turbo_mode_ = haier.data[6] & 0x40;
 
-#ifdef USE_SWITCH
-  PUBLISH_STATE(this->health_mode_switch_, this->health_mode_);
-  PUBLISH_STATE(this->quiet_mode_switch_, this->quiet_mode_);
-  PUBLISH_STATE(this->turbo_mode_switch_, this->turbo_mode_);
+#ifdef USE_HAIER_TUNDRA_SWITCH
+  this->publish_switches_();
 #endif
 
   this->publish_state();
@@ -158,10 +196,12 @@ void HaierTundra::set_health_mode(bool health, bool transmit) {
   }
 }
 
-void HaierTundra::set_quiet_mode(bool quiet, bool transmit) {
+bool HaierTundra::set_quiet_mode(bool quiet, bool transmit) {
+  if (quiet && !this->quiet_turbo_allowed_())
+    return false;
   // Quiet & Turbo cannot be enabled at the same time
   if (quiet) {
-#ifdef USE_SWITCH
+#ifdef USE_HAIER_TUNDRA_SWITCH
     PUBLISH_STATE(this->turbo_mode_switch_, false);
 #endif
     this->turbo_mode_ = false;
@@ -170,12 +210,15 @@ void HaierTundra::set_quiet_mode(bool quiet, bool transmit) {
   this->quiet_mode_ = quiet;
   if (transmit)
     this->transmit_(HAIER_BUTTON_TURBO_QUIET);
+  return true;
 }
 
-void HaierTundra::set_turbo_mode(bool turbo, bool transmit) {
+bool HaierTundra::set_turbo_mode(bool turbo, bool transmit) {
+  if (turbo && !this->quiet_turbo_allowed_())
+    return false;
   // Quiet & Turbo cannot be enabled at the same time
   if (turbo) {
-#ifdef USE_SWITCH
+#ifdef USE_HAIER_TUNDRA_SWITCH
     PUBLISH_STATE(this->quiet_mode_switch_, false);
 #endif
     this->quiet_mode_ = false;
@@ -184,6 +227,7 @@ void HaierTundra::set_turbo_mode(bool turbo, bool transmit) {
   this->turbo_mode_ = turbo;
   if (transmit)
     this->transmit_(HAIER_BUTTON_TURBO_QUIET);
+  return true;
 }
 
 void HaierTundra::toggle_light() {
