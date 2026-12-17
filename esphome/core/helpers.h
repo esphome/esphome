@@ -2342,9 +2342,11 @@ template<typename... Ts> class CallbackManager<void(Ts...)> {
 /// How a callback list passes an argument to its loop: small trivially copyable arguments by value (a reference
 /// makes every caller of an outlined loop spill them); others are borrowed. D defers the check to the first call,
 /// when the argument type may be complete; the lists themselves accept incomplete types.
+template<typename T> struct CallbackArgFitsInRegisters : std::bool_constant<(sizeof(T) <= 2 * sizeof(void *))> {};
 template<typename T, typename D> struct CallbackArg {
+  // The size check is its own template so conjunction skips it for a reference to an incomplete type
   using type = std::conditional_t<std::conjunction_v<std::negation<std::is_reference<T>>, std::is_trivially_copyable<T>,
-                                                     std::bool_constant<(sizeof(T) <= 2 * sizeof(void *))>>,
+                                                     CallbackArgFitsInRegisters<T>>,
                                   T, const T &>;
 };
 

@@ -385,6 +385,28 @@ TEST(LazyCallbackManager, ArgumentTypeMayBeIncompleteAtDeclaration) {
   EXPECT_EQ(seen, 7);
 }
 
+// Only declared: a callback may take a reference to a type the list never sees completed.
+struct OpaqueEvent;
+static const OpaqueEvent *opaque_seen = nullptr;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+template<typename Manager> static void expect_reference_to_incomplete_type_passes_through() {
+  Manager callbacks;
+  callbacks.add([](const OpaqueEvent &e) { opaque_seen = &e; });
+  int storage = 0;
+  const auto &event = *reinterpret_cast<const OpaqueEvent *>(&storage);
+  opaque_seen = nullptr;
+  callbacks.call(event);
+  EXPECT_EQ(opaque_seen, &event);
+}
+
+TEST(LazyCallbackManager, ReferenceToIncompleteTypePassesThrough) {
+  expect_reference_to_incomplete_type_passes_through<LazyCallbackManager<void(const OpaqueEvent &)>>();
+}
+
+TEST(StaticCallbackManager, ReferenceToIncompleteTypePassesThrough) {
+  expect_reference_to_incomplete_type_passes_through<StaticCallbackManager<1, void(const OpaqueEvent &)>>();
+}
+
 struct Ready {
   bool ready;
   bool is_ready() const { return this->ready; }
