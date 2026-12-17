@@ -4,7 +4,8 @@ import re
 from esphome import automation
 import esphome.codegen as cg
 from esphome.components import network, time
-from esphome.components.esp32 import CORE, add_idf_sdkconfig_option
+from esphome.components.esp32 import CORE, add_idf_component, add_idf_sdkconfig_option
+from esphome.components.noise import LIBSODIUM_VERSION, use_registry_libsodium
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_ADDRESS,
@@ -17,7 +18,6 @@ from esphome.const import (
     PLATFORM_LN882X,
     PLATFORM_RTL87XX,
 )
-from esphome.core import TimePeriod
 
 CONF_NETMASK = "netmask"
 CONF_PRIVATE_KEY = "private_key"
@@ -73,10 +73,9 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_PEER_ALLOWED_IPS, default=["0.0.0.0/0"]): cv.ensure_list(
                 _cidr_network
             ),
-            cv.Optional(CONF_PEER_PERSISTENT_KEEPALIVE, default="0s"): cv.All(
-                cv.positive_time_period_seconds,
-                cv.Range(max=TimePeriod(seconds=65535)),
-            ),
+            cv.Optional(
+                CONF_PEER_PERSISTENT_KEEPALIVE, default="0s"
+            ): cv.uint16_seconds(),
             cv.Optional(
                 CONF_REBOOT_TIMEOUT, default="15min"
             ): cv.positive_time_period_milliseconds,
@@ -153,6 +152,10 @@ async def to_code(config):
     # be automatically added to the provided list.
     cg.add_build_flag(f"-DCONFIG_WIREGUARD_MAX_SRC_IPS={len(allowed_ips) + 1}")
     cg.add_library("esphome/wireguard", "0.4.8")
+    # Same rule as noise: the wireguard library then uses the registry libsodium
+    # instead of its own copy
+    if use_registry_libsodium():
+        add_idf_component(name="esphome/libsodium", ref=LIBSODIUM_VERSION)
 
     await cg.register_component(var, config)
 

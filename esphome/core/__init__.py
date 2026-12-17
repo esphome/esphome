@@ -1,4 +1,5 @@
 from collections import defaultdict
+from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import dataclass
 import logging
@@ -20,6 +21,7 @@ from esphome.const import (
     CONF_WEB_SERVER,
     CONF_WIFI,
     KEY_CORE,
+    KEY_FRAMEWORK_VERSION,
     KEY_TARGET_FRAMEWORK,
     KEY_TARGET_PLATFORM,
     NATIVE_TOOLCHAINS,
@@ -619,13 +621,34 @@ class Library:
 
 # pylint: disable=too-many-public-methods
 class EsphomeCore:
+    # Set by _reset_build_state(); declared here because other methods assign them too
+    current_component: str | None
+    _config_hash: int | None
+
     def __init__(self):
-        # True if command is run from dashboard
-        self.dashboard = False
         # True if command is run from vscode api
         self.vscode = False
         # True if running in testing mode (disables validation checks for grouped testing)
         self.testing_mode = False
+        # Whether ESPHome was started in verbose mode
+        self.verbose = False
+        # Whether ESPHome was started in quiet mode
+        self.quiet = False
+        # A list of all known ID classes
+        self.id_classes = {}
+        # Not reset(): esphome.pins imports this module, so it can't load while CORE is built
+        self._reset_build_state()
+
+    def reset(self):
+        from esphome.pins import PIN_SCHEMA_REGISTRY
+
+        self._reset_build_state()
+        PIN_SCHEMA_REGISTRY.reset()
+
+    def _reset_build_state(self) -> None:
+        """Set every per-build field to its starting value; called by __init__ and reset()."""
+        # True if command is run from dashboard
+        self.dashboard = False
         # True if this build skips the bootloader and factory image (OTA only)
         self.skip_bootloader = False
         # The name of the node
@@ -644,10 +667,7 @@ class EsphomeCore:
         #   class MyComponentData:
         #       feature_enabled: bool = False
         #
-        #   def _get_data() -> MyComponentData:
-        #       if DOMAIN not in CORE.data:
-        #           CORE.data[DOMAIN] = MyComponentData()
-        #       return CORE.data[DOMAIN]
+        #   _get_data = core_data_accessor(DOMAIN, MyComponentData)
         #
         # The first key should always be the component domain name (DOMAIN constant).
         self.data = {}
@@ -674,6 +694,8 @@ class EsphomeCore:
         self.task_counter = 0
         # The variable cache, for each ID this holds a MockObj of the variable obj
         self.variables: dict[str, MockObj] = {}
+        # Registered ID keyed by its name, so the full ID is found without scanning variables
+        self.variable_ids: dict[str, ID] = {}
         # A list of statements that go in the main setup() block
         self.main_statements: list[Statement] = []
         # A list of statements to insert in the global block (includes and global variables)
@@ -709,20 +731,14 @@ class EsphomeCore:
         # Track entity unique IDs to handle duplicates
         # Dict mapping (device_id, platform, name_hash) -> entity metadata
         self.unique_ids: dict[tuple[str, str, int], EntityMetadata] = {}
-        # Whether ESPHome was started in verbose mode
-        self.verbose = False
-        # Whether ESPHome was started in quiet mode
-        self.quiet = False
         # How configuration errors are printed
         self.error_format: ErrorFormat = ErrorFormat.YAML
-        # A list of all known ID classes
-        self.id_classes = {}
         # The current component being processed during validation
-        self.current_component: str | None = None
+        self.current_component = None
         # Address cache for DNS and mDNS lookups from command line arguments
         self.address_cache: AddressCache | None = None
         # Cached config hash (computed lazily)
-        self._config_hash: int | None = None
+        self._config_hash = None
         # When True, skip network freshness checks for cached external files
         # (e.g. for `esphome logs`, where remote downloads aren't needed)
         self.skip_external_update: bool = False
@@ -730,47 +746,6 @@ class EsphomeCore:
         # by CLI (--toolchain) or by `esphome.toolchain:` in YAML during
         # preload_core_config; defaults to PLATFORMIO if neither sets it.
         self.toolchain: Toolchain | None = None
-
-    def reset(self):
-        from esphome.pins import PIN_SCHEMA_REGISTRY
-
-        self.dashboard = False
-        self.skip_bootloader = False
-        self.name = None
-        self.friendly_name = None
-        self.area = None
-        self.data = {}
-        self.config_path = None
-        self.build_path = None
-        self.config = None
-        self.raw_config = None
-        self.frontmatter = {}
-        self.event_loop = _FakeEventLoop()
-        self.task_counter = 0
-        self.variables = {}
-        self.main_statements = []
-        self.global_statements = []
-        self.global_statements_after_includes = []
-        self.platformio_libraries = {}
-        self.build_flags = set()
-        self.cmake_args = {}
-        self.cxx_build_flags = set()
-        self.build_unflags = set()
-        self.cpp_standard = None
-        self.defines = set()
-        self.platformio_options = {}
-        self.loaded_integrations = set()
-        self.loaded_platforms = set()
-        self.component_ids = set()
-        self.platform_counts = defaultdict(int)
-        self.unique_ids = {}
-        self.current_component = None
-        self.address_cache = None
-        self._config_hash = None
-        self.skip_external_update = False
-        self.toolchain = None
-        self.error_format = ErrorFormat.YAML
-        PIN_SCHEMA_REGISTRY.reset()
 
     @contextmanager
     def component_context(self, component: str):
@@ -1036,6 +1011,11 @@ class EsphomeCore:
         return self.data[KEY_CORE][KEY_TARGET_FRAMEWORK]
 
     @property
+    def framework_version(self) -> Version:
+        """The version of the target platform's framework, set by the platform component."""
+        return self.data[KEY_CORE][KEY_FRAMEWORK_VERSION]
+
+    @property
     def using_arduino(self):
         return self.target_framework == "arduino"
 
@@ -1138,16 +1118,6 @@ class EsphomeCore:
             library.name if "/" not in library.name else library.name.split("/")[-1]
         )
 
-        # Auto-enable Arduino libraries on ESP32 Arduino builds
-        if self.is_esp32 and self.using_arduino:
-            from esphome.components.esp32 import (
-                ARDUINO_DISABLED_LIBRARIES,
-                _enable_arduino_library,
-            )
-
-            if short_name in ARDUINO_DISABLED_LIBRARIES:
-                _enable_arduino_library(short_name)
-
         if short_name not in self.platformio_libraries:
             _LOGGER.debug("Adding library: %s", library)
             self.platformio_libraries[short_name] = library
@@ -1248,10 +1218,8 @@ class EsphomeCore:
 
     def _get_variable_with_full_id_generator(self, id):
         while True:
-            if id in self.variables:
-                for k, v in self.variables.items():
-                    if k == id:
-                        return (k, v)
+            if (full_id := self.variable_ids.get(id.id)) is not None:
+                return (full_id, self.variables[full_id])
             _LOGGER.debug("Waiting for variable %s", id)
             yield
 
@@ -1265,6 +1233,7 @@ class EsphomeCore:
             raise EsphomeError(f"ID {id} is already registered")
         _LOGGER.debug("Registered variable %s of type %s", id.id, id.type)
         self.variables[id] = obj
+        self.variable_ids[id.id] = id
 
     def has_id(self, id):
         return id in self.variables
@@ -1330,3 +1299,15 @@ class EnumValue:
 
 
 CORE = EsphomeCore()
+
+
+def core_data_accessor[T](key: str, factory: Callable[[], T]) -> Callable[[], T]:
+    """Return a function giving ``CORE.data[key]``, created with ``factory`` on first use."""
+
+    def get() -> T:
+        if (data := CORE.data.get(key)) is not None:
+            return data
+        # setdefault keeps a first use racing in worker threads to one entry
+        return CORE.data.setdefault(key, factory())
+
+    return get

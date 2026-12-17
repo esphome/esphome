@@ -6,7 +6,7 @@ from esphome.const import CONF_SOURCE_ID, CONF_TYPE
 from esphome.types import ConfigType
 
 from .. import BTHomeRemoteObject, RemoteDevice, add_handler, client_ns
-from ..bthome import bthome_object_type_validator, bthome_object_types
+from ..bthome import bthome_object_type_expression, bthome_object_type_validator
 from .object_types import TEXT_SENSOR_OBJECT_TYPES
 
 CODEOWNERS = ["@jpeletier"]
@@ -45,7 +45,7 @@ CONFIG_SCHEMA = cv.All(
 async def to_code(config: ConfigType) -> None:
     var = await text_sensor.new_text_sensor(config)
     object_type_key = config[CONF_TYPE]
-    cg.add(var.set_object_type(getattr(bthome_object_types, object_type_key)))
+    cg.add(var.set_object_type(bthome_object_type_expression(object_type_key)))
     add_handler(
         var,
         config[CONF_SOURCE_ID],

@@ -15,8 +15,8 @@ from .. import BTHomeRemoteObject, RemoteDevice, add_handler, client_ns
 from ..bthome import (
     SENSOR_OBJECT_ALIASES,
     SENSOR_OBJECT_TYPES,
+    bthome_object_type_expression,
     bthome_object_type_validator,
-    bthome_object_types,
 )
 
 CODEOWNERS = ["@jpeletier"]
@@ -57,7 +57,7 @@ CONFIG_SCHEMA = cv.All(
 async def to_code(config: ConfigType) -> None:
     var = await sensor.new_sensor(config)
     object_type_key = config[CONF_TYPE]
-    cg.add(var.set_object_type(getattr(bthome_object_types, object_type_key)))
+    cg.add(var.set_object_type(bthome_object_type_expression(object_type_key)))
     add_handler(
         var,
         config[CONF_SOURCE_ID],

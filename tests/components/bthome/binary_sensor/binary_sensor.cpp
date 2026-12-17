@@ -12,12 +12,12 @@ class BTHomeBinarySensorTest : public ::testing::Test {
 
 TEST_F(BTHomeBinarySensorTest, ProcessObjectWithMatchingTypeTrue) {
   // Setup: Set the sensor to listen for BATTERY_LOW
-  binary_sensor_.set_object_type(BTHomeObjectType::BATTERY_LOW);
+  binary_sensor_.set_object_type(BTHomeObjectType::BTHOME_OBJECT_TYPE_BATTERY_LOW);
 
   // Create a BTHomeObject with BATTERY_LOW type and value true
   uint8_t data[] = {0x01};
   BTHomeObject obj{
-      .type = BTHomeObjectType::BATTERY_LOW,
+      .type = BTHomeObjectType::BTHOME_OBJECT_TYPE_BATTERY_LOW,
       .data = data,
       .length = sizeof(data),
   };
@@ -33,12 +33,12 @@ TEST_F(BTHomeBinarySensorTest, ProcessObjectWithMatchingTypeTrue) {
 
 TEST_F(BTHomeBinarySensorTest, ProcessObjectWithMatchingTypeFalse) {
   // Setup: Set the sensor to listen for MOTION_DETECTED
-  binary_sensor_.set_object_type(BTHomeObjectType::MOTION_DETECTED);
+  binary_sensor_.set_object_type(BTHomeObjectType::BTHOME_OBJECT_TYPE_MOTION_DETECTED);
 
   // Create a BTHomeObject with MOTION_DETECTED type and value false
   uint8_t data[] = {0x00};
   BTHomeObject obj{
-      .type = BTHomeObjectType::MOTION_DETECTED,
+      .type = BTHomeObjectType::BTHOME_OBJECT_TYPE_MOTION_DETECTED,
       .data = data,
       .length = sizeof(data),
   };
@@ -54,12 +54,12 @@ TEST_F(BTHomeBinarySensorTest, ProcessObjectWithMatchingTypeFalse) {
 
 TEST_F(BTHomeBinarySensorTest, ProcessObjectWithNonMatchingType) {
   // Setup: Set the sensor to listen for BATTERY_LOW
-  binary_sensor_.set_object_type(BTHomeObjectType::BATTERY_LOW);
+  binary_sensor_.set_object_type(BTHomeObjectType::BTHOME_OBJECT_TYPE_BATTERY_LOW);
 
   // Create a BTHomeObject with MOTION_DETECTED type
   uint8_t data[] = {0x01};
   BTHomeObject obj{
-      .type = BTHomeObjectType::MOTION_DETECTED,
+      .type = BTHomeObjectType::BTHOME_OBJECT_TYPE_MOTION_DETECTED,
       .data = data,
       .length = sizeof(data),
   };
@@ -75,12 +75,12 @@ TEST_F(BTHomeBinarySensorTest, ProcessObjectWithNonMatchingType) {
 
 TEST_F(BTHomeBinarySensorTest, ProcessMultipleObjectsSameType) {
   // Setup: Set the sensor to listen for MOTION_DETECTED
-  binary_sensor_.set_object_type(BTHomeObjectType::MOTION_DETECTED);
+  binary_sensor_.set_object_type(BTHomeObjectType::BTHOME_OBJECT_TYPE_MOTION_DETECTED);
 
   // First object: motion detected (true)
   uint8_t data1[] = {0x01};
   BTHomeObject obj1{
-      .type = BTHomeObjectType::MOTION_DETECTED,
+      .type = BTHomeObjectType::BTHOME_OBJECT_TYPE_MOTION_DETECTED,
       .data = data1,
       .length = sizeof(data1),
   };
@@ -92,7 +92,7 @@ TEST_F(BTHomeBinarySensorTest, ProcessMultipleObjectsSameType) {
   // Second object: no motion (false)
   uint8_t data2[] = {0x00};
   BTHomeObject obj2{
-      .type = BTHomeObjectType::MOTION_DETECTED,
+      .type = BTHomeObjectType::BTHOME_OBJECT_TYPE_MOTION_DETECTED,
       .data = data2,
       .length = sizeof(data2),
   };
@@ -104,12 +104,12 @@ TEST_F(BTHomeBinarySensorTest, ProcessMultipleObjectsSameType) {
 
 TEST_F(BTHomeBinarySensorTest, ProcessObjectUpdatesStateWithNewValue) {
   // Setup: Set the sensor to listen for DOOR_OPEN
-  binary_sensor_.set_object_type(BTHomeObjectType::DOOR_OPEN);
+  binary_sensor_.set_object_type(BTHomeObjectType::BTHOME_OBJECT_TYPE_DOOR_OPEN);
 
   // First object: door open (true)
   uint8_t data1[] = {0x01};
   BTHomeObject obj1{
-      .type = BTHomeObjectType::DOOR_OPEN,
+      .type = BTHomeObjectType::BTHOME_OBJECT_TYPE_DOOR_OPEN,
       .data = data1,
       .length = sizeof(data1),
   };
@@ -121,7 +121,7 @@ TEST_F(BTHomeBinarySensorTest, ProcessObjectUpdatesStateWithNewValue) {
   // Second object: door closed (false)
   uint8_t data2[] = {0x00};
   BTHomeObject obj2{
-      .type = BTHomeObjectType::DOOR_OPEN,
+      .type = BTHomeObjectType::BTHOME_OBJECT_TYPE_DOOR_OPEN,
       .data = data2,
       .length = sizeof(data2),
   };

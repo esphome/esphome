@@ -1,0 +1,12 @@
+# Copy per run and change name/tp per build; for BK72xx use `bk72xx: board: ...` with `logger: hardware_uart: UART1`,
+# for RTL87xx `rtl87xx: board: ...`.
+substitutions:
+  name: hb66pr
+  tp: hb66pr
+esp8266:
+  board: nodemcuv2
+logger:
+  level: INFO
+  baud_rate: 115200
+packages:
+  common: !include common.yaml

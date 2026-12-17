@@ -7,6 +7,12 @@ import esphome.config_validation as cv
 
 bthome_ns = cg.esphome_ns.namespace("bthome")
 bthome_object_types = bthome_ns.enum("BTHomeObjectType", True)
+BTHOME_OBJECT_TYPE_PREFIX = "BTHOME_OBJECT_TYPE_"
+
+
+def bthome_object_type_expression(object_type_key: str) -> cg.MockObj:
+    """Return the C++ BTHomeObjectType enumerator for an object type name."""
+    return getattr(bthome_object_types, BTHOME_OBJECT_TYPE_PREFIX + object_type_key)
 
 
 @dataclass
@@ -353,6 +359,18 @@ SENSOR_OBJECT_TYPES = object_types_by_name(
         unit=const.UNIT_METER_PER_SECOND_SQUARED,
     ),
     BTHomeObjectType(
+        object_id=0x66,
+        name="FREQUENCY_HZ_E2",
+        unit=const.UNIT_HERTZ,
+        device_class=const.DEVICE_CLASS_FREQUENCY,
+    ),
+    BTHomeObjectType(
+        object_id=0x67,
+        name="PROGRESS_PCT",
+        unit=const.UNIT_PERCENT,
+        accuracy_decimals=0,
+    ),
+    BTHomeObjectType(
         object_id=0x0100,
         name="SIGNAL_STRENGTH",
         unit=const.UNIT_DECIBEL_MILLIWATT,
@@ -373,6 +391,7 @@ SENSOR_OBJECT_ALIASES: dict[str, str] = {
     "DISTANCE": "DISTANCE_MM",
     "DURATION": "DURATION_S_E3",
     "ENERGY": "ENERGY_KWH_E3",
+    "FREQUENCY": "FREQUENCY_HZ_E2",
     "GYROSCOPE": "GYROSCOPE_DEGS_E3",
     "HUMIDITY": "HUMIDITY_PCT_E2",
     "ILLUMINANCE": "ILLUMINANCE_LX_E2",
@@ -384,6 +403,7 @@ SENSOR_OBJECT_ALIASES: dict[str, str] = {
     "POWER": "POWER_W_E2",
     "PRECIPITATION": "PRECIPITATION_MM_E1",
     "PRESSURE": "PRESSURE_HPA_E2",
+    "PROGRESS": "PROGRESS_PCT",
     "ROTATION": "ROTATION_DEG_E1",
     "ROTATIONAL_SPEED": "ROTATIONAL_SPEED_RPM",
     "SPEED": "SPEED_MS_E2",

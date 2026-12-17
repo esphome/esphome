@@ -1,6 +1,7 @@
 #include "ds3231.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
+#include "esphome/core/progmem.h"
 
 // Datasheet:
 // - https://www.analog.com/media/en/technical-documentation/data-sheets/DS3231.pdf
@@ -27,22 +28,12 @@ static const LogString *alarm_state_to_string(uint8_t control, uint8_t alarm) {
   return (control & (alarm == 1 ? 0x01 : 0x02)) != 0 ? LOG_STR("enabled") : LOG_STR("disabled");
 }
 
-static const LogString *square_wave_to_string(SquareWaveFrequency frequency) {
-  switch (frequency) {
-    case SQUARE_WAVE_1HZ:
-      return LOG_STR("1 Hz");
-    case SQUARE_WAVE_1024HZ:
-      return LOG_STR("1.024 kHz");
-    case SQUARE_WAVE_4096HZ:
-      return LOG_STR("4.096 kHz");
-    case SQUARE_WAVE_8192HZ:
-      return LOG_STR("8.192 kHz");
-    default:
-      return LOG_STR("unknown");
-  }
-}
+// Indexed by SquareWaveFrequency
+PROGMEM_STRING_TABLE(SquareWaveStrings, "1 Hz", "1.024 kHz", "4.096 kHz", "8.192 kHz", "unknown");
 
-void IRAM_ATTR DS3231Component::interrupt_handler(DS3231Component *arg) { arg->enable_loop_soon_any_context(); }
+static __attribute__((noinline)) const LogString *square_wave_to_string(SquareWaveFrequency frequency) {
+  return SquareWaveStrings::get_log_str(frequency);
+}
 
 void DS3231Component::setup() {
   if (!this->setup_check(this->read_control_status_()))
@@ -90,12 +81,8 @@ void DS3231Component::setup() {
   this->publish_alarm_state_(1, false);
   this->publish_alarm_state_(2, false);
 
-  if (this->interrupt_pin_ != nullptr) {
-    this->interrupt_pin_->setup();
-    // INT/SQW is open drain and active low: a falling edge means an enabled alarm matched.
-    // The handler only wakes the loop; the flags are read from there.
-    this->interrupt_pin_->attach_interrupt(&DS3231Component::interrupt_handler, this, gpio::INTERRUPT_FALLING_EDGE);
-  }
+  // INT/SQW is open drain and active low: a falling edge means an enabled alarm matched.
+  setup_wake_interrupt(this->interrupt_pin_, this, gpio::INTERRUPT_FALLING_EDGE);
   // Without an interrupt pin this is how alarms are seen. With one it is a fallback: it picks up an
   // edge that was missed, and latched flags (auto_clear_alarms: false) that were cleared elsewhere.
   this->set_interval(this->alarm_check_interval_, [this]() { this->check_alarms_(); });

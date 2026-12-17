@@ -1,0 +1,6 @@
+substitutions:
+  name: fshost
+  fake_size: 32KB
+host:
+packages:
+  c: !include common.yaml

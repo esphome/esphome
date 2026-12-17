@@ -43,8 +43,8 @@ class DeviceListenerTest : public ::testing::Test {
   DeviceListener<2> listener_;
   RemoteDevice<1> device_a_;
   RemoteDevice<1> device_b_;
-  MockHandler handler_a_{BTHomeObjectType::BATTERY_PCT};
-  MockHandler handler_b_{BTHomeObjectType::BATTERY_PCT};
+  MockHandler handler_a_{BTHomeObjectType::BTHOME_OBJECT_TYPE_BATTERY_PCT};
+  MockHandler handler_b_{BTHomeObjectType::BTHOME_OBJECT_TYPE_BATTERY_PCT};
 
   void SetUp() override {
     this->device_a_.set_address(K_MAC_A);

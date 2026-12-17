@@ -1,7 +1,8 @@
-from collections.abc import Awaitable, Callable, Hashable
+from collections import Counter
+from collections.abc import Awaitable, Callable, Hashable, Mapping
 from dataclasses import dataclass, field
 import logging
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from esphome.const import (
     CONF_ID,
@@ -11,11 +12,19 @@ from esphome.const import (
     CONF_UPDATE_INTERVAL,
     KEY_PAST_SAFE_MODE,
 )
-from esphome.core import CORE, ID, CoroPriority, coroutine, coroutine_with_priority
+from esphome.core import (
+    CORE,
+    ID,
+    CoroPriority,
+    core_data_accessor,
+    coroutine,
+    coroutine_with_priority,
+)
 from esphome.coroutine import FakeAwaitable
 from esphome.cpp_generator import (
     AssignmentExpression,
     BinOpExpression,
+    HexIntLiteral,
     MockObj,
     RawStatement,
     Statement,
@@ -24,13 +33,23 @@ from esphome.cpp_generator import (
     add_global,
     get_variable,
     new_Pvariable,
+    progmem_lookup_table,
+    register_indexed_string,
     statement,
     static_function,
 )
 from esphome.cpp_types import App
-from esphome.helpers import cpp_string_escape
-from esphome.types import ConfigFragmentType, ConfigType, Expression, TemplateArgsType
+from esphome.types import (
+    ConfigFragmentType,
+    ConfigType,
+    Expression,
+    SafeExpType,
+    TemplateArgsType,
+)
 from esphome.util import Registry, RegistryEntry
+
+if TYPE_CHECKING:
+    from esphome.core.entity_helpers import SubEntities
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -53,11 +72,58 @@ class ComponentSourcePool:
     table_registered: bool = False
 
 
-def _get_source_pool() -> ComponentSourcePool:
-    """Get or create the component source pool from CORE.data."""
-    if _COMPONENT_SOURCE_DOMAIN not in CORE.data:
-        CORE.data[_COMPONENT_SOURCE_DOMAIN] = ComponentSourcePool()
-    return CORE.data[_COMPONENT_SOURCE_DOMAIN]
+_get_source_pool = core_data_accessor(_COMPONENT_SOURCE_DOMAIN, ComponentSourcePool)
+
+
+_REGISTERED_COMPONENTS_DOMAIN = "registered_components"
+
+# Below every finite priority, so the job runs only once every other job,
+# including FINAL ones and to_code tasks pushed down by waiting, is done.
+_AFTER_ALL_JOBS = float("-inf")
+
+
+@dataclass
+class _RegisteredComponents:
+    """C++ type of each register_component() call, which sizes App.components_
+    and App.looping_components_."""
+
+    types: list[str] = field(default_factory=list)
+    emitted: bool = False
+
+
+_get_registered_components = core_data_accessor(
+    _REGISTERED_COMPONENTS_DOMAIN, _RegisteredComponents
+)
+
+
+@coroutine_with_priority(_AFTER_ALL_JOBS)
+async def add_component_counts() -> None:
+    """Emit ESPHOME_COMPONENT_COUNT and ESPHOME_LOOPING_COMPONENT_COUNT from the
+    components actually registered; declared but unregistered ids take no slot."""
+    registered = _get_registered_components()
+    registered.emitted = True
+    add_define("ESPHOME_COMPONENT_COUNT", len(registered.types))
+    # Exact looping count, summed per type at C++ compile time. HasLoopOverride<T>
+    # handles an ambiguous &T::loop from multiple inheritance.
+    terms = [
+        f"({count} * HasLoopOverride<{cpp_type}>::value)"
+        for cpp_type, count in Counter(registered.types).items()
+    ] or ["0"]
+    constexpr_expr = " + \\\n  ".join(terms)
+    add_global(
+        RawStatement(
+            f"static constexpr size_t ESPHOME_LOOPING_COMPONENT_COUNT = \\\n"
+            f"  {constexpr_expr};"
+        )
+    )
+    # In namespace esphome so analyze-memory counts it as core; at least 1 to avoid a zero-length array
+    add_global(
+        RawStatement(
+            "namespace esphome {\n"
+            "static Component *looping_components_storage[std::max<size_t>(ESPHOME_LOOPING_COMPONENT_COUNT, 1)];\n"
+            "}  // namespace esphome"
+        )
+    )
 
 
 def _ensure_source_table_registered() -> None:
@@ -69,66 +135,45 @@ def _ensure_source_table_registered() -> None:
     CORE.add_job(_generate_component_source_table)
 
 
+def _warn_too_many_sources(name: str) -> int:
+    if not CORE.testing_mode:
+        _LOGGER.warning(
+            "Too many unique component source names (max %d), "
+            "'%s' will show as '<unknown>'",
+            _MAX_COMPONENT_SOURCES,
+            name,
+        )
+    return 0
+
+
 def register_component_source(name: str) -> int:
     """Register a component source name and return its 1-based index.
 
     Deduplicates: multiple components from the same source share one index.
     """
-    if not name:
-        return 0
-    pool = _get_source_pool()
-    if name in pool.sources:
-        return pool.sources[name]
-    idx = len(pool.sources) + 1
-    if idx > _MAX_COMPONENT_SOURCES:
-        if not CORE.testing_mode:
-            _LOGGER.warning(
-                "Too many unique component source names (max %d), "
-                "'%s' will show as '<unknown>'",
-                _MAX_COMPONENT_SOURCES,
-                name,
-            )
-        return 0
-    pool.sources[name] = idx
-    _ensure_source_table_registered()
+    if idx := register_indexed_string(
+        name,
+        _get_source_pool().sources,
+        _MAX_COMPONENT_SOURCES,
+        "component source",
+        overflow=_warn_too_many_sources,
+    ):
+        _ensure_source_table_registered()
     return idx
 
 
 def _generate_source_table_code(
-    table_var: str,
-    lookup_fn: str,
-    strings: dict[str, int],
+    table_var: str, lookup_fn: str, strings: dict[str, int]
 ) -> str:
-    """Generate C++ PROGMEM table + LogString* lookup for component sources.
-
-    Same pattern as entity_helpers._generate_category_code but returns
-    const LogString* instead of const char* (needed for LOG_STR_ARG).
-    """
-    if not strings:
-        return ""
-
-    sorted_strings = sorted(strings.items(), key=lambda x: x[1])
-    count = len(sorted_strings)
-
-    # Emit individual PROGMEM char arrays so string data lives in flash on ESP8266
-    lines: list[str] = []
-    var_names: list[str] = []
-    for i, (s, _) in enumerate(sorted_strings):
-        var_name = f"{table_var}_STR_{i}"
-        var_names.append(var_name)
-        lines.append(
-            f"static const char {var_name}[] PROGMEM = {cpp_string_escape(s)};"
-        )
-
-    entries = ", ".join(var_names)
-    lines.append(f"static const char *const {table_var}[] PROGMEM = {{{entries}}};")
-    lines.append(f"const LogString *{lookup_fn}(uint8_t index) {{")
-    cond = "index == 0" if count >= 255 else f"index == 0 || index > {count}"
-    lines.append(f'  if ({cond}) return LOG_STR("<unknown>");')
-    lines.append("  return reinterpret_cast<const LogString *>(")
-    lines.append(f"    progmem_read_ptr(&{table_var}[index - 1]));")
-    lines.append("}")
-    return "\n".join(lines) + "\n"
+    """C++ PROGMEM table + ``const LogString *`` lookup (for LOG_STR_ARG) of component sources."""
+    return progmem_lookup_table(
+        table_var,
+        lookup_fn,
+        strings,
+        return_type="const LogString *",
+        fallback='LOG_STR("<unknown>")',
+        progmem_strings=True,
+    )
 
 
 @coroutine_with_priority(CoroPriority.FINAL)
@@ -158,11 +203,7 @@ class _SlotCounterState:
     emitted: set[str] = field(default_factory=set)
 
 
-def _get_slot_counter_state() -> _SlotCounterState:
-    """Get or create the slot counter state from CORE.data."""
-    if _SLOT_COUNTER_DOMAIN not in CORE.data:
-        CORE.data[_SLOT_COUNTER_DOMAIN] = _SlotCounterState()
-    return CORE.data[_SLOT_COUNTER_DOMAIN]
+_get_slot_counter_state = core_data_accessor(_SLOT_COUNTER_DOMAIN, _SlotCounterState)
 
 
 def get_slot_count(define: str) -> int:
@@ -283,8 +324,7 @@ class _HubFunctionData:
     names: set[str] = field(default_factory=set)
 
 
-def _hub_function_data() -> _HubFunctionData:
-    return CORE.data.setdefault(_HUB_FUNCTION_DOMAIN, _HubFunctionData())
+_hub_function_data = core_data_accessor(_HUB_FUNCTION_DOMAIN, _HubFunctionData)
 
 
 def _arg(name: str) -> str:
@@ -372,6 +412,61 @@ class HubFunction:
             )
             add(getattr(hub, f"set_{self._name}_publisher")(fn))
 
+    async def publish_children(
+        self,
+        hub: MockObj,
+        sub_entities: "SubEntities",
+        states: Mapping[str, Expression],
+    ) -> None:
+        """Create each configured child of ``states`` and add ``::<child>->publish_state(<state>);``."""
+        from esphome.automation import parent_ref
+
+        for key, state in states.items():
+            if (var := await sub_entities(key, None)) is not None:
+                self.add(hub, parent_ref(var).publish_state(state))
+
+
+@dataclass(frozen=True, kw_only=True)
+class RegisterField:
+    """The field ``(values[register] >> shift) & mask`` of a hub's register array.
+
+    ``on`` lists the field values a binary sensor reads as on.
+    """
+
+    register: int
+    shift: int = 0
+    mask: int = 0x01
+    on: tuple[int, ...] = (1,)
+
+    def __post_init__(self) -> None:
+        # Checked when the table row is built, so a bad row fails on import, not only when configured
+        if any(value & ~self.mask for value in self.on):
+            raise ValueError(
+                f"RegisterField mask {self.mask:#x} with on values {self.on}: "
+                "every on value must be a value of the field"
+            )
+
+    def shifted(self, values: MockObj) -> MockObj:
+        """``(values[register] >> shift)``, unmasked: the C++ text helper applies the mask itself."""
+        return values[self.register] >> self.shift
+
+    def is_on(self, values: MockObj) -> MockObj:
+        """Whether the field is one of ``on``.
+
+        A one-bit field on at 1 is ``((status[1] >> 7) & 0x01)``; any other is a lookup in a bitmap of the
+        on values, ``((0b0110 >> ((status[0] >> 5) & 0x03)) & 1)`` for ``mask=0x03, on=(1, 2)``.
+        """
+        # The bitmap is shifted by the field value, so wider fields would be an undefined C++ shift
+        if self.mask > 0x1F:
+            raise ValueError(
+                f"RegisterField mask {self.mask:#x}: a binary field's mask must be at most 0x1F"
+            )
+        bits = self.shifted(values) & HexIntLiteral(self.mask)
+        if self.mask == 0x01 and self.on == (1,):
+            return bits
+        bitmap = sum(1 << value for value in set(self.on))
+        return (MockObj(f"{bitmap:#06b}") >> bits) & 1
+
 
 async def gpio_pin_expression(conf):
     """Generate an expression for the given pin option.
@@ -441,6 +536,11 @@ async def register_component(var, config):
         raise ValueError(
             f"Component ID {id_} was not declared to inherit from Component, or was registered twice. Please create a bug report with your configuration."
         )
+    registered = _get_registered_components()
+    if registered.emitted:
+        raise ValueError(
+            f"Component ID {id_} was registered after ESPHOME_COMPONENT_COUNT was emitted. Please create a bug report with your configuration."
+        )
     CORE.component_ids.remove(id_)
     if CONF_SETUP_PRIORITY in config:
         set_setup_priority(var, config[CONF_SETUP_PRIORITY])
@@ -475,25 +575,31 @@ async def register_component(var, config):
     else:
         add(App.register_component_(var))
 
-    # Collect C++ type for compile-time looping component count
-    comp_entries = CORE.data.setdefault("looping_component_entries", [])
-    comp_entries.append(str(var.base.type))
+    registered.types.append(str(var.base.type))
 
+    return var
+
+
+async def new_component(
+    config: ConfigType, *args: SafeExpType, id_key: str = CONF_ID
+) -> MockObj:
+    """Create the component declared by ``config[id_key]`` and register it; extra args go to the constructor."""
+    var = new_Pvariable(config[id_key], *args)
+    await register_component(var, config)
     return var
 
 
 async def new_bus_component(
     register_device: Callable[[MockObj, ConfigType], Awaitable[None]],
     config: ConfigType,
-    *args: Any,
+    *args: SafeExpType,
 ) -> MockObj:
     """Create a component, register it and attach it to its bus.
 
     Extra args go to the constructor. Bus wrappers must be plain functions
     returning this coroutine, so the component source stays their caller.
     """
-    var = new_Pvariable(config[CONF_ID], *args)
-    await register_component(var, config)
+    var = await new_component(config, *args)
     await register_device(var, config)
     return var
 

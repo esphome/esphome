@@ -9,7 +9,7 @@ ESPHOME_LOG_TAG(TAG, "tuya.fan");
 void TuyaFan::setup() {
   auto speed_id = this->speed_id_;
   if (speed_id.has_value()) {
-    this->parent_->register_listener(*speed_id, [this](const TuyaDatapoint &datapoint) {
+    this->parent_->register_listener(*speed_id, this->optimistic_, [this](const TuyaDatapoint &datapoint) {
       // Record the type first: publish_state() runs automations which may
       // write the speed back, and that write uses speed_type_
       this->speed_type_ = datapoint.type;
@@ -42,7 +42,7 @@ void TuyaFan::setup() {
   }
   auto switch_id = this->switch_id_;
   if (switch_id.has_value()) {
-    this->parent_->register_listener(*switch_id, [this](const TuyaDatapoint &datapoint) {
+    this->parent_->register_listener(*switch_id, this->optimistic_, [this](const TuyaDatapoint &datapoint) {
       ESP_LOGV(TAG, "MCU reported switch is: %s", ONOFF(datapoint.value_bool));
       this->state = datapoint.value_bool;
       this->publish_state();
@@ -50,7 +50,7 @@ void TuyaFan::setup() {
   }
   auto oscillation_id = this->oscillation_id_;
   if (oscillation_id.has_value()) {
-    this->parent_->register_listener(*oscillation_id, [this](const TuyaDatapoint &datapoint) {
+    this->parent_->register_listener(*oscillation_id, this->optimistic_, [this](const TuyaDatapoint &datapoint) {
       // Whether data type is BOOL or ENUM, it will still be a 1 or a 0, so the functions below are valid in both
       // scenarios
       ESP_LOGV(TAG, "MCU reported oscillation is: %s", ONOFF(datapoint.value_bool));
@@ -62,7 +62,7 @@ void TuyaFan::setup() {
   }
   auto direction_id = this->direction_id_;
   if (direction_id.has_value()) {
-    this->parent_->register_listener(*direction_id, [this](const TuyaDatapoint &datapoint) {
+    this->parent_->register_listener(*direction_id, this->optimistic_, [this](const TuyaDatapoint &datapoint) {
       ESP_LOGD(TAG, "MCU reported reverse direction is: %s", ONOFF(datapoint.value_bool));
       this->direction = datapoint.value_bool ? fan::FanDirection::REVERSE : fan::FanDirection::FORWARD;
       this->publish_state();

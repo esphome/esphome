@@ -6,6 +6,7 @@
 #include "esphome/components/socket/socket.h"
 #include "esphome/core/application.h"
 #include "esphome/core/log.h"
+#include "esphome/core/progmem.h"
 
 #include <cinttypes>
 #include <cstdio>
@@ -347,9 +348,7 @@ void VoiceAssistant::handle_channel_stall_(size_t available, size_t available2) 
     this->audio_channel_stall_start_ = 0;
     this->signal_stop_();
     this->set_state_(State::STOP_MICROPHONE, State::IDLE);
-    this->defer([this]() {
-      this->error_trigger_.trigger("mic-channel-stalled", "A microphone channel stopped producing audio");
-    });
+    this->defer_error_("mic-channel-stalled", "A microphone channel stopped producing audio");
   }
 }
 
@@ -363,6 +362,8 @@ void VoiceAssistant::loop() {
       this->set_state_(State::IDLE, State::IDLE);
     }
     this->continuous_ = false;
+    this->continue_conversation_ = false;
+    this->cancel_timeout(PLAYBACK_TIMEOUT_ID);
     this->signal_stop_();
     this->clear_buffers_();
 #ifdef USE_VOICE_ASSISTANT_WAKE_WORD_AUDIO
@@ -376,7 +377,7 @@ void VoiceAssistant::loop() {
   switch (this->state_) {
     case State::IDLE: {
       if (this->continuous_ && this->desired_state_ == State::IDLE) {
-        this->idle_trigger_.trigger();
+        this->fire_event_(VoiceAssistantEvent::VOICE_ASSISTANT_EVENT_IDLE);
         this->set_state_(State::START_MICROPHONE, State::START_PIPELINE);
 #ifdef USE_VOICE_ASSISTANT_WAKE_WORD_AUDIO
       } else if (this->wake_word_audio_buffering_) {
@@ -440,6 +441,8 @@ void VoiceAssistant::loop() {
       uint32_t flags = 0;
       if (!this->continue_conversation_ && this->use_wake_word_)
         flags |= api::enums::VOICE_ASSISTANT_REQUEST_USE_WAKE_WORD;
+      // Only the intent result or an announcement of this pipeline can ask for the next follow-up
+      this->continue_conversation_ = false;
       if (this->silence_detection_)
         flags |= api::enums::VOICE_ASSISTANT_REQUEST_USE_VAD;
       api::VoiceAssistantAudioSettings audio_settings;
@@ -490,7 +493,7 @@ void VoiceAssistant::loop() {
       this->end_run_();
       if (this->api_client_ == nullptr || !this->api_client_->send_message(msg)) {
         ESP_LOGW(TAG, "Could not request start");
-        this->error_trigger_.trigger("not-connected", "Could not request start");
+        this->fire_error_("not-connected", "Could not request start");
         this->continuous_ = false;
         this->set_state_(State::IDLE, State::IDLE);
         break;
@@ -508,8 +511,7 @@ void VoiceAssistant::loop() {
         this->set_timeout(WAKE_WORD_VERDICT_TIMEOUT_ID, this->wake_word_audio_timeout_, [this]() {
           ESP_LOGW(TAG, "Wake word was not accepted or rejected in time");
           this->request_stop();
-          this->error_trigger_.trigger("wake-word-verification-timeout",
-                                       "Wake word was not accepted or rejected in time");
+          this->fire_error_("wake-word-verification-timeout", "Wake word was not accepted or rejected in time");
         });
         break;
       }
@@ -664,7 +666,7 @@ void VoiceAssistant::loop() {
         this->wait_for_stream_end_ = false;
         this->stream_ended_ = false;
 
-        this->tts_stream_end_trigger_.trigger();
+        this->fire_event_(VoiceAssistantEvent::VOICE_ASSISTANT_EVENT_TTS_STREAM_END);
       }
 #endif
 #ifdef USE_MEDIA_PLAYER
@@ -680,6 +682,7 @@ void VoiceAssistant::loop() {
       // cannot play into an open microphone.
       if ((this->media_player_ != nullptr) &&
           (this->media_player_response_state_ == MediaPlayerResponseState::URL_SENT)) {
+        this->continue_conversation_ = false;
         this->set_state_(State::IDLE, State::IDLE);
         break;
       }
@@ -728,7 +731,7 @@ void VoiceAssistant::client_subscription(api::APIConnection *client, bool subscr
 #ifdef USE_VOICE_ASSISTANT_WAKE_WORD_AUDIO
     this->wake_word_audio_requested_ = false;
 #endif
-    this->client_disconnected_trigger_.trigger();
+    this->fire_event_(VoiceAssistantEvent::VOICE_ASSISTANT_EVENT_CLIENT_DISCONNECTED);
     return;
   }
 
@@ -752,41 +755,13 @@ void VoiceAssistant::client_subscription(api::APIConnection *client, bool subscr
   // So is_wake_word_audio_active() reflects a failed allocation in on_client_connected
   this->update_wake_word_audio_();
 #endif
-  this->client_connected_trigger_.trigger();
+  this->fire_event_(VoiceAssistantEvent::VOICE_ASSISTANT_EVENT_CLIENT_CONNECTED);
 }
 
-static const LogString *voice_assistant_state_to_string(State state) {
-  switch (state) {
-    case State::IDLE:
-      return LOG_STR("IDLE");
-    case State::START_MICROPHONE:
-      return LOG_STR("START_MICROPHONE");
-    case State::STARTING_MICROPHONE:
-      return LOG_STR("STARTING_MICROPHONE");
-    case State::WAIT_FOR_VAD:
-      return LOG_STR("WAIT_FOR_VAD");
-    case State::WAITING_FOR_VAD:
-      return LOG_STR("WAITING_FOR_VAD");
-    case State::START_PIPELINE:
-      return LOG_STR("START_PIPELINE");
-    case State::STARTING_PIPELINE:
-      return LOG_STR("STARTING_PIPELINE");
-    case State::STREAMING_MICROPHONE:
-      return LOG_STR("STREAMING_MICROPHONE");
-    case State::STOP_MICROPHONE:
-      return LOG_STR("STOP_MICROPHONE");
-    case State::STOPPING_MICROPHONE:
-      return LOG_STR("STOPPING_MICROPHONE");
-    case State::AWAITING_RESPONSE:
-      return LOG_STR("AWAITING_RESPONSE");
-    case State::STREAMING_RESPONSE:
-      return LOG_STR("STREAMING_RESPONSE");
-    case State::RESPONSE_FINISHED:
-      return LOG_STR("RESPONSE_FINISHED");
-    default:
-      return LOG_STR("UNKNOWN");
-  }
-};
+// Indexed by State
+PROGMEM_STRING_TABLE(StateStrings, "IDLE", "START_MICROPHONE", "STARTING_MICROPHONE", "WAIT_FOR_VAD", "WAITING_FOR_VAD",
+                     "START_PIPELINE", "STARTING_PIPELINE", "STREAMING_MICROPHONE", "STOP_MICROPHONE",
+                     "STOPPING_MICROPHONE", "AWAITING_RESPONSE", "STREAMING_RESPONSE", "RESPONSE_FINISHED", "UNKNOWN");
 
 #ifdef USE_VOICE_ASSISTANT_WAKE_WORD_AUDIO
 static bool is_microphone_streaming_state(State state) {
@@ -798,8 +773,8 @@ static bool is_microphone_streaming_state(State state) {
 void VoiceAssistant::set_state_(State state) {
   State old_state = this->state_;
   this->state_ = state;
-  ESP_LOGD(TAG, "State changed from %s to %s", LOG_STR_ARG(voice_assistant_state_to_string(old_state)),
-           LOG_STR_ARG(voice_assistant_state_to_string(state)));
+  ESP_LOGD(TAG, "State changed from %s to %s", LOG_STR_ARG(StateStrings::get_log_str(old_state)),
+           LOG_STR_ARG(StateStrings::get_log_str(state)));
 #ifdef USE_VOICE_ASSISTANT_WAKE_WORD_AUDIO
   if (this->wake_word_audio_buffering_ && is_microphone_streaming_state(old_state) &&
       !is_microphone_streaming_state(state)) {
@@ -825,24 +800,26 @@ void VoiceAssistant::end_session_() {
   if (!this->end_pending_)
     return;
   this->end_pending_ = false;
+#ifdef USE_VOICE_ASSISTANT_EVENT_CALLBACK
   // The client can unsubscribe before the deferred trigger runs
   this->defer([this]() {
     if (this->api_client_ != nullptr)
-      this->end_trigger_.trigger();
+      this->event_callback_.call(VoiceAssistantEvent::VOICE_ASSISTANT_EVENT_END);
   });
+#endif
 }
 
 void VoiceAssistant::set_state_(State state, State desired_state) {
   this->set_state_(state);
   this->desired_state_ = desired_state;
-  ESP_LOGD(TAG, "Desired state set to %s", LOG_STR_ARG(voice_assistant_state_to_string(desired_state)));
+  ESP_LOGD(TAG, "Desired state set to %s", LOG_STR_ARG(StateStrings::get_log_str(desired_state)));
 }
 
 void VoiceAssistant::set_state_after_mic_stop_(State state) {
   if (this->state_ == State::STOP_MICROPHONE || this->state_ == State::STOPPING_MICROPHONE) {
     // loop() moves to the desired state once the microphone has stopped
     this->desired_state_ = state;
-    ESP_LOGD(TAG, "Desired state set to %s", LOG_STR_ARG(voice_assistant_state_to_string(state)));
+    ESP_LOGD(TAG, "Desired state set to %s", LOG_STR_ARG(StateStrings::get_log_str(state)));
   } else if (state != this->state_) {
     this->set_state_(state, state);
   }
@@ -850,7 +827,7 @@ void VoiceAssistant::set_state_after_mic_stop_(State state) {
 
 void VoiceAssistant::failed_to_start() {
   ESP_LOGE(TAG, "Failed to start server. See Home Assistant logs for more details.");
-  this->error_trigger_.trigger("failed-to-start", "Failed to start server. See Home Assistant logs for more details.");
+  this->fire_error_("failed-to-start", "Failed to start server. See Home Assistant logs for more details.");
   this->set_state_(State::STOP_MICROPHONE, State::IDLE);
 }
 
@@ -999,6 +976,12 @@ void VoiceAssistant::cancel_response_() {
         .set_command(media_player::MEDIA_PLAYER_COMMAND_STOP)
         .set_announcement(true)
         .perform();
+    if (this->media_player_response_state_ == MediaPlayerResponseState::URL_SENT) {
+      // Playback never started, so no media player state change will finish the response.
+      // Finish it now instead of waiting for the playback start timeout.
+      ESP_LOGD(TAG, "Response stopped before playback started");
+      this->media_player_response_state_ = MediaPlayerResponseState::FINISHED;
+    }
   }
   if (this->started_streaming_tts_) {
     // Haven't reached the TTS_END stage, so send the stop signal to HA.
@@ -1019,6 +1002,18 @@ void VoiceAssistant::signal_stop_() {
     API_LOG_MSG_DROPPED(TAG, "Stop request");
   }
 }
+
+#ifdef USE_MEDIA_PLAYER
+void VoiceAssistant::expect_media_player_response_() {
+  // A media player that already announces plays the response without a new state change
+  this->media_player_response_state_ =
+      (this->media_player_->state == media_player::MediaPlayerState::MEDIA_PLAYER_STATE_ANNOUNCING)
+          ? MediaPlayerResponseState::PLAYING
+          : MediaPlayerResponseState::URL_SENT;
+  // Until playback starts, the timeout waits for the start, not for the end
+  this->start_playback_timeout_(this->tts_playback_start_timeout_);
+}
+#endif
 
 void VoiceAssistant::start_playback_timeout_(uint32_t timeout_ms) {
   this->set_timeout(PLAYBACK_TIMEOUT_ID, timeout_ms, [this]() {
@@ -1051,7 +1046,7 @@ void VoiceAssistant::on_event(const api::VoiceAssistantEventResponse &msg) {
         }
       }
 #endif
-      this->defer([this]() { this->start_trigger_.trigger(); });
+      this->defer_event_(VoiceAssistantEvent::VOICE_ASSISTANT_EVENT_START);
       break;
     case api::enums::VOICE_ASSISTANT_WAKE_WORD_START:
       break;
@@ -1060,7 +1055,7 @@ void VoiceAssistant::on_event(const api::VoiceAssistantEventResponse &msg) {
 #ifdef USE_VOICE_ASSISTANT_WAKE_WORD_AUDIO
       this->clear_wake_word_verdict_();
 #endif
-      this->defer([this]() { this->wake_word_detected_trigger_.trigger(); });
+      this->defer_event_(VoiceAssistantEvent::VOICE_ASSISTANT_EVENT_WAKE_WORD_DETECTED);
       break;
     }
 #ifdef USE_VOICE_ASSISTANT_WAKE_WORD_AUDIO
@@ -1070,13 +1065,13 @@ void VoiceAssistant::on_event(const api::VoiceAssistantEventResponse &msg) {
       if ((this->state_ == State::STARTING_PIPELINE) || (this->state_ == State::STREAMING_MICROPHONE)) {
         this->set_state_(State::STOP_MICROPHONE, State::IDLE);
       }
-      this->defer([this]() { this->wake_word_rejected_trigger_.trigger(); });
+      this->defer_event_(VoiceAssistantEvent::VOICE_ASSISTANT_EVENT_WAKE_WORD_REJECTED);
       break;
     }
 #endif
     case api::enums::VOICE_ASSISTANT_STT_START:
       ESP_LOGD(TAG, "STT started");
-      this->defer([this]() { this->listening_trigger_.trigger(); });
+      this->defer_event_(VoiceAssistantEvent::VOICE_ASSISTANT_EVENT_LISTENING);
       break;
     case api::enums::VOICE_ASSISTANT_STT_END: {
       // Providers that detect the end of speech themselves send no STT_VAD_END, so stop the microphone here
@@ -1098,12 +1093,12 @@ void VoiceAssistant::on_event(const api::VoiceAssistantEventResponse &msg) {
         text += "...";
       }
       ESP_LOGD(TAG, "Speech recognised as: \"%s\"", text.c_str());
-      this->defer([this, text]() { this->stt_end_trigger_.trigger(text); });
+      this->defer_text_event_(VoiceAssistantEvent::VOICE_ASSISTANT_EVENT_STT_END, std::move(text));
       break;
     }
     case api::enums::VOICE_ASSISTANT_INTENT_START:
       ESP_LOGD(TAG, "Intent started");
-      this->defer([this]() { this->intent_start_trigger_.trigger(); });
+      this->defer_event_(VoiceAssistantEvent::VOICE_ASSISTANT_EVENT_INTENT_START);
       break;
     case api::enums::VOICE_ASSISTANT_INTENT_PROGRESS: {
       ESP_LOGD(TAG, "Intent progress");
@@ -1112,12 +1107,11 @@ void VoiceAssistant::on_event(const api::VoiceAssistantEventResponse &msg) {
       if (this->media_player_ != nullptr) {
         for (const auto &arg : msg.data) {
           if ((arg.name == "tts_start_streaming") && (arg.value == "1") && !this->tts_response_url_.empty()) {
-            this->media_player_response_state_ = MediaPlayerResponseState::URL_SENT;
+            this->expect_media_player_response_();
 
             this->media_player_->make_call().set_media_url(this->tts_response_url_).set_announcement(true).perform();
 
             this->started_streaming_tts_ = true;
-            this->start_playback_timeout_(this->tts_playback_start_timeout_);
 
             tts_url_for_trigger = this->tts_response_url_;
             this->tts_response_url_.clear();  // Reset streaming URL
@@ -1126,7 +1120,8 @@ void VoiceAssistant::on_event(const api::VoiceAssistantEventResponse &msg) {
         }
       }
 #endif
-      this->defer([this, tts_url_for_trigger]() { this->intent_progress_trigger_.trigger(tts_url_for_trigger); });
+      this->defer_text_event_(VoiceAssistantEvent::VOICE_ASSISTANT_EVENT_INTENT_PROGRESS,
+                              std::move(tts_url_for_trigger));
       break;
     }
     case api::enums::VOICE_ASSISTANT_INTENT_END: {
@@ -1137,7 +1132,7 @@ void VoiceAssistant::on_event(const api::VoiceAssistantEventResponse &msg) {
           this->continue_conversation_ = (arg.value == "1");
         }
       }
-      this->defer([this]() { this->intent_end_trigger_.trigger(); });
+      this->defer_event_(VoiceAssistantEvent::VOICE_ASSISTANT_EVENT_INTENT_END);
       break;
     }
     case api::enums::VOICE_ASSISTANT_TTS_START: {
@@ -1157,7 +1152,7 @@ void VoiceAssistant::on_event(const api::VoiceAssistantEventResponse &msg) {
       }
       ESP_LOGD(TAG, "Response: \"%s\"", text.c_str());
       this->defer([this, text]() {
-        this->tts_start_trigger_.trigger(text);
+        this->fire_text_event_(VoiceAssistantEvent::VOICE_ASSISTANT_EVENT_TTS_START, text);
 #ifdef USE_SPEAKER
         if (this->speaker_ != nullptr) {
           this->speaker_->start();
@@ -1181,17 +1176,23 @@ void VoiceAssistant::on_event(const api::VoiceAssistantEventResponse &msg) {
       this->defer([this, url]() {
 #ifdef USE_MEDIA_PLAYER
         if ((this->media_player_ != nullptr) && (!this->started_streaming_tts_)) {
-          this->media_player_response_state_ = MediaPlayerResponseState::URL_SENT;
+          this->expect_media_player_response_();
 
           this->media_player_->make_call().set_media_url(url).set_announcement(true).perform();
-
-          this->start_playback_timeout_(this->tts_playback_start_timeout_);
         }
         this->started_streaming_tts_ = false;  // Helps indicate reaching the TTS_END stage
 #endif
-        this->tts_end_trigger_.trigger(url);
+        this->fire_text_event_(VoiceAssistantEvent::VOICE_ASSISTANT_EVENT_TTS_END, url);
       });
-      // The intent progress stage may already have moved to streaming response
+#ifdef USE_MEDIA_PLAYER
+      // The intent progress stage started this response
+      if (this->started_streaming_tts_) {
+        // Its playback can be over already. Then nothing is left that can start the follow-up.
+        if (this->state_ == State::IDLE)
+          this->continue_conversation_ = false;
+        break;
+      }
+#endif
       this->set_state_after_mic_stop_(this->local_output_ ? State::STREAMING_RESPONSE : State::IDLE);
       break;
     }
@@ -1205,11 +1206,11 @@ void VoiceAssistant::on_event(const api::VoiceAssistantEventResponse &msg) {
           (this->state_ == State::STREAMING_MICROPHONE)) {
         // Microphone is running, stop it
         this->set_state_(State::STOP_MICROPHONE, State::IDLE);
-      } else if (this->state_ == State::AWAITING_RESPONSE) {
-        // No TTS start event ("nevermind")
-        this->set_state_(State::IDLE, State::IDLE);
-      } else if (this->desired_state_ == State::AWAITING_RESPONSE) {
-        // No TTS start event while the microphone is still stopping
+      } else if ((this->state_ == State::AWAITING_RESPONSE) || (this->desired_state_ == State::AWAITING_RESPONSE)) {
+        // No TTS start event ("nevermind"), possibly while the microphone is still stopping.
+        // No response will start the follow-up. Only continuous mode asks for the next pipeline now.
+        if (!this->continuous_)
+          this->continue_conversation_ = false;
         this->set_state_after_mic_stop_(State::IDLE);
       }
       this->end_session_();
@@ -1230,21 +1231,31 @@ void VoiceAssistant::on_event(const api::VoiceAssistantEventResponse &msg) {
         return;
       } else if (code == "wake-provider-missing" || code == "wake-engine-missing") {
         // Wake word is not set up or not ready on Home Assistant so stop and do not retry until user starts again.
-        this->defer([this, code, message]() {
-          this->request_stop();
-          this->error_trigger_.trigger(code, message);
-        });
+        this->defer([this]() { this->request_stop(); });
+        this->defer_error_(std::move(code), std::move(message));
         return;
       }
+#ifdef USE_MEDIA_PLAYER
+      // The media player has the whole response, so the device finishes it without Home Assistant
+      if ((this->media_player_ != nullptr) && !this->started_streaming_tts_ &&
+          ((this->state_ == State::STREAMING_RESPONSE) || (this->desired_state_ == State::STREAMING_RESPONSE))) {
+        ESP_LOGW(TAG, "Ignored error during the response: %s - %s", code.c_str(), message.c_str());
+        return;
+      }
+#endif
       ESP_LOGE(TAG, "Error: %s - %s", code.c_str(), message.c_str());
 #ifdef USE_VOICE_ASSISTANT_WAKE_WORD_AUDIO
       this->clear_wake_word_verdict_();
 #endif
+      // The error ends the response and the conversation. A playback timeout left running would finish the
+      // response during a later pipeline.
+      this->continue_conversation_ = false;
+      this->cancel_timeout(PLAYBACK_TIMEOUT_ID);
       if (this->state_ != State::IDLE) {
         this->signal_stop_();
         this->set_state_(State::STOP_MICROPHONE, State::IDLE);
       }
-      this->defer([this, code, message]() { this->error_trigger_.trigger(code, message); });
+      this->defer_error_(std::move(code), std::move(message));
       break;
     }
     case api::enums::VOICE_ASSISTANT_TTS_STREAM_START: {
@@ -1252,7 +1263,7 @@ void VoiceAssistant::on_event(const api::VoiceAssistantEventResponse &msg) {
       if (this->speaker_ != nullptr) {
         this->wait_for_stream_end_ = true;
         ESP_LOGD(TAG, "TTS stream start");
-        this->defer([this] { this->tts_stream_start_trigger_.trigger(); });
+        this->defer_event_(VoiceAssistantEvent::VOICE_ASSISTANT_EVENT_TTS_STREAM_START);
       }
 #endif
       break;
@@ -1268,12 +1279,12 @@ void VoiceAssistant::on_event(const api::VoiceAssistantEventResponse &msg) {
     }
     case api::enums::VOICE_ASSISTANT_STT_VAD_START:
       ESP_LOGD(TAG, "Starting STT by VAD");
-      this->defer([this]() { this->stt_vad_start_trigger_.trigger(); });
+      this->defer_event_(VoiceAssistantEvent::VOICE_ASSISTANT_EVENT_STT_VAD_START);
       break;
     case api::enums::VOICE_ASSISTANT_STT_VAD_END:
       ESP_LOGD(TAG, "STT by VAD end");
       this->set_state_(State::STOP_MICROPHONE, State::AWAITING_RESPONSE);
-      this->defer([this]() { this->stt_vad_end_trigger_.trigger(); });
+      this->defer_event_(VoiceAssistantEvent::VOICE_ASSISTANT_EVENT_STT_VAD_END);
       break;
     default:
       ESP_LOGD(TAG, "Unhandled event type: %" PRId32, msg.event_type);
@@ -1324,17 +1335,17 @@ void VoiceAssistant::on_timer_event(const api::VoiceAssistantTimerEventResponse 
 
   switch (msg.event_type) {
     case api::enums::VOICE_ASSISTANT_TIMER_STARTED:
-      this->timer_started_trigger_.trigger(*it);
+      this->fire_timer_event_(VoiceAssistantEvent::VOICE_ASSISTANT_EVENT_TIMER_STARTED, *it);
       break;
     case api::enums::VOICE_ASSISTANT_TIMER_UPDATED:
-      this->timer_updated_trigger_.trigger(*it);
+      this->fire_timer_event_(VoiceAssistantEvent::VOICE_ASSISTANT_EVENT_TIMER_UPDATED, *it);
       break;
     case api::enums::VOICE_ASSISTANT_TIMER_CANCELLED:
-      this->timer_cancelled_trigger_.trigger(*it);
+      this->fire_timer_event_(VoiceAssistantEvent::VOICE_ASSISTANT_EVENT_TIMER_CANCELLED, *it);
       this->timers_.erase(it);
       break;
     case api::enums::VOICE_ASSISTANT_TIMER_FINISHED:
-      this->timer_finished_trigger_.trigger(*it);
+      this->fire_timer_event_(VoiceAssistantEvent::VOICE_ASSISTANT_EVENT_TIMER_FINISHED, *it);
       this->timers_.erase(it);
       break;
   }
@@ -1354,15 +1365,17 @@ void VoiceAssistant::timer_tick_() {
       timer.seconds_left--;
     }
   }
-  this->timer_tick_trigger_.trigger(this->timers_);
+#ifdef USE_VOICE_ASSISTANT_TIMER_TICK_CALLBACK
+  this->timer_tick_callback_.call(this->timers_);
+#endif
 }
 
 void VoiceAssistant::on_announce(const api::VoiceAssistantAnnounceRequest &msg) {
 #ifdef USE_MEDIA_PLAYER
   if (this->media_player_ != nullptr) {
-    this->tts_start_trigger_.trigger(msg.text);
+    this->fire_text_event_(VoiceAssistantEvent::VOICE_ASSISTANT_EVENT_TTS_START, msg.text);
 
-    this->media_player_response_state_ = MediaPlayerResponseState::URL_SENT;
+    this->expect_media_player_response_();
 
     if (!msg.preannounce_media_id.empty()) {
       this->media_player_->make_call().set_media_url(msg.preannounce_media_id).set_announcement(true).perform();
@@ -1375,17 +1388,11 @@ void VoiceAssistant::on_announce(const api::VoiceAssistantAnnounceRequest &msg) 
         .perform();
     this->continue_conversation_ = msg.start_conversation;
 
-    // Waiting for playback to start here too, not for it to finish.
-    this->start_playback_timeout_(this->tts_playback_start_timeout_);
+    // The announcement can arrive while the microphone runs
+    this->set_state_(State::STOP_MICROPHONE, State::STREAMING_RESPONSE);
 
-    if (this->continuous_) {
-      this->set_state_(State::STOP_MICROPHONE, State::STREAMING_RESPONSE);
-    } else {
-      this->set_state_(State::STREAMING_RESPONSE, State::STREAMING_RESPONSE);
-    }
-
-    this->tts_end_trigger_.trigger(msg.media_id);
-    this->end_trigger_.trigger();
+    this->fire_text_event_(VoiceAssistantEvent::VOICE_ASSISTANT_EVENT_TTS_END, msg.media_id);
+    this->fire_event_(VoiceAssistantEvent::VOICE_ASSISTANT_EVENT_END);
   }
 #endif
 }

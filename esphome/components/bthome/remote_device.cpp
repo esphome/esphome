@@ -140,7 +140,7 @@ bool RemoteDeviceBase::parse_data(const ble_device_base::ESPBTDevice &device, co
   // Ignore repeated packets using the optional packet ID field (object type 0x00).
   // Since objects are in ascending order, PACKET_ID always appears first if present.
   auto it = decoder.begin();
-  if (it != decoder.end() && (*it).type == BTHomeObjectType::PACKET_ID) {
+  if (it != decoder.end() && (*it).type == BTHomeObjectType::BTHOME_OBJECT_TYPE_PACKET_ID) {
     const uint8_t packet_id = (*it).data[0];
     if (this->is_duplicate_(packet_id, payload, payload_size)) {
       char addr_buf[MAC_ADDRESS_PRETTY_BUFFER_SIZE];
@@ -156,7 +156,7 @@ bool RemoteDeviceBase::parse_data(const ble_device_base::ESPBTDevice &device, co
   }
 
   const uint8_t rssi = static_cast<uint8_t>(device.get_rssi());
-  const BTHomeObject signal_strength{BTHomeObjectType::SIGNAL_STRENGTH, &rssi, sizeof(rssi)};
+  const BTHomeObject signal_strength{BTHomeObjectType::BTHOME_OBJECT_TYPE_SIGNAL_STRENGTH, &rssi, sizeof(rssi)};
   this->process_object_(handlers, index, signal_strength);
 
   return true;

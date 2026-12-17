@@ -13,6 +13,7 @@ from esphome.const import (
     CONF_SUM,
     CONF_TYPE,
     CONF_UNIT_OF_MEASUREMENT,
+    CONF_WEIGHT,
 )
 from esphome.core.entity_helpers import inherit_property_from
 from esphome.types import ConfigType
@@ -26,6 +27,9 @@ KalmanCombinationComponent = combination_ns.class_(
 )
 LinearCombinationComponent = combination_ns.class_(
     "LinearCombinationComponent", cg.Component, sensor.Sensor
+)
+WeightedMeanCombinationComponent = combination_ns.class_(
+    "WeightedMeanCombinationComponent", cg.Component, sensor.Sensor
 )
 MaximumCombinationComponent = combination_ns.class_(
     "MaximumCombinationComponent", cg.Component, sensor.Sensor
@@ -50,7 +54,7 @@ SumCombinationComponent = combination_ns.class_(
 )
 
 CONF_COEFFICIENT = "coefficient"
-CONF_COEFFECIENT = "coeffecient"  # Deprecated, remove before 2026.12.0
+CONF_COEFFECIENT = "coeffecient"  # Removed in 2026.12.0
 CONF_ERROR = "error"
 CONF_KALMAN = "kalman"
 CONF_LINEAR = "linear"
@@ -61,6 +65,13 @@ CONF_MIN = "min"
 CONF_MOST_RECENTLY_UPDATED = "most_recently_updated"
 CONF_PROCESS_STD_DEV = "process_std_dev"
 CONF_STD_DEV = "std_dev"
+CONF_WEIGHTED_MEAN = "weighted_mean"
+
+ONE_PARAMETER_SOURCE_KEYS = {
+    CONF_KALMAN: CONF_ERROR,
+    CONF_LINEAR: CONF_COEFFICIENT,
+    CONF_WEIGHTED_MEAN: CONF_WEIGHT,
+}
 
 
 KALMAN_SOURCE_SCHEMA = cv.Schema(
@@ -71,19 +82,24 @@ KALMAN_SOURCE_SCHEMA = cv.Schema(
 )
 
 
-LINEAR_SOURCE_SCHEMA = cv.All(
-    cv.rename_key(
-        CONF_COEFFECIENT,
-        CONF_COEFFICIENT,
-        removed_in="2026.12.0",
-        component="combination",
-    ),
-    cv.Schema(
-        {
-            cv.Required(CONF_SOURCE): cv.use_id(sensor.Sensor),
-            cv.Required(CONF_COEFFICIENT): cv.templatable(cv.float_),
-        }
-    ),
+LINEAR_SOURCE_SCHEMA = cv.Schema(
+    {
+        cv.Required(CONF_SOURCE): cv.use_id(sensor.Sensor),
+        cv.Required(CONF_COEFFICIENT): cv.templatable(cv.float_),
+        # Removed in 2026.12.0 - kept to provide helpful error message
+        cv.Optional(CONF_COEFFECIENT): cv.invalid(
+            "The misspelled 'coeffecient' option was removed in ESPHome 2026.12.0, "
+            "use 'coefficient' instead."
+        ),
+    }
+)
+
+
+WEIGHTED_MEAN_SOURCE_SCHEMA = cv.Schema(
+    {
+        cv.Required(CONF_SOURCE): cv.use_id(sensor.Sensor),
+        cv.Required(CONF_WEIGHT): cv.templatable(cv.positive_float),
+    }
 )
 
 SENSOR_ONLY_SOURCE_SCHEMA = cv.Schema(
@@ -92,6 +108,11 @@ SENSOR_ONLY_SOURCE_SCHEMA = cv.Schema(
     }
 )
 
+
+def _sources_schema(source_schema: cv.Schema) -> cv.All:
+    return cv.All(cv.ensure_list(source_schema), cv.Length(min=1))
+
+
 CONFIG_SCHEMA = cv.typed_schema(
     {
         CONF_KALMAN: sensor.sensor_schema(KalmanCombinationComponent)
@@ -99,34 +120,53 @@ CONFIG_SCHEMA = cv.typed_schema(
         .extend(
             {
                 cv.Required(CONF_PROCESS_STD_DEV): cv.positive_float,
-                cv.Required(CONF_SOURCES): cv.ensure_list(KALMAN_SOURCE_SCHEMA),
+                cv.Required(CONF_SOURCES): _sources_schema(KALMAN_SOURCE_SCHEMA),
                 cv.Optional(CONF_STD_DEV): sensor.sensor_schema(),
             }
         ),
         CONF_LINEAR: sensor.sensor_schema(LinearCombinationComponent)
         .extend(cv.COMPONENT_SCHEMA)
-        .extend({cv.Required(CONF_SOURCES): cv.ensure_list(LINEAR_SOURCE_SCHEMA)}),
+        .extend({cv.Required(CONF_SOURCES): _sources_schema(LINEAR_SOURCE_SCHEMA)}),
         CONF_MAX: sensor.sensor_schema(MaximumCombinationComponent)
         .extend(cv.COMPONENT_SCHEMA)
-        .extend({cv.Required(CONF_SOURCES): cv.ensure_list(SENSOR_ONLY_SOURCE_SCHEMA)}),
+        .extend(
+            {cv.Required(CONF_SOURCES): _sources_schema(SENSOR_ONLY_SOURCE_SCHEMA)}
+        ),
         CONF_MEAN: sensor.sensor_schema(MeanCombinationComponent)
         .extend(cv.COMPONENT_SCHEMA)
-        .extend({cv.Required(CONF_SOURCES): cv.ensure_list(SENSOR_ONLY_SOURCE_SCHEMA)}),
+        .extend(
+            {cv.Required(CONF_SOURCES): _sources_schema(SENSOR_ONLY_SOURCE_SCHEMA)}
+        ),
         CONF_MEDIAN: sensor.sensor_schema(MedianCombinationComponent)
         .extend(cv.COMPONENT_SCHEMA)
-        .extend({cv.Required(CONF_SOURCES): cv.ensure_list(SENSOR_ONLY_SOURCE_SCHEMA)}),
+        .extend(
+            {cv.Required(CONF_SOURCES): _sources_schema(SENSOR_ONLY_SOURCE_SCHEMA)}
+        ),
         CONF_MIN: sensor.sensor_schema(MinimumCombinationComponent)
         .extend(cv.COMPONENT_SCHEMA)
-        .extend({cv.Required(CONF_SOURCES): cv.ensure_list(SENSOR_ONLY_SOURCE_SCHEMA)}),
+        .extend(
+            {cv.Required(CONF_SOURCES): _sources_schema(SENSOR_ONLY_SOURCE_SCHEMA)}
+        ),
         CONF_MOST_RECENTLY_UPDATED: sensor.sensor_schema(MostRecentCombinationComponent)
         .extend(cv.COMPONENT_SCHEMA)
-        .extend({cv.Required(CONF_SOURCES): cv.ensure_list(SENSOR_ONLY_SOURCE_SCHEMA)}),
+        .extend(
+            {cv.Required(CONF_SOURCES): _sources_schema(SENSOR_ONLY_SOURCE_SCHEMA)}
+        ),
         CONF_RANGE: sensor.sensor_schema(RangeCombinationComponent)
         .extend(cv.COMPONENT_SCHEMA)
-        .extend({cv.Required(CONF_SOURCES): cv.ensure_list(SENSOR_ONLY_SOURCE_SCHEMA)}),
+        .extend(
+            {cv.Required(CONF_SOURCES): _sources_schema(SENSOR_ONLY_SOURCE_SCHEMA)}
+        ),
         CONF_SUM: sensor.sensor_schema(SumCombinationComponent)
         .extend(cv.COMPONENT_SCHEMA)
-        .extend({cv.Required(CONF_SOURCES): cv.ensure_list(SENSOR_ONLY_SOURCE_SCHEMA)}),
+        .extend(
+            {cv.Required(CONF_SOURCES): _sources_schema(SENSOR_ONLY_SOURCE_SCHEMA)}
+        ),
+        CONF_WEIGHTED_MEAN: sensor.sensor_schema(WeightedMeanCombinationComponent)
+        .extend(cv.COMPONENT_SCHEMA)
+        .extend(
+            {cv.Required(CONF_SOURCES): _sources_schema(WEIGHTED_MEAN_SOURCE_SCHEMA)}
+        ),
     }
 )
 
@@ -163,7 +203,8 @@ async def to_code(config: ConfigType) -> None:
     if process_std_dev := config.get(CONF_PROCESS_STD_DEV):
         cg.add(var.set_process_std_dev(process_std_dev))
 
-    if config[CONF_TYPE] in (CONF_KALMAN, CONF_LINEAR):
+    parameter_key = ONE_PARAMETER_SOURCE_KEYS.get(config[CONF_TYPE])
+    if parameter_key is not None:
         storage = cg.static_storage(
             config[CONF_ID],
             config[CONF_ID].type.class_("SensorSource"),
@@ -178,22 +219,14 @@ async def to_code(config: ConfigType) -> None:
 
     for source_conf in config[CONF_SOURCES]:
         source = await cg.get_variable(source_conf[CONF_SOURCE])
-        if config[CONF_TYPE] == CONF_KALMAN:
-            error = await cg.templatable(
-                source_conf[CONF_ERROR],
+        if parameter_key is not None:
+            parameter = await cg.templatable(
+                source_conf[parameter_key],
                 [(float, "x")],
                 cg.float_,
             )
-            cg.add(var.add_source(source, error))
-        elif config[CONF_TYPE] == CONF_LINEAR:
-            coefficient = await cg.templatable(
-                source_conf[CONF_COEFFICIENT],
-                [(float, "x")],
-                cg.float_,
-            )
-            cg.add(var.add_source(source, coefficient))
+            cg.add(var.add_source(source, parameter))
         else:
             cg.add(var.add_source(source))
 
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_STD_DEV, var.set_std_dev_sensor)
+    await sensor.sub_sensors(config, hub=var)(CONF_STD_DEV)

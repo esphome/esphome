@@ -7,27 +7,11 @@ from esphome.const import (
     CONF_ADDRESS,
     CONF_FREQUENCY,
     CONF_ID,
-    DEVICE_CLASS_APPARENT_POWER,
-    DEVICE_CLASS_CURRENT,
-    DEVICE_CLASS_ENERGY,
-    DEVICE_CLASS_FREQUENCY,
-    DEVICE_CLASS_POWER,
-    DEVICE_CLASS_POWER_FACTOR,
     DEVICE_CLASS_REACTIVE_ENERGY,
-    DEVICE_CLASS_REACTIVE_POWER,
-    DEVICE_CLASS_VOLTAGE,
     ICON_CURRENT_AC,
-    STATE_CLASS_MEASUREMENT,
     STATE_CLASS_TOTAL_INCREASING,
-    UNIT_AMPERE,
-    UNIT_HERTZ,
     UNIT_KILOVOLT_AMPS_HOURS,
     UNIT_KILOVOLT_AMPS_REACTIVE_HOURS,
-    UNIT_KILOWATT_HOURS,
-    UNIT_VOLT,
-    UNIT_VOLT_AMPS,
-    UNIT_VOLT_AMPS_REACTIVE,
-    UNIT_WATT,
 )
 from esphome.types import ConfigType
 
@@ -55,46 +39,20 @@ CONF_TOTAL_APPARENT_ENERGY = "total_apparent_energy"
 CONF_PHASE = "phase"
 
 
-_VOLTAGE_SCHEMA = sensor.sensor_schema(
-    unit_of_measurement=UNIT_VOLT,
-    accuracy_decimals=1,
-    device_class=DEVICE_CLASS_VOLTAGE,
-    state_class=STATE_CLASS_MEASUREMENT,
-)
-_CURRENT_SCHEMA = sensor.sensor_schema(
-    unit_of_measurement=UNIT_AMPERE,
-    accuracy_decimals=2,
-    device_class=DEVICE_CLASS_CURRENT,
-    state_class=STATE_CLASS_MEASUREMENT,
-)
-_ACTIVE_POWER_SCHEMA = sensor.sensor_schema(
-    unit_of_measurement=UNIT_WATT,
-    accuracy_decimals=1,
-    device_class=DEVICE_CLASS_POWER,
-    state_class=STATE_CLASS_MEASUREMENT,
-)
+_VOLTAGE_SCHEMA = sensor.sensor_schema(kind=sensor.VOLTAGE, accuracy_decimals=1)
+_CURRENT_SCHEMA = sensor.sensor_schema(kind=sensor.CURRENT, accuracy_decimals=2)
+_ACTIVE_POWER_SCHEMA = sensor.sensor_schema(kind=sensor.POWER, accuracy_decimals=1)
 _REACTIVE_POWER_SCHEMA = sensor.sensor_schema(
-    unit_of_measurement=UNIT_VOLT_AMPS_REACTIVE,
-    accuracy_decimals=1,
-    device_class=DEVICE_CLASS_REACTIVE_POWER,
-    state_class=STATE_CLASS_MEASUREMENT,
+    kind=sensor.REACTIVE_POWER, accuracy_decimals=1
 )
 _APPARENT_POWER_SCHEMA = sensor.sensor_schema(
-    unit_of_measurement=UNIT_VOLT_AMPS,
-    accuracy_decimals=1,
-    device_class=DEVICE_CLASS_APPARENT_POWER,
-    state_class=STATE_CLASS_MEASUREMENT,
+    kind=sensor.APPARENT_POWER, accuracy_decimals=1
 )
 _POWER_FACTOR_SCHEMA = sensor.sensor_schema(
-    accuracy_decimals=2,
-    device_class=DEVICE_CLASS_POWER_FACTOR,
-    state_class=STATE_CLASS_MEASUREMENT,
+    kind=sensor.POWER_FACTOR, accuracy_decimals=2
 )
 _ACTIVE_ENERGY_SCHEMA = sensor.sensor_schema(
-    unit_of_measurement=UNIT_KILOWATT_HOURS,
-    accuracy_decimals=1,
-    device_class=DEVICE_CLASS_ENERGY,
-    state_class=STATE_CLASS_TOTAL_INCREASING,
+    kind=sensor.ENERGY_KWH, accuracy_decimals=1
 )
 _REACTIVE_ENERGY_SCHEMA = sensor.sensor_schema(
     unit_of_measurement=UNIT_KILOVOLT_AMPS_REACTIVE_HOURS,
@@ -108,11 +66,7 @@ _APPARENT_ENERGY_SCHEMA = sensor.sensor_schema(
     state_class=STATE_CLASS_TOTAL_INCREASING,
 )
 _FREQUENCY_SCHEMA = sensor.sensor_schema(
-    unit_of_measurement=UNIT_HERTZ,
-    icon=ICON_CURRENT_AC,
-    accuracy_decimals=2,
-    device_class=DEVICE_CLASS_FREQUENCY,
-    state_class=STATE_CLASS_MEASUREMENT,
+    kind=sensor.FREQUENCY, icon=ICON_CURRENT_AC, accuracy_decimals=2
 )
 
 # Quantities measured once per phase; the config key is "<name>_<phase>".
@@ -186,39 +140,40 @@ FINAL_VALIDATE_SCHEMA = modbus.final_validate_modbus_device("pzem6l24", role="cl
 async def to_code(config: ConfigType) -> None:
     var = await modbus.new_modbus_client_component(config)
 
-    sensors = sensor.sub_sensors(config)
-    await sensors("voltage_a", var.set_voltage_a_sensor)
-    await sensors("voltage_b", var.set_voltage_b_sensor)
-    await sensors("voltage_c", var.set_voltage_c_sensor)
-    await sensors("current_a", var.set_current_a_sensor)
-    await sensors("current_b", var.set_current_b_sensor)
-    await sensors("current_c", var.set_current_c_sensor)
-    await sensors("active_power_a", var.set_active_power_a_sensor)
-    await sensors("active_power_b", var.set_active_power_b_sensor)
-    await sensors("active_power_c", var.set_active_power_c_sensor)
-    await sensors("reactive_power_a", var.set_reactive_power_a_sensor)
-    await sensors("reactive_power_b", var.set_reactive_power_b_sensor)
-    await sensors("reactive_power_c", var.set_reactive_power_c_sensor)
-    await sensors("apparent_power_a", var.set_apparent_power_a_sensor)
-    await sensors("apparent_power_b", var.set_apparent_power_b_sensor)
-    await sensors("apparent_power_c", var.set_apparent_power_c_sensor)
-    await sensors("power_factor_a", var.set_power_factor_a_sensor)
-    await sensors("power_factor_b", var.set_power_factor_b_sensor)
-    await sensors("power_factor_c", var.set_power_factor_c_sensor)
-    await sensors("active_energy_a", var.set_active_energy_a_sensor)
-    await sensors("active_energy_b", var.set_active_energy_b_sensor)
-    await sensors("active_energy_c", var.set_active_energy_c_sensor)
-    await sensors("reactive_energy_a", var.set_reactive_energy_a_sensor)
-    await sensors("reactive_energy_b", var.set_reactive_energy_b_sensor)
-    await sensors("reactive_energy_c", var.set_reactive_energy_c_sensor)
-    await sensors("apparent_energy_a", var.set_apparent_energy_a_sensor)
-    await sensors("apparent_energy_b", var.set_apparent_energy_b_sensor)
-    await sensors("apparent_energy_c", var.set_apparent_energy_c_sensor)
-    await sensors(CONF_FREQUENCY, var.set_frequency_sensor)
-    await sensors(CONF_TOTAL_ACTIVE_POWER, var.set_total_active_power_sensor)
-    await sensors(CONF_TOTAL_REACTIVE_POWER, var.set_total_reactive_power_sensor)
-    await sensors(CONF_TOTAL_APPARENT_POWER, var.set_total_apparent_power_sensor)
-    await sensors(CONF_TOTAL_POWER_FACTOR, var.set_total_power_factor_sensor)
-    await sensors(CONF_TOTAL_ACTIVE_ENERGY, var.set_total_active_energy_sensor)
-    await sensors(CONF_TOTAL_REACTIVE_ENERGY, var.set_total_reactive_energy_sensor)
-    await sensors(CONF_TOTAL_APPARENT_ENERGY, var.set_total_apparent_energy_sensor)
+    await sensor.sub_sensors(config, hub=var).each(
+        "voltage_a",
+        "voltage_b",
+        "voltage_c",
+        "current_a",
+        "current_b",
+        "current_c",
+        "active_power_a",
+        "active_power_b",
+        "active_power_c",
+        "reactive_power_a",
+        "reactive_power_b",
+        "reactive_power_c",
+        "apparent_power_a",
+        "apparent_power_b",
+        "apparent_power_c",
+        "power_factor_a",
+        "power_factor_b",
+        "power_factor_c",
+        "active_energy_a",
+        "active_energy_b",
+        "active_energy_c",
+        "reactive_energy_a",
+        "reactive_energy_b",
+        "reactive_energy_c",
+        "apparent_energy_a",
+        "apparent_energy_b",
+        "apparent_energy_c",
+        CONF_FREQUENCY,
+        CONF_TOTAL_ACTIVE_POWER,
+        CONF_TOTAL_REACTIVE_POWER,
+        CONF_TOTAL_APPARENT_POWER,
+        CONF_TOTAL_POWER_FACTOR,
+        CONF_TOTAL_ACTIVE_ENERGY,
+        CONF_TOTAL_REACTIVE_ENERGY,
+        CONF_TOTAL_APPARENT_ENERGY,
+    )
