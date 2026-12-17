@@ -239,22 +239,17 @@ class Logger final : public Component {
   void dump_config() override;
 
   inline uint8_t level_for(const char *tag);
-  /// Register a log callback; a [this] lambda is stored in the slot's two words without the heap.
-  /// Slots stay InstanceCallback: no zeroing at construction, and the same layout as the deprecated form.
+  /// Register a log callback; a [this] lambda is stored without the heap.
   template<typename F> void add_log_callback([[maybe_unused]] F &&callback) {
 #ifdef USE_LOG_LISTENERS
-    using Fn = Callback<void(uint8_t, const char *, const char *, size_t)>;
-    auto cb = Fn::create(std::forward<F>(callback));
-    // An empty callable stored inline (an on_message forwarder) needs no instance word
-    constexpr bool no_instance = std::is_empty_v<std::decay_t<F>> && Fn::template fits_inline<F>();
-    this->log_callbacks_.push_back(LogCallback{no_instance ? nullptr : cb.ctx_, cb.fn_});
+    this->log_callbacks_.add(std::forward<F>(callback));
 #endif
   }
   ESPDEPRECATED("Pass a [this] lambda to add_log_callback(callback) instead. Removed in 2027.7.0.", "2027.1.0")
   void add_log_callback([[maybe_unused]] void *instance,
                         [[maybe_unused]] void (*fn)(void *, uint8_t, const char *, const char *, size_t)) {
 #ifdef USE_LOG_LISTENERS
-    this->log_callbacks_.push_back(LogCallback{instance, fn});
+    this->log_callbacks_.add(LogCallback{instance, fn});
 #endif
   }
 
@@ -340,8 +335,7 @@ class Logger final : public Component {
   // Helper to notify log callbacks
   inline void HOT notify_listeners_(uint8_t level, const char *tag, const LogBuffer &buf) {
 #ifdef USE_LOG_LISTENERS
-    for (auto &cb : this->log_callbacks_)
-      cb.invoke(level, tag, buf.data, buf.pos);
+    this->log_callbacks_.call(level, tag, buf.data, buf.pos);
 #endif
   }
 
@@ -452,7 +446,7 @@ class Logger final : public Component {
   std::map<const char *, uint8_t, CStrCompare> log_levels_{};
 #endif
 #ifdef USE_LOG_LISTENERS
-  StaticVector<LogCallback, ESPHOME_LOG_MAX_LISTENERS>
+  StaticCallbackManager<ESPHOME_LOG_MAX_LISTENERS, void(uint8_t, const char *, const char *, size_t)>
       log_callbacks_;  // Log message callbacks (API, MQTT, syslog, etc.)
 #endif
 #ifdef USE_LOGGER_LEVEL_LISTENERS
