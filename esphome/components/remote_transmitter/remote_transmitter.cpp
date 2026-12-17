@@ -85,6 +85,8 @@ void RemoteTransmitterComponent::send_internal(uint32_t send_times, uint32_t sen
   this->fire_transmit_();
   for (uint32_t i = 0; i < send_times; i++) {
     {
+      // On ESP8266 this lock can make the Wi-Fi SDK reset the chip now and then, but letting interrupts run during
+      // the frame (#22453) left carrier gaps that some receivers reject (#24367); keep it, an ESP32 avoids both.
       InterruptLock lock;
       // Re-anchor every iteration: timing must never span a lock boundary, as micros() can
       // jump when interrupts are re-enabled between repeats (e.g. LibreTiny's Beken micros()
