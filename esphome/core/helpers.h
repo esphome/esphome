@@ -2267,7 +2267,9 @@ template<auto Method, typename T> struct BoundMethod {
     return (this->self->*Method)(std::forward<Args>(args)...);
   }
   /// Also fills a single subscriber slot.
-  template<typename R, typename... Ts> operator InstanceCallback<R(Ts...)>() const {
+  template<typename R, typename... Ts>
+    requires std::is_invocable_r_v<R, decltype(Method), T *, Ts...>
+  operator InstanceCallback<R(Ts...)>() const {
     return {const_cast<std::remove_cv_t<T> *>(this->self), [](void *self, Ts... args) -> R {
               if constexpr (std::is_void_v<R>) {
                 (static_cast<T *>(self)->*Method)(std::forward<Ts>(args)...);
