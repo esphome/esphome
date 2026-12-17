@@ -25,7 +25,7 @@ def _config(*entries: dict, dac_mode: str = "btl") -> dict:
     return {
         audio_dac.CONF_DAC_MODE: dac_mode,
         audio_dac.CONF_DSP_FILTERS: {
-            audio_dac.CONF_RAW_BIQUADS: [
+            audio_dac.CONF_ALWAYS_ON: [
                 audio_dac.RAW_BIQUAD_SCHEMA(entry) for entry in entries
             ],
         },
@@ -124,7 +124,7 @@ def test_placement_and_generated_calls(
 def test_no_raw_biquad_code_without_entries(
     generate_main: Callable[[str | Path], str],
 ) -> None:
-    """A configuration without raw_biquads gets no raw biquad define or calls."""
+    """A configuration without raw biquads gets no raw biquad define or calls."""
     main_cpp = generate_main(
         "tests/component_tests/tas58xx/test_tas58xx_activate_switch.yaml"
     )
@@ -287,15 +287,15 @@ def test_value_errors(entry: dict, message: str) -> None:
     [
         (
             _config({"coefficients": CUT}, {"coefficients": BOOST}),
-            ["dsp_filters", "raw_biquads", 1],
+            ["dsp_filters", "always_on", 1],
         ),
         (
             _config({"coefficients": FLAT, "channel": "right"}, dac_mode="pbtl"),
-            ["dsp_filters", "raw_biquads", 0, "channel"],
+            ["dsp_filters", "always_on", 0, "channel"],
         ),
         (
             _config(*[{"coefficients": FLAT, "channel": "left"}] * 16),
-            ["dsp_filters", "raw_biquads"],
+            ["dsp_filters", "always_on"],
         ),
     ],
 )
@@ -336,7 +336,7 @@ def test_fifteen_per_channel() -> None:
 @pytest.mark.parametrize(
     "platform", [PlatformFramework.ESP8266_ARDUINO, PlatformFramework.RP2040_ARDUINO]
 )
-@pytest.mark.parametrize("dsp_filters", [{}, {"raw_biquads": [{"coefficients": CUT}]}])
+@pytest.mark.parametrize("dsp_filters", [{}, {"always_on": [{"coefficients": CUT}]}])
 def test_dsp_filters_rejected_without_esp32(
     set_core_config: SetCoreConfigCallable,
     platform: PlatformFramework,
@@ -361,14 +361,14 @@ def test_update_interval_never_is_an_error_with_raw_biquads(
             {
                 "model": "tas5805m",
                 "update_interval": "never",
-                "dsp_filters": {"raw_biquads": [{"coefficients": CUT}]},
+                "dsp_filters": {"always_on": [{"coefficients": CUT}]},
             }
         )
     assert error.value.path == ["update_interval"]
 
 
 @pytest.mark.parametrize(
-    "entries", [{}, {"dsp_filters": {}}, {"dsp_filters": {"raw_biquads": []}}]
+    "entries", [{}, {"dsp_filters": {}}, {"dsp_filters": {"always_on": []}}]
 )
 def test_update_interval_never_without_raw_biquad_entries(
     set_core_config: SetCoreConfigCallable, entries: dict

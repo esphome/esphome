@@ -6,7 +6,7 @@ audio_dac:
     address: 0x2C
     ignore_enable_pin_warning: true
     dsp_filters:
-      raw_biquads:
+      always_on:
         - coefficients: [0.99980853, -1.99894535, 0.99915382, 1.99894535, -0.99896235]  # cut, no channel
         - coefficients: [1.00563275, -1.97418004, 0.97022009, 1.97418004, -0.97585284]
           channel: left
