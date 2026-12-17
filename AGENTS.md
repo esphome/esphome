@@ -279,10 +279,10 @@ file does, and it is the authority when they disagree. The most useful starting 
         `StaticCallbackManager<N, void(Args...)>` (`esphome/core/helpers.h`) sized by a `cg.slot_counter()` that each
         subscriber's `to_code` requests, behind a `template<typename F> void add_x_callback(F &&callback)`. The
         subscriber registers `[this](Args... args) { this->on_x_(args...); }`; `Callback` stores a `[this]` lambda
-        inline, two words with no heap. Prefer it over making the subscriber inherit a listener interface, which adds
-        a vtable and wraps the base class in `#ifdef` (`#ifdef USE_OTA_STATE_LISTENER public
-        ota::OTAGlobalStateListener`), and over hand-written `InstanceCallback` slots with a `void *` thunk, the older
-        form of the same two words.
+        inline, two words with no heap. Do not add listener interfaces (a base class with a virtual `on_*` method)
+        or new subscribers through existing ones: each adds a vtable, and a subscriber that listens only in some
+        builds ends up with base classes inside `#if` blocks, commas included. Hand-written `InstanceCallback` slots
+        with a `void *` thunk are the older form of the same two words.
     *   **Fast loop on a condition:** `this->high_freq_.set(condition)` on a `HighFrequencyLoopRequester`, not an
         `if` that picks `start()` or `stop()`.
     *   **At most once per interval** (a warning that could repeat every loop): a `RateLimiter<INTERVAL_MS>` member
