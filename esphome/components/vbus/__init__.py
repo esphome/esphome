@@ -86,6 +86,7 @@ class VBusData:
     queue_actions: list[ID] = field(default_factory=list)
     setting_actions: list[ID] = field(default_factory=list)
     transaction_actions: list[ID] = field(default_factory=list)
+    write_actions: list[ID] = field(default_factory=list)
     tx_actions: list[ID] = field(default_factory=list)
 
 
@@ -104,6 +105,16 @@ def validate_address(value: object) -> int:
     return address
 
 
+def validate_write_lease(transmit: ConfigType) -> None:
+    reply_ms = transmit[CONF_TRANSACTIONS][CONF_RESPONSE_TIMEOUT].total_milliseconds
+    # Contention (100 ms), release margin (90 ms), both replies and the verification send window.
+    minimum_ms = 190 + 2 * reply_ms + min(reply_ms, 50)
+    if transmit[CONF_LEASE_DURATION].total_milliseconds <= minimum_ms:
+        raise cv.Invalid(
+            f"VBus lease_duration must exceed {minimum_ms}ms to verify a write with this response_timeout"
+        )
+
+
 def validate_transmit(config: ConfigType) -> ConfigType:
     transactions = config.get(CONF_TRANSACTIONS, {})
     if CONF_CONTROLLER in transactions:
@@ -111,13 +122,7 @@ def validate_transmit(config: ConfigType) -> ConfigType:
     if config[CONF_SOURCE] == config.get(CONF_GRANT_SOURCE):
         raise cv.Invalid("VBus source and grant source must differ")
     if CONF_POLLING in transactions or CONF_CONTROLLER in transactions:
-        reply_ms = transactions[CONF_RESPONSE_TIMEOUT].total_milliseconds
-        # Contention (100 ms), release margin (90 ms), both replies and the verification send window.
-        minimum_lease_ms = 190 + 2 * reply_ms + min(reply_ms, 50)
-        if config[CONF_LEASE_DURATION].total_milliseconds <= minimum_lease_ms:
-            raise cv.Invalid(
-                f"Polling lease_duration must exceed {minimum_lease_ms}ms with this response_timeout"
-            )
+        validate_write_lease(config)
     if CONF_CONTROLLER in transactions and (
         config[CONF_GRANT_SOURCE] != 0x2211 or config[CONF_SOURCE] != 0x0020
     ):
@@ -326,10 +331,20 @@ def final_validate(config: ConfigType) -> None:
             raise cv.Invalid(
                 "VBus transmit requires a UART that preserves serial line timing"
             )
-        if get_loop_interval().total_milliseconds > 25:
+        loop_ms = get_loop_interval().total_milliseconds
+        if loop_ms > 25:
             raise cv.Invalid(
                 "VBus transmit requires esphome.loop_interval of at most 25ms"
             )
+        if CONF_TRANSACTIONS in transmit:
+            # At 9600 8N1 two 16-byte frames take 33.3 ms. Allow one RX polling interval.
+            timeout = transmit[CONF_TRANSACTIONS][CONF_RESPONSE_TIMEOUT]
+            if timeout.total_milliseconds < 34 + loop_ms:
+                raise cv.Invalid(
+                    f"VBus response_timeout must be at least {34 + loop_ms}ms with this loop_interval"
+                )
+            if config[CONF_ID] in data.write_actions:
+                validate_write_lease(transmit)
         uart.claim_exclusive(config, DOMAIN)
         if any(
             hub[CONF_UART_ID] == uart_id and hub[CONF_ID] != config[CONF_ID]
@@ -565,6 +580,8 @@ async def send_datagram_to_code(config, action_id, template_arg, args):
 
 def validate_transaction_action(config: ConfigType) -> ConfigType:
     _get_data().transaction_actions.append(config[CONF_ID])
+    if CONF_VALUE in config:
+        _get_data().write_actions.append(config[CONF_ID])
     return config
 
 
