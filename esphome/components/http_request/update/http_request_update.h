@@ -151,6 +151,7 @@ class HttpRequestUpdate final : public update::UpdateEntity,
   uint8_t client_check_retries_ : 5 {0};     // sends retried to a checker whose send buffer was full
   bool client_check_unsent_ : 1 {false};     // that checker's send buffer was full; it is sent again shortly
   bool client_check_requested_ : 1 {false};  // update.check, which downloads when no checker answers
+  bool result_stale_ : 1 {false};            // not a flag of the check: the source URL changed since the last result
   uint8_t client_check_moved_{0};            // APIServer::update_checkers_moved() when the check asked
   uint8_t client_check_request_{0};          // request_id of the latest request; an answer to another is ignored
 #endif

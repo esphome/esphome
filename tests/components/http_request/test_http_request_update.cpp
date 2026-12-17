@@ -599,6 +599,38 @@ TEST_F(HttpRequestUpdateClientCheckTest, RequestDuringAPollDownloadsAfterTheChec
   EXPECT_EQ(this->http_.fetches, 1);
 }
 
+// A requested check that no checker took leaves nothing behind for a later poll's check
+TEST_F(HttpRequestUpdateClientCheckTest, RequestNoCheckerTookDoesNotMarkALaterPoll) {
+  this->update_.check();
+  EXPECT_EQ(this->http_.fetches, 1);
+  run_scheduler();  // no body: the state stays unknown
+  this->connect_();
+  this->update_.update();
+  api::testing::APITestPeer::remove(*this->server_, 0);
+  client_check_timed_out(this->update_);
+  EXPECT_EQ(this->http_.fetches, 1);
+}
+
+// After the source URL changed, a checker that connects checks the new manifest, not only the notes
+TEST_F(HttpRequestUpdateClientCheckTest, CheckerConnectAfterAUrlChangeChecksAgain) {
+#ifdef ESPHOME_PROJECT_VERSION
+  static constexpr const char *RUNNING = ESPHOME_PROJECT_VERSION;
+#else
+  static constexpr const char *RUNNING = ESPHOME_VERSION;
+#endif
+  this->connect_();
+  this->update_.update();
+  this->answer_(RUNNING);
+  EXPECT_EQ(this->update_.state, update::UPDATE_STATE_NO_UPDATE);
+  this->update_.begin_client_check(1);  // no update: nothing to ask
+  EXPECT_FALSE(client_check_pending(this->update_));
+  this->update_.set_source_url("http://example.invalid/beta/manifest.json");
+  this->update_.begin_client_check(1);
+  EXPECT_TRUE(client_check_pending(this->update_));
+  this->answer_("2099.1.0");
+  EXPECT_EQ(this->update_.state, update::UPDATE_STATE_AVAILABLE);
+}
+
 // A client that cannot check is the first to show the result: its connect starts the device's own check, unless the
 // boot wait is still running, which downloads at its last attempt
 TEST_F(HttpRequestUpdateClientCheckTest, PlainClientConnectStartsTheCheck) {

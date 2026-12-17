@@ -145,6 +145,7 @@ void HttpRequestUpdate::set_source_url(const char *source_url, size_t len) {
   this->source_url_owned_ = true;
 #ifdef USE_UPDATE_CLIENT_CHECK
   this->end_client_check_();  // an answer would be for the old manifest
+  this->result_stale_ = true;
 #endif
 }
 
@@ -207,8 +208,11 @@ void HttpRequestUpdate::check_(bool requested) {
   }
 #ifdef USE_UPDATE_CLIENT_CHECK
   // A poll with no client to show the result downloads nothing; a requested check (update.check) always gets one
-  this->client_check_requested_ = requested;
-  if (this->ask_checker_(ClientCheck::CLIENT_CHECK_FULL, 0) || (!requested && !this->own_check_wanted_()))
+  if (this->ask_checker_(ClientCheck::CLIENT_CHECK_FULL, 0)) {
+    this->client_check_requested_ = requested;
+    return;
+  }
+  if (!requested && !this->own_check_wanted_())
     return;
 #endif
   this->fetch_();
@@ -403,6 +407,9 @@ bool HttpRequestUpdate::update_offered_() const {
 }
 
 void HttpRequestUpdate::apply_() {
+#ifdef USE_UPDATE_CLIENT_CHECK
+  this->result_stale_ = false;
+#endif
   // Determine new state on main loop (avoids extra lambda captures from task)
   bool trigger_update_available = false;
   update::UpdateState new_state;
