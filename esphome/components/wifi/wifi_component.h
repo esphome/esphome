@@ -428,26 +428,26 @@ struct IDFWiFiEvent;
 struct LTWiFiEvent;
 #endif
 
-/// Deprecated: pass a [this] lambda to WiFiComponent::add_ip_state_callback() instead.
+/// Deprecated: pass bind_method<&MyClass::handler>(this) to WiFiComponent::add_ip_state_callback() instead.
 class WiFiIPStateListener {
  public:
   virtual void on_ip_state(const network::IPAddresses &ips, const network::IPAddress &dns1,
                            const network::IPAddress &dns2) = 0;
 };
 
-/// Deprecated: pass a [this] lambda to WiFiComponent::add_scan_results_callback() instead.
+/// Deprecated: pass bind_method<&MyClass::handler>(this) to WiFiComponent::add_scan_results_callback() instead.
 class WiFiScanResultsListener {
  public:
   virtual void on_wifi_scan_results(const wifi_scan_vector_t<WiFiScanResult> &results) = 0;
 };
 
-/// Deprecated: pass a [this] lambda to WiFiComponent::add_connect_state_callback() instead.
+/// Deprecated: pass bind_method<&MyClass::handler>(this) to WiFiComponent::add_connect_state_callback() instead.
 class WiFiConnectStateListener {
  public:
   virtual void on_wifi_connect_state(StringRef ssid, std::span<const uint8_t, 6> bssid) = 0;
 };
 
-/// Deprecated: pass a [this] lambda to WiFiComponent::add_power_save_callback() instead.
+/// Deprecated: pass bind_method<&MyClass::handler>(this) to WiFiComponent::add_power_save_callback() instead.
 class WiFiPowerSaveListener {
  public:
   virtual void on_wifi_power_save(WiFiPowerSaveMode mode) = 0;
