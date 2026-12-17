@@ -55,6 +55,10 @@
 #include "esphome/core/log.h"
 #include "esphome/core/util.h"
 
+#ifdef USE_WIFI_LONG_RANGE
+#include "esphome/components/esp32_wifi/esp32_wifi.h"
+#endif
+
 namespace esphome::wifi {
 
 ESPHOME_LOG_TAG(TAG, "wifi_esp32");
@@ -301,6 +305,16 @@ void WiFiComponent::wifi_lazy_init_() {
 
 #ifdef USE_WIFI_DPP
 void WiFiComponent::wifi_dpp_init_() {
+  // The supplicant needs a station interface; esp_wifi_init() leaves none when SoftAP is built in
+  wifi_mode_t mode = WIFI_MODE_NULL;
+  esp_wifi_get_mode(&mode);
+  if (mode == WIFI_MODE_NULL || mode == WIFI_MODE_AP) {
+    esp_err_t err = esp_wifi_set_mode(mode == WIFI_MODE_AP ? WIFI_MODE_APSTA : WIFI_MODE_STA);
+    if (err != ESP_OK) {
+      ESP_LOGW(TAG, "%s failed: %s", LOG_STR_LITERAL("esp_wifi_set_mode"), esp_err_to_name(err));
+      return;
+    }
+  }
   // With no callback the supplicant posts WIFI_EVENT_DPP_* events, handled with the other events
 #if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 0, 0)
   esp_err_t err = esp_supp_dpp_init();
@@ -375,6 +389,16 @@ bool WiFiComponent::wifi_mode_(optional<bool> sta, optional<bool> ap) {
     return false;
   }
 
+#ifdef USE_WIFI_LONG_RANGE
+  // Before the first esp_wifi_start() where possible; a later change misses the first connect attempt
+  if (set_sta && !current_sta) {
+    err = esp32_wifi::enable_long_range();
+    if (err != ESP_OK) {
+      ESP_LOGE(TAG, "Enabling Long Range failed: %s", esp_err_to_name(err));
+    }
+  }
+#endif
+
   if (set_mode != WIFI_MODE_NULL && !s_wifi_started) {
     err = esp_wifi_start();
     if (err != ESP_OK) {
@@ -421,6 +445,17 @@ bool WiFiComponent::wifi_apply_power_save_() {
 
 #ifdef SOC_WIFI_SUPPORT_5G
 bool WiFiComponent::wifi_apply_band_mode_() { return esp_wifi_set_band_mode(this->band_mode_) == ESP_OK; }
+
+void WiFiComponent::set_band_mode(wifi_band_mode_t band_mode) {
+  if (band_mode == this->band_mode_)
+    return;
+  this->band_mode_ = band_mode;
+  // STA_START applies the band, so restart a running radio
+  if (s_wifi_started) {
+    this->disable();
+    this->enable();
+  }
+}
 #endif
 
 bool WiFiComponent::wifi_sta_connect_(const WiFiAP &ap) {
@@ -1608,6 +1643,16 @@ bool WiFiComponent::wifi_start_ap_(const WiFiAP &ap) {
   }
   memcpy(reinterpret_cast<char *>(conf.ap.ssid), ap.ssid_.c_str(), ap.ssid_.size());
   conf.ap.channel = ap.has_channel() ? ap.get_channel() : 1;
+#ifdef SOC_WIFI_SUPPORT_5G
+  // Configured channels are 2.4 GHz (1-14); 5 GHz only mode needs a 5 GHz channel
+  static constexpr uint8_t AP_CHANNEL_5G = 36;
+  if (this->band_mode_ == WIFI_BAND_MODE_5G_ONLY) {
+    if (ap.has_channel()) {
+      ESP_LOGW(TAG, "AP channel %u is not available in 5 GHz only mode, using %u", ap.get_channel(), AP_CHANNEL_5G);
+    }
+    conf.ap.channel = AP_CHANNEL_5G;
+  }
+#endif
   conf.ap.ssid_hidden = ap.get_hidden();
   conf.ap.max_connection = 5;
   conf.ap.beacon_interval = 100;

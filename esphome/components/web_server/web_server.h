@@ -11,6 +11,7 @@
 #include "esphome/core/component.h"
 #include "esphome/core/entity_base.h"
 #include "esphome/core/entity_includes.h"
+#include "esphome/core/helpers.h"
 #include "esphome/core/progmem.h"
 #include "esphome/core/string_ref.h"
 #ifdef USE_LOGGER
@@ -23,10 +24,8 @@
 #include <utility>
 #include <vector>
 
-#if USE_WEBSERVER_VERSION >= 2
 extern const uint8_t ESPHOME_WEBSERVER_INDEX_HTML[] PROGMEM;
 extern const size_t ESPHOME_WEBSERVER_INDEX_HTML_SIZE;
-#endif
 
 #ifdef USE_WEBSERVER_CSS_INCLUDE
 extern const uint8_t ESPHOME_WEBSERVER_CSS_INCLUDE[] PROGMEM;
@@ -121,22 +120,6 @@ enum JsonDetail { DETAIL_ALL, DETAIL_STATE };
 class WebServer final : public Component, public AsyncWebHandler {
  public:
   WebServer(web_server_base::WebServerBase *base);
-
-#if USE_WEBSERVER_VERSION == 1
-  /** Set the URL to the CSS <link> that's sent to each client. Defaults to
-   * https://oi.esphome.io/v1/webserver-v1.min.css
-   *
-   * @param css_url The url to the web server stylesheet.
-   */
-  void set_css_url(const char *css_url) { this->css_url_ = css_url; }
-
-  /** Set the URL to the script that's embedded in the index page. Defaults to
-   * https://oi.esphome.io/v1/webserver-v1.min.js
-   *
-   * @param js_url The url to the web server script.
-   */
-  void set_js_url(const char *js_url) { this->js_url_ = js_url; }
-#endif
 
 #ifdef USE_WEBSERVER_CSS_INCLUDE
   /** Set local path to the script that's embedded in the index page. Defaults to
@@ -514,17 +497,16 @@ class WebServer final : public Component, public AsyncWebHandler {
     }
   }
 
+  void __attribute__((noinline, cold)) send_ping_(uint32_t now);
+
   web_server_base::WebServerBase *base_;
   AsyncEventSource events_;
+  RateLimiter<10000> ping_;
 #ifdef USE_WEBSERVER_CAPTIVE
   void handle_not_found_(AsyncWebServerRequest *request);
   web_server_base::CaptiveDNS dns_;
 #endif
 
-#if USE_WEBSERVER_VERSION == 1
-  const char *css_url_{nullptr};
-  const char *js_url_{nullptr};
-#endif
 #ifdef USE_WEBSERVER_CSS_INCLUDE
   const char *css_include_{nullptr};
 #endif

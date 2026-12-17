@@ -1,0 +1,12 @@
+esphome:
+  name: test
+
+esp32:
+  variant: esp32s3
+  framework:
+    type: esp-idf
+    sdkconfig_options:
+      CONFIG_USB_HOST_EXT_PORT_RESET_RECOVERY_DELAY_MS: "250"
+
+usb_host:
+  enable_hubs: true

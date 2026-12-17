@@ -74,51 +74,37 @@ CONFIG_SCHEMA = cv.All(
 async def to_code(config):
     var = await cover.new_cover(config)
     await cg.register_component(var, config)
+    # Stoppable: stopped by name before the next runs; the others are recorded after they run
+    for key, args, stoppable in (
+        (CONF_OPEN_ACTION, [], False),
+        (CONF_CLOSE_ACTION, [], False),
+        (CONF_STOP_ACTION, [], False),
+        (CONF_TOGGLE_ACTION, [], False),
+        (CONF_TILT_ACTION, [(float, "tilt")], True),
+        (CONF_STOP_TILT_ACTION, [], True),
+        (CONF_POSITION_ACTION, [(float, "pos")], True),
+    ):
+        if (conf := config.get(key)) is not None:
+            target = await automation.build_trigger_target(
+                args, conf, stoppable=stoppable
+            )
+            cg.add(getattr(var, f"set_{key}")(target))
+    # After the actions, so a lambda may name an action's automation id
     if CONF_LAMBDA in config:
         template_ = await cg.process_lambda(
             config[CONF_LAMBDA], [], return_type=cg.optional.template(float)
         )
         cg.add(var.set_state_lambda(template_))
-    if CONF_OPEN_ACTION in config:
-        await automation.build_automation(
-            var.get_open_trigger(), [], config[CONF_OPEN_ACTION]
-        )
-    if CONF_CLOSE_ACTION in config:
-        await automation.build_automation(
-            var.get_close_trigger(), [], config[CONF_CLOSE_ACTION]
-        )
-    if CONF_STOP_ACTION in config:
-        await automation.build_automation(
-            var.get_stop_trigger(), [], config[CONF_STOP_ACTION]
-        )
-        cg.add(var.set_has_stop(True))
-    if CONF_TOGGLE_ACTION in config:
-        await automation.build_automation(
-            var.get_toggle_trigger(), [], config[CONF_TOGGLE_ACTION]
-        )
-        cg.add(var.set_has_toggle(True))
-    if CONF_TILT_ACTION in config:
-        await automation.build_automation(
-            var.get_tilt_trigger(), [(float, "tilt")], config[CONF_TILT_ACTION]
-        )
-        cg.add(var.set_has_tilt(True))
     if CONF_TILT_LAMBDA in config:
         tilt_template_ = await cg.process_lambda(
             config[CONF_TILT_LAMBDA], [], return_type=cg.optional.template(float)
         )
         cg.add(var.set_tilt_lambda(tilt_template_))
-    if CONF_STOP_TILT_ACTION in config:
-        await automation.build_automation(
-            var.get_stop_tilt_trigger(), [], config[CONF_STOP_TILT_ACTION]
+    cg.add(
+        var.set_has_position(
+            CONF_POSITION_ACTION in config or config[CONF_HAS_POSITION]
         )
-        cg.add(var.set_has_stop_tilt(True))
-    if CONF_POSITION_ACTION in config:
-        await automation.build_automation(
-            var.get_position_trigger(), [(float, "pos")], config[CONF_POSITION_ACTION]
-        )
-        cg.add(var.set_has_position(True))
-    else:
-        cg.add(var.set_has_position(config[CONF_HAS_POSITION]))
+    )
     cg.add(var.set_optimistic(config[CONF_OPTIMISTIC]))
     cg.add(var.set_assumed_state(config[CONF_ASSUMED_STATE]))
     cg.add(var.set_restore_mode(config[CONF_RESTORE_MODE]))

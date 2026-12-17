@@ -7,6 +7,10 @@
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 
+#ifdef OTA_PARTITION_TABLE_CALLBACK_COUNT
+#include "esphome/components/ota/ota_backend.h"
+#endif
+
 namespace esphome::internal_flash {
 
 ESPHOME_LOG_TAG(TAG, "internal_flash");
@@ -73,7 +77,21 @@ void InternalFlash::setup() {
   if (this->partition_->readonly)
     geometry.flags |= storage::BLOCK_FLAG_READ_ONLY;
   this->media_changed_();
+#ifdef OTA_PARTITION_TABLE_CALLBACK_COUNT
+  ota::add_partition_table_callback([this]() { this->drop_partition_(); });
+#endif
 }
+
+#ifdef OTA_PARTITION_TABLE_CALLBACK_COUNT
+// Called just before an OTA update of the partition table frees the partition descriptor
+void InternalFlash::drop_partition_() {
+  const std::scoped_lock lock{this->mutex_};
+  this->partition_ = nullptr;
+  this->geometry_.block_count = 0;
+  this->media_changed_();
+  ESP_LOGW(TAG, "Partition table replaced; partition '%s' closed until restart", this->label_);
+}
+#endif
 
 void InternalFlash::dump_config() {
   ESP_LOGCONFIG(TAG, "Internal flash:\n  Partition: %s", this->label_);

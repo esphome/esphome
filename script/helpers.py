@@ -1613,18 +1613,23 @@ def get_cpp_changed_components(files: list[str]) -> list[str]:
 
 
 def lpt_partition(
-    items: list[str], weights: dict[str, float], count: int
+    items: list[str],
+    weights: dict[str, float],
+    count: int,
+    groups: list[list[str]] | None = None,
 ) -> list[list[str]]:
     """Partition items into `count` weight-balanced groups (LPT greedy).
 
     Heaviest item first into the lightest group. Ties keep input order, so
-    pass pre-sorted items for deterministic output. script/clang-tidy's
-    split_list is the unweighted sibling that deals files out in turn.
+    pass pre-sorted items for deterministic output. `groups` continues an
+    earlier partition instead of starting empty, and then sets the group count.
+    script/clang-tidy's split_list is the unweighted sibling that deals files
+    out in turn.
     """
-    groups: list[list[str]] = [[] for _ in range(count)]
-    group_weights = [0.0] * count
+    groups = [list(g) for g in groups] if groups else [[] for _ in range(count)]
+    group_weights = [sum(weights[i] for i in g) for g in groups]
     for item in sorted(items, key=lambda i: -weights[i]):
-        lightest = min(range(count), key=group_weights.__getitem__)
+        lightest = min(range(len(groups)), key=group_weights.__getitem__)
         groups[lightest].append(item)
         group_weights[lightest] += weights[item]
     return groups

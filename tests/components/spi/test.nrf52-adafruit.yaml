@@ -1,2 +1,15 @@
 packages:
   spi: !include ../../test_build_components/common/spi/nrf52.yaml
+
+spi:
+  - id: spi_fast
+    interface: spi3
+    clk_pin: P0.24
+    mosi_pin: P0.25
+    miso_pin: P1.02
+
+spi_device:
+  - id: spi_device_fast
+    spi_id: spi_fast
+    data_rate: 32MHz
+    rx_delay: 1

@@ -1,15 +1,16 @@
 #include <gtest/gtest.h>
+#include <tuple>
 #include <vector>
 #include "esphome/components/mipi_rgb/mipi_rgb_blitter.h"
 
 namespace esphome::mipi_rgb::testing {
 
-static void test_rotation(display::DisplayRotation rotation) {
-  constexpr int fb_width = 40;
-  constexpr int fb_height = 30;
-  constexpr int w = 7, h = 5, x_offset = 2, y_offset = 3, x_pad = 4;
-  constexpr size_t stride = x_offset + w + x_pad;
-  constexpr size_t lines = y_offset + h;
+static void test_rotation(display::DisplayRotation rotation, int w, int h) {
+  constexpr int fb_width = 120;
+  constexpr int fb_height = 100;
+  constexpr int x_offset = 2, y_offset = 3, x_pad = 4;
+  const size_t stride = x_offset + w + x_pad;
+  const size_t lines = y_offset + h;
 
   std::vector<uint16_t> source(stride * lines);
   uint16_t val = 0x1000;
@@ -41,9 +42,17 @@ static void test_rotation(display::DisplayRotation rotation) {
   EXPECT_EQ(fb_actual, fb_expected);
 }
 
-TEST(MipiRgbBlitter, Rotation0) { test_rotation(display::DISPLAY_ROTATION_0_DEGREES); }
-TEST(MipiRgbBlitter, Rotation90) { test_rotation(display::DISPLAY_ROTATION_90_DEGREES); }
-TEST(MipiRgbBlitter, Rotation180) { test_rotation(display::DISPLAY_ROTATION_180_DEGREES); }
-TEST(MipiRgbBlitter, Rotation270) { test_rotation(display::DISPLAY_ROTATION_270_DEGREES); }
+class MipiRgbBlitter : public ::testing::TestWithParam<std::tuple<display::DisplayRotation, int, int>> {};
+
+TEST_P(MipiRgbBlitter, MatchesRotatePoint) {
+  test_rotation(std::get<0>(GetParam()), std::get<1>(GetParam()), std::get<2>(GetParam()));
+}
+
+// 7x5 is smaller than one tile; 70x45 spans several tiles with partial tiles at the edges.
+INSTANTIATE_TEST_SUITE_P(
+    Sizes, MipiRgbBlitter,
+    ::testing::Combine(::testing::Values(display::DISPLAY_ROTATION_0_DEGREES, display::DISPLAY_ROTATION_90_DEGREES,
+                                         display::DISPLAY_ROTATION_180_DEGREES, display::DISPLAY_ROTATION_270_DEGREES),
+                       ::testing::Values(7, 70), ::testing::Values(5, 45)));
 
 }  // namespace esphome::mipi_rgb::testing
