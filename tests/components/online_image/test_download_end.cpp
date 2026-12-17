@@ -556,10 +556,9 @@ class OnlineImageDownloadEnd : public ::testing::Test {
   int errors_{0};
 };
 
-// A chunked stream can end without the decoder reporting it is finished. PNG cannot tell a
-// complete image from a cut-off one, so when the decoder used every byte the download succeeds,
-// but the image is not cached: a 304 response must not keep it.
-TEST_F(OnlineImageDownloadEnd, ChunkedPngCutOffFinishesWithoutCaching) {
+// A PNG is complete only once its IEND chunk is read, so a chunked stream that ends before it fails, and the image
+// is not cached: a 304 response must not keep it.
+TEST_F(OnlineImageDownloadEnd, ChunkedPngCutOffFails) {
   std::vector<uint8_t> png(PNG_1X1.begin(), PNG_1X1.begin() + PNG_HEADER_SIZE);  // ends after IHDR
   auto container = std::make_shared<FakeContainer>(png, png.size(), true);
   container->add_response_header("etag", "\"abc\"");
@@ -570,8 +569,8 @@ TEST_F(OnlineImageDownloadEnd, ChunkedPngCutOffFinishesWithoutCaching) {
   for (int i = 0; i < 4 && this->finished_ + this->errors_ == 0; i++)
     image->loop();
 
-  EXPECT_EQ(this->finished_, 1);
-  EXPECT_EQ(this->errors_, 0);
+  EXPECT_EQ(this->finished_, 0);
+  EXPECT_EQ(this->errors_, 1);
 
   this->http_.next = std::make_shared<FakeContainer>(png, 0, false);
   image->update();
@@ -592,6 +591,22 @@ TEST_F(OnlineImageDownloadEnd, ChunkedBmpCutOffAtRowReportsError) {
 
   EXPECT_EQ(this->errors_, 1);
   EXPECT_EQ(this->finished_, 0);
+}
+
+TEST_F(OnlineImageDownloadEnd, ChunkedPngWithIendIsCached) {
+  std::vector<uint8_t> png(PNG_1X1.begin(), PNG_1X1.end());
+  auto container = std::make_shared<FakeContainer>(png, png.size(), true);
+  container->add_response_header("etag", "\"abc\"");
+  auto image = this->make_image_(runtime_image::PNG);
+  this->start_(*image, container);
+
+  for (int i = 0; i < 4 && this->finished_ + this->errors_ == 0; i++)
+    image->loop();
+  ASSERT_EQ(this->finished_, 1);
+
+  this->http_.next = std::make_shared<FakeContainer>(png, 0, false);
+  image->update();
+  EXPECT_TRUE(this->http_.sent_header("if-none-match"));
 }
 
 // An image the decoder confirmed as complete is cached.

@@ -633,8 +633,9 @@ async def component_to_code(config):
     cg.add_build_flag(f"-DUSE_LIBRETINY_VARIANT_{config[CONF_FAMILY]}")
     cg.add_define("ESPHOME_BOARD", config[CONF_BOARD])
     cg.add_define("ESPHOME_VARIANT", FAMILY_FRIENDLY[config[CONF_FAMILY]])
-    # Set threading model based on chip architecture
     component: LibreTinyComponent = CORE.data[KEY_LIBRETINY][KEY_COMPONENT_DATA]
+    cg.add_define("ESPHOME_MANUFACTURER", component.manufacturer)
+    # Set threading model based on chip architecture
     if component.supports_atomics:
         # RTL87xx (Cortex-M4) and LN882x (Cortex-M4F) have LDREX/STREX
         cg.add_define(ThreadModel.MULTI_ATOMICS)

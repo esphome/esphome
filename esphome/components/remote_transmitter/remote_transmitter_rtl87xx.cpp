@@ -146,7 +146,7 @@ void RemoteTransmitterComponent::await_target_time_(int32_t lead_us) {
 void RemoteTransmitterComponent::send_internal(uint32_t send_times, uint32_t send_wait) {
   if (this->pwm_ == nullptr) {
     ESP_LOGW(TAG, "Cannot send: PWM not initialized");
-    this->transmit_trigger_.trigger();
+    this->fire_transmit_();
     this->fire_complete_(false);
     return;
   }
@@ -167,7 +167,7 @@ void RemoteTransmitterComponent::send_internal(uint32_t send_times, uint32_t sen
     pwmout_period_us(pwm, period);
     this->current_carrier_frequency_ = carrier_frequency;
   }
-  this->transmit_trigger_.trigger();
+  this->fire_transmit_();
   const UBaseType_t saved_priority = uxTaskPriorityGet(nullptr);
   for (uint32_t i = 0; i < send_times; i++) {
     // Boost task priority for the frame only, so WiFi/lwIP tasks can't preempt mid-frame and
