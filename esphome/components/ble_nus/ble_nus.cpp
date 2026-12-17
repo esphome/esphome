@@ -3,6 +3,7 @@
 #include <zephyr/kernel.h>
 #include <bluetooth/services/nus.h>
 #include "esphome/core/log.h"
+#include "esphome/core/helpers.h"
 #ifdef USE_LOGGER
 #include "esphome/components/logger/logger.h"
 #include "esphome/core/application.h"
