@@ -81,6 +81,14 @@ def request_ethernet_connect_state_listener() -> None:
     _request_connect_state_slot()
 
 
+async def register_connect_state_listener(listener: cg.MockObj) -> None:
+    """Deprecated, removed in 2027.7.0: call request_ethernet_connect_state_listener() in
+    to_code and add_connect_state_callback() in setup() instead."""
+    request_ethernet_connect_state_listener()
+    ethernet = await cg.get_variable(CORE.config[DOMAIN][CONF_ID])
+    cg.add(ethernet.add_connect_state_listener(listener))
+
+
 # RMII pins that are hardcoded on ESP32 classic and cannot be changed
 # These pins are used by the internal Ethernet MAC when using RMII PHYs
 ESP32_RMII_FIXED_PINS = {
