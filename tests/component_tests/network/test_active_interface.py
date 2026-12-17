@@ -7,7 +7,10 @@ from pathlib import Path
 
 import pytest
 
-from esphome.core import CORE
+from esphome import codegen as cg
+from esphome.components import network
+from esphome.const import CONF_ID
+from esphome.core import CORE, ID
 
 DYNAMIC_TXT_DEFINE = "USE_MDNS_DYNAMIC_NETWORK_TXT"
 LISTENER_DEFINES = {
@@ -50,3 +53,25 @@ def test_mdns_does_not_register(
     assert "follow_active_interface(" not in main_cpp
     assert not LISTENER_DEFINES & _defines()
     assert (DYNAMIC_TXT_DEFINE in _defines()) is dynamic_txt
+
+
+@pytest.mark.parametrize("tracked", [True, False])
+def test_deprecated_register_active_interface_listener_still_registers(
+    monkeypatch: pytest.MonkeyPatch, tracked: bool
+) -> None:
+    network_id = ID("net", type=network.NetworkComponent)
+    CORE.config = {network.DOMAIN: {CONF_ID: network_id}}
+    CORE.register_variable(network_id, cg.MockObj("net"))
+    monkeypatch.setattr(network, "has_active_interface", lambda: tracked)
+    results: list[bool] = []
+
+    async def register() -> None:
+        results.append(
+            await network.register_active_interface_listener(cg.MockObj("a"))
+        )
+
+    CORE.add_job(register)
+    CORE.flush_tasks()
+    assert results == [tracked]
+    assert ("net.add_active_interface_listener(a)" in CORE.cpp_main_section) is tracked
+    assert ("NETWORK_ACTIVE_INTERFACE_LISTENER_COUNT" in _defines()) is tracked
