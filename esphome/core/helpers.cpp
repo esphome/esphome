@@ -569,14 +569,11 @@ const char *json_escape_into_buffer(std::span<char> buf, StringRef value, bool s
       i += length - 1;
     } else {
       // Not valid UTF-8: write U+FFFD for this byte
-      if (pos + JSON_ESCAPE_MAX_EXPANSION > limit)
+      if (pos + 3 > limit)
         break;
-      buf[pos++] = '\\';
-      buf[pos++] = 'u';
-      buf[pos++] = 'f';
-      buf[pos++] = 'f';
-      buf[pos++] = 'f';
-      buf[pos++] = 'd';
+      buf[pos++] = '\xEF';
+      buf[pos++] = '\xBF';
+      buf[pos++] = '\xBD';
     }
   }
   buf[pos] = '\0';

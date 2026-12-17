@@ -1783,7 +1783,7 @@ static constexpr size_t JSON_ESCAPE_MAX_EXPANSION = 6;
 /// Copy value into buf, escaping the characters that cannot appear raw inside a JSON string literal.
 ///
 /// Escapes " and \ along with the control characters below 0x20. Other ASCII and valid UTF-8 sequences are copied
-/// verbatim. Each byte that is not part of a valid UTF-8 sequence is replaced with an escaped U+FFFD, so the
+/// verbatim. Each byte that is not part of a valid UTF-8 sequence is replaced with U+FFFD, so the
 /// result is always valid UTF-8. The result is always null terminated; anything that would not fit is dropped
 /// rather than written partially. Returns buf so the call can be used directly as an argument.
 ///

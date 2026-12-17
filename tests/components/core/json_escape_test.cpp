@@ -100,21 +100,22 @@ TEST(JsonEscape, PassesThroughUtf8) {
 
 // Bytes that are not valid UTF-8 become U+FFFD, one per byte, and the text around them is kept.
 TEST(JsonEscape, ReplacesInvalidUtf8) {
-  EXPECT_EQ(escape("\xff"), "\\ufffd");
-  EXPECT_EQ(escape("a\xff\"b"), "a\\ufffd\\\"b");
+  const std::string r = "\xef\xbf\xbd";
+  EXPECT_EQ(escape("\xff"), r);
+  EXPECT_EQ(escape("a\xff\"b"), "a" + r + "\\\"b");
   // Stray continuation byte.
-  EXPECT_EQ(escape("\x80"), "\\ufffd");
+  EXPECT_EQ(escape("\x80"), r);
   // Sequence cut off by the end of the string or by another character.
-  EXPECT_EQ(escape("caf\xc3"), "caf\\ufffd");
-  EXPECT_EQ(escape("\xe2\x82"), "\\ufffd\\ufffd");
-  EXPECT_EQ(escape("\xc3z"), "\\ufffdz");
+  EXPECT_EQ(escape("caf\xc3"), "caf" + r);
+  EXPECT_EQ(escape("\xe2\x82"), r + r);
+  EXPECT_EQ(escape("\xc3z"), r + "z");
   // Overlong forms, a surrogate, a code point above U+10FFFF and an invalid lead byte.
-  EXPECT_EQ(escape("\xc0\xaf"), "\\ufffd\\ufffd");
-  EXPECT_EQ(escape("\xe0\x9f\xbf"), "\\ufffd\\ufffd\\ufffd");
-  EXPECT_EQ(escape("\xf0\x8f\xbf\xbf"), "\\ufffd\\ufffd\\ufffd\\ufffd");
-  EXPECT_EQ(escape("\xed\xa0\x80"), "\\ufffd\\ufffd\\ufffd");
-  EXPECT_EQ(escape("\xf4\x90\x80\x80"), "\\ufffd\\ufffd\\ufffd\\ufffd");
-  EXPECT_EQ(escape("\xf5\x80\x80\x80"), "\\ufffd\\ufffd\\ufffd\\ufffd");
+  EXPECT_EQ(escape("\xc0\xaf"), r + r);
+  EXPECT_EQ(escape("\xe0\x9f\xbf"), r + r + r);
+  EXPECT_EQ(escape("\xf0\x8f\xbf\xbf"), r + r + r + r);
+  EXPECT_EQ(escape("\xed\xa0\x80"), r + r + r);
+  EXPECT_EQ(escape("\xf4\x90\x80\x80"), r + r + r + r);
+  EXPECT_EQ(escape("\xf5\x80\x80\x80"), r + r + r + r);
 }
 
 // A mix of special and normal characters is escaped in place without disturbing the rest.
@@ -154,8 +155,8 @@ TEST(JsonEscape, DropsUtf8ThatWouldNotFit) {
   char buf[5];
   const std::string sequence("abc\xc3\xa9");
   EXPECT_STREQ(json_escape_into_buffer(buf, StringRef(sequence.c_str(), sequence.size())), "abc");
-  const std::string invalid("a\xff");
-  EXPECT_STREQ(json_escape_into_buffer(buf, StringRef(invalid.c_str(), invalid.size())), "a");
+  const std::string invalid("ab\xff");
+  EXPECT_STREQ(json_escape_into_buffer(buf, StringRef(invalid.c_str(), invalid.size())), "ab");
 }
 
 // A zero length buffer cannot even hold a null terminator, so an empty string is returned instead of writing.
