@@ -405,7 +405,7 @@ async def to_code(config: ConfigType) -> None:
         )
     if data.opus_support:
         cg.add_define("USE_AUDIO_OPUS_SUPPORT")
-        add_idf_component(name="esphome/micro-opus", ref="0.4.1")
+        add_idf_component(name="esphome/micro-opus", ref="0.5.1")
         if data.opus.floating_point is not None:
             add_idf_sdkconfig_option(
                 "CONFIG_OPUS_FLOATING_POINT", data.opus.floating_point

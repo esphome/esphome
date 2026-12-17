@@ -44,6 +44,11 @@ bool AudioDecoder::has_pending_output_() const {
     return this->mp3_decoder_->get_pending_samples() > 0;
   }
 #endif
+#ifdef USE_AUDIO_OPUS_SUPPORT
+  if (this->audio_file_type_ == AudioFileType::OPUS) {
+    return this->opus_decoder_->get_pending_samples() > 0;
+  }
+#endif
   return false;
 }
 
@@ -160,7 +165,8 @@ AudioDecoderState AudioDecoder::decode(bool stop_gracefully) {
         return AudioDecoderState::FINISHED;
       }
 
-      if (!this->input_buffer_->has_buffered_data() && !drains_at_end(this->audio_file_type_)) {
+      if (!this->input_buffer_->has_buffered_data() && !drains_at_end(this->audio_file_type_) &&
+          !this->has_pending_output_()) {
         // If all the internal buffers are empty, the decoding is done
         return AudioDecoderState::FINISHED;
       }
@@ -478,7 +484,9 @@ FileDecoderState AudioDecoder::decode_opus_() {
     }
     this->input_buffer_->consume(bytes_consumed);
   } else if (result == micro_opus::OGG_OPUS_OUTPUT_BUFFER_TOO_SMALL) {
-    // Reallocate to decode the packet on the next call
+    // Only multistream (more than 2 channels) needs room for the whole packet, and drops the one that returned this.
+    // Mono and stereo output a packet that doesn't fit over several calls.
+    this->input_buffer_->consume(bytes_consumed);
     this->free_buffer_required_ = this->opus_decoder_->get_required_output_buffer_size();
     if (!this->output_transfer_buffer_->reallocate(this->free_buffer_required_)) {
       // Couldn't reallocate output buffer
