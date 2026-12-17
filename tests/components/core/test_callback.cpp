@@ -407,6 +407,55 @@ TEST(StaticCallbackManager, ReferenceToIncompleteTypePassesThrough) {
   expect_reference_to_incomplete_type_passes_through<StaticCallbackManager<1, void(const OpaqueEvent &)>>();
 }
 
+class BoundTarget {
+ public:
+  int total{0};
+  const int *last_ref{nullptr};
+  void register_with(StaticCallbackManager<1, void(int)> &list) { list.add(bind_method<&BoundTarget::on_add_>(this)); }
+  void register_ref_with(LazyCallbackManager<void(const int &)> &list) {
+    list.add(bind_method<&BoundTarget::on_ref_>(this));
+  }
+  bool is_positive(int x) const { return x > 0; }
+
+ protected:
+  void on_add_(int x) { this->total += x; }
+  void on_ref_(const int &x) { this->last_ref = &x; }
+};
+static_assert(IntCallback::fits_inline<BoundMethod<&BoundTarget::is_positive, BoundTarget>>());
+
+TEST(BindMethod, ProtectedMethodRegisteredFromInsideTheClass) {
+  BoundTarget target;
+  StaticCallbackManager<1, void(int)> list;
+  target.register_with(list);
+  list.call(3);
+  list.call(4);
+  EXPECT_EQ(target.total, 7);
+}
+
+TEST(BindMethod, ReferenceArgumentReachesTheMethodUncopied) {
+  BoundTarget target;
+  LazyCallbackManager<void(const int &)> list;
+  target.register_ref_with(list);
+  const int value = 5;
+  list.call(value);
+  EXPECT_EQ(target.last_ref, &value);
+}
+
+TEST(BindMethod, FillsASingleSubscriberSlot) {
+  BoundTarget target;
+  const InstanceCallback<bool(int)> slot = bind_method<&BoundTarget::is_positive>(&target);
+  EXPECT_EQ(slot.instance, &target);
+  EXPECT_TRUE(slot.invoke(1));
+  EXPECT_FALSE(slot.invoke(0));
+}
+
+TEST(BindMethod, ReturnValueIsPassedBack) {
+  BoundTarget target;
+  auto cb = Callback<bool(int)>::create(bind_method<&BoundTarget::is_positive>(&target));
+  EXPECT_TRUE(cb.call(2));
+  EXPECT_FALSE(cb.call(-2));
+}
+
 struct Ready {
   bool ready;
   bool is_ready() const { return this->ready; }
