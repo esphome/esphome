@@ -23,6 +23,7 @@ from esphome.components.ethernet import (
     _final_validate_wifi,
     register_connect_state_listener,
     request_connect_state_listener,
+    request_ethernet_ip_state_listener,
 )
 from esphome.components.network import _validate_priority_list
 from esphome.const import (
@@ -204,6 +205,15 @@ def test_deprecated_register_connect_state_listener_still_registers() -> None:
     assert "USE_ETHERNET_CONNECT_STATE_LISTENERS" in {d.name for d in CORE.defines}
     assert get_define_value("ESPHOME_ETHERNET_CONNECT_STATE_LISTENERS") == "1"
     assert "eth.add_connect_state_listener(a)" in CORE.cpp_main_section
+
+
+def test_deprecated_request_ethernet_ip_state_listener_still_reserves_a_slot(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    request_ethernet_ip_state_listener()
+    CORE.flush_tasks()
+    assert get_define_value("ESPHOME_ETHERNET_IP_STATE_LISTENERS") == "1"
+    assert "request_ethernet_ip_state_listener() is deprecated" in caplog.text
 
 
 def test_no_connect_state_listener_emits_nothing(
