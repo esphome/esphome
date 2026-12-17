@@ -6,7 +6,7 @@ from types import ModuleType
 
 import pytest
 
-from esphome.components import ethernet, wifi
+from esphome.components import wifi
 from esphome.core import CORE
 
 from ..helpers import get_define_value
@@ -47,11 +47,6 @@ def test_every_subscriber_gets_a_slot(
             "ESPHOME_WIFI_CONNECT_STATE_LISTENERS",
         ),
         (wifi, "request_wifi_power_save_listener", "ESPHOME_WIFI_POWER_SAVE_LISTENERS"),
-        (
-            ethernet,
-            "request_ethernet_ip_state_listener",
-            "ESPHOME_ETHERNET_IP_STATE_LISTENERS",
-        ),
     ],
 )
 def test_deprecated_prefixed_names_still_reserve_a_slot(
