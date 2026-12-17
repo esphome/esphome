@@ -853,8 +853,10 @@ def _raise_task_wdt_for_sync_publish(config: ConfigType) -> ConfigType:
     raise_task_wdt_timeout_ms(needed_ms or _TASK_WDT_MAX_MS)
     wdt_ms = effective_task_wdt_timeout_ms()
     if wdt_ms and (needed_ms is None or wdt_ms < needed_ms):
+        # At the 60 s maximum a feed can be up to a fifth plus one loop sleep late
+        max_loop_s = (_TASK_WDT_MAX_MS * 4 // 5 - SYNC_CALL_BLOCK_MS) // 1000
         fix = (
-            "lower loop_interval"
+            f"set loop_interval to {max_loop_s}s or less"
             if needed_ms is None
             else f"raise it to {needed_ms // 1000}s"
         )

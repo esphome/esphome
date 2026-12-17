@@ -78,3 +78,4 @@ def test_sync_publish_task_wdt(
     # A user's sdkconfig value is kept as written
     assert getattr(wdt, "value", wdt) == wdt_s
     assert ("can reset the device" in caplog.text) is warns
+    assert ("loop_interval to 16s or less" in caplog.text) is (loop == "20s")
