@@ -433,6 +433,44 @@ def test_effective_task_wdt_timeout_ms(
 
 
 @pytest.mark.parametrize(
+    ("watchdog_timeout", "sdkconfig_options", "min_ms", "expected_ms"),
+    [
+        # Rounded up to whole seconds
+        ("5s", {}, 21250, 22000),
+        ("30s", {}, 21250, 30000),
+        ("5s", {}, 90000, 60000),
+        ("0s", {}, 21250, 0),
+        # A timeout set through sdkconfig_options is the user's choice
+        ("5s", {"CONFIG_ESP_TASK_WDT_TIMEOUT_S": "10"}, 21250, 10000),
+    ],
+)
+def test_raise_task_wdt_timeout_ms(
+    set_core_config: SetCoreConfigCallable,
+    watchdog_timeout: str,
+    sdkconfig_options: dict[str, str],
+    min_ms: int,
+    expected_ms: int,
+) -> None:
+    """A component can only raise an enabled watchdog, up to the 60 s limit."""
+    set_core_config(PlatformFramework.ESP32_IDF)
+    from esphome.components.esp32 import (
+        CONFIG_SCHEMA,
+        effective_task_wdt_timeout_ms,
+        raise_task_wdt_timeout_ms,
+    )
+
+    CONFIG_SCHEMA(
+        {
+            "variant": VARIANT_ESP32,
+            "watchdog_timeout": watchdog_timeout,
+            "framework": {"type": "esp-idf", "sdkconfig_options": sdkconfig_options},
+        }
+    )
+    raise_task_wdt_timeout_ms(min_ms)
+    assert effective_task_wdt_timeout_ms() == expected_ms
+
+
+@pytest.mark.parametrize(
     ("advanced", "sdkconfig_options", "expected"),
     [
         ({}, {}, True),
