@@ -280,8 +280,10 @@ file does, and it is the authority when they disagree. The most useful starting 
         slot (an `add()` past the last slot is dropped silently), and its `setup()` registers a `[this]` lambda,
         which is stored in two words without the heap.
         ```cpp
+        #ifdef ESPHOME_LEVEL_CALLBACK_COUNT  // emitted only once a subscriber requests a slot
         template<typename F> void add_level_callback(F &&cb) { this->level_callbacks_.add(std::forward<F>(cb)); }
         StaticCallbackManager<ESPHOME_LEVEL_CALLBACK_COUNT, void(uint8_t)> level_callbacks_;
+        #endif
         // subscriber
         parent->add_level_callback([this](uint8_t level) { this->on_level_(level); });
         ```
