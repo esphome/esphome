@@ -13,7 +13,7 @@ static constexpr uint32_t SAMD21_PAGE_SIZE = 64u;
 static constexpr uint32_t SAMD21_PAGES_PER_ROW = 4u;  // pages per erase row
 static constexpr size_t FW_MAX_SIZE = 120u * 1024u;   // 128 KB flash minus the bootloader
 
-// NVM controller registers, offsets from NVM_BASE (SAMD21 datasheet §22)
+// NVM controller registers, offsets from NVM_BASE (SAMD21 datasheet section 22)
 static constexpr uint32_t NVM_BASE = 0x41004000u;
 static constexpr uint8_t NVM_REG_CTRLA = 0x00u;
 static constexpr uint8_t NVM_REG_CTRLB = 0x04u;

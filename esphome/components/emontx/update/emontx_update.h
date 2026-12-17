@@ -37,7 +37,7 @@ static constexpr size_t FLASH_EVENT_QUEUE_LENGTH = 32;
  * emonTx into its bootloader ('e' then 'y'), and for each row erases it and writes its pages (PBC,
  * 16 word writes with MANW=1, WP), then resets the SAMD21.
  *
- * References: BOSSA Samba.cpp, D2xNvmFlash.cpp (ShumaTech); SAMD21 datasheet §22.
+ * References: BOSSA Samba.cpp, D2xNvmFlash.cpp (ShumaTech); SAMD21 datasheet section 22.
  */
 class EmonTxUpdate final : public update::UpdateEntity, public PollingComponent {
  public:
@@ -104,11 +104,9 @@ class EmonTxUpdate final : public update::UpdateEntity, public PollingComponent 
   const char *source_url_{nullptr};  // literal from codegen
   uint32_t bootloader_timeout_{0};
   uint8_t initial_check_remaining_{0};
-  /// From start_flash() until loop() handles the outcome. Only the main loop reads or writes it.
-  bool flashing_{false};
-  bool has_offer_{false};
   update::UpdateState state_before_flash_{update::UPDATE_STATE_UNKNOWN};
-  ManifestOffer offer_;
+  /// Checksum of the offered image; update_info_ holds the rest of the offer.
+  std::array<uint8_t, 32> offer_sha256_{};
 
   QueueHandle_t flash_events_{nullptr};
   StaticQueue_t flash_events_struct_{};

@@ -46,7 +46,7 @@ bool EmonTxUpdate::validate_firmware_() {
   const uint32_t reset_addr = reset_vec & ~0x1u;
 
   if (sp < SRAM_BASE || sp > SRAM_TOP) {
-    ESP_LOGE(TAG, "Invalid vector table: SP=0x%08" PRIX32 " is outside SRAM (0x%08" PRIX32 "–0x%08" PRIX32 ")", sp,
+    ESP_LOGE(TAG, "Invalid vector table: SP=0x%08" PRIX32 " is outside SRAM (0x%08" PRIX32 "-0x%08" PRIX32 ")", sp,
              SRAM_BASE, SRAM_TOP);
     return false;
   }
@@ -56,7 +56,7 @@ bool EmonTxUpdate::validate_firmware_() {
   }
   if (reset_addr < SAMD21_APP_ADDR || reset_addr >= APP_END) {
     ESP_LOGE(TAG,
-             "Invalid vector table: reset vector 0x%08" PRIX32 " outside app flash (0x%08" PRIX32 "–0x%08" PRIX32 ")",
+             "Invalid vector table: reset vector 0x%08" PRIX32 " outside app flash (0x%08" PRIX32 "-0x%08" PRIX32 ")",
              reset_vec, SAMD21_APP_ADDR, APP_END);
     return false;
   }
@@ -72,7 +72,7 @@ void EmonTxUpdate::enter_bootloader_() {
   delay(500);  // NOLINT
   ESP_LOGI(TAG, "Sending bootloader entry step 2 ('y')");
   this->uart_write_("y\r\n", 3);
-  ESP_LOGI(TAG, "Bootloader entry sent — waiting %" PRIu32 " ms for SAM-BA UART monitor to start",
+  ESP_LOGI(TAG, "Bootloader entry sent - waiting %" PRIu32 " ms for SAM-BA UART monitor to start",
            this->bootloader_timeout_);
   delay(this->bootloader_timeout_);  // NOLINT
 }
@@ -80,7 +80,7 @@ void EmonTxUpdate::enter_bootloader_() {
 bool EmonTxUpdate::do_flash_() {
   const size_t fw_size = this->staged_size_;
   const uint32_t pages_needed = (fw_size + SAMD21_PAGE_SIZE - 1) / SAMD21_PAGE_SIZE;
-  ESP_LOGI(TAG, "Flashing %zu bytes → %" PRIu32 " pages (%" PRIu32 " rows)", fw_size, pages_needed,
+  ESP_LOGI(TAG, "Flashing %zu bytes -> %" PRIu32 " pages (%" PRIu32 " rows)", fw_size, pages_needed,
            (pages_needed + SAMD21_PAGES_PER_ROW - 1) / SAMD21_PAGES_PER_ROW);
 
   char ver[64];
@@ -135,7 +135,7 @@ bool EmonTxUpdate::do_flash_() {
     }
   }
 
-  ESP_LOGI(TAG, "All pages written — resetting SAMD21");
+  ESP_LOGI(TAG, "All pages written - resetting SAMD21");
   this->post_flash_event_(FlashEvent::KIND_PROGRESS, 95);
   this->samba_write_word_(ARM_AIRCR_ADDR, ARM_AIRCR_RESET);
   return true;
@@ -159,7 +159,7 @@ bool EmonTxUpdate::samba_init_(char *ver_out, size_t ver_size) {
   this->uart_read_bytes_(discard, 2, 300);
 
   if (!this->samba_version_(ver_out, ver_size)) {
-    ESP_LOGE(TAG, "SAM-BA version query failed — device not in bootloader mode?");
+    ESP_LOGE(TAG, "SAM-BA version query failed - device not in bootloader mode?");
     return false;
   }
   return true;
@@ -251,7 +251,7 @@ bool EmonTxUpdate::nvm_write_page_(uint32_t page_idx, const uint8_t *data) {
     return false;
   }
 
-  // With MANW=1 these writes only fill the page buffer; WP below programs it (datasheet §22.8.7)
+  // With MANW=1 these writes only fill the page buffer; WP below programs it (datasheet section 22.8.7)
   ESP_LOGV(TAG, "  page %" PRIu32 " addr=0x%08" PRIX32 ": filling page buffer", page_idx, page_byte_addr);
   for (size_t i = 0; i < SAMD21_PAGE_SIZE; i += 4)
     this->samba_write_word_(page_byte_addr + i, read_le32(data + i));
