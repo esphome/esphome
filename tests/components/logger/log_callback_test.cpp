@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "esphome/components/logger/logger.h"
+#include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 
 namespace esphome::logger::testing {
