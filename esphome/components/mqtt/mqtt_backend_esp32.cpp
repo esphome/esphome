@@ -24,6 +24,9 @@ bool MQTTBackendESP32::initialize_() {
   mqtt_cfg_.session.disable_clean_session = !this->clean_session_;
   // ESPHome's state machine drives reconnects, so the client stays down after disconnect()
   mqtt_cfg_.network.disable_auto_reconnect = true;
+#ifdef USE_MQTT_SYNC_NETWORK_TIMEOUT_MS
+  mqtt_cfg_.network.timeout_ms = USE_MQTT_SYNC_NETWORK_TIMEOUT_MS;
+#endif
 
   if (!this->username_.empty()) {
     mqtt_cfg_.credentials.username = this->username_.c_str();

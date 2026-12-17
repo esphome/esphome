@@ -10,6 +10,7 @@ from esphome.components.const import CONF_VERIFY_SSL
 from esphome.components.esp32 import (
     add_idf_component,
     allow_insecure_tls,
+    effective_task_wdt_timeout_ms,
     idf_version,
     include_builtin_idf_component,
     request_tls,
@@ -108,6 +109,9 @@ _SHA1_FINGERPRINT_RE = re.compile(
 def AUTO_LOAD():
     if CORE.is_esp8266 or CORE.is_libretiny:
         return ["async_tcp", "json"]
+    if CORE.is_esp32:
+        # The synchronous publish may raise the task watchdog while it blocks
+        return ["json", "watchdog"]
     return ["json"]
 
 
@@ -120,6 +124,13 @@ CONF_PERSIST_SUBSCRIPTIONS = "persist_subscriptions"
 CONF_TRANSPORT = "transport"
 CONF_WS_PATH = "ws_path"
 CONF_MAX_PAYLOAD_SIZE = "max_payload_size"
+
+# esp-mqtt's network timeout when the main loop publishes (idf_send_async off)
+SYNC_NETWORK_TIMEOUT_MS = 3000
+# A main loop call can wait for the MQTT task's own timed-out write (it holds the
+# client lock), then make two writes (WebSocket sends header and payload apart)
+SYNC_CALL_BLOCK_MS = 3 * SYNC_NETWORK_TIMEOUT_MS
+SYNC_CALL_WDT_MARGIN_MS = 2000
 
 MQTT_TRANSPORT_TCP = "tcp"
 MQTT_TRANSPORT_WS = "ws"
@@ -970,6 +981,14 @@ async def to_code(config):
 
     if CONF_IDF_SEND_ASYNC in config and config[CONF_IDF_SEND_ASYNC]:
         cg.add_define("USE_MQTT_IDF_ENQUEUE")
+    elif CORE.is_esp32:
+        # The main loop makes the writes, so a stalled link gives up long before the old 10 s
+        cg.add_define("USE_MQTT_SYNC_NETWORK_TIMEOUT_MS", SYNC_NETWORK_TIMEOUT_MS)
+        if 0 < effective_task_wdt_timeout_ms() <= SYNC_CALL_BLOCK_MS:
+            cg.add_define(
+                "USE_MQTT_SYNC_CALL_WDT_TIMEOUT_MS",
+                SYNC_CALL_BLOCK_MS + SYNC_CALL_WDT_MARGIN_MS,
+            )
     # end esp-idf
 
     if fingerprints := config.get(CONF_SSL_FINGERPRINTS):

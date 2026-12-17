@@ -16,6 +16,9 @@
 #include "esphome/core/lock_free_queue.h"
 #include "esphome/core/event_pool.h"
 #include "mqtt_subscription_fingerprint.h"
+#ifdef USE_MQTT_SYNC_CALL_WDT_TIMEOUT_MS
+#include "esphome/components/watchdog/watchdog.h"
+#endif
 
 namespace esphome::mqtt {
 
@@ -195,6 +198,9 @@ class MQTTBackendESP32 final : public MQTTBackend {
 #if defined(USE_MQTT_IDF_ENQUEUE)
     const bool sent = this->enqueue_(MQTT_QUEUE_TYPE_SUBSCRIBE, topic, qos);
 #else
+#ifdef USE_MQTT_SYNC_CALL_WDT_TIMEOUT_MS
+    watchdog::WatchdogManager wdt(USE_MQTT_SYNC_CALL_WDT_TIMEOUT_MS);
+#endif
     const bool sent = esp_mqtt_client_subscribe(this->handler_.get(), topic, qos) != -1;
 #endif
     if (sent)
@@ -215,6 +221,9 @@ class MQTTBackendESP32 final : public MQTTBackend {
 #if defined(USE_MQTT_IDF_ENQUEUE)
     return enqueue_(MQTT_QUEUE_TYPE_UNSUBSCRIBE, topic);
 #else
+#ifdef USE_MQTT_SYNC_CALL_WDT_TIMEOUT_MS
+    watchdog::WatchdogManager wdt(USE_MQTT_SYNC_CALL_WDT_TIMEOUT_MS);
+#endif
     return esp_mqtt_client_unsubscribe(handler_.get(), topic) != -1;
 #endif
   }
@@ -223,8 +232,11 @@ class MQTTBackendESP32 final : public MQTTBackend {
 #if defined(USE_MQTT_IDF_ENQUEUE)
     return enqueue_(MQTT_QUEUE_TYPE_PUBLISH, topic, qos, retain, payload, length);
 #else
-    // might block for several seconds, either due to network timeout (10s)
+    // might block for several seconds, either due to network timeout
     // or if publishing payloads longer than internal buffer (due to message fragmentation)
+#ifdef USE_MQTT_SYNC_CALL_WDT_TIMEOUT_MS
+    watchdog::WatchdogManager wdt(USE_MQTT_SYNC_CALL_WDT_TIMEOUT_MS);
+#endif
     return esp_mqtt_client_publish(handler_.get(), topic, payload, length, qos, retain) != -1;
 #endif
   }
