@@ -8,6 +8,7 @@ import esphome.codegen as cg
 from esphome.components import logger, network, socket
 from esphome.components.const import CONF_VERIFY_SSL
 from esphome.components.esp32 import (
+    TASK_WDT_MAX_MS,
     add_idf_component,
     allow_insecure_tls,
     effective_task_wdt_timeout_ms,
@@ -16,6 +17,7 @@ from esphome.components.esp32 import (
     raise_task_wdt_timeout_ms,
     request_tls,
     require_certificate_bundle,
+    task_wdt_loop_limits_ms,
 )
 from esphome.config import iter_ids
 from esphome.config_helpers import (
@@ -130,7 +132,6 @@ SYNC_NETWORK_TIMEOUT_MS = 10000
 # client lock), then make two writes (WebSocket sends header and payload apart),
 # plus a margin
 SYNC_CALL_BLOCK_MS = 3 * SYNC_NETWORK_TIMEOUT_MS + 2000
-_TASK_WDT_MAX_MS = 60000
 
 MQTT_TRANSPORT_TCP = "tcp"
 MQTT_TRANSPORT_WS = "ws"
@@ -828,20 +829,25 @@ def _final_validate(config: ConfigType) -> ConfigType:
     return config
 
 
+def _sync_call_budget_ms(wdt_ms: int, loop_ms: int) -> int:
+    """Return how long a main loop call can block under a task watchdog of ``wdt_ms``."""
+    feed_ms, max_sleep_ms = task_wdt_loop_limits_ms(wdt_ms)
+    return wdt_ms - feed_ms - min(loop_ms, max_sleep_ms)
+
+
 def _sync_call_task_wdt_ms() -> int | None:
     """Return the shortest task watchdog in ms, a whole number of seconds, that outlasts one stalled call.
 
     Returns None when even the 60 s maximum is too short.
 
-    The loop feeds at most every fifth of the watchdog, then sleeps up to its loop
-    interval (at most two fifths) and runs scheduler callbacks before the next feed,
-    so a call can start that long after the last feed (loop_wdt_limits_ms).
+    The loop feeds at most every feed interval, then sleeps up to its loop interval (capped at
+    the maximum sleep) and runs scheduler callbacks before the next feed, so a call can start
+    that long after the last feed.
     """
     loop_ms = get_loop_interval().total_milliseconds
-    for wdt_s in range(1, _TASK_WDT_MAX_MS // 1000 + 1):
-        feed_ms = wdt_s * 1000 // 5
-        if wdt_s * 1000 - feed_ms - min(loop_ms, 2 * feed_ms) >= SYNC_CALL_BLOCK_MS:
-            return wdt_s * 1000
+    for wdt_ms in range(1000, TASK_WDT_MAX_MS + 1, 1000):
+        if _sync_call_budget_ms(wdt_ms, loop_ms) >= SYNC_CALL_BLOCK_MS:
+            return wdt_ms
     return None
 
 
@@ -850,11 +856,13 @@ def _raise_task_wdt_for_sync_publish(config: ConfigType) -> ConfigType:
     if not CORE.is_esp32 or config.get(CONF_IDF_SEND_ASYNC):
         return config
     needed_ms = _sync_call_task_wdt_ms()
-    raise_task_wdt_timeout_ms(needed_ms or _TASK_WDT_MAX_MS)
+    raise_task_wdt_timeout_ms(needed_ms or TASK_WDT_MAX_MS)
     wdt_ms = effective_task_wdt_timeout_ms()
     if wdt_ms and (needed_ms is None or wdt_ms < needed_ms):
-        # At the 60 s maximum a feed can be up to a fifth plus one loop sleep late
-        max_loop_s = (_TASK_WDT_MAX_MS * 4 // 5 - SYNC_CALL_BLOCK_MS) // 1000
+        # The loop sleep that still leaves a stalled call its budget at the maximum
+        max_loop_s = (
+            _sync_call_budget_ms(TASK_WDT_MAX_MS, 0) - SYNC_CALL_BLOCK_MS
+        ) // 1000
         fix = (
             f"set loop_interval to {max_loop_s}s or less"
             if needed_ms is None
