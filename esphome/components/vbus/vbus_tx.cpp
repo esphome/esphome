@@ -149,6 +149,9 @@ void VBusTransmitter::stop_(const char *reason) {
   if (this->state_ == State::STATE_REPORT_ERROR)
     return;
   this->state_ = State::STATE_IDLE;
+  if (this->awaiting_reply_ && !this->stopped_) {
+    ESP_LOGW(TAG, "No reply for command 0x%04x, value ID %u: %s", this->frame_command_, this->frame_value_id_, reason);
+  }
 #ifdef USE_VBUS_SEND_ACTION
   if (this->pending_send_ != PendingSend::NONE && !this->stopped_) {
     ESP_LOGW(TAG, "Datagram not sent: %s", reason);
@@ -309,7 +312,8 @@ void VBusTransmitter::loop() {
   if (this->state_ != State::STATE_CONTEND && this->state_ != State::STATE_OWNED)
     return;
   if (now - this->granted_at_ >= this->lease_duration_ms_ - FRAME_TIME_MS) {
-    if (this->release_pending_ && !this->awaiting_reply_) {
+    // The automatic release at the end of a lease does not set release_pending_.
+    if (this->state_ == State::STATE_OWNED && !this->awaiting_reply_) {
       ESP_LOGW(TAG, "Missed bus release deadline");
     }
     this->stop_(this->awaiting_reply_ ? "reply_timeout" : "bus_lost");
