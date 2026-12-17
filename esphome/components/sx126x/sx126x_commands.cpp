@@ -24,6 +24,9 @@ static constexpr uint8_t BW_FSK[21] PROGMEM = {
 static constexpr uint8_t OCP_80MA = 0x18;   // 80 mA max current
 static constexpr uint8_t OCP_140MA = 0x38;  // 140 mA max current
 
+// RX gain register value (datasheet section 9.6)
+static constexpr uint8_t RX_GAIN_BOOSTED = 0x96;
+
 // LoRa low data rate optimization threshold
 static constexpr float LOW_DATA_RATE_OPTIMIZE_THRESHOLD = 16.38f;  // 16.38 ms
 
@@ -52,6 +55,7 @@ ConfigurationResult SX126xCommands::configure(const RadioProfile &profile, std::
   applied.payload_length = profile.payload_length;
   applied.modulation = profile.modulation;
   applied.rx_start = profile.rx_start;
+  applied.rx_boosted_gain = profile.rx_boosted_gain;
   applied.preamble_hold_ms = preamble_hold_ms(profile);
   this->receiving_ = false;
   encode_packet_params(profile, applied);
@@ -179,7 +183,7 @@ ConfigurationResult SX126xCommands::configure(const RadioProfile &profile, std::
 
   // switch to rx or sleep
   if (profile.rx_start) {
-    this->receive();
+    this->receive(applied.rx_boosted_gain);
   } else {
     this->sleep();
   }
@@ -256,12 +260,19 @@ void SX126xCommands::set_dio_irq_params_(uint16_t flags, uint16_t dio1) {
   this->write_opcode_(RADIO_SET_DIOIRQPARAMS, buf, 8);
 }
 
-void SX126xCommands::receive() {
+void SX126xCommands::receive(bool boosted_gain) {
   // A detected preamble, valid header or sync word is flagged for SX126xRadio, but not signalled on DIO1
   const uint16_t irq = IRQ_RX_DONE | IRQ_RX_TX_TIMEOUT | IRQ_CRC_ERROR;
   this->set_dio_irq_params_(irq | IRQ_PREAMBLE_DETECTED | IRQ_HEADER_VALID | IRQ_SYNCWORD_VALID, irq);
 
   uint8_t buf[3];
+
+  if (boosted_gain) {
+    // Datasheet section 9.6: 0x96 enables RX boosted mode (+~3 dB sensitivity).
+    // Written on each RX entry because warm sleep resets REG_RX_GAIN to 0x94.
+    buf[0] = RX_GAIN_BOOSTED;
+    this->write_register_(REG_RX_GAIN, buf, 1);
+  }
 
   // set timeout to 0
   buf[0] = 0x00;

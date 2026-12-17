@@ -28,7 +28,7 @@ class SX126xCommands {
   void calibrate_image(uint32_t frequency);
   void set_frequency(uint32_t frequency);
   void standby(SX126xStandbyMode mode);
-  void receive();
+  void receive(bool boosted_gain = false);
   void transmit(uint32_t timeout_ms = 0);
   void sleep(bool cold = false);
   void clear_irqs(uint16_t mask = 0xFFFF);
