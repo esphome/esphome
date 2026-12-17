@@ -7,6 +7,11 @@ namespace esphome::m5stack_8angle {
 ESPHOME_LOG_TAG(TAG, "m5stack_8angle");
 
 void M5Stack8AngleComponent::setup() {
+#ifdef USE_M5STACK_8ANGLE_VIRTUAL_LIGHTS
+  // The virtual controller owns initialization and retries; avoid extra bus traffic.
+  if (this->virtual_lights_enabled_)
+    return;
+#endif
   i2c::ErrorCode err;
 
   err = this->read(nullptr, 0);
@@ -25,6 +30,13 @@ void M5Stack8AngleComponent::setup() {
 }
 
 void M5Stack8AngleComponent::dump_config() {
+#ifdef USE_M5STACK_8ANGLE_VIRTUAL_LIGHTS
+  if (this->virtual_lights_enabled_) {
+    ESP_LOGCONFIG(TAG, "M5Stack 8Angle virtual light mode");
+    LOG_I2C_DEVICE(this);
+    return;
+  }
+#endif
   ESP_LOGCONFIG(TAG,
                 "M5STACK_8ANGLE:\n"
                 "  Firmware version: %d",
