@@ -2666,7 +2666,7 @@ message EventResponse {
 }
 
 message ListEntitiesHumidifierResponse {
-  option (id) = 165;
+  option (id) = 167;
   option (base_class) = "InfoResponseProtoMessage";
   option (source) = SOURCE_SERVER;
   option (ifdef) = "USE_HUMIDIFIER";
@@ -2684,7 +2684,7 @@ message ListEntitiesHumidifierResponse {
   float humidity_step = 13;
 }
 message HumidifierStateResponse {
-  option (id) = 166;
+  option (id) = 168;
   option (base_class) = "StateResponseProtoMessage";
   option (source) = SOURCE_SERVER;
   option (ifdef) = "USE_HUMIDIFIER";
@@ -2699,7 +2699,7 @@ message HumidifierStateResponse {
   bool missing_state = 8;
 }
 message HumidifierCommandRequest {
-  option (id) = 167;
+  option (id) = 169;
   option (base_class) = "CommandProtoMessage";
   option (source) = SOURCE_CLIENT;
   option (ifdef) = "USE_HUMIDIFIER";

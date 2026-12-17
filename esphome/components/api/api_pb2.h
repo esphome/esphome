@@ -3610,7 +3610,7 @@ class EventResponse final : public StateResponseProtoMessage {
 #ifdef USE_HUMIDIFIER
 class ListEntitiesHumidifierResponse final : public InfoResponseProtoMessage {
  public:
-  static constexpr uint16_t MESSAGE_TYPE = 165;
+  static constexpr uint16_t MESSAGE_TYPE = 167;
   static constexpr uint8_t ESTIMATED_SIZE = 73;
 #ifdef HAS_PROTO_MESSAGE_DUMP
   const LogString *message_name() const override { return LOG_STR("list_entities_humidifier_response"); }
@@ -3634,7 +3634,7 @@ class ListEntitiesHumidifierResponse final : public InfoResponseProtoMessage {
 };
 class HumidifierStateResponse final : public StateResponseProtoMessage {
  public:
-  static constexpr uint16_t MESSAGE_TYPE = 166;
+  static constexpr uint16_t MESSAGE_TYPE = 168;
   static constexpr uint8_t ESTIMATED_SIZE = 34;
 #ifdef HAS_PROTO_MESSAGE_DUMP
   const LogString *message_name() const override { return LOG_STR("humidifier_state_response"); }
@@ -3659,7 +3659,7 @@ class HumidifierStateResponse final : public StateResponseProtoMessage {
 };
 class HumidifierCommandRequest final : public CommandProtoMessage {
  public:
-  static constexpr uint16_t MESSAGE_TYPE = 167;
+  static constexpr uint16_t MESSAGE_TYPE = 169;
   static constexpr uint8_t ESTIMATED_SIZE = 31;
 #ifdef HAS_PROTO_MESSAGE_DUMP
   const LogString *message_name() const override { return LOG_STR("humidifier_command_request"); }
