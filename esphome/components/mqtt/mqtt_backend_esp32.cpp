@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <string>
+#include <esp_idf_version.h>
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 #include "esphome/core/application.h"
@@ -257,6 +258,11 @@ void MQTTBackendESP32::mqtt_event_handler(void *handler_args, esp_event_base_t b
     case MQTT_EVENT_UNSUBSCRIBED:
       listened = false;
       break;
+#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 0, 0)
+    case MQTT_EVENT_KEEPALIVE:  // Sent for every ping by espressif/mqtt 1.2.0+
+      listened = false;
+      break;
+#endif
     case MQTT_EVENT_PUBLISHED: {
       // Also seen by teardown without dispatching
       auto msg_id = static_cast<uint16_t>(mqtt_event->msg_id);

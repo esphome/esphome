@@ -849,7 +849,7 @@ async def to_code(config):
         # Re-enable ESP-IDF's mqtt component (excluded by default to save compile time)
         # IDF 6.0 moved esp-mqtt to an external component
         if idf_version() >= cv.Version(6, 0, 0):
-            add_idf_component(name="espressif/mqtt", ref="1.0.0")
+            add_idf_component(name="espressif/mqtt", ref="1.2.0")
         else:
             include_builtin_idf_component("mqtt")
         # esp-mqtt links transport_ssl.c (esp_tls) even for plain MQTT
