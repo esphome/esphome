@@ -279,6 +279,7 @@ inline constexpr std::array<BTHomeObjectInfo, detail::BTHOME_OBJECT_ID_COUNT> BT
 namespace detail {
 inline constexpr uint8_t UNSCALED = static_cast<uint8_t>(BTHomeScale::BTHOME_SCALE_1);
 inline constexpr uint8_t UINT24_SIZE = 3;
+inline constexpr unsigned UINT24_BITS = 24;
 }  // namespace detail
 
 constexpr BTHomeObjectInfo get_bthome_object_info(BTHomeObjectType type) {

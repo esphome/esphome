@@ -1,60 +1,51 @@
 #include "decoder.h"
 
+#include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 
 namespace esphome::bthome {
 
 ESPHOME_LOG_TAG(TAG, "bthome");
 
-static uint16_t read_uint16_le(const uint8_t *data) { return (uint16_t) data[0] | ((uint16_t) data[1] << 8); }
-
-static uint32_t read_uint24_le(const uint8_t *data) {
-  return (uint32_t) data[0] | ((uint32_t) data[1] << 8) | ((uint32_t) data[2] << 16);
-}
-
-static uint32_t read_uint32_le(const uint8_t *data) {
-  return (uint32_t) data[0] | ((uint32_t) data[1] << 8) | ((uint32_t) data[2] << 16) | ((uint32_t) data[3] << 24);
-}
-
-static int16_t read_sint16_le(const uint8_t *data) { return (int16_t) read_uint16_le(data); }
-
 float BTHomeObject::scaling_factor() const { return bthome_scaling_factor(this->type); }
 
 bool BTHomeObject::is_signed() const { return bthome_is_signed(this->type); }
 
 uint32_t BTHomeObject::as_uint() const {
-  switch (length) {
-    case 1:
-      return data[0];
-    case 2:
-      return read_uint16_le(data);
-    case 3:
-      return read_uint24_le(data);
-    case 4:
-      return read_uint32_le(data);
+  switch (this->length) {
+    case sizeof(uint8_t):
+      return this->data[0];
+    case sizeof(uint16_t):
+      return encode_value_le<uint16_t>(this->data);
+    case detail::UINT24_SIZE:
+      return encode_uint24(this->data[2], this->data[1], this->data[0]);
+    case sizeof(uint32_t):
+      return encode_value_le<uint32_t>(this->data);
     default:
-      return 0.0f;
+      return 0;
   }
 }
 
 int32_t BTHomeObject::as_int() const {
-  switch (length) {
-    case 1:
-      return (int8_t) data[0];
-    case 2:
-      return read_sint16_le(data);
-    case 3:
-      return read_uint24_le(data);
-    case 4:
-      return read_uint32_le(data);
+  switch (this->length) {
+    case sizeof(int8_t):
+      return encode_value_le<int8_t>(this->data);
+    case sizeof(int16_t):
+      return encode_value_le<int16_t>(this->data);
+    case detail::UINT24_SIZE:
+      return sign_extend<detail::UINT24_BITS>(encode_uint24(this->data[2], this->data[1], this->data[0]));
+    case sizeof(int32_t):
+      return encode_value_le<int32_t>(this->data);
     default:
-      return 0.0f;
+      return 0;
   }
 }
 
-float BTHomeObject::as_float() const { return scaling_factor() * (is_signed() ? float(as_int()) : float(as_uint())); }
+float BTHomeObject::as_float() const {
+  return this->scaling_factor() * (this->is_signed() ? float(this->as_int()) : float(this->as_uint()));
+}
 
-bool BTHomeObject::as_bool() const { return as_uint() != 0; }
+bool BTHomeObject::as_bool() const { return this->as_uint() != 0; }
 
 StringRef BTHomeObject::as_string() const { return StringRef((const char *) this->data, this->length); }
 
@@ -62,14 +53,14 @@ BTHomePayloadDecoder::Iterator::Iterator(const uint8_t *ptr, size_t remaining) :
   this->parse_next_();
 }
 
-BTHomeObject BTHomePayloadDecoder::Iterator::operator*() const { return current_obj_; }
+BTHomeObject BTHomePayloadDecoder::Iterator::operator*() const { return this->current_obj_; }
 
 BTHomePayloadDecoder::Iterator &BTHomePayloadDecoder::Iterator::operator++() {
   this->parse_next_();
   return *this;
 }
 
-bool BTHomePayloadDecoder::Iterator::operator!=(const Iterator &other) const { return ptr_ != other.ptr_; }
+bool BTHomePayloadDecoder::Iterator::operator!=(const Iterator &other) const { return this->ptr_ != other.ptr_; }
 
 void BTHomePayloadDecoder::Iterator::stop_() {
   this->ptr_ = nullptr;
@@ -131,7 +122,7 @@ void BTHomePayloadDecoder::Iterator::parse_next_() {
 
 BTHomePayloadDecoder::BTHomePayloadDecoder(const uint8_t *payload, size_t size) : payload_(payload), size_(size) {}
 
-BTHomePayloadDecoder::Iterator BTHomePayloadDecoder::begin() const { return Iterator(payload_, size_); }
+BTHomePayloadDecoder::Iterator BTHomePayloadDecoder::begin() const { return Iterator(this->payload_, this->size_); }
 BTHomePayloadDecoder::Iterator BTHomePayloadDecoder::end() const { return Iterator(nullptr, 0); }
 
 }  // namespace esphome::bthome
