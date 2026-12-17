@@ -195,8 +195,21 @@ async def _check_text(
     )
     await waiter.wait_for("Can't convert 'min' value 'abc'", timeout=5.0)
     await waiter.wait_for("Can't convert 'max' value 'x'", timeout=5.0)
+    # A get takes one state per subscription pass, so a second one waits for the next pass
+    client.send_home_assistant_state("input_text.name", "mode", "password")
+    resent = asyncio.get_running_loop().create_future()
+
+    def on_resent(entity_id: str, attribute: str | None) -> None:
+        if (entity_id, attribute) == ("input_text.name", "mode") and not resent.done():
+            resent.set_result(None)
+
+    client.subscribe_home_assistant_states(on_resent)
+    await wait_or_fail(resent, 5.0, "get not sent again")
     client.send_home_assistant_state("input_text.name", "mode", "text")
     await waiter.wait_for("'input_text.name': Mode retrieved: text", timeout=5.0)
+    assert not any(
+        "'input_text.name': Mode retrieved: password" in line for line in waiter.lines
+    )
 
     client.send_home_assistant_state("text.note", "", "hello")
     client.send_home_assistant_state("text.note", "", "hello")

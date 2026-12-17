@@ -333,6 +333,17 @@ light:
     setup_priority: 790
     effects:
       - strobe:
+      - automation:
+          name: Automation Delay
+          sequence:
+            - output.turn_on: light_test_binary
+            - delay: 500ms
+            - output.turn_off: light_test_binary
+            - delay: 500ms
+      - automation:
+          name: Automation Inline
+          sequence:
+            - logger.log: Automation effect step
     on_turn_on:
       - logger.log: Binary light turned on
     on_turn_off:

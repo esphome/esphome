@@ -2,6 +2,10 @@ remote_transmitter:
   id: xmitr
   pin: GPIO5
   carrier_duty_percent: 50%
+  on_transmit:
+    - logger.log: Transmitting
+  on_complete:
+    - logger.log: Transmit complete
 
 packages:
   buttons: !include common-buttons.yaml

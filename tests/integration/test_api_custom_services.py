@@ -171,10 +171,9 @@ async def test_api_custom_services(
             timeout=5.0,
         )
 
-        # Test Home Assistant state subscription (std::string API backward compatibility)
-        # This verifies that custom_api_device.h can still use std::string overloads
+        # Test the Home Assistant state subscription of custom_api_device.h
         client.send_home_assistant_state("sensor.custom_test", "", "42.5")
         await waiter.wait_for(
-            "This subscription uses std::string API for backward compatibility",
+            "Home Assistant state changed for sensor.custom_test: 42.5",
             timeout=5.0,
         )
