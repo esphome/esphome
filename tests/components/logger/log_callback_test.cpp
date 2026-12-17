@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <string>
+#include <type_traits>
 #include <vector>
 
 #include "esphome/components/logger/logger.h"
@@ -52,6 +53,28 @@ TEST_F(LogCallbackTest, LambdaAndDeprecatedInstanceFormBothReceiveLines) {
   ASSERT_EQ(this->instance_lines_.size(), 1u);
   EXPECT_NE(this->lambda_lines_[0].find("hello"), std::string::npos);
   EXPECT_EQ(this->lambda_lines_[0], this->instance_lines_[0]);
+}
+
+// Empty but not const-callable, so it is stored on the heap and must keep its instance word
+struct MutableCounter {
+  void operator()(uint8_t, const char *, const char *, size_t) {
+    mutable_counter_calls++;
+    last_self = this;
+  }
+  static inline int mutable_counter_calls = 0;
+  static inline const MutableCounter *last_self = nullptr;
+};
+static_assert(std::is_empty_v<MutableCounter> && !LogFn::fits_inline<MutableCounter>());
+
+TEST_F(LogCallbackTest, EmptyCallableOnTheHeapStillRuns) {
+  MutableCounter::mutable_counter_calls = 0;
+  MutableCounter::last_self = nullptr;
+  this->logger_.add_log_callback(MutableCounter{});
+
+  ESP_LOGI(TAG, "hello");
+
+  EXPECT_EQ(MutableCounter::mutable_counter_calls, 1);
+  EXPECT_NE(MutableCounter::last_self, nullptr);
 }
 
 }  // namespace esphome::logger::testing
