@@ -299,8 +299,8 @@ def _validate_dual_port(value: bool) -> bool:
     if not value:
         return value
     only_on_variant(supported=VARIANT_ESP32P4, msg_prefix=CONF_DUAL_PORT)(value)
-    # usb_host_config_t.peripheral_map arrives in 5.5.1
-    return require_idf_version(cv.Version(5, 5, 1), CONF_DUAL_PORT)(value)
+    # Dual root ports require the external USB stack installed for IDF 6.0 and newer.
+    return require_idf_version(cv.Version(6, 0, 0), CONF_DUAL_PORT)(value)
 
 
 def _validate_ports(config: ConfigType) -> ConfigType:
