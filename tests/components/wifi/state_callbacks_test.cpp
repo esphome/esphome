@@ -6,6 +6,8 @@
 #include <string>
 
 #include "esphome/components/wifi/wifi_component.h"
+#include "esphome/core/application.h"
+#include "esphome/core/hal.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/string_ref.h"
 #include "host_hooks.h"
@@ -128,8 +130,11 @@ class WiFiStateCallbacksTest : public ::testing::Test {
   void TearDown() override { global_wifi_component = this->previous_global_; }
 
   void loop_() {
-    for (int i = 0; i < LOOPS_PER_STEP; i++)
+    for (int i = 0; i < LOOPS_PER_STEP; i++) {
+      // loop() compares against the cached loop time, so keep it in step with millis()
+      LoopBlockingGuard clock{nullptr, nullptr, millis()};
       this->wifi_.loop();
+    }
   }
 
   /// Scans for "home" on BSSID_A and starts joining it; the driver has not connected yet.
@@ -165,6 +170,7 @@ TEST_F(WiFiStateCallbacksTest, ConnectWaitsForTheStateMachine) {
   this->loop_();
 
   // The driver event only marks it pending until the state machine reaches STA_CONNECTED
+  EXPECT_EQ(host_hooks.connects, 1);
   EXPECT_EQ(this->callback_.got.connect_states, 0);
   EXPECT_EQ(this->listener_.got.connect_states, 0);
 
