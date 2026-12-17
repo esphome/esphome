@@ -51,7 +51,11 @@ class VBusTransmitter final : public Component {
   bool ready_to_send(uint32_t grant_id) { return grant_id == this->grant_id_ && this->has_bus() && this->can_send_(); }
   bool send_datagram(uint32_t grant_id, uint16_t command, uint16_t value_id, uint32_t value, bool expect_reply = true);
   void release_bus(uint32_t grant_id);
-  void cancel_bus() { this->stop_(); }
+  void cancel_bus() {
+    // Suspending polling deliberately discards the reply.
+    this->awaiting_reply_ = false;
+    this->stop_();
+  }
 
   void observe_rx(size_t available);
   void observe_byte(uint8_t byte);

@@ -1895,6 +1895,9 @@ TEST_F(VBusPollingTest, SuspensionBeforeGrantCancelsUnsentWritesAndRejectsNewWor
 }
 
 TEST_F(VBusPollingTest, SuspensionCancelsActiveReadAndIgnoresItsLateReply) {
+#ifdef USE_LOGGER
+  VBusLogCapture logs;
+#endif
   this->grant_();
   const uint32_t old_grant = this->grant_id_;
   this->bus_.suspend_polling();
@@ -1906,6 +1909,9 @@ TEST_F(VBusPollingTest, SuspensionCancelsActiveReadAndIgnoresItsLateReply) {
   EXPECT_EQ(this->queue_results_[0].grant_id, old_grant);
   EXPECT_EQ(this->queue_results_[0].status, TransactionStatus::TRANSACTION_STATUS_CANCELLED);
   EXPECT_FALSE(this->transactions_.is_busy());
+#ifdef USE_LOGGER
+  EXPECT_EQ(logs.count("No reply"), 0u);
+#endif
 }
 
 TEST_F(VBusPollingTest, SuspensionReportsActiveAndFullQueuedWriteFifoExactlyOnceInOrder) {
