@@ -455,8 +455,12 @@ class HttpRequestUpdateClientCheckTest : public HttpRequestUpdateManifestTest {
   // An answer to the latest request, or to the given one
   void answer_(const char *latest_version, const char *summary = "", int request_id = -1) {
     const update::ClientCheckResult result{
-        StringRef(latest_version), StringRef("Firmware"), StringRef("https://example.invalid/release"),
-        StringRef(summary), request_id < 0 ? latest_request(this->update_) : static_cast<uint32_t>(request_id)};
+        StringRef(latest_version),
+        StringRef("Firmware"),
+        StringRef("https://example.invalid/release"),
+        StringRef(summary),
+        StringRef("fw.bin"),
+        request_id < 0 ? latest_request(this->update_) : static_cast<uint32_t>(request_id)};
     this->update_.on_client_check(result);
   }
 
@@ -642,7 +646,8 @@ TEST_F(HttpRequestUpdateClientCheckTest, AnswerApplied) {
   const auto &info = this->update_.update_info;
   EXPECT_EQ(info.latest_version, "2099.1.0");
   EXPECT_EQ(info.title, "Firmware");
-  EXPECT_TRUE(info.firmware_url.empty());  // only shown; an install fetches the manifest on the device
+  // Resolved as the device's own download does; only shown, as an install fetches the manifest on the device
+  EXPECT_EQ(info.firmware_url, "http://example.invalid/firmware/fw.bin");
   EXPECT_TRUE(info.md5.empty());
   EXPECT_EQ(info.release_url, "https://example.invalid/release");
   EXPECT_FALSE(info.has_progress);

@@ -2971,6 +2971,7 @@ const char *UpdateCheckResultRequest::dump_to(DumpBuffer &out) const {
   dump_field(out, ESPHOME_PSTR("device_id"), this->device_id);
 #endif
   dump_field(out, ESPHOME_PSTR("request_id"), this->request_id);
+  dump_field(out, ESPHOME_PSTR("firmware_path"), this->firmware_path);
   return out.c_str();
 }
 #endif

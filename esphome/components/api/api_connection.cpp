@@ -1787,8 +1787,8 @@ void APIConnection::on_update_check_result_request(const UpdateCheckResultReques
   if (!this->is_update_checker())
     return;  // only a client that said it answers update checks is asked
   ENTITY_COMMAND_GET(update::UpdateEntity, update, update)
-  const update::ClientCheckResult result{msg.latest_version, msg.title, msg.release_url, msg.release_summary,
-                                         msg.request_id};
+  const update::ClientCheckResult result{msg.latest_version,  msg.title,         msg.release_url,
+                                         msg.release_summary, msg.firmware_path, msg.request_id};
   update->on_client_check(result);
 }
 #endif

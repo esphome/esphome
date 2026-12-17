@@ -38,6 +38,7 @@ struct ClientCheckResult {
   StringRef title;
   StringRef release_url;
   StringRef summary;
+  StringRef firmware_path;  // ota.path as in the manifest
   uint32_t request_id;
 };
 #endif

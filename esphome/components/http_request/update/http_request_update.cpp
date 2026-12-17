@@ -438,14 +438,15 @@ void HttpRequestUpdate::on_client_check(const update::ClientCheckResult &result)
   auto &info = this->update_info_;
   info.latest_version.assign(result.latest_version.c_str(), result.latest_version.size());
   info.title.assign(result.title.c_str(), result.title.size());
-  // Only shown: an install fetches the manifest on the device and flashes from that
-  info.firmware_url.clear();
+  // Only shown, as automations read it to see which manifest arrived: an install fetches the manifest on the device
+  // and flashes from that
+  info.firmware_url.assign(result.firmware_path.c_str(), result.firmware_path.size());
   info.md5.clear();
   info.release_url.assign(result.release_url.c_str(), result.release_url.size());
   info.summary.assign(result.summary.c_str(), this->keep_client_summary_() ? result.summary.size() : 0);
   info.has_progress = false;
   info.progress = 0;
-  set_current_version(info);
+  finish_info(info, this->source_url_);
   this->apply_();
 }
 #endif

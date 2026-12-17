@@ -3835,7 +3835,7 @@ class UpdateCheckRequest final : public ProtoMessage {
 class UpdateCheckResultRequest final : public ProtoDecodableMessage {
  public:
   static constexpr uint16_t MESSAGE_TYPE = 166;
-  static constexpr uint8_t ESTIMATED_SIZE = 49;
+  static constexpr uint8_t ESTIMATED_SIZE = 58;
 #ifdef HAS_PROTO_MESSAGE_DUMP
   const LogString *message_name() const override { return LOG_STR("update_check_result_request"); }
 #endif
@@ -3848,6 +3848,7 @@ class UpdateCheckResultRequest final : public ProtoDecodableMessage {
   uint32_t device_id{0};
 #endif
   uint32_t request_id{0};
+  StringRef firmware_path{};
   void decode(const uint8_t *buffer, size_t length) {
     ProtoDecodableMessage::decode_fields(this, buffer, length, &decode_field);
   }

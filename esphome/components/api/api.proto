@@ -2854,6 +2854,9 @@ message UpdateCheckResultRequest {
   string release_summary = 5;
   uint32 device_id = 6 [(field_ifdef) = "USE_DEVICES"];
   uint32 request_id = 7;
+  // ota.path of the build, as in the manifest; the device resolves it against the manifest URL. Only shown: an
+  // install fetches the manifest on the device.
+  string firmware_path = 8;
 }
 
 // ==================== Z-WAVE ====================

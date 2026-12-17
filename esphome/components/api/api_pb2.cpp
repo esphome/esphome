@@ -4048,6 +4048,9 @@ void UpdateCheckResultRequest::decode_field(void *self, uint32_t tag, const uint
     case proto_tag(7, WIRE_TYPE_VARINT):
       msg.request_id = value.as_varint();
       break;
+    case proto_tag(8, WIRE_TYPE_LENGTH_DELIMITED):
+      msg.firmware_path = StringRef(value.data(), value.size());
+      break;
     default:
       break;
   }
