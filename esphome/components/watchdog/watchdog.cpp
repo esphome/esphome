@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #ifdef USE_ESP32
+#include <sdkconfig.h>
 #include "esp_idf_version.h"
 #include "esp_task_wdt.h"
 #endif
