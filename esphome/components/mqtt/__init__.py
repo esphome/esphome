@@ -89,6 +89,7 @@ from esphome.const import (
     PlatformFramework,
 )
 from esphome.core import CORE, ID, CoroPriority, HexInt, Lambda, coroutine_with_priority
+from esphome.core.config import get_loop_interval
 from esphome.cpp_generator import MockObj, MockObjClass
 import esphome.final_validate as fv
 from esphome.helpers import sanitize, snake_case
@@ -129,10 +130,6 @@ SYNC_NETWORK_TIMEOUT_MS = 5000
 # client lock), then make two writes (WebSocket sends header and payload apart),
 # plus a margin
 SYNC_CALL_BLOCK_MS = 3 * SYNC_NETWORK_TIMEOUT_MS + 2000
-# The loop may sleep for two fifths of the watchdog timeout and runs scheduler
-# callbacks before it feeds, so a call can start that late; the watchdog must
-# still outlast it (loop_wdt_limits_ms)
-SYNC_CALL_TASK_WDT_MS = -(-SYNC_CALL_BLOCK_MS * 5 // 3)
 
 MQTT_TRANSPORT_TCP = "tcp"
 MQTT_TRANSPORT_WS = "ws"
@@ -830,19 +827,35 @@ def _final_validate(config: ConfigType) -> ConfigType:
     return config
 
 
+def _sync_call_task_wdt_ms() -> int:
+    """Return the shortest task watchdog, in whole seconds, that outlasts one stalled call.
+
+    The loop feeds at most every fifth of the watchdog, then sleeps up to its loop
+    interval (at most two fifths) and runs scheduler callbacks before the next feed,
+    so a call can start that long after the last feed (loop_wdt_limits_ms).
+    """
+    loop_ms = get_loop_interval().total_milliseconds
+    for wdt_s in range(1, 61):
+        feed_ms = wdt_s * 1000 // 5
+        if wdt_s * 1000 - feed_ms - min(loop_ms, 2 * feed_ms) >= SYNC_CALL_BLOCK_MS:
+            return wdt_s * 1000
+    return 60000
+
+
 def _raise_task_wdt_for_sync_publish(config: ConfigType) -> ConfigType:
     """Let the task watchdog outlast a synchronous ESP32 publish on a stalled link."""
     if not CORE.is_esp32 or config.get(CONF_IDF_SEND_ASYNC):
         return config
-    raise_task_wdt_timeout_ms(SYNC_CALL_TASK_WDT_MS)
-    if 0 < (wdt_ms := effective_task_wdt_timeout_ms()) < SYNC_CALL_TASK_WDT_MS:
+    needed_ms = _sync_call_task_wdt_ms()
+    raise_task_wdt_timeout_ms(needed_ms)
+    if 0 < (wdt_ms := effective_task_wdt_timeout_ms()) < needed_ms:
         _LOGGER.warning(
             "MQTT publishes on the main loop can block for %ss on a stalled link, but "
             "CONFIG_ESP_TASK_WDT_TIMEOUT_S is %ss, so the task watchdog can reset the "
             "device; raise it to %ss or set '%s: true'",
             SYNC_CALL_BLOCK_MS // 1000,
             wdt_ms // 1000,
-            -(-SYNC_CALL_TASK_WDT_MS // 1000),
+            needed_ms // 1000,
             CONF_IDF_SEND_ASYNC,
         )
     return config
