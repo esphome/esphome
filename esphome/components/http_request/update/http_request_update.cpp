@@ -198,7 +198,7 @@ void HttpRequestUpdate::check() {
     return;
   }
 #ifdef USE_UPDATE_CLIENT_CHECK
-  if (this->ask_checker_(ClientCheck::CLIENT_CHECK_FULL, 0))
+  if (this->ask_checker_(ClientCheck::CLIENT_CHECK_FULL, 0) || !this->own_check_wanted_())
     return;
 #endif
   this->fetch_();

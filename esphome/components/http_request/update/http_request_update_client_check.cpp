@@ -37,9 +37,14 @@ void HttpRequestUpdate::begin_client_check(uint8_t asked) {
       this->get_update_interval() == SCHEDULER_DONT_RUN || this->check_running_())
     return;
   if (asked == 0) {
-    // A client that reads the notes from the device connected: a checker brings back notes a check dropped
-    if (this->state_ == update::UPDATE_STATE_AVAILABLE && this->update_info_.summary.empty())
+    // A client that reads the result from the device connected: check now unless the boot wait will, or have a
+    // checker bring back notes a check dropped
+    if (this->state_ == update::UPDATE_STATE_UNKNOWN) {
+      if (this->initial_check_remaining_ == 0)
+        this->check();
+    } else if (this->update_info_.summary.empty()) {
       this->ask_checker_(ClientCheck::CLIENT_CHECK_NOTES_ONLY, 0);
+    }
     return;
   }
   // The new checker, retried like any other when its send buffer is full. With the state known this only asks for
@@ -47,6 +52,15 @@ void HttpRequestUpdate::begin_client_check(uint8_t asked) {
   this->ask_checker_(this->state_ == update::UPDATE_STATE_UNKNOWN ? ClientCheck::CLIENT_CHECK_FULL
                                                                   : ClientCheck::CLIENT_CHECK_NOTES_ONLY,
                      asked - 1);
+}
+
+bool HttpRequestUpdate::own_check_wanted_() const {
+#ifdef USE_UPDATE_SUMMARY
+  return true;
+#else
+  // Only API clients show the result, so with none connected the download waits for the first one
+  return api::global_api_server->is_connected();
+#endif
 }
 
 bool HttpRequestUpdate::keep_client_summary_() const {
@@ -85,7 +99,8 @@ void HttpRequestUpdate::client_check_timed_out_() {
   }
   if (check == ClientCheck::CLIENT_CHECK_FAILED || !this->ask_checker_(ClientCheck::CLIENT_CHECK_FULL, asked)) {
     this->end_client_check_();
-    this->fetch_();
+    if (this->own_check_wanted_())
+      this->fetch_();
   }
 }
 

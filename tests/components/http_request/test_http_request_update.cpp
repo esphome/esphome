@@ -70,6 +70,8 @@ class HttpRequestUpdateTest : public ::testing::Test {
 #endif
   static void begin_check(HttpRequestUpdate &update, TaskResult &result) { update.begin_check_(&result); }
   static void end_check(HttpRequestUpdate &update, TaskResult &result) { update.end_check_(&result); }
+  // The device's own manifest download, whatever decides whether a check needs one
+  static void fetch(HttpRequestUpdate &update) { update.fetch_(); }
   // Applies a finished check offering latest_version with the given release notes
   static void apply_check(HttpRequestUpdate &update, const char *latest_version, const std::string &summary) {
     auto *result = new TaskResult();
@@ -339,7 +341,7 @@ class HttpRequestUpdateManifestTest : public HttpRequestUpdateTest {
   // Downloads the manifest and applies it
   void download_(const std::string &body) {
     this->http_.body = body;
-    this->update_.update();
+    fetch(this->update_);
     run_scheduler();
   }
 
@@ -373,7 +375,7 @@ TEST_F(HttpRequestUpdateManifestTest, MissingBuildsRejected) {
 // A check that ends during an install started elsewhere leaves the entity installing, but still reports its error
 TEST_F(HttpRequestUpdateManifestTest, FailedCheckDuringAnotherInstallSetsTheError) {
   this->update_.set_ota_parent(&ota_parent);
-  this->update_.update();  // no body: the fetch fails
+  fetch(this->update_);  // no body: the fetch fails
   this->update_.on_ota_global_state(ota::OTA_IN_PROGRESS, 10.0f, 0, &ota_parent);
   run_scheduler();
   EXPECT_EQ(this->update_.state, update::UPDATE_STATE_INSTALLING);
@@ -549,12 +551,41 @@ TEST_F(HttpRequestUpdateClientCheckTest, UrlChangeResetsTheRetries) {
 // A busy checker that leaves counts as asked at once
 TEST_F(HttpRequestUpdateClientCheckTest, BusyCheckerThatLeftCountsAsAsked) {
   this->connect_(true, false);
+  this->connect_(false);  // reads the result from the device
   this->update_.update();
   api::testing::APITestPeer::remove(*this->server_, 0);
   client_check_timed_out(this->update_);
   EXPECT_FALSE(client_check_pending(this->update_));
   EXPECT_EQ(this->http_.fetches, 1);
 }
+
+#ifndef USE_UPDATE_SUMMARY
+// Only API clients show the result, so once the last one left the device downloads nothing
+TEST_F(HttpRequestUpdateClientCheckTest, NoDownloadAfterTheLastClientLeft) {
+  this->connect_();
+  this->update_.update();
+  api::testing::APITestPeer::remove(*this->server_, 0);
+  client_check_timed_out(this->update_);
+  EXPECT_FALSE(client_check_pending(this->update_));
+  EXPECT_EQ(this->http_.fetches, 0);
+  this->update_.check();
+  EXPECT_EQ(this->http_.fetches, 0);
+}
+
+// A client that cannot check is the first to show the result: its connect starts the device's own check, unless the
+// boot wait is still running, which downloads at its last attempt
+TEST_F(HttpRequestUpdateClientCheckTest, PlainClientConnectStartsTheCheck) {
+  this->connect_(false);
+  start_initial_check(this->update_);
+  this->update_.begin_client_check(0);
+  EXPECT_EQ(this->http_.fetches, 0);
+  initial_check(this->update_, 1);
+  EXPECT_EQ(this->http_.fetches, 1);
+  run_scheduler();  // no body: the state stays unknown
+  this->update_.begin_client_check(0);
+  EXPECT_EQ(this->http_.fetches, 2);
+}
+#endif
 
 // An answer can hold back an update, so on this build's plaintext connections the hello's feature bit counts only
 // when an esphome OTA without a password or key already accepts any firmware
@@ -731,8 +762,14 @@ TEST_F(HttpRequestUpdateClientCheckTest, InternalEntityDownloads) {
   EXPECT_FALSE(client_check_pending(this->update_));
 }
 
-// At boot the device waits for a checker until the last initial attempt, then downloads
+// At boot the device waits for a checker until the last initial attempt, then downloads for a client that reads the
+// result from the device; with no client connected nothing reads it
 TEST_F(HttpRequestUpdateClientCheckTest, BootWaitsForAChecker) {
+#ifndef USE_UPDATE_SUMMARY
+  initial_check(this->update_, 1);
+  EXPECT_EQ(this->http_.fetches, 0);
+#endif
+  this->connect_(false);
   initial_check(this->update_, 6);
   EXPECT_EQ(this->http_.fetches, 0);
   EXPECT_FALSE(client_check_pending(this->update_));
@@ -864,6 +901,7 @@ TEST_F(HttpRequestUpdateClientCheckTest, AnswerDuringInstallDiscarded) {
 
 // The poller's first run, seconds after boot, leaves the first check to the initial check; check() does not wait
 TEST_F(HttpRequestUpdateClientCheckTest, PollerWaitsForTheInitialCheck) {
+  this->connect_(false);
   start_initial_check(this->update_);
   this->update_.update();
   EXPECT_EQ(this->http_.fetches, 0);

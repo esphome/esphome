@@ -136,6 +136,8 @@ class HttpRequestUpdate final : public update::UpdateEntity,
   /// Whether a client's answer keeps the release notes: something on the device reads them, or without automatic
   /// checks a client that reconnects could not get them back
   bool keep_client_summary_() const;
+  /// Whether the device downloads the manifest itself when no checker answers
+  bool own_check_wanted_() const;
   /// Waits for a client's answer; after the delay asks the next checker, or downloads the manifest
   void wait_for_answer_(uint32_t delay_ms);
   void client_check_timed_out_();
