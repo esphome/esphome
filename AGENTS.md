@@ -275,16 +275,21 @@ file does, and it is the authority when they disagree. The most useful starting 
         `size()`, `get_traits()`, `clear_effect_data()`, `num_leds_` and `internal_accessor_`; code generation passes
         the LED count and channel colors to the constructor, and `setup()` points `accessor_` at `internal_accessor_`
         once the buffer is ready.
-    *   **Subscriber slots:** a component that calls back other objects (listeners, a filter) keeps them in a
-        `StaticCallbackManager<N, void(Args...)>` (`esphome/core/helpers.h`) sized by a `cg.slot_counter()` that each
-        subscriber's `to_code` requests, behind a `template<typename F> void add_x_callback(F &&callback)`. In the
-        rare case the count is not known at build time, use `LazyCallbackManager` with the same registration. The
-        subscriber registers `[this](Args... args) { this->on_x_(args...); }`; `Callback` stores a `[this]` lambda
-        inline, two words with no heap. Do not add listener interfaces (a base class with a virtual `on_*` method)
-        or new subscribers through existing ones: each adds a vtable, and a subscriber that listens only in some
-        builds ends up with base classes inside `#if` blocks, commas included. A slot that holds exactly one
-        subscriber (a filter, a raw data stream) stays an `InstanceCallback<R(Args...)>`: plain data that never
-        allocates, passes through layers by value and has `is_set()`; declare the member with `{}`.
+    *   **Callbacks to other components:** keep the subscribers in a `StaticCallbackManager` sized by
+        `cg.slot_counter()`, and register them with a templated method. Each subscriber's `to_code` requests one
+        slot, and its `setup()` registers a `[this]` lambda, which is stored in two words without the heap.
+        ```cpp
+        template<typename F> void add_level_callback(F &&cb) { this->level_callbacks_.add(std::forward<F>(cb)); }
+        StaticCallbackManager<ESPHOME_LEVEL_CALLBACK_COUNT, void(uint8_t)> level_callbacks_;
+        // subscriber
+        parent->add_level_callback([this](uint8_t level) { this->on_level_(level); });
+        ```
+        *   If the count is not known at build time (rare), use `LazyCallbackManager` instead.
+        *   A slot for exactly one subscriber (a filter, a raw data stream) is an `InstanceCallback<R(Args...)>`
+            member declared with `{}`. It never allocates and can be passed through layers.
+        *   Do not add listener interfaces (a base class with a virtual `on_*` method), and do not add subscribers
+            to the old ones. They add a vtable, and a subscriber that listens only in some builds needs its base
+            classes inside `#if` blocks.
     *   **Fast loop on a condition:** `this->high_freq_.set(condition)` on a `HighFrequencyLoopRequester`, not an
         `if` that picks `start()` or `stop()`.
     *   **At most once per interval** (a warning that could repeat every loop): a `RateLimiter<INTERVAL_MS>` member
