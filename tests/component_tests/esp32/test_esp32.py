@@ -89,6 +89,7 @@ from esphome.const import (
 )
 from esphome.core import CORE
 from esphome.helpers import path_define_flag
+from esphome.types import ConfigType
 from tests.component_tests.types import SetCoreConfigCallable
 
 
@@ -3572,6 +3573,32 @@ def test_require_idf_version_rejects_other_platforms(
     set_core_config(PlatformFramework.ESP8266_ARDUINO)
     with pytest.raises(cv.Invalid, match="only available on"):
         require_idf_version(cv.Version(5, 5, 3))("x")
+
+
+@pytest.mark.parametrize(
+    ("config_name", "timeout"),
+    [("watchdog_disabled", None), ("watchdog_default", 22), ("watchdog_custom", 22)],
+)
+def test_raised_task_wdt_reaches_sdkconfig(
+    generate_main: Callable[[str | Path], str],
+    component_config_path: Callable[[str], Path],
+    monkeypatch: pytest.MonkeyPatch,
+    config_name: str,
+    timeout: int | None,
+) -> None:
+    """A raise during final validation is the timeout the firmware is built with."""
+    from esphome.components import esp32
+
+    final_validate = esp32.FINAL_VALIDATE_SCHEMA
+
+    def raise_then_validate(config: ConfigType) -> ConfigType:
+        esp32.raise_task_wdt_timeout_ms(21250)
+        return final_validate(config)
+
+    monkeypatch.setattr(esp32, "FINAL_VALIDATE_SCHEMA", raise_then_validate)
+    generate_main(component_config_path(f"{config_name}.yaml"))
+    sdkconfig = CORE.data[KEY_ESP32][KEY_SDKCONFIG_OPTIONS]
+    assert sdkconfig.get("CONFIG_ESP_TASK_WDT_TIMEOUT_S") == timeout
 
 
 @pytest.mark.parametrize(
