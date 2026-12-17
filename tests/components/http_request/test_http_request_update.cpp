@@ -45,6 +45,32 @@ class HttpRequestUpdateTest : public ::testing::Test {
   static void end_check(HttpRequestUpdate &update, TaskResult &result) { update.end_check_(&result); }
 };
 
+// setup() registers on the global OTA list, which keeps the pointer, so these live for the whole run
+static OtaHttpRequestComponent ota_parent;   // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static ota::OTAComponent other_ota;          // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static HttpRequestUpdate registered_update;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+// Every OTA component's events reach the global listener; only the configured parent may move the entity
+TEST(HttpRequestUpdateOta, OnlyTheParentOtaChangesTheEntity) {
+  registered_update.set_ota_parent(&ota_parent);
+  registered_update.setup();
+  auto *global = ota::get_global_ota_callback();
+
+  global->notify_ota_state(ota::OTA_IN_PROGRESS, 30.0f, 0, &other_ota);
+  EXPECT_EQ(registered_update.state, update::UPDATE_STATE_UNKNOWN);
+  EXPECT_FALSE(registered_update.update_info.has_progress);
+
+  global->notify_ota_state(ota::OTA_IN_PROGRESS, 40.0f, 0, &ota_parent);
+  EXPECT_EQ(registered_update.state, update::UPDATE_STATE_INSTALLING);
+  EXPECT_FLOAT_EQ(registered_update.update_info.progress, 40.0f);
+
+  global->notify_ota_state(ota::OTA_ERROR, 0.0f, ota::OTA_RESPONSE_ERROR_UPDATE_END, &other_ota);
+  EXPECT_EQ(registered_update.state, update::UPDATE_STATE_INSTALLING);
+
+  global->notify_ota_state(ota::OTA_ERROR, 0.0f, ota::OTA_RESPONSE_ERROR_UPDATE_END, &ota_parent);
+  EXPECT_EQ(registered_update.state, update::UPDATE_STATE_AVAILABLE);
+}
+
 TEST(HttpRequestUpdateSourceUrl, ConfigLiteralIsKeptByPointer) {
   HttpRequestUpdate update;
   update.set_source_url_static(LITERAL);
