@@ -829,7 +829,7 @@ def _final_validate(config: ConfigType) -> ConfigType:
 
 
 def _sync_call_task_wdt_ms() -> int | None:
-    """Return the shortest task watchdog, in whole seconds, that outlasts one stalled call.
+    """Return the shortest task watchdog in ms, a whole number of seconds, that outlasts one stalled call.
 
     Returns None when even the 60 s maximum is too short.
 
