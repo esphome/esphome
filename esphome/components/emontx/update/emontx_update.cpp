@@ -9,7 +9,6 @@
 #include "freertos/task.h"
 
 #include "esphome/components/network/util.h"
-#include "esphome/core/application.h"
 #include "esphome/core/hal.h"
 #include "esphome/core/log.h"
 #include "esp_image_format.h"
@@ -79,6 +78,11 @@ void EmonTxUpdate::loop() {
       continue;
     }
     this->release_update_lock_();
+    if (event.kind == FlashEvent::KIND_ABORTED) {
+      this->status_set_error(event.error);
+      this->end_flash_(this->state_before_flash_);
+      continue;
+    }
     this->emontx_->set_paused(false);
     if (event.kind == FlashEvent::KIND_SUCCEEDED) {
       this->status_clear_error();
@@ -138,46 +142,16 @@ bool EmonTxUpdate::start_flash(const std::string &url, const uint8_t *expected_s
   this->update_info_.progress = 0.0f;
   this->publish_state();
 
-  sha256::SHA256 hasher;
-  hasher.init();
-  if (!this->download_firmware_(url, hasher)) {
-    this->release_update_lock_();
-    ESP_LOGE(TAG, "Firmware download failed - aborting");
-    this->status_set_error(LOG_STR("Firmware download failed"));
-    this->end_flash_(this->state_before_flash_);
-    return false;
-  }
-  ESP_LOGI(TAG, "Downloaded %zu bytes", this->staged_size_);
-
+  this->flash_url_ = url;
+  this->flash_has_sha256_ = expected_sha256 != nullptr;
   if (expected_sha256 != nullptr) {
-    hasher.calculate();
-    if (!hasher.equals_bytes(expected_sha256)) {
-      this->release_update_lock_();
-      ESP_LOGE(TAG, "Firmware SHA256 mismatch - aborting before bootloader entry");
-      this->status_set_error(LOG_STR("SHA256 verification failed"));
-      this->end_flash_(this->state_before_flash_);
-      return false;
-    }
+    std::copy_n(expected_sha256, this->flash_sha256_.size(), this->flash_sha256_.begin());
   }
 
-  // Last point where aborting leaves the emonTx untouched
-  if (!this->validate_firmware_()) {
-    this->release_update_lock_();
-    ESP_LOGE(TAG, "Firmware validation failed - aborting before bootloader entry");
-    this->status_set_error(LOG_STR("Firmware validation failed"));
-    this->end_flash_(this->state_before_flash_);
-    return false;
-  }
-  this->update_info_.progress = 15.0f;
-  this->publish_state();
-
-  // Stop the emontx parser from eating the SAM-BA replies
-  this->emontx_->set_paused(true);
-  // The flash takes about 60 s; a task keeps the main loop and the API running meanwhile
+  // The download and the flash take about 70 s; a task keeps the main loop and the API running meanwhile
   if (xTaskCreate(flash_task_fn, "emontx_flash", 32768, this, 5, nullptr) != pdPASS) {
     ESP_LOGE(TAG, "Failed to create flash task - aborting");
     this->release_update_lock_();
-    this->emontx_->set_paused(false);
     this->status_set_error(LOG_STR("Failed to start flash task"));
     this->end_flash_(this->state_before_flash_);
     return false;
@@ -193,6 +167,21 @@ void EmonTxUpdate::end_flash_(update::UpdateState state) {
 
 void EmonTxUpdate::flash_task_fn(void *param) {
   auto *self = static_cast<EmonTxUpdate *>(param);
+
+  // Last point where giving up leaves the emonTx untouched
+  const LogString *error = self->prepare_firmware_();
+  if (error == nullptr && self->emontx_->is_paused()) {
+    ESP_LOGE(TAG, "emonTx was paused by another component during the download - aborting");
+    error = LOG_STR("emonTx is paused");
+  }
+  if (error != nullptr) {
+    self->post_flash_event_(FlashEvent::KIND_ABORTED, 0, error);
+    vTaskDelete(nullptr);
+    return;
+  }
+  self->post_flash_event_(FlashEvent::KIND_PROGRESS, 15);
+  // Stop the emontx parser from eating the SAM-BA replies
+  self->emontx_->set_paused(true);
 
   self->enter_bootloader_();
   bool ok = self->do_flash_();
@@ -214,18 +203,42 @@ void EmonTxUpdate::release_update_lock_() {
 #endif
 }
 
-void EmonTxUpdate::post_flash_event_(FlashEvent::Kind kind, uint8_t progress) {
-  const FlashEvent event{kind, progress};
+void EmonTxUpdate::post_flash_event_(FlashEvent::Kind kind, uint8_t progress, const LogString *error) {
+  const FlashEvent event{kind, progress, error};
   // Drop a progress event rather than block when the queue is full; the outcome must reach loop()
   const TickType_t wait = kind == FlashEvent::KIND_PROGRESS ? 0 : portMAX_DELAY;
   if (xQueueSend(this->flash_events_, &event, wait) == pdTRUE)
     this->enable_loop_soon_any_context();
 }
 
-bool EmonTxUpdate::download_firmware_(const std::string &url, sha256::SHA256 &hasher) {
-  ESP_LOGI(TAG, "Download request for URL: %s", url.c_str());
+const LogString *EmonTxUpdate::prepare_firmware_() {
+  sha256::SHA256 hasher;
+  hasher.init();
+  if (!this->download_firmware_(hasher)) {
+    ESP_LOGE(TAG, "Firmware download failed - aborting");
+    return LOG_STR("Firmware download failed");
+  }
+  ESP_LOGI(TAG, "Downloaded %zu bytes", this->staged_size_);
 
-  auto container = this->http_request_parent_->start(url.c_str(), "GET", "", {}, {}, HTTP_TIMEOUT_MS);
+  if (this->flash_has_sha256_) {
+    hasher.calculate();
+    if (!hasher.equals_bytes(this->flash_sha256_.data())) {
+      ESP_LOGE(TAG, "Firmware SHA256 mismatch - aborting before bootloader entry");
+      return LOG_STR("SHA256 verification failed");
+    }
+  }
+
+  if (!this->validate_firmware_()) {
+    ESP_LOGE(TAG, "Firmware validation failed - aborting before bootloader entry");
+    return LOG_STR("Firmware validation failed");
+  }
+  return nullptr;
+}
+
+bool EmonTxUpdate::download_firmware_(sha256::SHA256 &hasher) {
+  ESP_LOGI(TAG, "Download request for URL: %s", this->flash_url_.c_str());
+
+  auto container = this->http_request_parent_->start(this->flash_url_.c_str(), "GET", "", {}, {}, HTTP_TIMEOUT_MS);
   if (container == nullptr) {
     ESP_LOGE(TAG, "HTTP GET failed");
     return false;
@@ -262,7 +275,6 @@ bool EmonTxUpdate::stage_firmware_(http_request::HttpContainer *container, size_
   size_t image_end = 0;
   esp_image_metadata_t meta = {};
   const esp_partition_pos_t pos = {.offset = part->address, .size = part->size};
-  App.feed_wdt();
   if (esp_image_verify(ESP_IMAGE_VERIFY_SILENT, &pos, &meta) == ESP_OK)
     image_end = meta.image_len;
   const size_t offset = total <= part->size ? (part->size - total) / sector * sector : 0;
@@ -279,18 +291,16 @@ bool EmonTxUpdate::stage_firmware_(http_request::HttpContainer *container, size_
       ESP_LOGE(TAG, "Partition erase failed at 0x%zx: %s", off, esp_err_to_name(err));
       return false;
     }
-    App.feed_wdt();
   }
 
   // NOTE: HttpContainer::read() has non-BSD socket semantics - see http_request.h
   uint8_t buf[512];
   size_t received = 0;
+  uint8_t last_progress = 0;
   uint32_t last_data_time = millis();
   while (received < total) {
     const size_t want = std::min(sizeof(buf), total - received);
     int len = container->read(buf, want);
-    App.feed_wdt();
-    yield();
     auto result =
         http_request::http_read_loop_result(len, last_data_time, HTTP_TIMEOUT_MS, container->is_read_complete());
     if (result == http_request::HttpReadLoopResult::RETRY)
@@ -313,10 +323,10 @@ bool EmonTxUpdate::stage_firmware_(http_request::HttpContainer *container, size_
     }
     received += len;
     // The download is the first 10 % of the install
-    const float progress = static_cast<float>(received * 10u / total);
-    if (progress != this->update_info_.progress) {
-      this->update_info_.progress = progress;
-      this->publish_state();
+    const uint8_t progress = static_cast<uint8_t>(received * 10u / total);
+    if (progress != last_progress) {
+      last_progress = progress;
+      this->post_flash_event_(FlashEvent::KIND_PROGRESS, progress);
     }
   }
   if (received != total) {
@@ -330,6 +340,13 @@ bool EmonTxUpdate::stage_firmware_(http_request::HttpContainer *container, size_
   return true;
 }
 
+/// One manifest check: handed to the check task and back to the main loop.
+struct EmonTxUpdate::CheckResult {
+  EmonTxUpdate *self;
+  ManifestOffer offer;
+  const LogString *error;  // nullptr when `offer` is filled
+};
+
 void EmonTxUpdate::check() {
   if (this->state_ == update::UPDATE_STATE_INSTALLING) {
     return;
@@ -338,12 +355,48 @@ void EmonTxUpdate::check() {
     ESP_LOGD(TAG, "Network not connected, skipping update check");
     return;
   }
-  if (!this->fetch_manifest_()) {
+  if (this->check_running_) {
+    ESP_LOGW(TAG, "Update check already in progress");
     return;
   }
 
-  this->status_clear_error();
-  this->publish_offer_state_();
+  // The request takes seconds (TLS, two redirects); a task keeps the main loop running meanwhile
+  auto *result = new CheckResult{this, {}, nullptr};
+  this->check_running_ = true;
+  if (xTaskCreate(check_task_fn, "emontx_check", 8192, result, 1, nullptr) != pdPASS) {
+    this->check_running_ = false;
+    delete result;
+  }
+}
+
+void EmonTxUpdate::check_task_fn(void *param) {
+  auto *result = static_cast<CheckResult *>(param);
+  EmonTxUpdate *self = result->self;
+  result->error = self->fetch_manifest_(result->offer);
+  // update_info_ and state_ are written on the main loop only, where their readers run
+  self->defer([self, result]() { self->apply_check_(result); });
+  vTaskDelete(nullptr);
+}
+
+void EmonTxUpdate::apply_check_(CheckResult *result) {
+  this->check_running_ = false;
+  if (result->error != nullptr) {
+    this->status_set_error(result->error);
+  } else if (this->state_ != update::UPDATE_STATE_INSTALLING) {
+    ManifestOffer &offer = result->offer;
+    if (!offer.title.empty()) {
+      this->update_info_.title = std::move(offer.title);
+    }
+    this->update_info_.latest_version = std::move(offer.version);
+    this->update_info_.release_url = std::move(offer.release_url);
+    this->update_info_.summary = std::move(offer.summary);
+    this->update_info_.firmware_url = std::move(offer.firmware_url);
+    this->offer_sha256_ = offer.sha256;
+    ESP_LOGD(TAG, "Latest version: %s", this->update_info_.latest_version.c_str());
+    this->status_clear_error();
+    this->publish_offer_state_();
+  }
+  delete result;
 }
 
 void EmonTxUpdate::publish_offer_state_() {
@@ -357,7 +410,7 @@ void EmonTxUpdate::publish_offer_state_() {
   }
 }
 
-bool EmonTxUpdate::fetch_manifest_() {
+const LogString *EmonTxUpdate::fetch_manifest_(ManifestOffer &offer) {
   ESP_LOGD(TAG, "Fetching manifest");
 
   auto container = this->http_request_parent_->start(this->source_url_, "GET", "", {}, {}, HTTP_TIMEOUT_MS);
@@ -366,8 +419,7 @@ bool EmonTxUpdate::fetch_manifest_() {
       container->end();
     }
     ESP_LOGE(TAG, "Failed to fetch manifest from %s", this->source_url_);
-    this->status_set_error(LOG_STR("Failed to fetch manifest"));
-    return false;
+    return LOG_STR("Failed to fetch manifest");
   }
 
   // The manifest is small (under 1 KB)
@@ -378,8 +430,6 @@ bool EmonTxUpdate::fetch_manifest_() {
   uint32_t last_data_time = millis();
   while (container->get_bytes_read() < container->content_length) {
     int read_or_error = container->read(buf, sizeof(buf));
-    App.feed_wdt();
-    yield();
     auto result = http_request::http_read_loop_result(read_or_error, last_data_time, HTTP_TIMEOUT_MS,
                                                       container->is_read_complete());
     if (result == http_request::HttpReadLoopResult::RETRY)
@@ -390,23 +440,11 @@ bool EmonTxUpdate::fetch_manifest_() {
   }
   container->end();
 
-  ManifestOffer offer;
   if (!parse_manifest(reinterpret_cast<const uint8_t *>(body.data()), body.size(), offer)) {
     ESP_LOGE(TAG, "Failed to parse manifest");
-    this->status_set_error(LOG_STR("Failed to parse manifest"));
-    return false;
+    return LOG_STR("Failed to parse manifest");
   }
-
-  if (!offer.title.empty()) {
-    this->update_info_.title = offer.title;
-  }
-  this->update_info_.latest_version = offer.version;
-  this->update_info_.release_url = offer.release_url;
-  this->update_info_.summary = offer.summary;
-  this->update_info_.firmware_url = offer.firmware_url;
-  this->offer_sha256_ = offer.sha256;
-  ESP_LOGD(TAG, "Latest version: %s", this->update_info_.latest_version.c_str());
-  return true;
+  return nullptr;
 }
 
 }  // namespace esphome::emontx

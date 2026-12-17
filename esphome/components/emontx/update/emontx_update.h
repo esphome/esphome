@@ -23,8 +23,10 @@ namespace esphome::emontx {
 
 /// Posted by the flash task, handled in loop(). Copied by value through the queue.
 struct FlashEvent {
-  enum Kind : uint8_t { KIND_PROGRESS, KIND_SUCCEEDED, KIND_FAILED } kind;
+  /// KIND_ABORTED: given up before the emonTx was touched. KIND_FAILED: the emonTx may have no firmware left.
+  enum Kind : uint8_t { KIND_PROGRESS, KIND_SUCCEEDED, KIND_ABORTED, KIND_FAILED } kind;
   uint8_t progress;
+  const LogString *error;  // why, for KIND_ABORTED
 };
 
 static constexpr size_t FLASH_EVENT_QUEUE_LENGTH = 32;
@@ -33,9 +35,10 @@ static constexpr size_t FLASH_EVENT_QUEUE_LENGTH = 32;
  * Offers the emonTx firmware release named by a manifest, and flashes it into the ATSAMD21J17 of the
  * emonTx over UART, with the SAM-BA bootloader protocol (as BOSSA does).
  *
- * The image is downloaded into the spare OTA partition and validated. A FreeRTOS task then puts the
- * emonTx into its bootloader ('e' then 'y'), and for each row erases it and writes its pages (PBC,
- * 16 word writes with MANW=1, WP), then resets the SAMD21.
+ * A FreeRTOS task downloads the image into the spare OTA partition and validates it, puts the emonTx
+ * into its bootloader ('e' then 'y'), and for each row erases it and writes its pages (PBC, 16 word
+ * writes with MANW=1, WP), then resets the SAMD21. The manifest is read on a task of its own. Both
+ * report to the main loop, which alone changes and publishes the state.
  *
  * References: BOSSA Samba.cpp, D2xNvmFlash.cpp (ShumaTech); SAMD21 datasheet section 22.
  */
@@ -50,8 +53,8 @@ class EmonTxUpdate final : public update::UpdateEntity, public PollingComponent 
   void perform(bool force) override;
   void check() override;
 
-  /// Downloads, checks and validates the image, then starts the flash task. False when refused or when
-  /// the download, the checksum or the validation fails. expected_sha256 is nullptr when none is expected.
+  /// Starts the task that downloads, checks, validates and flashes the image. False when refused.
+  /// expected_sha256 is nullptr when none is expected.
   bool start_flash(const std::string &url, const uint8_t *expected_sha256);
   /// As start_flash() with the expected checksum as 64 hexadecimal characters. Flashes nothing when it is not.
   bool start_flash_hex(const std::string &url, const std::string &sha256_hex);
@@ -62,7 +65,11 @@ class EmonTxUpdate final : public update::UpdateEntity, public PollingComponent 
   void set_bootloader_timeout(uint32_t ms) { this->bootloader_timeout_ = ms; }
 
  protected:
-  bool fetch_manifest_();
+  struct CheckResult;
+  static void check_task_fn(void *param);
+  /// Reads and parses the manifest. Returns why it failed, or nullptr with `offer` filled.
+  const LogString *fetch_manifest_(ManifestOffer &offer);
+  void apply_check_(CheckResult *result);
   void publish_offer_state_();
 
   /// Leaves the INSTALLING state for `state` and publishes it. The caller releases the lock and the pause.
@@ -70,7 +77,9 @@ class EmonTxUpdate final : public update::UpdateEntity, public PollingComponent 
   void release_update_lock_();
   static void flash_task_fn(void *param);
 
-  bool download_firmware_(const std::string &url, sha256::SHA256 &hasher);
+  /// Downloads, checks and validates the image. Returns why it failed, or nullptr when it is ready to flash.
+  const LogString *prepare_firmware_();
+  bool download_firmware_(sha256::SHA256 &hasher);
   /// Streams the body of an open HTTP response into the spare OTA partition.
   bool stage_firmware_(http_request::HttpContainer *container, size_t total, sha256::SHA256 &hasher);
   /// Checks the size and the ARM vector table of the staged image, without touching the SAMD21.
@@ -97,16 +106,21 @@ class EmonTxUpdate final : public update::UpdateEntity, public PollingComponent 
   bool uart_read_bytes_(uint8_t *buf, size_t len, uint32_t timeout_ms);
 
   /// Safe from any task: queues the event and wakes loop() to handle it.
-  void post_flash_event_(FlashEvent::Kind kind, uint8_t progress);
+  void post_flash_event_(FlashEvent::Kind kind, uint8_t progress, const LogString *error = nullptr);
 
   EmonTx *emontx_{nullptr};
   http_request::HttpRequestComponent *http_request_parent_{nullptr};
   const char *source_url_{nullptr};  // literal from codegen
   uint32_t bootloader_timeout_{0};
   uint8_t initial_check_remaining_{0};
+  bool check_running_{false};
+  bool flash_has_sha256_{false};
   update::UpdateState state_before_flash_{update::UPDATE_STATE_UNKNOWN};
   /// Checksum of the offered image; update_info_ holds the rest of the offer.
   std::array<uint8_t, 32> offer_sha256_{};
+  /// What the flash task downloads and expects, fixed by start_flash() before the task starts.
+  std::string flash_url_;
+  std::array<uint8_t, 32> flash_sha256_{};
 
   QueueHandle_t flash_events_{nullptr};
   StaticQueue_t flash_events_struct_{};
