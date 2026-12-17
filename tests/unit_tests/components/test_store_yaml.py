@@ -114,10 +114,10 @@ def _redact(
     )
 
 
-def _run_final_validate(full_config: dict, config: dict) -> dict:
+def _run_final_validate(full_config: dict, config: dict) -> None:
     token = fv.full_config.set(full_config)
     try:
-        return _final_validate(config)
+        _final_validate(config)
     finally:
         fv.full_config.reset(token)
 
@@ -1281,7 +1281,7 @@ def test_unpack_envelope_rejects(blob: bytes, match: str) -> None:
 def test_final_validate_requires_a_key(api: dict, ok: bool) -> None:
     config = {CONF_ALLOW_UNENCRYPTED: False}
     if ok:
-        assert _run_final_validate({"api": api}, config) is config
+        _run_final_validate({"api": api}, config)
         return
     with pytest.raises(cv.Invalid, match="requires API encryption"):
         _run_final_validate({"api": api}, config)
@@ -1298,7 +1298,7 @@ def test_final_validate_allows_unencrypted_with_escape_hatch(
     caplog: pytest.LogCaptureFixture, include_secrets: bool, expected: str
 ) -> None:
     config = {CONF_ALLOW_UNENCRYPTED: True, "include_secrets": include_secrets}
-    assert _run_final_validate({"api": {}}, config) is config
+    _run_final_validate({"api": {}}, config)
     assert expected in caplog.text
 
 

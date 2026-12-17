@@ -40,11 +40,10 @@ CUSTOM_CSS = "https://example.com/www.css"
         # Explicit setting always wins.
         ({CONF_VERSION: 2, CONF_LOCAL: False}, AP_ONLY, False),
         ({CONF_VERSION: 2, CONF_LOCAL: True}, STA_ONLY, True),
-        # AP fallback, no AP, no wifi, or version 1 (no local mode): hosted page.
+        # AP fallback, no AP or no wifi: hosted page.
         ({CONF_VERSION: 2}, AP_FALLBACK, False),
         ({CONF_VERSION: 2}, STA_ONLY, False),
         ({CONF_VERSION: 2}, None, False),
-        ({CONF_VERSION: 1}, AP_ONLY, False),
         # The default URLs filled in by validation still embed.
         (default_url({CONF_VERSION: 3}), AP_ONLY, True),
         # A custom interface keeps the hosted page unless local: true asks for the embedded one.
@@ -76,11 +75,10 @@ def test_serve_local(
         ({CONF_VERSION: 2}, {CONF_WIFI: AP_ONLY, "captive_portal": {}}, False),
         # A custom interface is not embedded, so it is not captive either.
         ({CONF_VERSION: 2, CONF_JS_URL: CUSTOM_JS}, {CONF_WIFI: AP_ONLY}, False),
-        # No AP, no wifi, hosted page, or version 1: never captive.
+        # No AP, no wifi or hosted page: never captive.
         ({CONF_VERSION: 2, CONF_LOCAL: True}, {CONF_WIFI: STA_ONLY}, False),
         ({CONF_VERSION: 2, CONF_LOCAL: True}, {}, False),
         ({CONF_VERSION: 2, CONF_LOCAL: False}, {CONF_WIFI: AP_ONLY}, False),
-        ({CONF_VERSION: 1}, {CONF_WIFI: AP_ONLY}, False),
     ],
 )
 def test_serve_captive(
@@ -185,11 +183,6 @@ def test_final_validate_ap_mode_informs_custom_local_frontend(
         ({CONF_VERSION: 2}, "Set 'local: true' (which replaces the custom"),
         # Removing local: false would not embed while the custom URL stays.
         ({CONF_VERSION: 2, CONF_LOCAL: False}, "Set 'local: true' (which replaces"),
-        # Migrating alone would not embed either.
-        (
-            {CONF_VERSION: 1},
-            "Migrate to version 2 or 3 and set 'local: true' (which replaces",
-        ),
     ],
 )
 def test_final_validate_ap_mode_custom_interface_hint(

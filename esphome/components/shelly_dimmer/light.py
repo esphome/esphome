@@ -173,9 +173,9 @@ def validate_version(value: str) -> str:
 
 
 CONFIG_SCHEMA = (
-    light.BRIGHTNESS_ONLY_LIGHT_SCHEMA.extend(
+    light.light_schema(ShellyDimmer, light.LightType.BRIGHTNESS_ONLY)
+    .extend(
         {
-            cv.GenerateID(CONF_OUTPUT_ID): cv.declare_id(ShellyDimmer),
             cv.Optional(CONF_FIRMWARE, default="51.6"): cv.maybe_simple_value(
                 {
                     cv.Optional(CONF_URL): cv.url,

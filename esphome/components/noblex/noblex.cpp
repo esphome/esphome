@@ -143,6 +143,7 @@ bool NoblexClimate::on_receive(remote_base::RemoteReceiveData data) {
         if ((i == 4) && (j == 4)) {
           this->remote_state_[i] |= 1 << j;
           ESP_LOGVV(TAG, "GAP");
+          ESP_LOGV_HEX(TAG, this->remote_state_, 4, 4, "Bytes 0-3 %s");
           this->receiving_ = true;
           return false;
         } else if (data.expect_item(NOBLEX_BIT_MARK, NOBLEX_ONE_SPACE)) {
@@ -152,7 +153,6 @@ bool NoblexClimate::on_receive(remote_base::RemoteReceiveData data) {
           return false;
         }
       }
-      ESP_LOGV(TAG, "Byte %d %02X", i, this->remote_state_[i]);
     }
     return false;
   }
@@ -173,8 +173,8 @@ bool NoblexClimate::on_receive(remote_base::RemoteReceiveData data) {
         return false;
       }
     }
-    ESP_LOGV(TAG, "Byte %d %02X", i, this->remote_state_[i]);
   }
+  ESP_LOGV_HEX(TAG, this->remote_state_ + 4, 4, 4, "Bytes 4-7 %s");
 
   // Read CRC
   uint8_t crc = 0;

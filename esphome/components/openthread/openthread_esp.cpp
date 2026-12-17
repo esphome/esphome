@@ -315,7 +315,13 @@ void OpenThreadComponent::ot_main_() {
 void OpenThreadComponent::mark_task_failed_(const LogString *reason) {
   this->defer([this, reason]() {
     ESP_LOGE(TAG, "OpenThread task failed: %s", LOG_STR_ARG(reason));
+    // Failed first, so a listener that calls back in gets the failure, not a lock on an exited task
     this->mark_failed();
+#ifdef USE_OPENTHREAD_CONNECT_STATE_LISTENERS
+    // loop() stops once the component is failed, so the listeners hear that Thread is gone here
+    this->connected_ = false;
+    this->deliver_connect_state_();
+#endif
   });
 }
 
@@ -380,6 +386,9 @@ static constexpr uint32_t BORDER_ROUTER_RETRY_MS = 10000;
 static constexpr uint32_t BORDER_ROUTER_RETRY_ID = 0;
 
 void OpenThreadComponent::loop() {
+#ifdef USE_OPENTHREAD_CONNECT_STATE_LISTENERS
+  this->deliver_connect_state_();
+#endif
   // Border routing pauses when the backbone goes and is recreated when it returns: the port's infra
   // interface keeps the old socket. The backbone's connect state listener enables the loop
   if (!this->has_border_router_flag_(MAINLOOP_RUNNING)) {

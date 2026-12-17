@@ -26,6 +26,10 @@ void Jsnsr04tComponent::loop() {
 
 void Jsnsr04tComponent::check_frame_(const uint8_t *frame) {
   uint8_t checksum = sum_bytes(frame, 3);
+  // Some AJ-SR04M modules leave the 0xFF header out of the sum
+  if (this->model_ == AJ_SR04M && frame[3] == sum_bytes(frame + 1, 2)) {
+    checksum = frame[3];
+  }
   if (frame[3] == checksum) {
     uint16_t distance = encode_uint16(frame[1], frame[2]);
     if (distance > ((this->model_ == AJ_SR04M) ? 200 : 250)) {

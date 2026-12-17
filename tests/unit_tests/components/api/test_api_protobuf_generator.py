@@ -18,11 +18,13 @@ sys.path.insert(0, str(Path(__file__).parents[4] / "script" / "api_protobuf"))
 import aioesphomeapi.api_options_pb2 as pb  # noqa: E402
 from api_protobuf import (  # noqa: E402
     MAX_MESSAGE_ID,
+    RECEIVE_CASES,
     SOURCE_BOTH,
     SOURCE_CLIENT,
     SOURCE_SERVER,
     _make_ifdef_line,
     build_message_type,
+    build_service_message_type,
     create_field_type_info,
     get_varint64_ifdef,
     validate_message_id,
@@ -467,3 +469,109 @@ def test_progmem_rejected_on_repeated_string() -> None:
     field.options.Extensions[pb.progmem] = True
     with pytest.raises(ValueError, match="progmem on field 'value'"):
         create_field_type_info(field, needs_decode=False)
+
+
+def _received(
+    name: str, id_: int, *, fields: bool = True
+) -> descriptor_pb2.DescriptorProto:
+    desc = descriptor_pb2.DescriptorProto(name=name)
+    if fields:
+        desc.field.add(name="value", number=1, type=UINT32)
+    desc.options.Extensions[pb.id] = id_
+    return desc
+
+
+@pytest.mark.parametrize(
+    ("name", "fields", "reply", "declaration", "calls"),
+    [
+        (
+            "FooRequest",
+            True,
+            None,
+            "void on_foo_request(const FooRequest &msg);\n",
+            ["this->on_foo_request(msg);"],
+        ),
+        (
+            "DisconnectRequest",
+            True,
+            "DisconnectResponse",
+            "void on_disconnect_request(const DisconnectRequest &msg, DisconnectResponse &resp);\n",
+            [
+                "DisconnectResponse resp;",
+                "this->on_disconnect_request(msg, resp);",
+                "this->send_or_fatal_(resp);",
+            ],
+        ),
+        (
+            "DeviceWizardRequest",
+            False,
+            "DeviceWizardResponse",
+            "void on_device_wizard_request(DeviceWizardResponse &resp);\n",
+            [
+                "DeviceWizardResponse resp;",
+                "this->on_device_wizard_request(resp);",
+                "this->send_or_fatal_(resp);",
+            ],
+        ),
+        (
+            "PingRequest",
+            False,
+            "PingResponse",
+            "",
+            ["PingResponse resp;", "this->send_or_fatal_(resp);"],
+        ),
+        (
+            "BluetoothGATTReadRequest",
+            True,
+            None,
+            "",
+            ["bluetooth_proxy::global_bluetooth_proxy->bluetooth_gatt_read(msg);"],
+        ),
+    ],
+)
+def test_received_message_handler_and_dispatch(
+    name: str, fields: bool, reply: str | None, declaration: str, calls: list[str]
+) -> None:
+    """Each received message gets one APIConnection handler declaration, unless the dispatcher
+    answers it or forwards it on its own; reply handlers fill the reply the dispatcher sends."""
+    id_ = 9000
+    hout = build_service_message_type(
+        _received(name, id_, fields=fields),
+        {name: SOURCE_CLIENT},
+        {name: reply} if reply else {},
+    )
+    case = RECEIVE_CASES.pop(id_)[0]
+    assert hout == declaration
+    lines = [line.strip() for line in case.splitlines()]
+    positions = [lines.index(call) for call in calls]
+    assert positions == sorted(positions), case
+    assert lines[-1] == "break;"
+    if not declaration:
+        assert "this->on_" not in case
+
+
+def test_server_only_message_has_no_handler() -> None:
+    """A message the device only sends gets no handler and no dispatch case."""
+    assert (
+        build_service_message_type(
+            _received("FooResponse", 9001), {"FooResponse": SOURCE_SERVER}, {}
+        )
+        is None
+    )
+    assert 9001 not in RECEIVE_CASES
+
+
+def test_proxy_connection_handlers_also_need_the_proxy() -> None:
+    """Proxy connection handlers also need USE_BLUETOOTH_PROXY."""
+    name = "SubscribeBluetoothConnectionsFreeRequest"
+    desc = _received(name, 9002)
+    desc.options.Extensions[pb.ifdef] = "USE_BLUETOOTH_PROXY_CONNECTIONS"
+    hout = build_service_message_type(desc, {name: SOURCE_CLIENT}, {})
+    assert RECEIVE_CASES.pop(9002)[1] == (
+        "USE_BLUETOOTH_PROXY && USE_BLUETOOTH_PROXY_CONNECTIONS"
+    )
+    assert hout == (
+        "#if defined(USE_BLUETOOTH_PROXY) && defined(USE_BLUETOOTH_PROXY_CONNECTIONS)\n"
+        f"void on_subscribe_bluetooth_connections_free_request(const {name} &msg);\n"
+        "#endif\n"
+    )

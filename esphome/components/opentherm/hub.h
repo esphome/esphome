@@ -172,6 +172,23 @@ class OpenthermHub final : public Component {
   void on_shutdown() override;
   void loop() override;
   void dump_config() override;
+
+#ifdef OPENTHERM_USE_SWITCH
+  void restore_switches();
+#endif
 };
+
+#ifdef OPENTHERM_USE_SWITCH
+// Restores the switches at the priority and position they had as one Component each, so ESP8266 and RP2040
+// preference slots keep their order
+class OpenthermSwitchRestore final : public Component {
+ public:
+  explicit OpenthermSwitchRestore(OpenthermHub *hub) : hub_(hub) {}
+  void setup() override { this->hub_->restore_switches(); }
+
+ protected:
+  OpenthermHub *hub_;
+};
+#endif
 
 }  // namespace esphome::opentherm

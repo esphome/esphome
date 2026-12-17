@@ -369,7 +369,7 @@ def _validate_send_frame(config: ConfigType) -> ConfigType:
     return config
 
 
-def _final_validate(config: ConfigType) -> ConfigType:
+def _final_validate(config: ConfigType) -> None:
     # Each hub needs its UART's RX pin to itself, and its TX pin unless sniffer_only.
     uart.final_validate_device_schema(
         f"rs485_frame {config[CONF_ID].id}",
@@ -381,7 +381,6 @@ def _final_validate(config: ConfigType) -> ConfigType:
             check_frame_length(
                 "rs485_frame.send_frame", length, config[CONF_MAX_FRAME_LENGTH]
             )
-    return config
 
 
 FINAL_VALIDATE_SCHEMA = _final_validate
