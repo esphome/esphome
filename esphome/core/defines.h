@@ -621,6 +621,8 @@
 #define USE_MQTT_ABBREVIATIONS
 #define USE_MQTT_SESSION_PERSISTENCE
 #define USE_MQTT_COVER_JSON
+#define USE_MQTT_SUB_DEVICE_TOPICS
+#define MQTT_SUB_DEVICE_NAME_MAX_LEN 16
 #define USE_WIREGUARD
 #endif
 #define USE_RTTTL_FINISHED_PLAYBACK_CALLBACK
@@ -1134,7 +1136,7 @@
 // rp2/__init__.py codegen also defines USE_RP2040 as a back-compat alias
 // for external custom components that may still test for it.
 #ifdef USE_RP2
-#define USE_ARDUINO_VERSION_CODE VERSION_CODE(6, 4, 0)
+#define USE_ARDUINO_VERSION_CODE VERSION_CODE(6, 5, 0)
 #define USE_RP2_CRASH_HANDLER
 #define USE_HTTP_REQUEST_RESPONSE
 #define USE_I2C
