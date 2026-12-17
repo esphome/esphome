@@ -137,27 +137,14 @@ def test_switch_default_in_validated_config(
     assert str(config["restore_mode"]) == restore_mode
 
 
-def test_switch_without_pairing_method_warns(
-    set_core_config: SetCoreConfigCallable, caplog: pytest.LogCaptureFixture
-) -> None:
-    """Turning the switch off would leave no way for a new server to pair."""
-    set_core_config(PlatformFramework.ESP32_IDF, full_config={DOMAIN: {"id": HUB_ID}})
-    config = _switch_config(CONF_UNPAIRED_ACCESS)
-
-    with caplog.at_level(logging.WARNING):
-        SWITCH_FINAL_VALIDATE_SCHEMA(config)
-
-    assert NO_PAIRING_WARNING in caplog.text
-
-
-@pytest.mark.parametrize(("source", "hint"), [(False, False), (True, True)])
-def test_switch_warning_hint_with_source(
+@pytest.mark.parametrize("source", [False, True])
+def test_switch_without_pairing_code_warns(
     set_core_config: SetCoreConfigCallable,
     caplog: pytest.LogCaptureFixture,
     source: bool,
-    hint: bool,
 ) -> None:
-    """With a source the switch starts off, so the warning says how to start it on."""
+    """While the switch is off only native API pairing is left; with a source the switch
+    defaults to off, so the warning also says how to default it to on."""
     hub_config: ConfigType = {"id": HUB_ID}
     if source:
         hub_config["source"] = {}
@@ -168,7 +155,7 @@ def test_switch_warning_hint_with_source(
         SWITCH_FINAL_VALIDATE_SCHEMA(config)
 
     assert NO_PAIRING_WARNING in caplog.text
-    assert (STARTS_OFF_HINT in caplog.text) is hint
+    assert (STARTS_OFF_HINT in caplog.text) is source
 
 
 def test_switch_with_pairing_method_does_not_warn(

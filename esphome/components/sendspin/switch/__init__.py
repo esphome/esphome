@@ -124,8 +124,8 @@ def _final_validate(config: ConfigType) -> None:
             CONF_UNPAIRED_ACCESS,
             CONF_STATIC_PAIRING_CODE,
             (
-                f". It starts off because the hub has a '{CONF_SOURCE}'; set "
-                "'restore_mode: RESTORE_DEFAULT_ON' to start it on"
+                f". With no saved state it starts off because the hub has a "
+                f"'{CONF_SOURCE}'; set 'restore_mode: RESTORE_DEFAULT_ON' to start it on instead"
             )
             if starts_off
             else "",
