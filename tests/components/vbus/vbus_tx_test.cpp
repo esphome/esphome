@@ -2766,9 +2766,16 @@ TEST_F(CSPlusSettingWriteTest, WritePreflightVerificationAndReleasePreserveTheLa
 }
 
 TEST_F(CSPlusSettingWriteTest, EqualFreshValueIsANoopAfterPreflightWithoutAnyWrite) {
+#ifdef USE_VBUS_WRITE_RESULT
+  VBusWriteResultTextSensor result;
+  this->controller_.set_last_write_result_text_sensor(&result);
+#endif
   this->preflight_(48, 35);
   ASSERT_EQ(this->write_results_.size(), 1u);
   EXPECT_EQ(this->write_results_[0].second, SettingWriteStatus::SETTING_WRITE_STATUS_UNCHANGED);
+#ifdef USE_VBUS_WRITE_RESULT
+  EXPECT_EQ(result.state, "Setting 48: already set; no write needed (value 35, raw 35)");
+#endif
   EXPECT_EQ(this->controller_.writes_sent(), 0u);
   EXPECT_FALSE(this->controller_.is_scanning());
 }
