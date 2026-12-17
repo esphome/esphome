@@ -684,5 +684,52 @@ TEST_F(VoiceAssistantStateMachine, DisconnectDuringResponseEndsTheConversation) 
   EXPECT_TRUE(this->last_pipeline_waits_for_wake_word());
 }
 
+TEST_F(VoiceAssistantStateMachine, NewSubscriberReplacesAStaleOne) {
+  // Home Assistant reconnects while its old connection has not timed out yet
+  api::VoiceAssistantTestConnection reconnected;
+  this->va_.client_subscription(&reconnected, true);
+  this->run_loop();
+  EXPECT_EQ(this->va_.get_api_connection(), &reconnected);
+
+  this->va_.request_start(false, true);
+  this->run_loop();
+  EXPECT_EQ(reconnected.requests.size(), 1);
+  EXPECT_EQ(this->pipelines(), 0);
+
+  // Only the current client can unsubscribe
+  this->va_.client_subscription(&this->connection_, false);
+  EXPECT_EQ(this->va_.get_api_connection(), &reconnected);
+}
+
+TEST_F(VoiceAssistantStateMachine, NewSubscriberEndsTheRunOfTheStaleOne) {
+  this->start_pipeline();
+  this->hear_command();
+  ASSERT_TRUE(this->va_.is_running());
+
+  api::VoiceAssistantTestConnection reconnected;
+  this->va_.client_subscription(&reconnected, true);
+  this->run_loop();
+  EXPECT_FALSE(this->va_.is_running());
+  EXPECT_FALSE(this->mic_.is_running());
+  // The new client gets no audio of a pipeline that it did not start
+  this->mic_.capture(std::vector<uint8_t>(64, 1));
+  this->run_loop();
+  EXPECT_EQ(reconnected.audio_bytes, 0);
+
+  this->va_.request_start(false, true);
+  this->run_loop();
+  ASSERT_EQ(reconnected.requests.size(), 1);
+  EXPECT_TRUE(reconnected.requests[0].start);
+}
+
+TEST_F(VoiceAssistantStateMachine, RepeatedSubscriptionKeepsTheRun) {
+  this->start_pipeline();
+  this->va_.client_subscription(&this->connection_, true);
+  this->run_loop();
+  EXPECT_TRUE(this->va_.is_running());
+  EXPECT_TRUE(this->streams_microphone());
+  EXPECT_EQ(this->va_.get_api_connection(), &this->connection_);
+}
+
 }  // namespace esphome::voice_assistant::testing
 #endif  // USE_HOST

@@ -352,6 +352,8 @@ class VoiceAssistant final : public Component {
   }
   /// Mark Home Assistant's run as over and drop the RUN_END fallback timer
   void end_run_();
+  /// Return to idle after the client of the current pipeline is gone
+  void stop_pipeline_without_client_();
   /// Stop a playing or queued response and tell Home Assistant when the TTS stream is still open
   void cancel_response_();
   bool start_udp_socket_();

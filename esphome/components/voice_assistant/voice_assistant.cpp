@@ -352,23 +352,31 @@ void VoiceAssistant::handle_channel_stall_(size_t available, size_t available2) 
   }
 }
 
+void VoiceAssistant::stop_pipeline_without_client_() {
+  if (this->state_ == State::IDLE || this->state_ == State::STOP_MICROPHONE ||
+      this->state_ == State::STOPPING_MICROPHONE) {
+    return;
+  }
+  if (this->mic_source_->is_running() || (this->mic_source2_ && this->mic_source2_->is_running()) ||
+      this->state_ == State::STARTING_MICROPHONE) {
+    this->set_state_(State::STOP_MICROPHONE, State::IDLE);
+  } else {
+    this->set_state_(State::IDLE, State::IDLE);
+  }
+  this->continuous_ = false;
+  this->continue_conversation_ = false;
+  this->cancel_timeout(PLAYBACK_TIMEOUT_ID);
+  this->signal_stop_();
+  this->clear_buffers_();
+#ifdef USE_VOICE_ASSISTANT_WAKE_WORD_AUDIO
+  this->clear_wake_word_verdict_();
+#endif
+}
+
 void VoiceAssistant::loop() {
   if (this->api_client_ == nullptr && this->state_ != State::IDLE && this->state_ != State::STOP_MICROPHONE &&
       this->state_ != State::STOPPING_MICROPHONE) {
-    if (this->mic_source_->is_running() || (this->mic_source2_ && this->mic_source2_->is_running()) ||
-        this->state_ == State::STARTING_MICROPHONE) {
-      this->set_state_(State::STOP_MICROPHONE, State::IDLE);
-    } else {
-      this->set_state_(State::IDLE, State::IDLE);
-    }
-    this->continuous_ = false;
-    this->continue_conversation_ = false;
-    this->cancel_timeout(PLAYBACK_TIMEOUT_ID);
-    this->signal_stop_();
-    this->clear_buffers_();
-#ifdef USE_VOICE_ASSISTANT_WAKE_WORD_AUDIO
-    this->clear_wake_word_verdict_();
-#endif
+    this->stop_pipeline_without_client_();
     return;
   }
 #ifdef USE_VOICE_ASSISTANT_WAKE_WORD_AUDIO
@@ -735,16 +743,19 @@ void VoiceAssistant::client_subscription(api::APIConnection *client, bool subscr
     return;
   }
 
+  if (this->api_client_ == client)
+    return;
   if (this->api_client_ != nullptr) {
+    // Almost always a stale connection of the same client that has not timed out yet. Rejecting the new one would
+    // leave no client at all once the stale one is closed, so the newest subscriber wins.
     char current_peername[socket::SOCKADDR_STR_LEN];
     char new_peername[socket::SOCKADDR_STR_LEN];
-    ESP_LOGE(TAG,
-             "Multiple API Clients attempting to connect to Voice Assistant\n"
-             "  Current client: %s (%s)\n"
-             "  New client: %s (%s)",
-             this->api_client_->get_name(), this->api_client_->get_peername_to(current_peername), client->get_name(),
-             client->get_peername_to(new_peername));
-    return;
+    ESP_LOGW(TAG, "Subscription from %s (%s) replaces %s (%s)", client->get_name(),
+             client->get_peername_to(new_peername), this->api_client_->get_name(),
+             this->api_client_->get_peername_to(current_peername));
+    this->client_subscription(this->api_client_, false);
+    // The new client must not get the audio of a pipeline it did not start
+    this->stop_pipeline_without_client_();
   }
 
   this->api_client_ = client;
