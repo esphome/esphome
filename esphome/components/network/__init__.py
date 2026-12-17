@@ -144,6 +144,15 @@ async def request_active_interface_listener() -> cg.MockObj | None:
     return await cg.get_variable(CORE.config[DOMAIN][CONF_ID])
 
 
+async def register_active_interface_listener(listener: cg.MockObj) -> bool:
+    """Deprecated, removed in 2027.7.0: use request_active_interface_listener() and
+    add_active_interface_callback() instead."""
+    if (network := await request_active_interface_listener()) is None:
+        return False
+    cg.add(network.add_active_interface_listener(listener))
+    return True
+
+
 IPAddress = network_ns.class_("IPAddress")
 
 
