@@ -804,7 +804,16 @@ LvglComponent::LvglComponent(std::vector<display::Display *> displays, float buf
       resume_on_input_(resume_on_input),
       update_when_display_idle_(update_when_display_idle),
       rotation_type_(rotation_type) {
-  this->disp_ = lv_display_create(240, 240);
+  // Create the display at its real size instead of a 240x240 placeholder.
+  // Creating it small makes set_resolution_() change the resolution from setup(),
+  // firing LV_EVENT_RESOLUTION_CHANGED after the widget tree is already built.
+  // The default theme's handler re-runs lv_theme_default_init() over that whole
+  // tree and can overrun the main-task stack on large UIs (lvgl/lvgl#9982).
+  // At the final size, lv_display_set_resolution() returns early on identical
+  // dimensions and the event never fires.
+  this->width_ = this->displays_[0]->get_native_width();
+  this->height_ = this->displays_[0]->get_native_height();
+  this->disp_ = lv_display_create(this->width_, this->height_);
 }
 
 void LvglComponent::set_resolution_() const {
