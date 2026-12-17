@@ -601,6 +601,7 @@ _SDKCONFIG_TASK_WDT_TIMEOUT = "CONFIG_ESP_TASK_WDT_TIMEOUT_S"
 # ESP-IDF accepts 1 to 60 s; under 5 s the main loop feeds the watchdog too often
 _TASK_WDT_MIN_S = 5
 _TASK_WDT_MAX_S = 60
+TASK_WDT_MAX_MS = _TASK_WDT_MAX_S * 1000
 _SDKCONFIG_CPU_FREQUENCY_PREFIX = f"{_SDKCONFIG_CPU_FREQUENCY_OPTION}_"
 # Older IDF versions named the CPU frequency options after the chip
 _LEGACY_SDKCONFIG_CPU_FREQUENCY_VARIANTS = frozenset(
@@ -963,6 +964,16 @@ def effective_task_wdt_timeout_ms() -> int:
     Recorded while the esp32 config is validated, so final validation and code generation can use it.
     """
     return CORE.data[KEY_ESP32][KEY_TASK_WDT_TIMEOUT_MS]
+
+
+def task_wdt_loop_limits_ms(wdt_ms: int) -> tuple[int, int]:
+    """Return the main loop's feed interval and maximum sleep in ms for a task watchdog of ``wdt_ms``.
+
+    A fifth of the watchdog: esp_task_wdt_reset() takes a spinlock and walks the task list, so a longer
+    interval saves loop time. The loop wakes at least every two feed intervals.
+    """
+    feed_ms = wdt_ms // 5
+    return feed_ms, 2 * feed_ms
 
 
 def execute_from_psram() -> bool:
