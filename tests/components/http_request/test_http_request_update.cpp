@@ -560,7 +560,8 @@ TEST_F(HttpRequestUpdateClientCheckTest, BusyCheckerThatLeftCountsAsAsked) {
 }
 
 #ifndef USE_UPDATE_SUMMARY
-// Only API clients show the result, so once the last one left the device downloads nothing
+// Only API clients show the result, so once the last one left a poll downloads nothing; a requested check, such as
+// an update.check automation, still does
 TEST_F(HttpRequestUpdateClientCheckTest, NoDownloadAfterTheLastClientLeft) {
   this->connect_();
   this->update_.update();
@@ -568,8 +569,10 @@ TEST_F(HttpRequestUpdateClientCheckTest, NoDownloadAfterTheLastClientLeft) {
   client_check_timed_out(this->update_);
   EXPECT_FALSE(client_check_pending(this->update_));
   EXPECT_EQ(this->http_.fetches, 0);
-  this->update_.check();
+  this->update_.update();
   EXPECT_EQ(this->http_.fetches, 0);
+  this->update_.check();
+  EXPECT_EQ(this->http_.fetches, 1);
 }
 
 // A client that cannot check is the first to show the result: its connect starts the device's own check, unless the

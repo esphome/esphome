@@ -110,7 +110,7 @@ void HttpRequestUpdate::initial_check_() {
     return;
   }
 #endif
-  this->check();
+  this->check_(false);
 }
 
 void HttpRequestUpdate::on_ota_global_state(ota::OTAState state, float progress, uint8_t error,
@@ -177,10 +177,10 @@ void HttpRequestUpdate::update() {
     return;
   }
 #endif
-  this->check();
+  this->check_(false);
 }
 
-void HttpRequestUpdate::check() {
+void HttpRequestUpdate::check_(bool requested) {
   if (!network::is_connected()) {
     ESP_LOGD(TAG, "Network not connected, skipping update check");
     return;
@@ -198,7 +198,8 @@ void HttpRequestUpdate::check() {
     return;
   }
 #ifdef USE_UPDATE_CLIENT_CHECK
-  if (this->ask_checker_(ClientCheck::CLIENT_CHECK_FULL, 0) || !this->own_check_wanted_())
+  // A poll with no client to show the result downloads nothing; a requested check (update.check) always gets one
+  if (this->ask_checker_(ClientCheck::CLIENT_CHECK_FULL, 0) || (!requested && !this->own_check_wanted_()))
     return;
 #endif
   this->fetch_();

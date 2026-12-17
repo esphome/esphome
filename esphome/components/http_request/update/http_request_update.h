@@ -49,7 +49,7 @@ class HttpRequestUpdate final : public update::UpdateEntity,
   void update() override;
 
   void perform(bool force) override;
-  void check() override;
+  void check() override { this->check_(true); }
 #ifdef USE_UPDATE_CLIENT_CHECK
   void on_client_check(const update::ClientCheckResult &result) override;
   void begin_client_check(uint8_t asked) override;
@@ -103,6 +103,8 @@ class HttpRequestUpdate final : public update::UpdateEntity,
 #endif
   void release_source_url_();
   void stop_initial_check_();
+  /// A check; requested is false for automatic polls, which with client checks need a client to show the result
+  void check_(bool requested);
   /// One attempt of the initial check, every INITIAL_CHECK_INTERVAL_MS until the network is up; with client checks,
   /// attempts count only once it is up
   void initial_check_();

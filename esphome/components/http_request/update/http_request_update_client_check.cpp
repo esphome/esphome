@@ -40,8 +40,10 @@ void HttpRequestUpdate::begin_client_check(uint8_t asked) {
     // A client that reads the result from the device connected: check now unless the boot wait will, or have a
     // checker bring back notes a check dropped
     if (this->state_ == update::UPDATE_STATE_UNKNOWN) {
+#ifndef USE_UPDATE_SUMMARY  // with other readers the polls download on their own
       if (this->initial_check_remaining_ == 0)
         this->check();
+#endif
     } else if (this->update_info_.summary.empty()) {
       this->ask_checker_(ClientCheck::CLIENT_CHECK_NOTES_ONLY, 0);
     }
