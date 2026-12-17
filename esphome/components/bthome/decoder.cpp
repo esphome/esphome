@@ -78,8 +78,8 @@ void BTHomePayloadDecoder::Iterator::parse_next_() {
 
   size_t value_length;
   switch (obj_type) {
-    case BTHomeObjectType::TEXT:
-    case BTHomeObjectType::RAW:
+    case BTHomeObjectType::BTHOME_OBJECT_TYPE_TEXT:
+    case BTHomeObjectType::BTHOME_OBJECT_TYPE_RAW:
       // A length byte, then the value. A length of 0 is a valid empty value.
       if (this->remaining_ == 0) {
         this->stop_();
@@ -88,7 +88,7 @@ void BTHomePayloadDecoder::Iterator::parse_next_() {
       value_length = *this->ptr_++;
       this->remaining_--;
       break;
-    case BTHomeObjectType::COMMAND:
+    case BTHomeObjectType::BTHOME_OBJECT_TYPE_COMMAND:
       // The value keeps its length byte and opcode, followed by the arguments.
       if (this->remaining_ == 0) {
         this->stop_();

@@ -204,8 +204,8 @@ TEST(BTHomePayloadDecoderTest, ObjectsAfterButtonEventAreDecoded) {
                             "3A00"
                             "45E100");
   ASSERT_EQ(decoded.objects.size(), 5);
-  EXPECT_EQ(decoded.objects[3].type, BTHomeObjectType::BUTTON_EVENT);
-  EXPECT_EQ(decoded.objects[4].type, BTHomeObjectType::TEMPERATURE_C_E1);
+  EXPECT_EQ(decoded.objects[3].type, BTHomeObjectType::BTHOME_OBJECT_TYPE_BUTTON_EVENT);
+  EXPECT_EQ(decoded.objects[4].type, BTHomeObjectType::BTHOME_OBJECT_TYPE_TEMPERATURE_C_E1);
   EXPECT_FLOAT_EQ(decoded.objects[4].as_float(), 22.5f);
 }
 
@@ -213,7 +213,7 @@ TEST(BTHomePayloadDecoderTest, TruncatedLastObjectStops) {
   auto decoded = decode_all("0164"
                             "02CA");
   ASSERT_EQ(decoded.objects.size(), 1);
-  EXPECT_EQ(decoded.objects[0].type, BTHomeObjectType::BATTERY_PCT);
+  EXPECT_EQ(decoded.objects[0].type, BTHomeObjectType::BTHOME_OBJECT_TYPE_BATTERY_PCT);
 }
 
 TEST(BTHomePayloadDecoderTest, UnknownTypeStops) {
@@ -222,7 +222,7 @@ TEST(BTHomePayloadDecoderTest, UnknownTypeStops) {
                             "3000"
                             "45E100");
   ASSERT_EQ(decoded.objects.size(), 1);
-  EXPECT_EQ(decoded.objects[0].type, BTHomeObjectType::BATTERY_PCT);
+  EXPECT_EQ(decoded.objects[0].type, BTHomeObjectType::BTHOME_OBJECT_TYPE_BATTERY_PCT);
 }
 
 TEST(BTHomePayloadDecoderTest, TextAndRawUseTheirLengthByte) {
@@ -231,7 +231,7 @@ TEST(BTHomePayloadDecoderTest, TextAndRawUseTheirLengthByte) {
                             "5402AABB");
   ASSERT_EQ(decoded.objects.size(), 3);
   EXPECT_EQ(decoded.objects[1].as_string(), "Hello");
-  EXPECT_EQ(decoded.objects[2].type, BTHomeObjectType::RAW);
+  EXPECT_EQ(decoded.objects[2].type, BTHomeObjectType::BTHOME_OBJECT_TYPE_RAW);
   EXPECT_EQ(decoded.objects[2].length, 2);
 }
 
@@ -239,16 +239,16 @@ TEST(BTHomePayloadDecoderTest, EmptyTextIsDecoded) {
   auto decoded = decode_all("5300"
                             "5401AA");
   ASSERT_EQ(decoded.objects.size(), 2);
-  EXPECT_EQ(decoded.objects[0].type, BTHomeObjectType::TEXT);
+  EXPECT_EQ(decoded.objects[0].type, BTHomeObjectType::BTHOME_OBJECT_TYPE_TEXT);
   EXPECT_TRUE(decoded.objects[0].as_string().empty());
-  EXPECT_EQ(decoded.objects[1].type, BTHomeObjectType::RAW);
+  EXPECT_EQ(decoded.objects[1].type, BTHomeObjectType::BTHOME_OBJECT_TYPE_RAW);
 }
 
 TEST(BTHomePayloadDecoderTest, TextLengthPastEndStops) {
   auto decoded = decode_all("0164"
                             "53094869");
   ASSERT_EQ(decoded.objects.size(), 1);
-  EXPECT_EQ(decoded.objects[0].type, BTHomeObjectType::BATTERY_PCT);
+  EXPECT_EQ(decoded.objects[0].type, BTHomeObjectType::BTHOME_OBJECT_TYPE_BATTERY_PCT);
 }
 
 TEST(BTHomePayloadDecoderTest, CommandAndDimmerAreSkipped) {
@@ -257,9 +257,9 @@ TEST(BTHomePayloadDecoderTest, CommandAndDimmerAreSkipped) {
                             "3C0103"
                             "45E100");
   ASSERT_EQ(decoded.objects.size(), 3);
-  EXPECT_EQ(decoded.objects[0].type, BTHomeObjectType::COMMAND);
+  EXPECT_EQ(decoded.objects[0].type, BTHomeObjectType::BTHOME_OBJECT_TYPE_COMMAND);
   EXPECT_EQ(decoded.objects[0].length, BTHOME_COMMAND_HEADER_SIZE + 1);
-  EXPECT_EQ(decoded.objects[1].type, BTHomeObjectType::DIMMER_EVENT);
+  EXPECT_EQ(decoded.objects[1].type, BTHomeObjectType::BTHOME_OBJECT_TYPE_DIMMER_EVENT);
   EXPECT_FLOAT_EQ(decoded.objects[2].as_float(), 22.5f);
 }
 
@@ -270,7 +270,7 @@ TEST(BTHomePayloadDecoderTest, MissingLengthByteStops) {
   for (const char *hex : {"016453", "016454", "01643B"}) {
     auto decoded = decode_all(hex);
     ASSERT_EQ(decoded.objects.size(), 1) << hex;
-    EXPECT_EQ(decoded.objects[0].type, BTHomeObjectType::BATTERY_PCT) << hex;
+    EXPECT_EQ(decoded.objects[0].type, BTHomeObjectType::BTHOME_OBJECT_TYPE_BATTERY_PCT) << hex;
   }
 }
 
@@ -278,7 +278,7 @@ TEST(BTHomePayloadDecoderTest, CommandMissingOpcodeStops) {
   auto decoded = decode_all("0164"
                             "3B00");
   ASSERT_EQ(decoded.objects.size(), 1);
-  EXPECT_EQ(decoded.objects[0].type, BTHomeObjectType::BATTERY_PCT);
+  EXPECT_EQ(decoded.objects[0].type, BTHomeObjectType::BTHOME_OBJECT_TYPE_BATTERY_PCT);
 }
 
 TEST(BTHomePayloadDecoderTest, ZeroArgumentCommandKeepsNextObject) {
@@ -286,9 +286,9 @@ TEST(BTHomePayloadDecoderTest, ZeroArgumentCommandKeepsNextObject) {
   auto decoded = decode_all("3B0001"
                             "45E100");
   ASSERT_EQ(decoded.objects.size(), 2);
-  EXPECT_EQ(decoded.objects[0].type, BTHomeObjectType::COMMAND);
+  EXPECT_EQ(decoded.objects[0].type, BTHomeObjectType::BTHOME_OBJECT_TYPE_COMMAND);
   EXPECT_EQ(decoded.objects[0].length, BTHOME_COMMAND_HEADER_SIZE);
-  EXPECT_EQ(decoded.objects[1].type, BTHomeObjectType::TEMPERATURE_C_E1);
+  EXPECT_EQ(decoded.objects[1].type, BTHomeObjectType::BTHOME_OBJECT_TYPE_TEMPERATURE_C_E1);
   EXPECT_FLOAT_EQ(decoded.objects[1].as_float(), 22.5f);
 }
 
@@ -296,7 +296,7 @@ TEST(BTHomePayloadDecoderTest, ThreeByteSignedValueIsSignExtended) {
   static constexpr int32_t EXPECTED = -2;
   uint8_t data[] = {0xFE, 0xFF, 0xFF};
   BTHomeObject obj{
-      .type = BTHomeObjectType::PRESSURE_HPA_E2,
+      .type = BTHomeObjectType::BTHOME_OBJECT_TYPE_PRESSURE_HPA_E2,
       .data = data,
       .length = sizeof(data),
   };
@@ -318,9 +318,9 @@ TEST(BTHomePayloadDecoderTest, LightLevelAndSettingsRevisionAreDecoded) {
   auto decoded = decode_all("6402"
                             "6503");
   ASSERT_EQ(decoded.objects.size(), 2);
-  EXPECT_EQ(decoded.objects[0].type, BTHomeObjectType::LIGHT_LEVEL);
+  EXPECT_EQ(decoded.objects[0].type, BTHomeObjectType::BTHOME_OBJECT_TYPE_LIGHT_LEVEL);
   EXPECT_EQ(decoded.objects[0].as_uint(), 2u);
-  EXPECT_EQ(decoded.objects[1].type, BTHomeObjectType::SETTINGS_REVISION);
+  EXPECT_EQ(decoded.objects[1].type, BTHomeObjectType::BTHOME_OBJECT_TYPE_SETTINGS_REVISION);
   EXPECT_EQ(decoded.objects[1].as_uint(), 3u);
 }
 
