@@ -16,6 +16,9 @@
 
 namespace esphome::watchdog {
 
+// Elsewhere a scope can change nothing, so it costs no lock or list
+#if defined(USE_ESP32_TASK_WDT) || defined(USE_RP2)
+
 namespace {
 
 /// Applies the timeout and restarts the countdown.
@@ -113,5 +116,12 @@ WatchdogManager::~WatchdogManager() {
     set_timeout(after_ms);
   }
 }
+
+#else
+
+WatchdogManager::WatchdogManager(uint32_t /*timeout_ms*/) {}
+WatchdogManager::~WatchdogManager() = default;
+
+#endif
 
 }  // namespace esphome::watchdog
