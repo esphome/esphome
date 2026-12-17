@@ -2,7 +2,11 @@
 
 from collections.abc import Callable
 from pathlib import Path
+from types import ModuleType
 
+import pytest
+
+from esphome.components import ethernet, wifi
 from esphome.core import CORE
 
 from ..helpers import get_define_value
@@ -26,3 +30,34 @@ def test_every_subscriber_gets_a_slot(
         "USE_WIFI_SCAN_RESULTS_LISTENERS",
         "USE_WIFI_POWER_SAVE_LISTENERS",
     } <= defines
+
+
+@pytest.mark.parametrize(
+    ("module", "old", "define"),
+    [
+        (wifi, "request_wifi_ip_state_listener", "ESPHOME_WIFI_IP_STATE_LISTENERS"),
+        (
+            wifi,
+            "request_wifi_scan_results_listener",
+            "ESPHOME_WIFI_SCAN_RESULTS_LISTENERS",
+        ),
+        (
+            wifi,
+            "request_wifi_connect_state_listener",
+            "ESPHOME_WIFI_CONNECT_STATE_LISTENERS",
+        ),
+        (wifi, "request_wifi_power_save_listener", "ESPHOME_WIFI_POWER_SAVE_LISTENERS"),
+        (
+            ethernet,
+            "request_ethernet_ip_state_listener",
+            "ESPHOME_ETHERNET_IP_STATE_LISTENERS",
+        ),
+    ],
+)
+def test_deprecated_prefixed_names_still_reserve_a_slot(
+    module: ModuleType, old: str, define: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    getattr(module, old)()
+    CORE.flush_tasks()
+    assert get_define_value(define) == "1"
+    assert f"{old}() is deprecated" in caplog.text

@@ -22,7 +22,7 @@ from esphome.components.ethernet import (
     EthernetComponent,
     _final_validate_wifi,
     register_connect_state_listener,
-    request_ethernet_connect_state_listener,
+    request_connect_state_listener,
 )
 from esphome.components.network import _validate_priority_list
 from esphome.const import (
@@ -188,8 +188,8 @@ def test_rmii_requires_clk(set_core_config: SetCoreConfigCallable) -> None:
 
 
 def test_connect_state_listeners_size_the_list() -> None:
-    request_ethernet_connect_state_listener()
-    request_ethernet_connect_state_listener()
+    request_connect_state_listener()
+    request_connect_state_listener()
     CORE.flush_tasks()
     assert "USE_ETHERNET_CONNECT_STATE_LISTENERS" in {d.name for d in CORE.defines}
     assert get_define_value("ESPHOME_ETHERNET_CONNECT_STATE_LISTENERS") == "2"

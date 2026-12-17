@@ -72,7 +72,7 @@ class OpenThreadComponent final : public Component {
   bool is_connected() const { return this->connected_; }
 #ifdef USE_OPENTHREAD_CONNECT_STATE_LISTENERS
   /// Called on the main loop when is_connected() changes. Reserve a slot with
-  /// openthread.request_openthread_connect_state_listener() in to_code, then register in setup().
+  /// openthread.request_connect_state_listener() in to_code, then register in setup().
   template<typename F> void add_connect_state_callback(F &&callback) {
     this->connect_state_callbacks_.add(std::forward<F>(callback));
   }

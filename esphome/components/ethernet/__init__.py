@@ -71,27 +71,36 @@ _request_connect_state_slot = cg.slot_counter(
 )
 
 
-def request_ethernet_ip_state_listener() -> None:
+def request_ip_state_listener() -> None:
     """Reserve an IP state callback slot; call once per callback from to_code."""
     cg.add_define("USE_ETHERNET_IP_STATE_LISTENERS")
     _request_ip_state_slot()
 
 
-def request_ethernet_connect_state_listener() -> None:
+def request_ethernet_ip_state_listener() -> None:
+    """Deprecated alias of request_ip_state_listener(), removed in 2027.7.0."""
+    _LOGGER.warning(
+        "ethernet.request_ethernet_ip_state_listener() is deprecated and will be removed in 2027.7.0; "
+        "use ethernet.request_ip_state_listener()"
+    )
+    request_ip_state_listener()
+
+
+def request_connect_state_listener() -> None:
     """Reserve a connect state callback slot; call once per callback from to_code."""
     cg.add_define("USE_ETHERNET_CONNECT_STATE_LISTENERS")
     _request_connect_state_slot()
 
 
 async def register_connect_state_listener(listener: cg.MockObj) -> None:
-    """Deprecated, removed in 2027.7.0: call request_ethernet_connect_state_listener() in
+    """Deprecated, removed in 2027.7.0: call request_connect_state_listener() in
     to_code and add_connect_state_callback() in setup() instead."""
     _LOGGER.warning(
         "ethernet.register_connect_state_listener() is deprecated and will be removed in "
-        "2027.7.0; call ethernet.request_ethernet_connect_state_listener() in to_code and "
+        "2027.7.0; call ethernet.request_connect_state_listener() in to_code and "
         "add_connect_state_callback() in setup() instead"
     )
-    request_ethernet_connect_state_listener()
+    request_connect_state_listener()
     ethernet = await cg.get_variable(CORE.config[DOMAIN][CONF_ID])
     cg.add(ethernet.add_connect_state_listener(listener))
 
