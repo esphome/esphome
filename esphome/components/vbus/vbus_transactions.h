@@ -35,6 +35,7 @@ class VBusTransactions final : public Component {
   bool write_value(uint32_t grant_id, uint16_t value_id, uint32_t value, uint16_t command = 0x0200);
   uint32_t get_response_timeout() const { return this->response_timeout_ms_; }
   uint32_t verify_send_timeout() const { return std::min(this->response_timeout_ms_, uint32_t{50}); }
+  uint32_t write_budget() const { return 2 * this->response_timeout_ms_ + this->verify_send_timeout(); }
   bool is_busy() const { return this->phase_ != Phase::PHASE_IDLE; }
   template<typename F> void add_on_result_callback(F &&callback) {
     this->result_callback_.add(std::forward<F>(callback));
