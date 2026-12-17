@@ -85,10 +85,7 @@ void APIServer::setup() {
 
 #ifdef USE_LOGGER
   if (logger::global_logger != nullptr) {
-    logger::global_logger->add_log_callback(
-        [this](uint8_t level, const char *tag, const char *message, size_t message_len) {
-          this->on_log(level, tag, message, message_len);
-        });
+    logger::global_logger->add_log_callback(bind_method<&APIServer::on_log>(this));
   }
 #endif
 

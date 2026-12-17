@@ -55,13 +55,8 @@ PROGMEM_STRING_TABLE(LogLevelStrings, "NONE", "ERROR", "WARN", "INFO", "CONFIG",
 
 /** Callback for receiving log messages; request a slot with logger.request_log_listener() in to_code.
  *
- * Usage:
- *   // In your component's setup():
- *   if (logger::global_logger != nullptr)
- *     logger::global_logger->add_log_callback(
- *         [this](uint8_t level, const char *tag, const char *message, size_t message_len) {
- *           this->on_log(level, tag, message, message_len);
- *         });
+ * Usage, in your component's setup():
+ *   logger::global_logger->add_log_callback(bind_method<&MyComponent::on_log_>(this));
  */
 using LogCallback = InstanceCallback<void(uint8_t, const char *, const char *, size_t)>;
 
@@ -245,7 +240,8 @@ class Logger final : public Component {
     this->log_callbacks_.add(std::forward<F>(callback));
 #endif
   }
-  ESPDEPRECATED("Pass a [this] lambda to add_log_callback(callback) instead. Removed in 2027.7.0.", "2027.1.0")
+  ESPDEPRECATED("Pass bind_method<&MyClass::on_log>(this) to add_log_callback() instead. Removed in 2027.7.0.",
+                "2027.1.0")
   void add_log_callback([[maybe_unused]] void *instance,
                         [[maybe_unused]] void (*fn)(void *, uint8_t, const char *, const char *, size_t)) {
 #ifdef USE_LOG_LISTENERS

@@ -179,10 +179,7 @@ void MQTTClientComponent::setup() {
 #endif
 #ifdef USE_LOGGER
   if (this->is_log_message_enabled() && logger::global_logger != nullptr) {
-    logger::global_logger->add_log_callback(
-        [this](uint8_t level, const char *tag, const char *message, size_t message_len) {
-          this->on_log(level, tag, message, message_len);
-        });
+    logger::global_logger->add_log_callback(bind_method<&MQTTClientComponent::on_log>(this));
 #ifdef USE_MQTT_CRASH_LOG
     // `esphome logs` announces itself here, like an API client's log subscription, and the record stays
     // loggable until the next boot, so the offer does too. A log topic that drops errors would swallow the

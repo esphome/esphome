@@ -65,12 +65,7 @@ size_t append_redacted_message(char *buf, size_t size, size_t pos, const char *m
   return pos;
 }
 
-void Syslog::setup() {
-  logger::global_logger->add_log_callback(
-      [this](uint8_t level, const char *tag, const char *message, size_t message_len) {
-        this->on_log(level, tag, message, message_len);
-      });
-}
+void Syslog::setup() { logger::global_logger->add_log_callback(bind_method<&Syslog::on_log>(this)); }
 
 void Syslog::on_log(uint8_t level, const char *tag, const char *message, size_t message_len) {
   this->log_(level, tag, message, message_len);
