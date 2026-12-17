@@ -253,6 +253,4 @@ async def to_code(config):
         # conflict with NeoPixelBus which uses the legacy drivers
         cg.add_build_flag("-DESP32_ARDUINO_NO_RGB_BUILTIN")
         cg.add_library("SPI", None)
-        cg.add_library("makuna/NeoPixelBus", "2.8.0")
-    else:
-        cg.add_library("makuna/NeoPixelBus", "2.7.3")
+    cg.add_library("makuna/NeoPixelBus", "2.8.4")
