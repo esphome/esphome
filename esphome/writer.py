@@ -218,6 +218,8 @@ ENTITY_TYPES_H_TARGET = "esphome/core/entity_types.h"
 ESPHOME_H_EXCLUDE = {
     Path(ENTITY_TYPES_H_TARGET),
     Path("esphome/components/api/api_entity_types.h"),
+    # included inside the APIConnection class body
+    Path("esphome/components/api/api_pb2_handlers.h"),
     # main.cpp includes it after defining esphome_controllers()
     Path("esphome/core/controller_dispatch.h"),
     # build machinery, not user API

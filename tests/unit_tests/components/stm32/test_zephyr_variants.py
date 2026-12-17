@@ -87,6 +87,7 @@ def test_to_code(rng_label: Callable[[str | None], None]) -> None:
     defines = {define.name: str(define.value) for define in CORE.defines}
     assert defines["ESPHOME_BOARD"] == '"nucleo_c5a3zg"'
     assert defines["ESPHOME_VARIANT"] == '"STM32C5"'
+    assert defines["ESPHOME_MANUFACTURER"] == '"STMicroelectronics"'
     assert "ESPHOME_THREAD_MULTI_ATOMICS" in defines
     assert _prj_conf()["REBOOT"] is True
     assert _prj_conf()["SETTINGS"] is True
