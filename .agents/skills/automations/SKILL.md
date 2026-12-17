@@ -121,8 +121,8 @@ void add_on_state_callback(std::function<void(bool)> &&callback) {
 | `automation.new_automation(args, conf)` + the parent's own fixed table | the table entry (pointer plus its own data) | Like `AutomationList`, but each automation needs a stored value of its own, e.g. a threshold the parent compares against |
 
 All three are in `esphome/core/helpers.h`. Their `add()` stores a trivially copyable callable no bigger than a
-pointer (a `[this]` lambda, an empty or one-pointer forwarder struct) inline; a larger or `mutable` one goes on
-the heap. `LazyCallbackManager` works like `CallbackManager` but allocates
+pointer (a `[this]` lambda, `bind_method<&MyComponent::on_x_>(this)`, an empty or one-pointer forwarder struct)
+inline; a larger or `mutable` one goes on the heap. `LazyCallbackManager` works like `CallbackManager` but allocates
 nothing until the first callback is added. Prefer it for entity-level callbacks where most instances have no subscribers.
 
 A filter that keeps state between calls (timing, edges) still needs no Trigger class: give each automation a

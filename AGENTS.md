@@ -277,19 +277,24 @@ file does, and it is the authority when they disagree. The most useful starting 
         once the buffer is ready.
     *   **Callbacks to other components:** keep the subscribers in a `StaticCallbackManager` sized by
         `cg.slot_counter()`, and register them with a templated method. Each subscriber's `to_code` requests one
-        slot (an `add()` past the last slot is dropped silently), and its `setup()` registers a `[this]` lambda,
-        which is stored in two words without the heap.
+        slot (an `add()` past the last slot is dropped silently), and its `setup()` registers one of its methods
+        with `bind_method` (`esphome/core/helpers.h`), stored in two words without the heap. Name them
+        `add_<kind>_callback()` in C++ and `<component>.request_<kind>_listener()` in Python, with no component
+        prefix in either.
         ```cpp
         #ifdef ESPHOME_LEVEL_CALLBACK_COUNT  // emitted only once a subscriber requests a slot
         template<typename F> void add_level_callback(F &&cb) { this->level_callbacks_.add(std::forward<F>(cb)); }
         StaticCallbackManager<ESPHOME_LEVEL_CALLBACK_COUNT, void(uint8_t)> level_callbacks_;
         #endif
-        // subscriber
-        parent->add_level_callback([this](uint8_t level) { this->on_level_(level); });
+        // subscriber: names the handler instead of repeating the callback's argument types
+        parent->add_level_callback(bind_method<&MyComponent::on_level_>(this));
+        // when the arguments are not needed
+        parent->add_level_callback([this](auto &&...) { this->update(); });
         ```
         *   If the count is not known at build time (rare), use `LazyCallbackManager` instead.
         *   A slot for exactly one subscriber (a filter, a raw data stream) is an `InstanceCallback<R(Args...)>`
-            member declared with `{}`. It never allocates and can be passed through layers.
+            member declared with `{}`. It never allocates and can be passed through layers; the subscriber fills
+            it with `bind_method<&MyComponent::accept_>(this)` too.
         *   Do not add listener interfaces (a base class with a virtual `on_*` method), and do not add subscribers
             to the old ones. They add a vtable, and a subscriber that listens only in some builds needs its base
             classes inside `#if` blocks.
