@@ -1,6 +1,8 @@
 #include <gtest/gtest.h>
 
+#include <cstdint>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 #include "esphome/core/helpers.h"
@@ -88,6 +90,28 @@ TEST(CallbackCreate, MutableStateIsKeptAcrossCalls) {
   cb.call(1);
   cb.call(2);
   EXPECT_EQ(mutable_seen, 3);
+}
+
+static std::vector<int> empty_seen;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+struct EmptyForwarder {
+  void operator()(int x) const { empty_seen.push_back(x); }
+};
+// Empty but not const-callable, so create() puts it on the heap and its instance word must be kept
+struct MutableEmptyForwarder {
+  static inline const MutableEmptyForwarder *last_self = nullptr;
+  void operator()(int x) {
+    empty_seen.push_back(x);
+    last_self = this;
+  }
+};
+static_assert(std::is_empty_v<MutableEmptyForwarder> && !IntCallback::fits_inline<MutableEmptyForwarder>());
+
+TEST(CallbackCreate, EmptyCallableLeavesContextNull) {
+  empty_seen.clear();
+  auto cb = IntCallback::create(EmptyForwarder{});
+  EXPECT_EQ(cb.ctx_, nullptr);
+  cb.call(4);
+  EXPECT_EQ(empty_seen, (std::vector<int>{4}));
 }
 
 TEST(CallbackCreateBoxed, MutableStateIsKeptAcrossCalls) {
@@ -284,6 +308,21 @@ TEST(LazyCallbackManager, EveryListenerCopiesFromConstSource) {
 
 TEST(CallbackManager, EveryListenerCopiesFromConstSource) {
   expect_every_listener_copies_from_const_source<CallbackManager<void(SourceMarker)>>();
+}
+
+TEST(StaticCallbackManager, InlineHeapAndEmptyCallablesRunInOrder) {
+  empty_seen.clear();
+  MutableEmptyForwarder::last_self = nullptr;
+  // Static because the heap path is never freed, like a callback registered in setup()
+  static StaticCallbackManager<4, void(int)> callbacks;
+  const uint64_t big = 100;  // too large to store inline
+  callbacks.add([](int x) { empty_seen.push_back(-x); });
+  callbacks.add(EmptyForwarder{});
+  callbacks.add([big](int x) { empty_seen.push_back(static_cast<int>(big) + x); });
+  callbacks.add(MutableEmptyForwarder{});
+  callbacks.call(1);
+  EXPECT_EQ(empty_seen, (std::vector<int>{-1, 1, 101, 1}));
+  EXPECT_NE(MutableEmptyForwarder::last_self, nullptr);
 }
 
 // A small trivially copyable argument is copied when the lazy list dispatches, so a listener that
