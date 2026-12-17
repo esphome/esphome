@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+import logging
 
 from esphome import automation, pins
 import esphome.codegen as cg
@@ -58,6 +59,7 @@ import esphome.final_validate as fv
 from esphome.types import ConfigType
 
 AUTO_LOAD = ["network"]
+_LOGGER = logging.getLogger(__name__)
 DOMAIN = "ethernet"
 
 # Key for tracking configured ethernet type
@@ -84,6 +86,11 @@ def request_ethernet_connect_state_listener() -> None:
 async def register_connect_state_listener(listener: cg.MockObj) -> None:
     """Deprecated, removed in 2027.7.0: call request_ethernet_connect_state_listener() in
     to_code and add_connect_state_callback() in setup() instead."""
+    _LOGGER.warning(
+        "ethernet.register_connect_state_listener() is deprecated and will be removed in "
+        "2027.7.0; call ethernet.request_ethernet_connect_state_listener() in to_code and "
+        "add_connect_state_callback() in setup() instead"
+    )
     request_ethernet_connect_state_listener()
     ethernet = await cg.get_variable(CORE.config[DOMAIN][CONF_ID])
     cg.add(ethernet.add_connect_state_listener(listener))
