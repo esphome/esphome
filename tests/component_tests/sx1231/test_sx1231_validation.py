@@ -1,6 +1,7 @@
 """Tests for the sx1231 config validation and its platforms' final validation."""
 
 from collections.abc import Callable
+import copy
 from typing import Any
 
 import pytest
@@ -218,13 +219,15 @@ def test_spi_bus_pins(
 
 
 def _check(
-    validator: Callable[[ConfigType], ConfigType],
+    validator: Callable[[ConfigType], None],
     config: ConfigType,
     message: str | None,
 ) -> None:
     """Assert that the validator accepts the config unchanged, or rejects it with the message."""
     if message is None:
-        assert validator(config) is config
+        unchanged = copy.deepcopy(config)
+        validator(config)
+        assert config == unchanged
         return
     with pytest.raises(cv.Invalid, match=message):
         validator(config)

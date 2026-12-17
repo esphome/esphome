@@ -1,6 +1,6 @@
 ---
 name: component-tests
-description: Write and run tests for ESPHome components - YAML build tests (test.*.yaml, validate.*.yaml, common.yaml) under tests/components, shared bus packages and CI test grouping, C++ gtest unit tests, and host integration tests including the uart_mock fixture. Use when adding or changing files under tests/, or when a code change needs test coverage.
+description: Write and run tests for ESPHome components - YAML build tests (test.*.yaml, validate.*.yaml, common.yaml) under tests/components, shared bus packages and CI test grouping, C++ gtest unit tests, host integration tests including the uart_mock fixture, and Python (pytest) tests that pass on Linux, macOS and Windows. Use when adding or changing files under tests/, or when a code change needs test coverage.
 ---
 
 # Component tests
@@ -17,6 +17,16 @@ now_ms}`; the runner resets it before every test.
 `uart_mock` fixture (`tests/integration/test_uart_mock_*.py`). Its `responses` match on content every time
 they see it; to answer a repeated request differently, use an `on_tx` lambda with a static counter and
 `inject_to_rx_buffer` (see `uart_mock_ld2412_requery_after_giveup.yaml`).
+
+## Python tests
+
+CI runs pytest on Linux, macOS and Windows, so a test that passes on one can fail on another:
+
+- Build an expected path with `Path`, never by typing a separator: `str(tmp_path / "dir" / "file")`, and
+  `re.escape(str(...))` inside a regex. Windows writes `\`.
+- Compare paths both resolved or both not: on macOS the temp folder is usually under `/var`, a link to
+  `/private/var`.
+- Don't rely on file names that differ only by case; macOS and Windows ignore case by default.
 
 ## YAML build tests
 

@@ -39,11 +39,7 @@ static void register_rp2(MDNSComponent *, StaticVector<MDNSService, MDNS_SERVICE
 }
 
 #ifdef USE_MDNS_EVENT_DRIVEN_POLLING
-void MDNSComponent::start_polling_window_() {
-  // uint32_t-ID set_interval/set_timeout already does atomic cancel-and-add.
-  this->set_interval(MDNS_POLL_ID, MDNS_UPDATE_INTERVAL_MS, []() { MDNS.update(); });
-  this->set_timeout(MDNS_POLL_STOP_ID, MDNS_POLL_WINDOW_MS, [this]() { this->cancel_interval(MDNS_POLL_ID); });
-}
+void MDNSComponent::poll_() { MDNS.update(); }
 #endif
 
 #ifdef USE_MDNS_DYNAMIC_NETWORK_TXT
@@ -62,6 +58,10 @@ bool MDNSComponent::publish_network_txt_(const char *network) {
 #endif
 
 void MDNSComponent::setup() {
+#ifdef USE_MDNS_EVENT_DRIVEN_POLLING
+  // loop() runs only while a polling window is open
+  this->disable_loop();
+#endif
 #ifdef USE_MDNS_DYNAMIC_NETWORK_TXT
   // No-op until the first IP-up event registers the services
   this->set_interval(NETWORK_TXT_CHECK_INTERVAL_MS,

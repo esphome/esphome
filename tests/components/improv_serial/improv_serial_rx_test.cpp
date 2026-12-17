@@ -17,6 +17,7 @@
 #include "esphome/components/uart/uart_component.h"
 #include "esphome/core/application.h"
 #include "esphome/core/helpers.h"
+#include "improv_serial_test_helpers.h"
 
 namespace esphome::improv_serial::testing {
 
@@ -53,12 +54,7 @@ class FakeUART : public uart::UARTComponent {
 
 using Bytes = std::vector<uint8_t>;
 
-Bytes frame(improv::ImprovSerialType type, std::initializer_list<uint8_t> payload) {
-  Bytes out = {'I', 'M', 'P', 'R', 'O', 'V', improv::IMPROV_SERIAL_VERSION, type, static_cast<uint8_t>(payload.size())};
-  out.insert(out.end(), payload);
-  out.push_back(sum_bytes(out.data(), out.size()));
-  return out;
-}
+using test_helpers::frame;
 
 Bytes join(std::initializer_list<Bytes> parts) {
   Bytes out;

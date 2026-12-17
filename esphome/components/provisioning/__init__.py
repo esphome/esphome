@@ -116,5 +116,11 @@ async def to_code(config: ConfigType) -> None:
     var = cg.new_Pvariable(config[CONF_ID])
     await cg.register_component(var, config)
     cg.add(var.set_timeout(config[CONF_TIMEOUT]))
-    if on_timeout := config.get(CONF_ON_TIMEOUT):
-        await automation.build_automation(var.get_timeout_trigger(), [], on_timeout)
+    if (on_timeout := config.get(CONF_ON_TIMEOUT)) is not None:
+        cg.add_define("USE_PROVISIONING_TIMEOUT_TRIGGER")
+        # Not on closed_callback_: the transports, registered in setup(), must run first
+        cg.add(
+            var.set_on_timeout(
+                await automation.build_trigger_callback([], on_timeout, params=[])
+            )
+        )

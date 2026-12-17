@@ -11,6 +11,8 @@
 #include <atomic>
 #include <freertos/FreeRTOS.h>
 #include <freertos/ringbuf.h>
+#include <freertos/semphr.h>
+#include <freertos/task.h>
 
 #include "task_log_message.h"
 
@@ -23,13 +25,13 @@ namespace esphome::logger {
  * - Multiple FreeRTOS tasks can safely call send_message_thread_safe() concurrently
  * - Only the main loop task calls borrow_message_main_loop() and release_message_main_loop()
  *
- * This uses the FreeRTOS ring buffer (RINGBUF_TYPE_NOSPLIT) which provides
- * built-in thread-safety for the MPSC pattern. The ring buffer ensures
- * message integrity - each message is stored contiguously.
+ * This uses the FreeRTOS ring buffer (RINGBUF_TYPE_NOSPLIT); each message is stored contiguously.
+ * Writers hold writer_lock_ from acquire to complete: a no-split ring buffer can hand the reader an
+ * item that is still being written when items complete out of order across the wrap (ESP-IDF bug).
  *
  * Design:
  * - Variable-size messages with header + text stored contiguously
- * - FreeRTOS ring buffer handles synchronization internally
+ * - The ring buffer synchronizes the reader with writers; writer_lock_ orders the writers
  * - Atomic counter for fast has_messages() check without ring buffer lock
  */
 class TaskLogBuffer {
@@ -58,12 +60,20 @@ class TaskLogBuffer {
   static constexpr size_t size() { return ESPHOME_TASK_LOG_BUFFER_SIZE; }
 
  private:
+  static constexpr uint32_t WRITER_LOCK_TIMEOUT_MS = 50;
+
+  bool send_locked_(uint8_t level, const char *tag, uint16_t line, const char *thread_name, const char *format,
+                    va_list args, uint16_t text_length);
+
   // xRingbufferCreateStatic() returns the static structure itself as the handle; it only
   // returns NULL for a no-split size that is unaligned or under two item headers
   static_assert(ESPHOME_TASK_LOG_BUFFER_SIZE % 4 == 0, "task_log_buffer_size must be a multiple of 4");
   RingbufHandle_t handle_() { return &this->structure_; }
+  // xSemaphoreCreateMutexStatic() returns the static structure itself as the handle
+  SemaphoreHandle_t writer_lock_() { return reinterpret_cast<SemaphoreHandle_t>(&this->writer_lock_structure_); }
 
   StaticRingbuffer_t structure_;                   // Static structure for the ring buffer
+  StaticSemaphore_t writer_lock_structure_;        // Serializes writers so items complete in order
   uint8_t storage_[ESPHOME_TASK_LOG_BUFFER_SIZE];  // Embedded in Logger (no separate heap allocation)
 
   // Atomic counter for message tracking (only differences matter)

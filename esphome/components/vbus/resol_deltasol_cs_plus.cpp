@@ -68,11 +68,11 @@ void ResolDeltaSolCSPlus::setup() {
 }
 
 void ResolDeltaSolCSPlus::dump_config() {
-  ESP_LOGCONFIG(TAG, "RESOL DeltaSol CS Plus:\n  Firmware: 1.11\n  Snapshot expiry: %us\n  Read batch: 16",
+  ESP_LOGCONFIG(TAG, "RESOL DeltaSol CS Plus:\n  Firmware: 1.11\n  Snapshot expiry: %" PRIu32 "s\n  Read batch: 16",
                 this->snapshot_max_age_() / 1000);
 #ifdef USE_VBUS_CS_PLUS_ADAPTIVE
   if (this->context_update_interval_ != 0) {
-    ESP_LOGCONFIG(TAG, "  Context refresh: %us", this->context_update_interval_ / 1000);
+    ESP_LOGCONFIG(TAG, "  Context refresh: %" PRIu32 "s", this->context_update_interval_ / 1000);
   }
 #endif
   LOG_UPDATE_INTERVAL(this);

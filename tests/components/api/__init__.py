@@ -1,14 +1,19 @@
 from pathlib import Path
 
 import esphome.codegen as cg
+from esphome.components import binary_sensor, sensor
 from esphome.const import CONF_ESPHOME, CONF_INCLUDES
-from esphome.core import CORE
+from esphome.core import CORE, ID, app_lists
+from esphome.loader import FileResource
 from tests.testing_helpers import ComponentManifestOverride
 
 TESTS_DIR = Path(__file__).parent
 
 
 def override_manifest(manifest: ComponentManifestOverride) -> None:
+    # Filtered out below VERY_VERBOSE; empty unless HAS_PROTO_MESSAGE_DUMP is defined below
+    manifest.add_resources(FileResource("esphome.components.api", "api_pb2_dump.cpp"))
+
     # USE_API compiles every api source, so emit what they need. No socket
     # override: an __init__.py there makes pytest import its conftest as socket.conftest.
     async def to_code_testing(config):
@@ -33,9 +38,25 @@ def override_manifest(manifest: ComponentManifestOverride) -> None:
                 cg.add_define(define)
             cg.add_define("API_WIZARD_DATA_SIZE", 200)
             cg.add_define("API_WIZARD_INPUT_COUNT", 3)
+            # The tests build at DEBUG, so turn the message dumps on for test_proto_dump.cpp
+            cg.add_define("HAS_PROTO_MESSAGE_DUMP")
+            # test_entity_iterator.cpp lists user services and these entities; the test
+            # constructs the entities in place, since main.cpp's setup() never runs
+            cg.add_define("USE_API_USER_DEFINED_ACTIONS")
+            for platform, entity_type, count in (
+                ("binary_sensor", binary_sensor.BinarySensor, 1),
+                ("sensor", sensor.Sensor, 2),
+            ):
+                cg.add_define(app_lists.use_define(platform))
+                for index in range(count):
+                    var = cg.new_Pvariable(
+                        ID(f"iterator_{platform}_{index}", True, entity_type)
+                    )
+                    app_lists.add_entity(platform, var)
         cg.add_define("API_MAX_SEND_QUEUE", 8)
         cg.add_define("API_KEEPALIVE_TIMEOUT_MS", 60000)
         cg.add_define("MAX_API_CONNECTIONS", 1)
         cg.add_define("USE_SOCKET_IMPL_BSD_SOCKETS")
 
     manifest.to_code = to_code_testing
+    manifest.dependencies = [*manifest.dependencies, "binary_sensor", "sensor"]

@@ -298,7 +298,11 @@ void SpeakerSourceMediaPlayer::loop() {
       // Announcement source is idle, fall through to media pipeline
       this->state = this->get_source_state_(media_ps.active_source, media_playlist_active, old_state);
     }
-  } else if (announcement_playlist_active && old_state == media_player::MEDIA_PLAYER_STATE_ANNOUNCING) {
+  } else if (old_state == media_player::MEDIA_PLAYER_STATE_ANNOUNCING &&
+             (announcement_playlist_active || !ann_ps.speaker_played_out() ||
+              uxQueueMessagesWaiting(this->media_control_command_queue_) > 0)) {
+    // Between playlist items, while the speaker still plays the buffered end of the announcement, and while a
+    // queued command can start the next announcement
     this->state = media_player::MEDIA_PLAYER_STATE_ANNOUNCING;
   } else {
     // No active announcement, check media pipeline
@@ -855,11 +859,11 @@ void SpeakerSourceMediaPlayer::set_mute_state_(bool mute_state, bool publish) {
     }
   }
 
-  if (mute_state) {
-    this->defer([this]() { this->mute_trigger_.trigger(); });
-  } else {
-    this->defer([this]() { this->unmute_trigger_.trigger(); });
+#ifdef USE_SPEAKER_SOURCE_MUTE_CALLBACK
+  if (!this->mute_callback_.empty()) {
+    this->defer([this, mute_state]() { this->mute_callback_.call(mute_state); });
   }
+#endif
 }
 
 void SpeakerSourceMediaPlayer::set_volume_(float volume, bool publish) {
@@ -882,7 +886,11 @@ void SpeakerSourceMediaPlayer::set_volume_(float volume, bool publish) {
     this->save_volume_restore_state_();
   }
 
-  this->defer([this, volume]() { this->volume_trigger_.trigger(volume); });
+#ifdef USE_SPEAKER_SOURCE_VOLUME_CALLBACK
+  if (!this->volume_callback_.empty()) {
+    this->defer([this, volume]() { this->volume_callback_.call(volume); });
+  }
+#endif
 }
 
 void SpeakerSourceMediaPlayer::apply_speaker_volume_(float volume) {
