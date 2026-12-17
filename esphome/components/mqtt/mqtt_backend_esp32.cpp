@@ -233,14 +233,6 @@ void MQTTBackendESP32::mqtt_event_handler_(const Event &event) {
       this->on_subscribe_.call((int) event.msg_id,
                                event.data.empty() ? SUBACK_FAILURE : static_cast<uint8_t>(event.data[0]));
       break;
-    case MQTT_EVENT_UNSUBSCRIBED:
-      ESP_LOGV(TAG, "MQTT_EVENT_UNSUBSCRIBED, msg_id=%d", event.msg_id);
-      this->on_unsubscribe_.call((int) event.msg_id);
-      break;
-    case MQTT_EVENT_PUBLISHED:
-      ESP_LOGV(TAG, "MQTT_EVENT_PUBLISHED, msg_id=%d", event.msg_id);
-      this->on_publish_.call((int) event.msg_id);
-      break;
     case MQTT_EVENT_DATA: {
       if (!event.topic.empty()) {
         // When a single message arrives as multiple chunks, the topic will be empty
@@ -287,7 +279,7 @@ void MQTTBackendESP32::mqtt_event_handler(void *handler_args, esp_event_base_t b
   if (instance == nullptr)
     return;
   const auto *mqtt_event = static_cast<esp_mqtt_event_t *>(event_data);
-  // Acks are queued only when a callback wants them
+  // Only SUBACKs have a callback; other acks are not queued
   bool listened = true;
   switch (event_id) {
     case MQTT_EVENT_BEFORE_CONNECT:
@@ -312,7 +304,7 @@ void MQTTBackendESP32::mqtt_event_handler(void *handler_args, esp_event_base_t b
       listened = instance->on_subscribe_.size() != 0;
       break;
     case MQTT_EVENT_UNSUBSCRIBED:
-      listened = instance->on_unsubscribe_.size() != 0;
+      listened = false;
       break;
     case MQTT_EVENT_PUBLISHED: {
       // Also seen by teardown without dispatching
@@ -320,7 +312,7 @@ void MQTTBackendESP32::mqtt_event_handler(void *handler_args, esp_event_base_t b
       instance->acked_msg_id_.store(msg_id);
       if (msg_id == instance->tracked_msg_id_.load())
         instance->tracked_acked_.store(1);
-      listened = instance->on_publish_.size() != 0;
+      listened = false;
       break;
     }
     case MQTT_EVENT_DATA:
