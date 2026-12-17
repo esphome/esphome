@@ -817,8 +817,7 @@ LvglComponent::LvglComponent(std::vector<display::Display *> displays, float buf
   // has run (e.g. HUB75 creates its driver in setup()) and return 0 here.
   // lv_display_create() rejects zero dimensions, so keep the old placeholder
   // size as fallback; setup() will resize the display as it always did.
-  this->disp_ = lv_display_create(this->width_ > 0 ? this->width_ : 240,
-                                  this->height_ > 0 ? this->height_ : 240);
+  this->disp_ = lv_display_create(this->width_ > 0 ? this->width_ : 240, this->height_ > 0 ? this->height_ : 240);
 }
 
 void LvglComponent::set_resolution_() const {
