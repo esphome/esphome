@@ -13,3 +13,13 @@ speaker:
     sample_rate: 48000
     microphone:
       id: loopback_microphone_id
+  # A passthrough resampler output sets its width at runtime.
+  - platform: resampler
+    id: loopback_resampler_speaker_id
+    output_speaker: loopback_i2s_speaker_id
+  - platform: loopback
+    id: loopback_resampled_speaker_id
+    output_speaker: loopback_resampler_speaker_id
+    sample_rate: 48000
+    microphone:
+      id: loopback_resampled_microphone_id

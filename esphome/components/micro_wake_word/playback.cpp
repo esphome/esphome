@@ -44,9 +44,13 @@ void MicroWakeWord::receive_playback_(const microphone::AudioCapture &capture) {
       this->silent_blocks_ = 0;
     }
     if (this->silent_blocks_ < 100) {
-      xQueueSend(this->playback_queue_, &block, 0);
+      if (xQueueSend(this->playback_queue_, &block, 0) != pdTRUE) {
+        // The sequence gap restarts the reference stream when the next block arrives.
+        ++this->playback_dropped_;
+      }
       ++this->silent_blocks_;
     }
+    this->playback_received_ms_.store(block.time_ms);
     ++block.sequence;
   }
 }
@@ -76,7 +80,7 @@ void MicroWakeWord::process_playback_(uint32_t microphone_ms) {
       int8_t features[PREPROCESSOR_FEATURE_SIZE];
       size_t used;
       const bool ready =
-          generate_features_(this->playback_frontend_, block.samples + offset, 160 - offset, features, &used);
+          this->generate_features_(this->playback_frontend_, block.samples + offset, 160 - offset, features, &used);
       offset += used;
       if (!ready)
         continue;
@@ -101,6 +105,13 @@ void MicroWakeWord::process_playback_(uint32_t microphone_ms) {
       this->playback_above_ = above;
     }
   }
+  // Current once every reference block up to the microphone's time has been received and run.
+  // A failed reference never matches, so there is nothing to wait for.
+  const bool queued_behind = xQueuePeek(this->playback_queue_, &block, 0) == pdTRUE &&
+                             static_cast<int32_t>(block.time_ms - microphone_ms) <= 0;
+  this->playback_current_ =
+      this->playback_failed_ ||
+      (!queued_behind && static_cast<int32_t>(this->playback_received_ms_.load() - microphone_ms) >= 0);
 }
 
 }  // namespace esphome::micro_wake_word

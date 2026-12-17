@@ -1,4 +1,7 @@
 #include "loopback.h"
+
+#ifdef USE_ESP32
+
 #include "esphome/core/log.h"
 #include <esp_timer.h>
 
@@ -9,6 +12,8 @@ static constexpr size_t MAX_BLOCK_FRAMES = 480;
 static constexpr int64_t BLOCK_US = 10000;
 // Allow time for the DMA completion to reach the speaker task before publishing silence.
 static constexpr int64_t CALLBACK_MARGIN_US = 30000;
+// History kept beyond the output's backlog, in tenths of a second. Covers the rendering delay.
+static constexpr uint32_t HISTORY_MARGIN_DECISECONDS = 1;
 
 void LoopbackSpeaker::setup() {
   this->ring_ = RAMAllocator<uint8_t>().make_unique_array_for_overwrite(RING_SIZE);
@@ -18,10 +23,21 @@ void LoopbackSpeaker::setup() {
     this->audio_output_callback_(frames, end_us);
   });
   if (!this->ring_ || !this->played_queue_ ||
-      xTaskCreate(microphone_task_, "loopback_mic", 8192, this, 3, nullptr) != pdPASS) {
+      xTaskCreate(microphone_task, "loopback_mic", 8192, this, 3, nullptr) != pdPASS) {
     ESP_LOGE(TAG, "Cannot start playback reference");
     this->status_set_error();
+    // Audio still passes through. Nothing would drain the queue, so stop filling it.
+    this->release_reference_();
   }
+}
+
+void LoopbackSpeaker::release_reference_() {
+  LockGuard lock(this->mutex_);
+  if (this->played_queue_ != nullptr) {
+    vQueueDelete(this->played_queue_);
+    this->played_queue_ = nullptr;
+  }
+  this->ring_.reset();
 }
 
 void LoopbackSpeaker::sync_stream_() {
@@ -46,9 +62,40 @@ void LoopbackSpeaker::start() {
   this->output_->start();
 }
 
+size_t LoopbackSpeaker::stage_(const uint8_t *data, size_t length) {
+  LockGuard lock(this->mutex_);
+  if (!this->ring_ || !this->rate_matches_)
+    return length;
+  // The output can report frames as played before play() returns, so the history must already
+  // hold them. Only write what fits without overwriting history that is not yet rendered.
+  const int32_t lead = std::max<int32_t>(0, static_cast<int32_t>(this->committed_ - this->played_));
+  const uint32_t margin = this->rate_ / 10 * HISTORY_MARGIN_DECISECONDS * this->width_ * this->channels_;
+  const uint32_t used = static_cast<uint32_t>(lead) + margin;
+  const size_t room = used < RING_SIZE ? RING_SIZE - used : 0;
+  if (length > room) {
+    length = room;
+    ++this->throttled_writes_;
+  }
+  // Bytes past committed_ are not rendered until play() commits them, and a retried suffix
+  // overwrites what the output did not accept.
+  const size_t pos = this->committed_ % RING_SIZE;
+  const size_t head = std::min<size_t>(length, RING_SIZE - pos);
+  memcpy(this->ring_.get() + pos, data, head);
+  memcpy(this->ring_.get(), data + head, length - head);
+  return length;
+}
+
 size_t LoopbackSpeaker::play(const uint8_t *data, size_t length, TickType_t wait) {
   this->sync_stream_();
-  const size_t accepted = this->output_->play(data, length, wait);
+  size_t staged = this->stage_(data, length);
+  // A full history waits for playback to catch up, as a full output buffer would.
+  const TickType_t started = xTaskGetTickCount();
+  while (staged == 0 && length > 0 && xTaskGetTickCount() - started < wait) {
+    vTaskDelay(1);
+    staged = this->stage_(data, length);
+  }
+  const TickType_t waited = xTaskGetTickCount() - started;
+  const size_t accepted = staged ? this->output_->play(data, staged, wait > waited ? wait - waited : 0) : 0;
   LockGuard lock(this->mutex_);
   if (!accepted) {
     ++this->zero_writes_;
@@ -59,13 +106,6 @@ size_t LoopbackSpeaker::play(const uint8_t *data, size_t length, TickType_t wait
   if (accepted < length)
     ++this->partial_writes_;
   // Keep byte offsets even for partial frames. A retried suffix enters the history only once.
-  if (this->ring_ && this->rate_matches_) {
-    const size_t keep = std::min<size_t>(accepted, RING_SIZE);
-    const size_t pos = (this->committed_ + accepted - keep) % RING_SIZE;
-    const size_t head = std::min<size_t>(keep, RING_SIZE - pos);
-    memcpy(this->ring_.get() + pos, data + accepted - keep, head);
-    memcpy(this->ring_.get(), data + accepted - keep + head, keep - head);
-  }
   this->committed_ += accepted;
   const int32_t lead = this->committed_ - this->played_;
   if (lead > 0)
@@ -75,7 +115,7 @@ size_t LoopbackSpeaker::play(const uint8_t *data, size_t length, TickType_t wait
 
 void LoopbackSpeaker::on_played_(uint32_t frames, int64_t end_us) {
   LockGuard lock(this->mutex_);
-  Played event{end_us, this->played_, frames, this->width_, this->channels_};
+  Played event{end_us, this->played_, frames, this->width_, this->channels_, this->audible_.load()};
   this->played_ += frames * this->width_ * this->channels_;
   if (frames && this->rate_matches_ && this->played_queue_ && xQueueSend(this->played_queue_, &event, 0) != pdTRUE)
     ++this->lost_;
@@ -97,10 +137,11 @@ void LoopbackSpeaker::loop() {
     LockGuard lock(this->mutex_);
     if (this->report_pending_ && millis() - this->last_write_ms_ > 500) {
       ESP_LOGD(TAG,
-               "Reference output: %" PRIu32 " partial writes, %" PRIu32 " zero writes, max %" PRIu32 " bytes ahead",
-               this->partial_writes_, this->zero_writes_, this->max_lead_);
+               "Reference output: %" PRIu32 " partial writes, %" PRIu32 " zero writes, %" PRIu32
+               " throttled writes, max %" PRIu32 " bytes ahead",
+               this->partial_writes_, this->zero_writes_, this->throttled_writes_, this->max_lead_);
       this->report_pending_ = false;
-      this->partial_writes_ = this->zero_writes_ = this->max_lead_ = 0;
+      this->partial_writes_ = this->zero_writes_ = this->throttled_writes_ = this->max_lead_ = 0;
     }
   }
   if (auto lost = this->lost_.exchange(0)) {
@@ -108,7 +149,7 @@ void LoopbackSpeaker::loop() {
   }
 }
 
-void LoopbackSpeaker::microphone_task_(void *arg) {
+void LoopbackSpeaker::microphone_task(void *arg) {
   auto *self = static_cast<LoopbackSpeaker *>(arg);
   int16_t mono[MAX_BLOCK_FRAMES];
   int64_t start = esp_timer_get_time() - CALLBACK_MARGIN_US;
@@ -139,7 +180,7 @@ void LoopbackSpeaker::render_(int16_t *mono, int64_t start_us) {
       break;
     const int first = std::max<int64_t>(0, begin);
     const int last = std::min<int64_t>(count, end);
-    if (first < last && this->audible_.load()) {
+    if (first < last && event.audible) {
       const uint32_t stride = event.channels * event.width;
       uint32_t offset = event.offset + (first - begin) * stride;
       LockGuard lock(this->mutex_);
@@ -167,3 +208,5 @@ void LoopbackSpeaker::render_(int16_t *mono, int64_t start_us) {
 }
 
 }  // namespace esphome::loopback
+
+#endif  // USE_ESP32

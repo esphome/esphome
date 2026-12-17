@@ -153,7 +153,12 @@ class WakeWordModel final : public StreamingModel {
 
 #ifdef USE_MICRO_WAKE_WORD_PLAYBACK
   void restart_playback_stream() {
-    this->unload_model();
+    // Clear the streaming state in place. Unloading would free and reallocate the arenas at
+    // every pause in playback.
+    if (this->interpreter_ != nullptr && this->interpreter_->Reset() != kTfLiteOk)
+      this->unload_model();
+    for (auto &prob : this->recent_streaming_probabilities_)
+      prob = 0;
     this->current_stride_step_ = 0;
     this->unprocessed_probability_status_ = false;
   }

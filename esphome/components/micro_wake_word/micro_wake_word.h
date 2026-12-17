@@ -19,6 +19,8 @@
 
 #include <freertos/event_groups.h>
 
+#include <atomic>
+
 #include <frontend.h>
 #include <frontend_util.h>
 
@@ -190,6 +192,13 @@ class MicroWakeWord final : public Component
   bool ignoring_playback_{};
   bool playback_above_{};
   bool playback_failed_{};
+  // Whether the reference has caught up with the microphone, so a target detection can be decided.
+  bool playback_current_{};
+  bool holding_detection_{};
+  uint32_t hold_since_ms_{};
+  // End of the newest reference block received, queued or skipped as silence.
+  std::atomic<uint32_t> playback_received_ms_{};
+  std::atomic<uint32_t> playback_dropped_{};
 #endif
 
   static void inference_task(void *params);
@@ -216,8 +225,8 @@ class MicroWakeWord final : public Component
   /// @param features_buffer (int8_t *) Buffer to store the generated feature, valid only when the return value is true
   /// @param processed_samples (size_t *) Set to the number of samples consumed from the input buffer
   /// @return True if a new feature was generated; false if more samples are required
-  static bool generate_features_(FrontendState &frontend, const int16_t *audio_buffer, size_t samples_available,
-                                 int8_t features_buffer[PREPROCESSOR_FEATURE_SIZE], size_t *processed_samples);
+  bool generate_features_(FrontendState &frontend, const int16_t *audio_buffer, size_t samples_available,
+                          int8_t features_buffer[PREPROCESSOR_FEATURE_SIZE], size_t *processed_samples);
 
   /// @brief Processes any new probabilities for each model. If any wake word is detected, it will send a DetectionEvent
   /// to the detection_queue_.

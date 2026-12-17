@@ -53,12 +53,17 @@ CONFIG_SCHEMA = cv.All(
 )
 
 
+def _fixed(value):
+    # An output such as a passthrough resampler sets its width at runtime: nothing to check.
+    return value if isinstance(value, int) else cv.UNDEFINED
+
+
 def _validate_output(config):
     return audio.final_validate_audio_schema(
         "loopback",
         audio_device=CONF_OUTPUT_SPEAKER,
-        bits_per_sample=config.get(CONF_BITS_PER_SAMPLE),
-        channels=config.get(CONF_NUM_CHANNELS),
+        bits_per_sample=_fixed(config.get(CONF_BITS_PER_SAMPLE)),
+        channels=_fixed(config.get(CONF_NUM_CHANNELS)),
         sample_rate=config[CONF_SAMPLE_RATE],
     )(config)
 

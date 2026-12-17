@@ -1,8 +1,12 @@
 #pragma once
 
+#ifdef USE_ESP32
+
 #include "esphome/components/microphone/microphone.h"
 #include "esphome/components/speaker/speaker.h"
 #include "esphome/core/component.h"
+
+#include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>
 
 namespace esphome::loopback {
@@ -15,7 +19,9 @@ class LoopbackMicrophone : public microphone::Microphone {
     this->state_ = microphone::STATE_RUNNING;
   }
   void stop() override {
-    if (this->listeners_ && --this->listeners_ == 0)
+    if (this->listeners_ == 0)
+      return;
+    if (--this->listeners_ == 0)
       this->state_ = microphone::STATE_STOPPED;
   }
   void publish(int16_t *data, size_t frames, int64_t time) {
@@ -55,11 +61,16 @@ class LoopbackSpeaker : public Component, public speaker::Speaker {
     uint32_t frames;
     uint8_t width;
     uint8_t channels;
+    // Mute and volume when the frames played, so a later change does not apply to them.
+    bool audible;
   };
-  static void microphone_task_(void *arg);
+  static void microphone_task(void *arg);
   void render_(int16_t *mono, int64_t start_us);
   void on_played_(uint32_t frames, int64_t end_us);
   void sync_stream_();
+  void release_reference_();
+  /// Copies data into the history before the output sees it. Returns how many bytes may be played.
+  size_t stage_(const uint8_t *data, size_t length);
   static constexpr uint32_t RING_SIZE = 131072;
   speaker::Speaker *output_;
   LoopbackMicrophone *mic_;
@@ -80,6 +91,9 @@ class LoopbackSpeaker : public Component, public speaker::Speaker {
   uint32_t last_write_ms_{};
   bool report_pending_{};
   uint32_t max_lead_{};
+  uint32_t throttled_writes_{};
 };
 
 }  // namespace esphome::loopback
+
+#endif  // USE_ESP32
