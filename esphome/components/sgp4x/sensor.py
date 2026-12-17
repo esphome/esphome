@@ -142,4 +142,8 @@ async def to_code(config: ConfigType) -> None:
                     cfg[CONF_GAIN_FACTOR],
                 )
             )
-    cg.add_library("sensirion/Sensirion Gas Index Algorithm", "3.2.3")
+    cg.add_library(
+        "Sensirion Gas Index Algorithm",
+        None,
+        "https://github.com/Sensirion/arduino-gas-index-algorithm.git#3.2.3",
+    )
