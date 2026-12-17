@@ -1,0 +1,3 @@
+substitutions:
+  name: shtpr
+<<: !include sht-common.yaml

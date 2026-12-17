@@ -102,3 +102,132 @@ mode. Both builds should close the stalled stream at about 20 s and close the st
   builds (flash A, 4 multi runs, flash B, repeat) before calling a rate difference.
 - Log text check for refactors: collect every `[web_server*]` line from all captures, mask timestamps, source line
   numbers and digits, `sort -u`, and diff the two builds' sets.
+
+## ESPAsyncWebServer / AsyncTCP bump A/B (#22682)
+
+Scripts: `scripts/web_server/async_bump/` (README there). ESP32 never uses ESPAsyncWebServer: `web_server_base` loads
+`web_server_idf` for every ESP32 build, Arduino included, so only ESP8266, RP2040/RP2350 and LibreTiny need a run.
+Per board: page loads, a 180 s SSE client, REST control, `/update` OTA with the build's own image, restart button,
+then the captive portal hammer (`scripts/wifisave_hammer.sh`, `bogus_saves: "5"`) on one board per family.
+- Library check: ESP8266 builds use the native toolchain; the library copies sit in
+  `.esphome/pio_components/arduino8266/<hash>/esp32async/*/library.json`, not in `.piolibdeps`.
+- Restart button over REST on LibreTiny: the HTTP reply is often lost (curl 000 after 5 to 10 s) although the board
+  restarts, on dev too. Not a regression signal.
+- LibreTiny AsyncTCP 3.5.0 does not build with `framework: loglevel: debug` (or more verbose): `AsyncTCP.cpp:332` logs
+  `xPortGetCoreID()`, undeclared on LibreTiny; `log_d` is empty at the default level, so normal builds pass. Any
+  library bump for LibreTiny needs one build with the framework loglevel at debug.
+- SSE rates on a board with a weak radio (a CB3S, say) are unreliable; decide SSE questions on a board with a good
+  link and the same SDK.
+- `/events` churn (`rp2_web_ble/churn.sh`) faults `AsyncEventSource::send` in `AsyncClient::connected()` from
+  `deferrable_send_state` on the Pico W and the W5500-EVB-Pico; 3.12.1 and the RPAsyncTCP fork do not fix it.
+- Stalled-reader runs need about 150 s: the client's receive window can take about 60 s to close, so a 60 s stall run
+  ends before the 20 s device timeout even starts.
+
+## JSON output A/B and the stack smoke (#22699, #22695)
+
+- `scripts/web_server/json_ab.py HOST OUT` records every JSON document web_server builds: the `/events` ping, sorting
+  groups and listing entries, `GET /<domain>/<name>` with and without `?detail=all`, and the state events of 9
+  commands sent after resetting each entity to a known state. Live values are masked and keys sorted, so a `diff`
+  between builds (after replacing the device names) must be empty; it exits 1 on any document that does not parse.
+  Entities: `scripts/web_server/json-ab-entities.yaml` (13 entities in 12 domains; add a `web_server: sorting_groups:`
+  entry with id `grp_a`), plus a template sensor named `Fast counter`. Run it on a fresh boot of each build, so run 1
+  of every build starts from the same states.
+- The JSON arena (`USE_JSON_ARENA`) is used only by `web_server/event_source.cpp`; REST documents never use it, so
+  they are a control within each run.
+- `sse_listing.py` also reads responses that are not chunked (ESPAsyncWebServer on RP2 and LibreTiny before #22695
+  sends raw SSE). On a dev RP2 build the listing is already per session, so the check only separates builds on
+  ESP-IDF.
+- Smoke after a change that only merges dev: greeting order, log text comparison and two churn rounds per build. Dev on
+  the BK7238 locked the main loop in the first churn round and then aborted in `operator new` from
+  `AsyncWebServerResponse::addHeader` (a build with the LibreTiny abort handler reboots instead of hanging).
+
+## /events churn with observers, REST and HTTPS 501
+
+`scripts/web_server/churnmix/` (`s3.yaml` per board file on `common.yaml`; `commonlite.yaml` drops the 20 ms sensor
+for slow boards): `churnmix.py HOST --cycles 400 --json OUT` keeps 2 observers on `/events` for the whole run, sends
+REST every 250 ms (GET sensor, GET switch, POST toggle, the page), then runs 4 workers through 7 close patterns (read
+to the first state, RST mid stream, RST or close right after the request, half a request line, full 2 KB receive
+buffer then RST, read 1 to 3 s), a settle phase, the final relay state against each observer, and 4 fresh clients. The
+`Counter` sensor counts up every 100 ms, so skipped (coalesced) and repeated values show; `--no-rest --no-post
+--cycles 0 --observers 1 --base 60` is a quiet single client rate run. `fin_first` failure reasons are in the JSON
+(`eof_nohead` means the device closed with no HTTP head). `summ.py NAME...` summarises `cm-NAME-1.json`,
+`cm-NAME-2.json` and `q-NAME.json`. Ends `RESULT PASS` or `RESULT CHECK` with the reasons.
+- Run one board at a time: parallel churn on two boards gives observer reconnects and half the events on both.
+- Repeated values are by design: `process_deferred_queue_()` builds the queued event from the current state, then the
+  new event goes out too. Coalescing on ESP8266 and RP2 comes from writing only after the last send is acked.
+- HTTPS: `web_server` with HTTPS is refused at validation. `ext/components/https_test` (used by `s3https.yaml`) is a
+  bench copy that patches `web_server_idf.require_plain_http` for `web_server` and sets port 443 and the certificate in
+  its constructor (calling `init()` in `setup()` is too late once `web_server` started the server on port 80). It
+  includes `certs.h`: run `scripts/https_idf/make_certs.sh` and copy its `ext/httpstest/certs.h` next to
+  `https_test.hpp`. `httpscheck.sh HOST [ROUNDS]` expects 501 on `/events` and 200 on REST and the page.
+- Findings: #22695 on the Pico 2 W closed about 40 % of the waiting churn clients with no response (the head was not
+  queued in `StreamHandoffResponse::_respond`). Dev locks the BK7238 main loop after about 150 s of churn and takes the
+  free heap of an ESP8266 down to 6 kB.
+
+## /events idle-then-write (esphome#22695)
+
+`scripts/web_server/churnmix/idlewrite.py HOST --idles 30,60,120 --reps 3 [--streams 6] [--busy 3]`: K raw streams, a
+burst (relay toggles, or `--busy S` turns on a `Busy` switch that gates a 20 ms sensor), an idle, a toggle and a second
+toggle 5 s later; a trial passes when the stream stays open and gets both events. It needs a quiet stream: the stock 10
+s ping keeps it under the 20 s ACK timeout, so the builds patch `set_interval(10000` in web_server.cpp to a
+`WS_TEST_PING_MS` define (`idle2-common.yaml` sets it to 4294967295UL, SCHEDULER_DONT_RUN, so no ping lands in an idle
+window, and adds the busy sensor) with `web_server: log: false`. On a LibreTiny board the race before the fix closed 1
+stream in 183 trials (`Closing stuck stream after 32064 ms without an ACK`), only with the busy burst; the fix closed
+none in 147.
+
+## Multi-session state fan-out (esphome#23533)
+
+`scripts/web_server/sse_multi/` checks that every `/events` session gets the same state events: the same bytes, the
+same order per entity, and the listing first.
+- `sse_multi.py HOST SECONDS --out PREFIX [--sessions N] [--stall IDX:FROM:TO --stall-expect resume|close --rcvbuf
+  IDX:2048] [--late-joins K]`: raw TCP readers, every event timestamped into PREFIX-sN.jsonl plus the raw body. The
+  summary has per-session counts, gaps, repeats and backwards steps per counter entity, `listing_first`, a cross-session
+  byte compare over the common value range, the stall window rates and how the stalled session ended. A session (a resumed
+  stalled one too) where any counter entity's last state is more than `--max-silence` (5) s before its end fails. `cmp_builds.py A B` byte-compares the same
+  (entity, counter) between two builds' runs. Every listed counter entity must get a state in each full session.
+  A counter entity's state that is not a counter (a corrupted value) fails. Byte compares are counted per entity: an
+  entity with none fails when its value ranges in the healthy sessions do not overlap at all (each with at least 3
+  values), and only prints a WARN otherwise, since coalescing can drop every shared value of a slow entity. A healthy
+  session whose rate during a stall is under `--min-during-ratio` (0.25) of its rate before fails; under 1 event/s
+  before, the check is skipped with a WARN. `--expect-counters N` fails a full session that sees fewer than N counter
+  entities; `runall.sh` passes 8 (env `COUNTERS` overrides it).
+- `sse-common.yaml`: 6 counter sensors at 200 to 500 ms, a `Mid` 646 B JSON (over the 512 B ESP8266 stack buffer) and
+  a `Big` 1446 B one (over 1024 B elsewhere), and a heap, loop stack and allocation probe every 2 s (`alloc_hook.cpp`).
+  `sse8266.yaml` wraps malloc, calloc and realloc at link time; `ssec2.yaml` (ESP32-C2) uses `CONFIG_HEAP_USE_HOOKS`.
+- `run.sh NAME YAML PORT LABEL` uploads, captures and runs `runall.sh LABEL HOST`: idle, 1 session, 3 sessions for
+  5 minutes (heap phases, printed by `probe_phases.py`), 2 x 60 s, late joins, a 15 s stall (catches up) and a 45 s
+  stall (closed after about 20 s with `Closing stuck stream`).
+- Facts: an ESP8266 delivers only 4 to 7 of about 21 events/s per session at any session count on dev and the PR
+  alike (it writes only after the last send is acknowledged and the queue coalesces per entity); the C2 delivers all of
+  them except across Wi-Fi stalls. With churn plus stalled clients the C2 runs out of heap (largest block 1.5 kB, "No
+  memory for a 2048 byte chunk") and REST calls fail until the load stops, so stop the load before the final REST
+  checks.
+
+## REST all-domain A/B (esphome#23538, #23540, #23535)
+
+`scripts/web_server/rest_ab/`: `ents.yaml` is a package with one template entity per REST domain (sensor,
+binary_sensor, text_sensor, switch, three buttons, fan, RGBWW and RGBW lights with effects, cover with tilt, valve,
+number, select, text, date, time, datetime, climate, lock with open, alarm panel with a code, an event fired by two
+buttons, water_heater) plus two `... dbg` text sensors that publish each light's `remote_values` as `%.6f` floats, so
+the 0-255 parsing reads back exactly. `example-esp8266.yaml` (web_server v2) and `example-esp32-idf.yaml` (v3, adds
+an `update` with an unreachable source) include it, one `name:` per build.
+
+- `rest_ab.py HOST OUT.jsonl [--no-update] [--sse-out SSE.txt]`: a reset phase, the root page hash, GET, `?detail=all`
+  and `?detail=state` for every entity, about 35 error cases (unknown domain or entity, POST to GET-only domains, bad
+  actions, PUT and DELETE), GET with an action segment, about 150 POST actions each followed by a state GET (lights
+  also read the dbg sensors), event GET before and after firing, then the `/events` listing count. An `/events` stream
+  stays open during the actions (raw socket: http.client's `read1` breaks after a socket timeout) and its state and log
+  events go to SSE.txt. About 2 minutes on ESP-IDF and 6 on the ESP8266.
+- `flashrun.sh NAME YAML PORT [rest_ab args]`: upload, read the address from the boot capture, run rest_ab twice.
+  `rest_cmp.py A.jsonl B.jsonl [NAME_A NAME_B]` prints a domain by category table and every differing row;
+  `cmpall.sh A B` compares both runs plus the sorted SSE extract (`ssenorm.sh`).
+- Compare run 1 with run 1 (fresh boot after flashing) and run 2 with run 2: the lights keep colour and white values
+  that the reset phase does not touch, so run 1 and run 2 of the same build differ in the dbg rows.
+- ESP-IDF closes an unknown URL without a response (`code -1` rows), on dev too. On dev, GET `/event/<name>` is 404,
+  GET `/switch/<name>/toggle` (an action on GET) is 404 and does nothing, and `oscillation=true` on a fan is 404.
+- The SSE compare drops the periodic sensor, preferences, slow component and Wi-Fi lines and removes duplicates: the
+  Strobe effect logs one "out of range" line per step, so that count follows request latency, not the build.
+- The ESP8266 (AsyncTCP) drops about one request in 400 and once sent only 5 of 25 listing entries in 8 s; a dropped
+  POST shows up as a chain of differing state rows, so rerun that build before calling it.
+- Results: #23538 and #23540 answered every request byte for byte like dev on an ESP8266 and an ESP32-S3 on ESP-IDF,
+  except GET `/event/<name>`, which returns the same JSON as the `/events` state on both PRs; #23535 matched dev.

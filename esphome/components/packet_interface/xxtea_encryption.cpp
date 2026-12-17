@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstring>
 #include "esphome/components/xxtea/xxtea.h"
+#include "esphome/core/hal.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 
@@ -12,8 +13,9 @@ ESPHOME_LOG_TAG(TAG, "packet_interface.xxtea");
 
 static constexpr uint32_t PREF_HASH = fnv1a_hash("packet_interface.xxtea");
 // Different for each mode, so devices set up differently drop each other's packets
-static constexpr uint8_t CHECK_BYTES[3] = {0x58, 0x54, 0x45};
-static constexpr uint8_t ROLLING_CHECK_BYTES[3] = {0x58, 0x54, 0x52};
+static constexpr uint8_t CHECK_BYTES[3] PROGMEM = {0x58, 0x54, 0x45};
+static constexpr uint8_t ROLLING_CHECK_BYTES[3] PROGMEM = {0x58, 0x54, 0x52};
+static_assert(sizeof(CHECK_BYTES) == sizeof(ROLLING_CHECK_BYTES), "the receive check reads either table");
 // XXTEA needs at least two words
 static constexpr size_t MIN_LENGTH = 8;
 static constexpr size_t MAX_PADDING = 4;
@@ -62,7 +64,7 @@ void XxteaEncryption::dump_config() {
 void XxteaEncryption::next_boot_() {
   this->boot_++;
   this->counter_ = 0;
-  if (!this->pref_.save(&this->boot_) || !global_preferences->sync()) {
+  if (!this->pref_.save(&this->boot_) || !this->pref_.sync()) {
     ESP_LOGW(TAG, "%s: Could not save the boot number, so a restart could reuse it", this->name_);
   }
 }
@@ -92,11 +94,11 @@ bool XxteaEncryption::send_(const PacketBuffer &data, const PacketMetaData &meta
     put_le32(check - ROLLING_SIZE, this->boot_);
     put_le32(check - ROLLING_SIZE + 4, this->counter_);
     put_le32(check - ROLLING_SIZE + 8, this->echo_boot_);
-    memcpy(check, ROLLING_CHECK_BYTES, sizeof(ROLLING_CHECK_BYTES));
+    progmem_memcpy(check, ROLLING_CHECK_BYTES, sizeof(ROLLING_CHECK_BYTES));
     if (++this->counter_ == 0)
       this->next_boot_();
   } else {
-    memcpy(check, CHECK_BYTES, sizeof(CHECK_BYTES));
+    progmem_memcpy(check, CHECK_BYTES, sizeof(CHECK_BYTES));
   }
   check[CHECK_SIZE - 1] = padding;
   xxtea::encrypt(this->tx_buffer_, length / 4, this->key_.data());
@@ -124,9 +126,10 @@ void XxteaEncryption::receive_(const PacketBuffer &data, const PacketMetaData &m
   data.copy_to(buf, length);
   xxtea::decrypt(this->rx_buffer_, length / 4, this->key_.data());
   const uint8_t *check = buf + length - CHECK_SIZE;
-  const uint8_t *expected = this->rolling_code_ ? ROLLING_CHECK_BYTES : CHECK_BYTES;
+  uint8_t expected[sizeof(CHECK_BYTES)];
+  progmem_memcpy(expected, this->rolling_code_ ? ROLLING_CHECK_BYTES : CHECK_BYTES, sizeof(expected));
   size_t padding = check[CHECK_SIZE - 1];
-  if (memcmp(check, expected, sizeof(CHECK_BYTES)) != 0 || padding > MAX_PADDING || padding > length - trailer) {
+  if (memcmp(check, expected, sizeof(expected)) != 0 || padding > MAX_PADDING || padding > length - trailer) {
     ESP_LOGV(TAG, "%s: Packet failed authentication", this->name_);
     this->note_received_(false);
     return;

@@ -1,0 +1,11 @@
+substitutions:
+  open_duration: 20s
+  close_duration: 20s
+esphome:
+  name: ${name}
+esp8266:
+  board: d1_mini
+packages:
+  sim: !include sim.yaml
+  cover: !include cover-learn.yaml
+  getters: !include getters.yaml

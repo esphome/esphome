@@ -1,6 +1,7 @@
 import abc
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
+import functools
 import inspect
 import math
 import re
@@ -545,6 +546,117 @@ def extern_progmem_array(
     return MockObj(qualified_name, ".")
 
 
+class ExternTableDefinitionExpression(Expression):
+    __slots__ = ("name", "rhs", "constinit")
+
+    def __init__(self, name: str, rhs: Expression, constinit: bool) -> None:
+        self.name = name
+        self.rhs = rhs
+        self.constinit = constinit
+
+    def __str__(self) -> str:
+        prefix = "ESPHOME_FLASH_CONSTINIT " if self.constinit else ""
+        return f"{prefix}decltype({self.name}) {self.name} PROGMEM = {self.rhs}"
+
+
+def _check_static_pointers(args: Iterable[SafeExpType]) -> None:
+    # Lazy: esphome.cpp_types imports this module
+    from esphome.cpp_types import nullptr
+
+    for arg in args:
+        # A null pointer is a constant initializer too
+        if (
+            isinstance(arg, MockObj)
+            and arg is not nullptr
+            and not is_static_pointer(arg)
+        ):
+            raise EsphomeError(
+                f"'{arg}' must be created with cg.new_Pvariable so its address is known "
+                "at compile time"
+            )
+
+
+@functools.lru_cache(maxsize=16)
+def _lex_define_flags(flags: tuple[str, ...]) -> tuple[tuple[str, str], ...]:
+    """(name, value) of each -D flag; cached so a malformed flag warns once, not once per table."""
+    # Lazy: esphome.platformio imports codegen
+    from esphome.platformio.library import lex_build_flags
+
+    return tuple(
+        (name, value)
+        for flag in lex_build_flags(list(flags), "build_flags")
+        if flag.startswith("-D")
+        for name, _, value in (flag[2:].partition("="),)
+    )
+
+
+def _define_flags() -> tuple[tuple[str, str], ...]:
+    return _lex_define_flags(tuple(sorted(CORE.build_flags)))
+
+
+def defined_values() -> dict[str, set[str]]:
+    """Every value each define has so far, from add_define and from -D build flags."""
+    values: dict[str, set[str]] = {}
+    for define in CORE.defines:
+        values.setdefault(define.name, set()).add(str(define.value))
+    for name, value in _define_flags():
+        values.setdefault(name, set()).add(value)
+    return values
+
+
+def add_count_define(name: str, value: int, *, reason: str) -> None:
+    """``add_define(name, value)`` for a count codegen sizes, failing with ``reason`` if
+    ``name`` is already defined as anything else by add_define or a -D build flag."""
+    defined = {str(define.value) for define in CORE.defines if define.name == name}
+    defined.update(
+        flag_value for flag_name, flag_value in _define_flags() if flag_name == name
+    )
+    if others := sorted(defined - {str(value)}):
+        raise EsphomeError(
+            f"{name} is defined as {', '.join(others)} elsewhere, but codegen sizes it as "
+            f"{value}. Remove that define; {reason}."
+        )
+    add_define(name, value)
+
+
+def extern_progmem_table(
+    qualified_name: str,
+    items: Sequence[SafeExpType],
+    *,
+    count_define: str,
+    reason: str,
+    std_array: bool = False,
+) -> "MockObj":
+    """Define a PROGMEM table declared extern and sized by ``count_define``; see extern_progmem_array.
+
+    Sets ``count_define`` to ``len(items)`` with add_count_define and static_asserts it. Without
+    ``std_array`` the declaration is an unsized pointer array, given a nullptr when empty.
+    ``std_array`` is for ``extern const std::array<T, COUNT>``: the table is ESPHOME_FLASH_CONSTINIT
+    and goes after the user includes, so it follows the shared PROGMEM strings it may point to.
+    """
+    from esphome.cpp_types import nullptr
+
+    add_count_define(count_define, len(items), reason=reason)
+    rhs = ArrayInitializer(*items)
+    if std_array:
+        rhs = ArrayInitializer(rhs)
+    elif not items:
+        # Never read, but an unsized array needs an element
+        rhs = ArrayInitializer(nullptr)
+    add_to = add_global_after_includes if std_array else add_global
+    add_to(ExternTableDefinitionExpression(qualified_name, rhs, std_array))
+    # Also catches a count defined after the check above
+    add_to(
+        CallExpression(
+            RawExpression("static_assert"),
+            # Raw, not BinOpExpression, which would wrap the comparison in parentheses
+            RawExpression(f"{count_define} == {len(items)}"),
+            StringLiteral(f"{count_define} must match {qualified_name}"),
+        )
+    )
+    return MockObj(qualified_name, ".")
+
+
 def shared_progmem_array(
     name: str,
     type_: "MockObjClass",
@@ -564,12 +676,7 @@ def shared_progmem_array(
     arrays: dict[str, MockObj] = CORE.data.setdefault("shared_progmem_array", {})
     rhs = safe_exp(rhs)
     if not constexpr and isinstance(rhs, ArrayInitializer):
-        for arg in rhs.args:
-            if isinstance(arg, MockObj) and not is_static_pointer(arg):
-                raise EsphomeError(
-                    f"'{arg}' must be created with cg.new_Pvariable so its address is known "
-                    "at compile time"
-                )
+        _check_static_pointers(rhs.args)
     key = f"{type_} {rhs} {constexpr}"
     if share and (array := arrays.get(key)) is not None:
         return array
@@ -596,6 +703,89 @@ def shared_progmem_string(value: str) -> Expression:
     if CORE.is_esp8266:
         return shared_progmem_array("progmem_str", char, text)
     return text
+
+
+def register_indexed_string(
+    value: str,
+    table: dict[str, int],
+    max_count: int,
+    name: str,
+    *,
+    max_len: int | None = None,
+    overflow: Callable[[str], int] | None = None,
+) -> int:
+    """Return ``value``'s 1-based index in ``table``, adding it if new; 0 for an empty value.
+
+    A full table raises ``ValueError`` unless ``overflow`` handles it and returns the index to use.
+    """
+    if not value:
+        return 0
+    if max_len is not None and (byte_len := len(value.encode("utf-8"))) > max_len:
+        raise ValueError(
+            f"{name.replace('_', ' ').capitalize()} string too long ({byte_len} bytes, "
+            f"max {max_len}): '{value}'"
+        )
+    if (idx := table.get(value)) is not None:
+        return idx
+    idx = len(table) + 1
+    if idx > max_count:
+        if overflow is not None:
+            return overflow(value)
+        raise ValueError(
+            f"Too many unique {name} values (max {max_count}), got {idx}: '{value}'"
+        )
+    table[value] = idx
+    return idx
+
+
+def progmem_lookup_table(
+    table_var: str,
+    lookup_fn: str,
+    strings: dict[str, int],
+    *,
+    return_type: str = "const char *",
+    fallback: str | None = None,
+    progmem_strings: bool = False,
+) -> str:
+    """C++ for a PROGMEM table of ``strings`` by 1-based index and its ``lookup_fn(uint8_t)``.
+
+    ``progmem_strings`` puts each string in its own PROGMEM array, so the text is in flash on
+    ESP8266 too. Index 0 or past the end returns ``fallback`` (an empty string by default).
+    Any return type other than ``const char *`` is reached with a ``reinterpret_cast``.
+    """
+    if not strings:
+        return ""
+    texts = [s for s, _ in sorted(strings.items(), key=lambda x: x[1])]
+    count = len(texts)
+    lines: list[str] = []
+    if progmem_strings:
+        names = [f"{table_var}_STR_{i}" for i in range(count)]
+        lines.extend(
+            f"static const char {n}[] PROGMEM = {cpp_string_escape(s)};"
+            for n, s in zip(names, texts, strict=True)
+        )
+        entries = ", ".join(names)
+        if fallback is None:
+            # Callers may strncpy_P the result on ESP8266, so the empty string is PROGMEM too
+            fallback = f"{table_var}_EMPTY"
+            lines.append(f'static const char {fallback}[] PROGMEM = "";')
+    else:
+        entries = ", ".join(cpp_string_escape(s) for s in texts)
+    if fallback is None:
+        fallback = '""'
+    lines.append(f"static const char *const {table_var}[] PROGMEM = {{{entries}}};")
+    lines.append(f"{return_type}{lookup_fn}(uint8_t index) {{")
+    # A uint8_t index cannot pass a full 255-entry table
+    cond = "index == 0" if count >= 255 else f"index == 0 || index > {count}"
+    lines.append(f"  if ({cond}) return {fallback};")
+    read = f"progmem_read_ptr(&{table_var}[index - 1])"
+    if return_type == "const char *":
+        lines.append(f"  return {read};")
+    else:
+        lines.append(f"  return reinterpret_cast<{return_type}>(")
+        lines.append(f"    {read});")
+    lines.append("}")
+    return "\n".join(lines) + "\n"
 
 
 def _owned_static_name(owner: ID, suffix: str, type_: "MockObjClass") -> tuple[ID, str]:
@@ -824,6 +1014,7 @@ def Pvariable(id_: ID, rhs: SafeExpType, type_: "MockObj" = None) -> "MockObj":
         pointer_type = id_.type
         storage_name = _pstorage_name(actual_type, id_.id)
 
+        address = f"reinterpret_cast<{pointer_type} *>({storage_name})"
         # Declare aligned byte array for the object storage
         CORE.add_global(
             RawStatement(
@@ -837,22 +1028,26 @@ def Pvariable(id_: ID, rhs: SafeExpType, type_: "MockObj" = None) -> "MockObj":
                 f"static {pointer_type}",
                 "*const ",
                 id_,
-                MockObj(f"reinterpret_cast<{pointer_type} *>({storage_name})"),
+                MockObj(address),
             )
         )
         placement_new = CallExpression(f"new({id_.id}) {actual_type}", *call_expr.args)
         CORE.add(ExpressionStatement(placement_new))
         CORE.data.setdefault(_STATIC_POINTER_IDS, set()).add(id_.id)
+        CORE.data.setdefault(_STATIC_POINTER_ADDRESSES, {})[id_.id] = address
     else:
         decl = VariableDeclarationExpression(id_.type, "*", id_, static=True)
         CORE.add_global(decl)
         CORE.add(AssignmentExpression(None, None, id_, rhs))
+        if (address := static_pointer_address(rhs)) is not None:
+            CORE.data[_STATIC_POINTER_ADDRESSES][id_.id] = address
 
     CORE.register_variable(id_, obj)
     return obj
 
 
 _STATIC_POINTER_IDS = "static_pointer_ids"
+_STATIC_POINTER_ADDRESSES = "static_pointer_addresses"
 
 
 def is_static_pointer(obj: SafeExpType) -> bool:
@@ -864,6 +1059,20 @@ def is_static_pointer(obj: SafeExpType) -> bool:
     return isinstance(obj, MockObj) and str(obj.base) in CORE.data.get(
         _STATIC_POINTER_IDS, ()
     )
+
+
+def static_pointer_address(obj: SafeExpType) -> str | None:
+    """Constant address expression of a static Pvariable or an alias of one, else None."""
+    if not isinstance(obj, MockObj):
+        return None
+    return CORE.data.get(_STATIC_POINTER_ADDRESSES, {}).get(str(obj.base))
+
+
+def require_static_address(var: SafeExpType, what: str) -> str:
+    """``static_pointer_address`` of ``var``; ``what`` ends the error raised when it has none."""
+    if (address := static_pointer_address(var)) is None:
+        raise EsphomeError(f"{var} must be created with cg.new_Pvariable {what}")
+    return address
 
 
 def new_Pvariable(id_: ID, *args: SafeExpType) -> "MockObj":
@@ -883,6 +1092,28 @@ def new_Pvariable(id_: ID, *args: SafeExpType) -> "MockObj":
     return Pvariable(id_, rhs)
 
 
+def declare_static_function(
+    name: str,
+    return_type: SafeExpType,
+    parameters: TemplateArgsType,
+) -> Callable[[list[str | Statement]], RawExpression]:
+    """Declare ``static <return_type> <name>(parameters)`` now; return the function that emits the body later.
+
+    The body goes after the user includes, where every id is in scope.
+    """
+    signature = (
+        f"static {safe_exp(return_type)} {name}({ParameterListExpression(*parameters)})"
+    )
+    add_global(RawStatement(f"{signature};"))
+
+    def define(body: list[str | Statement]) -> RawExpression:
+        lines = indent("\n".join(map(str, body)))
+        add_global_after_includes(RawStatement(f"{signature} {{\n{lines}\n}}"))
+        return RawExpression(name)
+
+    return define
+
+
 def static_function(
     name: str,
     return_type: SafeExpType,
@@ -891,19 +1122,8 @@ def static_function(
 ) -> RawExpression:
     """Emit ``static <return_type> <name>(parameters) { body }`` at global scope and return an
     expression naming it, for use as a template argument or a function pointer.
-
-    The declaration goes with the other globals, so a template argument can name the function
-    at once; the body goes after the user includes, where every id and everything those
-    headers declare is in scope.
     """
-    signature = (
-        f"static {safe_exp(return_type)} {name}({ParameterListExpression(*parameters)})"
-    )
-    add_global(RawStatement(f"{signature};"))
-    add_global_after_includes(
-        RawStatement(f"{signature} {{\n{indent(chr(10).join(map(str, body)))}\n}}")
-    )
-    return RawExpression(name)
+    return declare_static_function(name, return_type, parameters)(body)
 
 
 @dataclass
@@ -1522,7 +1742,7 @@ def call_lambda(lamb: LambdaExpression) -> Expression:
     """
     Given a lambda, either reduce to a simple expression or call it, possibly with parameters
     from the surrounding context.
-    This is for use only with value-returning lambdas, used in places where the value of a lambda call is needed.
+    This is for use where the lambda call is used as an expression (a value, or a void call).
     Use only where the surrounding scope declares the lambda's parameters with the same types.
     :param lamb: The LambdaExpression to call or reduce
     :return: An Expression representing the result of calling the lambda or reducing it to a simple expression
@@ -1530,15 +1750,17 @@ def call_lambda(lamb: LambdaExpression) -> Expression:
     # Developer error if this is called with a lambda that doesn't have a return type
     assert lamb.return_type is not None, "Lambda must have a return type to be called"
     expr = lamb.content.strip()
-    # A lone `return <expr>;` reduces to the expression; anything longer is called as is.
-    # A braced return such as `return {};` needs the lambda's return type, so it is called.
+    # A lone `return <expr>;` reduces to the expression; a longer body, a braced (`return {};`)
+    # or a bare (`return;`) return is called.
+    body = expr[6:-1].strip()
     if (
         re.match(r"^return\b", expr)
         and expr.endswith(";")
         and expr.count(";") == 1
-        and not expr[6:].lstrip().startswith("{")
+        and body
+        and not body.startswith("{")
     ):
-        expr = RawExpression(expr[6:-1].strip())
+        expr = RawExpression(body)
         # Don't cast if the return type is a class
         if isinstance(lamb.return_type, MockObjClass):
             return expr

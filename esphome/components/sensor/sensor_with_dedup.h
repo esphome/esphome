@@ -15,6 +15,11 @@ namespace esphome::sensor {
  public: \
   void set_##name##_sensor(sensor::Sensor *sensor) { this->name##_sensor_.set_sensor(sensor); }
 
+/// SUB_SENSOR_INDEXED for a SensorWithDedup field.
+#define SUB_SENSOR_INDEXED_WITH_DEDUP(name, array, field) \
+ public: \
+  void set_##name##_sensor(uint8_t idx, sensor::Sensor *sensor) { this->array[idx].field.set_sensor(sensor); }
+
 #define LOG_SENSOR_WITH_DEDUP(prefix, type, s) LOG_SENSOR(prefix, type, (s).get_sensor())
 
 /// A sensor pointer that may be null plus the last value it published, stored inline.

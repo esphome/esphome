@@ -500,10 +500,9 @@ void BedJetHub::dump_config() {
                 "  ble_client.conn_id: %d",
                 this->get_name(), this->parent()->app_id, this->parent()->get_conn_id());
   LOG_UPDATE_INTERVAL(this);
-  ESP_LOGCONFIG(TAG, "  Child components (%d):", this->children_.size());
-  for (auto *child : this->children_) {
-    ESP_LOGCONFIG(TAG, "    - %s", child->describe().c_str());
-  }
+  ESP_LOGCONFIG(TAG, "  Child components: %u", static_cast<unsigned>(this->children_.size()));
+  for (auto *child : this->children_)
+    child->dump_child_config();
 }
 
 void BedJetHub::dispatch_state_(bool is_ready) {
@@ -545,11 +544,6 @@ void BedJetHub::dispatch_status_() {
       this->parent()->set_enabled(true);
     }
   }
-}
-
-void BedJetHub::register_child(BedJetClient *obj) {
-  this->children_.push_back(obj);
-  obj->set_parent(this);
 }
 
 }  // namespace esphome::bedjet

@@ -30,12 +30,11 @@ def _validate_factory_default_address(config: ConfigType) -> ConfigType:
     return config
 
 
-def _final_validate(config: ConfigType) -> ConfigType:
+def _final_validate(config: ConfigType) -> None:
     if CONF_FACTORY_RESET in config:
         fv.id_declaration_match_schema(_validate_factory_default_address)(
             config[CONF_TFLUNA_ID]
         )
-    return config
 
 
 FINAL_VALIDATE_SCHEMA = _final_validate
@@ -44,5 +43,5 @@ FINAL_VALIDATE_SCHEMA = _final_validate
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_TFLUNA_ID])
     buttons = button.sub_buttons(config, parent=hub)
-    await buttons(CONF_FACTORY_RESET, hub.set_reset_button, apply="factory_reset()")
-    await buttons(CONF_RESTART, hub.set_restart_button, apply="restart()")
+    await buttons(CONF_FACTORY_RESET, apply="factory_reset()")
+    await buttons(CONF_RESTART, apply="restart()")
