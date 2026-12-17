@@ -676,6 +676,7 @@ TEST(SX126xDiagnostics, BlockingRejectionsExplainWhyNoPacketWasSent) {
   hw.irq = IRQ_RX_DONE;
   output =
       capture_radio_logs([&]() { EXPECT_EQ(hw.radio.transmit_packet(hw.packet), SX126xError::SX126X_ERROR_BUSY); });
+  EXPECT_NE(output.find("[D][sx126x"), std::string::npos);
   EXPECT_NE(output.find("Packet send failed: radio busy"), std::string::npos);
   EXPECT_EQ(hw.irq, IRQ_RX_DONE);
   EXPECT_EQ(hw.sends, 0u);
@@ -685,6 +686,7 @@ TEST(SX126xDiagnostics, BlockingRejectionsExplainWhyNoPacketWasSent) {
   hw.fail_at = 1;
   output = capture_radio_logs(
       [&]() { EXPECT_EQ(hw.radio.transmit_packet(hw.packet), SX126xError::SX126X_ERROR_BUSY_TIMEOUT); });
+  EXPECT_NE(output.find("[W][sx126x"), std::string::npos);
   EXPECT_NE(output.find("Packet send failed: bus timeout"), std::string::npos);
   EXPECT_EQ(hw.sends, 0u);
 }

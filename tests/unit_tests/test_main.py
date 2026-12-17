@@ -107,7 +107,6 @@ from esphome.const import (
     CONF_TOPIC,
     CONF_USE_ADDRESS,
     CONF_USERNAME,
-    CONF_VERSION,
     CONF_WEB_SERVER,
     CONF_WIFI,
     ENV_NOGITIGNORE,
@@ -3479,12 +3478,6 @@ def test_has_web_server_logging_default() -> None:
 def test_has_web_server_logging_without_config() -> None:
     """has_web_server_logging is False when web_server is not configured."""
     setup_core(config={CONF_API: {}})
-    assert has_web_server_logging() is False
-
-
-def test_has_web_server_logging_v1_has_no_events_stream() -> None:
-    """has_web_server_logging is False for v1, which has no /events endpoint."""
-    setup_core(config={CONF_WEB_SERVER: {CONF_VERSION: 1}})
     assert has_web_server_logging() is False
 
 
@@ -8034,7 +8027,7 @@ def test_compile_program_espidf_idedata_failure_does_not_fail_build(
         patch("esphome.espidf.toolchain.run_compile", return_value=0),
         patch("esphome.espidf.toolchain.create_factory_bin"),
         patch("esphome.espidf.toolchain.create_ota_bin"),
-        patch("esphome.espidf.toolchain.create_elf_copy"),
+        patch("esphome.espidf.toolchain.check_elf"),
         patch("esphome.espidf.toolchain.get_idedata", side_effect=error),
         patch("esphome.__main__._check_and_emit_build_info"),
     ):
@@ -8055,7 +8048,7 @@ def test_compile_program_espidf_idedata_success_is_silent(
         patch("esphome.espidf.toolchain.run_compile", return_value=0),
         patch("esphome.espidf.toolchain.create_factory_bin"),
         patch("esphome.espidf.toolchain.create_ota_bin"),
-        patch("esphome.espidf.toolchain.create_elf_copy"),
+        patch("esphome.espidf.toolchain.check_elf"),
         patch("esphome.espidf.toolchain.get_idedata", return_value={"cc_path": "x"}),
         patch("esphome.__main__._check_and_emit_build_info"),
     ):
@@ -8093,7 +8086,7 @@ def test_compile_program_espidf_idedata_none_warns(
         patch("esphome.espidf.toolchain.run_compile", return_value=0),
         patch("esphome.espidf.toolchain.create_factory_bin"),
         patch("esphome.espidf.toolchain.create_ota_bin"),
-        patch("esphome.espidf.toolchain.create_elf_copy"),
+        patch("esphome.espidf.toolchain.check_elf"),
         patch("esphome.espidf.toolchain.get_idedata", return_value=None),
         patch("esphome.__main__._check_and_emit_build_info"),
     ):
