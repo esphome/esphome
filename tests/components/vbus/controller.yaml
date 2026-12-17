@@ -7,7 +7,7 @@ vbus:
         id: solar_controller
         model: deltasol_cs_plus
         on_snapshot:
-          - lambda: ESP_LOGI("snapshot", "%u", id(solar_controller).completed_scans());
+          - lambda: ESP_LOGI("snapshot", "%" PRIu32, id(solar_controller).completed_scans());
 button:
   - platform: template
     name: Refresh Controller

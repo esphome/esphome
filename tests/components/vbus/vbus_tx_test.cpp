@@ -259,6 +259,38 @@ TEST_F(VBusTransmitTest, RequestErrorsReachOnlyTheirOwnHandlerOnce) {
                                               "second:reply_timeout", "first:stopped"}));
 }
 
+#ifdef USE_LOGGER
+TEST_F(VBusTransmitTest, ReportsMissingRepliesOnceWithoutAnErrorHandler) {
+  VBusLogCapture logs;
+  ASSERT_TRUE(this->bus_.request_datagram(0x0300, 2, 0));
+  this->feed_(wire_datagram());
+  this->advance_(500);
+  EXPECT_EQ(logs.count("reply_timeout"), 1u);
+
+  this->acquire_();
+  ASSERT_TRUE(this->tx_.send_datagram(this->grant_id_, 0x0300, 3, 0));
+  this->feed_(wire_datagram(0x0100, 0x2211, 0x0010));
+  EXPECT_EQ(logs.count("bus_lost"), 1u);
+
+  this->acquire_();
+  ASSERT_TRUE(this->tx_.send_datagram(this->grant_id_, 0x0300, 4, 0));
+  this->tx_.on_shutdown();
+  EXPECT_EQ(logs.count("No reply"), 2u);
+  EXPECT_EQ(logs.count("Missed bus release"), 0u);
+}
+
+TEST_F(VBusTransmitTest, WarnsWhenTheUartBlocksAutomaticRelease) {
+  VBusLogCapture logs;
+  this->acquire_();
+  this->uart_.room = 15;
+  this->advance_(500);
+  this->uart_.room = 16;
+  this->cycle_();
+  EXPECT_EQ(logs.count("Missed bus release deadline"), 1u);
+  EXPECT_TRUE(this->uart_.writes.empty());
+}
+#endif
+
 TEST_F(VBusTransmitTest, ShutdownPreservesPendingError) {
   static unsigned reports;
   reports = 0;
@@ -1867,6 +1899,9 @@ TEST_F(VBusPollingTest, SuspensionBeforeGrantCancelsUnsentWritesAndRejectsNewWor
 }
 
 TEST_F(VBusPollingTest, SuspensionCancelsActiveReadAndIgnoresItsLateReply) {
+#ifdef USE_LOGGER
+  VBusLogCapture logs;
+#endif
   this->grant_();
   const uint32_t old_grant = this->grant_id_;
   this->bus_.suspend_polling();
@@ -1878,6 +1913,9 @@ TEST_F(VBusPollingTest, SuspensionCancelsActiveReadAndIgnoresItsLateReply) {
   EXPECT_EQ(this->queue_results_[0].grant_id, old_grant);
   EXPECT_EQ(this->queue_results_[0].status, TransactionStatus::TRANSACTION_STATUS_CANCELLED);
   EXPECT_FALSE(this->transactions_.is_busy());
+#ifdef USE_LOGGER
+  EXPECT_EQ(logs.count("No reply"), 0u);
+#endif
 }
 
 TEST_F(VBusPollingTest, SuspensionReportsActiveAndFullQueuedWriteFifoExactlyOnceInOrder) {

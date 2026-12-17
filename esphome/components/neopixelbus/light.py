@@ -183,9 +183,9 @@ CONFIG_SCHEMA = cv.All(
     cv.require_framework_version(
         esp8266_arduino=cv.Version(2, 4, 0),
     ),
-    light.ADDRESSABLE_LIGHT_SCHEMA.extend(
+    light.light_schema(NeoPixelBusLightOutputBase, light.LightType.ADDRESSABLE)
+    .extend(
         {
-            cv.GenerateID(CONF_OUTPUT_ID): cv.declare_id(NeoPixelBusLightOutputBase),
             cv.Optional(CONF_TYPE, default="GRB"): validate_type,
             cv.Required(CONF_VARIANT): cv.one_of(*CHIP_TYPES, lower=True),
             cv.Optional(CONF_METHOD): _validate_method,
@@ -195,7 +195,8 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_DATA_PIN): pins.internal_gpio_output_pin_number,
             cv.Required(CONF_NUM_LEDS): cv.positive_not_null_int,
         }
-    ).extend(cv.COMPONENT_SCHEMA),
+    )
+    .extend(cv.COMPONENT_SCHEMA),
     _choose_default_method,
     _validate,
 )

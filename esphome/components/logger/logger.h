@@ -50,6 +50,9 @@ struct device;
 
 namespace esphome::logger {
 
+/// Log level names, indexed by log level (0-7); packed into flash on ESP8266
+PROGMEM_STRING_TABLE(LogLevelStrings, "NONE", "ERROR", "WARN", "INFO", "CONFIG", "DEBUG", "VERBOSE", "VERY_VERBOSE");
+
 /** Lightweight callback for receiving log messages without virtual dispatch overhead.
  *
  * Usage:
@@ -289,7 +292,9 @@ class Logger final : public Component {
 #ifdef USE_LOGGER_ZEPHYR_CDC_LOOP
   void cdc_loop_();
 #endif
-  void process_messages_();
+  // Bounded per loop() call so tasks that keep logging to a slow console cannot starve the loop (task watchdog)
+  static constexpr uint16_t TASK_LOG_MESSAGES_PER_LOOP = 8;
+  void process_messages_(uint16_t max_messages = TASK_LOG_MESSAGES_PER_LOOP);
 #ifdef USE_LOGGER_WAIT_TX_DONE
   void wait_tx_done_();
 #endif

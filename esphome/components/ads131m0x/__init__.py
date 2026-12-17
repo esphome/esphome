@@ -190,7 +190,7 @@ _FINAL_VALIDATE_SPI_PINS = spi.final_validate_device_schema(
 )
 
 
-def _final_validate(config: ConfigType) -> ConfigType:
+def _final_validate(config: ConfigType) -> None:
     _FINAL_VALIDATE_SPI_PINS(config)
     # The sampling task shares the bus with the main loop. Only the hardware SPI driver locks the bus for each
     # transaction; a software bus could interleave this chip's frames with another device's transfer.
@@ -200,7 +200,6 @@ def _final_validate(config: ConfigType) -> ConfigType:
             "ads131m0x needs a hardware SPI bus; set 'interface: hardware' on the spi bus",
             [CONF_SPI_ID],
         )
-    return config
 
 
 FINAL_VALIDATE_SCHEMA = _final_validate
