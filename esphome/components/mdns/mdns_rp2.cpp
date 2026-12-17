@@ -70,16 +70,19 @@ void MDNSComponent::setup() {
   // arduino-pico stubs out LwipIntf::stateUpCB (the netif status callback LEAmDNS uses
   // on ESP8266 for auto-restart), so we must drive begin()/notifyAPChange() from our
   // own IP state listener. Both WiFi and Ethernet have the same listener signature —
-  // one on_ip_state() override serves both.
+  // one on_ip_state_() handler serves both.
 #ifdef USE_MDNS_WIFI_LISTENER
-  wifi::global_wifi_component->add_ip_state_listener(this);
+  wifi::global_wifi_component->add_ip_state_callback(
+      [this](const network::IPAddresses &ips, const network::IPAddress &dns1, const network::IPAddress &dns2) {
+        this->on_ip_state_(ips, dns1, dns2);
+      });
   // AFTER_CONNECTION priority means the network may already be up; the listener only
   // fires on subsequent changes, so seed the current state.
   {
     const auto ips = wifi::global_wifi_component->wifi_sta_ip_addresses();
     if (ips[0].is_set()) {
-      this->on_ip_state(ips, wifi::global_wifi_component->get_dns_address(0),
-                        wifi::global_wifi_component->get_dns_address(1));
+      this->on_ip_state_(ips, wifi::global_wifi_component->get_dns_address(0),
+                         wifi::global_wifi_component->get_dns_address(1));
     }
   }
 #endif
@@ -88,15 +91,15 @@ void MDNSComponent::setup() {
   if (ethernet::global_eth_component->is_connected()) {
     const auto ips = ethernet::global_eth_component->get_ip_addresses();
     if (ips[0].is_set()) {
-      this->on_ip_state(ips, network::IPAddress{}, network::IPAddress{});
+      this->on_ip_state_(ips, network::IPAddress{}, network::IPAddress{});
     }
   }
 #endif
 }
 
 #ifdef USE_MDNS_EVENT_DRIVEN_POLLING
-void MDNSComponent::on_ip_state(const network::IPAddresses &ips, const network::IPAddress &,
-                                const network::IPAddress &) {
+void MDNSComponent::on_ip_state_(const network::IPAddresses &ips, const network::IPAddress &,
+                                 const network::IPAddress &) {
   // Listener only fires on IP acquisition (not loss); every event is a fresh IP.
   if (!ips[0].is_set()) {
     return;

@@ -241,7 +241,7 @@ async def to_code(config: ConfigType) -> None:
             cg.add_library("LEAmDNS", None)
 
         # Subscribe to the network IP state listener(s) so MDNS.update() is only
-        # scheduled during the probe+announce phase. Same on_ip_state() override
+        # scheduled during the probe+announce phase. Same on_ip_state_() handler
         # serves both WiFi and Ethernet (signatures match).
         if CORE.is_esp8266 or CORE.is_rp2:
             if "wifi" in CORE.config:

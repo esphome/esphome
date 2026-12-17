@@ -119,11 +119,8 @@ bool WiFiComponent::wifi_apply_power_save_() {
   wifi_fpm_auto_sleep_set_in_null_mode(1);
   bool success = wifi_set_sleep_type(power_save);
 #ifdef USE_WIFI_POWER_SAVE_LISTENERS
-  if (success) {
-    for (auto *listener : this->power_save_listeners_) {
-      listener->on_wifi_power_save(this->power_save_);
-    }
-  }
+  if (success)
+    this->power_save_callbacks_.call(this->power_save_);
 #endif
   return success;
 }
