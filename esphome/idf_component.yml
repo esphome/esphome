@@ -10,15 +10,15 @@ dependencies:
   esphome/esp-micro-speech-features:
     version: 1.2.3
   esphome/micro-decoder:
-    version: 0.4.0
+    version: 0.5.1
   esphome/micro-flac:
-    version: 0.3.2
+    version: 0.5.0
   esphome/micro-mp3:
-    version: 0.4.0
+    version: 0.6.0
   esphome/micro-opus:
     version: 0.4.1
   esphome/micro-wav:
-    version: 0.2.0
+    version: 0.2.2
   esphome/vl53l4cx:
     version: 2.0.2
   espressif/esp-dsp:
@@ -28,11 +28,11 @@ dependencies:
   espressif/esp-nn:
     version: 1.5.0
   espressif/esp32-camera:
-    version: 2.1.7
+    version: 2.2.0
   espressif/esp_modem:
     version: 2.1.0
   espressif/mdns:
-    version: 1.15.0
+    version: 1.16.1
   espressif/esp_wifi_remote:
     version: 1.6.5
     rules:
@@ -42,7 +42,7 @@ dependencies:
     rules:
       - if: "target in [esp32h2, esp32p4]"
   espressif/eppp_link:
-    version: 1.1.5
+    version: 1.1.6
     rules:
       - if: "target in [esp32h2, esp32p4]"
   espressif/esp_hosted:
@@ -144,7 +144,7 @@ dependencies:
     rules:
       - if: "$ESPHOME_ARDUINO_COMPONENT == 0"
   lvgl/lvgl:
-    version: 9.6.0
+    version: 9.6.1
   fastled/FastLED:
     git: https://github.com/FastLED/FastLED.git
     version: d44c800a9e876a8394caefc2ce4915dd96dac77b
