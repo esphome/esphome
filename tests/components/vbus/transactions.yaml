@@ -6,8 +6,8 @@ vbus:
       response_timeout: 40ms
       on_result:
         - lambda: |-
-            ESP_LOGI("vbus.result", "%u %u %u %u %u", grant_id, command, value_id, value,
-                     static_cast<unsigned>(status));
+            ESP_LOGI("vbus.result", "%" PRIu32 " %u %u %" PRIu32 " %u",
+                     grant_id, command, value_id, value, static_cast<unsigned>(status));
 button:
   - platform: template
     name: Read
