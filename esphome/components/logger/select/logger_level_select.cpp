@@ -1,5 +1,7 @@
 #include "logger_level_select.h"
 
+#include "esphome/core/helpers.h"
+
 namespace esphome::logger {
 
 void LoggerLevelSelect::on_log_level_change_(uint8_t level) {
