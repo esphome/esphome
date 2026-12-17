@@ -53,6 +53,7 @@ enum class BTHomeObjectType : uint16_t {
   DURATION_S_E3 = 0x42,
   ENERGY_KWH_E3 = 0x0A,
   ENERGY_KWH_U32_E3 = 0x4D,
+  FREQUENCY_HZ_E2 = 0x66,
   GAS_M3_U24_E3 = 0x4B,
   GAS_M3_U32_E3 = 0x4C,
   GYROSCOPE_DEGS_E3 = 0x52,
@@ -71,6 +72,7 @@ enum class BTHomeObjectType : uint16_t {
   POWER_W_I32_E2 = 0x5C,
   PRECIPITATION_MM_E1 = 0x5F,
   PRESSURE_HPA_E2 = 0x04,
+  PROGRESS_PCT = 0x67,
   RAW = 0x54,
   ROTATION_DEG_E1 = 0x3F,
   ROTATIONAL_SPEED_RPM = 0x61,
@@ -261,9 +263,11 @@ inline constexpr BTHomeObjectSpec BTHOME_OBJECT_SPECS[] = {
     {BTHomeObjectType::ACCELERATION_MSS_I32_E6, 4, BTHomeScale::BTHOME_SCALE_E6, true},
     {BTHomeObjectType::LIGHT_LEVEL, 1, BTHomeScale::BTHOME_SCALE_1, false},
     {BTHomeObjectType::SETTINGS_REVISION, 1, BTHomeScale::BTHOME_SCALE_1, false},
+    {BTHomeObjectType::FREQUENCY_HZ_E2, 2, BTHomeScale::BTHOME_SCALE_E2, false},
+    {BTHomeObjectType::PROGRESS_PCT, 1, BTHomeScale::BTHOME_SCALE_1, false},
 };
 
-inline constexpr size_t BTHOME_OBJECT_ID_COUNT = static_cast<size_t>(BTHomeObjectType::SETTINGS_REVISION) + 1;
+inline constexpr size_t BTHOME_OBJECT_ID_COUNT = static_cast<size_t>(BTHomeObjectType::PROGRESS_PCT) + 1;
 
 constexpr std::array<BTHomeObjectInfo, BTHOME_OBJECT_ID_COUNT> make_object_info_table() {
   std::array<BTHomeObjectInfo, BTHOME_OBJECT_ID_COUNT> table{};

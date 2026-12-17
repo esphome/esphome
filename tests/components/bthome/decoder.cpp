@@ -55,6 +55,7 @@ static const SensorTestCase TEST_CASES[] = {
     {"duration",            "424E3400",   13.39f,         0.001f  },
     {"energy_kwh_u24",      "0A138A14",   1346.067f,      0.01f   },
     {"energy_kwh_u32",      "4D12138A14", 344593.17f,     0.5f    },
+    {"frequency",           "668A13",     50.02f,         0.001f  },
     {"gas_m3_u24",          "4B138A14",   1346.067f,      0.01f   },
     {"gas_m3_u32",          "4C41018A01", 25821.505f,     0.01f   },
     {"gyroscope",           "528756",     22.151f,        0.001f  },
@@ -71,6 +72,7 @@ static const SensorTestCase TEST_CASES[] = {
     {"power_i32",           "5C02FBFFFF", -12.78f,        0.01f   },
     {"precipitation",       "5FA00F",     400.0f,         0.1f    },
     {"pressure",            "04138A01",   1008.83f,       0.01f   },
+    {"progress",            "6741",       65.0f,          0.001f  },
     {"rotation",            "3F020C",     307.4f,         0.01f   },
     {"rotational_speed",    "61AC0D",     3500.0f,        1.0f    },
     {"speed_u16",           "444E34",     133.9f,         0.01f   },
@@ -262,6 +264,44 @@ TEST(BTHomePayloadDecoderTest, CommandAndDimmerAreSkipped) {
 }
 
 TEST(BTHomePayloadDecoderTest, CommandArgumentsPastEndStop) { EXPECT_TRUE(decode_all("3B0503").objects.empty()); }
+
+TEST(BTHomePayloadDecoderTest, MissingLengthByteStops) {
+  // TEXT, RAW and COMMAND at the very end, without their length byte
+  for (const char *hex : {"016453", "016454", "01643B"}) {
+    auto decoded = decode_all(hex);
+    ASSERT_EQ(decoded.objects.size(), 1) << hex;
+    EXPECT_EQ(decoded.objects[0].type, BTHomeObjectType::BATTERY_PCT) << hex;
+  }
+}
+
+TEST(BTHomePayloadDecoderTest, CommandMissingOpcodeStops) {
+  auto decoded = decode_all("0164"
+                            "3B00");
+  ASSERT_EQ(decoded.objects.size(), 1);
+  EXPECT_EQ(decoded.objects[0].type, BTHomeObjectType::BATTERY_PCT);
+}
+
+TEST(BTHomePayloadDecoderTest, ZeroArgumentCommandKeepsNextObject) {
+  // Command "toggle" (opcode 0x01, no arguments), temperature 22.5 C
+  auto decoded = decode_all("3B0001"
+                            "45E100");
+  ASSERT_EQ(decoded.objects.size(), 2);
+  EXPECT_EQ(decoded.objects[0].type, BTHomeObjectType::COMMAND);
+  EXPECT_EQ(decoded.objects[0].length, BTHOME_COMMAND_HEADER_SIZE);
+  EXPECT_EQ(decoded.objects[1].type, BTHomeObjectType::TEMPERATURE_C_E1);
+  EXPECT_FLOAT_EQ(decoded.objects[1].as_float(), 22.5f);
+}
+
+TEST(BTHomePayloadDecoderTest, ThreeByteSignedValueIsSignExtended) {
+  static constexpr int32_t EXPECTED = -2;
+  uint8_t data[] = {0xFE, 0xFF, 0xFF};
+  BTHomeObject obj{
+      .type = BTHomeObjectType::PRESSURE_HPA_E2,
+      .data = data,
+      .length = sizeof(data),
+  };
+  EXPECT_EQ(obj.as_int(), EXPECTED);
+}
 
 TEST(BTHomePayloadDecoderTest, DeviceInformationIsDecoded) {
   // Device type 1, firmware 4.2.1.0 (uint32), firmware 6.1.0 (uint24), as in the spec examples
