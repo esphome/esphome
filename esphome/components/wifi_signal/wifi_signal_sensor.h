@@ -12,7 +12,7 @@ namespace esphome::wifi_signal {
 class WiFiSignalSensor final : public sensor::Sensor, public PollingComponent {
  public:
 #ifdef USE_WIFI_CONNECT_STATE_LISTENERS
-  // Update RSSI immediately on connect
+  // Update RSSI on each connect and disconnect
   void setup() override {
     wifi::global_wifi_component->add_connect_state_callback(
         [this](StringRef, std::span<const uint8_t, 6>) { this->update(); });
