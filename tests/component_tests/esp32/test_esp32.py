@@ -17,6 +17,7 @@ from esphome.components.esp32 import (
     DEFAULT_EXCLUDED_IDF_COMPONENTS,
     ESP32_FLASH_CHIPS,
     KEY_FATFS_REQUIRED,
+    KEY_LIBC_NEWLIB,
     KEY_VFS_DIR_REQUIRED,
     KEY_VFS_SELECT_REQUIRED,
     KEY_VFS_TERMIOS_REQUIRED,
@@ -28,6 +29,7 @@ from esphome.components.esp32 import (
     PSA_USER_CONFIG_SOURCE,
     VARIANT_ESP32,
     VARIANTS,
+    XTENSA_VARIANTS,
     MbedtlsSdkconfigData,
     NetworkSdkconfigData,
     RawSdkconfigValue,
@@ -36,6 +38,7 @@ from esphome.components.esp32 import (
     _reconcile_network_sdkconfig,
     _reconcile_unused_idf_features,
     _reconcile_vfs_fatfs_sdkconfig,
+    _trim_picolibc_task_stacks,
     _user_sdkconfig_wants_tls,
     allow_insecure_tls,
     idf_private_headers_cmake,
@@ -44,6 +47,7 @@ from esphome.components.esp32 import (
     require_fatfs,
     require_idf_version,
     require_mbedtls_curve25519,
+    uses_picolibc,
 )
 from esphome.components.esp32.boards import BOARDS, STANDARD_BOARDS
 from esphome.components.esp32.const import (
@@ -426,6 +430,43 @@ def test_effective_task_wdt_timeout_ms(
         }
     )
     assert effective_task_wdt_timeout_ms() == expected_ms
+
+
+@pytest.mark.parametrize(
+    ("advanced", "sdkconfig_options", "expected"),
+    [
+        ({}, {}, True),
+        ({"enable_lwip_tcpip_core_locking": True}, {}, True),
+        ({"enable_lwip_tcpip_core_locking": False}, {}, False),
+        ({}, {"CONFIG_LWIP_TCPIP_CORE_LOCKING": "n"}, False),
+        (
+            {"enable_lwip_tcpip_core_locking": False},
+            {"CONFIG_LWIP_TCPIP_CORE_LOCKING": "y"},
+            True,
+        ),
+    ],
+)
+def test_lwip_tcpip_core_locking_enabled(
+    set_core_config: SetCoreConfigCallable,
+    advanced: dict[str, bool],
+    sdkconfig_options: dict[str, str],
+    expected: bool,
+) -> None:
+    """The helper reports the option, on by default, and a user sdkconfig value wins."""
+    set_core_config(PlatformFramework.ESP32_IDF)
+    from esphome.components.esp32 import CONFIG_SCHEMA, lwip_tcpip_core_locking_enabled
+
+    CONFIG_SCHEMA(
+        {
+            "variant": VARIANT_ESP32,
+            "framework": {
+                "type": "esp-idf",
+                "advanced": advanced,
+                "sdkconfig_options": sdkconfig_options,
+            },
+        }
+    )
+    assert lwip_tcpip_core_locking_enabled() is expected
 
 
 @pytest.mark.parametrize(
@@ -3645,3 +3686,64 @@ def test_idf_private_headers_cmake() -> None:
     assert '"$<TARGET_PROPERTY:${esphome_idf_lib},INCLUDE_DIRECTORIES>"' in cmake
     assert "USE_X_HEADERS)" in cmake
     assert r'EXCLUDE REGEX "/esphome/components/x/y\\.c$"' in cmake
+
+
+_TRIMMED_STACKS = {
+    "CONFIG_ESP_SYSTEM_EVENT_TASK_STACK_SIZE": 1792,
+    "CONFIG_LWIP_TCPIP_TASK_STACK_SIZE": 2560,
+    "CONFIG_ESP_TIMER_TASK_STACK_SIZE": 3072,
+}
+
+
+@pytest.mark.parametrize(
+    ("idf", "preset", "expected"),
+    [
+        pytest.param(_IDF61, {}, _TRIMMED_STACKS, id="picolibc_trimmed"),
+        pytest.param(_IDF5, {}, {}, id="idf5_newlib_untouched"),
+        pytest.param(
+            _IDF61,
+            {"CONFIG_LIBC_NEWLIB": RawSdkconfigValue("y")},
+            {"CONFIG_LIBC_NEWLIB": RawSdkconfigValue("y")},
+            id="newlib_chosen_untouched",
+        ),
+        pytest.param(
+            _IDF61,
+            {"CONFIG_ESP_SYSTEM_EVENT_TASK_STACK_SIZE": 4096},
+            _TRIMMED_STACKS | {"CONFIG_ESP_SYSTEM_EVENT_TASK_STACK_SIZE": 4096},
+            id="size_already_set_kept",
+        ),
+    ],
+)
+def test_trim_picolibc_task_stacks(
+    idf: cv.Version, preset: dict[str, Any], expected: dict[str, Any]
+) -> None:
+    """Picolibc builds drop IDF's 512 B newlib printf allowance; set sizes win."""
+    CORE.data[KEY_ESP32] = {
+        KEY_IDF_VERSION: idf,
+        KEY_LIBC_NEWLIB: "CONFIG_LIBC_NEWLIB" in preset,
+        KEY_SDKCONFIG_OPTIONS: dict(preset),
+    }
+
+    _trim_picolibc_task_stacks()
+
+    assert CORE.data[KEY_ESP32][KEY_SDKCONFIG_OPTIONS] == expected
+
+
+@pytest.mark.parametrize(
+    ("idf", "newlib", "expected"),
+    [
+        pytest.param(_IDF61, False, True, id="idf6_default"),
+        pytest.param(_IDF61, True, False, id="idf6_newlib"),
+        pytest.param(_IDF5, False, False, id="idf5"),
+    ],
+)
+def test_uses_picolibc(idf: cv.Version, newlib: bool, expected: bool) -> None:
+    """IDF 6 links picolibc unless newlib is chosen; IDF 5 is always newlib."""
+    CORE.data[KEY_ESP32] = {KEY_IDF_VERSION: idf, KEY_LIBC_NEWLIB: newlib}
+
+    assert uses_picolibc() is expected
+
+
+def test_xtensa_variants() -> None:
+    """Only the ESP32, S2 and S3 are Xtensa; every other variant is RISC-V."""
+    assert {VARIANT_ESP32, VARIANT_ESP32S2, VARIANT_ESP32S3} == XTENSA_VARIANTS
