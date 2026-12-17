@@ -34,7 +34,9 @@ extern "C" {
 #ifdef USE_ARDUINO
 // Prevent Arduino from releasing BT memory at startup (esp32-hal-misc.c).
 // Without this, esp_bt_controller_init() fails with ESP_ERR_INVALID_STATE.
-extern "C" bool btInUse() { return true; }  // NOLINT(readability-identifier-naming)
+// Arduino 3.x checks btInUse(); Arduino 4 only checks bleInUse().
+extern "C" bool btInUse() { return true; }   // NOLINT(readability-identifier-naming)
+extern "C" bool bleInUse() { return true; }  // NOLINT(readability-identifier-naming)
 #endif
 
 #if !defined(CONFIG_BT_CONTROLLER_DISABLED) && \
