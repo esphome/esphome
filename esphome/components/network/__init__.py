@@ -130,20 +130,18 @@ def has_active_interface() -> bool:
     return CORE.is_esp32 and len(CORE.config.get(DOMAIN, {}).get(CONF_PRIORITY, [])) > 1
 
 
-async def register_active_interface_listener(listener: cg.MockObj) -> bool:
-    """Register an ActiveInterfaceListener with the NetworkComponent.
+async def request_active_interface_listener() -> cg.MockObj | None:
+    """Reserve an active interface callback slot; call once per callback from to_code.
 
-    The listener is notified from the main loop when the interface holding the
-    default route changes. Returns False, and registers nothing, when
-    has_active_interface() is False; the caller then needs another way to
-    follow interface changes.
+    Returns the NetworkComponent to pass the callback to with add_active_interface_callback(),
+    called from the main loop when the interface holding the default route changes. Returns
+    None, and reserves nothing, when has_active_interface() is False; the caller then needs
+    another way to follow interface changes.
     """
     if not has_active_interface():
-        return False
+        return None
     _request_active_interface_listener_slot()
-    network = await cg.get_variable(CORE.config[DOMAIN][CONF_ID])
-    cg.add(network.add_active_interface_listener(listener))
-    return True
+    return await cg.get_variable(CORE.config[DOMAIN][CONF_ID])
 
 
 IPAddress = network_ns.class_("IPAddress")

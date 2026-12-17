@@ -1,5 +1,5 @@
 """mDNS follows the interface holding the default route through an
-ActiveInterfaceListener, only where NetworkComponent tracks that interface
+active interface callback, only where NetworkComponent tracks that interface
 (ESP32 with more than one interface) and the network TXT record exists."""
 
 from collections.abc import Callable
@@ -26,7 +26,7 @@ def test_mdns_registers_on_esp32_with_wifi_ethernet_and_api(
 ) -> None:
     main_cpp = generate_main(component_config_path("priority_ethernet_first_api.yaml"))
 
-    assert "add_active_interface_listener(" in main_cpp
+    assert "follow_active_interface(" in main_cpp
     assert _defines() >= LISTENER_DEFINES | {DYNAMIC_TXT_DEFINE}
 
 
@@ -47,6 +47,6 @@ def test_mdns_does_not_register(
 ) -> None:
     main_cpp = generate_main(component_config_path(fixture))
 
-    assert "add_active_interface_listener(" not in main_cpp
+    assert "follow_active_interface(" not in main_cpp
     assert not LISTENER_DEFINES & _defines()
     assert (DYNAMIC_TXT_DEFINE in _defines()) is dynamic_txt

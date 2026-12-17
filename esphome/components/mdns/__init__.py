@@ -329,8 +329,11 @@ async def to_code(config: ConfigType) -> None:
         cg.add_define("USE_MDNS_DYNAMIC_NETWORK_TXT")
         # Where the network component tracks the default route (ESP32), follow
         # it; otherwise mdns checks the connected interface every second.
-        if await network.register_active_interface_listener(var):
+        if (
+            network_component := await network.request_active_interface_listener()
+        ) is not None:
             cg.add_define("USE_MDNS_ACTIVE_INTERFACE_LISTENER")
+            cg.add(var.follow_active_interface(network_component))
 
     for service in config[CONF_SERVICES]:
         txt_records = [
