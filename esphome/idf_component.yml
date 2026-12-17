@@ -116,7 +116,7 @@ dependencies:
   espressif/ch390:
     version: "0.4.1"
   espressif/esp_tinyusb:
-    version: "2.2.1"
+    version: "3.0.1"
     rules:
       - if: "target in [esp32s2, esp32s3, esp32s31, esp32p4, esp32h4]"
   esphome/esp-hub75:
