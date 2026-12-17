@@ -223,7 +223,7 @@ class MQTTBackendESP32 final : public MQTTBackend {
 #if defined(USE_MQTT_IDF_ENQUEUE)
     return enqueue_(MQTT_QUEUE_TYPE_PUBLISH, topic, qos, retain, payload, length);
 #else
-    // might block for several seconds, either due to network timeout (10s)
+    // might block for several seconds, either due to network timeout
     // or if publishing payloads longer than internal buffer (due to message fragmentation)
     return esp_mqtt_client_publish(handler_.get(), topic, payload, length, qos, retain) != -1;
 #endif

@@ -10,8 +10,10 @@ from esphome.components.const import CONF_VERIFY_SSL
 from esphome.components.esp32 import (
     add_idf_component,
     allow_insecure_tls,
+    effective_task_wdt_timeout_ms,
     idf_version,
     include_builtin_idf_component,
+    raise_task_wdt_timeout_ms,
     request_tls,
     require_certificate_bundle,
 )
@@ -120,6 +122,16 @@ CONF_PERSIST_SUBSCRIPTIONS = "persist_subscriptions"
 CONF_TRANSPORT = "transport"
 CONF_WS_PATH = "ws_path"
 CONF_MAX_PAYLOAD_SIZE = "max_payload_size"
+
+# esp-mqtt's network timeout when the main loop publishes (idf_send_async off)
+SYNC_NETWORK_TIMEOUT_MS = 5000
+# A main loop call can wait for the MQTT task's own timed-out write (it holds the
+# client lock), then make two writes (WebSocket sends header and payload apart),
+# plus a margin
+SYNC_CALL_BLOCK_MS = 3 * SYNC_NETWORK_TIMEOUT_MS + 2000
+# The loop feeds the watchdog every fifth of its timeout, so a call can start that
+# late; the watchdog must still outlast it
+SYNC_CALL_TASK_WDT_MS = SYNC_CALL_BLOCK_MS * 5 // 4
 
 MQTT_TRANSPORT_TCP = "tcp"
 MQTT_TRANSPORT_WS = "ws"
@@ -817,7 +829,27 @@ def _final_validate(config: ConfigType) -> ConfigType:
     return config
 
 
-FINAL_VALIDATE_SCHEMA = cv.All(_validate_topic_lengths, _final_validate)
+def _raise_task_wdt_for_sync_publish(config: ConfigType) -> ConfigType:
+    """Let the task watchdog outlast a synchronous ESP32 publish on a stalled link."""
+    if not CORE.is_esp32 or config.get(CONF_IDF_SEND_ASYNC):
+        return config
+    raise_task_wdt_timeout_ms(SYNC_CALL_TASK_WDT_MS)
+    if 0 < (wdt_ms := effective_task_wdt_timeout_ms()) < SYNC_CALL_TASK_WDT_MS:
+        _LOGGER.warning(
+            "MQTT publishes on the main loop can block for %ss on a stalled link, but "
+            "CONFIG_ESP_TASK_WDT_TIMEOUT_S is %ss, so the task watchdog can reset the "
+            "device; raise it to %ss or set '%s: true'",
+            SYNC_CALL_BLOCK_MS // 1000,
+            wdt_ms // 1000,
+            -(-SYNC_CALL_TASK_WDT_MS // 1000),
+            CONF_IDF_SEND_ASYNC,
+        )
+    return config
+
+
+FINAL_VALIDATE_SCHEMA = cv.All(
+    _validate_topic_lengths, _final_validate, _raise_task_wdt_for_sync_publish
+)
 
 
 _CALLBACK_AUTOMATIONS = (
@@ -970,6 +1002,9 @@ async def to_code(config):
 
     if CONF_IDF_SEND_ASYNC in config and config[CONF_IDF_SEND_ASYNC]:
         cg.add_define("USE_MQTT_IDF_ENQUEUE")
+    elif CORE.is_esp32:
+        # The main loop makes the writes, so a stalled link gives up well before the old 10 s
+        cg.add_define("USE_MQTT_SYNC_NETWORK_TIMEOUT_MS", SYNC_NETWORK_TIMEOUT_MS)
     # end esp-idf
 
     if fingerprints := config.get(CONF_SSL_FINGERPRINTS):
