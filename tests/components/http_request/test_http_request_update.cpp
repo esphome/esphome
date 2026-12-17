@@ -589,6 +589,16 @@ TEST_F(HttpRequestUpdateClientCheckTest, RequestedCheckDownloadsAfterTheCheckerL
   EXPECT_EQ(this->http_.fetches, 1);
 }
 
+// A request while a poll's check waits for the checker makes that check requested
+TEST_F(HttpRequestUpdateClientCheckTest, RequestDuringAPollDownloadsAfterTheCheckerLeft) {
+  this->connect_();
+  this->update_.update();
+  this->update_.check();
+  api::testing::APITestPeer::remove(*this->server_, 0);
+  client_check_timed_out(this->update_);
+  EXPECT_EQ(this->http_.fetches, 1);
+}
+
 // A client that cannot check is the first to show the result: its connect starts the device's own check, unless the
 // boot wait is still running, which downloads at its last attempt
 TEST_F(HttpRequestUpdateClientCheckTest, PlainClientConnectStartsTheCheck) {

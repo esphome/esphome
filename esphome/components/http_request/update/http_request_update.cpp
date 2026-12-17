@@ -193,9 +193,12 @@ void HttpRequestUpdate::check_(bool requested) {
   this->stop_initial_check_();
   if (this->check_running_()) {
 #ifdef USE_UPDATE_CLIENT_CHECK
-    // A pending notes-only refresh becomes a full check: without an answer it asks on, then downloads
+    // A pending notes-only refresh becomes a full check: without an answer it asks on, then downloads. A request
+    // during a poll's check makes it requested.
     if (this->client_check_ == ClientCheck::CLIENT_CHECK_NOTES_ONLY)
       this->client_check_ = ClientCheck::CLIENT_CHECK_FULL;
+    if (this->client_check_ != ClientCheck::CLIENT_CHECK_IDLE)
+      this->client_check_requested_ |= requested;
 #endif
 #ifdef USE_ESP32
     ESP_LOGW(TAG, "Update check already in progress");
