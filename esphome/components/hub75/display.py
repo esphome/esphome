@@ -92,8 +92,9 @@ PIN_MAPPING = {
     CONF_CLK_PIN: "clk",
 }
 
-# Required pins (E pin is optional)
-REQUIRED_PINS = [key for key in PIN_MAPPING if key != CONF_E_PIN]
+# Address pins in order; which of them are needed depends on row_decoder and scan rate
+ADDRESS_PINS = [CONF_A_PIN, CONF_B_PIN, CONF_C_PIN, CONF_D_PIN, CONF_E_PIN]
+REQUIRED_PINS = [key for key in PIN_MAPPING if key not in ADDRESS_PINS]
 
 # Configuration
 CONF_CLOCK_SPEED = "clock_speed"
@@ -171,7 +172,10 @@ MAX_DMA_WIDTH = 65535
 def _validate_scan_wiring(value: Any) -> str:
     """Validate scan_wiring against the allowed names."""
     if value is SCHEMA_EXTRACT:
-        return SCAN_WIRINGS
+        # Remove the deprecated names before 2027.6.0
+        return SCAN_WIRINGS | {
+            old: SCAN_WIRINGS[new] for old, new in DEPRECATED_SCAN_WIRINGS.items()
+        }
 
     value = cv.string(value).upper().replace(" ", "_")
 
@@ -239,7 +243,7 @@ def _merge_board_pins(config: ConfigType) -> ConfigType:
         if errs:
             raise cv.MultipleInvalid(errs)
 
-        # E_PIN is optional
+        # Address pins are checked against the scan rate in _validate_scan_mapping()
         return config
 
     # Get board configuration
@@ -470,7 +474,7 @@ def _validate_scan_mapping(config: ConfigType) -> cv.Invalid | None:
                 f"panel_height must be even (got {height})", path=[CONF_PANEL_HEIGHT]
             )
         for key in (CONF_SCAN_SEGMENT_WIDTH, CONF_SCAN_FLAGS):
-            if key in config:
+            if config.get(key):
                 return cv.Invalid(
                     f"{key} needs a four- or eight-scan panel: set scan_rate to "
                     "panel_height / 4 or / 8, or set a scan_wiring other than "
@@ -512,19 +516,32 @@ def _validate_scan_mapping(config: ConfigType) -> cv.Invalid | None:
                 path=[CONF_SCAN_WIRING],
             )
 
-    # Row decoder checks from Hub75Driver::begin(). Pins A to D are always required.
-    if row_decoder == "BINARY" and scan_rate > 16 and CONF_E_PIN not in config:
-        return cv.Invalid(
-            f"The panel has {scan_rate} row addresses, which need e_pin",
-            path=[CONF_E_PIN],
-        )
+    # Row decoder checks from Hub75Driver::begin()
     if row_decoder == "DIRECT" and scan_rate not in (2, 4):
         return cv.Invalid(
             f"'row_decoder: DIRECT' needs a panel with 2 or 4 row addresses "
             f"(this one has {scan_rate})",
             path=[CONF_ROW_DECODER],
         )
+    needed = _needed_address_pins(row_decoder, scan_rate)
+    if missing := [pin for pin in needed if pin not in config]:
+        return cv.Invalid(
+            f"The panel has {scan_rate} row addresses, which with "
+            f"'row_decoder: {row_decoder}' need {', '.join(needed)} "
+            f"(missing {', '.join(missing)})",
+            path=[missing[0]],
+        )
     return None
+
+
+def _needed_address_pins(row_decoder: str, scan_rate: int) -> list[str]:
+    """Return the address pins Hub75Driver::begin() requires."""
+    if row_decoder == "SM5368":
+        return ADDRESS_PINS[:3]
+    if row_decoder == "DIRECT":
+        return ADDRESS_PINS[:scan_rate]
+    # BINARY: ceil(log2(scan_rate)) lines, starting at A
+    return ADDRESS_PINS[: (scan_rate - 1).bit_length()]
 
 
 def _final_validate(config: ConfigType) -> None:
@@ -606,11 +623,11 @@ CONFIG_SCHEMA = cv.All(
             # Board preset (optional - provides default pin mappings)
             cv.Optional(CONF_BOARD): cv.one_of(*BOARDS.keys(), lower=True),
             # Panel dimensions
-            cv.Required(CONF_PANEL_WIDTH): cv.positive_int,
-            cv.Required(CONF_PANEL_HEIGHT): cv.positive_int,
+            cv.Required(CONF_PANEL_WIDTH): cv.positive_not_null_int,
+            cv.Required(CONF_PANEL_HEIGHT): cv.positive_not_null_int,
             # Multi-panel layout
-            cv.Optional(CONF_LAYOUT_ROWS): cv.positive_int,
-            cv.Optional(CONF_LAYOUT_COLS): cv.positive_int,
+            cv.Optional(CONF_LAYOUT_ROWS): cv.positive_not_null_int,
+            cv.Optional(CONF_LAYOUT_COLS): cv.positive_not_null_int,
             cv.Optional(CONF_LAYOUT): cv.enum(PANEL_LAYOUTS, upper=True, space="_"),
             # Panel hardware configuration
             cv.Optional(CONF_SCAN_WIRING): _validate_scan_wiring,
@@ -690,30 +707,17 @@ def _calculate_min_refresh_rate(config: ConfigType) -> int:
     return max(40, min(200, int(round(1000 / interval_ms))))
 
 
-def _build_pins_struct(
-    pin_expressions: dict[str, Any], e_pin_num: int | cg.RawExpression
-) -> cg.StructInitializer:
-    """Build Hub75Pins struct from pin expressions."""
+def _build_pins_struct(pin_expressions: dict[str, Any]) -> cg.StructInitializer:
+    """Build Hub75Pins struct from pin expressions, with -1 for unused pins."""
 
-    def pin_cast(pin: Any) -> cg.RawExpression:
+    def pin_num(field: str) -> int | cg.RawExpression:
+        if (pin := pin_expressions.get(field)) is None:
+            return -1
         return cg.RawExpression(f"static_cast<int8_t>({pin.get_pin()})")
 
+    # PIN_MAPPING is in Hub75Pins declaration order
     return cg.StructInitializer(
-        Hub75Pins,
-        ("r1", pin_cast(pin_expressions["r1"])),
-        ("g1", pin_cast(pin_expressions["g1"])),
-        ("b1", pin_cast(pin_expressions["b1"])),
-        ("r2", pin_cast(pin_expressions["r2"])),
-        ("g2", pin_cast(pin_expressions["g2"])),
-        ("b2", pin_cast(pin_expressions["b2"])),
-        ("a", pin_cast(pin_expressions["a"])),
-        ("b", pin_cast(pin_expressions["b"])),
-        ("c", pin_cast(pin_expressions["c"])),
-        ("d", pin_cast(pin_expressions["d"])),
-        ("e", e_pin_num),
-        ("lat", pin_cast(pin_expressions["lat"])),
-        ("oe", pin_cast(pin_expressions["oe"])),
-        ("clk", pin_cast(pin_expressions["clk"])),
+        Hub75Pins, *((field, pin_num(field)) for field in PIN_MAPPING.values())
     )
 
 
@@ -800,33 +804,16 @@ async def to_code(config: ConfigType) -> None:
     if CONF_GAMMA_CORRECT in config:
         cg.add_build_flag(f"-DHUB75_GAMMA_MODE={config[CONF_GAMMA_CORRECT].enum_value}")
 
-    # Await all pin expressions
+    # Address pins left out of the config are unused (-1)
     pin_expressions = {
-        "r1": await cg.gpio_pin_expression(config[CONF_R1_PIN]),
-        "g1": await cg.gpio_pin_expression(config[CONF_G1_PIN]),
-        "b1": await cg.gpio_pin_expression(config[CONF_B1_PIN]),
-        "r2": await cg.gpio_pin_expression(config[CONF_R2_PIN]),
-        "g2": await cg.gpio_pin_expression(config[CONF_G2_PIN]),
-        "b2": await cg.gpio_pin_expression(config[CONF_B2_PIN]),
-        "a": await cg.gpio_pin_expression(config[CONF_A_PIN]),
-        "b": await cg.gpio_pin_expression(config[CONF_B_PIN]),
-        "c": await cg.gpio_pin_expression(config[CONF_C_PIN]),
-        "d": await cg.gpio_pin_expression(config[CONF_D_PIN]),
-        "lat": await cg.gpio_pin_expression(config[CONF_LAT_PIN]),
-        "oe": await cg.gpio_pin_expression(config[CONF_OE_PIN]),
-        "clk": await cg.gpio_pin_expression(config[CONF_CLK_PIN]),
+        field: await cg.gpio_pin_expression(config[conf_key])
+        for conf_key, field in PIN_MAPPING.items()
+        if conf_key in config
     }
-
-    # E pin is optional
-    if CONF_E_PIN in config:
-        e_pin = await cg.gpio_pin_expression(config[CONF_E_PIN])
-        e_pin_num = cg.RawExpression(f"static_cast<int8_t>({e_pin.get_pin()})")
-    else:
-        e_pin_num = -1
 
     # Build structs
     min_refresh = _calculate_min_refresh_rate(config)
-    pins_struct = _build_pins_struct(pin_expressions, e_pin_num)
+    pins_struct = _build_pins_struct(pin_expressions)
     hub75_config = _build_config_struct(config, pins_struct, min_refresh)
 
     # The driver rotates the panel itself (config_.rotation above), so the base class must not rotate too
