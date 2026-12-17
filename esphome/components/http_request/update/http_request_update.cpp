@@ -123,13 +123,15 @@ void HttpRequestUpdate::on_ota_global_state(ota::OTAState state, float progress,
   if (component != this->ota_parent_)
     return;
   if (state == ota::OTAState::OTA_IN_PROGRESS) {
+    if (this->state_ != update::UPDATE_STATE_INSTALLING)
+      this->install_from_ = this->state_;  // another entity's install on the same OTA
     this->state_ = update::UPDATE_STATE_INSTALLING;
     this->update_info_.has_progress = true;
     this->update_info_.progress = progress;
     this->publish_state();
   } else if ((state == ota::OTAState::OTA_ABORT || state == ota::OTAState::OTA_ERROR) &&
-             this->state_ == update::UPDATE_STATE_INSTALLING) {  // another entity's install on the same OTA
-    this->state_ = update::UPDATE_STATE_AVAILABLE;
+             this->state_ == update::UPDATE_STATE_INSTALLING) {  // a failed flash, this entity's or another's
+    this->state_ = this->install_from_;
     this->status_set_error(install_failed());
     this->publish_state();
   }

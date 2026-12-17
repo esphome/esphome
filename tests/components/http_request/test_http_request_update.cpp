@@ -156,7 +156,7 @@ TEST(HttpRequestUpdateOta, OnlyTheParentOtaChangesTheEntity) {
   EXPECT_EQ(registered_update.state, update::UPDATE_STATE_INSTALLING);
 
   global->notify_ota_state(ota::OTA_ERROR, 0.0f, ota::OTA_RESPONSE_ERROR_UPDATE_END, &ota_parent);
-  EXPECT_EQ(registered_update.state, update::UPDATE_STATE_AVAILABLE);
+  EXPECT_EQ(registered_update.state, update::UPDATE_STATE_UNKNOWN);  // the state before the flash
 }
 
 TEST(HttpRequestUpdateSourceUrl, ConfigLiteralIsKeptByPointer) {
@@ -1103,6 +1103,24 @@ TEST_F(HttpRequestUpdateClientCheckTest, FailedForcedInstallKeepsTheStateItStart
   ASSERT_EQ(this->update_.state, update::UPDATE_STATE_NO_UPDATE);
   this->update_.perform(true);
   run_scheduler();
+  EXPECT_EQ(this->update_.state, update::UPDATE_STATE_NO_UPDATE);
+  EXPECT_TRUE(this->update_.status_has_error());
+}
+
+// A forced install from no update whose flash fails shows no update again, not an update that is not there
+TEST_F(HttpRequestUpdateClientCheckTest, FailedFlashKeepsTheStateItStartedFrom) {
+  this->update_.set_ota_parent(&ota_parent);
+  this->connect_();
+  this->update_.update();
+#ifdef ESPHOME_PROJECT_VERSION
+  this->answer_(ESPHOME_PROJECT_VERSION);
+#else
+  this->answer_(ESPHOME_VERSION);
+#endif
+  ASSERT_EQ(this->update_.state, update::UPDATE_STATE_NO_UPDATE);
+  this->update_.perform(true);
+  this->update_.on_ota_global_state(ota::OTA_IN_PROGRESS, 10.0f, 0, &ota_parent);
+  this->update_.on_ota_global_state(ota::OTA_ERROR, 0.0f, ota::OTA_RESPONSE_ERROR_UPDATE_END, &ota_parent);
   EXPECT_EQ(this->update_.state, update::UPDATE_STATE_NO_UPDATE);
   EXPECT_TRUE(this->update_.status_has_error());
 }
