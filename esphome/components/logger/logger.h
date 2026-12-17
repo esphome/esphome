@@ -237,9 +237,10 @@ class Logger final : public Component {
 #ifdef USE_LOGGER_LEVEL_LISTENERS
   /// Register a log level callback; requires logger.request_logger_level_listeners() in to_code
   template<typename F> void add_level_callback(F &&callback) { this->level_callbacks_.add(std::forward<F>(callback)); }
-  ESPDEPRECATED("Pass a [this] lambda to add_level_callback() instead. Removed in 2027.7.0.", "2027.1.0")
+  ESPDEPRECATED("Pass bind_method<&MyClass::on_level_>(this) to add_level_callback() instead. Removed in 2027.7.0.",
+                "2027.1.0")
   void add_level_listener(LoggerLevelListener *listener) {
-    this->add_level_callback([listener](uint8_t level) { listener->on_log_level_change(level); });
+    this->add_level_callback(bind_method<&LoggerLevelListener::on_log_level_change>(listener));
   }
 #endif
 

@@ -10,7 +10,7 @@ void LoggerLevelSelect::on_log_level_change_(uint8_t level) {
 }
 
 void LoggerLevelSelect::setup() {
-  this->parent_->add_level_callback([this](uint8_t level) { this->on_log_level_change_(level); });
+  this->parent_->add_level_callback(bind_method<&LoggerLevelSelect::on_log_level_change_>(this));
   this->on_log_level_change_(this->parent_->get_log_level());
 }
 
