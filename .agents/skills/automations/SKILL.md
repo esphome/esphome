@@ -114,7 +114,7 @@ void add_on_state_callback(std::function<void(bool)> &&callback) {
 
 | Type | Idle overhead (32-bit) | When to use |
 |------|----------------------|-------------|
-| `CallbackManager<void(Ts...)>` | 12 bytes (empty `std::vector`) | Callbacks are always or almost always registered |
+| `CallbackManager<void(Ts...)>` | 8 bytes (pointer + two `uint16_t`) | Callbacks are always or almost always registered |
 | `LazyCallbackManager<void(Ts...)>` | 4 bytes (`nullptr`) | Callbacks are often not registered (common case) |
 | `StaticCallbackManager<N, void(Ts...)>` | 8 bytes per slot plus the count, N from `cg.slot_counter()` | The count is known at build time: each subscriber requests a slot in `to_code` |
 | `AutomationList<N, Ts...>` + `build_automation_lists` | 4 bytes per automation + count, none when unused | A hub fires its own `on_*` automations with no filter (4 B per automation vs 8 B per `Callback`) |
