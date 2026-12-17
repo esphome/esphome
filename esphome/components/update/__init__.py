@@ -92,9 +92,9 @@ async def setup_update_core_(var: MockObj, config: ConfigType) -> None:
     setup_device_class(config)
 
     # API clients that check manifests get the release notes themselves; MQTT, the web server and automations
-    # read the copy
+    # read the copy. Top-level keys: captive_portal loads the ota.web_server platform, not the web UI
     on_update_available = config.get(CONF_ON_UPDATE_AVAILABLE)
-    if on_update_available or {"mqtt", "web_server"} & CORE.loaded_integrations:
+    if on_update_available or {"mqtt", "web_server"} & CORE.config.keys():
         cg.add_define("USE_UPDATE_SUMMARY")
 
     if on_update_available:

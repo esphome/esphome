@@ -24,6 +24,8 @@ from esphome.core import CORE
         ("update_api_custom_ca.yaml", False, False, False),
         ("update_mqtt.yaml", True, False, False),
         ("update_web_server.yaml", True, False, False),
+        # captive_portal loads the ota.web_server platform but not the web UI
+        ("update_captive_portal.yaml", False, True, False),
         ("update_automation.yaml", True, False, False),
     ],
 )
