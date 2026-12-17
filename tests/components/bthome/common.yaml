@@ -11,6 +11,10 @@ sensor:
     source_id: bthome_remote_plain
     type: SIGNAL_STRENGTH
     name: "Remote Signal Strength"
+  - platform: bthome
+    source_id: bthome_remote_plain
+    type: frequency
+    name: "Remote Frequency"
 
 binary_sensor:
   - platform: bthome

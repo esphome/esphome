@@ -38,7 +38,7 @@ void VevorDtxComponent::dump_config() {
   LOG_SENSOR("  ", "Humidity", this->humidity_sensor_);
   LOG_SENSOR("  ", "Wind speed", this->wind_speed_sensor_);
   LOG_SENSOR("  ", "Wind gust", this->wind_gust_sensor_);
-  LOG_SENSOR("  ", "Wind direction", this->wind_direction_sensor_);
+  LOG_SENSOR("  ", "Wind direction", this->wind_direction_degrees_sensor_);
   LOG_SENSOR("  ", "Rain", this->rain_sensor_);
   LOG_SENSOR("  ", "UV index", this->uv_index_sensor_);
   LOG_SENSOR("  ", "Illuminance", this->illuminance_sensor_);
@@ -132,7 +132,7 @@ bool VevorDtxComponent::publish_(const Payload &payload) {
   PUBLISH_STATE(this->humidity_sensor_, humidity);
   PUBLISH_STATE(this->wind_speed_sensor_, wind_speed);
   PUBLISH_STATE(this->wind_gust_sensor_, wind_gust);
-  PUBLISH_STATE(this->wind_direction_sensor_, wind_direction);
+  PUBLISH_STATE(this->wind_direction_degrees_sensor_, wind_direction);
   PUBLISH_STATE(this->rain_sensor_, rain);
   PUBLISH_STATE(this->uv_index_sensor_, uv_index);
   PUBLISH_STATE(this->illuminance_sensor_, illuminance);
@@ -140,8 +140,8 @@ bool VevorDtxComponent::publish_(const Payload &payload) {
 #endif
 #ifdef USE_TEXT_SENSOR
   if (this->sensor_id_text_sensor_ != nullptr) {
-    char text[7];
-    snprintf(text, sizeof(text), "0x%04X", sensor_id);
+    char text[7] = "0x";
+    format_hex_pretty_to(text + 2, sizeof(text) - 2, &sensor_id, 1, 0);
     this->sensor_id_text_sensor_->publish_state(text);
   }
 #endif

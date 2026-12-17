@@ -39,14 +39,12 @@ async def to_code(config: ConfigType) -> None:
     selects = select.sub_selects(config, parent=hub)
     await selects(
         CONF_SCENE_MODE,
-        hub.set_scene_mode_select,
         options=["None", "Living Room", "Bedroom", "Washroom", "Area Detection"],
         apply="set_scene_mode(index)",
         publish="before",
     )
     await selects(
         CONF_UNMAN_TIME,
-        hub.set_unman_time_select,
         options=[
             "None",
             "10s",
@@ -63,7 +61,6 @@ async def to_code(config: ConfigType) -> None:
     )
     await selects(
         CONF_EXISTENCE_BOUNDARY,
-        hub.set_existence_boundary_select,
         options=[
             "0.5m",
             "1.0m",
@@ -81,7 +78,6 @@ async def to_code(config: ConfigType) -> None:
     )
     await selects(
         CONF_MOTION_BOUNDARY,
-        hub.set_motion_boundary_select,
         options=[
             "0.5m",
             "1.0m",

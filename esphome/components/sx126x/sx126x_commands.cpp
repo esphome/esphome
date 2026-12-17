@@ -52,6 +52,8 @@ ConfigurationResult SX126xCommands::configure(const RadioProfile &profile, std::
   applied.payload_length = profile.payload_length;
   applied.modulation = profile.modulation;
   applied.rx_start = profile.rx_start;
+  applied.preamble_hold_ms = preamble_hold_ms(profile);
+  this->receiving_ = false;
   encode_packet_params(profile, applied);
   uint8_t buf[8];
   // wakeup
@@ -95,10 +97,7 @@ ConfigurationResult SX126xCommands::configure(const RadioProfile &profile, std::
   // calibrate image
   this->calibrate_image(profile.frequency);
 
-  // set frequency
-  uint64_t freq = ((uint64_t) profile.frequency << 25) / XTAL_FREQ;
-  put_be32(buf, static_cast<uint32_t>(freq));
-  this->write_opcode_(RADIO_SET_RFFREQUENCY, buf, 4);
+  this->set_frequency(profile.frequency);
 
   // configure pa
   int8_t pa_power = profile.pa_power;
@@ -243,6 +242,7 @@ void SX126xCommands::calibrate_image(uint32_t frequency) {
   }
   if (buf[0] > 0 && buf[1] > 0) {
     this->write_opcode_(RADIO_CALIBRATEIMAGE, buf, 2);
+    this->receiving_ = false;  // The chip ends calibration in standby
   }
 }
 
@@ -257,9 +257,9 @@ void SX126xCommands::set_dio_irq_params_(uint16_t flags, uint16_t dio1) {
 }
 
 void SX126xCommands::receive() {
-  // A valid header or sync word is flagged for SX126xRadio::is_receiving(), but not signalled on DIO1
+  // A detected preamble, valid header or sync word is flagged for SX126xRadio, but not signalled on DIO1
   const uint16_t irq = IRQ_RX_DONE | IRQ_RX_TX_TIMEOUT | IRQ_CRC_ERROR;
-  this->set_dio_irq_params_(irq | IRQ_HEADER_VALID | IRQ_SYNCWORD_VALID, irq);
+  this->set_dio_irq_params_(irq | IRQ_PREAMBLE_DETECTED | IRQ_HEADER_VALID | IRQ_SYNCWORD_VALID, irq);
 
   uint8_t buf[3];
 
@@ -272,6 +272,7 @@ void SX126xCommands::receive() {
   buf[1] = 0xFF;
   buf[2] = 0xFF;
   this->write_opcode_(RADIO_SET_RX, buf, 3);
+  this->receiving_ = true;
 }
 
 void SX126xCommands::transmit(uint32_t timeout_ms) {
@@ -282,25 +283,64 @@ void SX126xCommands::transmit(uint32_t timeout_ms) {
   const uint32_t ticks = timeout_ms * 64;
   put_be24(buf, ticks);
   this->write_opcode_(RADIO_SET_TX, buf, 3);
+  this->receiving_ = false;
 }
 
 void SX126xCommands::sleep(bool cold) {
   // 0x04 = warm start (config retained), 0x00 = cold start (config lost, lowest power)
   const uint8_t mode = cold ? 0x00 : 0x04;
   this->write_opcode_(RADIO_SET_SLEEP, &mode, 1);
+  this->receiving_ = false;
+}
+
+void SX126xCommands::set_frequency(uint32_t frequency) {
+  uint8_t buf[4];
+  const uint64_t freq = ((uint64_t) frequency << 25) / XTAL_FREQ;
+  put_be32(buf, static_cast<uint32_t>(freq));
+  this->write_opcode_(RADIO_SET_RFFREQUENCY, buf, 4);
 }
 
 void SX126xCommands::standby(SX126xStandbyMode mode) {
   const uint8_t value = mode;
   this->write_opcode_(RADIO_SET_STANDBY, &value, 1);
+  this->receiving_ = false;
 }
 
 uint32_t SX126xCommands::bandwidth_hz(SX126xBw bw) { return BW_HZ[bw]; }
+
+uint32_t SX126xCommands::preamble_hold_ms(const RadioProfile &profile) {
+  if (profile.modulation != PACKET_TYPE_LORA) {
+    const uint64_t bits = (profile.preamble_size + profile.sync_size + 1) * 8;
+    return bits * 1000 / profile.bitrate + 1;
+  }
+  const uint32_t sf = profile.spreading_factor;
+  const uint64_t symbol_us = (uint64_t{1} << sf) * 1000000 / BW_HZ[profile.bandwidth];
+  // In quarter symbols: the preamble, 4.25 symbols of sync word and frame start, and one to spare
+  uint64_t quarters = profile.preamble_size * 4 + 17 + 4;
+  if (profile.payload_length == 0) {
+    // The explicit header is in the first 8 symbols after the frame start
+    quarters += 8 * 4;
+  } else {
+    // The payload symbols of an implicit header packet, from the LoRa time on air formula
+    const int de = symbol_us > 16380 ? 2 : 0;
+    const int numerator = 8 * profile.payload_length - 4 * int(sf) + 8 + (profile.crc_enable ? 16 : 0);
+    const int denominator = 4 * (int(sf) - de);
+    const int blocks = numerator > 0 ? (numerator + denominator - 1) / denominator : 0;
+    quarters += (8 + blocks * (profile.coding_rate + 4)) * 4;
+  }
+  return symbol_us * quarters / 4 / 1000 + 1;
+}
 uint16_t SX126xCommands::ramp_us(uint8_t ramp) { return progmem_read_uint16(&RAMP[ramp]); }
 
 void SX126xCommands::clear_irqs(uint16_t mask) {
   const uint8_t data[] = {static_cast<uint8_t>(mask >> 8), static_cast<uint8_t>(mask)};
   this->write_opcode_(RADIO_CLR_IRQSTATUS, data, 2);
+}
+
+float SX126xCommands::read_rssi_instant() {
+  uint8_t raw = 0;
+  this->read_opcode_(RADIO_GET_RSSIINST, &raw, 1);
+  return raw / -2.0f;
 }
 
 uint16_t SX126xCommands::read_irq() {
@@ -314,7 +354,8 @@ void SX126xCommands::write_fifo(const uint8_t *data, size_t size) {
   this->spi_device_.write(header, {data, size});
 }
 
-void SX126xCommands::read_packet(uint8_t modulation, std::vector<uint8_t> &packet, float &rssi, float &snr) {
+void SX126xCommands::read_packet(uint8_t modulation, std::span<uint8_t, SX126X_MAX_PACKET_SIZE> packet, uint8_t &length,
+                                 float &rssi, float &snr) {
   uint8_t data[3]{};
   this->read_opcode_(RADIO_GET_PACKETSTATUS, data, 3);
   rssi = (modulation == PACKET_TYPE_LORA ? data[0] : data[2]) / -2.0f;
@@ -324,9 +365,9 @@ void SX126xCommands::read_packet(uint8_t modulation, std::vector<uint8_t> &packe
   if (!this->spi_device_.ok()) {
     return;  // The length and offset were not read.
   }
-  packet.resize(data[0]);
+  length = data[0];
   const uint8_t header[] = {RADIO_READ_BUFFER, data[1], 0};
-  this->spi_device_.read(header, packet);
+  this->spi_device_.read(header, packet.first(length));
 }
 
 }  // namespace esphome::sx126x

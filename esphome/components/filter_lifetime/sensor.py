@@ -2,13 +2,7 @@ from esphome import automation
 import esphome.codegen as cg
 from esphome.components import binary_sensor, sensor
 import esphome.config_validation as cv
-from esphome.const import (
-    DEVICE_CLASS_DURATION,
-    STATE_CLASS_MEASUREMENT,
-    STATE_CLASS_TOTAL_INCREASING,
-    UNIT_HOUR,
-    UNIT_PERCENT,
-)
+from esphome.const import DEVICE_CLASS_DURATION, STATE_CLASS_TOTAL_INCREASING
 from esphome.types import ConfigType
 
 CONF_MAX_LIFETIME = "max_lifetime"
@@ -27,28 +21,21 @@ FilterLifetime = filter_lifetime_ns.class_(
 
 CONFIG_SCHEMA = cv.All(
     sensor.sensor_schema(
-        FilterLifetime,
-        unit_of_measurement=UNIT_PERCENT,
-        accuracy_decimals=2,
-        icon="mdi:air-filter",
-        state_class=STATE_CLASS_MEASUREMENT,
+        FilterLifetime, kind=sensor.PERCENT, accuracy_decimals=2, icon="mdi:air-filter"
     )
     .extend(
         {
-            cv.Required(CONF_MAX_LIFETIME): cv.All(
-                cv.positive_time_period_minutes,
-                cv.Range(min=cv.TimePeriod(minutes=1)),
+            cv.Required(CONF_MAX_LIFETIME): cv.time_period_range(
+                cv.positive_time_period_minutes, min="1min"
             ),
             cv.Optional(CONF_IS_ON): cv.returning_lambda,
             cv.Optional(CONF_IS_ON_SENSOR): cv.use_id(binary_sensor.BinarySensor),
             cv.Optional(CONF_CURRENT_SPEED): cv.returning_lambda,
             cv.Optional(CONF_CURRENT_SPEED_SENSOR): cv.use_id(sensor.Sensor),
             cv.Optional(CONF_RUNTIME_HOURS): sensor.sensor_schema(
-                unit_of_measurement=UNIT_HOUR,
+                kind=sensor.DURATION_H,
                 accuracy_decimals=1,
-                device_class=DEVICE_CLASS_DURATION,
                 state_class=STATE_CLASS_TOTAL_INCREASING,
-                icon="mdi:timer-outline",
             ),
             cv.Optional(CONF_REMAINING_DAYS): sensor.sensor_schema(
                 unit_of_measurement=UNIT_DAY,
@@ -82,9 +69,9 @@ async def to_code(config: ConfigType) -> None:
         var.set_current_speed_sensor, config.get(CONF_CURRENT_SPEED_SENSOR)
     )
 
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_RUNTIME_HOURS, var.set_runtime_hours_sensor)
-    await sensors(CONF_REMAINING_DAYS, var.set_remaining_days_sensor)
+    await sensor.sub_sensors(config, hub=var).each(
+        CONF_RUNTIME_HOURS, CONF_REMAINING_DAYS
+    )
 
 
 automation.register_apply_action(

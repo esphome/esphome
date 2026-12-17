@@ -13,12 +13,12 @@ class BTHomeSensorTest : public ::testing::Test {
 
 TEST_F(BTHomeSensorTest, ProcessObjectWithMatchingType) {
   // Setup: Set the sensor to listen for BATTERY_PCT
-  sensor_.set_object_type(BTHomeObjectType::BATTERY_PCT);
+  sensor_.set_object_type(BTHomeObjectType::BTHOME_OBJECT_TYPE_BATTERY_PCT);
 
   // Create a BTHomeObject with BATTERY_PCT type and value 97
   uint8_t data[] = {0x61};
   BTHomeObject obj{
-      .type = BTHomeObjectType::BATTERY_PCT,
+      .type = BTHomeObjectType::BTHOME_OBJECT_TYPE_BATTERY_PCT,
       .data = data,
       .length = sizeof(data),
   };
@@ -34,12 +34,12 @@ TEST_F(BTHomeSensorTest, ProcessObjectWithMatchingType) {
 
 TEST_F(BTHomeSensorTest, ProcessObjectWithNonMatchingType) {
   // Setup: Set the sensor to listen for BATTERY_PCT
-  sensor_.set_object_type(BTHomeObjectType::BATTERY_PCT);
+  sensor_.set_object_type(BTHomeObjectType::BTHOME_OBJECT_TYPE_BATTERY_PCT);
 
   // Create a BTHomeObject with TEMPERATURE_C_E2 type
   uint8_t data[] = {0xCA, 0x09};
   BTHomeObject obj{
-      .type = BTHomeObjectType::TEMPERATURE_C_E2,
+      .type = BTHomeObjectType::BTHOME_OBJECT_TYPE_TEMPERATURE_C_E2,
       .data = data,
       .length = sizeof(data),
   };
@@ -55,12 +55,12 @@ TEST_F(BTHomeSensorTest, ProcessObjectWithNonMatchingType) {
 
 TEST_F(BTHomeSensorTest, ProcessObjectUpdatesStateWithNewValue) {
   // Setup: Set the sensor to listen for BATTERY_PCT
-  sensor_.set_object_type(BTHomeObjectType::BATTERY_PCT);
+  sensor_.set_object_type(BTHomeObjectType::BTHOME_OBJECT_TYPE_BATTERY_PCT);
 
   // First object: battery at 97%
   uint8_t data1[] = {0x61};
   BTHomeObject obj1{
-      .type = BTHomeObjectType::BATTERY_PCT,
+      .type = BTHomeObjectType::BTHOME_OBJECT_TYPE_BATTERY_PCT,
       .data = data1,
       .length = sizeof(data1),
   };
@@ -72,7 +72,7 @@ TEST_F(BTHomeSensorTest, ProcessObjectUpdatesStateWithNewValue) {
   // Second object: battery at 50%
   uint8_t data2[] = {0x32};
   BTHomeObject obj2{
-      .type = BTHomeObjectType::BATTERY_PCT,
+      .type = BTHomeObjectType::BTHOME_OBJECT_TYPE_BATTERY_PCT,
       .data = data2,
       .length = sizeof(data2),
   };

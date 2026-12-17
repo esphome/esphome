@@ -1,0 +1,85 @@
+# ESP32-C3 proxy with the phytrace.hpp HCI trace and recovery actions for phy.py.
+# -s name NAME; -s flags y|n sets CONFIG_BT_BLE_50_FEATURES_SUPPORTED. flags=y with this proxy fails validation
+# since #23548 (4.2 plus 5.0 with connections): build the reproducer from a checkout before #23548.
+substitutions:
+  name: phyc3
+  flags: "y"
+
+esphome:
+  name: ${name}
+  includes:
+    - phytrace.hpp
+  platformio_options:
+    build_flags:
+      - -Wl,--wrap=esp_vhci_host_send_packet
+      - -Wl,--wrap=esp_vhci_host_register_callback
+      - -Wl,--wrap=esp_ble_gap_register_callback
+
+esp32:
+  variant: ESP32C3
+  board: esp32-c3-devkitm-1
+  framework:
+    type: esp-idf
+    log_level: INFO
+    sdkconfig_options:
+      CONFIG_BT_BLE_50_FEATURES_SUPPORTED: ${flags}
+      CONFIG_BT_BLE_42_FEATURES_SUPPORTED: y
+
+logger:
+  level: DEBUG
+  hardware_uart: USB_SERIAL_JTAG
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  power_save_mode: none
+
+api:
+  reboot_timeout: 0s
+  encryption:
+    key: !secret api_key
+  actions:
+    - action: set_phy
+      variables: {addr: string, mode: int}
+      then:
+        - lambda: phytrace::set_phy(addr, mode);
+    - action: read_phy
+      variables: {addr: string}
+      then:
+        - lambda: phytrace::read_phy(addr);
+    - action: default_phy
+      variables: {mode: int}
+      then:
+        - lambda: phytrace::default_phy(mode);
+    - action: host_cycle
+      then:
+        - lambda: phytrace::host_cycle();
+    - action: ctrl_cycle
+      then:
+        - lambda: phytrace::ctrl_cycle();
+    - action: ble_cycle
+      then:
+        - ble.disable:
+        - delay: 3s
+        - ble.enable:
+    - action: inter_reset
+      then:
+        - lambda: phytrace::inter_reset();
+    - action: stats
+      then:
+        - lambda: phytrace::stats();
+
+esp32_ble:
+  id: ble_id
+
+esp32_ble_tracker:
+  scan_parameters:
+    active: true
+
+bluetooth_proxy:
+  active: true
+
+interval:
+  - interval: 15s
+    then:
+      - lambda: phytrace::stats();

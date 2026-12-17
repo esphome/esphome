@@ -1,0 +1,18 @@
+# Both nodes: ../c3-can.yaml logging at 460800 baud with a 10 s bus and heap status line.
+packages:
+  c3: !include ../c3-can.yaml
+esphome:
+  name: ${name}
+logger:
+  baud_rate: 460800
+  logs:
+    canbus: INFO
+interval:
+  - interval: 10s
+    then:
+      - lambda: |-
+          auto s = id(can_bus).get_status();
+          ESP_LOGI("st", "STAT up %u s | tec %u rec %u bus_off %d rx_missed %u rx_overrun %u | heap %u",
+                   (unsigned) (millis() / 1000), s.tx_error_counter, s.rx_error_counter, s.bus_off,
+                   (unsigned) s.rx_missed_count, (unsigned) s.rx_overrun_count,
+                   (unsigned) esp_get_free_heap_size());

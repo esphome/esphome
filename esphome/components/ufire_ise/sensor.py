@@ -4,14 +4,11 @@ from esphome.components import i2c, sensor
 from esphome.components.const import CONF_TEMPERATURE_SENSOR
 import esphome.config_validation as cv
 from esphome.const import (
-    CONF_ID,
     CONF_PH,
     CONF_TEMPERATURE,
     DEVICE_CLASS_EMPTY,
-    DEVICE_CLASS_TEMPERATURE,
     ICON_EMPTY,
     STATE_CLASS_MEASUREMENT,
-    UNIT_CELSIUS,
     UNIT_PH,
 )
 from esphome.types import ConfigType
@@ -30,10 +27,7 @@ CONFIG_SCHEMA = (
         {
             cv.GenerateID(): cv.declare_id(UFireISEComponent),
             cv.Exclusive(CONF_TEMPERATURE, "temperature"): sensor.sensor_schema(
-                unit_of_measurement=UNIT_CELSIUS,
-                device_class=DEVICE_CLASS_TEMPERATURE,
-                state_class=STATE_CLASS_MEASUREMENT,
-                accuracy_decimals=1,
+                kind=sensor.TEMPERATURE
             ),
             cv.Optional(CONF_PH): sensor.sensor_schema(
                 unit_of_measurement=UNIT_PH,
@@ -53,18 +47,13 @@ CONFIG_SCHEMA = (
 
 
 async def to_code(config: ConfigType) -> None:
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    var = await i2c.new_i2c_component(config)
 
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_TEMPERATURE, var.set_temperature_sensor)
-    await sensors(CONF_PH, var.set_ph_sensor)
+    await sensor.sub_sensors(config, hub=var).each(CONF_TEMPERATURE, CONF_PH)
 
     await cg.add_variable(
         var.set_external_temperature_sensor, config.get(CONF_TEMPERATURE_SENSOR)
     )
-
-    await i2c.register_i2c_device(var, config)
 
 
 UFIRE_ISE_CALIBRATE_PROBE_SCHEMA = cv.Schema(

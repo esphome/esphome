@@ -1,0 +1,61 @@
+# Base package: ESP32-P4 DEV-KIT (Ethernet IP101), USB speakerphone on the high-speed host port, logs on the UART0
+# console at 2 Mbaud. Linker wraps log every uac_host stream op and padding write (ua.hpp).
+esphome:
+  name: ${name}
+  includes:
+    - ua.hpp
+  build_flags:
+    - -Wl,--wrap=uac_host_device_start
+    - -Wl,--wrap=uac_host_device_stop
+    - -Wl,--wrap=uac_host_device_suspend
+    - -Wl,--wrap=uac_host_device_resume
+    - -Wl,--wrap=uac_host_device_write
+
+esp32:
+  variant: esp32p4
+  board: esp32-p4-evboard
+  engineering_sample: true
+  flash_size: 4MB
+  framework:
+    type: esp-idf
+
+psram:
+  mode: hex
+  speed: 200MHz
+
+logger:
+  level: VERBOSE
+  hardware_uart: UART0
+  baud_rate: 2000000
+  logs:
+    api: DEBUG
+    api.connection: DEBUG
+    api.service: DEBUG
+    scheduler: DEBUG
+    component: DEBUG
+    json: DEBUG
+    mdns: DEBUG
+    ethernet: DEBUG
+    esp-idf: DEBUG
+    sensor: DEBUG
+
+ethernet:
+  type: IP101
+  mdc_pin: GPIO31
+  mdio_pin: GPIO52
+  power_pin: GPIO51
+  clk:
+    mode: CLK_EXT_IN
+    pin: GPIO50
+  phy_addr: 1
+
+ota:
+  - platform: esphome
+
+usb_audio:
+  id: usb_audio_hub
+
+interval:
+  - interval: 10s
+    then:
+      - lambda: ua::heap_line();

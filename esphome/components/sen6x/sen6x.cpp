@@ -187,21 +187,21 @@ void SEN6XComponent::setup() {
                                   this->sen6x_type_ == SEN68 || this->sen6x_type_ == SEN69C);
         const bool has_co2 = (this->sen6x_type_ == SEN63C || this->sen6x_type_ == SEN66 || this->sen6x_type_ == SEN69C);
         const bool has_hcho = (this->sen6x_type_ == SEN68 || this->sen6x_type_ == SEN69C);
-        if (this->voc_sensor_ && !has_voc_nox) {
+        if (this->voc_index_sensor_ && !has_voc_nox) {
           ESP_LOGE(TAG, "VOC requires SEN65, SEN66, SEN68, or SEN69C");
-          this->voc_sensor_ = nullptr;
+          this->voc_index_sensor_ = nullptr;
         }
-        if (this->nox_sensor_ && !has_voc_nox) {
+        if (this->nox_index_sensor_ && !has_voc_nox) {
           ESP_LOGE(TAG, "NOx requires SEN65, SEN66, SEN68, or SEN69C");
-          this->nox_sensor_ = nullptr;
+          this->nox_index_sensor_ = nullptr;
         }
         if (this->co2_sensor_ && !has_co2) {
           ESP_LOGE(TAG, "CO2 requires SEN63C, SEN66, or SEN69C");
           this->co2_sensor_ = nullptr;
         }
-        if (this->hcho_sensor_ && !has_hcho) {
+        if (this->formaldehyde_sensor_ && !has_hcho) {
           ESP_LOGE(TAG, "Formaldehyde requires SEN68 or SEN69C");
-          this->hcho_sensor_ = nullptr;
+          this->formaldehyde_sensor_ = nullptr;
         }
 #ifdef SEN6X_STATUS_SENSOR_COUNT
         // A status sensor for a feature this variant lacks is dropped like the measurement sensors above, so
@@ -258,12 +258,12 @@ void SEN6XComponent::run_next_setup_step_() {
 bool SEN6XComponent::write_setup_step_(SetupStep step) {
   switch (step) {
     case SETUP_STEP_VOC_TUNING:
-      if (this->voc_sensor_ == nullptr || !this->voc_tuning_params_.has_value())
+      if (this->voc_index_sensor_ == nullptr || !this->voc_tuning_params_.has_value())
         return false;
       this->write_tuning_parameters_(SEN6X_CMD_VOC_ALGORITHM_TUNING, this->voc_tuning_params_.value());
       return true;
     case SETUP_STEP_NOX_TUNING:
-      if (this->nox_sensor_ == nullptr || !this->nox_tuning_params_.has_value())
+      if (this->nox_index_sensor_ == nullptr || !this->nox_tuning_params_.has_value())
         return false;
       this->write_tuning_parameters_(SEN6X_CMD_NOX_ALGORITHM_TUNING, this->nox_tuning_params_.value());
       return true;
@@ -355,7 +355,7 @@ void SEN6XComponent::dump_config() {
                 "  Firmware: %u.%u\n"
                 "  Address: 0x%02X\n"
                 "  Startup delay: %" PRIu32 " ms",
-                LOG_STR_ARG(TypeStrings::get_log_str(this->sen6x_type_, TypeStrings::LAST_INDEX)), this->serial_number_,
+                LOG_STR_ARG(TypeStrings::get_log_str(this->sen6x_type_)), this->serial_number_,
                 this->firmware_version_major_, this->firmware_version_minor_, this->address_, this->startup_delay_ms_);
   LOG_UPDATE_INTERVAL(this);
   if (this->temperature_compensation_.has_value()) {
@@ -397,9 +397,9 @@ void SEN6XComponent::dump_config() {
 #endif
   LOG_SENSOR("  ", "Temperature", this->temperature_sensor_);
   LOG_SENSOR("  ", "Humidity", this->humidity_sensor_);
-  LOG_SENSOR("  ", "VOC", this->voc_sensor_);
-  LOG_SENSOR("  ", "NOx", this->nox_sensor_);
-  LOG_SENSOR("  ", "HCHO", this->hcho_sensor_);
+  LOG_SENSOR("  ", "VOC", this->voc_index_sensor_);
+  LOG_SENSOR("  ", "NOx", this->nox_index_sensor_);
+  LOG_SENSOR("  ", "HCHO", this->formaldehyde_sensor_);
   LOG_SENSOR("  ", "CO2", this->co2_sensor_);
 #ifdef SEN6X_STATUS_SENSOR_COUNT
   for (const auto &entry : this->status_sensors_) {
@@ -618,9 +618,9 @@ void SEN6XComponent::parse_and_publish_measurements_() {
   PUBLISH_STATE(this->pm_10_0_sensor_, pm_10_0);
   PUBLISH_STATE(this->temperature_sensor_, temperature);
   PUBLISH_STATE(this->humidity_sensor_, humidity);
-  PUBLISH_STATE(this->voc_sensor_, voc);
-  PUBLISH_STATE(this->nox_sensor_, nox);
-  PUBLISH_STATE(this->hcho_sensor_, hcho);
+  PUBLISH_STATE(this->voc_index_sensor_, voc);
+  PUBLISH_STATE(this->nox_index_sensor_, nox);
+  PUBLISH_STATE(this->formaldehyde_sensor_, hcho);
   PUBLISH_STATE(this->co2_sensor_, co2);
 
 #ifdef USE_SEN6X_NUMBER_CONCENTRATION

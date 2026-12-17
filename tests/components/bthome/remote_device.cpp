@@ -56,8 +56,8 @@ class BTHomeDeviceTest : public ::testing::Test {
  protected:
   // Create a device with 2 handlers
   RemoteDevice<2> device_;
-  MockBTHomeRemoteObject handler1_{BTHomeObjectType::BATTERY_PCT};
-  MockBTHomeRemoteObject handler2_{BTHomeObjectType::TEMPERATURE_C_E2};
+  MockBTHomeRemoteObject handler1_{BTHomeObjectType::BTHOME_OBJECT_TYPE_BATTERY_PCT};
+  MockBTHomeRemoteObject handler2_{BTHomeObjectType::BTHOME_OBJECT_TYPE_TEMPERATURE_C_E2};
 
   void SetUp() override {
     // Set the device address
@@ -148,7 +148,7 @@ TEST_F(BTHomeDeviceTest, ParseDataDuplicatePacketId) {
 
 TEST_F(BTHomeDeviceTest, SignalStrengthIgnoresDuplicatePacket) {
   RemoteDevice<1> device;
-  MockBTHomeRemoteObject signal_strength{BTHomeObjectType::SIGNAL_STRENGTH};
+  MockBTHomeRemoteObject signal_strength{BTHomeObjectType::BTHOME_OBJECT_TYPE_SIGNAL_STRENGTH};
   device.set_address(TEST_MAC);
   device.set_handler(0, &signal_strength);
   uint8_t payload[] = {0x40, 0x00, 0x42};
@@ -209,9 +209,9 @@ TEST_F(BTHomeDeviceTest, ParseDataRepeatedObjectType) {
   // Test with repeated object types - each handler gets its own reading
   // Create a device with 3 handlers: TEMP, TEMP, BATTERY
   RemoteDevice<3> device3;
-  MockBTHomeRemoteObject temp_handler1{BTHomeObjectType::TEMPERATURE_C_E2};
-  MockBTHomeRemoteObject temp_handler2{BTHomeObjectType::TEMPERATURE_C_E2};
-  MockBTHomeRemoteObject batt_handler{BTHomeObjectType::BATTERY_PCT};
+  MockBTHomeRemoteObject temp_handler1{BTHomeObjectType::BTHOME_OBJECT_TYPE_TEMPERATURE_C_E2};
+  MockBTHomeRemoteObject temp_handler2{BTHomeObjectType::BTHOME_OBJECT_TYPE_TEMPERATURE_C_E2};
+  MockBTHomeRemoteObject batt_handler{BTHomeObjectType::BTHOME_OBJECT_TYPE_BATTERY_PCT};
 
   device3.set_address(TEST_MAC);
   device3.set_handler(0, &temp_handler1);
@@ -262,8 +262,8 @@ TEST_F(BTHomeDeviceTest, EmbeddedMacMatchesWhenBleAddressDiffers) {
 
 TEST_F(BTHomeDeviceTest, EmbeddedMacBytesAreNotDecodedAsObjects) {
   RemoteDevice<2> device;
-  MockBTHomeRemoteObject battery{BTHomeObjectType::BATTERY_PCT};
-  MockBTHomeRemoteObject humidity{BTHomeObjectType::HUMIDITY_PCT_E2};
+  MockBTHomeRemoteObject battery{BTHomeObjectType::BTHOME_OBJECT_TYPE_BATTERY_PCT};
+  MockBTHomeRemoteObject humidity{BTHomeObjectType::BTHOME_OBJECT_TYPE_HUMIDITY_PCT_E2};
   device.set_address(TEST_MAC);
   device.set_handler(0, &battery);
   device.set_handler(1, &humidity);
@@ -302,8 +302,8 @@ static const uint8_t PVVX_PAYLOAD_B[] = {0x40, 0x00, 0xB3, 0x01, 0x44, 0x02, 0x8
 class BTHomeAlternatingPayloadTest : public ::testing::Test {
  protected:
   RemoteDevice<2> device_;
-  MockBTHomeRemoteObject battery_{BTHomeObjectType::BATTERY_PCT};
-  MockBTHomeRemoteObject voltage_{BTHomeObjectType::VOLTAGE_V_E3};
+  MockBTHomeRemoteObject battery_{BTHomeObjectType::BTHOME_OBJECT_TYPE_BATTERY_PCT};
+  MockBTHomeRemoteObject voltage_{BTHomeObjectType::BTHOME_OBJECT_TYPE_VOLTAGE_V_E3};
 
   void SetUp() override {
     this->device_.set_address(TEST_MAC);

@@ -155,9 +155,7 @@ void BLEMidi::fail_session_() {
 }
 
 void BLEMidi::handle_message_(const MidiMessage &message) {
-  ESP_LOGV(
-      TAG, "Decoded %s",
-      LOG_STR_ARG(MessageTypeNames::get_log_str(static_cast<uint8_t>(message.type), MessageTypeNames::LAST_INDEX)));
+  ESP_LOGV(TAG, "Decoded %s", LOG_STR_ARG(MessageTypeNames::get_log_str(message.type)));
   // Only decoded messages reach on_message
   if (message.type == MessageType::SYSEX_INCOMPLETE) {
     ESP_LOGW(TAG, "SysEx of %u bytes dropped: cut short, or longer than max_sysex_size (%u)", message.length,
@@ -216,14 +214,9 @@ bool BLEMidi::write_packet_(uint8_t *packet, size_t midi_length) {
   }
   packet[0] = PACKET_HEADER;
   packet[1] = PACKET_TIMESTAMP;
-  esp_err_t err = esp_ble_gattc_write_char(
-      this->parent()->get_gattc_if(), this->parent()->get_conn_id(), this->characteristic_handle_, packet_length,
-      packet, this->write_without_response_ ? ESP_GATT_WRITE_TYPE_NO_RSP : ESP_GATT_WRITE_TYPE_RSP,
-      ESP_GATT_AUTH_REQ_NONE);
-  if (err != ESP_OK) {
-    ESP_LOGW(TAG, "Write failed, error=%d", err);
+  if (!this->parent()->write_char(this->characteristic_handle_, packet, packet_length,
+                                  this->write_without_response_ ? ESP_GATT_WRITE_TYPE_NO_RSP : ESP_GATT_WRITE_TYPE_RSP))
     return false;
-  }
   char hex[format_hex_size(LOG_MAX_BYTES)];
   ESP_LOGV(TAG, "Sent %u bytes: %s", static_cast<unsigned>(packet_length), format_hex_to(hex, packet, packet_length));
   return true;
