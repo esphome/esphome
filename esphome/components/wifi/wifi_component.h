@@ -649,10 +649,10 @@ class WiFiComponent final : public Component {
    * Receives: IP addresses, DNS address 1, DNS address 2
    */
   template<typename F> void add_ip_state_callback(F &&cb) { this->ip_state_callbacks_.add(std::forward<F>(cb)); }
-  ESPDEPRECATED("Pass a [this] lambda to add_ip_state_callback() instead. Removed in 2027.7.0.", "2027.1.0")
+  ESPDEPRECATED("Pass bind_method<&MyClass::handler>(this) to add_ip_state_callback() instead. Removed in 2027.7.0.",
+                "2027.1.0")
   void add_ip_state_listener(WiFiIPStateListener *listener) {
-    this->add_ip_state_callback([listener](const network::IPAddresses &ips, const network::IPAddress &dns1,
-                                           const network::IPAddress &dns2) { listener->on_ip_state(ips, dns1, dns2); });
+    this->add_ip_state_callback(bind_method<&WiFiIPStateListener::on_ip_state>(listener));
   }
 #endif  // USE_WIFI_IP_STATE_LISTENERS
 #ifdef USE_WIFI_SCAN_RESULTS_LISTENERS
@@ -660,10 +660,11 @@ class WiFiComponent final : public Component {
   template<typename F> void add_scan_results_callback(F &&cb) {
     this->scan_results_callbacks_.add(std::forward<F>(cb));
   }
-  ESPDEPRECATED("Pass a [this] lambda to add_scan_results_callback() instead. Removed in 2027.7.0.", "2027.1.0")
+  ESPDEPRECATED(
+      "Pass bind_method<&MyClass::handler>(this) to add_scan_results_callback() instead. Removed in 2027.7.0.",
+      "2027.1.0")
   void add_scan_results_listener(WiFiScanResultsListener *listener) {
-    this->add_scan_results_callback(
-        [listener](const wifi_scan_vector_t<WiFiScanResult> &results) { listener->on_wifi_scan_results(results); });
+    this->add_scan_results_callback(bind_method<&WiFiScanResultsListener::on_wifi_scan_results>(listener));
   }
 #endif  // USE_WIFI_SCAN_RESULTS_LISTENERS
 #ifdef USE_WIFI_CONNECT_STATE_LISTENERS
@@ -673,19 +674,20 @@ class WiFiComponent final : public Component {
   template<typename F> void add_connect_state_callback(F &&cb) {
     this->connect_state_callbacks_.add(std::forward<F>(cb));
   }
-  ESPDEPRECATED("Pass a [this] lambda to add_connect_state_callback() instead. Removed in 2027.7.0.", "2027.1.0")
+  ESPDEPRECATED(
+      "Pass bind_method<&MyClass::handler>(this) to add_connect_state_callback() instead. Removed in 2027.7.0.",
+      "2027.1.0")
   void add_connect_state_listener(WiFiConnectStateListener *listener) {
-    this->add_connect_state_callback([listener](StringRef ssid, std::span<const uint8_t, 6> bssid) {
-      listener->on_wifi_connect_state(ssid, bssid);
-    });
+    this->add_connect_state_callback(bind_method<&WiFiConnectStateListener::on_wifi_connect_state>(listener));
   }
 #endif  // USE_WIFI_CONNECT_STATE_LISTENERS
 #ifdef USE_WIFI_POWER_SAVE_LISTENERS
   /// Add a callback for power save mode changes; needs wifi.request_wifi_power_save_listener() in to_code.
   template<typename F> void add_power_save_callback(F &&cb) { this->power_save_callbacks_.add(std::forward<F>(cb)); }
-  ESPDEPRECATED("Pass a [this] lambda to add_power_save_callback() instead. Removed in 2027.7.0.", "2027.1.0")
+  ESPDEPRECATED("Pass bind_method<&MyClass::handler>(this) to add_power_save_callback() instead. Removed in 2027.7.0.",
+                "2027.1.0")
   void add_power_save_listener(WiFiPowerSaveListener *listener) {
-    this->add_power_save_callback([listener](WiFiPowerSaveMode mode) { listener->on_wifi_power_save(mode); });
+    this->add_power_save_callback(bind_method<&WiFiPowerSaveListener::on_wifi_power_save>(listener));
   }
 #endif  // USE_WIFI_POWER_SAVE_LISTENERS
 

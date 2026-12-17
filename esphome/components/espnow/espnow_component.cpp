@@ -169,7 +169,7 @@ void ESPNowComponent::setup() {
 #if defined(USE_WIFI) && defined(USE_WIFI_CONNECT_STATE_LISTENERS)
   if (wifi::global_wifi_component != nullptr) {
     wifi::global_wifi_component->add_connect_state_callback(
-        [this](StringRef ssid, std::span<const uint8_t, 6> bssid) { this->on_wifi_connect_state_(ssid, bssid); });
+        bind_method<&ESPNowComponent::on_wifi_connect_state_>(this));
   }
 #endif
   if (this->enable_on_boot_) {

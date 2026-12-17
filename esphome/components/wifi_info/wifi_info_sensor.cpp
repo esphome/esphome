@@ -8,8 +8,7 @@ namespace esphome::wifi_info {
 ESPHOME_LOG_TAG(TAG, "wifi_info");
 
 void ChannelWiFiInfo::setup() {
-  wifi::global_wifi_component->add_connect_state_callback(
-      [this](StringRef ssid, std::span<const uint8_t, 6> bssid) { this->on_wifi_connect_state_(ssid, bssid); });
+  wifi::global_wifi_component->add_connect_state_callback(bind_method<&ChannelWiFiInfo::on_wifi_connect_state_>(this));
 }
 
 void ChannelWiFiInfo::dump_config() { LOG_SENSOR("", "Channel", this); }

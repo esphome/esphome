@@ -72,10 +72,7 @@ void MDNSComponent::setup() {
   // own IP state listener. Both WiFi and Ethernet have the same listener signature —
   // one on_ip_state_() handler serves both.
 #ifdef USE_MDNS_WIFI_LISTENER
-  wifi::global_wifi_component->add_ip_state_callback(
-      [this](const network::IPAddresses &ips, const network::IPAddress &dns1, const network::IPAddress &dns2) {
-        this->on_ip_state_(ips, dns1, dns2);
-      });
+  wifi::global_wifi_component->add_ip_state_callback(bind_method<&MDNSComponent::on_ip_state_>(this));
   // AFTER_CONNECTION priority means the network may already be up; the listener only
   // fires on subsequent changes, so seed the current state.
   {

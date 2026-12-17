@@ -116,10 +116,7 @@ void MDNSComponent::setup() {
   // LEAmDNS's own LwipIntf::statusChangeCB drives _restart() on netif changes; we just
   // arm the window around the initial probe/announce and each reconnect. Unconditional
   // here is safe: setup_priority::AFTER_CONNECTION guarantees the network is up.
-  wifi::global_wifi_component->add_ip_state_callback(
-      [this](const network::IPAddresses &ips, const network::IPAddress &dns1, const network::IPAddress &dns2) {
-        this->on_ip_state_(ips, dns1, dns2);
-      });
+  wifi::global_wifi_component->add_ip_state_callback(bind_method<&MDNSComponent::on_ip_state_>(this));
   this->start_polling_window_();
 #endif
 }
