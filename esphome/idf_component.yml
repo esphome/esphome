@@ -10,15 +10,15 @@ dependencies:
   esphome/esp-micro-speech-features:
     version: 1.2.3
   esphome/micro-decoder:
-    version: 0.4.0
+    version: 0.5.1
   esphome/micro-flac:
-    version: 0.3.2
+    version: 0.5.0
   esphome/micro-mp3:
-    version: 0.4.0
+    version: 0.6.0
   esphome/micro-opus:
     version: 0.4.1
   esphome/micro-wav:
-    version: 0.2.0
+    version: 0.2.2
   esphome/vl53l4cx:
     version: 2.0.2
   espressif/esp-dsp:
