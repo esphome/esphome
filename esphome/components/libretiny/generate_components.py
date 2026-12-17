@@ -58,6 +58,7 @@ COMPONENT_DATA = LibreTinyComponent(
     board_pins={COMPONENT}_BOARD_PINS,
     pin_validation={PIN_VALIDATION},
     usage_validation={USAGE_VALIDATION},
+    manufacturer={MANUFACTURER},
     supports_atomics={SUPPORTS_ATOMICS},
 )
 
@@ -148,6 +149,13 @@ COMPONENT_SUPPORTS_ATOMICS = {
     "bk72xx": False,  # ARM968E-S
 }
 
+# Device manufacturer sent by the API and MQTT; every component must have one.
+COMPONENT_MANUFACTURER = {
+    "rtl87xx": "Realtek",
+    "bk72xx": "Beken",
+    "ln882x": "Lightning",
+}
+
 # CODEOWNERS for each component. If not specified, defaults to @kuba2k2.
 COMPONENT_CODEOWNERS = {
     "ln882x": ["@lamauny"],
@@ -211,6 +219,7 @@ def write_component_code(
         PIN_SCHEMA=PIN_SCHEMA_BASE,
         PIN_VALIDATION="None",
         USAGE_VALIDATION="None",
+        MANUFACTURER=f'"{COMPONENT_MANUFACTURER[component]}"',
         SUPPORTS_ATOMICS=str(COMPONENT_SUPPORTS_ATOMICS.get(component, False)),
         CODEOWNERS=repr(codeowners),
     )
