@@ -147,6 +147,11 @@ async def request_active_interface_listener() -> cg.MockObj | None:
 async def register_active_interface_listener(listener: cg.MockObj) -> bool:
     """Deprecated, removed in 2027.7.0: use request_active_interface_listener() and
     add_active_interface_callback() instead."""
+    _LOGGER.warning(
+        "network.register_active_interface_listener() is deprecated and will be removed in "
+        "2027.7.0; use network.request_active_interface_listener() and "
+        "add_active_interface_callback() instead"
+    )
     if (network := await request_active_interface_listener()) is None:
         return False
     cg.add(network.add_active_interface_listener(listener))
