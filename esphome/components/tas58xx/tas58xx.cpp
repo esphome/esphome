@@ -488,6 +488,11 @@ bool TAS58xx::set_eq_mode(bool on) {
     return false;
   if (on == this->eq_on_)
     return true;
+  // Every DSP biquad is always on: nothing to write, so no mute
+  if (this->raw_biquads_always_on_ == this->raw_biquads_left_ + this->raw_biquads_right_) {
+    this->eq_on_ = on;
+    return true;
+  }
   // The forced mute holds the DSP until loop() writes the change; the mute bit is written even when already set
   const bool forced = this->eq_force_mute_;
   this->eq_force_mute_ = true;

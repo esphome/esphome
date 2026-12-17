@@ -212,8 +212,7 @@ def test_build_warnings(
 ) -> None:
     generate_main(EQ_MODE_YAML)
     assert (
-        "amp_all_on: while_eq_on is empty, so eq_mode changes no filter; "
-        "turning it on or off will result in audio output muting briefly"
+        "amp_all_on: while_eq_on has no filters defined, so eq_mode has no filters to change"
     ) in caplog.text
     assert "amp_flat: while_eq_on" not in caplog.text
 

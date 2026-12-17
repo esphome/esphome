@@ -75,8 +75,7 @@ def _final_validate(config: ConfigType) -> ConfigType:
         )
     if not lists[CONF_WHILE_EQ_ON]:
         _LOGGER.warning(
-            "%s: %s is empty, so %s changes no filter; turning it on or off will result in audio output "
-            "muting briefly",
+            "%s: %s has no filters defined, so %s has no filters to change",
             dac[CONF_ID],
             CONF_WHILE_EQ_ON,
             CONF_EQ_MODE,

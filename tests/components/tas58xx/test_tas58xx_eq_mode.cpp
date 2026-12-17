@@ -130,6 +130,25 @@ TEST(TAS58xxEqMode, QuickChangesWriteOnlyTheLastState) {
   EXPECT_FALSE(amp.bus.chip_muted());
 }
 
+// With every biquad always on (while_eq_on empty) the switch changes no filter, so nothing is written or muted
+TEST(TAS58xxEqMode, AllAlwaysOnSwitchesWithoutMute) {
+  Amp amp(&TAS5805M_MODEL);
+  amp.amp.add_raw_biquad(0, NO_BQ, PEAK);
+  amp.amp.set_raw_biquad_counts(1, 0, 1);
+  amp.setup();
+  amp.amp.on_audio_started();
+  amp.loop_until_idle();
+  amp.bus.writes.clear();
+  for (const bool on : {false, true}) {
+    EXPECT_TRUE(amp.amp.set_eq_mode(on));
+    EXPECT_TRUE(amp.bus.writes.empty());
+    EXPECT_FALSE(amp.amp.eq_force_mute());
+    EXPECT_FALSE(amp.bus.chip_muted());
+    EXPECT_TRUE(amp.amp.is_idle());
+  }
+  EXPECT_EQ(left_biquad(amp.bus, 0), PEAK_BYTES);
+}
+
 TEST(TAS58xxEqMode, SameStateWritesNothing) {
   Amp amp(&TAS5805M_MODEL);
   setup_case_b(amp);
