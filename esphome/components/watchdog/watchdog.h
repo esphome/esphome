@@ -12,7 +12,9 @@ class WatchdogManager {
   ~WatchdogManager();
 
  private:
+#if defined(USE_ESP32_TASK_WDT) || defined(USE_RP2)
   uint32_t saved_timeout_ms_{0};
+#endif
 };
 
 }  // namespace esphome::watchdog
