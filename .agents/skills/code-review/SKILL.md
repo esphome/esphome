@@ -121,7 +121,8 @@ performance nit, because it fragments a small shared heap. Flag:
   typed as `std::function`, so lightweight forwarders avoid a heap allocation.
 - No new listener interfaces (a base class with a virtual `on_*` method) and no new
   subscribers through existing ones; a component calls other objects back through a
-  `StaticCallbackManager` sized by `cg.slot_counter()`, and the subscriber registers a
+  `StaticCallbackManager` sized by `cg.slot_counter()` (`LazyCallbackManager` in the rare
+  case the count is not known at build time), and the subscriber registers a
   `[this]` lambda. A base class inside `#if`/`#ifdef` is the usual sign of the old pattern.
 - Two-space indent, `using` over `typedef`, wrap at 120 columns.
 
