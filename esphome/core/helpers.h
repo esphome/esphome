@@ -2242,6 +2242,19 @@ template<typename R, typename... Ts> struct Callback<R(Ts...)> {
   }
 };
 
+/// Calls a member function on an object; one pointer, so a callback list stores it inline.
+/// Built by bind_method(): add_x_callback(bind_method<&MyComponent::on_x_>(this)).
+template<auto Method, typename T> struct BoundMethod {
+  T *self;
+  template<typename... Args> decltype(auto) operator()(Args &&...args) const {
+    return (this->self->*Method)(std::forward<Args>(args)...);
+  }
+};
+
+/// Register a member function as a callback without restating its arguments:
+///   parent->add_on_state_callback(bind_method<&MyComponent::on_state_>(this));
+template<auto Method, typename T> constexpr BoundMethod<Method, T> bind_method(T *self) { return {self}; }
+
 /// Single subscriber slot: an instance pointer plus a plain function pointer, two words, trivially copyable.
 /// Built by aggregate init:
 ///   InstanceCallback<void(int)> cb{this, [](void *self, int x) { static_cast<MyComponent *>(self)->on_x(x); }};
