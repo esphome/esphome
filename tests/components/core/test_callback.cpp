@@ -310,6 +310,17 @@ TEST(CallbackManager, EveryListenerCopiesFromConstSource) {
   expect_every_listener_copies_from_const_source<CallbackManager<void(SourceMarker)>>();
 }
 
+TEST(StaticCallbackManager, PrebuiltInstanceSlotIsCalledWithItsInstance) {
+  StaticCallbackManager<2, void(int)> callbacks;
+  int seen = 0;
+  const InstanceCallback<void(int)> slot{&seen, [](void *self, int x) { *static_cast<int *>(self) += x; }};
+  callbacks.add(slot);
+  callbacks.add({&seen, [](void *self, int x) { *static_cast<int *>(self) += 10 * x; }});
+  callbacks.call(2);
+  EXPECT_EQ(callbacks.size(), 2u);
+  EXPECT_EQ(seen, 22);
+}
+
 TEST(StaticCallbackManager, InlineHeapAndEmptyCallablesRunInOrder) {
   empty_seen.clear();
   MutableEmptyForwarder::last_self = nullptr;
