@@ -53,6 +53,8 @@ class EmonTxUpdate final : public update::UpdateEntity, public PollingComponent 
   /// Downloads, checks and validates the image, then starts the flash task. False when refused or when
   /// the download, the checksum or the validation fails. expected_sha256 is nullptr when none is expected.
   bool start_flash(const std::string &url, const uint8_t *expected_sha256);
+  /// As start_flash() with the expected checksum as 64 hexadecimal characters. Flashes nothing when it is not.
+  bool start_flash_hex(const std::string &url, const std::string &sha256_hex);
 
   void set_emontx(EmonTx *emontx);
   void set_http_request_parent(http_request::HttpRequestComponent *parent) { this->http_request_parent_ = parent; }
@@ -119,6 +121,21 @@ class EmonTxUpdate final : public update::UpdateEntity, public PollingComponent 
   /// Held from download until the flash ends, so an ESPHome OTA can't overwrite the staged image.
   ota::UpdateLock update_lock_;
 #endif
+};
+
+template<typename... Ts> class FlashFirmwareAction final : public Action<Ts...>, public Parented<EmonTxUpdate> {
+ public:
+  TEMPLATABLE_VALUE(std::string, url)
+  TEMPLATABLE_VALUE(std::string, sha256)
+
+  void play(const Ts &...x) override {
+    const std::string url = this->url_.value(x...);
+    if (this->sha256_.has_value()) {
+      this->parent_->start_flash_hex(url, this->sha256_.value(x...));
+    } else {
+      this->parent_->start_flash(url, nullptr);
+    }
+  }
 };
 
 }  // namespace esphome::emontx

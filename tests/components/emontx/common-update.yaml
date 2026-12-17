@@ -20,3 +20,22 @@ update:
 
 ota:
   - platform: esphome
+
+api:
+  actions:
+    - action: flash_emontx
+      variables:
+        url: string
+      then:
+        - emontx.flash_firmware:
+            id: test_emontx_firmware
+            url: !lambda return url;
+
+button:
+  - platform: template
+    name: Flash pinned firmware
+    on_press:
+      - emontx.flash_firmware:
+          id: test_emontx_firmware
+          url: https://github.com/openenergymonitor/emon32-fw/releases/download/v1.2.0/emon32-v1.2.0-062c777.bin
+          sha256: 638645862096fecf6817738cbb0c694559fcc2506a833845a7a1921c267c7206

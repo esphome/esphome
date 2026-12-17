@@ -96,6 +96,15 @@ void EmonTxUpdate::perform(bool force) {
   this->start_flash(this->offer_.firmware_url, this->offer_.sha256.data());
 }
 
+bool EmonTxUpdate::start_flash_hex(const std::string &url, const std::string &sha256_hex) {
+  std::array<uint8_t, 32> expected;
+  if (sha256_hex.size() != 2 * expected.size() || !parse_hex(sha256_hex, expected.data(), expected.size())) {
+    ESP_LOGE(TAG, "The sha256 must be 64 hexadecimal characters, flashing nothing");
+    return false;
+  }
+  return this->start_flash(url, expected.data());
+}
+
 bool EmonTxUpdate::start_flash(const std::string &url, const uint8_t *expected_sha256) {
   if (this->flashing_) {
     ESP_LOGW(TAG, "Flash already in progress — ignoring new request");

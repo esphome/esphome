@@ -1,11 +1,17 @@
+from typing import Any
+
+from esphome import automation
 import esphome.codegen as cg
 from esphome.components import update
+from esphome.components.const import CONF_SHA256
 from esphome.components.http_request import (
     CONF_BUFFER_SIZE_TX,
     DOMAIN as HTTP_REQUEST_DOMAIN,
 )
 import esphome.config_validation as cv
-from esphome.const import CONF_SOURCE
+from esphome.const import CONF_ID, CONF_SOURCE, CONF_URL
+from esphome.core import ID
+from esphome.cpp_generator import MockObj, TemplateArgsType
 import esphome.final_validate as fv
 from esphome.types import ConfigType
 
@@ -60,6 +66,53 @@ def final_validate(config: ConfigType) -> None:
 
 
 FINAL_VALIDATE_SCHEMA = final_validate
+
+
+def _validate_sha256(value: Any) -> str:
+    value = cv.string_strict(value)
+    if len(value) != 64:
+        raise cv.Invalid("SHA256 must be 64 hexadecimal characters")
+    try:
+        bytes.fromhex(value)
+    except ValueError as e:
+        raise cv.Invalid(f"SHA256 must be valid hexadecimal: {e}") from e
+    return value
+
+
+FlashFirmwareAction = emontx_ns.class_("FlashFirmwareAction", automation.Action)
+
+FLASH_FIRMWARE_ACTION_SCHEMA = cv.Schema(
+    {
+        cv.GenerateID(): cv.use_id(EmonTxUpdate),
+        cv.Required(CONF_URL): cv.templatable(cv.url),
+        cv.Optional(CONF_SHA256): cv.templatable(_validate_sha256),
+    }
+)
+
+
+@automation.register_action(
+    "emontx.flash_firmware",
+    FlashFirmwareAction,
+    FLASH_FIRMWARE_ACTION_SCHEMA,
+    synchronous=True,
+)
+async def flash_firmware_to_code(
+    config: ConfigType,
+    action_id: ID,
+    template_arg: cg.TemplateArguments,
+    args: TemplateArgsType,
+) -> MockObj:
+    parent = await cg.get_variable(config[CONF_ID])
+    var = cg.new_Pvariable(action_id, template_arg)
+    cg.add(var.set_parent(parent))
+    cg.add(var.set_url(await cg.templatable(config[CONF_URL], args, cg.std_string)))
+    if CONF_SHA256 in config:
+        cg.add(
+            var.set_sha256(
+                await cg.templatable(config[CONF_SHA256], args, cg.std_string)
+            )
+        )
+    return var
 
 
 async def to_code(config: ConfigType) -> None:
