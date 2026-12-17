@@ -18,10 +18,17 @@ namespace esphome::watchdog {
 
 ESPHOME_LOG_TAG(TAG, "http_request.watchdog");
 
-WatchdogManager::WatchdogManager(uint32_t timeout_ms) : timeout_ms_(timeout_ms) {
+WatchdogManager::WatchdogManager(uint32_t timeout_ms) {
   if (timeout_ms == 0) {
     return;
   }
+#ifdef USE_ESP32_TASK_WDT
+  // Only the main loop task is watched; a scope on another task would change its timeout for nothing
+  if (esp_task_wdt_status(nullptr) != ESP_OK) {
+    return;
+  }
+#endif
+  this->timeout_ms_ = timeout_ms;
   this->saved_timeout_ms_ = this->get_timeout_();
   this->set_timeout_(timeout_ms);
 }
