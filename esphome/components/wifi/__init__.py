@@ -1370,6 +1370,7 @@ def request_wifi_ip_state_listener() -> None:
     )
     request_ip_state_listener()
 
+
 def request_wifi_scan_results_listener() -> None:
     """Deprecated alias of request_scan_results_listener(), removed in 2027.7.0."""
     _LOGGER.warning(
@@ -1378,6 +1379,7 @@ def request_wifi_scan_results_listener() -> None:
     )
     request_scan_results_listener()
 
+
 def request_wifi_connect_state_listener() -> None:
     """Deprecated alias of request_connect_state_listener(), removed in 2027.7.0."""
     _LOGGER.warning(
@@ -1385,6 +1387,7 @@ def request_wifi_connect_state_listener() -> None:
         "use wifi.request_connect_state_listener()"
     )
     request_connect_state_listener()
+
 
 def request_wifi_power_save_listener() -> None:
     """Deprecated alias of request_power_save_listener(), removed in 2027.7.0."""
