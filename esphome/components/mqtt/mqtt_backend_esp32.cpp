@@ -310,9 +310,7 @@ void MQTTBackendESP32::mqtt_event_handler(void *handler_args, esp_event_base_t b
 bool MQTTBackendESP32::publish_tracked(const MQTTMessage &message) {
   this->tracked_acked_.store(0, std::memory_order_relaxed);
   // Sent directly even with idf_send_async, so the message id is known here
-#ifdef USE_MQTT_SYNC_CALL_WDT_TIMEOUT_MS
-  watchdog::WatchdogManager wdt(USE_MQTT_SYNC_CALL_WDT_TIMEOUT_MS);
-#endif
+  SyncCallWatchdog wdt;
   int msg_id = esp_mqtt_client_publish(this->handler_.get(), message.topic.c_str(), message.payload.c_str(),
                                        message.payload.length(), std::max<uint8_t>(message.qos, 1), message.retain);
   if (msg_id <= 0)

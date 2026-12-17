@@ -988,11 +988,13 @@ async def to_code(config):
         cg.add_define("USE_MQTT_SYNC_NETWORK_TIMEOUT_MS", SYNC_NETWORK_TIMEOUT_MS)
         # The loop feeds the watchdog only every feed interval, so a call can start that late
         feed_ms, _ = loop_wdt_limits_ms()
-        if 0 < effective_task_wdt_timeout_ms() < SYNC_CALL_WDT_NEEDED_MS + feed_ms:
+        if (
+            0
+            < effective_task_wdt_timeout_ms()
+            < (wdt_scope_ms := SYNC_CALL_WDT_NEEDED_MS + feed_ms)
+        ):
             # Longer than the configured watchdog, so the scope restarts its countdown
-            cg.add_define(
-                "USE_MQTT_SYNC_CALL_WDT_TIMEOUT_MS", SYNC_CALL_WDT_NEEDED_MS + feed_ms
-            )
+            cg.add_define("USE_MQTT_SYNC_CALL_WDT_TIMEOUT_MS", wdt_scope_ms)
     # end esp-idf
 
     if fingerprints := config.get(CONF_SSL_FINGERPRINTS):

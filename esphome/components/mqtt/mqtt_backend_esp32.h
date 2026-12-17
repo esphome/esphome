@@ -16,9 +16,7 @@
 #include "esphome/core/lock_free_queue.h"
 #include "esphome/core/event_pool.h"
 #include "mqtt_subscription_fingerprint.h"
-#ifdef USE_MQTT_SYNC_CALL_WDT_TIMEOUT_MS
 #include "esphome/components/watchdog/watchdog.h"
-#endif
 
 namespace esphome::mqtt {
 
@@ -124,6 +122,19 @@ struct QueueElement {
   }
 };
 
+/// Raises the task watchdog while a synchronous esp-mqtt call on the main loop can block.
+#ifdef USE_MQTT_SYNC_CALL_WDT_TIMEOUT_MS
+struct SyncCallWatchdog final : watchdog::WatchdogManager {
+  SyncCallWatchdog() : WatchdogManager(USE_MQTT_SYNC_CALL_WDT_TIMEOUT_MS) {}
+};
+#else
+// The watchdog is off or already longer than a call can block
+struct SyncCallWatchdog final {
+  SyncCallWatchdog() {}  // NOLINT(modernize-use-equals-default): a user-provided constructor keeps the
+                         // otherwise unused scope variable free of warnings
+};
+#endif
+
 class MQTTBackendESP32 final : public MQTTBackend {
  public:
   static constexpr size_t MQTT_BUFFER_SIZE = 4096;
@@ -198,9 +209,7 @@ class MQTTBackendESP32 final : public MQTTBackend {
 #if defined(USE_MQTT_IDF_ENQUEUE)
     const bool sent = this->enqueue_(MQTT_QUEUE_TYPE_SUBSCRIBE, topic, qos);
 #else
-#ifdef USE_MQTT_SYNC_CALL_WDT_TIMEOUT_MS
-    watchdog::WatchdogManager wdt(USE_MQTT_SYNC_CALL_WDT_TIMEOUT_MS);
-#endif
+    SyncCallWatchdog wdt;
     const bool sent = esp_mqtt_client_subscribe(this->handler_.get(), topic, qos) != -1;
 #endif
     if (sent)
@@ -221,9 +230,7 @@ class MQTTBackendESP32 final : public MQTTBackend {
 #if defined(USE_MQTT_IDF_ENQUEUE)
     return enqueue_(MQTT_QUEUE_TYPE_UNSUBSCRIBE, topic);
 #else
-#ifdef USE_MQTT_SYNC_CALL_WDT_TIMEOUT_MS
-    watchdog::WatchdogManager wdt(USE_MQTT_SYNC_CALL_WDT_TIMEOUT_MS);
-#endif
+    SyncCallWatchdog wdt;
     return esp_mqtt_client_unsubscribe(handler_.get(), topic) != -1;
 #endif
   }
@@ -234,9 +241,7 @@ class MQTTBackendESP32 final : public MQTTBackend {
 #else
     // might block for several seconds, either due to network timeout
     // or if publishing payloads longer than internal buffer (due to message fragmentation)
-#ifdef USE_MQTT_SYNC_CALL_WDT_TIMEOUT_MS
-    watchdog::WatchdogManager wdt(USE_MQTT_SYNC_CALL_WDT_TIMEOUT_MS);
-#endif
+    SyncCallWatchdog wdt;
     return esp_mqtt_client_publish(handler_.get(), topic, payload, length, qos, retain) != -1;
 #endif
   }
