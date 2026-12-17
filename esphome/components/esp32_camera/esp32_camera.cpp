@@ -617,6 +617,8 @@ bool ESP32Camera::trigger_focus() {
   App.feed_wdt();
   if (err != ESP_OK) {
     ESP_LOGW(TAG, "Autofocus trigger failed: %s", esp_err_to_name(err));
+  } else {
+    ESP_LOGD(TAG, "Autofocus done");
   }
   return err == ESP_OK;
 }
