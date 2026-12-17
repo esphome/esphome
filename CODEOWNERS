@@ -143,6 +143,7 @@ esphome/components/cm1106/* @andrewjswan
 esphome/components/color_temperature/* @jesserockz
 esphome/components/combination/* @kahrendt
 esphome/components/const/* @esphome/core
+esphome/components/control_loop/* @tomwellnitz
 esphome/components/coolix/* @glmnet
 esphome/components/copy/* @OttoWinter
 esphome/components/counter/* @clydebarrow
@@ -518,6 +519,7 @@ esphome/components/pd_pioneer_ir/* @martinsah
 esphome/components/period_delta/* @clydebarrow
 esphome/components/pi4ioe5v6408/* @jesserockz
 esphome/components/pid/* @OttoWinter
+esphome/components/pid_loop/* @tomwellnitz
 esphome/components/pioneer_wt/* @martinsah
 esphome/components/pipsolar/* @andreashergert1984 @rene-dev
 esphome/components/pixoo/* @jesserockz

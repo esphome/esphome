@@ -1,0 +1,83 @@
+#pragma once
+
+#include <cstdint>
+
+#include "esphome/components/output/float_output.h"
+#include "esphome/components/sensor/sensor.h"
+#include "esphome/core/component.h"
+#include "esphome/core/log.h"
+
+#include "control_method.h"
+
+namespace esphome::control_loop {
+
+enum class LoopState : uint8_t {
+  LOOP_STATE_START = 0,  // after boot, until the first valid measurement: initial output
+  LOOP_STATE_AUTO,       // the controller drives the output
+  LOOP_STATE_FAULT,      // measurement NaN or too old: failure output (or held)
+};
+
+/// Keeps a measured value at a setpoint by driving an output, one control step per update interval. The output is
+/// written in every step, so that a value set elsewhere does not stay. Each method is a platform deriving from this
+/// class that owns its ControlMethod.
+class ControlLoop : public PollingComponent {
+ public:
+  void setup() override;
+  void update() override;
+  void dump_config() override;
+  /// After the outputs it writes, so that its start output is what they keep.
+  float get_setup_priority() const override { return setup_priority::DATA - 1.0f; }
+
+  // Configuration from code generation, before setup(). A value the method rejects (the schema checks in double,
+  // the method in float) makes setup() fail; later calls are not checked.
+  void set_output(output::FloatOutput *output) { this->output_ = output; }
+  void set_configured_setpoint(float setpoint) { this->setpoint_ = setpoint; }
+  void set_output_lowers(bool lowers) { this->lowers_ = lowers; }
+  void set_output_limits(float min_output, float max_output);
+  /// Output in FAULT; NAN (the default) holds the last output.
+  void set_failure_output(float output) { this->failure_output_ = output; }
+  void set_initial_output(float output) { this->initial_output_ = output; }
+  /// FAULT if no valid measurement arrives for this long (also at boot).
+  void set_sensor_timeout(uint32_t timeout_ms) { this->sensor_timeout_ms_ = timeout_ms; }
+
+ protected:
+  /// The platform sets method_ in its constructor's body, where its method member exists.
+  explicit ControlLoop(sensor::Sensor *sensor) : sensor_(sensor) {}
+
+  virtual void dump_method_config() {}
+
+  void on_measurement_(float value);
+  /// START/AUTO/FAULT transitions; valid: a finite measurement that is not too old.
+  void update_state_(bool valid, bool timed_out);
+  void enter_fault_(bool timed_out);
+  void set_state_(LoopState state);
+  /// Sensor name and direction, to tell loops apart in the log.
+  const LogString *log_name_() const { return this->sensor_->get_log_name(); }
+  const LogString *direction_() const { return this->lowers_ ? LOG_STR("lowers") : LOG_STR("raises"); }
+  /// Writes the output and stores it as given out.
+  void write_output_(float value);
+
+  sensor::Sensor *sensor_;
+  output::FloatOutput *output_{nullptr};
+  ControlMethod *method_{nullptr};  // set by the platform's constructor, never changed
+
+  float setpoint_{NAN};
+  float failure_output_{NAN};
+  float initial_output_{0.0f};
+  float min_output_{0.0f};
+  float max_output_{1.0f};
+  float measurement_{NAN};
+  float output_value_{NAN};
+  uint32_t sensor_timeout_ms_{0};  // 0: not configured
+  uint32_t last_valid_ms_{0};      // time of the last valid measurement (or of setup)
+  uint32_t last_step_ms_{0};
+  uint32_t last_step_us_{0};
+  uint8_t valid_count_{0};  // valid measurements since entering FAULT, saturates
+  LoopState state_{LoopState::LOOP_STATE_START};
+  bool lowers_ : 1 {false};
+  bool fresh_ : 1 {false};     // a measurement arrived since the previous step
+  bool received_ : 1 {false};  // the sensor has published at least once (NaN included)
+  bool config_ok_ : 1 {true};  // false if the method rejected a parameter from code generation; read in setup()
+};
+
+}  // namespace esphome::control_loop

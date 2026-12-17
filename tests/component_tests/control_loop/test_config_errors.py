@@ -1,0 +1,206 @@
+"""Invalid control_loop configurations are rejected with a message that names the problem."""
+
+from pathlib import Path
+import re
+
+import pytest
+
+from esphome.components.pid_loop import control_loop as pid_loop
+from esphome.config import read_config
+import esphome.config_validation as cv
+from esphome.const import CONF_UPDATE_INTERVAL
+from esphome.core import CORE
+
+HEADER = """\
+esphome:
+  name: control-loop-config-test
+host:
+output:
+  - {platform: template, id: o1, type: float, write_action: []}
+  - {platform: template, id: o2, type: float, write_action: []}
+sensor:
+  - {platform: template, id: s1, lambda: "return 1.0;"}
+"""
+
+# One PID loop on sensor s1 and output o1; the cases add or replace keys.
+PID = [
+    "platform: pid_loop",
+    "sensor: s1",
+    "setpoint: 1",
+    "output_effect: raises",
+    "failure_output: 0%",
+    "output: o1",
+    "kp: 1",
+]
+
+
+def _without(lines: list[str], *keys: str) -> list[str]:
+    return [line for line in lines if line.split(":")[0] not in keys]
+
+
+CASES: dict[str, tuple[list[list[str]], str]] = {
+    # Hub
+    "output missing": ([_without(PID, "output")], "'output' is a required option"),
+    "failure_output missing": (
+        [_without(PID, "failure_output")],
+        "'failure_output' is a required option",
+    ),
+    "failure_output off": (
+        [[*_without(PID, "failure_output"), "failure_output: off"]],
+        "Expected a percentage such as 0% or 100%, or 'hold'",
+    ),
+    "output_effect unknown": (
+        [[*_without(PID, "output_effect"), "output_effect: up"]],
+        "Unknown value 'up'",
+    ),
+    "limits reversed": (
+        [[*PID, "min_output: 80%", "max_output: 20%"]],
+        "'min_output' must be less than 'max_output'",
+    ),
+    "negative output limit": (
+        [[*PID, "min_output: -20%"]],
+        "value must be at least 0",
+    ),
+    "setpoint infinite": (
+        [[*_without(PID, "setpoint"), "setpoint: inf"]],
+        "Expected a finite number, got inf",
+    ),
+    "update_interval never": (
+        [[*PID, "update_interval: never"]],
+        "Unknown value 'never'",
+    ),
+    "update_interval too long": (
+        [[*PID, "update_interval: 2147483648ms"]],
+        "Interval must be at most 2147483647ms (about 24.8 days)",
+    ),
+    "update_interval as the never value": (
+        [[*PID, "update_interval: 4294967295ms"]],
+        "Interval must be at most 2147483647ms (about 24.8 days)",
+    ),
+    "sensor_timeout too long": (
+        [[*PID, "sensor_timeout: 25d"]],
+        "Timeout must be at most 2147483647ms (about 24.8 days)",
+    ),
+    "two loops on one output": (
+        [PID, [*PID, "id: loop2"]],
+        "'o1' is also the 'output' of control_loop",
+    ),
+    # PID
+    "ki and ti": ([[*PID, "ki: 0.1", "ti: 10s"]], "Use either 'ki' or 'ti', not both"),
+    "kd and td": ([[*PID, "kd: 0.1", "td: 10s"]], "Use either 'kd' or 'td', not both"),
+    "negative gain": (
+        [[*_without(PID, "kp"), "kp: -1"]],
+        "must be at least 0",
+    ),
+    "all gains zero": (
+        [[*_without(PID, "kp"), "kp: 0"]],
+        "At least one of the gains must be greater than 0",
+    ),
+    "ti without kp": (
+        [[*_without(PID, "kp"), "kp: 0", "ti: 10s"]],
+        "'ti' and 'td' are relative to 'kp' and need kp > 0",
+    ),
+    "ki from ti too large": (
+        [[*_without(PID, "kp"), "kp: 1000000", "ti: 0.5s", "update_interval: 100ms"]],
+        "ki = kp / ti and kd = kp * td must be at most 1e+06",
+    ),
+    "kd without kp and filter": (
+        [[*_without(PID, "kp"), "kp: 0", "ki: 0.1", "kd: 1"]],
+        "A derivative without a proportional part needs 'derivative_filter'",
+    ),
+    "update_interval too long for ti": (
+        [[*PID, "update_interval: 10s", "ti: 20s"]],
+        "'update_interval' must be at most 5s",
+    ),
+    "ti shorter than four intervals of 1ms": (
+        [[*PID, "update_interval: 1ms", "ti: 3ms"]],
+        "The integral time ti = kp / ki (0.003s) must be at least 4ms",
+    ),
+}
+
+
+def _read(tmp_path: Path, loops: list[list[str]]) -> bool:
+    """Writes the configuration with these loops and reads it; True if it is valid."""
+    text = HEADER + "control_loop:\n"
+    for loop in loops:
+        text += "".join(
+            f"{'  - ' if i == 0 else '    '}{line}\n" for i, line in enumerate(loop)
+        )
+    path = tmp_path / "control_loop.yaml"
+    path.write_text(text, encoding="utf-8")
+    CORE.reset()  # a test may read more than once
+    CORE.config_path = path
+    return read_config({}) is not None
+
+
+def test_valid_base(tmp_path: Path) -> None:
+    """The loop the cases start from is valid, so each error comes from the change a case makes."""
+    assert _read(tmp_path, [PID, [*_without(PID, "output"), "output: o2"]])
+
+
+def test_update_interval_of_a_quarter_of_ti_is_valid(tmp_path: Path) -> None:
+    """Exactly a quarter of ti passes; in float kp / ki is a little below 11 s here."""
+    assert _read(
+        tmp_path,
+        [[*_without(PID, "kp"), "kp: 0.1", "ti: 11s", "update_interval: 2.75s"]],
+    )
+
+
+@pytest.mark.parametrize(("loops", "message"), CASES.values(), ids=CASES.keys())
+def test_config_error(
+    loops: list[list[str]],
+    message: str,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    assert not _read(tmp_path, loops)
+    assert message in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("ti", "interval"), [("20s", "10s"), ("3.3333s", "1s"), ("4001ms", "1.5s")]
+)
+def test_suggested_update_interval_is_valid(
+    ti: str, interval: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The update_interval the error suggests is whole milliseconds, rounded down, and passes the check."""
+    loop = [*PID, f"ti: {ti}", f"update_interval: {interval}"]
+    assert not _read(tmp_path, [loop])
+    match = re.search(r"must be at most ([0-9.]+s) ", capsys.readouterr().out)
+    assert match is not None
+    assert _read(
+        tmp_path, [[*_without(loop, "update_interval"), f"update_interval: {match[1]}"]]
+    )
+
+
+def test_update_interval_limit_on_a_grid() -> None:
+    """For ti 1..600 s and some kp, with the validator called directly: a quarter of ti in whole milliseconds passes,
+    one millisecond more is rejected with a suggestion that passes."""
+    failed = []
+    for kp in (0.01, 0.1, 0.3, 1.0, 3.0, 10.0):
+        for ti in range(1, 601):
+            for interval_ms, valid in ((ti * 250, True), (ti * 250 + 1, False)):
+                config = {
+                    pid_loop.CONF_KP: kp,
+                    pid_loop.CONF_TI: cv.positive_time_period(f"{ti}s"),
+                    CONF_UPDATE_INTERVAL: cv.positive_time_period_milliseconds(
+                        f"{interval_ms}ms"
+                    ),
+                }
+                try:
+                    pid_loop._validate_pid(config)
+                except cv.Invalid as error:
+                    match = re.search(r"must be at most ([0-9.]+s) ", str(error))
+                    config[CONF_UPDATE_INTERVAL] = cv.positive_time_period_milliseconds(
+                        match[1]
+                    )
+                    try:
+                        pid_loop._validate_pid(config)
+                    except cv.Invalid:
+                        failed.append((kp, ti, interval_ms, match[1]))
+                    if valid:
+                        failed.append((kp, ti, interval_ms, "rejected"))
+                else:
+                    if not valid:
+                        failed.append((kp, ti, interval_ms, "accepted"))
+    assert not failed, failed[:10]

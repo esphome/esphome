@@ -1,0 +1,77 @@
+esphome:
+  name: control-loop-pid
+
+host:
+
+api:
+
+logger:
+  level: DEBUG
+
+globals:
+  - id: plant_temperature
+    type: float
+    initial_value: "20.0"
+  - id: plant_input
+    type: float
+    initial_value: "0.0"
+  - id: plant_ticks
+    type: int
+    initial_value: "0"
+  - id: sensor_failed
+    type: bool
+    initial_value: "false"
+  - id: sensor_silent
+    type: bool
+    initial_value: "false"
+
+# Plant: settles at 20 + 40 * u with a time constant of 2 s, simulated in steps of 50 ms. The sensor reports NaN
+# from 6 s to 8 s and publishes nothing from 10 s to 11 s.
+interval:
+  - interval: 50ms
+    then:
+      - lambda: |-
+          id(plant_temperature) += 0.05f * (20.0f + 40.0f * id(plant_input) - id(plant_temperature)) / 2.0f;
+          int t = ++id(plant_ticks);
+          id(sensor_failed) = t >= 120 && t < 160;
+          id(sensor_silent) = t >= 200 && t < 220;
+          if (t % 10 == 0)
+            ESP_LOGI("plant", "tick %d y=%.3f u=%.3f", t, id(plant_temperature), id(plant_input));
+
+sensor:
+  - platform: template
+    id: water
+    name: Water
+    update_interval: 100ms
+    lambda: |-
+      if (id(sensor_silent))
+        return {};
+      if (id(sensor_failed))
+        return NAN;
+      return id(plant_temperature);
+    on_value:
+      - logger.log:
+          format: "sensor value %.3f"
+          args: [x]
+
+output:
+  - platform: template
+    id: heater
+    type: float
+    # The loop writes its output in every step, so this line marks each step in the log.
+    write_action:
+      - lambda: |-
+          id(plant_input) = state;
+          ESP_LOGD("plant", "loop step u=%.3f", state);
+
+control_loop:
+  - platform: pid_loop
+    sensor: water
+    setpoint: 40.0
+    output_effect: raises
+    output: heater
+    failure_output: 80%
+    sensor_timeout: 300ms
+    update_interval: 100ms
+    kp: 0.1
+    ti: 2s

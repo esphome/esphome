@@ -1,0 +1,256 @@
+// The loop's states and outputs (START, AUTO, FAULT), with a stub method that records what the loop asks of it.
+
+#include <gtest/gtest.h>
+
+#include <cmath>
+
+#include "esphome/components/control_loop/control_loop.h"
+#include "esphome/core/application.h"
+#include "esphome/core/hal.h"
+
+namespace esphome::control_loop::testing {
+namespace {
+
+constexpr float SETPOINT = 50.0f;
+constexpr float INITIAL = 0.3f;
+constexpr float FAILURE = 0.9f;
+constexpr float METHOD_OUTPUT = 0.42f;
+
+/// Records the last call; update() always returns METHOD_OUTPUT.
+class StubMethod final : public ControlMethod {
+ public:
+  float update(float y, float r, float dt, bool fresh) override {
+    this->updates++;
+    this->record_(y, r, dt, fresh);
+    return METHOD_OUTPUT;
+  }
+  void track(float y, float r, float u_applied, float dt, bool fresh) override {
+    this->record_(y, r, dt, fresh);
+    this->applied = u_applied;
+  }
+  bool set_output_limits(float u_min, float u_max) override { return this->accept_limits && u_min < u_max; }
+
+  bool accept_limits{true};
+  int updates{0};
+  float y{NAN}, r{NAN}, dt{NAN}, applied{NAN};
+  bool fresh{false};
+
+ protected:
+  void record_(float y, float r, float dt, bool fresh) {
+    this->y = y;
+    this->r = r;
+    this->dt = dt;
+    this->fresh = fresh;
+  }
+};
+
+class TestLoop : public ControlLoop {
+ public:
+  explicit TestLoop(sensor::Sensor *sensor) : ControlLoop(sensor) { this->method_ = &this->stub; }
+  LoopState state() const { return this->state_; }
+  /// Moves the previous step this far into the past, as if update() had not run for that long.
+  void age_last_step(uint32_t ms) { this->last_step_ms_ -= ms; }
+  /// Moves the last valid measurement (or setup, if none came) this far into the past.
+  void age_last_value(uint32_t ms) { this->last_valid_ms_ -= ms; }
+  StubMethod stub;
+};
+
+class TestOutput : public output::FloatOutput {
+ public:
+  float level{NAN};
+
+ protected:
+  void write_state(float state) override { this->level = state; }
+};
+
+class NamedSensor : public sensor::Sensor {
+ public:
+  NamedSensor() { this->configure_entity_("Water", 0, 0); }
+};
+
+class ControlLoopTest : public ::testing::Test {
+ protected:
+  void SetUp() override {
+    this->loop_.set_output(&this->output_);
+    this->loop_.set_configured_setpoint(SETPOINT);
+    this->loop_.set_output_limits(0.0f, 1.0f);
+    this->loop_.set_initial_output(INITIAL);
+    this->loop_.set_failure_output(FAILURE);
+  }
+  /// A measurement as the sensor's component publishes it: from the main loop, with the loop clock at now.
+  void publish_(float value) {
+    LoopBlockingGuard guard{nullptr, nullptr, millis()};
+    this->sensor_.publish_state(value);
+  }
+  /// setup(), a valid measurement and one step: the loop is in AUTO.
+  void start_auto_() {
+    this->loop_.setup();
+    this->publish_(40.0f);
+    this->loop_.update();
+    ASSERT_EQ(this->loop_.state(), LoopState::LOOP_STATE_AUTO);
+  }
+
+  NamedSensor sensor_;
+  TestOutput output_;
+  TestLoop loop_{&this->sensor_};
+};
+
+TEST_F(ControlLoopTest, StartWritesInitialOutputUntilAValidMeasurement) {
+  this->loop_.setup();
+  EXPECT_FLOAT_EQ(this->output_.level, INITIAL);
+  this->loop_.update();
+  this->loop_.update();
+  EXPECT_EQ(this->loop_.state(), LoopState::LOOP_STATE_START);
+  EXPECT_FLOAT_EQ(this->output_.level, INITIAL);
+  EXPECT_EQ(this->loop_.stub.updates, 0);
+  EXPECT_FLOAT_EQ(this->loop_.stub.applied, INITIAL);  // the method follows the start output
+}
+
+TEST_F(ControlLoopTest, ValidMeasurementHandsOverToTheMethod) {
+  this->start_auto_();
+  EXPECT_FLOAT_EQ(this->output_.level, METHOD_OUTPUT);
+  EXPECT_FLOAT_EQ(this->loop_.stub.y, 40.0f);
+  EXPECT_FLOAT_EQ(this->loop_.stub.r, SETPOINT);
+  EXPECT_TRUE(this->loop_.stub.fresh);
+  this->loop_.update();  // no new measurement: the same sample again
+  EXPECT_EQ(this->loop_.stub.updates, 2);
+  EXPECT_FALSE(this->loop_.stub.fresh);
+  EXPECT_FLOAT_EQ(this->loop_.stub.y, 40.0f);
+}
+
+TEST_F(ControlLoopTest, MeasurementBeforeSetupIsUsed) {
+  this->publish_(45.0f);
+  this->loop_.setup();
+  this->loop_.update();
+  EXPECT_EQ(this->loop_.state(), LoopState::LOOP_STATE_AUTO);
+  EXPECT_FLOAT_EQ(this->loop_.stub.y, 45.0f);
+}
+
+TEST_F(ControlLoopTest, NanEntersFaultWithFailureOutputAndNeedsTwoValidValues) {
+  this->start_auto_();
+  this->publish_(NAN);
+  this->loop_.update();
+  EXPECT_EQ(this->loop_.state(), LoopState::LOOP_STATE_FAULT);
+  EXPECT_FLOAT_EQ(this->output_.level, FAILURE);
+  EXPECT_FLOAT_EQ(this->loop_.stub.applied, FAILURE);  // tracked, for a bumpless return
+  EXPECT_TRUE(this->loop_.status_has_warning());
+  this->publish_(41.0f);
+  this->loop_.update();
+  EXPECT_EQ(this->loop_.state(), LoopState::LOOP_STATE_FAULT);
+  EXPECT_FLOAT_EQ(this->output_.level, FAILURE);
+  this->publish_(41.5f);
+  this->loop_.update();
+  EXPECT_EQ(this->loop_.state(), LoopState::LOOP_STATE_AUTO);
+  EXPECT_FLOAT_EQ(this->output_.level, METHOD_OUTPUT);
+  EXPECT_FALSE(this->loop_.status_has_warning());
+}
+
+TEST_F(ControlLoopTest, NanAfterOneValidValueStartsCountingAgain) {
+  this->start_auto_();
+  this->publish_(NAN);
+  this->loop_.update();
+  this->publish_(41.0f);
+  this->publish_(NAN);
+  this->publish_(41.0f);
+  this->loop_.update();
+  EXPECT_EQ(this->loop_.state(), LoopState::LOOP_STATE_FAULT);
+}
+
+TEST_F(ControlLoopTest, FailureHoldKeepsTheLastOutput) {
+  this->loop_.set_failure_output(NAN);
+  this->start_auto_();
+  this->publish_(NAN);
+  this->loop_.update();
+  this->loop_.update();
+  EXPECT_EQ(this->loop_.state(), LoopState::LOOP_STATE_FAULT);
+  EXPECT_FLOAT_EQ(this->output_.level, METHOD_OUTPUT);
+  EXPECT_FLOAT_EQ(this->loop_.stub.applied, METHOD_OUTPUT);
+}
+
+TEST_F(ControlLoopTest, NanBeforeTakeoverIsAFault) {
+  this->loop_.setup();
+  this->publish_(NAN);
+  this->loop_.update();
+  EXPECT_EQ(this->loop_.state(), LoopState::LOOP_STATE_FAULT);
+  EXPECT_FLOAT_EQ(this->output_.level, FAILURE);
+  EXPECT_EQ(this->loop_.stub.updates, 0);
+}
+
+TEST_F(ControlLoopTest, NanBeforeTakeoverWithHoldKeepsTheInitialOutput) {
+  this->loop_.set_failure_output(NAN);
+  this->loop_.setup();
+  this->publish_(NAN);
+  this->loop_.update();
+  EXPECT_EQ(this->loop_.state(), LoopState::LOOP_STATE_FAULT);
+  EXPECT_FLOAT_EQ(this->output_.level, INITIAL);
+  EXPECT_FLOAT_EQ(this->loop_.stub.applied, INITIAL);
+}
+
+TEST_F(ControlLoopTest, NoMeasurementWithinTheTimeoutIsAFault) {
+  this->loop_.set_sensor_timeout(200);
+  this->loop_.setup();
+  this->loop_.update();
+  EXPECT_EQ(this->loop_.state(), LoopState::LOOP_STATE_START);
+  this->loop_.age_last_value(300);
+  this->loop_.update();
+  EXPECT_EQ(this->loop_.state(), LoopState::LOOP_STATE_FAULT);
+  EXPECT_FLOAT_EQ(this->output_.level, FAILURE);
+  EXPECT_TRUE(std::isnan(this->loop_.stub.y));
+  // Only late, never invalid: one value is enough to take over.
+  this->publish_(42.0f);
+  this->loop_.update();
+  EXPECT_EQ(this->loop_.state(), LoopState::LOOP_STATE_AUTO);
+}
+
+TEST_F(ControlLoopTest, MeasurementTooOldIsAFaultAndOneNewValueRecovers) {
+  this->loop_.set_sensor_timeout(200);
+  this->start_auto_();
+  this->loop_.age_last_value(300);  // the sensor stops publishing
+  this->loop_.update();
+  EXPECT_EQ(this->loop_.state(), LoopState::LOOP_STATE_FAULT);
+  EXPECT_FLOAT_EQ(this->output_.level, FAILURE);
+  EXPECT_TRUE(std::isnan(this->loop_.stub.y));  // the old value is not used
+  this->publish_(41.0f);
+  this->loop_.update();
+  EXPECT_EQ(this->loop_.state(), LoopState::LOOP_STATE_AUTO);
+}
+
+TEST_F(ControlLoopTest, SensorTimeoutCountsOnTheLoopClock) {
+  // The step reads the time its dispatch started, like the measurement: 300 ms later on that clock is a timeout, even
+  // though millis() has hardly moved.
+  this->loop_.set_sensor_timeout(200);
+  this->start_auto_();
+  {
+    LoopBlockingGuard guard{nullptr, nullptr, millis() + 300};
+    this->loop_.update();
+  }
+  EXPECT_EQ(this->loop_.state(), LoopState::LOOP_STATE_FAULT);
+  LoopBlockingGuard back{nullptr, nullptr, millis()};  // the loop clock back to now for the other tests
+}
+
+TEST_F(ControlLoopTest, TimeStepIsMeasured) {
+  this->start_auto_();
+  delay(30);
+  this->loop_.update();
+  EXPECT_GE(this->loop_.stub.dt, 0.025f);
+  EXPECT_LT(this->loop_.stub.dt, 1.0f);
+}
+
+TEST_F(ControlLoopTest, LongTimeStepIsMeasuredInMilliseconds) {
+  // Beyond 60 s micros() could have wrapped; the step comes from the millisecond loop clock.
+  this->start_auto_();
+  this->loop_.age_last_step(90000);
+  this->loop_.update();
+  EXPECT_NEAR(this->loop_.stub.dt, 90.0f, 1.0f);
+}
+
+TEST_F(ControlLoopTest, RejectedParametersFailSetupAfterTheInitialOutput) {
+  this->loop_.stub.accept_limits = false;
+  this->loop_.set_output_limits(0.0f, 1.0f);
+  this->loop_.setup();
+  EXPECT_TRUE(this->loop_.is_failed());
+  EXPECT_FLOAT_EQ(this->output_.level, INITIAL);
+}
+
+}  // namespace
+}  // namespace esphome::control_loop::testing
