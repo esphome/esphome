@@ -1,6 +1,7 @@
 import esphome.codegen as cg
 from esphome.components import api, ota, update
 from esphome.components.esphome.ota import unprotected_ota_configured
+from esphome.config_helpers import filter_source_files_from_defines
 import esphome.config_validation as cv
 from esphome.const import CONF_SOURCE
 from esphome.core import CORE
@@ -57,3 +58,9 @@ async def to_code(config: ConfigType) -> None:
             cg.add_define("USE_UPDATE_CLIENT_CHECK")
 
     await cg.register_component(var, config)
+
+
+# The client check code is fully #ifdef'd on USE_UPDATE_CLIENT_CHECK, set only when a client may check
+FILTER_SOURCE_FILES = filter_source_files_from_defines(
+    {"http_request_update_client_check.cpp": "USE_UPDATE_CLIENT_CHECK"}
+)

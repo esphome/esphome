@@ -2,6 +2,7 @@
 
 #include "esphome/core/component.h"
 #include "esphome/core/helpers.h"
+#include "esphome/core/version.h"
 
 #include "esphome/components/http_request/http_request.h"
 #include "esphome/components/http_request/ota/ota_http_request.h"
@@ -18,6 +19,15 @@ class HttpRequestUpdateTest;
 }  // namespace testing
 
 class HttpRequestUpdate;
+
+// This build's version, for comparing with the manifest's
+inline void set_current_version(update::UpdateInfo &info) {
+#ifdef ESPHOME_PROJECT_VERSION
+  info.current_version = ESPHOME_PROJECT_VERSION;
+#else
+  info.current_version = ESPHOME_VERSION;
+#endif
+}
 
 // One manifest check: handed from update() to the task and back to the main loop.
 struct TaskResult {
@@ -129,7 +139,11 @@ class HttpRequestUpdate final : public update::UpdateEntity,
   void wait_for_answer_(uint32_t delay_ms);
   void client_check_timed_out_();
   /// Ends the pending check; its timer is left to run out, which then does nothing
-  void end_client_check_();
+  void end_client_check_() {
+    this->client_check_ = ClientCheck::CLIENT_CHECK_IDLE;
+    this->client_check_restarted_ = false;
+    this->client_check_retries_ = 0;
+  }
 #endif
 
   bool source_url_owned_{false};  // source_url_ was copied by a run-time setter; sits in the padding above

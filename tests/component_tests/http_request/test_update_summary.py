@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from esphome.components.http_request.update import FILTER_SOURCE_FILES
 from esphome.core import CORE
 
 
@@ -38,5 +39,9 @@ def test_update_defines(
     names = {define.name for define in CORE.defines}
     assert ("USE_UPDATE_SUMMARY" in names) is summary
     assert ("USE_UPDATE_CLIENT_CHECK" in names) is client_check
+    # The client check source is compiled only with the feature
+    assert (
+        "http_request_update_client_check.cpp" in FILTER_SOURCE_FILES()
+    ) is not client_check
     # A plaintext checker only where an OTA without a password already accepts any firmware
     assert ("USE_UPDATE_CLIENT_CHECK_PLAINTEXT" in names) is plaintext
