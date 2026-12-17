@@ -88,6 +88,7 @@ from esphome.const import (
     PlatformFramework,
 )
 from esphome.core import CORE, ID, CoroPriority, HexInt, Lambda, coroutine_with_priority
+from esphome.core.config import loop_wdt_limits_ms
 from esphome.cpp_generator import MockObj, MockObjClass
 import esphome.final_validate as fv
 from esphome.helpers import sanitize, snake_case
@@ -130,7 +131,8 @@ SYNC_NETWORK_TIMEOUT_MS = 3000
 # A main loop call can wait for the MQTT task's own timed-out write (it holds the
 # client lock), then make two writes (WebSocket sends header and payload apart)
 SYNC_CALL_BLOCK_MS = 3 * SYNC_NETWORK_TIMEOUT_MS
-SYNC_CALL_WDT_MARGIN_MS = 2000
+# Time a call needs left on the watchdog when it starts
+SYNC_CALL_WDT_NEEDED_MS = SYNC_CALL_BLOCK_MS + 2000
 
 MQTT_TRANSPORT_TCP = "tcp"
 MQTT_TRANSPORT_WS = "ws"
@@ -984,10 +986,12 @@ async def to_code(config):
     elif CORE.is_esp32:
         # The main loop makes the writes, so a stalled link gives up long before the old 10 s
         cg.add_define("USE_MQTT_SYNC_NETWORK_TIMEOUT_MS", SYNC_NETWORK_TIMEOUT_MS)
-        if 0 < effective_task_wdt_timeout_ms() <= SYNC_CALL_BLOCK_MS:
+        # The loop feeds the watchdog only every feed interval, so a call can start that late
+        feed_ms, _ = loop_wdt_limits_ms()
+        if 0 < effective_task_wdt_timeout_ms() < SYNC_CALL_WDT_NEEDED_MS + feed_ms:
+            # Longer than the configured watchdog, so the scope restarts its countdown
             cg.add_define(
-                "USE_MQTT_SYNC_CALL_WDT_TIMEOUT_MS",
-                SYNC_CALL_BLOCK_MS + SYNC_CALL_WDT_MARGIN_MS,
+                "USE_MQTT_SYNC_CALL_WDT_TIMEOUT_MS", SYNC_CALL_WDT_NEEDED_MS + feed_ms
             )
     # end esp-idf
 

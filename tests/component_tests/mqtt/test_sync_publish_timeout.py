@@ -30,9 +30,11 @@ mqtt:
 @pytest.mark.parametrize(
     ("watchdog", "send_async", "timeout", "wdt_scope"),
     [
-        ("5s", "false", "3000", "11000"),
-        ("9s", "false", "3000", "11000"),
-        ("10s", "false", "3000", None),
+        # The loop feeds the watchdog every fifth of it, so a call can start that late
+        ("5s", "false", "3000", "12000"),
+        ("10s", "false", "3000", "13000"),
+        ("13s", "false", "3000", "13600"),
+        ("14s", "false", "3000", None),
         ("0s", "false", "3000", None),
         ("5s", "true", None, None),
     ],
@@ -45,7 +47,7 @@ def test_sync_publish_defines(
     timeout: str | None,
     wdt_scope: str | None,
 ) -> None:
-    """The scope is only compiled in when the task watchdog is shorter than a stalled call."""
+    """The scope is only compiled in when a stalled call could outlast the task watchdog."""
     path = tmp_path / "test.yaml"
     path.write_text(CONFIG.format(watchdog=watchdog, send_async=send_async))
     generate_main(path)
