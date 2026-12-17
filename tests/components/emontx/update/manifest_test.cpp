@@ -60,6 +60,7 @@ TEST(EmonTxManifest, RejectedManifestLeavesOfferUntouched) {
   EXPECT_FALSE(parse(NO_SHA256, offer));                              // no checksum
   EXPECT_FALSE(parse(replaced(VALID, "SAMD21", "ESP32"), offer));     // no SAMD21 build
   EXPECT_FALSE(parse(replaced(VALID, "638645", "63864z"), offer));    // bad hex
+  EXPECT_FALSE(parse(replaced(VALID, "7c7206\"", "7c720600\""), offer));  // checksum too long
   EXPECT_FALSE(parse(NO_VERSION, offer));
   EXPECT_EQ(offer.version, "v1.1.1");
 }

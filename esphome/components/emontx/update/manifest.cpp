@@ -19,7 +19,8 @@ bool parse_manifest(const uint8_t *data, size_t len, ManifestOffer &offer) {
         return false;
       }
       std::array<uint8_t, 32> sha256;
-      if (!parse_hex(ota["sha256"].as<std::string>(), sha256.data(), sha256.size())) {
+      const std::string sha256_hex = ota["sha256"].as<std::string>();
+      if (sha256_hex.size() != 2 * sha256.size() || !parse_hex(sha256_hex, sha256.data(), sha256.size())) {
         return false;
       }
       offer.title = root["name"] | "";
