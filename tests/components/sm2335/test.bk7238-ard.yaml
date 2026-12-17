@@ -2,4 +2,5 @@ substitutions:
   clock_pin: P9
   data_pin: P24
 
-<<: !include common.yaml
+packages:
+  sm2335: !include common.yaml
