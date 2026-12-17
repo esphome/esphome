@@ -10,4 +10,6 @@ def override_manifest(manifest: ComponentManifestOverride) -> None:
         cg.add_define("USE_EMONTX_VERSION_CALLBACK")
 
     manifest.to_code = to_code_testing
+    # sha256 needs -lcrypto, which only its own (suppressed) to_code adds on the host
+    manifest.auto_load = []
     manifest.dependencies = manifest.dependencies + ["json", "update"]

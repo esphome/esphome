@@ -1,0 +1,21 @@
+wifi:
+  ssid: MySSID
+  password: password1
+
+http_request:
+
+emontx:
+  id: test_emontx
+
+update:
+  - platform: emontx
+    id: test_emontx_firmware
+    name: emonTx firmware
+    emontx_id: test_emontx
+    bootloader_timeout: 5s
+    on_update_available:
+      then:
+        - logger.log: "emonTx update available"
+
+ota:
+  - platform: esphome
