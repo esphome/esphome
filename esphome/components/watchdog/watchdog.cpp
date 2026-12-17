@@ -2,10 +2,8 @@
 
 #include "esphome/core/application.h"
 #include "esphome/core/helpers.h"
-#include "esphome/core/log.h"
 
 #include <algorithm>
-#include <cinttypes>
 #include <cstdint>
 #ifdef USE_ESP32
 #include "esp_idf_version.h"
@@ -17,8 +15,6 @@
 #endif
 
 namespace esphome::watchdog {
-
-ESPHOME_LOG_TAG(TAG, "http_request.watchdog");
 
 namespace {
 
@@ -60,14 +56,13 @@ uint32_t configured_timeout_ms() {
   timeout_ms = USE_RP2_WATCHDOG_TIMEOUT;
 #endif
 
-  ESP_LOGVV(TAG, "get_timeout: %" PRIu32 "ms", timeout_ms);
-
   return timeout_ms;
 }
 
 // Scopes can overlap, nested on one task or on different tasks, so the watchdog follows the longest live
-// scope and goes back to the configured timeout when none is left. Nothing logs under the lock: a log line
-// sent over MQTT publishes through another scope. Built at boot, so a scope never allocates.
+// scope and goes back to the configured timeout when none is left. Nothing here logs: a log line sent over
+// MQTT publishes through another scope and eats into the time this one protects. Built at boot, so a scope
+// never allocates.
 // NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables)
 Mutex scope_lock;
 WatchdogManager *live_scopes = nullptr;
@@ -84,25 +79,21 @@ uint32_t WatchdogManager::longest_live_ms(uint32_t configured_ms) {
 }
 
 WatchdogManager::WatchdogManager(uint32_t timeout_ms) {
+  if (timeout_ms == 0) {
+    return;
+  }
   const uint32_t configured_ms = configured_timeout_ms();
   // Nothing to raise when the watchdog is off
-  if (timeout_ms == 0 || configured_ms == 0) {
+  if (configured_ms == 0) {
     return;
   }
   this->timeout_ms_ = timeout_ms;
-  bool raised;
-  {
-    LockGuard guard(scope_lock);
-    const uint32_t before_ms = longest_live_ms(configured_ms);
-    this->next_ = live_scopes;
-    live_scopes = this;
-    raised = timeout_ms > before_ms;
-    // Even when an outer scope already set as long a timeout, this one gets its full time
-    set_timeout(raised ? timeout_ms : before_ms);
-  }
-  if (raised) {
-    ESP_LOGV(TAG, "Adjusting WDT to %" PRIu32 "ms", timeout_ms);
-  }
+  LockGuard guard(scope_lock);
+  const uint32_t before_ms = longest_live_ms(configured_ms);
+  this->next_ = live_scopes;
+  live_scopes = this;
+  // Even when an outer scope already set as long a timeout, this one gets its full time
+  set_timeout(std::max(timeout_ms, before_ms));
 }
 
 WatchdogManager::~WatchdogManager() {
@@ -117,7 +108,6 @@ WatchdogManager::~WatchdogManager() {
       break;
     }
   }
-  // No log here: once the timeout is short again, a log line sent over MQTT is no longer covered
   const uint32_t after_ms = longest_live_ms(configured_ms);
   if (this->timeout_ms_ > after_ms) {
     set_timeout(after_ms);
