@@ -4,6 +4,7 @@
 #include <map>
 #include <span>
 #include <type_traits>
+#include <utility>
 #if defined(USE_ESP32) || defined(USE_HOST)
 #include <pthread.h>
 #endif
