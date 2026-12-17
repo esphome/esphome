@@ -200,7 +200,7 @@ void EmonTxUpdate::flash_task_fn(void *param) {
     ESP_LOGI(TAG, "Firmware flash complete - emonTx rebooting into new firmware");
     self->post_flash_event_(FlashEvent::KIND_SUCCEEDED, 100);
   } else {
-    ESP_LOGE(TAG, "Firmware flash FAILED. Power-cycle the emonTx to recover.");
+    ESP_LOGE(TAG, "Firmware flash FAILED. The emonTx may have no working firmware now: flash it again.");
     self->post_flash_event_(FlashEvent::KIND_FAILED, 0);
   }
 

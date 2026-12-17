@@ -100,9 +100,17 @@ bool EmonTxUpdate::do_flash_() {
   this->samba_write_word_(NVM_BASE + NVM_REG_CTRLB, ctrlb | NVM_CTRLB_CACHE_BIT | NVM_CTRLB_MANW_BIT);
 
   this->post_flash_event_(FlashEvent::KIND_PROGRESS, 25);
+  // The bootloader starts the application unless its first word is blank. Erase row 0 first and write page 0 last,
+  // so that an interrupted flash leaves the emonTx in the bootloader, where the flash can be repeated.
+  ESP_LOGD(TAG, "Erasing row 0 (addr 0x%08" PRIX32 ")", SAMD21_APP_ADDR);
+  if (!this->nvm_erase_row_(SAMD21_APP_ADDR)) {
+    ESP_LOGE(TAG, "Row erase failed at page 0");
+    return false;
+  }
   uint8_t page_data[SAMD21_PAGE_SIZE];
-  for (uint32_t page = 0; page < pages_needed; page++) {
-    if (page % SAMD21_PAGES_PER_ROW == 0) {
+  for (uint32_t done = 0; done < pages_needed; done++) {
+    const uint32_t page = (done + 1) % pages_needed;
+    if (page >= SAMD21_PAGES_PER_ROW && page % SAMD21_PAGES_PER_ROW == 0) {
       uint32_t row_byte_addr = SAMD21_APP_ADDR + page * SAMD21_PAGE_SIZE;
       ESP_LOGD(TAG, "Erasing row %" PRIu32 " (addr 0x%08" PRIX32 ")", page / SAMD21_PAGES_PER_ROW, row_byte_addr);
       if (!this->nvm_erase_row_(row_byte_addr)) {
@@ -129,9 +137,9 @@ bool EmonTxUpdate::do_flash_() {
       return false;
     }
 
-    if (page % 64 == 0) {
-      this->post_flash_event_(FlashEvent::KIND_PROGRESS, static_cast<uint8_t>(25 + page * 70u / pages_needed));
-      ESP_LOGI(TAG, "Progress: %" PRIu32 "/%" PRIu32 " pages", page, pages_needed);
+    if (done % 64 == 0) {
+      this->post_flash_event_(FlashEvent::KIND_PROGRESS, static_cast<uint8_t>(25 + done * 70u / pages_needed));
+      ESP_LOGI(TAG, "Progress: %" PRIu32 "/%" PRIu32 " pages", done, pages_needed);
     }
   }
 
@@ -188,15 +196,21 @@ void EmonTxUpdate::samba_write_word_(uint32_t addr, uint32_t value) {
 bool EmonTxUpdate::samba_read_word_(uint32_t addr, uint32_t &value_out) {
   char cmd[13];
   int len = snprintf(cmd, sizeof(cmd), "w%08" PRIX32 ",4#", addr);
-  this->uart_write_(cmd, len);
 
-  uint8_t buf[4];
-  if (!this->uart_read_bytes_(buf, sizeof(buf), 500)) {
-    ESP_LOGE(TAG, "samba_read_word_ timeout (addr=0x%08" PRIX32 ")", addr);
-    return false;
+  // Reading a register changes nothing, so an unanswered read is simply asked again
+  for (uint8_t attempt = 1; attempt <= SAMBA_READ_ATTEMPTS; attempt++) {
+    this->uart_write_(cmd, len);
+    uint8_t buf[4];
+    if (this->uart_read_bytes_(buf, sizeof(buf), 500)) {
+      value_out = read_le32(buf);
+      return true;
+    }
+    ESP_LOGW(TAG, "samba_read_word_ timeout (addr=0x%08" PRIX32 ", attempt %u of %u)", addr, attempt,
+             SAMBA_READ_ATTEMPTS);
+    this->uart_flush_rx_();
   }
-  value_out = read_le32(buf);
-  return true;
+  ESP_LOGE(TAG, "samba_read_word_ got no answer (addr=0x%08" PRIX32 ")", addr);
+  return false;
 }
 
 bool EmonTxUpdate::nvm_wait_ready_(uint32_t timeout_ms) {
