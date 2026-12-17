@@ -464,6 +464,10 @@ TEST(BindMethod, SlotForwardsReferencesAndDropsAResultForVoid) {
   void_slot.invoke(1);
 }
 
+// Only a slot the method can be called through is offered, so overloads on the slot type stay unambiguous
+static_assert(std::is_convertible_v<BoundMethod<&BoundTarget::is_positive, BoundTarget>, InstanceCallback<bool(int)>>);
+static_assert(!std::is_convertible_v<BoundMethod<&BoundTarget::is_positive, BoundTarget>, InstanceCallback<void()>>);
+
 TEST(BindMethod, ConstObjectFillsASlot) {
   const BoundTarget target;
   const InstanceCallback<bool(int)> slot = bind_method<&BoundTarget::is_positive>(&target);
