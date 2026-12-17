@@ -2,6 +2,8 @@
 #include <cstdint>
 #include <cstddef>
 #include <array>
+#include <type_traits>
+#include "esphome/core/hal.h"
 
 namespace esphome::bthome {
 
@@ -146,7 +148,7 @@ enum class BTHomeScale : uint8_t {
   BTHOME_SCALE_E6,
   BTHOME_SCALE_0_35,
 };
-inline constexpr float BTHOME_SCALES[] = {1.0f, 0.1f, 0.01f, 0.001f, 0.000001f, 0.35f};
+alignas(4) inline constexpr float BTHOME_SCALES[] PROGMEM = {1.0f, 0.1f, 0.01f, 0.001f, 0.000001f, 0.35f};
 
 // Wire format of one object type. A length of 0 means variable length (TEXT, RAW, COMMAND) or unknown type.
 struct BTHomeObjectInfo {
@@ -273,7 +275,7 @@ constexpr std::array<BTHomeObjectInfo, BTHOME_OBJECT_ID_COUNT> make_object_info_
 
 }  // namespace detail
 
-inline constexpr std::array<BTHomeObjectInfo, detail::BTHOME_OBJECT_ID_COUNT> BTHOME_OBJECT_INFO =
+inline constexpr std::array<BTHomeObjectInfo, detail::BTHOME_OBJECT_ID_COUNT> BTHOME_OBJECT_INFO PROGMEM =
     detail::make_object_info_table();
 
 namespace detail {
@@ -284,8 +286,11 @@ inline constexpr unsigned UINT24_BITS = 24;
 
 constexpr BTHomeObjectInfo get_bthome_object_info(BTHomeObjectType type) {
   const auto id = static_cast<size_t>(type);
-  if (id < BTHOME_OBJECT_INFO.size())
-    return BTHOME_OBJECT_INFO[id];
+  if (id < BTHOME_OBJECT_INFO.size()) {
+    if (std::is_constant_evaluated())
+      return BTHOME_OBJECT_INFO[id];
+    return progmem_load(&BTHOME_OBJECT_INFO[id]);
+  }
   // Types far above the dense range are handled here so the table stays small.
   switch (type) {
     case BTHomeObjectType::DEVICE_TYPE_ID:
@@ -304,7 +309,10 @@ constexpr BTHomeObjectInfo get_bthome_object_info(BTHomeObjectType type) {
 // Returns the value byte count for a fixed-width BTHome type, or 0 for variable-length and unknown types.
 constexpr size_t get_bthome_value_length(BTHomeObjectType type) { return get_bthome_object_info(type).length; }
 constexpr float bthome_scaling_factor(BTHomeObjectType type) {
-  return BTHOME_SCALES[get_bthome_object_info(type).scale];
+  const uint8_t scale = get_bthome_object_info(type).scale;
+  if (std::is_constant_evaluated())
+    return BTHOME_SCALES[scale];
+  return progmem_load(&BTHOME_SCALES[scale]);
 }
 constexpr bool bthome_is_signed(BTHomeObjectType type) { return get_bthome_object_info(type).is_signed; }
 
