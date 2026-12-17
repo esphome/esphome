@@ -98,10 +98,7 @@ void FileLog::close_() {
 void FileLog::set_write_warning_() { this->status_set_warning(LOG_STR("Writing the log file failed")); }
 
 void FileLog::setup() {
-  logger::global_logger->add_log_callback(
-      this, [](void *self, uint8_t level, const char *tag, const char *message, size_t len) {
-        static_cast<FileLog *>(self)->on_log(level, tag, message, len);
-      });
+  logger::global_logger->add_log_callback(bind_method<&FileLog::on_log>(this));
   this->set_interval(this->sync_interval_ms_, [this]() { this->sync(); });
 }
 

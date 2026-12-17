@@ -1,6 +1,8 @@
 #include <gtest/gtest.h>
 
+#include <cstdint>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 #include "esphome/core/helpers.h"
@@ -88,6 +90,28 @@ TEST(CallbackCreate, MutableStateIsKeptAcrossCalls) {
   cb.call(1);
   cb.call(2);
   EXPECT_EQ(mutable_seen, 3);
+}
+
+static std::vector<int> empty_seen;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+struct EmptyForwarder {
+  void operator()(int x) const { empty_seen.push_back(x); }
+};
+// Empty but not const-callable, so create() puts it on the heap and its instance word must be kept
+struct MutableEmptyForwarder {
+  static inline const MutableEmptyForwarder *last_self = nullptr;
+  void operator()(int x) {
+    empty_seen.push_back(x);
+    last_self = this;
+  }
+};
+static_assert(std::is_empty_v<MutableEmptyForwarder> && !IntCallback::fits_inline<MutableEmptyForwarder>());
+
+TEST(CallbackCreate, EmptyCallableLeavesContextNull) {
+  empty_seen.clear();
+  auto cb = IntCallback::create(EmptyForwarder{});
+  EXPECT_EQ(cb.ctx_, nullptr);
+  cb.call(4);
+  EXPECT_EQ(empty_seen, (std::vector<int>{4}));
 }
 
 TEST(CallbackCreateBoxed, MutableStateIsKeptAcrossCalls) {
@@ -257,6 +281,10 @@ TEST(CallbackManager, NonTrivialArgumentIsCopiedOncePerListener) {
   expect_one_copy_per_listener<CallbackManager<void(CopyCounter)>>();
 }
 
+TEST(StaticCallbackManager, NonTrivialArgumentIsCopiedOncePerListener) {
+  expect_one_copy_per_listener<StaticCallbackManager<1, void(CopyCounter)>>();
+}
+
 // A copy from a mutable source marks that source, so a listener only sees a clean value if it was
 // copied from a const one. Listeners take a mutable reference for the same clang-tidy reason as above.
 struct SourceMarker {
@@ -284,6 +312,36 @@ TEST(LazyCallbackManager, EveryListenerCopiesFromConstSource) {
 
 TEST(CallbackManager, EveryListenerCopiesFromConstSource) {
   expect_every_listener_copies_from_const_source<CallbackManager<void(SourceMarker)>>();
+}
+
+TEST(StaticCallbackManager, EveryListenerCopiesFromConstSource) {
+  expect_every_listener_copies_from_const_source<StaticCallbackManager<2, void(SourceMarker)>>();
+}
+
+TEST(StaticCallbackManager, PrebuiltInstanceSlotIsCalledWithItsInstance) {
+  StaticCallbackManager<2, void(int)> callbacks;
+  int seen = 0;
+  const InstanceCallback<void(int)> slot{&seen, [](void *self, int x) { *static_cast<int *>(self) += x; }};
+  callbacks.add(slot);
+  callbacks.add({&seen, [](void *self, int x) { *static_cast<int *>(self) += 10 * x; }});
+  callbacks.call(2);
+  EXPECT_EQ(callbacks.size(), 2u);
+  EXPECT_EQ(seen, 22);
+}
+
+TEST(StaticCallbackManager, InlineHeapAndEmptyCallablesRunInOrder) {
+  empty_seen.clear();
+  MutableEmptyForwarder::last_self = nullptr;
+  // Static because the heap path is never freed, like a callback registered in setup()
+  static StaticCallbackManager<4, void(int)> callbacks;
+  const uint64_t big = 100;  // too large to store inline
+  callbacks.add([](int x) { empty_seen.push_back(-x); });
+  callbacks.add(EmptyForwarder{});
+  callbacks.add([big](int x) { empty_seen.push_back(static_cast<int>(big) + x); });
+  callbacks.add(MutableEmptyForwarder{});
+  callbacks.call(1);
+  EXPECT_EQ(empty_seen, (std::vector<int>{-1, 1, 101, 1}));
+  EXPECT_NE(MutableEmptyForwarder::last_self, nullptr);
 }
 
 // A small trivially copyable argument is copied when the lazy list dispatches, so a listener that
@@ -327,6 +385,28 @@ TEST(LazyCallbackManager, ArgumentTypeMayBeIncompleteAtDeclaration) {
   EXPECT_EQ(seen, 7);
 }
 
+// Only declared: a callback may take a reference to a type the list never sees completed.
+struct OpaqueEvent;
+static const OpaqueEvent *opaque_seen = nullptr;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+template<typename Manager> static void expect_reference_to_incomplete_type_passes_through() {
+  Manager callbacks;
+  callbacks.add([](const OpaqueEvent &e) { opaque_seen = &e; });
+  int storage = 0;
+  const auto &event = *reinterpret_cast<const OpaqueEvent *>(&storage);
+  opaque_seen = nullptr;
+  callbacks.call(event);
+  EXPECT_EQ(opaque_seen, &event);
+}
+
+TEST(LazyCallbackManager, ReferenceToIncompleteTypePassesThrough) {
+  expect_reference_to_incomplete_type_passes_through<LazyCallbackManager<void(const OpaqueEvent &)>>();
+}
+
+TEST(StaticCallbackManager, ReferenceToIncompleteTypePassesThrough) {
+  expect_reference_to_incomplete_type_passes_through<StaticCallbackManager<1, void(const OpaqueEvent &)>>();
+}
+
 class BoundTarget {
  public:
   int total{0};
@@ -341,7 +421,6 @@ class BoundTarget {
   void on_add_(int x) { this->total += x; }
   void on_ref_(const int &x) { this->last_ref = &x; }
 };
-static_assert(sizeof(BoundMethod<&BoundTarget::is_positive, BoundTarget>) == sizeof(void *));
 static_assert(IntCallback::fits_inline<BoundMethod<&BoundTarget::is_positive, BoundTarget>>());
 
 TEST(BindMethod, ProtectedMethodRegisteredFromInsideTheClass) {
@@ -360,6 +439,14 @@ TEST(BindMethod, ReferenceArgumentReachesTheMethodUncopied) {
   const int value = 5;
   list.call(value);
   EXPECT_EQ(target.last_ref, &value);
+}
+
+TEST(BindMethod, FillsASingleSubscriberSlot) {
+  BoundTarget target;
+  const InstanceCallback<bool(int)> slot = bind_method<&BoundTarget::is_positive>(&target);
+  EXPECT_EQ(slot.instance, &target);
+  EXPECT_TRUE(slot.invoke(1));
+  EXPECT_FALSE(slot.invoke(0));
 }
 
 TEST(BindMethod, ReturnValueIsPassedBack) {
