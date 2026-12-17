@@ -103,7 +103,8 @@ class HttpRequestUpdate final : public update::UpdateEntity,
 #endif
   void release_source_url_();
   void stop_initial_check_();
-  /// One attempt of the initial check, every INITIAL_CHECK_INTERVAL_MS until the network is up
+  /// One attempt of the initial check, every INITIAL_CHECK_INTERVAL_MS until the network is up; with client checks,
+  /// attempts count only once it is up
   void initial_check_();
   // A check reads the URL it started with until it ends, on the update task or inline through an
   // automation it triggers. Ownership of that buffer moves to the check, so a set_source_url in the

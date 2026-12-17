@@ -26,7 +26,12 @@ ESPHOME_LOG_TAG(TAG, "http_request.update");
 
 static const size_t MAX_READ_SIZE = 256;
 static constexpr uint32_t INITIAL_CHECK_INTERVAL_MS = 10000;
+#ifdef USE_UPDATE_CLIENT_CHECK
+// Counted once the network is up: 5 minutes for Home Assistant to connect and check before the device downloads
+static constexpr uint8_t INITIAL_CHECK_MAX_ATTEMPTS = 30;
+#else
 static constexpr uint8_t INITIAL_CHECK_MAX_ATTEMPTS = 6;
+#endif
 
 #ifndef USE_UPDATE_CLIENT_CHECK
 // Whether a check keeps the release notes; with client checks, see APIServer::update_summary_needed()
@@ -85,13 +90,10 @@ void HttpRequestUpdate::setup() {
 }
 
 void HttpRequestUpdate::initial_check_() {
-  const bool last = --this->initial_check_remaining_ == 0;
-  if (!network::is_connected()) {
-    if (last)
-      this->cancel_interval(INITIAL_CHECK_INTERVAL_ID);
-    return;
-  }
 #ifdef USE_UPDATE_CLIENT_CHECK
+  if (!network::is_connected())
+    return;
+  const bool last = --this->initial_check_remaining_ == 0;
   if (this->check_running_() || this->state_ != update::UPDATE_STATE_UNKNOWN ||
       (!last && this->ask_checker_(ClientCheck::CLIENT_CHECK_FULL, 0))) {
     this->stop_initial_check_();
@@ -100,6 +102,13 @@ void HttpRequestUpdate::initial_check_() {
   // Until the last attempt only a client checks, so Home Assistant has time to connect
   if (!last)
     return;
+#else
+  const bool last = --this->initial_check_remaining_ == 0;
+  if (!network::is_connected()) {
+    if (last)
+      this->cancel_interval(INITIAL_CHECK_INTERVAL_ID);
+    return;
+  }
 #endif
   this->check();
 }
