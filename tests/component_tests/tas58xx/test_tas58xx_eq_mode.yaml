@@ -17,11 +17,11 @@ audio_dac:
     id: amp_flat
     ignore_enable_pin_warning: true
     dsp_filters:
-      raw_biquads:
-        - coefficients: [0.99980853, -1.99894535, 0.99915382, 1.99894535, -0.99896235]
-          always_on: false
+      always_on:
         - coefficients: [1.00563275, -1.97418004, 0.97022009, 1.97418004, -0.97585284]
           channel: left
+      while_eq_on:
+        - coefficients: [0.99980853, -1.99894535, 0.99915382, 1.99894535, -0.99896235]
   # Case A: nothing always on
   - platform: tas58xx
     model: tas5825m
@@ -29,9 +29,8 @@ audio_dac:
     address: 0x4D
     ignore_enable_pin_warning: true
     dsp_filters:
-      raw_biquads:
+      while_eq_on:
         - coefficients: [0.99980853, -1.99894535, 0.99915382, 1.99894535, -0.99896235]
-          always_on: false
   # Every entry always on: the switch changes no filter
   - platform: tas58xx
     model: tas5805m
@@ -39,18 +38,8 @@ audio_dac:
     address: 0x2C
     ignore_enable_pin_warning: true
     dsp_filters:
-      raw_biquads:
+      always_on:
         - coefficients: [0.99980853, -1.99894535, 0.99915382, 1.99894535, -0.99896235]
-  # always_on: false without a switch
-  - platform: tas58xx
-    model: tas5825m
-    id: amp_no_switch
-    address: 0x4E
-    ignore_enable_pin_warning: true
-    dsp_filters:
-      raw_biquads:
-        - coefficients: [0.99980853, -1.99894535, 0.99915382, 1.99894535, -0.99896235]
-          always_on: false
 
 switch:
   - platform: tas58xx

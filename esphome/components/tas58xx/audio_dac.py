@@ -46,6 +46,7 @@ CONF_IGNORE_ENABLE_PIN_WARNING = "ignore_enable_pin_warning"
 CONF_IGNORE_EQ_PROTECTION_CHECKS = "ignore_eq_protection_checks"
 CONF_MIXER_MODE = "mixer_mode"
 CONF_TAS58XX_ID = "tas58xx_id"
+CONF_WHILE_EQ_ON = "while_eq_on"
 CONF_WORDS = "words"
 
 DAC_TAS5805M = "tas5805m"
@@ -150,22 +151,27 @@ def _five_values(key: str, validator: Callable) -> Callable:
     return cv.All(cv.ensure_list(validator), length)
 
 
+_RAW_BIQUAD_ENTRY = cv.Schema(
+    {
+        cv.Optional(CONF_COEFFICIENTS): _five_values(
+            CONF_COEFFICIENTS,
+            cv.float_range(min=-COEFFICIENT_LIMIT, max=COEFFICIENT_LIMIT),
+        ),
+        cv.Optional(CONF_WORDS): _five_values(
+            CONF_WORDS, cv.int_range(min=0, max=WORD_MAX)
+        ),
+        cv.Optional(CONF_CHANNEL): cv.one_of(
+            CHANNEL_LEFT, CHANNEL_RIGHT, CHANNEL_BOTH, lower=True
+        ),
+    }
+)
 RAW_BIQUAD_SCHEMA = cv.All(
-    cv.Schema(
-        {
-            cv.Optional(CONF_COEFFICIENTS): _five_values(
-                CONF_COEFFICIENTS,
-                cv.float_range(min=-COEFFICIENT_LIMIT, max=COEFFICIENT_LIMIT),
-            ),
-            cv.Optional(CONF_WORDS): _five_values(
-                CONF_WORDS, cv.int_range(min=0, max=WORD_MAX)
-            ),
-            cv.Optional(CONF_CHANNEL): cv.one_of(
-                CHANNEL_LEFT, CHANNEL_RIGHT, CHANNEL_BOTH, lower=True
-            ),
-            cv.Optional(CONF_ALWAYS_ON, default=True): cv.boolean,
-            cv.Optional(CONF_IGNORE_EQ_PROTECTION_CHECKS, default=False): cv.boolean,
-        }
+    _RAW_BIQUAD_ENTRY, cv.has_exactly_one_key(CONF_COEFFICIENTS, CONF_WORDS)
+)
+# The EQ mode switch turns these off, so a pass filter needs the override
+WHILE_EQ_ON_SCHEMA = cv.All(
+    _RAW_BIQUAD_ENTRY.extend(
+        {cv.Optional(CONF_IGNORE_EQ_PROTECTION_CHECKS, default=False): cv.boolean}
     ),
     cv.has_exactly_one_key(CONF_COEFFICIENTS, CONF_WORDS),
 )
@@ -173,9 +179,9 @@ RAW_BIQUAD_SCHEMA = cv.All(
 DSP_FILTERS_SCHEMA: cv.Schema = cv.Schema(
     {
         cv.Optional(CONF_ALWAYS_ON): cv.ensure_list(RAW_BIQUAD_SCHEMA),
+        cv.Optional(CONF_WHILE_EQ_ON): cv.ensure_list(WHILE_EQ_ON_SCHEMA),
     }
 )
-ALWAYS_ON_PATH: tuple[str, str] = (CONF_DSP_FILTERS, CONF_ALWAYS_ON)
 
 
 def pack_coefficient(value: float) -> int:
@@ -282,23 +288,21 @@ def end_cut_gain(values: list[float]) -> tuple[float, str] | None:
 def _check_protection(
     entry: ConfigType, values: list[float], prefix: str, path: list[str | int]
 ) -> None:
-    """Error on always_on: false on a high/low pass filter, unless ignore_eq_protection_checks: true.
+    """For a while_eq_on entry: error on a high/low pass filter, unless ignore_eq_protection_checks: true.
     Warn when that override is used, and when it is set on an entry that needs no override.
-    Warn on always_on: false on a shelf that cuts 0 Hz or 48 kHz by more than 6 dB."""
+    Warn on a shelf that cuts 0 Hz or 48 kHz by more than 6 dB."""
     ignore = entry[CONF_IGNORE_EQ_PROTECTION_CHECKS]
-    blocked = None if entry[CONF_ALWAYS_ON] else pass_filter_gain(values)
-    if blocked is None:
+    if (unprotected := pass_filter_gain(values)) is None:
         if ignore:
             _LOGGER.warning(
                 "%s%s has no effect here; it should be removed",
                 prefix,
                 CONF_IGNORE_EQ_PROTECTION_CHECKS,
             )
-        if not entry[CONF_ALWAYS_ON] and (cut := end_cut_gain(values)) is not None:
+        if (cut := end_cut_gain(values)) is not None:
             gain_db, frequency = cut
             _LOGGER.warning(
-                "%salways_on: false on a filter that cuts %s by %.0f dB: turning EQ off raises the level there "
-                "by %.0f dB",
+                "%sa filter that cuts %s by %.0f dB: turning EQ off raises the level there by %.0f dB",
                 prefix,
                 frequency,
                 -gain_db,
@@ -306,27 +310,27 @@ def _check_protection(
             )
         return
     if not ignore:
-        gain_db, frequency = blocked
+        gain_db, frequency = unprotected
         gain = (
             f"{gain_db:.0f} dB"
             if gain_db > PASS_FILTER_FLOOR_DB
             else f"below {PASS_FILTER_FLOOR_DB:.0f} dB"
         )
         raise cv.Invalid(
-            f"{prefix}always_on: false on a pass filter (gain {gain} at {frequency}): turning EQ off would remove "
-            "the filter and could damage driver. Remove always_on: false, or if it is definitely required, set "
+            f"{prefix}a pass filter (gain {gain} at {frequency}): turning EQ off would remove the filter and could "
+            f"damage driver. Move it to {CONF_ALWAYS_ON}, or if it is definitely required here, set "
             "ignore_eq_protection_checks: true",
-            path + [CONF_ALWAYS_ON],
+            path,
         )
     _LOGGER.warning(
-        "%salways_on: false on a pass filter is allowed by ignore_eq_protection_checks: true; turning EQ off "
-        "removes the filter and potentially exposes driver to damage",
+        "%sa pass filter is allowed by ignore_eq_protection_checks: true; turning EQ off removes the filter "
+        "and potentially exposes driver to damage",
         prefix,
     )
 
 
 def _validate_raw_biquad(
-    entry: ConfigType, number: int, path: list[str | int], pbtl: bool
+    entry: ConfigType, number: int, path: list[str | int], pbtl: bool, key: str
 ) -> None:
     # Checked on the words the DSP runs; sets channel to both when the filter does not boost
     values = [decode_word(word) for word in raw_biquad_words(entry)]
@@ -355,12 +359,13 @@ def _validate_raw_biquad(
                 path,
             )
         entry[CONF_CHANNEL] = CHANNEL_BOTH
-    _check_protection(
-        entry,
-        values,
-        f"{CONF_RAW_BIQUADS}: entry {number} ({entry[CONF_CHANNEL]}): ",
-        path,
-    )
+    if key == CONF_WHILE_EQ_ON:
+        _check_protection(
+            entry,
+            values,
+            f"{key}: entry {number} ({entry[CONF_CHANNEL]}): ",
+            path,
+        )
 
 
 def raw_biquad_bqs(biquads: list[ConfigType], pbtl: bool) -> list[tuple[int, int]]:
@@ -384,31 +389,37 @@ def raw_biquad_counts(bqs: list[tuple[int, int]]) -> tuple[int, int]:
     return tuple(sum(bq[side] != NO_BQ for bq in bqs) for side in (0, 1))
 
 
+def raw_biquad_lists(config: ConfigType) -> dict[str, list[ConfigType]]:
+    """The raw biquad entries of each list under dsp_filters, always_on first"""
+    filters = config.get(CONF_DSP_FILTERS, {})
+    return {key: filters.get(key, []) for key in (CONF_ALWAYS_ON, CONF_WHILE_EQ_ON)}
+
+
 def raw_biquads(config: ConfigType) -> list[ConfigType]:
-    """The raw biquad entries under dsp_filters, in YAML order"""
-    return config.get(CONF_DSP_FILTERS, {}).get(CONF_ALWAYS_ON, [])
+    """The raw biquad entries in DSP order: always_on, then while_eq_on, each in YAML order"""
+    return [entry for entries in raw_biquad_lists(config).values() for entry in entries]
 
 
 def validate_raw_biquads(config: ConfigType) -> None:
-    biquads = raw_biquads(config)
     pbtl = config[CONF_DAC_MODE] == "pbtl"
-    for index, entry in enumerate(biquads):
-        path = [*ALWAYS_ON_PATH, index]
-        _validate_raw_biquad(entry, index + 1, path, pbtl)
-        if pbtl and entry[CONF_CHANNEL] == CHANNEL_RIGHT:
-            raise cv.Invalid(
-                f"Channel '{CHANNEL_RIGHT}' is not available with {CONF_DAC_MODE} 'pbtl'; PBTL outputs the "
-                "left channel",
-                path + [CONF_CHANNEL],
-            )
-    bqs = raw_biquad_bqs(biquads, pbtl)
+    for key, entries in raw_biquad_lists(config).items():
+        for index, entry in enumerate(entries):
+            path = [CONF_DSP_FILTERS, key, index]
+            _validate_raw_biquad(entry, index + 1, path, pbtl, key)
+            if pbtl and entry[CONF_CHANNEL] == CHANNEL_RIGHT:
+                raise cv.Invalid(
+                    f"Channel '{CHANNEL_RIGHT}' is not available with {CONF_DAC_MODE} 'pbtl'; PBTL outputs the "
+                    "left channel",
+                    path + [CONF_CHANNEL],
+                )
+    bqs = raw_biquad_bqs(raw_biquads(config), pbtl)
     for channel, count in zip(
         (CHANNEL_LEFT, CHANNEL_RIGHT), raw_biquad_counts(bqs), strict=True
     ):
         if count > BIQUADS_PER_CHANNEL:
             raise cv.Invalid(
                 f"{channel} channel has {count} raw biquads; the maximum is {BIQUADS_PER_CHANNEL}",
-                [*ALWAYS_ON_PATH],
+                [CONF_DSP_FILTERS],
             )
 
 
@@ -507,19 +518,14 @@ def eq_mode_switch_count(dac_id: ID) -> int:
 
 
 def _final_validate(config: ConfigType) -> ConfigType:
-    if not (biquads := raw_biquads(config)):
-        return config
-    if not eq_mode_switch_count(config[CONF_ID]):
-        for index, entry in enumerate(biquads):
-            if not entry[CONF_ALWAYS_ON]:
-                _LOGGER.warning(
-                    "%s: %s: entry %d (%s): always_on: false has no effect without an %s switch",
-                    config[CONF_ID],
-                    CONF_RAW_BIQUADS,
-                    index + 1,
-                    entry[CONF_CHANNEL],
-                    CONF_EQ_MODE,
-                )
+    if raw_biquad_lists(config)[CONF_WHILE_EQ_ON] and not eq_mode_switch_count(
+        config[CONF_ID]
+    ):
+        raise cv.Invalid(
+            f"{CONF_WHILE_EQ_ON} needs a tas58xx {CONF_EQ_MODE} switch; without one these filters are always "
+            f"active: move them to {CONF_ALWAYS_ON}, or add the switch",
+            [CONF_DSP_FILTERS, CONF_WHILE_EQ_ON],
+        )
     return config
 
 
@@ -565,25 +571,20 @@ async def to_code(config: ConfigType) -> None:
 
     if not (biquads := raw_biquads(config)):
         return
+    always_on = len(raw_biquad_lists(config)[CONF_ALWAYS_ON])
     cg.add_define("USE_TAS58XX_RAW_BIQUADS")
     storage = cg.static_storage(config[CONF_ID], RawBiquad, len(biquads))
     cg.add(var.set_raw_biquad_storage(storage))
     bqs = raw_biquad_bqs(biquads, config[CONF_DAC_MODE] == "pbtl")
-    for entry, (left_bq, right_bq) in zip(biquads, bqs, strict=True):
+    for index, (entry, (left_bq, right_bq)) in enumerate(
+        zip(biquads, bqs, strict=True)
+    ):
         words = cg.ArrayInitializer(
             *(cg.RawExpression(f"0x{word:08X}") for word in raw_biquad_words(entry))
         )
-        # add_raw_biquad() defaults always_on to true, so false is the only value passed
-        always_on = () if entry[CONF_ALWAYS_ON] else (False,)
-        cg.add(var.add_raw_biquad(left_bq, right_bq, words, *always_on))
+        # add_raw_biquad() defaults always_on to true, so false is passed only for while_eq_on
+        have_always_on = () if index < always_on else (False,)
+        cg.add(var.add_raw_biquad(left_bq, right_bq, words, *have_always_on))
     # DSP biquads used per channel, and how many are always on
-    always_on_count = sum(
-        raw_biquad_counts(
-            [
-                bq
-                for bq, entry in zip(bqs, biquads, strict=True)
-                if entry[CONF_ALWAYS_ON]
-            ]
-        )
-    )
+    always_on_count = sum(raw_biquad_counts(bqs[:always_on]))
     cg.add(var.set_raw_biquad_counts(*raw_biquad_counts(bqs), always_on_count))

@@ -14,13 +14,13 @@ import esphome.final_validate as fv
 from esphome.types import ConfigType
 
 from .audio_dac import (
-    CONF_ALWAYS_ON,
+    CONF_DSP_FILTERS,
     CONF_EQ_MODE,
-    CONF_RAW_BIQUADS,
     CONF_TAS58XX_ID,
+    CONF_WHILE_EQ_ON,
     TAS58xx,
     eq_mode_switch_count,
-    raw_biquads,
+    raw_biquad_lists,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -49,7 +49,7 @@ CONFIG_SCHEMA = {
     cv.Optional(CONF_ACTIVATE): _state_switch_schema(
         "Not supported: the activate switch shows the amplifier's state, which is ON after every boot"
     ),
-    # On runs the EQ; off turns off the EQ entries that are not always on
+    # On runs the EQ; off turns off the while_eq_on filters
     cv.Optional(CONF_EQ_MODE): _state_switch_schema(
         "Not supported: the EQ switch is ON after every boot"
     ),
@@ -67,16 +67,18 @@ def _final_validate(config: ConfigType) -> ConfigType:
             [CONF_EQ_MODE],
         )
     dac = fv.get_declaring_config(dac_id)
-    if not (biquads := raw_biquads(dac)):
+    lists = raw_biquad_lists(dac)
+    if not any(lists.values()):
         raise cv.Invalid(
-            f"'{CONF_EQ_MODE}' needs at least one EQ entry on the tas58xx ({CONF_RAW_BIQUADS})",
+            f"'{CONF_EQ_MODE}' needs DSP filters on the tas58xx ({CONF_DSP_FILTERS})",
             [CONF_EQ_MODE],
         )
-    if all(entry[CONF_ALWAYS_ON] for entry in biquads):
+    if not lists[CONF_WHILE_EQ_ON]:
         _LOGGER.warning(
-            "%s: every EQ entry is always_on: true, so %s changes no filter; "
-            "turning it on or off will result in audio output muting briefly",
+            "%s: %s is empty, so %s changes no filter; turning it on or off will result in audio output "
+            "muting briefly",
             dac[CONF_ID],
+            CONF_WHILE_EQ_ON,
             CONF_EQ_MODE,
         )
     return config

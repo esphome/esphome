@@ -295,7 +295,7 @@ def test_value_errors(entry: dict, message: str) -> None:
         ),
         (
             _config(*[{"coefficients": FLAT, "channel": "left"}] * 16),
-            ["dsp_filters", "always_on"],
+            ["dsp_filters"],
         ),
     ],
 )

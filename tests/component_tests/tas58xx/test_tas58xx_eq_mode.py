@@ -1,4 +1,4 @@
-"""Tests for the tas58xx EQ mode switch and always_on on raw biquads."""
+"""Tests for the tas58xx EQ mode switch and the while_eq_on raw biquads."""
 
 from __future__ import annotations
 
@@ -55,13 +55,17 @@ BASS_CUT = _rbj_shelf("low", 100, -12)
 TREBLE_CUT = _rbj_shelf("high", 8000, -9)
 
 
-def _config(*entries: dict) -> dict:
+def _config(*entries: dict, always_on: tuple[dict, ...] = ()) -> dict:
+    """Entries in while_eq_on, plus any always_on entries"""
     return {
         CONF_ID: ID("amp"),
         audio_dac.CONF_DAC_MODE: "btl",
         audio_dac.CONF_DSP_FILTERS: {
-            audio_dac.CONF_RAW_BIQUADS: [
-                audio_dac.RAW_BIQUAD_SCHEMA(entry) for entry in entries
+            audio_dac.CONF_ALWAYS_ON: [
+                audio_dac.RAW_BIQUAD_SCHEMA(entry) for entry in always_on
+            ],
+            audio_dac.CONF_WHILE_EQ_ON: [
+                audio_dac.WHILE_EQ_ON_SCHEMA(entry) for entry in entries
             ],
         },
     }
@@ -79,20 +83,20 @@ def test_pass_filter_gain() -> None:
 @pytest.mark.parametrize(
     ("values", "frequency"), [(HIGH_PASS, "0 Hz"), (LOW_PASS, "48 kHz")]
 )
-def test_always_on_false_on_a_pass_filter_is_an_error(
+def test_while_eq_on_pass_filter_is_an_error(
     values: list[float], frequency: str
 ) -> None:
-    config = _config({"coefficients": values, "always_on": False})
+    config = _config({"coefficients": values})
     with pytest.raises(cv.Invalid) as error:
         audio_dac.validate_raw_biquads(config)
     message = str(error.value.msg)
-    assert message.startswith(
-        "raw_biquads: entry 1 (both): always_on: false on a pass filter (gain "
-    )
+    assert message.startswith("while_eq_on: entry 1 (both): a pass filter (gain ")
     assert f" at {frequency}): turning EQ off would remove the filter" in message
     assert message.endswith(
-        "if it is definitely required, set ignore_eq_protection_checks: true"
+        "Move it to always_on, or if it is definitely required here, set "
+        "ignore_eq_protection_checks: true"
     )
+    assert error.value.path == ["dsp_filters", "while_eq_on", 0]
 
 
 def test_a_filter_that_blocks_completely_shows_below() -> None:
@@ -101,7 +105,6 @@ def test_a_filter_that_blocks_completely_shows_below() -> None:
         {
             "coefficients": [0.5, -1.0, 0.5, 0.5, 0.0],
             "channel": "left",
-            "always_on": False,
         }
     )
     with pytest.raises(cv.Invalid, match=r"pass filter \(gain below -120 dB at 0 Hz\)"):
@@ -109,7 +112,25 @@ def test_a_filter_that_blocks_completely_shows_below() -> None:
 
 
 def test_pass_filter_always_on_is_allowed() -> None:
-    audio_dac.validate_raw_biquads(_config({"coefficients": HIGH_PASS}))
+    audio_dac.validate_raw_biquads(_config(always_on=({"coefficients": HIGH_PASS},)))
+
+
+def test_biquad_count_covers_both_lists() -> None:
+    """The DSP runs both lists, so they share the 15 biquads of each channel."""
+    left = {"coefficients": CUT, "channel": "left"}
+    with pytest.raises(
+        cv.Invalid, match="left channel has 16 raw biquads; the maximum is 15"
+    ) as error:
+        audio_dac.validate_raw_biquads(_config(*[left] * 6, always_on=(left,) * 10))
+    assert error.value.path == ["dsp_filters"]
+
+
+def test_always_on_has_no_override() -> None:
+    """Nothing turns an always_on filter off, so the override is not an option there."""
+    with pytest.raises(cv.Invalid, match="extra keys not allowed"):
+        audio_dac.RAW_BIQUAD_SCHEMA(
+            {"coefficients": HIGH_PASS, "ignore_eq_protection_checks": True}
+        )
 
 
 def test_override_allows_it_with_a_warning(caplog: pytest.LogCaptureFixture) -> None:
@@ -117,32 +138,22 @@ def test_override_allows_it_with_a_warning(caplog: pytest.LogCaptureFixture) -> 
         _config(
             {
                 "coefficients": HIGH_PASS,
-                "always_on": False,
                 "ignore_eq_protection_checks": True,
             }
         )
     )
     assert (
-        "raw_biquads: entry 1 (both): always_on: false on a pass filter is allowed by "
+        "while_eq_on: entry 1 (both): a pass filter is allowed by "
         "ignore_eq_protection_checks: true; turning EQ off removes the filter"
     ) in caplog.text
 
 
-@pytest.mark.parametrize(
-    "entry",
-    [
-        {"coefficients": CUT, "always_on": False},
-        {"coefficients": HIGH_PASS},
-    ],
-)
-def test_override_with_no_effect_warns(
-    entry: dict, caplog: pytest.LogCaptureFixture
-) -> None:
+def test_override_with_no_effect_warns(caplog: pytest.LogCaptureFixture) -> None:
     audio_dac.validate_raw_biquads(
-        _config({**entry, "ignore_eq_protection_checks": True})
+        _config({"coefficients": CUT, "ignore_eq_protection_checks": True})
     )
     assert (
-        "raw_biquads: entry 1 (both): ignore_eq_protection_checks has no effect here; it should be removed"
+        "while_eq_on: entry 1 (both): ignore_eq_protection_checks has no effect here; it should be removed"
         in caplog.text
     )
 
@@ -150,43 +161,41 @@ def test_override_with_no_effect_warns(
 @pytest.mark.parametrize(
     ("values", "frequency", "cut"), [(BASS_CUT, "0 Hz", 12), (TREBLE_CUT, "48 kHz", 9)]
 )
-def test_always_on_false_on_a_shelf_cut_warns(
+def test_while_eq_on_shelf_cut_warns(
     values: list[float], frequency: str, cut: int, caplog: pytest.LogCaptureFixture
 ) -> None:
-    audio_dac.validate_raw_biquads(
-        _config({"coefficients": values, "always_on": False})
-    )
+    audio_dac.validate_raw_biquads(_config({"coefficients": values}))
     assert (
-        f"raw_biquads: entry 1 (both): always_on: false on a filter that cuts {frequency} by {cut} dB: "
+        f"while_eq_on: entry 1 (both): a filter that cuts {frequency} by {cut} dB: "
         f"turning EQ off raises the level there by {cut} dB"
     ) in caplog.text
 
 
 @pytest.mark.parametrize(
-    "entry",
+    "config",
     [
-        {"coefficients": BASS_CUT},  # always on
-        {"coefficients": CUT, "always_on": False},  # a peak cut: 0 dB at both ends
-        {"coefficients": _rbj_shelf("low", 100, -5), "always_on": False},  # within 6 dB
+        _config(always_on=({"coefficients": BASS_CUT},)),
+        _config({"coefficients": CUT}),  # a peak cut: 0 dB at both ends
+        _config({"coefficients": _rbj_shelf("low", 100, -5)}),  # within 6 dB
     ],
 )
-def test_no_shelf_cut_warning(entry: dict, caplog: pytest.LogCaptureFixture) -> None:
-    audio_dac.validate_raw_biquads(_config(entry))
+def test_no_shelf_cut_warning(config: dict, caplog: pytest.LogCaptureFixture) -> None:
+    audio_dac.validate_raw_biquads(config)
     assert "turning EQ off raises" not in caplog.text
 
 
 def test_generated_calls(generate_main: Callable[[str | Path], str]) -> None:
-    """always_on: false is passed only when set; the switch publishes once the hub call succeeds."""
+    """Entries in while_eq_on follow always_on and pass false; the switch publishes once the hub call succeeds."""
     main_cpp = generate_main(EQ_MODE_YAML)
-    assert "amp_flat->add_raw_biquad(0, 0, {" in main_cpp
-    assert "}, false);" in main_cpp
-    # The peak keeps the stage 1 call
+    # The always_on peak (left only) has no false; the while_eq_on cut follows on both channels
     flat_calls = [
         line for line in main_cpp.splitlines() if "amp_flat->add_raw_biquad" in line
     ]
     assert len(flat_calls) == 2
-    assert flat_calls[0].endswith("}, false);")
-    assert flat_calls[1].endswith("});")
+    assert flat_calls[0].lstrip().startswith("amp_flat->add_raw_biquad(0, 255, {")
+    assert flat_calls[0].endswith("});")
+    assert flat_calls[1].lstrip().startswith("amp_flat->add_raw_biquad(1, 0, {")
+    assert flat_calls[1].endswith("}, false);")
     # DSP biquads per channel and how many are always on: the peak on the left only
     assert "amp_flat->set_raw_biquad_counts(2, 1, 1);" in main_cpp
     assert "amp_bypass->set_raw_biquad_counts(1, 1, 0);" in main_cpp
@@ -196,7 +205,6 @@ def test_generated_calls(generate_main: Callable[[str | Path], str]) -> None:
         in main_cpp
     )
     assert "eq_flat->set_restore_mode(switch_::SWITCH_RESTORE_DISABLED);" in main_cpp
-    assert "amp_no_switch->set_eq_mode_switch(" not in main_cpp
 
 
 def test_build_warnings(
@@ -204,18 +212,26 @@ def test_build_warnings(
 ) -> None:
     generate_main(EQ_MODE_YAML)
     assert (
-        "amp_all_on: every EQ entry is always_on: true, so eq_mode changes no filter; "
+        "amp_all_on: while_eq_on is empty, so eq_mode changes no filter; "
         "turning it on or off will result in audio output muting briefly"
     ) in caplog.text
-    assert (
-        "amp_no_switch: raw_biquads: entry 1 (both): always_on: false has no effect without an "
-        "eq_mode switch"
-    ) in caplog.text
-    assert "amp_flat: every EQ entry is always_on" not in caplog.text
-    assert (
-        "amp_flat: raw_biquads: entry 1 (both): always_on: false has no effect"
-        not in caplog.text
-    )
+    assert "amp_flat: while_eq_on" not in caplog.text
+
+
+def test_while_eq_on_needs_an_eq_mode_switch(
+    set_core_config: SetCoreConfigCallable,
+) -> None:
+    """Without a switch nothing turns while_eq_on off, so the list would be always on."""
+    set_core_config(PlatformFramework.ESP32_IDF, full_config={"switch": []})
+    with pytest.raises(
+        cv.Invalid,
+        match=r"while_eq_on needs a tas58xx eq_mode switch; without one these filters are always active: "
+        r"move them to always_on, or add the switch",
+    ) as error:
+        audio_dac._final_validate(_config({"coefficients": CUT}))
+    assert error.value.path == ["dsp_filters", "while_eq_on"]
+    # always_on alone needs no switch
+    audio_dac._final_validate(_config(always_on=({"coefficients": CUT},)))
 
 
 class _FakeFinalConfig(dict):
@@ -231,11 +247,11 @@ class _FakeFinalConfig(dict):
         return self[path[0]][path[1]]
 
 
-def test_eq_mode_needs_an_eq_entry() -> None:
+def test_eq_mode_needs_dsp_filters() -> None:
     fv.full_config.set(_FakeFinalConfig({"audio_dac": [{CONF_ID: ID("amp")}]}))
     with pytest.raises(
         cv.Invalid,
-        match=r"'eq_mode' needs at least one EQ entry on the tas58xx \(raw_biquads\)",
+        match=r"'eq_mode' needs DSP filters on the tas58xx \(dsp_filters\)",
     ):
         _final_validate({audio_dac.CONF_TAS58XX_ID: ID("amp"), "eq_mode": {}})
 
