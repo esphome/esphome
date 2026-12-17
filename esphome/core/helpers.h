@@ -2357,6 +2357,8 @@ template<size_t N, typename... Ts> class StaticCallbackManager<N, void(Ts...)> {
     auto cb = Callback<void(Ts...)>::create(std::forward<F>(callback));
     this->add_({cb.ctx_, cb.fn_});
   }
+  /// Add a slot that is already an instance plus function pointer, e.g. add({this, &MyClass::thunk}).
+  void add(InstanceCallback<void(Ts...)> cb) { this->add_(cb); }
 
   /// Call all callbacks in this manager.
   void call(Ts... args) {
