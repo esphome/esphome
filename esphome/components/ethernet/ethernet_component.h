@@ -123,15 +123,9 @@ ManualIP load_manual_ip();
 #endif
 
 #ifdef USE_ETHERNET_IP_CONFIG_PROVIDER
-/// Supplies the effective IPv4 configuration restored by another component.
-/// Register before Ethernet setup, initialize before Ethernet's setup priority,
-/// and keep the configuration unchanged until reboot. Called again on reconnect.
-class EthernetIPConfigProvider {
- public:
-  /// Return true and fill all fields for static IPv4, or false for DHCP.
-  /// Must not block or allocate. Ethernet does not retain a copy of the result.
-  virtual bool get_manual_ip(ManualIP &manual_ip) const = 0;
-};
+/// Fill the effective static IPv4 settings and return true, or return false for DHCP.
+/// Called during connection setup and again on reconnect. The callback must not block or allocate.
+using IPConfigProvider = InstanceCallback<bool(ManualIP &)>;
 #endif
 
 struct PHYRegister {
@@ -192,8 +186,9 @@ class EthernetComponent final : public Component {
 #endif
 
 #ifdef USE_ETHERNET_IP_CONFIG_PROVIDER
-  /// The provider must outlive Ethernet. Called only by generated setup code.
-  void set_ip_config_provider(EthernetIPConfigProvider *provider) { this->ip_config_provider_ = provider; }
+  /// Register during generated setup. The bound instance must outlive Ethernet and be
+  /// ready before Ethernet setup. Its effective configuration is fixed until reboot.
+  void set_ip_config_provider(IPConfigProvider provider) { this->ip_config_provider_ = provider; }
 #endif
 
   void set_type(EthernetType type) { this->type_ = type; }
@@ -271,7 +266,7 @@ class EthernetComponent final : public Component {
 #ifdef USE_ETHERNET_IP_CONFIG_PROVIDER
     ManualIP manual_ip{};
     // Safe mode skips lower-priority setters. Use DHCP if the provider was skipped.
-    use_manual_ip = this->ip_config_provider_ != nullptr && this->ip_config_provider_->get_manual_ip(manual_ip);
+    use_manual_ip = this->ip_config_provider_.is_set() && this->ip_config_provider_.invoke(manual_ip);
     return manual_ip;
 #else
     use_manual_ip = true;
@@ -407,7 +402,7 @@ class EthernetComponent final : public Component {
 
   // Common members
 #ifdef USE_ETHERNET_IP_CONFIG_PROVIDER
-  EthernetIPConfigProvider *ip_config_provider_{nullptr};
+  IPConfigProvider ip_config_provider_{};
 #endif
   uint32_t connect_begin_;
 

@@ -5,11 +5,18 @@
 
 namespace esphome::test_ip_config_provider {
 
-class TestIPConfigProvider final : public Component, public ethernet::EthernetIPConfigProvider {
+class TestIPConfigProvider final : public Component {
  public:
   explicit TestIPConfigProvider(bool use_static_ip) : use_static_ip_(use_static_ip) {}
 
-  bool get_manual_ip(ethernet::ManualIP &manual_ip) const override {
+  ethernet::IPConfigProvider get_ip_config_callback() {
+    return {this, [](void *instance, ethernet::ManualIP &manual_ip) {
+              return static_cast<TestIPConfigProvider *>(instance)->get_manual_ip_(manual_ip);
+            }};
+  }
+
+ protected:
+  bool get_manual_ip_(ethernet::ManualIP &manual_ip) const {
     if (!this->use_static_ip_)
       return false;
     manual_ip = {network::IPAddress(192, 168, 1, 50), network::IPAddress(192, 168, 1, 1),
@@ -17,7 +24,6 @@ class TestIPConfigProvider final : public Component, public ethernet::EthernetIP
     return true;
   }
 
- protected:
   bool use_static_ip_;
 };
 

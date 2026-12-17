@@ -14,9 +14,7 @@ CONF_ETHERNET_ID = "ethernet_id"
 CONF_USE_STATIC_IP = "use_static_ip"
 
 ns = cg.esphome_ns.namespace(DOMAIN)
-TestIPConfigProvider = ns.class_(
-    "TestIPConfigProvider", cg.Component, ethernet.EthernetIPConfigProvider
-)
+TestIPConfigProvider = ns.class_("TestIPConfigProvider", cg.Component)
 
 CONFIG_SCHEMA = cv.All(
     cv.Schema(
@@ -33,4 +31,6 @@ CONFIG_SCHEMA = cv.All(
 async def to_code(config: ConfigType) -> None:
     var = cg.new_Pvariable(config[CONF_ID], config[CONF_USE_STATIC_IP])
     await cg.register_component(var, config)
-    await ethernet.register_ip_config_provider(var, config.get(CONF_ETHERNET_ID))
+    await ethernet.register_ip_config_provider(
+        var.get_ip_config_callback(), config.get(CONF_ETHERNET_ID)
+    )

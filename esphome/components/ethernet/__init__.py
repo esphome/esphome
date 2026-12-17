@@ -256,7 +256,6 @@ MANUAL_IP_SCHEMA = cv.Schema(
 )
 
 EthernetComponent = ethernet_ns.class_("EthernetComponent", cg.Component)
-EthernetIPConfigProvider = ethernet_ns.class_("EthernetIPConfigProvider")
 
 
 @dataclass
@@ -267,15 +266,15 @@ class IPConfigProviderData:
 
 
 async def register_ip_config_provider(
-    provider: cg.MockObj, ethernet_id: ID | None = None
+    provider: cg.Expression, ethernet_id: ID | None = None
 ) -> None:
     """Enable boot-time IPv4 configuration supplied by another component.
 
-    The provider must implement EthernetIPConfigProvider, initialize before
-    Ethernet setup, and keep its effective configuration fixed until reboot.
-    Call from the provider's to_code(), after creating its component. Providers
-    should declare require_ipv4() in their CONFIG_SCHEMA. Safe mode uses DHCP
-    if it skips the generated provider registration.
+    Pass a C++ IPConfigProvider callback expression from the component's to_code().
+    Its bound instance must initialize before Ethernet setup and keep its effective
+    configuration fixed until reboot. Providers should declare require_ipv4()
+    in their CONFIG_SCHEMA. Safe mode uses DHCP if it skips the generated
+    provider registration.
     """
     if (config := CORE.config.get(DOMAIN)) is None:
         raise cv.Invalid("An Ethernet IP configuration provider requires ethernet")

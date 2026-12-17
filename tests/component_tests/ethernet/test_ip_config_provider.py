@@ -22,7 +22,10 @@ def test_register_provider(
 ) -> None:
     """Registration enables the guarded API, never a compiled manual-IP table."""
     main_cpp = generate_main(component_config_path(config_file))
-    assert "test_ethernet->set_ip_config_provider(test_provider);" in main_cpp
+    assert (
+        "test_ethernet->set_ip_config_provider(test_provider->get_ip_config_callback());"
+        in main_cpp
+    )
     assert "ETHERNET_MANUAL_IP" not in main_cpp
     defines = {define.name for define in CORE.defines}
     assert "USE_ETHERNET_IP_CONFIG_PROVIDER" in defines
@@ -38,7 +41,7 @@ def test_safe_mode_can_skip_provider_registration(
     main_cpp = generate_main(component_config_path("ip_config_provider.yaml"))
     safe_mode_return = main_cpp.index("if (test_safe_mode->should_enter_safe_mode(")
     provider_registration = main_cpp.index(
-        "test_ethernet->set_ip_config_provider(test_provider);"
+        "test_ethernet->set_ip_config_provider(test_provider->get_ip_config_callback());"
     )
     assert safe_mode_return < provider_registration
 
