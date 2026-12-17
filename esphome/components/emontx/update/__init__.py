@@ -6,6 +6,7 @@ from esphome.components import update
 from esphome.components.const import CONF_SHA256
 from esphome.components.http_request import (
     CONF_BUFFER_SIZE_TX,
+    CONF_HTTP_REQUEST_ID,
     DOMAIN as HTTP_REQUEST_DOMAIN,
 )
 import esphome.config_validation as cv
@@ -20,7 +21,6 @@ from .. import CONF_EMONTX_ID, EmonTx, emontx_ns
 AUTO_LOAD = ["sha256"]
 DEPENDENCIES = ["emontx", "http_request"]
 
-CONF_HTTP_REQUEST_ID = "http_request_id"
 CONF_BOOTLOADER_TIMEOUT = "bootloader_timeout"
 
 DEFAULT_SOURCE = "https://github.com/openenergymonitor/emon32-fw/releases/latest/download/manifest.json"

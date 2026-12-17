@@ -13,7 +13,8 @@ class EmonTxVersionCallbackTest : public ::testing::Test {
  protected:
   void SetUp() override {
     this->sut_.set_uart_parent(&this->uart_);
-    this->sut_.add_on_version_callback([this](StringRef version) { this->seen_.emplace_back(version.c_str(), version.size()); });
+    this->sut_.add_on_version_callback(
+        [this](StringRef version) { this->seen_.emplace_back(version.c_str(), version.size()); });
   }
 
   void TearDown() override { cancel_timers(&this->sut_); }
