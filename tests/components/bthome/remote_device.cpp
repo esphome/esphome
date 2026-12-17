@@ -105,8 +105,8 @@ TEST_F(BTHomeDeviceTest, ParseEmptyData) {
 #ifdef USE_BTHOME_DECRYPTION
 TEST_F(BTHomeDeviceTest, ParseKnownEncryptedAdvertisement) {
   RemoteDevice<2> encrypted_device;
-  MockBTHomeRemoteObject temperature{BTHomeObjectType::TEMPERATURE_C_E2};
-  MockBTHomeRemoteObject humidity{BTHomeObjectType::HUMIDITY_PCT_E2};
+  MockBTHomeRemoteObject temperature{BTHomeObjectType::BTHOME_OBJECT_TYPE_TEMPERATURE_C_E2};
+  MockBTHomeRemoteObject humidity{BTHomeObjectType::BTHOME_OBJECT_TYPE_HUMIDITY_PCT_E2};
   encrypted_device.set_address(ENCRYPTED_TEST_MAC);
   encrypted_device.set_handler(0, &temperature);
   encrypted_device.set_handler(1, &humidity);
@@ -126,7 +126,7 @@ TEST_F(BTHomeDeviceTest, ParseKnownEncryptedAdvertisement) {
 
 TEST_F(BTHomeDeviceTest, RejectsTamperedEncryptedAdvertisement) {
   RemoteDevice<1> encrypted_device;
-  MockBTHomeRemoteObject temperature{BTHomeObjectType::TEMPERATURE_C_E2};
+  MockBTHomeRemoteObject temperature{BTHomeObjectType::BTHOME_OBJECT_TYPE_TEMPERATURE_C_E2};
   encrypted_device.set_address(ENCRYPTED_TEST_MAC);
   encrypted_device.set_handler(0, &temperature);
   encrypted_device.set_encryption_key(
