@@ -40,8 +40,10 @@ bool WiFiComponent::wifi_loop_() {
 #ifdef USE_WIFI_CONNECT_STATE_LISTENERS
   if (std::exchange(host_hooks.sta_connected_event, false))
     this->pending_.connect_state = true;
-  if (std::exchange(host_hooks.sta_disconnected_event, false))
+  if (std::exchange(host_hooks.sta_disconnected_event, false)) {
+    this->update_connected_state_();
     this->notify_disconnect_state_listeners_();
+  }
 #endif
 #ifdef USE_WIFI_IP_STATE_LISTENERS
   if (std::exchange(host_hooks.got_ip_event, false))

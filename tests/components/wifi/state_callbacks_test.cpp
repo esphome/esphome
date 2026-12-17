@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
 #include <span>
 #include <string>
@@ -197,6 +198,7 @@ TEST_F(WiFiStateCallbacksTest, DisconnectSendsAnEmptySsid) {
     EXPECT_EQ(got->connect_states, 2);
     EXPECT_EQ(got->ssid, "");
     EXPECT_EQ(got->bssid, NO_BSSID);
+    EXPECT_FALSE(got->connected_when_notified);
   }
 }
 
