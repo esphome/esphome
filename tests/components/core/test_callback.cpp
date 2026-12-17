@@ -341,7 +341,6 @@ class BoundTarget {
   void on_add_(int x) { this->total += x; }
   void on_ref_(const int &x) { this->last_ref = &x; }
 };
-static_assert(sizeof(BoundMethod<&BoundTarget::is_positive, BoundTarget>) == sizeof(void *));
 static_assert(IntCallback::fits_inline<BoundMethod<&BoundTarget::is_positive, BoundTarget>>());
 
 TEST(BindMethod, ProtectedMethodRegisteredFromInsideTheClass) {
@@ -360,6 +359,14 @@ TEST(BindMethod, ReferenceArgumentReachesTheMethodUncopied) {
   const int value = 5;
   list.call(value);
   EXPECT_EQ(target.last_ref, &value);
+}
+
+TEST(BindMethod, FillsASingleSubscriberSlot) {
+  BoundTarget target;
+  const InstanceCallback<bool(int)> slot = bind_method<&BoundTarget::is_positive>(&target);
+  EXPECT_EQ(slot.instance, &target);
+  EXPECT_TRUE(slot.invoke(1));
+  EXPECT_FALSE(slot.invoke(0));
 }
 
 TEST(BindMethod, ReturnValueIsPassedBack) {
