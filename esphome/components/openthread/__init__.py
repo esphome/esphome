@@ -109,7 +109,7 @@ _request_connect_state_listener_slot = cg.slot_counter(
 )
 
 
-def request_connect_state_listener() -> None:
+def request_openthread_connect_state_listener() -> None:
     """Reserve a connect state listener slot; call once per listener from to_code."""
     cg.add_define("USE_OPENTHREAD_CONNECT_STATE_LISTENERS")
     _request_connect_state_listener_slot()

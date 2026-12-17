@@ -34,7 +34,7 @@ from esphome.components.openthread import (
     _validate,
     _validate_border_router,
     _validate_platform,
-    request_connect_state_listener,
+    request_openthread_connect_state_listener,
 )
 from esphome.components.openthread.const import (
     CONF_BACKBONE,
@@ -127,8 +127,8 @@ def _run_final_validation(
 
 
 def test_connect_state_listener_slots_are_counted() -> None:
-    request_connect_state_listener()
-    request_connect_state_listener()
+    request_openthread_connect_state_listener()
+    request_openthread_connect_state_listener()
     CORE.flush_tasks()
     assert "USE_OPENTHREAD_CONNECT_STATE_LISTENERS" in {d.name for d in CORE.defines}
     assert get_define_value("ESPHOME_OPENTHREAD_CONNECT_STATE_MAX_LISTENERS") == "2"
