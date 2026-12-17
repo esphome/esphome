@@ -112,7 +112,7 @@ void CCS811Component::update() {
 
   ESP_LOGD(TAG, "Got co2=%u ppm, tvoc=%u ppb, baseline=0x%04X", co2, tvoc, baseline);
 
-  PUBLISH_STATE(this->co2_sensor_, co2);
+  PUBLISH_STATE(this->eco2_sensor_, co2);
   PUBLISH_STATE(this->tvoc_sensor_, tvoc);
 
   this->status_clear_warning();
@@ -146,7 +146,7 @@ void CCS811Component::dump_config() {
   ESP_LOGCONFIG(TAG, "CCS811");
   LOG_I2C_DEVICE(this)
   LOG_UPDATE_INTERVAL(this);
-  LOG_SENSOR("  ", "CO2 Sensor", this->co2_sensor_);
+  LOG_SENSOR("  ", "CO2 Sensor", this->eco2_sensor_);
   LOG_SENSOR("  ", "TVOC Sensor", this->tvoc_sensor_);
   LOG_TEXT_SENSOR("  ", "Firmware Version Sensor", this->version_text_sensor_);
   if (this->baseline_) {

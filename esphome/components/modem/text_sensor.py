@@ -36,12 +36,11 @@ def _validate_network_type_model(hub: ConfigType) -> ConfigType:
     return hub
 
 
-def _final_validate(config: ConfigType) -> ConfigType:
+def _final_validate(config: ConfigType) -> None:
     if CONF_NETWORK_TYPE in config:
         fv.id_declaration_match_schema(_validate_network_type_model)(
             config[CONF_MODEM_ID]
         )
-    return config
 
 
 FINAL_VALIDATE_SCHEMA = _final_validate
