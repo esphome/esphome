@@ -8,6 +8,7 @@ from esphome.components.esp32 import (
     add_idf_sdkconfig_option,
     request_http_client,
     require_certificate_bundle,
+    require_idf_version,
 )
 import esphome.config_validation as cv
 from esphome.const import (
@@ -29,7 +30,10 @@ AudioFile = audio_ns.struct("AudioFile")
 AudioFileType = audio_ns.enum("AudioFileType", is_class=True)
 AUDIO_FILE_TYPE_ENUM = AudioFileType.options("NONE", "WAV", "MP3", "FLAC", "OPUS")
 
-MICRO_DECODER_VERSION = "0.4.0"
+MICRO_DECODER_VERSION = "0.5.1"
+validate_micro_decoder_framework = require_idf_version(
+    cv.Version(5, 5, 4), "microDecoder"
+)
 MICRO_FLAC_VERSION = "0.3.2"
 
 MEMORY_PSRAM = "psram"
