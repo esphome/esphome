@@ -840,7 +840,10 @@ async def to_code(config):
     # Add required libraries for ESP8266 and LibreTiny
     if CORE.is_libretiny:
         # https://github.com/heman/async-mqtt-client/blob/master/library.json
-        cg.add_library("heman/AsyncMqttClient-esphome", "2.0.0")
+        cg.add_library("heman/AsyncMqttClient-esphome", "2.1.0")
+        # 2.1.0 also depends on the old AsyncTCP-esphome fork on LibreTiny, whose AsyncTCP.h would
+        # shadow the one from ESP32Async/AsyncTCP that async_tcp adds
+        CORE.add_platformio_option("lib_ignore", ["AsyncTCP-esphome"])
     elif CORE.is_esp8266:
         # https://github.com/esphome-libs/async-mqtt-client, with BearSSL support
         cg.add_library("esphome/AsyncMqttClient-esphome", "2.3.0")
