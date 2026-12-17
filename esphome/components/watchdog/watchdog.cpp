@@ -1,9 +1,6 @@
 #include "watchdog.h"
 
-#include "esphome/core/application.h"
-
 #include <algorithm>
-#include <cstdint>
 #ifdef USE_ESP32
 #include "esp_idf_version.h"
 #include "esp_task_wdt.h"
@@ -26,7 +23,8 @@ constexpr uint32_t CONFIGURED_TIMEOUT_MS = CONFIG_ESP_TASK_WDT_TIMEOUT_S * 1000;
 constexpr uint32_t CONFIGURED_TIMEOUT_MS = USE_RP2_WATCHDOG_TIMEOUT;
 #endif
 
-// Only the main loop task is watched, so only scopes on it change the watchdog, and they nest in order
+// Only scopes on the main loop change the watchdog (on ESP32 the only task it watches; on RP2 the only
+// task that opens scopes), so they nest in order
 // NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
 uint32_t applied_timeout_ms = CONFIGURED_TIMEOUT_MS;
 
@@ -68,7 +66,6 @@ WatchdogManager::WatchdogManager(uint32_t timeout_ms) {
     return;
   }
 #endif
-  this->timeout_ms_ = timeout_ms;
   this->saved_timeout_ms_ = applied_timeout_ms;
   applied_timeout_ms = std::max(timeout_ms, applied_timeout_ms);
   // Restarts the countdown even when an outer scope already set as long a timeout
@@ -76,7 +73,8 @@ WatchdogManager::WatchdogManager(uint32_t timeout_ms) {
 }
 
 WatchdogManager::~WatchdogManager() {
-  if (this->timeout_ms_ == 0) {
+  // Zero when the scope changed nothing
+  if (this->saved_timeout_ms_ == 0) {
     return;
   }
   if (applied_timeout_ms != this->saved_timeout_ms_) {

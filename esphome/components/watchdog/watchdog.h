@@ -13,7 +13,6 @@ class WatchdogManager {
 
  private:
   uint32_t saved_timeout_ms_{0};
-  uint32_t timeout_ms_{0};
 };
 
 }  // namespace esphome::watchdog
