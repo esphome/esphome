@@ -52,7 +52,9 @@ void OpenThreadComponent::setup() {
     return;
   }
   esp_openthread_set_backbone_netif(netif);
-#ifndef USE_OPENTHREAD_BACKBONE_ETHERNET  // codegen registers the Ethernet listener
+#ifdef USE_OPENTHREAD_BACKBONE_ETHERNET
+  ethernet::global_eth_component->add_connect_state_callback([this](auto &&...) { this->enable_loop(); });
+#else
   wifi::global_wifi_component->add_connect_state_callback([this](auto &&...) { this->enable_loop(); });
 #endif
 #endif

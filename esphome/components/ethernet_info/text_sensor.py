@@ -51,7 +51,7 @@ CONFIG_SCHEMA = cv.Schema(
 
 
 async def to_code(config: ConfigType) -> None:
-    # Request Ethernet IP state listener slots - one per sensor type
+    # Each sensor needs its own listener slot
     if CONF_IP_ADDRESS in config:
         ethernet.request_ethernet_ip_state_listener()
     if CONF_DNS_ADDRESS in config:
