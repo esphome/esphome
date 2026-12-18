@@ -405,13 +405,14 @@ void VoiceAssistant::loop() {
     this->stop_pipeline_without_client_();
     return;
   }
+#ifdef USE_VOICE_ASSISTANT_WAKE_WORD_AUDIO
+  // Before a delayed on_client_connected, which can start a run, so the buffers are sized while still IDLE
+  this->update_wake_word_audio_();
+#endif
   if (this->client_connected_pending_ && this->state_ == State::IDLE) {
     this->client_connected_pending_ = false;
     this->fire_event_(VoiceAssistantEvent::VOICE_ASSISTANT_EVENT_CLIENT_CONNECTED);
   }
-#ifdef USE_VOICE_ASSISTANT_WAKE_WORD_AUDIO
-  this->update_wake_word_audio_();
-#endif
   switch (this->state_) {
     case State::IDLE: {
       if (this->continuous_ && this->desired_state_ == State::IDLE) {
