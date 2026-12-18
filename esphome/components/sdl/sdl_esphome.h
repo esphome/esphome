@@ -49,6 +49,10 @@ class Sdl final : public display::Display, public snapshot::Snapshot {
   int mouse_x{};
   int mouse_y{};
   bool mouse_down{};
+  // Set when the button goes down and cleared by the touchscreen once it has reported that press. Without
+  // it a click that starts and ends between two touchscreen polls is never seen: mouse_down is back to
+  // false by the time anything looks at it.
+  bool mouse_pressed{};
 
  protected:
   void draw_pixels_internal(int x_start, int y_start, int w, int h, const uint8_t *ptr, display::ColorBitness bitness,
