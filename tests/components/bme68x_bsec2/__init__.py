@@ -9,11 +9,11 @@ from esphome.helpers import write_file_if_changed
 from esphome.types import ConfigType
 from tests.testing_helpers import ComponentManifestOverride
 
-# bsec_types.h is shared with the BSEC 1.x double. Only that header is copied into its own build directory, so it
-# is found without the bme680_bsec tests and the BSEC 1.x bsec.h never lands on the include path twice.
-_SHARED_TYPES = (
-    Path(__file__).resolve().parent.parent / "bme680_bsec" / "__sdk" / "bsec_types.h"
-)
+# bsec_types.h and bme68x_double.h are shared with the BSEC 1.x double. Only those headers are copied into its own
+# build directory, so they are found without the bme680_bsec tests and the BSEC 1.x bsec.h never lands on the
+# include path twice.
+_SHARED_DIR = Path(__file__).resolve().parent.parent / "bme680_bsec" / "__sdk"
+_SHARED_HEADERS = ("bsec_types.h", "bme68x_double.h")
 
 
 def override_manifest(manifest: ComponentManifestOverride) -> None:
@@ -23,7 +23,8 @@ def override_manifest(manifest: ComponentManifestOverride) -> None:
     async def to_code_testing(config: ConfigType) -> None:
         cg.add_build_flag(f"-I{CORE.relative_src_path('bme68x_bsec2', '__sdk')}")
         shared = CORE.relative_build_path("bsec_shared")
-        write_file_if_changed(shared / "bsec_types.h", _SHARED_TYPES.read_text())
+        for name in _SHARED_HEADERS:
+            write_file_if_changed(shared / name, (_SHARED_DIR / name).read_text())
         cg.add_build_flag(f"-I{shared}")
         cg.add_define("USE_BSEC2")
         cg.add_define("USE_SENSOR")

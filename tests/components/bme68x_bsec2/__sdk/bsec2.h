@@ -7,41 +7,12 @@
 // Shared with the BSEC 1.x double in bme680_bsec/__sdk; see that file.
 #include <bsec_types.h>
 
-static constexpr int8_t BME68X_OK = 0;
-static constexpr int8_t BME68X_W_NO_NEW_DATA = 2;
-static constexpr uint8_t BME68X_ENABLE = 1;
-static constexpr uint8_t BME68X_SLEEP_MODE = 0;
-static constexpr uint8_t BME68X_FORCED_MODE = 1;
-static constexpr uint8_t BME68X_PARALLEL_MODE = 2;
-static constexpr uint8_t BME68X_GASM_VALID_MSK = 0x20;
+// Shared with the BSEC 1.x double in bme680_bsec/__sdk; see that file.
+#include <bme68x_double.h>
 
 static constexpr uint32_t BSEC_INSTANCE_SIZE = 8;
 static constexpr uint16_t BSEC_TOTAL_HEAT_DUR = 140;
 #define BSEC_CHECK_INPUT(x, shift) ((x) & (1 << ((shift) - 1)))
-
-struct bme68x_dev {
-  int dummy;
-};
-struct bme68x_conf {
-  uint8_t os_hum, os_temp, os_pres;
-};
-struct bme68x_heatr_conf {
-  uint8_t enable;
-  uint16_t heatr_temp;
-  uint16_t heatr_dur;
-  uint16_t *heatr_temp_prof;
-  uint16_t *heatr_dur_prof;
-  uint8_t profile_len;
-  uint16_t shared_heatr_dur;
-};
-struct bme68x_data {
-  uint8_t status;
-  uint8_t gas_index;
-  float temperature;
-  float pressure;
-  float humidity;
-  float gas_resistance;
-};
 
 namespace bsec2_double {
 // Counts bsec_get_state_m calls, which the component makes only when it saves its state.
@@ -77,18 +48,4 @@ inline bsec_library_return_t bsec_get_state_m(void *, uint8_t, uint8_t *, uint32
   bsec2_double::get_state_calls++;
   *num_serialized_state = 0;
   return BSEC_OK;
-}
-
-inline int8_t bme68x_init(bme68x_dev *) { return BME68X_OK; }
-inline int8_t bme68x_get_conf(bme68x_conf *conf, bme68x_dev *) {
-  *conf = {};
-  return BME68X_OK;
-}
-inline int8_t bme68x_set_conf(bme68x_conf *, bme68x_dev *) { return BME68X_OK; }
-inline int8_t bme68x_set_heatr_conf(uint8_t, const bme68x_heatr_conf *, bme68x_dev *) { return BME68X_OK; }
-inline int8_t bme68x_set_op_mode(uint8_t, bme68x_dev *) { return BME68X_OK; }
-inline uint32_t bme68x_get_meas_dur(uint8_t, bme68x_conf *, bme68x_dev *) { return 0; }
-inline int8_t bme68x_get_data(uint8_t, bme68x_data *, uint8_t *n_data, bme68x_dev *) {
-  *n_data = 0;
-  return BME68X_W_NO_NEW_DATA;
 }

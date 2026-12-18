@@ -3,6 +3,8 @@
 #include "esphome/core/log.h"
 #include "esphome/core/progmem.h"
 
+#include <type_traits>
+
 namespace esphome::bme680_bsec {
 #ifdef USE_BSEC
 ESPHOME_LOG_TAG(TAG, "bme680_bsec.sensor");
@@ -16,25 +18,20 @@ std::vector<BME680BSECComponent *>
 uint8_t BME680BSECComponent::work_buffer_[BSEC_MAX_WORKBUFFER_SIZE] = {0};
 
 void BME680BSECComponent::setup() {
-  uint8_t new_idx = BME680BSECComponent::instances.size();
   BME680BSECComponent::instances.push_back(this);
 
   this->bsec_state_data_valid_ = false;
 
-  // Initialize the bme680_ structure (passed-in to the bme680_* functions) and the BME680 device
-  this->bme680_.dev_id =
-      new_idx;  // This is a "Place holder to store the id of the device structure" (see bme680_defs.h).
-                // This will be passed-in as first parameter to the next "read" and "write" function pointers.
-                // We currently use the index of the object in the BME680BSECComponent::instances vector to identify
-                // the different devices in the system.
-  this->bme680_.intf = BME680_I2C_INTF;
-  this->bme680_.read = BME680BSECComponent::read_bytes_wrapper;
-  this->bme680_.write = BME680BSECComponent::write_bytes_wrapper;
-  this->bme680_.delay_ms = BME680BSECComponent::delay_ms;
-  this->bme680_.amb_temp = 25;
+  // Initialize the bme68x_ structure (passed-in to the bme68x_* functions) and the BME68x device
+  this->bme68x_.intf = BME68X_I2C_INTF;
+  this->bme68x_.intf_ptr = this;  // Handed back to the read, write and delay callbacks below
+  this->bme68x_.read = BME680BSECComponent::read_bytes_wrapper;
+  this->bme68x_.write = BME680BSECComponent::write_bytes_wrapper;
+  this->bme68x_.delay_us = BME680BSECComponent::delay_us;
+  this->bme68x_.amb_temp = 25;
 
-  this->bme680_status_ = bme680_init(&this->bme680_);
-  if (this->bme680_status_ != BME680_OK) {
+  this->bme68x_status_ = bme68x_init(&this->bme68x_);
+  if (this->bme68x_status_ != BME68X_OK) {
     this->mark_failed();
     return;
   }
@@ -49,7 +46,7 @@ void BME680BSECComponent::setup() {
   this->load_state_();
 }
 
-// BSEC configuration blobs, kept in flash on ESP8266
+// BSEC configuration blobs, kept in flash
 static constexpr uint8_t CONFIG_33V_300S[] PROGMEM = {
 #include "config/generic_33v_300s_28d/bsec_iaq.txt"
 };
@@ -158,8 +155,8 @@ void BME680BSECComponent::dump_config() {
   LOG_I2C_DEVICE(this);
 
   if (this->is_failed()) {
-    ESP_LOGE(TAG, "Communication failed (BSEC Status: %d, BME680 Status: %d)", this->bsec_status_,
-             this->bme680_status_);
+    ESP_LOGE(TAG, "Communication failed (BSEC Status: %d, BME68x Status: %d)", this->bsec_status_,
+             this->bme68x_status_);
   }
 
   ESP_LOGCONFIG(TAG,
@@ -190,12 +187,12 @@ void BME680BSECComponent::dump_config() {
 void BME680BSECComponent::loop() {
   this->run_();
 
-  if (this->bsec_status_ < BSEC_OK || this->bme680_status_ < BME680_OK) {
+  if (this->bsec_status_ < BSEC_OK || this->bme68x_status_ < BME68X_OK) {
     this->status_set_error();
   } else {
     this->status_clear_error();
   }
-  this->status_comm_result(this->bsec_status_ <= BSEC_OK && this->bme680_status_ <= BME680_OK, nullptr);
+  this->status_comm_result(this->bsec_status_ <= BSEC_OK && this->bme68x_status_ <= BME68X_OK, nullptr);
 
   // Publish a single waiting state. All of them in one call take too long.
   if (this->pending_.empty())
@@ -264,36 +261,44 @@ void BME680BSECComponent::run_() {
       return;
   }
 
-  this->bsec_status_ = bsec_sensor_control(curr_time_ns, &this->bme680_settings_);
+  this->bsec_status_ = bsec_sensor_control(curr_time_ns, &this->bsec_settings_);
   if (this->bsec_status_ < BSEC_OK) {
     ESP_LOGW(TAG, "Failed to fetch sensor control settings (BSEC Error Code %d)", this->bsec_status_);
     return;
   }
-  this->next_call_ns_ = this->bme680_settings_.next_call;
+  this->next_call_ns_ = this->bsec_settings_.next_call;
 
-  if (this->bme680_settings_.trigger_measurement) {
-    this->bme680_.tph_sett.os_temp = this->bme680_settings_.temperature_oversampling;
-    this->bme680_.tph_sett.os_pres = this->bme680_settings_.pressure_oversampling;
-    this->bme680_.tph_sett.os_hum = this->bme680_settings_.humidity_oversampling;
-    this->bme680_.gas_sett.run_gas = this->bme680_settings_.run_gas;
-    this->bme680_.gas_sett.heatr_temp = this->bme680_settings_.heater_temperature;
-    this->bme680_.gas_sett.heatr_dur = this->bme680_settings_.heating_duration;
-    this->bme680_.power_mode = BME680_FORCED_MODE;
-    uint16_t desired_settings = BME680_OST_SEL | BME680_OSP_SEL | BME680_OSH_SEL | BME680_GAS_SENSOR_SEL;
-    this->bme680_status_ = bme680_set_sensor_settings(desired_settings, &this->bme680_);
-    if (this->bme680_status_ != BME680_OK) {
-      ESP_LOGW(TAG, "Failed to set sensor settings (BME680 Error Code %d)", this->bme680_status_);
+  if (this->bsec_settings_.trigger_measurement) {
+    this->bme68x_conf_.filter = BME68X_FILTER_OFF;
+    this->bme68x_conf_.odr = BME68X_ODR_NONE;
+    this->bme68x_conf_.os_hum = this->bsec_settings_.humidity_oversampling;
+    this->bme68x_conf_.os_temp = this->bsec_settings_.temperature_oversampling;
+    this->bme68x_conf_.os_pres = this->bsec_settings_.pressure_oversampling;
+    this->bme68x_status_ = bme68x_set_conf(&this->bme68x_conf_, &this->bme68x_);
+    if (this->bme68x_status_ < BME68X_OK) {
+      ESP_LOGW(TAG, "Failed to set sensor settings (BME68x Error Code %d)", this->bme68x_status_);
       return;
     }
 
-    this->bme680_status_ = bme680_set_sensor_mode(&this->bme680_);
-    if (this->bme680_status_ != BME680_OK) {
-      ESP_LOGW(TAG, "Failed to set sensor mode (BME680 Error Code %d)", this->bme680_status_);
+    this->bme68x_heatr_conf_.enable = this->bsec_settings_.run_gas;
+    this->bme68x_heatr_conf_.heatr_temp = this->bsec_settings_.heater_temperature;
+    this->bme68x_heatr_conf_.heatr_dur = this->bsec_settings_.heating_duration;
+    this->bme68x_status_ = bme68x_set_heatr_conf(BME68X_FORCED_MODE, &this->bme68x_heatr_conf_, &this->bme68x_);
+    if (this->bme68x_status_ < BME68X_OK) {
+      ESP_LOGW(TAG, "Failed to set heater settings (BME68x Error Code %d)", this->bme68x_status_);
       return;
     }
 
-    uint16_t meas_dur = 0;
-    bme680_get_profile_dur(&meas_dur, &this->bme680_);
+    this->bme68x_status_ = bme68x_set_op_mode(BME68X_FORCED_MODE, &this->bme68x_);
+    if (this->bme68x_status_ < BME68X_OK) {
+      ESP_LOGW(TAG, "Failed to set sensor mode (BME68x Error Code %d)", this->bme68x_status_);
+      return;
+    }
+
+    // The driver reports the measurement duration in microseconds and the heater duration is in milliseconds
+    uint32_t meas_dur_us = bme68x_get_meas_dur(BME68X_FORCED_MODE, &this->bme68x_conf_, &this->bme68x_) +
+                           static_cast<uint32_t>(this->bme68x_heatr_conf_.heatr_dur) * 1000U;
+    uint32_t meas_dur = (meas_dur_us + 999U) / 1000U;
 
     // Since we are about to go "out of scope" in the loop, take a snapshot of the state now so we can restore it later
     // TODO: it would be interesting to see if this is really needed here, or if it's needed only after each
@@ -301,7 +306,7 @@ void BME680BSECComponent::run_() {
     if (BME680BSECComponent::instances.size() > 1)
       this->snapshot_state_();
 
-    ESP_LOGV(TAG, "Queueing read in %ums", meas_dur);
+    ESP_LOGV(TAG, "Queueing read in %" PRIu32 "ms", meas_dur);
     this->set_timeout(READ_TIMEOUT_ID, meas_dur, [this]() { this->read_(); });
   } else {
     ESP_LOGV(TAG, "Measurement not required");
@@ -313,44 +318,53 @@ void BME680BSECComponent::read_() {
   ESP_LOGV(TAG, "%s: Reading data", this->device_id_);
   int64_t curr_time_ns = this->get_time_ns_();
 
-  if (this->bme680_settings_.trigger_measurement) {
+  if (this->bsec_settings_.trigger_measurement) {
+    // The sensor returns to sleep mode once the measurement is done
+    uint8_t op_mode = BME68X_FORCED_MODE;
     uint32_t start = millis();
-    while (this->bme680_.power_mode != BME680_SLEEP_MODE) {
+    while (op_mode != BME68X_SLEEP_MODE) {
       if (millis() - start > 50) {
-        ESP_LOGE(TAG, "Timeout waiting for BME680 to enter sleep mode");
+        ESP_LOGE(TAG, "Timeout waiting for BME68x to enter sleep mode");
         return;
       }
-      this->bme680_status_ = bme680_get_sensor_mode(&this->bme680_);
-      if (this->bme680_status_ != BME680_OK) {
-        ESP_LOGE(TAG, "Failed to get sensor mode (BME680 Error Code %d)", this->bme680_status_);
+      this->bme68x_status_ = bme68x_get_op_mode(&op_mode, &this->bme68x_);
+      if (this->bme68x_status_ != BME68X_OK) {
+        ESP_LOGE(TAG, "Failed to get sensor mode (BME68x Error Code %d)", this->bme68x_status_);
         return;
       }
     }
   }
 
-  if (!this->bme680_settings_.process_data) {
+  if (!this->bsec_settings_.process_data) {
     ESP_LOGV(TAG, "Data processing not required");
     return;
   }
 
-  struct bme680_field_data data;
-  this->bme680_status_ = bme680_get_sensor_data(&data, &this->bme680_);
-
-  if (this->bme680_status_ != BME680_OK) {
-    ESP_LOGW(TAG, "Failed to get sensor data (BME680 Error Code %d)", this->bme680_status_);
+  // The driver is built with floating point readings: degrees Celsius, percent relative humidity, pascal and ohm
+  struct bme68x_data data;
+  static_assert(std::is_same_v<decltype(data.temperature), float>, "BSEC expects the BME68x driver's float readings");
+  uint8_t num_fields = 0;
+  this->bme68x_status_ = bme68x_get_data(BME68X_FORCED_MODE, &data, &num_fields, &this->bme68x_);
+  if (this->bme68x_status_ == BME68X_W_NO_NEW_DATA) {
+    this->bme68x_status_ = BME68X_OK;
+    ESP_LOGD(TAG, "BME68x did not report new data");
     return;
   }
-  if (!(data.status & BME680_NEW_DATA_MSK)) {
-    ESP_LOGD(TAG, "BME680 did not report new data");
+  if (this->bme68x_status_ != BME68X_OK) {
+    ESP_LOGW(TAG, "Failed to get sensor data (BME68x Error Code %d)", this->bme68x_status_);
+    return;
+  }
+  if (num_fields < 1 || !(data.status & BME68X_NEW_DATA_MSK)) {
+    ESP_LOGD(TAG, "BME68x did not report new data");
     return;
   }
 
   bsec_input_t inputs[BSEC_MAX_PHYSICAL_SENSOR];  // Temperature, Pressure, Humidity & Gas Resistance
   uint8_t num_inputs = 0;
 
-  if (this->bme680_settings_.process_data & BSEC_PROCESS_TEMPERATURE) {
+  if (this->bsec_settings_.process_data & BSEC_PROCESS_TEMPERATURE) {
     inputs[num_inputs].sensor_id = BSEC_INPUT_TEMPERATURE;
-    inputs[num_inputs].signal = data.temperature / 100.0f;
+    inputs[num_inputs].signal = data.temperature;
     inputs[num_inputs].time_stamp = curr_time_ns;
     num_inputs++;
 
@@ -360,26 +374,26 @@ void BME680BSECComponent::read_() {
     inputs[num_inputs].time_stamp = curr_time_ns;
     num_inputs++;
   }
-  if (this->bme680_settings_.process_data & BSEC_PROCESS_HUMIDITY) {
+  if (this->bsec_settings_.process_data & BSEC_PROCESS_HUMIDITY) {
     inputs[num_inputs].sensor_id = BSEC_INPUT_HUMIDITY;
-    inputs[num_inputs].signal = data.humidity / 1000.0f;
+    inputs[num_inputs].signal = data.humidity;
     inputs[num_inputs].time_stamp = curr_time_ns;
     num_inputs++;
   }
-  if (this->bme680_settings_.process_data & BSEC_PROCESS_PRESSURE) {
+  if (this->bsec_settings_.process_data & BSEC_PROCESS_PRESSURE) {
     inputs[num_inputs].sensor_id = BSEC_INPUT_PRESSURE;
     inputs[num_inputs].signal = data.pressure;
     inputs[num_inputs].time_stamp = curr_time_ns;
     num_inputs++;
   }
-  if (this->bme680_settings_.process_data & BSEC_PROCESS_GAS) {
-    if (data.status & BME680_GASM_VALID_MSK) {
+  if (this->bsec_settings_.process_data & BSEC_PROCESS_GAS) {
+    if (data.status & BME68X_GASM_VALID_MSK) {
       inputs[num_inputs].sensor_id = BSEC_INPUT_GASRESISTOR;
       inputs[num_inputs].signal = data.gas_resistance;
       inputs[num_inputs].time_stamp = curr_time_ns;
       num_inputs++;
     } else {
-      ESP_LOGD(TAG, "BME680 did not report gas data");
+      ESP_LOGD(TAG, "BME68x did not report gas data");
     }
   }
   if (num_inputs < 1) {
@@ -395,8 +409,8 @@ void BME680BSECComponent::read_() {
     if (res != 0)
       return;
     // Now that the BSEC library has been re-initialized, bsec_sensor_control *NEEDS* to be called in order to support
-    // multiple devices with a different set of enabled sensors (even if the bme680_settings_ data is not used)
-    this->bsec_status_ = bsec_sensor_control(curr_time_ns, &this->bme680_settings_);
+    // multiple devices with a different set of enabled sensors (even if the bsec_settings_ data is not used)
+    this->bsec_status_ = bsec_sensor_control(curr_time_ns, &this->bsec_settings_);
     if (this->bsec_status_ < BSEC_OK) {
       ESP_LOGW(TAG, "Failed to fetch sensor control settings (BSEC Error Code %d)", this->bsec_status_);
       return;
@@ -486,24 +500,24 @@ void BME680BSECComponent::publish_sensor_(text_sensor::TextSensor *sensor, Progm
 }
 
 // Communication function - read
-// First parameter is the "dev_id" member of our "bme680_" object, which is passed-back here as-is
-int8_t BME680BSECComponent::read_bytes_wrapper(uint8_t devid, uint8_t a_register, uint8_t *data, uint16_t len) {
-  BME680BSECComponent *inst = instances[devid];
+// The last parameter is the "intf_ptr" member of our "bme68x_" object (the component), which is passed-back here as-is
+int8_t BME680BSECComponent::read_bytes_wrapper(uint8_t a_register, uint8_t *data, uint32_t len, void *intf_ptr) {
+  auto *inst = static_cast<BME680BSECComponent *>(intf_ptr);
   // Use the I2CDevice::read_bytes method to perform the actual I2C register read
-  return inst->read_bytes(a_register, data, len) ? 0 : -1;
+  return inst->read_bytes(a_register, data, static_cast<uint8_t>(len)) ? 0 : -1;
 }
 
 // Communication function - write
-// First parameter is the "dev_id" member of our "bme680_" object, which is passed-back here as-is
-int8_t BME680BSECComponent::write_bytes_wrapper(uint8_t devid, uint8_t a_register, uint8_t *data, uint16_t len) {
-  BME680BSECComponent *inst = instances[devid];
+// The last parameter is the "intf_ptr" member of our "bme68x_" object (the component), which is passed-back here as-is
+int8_t BME680BSECComponent::write_bytes_wrapper(uint8_t a_register, const uint8_t *data, uint32_t len, void *intf_ptr) {
+  auto *inst = static_cast<BME680BSECComponent *>(intf_ptr);
   // Use the I2CDevice::write_bytes method to perform the actual I2C register write
-  return inst->write_bytes(a_register, data, len) ? 0 : -1;
+  return inst->write_bytes(a_register, data, static_cast<uint8_t>(len)) ? 0 : -1;
 }
 
-void BME680BSECComponent::delay_ms(uint32_t period) {
-  ESP_LOGV(TAG, "Delaying for %" PRIu32 "ms", period);
-  delay(period);
+void BME680BSECComponent::delay_us(uint32_t period, void *) {
+  ESP_LOGV(TAG, "Delaying for %" PRIu32 "us", period);
+  delay_microseconds_safe(period);
 }
 
 // Fetch the BSEC library state and save it in the bsec_state_data_ member (volatile memory)

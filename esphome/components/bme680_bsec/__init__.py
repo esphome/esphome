@@ -3,6 +3,7 @@ from esphome.components import esp32, i2c
 from esphome.components.const import CONF_STATE_SAVE_INTERVAL
 import esphome.config_validation as cv
 from esphome.const import CONF_ID, CONF_SAMPLE_RATE, CONF_TEMPERATURE_OFFSET, Framework
+from esphome.core import CORE
 from esphome.types import ConfigType
 
 CODEOWNERS = ["@trvrnrth"]
@@ -34,6 +35,17 @@ BME680BSECComponent = bme680_bsec_ns.class_(
     "BME680BSECComponent", cg.Component, i2c.I2CDevice
 )
 
+
+def _not_on_esp8266(config: ConfigType) -> ConfigType:
+    # BSEC 1.8 does not fit in the ESP8266 instruction RAM
+    if CORE.is_esp8266:
+        raise cv.Invalid(
+            "bme680_bsec is not supported on ESP8266 since BSEC 1.8; "
+            "use the bme68x_bsec2 component (sensor/bme68x_bsec2) instead"
+        )
+    return config
+
+
 CONFIG_SCHEMA = cv.All(
     cv.Schema(
         {
@@ -62,13 +74,9 @@ CONFIG_SCHEMA = cv.All(
             )
         },
     ),
-    cv.Any(
-        cv.only_on_esp8266,
-        cv.All(
-            cv.only_on_esp32,
-            esp32.only_on_variant(supported=[esp32.VARIANT_ESP32]),
-        ),
-    ),
+    _not_on_esp8266,
+    cv.only_on_esp32,
+    esp32.only_on_variant(supported=[esp32.VARIANT_ESP32]),
 )
 
 
@@ -89,4 +97,11 @@ async def to_code(config: ConfigType) -> None:
     cg.add_library("Wire", None)
 
     cg.add_define("USE_BSEC")
-    cg.add_library("boschsensortec/BSEC Software Library", "1.6.1480")
+    # The PlatformIO registry package of 1.8.1492 lacks the library.json of its git tag: it only declares
+    # "precompiled" and "ldflags" in library.properties, which the ESPHome library builder rejects or ignores, so
+    # libalgobsec is never linked. The tag is the same release and links through extraScript.
+    cg.add_library(
+        "BSEC Software Library",
+        None,
+        "https://github.com/BoschSensortec/BSEC-Arduino-library#v1.8.1492",
+    )
