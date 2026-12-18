@@ -166,6 +166,39 @@ class FastLEDLightOutput final : public light::BufferedAddressableLight {
     return add_leds(&controller, num_leds);
   }
 
+#ifdef FASTLED_HAS_BLOCKLESS
+  template<EBlockChipsets CHIPSET, int NUM_LANES, EOrder RGB_ORDER> CLEDController &add_leds(int num_leds) {
+    switch (CHIPSET) {
+#ifdef PORTA_FIRST_PIN
+      case WS2811_PORTA:
+        return add_leds(new fl::InlineBlockClocklessController<NUM_LANES, PORTA_FIRST_PIN,
+                                                               fl::TIMING_WS2811_800KHZ_LEGACY, RGB_ORDER>(),
+                        num_leds);
+      case WS2811_400_PORTA:
+        return add_leds(
+            new fl::InlineBlockClocklessController<NUM_LANES, PORTA_FIRST_PIN, fl::TIMING_WS2811_400KHZ, RGB_ORDER>(),
+            num_leds);
+      case WS2813_PORTA:
+        return add_leds(new fl::InlineBlockClocklessController<NUM_LANES, PORTA_FIRST_PIN, fl::TIMING_WS2813, RGB_ORDER,
+                                                               0, false>(),
+                        num_leds);
+      case TM1803_PORTA:
+        return add_leds(
+            new fl::InlineBlockClocklessController<NUM_LANES, PORTA_FIRST_PIN, fl::TIMING_TM1803_400KHZ, RGB_ORDER>(),
+            num_leds);
+      case UCS1903_PORTA:
+        return add_leds(
+            new fl::InlineBlockClocklessController<NUM_LANES, PORTA_FIRST_PIN, fl::TIMING_UCS1903_400KHZ, RGB_ORDER>(),
+            num_leds);
+#endif
+    }
+  }
+
+  template<EBlockChipsets CHIPSET, int NUM_LANES> CLEDController &add_leds(int num_leds) {
+    return add_leds<CHIPSET, NUM_LANES, GRB>(num_leds);
+  }
+#endif
+
   // ========== INTERNAL METHODS ==========
   // (In most use cases you won't need these)
   // Always RGB: a constant, where the base reads it from the channel colors
