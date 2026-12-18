@@ -76,11 +76,14 @@ void DallasIbuttonComponent::update() {
 
   uint64_t found = 0;
   uint8_t count = 0;
+  bool still_present = false;
   for (uint64_t address : this->bus_->get_devices()) {
     if (get_family_name(address & 0xFF) == nullptr)
       continue;
     found = address;
     count++;
+    if (address == this->last_address_)
+      still_present = true;
   }
 
   if (count > 1) {
@@ -89,11 +92,15 @@ void DallasIbuttonComponent::update() {
                count);
     }
     this->status_set_warning(LOG_STR("More than one iButton on the bus"));
-    return;
+    if (!still_present)
+      return;
+    // Keep reporting the iButton that was there first
+    found = this->last_address_;
+  } else {
+    this->status_clear_warning();
+    if (count == 0)
+      return;
   }
-  this->status_clear_warning();
-  if (count == 0)
-    return;
 
   // Keeps the value while the iButton stays on the reader
   this->set_timeout(RESET_TIMEOUT_ID, this->reset_value_after_, [this]() { this->clear_(); });
