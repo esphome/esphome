@@ -43,6 +43,11 @@ class HttpRequestUpdateTest : public ::testing::Test {
  protected:
   static void begin_check(HttpRequestUpdate &update, TaskResult &result) { update.begin_check_(&result); }
   static void end_check(HttpRequestUpdate &update, TaskResult &result) { update.end_check_(&result); }
+  // How long after now the first poll is armed for
+  static uint32_t first_poll_in(HttpRequestUpdate &update) {
+    EXPECT_TRUE(update.is_poller_armed_());
+    return update.next_update_ - millis();
+  }
 };
 
 // setup() registers on the global OTA list, which keeps the pointer, so these live for the whole run
@@ -162,6 +167,26 @@ TEST_F(HttpRequestUpdateTest, ConfigLiteralDuringACheckIsNeverFreed) {
   end_check(update, result);
   EXPECT_STREQ(LITERAL, "http://example.invalid/manifest.json");
   EXPECT_STREQ(update.get_source_url(), "http://example.invalid/runtime-manifest.json");
+}
+
+// setup() registers on the global OTA list, so these outlive the test
+static HttpRequestUpdate boot_update;   // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static HttpRequestUpdate short_update;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+// With the boot retry armed, the first poll waits a full interval, so the two never check back to back
+TEST_F(HttpRequestUpdateTest, BootRetryPushesTheFirstPollAFullIntervalOut) {
+  constexpr uint32_t interval = 6 * 60 * 60 * 1000;
+  boot_update.set_update_interval(interval);
+  boot_update.call_setup();
+  EXPECT_GT(first_poll_in(boot_update), interval - 1000);
+}
+
+// An interval inside the retry window arms no retry, so the first poll keeps its usual staggered start
+TEST_F(HttpRequestUpdateTest, NoBootRetryKeepsTheStaggeredFirstPoll) {
+  constexpr uint32_t interval = 30 * 1000;
+  short_update.set_update_interval(interval);
+  short_update.call_setup();
+  EXPECT_LT(first_poll_in(short_update), interval / 2);
 }
 
 }  // namespace esphome::http_request::testing
