@@ -35,6 +35,11 @@ from esphome.components.esp32 import (
 from esphome.components.esp32.const import (
     VARIANT_ESP32C2,
     VARIANT_ESP32C3,
+    VARIANT_ESP32C5,
+    VARIANT_ESP32C6,
+    VARIANT_ESP32C61,
+    VARIANT_ESP32H2,
+    VARIANT_ESP32H21,
     VARIANT_ESP32S3,
 )
 from esphome.components.esp32_hosted import DOMAIN as ESP32_HOSTED_DOMAIN
@@ -295,6 +300,16 @@ CONF_MAX_DISCOVERED_CHARACTERISTICS = "max_discovered_characteristics"
 DEFAULT_MAX_CONNECTIONS = 3
 IDF_MAX_CONNECTIONS = 9
 CTRL_BLE_MAX_ACT_LIMIT = 10  # CONFIG_BT_CTRL_BLE_MAX_ACT range on the C3/S3 controller
+# Controllers whose link limit is CONFIG_BT_LE_MAX_CONNECTIONS (the C2's maximum is already 2)
+LE_MAX_CONNECTIONS_VARIANTS = frozenset(
+    {
+        VARIANT_ESP32C5,
+        VARIANT_ESP32C6,
+        VARIANT_ESP32C61,
+        VARIANT_ESP32H2,
+        VARIANT_ESP32H21,
+    }
+)
 
 # Bluedroid task stacks. RISC-V: measured picolibc peak + at least 50 %, rounded up to 256 B;
 # the Xtensa sizes leave KB unused there
@@ -664,6 +679,9 @@ def final_validation(config: ConfigType) -> None:
             "CONFIG_BT_CTRL_BLE_MAX_ACT",
             min(max_connections + scanning + 2 * advertising, CTRL_BLE_MAX_ACT_LIMIT),
         )
+    # These controllers refuse links past CONFIG_BT_LE_MAX_CONNECTIONS (IDF default 3) with Conn Limit Exceeded
+    if get_esp32_variant() in LE_MAX_CONNECTIONS_VARIANTS:
+        add_idf_sdkconfig_option("CONFIG_BT_LE_MAX_CONNECTIONS", max_connections)
 
 
 FINAL_VALIDATE_SCHEMA = final_validation

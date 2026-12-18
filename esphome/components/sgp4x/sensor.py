@@ -111,6 +111,8 @@ async def to_code(config: ConfigType) -> None:
         )
 
     cg.add(var.set_store_baseline(config[CONF_STORE_BASELINE]))
+    if config[CONF_STORE_BASELINE]:
+        cg.add_define("USE_SGP4X_PREFERENCES")
 
     if CONF_VOC_INDEX in config:
         sens = await sensor.new_sensor(config[CONF_VOC_INDEX])
