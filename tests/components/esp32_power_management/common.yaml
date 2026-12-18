@@ -4,7 +4,7 @@ power_management:
     max_frequency: ${esp32_power_management_max_frequency}
     min_frequency: ${esp32_power_management_min_frequency}
     enable_light_sleep: true
-    enable_gpio_wakeup: true
+    enable_gpio_wakeup: ${esp32_power_management_gpio_wakeup}
     idle_time_before_sleep: 3
     power_down_flash: ${esp32_power_management_power_down_flash}
     power_down_peripherals: ${esp32_power_management_power_down_peripherals}
