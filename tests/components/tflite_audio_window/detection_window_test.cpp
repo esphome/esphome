@@ -118,4 +118,18 @@ TEST(DetectionWindowTest, MaximumIsTheHighestProbabilityOfTheWindow) {
   EXPECT_EQ(window.maximum(), 60);  // the old high left the window
 }
 
+TEST(DetectionWindowTest, AWindowWithoutMemoryHoldsNothingAndDetectsNothing) {
+  DetectionWindow window = ready_window(3);
+  window.add(255);
+
+  EXPECT_FALSE(window.init(0));  // a null allocation, as when the heap is short
+  window.add(255);
+  for (int i = 0; i < DetectionWindow::COOL_OFF_FEATURES; i++)
+    window.count_feature(CUTOFF);
+  EXPECT_FALSE(window.detect(CUTOFF));
+  EXPECT_FALSE(window.exceeds(CUTOFF));
+  EXPECT_EQ(window.maximum(), 0);
+  EXPECT_EQ(window.average(), 0);
+}
+
 }  // namespace esphome::tflite_audio_window::testing

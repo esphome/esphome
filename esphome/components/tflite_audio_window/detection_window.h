@@ -16,11 +16,16 @@ class DetectionWindow {
   /// Feature slices with a low probability needed after a reset before the next detection.
   static constexpr int16_t COOL_OFF_FEATURES = 100;
 
-  /// Allocate the window; call once, with a size of at least 1. False when there is no memory for it.
+  /// Allocate the window, with a size of at least 1. False when there is no memory for it, and then the window
+  /// stays empty: it holds nothing and detects nothing.
   bool init(size_t size) {
+    this->probabilities_.reset();
+    this->size_ = 0;
     this->probabilities_ = RAMAllocator<uint8_t>().make_unique_array_for_overwrite(size);
-    if (this->probabilities_ == nullptr)
+    if (this->probabilities_ == nullptr) {
+      this->reset();
       return false;
+    }
     this->size_ = size;
     this->reset();
     return true;
@@ -34,12 +39,16 @@ class DetectionWindow {
   }
   /// Store the output of one inference.
   void add(uint8_t probability) {
+    if (this->size_ == 0)
+      return;
     this->last_ = (this->last_ + 1) % this->size_;
     this->probabilities_[this->last_] = probability;
     this->unread_ = true;
   }
   /// Count one feature slice toward the cool-off, which only advances while the model is below the cutoff.
   void count_feature(uint8_t cutoff) {
+    if (this->size_ == 0)
+      return;
     const uint8_t latest = this->probabilities_[this->last_];
     if (this->cool_off_ > 0 && (latest < cutoff || latest == 0))
       this->cool_off_--;
@@ -59,7 +68,7 @@ class DetectionWindow {
     this->unread_ = false;
     return this->sum_() > static_cast<uint32_t>(cutoff) * this->size_;
   }
-  uint8_t average() const { return static_cast<uint8_t>(this->sum_() / this->size_); }
+  uint8_t average() const { return this->size_ == 0 ? 0 : static_cast<uint8_t>(this->sum_() / this->size_); }
 
  protected:
   uint32_t sum_() const {
