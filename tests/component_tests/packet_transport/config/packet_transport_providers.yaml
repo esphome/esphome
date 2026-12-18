@@ -1,0 +1,52 @@
+esphome:
+  name: test
+
+esp8266:
+  board: d1_mini
+
+wifi:
+  ssid: test
+  password: password1
+
+udp:
+
+packet_transport:
+  - platform: udp
+    id: transport_udp
+    ping_pong_enable: true
+    encryption: "our key goes here"
+    sensors:
+      - local_value
+    providers:
+      - name: shared-device
+        encryption: "their key goes here"
+
+sensor:
+  - platform: template
+    id: local_value
+  - platform: packet_transport
+    id: shared_temperature
+    provider: shared-device
+    remote_id: temperature
+  - platform: packet_transport
+    id: plain_temperature
+    provider: plain-device
+    remote_id: temperature
+
+binary_sensor:
+  - platform: packet_transport
+    id: shared_motion
+    provider: shared-device
+    remote_id: motion
+  - platform: packet_transport
+    id: plain_motion
+    provider: plain-device
+    remote_id: motion
+  - platform: packet_transport
+    id: plain_door
+    provider: plain-device
+    remote_id: door
+  - platform: packet_transport
+    provider: shared-device
+    type: status
+    id: shared_status
