@@ -315,6 +315,12 @@ class APIConnection final : public APIServerConnectionBase {
   // Send keepalive ping or disconnect unresponsive client.
   // Cold path — extracted from loop() to reduce instruction cache pressure.
   void __attribute__((noinline)) check_keepalive_(uint32_t now);
+#ifdef USE_API_IDLE_LOOP_OFF
+  // Milliseconds until loop() has timed work, 0 while it has work now
+  uint32_t idle_ms_(uint32_t now);
+  // Deferred form: a direct enable_loop() logs, and that log can come back here through a log subscription
+  void wake_server_loop_();
+#endif
 
   // Process active iterator (list_entities/initial_state) during connection setup.
   // Extracted from loop() — only runs during initial handshake, NONE in steady state.
@@ -453,12 +459,19 @@ class APIConnection final : public APIServerConnectionBase {
 
   // Starts the batch_delay timer when the first item is queued; call before adding the item
   void start_batch_timer_if_empty_() {
-    if (this->deferred_batch_.empty())
+    if (this->deferred_batch_.empty()) {
       this->deferred_batch_.batch_start_time = App.get_loop_component_start_time();
+#ifdef USE_API_IDLE_LOOP_OFF
+      this->wake_server_loop_();
+#endif
+    }
   }
   // Sends the batch on the next loop, so a queued event does not wait for batch_delay; queued states go with it
   void make_batch_due_now_() {
     this->deferred_batch_.batch_start_time = App.get_loop_component_start_time() - this->get_batch_delay_ms_();
+#ifdef USE_API_IDLE_LOOP_OFF
+    this->wake_server_loop_();
+#endif
   }
   // Only called with a non-empty batch
   void process_batch_();

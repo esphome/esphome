@@ -1,0 +1,29 @@
+esphome:
+  name: test
+  suspend_loop: true
+
+esp32:
+  board: esp32dev
+
+wifi:
+  ssid: SomeNetwork
+  password: SomePassword
+
+api:
+
+psram:
+
+i2c:
+  id: camera_bus
+  sda: 25
+  scl: 23
+
+esp32_camera:
+  name: Camera
+  data_pins: [17, 35, 34, 5, 39, 18, 36, 19]
+  vsync_pin: 22
+  href_pin: 26
+  pixel_clock_pin: 21
+  external_clock:
+    pin: 27
+  i2c_id: camera_bus

@@ -111,6 +111,9 @@ void APIConnection::resend_state_subscriptions(const char *entity_id) {
       // Could not send now: send every subscription again from the loop
       this->parent_->disarm_state_gets();
       this->state_subs_at_ = 0;
+#ifdef USE_API_IDLE_LOOP_OFF
+      this->wake_server_loop_();
+#endif
       return;
     }
     it->mark_sent();

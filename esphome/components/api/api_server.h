@@ -31,6 +31,15 @@
 #ifdef USE_CAMERA
 #include "esphome/components/camera/camera.h"
 #endif
+#if defined(USE_API_IDLE_LOOP_OFF) && defined(USE_WIFI)
+#include "esphome/components/wifi/wifi_component.h"
+#endif
+#if defined(USE_API_IDLE_LOOP_OFF) && defined(USE_ETHERNET)
+#include "esphome/components/ethernet/ethernet_component.h"
+#endif
+#if defined(USE_API_IDLE_LOOP_OFF) && defined(USE_OPENTHREAD)
+#include "esphome/components/openthread/openthread.h"
+#endif
 
 #include <array>
 #include <cstring>
@@ -62,6 +71,14 @@ class APIServer final : public Component
     ,
                         public camera::CameraListener
 #endif
+#if defined(USE_API_IDLE_LOOP_OFF) && defined(USE_WIFI)
+    ,
+                        public wifi::WiFiConnectStateListener
+#endif
+#if defined(USE_API_IDLE_LOOP_OFF) && defined(USE_ETHERNET)
+    ,
+                        public ethernet::EthernetConnectStateListener
+#endif
 {
  public:
   APIServer();
@@ -72,6 +89,17 @@ class APIServer final : public Component
   void dump_config() override;
   void on_shutdown() override;
   bool teardown() override;
+#ifdef USE_API_IDLE_LOOP_OFF
+  // loop() drops the clients when the network is lost and refills the spare key when it is back
+#ifdef USE_WIFI
+  void on_wifi_connect_state(StringRef /*ssid*/, std::span<const uint8_t, 6> /*bssid*/) override {
+    this->enable_loop_soon_any_context();
+  }
+#endif
+#ifdef USE_ETHERNET
+  void on_ethernet_connect_state(bool /*connected*/) override { this->enable_loop_soon_any_context(); }
+#endif
+#endif
 #ifdef USE_LOGGER
   void on_log(uint8_t level, const char *tag, const char *message, size_t message_len);
 #endif
@@ -343,6 +371,10 @@ class APIServer final : public Component
 #endif
   // Remove a disconnected client by index. Swaps with the last populated slot and resets it.
   void __attribute__((noinline)) remove_client_(uint8_t client_index);
+#ifdef USE_API_IDLE_LOOP_OFF
+  // Turns the loop off when nothing is pending, with a timeout for the next timed check
+  void idle_loop_off_(uint32_t now);
+#endif
 
 #ifdef USE_PROVISIONING
   // True while a configured provisioning window is still pending (the device is
