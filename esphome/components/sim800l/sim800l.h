@@ -105,6 +105,9 @@ class Sim800LComponent final : public uart::UARTDevice, public PollingComponent 
   std::string recipient_;
   std::string outgoing_message_;
   std::string ussd_;
+  // Text of a +CUSD reply that spans several lines, until its closing quote
+  std::string ussd_reply_;
+  bool ussd_collecting_{false};
   bool send_pending_{false};
   bool dial_pending_{false};
   bool connect_pending_{false};

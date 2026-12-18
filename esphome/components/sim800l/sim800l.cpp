@@ -144,6 +144,7 @@ void Sim800LComponent::parse_cmd_(std::string message) {
         } else if (message.starts_with("+CUSD:")) {
           // Incoming USSD MESSAGE
           this->state_ = STATE_CHECK_USSD;
+          this->ussd_collecting_ = false;
         }
         break;
       }
@@ -182,6 +183,7 @@ void Sim800LComponent::parse_cmd_(std::string message) {
       break;
     case STATE_SEND_USSD1:
       this->send_cmd_("AT+CUSD=1, \"" + this->ussd_ + "\"");
+      this->ussd_collecting_ = false;
       this->state_ = STATE_SEND_USSD2;
       this->expect_ack_ = true;
       break;
@@ -199,21 +201,39 @@ void Sim800LComponent::parse_cmd_(std::string message) {
         this->write(26);
       }
       break;
-    case STATE_CHECK_USSD:
+    case STATE_CHECK_USSD: {
       ESP_LOGD(TAG, "Check ussd code: '%s'", message.c_str());
+      // Reply: +CUSD: <m>,"<text>",<dcs>; the text may span several lines
       if (message.starts_with("+CUSD:")) {
-        this->state_ = STATE_RECEIVED_USSD;
-        size_t start = 10;
-        size_t end = message.find_last_of(',');
-        if (end > start) {
-          // Not stored in ussd_: send_ussd() from a listener would overwrite the text the others receive
-          this->ussd_received_callback_.call(message.substr(start + 1, end - start - 2));
+        size_t quote = message.find('"');
+        if (quote == std::string::npos) {
+          this->state_ = STATE_RECEIVED_USSD;  // No text, e.g. the network ended the session
+          break;
         }
+        this->ussd_reply_ = message.substr(quote + 1);
+        this->ussd_collecting_ = true;
+      } else if (this->ussd_collecting_) {
+        this->ussd_reply_ += '\n';
+        this->ussd_reply_ += message;
+      } else {
+        // Otherwise we receive another OK, we do nothing just wait polling to continuously check for SMS
+        if (message == "OK")
+          this->state_ = STATE_INIT;
+        break;
       }
-      // Otherwise we receive another OK, we do nothing just wait polling to continuously check for SMS
-      if (message == "OK")
-        this->state_ = STATE_INIT;
+      // Ends with the closing quote, a comma and the data coding scheme: '", 15'
+      size_t end = this->ussd_reply_.rfind("\",");
+      size_t dcs = end == std::string::npos ? end : this->ussd_reply_.find_first_not_of(' ', end + 2);
+      if (dcs == std::string::npos || this->ussd_reply_.find_first_not_of("0123456789", dcs) != std::string::npos)
+        break;  // Closing quote not seen yet
+      this->ussd_collecting_ = false;
+      this->state_ = STATE_RECEIVED_USSD;
+      // Not stored in ussd_: send_ussd() from a listener would overwrite the text the others receive
+      std::string text = this->ussd_reply_.substr(0, end);
+      this->ussd_reply_.clear();
+      this->ussd_received_callback_.call(text);
       break;
+    }
     case STATE_DDET_SENT:
       // Tried once per module reset; firmware without DDET only logs a warning, and a passing error is retried
       // after the next reset

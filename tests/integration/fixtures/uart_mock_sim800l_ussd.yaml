@@ -1,0 +1,70 @@
+esphome:
+  name: uart-mock-sim800l-ussd
+  on_boot:
+    # Sent once the modem is registered
+    - sim800l.send_ussd:
+        ussd: "*100#"
+
+host:
+api:
+logger:
+  level: DEBUG
+
+external_components:
+  - source:
+      type: local
+      path: EXTERNAL_COMPONENT_PATH
+
+# Dummy uart entry to satisfy sim800l's DEPENDENCIES = ["uart"]
+# The actual UART bus used is the uart_mock component below
+uart:
+  baud_rate: 9600
+  port: /dev/null
+
+# A model of a registered SIM800L without echo. *100# is answered on one line; *101# on two,
+# as nju mobile (Orange PL) does, with a space before the data coding scheme.
+uart_mock:
+  id: mock_uart
+  baud_rate: 9600
+  on_tx:
+    - then:
+        - lambda: |-
+            static std::string line;
+            for (uint8_t c : data) {
+              if (c == '\r' || c == 0x1A)
+                continue;
+              if (c != '\n') {
+                line += static_cast<char>(c);
+                continue;
+              }
+              std::string cmd = line;
+              line.clear();
+              std::string reply = "OK\r\n";
+              if (cmd == "AT+CREG?") {
+                reply = "+CREG: 0,1\r\nOK\r\n";
+              } else if (cmd == "AT+CSQ") {
+                reply = "+CSQ: 18,0\r\nOK\r\n";
+              } else if (cmd == "AT+CUSD=1, \"*100#\"") {
+                reply = "OK\r\n+CUSD: 0, \"Balance 5.00, valid 30 days\", 15\r\n";
+              } else if (cmd == "AT+CUSD=1, \"*101#\"") {
+                reply = "OK\r\n+CUSD: 0, \"Your plan.\r\n1.Balance: 0.00, valid 25 days.\", 15\r\n";
+              }
+              id(mock_uart).inject_to_rx_buffer(std::vector<uint8_t>(reply.begin(), reply.end()));
+            }
+
+sim800l:
+  id: modem
+  uart_id: mock_uart
+  update_interval: 1s
+  on_ussd_received:
+    - lambda: |-
+        // One log line, so a line break is shown as |
+        std::string text = ussd;
+        std::replace(text.begin(), text.end(), '\n', '|');
+        ESP_LOGI("test", "on_ussd_received text=%s", text.c_str());
+    - if:
+        condition:
+          lambda: 'return ussd.starts_with("Balance");'
+        then:
+          - sim800l.send_ussd:
+              ussd: "*101#"
