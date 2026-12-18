@@ -421,7 +421,7 @@ class APIConnection final : public APIServerConnectionBase {
     uint8_t serial_proxy_identity_subscription : 1;
 #endif
 #ifdef USE_API_LOOPBACK_CLIENTS
-    uint8_t loopback : 1;  // Peer is this device itself; kept while the network is down
+    uint8_t loopback : 1;  // Peer is on the IPv4 loopback address; kept while the network is down
 #endif
   } flags_{};  // 2 bytes, unless all five optional flags above are compiled in
 

@@ -627,7 +627,7 @@ def _add_action_strings(index: int, strings: list[str | None]) -> MockObj:
 
 
 def keep_loopback_clients() -> None:
-    """Keep clients that connect from this device itself while the network is down; call from to_code."""
+    """Keep clients on the IPv4 loopback address (127.0.0.0/8) while the network is down; call from to_code."""
     cg.add_define("USE_API_LOOPBACK_CLIENTS")
 
 

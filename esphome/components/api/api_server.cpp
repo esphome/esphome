@@ -220,7 +220,7 @@ void APIServer::loop() {
     // Network is down - disconnect all clients
     for (auto &client : this->active_clients()) {
 #ifdef USE_API_LOOPBACK_CLIENTS
-      // A client on this device, such as one bridged from a serial port, does not need the network
+      // A client on the IPv4 loopback address, such as one bridged from a serial port, does not need the network
       if (client->flags_.loopback) {
         continue;
       }
