@@ -11,10 +11,8 @@ from esphome.const import (
     CONF_LIGHT,
     CONF_RESOLUTION,
     DEVICE_CLASS_EMPTY,
-    DEVICE_CLASS_ILLUMINANCE,
     ICON_BRIGHTNESS_5,
     STATE_CLASS_MEASUREMENT,
-    UNIT_LUX,
 )
 from esphome.types import ConfigType
 
@@ -71,11 +69,7 @@ CONFIG_SCHEMA = cv.All(
         {
             cv.GenerateID(): cv.declare_id(LTR390Component),
             cv.Optional(CONF_LIGHT): sensor.sensor_schema(
-                unit_of_measurement=UNIT_LUX,
-                icon=ICON_BRIGHTNESS_5,
-                accuracy_decimals=1,
-                device_class=DEVICE_CLASS_ILLUMINANCE,
-                state_class=STATE_CLASS_MEASUREMENT,
+                kind=sensor.ILLUMINANCE, icon=ICON_BRIGHTNESS_5, accuracy_decimals=1
             ),
             cv.Optional(CONF_AMBIENT_LIGHT): sensor.sensor_schema(
                 unit_of_measurement=UNIT_COUNTS,
@@ -116,11 +110,9 @@ async def to_code(config: ConfigType) -> None:
 
     cg.add(var.set_wfac_value(config[CONF_WINDOW_CORRECTION_FACTOR]))
 
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_LIGHT, var.set_light_sensor)
-    await sensors(CONF_AMBIENT_LIGHT, var.set_als_sensor)
-    await sensors(CONF_UV_INDEX, var.set_uvi_sensor)
-    await sensors(CONF_UV, var.set_uv_sensor)
+    await sensor.sub_sensors(config, hub=var).each(
+        CONF_LIGHT, CONF_AMBIENT_LIGHT, CONF_UV_INDEX, CONF_UV
+    )
 
     gain = config[CONF_GAIN]
     cg.add(var.set_als_gain_value(gain[CONF_AMBIENT_LIGHT]))

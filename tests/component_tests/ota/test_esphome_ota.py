@@ -11,6 +11,7 @@ import pytest
 from esphome import config_validation as cv
 from esphome.components.esphome.ota import (
     AUTO_LOAD,
+    CONF_ALLOW_PARTITION_ACCESS,
     CONFIG_SCHEMA,
     FILTER_SOURCE_FILES,
     _encryption_schema,
@@ -97,6 +98,48 @@ def test_multiple_ports_rejected() -> None:
             cv.Invalid,
             match=r"Only a single port is supported for 'ota' 'platform: esphome'",
         ):
+            ota_esphome_final_validate({})
+    finally:
+        fv.full_config.reset(token)
+
+
+@pytest.mark.parametrize(
+    ("second", "match"),
+    [
+        pytest.param({CONF_VERSION: 1}, "version is inconsistent", id="version"),
+        pytest.param(
+            {CONF_ID: ID("ota_b", is_manual=True)}, "id is inconsistent", id="id"
+        ),
+        pytest.param(
+            {CONF_PASSWORD: "other"}, "password is inconsistent", id="password"
+        ),
+    ],
+)
+def test_same_port_conflict_rejected(second: dict[str, Any], match: str) -> None:
+    """Same-port configs that disagree are refused instead of merged."""
+    first = _make_ota_config(
+        port=3232,
+        **{CONF_ID: ID("ota_a", is_manual=True), CONF_PASSWORD: "pw"},
+    )
+    full_conf = {CONF_OTA: [first, _make_ota_config(port=3232, **second)]}
+    token = fv.full_config.set(full_conf)
+    try:
+        with pytest.raises(cv.Invalid, match=match):
+            ota_esphome_final_validate({})
+    finally:
+        fv.full_config.reset(token)
+
+
+def test_partition_access_rejected_off_esp32(
+    set_core_config: SetCoreConfigCallable,
+) -> None:
+    set_core_config(PlatformFramework.ESP8266_ARDUINO)
+    full_conf = {
+        CONF_OTA: [_make_ota_config(port=8266, **{CONF_ALLOW_PARTITION_ACCESS: True})]
+    }
+    token = fv.full_config.set(full_conf)
+    try:
+        with pytest.raises(cv.Invalid, match="only supported on the esp32"):
             ota_esphome_final_validate({})
     finally:
         fv.full_config.reset(token)
@@ -548,12 +591,22 @@ def test_web_server_ota_without_encryption_unaffected() -> None:
 
 def test_auto_load_pulls_noise_only_for_encryption() -> None:
     """A plain ota entry must never pull noise-c into the build."""
-    assert AUTO_LOAD({CONF_PORT: 3232}) == ["sha256", "socket"]
+    assert AUTO_LOAD({CONF_PORT: 3232}) == ["socket"]
     assert "noise" in AUTO_LOAD({CONF_ENCRYPTION: {}})
     # Tooling probes must get the maximal set: None from dependency
     # resolution, {} from the components-graph platform probe
     assert "noise" in AUTO_LOAD(None)
     assert "noise" in AUTO_LOAD({})
+
+
+def test_auto_load_pulls_sha256_only_for_password() -> None:
+    """Only password auth hashes with SHA256, so a plain ota entry leaves it out."""
+    assert "sha256" not in AUTO_LOAD({CONF_PORT: 3232})
+    assert "sha256" not in AUTO_LOAD({CONF_ENCRYPTION: {}})
+    assert "sha256" in AUTO_LOAD({CONF_PASSWORD: ""})
+    assert "sha256" in AUTO_LOAD({CONF_PASSWORD: "secret", CONF_ENCRYPTION: {}})
+    assert "sha256" in AUTO_LOAD(None)
+    assert "sha256" in AUTO_LOAD({})
 
 
 def test_static_encryption_key() -> None:

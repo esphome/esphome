@@ -120,9 +120,10 @@ inline uint16_t client_frame_length(const uint8_t *frame, size_t size) {
 // Returns true if pdu is a complete transaction whose shape is consistent with its function code.
 // Unlike *_pdu_length(), `size` here is the exact PDU length: a size mismatch is non-conformant.
 // Function codes with nothing variable to cross-check are validated by their fixed length alone: the
-// single writes (except 0x05's value field, which must be 0x0000 or 0xFF00), mask-write and FIFO, and
+// single writes (except 0x05's value field, which must be 0x0000 or 0xFF00), mask-write, and
 // - deliberately - custom/unknown codes and exception responses, so a dispatcher can still route
-// them by function code rather than reject them outright. Tests pin this contract.
+// them by function code rather than reject them outright. A FIFO reply is validated only by the
+// length its byte count gives; the FIFO count is not cross-checked. Tests pin this contract.
 bool is_server_pdu_standard(const uint8_t *pdu, size_t size);
 
 // Client counterpart: additionally checks quantity bounds and address-range arithmetic per function code.
@@ -370,13 +371,13 @@ template<typename Out, typename Bits> void pack_bits(Out &out, const Bits &bits)
 }
 
 /** Extract bits from value and shift right according to the bitmask
- * if the bitmask is 0x00F0  we want the values frrom bit 5 - 8.
+ * if the bitmask is 0x00F0  we want the values from bit 5 - 8.
  * the result is then shifted right by the position if the first right set bit in the mask
  * Useful for modbus data where more than one value is packed in a 16 bit register
  * Example: on Epever the "Length of night" register 0x9065 encodes values of the whole night length of time as
  * D15 - D8 =  hour, D7 - D0 = minute
  * To get the hours use mask 0xFF00 and  0x00FF for the minute
- * @param data an integral value between 16 aand 32 bits,
+ * @param data an integral value between 16 and 32 bits,
  * @param bitmask the bitmask to apply
  */
 template<typename N> N mask_and_shift_by_rightbit(N data, uint32_t mask) {
@@ -680,13 +681,7 @@ PduBuffer create_write_coils_pdu(uint16_t start_address, PackedBits bits);
  * @param value_type  defines if 16/32/64 bits or FP32 is used
  */
 template<typename Container> void float_to_payload(Container &data, float value, SensorValueType value_type) {
-  int64_t val;
-
-  if (value_type_is_float(value_type)) {
-    val = bit_cast<uint32_t>(value);
-  } else {
-    val = llroundf(value);
-  }
+  const int64_t val = value_type_is_float(value_type) ? bit_cast<uint32_t>(value) : llroundf(value);
 
   number_to_payload(data, val, value_type);
 }

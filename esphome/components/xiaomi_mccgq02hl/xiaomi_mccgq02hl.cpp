@@ -32,14 +32,12 @@ static constexpr uint16_t OBJ_DOOR_ALT = 0x1019;
 static constexpr uint16_t OBJ_BATTERY = 0x100A;
 static constexpr uint16_t OBJ_BATTERY_ALT = 0x4803;
 
-void XiaomiMCCGQ02HL::dump_config() {
-  uint8_t mac[MAC_ADDRESS_SIZE];
-  ble_device_base::uint64_to_mac_msb_first(this->address_, mac);
+void XiaomiMCCGQ02HL::dump_child_config() {
   char mac_buf[MAC_ADDRESS_PRETTY_BUFFER_SIZE];
   ESP_LOGCONFIG(TAG,
                 "Xiaomi MCCGQ02HL\n"
                 "  MAC Address: %s",
-                format_mac_addr_upper(mac, mac_buf));
+                ble_device_base::format_address_to(mac_buf, this->address_));
   LOG_BINARY_SENSOR("  ", "Opening", this);
   LOG_BINARY_SENSOR("  ", "Light", this->light_binary_sensor_);
   LOG_SENSOR("  ", "Battery Level", this->battery_level_sensor_);
@@ -69,10 +67,8 @@ bool XiaomiMCCGQ02HL::parse_device(const ble_device_base::ESPBTDevice &device) {
 
     if (reading.open.has_value())
       this->publish_state(*reading.open);
-    if (reading.light.has_value() && this->light_binary_sensor_ != nullptr)
-      this->light_binary_sensor_->publish_state(*reading.light);
-    if (reading.battery_level.has_value() && this->battery_level_sensor_ != nullptr)
-      this->battery_level_sensor_->publish_state(*reading.battery_level);
+    publish_optional(this->light_binary_sensor_, reading.light);
+    publish_optional(this->battery_level_sensor_, reading.battery_level);
     success = true;
   }
   return success;

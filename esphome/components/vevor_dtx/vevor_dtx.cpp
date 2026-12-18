@@ -38,7 +38,7 @@ void VevorDtxComponent::dump_config() {
   LOG_SENSOR("  ", "Humidity", this->humidity_sensor_);
   LOG_SENSOR("  ", "Wind speed", this->wind_speed_sensor_);
   LOG_SENSOR("  ", "Wind gust", this->wind_gust_sensor_);
-  LOG_SENSOR("  ", "Wind direction", this->wind_direction_sensor_);
+  LOG_SENSOR("  ", "Wind direction", this->wind_direction_degrees_sensor_);
   LOG_SENSOR("  ", "Rain", this->rain_sensor_);
   LOG_SENSOR("  ", "UV index", this->uv_index_sensor_);
   LOG_SENSOR("  ", "Illuminance", this->illuminance_sensor_);
@@ -65,7 +65,7 @@ bool VevorDtxComponent::on_receive(remote_base::RemoteReceiveData data) {
 // through a register until the sync word appears, then the payload is collected and its checksum tested.
 // A run is never treated as a gap, since a payload may hold long runs of zeros; a gap simply shifts zeros
 // through the register, and one longer than a frame is cut to a frame's worth, which has the same effect.
-bool VevorDtxComponent::decode_timings_(const remote_base::RawTimings &timings, Payload &payload) const {
+bool VevorDtxComponent::decode_timings_(remote_base::RawTimingsView timings, Payload &payload) const {
   uint64_t stream = 0;
   uint16_t collected = 0;  // payload bits gathered since the sync word, 0 while still searching for it
 
@@ -132,7 +132,7 @@ bool VevorDtxComponent::publish_(const Payload &payload) {
   PUBLISH_STATE(this->humidity_sensor_, humidity);
   PUBLISH_STATE(this->wind_speed_sensor_, wind_speed);
   PUBLISH_STATE(this->wind_gust_sensor_, wind_gust);
-  PUBLISH_STATE(this->wind_direction_sensor_, wind_direction);
+  PUBLISH_STATE(this->wind_direction_degrees_sensor_, wind_direction);
   PUBLISH_STATE(this->rain_sensor_, rain);
   PUBLISH_STATE(this->uv_index_sensor_, uv_index);
   PUBLISH_STATE(this->illuminance_sensor_, illuminance);
@@ -140,8 +140,8 @@ bool VevorDtxComponent::publish_(const Payload &payload) {
 #endif
 #ifdef USE_TEXT_SENSOR
   if (this->sensor_id_text_sensor_ != nullptr) {
-    char text[7];
-    snprintf(text, sizeof(text), "0x%04X", sensor_id);
+    char text[7] = "0x";
+    format_hex_pretty_to(text + 2, sizeof(text) - 2, &sensor_id, 1, 0);
     this->sensor_id_text_sensor_->publish_state(text);
   }
 #endif

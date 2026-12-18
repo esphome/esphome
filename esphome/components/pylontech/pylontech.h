@@ -83,7 +83,7 @@ class PylontechComponent final : public PollingComponent, public uart::UARTDevic
 #endif
 
  protected:
-  void process_line_(const char *buffer);
+  void process_line_(const char *buffer, bool truncated = false);
   void parse_header_(const char *buffer);
   void dispatch_one_();
   void reject_line_() {
@@ -125,8 +125,8 @@ class PylontechComponent final : public PollingComponent, public uart::UARTDevic
   bool late_reply_{false};       // an abandoned "bat N" may still answer; its lines are dropped until "pwr" answers
   bool cell_polling_enabled_{true};
 #endif
-  // The longest line, the newer firmware header, is 182 characters
-  LineReader<200> line_reader_;
+  // Some firmware pads its columns past 200 characters; a longer line is parsed from its start
+  LineReader<256> line_reader_;
 #endif
 };
 

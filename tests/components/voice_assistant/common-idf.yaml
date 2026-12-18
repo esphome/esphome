@@ -54,12 +54,19 @@ voice_assistant:
       channels: 0
   speaker: va_speaker_id
   micro_wake_word: mww_id
+  wake_word_audio:
+    buffer_duration: 1500ms
+    timeout: 2s
+  on_wake_word_rejected:
+    - logger.log: "Wake word rejected"
   conversation_timeout: 60s
   tts_playback_start_timeout: 10s
   on_listening:
     - logger.log: "Voice assistant microphone listening"
   on_start:
     - logger.log: "Voice assistant started"
+  on_wake_word_detected:
+    - logger.log: "Voice assistant wake word detected"
   on_stt_end:
     - logger.log:
         format: "Voice assistant STT ended with result %s"
@@ -77,7 +84,9 @@ voice_assistant:
   on_intent_start:
     - logger.log: "Intent start"
   on_intent_progress:
-    - logger.log: "Intent progress"
+    - logger.log:
+        format: "Intent progress with url %s"
+        args: [x.c_str()]
   on_intent_end:
     - logger.log: "Intent end"
   on_stt_vad_start:
@@ -111,6 +120,7 @@ voice_assistant:
         format: "Timer cancelled: %s"
         args: [timer.id.c_str()]
   on_timer_finished:
+    - delay: 1s
     - logger.log:
         format: "Timer finished: %s"
         args: [timer.id.c_str()]

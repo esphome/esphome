@@ -6,6 +6,8 @@ api:
 
 time:
   - platform: homeassistant
+    id: ha_time
+    timezone: EET-2EEST,M3.5.0/3,M10.5.0/4
     on_time:
       - seconds: "0,10,20,30,40,50"
         then:
@@ -41,3 +43,12 @@ esphome:
             id: sntp_time
         then:
           - logger.log: "sntp_time has valid time"
+    # ::mktime() is replaced on embedded platforms; this links it
+    - lambda: |-
+        time_t now = id(ha_time).utcnow().timestamp;
+        struct tm *t = ::localtime(&now);
+        t->tm_hour = 0;
+        t->tm_min = 0;
+        t->tm_sec = 0;
+        t->tm_isdst = -1;
+        ESP_LOGD("main", "Local midnight %lld", (long long) ::mktime(t));

@@ -71,10 +71,8 @@ void BH1745Component::setup() {
     this->mark_failed(LOG_STR("Wrong part ID"));
     return;
   }
-  if (!this->write_byte(REG_SYSTEM_CONTROL, SYSTEM_CONTROL_SW_RESET)) {
-    this->mark_failed(LOG_STR(ESP_LOG_MSG_COMM_FAIL));
+  if (!this->setup_check(this->write_byte(REG_SYSTEM_CONTROL, SYSTEM_CONTROL_SW_RESET)))
     return;
-  }
 
   // Light lost behind glass is scaled back up, as the other light sensors do
   this->lux_scale_ = 160.0f * this->glass_attenuation_factor_ /
@@ -85,10 +83,8 @@ void BH1745Component::setup() {
       // High threshold 0 and low threshold 0xFFFF (low byte first) make the interrupt condition always
       // true, so the INT pin simply follows the enable bit, which drives the breakout's LEDs.
       static constexpr uint8_t THRESHOLDS[4] = {0x00, 0x00, 0xFF, 0xFF};
-      if (!this->write_bytes(REG_TH_LSB, THRESHOLDS, sizeof(THRESHOLDS))) {
-        this->mark_failed(LOG_STR(ESP_LOG_MSG_COMM_FAIL));
+      if (!this->setup_check(this->write_bytes(REG_TH_LSB, THRESHOLDS, sizeof(THRESHOLDS))))
         return;
-      }
     }
     // RGBC_EN makes the chip measure continuously; update() reads the latest result.
     if (!this->write_byte(REG_MODE_CONTROL1, static_cast<uint8_t>(this->measurement_time_)) ||
@@ -112,10 +108,10 @@ void BH1745Component::dump_config() {
   LOG_I2C_DEVICE(this);
   LOG_UPDATE_INTERVAL(this);
 
-  LOG_SENSOR("  ", "Red Counts", this->red_counts_sensor_);
-  LOG_SENSOR("  ", "Green Counts", this->green_counts_sensor_);
-  LOG_SENSOR("  ", "Blue Counts", this->blue_counts_sensor_);
-  LOG_SENSOR("  ", "Clear Counts", this->clear_counts_sensor_);
+  LOG_SENSOR("  ", "Red Counts", this->red_channel_sensor_);
+  LOG_SENSOR("  ", "Green Counts", this->green_channel_sensor_);
+  LOG_SENSOR("  ", "Blue Counts", this->blue_channel_sensor_);
+  LOG_SENSOR("  ", "Clear Counts", this->clear_channel_sensor_);
   LOG_SENSOR("  ", "Illuminance", this->illuminance_sensor_);
   LOG_SENSOR("  ", "Color Temperature", this->color_temperature_sensor_);
 }
@@ -126,10 +122,8 @@ void BH1745Component::update() {
 
   // Reading MODE_CONTROL2 clears VALID, so read it only once per poll.
   uint8_t mode_control2;
-  if (!this->read_byte(REG_MODE_CONTROL2, &mode_control2)) {
-    this->status_set_warning(LOG_STR(ESP_LOG_MSG_COMM_FAIL));
+  if (!this->status_comm_check(this->read_byte(REG_MODE_CONTROL2, &mode_control2)))
     return;
-  }
   if ((mode_control2 & MODE_CONTROL2_VALID) == 0)
     return;
 
@@ -143,10 +137,10 @@ void BH1745Component::update() {
   const uint16_t clear = buffer[3];
   ESP_LOGV(TAG, "Red: %u, Green: %u, Blue: %u, Clear: %u", red, green, blue, clear);
 
-  PUBLISH_STATE(this->red_counts_sensor_, red);
-  PUBLISH_STATE(this->green_counts_sensor_, green);
-  PUBLISH_STATE(this->blue_counts_sensor_, blue);
-  PUBLISH_STATE(this->clear_counts_sensor_, clear);
+  PUBLISH_STATE(this->red_channel_sensor_, red);
+  PUBLISH_STATE(this->green_channel_sensor_, green);
+  PUBLISH_STATE(this->blue_channel_sensor_, blue);
+  PUBLISH_STATE(this->clear_channel_sensor_, clear);
 
   // The datasheet picks its coefficients by whether clear / green < 0.160 (= 4 / 25).
   const bool low_clear_ratio = static_cast<uint32_t>(clear) * 25 < static_cast<uint32_t>(green) * 4;
@@ -157,9 +151,7 @@ void BH1745Component::update() {
 void BH1745Component::set_interrupt_state(bool on) {
   if (this->is_failed())
     return;
-  if (!this->write_byte(REG_INTERRUPT, on ? INTERRUPT_ENABLE : 0x00)) {
-    this->status_set_warning();
-  }
+  this->status_comm_check(this->write_byte(REG_INTERRUPT, on ? INTERRUPT_ENABLE : 0x00));
 }
 
 }  // namespace esphome::bh1745

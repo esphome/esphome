@@ -1,0 +1,168 @@
+esphome:
+  name: ${name}
+  includes:
+    - touchfake.hpp
+  on_boot:
+    priority: 950
+    then:
+      - lambda: |-
+          touchfake::init();
+          id(mpr_a)->set_i2c_bus(&touchfake::bus);
+          id(mpr_b)->set_i2c_bus(&touchfake::bus);
+          id(mpr_c)->set_i2c_bus(&touchfake::bus);
+          id(cap_a)->set_i2c_bus(&touchfake::bus);
+          id(cap_b)->set_i2c_bus(&touchfake::bus);
+          id(sx_a)->set_i2c_bus(&touchfake::bus);
+          id(ttp_a)->set_i2c_bus(&touchfake::bus);
+          esphome::Component *h[7] = {id(mpr_a), id(mpr_b), id(mpr_c), id(cap_a), id(cap_b), id(sx_a), id(ttp_a)};
+          for (int i = 0; i < 7; i++) touchfake::hubs[i] = h[i];
+          touchfake::rdm_idle = id(rdm_idle);
+          touchfake::inject_fn = [](const uint8_t *d, size_t n) { id(vu_rdm)->inject(d, n); };
+          using namespace touchfake;
+          ents[E_MA0] = id(ma0); ents[E_MA3] = id(ma3); ents[E_MB1] = id(mb1);
+          ents[E_C0] = id(c0); ents[E_C7] = id(c7); ents[E_K00] = id(k00); ents[E_K11] = id(k11);
+          ents[E_T0] = id(t0); ents[E_T9] = id(t9); ents[E_RA] = id(card_a); ents[E_RB] = id(card_b);
+          ESP_LOGI("touchfake", "BUILD ${name}");
+
+logger:
+  level: DEBUG
+
+i2c:
+  sda: ${sda}
+  scl: ${scl}
+  scan: false
+
+virtual_uart:
+  - id: vu_rdm
+    baud_rate: 9600
+    rx_buffer_size: 256
+  - id: vu_idle
+    baud_rate: 9600
+    rx_buffer_size: 64
+
+rdm6300:
+  - id: rdm_a
+    uart_id: vu_rdm
+    on_tag:
+      - lambda: touchfake::on_tag(x);
+  - id: rdm_idle
+    uart_id: vu_idle
+
+mpr121:
+  - id: mpr_a
+    address: 0x5A
+    touch_threshold: 0x10
+    release_threshold: 0x08
+  - id: mpr_b
+    address: 0x5B
+    touch_threshold: 0x20
+    release_threshold: 0x10
+  - id: mpr_c
+    address: 0x5C
+
+cap1188:
+  - id: cap_a
+    address: 0x29
+  - id: cap_b
+    address: 0x28
+
+sx1509:
+  - id: sx_a
+    address: 0x3E
+    keypad:
+      key_rows: 2
+      key_columns: 2
+      keys: abcd
+      on_key:
+        - lambda: touchfake::on_key(x);
+
+ttp229_lsf:
+  - id: ttp_a
+    address: 0x57
+
+interval:
+  - interval: 50ms
+    then:
+      - lambda: touchfake::tick(millis());
+
+binary_sensor:
+  - platform: mpr121
+    mpr121_id: mpr_a
+    id: ma0
+    name: mprA ch0
+    channel: 0
+    on_state:
+      - lambda: touchfake::on_state(touchfake::E_MA0, x);
+  - platform: mpr121
+    mpr121_id: mpr_a
+    id: ma3
+    name: mprA ch3
+    channel: 3
+    touch_threshold: 0x20
+    on_state:
+      - lambda: touchfake::on_state(touchfake::E_MA3, x);
+  - platform: mpr121
+    mpr121_id: mpr_b
+    id: mb1
+    name: mprB ch1
+    channel: 1
+    on_state:
+      - lambda: touchfake::on_state(touchfake::E_MB1, x);
+  - platform: cap1188
+    cap1188_id: cap_a
+    id: c0
+    name: cap ch0
+    channel: 0
+    on_state:
+      - lambda: touchfake::on_state(touchfake::E_C0, x);
+  - platform: cap1188
+    cap1188_id: cap_a
+    id: c7
+    name: cap ch7
+    channel: 7
+    on_state:
+      - lambda: touchfake::on_state(touchfake::E_C7, x);
+  - platform: sx1509
+    sx1509_id: sx_a
+    id: k00
+    name: sx r0c0
+    row: 0
+    col: 0
+    on_state:
+      - lambda: touchfake::on_state(touchfake::E_K00, x);
+  - platform: sx1509
+    sx1509_id: sx_a
+    id: k11
+    name: sx r1c1
+    row: 1
+    col: 1
+    on_state:
+      - lambda: touchfake::on_state(touchfake::E_K11, x);
+  - platform: ttp229_lsf
+    ttp229_id: ttp_a
+    id: t0
+    name: ttp ch0
+    channel: 0
+    on_state:
+      - lambda: touchfake::on_state(touchfake::E_T0, x);
+  - platform: ttp229_lsf
+    ttp229_id: ttp_a
+    id: t9
+    name: ttp ch9
+    channel: 9
+    on_state:
+      - lambda: touchfake::on_state(touchfake::E_T9, x);
+  - platform: rdm6300
+    rdm6300_id: rdm_a
+    id: card_a
+    name: card A
+    uid: 7616525
+    on_state:
+      - lambda: touchfake::on_state(touchfake::E_RA, x);
+  - platform: rdm6300
+    rdm6300_id: rdm_a
+    id: card_b
+    name: card B
+    uid: 4294967295
+    on_state:
+      - lambda: touchfake::on_state(touchfake::E_RB, x);

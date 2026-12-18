@@ -15,9 +15,8 @@ cwww_ns = cg.esphome_ns.namespace("cwww")
 CWWWLightOutput = cwww_ns.class_("CWWWLightOutput", light.LightOutput)
 
 CONFIG_SCHEMA = cv.All(
-    light.RGB_LIGHT_SCHEMA.extend(
+    light.light_schema(CWWWLightOutput, light.LightType.RGB).extend(
         {
-            cv.GenerateID(CONF_OUTPUT_ID): cv.declare_id(CWWWLightOutput),
             cv.Required(CONF_COLD_WHITE): cv.use_id(output.FloatOutput),
             cv.Required(CONF_WARM_WHITE): cv.use_id(output.FloatOutput),
             cv.Optional(CONF_COLD_WHITE_COLOR_TEMPERATURE): cv.color_temperature,
@@ -37,11 +36,13 @@ async def to_code(config: ConfigType) -> None:
     await light.register_light(var, config)
 
     await cg.add_variable(var.set_cold_white, config[CONF_COLD_WHITE])
-    if cold_white_color_temperature := config.get(CONF_COLD_WHITE_COLOR_TEMPERATURE):
-        cg.add(var.set_cold_white_temperature(cold_white_color_temperature))
+    cg.add_optional(
+        var.set_cold_white_temperature, config.get(CONF_COLD_WHITE_COLOR_TEMPERATURE)
+    )
 
     await cg.add_variable(var.set_warm_white, config[CONF_WARM_WHITE])
-    if warm_white_color_temperature := config.get(CONF_WARM_WHITE_COLOR_TEMPERATURE):
-        cg.add(var.set_warm_white_temperature(warm_white_color_temperature))
+    cg.add_optional(
+        var.set_warm_white_temperature, config.get(CONF_WARM_WHITE_COLOR_TEMPERATURE)
+    )
 
     cg.add(var.set_constant_brightness(config[CONF_CONSTANT_BRIGHTNESS]))

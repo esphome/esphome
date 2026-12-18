@@ -8,6 +8,7 @@ from esphome.components.esp32 import (
     add_idf_sdkconfig_option,
     request_http_client,
     require_certificate_bundle,
+    require_idf_version,
 )
 import esphome.config_validation as cv
 from esphome.const import (
@@ -16,7 +17,7 @@ from esphome.const import (
     CONF_SAMPLE_RATE,
     CONF_SIZE,
 )
-from esphome.core import CORE
+from esphome.core import core_data_accessor
 import esphome.final_validate as fv
 from esphome.types import ConfigType
 
@@ -28,6 +29,12 @@ audio_ns = cg.esphome_ns.namespace("audio")
 AudioFile = audio_ns.struct("AudioFile")
 AudioFileType = audio_ns.enum("AudioFileType", is_class=True)
 AUDIO_FILE_TYPE_ENUM = AudioFileType.options("NONE", "WAV", "MP3", "FLAC", "OPUS")
+
+MICRO_DECODER_VERSION = "0.5.1"
+validate_micro_decoder_framework = require_idf_version(
+    cv.Version(5, 5, 4), "microDecoder"
+)
+MICRO_FLAC_VERSION = "0.5.0"
 
 MEMORY_PSRAM = "psram"
 MEMORY_INTERNAL = "internal"
@@ -70,10 +77,7 @@ class AudioData:
     opus: OpusOptions = field(default_factory=OpusOptions)
 
 
-def _get_data() -> AudioData:
-    if DOMAIN not in CORE.data:
-        CORE.data[DOMAIN] = AudioData()
-    return CORE.data[DOMAIN]
+_get_data = core_data_accessor(DOMAIN, AudioData)
 
 
 def request_flac_support() -> None:
@@ -249,7 +253,7 @@ def final_validate_audio_schema(
         audio_device_issue (bool, optional): Format the error message to indicate the problem is in the configuration for the ``audio_device`` component. Defaults to False.
     """
 
-    def validate_audio_compatiblity(audio_config: ConfigType) -> ConfigType:
+    def validate_audio_compatibility(audio_config: ConfigType) -> ConfigType:
         audio_schema = {}
 
         if bits_per_sample is not cv.UNDEFINED:
@@ -311,7 +315,7 @@ def final_validate_audio_schema(
     return cv.Schema(
         {
             cv.Required(audio_device): fv.id_declaration_match_schema(
-                validate_audio_compatiblity
+                validate_audio_compatibility
             )
         },
         extra=cv.ALLOW_EXTRA,
@@ -367,7 +371,7 @@ async def to_code(config: ConfigType) -> None:
             data.wav_support = True
 
     if data.micro_decoder_support:
-        add_idf_component(name="esphome/micro-decoder", ref="0.4.0")
+        add_idf_component(name="esphome/micro-decoder", ref=MICRO_DECODER_VERSION)
 
         # All codecs are enabled by default in micro-decoder, so disable the ones that aren't requested to save flash
         if not data.flac_support:
@@ -385,7 +389,7 @@ async def to_code(config: ConfigType) -> None:
     # Adds a define and IDF component for legacy `audio_decoder.cpp`.
     if data.flac_support:
         cg.add_define("USE_AUDIO_FLAC_SUPPORT")
-        add_idf_component(name="esphome/micro-flac", ref="0.3.0")
+        add_idf_component(name="esphome/micro-flac", ref=MICRO_FLAC_VERSION)
         _emit_memory_pair(
             data.flac.buffer_memory,
             "CONFIG_MICRO_FLAC_PREFER_PSRAM",
@@ -393,7 +397,7 @@ async def to_code(config: ConfigType) -> None:
         )
     if data.mp3_support:
         cg.add_define("USE_AUDIO_MP3_SUPPORT")
-        add_idf_component(name="esphome/micro-mp3", ref="0.4.0")
+        add_idf_component(name="esphome/micro-mp3", ref="0.6.0")
         _emit_memory_pair(
             data.mp3.buffer_memory,
             "CONFIG_MICRO_MP3_PREFER_PSRAM",
@@ -428,4 +432,4 @@ async def to_code(config: ConfigType) -> None:
             )
     if data.wav_support:
         cg.add_define("USE_AUDIO_WAV_SUPPORT")
-        add_idf_component(name="esphome/micro-wav", ref="0.2.0")
+        add_idf_component(name="esphome/micro-wav", ref="0.2.2")

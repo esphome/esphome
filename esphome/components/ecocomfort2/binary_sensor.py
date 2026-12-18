@@ -28,6 +28,6 @@ CONFIG_SCHEMA = cv.All(
 
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_ECOCOMFORT2_ID])
-    sensors = binary_sensor.sub_binary_sensors(config)
-    await sensors(CONF_CONNECTED, hub.set_connected_binary_sensor)
-    await sensors(CONF_BOOST, hub.set_boost_binary_sensor)
+    await binary_sensor.sub_binary_sensors(config, hub=hub).each(
+        CONF_CONNECTED, CONF_BOOST
+    )

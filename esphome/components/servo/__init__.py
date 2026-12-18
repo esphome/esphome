@@ -48,6 +48,8 @@ async def to_code(config: ConfigType) -> None:
     cg.add(var.set_idle_level(config[CONF_IDLE_LEVEL]))
     cg.add(var.set_max_level(config[CONF_MAX_LEVEL]))
     cg.add(var.set_restore(config[CONF_RESTORE]))
+    if config[CONF_RESTORE]:
+        cg.add_define("USE_SERVO_PREFERENCES")
     cg.add(var.set_auto_detach_time(config[CONF_AUTO_DETACH_TIME]))
     cg.add(var.set_transition_length(config[CONF_TRANSITION_LENGTH]))
 

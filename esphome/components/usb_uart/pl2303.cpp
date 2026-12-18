@@ -2,7 +2,9 @@
     defined(USE_ESP32_VARIANT_ESP32S31) || defined(USE_ESP32_VARIANT_ESP32H4)
 #include "usb_uart.h"
 #include "usb/usb_host.h"
+#include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
+#include "esphome/core/progmem.h"
 #include <cinttypes>
 
 namespace esphome::usb_uart {
@@ -47,24 +49,8 @@ static const uint32_t SUPPORTED_BAUD_RATES[] = {
     28800, 38400, 57600, 115200, 230400, 460800, 614400, 921600, 1228800, 2457600, 3000000, 6000000,
 };
 
-static const char *pl2303_type_name(Pl2303ChipType type) {
-  switch (type) {
-    case PL2303_TYPE_H:
-      return "H (legacy)";
-    case PL2303_TYPE_HX:
-      return "HX";
-    case PL2303_TYPE_TA:
-      return "TA";
-    case PL2303_TYPE_TB:
-      return "TB";
-    case PL2303_TYPE_HXD:
-      return "HXD";
-    case PL2303_TYPE_HXN:
-      return "G/HXN (newer)";
-    default:
-      return "unknown";
-  }
-}
+// Indexed by Pl2303ChipType
+PROGMEM_STRING_TABLE(ChipTypeStrings, "H (legacy)", "HX", "TA", "TB", "HXD", "G/HXN (newer)", "unknown");
 
 // The flow control register bits for the mode on each chip type
 static uint8_t pl2303_flow_control_bits(Pl2303ChipType type, uart::UARTFlowControl flow_control) {
@@ -102,14 +88,6 @@ static uint32_t nearest_supported_baud(uint32_t baud) {
     }
   }
   return SUPPORTED_BAUD_RATES[n - 1];
-}
-
-// Direct encoding: little-endian 32-bit baud rate value
-static void encode_baud_direct(uint8_t buf[4], uint32_t baud) {
-  buf[0] = baud & 0xFF;
-  buf[1] = (baud >> 8) & 0xFF;
-  buf[2] = (baud >> 16) & 0xFF;
-  buf[3] = (baud >> 24) & 0xFF;
 }
 
 // Divisor encoding for TYPE_HX, TYPE_HXD: baudrate = 12M*32 / (mantissa * 4^exponent)
@@ -197,8 +175,8 @@ std::vector<CdcEps> USBUartTypePL2303::parse_descriptors(usb_device_handle_t dev
     }
   }
 
-  ESP_LOGI(TAG, "PL2303 chip type: %s (bcdUSB=0x%04X bcdDevice=0x%04X bMaxPkt=%u)", pl2303_type_name(this->chip_type_),
-           bcd_usb, bcd_device, bmax_packet);
+  ESP_LOGI(TAG, "PL2303 chip type: %s (bcdUSB=0x%04X bcdDevice=0x%04X bMaxPkt=%u)",
+           LOG_STR_ARG(ChipTypeStrings::get_log_str(this->chip_type_)), bcd_usb, bcd_device, bmax_packet);
 
   // PL2303 is single-port: find first interface with 2 bulk endpoints
   int conf_offset = 0;
@@ -299,7 +277,7 @@ bool USBUartTypePL2303::config_step(USBUartChannelBase *channel, uint8_t step, b
       // Choose baud encoding based on chip type
       uint32_t nearest = nearest_supported_baud(baud);
       if (baud == nearest || this->chip_type_ == PL2303_TYPE_HXN) {
-        encode_baud_direct(line_coding, baud);
+        put_le32(line_coding, baud);
       } else if (this->chip_type_ == PL2303_TYPE_TA || this->chip_type_ == PL2303_TYPE_TB) {
         encode_baud_divisor_alt(line_coding, baud);
       } else {

@@ -121,6 +121,9 @@ class RX8111Test : public ::testing::Test {
   void SetUp() override {
     this->rtc_.set_i2c_bus(&this->bus_);
     this->rtc_.set_i2c_address(ADDRESS);
+    // The scheduler starts an interval after a random share of its period, which can be 0 ms and add
+    // a poll to any scheduler call. Tests poll by hand, or set their own interval.
+    this->rtc_.set_event_poll_interval(SCHEDULER_DONT_RUN);
     EXPECT_EQ(this->rtc_.boot_retry_delay_ms_, 1000U);  // Production default remains one second.
     this->rtc_.boot_retry_delay_ms_ = 5;
     this->rtc_.add_on_time_sync_callback([this]() { this->syncs_++; });
@@ -386,6 +389,7 @@ TEST_F(RX8111Test, BinaryFailedStartupReadsLeaveEachRegisterGroupUnknown) {
     binary_sensor::BinarySensor event, battery;
     rtc.set_i2c_bus(&this->bus_);
     rtc.set_i2c_address(ADDRESS);
+    rtc.set_event_poll_interval(SCHEDULER_DONT_RUN);
     rtc.set_status_sensor(STATUS_SENSOR_EVENT_FLAG, &event);
     rtc.set_status_sensor(STATUS_SENSOR_BATTERY_LOW, &battery);
     this->bus_.fail_read = failed_register;
@@ -426,11 +430,21 @@ TEST_F(RX8111Test, BinaryCallbackUpdatesAreDeferredAndCoalescedWithoutOverwritin
 
 TEST_F(RX8111Test, BinaryFilterFeedbackStopsAfterOneCoalescedUpdate) {
   binary_sensor::BinarySensor event;
-  binary_sensor::LambdaFilter filter([&](bool state) -> optional<bool> {
-    this->bus_.regs[FLAG] ^= 4;
-    this->rtc_.update();
-    return state;
-  });
+  // Toggles the event flag and requests an update from inside the filter chain.
+  class FeedbackFilter final : public binary_sensor::Filter {
+   public:
+    FeedbackFilter(uint8_t &flag, RX8111Component &rtc) : flag_(flag), rtc_(rtc) {}
+    optional<bool> new_value(bool state) override {
+      this->flag_ ^= 4;
+      this->rtc_.update();
+      return state;
+    }
+
+   protected:
+    uint8_t &flag_;
+    RX8111Component &rtc_;
+  };
+  FeedbackFilter filter(this->bus_.regs[FLAG], this->rtc_);
   event.add_filter(&filter);
   this->rtc_.set_status_sensor(STATUS_SENSOR_EVENT_FLAG, &event);
   this->rtc_.setup();
@@ -640,6 +654,7 @@ TEST_F(RX8111Test, BinaryValidCalendarReusesFlagsWithoutSyncCallbacks) {
   binary_sensor::BinarySensor event;
   rtc.set_i2c_bus(&this->bus_);
   rtc.set_i2c_address(ADDRESS);
+  rtc.set_event_poll_interval(SCHEDULER_DONT_RUN);
   rtc.set_status_sensor(STATUS_SENSOR_EVENT_FLAG, &event);
   auto before = this->bus_.flag_reads;
   rtc.setup();
@@ -1028,6 +1043,7 @@ TEST_F(RX8111Test, TimestampStartupTransitionsConfigureBeforeCallbacksAndRetainS
       text_sensor::TextSensor sensor;
       rtc.set_i2c_bus(&bus);
       rtc.set_i2c_address(ADDRESS);
+      rtc.set_event_poll_interval(SCHEDULER_DONT_RUN);
       const bool old_buffered = mode == 0;
       this->timestamp_(0x20, 0x10);
       this->timestamp_(old_buffered ? 0x40 : 0x20);
@@ -1087,6 +1103,7 @@ TEST_F(RX8111Test, TimestampStartupRetainsBufferAcrossAmbiguousClearFailure) {
       bus.accept_failed_timestamp_clear = accepted;
       rtc.set_i2c_bus(&bus);
       rtc.set_i2c_address(ADDRESS);
+      rtc.set_event_poll_interval(SCHEDULER_DONT_RUN);
       rtc.set_event_timestamp_sensor(&sensor, mode);
       std::vector<std::string> states;
       sensor.add_on_state_callback([&](const std::string &state) {
@@ -1156,6 +1173,7 @@ TEST_F(RX8111Test, TimestampStartupPreservesFirstFlagSnapshotAcrossFollowupReadF
       bus.fail_read_once = failed_reg;
       rtc.set_i2c_bus(&bus);
       rtc.set_i2c_address(ADDRESS);
+      rtc.set_event_poll_interval(SCHEDULER_DONT_RUN);
       rtc.set_event_timestamp_sensor(&sensor, TIMESTAMP_MODE_LATEST);
       this->configure_event_(rtc);
       EXPECT_TRUE(sensor.state.empty());
@@ -1222,6 +1240,7 @@ TEST_F(RX8111Test, TimestampExhaustedStartupPublishesStagedBufferOnceWithoutEnab
   text_sensor::TextSensor after_reboot;
   rebooted.set_i2c_bus(&this->bus_);
   rebooted.set_i2c_address(ADDRESS);
+  rebooted.set_event_poll_interval(SCHEDULER_DONT_RUN);
   rebooted.set_event_timestamp_sensor(&after_reboot, TIMESTAMP_MODE_STOP_WHEN_FULL);
   this->configure_event_(rebooted);
   EXPECT_TRUE(after_reboot.state.empty());
@@ -1814,6 +1833,7 @@ TEST_F(RX8111Test, FailedRestartKeepsStopAcrossHostResetUntilFreshTrustedWrite) 
   RX8111Component rebooted;
   rebooted.set_i2c_bus(&this->bus_);
   rebooted.set_i2c_address(ADDRESS);
+  rebooted.set_event_poll_interval(SCHEDULER_DONT_RUN);
   rebooted.add_on_time_sync_callback([this]() { this->syncs_++; });
   rebooted.setup();
   EXPECT_EQ(this->syncs_, 0);           // The RAM guard is gone, but STOP survives.
@@ -1870,6 +1890,7 @@ TEST_F(RX8111Test, IncompleteWritesRemainInvalidAfterComponentRecreation) {
     RX8111Component rebooted;
     rebooted.set_i2c_bus(&this->bus_);
     rebooted.set_i2c_address(ADDRESS);
+    rebooted.set_event_poll_interval(SCHEDULER_DONT_RUN);
     unsigned syncs = 0;
     rebooted.add_on_time_sync_callback([&syncs]() { syncs++; });
     rebooted.setup();
@@ -2205,6 +2226,37 @@ TEST_F(RX8111Test, AlarmI2CFailureLeavesInterruptDisabled) {
   this->bus_.fail_write = SEC_ALARM;
   EXPECT_FALSE(this->rtc_.set_alarm(0, 0, 0, 0xFF, 0xFF));
   EXPECT_EQ(this->bus_.regs[CONTROL] & 0x08, 0);
+  EXPECT_TRUE(this->rtc_.status_has_warning());
+}
+
+TEST_F(RX8111Test, AlarmProgrammingKeepsAssertedInterrupt) {
+  this->rtc_.set_alarm_enabled(true);
+  this->bus_.regs[CONTROL] = 0x5C;
+  this->bus_.regs[FLAG] = 0x08;  // AF latched, so /INT is asserted
+  ASSERT_TRUE(this->rtc_.set_alarm(5, 0, 0, 0xFF, 0xFF));
+  EXPECT_EQ(this->bus_.control_writes, 0U);
+  EXPECT_EQ(this->bus_.regs[SEC_ALARM], 5);
+  EXPECT_EQ(this->bus_.regs[CONTROL], 0x5C);
+  EXPECT_EQ(this->bus_.regs[FLAG], 0x08);
+}
+
+TEST_F(RX8111Test, AlarmProgrammingDisablesInterruptWithoutLatchedFlag) {
+  this->rtc_.set_alarm_enabled(true);
+  this->bus_.regs[CONTROL] = 0x5C;
+  ASSERT_TRUE(this->rtc_.set_alarm(5, 0, 0, 0xFF, 0xFF));
+  EXPECT_EQ(this->bus_.control_writes, 2U);
+  EXPECT_EQ(this->bus_.writes, (std::vector<uint8_t>{CONTROL, SEC_ALARM, MIN_ALARM, EXTENSION, CONTROL}));
+  EXPECT_EQ(this->bus_.regs[CONTROL], 0x5C);
+}
+
+TEST_F(RX8111Test, FailedAlarmProgrammingKeepsAssertedInterrupt) {
+  this->rtc_.set_alarm_enabled(true);
+  this->bus_.regs[CONTROL] = 0x08;
+  this->bus_.regs[FLAG] = 0x08;
+  this->bus_.fail_write = MIN_ALARM;
+  EXPECT_FALSE(this->rtc_.set_alarm(6, 0, 0, 0xFF, 0xFF));
+  EXPECT_EQ(this->bus_.regs[CONTROL], 0x08);
+  EXPECT_EQ(this->bus_.control_writes, 0U);
   EXPECT_TRUE(this->rtc_.status_has_warning());
 }
 
@@ -2655,6 +2707,22 @@ TEST_F(RX8111Test, BootAlarmIsPreservedAndLatchedEventIsDelivered) {
   EXPECT_EQ(calls, 2);
 }
 
+TEST_F(RX8111Test, BootAlarmProgrammingKeepsAssertedInterruptAndReportsLatchedFlag) {
+  this->rtc_.set_alarm_enabled(true);
+  this->rtc_.set_alarm_second(5);
+  this->bus_.regs[CONTROL] = 0x08;
+  this->bus_.regs[FLAG] = 0x08;
+  unsigned calls = 0;
+  this->rtc_.add_on_alarm_callback([&calls]() { calls++; });
+  this->rtc_.setup();
+  this->rtc_.update();
+  EXPECT_EQ(this->bus_.regs[SEC_ALARM], 5);
+  EXPECT_EQ(this->bus_.regs[CONTROL], 0x08);
+  EXPECT_EQ(this->bus_.control_writes, 0U);
+  EXPECT_EQ(this->bus_.regs[FLAG], 0x08);
+  EXPECT_EQ(calls, 1U);
+}
+
 TEST_F(RX8111Test, BootAlarmRetriesPartialWriteAndPreservesLatchedFlag) {
   this->rtc_.set_alarm_enabled(true);
   this->rtc_.set_alarm_second(5);
@@ -2679,10 +2747,11 @@ TEST_F(RX8111Test, BootAlarmRetryDoesNotRedeliverWakeFlag) {
   this->rtc_.set_alarm_second(5);
   this->bus_.regs[CONTROL] = 0x08;
   this->bus_.regs[FLAG] = 0x08;
-  this->bus_.fail_write = CONTROL;
+  this->bus_.fail_write = MIN_ALARM;
   unsigned calls = 0;
   this->rtc_.add_on_alarm_callback([&calls]() { calls++; });
   this->rtc_.setup();
+  ASSERT_TRUE(this->rtc_.status_has_warning());
   this->bus_.fail_write = -1;
   this->advance_retry_();
   this->rtc_.update();

@@ -2,6 +2,7 @@
 #ifdef USE_ESP32
 #include "ecocomfort2_hub.h"
 #include "esphome/core/application.h"
+#include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 
 #include <cmath>
@@ -38,16 +39,6 @@ void Ecocomfort2Hub::update() {
 #endif
 }
 
-bool Ecocomfort2Hub::write_char_(uint16_t handle, uint8_t *data, uint16_t len) {
-  auto status = esp_ble_gattc_write_char(this->parent_->get_gattc_if(), this->parent_->get_conn_id(), handle, len, data,
-                                         ESP_GATT_WRITE_TYPE_NO_RSP, ESP_GATT_AUTH_REQ_NONE);
-  if (status != ESP_GATT_OK) {
-    ESP_LOGW(TAG, "[%s] Write to handle 0x%x failed, status=%d", this->parent_->address_str(), handle, status);
-    return false;
-  }
-  return true;
-}
-
 bool Ecocomfort2Hub::read_char_(uint16_t handle) {
   auto status = esp_ble_gattc_read_char(this->parent_->get_gattc_if(), this->parent_->get_conn_id(), handle,
                                         ESP_GATT_AUTH_REQ_NONE);
@@ -78,7 +69,7 @@ void Ecocomfort2Hub::dump_config() {
   LOG_BINARY_SENSOR("  ", "Boost", this->boost_binary_sensor_);
 #endif
 #ifdef USE_TEXT_SENSOR
-  LOG_TEXT_SENSOR("  ", "Firmware", this->firmware_text_sensor_);
+  LOG_TEXT_SENSOR("  ", "Firmware", this->version_text_sensor_);
 #endif
 #ifdef USE_ECOCOMFORT2_SETTINGS
 #ifdef USE_NUMBER
@@ -133,15 +124,13 @@ void Ecocomfort2Hub::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if
       const auto info_uuid = espbt::ESPBTUUID::from_raw("f5f56229-dd4f-480f-a829-9189269d8b37");
       const auto clock_uuid = espbt::ESPBTUUID::from_raw("82788997-49e4-4533-b949-7ed433678044");
       // Keep the handles, not the characteristics: ble_client frees its services once all nodes are established.
-      auto *oper = this->parent_->get_characteristic(service_uuid, oper_uuid);
-      auto *state = this->parent_->get_characteristic(service_uuid, state_uuid);
-      if (oper == nullptr || state == nullptr) {
+      this->char_handle_oper_ = this->parent_->find_char_handle(service_uuid, oper_uuid);
+      this->char_handle_state_ = this->parent_->find_char_handle(service_uuid, state_uuid);
+      if (this->char_handle_oper_ == 0 || this->char_handle_state_ == 0) {
         ESP_LOGW(TAG, "[%s] C_OPER or C_STATE characteristic not found, disconnecting", this->parent_->address_str());
         this->parent_->disconnect();
         break;
       }
-      this->char_handle_oper_ = oper->handle;
-      this->char_handle_state_ = state->handle;
       // The version and clock characteristics only feed optional features, so a unit without them still works
       auto *info = this->parent_->get_characteristic(service_uuid, info_uuid);
       this->char_handle_info_ = info != nullptr ? info->handle : 0;
@@ -245,7 +234,7 @@ void Ecocomfort2Hub::on_paired_() {
     this->sync_clock_();
 #endif
 #ifdef USE_TEXT_SENSOR
-  if (this->firmware_text_sensor_ != nullptr && this->char_handle_info_ != 0)
+  if (this->version_text_sensor_ != nullptr && this->char_handle_info_ != 0)
     this->read_char_(this->char_handle_info_);
 #endif
   this->update();
@@ -279,11 +268,9 @@ void Ecocomfort2Hub::on_oper_(const uint8_t *data, uint16_t len) {
   this->mode_ = data[0];
   this->speed_ = data[1];
   ESP_LOGD(TAG, "[%s] C_OPER: mode=0x%02x, speed=0x%02x", this->parent_->address_str(), this->mode_, this->speed_);
-#ifdef ECOCOMFORT2_CHILD_COUNT
   for (auto *child : this->children_) {
     child->on_status();
   }
-#endif
 }
 
 // C_STATE: bytes 0-1 the mode and speed the unit runs; byte 1 also has the boost flag (0x40) and the advanced
@@ -321,7 +308,7 @@ void Ecocomfort2Hub::on_info_(const uint8_t *data, uint16_t len) {
   snprintf(version, sizeof(version), "%u.%u.%u", data[0] >> 4, field >> 6, field & 0x3F);
   ESP_LOGD(TAG, "[%s] Firmware %s", this->parent_->address_str(), version);
 #ifdef USE_TEXT_SENSOR
-  PUBLISH_STATE(this->firmware_text_sensor_, version);
+  PUBLISH_STATE(this->version_text_sensor_, version);
 #endif
 }
 
@@ -340,7 +327,7 @@ void Ecocomfort2Hub::sync_clock_() {
       static_cast<uint8_t>(now.year % 100), now.month, now.day_of_month, weekday, now.hour, now.minute, now.second, 0};
   ESP_LOGD(TAG, "[%s] Syncing clock to %04u-%02u-%02u %02u:%02u:%02u", this->parent_->address_str(), now.year,
            now.month, now.day_of_month, now.hour, now.minute, now.second);
-  this->write_char_(this->char_handle_clock_, data, sizeof(data));
+  this->parent_->write_char(this->char_handle_clock_, data, sizeof(data));
 }
 #endif
 
@@ -351,7 +338,7 @@ void Ecocomfort2Hub::write_oper(uint8_t mode, uint8_t speed) {
   }
   uint8_t data[2]{mode, speed};
   ESP_LOGD(TAG, "[%s] Writing C_OPER: mode=0x%02x, speed=0x%02x", this->parent_->address_str(), mode, speed);
-  if (!this->write_char_(this->char_handle_oper_, data, sizeof(data)))
+  if (!this->parent_->write_char(this->char_handle_oper_, data, sizeof(data)))
     return;
   this->set_timeout(READBACK_TIMEOUT_ID, READBACK_DELAY_MS, [this]() { this->read_char_(this->char_handle_oper_); });
 }
@@ -515,7 +502,7 @@ bool Ecocomfort2Hub::write_settings_(SettingsChar &settings, uint8_t *data, uint
     ESP_LOGW(TAG, "[%s] Not ready, cannot change the setting", this->parent_->address_str());
     return false;
   }
-  if (!this->write_char_(settings.handle, data, len))
+  if (!this->parent_->write_char(settings.handle, data, len))
     return false;
   this->request_settings_(settings);
   return true;
@@ -535,9 +522,9 @@ void Ecocomfort2Hub::write_config_(uint8_t index, uint8_t value, uint8_t stored)
 }
 
 void Ecocomfort2Hub::write_offsets_(int16_t temperature, int16_t humidity) {
-  const auto temperature_bytes = decode_value(static_cast<uint16_t>(temperature));
-  const auto humidity_bytes = decode_value(static_cast<uint16_t>(humidity));
-  uint8_t data[4]{temperature_bytes[0], temperature_bytes[1], humidity_bytes[0], humidity_bytes[1]};
+  uint8_t data[4];
+  put_be16(data, temperature);
+  put_be16(data + 2, humidity);
   ESP_LOGD(TAG, "[%s] Writing C_ADVANCED_SETTINGS: offsets %d %d", this->parent_->address_str(), temperature, humidity);
   if (!this->write_settings_(this->advanced_char_, data, sizeof(data)))
     return;
@@ -604,13 +591,6 @@ void Ecocomfort2Hub::write_select(SelectSetting setting, size_t index) {
 }
 #endif
 #endif  // USE_ECOCOMFORT2_SETTINGS
-
-#ifdef ECOCOMFORT2_CHILD_COUNT
-void Ecocomfort2Hub::register_child(Ecocomfort2Client *obj) {
-  this->children_.push_back(obj);
-  obj->set_parent(this);
-}
-#endif
 
 }  // namespace esphome::ecocomfort2
 

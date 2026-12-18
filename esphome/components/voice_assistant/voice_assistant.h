@@ -4,7 +4,6 @@
 
 #ifdef USE_VOICE_ASSISTANT
 
-#include "esphome/core/automation.h"
 #include "esphome/core/component.h"
 #include "esphome/core/helpers.h"
 
@@ -42,6 +41,7 @@ enum VoiceAssistantFeature : uint32_t {
   FEATURE_ANNOUNCE = 1 << 4,
   FEATURE_START_CONVERSATION = 1 << 5,
   FEATURE_MULTI_CHANNEL_AUDIO = 1 << 6,
+  FEATURE_WAKE_WORD_AUDIO = 1 << 7,
 };
 
 enum class State : uint8_t {
@@ -58,6 +58,33 @@ enum class State : uint8_t {
   AWAITING_RESPONSE,
   STREAMING_RESPONSE,
   RESPONSE_FINISHED,
+};
+
+enum class VoiceAssistantEvent : uint8_t {
+  VOICE_ASSISTANT_EVENT_LISTENING,
+  VOICE_ASSISTANT_EVENT_START,
+  VOICE_ASSISTANT_EVENT_WAKE_WORD_DETECTED,
+  VOICE_ASSISTANT_EVENT_WAKE_WORD_REJECTED,
+  VOICE_ASSISTANT_EVENT_END,
+  VOICE_ASSISTANT_EVENT_IDLE,
+  VOICE_ASSISTANT_EVENT_CLIENT_CONNECTED,
+  VOICE_ASSISTANT_EVENT_CLIENT_DISCONNECTED,
+  VOICE_ASSISTANT_EVENT_INTENT_START,
+  VOICE_ASSISTANT_EVENT_INTENT_END,
+  VOICE_ASSISTANT_EVENT_STT_VAD_START,
+  VOICE_ASSISTANT_EVENT_STT_VAD_END,
+  VOICE_ASSISTANT_EVENT_TTS_STREAM_START,
+  VOICE_ASSISTANT_EVENT_TTS_STREAM_END,
+  // Events with a text
+  VOICE_ASSISTANT_EVENT_STT_END,
+  VOICE_ASSISTANT_EVENT_TTS_START,
+  VOICE_ASSISTANT_EVENT_TTS_END,
+  VOICE_ASSISTANT_EVENT_INTENT_PROGRESS,
+  // Timer events
+  VOICE_ASSISTANT_EVENT_TIMER_STARTED,
+  VOICE_ASSISTANT_EVENT_TIMER_UPDATED,
+  VOICE_ASSISTANT_EVENT_TIMER_CANCELLED,
+  VOICE_ASSISTANT_EVENT_TIMER_FINISHED,
 };
 
 enum AudioMode : uint8_t {
@@ -88,6 +115,16 @@ struct WakeWord {
   std::string wake_word;
   std::vector<std::string> trained_languages;
 };
+
+#ifdef USE_VOICE_ASSISTANT_WAKE_WORD_AUDIO
+struct WakeWordDetection {
+  std::string id;
+  float probability;
+  float probability_cutoff;
+  // 0 once used
+  uint32_t detected_at{0};
+};
+#endif
 
 struct Configuration {
   std::vector<WakeWord> available_wake_words;
@@ -149,6 +186,9 @@ class VoiceAssistant final : public Component {
     if (this->mic_source2_ != nullptr) {
       flags |= VoiceAssistantFeature::FEATURE_MULTI_CHANNEL_AUDIO;
     }
+#ifdef USE_VOICE_ASSISTANT_WAKE_WORD_AUDIO
+    flags |= VoiceAssistantFeature::FEATURE_WAKE_WORD_AUDIO;
+#endif
 #ifdef USE_SPEAKER
     if (this->speaker_ != nullptr) {
       flags |= VoiceAssistantFeature::FEATURE_SPEAKER;
@@ -187,6 +227,20 @@ class VoiceAssistant final : public Component {
 
   void set_use_wake_word(bool use_wake_word) { this->use_wake_word_ = use_wake_word; }
 
+#ifdef USE_VOICE_ASSISTANT_WAKE_WORD_AUDIO
+  void set_wake_word_audio(uint32_t buffer_duration_ms, uint32_t timeout_ms) {
+    this->wake_word_audio_buffer_duration_ = buffer_duration_ms;
+    this->wake_word_audio_timeout_ = timeout_ms;
+  }
+#endif
+  bool is_wake_word_audio_active() const {
+#ifdef USE_VOICE_ASSISTANT_WAKE_WORD_AUDIO
+    return this->wake_word_audio_requested_ && (this->api_client_ != nullptr);
+#else
+    return false;
+#endif
+  }
+
   void set_noise_suppression_level(uint8_t noise_suppression_level) {
     this->noise_suppression_level_ = noise_suppression_level;
   }
@@ -196,55 +250,117 @@ class VoiceAssistant final : public Component {
   void set_tts_playback_start_timeout(uint32_t timeout) { this->tts_playback_start_timeout_ = timeout; }
   void reset_conversation_id();
 
-  Trigger<> *get_intent_end_trigger() { return &this->intent_end_trigger_; }
-  Trigger<> *get_intent_start_trigger() { return &this->intent_start_trigger_; }
-  Trigger<std::string> *get_intent_progress_trigger() { return &this->intent_progress_trigger_; }
-  Trigger<> *get_listening_trigger() { return &this->listening_trigger_; }
-  Trigger<> *get_end_trigger() { return &this->end_trigger_; }
-  Trigger<> *get_start_trigger() { return &this->start_trigger_; }
-  Trigger<> *get_stt_vad_end_trigger() { return &this->stt_vad_end_trigger_; }
-  Trigger<> *get_stt_vad_start_trigger() { return &this->stt_vad_start_trigger_; }
-#ifdef USE_SPEAKER
-  Trigger<> *get_tts_stream_start_trigger() { return &this->tts_stream_start_trigger_; }
-  Trigger<> *get_tts_stream_end_trigger() { return &this->tts_stream_end_trigger_; }
+#ifdef USE_VOICE_ASSISTANT_EVENT_CALLBACK
+  /// Events that carry no data
+  template<typename F> void add_on_event_callback(F &&callback) {
+    this->event_callback_.add(std::forward<F>(callback));
+  }
 #endif
-  Trigger<> *get_wake_word_detected_trigger() { return &this->wake_word_detected_trigger_; }
-  Trigger<std::string> *get_stt_end_trigger() { return &this->stt_end_trigger_; }
-  Trigger<std::string> *get_tts_end_trigger() { return &this->tts_end_trigger_; }
-  Trigger<std::string> *get_tts_start_trigger() { return &this->tts_start_trigger_; }
-  Trigger<std::string, std::string> *get_error_trigger() { return &this->error_trigger_; }
-  Trigger<> *get_idle_trigger() { return &this->idle_trigger_; }
+#ifdef USE_VOICE_ASSISTANT_TEXT_EVENT_CALLBACK
+  /// Events that carry a text: STT result, TTS text or URL, intent progress URL
+  template<typename F> void add_on_text_event_callback(F &&callback) {
+    this->text_event_callback_.add(std::forward<F>(callback));
+  }
+#endif
+#ifdef USE_VOICE_ASSISTANT_ERROR_CALLBACK
+  /// Errors with code and message
+  template<typename F> void add_on_error_callback(F &&callback) {
+    this->error_callback_.add(std::forward<F>(callback));
+  }
+#endif
 
-  Trigger<> *get_client_connected_trigger() { return &this->client_connected_trigger_; }
-  Trigger<> *get_client_disconnected_trigger() { return &this->client_disconnected_trigger_; }
-
-  void client_subscription(api::APIConnection *client, bool subscribe);
+  void client_subscription(api::APIConnection *client, bool subscribe, uint32_t flags = 0);
   api::APIConnection *get_api_connection() const { return this->api_client_; }
 
   void set_wake_word(const std::string &wake_word) { this->wake_word_ = wake_word; }
 
-  Trigger<Timer> *get_timer_started_trigger() { return &this->timer_started_trigger_; }
-  Trigger<Timer> *get_timer_updated_trigger() { return &this->timer_updated_trigger_; }
-  Trigger<Timer> *get_timer_cancelled_trigger() { return &this->timer_cancelled_trigger_; }
-  Trigger<Timer> *get_timer_finished_trigger() { return &this->timer_finished_trigger_; }
-  Trigger<const std::vector<Timer> &> *get_timer_tick_trigger() { return &this->timer_tick_trigger_; }
+#ifdef USE_VOICE_ASSISTANT_TIMER_EVENT_CALLBACK
+  /// Timer started, updated, cancelled or finished
+  template<typename F> void add_on_timer_event_callback(F &&callback) {
+    this->timer_event_callback_.add(std::forward<F>(callback));
+  }
+#endif
+#ifdef USE_VOICE_ASSISTANT_TIMER_TICK_CALLBACK
+  /// All timers, once a second while any timer exists
+  template<typename F> void add_on_timer_tick_callback(F &&callback) {
+    this->timer_tick_callback_.add(std::forward<F>(callback));
+  }
+#endif
   void set_has_timers(bool has_timers) { this->has_timers_ = has_timers; }
   const std::vector<Timer> &get_timers() const { return this->timers_; }
 
  protected:
   bool allocate_buffers_();
-  void clear_buffers_();
+  void clear_buffers_(bool clear_microphone_audio = true);
   void deallocate_buffers_();
+  size_t ring_buffer_size_() const;
+
+#ifdef USE_VOICE_ASSISTANT_WAKE_WORD_AUDIO
+  void update_wake_word_audio_();
+  void clear_wake_word_verdict_();
+  void end_wake_word_audio_stream_();
+#endif
 
   void set_state_(State state);
   void set_state_(State state, State desired_state);
   /// Move to state, or only make it the desired state while the microphone is still stopping
   void set_state_after_mic_stop_(State state);
+  /// Fire on_end once for the requested pipeline
+  void end_session_();
+  // Each runs the automations of its group; empty when no automation uses that group
+  void fire_event_(VoiceAssistantEvent event) {
+#ifdef USE_VOICE_ASSISTANT_EVENT_CALLBACK
+    this->event_callback_.call(event);
+#endif
+  }
+  void defer_event_(VoiceAssistantEvent event) {
+#ifdef USE_VOICE_ASSISTANT_EVENT_CALLBACK
+    this->defer([this, event]() { this->event_callback_.call(event); });
+#endif
+  }
+  void fire_text_event_(VoiceAssistantEvent event, const std::string &text) {
+#ifdef USE_VOICE_ASSISTANT_TEXT_EVENT_CALLBACK
+    this->text_event_callback_.call(event, text);
+#endif
+  }
+  void defer_text_event_(VoiceAssistantEvent event, std::string text) {
+#ifdef USE_VOICE_ASSISTANT_TEXT_EVENT_CALLBACK
+    this->defer([this, event, text = std::move(text)]() { this->text_event_callback_.call(event, text); });
+#endif
+  }
+  void defer_error_(std::string code, std::string message) {
+#ifdef USE_VOICE_ASSISTANT_ERROR_CALLBACK
+    this->defer(
+        [this, code = std::move(code), message = std::move(message)]() { this->error_callback_.call(code, message); });
+#endif
+  }
+  // Literals: this plus two pointers fits the scheduler's inline storage, no heap box
+  void defer_error_(const char *code, const char *message) {
+#ifdef USE_VOICE_ASSISTANT_ERROR_CALLBACK
+    this->defer([this, code, message]() { this->error_callback_.call(code, message); });
+#endif
+  }
+  void fire_error_(const char *code, const char *message) {
+#ifdef USE_VOICE_ASSISTANT_ERROR_CALLBACK
+    this->error_callback_.call(code, message);
+#endif
+  }
+  void fire_timer_event_(VoiceAssistantEvent event, const Timer &timer) {
+#ifdef USE_VOICE_ASSISTANT_TIMER_EVENT_CALLBACK
+    this->timer_event_callback_.call(event, timer);
+#endif
+  }
+  /// Mark Home Assistant's run as over and drop the RUN_END fallback timer
+  void end_run_();
   /// Stop a playing or queued response and tell Home Assistant when the TTS stream is still open
   void cancel_response_();
   bool start_udp_socket_();
   void signal_stop_();
-  void start_playback_timeout_();
+  void start_playback_timeout_(uint32_t timeout_ms);
+#ifdef USE_MEDIA_PLAYER
+  /// Track the response that the media player is about to get, from its start to its end
+  void expect_media_player_response_();
+#endif
 
   // Drains the exposed microphone audio and sends it to Home Assistant over the API in one loop() pass.
   void stream_api_audio_();
@@ -255,37 +371,26 @@ class VoiceAssistant final : public Component {
   std::unique_ptr<socket::Socket> socket_ = nullptr;
   struct sockaddr_storage dest_addr_;
 
-  Trigger<> intent_end_trigger_;
-  Trigger<> intent_start_trigger_;
-  Trigger<> listening_trigger_;
-  Trigger<> end_trigger_;
-  Trigger<> start_trigger_;
-  Trigger<> stt_vad_start_trigger_;
-  Trigger<> stt_vad_end_trigger_;
-#ifdef USE_SPEAKER
-  Trigger<> tts_stream_start_trigger_;
-  Trigger<> tts_stream_end_trigger_;
+#ifdef USE_VOICE_ASSISTANT_EVENT_CALLBACK
+  CallbackManager<void(VoiceAssistantEvent)> event_callback_;
 #endif
-  Trigger<std::string> intent_progress_trigger_;
-  Trigger<> wake_word_detected_trigger_;
-  Trigger<std::string> stt_end_trigger_;
-  Trigger<std::string> tts_end_trigger_;
-  Trigger<std::string> tts_start_trigger_;
-  Trigger<std::string, std::string> error_trigger_;
-  Trigger<> idle_trigger_;
-
-  Trigger<> client_connected_trigger_;
-  Trigger<> client_disconnected_trigger_;
+#ifdef USE_VOICE_ASSISTANT_TEXT_EVENT_CALLBACK
+  CallbackManager<void(VoiceAssistantEvent, const std::string &)> text_event_callback_;
+#endif
+#ifdef USE_VOICE_ASSISTANT_ERROR_CALLBACK
+  CallbackManager<void(const std::string &, const std::string &)> error_callback_;
+#endif
 
   api::APIConnection *api_client_{nullptr};
 
   std::vector<Timer> timers_;
   void timer_tick_();
-  Trigger<Timer> timer_started_trigger_;
-  Trigger<Timer> timer_finished_trigger_;
-  Trigger<Timer> timer_updated_trigger_;
-  Trigger<Timer> timer_cancelled_trigger_;
-  Trigger<const std::vector<Timer> &> timer_tick_trigger_;
+#ifdef USE_VOICE_ASSISTANT_TIMER_EVENT_CALLBACK
+  CallbackManager<void(VoiceAssistantEvent, const Timer &)> timer_event_callback_;
+#endif
+#ifdef USE_VOICE_ASSISTANT_TIMER_TICK_CALLBACK
+  CallbackManager<void(const std::vector<Timer> &)> timer_tick_callback_;
+#endif
 
   microphone::MicrophoneSource *mic_source_{nullptr};
   microphone::MicrophoneSource *mic_source2_{nullptr};
@@ -324,12 +429,18 @@ class VoiceAssistant final : public Component {
   float volume_multiplier_;
   uint32_t conversation_timeout_;
   // Keep in sync with TTS_PLAYBACK_START_TIMEOUT_DEFAULT in __init__.py.
-  uint32_t tts_playback_start_timeout_{2000};
+  uint32_t tts_playback_start_timeout_{15000};
 
   Configuration config_{};
 
 #ifdef USE_MICRO_WAKE_WORD
   micro_wake_word::MicroWakeWord *micro_wake_word_{nullptr};
+#endif
+
+#ifdef USE_VOICE_ASSISTANT_WAKE_WORD_AUDIO
+  WakeWordDetection detection_{};
+  uint32_t wake_word_audio_buffer_duration_{0};
+  uint32_t wake_word_audio_timeout_{0};
 #endif
 
   // 1 byte members grouped at the end so they share padding instead of each taking a word
@@ -351,9 +462,20 @@ class VoiceAssistant final : public Component {
   uint8_t noise_suppression_level_;
   uint8_t auto_gain_;
   bool continuous_{false};
-  bool silence_detection_;
+  // A pipeline was requested and on_end has not fired for it yet
+  bool end_pending_{false};
+  // Set on RUN_START; cleared by RUN_END, the next start or an unsubscribe
+  bool run_active_{false};
+  // Set by each local start; a conversation that Home Assistant starts first uses the default
+  bool silence_detection_{true};
   bool continue_conversation_{false};
   bool udp_socket_running_{false};
+#ifdef USE_VOICE_ASSISTANT_WAKE_WORD_AUDIO
+  bool wake_word_audio_requested_{false};
+  bool wake_word_audio_buffering_{false};
+  bool start_with_detection_{false};
+  bool streaming_before_response_{false};
+#endif
 };
 
 extern VoiceAssistant *global_voice_assistant;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)

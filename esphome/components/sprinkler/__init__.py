@@ -19,7 +19,9 @@ from esphome.const import (
     UNIT_MINUTE,
     UNIT_SECOND,
 )
+from esphome.cpp_generator import MockObj
 from esphome.helpers import docs_url
+from esphome.types import ConfigType
 
 AUTO_LOAD = ["number", "switch"]
 CODEOWNERS = ["@kbx81"]
@@ -60,18 +62,13 @@ CONF_VALVES = "valves"
 
 sprinkler_ns = cg.esphome_ns.namespace("sprinkler")
 Sprinkler = sprinkler_ns.class_("Sprinkler", cg.Component)
+SprinklerValve = sprinkler_ns.struct("SprinklerValve")
 SprinklerControllerNumber = sprinkler_ns.class_(
     "SprinklerControllerNumber", number.Number, cg.Component
 )
 SprinklerControllerSwitch = sprinkler_ns.class_(
     "SprinklerControllerSwitch", switch.Switch, cg.Component
 )
-
-StartSingleValveAction = sprinkler_ns.class_(
-    "StartSingleValveAction", automation.Action
-)
-ShutdownAction = sprinkler_ns.class_("ShutdownAction", automation.Action)
-ResumeOrStartAction = sprinkler_ns.class_("ResumeOrStartAction", automation.Action)
 
 
 def validate_min_max(config):
@@ -182,7 +179,10 @@ SPRINKLER_ACTION_REPEAT_SCHEMA = cv.maybe_simple_value(
 SPRINKLER_ACTION_SINGLE_VALVE_SCHEMA = cv.maybe_simple_value(
     {
         cv.GenerateID(): cv.use_id(Sprinkler),
-        cv.Optional(CONF_RUN_DURATION): cv.templatable(cv.positive_time_period_seconds),
+        # 0 is the valve's own run duration, as when start_single_valve() gets none
+        cv.Optional(CONF_RUN_DURATION, default="0s"): cv.templatable(
+            cv.positive_time_period_seconds
+        ),
         cv.Required(CONF_VALVE_NUMBER): cv.templatable(cv.positive_int),
     },
     key=CONF_VALVE_NUMBER,
@@ -460,41 +460,30 @@ for _name, _schema, _apply in (
     ),
     ("sprinkler.pause", SPRINKLER_ACTION_SCHEMA, automation.ApplyCall("pause()")),
     ("sprinkler.resume", SPRINKLER_ACTION_SCHEMA, automation.ApplyCall("resume()")),
+    (
+        "sprinkler.resume_or_start_full_cycle",
+        SPRINKLER_ACTION_SCHEMA,
+        automation.ApplyCall("resume_or_start_full_cycle()"),
+    ),
+    ("sprinkler.shutdown", SPRINKLER_ACTION_SCHEMA, automation.ApplyCall("shutdown()")),
+    (
+        "sprinkler.start_single_valve",
+        SPRINKLER_ACTION_SINGLE_VALVE_SCHEMA,
+        automation.ApplyCall("start_single_valve({}, {})", _VALVE_AND_DURATION),
+    ),
 ):
     automation.register_apply_action(_name, _schema, _apply)
 
 
-@automation.register_action(
-    "sprinkler.start_single_valve",
-    StartSingleValveAction,
-    SPRINKLER_ACTION_SINGLE_VALVE_SCHEMA,
-    synchronous=True,
-)
-async def sprinkler_start_single_valve_to_code(config, action_id, template_arg, args):
-    paren = await cg.get_variable(config[CONF_ID])
-    var = cg.new_Pvariable(action_id, template_arg, paren)
-    template_ = await cg.templatable(config[CONF_VALVE_NUMBER], args, cg.size_t)
-    cg.add(var.set_valve_to_start(template_))
-    if CONF_RUN_DURATION in config:
-        template_ = await cg.templatable(config[CONF_RUN_DURATION], args, cg.uint32)
-        cg.add(var.set_valve_run_duration(template_))
-    return var
-
-
-automation.register_simple_action(
-    "sprinkler.resume_or_start_full_cycle",
-    ResumeOrStartAction,
-    SPRINKLER_ACTION_SCHEMA,
-    synchronous=True,
+_add_controller = cg.slot_list(
+    "SPRINKLER_OTHER_CONTROLLER_COUNT", "add_controller", DOMAIN
 )
 
 
-automation.register_simple_action(
-    "sprinkler.shutdown",
-    ShutdownAction,
-    SPRINKLER_ACTION_SCHEMA,
-    synchronous=True,
-)
+def _set_restore_value(var: MockObj, config: ConfigType) -> None:
+    if config[CONF_RESTORE_VALUE]:
+        cg.add_define("USE_SPRINKLER_NUMBER_PREFERENCES")
+    cg.add(var.set_restore_value(config[CONF_RESTORE_VALUE]))
 
 
 async def to_code(config):
@@ -504,7 +493,12 @@ async def to_code(config):
         else:
             name = sprinkler_controller[CONF_VALVES][0][CONF_VALVE_SWITCH][CONF_NAME]
         name = sprinkler_controller.get(CONF_NAME, name)
-        var = cg.new_Pvariable(sprinkler_controller[CONF_ID], name)
+        valves = cg.static_storage(
+            sprinkler_controller[CONF_ID],
+            SprinklerValve,
+            len(sprinkler_controller[CONF_VALVES]),
+        )
+        var = cg.new_Pvariable(sprinkler_controller[CONF_ID], name, valves)
 
         await cg.register_component(var, sprinkler_controller)
 
@@ -563,10 +557,8 @@ async def to_code(config):
                     sprinkler_controller[CONF_MULTIPLIER_NUMBER][CONF_INITIAL_VALUE]
                 )
             )
-            cg.add(
-                num_mult_var.set_restore_value(
-                    sprinkler_controller[CONF_MULTIPLIER_NUMBER][CONF_RESTORE_VALUE]
-                )
+            _set_restore_value(
+                num_mult_var, sprinkler_controller[CONF_MULTIPLIER_NUMBER]
             )
 
             if CONF_SET_ACTION in sprinkler_controller[CONF_MULTIPLIER_NUMBER]:
@@ -593,11 +585,7 @@ async def to_code(config):
                     sprinkler_controller[CONF_REPEAT_NUMBER][CONF_INITIAL_VALUE]
                 )
             )
-            cg.add(
-                num_repeat_var.set_restore_value(
-                    sprinkler_controller[CONF_REPEAT_NUMBER][CONF_RESTORE_VALUE]
-                )
-            )
+            _set_restore_value(num_repeat_var, sprinkler_controller[CONF_REPEAT_NUMBER])
 
             if CONF_SET_ACTION in sprinkler_controller[CONF_REPEAT_NUMBER]:
                 await automation.build_automation(
@@ -714,11 +702,7 @@ async def to_code(config):
                         valve[CONF_RUN_DURATION_NUMBER][CONF_INITIAL_VALUE]
                     )
                 )
-                cg.add(
-                    num_rd_var.set_restore_value(
-                        valve[CONF_RUN_DURATION_NUMBER][CONF_RESTORE_VALUE]
-                    )
-                )
+                _set_restore_value(num_rd_var, valve[CONF_RUN_DURATION_NUMBER])
 
                 if CONF_SET_ACTION in valve[CONF_RUN_DURATION_NUMBER]:
                     await automation.build_automation(
@@ -733,4 +717,5 @@ async def to_code(config):
         var = await cg.get_variable(sprinkler_controller[CONF_ID])
         for controller_to_add in config:
             if sprinkler_controller[CONF_ID] != controller_to_add[CONF_ID]:
-                await cg.add_variable(var.add_controller, controller_to_add[CONF_ID])
+                other = await cg.get_variable(controller_to_add[CONF_ID])
+                cg.add(_add_controller(var, other))

@@ -160,8 +160,8 @@ void SpeakerSourceMediaPlayer::handle_media_state_changed_(uint8_t pipeline, med
       ps.last_source = ps.active_source;
       ps.active_source = nullptr;
 
-      // Finish the speaker to ensure it's ready for the next playback
-      ps.speaker->finish();
+      // Play out the buffer; a speaker that supports it stays running for the next playback
+      ps.speaker->drain();
 
       // Only advance the playlist if the track finished naturally (not stopped by the orchestrator)
       if (!was_stopping) {
@@ -179,6 +179,16 @@ void SpeakerSourceMediaPlayer::handle_media_state_changed_(uint8_t pipeline, med
         ps.pending_source = nullptr;
       }
     }
+  } else if (state == media_source::MediaSourceState::ERROR) {
+    // Logged here, on the transition, because the source stays in ERROR until the next play or stop
+    ESP_LOGE(TAG, "%s source error",
+             pipeline == ANNOUNCEMENT_PIPELINE ? LOG_STR_LITERAL("Announcement") : LOG_STR_LITERAL("Media"));
+    // A source that fails before reaching PLAYING never becomes the active source, so its IDLE never advances the
+    // playlist and every item enqueued after it would wait behind it. Advance past it now, unless it is being stopped.
+    // It stays pending so a stop still reaches it; its later IDLE advances nothing because it was never active.
+    if (ps.pending_source == source && ps.active_source != source && ps.stopping_source != source) {
+      this->queue_command_(MediaPlayerControlCommand::PLAYLIST_ADVANCE, pipeline);
+    }
   }
 }
 
@@ -194,8 +204,14 @@ size_t SpeakerSourceMediaPlayer::handle_media_output_(uint8_t pipeline, media_so
   if (ps.active_source == source) {
     // This source is active - play the audio
     if (ps.speaker->get_audio_stream_info() != stream_info) {
-      // Setup the speaker to play this stream
-      ps.speaker->set_audio_stream_info(stream_info);
+      if (ps.speaker->is_stopped()) {
+        // Setup the speaker to play this stream
+        ps.speaker->set_audio_stream_info(stream_info);
+      } else {
+        // A running speaker drops the audio already written when its format changes, so play that out first
+        // and reopen the speaker in the new format once it stops
+        ps.speaker->finish();
+      }
       vTaskDelay(pdMS_TO_TICKS(timeout_ms));
       return 0;
     }
@@ -231,8 +247,6 @@ media_player::MediaPlayerState SpeakerSourceMediaPlayer::get_source_state_(
       case media_source::MediaSourceState::PAUSED:
         return media_player::MEDIA_PLAYER_STATE_PAUSED;
       case media_source::MediaSourceState::ERROR:
-        ESP_LOGE(TAG, "Media source error");
-        return media_player::MEDIA_PLAYER_STATE_IDLE;
       case media_source::MediaSourceState::IDLE:
       default:
         return media_player::MEDIA_PLAYER_STATE_IDLE;
@@ -274,7 +288,6 @@ void SpeakerSourceMediaPlayer::loop() {
           this->state = media_player::MEDIA_PLAYER_STATE_ANNOUNCING;
           break;
         case media_source::MediaSourceState::ERROR:
-          ESP_LOGE(TAG, "Announcement source error");
           // Fall through to media pipeline state
           this->state = this->get_source_state_(media_ps.active_source, media_playlist_active, old_state);
           break;
@@ -285,17 +298,21 @@ void SpeakerSourceMediaPlayer::loop() {
       // Announcement source is idle, fall through to media pipeline
       this->state = this->get_source_state_(media_ps.active_source, media_playlist_active, old_state);
     }
-  } else if (announcement_playlist_active && old_state == media_player::MEDIA_PLAYER_STATE_ANNOUNCING) {
+  } else if (old_state == media_player::MEDIA_PLAYER_STATE_ANNOUNCING &&
+             (announcement_playlist_active || !ann_ps.speaker_played_out() ||
+              uxQueueMessagesWaiting(this->media_control_command_queue_) > 0)) {
+    // Between playlist items, while the speaker still plays the buffered end of the announcement, and while a
+    // queued command can start the next announcement
     this->state = media_player::MEDIA_PLAYER_STATE_ANNOUNCING;
   } else {
     // No active announcement, check media pipeline
     this->state = this->get_source_state_(media_ps.active_source, media_playlist_active, old_state);
   }
 
-  // After the source goes idle the speaker still plays its buffered audio, so also wait until it has stopped
+  // After the source goes idle the speaker still plays its buffered audio
   if (this->is_media_playing_() ||
       (ann_ps.is_configured() && ann_ps.active_source == nullptr && ann_ps.pending_source == nullptr &&
-       !announcement_playlist_active && ann_ps.speaker->is_stopped())) {
+       !announcement_playlist_active && ann_ps.speaker_played_out())) {
     this->announcement_volume_.end(this->volume, this->speaker_volume_applier_());
   }
 
@@ -312,7 +329,7 @@ bool SpeakerSourceMediaPlayer::is_media_playing_() const {
     return source->get_state() == media_source::MediaSourceState::PLAYING;
   }
   // After the source goes idle the speaker still plays its buffered audio
-  return ps.is_configured() && !ps.speaker->is_stopped();
+  return ps.is_configured() && !ps.speaker_played_out();
 }
 
 media_source::MediaSource *SpeakerSourceMediaPlayer::find_source_for_uri_(const std::string &uri, uint8_t pipeline) {
@@ -377,7 +394,7 @@ bool SpeakerSourceMediaPlayer::try_execute_play_uri_(const std::string &uri, uin
   ps.stopping_source = nullptr;
 
   // Check if speaker is ready
-  if (!ps.speaker->is_stopped()) {
+  if (!ps.speaker_played_out()) {
     return false;  // Speaker not ready yet, retry later
   }
 
@@ -748,11 +765,7 @@ void SpeakerSourceMediaPlayer::control(const media_player::MediaPlayerCall &call
     auto command = call.get_command();
     bool enqueue = command.has_value() && command.value() == media_player::MEDIA_PLAYER_COMMAND_ENQUEUE;
 
-    if (enqueue) {
-      control_command.type = MediaPlayerControlCommand::ENQUEUE_URI;
-    } else {
-      control_command.type = MediaPlayerControlCommand::PLAY_URI;
-    }
+    control_command.type = enqueue ? MediaPlayerControlCommand::ENQUEUE_URI : MediaPlayerControlCommand::PLAY_URI;
     // Heap allocation is unavoidable: URIs from Home Assistant are arbitrary-length (media URLs with tokens
     // can easily exceed 500 bytes). Deleted in process_control_queue_() after the command is consumed. FreeRTOS queues
     // require items to be copyable, so we store a pointer to the string in the queue rather than the string itself.
@@ -846,11 +859,11 @@ void SpeakerSourceMediaPlayer::set_mute_state_(bool mute_state, bool publish) {
     }
   }
 
-  if (mute_state) {
-    this->defer([this]() { this->mute_trigger_.trigger(); });
-  } else {
-    this->defer([this]() { this->unmute_trigger_.trigger(); });
+#ifdef USE_SPEAKER_SOURCE_MUTE_CALLBACK
+  if (!this->mute_callback_.empty()) {
+    this->defer([this, mute_state]() { this->mute_callback_.call(mute_state); });
   }
+#endif
 }
 
 void SpeakerSourceMediaPlayer::set_volume_(float volume, bool publish) {
@@ -873,7 +886,11 @@ void SpeakerSourceMediaPlayer::set_volume_(float volume, bool publish) {
     this->save_volume_restore_state_();
   }
 
-  this->defer([this, volume]() { this->volume_trigger_.trigger(volume); });
+#ifdef USE_SPEAKER_SOURCE_VOLUME_CALLBACK
+  if (!this->volume_callback_.empty()) {
+    this->defer([this, volume]() { this->volume_callback_.call(volume); });
+  }
+#endif
 }
 
 void SpeakerSourceMediaPlayer::apply_speaker_volume_(float volume) {

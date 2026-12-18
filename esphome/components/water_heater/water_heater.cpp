@@ -176,6 +176,7 @@ void WaterHeater::publish_state() {
   ControllerRegistry::notify_water_heater_update(this);
 #endif
 
+#ifdef USE_WATER_HEATER_PREFERENCES
   SavedWaterHeaterState saved{};
   saved.mode = this->mode_;
   if (traits.get_supports_two_point_target_temperature()) {
@@ -186,8 +187,10 @@ void WaterHeater::publish_state() {
   }
   saved.state = this->state_;
   this->pref_.save(&saved);
+#endif
 }
 
+#ifdef USE_WATER_HEATER_PREFERENCES
 optional<WaterHeaterCall> WaterHeater::restore_state_() {
   this->pref_ = this->make_entity_preference<SavedWaterHeaterState>();
   SavedWaterHeaterState recovered{};
@@ -207,6 +210,7 @@ optional<WaterHeaterCall> WaterHeater::restore_state_() {
   call.set_on((recovered.state & WATER_HEATER_STATE_ON) != 0);
   return call;
 }
+#endif
 
 WaterHeaterTraits WaterHeater::get_traits() {
   auto traits = this->traits();
@@ -229,9 +233,7 @@ WaterHeaterTraits WaterHeater::get_traits() {
 PROGMEM_STRING_TABLE(WaterHeaterModeStrings, "OFF", "ECO", "ELECTRIC", "PERFORMANCE", "HIGH_DEMAND", "HEAT_PUMP", "GAS",
                      "UNKNOWN");
 
-const LogString *water_heater_mode_to_string(WaterHeaterMode mode) {
-  return WaterHeaterModeStrings::get_log_str(static_cast<uint8_t>(mode), WaterHeaterModeStrings::LAST_INDEX);
-}
+const LogString *water_heater_mode_to_string(WaterHeaterMode mode) { return WaterHeaterModeStrings::get_log_str(mode); }
 
 void WaterHeater::dump_traits_(const char *tag) {
   auto traits = this->get_traits();
