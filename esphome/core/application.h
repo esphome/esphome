@@ -91,6 +91,8 @@ using ComponentIndex = std::conditional_t<(ESPHOME_COMPONENT_COUNT <= 255), uint
 template<typename T>
 struct HasNonVirtualComponentBase : std::bool_constant<std::is_convertible_v<int Component::*, int T::*>> {};
 
+// In app_lists, so a user id named component_registration cannot make generated code ambiguous
+namespace app_lists {
 /// Registration data of a component of type T: its source index in the low byte and the
 /// component_state_ bits to set in the high byte.
 template<typename T> constexpr uint16_t component_registration(uint8_t source_index) {
@@ -101,6 +103,7 @@ template<typename T> constexpr uint16_t component_registration(uint8_t source_in
                 "(remove 'virtual' from the base class)");
   return source_index | (HasLoopOverride<T>::value ? COMPONENT_HAS_LOOP << 8 : 0);
 }
+}  // namespace app_lists
 
 /// ESP8266 reads these aligned pointers from flash like RAM.
 template<typename T, size_t N> class AppList {

@@ -23,8 +23,8 @@ static_assert(!HasNonVirtualComponentBase<ViaVirtualComponent>::value);
 static_assert(!HasNonVirtualComponentBase<ViaVirtualPollingComponent>::value);
 
 TEST(ComponentRegistration, SourceAndLoopFlag) {
-  EXPECT_EQ(component_registration<PlainComponent>(3), 3);
-  EXPECT_EQ(component_registration<LoopComponent>(5), 5 | (COMPONENT_HAS_LOOP << 8));
+  EXPECT_EQ(app_lists::component_registration<PlainComponent>(3), 3);
+  EXPECT_EQ(app_lists::component_registration<LoopComponent>(5), 5 | (COMPONENT_HAS_LOOP << 8));
 }
 
 }  // namespace esphome::testing

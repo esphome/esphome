@@ -125,7 +125,9 @@ async def add_component_counts() -> None:
         reason="components cannot be registered at run time",
     )
     registrations = [
-        RawExpression(f"component_registration<{reg.cpp_type}>({reg.source})")
+        RawExpression(
+            f"esphome::app_lists::component_registration<{reg.cpp_type}>({reg.source})"
+        )
         for reg in registered.components
     ]
     add_global(

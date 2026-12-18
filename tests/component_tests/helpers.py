@@ -25,6 +25,15 @@ def registered_components(main_cpp: str) -> list[str]:
     return ids
 
 
+def is_registered(main_cpp: str, var: str) -> bool:
+    """Whether ``var``, which must name a component's own storage, is registered.
+
+    An alias has no storage of its own, so it raises here instead of reading as unregistered.
+    """
+    assert re.search(rf"\b[a-z0-9_]+?__{re.escape(var)}__pstorage\b", main_cpp), var
+    return var in registered_components(main_cpp)
+
+
 def registered_before_safe_mode(main_cpp: str) -> list[str]:
     """Ids of the components registered before the safe_mode check, so set up in safe mode."""
     count = re.search(
