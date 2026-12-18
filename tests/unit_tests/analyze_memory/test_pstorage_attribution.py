@@ -1,5 +1,7 @@
 """Tests for __pstorage symbol attribution in memory analyzer."""
 
+import pytest
+
 from esphome.analyze_memory import _PSTORAGE_SUFFIX
 
 from . import make_analyzer
@@ -66,17 +68,22 @@ def test_match_pstorage_unknown_component_returns_none() -> None:
     assert result is None
 
 
-def test_match_pstorage_esphome_component() -> None:
-    """esphome:: namespace types map to the esphome component."""
-    analyzer = make_analyzer()
-    result = analyzer._match_pstorage_component(
-        "esphome__esphomeotacomponent_id__pstorage"
-    )
-    assert result == "[esphome]esphome"
-
-
 def test_match_pstorage_user_id_with_component_prefix() -> None:
     """User-chosen ID that happens to contain a component name."""
     analyzer = make_analyzer()
     result = analyzer._match_pstorage_component("logger__relay1__pstorage")
     assert result == "[esphome]logger"
+
+
+@pytest.mark.parametrize(
+    "symbol",
+    [
+        "esphome__delayaction_id__pstorage",
+        "esphome__automation_id_4__pstorage",
+        "esphome__applycondition_id__pstorage",
+        "esphome__esphome_esphomeotacomponent_id__pstorage",
+    ],
+)
+def test_match_pstorage_core_types_are_core(symbol: str) -> None:
+    """Top-level esphome:: types are core, not the esphome OTA platform component."""
+    assert make_analyzer()._match_pstorage_component(symbol) == "[esphome]core"
