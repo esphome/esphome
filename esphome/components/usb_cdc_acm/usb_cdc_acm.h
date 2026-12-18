@@ -138,6 +138,8 @@ class USBCDCACMInstance final : public uart::UARTComponent, public Parented<USBC
   bool peek_byte(uint8_t *data) override;
   bool read_array(uint8_t *data, size_t len) override;
   size_t available() override;
+  // Free space in the TX ring buffer: a write of up to this many bytes is queued whole
+  size_t available_for_write() override;
   uart::UARTFlushResult flush() override;
 #if defined(USE_ESP8266) || defined(USE_ESP32) || defined(USE_ZEPHYR)
   // No-op: in CDC ACM device mode the host dictates the line coding, so there are no
