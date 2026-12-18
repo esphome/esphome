@@ -1,0 +1,64 @@
+globals:
+  - id: previous_${channel}
+    type: float
+    initial_value: "0.0f"
+
+output:
+  - platform: template
+    id: virtual_output_${channel}
+    type: float
+    write_action:
+      - lambda: return;
+
+light:
+  - platform: monochromatic
+    id: ch${channel}
+    name: CH${channel}
+    output: virtual_output_${channel}
+    gamma_correct: 1.0
+    default_transition_length: 0s
+    restore_state: none
+    initial_state:
+      state: false
+      brightness: 50%
+    on_turn_on:
+      - if:
+          condition:
+            lambda: return !id(master).has_state() || !id(master).state;
+          then:
+            - light.turn_off: ch${channel}
+
+sensor:
+  - platform: m5stack_8encoder
+    m5stack_8encoder_id: encoders
+    channel: ${channel}
+    id: encoder_${channel}
+    internal: true
+    publish_initial_value: true
+    on_value:
+      - lambda: |-
+          const float delta = x - id(previous_${channel});
+          id(previous_${channel}) = x;
+          if (!id(master).has_state() || !id(master).state || !id(master_applied)) return;
+          const float current = id(ch${channel}).remote_values.get_brightness();
+          const float next = std::clamp(current + delta / 100.0f, 0.0f, 1.0f);
+          auto call = id(ch${channel}).make_call();
+          call.set_brightness(next);
+          call.set_state(next > 0.0f);
+          call.perform();
+
+binary_sensor:
+  - platform: m5stack_8encoder
+    m5stack_8encoder_id: encoders
+    type: button
+    id: button_${channel}
+    channel: ${channel}
+    internal: true
+    filters:
+      - delayed_on_off: 30ms
+    on_press:
+      - if:
+          condition:
+            lambda: return id(master).has_state() && id(master).state && id(master_applied);
+          then:
+            - light.toggle: ch${channel}
