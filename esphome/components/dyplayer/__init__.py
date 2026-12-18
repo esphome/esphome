@@ -122,7 +122,7 @@ CONFIG_SCHEMA = cv.All(
 )
 
 
-def _final_validate(config: ConfigType) -> ConfigType:
+def _final_validate(config: ConfigType) -> None:
     # The play state is read back over RX; without polling TX is enough
     uart.final_validate_device_schema(
         DOMAIN,
@@ -133,7 +133,6 @@ def _final_validate(config: ConfigType) -> ConfigType:
         parity="NONE",
         stop_bits=1,
     )(config)
-    return config
 
 
 FINAL_VALIDATE_SCHEMA = _final_validate
