@@ -9,12 +9,15 @@ SpiLedStrip = spi_led_strip_ns.class_(
     "SpiLedStrip", light.AddressableLight, spi.SPIDevice
 )
 
-CONFIG_SCHEMA = light.ADDRESSABLE_LIGHT_SCHEMA.extend(
-    {
-        cv.GenerateID(CONF_OUTPUT_ID): cv.declare_id(SpiLedStrip),
-        cv.Optional(CONF_NUM_LEDS, default=1): cv.positive_not_null_int,
-    }
-).extend(spi.spi_device_schema(False, "1MHz"))
+CONFIG_SCHEMA = (
+    light.light_schema(SpiLedStrip, light.LightType.ADDRESSABLE)
+    .extend(
+        {
+            cv.Optional(CONF_NUM_LEDS, default=1): cv.positive_not_null_int,
+        }
+    )
+    .extend(spi.spi_device_schema(False, "1MHz"))
+)
 
 
 async def to_code(config: ConfigType) -> None:

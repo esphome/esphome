@@ -1,0 +1,69 @@
+# ESP32-S3-BOX-3 (16 MB flash, 16 MB octal PSRAM), ESP-IDF, no Wi-Fi: nor_flash on a software SPI bus driven by
+# the simulated chip in norsim.hpp. Boot cases in norcases.hpp, one per software restart; judge from the serial log.
+# The bus and CS pins are replaced by fake pins before setup, so no GPIO is driven.
+# Needs the nor_flash component from #24205 (not on dev until it merges): build on that PR's tree.
+substitutions:
+  name: norsim
+esphome:
+  name: ${name}
+  includes: [norsim.hpp, norrun.hpp, norcases.hpp]
+  on_boot:
+    - priority: 1001
+      then:
+        - lambda: norrun::boot(id(spibus), id(nor));
+    - priority: -100
+      then:
+        - lambda: |-
+            norrun::NOR = id(nor);
+            norrun::PRAW = id(p_raw);
+            norrun::PFS = id(p_fs);
+            norrun::PREST = id(p_rest);
+            norrun::FS = id(lfs);
+esp32:
+  board: esp32s3box
+  variant: esp32s3
+  flash_size: 16MB
+  cpu_frequency: 240MHz
+  framework:
+    type: esp-idf
+    sdkconfig_options:
+      CONFIG_SPIRAM_ALLOW_NOINIT_SEG_EXTERNAL_MEMORY: y
+      CONFIG_SPIRAM_MEMTEST: n
+psram:
+  mode: octal
+  speed: 80MHz
+logger:
+  hardware_uart: USB_SERIAL_JTAG
+  level: DEBUG
+spi:
+  id: spibus
+  interface: software
+  clk_pin: GPIO40
+  mosi_pin: GPIO41
+  miso_pin: GPIO42
+storage:
+  - platform: nor_flash
+    id: nor
+    cs_pin: GPIO39
+    partitions:
+      - id: p_raw
+        size: 64KB
+      - id: p_fs
+        size: 1MB
+      - id: p_rest
+filesystem:
+  - platform: littlefs
+    id: lfs
+    storage_id: p_fs
+    format_if_mount_failed: true
+file:
+  - id: flog
+    filesystem_id: lfs
+    path: /esphome.log
+    logger:
+      level: INFO
+      max_size: 64KB
+interval:
+  - interval: 50ms
+    then:
+      - lambda: if (norrun::NOR != nullptr) norrun::step();
