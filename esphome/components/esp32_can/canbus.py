@@ -115,7 +115,7 @@ CONFIG_SCHEMA = canbus.CANBUS_SCHEMA.extend(
         cv.Required(CONF_TX_PIN): pins.internal_gpio_output_pin_number,
         cv.Optional(CONF_MODE, default="NORMAL"): cv.enum(CAN_MODES, upper=True),
         cv.Optional(CONF_RX_QUEUE_LEN): cv.All(cv.uint32_t, cv.Range(min=1)),
-        cv.Optional(CONF_TX_QUEUE_LEN): cv.int_range(min=1, max=255),
+        cv.Optional(CONF_TX_QUEUE_LEN): cv.int_range(min=0, max=255),
         cv.Optional(CONF_TX_ENQUEUE_TIMEOUT): cv.positive_time_period_milliseconds,
     }
 )

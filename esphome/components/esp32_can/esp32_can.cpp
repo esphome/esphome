@@ -15,8 +15,11 @@ ESPHOME_LOG_TAG(TAG, "esp32_can");
 static constexpr uint32_t DEFAULT_QUEUE_LEN = 5;
 // How often get_events() tries again to start a node whose bus was held dominant
 static constexpr uint32_t START_RETRY_MS = 1000;
-// A node has to stay off the bus for 128 times 11 recessive bits after bus off
+// After bus off a node has to see 128 times 11 recessive bits before it joins again. The new node waits that long in
+// bit times instead, which is the same only on an idle bus: on a busy bus it joins earlier
 static constexpr uint32_t BUS_OFF_BITS = 128 * 11;
+// Longest time bus_idle_() blocks the loop; at the lowest bit rates it may need several tries to find an idle bus
+static constexpr uint32_t IDLE_WINDOW_MAX_US = 20000;
 
 static constexpr uint8_t PENDING_PASSIVE = 1 << 0;
 static constexpr uint8_t PENDING_ACTIVE = 1 << 1;
@@ -29,11 +32,10 @@ bool IRAM_ATTR ESP32Can::on_rx_done(twai_node_handle_t handle, const twai_rx_don
   twai_frame_t frame{};
   frame.buffer = rx.data;
   frame.buffer_len = sizeof(rx.data);
-  if (twai_node_receive_from_isr(handle, &frame) != ESP_OK) {
+  // Only classic frames are supported
+  if (twai_node_receive_from_isr(handle, &frame) != ESP_OK || frame.header.fdf) {
+    self->rx_missed_count_.fetch_add(1, std::memory_order_relaxed);
     return false;
-  }
-  if (frame.header.fdf) {
-    return false;  // only classic frames are supported
   }
   rx.id = frame.header.id;
   rx.dlc = frame.header.dlc;
@@ -131,9 +133,9 @@ bool ESP32Can::create_node_() {
   config.io_cfg.rx = static_cast<gpio_num_t>(this->rx_);
   config.io_cfg.quanta_clk_out = GPIO_NUM_NC;
   config.io_cfg.bus_off_indicator = GPIO_NUM_NC;
-  config.bit_timing.bitrate = this->bit_rate_hz_;  // the driver calculates the timing
-  config.fail_retry_cnt = -1;                      // retransmit until sent
-  config.tx_queue_depth = tx_len;
+  config.bit_timing.bitrate = this->bit_rate_hz_;         // the driver calculates the timing
+  config.fail_retry_cnt = -1;                             // retransmit until sent
+  config.tx_queue_depth = std::max<uint32_t>(tx_len, 1);  // 0: only the frame in the controller
   config.flags.enable_listen_only = this->mode_ == CAN_MODE_LISTEN_ONLY;
   config.flags.enable_self_test = this->mode_ == CAN_MODE_NO_ACK;
 
@@ -171,7 +173,8 @@ bool ESP32Can::bus_idle_() {
   // inside a frame, so the bus is not held dominant and the controller finds its 11.
   const auto rx = static_cast<gpio_num_t>(this->rx_);
   const uint32_t idle_us = 8 * 1000000 / this->bit_rate_hz_ + 1;
-  const uint32_t window_us = std::max<uint32_t>(1000, 300 * 1000000 / this->bit_rate_hz_);
+  const uint32_t window_us =
+      std::min<uint32_t>(IDLE_WINDOW_MAX_US, std::max<uint32_t>(1000, 300 * 1000000 / this->bit_rate_hz_));
   const uint32_t start = micros();
   uint32_t recessive_since = start;
   bool recessive = false;
@@ -189,7 +192,7 @@ bool ESP32Can::bus_idle_() {
 }
 
 void ESP32Can::start_node_() {
-  this->start_at_ms_ = millis() + START_RETRY_MS;
+  this->start_at_ms_ = App.get_loop_component_start_time() + START_RETRY_MS;
   // twai_node_enable() waits without a timeout for the controller to join the bus: on a bus held dominant
   // (e.g. a transceiver whose TX input floats) the task watchdog would reset the chip, so start only on an idle bus
   if (!this->bus_idle_()) {
@@ -222,18 +225,24 @@ void ESP32Can::stop_node_() {
   // The frames in the old node are lost.
   this->started_ = false;
   this->tx_failed_count_.fetch_add(uxQueueSpacesAvailable(this->tx_free_), std::memory_order_relaxed);
-  twai_node_delete(this->node_);
+  const esp_err_t err = twai_node_delete(this->node_);
+  if (err != ESP_OK) {
+    ESP_LOGE(TAG, "Deleting the TWAI node failed: %s", esp_err_to_name(err));
+    this->mark_failed();
+    return;
+  }
   this->node_ = nullptr;
-  this->start_at_ms_ = millis() + BUS_OFF_BITS * 1000 / this->bit_rate_hz_ + 1;
+  this->start_at_ms_ = App.get_loop_component_start_time() + BUS_OFF_BITS * 1000 / this->bit_rate_hz_ + 1;
 }
 
 canbus::CanEventFlags ESP32Can::get_events() {
   if (!this->started_) {
-    if (static_cast<int32_t>(millis() - this->start_at_ms_) < 0) {
+    const uint32_t now = App.get_loop_component_start_time();
+    if (static_cast<int32_t>(now - this->start_at_ms_) < 0) {
       return {};
     }
     if (this->node_ == nullptr && !this->create_node_()) {
-      this->start_at_ms_ = millis() + START_RETRY_MS;
+      this->start_at_ms_ = now + START_RETRY_MS;
       this->status_set_error(LOG_STR("Recovery after bus off failed"));
       return {};
     }
@@ -266,10 +275,10 @@ canbus::CanStatus ESP32Can::get_status() {
   status.bus_error_count = this->bus_error_count_.load(std::memory_order_relaxed);
   status.arb_lost_count = this->arb_lost_count_.load(std::memory_order_relaxed);
   twai_node_status_t node_status;
-  if (this->node_ == nullptr) {
-    status.bus_off = true;  // waiting for a new node
+  if (this->node_ == nullptr || !this->started_) {
+    status.bus_off = true;  // waiting for a new node or for an idle bus: frames cannot be sent
   } else if (twai_node_get_info(this->node_, &node_status, nullptr) == ESP_OK) {
-    status.bus_off = this->started_ && node_status.state == TWAI_ERROR_BUS_OFF;
+    status.bus_off = node_status.state == TWAI_ERROR_BUS_OFF;
     status.rx_error_counter = std::min<uint16_t>(node_status.rx_error_count, UINT8_MAX);
     status.tx_error_counter = std::min<uint16_t>(node_status.tx_error_count, UINT8_MAX);
   }
