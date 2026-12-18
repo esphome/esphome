@@ -15,6 +15,10 @@
 #ifdef USE_API_HOMEASSISTANT_SERVICES
 #include "homeassistant_service.h"
 #endif
+#ifdef USE_NOISE_STREAM
+// Only present in the build when a link has a noise stream
+#include "esphome/components/noise/noise_stream.h"
+#endif
 
 #ifdef USE_LOGGER
 #include "esphome/components/logger/logger.h"
@@ -693,6 +697,13 @@ bool APIServer::save_noise_psk(noise::psk_t psk, bool make_active) {
     ESP_LOGW(TAG, "New PSK matches old");
     return true;
   }
+#ifdef USE_NOISE_STREAM
+  // A link peer that holds this key could authenticate to the api with it
+  if (noise::NoiseStream::uses_key(psk)) {
+    ESP_LOGW(TAG, "Rejecting a key that a link uses");
+    return false;
+  }
+#endif
 
   SavedNoisePsk new_saved_psk{psk};
   bool result = this->update_noise_psk_(new_saved_psk, LOG_STR("Noise PSK saved"), LOG_STR("Failed to save Noise PSK"),
