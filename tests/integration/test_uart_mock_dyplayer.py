@@ -45,6 +45,12 @@ async def test_uart_mock_dyplayer(
 
         assert not await is_playing()
 
+        # A path that is too long is not sent, so the state stays as it is
+        refused = waiter.expect("Path is too long")
+        press("play_long_path")
+        await waiter.wait(refused)
+        assert not await is_playing()
+
         # A play command counts as playing at once: the module is silent, so no answer can have set the state
         press("module_mute")
         command = waiter.expect("Command AA 07 02 00 01 B4")
@@ -179,6 +185,25 @@ async def test_uart_mock_dyplayer(
         assert waiter.count(FINISHED) == finished_count
         assert await is_playing()
 
+        # A volume command leaves the play state alone: the answer to a query from before it is used. It is the
+        # held answer that reports the end of the playback, before the module answers another query.
+        held = waiter.expect("Answer held")
+        press("module_finish_held")
+        await waiter.wait(held)
+        command = waiter.expect("Command AA 13 01 1E DC")
+        press("volume_200")
+        await waiter.wait(command)
+        finished = waiter.expect(FINISHED)
+        answered = waiter.expect("Query answered")
+        press("module_release")
+        await waiter.wait(finished)
+        assert not answered.done()
+        finished_count += 1
+        assert waiter.count(FINISHED) == finished_count
+        playing = waiter.expect("Play state: playing")
+        press("module_play")
+        await waiter.wait(playing)
+
         # A broken answer is no answer: the query times out, the next one clears the warning
         for button, log in (
             ("module_bad_checksum", "Invalid response checksum"),
@@ -199,6 +224,15 @@ async def test_uart_mock_dyplayer(
         await waiter.wait(warning)
         cleared = waiter.expect("cleared Warning flag")
         press("module_unmute")
+        await waiter.wait(cleared)
+
+        # The wait for an answer ends by itself: the warning comes although no further update follows
+        warning = waiter.expect("No response to play state query")
+        press("query_then_stop_polling")
+        await waiter.wait(warning)
+        cleared = waiter.expect("cleared Warning flag")
+        press("module_unmute")
+        press("start_polling")
         await waiter.wait(cleared)
 
         assert not [

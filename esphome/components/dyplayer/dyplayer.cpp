@@ -1,5 +1,5 @@
 #include "dyplayer.h"
-#include "esphome/core/hal.h"
+#include "esphome/core/application.h"
 #include "esphome/core/log.h"
 #include "esphome/core/progmem.h"
 
@@ -56,22 +56,26 @@ void DYPlayer::loop() {
   this->read_available([this](uint8_t byte) {
     this->reader_.feed(byte, [this](const uint8_t *frame, size_t len) { return this->handle_frame_(frame, len); });
   });
+  if (!this->awaiting_response_ || App.get_loop_component_start_time() - this->query_time_ < RESPONSE_TIMEOUT_MS)
+    return;
+  // Checked here and not in update(), so that the wait ends in time with any update interval
+  this->awaiting_response_ = false;
+  this->response_outdated_ = false;
+  this->disable_loop();
+  this->status_set_warning(LOG_STR("No response to play state query"));
 }
 
 void DYPlayer::update() {
-  const uint32_t now = millis();
-  if (this->awaiting_response_) {
-    if (now - this->query_time_ < RESPONSE_TIMEOUT_MS)
-      return;
-    this->status_set_warning(LOG_STR("No response to play state query"));
-  }
+  // Only one query is outstanding at a time; loop() ends the wait
+  if (this->awaiting_response_)
+    return;
   // Whatever is left of an earlier response is stale by now
   this->discard_available();
   this->reader_.reset();
-  this->awaiting_response_ = false;
   this->send_command_(CMD_QUERY_PLAY_STATE);
   this->awaiting_response_ = true;
-  this->query_time_ = now;
+  // The same clock as in loop(), also when a callback of loop() gets here
+  this->query_time_ = App.get_loop_component_start_time();
   this->enable_loop();
 }
 
@@ -84,8 +88,11 @@ void DYPlayer::start() {
 void DYPlayer::pause() {
   ESP_LOGD(TAG, "Pausing playback");
   this->send_command_(CMD_PAUSE);
-  if (this->state_ == PLAY_STATE_PLAYING)
+  if (this->state_ == PLAY_STATE_PLAYING) {
     this->set_state_(PLAY_STATE_PAUSED);
+  } else {
+    this->invalidate_response_();
+  }
 }
 
 void DYPlayer::stop() {
@@ -121,8 +128,8 @@ void DYPlayer::select_file(uint16_t file) {
 
 void DYPlayer::play_path(Device device, const char *path) {
   ESP_LOGD(TAG, "Playing %s on device %u", path, device);
-  this->send_path_(CMD_PLAY_PATH, device, path);
-  this->set_state_(PLAY_STATE_PLAYING);
+  if (this->send_path_(CMD_PLAY_PATH, device, path))
+    this->set_state_(PLAY_STATE_PLAYING);
 }
 
 void DYPlayer::interlude_file(Device device, uint16_t file) {
@@ -135,8 +142,8 @@ void DYPlayer::interlude_file(Device device, uint16_t file) {
 
 void DYPlayer::interlude_path(Device device, const char *path) {
   ESP_LOGD(TAG, "Interlude with %s on device %u", path, device);
-  this->send_path_(CMD_INTERLUDE_PATH, device, path);
-  this->set_state_(PLAY_STATE_PLAYING);
+  if (this->send_path_(CMD_INTERLUDE_PATH, device, path))
+    this->set_state_(PLAY_STATE_PLAYING);
 }
 
 void DYPlayer::stop_interlude() {
@@ -144,6 +151,7 @@ void DYPlayer::stop_interlude() {
   this->send_command_(CMD_STOP_INTERLUDE);
   // Returns to what was interrupted, which may be silence; without an interlude it stops playback
   this->state_uncertain_ = true;
+  this->invalidate_response_();
 }
 
 void DYPlayer::previous_folder_first() {
@@ -208,7 +216,6 @@ void DYPlayer::send_command_(uint8_t command, const uint8_t *data, size_t len) {
 
   ESP_LOGV(TAG, "Sending command 0x%02X with %u data bytes", command, static_cast<unsigned>(len));
   this->write_array(frame, FRAME_OVERHEAD + len);
-  this->response_outdated_ = this->awaiting_response_;
 }
 
 void DYPlayer::send_uint16_(uint8_t command, uint16_t value) {
@@ -217,16 +224,17 @@ void DYPlayer::send_uint16_(uint8_t command, uint16_t value) {
   this->send_command_(command, data, sizeof(data));
 }
 
-void DYPlayer::send_path_(uint8_t command, Device device, const char *path) {
+bool DYPlayer::send_path_(uint8_t command, Device device, const char *path) {
   const size_t len = strlen(path);
   if (len > MAX_PATH_LENGTH) {
     ESP_LOGW(TAG, "Path is too long");
-    return;
+    return false;
   }
   uint8_t data[1 + MAX_PATH_LENGTH];
   data[0] = device;
   std::copy_n(path, len, data + 1);
   this->send_command_(command, data, 1 + len);
+  return true;
 }
 
 bool DYPlayer::handle_frame_(const uint8_t *frame, size_t len) {
@@ -239,8 +247,10 @@ bool DYPlayer::handle_frame_(const uint8_t *frame, size_t len) {
     ESP_LOGW(TAG, "Unexpected response to command 0x%02X", command);
     return true;
   }
-  this->awaiting_response_ = false;
+  // Clearing the warning logs, which may run an automation that sends a command. The response still counts as
+  // pending then, so that command marks it as outdated.
   this->status_clear_warning();
+  this->awaiting_response_ = false;
   this->disable_loop();
   if (this->response_outdated_) {
     this->response_outdated_ = false;
@@ -265,6 +275,7 @@ bool DYPlayer::handle_frame_(const uint8_t *frame, size_t len) {
 void DYPlayer::set_state_(PlayState state) {
   this->state_ = state;
   this->state_uncertain_ = false;
+  this->invalidate_response_();
 }
 
 }  // namespace esphome::dyplayer

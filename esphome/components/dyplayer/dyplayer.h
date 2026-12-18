@@ -95,10 +95,13 @@ class DYPlayer final : public PollingComponent, public uart::UARTDevice {
 
   void send_command_(uint8_t command, const uint8_t *data = nullptr, size_t len = 0);
   void send_uint16_(uint8_t command, uint16_t value);
-  void send_path_(uint8_t command, Device device, const char *path);
+  // Sends nothing and returns false if the path is too long
+  bool send_path_(uint8_t command, Device device, const char *path);
   bool handle_frame_(const uint8_t *frame, size_t len);
   // The state a command leads to; it also ends the uncertainty left by an earlier command
   void set_state_(PlayState state);
+  // For commands that may change the play state: a response requested before them may report the state from before
+  void invalidate_response_() { this->response_outdated_ = this->awaiting_response_; }
 
 #ifdef DYPLAYER_ON_FINISHED_PLAYBACK_COUNT
   AutomationList<DYPLAYER_ON_FINISHED_PLAYBACK_COUNT> finished_playback_automations_;

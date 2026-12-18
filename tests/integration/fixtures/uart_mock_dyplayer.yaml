@@ -187,6 +187,30 @@ button:
           id(module_held_state) = -1;
           id(mock_uart).inject_to_rx_buffer(response, sizeof(response));
   - platform: template
+    name: "Module Finish Held"
+    on_press:
+      - lambda: |-
+          id(module_state) = 0;
+          id(module_hold) = true;
+  - platform: template
+    name: "Play Long Path"
+    on_press:
+      # One character more than DYPlayer::MAX_PATH_LENGTH; the schema would reject it, a lambda can pass it
+      - lambda: id(player).play_path(dyplayer::DEVICE_SD_CARD, "/AAAAAAAA*/BBBBBBBB*/CCCCCCCC*/DDDDDDDD*/EEEEE*MP3");
+  - platform: template
+    name: "Query Then Stop Polling"
+    on_press:
+      - lambda: |-
+          // Take in an answer that is on its way, so that the query below is the one left without an answer
+          id(player).loop();
+          id(module_mute) = true;
+          id(player).update();
+          id(player).stop_poller();
+  - platform: template
+    name: "Start Polling"
+    on_press:
+      - lambda: id(player).start_poller();
+  - platform: template
     name: "Module Bad Checksum"
     on_press:
       - lambda: id(module_corrupt) = 1;
