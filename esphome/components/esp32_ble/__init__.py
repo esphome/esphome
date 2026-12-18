@@ -40,7 +40,8 @@ from esphome.const import (
     CONF_NAME,
     CONF_NAME_ADD_MAC_SUFFIX,
 )
-from esphome.core import CORE, EsphomeError, core_data_accessor
+from esphome.core import CORE, Define, EsphomeError, core_data_accessor
+from esphome.coroutine import CoroPriority, coroutine_with_priority
 import esphome.final_validate as fv
 from esphome.types import ConfigType
 
@@ -621,14 +622,27 @@ def final_validation(config: ConfigType) -> None:
         if config[CONF_CLASSIC_BT]
         else 0
     )
+    if classic_connections and not _needs_ble(config, full_config):
+        max_connections = 0
     _configure_connection_limits(max_connections, classic_connections)
+
+
+def _needs_ble(config: ConfigType, full_config: ConfigType) -> bool:
+    return (
+        config[CONF_ADVERTISING]
+        or any(domain in full_config for domain in BLE_42_API_USERS)
+        or _has_gatt_client(full_config)
+        or bool(CORE.data.get(DOMAIN, {}).get(KEY_USED_CONNECTION_SLOTS))
+    )
 
 
 def _configure_connection_limits(
     max_connections: int, classic_connections: int
 ) -> None:
     # ESPHome reserves one additional slot for BLE advertising/scanning.
-    host_capacity = max_connections + 1 + classic_connections
+    host_capacity = classic_connections + (
+        max_connections + 1 if max_connections else 0
+    )
     if classic_connections and host_capacity > IDF_MAX_CONNECTIONS:
         raise cv.Invalid(
             f"{max_connections} BLE connections + {classic_connections} Classic connections "
@@ -642,27 +656,65 @@ def _configure_connection_limits(
     # Set controller-specific max connections for ESP32 (classic)
     # CONFIG_BTDM_CTRL_BLE_MAX_CONN is ESP32-specific controller limit (just connections, not ADV/SCAN)
     # For newer chips (C3/S3/etc), different configs are used automatically
-    add_idf_sdkconfig_option("CONFIG_BTDM_CTRL_BLE_MAX_CONN", max_connections)
+    if max_connections:
+        add_idf_sdkconfig_option("CONFIG_BTDM_CTRL_BLE_MAX_CONN", max_connections)
 
 
 FINAL_VALIDATE_SCHEMA = final_validation
 
 
 def request_classic_bt() -> None:
-    """Enable Classic alongside BLE for components that need BR/EDR."""
-    config = CORE.config[DOMAIN]
-    classic_connections = config.get(CONF_CLASSIC_MAX_ACL_CONNECTIONS, 1)
+    """Enable BR/EDR, retaining BLE when configured."""
     try:
         validate_classic_bt_target()
+    except cv.Invalid as err:
+        raise EsphomeError(f"esp32_ble: {err.msg}") from err
+    cg.add_define("USE_ESP32_BLE_CLASSIC_BT")
+
+
+@coroutine_with_priority(CoroPriority.FINAL)
+async def _finalize_bluetooth_mode() -> None:
+    # Components can request Classic or register BLE handlers in any codegen order.
+    if Define("USE_ESP32_BLE_CLASSIC_BT") in CORE.defines:
+        config = CORE.config[DOMAIN]
+        needs_ble = (
+            _needs_ble(config, CORE.config)
+            or Define("USE_ESP32_BLE_ADVERTISING") in CORE.defines
+            or any(
+                cg.get_slot_count(f"ESPHOME_ESP32_BLE_{kind}_EVENT_HANDLER_COUNT")
+                for kind in ("GAP", "GAP_SCAN", "GATTC", "GATTS")
+            )
+        )
+        _configure_classic_bt(config, needs_ble)
+        if not needs_ble:
+            return
+
+    # ESP-IDF 5.5.6 and 6.1.1 drop BLE bond keys on re-encryption. These symbols
+    # only exist when Bluedroid includes BLE.
+    if idf_private_headers_supported() and _drops_bond_keys(idf_version()):
+        cg.add_define("USE_ESP32_BLE_BLUEDROID_BOND_KEYS")
+        _wrap_bluedroid_symbols("smp_check_auth_req", "btm_sec_clear_ble_keys")
+        add_src_cmake(bluedroid_headers_cmake("bluedroid_bond_keys.c"))
+
+
+def _configure_classic_bt(config: ConfigType, needs_ble: bool) -> None:
+    classic_connections = config.get(CONF_CLASSIC_MAX_ACL_CONNECTIONS, 1)
+    try:
         _configure_connection_limits(
-            config.get(CONF_MAX_CONNECTIONS, DEFAULT_MAX_CONNECTIONS),
+            config.get(CONF_MAX_CONNECTIONS, DEFAULT_MAX_CONNECTIONS)
+            if needs_ble
+            else 0,
             classic_connections,
         )
     except cv.Invalid as err:
-        # A component can first request Classic during code generation.
         raise EsphomeError(f"esp32_ble: {err.msg}") from err
-    cg.add_define("USE_ESP32_BLE_CLASSIC_BT")
-    add_idf_sdkconfig_option("CONFIG_BTDM_CTRL_MODE_BTDM", True)
+    add_idf_sdkconfig_option(
+        "CONFIG_BTDM_CTRL_MODE_BTDM"
+        if needs_ble
+        else "CONFIG_BTDM_CTRL_MODE_BR_EDR_ONLY",
+        True,
+    )
+    add_idf_sdkconfig_option("CONFIG_BT_BLE_ENABLED", needs_ble)
     add_idf_sdkconfig_option("CONFIG_BT_CLASSIC_ENABLED", True)
     add_idf_sdkconfig_option(
         "CONFIG_BTDM_CTRL_BR_EDR_MAX_ACL_CONN", classic_connections
@@ -711,11 +763,7 @@ async def to_code(config: ConfigType) -> None:
         # The headers only feed bluedroid_hex_wraps.cpp's ESP-IDF drift checks
         add_src_cmake(bluedroid_headers_cmake("bluedroid_hex_wraps.cpp"))
 
-    # ESP-IDF 5.5.6 and 6.1.1 drop bond keys on re-encryption (see bluedroid_bond_keys.c)
-    if idf_private_headers_supported() and _drops_bond_keys(idf_version()):
-        cg.add_define("USE_ESP32_BLE_BLUEDROID_BOND_KEYS")
-        _wrap_bluedroid_symbols("smp_check_auth_req", "btm_sec_clear_ble_keys")
-        add_src_cmake(bluedroid_headers_cmake("bluedroid_bond_keys.c"))
+    CORE.add_job(_finalize_bluetooth_mode)
 
     # Bluedroid runs a queued MTU or execute write request that fails at once again until the BTU task stack
     # overflows (see bluedroid_gattc_queue.c); every ESP-IDF release so far. Private headers, as above.

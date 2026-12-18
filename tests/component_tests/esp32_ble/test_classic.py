@@ -1,7 +1,8 @@
 """Validate the Classic controller gate and its codegen request."""
 
+from collections.abc import Callable
 from contextvars import Context
-from unittest.mock import patch
+from pathlib import Path
 
 import pytest
 
@@ -22,9 +23,14 @@ from esphome.const import (
     KEY_ESP32,
     PlatformFramework,
 )
-from esphome.core import CORE, EsphomeError
+from esphome.core import CORE, Define, EsphomeError
 
 from ..types import SetCoreConfigCallable
+
+
+def _finish_codegen() -> None:
+    CORE.add_job(esp32_ble._finalize_bluetooth_mode)
+    CORE.flush_tasks()
 
 
 def _stage(
@@ -106,12 +112,13 @@ def test_classic_accepts_original_esp32(
     esp32_ble.final_validation(config)
     CORE.config = {esp32_ble.DOMAIN: config}
 
-    with patch.object(esp32_ble.cg, "add_define") as add_define:
-        esp32_ble.request_classic_bt()
-
-    add_define.assert_called_once_with("USE_ESP32_BLE_CLASSIC_BT")
+    esp32_ble.request_classic_bt()
+    _finish_codegen()
+    assert Define("USE_ESP32_BLE_CLASSIC_BT") in CORE.defines
     sdkconfig = CORE.data[KEY_ESP32][KEY_SDKCONFIG_OPTIONS]
-    assert sdkconfig["CONFIG_BTDM_CTRL_MODE_BTDM"] is True
+    assert sdkconfig["CONFIG_BTDM_CTRL_MODE_BR_EDR_ONLY"] is True
+    assert sdkconfig["CONFIG_BT_BLE_ENABLED"] is False
+    assert sdkconfig["CONFIG_BT_ACL_CONNECTIONS"] == 2
     assert sdkconfig["CONFIG_BT_CLASSIC_ENABLED"] is True
     assert sdkconfig["CONFIG_BTDM_CTRL_BR_EDR_MAX_ACL_CONN"] == 2
     assert sdkconfig["CONFIG_BTDM_CTRL_BR_EDR_MAX_SYNC_CONN"] == 0
@@ -123,11 +130,10 @@ def test_classic_request_works_without_manual_switch(
     _stage(set_core_config, PlatformFramework.ESP32_IDF, VARIANT_ESP32)
     CORE.config = {esp32_ble.DOMAIN: esp32_ble.CONFIG_SCHEMA({})}
 
-    with patch.object(esp32_ble.cg, "add_define") as add_define:
-        esp32_ble.request_classic_bt()
-
-    add_define.assert_called_once_with("USE_ESP32_BLE_CLASSIC_BT")
-    assert CORE.data[KEY_ESP32][KEY_SDKCONFIG_OPTIONS]["CONFIG_BT_ACL_CONNECTIONS"] == 5
+    esp32_ble.request_classic_bt()
+    _finish_codegen()
+    assert Define("USE_ESP32_BLE_CLASSIC_BT") in CORE.defines
+    assert CORE.data[KEY_ESP32][KEY_SDKCONFIG_OPTIONS]["CONFIG_BT_ACL_CONNECTIONS"] == 1
     assert (
         CORE.data[KEY_ESP32][KEY_SDKCONFIG_OPTIONS][
             "CONFIG_BTDM_CTRL_BR_EDR_MAX_ACL_CONN"
@@ -169,6 +175,7 @@ def test_classic_shared_capacity(
     config = esp32_ble.CONFIG_SCHEMA(
         {
             "classic_bt": True,
+            "advertising": True,
             "max_connections": ble,
             "classic_max_acl_connections": classic,
         }
@@ -179,6 +186,7 @@ def test_classic_shared_capacity(
     assert options["CONFIG_BTDM_CTRL_BLE_MAX_CONN"] == ble
     CORE.config = {esp32_ble.DOMAIN: config}
     esp32_ble.request_classic_bt()
+    _finish_codegen()
     assert options["CONFIG_BT_ACL_CONNECTIONS"] == host_capacity
     assert options["CONFIG_BTDM_CTRL_BR_EDR_MAX_ACL_CONN"] == classic
 
@@ -191,6 +199,7 @@ def test_classic_rejects_oversubscribed_host(
     config = esp32_ble.CONFIG_SCHEMA(
         {
             "classic_bt": True,
+            "advertising": True,
             "max_connections": ble,
             "classic_max_acl_connections": classic,
         }
@@ -203,13 +212,14 @@ def test_component_request_rechecks_ble_only_budget(
     set_core_config: SetCoreConfigCallable,
 ) -> None:
     _stage(set_core_config, PlatformFramework.ESP32_IDF, VARIANT_ESP32)
-    config = esp32_ble.CONFIG_SCHEMA({"max_connections": 8})
+    config = esp32_ble.CONFIG_SCHEMA({"max_connections": 8, "advertising": True})
     esp32_ble.final_validation(config)
     options = CORE.data[KEY_ESP32][KEY_SDKCONFIG_OPTIONS]
     assert options["CONFIG_BT_ACL_CONNECTIONS"] == 9
     CORE.config = {esp32_ble.DOMAIN: config}
     with pytest.raises(EsphomeError, match="maximum is 9"):
         esp32_ble.request_classic_bt()
+        _finish_codegen()
     assert options["CONFIG_BT_ACL_CONNECTIONS"] == 9
 
 
@@ -234,8 +244,61 @@ def test_classic_budget_with_deprecated_tracker_limit(
     config = esp32_ble.CONFIG_SCHEMA({**ble_config, "classic_bt": True})
     esp32_ble.final_validation(config)
     assert config["max_connections"] == effective
-    CORE.config = {esp32_ble.DOMAIN: config}
+    CORE.config = {esp32_ble.DOMAIN: config, "esp32_ble_tracker": {}}
     esp32_ble.request_classic_bt()
+    _finish_codegen()
     options = CORE.data[KEY_ESP32][KEY_SDKCONFIG_OPTIONS]
     assert options["CONFIG_BTDM_CTRL_BLE_MAX_CONN"] == effective
     assert options["CONFIG_BT_ACL_CONNECTIONS"] == effective + 2
+
+
+@pytest.mark.parametrize("consumer", [*esp32_ble.BLE_42_API_USERS, "esp32_ble_client"])
+def test_component_request_with_ble_consumer(
+    set_core_config: SetCoreConfigCallable, consumer: str
+) -> None:
+    _stage(set_core_config, PlatformFramework.ESP32_IDF, VARIANT_ESP32)
+    CORE.config = {esp32_ble.DOMAIN: esp32_ble.CONFIG_SCHEMA({}), consumer: {}}
+    esp32_ble.request_classic_bt()
+    _finish_codegen()
+    options = CORE.data[KEY_ESP32][KEY_SDKCONFIG_OPTIONS]
+    assert options["CONFIG_BTDM_CTRL_MODE_BTDM"] is True
+    assert options["CONFIG_BT_BLE_ENABLED"] is True
+    assert options["CONFIG_BT_ACL_CONNECTIONS"] == 5
+
+
+def test_late_gap_handler_keeps_ble(set_core_config: SetCoreConfigCallable) -> None:
+    _stage(set_core_config, PlatformFramework.ESP32_IDF, VARIANT_ESP32)
+    CORE.config = {esp32_ble.DOMAIN: esp32_ble.CONFIG_SCHEMA({})}
+    esp32_ble.request_classic_bt()
+    esp32_ble.register_gap_event_handler(
+        esp32_ble.cg.MockObj("hub"), esp32_ble.cg.MockObj("listener")
+    )
+    _finish_codegen()
+    options = CORE.data[KEY_ESP32][KEY_SDKCONFIG_OPTIONS]
+    assert options["CONFIG_BTDM_CTRL_MODE_BTDM"] is True
+    assert options["CONFIG_BT_ACL_CONNECTIONS"] == 5
+
+
+@pytest.mark.parametrize(
+    "with_proxy", [False, True], ids=["classic-only", "classic-with-proxy"]
+)
+def test_generated_classic_stack(
+    generate_main: Callable[[str | Path], str], tmp_path: Path, with_proxy: bool
+) -> None:
+    config = tmp_path / "test.yaml"
+    yaml = (
+        "esphome:\n  name: test\nesp32:\n  variant: esp32\n"
+        "  framework: {type: esp-idf, version: 6.1.1}\n"
+        "esp32_ble: {classic_bt: true, classic_max_acl_connections: 2}\n"
+    )
+    if with_proxy:
+        yaml += (
+            "wifi: {ssid: MySSID, password: password1}\napi:\n"
+            "esp32_ble_tracker:\nbluetooth_proxy: {active: true}\n"
+        )
+    config.write_text(yaml)
+    generate_main(config)
+    options = CORE.data[KEY_ESP32][KEY_SDKCONFIG_OPTIONS]
+    assert options["CONFIG_BT_BLE_ENABLED"] is with_proxy
+    assert options["CONFIG_BT_ACL_CONNECTIONS"] == (6 if with_proxy else 2)
+    assert ("-Wl,--wrap=btm_sec_clear_ble_keys" in CORE.build_flags) is with_proxy
