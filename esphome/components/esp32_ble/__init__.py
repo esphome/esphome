@@ -649,8 +649,9 @@ def final_validation(config: ConfigType) -> None:
     add_idf_sdkconfig_option("CONFIG_BTDM_CTRL_BLE_MAX_CONN", max_connections)
 
     # C3/S3 controller: 828 B of DMA-capable RAM per activity slot, IDF default 6. Size it for the
-    # connections, one scan and one advertising set; BLE 5.0 keeps the default, as extended
-    # advertising and periodic sync take slots of their own.
+    # connections and one scan, plus two while advertising: the controller refuses the last link
+    # (Memory Full) with only one. BLE 5.0 keeps the default, as extended advertising and periodic
+    # sync take slots of their own.
     _, ble_50 = ble_feature_sets()
     if get_esp32_variant() in (VARIANT_ESP32C3, VARIANT_ESP32S3) and not ble_50:
         scanning = "esp32_ble_tracker" in full_config
@@ -661,7 +662,7 @@ def final_validation(config: ConfigType) -> None:
         )
         set_idf_sdkconfig_default(
             "CONFIG_BT_CTRL_BLE_MAX_ACT",
-            min(max_connections + scanning + advertising, CTRL_BLE_MAX_ACT_LIMIT),
+            min(max_connections + scanning + 2 * advertising, CTRL_BLE_MAX_ACT_LIMIT),
         )
 
 

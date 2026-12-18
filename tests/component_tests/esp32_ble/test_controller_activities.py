@@ -29,14 +29,14 @@ FRAMEWORK = "{type: esp-idf, version: 6.1.1}"
             "esp32c3",
             FRAMEWORK,
             "esp32_ble:\n  advertising: true\n",
-            4,
+            5,
             id="advertising",
         ),
         pytest.param(
             "esp32c3",
             FRAMEWORK,
             "esp32_ble_tracker: {}\nesp32_ble_server: {}\n",
-            5,
+            6,
             id="scan_and_server",
         ),
         pytest.param(
@@ -44,7 +44,7 @@ FRAMEWORK = "{type: esp-idf, version: 6.1.1}"
             FRAMEWORK,
             "esp32_ble_beacon:\n  type: iBeacon\n"
             "  uuid: c29ce823-e67a-4e71-bff2-abaa32e77a98\n",
-            4,
+            5,
             id="beacon",
         ),
         pytest.param(
