@@ -69,6 +69,26 @@ SECTION_MAPPING = {
     ),
 }
 
+# SDK and framework archives that hold one kind of code, named without "lib" and ".a".
+# A symbol the linker map places in one goes to this category before any name pattern,
+# and so does RAM in it that no symbol covers.
+ARCHIVE_CATEGORIES = {
+    "phy": "phy_radio",
+    "esp_phy": "phy_radio",
+    "pp": "wifi_phy_pp",
+    "net80211": "wifi_stack",
+    "esp_wifi": "wifi_stack",
+    "wpa_supplicant": "wifi_stack",
+    "wpa": "wifi_stack",  # ESP8266 SDK
+    "espnow": "wifi_stack",
+    "mesh": "wifi_stack",
+    "coexist": "wifi_bt_coex",
+    "esp_coex": "wifi_bt_coex",
+    "esp_eth": "ethernet_phy",
+    "spi_flash": "spi_flash",
+    "bootloader_support": "bootloader",
+}
+
 # Component identification rules
 # In SYMBOL_PATTERNS and DEMANGLED_PATTERNS a pattern matches anywhere in the name,
 # only at the start when it begins with "^", or the whole name when it also ends

@@ -13,6 +13,7 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING
 
 from .const import (
+    ARCHIVE_CATEGORIES,
     CORE_SUBCATEGORY_PATTERNS,
     DEMANGLED_PATTERNS,
     ESPHOME_COMPONENT_PATTERN,
@@ -276,6 +277,14 @@ def _parse_map_input_sections(map_text: str) -> list[MapInputSection]:
                 MapInputSection(output, int(fields[0], 16), size, " ".join(fields[2:]))
             )
     return sections
+
+
+def _archive_name(source: str) -> str | None:
+    """The archive name, phy for .../libphy.a(obj.o); None outside an archive."""
+    archive, found, _ = source.partition("(")
+    if not found:
+        return None
+    return archive.rsplit("/", 1)[-1].removeprefix("lib").removesuffix(".a")
 
 
 def _merge_spans(spans: list[tuple[int, int, str]]) -> list[tuple[int, int]]:
@@ -598,6 +607,8 @@ class MemoryAnalyzer:
         self._string_literals: list[StringLiteral] = []
         # Named symbols as (address, size, name), and the component each belongs to
         self._symbol_spans: list[tuple[int, int, str]] = []
+        # ARCHIVE_CATEGORIES category of each symbol's archive, from the linker map
+        self._symbol_archive_categories: dict[str, str] = {}
         self._symbol_components: dict[str, str] = {}
         # RAM without a symbol, from the linker map: (object, section, component) -> bytes
         self._unnamed_ram: Counter[tuple[str, str, str]] = Counter()
@@ -610,6 +621,7 @@ class MemoryAnalyzer:
         self._parse_symbols()
         self._scan_libraries()
         self._scan_source_symbols()
+        self._map_symbol_archives()
         self._categorize_symbols()
         self._analyze_cswtch_symbols()
         self._analyze_object_rodata()
@@ -794,6 +806,9 @@ class MemoryAnalyzer:
         # Must be before heuristic patterns since source attribution is authoritative
         if component := self._source_symbol_map.get(symbol_name):
             return component
+
+        if category := self._symbol_archive_categories.get(symbol_name):
+            return category
 
         # C patterns would match pieces of a mangled name ("K" in every "PKc"),
         # so C++ names try them last, demangled
@@ -2018,6 +2033,37 @@ class MemoryAnalyzer:
                 resolved[name] = [t.decode("utf-8", "backslashreplace") for t in texts]
         return resolved
 
+    @cached_property
+    def _map_inputs(self) -> list[MapInputSection]:
+        """Input sections of the linker map, empty without a usable map."""
+        if self._map_text is None:
+            return []
+        return _parse_map_input_sections(self._map_text)
+
+    def _map_symbol_archives(self) -> None:
+        """Record the ARCHIVE_CATEGORIES category of symbols placed in those archives.
+
+        Categories go by name, so a name defined in more than one object (static
+        __func__$0 copies) gets none.
+        """
+        inputs = sorted(self._map_inputs, key=lambda s: s.address)
+        starts = [s.address for s in inputs]
+        sources: dict[str, str | None] = {}
+        for address, _, name in self._symbol_spans:
+            index = bisect_right(starts, address) - 1
+            if index < 0 or address >= inputs[index].address + inputs[index].size:
+                source = None
+            else:
+                source = inputs[index].source
+            sources[name] = source if sources.get(name, source) == source else None
+        for name, source in sources.items():
+            if (
+                source is not None
+                and (archive := _archive_name(source))
+                and (category := ARCHIVE_CATEGORIES.get(archive))
+            ):
+                self._symbol_archive_categories[name] = category
+
     def _attribute_unnamed_ram(self) -> bool:
         """Charge RAM no symbol covers to its object's component, from the linker map.
 
@@ -2027,7 +2073,7 @@ class MemoryAnalyzer:
         """
         if self._map_text is None:
             return False
-        if not (inputs := _parse_map_input_sections(self._map_text)):
+        if not self._map_inputs:
             _LOGGER.warning("No input sections in the linker map; is it from GNU ld?")
             return False
         build_dir = self.elf_path.parent.resolve()
@@ -2045,15 +2091,17 @@ class MemoryAnalyzer:
             return path in self._rodata_scanned_objects
 
         mapped = {
-            output: map_section_name(output) for output in {s.output for s in inputs}
+            output: map_section_name(output)
+            for output in {s.output for s in self._map_inputs}
         }
         # Where merged sections share an address, the bytes the .rodata pass
         # charged are placed first, so they are not charged again
-        inputs.sort(
+        inputs = sorted(
+            self._map_inputs,
             key=lambda s: (
                 s.address,
                 not (mapped[s.output] == ".rodata" and rodata_charged(s.source)),
-            )
+            ),
         )
         starts = [s.address for s in inputs]
         spans = sorted(self._symbol_spans)
@@ -2093,9 +2141,10 @@ class MemoryAnalyzer:
                 component = max(
                     obj_weights.items(), key=lambda item: (item[0] != "other", item[1])
                 )[0]
-            elif "(" in obj:
-                archive = obj.partition("(")[0].removesuffix(".a").removeprefix("lib")
-                component = f"{_COMPONENT_PREFIX_LIB}{archive}"
+            elif archive := _archive_name(obj):
+                component = ARCHIVE_CATEGORIES.get(
+                    archive, f"{_COMPONENT_PREFIX_LIB}{archive}"
+                )
             else:
                 component = self._source_file_to_component(section.source)
             self._unnamed_ram[(obj, ram_section, component)] += unnamed

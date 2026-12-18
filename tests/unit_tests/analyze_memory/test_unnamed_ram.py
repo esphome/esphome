@@ -156,7 +156,9 @@ Linker script and memory map
     analyzer._symbol_spans = [(0x3FFE8000, 0x100, "big"), (0x3FFE8010, 0x4, "small")]
     analyzer._symbol_components = {"big": "wifi_stack", "small": "wifi_stack"}
     analyzer._attribute_unnamed_ram()
-    assert analyzer.get_unnamed_ram() == [("libpp.a(pp.o)", ".bss", "[lib]pp", 0x10)]
+    assert analyzer.get_unnamed_ram() == [
+        ("libpp.a(pp.o)", ".bss", "wifi_phy_pp", 0x10)
+    ]
 
 
 def test_map_text_ignores_stale_map(tmp_path: Path) -> None:
@@ -215,7 +217,7 @@ Linker script and memory map
     analyzer._attribute_unnamed_ram()
     assert analyzer.get_unnamed_ram() == [
         ("libhal.a(cache_hal.c.obj)", ".data", "[lib]hal", 0x30),
-        ("libphy.a(phy_debug.o)", ".data", "[lib]phy", 0x10),
+        ("libphy.a(phy_debug.o)", ".data", "phy_radio", 0x10),
     ]
     assert analyzer.sections[".data"].symbol_size == 0x40
 
