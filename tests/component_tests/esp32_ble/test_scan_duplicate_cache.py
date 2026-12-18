@@ -87,3 +87,11 @@ def test_request_after_write_raises() -> None:
     esp32_ble._get_scan_duplicate_cache().written = True
     with pytest.raises(ValueError, match="call it from to_code"):
         esp32_ble.request_scan_duplicate_cache_size(50)
+
+
+def test_request_above_kconfig_range_raises() -> None:
+    """The Kconfig would replace a size above 1000 with its default, so it raises."""
+    with pytest.raises(ValueError, match="at most 1000"):
+        esp32_ble.request_scan_duplicate_cache_size(1001)
+    esp32_ble.request_scan_duplicate_cache_size(1000)
+    assert esp32_ble._get_scan_duplicate_cache().size == 1000

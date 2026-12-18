@@ -163,6 +163,7 @@ SCAN_DUPLICATE_CACHE_SIZE_OPTION = {
     VARIANT_ESP32S3: "CONFIG_BT_CTRL_SCAN_DUPL_CACHE_SIZE",
 }
 MIN_SCAN_DUPLICATE_CACHE_SIZE = 10
+MAX_SCAN_DUPLICATE_CACHE_SIZE = 1000  # Kconfig range 10-1000
 
 
 @dataclass
@@ -182,6 +183,11 @@ def request_scan_duplicate_cache_size(size: int) -> None:
     For components that scan with duplicate filtering on. Call it from to_code; the largest
     request wins, and a CONFIG_*_SCAN_DUPL_CACHE_SIZE in sdkconfig_options overrides it.
     """
+    if size > MAX_SCAN_DUPLICATE_CACHE_SIZE:
+        raise ValueError(
+            f"request_scan_duplicate_cache_size() got {size}; the controller allows at most "
+            f"{MAX_SCAN_DUPLICATE_CACHE_SIZE}"
+        )
     cache = _get_scan_duplicate_cache()
     if cache.written:
         raise ValueError(
