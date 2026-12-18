@@ -324,7 +324,8 @@ inline HttpReadResult http_read_fully(HttpContainer *container, uint8_t *buffer,
   while (read_index < total_size) {
     int read_bytes_or_error = container->read(buffer + read_index, std::min(chunk_size, total_size - read_index));
 
-    App.feed_wdt();
+    // The update check reads on its own task, which the ESP32 task watchdog does not watch
+    App.feed_wdt_if_watched();
     yield();
 
     auto result = http_read_loop_result(read_bytes_or_error, last_data_time, timeout_ms, container->is_read_complete());
