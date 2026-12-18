@@ -25,7 +25,7 @@
 
 namespace esphome::zigbee {
 
-class ZigbeeAttribute final : public ZigbeeAttributeBase {
+class ZigbeeAttribute final : public ZigbeeAttributeBase, public ZigbeeAttributeInterface {
  public:
   ZigbeeAttribute(ZigbeeComponent *parent, uint8_t endpoint_id, uint16_t cluster_id, uint8_t role, uint16_t attr_id,
                   uint8_t attr_type, float scale, uint8_t max_size)
@@ -37,6 +37,8 @@ class ZigbeeAttribute final : public ZigbeeAttributeBase {
       this->on_value_callback_.call(attribute);
     }
   }
+
+  template<typename T> void add_attr(uint8_t attr_access, T value);
 
 #ifdef USE_SENSOR
   template<typename T> void connect(sensor::Sensor *sensor);
@@ -52,6 +54,10 @@ class ZigbeeAttribute final : public ZigbeeAttributeBase {
   float scale_;
   LazyCallbackManager<void(ezb_zcl_attribute_t attribute)> on_value_callback_{};
 };
+
+template<typename T> void ZigbeeAttribute::add_attr(uint8_t attr_access, T value) {
+  this->ZigbeeAttributeBase::add_attr(attr_access, std::move(value), this);
+}
 
 #ifdef USE_SENSOR
 template<typename T> void ZigbeeAttribute::connect(sensor::Sensor *sensor) {

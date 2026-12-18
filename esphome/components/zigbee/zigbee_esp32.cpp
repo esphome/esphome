@@ -62,9 +62,11 @@ void ZigbeeComponent::factory_reset() {
 }
 
 void ZigbeeComponent::report() {
-  for (const auto &[_, attribute] : this->attributes_) {
+#if ZIGBEE_MAX_REPORTS
+  for (const auto &attribute : this->report_list_) {
     attribute->report();
   }
+#endif
 }
 
 void ZigbeeComponent::esp_zigbee_alarm_bdb_commissioning(ezb_bdb_comm_mode_mask_t mode) {

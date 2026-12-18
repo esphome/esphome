@@ -19,7 +19,7 @@ enum ZigbeeReportT {
   ZIGBEE_REPORT_FORCE,
 };
 
-class ZigbeeEntityBase : public Component, public ZigbeeAttributeInterface {
+class ZigbeeEntityBase : public Component, public ZigbeeReportInterface {
  public:
   void loop() override;
   void set_report(ZigbeeReportT report);
