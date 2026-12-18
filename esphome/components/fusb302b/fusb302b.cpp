@@ -33,6 +33,8 @@ static constexpr uint32_t IDLE_POLL_INTERVAL_MS = 1000;
 static constexpr uint32_t SOURCE_CAP_WAIT_MS = 5000;
 // Time to wait after each GET_SOURCE_CAP / soft reset before the next recovery step
 static constexpr uint32_t SOURCE_CAP_RETRY_MS = 2500;
+// A source without a contract repeats its capabilities within 200 ms
+static constexpr uint32_t SOURCE_CAP_UNKNOWN_CONTRACT_WAIT_MS = 300;
 // Upper bound on back-to-back interrupt handling while INT_N stays asserted
 static constexpr uint8_t MAX_IRQ_ROUNDS = 8;
 // BC_LVL is read this many extra times to confirm a stable measurement
@@ -221,8 +223,13 @@ void FUSB302B::run_task_() {
         vTaskSuspend(nullptr);
     }
     if (bits & NOTIFY_REQUEST) {
-      // When unattached, the new voltage is simply used at the next attach
-      this->request_pending_ = this->attached_;
+      // When unattached, the new voltage is used at the next attach. Restart recovery already waits for capabilities,
+      // which use the latest voltage, and fails the request if none arrive.
+      this->request_pending_ =
+          this->attached_ &&
+          (!this->waiting_for_source_caps_ ||
+           (this->source_cap_step_ != SourceCapStep::SOURCE_CAP_STEP_UNKNOWN_CONTRACT_WAIT &&
+            this->source_cap_step_ != SourceCapStep::SOURCE_CAP_STEP_UNKNOWN_CONTRACT_SOFT_RESET_SENT));
     }
 
     // INT_N is held low until the interrupt registers are read, so a new event that arrives while it is
@@ -293,6 +300,7 @@ void FUSB302B::handle_interrupt_() {
   const uint8_t interrupt = regs[6];
 
   if ((interrupt & FUSB_INTERRUPT_I_VBUSOK) && !(status0 & FUSB_STATUS0_VBUSOK)) {
+    this->source_contract_unknown_ = false;
     if (this->attached_)
       this->detach_();
     return;
@@ -394,6 +402,7 @@ void FUSB302B::try_attach_() {
   if (this->state_ == PdState::PD_STATE_ERROR) {
     if (!this->init_chip_())
       return;
+    this->source_contract_unknown_ = true;
     ESP_LOGI(TAG, "Communication restored");
     this->set_state_(PdState::PD_STATE_DISCONNECTED);
   }
@@ -405,6 +414,7 @@ void FUSB302B::try_attach_() {
   }
   // A source may present its CC pull-up before VBUS is on; detach is only detected when VBUS drops
   if (!(status0 & FUSB_STATUS0_VBUSOK)) {
+    this->source_contract_unknown_ = false;
     this->cc_ambiguous_logged_ = false;
     return;
   }
@@ -443,7 +453,10 @@ void FUSB302B::try_attach_() {
   ESP_LOGD(TAG, "Attached on CC%u", meas_switch == FUSB_SWITCHES0_MEAS_CC1 ? 1 : 2);
   this->attached_ = true;
   this->cc_ambiguous_logged_ = false;
-  this->start_source_cap_wait_(SourceCapStep::SOURCE_CAP_STEP_WAIT);
+  // After a restart or lost communication the source may still hold a contract and send nothing on its own
+  this->start_source_cap_wait_(this->source_contract_unknown_ ? SourceCapStep::SOURCE_CAP_STEP_UNKNOWN_CONTRACT_WAIT
+                                                              : SourceCapStep::SOURCE_CAP_STEP_WAIT);
+  this->source_contract_unknown_ = false;
   this->set_state_and_contract_(PdState::PD_STATE_DEFAULT_CONTRACT, DEFAULT_CONTRACT);
 }
 
@@ -493,7 +506,7 @@ void FUSB302B::start_negotiation_() {
   this->start_source_cap_wait_(SourceCapStep::SOURCE_CAP_STEP_GET_SENT);
 }
 
-void FUSB302B::send_soft_reset_() {
+void FUSB302B::send_soft_reset_(bool source_contract_unknown) {
   if (!this->reset_pd_()) {
     this->enter_error_();
     return;
@@ -504,7 +517,8 @@ void FUSB302B::send_soft_reset_() {
     return;
   }
   // The source answers a soft reset with new source capabilities
-  this->start_source_cap_wait_(SourceCapStep::SOURCE_CAP_STEP_SOFT_RESET_SENT);
+  this->start_source_cap_wait_(source_contract_unknown ? SourceCapStep::SOURCE_CAP_STEP_UNKNOWN_CONTRACT_SOFT_RESET_SENT
+                                                       : SourceCapStep::SOURCE_CAP_STEP_SOFT_RESET_SENT);
 }
 
 void FUSB302B::source_caps_failed_() {
@@ -530,6 +544,12 @@ void FUSB302B::check_source_caps_() {
     return;
   const uint32_t elapsed = millis() - this->source_cap_step_start_;
   switch (this->source_cap_step_) {
+    case SourceCapStep::SOURCE_CAP_STEP_UNKNOWN_CONTRACT_WAIT:
+      if (elapsed < SOURCE_CAP_UNKNOWN_CONTRACT_WAIT_MS)
+        return;
+      ESP_LOGD(TAG, "No source capabilities received after a restart or lost communication, sending soft reset");
+      this->send_soft_reset_(true);
+      return;
     case SourceCapStep::SOURCE_CAP_STEP_WAIT:
       if (elapsed < SOURCE_CAP_WAIT_MS)
         return;
@@ -546,7 +566,9 @@ void FUSB302B::check_source_caps_() {
       ESP_LOGD(TAG, "No source capabilities received, sending soft reset");
       this->send_soft_reset_();
       return;
+    // A source that does not answer a soft reset does not speak PD
     case SourceCapStep::SOURCE_CAP_STEP_SOFT_RESET_SENT:
+    case SourceCapStep::SOURCE_CAP_STEP_UNKNOWN_CONTRACT_SOFT_RESET_SENT:
       if (elapsed < SOURCE_CAP_RETRY_MS)
         return;
       this->source_caps_failed_();
