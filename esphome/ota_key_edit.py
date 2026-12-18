@@ -13,7 +13,7 @@ import yaml
 
 from esphome.components.noise import static_encryption_key
 from esphome.const import CONF_API, CONF_ENCRYPTION, CONF_KEY
-from esphome.core import CORE, EsphomeError
+from esphome.core import CORE, EsphomeError, core_data_accessor
 from esphome.espota2 import CONF_OLD_KEY, esphome_ota_items
 from esphome.types import ConfigType
 from esphome.util import filter_yaml_files
@@ -112,8 +112,7 @@ class _State:
     secrets_paths: dict[Path, Path] = field(default_factory=dict)  # by directory
 
 
-def _state() -> _State:
-    return CORE.data.setdefault(_DOMAIN, _State())
+_state = core_data_accessor(_DOMAIN, _State)
 
 
 def _scan(path: Path) -> _Scan:

@@ -138,11 +138,15 @@ class Valve : public EntityBase {
 
   virtual void control(const ValveCall &call) = 0;
 
+#ifdef USE_VALVE_PREFERENCES
   optional<ValveRestoreState> restore_state_();
+#endif
 
-  LazyCallbackManager<void()> state_callback_{};
+  EntityCallbackManager<void()> state_callback_{};
 
+#ifdef USE_VALVE_PREFERENCES
   ESPPreferenceObject rtc_;
+#endif
 };
 
 }  // namespace esphome::valve

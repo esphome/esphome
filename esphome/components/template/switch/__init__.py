@@ -13,7 +13,7 @@ from esphome.const import (
     CONF_TURN_ON_ACTION,
 )
 
-from .. import template_ns
+from .. import WIZARD_ROLE_SCHEMA, register_wizard_role, template_ns
 
 TemplateSwitch = template_ns.class_("TemplateSwitch", switch.Switch, cg.Component)
 
@@ -50,8 +50,10 @@ CONFIG_SCHEMA = cv.All(
             ),
         }
     )
+    .extend(WIZARD_ROLE_SCHEMA)
     .extend(cv.COMPONENT_SCHEMA),
     validate,
+    register_wizard_role,
 )
 
 
@@ -64,14 +66,11 @@ async def to_code(config):
             config[CONF_LAMBDA], [], return_type=cg.optional.template(bool)
         )
         cg.add(var.set_state_lambda(template_))
-    if CONF_TURN_OFF_ACTION in config:
-        await automation.build_automation(
-            var.get_turn_off_trigger(), [], config[CONF_TURN_OFF_ACTION]
-        )
-    if CONF_TURN_ON_ACTION in config:
-        await automation.build_automation(
-            var.get_turn_on_trigger(), [], config[CONF_TURN_ON_ACTION]
-        )
+    # Stopped by the next command
+    for key in (CONF_TURN_OFF_ACTION, CONF_TURN_ON_ACTION):
+        if (conf := config.get(key)) is not None:
+            target = await automation.build_trigger_target([], conf, stoppable=True)
+            cg.add(getattr(var, f"set_{key}")(target))
     # optimistic_ and assumed_state_ are false in C++; only emit setters to turn them on.
     if config[CONF_OPTIMISTIC]:
         cg.add(var.set_optimistic(True))

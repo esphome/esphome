@@ -1,0 +1,41 @@
+---
+esphome:
+  name: i2s-test
+
+esp32:
+  board: esp32dev
+
+i2s_audio:
+  i2s_bclk_pin: GPIO27
+  i2s_lrclk_pin: GPIO26
+  full_duplex: true
+
+speaker:
+  - platform: i2s_audio
+    id: spk_1
+    dac_type: external
+    i2s_dout_pin:
+      number: GPIO12
+      allow_other_uses: true
+    sample_rate: 48000
+    bits_per_sample: 32bit
+    channel: stereo
+    timeout: never
+  - platform: i2s_audio
+    id: spk_2
+    dac_type: external
+    i2s_dout_pin:
+      number: GPIO12
+      allow_other_uses: true
+    sample_rate: 48000
+    bits_per_sample: 32bit
+    channel: stereo
+    timeout: never
+
+microphone:
+  - platform: i2s_audio
+    i2s_din_pin: GPIO34
+    adc_type: external
+    sample_rate: 48000
+    bits_per_sample: 32bit
+    channel: stereo

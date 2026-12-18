@@ -56,6 +56,8 @@ class FanCall {
     this->oscillating_ = oscillating;
     return *this;
   }
+  /// Set oscillation from text: on, off or toggle (or the given on/off words). False if the text is none of them.
+  bool parse_oscillating(const char *str, const char *on = nullptr, const char *off = nullptr);
   optional<bool> get_oscillating() const { return this->oscillating_; }
   FanCall &set_speed(int speed) {
     this->speed_ = speed;
@@ -163,8 +165,10 @@ class Fan : public EntityBase {
 
   virtual void control(const FanCall &call) = 0;
 
+#ifdef USE_FAN_PREFERENCES
   optional<FanRestoreState> restore_state_();
   void save_state_();
+#endif
 
   void dump_traits_(const char *tag, const char *prefix);
 
@@ -185,8 +189,10 @@ class Fan : public EntityBase {
   /// Wire the Fan-owned preset modes pointer into the given traits object.
   void wire_preset_modes_(FanTraits &traits) { traits.set_supported_preset_modes_(&this->supported_preset_modes_); }
 
-  LazyCallbackManager<void()> state_callback_{};
+  EntityCallbackManager<void()> state_callback_{};
+#ifdef USE_FAN_PREFERENCES
   ESPPreferenceObject rtc_;
+#endif
   FanRestoreMode restore_mode_{FanRestoreMode::NO_RESTORE};
 
  private:
