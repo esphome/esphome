@@ -147,7 +147,7 @@ dependencies:
     version: 9.6.1
   fastled/FastLED:
     git: https://github.com/FastLED/FastLED.git
-    version: d44c800a9e876a8394caefc2ce4915dd96dac77b
+    version: 5e831b8203bc9237394f7f5b01b1a2ca40740e81
     rules:
       - if: "$ESPHOME_ARDUINO_COMPONENT == 1"
   # noise (api, ota)
