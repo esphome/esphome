@@ -404,6 +404,8 @@ void EmonTxUpdate::check() {
   auto *result = new CheckResult{this, {}, nullptr};
   this->check_running_ = true;
   if (xTaskCreate(check_task_fn, "emontx_check", 8192, result, 1, nullptr) != pdPASS) {
+    ESP_LOGE(TAG, "Failed to create the update check task");
+    this->status_set_error(LOG_STR("Failed to start update check task"));
     this->check_running_ = false;
     delete result;
   }

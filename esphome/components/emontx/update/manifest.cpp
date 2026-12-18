@@ -28,7 +28,8 @@ bool parse_manifest(const uint8_t *data, size_t len, ManifestOffer &offer) {
         continue;
       }
       JsonObject ota = build["ota"];
-      if (!ota["path"].is<const char *>() || !ota["sha256"].is<const char *>()) {
+      const char *path = ota["path"];
+      if (path == nullptr || *path == '\0' || !ota["sha256"].is<const char *>()) {
         return false;
       }
       std::array<uint8_t, 32> sha256;
@@ -38,7 +39,7 @@ bool parse_manifest(const uint8_t *data, size_t len, ManifestOffer &offer) {
       }
       offer.title = root["name"] | "";
       offer.version = version;
-      offer.firmware_url = ota["path"].as<std::string>();
+      offer.firmware_url = path;
       offer.release_url = ota["release_url"] | "";
       offer.summary = ota["summary"] | "";
       offer.sha256 = sha256;

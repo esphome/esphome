@@ -1,3 +1,4 @@
+import string
 from typing import Any
 
 from esphome import automation
@@ -103,12 +104,8 @@ FINAL_VALIDATE_SCHEMA = final_validate
 
 def _validate_sha256(value: Any) -> str:
     value = cv.string_strict(value)
-    if len(value) != 64:
+    if len(value) != 64 or any(c not in string.hexdigits for c in value):
         raise cv.Invalid("SHA256 must be 64 hexadecimal characters")
-    try:
-        bytes.fromhex(value)
-    except ValueError as e:
-        raise cv.Invalid(f"SHA256 must be valid hexadecimal: {e}") from e
     return value
 
 

@@ -63,8 +63,14 @@ TEST(EmonTxManifest, RejectedManifestLeavesOfferUntouched) {
   EXPECT_FALSE(parse(replaced(VALID, "638645", "63864z"), offer));            // bad hex
   EXPECT_FALSE(parse(replaced(VALID, R"(7c7206")", R"(7c720600")"), offer));  // checksum too long
   EXPECT_FALSE(parse(NO_VERSION, offer));
-  EXPECT_FALSE(parse(replaced(VALID, R"("version":"v1.2.0")", R"("version":"")"), offer));     // empty version
-  EXPECT_FALSE(parse(replaced(VALID, R"("path":)", R"("paths":)"), offer));                    // no ota.path
+  EXPECT_FALSE(parse(replaced(VALID, R"("version":"v1.2.0")", R"("version":"")"), offer));  // empty version
+  EXPECT_FALSE(parse(replaced(VALID, R"("path":)", R"("paths":)"), offer));                 // no ota.path
+  EXPECT_FALSE(parse(
+      replaced(
+          VALID,
+          R"("path":"https://github.com/openenergymonitor/emon32-fw/releases/download/v1.2.0/emon32-v1.2.0-062c777.bin")",
+          R"("path":"")"),
+      offer));                                                                                 // empty ota.path
   EXPECT_FALSE(parse(R"({"name":"emon32 firmware","version":"v1.2.0","builds":[]})", offer));  // no builds
   EXPECT_EQ(offer.version, "v1.1.1");
 }
