@@ -1881,10 +1881,15 @@ def _mark_sensitive(
         )
     ):
         if isinstance(conf, str):
-            return yaml_util.SensitiveStr(conf)
-        if isinstance(conf, float):
-            return yaml_util.SensitiveFloat(conf)
-        return yaml_util.SensitiveInt(conf)
+            wrapped = yaml_util.SensitiveStr(conf)
+        elif isinstance(conf, float):
+            wrapped = yaml_util.SensitiveFloat(conf)
+        else:
+            wrapped = yaml_util.SensitiveInt(conf)
+        # Carry the per-field !secret name so shared values keep distinct
+        # references in the dumped user-config snapshot.
+        wrapped.secret_name = yaml_util.secret_name_of(conf)
+        return wrapped
     return conf
 
 

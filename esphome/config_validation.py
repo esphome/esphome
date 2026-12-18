@@ -123,6 +123,7 @@ from esphome.yaml_util import (
     SensitiveInt,
     SensitiveStr,
     make_data_base,
+    secret_name_of,
 )
 
 if typing.TYPE_CHECKING:
@@ -614,15 +615,27 @@ class SensitiveValidator:
         # idempotent; bool is an int subclass and must stay bool.
         if isinstance(validated, (Sensitive, bool)):
             return validated
+        # The inner validator returns a fresh scalar, so carry the per-field
+        # !secret name across the re-wrap; without it, secrets sharing a
+        # value collide in the value-keyed _SECRET_VALUES on dump.
+        secret_name = secret_name_of(value)
         if isinstance(validated, str):
-            return SensitiveStr(validated)
+            wrapped = SensitiveStr(validated)
+            wrapped.secret_name = secret_name
+            return wrapped
         if isinstance(validated, int):
-            return (SensitiveHexInt if isinstance(validated, HexInt) else SensitiveInt)(
-                validated
+            wrapped = (
+                SensitiveHexInt(validated)
+                if isinstance(validated, HexInt)
+                else SensitiveInt(validated)
             )
+            wrapped.secret_name = secret_name
+            return wrapped
         if isinstance(validated, Lambda):
             # Marked, not masked: the dumper keeps the lambda representer.
-            return add_class_to_obj(validated, Sensitive)
+            wrapped = add_class_to_obj(validated, Sensitive)
+            wrapped.secret_name = secret_name
+            return wrapped
         return validated
 
     def __repr__(self) -> str:
