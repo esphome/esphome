@@ -358,14 +358,13 @@ void VoiceAssistant::stop_pipeline_without_client_() {
   this->continue_conversation_ = false;
   if (this->state_ == State::IDLE)
     return;
-  if (this->state_ == State::STOP_MICROPHONE || this->state_ == State::STOPPING_MICROPHONE) {
-    // A response or follow-up queued behind the shutdown waits for the client that is gone
-    this->desired_state_ = State::IDLE;
-  } else if (this->mic_source_->is_running() || (this->mic_source2_ && this->mic_source2_->is_running()) ||
-             this->state_ == State::STARTING_MICROPHONE) {
+  if ((this->mic_source_->is_running() || (this->mic_source2_ && this->mic_source2_->is_running()) ||
+       this->state_ == State::STARTING_MICROPHONE) &&
+      this->state_ != State::STOP_MICROPHONE && this->state_ != State::STOPPING_MICROPHONE) {
     this->set_state_(State::STOP_MICROPHONE, State::IDLE);
   } else {
-    this->set_state_(State::IDLE, State::IDLE);
+    // A response or follow-up queued behind a shutdown waits for the client that is gone
+    this->set_state_after_mic_stop_(State::IDLE);
   }
   this->cancel_timeout(PLAYBACK_TIMEOUT_ID);
   this->signal_stop_();
@@ -765,6 +764,7 @@ void VoiceAssistant::client_subscription(api::APIConnection *client, bool subscr
       return;
     }
     this->api_client_ = nullptr;
+    this->client_generation_++;
     // A client that never got on_client_connected gets no on_client_disconnected either
     const bool connected = !this->client_connected_pending_;
     this->client_connected_pending_ = false;
@@ -795,6 +795,7 @@ void VoiceAssistant::client_subscription(api::APIConnection *client, bool subscr
   this->abandon_replaced_client_();
 
   this->api_client_ = client;
+  this->client_generation_++;
 #ifdef USE_VOICE_ASSISTANT_WAKE_WORD_AUDIO
   this->wake_word_audio_requested_ = (flags & api::enums::VOICE_ASSISTANT_SUBSCRIBE_WAKE_WORD_AUDIO) != 0;
   ESP_LOGD(TAG, "Wake word audio %s",
@@ -854,8 +855,8 @@ void VoiceAssistant::end_session_() {
   this->end_pending_ = false;
 #ifdef USE_VOICE_ASSISTANT_EVENT_CALLBACK
   // The client can unsubscribe or be replaced before the deferred trigger runs
-  this->defer([this, client = this->api_client_]() {
-    if (this->is_current_client_(client))
+  this->defer([this, generation = this->client_generation_]() {
+    if (this->is_current_client_(generation))
       this->event_callback_.call(VoiceAssistantEvent::VOICE_ASSISTANT_EVENT_END);
   });
 #endif
@@ -1203,8 +1204,8 @@ void VoiceAssistant::on_event(const api::VoiceAssistantEventResponse &msg) {
         text += "...";
       }
       ESP_LOGD(TAG, "Response: \"%s\"", text.c_str());
-      this->defer([this, text, client = this->api_client_]() {
-        if (!this->is_current_client_(client))
+      this->defer([this, text = std::move(text), generation = this->client_generation_]() {
+        if (!this->is_current_client_(generation))
           return;
         this->fire_text_event_(VoiceAssistantEvent::VOICE_ASSISTANT_EVENT_TTS_START, text);
 #ifdef USE_SPEAKER
@@ -1227,8 +1228,8 @@ void VoiceAssistant::on_event(const api::VoiceAssistantEventResponse &msg) {
         return;
       }
       ESP_LOGD(TAG, "Response URL: \"%s\"", url.c_str());
-      this->defer([this, url, client = this->api_client_]() {
-        if (!this->is_current_client_(client))
+      this->defer([this, url = std::move(url), generation = this->client_generation_]() {
+        if (!this->is_current_client_(generation))
           return;
 #ifdef USE_MEDIA_PLAYER
         if ((this->media_player_ != nullptr) && (!this->started_streaming_tts_)) {
@@ -1287,8 +1288,8 @@ void VoiceAssistant::on_event(const api::VoiceAssistantEventResponse &msg) {
         return;
       } else if (code == "wake-provider-missing" || code == "wake-engine-missing") {
         // Wake word is not set up or not ready on Home Assistant so stop and do not retry until user starts again.
-        this->defer([this, client = this->api_client_]() {
-          if (this->is_current_client_(client))
+        this->defer([this, generation = this->client_generation_]() {
+          if (this->is_current_client_(generation))
             this->request_stop();
         });
         this->defer_error_(std::move(code), std::move(message));

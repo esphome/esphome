@@ -1,6 +1,8 @@
 #ifdef USE_HOST
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <initializer_list>
@@ -221,6 +223,7 @@ class VoiceAssistantTestAudioSource {
 namespace esphome::voice_assistant::testing {
 
 using api::enums::VoiceAssistantEvent;
+using TriggerEvent = voice_assistant::VoiceAssistantEvent;
 using media_player::MediaPlayerState;
 
 // Short, so that a test can wait for it. The scheduler runs on the real clock.
@@ -256,10 +259,9 @@ class VoiceAssistantStateMachine : public ::testing::Test {
     this->va_.set_volume_multiplier(1.0f);
     this->va_.set_conversation_timeout(300000);
     this->va_.set_tts_playback_start_timeout(PLAYBACK_START_TIMEOUT_MS);
-    this->va_.add_on_event_callback([this](voice_assistant::VoiceAssistantEvent event) {
-      if (event == voice_assistant::VoiceAssistantEvent::VOICE_ASSISTANT_EVENT_END)
-        this->ends_++;
-    });
+    this->va_.add_on_event_callback([this](TriggerEvent event) { this->events_.push_back(event); });
+    this->va_.add_on_text_event_callback(
+        [this](TriggerEvent event, const std::string &) { this->text_events_.push_back(event); });
     this->va_.call();  // setup()
     this->va_.client_subscription(&this->connection_, true);
     this->run_loop();
@@ -356,12 +358,18 @@ class VoiceAssistantStateMachine : public ::testing::Test {
     this->run_loop();
   }
 
+  /// How many times the automations of an event ran.
+  std::ptrdiff_t fired(TriggerEvent event) const {
+    return std::count(this->events_.begin(), this->events_.end(), event);
+  }
+  std::ptrdiff_t text_fired(TriggerEvent event) const {
+    return std::count(this->text_events_.begin(), this->text_events_.end(), event);
+  }
   /// How many pipelines the device asked Home Assistant to start.
-  size_t pipelines() const {
-    size_t count = 0;
-    for (const auto &request : this->connection_.requests)
-      count += request.start ? 1 : 0;
-    return count;
+  size_t pipelines() const { return this->pipelines(this->connection_); }
+  static size_t pipelines(const api::VoiceAssistantTestConnection &connection) {
+    return static_cast<size_t>(std::count_if(connection.requests.begin(), connection.requests.end(),
+                                             [](const auto &request) { return request.start; }));
   }
   /// Whether the last pipeline the device asked for starts at the wake word stage.
   bool last_pipeline_waits_for_wake_word() const {
@@ -373,18 +381,20 @@ class VoiceAssistantStateMachine : public ::testing::Test {
     return false;
   }
   /// Whether microphone audio captured now reaches Home Assistant.
-  bool streams_microphone() {
-    const size_t before = this->connection_.audio_bytes;
+  bool streams_microphone() { return this->streams_microphone(this->connection_); }
+  bool streams_microphone(const api::VoiceAssistantTestConnection &connection) {
+    const size_t before = connection.audio_bytes;
     this->mic_.capture(std::vector<uint8_t>(64, 1));
     this->run_loop();
-    return this->connection_.audio_bytes > before;
+    return connection.audio_bytes > before;
   }
 
   api::VoiceAssistantTestConnection connection_;
   microphone::VoiceAssistantTestMicrophoneSource mic_;
   FakeMediaPlayer player_;
   VoiceAssistant va_;
-  int ends_{0};
+  std::vector<TriggerEvent> events_;
+  std::vector<TriggerEvent> text_events_;
 };
 
 TEST_F(VoiceAssistantStateMachine, MicrophoneStreamsOnlyWhileHomeAssistantListens) {
@@ -418,7 +428,7 @@ TEST_F(VoiceAssistantStateMachine, ResponseEndsThePipeline) {
   EXPECT_FALSE(this->va_.is_running());
   EXPECT_EQ(this->connection_.announcements_finished, 1);
   EXPECT_EQ(this->pipelines(), 1);
-  EXPECT_EQ(this->ends_, 1);
+  EXPECT_EQ(this->fired(TriggerEvent::VOICE_ASSISTANT_EVENT_END), 1);
 }
 
 TEST_F(VoiceAssistantStateMachine, PipelineWithoutResponseEndsAtRunEnd) {
@@ -429,7 +439,7 @@ TEST_F(VoiceAssistantStateMachine, PipelineWithoutResponseEndsAtRunEnd) {
   this->event(VoiceAssistantEvent::VOICE_ASSISTANT_RUN_END);
   EXPECT_FALSE(this->va_.is_running());
   EXPECT_TRUE(this->player_.urls.empty());
-  EXPECT_EQ(this->ends_, 1);
+  EXPECT_EQ(this->fired(TriggerEvent::VOICE_ASSISTANT_EVENT_END), 1);
 }
 
 TEST_F(VoiceAssistantStateMachine, FollowUpWaitsForTheResponseAndSkipsTheWakeWord) {
@@ -713,14 +723,11 @@ TEST_F(VoiceAssistantStateMachine, NewSubscriberEndsTheRunOfTheStaleOne) {
   EXPECT_FALSE(this->va_.is_running());
   EXPECT_FALSE(this->mic_.is_running());
   // The new client gets no audio of a pipeline that it did not start
-  this->mic_.capture(std::vector<uint8_t>(64, 1));
-  this->run_loop();
-  EXPECT_EQ(reconnected.audio_bytes, 0);
+  EXPECT_FALSE(this->streams_microphone(reconnected));
 
   this->va_.request_start(false, true);
   this->run_loop();
-  ASSERT_EQ(reconnected.requests.size(), 1);
-  EXPECT_TRUE(reconnected.requests[0].start);
+  EXPECT_EQ(this->pipelines(reconnected), 1);
 }
 
 TEST_F(VoiceAssistantStateMachine, NewSubscriberAfterTheEndOfSpeechCanStartAPipeline) {
@@ -737,30 +744,25 @@ TEST_F(VoiceAssistantStateMachine, NewSubscriberAfterTheEndOfSpeechCanStartAPipe
 
   this->va_.request_start(false, true);
   this->run_loop();
-  ASSERT_EQ(reconnected.requests.size(), 1);
-  EXPECT_TRUE(reconnected.requests[0].start);
+  EXPECT_EQ(this->pipelines(reconnected), 1);
 }
 
 TEST_F(VoiceAssistantStateMachine, ContinuousStartFromOnClientConnectedResumesListening) {
   api::VoiceAssistantTestConnection reconnected;
-  // The callback outlives the test body
-  auto connected = std::make_shared<int>(0);
-  this->va_.add_on_event_callback([this, connected](voice_assistant::VoiceAssistantEvent event) {
-    if (event == voice_assistant::VoiceAssistantEvent::VOICE_ASSISTANT_EVENT_CLIENT_CONNECTED) {
-      (*connected)++;
+  this->va_.add_on_event_callback([this](TriggerEvent event) {
+    if (event == TriggerEvent::VOICE_ASSISTANT_EVENT_CLIENT_CONNECTED)
       this->va_.request_start(true, true);
-    }
   });
   this->start_pipeline(true);
   ASSERT_TRUE(this->mic_.is_running());
+  this->events_.clear();
 
   this->va_.client_subscription(&reconnected, true);
   // on_client_connected waits until the old pipeline has shut down
-  EXPECT_EQ(*connected, 0);
+  EXPECT_EQ(this->fired(TriggerEvent::VOICE_ASSISTANT_EVENT_CLIENT_CONNECTED), 0);
   this->run_loop();
-  EXPECT_EQ(*connected, 1);
-  ASSERT_EQ(reconnected.requests.size(), 1);
-  EXPECT_TRUE(reconnected.requests[0].start);
+  EXPECT_EQ(this->fired(TriggerEvent::VOICE_ASSISTANT_EVENT_CLIENT_CONNECTED), 1);
+  EXPECT_EQ(this->pipelines(reconnected), 1);
   EXPECT_TRUE(this->va_.is_running());
 }
 
@@ -780,12 +782,6 @@ TEST_F(VoiceAssistantStateMachine, NewSubscriberStopsTheResponseOfTheStaleOne) {
 }
 
 TEST_F(VoiceAssistantStateMachine, ResponseQueuedBeforeAReplacementIsNotPlayed) {
-  // The callback outlives the test body
-  auto tts_ends = std::make_shared<int>(0);
-  this->va_.add_on_text_event_callback([tts_ends](voice_assistant::VoiceAssistantEvent event, const std::string &) {
-    if (event == voice_assistant::VoiceAssistantEvent::VOICE_ASSISTANT_EVENT_TTS_END)
-      (*tts_ends)++;
-  });
   this->start_pipeline();
   this->hear_command();
   this->event(VoiceAssistantEvent::VOICE_ASSISTANT_INTENT_END,
@@ -797,7 +793,7 @@ TEST_F(VoiceAssistantStateMachine, ResponseQueuedBeforeAReplacementIsNotPlayed) 
   this->va_.client_subscription(&reconnected, true);
   this->run_loop();
   EXPECT_TRUE(this->player_.urls.empty());
-  EXPECT_EQ(*tts_ends, 0);
+  EXPECT_EQ(this->text_fired(TriggerEvent::VOICE_ASSISTANT_EVENT_TTS_END), 0);
 
   this->wait_for_playback_start_timeout();
   EXPECT_EQ(reconnected.announcements_finished, 0);
@@ -805,14 +801,9 @@ TEST_F(VoiceAssistantStateMachine, ResponseQueuedBeforeAReplacementIsNotPlayed) 
 }
 
 TEST_F(VoiceAssistantStateMachine, UnsubscribeAndNewSubscriberInOnePassEndsTheOldRun) {
-  // The callback outlives the test body
-  auto connected = std::make_shared<int>(0);
-  this->va_.add_on_event_callback([connected](voice_assistant::VoiceAssistantEvent event) {
-    if (event == voice_assistant::VoiceAssistantEvent::VOICE_ASSISTANT_EVENT_CLIENT_CONNECTED)
-      (*connected)++;
-  });
   this->start_pipeline();
   ASSERT_TRUE(this->mic_.is_running());
+  this->events_.clear();
 
   // The old client leaves cleanly and a new one subscribes before loop() runs
   this->va_.client_subscription(&this->connection_, false);
@@ -821,24 +812,15 @@ TEST_F(VoiceAssistantStateMachine, UnsubscribeAndNewSubscriberInOnePassEndsTheOl
   this->run_loop();
   EXPECT_FALSE(this->va_.is_running());
   EXPECT_FALSE(this->mic_.is_running());
-  EXPECT_EQ(*connected, 1);
-  this->mic_.capture(std::vector<uint8_t>(64, 1));
-  this->run_loop();
-  EXPECT_EQ(reconnected.audio_bytes, 0);
+  EXPECT_EQ(this->fired(TriggerEvent::VOICE_ASSISTANT_EVENT_CLIENT_CONNECTED), 1);
+  EXPECT_FALSE(this->streams_microphone(reconnected));
 
   this->va_.request_start(false, true);
   this->run_loop();
-  ASSERT_EQ(reconnected.requests.size(), 1);
-  EXPECT_TRUE(reconnected.requests[0].start);
+  EXPECT_EQ(this->pipelines(reconnected), 1);
 }
 
 TEST_F(VoiceAssistantStateMachine, ResponseTextQueuedBeforeAReplacementIsNotShown) {
-  // The callback outlives the test body
-  auto tts_starts = std::make_shared<int>(0);
-  this->va_.add_on_text_event_callback([tts_starts](voice_assistant::VoiceAssistantEvent event, const std::string &) {
-    if (event == voice_assistant::VoiceAssistantEvent::VOICE_ASSISTANT_EVENT_TTS_START)
-      (*tts_starts)++;
-  });
   this->start_pipeline();
   this->hear_command();
   this->event(VoiceAssistantEvent::VOICE_ASSISTANT_INTENT_END,
@@ -848,16 +830,12 @@ TEST_F(VoiceAssistantStateMachine, ResponseTextQueuedBeforeAReplacementIsNotShow
   api::VoiceAssistantTestConnection reconnected;
   this->va_.client_subscription(&reconnected, true);
   this->run_loop();
-  EXPECT_EQ(*tts_starts, 0);
+  EXPECT_EQ(this->text_fired(TriggerEvent::VOICE_ASSISTANT_EVENT_TTS_START), 0);
 }
 
 TEST_F(VoiceAssistantStateMachine, EventsQueuedBeforeAReplacementDoNotFire) {
-  // The callback outlives the test body
-  auto events = std::make_shared<std::vector<voice_assistant::VoiceAssistantEvent>>();
-  this->va_.add_on_event_callback([events](voice_assistant::VoiceAssistantEvent event) { events->push_back(event); });
   this->start_pipeline();
   this->hear_command();
-  events->clear();
   // The old client's last events arrive in the same batch as the new subscription
   this->send(VoiceAssistantEvent::VOICE_ASSISTANT_INTENT_END,
              {{"conversation_id", "abc"}, {"continue_conversation", "0"}});
@@ -865,10 +843,23 @@ TEST_F(VoiceAssistantStateMachine, EventsQueuedBeforeAReplacementDoNotFire) {
   api::VoiceAssistantTestConnection reconnected;
   this->va_.client_subscription(&reconnected, true);
   this->run_loop();
-  for (auto event : *events) {
-    EXPECT_NE(event, voice_assistant::VoiceAssistantEvent::VOICE_ASSISTANT_EVENT_INTENT_END);
-    EXPECT_NE(event, voice_assistant::VoiceAssistantEvent::VOICE_ASSISTANT_EVENT_END);
-  }
+  EXPECT_EQ(this->fired(TriggerEvent::VOICE_ASSISTANT_EVENT_INTENT_END), 0);
+  EXPECT_EQ(this->fired(TriggerEvent::VOICE_ASSISTANT_EVENT_END), 0);
+}
+
+TEST_F(VoiceAssistantStateMachine, EventsQueuedBeforeTheSameClientSubscribesAgainDoNotFire) {
+  this->start_pipeline();
+  this->hear_command();
+  // The client's last events arrive in the same batch as its unsubscribe and new subscription
+  this->send(VoiceAssistantEvent::VOICE_ASSISTANT_INTENT_END,
+             {{"conversation_id", "abc"}, {"continue_conversation", "0"}});
+  this->send(VoiceAssistantEvent::VOICE_ASSISTANT_RUN_END);
+  this->va_.client_subscription(&this->connection_, false);
+  this->va_.client_subscription(&this->connection_, true);
+  this->run_loop();
+  EXPECT_EQ(this->fired(TriggerEvent::VOICE_ASSISTANT_EVENT_INTENT_END), 0);
+  EXPECT_EQ(this->fired(TriggerEvent::VOICE_ASSISTANT_EVENT_END), 0);
+  EXPECT_EQ(this->fired(TriggerEvent::VOICE_ASSISTANT_EVENT_CLIENT_CONNECTED), 2);
 }
 
 TEST_F(VoiceAssistantStateMachine, ContinuousRunBetweenPipelinesIsNotRestartedForANewClient) {

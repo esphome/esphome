@@ -313,15 +313,14 @@ class VoiceAssistant final : public Component {
     this->event_callback_.call(event);
 #endif
   }
-  /// Whether the client that queued a deferred event is still subscribed. Events of a client that left or was
-  /// replaced in the same loop pass are dropped, so they do not reach the automations of the next client.
-  bool is_current_client_(api::APIConnection *client) const {
-    return (client != nullptr) && (client == this->api_client_);
+  /// Whether the client that queued a deferred event is still the subscribed one
+  bool is_current_client_(uint8_t generation) const {
+    return (this->api_client_ != nullptr) && (generation == this->client_generation_);
   }
   void defer_event_(VoiceAssistantEvent event) {
 #ifdef USE_VOICE_ASSISTANT_EVENT_CALLBACK
-    this->defer([this, event, client = this->api_client_]() {
-      if (this->is_current_client_(client))
+    this->defer([this, event, generation = this->client_generation_]() {
+      if (this->is_current_client_(generation))
         this->event_callback_.call(event);
     });
 #endif
@@ -333,16 +332,16 @@ class VoiceAssistant final : public Component {
   }
   void defer_text_event_(VoiceAssistantEvent event, std::string text) {
 #ifdef USE_VOICE_ASSISTANT_TEXT_EVENT_CALLBACK
-    this->defer([this, event, text = std::move(text), client = this->api_client_]() {
-      if (this->is_current_client_(client))
+    this->defer([this, event, text = std::move(text), generation = this->client_generation_]() {
+      if (this->is_current_client_(generation))
         this->text_event_callback_.call(event, text);
     });
 #endif
   }
   void defer_error_(std::string code, std::string message) {
 #ifdef USE_VOICE_ASSISTANT_ERROR_CALLBACK
-    this->defer([this, code = std::move(code), message = std::move(message), client = this->api_client_]() {
-      if (this->is_current_client_(client))
+    this->defer([this, code = std::move(code), message = std::move(message), generation = this->client_generation_]() {
+      if (this->is_current_client_(generation))
         this->error_callback_.call(code, message);
     });
 #endif
@@ -479,6 +478,8 @@ class VoiceAssistant final : public Component {
   bool use_wake_word_;
   uint8_t noise_suppression_level_;
   uint8_t auto_gain_;
+  // Changes whenever api_client_ does, so a deferred event of an earlier subscription is dropped
+  uint8_t client_generation_{0};
   bool continuous_{false};
   // A pipeline was requested and on_end has not fired for it yet
   bool end_pending_{false};
