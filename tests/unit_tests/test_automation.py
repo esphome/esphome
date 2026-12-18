@@ -2406,6 +2406,84 @@ def test_validate_automation_single_rejects_multiple() -> None:
         )
 
 
+def test_validate_automation_required_extra_list_extra_key_reports_extra_key() -> None:
+    validator = validate_automation({cv.Required(CONF_ID): cv.string_strict})
+    with pytest.raises(cv.Invalid) as exc_info:
+        validator(
+            [
+                {CONF_ID: "first", CONF_THEN: [{"delay": "1s"}]},
+                {
+                    CONF_ID: "second",
+                    "lambda": "x = 1;",
+                    CONF_THEN: [{"delay": "1s"}],
+                },
+            ]
+        )
+    message = str(exc_info.value)
+    assert "extra keys not allowed" in message
+    assert exc_info.value.path == [1, "lambda"]
+    assert "required key not provided" not in message
+    assert "Unable to find action" not in message
+
+
+@pytest.mark.parametrize(
+    ("config", "expected_path"),
+    [
+        (
+            [
+                {CONF_THEN: [{"delay": "1s"}]},
+                {"lambda": "x = 1;", CONF_THEN: [{"delay": "1s"}]},
+            ],
+            [1, "lambda"],
+        ),
+        (
+            [{"lambda": "x = 1;", CONF_THEN: [{"delay": "1s"}]}],
+            [0, "lambda"],
+        ),
+    ],
+)
+def test_validate_automation_list_with_then_and_extra_key_reports_extra_key(
+    config: list[ConfigType], expected_path: list[int | str]
+) -> None:
+    with pytest.raises(cv.Invalid) as exc_info:
+        validate_automation()(config)
+    message = str(exc_info.value)
+    assert "extra keys not allowed" in message
+    assert exc_info.value.path == expected_path
+    assert "Unable to find action" not in message
+    assert "Cannot have two actions" not in message
+
+
+def test_validate_automation_required_extra_dict_without_then() -> None:
+    validator = validate_automation({cv.Required(CONF_ID): cv.string_strict})
+    with pytest.raises(cv.MultipleInvalid) as exc_info:
+        validator({CONF_ID: "first", "lambda": "x = 1;"})
+    paths = [err.path for err in exc_info.value.errors]
+    assert ["lambda"] in paths
+    assert [CONF_THEN] in paths
+    assert [CONF_ID] not in paths
+
+
+@pytest.mark.parametrize(
+    ("config", "expected_substring"),
+    [
+        ([{"delay": "1s"}, {"delay": "not_a_time"}], "Unknown value 'not_a_time'"),
+        (
+            [{"delay": "1s"}, {"no_such_action": {}}],
+            "Unable to find action with the name 'no_such_action'",
+        ),
+    ],
+)
+def test_validate_automation_shorthand_action_list_preserves_action_error(
+    config: list[ConfigType], expected_substring: str
+) -> None:
+    with pytest.raises(cv.Invalid) as exc_info:
+        validate_automation()(config)
+    message = str(exc_info.value)
+    assert expected_substring in message
+    assert "extra keys not allowed" not in message
+
+
 def _lambda_condition(id_: str) -> ConfigType:
     return {
         "lambda": Lambda("return true;"),
