@@ -89,12 +89,6 @@ script:
                 n: !lambda return n - 1;
 
   # Not all inline
-  - id: with_delay
-    then:
-      - logger.log: "DELAY before"
-      - delay: 1s
-      - logger.log: "DELAY after"
-
   - id: two_delays
     mode: parallel
     then:

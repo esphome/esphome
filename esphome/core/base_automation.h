@@ -269,8 +269,8 @@ template<auto Before, auto After, typename... Ts> class ApplyDelayAction final :
   void stop() override { apply_delay_stop(this, running); }
 
  protected:
-  // Not num_running_, which also counts a delay that a restart from inside a run has started. One flag for both
-  // runs: the functions are unique to the action, so each class has one object.
+  // ApplyRunAction can check num_running_, which is back to 0 before it hands on; this one's also counts its pending
+  // delay, which a restart from inside a run starts again. One flag per class: its functions are unique to one object.
   static inline uint8_t running;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 };
 

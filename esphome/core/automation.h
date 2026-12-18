@@ -873,7 +873,7 @@ template<auto Body, typename... Ts> bool run_stoppable(uint8_t &running, const T
 }
 
 /// A TriggerTarget function that calls `void Body(const uint8_t &running, const Ts &...)` on trigger; Body returns
-/// once `running` reads 0. A stop inside a nested run ends the outer run too, as Automation::stop() does.
+/// once `running` reads 0.
 template<auto Body, typename... Ts> void trigger_target_stoppable(TriggerTargetOp op, const Ts *...x) {
   static uint8_t running;  // 0 once stopped; restored for an outer run
   if (op == TriggerTargetOp::TRIGGER_TARGET_OP_STOP) {

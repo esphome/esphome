@@ -130,19 +130,8 @@ def _delay_functions(code: str) -> tuple[str, str]:
     return match.group(1), match.group(2)
 
 
-def test_delay_takes_the_actions_around_it(generate_main) -> None:
-    """A delay and the inline actions before and after it are one ApplyDelayAction."""
-    main_cpp = generate_main(CONFIG)
-    assert constructed(main_cpp, "with_delay") == "script::SingleScript<>()"
-    (delay,) = _actions_of(main_cpp, _automation(main_cpp, "with_delay"))
-    before, after = _delay_functions(constructed(main_cpp, delay))
-    assert '"DELAY before"' in function_body(main_cpp, before)
-    assert '"DELAY after"' in function_body(main_cpp, after)
-    assert re.search(rf"\b{delay}->set_delay\(", main_cpp)
-
-
 def test_two_delays(generate_main) -> None:
-    """The run between two delays goes after the first; the second takes only the run after it."""
+    """A delay and the runs around it are one ApplyDelayAction; a run between two delays goes after the first."""
     main_cpp = generate_main(CONFIG)
     first, second = _actions_of(main_cpp, _automation(main_cpp, "two_delays"))
     before, middle = _delay_functions(constructed(main_cpp, first))
@@ -151,6 +140,7 @@ def test_two_delays(generate_main) -> None:
     assert "counter->value() += 1;" in body
     assert "if (!esphome__running)\n    return;" in body
     assert '"TWO middle"' in function_body(main_cpp, middle)
+    assert re.search(rf"\b{first}->set_delay\(", main_cpp)
     none, last = _delay_functions(constructed(main_cpp, second))
     assert none == "nullptr"
     assert '"TWO last"' in function_body(main_cpp, last)

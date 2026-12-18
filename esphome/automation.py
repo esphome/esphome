@@ -356,7 +356,7 @@ def _is_collecting(id_: ID) -> bool:
     return collector is not None and collector.action_id is id_
 
 
-def _collect_action(action: _InlineAction) -> bool:
+def _collect_action(action: _InlineAction | _InlineDelay) -> bool:
     """Record ``action`` as inline if it is the action or condition being collected.
 
     Matching the id leaves the conditions and child actions a builder creates to emit normally.
@@ -1489,8 +1489,7 @@ async def delay_action_to_code(
     args: TemplateArgsType,
 ) -> MockObj:
     template_ = await cg.templatable(config, args, cg.uint32)
-    if _is_collecting(action_id):
-        _INLINE_COLLECTOR.get().action = _InlineDelay(action_id, template_)
+    if _collect_action(_InlineDelay(action_id, template_)):
         return _COLLECTED_ACTION
     return _emit_delay(action_id, template_arg, template_)
 
@@ -2063,37 +2062,32 @@ def _emit_action_plan(
     templ: cg.TemplateArguments,
     arg_type: TemplateArgsType,
 ) -> list[MockObj]:
-    """Emit the plan; a delay takes the inline run after it, and the one before it if no delay took that."""
+    """Emit the plan; a delay takes the inline run after it, and the one before it if no delay took that.
+
+    ``_plan_append`` never leaves two runs next to each other.
+    """
     emitted: list[MockObj] = []
-    # A run not emitted yet, which the next delay takes as its Before
-    held: list[_InlineAction] | None = None
-    # A delay and its Before, waiting to see whether a run follows as its After
-    waiting: tuple[_InlineDelay, list[_InlineAction] | None] | None = None
-
-    def emit_waiting(after: list[_InlineAction] | None) -> None:
-        nonlocal waiting
-        if waiting is not None:
-            emitted.append(_emit_delay_with_runs(*waiting, after, templ, arg_type))
-            waiting = None
-
-    for item in plan:
-        if isinstance(item, list):
-            if waiting is not None:
-                emit_waiting(item)
-            else:
-                held = item
-            continue
-        emit_waiting(None)
+    index = 0
+    while index < len(plan):
+        item, before = plan[index], None
+        index += 1
+        if (
+            isinstance(item, list)
+            and index < len(plan)
+            and isinstance(plan[index], _InlineDelay)
+        ):
+            before, item = item, plan[index]
+            index += 1
         if isinstance(item, _InlineDelay):
-            waiting, held = (item, held), None
-            continue
-        if held is not None:
-            emitted.append(_emit_inline_run(held, templ, arg_type))
-            held = None
-        emitted.append(item)
-    emit_waiting(None)
-    if held is not None:
-        emitted.append(_emit_inline_run(held, templ, arg_type))
+            after = None
+            if index < len(plan) and isinstance(plan[index], list):
+                after = plan[index]
+                index += 1
+            emitted.append(_emit_delay_with_runs(item, before, after, templ, arg_type))
+        elif isinstance(item, list):
+            emitted.append(_emit_inline_run(item, templ, arg_type))
+        else:
+            emitted.append(item)
     return emitted
 
 
