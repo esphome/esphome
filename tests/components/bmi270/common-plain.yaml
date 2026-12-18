@@ -3,6 +3,16 @@ motion:
     id: plain_imu
     i2c_id: i2c_bus
     address: 0x69
+    interrupts:
+      any_motion: pin2
+    pin2:
+      output_enabled: true
+
+binary_sensor:
+  - platform: bmi270
+    bmi270_id: plain_imu
+    type: any_motion
+    name: Plain IMU Any motion
 
 sensor:
   - platform: bmi270

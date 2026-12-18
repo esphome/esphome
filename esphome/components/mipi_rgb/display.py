@@ -34,7 +34,7 @@ from esphome.components.mipi import (
     CONF_VSYNC_PULSE_WIDTH,
     MODE_RGB,
     PIXEL_MODE_16BIT,
-    PIXEL_MODE_18BIT,
+    PIXEL_MODES,
     DriverChip,
     dimension_schema,
     map_sequence,
@@ -146,7 +146,7 @@ def model_schema(config: ConfigType) -> cv.Schema:
         cv.Optional if model.get_default(CONF_WIDTH) and not is_swapped else cv.Required
     )
 
-    pixel_modes = (PIXEL_MODE_16BIT, PIXEL_MODE_18BIT, "16", "18")
+    pixel_modes = (*PIXEL_MODES, *(mode.removesuffix("bit") for mode in PIXEL_MODES))
     schema = display.FULL_DISPLAY_SCHEMA.extend(
         {
             model.option(CONF_RESET_PIN, cv.UNDEFINED): pins.gpio_output_pin_schema,

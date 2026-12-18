@@ -305,6 +305,16 @@ void WiFiComponent::wifi_lazy_init_() {
 
 #ifdef USE_WIFI_DPP
 void WiFiComponent::wifi_dpp_init_() {
+  // The supplicant needs a station interface; esp_wifi_init() leaves none when SoftAP is built in
+  wifi_mode_t mode = WIFI_MODE_NULL;
+  esp_wifi_get_mode(&mode);
+  if (mode == WIFI_MODE_NULL || mode == WIFI_MODE_AP) {
+    esp_err_t err = esp_wifi_set_mode(mode == WIFI_MODE_AP ? WIFI_MODE_APSTA : WIFI_MODE_STA);
+    if (err != ESP_OK) {
+      ESP_LOGW(TAG, "%s failed: %s", LOG_STR_LITERAL("esp_wifi_set_mode"), esp_err_to_name(err));
+      return;
+    }
+  }
   // With no callback the supplicant posts WIFI_EVENT_DPP_* events, handled with the other events
 #if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 0, 0)
   esp_err_t err = esp_supp_dpp_init();
@@ -1633,6 +1643,16 @@ bool WiFiComponent::wifi_start_ap_(const WiFiAP &ap) {
   }
   memcpy(reinterpret_cast<char *>(conf.ap.ssid), ap.ssid_.c_str(), ap.ssid_.size());
   conf.ap.channel = ap.has_channel() ? ap.get_channel() : 1;
+#ifdef SOC_WIFI_SUPPORT_5G
+  // Configured channels are 2.4 GHz (1-14); 5 GHz only mode needs a 5 GHz channel
+  static constexpr uint8_t AP_CHANNEL_5G = 36;
+  if (this->band_mode_ == WIFI_BAND_MODE_5G_ONLY) {
+    if (ap.has_channel()) {
+      ESP_LOGW(TAG, "AP channel %u is not available in 5 GHz only mode, using %u", ap.get_channel(), AP_CHANNEL_5G);
+    }
+    conf.ap.channel = AP_CHANNEL_5G;
+  }
+#endif
   conf.ap.ssid_hidden = ap.get_hidden();
   conf.ap.max_connection = 5;
   conf.ap.beacon_interval = 100;
