@@ -38,9 +38,13 @@ void PIDClimate::setup() {
   }
 
   // restore set points
+#ifdef USE_PID_PRESETS
   optional<climate::ClimateDeviceRestoreState> restore;
   if (this->on_boot_restore_from_ == OnBootRestoreFrom::ON_BOOT_RESTORE_FROM_MEMORY)
     restore = this->restore_state_();
+#else
+  auto restore = this->restore_state_();
+#endif
   if (restore.has_value()) {
     restore->to_call(this).perform();
   } else {
@@ -54,6 +58,7 @@ void PIDClimate::setup() {
     }
     this->target_temperature = this->default_target_temperature_;
   }
+#ifdef USE_PID_PRESETS
   this->setup_complete_ = true;
 
   if (restore.has_value())
@@ -67,8 +72,10 @@ void PIDClimate::setup() {
   }
   if (selected)
     this->preset_change_callback_.call();
+#endif
 }
 void PIDClimate::control(const climate::ClimateCall &call) {
+#ifdef USE_PID_PRESETS
   auto previous_preset = this->preset;
   auto previous_custom_preset = this->get_custom_preset();
   float previous_target = this->target_temperature;
@@ -80,6 +87,7 @@ void PIDClimate::control(const climate::ClimateCall &call) {
   } else if (call.get_preset().has_value()) {
     preset_selected = this->select_preset_(*call.get_preset());
   }
+#endif
   auto call_mode = call.get_mode();
   if (call_mode.has_value())
     this->mode = *call_mode;
@@ -93,11 +101,13 @@ void PIDClimate::control(const climate::ClimateCall &call) {
 
   this->publish_state();
 
+#ifdef USE_PID_PRESETS
   // After publish_state(), so automations see the state the whole call produced.
   bool changed = this->preset != previous_preset || this->get_custom_preset() != previous_custom_preset ||
                  this->target_temperature != previous_target;
   if (preset_selected && changed && this->setup_complete_)
     this->preset_change_callback_.call();
+#endif
 }
 climate::ClimateTraits PIDClimate::traits() {
   auto traits = climate::ClimateTraits();
@@ -114,12 +124,15 @@ climate::ClimateTraits PIDClimate::traits() {
   if (supports_heat_() && supports_cool_())
     traits.add_supported_mode(climate::CLIMATE_MODE_HEAT_COOL);
 
+#ifdef USE_PID_PRESETS
   // Custom presets are stored on the Climate base class and added by get_traits()
   for (uint8_t i = 0; i < this->preset_count_; i++)
     traits.add_supported_preset(this->preset_entry_(i).preset);
+#endif
 
   return traits;
 }
+#ifdef USE_PID_PRESETS
 PIDPresetEntry PIDClimate::preset_entry_(uint8_t index) const {
   PIDPresetEntry entry;
   progmem_memcpy(&entry, &this->preset_config_[index], sizeof(entry));
@@ -152,6 +165,7 @@ bool PIDClimate::select_custom_preset_(StringRef name) {
   }
   return false;
 }
+#endif
 void PIDClimate::dump_config() {
   LOG_CLIMATE("", "PID Climate", this);
   ESP_LOGCONFIG(TAG,
@@ -170,6 +184,7 @@ void PIDClimate::dump_config() {
                   controller_.ki_multiplier_, controller_.kd_multiplier_, controller_.deadband_output_samples_);
   }
 
+#ifdef USE_PID_PRESETS
   for (uint8_t i = 0; i < this->preset_count_; i++) {
     auto entry = this->preset_entry_(i);
     ESP_LOGCONFIG(TAG, "  Preset %s: %.1f°C", LOG_STR_ARG(climate::climate_preset_to_string(entry.preset)),
@@ -179,6 +194,7 @@ void PIDClimate::dump_config() {
     auto entry = this->custom_preset_entry_(i);
     ESP_LOGCONFIG(TAG, "  Preset %s: %.1f°C", entry.name, entry.target_temperature);
   }
+#endif
 
   if (this->autotuner_ != nullptr) {
     this->autotuner_->dump_config();

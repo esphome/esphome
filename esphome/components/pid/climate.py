@@ -87,7 +87,10 @@ def _validate_presets(presets: list[ConfigType]) -> list[ConfigType]:
     return presets
 
 
-def _validate_default_preset(config: ConfigType) -> ConfigType:
+def _validate_preset_options(config: ConfigType) -> ConfigType:
+    for key in (CONF_DEFAULT_PRESET, CONF_ON_BOOT_RESTORE_FROM, CONF_PRESET_CHANGE):
+        if key in config and CONF_PRESET not in config:
+            raise cv.Invalid(f"{key} needs {CONF_PRESET}", path=[key])
     if (default_preset := config.get(CONF_DEFAULT_PRESET)) is not None:
         names = [preset[CONF_NAME] for preset in config.get(CONF_PRESET, [])]
         if _preset_key(default_preset) not in {_preset_key(name) for name in names}:
@@ -167,7 +170,7 @@ CONFIG_SCHEMA = cv.All(
         }
     ),
     cv.has_at_least_one_key(CONF_COOL_OUTPUT, CONF_HEAT_OUTPUT),
-    _validate_default_preset,
+    _validate_preset_options,
 )
 
 
@@ -211,6 +214,7 @@ async def to_code(config: ConfigType) -> None:
     cg.add(var.set_default_target_temperature(config[CONF_DEFAULT_TARGET_TEMPERATURE]))
 
     if presets := config.get(CONF_PRESET):
+        cg.add_define("USE_PID_PRESETS")
         standard_presets: list[cg.StructInitializer] = []
         custom_presets: list[cg.StructInitializer] = []
         custom_names: list[str] = []
