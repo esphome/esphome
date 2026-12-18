@@ -59,10 +59,15 @@ void set_timeout(uint32_t timeout_ms) {
   watchdog_enable(timeout_ms, true);
 #endif
 
-#ifdef USE_BK72XX
-  // The period register is 16 bits wide, so a longer timeout would wrap to a much shorter one
-  lt_wdt_enable(std::min<uint32_t>(timeout_ms, 0xFFFF));
-#elif defined(USE_LIBRETINY)
+#ifdef USE_LIBRETINY
+#if defined(USE_BK72XX) || defined(USE_LN882X)
+  // BK72xx keeps 16 bits of the period; LN882x overflows its conversion above twice this
+  timeout_ms = std::min<uint32_t>(timeout_ms, 0xFFFF);
+#endif
+#ifdef USE_LN882X
+  // lt_wdt_enable() rounds down to a power-of-two period; twice the request rounds it up instead
+  timeout_ms *= 2;
+#endif
   lt_wdt_enable(timeout_ms);
 #endif
 }

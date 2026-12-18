@@ -28,8 +28,9 @@ from esphome.core import CORE, TimePeriodMilliseconds
         # LibreTiny: never below the 10s hardware watchdog
         ("test_rtl87xx_short.yaml", 10000),
         ("test_ln882x_explicit.yaml", 30000),
-        # BK72xx: 3 x 30s plus 1s margin is capped at the 16-bit hardware period
+        # BK72xx and LN882x: 3 x 30s plus 1s margin is capped at the longest period they hold
         ("test_bk72xx_long_timeout.yaml", 65535),
+        ("test_ln882x_long_timeout.yaml", 65535),
     ],
 )
 def test_watchdog_timeout_default(
@@ -76,4 +77,4 @@ def test_explicit_watchdog_rejected_above_bk72xx_limit(
 ) -> None:
     CORE.config_path = component_config_path("test_bk72xx_explicit_too_long.yaml")
     assert read_config({}) is None
-    assert "Must be at most 65535ms on BK72xx" in capsys.readouterr().out
+    assert "Must be at most 65535ms on bk72xx" in capsys.readouterr().out
