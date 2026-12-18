@@ -56,6 +56,12 @@ class RadioHardware {
           case RADIO_SET_PACKETPARAMS:
             this->packet_params = command;
             break;
+          case RADIO_WRITE_REGISTER:
+            if (command.size() == 4 && command[1] == (REG_TX_MODULATION >> 8) &&
+                command[2] == (REG_TX_MODULATION & 0xFF)) {
+              this->tx_modulation = command[3];
+            }
+            break;
           case RADIO_SET_DIOIRQPARAMS:
             this->dio1_mask = (uint16_t(command[3]) << 8) | command[4];
             break;
@@ -172,6 +178,8 @@ class RadioHardware {
   bool receiving{false};
   bool auto_complete{true};
   bool supported_version{true};
+  // Register 0x0889 (datasheet section 15.1); bit 2 is set after reset
+  uint8_t tx_modulation{0x0E};
 
  protected:
   uint8_t reply_byte_(const std::vector<uint8_t> &command) {
@@ -181,6 +189,9 @@ class RadioHardware {
     const size_t pos = command.size();
     switch (command[0]) {
       case RADIO_READ_REGISTER:
+        if (pos == 4 && command[1] == (REG_TX_MODULATION >> 8) && command[2] == (REG_TX_MODULATION & 0xFF)) {
+          return this->tx_modulation;
+        }
         if (pos >= 4) {
           static constexpr char VERSION[16] = "SX1262";
           return this->supported_version ? VERSION[pos - 4] : 0;
