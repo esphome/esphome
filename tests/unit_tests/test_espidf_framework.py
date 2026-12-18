@@ -20,6 +20,8 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from esphome.espidf.framework import (
+    _GH19473_SLEEP_MODES_EDITS,
+    _GH19473_VERSIONS,
     ESPHOME_STAMP_FILE,
     STAMP_SCHEMA_VERSION,
     _ccache_env,
@@ -33,6 +35,7 @@ from esphome.espidf.framework import (
     _get_python_env_path,
     _get_python_version,
     _parse_git_source,
+    _patch_sleep_modes_gh19473,
     _patch_tools_json_demote_unused_tools,
     _patch_tools_json_for_linux_arm64,
     _prefetch_idf_tool_archives,
@@ -892,6 +895,65 @@ def test_patch_tools_json_already_patched_is_noop(tmp_path: Path) -> None:
     with patch("esphome.espidf.framework.platform.machine", return_value="aarch64"):
         _patch_tools_json_for_linux_arm64(tmp_path)
     assert tools_json.read_text(encoding="utf-8") == before
+
+
+# ---------------------------------------------------------------------------
+# _patch_sleep_modes_gh19473
+# ---------------------------------------------------------------------------
+
+
+def _write_sleep_modes(framework_path: Path, side: int) -> Path:
+    """Write a sleep_modes.c holding each edit's unpatched (0) or patched (1) text."""
+    path = framework_path / "components" / "esp_hw_support" / "sleep_modes.c"
+    path.parent.mkdir(parents=True)
+    path.write_text(
+        "/* head */\n".join(edit[side] for edit in _GH19473_SLEEP_MODES_EDITS),
+        encoding="utf-8",
+    )
+    return path
+
+
+@pytest.mark.parametrize("version", sorted(_GH19473_VERSIONS))
+def test_patch_sleep_modes_gh19473_applies(tmp_path: Path, version: str) -> None:
+    path = _write_sleep_modes(tmp_path, 0)
+    _patch_sleep_modes_gh19473(tmp_path, version)
+    assert path.read_text(encoding="utf-8") == "/* head */\n".join(
+        new for _, new in _GH19473_SLEEP_MODES_EDITS
+    )
+
+
+@pytest.mark.parametrize(("version", "side"), [("6.1.1", 1), ("6.1.2", 0)])
+def test_patch_sleep_modes_gh19473_leaves_file(
+    tmp_path: Path, version: str, side: int
+) -> None:
+    path = _write_sleep_modes(tmp_path, side)
+    before = path.read_text(encoding="utf-8")
+    with patch("esphome.espidf.framework.write_file_if_changed") as write:
+        _patch_sleep_modes_gh19473(tmp_path, version)
+    write.assert_not_called()
+    assert path.read_text(encoding="utf-8") == before
+
+
+def test_patch_sleep_modes_gh19473_mismatch_warns(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    path = _write_sleep_modes(tmp_path, 0)
+    before = path.read_text(encoding="utf-8")
+    path.write_text(before.replace(_GH19473_SLEEP_MODES_EDITS[-1][0], ""), "utf-8")
+    with caplog.at_level(logging.WARNING):
+        _patch_sleep_modes_gh19473(tmp_path, "6.1.1")
+    assert "does not match ESP-IDF 6.1.1" in caplog.text
+    assert path.read_text(encoding="utf-8") == before.replace(
+        _GH19473_SLEEP_MODES_EDITS[-1][0], ""
+    )
+
+
+def test_patch_sleep_modes_gh19473_missing_file_warns(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    with caplog.at_level(logging.WARNING):
+        _patch_sleep_modes_gh19473(tmp_path, "6.1.1")
+    assert "Could not read" in caplog.text
 
 
 # ---------------------------------------------------------------------------
