@@ -431,7 +431,6 @@ void LvglComponent::settle_input_groups_(lv_obj_t *moved_focus) {
     this->move_inputs_to_(group, moved_focus);
     if (this->input_groups_settled_(group))
       return;
-    moved_focus = nullptr;
   }
   ESP_LOGW(TAG, "Focus actions kept changing the page or msgbox; encoders and keypads may not be in the shown group");
 }
@@ -460,8 +459,11 @@ void LvglComponent::move_inputs_to_(lv_group_t *group, lv_obj_t *moved_focus) {
       moved_focus = nullptr;
     // LVGL sends the release to the widget that has the focus in the group at that time. If the pressed widget
     // moved into the new group with the focus, the press continues. Else the press stops here, as LVGL stops a
-    // pointer press when its widget is removed.
-    lv_obj_t *pressed = moved_focus != nullptr ? moved_focus : lv_group_get_focused(previous);
+    // pointer press when its widget is removed. The moved focus is the pressed widget only while it is pressed: the
+    // input can be pressing a msgbox button while the page behind the msgbox changes.
+    lv_obj_t *pressed = moved_focus != nullptr && lv_obj_has_state(moved_focus, LV_STATE_PRESSED)
+                            ? moved_focus
+                            : lv_group_get_focused(previous);
     bool press_continues = pressed != nullptr && pressed == lv_group_get_focused(group);
     if (lv_indev_get_state(indev) == LV_INDEV_STATE_PRESSED && !press_continues) {
       lv_indev_wait_release(indev);
@@ -472,6 +474,10 @@ void LvglComponent::move_inputs_to_(lv_group_t *group, lv_obj_t *moved_focus) {
         lv_obj_send_event(pressed, LV_EVENT_PRESS_LOST, indev);
     }
     lv_indev_set_group(indev, group);
+    // LVGL handles all the steps of one encoder read in the group that the read started with. The reset stops the
+    // steps that are left, so they do not move the focus in the group that is now covered.
+    if (lv_indev_get_type(indev) == LV_INDEV_TYPE_ENCODER && lv_indev_get_state(indev) != LV_INDEV_STATE_PRESSED)
+      lv_indev_reset(indev, nullptr);
     input_moved = true;
   }
   // The default theme shows the focus ring only on a widget in the FOCUS_KEY state. When no input is active, LVGL
