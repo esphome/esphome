@@ -5,7 +5,12 @@ from esphome import automation, pins
 import esphome.codegen as cg
 from esphome.components import i2c
 from esphome.components.const import CONF_JPEG_QUALITY, CONF_PIXEL_FORMAT, CONF_WINDOW
-from esphome.components.esp32 import add_idf_component, add_idf_sdkconfig_option
+from esphome.components.esp32 import (
+    VARIANT_ESP32S3,
+    add_idf_component,
+    add_idf_sdkconfig_option,
+    get_esp32_variant,
+)
 from esphome.components.psram import DOMAIN as psram_domain
 from esphome.config_helpers import filter_source_files_from_defines
 import esphome.config_validation as cv
@@ -138,6 +143,11 @@ ENUM_SPECIAL_EFFECT = ESP32SpecialEffect.options(
 )
 
 camera_fb_location_t = cg.global_ns.enum("camera_fb_location_t")
+ESP32FormatConversion = esp32_camera_ns.enum("ESP32FormatConversion")
+ENUM_FORMAT_CONVERSION = {
+    "YUV422_TO_RGB565": ESP32FormatConversion.ESP32_CONVERSION_YUV422_TO_RGB565,
+}
+
 ENUM_FB_LOCATION = {
     "PSRAM": cg.global_ns.CAMERA_FB_IN_PSRAM,
     "DRAM": cg.global_ns.CAMERA_FB_IN_DRAM,
@@ -178,6 +188,9 @@ CONF_FRAME_BUFFER_LOCATION = "frame_buffer_location"
 CONF_CAPTURE_DELAY = "capture_delay"
 CONF_ON_CAPTURE_START = "on_capture_start"
 CONF_ON_CAPTURE_END = "on_capture_end"
+
+# hardware format conversion (ESP32-S3)
+CONF_FORMAT_CONVERSION = "format_conversion"
 
 # stream trigger
 CONF_ON_STREAM_START = "on_stream_start"
@@ -256,6 +269,9 @@ CONFIG_SCHEMA = cv.All(
             ),
             cv.Optional(CONF_PIXEL_FORMAT, default="JPEG"): cv.enum(
                 PIXEL_FORMATS, upper=True
+            ),
+            cv.Optional(CONF_FORMAT_CONVERSION): cv.enum(
+                ENUM_FORMAT_CONVERSION, upper=True
             ),
             cv.Optional(CONF_JPEG_QUALITY, default=0): cv.Any(
                 cv.one_of(0), cv.int_range(min=6, max=63)
@@ -343,6 +359,18 @@ def _final_validate(config: ConfigType) -> None:
         raise cv.Invalid(
             f"Non-JPEG pixel formats require the '{psram_domain}' component for JPEG conversion"
         )
+
+    if CONF_FORMAT_CONVERSION in config:
+        if get_esp32_variant() != VARIANT_ESP32S3:
+            raise cv.Invalid(
+                f"'{CONF_FORMAT_CONVERSION}' is only available on the ESP32-S3",
+                path=[CONF_FORMAT_CONVERSION],
+            )
+        if config.get(CONF_PIXEL_FORMAT) != "YUV422":
+            raise cv.Invalid(
+                f"'{CONF_FORMAT_CONVERSION}' converts what the sensor sends, set '{CONF_PIXEL_FORMAT}: YUV422'",
+                path=[CONF_FORMAT_CONVERSION],
+            )
 
     if CONF_I2C_PINS not in config:
         return
@@ -453,6 +481,11 @@ async def to_code(config: ConfigType) -> None:
                 window[CONF_HEIGHT],
             )
         )
+
+    if CONF_FORMAT_CONVERSION in config:
+        cg.add_define("USE_ESP32_CAMERA_FORMAT_CONVERSION")
+        cg.add(var.set_format_conversion(config[CONF_FORMAT_CONVERSION]))
+        add_idf_sdkconfig_option("CONFIG_CAMERA_CONVERTER_ENABLED", True)
 
     add_idf_component(name="espressif/esp32-camera", ref="2.2.0")
     add_idf_sdkconfig_option("CONFIG_SCCB_HARDWARE_I2C_DRIVER_NEW", True)

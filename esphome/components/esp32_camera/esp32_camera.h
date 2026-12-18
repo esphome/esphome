@@ -87,6 +87,10 @@ enum ESP32SpecialEffect {
   ESP32_SPECIAL_EFFECT_SEPIA = 6U,
 };
 
+enum ESP32FormatConversion {
+  ESP32_CONVERSION_YUV422_TO_RGB565,
+};
+
 enum class FramebufferTaskState : uint8_t {
   FRAMEBUFFER_TASK_STATE_STOPPED,   // not running, or about to end
   FRAMEBUFFER_TASK_STATE_RUNNING,   // fetching frames from the driver
@@ -197,6 +201,10 @@ class ESP32Camera final : public camera::Camera {
     this->capture_callback_.add(std::forward<F>(callback));
   }
 #endif  // USE_ESP32_CAMERA_CAPTURE
+#ifdef USE_ESP32_CAMERA_FORMAT_CONVERSION
+  /// Let the ESP32-S3 camera hardware convert the YUV422 the sensor sends
+  void set_format_conversion(ESP32FormatConversion conversion);
+#endif
 
   /* public API (derivated) */
   void setup() override;
