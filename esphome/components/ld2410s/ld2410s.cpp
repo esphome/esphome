@@ -4,6 +4,7 @@
 #include "esphome/core/hal.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
+#include "esphome/core/progmem.h"
 
 namespace esphome::ld2410s {
 
@@ -30,10 +31,45 @@ static constexpr uint8_t OUTPUT_MODE_MINIMAL_SIZE = 6;
 static constexpr uint8_t PARAMETER_KEY_SIZE = 2;
 static constexpr uint8_t PARAMETER_VALUE_SIZE = 4;
 static constexpr uint8_t PARAMETERS_WRITE_SIZE = PARAMETER_COUNT * (PARAMETER_KEY_SIZE + PARAMETER_VALUE_SIZE);
+#ifdef USE_LD2410S_FACTORY_RESET
+// Each threshold table has its write command, two apart: trigger 0x72, confirm 0x74, hold 0x76, still 0x78
+static constexpr uint16_t THRESHOLD_FIRST_WRITE_CMD = 0x0072;
+static constexpr uint8_t THRESHOLD_TABLES = 4;
+static constexpr uint8_t GATE_COUNT = 16;
+static constexpr bool is_threshold_write_cmd(uint16_t command) {
+  return command >= THRESHOLD_FIRST_WRITE_CMD && command < THRESHOLD_FIRST_WRITE_CMD + 2 * THRESHOLD_TABLES &&
+         (command & 1) == 0;
+}
+// The values a module with firmware 1.1.1 takes by itself while its settings flash is empty: every stored parameter
+// (all but the state lock 0x00) as key and value, nearest gate first
+static constexpr uint8_t FACTORY_PARAMETER_COUNT = 13;
+static constexpr uint8_t FACTORY_PARAMETERS[FACTORY_PARAMETER_COUNT][2] PROGMEM = {
+    {0x0A, 0}, {0x05, 12}, {0x01, 4}, {0x02, 40}, {0x03, 2}, {0x04, 2},   {0x06, 40},
+    {0x07, 6}, {0x08, 1},  {0x09, 1}, {0x0B, 5},  {0x0C, 5}, {0x0D, 120},
+};
+// The same values in Parameter order
+static constexpr uint8_t FACTORY_COMMON_PARAMETERS[PARAMETER_COUNT] PROGMEM = {0, 12, 40, 40, 5, 5};
+// Gate thresholds in dB, in the order of their write commands
+static constexpr uint8_t FACTORY_THRESHOLDS[THRESHOLD_TABLES][GATE_COUNT] PROGMEM = {
+    {48, 42, 36, 34, 32, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31},  // trigger
+    {43, 40, 35, 35, 33, 33, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30},  // confirm
+    {45, 42, 36, 33, 32, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28},  // hold
+    {42, 38, 29, 28, 28, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25},  // still
+};
+// A threshold write carries all 16 gates; at 108 bytes it is the longest burst the module takes without a pause,
+// and a longer one can lock it up
+static constexpr uint8_t THRESHOLDS_WRITE_SIZE = GATE_COUNT * (PARAMETER_KEY_SIZE + PARAMETER_VALUE_SIZE);
+static constexpr uint8_t CMD_FRAME_MAX_SIZE = LONG_PAYLOAD_POS + 2 + THRESHOLDS_WRITE_SIZE + sizeof(CMD_FRAME_FOOTER);
+static_assert(CMD_FRAME_MAX_SIZE == 108, "the module's longest burst");
+static_assert(FACTORY_PARAMETER_COUNT <= GATE_COUNT, "the factory parameters fit the frame");
+// Interrupted resets in a row before the reset is given up
+static constexpr uint8_t MAX_FACTORY_RESET_ATTEMPTS = 3;
+#else
 static constexpr uint8_t CMD_FRAME_MAX_SIZE = LONG_PAYLOAD_POS + 2 + PARAMETERS_WRITE_SIZE + sizeof(CMD_FRAME_FOOTER);
+#endif
 // Keys of the parameters, in Parameter order
 #ifdef USE_LD2410S_PARAMETERS
-static constexpr uint16_t PARAMETER_KEYS[] PROGMEM = {0x0005, 0x000A, 0x0006, 0x0002, 0x000C, 0x000B};
+static constexpr uint16_t PARAMETER_KEYS[] PROGMEM = {0x000A, 0x0005, 0x0006, 0x0002, 0x000C, 0x000B};
 static_assert(sizeof(PARAMETER_KEYS) / sizeof(PARAMETER_KEYS[0]) == PARAMETER_COUNT, "one key per parameter");
 #ifdef USE_NUMBER
 // Module units to number units: 0.7 m gates, seconds, tenths of a hertz (number.py uses the same)
@@ -44,21 +80,32 @@ static_assert(sizeof(PARAMETER_SCALES) / sizeof(PARAMETER_SCALES[0]) == PARAMETE
 // The version answer: 4 bytes device type, then major, minor and patch as 16-bit words
 static constexpr uint8_t VERSION_TYPE_SIZE = 4;
 static constexpr uint8_t VERSION_SIZE = VERSION_TYPE_SIZE + 3 * 2;
+// The only firmware whose commands are known; older and newer ones differ, so on them nothing but the version read
+// and leaving configuration mode is sent, and the module only passes on its reports
+static constexpr uint16_t SUPPORTED_FIRMWARE[] PROGMEM = {1, 1, 1};
 
-// Everything the module needs at start: configuration mode on, read the version and parameters when
-// an entity shows them, pick the output mode, configuration mode off
+// Everything the module needs at start: configuration mode on, read the version, read the parameters when an
+// entity shows them, pick the output mode, configuration mode off; the steps between the version read and the end
+// are sent only on firmware 1.1.1
 static constexpr uint16_t INIT_SEQUENCE[] PROGMEM = {
-    CONFIG_MODE_START_CMD,
-#ifdef USE_LD2410S_VERSION
-    VERSION_READ_CMD,
-#endif
+    CONFIG_MODE_START_CMD,  VERSION_READ_CMD,
 #ifdef USE_LD2410S_PARAMETERS
     PARAMETERS_READ_CMD,
 #endif
     OUTPUT_MODE_SWITCH_CMD, CONFIG_MODE_END_CMD,
 };
 #ifdef USE_LD2410S_PARAMETERS
-static constexpr uint16_t WRITE_SEQUENCE[] PROGMEM = {CONFIG_MODE_START_CMD, PARAMETERS_WRITE_CMD, CONFIG_MODE_END_CMD};
+// The read after the write publishes what the module stored
+static constexpr uint16_t WRITE_SEQUENCE[] PROGMEM = {CONFIG_MODE_START_CMD, PARAMETERS_WRITE_CMD, PARAMETERS_READ_CMD,
+                                                      CONFIG_MODE_END_CMD};
+#endif
+#ifdef USE_LD2410S_FACTORY_RESET
+// One session, so an interrupted reset is never left half written; the read publishes what the module stored
+static constexpr uint16_t FACTORY_RESET_SEQUENCE[] PROGMEM = {
+    CONFIG_MODE_START_CMD, PARAMETERS_WRITE_CMD, 0x0072, 0x0074, 0x0076, 0x0078,
+    PARAMETERS_READ_CMD,   CONFIG_MODE_END_CMD};
+static constexpr uint8_t FACTORY_RESET_SEQUENCE_LENGTH =
+    sizeof(FACTORY_RESET_SEQUENCE) / sizeof(FACTORY_RESET_SEQUENCE[0]);
 #endif
 static constexpr uint8_t INIT_SEQUENCE_LENGTH = sizeof(INIT_SEQUENCE) / sizeof(INIT_SEQUENCE[0]);
 #ifdef USE_LD2410S_PARAMETERS
@@ -68,9 +115,30 @@ static constexpr uint8_t STEP_MAX_TIMEOUTS = 2;
 static constexpr uint32_t ACK_TIMEOUT_MS = 300;
 static constexpr uint32_t COMMAND_GAP_MS = 300;     // pause after an acknowledgement before the next command
 static constexpr uint32_t REINIT_PAUSE_MS = 15000;  // pause before starting over after the module stopped answering
-static constexpr uint32_t LINK_TIMEOUT_MS = 5000;   // the module streams frames continuously; silence means it is gone
+// Inits that failed in a row (about a minute) before the module counts as locked up
+static constexpr uint8_t MAX_FAILED_INITS = 4;
+static constexpr uint32_t LINK_TIMEOUT_MS = 5000;  // the module streams frames continuously; silence means it is gone
+// The module ignores commands for 3 s after power-on, and the device usually powers up together with it
+static constexpr uint32_t BOOT_WAIT_MS = 3500;
+#ifdef USE_LD2410S_PARAMETERS
+// Every write erases flash pages in the module, so changes are written together this long after the last one
+static constexpr uint32_t WRITE_DELAY_MS = 1000;
+// Leaving configuration mode restarts the module's detection, which reports no presence until it confirms it again
+// (up to about 6 s for a person sitting still); presence is kept this long after a write session starts
+static constexpr uint32_t PRESENCE_HOLD_MS = 10000;
+#endif
 
 static constexpr uint8_t DATA_TYPE_STANDARD = 0x01;
+static constexpr uint32_t FLUSH_GAP_MS = 250;  // idle time before a partial frame is searched, as in read_frames()
+// The module prints these as text on its UART when it stops: "========= Error State =========",
+// "PY32_SPI_Read_Regs Error", "Error: ..."; matched on the first four characters outside a frame
+static constexpr uint32_t ERROR_TEXT_STARTS[] PROGMEM = {
+    encode_uint32('=', '=', '=', '='),
+    encode_uint32('P', 'Y', '3', '2'),
+    encode_uint32('E', 'r', 'r', 'o'),
+};
+static constexpr uint8_t ERROR_TEXT_COUNT = sizeof(ERROR_TEXT_STARTS) / sizeof(ERROR_TEXT_STARTS[0]);
+PROGMEM_STRING_TABLE(ErrorTextNames, "Error State", "PY32 SPI error", "Error");
 
 void LD2410SComponent::dump_config() {
   ESP_LOGCONFIG(TAG, "LD2410S:");
@@ -96,24 +164,47 @@ void LD2410SComponent::dump_config() {
 void LD2410SComponent::loop() {
   const uint32_t now = App.get_loop_component_start_time();
   auto handler = [this](const uint8_t *frame, size_t len) { return this->handle_frame_(frame, len); };
-  if (!this->read_frames<16>(this->reader_, handler, now, this->last_rx_)) {
-    ESP_LOGV(TAG, "UART read failed");
+  // read_frames() with the bytes outside a frame also going to the error text check
+  if (const size_t count = this->available()) {
+    this->last_rx_ = now;
+    auto on_byte = [this, &handler](uint8_t c) {
+      this->check_error_text_(c);
+      this->reader_.feed(c, handler);
+    };
+    if (!this->read_available<16>(on_byte, count)) {
+      ESP_LOGV(TAG, "UART read failed");
+    }
+  } else if (this->reader_.length() != 0 && now - this->last_rx_ >= FLUSH_GAP_MS) {
+    this->reader_.flush(handler);
   }
   if (this->sequence_ == nullptr) {
     if (!this->init_done_) {
-      this->start_sequence_(INIT_SEQUENCE, INIT_SEQUENCE_LENGTH, now);
+      // Only the first init gets here; a frame shows the module is already up
+      if (this->last_frame_at_ != 0 || now >= BOOT_WAIT_MS)
+        this->start_sequence_(INIT_SEQUENCE, INIT_SEQUENCE_LENGTH, now);
+#ifdef USE_LD2410S_FACTORY_RESET
+    } else if (this->factory_reset_pending_) {
+      this->start_factory_reset_(now);
+#endif
 #ifdef USE_LD2410S_PARAMETERS
-    } else if (this->parameters_dirty_) {
-      this->parameters_dirty_ = false;
-      // Keep the pause after the last acknowledgement; a start time further ahead than that is long past,
-      // and after 2^31 ms the run_sequence_() check would read it as the future
-      const bool in_gap = this->next_send_at_ - now <= COMMAND_GAP_MS;
-      this->start_sequence_(WRITE_SEQUENCE, WRITE_SEQUENCE_LENGTH, in_gap ? this->next_send_at_ : now);
+    } else if (this->parameters_dirty_ && this->parameters_known_ &&
+               now - this->parameters_changed_at_ >= WRITE_DELAY_MS) {
+      this->start_session_(WRITE_SEQUENCE, WRITE_SEQUENCE_LENGTH, now);
 #endif
     }
   }
   this->run_sequence_(now);
-  if (this->init_done_ && now - this->last_frame_at_ > LINK_TIMEOUT_MS) {
+#ifdef USE_LD2410S_PARAMETERS
+  if (this->presence_held_ && now - this->presence_held_at_ > PRESENCE_HOLD_MS) {
+    this->presence_held_ = false;
+    // The frames held back said nobody is there; publish it now, the module may not report again for a while
+    if (!this->target_)
+      this->publish_target_(false, 0);
+  }
+#endif
+  // The module sends no reports in configuration mode; a session has its own timeouts, and the link check runs from
+  // its end
+  if (this->init_done_ && this->sequence_ == nullptr && now - this->last_frame_at_ > LINK_TIMEOUT_MS) {
     // The count tells real silence apart from frames that never parse (wrong baud rate or firmware)
     ESP_LOGW(TAG, "No data for %" PRIu32 " s (%u frames dropped), starting over", LINK_TIMEOUT_MS / 1000,
              this->dropped_frames_);
@@ -129,12 +220,48 @@ bool LD2410SComponent::set_parameter(Parameter parameter, uint8_t value) {
     ESP_LOGW(TAG, "Parameters not read yet, change ignored");
     return false;
   }
+  if (!this->firmware_supported_) {
+    ESP_LOGW(TAG, "Settings are only changed on firmware 1.1.1");
+    return false;
+  }
   if (!this->parameters_known_) {
     ESP_LOGW(TAG, "The module reported a parameter out of range, changes are disabled");
     return false;
   }
-  this->parameters_[static_cast<uint8_t>(parameter)] = value;
-  this->parameters_dirty_ = true;  // written by loop() once no sequence is running
+  const uint8_t index = static_cast<uint8_t>(parameter);
+  if (this->parameters_[index] == value)
+    return true;  // nothing to write
+  // The values as they would be after this change
+  auto after = [&](Parameter p) { return p == parameter ? value : this->parameters_[static_cast<uint8_t>(p)]; };
+  // The module would move the farthest gate by itself instead
+  const bool nearest_changed = parameter == Parameter::PARAMETER_MIN_DISTANCE;
+  if (nearest_changed || parameter == Parameter::PARAMETER_MAX_DISTANCE) {
+    const uint8_t nearest = after(Parameter::PARAMETER_MIN_DISTANCE);
+    const uint8_t farthest = after(Parameter::PARAMETER_MAX_DISTANCE);
+    if (nearest >= farthest) {
+      ESP_LOGW(TAG, "Nearest gate %u must be below farthest gate %u, %s first", nearest, farthest,
+               nearest_changed ? LOG_STR_LITERAL("raise the max distance") : LOG_STR_LITERAL("lower the min distance"));
+      return false;
+    }
+  }
+  // In presence the module measures once every status / distance wake-ups (integer division): a distance frequency
+  // above the status frequency holds presence for hours, and a remainder makes the hold shorter than no_delay
+  const bool status_changed = parameter == Parameter::PARAMETER_STATUS_FREQUENCY;
+  if (status_changed || parameter == Parameter::PARAMETER_DISTANCE_FREQUENCY) {
+    const uint8_t status = after(Parameter::PARAMETER_STATUS_FREQUENCY);
+    const uint8_t distance = after(Parameter::PARAMETER_DISTANCE_FREQUENCY);
+    if (distance == 0 || status % distance != 0) {
+      ESP_LOGW(TAG,
+               "Status reporting frequency %u dHz must be a whole multiple of the distance reporting frequency %u dHz, "
+               "change the %s first",
+               status, distance, status_changed ? LOG_STR_LITERAL("distance") : LOG_STR_LITERAL("status"));
+      return false;
+    }
+  }
+  this->parameters_[index] = value;
+  // Written by loop() once no sequence is running and no change came for WRITE_DELAY_MS
+  this->parameters_dirty_ = true;
+  this->parameters_changed_at_ = App.get_loop_component_start_time();
   return true;
 }
 
@@ -145,8 +272,11 @@ void LD2410SComponent::control_number(number::Number *number, float value) {
       continue;
     // Show the step the module got, not a value between two steps
     const uint8_t raw = lroundf(value / PARAMETER_SCALES[i]);  // the schema keeps every parameter within a byte
-    if (this->set_parameter(static_cast<Parameter>(i), raw))
+    if (this->set_parameter(static_cast<Parameter>(i), raw)) {
       number->publish_state(raw * PARAMETER_SCALES[i]);
+    } else if (this->parameters_known_) {
+      number->publish_state(this->parameters_[i] * PARAMETER_SCALES[i]);  // the stored value
+    }
     return;
   }
 }
@@ -160,9 +290,55 @@ void LD2410SComponent::control_response_speed(select::Select *select, size_t ind
 #endif
 #endif
 
+#ifdef USE_LD2410S_FACTORY_RESET
+void LD2410SComponent::factory_reset() {
+  if (!this->init_done_ || !this->firmware_supported_) {
+    ESP_LOGW(TAG, "Factory reset needs the module set up with firmware 1.1.1");
+    return;
+  }
+  ESP_LOGI(TAG, "Writing the factory settings");
+  progmem_memcpy(this->parameters_, FACTORY_COMMON_PARAMETERS, sizeof(this->parameters_));
+  this->parameters_known_ = true;
+  this->parameters_dirty_ = false;  // the reset writes these values; a change made after the press is written next
+  this->factory_reset_pending_ = true;
+  this->factory_reset_attempts_ = 0;
+  this->publish_parameters_();
+}
+
+void LD2410SComponent::start_factory_reset_(uint32_t now) {
+  if (++this->factory_reset_attempts_ > MAX_FACTORY_RESET_ATTEMPTS) {
+    ESP_LOGE(TAG, "Factory reset failed %u times, given up; the module may keep a mix of old and factory settings",
+             MAX_FACTORY_RESET_ATTEMPTS);
+    this->factory_reset_pending_ = false;
+    // An interrupted session ends with an init that reads back what the module kept; after a rejected write that
+    // init has already run
+    if (this->sequence_ == FACTORY_RESET_SEQUENCE)
+      this->restart_init_(now);
+    return;
+  }
+  this->start_session_(FACTORY_RESET_SEQUENCE, FACTORY_RESET_SEQUENCE_LENGTH, now);
+}
+#endif
+
+#ifdef USE_LD2410S_PARAMETERS
+void LD2410SComponent::start_session_(const uint16_t *sequence, uint8_t length, uint32_t now) {
+  // A second session while the first one's hold runs restarts the detection again, so the hold starts over
+  if (this->presence_held_ || this->target_) {
+    this->presence_held_ = true;
+    // now may lie in the future (after the pause); the hold runs from this loop's time
+    this->presence_held_at_ = App.get_loop_component_start_time();
+  }
+  // Keep the pause after the last acknowledgement; a start time further ahead than that is long past,
+  // and after 2^31 ms the run_sequence_() check would read it as the future
+  const bool in_gap = this->next_send_at_ - now <= COMMAND_GAP_MS;
+  this->start_sequence_(sequence, length, in_gap ? this->next_send_at_ : now);
+}
+#endif
+
 void LD2410SComponent::restart_init_(uint32_t at) {
   this->init_done_ = false;
-  this->status_set_warning();  // cleared again when the new init sequence is acknowledged
+  this->firmware_supported_ = false;  // read again before any other command
+  this->status_set_warning();         // cleared again when the new init sequence is acknowledged
 #ifdef USE_LD2410S_PARAMETERS
   // The module's own values count again once it is set up anew
   if (this->parameters_dirty_) {
@@ -190,12 +366,26 @@ void LD2410SComponent::run_sequence_(uint32_t now) {
     return;
   }
   const uint16_t command = this->current_command_();
+  if (!this->firmware_supported_ && command != CONFIG_MODE_START_CMD && command != VERSION_READ_CMD &&
+      command != CONFIG_MODE_END_CMD) {
+    this->next_step_(now);
+    return;
+  }
   if (this->awaiting_ack_) {
     if (++this->step_timeouts_ > STEP_MAX_TIMEOUTS) {
       ESP_LOGW(TAG, "No acknowledgement for command %04X, starting over in %" PRIu32 " s", command,
                REINIT_PAUSE_MS / 1000);
       // Leave configuration mode whatever state the module is in, then begin again
       this->send_command_(CONFIG_MODE_END_CMD);
+      // The module has no watchdog: once it locked up, only switching its power off and on brings it back. A lost
+      // link or a rejected write is not counted, only a module that stopped answering.
+      if (this->failed_inits_ < MAX_FAILED_INITS) {
+        this->failed_inits_++;
+        if (this->failed_inits_ == MAX_FAILED_INITS) {
+          ESP_LOGE(TAG, "The module does not answer, switch its power off and on");
+          this->status_set_error();
+        }
+      }
       this->restart_init_(now + REINIT_PAUSE_MS);
       return;
     }
@@ -223,7 +413,17 @@ void LD2410SComponent::send_command_(uint16_t command) {
       break;
 #ifdef USE_LD2410S_PARAMETERS
     case PARAMETERS_READ_CMD:
-    case PARAMETERS_WRITE_CMD:
+    case PARAMETERS_WRITE_CMD: {
+#ifdef USE_LD2410S_FACTORY_RESET
+      if (command == PARAMETERS_WRITE_CMD && this->sequence_ == FACTORY_RESET_SEQUENCE) {
+        for (const auto &entry : FACTORY_PARAMETERS) {
+          put_le16(frame + pos, progmem_read_byte(&entry[0]));
+          put_le32(frame + pos + PARAMETER_KEY_SIZE, progmem_read_byte(&entry[1]));
+          pos += PARAMETER_KEY_SIZE + PARAMETER_VALUE_SIZE;
+        }
+        break;
+      }
+#endif
       for (uint8_t i = 0; i < PARAMETER_COUNT; i++) {
         put_le16(frame + pos, progmem_read_uint16(&PARAMETER_KEYS[i]));
         pos += 2;
@@ -232,9 +432,29 @@ void LD2410SComponent::send_command_(uint16_t command) {
           pos += 4;
         }
       }
+#ifdef USE_LD2410S_FACTORY_RESET
+      // A reset pressed meanwhile writes its own values; a change made after the press is written after the reset
+      const bool keep_dirty = this->factory_reset_pending_;
+#else
+      const bool keep_dirty = false;
+#endif
+      if (command == PARAMETERS_WRITE_CMD && !keep_dirty)
+        this->parameters_dirty_ = false;  // a change from now on needs another write
       break;
+    }
 #endif
     default:
+#ifdef USE_LD2410S_FACTORY_RESET
+      if (is_threshold_write_cmd(command)) {
+        // The gate number is the key
+        const uint8_t *table = FACTORY_THRESHOLDS[(command - THRESHOLD_FIRST_WRITE_CMD) / 2];
+        for (uint8_t gate = 0; gate < GATE_COUNT; gate++) {
+          put_le16(frame + pos, gate);
+          put_le32(frame + pos + PARAMETER_KEY_SIZE, progmem_read_byte(&table[gate]));
+          pos += PARAMETER_KEY_SIZE + PARAMETER_VALUE_SIZE;
+        }
+      }
+#endif
       break;
   }
   put_le16(frame + HEADER_FOOTER_SIZE, pos - LONG_PAYLOAD_POS);  // payload length
@@ -264,6 +484,7 @@ bool LD2410SComponent::handle_frame_(const uint8_t *frame, uint8_t len) {
   }
   this->last_frame_at_ = App.get_loop_component_start_time();
   this->dropped_frames_ = 0;
+  this->error_text_logged_ = false;
   return true;
 }
 
@@ -288,7 +509,18 @@ bool LD2410SComponent::handle_data_frame_(const uint8_t *payload, uint16_t len, 
     ESP_LOGV(TAG, "Dropping frame with impossible state %u", state);
     return false;
   }
-  this->publish_target_(state > 1, distance);
+  const bool target = state > 1;
+#ifdef USE_LD2410S_PARAMETERS
+  this->target_ = target;
+  if (this->presence_held_) {
+    // Frames sent before the module entered configuration mode still show the old state, so only one after the
+    // session confirms presence
+    if (!target || this->sequence_ != nullptr)
+      return true;
+    this->presence_held_ = false;
+  }
+#endif
+  this->publish_target_(target, distance);
   return true;
 }
 
@@ -305,15 +537,40 @@ bool LD2410SComponent::handle_command_ack_(const uint8_t *payload, uint16_t len)
   }
   const uint16_t command = this->current_command_();
   if (command_word != (command | CMD_CONFIRMATION)) {
+    // A sleeping module drops the frame that wakes it and answers as if configuration mode had been asked for;
+    // this also happens in the first session after a module restart, which ends after its first acknowledgement
+    // Each such resend uses up a retry, so a module that answers nothing else still ends in a restart
+#ifdef USE_LD2410S_FACTORY_RESET
+    // The module left configuration mode in the middle of the reset; it starts again from the first write, in a new
+    // session, so the module never keeps a mix of old and factory values
+    if (command_word == (CONFIG_MODE_START_CMD | CMD_CONFIRMATION) && this->sequence_ == FACTORY_RESET_SEQUENCE &&
+        this->step_ != 0) {
+      ESP_LOGW(TAG, "Factory reset interrupted at command %04X, starting it again", command);
+      this->start_factory_reset_(App.get_loop_component_start_time() + COMMAND_GAP_MS);
+      return true;
+    }
+#endif
+    if (command_word == (CONFIG_MODE_START_CMD | CMD_CONFIRMATION) && this->step_timeouts_ < STEP_MAX_TIMEOUTS) {
+      ESP_LOGD(TAG, "Module woke up, resending command %04X", command);
+      this->step_timeouts_++;
+      this->awaiting_ack_ = false;  // sent again after the pause, without waiting for the timeout
+      this->next_send_at_ = App.get_loop_component_start_time() + COMMAND_GAP_MS;
+      return true;
+    }
     ESP_LOGV(TAG, "Unexpected acknowledgement %04X", command_word);
     return true;
   }
 #ifdef USE_LD2410S_PARAMETERS
-  if (ack != 0 && command == PARAMETERS_WRITE_CMD) {
-    // Resending the same values would be rejected again; leave configuration mode and read the
-    // module's own values back, which republishes them
-    ESP_LOGW(TAG, "Module rejected the parameters, ack %04X", ack);
-    this->send_command_(CONFIG_MODE_END_CMD);
+#ifdef USE_LD2410S_FACTORY_RESET
+  const bool write = command == PARAMETERS_WRITE_CMD || is_threshold_write_cmd(command);
+#else
+  const bool write = command == PARAMETERS_WRITE_CMD;
+#endif
+  if (ack != 0 && write) {
+    // Resending the same values would be rejected again; read the module's own values back, which republishes
+    // them. The init leaves configuration mode at its end: the module would miss a command sent right away,
+    // within the pause it takes after every acknowledgement. A factory reset runs again after it.
+    ESP_LOGW(TAG, "Module rejected the values of command %04X, ack %04X", command, ack);
     this->restart_init_(App.get_loop_component_start_time() + COMMAND_GAP_MS);
     return true;
   }
@@ -328,26 +585,35 @@ bool LD2410SComponent::handle_command_ack_(const uint8_t *payload, uint16_t len)
   if (command == PARAMETERS_READ_CMD && !this->handle_parameters_(&payload[4], len - 4))
     return false;
 #endif
-#ifdef USE_LD2410S_VERSION
   if (command == VERSION_READ_CMD && !this->handle_version_(&payload[4], len - 4))
     return false;
-#endif
+  this->next_step_(App.get_loop_component_start_time());
+  return true;
+}
+
+void LD2410SComponent::next_step_(uint32_t now) {
   this->awaiting_ack_ = false;
   this->step_timeouts_ = 0;
-  const uint32_t now = App.get_loop_component_start_time();
   this->next_send_at_ = now + COMMAND_GAP_MS;
   if (++this->step_ < this->sequence_len_) {
-    return true;
+    return;
   }
   const bool was_init = this->sequence_ == INIT_SEQUENCE;
+#ifdef USE_LD2410S_FACTORY_RESET
+  if (this->sequence_ == FACTORY_RESET_SEQUENCE) {
+    ESP_LOGI(TAG, "Factory settings written");
+    this->factory_reset_pending_ = false;
+  }
+#endif
   this->sequence_ = nullptr;
+  this->last_frame_at_ = now;
   if (was_init) {
     ESP_LOGD(TAG, "Setup done");
     this->init_done_ = true;
-    this->last_frame_at_ = now;
+    this->failed_inits_ = 0;
+    this->status_clear_error();
     this->status_clear_warning();
   }
-  return true;
 }
 
 #ifdef USE_LD2410S_PARAMETERS
@@ -374,19 +640,27 @@ bool LD2410SComponent::handle_parameters_(const uint8_t *values, uint16_t len) {
       return true;
     }
   }
+  // A change made after the write went out is not in this answer; it is kept for the next write
+  if (this->parameters_dirty_)
+    return true;
+#ifdef USE_LD2410S_FACTORY_RESET
+  // A reset pressed during another session keeps its values until its own read; after a rejected attempt the
+  // module's values are shown and the reset runs again
+  if (this->factory_reset_pending_ && this->factory_reset_attempts_ == 0)
+    return true;
+#endif
   for (uint8_t i = 0; i < PARAMETER_COUNT; i++) {
     this->parameters_[i] = values[i * PARAMETER_VALUE_SIZE];
   }
   this->parameters_known_ = true;
   this->publish_parameters_();
   ESP_LOGD(TAG, "Parameters: gates %u to %u, no delay %u s, frequencies %u/%u dHz, response speed %u",
-           this->parameters_[1], this->parameters_[0], this->parameters_[2], this->parameters_[3], this->parameters_[4],
+           this->parameters_[0], this->parameters_[1], this->parameters_[2], this->parameters_[3], this->parameters_[4],
            this->parameters_[5]);
   return true;
 }
 #endif
 
-#ifdef USE_LD2410S_VERSION
 // Returns false when the answer is cut short
 bool LD2410SComponent::handle_version_(const uint8_t *values, uint16_t len) {
   if (len < VERSION_SIZE) {
@@ -394,14 +668,43 @@ bool LD2410SComponent::handle_version_(const uint8_t *values, uint16_t len) {
     return false;
   }
   const uint8_t *v = &values[VERSION_TYPE_SIZE];
+  uint16_t firmware[3];
+  for (uint8_t i = 0; i < 3; i++) {
+    firmware[i] = encode_uint16(v[i * 2 + 1], v[i * 2]);
+  }
   char version[18];
-  snprintf(version, sizeof(version), "%u.%u.%u", encode_uint16(v[1], v[0]), encode_uint16(v[3], v[2]),
-           encode_uint16(v[5], v[4]));
+  snprintf(version, sizeof(version), "%u.%u.%u", firmware[0], firmware[1], firmware[2]);
   ESP_LOGD(TAG, "Firmware %s", version);
+  uint16_t supported[3];
+  progmem_memcpy(supported, SUPPORTED_FIRMWARE, sizeof(supported));
+  this->firmware_supported_ = memcmp(firmware, supported, sizeof(firmware)) == 0;
+  if (!this->firmware_supported_) {
+    ESP_LOGW(TAG, "Firmware %s is not 1.1.1, no command other than leaving configuration mode is sent", version);
+  }
+#ifdef USE_LD2410S_VERSION
   PUBLISH_STATE(this->version_text_sensor_, version);
+#endif
   return true;
 }
-#endif
+
+void LD2410SComponent::check_error_text_(uint8_t c) {
+  // Bytes inside a frame break the run; the reader holds no partial frame while it looks for a header.
+  // shortcut: text that follows a frame cut short is taken into that frame and missed; counting frame bytes too would
+  // let energy values match by chance. Upgrade if the module is seen stopping in the middle of a frame.
+  this->error_text_ = this->reader_.length() == 0 ? (this->error_text_ << 8) | c : 0;
+  if (this->error_text_logged_)
+    return;
+  for (uint8_t i = 0; i < ERROR_TEXT_COUNT; i++) {
+    uint32_t start;
+    progmem_memcpy(&start, &ERROR_TEXT_STARTS[i], sizeof(start));
+    if (start == this->error_text_) {
+      ESP_LOGE(TAG, "The module stopped with \"%s\", switch its power off and on",
+               LOG_STR_ARG(ErrorTextNames::get_log_str(i)));
+      this->error_text_logged_ = true;  // until the next accepted data frame
+      return;
+    }
+  }
+}
 
 void LD2410SComponent::publish_target_(bool target, uint16_t distance) {
 #ifdef USE_BINARY_SENSOR
