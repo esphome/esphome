@@ -21,6 +21,7 @@ from esphome.const import (
     CONF_FRAMEWORK,
     CONF_NAME_ADD_MAC_SUFFIX,
     KEY_ESP32,
+    KEY_IDF_VERSION,
     PlatformFramework,
 )
 from esphome.core import CORE, Define, EsphomeError
@@ -33,6 +34,14 @@ def _finish_codegen() -> None:
     CORE.flush_tasks()
 
 
+def _platform_data(variant: str) -> dict:
+    return {
+        KEY_VARIANT: variant,
+        KEY_IDF_VERSION: cv.Version(5, 5, 6),
+        KEY_SDKCONFIG_OPTIONS: {},
+    }
+
+
 def _stage(
     set_core_config: SetCoreConfigCallable,
     framework: PlatformFramework,
@@ -40,7 +49,7 @@ def _stage(
 ) -> None:
     set_core_config(
         framework,
-        platform_data={KEY_VARIANT: variant, KEY_SDKCONFIG_OPTIONS: {}},
+        platform_data=_platform_data(variant),
         full_config={
             KEY_ESP32: {CONF_FRAMEWORK: {CONF_SDKCONFIG_OPTIONS: {}}},
             CONF_ESPHOME: {CONF_NAME_ADD_MAC_SUFFIX: False},
@@ -65,7 +74,7 @@ def test_classic_rejects_hosted_controller(
 ) -> None:
     set_core_config(
         PlatformFramework.ESP32_ARDUINO,
-        platform_data={KEY_VARIANT: VARIANT_ESP32, KEY_SDKCONFIG_OPTIONS: {}},
+        platform_data=_platform_data(VARIANT_ESP32),
         full_config={esp32_ble.ESP32_HOSTED_DOMAIN: {}},
     )
     config = esp32_ble.CONFIG_SCHEMA({"classic_bt": True})
@@ -235,7 +244,7 @@ def test_classic_budget_with_deprecated_tracker_limit(
 ) -> None:
     set_core_config(
         PlatformFramework.ESP32_IDF,
-        platform_data={KEY_VARIANT: VARIANT_ESP32, KEY_SDKCONFIG_OPTIONS: {}},
+        platform_data=_platform_data(VARIANT_ESP32),
         full_config={
             KEY_ESP32: {CONF_FRAMEWORK: {CONF_SDKCONFIG_OPTIONS: {}}},
             "esp32_ble_tracker": {"max_connections": tracker},
