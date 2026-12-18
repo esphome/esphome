@@ -32,8 +32,8 @@ void EmonTxUpdate::set_emontx(EmonTx *emontx) {
   // EmonTx decides in its own setup() whether to ask for the version, so register before any setup() runs
   emontx->add_on_version_callback([this](StringRef version) {
     this->update_info_.current_version.assign(version.data(), version.size());
-    // Nothing to compare the version with before a manifest has been read
-    if (!this->update_info_.firmware_url.empty() && this->state_ != update::UPDATE_STATE_INSTALLING) {
+    // Also before a manifest has been read: the installed version is worth showing on its own
+    if (this->state_ != update::UPDATE_STATE_INSTALLING) {
       this->publish_offer_state_();
     }
   });
@@ -87,7 +87,7 @@ void EmonTxUpdate::loop() {
       this->end_flash_(this->state_before_flash_);
       continue;
     }
-    this->emontx_->set_paused(false);
+    this->emontx_->release_uart();
     if (event.kind == FlashEvent::KIND_SUCCEEDED) {
       this->status_clear_error();
       this->end_flash_(update::UPDATE_STATE_NO_UPDATE);
@@ -177,7 +177,9 @@ void EmonTxUpdate::flash_task_fn(void *param) {
 
   // Last point where giving up leaves the emonTx untouched
   const LogString *error = self->prepare_firmware_();
-  if (error == nullptr && self->emontx_->is_paused()) {
+  // Take the UART as the last step: until here the emonTx parser keeps reading, from here it must not
+  // eat the SAM-BA replies. The claim fails when the hub was paused meanwhile, and emontx.resume can't end it.
+  if (error == nullptr && !self->emontx_->try_claim_uart()) {
     ESP_LOGE(TAG, "emonTx was paused by another component during the download - aborting");
     error = LOG_STR("emonTx is paused");
   }
@@ -187,8 +189,6 @@ void EmonTxUpdate::flash_task_fn(void *param) {
     return;
   }
   self->post_flash_event_(FlashEvent::KIND_PROGRESS, 15);
-  // Stop the emontx parser from eating the SAM-BA replies
-  self->emontx_->set_paused(true);
   vTaskPrioritySet(nullptr, FLASH_TASK_PRIORITY);
 
   self->enter_bootloader_();

@@ -63,9 +63,24 @@ class EmonTx final : public Component, public uart::UARTDevice {
 
   /// Stop reading the UART and sending commands, so another component can use it.
   /// Atomic, so it can be called from any task. Hold the pause for at least one loop() pass.
-  void set_paused(bool paused) { this->paused_.store(paused, std::memory_order_relaxed); }
+  void set_paused(bool paused) {
+    if (paused) {
+      this->paused_.fetch_or(PAUSE_REQUESTED, std::memory_order_relaxed);
+    } else {
+      this->paused_.fetch_and(static_cast<uint8_t>(~PAUSE_REQUESTED), std::memory_order_relaxed);
+    }
+  }
 
-  bool is_paused() const { return this->paused_.load(std::memory_order_relaxed); }
+  /// True while paused by set_paused() or while the UART is claimed.
+  bool is_paused() const { return this->paused_.load(std::memory_order_relaxed) != 0; }
+
+  /// Takes the UART for exclusive use, as one step: false when it is paused or already claimed. Unlike
+  /// set_paused(), the claim is not released by set_paused(false), only by release_uart(). From any task.
+  bool try_claim_uart() {
+    uint8_t expected = 0;
+    return this->paused_.compare_exchange_strong(expected, UART_CLAIMED, std::memory_order_relaxed);
+  }
+  void release_uart() { this->paused_.fetch_and(static_cast<uint8_t>(~UART_CLAIMED), std::memory_order_relaxed); }
 
   /// Lock the emonTx ('emonlock') before a reboot, so serial garbage during the reboot is not taken
   /// as a command, and unlock it after boot. Needs emonTx firmware v1.2.0 or later, which AUTO checks.
@@ -103,7 +118,9 @@ class EmonTx final : public Component, public uart::UARTDevice {
 #ifdef USE_EMONTX_VERSION_CALLBACK
   LazyCallbackManager<void(StringRef)> version_callbacks_;
 #endif
-  std::atomic<bool> paused_{false};
+  static constexpr uint8_t PAUSE_REQUESTED = 1 << 0;
+  static constexpr uint8_t UART_CLAIMED = 1 << 1;
+  std::atomic<uint8_t> paused_{0};
   bool was_paused_{false};
   LockOnReboot lock_on_reboot_{LockOnReboot::LOCK_ON_REBOOT_NEVER};
 #ifdef USE_EMONTX_VERSION

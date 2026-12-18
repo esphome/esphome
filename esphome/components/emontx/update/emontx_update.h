@@ -99,6 +99,13 @@ class EmonTxUpdate final : public update::UpdateEntity, public PollingComponent 
   /// SAM-BA 'w': read a 32-bit word.
   bool samba_read_word_(uint32_t addr, uint32_t &value_out);
 
+  /// SAM-BA 'Z': CRC16 (XMODEM) the bootloader computes over `len` bytes of its memory.
+  bool samba_checksum_(uint32_t addr, uint32_t len, uint16_t &crc_out);
+  /// Reads `len` bytes of the staged image at `offset`; what lies past its end reads as 0xFF, as flashed.
+  bool read_staged_(size_t offset, uint8_t *buf, size_t len);
+  /// Compares `page_count` pages of the SAMD21 flash, from `first_page`, with the staged image.
+  bool verify_pages_(uint32_t first_page, uint32_t page_count);
+
   bool nvm_wait_ready_(uint32_t timeout_ms = 3000);
   bool nvm_command_(uint8_t cmd);
   bool nvm_erase_row_(uint32_t row_byte_addr);

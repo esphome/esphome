@@ -119,16 +119,15 @@ bool EmonTxUpdate::do_flash_() {
       }
     }
 
-    // Pad the last, partial page with 0xFF
-    const size_t offset = static_cast<size_t>(page) * SAMD21_PAGE_SIZE;
-    const size_t copy_len = std::min<size_t>(fw_size - offset, SAMD21_PAGE_SIZE);
-    esp_err_t err = esp_partition_read(this->staging_partition_, this->staging_offset_ + offset, page_data, copy_len);
-    if (err != ESP_OK) {
-      ESP_LOGE(TAG, "Failed to read staged firmware at byte %zu: %s", offset, esp_err_to_name(err));
+    // A word write has no reply, so a lost one goes unnoticed: check all other pages before the page
+    // that makes the bootloader start the application
+    if (page == 0 && !this->verify_pages_(1, pages_needed - 1)) {
       return false;
     }
-    if (copy_len < SAMD21_PAGE_SIZE)
-      memset(page_data + copy_len, 0xFF, SAMD21_PAGE_SIZE - copy_len);
+
+    if (!this->read_staged_(static_cast<size_t>(page) * SAMD21_PAGE_SIZE, page_data, SAMD21_PAGE_SIZE)) {
+      return false;
+    }
 
     ESP_LOGD(TAG, "Writing page %" PRIu32 " / %" PRIu32 " (row %" PRIu32 ")", page, pages_needed - 1,
              page / SAMD21_PAGES_PER_ROW);
@@ -143,9 +142,48 @@ bool EmonTxUpdate::do_flash_() {
     }
   }
 
-  ESP_LOGI(TAG, "All pages written - resetting SAMD21");
+  if (!this->verify_pages_(0, 1)) {
+    // Blank again, so that the bootloader does not start this application
+    this->nvm_erase_row_(SAMD21_APP_ADDR);
+    return false;
+  }
+
+  ESP_LOGI(TAG, "All pages written and verified - resetting SAMD21");
   this->post_flash_event_(FlashEvent::KIND_PROGRESS, 95);
   this->samba_write_word_(ARM_AIRCR_ADDR, ARM_AIRCR_RESET);
+  return true;
+}
+
+bool EmonTxUpdate::read_staged_(size_t offset, uint8_t *buf, size_t len) {
+  const size_t staged = offset < this->staged_size_ ? std::min(len, this->staged_size_ - offset) : 0;
+  if (staged > 0) {
+    esp_err_t err = esp_partition_read(this->staging_partition_, this->staging_offset_ + offset, buf, staged);
+    if (err != ESP_OK) {
+      ESP_LOGE(TAG, "Failed to read staged firmware at byte %zu: %s", offset, esp_err_to_name(err));
+      return false;
+    }
+  }
+  memset(buf + staged, 0xFF, len - staged);
+  return true;
+}
+
+bool EmonTxUpdate::verify_pages_(uint32_t first_page, uint32_t page_count) {
+  uint8_t buf[VERIFY_CHUNK_SIZE];
+  const size_t begin = static_cast<size_t>(first_page) * SAMD21_PAGE_SIZE;
+  const size_t end = begin + static_cast<size_t>(page_count) * SAMD21_PAGE_SIZE;
+  for (size_t offset = begin; offset < end; offset += sizeof(buf)) {
+    const size_t len = std::min(sizeof(buf), end - offset);
+    uint16_t flashed = 0;
+    if (!this->read_staged_(offset, buf, len) ||
+        !this->samba_checksum_(SAMD21_APP_ADDR + static_cast<uint32_t>(offset), static_cast<uint32_t>(len), flashed)) {
+      return false;
+    }
+    if (flashed != crc16be(buf, static_cast<uint16_t>(len), 0, 0x1021, false, false)) {
+      ESP_LOGE(TAG, "Verification failed: the %zu bytes at 0x%08" PRIX32 " differ from the image", len,
+               SAMD21_APP_ADDR + static_cast<uint32_t>(offset));
+      return false;
+    }
+  }
   return true;
 }
 
@@ -210,6 +248,29 @@ bool EmonTxUpdate::samba_read_word_(uint32_t addr, uint32_t &value_out) {
     this->uart_flush_rx_();
   }
   ESP_LOGE(TAG, "samba_read_word_ got no answer (addr=0x%08" PRIX32 ")", addr);
+  return false;
+}
+
+bool EmonTxUpdate::samba_checksum_(uint32_t addr, uint32_t len, uint16_t &crc_out) {
+  char cmd[20];
+  int cmd_len = snprintf(cmd, sizeof(cmd), "Z%08" PRIX32 ",%08" PRIX32 "#", addr, len);
+
+  // The reply is 'Z', the CRC as 8 hexadecimal digits, then "#\n\r". Asking again changes nothing.
+  for (uint8_t attempt = 1; attempt <= SAMBA_READ_ATTEMPTS; attempt++) {
+    this->uart_write_(cmd, cmd_len);
+    char reply[13] = {};
+    if (this->uart_read_bytes_(reinterpret_cast<uint8_t *>(reply), 12, 1000) && reply[0] == 'Z' && reply[9] == '#') {
+      auto crc = parse_hex<uint32_t>(reply + 1, 8);
+      if (crc.has_value()) {
+        crc_out = static_cast<uint16_t>(*crc);
+        return true;
+      }
+    }
+    ESP_LOGW(TAG, "samba_checksum_ got no valid answer (addr=0x%08" PRIX32 ", attempt %u of %u)", addr, attempt,
+             SAMBA_READ_ATTEMPTS);
+    this->uart_flush_rx_();
+  }
+  ESP_LOGE(TAG, "samba_checksum_ failed (addr=0x%08" PRIX32 ")", addr);
   return false;
 }
 
