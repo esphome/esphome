@@ -31,6 +31,17 @@ TEST(UARTWireTime, CharactersAtNineThousandSixHundredBaud) {
   EXPECT_EQ(uart.wire_time_us(7), 7291u);
 }
 
+// The frame gap is 3.5 characters rounded up, 3646 us at 9600 baud 8N1, and at least 1750 us above 19200 baud.
+TEST(UARTWireTime, FrameGapIsThreeAndAHalfCharactersOrMore) {
+  MockUARTComponent uart;
+  uart.set_data_bits(8);
+  uart.set_stop_bits(1);
+  uart.set_baud_rate(9600);
+  EXPECT_EQ(uart.frame_gap_us(), 3646u);
+  uart.set_baud_rate(115200);
+  EXPECT_EQ(uart.frame_gap_us(), 1750u);
+}
+
 // Without a baud rate the time is taken at 1 baud: 10 bits take 10 s.
 TEST(UARTWireTime, NoBaudRateCountsAsOneBaud) {
   MockUARTComponent uart;

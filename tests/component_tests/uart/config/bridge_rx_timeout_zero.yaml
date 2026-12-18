@@ -1,0 +1,23 @@
+esphome:
+  name: test
+
+esp32:
+  board: esp32dev
+  framework:
+    type: esp-idf
+
+uart:
+  - id: no_rx_timeout
+    tx_pin: GPIO17
+    rx_pin: GPIO16
+    baud_rate: 9600
+    rx_timeout: 0
+  - id: with_rx_timeout
+    tx_pin: GPIO4
+    rx_pin: GPIO5
+    baud_rate: 9600
+
+bridge:
+  - platform: uart
+    uart_id: no_rx_timeout
+    peer_id: with_rx_timeout

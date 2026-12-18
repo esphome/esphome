@@ -383,6 +383,8 @@ UART_PARITY_OPTIONS = UARTParityOptions.options(
 
 CONF_FLUSH_TIMEOUT = "flush_timeout"
 CONF_RX_FULL_THRESHOLD = "rx_full_threshold"
+# The 128-byte hardware FIFO less the driver's headroom; the 16-byte LP UART clamps it at run time.
+MAX_RX_FULL_THRESHOLD = 120
 CONF_RX_TIMEOUT = "rx_timeout"
 CONF_CLOCK_SOURCE = "clock_source"
 
@@ -488,7 +490,9 @@ CONFIG_SCHEMA = cv.All(
                 cv.only_on_esp32, cv.validate_bytes, cv.int_range(min=129)
             ),
             cv.Optional(CONF_RX_FULL_THRESHOLD): cv.All(
-                cv.only_on_esp32, cv.validate_bytes, cv.int_range(min=1, max=120)
+                cv.only_on_esp32,
+                cv.validate_bytes,
+                cv.int_range(min=1, max=MAX_RX_FULL_THRESHOLD),
             ),
             cv.SplitDefault(CONF_RX_TIMEOUT, esp32=2): cv.All(
                 cv.only_on_esp32, cv.validate_bytes, cv.int_range(min=0, max=92)
@@ -787,17 +791,23 @@ async def to_code(config):
     cg.add(var.set_rx_buffer_size(config[CONF_RX_BUFFER_SIZE]))
     if CORE.is_esp32:
         if CONF_RX_FULL_THRESHOLD not in config:
-            # Calculate rx_full_threshold to be 10ms
+            # A threshold requested with request_rx_full_threshold(), else one of about 10ms. Without the RX timeout
+            # a short frame leaves the FIFO only at the threshold, so a request is not used then.
             bytelength = config[CONF_DATA_BITS] + config[CONF_STOP_BITS] + 1
             if config[CONF_PARITY] != "NONE":
                 bytelength += 1
-            config[CONF_RX_FULL_THRESHOLD] = max(
+            threshold = max(
                 1,
                 min(
-                    120,
+                    MAX_RX_FULL_THRESHOLD,
                     math.floor((config[CONF_BAUD_RATE] / (bytelength * 1000 / 10)) - 1),
                 ),
             )
+            if config[CONF_RX_TIMEOUT] != 0:
+                threshold = _get_data().rx_full_thresholds.get(
+                    str(config[CONF_ID]), threshold
+                )
+            config[CONF_RX_FULL_THRESHOLD] = threshold
         cg.add(var.set_rx_full_threshold(config[CONF_RX_FULL_THRESHOLD]))
         cg.add(var.set_rx_timeout(config[CONF_RX_TIMEOUT]))
         cg.add_optional(var.set_flush_timeout, config.get(CONF_FLUSH_TIMEOUT))
@@ -869,6 +879,8 @@ class UARTData:
     unclocked: list[ID] = field(default_factory=list)
     # UARTs that serve several clients at once, e.g. a tcp_uart server with max_connections above 1.
     multi_client: list[ID] = field(default_factory=list)
+    # RX full thresholds that replace the default of a UART whose config sets none, by UART name.
+    rx_full_thresholds: dict[str, int] = field(default_factory=dict)
 
 
 _get_data = core_data_accessor(DOMAIN, UARTData)
@@ -928,6 +940,17 @@ def is_unclocked(uart_id: ID) -> bool:
 def mark_multi_client(uart_id: ID) -> None:
     """Record that uart_id serves several clients at once, so a reply cannot be tied to the client that asked."""
     _get_data().multi_client.append(uart_id)
+
+
+def request_rx_full_threshold(uart_id: ID, threshold: int) -> None:
+    """Use threshold as the RX full threshold of uart_id when its config sets none.
+
+    Only ESP32 hardware UARTs have the option; on other UARTs, and on one with rx_timeout: 0, where a
+    short frame would wait in the FIFO for the threshold, the request does nothing. Call it
+    before code generation, e.g. from FINAL_VALIDATE_SCHEMA. The highest request wins.
+    """
+    thresholds = _get_data().rx_full_thresholds
+    thresholds[str(uart_id)] = max(threshold, thresholds.get(str(uart_id), 0))
 
 
 def is_multi_client(uart_id: ID) -> bool:
