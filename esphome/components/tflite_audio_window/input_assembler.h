@@ -46,6 +46,8 @@ class InputAssembler {
       this->step_ = 0;
       return true;
     }
+    if (this->window_ == nullptr)
+      return false;  // released, or never given memory
     // Drop the oldest slice and append the new one.
     const size_t kept = (this->slices_ - 1) * this->slice_size_;
     std::memmove(this->window_.get(), this->window_.get() + this->slice_size_, kept);

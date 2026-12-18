@@ -111,6 +111,15 @@ TEST_F(InputAssemblerTest, TheWindowIsGivenBackAndTakenAgain) {
   EXPECT_EQ(slices_of(this->input_, 3), (std::vector<int>{3, 4, 5}));
 }
 
+TEST_F(InputAssemblerTest, NothingRunsWithoutTheWindow) {
+  this->start_(3, 2);
+  this->assembler_.release();
+  EXPECT_EQ(this->add_(1, 5), std::vector<int>{});
+
+  EXPECT_FALSE(this->assembler_.init(0, SLICE_SIZE, 2));  // a null allocation, as when the heap is short
+  EXPECT_EQ(this->add_(1, 5), std::vector<int>{});
+}
+
 TEST(ClassProbabilityTest, AnInt8ProbabilityIsOffsetByItsZeroPoint) {
   const std::array<int8_t, 3> output{-128, 0, 127};
   EXPECT_EQ(class_probability(output.data(), 0), 0);
