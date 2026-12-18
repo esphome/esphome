@@ -183,6 +183,25 @@ class ESP32Camera final : public camera::Camera {
   /* -- test */
   void set_test_pattern(bool test_pattern) { this->test_pattern_ = test_pattern; }
   /* -- framerates */
+  /* values in use, for the switch, number and select entities */
+  bool get_vertical_flip() const { return this->vertical_flip_; }
+  bool get_horizontal_mirror() const { return this->horizontal_mirror_; }
+  bool get_aec2() const { return this->aec2_; }
+  bool get_test_pattern() const { return this->test_pattern_; }
+  int get_contrast() const { return this->contrast_; }
+  int get_brightness() const { return this->brightness_; }
+  int get_saturation() const { return this->saturation_; }
+  int get_ae_level() const { return this->ae_level_; }
+  uint32_t get_aec_value() const { return this->aec_value_; }
+  uint8_t get_agc_value() const { return this->agc_value_; }
+  int get_jpeg_quality() const { return this->config_.jpeg_quality; }
+  ESP32SpecialEffect get_special_effect() const { return this->special_effect_; }
+  ESP32WhiteBalanceMode get_wb_mode() const { return this->wb_mode_; }
+  ESP32GainControlMode get_aec_mode() const { return this->aec_mode_; }
+  ESP32GainControlMode get_agc_mode() const { return this->agc_mode_; }
+  ESP32AgcGainCeiling get_agc_gain_ceiling() const { return this->agc_gain_ceiling_; }
+  /// The resolution last asked for; a sensor that cannot do it runs at a smaller one
+  ESP32CameraFrameSize get_frame_size() const { return this->requested_frame_size_; }
   void set_max_update_interval(uint32_t max_update_interval) { this->max_update_interval_ = max_update_interval; }
   void set_idle_update_interval(uint32_t idle_update_interval) { this->idle_update_interval_ = idle_update_interval; }
   /* -- frame buffer */
@@ -272,6 +291,7 @@ class ESP32Camera final : public camera::Camera {
   /* attributes */
   /* camera configuration */
   camera_config_t config_{};
+  ESP32CameraFrameSize requested_frame_size_{ESP32_CAMERA_SIZE_640X480};
   /* -- image */
   bool vertical_flip_{true};
   bool horizontal_mirror_{true};

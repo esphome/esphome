@@ -144,6 +144,7 @@ ENUM_FB_LOCATION = {
 }
 
 # pin assignment
+CONF_ESP32_CAMERA_ID = "esp32_camera_id"
 CONF_HREF_PIN = "href_pin"
 CONF_PIXEL_CLOCK_PIN = "pixel_clock_pin"
 CONF_EXTERNAL_CLOCK = "external_clock"
@@ -408,6 +409,7 @@ _CAPTURE_CALLBACK_AUTOMATIONS = (
 
 async def to_code(config: ConfigType) -> None:
     cg.add_define("USE_CAMERA")
+    cg.add_define("USE_ESP32_CAMERA")
     var = cg.new_Pvariable(config[CONF_ID])
     await setup_entity(var, config, "camera")
     await cg.register_component(var, config)
