@@ -190,12 +190,22 @@ def test_boolean_endpoint_generates_valid_cpp(
     assert entity_endpoints(cpp)["toggle"] == 1
 
 
-def test_switch_listener_calls_its_own_zigbee_switch(
-    fixture_config: Config, build: Build
+@pytest.mark.parametrize(
+    ("entity", "member", "method"),
+    [
+        ("sample", "callback_", "ZigbeeSensor::on_sensor_state), float>"),
+        ("toggle", "state_callback_", "ZigbeeSwitch::on_switch_state), bool>"),
+    ],
+    ids=["sensor", "switch"],
+)
+def test_listener_calls_its_own_zigbee_wrapper(
+    fixture_config: Config, build: Build, entity: str, member: str, method: str
 ) -> None:
-    """Toggle's block calls its own ZigbeeSwitch."""
+    """Each entity's block calls its own wrapper; the internal sensor has no Zigbee listener."""
     cpp = build(fixture_config)
-    wrapper = {entity: var for var, entity in WRAPPER.findall(cpp)}["toggle"]
-    record = listener_record(listener_blocks(cpp), "toggle", "state_callback_")
-    assert "(&zigbee::ZigbeeSwitch::on_switch_state), bool>" in record
+    wrapper = {e: var for var, e in WRAPPER.findall(cpp)}[entity]
+    blocks = listener_blocks(cpp)
+    record = listener_record(blocks, entity, member)
+    assert f"(&zigbee::{method}" in record
     assert f"zigbee__{wrapper}__pstorage" in record
+    assert "__hidden__" not in blocks
