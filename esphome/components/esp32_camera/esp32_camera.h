@@ -262,7 +262,10 @@ class ESP32Camera final : public camera::Camera {
 
 #ifdef USE_ESP32_CAMERA_WINDOW
   void apply_window_();
-  void restore_ov3640_crop_(sensor_t *sensor);
+  /// False when the OV3640 crop could not be read or written back; true for every other sensor.
+  bool restore_ov3640_crop_(sensor_t *sensor);
+  /// Put the sensor back to the whole readout, the saved OV3640 crop included.
+  bool full_readout_(sensor_t *sensor);
   void dump_window_config_(sensor_t *sensor);
   sensor_t *window_sensor_() const;
 

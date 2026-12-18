@@ -39,7 +39,8 @@ static constexpr int OV3640_REG_WIN_X = 0x3020;
 static constexpr int OV3640_REG_WIN_Y = 0x3022;
 static constexpr int OV3640_REG_WIN_WIDTH = 0x3024;
 static constexpr int OV3640_REG_WIN_HEIGHT = 0x3026;
-// OV3640 zoom sizes: a register with the high bits of both, then the low bytes of width and height.
+// OV3640 zoom sizes: a register with the high bits of both, then the low bytes of width and height. The packing
+// and the output margins below follow set_window() in esp32-camera 2.2.0 sensors/ov3640.c.
 static constexpr int OV3640_REG_SIZE_IN = 0x335F;
 static constexpr int OV3640_REG_SIZE_OUT = 0x3362;
 // The zoom output stays this much above the frame size, as the driver sets it.
@@ -419,24 +420,34 @@ static bool set_sc_window(sensor_t *sensor, const Window &window, const ScWindow
 
 // The OV3640's set_framesize() fits the frame inside the crop that is set, so a window is never undone by
 // it. Keep the crop from before the first window and put it back ahead of every window change.
-void ESP32Camera::restore_ov3640_crop_(sensor_t *sensor) {
+bool ESP32Camera::restore_ov3640_crop_(sensor_t *sensor) {
   if (sensor->id.PID != OV3640_PID)
-    return;
+    return true;
   if (this->ov3640_crop_.width == 0) {
     const Window crop{sensor->get_reg(sensor, OV3640_REG_WIN_X, OV_REG_MASK),
                       sensor->get_reg(sensor, OV3640_REG_WIN_Y, OV_REG_MASK),
                       sensor->get_reg(sensor, OV3640_REG_WIN_WIDTH, OV_REG_MASK),
                       sensor->get_reg(sensor, OV3640_REG_WIN_HEIGHT, OV_REG_MASK)};
-    if (crop.offset_x >= 0 && crop.offset_y >= 0 && crop.width > 0 && crop.height > 0)
-      this->ov3640_crop_ = crop;
-    return;
+    if (crop.offset_x < 0 || crop.offset_y < 0 || crop.width <= 0 || crop.height <= 0) {
+      // Without the original crop a later window would be taken for it, so no window is applied
+      ESP_LOGE(TAG, "The crop of the OV3640 could not be read");
+      return false;
+    }
+    this->ov3640_crop_ = crop;
+    return true;
   }
   if (sensor->set_reg(sensor, OV3640_REG_WIN_X, OV_REG_MASK, this->ov3640_crop_.offset_x) != 0 ||
       sensor->set_reg(sensor, OV3640_REG_WIN_Y, OV_REG_MASK, this->ov3640_crop_.offset_y) != 0 ||
       sensor->set_reg(sensor, OV3640_REG_WIN_WIDTH, OV_REG_MASK, this->ov3640_crop_.width) != 0 ||
       sensor->set_reg(sensor, OV3640_REG_WIN_HEIGHT, OV_REG_MASK, this->ov3640_crop_.height) != 0) {
     ESP_LOGE(TAG, "Restoring the crop of the OV3640 failed");
+    return false;
   }
+  return true;
+}
+
+bool ESP32Camera::full_readout_(sensor_t *sensor) {
+  return this->restore_ov3640_crop_(sensor) && restore_full_readout(sensor);
 }
 
 void ESP32Camera::apply_window_() {
@@ -505,17 +516,17 @@ bool ESP32Camera::set_window(int offset_x, int offset_y, int width, int height) 
     return false;
   }
   const Window window{offset_x, offset_y, width, height};
-  this->restore_ov3640_crop_(sensor);
+  // The window would nest inside the crop that is left over, so give up when it cannot be put back
+  if (!this->restore_ov3640_crop_(sensor))
+    return false;
   if (apply_window(sensor, window, frame)) {
     this->window_ = window;
     return true;
   }
   // A failed window can leave the sensor half set up; put the previous window back, or the full readout
-  this->restore_ov3640_crop_(sensor);
-  if (this->window_.width == 0 || !apply_window(sensor, this->window_, frame)) {
+  if (!this->restore_ov3640_crop_(sensor) || this->window_.width == 0 || !apply_window(sensor, this->window_, frame)) {
     this->window_ = {};
-    this->restore_ov3640_crop_(sensor);
-    restore_full_readout(sensor);
+    this->full_readout_(sensor);
   }
   return false;
 }
@@ -526,8 +537,7 @@ bool ESP32Camera::reset_window() {
     return false;
 
   // set_framesize() programs the full readout again; the next captures drain stale frames on their own.
-  this->restore_ov3640_crop_(sensor);
-  if (!restore_full_readout(sensor))
+  if (!this->full_readout_(sensor))
     return false;
   this->window_ = {};
 
