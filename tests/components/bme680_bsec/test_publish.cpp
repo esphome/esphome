@@ -27,6 +27,8 @@ class BSECPublishTest : public ::testing::Test {
   void SetUp() override {
     bsec_double::armed = false;
     bsec_double::get_state_calls = 0;
+    bsec_double::num_inputs = 0;
+    bme68x_double::reading = {};
     this->add_(this->temperature, "temperature");
     this->add_(this->pressure, "pressure");
     this->add_(this->humidity, "humidity");
@@ -196,6 +198,41 @@ TEST_F(BSECPublishTest, WaitingAccuracyTakesTheNewerReading) {
   EXPECT_EQ(bsec_double::get_state_calls, 1);
   EXPECT_EQ(this->passes(2), (Passes{{"iaq=31"}, {}}));
   EXPECT_EQ(bsec_double::get_state_calls, 1);
+}
+
+// The BME68x driver reports degrees Celsius, percent relative humidity, pascal and ohm as floats; BSEC takes them as
+// they are. Scaling them again (the old BME680 driver used integers x100 and x1000) would skew every output.
+TEST_F(BSECPublishTest, PassesTheSensorReadingToBsecUnscaled) {
+  this->component.set_temperature_offset(1.5f);
+  bme68x_double::reading.status = BME68X_GASM_VALID_MSK;
+  bme68x_double::reading.temperature = 23.45f;
+  bme68x_double::reading.humidity = 41.5f;
+  bme68x_double::reading.pressure = 100500.0f;
+  bme68x_double::reading.gas_resistance = 12345.0f;
+  this->arm({output(BSEC_OUTPUT_IAQ, 30.0f)});
+  this->pass();
+
+  ASSERT_EQ(bsec_double::num_inputs, 5);
+  const auto &in = bsec_double::inputs;
+  EXPECT_EQ(in[0].sensor_id, BSEC_INPUT_TEMPERATURE);
+  EXPECT_FLOAT_EQ(in[0].signal, 23.45f);
+  EXPECT_EQ(in[1].sensor_id, BSEC_INPUT_HEATSOURCE);
+  EXPECT_FLOAT_EQ(in[1].signal, 1.5f);
+  EXPECT_EQ(in[2].sensor_id, BSEC_INPUT_HUMIDITY);
+  EXPECT_FLOAT_EQ(in[2].signal, 41.5f);
+  EXPECT_EQ(in[3].sensor_id, BSEC_INPUT_PRESSURE);
+  EXPECT_FLOAT_EQ(in[3].signal, 100500.0f);
+  EXPECT_EQ(in[4].sensor_id, BSEC_INPUT_GASRESISTOR);
+  EXPECT_FLOAT_EQ(in[4].signal, 12345.0f);
+}
+
+TEST_F(BSECPublishTest, GasInputNeedsAValidGasMeasurement) {
+  bme68x_double::reading.temperature = 20.0f;
+  this->arm({output(BSEC_OUTPUT_IAQ, 30.0f)});
+  this->pass();
+  // No gas valid flag: temperature, heat source, humidity and pressure only
+  ASSERT_EQ(bsec_double::num_inputs, 4);
+  EXPECT_EQ(bsec_double::inputs[3].sensor_id, BSEC_INPUT_PRESSURE);
 }
 
 }  // namespace

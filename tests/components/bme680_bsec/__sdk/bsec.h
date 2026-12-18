@@ -25,6 +25,9 @@ inline int get_state_calls = 0;
 // The blob and length the last bsec_set_configuration call received.
 inline uint8_t config[BSEC_MAX_PROPERTY_BLOB_SIZE]{};
 inline uint32_t config_size = 0;
+// The inputs the last bsec_do_steps call received.
+inline bsec_input_t inputs[BSEC_MAX_PHYSICAL_SENSOR]{};
+inline uint8_t num_inputs = 0;
 // NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
 
 inline void arm(const bsec_output_t *reading, uint8_t count) {
@@ -54,11 +57,14 @@ inline bsec_library_return_t bsec_update_subscription(const bsec_sensor_configur
 inline bsec_library_return_t bsec_sensor_control(int64_t, bsec_bme_settings_t *settings) {
   *settings = {};
   if (bsec_double::armed)
-    settings->process_data = BSEC_PROCESS_TEMPERATURE;
+    settings->process_data =
+        BSEC_PROCESS_TEMPERATURE | BSEC_PROCESS_HUMIDITY | BSEC_PROCESS_PRESSURE | BSEC_PROCESS_GAS;
   return BSEC_OK;
 }
-inline bsec_library_return_t bsec_do_steps(const bsec_input_t *, uint8_t, bsec_output_t *outputs,
+inline bsec_library_return_t bsec_do_steps(const bsec_input_t *inputs, uint8_t num_inputs, bsec_output_t *outputs,
                                            uint8_t *num_outputs) {
+  bsec_double::num_inputs = num_inputs < BSEC_MAX_PHYSICAL_SENSOR ? num_inputs : BSEC_MAX_PHYSICAL_SENSOR;
+  std::memcpy(bsec_double::inputs, inputs, bsec_double::num_inputs * sizeof(bsec_input_t));
   std::memcpy(outputs, bsec_double::outputs, bsec_double::num_outputs * sizeof(bsec_output_t));
   *num_outputs = bsec_double::num_outputs;
   bsec_double::armed = false;

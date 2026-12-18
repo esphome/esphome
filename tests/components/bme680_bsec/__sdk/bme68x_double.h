@@ -52,6 +52,8 @@ struct bme68x_data {
 namespace bme68x_double {
 // Whether bme68x_get_data has a new field to hand out. The BSEC 1.x double sets it while a reading is armed.
 inline bool new_data = false;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+// The field bme68x_get_data hands out; the new data flag is added to its status.
+inline bme68x_data reading{};  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 }  // namespace bme68x_double
 
 inline int8_t bme68x_init(bme68x_dev *) { return BME68X_OK; }
@@ -72,8 +74,8 @@ inline int8_t bme68x_get_data(uint8_t, bme68x_data *data, uint8_t *n_data, bme68
     *n_data = 0;
     return BME68X_W_NO_NEW_DATA;
   }
-  *data = {};
-  data->status = BME68X_NEW_DATA_MSK;
+  *data = bme68x_double::reading;
+  data->status |= BME68X_NEW_DATA_MSK;
   *n_data = 1;
   return BME68X_OK;
 }
