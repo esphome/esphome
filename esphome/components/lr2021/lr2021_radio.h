@@ -103,7 +103,7 @@ class LR2021Radio {
   bool is_receiving();
   // The power on the channel, in dBm, while the radio listens with no packet arriving: the noise floor. NAN at any
   // other time, or if the read fails.
-  float read_rssi_instant();
+  float read_rssi_instant(uint32_t now);
 
   // Requires can_configure(). Applies the requested profile, resetting the chip first if it needs configuration.
   RadioEffects configure(const RadioProfile &requested, std::span<char, 16> version);
@@ -154,12 +154,14 @@ class LR2021Radio {
   TxOperation tx_;
   uint32_t calibrated_frequency_{0};
   uint32_t rx_retry_started_ms_{0};
-  uint32_t pending_irq_{0};  // flags of a received packet whose read failed after they were cleared
+  uint32_t pending_irq_{0};       // flags of a received packet whose read failed after they were cleared
+  uint32_t preamble_seen_ms_{0};  // when read_rssi_instant() first saw the current preamble flag
   GPIOPin *irq_pin_{nullptr};
   GPIOPin *rst_pin_{nullptr};
   RadioState state_{RadioState::RADIO_STATE_NEEDS_CONFIGURATION};
   bool busy_{false};
   bool rx_retry_pending_{false};
+  bool preamble_seen_{false};
 };
 
 }  // namespace esphome::lr2021

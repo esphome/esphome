@@ -40,7 +40,7 @@ CONFIG_SCHEMA = (
 _validate_bus = uart.final_validate_device_schema("uart binary_sensor", require_rx=True)
 
 
-def _one_hub_per_bus(config: ConfigType) -> ConfigType:
+def _one_hub_per_bus(config: ConfigType) -> None:
     """The first matching sensor takes the bytes and clears them, so a sequence that contains
     another on the same bus would leave one of them dead; and the sensors of a bus share the hub
     the first one creates, so only that one can name it and claim the bus's receive side."""
@@ -67,7 +67,6 @@ def _one_hub_per_bus(config: ConfigType) -> ConfigType:
             )
     if first:
         _validate_bus(config)
-    return config
 
 
 FINAL_VALIDATE_SCHEMA = _one_hub_per_bus

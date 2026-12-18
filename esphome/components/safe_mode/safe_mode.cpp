@@ -3,6 +3,9 @@
 #include "esphome/core/application.h"
 #include "esphome/core/hal.h"
 #include "esphome/core/log.h"
+#ifdef USE_PREFERENCE_SLOT_SEARCH
+#include "esphome/core/preferences_rtc.h"
+#endif
 #include "esphome/core/util.h"
 
 #include <cerrno>
@@ -238,6 +241,9 @@ bool SafeModeComponent::should_enter_safe_mode(uint8_t num_attempts, uint32_t en
 #endif
 
   this->status_set_error();
+#ifdef USE_PREFERENCE_SLOT_SEARCH
+  rtc_pref_set_safe_mode(true);
+#endif
   this->set_timeout(enable_time, []() {
     ESP_LOGW(TAG, "Timeout, restarting");
     App.reboot();
