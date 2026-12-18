@@ -397,5 +397,5 @@ async def tuya_send_weather_to_code(
             value = await cg.templatable(value, args, type_)
         cg.add((var.add_string if string else var.add_int)(key, value))
     if error := config.get(CONF_ON_ERROR):
-        await automation.build_automation(var.get_error_trigger(), args, error)
+        await automation.build_automation(var.get_error_trigger(), [], error)
     return var

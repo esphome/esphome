@@ -299,7 +299,6 @@ class TuyaUART final : public Tuya, public uart::UARTDevice {
   std::vector<uint8_t> take_weather_buffer_();
   void keep_weather_buffer_(std::vector<uint8_t> &buffer);
   void continue_weather_tx_();
-  void weather_written_(size_t bytes);  // moves weather_tx_end_ by the bytes just written
   std::span<const TuyaWeatherValue> pending_weather_values_() const {
     return {this->pending_weather_.data(), this->pending_weather_count_};
   }
@@ -317,8 +316,8 @@ class TuyaUART final : public Tuya, public uart::UARTDevice {
   std::vector<TuyaWeatherValue> pending_weather_;
   std::vector<std::string> weather_rejected_;  // keys of values refused in this collection
   size_t pending_weather_count_ = 0;
-  std::vector<uint8_t> weather_buffer_;           // payload of the frame on the wire, then memory for the next one
-  size_t weather_tx_offset_ = 0;                  // its bytes written so far, the checksum counts as one
+  std::vector<uint8_t> weather_buffer_;           // the frame on the wire, then memory for the next payload
+  size_t weather_tx_offset_ = 0;                  // its bytes written so far
   uint32_t weather_tx_last_ = 0;                  // loop time of its last write
   uint32_t weather_tx_end_ = 0;                   // earliest time all of it has left the UART
   bool weather_tx_active_ = false;                // a 0x21 frame is written in parts, nothing else goes out

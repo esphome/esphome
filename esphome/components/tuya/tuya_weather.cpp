@@ -28,6 +28,10 @@ static bool weather_key_has_day(StringRef key) {
   return n >= 3 && key[n - 2] == '.' && key[n - 1] >= '0' && key[n - 1] <= '6';
 }
 
+static bool weather_sends_day(const TuyaWeatherValue &v) {  // a too long value is not sent: no forecast by it
+  return weather_key_has_day(StringRef(v.key)) && v.value_string.size() <= WEATHER_MAX_STRING;
+}
+
 static bool weather_has_key(std::span<const TuyaWeatherValue> values, StringRef key) {
   return std::any_of(values.begin(), values.end(), [key](const TuyaWeatherValue &v) { return v.key == key; });
 }
@@ -124,6 +128,7 @@ void TuyaUART::handle_weather_enable_(const uint8_t *buffer, size_t len) {
   this->weather_keys_ = std::move(keys);
   this->weather_enabled_ = true;
   this->weather_last_complete_ = false;  // the answer acknowledged last was for the keys asked for before
+  this->weather_retries_ = 0;
   this->send_command_(TuyaCommand{.cmd = TuyaCommandType::WEATHER_ENABLE, .payload = std::vector<uint8_t>{0x01, 0x00}});
   ESP_LOGI(TAG, "Weather service enabled by the MCU, %u keys", (unsigned) this->weather_keys_.size());
   this->start_weather_interval_();
@@ -322,10 +327,11 @@ void TuyaUART::handle_weather_ack_() {
     return;
   this->last_weather_sent_ = App.get_loop_component_start_time();
   this->weather_last_complete_ = kind != TuyaWeatherFrame::ANSWER;
-  const bool again = kind == TuyaWeatherFrame::ANSWER && this->weather_retries_ < WEATHER_MAX_RETRIES;
+  bool again = kind == TuyaWeatherFrame::ANSWER && this->weather_retries_ < WEATHER_MAX_RETRIES;
   this->weather_demand_pending_ = this->weather_demand_pending_ && again;  // the request is served by a retry
-  this->weather_retries_ = this->weather_demand_pending_ ? this->weather_retries_ : 0;
-  if (this->weather_demand_pending_)
+  again = again && (this->weather_demand_pending_ || this->weather_update_interval_ == 0);  // no update comes
+  this->weather_retries_ = again ? this->weather_retries_ : 0;
+  if (again)
     this->start_weather_retry_();
   if (kind == TuyaWeatherFrame::DEMAND)
     this->last_weather_demand_ = this->last_weather_sent_;
@@ -426,8 +432,8 @@ bool TuyaUART::collect_weather_(std::vector<uint8_t> &payload) {
 bool TuyaUART::send_weather(const std::vector<TuyaWeatherValue> &values, std::function<void()> &&lost) {
   if (this->collecting_weather_) {
     bool fits = true, added = values.empty();
-    const auto day = [](const TuyaWeatherValue &v) { return weather_key_has_day(StringRef(v.key)); };
-    const bool any = std::ranges::any_of(this->pending_weather_values_(), day) || std::ranges::any_of(values, day);
+    const bool any = std::ranges::any_of(this->pending_weather_values_(), weather_sends_day) ||
+                     std::ranges::any_of(values, weather_sends_day);
     const bool zero = this->weather_forecast_days_ != 0 || (this->weather_keys_.empty() && any);  // as the frame
     size_t size = 1;
     for (const auto &p : this->pending_weather_values_())
@@ -475,7 +481,7 @@ bool TuyaUART::build_weather_payload_(std::span<const TuyaWeatherValue> values, 
   payload.assign(1, 0x01);
   unsigned sent = 0;
   for (const auto &v : values) {  // no key list: the forecast keys of the frame count
-    if (this->weather_keys_.empty() && weather_key_has_day(StringRef(v.key)))
+    if (this->weather_keys_.empty() && weather_sends_day(v))
       this->weather_forecast_days_ = std::max<uint8_t>(this->weather_forecast_days_, v.key.back() - '0' + 1);
   }
   for (const auto &v : values) {

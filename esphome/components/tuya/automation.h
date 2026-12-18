@@ -25,7 +25,7 @@ template<typename... Ts> class TuyaSendWeatherAction final : public Action<Ts...
     this->entries_.push_back(Entry{key, true, {}, std::move(value)});
   }
   void add_string(const char *key, const char *text) { this->entries_.push_back(Entry{key, true, {}, {}, text}); }
-  Trigger<Ts...> *get_error_trigger() { return &this->error_trigger_; }
+  Trigger<> *get_error_trigger() { return &this->error_trigger_; }
   void play(const Ts &...x) override {
     this->values_.resize(this->entries_.size());
     size_t i = 0;
@@ -42,9 +42,9 @@ template<typename... Ts> class TuyaSendWeatherAction final : public Action<Ts...
     }
     std::function<void()> lost = [] {};
     if (!this->parent_->collecting_weather())
-      lost = [this, x...]() { this->error_trigger_.trigger(x...); };
+      lost = [this] { this->error_trigger_.trigger(); };  // runs later: the arguments are gone by then
     if (!this->parent_->send_weather(this->values_, std::move(lost)))
-      this->error_trigger_.trigger(x...);
+      this->error_trigger_.trigger();
   }
 
  protected:
@@ -56,7 +56,7 @@ template<typename... Ts> class TuyaSendWeatherAction final : public Action<Ts...
     const char *constant{nullptr};  // codegen literal of a string that is no lambda
   };
   TuyaUART *parent_;
-  Trigger<Ts...> error_trigger_;
+  Trigger<> error_trigger_;
   FixedVector<Entry> entries_;
   std::vector<TuyaWeatherValue> values_;
 };

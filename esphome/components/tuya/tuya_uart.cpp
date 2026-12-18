@@ -346,8 +346,13 @@ void TuyaUART::handle_command_(uint8_t command, uint8_t version, const uint8_t *
   TuyaCommandType command_type = (TuyaCommandType) command;
 
 #ifdef USE_TUYA_WEATHER
+  if (this->weather_tx_stalled_ &&
+      (command_type == TuyaCommandType::WEATHER_ENABLE || command_type == TuyaCommandType::EXTENDED_SERVICES)) {
+    ESP_LOGW(TAG, "MCU request dropped, the UART takes no bytes");  // an answer would only add to the queue
+    return;
+  }
   if (this->weather_tx_active_ && command_type == TuyaCommandType::WEATHER_DATA) {
-    if (this->weather_tx_offset_ <= this->weather_buffer_.size()) {
+    if (this->weather_tx_offset_ < this->weather_buffer_.size()) {
       ESP_LOGW(TAG, "Weather ack before the end of the frame, dropped");
       return;
     }
@@ -832,12 +837,19 @@ void TuyaUART::send_raw_command_(TuyaCommand &command) {
       this->expected_response_ = TuyaCommandType::DATAPOINT_REPORT_ASYNC;
       break;
 #ifdef USE_TUYA_WEATHER
-    case TuyaCommandType::WEATHER_DATA:
+    case TuyaCommandType::WEATHER_DATA: {
       this->expected_response_ = TuyaCommandType::WEATHER_DATA;
       this->weather_in_flight_ = this->weather_tx_active_ = true;  // set before a write: its debug action may send
-      this->weather_buffer_.swap(command.payload);  // written from there in loop passes, the queue keeps the entry
-      this->send_frame_(command.cmd, this->weather_buffer_.data(), this->weather_buffer_.size());
+      std::vector<uint8_t> &frame = this->weather_buffer_;         // written from there in loop passes, checksum too
+      frame.swap(command.payload);                                 // the queue keeps the entry
+      const size_t len = frame.size();
+      frame.insert(frame.begin(), {0x55, 0xAA, 0x00, 0x21, (uint8_t) (len >> 8), (uint8_t) len});
+      frame.push_back(sum_bytes(frame.data(), frame.size()));
+      this->weather_tx_end_ = this->last_command_timestamp_ = millis();
+      this->weather_tx_offset_ = 0;
+      this->weather_tx_last_ = App.get_loop_component_start_time();
       return;
+    }
 #endif
     default:
       break;
@@ -863,16 +875,6 @@ void TuyaUART::send_frame_(TuyaCommandType cmd, const uint8_t *payload, size_t l
   const bool handling_frame = this->handling_frame_;
   this->handling_frame_ = true;
   this->write_array({0x55, 0xAA, version, (uint8_t) cmd, len_hi, len_lo});
-#ifdef USE_TUYA_WEATHER
-  if (cmd == TuyaCommandType::WEATHER_DATA) {
-    this->weather_tx_end_ = millis();
-    this->weather_written_(6);
-    this->weather_tx_offset_ = 0;
-    this->weather_tx_last_ = App.get_loop_component_start_time();
-    this->handling_frame_ = handling_frame;
-    return;
-  }
-#endif
   if (len != 0)
     this->write_array(payload, len);
 
@@ -884,29 +886,20 @@ void TuyaUART::send_frame_(TuyaCommandType cmd, const uint8_t *payload, size_t l
 bool TuyaUART::head_on_wire_() const { return this->expected_response_.has_value() || this->resent_; }
 
 #ifdef USE_TUYA_WEATHER
-void TuyaUART::weather_written_(size_t bytes) {
-  const uint32_t now = millis(), baud = this->parent_->get_baud_rate(), end = this->weather_tx_end_;
-  this->weather_tx_end_ = (static_cast<int32_t>(now - end) > 0 ? now : end) + (baud == 0 ? 0 : bytes * 10000 / baud);
-}
-
 void TuyaUART::continue_weather_tx_() {
   if (this->handling_frame_)
     return;
   this->handling_frame_ = true;
-  const std::vector<uint8_t> &payload = this->weather_buffer_;
+  const std::vector<uint8_t> &frame = this->weather_buffer_;
   const size_t at = this->weather_tx_offset_;
-  const size_t chunk = std::min(payload.size() - at, this->parent_->paced_write_room(this->weather_tx_last_));
-  if (at < payload.size() && chunk != 0) {
+  const size_t chunk = std::min(frame.size() - at, this->parent_->paced_write_room(this->weather_tx_last_));
+  if (chunk != 0) {
     this->weather_tx_offset_ += chunk;
     this->weather_tx_last_ = App.get_loop_component_start_time();
-    this->write_array(payload.data() + at, chunk);
-    this->weather_written_(chunk);
-  } else if (at == payload.size()) {
-    this->weather_tx_offset_++;
-    this->weather_written_(1);
-    const uint8_t header_sum = 0x55 + 0xAA + 0x21 + (uint8_t) (payload.size() >> 8) + (uint8_t) payload.size();
-    this->write_byte(sum_bytes(payload.data(), payload.size(), header_sum));
-  } else if (at < payload.size() &&
+    this->write_array(frame.data() + at, chunk);
+    const uint32_t now = millis(), baud = this->parent_->get_baud_rate(), end = this->weather_tx_end_;
+    this->weather_tx_end_ = (static_cast<int32_t>(now - end) > 0 ? now : end) + (baud == 0 ? 0 : chunk * 10000 / baud);
+  } else if (at < frame.size() &&
              static_cast<int32_t>(millis() - this->weather_tx_end_) > static_cast<int32_t>(RESPONSE_TIMEOUT)) {
     if (!this->weather_tx_stalled_) {
       ESP_LOGW(TAG, "Weather data: the UART takes no bytes, the frame and the commands after it wait");
@@ -914,7 +907,7 @@ void TuyaUART::continue_weather_tx_() {
     this->status_set_warning(LOG_STR("UART takes no bytes"));  // again when a restart of the MCU cleared it
     this->weather_tx_stalled_ = true;  // the MCU parser would fill a cut frame from the next command and drop both
   }
-  if (this->weather_tx_offset_ > payload.size() && static_cast<int32_t>(millis() - this->weather_tx_end_) >= 0) {
+  if (this->weather_tx_offset_ == frame.size() && static_cast<int32_t>(millis() - this->weather_tx_end_) >= 0) {
     this->weather_tx_active_ = this->weather_tx_stalled_ = false;
     this->last_command_timestamp_ = millis();
     this->clear_warning_();  // not while heartbeats are missed
