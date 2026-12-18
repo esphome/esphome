@@ -57,10 +57,9 @@ from esphome.const import (
     CONF_TRANSFORM,
     CONF_WIDTH,
 )
-from esphome.final_validate import full_config
 from esphome.types import ConfigType
 
-from . import mipi_dsi_ns, models
+from . import mipi_dsi_ns, models, register_display_capabilities
 from .models import DsiDriverChip
 
 # Currently only ESP32-P4 is supported, so esp_ldo and psram are required
@@ -186,16 +185,18 @@ def _config_schema(config: ConfigType) -> ConfigType:
         rotation=config.get(CONF_ROTATION, 0),
         draw_rounding=config.get(CONF_DRAW_ROUNDING, 0),
     )
+    # Final validators in consumer components inspect these after ID resolution.
+    register_display_capabilities(
+        config[CONF_ID],
+        readback=get_color_depth(config) == 16,
+        transform=get_color_depth(config) == 16
+        and config[CONF_BYTE_ORDER] == BYTE_ORDER_LITTLE,
+    )
     return config
 
 
 def _final_validate(config: ConfigType) -> None:
-    global_config = full_config.get()
-
-    from esphome.components.lvgl import DOMAIN as LVGL_DOMAIN
-
-    if not requires_buffer(config) and LVGL_DOMAIN not in global_config:
-        # If no drawing methods are configured, and LVGL is not enabled, show a test card
+    if not requires_buffer(config) and not display.has_external_writer(config[CONF_ID]):
         config[CONF_SHOW_TEST_CARD] = True
 
 
