@@ -67,6 +67,7 @@ def test_capture_codegen(
     assert main_cpp.count("cam->add_on_capture_callback(") == len(filters)
     for filter_ in FILTERS:
         assert main_cpp.count(filter_) == int(filter_ in filters)
-    assert ("USE_ESP32_CAMERA_CAPTURE" in {d.name for d in CORE.defines}) == (
-        delay is not None
-    )
+    defines = {d.name for d in CORE.defines}
+    # esp32_camera.h and its sources compile to nothing without it
+    assert "USE_ESP32_CAMERA" in defines
+    assert ("USE_ESP32_CAMERA_CAPTURE" in defines) == (delay is not None)
