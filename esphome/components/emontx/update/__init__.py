@@ -82,6 +82,13 @@ def final_validate(config: ConfigType) -> None:
                 "Please remove 'debug' from that uart configuration.",
                 path=[CONF_EMONTX_ID],
             )
+        break
+    else:
+        # A USB UART keeps its buffers for the main loop alone
+        raise cv.Invalid(
+            "Platform emontx of update requires the emonTx on a hardware UART.",
+            path=[CONF_EMONTX_ID],
+        )
 
     http_request_conf = full_config[HTTP_REQUEST_DOMAIN]
     current_buffer_size = http_request_conf[CONF_BUFFER_SIZE_TX]

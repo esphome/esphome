@@ -24,7 +24,7 @@ namespace esphome::emontx {
 /// Posted by the flash task, handled in loop(). Copied by value through the queue.
 struct FlashEvent {
   /// KIND_ABORTED: given up before the emonTx was touched. KIND_FAILED: the emonTx may have no firmware left.
-  enum Kind : uint8_t { KIND_PROGRESS, KIND_SUCCEEDED, KIND_ABORTED, KIND_FAILED } kind;
+  enum Kind : uint8_t { KIND_PROGRESS, KIND_CLAIM_UART, KIND_SUCCEEDED, KIND_ABORTED, KIND_FAILED } kind;
   uint8_t progress;
   const LogString *error;  // why, for KIND_ABORTED
 };
@@ -134,6 +134,7 @@ class EmonTxUpdate final : public update::UpdateEntity, public PollingComponent 
   std::array<uint8_t, 32> flash_sha256_{};
 
   QueueHandle_t flash_events_{nullptr};
+  TaskHandle_t flash_task_{nullptr};
   StaticQueue_t flash_events_struct_{};
   std::array<uint8_t, FLASH_EVENT_QUEUE_LENGTH * sizeof(FlashEvent)> flash_events_storage_{};
   /// Spare OTA partition holding the downloaded image at staging_offset_.

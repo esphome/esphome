@@ -81,6 +81,13 @@ void EmonTxUpdate::dump_config() {
 void EmonTxUpdate::loop() {
   FlashEvent event;
   while (xQueueReceive(this->flash_events_, &event, 0) == pdTRUE) {
+    if (event.kind == FlashEvent::KIND_CLAIM_UART) {
+      // The hub only uses the UART from the main loop, so nothing of it is under way here. The claim
+      // fails when the hub is paused, and emontx.resume can't end it.
+      xTaskNotify(this->flash_task_, this->emontx_->try_claim_uart() ? UART_GRANTED : UART_REFUSED,
+                  eSetValueWithOverwrite);
+      continue;
+    }
     this->update_info_.progress = event.progress;
     if (event.kind == FlashEvent::KIND_PROGRESS) {
       this->publish_state();
@@ -164,7 +171,7 @@ bool EmonTxUpdate::start_flash(const std::string &url, const uint8_t *expected_s
   }
 
   // The download and the flash take about 70 s; a task keeps the main loop and the API running meanwhile
-  if (xTaskCreate(flash_task_fn, "emontx_flash", 32768, this, DOWNLOAD_TASK_PRIORITY, nullptr) != pdPASS) {
+  if (xTaskCreate(flash_task_fn, "emontx_flash", 32768, this, DOWNLOAD_TASK_PRIORITY, &this->flash_task_) != pdPASS) {
     ESP_LOGE(TAG, "Failed to create flash task - aborting");
     this->release_update_lock_();
     this->status_set_error(LOG_STR("Failed to start flash task"));
@@ -186,10 +193,13 @@ void EmonTxUpdate::flash_task_fn(void *param) {
   // Last point where giving up leaves the emonTx untouched
   const LogString *error = self->prepare_firmware_();
   // Take the UART as the last step: until here the emonTx parser keeps reading, from here it must not
-  // eat the SAM-BA replies. The claim fails when the hub was paused meanwhile, and emontx.resume can't end it.
-  if (error == nullptr && !self->emontx_->try_claim_uart()) {
-    ESP_LOGE(TAG, "emonTx was paused by another component during the download - aborting");
-    error = LOG_STR("emonTx is paused");
+  // eat the SAM-BA replies. The main loop grants it, see loop().
+  if (error == nullptr) {
+    self->post_flash_event_(FlashEvent::KIND_CLAIM_UART, 0);
+    if (ulTaskNotifyTake(pdTRUE, portMAX_DELAY) != UART_GRANTED) {
+      ESP_LOGE(TAG, "emonTx was paused by another component during the download - aborting");
+      error = LOG_STR("emonTx is paused");
+    }
   }
   if (error != nullptr) {
     self->post_flash_event_(FlashEvent::KIND_ABORTED, 0, error);

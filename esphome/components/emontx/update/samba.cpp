@@ -159,8 +159,21 @@ bool EmonTxUpdate::do_flash_() {
 
   ESP_LOGI(TAG, "All pages written and verified - resetting SAMD21");
   this->post_flash_event_(FlashEvent::KIND_PROGRESS, 95);
-  this->samba_write_word_(ARM_AIRCR_ADDR, ARM_AIRCR_RESET);
-  return true;
+  // The reset has no reply either: a bootloader that still answers has not seen it
+  for (uint8_t attempt = 1; attempt <= SAMBA_READ_ATTEMPTS; attempt++) {
+    this->samba_write_word_(ARM_AIRCR_ADDR, ARM_AIRCR_RESET);
+    delay(100);  // NOLINT
+    this->uart_flush_rx_();
+    this->uart_write_("V#", 2);
+    uint8_t answer;
+    if (!this->uart_read_bytes_(&answer, 1, 300)) {
+      return true;
+    }
+    ESP_LOGW(TAG, "The emonTx is still in its bootloader after the reset (attempt %u of %u)", attempt,
+             SAMBA_READ_ATTEMPTS);
+  }
+  ESP_LOGE(TAG, "The emonTx did not leave its bootloader: reset it by hand");
+  return false;
 }
 
 bool EmonTxUpdate::read_staged_(size_t offset, uint8_t *buf, size_t len) {

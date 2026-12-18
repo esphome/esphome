@@ -12,8 +12,11 @@ static constexpr uint32_t SAMD21_APP_ADDR = 0x00002000u;  // after the 8 KB boot
 static constexpr uint32_t SAMD21_PAGE_SIZE = 64u;
 static constexpr uint32_t SAMD21_PAGES_PER_ROW = 4u;                // pages per erase row
 static constexpr size_t VERIFY_CHUNK_SIZE = 16 * SAMD21_PAGE_SIZE;  // flash checked per SAM-BA checksum command
-static constexpr uint8_t SAMBA_READ_ATTEMPTS = 3;                   // times a register read is asked before giving up
-static constexpr size_t FW_MAX_SIZE = 120u * 1024u;                 // 128 KB flash minus the bootloader
+static constexpr uint8_t SAMBA_READ_ATTEMPTS = 3;
+// Answers of the main loop to the flash task asking for the UART
+static constexpr uint32_t UART_GRANTED = 1;
+static constexpr uint32_t UART_REFUSED = 2;          // times a register read is asked before giving up
+static constexpr size_t FW_MAX_SIZE = 120u * 1024u;  // 128 KB flash minus the bootloader
 
 // NVM controller registers, offsets from NVM_BASE (SAMD21 datasheet section 22)
 static constexpr uint32_t NVM_BASE = 0x41004000u;
