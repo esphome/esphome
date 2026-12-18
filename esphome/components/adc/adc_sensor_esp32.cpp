@@ -3,11 +3,35 @@
 #include "adc_sensor.h"
 #include "esphome/core/log.h"
 #include "esphome/core/progmem.h"
+#include "soc/soc_caps.h"
 #include <cinttypes>
+#include <cmath>
 
 namespace esphome::adc {
 
 ESPHOME_LOG_TAG(TAG, "adc");
+
+static constexpr int CALI_MAX_RAW = (1 << SOC_ADC_RTC_MAX_BITWIDTH) - 1;
+static constexpr int CALI_GRID_STEP = (1 << SOC_ADC_RTC_MAX_BITWIDTH) / 64;
+
+/// Convert a reading in counts, which may have a fraction, to volts.
+/// The ESP-IDF calibration takes and returns whole numbers, so this calibrates the grid points on
+/// either side of the reading and interpolates between them. The result keeps the fraction of an
+/// average and changes smoothly instead of in 1 mV steps.
+static esp_err_t calibrated_voltage(adc_cali_handle_t handle, float raw, float *voltage) {
+  const int low = static_cast<int>(raw) / CALI_GRID_STEP * CALI_GRID_STEP;
+  const int high = std::min(low + CALI_GRID_STEP, CALI_MAX_RAW);
+  int low_mv;
+  int high_mv;
+  esp_err_t err = adc_cali_raw_to_voltage(handle, low, &low_mv);
+  if (err == ESP_OK) {
+    err = adc_cali_raw_to_voltage(handle, high, &high_mv);
+  }
+  if (err == ESP_OK) {
+    *voltage = (low_mv + (raw - low) * (high_mv - low_mv) / (high - low)) / 1000.0f;
+  }
+  return err;
+}
 
 adc_oneshot_unit_handle_t ADCSensor::shared_adc_handles[2] = {nullptr, nullptr};
 
@@ -156,17 +180,18 @@ float ADCSensor::sample_fixed_attenuation_() {
     aggr.add_sample(raw);
   }
 
-  uint32_t final_value = aggr.aggregate();
+  float final_value = aggr.aggregate();
 
-  if (this->output_raw_) {
+  // NAN when every read failed; it must not reach the calibration
+  if (this->output_raw_ || std::isnan(final_value)) {
     return final_value;
   }
 
   if (this->calibration_handle_ != nullptr) {
-    int voltage_mv;
-    esp_err_t err = adc_cali_raw_to_voltage(this->calibration_handle_, final_value, &voltage_mv);
+    float voltage;
+    esp_err_t err = calibrated_voltage(this->calibration_handle_, final_value, &voltage);
     if (err == ESP_OK) {
-      return voltage_mv / 1000.0f;
+      return voltage;
     } else {
       ESP_LOGW(TAG, "ADC calibration conversion failed with error %d, disabling calibration", err);
       if (this->calibration_handle_ != nullptr) {
@@ -256,11 +281,9 @@ float ADCSensor::sample_autorange_() {
 
     float voltage = 0.0f;
     if (handle != nullptr) {
-      int voltage_mv;
-      err = adc_cali_raw_to_voltage(handle, raw, &voltage_mv);
+      err = calibrated_voltage(handle, raw, &voltage);
       if (err == ESP_OK) {
-        voltage = voltage_mv / 1000.0f;
-        ESP_LOGVV(TAG, "Autorange atten=%d: CALIBRATED - raw=%d -> %dmV -> %.6fV", atten, raw, voltage_mv, voltage);
+        ESP_LOGVV(TAG, "Autorange atten=%d: CALIBRATED - raw=%d -> %.6fV", atten, raw, voltage);
       } else {
         voltage = raw * 3.3f / 4095.0f;
         ESP_LOGVV(TAG, "Autorange atten=%d: UNCALIBRATED FALLBACK - raw=%d -> %.6fV (3.3V ref)", atten, raw, voltage);
