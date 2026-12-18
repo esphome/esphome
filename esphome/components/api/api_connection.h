@@ -420,7 +420,10 @@ class APIConnection final : public APIServerConnectionBase {
 #ifdef USE_SERIAL_PROXY_USB_IDENTITY
     uint8_t serial_proxy_identity_subscription : 1;
 #endif
-  } flags_{};  // 2 bytes, even with all four optional flags above
+#ifdef USE_API_LOOPBACK_CLIENTS
+    uint8_t loopback : 1;  // Peer is this device itself; kept while the network is down
+#endif
+  } flags_{};  // 2 bytes, unless all five optional flags above are compiled in
 
   // 2-byte type immediately after flags_
   uint16_t batch_message_type_{0};  // Current message type during batch encoding

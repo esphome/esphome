@@ -626,6 +626,11 @@ def _add_action_strings(index: int, strings: list[str | None]) -> MockObj:
     )
 
 
+def keep_loopback_clients() -> None:
+    """Keep clients that connect from this device itself while the network is down; call from to_code."""
+    cg.add_define("USE_API_LOOPBACK_CLIENTS")
+
+
 @coroutine_with_priority(CoroPriority.WEB)
 async def to_code(config: ConfigType) -> None:
     var = cg.new_Pvariable(config[CONF_ID])
