@@ -171,6 +171,9 @@ void ESP32Camera::dump_config() {
                 "  White Balance Mode: %u",
                 quality, conf.fb_count, this->config_.fb_location == CAMERA_FB_IN_PSRAM ? "PSRAM" : "DRAM", st.contrast,
                 st.brightness, st.saturation, ONOFF(st.vflip), ONOFF(st.hmirror), st.special_effect, st.wb_mode);
+  if (conf.jpeg_buffer_size != 0) {
+    ESP_LOGCONFIG(TAG, "  JPEG Buffer Size: %u bytes", (unsigned) conf.jpeg_buffer_size);
+  }
   // ESP_LOGCONFIG(TAG, "  Auto White Balance: %u", st.awb);
   // ESP_LOGCONFIG(TAG, "  Auto White Balance Gain: %u", st.awb_gain);
   ESP_LOGCONFIG(TAG,
