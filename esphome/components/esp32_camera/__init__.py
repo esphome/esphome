@@ -145,7 +145,6 @@ ENUM_SPECIAL_EFFECT = ESP32SpecialEffect.options(
 camera_fb_location_t = cg.global_ns.enum("camera_fb_location_t")
 ESP32FormatConversion = esp32_camera_ns.enum("ESP32FormatConversion")
 ENUM_FORMAT_CONVERSION = {
-    "NONE": ESP32FormatConversion.ESP32_CONVERSION_NONE,
     "YUV422_TO_RGB565": ESP32FormatConversion.ESP32_CONVERSION_YUV422_TO_RGB565,
 }
 
@@ -271,7 +270,7 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_PIXEL_FORMAT, default="JPEG"): cv.enum(
                 PIXEL_FORMATS, upper=True
             ),
-            cv.Optional(CONF_FORMAT_CONVERSION, default="NONE"): cv.enum(
+            cv.Optional(CONF_FORMAT_CONVERSION): cv.enum(
                 ENUM_FORMAT_CONVERSION, upper=True
             ),
             cv.Optional(CONF_JPEG_QUALITY, default=0): cv.Any(
@@ -361,7 +360,7 @@ def _final_validate(config: ConfigType) -> None:
             f"Non-JPEG pixel formats require the '{psram_domain}' component for JPEG conversion"
         )
 
-    if config[CONF_FORMAT_CONVERSION] != "NONE":
+    if CONF_FORMAT_CONVERSION in config:
         if get_esp32_variant() != VARIANT_ESP32S3:
             raise cv.Invalid(
                 f"'{CONF_FORMAT_CONVERSION}' is only available on the ESP32-S3",
@@ -483,7 +482,7 @@ async def to_code(config: ConfigType) -> None:
             )
         )
 
-    if config[CONF_FORMAT_CONVERSION] != "NONE":
+    if CONF_FORMAT_CONVERSION in config:
         cg.add_define("USE_ESP32_CAMERA_FORMAT_CONVERSION")
         cg.add(var.set_format_conversion(config[CONF_FORMAT_CONVERSION]))
         add_idf_sdkconfig_option("CONFIG_CAMERA_CONVERTER_ENABLED", True)

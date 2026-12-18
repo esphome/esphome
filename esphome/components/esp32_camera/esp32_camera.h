@@ -88,7 +88,6 @@ enum ESP32SpecialEffect {
 };
 
 enum ESP32FormatConversion {
-  ESP32_CONVERSION_NONE,
   ESP32_CONVERSION_YUV422_TO_RGB565,
 };
 
