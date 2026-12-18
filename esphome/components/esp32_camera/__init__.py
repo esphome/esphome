@@ -482,6 +482,10 @@ async def to_code(config: ConfigType) -> None:
     cg.add_define("USE_CAMERA")
     if config[CONF_JPEG_QUALITY] != 0 and config[CONF_PIXEL_FORMAT] != "JPEG":
         cg.add_define("USE_ESP32_CAMERA_JPEG_CONVERSION")
+    if (chroma := config.get(CONF_JPEG_CHROMA_SUBSAMPLING)) is not None:
+        cg.add(var.set_jpeg_chroma_subsampling(chroma))
+    if (rgb565_be := config.get(CONF_RGB565_BYTE_ORDER)) is not None:
+        cg.add(var.set_rgb565_big_endian(rgb565_be))
     if (window := config.get(CONF_WINDOW)) is not None:
         cg.add_define("USE_ESP32_CAMERA_WINDOW")
         cg.add(
