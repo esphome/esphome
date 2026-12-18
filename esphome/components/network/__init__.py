@@ -306,6 +306,11 @@ def request_ipv4_off(name: str) -> Callable[[ConfigType], ConfigType]:
     return _ip_request(lambda data: data.request_ipv4_off.add(name))
 
 
+def ipv4_enabled() -> bool:
+    """Return whether IPv4 is on. Call only at compile time, once final validation has resolved it."""
+    return CORE.config.get(DOMAIN, {}).get(CONF_ENABLE_IPV4, True)
+
+
 def get_network_priority(iface: str) -> float | None:
     """Get the setup priority for the given network interface type.
 

@@ -17,7 +17,6 @@ from esphome.const import (
     CONF_RESET_PIN,
     CONF_TYPE,
     CONF_VARIANT,
-    CONF_WIFI,
 )
 from esphome.core import CORE, core_data_accessor
 from esphome.cpp_generator import add_build_flag, add_define
@@ -207,25 +206,12 @@ def _warn_esp32c5_update(config: ConfigType) -> None:
     )
 
 
-def _ipv4_enabled(config: ConfigType) -> bool:
-    return config.get(network.DOMAIN, {}).get(network.CONF_ENABLE_IPV4, True)
-
-
 def _final_validate(config: ConfigType) -> None:
     if (idf_ver := esp32.idf_version()) < cv.Version(5, 5, 0):
         raise cv.Invalid(
             f"esp32_hosted requires ESP-IDF 5.5 or newer, got {idf_ver}. "
             "Remove the framework version from your configuration to use the "
             "recommended version, or pin a version at or above 5.5."
-        )
-    if (
-        not _ipv4_enabled(fv.full_config.get())
-        and CONF_WIFI in fv.full_config.get()
-        and not esp32.variant_has_wifi(esp32.get_esp32_variant())
-    ):
-        raise cv.Invalid(
-            "Wi-Fi through esp32_hosted needs IPv4: its remote Wi-Fi glue does not "
-            "build with 'network: enable_ipv4: false'"
         )
     _warn_esp32c5_update(config)
     _get_data().variant = config.get(CONF_VARIANT)
@@ -372,12 +358,13 @@ async def to_code(config: ConfigType) -> None:
     os.environ["ESP_IDF_VERSION"] = f"{idf_ver.major}.{idf_ver.minor}"
     esp32.add_idf_component(name="espressif/esp_wifi_remote", ref="1.6.5")
     esp32.add_idf_component(name="espressif/wifi_remote_over_eppp", ref="0.3.3")
-    if _ipv4_enabled(CORE.config):
+    if network.ipv4_enabled():
         esp32.add_idf_component(name="espressif/eppp_link", ref="1.1.6")
     else:
-        # eppp_link (the IP link for remote Wi-Fi, rejected above on a host without
-        # Wi-Fi) needs IPv4. The IDF component manager still pulls and builds it as
-        # a dependency of wifi_remote_over_eppp, so replace it with an empty one.
+        # eppp_link (an IP link for remote Wi-Fi; wifi and espnow require IPv4 on a
+        # host without Wi-Fi) needs IPv4. The IDF component manager still pulls and
+        # builds it as a dependency of wifi_remote_over_eppp, so replace it with an
+        # empty one.
         esp32.add_idf_sdkconfig_option("CONFIG_ESP_HOSTED_HOST_FEAT_WIFI", False)
         stub = CORE.relative_build_path("component_stubs/eppp_link")
         stub.mkdir(parents=True, exist_ok=True)
