@@ -233,7 +233,7 @@ json::SerializationBuffer<> WebServer::get_config_json() {
   root[ESPHOME_F("ota")] = true;
 #endif
   root[ESPHOME_F("log")] = this->expose_log_;
-  root[ESPHOME_F("lang")] = "en";
+  root[ESPHOME_F("lang")] = ESPHOME_F("en");
   root[ESPHOME_F("uptime")] = uptime_seconds();
 
   return builder.serialize();
@@ -263,7 +263,7 @@ void WebServer::setup() {
 void WebServer::send_ping_(uint32_t now) {
   char buf[32];
   size_t len = buf_append_printf(buf, sizeof(buf), 0, "{\"uptime\":%" PRIu32 "}", uptime_seconds());
-  this->events_.try_send_nodefer(buf, len, "ping", now, 30000);
+  this->events_.try_send_nodefer(buf, len, ESPHOME_PSTR("ping"), now, 30000);
 }
 void WebServer::loop() {
   bool keep_looping = this->events_.loop();
@@ -326,7 +326,7 @@ void WebServer::on_log(uint8_t level, const char *tag, const char *message, size
   // (ESP8266's SYS context and RP2's network IRQ log here directly)
   if (!is_main_loop_thread())
     return;
-  this->events_.try_send_nodefer(message, std::min(message_len, LOG_EVENT_MAX_LEN), "log", millis());
+  this->events_.try_send_nodefer(message, std::min(message_len, LOG_EVENT_MAX_LEN), ESPHOME_PSTR("log"), millis());
 }
 #endif
 
@@ -480,6 +480,16 @@ static void set_json_icon_state_value(JsonObject root, EntityBase *obj, ProgmemS
   root[ESPHOME_F("state")] = state;
 }
 
+// The value with its unit, or "NA" when it is unknown
+[[maybe_unused]] static void value_or_na_to_buf(std::span<char, VALUE_ACCURACY_MAX_LEN> buf, float value,
+                                                int8_t accuracy, StringRef uom = StringRef()) {
+  if (std::isnan(value)) {
+    buf_append_str(buf.data(), buf.size(), 0, "NA");
+  } else {
+    value_accuracy_with_uom_to_buf(buf, value, accuracy, uom);
+  }
+}
+
 // Helper to get request detail parameter
 [[maybe_unused]] static JsonDetail get_request_detail(AsyncWebServerRequest *request) {
   return request->arg(ESPHOME_F("detail")) == "all" ? DETAIL_ALL : DETAIL_STATE;
@@ -519,10 +529,8 @@ void WebServer::sensor_json_(sensor::Sensor *obj, float value, JsonDetail start_
 
   const auto uom_ref = obj->get_unit_of_measurement_ref();
   char buf[VALUE_ACCURACY_MAX_LEN];
-  const char *state = std::isnan(value)
-                          ? "NA"
-                          : (value_accuracy_with_uom_to_buf(buf, value, obj->get_accuracy_decimals(), uom_ref), buf);
-  set_json_icon_state_value(root, obj, ESPHOME_F("sensor"), state, value, start_config);
+  value_or_na_to_buf(buf, value, obj->get_accuracy_decimals(), uom_ref);
+  set_json_icon_state_value(root, obj, ESPHOME_F("sensor"), static_cast<const char *>(buf), value, start_config);
   if (start_config == DETAIL_ALL) {
     this->add_sorting_info_(root, obj);
     if (!uom_ref.empty())
@@ -847,7 +855,7 @@ void WebServer::light_json_(light::LightState *obj, JsonDetail start_config, jso
   light::LightJSONSchema::dump_json(*obj, root);
   if (start_config == DETAIL_ALL) {
     JsonArray opt = root[ESPHOME_F("effects")].to<JsonArray>();
-    opt.add(linked("None"));
+    opt.add(linked(ESPHOME_F("None")));
     for (auto const &option : obj->get_effects()) {
       opt.add(linked(option->get_name()));
     }
@@ -910,8 +918,9 @@ void WebServer::cover_all_json_generator(WebServer *web_server, void *source, js
 void WebServer::cover_json_(cover::Cover *obj, JsonDetail start_config, json::JsonBuilder &builder) {
   JsonObject root = builder.root();
 
-  set_json_icon_state_value(root, obj, ESPHOME_F("cover"), linked(obj->is_fully_closed() ? "CLOSED" : "OPEN"),
-                            obj->position, start_config);
+  set_json_icon_state_value(root, obj, ESPHOME_F("cover"),
+                            linked(obj->is_fully_closed() ? ESPHOME_F("CLOSED") : ESPHOME_F("OPEN")), obj->position,
+                            start_config);
   root[ESPHOME_F("current_operation")] = linked(cover::cover_operation_to_str(obj->current_operation));
 
   if (obj->get_traits().get_supports_position())
@@ -973,15 +982,13 @@ void WebServer::number_json_(number::Number *obj, JsonDetail start_config, json:
   // Need two buffers: one for value, one for state with UOM
   char val_buf[VALUE_ACCURACY_MAX_LEN];
   char state_buf[VALUE_ACCURACY_MAX_LEN];
-  JsonString val_str = linked("NaN");
-  JsonString state_str = linked("NA");
-  if (!std::isnan(value)) {
+  if (std::isnan(value)) {
+    buf_append_str(val_buf, sizeof(val_buf), 0, "NaN");
+  } else {
     value_accuracy_to_buf(val_buf, value, accuracy);
-    value_accuracy_with_uom_to_buf(state_buf, value, accuracy, uom_ref);
-    val_str = JsonString(val_buf);
-    state_str = JsonString(state_buf);
   }
-  set_json_icon_state_value(root, obj, ESPHOME_F("number"), state_str, val_str, start_config);
+  value_or_na_to_buf(state_buf, value, accuracy, uom_ref);
+  set_json_icon_state_value(root, obj, ESPHOME_F("number"), JsonString(state_buf), JsonString(val_buf), start_config);
   if (start_config == DETAIL_ALL) {
     // ArduinoJson copies the string immediately, so we can reuse val_buf
     root[ESPHOME_F("min_value")] = (value_accuracy_to_buf(val_buf, obj->traits.get_min_value(), accuracy), val_buf);
@@ -1411,15 +1418,12 @@ void WebServer::climate_json_(climate::Climate *obj, JsonDetail start_config, js
     root[ESPHOME_F("swing_mode")] = linked(climate_swing_mode_to_string(obj->swing_mode));
   }
   if (traits.has_feature_flags(climate::CLIMATE_SUPPORTS_CURRENT_TEMPERATURE)) {
-    root[ESPHOME_F("current_temperature")] =
-        std::isnan(obj->current_temperature)
-            ? "NA"
-            : (value_accuracy_to_buf(temp_buf, obj->current_temperature, current_accuracy), temp_buf);
+    value_or_na_to_buf(temp_buf, obj->current_temperature, current_accuracy);
+    root[ESPHOME_F("current_temperature")] = temp_buf;
   }
   if (traits.has_feature_flags(climate::CLIMATE_SUPPORTS_CURRENT_HUMIDITY)) {
-    root[ESPHOME_F("current_humidity")] = std::isnan(obj->current_humidity)
-                                              ? "NA"
-                                              : (value_accuracy_to_buf(temp_buf, obj->current_humidity, 0), temp_buf);
+    value_or_na_to_buf(temp_buf, obj->current_humidity, 0);
+    root[ESPHOME_F("current_humidity")] = temp_buf;
   }
   if (traits.has_feature_flags(climate::CLIMATE_SUPPORTS_TWO_POINT_TARGET_TEMPERATURE |
                                climate::CLIMATE_REQUIRES_TWO_POINT_TARGET_TEMPERATURE)) {
@@ -1569,8 +1573,9 @@ void WebServer::valve_all_json_generator(WebServer *web_server, void *source, js
 void WebServer::valve_json_(valve::Valve *obj, JsonDetail start_config, json::JsonBuilder &builder) {
   JsonObject root = builder.root();
 
-  set_json_icon_state_value(root, obj, ESPHOME_F("valve"), linked(obj->is_fully_closed() ? "CLOSED" : "OPEN"),
-                            obj->position, start_config);
+  set_json_icon_state_value(root, obj, ESPHOME_F("valve"),
+                            linked(obj->is_fully_closed() ? ESPHOME_F("CLOSED") : ESPHOME_F("OPEN")), obj->position,
+                            start_config);
   root[ESPHOME_F("current_operation")] = linked(valve::valve_operation_to_str(obj->current_operation));
 
   if (obj->get_traits().get_supports_position())
