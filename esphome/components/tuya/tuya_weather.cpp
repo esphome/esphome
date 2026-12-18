@@ -140,7 +140,6 @@ void TuyaUART::handle_weather_enable_(const uint8_t *buffer, size_t len) {
 }
 
 void TuyaUART::answer_weather_enable_() {
-  this->weather_retries_ = 0;
   if (this->request_weather_())
     return;
   if (!this->weather_incomplete_ && this->weather_request_callback_.size() == 0) {
@@ -328,6 +327,9 @@ void TuyaUART::handle_weather_ack_() {
   this->last_weather_sent_ = App.get_loop_component_start_time();
   this->weather_last_complete_ = kind != TuyaWeatherFrame::ANSWER;
   bool again = kind == TuyaWeatherFrame::ANSWER && this->weather_retries_ < WEATHER_MAX_RETRIES;
+  if (kind == TuyaWeatherFrame::ANSWER && !again) {
+    ESP_LOGW(TAG, "Weather answer still incomplete after %u tries, giving up", WEATHER_MAX_RETRIES);
+  }
   this->weather_demand_pending_ = this->weather_demand_pending_ && again;  // the request is served by a retry
   again = again && (this->weather_demand_pending_ || this->weather_update_interval_ == 0);  // no update comes
   this->weather_retries_ = again ? this->weather_retries_ : 0;

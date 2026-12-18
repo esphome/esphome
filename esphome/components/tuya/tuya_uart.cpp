@@ -347,7 +347,8 @@ void TuyaUART::handle_command_(uint8_t command, uint8_t version, const uint8_t *
 
 #ifdef USE_TUYA_WEATHER
   const bool weather_request = command_type == TuyaCommandType::WEATHER_ENABLE ||  // or 0x34/0x03
-                               (command_type == TuyaCommandType::EXTENDED_SERVICES && len != 0 && buffer[0] == 0x03);
+                               (command_type == TuyaCommandType::EXTENDED_SERVICES && len != 0 &&
+                                buffer[0] == static_cast<uint8_t>(TuyaExtendedServicesCommandType::REQUEST_WEATHER));
   if (this->weather_tx_stalled_ && weather_request) {  // an answer would only add to the queue
     ESP_LOGW(TAG, "Weather request 0x%02X dropped, the UART takes no bytes", command);
     return;
@@ -843,8 +844,7 @@ void TuyaUART::send_raw_command_(TuyaCommand &command) {
       this->weather_in_flight_ = this->weather_tx_active_ = true;  // set before a write: its debug action may send
       std::vector<uint8_t> &frame = this->weather_buffer_;         // written from there in loop passes, checksum too
       frame.swap(command.payload);                                 // the queue keeps the entry
-      const size_t len = frame.size();
-      frame.insert(frame.begin(), {0x55, 0xAA, 0x00, 0x21, (uint8_t) (len >> 8), (uint8_t) len});
+      frame.insert(frame.begin(), {0x55, 0xAA, 0x00, 0x21, (uint8_t) (frame.size() >> 8), (uint8_t) frame.size()});
       frame.push_back(sum_bytes(frame.data(), frame.size()));
       this->weather_tx_end_ = this->last_command_timestamp_ = millis();
       this->weather_tx_offset_ = 0;

@@ -26,6 +26,7 @@ constexpr uint8_t WEATHER_ENABLE = 0x20;
 constexpr uint8_t WEATHER_DATA = 0x21;
 constexpr uint8_t EXTENDED_SERVICES = 0x34;
 constexpr uint8_t REQUEST_WEATHER = 0x03;
+constexpr uint8_t RESET_NOTIFICATION = 0x04;
 // just past the 5 s in which a request counts as answered by the last frame
 constexpr uint32_t PAST_DEBOUNCE_MS = 5100;
 // just past the 1 s the component waits for a reply
@@ -1339,6 +1340,22 @@ TEST_F(TuyaWeatherTest, RequestsWhileTheUartTakesNoBytesAreDropped) {
   put_entry(expected, "w.temp", 0x00, {0x00, 0x00, 0x00, 0x15});
   EXPECT_EQ(this->weather_frame_(), expected);
   this->expect_nothing_sent_();
+}
+
+// Another extended service asked for while the UART takes no bytes is not dropped: its answer follows the frame
+TEST_F(TuyaWeatherTest, OtherExtendedServiceIsAnsweredAfterAStalledFrame) {
+  this->uart_.room = 0;
+  this->sut_.add_on_weather_request_callback(
+      [this](const std::vector<std::string> &) { this->sut_.send_weather({int_value("w.temp", 21)}); });
+  EXPECT_EQ(this->request_(), 0x00);
+  this->pump_(3 * PAST_RECEIVE_TIMEOUT_MS);
+  ASSERT_TRUE(this->sut_.status_has_warning());
+  this->mcu_(EXTENDED_SERVICES, {RESET_NOTIFICATION});
+  this->uart_.room = 4096;
+  Bytes expected{0x01};
+  put_entry(expected, "w.temp", 0x00, {0x00, 0x00, 0x00, 0x15});
+  EXPECT_EQ(this->weather_frame_(), expected);
+  EXPECT_EQ(this->sent_(EXTENDED_SERVICES), (Bytes{RESET_NOTIFICATION, 0x00}));
 }
 
 }  // namespace esphome::tuya::testing
