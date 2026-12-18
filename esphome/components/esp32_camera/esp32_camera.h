@@ -211,7 +211,7 @@ class ESP32Camera final : public camera::Camera {
   }
   /// Run one autofocus cycle (OV5640 only); false when the sensor has no autofocus.
   bool trigger_focus();
-  /// True when the sensor has autofocus and loading it has not failed; meant for lambdas.
+  /// True when the sensor has autofocus; meant for lambdas.
   bool supports_autofocus() const { return this->af_supported_; }
 #endif  // USE_ESP32_CAMERA_AUTOFOCUS
 
@@ -269,7 +269,7 @@ class ESP32Camera final : public camera::Camera {
   void restart_driver_step_();
 #ifdef USE_ESP32_CAMERA_AUTOFOCUS
   void init_autofocus_();
-  /// Upload the autofocus firmware, which blocks for a few seconds.
+  /// Upload the autofocus firmware, which blocks for a few seconds; the caller raises the task watchdog.
   bool load_autofocus_();
 #endif
 #ifdef USE_ESP32_CAMERA_CAPTURE

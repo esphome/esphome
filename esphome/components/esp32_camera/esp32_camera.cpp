@@ -1,6 +1,7 @@
 #ifdef USE_ESP32
 
 #include "esp32_camera.h"
+#include "esphome/components/watchdog/watchdog.h"
 #include "esphome/core/application.h"
 #include "esphome/core/hal.h"
 #include "esphome/core/log.h"
@@ -581,8 +582,11 @@ void ESP32Camera::init_autofocus_() {
     return;
   }
   // Loading blocks for seconds, so manual mode leaves it to the first trigger_focus()
-  if (this->af_mode_ == ESP32_AF_MODE_AUTO)
+  if (this->af_mode_ == ESP32_AF_MODE_AUTO) {
+    // The upload outlasts the default task watchdog
+    watchdog::WatchdogManager wdm(ESP32_CAMERA_AF_WATCHDOG_MS);
     this->load_autofocus_();
+  }
 }
 bool ESP32Camera::load_autofocus_() {
   sensor_t *s = esp_camera_sensor_get();
@@ -599,16 +603,19 @@ bool ESP32Camera::load_autofocus_() {
     App.feed_wdt();
   }
   if (err != ESP_OK) {
+    // af_supported_ stays set, so the next trigger_focus() tries again
     ESP_LOGW(TAG, "Autofocus init failed: %s", esp_err_to_name(err));
-    this->af_supported_ = false;  // until the driver restarts
     return false;
   }
   this->af_loaded_ = true;
   return true;
 }
 bool ESP32Camera::trigger_focus() {
-  if (!this->af_supported_ || this->driver_restart_pending_)
+  // After a failed restart the driver is down and the state below is stale
+  if (!this->af_supported_ || this->driver_restart_pending_ || this->init_error_ != ESP_OK)
     return false;
+  // One scope for the upload and the trigger, a nested one would restore the default too early
+  watchdog::WatchdogManager wdm(ESP32_CAMERA_AF_WATCHDOG_MS);
   if (!this->af_loaded_ && !this->load_autofocus_())
     return false;
   // The driver waits up to 2 s twice for the sensor to acknowledge

@@ -5,7 +5,11 @@ from esphome import automation, pins
 import esphome.codegen as cg
 from esphome.components import i2c
 from esphome.components.const import CONF_JPEG_QUALITY, CONF_PIXEL_FORMAT, CONF_WINDOW
-from esphome.components.esp32 import add_idf_component, add_idf_sdkconfig_option
+from esphome.components.esp32 import (
+    add_idf_component,
+    add_idf_sdkconfig_option,
+    effective_task_wdt_timeout_ms,
+)
 from esphome.components.psram import DOMAIN as psram_domain
 from esphome.config_helpers import filter_source_files_from_defines
 import esphome.config_validation as cv
@@ -39,7 +43,7 @@ from esphome.types import ConfigType, TemplateArgsType
 
 _LOGGER = logging.getLogger(__name__)
 
-AUTO_LOAD = ["camera"]
+AUTO_LOAD = ["camera", "watchdog"]
 DEPENDENCIES = ["esp32"]
 DOMAIN = "esp32_camera"
 
@@ -152,7 +156,7 @@ AUTOFOCUS_SCHEMA = cv.Schema(
         ),
         cv.Optional(CONF_TIMEOUT, default="2s"): cv.All(
             cv.positive_time_period_milliseconds,
-            # The driver blocks the main loop for this long, stay below the watchdog
+            # Bounds the wait for the firmware; the task watchdog is raised for the whole call
             cv.Range(min=TimePeriod(milliseconds=100), max=TimePeriod(seconds=2)),
         ),
     }
@@ -569,8 +573,19 @@ async def reset_window_to_code(
     return await _reset_window_builder(config, action_id, template_arg, args)
 
 
+# The driver blocks for the firmware upload (about 4.1 s), up to the longest allowed timeout, and the
+# trigger waits up to 2 s twice. The task watchdog is raised for that long, never below its own setting.
+AF_WATCHDOG_MS = 4200 + 2000 + 4000 + 1000
+
+
 def _enable_autofocus() -> None:
     cg.add_define("USE_ESP32_CAMERA_AUTOFOCUS")
+    # 0 keeps the watchdog untouched when it is disabled
+    platform_ms = effective_task_wdt_timeout_ms()
+    cg.add_define(
+        "ESP32_CAMERA_AF_WATCHDOG_MS",
+        max(AF_WATCHDOG_MS, platform_ms) if platform_ms else 0,
+    )
     # Builds the OV5640 autofocus firmware into the driver
     add_idf_sdkconfig_option("CONFIG_CAMERA_AF_SUPPORT", True)
 
