@@ -518,6 +518,14 @@ def test_redacted_inline_value_becomes_secret_ref(
         ),
         pytest.param(
             {
+                "entry.yaml": 'x: !lambda \'use("gfonts://Roboto@700", "https://bob:hunter2@other");\'\n'
+            },
+            {},
+            "URL with credentials",
+            id="url_beside_gfonts_shorthand",
+        ),
+        pytest.param(
+            {
                 "entry.yaml": "substitutions:\n  pkg_password: hunter2\n"
                 "packages:\n  private:\n    url: https://host/repo\n    password: ${pkg_password}\n"
             },
@@ -995,6 +1003,21 @@ def test_redacted_fails_closed(
                 "wifi.yaml": "password: !lambda |-\n          return id(pw_text).state;\n"
             },
             id="lambda_reading_an_entity_is_kept",
+        ),
+        pytest.param(
+            {"entry.yaml": 'font:\n  - file: "gfonts://Roboto@700"\n'},
+            {},
+            {"entry.yaml": "gfonts://Roboto@700"},
+            id="gfonts_shorthand_is_kept",
+        ),
+        pytest.param(
+            {
+                "entry.yaml": "substitutions:\n  family: Roboto\n"
+                'font:\n  - file: "gfonts://${family}@bold"\n'
+            },
+            {},
+            {"entry.yaml": "gfonts://${family}@bold"},
+            id="gfonts_shorthand_with_substitution_is_kept",
         ),
     ],
 )
