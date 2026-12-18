@@ -5,7 +5,7 @@
 #include <cstring>
 #include "esphome/core/log.h"
 
-#include <tensorflow/lite/core/c/common.h>
+#include <tensorflow/lite/micro/c/common.h>
 #include <tensorflow/lite/micro/micro_interpreter.h>
 
 namespace esphome::micro_wake_word {
