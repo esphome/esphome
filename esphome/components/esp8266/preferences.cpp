@@ -168,11 +168,16 @@ struct Store {
 };
 
 bool ESP8266PreferenceBackend::save(const uint8_t *data, size_t len) {
-  return rtc_pref_save(Store{this->in_flash}, this->offset, this->type, this->length_words * 4u, data, len);
+  if (!this->is_valid())
+    return false;
+  return rtc_pref_save(Store{this->is_flash()}, this->offset, this->type, this->length_words * 4u, data, len);
 }
 
 bool ESP8266PreferenceBackend::load(uint8_t *data, size_t len) {
-  return rtc_pref_load(Store{this->in_flash}, this->offset, this->type, this->length_words * 4u, data, len);
+  // A zero-length load of a default backend would read RTC word 0, which can match the type 0 checksum
+  if (!this->is_valid())
+    return false;
+  return rtc_pref_load(Store{this->is_flash()}, this->offset, this->type, this->length_words * 4u, data, len);
 }
 
 void ESP8266Preferences::setup() {
@@ -216,11 +221,11 @@ ESPPreferenceObject ESP8266Preferences::make_preference(size_t length, uint32_t 
     this->current_offset = start + total_words;
   }
 
-  auto *pref = new ESP8266PreferenceBackend();  // NOLINT(cppcoreguidelines-owning-memory)
-  pref->offset = static_cast<uint16_t>(offset * 4);
-  pref->type = type;
-  pref->length_words = static_cast<uint8_t>(length_words);
-  pref->in_flash = in_flash;
+  ESP8266PreferenceBackend pref;
+  pref.offset = static_cast<uint16_t>(offset * 4);
+  pref.type = type;
+  pref.length_words = static_cast<uint8_t>(length_words);
+  pref.storage = in_flash ? PreferenceStorage::PREFERENCE_STORAGE_FLASH : PreferenceStorage::PREFERENCE_STORAGE_RTC;
   return ESPPreferenceObject(pref);
 }
 
@@ -268,7 +273,7 @@ bool ESP8266Preferences::reset() {
 static ESP8266Preferences s_preferences;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 // RTC memory does not survive a power loss
-bool ESP8266PreferenceBackend::sync() { return this->in_flash && get_preferences()->sync(); }
+bool ESP8266PreferenceBackend::sync() { return this->is_flash() && get_preferences()->sync(); }
 
 ESP8266Preferences *get_preferences() { return &s_preferences; }
 
