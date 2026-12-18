@@ -41,7 +41,9 @@ class TFLiteAudio final : public tflite_micro_runtime::TFLiteMicroHelper, public
 
   void start();
   void stop() { this->wanted_ = false; }
-  bool is_running() const { return this->state_ != State::STATE_STOPPED; }
+  /// The request, not the task: true from start() until stop(), a failure or disable(), so that a condition
+  /// reads the same right after start() or stop() as it does a task cycle later.
+  bool is_running() const { return this->should_listen_() && this->state_ != State::STATE_FAILED; }
 
   /// A disabled model stays out of memory, started or not. Saved across restarts.
   void enable() { this->set_enabled_(true); }
