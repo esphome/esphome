@@ -1,0 +1,113 @@
+#include "common.h"
+
+#ifdef USE_HOST
+
+namespace esphome::modbus_tcp_uart::testing {
+namespace {
+
+TEST(MbapTest, RoundTrip) {
+  const uint8_t pdu[] = {0x03, 0x00, 0x00, 0x00, 0x01};
+  uint8_t frame[16];
+  size_t n = write_mbap(frame, 0x1234, 0x11, pdu, sizeof(pdu));
+  ASSERT_EQ(n, 7u + sizeof(pdu));
+
+  Mbap out;
+  size_t used = 0;
+  ASSERT_EQ(take_mbap(frame, n, &out, &used), Take::TAKE_FRAME);
+  EXPECT_EQ(used, n);
+  EXPECT_EQ(out.txn, 0x1234);
+  EXPECT_EQ(out.unit, 0x11);
+  EXPECT_EQ(out.pdu_len, sizeof(pdu));
+  EXPECT_EQ(std::memcmp(out.pdu, pdu, sizeof(pdu)), 0);
+}
+
+TEST(MbapTest, ShortBufferNeedsMore) {
+  uint8_t frame[8] = {};
+  Mbap out;
+  size_t used = 99;
+  EXPECT_EQ(take_mbap(frame, 6, &out, &used), Take::TAKE_NEED_MORE);
+  EXPECT_EQ(used, 0u);
+
+  uint8_t short_body[8] = {0x00, 0x01, 0x00, 0x00, 0x00, 0x05, 0x11, 0x03};
+  used = 99;
+  EXPECT_EQ(take_mbap(short_body, sizeof(short_body), &out, &used), Take::TAKE_NEED_MORE);
+  EXPECT_EQ(used, 0u);
+}
+
+TEST(MbapTest, RejectsALengthOutsideTheSpec) {
+  // No usable length, so no frame size to report.
+  Mbap out;
+  size_t used = 99;
+  uint8_t too_small[7] = {0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x11};
+  EXPECT_EQ(take_mbap(too_small, sizeof(too_small), &out, &used), Take::TAKE_BAD);
+  EXPECT_EQ(used, 0u);
+
+  uint8_t too_big[7] = {0x00, 0x01, 0x00, 0x00, 0x00, 0xFF, 0x11};
+  used = 99;
+  EXPECT_EQ(take_mbap(too_big, sizeof(too_big), &out, &used), Take::TAKE_BAD);
+  EXPECT_EQ(used, 0u);
+}
+
+TEST(MbapTest, WriteRtuAddsUnitAndCrc) {
+  const uint8_t pdu[] = {0x03, 0x00, 0x00, 0x00, 0x01};
+  uint8_t frame[16];
+  ASSERT_EQ(write_rtu(frame, 0x01, pdu, sizeof(pdu)), sizeof(pdu) + 3);
+  const uint8_t want[] = {0x01, 0x03, 0x00, 0x00, 0x00, 0x01, 0x84, 0x0A};
+  EXPECT_EQ(std::memcmp(frame, want, sizeof(want)), 0);
+  EXPECT_EQ(crc16(frame, sizeof(want)), 0);
+}
+
+TEST(MbapTest, BadProtocolReportsTheAnnouncedSize) {
+  // Protocol id 1, length 2: the frame ends after 8 bytes, even before they all arrived.
+  uint8_t frame[8] = {0, 1, 0, 1, 0, 2, 1, 3};
+  Mbap out;
+  size_t used = 0;
+  EXPECT_EQ(take_mbap(frame, sizeof(frame), &out, &used), Take::TAKE_BAD);
+  EXPECT_EQ(used, 8u);
+  EXPECT_EQ(take_mbap(frame, 7, &out, &used), Take::TAKE_BAD);
+  EXPECT_EQ(used, 8u);
+}
+
+TEST(MbapTest, MissingBytesOfTheStartedFrame) {
+  // Two frames of 12 bytes (length 6), then 0x0100 as the length of a frame that cannot be.
+  uint8_t buf[31] = {0, 1, 0, 0, 0, 6, 1, 3, 0, 0, 0, 1, 0, 2, 0, 0, 0, 6, 1, 3, 0, 0, 0, 1, 0, 3, 0, 0, 1, 0, 1};
+  struct Row {
+    size_t len;
+    size_t missing;
+  };
+  const Row rows[] = {
+      {0, 0},   // nothing started
+      {3, 4},   // up to the header first, which holds the length
+      {7, 5},   // then up to the end of the frame
+      {12, 0},  // one whole frame
+      {20, 4},  // the second frame started after the first
+      {24, 0},  // two whole frames
+      {31, 0},  // a length outside the spec: nothing to wait for
+  };
+  for (const Row &row : rows) {
+    EXPECT_EQ(mbap_missing(buf, row.len), row.missing) << "length " << row.len;
+  }
+}
+
+TEST(MbapTest, TakeRtuEndsAFrameAtTheLastCrcMatch) {
+  // 02 49 02 AA BB with CRC D4 8F, then two 0x00 that keep the CRC at 0: it checks after 7, 8 and 9 bytes.
+  const uint8_t frame[] = {0x02, 0x49, 0x02, 0xAA, 0xBB, 0xD4, 0x8F, 0x00, 0x00};
+  uint16_t len = 0;
+  ASSERT_EQ(take_rtu(frame, sizeof(frame), false, &len), Take::TAKE_FRAME);
+  EXPECT_EQ(len, 9u);
+}
+
+TEST(MbapTest, TakeRtuReadsTheByteCountOfAFifoReply) {
+  // The Read FIFO Queue reply of [APP 6.18]: byte count 6, FIFO count 2, values 0x01B8 and 0x1284, CRC.
+  const uint8_t reply[] = {0x01, 0x18, 0x00, 0x06, 0x00, 0x02, 0x01, 0xB8, 0x12, 0x84, 0x19, 0x18};
+  uint16_t len = 0;
+  // Unit, function code, the 2-byte byte count and CRC are 6 bytes; with the 6 counted bytes the reply has 12.
+  EXPECT_EQ(take_rtu(reply, 6, true, &len), Take::TAKE_NEED_MORE);
+  ASSERT_EQ(take_rtu(reply, sizeof(reply), true, &len), Take::TAKE_FRAME);
+  EXPECT_EQ(len, 12u);
+}
+
+}  // namespace
+}  // namespace esphome::modbus_tcp_uart::testing
+
+#endif  // USE_HOST
