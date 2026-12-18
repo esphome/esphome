@@ -70,7 +70,7 @@ bool VBusTransmitter::request_bus() {
   if (!this->can_request_bus())
     return false;
   this->requested_at_ = App.get_loop_component_start_time();
-  if (!this->observed_ || this->receiver_->available() != 0 || this->receiver_->state_ != 0) {
+  if (!this->observed_ || this->receiver_->available() != 0 || !this->receiver_->rx_idle_()) {
     this->rx_fresh_ = false;
     this->packet_fresh_ = false;
   }
@@ -96,7 +96,7 @@ bool VBusTransmitter::can_send_() {
   }
   const uint32_t now = App.get_loop_component_start_time();
   return this->observed_ && now - this->observed_at_ <= MAX_RX_AGE_MS && this->rx_fresh_ && !this->packet_pending_ &&
-         !this->awaiting_reply_ && this->receiver_->state_ == 0 && !this->receiver_->available() &&
+         !this->awaiting_reply_ && this->receiver_->rx_idle_() && !this->receiver_->available() &&
          (!this->sent_ || now - this->sent_at_ >= FRAME_TIME_MS) && uart->available_for_write() >= 16;
 }
 
@@ -207,7 +207,7 @@ void VBusTransmitter::observe_byte(uint8_t byte) {
     this->packet_at_ = App.get_loop_component_start_time();
     this->packet_fresh_ = this->rx_fresh_ && this->state_ == State::STATE_WAIT_GRANT;
     this->packet_pending_ = true;
-  } else if ((byte & 0x80) != 0 || this->receiver_->state_ == 0) {
+  } else if ((byte & 0x80) != 0 || this->receiver_->rx_idle_()) {
     if (this->state_ == State::STATE_OWNED)
       this->stop_();
   }
