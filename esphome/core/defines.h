@@ -753,6 +753,7 @@
 #define USE_ESPNOW_LONG_RANGE
 #define USE_ESPNOW_DATA_RATE
 
+#define USE_BTHOME_DECRYPTION
 #ifndef USE_HOST  // web_server, captive_portal: no ESPAsyncWebServer on host
 #define USE_CAPTIVE_PORTAL
 #endif
