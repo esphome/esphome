@@ -1,0 +1,105 @@
+# One entity of every type the REST API serves, so each domain's request handler is built against a real entity.
+# Kept out of common.yaml so the base test.<platform>.yaml builds, which the memory impact check compares, stay small.
+output:
+  - platform: template
+    id: web_server_light_output
+    type: float
+    write_action:
+      - logger.log: write_action
+binary_sensor:
+  - platform: template
+    name: "Web Server Binary Sensor"
+fan:
+  - platform: template
+    name: "Web Server Fan"
+    speed_count: 3
+light:
+  - platform: monochromatic
+    name: "Web Server Light"
+    output: web_server_light_output
+sensor:
+  - platform: template
+    name: "Web Server Sensor"
+    lambda: "return 1.0f;"
+switch:
+  - platform: template
+    name: "Web Server Switch"
+    optimistic: true
+button:
+  - platform: template
+    name: "Web Server Button"
+text_sensor:
+  - platform: template
+    name: "Web Server Text Sensor"
+climate:
+  - platform: template
+    name: "Web Server Climate"
+    optimistic: true
+    supported_modes:
+      - "OFF"
+      - HEAT
+number:
+  - platform: template
+    name: "Web Server Number"
+    optimistic: true
+    min_value: 0
+    max_value: 100
+    step: 1
+text:
+  - platform: template
+    name: "Web Server Text"
+    optimistic: true
+    mode: text
+select:
+  - platform: template
+    name: "Web Server Select"
+    optimistic: true
+    options:
+      - one
+      - two
+lock:
+  - platform: template
+    name: "Web Server Lock"
+    optimistic: true
+valve:
+  - platform: template
+    name: "Web Server Valve"
+    optimistic: true
+alarm_control_panel:
+  - platform: template
+    name: "Web Server Alarm Panel"
+event:
+  - platform: template
+    name: "Web Server Event"
+    event_types:
+      - pressed
+water_heater:
+  - platform: template
+    name: "Web Server Water Heater"
+    optimistic: true
+remote_transmitter:
+  - id: web_server_ir_transmitter
+    pin: GPIO4
+    carrier_duty_percent: 50%
+  - id: web_server_rf_transmitter
+    pin: GPIO5
+    carrier_duty_percent: 100%
+infrared:
+  - platform: ir_rf_proxy
+    name: "Web Server Infrared"
+    remote_transmitter_id: web_server_ir_transmitter
+radio_frequency:
+  - platform: ir_rf_proxy
+    name: "Web Server Radio Frequency"
+    frequency: 433 MHz
+    remote_transmitter_id: web_server_rf_transmitter
+http_request:
+  verify_ssl: false
+ota:
+  - platform: http_request
+    id: web_server_http_request_ota
+update:
+  - platform: http_request
+    name: "Web Server Update"
+    ota_id: web_server_http_request_ota
+    source: http://example.com/manifest.json
