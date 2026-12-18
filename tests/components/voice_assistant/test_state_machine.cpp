@@ -780,6 +780,12 @@ TEST_F(VoiceAssistantStateMachine, NewSubscriberStopsTheResponseOfTheStaleOne) {
 }
 
 TEST_F(VoiceAssistantStateMachine, ResponseQueuedBeforeAReplacementIsNotPlayed) {
+  // The callback outlives the test body
+  auto tts_ends = std::make_shared<int>(0);
+  this->va_.add_on_text_event_callback([tts_ends](voice_assistant::VoiceAssistantEvent event, const std::string &) {
+    if (event == voice_assistant::VoiceAssistantEvent::VOICE_ASSISTANT_EVENT_TTS_END)
+      (*tts_ends)++;
+  });
   this->start_pipeline();
   this->hear_command();
   this->event(VoiceAssistantEvent::VOICE_ASSISTANT_INTENT_END,
@@ -791,6 +797,7 @@ TEST_F(VoiceAssistantStateMachine, ResponseQueuedBeforeAReplacementIsNotPlayed) 
   this->va_.client_subscription(&reconnected, true);
   this->run_loop();
   EXPECT_TRUE(this->player_.urls.empty());
+  EXPECT_EQ(*tts_ends, 0);
 
   this->wait_for_playback_start_timeout();
   EXPECT_EQ(reconnected.announcements_finished, 0);

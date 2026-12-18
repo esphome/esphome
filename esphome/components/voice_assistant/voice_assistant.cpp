@@ -1228,9 +1228,11 @@ void VoiceAssistant::on_event(const api::VoiceAssistantEventResponse &msg) {
       }
       ESP_LOGD(TAG, "Response URL: \"%s\"", url.c_str());
       this->defer([this, url, client = this->api_client_]() {
-#ifdef USE_MEDIA_PLAYER
         // A client that replaced the sender in the meantime did not ask for this response
-        if ((this->media_player_ != nullptr) && (!this->started_streaming_tts_) && (this->api_client_ == client)) {
+        if (this->api_client_ != client)
+          return;
+#ifdef USE_MEDIA_PLAYER
+        if ((this->media_player_ != nullptr) && (!this->started_streaming_tts_)) {
           this->expect_media_player_response_();
 
           this->media_player_->make_call().set_media_url(url).set_announcement(true).perform();
